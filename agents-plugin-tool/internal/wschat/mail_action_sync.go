@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsmailarchive"
@@ -175,7 +174,7 @@ func (s *Service) retireStaleMailCacheProjections(ctx context.Context, plugin, w
 					plain_fallback = '', text_md = '', mail_subject = '',
 					attachment_names = '', ext_tags_json = ''
 				WHERE plugin_id = ? AND workspace_ext_id = ? AND tombstone = 0
-					AND ext_msg_id IN (`+sqlPlaceholders(len(batch))+`)
+					AND ext_msg_id IN (`+placeholders(len(batch))+`)
 					AND (? = '' OR conversation_ext_id <> ?)
 					AND EXISTS (SELECT 1 FROM chat_conversations c
 						WHERE c.plugin_id = chat_messages.plugin_id
@@ -199,10 +198,6 @@ func predAny(ids []string) []any {
 		out[i] = id
 	}
 	return out
-}
-
-func sqlPlaceholders(n int) string {
-	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
 
 // plannedMailDest returns the destination folder a triage plan will

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -693,4 +694,128 @@ func lowerCapMailDraft(t *testing.T, svc *Service, archive *wsmailarchive.Store)
 		t.Fatalf("attach lower-cap payload: %v", err)
 	}
 	return created.DraftID, updated.Revision, blob
+}
+
+// R1: a thread-only draft reply (ReplyThreadID set, no InReplyTo) must
+// reach the adapter with the canonical top-level ThreadRootID when the
+// adapter negotiated threads, and must archive under that root
+// immediately even when the adapter returns a plain send result without
+// repairing/echoing the root. Without the threads capability the
+// top-level field stays empty (validateSend gates it on threads, so a
+// legacy mail-only adapter must not fail the send), MailMeta still
+// carries the target, and the archive fallback groups the sent record.
+func TestMailDraftSendThreadRootCapsGateAndArchiveFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		threads bool
+		wantTop string
+	}{
+		{"with threads", true, "rt-thread-1"},
+		{"without threads", false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, runtime, _, archive, _ := mailDraftFixture(t)
+			ctx := context.Background()
+			if !tc.threads {
+				caps := []string{}
+				for _, c := range CapabilityNames() {
+					if c != "threads" {
+						caps = append(caps, c)
+					}
+				}
+				runtime.snap.Capabilities = caps
+			}
+			var sent []SendParams
+			runtime.handle = func(method string, in, out any) error {
+				if method != MethodMsgSend {
+					return nil
+				}
+				params := in.(SendParams)
+				sent = append(sent, params)
+				return reply(out, SendResult{ExtMsgID: "srv-thread-1", TsMs: 1700000001000, ClientMsgID: params.ClientMsgID})
+			}
+			created, err := svc.CreateMailDraft(ctx, CreateMailDraftInput{
+				PluginID: mailTestPlugin, WorkspaceID: "w", Body: "thread reply",
+				To: []string{"r@example.invalid"}, ReplyThreadID: "rt-thread-1",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := svc.SendMailDraft(ctx, SendMailDraftInput{
+				PluginID: mailTestPlugin, WorkspaceID: "w", DraftID: created.DraftID, ExpectedRevision: 1,
+			})
+			if err != nil {
+				t.Fatalf("send (%s): %v", tc.name, err)
+			}
+			if len(sent) != 1 {
+				t.Fatalf("adapter sends = %d, want 1", len(sent))
+			}
+			if sent[0].ThreadRootID != tc.wantTop {
+				t.Fatalf("outbound ThreadRootID=%q, want %q", sent[0].ThreadRootID, tc.wantTop)
+			}
+			if sent[0].MailMeta == nil || sent[0].MailMeta.ReplyThreadID != "rt-thread-1" {
+				t.Fatalf("outbound MailMeta.ReplyThreadID = %+v, want rt-thread-1", sent[0].MailMeta)
+			}
+			got, found, err := archive.GetMessage(ctx, mailTestPlugin, "w", result.ExtMsgID)
+			if err != nil || !found {
+				t.Fatalf("archived sent message found=%v err=%v", found, err)
+			}
+			if got.ThreadRootID != "rt-thread-1" {
+				t.Fatalf("archived ThreadRootID=%q, want rt-thread-1 (immediate grouping)", got.ThreadRootID)
+			}
+			page, err := svc.MailThreads(ctx, MailThreadQuery{PluginID: mailTestPlugin, WorkspaceExtID: "w", FolderExtID: got.FolderExtID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(page.Threads) != 1 || page.Threads[0].ThreadID != "rt-thread-1" || page.Threads[0].MessageCount != 1 {
+				t.Fatalf("immediate threads = %+v, want one rt-thread-1 thread with the sent reply", page.Threads)
+			}
+		})
+	}
+}
+
+// R1 legacy path: a mail proposal created with only a top-level
+// thread_root_id maps that target into the linked draft, and legacy
+// human approval (ApproveProposal -> SendMailDraft) must preserve it
+// both outbound and in the immediately archived record.
+func TestMailProposalLegacyApprovalPreservesThreadRoot(t *testing.T) {
+	svc, runtime, _ := mailProposalFixture(t)
+	ctx := context.Background()
+	// The reply thread must resolve in the archive (fail-closed source
+	// check): seed root rt-1 in the opted-in inbox (and sent).
+	seedMailDraftSource(t, svc.mailArchive, "inbox")
+
+	payload, err := json.Marshal(SendParams{
+		TextMD:       "legacy thread reply",
+		ThreadRootID: "rt-1",
+		MailMeta:     &MailMeta{Subject: "Legacy", To: []string{"reader@example.invalid"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := createMailAlias(t, svc, mailAliasInput(payload))
+
+	var sent []SendParams
+	runtime.handle = func(method string, in, out any) error {
+		if method != MethodMsgSend {
+			return nil
+		}
+		params := in.(SendParams)
+		sent = append(sent, params)
+		return reply(out, SendResult{ExtMsgID: "srv-legacy", TsMs: 1700000001000, ClientMsgID: params.ClientMsgID})
+	}
+	approved, err := svc.ApproveProposal(ctx, p.ProposalID)
+	if err != nil || approved.Status != "sent" || approved.ResultExtMsgID != "srv-legacy" {
+		t.Fatalf("legacy approve = %+v err=%v", approved, err)
+	}
+	if len(sent) != 1 || sent[0].ThreadRootID != "rt-1" || sent[0].MailMeta == nil || sent[0].MailMeta.ReplyThreadID != "rt-1" {
+		t.Fatalf("legacy outbound = %+v, want ThreadRootID and MailMeta.ReplyThreadID rt-1", sent)
+	}
+	got, found, err := svc.mailArchive.GetMessage(ctx, mailTestPlugin, "w", "srv-legacy")
+	if err != nil || !found {
+		t.Fatalf("legacy archived message found=%v err=%v", found, err)
+	}
+	if got.ThreadRootID != "rt-1" {
+		t.Fatalf("legacy archived ThreadRootID=%q, want rt-1", got.ThreadRootID)
+	}
 }

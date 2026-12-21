@@ -459,6 +459,15 @@ func (s *Service) SendMailDraft(ctx context.Context, in SendMailDraftInput) (Sen
 			InReplyTo: got.Draft.InReplyTo, ReplyThreadID: got.Draft.ReplyThreadID,
 		},
 	}
+	// Populate the canonical top-level thread field too, but only when the
+	// adapter negotiated threads: validateSend gates thread_root_id on
+	// that capability, so setting it for a legacy mail-only adapter would
+	// fail the send. MailMeta.ReplyThreadID is always retained above, and
+	// the archive sink falls back to it when no top-level root is present,
+	// so grouping survives either way (R1).
+	if caps["threads"] {
+		params.ThreadRootID = got.Draft.ReplyThreadID
+	}
 	// Streamed staging files are removed when SendMailDraft returns,
 	// whatever the outcome: the adapter reads them only during the
 	// synchronous msg/send RPC, and permanent records reference the

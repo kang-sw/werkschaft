@@ -603,10 +603,20 @@ func (s *mailArchiveSink) archiveMailMessage(ctx context.Context, pluginID strin
 			blockedImagesJSON = string(encoded)
 		}
 	}
+	// Thread grouping: an explicit top-level thread_root_id (adapter's
+	// canonical field, set only when the adapter negotiated threads)
+	// always wins. Legacy mail-only adapters and thread-only echoes may
+	// carry the target solely as mail_meta.reply_thread_id, so fall back
+	// to it when the top-level root is absent instead of archiving the
+	// reply as a singleton.
+	threadRootID := stringData(data["thread_root_id"])
+	if threadRootID == "" && meta != nil {
+		threadRootID = stringData(meta["reply_thread_id"])
+	}
 	msg := wsmailarchive.Message{
 		PluginID: pluginID, WorkspaceExtID: workspace, ExtMsgID: msgID,
 		FolderExtID: conv, FolderRole: info.role,
-		ThreadRootID: stringData(data["thread_root_id"]), InReplyTo: inReplyTo,
+		ThreadRootID: threadRootID, InReplyTo: inReplyTo,
 		SortKey: tsMS, SortKeyText: sortText,
 		SentAt:      formatMailArchiveTime(time.UnixMilli(tsMS).UTC()),
 		SenderExtID: stringData(data["sender_ext_id"]), SenderName: sender.name, SenderEmail: sender.email,

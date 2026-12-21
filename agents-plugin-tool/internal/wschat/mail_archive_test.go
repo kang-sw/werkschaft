@@ -1115,3 +1115,38 @@ func TestMailArchiveUntrustedRecordCannotAdoptDraftBlob(t *testing.T) {
 	obj["ext_ref"], obj["sha256"], obj["size_bytes"] = "mailarchive:"+undoBlob.SHA256, undoBlob.SHA256, undoBlob.SizeBytes
 	claim("m-claim-undo", undoBlob, obj)
 }
+
+// R1: a reply that carries its thread target only as
+// mail_meta.reply_thread_id (legacy mail-only adapters cannot send the
+// capability-gated top-level thread_root_id, and echoes may not repair
+// it) must archive under that root instead of as a singleton, while an
+// explicit top-level thread_root_id always wins over the metadata.
+func TestMailArchiveThreadRootFallbackAndExplicitPrecedence(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+
+	upsertBatch(ctx, t, env.cache, mailTestPlugin,
+		mailConvRecord("inbox", "inbox"),
+		mailMessageRecord("inbox", "m-meta-only", map[string]any{
+			"mail_meta": map[string]any{"subject": "meta only", "to": []any{"reader@example.invalid"}, "reply_thread_id": "rt-fallback"},
+		}),
+		mailMessageRecord("inbox", "m-explicit", map[string]any{
+			"thread_root_id": "explicit-root",
+			"mail_meta":      map[string]any{"subject": "explicit", "to": []any{"reader@example.invalid"}, "reply_thread_id": "rt-meta"},
+		}),
+	)
+	got, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-meta-only")
+	if err != nil || !found {
+		t.Fatalf("meta-only message found=%v err=%v", found, err)
+	}
+	if got.ThreadRootID != "rt-fallback" {
+		t.Fatalf("meta-only ThreadRootID=%q, want rt-fallback (mail_meta fallback)", got.ThreadRootID)
+	}
+	got, found, err = env.archive.GetMessage(ctx, mailTestPlugin, "w", "m-explicit")
+	if err != nil || !found {
+		t.Fatalf("explicit message found=%v err=%v", found, err)
+	}
+	if got.ThreadRootID != "explicit-root" {
+		t.Fatalf("explicit ThreadRootID=%q, want explicit-root (top-level wins)", got.ThreadRootID)
+	}
+}

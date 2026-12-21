@@ -630,11 +630,9 @@ func TestMailSearchArchiveFlagsReflectTogglesNotStalePayload(t *testing.T) {
 	if hit.MailMeta.IsStarred || hit.MailMeta.IsUnread {
 		t.Fatalf("search reported stale flags: %+v", hit.MailMeta)
 	}
-	raw, err := json.Marshal(hit)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), "<script>") {
-		t.Fatalf("search hit leaked raw body_html: %s", raw)
+	// Assert the field directly: json.Marshal escapes "<" as \u003c, so a
+	// substring scan of the marshaled hit cannot detect a leaked "<script>".
+	if hit.MailMeta.BodyHTML != "" {
+		t.Fatalf("search hit leaked raw body_html: %q", hit.MailMeta.BodyHTML)
 	}
 }
