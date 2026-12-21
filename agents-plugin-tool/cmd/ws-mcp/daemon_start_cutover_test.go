@@ -332,8 +332,12 @@ func TestDaemonServeCutoverProgressForwardingAndRecording(t *testing.T) {
 	} {
 		s.writeProgress(stage)
 	}
-	if stage, seq := s.successorProgress(); stage != wssplash.StageServer || seq != 5 {
-		t.Fatalf("recorded progress = (%q, %d), want (%q, 5)", stage, seq, wssplash.StageServer)
+	// Polling reports the latched cutover phase, not the latest wire
+	// stage: the quick "server" after "cutover-recovered" must not
+	// overwrite the transition before the waiter's next poll. The wire
+	// assertion below proves the server stage itself is still forwarded.
+	if stage, seq := s.successorProgress(); stage != daemonStartStageCutoverRecovered || seq != 5 {
+		t.Fatalf("recorded progress = (%q, %d), want latched (%q, 5)", stage, seq, daemonStartStageCutoverRecovered)
 	}
 	s.writeOutcome(map[string]any{
 		"outcome": wsdashboard.OutcomeStarted,
@@ -371,6 +375,165 @@ func TestDaemonServeCutoverProgressForwardingAndRecording(t *testing.T) {
 	if stage, seq := quiet.successorProgress(); stage != daemonStartStageCutoverRecovered || seq != 2 {
 		t.Fatalf("quiet recorded progress = (%q, %d), want (%q, 2)", stage, seq, daemonStartStageCutoverRecovered)
 	}
+}
+
+// The polling view latches only the cutover phase: quick intermediate
+// stages (metadata/subsystems after "cutover", server/index after
+// "cutover-recovered") never overwrite it before the waiter polls, and
+// a new spawn clears the latch (and the recorded stage/sequence) so a
+// previous spawn's phase cannot leak into the next wait.
+func TestDaemonServeSuccessorProgressLatchesCutoverStages(t *testing.T) {
+	quiet := &daemonStartServe{}
+	for _, stage := range []string{wssplash.StageLock, daemonStartStageCutover, wssplash.StageMetadata} {
+		quiet.writeProgress(stage)
+	}
+	if stage, seq := quiet.successorProgress(); stage != daemonStartStageCutover || seq != 3 {
+		t.Fatalf("poll after quick metadata = (%q, %d), want latched (%q, 3)", stage, seq, daemonStartStageCutover)
+	}
+	quiet.writeProgress(wssplash.StageSubsystems)
+	if stage, _ := quiet.successorProgress(); stage != daemonStartStageCutover {
+		t.Fatalf("poll after subsystems = %q, want latched %q", stage, daemonStartStageCutover)
+	}
+	quiet.writeProgress(daemonStartStageCutoverRecovered)
+	quiet.writeProgress(wssplash.StageServer)
+	quiet.writeProgress(wssplash.StageIndex)
+	if stage, seq := quiet.successorProgress(); stage != daemonStartStageCutoverRecovered || seq != 7 {
+		t.Fatalf("poll after quick server/index = (%q, %d), want latched (%q, 7)", stage, seq, daemonStartStageCutoverRecovered)
+	}
+
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	defer pw.Close()
+	s := &daemonStartServe{
+		ctx:    context.Background(),
+		dir:    t.TempDir(),
+		output: pw,
+		serveCommand: func([]string, dashboardServeHooks) int {
+			return 0
+		},
+	}
+	s.writeProgress(daemonStartStageCutoverRecovered)
+	if stage, _ := s.successorProgress(); stage != daemonStartStageCutoverRecovered {
+		t.Fatalf("pre-spawn poll = %q, want %q", stage, daemonStartStageCutoverRecovered)
+	}
+	if err := s.spawn(wsdashboard.DaemonArgs(0, false, 123)); err != nil {
+		t.Fatal(err)
+	}
+	if stage, seq := s.successorProgress(); stage != "" || seq != 0 {
+		t.Fatalf("poll after new spawn = (%q, %d), want cleared (\"\", 0)", stage, seq)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	select {
+	case code := <-s.done:
+		if code != 0 {
+			t.Fatalf("fake serve code = %d, want 0", code)
+		}
+	case <-ctx.Done():
+		t.Fatalf("fake serve did not finish: %v", ctx.Err())
+	}
+	s.writeProgress(daemonStartStageCutover)
+	if stage, seq := s.successorProgress(); stage != daemonStartStageCutover || seq != 1 {
+		t.Fatalf("poll in new spawn after cutover = (%q, %d), want (%q, 1)", stage, seq, daemonStartStageCutover)
+	}
+}
+
+// The real prepare release seam is synchronous: when the release call
+// returns having granted admission, the admitted flag is already stored
+// (and the running-done guard already reports the serve), so an
+// observer ending immediately afterwards cannot exit over the admitted
+// successor. A denied release returns with no admission, and an
+// unlaunched serve never reports running.
+func TestDaemonServePrepareReleaseAdmitsSynchronously(t *testing.T) {
+	newServe := func() (*daemonStartServe, chan struct{}) {
+		t.Helper()
+		pr, pw, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { pr.Close(); pw.Close() })
+		releaseServe := make(chan struct{})
+		s := &daemonStartServe{
+			ctx:    context.Background(),
+			dir:    t.TempDir(),
+			output: pw,
+			serveCommand: func(_ []string, hooks dashboardServeHooks) int {
+				if hooks.admission != nil && !hooks.admission() {
+					return 0
+				}
+				<-releaseServe
+				return 0
+			},
+		}
+		return s, releaseServe
+	}
+	waitCode := func(s *daemonStartServe, want int) {
+		t.Helper()
+		wstestutil.Wait(t, "serve finished", func() (bool, string) {
+			return s.finished.Load(), fmt.Sprint(s.admitted.Load())
+		})
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		select {
+		case code := <-s.done:
+			if code != want {
+				t.Fatalf("serve code = %d, want %d", code, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("serve completion did not arrive: %v", ctx.Err())
+		}
+	}
+
+	t.Run("granted release admits before it returns", func(t *testing.T) {
+		s, releaseServe := newServe()
+		release, err := s.prepare(wsdashboard.DaemonArgs(0, false, 123))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := release(true); err != nil {
+			t.Fatal(err)
+		}
+		if !s.admitted.Load() {
+			t.Fatal("granted release returned before the admitted flag was stored")
+		}
+		if done, ok := s.admittedRunningDone(); !ok || done != s.done {
+			t.Fatalf("admittedRunningDone after granted release = (%v, %v), want running serve", done, ok)
+		}
+		// The hasOutput outcome branch consults the same guard.
+		if !s.hasOutput() {
+			t.Fatal("fixture serve lost its output")
+		}
+		close(releaseServe)
+		waitCode(s, 0)
+	})
+
+	t.Run("denied release admits nothing and cannot hang", func(t *testing.T) {
+		s, _ := newServe()
+		release, err := s.prepare(wsdashboard.DaemonArgs(0, false, 123))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := release(false); err != nil {
+			t.Fatal(err)
+		}
+		if s.admitted.Load() {
+			t.Fatal("denied release stored admission")
+		}
+		if _, ok := s.admittedRunningDone(); ok {
+			t.Fatal("denied serve reported running; starter would hang or be killed waiting")
+		}
+		waitCode(s, 0)
+	})
+
+	t.Run("unlaunched serve never reports running", func(t *testing.T) {
+		s := &daemonStartServe{}
+		if _, ok := s.admittedRunningDone(); ok {
+			t.Fatal("unlaunched serve reported running")
+		}
+	})
 }
 
 // An admitted in-process serve that is still running keeps the starter

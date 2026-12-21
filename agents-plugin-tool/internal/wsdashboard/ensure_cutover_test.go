@@ -391,7 +391,7 @@ func TestEnsureWaitGuidanceReusesSuccessorFailureWithoutCensus(t *testing.T) {
 			if tc.known {
 				opts.SuccessorFailure = func() error { return activeErr }
 			}
-			outcome, err := ensureWaitUnavailable(opts, hooks, io.Discard)
+			outcome, err := ensureWaitUnavailable(context.Background(), opts, hooks, io.Discard)
 			if outcome != OutcomeUnavailable || err == nil || !errors.Is(err, tc.wantIs) {
 				t.Fatalf("guidance = (%s, %v), want %v", outcome, err, tc.wantIs)
 			}
@@ -410,4 +410,168 @@ func TestEnsureWaitGuidanceReusesSuccessorFailureWithoutCensus(t *testing.T) {
 			}
 		})
 	}
+}
+
+// While an admitted in-process successor is still inside its cutover
+// phase (latched "cutover" progress, no failure recorded yet), and
+// while the observer context has already ended, the failed-wait
+// guidance must not repeat the classification census: the successor's
+// own locked scan is in flight and a second scan would duplicate it
+// (and race its writes). Typed classification is preserved for a
+// recorded failure and for a normally-expired detached wait.
+func TestEnsureWaitGuidanceSkipsCensusWhileSuccessorInFlight(t *testing.T) {
+	activeErr := fmt.Errorf("holder child is still running: %w", ErrCutoverHoldersActive)
+	newHooks := func(calls *atomic.Int32) holderCutoverStartHooks {
+		return holderCutoverStartHooks{
+			preflight: func(context.Context, string) error {
+				calls.Add(1)
+				return activeErr
+			},
+		}.normalize()
+	}
+	assertGeneric := func(t *testing.T, outcome Outcome, err error) {
+		t.Helper()
+		if outcome != OutcomeUnavailable || err == nil ||
+			!strings.Contains(err.Error(), "successor did not become ready") ||
+			!strings.Contains(err.Error(), "restart the original owner") ||
+			errors.Is(err, ErrCutoverHoldersActive) || errors.Is(err, ErrCutoverRecordsUnresolved) {
+			t.Fatalf("guidance = (%s, %v), want generic precommit guidance without typed census class", outcome, err)
+		}
+	}
+
+	t.Run("admitted cutover in progress skips census", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestMinorFloor(t, dir, "0.55\n")
+		var censusCalls atomic.Int32
+		opts := EnsureOptions{
+			Dir:              dir,
+			Version:          "0.56.0-dev",
+			SuccessorFailure: func() error { return nil },
+			SuccessorProgress: func() (string, uint64) {
+				return successorStageCutover, 3
+			},
+		}
+		outcome, err := ensureWaitUnavailable(context.Background(), opts, newHooks(&censusCalls), io.Discard)
+		assertGeneric(t, outcome, err)
+		if censusCalls.Load() != 0 {
+			t.Fatalf("census calls = %d, want 0 while admitted cutover is in progress", censusCalls.Load())
+		}
+	})
+
+	t.Run("ended observer context skips census", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestMinorFloor(t, dir, "0.55\n")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var censusCalls atomic.Int32
+		opts := EnsureOptions{Dir: dir, Version: "0.56.0-dev"}
+		outcome, err := ensureWaitUnavailable(ctx, opts, newHooks(&censusCalls), io.Discard)
+		assertGeneric(t, outcome, err)
+		if censusCalls.Load() != 0 {
+			t.Fatalf("census calls = %d, want 0 after the observer ended", censusCalls.Load())
+		}
+	})
+
+	t.Run("recorded failure still wins over in-flight signals", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestMinorFloor(t, dir, "0.55\n")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var censusCalls atomic.Int32
+		opts := EnsureOptions{
+			Dir:              dir,
+			Version:          "0.56.0-dev",
+			SuccessorFailure: func() error { return activeErr },
+			SuccessorProgress: func() (string, uint64) {
+				return successorStageCutover, 3
+			},
+		}
+		outcome, err := ensureWaitUnavailable(ctx, opts, newHooks(&censusCalls), io.Discard)
+		if outcome != OutcomeUnavailable || !errors.Is(err, ErrCutoverHoldersActive) {
+			t.Fatalf("guidance = (%s, %v), want typed recorded failure", outcome, err)
+		}
+		if censusCalls.Load() != 0 {
+			t.Fatalf("census calls = %d, want 0 with a recorded failure", censusCalls.Load())
+		}
+	})
+}
+
+// A detached successor (no progress callback) known to cross the floor
+// or resume a pending recovery gets one bounded deadline covering
+// drain + cutover + startup; handoff re-arms only the remaining
+// cutover+startup span. Detection reads only the floor/intent markers.
+func TestWaitForSuccessorBudgetDetachedCutoverPhase(t *testing.T) {
+	now := time.Unix(0, 0)
+	startup := 10 * time.Second
+	cutover := time.Minute
+
+	t.Run("draining budget covers all three phases", func(t *testing.T) {
+		b := newSuccessorWaitBudgetDetachedCutover(now, startup, true, cutover)
+		wantDeadline := now.Add(SuccessorLockWait + cutover + startup)
+		if !b.deadline.Equal(wantDeadline) {
+			t.Fatalf("deadline = %v, want %v", b.deadline, wantDeadline)
+		}
+		if reason := b.observeStage(now.Add(SuccessorLockWait-1*time.Second), false, ""); reason != "" {
+			t.Fatalf("during drain = %q, want no timeout", reason)
+		}
+		handoffAt := now.Add(SuccessorLockWait / 2)
+		if reason := b.observeStage(handoffAt, true, ""); reason != "" {
+			t.Fatalf("at handoff = %q, want no timeout", reason)
+		}
+		if rearmed := b.consumeRearm(); rearmed != cutover+startup {
+			t.Fatalf("handoff rearm = %s, want %s", rearmed, cutover+startup)
+		}
+		if want := handoffAt.Add(cutover + startup); !b.deadline.Equal(want) {
+			t.Fatalf("post-handoff deadline = %v, want %v", b.deadline, want)
+		}
+		if reason := b.observeStage(handoffAt.Add(cutover+startup-1*time.Second), false, ""); reason != "" {
+			t.Fatalf("inside cutover+startup span = %q, want no timeout", reason)
+		}
+		if reason := b.observeStage(handoffAt.Add(cutover+startup), false, ""); !strings.Contains(reason, "cutover timeout") {
+			t.Fatalf("expiry = %q, want cutover timeout", reason)
+		}
+	})
+
+	t.Run("absence budget is cutover plus startup", func(t *testing.T) {
+		b := newSuccessorWaitBudgetDetachedCutover(now, startup, false, cutover)
+		if want := now.Add(cutover + startup); !b.deadline.Equal(want) {
+			t.Fatalf("deadline = %v, want %v", b.deadline, want)
+		}
+		if reason := b.observeStage(now.Add(cutover+startup-time.Second), false, ""); reason != "" {
+			t.Fatalf("inside span = %q, want no timeout", reason)
+		}
+		if reason := b.observeStage(now.Add(cutover+startup), false, ""); !strings.Contains(reason, "cutover timeout") {
+			t.Fatalf("expiry = %q, want cutover timeout", reason)
+		}
+	})
+}
+
+func TestSuccessorCutoverPendingDetection(t *testing.T) {
+	t.Run("crossing candidate is pending", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestMinorFloor(t, dir, "0.55\n")
+		if !successorCutoverPending(EnsureOptions{Dir: dir, Version: "0.56.0-dev"}) {
+			t.Fatal("crossing candidate not detected as cutover-pending")
+		}
+	})
+	t.Run("post-crossing candidate without intent is not pending", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestMinorFloor(t, dir, "0.56\n")
+		if successorCutoverPending(EnsureOptions{Dir: dir, Version: "0.56.1"}) {
+			t.Fatal("post-crossing candidate without intent detected as pending")
+		}
+	})
+	t.Run("pending intent counts after the floor advanced", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestMinorFloor(t, dir, "0.56\n")
+		if err := writeHolderCutoverIntent(dir, holderCutoverIntent{
+			SchemaVersion: holderCutoverIntentSchemaVersion,
+			Floor:         "0.56", AgentIDs: []string{"alpha"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !successorCutoverPending(EnsureOptions{Dir: dir, Version: "0.56.1"}) {
+			t.Fatal("pending intent not detected")
+		}
+	})
 }

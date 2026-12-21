@@ -686,20 +686,32 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		printJSONOrFatal("daemon-start", result, nil)
 		fmt.Fprintf(os.Stderr, "ws-mcp daemon-start: %v\n", err)
 	} else if err != nil {
-		fatal("daemon-start", err)
+		if _, running := serving.admittedRunningDone(); running {
+			// An admitted in-process successor still owns this process:
+			// report the failure on stderr (the nonserving handshake
+			// order) but do not exit over it; the admitted-running
+			// guard below blocks on the serve instead, on every
+			// outcome branch (hasOutput or not).
+			fmt.Fprintf(os.Stderr, "ws-mcp daemon-start: %v\n", err)
+		} else {
+			fatal("daemon-start", err)
+		}
 	} else {
 		printJSONOrFatal("daemon-start", result, nil)
 	}
+	// An admitted in-process successor that is still running owns this
+	// process's lifetime on every outcome branch above (hasOutput pipe
+	// or direct print/fatal): the observer deadline (including this
+	// context) expiring must not kill a progressing post-handoff daemon
+	// by exiting, and returning would do the same. Block until the serve
+	// goroutine itself finishes and exit with its code. A finished,
+	// denied, or never-launched spawn reports not-running here and keeps
+	// the normal exit(1) / return below, so the starter can never hang
+	// on a serve that is not running.
+	if done, ok := serving.admittedRunningDone(); ok {
+		os.Exit(<-done)
+	}
 	if err != nil || outcome == wsdashboard.OutcomeUnavailable {
-		// An admitted in-process successor that is still running owns this
-		// process's lifetime: the observer deadline (including this
-		// context) expiring must not kill a progressing post-handoff daemon
-		// with os.Exit(1). Block until the serve goroutine itself finishes
-		// and exit with its code. A finished, denied, or never-launched
-		// spawn reports not-running here and keeps the normal exit(1).
-		if done, ok := serving.admittedRunningDone(); ok {
-			os.Exit(<-done)
-		}
 		os.Exit(1)
 	}
 }

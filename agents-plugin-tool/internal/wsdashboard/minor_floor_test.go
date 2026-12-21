@@ -560,12 +560,71 @@ func TestMinorFloor056DevAdvancementAnd055Lockout(t *testing.T) {
 		}
 		defer closeSpawned()
 
+		endpointBefore, err := os.ReadFile(filepath.Join(dir, endpointFileName))
+		if err != nil {
+			t.Fatal(err)
+		}
 		opts, logBuf := positiveEnsureOpts(dir, "0.56.0-dev", sp)
 		ctx, cancel := wstestutil.WaitContext(t)
 		defer cancel()
+		// The shared inProcessSpawner argument parser predates the
+		// --cutover-stop-holders flag, so strip it (after asserting
+		// Ensure propagated the consent) before delegating; the
+		// successor's real strict locked preflight still runs.
+		consentArgs := 0
+		spawn := opts.Spawn
+		opts.Spawn = func(args []string) error {
+			filtered := make([]string, 0, len(args))
+			for _, arg := range args {
+				if arg == "--cutover-stop-holders" {
+					consentArgs++
+					continue
+				}
+				filtered = append(filtered, arg)
+			}
+			return spawn(filtered)
+		}
+		// Without explicit consent a healthy prior-minor predecessor
+		// refuses as holders-active before any drain, spawn, or census:
+		// floor, endpoint, and the live predecessor stay untouched.
 		outcome, err := Ensure(ctx, opts)
+		if outcome != OutcomeUnavailable || !errors.Is(err, ErrCutoverHoldersActive) ||
+			errors.Is(err, ErrCutoverRecordsUnresolved) || strings.Count(err.Error(), cutoverStopHoldersHint) != 1 {
+			t.Fatalf("unconsented Ensure = (%s, %v), want typed holders-active refusal", outcome, err)
+		}
+		if got := readTestMinorFloor(t, dir); got != "0.55\n" {
+			t.Fatalf("floor after unconsented refusal = %q, want 0.55\\n untouched", got)
+		}
+		endpointAfter, err := os.ReadFile(filepath.Join(dir, endpointFileName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(endpointAfter) != string(endpointBefore) {
+			t.Fatalf("unconsented refusal mutated the predecessor endpoint")
+		}
+		sp.mu.Lock()
+		spawnCalls := len(sp.calls)
+		sp.mu.Unlock()
+		if spawnCalls != 0 {
+			t.Fatalf("unconsented refusal spawned %d successors", spawnCalls)
+		}
+		keepOldOpts := ensureOpts(dir, "0.55.8-dev", func([]string) error {
+			t.Fatal("unexpected spawn while the untouched predecessor runs")
+			return nil
+		})
+		if keepOutcome, keepErr := Ensure(ctx, keepOldOpts); keepErr != nil || keepOutcome != OutcomeRunning {
+			t.Fatalf("Ensure(0.55.8-dev after unconsented refusal) = (%s, %v), want running untouched predecessor", keepOutcome, keepErr)
+		}
+
+		// With explicit consent the same upgrade proceeds to replaced
+		// and the 0.56 floor then locks out 0.55.x (asserted below).
+		opts.CutoverStopHolders = true
+		outcome, err = Ensure(ctx, opts)
 		if err != nil || outcome != OutcomeReplaced {
 			t.Fatalf("Ensure(0.56.0-dev) = (%s, %v) (%s), want replaced", outcome, err, ensureFailureDetails(sp, logBuf))
+		}
+		if consentArgs != 1 {
+			t.Fatalf("consent propagated to successor spawn %d times, want 1", consentArgs)
 		}
 		waitDone(t, old)
 		if got := readTestMinorFloor(t, dir); got != "0.56\n" {

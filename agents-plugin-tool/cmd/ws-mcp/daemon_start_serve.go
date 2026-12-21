@@ -73,6 +73,14 @@ type daemonStartServe struct {
 	progressQueue  []wssplash.Event
 	lastStage      string
 	stageSeq       uint64
+	// cutoverStage latches only the holder-cutover phase reported to the
+	// starter's wait budgeting ("" -> "cutover" -> "cutover-recovered").
+	// Ordinary stages that follow quickly (metadata after cutover, server
+	// after cutover-recovered) must not overwrite it before the waiter
+	// polls, or the distinct cutover budget would almost never engage.
+	// It is reset by every launch; the forwarded wire stages are
+	// unaffected.
+	cutoverStage   string
 	outcomePending []byte
 	writerStarted  bool
 	writerNotify   chan struct{}
@@ -90,6 +98,11 @@ type daemonStartServe struct {
 	failureMu  sync.Mutex
 	startupErr error
 	cancel     context.CancelFunc
+
+	// serveCommand runs the in-process successor; nil means
+	// dashboardServeCommand. Tests substitute a fake through this seam so
+	// the real prepare/admission handshake is exercised end to end.
+	serveCommand func(args []string, hooks dashboardServeHooks) int
 }
 
 func (s *daemonStartServe) hasOutput() bool {
@@ -161,7 +174,11 @@ func (s *daemonStartServe) ensureWriterLocked() {
 // noteProgress records the latest startup stage for the starter's own
 // wait budgeting, independent of whether progress lines are being piped
 // to the caller. The sequence increases once per recorded stage so the
-// waiter can tell a fresh report from a stale one.
+// waiter can tell a fresh report from a stale one. The cutover stages
+// additionally latch into cutoverStage (monotonic per launch): a quick
+// "metadata" after "cutover" or "server" after "cutover-recovered"
+// updates lastStage/seq and the wire, but never the latched phase the
+// waiter's polling observes.
 func (s *daemonStartServe) noteProgress(stage string) {
 	if s == nil || stage == "" {
 		return
@@ -169,17 +186,31 @@ func (s *daemonStartServe) noteProgress(stage string) {
 	s.outputMu.Lock()
 	s.lastStage = stage
 	s.stageSeq++
+	switch stage {
+	case daemonStartStageCutover:
+		if s.cutoverStage == "" {
+			s.cutoverStage = stage
+		}
+	case daemonStartStageCutoverRecovered:
+		s.cutoverStage = stage
+	}
 	s.outputMu.Unlock()
 }
 
-// successorProgress reports the latest recorded startup stage and its
-// sequence, for wsdashboard.EnsureOptions.SuccessorProgress.
+// successorProgress reports the progress the starter's successor wait
+// budgets against, for wsdashboard.EnsureOptions.SuccessorProgress. Once
+// a cutover phase has been reported it wins over every later ordinary
+// stage until the next launch resets it; before any cutover stage it
+// reports the latest recorded stage as before.
 func (s *daemonStartServe) successorProgress() (string, uint64) {
 	if s == nil {
 		return "", 0
 	}
 	s.outputMu.Lock()
 	defer s.outputMu.Unlock()
+	if s.cutoverStage != "" {
+		return s.cutoverStage, s.stageSeq
+	}
 	return s.lastStage, s.stageSeq
 }
 
@@ -400,6 +431,13 @@ func (s *daemonStartServe) launch(args []string, admission func() bool) error {
 	done := s.done
 	s.admitted.Store(false)
 	s.finished.Store(false)
+	// A new launch starts with no recorded progress: the previous
+	// spawn's latched cutover phase must not leak into this wait.
+	s.outputMu.Lock()
+	s.lastStage = ""
+	s.stageSeq = 0
+	s.cutoverStage = ""
+	s.outputMu.Unlock()
 	serveAdmission := admission
 	if admission != nil {
 		serveAdmission = func() bool {
@@ -415,8 +453,12 @@ func (s *daemonStartServe) launch(args []string, admission func() bool) error {
 	}
 	// Ensure owns only the starter lifetime; the daemon runs until its normal
 	// signal/shutdown path completes, independently of Ensure's context.
+	serveCommand := s.serveCommand
+	if serveCommand == nil {
+		serveCommand = dashboardServeCommand
+	}
 	go func() {
-		code := dashboardServeCommand(
+		code := serveCommand(
 			append(append([]string(nil), args[1:]...), "--lock-wait", wsdashboard.SuccessorLockWait.String()),
 			dashboardServeHooks{
 				admission:    serveAdmission,
@@ -439,7 +481,22 @@ func (s *daemonStartServe) spawn(args []string) error { return s.launch(args, ni
 func (s *daemonStartServe) prepare(args []string) (func(bool) error, error) {
 	ready := make(chan struct{})
 	admit := make(chan bool, 1)
-	if err := s.launch(args, func() bool { close(ready); return <-admit }); err != nil {
+	// admittedAck closes in the admission receiver after it has stored
+	// the admitted flag, so a granted release cannot return before the
+	// starter that released it can observe the admission. Without the
+	// handshake the buffered admit send returned while the receiver had
+	// not yet run, and an observer ending at that moment saw
+	// admitted=false for a running successor and exited over it.
+	admittedAck := make(chan struct{})
+	if err := s.launch(args, func() bool {
+		close(ready)
+		allowed := <-admit
+		if allowed {
+			s.admitted.Store(true)
+		}
+		close(admittedAck)
+		return allowed
+	}); err != nil {
 		return nil, err
 	}
 	preflight, cancel := context.WithTimeout(s.ctx, 2*wsdashboard.DefaultStartWait)
@@ -462,7 +519,13 @@ func (s *daemonStartServe) prepare(args []string) (func(bool) error, error) {
 		return nil, fmt.Errorf("dashboard: successor exited before preflight (%d)", code)
 	}
 	var once sync.Once
-	return func(allow bool) error { once.Do(func() { admit <- allow }); return nil }, nil
+	// The release is synchronous: it hands the decision to the blocked
+	// admission receiver and waits until the receiver has recorded it.
+	// After ready the receiver is provably blocked on admit, so the ack
+	// always arrives; a denied decision acks with admitted still false,
+	// and no release exists at all for a spawn that never reached ready,
+	// so neither path can hang here or leave a phantom admission.
+	return func(allow bool) error { once.Do(func() { admit <- allow; <-admittedAck }); return nil }, nil
 }
 
 // Open the same diagnostic destination as SpawnDetached. Stdout is discarded
