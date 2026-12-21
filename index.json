@@ -464,7 +464,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-21T12:47:54Z"
+        "touched_at": "2026-12-21T12:48:25Z",
+        "impl": {
+          "branch": "impl/develop/slit-crux-gave"
+        }
       }
     },
     "261221-feat-spawn-cwd-mismatch-warnings-and-diagnostics": {
