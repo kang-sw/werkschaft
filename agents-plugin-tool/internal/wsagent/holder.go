@@ -270,22 +270,21 @@ func (h *holderChild) start(p *streamProcess, cmd *exec.Cmd) error {
 		RingSkip:         h.ringSkip,
 		RingPulse:        h.ringPulse,
 	}
-	if sh, ok := h.host.(wsholder.ShardHost); ok && h.shardKey != nil {
-		return h.startShard(sh, launchSpec, cmd)
+	var sh wsholder.ShardHost
+	shard := false
+	if host, ok := h.host.(wsholder.ShardHost); ok && h.shardKey != nil {
+		sh, shard = host, true
 	}
-	id, err := h.host.LaunchWith(launchSpec)
-	if err != nil {
-		return fmt.Errorf("start a session holder: %w", err)
-	}
-	return h.spawn(id, cmd)
+	return h.startFresh(sh, shard, launchSpec, cmd)
 }
 
-// shardAdmissionRetryable reports whether a failed shard start may bind this
+// shardAdmissionRetryable reports whether a failed fresh start may bind this
 // process to a fresh reservation. Only a definite pre-admission refusal, a
 // pre-spawn cancellation, or an authoritative pre-spawn reservation expiry is
-// retryable; ambiguous mutation outcomes and shutdown fences never are.
+// retryable; ambiguous mutation outcomes and shutdown fences never are. An
+// unknown holder is never retryable, even joined with a draining refusal.
 func shardAdmissionRetryable(err error, reserved bool) bool {
-	if err == nil || errors.Is(err, wsholder.ErrStopping) || errors.Is(err, errRunnerStopping) ||
+	if err == nil || errors.Is(err, wsholder.ErrStopping) || errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, errRunnerStopping) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
@@ -309,10 +308,16 @@ func shardAdmissionRetryable(err error, reserved bool) bool {
 // A sign-in can drain a reserved shard before Spawn admits the child, and an
 // unspawned reservation can expire. Only a confirmed pre-spawn refusal,
 // cancellation or authoritative expiry lets us bind this process to a fresh
-// reservation on tenant admission.
-func (h *holderChild) startShard(sh wsholder.ShardHost, spec wsholder.LaunchSpec, cmd *exec.Cmd) error {
+// reservation on tenant admission. The non-shard path shares the loop but
+// passes reserved=false to the classifier (reserved && shard below), so only
+// shard starts retry an authoritative expiry; credential generation is
+// resampled only for shard keys.
+func (h *holderChild) startFresh(sh wsholder.ShardHost, shard bool, spec wsholder.LaunchSpec, cmd *exec.Cmd) error {
 	const maxAttempts = 3
-	key := *h.shardKey
+	var key wsholder.ShardKey
+	if shard {
+		key = *h.shardKey
+	}
 	h.admissionEvents = new(sync.WaitGroup)
 	defer func() {
 		h.shardStartErr = nil
@@ -323,7 +328,7 @@ func (h *holderChild) startShard(sh wsholder.ShardHost, spec wsholder.LaunchSpec
 	for attempt := 1; ; attempt++ {
 		// Resample after the slot gate and on each retry, without raising
 		// the conversation's original sample used for auth refresh.
-		if h.slotCredGen != nil {
+		if shard && h.slotCredGen != nil {
 			key.CredGen = max(key.CredGen, h.slotCredGen(key.Harness, key.Slot))
 		}
 		if h.shardStartErr != nil {
@@ -331,7 +336,13 @@ func (h *holderChild) startShard(sh wsholder.ShardHost, spec wsholder.LaunchSpec
 				return err
 			}
 		}
-		id, launchErr := sh.LaunchShard(spec, key)
+		var id string
+		var launchErr error
+		if shard {
+			id, launchErr = sh.LaunchShard(spec, key)
+		} else {
+			id, launchErr = h.host.LaunchWith(spec)
+		}
 		reserved := launchErr == nil
 		err := launchErr
 		if err != nil {
@@ -339,7 +350,7 @@ func (h *holderChild) startShard(sh wsholder.ShardHost, spec wsholder.LaunchSpec
 		} else {
 			err = h.spawn(id, cmd)
 		}
-		if !shardAdmissionRetryable(err, reserved) {
+		if !shardAdmissionRetryable(err, reserved && shard) {
 			return err
 		}
 		// spawn removed the binding. Drain callbacks and the capture's

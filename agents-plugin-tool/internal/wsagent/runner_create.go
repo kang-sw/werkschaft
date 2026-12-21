@@ -956,6 +956,12 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 		spec.sessionConfig = c.sessionConfigProvider()
 	}
 	if !attach && spec.Holder != nil {
+		// Fresh holder starts observe runner cancellation between admission
+		// attempts through the existing shardStartErr hook; shard backends
+		// replace it with their own ctx.Err inside Start.
+		if spec.Holder.shardStartErr == nil {
+			spec.Holder.shardStartErr = ctx.Err
+		}
 		if adapter, ok := backend.(interface{ configureShard(*conv, StartSpec) }); ok {
 			adapter.configureShard(c, spec)
 		}
