@@ -450,6 +450,9 @@
     },
     "261221-bug-win-wslock-peers-handle-cache-deadlock": {
       "registered_at": "2026-12-21T04:53:47Z"
+    },
+    "261221-feat-compaction-summary-tag-envelope-and-diagnostics": {
+      "registered_at": "2026-12-21T07:55:14Z"
     }
   }
 }
