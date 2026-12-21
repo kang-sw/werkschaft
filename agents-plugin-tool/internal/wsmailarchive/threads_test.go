@@ -507,13 +507,179 @@ func TestSourceFoldersByReplyLookup(t *testing.T) {
 	if err != nil || len(folders) != 1 || folders[0].FolderExtID != "archive" {
 		t.Fatalf("parent-only folders = %+v, %v", folders, err)
 	}
-	// Unknown source: empty (fail-closed signal), no error.
-	folders, err = s.SourceFoldersByReply(ctx, "p1", "w1", "ghost", "ghost-thread")
-	if err != nil || folders == nil || len(folders) != 0 {
-		t.Fatalf("ghost folders = %+v, %v", folders, err)
+	// Unknown sources fail closed: neither reference resolves, so an
+	// empty folder set would be indistinguishable from a trusted deny.
+	if _, err := s.SourceFoldersByReply(ctx, "p1", "w1", "ghost", "ghost-thread"); !errors.Is(err, ErrInvalidThreadQuery) {
+		t.Fatalf("ghost refs err = %v, want ErrInvalidThreadQuery", err)
 	}
 	// Neither reference: caller error.
 	if _, err := s.SourceFoldersByReply(ctx, "p1", "w1", "", ""); !errors.Is(err, ErrInvalidThreadQuery) {
 		t.Fatalf("empty reply refs err = %v, want ErrInvalidThreadQuery", err)
+	}
+}
+
+// TestThreadListLargeFolderMixedPaging exercises SQL aggregate/order/
+// LIMIT paging over a larger folder mixing singleton (parentless),
+// explicit-root, and linked fallback threads: every thread must appear
+// exactly once across cursor pages, in both date and size order, with
+// fallback members merged into their root's summary.
+func TestThreadListLargeFolderMixedPaging(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	const singletons = 240
+	for i := 0; i < singletons; i++ {
+		id := fmt.Sprintf("s-%03d", i)
+		putThreadMessage(t, s, threadTestMessage(id, "inbox", int64(1000+i*1000)))
+	}
+	// Explicit thread: 3 rows, latest above every singleton.
+	for j, id := range []string{"exp-1", "exp-2", "exp-3"} {
+		m := threadTestMessage(id, "inbox", int64(241000+j*10))
+		m.ThreadRootID = "exp-thread"
+		putThreadMessage(t, s, m)
+	}
+	// Fallback thread: singleton root plus two linked replies in-folder.
+	putThreadMessage(t, s, threadTestMessage("fb-root", "inbox", 240500))
+	fb1 := threadTestMessage("fb-1", "inbox", 240600)
+	fb1.InReplyTo = "fb-root"
+	fb1.IsUnread = true
+	putThreadMessage(t, s, fb1)
+	fb2 := threadTestMessage("fb-2", "inbox", 242000)
+	fb2.InReplyTo = "fb-1"
+	fb2.MailMetaJSON = refsJSON("fb-root", "fb-1")
+	putThreadMessage(t, s, fb2)
+	// Unrelated linked orphans naming a missing parent in-folder.
+	o1 := threadTestMessage("orphan-1", "inbox", 243000)
+	o1.InReplyTo = "ghost-parent"
+	putThreadMessage(t, s, o1)
+
+	q := ThreadQuery{PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: "inbox", Limit: 7}
+	var got []string
+	byID := map[string]ThreadSummary{}
+	cursor := ""
+	for pages := 0; ; pages++ {
+		if pages > 1000 {
+			t.Fatalf("pagination did not terminate after %d threads", len(got))
+		}
+		pageQ := q
+		pageQ.Cursor = cursor
+		page, err := s.ListThreads(ctx, pageQ)
+		if err != nil {
+			t.Fatalf("ListThreads page %d: %v", pages, err)
+		}
+		for _, summary := range page.Threads {
+			if _, dup := byID[summary.ThreadID]; dup {
+				t.Fatalf("thread %q returned twice", summary.ThreadID)
+			}
+			byID[summary.ThreadID] = summary
+			got = append(got, summary.ThreadID)
+		}
+		cursor = page.NextCursor
+		if cursor == "" {
+			break
+		}
+	}
+	// Date desc: ghost-parent (243000) > fb-root (242000) > exp-thread
+	// (241020) > s-239 ... s-000; 240 singletons + 3 grouped threads.
+	want := []string{"ghost-parent", "fb-root", "exp-thread"}
+	for i := singletons - 1; i >= 0; i-- {
+		want = append(want, fmt.Sprintf("s-%03d", i))
+	}
+	if !equalStrings(got, want) {
+		t.Fatalf("date desc pages = %v..., want %v... (len got %d want %d)", got[:min(6, len(got))], want[:6], len(got), len(want))
+	}
+	if fb := byID["fb-root"]; fb.MessageCount != 3 || fb.UnreadCount != 1 || fb.Subject != fb2.Subject {
+		t.Fatalf("fallback summary = %+v, want merged 3-message thread rooted at fb-root", fb)
+	}
+	if exp := byID["exp-thread"]; exp.MessageCount != 3 || exp.Subject != "Subject exp-3" {
+		t.Fatalf("explicit summary = %+v", exp)
+	}
+	if orphan := byID["ghost-parent"]; orphan.MessageCount != 1 {
+		t.Fatalf("orphan summary = %+v", orphan)
+	}
+	fbMsgs, err := s.GetThreadMessages(ctx, ThreadQuery{PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: "inbox"}, "fb-root")
+	if err != nil || len(fbMsgs) != 3 || fbMsgs[0].ExtMsgID != "fb-root" || fbMsgs[2].ExtMsgID != "fb-2" {
+		t.Fatalf("fb-root detail = %+v, %v; want root plus linked replies oldest-first", fbMsgs, err)
+	}
+
+	// Size asc pages: all size-10 threads by thread ID, then the two
+	// size-30 grouped threads (exp-thread < fb-root).
+	sizeQ := q
+	sizeQ.SortBy = "size"
+	sizeQ.SortDir = "asc"
+	sizeQ.Limit = 11
+	var gotSize []string
+	cursor = ""
+	for pages := 0; ; pages++ {
+		if pages > 1000 {
+			t.Fatalf("size pagination did not terminate")
+		}
+		pageQ := sizeQ
+		pageQ.Cursor = cursor
+		page, err := s.ListThreads(ctx, pageQ)
+		if err != nil {
+			t.Fatalf("ListThreads size page %d: %v", pages, err)
+		}
+		gotSize = append(gotSize, threadIDs(page)...)
+		cursor = page.NextCursor
+		if cursor == "" {
+			break
+		}
+	}
+	if len(gotSize) != len(want) || gotSize[len(gotSize)-2] != "exp-thread" || gotSize[len(gotSize)-1] != "fb-root" {
+		t.Fatalf("size asc tail = %v (len %d), want exp-thread, fb-root last", gotSize[max(0, len(gotSize)-4):], len(gotSize))
+	}
+	// The size-10 group orders by thread ID asc: ghost-parent first.
+	if gotSize[0] != "ghost-parent" {
+		t.Fatalf("size asc head = %v", gotSize[:4])
+	}
+}
+
+// TestThreadDetailLinkedOnlyAndMissingRoot verifies detail expansion
+// follows reverse fallback edges anchored at the requested thread
+// (through other-folder intermediates and explicit members) and never
+// pulls in unrelated fallback threads sharing the folder, and that a
+// missing-parent root resolves as a thread of its own.
+func TestThreadDetailLinkedOnlyAndMissingRoot(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	// Explicit member in inbox; fallback intermediate in archive;
+	// fallback leaf back in inbox resolving through both.
+	first := threadTestMessage("tgt-1", "inbox", 1000)
+	first.ThreadRootID = "tgt"
+	putThreadMessage(t, s, first)
+	mid := threadTestMessage("tgt-mid", "archive", 2000)
+	mid.InReplyTo = "tgt-1"
+	putThreadMessage(t, s, mid)
+	leaf := threadTestMessage("tgt-2", "inbox", 3000)
+	leaf.InReplyTo = "tgt-mid"
+	putThreadMessage(t, s, leaf)
+
+	// Unrelated fallback noise in the same folder.
+	for i := 0; i < 40; i++ {
+		noise := threadTestMessage(fmt.Sprintf("noise-%02d", i), "inbox", int64(5000+i))
+		noise.InReplyTo = "noise-root-missing"
+		putThreadMessage(t, s, noise)
+	}
+
+	q := ThreadQuery{PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: "inbox"}
+	msgs, err := s.GetThreadMessages(ctx, q, "tgt")
+	if err != nil {
+		t.Fatalf("GetThreadMessages tgt: %v", err)
+	}
+	var ids []string
+	for _, m := range msgs {
+		ids = append(ids, m.ExtMsgID)
+	}
+	if !equalStrings(ids, []string{"tgt-1", "tgt-2"}) {
+		t.Fatalf("tgt detail ids = %v, want inbox members only via archive intermediate", ids)
+	}
+
+	// Missing-parent root: orphans naming it form the thread; the
+	// inbox scope keeps only the inbox orphan.
+	msgs, err = s.GetThreadMessages(ctx, q, "noise-root-missing")
+	if err != nil || len(msgs) != 40 {
+		t.Fatalf("missing-root detail = %d msgs, %v; want 40 inbox orphans", len(msgs), err)
 	}
 }

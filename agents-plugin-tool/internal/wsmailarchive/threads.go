@@ -30,13 +30,22 @@ import (
 //     parent chain resolves to the nearest missing parent ID, and a
 //     parentless message is its own root.
 //
-// Performance contract: summaries never select body columns
-// (plain_fallback, text_md, body_html_sanitized, recipients, attachment
-// lists). Messages carrying thread_root_id are aggregated in SQL
-// (GROUP BY the thread index); only thread_root_id='' candidates are
-// walked in Go, through indexed point lookups cached per query so each
-// distinct ancestor is fetched once however long shared chains are.
-// Detail loads full Message rows for the single requested thread only.
+// Performance contract (bounded Go residency throughout):
+//   - ListThreads groups explicit thread_root_id rows AND parentless/
+//     no-References singleton rows directly in SQL (thread ID is the
+//     stored root, else the message's own ID), aggregates, orders and
+//     keyset-pages in SQL, and only then loads the representatives of
+//     the returned page. Only linked fallback candidates (rows with
+//     neither a root nor a provably empty parent set) are streamed — in
+//     bounded batches — through the chain resolver into a TEMP mapping
+//     table the same aggregate joins, so typical mail pays no resolver
+//     calls and no per-message reads, and a large folder is never
+//     copied, mapped, or sorted in Go.
+//   - GetThreadMessages expands reverse chosen-parent edges from the
+//     requested thread only (thread_resolver.go's member collector);
+//     unrelated fallback rows are never loaded.
+//   - Summaries never select body columns (plain_fallback, text_md,
+//     body_html_sanitized, recipients, attachment lists).
 
 var (
 	// ErrInvalidThreadQuery rejects a thread/count/lookup query without an
@@ -227,233 +236,6 @@ func threadFromClause(useFTS bool) string {
 	return "mail_archive_messages m"
 }
 
-// parseReferences decodes the mail_meta References value extracted in SQL
-// (json_extract CAST AS TEXT): normally a JSON array of opaque IDs. A
-// bare string (a single reference, or an RFC-style space-separated list)
-// splits on whitespace; array scalars are stringified. Entries keep
-// their stored order; blank entries drop.
-func parseReferences(raw string) []string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	if strings.HasPrefix(raw, "[") {
-		var items []any
-		if err := json.Unmarshal([]byte(raw), &items); err != nil {
-			return nil
-		}
-		out := make([]string, 0, len(items))
-		for _, item := range items {
-			if text, ok := item.(string); ok {
-				if validID(text) {
-					out = append(out, text)
-				}
-			}
-		}
-		return out
-	}
-	if unquoted, err := strconv.Unquote(raw); err == nil {
-		raw = unquoted
-	}
-	var out []string
-	for _, text := range strings.Fields(raw) {
-		if validID(text) {
-			out = append(out, text)
-		}
-	}
-	return out
-}
-
-type threadNode struct {
-	found        bool
-	threadRootID string
-	inReplyTo    string
-	references   []string
-}
-
-// threadResolver walks in_reply_to chains inside one transaction. Node
-// lookups are cached (found or not) and fully resolved roots are cached
-// for every ID on a walked path, so a query touching many replies of one
-// long chain pays one indexed point lookup per distinct ancestor.
-type threadResolver struct {
-	ctx            context.Context
-	tx             *sql.Tx
-	pluginID       string
-	workspaceExtID string
-	nodes          map[string]threadNode
-	roots          map[string]string
-}
-
-func newThreadResolver(ctx context.Context, tx *sql.Tx, pluginID, workspaceExtID string) *threadResolver {
-	return &threadResolver{
-		ctx: ctx, tx: tx, pluginID: pluginID, workspaceExtID: workspaceExtID,
-		nodes: map[string]threadNode{}, roots: map[string]string{},
-	}
-}
-
-const threadNodeColumns = `thread_root_id, in_reply_to,
-	COALESCE(CAST(json_extract(mail_meta_json, '$.references') AS TEXT), '')`
-
-func (r *threadResolver) node(extMsgID string) (threadNode, error) {
-	if cached, ok := r.nodes[extMsgID]; ok {
-		return cached, nil
-	}
-	node := threadNode{}
-	var refsText string
-	err := r.tx.QueryRowContext(r.ctx,
-		`SELECT `+threadNodeColumns+` FROM mail_archive_messages
-		WHERE plugin_id = ? AND workspace_ext_id = ? AND ext_msg_id = ?`,
-		r.pluginID, r.workspaceExtID, extMsgID).Scan(&node.threadRootID, &node.inReplyTo, &refsText)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		r.nodes[extMsgID] = node
-		return node, nil
-	case err != nil:
-		return node, err
-	}
-	node.found = true
-	node.references = parseReferences(refsText)
-	r.nodes[extMsgID] = node
-	return node, nil
-}
-
-// priorityParents lists a node's candidate parents nearest-first:
-// in_reply_to, then References from last to first (the last entry is the
-// immediate ancestor when in_reply_to was synthesized from it at ingest),
-// de-duplicated byte-exact and excluding the node itself.
-func priorityParents(node threadNode, selfID string) []string {
-	var out []string
-	seen := map[string]struct{}{}
-	add := func(id string) {
-		if !validID(id) || id == selfID {
-			return
-		}
-		if _, dup := seen[id]; dup {
-			return
-		}
-		seen[id] = struct{}{}
-		out = append(out, id)
-	}
-	add(node.inReplyTo)
-	for i := len(node.references) - 1; i >= 0; i-- {
-		add(node.references[i])
-	}
-	return out
-}
-
-// resolve returns the thread root for startID (whose node the caller may
-// already hold from a candidate scan). Every ID on the walked path is
-// cached with the same root: the parent function is deterministic, and
-// the cycle rule below gives cycle members and their feeders one answer.
-func (r *threadResolver) resolve(startID string, start threadNode) (string, error) {
-	if root, ok := r.roots[startID]; ok {
-		return root, nil
-	}
-	var path []string
-	index := map[string]int{}
-	curID, cur := startID, start
-	var root string
-walk:
-	for {
-		switch {
-		case validID(cur.threadRootID):
-			root = cur.threadRootID
-			break walk
-		case indexOf(index, curID) >= 0:
-			root = minID(path[index[curID]:])
-			break walk
-		}
-		if cached, ok := r.roots[curID]; ok {
-			root = cached
-			break walk
-		}
-		index[curID] = len(path)
-		path = append(path, curID)
-		candidates := priorityParents(cur, curID)
-		foundNext := false
-		for _, candidate := range candidates {
-			next, err := r.node(candidate)
-			if err != nil {
-				return "", err
-			}
-			if next.found {
-				curID, cur, foundNext = candidate, next, true
-				break
-			}
-		}
-		if !foundNext {
-			if len(candidates) > 0 {
-				// Nearest missing parent is the root: siblings naming
-				// the same missing parent group together.
-				root = candidates[0]
-			} else {
-				root = curID
-			}
-			break walk
-		}
-	}
-	for _, id := range path {
-		r.roots[id] = root
-	}
-	return root, nil
-}
-
-func indexOf(index map[string]int, id string) int {
-	if at, ok := index[id]; ok {
-		return at
-	}
-	return -1
-}
-
-func minID(ids []string) string {
-	min := ids[0]
-	for _, id := range ids[1:] {
-		if id < min {
-			min = id
-		}
-	}
-	return min
-}
-
-type threadAggregate struct {
-	summary  ThreadSummary
-	maxEff   string // greatest canonical sort key among candidate rows
-	repEff   string // sort key of the representative (latest) slow row
-	repExtID string
-	fast     bool // has thread_root_id rows aggregated in SQL
-}
-
-func (a *threadAggregate) addSlow(eff, extID, sentAt, subject, senderName, senderEmail, senderExtID string, unread, size, hasAttach int64) {
-	a.summary.MessageCount++
-	a.summary.UnreadCount += unread
-	a.summary.TotalSizeBytes += size
-	if hasAttach != 0 {
-		a.summary.HasAttachments = true
-	}
-	if eff > a.maxEff {
-		a.maxEff = eff
-	}
-	if sentAt > a.summary.LatestSentAt {
-		a.summary.LatestSentAt = sentAt
-	}
-	if eff > a.repEff || (eff == a.repEff && extID > a.repExtID) {
-		a.repEff, a.repExtID = eff, extID
-		a.summary.Subject = subject
-		a.summary.SenderName = senderName
-		a.summary.SenderEmail = senderEmail
-		a.summary.SenderExtID = senderExtID
-	}
-}
-
-func aggregateOf(aggregates map[string]*threadAggregate, root string) *threadAggregate {
-	agg, ok := aggregates[root]
-	if !ok {
-		agg = &threadAggregate{summary: ThreadSummary{ThreadID: root}}
-		aggregates[root] = agg
-	}
-	return agg
-}
-
 // sortValue is the primary ordering value of a summary under sortBy:
 // the latest canonical sort key text for date, or the formatted total
 // size for size (kept textual so cursors share one encoding).
@@ -462,32 +244,6 @@ func (s ThreadSummary) sortValue(sortBy string) string {
 		return strconv.FormatInt(s.TotalSizeBytes, 10)
 	}
 	return s.LatestSortKeyText
-}
-
-// compareThreadOrder orders two (sort value, thread ID) pairs in the
-// query's direction: negative when a comes first. Size values compare
-// numerically; date values compare as canonical sort-key text.
-func compareThreadOrder(sortBy, sortDir, aValue, aID, bValue, bID string) int {
-	cmp := 0
-	if sortBy == "size" {
-		ai, _ := strconv.ParseInt(aValue, 10, 64)
-		bi, _ := strconv.ParseInt(bValue, 10, 64)
-		switch {
-		case ai < bi:
-			cmp = -1
-		case ai > bi:
-			cmp = 1
-		}
-	} else {
-		cmp = strings.Compare(aValue, bValue)
-	}
-	if cmp == 0 {
-		cmp = strings.Compare(aID, bID)
-	}
-	if sortDir == "asc" {
-		return cmp
-	}
-	return -cmp
 }
 
 type threadCursor struct {
@@ -529,10 +285,20 @@ func encodeThreadCursor(sortBy, sortDir string, s ThreadSummary) string {
 	return string(encoded)
 }
 
+// threadIDExprSQL is the SQL thread identity of one candidate row:
+// the stored root for explicit rows, the message's own ID for
+// singletons, and the pre-resolved TEMP mapping for linked fallback
+// rows. Mixing is exact: a fallback reply resolving to an explicit
+// root (or to a singleton in this folder) lands in that thread's SQL
+// group and merges by GROUP BY.
+const threadIDExprSQL = `(CASE WHEN ` + threadExplicitSQL + ` THEN m.thread_root_id WHEN ` + threadSingletonSQL +
+	` THEN m.ext_msg_id ELSE (SELECT fm.thread_id FROM ` + threadFallbackMapTable + ` fm WHERE fm.ext_msg_id = m.ext_msg_id) END)`
+
 // ListThreads returns one bounded page of thread summaries for the exact
 // folder scope and filters in q, ordered by the query's stable sort. The
-// summary scan reads only lightweight envelope columns; full bodies are
-// loaded solely by GetThreadMessages for one thread.
+// aggregate, ordering, keyset predicate and LIMIT all run in SQL; Go
+// holds at most the returned page (plus one probe row) and one bounded
+// batch of linked fallback candidates at a time.
 func (s *Store) ListThreads(ctx context.Context, q ThreadQuery) (ThreadPage, error) {
 	page := ThreadPage{Threads: []ThreadSummary{}}
 	n, err := normalizeThreadQuery(q, true)
@@ -554,120 +320,96 @@ func (s *Store) ListThreads(ctx context.Context, q ThreadQuery) (ThreadPage, err
 	from := threadFromClause(useFTS)
 
 	var pageSummaries []ThreadSummary
-	var aggregates map[string]*threadAggregate
 	err = s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
 		// Reset per-attempt outputs: withTx may replay fn on SQLITE_BUSY.
 		page.NextCursor = ""
-		aggregates = map[string]*threadAggregate{}
+		pageSummaries = nil
 
-		// Fast path: rows carrying thread_root_id aggregate in SQL.
-		fastArgs := append([]any{}, args...)
-		fastQuery := `SELECT m.thread_root_id, COUNT(*), COALESCE(SUM(m.is_unread), 0),
-			COALESCE(SUM(m.size_bytes), 0), COALESCE(MAX(m.has_attachments), 0),
-			MAX(` + effectiveSortKeySQL + `), MAX(m.sent_at)
-			FROM ` + from + ` WHERE ` + where + ` AND m.thread_root_id <> ''
-			GROUP BY m.thread_root_id`
-		fastRows, err := tx.QueryContext(shielded, fastQuery, fastArgs...)
-		if err != nil {
+		// Linked fallback candidates only: stream-resolve them into
+		// the TEMP map the aggregate below joins. Typical folders
+		// (explicit roots / singletons) stream zero rows here.
+		if _, err := populateThreadFallbackMap(shielded, tx, q.PluginID, q.WorkspaceExtID, from, where, args); err != nil {
 			return err
-		}
-		for fastRows.Next() {
-			agg := &threadAggregate{fast: true}
-			var hasAttach int64
-			if err := fastRows.Scan(&agg.summary.ThreadID, &agg.summary.MessageCount,
-				&agg.summary.UnreadCount, &agg.summary.TotalSizeBytes, &hasAttach,
-				&agg.maxEff, &agg.summary.LatestSentAt); err != nil {
-				fastRows.Close()
-				return err
-			}
-			agg.summary.HasAttachments = hasAttach != 0
-			aggregates[agg.summary.ThreadID] = agg
-		}
-		if err := fastRows.Err(); err != nil {
-			fastRows.Close()
-			return err
-		}
-		fastRows.Close()
-
-		// Slow path: thread_root_id='' candidates resolve by chain walk.
-		slowQuery := `SELECT m.ext_msg_id, m.in_reply_to,
-			COALESCE(CAST(json_extract(m.mail_meta_json, '$.references') AS TEXT), ''),
-			m.is_unread, m.size_bytes, m.has_attachments, ` + effectiveSortKeySQL + `,
-			m.sent_at, m.subject, m.sender_name, m.sender_email, m.sender_ext_id
-			FROM ` + from + ` WHERE ` + where + ` AND m.thread_root_id = ''`
-		slowRows, err := tx.QueryContext(shielded, slowQuery, args...)
-		if err != nil {
-			return err
-		}
-		resolver := newThreadResolver(shielded, tx, q.PluginID, q.WorkspaceExtID)
-		type slowRow struct {
-			node                                                              threadNode
-			extID, eff, sentAt, subject, senderName, senderEmail, senderExtID string
-			unread, size, hasAttach                                           int64
-		}
-		var slows []slowRow
-		for slowRows.Next() {
-			var row slowRow
-			var refsText string
-			if err := slowRows.Scan(&row.extID, &row.node.inReplyTo, &refsText, &row.unread,
-				&row.size, &row.hasAttach, &row.eff, &row.sentAt, &row.subject,
-				&row.senderName, &row.senderEmail, &row.senderExtID); err != nil {
-				slowRows.Close()
-				return err
-			}
-			row.node.references = parseReferences(refsText)
-			slows = append(slows, row)
-		}
-		if err := slowRows.Err(); err != nil {
-			slowRows.Close()
-			return err
-		}
-		slowRows.Close()
-		for _, row := range slows {
-			root, err := resolver.resolve(row.extID, row.node)
-			if err != nil {
-				return err
-			}
-			aggregateOf(aggregates, root).addSlow(row.eff, row.extID, row.sentAt,
-				row.subject, row.senderName, row.senderEmail, row.senderExtID,
-				row.unread, row.size, row.hasAttach)
 		}
 
-		// Merge aggregates, order totally, and cut the requested page.
-		ordered := make([]*threadAggregate, 0, len(aggregates))
-		for _, agg := range aggregates {
-			agg.summary.LatestSortKeyText = agg.maxEff
-			ordered = append(ordered, agg)
-		}
-		sort.Slice(ordered, func(i, j int) bool {
-			a, b := ordered[i].summary, ordered[j].summary
-			return compareThreadOrder(n.sortBy, n.sortDir,
-				a.sortValue(n.sortBy), a.ThreadID, b.sortValue(n.sortBy), b.ThreadID) < 0
-		})
-		start := 0
+		var sb strings.Builder
+		queryArgs := append([]any{}, args...)
+		sb.WriteString(`SELECT tid, message_count, unread_count, total_size, has_attachments, max_eff, max_sent FROM (
+			SELECT ` + threadIDExprSQL + ` AS tid, COUNT(*) AS message_count,
+				COALESCE(SUM(m.is_unread), 0) AS unread_count,
+				COALESCE(SUM(m.size_bytes), 0) AS total_size,
+				COALESCE(MAX(m.has_attachments), 0) AS has_attachments,
+				MAX(` + effectiveSortKeySQL + `) AS max_eff, MAX(m.sent_at) AS max_sent
+			FROM ` + from + ` WHERE ` + where + `
+			GROUP BY tid
+		) WHERE tid IS NOT NULL`)
 		if cursor != nil {
-			start = len(ordered)
-			for i, agg := range ordered {
-				sv := agg.summary.sortValue(n.sortBy)
-				if compareThreadOrder(n.sortBy, n.sortDir, sv, agg.summary.ThreadID, cursor.value, cursor.threadID) > 0 {
-					start = i
-					break
-				}
+			valueColumn := "max_eff"
+			var valueArg any = cursor.value
+			if n.sortBy == "size" {
+				valueColumn = "total_size"
+				sizeValue, _ := strconv.ParseInt(cursor.value, 10, 64)
+				valueArg = sizeValue
+			}
+			op := "<"
+			if n.sortDir == "asc" {
+				op = ">"
+			}
+			sb.WriteString(" AND (" + valueColumn + " " + op + " ? OR (" + valueColumn + " = ? AND tid " + op + " ?))")
+			queryArgs = append(queryArgs, valueArg, valueArg, cursor.threadID)
+		}
+		dir := "DESC"
+		if n.sortDir == "asc" {
+			dir = "ASC"
+		}
+		if n.sortBy == "size" {
+			sb.WriteString(" ORDER BY total_size " + dir + ", tid " + dir)
+		} else {
+			sb.WriteString(" ORDER BY max_eff " + dir + ", tid " + dir)
+		}
+		sb.WriteString(" LIMIT ?")
+		queryArgs = append(queryArgs, n.limit+1)
+
+		rows, err := tx.QueryContext(shielded, sb.String(), queryArgs...)
+		if err != nil {
+			return err
+		}
+		var summaries []ThreadSummary
+		for rows.Next() {
+			var summary ThreadSummary
+			var hasAttach int64
+			if err := rows.Scan(&summary.ThreadID, &summary.MessageCount, &summary.UnreadCount,
+				&summary.TotalSizeBytes, &hasAttach, &summary.LatestSortKeyText, &summary.LatestSentAt); err != nil {
+				rows.Close()
+				return err
+			}
+			summary.HasAttachments = hasAttach != 0
+			summaries = append(summaries, summary)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+
+		hasExtra := len(summaries) > n.limit
+		if hasExtra {
+			summaries = summaries[:n.limit]
+		}
+		for i := range summaries {
+			if err := fillThreadRepresentative(shielded, tx, from, where, args, &summaries[i]); err != nil {
+				return err
 			}
 		}
-		end := min(start+n.limit, len(ordered))
-		pageSummaries = make([]ThreadSummary, 0, end-start)
-		for _, agg := range ordered[start:end] {
-			if agg.fast {
-				if err := fillFastRepresentative(shielded, tx, q, from, where, args, agg); err != nil {
-					return err
-				}
-			}
-			pageSummaries = append(pageSummaries, agg.summary)
-		}
-		if end < len(ordered) && len(pageSummaries) > 0 {
+		pageSummaries = summaries
+		if hasExtra && len(pageSummaries) > 0 {
 			page.NextCursor = encodeThreadCursor(n.sortBy, n.sortDir, pageSummaries[len(pageSummaries)-1])
 		}
+		// The TEMP map is transaction-scoped scratch; drop it before
+		// commit so no connection-local state outlives the query.
+		_, _ = tx.ExecContext(shielded, `DROP TABLE IF EXISTS `+threadFallbackMapTable)
 		return nil
 	})
 	if err != nil {
@@ -680,31 +422,27 @@ func (s *Store) ListThreads(ctx context.Context, q ThreadQuery) (ThreadPage, err
 	return page, nil
 }
 
-// fillFastRepresentative loads the latest fast-path (thread_root_id)
-// candidate of one page thread and keeps whichever representative —
-// fast or slow — is latest by (canonical sort key, message ID).
-func fillFastRepresentative(ctx context.Context, tx *sql.Tx, q ThreadQuery, from, where string, args []any, agg *threadAggregate) error {
-	repArgs := append(append([]any{}, args...), agg.summary.ThreadID)
-	var eff, extID, sentAt, subject, senderName, senderEmail, senderExtID string
+// fillThreadRepresentative loads the latest candidate message of one
+// returned page thread — explicit rows for the root, the singleton row
+// itself, and linked fallback rows mapped to it in the TEMP table —
+// latest by (canonical sort key, message ID), matching the summary's
+// Subject/Sender* contract.
+func fillThreadRepresentative(ctx context.Context, tx *sql.Tx, from, where string, args []any, summary *ThreadSummary) error {
+	repArgs := append(append([]any{}, args...), summary.ThreadID, summary.ThreadID, summary.ThreadID)
+	var eff, repSentAt string
 	err := tx.QueryRowContext(ctx,
-		`SELECT `+effectiveSortKeySQL+`, m.ext_msg_id, m.sent_at, m.subject, m.sender_name, m.sender_email, m.sender_ext_id
-		FROM `+from+` WHERE `+where+` AND m.thread_root_id = ?
+		`SELECT `+effectiveSortKeySQL+`, m.sent_at, m.subject, m.sender_name, m.sender_email, m.sender_ext_id
+		FROM `+from+` WHERE `+where+` AND (
+			(`+threadExplicitSQL+` AND m.thread_root_id = ?)
+			OR (`+threadSingletonSQL+` AND m.ext_msg_id = ?)
+			OR EXISTS (SELECT 1 FROM `+threadFallbackMapTable+` fm WHERE fm.ext_msg_id = m.ext_msg_id AND fm.thread_id = ?)
+		)
 		ORDER BY `+effectiveSortKeySQL+` DESC, m.ext_msg_id DESC LIMIT 1`,
-		repArgs...).Scan(&eff, &extID, &sentAt, &subject, &senderName, &senderEmail, &senderExtID)
+		repArgs...).Scan(&eff, &repSentAt, &summary.Subject, &summary.SenderName, &summary.SenderEmail, &summary.SenderExtID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	if eff > agg.repEff || (eff == agg.repEff && extID > agg.repExtID) {
-		agg.repEff, agg.repExtID = eff, extID
-		agg.summary.Subject = subject
-		agg.summary.SenderName = senderName
-		agg.summary.SenderEmail = senderEmail
-		agg.summary.SenderExtID = senderExtID
-	}
-	return nil
+	return err
 }
 
 // GetThreadMessages returns the full Message rows of one thread within
@@ -712,6 +450,13 @@ func fillFastRepresentative(ctx context.Context, tx *sql.Tx, q ThreadQuery, from
 // by (canonical sort key, message ID) — conversation reading order,
 // independent of the list sort. An unknown thread, or an AIAllowedOnly
 // query without the folder opt-in assertion, returns an empty slice.
+//
+// Membership is expanded from the requested thread only: explicit
+// thread_root_id rows, the thread's own seed node and its ancestors,
+// and reverse chosen-parent edges for fallback replies anchored at any
+// of those (including the virtual missing-parent root). Unrelated
+// fallback rows in the folder are never loaded or resolved; full bodies
+// are fetched solely for member messages matching the scope filters.
 func (s *Store) GetThreadMessages(ctx context.Context, q ThreadQuery, threadID string) ([]Message, error) {
 	if !validID(threadID) {
 		return []Message{}, fmt.Errorf("%w: thread_id is required", ErrInvalidThreadQuery)
@@ -729,87 +474,42 @@ func (s *Store) GetThreadMessages(ctx context.Context, q ThreadQuery, threadID s
 	out := []Message{}
 	err = s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
 		out = []Message{}
-		var ids []string
-
-		fastArgs := append(append([]any{}, args...), threadID)
-		fastRows, err := tx.QueryContext(shielded,
-			`SELECT m.ext_msg_id FROM `+from+` WHERE `+where+` AND m.thread_root_id = ?`,
-			fastArgs...)
-		if err != nil {
-			return err
-		}
-		for fastRows.Next() {
-			var id string
-			if err := fastRows.Scan(&id); err != nil {
-				fastRows.Close()
-				return err
-			}
-			ids = append(ids, id)
-		}
-		if err := fastRows.Err(); err != nil {
-			fastRows.Close()
-			return err
-		}
-		fastRows.Close()
-
-		slowRows, err := tx.QueryContext(shielded,
-			`SELECT m.ext_msg_id, m.in_reply_to,
-				COALESCE(CAST(json_extract(m.mail_meta_json, '$.references') AS TEXT), '')
-			FROM `+from+` WHERE `+where+` AND m.thread_root_id = ''`, args...)
-		if err != nil {
-			return err
-		}
-		type slowRef struct {
-			node  threadNode
-			extID string
-		}
-		var slows []slowRef
-		for slowRows.Next() {
-			var row slowRef
-			var refsText string
-			if err := slowRows.Scan(&row.extID, &row.node.inReplyTo, &refsText); err != nil {
-				slowRows.Close()
-				return err
-			}
-			row.node.references = parseReferences(refsText)
-			slows = append(slows, row)
-		}
-		if err := slowRows.Err(); err != nil {
-			slowRows.Close()
-			return err
-		}
-		slowRows.Close()
 		resolver := newThreadResolver(shielded, tx, q.PluginID, q.WorkspaceExtID)
-		for _, row := range slows {
-			root, err := resolver.resolve(row.extID, row.node)
-			if err != nil {
-				return err
-			}
-			if root == threadID {
-				ids = append(ids, row.extID)
-			}
+		collector := newThreadMemberCollector(resolver, threadID)
+		// Explicit members anywhere in the workspace seed the reverse
+		// walk (their fallback descendants may live in this folder).
+		if err := collector.seedExplicitMembers(threadID); err != nil {
+			return err
+		}
+		// The thread's own message, when one carries this ID, plus its
+		// ancestors: they share its root (itself, a cycle minimum, a
+		// missing parent, or an explicit ancestor root). A root
+		// message carrying no thread_root_id joins through this too.
+		if err := collector.seedTargetNodes(); err != nil {
+			return err
+		}
+		// Reverse chosen-parent expansion, virtual frontier included:
+		// finds fallback descendants of every member and, for a
+		// missing-parent root, the orphans naming it directly.
+		if err := collector.expand(); err != nil {
+			return err
 		}
 
-		seen := map[string]struct{}{}
-		unique := make([]string, 0, len(ids))
-		for _, id := range ids {
-			if _, dup := seen[id]; dup {
-				continue
-			}
-			seen[id] = struct{}{}
-			unique = append(unique, id)
+		memberIDs := make([]string, 0, len(collector.members))
+		for id := range collector.members {
+			memberIDs = append(memberIDs, id)
 		}
-		for start := 0; start < len(unique); start += folderRoleBatchSize {
-			end := min(start+folderRoleBatchSize, len(unique))
-			batch := unique[start:end]
-			fetchArgs := make([]any, 0, len(batch)+2)
-			fetchArgs = append(fetchArgs, q.PluginID, q.WorkspaceExtID)
+		sort.Strings(memberIDs)
+		for start := 0; start < len(memberIDs); start += folderRoleBatchSize {
+			end := min(start+folderRoleBatchSize, len(memberIDs))
+			batch := memberIDs[start:end]
+			fetchArgs := append([]any{}, args...)
 			for _, id := range batch {
 				fetchArgs = append(fetchArgs, id)
 			}
 			rows, err := tx.QueryContext(shielded,
-				`SELECT `+messageColumns+` FROM mail_archive_messages
-				WHERE plugin_id = ? AND workspace_ext_id = ? AND ext_msg_id IN (`+placeholders(len(batch))+`)`,
+				`SELECT `+messageColumns+` FROM `+from+`
+				WHERE `+where+` AND m.ext_msg_id IN (`+placeholders(len(batch))+`)`,
 				fetchArgs...)
 			if err != nil {
 				return err
@@ -826,7 +526,9 @@ func (s *Store) GetThreadMessages(ctx context.Context, q ThreadQuery, threadID s
 				rows.Close()
 				return err
 			}
-			rows.Close()
+			if err := rows.Close(); err != nil {
+				return err
+			}
 		}
 		sort.Slice(out, func(i, j int) bool {
 			a, b := out[i].CanonicalSortKeyText(), out[j].CanonicalSortKeyText()
@@ -867,96 +569,4 @@ func (s *Store) FolderCounts(ctx context.Context, folder Folder) (FolderCounts, 
 		return FolderCounts{}, err
 	}
 	return counts, nil
-}
-
-// SourceFoldersByReply is the narrow pre-draft authorization lookup: the
-// distinct folders (sorted, de-duplicated) holding the source messages a
-// reply draft references, found by indexed point/range seeks only — the
-// exact in_reply_to message, the exact reply_thread_id message, and
-// every folder holding messages whose stored thread_root_id equals
-// reply_thread_id or the thread_root_id stored on either of those
-// messages. It deliberately does not walk in_reply_to chains across
-// folders (that reverse expansion has no index and would widen with
-// scope size); callers performing per-folder agent opt-in checks must
-// fail closed on an empty result and check every returned folder.
-func (s *Store) SourceFoldersByReply(ctx context.Context, pluginID, workspaceExtID, inReplyTo, replyThreadID string) ([]Folder, error) {
-	if !validID(pluginID) || !validID(workspaceExtID) {
-		return []Folder{}, fmt.Errorf("%w: plugin_id and workspace_ext_id are required", ErrInvalidThreadQuery)
-	}
-	hasParent, hasThread := validID(inReplyTo), validID(replyThreadID)
-	if !hasParent && !hasThread {
-		return []Folder{}, fmt.Errorf("%w: in_reply_to or reply_thread_id is required", ErrInvalidThreadQuery)
-	}
-	out := []Folder{}
-	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
-		out = []Folder{}
-		folders := map[string]Folder{}
-		roots := map[string]struct{}{}
-		addFolder := func(folderExtID string) {
-			if !validID(folderExtID) {
-				return
-			}
-			folders[folderExtID] = Folder{PluginID: pluginID, WorkspaceExtID: workspaceExtID, FolderExtID: folderExtID}
-		}
-		lookupMessage := func(extMsgID string) error {
-			var folderExtID, threadRootID string
-			err := tx.QueryRowContext(shielded,
-				`SELECT folder_ext_id, thread_root_id FROM mail_archive_messages
-				WHERE plugin_id = ? AND workspace_ext_id = ? AND ext_msg_id = ?`,
-				pluginID, workspaceExtID, extMsgID).Scan(&folderExtID, &threadRootID)
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			addFolder(folderExtID)
-			if validID(threadRootID) {
-				roots[threadRootID] = struct{}{}
-			}
-			return nil
-		}
-		if hasParent {
-			if err := lookupMessage(inReplyTo); err != nil {
-				return err
-			}
-		}
-		if hasThread {
-			roots[replyThreadID] = struct{}{}
-			if err := lookupMessage(replyThreadID); err != nil {
-				return err
-			}
-		}
-		for root := range roots {
-			rows, err := tx.QueryContext(shielded,
-				`SELECT DISTINCT folder_ext_id FROM mail_archive_messages
-				WHERE plugin_id = ? AND workspace_ext_id = ? AND thread_root_id = ?`,
-				pluginID, workspaceExtID, root)
-			if err != nil {
-				return err
-			}
-			for rows.Next() {
-				var folderExtID string
-				if err := rows.Scan(&folderExtID); err != nil {
-					rows.Close()
-					return err
-				}
-				addFolder(folderExtID)
-			}
-			if err := rows.Err(); err != nil {
-				rows.Close()
-				return err
-			}
-			rows.Close()
-		}
-		for _, folder := range folders {
-			out = append(out, folder)
-		}
-		sort.Slice(out, func(i, j int) bool { return out[i].FolderExtID < out[j].FolderExtID })
-		return nil
-	})
-	if err != nil {
-		return []Folder{}, err
-	}
-	return out, nil
 }
