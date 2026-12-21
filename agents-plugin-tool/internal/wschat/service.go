@@ -224,13 +224,28 @@ func (s *Service) prepareSend(ctx context.Context, plugin string, p *SendParams)
 }
 
 // Send performs one user-requested attempt; retries reuse client_msg_id.
+//
+// A SendMailDraft call carries a private mailDraftStreamAuth in ctx.
+// It is stripped from every context handed to the adapter runtime and
+// stays disarmed there; Send arms it (binds the exact committed target
+// message ID) only for the host-side upsert/reconcile phases below, so
+// the archive sink can transfer exactly this Send's streamed draft
+// attachments to exactly this Send's committed message. General
+// (non-draft) Sends carry no holder and behave exactly as before,
+// including the post-success completion context: the WithoutCancel
+// shield is scoped to draft sends.
 func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendResult, error) {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
 	if p.ClientMsgID == "" {
 		p.ClientMsgID = "cmsg_" + uuid.NewString()
 	}
-	data, err := s.prepareSend(ctx, plugin, &p)
+	draftAuth := mailDraftStreamAuthFrom(ctx)
+	if draftAuth != nil && !draftAuth.usableFor(plugin, p) {
+		draftAuth = nil
+	}
+	callCtx := stripMailDraftStreamAuth(ctx)
+	data, err := s.prepareSend(callCtx, plugin, &p)
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -265,7 +280,10 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 		// archive work has landed: an earlier attempt whose hook failed
 		// left a durable pending receipt, and this retry must drive it
 		// (from current shared data) before reporting the same-id
-		// success — without re-sending to the adapter.
+		// success — without re-sending to the adapter. A draft retry
+		// binds its streamed-attachment authorization to this exact
+		// committed row before reconciling.
+		draftAuth.bind(existing.ExtMsgID)
 		if err := s.reconcileCommittedMailArchive(ctx, plugin, p.WorkspaceID, p.ConversationExtID, existing.ExtMsgID); err != nil {
 			return SendResult{}, err
 		}
@@ -281,7 +299,7 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 		reconcileCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 	} else {
-		err = s.runtime.Call(ctx, plugin, MethodMsgSend, p, &result)
+		err = s.runtime.Call(callCtx, plugin, MethodMsgSend, p, &result)
 	}
 	if err == nil && (result.ExtMsgID == "" || strings.HasPrefix(result.ExtMsgID, "pending:") || result.TsMs < 0 || len(result.SortKey) > 128 || result.ClientMsgID != "" && result.ClientMsgID != p.ClientMsgID) {
 		err = invalid("invalid msg/send reply")
@@ -291,6 +309,15 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 	}
 	if err != nil {
 		failure := err
+		// Draft sends: a cancellation landing during the RPC must not
+		// strand a remotely-committed echo behind a cancelled-context
+		// reconcile. General sends keep the pre-existing failure-path
+		// cleanup above unchanged.
+		if draftAuth != nil && reconcileCtx.Err() != nil {
+			var cancel context.CancelFunc
+			reconcileCtx, cancel = context.WithTimeout(context.WithoutCancel(reconcileCtx), 2*time.Second)
+			defer cancel()
+		}
 		// An authoritative echo can commit even when the RPC response is lost.
 		// It resolves the pending attempt, so do not announce a failed bubble.
 		if msg, ok, lookupErr := s.CommittedMessage(reconcileCtx, plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID); lookupErr != nil {
@@ -301,7 +328,11 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 			// archive hook may have failed (which is one way the RPC
 			// reply was lost). Do not report success while that work is
 			// still pending; a same-id retry reconciles it. The row is
-			// committed remotely, so it is never marked failed.
+			// committed remotely, so it is never marked failed. A draft
+			// send binds its streamed-attachment authorization to this
+			// exact echo row before reconciling — never earlier, while
+			// the adapter could still see the holder.
+			draftAuth.bind(msg.ExtMsgID)
 			if err := s.reconcileCommittedMailArchive(reconcileCtx, plugin, p.WorkspaceID, p.ConversationExtID, msg.ExtMsgID); err != nil {
 				return echo, err
 			}
@@ -333,13 +364,18 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 	// (upsert + archive hook) even if the caller cancelled while the RPC
 	// was in flight, mirroring the failure-path cleanup window above.
 	// Without this shield a late cancel strands a remotely-sent message
-	// behind a cancelled-context admission failure.
+	// behind a cancelled-context admission failure. The shield is
+	// scoped to draft sends (draftAuth present); general Sends keep
+	// their original ctx behavior exactly. The draft authorization is
+	// bound to the returned target ID before the upsert so the archive
+	// hook inside it sees the armed holder.
 	completionCtx := ctx
-	if ctx.Err() != nil {
+	if draftAuth != nil && ctx.Err() != nil {
 		var cancel context.CancelFunc
 		completionCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 	}
+	draftAuth.bind(result.ExtMsgID)
 	applied, err := s.cache.UpsertIf(completionCtx, plugin, wsext.CacheUpsertParams{Mode: wsext.CacheUpsertModeDelta, Records: []wsext.CacheUpsertRecord{record("chat.message", targetKey(MessageTarget{p.ConversationTarget, result.ExtMsgID}), data)}}, func(ctx context.Context, tx *sql.Tx) (bool, error) {
 		var count int
 		err := tx.QueryRowContext(ctx, `SELECT count(*) FROM chat_messages WHERE plugin_id=? AND workspace_ext_id=? AND conversation_ext_id=? AND client_msg_id=? AND delivery_state='committed'`, plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID).Scan(&count)
@@ -353,7 +389,8 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 		// this call's hook phase archived nothing. The echo's own hook
 		// may have failed after its commit; reconcile any pending
 		// archive work for the authoritative committed row (not the RPC
-		// reply's identity) before reporting success.
+		// reply's identity) before reporting success. Re-bind the draft
+		// authorization to that authoritative row first.
 		target := result.ExtMsgID
 		if msg, ok, lookupErr := s.CommittedMessage(completionCtx, plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID); lookupErr != nil {
 			err = lookupErr
@@ -361,6 +398,7 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 			if ok {
 				target = msg.ExtMsgID
 			}
+			draftAuth.bind(target)
 			err = s.reconcileCommittedMailArchive(completionCtx, plugin, p.WorkspaceID, p.ConversationExtID, target)
 		}
 	}

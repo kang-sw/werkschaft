@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsmailarchive"
@@ -48,18 +49,152 @@ import (
 //
 // Attachment routing: regular payloads within the legacy blob cap go
 // through the capped shared BlobStore (the historical Chat path). A
-// canonical oversized regular attachment (>25 MiB) to an adapter
-// negotiating mail_archive_stream is streamed from the archive into a
-// private temporary file under the blob staging dir — the same
-// path lifecycle as the inbound 1A staging (host-created 0600 file,
-// random name, adapter reads it during the RPC, host removes it when
-// Send returns) — and referenced by its archive SHA-256, never by
+// regular attachment the capped path cannot carry — above
+// DefaultBlobMaxSizeBytes, or above a lower custom BlobStore cap — to
+// an adapter negotiating mail_archive_stream is streamed from the
+// archive into a private temporary file under the blob staging dir —
+// the same path lifecycle as the inbound 1A staging (host-created 0600
+// file, random name, adapter reads it during the RPC, host removes it
+// when Send returns) — and referenced by its archive SHA-256, never by
 // path, in permanent records. The same oversized attachment to an
 // adapter without that capability fails before any adapter call with
 // ErrMailDraftStreamUpgradeRequired (retryable by upgrading the
 // adapter; the draft is untouched).
+//
+// Streamed-attachment authorization: the archive sink may transfer a
+// draft-owned blob to the sent-message owner only under a private,
+// per-Send mailDraftStreamAuth carried in the Send context. The holder
+// is created here, starts disarmed, and is stripped from every context
+// handed to the adapter runtime; Send arms it (binds it to the exact
+// committed target message ID) only after the adapter replies, for the
+// host upsert/reconcile that follows. Unsolicited adapter records —
+// sync deliveries and echoes that arrive without this holder — can
+// never adopt a draft's bytes by declaring its SHA-256, however the
+// record is shaped.
 
 const mailDraftClientMsgPrefix = "maildraft_"
+
+// mailDraftStreamAuth is the private per-Send capability that authorizes
+// the mail archive sink to transfer exactly the streamed attachments
+// this Send staged from one precise draft to the one committed message
+// this Send produced. It travels only in host-side contexts created by
+// SendMailDraft/Send: it is stripped from contexts handed to the
+// adapter runtime (see stripMailDraftStreamAuth) and stays disarmed
+// until Send binds it to the returned/committed target message ID after
+// the RPC. The sink grants nothing for a record that does not match
+// plugin, workspace, conversation, client_msg_id, target ID, SHA-256
+// and declared size exactly — an adapter echo or sync record carrying
+// a draft's hash gains nothing from it.
+type mailDraftStreamAuth struct {
+	pluginID          string
+	workspaceID       string
+	conversationExtID string
+	draftID           string
+	clientMsgID       string
+	entries           map[string]int64 // streamed SHA-256 -> authoritative size
+
+	mu             sync.Mutex
+	armed          bool
+	targetExtMsgID string
+}
+
+type mailDraftStreamAuthContextKey struct{}
+
+func withMailDraftStreamAuth(ctx context.Context, auth *mailDraftStreamAuth) context.Context {
+	return context.WithValue(ctx, mailDraftStreamAuthContextKey{}, auth)
+}
+
+func mailDraftStreamAuthFrom(ctx context.Context) *mailDraftStreamAuth {
+	if ctx == nil {
+		return nil
+	}
+	auth, _ := ctx.Value(mailDraftStreamAuthContextKey{}).(*mailDraftStreamAuth)
+	return auth
+}
+
+// mailDraftStreamAuthStripContext hides the auth holder from a context
+// handed to the adapter runtime while preserving cancellation and all
+// other values: the capability is never held over runtime calls.
+type mailDraftStreamAuthStripContext struct{ context.Context }
+
+func (c mailDraftStreamAuthStripContext) Value(key any) any {
+	if _, ok := key.(mailDraftStreamAuthContextKey); ok {
+		return nil
+	}
+	return c.Context.Value(key)
+}
+
+func stripMailDraftStreamAuth(ctx context.Context) context.Context {
+	if mailDraftStreamAuthFrom(ctx) == nil {
+		return ctx
+	}
+	return mailDraftStreamAuthStripContext{Context: ctx}
+}
+
+func (a *mailDraftStreamAuth) addStreamed(sha string, size int64) {
+	if a.entries == nil {
+		a.entries = map[string]int64{}
+	}
+	a.entries[sha] = size
+}
+
+// bind arms the holder for exactly one committed target message ID.
+// Send calls it only after the adapter reply (or a committed echo /
+// existing committed row) has identified the target.
+func (a *mailDraftStreamAuth) bind(targetExtMsgID string) {
+	if a == nil || targetExtMsgID == "" {
+		return
+	}
+	a.mu.Lock()
+	a.armed = true
+	a.targetExtMsgID = targetExtMsgID
+	a.mu.Unlock()
+}
+
+// usableFor reports whether this holder describes this exact Send call
+// (same plugin, scope, conversation and revision-bound client identity).
+func (a *mailDraftStreamAuth) usableFor(plugin string, p SendParams) bool {
+	return a != nil && a.pluginID == plugin && a.workspaceID == p.WorkspaceID &&
+		a.conversationExtID == p.ConversationExtID && a.clientMsgID != "" &&
+		a.clientMsgID == p.ClientMsgID
+}
+
+// authorize reports whether ctx's holder grants the streamed transfer
+// for one attachment of one record. expectedSize is the host-staged
+// authoritative size. sizeMismatch means the holder otherwise matches
+// this exact Send but the record declared a false size: the sink must
+// fail BEFORE any grant. A zero declared size (omitted) is tolerated
+// like the legacy owned-blob path — the authoritative size comes from
+// the holder/store, never from the record.
+func (a *mailDraftStreamAuth) authorize(pluginID string, owner wsmailarchive.Owner, conversationExtID, clientMsgID, sha string, declaredSize int64) (expectedSize int64, granted bool, sizeMismatch bool) {
+	if a == nil {
+		return 0, false, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.armed || a.targetExtMsgID == "" || owner.ExtMsgID != a.targetExtMsgID ||
+		pluginID != a.pluginID || owner.PluginID != a.pluginID ||
+		owner.WorkspaceExtID != a.workspaceID ||
+		conversationExtID != a.conversationExtID || clientMsgID != a.clientMsgID {
+		return 0, false, false
+	}
+	want, ok := a.entries[sha]
+	if !ok {
+		return 0, false, false
+	}
+	if declaredSize != 0 && declaredSize != want {
+		return want, false, true
+	}
+	return want, true, false
+}
+
+// isAttachmentTooLarge reports a capped-BlobStore too-large rejection
+// (an upfront size_hint refusal from Prepare, or the equivalent commit
+// guard), as opposed to any other staging failure.
+func isAttachmentTooLarge(err error) bool {
+	ext, ok := wsext.ParseExtError(err)
+	return ok && ext.Code == wsext.ErrCodeAttachmentTooLarge
+}
 
 // ErrMailDraftStreamUpgradeRequired reports an oversized regular draft
 // attachment whose adapter cannot receive it: the legacy blob path is
@@ -336,6 +471,15 @@ func (s *Service) SendMailDraft(ctx context.Context, in SendMailDraftInput) (Sen
 		}
 	}()
 	s.sweepStaleMailoutStaging()
+	// Private per-Send streamed-attachment authorization: created here,
+	// disarmed, and stripped from every runtime-bound context by Send.
+	// Entries are added only for attachments this call actually stages
+	// through the streamed path, at their authoritative archive sizes.
+	streamAuth := &mailDraftStreamAuth{
+		pluginID: in.PluginID, workspaceID: in.WorkspaceID,
+		conversationExtID: target.ConversationExtID, draftID: in.DraftID,
+		clientMsgID: params.ClientMsgID, entries: map[string]int64{},
+	}
 	for _, ref := range atts {
 		blob, owned, err := store.LookupBlob(ctx, got.Draft.Owner(), ref.SHA256)
 		if err != nil {
@@ -361,17 +505,34 @@ func (s *Service) SendMailDraft(ctx context.Context, in SendMailDraftInput) (Sen
 				return SendMailDraftResult{}, err
 			}
 			stagedPaths = append(stagedPaths, staged.Path)
+			streamAuth.addStreamed(staged.SHA256, staged.SizeBytes)
 			params.Attachments = append(params.Attachments, staged)
 			continue
 		}
 		staged, err := s.stageMailDraftAttachment(ctx, in.PluginID, got.Draft.Owner(), ref, limits.MaxAttachmentBytes)
 		if err != nil {
-			return SendMailDraftResult{}, err
+			// A lower custom BlobStore cap (below the negotiated
+			// adapter maximum, already enforced above) rejects
+			// Prepare upfront: a stream-capable adapter receives
+			// the same bytes through the streamed path instead.
+			// Legacy adapters keep the explicit too-large error.
+			// Chat/general Send never takes this branch.
+			if !caps[wsext.CapabilityMailArchiveStream] || !isAttachmentTooLarge(err) {
+				return SendMailDraftResult{}, err
+			}
+			streamed, serr := s.stageMailDraftAttachmentStreamed(ctx, got.Draft.Owner(), ref)
+			if serr != nil {
+				return SendMailDraftResult{}, serr
+			}
+			stagedPaths = append(stagedPaths, streamed.Path)
+			streamAuth.addStreamed(streamed.SHA256, streamed.SizeBytes)
+			params.Attachments = append(params.Attachments, streamed)
+			continue
 		}
 		params.Attachments = append(params.Attachments, staged)
 	}
 
-	result, err := s.Send(ctx, in.PluginID, params)
+	result, err := s.Send(withMailDraftStreamAuth(ctx, streamAuth), in.PluginID, params)
 	if err != nil {
 		return SendMailDraftResult{}, err
 	}

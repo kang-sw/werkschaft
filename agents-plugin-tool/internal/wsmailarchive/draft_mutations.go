@@ -487,15 +487,26 @@ func (s *Store) SettleDraftSent(ctx context.Context, pluginID, workspaceExtID, d
 }
 
 // ReuseDraftBlobForMessage adds a message-owner reference to an
-// already-archived blob that a draft in the same plugin/workspace scope
-// owns, returning its authoritative metadata. This is the host-side
-// transfer for a streamed draft send: the bytes were committed under
-// the draft owner, and the sent message (a different owner) inherits
-// the same SHA-256 content without re-streaming. A hash owned only
-// outside the scope, or by no draft, grants nothing (false, nil);
-// cross-scope hashes never resolve.
-func (s *Store) ReuseDraftBlobForMessage(ctx context.Context, newOwner Owner, sha string) (Blob, bool, error) {
-	if !newOwner.Valid() || newOwner.DraftID != "" {
+// already-archived blob that one precise draft owns, returning its
+// authoritative metadata. This is the host-side transfer for a streamed
+// draft send: the bytes were committed under the draft owner, and the
+// sent message (a different owner) inherits the same SHA-256 content
+// without re-streaming.
+//
+// The grant is exact, never ambient: draftOwner must name the one
+// originating draft in the same plugin/workspace scope as newOwner, the
+// blob must be a current attachment of that draft (a hash any other
+// draft in scope owns — including one retained only by an undo snapshot
+// — grants nothing), and expectedSize must equal the archived blob size.
+// Every check runs inside the transaction BEFORE the message-owner
+// reference is inserted, so a wrong draft, an undo-only hash, or a false
+// expected size leaves no grant behind (false, nil). Scope mismatches
+// and malformed owners are caller errors (ErrInvalidOwner).
+func (s *Store) ReuseDraftBlobForMessage(ctx context.Context, newOwner Owner, draftOwner Owner, sha string, expectedSize int64) (Blob, bool, error) {
+	if !newOwner.Valid() || newOwner.DraftID != "" || !draftOwner.Valid() ||
+		draftOwner.DraftID == "" || draftOwner.ExtMsgID != "" ||
+		draftOwner.PluginID != newOwner.PluginID ||
+		draftOwner.WorkspaceExtID != newOwner.WorkspaceExtID || expectedSize < 0 {
 		return Blob{}, false, ErrInvalidOwner
 	}
 	normalized, ok := normalizeSHA(sha)
@@ -512,14 +523,38 @@ func (s *Store) ReuseDraftBlobForMessage(ctx context.Context, newOwner Owner, sh
 			}
 			return err
 		}
-		var owned int
-		if err := tx.QueryRowContext(shielded,
-			`SELECT count(*) FROM mail_draft_blobs db JOIN mail_drafts d ON d.draft_id = db.draft_id
-			 WHERE db.sha256 = ? AND d.plugin_id = ? AND d.workspace_ext_id = ?`,
-			normalized, newOwner.PluginID, newOwner.WorkspaceExtID).Scan(&owned); err != nil {
+		// Size is validated before any grant: a false declared size
+		// must not leave a message-owner reference behind.
+		if blob.SizeBytes != expectedSize {
+			return nil
+		}
+		// Precise ownership: the blob must be held by the named draft
+		// AND listed among its current attachments. Undo-retained
+		// hashes live in mail_draft_blobs too, but are not current
+		// attachments and grant nothing here.
+		var attachmentsJSON string
+		err := tx.QueryRowContext(shielded,
+			`SELECT d.attachments_json FROM mail_drafts d JOIN mail_draft_blobs db ON db.draft_id = d.draft_id
+			 WHERE d.draft_id = ? AND d.plugin_id = ? AND d.workspace_ext_id = ? AND db.sha256 = ?`,
+			draftOwner.DraftID, draftOwner.PluginID, draftOwner.WorkspaceExtID, normalized).Scan(&attachmentsJSON)
+		if err != nil {
+			if err == sql.ErrNoRows {
+				return nil
+			}
 			return err
 		}
-		if owned == 0 {
+		atts, err := parseAttachments(Draft{AttachmentsJSON: attachmentsJSON})
+		if err != nil {
+			return err
+		}
+		current := false
+		for _, att := range atts {
+			if !att.ExternalLink && att.SHA256 == normalized {
+				current = true
+				break
+			}
+		}
+		if !current {
 			return nil
 		}
 		if err := insertBlobRefTx(shielded, tx, newOwner, normalized); err != nil {

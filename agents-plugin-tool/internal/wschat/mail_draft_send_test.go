@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsmailarchive"
@@ -382,4 +383,314 @@ func TestMailDraftSendNilBlobStoreFailsClosed(t *testing.T) {
 	if intact, gerr := svc.GetMailDraft(ctx, mailTestPlugin, "w", created.DraftID); gerr != nil || intact.Revision != updated.Revision {
 		t.Fatalf("draft must be untouched: %+v err=%v", intact, gerr)
 	}
+}
+
+// commitDraftEcho lands an authoritative adapter echo for a streamed
+// draft attachment directly in the shared cache, the way a sync/echo
+// delivery would (no Send context, hence no draft authorization).
+func commitDraftEcho(t *testing.T, cache *wsext.CacheStore, clientMsgID, extMsgID string, blob wsmailarchive.Blob, declaredSize int64) {
+	t.Helper()
+	echo := mailMessageRecord("sent", extMsgID, map[string]any{
+		"client_msg_id": clientMsgID,
+		"ts_ms":         int64(1700000001000),
+		"attachments": []any{map[string]any{
+			"ext_ref": "mailarchive:" + blob.SHA256, "sha256": blob.SHA256,
+			"filename": "big.bin", "mime": "application/octet-stream", "size_bytes": declaredSize,
+		}},
+	})
+	if _, err := cache.Upsert(context.Background(), mailTestPlugin, wsext.CacheUpsertParams{Records: []wsext.CacheUpsertRecord{echo}}); err != nil && !errors.Is(err, ErrMailAttachmentUnavailable) {
+		t.Errorf("echo upsert err = %v, want attachment-unavailable (row still commits)", err)
+	}
+}
+
+// Lost RPC response with a committed echo: the echo's own hook ran
+// without any draft authorization and correctly granted nothing; the
+// Send echo path then binds this Send's authorization to the echo row
+// and reconciles — the streamed draft blob transfers to exactly that
+// message, the draft settles, and the adapter was called once.
+func TestMailDraftSendLostResponseEchoReconcilesStreamedAttachment(t *testing.T) {
+	svc, runtime, cache, archive, _ := mailDraftFixture(t)
+	ctx := context.Background()
+	id, revision, blob := oversizedMailDraft(t, svc, archive)
+
+	calls := 0
+	runtime.handle = func(method string, in, out any) error {
+		if method != MethodMsgSend {
+			return nil
+		}
+		calls++
+		params := in.(SendParams)
+		commitDraftEcho(t, cache, params.ClientMsgID, "srv-echo", blob, blob.SizeBytes)
+		return errors.New("response lost")
+	}
+
+	result, err := svc.SendMailDraft(ctx, SendMailDraftInput{
+		PluginID: mailTestPlugin, WorkspaceID: "w", DraftID: id, ExpectedRevision: revision,
+	})
+	if err != nil || result.ExtMsgID != "srv-echo" {
+		t.Fatalf("lost-response echo send = %+v err=%v, want srv-echo", result, err)
+	}
+	if calls != 1 {
+		t.Fatalf("adapter sends = %d, want 1", calls)
+	}
+	msg, found, err := archive.GetMessage(ctx, mailTestPlugin, "w", "srv-echo")
+	if err != nil || !found || len(msg.Attachments) != 1 || msg.Attachments[0].SHA256 != blob.SHA256 || msg.Attachments[0].SizeBytes != blob.SizeBytes {
+		t.Fatalf("archived echo = %+v found=%v err=%v, want streamed attachment", msg, found, err)
+	}
+	if owned, err := archive.BlobOwnedBy(ctx, wsmailarchive.Owner{PluginID: mailTestPlugin, WorkspaceExtID: "w", ExtMsgID: "srv-echo"}, blob.SHA256); err != nil || !owned {
+		t.Fatalf("echo message must own the transferred blob: owned=%v err=%v", owned, err)
+	}
+	if _, err := svc.GetMailDraft(ctx, mailTestPlugin, "w", id); !errors.Is(err, ErrMailDraftNotFound) {
+		t.Fatalf("settled draft get = %v, want not found", err)
+	}
+}
+
+// An echo declaring a false size for the streamed draft blob fails
+// the authorized reconcile BEFORE any grant: no message-owner
+// reference is inserted, no envelope is archived, and the draft is
+// left untouched at its revision for a conscious retry.
+func TestMailDraftSendEchoFalseSizeGrantsNothing(t *testing.T) {
+	svc, runtime, cache, archive, _ := mailDraftFixture(t)
+	ctx := context.Background()
+	id, revision, blob := oversizedMailDraft(t, svc, archive)
+
+	runtime.handle = func(method string, in, out any) error {
+		if method != MethodMsgSend {
+			return nil
+		}
+		params := in.(SendParams)
+		commitDraftEcho(t, cache, params.ClientMsgID, "srv-echo-false", blob, blob.SizeBytes+1)
+		return reply(out, SendResult{ExtMsgID: "srv-echo-false", TsMs: 1700000001000, ClientMsgID: params.ClientMsgID})
+	}
+
+	_, err := svc.SendMailDraft(ctx, SendMailDraftInput{
+		PluginID: mailTestPlugin, WorkspaceID: "w", DraftID: id, ExpectedRevision: revision,
+	})
+	if !errors.Is(err, ErrMailAttachmentUnavailable) || !strings.Contains(err.Error(), "size_bytes") {
+		t.Fatalf("false-size echo send err = %v, want size_bytes mismatch", err)
+	}
+	if owned, err := archive.BlobOwnedBy(ctx, wsmailarchive.Owner{PluginID: mailTestPlugin, WorkspaceExtID: "w", ExtMsgID: "srv-echo-false"}, blob.SHA256); err != nil || owned {
+		t.Fatalf("false-size echo must grant nothing: owned=%v err=%v", owned, err)
+	}
+	if _, found, err := archive.GetMessage(ctx, mailTestPlugin, "w", "srv-echo-false"); err != nil || found {
+		t.Fatalf("false-size echo archived: found=%v err=%v", found, err)
+	}
+	if intact, gerr := svc.GetMailDraft(ctx, mailTestPlugin, "w", id); gerr != nil || intact.Revision != revision {
+		t.Fatalf("draft must be untouched after false-size echo: %+v err=%v", intact, gerr)
+	}
+}
+
+// Scoped retry against an existing committed row: the first attempt
+// dies at the archive hook (sink archive unavailable), leaving the
+// durable receipt and the unsettled draft. After reopening with a
+// live archive, the same-revision SendMailDraft dedups the committed
+// row (no second adapter send) and its fresh per-Send authorization
+// reconciles the streamed attachment onto that exact message.
+func TestMailDraftSendStreamedRetryAfterArchiveOutage(t *testing.T) {
+	cacheDir, archiveDir := t.TempDir(), t.TempDir()
+	ctx := context.Background()
+
+	svc, runtime, cache, blobs, archive := openMailSendPhase(t, cacheDir, archiveDir, false)
+	// The sink archive is down for this phase, so even the folder
+	// declaration's hook fails closed — but its shared row still
+	// commits, which is all ComposeTarget needs.
+	if _, err := cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{Records: []wsext.CacheUpsertRecord{mailConvRecord("sent", "sent")}}); !errors.Is(err, ErrMailArchiveUnavailable) {
+		t.Fatalf("folder seed err = %v, want archive unavailable", err)
+	}
+	id, revision, blob := oversizedMailDraft(t, svc, archive)
+	runtime.handle = func(_ string, in, out any) error {
+		params := in.(SendParams)
+		return reply(out, SendResult{ExtMsgID: "srv-retry", TsMs: 1700000001000, ClientMsgID: params.ClientMsgID})
+	}
+	if _, err := svc.SendMailDraft(ctx, SendMailDraftInput{
+		PluginID: mailTestPlugin, WorkspaceID: "w", DraftID: id, ExpectedRevision: revision,
+	}); !errors.Is(err, ErrMailArchiveUnavailable) {
+		t.Fatalf("outage send err = %v, want archive unavailable", err)
+	}
+	if got := mailSendCalls(runtime); got != 1 {
+		t.Fatalf("adapter sends during outage = %d, want 1", got)
+	}
+
+	blobs.Close()
+	if err := cache.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	svc2, runtime2, _, _, archive2 := openMailSendPhase(t, cacheDir, archiveDir, true)
+	runtime2.handle = func(_ string, _, _ any) error {
+		return errors.New("adapter must not be re-sent")
+	}
+	result, err := svc2.SendMailDraft(ctx, SendMailDraftInput{
+		PluginID: mailTestPlugin, WorkspaceID: "w", DraftID: id, ExpectedRevision: revision,
+	})
+	if err != nil || result.ExtMsgID != "srv-retry" {
+		t.Fatalf("retry send = %+v err=%v, want srv-retry", result, err)
+	}
+	if got := mailSendCalls(runtime2); got != 0 {
+		t.Fatalf("adapter re-sends on retry = %d, want 0", got)
+	}
+	msg, found, err := archive2.GetMessage(ctx, mailTestPlugin, "w", "srv-retry")
+	if err != nil || !found || len(msg.Attachments) != 1 || msg.Attachments[0].SHA256 != blob.SHA256 || msg.Attachments[0].SizeBytes != blob.SizeBytes {
+		t.Fatalf("archived retry = %+v found=%v err=%v, want streamed attachment", msg, found, err)
+	}
+	if _, err := svc2.GetMailDraft(ctx, mailTestPlugin, "w", id); !errors.Is(err, ErrMailDraftNotFound) {
+		t.Fatalf("settled retry draft get = %v, want not found", err)
+	}
+}
+
+// A BlobStore configured with a lower custom cap (1 MiB here) rejects
+// a 2 MiB attachment at Prepare even though it is below the 25 MiB
+// default: a stream-capable adapter receives it through the streamed
+// fallback instead, with the same private staging lifecycle and
+// archive transfer as oversized sends.
+func TestMailDraftSendLowerBlobCapFallsBackToStream(t *testing.T) {
+	svc, runtime, archive := lowerCapMailDraftFixture(t, true)
+	ctx := context.Background()
+	id, revision, blob := lowerCapMailDraft(t, svc, archive)
+
+	var stagedPath string
+	runtime.handle = func(method string, in, out any) error {
+		if method != MethodMsgSend {
+			return nil
+		}
+		params := in.(SendParams)
+		if len(params.Attachments) != 1 {
+			t.Errorf("attachments = %d, want 1", len(params.Attachments))
+			return nil
+		}
+		a := params.Attachments[0]
+		stagedPath = a.Path
+		if a.BlobID != "" || a.SHA256 != blob.SHA256 || a.SizeBytes != blob.SizeBytes {
+			t.Errorf("fallback attachment = %+v, want streamed sha ref without blob_id", a)
+		}
+		f, err := os.Open(a.Path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		h := sha256.New()
+		if _, err := io.Copy(h, f); err != nil {
+			return err
+		}
+		if got := hex.EncodeToString(h.Sum(nil)); got != blob.SHA256 {
+			t.Errorf("fallback staged sha = %s, want %s", got, blob.SHA256)
+		}
+		return reply(out, SendResult{ExtMsgID: "srv-lowcap", TsMs: 1700000001000, ClientMsgID: params.ClientMsgID})
+	}
+
+	result, err := svc.SendMailDraft(ctx, SendMailDraftInput{
+		PluginID: mailTestPlugin, WorkspaceID: "w", DraftID: id, ExpectedRevision: revision,
+	})
+	if err != nil || result.ExtMsgID != "srv-lowcap" {
+		t.Fatalf("lower-cap fallback send = %+v err=%v, want srv-lowcap", result, err)
+	}
+	if _, err := os.Stat(stagedPath); !os.IsNotExist(err) {
+		t.Fatalf("fallback temp file must be removed after send, stat err = %v", err)
+	}
+	msg, found, err := archive.GetMessage(ctx, mailTestPlugin, "w", "srv-lowcap")
+	if err != nil || !found || len(msg.Attachments) != 1 || msg.Attachments[0].SHA256 != blob.SHA256 {
+		t.Fatalf("archived fallback = %+v found=%v err=%v, want streamed attachment", msg, found, err)
+	}
+	if _, err := svc.GetMailDraft(ctx, mailTestPlugin, "w", id); !errors.Is(err, ErrMailDraftNotFound) {
+		t.Fatalf("fallback settled draft get = %v, want not found", err)
+	}
+}
+
+// The same lower-cap attachment to an adapter without
+// mail_archive_stream keeps the explicit too-large rejection before
+// any adapter call; the draft stays untouched.
+func TestMailDraftSendLowerBlobCapLegacyAdapterFailsClosed(t *testing.T) {
+	svc, runtime, archive := lowerCapMailDraftFixture(t, false)
+	ctx := context.Background()
+	id, revision, _ := lowerCapMailDraft(t, svc, archive)
+
+	calls := 0
+	runtime.handle = func(method string, in, out any) error {
+		calls++
+		return nil
+	}
+	_, err := svc.SendMailDraft(ctx, SendMailDraftInput{
+		PluginID: mailTestPlugin, WorkspaceID: "w", DraftID: id, ExpectedRevision: revision,
+	})
+	if err == nil || !strings.Contains(err.Error(), "ATTACHMENT_TOO_LARGE") {
+		t.Fatalf("lower-cap legacy send err = %v, want ATTACHMENT_TOO_LARGE", err)
+	}
+	if calls != 0 {
+		t.Fatalf("lower-cap legacy send reached adapter %d times, want 0", calls)
+	}
+	if left := mailoutStagingFiles(t, svc); len(left) != 0 {
+		t.Fatalf("lower-cap legacy send leaked staged files: %v", left)
+	}
+	if intact, gerr := svc.GetMailDraft(ctx, mailTestPlugin, "w", id); gerr != nil || intact.Revision != revision {
+		t.Fatalf("draft must be untouched after lower-cap rejection: %+v err=%v", intact, gerr)
+	}
+}
+
+func lowerCapMailDraftFixture(t *testing.T, stream bool) (*Service, *serviceRuntime, *wsmailarchive.Store) {
+	t.Helper()
+	ctx := context.Background()
+	cacheDir := t.TempDir()
+	cache, err := wsext.OpenCache(cacheDir, wsext.CacheOptions{CheckpointIdle: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cache.Close() })
+	archive, err := wsmailarchive.Open(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = archive.Close() })
+	blobs, err := wsext.NewBlobStore(cacheDir, wsext.BlobStoreOptions{Cache: cache, MaxSizeBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(blobs.Close)
+	if err := RegisterWithMailArchive(ctx, cache, nil, nil, nil, archive, blobs); err != nil {
+		t.Fatal(err)
+	}
+	caps := CapabilityNames()
+	if !stream {
+		legacy := caps[:0]
+		for _, c := range caps {
+			if c != wsext.CapabilityMailArchiveStream {
+				legacy = append(legacy, c)
+			}
+		}
+		caps = legacy
+	}
+	runtime := &serviceRuntime{snap: wsext.PluginSnapshot{Enabled: true, Running: true, Capabilities: caps}}
+	svc := NewService(cache, runtime, blobs, Options{
+		Now:         func() time.Time { return time.UnixMilli(1700000000000) },
+		MailArchive: archive,
+	})
+	upsertBatch(ctx, t, cache, mailTestPlugin, mailConvRecord("sent", "sent"))
+	return svc, runtime, archive
+}
+
+func lowerCapMailDraft(t *testing.T, svc *Service, archive *wsmailarchive.Store) (string, int64, wsmailarchive.Blob) {
+	t.Helper()
+	ctx := context.Background()
+	created, err := svc.CreateMailDraft(ctx, CreateMailDraftInput{
+		PluginID: mailTestPlugin, WorkspaceID: "w", Subject: "two mib",
+		Body: "see attached", To: []string{"reader@example.invalid"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := int64(2 << 20) // above the fixture's 1 MiB BlobStore cap, below the 25 MiB default
+	pattern := bytes.Repeat([]byte("0123456789abcdef-"), int(size/17)+1)[:size]
+	blob, err := archive.PutBlob(ctx, wsmailarchive.Owner{PluginID: mailTestPlugin, WorkspaceExtID: "w", DraftID: created.DraftID},
+		bytes.NewReader(pattern), "application/octet-stream", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := svc.UpdateMailDraft(ctx, mailTestPlugin, "w", created.DraftID, 1, MailDraftEdit{
+		Attachments: &[]MailDraftAttachmentRef{{SHA256: blob.SHA256, Filename: "two-mib.bin", MIME: "application/octet-stream", SizeBytes: blob.SizeBytes}},
+	})
+	if err != nil {
+		t.Fatalf("attach lower-cap payload: %v", err)
+	}
+	return created.DraftID, updated.Revision, blob
 }

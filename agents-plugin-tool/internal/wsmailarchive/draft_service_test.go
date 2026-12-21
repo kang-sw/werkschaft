@@ -802,22 +802,68 @@ func TestReuseDraftBlobForMessage(t *testing.T) {
 	if _, err := s.EditDraft(ctx, "p1", "w1", created.Draft.DraftID, 1, DraftContentEdit{Attachments: &[]DraftAttachmentRef{ref}}); err != nil {
 		t.Fatalf("attach: %v", err)
 	}
-
 	msgOwner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "srv-1"}
-	got, reused, err := s.ReuseDraftBlobForMessage(ctx, msgOwner, blob.SHA256)
+	got, reused, err := s.ReuseDraftBlobForMessage(ctx, msgOwner, created.Draft.Owner(), blob.SHA256, blob.SizeBytes)
 	if err != nil || !reused || got.SHA256 != blob.SHA256 || got.SizeBytes != blob.SizeBytes {
 		t.Fatalf("reuse = %+v reused=%v err=%v, want canonical blob", got, reused, err)
 	}
 	if owned, err := s.BlobOwnedBy(ctx, msgOwner, blob.SHA256); err != nil || !owned {
 		t.Fatalf("message owner must hold ref after reuse: owned=%v err=%v", owned, err)
 	}
-	// Cross-workspace and unknown hashes grant nothing.
-	otherWS := Owner{PluginID: "p1", WorkspaceExtID: "w2", ExtMsgID: "srv-1"}
-	if _, reused, err := s.ReuseDraftBlobForMessage(ctx, otherWS, blob.SHA256); err != nil || reused {
-		t.Fatalf("cross-workspace reuse = reused=%v err=%v, want no grant", reused, err)
+	// A false expected size grants nothing and inserts no reference.
+	sizeOwner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "srv-size"}
+	if _, reused, err := s.ReuseDraftBlobForMessage(ctx, sizeOwner, created.Draft.Owner(), blob.SHA256, blob.SizeBytes+1); err != nil || reused {
+		t.Fatalf("false-size reuse = reused=%v err=%v, want no grant", reused, err)
 	}
+	if owned, err := s.BlobOwnedBy(ctx, sizeOwner, blob.SHA256); err != nil || owned {
+		t.Fatalf("false-size reuse left a grant: owned=%v err=%v", owned, err)
+	}
+	// A different draft in the same scope does not own this blob for
+	// transfer purposes, even though the scope matches.
+	other := mustCreateDraft(t, s, NewDraft{PluginID: "p1", WorkspaceExtID: "w1", Body: "another draft"})
+	otherOwner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "srv-other"}
+	if _, reused, err := s.ReuseDraftBlobForMessage(ctx, otherOwner, other.Draft.Owner(), blob.SHA256, blob.SizeBytes); err != nil || reused {
+		t.Fatalf("wrong-draft reuse = reused=%v err=%v, want no grant", reused, err)
+	}
+	if owned, err := s.BlobOwnedBy(ctx, otherOwner, blob.SHA256); err != nil || owned {
+		t.Fatalf("wrong-draft reuse left a grant: owned=%v err=%v", owned, err)
+	}
+	// Cross-workspace owners are a caller error, never a grant.
+	crossWS := Owner{PluginID: "p1", WorkspaceExtID: "w2", ExtMsgID: "srv-1"}
+	if _, reused, err := s.ReuseDraftBlobForMessage(ctx, crossWS, created.Draft.Owner(), blob.SHA256, blob.SizeBytes); !errors.Is(err, ErrInvalidOwner) || reused {
+		t.Fatalf("cross-workspace reuse = reused=%v err=%v, want ErrInvalidOwner", reused, err)
+	}
+	// An empty draft owner is not a precise owner.
+	if _, reused, err := s.ReuseDraftBlobForMessage(ctx, msgOwner, Owner{PluginID: "p1", WorkspaceExtID: "w1"}, blob.SHA256, blob.SizeBytes); !errors.Is(err, ErrInvalidOwner) || reused {
+		t.Fatalf("ownerless reuse = reused=%v err=%v, want ErrInvalidOwner", reused, err)
+	}
+	// Unknown hashes grant nothing.
 	unknown := strings.Repeat("0", 64)
-	if _, reused, err := s.ReuseDraftBlobForMessage(ctx, msgOwner, unknown); err != nil || reused {
+	if _, reused, err := s.ReuseDraftBlobForMessage(ctx, msgOwner, created.Draft.Owner(), unknown, 1); err != nil || reused {
 		t.Fatalf("unknown hash reuse = reused=%v err=%v, want no grant", reused, err)
+	}
+	// An undo-only hash (retained in mail_draft_blobs by the undo stack
+	// after the attachment was removed from the draft) is not a current
+	// attachment and grants nothing, even for its precise draft.
+	undoDraft := mustCreateDraft(t, s, NewDraft{PluginID: "p1", WorkspaceExtID: "w1", Body: "undo me"})
+	undoPayload := bytes.Repeat([]byte("z"), 300)
+	undoBlob, err := s.PutBlob(ctx, undoDraft.Draft.Owner(), bytes.NewReader(undoPayload), "text/plain", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	undoRef := DraftAttachmentRef{SHA256: undoBlob.SHA256, Filename: "u.txt", MIME: "text/plain", SizeBytes: undoBlob.SizeBytes}
+	attached, err := s.EditDraft(ctx, "p1", "w1", undoDraft.Draft.DraftID, 1, DraftContentEdit{Attachments: &[]DraftAttachmentRef{undoRef}})
+	if err != nil {
+		t.Fatalf("undo-draft attach: %v", err)
+	}
+	if _, err := s.EditDraft(ctx, "p1", "w1", undoDraft.Draft.DraftID, attached.Draft.Revision, DraftContentEdit{Attachments: &[]DraftAttachmentRef{}}); err != nil {
+		t.Fatalf("undo-draft detach: %v", err)
+	}
+	undoMsgOwner := Owner{PluginID: "p1", WorkspaceExtID: "w1", ExtMsgID: "srv-undo"}
+	if _, reused, err := s.ReuseDraftBlobForMessage(ctx, undoMsgOwner, undoDraft.Draft.Owner(), undoBlob.SHA256, undoBlob.SizeBytes); err != nil || reused {
+		t.Fatalf("undo-only reuse = reused=%v err=%v, want no grant", reused, err)
+	}
+	if owned, err := s.BlobOwnedBy(ctx, undoMsgOwner, undoBlob.SHA256); err != nil || owned {
+		t.Fatalf("undo-only reuse left a grant: owned=%v err=%v", owned, err)
 	}
 }

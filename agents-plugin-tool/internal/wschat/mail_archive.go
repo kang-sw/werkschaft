@@ -542,7 +542,7 @@ func (s *mailArchiveSink) archiveMailMessage(ctx context.Context, pluginID strin
 	if !projectedText {
 		textMD, plainFallback, _ = projectedMessageText(data)
 	}
-	refs, err := s.importAttachments(ctx, pluginID, owner, data["attachments"])
+	refs, err := s.importAttachments(ctx, pluginID, owner, conv, stringData(data["client_msg_id"]), data["attachments"])
 	if err != nil {
 		return err
 	}
@@ -820,7 +820,7 @@ func (s *mailArchiveSink) archivedLegacyRef(ctx context.Context, owner wsmailarc
 	return wsmailarchive.AttachmentRef{}, false, nil
 }
 
-func (s *mailArchiveSink) importAttachments(ctx context.Context, pluginID string, owner wsmailarchive.Owner, raw any) ([]wsmailarchive.AttachmentRef, error) {
+func (s *mailArchiveSink) importAttachments(ctx context.Context, pluginID string, owner wsmailarchive.Owner, convID, clientMsgID string, raw any) ([]wsmailarchive.AttachmentRef, error) {
 	if raw == nil {
 		return nil, nil
 	}
@@ -834,7 +834,7 @@ func (s *mailArchiveSink) importAttachments(ctx context.Context, pluginID string
 		if !ok {
 			return nil, fmt.Errorf("%w: attachment is not an object", ErrMailAttachmentUnavailable)
 		}
-		ref, err := s.importAttachment(ctx, pluginID, owner, obj)
+		ref, err := s.importAttachment(ctx, pluginID, owner, convID, clientMsgID, obj)
 		if err != nil {
 			return nil, err
 		}
@@ -843,7 +843,7 @@ func (s *mailArchiveSink) importAttachments(ctx context.Context, pluginID string
 	return refs, nil
 }
 
-func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string, owner wsmailarchive.Owner, obj map[string]any) (wsmailarchive.AttachmentRef, error) {
+func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string, owner wsmailarchive.Owner, convID, clientMsgID string, obj map[string]any) (wsmailarchive.AttachmentRef, error) {
 	filename := stringData(obj["filename"])
 	mime := stringData(obj["mime"])
 	declaredSize := int64Data(obj["size_bytes"])
@@ -897,7 +897,11 @@ func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string,
 	}
 
 	// Streamed references: require an existing scoped ownership record with
-	// accurate metadata; a bare hash grants nothing.
+	// accurate metadata; a bare hash grants nothing. A draft-owned blob
+	// additionally transfers only under the private per-Send authorization
+	// for this exact committed message (see mailDraftStreamAuth):
+	// unsolicited adapter records declaring a draft's SHA-256 — by sha256
+	// field or mailarchive: ext_ref, at any declared size — grant nothing.
 	if declaredSHA != "" {
 		if s.archive == nil {
 			return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: mail archive unavailable", ErrMailArchiveUnavailable)
@@ -907,25 +911,33 @@ func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string,
 			return wsmailarchive.AttachmentRef{}, fmt.Errorf("wschat: archive blob lookup %s: %w", declaredSHA, err)
 		}
 		if !found {
-			// Streamed draft send: the bytes are already archived under
-			// the originating draft's owner in this scope. Transfer the
-			// reference to the sent-message owner (same plugin +
-			// workspace only); a hash no draft in scope owns still
-			// grants nothing.
-			blob, reused, reuseErr := s.archive.ReuseDraftBlobForMessage(ctx, owner, declaredSHA)
+			// Streamed draft send: transfer the reference only when
+			// this Send's armed authorization names this exact record
+			// (plugin/workspace/conversation/client_msg_id/target)
+			// and this exact staged SHA-256. Size is validated
+			// BEFORE the grant (here and again inside the store
+			// transaction): a false declared size fails closed with
+			// no message-owner reference inserted.
+			auth := mailDraftStreamAuthFrom(ctx)
+			expectedSize, granted, sizeMismatch := auth.authorize(pluginID, owner, convID, clientMsgID, declaredSHA, declaredSize)
+			if sizeMismatch {
+				return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q size_bytes %d does not match staged draft blob size %d", ErrMailAttachmentUnavailable, filename, declaredSize, expectedSize)
+			}
+			if !granted {
+				return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q sha256 %s is not owned in scope %s/%s/%s; stream-commit it first", ErrMailAttachmentUnavailable, filename, declaredSHA, owner.PluginID, owner.WorkspaceExtID, owner.ExtMsgID)
+			}
+			draftOwner := wsmailarchive.Owner{PluginID: auth.pluginID, WorkspaceExtID: auth.workspaceID, DraftID: auth.draftID}
+			blob, reused, reuseErr := s.archive.ReuseDraftBlobForMessage(ctx, owner, draftOwner, declaredSHA, expectedSize)
 			if reuseErr != nil {
 				return wsmailarchive.AttachmentRef{}, fmt.Errorf("wschat: archive draft blob reuse %s: %w", declaredSHA, reuseErr)
 			}
-			if reused {
-				if declaredSize > 0 && declaredSize != blob.SizeBytes {
-					return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q size_bytes %d does not match archived blob size %d", ErrMailAttachmentUnavailable, filename, declaredSize, blob.SizeBytes)
-				}
-				return wsmailarchive.AttachmentRef{
-					Filename: filename, MIME: firstNonEmpty(mime, blob.MIME), SizeBytes: blob.SizeBytes,
-					SHA256: blob.SHA256, ExtRef: extRef, BlobID: blobID,
-				}, nil
+			if !reused {
+				return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q sha256 %s is not owned in scope %s/%s/%s; stream-commit it first", ErrMailAttachmentUnavailable, filename, declaredSHA, owner.PluginID, owner.WorkspaceExtID, owner.ExtMsgID)
 			}
-			return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q sha256 %s is not owned in scope %s/%s/%s; stream-commit it first", ErrMailAttachmentUnavailable, filename, declaredSHA, owner.PluginID, owner.WorkspaceExtID, owner.ExtMsgID)
+			return wsmailarchive.AttachmentRef{
+				Filename: filename, MIME: firstNonEmpty(mime, blob.MIME), SizeBytes: blob.SizeBytes,
+				SHA256: blob.SHA256, ExtRef: extRef, BlobID: blobID,
+			}, nil
 		}
 		if declaredSize > 0 && declaredSize != blob.SizeBytes {
 			return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q size_bytes %d does not match archived blob size %d", ErrMailAttachmentUnavailable, filename, declaredSize, blob.SizeBytes)

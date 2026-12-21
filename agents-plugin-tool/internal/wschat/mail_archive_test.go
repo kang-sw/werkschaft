@@ -1,6 +1,7 @@
 package wschat
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -1029,4 +1030,88 @@ func TestMailArchiveHTMLIngestionSanitizesAndPropagatesMeta(t *testing.T) {
 	if got.InReplyTo != "parent@example.invalid" {
 		t.Fatalf("in_reply_to after replacement = %q, want references fallback", got.InReplyTo)
 	}
+}
+
+// An unsolicited adapter record must never adopt a private draft's
+// archived bytes merely by declaring the draft blob's SHA-256 in the
+// same plugin/workspace scope — whether shaped as sha256 + a
+// mailarchive: ext_ref, as the ext_ref alone, at a false declared
+// size, or aimed at a blob retained only by a draft's undo stack.
+// Every claim fails closed (ErrMailAttachmentUnavailable), archives
+// no envelope, and leaves no message-owner reference behind.
+func TestMailArchiveUntrustedRecordCannotAdoptDraftBlob(t *testing.T) {
+	env := newMailArchiveTestEnv(t, true)
+	ctx := context.Background()
+	upsertBatch(ctx, t, env.cache, mailTestPlugin, mailConvRecord("inbox", "inbox"))
+
+	makeDraftBlob := func(label string, undoOnly bool) (wsmailarchive.Blob, wsmailarchive.Owner) {
+		t.Helper()
+		created, err := env.archive.CreateDraftWithSide(ctx, wsmailarchive.NewDraft{
+			PluginID: mailTestPlugin, WorkspaceExtID: "w", Body: "private draft " + label,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner := created.Draft.Owner()
+		blob, err := env.archive.PutBlob(ctx, owner, bytes.NewReader([]byte("private-bytes-"+label)), "text/plain", nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := wsmailarchive.DraftAttachmentRef{SHA256: blob.SHA256, Filename: "secret.txt", MIME: "text/plain", SizeBytes: blob.SizeBytes}
+		updated, err := env.archive.EditDraft(ctx, mailTestPlugin, "w", created.Draft.DraftID, 1, wsmailarchive.DraftContentEdit{Attachments: &[]wsmailarchive.DraftAttachmentRef{ref}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if undoOnly {
+			if _, err := env.archive.EditDraft(ctx, mailTestPlugin, "w", created.Draft.DraftID, updated.Draft.Revision, wsmailarchive.DraftContentEdit{Attachments: &[]wsmailarchive.DraftAttachmentRef{}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return blob, owner
+	}
+
+	claim := func(msgID string, blob wsmailarchive.Blob, obj map[string]any) {
+		t.Helper()
+		_, err := env.cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{Records: []wsext.CacheUpsertRecord{
+			mailMessageRecord("inbox", msgID, map[string]any{"attachments": []any{obj}}),
+		}})
+		if !errors.Is(err, ErrMailAttachmentUnavailable) {
+			t.Fatalf("claim %s err = %v, want ErrMailAttachmentUnavailable", msgID, err)
+		}
+		owned, err := env.archive.BlobOwnedBy(ctx, wsmailarchive.Owner{PluginID: mailTestPlugin, WorkspaceExtID: "w", ExtMsgID: msgID}, blob.SHA256)
+		if err != nil || owned {
+			t.Fatalf("claim %s left a message-owner grant: owned=%v err=%v", msgID, owned, err)
+		}
+		if _, found, err := env.archive.GetMessage(ctx, mailTestPlugin, "w", msgID); err != nil || found {
+			t.Fatalf("claim %s archived an envelope: found=%v err=%v", msgID, found, err)
+		}
+	}
+
+	blob, draftOwner := makeDraftBlob("current", false)
+	if owned, err := env.archive.BlobOwnedBy(ctx, draftOwner, blob.SHA256); err != nil || !owned {
+		t.Fatalf("sanity: draft must own its blob: owned=%v err=%v", owned, err)
+	}
+	base := func() map[string]any { return map[string]any{"filename": "secret.txt", "mime": "text/plain"} }
+
+	// sha256 field + mailarchive: ext_ref, correct size.
+	obj := base()
+	obj["ext_ref"], obj["sha256"], obj["size_bytes"] = "mailarchive:"+blob.SHA256, blob.SHA256, blob.SizeBytes
+	claim("m-claim-sha", blob, obj)
+
+	// mailarchive: ext_ref alone (no sha256 field), correct size.
+	obj = base()
+	obj["ext_ref"], obj["size_bytes"] = "mailarchive:"+blob.SHA256, blob.SizeBytes
+	claim("m-claim-extref", blob, obj)
+
+	// sha256 + ext_ref with a false declared size.
+	obj = base()
+	obj["ext_ref"], obj["sha256"], obj["size_bytes"] = "mailarchive:"+blob.SHA256, blob.SHA256, blob.SizeBytes+1
+	claim("m-claim-size", blob, obj)
+
+	// A blob retained only by a draft's undo stack (no longer a current
+	// attachment of any draft) cannot be claimed either.
+	undoBlob, _ := makeDraftBlob("undo-only", true)
+	obj = base()
+	obj["ext_ref"], obj["sha256"], obj["size_bytes"] = "mailarchive:"+undoBlob.SHA256, undoBlob.SHA256, undoBlob.SizeBytes
+	claim("m-claim-undo", undoBlob, obj)
 }
