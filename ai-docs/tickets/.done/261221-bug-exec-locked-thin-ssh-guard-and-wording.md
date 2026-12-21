@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6e0a043599835b7a
 sage-review-completeness-reviewed: 6e0a043599835b7a
+completed: 2026-12-21
 ---
 
 # Local exec.locked thin-SSH guard: shipped wording and non-blocking lock_notice advisory
@@ -208,3 +209,14 @@ New unit tests for the thin-SSH detector must cover:
 Hosted local `exec.locked` integration test: verify `lock_notice:` appears on the launch reply with the advisory text, execution is not blocked, and the notice does not fire when `profile != ""`.
 
 Static guards: `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` pass (new tests follow `ai-docs/manuals/testing.md`).
+
+### Result (e5e0a9cb) - 2026-12-21
+
+Phase 1 landed in two commits on `impl/develop/dork-bok-judo`:
+
+- `6bf6584c` — shipped wording across `02_execution.d.ts` (exec.shell/exec.run doc comments in place, exec.locked doc + `@wireDesc` + `@brief`), werk preamble (workdir-write/full line only), wsagent worker instructions, agy exec-cutover instruction (exec-selection sentence only) and continuation (first sentence only), ops-runner bullet, exec-locked-setup intro, and the ws-mcp Locked Execution note; regenerated `tools_generated.go`, `tools_golden.json`, and wsflow `manifest.json`. Runtime: package-private `thinSSHPayloadNotice` in `internal/execjob/hosted_thin_ssh_notice.go` wired into the local branch of `prepareLock` (`hosted_lock.go`), prepending the exact non-blocking `lock_notice` advisory to the existing `; `-joined notices. Detector: profile/hold gated, argv basename `ssh`/`ssh.exe`, or shell first word after blank/comment lines, `KEY=VAL` assignments, and an `exec`/`command` prefix, with top-level `&&`/`||`/`;` suppression.
+- `e5e0a9cb` — Round 1 correctness repair: later executable lines (including after a heredoc terminator) suppress the advisory while heredoc bodies stay uninspected; heredoc test body now carries `&&`/`;`/`||`.
+
+Verification: `go generate ./internal/mcp`, `WS_REGEN_TOOLS_GOLDEN=1` golden regen, and `WS_REGEN_MANIFEST=1` manifest regen pass. `TestThinSSHPayloadNotice|TestHostedLocalThinSSHLockNotice` pass (including spawn-not-blocked, stored-row, and remote-profile host assertions); full `./internal/execjob` passes. `./internal/mcp` targeted tests pass (`TestToolsGoldenParity`, `TestToolsGeneratedFreshness`, `TestToolCatalogTiersAndBudget`, `TestExecLocked`, `TestListedToolSchemasFitByteCap` — exec.shell 1427 B / exec.run 1387 B / exec.locked 1431 B under the 1450 B cap — and `TestExecAsyncTurnEndContract`). `./internal/wstestutil` `TestTestwaitRatchet|TestWindowsTestStaticGuards` pass. Package run `./internal/wslock ./internal/execjob ./internal/werk ./internal/wsagent ./internal/wsdoc ./internal/wsrsrc`: all pass except two wsagent tests that fail only under parallel package load and pass in isolation (`TestEphemeralPoolReclaimsWarmTurn`, `TestArchivedLeadMailDeferringPredicateStaysFalse`). `TestAllToolSchemasFitByteCapRatchet` fails only on pre-existing `studio.capture` 2608 B, untouched and disjoint from this diff.
+
+Decisions: the `exec.shell` async pin in `exec_turn_end_test.go` was updated to the owner-approved compact wording (`Async wakes you; do not poll`) because the verbatim 329 B description cannot also carry the long pinned phrases under the 1450 B cap; exec.run keeps the pinned long form. Full 4-lens review ran Round 1 (correctness Important + test Minor repaired above) and Round 2 (fit/test/performance clean; correctness reports one remaining Important for the escaped heredoc delimiter form `<<\REMOTE`, recorded as unresolved for the lead's uncapped large handler rather than a third synthetic-edge round).
