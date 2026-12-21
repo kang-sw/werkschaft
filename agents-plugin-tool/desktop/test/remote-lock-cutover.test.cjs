@@ -32,16 +32,42 @@ function rescueItems(modern, mixed = false) {
     remote_unverified_terminal: true })) : base;
 }
 
-function locksView() {
+// The frozen 0.55.x answer to the literal ?history=0 route
+// (3eaa55f7 lock_routes.go: the decoded value "0" is the only one
+// that skips the history snapshot): the current view only - summary
+// plus active/queued local work, history empty because the 409
+// blockers have aged out of the retained >7-day history window.
+// Eligibility comes from this view plus the original 409 evidence;
+// no history row is needed or consulted.
+const LOCAL_ACTIVE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const LOCAL_QUEUED = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+function currentLocksView() {
   return {
-    rev: 9, can_fence: true, active: [], queued: [],
-    history: [
-      { attempt_id: DOMAINS[0], lane: 'default', pid: 0, state: 'pass', outcome: 'pass', profile: 'builder-1',
-        exec_id: 'exec_alpha-beta-gamma', finished_at: 1760000060000 },
-      { attempt_id: DOMAINS[1], lane: 'default', pid: 0, state: 'fail', outcome: 'fail', profile: 'offload2',
-        exec_id: 'exec_delta-epsilon-zeta', finished_at: 1760000120000 },
-    ],
+    rev: 9, can_fence: true, error: '',
+    summary: { active: 1, remote_active: 0, queued: 1, has_suspect: false, has_fencing: false },
+    hosts: [{ id: 'local', name: 'local', domain: '', status: '', slots: [] }],
+    active: [{ attempt_id: LOCAL_ACTIVE, host_id: 'local', lane: 'default', state: 'running',
+      profile: '', exec_id: 'exec_local-active-one', started_at: 1760000000000 }],
+    queued: [{ attempt_id: LOCAL_QUEUED, host_id: 'local', lane: 'default', state: 'queued',
+      profile: '', exec_id: 'exec_local-queued-one', started_at: 0 }],
+    history: [],
   };
+}
+
+// Any other request (including the bare route) includes the full
+// history snapshot, modelled here at the live 0.55.13-dev scale:
+// over the 1 MiB rescue read bound, so a client that ignores the
+// literal route fails closed instead of classifying. The blockers
+// are absent from it - they aged out - so even a larger read could
+// never join them 1:1.
+function oversizedHistoryView() {
+  const aged = { attempt_id: DOMAINS[0], lane: 'default', pid: 0, state: 'pass', outcome: 'pass',
+    profile: 'builder-1', exec_id: 'exec_aged-out-row', finished_at: 1760000060000,
+    padding: 'x'.repeat(1024) };
+  return { rev: 9, can_fence: true, error: '',
+    summary: { active: 1, remote_active: 0, queued: 1, has_suspect: false, has_fencing: false },
+    active: currentLocksView().active, queued: currentLocksView().queued,
+    history: Array.from({ length: 1100 }, () => aged) };
 }
 
 function liveHolder(id) {
@@ -73,7 +99,14 @@ function wrapWorld(world, state, s) {
       state.lockReads++;
       record('locks');
       if (state.onLocks) state.onLocks();
-      return json(200, locksView());
+      // Frozen route: only the literal ?history=0 skips the history
+      // snapshot. Any other spelling (bare route included) serves
+      // the oversized default history and must fail the bounded
+      // rescue read closed - no positive flow may ever take it.
+      if (target.search !== '?history=0') return json(200, oversizedHistoryView());
+      const view = state.lockViewFor ? state.lockViewFor(state.lockReads) : currentLocksView();
+      state.servedHistories.push(Array.isArray(view.history) ? view.history.length : -1);
+      return json(200, view);
     }
     if (target.pathname === '/holders' && method === 'GET') {
       if (!cookieOnly) return json(403, {});
@@ -141,8 +174,10 @@ function setupWorld(t, options = {}) {
     WS_DASHBOARD_CUTOVER_OWNER: 'INHERITED_SECRET', ...(options.env || {}) };
   const logs = [], prompts = [], notices = [], starts = [], events = [];
   const state = {
-    mode: options.mode || 'rescueLegacy', contentHash: HASH, refuseFirst56: options.refuseFirst56 !== false,
+    mode: options.mode || 'rescueLegacy', contentHash: options.contentHash || HASH,
+    refuseFirst56: options.refuseFirst56 !== false,
     stoppedHolders: new Set(), stopIds: [], drains: [], shutdownAlls: [], requests: [], lockReads: 0,
+    servedHistories: [], lockViewFor: options.lockViewFor || null,
     events, onLocks: null, onDrain: null,
   };
   state.holders = () => [liveHolder('term1')].filter(holder => !state.stoppedHolders.has(holder.id));
@@ -219,6 +254,43 @@ function assertNoSecrets(text, label) {
   }
 }
 
+// Every locks GET in a flow must hit the literal ?history=0 route;
+// the exact count keeps the check nonvacuous (inspect, post-consent
+// revalidation and the 409 recheck are separate reads).
+function assertLiteralLockReads(s, count) {
+  const reads = s.state.requests.filter(request => request.path === '/api/locks');
+  assert.equal(reads.length, count, 'nonvacuous locks-read count');
+  assert.equal(s.state.lockReads, count);
+  assert.ok(reads.every(request => request.search === '?history=0'),
+    'every lock GET uses the literal ?history=0 route');
+}
+
+// One unsafe current view per classifier arm, injected at exactly
+// one read of a flow (the full violation matrix lives in the unit
+// tests): nonzero summary, an exact blocker in active, or a remote
+// profile entry in queued on an unrelated domain.
+function unsafeCurrentView(kind) {
+  const view = currentLocksView();
+  if (kind === 'summary') view.summary.remote_active = 1;
+  if (kind === 'blocker-active') view.active.push({ attempt_id: DOMAINS[0], host_id: 'local',
+    lane: 'default', state: 'running', profile: '', exec_id: 'exec_blocker', started_at: 1760000000000 });
+  if (kind === 'remote-queued') view.queued.push({ attempt_id: '77777777-7777-4777-8777-777777777777',
+    host_id: 'remote', lane: 'default', state: 'queued', profile: 'offload2',
+    exec_id: 'exec_remote-queued', started_at: 0 });
+  return view;
+}
+
+function assertNoLegacyHandoff(s, answer) {
+  assert.equal(answer.ok, false);
+  assert.deepEqual(s.state.drains, [], 'no legacy drain on refusal');
+  assert.equal(s.state.shutdownAlls.every(entry => entry.flagged === false), true,
+    'no flagged shutdown/all on refusal');
+  assert.equal(s.starts.some(start => start.flagged), false, 'no flagged launch on refusal');
+  assert.equal(s.logs.includes('cutover rescued legacy flagged launch requested'), false);
+  assert.equal(s.manager.pinned().version, '0.55.12');
+  assertNoSecrets(s.logs.join('\n'), 'logs');
+}
+
 test('explicit 0.55.12 cutover Continue: separate warning, holder stop, legacy drain, exact proof env, direct flagged launch once', async t => {
   const s = setupWorld(t, { mode: 'rescueLegacy' });
   const owner = await connectRunning(s, '0.55.12');
@@ -245,7 +317,11 @@ test('explicit 0.55.12 cutover Continue: separate warning, holder stop, legacy d
   assert.equal(prompt.message.includes(DOMAINS[0]), false);
   assertNoSecrets(prompt.message, 'prompt');
   assert.deepEqual(s.state.stopIds, ['term1']);
-  assert.equal(s.state.lockReads >= 1, true);
+  // Inspect, post-consent revalidation and the 409 recheck each read
+  // the current view on the literal route; the blockers have aged
+  // out of history, so every served answer carried history: [].
+  assertLiteralLockReads(s, 3);
+  assert.deepEqual(s.state.servedHistories, [0, 0, 0]);
   const locksRequest = s.state.requests.find(request => request.path === '/api/locks');
   assert.equal(locksRequest.headers.Cookie, `ws_session=cookie-${owner.pid}`);
   assert.ok(locksRequest.headers.Origin);
@@ -295,6 +371,8 @@ test('explicit 0.55.13-dev cutover with staged 0.56.0-canary.4: exact versions r
   assert.equal(s.manager.pinned().version, '0.56.0-canary.4');
   assert.equal(s.prompts.length, 1);
   assert.equal(s.prompts[0].legacy, true);
+  assertLiteralLockReads(s, 3);
+  assert.deepEqual(s.state.servedHistories, [0, 0, 0], 'aged-out blockers: no history row was needed');
   assertNoSecrets(s.prompts[0].message, 'prompt');
   assertNoSecrets(s.logs.join('\n'), 'logs');
 });
@@ -307,6 +385,8 @@ test('explicit legacy cutover Cancel: warning shown then cancelled, no destructi
   assert.match(answer.error, /full quit is incomplete/);
   assert.equal(s.cutoverAsks, 1);
   assert.equal(s.prompts.length, 1);
+  assertLiteralLockReads(s, 1);
+  assert.deepEqual(s.state.servedHistories, [0]);
   assert.deepEqual(s.state.stopIds, []);
   assert.deepEqual(s.state.drains, []);
   assert.equal(s.state.shutdownAlls.length, 1);
@@ -341,6 +421,7 @@ test('mixed/unknown blocker refuses rescue; floor changes during /api/locks or i
     const { runtime, answer } = await offerAndApply(s, '0.56.0');
     assert.equal(answer.ok, false);
     assert.equal(s.prompts.length, 0);
+    assertLiteralLockReads(s, 1);
     assert.deepEqual(s.state.stopIds, []);
     assert.deepEqual(s.state.drains, []);
     assert.equal(s.state.shutdownAlls.length, 1);
@@ -356,6 +437,7 @@ test('mixed/unknown blocker refuses rescue; floor changes during /api/locks or i
     const { answer } = await offerAndApply(s, '0.56.0');
     assert.equal(answer.ok, false);
     assert.equal(s.prompts.length, 0, 'revalidation before consent prevents the modal');
+    assertLiteralLockReads(s, 1);
     assert.deepEqual(s.state.stopIds, []);
     assert.deepEqual(s.state.drains, []);
     assert.equal(s.state.shutdownAlls.length, 1);
@@ -371,6 +453,7 @@ test('mixed/unknown blocker refuses rescue; floor changes during /api/locks or i
     const { answer } = await offerAndApply(s, '0.56.0');
     assert.equal(answer.ok, false);
     assert.equal(s.prompts.length, 1);
+    assertLiteralLockReads(s, 1);
     assert.deepEqual(s.state.stopIds, []);
     assert.deepEqual(s.state.drains, []);
     assert.equal(s.state.shutdownAlls.length, 1);
@@ -389,6 +472,7 @@ test('legacy drain: a 0.55 successor or a floor committed during the drain abort
     const { runtime, answer } = await offerAndApply(s, '0.56.0');
     assert.equal(answer.ok, false);
     assert.match(answer.error, /Another background started while preparing the upgrade/);
+    assertLiteralLockReads(s, 3);
     assert.equal(s.state.drains.length, 1);
     assert.deepEqual(s.starts.map(start => [start.version, start.flagged]),
       [['0.55.12', false], ['0.56.0', false]]);
@@ -403,6 +487,7 @@ test('legacy drain: a 0.55 successor or a floor committed during the drain abort
     const { runtime, answer } = await offerAndApply(s, '0.56.0');
     assert.equal(answer.ok, false);
     assert.match(answer.error, /changed after stopping the background/);
+    assertLiteralLockReads(s, 3);
     assert.equal(s.state.drains.length, 1);
     assert.deepEqual(s.starts.map(start => [start.version, start.flagged]),
       [['0.55.12', false], ['0.56.0', false]]);
@@ -420,6 +505,7 @@ test('ordinary legacy Full Quit via close+RuntimeManager never offers rescue and
   assert.ok(c.dialog.shown.at(-1).message.includes('could not be stopped'));
   assert.equal(c.quits.length, 0);
   assert.equal(c.exit.isClosing(), false);
+  assert.equal(s.state.lockReads, 0, 'ordinary legacy Full Quit never reads the locks view');
   assert.deepEqual(s.state.stopIds, []);
   assert.deepEqual(s.state.drains, []);
   assert.equal(s.state.shutdownAlls.length, 1);
@@ -462,6 +548,8 @@ test('ordinary 0.56 Full Quit via close+RuntimeManager: warning defaults Cancel,
   const flagged = s.state.shutdownAlls.filter(entry => entry.flagged);
   assert.equal(flagged.length, 1, 'the modern override fires exactly once');
   assert.equal(flagged[0].search, '?ignore_unverified_remote=1');
+  assertLiteralLockReads(s, 4);
+  assert.deepEqual(s.state.servedHistories, [0, 0, 0, 0]);
   assert.equal(s.state.shutdownAlls.filter(entry => !entry.flagged).length, 3);
   assert.equal(s.state.drains.length, 0, 'no legacy drain on 0.56');
   assert.equal(s.state.events.includes('stop:term1'), false);
@@ -493,6 +581,8 @@ test('legacy recheck succeeds without proof: ordinary stop, no drain, no dead-ow
   assert.deepEqual(s.state.stopIds, ['term1'], 'the consented residual stop still happened');
   assert.deepEqual(s.state.drains, [], 'no legacy drain after a successful recheck');
   assert.equal(s.state.shutdownAlls.length, 2, 'initial 409 and the successful unflagged recheck');
+  assertLiteralLockReads(s, 2);
+  assert.deepEqual(s.state.servedHistories, [0, 0]);
   assert.equal(s.state.shutdownAlls.every(entry => entry.flagged === false), true);
   assert.deepEqual(s.starts.map(start => [start.version, start.flagged]),
     [['0.55.12', false], ['0.56.0', false], ['0.56.0', false]]);
@@ -508,4 +598,56 @@ test('legacy recheck succeeds without proof: ordinary stop, no drain, no dead-ow
   assert.equal(fs.existsSync(runtime.dir), true);
   assert.equal(fs.existsSync(s.paths.quarantine), false);
   assertNoSecrets(s.logs.join('\n'), 'logs');
+});
+
+test('legacy unsafe current view refuses at inspect, post-consent revalidation and the 409 recheck; invalid owner proof refuses at inspect', async t => {
+  { // Inspect read: summary.remote_active is nonzero, so no plan
+    // and no modal; nothing destructive is attempted.
+    const s = setupWorld(t, { mode: 'rescueLegacy',
+      lockViewFor: read => read === 1 ? unsafeCurrentView('summary') : currentLocksView() });
+    await connectRunning(s, '0.55.12');
+    const { answer } = await offerAndApply(s, '0.56.0');
+    assertNoLegacyHandoff(s, answer);
+    assert.equal(s.prompts.length, 0);
+    assert.deepEqual(s.state.stopIds, []);
+    assert.equal(s.state.shutdownAlls.length, 1);
+    assertLiteralLockReads(s, 1);
+  }
+  { // Post-consent revalidation: the blocker became active after
+    // consent. Resume must refuse before any PTY stop.
+    const s = setupWorld(t, { mode: 'rescueLegacy',
+      lockViewFor: read => read === 2 ? unsafeCurrentView('blocker-active') : currentLocksView() });
+    await connectRunning(s, '0.55.12');
+    const { answer } = await offerAndApply(s, '0.56.0');
+    assertNoLegacyHandoff(s, answer);
+    assert.equal(s.prompts.length, 1);
+    assert.deepEqual(s.state.stopIds, [], 'no PTY stop before revalidation passes');
+    assert.equal(s.state.events.includes('stop:term1'), false);
+    assert.equal(s.state.shutdownAlls.length, 1, 'the unflagged recheck is never reached');
+    assertLiteralLockReads(s, 2);
+  }
+  { // Third read (409 recheck): a remote entry is queued by then.
+    // The verified PTY stop already happened legitimately, but the
+    // changed evidence must still block the drain and the flag.
+    const s = setupWorld(t, { mode: 'rescueLegacy',
+      lockViewFor: read => read === 3 ? unsafeCurrentView('remote-queued') : currentLocksView() });
+    await connectRunning(s, '0.55.12');
+    const { answer } = await offerAndApply(s, '0.56.0');
+    assertNoLegacyHandoff(s, answer);
+    assert.equal(s.prompts.length, 1);
+    assert.deepEqual(s.state.stopIds, ['term1']);
+    assert.equal(s.state.shutdownAlls.length, 2, 'initial 409 and the unflagged recheck');
+    assertLiteralLockReads(s, 3);
+  }
+  { // Invalid owner proof: /health carries no 64-hex content hash,
+    // so the inspect never yields a plan.
+    const s = setupWorld(t, { mode: 'rescueLegacy', contentHash: 'z'.repeat(64) });
+    await connectRunning(s, '0.55.12');
+    const { answer } = await offerAndApply(s, '0.56.0');
+    assertNoLegacyHandoff(s, answer);
+    assert.equal(s.prompts.length, 0);
+    assert.deepEqual(s.state.stopIds, []);
+    assert.equal(s.state.shutdownAlls.length, 1);
+    assertLiteralLockReads(s, 1);
+  }
 });

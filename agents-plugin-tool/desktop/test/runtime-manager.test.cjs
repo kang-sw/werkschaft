@@ -12,6 +12,7 @@ const identity = require('../electron/identity.cjs');
 const { RuntimeManager, QUARANTINE_CAP } = require('../electron/runtime-manager.cjs');
 const { LOCAL_CHANNELS, CONNECT_PAGE, installLocalPages } = require('../electron/local-pages.cjs');
 const lkg = require('../electron/lkg.cjs');
+const { freezePlan, validatePlan } = require('../electron/remote-lock-rescue.cjs');
 const { PLATFORM, BINARY, World, autoClock, stageRuntime } = require('./runtime-harness.cjs');
 const { FakeIpcMain, FakeWebContents, FakeWindow } = require('./e1-fakes.cjs');
 
@@ -1719,10 +1720,20 @@ function modernRescuePlan(overrides = {}) {
     domains: ['SECRET_DOMAIN'], holderIds: ['SECRET_HOLDER'], entries: [], residuals: [], ownerProof: null, ...overrides });
 }
 
+// The real two-blocker legacy plan shape production builds: sorted
+// domains/holderIds/profiles and identity-only entries
+// {domain, profile, reason, holderId} - never history fields, which
+// the current-view check does not consult. Frozen exactly as
+// freezePlan freezes a fresh inspect result.
+const RESCUE_DOMAINS = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
 function legacyRescuePlan(version = '0.55.12', overrides = {}) {
   const core = version.replace(/[-+].*$/, '');
-  return Object.freeze({ version, legacy: true, count: 2, profiles: ['builder-1', 'offload2'],
-    domains: ['SECRET_DOMAIN'], holderIds: ['gc-a'], entries: [], residuals: [],
+  return freezePlan({ version, legacy: true, count: 2, profiles: ['builder-1', 'offload2'],
+    domains: [...RESCUE_DOMAINS], holderIds: ['gc-fail1', 'gc-pass1'],
+    entries: [
+      { domain: RESCUE_DOMAINS[0], profile: 'builder-1', reason: 'not_durably_recorded', holderId: 'gc-pass1' },
+      { domain: RESCUE_DOMAINS[1], profile: 'offload2', reason: 'not_acknowledged', holderId: 'gc-fail1' },
+    ], residuals: [],
     ownerProof: { pid: 4242, version: core, content_hash: RESCUE_HASH }, ...overrides });
 }
 
@@ -1867,6 +1878,24 @@ test('legacy ordinary Full Quit is never rescued; legacy explicit cutover valida
       assert.deepEqual(daemon.calls.resumeArgs[1], { legacyCutover: true, callerVersion: '0.56.0-canary.4' });
       assert.equal(prompts.length, 1);
       assert.equal(prompts[0].legacy, true);
+      assert.deepEqual(Object.keys(prompts[0]).sort(), ['count', 'legacy', 'message', 'more', 'profiles'],
+        'the modal payload carries no plan fields');
+      assert.equal(prompts[0].count, 2);
+      assert.deepEqual(prompts[0].profiles, ['builder-1', 'offload2']);
+      // The resumed plan is the real history-independent shape and
+      // validates unchanged through the production plan validator.
+      const resumedPlan = daemon.calls.resumeArgs[0];
+      assert.deepEqual(validatePlan(resumedPlan), resumedPlan);
+      assert.equal(resumedPlan.entries.length, 2);
+      for (const entry of resumedPlan.entries) {
+        assert.deepEqual(Object.keys(entry).sort(), ['domain', 'holderId', 'profile', 'reason'],
+          'entries carry identity only, never history fields');
+      }
+      for (const text of [prompts[0].message, s.logs.join('\n')]) {
+        for (const leak of [...RESCUE_DOMAINS, 'gc-pass1', 'gc-fail1', 'exec_id', 'finishedAt']) {
+          assert.equal(text.includes(leak), false, `redaction: ${leak}`);
+        }
+      }
       assert.match(prompts[0].message, /0\.55\.x/);
       assert.ok(prompts[0].message.endsWith('Continue to stop the 0.55.x background and attempt the upgrade without confirming remote cleanup. Unverified remote work may still run.'));
       assert.equal(s.logs.join('\n').includes(RESCUE_HASH), false, 'the plan/proof is never logged');
