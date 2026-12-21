@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Werkschaft · 메일 확장 (Mail Extension) 인터랙티브 목업</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="sim-root">
+    <!-- Top Viewport & Breakpoint Simulator Bar (outside simulated Werkschaft panel chrome) -->
+    <header class="sim-bar" aria-label="뷰포트 브레이크포인트 시뮬레이터">
+      <div class="sim-brand">
+        <span class="sim-brand-dot" aria-hidden="true"></span>
+        <span>Werkschaft 메일 확장 프로토타입</span>
+      </div>
+      <div class="sim-presets" role="group" aria-label="화면 폭 프리셋">
+        <button type="button" class="sim-btn active" data-preset="full">전체폭 3단 (1280px+)</button>
+        <button type="button" class="sim-btn" data-preset="drawer820">2단 드로어 (820px)</button>
+        <button type="button" class="sim-btn" data-preset="dock640">도킹 카드 1단 (640px · 주 타겟)</button>
+      </div>
+      <div class="sim-meta">
+        <span class="sim-pill" id="simWidthPill" title="현재 렌더링된 패널 너비와 활성 브레이크포인트">
+          <strong id="simWidthVal" class="num">--px</strong>
+          <span id="simBpLabel">3단 모드</span>
+        </span>
+      </div>
+    </header>
+
+    <!-- Stage hosting the simulated Werkschaft Extension Panel -->
+    <div class="sim-stage" id="simStage" data-preset="full">
+      <section class="ws-shell" id="wsShell" data-bp="wide" aria-label="Werkschaft 메일 확장 패널">
+        <!-- Werkschaft Extension Chrome Header -->
+        <div class="ws-panel-head">
+          <div class="ws-panel-id">
+            <span class="ws-app-badge" aria-hidden="true">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M3 5h18v14H3z M3 5l9 7 9-7"/></svg>
+            </span>
+            <span class="ws-panel-title" id="adapterName">한빛 그룹웨어 메일</span>
+            <span class="ws-conn-dot" title="어댑터 연결 정상"></span>
+            <span class="ws-panel-sub" id="adapterAccount">kang.sw@hanbit-tech.co.kr</span>
+          </div>
+
+          <!-- Compact tab switcher shown in 640px Docked mode (when vertical rail hides) -->
+          <div class="ws-head-tabs" role="tablist" aria-label="도킹 모드 탭 전환">
+            <button type="button" class="ibtn active" data-tab="mail" title="메일">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M3 5h18v14H3z M3 5l9 7 9-7"/></svg>
+            </button>
+            <button type="button" class="ibtn" data-tab="directory" title="주소록">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M16 3a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4 M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8"/></svg>
+            </button>
+            <button type="button" class="ibtn" data-tab="search" title="통합 검색">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l6 6"/></svg>
+            </button>
+          </div>
+
+          <div class="ws-head-right">
+            <button type="button" class="btn-primary btn-sm dock-compose-btn" id="dockComposeBtn" title="새 메일 쓰기">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></svg>
+              <span>쓰기</span>
+            </button>
+            <button type="button" class="ai-tray-trigger" id="aiTrayToggleBtn" title="AI 협업 및 초안 승인 트레이 열기/접기">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
+              <span>AI 협업</span>
+              <span class="ai-tray-count num" id="aiPendingCount" hidden>0</span>
+            </button>
+            <button type="button" class="ibtn" id="panelMaximizeBtn" title="전체폭 3단으로 확대 / 복원">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M15 3h6v6 M9 21H3v-6 M21 3l-7 7 M3 21l7-7"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Panel Body: Far-left Icon Rail + Active Tab View -->
+        <div class="ws-body">
+          <nav class="ec-rail" aria-label="확장 기능 내비게이션">
+            <button type="button" class="ec-nav active" data-tab="mail" aria-pressed="true">
+              <svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M3 5h18v14H3z M3 5l9 7 9-7"/></svg>
+              <span>메일</span>
+            </button>
+            <button type="button" class="ec-nav" data-tab="directory" aria-pressed="false">
+              <svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M16 3a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4 M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8"/></svg>
+              <span>주소록</span>
+            </button>
+            <button type="button" class="ec-nav" data-tab="search" aria-pressed="false">
+              <svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l6 6"/></svg>
+              <span>검색</span>
+            </button>
+          </nav>
+
+          <!-- ==================== MAIL TAB ==================== -->
+          <div class="tab-view" id="tabMail">
+            <div class="sidebar-scrim" id="sidebarScrim"></div>
+
+            <!-- Left Folder Sidebar -->
+            <aside class="mail-sidebar" id="mailSidebar" aria-label="메일함 목록">
+              <div class="compose-cta-row">
+                <button type="button" class="btn-primary" id="composeBtn">
+                  <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></svg>
+                  <span>메일 쓰기</span>
+                </button>
+                <button type="button" class="btn-tonal" id="selfComposeBtn" title="내게 쓰기 (어댑터 선언 기능)">
+                  <span>내게 쓰기</span>
+                </button>
+              </div>
+              <div class="sidebar-scroll" id="folderListHost"></div>
+              <div class="sidebar-foot">
+                <span>AI 경계 · 폴더별 설정</span>
+                <span class="num" id="sidebarQuota">1.4 / 10 GB</span>
+              </div>
+            </aside>
+
+            <!-- Main Column: Header/Toolbar + AI Tray + List/Reader Split -->
+            <div class="mail-main" id="mailMain" data-dock-pane="list">
+              <!-- Folder Header + Search + Action Toolbar -->
+              <div class="mail-chrome-card">
+                <div class="mail-header-row">
+                  <div class="folder-heading-group">
+                    <button type="button" class="ibtn sidebar-toggle-btn" id="sidebarToggleBtn" title="메일함 사이드바 열기/접기">
+                      <svg class="ico" viewBox="0 0 24 24"><path d="M4 6h16 M4 12h16 M4 18h16"/></svg>
+                    </button>
+                    <button type="button" class="folder-title-btn" id="folderDropdownBtn" title="메일함 선택">
+                      <span id="currentFolderTitle">받은메일함</span>
+                      <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+                    </button>
+                    <span class="folder-stats num" id="folderStats"><strong>0</strong> / 0</span>
+                    <button type="button" class="link-btn" id="markAllReadBtn">모두 읽음</button>
+                    <button type="button" class="ai-status-pill allowed" id="headerAiBadgeBtn" title="현재 메일함 AI 자동 읽기 권한 설정">
+                      <span>AI 허용</span>
+                    </button>
+                  </div>
+
+                  <div class="search-cluster">
+                    <div class="search-well">
+                      <svg class="ico ico-sm" style="color:var(--wb-muted-fg)" viewBox="0 0 24 24"><path d="M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l6 6"/></svg>
+                      <input type="text" id="quickSearchInput" placeholder="메일검색 (제목, 보낸사람, 첨부)..." autocomplete="off">
+                      <button type="button" class="ibtn" id="quickSearchClear" hidden title="검색어 지우기" style="width:20px;height:20px">
+                        <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M18 6L6 18 M6 6l12 12"/></svg>
+                      </button>
+                    </div>
+                    <button type="button" class="adv-btn" id="advSearchBtn" title="상세 검색 조건 열기">상세</button>
+                  </div>
+                </div>
+
+                <!-- Action Toolbar -->
+                <div class="mail-toolbar-row" role="toolbar" aria-label="메일 작업 도구모음">
+                  <div class="tb-group">
+                    <div class="tb-check-wrap">
+                      <input type="checkbox" id="selectAllCheckbox" aria-label="현재 목록 전체 선택">
+                      <button type="button" class="ibtn" id="selectMenuBtn" title="선택 옵션" style="width:18px;height:20px">
+                        <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <span class="tb-sep" aria-hidden="true"></span>
+
+                  <div class="tb-group">
+                    <button type="button" class="tb-btn danger" id="tbDeleteBtn" title="선택한 메일 삭제">삭제</button>
+                    <button type="button" class="tb-btn" id="tbReadToggleBtn" title="읽음 / 안읽음 전환">읽음</button>
+                    <button type="button" class="tb-btn" id="tbSpamBtn" title="스팸메일함으로 신고">스팸신고</button>
+                  </div>
+
+                  <span class="tb-sep" aria-hidden="true"></span>
+
+                  <div class="tb-group">
+                    <button type="button" class="tb-btn" id="tbReplyBtn" title="답장">답장</button>
+                    <button type="button" class="tb-btn" id="tbReplyAllBtn" title="전체답장">전체답장</button>
+                    <button type="button" class="tb-btn" id="tbForwardBtn" title="전달">전달</button>
+                  </div>
+
+                  <span class="tb-sep" aria-hidden="true"></span>
+
+                  <div class="tb-group">
+                    <button type="button" class="tb-btn" id="tbMoveBtn" title="다른 메일함으로 이동">
+                      <span>메일이동</span>
+                      <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+                    </button>
+                    <button type="button" class="tb-btn" id="tbStarBtn" title="중요 별표 토글">별표</button>
+                    <button type="button" class="tb-btn" id="tbMoreBtn" title="추가 기능">
+                      <span>추가기능</span>
+                      <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+                    </button>
+                  </div>
+
+                  <div class="tb-right">
+                    <button type="button" class="ibtn" id="tbRefreshBtn" title="메일 새로고침">
+                      <svg class="ico" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8 M21 3v5h-5"/></svg>
+                    </button>
+                    <div class="view-seg" role="group" aria-label="화면 분할 모드">
+                      <button type="button" class="ibtn" data-layout="list-only" title="목록만 보기">
+                        <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M4 6h16 M4 12h16 M4 18h16"/></svg>
+                      </button>
+                      <button type="button" class="ibtn active" data-layout="split-right" title="우측 분할 보기">
+                        <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/></svg>
+                      </button>
+                      <button type="button" class="ibtn" data-layout="split-bottom" title="하단 분할 보기">
+                        <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Active Filter Chips Strip -->
+                <div class="active-filter-bar" id="activeFilterBar" hidden></div>
+              </div>
+
+              <!-- Collapsible AI Collaboration & Draft Approval Tray -->
+              <section class="ai-tray" id="aiTray" aria-label="AI 협업 및 초안 승인 트레이">
+                <div class="ai-tray-head">
+                  <svg class="ico ico-sm" style="color:var(--wb-primary)" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
+                  <strong>AI 협업 · 초안 승인 트레이</strong>
+                  <small id="aiTraySummary">AI가 작성한 초안은 Owner 확인 후 직접 발송됩니다</small>
+                  <button type="button" class="ibtn" id="aiTrayCloseBtn" title="트레이 접기" style="margin-inline-start:auto">
+                    <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M18 15l-6-6-6 6"/></svg>
+                  </button>
+                </div>
+                <div class="ai-tray-body" id="aiTrayBody"></div>
+              </section>
+
+              <!-- Split Workspace: Mail List + Thread Reader -->
+              <div class="mail-workspace" id="mailWorkspace" data-layout="split-right">
+                <!-- Mail List Pane -->
+                <section class="list-pane" aria-label="메일 목록">
+                  <div class="list-table-head" id="listTableHead" hidden>
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                    <button type="button" class="sort-btn" data-sort="sender">보낸사람 <span>▾</span></button>
+                    <button type="button" class="sort-btn" data-sort="subject">제목 <span>▾</span></button>
+                    <button type="button" class="sort-btn right active" data-sort="date">날짜 <span>▾</span></button>
+                    <button type="button" class="sort-btn right" data-sort="size">크기 <span>▾</span></button>
+                  </div>
+                  <div class="list-scroll" id="mailListScroll"></div>
+                </section>
+
+                <!-- Thread Reader Pane -->
+                <section class="reader-pane" id="readerPane" aria-label="메일 스레드 본문">
+                  <div class="reader-top-bar" id="readerTopBar"></div>
+                  <div class="reader-scroll" id="readerScroll"></div>
+                  <button type="button" class="jump-pill" id="jumpPillBtn" hidden>
+                    <span>↓ 최신 답장 / 맨 아래로</span>
+                  </button>
+                </section>
+              </div>
+            </div>
+          </div>
+
+          <!-- ==================== DIRECTORY TAB ==================== -->
+          <div class="tab-view" id="tabDirectory" hidden>
+            <section class="subview-card" aria-label="사내 주소록">
+              <div class="subview-head">
+                <h3>사내 주소록 · 조직 디렉터리</h3>
+                <div class="search-well" style="margin-inline-start:auto">
+                  <svg class="ico ico-sm" style="color:var(--wb-muted-fg)" viewBox="0 0 24 24"><path d="M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l6 6"/></svg>
+                  <input type="text" id="dirSearchInput" placeholder="이름, 부서, 이메일 검색..." autocomplete="off">
+                </div>
+              </div>
+              <div class="subview-scroll" id="dirListHost"></div>
+            </section>
+          </div>
+
+          <!-- ==================== GLOBAL SEARCH TAB ==================== -->
+          <div class="tab-view" id="tabSearch" hidden>
+            <section class="subview-card" aria-label="전체 메일 통합 검색">
+              <div class="subview-head">
+                <h3>통합 메일 검색</h3>
+                <div class="search-well" style="width:280px;flex:1;max-width:380px">
+                  <svg class="ico ico-sm" style="color:var(--wb-muted-fg)" viewBox="0 0 24 24"><path d="M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l6 6"/></svg>
+                  <input type="text" id="globalSearchInput" placeholder="전체 메일함에서 키워드, 발신자, 파일명 검색..." autocomplete="off">
+                </div>
+                <div class="search-filter-chips" id="globalSearchChips">
+                  <button type="button" class="chip-toggle" data-gchip="hasAttachment">첨부파일 있음</button>
+                  <button type="button" class="chip-toggle" data-gchip="unreadOnly">안읽음</button>
+                  <button type="button" class="chip-toggle" data-gchip="starredOnly">중요메일</button>
+                  <button type="button" class="chip-toggle" data-gchip="aiAllowedOnly">AI 허용 폴더만</button>
+                </div>
+              </div>
+              <div class="subview-scroll" id="globalSearchResults"></div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Slide-Over Composer Overlay -->
+        <div class="composer-backdrop" id="composerBackdrop" hidden>
+          <section class="composer-sheet" role="dialog" aria-modal="true" aria-labelledby="composerTitle">
+            <div class="composer-head">
+              <h3 id="composerTitle">새 메일 쓰기</h3>
+              <span class="ai-draft-pill" id="composerAiPill" hidden>AI 작성 초안 · 확인 후 직접 발송</span>
+              <button type="button" class="ibtn" id="composerCloseBtn" title="작성 창 닫기" style="margin-inline-start:auto">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M18 6L6 18 M6 6l12 12"/></svg>
+              </button>
+            </div>
+            <div class="composer-form">
+              <div class="comp-field">
+                <label for="compTo">받는사람</label>
+                <input type="text" id="compTo" placeholder="이메일 주소 (쉼표로 구분)">
+              </div>
+              <div class="comp-field">
+                <label for="compCc">참조 (Cc)</label>
+                <input type="text" id="compCc" placeholder="참조 수신자 (선택)">
+              </div>
+              <div class="comp-field" id="compBccRow" hidden>
+                <label for="compBcc">숨은참조</label>
+                <input type="text" id="compBcc" placeholder="숨은참조 수신자 (선택)">
+              </div>
+              <div class="comp-field">
+                <label for="compSubject">제목</label>
+                <input type="text" id="compSubject" placeholder="메일 제목을 입력하세요">
+              </div>
+              <div class="comp-attach-row" id="compAttachRow"></div>
+              <textarea class="comp-body-area" id="compBody" placeholder="메일 본문을 작성하세요..."></textarea>
+            </div>
+            <div class="composer-foot">
+              <button type="button" class="btn-tonal btn-sm" id="compAddAttachBtn">+ 파일 첨부 (데모)</button>
+              <button type="button" class="btn-tonal btn-sm" id="compToggleBccBtn">숨은참조</button>
+              <span class="spacer"></span>
+              <button type="button" class="btn-tonal" id="compSaveDraftBtn">임시저장</button>
+              <button type="button" class="btn-primary" id="compSendBtn">발송</button>
+            </div>
+          </section>
+        </div>
+
+        <!-- Floating Popover Container (shared across menus, adv search, AI boundary) -->
+        <div class="ws-popover" id="wsPopover" hidden></div>
+
+        <!-- Calm Feedback Toast Container -->
+        <div class="toast-host" id="toastHost" aria-live="polite"></div>
+      </section>
+    </div>
+  </div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
