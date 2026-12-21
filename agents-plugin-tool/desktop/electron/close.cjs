@@ -13,6 +13,7 @@
 const nodePath = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { isDashboardUrl, pinOrigin, currentUrl, logger } = require('./bridge-util.cjs');
+const { FAILURE_CATEGORIES, isFailureCategory, remainingDetails } = require('./full-stop-diagnostics.cjs');
 
 const EXIT = Object.freeze({ CLOSE: 'close', FULL_QUIT: 'full-quit' });
 const TITLE = 'Werkschaft';
@@ -72,23 +73,45 @@ function normalizeOutcome(raw) {
   return { ...raw, kind };
 }
 
-// What the app reports for a full stop that did not complete. None ends the
-// app. `error` is the reason a throw gave ("nothing was sent").
+// The failure category only ever survives as a closed-set token; anything
+// else (hostile getters, secret-bearing strings) collapses to null.
+function safeFailureCategory(value) {
+  try {
+    const category = value && (typeof value === 'object' || typeof value === 'function')
+      ? value.failureCategory : undefined;
+    return isFailureCategory(category) ? category : null;
+  } catch { return null; }
+}
+
+const NOT_SENT_MESSAGE = 'Nothing was stopped: the background could not be verified before the stop request was sent.';
+const UNCERTAIN_MESSAGE = 'Werkschaft could not confirm the full quit. Some sessions or the background may still be running.';
+
+// What the app reports for a full stop that did not complete. `error` is a
+// thrown value: only its closed-set failureCategory may shape the text,
+// never its message — a throw is uncertain unless it proves not-sent.
 function fullStopReport(outcome, error) {
-  if (error !== undefined) return { type: 'warning', message: `Nothing was stopped: ${error}.`, exits: false };
+  if (error !== undefined) {
+    const message = safeFailureCategory(error) === FAILURE_CATEGORIES.REQUEST_NOT_SENT
+      ? NOT_SENT_MESSAGE : UNCERTAIN_MESSAGE;
+    return { type: 'warning', message, exits: false };
+  }
   let message;
   switch (outcome.kind) {
     case 'stopped': message = STOPPED_BUT_RUNNING; break;
     case 'incomplete': {
       const remaining = Number(outcome.remaining);
       const sessions = remaining === 1 ? '1 session or job' : `${Number.isFinite(remaining) ? remaining : 'Some'} sessions or jobs`;
-      message = `The full quit is incomplete: ${sessions} could not be stopped, so the background keeps running. Werkschaft stays open.`;
+      const base = `The full quit is incomplete: ${sessions} could not be stopped, so the background keeps running. Werkschaft stays open.`;
+      // Bounded and reprojected at this sink; count-only when unusable.
+      const details = remainingDetails(outcome);
+      message = details ? `${base}\n${details}` : base;
       break;
     }
     case 'unsupported': message = 'The running background is older than this app and cannot stop its sessions. Nothing was stopped; update the plugin or restart the background, then quit again.'; break;
     case 'unauthorized': message = "The background refused this app's credential. Nothing was stopped; retry the connection, then quit again."; break;
     case 'already-stopping': message = 'The background was already stopping, so its sessions were not stopped and may still be running.'; break;
-    default: message = 'Werkschaft could not confirm the full quit. Some sessions or the background may still be running.';
+    default: message = safeFailureCategory(outcome) === FAILURE_CATEGORIES.REQUEST_NOT_SENT
+      ? NOT_SENT_MESSAGE : UNCERTAIN_MESSAGE;
   }
   return { type: 'warning', message, exits: false };
 }
@@ -272,7 +295,9 @@ function createExitController({
       if (!runtime || typeof runtime.fullStop !== 'function') throw new Error('the background cannot be reached');
       outcome = normalizeOutcome(await runtime.fullStop());
     } catch (error) {
-      const report = fullStopReport(null, error && error.message ? error.message.replace(/\.$/, '') : String(error));
+      // Pass the thrown value itself: fullStopReport reads only its
+      // closed-set category, so error text never reaches the dialog.
+      const report = fullStopReport(null, error);
       await inform(report.type, 'Full quit', report.message);
       return false;
     }

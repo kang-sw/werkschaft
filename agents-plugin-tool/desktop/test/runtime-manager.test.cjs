@@ -616,6 +616,139 @@ test('fullStop: stopped and exited, incomplete, not connected', async (t) => {
   assert.equal(s.manager.pinned(), null);
 });
 
+test('fullStop: 409 details reach the dialog and the log with the helper summary last, and no secrets anywhere', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  const secrets = ['SECRET_TOKEN', 'SECRET_ADDRESS', 'SECRET_ENDPOINT', 'SECRET_ERROR', 'cancel_token', 'cancel_address'];
+  const withSecrets = item => ({ ...item, session: { cancel_token: 'SECRET_TOKEN', cancel_address: 'SECRET_ADDRESS' },
+    endpoint: 'SECRET_ENDPOINT', token: 'SECRET_TOKEN' });
+  s.world.shutdown = () => ({ status: 409, body: { shutting_down: false, stopped: 3, remaining: [
+    withSecrets({ id: 'a'.repeat(64), pid: 9007199254740991, cause: 'no_answer',
+      error: "the process under the holder's PID does not match its recorded start time; not killed" }),
+    withSecrets({ id: 'holder-b', pid: 102, cause: 'token', error: 'Bearer SECRET_ERROR' }),
+    withSecrets({ id: 'holder-c', pid: 103, cause: 'protocol', error: 'the holder still runs after the stop' }),
+    withSecrets({ id: 'holder-d', pid: 104, error: 'unknown holder' }),
+    withSecrets({ id: 'holder-e', pid: 105, error: 'unknown holder' }),
+    withSecrets({ id: 'holder-f', pid: 106, error: 'unknown holder' }),
+    withSecrets({ id: 'holder-g', pid: 107, error: 'unknown holder' }),
+  ] } });
+  s.logs.length = 0;
+  const outcome = await s.manager.fullStop();
+  assert.equal(outcome.kind, 'incomplete');
+  assert.equal(outcome.remaining, 7, 'the original wire count is preserved');
+  const lines = outcome.message.split('\n');
+  assert.ok(lines[0].startsWith('The full quit is incomplete: 7 sessions or jobs could not be stopped'));
+  const itemLines = lines.slice(1, 6);
+  assert.equal(itemLines.length, 5);
+  for (const line of itemLines) assert.ok(Array.from(line).length <= 160, line);
+  assert.ok(itemLines[0].endsWith('…'), 'an over-long dialog line carries the truncation marker');
+  assert.ok(itemLines[1].includes('error=error_redacted'));
+  assert.equal(lines[6], '+2 more — see shell.log');
+  for (const secret of secrets) {
+    assert.equal(outcome.message.includes(secret), false, `dialog: ${secret}`);
+    assert.equal(s.logs.join('\n').includes(secret), false, `log: ${secret}`);
+  }
+  // Lifecycle order: requested, outcome line, one projected record per
+  // item, and the helper summary as the last full-stop log line.
+  const requested = s.logs.indexOf('full-stop requested');
+  const outcomeLine = s.logs.findIndex(line => line.startsWith('full-stop outcome (kind=incomplete'));
+  const records = s.logs.map((line, i) => [line, i]).filter(([line]) => line.startsWith('full-stop remaining '));
+  const summary = s.logs.indexOf('full-stop incomplete: 7 remain (total=7 logged=7 omitted=0)');
+  assert.ok(requested >= 0 && outcomeLine > requested && records.length === 7 && summary > records.at(-1)[1], s.logs.join('\n'));
+  assert.equal(s.logs.at(-1), 'full-stop incomplete: 7 remain (total=7 logged=7 omitted=0)');
+  assert.ok(records[0][0].includes('"id":"' + 'a'.repeat(64) + '"'));
+  assert.ok(records[1][0].includes('"error":"error_redacted"'));
+});
+
+test('fullStop: count-only fallback when every 409 remaining item is unusable', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  s.world.shutdown = () => ({ status: 409, body: { remaining: [
+    { session: { cancel_token: 'SECRET_TOKEN', cancel_address: 'SECRET_ADDRESS' } },
+    { id: 'https://user:SECRET_PW@host.internal/x' },
+  ] } });
+  s.logs.length = 0;
+  const outcome = await s.manager.fullStop();
+  assert.equal(outcome.kind, 'incomplete');
+  assert.equal(outcome.remaining, 2);
+  assert.equal(outcome.message,
+    'The full quit is incomplete: 2 sessions or jobs could not be stopped, so the background keeps running. Werkschaft stays open.');
+  assert.ok(s.logs.includes('full-stop incomplete: 2 remain (total=2 logged=0 omitted=2)'));
+  assert.equal(s.logs.some(line => line.startsWith('full-stop remaining ')), false);
+  assert.equal(s.logs.join('\n').includes('SECRET'), false);
+  assert.equal(outcome.message.includes('SECRET'), false);
+});
+
+test('fullStop: stopped and unsupported outcomes are logged even though the helper stays silent', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  s.world.shutdown = () => ({ status: 404, body: { error: 'not found' } });
+  s.logs.length = 0;
+  const unsupported = await s.manager.fullStop();
+  assert.equal(unsupported.kind, 'unsupported');
+  assert.ok(s.logs.includes('full-stop requested'));
+  assert.ok(s.logs.includes('full-stop outcome (kind=unsupported exited=false)'));
+  s.world.shutdown = null;
+  s.logs.length = 0;
+  const stopped = await s.manager.fullStop();
+  assert.deepEqual(stopped, { kind: 'stopped', exited: true, successor: null, message: null });
+  assert.ok(s.logs.includes('full-stop outcome (kind=stopped exited=true)'));
+});
+
+test('fullStop: a request-not-sent throw is certain, other failures stay uncertain, and raw error text never surfaces', async (t) => {
+  const s = setup(t);
+  const pinWith = daemon => { s.manager._pinned = { daemon, url: 'http://127.0.0.1:1/', origin: 'http://127.0.0.1:1', version: '0.55.1', source: 'bundled' }; };
+  const throwing = category => ({ async fullStop() {
+    const error = new Error('SECRET verification failed for https://user:SECRET_PW@SECRET_ENDPOINT/x');
+    if (category) error.failureCategory = category;
+    throw error;
+  } });
+  pinWith(throwing('request-not-sent'));
+  s.logs.length = 0;
+  const notSent = await s.manager.fullStop();
+  assert.equal(notSent.kind, 'error');
+  assert.equal(notSent.failureCategory, 'request-not-sent');
+  assert.equal(notSent.error, undefined, 'no raw error rides on the outcome');
+  assert.equal(notSent.message, 'Nothing was stopped: the background could not be verified before the stop request was sent.');
+  assert.ok(s.logs.includes('full-stop outcome (kind=error exited=false failureCategory=request-not-sent)'));
+  assert.ok(s.logs.includes('full-stop unknown (failureCategory=request-not-sent)'));
+  assert.equal(s.logs.at(-1), 'full-stop unknown (failureCategory=request-not-sent)', 'helper line remains last');
+  assert.equal(JSON.stringify(notSent).includes('SECRET'), false);
+  assert.equal(s.logs.join('\n').includes('SECRET'), false);
+
+  for (const category of ['request-failed', 'response-read-failed', 'response-too-large']) {
+    pinWith(throwing(category));
+    s.logs.length = 0;
+    const thrown = await s.manager.fullStop();
+    assert.equal(thrown.kind, 'error', category);
+    assert.equal(thrown.failureCategory, category);
+    assert.ok(thrown.message.includes('could not confirm the full quit'), category);
+    assert.ok(s.logs.includes('full-stop unknown (failureCategory=' + category + ')'), category);
+    assert.equal(s.logs.join('\n').includes('SECRET'), false, category);
+  }
+
+  pinWith(throwing(null));
+  s.logs.length = 0;
+  const plain = await s.manager.fullStop();
+  assert.equal(plain.kind, 'error');
+  assert.equal('failureCategory' in plain, false);
+  assert.ok(plain.message.includes('could not confirm the full quit'));
+  assert.equal(s.logs.join('\n').includes('SECRET'), false);
+
+  // A returned uncertain outcome keeps its category in the log (summary
+  // last) while its raw message is replaced by the generic text.
+  pinWith({ async fullStop() { return { kind: 'unknown', failureCategory: 'request-failed', message: 'SECRET raw outcome https://SECRET_ENDPOINT/x' }; } });
+  s.logs.length = 0;
+  const uncertain = await s.manager.fullStop();
+  assert.equal(uncertain.kind, 'unknown');
+  assert.equal(uncertain.failureCategory, 'request-failed');
+  assert.ok(uncertain.message.includes('could not confirm the full quit'));
+  assert.equal(JSON.stringify(uncertain).includes('SECRET'), false);
+  assert.ok(s.logs.includes('full-stop outcome (kind=unknown exited=false failureCategory=request-failed)'));
+  assert.equal(s.logs.at(-1), 'full-stop unknown (failureCategory=request-failed)');
+  assert.equal(s.logs.join('\n').includes('SECRET'), false);
+});
+
 test('the watch reports a pinned daemon that stopped answering', async (t) => {
   const timers = [];
   const clock = autoClock();
@@ -967,6 +1100,147 @@ test('cutover Yes (alive): verified 0.55.x owner full-stop, one unflagged retry 
   assert.equal(s.manager.runtimeUpdateState().pending, null);
   assert.equal(fs.existsSync(s.paths.quarantine), false);
   assert.equal(fs.existsSync(floorFile(s)), false, 'the fake starter never commits the floor');
+});
+
+test('cutover lifecycle: consent, owner revalidation and the full-stop outcome log in order (Yes)', async t => {
+  const { calls, options } = cutoverCallbacks(true);
+  const s = await running055(t, options);
+  script56(s, ['cutover_holders_active', 'success']);
+  await offer56(s);
+  s.logs.length = 0;
+  assert.deepEqual(await s.manager.applyPending(), { ok: true });
+  const order = [
+    'cutover stop consent modal shown',
+    'cutover stop consent confirmed',
+    'cutover owner revalidated (same=true)',
+    'full-stop requested',
+    'full-stop outcome (kind=stopped exited=true)',
+  ].map(line => [line, s.logs.indexOf(line)]);
+  for (const [line, index] of order) assert.notEqual(index, -1, line);
+  for (let i = 1; i < order.length; i++) assert.ok(order[i][1] > order[i - 1][1], `${order[i][0]} after ${order[i - 1][0]}`);
+  assert.equal(calls.confirm, 1);
+});
+
+test('cutover lifecycle: a declined consent logs shown then cancelled and never requests a stop (No)', async t => {
+  const { calls, options } = cutoverCallbacks(false);
+  const s = await running055(t, options);
+  script56(s, ['cutover_holders_active', 'success']);
+  await offer56(s);
+  s.logs.length = 0;
+  assert.equal((await s.manager.applyPending()).ok, false);
+  const shown = s.logs.indexOf('cutover stop consent modal shown');
+  const cancelled = s.logs.indexOf('cutover stop consent cancelled');
+  const revalidated = s.logs.indexOf('cutover owner revalidated (same=true)');
+  assert.ok(shown >= 0 && cancelled > shown && revalidated > cancelled, s.logs.join('\n'));
+  assert.equal(s.logs.includes('full-stop requested'), false);
+  assert.equal(shutdownAll(s), 0);
+  assert.equal(calls.confirm, 1);
+});
+
+test('cutover lifecycle: headless consent logs cancelled without a shown modal', async t => {
+  const { options } = cutoverCallbacks(undefined);
+  const s = await running055(t, options);
+  script56(s, ['cutover_holders_active', 'success']);
+  await offer56(s);
+  s.logs.length = 0;
+  assert.equal((await s.manager.applyPending()).ok, false);
+  assert.ok(s.logs.includes('cutover stop consent cancelled'));
+  assert.equal(s.logs.includes('cutover stop consent modal shown'), false);
+  assert.equal(shutdownAll(s), 0);
+});
+
+test('cutover lifecycle: an incomplete stop logs helper summary last, then the abort reason and rediscovery', async t => {
+  const { calls, options } = cutoverCallbacks(true);
+  const s = await running055(t, options);
+  script56(s, ['cutover_holders_active', 'success']);
+  await offer56(s);
+  const item = (id, pid) => ({ id, pid, cause: 'token', error: 'the holder still runs after the stop',
+    session: { cancel_token: 'SECRET_TOKEN', cancel_address: 'SECRET_ADDRESS' }, endpoint: 'SECRET_ENDPOINT' });
+  s.world.shutdown = () => ({ status: 409, body: { remaining: [
+    item('holder-a', 301), item('holder-b', 302), item('holder-c', 303),
+    item('holder-d', 304), item('holder-e', 305), item('holder-f', 306),
+  ] } });
+  s.logs.length = 0;
+  assert.equal((await s.manager.applyPending()).ok, false);
+  const notice = calls.notices[0][2];
+  assert.ok(notice.startsWith('The full quit is incomplete: 6 sessions or jobs could not be stopped'));
+  assert.ok(notice.includes('id=holder-a pid=301 cause=token error=the holder still runs after the stop'));
+  assert.ok(notice.includes('+1 more — see shell.log'));
+  assert.equal(notice.includes('SECRET'), false);
+  assert.equal(notice.includes('cancel_token'), false);
+  const at = line => s.logs.indexOf(line);
+  const summary = 'full-stop incomplete: 6 remain (total=6 logged=6 omitted=0)';
+  const recordsAfter = s.logs.findIndex((line, i) => i > at(summary) && line.startsWith('full-stop remaining '));
+  assert.ok(at('cutover stop consent modal shown') >= 0);
+  assert.ok(at('cutover stop consent confirmed') > at('cutover stop consent modal shown'));
+  assert.ok(at('cutover owner revalidated (same=true)') > at('cutover stop consent confirmed'));
+  assert.ok(at('full-stop requested') > at('cutover owner revalidated (same=true)'));
+  assert.ok(at('full-stop outcome (kind=incomplete exited=false)') > at('full-stop requested'));
+  assert.ok(at(summary) > at('full-stop outcome (kind=incomplete exited=false)'));
+  assert.equal(recordsAfter, -1, 'no item record follows the helper summary');
+  assert.ok(at('cutover aborted (reason=full-stop-not-stopped)') > at(summary));
+  assert.ok(at('cutover abort rediscovery (current=true fallback=current)') > at('cutover aborted (reason=full-stop-not-stopped)'));
+  assert.equal(s.logs.join('\n').includes('SECRET'), false);
+  assert.deepEqual(starts56(s), [false], 'an uncertified stop never retries');
+  assert.equal(shutdownAll(s), 1);
+});
+
+test('cutover lifecycle: an aborted reopened LKG owner logs fallback revalidation and lkg rediscovery', async t => {
+  const { options } = cutoverCallbacks(true);
+  const s = await running055(t, options);
+  script56(s, ['cutover_holders_active', 'success']);
+  await offer56(s);
+  s.world.stop();
+  s.world.shutdown = () => ({ status: 409, body: { remaining: [
+    { id: 'holder-a', pid: 401, error: 'the holder still runs after the stop' },
+    { id: 'holder-b', pid: 402, error: 'unknown holder' },
+  ] } });
+  s.logs.length = 0;
+  assert.equal((await s.manager.applyPending()).ok, false);
+  const at = line => s.logs.indexOf(line);
+  assert.ok(at('cutover owner revalidated (fallback=lkg)') > at('cutover stop consent confirmed'));
+  assert.ok(at('full-stop requested') > at('cutover owner revalidated (fallback=lkg)'));
+  assert.ok(at('full-stop incomplete: 2 remain (total=2 logged=2 omitted=0)') > at('full-stop requested'));
+  assert.ok(at('cutover aborted (reason=full-stop-not-stopped)') > at('full-stop incomplete: 2 remain (total=2 logged=2 omitted=0)'));
+  assert.ok(at('cutover abort rediscovery (current=true fallback=lkg)') > at('cutover aborted (reason=full-stop-not-stopped)'));
+  assert.equal(s.manager.pinned().version, '0.55.1');
+  assert.equal(s.manager.pinned().source, 'lkg');
+  assert.deepEqual(starts56(s), [false]);
+  assert.equal(shutdownAll(s), 1);
+});
+
+test('cutover lifecycle: a throwing notice callback logs only the fixed line, never its error', async t => {
+  const { calls, options } = cutoverCallbacks(true);
+  options.cutoverNotice = async (type, title, message) => {
+    calls.notices.push([type, title, message]);
+    throw new Error('SECRET_NOTICE https://user:SECRET_PW@SECRET_ENDPOINT/x');
+  };
+  const s = await running055(t, options);
+  script56(s, ['cutover_holders_active', 'success']);
+  await offer56(s);
+  s.world.shutdown = () => ({ status: 409, body: { remaining: [{ id: 'holder-a', pid: 501, error: 'unknown holder' }] } });
+  s.logs.length = 0;
+  assert.equal((await s.manager.applyPending()).ok, false);
+  assert.equal(calls.notices.length, 1);
+  assert.ok(s.logs.includes('Could not show the upgrade notice'));
+  assert.equal(s.logs.join('\n').includes('SECRET'), false);
+});
+
+test('cutover lifecycle: a throwing quit callback logs only the fixed line, never its error', async t => {
+  const { calls, options } = cutoverCallbacks(null);
+  options.quitNow = async () => { calls.quit++; throw new Error('SECRET_QUIT https://SECRET_ENDPOINT/x'); };
+  const s = setup(t, { manager: options });
+  await s.manager.connect();
+  script56(s, ['cutover_holders_active', 'success']);
+  await offer56(s);
+  s.world.stop();
+  s.logs.length = 0;
+  assert.equal((await s.manager.applyPending()).ok, false);
+  assert.equal(calls.quit, 1);
+  const cancelled = s.logs.indexOf('cutover stop consent cancelled');
+  const quitLine = s.logs.indexOf('Could not quit after declining the upgrade');
+  assert.ok(cancelled >= 0 && quitLine > cancelled, s.logs.join('\n'));
+  assert.equal(s.logs.join('\n').includes('SECRET'), false);
 });
 
 test('cutover No (alive): stays on the running 0.55.x, pending kept, nothing stopped', async t => {
