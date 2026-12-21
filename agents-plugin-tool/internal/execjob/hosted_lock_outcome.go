@@ -166,13 +166,15 @@ func (h *Hosted) CommitLockFence(domain string) (*LockFinish, error) {
 // row bound to the exact (profile, lane, domain) triple. The fenced outcome
 // and the acked cleanup proof are committed in the same row snapshot.
 //
-// Running rows carry both fields into their terminal write without an extra
-// Put, mirroring RecordRemoteCleanup: while the proof is pending the
-// projector sync publishes it blanked, never as durable evidence. Terminal
-// rows are saved through the same durable gate; a failed Put retains the
-// pending proof so an identical retry can persist it, and no LockFinish is
-// returned until that Put succeeds. Rows with any other profile, lane, or
-// domain — including local rows — are never marked.
+// Running rows Put their proof transition through the same save revision
+// gate before the caller may answer 204 (mirroring
+// RecordRemoteCleanupDurable), so a later durable wake retry cannot dedup
+// against proof that never reached the store. The proof stays pending —
+// the projector sync publishes it blanked, never as durable evidence —
+// until the row's own terminal Put succeeds. A failed running Put reverts
+// the in-memory transition so an identical retry re-attempts the durable
+// write. Rows with any other profile, lane, or domain — including local
+// rows — are never marked.
 func (h *Hosted) CommitRemoteLockFence(profile, lane, domain string) (*LockFinish, error) {
 	if profile == "" || lane == "" || domain == "" {
 		return nil, nil
@@ -194,25 +196,40 @@ func (h *Hosted) CommitRemoteLockFence(profile, lane, domain string) (*LockFinis
 			h.mu.Unlock()
 			return finish, nil
 		}
+		previousOutcome := j.row.LockOutcome
+		previousState := j.row.RemoteCleanupState
 		j.row.LockOutcome = wslock.OutcomeFenced
 		j.row.RemoteCleanupState = RemoteCleanupAcked
 		j.remoteCleanupPending = true
 		h.hudProofChangedLocked(j)
 		h.hudAppendLocked(h.hudIdentityLocked(j))
-		var row HostedJobRow
-		var rev uint64
-		if terminal {
-			row, rev = h.snapLocked(j)
-		}
+		// Both terminal and running rows snapshot for the durable gate: the
+		// running Put must land before the caller answers 204.
+		row, rev := h.snapLocked(j)
 		h.mu.Unlock()
-		// Publish the pending row before the terminal Put can succeed, so the
+		// Publish the pending row before a durable Put can succeed, so the
 		// projector never exposes unproven ack as durable cleanup proof.
 		h.runningChanged()
+		if err := h.save(j, row, rev); err != nil {
+			if !terminal {
+				// Revert the running transition (mirroring
+				// RecordRemoteCleanupDurable) so a durable wake retry cannot
+				// dedup against state that never reached the store. Terminal
+				// rows instead retain the pending candidate for retry.
+				h.mu.Lock()
+				if j.row.LockOutcome == wslock.OutcomeFenced && j.row.RemoteCleanupState == RemoteCleanupAcked && !j.row.Terminal() {
+					j.row.LockOutcome = previousOutcome
+					j.row.RemoteCleanupState = previousState
+					h.hudProofChangedLocked(j)
+					h.hudAppendLocked(h.hudIdentityLocked(j))
+				}
+				h.mu.Unlock()
+				h.runningChanged()
+			}
+			return nil, err
+		}
 		if !terminal {
 			return nil, nil
-		}
-		if err := h.save(j, row, rev); err != nil {
-			return nil, err
 		}
 		f := lockFinish(row, row.LockSync, row.LockFetch)
 		return &f, nil

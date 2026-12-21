@@ -25,11 +25,19 @@ type remoteWorkerError struct {
 	err  error
 }
 
-// remoteFenceNotFoundCode is emitted only when Lock.Fence itself reports
-// os.ErrNotExist for the requested attempt. The dashboard maps it back to
-// wslockremote.ErrFenceNotFound; transport and setup failures keep their
-// existing codes.
+// remoteFenceNotFoundCode is emitted only when Lock.Fence itself proves the
+// requested attempt absent via wslock.ErrAttemptNotFound. Generic ENOENT
+// from a raced record load or a domain probe joined with ErrDomainNotEmpty
+// never earns this code; those keep their existing codes via remoteLockCode.
+// The dashboard maps it back to wslockremote.ErrFenceNotFound; transport and
+// setup failures keep their existing codes.
 const remoteFenceNotFoundCode = "fence_not_found"
+
+// fenceAbsentProof reports whether err is the positive absent-attempt proof
+// from Lock.Fence — never a bare os.ErrNotExist match.
+func fenceAbsentProof(err error) bool {
+	return errors.Is(err, wslock.ErrAttemptNotFound)
+}
 
 func (e remoteWorkerError) Error() string { return e.err.Error() }
 func (e remoteWorkerError) Unwrap() error { return e.err }
@@ -519,7 +527,7 @@ func remoteInspect(ctx context.Context, c *wslockremote.Conn, root string, req w
 	}
 	defer l.Close()
 	if err = l.Fence(ctx, req.Attempt); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if fenceAbsentProof(err) {
 			remoteError(c, remoteFenceNotFoundCode, err)
 		} else {
 			remoteError(c, remoteLockCode(err), err)

@@ -503,7 +503,7 @@ func TestHostedRemoteLockFenceDurableCommit(t *testing.T) {
 		}
 	})
 
-	t.Run("running_carries_into_terminal_write", func(t *testing.T) {
+	t.Run("running_persists_proof_before_terminal_write", func(t *testing.T) {
 		h, store, holders, sink, v := setup(t)
 		domain := v.LockDomain
 		putsBefore := store.putCount()
@@ -511,20 +511,73 @@ func TestHostedRemoteLockFenceDurableCommit(t *testing.T) {
 		if err != nil || finish != nil {
 			t.Fatalf("running remote fence finish=%+v err=%v", finish, err)
 		}
-		if store.putCount() != putsBefore {
-			t.Fatalf("running remote fence performed extra Put: before=%d after=%d", putsBefore, store.putCount())
+		// The running proof transition is Put before the caller may answer
+		// 204, so it is already in the store while the row is still running.
+		if got := store.putCount(); got != putsBefore+1 {
+			t.Fatalf("running remote fence puts=%d, want %d", got, putsBefore+1)
+		}
+		row := remoteFenceStoredRow(t, store, domain)
+		if row.LockOutcome != wslock.OutcomeFenced || row.RemoteCleanupState != RemoteCleanupAcked {
+			t.Fatalf("running remote fence did not persist proof: %+v", row)
+		}
+		if row.RemoteCleanupProven() {
+			t.Fatalf("running row cannot be proven: %+v", row)
 		}
 		assertPublishedUnproven(t, sink, domain, "running remote fence")
-		if row := remoteFenceStoredRow(t, store, domain); row.RemoteCleanupState != "" || row.LockOutcome == wslock.OutcomeFenced {
-			t.Fatalf("running remote fence persisted early proof: %+v", row)
+		if got := h.LockSurvivors(); len(got) != 1 {
+			t.Fatalf("pending running proof leaked census pass: %+v", got)
+		}
+		// A durable wake retry after the fence must dedup against proof that
+		// is already persisted, not against uncommitted in-memory state.
+		if err := h.RecordRemoteCleanupDurable("builder", "build", domain, json.RawMessage(`{"cleanup_acknowledged":true}`)); err != nil {
+			t.Fatal(err)
+		}
+		if got := store.putCount(); got != putsBefore+1 {
+			t.Fatalf("durable wake after fence wrote again: puts=%d, want %d", got, putsBefore+1)
 		}
 		holders.exit(v.HolderID, 0)
 		waitRemoteTerminal(t, store, domain)
-		row := remoteFenceStoredRow(t, store, domain)
+		row = remoteFenceStoredRow(t, store, domain)
 		if row.LockOutcome != wslock.OutcomeFenced || !row.RemoteCleanupProven() {
 			t.Fatalf("terminal row after running fence=%+v", row)
 		}
 		assertPublishedProven(t, sink, domain, RemoteCleanupAcked, "running remote fence settled")
+	})
+
+	t.Run("running_failed_put_reverts_and_retries", func(t *testing.T) {
+		h, store, holders, sink, v := setup(t)
+		domain := v.LockDomain
+		store.setHooks(nil, func(row HostedJobRow) bool {
+			return row.LockDomain == domain
+		})
+		finish, err := h.CommitRemoteLockFence("builder", "build", domain)
+		if err == nil || finish != nil {
+			t.Fatalf("failed running Put accepted: finish=%+v err=%v", finish, err)
+		}
+		if row := remoteFenceStoredRow(t, store, domain); row.LockOutcome == wslock.OutcomeFenced || row.RemoteCleanupState != "" {
+			t.Fatalf("failed running Put persisted proof on disk: %+v", row)
+		}
+		assertPublishedUnproven(t, sink, domain, "failed running remote fence Put")
+		if got := h.LockSurvivors(); len(got) != 1 {
+			t.Fatalf("failed running Put cleared survivor: %+v", got)
+		}
+		// The reverted transition must not dedup a durable wake retry.
+		if err := h.RecordRemoteCleanupDurable("builder", "build", domain, json.RawMessage(`{"cleanup_acknowledged":true}`)); err == nil {
+			t.Fatal("durable wake deduped against reverted fence Put")
+		}
+		store.setHooks(nil, nil)
+		finish, err = h.CommitRemoteLockFence("builder", "build", domain)
+		if err != nil || finish != nil {
+			t.Fatalf("retried running remote fence finish=%+v err=%v", finish, err)
+		}
+		if row := remoteFenceStoredRow(t, store, domain); row.LockOutcome != wslock.OutcomeFenced || row.RemoteCleanupState != RemoteCleanupAcked || row.RemoteCleanupProven() {
+			t.Fatalf("retried running remote fence not persisted: %+v", row)
+		}
+		holders.exit(v.HolderID, 0)
+		waitRemoteTerminal(t, store, domain)
+		if row := remoteFenceStoredRow(t, store, domain); !row.RemoteCleanupProven() {
+			t.Fatalf("terminal row after retried running fence=%+v", row)
+		}
 	})
 
 	t.Run("already_fenced_gains_ack", func(t *testing.T) {
