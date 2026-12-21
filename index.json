@@ -451,17 +451,7 @@
       "registered_at": "2026-12-21T14:32:28Z"
     },
     "261221-feat-virtual-group-delete-one-second-hold": {
-      "registered_at": "2026-12-21T14:27:23Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-21T15:07:33Z",
-        "impl": {
-          "branch": "impl/develop/nest-mango-think"
-        }
-      }
+      "registered_at": "2026-12-21T14:27:23Z"
     },
     "261221-feat-ws-interact-authoring-playbook-and-pilot1-validation": {
       "registered_at": "2026-12-21T11:02:56Z"
