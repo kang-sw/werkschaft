@@ -2,6 +2,7 @@ package wsext
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -509,6 +510,12 @@ type mailPendingEntry struct {
 	key     map[string]any
 }
 
+// maxMailPendingRecords bounds per-runner pending-ingest tracking. Repeated
+// failures of the same records cannot grow the map (keyed by record), so
+// only distinct failed records count; past the bound the fence stays
+// engaged via mailPendingOverflow (fail closed) instead of tracking more.
+const maxMailPendingRecords = 4096
+
 func (r *pluginRunner) mailStateLocked() {
 	if r.mailChanged == nil {
 		r.mailChanged = make(chan struct{})
@@ -532,7 +539,27 @@ func (r *pluginRunner) mailPendingCount() int {
 
 // mailTracked reports whether this runner's upserts feed the fence.
 func (r *pluginRunner) mailTracked() bool {
-	return r.hasCapability(CapabilityMail) || r.mailPendingCount() > 0
+	r.mailMu.Lock()
+	overflow := r.mailPendingOverflow != ""
+	r.mailMu.Unlock()
+	return r.hasCapability(CapabilityMail) || overflow || r.mailPendingCount() > 0
+}
+
+// liveTransport reports whether the runner currently has a transport whose
+// read loop is still running (a fetch could reach the adapter now).
+func (r *pluginRunner) liveTransport() bool {
+	r.mu.Lock()
+	tr := r.transport
+	r.mu.Unlock()
+	if tr == nil {
+		return false
+	}
+	select {
+	case <-tr.Done():
+		return false
+	default:
+		return true
+	}
 }
 
 func canonicalRecordKey(key map[string]any) string {
@@ -562,24 +589,100 @@ func keySubset(pending, applied map[string]any) bool {
 	return true
 }
 
-func (r *pluginRunner) beginMailIngest() bool {
-	if !r.mailTracked() {
-		return false
+// mailIngestAdmission is one cache/upsert's fence registration. Registration
+// (newMailAdmission) happens synchronously on the transport read loop via
+// admitInboundRequest, before the handler goroutine spawns, so a later
+// cursor_save/history frame always observes the in-flight upsert. Release
+// owns the in-flight decrement and runs after finishMailIngest has recorded
+// pending state, so the fence never observes a gap between settlement and
+// pending. Release is idempotent: the transport defers it after the handler
+// settles and the handler also defers it for direct (non-transport) calls;
+// exactly one decrement happens.
+type mailIngestAdmission struct {
+	runner  *pluginRunner
+	tracked bool
+	once    sync.Once
+}
+
+type mailAdmissionContextKey struct{}
+
+func (a *mailIngestAdmission) release() {
+	if a == nil || !a.tracked {
+		return
 	}
+	a.once.Do(func() {
+		r := a.runner
+		r.mailMu.Lock()
+		defer r.mailMu.Unlock()
+		r.mailStateLocked()
+		if r.mailInFlight > 0 {
+			r.mailInFlight--
+		}
+		r.mailBroadcastLocked()
+	})
+}
+
+// newMailAdmission registers one upsert. Capability is probed before taking
+// mailMu (it takes r.mu), so mailMu is taken exactly once here.
+func (r *pluginRunner) newMailAdmission() *mailIngestAdmission {
+	isMail := r.hasCapability(CapabilityMail)
+	adm := &mailIngestAdmission{runner: r}
 	r.mailMu.Lock()
 	defer r.mailMu.Unlock()
 	r.mailStateLocked()
+	if !isMail && len(r.mailPending) == 0 && r.mailPendingOverflow == "" {
+		return adm
+	}
+	adm.tracked = true
 	r.mailInFlight++
 	r.mailBroadcastLocked()
-	return true
+	return adm
 }
 
-// finishMailIngest settles fence state for one completed cache/upsert.
-// whole-batch errors (including post-commit archive-hook failures such as
-// oversized legacy attachments) pend every record in the batch; per-record
-// rejections pend just those records; a clean apply clears pendings its
-// records cover (exact key, or a superset when the failed record's key was
-// itself incomplete and has since been corrected).
+// admitInboundRequest is the transport preRequest hook for this runner: it
+// registers mail cache/upsert admissions on the read loop and carries the
+// admission to the handler via ctx. Other methods pass through untouched.
+func (r *pluginRunner) admitInboundRequest(ctx context.Context, method string, params json.RawMessage) (context.Context, func()) {
+	if method != MethodCacheUpsert {
+		return ctx, nil
+	}
+	adm := r.newMailAdmission()
+	return context.WithValue(ctx, mailAdmissionContextKey{}, adm), adm.release
+}
+
+// mailAdmissionFor returns the transport-registered admission carried by ctx,
+// or registers a fresh one for direct handleInboundRequest calls (whose
+// caller owns release via the handler's defer).
+func (r *pluginRunner) mailAdmissionFor(ctx context.Context) *mailIngestAdmission {
+	if adm, ok := ctx.Value(mailAdmissionContextKey{}).(*mailIngestAdmission); ok && adm != nil && adm.runner == r {
+		return adm
+	}
+	return r.newMailAdmission()
+}
+
+// clearMailPendingOverflow lifts the fail-closed overflow diagnostic. Called
+// when a fresh adapter process starts: the cursor never advanced across the
+// overflow, so the restarted adapter resyncs and replays; still-tracked
+// pendings keep fencing until replayed.
+func (r *pluginRunner) clearMailPendingOverflow() {
+	r.mailMu.Lock()
+	defer r.mailMu.Unlock()
+	if r.mailPendingOverflow == "" {
+		return
+	}
+	r.mailPendingOverflow = ""
+	r.mailBroadcastLocked()
+}
+
+// finishMailIngest settles fence pending state for one completed
+// cache/upsert. It deliberately does not decrement mailInFlight: the
+// admission release (deferred by the handler/transport after this returns)
+// owns that, so pendings recorded here are always visible before the gate
+// opens. Whole-batch errors (including post-commit archive-hook failures
+// such as oversized legacy attachments) pend every record in the batch;
+// per-record rejections pend just those records; a clean apply clears
+// pendings its records cover (exact key, or a superset when the failed
+// record's key was itself incomplete and has since been corrected).
 func (r *pluginRunner) finishMailIngest(tracked bool, req CacheUpsertParams, res CacheUpsertResult, err error) {
 	if !tracked {
 		return
@@ -587,9 +690,6 @@ func (r *pluginRunner) finishMailIngest(tracked bool, req CacheUpsertParams, res
 	r.mailMu.Lock()
 	defer r.mailMu.Unlock()
 	r.mailStateLocked()
-	if r.mailInFlight > 0 {
-		r.mailInFlight--
-	}
 	addedPending := map[string]bool{}
 	addPending := func(recType string, key map[string]any, cause string) {
 		cp := make(map[string]any, len(key))
@@ -598,6 +698,18 @@ func (r *pluginRunner) finishMailIngest(tracked bool, req CacheUpsertParams, res
 		}
 		id := mailRecordID(recType, cp)
 		addedPending[id] = true
+		if _, exists := r.mailPending[id]; exists {
+			r.mailPending[id] = mailPendingEntry{cause: cause, recType: recType, key: cp}
+			return
+		}
+		if len(r.mailPending) >= maxMailPendingRecords {
+			// Fail closed: stop tracking new distinct records but keep the
+			// fence engaged with a restart/replay diagnostic (cleared when a
+			// fresh adapter process starts and resyncs from the unadvanced
+			// cursor).
+			r.mailPendingOverflow = fmt.Sprintf("pending mail ingest tracking overflowed the %d-record bound; restart the adapter and replay the failed cache/upsert batch(es) before advancing the sync cursor", maxMailPendingRecords)
+			return
+		}
 		r.mailPending[id] = mailPendingEntry{cause: cause, recType: recType, key: cp}
 	}
 	switch {
@@ -623,19 +735,34 @@ func (r *pluginRunner) finishMailIngest(tracked bool, req CacheUpsertParams, res
 			rec := req.Records[rej.Index]
 			addPending(rec.Type, rec.Key, rej.Message)
 		}
+		// Index applied records once: exact-ID clearing is O(1) per pending
+		// (the full-record replay case), and the subset scan below runs only
+		// for pendings no applied record matches exactly (corrected
+		// incomplete keys), against same-type records only.
+		appliedExact := make(map[string]struct{}, len(req.Records))
+		appliedByType := make(map[string][]map[string]any)
 		for i, rec := range req.Records {
 			if rejected[i] {
 				continue
 			}
-			for id, entry := range r.mailPending {
-				// Entries added by this same batch (a rejected sibling whose
-				// incomplete key is a subset of this record's key) must not
-				// be cleared by it; only a later replay settles them.
-				if addedPending[id] {
-					continue
-				}
-				if entry.recType == rec.Type && keySubset(entry.key, rec.Key) {
+			appliedExact[mailRecordID(rec.Type, rec.Key)] = struct{}{}
+			appliedByType[rec.Type] = append(appliedByType[rec.Type], rec.Key)
+		}
+		for id, entry := range r.mailPending {
+			// Entries added by this same batch (a rejected sibling whose
+			// incomplete key is a subset of this record's key) must not
+			// be cleared by it; only a later replay settles them.
+			if addedPending[id] {
+				continue
+			}
+			if _, ok := appliedExact[id]; ok {
+				delete(r.mailPending, id)
+				continue
+			}
+			for _, key := range appliedByType[entry.recType] {
+				if keySubset(entry.key, key) {
 					delete(r.mailPending, id)
+					break
 				}
 			}
 		}
@@ -673,16 +800,23 @@ func (r *pluginRunner) waitMailQuiescent(ctx context.Context) error {
 func (r *pluginRunner) mailPendingMessage() string {
 	r.mailMu.Lock()
 	defer r.mailMu.Unlock()
-	if len(r.mailPending) == 0 {
+	if len(r.mailPending) == 0 && r.mailPendingOverflow == "" {
 		return ""
 	}
-	ids := make([]string, 0, len(r.mailPending))
-	for id := range r.mailPending {
-		ids = append(ids, id)
+	cause := r.mailPendingOverflow
+	if len(r.mailPending) > 0 {
+		ids := make([]string, 0, len(r.mailPending))
+		for id := range r.mailPending {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		cause = r.mailPending[ids[0]].cause
+		if r.mailPendingOverflow != "" {
+			cause += "; " + r.mailPendingOverflow
+		}
 	}
-	sort.Strings(ids)
 	return fmt.Sprintf("%s: %d record(s) pending mail archive ingestion; replay the failed cache/upsert batch before advancing the sync cursor or fetching history (retryable): %s",
-		ErrMailArchivePending.Error(), len(ids), r.mailPending[ids[0]].cause)
+		ErrMailArchivePending.Error(), len(r.mailPending), cause)
 }
 
 func (r *pluginRunner) mailPendingError() error {

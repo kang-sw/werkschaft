@@ -1,14 +1,17 @@
 package wsext
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -543,8 +546,11 @@ func TestMailArchiveCursorFenceHookFailureReplay(t *testing.T) {
 	if loaded, err := cache.LoadCursor(mailTestPlugin, SyncCursorLoadParams{Scope: "inbox"}); err != nil || loaded.Cursor != nil {
 		t.Fatalf("cursor advanced across pending ingestion: %+v err=%v", loaded, err)
 	}
-	// history/fetch success is likewise withheld across the pending batch,
-	// before the adapter is called (result is only a cursor hint).
+	// history/fetch success is likewise withheld across the pending batch.
+	// This runner has no live transport, so the fetch cannot reach an
+	// adapter to replay through and reports the pending fence directly;
+	// with a live transport the adapter is called first and the fence
+	// applies to its result (see TestMailArchiveHistoryFetchReplayViaAdapter).
 	_, err = sup.HistoryFetch(context.Background(), mailTestPlugin, HistoryFetchParams{
 		WorkspaceID: "ws", ConversationExtID: "inbox", Limit: 10, Direction: "older",
 	})
@@ -645,6 +651,333 @@ func TestMailArchiveCursorFenceInFlightUpsert(t *testing.T) {
 	}
 	if loaded, err := cache.LoadCursor(mailTestPlugin, SyncCursorLoadParams{Scope: "inbox"}); err != nil || loaded.Cursor != nil {
 		t.Fatalf("cursor advanced across in-flight failed ingestion: %+v err=%v", loaded, err)
+	}
+}
+
+// TestMailArchiveTransportDispatchRegistersUpsertBeforeCursorSave drives
+// raw frames over a real Transport: the preRequest barrier holds the read
+// loop inside dispatch of the cache/upsert frame, and the upsert admission
+// must already be visible (in-flight) at that point — before the handler
+// goroutine spawns and before the following cursor_save frame is read.
+// When the gated hook then fails, the cursor_save that follows the upsert
+// frame must be fenced (pending), never succeed across it.
+func TestMailArchiveTransportDispatchRegistersUpsertBeforeCursorSave(t *testing.T) {
+	hook := &mailFenceHook{entered: make(chan struct{}), release: make(chan struct{})}
+	hook.fail.Store(true)
+	_, r, cache := mailFenceSetup(t, hook)
+
+	hostToAdapterR, hostToAdapterW := io.Pipe()
+	adapterToHostR, adapterToHostW := io.Pipe()
+	defer func() { _ = hostToAdapterR.Close() }()
+	defer func() { _ = adapterToHostW.Close() }()
+
+	admitted := make(chan struct{})
+	gate := make(chan struct{})
+	var admittedOnce atomic.Bool
+	hostTr := NewTransport(hostToAdapterW, adapterToHostR, TransportOptions{
+		HandleRequest: func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+			return r.handleInboundRequest(ctx, method, params)
+		},
+		preRequest: func(ctx context.Context, method string, params json.RawMessage) (context.Context, func()) {
+			ctx, release := r.admitInboundRequest(ctx, method, params)
+			if method == MethodCacheUpsert && admittedOnce.CompareAndSwap(false, true) {
+				close(admitted)
+				<-gate
+			}
+			return ctx, release
+		},
+	})
+	defer func() { _ = hostTr.Close() }()
+
+	responses := make(chan rpcEnvelope, 4)
+	go func() {
+		br := bufio.NewReader(hostToAdapterR)
+		for {
+			line, err := br.ReadBytes('\n')
+			if len(line) > 0 {
+				var env rpcEnvelope
+				if json.Unmarshal(line, &env) == nil {
+					responses <- env
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	writeFrame := func(id, method string, params any) {
+		t.Helper()
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame, err := json.Marshal(rpcEnvelope{JSONRPC: "2.0", ID: json.RawMessage(id), Method: method, Params: raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintf(adapterToHostW, "%s\n", frame); err != nil {
+			t.Fatalf("write %s frame: %v", method, err)
+		}
+	}
+
+	writeFrame("1", MethodCacheUpsert, mailUpsertParams("n1"))
+	wstestutil.WaitSignal(t, "upsert admission registered at dispatch", admitted)
+	// Causal barrier: while dispatch of frame 1 is still held at the gate
+	// (handler not spawned), its admission is already registered.
+	r.mailMu.Lock()
+	inFlight := r.mailInFlight
+	r.mailMu.Unlock()
+	if inFlight != 1 {
+		t.Fatalf("mail in-flight at dispatch barrier = %d, want 1 registered before handler spawns", inFlight)
+	}
+	close(gate)
+	writeFrame("2", MethodSyncCursorSave, SyncCursorSaveParams{Scope: "inbox", Cursor: "tok-1"})
+	wstestutil.WaitSignal(t, "archive hook entered", hook.entered)
+	close(hook.release)
+
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	byID := map[string]rpcEnvelope{}
+	for len(byID) < 2 {
+		select {
+		case env := <-responses:
+			byID[string(env.ID)] = env
+		case <-ctx.Done():
+			t.Fatalf("responses incomplete (have %v): %v", byID, ctx.Err())
+		}
+	}
+	if byID["1"].Error == nil {
+		t.Fatal("cache/upsert frame acknowledged despite failing archive hook")
+	}
+	if byID["2"].Error == nil || !strings.Contains(byID["2"].Error.Message, "pending") {
+		t.Fatalf("cursor_save frame after failed upsert = %+v, want pending fence rejection", byID["2"].Error)
+	}
+	if loaded, err := cache.LoadCursor(mailTestPlugin, SyncCursorLoadParams{Scope: "inbox"}); err != nil || loaded.Cursor != nil {
+		t.Fatalf("cursor advanced across dispatched failed upsert: %+v err=%v", loaded, err)
+	}
+	wstestutil.Wait(t, "upsert admission settled", func() (bool, string) {
+		r.mailMu.Lock()
+		defer r.mailMu.Unlock()
+		return r.mailInFlight == 0 && len(r.mailPending) == 1,
+			fmt.Sprintf("inFlight=%d pending=%d, want 0/1", r.mailInFlight, len(r.mailPending))
+	})
+}
+
+func TestMailArchiveCursorFenceInvalidUpsertBalanced(t *testing.T) {
+	_, r, _ := mailFenceSetup(t, nil)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if _, err := r.handleInboundRequest(ctx, MethodCacheUpsert, json.RawMessage(`{"mode":`)); err == nil {
+		t.Fatal("invalid cache/upsert params acknowledged")
+	}
+	r.mailMu.Lock()
+	inFlight, pending := r.mailInFlight, len(r.mailPending)
+	r.mailMu.Unlock()
+	if inFlight != 0 || pending != 0 {
+		t.Fatalf("invalid upsert left fence state inFlight=%d pending=%d, want 0/0 (admission balanced)", inFlight, pending)
+	}
+}
+
+func TestMailArchivePendingBoundedFailClosed(t *testing.T) {
+	_, r, _ := mailFenceSetup(t, nil)
+	records := make([]CacheUpsertRecord, 0, maxMailPendingRecords+16)
+	for i := 0; i < maxMailPendingRecords+16; i++ {
+		records = append(records, CacheUpsertRecord{
+			Type: "test_note",
+			Key:  map[string]any{"bucket": "b1", "note_id": fmt.Sprintf("n%d", i)},
+			Data: map[string]any{"title": "T"},
+		})
+	}
+	params := CacheUpsertParams{Mode: CacheUpsertModeDelta, Records: records}
+	// Settle synthetic whole-batch failures directly: the bound lives in
+	// finishMailIngest, and ingesting 4k+ records through the cache thrice
+	// would only re-test the DB. The fence is then exercised for real via
+	// cursor_save below.
+	settle := func(err error, applied int) {
+		adm := r.newMailAdmission()
+		defer adm.release()
+		r.finishMailIngest(adm.tracked, params, CacheUpsertResult{Applied: applied}, err)
+	}
+	boom := errors.New("synthetic archive hook failure")
+	settle(boom, 0)
+	if pending, err := r.sup.MailPendingIngest(mailTestPlugin); err != nil || pending != maxMailPendingRecords {
+		t.Fatalf("pending = %d err=%v, want capped %d", pending, err, maxMailPendingRecords)
+	}
+	// Repeated failures must not grow tracking past the bound.
+	settle(boom, 0)
+	if pending, _ := r.sup.MailPendingIngest(mailTestPlugin); pending != maxMailPendingRecords {
+		t.Fatalf("pending after repeat = %d, want capped %d", pending, maxMailPendingRecords)
+	}
+	if err := mailCursorSave(t, r); err == nil || !strings.Contains(err.Error(), "overflow") || !strings.Contains(err.Error(), "restart") {
+		t.Fatalf("cursor_save across overflowed pending err = %v, want overflow restart diagnostic", err)
+	}
+	// A clean full replay clears every tracked pending, but the overflow
+	// diagnostic fail-closes until a fresh adapter process clears it.
+	settle(nil, len(records))
+	if pending, _ := r.sup.MailPendingIngest(mailTestPlugin); pending != 0 {
+		t.Fatalf("pending after clean replay = %d, want 0", pending)
+	}
+	if err := mailCursorSave(t, r); err == nil || !strings.Contains(err.Error(), "overflow") {
+		t.Fatalf("cursor_save with overflow diagnostic err = %v, want overflow fence", err)
+	}
+	r.clearMailPendingOverflow()
+	if err := mailCursorSave(t, r); err != nil {
+		t.Fatalf("cursor_save after overflow cleared (adapter restart): %v", err)
+	}
+}
+
+// TestMailArchiveHistoryFetchReplayViaAdapter is the history-only replay
+// regression: the adapter can only replay a failed backfill upsert from
+// inside its history/fetch handler. HistoryFetch must reach the adapter,
+// let that replay settle the fence, and return the result only when no
+// pendings remain; while pendings remain it withholds the result.
+func TestMailArchiveHistoryFetchReplayViaAdapter(t *testing.T) {
+	pyExe, pyPrefix, err := ResolvePython(runtime.GOOS, os.Getenv, nil)
+	if err != nil {
+		t.Skipf("python3 unavailable in test environment: %v", err)
+	}
+	stateDir := t.TempDir()
+	cache, err := OpenCache(stateDir, CacheOptions{CheckpointIdle: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cache.Close() }()
+	registerTestNoteType(t, cache)
+	hook := &mailFenceHook{}
+	hook.fail.Store(true)
+	cache.RegisterBatchHook(hook)
+
+	pluginDir := t.TempDir()
+	adapterScript := `
+import json, sys, threading
+write_lock = threading.Lock()
+pending = {}
+next_id = 1
+def send(obj):
+    with write_lock:
+        sys.stdout.write(json.dumps(obj) + "\n")
+        sys.stdout.flush()
+def call_host(method, params):
+    global next_id
+    with write_lock:
+        rid = next_id
+        next_id += 1
+        ev = threading.Event()
+        pending[rid] = [ev, None]
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}) + "\n")
+        sys.stdout.flush()
+    ev.wait(10)
+    return pending.pop(rid)[1]
+def handle(msg):
+    mid = msg.get("id")
+    method = msg.get("method")
+    if method == "ext/initialize":
+        send({"jsonrpc": "2.0", "id": mid, "result": {"protocol": "ws-ext/v1", "capabilities": ["mail", "sync_backfill"], "limits": {}, "auth_state": "authenticated"}})
+    elif method == "ext/ping":
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    elif method == "history/fetch":
+        call_host("cache/upsert", {"mode": "delta", "records": [{"type": "test_note", "key": {"bucket": "b1", "note_id": "n1"}, "data": {"title": "T", "body": "replay"}}]})
+        send({"jsonrpc": "2.0", "id": mid, "result": {"next_cursor": "page-2", "fetched": 1}})
+    elif method == "ext/shutdown":
+        send({"jsonrpc": "2.0", "id": mid, "result": {}})
+    else:
+        send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "Method not found"}})
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    if "method" not in msg and "id" in msg and msg["id"] in pending:
+        pending[msg["id"]][1] = msg
+        pending[msg["id"]][0].set()
+        continue
+    threading.Thread(target=handle, args=(msg,), daemon=True).start()
+`
+	if err := os.WriteFile(filepath.Join(pluginDir, "adapter.py"), []byte(adapterScript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sup, err := NewSupervisor(SupervisorOptions{
+		StateStore: NewStateStore(filepath.Join(stateDir, StateFileName)),
+		Cache:      cache,
+		PythonResolver: func() (string, []string, error) {
+			return pyExe, pyPrefix, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sup.Close(context.Background()) }()
+	const pluginID = "mail-hist-ext"
+	if _, err := sup.Register(PluginSpec{
+		ID:                pluginID,
+		Dir:               pluginDir,
+		Runtime:           RuntimePython,
+		Entrypoint:        "adapter.py",
+		RunMode:           RunModeOnDemand,
+		TrustConsentValid: true,
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := sup.runner(pluginID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Direct pending creation before first start: advertise mail capability
+	// as ext/initialize will (the coming start overwrites it with the same).
+	runner.capabilities = []string{CapabilityMail}
+
+	fetchParams := HistoryFetchParams{WorkspaceID: "ws1", ConversationExtID: "inbox", Limit: 10, Direction: "older"}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+
+	// Phase A: failed backfill upsert pends; the history/fetch handler
+	// replays it (hook recovered) and the fetch now succeeds.
+	if _, err := mailCall(t, runner, MethodCacheUpsert, mailUpsertParams("n1")); err == nil {
+		t.Fatal("upsert with failing archive hook acknowledged")
+	}
+	if pending, _ := sup.MailPendingIngest(pluginID); pending != 1 {
+		t.Fatalf("pending before history replay = %d, want 1", pending)
+	}
+	hook.fail.Store(false)
+	res, err := sup.HistoryFetch(ctx, pluginID, fetchParams)
+	if err != nil {
+		t.Fatalf("history/fetch with in-handler replay: %v", err)
+	}
+	if res.Fetched != 1 || res.NextCursor == nil || *res.NextCursor != "page-2" {
+		t.Fatalf("history/fetch result = %+v, want fetched=1 next_cursor=page-2", res)
+	}
+	if pending, _ := sup.MailPendingIngest(pluginID); pending != 0 {
+		t.Fatalf("pending after history replay = %d, want 0", pending)
+	}
+
+	// Phase B: replay inside the fetch fails to settle a different pending
+	// record (n2); the fetch result is withheld, never returned.
+	hook.fail.Store(true)
+	if _, err := mailCall(t, runner, MethodCacheUpsert, mailUpsertParams("n2")); err == nil {
+		t.Fatal("n2 upsert with failing archive hook acknowledged")
+	}
+	res, err = sup.HistoryFetch(ctx, pluginID, fetchParams)
+	if !errors.Is(err, ErrMailArchivePending) {
+		t.Fatalf("history/fetch across unresolved pending err = %v, want ErrMailArchivePending", err)
+	}
+	if res.Fetched != 0 || res.NextCursor != nil {
+		t.Fatalf("history/fetch result leaked across pending: %+v", res)
+	}
+	// Even with the hook recovered, the adapter only replays n1; n2 still
+	// fences the fetch until it is replayed directly.
+	hook.fail.Store(false)
+	if _, err := sup.HistoryFetch(ctx, pluginID, fetchParams); !errors.Is(err, ErrMailArchivePending) {
+		t.Fatalf("history/fetch with n2 still pending err = %v, want ErrMailArchivePending", err)
+	}
+	if pending, _ := sup.MailPendingIngest(pluginID); pending != 1 {
+		t.Fatalf("pending = %d, want 1 (n2)", pending)
+	}
+	if _, err := mailCall(t, runner, MethodCacheUpsert, mailUpsertParams("n2")); err != nil {
+		t.Fatalf("direct n2 replay: %v", err)
+	}
+	if err := mailCursorSave(t, runner); err != nil {
+		t.Fatalf("cursor_save after n2 replay: %v", err)
 	}
 }
 

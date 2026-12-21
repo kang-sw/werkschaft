@@ -580,30 +580,41 @@ func (s *Supervisor) HistoryFetch(ctx context.Context, pluginID string, params H
 		return HistoryFetchResult{}, errors.New("history/fetch requires limit > 0")
 	}
 	// Mail cursor fence: a history/fetch result is only a cursor hint; the
-	// records themselves arrive via cache/upsert. Never report fetch success
-	// across pending/failed mail ingestion — before the call (pending from
-	// an earlier batch) or after it (an upsert the adapter fired while
-	// handling this fetch failed its archive hook). The returned cursor is
-	// withheld until the batch replays successfully.
+	// records themselves arrive via cache/upsert. Pending ingestion must not
+	// return success, but the fetch must still reach the adapter: for a
+	// history-only adapter the fetch handler is the only way to replay a
+	// failed backfill upsert, so rejecting here would wedge it forever.
+	// The fence therefore runs only after the adapter call, on the runner
+	// captured here, and withholds the result while pendings remain. When
+	// the adapter cannot be reached at all (no live transport and it does
+	// not start) while pendings remain, the pending fence is the error
+	// reported (with the reach failure chained) instead of a bare
+	// transport/start error.
 	runner, runnerErr := s.runner(pluginID)
-	if runnerErr == nil && runner.mailTracked() {
-		if err := runner.waitMailQuiescent(ctx); err != nil {
-			return HistoryFetchResult{}, err
-		}
-		if err := runner.mailPendingError(); err != nil {
-			return HistoryFetchResult{}, err
-		}
-	}
 	var res HistoryFetchResult
 	if err := s.Call(ctx, pluginID, MethodHistoryFetch, params, &res); err != nil {
+		if runnerErr == nil && !runner.liveTransport() {
+			if pendingErr := runner.mailPendingError(); pendingErr != nil {
+				return HistoryFetchResult{}, fmt.Errorf("%w: history/fetch could not reach adapter: %v", pendingErr, err)
+			}
+		}
 		return HistoryFetchResult{}, err
 	}
-	if runnerErr == nil && runner.mailTracked() {
-		if err := runner.waitMailQuiescent(ctx); err != nil {
-			return HistoryFetchResult{}, err
-		}
-		if err := runner.mailPendingError(); err != nil {
-			return HistoryFetchResult{}, err
+	if runnerErr == nil {
+		// Fail closed if the plugin's runner changed under the call: never
+		// silently fence against a different runner's (clean) state.
+		current, curErr := s.runner(pluginID)
+		if curErr != nil || current != runner {
+			if runner.mailTracked() {
+				return HistoryFetchResult{}, fmt.Errorf("%w: runner changed during history/fetch; retry history/fetch", ErrMailArchivePending)
+			}
+		} else if runner.mailTracked() {
+			if err := runner.waitMailQuiescent(ctx); err != nil {
+				return HistoryFetchResult{}, err
+			}
+			if err := runner.mailPendingError(); err != nil {
+				return HistoryFetchResult{}, err
+			}
 		}
 	}
 	return res, nil
@@ -831,6 +842,10 @@ type pluginRunner struct {
 	mailChanged  chan struct{}
 	mailInFlight int
 	mailPending  map[string]mailPendingEntry
+	// mailPendingOverflow is the fail-closed diagnostic set when distinct
+	// pending records exceed maxMailPendingRecords; cleared on fresh
+	// adapter start (see clearMailPendingOverflow). Guarded by mailMu.
+	mailPendingOverflow string
 }
 
 func newPluginRunner(sup *Supervisor, spec PluginSpec, state PluginState) *pluginRunner {
@@ -1171,6 +1186,7 @@ func (r *pluginRunner) startAndInitialize(ctx context.Context, epoch uint64, spe
 
 	tr := NewTransport(stdin, stdoutR, TransportOptions{
 		MaxFrameBytes: MaxFrameBytes,
+		preRequest:    r.admitInboundRequest,
 		HandleRequest: func(reqCtx context.Context, method string, params json.RawMessage) (any, error) {
 			r.touchActivity()
 			return r.handleInboundRequest(reqCtx, method, params)
@@ -1247,6 +1263,11 @@ func (r *pluginRunner) startAndInitialize(ctx context.Context, epoch uint64, spe
 	}
 	snap := r.snapshotLocked()
 	r.mu.Unlock()
+
+	// Fresh adapter process: it resyncs from the unadvanced cursor, so a
+	// fail-closed pending-overflow diagnostic from the previous process no
+	// longer applies. Tracked pendings still fence until replayed.
+	r.clearMailPendingOverflow()
 
 	s := r.sup
 	s.emitStatus(snap)
@@ -1414,14 +1435,15 @@ func (r *pluginRunner) handleInboundRequest(ctx context.Context, method string, 
 			return nil, &RPCError{Code: JSONRPCInternalError, Message: ErrCacheDisabled.Error()}
 		}
 		var req CacheUpsertParams
+		adm := r.mailAdmissionFor(ctx)
+		defer adm.release()
 		dec := json.NewDecoder(bytes.NewReader(params))
 		dec.UseNumber()
 		if err := dec.Decode(&req); err != nil {
 			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "invalid cache/upsert params"}
 		}
-		tracked := r.beginMailIngest()
 		res, err := r.sup.opts.Cache.Upsert(ctx, r.pluginID, req)
-		r.finishMailIngest(tracked, req, res, err)
+		r.finishMailIngest(adm.tracked, req, res, err)
 		if err != nil {
 			var rpcErr *RPCError
 			if errors.As(err, &rpcErr) {
