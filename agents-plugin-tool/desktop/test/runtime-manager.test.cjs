@@ -13,7 +13,8 @@ const { RuntimeManager, QUARANTINE_CAP } = require('../electron/runtime-manager.
 const { LOCAL_CHANNELS, CONNECT_PAGE, installLocalPages } = require('../electron/local-pages.cjs');
 const lkg = require('../electron/lkg.cjs');
 const { freezePlan, validatePlan } = require('../electron/remote-lock-rescue.cjs');
-const { PLATFORM, BINARY, World, autoClock, stageRuntime } = require('./runtime-harness.cjs');
+const { PLATFORM, BINARY, World, autoClock, stageRuntime, json } = require('./runtime-harness.cjs');
+const ep = require('../electron/daemon-endpoint.cjs');
 const { FakeIpcMain, FakeWebContents, FakeWindow } = require('./e1-fakes.cjs');
 
 function setup(t, options = {}) {
@@ -1625,6 +1626,57 @@ test('cutover fullStop({daemon, lifecycle}): only the verified 0.55.x owner unde
   assert.deepEqual(stopped, { kind: 'stopped', exited: true, successor: null, message: null });
   assert.equal(owner.calls, 1);
   assert.equal(discoveries, 2, 'identity and floor are rechecked immediately before the stop');
+});
+
+test('cutover fullStop: a health stall after /shutdown/all still terminates via floor+endpoint reproof', async t => {
+  const s = await running055(t);
+  const HASH = 'c'.repeat(64);
+  const baseFetch = s.world.fetch;
+  const fetch = async (url, options = {}) => {
+    if (new URL(url).pathname === '/health' && s.world.daemon) {
+      const d = s.world.daemon;
+      return json(200, { service: 'ws-dashboard', pid: d.pid, port: d.port, version: d.version,
+        started_at: d.started_at, content_hash: HASH });
+    }
+    return baseFetch(url, options);
+  };
+  const owner = await ep.discoverAt(s.world.cache,
+    { fetch, timers: s.clock.timers, now: s.clock.now });
+  const staleRecord = fs.readFileSync(path.join(s.world.dashboard, 'endpoint.json'), 'utf8');
+  // /shutdown/all accepts and stalls: no exit, and fresh-health
+  // discovery dies with it from here on.
+  s.world.shutdown = () => ({ status: 202, body: { shutting_down: true, remaining: [] }, stop: false });
+  let discoveries = 0;
+  const lifecycle = {
+    floor: async () => lkg.Floor.ABSENT,
+    discover: async () => (++discoveries <= 2 ? owner : null),
+  };
+  const terminates = [];
+  s.manager.cutoverProcessTools = {
+    ownPid: 999999,
+    async probe(pid) {
+      return { pid, startToken: 'boot-1', imagePath: '/cache/stage/ws-mcp', imageHash: HASH };
+    },
+    async listenerPid(port) {
+      return s.world.daemon && s.world.daemon.port === port ? s.world.daemon.pid : null;
+    },
+    async exitStatus() { return { gone: !s.world.daemon }; },
+    async terminate(snapshot, opts) {
+      terminates.push([snapshot, opts]);
+      s.world.stop();
+      // The killed process leaves its endpoint record behind.
+      fs.writeFileSync(path.join(s.world.dashboard, 'endpoint.json'), staleRecord);
+      return { ok: true };
+    },
+  };
+  s.logs.length = 0;
+  const outcome = await s.manager.fullStop({ daemon: owner, lifecycle, callerVersion: '0.56.0' });
+  assert.equal(outcome.kind, 'stopped');
+  assert.equal(outcome.exited, true, 'OS death verifies exit despite the stale record');
+  assert.deepEqual(outcome.cutoverOwnerProof, { pid: owner.endpoint.pid, version: '0.55.1', content_hash: HASH });
+  assert.equal(terminates.length, 1);
+  assert.ok(s.logs.includes('cutover direct stop step=owner-reproof result=verified'));
+  assert.equal(s.logs.join('\n').includes(owner.endpoint.token), false, 'no bearer in logs');
 });
 
 test('cutover Yes: a successor after the verified stop is revalidated before acting', async t => {

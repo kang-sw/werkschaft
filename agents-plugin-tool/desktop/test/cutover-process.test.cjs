@@ -64,7 +64,7 @@ function frozenDaemon({ pid = 4242, version, contentHash, allStatus, allBody, ex
 }
 
 function fakeTools({ snapshot = null, probeQueue = null, onTerminate = null, ownPid = 999999 } = {}) {
-  const calls = { probes: [], terminates: [] };
+  const calls = { probes: [], terminates: [], listeners: [] };
   const queue = probeQueue ? [...probeQueue] : null;
   return {
     ownPid,
@@ -73,6 +73,13 @@ function fakeTools({ snapshot = null, probeQueue = null, onTerminate = null, own
       calls.probes.push(pid);
       return queue ? (queue.length > 1 ? queue.shift() : queue[0]) : snapshot;
     },
+    async listenerPid(port) {
+      calls.listeners.push(port);
+      if (port !== 41000) return null;
+      const bound = queue ? queue[0] : snapshot;
+      return bound ? bound.pid : 4242;
+    },
+    async exitStatus() { return { gone: false }; },
     async terminate(snap, opts) {
       calls.terminates.push([snap, opts]);
       if (onTerminate) return onTerminate(snap, opts);
@@ -321,7 +328,7 @@ test('Windows tools: probe parses the script JSON; terminate verifies against th
   assert.deepEqual(snapshot, { pid: 4242, startToken: '133000000000000000',
     imagePath: 'C:\\cache\\ws-mcp.exe', imageHash: HASH_12 });
   assert.ok(calls[0].args.includes('-Command'));
-  assert.deepEqual(await tools.terminate(snapshot), { ok: true });
+  assert.deepEqual(await tools.terminate(snapshot), { ok: true, exited: true });
   const termEnv = calls[1].env;
   assert.equal(termEnv.WS_CUTOVER_MODE, 'terminate');
   assert.equal(termEnv.WS_CUTOVER_EXPECTED_START_TOKEN, '133000000000000000');

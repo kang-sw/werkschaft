@@ -203,6 +203,24 @@ class Daemon {
     try { return sameEndpoint(readEndpoint(this.root), this.endpoint); } catch { return false; }
   }
 
+  // Whether endpoint.json still records exactly this daemon (port,
+  // pid and bearer), compared privately here so the token never
+  // leaves this module. The cutover reproof path consults this when
+  // fresh health is unavailable after a graceful stall: an endpoint
+  // owner change fails closed there.
+  endpointUnchanged() {
+    try { return sameEndpoint(readEndpoint(this.root), this.endpoint); } catch { return false; }
+  }
+
+  // Whether endpoint.json now records a different daemon. A missing
+  // or unreadable record is not a replacement (the daemon exits by
+  // removing its record); the direct-cutover exit wait uses this to
+  // refuse the endpoint-replaced shortcut unless the OS positively
+  // proves the captured process dead.
+  endpointReplaced() {
+    try { return !sameEndpoint(readEndpoint(this.root), this.endpoint); } catch { return false; }
+  }
+
   token() {
     const token = this.endpoint.token;
     if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) throw fail(CHANGED);

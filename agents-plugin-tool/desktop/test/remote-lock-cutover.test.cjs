@@ -191,13 +191,30 @@ function setupWorld(t, options = {}) {
   state.holders = () => [liveHolder('term1')].filter(holder => !state.stoppedHolders.has(holder.id));
   const s = { fx, world, clock, paths, env, logs, prompts, notices, starts, state, cutoverAsks: 0 };
   wrapWorld(world, state, s);
+  // Fake OS process seams for the direct stop: the recorded port is
+  // owned by the world daemon while it runs, and the captured
+  // instance is the staged ws-mcp image whose hash health reports.
+  const defaultCutoverTools = {
+    ownPid: 999999,
+    async probe(pid) {
+      return world.daemon && world.daemon.pid === pid
+        ? { pid, startToken: 'boot-1', imagePath: '/cache/stage/ws-mcp', imageHash: state.contentHash } : null;
+    },
+    async listenerPid(port) {
+      return world.daemon && world.daemon.port === port ? world.daemon.pid : null;
+    },
+    async exitStatus(snap) {
+      return { gone: !world.daemon || (snap && world.daemon.pid !== snap.pid) };
+    },
+    async terminate() { world.stop(); return { ok: true }; },
+  };
   s.manager = new RuntimeManager({
     paths, resourcesDir: fx.appRoot, apiVersion: 1, shellVersion: '0.56.0',
     platform: PLATFORM, arch: 'arm64', env, fetch: world.fetch, spawn: world.spawn,
     now: clock.now, timers: clock.timers, random: () => 0.5, log: message => logs.push(message),
     python: async () => true, setCookie: async () => true,
     confirmCutoverStopHolders: async () => { s.cutoverAsks++; return options.confirmCutover ? options.confirmCutover() : true; },
-    cutoverProcessTools: options.cutoverProcessTools || null,
+    cutoverProcessTools: options.cutoverProcessTools || defaultCutoverTools,
     confirmRemoteLockRescue: async prompt => {
       prompts.push(prompt);
       if (options.confirmRescue) return options.confirmRescue(prompt);
@@ -604,6 +621,12 @@ test('direct stop stall: only the verified prior daemon pid is terminated, then 
     ownPid: 999999,
     async probe(pid) {
       return { pid, startToken: 'boot-1', imagePath: '/cache/stage/ws-mcp', imageHash: HASH };
+    },
+    async listenerPid(port) {
+      return s.world.daemon && s.world.daemon.port === port ? s.world.daemon.pid : null;
+    },
+    async exitStatus(snap) {
+      return { gone: !s.world.daemon || (snap && s.world.daemon.pid !== snap.pid) };
     },
     async terminate(snapshot, opts) {
       terminates.push([snapshot, opts]);

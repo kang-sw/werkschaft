@@ -971,11 +971,17 @@ class RuntimeManager extends EventEmitter {
   // second consent exists only for ordinary Full Quit): floor and
   // endpoint identity are rechecked before capture and again inside
   // the sequence before every later destructive step, the owner proof
-  // is captured from authenticated health first, then /shutdown/all
-  // best-effort, /shutdown upgrade fallback, bounded exit waits, and
-  // the verified-instance PID termination fallback run in
-  // cutover-process.cjs. Returns the standard full-stop outcome shape
-  // plus cutoverOwnerProof on a verified stop.
+  // is captured from authenticated health first (bound to OS listener
+  // ownership and the process image hash), then /shutdown/all
+  // best-effort, /shutdown upgrade fallback, bounded exit waits
+  // (endpoint wait plus positive OS death verification in direct
+  // cutover only — a stale endpoint record cannot resurrect a killed
+  // daemon, and the flagged launch stays reachable on that stale
+  // record because discovery of a dead daemon yields no current),
+  // and the verified-instance PID termination fallback (with the
+  // stall reproof above) run in cutover-process.cjs. Returns the
+  // standard full-stop outcome shape plus cutoverOwnerProof on a
+  // verified stop.
   async _cutoverFullStop(expectedDaemon, lc, callerVersion = null) {
     const verify = async () => {
       let floor;
@@ -1015,6 +1021,25 @@ class RuntimeManager extends EventEmitter {
       verifyOwner: async () => {
         const check = await verify();
         return check.ok ? check.daemon : null;
+      },
+      // Stall reproof for the PID-termination gate: fresh health may
+      // be unavailable exactly when graceful stop has stalled, which
+      // must not by itself disable the verified termination — but
+      // only the floor still below the cutover plus the endpoint
+      // record still naming the expected owner (compared privately
+      // inside the Daemon; the token never leaves daemon-endpoint)
+      // may substitute, and the direct sequence re-proves the OS
+      // process instance and listener ownership on top of this,
+      // again before any escalation retry. An endpoint owner change
+      // or a committed/unreadable floor fails closed.
+      reproveOwner: async () => {
+        let floor;
+        try { floor = await lc.floor(); } catch { floor = lkg.Floor.UNREADABLE; }
+        if (!floorBelowCutover(floor)) return false;
+        try {
+          return typeof expectedDaemon.endpointUnchanged === 'function' &&
+            expectedDaemon.endpointUnchanged() === true;
+        } catch { return false; }
       },
       tools: this.cutoverProcessTools || createCutoverProcessTools({ platform: this.platform }),
       log: line => this.log(line),

@@ -84,6 +84,44 @@ test('isCurrent is false once the endpoint record changes', async (t) => {
   assert.equal(await daemon.isCurrent(), false);
 });
 
+test('endpointUnchanged/endpointReplaced compare privately inside the Daemon', async (t) => {
+  const { root, state, record, io } = await dashboard(t);
+  const daemon = await ep.discoverAt(root, io);
+  assert.equal(daemon.endpointUnchanged(), true);
+  assert.equal(daemon.endpointReplaced(), false);
+  record({ token: 'f'.repeat(64) });
+  assert.equal(daemon.endpointUnchanged(), false);
+  assert.equal(daemon.endpointReplaced(), true, 'a record naming another daemon is a replacement');
+  record();
+  assert.equal(daemon.endpointUnchanged(), true);
+  fs.rmSync(path.join(root, 'dashboard', 'endpoint.json'));
+  assert.equal(daemon.endpointUnchanged(), false, 'a missing record is not unchanged');
+  assert.equal(daemon.endpointReplaced(), false, 'a missing record is not a replacement');
+  assert.equal(JSON.stringify(daemon.endpointReplaced()).includes(state.token), false);
+});
+
+test('cutoverOwnerProof re-reads fresh health instead of construction-time fields', async (t) => {
+  const { root, state, io } = await dashboard(t, {
+    version: '0.55.12',
+    route(req, send) {
+      if (req.url === '/health') {
+        send(200, { service: this.service, pid: this.pid, port: this.port, version: this.version,
+          started_at: this.started_at, content_hash: this.hash });
+        return true;
+      }
+    },
+  });
+  state.hash = 'a'.repeat(64);
+  const daemon = await ep.discoverAt(root, io);
+  assert.equal(daemon.contentHash, 'a'.repeat(64));
+  state.hash = 'b'.repeat(64);
+  assert.deepEqual(await daemon.cutoverOwnerProof(),
+    { pid: state.pid, version: '0.55.12', content_hash: 'b'.repeat(64) },
+    'the proof carries the fresh health hash, not the stale field');
+  state.version = '0.56.0';
+  assert.equal(await daemon.cutoverOwnerProof(), null, 'a non-0.55.x fresh answer proves nothing');
+});
+
 test('readEndpoint validates and bounds the record', async (t) => {
   const root = tmp(t, 'werkschaft-endpoint-');
   fs.mkdirSync(path.join(root, 'dashboard'));

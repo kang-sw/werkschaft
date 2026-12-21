@@ -1,23 +1,45 @@
 'use strict';
 // One-step direct stop of a live prior-minor (0.55.x) daemon for the
-// consented 0.56 cutover: capture the authenticated-health owner proof,
-// best-effort POST /shutdown/all, POST /shutdown (upgrade intent)
-// fallback on 409/legacy/stall, bounded exit waits, and — only when
-// graceful stop fails or stalls — termination of the prior daemon PID
-// after re-verifying the exact OS process instance (pid + start token +
-// image path + sha256 image hash bound to the proof) and the recorded
-// endpoint identity. Any failed verification fails safe: nothing is
-// killed. Step logs carry closed-set tokens only — never a pid, token,
-// cookie, endpoint, or error text. Holder termination after the daemon
-// exits is the Go flagged launch's job (--cutover-stop-holders).
+// consented 0.56 cutover: capture the authenticated-health owner proof
+// (through the daemon's own fresh-health method, plus actual OS
+// listener ownership of the recorded port), best-effort POST
+// /shutdown/all, POST /shutdown (upgrade intent) fallback on
+// 409/legacy/stall, bounded exit waits, and — only when graceful stop
+// fails or stalls — termination of the prior daemon PID after
+// re-verifying the exact OS process instance (pid + start token +
+// image path + sha256 image hash bound to the proof), the recorded
+// endpoint identity, and the minor floor. The owner proof is bound to
+// the captured OS instance (listener pid + image hash) before any
+// destructive step; when fresh health becomes unavailable during a
+// stall, termination may still proceed only on positive capture plus
+// a fresh same-instance OS reproof (probe + listener), the endpoint
+// record still unchanged (compared inside the Daemon), and the floor
+// still below the cutover — never on a bare pid. Any failed
+// verification fails safe: nothing is killed. Exit after a kill is
+// verified positively against the OS (same-handle wait on Windows,
+// ESRCH / verified start mismatch on POSIX), never inferred from a
+// stale endpoint record. Step logs carry closed-set tokens only —
+// never a pid, token, cookie, endpoint, or error text. Holder
+// termination after the daemon exits is the Go flagged launch's job
+// (--cutover-stop-holders).
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
-const { ownerProofFromHealth, normalizeCutoverOwnerProof } = require('./remote-lock-rescue.cjs');
+const { normalizeCutoverOwnerProof } = require('./remote-lock-rescue.cjs');
 const { hashFile } = require('./daemon-publish.cjs');
 const { isFailureCategory } = require('./full-stop-diagnostics.cjs');
 
-const DAEMON_IMAGE_BASENAMES = new Set(['ws-mcp', 'ws-mcp.exe']);
+// Real daemon image names. Desktop stages the Go binary as `ws-mcp`
+// (`ws-mcp.exe` on Windows; `go build ./cmd/ws-mcp` produces the same
+// names on POSIX/Windows), and the published Windows winner runs from
+// the canonical `ws-mcp-dashboard.exe` (daemon-publish.cjs
+// selectWindowsBinary). The hash equality against the authenticated
+// owner proof remains the binding that makes an instance killable;
+// this set only names the daemon's own images so a canonical Windows
+// winner is not excluded by its basename.
+const DAEMON_IMAGE_BASENAMES = new Set([
+  'ws-mcp', 'ws-mcp.exe', 'ws-mcp-dashboard', 'ws-mcp-dashboard.exe',
+]);
 const DEFAULT_EXIT_WAIT_MS = 20 * 1000;
 const PROBE_TIMEOUT_MS = 10 * 1000;
 const CONTENT_HASH = /^[0-9a-f]{64}$/;
@@ -103,6 +125,50 @@ function parseWindowsProbeJson(stdout) {
   return value;
 }
 
+// `lsof -nP -iTCP:<port> -sTCP:LISTEN -F pn` prints p<pid> / n<addr:port>
+// pairs. The listener pid for exactly the expected port is the OS
+// ownership proof /health alone cannot give (health is
+// unauthenticated): a health answer naming a pid that does not own
+// the recorded listening socket is never a killable proof.
+function parseLsofListenerPid(stdout, expectedPort) {
+  if (typeof stdout !== 'string' || !Number.isInteger(expectedPort)) return null;
+  let pid = null;
+  for (const line of stdout.split(/\r?\n/)) {
+    if (line.startsWith('p')) {
+      const value = Number(line.slice(1));
+      pid = Number.isSafeInteger(value) && value > 0 ? value : null;
+    } else if (line.startsWith('n') && pid !== null) {
+      const name = line.slice(1).trim();
+      const match = /:(\d+)(?:\s|\(|$)/.exec(name) || /:(\d+)$/.exec(name);
+      if (match && Number(match[1]) === expectedPort) return pid;
+    }
+  }
+  return null;
+}
+
+// Linux fallback: `ss -tlnp` prints the owning pid as pid=<n> on the
+// listening line for the port.
+function parseSsListenerPid(stdout, expectedPort) {
+  if (typeof stdout !== 'string' || !Number.isInteger(expectedPort)) return null;
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.includes(`:${expectedPort} `) && !line.endsWith(`:${expectedPort}`)) continue;
+    const match = /pid=(\d+)/.exec(line);
+    if (match) {
+      const pid = Number(match[1]);
+      if (Number.isSafeInteger(pid) && pid > 0) return pid;
+    }
+  }
+  return null;
+}
+
+const isPort = value => Number.isInteger(value) && value >= 1 && value <= 65535;
+
+// Windows listener ownership: the owning pid of the listening socket
+// on the recorded port (validated integer interpolation only).
+function windowsListenerScript(port) {
+  return `$c = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction Stop | Select-Object -First 1; if ($c) { $c.OwningProcess }`;
+}
+
 const WINDOWS_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   "Add-Type -TypeDefinition @'",
@@ -116,6 +182,7 @@ const WINDOWS_SCRIPT = [
   '  [DllImport("kernel32.dll")] public static extern bool TerminateProcess(IntPtr handle, UInt32 exitCode);',
   '  [DllImport("kernel32.dll")] public static extern UInt32 WaitForSingleObject(IntPtr handle, UInt32 milliseconds);',
   '  [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);',
+  '  [DllImport("kernel32.dll")] public static extern UInt32 GetLastError();',
   '}',
   "'@",
   "$mode = $env:WS_CUTOVER_MODE",
@@ -123,7 +190,11 @@ const WINDOWS_SCRIPT = [
   '$access = [uint32]0x1000',
   "if ($mode -eq 'terminate') { $access = [uint32](0x0001 -bor 0x1000 -bor 0x00100000) }",
   '$handle = [WsCutoverProcessNative]::OpenProcess($access, $false, $targetPid)',
-  "if ($handle -eq [IntPtr]::Zero) { Write-Output '{\"found\":false}'; exit 0 }",
+  'if ($handle -eq [IntPtr]::Zero) {',
+  '  $err = [WsCutoverProcessNative]::GetLastError()',
+  "  if ($err -eq 5) { Write-Output '{\"found\":false,\"error\":\"access_denied\"}'; exit 0 }",
+  "  if ($err -eq 87) { Write-Output '{\"found\":false,\"error\":\"invalid_parameter\"}'; exit 0 }",
+  "  Write-Output '{\"found\":false,\"error\":\"open_failed\"}'; exit 0 }",
   'try {',
   '  $creation = [long]0; $exitT = [long]0; $kern = [long]0; $user = [long]0',
   '  if (-not [WsCutoverProcessNative]::GetProcessTimes($handle, [ref]$creation, [ref]$exitT, [ref]$kern, [ref]$user)) {',
@@ -144,6 +215,15 @@ const WINDOWS_SCRIPT = [
   '    $wait = [WsCutoverProcessNative]::WaitForSingleObject($handle, 10000)',
   '    $exited = ($wait -eq 0)',
   '    Write-Output (@{ found = $true; terminated = $true; exited = $exited } | ConvertTo-Json -Compress); exit 0 }',
+  "  if ($mode -eq 'exit-check') {",
+  '    $expectedStart = [string]$env:WS_CUTOVER_EXPECTED_START_TOKEN',
+  '    $expectedImage = [string]$env:WS_CUTOVER_EXPECTED_IMAGE_PATH',
+  '    $expectedHash = [string]$env:WS_CUTOVER_EXPECTED_IMAGE_HASH',
+  '    if ($creation.ToString() -ne $expectedStart -or $image.ToLowerInvariant() -ne $expectedImage.ToLowerInvariant() -or $hash -ne $expectedHash) {',
+  "      Write-Output '{\"found\":true,\"mismatch\":true,\"exited\":false}'; exit 0 }",
+  '    $wait = [WsCutoverProcessNative]::WaitForSingleObject($handle, 0)',
+  '    $exited = ($wait -eq 0)',
+  '    Write-Output (@{ found = $true; exited = $exited } | ConvertTo-Json -Compress); exit 0 }',
   '  Write-Output (@{ found = $true; pid = [int]$targetPid; start_token = $creation.ToString(); image_path = $image; image_hash = $hash } | ConvertTo-Json -Compress)',
   '} finally {',
   '  $null = [WsCutoverProcessNative]::CloseHandle($handle)',
@@ -233,12 +313,77 @@ function createCutoverProcessTools({
 
   async function terminatePosix(snapshot, force) {
     const startToken = parsePsStartToken(await run('ps', ['-p', String(snapshot.pid), '-o', 'lstart=']));
-    if (!startToken) return { ok: false, gone: true };
+    if (!startToken) {
+      // A missing ps line conflates gone with a transient ps failure;
+      // only a positive ESRCH from signal 0 proves the pid is gone.
+      try { killImpl(snapshot.pid, 0); return { ok: false }; }
+      catch (error) {
+        return error && error.code === 'ESRCH' ? { ok: false, gone: true } : { ok: false };
+      }
+    }
     if (startToken !== snapshot.startToken) return { ok: false, mismatch: true };
     try {
       killImpl(snapshot.pid, force ? 'SIGKILL' : 'SIGTERM');
     } catch { return { ok: false }; }
     return { ok: true };
+  }
+
+  // Positive OS death of the captured instance (direct cutover only;
+  // Full Quit keeps its endpoint-based wait). Windows: the same
+  // OpenProcess handle that verified creation/image/hash must report
+  // signalled via WaitForSingleObject(handle, 0); access-denied is
+  // unknown, never gone, and an invalid-parameter open (no such pid)
+  // or a creation/image/hash mismatch (pid reused by a new instance)
+  // proves the captured instance is gone. POSIX: ESRCH from signal 0,
+  // or a verified start-token mismatch against the captured token.
+  // Every other outcome is not-gone: failure is never success here.
+  async function exitStatus(snapshotValue) {
+    const snapshot = normalizeSnapshot(snapshotValue);
+    if (!snapshot || snapshot.pid === ownPid) return { gone: false };
+    if (isWindows) {
+      const value = await windowsRun('exit-check', snapshot.pid, {
+        WS_CUTOVER_EXPECTED_START_TOKEN: snapshot.startToken,
+        WS_CUTOVER_EXPECTED_IMAGE_PATH: snapshot.imagePath,
+        WS_CUTOVER_EXPECTED_IMAGE_HASH: snapshot.imageHash,
+      });
+      if (!value) return { gone: false };
+      if (value.found === false) {
+        return value.error === 'invalid_parameter' ? { gone: true } : { gone: false };
+      }
+      if (value.found !== true) return { gone: false };
+      if (value.mismatch === true) return { gone: true, mismatch: true };
+      return { gone: value.exited === true };
+    }
+    let exists = true;
+    try { killImpl(snapshot.pid, 0); } catch (error) {
+      if (error && error.code === 'ESRCH') return { gone: true };
+      exists = error && error.code === 'EPERM';
+      if (!exists) return { gone: false };
+    }
+    const startToken = parsePsStartToken(await run('ps', ['-p', String(snapshot.pid), '-o', 'lstart=']));
+    if (startToken && startToken !== snapshot.startToken) return { gone: true, mismatch: true };
+    return { gone: false };
+  }
+
+  // The pid actually owning the listening socket on `port`, or null
+  // when unprovable. This is the OS listener-ownership half of the
+  // owner binding: /health is unauthenticated, so the proof pid must
+  // also own the recorded port.
+  async function listenerPid(port) {
+    if (!isPort(port)) return null;
+    if (isWindows) {
+      const stdout = await run('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', windowsListenerScript(port),
+      ]);
+      if (stdout === null) return null;
+      const line = stdout.split(/\r?\n/).map(text => text.trim()).find(Boolean);
+      const pid = line === undefined ? NaN : Number(line);
+      return isPid(pid) ? pid : null;
+    }
+    const lsofPid = parseLsofListenerPid(
+      await run('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-F', 'pn']), port);
+    if (lsofPid !== null) return lsofPid;
+    return parseSsListenerPid(await run('ss', ['-tlnp']), port);
   }
 
   async function terminate(snapshotValue, { force = false } = {}) {
@@ -251,32 +396,43 @@ function createCutoverProcessTools({
         WS_CUTOVER_EXPECTED_IMAGE_HASH: snapshot.imageHash,
       });
       if (!value) return { ok: false };
-      if (value.found === false) return { ok: false, gone: true };
+      if (value.found === false) {
+        return value.error === 'invalid_parameter'
+          ? { ok: false, gone: true } : { ok: false };
+      }
       if (value.mismatch === true) return { ok: false, mismatch: true };
-      return { ok: value.terminated === true };
+      return { ok: value.terminated === true, exited: value.exited === true };
     }
     try { return await terminatePosix(snapshot, force); } catch { return { ok: false }; }
   }
 
-  return { probe, terminate, ownPid };
+  return { probe, terminate, exitStatus, listenerPid, ownPid };
 }
 
-// The normalized dead-owner proof for a verified prior-minor daemon:
-// from its authenticated fresh health answer when the daemon offers
-// cutoverOwnerProof(), else from the verified daemon's own recorded
-// identity fields through the same ownerProofFromHealth normalization.
-async function captureCutoverOwnerProof(daemon) {
+// The normalized dead-owner proof for a verified prior-minor daemon.
+// The proof comes only from the daemon's own method (`Daemon.
+// cutoverOwnerProof`, on the prototype: it re-discovers through
+// authenticated health so version/hash are fresh, never the
+// construction-time fields) — there is no stale-field fallback, and
+// a daemon without that method proves nothing. /health is
+// unauthenticated, so the captured proof additionally requires
+// actual OS listener ownership: the pid owning the listening socket
+// on the recorded port must be the proof pid, checked through the
+// process tools at capture time. The bearer token never leaves the
+// Daemon methods. A tools object without listenerPid proves nothing
+// (fail closed); callers that pass no tools get the real OS tools.
+async function captureCutoverOwnerProof(daemon, tools = null) {
   try {
-    if (!daemon || typeof daemon !== 'object') return null;
-    if (typeof ownValue(daemon, 'cutoverOwnerProof') === 'function') {
-      return normalizeCutoverOwnerProof(await daemon.cutoverOwnerProof());
-    }
-    const endpoint = ownValue(daemon, 'endpoint');
-    return ownerProofFromHealth({
-      pid: endpoint && ownValue(endpoint, 'pid'),
-      version: ownValue(daemon, 'version'),
-      contentHash: ownValue(daemon, 'contentHash'),
-    });
+    if (!daemon || (typeof daemon !== 'object' && typeof daemon !== 'function')) return null;
+    if (typeof daemon.cutoverOwnerProof !== 'function') return null;
+    const proof = normalizeCutoverOwnerProof(await daemon.cutoverOwnerProof());
+    if (!proof) return null;
+    const processTools = tools || createCutoverProcessTools({});
+    if (typeof processTools.listenerPid !== 'function') return null;
+    const endpoint = daemon.endpoint;
+    const port = endpoint && typeof endpoint === 'object' ? endpoint.port : undefined;
+    const listener = await processTools.listenerPid(port);
+    return listener === proof.pid ? proof : null;
   } catch { return null; }
 }
 
@@ -312,15 +468,22 @@ function stoppedOutcome(proof) {
 }
 
 // The direct-stop sequence. `verifyOwner()` (floor + endpoint identity
-// recheck owned by the caller) returns the still-verified daemon or
-// null and runs before every destructive step after the first;
-// `daemon.fullStop()` re-verifies its own identity before sending, as
-// the first step's recheck. Never throws: every failure is a closed-set
-// outcome the caller turns into one fixed dialog message.
+// recheck owned by the caller, through fresh health) returns the
+// still-verified daemon or null and runs before every destructive
+// step after the first; `daemon.fullStop()` re-verifies its own
+// identity before sending, as the first step's recheck. When fresh
+// health is unavailable after a graceful stall, `reproveOwner()`
+// (floor still below the cutover + endpoint record unchanged,
+// compared privately inside the Daemon) plus a fresh same-instance
+// OS reproof (probe + listener) may still authorize the verified
+// termination — and is rechecked before any escalation retry.
+// Never throws: every failure is a closed-set outcome the caller
+// turns into one fixed dialog message.
 async function stopPriorDaemonDirect({
   daemon,
   callerVersion = null,
   verifyOwner = null,
+  reproveOwner = null,
   captureProof = captureCutoverOwnerProof,
   logOutcome = null,
   tools = null,
@@ -350,23 +513,68 @@ async function stopPriorDaemonDirect({
     }
 
     // 1. Authenticated proof + OS instance snapshot, before anything
-    // destructive. The snapshot binds the pid to its start token and
-    // image hash so a later termination can never hit a reused pid.
-    const proof = captureProof ? await captureProof(daemon).catch(() => null) : null;
-    const normalizedProof = normalizeCutoverOwnerProof(proof);
+    // destructive. The proof comes from the daemon's own fresh-health
+    // method (with OS listener ownership checked at capture); the
+    // snapshot binds the pid to its start token and image hash so a
+    // later termination can never hit a reused pid. A snapshot whose
+    // image hash is not the proof hash (or whose pid differs) was
+    // never the health-named instance: the proof is discarded whole,
+    // before any destructive step.
+    let proof = null;
+    try { proof = captureProof ? await captureProof(daemon, processTools) : null; }
+    catch { proof = null; }
+    let normalizedProof = normalizeCutoverOwnerProof(proof);
     step('proof', normalizedProof ? 'captured' : 'unavailable');
     let capturedSnapshot = null;
     if (normalizedProof) {
       try { capturedSnapshot = normalizeSnapshot(await processTools.probe(normalizedProof.pid)); }
       catch { capturedSnapshot = null; }
     }
-    step('process-snapshot', capturedSnapshot ? 'captured' : 'unavailable');
+    if (normalizedProof && capturedSnapshot &&
+        (capturedSnapshot.pid !== normalizedProof.pid ||
+         capturedSnapshot.imageHash !== normalizedProof.content_hash)) {
+      step('process-snapshot', 'mismatch');
+      normalizedProof = null;
+      capturedSnapshot = null;
+    } else {
+      step('process-snapshot', capturedSnapshot ? 'captured' : 'unavailable');
+    }
 
     const fail = (kind, base) => failureOutcome(kind, base);
+    // Exit is verified first by the daemon's own endpoint-based wait;
+    // a stale endpoint record left by a killed process can keep that
+    // wait reporting alive forever, so direct cutover additionally
+    // accepts positive OS death of the captured instance only
+    // (tools.exitStatus: same-handle wait on Windows, ESRCH / verified
+    // start mismatch on POSIX). No failed probe counts as death.
     const finishIfExited = async () => {
-      if (await waitExited(daemon)) {
+      // An endpoint record replaced by someone else makes the
+      // endpoint-based wait report "gone". While a captured OS
+      // instance is being tracked, that shortcut alone is not
+      // trusted — a hijacked/replaced record over a still-living
+      // captured process would otherwise read as exited — so the
+      // positive OS death check below must prove it. Without a
+      // captured instance (no proof/snapshot) or an exitStatus seam,
+      // the daemon's own wait keeps its original semantics (a
+      // successor replacing the record after a verified stop is the
+      // caller's revalidation to handle).
+      const replaced = typeof daemon.endpointReplaced === 'function' &&
+        daemon.endpointReplaced() === true;
+      const osTracked = !!normalizedProof && !!capturedSnapshot &&
+        typeof processTools.exitStatus === 'function';
+      if ((!replaced || !osTracked) && await waitExited(daemon)) {
         step('exit-wait', 'exited');
         return stoppedOutcome(normalizedProof);
+      }
+      if (normalizedProof && capturedSnapshot &&
+          typeof processTools.exitStatus === 'function') {
+        let status = null;
+        try { status = await processTools.exitStatus(capturedSnapshot); } catch { status = null; }
+        if (status && ownValue(status, 'gone') === true) {
+          step('process-exit', 'gone');
+          step('exit-wait', 'exited');
+          return stoppedOutcome(normalizedProof);
+        }
       }
       return null;
     };
@@ -400,49 +608,88 @@ async function stopPriorDaemonDirect({
     }
 
     // 3. Upgrade-intent shutdown fallback (409 / legacy / stall),
-    // after re-verifying the owner identity.
+    // after re-verifying the owner identity. When fresh health is
+    // unavailable (the stall this fallback exists for), no
+    // authenticated request can be sent — skip it (never invent a
+    // duplicate destructive request) and let the termination gate
+    // reprove the captured instance, when the caller supplies
+    // reproveOwner; without a reproof path this still fails closed.
     const stillVerified = await reverify();
     if (!stillVerified) {
       const done = await finishIfExited();
       if (done) return done;
-      step('owner-recheck', 'changed');
-      return fail(failureKind, failureBase);
-    }
-    let upgradeAccepted = false;
-    try {
-      if (typeof stillVerified.shutdown !== 'function') throw new Error('unavailable');
-      await stillVerified.shutdown({ callerVersion, intent: 'upgrade' });
-      upgradeAccepted = true;
-      step('shutdown-upgrade', 'accepted');
-    } catch {
-      step('shutdown-upgrade', 'refused');
-    }
-    if (upgradeAccepted) {
-      const done = await finishIfExited();
-      if (done) return done;
-      step('exit-wait', 'stalled');
+      if (typeof reproveOwner !== 'function') {
+        step('owner-recheck', 'changed');
+        return fail(failureKind, failureBase);
+      }
+      step('owner-recheck', 'unproven');
+    } else {
+      let upgradeAccepted = false;
+      try {
+        if (typeof stillVerified.shutdown !== 'function') throw new Error('unavailable');
+        await stillVerified.shutdown({ callerVersion, intent: 'upgrade' });
+        upgradeAccepted = true;
+        step('shutdown-upgrade', 'accepted');
+      } catch {
+        step('shutdown-upgrade', 'refused');
+      }
+      if (upgradeAccepted) {
+        const done = await finishIfExited();
+        if (done) return done;
+        step('exit-wait', 'stalled');
+      }
     }
 
     // 4. Verified prior-PID termination fallback. Requires the proof,
-    // the snapshot captured before any destructive step, a still-valid
-    // owner binding for the same pid, and a fresh probe matching the
-    // captured instance exactly (start token + image hash = proof).
+    // the snapshot captured before any destructive step, and either a
+    // still-valid fresh-health owner binding for the same pid, or —
+    // when fresh health is unavailable after the stall — the reproof
+    // path: positive capture + caller reproof (floor + unchanged
+    // endpoint record) + a fresh probe matching the captured instance
+    // exactly (start token + image hash = proof) + the recorded port
+    // still owned by the proof pid at the OS listener. An endpoint
+    // owner change, a wrong-role or non-daemon listener, pid reuse,
+    // or a floor change refuses termination outright. The same
+    // reproof runs again before any escalation retry.
     if (!normalizedProof || !capturedSnapshot || normalizedProof.pid === ownPid) {
       step('process-terminate', 'unverified');
       return fail(failureKind, failureBase);
     }
+    const expectedPort = daemon.endpoint && typeof daemon.endpoint === 'object'
+      ? daemon.endpoint.port : undefined;
+    const freshInstance = async () => {
+      let current = null;
+      try { current = normalizeSnapshot(await processTools.probe(normalizedProof.pid)); }
+      catch { current = null; }
+      if (!snapshotMatches(capturedSnapshot, current) ||
+          !current || current.imageHash !== normalizedProof.content_hash) return null;
+      if (typeof processTools.listenerPid !== 'function') return null;
+      let listener = null;
+      try { listener = await processTools.listenerPid(expectedPort); } catch { listener = null; }
+      return listener === normalizedProof.pid ? current : null;
+    };
     const bound = await reverify();
-    const boundPid = bound && ownValue(bound, 'endpoint')
-      ? ownValue(ownValue(bound, 'endpoint'), 'pid') : undefined;
-    if (!bound || boundPid !== normalizedProof.pid) {
+    if (bound) {
+      const boundPid = ownValue(bound, 'endpoint')
+        ? ownValue(ownValue(bound, 'endpoint'), 'pid') : undefined;
+      if (boundPid !== normalizedProof.pid) {
+        step('process-terminate', 'unverified');
+        return fail(failureKind, failureBase);
+      }
+    } else if (typeof reproveOwner === 'function') {
+      let reproved = false;
+      try { reproved = (await reproveOwner()) === true; } catch { reproved = false; }
+      step('owner-reproof', reproved ? 'verified' : 'refused');
+      if (!reproved) {
+        step('process-terminate', 'unverified');
+        return fail(failureKind, failureBase);
+      }
+    } else {
       step('process-terminate', 'unverified');
       return fail(failureKind, failureBase);
     }
-    let current = null;
-    try { current = normalizeSnapshot(await processTools.probe(normalizedProof.pid)); }
-    catch { current = null; }
-    if (!snapshotMatches(capturedSnapshot, current) ||
-        !current || current.imageHash !== normalizedProof.content_hash) {
+    let current = await freshInstance();
+    if (!current) {
       step('process-terminate', 'unverified');
       return fail(failureKind, failureBase);
     }
@@ -452,16 +699,31 @@ async function stopPriorDaemonDirect({
       try { result = await processTools.terminate(current, { force }); } catch { result = null; }
       const issued = result === true || (!!result && ownValue(result, 'ok') === true);
       const gone = !!result && ownValue(result, 'gone') === true;
+      const exited = !!result && ownValue(result, 'exited') === true;
       step('process-terminate', issued ? 'issued' : gone ? 'gone' : 'failed');
+      if (exited) {
+        // The Windows same-handle wait already proved this exit.
+        step('exit-wait', 'exited');
+        return stoppedOutcome(normalizedProof);
+      }
       const done = await finishIfExited();
       if (done) return done;
       if (!issued && !gone) break;
       if (force) break;
-      let again = null;
-      try { again = normalizeSnapshot(await processTools.probe(normalizedProof.pid)); }
-      catch { again = null; }
-      if (!snapshotMatches(capturedSnapshot, again) ||
-          !again || again.imageHash !== normalizedProof.content_hash) {
+      // Escalation reproof: floor + endpoint (caller), fresh instance
+      // and listener ownership (OS) must all still bind the captured
+      // instance before the forced retry may be issued.
+      if (typeof reproveOwner === 'function') {
+        let reproved = false;
+        try { reproved = (await reproveOwner()) === true; } catch { reproved = false; }
+        if (!reproved) {
+          step('owner-reproof', 'refused');
+          step('process-verify', 'changed');
+          break;
+        }
+      }
+      const again = await freshInstance();
+      if (!again) {
         step('process-verify', 'changed');
         break;
       }
@@ -474,8 +736,9 @@ async function stopPriorDaemonDirect({
 }
 
 module.exports = {
-  DAEMON_IMAGE_BASENAMES, DEFAULT_EXIT_WAIT_MS, WINDOWS_SCRIPT,
+  DAEMON_IMAGE_BASENAMES, DEFAULT_EXIT_WAIT_MS, WINDOWS_SCRIPT, windowsListenerScript,
   normalizeSnapshot, snapshotMatches,
   parsePsStartToken, parseLsofTxt, parseWindowsProbeJson,
+  parseLsofListenerPid, parseSsListenerPid,
   createCutoverProcessTools, captureCutoverOwnerProof, stopPriorDaemonDirect,
 };
