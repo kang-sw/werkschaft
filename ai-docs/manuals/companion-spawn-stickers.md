@@ -222,47 +222,37 @@ preview skips it. The simulated `ctx` carries `notifications`. `clip_mark`
 is also a valid `event` for `studio.tab.open` and `studio.sm.focus`. Playing a
 clip with marks spawns its scripted accents; scrubbing across a mark does not.
 
-The Mode D top controls also expose the **Layered Capture** button
-(`data-sim-action="layered-capture"`, i18n key
-`js.companion.rig_studio.author.sim.layered_capture`) beside Run/Stop. It shares
-the capture controller's serial queue and busy-button synchronization. A click
-runs deterministic layered replay with `layered_preset: "smoke"` in
-`front_side` view at four evenly spaced timestamps `0`, `1.15`, `2.3`, and
-`3.45` seconds (`SMOKE_LAYERED_TIMES_SEC`), with `hide_props: false` and the
-30-second capture deadline. With Studio chat available it stages the layered
-upload (`layered=1`, `layered_events`, and `layered_events_truncated` when true)
-through the existing upload path and requires the server response to
-acknowledge `layered: true`; otherwise it opens the local preview dialog,
-reporting upload or acknowledgement errors. The preview shows the contact
-sheet alongside an expandable/copyable pretty-printed JSON view of
-`layered_events`, plus an explicit truncation notice when
-`layered_events_truncated` is true. It never sends a chat turn or dispatches an
-AI turn. See
-[VRM rigging](companion-pet-rigging.md#layered-mode-d-replay-capture) for
-layered input rules, event schema and bounds, isolation, and deadline or
-degraded outcomes.
+The Mode D top controls also include a **Layered Capture** button beside
+Run/Stop. It shares the capture queue and busy-button state, then runs the
+`smoke` preset in `front_side` view at `0`, `1.15`, `2.3`, and `3.45` seconds
+with props shown and the 30-second deadline. It never sends or dispatches a
+chat turn. When Studio chat is available it stages the layered upload and
+requires the response to acknowledge `layered: true`. Only this manual button
+falls back to a local preview, and only when chat is unavailable or the upload
+fails before the deadline expires. Agent-triggered captures never open this
+preview. The preview shows the contact sheet, expandable and copyable
+`layered_events` JSON, and a truncation notice when `layered_events_truncated`
+is true. See
+[VRM rigging](companion-pet-rigging.md#layered-mode-d-replay-capture) for input
+rules, event fields, limits, isolation, and deadlines.
 
-### Layered replay event and tile alignment
+### Layered replay events and tiles
 
-- Replay tiles render the state at each requested `times_sec`; the printed
-tile label and `frame_times_s` show that timestamp rounded for display, while
-timeline `t_sec` values keep exact simulation seconds. Match `layer`, `fade`,
-`mark`, and `spawn` entries against tile labels rather than wall-clock time.
-- The timeline covers the full effective horizon. When `layered_duration_sec`
-extends past `max(times_sec)`, replay advances to the horizon after the last
-tile and records later events with no matching tile. Custom inputs requested
-between 50 ms grid ticks apply at the first tick at or after `at_sec`, and
-non-grid horizon inputs flush in one final partial tick, so event `t_sec` is
-the simulation instant when the replay observed the transition.
-- `clip:mark` timeline entries (`clip`, `mark`, and optional `lane`) come from
-the replay mark tap and are fed back as `clip:mark` events into the next
-state-machine tick; marks fired at a sampled instant are part of that instant's
-mixer timeline. Scrubbing still never fires marks.
-- `spawn` entries record `spawn`/`despawn` from the actual renderer sprite
-lifecycle, reconciled with mixer spawn commands and deduplicated: natural TTL
-expiry, explicit despawn, owner changes, and budget eviction all appear at
-their simulation timestamp with instance `id`, `seq`, and available `kind`,
-`asset_id`, `anchor`, and `ttl_ms`. Use `(id, seq)` plus `t_sec` to check that a
-sticker appears or disappears at the expected tile; reset, dispose, and hide
-releases are omitted. `layer`/`fade` entries carry the replay mixer's
-lane/clip transitions and weights.
+Replay tiles show the state at each requested `times_sec`. Tile labels and
+`frame_times_s` round the timestamp for display, while event `t_sec` values keep
+exact simulation seconds, so compare events with tile labels rather than
+wall-clock time. The timeline covers the effective horizon. When
+`layered_duration_sec` extends past the last requested time, replay continues
+after the last tile and records later events with no matching tile. Inputs
+apply at the first 50 ms tick at or after `at_sec`, and inputs pending at a
+non-grid horizon flush in one final partial tick, so `t_sec` is the simulation
+instant when replay observed the transition.
+
+`clip:mark` events are recorded by replay and fed into the next state-machine
+tick, so marks at a sampled instant belong to that instant's timeline. Scrubbing
+still never fires marks. `spawn` entries come from actual sprite lifecycles
+reconciled with mixer commands and deduplicated, covering natural TTL expiry,
+explicit despawn, owner changes, and budget eviction. Match `(id, seq)` and
+`t_sec` to see when a sticker appears or disappears at a tile. Reset, dispose,
+and hide releases are omitted. `layer` and `fade` entries carry the mixer's lane
+and clip transitions and weights.
