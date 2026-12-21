@@ -137,12 +137,12 @@ func TestWerkSummaryPerAttemptTimeout(t *testing.T) {
 	}}
 	// An immediately expiring production attempt exercises timeout mapping.
 	f := summaryFold{Pool: pool, AttemptTimeout: time.Nanosecond}
-	if _, err := f.attempt(context.Background(), "timeout"); !errors.Is(err, ErrInferenceTimeout) {
+	if _, err := f.attempt(context.Background(), "timeout", ""); !errors.Is(err, ErrInferenceTimeout) {
 		t.Fatalf("attempt timeout = %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := f.attempt(ctx, "canceled"); !errors.Is(err, context.Canceled) {
+	if _, err := f.attempt(ctx, "canceled", ""); !errors.Is(err, context.Canceled) {
 		t.Fatalf("parent cancellation = %v", err)
 	}
 	calls = 0

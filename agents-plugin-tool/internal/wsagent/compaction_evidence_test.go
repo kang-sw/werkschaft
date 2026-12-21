@@ -72,9 +72,70 @@ func singleFoldPrompt(t *testing.T, in summaryFoldInput) string {
 	return w.Prompt
 }
 
+// parseFoldRetrySuffix splits a dispatched fold prompt at its retry suffix.
+// The base must end at the fold-window close; the suffix is either the plain
+// fixed suffix or that prefix plus one bounded diagnostic clause. found
+// reports a suffix marker was present, valid that its structure is exact.
+func parseFoldRetrySuffix(prompt string) (base, suffix string, found, valid bool) {
+	marker := foldWindowClose + summaryRepairSuffix
+	idx := strings.LastIndex(prompt, marker)
+	if idx < 0 {
+		return prompt, "", false, true
+	}
+	base = prompt[:idx+len(foldWindowClose)]
+	suffix = prompt[len(base):]
+	if suffix == summaryRepairSuffix {
+		return base, suffix, true, true
+	}
+	rest := prompt[idx+len(marker):]
+	if !strings.HasPrefix(rest, foldDiagnosticSuffixPrefix) || !strings.HasSuffix(rest, foldDiagnosticSuffixSuffix) {
+		return base, suffix, true, false
+	}
+	diagnostic := strings.TrimSuffix(strings.TrimPrefix(rest, foldDiagnosticSuffixPrefix), foldDiagnosticSuffixSuffix)
+	if diagnostic == "" || len(diagnostic) > maxFoldDiagnosticBytes || !strings.HasPrefix(diagnostic, "reason=") ||
+		strings.ContainsAny(diagnostic, "\r\n\"") || len(suffix) > foldRepairReserveBytes {
+		return base, suffix, true, false
+	}
+	return base, suffix, true, true
+}
+
+// foldPromptBase recovers the exact pre-retry prompt, rejecting a malformed
+// retry structure instead of guessing at a suffix.
+func foldPromptBase(t *testing.T, prompt string) string {
+	t.Helper()
+	base, _, found, valid := parseFoldRetrySuffix(prompt)
+	if found && !valid {
+		t.Fatalf("malformed fold retry suffix in %d-byte prompt", len(prompt))
+	}
+	return base
+}
+
+// stripFoldRetrySuffix recovers the exact base for size accounting; a prompt
+// without a valid retry suffix is its own base.
+func stripFoldRetrySuffix(prompt string) string {
+	base, _, found, valid := parseFoldRetrySuffix(prompt)
+	if found && valid {
+		return base
+	}
+	return prompt
+}
+
+// assertFoldRepairPrompt verifies prompt is exactly base plus one valid retry
+// suffix (plain or diagnostic-bearing) and returns that suffix. The shared
+// parser anchors the suffix at the fold-window close, so exact base equality
+// plus its found/valid flags replace a second suffix parser.
+func assertFoldRepairPrompt(t *testing.T, base, prompt string) string {
+	t.Helper()
+	parsedBase, suffix, found, valid := parseFoldRetrySuffix(prompt)
+	if !found || !valid || parsedBase != base {
+		t.Fatalf("retry prompt is not the exact %d-byte base plus a valid suffix (%d bytes)", len(base), len(prompt))
+	}
+	return suffix
+}
+
 func splitSummaryPrompt(t *testing.T, prompt string) (snapshot, stream, tail string) {
 	t.Helper()
-	prompt = strings.TrimSuffix(prompt, summaryRepairSuffix)
+	prompt = foldPromptBase(t, prompt)
 	open, body, ok := strings.Cut(prompt, "\n")
 	if !ok || !strings.HasPrefix(open, "<fold-window ") || !strings.HasSuffix(body, "</fold-window>") {
 		t.Fatal("missing fold window framing")

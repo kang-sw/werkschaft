@@ -853,8 +853,8 @@ func TestPooledWorkerExplicitSummaryKeepsPostCutHistory(t *testing.T) {
 	}
 	close(pool.release)
 	repair := awaitSummaryRequest(t, pool)
-	if repair.Prompt != req.Prompt+summaryRepairSuffix {
-		t.Fatal("repair changed the summary window")
+	if suffix := assertFoldRepairPrompt(t, req.Prompt, repair.Prompt); !strings.Contains(suffix, "reason=unchanged_echo field=current_work") {
+		t.Fatal("repair changed the summary window or lost its diagnostic")
 	}
 	wstestutil.WaitSignal(t, "explicit worker rotation", pending.done)
 	if err := awaitRotation(pending); err != nil {

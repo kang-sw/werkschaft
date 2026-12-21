@@ -158,8 +158,15 @@ func TestSummaryFoldFailureSequence(t *testing.T) {
 			if r.Accepted || r.Summary != nil || r.Pass != 0 || r.Outcome != "mechanical" || r.Class != tc.class || r.Attempts != tc.calls || len(prompts) != tc.calls {
 				t.Fatalf("result=%+v calls=%d logs=%v", r, len(prompts), logs)
 			}
-			if tc.calls == 2 && prompts[1] != prompts[0]+summaryRepairSuffix {
-				t.Fatal("repair changed input")
+			if tc.calls == 2 {
+				// Untyped invalid_json/schema retries stay plain; the typed
+				// rejected_summary retry carries a diagnostic on the same base.
+				base, suffix, found, valid := parseFoldRetrySuffix(prompts[1])
+				plain := tc.class == "invalid_json" || tc.class == "schema_violation"
+				if !found || !valid || base != prompts[0] ||
+					plain && suffix != summaryRepairSuffix || !plain && suffix == summaryRepairSuffix {
+					t.Fatal("repair changed input or suffix shape")
+				}
 			}
 			if tc.class == "pass_limit" && (!isCompactionOverflow(r.Err) || !strings.Contains(strings.Join(logs, " "), "pass7:context overflow")) {
 				t.Fatalf("overflow cause lost: %+v logs=%v", r, logs)

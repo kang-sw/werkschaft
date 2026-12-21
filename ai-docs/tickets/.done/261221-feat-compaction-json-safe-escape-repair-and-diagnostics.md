@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 712454cdca3bf170
 sage-review-completeness-reviewed: 712454cdca3bf170
+completed: 2026-12-21
 ---
 
 # Compaction JSON Safe Escape Repair and Preserved Diagnostics
@@ -117,3 +118,36 @@ Apply (6441) to the planning helper `summaryFoldInput.snapshotBytes` (`compactio
 - Negative fail-closed (`(6440)=a`): mid-sentence truncation; truncation ending in code `}` with no closing quote; refusal prose (`I cannot summarize...`); unknown key; duplicate key; wrong-type field; quoted-key trap (in-string `", "<already-seen-key>": "` remains structural and must fail strict duplicate-key validation rather than be absorbed as prose); equivalent unknown-key and wrong-type boundary cases, including when another field requires escape repair; unchanged echo vs prior summary; empty `{}` on a substantive window; oversized result exceeding `MaxLeadSummaryBytes`. Include `{"current_work":"new","current_work":"other"}` as a direct non-absorption regression. Each must still yield `rejected_summary` after 2 attempts with `HadRejection`, matching existing driver expectations.
 - Diagnostic propagation: sanitized category + field/position reach audit `ephemeralFinishSpec.errText` / `EphemeralCallDetail.Error` (ephemeral audit error text alongside `error_code`), the attempt log detail, and the attempt-2 prompt suffix; assert no raw prose/secret substrings appear in any of them; assert the suffix stays within the fold input byte budget at the exact-ceiling boundary (the `compaction_fold_driver_test.go:573` room computation pattern).
 - Regression: all pre-existing Tier 1 extraction accepts/rejects (`TestSummaryFoldAcceptsExtractedJSONReplies`, `TestSummaryFoldRejectsExtractionCandidates`) and zero-delta lenient cases (`TestSummaryFoldZeroDelta`) pass unchanged; valid JSON never enters Tier 2 (assert no `repaired=true` telemetry); `extractJSONReply` table tests in `ephemeral_pool_test.go` pass unchanged.
+
+### Result (5e3bc140fd) - 2026-12-21
+
+The substantive fold now repairs malformed string escapes in a bounded flat object and revalidates the entire result. Valid replies take the existing extraction path. The shared extractor and zero-delta fallback remain unchanged. Successful repairs report counts per kind in the attempt log. Rejections preserve the sentinel and add only a reason, canonical field when known and byte position when available. The same diagnostic, capped at 72 bytes, reaches the existing audit error, attempt log and retry prompt. Pass summaries keep the class. Planning and dispatch reserve the maximum suffix and append the actual suffix once.
+
+T0 confirmed against the diff. Both versions use the same schema (`pooled_compaction.go:590`), rejection class (`:779`) and audit fields (`ephemeral_pool.go:751-770`, `ephemeral_log.go:295-350`). Neither version needs a migration on reopen. Only internal wsagent code and tests changed. No packaged resource changed.
+
+The first full review found one Important issue. A brace in a string could conceal a second object after a comma. Both the comma and intervening-text cases reproduced before `3da1b9bca4` and passed afterward. The scanner now rejects another opening brace after an ambiguous close within the same value. This can send two separate unescaped snippets in one field to retry. Snippets in different fields still work.
+
+**Verification**
+
+From `agents-plugin-tool/`, the following checks ran on `5e3bc140fd` with JSON test events counted by test and subtest.
+
+- `env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT go test -count=1 -json ./internal/wsagent -run 'Test(SummaryFold|FoldPool|FoldDiagnostic|EphemeralJSONExtractionCascade|EphemeralPoolSummaryConsumerBoundary|PooledSummary|PooledWorkerExplicitSummaryKeepsPostCutHistory|SummarySalvageConsumer|WerkPooledSummary|WerkSummary|PooledCompactHint|ExternalSummaryPrompt|WerkCompactHint)'` and `env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT go test -race -count=1 -json ./internal/wsagent -run 'Test(SummaryFold|FoldPool|FoldDiagnostic|EphemeralJSONExtractionCascade|EphemeralPoolSummaryConsumerBoundary|PooledSummary|PooledWorkerExplicitSummaryKeepsPostCutHistory|SummarySalvageConsumer|WerkPooledSummary|WerkSummary|PooledCompactHint|ExternalSummaryPrompt|WerkCompactHint)'` each passed 81 tests (299 including subtests), zero failures, skips or warnings.
+- `env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT go test -race -count=1 -json ./internal/wsagent -run '^Test(Ephemeral(Pool|JSON|Fold|Turn|CallLog|ACP)|(Werk|Codex|Claude|Agy)Ephemeral)'` passed 71 tests (207 including subtests), zero failures or warnings. Only `TestEphemeralPoolRealCLIProbe` skipped because it requires live provider opt-in.
+- `go test -count=1 -json ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'` passed both guards. `go vet ./internal/wsagent`, `gofmt -l` on all changed Go files, and `git diff --check` passed, zero warnings.
+- `env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT go test -race -count=1 -json ./internal/wsagent/...` hit the default 10-minute package deadline (1,419 pass, three skip, three failures in worktree parking tests reporting 100 ms deadline clamps). The same command with `-timeout 30m` timed out with 3,555 of 3,556 tests accounted for, 3,549 passed (8,397 including subtests), six live/helper skips and no failed assertions. The unfinished test was not identified in the retained summary. Each run logged 33 expected fixture warnings from capped carryover and high-context floor checks (`compaction_carryover.go:76`, `compaction_floor.go:38,45`). The lead accepted the targeted race runs and stopped further full-package retries.
+
+After the repair at `3da1b9bca4`, the combined compaction and ephemeral tests passed under the race detector.
+
+- `env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT go test -race -count=1 -json ./internal/wsagent -run 'Test(SummaryFold|FoldPool|FoldDiagnostic|Ephemeral(Pool|JSON|Fold|Turn|CallLog|ACP)|(Werk|Codex|Claude|Agy)Ephemeral|PooledSummary|PooledWorkerExplicitSummaryKeepsPostCutHistory|SummarySalvageConsumer|WerkPooledSummary|WerkSummary|PooledCompactHint|ExternalSummaryPrompt|WerkCompactHint)'` passed 150 tests (494 including subtests), zero failures or warnings, with only the live CLI probe skipped.
+- `go test -count=1 -json ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'` passed both checks, zero warnings. `go vet ./internal/wsagent`, changed-file `gofmt -l` and `git diff --check` passed with zero warnings.
+
+**Independent review**
+
+All four independent read-only reviewers recorded clean large-tier receipts for `a22505763f733c2d05d165e8a770f3988c4397d4..3da1b9bca46542a25c4a0e75b7616f21fd0f8afc` on `impl/develop/pout-macaw-hut`. The first round covered all 13 files through `5e3bc140fdae0aca613f449018201b412018c51f`. Fresh reviewers checked the two-file repair and confirmed closure. No findings remain.
+
+| Playbook | Reviewer reply ID | Tier | Authority | Verdict |
+|---|---|---|---|---|
+| code-review-correctness | deflectedhypnotizerottingoutwit | large | read-only | clean |
+| code-review-fit | eastcoastthemeenclosurelasso | large | read-only | clean |
+| code-review-test | sterlingelevenmothballtactful | large | read-only | clean |
+| code-review-performance | spongescarfcurvycaucus | large | read-only | clean |

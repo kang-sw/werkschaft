@@ -43,8 +43,10 @@ func newFoldDriver(req EphemeralRequest, input summaryFoldInput, tokens int, run
 }
 
 // Measure the actual wire bytes, reserving room for a repair even on success.
+// The reserve is the bounded maximum diagnostic-bearing suffix, charged on
+// first attempts too; a plain or short-diagnostic retry dispatches under it.
 func foldDriverFixedBytes(req EphemeralRequest, prompt, delta string) int {
-	return len(req.Acquire.SystemPrompt) + len(req.ResponseSchema) + len(strings.TrimSuffix(prompt, summaryRepairSuffix)) - len(delta) + len(summaryRepairSuffix)
+	return len(req.Acquire.SystemPrompt) + len(req.ResponseSchema) + len(stripFoldRetrySuffix(prompt)) - len(delta) + foldRepairReserveBytes
 }
 
 func foldDriverAllowance(req EphemeralRequest, tokens int, prompt, delta string) int {
@@ -353,7 +355,7 @@ func TestSummaryFoldDriverNativeWindow(t *testing.T) {
 func foldDriverRoom(req EphemeralRequest, input summaryFoldInput) int {
 	body := wscompact.SummaryInput(input.Snapshot, "", "")
 	fixed := len(req.Acquire.SystemPrompt) + len(req.ResponseSchema) + len(foldWindowOpen(1, 1, true)) +
-		len(body) + len(foldWindowClose) + len(summaryRepairSuffix)
+		len(body) + len(foldWindowClose) + foldRepairReserveBytes
 	return wscompact.MaxFoldInputBytes - fixed
 }
 
@@ -398,17 +400,22 @@ func TestSummaryFoldDriverInputLimit(t *testing.T) {
 			calls := 0
 			f := newFoldDriver(req, input, math.MaxInt32, func(_ context.Context, r EphemeralRequest) (string, error) {
 				calls++
-				size := len(r.Acquire.SystemPrompt) + len(r.ResponseSchema) + len(r.Prompt)
+				wire := len(r.Acquire.SystemPrompt) + len(r.ResponseSchema) + len(r.Prompt)
+				size := wire
 				if calls == 2 {
-					base, ok := strings.CutSuffix(r.Prompt, summaryRepairSuffix)
-					if !ok || base != first || tc.extra == 0 && size != wscompact.MaxFoldInputBytes {
-						t.Fatalf("repair changed the first window or missed the exact fit, bytes=%d", size)
+					// The first reply is an untyped invalid-JSON error, so the
+					// retry carries the plain suffix on the exact same base.
+					// At the exact ceiling the reserved accounting (base plus
+					// the maximum suffix reserve) fills the input limit.
+					reserved := len(r.Acquire.SystemPrompt) + len(r.ResponseSchema) + len(first) + foldRepairReserveBytes
+					if r.Prompt != first+summaryRepairSuffix || tc.extra == 0 && reserved != wscompact.MaxFoldInputBytes {
+						t.Fatalf("repair changed the first window or missed the exact fit, wire=%d reserved=%d", wire, reserved)
 					}
 				} else {
-					size += len(summaryRepairSuffix)
+					size += foldRepairReserveBytes
 				}
-				if size > wscompact.MaxFoldInputBytes {
-					t.Fatalf("attempt %d exceeded the input limit with repair, bytes=%d", calls, size)
+				if size > wscompact.MaxFoldInputBytes || wire > wscompact.MaxFoldInputBytes {
+					t.Fatalf("attempt %d exceeded the input limit with repair, bytes=%d wire=%d", calls, size, wire)
 				}
 				if calls == 1 {
 					first = r.Prompt
@@ -570,16 +577,42 @@ func TestSummaryFoldDriverFixedOverflow(t *testing.T) {
 
 func TestSummaryFoldDriverAttemptLimit(t *testing.T) {
 	req := foldDriverRequest(BackendAgy)
-	room := wscompact.MaxFoldInputBytes - len(req.Acquire.SystemPrompt) - len(req.ResponseSchema) - len(summaryRepairSuffix)
-	prompt := strings.Repeat("x", room+1)
-	f := newFoldDriver(req, summaryFoldInput{}, math.MaxInt32, func(context.Context, EphemeralRequest) (string, error) {
-		t.Fatal("dispatched oversized prompt")
-		return "", nil
+	overhead := len(req.Acquire.SystemPrompt) + len(req.ResponseSchema)
+	exact := strings.Repeat("x", wscompact.MaxFoldInputBytes-overhead-foldRepairReserveBytes)
+	maxSuffix := foldRepairSuffixForDiagnostic(strings.Repeat("d", maxFoldDiagnosticBytes))
+	shortSuffix := foldRepairSuffixForDiagnostic("reason=empty_update")
+	if len(maxSuffix) != foldRepairReserveBytes || len(shortSuffix) >= foldRepairReserveBytes {
+		t.Fatalf("suffix lengths max=%d short=%d reserve=%d", len(maxSuffix), len(shortSuffix), foldRepairReserveBytes)
+	}
+	var dispatched []string
+	f := newFoldDriver(req, summaryFoldInput{}, math.MaxInt32, func(_ context.Context, r EphemeralRequest) (string, error) {
+		dispatched = append(dispatched, r.Prompt)
+		return `{"current_work":"ok"}`, nil
 	})
-	for _, suffix := range []string{"", summaryRepairSuffix} {
-		if _, err := f.attempt(context.Background(), prompt+suffix); err != errSummaryFoldBudget {
-			t.Fatalf("repair=%t: got %v, want budget error", suffix != "", err)
+	// Both attempts dispatch at the exact ceiling: the first with no suffix,
+	// the retry with plain, short-diagnostic and maximum-length suffixes.
+	for _, suffix := range []string{"", summaryRepairSuffix, shortSuffix, maxSuffix} {
+		if _, err := f.attempt(context.Background(), exact, suffix); err != nil {
+			t.Fatalf("exact-fit suffix %q: %v", suffix, err)
 		}
+		if want := exact + suffix; len(dispatched) == 0 || dispatched[len(dispatched)-1] != want {
+			t.Fatalf("exact-fit dispatch appended the wrong prompt (%d bytes)", len(dispatched))
+		}
+	}
+	// One byte over the ceiling stops both attempts for every suffix shape,
+	// and an over-reserve suffix never dispatches even on a short base.
+	dispatched = nil
+	over := exact + "x"
+	for _, suffix := range []string{"", summaryRepairSuffix, shortSuffix, maxSuffix} {
+		if _, err := f.attempt(context.Background(), over, suffix); err != errSummaryFoldBudget {
+			t.Fatalf("one-over suffix %q: got %v, want budget error", suffix, err)
+		}
+	}
+	if _, err := f.attempt(context.Background(), "x", strings.Repeat("x", foldRepairReserveBytes+1)); err != errSummaryFoldBudget {
+		t.Fatalf("over-reserve suffix: got %v, want budget error", err)
+	}
+	if len(dispatched) != 0 {
+		t.Fatalf("oversized prompts dispatched %d times", len(dispatched))
 	}
 }
 

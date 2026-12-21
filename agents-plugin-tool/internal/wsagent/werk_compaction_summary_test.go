@@ -139,8 +139,15 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 					t.Fatal("wrong werk budgets")
 				}
 			}
-			if expected == 2 && (request.Acquire != first.Acquire || request.Attribution != first.Attribution || request.Prompt != first.Prompt+summaryRepairSuffix) {
-				t.Fatal("repair changed primary tuple or window")
+			if expected == 2 {
+				// Untyped invalid-json/schema retries stay plain; typed empty/
+				// raw-json rejections carry a diagnostic on the exact same base.
+				base, suffix, found, valid := parseFoldRetrySuffix(request.Prompt)
+				plain := mode == "invalid-json" || mode == "schema"
+				if request.Acquire != first.Acquire || request.Attribution != first.Attribution || !found || !valid || base != first.Prompt ||
+					plain && suffix != summaryRepairSuffix || !plain && suffix == summaryRepairSuffix {
+					t.Fatal("repair changed primary tuple, window or suffix shape")
+				}
 			}
 			if mode == "raw-json" && !strings.Contains(h.log.String(), "rejected_summary") {
 				t.Fatal("raw JSON summary was not rejected")
