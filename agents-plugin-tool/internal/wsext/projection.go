@@ -36,12 +36,21 @@ type RecordProjector interface {
 // BatchRecord is one accepted record of a committed cache/upsert batch.
 // Data is the merged (delta-applied, normalized-validation) payload for
 // upserts and nil for tombstones. Key is the normalized key.
+// RetainedTombstoneData is the exception: it is non-nil only on a
+// pending-receipt replay (CacheStore.ReplayBatchHooksForRecord) of a
+// tombstoned row, where it carries that row's retained data_json. A
+// tombstone that lands before a pending replay must not erase the hook
+// work the receipt still owes, so the replay hands the retained payload
+// to hooks explicitly instead of folding it into Data (which would make
+// a tombstone indistinguishable from a live upsert). Ordinary tombstones
+// — direct upserts and snapshot sweeps — always leave it nil.
 type BatchRecord struct {
-	Type      string
-	Key       map[string]string
-	Data      map[string]any
-	Tombstone bool
-	UpdatedAt int64
+	Type                  string
+	Key                   map[string]string
+	Data                  map[string]any
+	RetainedTombstoneData map[string]any
+	Tombstone             bool
+	UpdatedAt             int64
 }
 
 // SnapshotScope describes a replace_snapshot batch's scope prefix.

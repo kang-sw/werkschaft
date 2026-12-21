@@ -16,7 +16,10 @@ import (
 // BatchHookNeedsPendingReceipt; nil means no record is opted in. fail makes
 // every entry fail unless failFirst limits the failure to the first entry.
 // entered/release optionally block only the first entry so tests can
-// observe state while the hook phase is in flight.
+// observe state while the hook phase is in flight; secondEntered/
+// secondRelease likewise block only the second entry, giving a replay
+// its own causal barrier inside the hook (no production test seam: the
+// barriers are plain channels on this test double).
 type pendingReceiptHook struct {
 	fail      atomic.Bool
 	failFirst atomic.Bool
@@ -25,6 +28,10 @@ type pendingReceiptHook struct {
 	entered   chan struct{}
 	release   chan struct{}
 	enterOnce atomic.Bool
+
+	secondEntered   chan struct{}
+	secondRelease   chan struct{}
+	secondEnterOnce atomic.Bool
 
 	entries     atomic.Int32
 	inFlight    atomic.Int32
@@ -52,6 +59,14 @@ func (h *pendingReceiptHook) AfterUpsertBatch(_ context.Context, _ string, batch
 	}
 	if h.release != nil && entry == 1 {
 		<-h.release
+	}
+	if entry == 2 {
+		if h.secondEntered != nil && h.secondEnterOnce.CompareAndSwap(false, true) {
+			close(h.secondEntered)
+		}
+		if h.secondRelease != nil {
+			<-h.secondRelease
+		}
 	}
 	if h.fail.Load() && (!h.failFirst.Load() || entry == 1) {
 		return errors.New("archive boom")
@@ -199,9 +214,11 @@ func TestPendingBatchHookReceiptDurableBeforeHookRunsSerializedReplay(t *testing
 	t.Cleanup(func() { _ = cache.Close() })
 	registerTestNoteType(t, cache)
 	hook := &pendingReceiptHook{
-		classify: classifyAll,
-		entered:  make(chan struct{}),
-		release:  make(chan struct{}),
+		classify:      classifyAll,
+		entered:       make(chan struct{}),
+		release:       make(chan struct{}),
+		secondEntered: make(chan struct{}),
+		secondRelease: make(chan struct{}),
 	}
 	hook.fail.Store(true)
 	hook.failFirst.Store(true)
@@ -225,21 +242,49 @@ func TestPendingBatchHookReceiptDurableBeforeHookRunsSerializedReplay(t *testing
 	}
 
 	// Concurrent replay attempt: it must serialize behind the in-flight
-	// hook rather than bypass it.
-	replayAttempting := make(chan struct{})
+	// hook rather than bypass it. Overlap at the replay serialization
+	// boundary is proven with causal barriers, not goroutine launches:
+	// the per-plugin batch lock must be held while the original hook is
+	// blocked (entry 1) AND while the replay hook is blocked (entry 2,
+	// after upsertDone confirms the original hook returned). A replay
+	// that entered the hook without the lock — even if a scheduler
+	// delayed it until after the original returned — leaves the lock
+	// free at the second barrier and fails here.
+	pluginLock, _ := cache.batchHookLock("demo-ext")
+	if pluginLock == nil {
+		t.Fatal("no per-plugin batch lock for demo-ext")
+	}
+	assertLockHeld := func(where string) {
+		if pluginLock.TryLock() {
+			pluginLock.Unlock()
+			t.Errorf("%s: batch hook lock unexpectedly free, want held by the in-flight hook phase", where)
+		}
+	}
+	assertLockHeld("original hook blocked")
+
+	released := false
+	secondReleased := false
+	defer func() {
+		if !released {
+			close(hook.release)
+		}
+		if !secondReleased {
+			close(hook.secondRelease)
+		}
+	}()
+
 	type replayResult struct {
 		replayed bool
 		err      error
 	}
 	replayDone := make(chan replayResult, 1)
 	go func() {
-		close(replayAttempting)
 		replayed, err := cache.ReplayBatchHooksForRecord(ctx, "demo-ext", "test_note", pendingNoteKey)
 		replayDone <- replayResult{replayed, err}
 	}()
-	wstestutil.WaitSignal(t, "concurrent replay attempted", replayAttempting)
 
 	close(hook.release)
+	released = true
 	waitCtx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	select {
@@ -250,6 +295,10 @@ func TestPendingBatchHookReceiptDurableBeforeHookRunsSerializedReplay(t *testing
 	case <-waitCtx.Done():
 		t.Fatalf("upsert did not settle: %v", waitCtx.Err())
 	}
+	wstestutil.WaitSignal(t, "replay hook entered (entry 2)", hook.secondEntered)
+	assertLockHeld("replay hook blocked")
+	close(hook.secondRelease)
+	secondReleased = true
 	select {
 	case res := <-replayDone:
 		if res.err != nil || !res.replayed {

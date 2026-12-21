@@ -207,9 +207,14 @@ func (s *CacheStore) ClearPendingBatchHook(ctx context.Context, pluginID, record
 // record whose intent receipt remains, if any. It reports whether a
 // receipt existed. The record handed to the hooks is rebuilt from the
 // authoritative current ext_records row — never from caller arguments
-// beyond the key — so a replay archives the current shared data (or marks
-// a current tombstone), and a record whose shared row is gone entirely is
-// dropped instead of resurrected. The whole replay is serialized by the
+// beyond the key — so a replay archives the current shared data (or
+// marks a current tombstone), and a record whose shared row is gone
+// entirely is dropped instead of resurrected. A tombstoned row's retained
+// data_json rides along as BatchRecord.RetainedTombstoneData (Data stays
+// nil): a server tombstone or snapshot sweep that landed while the
+// receipt was outstanding must not discard the payload the receipt still
+// owes a hook, but hooks still see a tombstone, never a live upsert.
+// The whole replay is serialized by the
 // same per-plugin batch lock UpsertIf holds across its commit and hook
 // phase: while the original hook is still running, replay waits for it
 // and then re-checks the receipt, so a concurrent caller can neither
@@ -262,6 +267,13 @@ func (s *CacheStore) ReplayBatchHooksForRecord(ctx context.Context, pluginID, re
 			return true, fmt.Errorf("wsext cache: decode current record %s: %w", recordType, err)
 		}
 		rec.Data = data
+	} else if data, err := decodeJSONObjectWithNumbers([]byte(dataJSON)); err == nil {
+		// Retained payload of a tombstoned row (tombstone upserts only
+		// flip tombstone/indexed_text/updated_at, so data_json survives).
+		// An undecodable payload degrades to an ordinary tombstone replay
+		// rather than wedging the receipt forever; nothing archivable
+		// could be recovered from it either way.
+		rec.RetainedTombstoneData = data
 	}
 	batch := Batch{Records: []BatchRecord{rec}}
 	for _, hook := range hooks {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -349,5 +351,226 @@ func TestMailSendFolderOnlyMailCreatesPendingReceipt(t *testing.T) {
 	}
 	if got := countPendingReceiptMeta(t, cache); got != 1 {
 		t.Fatalf("pending receipt rows = %d, want 1 (folder declaration itself creates none)", got)
+	}
+}
+
+// Remote Sent success -> archive failure -> server tombstone (or
+// replace_snapshot omission) -> still-failing same-id retry -> full
+// reopen -> same-id retry: the retained authoritative payload must land
+// in the archive exactly once as deleted_on_server (never live), with
+// the pending receipt held through the outage and cleared only after
+// the payload archives. The folder-only variant additionally drops the
+// folder declaration before the replay: the receipt was classified as
+// mail at write time, so the payload must still survive.
+func TestMailSendTombstonedRetryArchivesRetainedPayload(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		interrupt  string
+		folderOnly bool
+	}{
+		{name: "explicit-tombstone", interrupt: "tombstone"},
+		{name: "replace-snapshot-omission", interrupt: "snapshot"},
+		{name: "folder-only-missing-folder", interrupt: "tombstone-drop-folder", folderOnly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			cacheDir, archiveDir := t.TempDir(), t.TempDir()
+			svc, runtime, cache, blobs, archive := openMailSendPhase(t, cacheDir, archiveDir, false)
+
+			// Declared live mail folder (commits despite the outage hook).
+			if _, err := cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{Records: []wsext.CacheUpsertRecord{mailConvRecord("sent", "sent")}}); !errors.Is(err, ErrMailArchiveUnavailable) {
+				t.Fatalf("folder declaration err = %v, want archive unavailable", err)
+			}
+			payload := []byte("tombstoned-sent attachment payload")
+			meta, err := blobs.StageDirect(ctx, mailTestPlugin, "mail:att-tomb-1", "text/plain", "note.txt", wsext.BlobPurposeFull, payload)
+			if err != nil {
+				t.Fatalf("StageDirect: %v", err)
+			}
+			const origText = "original tombstoned body"
+			var params SendParams
+			if tc.folderOnly {
+				params = SendParams{
+					ConversationTarget: ConversationTarget{WorkspaceID: "w", ConversationExtID: "sent"},
+					ClientMsgID:        "c-tomb-1",
+					TextMD:             origText,
+				}
+			} else {
+				params = mailSendParams("c-tomb-1", origText)
+			}
+			params.Attachments = []OutboundAttachment{{BlobID: meta.BlobID}}
+			runtime.handle = func(_ string, in, out any) error {
+				return reply(out, SendResult{ExtMsgID: "srv-tomb-1", TsMs: 1700000001000, ClientMsgID: in.(SendParams).ClientMsgID})
+			}
+			if _, err := svc.Send(ctx, mailTestPlugin, params); !errors.Is(err, ErrMailArchiveUnavailable) {
+				t.Fatalf("first send err = %v, want archive unavailable", err)
+			}
+			if got := mailSendCalls(runtime); got != 1 {
+				t.Fatalf("adapter sends = %d, want 1", got)
+			}
+			pendingKey := map[string]string{"workspace_id": "w", "conv_id": "sent", "ext_msg_id": "srv-tomb-1"}
+			assertPending := func(want bool) {
+				t.Helper()
+				pending, err := cache.HasPendingBatchHook(ctx, mailTestPlugin, "chat.message", pendingKey)
+				if err != nil || pending != want {
+					t.Fatalf("pending = %v err=%v, want %v", pending, err, want)
+				}
+			}
+			assertPending(true)
+			if _, found, err := archive.GetMessage(ctx, mailTestPlugin, "w", "srv-tomb-1"); err != nil || found {
+				t.Fatalf("archived during outage: found=%v err=%v", found, err)
+			}
+
+			// Server-side removal lands before any retry, while the
+			// archive hook is still unavailable.
+			tombstoneMsg := wsext.CacheUpsertRecord{
+				Type: "chat.message", Tombstone: true,
+				Key: map[string]any{"workspace_id": "w", "conv_id": "sent", "ext_msg_id": "srv-tomb-1"},
+			}
+			switch tc.interrupt {
+			case "tombstone":
+				if _, err := cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{Records: []wsext.CacheUpsertRecord{tombstoneMsg}}); !errors.Is(err, ErrMailArchiveUnavailable) {
+					t.Fatalf("tombstone err = %v, want archive unavailable", err)
+				}
+			case "snapshot":
+				if _, err := cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{
+					Mode:  wsext.CacheUpsertModeReplaceSnapshot,
+					Scope: map[string]any{"type": "chat.message", "workspace_id": "w", "conv_id": "sent"},
+					Records: []wsext.CacheUpsertRecord{
+						mailMessageRecord("sent", "srv-other", nil),
+					},
+				}); !errors.Is(err, ErrMailArchiveUnavailable) {
+					t.Fatalf("snapshot err = %v, want archive unavailable", err)
+				}
+			case "tombstone-drop-folder":
+				if _, err := cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{Records: []wsext.CacheUpsertRecord{{
+					Type: "chat.conversation", Tombstone: true,
+					Key: map[string]any{"workspace_id": "w", "conv_id": "sent"},
+				}}}); err != nil {
+					t.Fatalf("folder tombstone err = %v, want nil (non-message records are not archive-gated)", err)
+				}
+				if _, err := cache.Upsert(ctx, mailTestPlugin, wsext.CacheUpsertParams{Records: []wsext.CacheUpsertRecord{tombstoneMsg}}); err != nil {
+					t.Fatalf("tombstone err = %v, want nil (folder declaration gone, archive hook no-ops)", err)
+				}
+			}
+			assertPending(true)
+
+			// The committed chat row id survives and ext_records keeps
+			// the retained payload under the tombstone.
+			var tombstoneUpdatedAt, tombstoneFlag int64
+			var dataJSON string
+			err = cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+				return tx.QueryRowContext(ctx, `SELECT updated_at, tombstone, data_json FROM ext_records WHERE plugin_id = ? AND record_type = 'chat.message' AND key_json LIKE ?`, mailTestPlugin, `%"srv-tomb-1"%`).Scan(&tombstoneUpdatedAt, &tombstoneFlag, &dataJSON)
+			})
+			if err != nil {
+				t.Fatalf("read tombstoned shared row: %v", err)
+			}
+			if tombstoneFlag != 1 || tombstoneUpdatedAt <= 0 {
+				t.Fatalf("shared row tombstone=%d updated_at=%d, want tombstoned with positive time", tombstoneFlag, tombstoneUpdatedAt)
+			}
+			if !strings.Contains(dataJSON, origText) {
+				t.Fatalf("retained data_json = %q, want original body", dataJSON)
+			}
+
+			// Retry during the outage: no success, no adapter re-send,
+			// receipt retained, nothing archived.
+			if _, err := svc.Send(ctx, mailTestPlugin, params); !errors.Is(err, ErrMailArchiveUnavailable) {
+				t.Fatalf("retry during outage err = %v, want archive unavailable", err)
+			}
+			if got := mailSendCalls(runtime); got != 1 {
+				t.Fatalf("adapter sends after outage retry = %d, want 1", got)
+			}
+			assertPending(true)
+			if _, found, err := archive.GetMessage(ctx, mailTestPlugin, "w", "srv-tomb-1"); err != nil || found {
+				t.Fatalf("archived during outage retry: found=%v err=%v", found, err)
+			}
+
+			// Reopen both stores; the pending receipt is durable.
+			blobs.Close()
+			if err := cache.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := archive.Close(); err != nil {
+				t.Fatal(err)
+			}
+			svc2, runtime2, cache2, _, archive2 := openMailSendPhase(t, cacheDir, archiveDir, true)
+			runtime2.handle = func(_ string, _, _ any) error {
+				return errors.New("adapter must not be re-sent")
+			}
+			result, err := svc2.Send(ctx, mailTestPlugin, params)
+			if err != nil {
+				t.Fatalf("recovery retry: %v", err)
+			}
+			if result.ExtMsgID != "srv-tomb-1" || mailSendCalls(runtime2) != 0 {
+				t.Fatalf("recovery result = %+v sends=%d, want srv-tomb-1 with no re-send", result, mailSendCalls(runtime2))
+			}
+
+			got, found, err := archive2.GetMessage(ctx, mailTestPlugin, "w", "srv-tomb-1")
+			if err != nil || !found {
+				t.Fatalf("archived after recovery: found=%v err=%v", found, err)
+			}
+			if got.ServerState != wsmailarchive.ServerStateDeleted ||
+				got.TextMD != origText || got.FolderExtID != "sent" {
+				t.Fatalf("archived envelope = %+v, want deleted retained payload in sent folder", got)
+			}
+			if want := formatMailArchiveTime(time.UnixMilli(tombstoneUpdatedAt).UTC()); got.ServerDeletedAt != want {
+				t.Fatalf("server_deleted_at = %q, want tombstone time %q", got.ServerDeletedAt, want)
+			}
+			if !tc.folderOnly && got.Subject != "Sent subject" {
+				t.Fatalf("subject = %q, want retained mail_meta subject", got.Subject)
+			}
+			if len(got.Attachments) != 1 || got.Attachments[0].SHA256 != meta.SHA256 || got.Attachments[0].SizeBytes != int64(len(payload)) {
+				t.Fatalf("attachments = %+v, want retained legacy attachment", got.Attachments)
+			}
+
+			// Attachment ownership is scoped to the recovered message:
+			// its exact owner may stream the bytes, another owner may not.
+			owner := wsmailarchive.Owner{PluginID: mailTestPlugin, WorkspaceExtID: "w", ExtMsgID: "srv-tomb-1"}
+			blobMeta, rc, err := archive2.OpenBlob(ctx, owner, meta.SHA256)
+			if err != nil {
+				t.Fatalf("OpenBlob exact owner: %v", err)
+			}
+			blobBytes, err := io.ReadAll(rc)
+			_ = rc.Close()
+			if err != nil {
+				t.Fatalf("read archived attachment: %v", err)
+			}
+			if string(blobBytes) != string(payload) || blobMeta.SizeBytes != int64(len(payload)) {
+				t.Fatalf("archived attachment = %q meta=%+v, want original payload", blobBytes, blobMeta)
+			}
+			other := wsmailarchive.Owner{PluginID: mailTestPlugin, WorkspaceExtID: "w", ExtMsgID: "someone-else"}
+			if _, found, err := archive2.LookupBlob(ctx, other, meta.SHA256); err != nil || found {
+				t.Fatalf("LookupBlob other owner found=%v err=%v, want denial", found, err)
+			}
+
+			// FTS keeps the deleted-on-server payload searchable.
+			page, err := archive2.Search(ctx, wsmailarchive.SearchQuery{
+				Folders: []wsmailarchive.Folder{{PluginID: mailTestPlugin, WorkspaceExtID: "w", FolderExtID: "sent"}},
+				Query:   "tombstoned",
+			})
+			if err != nil || len(page.Hits) != 1 || page.Hits[0].ExtMsgID != "srv-tomb-1" || page.Hits[0].ServerState != wsmailarchive.ServerStateDeleted {
+				t.Fatalf("FTS search hits = %+v err=%v, want the deleted retained payload", page.Hits, err)
+			}
+
+			// Receipt cleared only now, after the payload landed.
+			pending, err := cache2.HasPendingBatchHook(ctx, mailTestPlugin, "chat.message", pendingKey)
+			if err != nil || pending {
+				t.Fatalf("pending after recovery = %v err=%v, want false", pending, err)
+			}
+			if got := countPendingReceiptMeta(t, cache2); got != 0 {
+				t.Fatalf("pending receipt rows after recovery = %d, want 0", got)
+			}
+
+			// A further same-id retry is a plain success and rewrites nothing.
+			if _, err := svc2.Send(ctx, mailTestPlugin, params); err != nil {
+				t.Fatalf("post-recovery retry: %v", err)
+			}
+			if got := mailSendCalls(runtime2); got != 0 {
+				t.Fatalf("adapter sends after post-recovery retry = %d, want 0", got)
+			}
+			againMsg, _, _ := archive2.GetMessage(ctx, mailTestPlugin, "w", "srv-tomb-1")
+			if againMsg.UpdatedAt != got.UpdatedAt {
+				t.Fatalf("archive rewritten by post-recovery retry: %q -> %q", got.UpdatedAt, againMsg.UpdatedAt)
+			}
+		})
 	}
 }

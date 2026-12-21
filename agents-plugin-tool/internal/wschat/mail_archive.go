@@ -369,6 +369,13 @@ func (s *mailArchiveSink) handleMessage(ctx context.Context, pluginID string, re
 	if err != nil {
 		return fmt.Errorf("wschat: archive folder lookup %s/%s: %w", workspace, conv, err)
 	}
+	if rec.Tombstone && len(rec.RetainedTombstoneData) > 0 {
+		// Pending-receipt replay of a tombstoned send: the receipt proves
+		// this record was classified as mail when it was written, so the
+		// retained payload archives as deleted_on_server even when the
+		// folder declaration has since disappeared.
+		return s.handleRetainedTombstone(ctx, pluginID, rec, info, senders)
+	}
 	if rec.Tombstone {
 		return s.handleTombstone(ctx, pluginID, workspace, conv, msgID, info, rec.UpdatedAt)
 	}
@@ -385,6 +392,62 @@ func (s *mailArchiveSink) handleMessage(ctx context.Context, pluginID string, re
 		return err
 	}
 	return nil
+}
+
+// handleRetainedTombstone settles a pending mail-send receipt whose
+// shared row was tombstoned (explicit tombstone or replace_snapshot
+// sweep) before the retry replayed it. Ordinary tombstone handling
+// would only mark the archive row deleted — but no real row exists yet,
+// because the original send's archive hook failed, so the retained
+// authoritative payload (body, mail_meta, attachments) would be lost
+// when the replay then clears the receipt. Instead the retained payload
+// is archived exactly once, already deleted_on_server, in a single
+// PutMessage (via archiveMailMessage with the tombstone time normalized
+// into deleted_at_ms). It is never published live. While the archive is
+// unavailable this fails closed like any other pending mail work, so the
+// receipt survives until a later retry can land the payload.
+//
+// A real archived copy wins over the retained payload: a copy that
+// already landed (same folder) is only marked deleted, preserving its
+// archived bytes without re-importing attachments, and a copy that has
+// since moved to another folder is left untouched entirely — the
+// retained payload addressed to the old folder must never rehome or
+// overwrite it. An empty deleted placeholder (created by the tombstone
+// batch itself) is not a real copy and is superseded by the payload.
+func (s *mailArchiveSink) handleRetainedTombstone(ctx context.Context, pluginID string, rec wsext.BatchRecord, info mailFolderInfo, senders map[string]mailSenderInfo) error {
+	workspace, conv, msgID := rec.Key["workspace_id"], rec.Key["conv_id"], rec.Key["ext_msg_id"]
+	if s.archive == nil {
+		return fmt.Errorf("%w: plugin %s message %s/%s", ErrMailArchiveUnavailable, pluginID, workspace, msgID)
+	}
+	deletedMS := int64Data(rec.RetainedTombstoneData["deleted_at_ms"])
+	if deletedMS <= 0 {
+		deletedMS = rec.UpdatedAt
+	}
+	if deletedMS <= 0 {
+		// No positive deletion time to normalize into deleted_at_ms:
+		// fail closed (receipt retained) rather than risk publishing
+		// the retained payload as a live archive row.
+		return fmt.Errorf("wschat: archive retained tombstone %s/%s: missing deletion time", workspace, msgID)
+	}
+	existing, found, err := s.archive.GetMessage(ctx, pluginID, workspace, msgID)
+	if err != nil {
+		return fmt.Errorf("wschat: archive retained tombstone lookup %s/%s: %w", workspace, msgID, err)
+	}
+	if found && !isDeletedPlaceholder(existing) {
+		if existing.FolderExtID != "" && existing.FolderExtID != conv {
+			return nil
+		}
+		if err := s.archive.MarkMessageServerDeleted(ctx, pluginID, workspace, msgID, conv, time.UnixMilli(deletedMS).UTC()); err != nil {
+			return fmt.Errorf("wschat: archive retained tombstone %s/%s: %w", workspace, msgID, err)
+		}
+		return nil
+	}
+	data := make(map[string]any, len(rec.RetainedTombstoneData)+1)
+	for k, v := range rec.RetainedTombstoneData {
+		data[k] = v
+	}
+	data["deleted_at_ms"] = deletedMS
+	return s.archiveMailMessage(ctx, pluginID, rec.Key, data, info, senders, false)
 }
 
 func (s *mailArchiveSink) handleTombstone(ctx context.Context, pluginID, workspace, conv, msgID string, info mailFolderInfo, updatedAtMS int64) error {
