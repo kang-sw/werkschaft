@@ -26,6 +26,7 @@ function fakeSpawn(calls, { code = 0, onRun } = {}) {
   return (file, args, options) => {
     calls.push({ file, args, options });
     const child = new EventEmitter();
+    child.pid = 424242;
     child.unref = () => { child.unrefed = true; };
     setImmediate(() => {
       Promise.resolve(onRun?.(file, args)).then(() => {

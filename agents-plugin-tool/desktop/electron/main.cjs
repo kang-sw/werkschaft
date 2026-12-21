@@ -1022,6 +1022,24 @@ async function start() {
     }
   });
   if (updater) updater.start();
+  // Layer 3 leftover sweep: fire-and-forget after the connect launch above,
+  // never awaited (window creation and daemon connection must not wait on
+  // filesystem cleanup) and rejection-safe; the sweep itself also resolves
+  // on errors and counts them. Optional module degrades like the others.
+  const startupSweep = optional('startup-sweep');
+  if (startupSweep && typeof startupSweep.runStartupSweep === 'function') {
+    try {
+      Promise.resolve(startupSweep.runStartupSweep({
+        fs: nodeFs, tmpdir: os.tmpdir(), execPath: process.execPath, platform: PLATFORM, log,
+      })).then((result) => {
+        if (result && (result.removed || result.skipped || result.failed)) {
+          log(`Startup leftover sweep: removed=${result.removed} skipped=${result.skipped} failed=${result.failed}`);
+        }
+      }, (error) => { log(`Startup leftover sweep failed: ${error && error.message ? error.message : error}`); });
+    } catch (error) {
+      log(`Startup leftover sweep failed: ${error && error.message ? error.message : error}`);
+    }
+  }
 }
 
 // ---- exit ------------------------------------------------------------------

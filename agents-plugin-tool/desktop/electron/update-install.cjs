@@ -249,6 +249,39 @@ function installerArgv0(program) {
 const MZ = Buffer.from('MZ');
 const OLE = Buffer.from('d0cf11e0a1b11ae1', 'hex');
 
+// NSIS updater handoff metadata, published inside the fresh updater temp
+// directory after the detached installer spawns. startup-sweep.cjs reads
+// exactly this name/schema (keep UPDATER_META_FILE in sync there); a
+// directory without valid metadata is never deleted by the sweep. The
+// recorded pid is ALWAYS the detached installer's own pid, never the
+// parent app's: the parent quits right after installWindows resolves,
+// so parent lifetime proves nothing about the installer.
+const UPDATER_META_FILE = 'werkschaft-updater.json';
+const UPDATER_META_VERSION = 1;
+
+// Atomically publish {version, pid, installer, directory} as the last step
+// of the NSIS handoff: write a fresh sibling temp file with 'wx', flush it
+// to disk, then rename onto the final name. The temp file never carries a
+// valid final name, so a crash mid-publish leaves the directory unmarked
+// (ineligible) rather than half-marked. Best-effort temp cleanup on failure.
+async function publishUpdaterMeta(fsp, dir, pid, installerName) {
+  const meta = { version: UPDATER_META_VERSION, pid, installer: installerName, directory: path.basename(dir) };
+  const tmp = path.join(dir, `.${UPDATER_META_FILE}.tmp`);
+  const final = path.join(dir, UPDATER_META_FILE);
+  try {
+    const handle = await fsp.open(tmp, 'wx');
+    try {
+      await handle.writeFile(`${JSON.stringify(meta)}\n`, 'utf8');
+      await handle.sync();
+    } finally { await handle.close(); }
+    await fsp.rename(tmp, final);
+  } catch (error) {
+    try { await fsp.unlink(tmp); } catch {}
+    throw error;
+  }
+  return final;
+}
+
 // Writes the installer and starts it detached; resolves once it has spawned.
 async function installWindows({ bytes, bundleType, version, args = [], env = {}, fs = nodeFs, spawn,
   tmpdir = nodeOs.tmpdir(), random = crypto.randomBytes }) {
@@ -262,7 +295,30 @@ async function installWindows({ bytes, bundleType, version, args = [], env = {},
   await fsp.writeFile(file, bytes, { flag: 'wx' });
   const program = nsis ? file : (env.SYSTEMROOT ? `${env.SYSTEMROOT}\\System32\\msiexec.exe` : 'msiexec.exe');
   const parameters = nsis ? nsisParameters(args) : msiParameters(file, args);
-  await new Promise((resolve, reject) => {
+  if (!nsis) {
+    // MSI/WiX is excluded from the metadata handoff: detached spawn only,
+    // exactly as before (no pid requirement, no metadata file).
+    await new Promise((resolve, reject) => {
+      let child;
+      try {
+        child = spawn(program, [parameters], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true,
+          argv0: installerArgv0(program) });
+      } catch (error) { reject(error); return; }
+      child.once('error', reject);
+      child.once('spawn', () => { child.unref?.(); resolve(); });
+    });
+    return { program, parameters, file };
+  }
+  // NSIS handoff: the detached installer's own pid (never this process's)
+  // must be reported on spawn and the strict metadata tied to the exact
+  // random installer basename and this exact folder must be published
+  // (awaited, as the last step) before resolving, so a later startup sweep
+  // can prove the installer is gone before deleting this directory. The
+  // child is unref'd even when metadata publication fails (the installer is
+  // already detached and running; failure rejects but must not hold the
+  // parent), and spawn errors never produce metadata: unmarked stays
+  // ineligible forever.
+  return await new Promise((resolve, reject) => {
     let child;
     try {
       // One verbatim parameter string, as ShellExecuteW received it, after
@@ -270,15 +326,37 @@ async function installWindows({ bytes, bundleType, version, args = [], env = {},
       child = spawn(program, [parameters], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true,
         argv0: installerArgv0(program) });
     } catch (error) { reject(error); return; }
-    child.once('error', reject);
-    child.once('spawn', () => { child.unref?.(); resolve(); });
+    let settled = false;
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      try { child.unref?.(); } catch {}
+      reject(error);
+    };
+    child.once('error', fail);
+    child.once('spawn', async () => {
+      if (settled) return;
+      const pid = child.pid;
+      try { child.unref?.(); } catch {}
+      if (!Number.isSafeInteger(pid) || pid <= 0) {
+        settled = true;
+        reject(new Error('The installer did not report a process id'));
+        return;
+      }
+      let metadata;
+      try {
+        metadata = await publishUpdaterMeta(fsp, dir, pid, path.basename(file));
+      } catch (error) { fail(error); return; }
+      settled = true;
+      resolve({ program, parameters, file, pid, metadata });
+    });
   });
-  return { program, parameters, file };
 }
 
 module.exports = {
   macBundlePath, detectBundleType, plistExecutable, validateMacApp, privilegedSwapScript, installMac, relaunchMac,
   escapeNsisArg, escapeMsiArg, nsisParameters, msiParameters, installerArgv0, installWindows,
+  UPDATER_META_FILE, UPDATER_META_VERSION, publishUpdaterMeta,
   LEGACY_MSI_KEY, registryKeyExists,
   installPortable, installAppImage,
 };
