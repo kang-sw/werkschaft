@@ -70,7 +70,106 @@
       const index = node.morphTargetDictionary?.Fcl_EYE_Joy;
       if (Number.isInteger(index) && node.morphTargetInfluences) eyeSmile.push([node.morphTargetInfluences, index]);
     });
-    let joy = 0, phoneGaze, phoneOwned = false, faceCtrl, eyeActuator, breakoutActuator;
+    function createPresentationState() {
+      return {
+        faceCtrl: null, eyeActuator: null, breakoutActuator: null,
+        joy: 0, phoneGaze: null, phoneOwned: false,
+        lastAsset: null, expressionSignature: null
+      };
+    }
+    const livePresentation = createPresentationState();
+    let replayIsolated = false;
+    let replayPresentation = null;
+    let replaySnapshot = null;
+    function activePresentation() {
+      return replayIsolated && replayPresentation ? replayPresentation : livePresentation;
+    }
+    function expressionManagerNames() {
+      const mgr = vrm?.expressionManager;
+      const names = new Set();
+      if (!mgr) return names;
+      for (const ex of mgr.expressions || []) if (ex?.expressionName) names.add(ex.expressionName);
+      if (mgr.presetExpressionMap) for (const k of Object.keys(mgr.presetExpressionMap)) names.add(k);
+      if (mgr.customExpressionMap) for (const k of Object.keys(mgr.customExpressionMap)) names.add(k);
+      return names;
+    }
+    function readManagerValue(mgr, name) {
+      if (typeof mgr?.getValue === "function") {
+        try {
+          const v = mgr.getValue(name);
+          if (typeof v === "number" && Number.isFinite(v)) return v;
+        } catch (_) { /* ignore manager faults */ }
+      }
+      let expression;
+      if (typeof mgr?.getExpression === "function") {
+        try { expression = mgr.getExpression(name); } catch (_) { /* ignore manager faults */ }
+      }
+      if (!expression && mgr?.expressions) {
+        expression = Array.isArray(mgr.expressions)
+          ? mgr.expressions.find(ex => ex?.expressionName === name)
+          : mgr.expressions[name];
+      }
+      if (!expression) expression = mgr?.presetExpressionMap?.[name] || mgr?.customExpressionMap?.[name];
+      for (const key of ["weight", "value"]) {
+        const v = expression?.[key];
+        if (typeof v === "number" && Number.isFinite(v)) return v;
+      }
+      return undefined;
+    }
+    function snapshotSharedPresentation() {
+      const mgr = vrm?.expressionManager;
+      const values = new Map();
+      if (mgr) {
+        for (const name of expressionManagerNames()) {
+          const v = readManagerValue(mgr, name);
+          if (v !== undefined) values.set(name, v);
+        }
+      }
+      const liveWeights = livePresentation.faceCtrl?.weights;
+      if (liveWeights) {
+        for (const [name, v] of liveWeights) {
+          if (!values.has(name) && typeof v === "number" && Number.isFinite(v)) values.set(name, v);
+        }
+      }
+      const smile = eyeSmile.map(([weights, index]) => [weights, index, Number.isFinite(weights[index]) ? weights[index] : 0]);
+      return { values, smile };
+    }
+    function restoreSharedPresentation(snapshot) {
+      if (!snapshot) return;
+      const mgr = vrm?.expressionManager;
+      if (mgr && typeof mgr.setValue === "function") {
+        for (const [name, v] of snapshot.values) {
+          try { mgr.setValue(name, v); } catch (_) { /* ignore manager faults */ }
+        }
+      }
+      for (const [weights, index, v] of snapshot.smile) {
+        try { weights[index] = v; } catch (_) { /* ignore detached morphs */ }
+      }
+    }
+    function replayExpressionSignature(state, reflex, values, reflexes, blinkPulse) {
+      const sortedValues = values ? Object.keys(values).sort().map(k => [k, values[k]]) : null;
+      const sortedReflex = reflex && typeof reflex === "object"
+        ? Object.keys(reflex).sort().map(k => [k, reflex[k]]) : (reflex ?? null);
+      const sortedReflexes = reflexes && typeof reflexes.entries === "function"
+        ? [...reflexes.entries()].map(([k, v]) => [String(k), v]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+        : null;
+      return JSON.stringify([state, sortedReflex, sortedValues, sortedReflexes, blinkPulse]);
+    }
+    function setReplayIsolation(on) {
+      const next = !!on;
+      if (next === replayIsolated) return;
+      if (next) {
+        replaySnapshot = snapshotSharedPresentation();
+        replayIsolated = true;
+        replayPresentation = createPresentationState();
+      } else {
+        replayIsolated = false;
+        replayPresentation = null;
+        const snapshot = replaySnapshot;
+        replaySnapshot = null;
+        restoreSharedPresentation(snapshot);
+      }
+    }
     const EMPTY_SOURCES = [];
     const liveLegacy = { resolveFingers: null };
     const liveHooks = { scrub: false, legacy: liveLegacy };
@@ -81,14 +180,18 @@
     return {
       sample(asset, total, dt) {
         const isMixer = !!asset && asset.kind === "layered-mixer" && typeof asset.frame === "function";
+        const presentation = activePresentation();
         if (!asset || (!isMixer && asset.document?.schema !== C.clipV2.schema)) {
-          breakoutActuator = null;
+          presentation.breakoutActuator = null;
           return;
         }
         if (!isMixer && loaded?.kind === "layered-mixer" && typeof loaded.active === "function" && loaded.active()) return;
         if (loaded !== asset) {
           rig?.dispose();
-          breakoutActuator = null;
+          if (presentation.lastAsset !== asset) {
+            presentation.breakoutActuator = null;
+            presentation.lastAsset = asset;
+          }
           loaded = asset;
           playback = isMixer ? null : asset.engine.createPlayback(asset.program);
           rig = C.createClipRig(asset.engine, {
@@ -98,27 +201,52 @@
               const fallbackExpr = isMixer ? loaded.expression() : null;
               const values = amounts.size ? Object.fromEntries(amounts) : null;
               if (isMixer) {
-                if (!faceCtrl) {
-                  faceCtrl = new C.VrmExpressionController(options.expressionMap);
-                  faceCtrl.attach(vrm);
-                  eyeActuator = C.vrmActuators.createEyeActuator();
+                const current = activePresentation();
+                if (!current.faceCtrl) {
+                  current.faceCtrl = new C.VrmExpressionController(options.expressionMap);
+                  current.faceCtrl.attach(vrm);
+                  current.eyeActuator = C.vrmActuators.createEyeActuator();
                 }
+                const face = current.faceCtrl;
                 const state = fallbackExpr || "idle";
-                if (faceCtrl.currentState !== state) faceCtrl.setState(state);
+                if (face.currentState !== state) face.setState(state);
                 const reflex = loaded.reflex();
-                if (faceCtrl.mixerReflex !== reflex) faceCtrl.setMixerReflex(reflex);
-                faceCtrl.setClipTargets(values);
-                faceCtrl.setClipReflexes(reflexes);
-                const eyes = eyeActuator.step(time.dt, faceCtrl.resolvedReflex("blink"), faceCtrl.resolvedReflex("saccade"));
-                faceCtrl.setBlinkPulse(eyes.blink);
-                faceCtrl.update(time.dt);
+                if (face.mixerReflex !== reflex) face.setMixerReflex(reflex);
+                face.setClipTargets(values);
+                face.setClipReflexes(reflexes);
+                if (replayIsolated && current === replayPresentation) {
+                  const dt = Number.isFinite(time.dt) && time.dt > 0 ? time.dt : 0;
+                  if (dt > 0) {
+                    const eyes = current.eyeActuator.step(dt, face.resolvedReflex("blink"), face.resolvedReflex("saccade"));
+                    face.setBlinkPulse(eyes.blink);
+                    face.update(dt);
+                    current.expressionSignature = replayExpressionSignature(state, reflex, values, reflexes, eyes.blink);
+                  } else {
+                    const eyes = current.eyeActuator.state;
+                    face.setBlinkPulse(eyes.blink);
+                    const signature = replayExpressionSignature(state, reflex, values, reflexes, eyes.blink);
+                    if (current.expressionSignature !== signature) {
+                      // Held/duplicate and initial t=0 samples apply the current
+                      // targets instantaneously without stepping the eye or
+                      // breakout timers or inheriting update(0)'s dt floor.
+                      face.update(1);
+                      face.speechBlink?.reset?.();
+                      current.expressionSignature = signature;
+                    }
+                  }
+                } else {
+                  const eyes = current.eyeActuator.step(time.dt, face.resolvedReflex("blink"), face.resolvedReflex("saccade"));
+                  face.setBlinkPulse(eyes.blink);
+                  face.update(time.dt);
+                }
               } else {
                 options.expressions?.(vrm, values);
               }
               for (const [weights, index] of eyeSmile) weights[index] = 0;
               const blink = reflexes.get("blink");
-              const resolvedBlink = blink === "on" || blink === "off" ? blink : isMixer ? faceCtrl.resolvedReflex("blink") : "on";
-              joy = resolvedBlink === "off" ? 0 : (values?.happy || 0) * 0.6;
+              const current = activePresentation();
+              const resolvedBlink = blink === "on" || blink === "off" ? blink : isMixer ? current.faceCtrl.resolvedReflex("blink") : "on";
+              current.joy = resolvedBlink === "off" ? 0 : (values?.happy || 0) * 0.6;
             },
             spring({ dt, reset, settleTicks, state }) {
               const gaze = vrm.lookAt;
@@ -152,9 +280,10 @@
                 if (head) head.getWorldPosition(position); else position.set(0, 0, 0);
                 position.z += 1.4;
               }
-              if (loaded?.kind === "layered-mixer" && eyeActuator) {
-                position.x += Math.sin(eyeActuator.state.saccadeYaw) * 1.4;
-                position.y += Math.sin(eyeActuator.state.saccadePitch) * 1.4;
+              const activeEyes = activePresentation().eyeActuator;
+              if (loaded?.kind === "layered-mixer" && activeEyes) {
+                position.x += Math.sin(activeEyes.state.saccadeYaw) * 1.4;
+                position.y += Math.sin(activeEyes.state.saccadePitch) * 1.4;
               }
             },
             eyes(_target, _weight, _saccade, time) {
@@ -166,13 +295,15 @@
               vrm.lookAt.applier?.expressions?.update();
             },
             convergence: (_target, ownsPhone, _time, phoneGazeWeight) => {
-              phoneOwned = ownsPhone;
+              const current = activePresentation();
+              current.phoneOwned = ownsPhone;
               if (!ownsPhone || !options.lookTarget) return;
-              phoneGaze ||= C.vrmPhoneTap?.createPhoneGaze(THREE);
-              phoneGaze?.convergeEyes(vrm, options.lookTarget, phoneGazeWeight);
+              current.phoneGaze ||= C.vrmPhoneTap?.createPhoneGaze(THREE);
+              current.phoneGaze?.convergeEyes(vrm, options.lookTarget, phoneGazeWeight);
             },
             eyeSmile() {
-              for (const [weights, index] of eyeSmile) weights[index] = Math.max(weights[index], joy);
+              const current = activePresentation();
+              for (const [weights, index] of eyeSmile) weights[index] = Math.max(weights[index], current.joy);
             }
           });
         }
@@ -200,12 +331,13 @@
           liveFrameOpts.targets = targets;
           rig.frame(liveSampleFn, liveFrameOpts);
           const breakout = loaded.breakout?.();
-          if (!breakout) breakoutActuator = null;
+          if (!breakout) presentation.breakoutActuator = null;
           else {
-            breakoutActuator ||= C.vrmActuators.createBreakoutActuator();
-            breakoutActuator.consume(breakout, true);
-            breakoutActuator.step(safeDt);
-            breakoutActuator.applyPose(vrm, String(vrm.meta?.metaVersion ?? "") === "0");
+            presentation.breakoutActuator ||= C.vrmActuators.createBreakoutActuator();
+            presentation.breakoutActuator.consume(breakout, true);
+            const replayMode = replayIsolated && presentation === replayPresentation;
+            if (!(replayMode && safeDt <= 0)) presentation.breakoutActuator.step(safeDt);
+            presentation.breakoutActuator.applyPose(vrm, String(vrm.meta?.metaVersion ?? "") === "0");
           }
           vrm.scene.updateMatrixWorld(true);
           return;
@@ -226,9 +358,24 @@
       // Scene-mounted clip-rig props only (ws-clip-coffee when created);
       // forwards the rig getter without forcing lazy creation.
       getPropObjects: () => rig?.getPropObjects?.() || [],
-      ownsPhone: () => phoneOwned,
+      ownsPhone: () => activePresentation().phoneOwned,
+      setReplayIsolation,
       authorFrame() { return rig?.authorFrame(); },
-      dispose() { rig?.dispose(); rig = null; breakoutActuator = null; loaded = undefined; playback = null; eyeSmile.length = 0; }
+      dispose() {
+        const snapshot = replaySnapshot;
+        replaySnapshot = null;
+        if (replayIsolated) {
+          replayIsolated = false;
+          replayPresentation = null;
+          restoreSharedPresentation(snapshot);
+        }
+        for (const p of [livePresentation, replayPresentation]) {
+          if (!p) continue;
+          p.faceCtrl = null; p.eyeActuator = null; p.breakoutActuator = null; p.phoneGaze = null;
+          p.lastAsset = null; p.expressionSignature = null;
+        }
+        rig?.dispose(); rig = null; loaded = undefined; playback = null; eyeSmile.length = 0;
+      }
     };
   }
 

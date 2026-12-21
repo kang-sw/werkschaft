@@ -549,15 +549,18 @@
       if (clipEditable) { clipEditable = false; syncGizmoAttachment(false); }
       if (!vrm || !runtime || !asset) return;
       const hadPreview = !!clipPreview;
-      clipPreview ||= C.rigStudioPreview?.createClip({
-        vrm, THREE: runtime.THREE, scene, camera, lookTarget,
-        getProps: () => props?.getPropObjects(),
-        getPropRestWorld: (name, pos, quat) => props?.getPropRestWorld?.(name, pos, quat),
-        phoneScale: () => props?.getPhoneScale?.(),
-        propPoint: rigCtx.getPropAnchorWorld,
-        framing: () => framing,
-        expressionMap: exprMap, expressions: previewExpressions
-      });
+      if (!clipPreview) {
+        clipPreview = C.rigStudioPreview?.createClip({
+          vrm, THREE: runtime.THREE, scene, camera, lookTarget,
+          getProps: () => props?.getPropObjects(),
+          getPropRestWorld: (name, pos, quat) => props?.getPropRestWorld?.(name, pos, quat),
+          phoneScale: () => props?.getPhoneScale?.(),
+          propPoint: rigCtx.getPropAnchorWorld,
+          framing: () => framing,
+          expressionMap: exprMap, expressions: previewExpressions
+        });
+        if (clipPreview && liveRenderGuarded) clipPreview.setReplayIsolation?.(true);
+      }
       if (!hadPreview && clipPreview) updatePropVisibility();
       clipPreview?.sample(asset, total, dt);
       if (!gizmoCtrl.isDragging()) gizmoCtrl.syncGizmoAttachment(false);
@@ -762,7 +765,10 @@
       },
       frameSpawns(dtSec) { spawns?.frame?.(dtSec, true); },
       setLiveRenderGuarded(on) {
-        liveRenderGuarded = !!on;
+        const next = !!on;
+        const changed = next !== liveRenderGuarded;
+        liveRenderGuarded = next;
+        if (changed) clipPreview?.setReplayIsolation?.(liveRenderGuarded);
         if (!liveRenderGuarded) requestRender();
       },
       spawnsReady(options) {
