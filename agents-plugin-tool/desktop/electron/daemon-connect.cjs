@@ -188,7 +188,8 @@ async function connectWith(lc, intent, options = {}) {
   }
   const stage = await lc.stageRef(staged);
   const cutoverStopHolders = !!options.cutoverStopHolders && !running;
-  const launch = await lc.launch(staged, identity, intent === 'replace', cutoverStopHolders);
+  const cutoverOwnerProof = cutoverStopHolders ? (options.cutoverOwnerProof ?? null) : null;
+  const launch = await lc.launch(staged, identity, intent === 'replace', cutoverStopHolders, cutoverOwnerProof);
   const settled = await lc.settle();
   const cutover = cutoverReason(launch && launch.reason);
   if (cutover) {

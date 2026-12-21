@@ -361,3 +361,67 @@ test('runStarter: absence after exit carries no reason, and the drain deadline b
     assert.equal(result.reason, undefined);
   }
 });
+
+test('launchCandidate: inherited cutover owner env is scrubbed; a valid proof is set as exact JSON only for that launch', async () => {
+  const hash = 'a'.repeat(64);
+  const proof = { pid: 123, version: '0.55.12', content_hash: hash };
+  const clock = autoClock();
+  {
+    const { spawn, calls } = recorder([() => ({ code: 0 })]);
+    await launch.launchCandidate({ candidate, cache: '/c', platform: 'darwin',
+      env: { WS_DASHBOARD_CUTOVER_OWNER: 'inherited', PATH: '/bin' }, spawn, timers: clock.timers });
+    assert.equal('WS_DASHBOARD_CUTOVER_OWNER' in calls[0].options.env, false, 'inherited proof is always scrubbed');
+  }
+  {
+    const { spawn, calls } = recorder([() => ({ code: 0 })]);
+    await launch.launchCandidate({ candidate, cache: '/c', platform: 'darwin', cutoverStopHolders: true, cutoverOwnerProof: proof,
+      env: { WS_DASHBOARD_CUTOVER_OWNER: 'inherited' }, spawn, timers: clock.timers });
+    assert.equal(calls[0].options.env.WS_DASHBOARD_CUTOVER_OWNER,
+      `{"pid":123,"version":"0.55.12","content_hash":"${hash}"}`);
+    assert.equal(calls[0].args.includes('--cutover-stop-holders'), true);
+  }
+});
+
+test('launchCandidate: an invalid cutover owner proof throws before any spawn', async () => {
+  const hash = 'a'.repeat(64);
+  for (const bad of [
+    [], {}, { pid: 1, version: '0.55.12' }, { pid: 1, version: '0.55.12', content_hash: hash, extra: true },
+    { pid: 0, version: '0.55.12', content_hash: hash }, { pid: 1.5, version: '0.55.12', content_hash: hash },
+    { pid: 1, version: '0.56.0', content_hash: hash }, { pid: 1, version: '0.55.12-dev', content_hash: hash },
+    { pid: 1, version: '0.55.012', content_hash: hash },
+    { pid: 1, version: '0.55.12', content_hash: hash.toUpperCase() },
+    { pid: 1, version: '0.55.12', content_hash: 'a'.repeat(63) },
+    { get pid() { throw new Error('SECRET'); }, version: '0.55.12', content_hash: hash },
+  ]) {
+    const clock = autoClock();
+    let spawned = 0;
+    await assert.rejects(launch.launchCandidate({ candidate, cache: '/c', platform: 'darwin', cutoverStopHolders: true,
+      cutoverOwnerProof: bad, env: {}, spawn: () => { spawned++; throw new Error('must not spawn'); }, timers: clock.timers }),
+      error => error.message === 'Invalid cutover owner proof');
+    assert.equal(spawned, 0);
+  }
+});
+
+test('launchCandidate on Windows: breakaway retry keeps the validated proof and scrubs the inherited variable', async t => {
+  const fs = require('node:fs');
+  const root = require('./runtime-harness.cjs').tmp(t, 'launch-proof-win-');
+  const own = path.join(root, 'own.exe');
+  fs.writeFileSync(own, 'test executable');
+  const local = { ...candidate, binary: own, root };
+  const hash = 'c'.repeat(64);
+  const clock = autoClock();
+  const { spawn, calls } = recorder([
+    () => ({ code: 5, stderr: 'starting\r\nWS_DAEMON_BREAKAWAY_DENIED=5\r\n' }),
+    () => ({ code: 0 }),
+  ]);
+  await launch.launchCandidate({ candidate: local, cache: root, platform: 'win32', cutoverStopHolders: true,
+    cutoverOwnerProof: { content_hash: hash, version: '0.55.13', pid: 77 },
+    env: { Path: 'C:\\bin', ws_dashboard_cutover_owner: 'inherited-lower', WS_DASHBOARD_CUTOVER_OWNER: 'inherited-upper' },
+    spawn, timers: clock.timers, now: clock.now });
+  assert.equal(calls.length, 2);
+  for (const { args, options } of calls) {
+    assert.equal(args.includes('--cutover-stop-holders'), true);
+    assert.equal(options.env.WS_DASHBOARD_CUTOVER_OWNER, JSON.stringify({ pid: 77, version: '0.55.13', content_hash: hash }));
+    assert.equal('ws_dashboard_cutover_owner' in options.env, false);
+  }
+});

@@ -14,10 +14,10 @@ const { activeCacheRoot, checkHealth, discoverAt, delay } = require('./daemon-en
 const { connectWith, fallBack, ConnectionError, sameDaemon, reopenCutoverOwner, isCutoverOwner } = require('./daemon-connect.cjs');
 const { NativeLifecycle } = require('./daemon-lifecycle.cjs');
 const { createDiagnostics, report, redact } = require('./diagnostics.cjs');
-const { versionCore, sameCore, comparePrecedence } = require('./daemon-version.cjs');
+const { versionCore, versionText, sameCore, comparePrecedence, parseVersion } = require('./daemon-version.cjs');
 const fetcher = require('./runtime-fetch.cjs');
 const { ACTIONS, GITHUB, assetUrl, releaseVersion, matches, parseSemver } = require('./update-feed.cjs');
-const { FAILURE_CATEGORIES, isFailureCategory, remainingDetails, logFullStopOutcome } = require('./full-stop-diagnostics.cjs');
+const { FAILURE_CATEGORIES, isFailureCategory, remainingDetails, logFullStopOutcome, isValidProfileName } = require('./full-stop-diagnostics.cjs');
 const pruner = require('./runtime-prune.cjs');
 
 const WATCH_MS = 8000;
@@ -41,7 +41,7 @@ const CUTOVER_ABORT_REASONS = new Set([
   'state-unreadable-before-holder-stop', 'state-unreadable-before-stop',
   'state-unreadable-after-stop', 'state-changed-after-stop',
   'owner-changed-before-stop', 'owner-unavailable', 'holders-still-active',
-  'no-handoff', 'full-stop-not-stopped',
+  'no-handoff', 'full-stop-not-stopped', 'rescued-proof-invalid',
 ]);
 // Closed set of full-stop outcome kinds that may appear in a log line.
 // Anything else (a daemon-supplied string included) reads as 'unknown'.
@@ -65,6 +65,110 @@ function safeFailureCategory(value) {
       ? value.failureCategory : undefined;
     return isFailureCategory(category) ? category : null;
   } catch { return null; }
+}
+
+// Read one own property without a hostile getter escaping.
+function ownValue(object, key) {
+  try {
+    return object !== null && (typeof object === 'object' || typeof object === 'function') &&
+      Object.prototype.hasOwnProperty.call(object, key) ? object[key] : undefined;
+  } catch { return undefined; }
+}
+
+// Strict Go ValidateDeadOwnerProof shape: exactly the three allowlisted
+// fields, a pid in holder range, the normalized 0.55.<patch> core (a
+// 0.55.13-dev daemon projects to 0.55.13) and a 64-lowercase-hex hash.
+function validRescueOwnerProof(proof, expectedVersion = null) {
+  try {
+    if (proof === null || typeof proof !== 'object' || Array.isArray(proof)) return false;
+    const keys = Object.keys(proof);
+    if (keys.length !== 3 || !keys.includes('pid') || !keys.includes('version') || !keys.includes('content_hash')) return false;
+    const pid = ownValue(proof, 'pid');
+    const version = ownValue(proof, 'version');
+    const contentHash = ownValue(proof, 'content_hash');
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0xffffffff) return false;
+    if (typeof version !== 'string' || !/^0\.55\.(0|[1-9][0-9]*)$/.test(version)) return false;
+    if (typeof contentHash !== 'string' || !/^[0-9a-f]{64}$/.test(contentHash)) return false;
+    if (expectedVersion !== null && expectedVersion !== undefined) {
+      const core = typeof expectedVersion === 'string' ? versionCore(expectedVersion) : null;
+      if (!core || core[0] !== 0 || core[1] !== 55) return false;
+      const normalized = versionText(core);
+      if (!/^0\.55\.(0|[1-9][0-9]*)$/.test(normalized) || version !== normalized) return false;
+    }
+    return true;
+  } catch { return false; }
+}
+
+function sameOwnerProofValues(a, b) {
+  try {
+    return validRescueOwnerProof(a) && validRescueOwnerProof(b) &&
+      ownValue(a, 'pid') === ownValue(b, 'pid') &&
+      ownValue(a, 'version') === ownValue(b, 'version') &&
+      ownValue(a, 'content_hash') === ownValue(b, 'content_hash');
+  } catch { return false; }
+}
+
+function rescueVersionGate(version) {
+  if (typeof version !== 'string' || !parseVersion(version)) return null;
+  const core = versionCore(version);
+  if (!core) return null;
+  if (core[0] > 0 || (core[0] === 0 && core[1] >= CUTOVER_MINOR)) return 'modern';
+  if (core[0] === 0 && core[1] === 55) return 'legacy';
+  return null;
+}
+
+function validateRescuePlan(plan, legacyCutover, callerVersion) {
+  try {
+    if (plan === null || typeof plan !== 'object' || Array.isArray(plan)) return null;
+    const version = ownValue(plan, 'version');
+    const legacy = ownValue(plan, 'legacy');
+    const gate = rescueVersionGate(version);
+    if (!gate) return null;
+    if (typeof legacy !== 'boolean' || legacy !== (legacyCutover === true)) return null;
+    if (legacy !== (gate === 'legacy')) return null;
+    const count = ownValue(plan, 'count');
+    if (!Number.isSafeInteger(count) || count <= 0) return null;
+    const profiles = ownValue(plan, 'profiles');
+    if (!Array.isArray(profiles) || profiles.some(profile => typeof profile !== 'string')) return null;
+    if (legacy) {
+      if (typeof callerVersion !== 'string' || !parseVersion(callerVersion)) return null;
+      if (!validRescueOwnerProof(ownValue(plan, 'ownerProof'), version)) return null;
+    } else {
+      const proof = ownValue(plan, 'ownerProof');
+      if (proof !== null && proof !== undefined) return null;
+    }
+    return plan;
+  } catch { return null; }
+}
+
+// Bounded, safe modal payload: never raw plan fields, errors, ids or
+// session material. Only validated profile tokens (at most five plus a
+// count of the rest) and the positive lock-record count survive.
+function buildRemoteLockRescuePrompt(plan) {
+  const count = ownValue(plan, 'count');
+  const legacy = ownValue(plan, 'legacy') === true;
+  const profiles = ownValue(plan, 'profiles');
+  const safe = profiles.filter(profile => typeof profile === 'string' && isValidProfileName(profile));
+  const shown = safe.slice(0, 5);
+  const more = safe.length - shown.length;
+  const records = count === 1 ? '1 unverified remote lock record' : `${count} unverified remote lock records`;
+  const profileLine = shown.length
+    ? `Profiles: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.\n` : '';
+  const action = legacy
+    ? 'Continuing stops the 0.55.x background, clears these records, and starts the new version.'
+    : 'Continuing stops the background and clears these records.';
+  const message = `The background has ${records} whose cleanup cannot be proven.\n${profileLine}\n${action}\nUnverified remote work may still run.`;
+  return Object.freeze({ legacy, count, profiles: Object.freeze(shown.slice()), more, message });
+}
+
+function candidateVersionText(candidate) {
+  if (!candidate) return null;
+  if (typeof candidate === 'string') return candidate;
+  if (Array.isArray(candidate)) return versionText(candidate);
+  if (candidate.versionText) return candidate.versionText;
+  if (candidate.metadata?.version) return candidate.metadata.version;
+  if (Array.isArray(candidate.version)) return versionText(candidate.version);
+  return typeof candidate.version === 'string' ? candidate.version : null;
 }
 
 // Only an absent floor or an at-floor below the cutover admits the old
@@ -169,6 +273,7 @@ class RuntimeManager extends EventEmitter {
     this._recovery = null;
     this._watch = null;
     this.confirmCutoverStopHolders = typeof options.confirmCutoverStopHolders === 'function' ? options.confirmCutoverStopHolders : null;
+    this.confirmRemoteLockRescue = typeof options.confirmRemoteLockRescue === 'function' ? options.confirmRemoteLockRescue : null;
     this.quitNow = typeof options.quitNow === 'function' ? options.quitNow : null;
     this.cutoverNotice = typeof options.cutoverNotice === 'function' ? options.cutoverNotice : null;
     this._scheduler = new fetcher.FetchScheduler({ timers: this.timers, random: this.random, log: this.log, task: () => this.checkForUpdate() });
@@ -290,7 +395,7 @@ class RuntimeManager extends EventEmitter {
     let activeCandidate = options.candidate || null;
     let lc = null;
     let consent = null;
-    const raw = async (opts, cutoverStopHolders, cutoverRetry = false) => {
+    const raw = async (opts, cutoverStopHolders, cutoverRetry = false, cutoverOwnerProof = null) => {
       const lifecycle = this._lifecycle(opts);
       lc = lifecycle;
       try {
@@ -298,7 +403,11 @@ class RuntimeManager extends EventEmitter {
         // never performs an implicit retryConnection launch inside them:
         // retries stay exactly the launches this flow chooses.
         const retryFlags = cutoverRetry ? { replacementRetried: true, cutoverRetry: true } : {};
-        const result = await connectWith(lifecycle, intent, { diagnostics, cutoverStopHolders: !!cutoverStopHolders, ...retryFlags });
+        const result = await connectWith(lifecycle, intent, {
+          diagnostics, cutoverStopHolders: !!cutoverStopHolders,
+          cutoverOwnerProof: cutoverStopHolders ? (cutoverOwnerProof ?? null) : null,
+          ...retryFlags,
+        });
         return { lc: lifecycle, result, error: null };
       } catch (error) {
         if (error instanceof ConnectionError && isCutoverCode(error.code)) return { lc: lifecycle, result: null, error };
@@ -389,7 +498,7 @@ class RuntimeManager extends EventEmitter {
       });
     };
 
-    const flagFallback = async () => {
+    const launchFlagged = async (cutoverOwnerProof = null, rescuedLegacy = false) => {
       const state = await this._cutoverState(lc);
       if (state.current && atLeastCutover(state.current.version) && !isCutoverOwner(state.current.version)) {
         return attachCurrent(state.current, lc);
@@ -398,8 +507,8 @@ class RuntimeManager extends EventEmitter {
         return abortCutover('The upgrade state changed or could not be read before the holder stop could run, so the upgrade was not started.', { lc, reason: 'state-unreadable-before-holder-stop' });
       }
       if (state.current) return abortCutover(CUTOVER_NO_HANDOFF, { lc, reason: 'no-handoff' });
-      this.log('cutover flagged fallback requested');
-      const flagged = await raw(retryOptions, true, true);
+      this.log(rescuedLegacy ? 'cutover rescued legacy flagged launch requested' : 'cutover flagged fallback requested');
+      const flagged = await raw(retryOptions, true, true, cutoverOwnerProof);
       const flaggedCutover = cutoverOf(flagged);
       if (!flaggedCutover) return finish(flagged.result, flagged.lc);
       if (flaggedCutover.code === 'cutover-records-unresolved') return handleUnresolved(flaggedCutover);
@@ -486,7 +595,7 @@ class RuntimeManager extends EventEmitter {
     } else {
       if (afterConsent.current) return abortCutover(CUTOVER_NO_HANDOFF, { lc, reason: 'no-handoff' });
       const opened = await reopenCutoverOwner(lc);
-      if (!opened.eligible) return flagFallback();
+      if (!opened.eligible) return launchFlagged();
       if (!opened.daemon) {
         return abortCutover('The last known good 0.55.x background could not be started, so the upgrade did not stop anything.', { lc, reason: 'owner-unavailable' });
       }
@@ -495,7 +604,7 @@ class RuntimeManager extends EventEmitter {
       this.log('cutover owner revalidated (fallback=lkg)');
     }
 
-    const outcome = await this.fullStop({ daemon: expectedDaemon, lifecycle: lc });
+    const outcome = await this.fullStop({ daemon: expectedDaemon, lifecycle: lc, callerVersion: candidateVersionText(activeCandidate) });
     const ownerContext = { lc, aliveResult: firstCutover.result, lkg: ownerLkg, reason: 'full-stop-not-stopped' };
     if (!outcome || outcome.kind !== 'stopped' || outcome.exited !== true) {
       const message = (outcome && outcome.message) || fullStopMessage(outcome || {});
@@ -517,8 +626,20 @@ class RuntimeManager extends EventEmitter {
     }
     if (afterStop.current) return abortCutover(CUTOVER_NO_HANDOFF, { lc, reason: 'no-handoff' });
 
+    // A consented legacy rescue already drained 0.55.x and carries the
+    // validated dead-owner proof: launch the staged candidate directly with
+    // --cutover-stop-holders once, never through the unflagged retry.
+    if (outcome.rescuedLegacy === true) {
+      const proof = outcome.rescueOwnerProof;
+      if (!validRescueOwnerProof(proof, expectedDaemon.version)) {
+        return abortCutover('The legacy rescue stopped the background, but its owner proof could not be validated, so the upgrade was not started.',
+          { lc, reason: 'rescued-proof-invalid' });
+      }
+      return launchFlagged(proof, true);
+    }
+
     // Exactly one unflagged retry after the verified stop, then at most one
-    // flagged attempt (flagFallback); neither retry launches implicitly.
+    // flagged attempt (launchFlagged); neither retry launches implicitly.
     const normal = await raw(retryOptions, false, true);
     const normalCutover = cutoverOf(normal);
     if (!normalCutover) return finish(normal.result, normal.lc);
@@ -526,7 +647,7 @@ class RuntimeManager extends EventEmitter {
     if (normalCutover.result) {
       return abortCutover(CUTOVER_STILL_ACTIVE, { lc: normal.lc, aliveResult: normal.result, reason: 'holders-still-active' });
     }
-    return flagFallback();
+    return launchFlagged();
   }
 
   // shell.rs: refresh the browser cookie unless the open document is kept,
@@ -668,7 +789,10 @@ class RuntimeManager extends EventEmitter {
   // No shared mutable context routes ordinary callers into cutover mode.
   async fullStop(options = null) {
     this.log('full-stop requested');
-    if (!options) {
+    const optionKeys = options && typeof options === 'object' && !Array.isArray(options) ? Object.keys(options) : [];
+    const ordinary = !options || (optionKeys.every(key => key === 'confirmRemoteLockRescue') &&
+      (optionKeys.length === 0 || typeof options.confirmRemoteLockRescue === 'function'));
+    if (ordinary) {
       const pin = this._pinned;
       if (!pin) {
         const result = { kind: 'not-connected', exited: false, successor: null,
@@ -676,7 +800,17 @@ class RuntimeManager extends EventEmitter {
         this._logFullStopOutcome(result);
         return result;
       }
-      return this._stopDaemon(pin.daemon, { stopWatch: true });
+      const daemon = pin.daemon;
+      const confirm = options && typeof options.confirmRemoteLockRescue === 'function'
+        ? options.confirmRemoteLockRescue : null;
+      const verifyOwner = async () => {
+        if (!this._pinned || !sameDaemon(this._pinned.daemon, daemon)) return false;
+        if (typeof daemon.isHealthy === 'function') {
+          try { return (await daemon.isHealthy()) === true; } catch { return false; }
+        }
+        return true;
+      };
+      return this._stopDaemon(daemon, { stopWatch: true, confirmRemoteLockRescue: confirm, verifyOwner });
     }
     const expectedDaemon = options.daemon || null;
     const lifecycle = options.lifecycle || null;
@@ -686,7 +820,7 @@ class RuntimeManager extends EventEmitter {
       this._logFullStopOutcome(result);
       return result;
     }
-    return this._cutoverFullStop(expectedDaemon, lifecycle);
+    return this._cutoverFullStop(expectedDaemon, lifecycle, options.callerVersion);
   }
 
   // Log a full-stop outcome with closed-set kind/category tokens only,
@@ -698,16 +832,80 @@ class RuntimeManager extends EventEmitter {
     const kind = safeFullStopKind(outcome);
     let exited = false;
     try { exited = !!outcome && outcome.exited === true; } catch { exited = false; }
+    let rescued = false;
+    try { rescued = !!outcome && outcome.rescuedLegacy === true; } catch { rescued = false; }
     const category = safeFailureCategory(outcome);
-    this.log(`full-stop outcome (kind=${kind} exited=${exited}${category ? ` failureCategory=${category}` : ''})`);
+    this.log(`full-stop outcome (kind=${kind} exited=${exited}${category ? ` failureCategory=${category}` : ''}${rescued ? ' rescuedLegacy=true' : ''})`);
     logFullStopOutcome(line => this.log(line), outcome);
+  }
+
+  // Guided remote-lock rescue after an incomplete 409 outcome: strict
+  // evidence was already extracted by the daemon from the ORIGINAL
+  // remaining items. Only explicit consent to the bounded prompt resumes;
+  // the plan itself is never logged, and both the owner revalidation and
+  // the daemon's own reverification run before and after the warning.
+  async _rescueRemoteLocks(daemon, original, { legacyCutover, callerVersion, verifyOwner, confirmRemoteLockRescue }) {
+    if (typeof daemon.inspectRemoteRescue !== 'function' || typeof daemon.resumeRemoteRescue !== 'function') {
+      return original;
+    }
+    const confirm = typeof confirmRemoteLockRescue === 'function'
+      ? confirmRemoteLockRescue : this.confirmRemoteLockRescue;
+    if (typeof confirm !== 'function') {
+      this.log('remote-lock rescue cancelled');
+      return original;
+    }
+    const revalidate = async () => {
+      if (typeof verifyOwner !== 'function') return true;
+      try { return (await verifyOwner()) === true; } catch { return false; }
+    };
+    let plan = null;
+    try { plan = await daemon.inspectRemoteRescue(original, { legacyCutover: !!legacyCutover }); }
+    catch { plan = null; }
+    if (!validateRescuePlan(plan, legacyCutover, callerVersion)) {
+      if (plan) this.log('remote-lock rescue refused (reason=invalid-plan)');
+      return original;
+    }
+    if (!(await revalidate())) {
+      this.log('remote-lock rescue revalidation failed (phase=before)');
+      return original;
+    }
+    const prompt = buildRemoteLockRescuePrompt(plan);
+    this.log('remote-lock rescue warning shown');
+    let allowed = false;
+    try { allowed = (await confirm(prompt)) === true; } catch { allowed = false; }
+    this.log(allowed ? 'remote-lock rescue confirmed' : 'remote-lock rescue cancelled');
+    if (!allowed) return original;
+    if (!(await revalidate())) {
+      this.log('remote-lock rescue revalidation failed (phase=after)');
+      return original;
+    }
+    this.log('remote-lock rescue resume requested');
+    let resumed = null;
+    try { resumed = await daemon.resumeRemoteRescue(plan, { legacyCutover: !!legacyCutover, callerVersion }); }
+    catch { resumed = { kind: 'unknown' }; }
+    if (!resumed || typeof resumed !== 'object' || Array.isArray(resumed)) resumed = { kind: 'unknown' };
+    if (!legacyCutover || resumed.kind !== 'stopped') return resumed;
+    const proof = ownValue(resumed, 'rescueOwnerProof');
+    if (ownValue(resumed, 'rescuedLegacy') !== true ||
+        !validRescueOwnerProof(proof, ownValue(plan, 'version')) ||
+        !sameOwnerProofValues(proof, ownValue(plan, 'ownerProof'))) {
+      this.log('remote-lock rescue proof invalid');
+      return { kind: 'unknown' };
+    }
+    this.log('remote-lock rescue completed (rescuedLegacy=true)');
+    return { kind: 'stopped', rescuedLegacy: true,
+      rescueOwnerProof: {
+        pid: ownValue(proof, 'pid'),
+        version: ownValue(proof, 'version'),
+        content_hash: ownValue(proof, 'content_hash'),
+      } };
   }
 
   // The one authenticated stop/wait path shared by Full Quit and cutover:
   // POST /shutdown/all, wait for exit, clear a pin naming this daemon, then
   // report any successor. Full Quit also stops the watch; cutover leaves it
   // running (the connect wrapper restores it on every exit regardless).
-  async _stopDaemon(daemon, { stopWatch = false } = {}) {
+  async _stopDaemon(daemon, { stopWatch = false, legacyCutover = false, callerVersion = null, verifyOwner = null, confirmRemoteLockRescue = null } = {}) {
     let outcome;
     try { outcome = await daemon.fullStop(); } catch (error) {
       // daemon.fullStop throws only before anything was sent, carrying a
@@ -721,6 +919,25 @@ class RuntimeManager extends EventEmitter {
       return result;
     }
     if (!outcome || typeof outcome !== 'object' || Array.isArray(outcome)) outcome = { kind: 'unknown' };
+    if (outcome.kind === 'incomplete') {
+      outcome = await this._rescueRemoteLocks(daemon, outcome, {
+        legacyCutover, callerVersion, verifyOwner, confirmRemoteLockRescue,
+      });
+    }
+    let rescuedLegacyProof = null;
+    if (outcome && outcome.kind === 'stopped' && outcome.rescuedLegacy === true) {
+      const expectedVersion = typeof daemon.version === 'string' ? daemon.version : null;
+      if (!legacyCutover || !validRescueOwnerProof(outcome.rescueOwnerProof, expectedVersion)) {
+        this.log('remote-lock rescue proof invalid');
+        outcome = { kind: 'unknown' };
+      } else {
+        rescuedLegacyProof = {
+          pid: ownValue(outcome.rescueOwnerProof, 'pid'),
+          version: ownValue(outcome.rescueOwnerProof, 'version'),
+          content_hash: ownValue(outcome.rescueOwnerProof, 'content_hash'),
+        };
+      }
+    }
     if (outcome.kind !== 'stopped') {
       const result = { ...outcome, kind: safeFullStopKind(outcome), exited: false, successor: null,
         message: fullStopMessage(outcome) };
@@ -738,17 +955,25 @@ class RuntimeManager extends EventEmitter {
     const successor = await daemon.successor();
     if (!successor) {
       const result = { kind: 'stopped', exited: true, successor: null, message: null };
+      if (rescuedLegacyProof) {
+        result.rescuedLegacy = true;
+        result.rescueOwnerProof = rescuedLegacyProof;
+      }
       this._logFullStopOutcome(result);
       return result;
     }
     const version = successor.version ? ` (version ${successor.version})` : '';
     const result = { kind: 'stopped', exited: true, successor: { version: successor.version },
       message: `Every session and the background were stopped, but another client still running outside Werkschaft has since started a new, empty background${version}.` };
+    if (rescuedLegacyProof) {
+      result.rescuedLegacy = true;
+      result.rescueOwnerProof = rescuedLegacyProof;
+    }
     this._logFullStopOutcome(result);
     return result;
   }
 
-  async _cutoverFullStop(expectedDaemon, lc) {
+  async _cutoverFullStop(expectedDaemon, lc, callerVersion = null) {
     const verify = async () => {
       let floor;
       try { floor = await lc.floor(); } catch { floor = lkg.Floor.UNREADABLE; }
@@ -778,7 +1003,9 @@ class RuntimeManager extends EventEmitter {
     // own identity again before sending anything).
     verified = await verify();
     if (!verified.ok) return fail(verified);
-    return this._stopDaemon(verified.daemon);
+    return this._stopDaemon(verified.daemon, {
+      legacyCutover: true, callerVersion, verifyOwner: async () => (await verify()).ok,
+    });
   }
 
   // ---- runtime update ----------------------------------------------------

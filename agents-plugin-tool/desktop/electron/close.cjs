@@ -29,6 +29,8 @@ const NOT_CONNECTED_TITLE = 'Background not stopped';
 const NOT_CONNECTED = 'Werkschaft is not connected to the background, so nothing was stopped. Connect with Connection → Retry, then quit again.';
 const QUIT_TITLE = 'Quit Werkschaft and stop the background?';
 const STOPPED_BUT_RUNNING = 'Every session was stopped, but the background did not exit. Werkschaft stays open.';
+const REMOTE_LOCK_RESCUE_TITLE = 'Unverified remote locks';
+const REMOTE_LOCK_RESCUE_FALLBACK = 'Unverified remote lock records could not be proven cleaned up. Continuing stops the background and clears these records. Unverified remote work may still run.';
 const UI_DIR = nodePath.join(__dirname, '..', 'ui');
 
 // Whether every item passes, checking each one even after a failure: each
@@ -61,6 +63,14 @@ function fullQuitQuestion(sessions, draftsReady) {
 function successorMessage(version) {
   const suffix = version ? ` (version ${version})` : '';
   return `Every session and the background were stopped, but another client still running outside Werkschaft has since started a new, empty background${suffix}.`;
+}
+
+function remoteLockRescueMessage(prompt) {
+  try {
+    if (prompt && typeof prompt === 'object' && typeof prompt.message === 'string' &&
+        prompt.message.length > 0 && prompt.message.length <= 4096) return prompt.message;
+  } catch {}
+  return REMOTE_LOCK_RESCUE_FALLBACK;
 }
 
 // Normalizes whatever runtime.fullStop() answered into
@@ -293,7 +303,9 @@ function createExitController({
     let outcome;
     try {
       if (!runtime || typeof runtime.fullStop !== 'function') throw new Error('the background cannot be reached');
-      outcome = normalizeOutcome(await runtime.fullStop());
+      outcome = normalizeOutcome(await runtime.fullStop({
+        confirmRemoteLockRescue: async prompt => confirm(REMOTE_LOCK_RESCUE_TITLE, remoteLockRescueMessage(prompt), 'Cancel', 'Continue'),
+      }));
     } catch (error) {
       // Pass the thrown value itself: fullStopReport reads only its
       // closed-set category, so error text never reaches the dialog.

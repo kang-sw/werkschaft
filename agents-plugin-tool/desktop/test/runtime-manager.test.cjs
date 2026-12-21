@@ -1671,3 +1671,212 @@ test('cutover: concurrent connects share one attempt and one consent; the watch 
     s.manager.stopWatch();
   }
 });
+
+// ---- guided remote-lock rescue (runtime leaf) ------------------------------
+
+const RESCUE_HASH = 'b'.repeat(64);
+
+function pinFakeDaemon(s, daemon) {
+  s.manager._pinned = { daemon, url: 'http://127.0.0.1:41000/', origin: 'http://127.0.0.1:41000',
+    version: daemon.version, source: 'bundled' };
+}
+
+function rescueDaemon(options = {}) {
+  const calls = { inspect: 0, resume: 0, wait: 0, successor: 0, healthy: 0 };
+  const queue = Array.isArray(options.healthy) ? [...options.healthy] : null;
+  const daemon = {
+    version: options.version || '0.56.0-canary.4',
+    endpoint: { pid: 4242, port: 41000 },
+    calls,
+    async fullStop() {
+      const outcome = { kind: 'incomplete', remaining: 6, remainingItems: [] };
+      Object.defineProperty(outcome, 'rescueSource', { value: [{ lockDomain: 'SECRET_DOMAIN' }], enumerable: false });
+      return outcome;
+    },
+    async inspectRemoteRescue(outcome, opts) {
+      calls.inspect++;
+      calls.inspectArgs = [outcome, opts];
+      return options.inspect ? options.inspect(outcome, opts) : options.plan;
+    },
+    async resumeRemoteRescue(plan, opts) {
+      calls.resume++;
+      calls.resumeArgs = [plan, opts];
+      return options.resume ? options.resume(plan, opts) : (options.resumed || { kind: 'stopped' });
+    },
+    async waitStopped() { calls.wait++; return true; },
+    async successor() { calls.successor++; return null; },
+    async isHealthy() { calls.healthy++; return queue ? (queue.shift() ?? true) : options.healthy !== false; },
+    equals(other) { return other === daemon; },
+  };
+  return daemon;
+}
+
+function modernRescuePlan(overrides = {}) {
+  return Object.freeze({ version: '0.56.0-canary.4', legacy: false, count: 6,
+    profiles: ['builder-1', 'offload2', 'builder-3', 'offload4', 'builder-5', 'offload6',
+      'SECRET bad/profile', 'local', 'SECRET PROFILE VALUE'],
+    domains: ['SECRET_DOMAIN'], holderIds: ['SECRET_HOLDER'], entries: [], residuals: [], ownerProof: null, ...overrides });
+}
+
+function legacyRescuePlan(version = '0.55.12', overrides = {}) {
+  const core = version.replace(/[-+].*$/, '');
+  return Object.freeze({ version, legacy: true, count: 2, profiles: ['builder-1', 'offload2'],
+    domains: ['SECRET_DOMAIN'], holderIds: ['gc-a'], entries: [], residuals: [],
+    ownerProof: { pid: 4242, version: core, content_hash: RESCUE_HASH }, ...overrides });
+}
+
+function cutoverLifecycle(daemon) {
+  return { floor: async () => lkg.Floor.ABSENT, discover: async () => daemon };
+}
+
+test('ordinary Full Quit rescue: modern 409 shows a bounded safe prompt, resumes on Continue, and reports stopped', async t => {
+  const prompts = [];
+  const s = setup(t, { manager: { confirmRemoteLockRescue: async prompt => { prompts.push(prompt); return true; } } });
+  const plan = modernRescuePlan();
+  const daemon = rescueDaemon({ plan });
+  pinFakeDaemon(s, daemon);
+  s.logs.length = 0;
+  const outcome = await s.manager.fullStop({ confirmRemoteLockRescue: async prompt => { prompts.push(prompt); return true; } });
+  assert.deepEqual(outcome, { kind: 'stopped', exited: true, successor: null, message: null });
+  assert.equal(daemon.calls.inspect, 1);
+  assert.equal(daemon.calls.inspectArgs[1].legacyCutover, false);
+  assert.equal(daemon.calls.inspectArgs[0].rescueSource.length, 1, 'inspect receives the ORIGINAL outcome');
+  assert.equal(daemon.calls.resume, 1);
+  assert.deepEqual(daemon.calls.resumeArgs[1], { legacyCutover: false, callerVersion: null });
+  assert.equal(daemon.calls.resumeArgs[0], plan);
+  assert.equal(daemon.calls.healthy, 2, 'pin/daemon revalidated before and after consent');
+  assert.equal(daemon.calls.wait, 1);
+  assert.equal(prompts.length, 1);
+  const prompt = prompts[0];
+  assert.equal(Object.isFrozen(prompt), true);
+  assert.equal(prompt.legacy, false);
+  assert.equal(prompt.count, 6);
+  assert.deepEqual(prompt.profiles, ['builder-1', 'offload2', 'builder-3', 'offload4', 'builder-5']);
+  assert.equal(prompt.more, 1);
+  assert.match(prompt.message, /The background has 6 unverified remote lock records/);
+  assert.match(prompt.message, /Profiles: builder-1, offload2, builder-3, offload4, builder-5 and 1 more\./);
+  assert.ok(prompt.message.endsWith('Unverified remote work may still run.'));
+  for (const text of [prompt.message, s.logs.join('\n')]) {
+    assert.equal(text.includes('SECRET_DOMAIN'), false);
+    assert.equal(text.includes('SECRET_HOLDER'), false);
+    assert.equal(text.includes('bad/profile'), false);
+    assert.equal(text.includes('local'), false);
+    assert.equal(text.includes('SECRET_PROFILE_VALUE'), false);
+  }
+  for (const line of ['remote-lock rescue warning shown', 'remote-lock rescue confirmed',
+    'remote-lock rescue resume requested', 'full-stop outcome (kind=stopped exited=true)']) {
+    assert.ok(s.logs.includes(line), line);
+  }
+});
+
+test('ordinary Full Quit rescue: Cancel, default, throw and headless refuse without resuming; pin/daemon revalidation fails closed', async t => {
+  for (const [label, answer, inspect] of [
+    ['cancel', () => false, true], ['null', () => null, true], ['throw', () => { throw new Error('SECRET_ERROR'); }, true],
+  ]) {
+    const s = setup(t);
+    const daemon = rescueDaemon({ plan: modernRescuePlan() });
+    pinFakeDaemon(s, daemon);
+    const outcome = await s.manager.fullStop({ confirmRemoteLockRescue: async () => answer() });
+    assert.equal(outcome.kind, 'incomplete', label);
+    assert.equal(daemon.calls.inspect, 1, label);
+    assert.equal(daemon.calls.resume, 0, label);
+    assert.ok(s.logs.includes('remote-lock rescue warning shown'), label);
+    assert.ok(s.logs.includes('remote-lock rescue cancelled'), label);
+    assert.equal(s.logs.join('\n').includes('SECRET_ERROR'), false, label);
+  }
+  {
+    const s = setup(t);
+    const daemon = rescueDaemon({ plan: modernRescuePlan() });
+    pinFakeDaemon(s, daemon);
+    const outcome = await s.manager.fullStop();
+    assert.equal(outcome.kind, 'incomplete');
+    assert.equal(daemon.calls.inspect, 0, 'no dialog callback means no inspection');
+    assert.ok(s.logs.includes('remote-lock rescue cancelled'));
+    assert.equal(s.logs.includes('remote-lock rescue warning shown'), false);
+  }
+  {
+    const s = setup(t);
+    const daemon = rescueDaemon({ plan: modernRescuePlan(), healthy: false });
+    pinFakeDaemon(s, daemon);
+    let asked = 0;
+    const outcome = await s.manager.fullStop({ confirmRemoteLockRescue: async () => { asked++; return true; } });
+    assert.equal(outcome.kind, 'incomplete');
+    assert.equal(asked, 0);
+    assert.equal(daemon.calls.inspect, 1, 'inspection is read-only before the pre-consent revalidation');
+    assert.ok(s.logs.includes('remote-lock rescue revalidation failed (phase=before)'));
+  }
+  {
+    const s = setup(t);
+    const daemon = rescueDaemon({ plan: modernRescuePlan(), healthy: [true, false] });
+    pinFakeDaemon(s, daemon);
+    let asked = 0;
+    const outcome = await s.manager.fullStop({ confirmRemoteLockRescue: async () => { asked++; return true; } });
+    assert.equal(outcome.kind, 'incomplete');
+    assert.equal(asked, 1);
+    assert.equal(daemon.calls.resume, 0, 'revalidation failure after consent never resumes');
+    assert.ok(s.logs.includes('remote-lock rescue revalidation failed (phase=after)'));
+  }
+  {
+    const s = setup(t);
+    const daemon = rescueDaemon({ plan: modernRescuePlan() });
+    pinFakeDaemon(s, daemon);
+    const outcome = await s.manager.fullStop({ confirmRemoteLockRescue: async () => { s.manager._pinned = null; return true; } });
+    assert.equal(outcome.kind, 'incomplete');
+    assert.equal(daemon.calls.resume, 0, 'a changed pin after consent stops the rescue');
+  }
+});
+
+test('legacy ordinary Full Quit is never rescued; legacy explicit cutover validates plan/proof/callerVersion and returns normalized proof', async t => {
+  {
+    const s = setup(t);
+    const daemon = rescueDaemon({ version: '0.55.12',
+      inspect: (outcome, opts) => opts.legacyCutover ? legacyRescuePlan() : null });
+    pinFakeDaemon(s, daemon);
+    let asked = 0;
+    const outcome = await s.manager.fullStop({ confirmRemoteLockRescue: async () => { asked++; return true; } });
+    assert.equal(outcome.kind, 'incomplete');
+    assert.equal(asked, 0, 'legacy ordinary Full Quit never shows the rescue modal');
+    assert.equal(daemon.calls.inspect, 1);
+    assert.deepEqual(daemon.calls.inspectArgs[1], { legacyCutover: false });
+    assert.equal(daemon.calls.resume, 0);
+  }
+  for (const [label, version, plan, callerVersion, resumed] of [
+    ['dev', '0.55.13-dev', legacyRescuePlan('0.55.13-dev'), '0.56.0-canary.4',
+      { kind: 'stopped', rescuedLegacy: true, rescueOwnerProof: { pid: 4242, version: '0.55.13', content_hash: RESCUE_HASH } }],
+    ['invalid proof', '0.55.13-dev', legacyRescuePlan('0.55.13-dev', { ownerProof: { pid: 4242, version: '0.55.13-dev', content_hash: RESCUE_HASH } }), '0.56.0',
+      { kind: 'stopped', rescuedLegacy: true, rescueOwnerProof: { pid: 4242, version: '0.55.13', content_hash: RESCUE_HASH } }],
+    ['invalid callerVersion', '0.55.12', legacyRescuePlan(), 'not-a-version',
+      { kind: 'stopped', rescuedLegacy: true, rescueOwnerProof: { pid: 4242, version: '0.55.12', content_hash: RESCUE_HASH } }],
+    ['mismatched resume proof', '0.55.12', legacyRescuePlan(), '0.56.0',
+      { kind: 'stopped', rescuedLegacy: true, rescueOwnerProof: { pid: 4243, version: '0.55.12', content_hash: RESCUE_HASH } }],
+  ]) {
+    const prompts = [];
+    const s = setup(t, { manager: { confirmRemoteLockRescue: async prompt => { prompts.push(prompt); return true; } } });
+    const daemon = rescueDaemon({ version, plan,
+      inspect: (outcome, opts) => opts.legacyCutover ? plan : null,
+      resumed });
+    s.logs.length = 0;
+    const outcome = await s.manager.fullStop({ daemon, lifecycle: cutoverLifecycle(daemon), callerVersion });
+    if (label === 'dev') {
+      assert.deepEqual(outcome, { kind: 'stopped', exited: true, successor: null, message: null,
+        rescuedLegacy: true, rescueOwnerProof: { pid: 4242, version: '0.55.13', content_hash: RESCUE_HASH } });
+      assert.equal(daemon.calls.resume, 1);
+      assert.deepEqual(daemon.calls.resumeArgs[1], { legacyCutover: true, callerVersion: '0.56.0-canary.4' });
+      assert.equal(prompts.length, 1);
+      assert.equal(prompts[0].legacy, true);
+      assert.match(prompts[0].message, /0\.55\.x/);
+      assert.equal(s.logs.join('\n').includes(RESCUE_HASH), false, 'the plan/proof is never logged');
+      assert.ok(s.logs.includes('remote-lock rescue completed (rescuedLegacy=true)'));
+    } else if (label === 'mismatched resume proof') {
+      assert.equal(outcome.kind, 'unknown');
+      assert.equal(outcome.rescuedLegacy, undefined);
+      assert.equal(daemon.calls.resume, 1);
+      assert.ok(s.logs.includes('remote-lock rescue proof invalid'));
+    } else {
+      assert.equal(outcome.kind, 'incomplete', label);
+      assert.equal(prompts.length, 0, label);
+      assert.equal(daemon.calls.resume, 0, label);
+      assert.ok(s.logs.includes('remote-lock rescue refused (reason=invalid-plan)'), label);
+    }
+  }
+});

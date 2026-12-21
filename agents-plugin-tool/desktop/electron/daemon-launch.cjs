@@ -15,7 +15,25 @@ const SCRUBBED_ENV = [
   'WS_HOSTED_SESSION', 'WS_HOSTED_SESSION_KEY', 'WS_HOSTED_SESSION_ROW', 'WS_MCP_HARNESS_PID',
   'WS_MCP_PROJECT_ROOT', 'WS_MCP_DASHBOARD_DEV_SOURCE', 'WS_RSRC_DEV_CHECKOUT',
   'WS_DASHBOARD_EXPECTED_HASH', 'WS_MCP_LAUNCHER_START_LOCK_HELD', 'WS_DESKTOP_ELECTRON_BINARY',
+  'WS_DASHBOARD_CUTOVER_OWNER',
 ];
+
+// The consented legacy-rescue dead-owner proof handed to one flagged
+// launch. Invalid non-null values fail before any spawn, with fixed text.
+function normalizedCutoverOwnerProof(proof) {
+  try {
+    if (typeof proof !== 'object' || proof === null || Array.isArray(proof)) throw new Error();
+    const keys = Object.keys(proof);
+    if (keys.length !== 3 || !keys.includes('pid') || !keys.includes('version') || !keys.includes('content_hash')) throw new Error();
+    const { pid, version, content_hash } = proof;
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0xffffffff) throw new Error();
+    if (typeof version !== 'string' || !/^0\.55\.(0|[1-9][0-9]*)$/.test(version)) throw new Error();
+    if (typeof content_hash !== 'string' || !/^[0-9a-f]{64}$/.test(content_hash)) throw new Error();
+    return { pid, version, content_hash };
+  } catch {
+    throw new Error('Invalid cutover owner proof');
+  }
+}
 
 const emptyLaunch = () => ({ spawned: false, started: false, exitCode: null, stderr: Buffer.alloc(0) });
 
@@ -54,10 +72,13 @@ function runStarter(options) {
 
 // The full daemon-start invocation for one candidate package.
 async function launchCandidate({ candidate, cache, identity = null, replace = false, cutoverStopHolders = false,
-  platform = process.platform, env = process.env,
+  cutoverOwnerProof = null, platform = process.platform, env = process.env,
   spawn, timers, now = Date.now, onSpawned = () => {}, onProgress = null, timeoutMs = STARTER_TIMEOUT_MS, log = () => {} }) {
+  const ownerProof = cutoverOwnerProof === null || cutoverOwnerProof === undefined
+    ? null : normalizedCutoverOwnerProof(cutoverOwnerProof);
   const deadline = now() + timeoutMs;
   const childEnv = scrubbedEnv(env, platform);
+  if (ownerProof) childEnv.WS_DASHBOARD_CUTOVER_OWNER = JSON.stringify(ownerProof);
   Object.assign(childEnv, {
     WS_CACHE_HOME: cache,
     WS_DESKTOP_ELECTRON_BINARY: process.execPath,

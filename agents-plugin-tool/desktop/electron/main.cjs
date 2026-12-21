@@ -753,6 +753,8 @@ async function tell(type, title, message) {
 
 const CUTOVER_STOP_TITLE = 'Stop sessions and upgrade?';
 const CUTOVER_STOP_MESSAGE = 'Active 0.55.x sessions must stop before 0.56.0 can start.\n\nStop Sessions & Upgrade runs a full quit of 0.55.x, ending its sessions and jobs, then attempts the 0.56.0 upgrade. Unresolved session records may still block the upgrade.\n\nCancel keeps sessions running: Werkschaft stays on 0.55.x, falls back to the last known good 0.55.x when available, or quits.';
+const REMOTE_LOCK_RESCUE_TITLE = 'Unverified remote locks';
+const REMOTE_LOCK_RESCUE_FALLBACK = 'Unverified remote lock records could not be proven cleaned up. Continuing stops the background and clears these records. Unverified remote work may still run.';
 let cutoverDialog = null;
 
 function revealForDialog() {
@@ -782,6 +784,26 @@ function confirmCutoverStopHolders() {
   })();
   if (attempt) cutoverDialog = { attempt, promise };
   return promise;
+}
+
+function remoteLockRescueMessage(prompt) {
+  try {
+    if (prompt && typeof prompt === 'object' && typeof prompt.message === 'string' &&
+        prompt.message.length > 0 && prompt.message.length <= 4096) return prompt.message;
+  } catch {}
+  return REMOTE_LOCK_RESCUE_FALLBACK;
+}
+
+async function confirmRemoteLockRescue(prompt) {
+  const parent = revealForDialog();
+  const options = { type: 'warning', title: REMOTE_LOCK_RESCUE_TITLE, message: remoteLockRescueMessage(prompt),
+    buttons: ['Cancel', 'Continue'], defaultId: 0, cancelId: 0, noLink: true };
+  try {
+    const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+    return !!answer && answer.response === 1;
+  } catch {
+    return false;
+  }
 }
 
 async function cutoverNotice(type, title, message) {
@@ -874,6 +896,7 @@ async function start() {
       serviceFetch: (daemon, body) => daemon.runtimeFetch(body),
       setCookie: async (cookie) => { await ses.cookies.set(policy.cookieDetails(cookie)); return true; },
       confirmCutoverStopHolders,
+      confirmRemoteLockRescue,
       quitNow,
       cutoverNotice,
     });
