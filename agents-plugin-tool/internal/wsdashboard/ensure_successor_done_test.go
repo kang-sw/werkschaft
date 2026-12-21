@@ -3,7 +3,10 @@ package wsdashboard
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -134,8 +137,9 @@ func TestWaitForSuccessorDoneExitRacingHealthyEndpoint(t *testing.T) {
 }
 
 // A healthy daemon whose exit channel never fires during the wait succeeds
-// on the first check, and the spawner's cap-1 channel still accepts the
-// later exit send without blocking (no reaper goroutine leak).
+// on the first check, and a cap-1 channel still accepts a later exit send
+// without blocking. The production spawner's own buffer/reaper contract is
+// exercised separately by TestSpawnDetachedContextWithExitBuffersLateExit.
 func TestWaitForSuccessorDoneHealthyNeverFiresDuringWait(t *testing.T) {
 	d, err := StartDaemon(DaemonOptions{Dir: t.TempDir(), Port: 0, Version: "1.0.0"})
 	if err != nil {
@@ -241,5 +245,97 @@ func TestEnsureDetachedExitClassifiesViaCensus(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "detached successor exited") {
 		t.Fatalf("log = %q, want detached-exit observation before classification", log.String())
+	}
+}
+
+const (
+	successorDoneHelperEnv = "WSDASHBOARD_SUCCESSOR_DONE_HELPER"
+	successorDoneAddrEnv   = "WSDASHBOARD_SUCCESSOR_DONE_ADDR"
+)
+
+// The production spawner's exit channel is cap-1 buffered: a child released
+// to exit after the caller stopped waiting deposits its result without a
+// receiver (no blocked reaper goroutine), and the buffered value is then
+// receivable. The helper process (this test binary re-exec'd detached)
+// blocks on a loopback byte until the parent releases it, so exit provably
+// happens after spawn returned with no receiver attached.
+func TestSpawnDetachedContextWithExitBuffersLateExit(t *testing.T) {
+	if os.Getenv(successorDoneHelperEnv) == "1" {
+		conn, err := net.Dial("tcp", os.Getenv(successorDoneAddrEnv))
+		if err != nil {
+			os.Exit(4)
+		}
+		if _, err := io.ReadFull(conn, make([]byte, 1)); err != nil {
+			os.Exit(5)
+		}
+		os.Exit(3)
+	}
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	t.Setenv(successorDoneHelperEnv, "1")
+	t.Setenv(successorDoneAddrEnv, ln.Addr().String())
+
+	accepted := make(chan struct{})
+	var conn net.Conn
+	go func() {
+		defer close(accepted)
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		conn = c
+	}()
+	defer func() {
+		if conn != nil {
+			conn.Close()
+		}
+	}()
+
+	// Strict only on darwin, where a non-strict launch would go to launchd
+	// and return no channel; elsewhere the cold mode already spawns direct.
+	strict := runtime.GOOS == "darwin"
+	done, err := SpawnDetachedContextWithExit(context.Background(), self,
+		[]string{"-test.run=^TestSpawnDetachedContextWithExitBuffersLateExit$"}, t.TempDir(), strict)
+	if err != nil {
+		t.Fatalf("SpawnDetachedContextWithExit: %v", err)
+	}
+	if done == nil {
+		t.Fatal("direct spawn returned a nil exit channel")
+	}
+	if cap(done) != 1 {
+		t.Fatalf("exit channel capacity = %d, want 1", cap(done))
+	}
+
+	// The helper is parked on the loopback socket: spawn has returned and
+	// nobody is receiving from done. Releasing it now produces the late
+	// exit; len(done)==1 before any receive proves the reaper's send did
+	// not block (an unbuffered channel would stay at 0 here).
+	wstestutil.WaitSignal(t, "helper connected", accepted)
+	if conn == nil {
+		t.Fatal("helper accept closed without a connection")
+	}
+	if _, err := conn.Write([]byte{1}); err != nil {
+		t.Fatalf("release helper: %v", err)
+	}
+	wstestutil.Wait(t, "late exit buffered without receiver", func() (bool, string) {
+		return len(done) == 1, "exit not yet buffered"
+	})
+	select {
+	case exitErr := <-done:
+		if exitErr == nil {
+			t.Fatal("helper exit code 3 reported as nil error")
+		}
+	default:
+		t.Fatal("buffered exit vanished before receive")
 	}
 }
