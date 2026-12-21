@@ -105,6 +105,13 @@ function wrapWorld(world, state, s) {
         world.stop();
         return json(202, { shutting_down: true, stopped: [], remaining: [] });
       }
+      if (state.mode === 'recheckLegacy' &&
+          state.shutdownAlls.filter(entry => !entry.flagged).length >= 2) {
+        // The post-consent unflagged recheck succeeds on its own: the
+        // blockers changed while the warning was up.
+        world.stop();
+        return json(202, { shutting_down: true, stopped: [], remaining: [] });
+      }
       const modern = state.mode === 'rescueModern';
       const mixed = state.mode === 'mixed';
       // On modern the daemon's own full stop stops the PTY holder
@@ -233,6 +240,10 @@ test('explicit 0.55.12 cutover Continue: separate warning, holder stop, legacy d
   assert.equal(prompt.count, 2);
   assert.deepEqual(prompt.profiles, ['builder-1', 'offload2']);
   assert.ok(prompt.message.endsWith('Unverified remote work may still run.'));
+  assert.match(prompt.message, /without proof that cleanup happened/);
+  assert.match(prompt.message, /no clearance of these records is claimed or promised/);
+  assert.match(prompt.message, /upgrade will be attempted/);
+  assert.equal(prompt.message.includes('clears'), false);
   assert.equal(prompt.version, undefined, 'the plan is not in the prompt');
   assert.equal(prompt.message.includes(DOMAINS[0]), false);
   assertNoSecrets(prompt.message, 'prompt');
@@ -261,6 +272,15 @@ test('explicit 0.55.12 cutover Continue: separate warning, holder stop, legacy d
     'remote-lock rescue confirmed', 'remote-lock rescue completed (rescuedLegacy=true)',
     'full-stop outcome (kind=stopped exited=true rescuedLegacy=true)',
     'cutover rescued legacy flagged launch requested']) assert.ok(s.logs.includes(line), line);
+  // The initial 409 evidence survives the successful rescue exactly
+  // once, with profile and reason but no session material.
+  assert.equal(s.logs.filter(line => line.startsWith('full-stop remaining ')).length, 2);
+  assert.equal(s.logs.filter(line => line.startsWith('full-stop incomplete:')).length, 1);
+  assert.ok(logs.includes('builder-1'));
+  assert.ok(logs.includes('cleanup is not durably recorded'));
+  assert.ok(logs.includes('offload2'));
+  assert.ok(logs.includes('cleanup has not been acknowledged'));
+  assert.equal(logs.includes('cancel_token'), false);
 });
 
 test('explicit 0.55.13-dev cutover with staged 0.56.0-canary.4: exact versions retained, owner proof normalized', async t => {
@@ -308,6 +328,13 @@ test('explicit legacy cutover Cancel: warning shown then cancelled, no destructi
   assert.equal(s.logs.includes('cutover rescued legacy flagged launch requested'), false);
   assert.equal(s.notices.length >= 1 && s.notices.at(-1)[0], 'warning');
   assertNoSecrets(s.logs.join('\n'), 'logs');
+  // Unchanged refusal: the 409 evidence is logged once, never duplicated.
+  assert.equal(s.logs.filter(line => line.startsWith('full-stop remaining ')).length, 2);
+  assert.equal(s.logs.filter(line => line.startsWith('full-stop incomplete:')).length, 1);
+  assert.ok(s.logs.join('\n').includes('builder-1'));
+  assert.ok(s.logs.join('\n').includes('cleanup is not durably recorded'));
+  assert.match(s.prompts[0].message, /without proof that cleanup happened/);
+  assert.equal(s.prompts[0].message.includes('clears'), false);
 });
 
 test('mixed/unknown blocker refuses rescue; floor changes during /api/locks or in the warning abort before destructive resume', async t => {
@@ -420,6 +447,10 @@ test('ordinary 0.56 Full Quit via close+RuntimeManager: warning defaults Cancel,
   assert.match(cancelled.message, /2 unverified remote lock records/);
   assert.match(cancelled.message, /Profiles: builder-1, offload2\./);
   assert.ok(cancelled.message.endsWith('Unverified remote work may still run.'));
+  assert.match(cancelled.message, /without proof that cleanup happened/);
+  assert.match(cancelled.message, /no clearance of these records is claimed or promised/);
+  assert.equal(cancelled.message.includes('clears'), false);
+  assert.equal(cancelled.message.includes('upgrade will be attempted'), false, 'ordinary Full Quit prompts for no upgrade');
   assert.equal(cancelled.message.includes(DOMAINS[0]), false);
   assertNoSecrets(cancelled.message, 'warning');
   assert.equal(c.quits.length, 0);
@@ -444,4 +475,42 @@ test('ordinary 0.56 Full Quit via close+RuntimeManager: warning defaults Cancel,
   assert.ok(s.logs.includes('remote-lock rescue cancelled'));
   assert.ok(s.logs.includes('remote-lock rescue confirmed'));
   assert.equal(s.logs.some(line => line.includes('cutover rescued legacy flagged launch requested')), false);
+  // Each Full Quit attempt logs its original 409 evidence once: the
+  // cancelled attempt unchanged, the successful rescue replaced.
+  assert.equal(s.logs.filter(line => line.startsWith('full-stop remaining ')).length, 4);
+  assert.equal(s.logs.filter(line => line.startsWith('full-stop incomplete:')).length, 2);
+  assert.ok(logs.includes('"lockProfile":"builder-1"'));
+  assert.ok(logs.includes('cleanup is not durably recorded'));
+  assert.equal(logs.includes('cancel_token'), false);
+});
+
+test('legacy recheck succeeds without proof: ordinary stop, no drain, no dead-owner proof and no flagged launch', async t => {
+  const s = setupWorld(t, { mode: 'recheckLegacy' });
+  await connectRunning(s, '0.55.12');
+  const { runtime, answer } = await offerAndApply(s, '0.56.0');
+  // The recheck stopped the 0.55.x daemon itself, so the cutover
+  // continues only through the ordinary unflagged retry; that retry
+  // refuses (holders active in this world) and the flow must fail
+  // closed instead of granting a flagged launch.
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /still running after the stop request/);
+  assert.equal(s.prompts.length, 1);
+  assert.deepEqual(s.state.stopIds, ['term1'], 'the consented residual stop still happened');
+  assert.deepEqual(s.state.drains, [], 'no legacy drain after a successful recheck');
+  assert.equal(s.state.shutdownAlls.length, 2, 'initial 409 and the successful unflagged recheck');
+  assert.equal(s.state.shutdownAlls.every(entry => entry.flagged === false), true);
+  assert.deepEqual(s.starts.map(start => [start.version, start.flagged]),
+    [['0.55.12', false], ['0.56.0', false], ['0.56.0', false]]);
+  for (const start of s.starts) {
+    assert.equal('WS_DASHBOARD_CUTOVER_OWNER' in start.env, false, 'no dead-owner proof on any launch');
+  }
+  assert.equal(s.logs.includes('remote-lock rescue recheck stopped (ordinary=true)'), true);
+  assert.equal(s.logs.includes('remote-lock rescue completed (rescuedLegacy=true)'), false);
+  assert.equal(s.logs.includes('cutover rescued legacy flagged launch requested'), false);
+  assert.equal(s.logs.includes('cutover flagged fallback requested'), false);
+  assert.equal(s.logs.filter(line => line.startsWith('full-stop remaining ')).length, 2);
+  assert.equal(s.logs.filter(line => line.startsWith('full-stop incomplete:')).length, 1);
+  assert.equal(fs.existsSync(runtime.dir), true);
+  assert.equal(fs.existsSync(s.paths.quarantine), false);
+  assertNoSecrets(s.logs.join('\n'), 'logs');
 });

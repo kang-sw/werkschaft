@@ -412,4 +412,9 @@ test('ordinary Full Quit: a separate unverified remote-lock warning defaults to 
   assert.equal(await hostile.run(hostile.exit.exit(EXIT.FULL_QUIT)), false);
   assert.equal(hostile.dialog.shown[0].message.includes('SECRET_RAW'), false);
   assert.ok(hostile.dialog.shown[0].message.includes('Unverified remote work may still run.'));
+  // The shared fallback never claims the records were cleared.
+  assert.ok(hostile.dialog.shown[0].message.includes('without proof that cleanup happened'));
+  assert.ok(hostile.dialog.shown[0].message.includes('no clearance is claimed or promised'));
+  assert.ok(hostile.dialog.shown[0].message.includes('upgrade will be attempted after shutdown'));
+  assert.equal(hostile.dialog.shown[0].message.includes('clears'), false);
 });

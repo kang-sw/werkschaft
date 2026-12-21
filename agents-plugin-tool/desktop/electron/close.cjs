@@ -14,6 +14,7 @@ const nodePath = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { isDashboardUrl, pinOrigin, currentUrl, logger } = require('./bridge-util.cjs');
 const { FAILURE_CATEGORIES, isFailureCategory, remainingDetails } = require('./full-stop-diagnostics.cjs');
+const { REMOTE_LOCK_RESCUE_TITLE, remoteLockRescueMessage } = require('./remote-lock-rescue.cjs');
 
 const EXIT = Object.freeze({ CLOSE: 'close', FULL_QUIT: 'full-quit' });
 const TITLE = 'Werkschaft';
@@ -29,8 +30,6 @@ const NOT_CONNECTED_TITLE = 'Background not stopped';
 const NOT_CONNECTED = 'Werkschaft is not connected to the background, so nothing was stopped. Connect with Connection → Retry, then quit again.';
 const QUIT_TITLE = 'Quit Werkschaft and stop the background?';
 const STOPPED_BUT_RUNNING = 'Every session was stopped, but the background did not exit. Werkschaft stays open.';
-const REMOTE_LOCK_RESCUE_TITLE = 'Unverified remote locks';
-const REMOTE_LOCK_RESCUE_FALLBACK = 'Unverified remote lock records could not be proven cleaned up. Continuing stops the background and clears these records. Unverified remote work may still run.';
 const UI_DIR = nodePath.join(__dirname, '..', 'ui');
 
 // Whether every item passes, checking each one even after a failure: each
@@ -63,14 +62,6 @@ function fullQuitQuestion(sessions, draftsReady) {
 function successorMessage(version) {
   const suffix = version ? ` (version ${version})` : '';
   return `Every session and the background were stopped, but another client still running outside Werkschaft has since started a new, empty background${suffix}.`;
-}
-
-function remoteLockRescueMessage(prompt) {
-  try {
-    if (prompt && typeof prompt === 'object' && typeof prompt.message === 'string' &&
-        prompt.message.length > 0 && prompt.message.length <= 4096) return prompt.message;
-  } catch {}
-  return REMOTE_LOCK_RESCUE_FALLBACK;
 }
 
 // Normalizes whatever runtime.fullStop() answered into

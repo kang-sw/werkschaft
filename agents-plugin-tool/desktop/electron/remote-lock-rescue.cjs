@@ -121,6 +121,63 @@ function sameOwnerProof(a, b) {
     a.content_hash === b.content_hash;
 }
 
+// Strict validation of an already-normalized dead-owner proof (the
+// shape handed to a flagged launch): exactly the three allowlisted
+// fields, and the version must already be the normalized 0.55.<patch>
+// core (a '-dev' suffix or a leading-zero patch is rejected, never
+// silently normalized). Returns a fresh {pid, version, content_hash}
+// or null; hostile getters read as absent through own().
+function normalizeCutoverOwnerProof(proof) {
+  try {
+    if (!isRecord(proof)) return null;
+    const keys = Object.keys(proof);
+    if (keys.length !== 3 || !keys.includes('pid') || !keys.includes('version') ||
+        !keys.includes('content_hash')) return null;
+    const pid = own(proof, 'pid');
+    const version = own(proof, 'version');
+    const contentHash = own(proof, 'content_hash');
+    const normalized = ownerProofFromHealth({ pid, version, contentHash });
+    if (!normalized || normalized.pid !== pid || normalized.version !== version ||
+        normalized.content_hash !== contentHash) return null;
+    return normalized;
+  } catch { return null; }
+}
+
+// ---- consent prompt ---------------------------------------------------------
+// One shared wording for every remote-lock rescue surface (the runtime
+// prompt, the cutover dialog and the Full Quit dialog): continuing
+// proceeds with shutdown WITHOUT proof that cleanup happened. No
+// clearance of the records is claimed or promised, the override never
+// deletes or acknowledges them, and unverified remote work may still
+// run. On the legacy cutover path an upgrade is attempted only after
+// the 0.55.x background stops.
+const REMOTE_LOCK_RESCUE_TITLE = 'Unverified remote locks';
+const REMOTE_LOCK_RESCUE_FALLBACK = 'Unverified remote lock records could not be proven cleaned up. Continuing proceeds with shutdown without proof that cleanup happened; no clearance is claimed or promised. Unverified remote work may still run. For an upgrade from 0.55.x, the upgrade will be attempted after shutdown.';
+
+function remoteLockRescueMessage(prompt) {
+  try {
+    if (prompt && typeof prompt === 'object' && typeof prompt.message === 'string' &&
+        prompt.message.length > 0 && prompt.message.length <= 4096) return prompt.message;
+  } catch {}
+  return REMOTE_LOCK_RESCUE_FALLBACK;
+}
+
+// Bounded prompt text from a validated plan's count and profile tokens:
+// at most five validated profile names plus a count of the rest.
+function buildRescuePromptMessage({ count, legacy = false, profiles } = {}) {
+  const safe = (Array.isArray(profiles) ? profiles : [])
+    .filter(profile => typeof profile === 'string' && isValidProfileName(profile));
+  const shown = safe.slice(0, 5);
+  const more = safe.length - shown.length;
+  const records = count === 1 ? '1 unverified remote lock record' : `${count} unverified remote lock records`;
+  const profileLine = shown.length
+    ? `Profiles: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.\n` : '';
+  const action = legacy
+    ? 'Continuing proceeds with shutdown without proof that cleanup happened; no clearance of these records is claimed or promised. The 0.55.x background will be stopped and the upgrade will be attempted. Unverified remote work may still run.'
+    : 'Continuing proceeds with shutdown without proof that cleanup happened; no clearance of these records is claimed or promised. Unverified remote work may still run.';
+  return `The background has ${records} whose cleanup cannot be proven.\n${profileLine}\n${action}`;
+}
+
 // ---- original 409 evidence ----------------------------------------------------
 
 // Extract the evidence source from raw remaining items: own allowlisted
@@ -548,7 +605,9 @@ function freezePlan(plan) {
 
 module.exports = {
   RESCUE_MAX_BYTES, ACCEPTED_HISTORY_OUTCOMES,
-  classifyDaemonVersion, ownerProofFromHealth, sameOwnerProof,
+  classifyDaemonVersion, ownerProofFromHealth, normalizeCutoverOwnerProof, sameOwnerProof,
+  REMOTE_LOCK_RESCUE_TITLE, REMOTE_LOCK_RESCUE_FALLBACK, remoteLockRescueMessage,
+  buildRescuePromptMessage,
   canonicalDomain, exactDomain, isValidHolderId, extractRemainingSource, buildEvidence, correlateHistory,
   locksViewConflicts, summarizeHolderCensus,
   validatePlan, sameEvidence, sameEntryList, sameResidualList, freezePlan,

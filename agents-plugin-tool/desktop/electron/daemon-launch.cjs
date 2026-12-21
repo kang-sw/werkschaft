@@ -4,6 +4,7 @@ const path = require('node:path');
 const { hashFile, acquirePublisher, selectWindowsBinary } = require('./daemon-publish.cjs');
 const starter = require('./daemon-starter.cjs');
 const { STDERR_TAIL } = require('./diagnostics.cjs');
+const { normalizeCutoverOwnerProof } = require('./remote-lock-rescue.cjs');
 
 // Go may wait DefaultStartWait + 2*(SuccessorLockWait + startWait) (735s with the explicit 90s startWait below); allow diagnostics to exit.
 const STARTER_TIMEOUT_MS = 740 * 1000;
@@ -20,19 +21,13 @@ const SCRUBBED_ENV = [
 
 // The consented legacy-rescue dead-owner proof handed to one flagged
 // launch. Invalid non-null values fail before any spawn, with fixed text.
+// A proof is meaningful only together with --cutover-stop-holders: a
+// mismatched pair also fails closed before any spawn, so an unflagged
+// launch can never carry the proof env.
 function normalizedCutoverOwnerProof(proof) {
-  try {
-    if (typeof proof !== 'object' || proof === null || Array.isArray(proof)) throw new Error();
-    const keys = Object.keys(proof);
-    if (keys.length !== 3 || !keys.includes('pid') || !keys.includes('version') || !keys.includes('content_hash')) throw new Error();
-    const { pid, version, content_hash } = proof;
-    if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0xffffffff) throw new Error();
-    if (typeof version !== 'string' || !/^0\.55\.(0|[1-9][0-9]*)$/.test(version)) throw new Error();
-    if (typeof content_hash !== 'string' || !/^[0-9a-f]{64}$/.test(content_hash)) throw new Error();
-    return { pid, version, content_hash };
-  } catch {
-    throw new Error('Invalid cutover owner proof');
-  }
+  const normalized = normalizeCutoverOwnerProof(proof);
+  if (!normalized) throw new Error('Invalid cutover owner proof');
+  return normalized;
 }
 
 const emptyLaunch = () => ({ spawned: false, started: false, exitCode: null, stderr: Buffer.alloc(0) });
@@ -74,8 +69,9 @@ function runStarter(options) {
 async function launchCandidate({ candidate, cache, identity = null, replace = false, cutoverStopHolders = false,
   cutoverOwnerProof = null, platform = process.platform, env = process.env,
   spawn, timers, now = Date.now, onSpawned = () => {}, onProgress = null, timeoutMs = STARTER_TIMEOUT_MS, log = () => {} }) {
-  const ownerProof = cutoverOwnerProof === null || cutoverOwnerProof === undefined
-    ? null : normalizedCutoverOwnerProof(cutoverOwnerProof);
+  const hasOwnerProof = cutoverOwnerProof !== null && cutoverOwnerProof !== undefined;
+  if (hasOwnerProof && !cutoverStopHolders) throw new Error('Invalid cutover owner proof');
+  const ownerProof = hasOwnerProof ? normalizedCutoverOwnerProof(cutoverOwnerProof) : null;
   const deadline = now() + timeoutMs;
   const childEnv = scrubbedEnv(env, platform);
   if (ownerProof) childEnv.WS_DASHBOARD_CUTOVER_OWNER = JSON.stringify(ownerProof);

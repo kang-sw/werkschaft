@@ -18,6 +18,7 @@ const { versionCore, versionText, sameCore, comparePrecedence, parseVersion } = 
 const fetcher = require('./runtime-fetch.cjs');
 const { ACTIONS, GITHUB, assetUrl, releaseVersion, matches, parseSemver } = require('./update-feed.cjs');
 const { FAILURE_CATEGORIES, isFailureCategory, remainingDetails, logFullStopOutcome, isValidProfileName } = require('./full-stop-diagnostics.cjs');
+const { classifyDaemonVersion, normalizeCutoverOwnerProof, buildRescuePromptMessage } = require('./remote-lock-rescue.cjs');
 const pruner = require('./runtime-prune.cjs');
 
 const WATCH_MS = 8000;
@@ -80,20 +81,12 @@ function ownValue(object, key) {
 // 0.55.13-dev daemon projects to 0.55.13) and a 64-lowercase-hex hash.
 function validRescueOwnerProof(proof, expectedVersion = null) {
   try {
-    if (proof === null || typeof proof !== 'object' || Array.isArray(proof)) return false;
-    const keys = Object.keys(proof);
-    if (keys.length !== 3 || !keys.includes('pid') || !keys.includes('version') || !keys.includes('content_hash')) return false;
-    const pid = ownValue(proof, 'pid');
-    const version = ownValue(proof, 'version');
-    const contentHash = ownValue(proof, 'content_hash');
-    if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0xffffffff) return false;
-    if (typeof version !== 'string' || !/^0\.55\.(0|[1-9][0-9]*)$/.test(version)) return false;
-    if (typeof contentHash !== 'string' || !/^[0-9a-f]{64}$/.test(contentHash)) return false;
+    if (!normalizeCutoverOwnerProof(proof)) return false;
     if (expectedVersion !== null && expectedVersion !== undefined) {
       const core = typeof expectedVersion === 'string' ? versionCore(expectedVersion) : null;
       if (!core || core[0] !== 0 || core[1] !== 55) return false;
       const normalized = versionText(core);
-      if (!/^0\.55\.(0|[1-9][0-9]*)$/.test(normalized) || version !== normalized) return false;
+      if (!/^0\.55\.(0|[1-9][0-9]*)$/.test(normalized) || ownValue(proof, 'version') !== normalized) return false;
     }
     return true;
   } catch { return false; }
@@ -109,12 +102,8 @@ function sameOwnerProofValues(a, b) {
 }
 
 function rescueVersionGate(version) {
-  if (typeof version !== 'string' || !parseVersion(version)) return null;
-  const core = versionCore(version);
-  if (!core) return null;
-  if (core[0] > 0 || (core[0] === 0 && core[1] >= CUTOVER_MINOR)) return 'modern';
-  if (core[0] === 0 && core[1] === 55) return 'legacy';
-  return null;
+  const gate = classifyDaemonVersion(version);
+  return gate ? gate.kind : null;
 }
 
 function validateRescuePlan(plan, legacyCutover, callerVersion) {
@@ -151,13 +140,7 @@ function buildRemoteLockRescuePrompt(plan) {
   const safe = profiles.filter(profile => typeof profile === 'string' && isValidProfileName(profile));
   const shown = safe.slice(0, 5);
   const more = safe.length - shown.length;
-  const records = count === 1 ? '1 unverified remote lock record' : `${count} unverified remote lock records`;
-  const profileLine = shown.length
-    ? `Profiles: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.\n` : '';
-  const action = legacy
-    ? 'Continuing stops the 0.55.x background, clears these records, and starts the new version.'
-    : 'Continuing stops the background and clears these records.';
-  const message = `The background has ${records} whose cleanup cannot be proven.\n${profileLine}\n${action}\nUnverified remote work may still run.`;
+  const message = buildRescuePromptMessage({ count, legacy, profiles: safe });
   return Object.freeze({ legacy, count, profiles: Object.freeze(shown.slice()), more, message });
 }
 
@@ -647,6 +630,12 @@ class RuntimeManager extends EventEmitter {
     if (normalCutover.result) {
       return abortCutover(CUTOVER_STILL_ACTIVE, { lc: normal.lc, aliveResult: normal.result, reason: 'holders-still-active' });
     }
+    // An ordinary recheck stop after rescue consent carries no rescue
+    // authority: fail closed here rather than falling back to a flagged
+    // launch (with or without a dead-owner proof) for it.
+    if (outcome.rescueRecheckStopped === true) {
+      return abortCutover(CUTOVER_STILL_ACTIVE, { lc: normal.lc, reason: 'holders-still-active' });
+    }
     return launchFlagged();
   }
 
@@ -885,6 +874,18 @@ class RuntimeManager extends EventEmitter {
     catch { resumed = { kind: 'unknown' }; }
     if (!resumed || typeof resumed !== 'object' || Array.isArray(resumed)) resumed = { kind: 'unknown' };
     if (!legacyCutover || resumed.kind !== 'stopped') return resumed;
+    // A plain stopped with no rescue claim is the endpoint's unflagged
+    // recheck succeeding on its own (the blockers changed after
+    // consent): an ordinary stop, never a rescue. It carries no
+    // rescuedLegacy flag and no dead-owner proof, and the marker keeps
+    // the cutover flow from granting any rescue authority (no direct
+    // flagged launch, no flagged fallback) for it.
+    const claimedRescue = ownValue(resumed, 'rescuedLegacy') === true ||
+      (ownValue(resumed, 'rescueOwnerProof') !== undefined && ownValue(resumed, 'rescueOwnerProof') !== null);
+    if (!claimedRescue && ownValue(resumed, 'rescuedLegacy') !== true) {
+      this.log('remote-lock rescue recheck stopped (ordinary=true)');
+      return { kind: 'stopped', rescueRecheckStopped: true };
+    }
     const proof = ownValue(resumed, 'rescueOwnerProof');
     if (ownValue(resumed, 'rescuedLegacy') !== true ||
         !validRescueOwnerProof(proof, ownValue(plan, 'version')) ||
@@ -919,10 +920,19 @@ class RuntimeManager extends EventEmitter {
       return result;
     }
     if (!outcome || typeof outcome !== 'object' || Array.isArray(outcome)) outcome = { kind: 'unknown' };
+    let rescueRecheckStopped = false;
     if (outcome.kind === 'incomplete') {
+      const originalOutcome = outcome;
       outcome = await this._rescueRemoteLocks(daemon, outcome, {
         legacyCutover, callerVersion, verifyOwner, confirmRemoteLockRescue,
       });
+      // A rescue that replaces the original 409 must not erase its
+      // sanitized evidence: log the original outcome (per-item records
+      // through logFullStopOutcome) before the replacement outcome is
+      // reported. An unchanged refusal returns the original object
+      // itself and is logged once, below, with no duplicate.
+      if (outcome !== originalOutcome) this._logFullStopOutcome(originalOutcome);
+      try { rescueRecheckStopped = !!outcome && outcome.rescueRecheckStopped === true; } catch { rescueRecheckStopped = false; }
     }
     let rescuedLegacyProof = null;
     if (outcome && outcome.kind === 'stopped' && outcome.rescuedLegacy === true) {
@@ -959,6 +969,7 @@ class RuntimeManager extends EventEmitter {
         result.rescuedLegacy = true;
         result.rescueOwnerProof = rescuedLegacyProof;
       }
+      if (rescueRecheckStopped) result.rescueRecheckStopped = true;
       this._logFullStopOutcome(result);
       return result;
     }
@@ -969,6 +980,7 @@ class RuntimeManager extends EventEmitter {
       result.rescuedLegacy = true;
       result.rescueOwnerProof = rescuedLegacyProof;
     }
+    if (rescueRecheckStopped) result.rescueRecheckStopped = true;
     this._logFullStopOutcome(result);
     return result;
   }

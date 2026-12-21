@@ -1689,7 +1689,8 @@ function rescueDaemon(options = {}) {
     endpoint: { pid: 4242, port: 41000 },
     calls,
     async fullStop() {
-      const outcome = { kind: 'incomplete', remaining: 6, remainingItems: [] };
+      const outcome = { kind: 'incomplete', remaining: options.remaining ?? 6,
+        remainingItems: options.remainingItems || [] };
       Object.defineProperty(outcome, 'rescueSource', { value: [{ lockDomain: 'SECRET_DOMAIN' }], enumerable: false });
       return outcome;
     },
@@ -1756,6 +1757,11 @@ test('ordinary Full Quit rescue: modern 409 shows a bounded safe prompt, resumes
   assert.match(prompt.message, /The background has 6 unverified remote lock records/);
   assert.match(prompt.message, /Profiles: builder-1, offload2, builder-3, offload4, builder-5 and 1 more\./);
   assert.ok(prompt.message.endsWith('Unverified remote work may still run.'));
+  assert.match(prompt.message, /without proof that cleanup happened/);
+  assert.match(prompt.message, /no clearance of these records is claimed or promised/);
+  assert.equal(prompt.message.includes('clears these records'), false);
+  assert.equal(prompt.message.includes('clears'), false);
+  assert.equal(prompt.message.includes('upgrade will be attempted'), false, 'modern prompt promises no upgrade');
   for (const text of [prompt.message, s.logs.join('\n')]) {
     assert.equal(text.includes('SECRET_DOMAIN'), false);
     assert.equal(text.includes('SECRET_HOLDER'), false);
@@ -1865,6 +1871,11 @@ test('legacy ordinary Full Quit is never rescued; legacy explicit cutover valida
       assert.equal(prompts.length, 1);
       assert.equal(prompts[0].legacy, true);
       assert.match(prompts[0].message, /0\.55\.x/);
+      assert.match(prompts[0].message, /without proof that cleanup happened/);
+      assert.match(prompts[0].message, /no clearance of these records is claimed or promised/);
+      assert.match(prompts[0].message, /upgrade will be attempted/);
+      assert.match(prompts[0].message, /Unverified remote work may still run\./);
+      assert.equal(prompts[0].message.includes('clears'), false);
       assert.equal(s.logs.join('\n').includes(RESCUE_HASH), false, 'the plan/proof is never logged');
       assert.ok(s.logs.includes('remote-lock rescue completed (rescuedLegacy=true)'));
     } else if (label === 'mismatched resume proof') {
@@ -1878,5 +1889,79 @@ test('legacy ordinary Full Quit is never rescued; legacy explicit cutover valida
       assert.equal(daemon.calls.resume, 0, label);
       assert.ok(s.logs.includes('remote-lock rescue refused (reason=invalid-plan)'), label);
     }
+  }
+});
+
+test('rescue evidence logs: a replaced 409 keeps its sanitized profile/reason records once; an unchanged refusal is not duplicated', async t => {
+  const items = [
+    { id: 'gc-pass1', lock_profile: 'builder-1', remote_unverified_terminal: true,
+      error: 'the locked job\'s containment domain is not proven empty: remote profile "builder-1" cleanup is not durably recorded',
+      session: { kind: 'exec', cancel_token: 'SECRET_SESSION_TOKEN', cancel_address: 'SECRET_SESSION_ADDRESS' } },
+    { id: 'gc-fail1', lock_profile: 'offload2', remote_unverified_terminal: true,
+      error: 'the locked job\'s containment domain is not proven empty: remote profile "offload2" cleanup has not been acknowledged',
+      session: { kind: 'exec', cancel_token: 'SECRET_SESSION_TOKEN' } },
+  ];
+  const countLines = (logs, prefix) => logs.filter(line => line.startsWith(prefix)).length;
+  { // Continue: resume replaces the outcome with stopped, yet the
+    // original 409 records survive exactly once in the shell log.
+    const s = setup(t, { manager: { confirmRemoteLockRescue: async () => true } });
+    const daemon = rescueDaemon({ plan: modernRescuePlan(), remaining: 2, remainingItems: items });
+    pinFakeDaemon(s, daemon);
+    s.logs.length = 0;
+    const outcome = await s.manager.fullStop({ confirmRemoteLockRescue: async () => true });
+    assert.deepEqual(outcome, { kind: 'stopped', exited: true, successor: null, message: null });
+    const logs = s.logs.join('\n');
+    assert.equal(countLines(s.logs, 'full-stop remaining '), 2, 'one record per original 409 item');
+    assert.equal(countLines(s.logs, 'full-stop incomplete:'), 1, 'the original summary is logged once');
+    assert.ok(logs.includes('"lockProfile":"builder-1"'));
+    assert.ok(logs.includes('cleanup is not durably recorded'));
+    assert.ok(logs.includes('"lockProfile":"offload2"'));
+    assert.ok(logs.includes('cleanup has not been acknowledged'));
+    assert.equal(logs.includes('SECRET_SESSION_TOKEN'), false);
+    assert.equal(logs.includes('SECRET_SESSION_ADDRESS'), false);
+    assert.equal(logs.includes('cancel_token'), false);
+    assert.equal(/"session"/.test(logs), false);
+  }
+  { // Cancel: the outcome is unchanged, so its records appear once only.
+    const s = setup(t);
+    const daemon = rescueDaemon({ plan: modernRescuePlan(), remaining: 2, remainingItems: items });
+    pinFakeDaemon(s, daemon);
+    s.logs.length = 0;
+    const outcome = await s.manager.fullStop({ confirmRemoteLockRescue: async () => false });
+    assert.equal(outcome.kind, 'incomplete');
+    assert.equal(daemon.calls.resume, 0);
+    assert.equal(countLines(s.logs, 'full-stop remaining '), 2);
+    assert.equal(countLines(s.logs, 'full-stop incomplete:'), 1, 'no duplicate summary on an unchanged refusal');
+    assert.equal(s.logs.join('\n').includes('SECRET_SESSION_TOKEN'), false);
+  }
+});
+
+test('legacy recheck stop without proof: ordinary stopped with no rescue authority; a proof claim without the flag fails closed', async t => {
+  { // Blockers changed after consent: the unflagged recheck stopped
+    // everything itself and resume returns a plain stopped. The
+    // manager accepts it as an ordinary stop but grants no rescue
+    // authority: no rescuedLegacy flag, no dead-owner proof.
+    const s = setup(t, { manager: { confirmRemoteLockRescue: async () => true } });
+    const daemon = rescueDaemon({ version: '0.55.12', plan: legacyRescuePlan('0.55.12'),
+      resumed: { kind: 'stopped' } });
+    s.logs.length = 0;
+    const outcome = await s.manager.fullStop({ daemon, lifecycle: cutoverLifecycle(daemon), callerVersion: '0.56.0' });
+    assert.deepEqual(outcome, { kind: 'stopped', exited: true, successor: null, message: null,
+      rescueRecheckStopped: true });
+    assert.equal(outcome.rescuedLegacy, undefined);
+    assert.equal(outcome.rescueOwnerProof, undefined);
+    assert.ok(s.logs.includes('remote-lock rescue recheck stopped (ordinary=true)'));
+    assert.equal(s.logs.includes('remote-lock rescue completed (rescuedLegacy=true)'), false);
+    assert.equal(s.logs.join('\n').includes(RESCUE_HASH), false);
+  }
+  { // A proof presented without the rescue flag is a claim to rescue
+    // authority the plain stop does not carry: fail closed.
+    const s = setup(t, { manager: { confirmRemoteLockRescue: async () => true } });
+    const daemon = rescueDaemon({ version: '0.55.12', plan: legacyRescuePlan('0.55.12'),
+      resumed: { kind: 'stopped', rescueOwnerProof: { pid: 4242, version: '0.55.12', content_hash: RESCUE_HASH } } });
+    const outcome = await s.manager.fullStop({ daemon, lifecycle: cutoverLifecycle(daemon), callerVersion: '0.56.0' });
+    assert.equal(outcome.kind, 'unknown');
+    assert.equal(outcome.rescuedLegacy, undefined);
+    assert.ok(s.logs.includes('remote-lock rescue proof invalid'));
   }
 });
