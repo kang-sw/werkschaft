@@ -446,7 +446,14 @@
       }
     },
     "261221-chore-retire-dead-pi-config-keys": {
-      "registered_at": "2026-12-21T02:45:29Z"
+      "registered_at": "2026-12-21T02:45:29Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-21T03:18:44Z"
+      }
     }
   }
 }
