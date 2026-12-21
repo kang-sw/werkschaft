@@ -654,7 +654,9 @@ func (c *conv) replayDone(lost bool) {
 func (c *conv) recoveryFailed(reason string) {
 	text := "Worker recovery failed: " + reason
 	c.setStatus(func() { c.turn = false; c.lastErr = text })
-	if c.rec.TurnOpen {
+	// A retained DurableTurn resumes after serving; failing it here
+	// would discard the journaled input processGone/processEnded keep.
+	if c.rec.TurnOpen && c.rec.DurableTurn == nil {
 		c.settleOrRetry(TurnFailed, text, c.turnMark)
 	}
 	hadProc := c.proc != nil

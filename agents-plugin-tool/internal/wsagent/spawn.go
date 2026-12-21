@@ -1073,9 +1073,13 @@ func (r *Runner) worktreeNudge(rec Record) string {
 
 // interrupted settles the turn a daemon's exit cut off, which the record
 // still marks open; the loop calls it once, when the record is loaded.
+// A retained DurableTurn is not settled here: process loss must not
+// fabricate a terminal result or discard the journaled input, which
+// resumes through resumeDurableTurn after serving instead (the
+// processEnded TurnFailed guard makes the same distinction).
 func (c *conv) interrupted() {
 	c.clearReplayTurn()
-	if c.closed || !c.rec.TurnOpen {
+	if c.closed || !c.rec.TurnOpen || c.rec.DurableTurn != nil {
 		return
 	}
 	status, reason := TurnInterrupted, "the dashboard daemon exited while the turn ran"

@@ -117,3 +117,25 @@ func TestDashboardPublishesAfterWorkerRejoinBeforeClosedPresentation(t *testing.
 		return true
 	})
 }
+
+// TestInterruptedPreservesRetainedDurableTurn pins the process-loss guard
+// the cutover settlement relies on: interrupted() settles an ordinary open
+// turn but never fabricates a terminal result for a retained DurableTurn,
+// whose journaled input resumes through resumeDurableTurn instead.
+func TestInterruptedPreservesRetainedDurableTurn(t *testing.T) {
+	t.Parallel()
+	c, _ := restoreQueuedMailWorker(t, ProcessDurable, Record{
+		ReplyID: "worker", WSKey: "worker-key", Root: t.TempDir(), Backend: "worker",
+		Parent: &leadParent, TurnOpen: true, TurnMark: 1,
+		DurableTurn: &durableTurnInput{ID: "running", Text: "initial"},
+	})
+	c.interrupted()
+	if !c.rec.TurnOpen || c.rec.DurableTurn == nil || c.rec.DurableTurn.ID != "running" {
+		t.Fatalf("interrupted settled retained durable input: %+v", c.rec)
+	}
+	c.update(func(rec *Record) { rec.DurableTurn = nil })
+	c.interrupted()
+	if c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Result.Status != TurnInterrupted {
+		t.Fatalf("ordinary open turn not interrupted after durable cleared: %+v last=%+v", c.rec, c.rec.LastTurn)
+	}
+}

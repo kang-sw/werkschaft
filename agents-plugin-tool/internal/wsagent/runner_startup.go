@@ -163,6 +163,16 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		}
 	}
 	r.serving = serving
+	if r.shardStartupDone == nil {
+		r.shardStartupDone = make(chan struct{})
+	} else {
+		select {
+		case <-r.shardStartupDone:
+			r.shardStartupDone = make(chan struct{})
+		default:
+		}
+	}
+	shardStartupDone := r.shardStartupDone
 	r.startupMu.Unlock()
 	if notify != nil {
 		r.notify = notify
@@ -450,6 +460,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		// No holder to wait for.
 		r.markScanned()
 		r.finishMCPRejoin()
+		close(shardStartupDone)
 		return
 	}
 	r.wg.Add(1)
@@ -477,6 +488,12 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		// Stay in the joined startup goroutine. A partial pass can restore
 		// attached workers, but cannot settle absent children. Retry only
 		// shard discovery, with backoff for inaccessible generations.
+		// Non-split hosts have no shard pass: the barrier is already met.
+		if shardsDone == nil {
+			close(shardStartupDone)
+			return
+		}
+		defer close(shardStartupDone)
 		for delay := time.Second; shardsDone != nil; delay = min(delay*2, 30*time.Second) {
 			select {
 			case <-r.quit:
