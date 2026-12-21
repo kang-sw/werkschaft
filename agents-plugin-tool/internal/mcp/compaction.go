@@ -30,9 +30,7 @@ func isCompactionTuneKey(key string) bool {
 	// user's config may hold; registration data does not rename a stored key
 	// (TestCompactionConfigGetTuneAndLegacy).
 	case "claude.compaction_advisory_enabled",
-		"claude.compaction_advisory_percent",
-		"pi.compaction_advisory_percent",
-		"pi.compaction_hard_percent":
+		"claude.compaction_advisory_percent":
 		return true
 	}
 	return false
@@ -133,14 +131,7 @@ func (s *Server) compactionValue(r *wsconfig.Resolver, key, item, harness string
 	return resolveCompactionValue(r, key, item, harness, s.agentBackends()...)
 }
 func resolveCompactionValue(r *wsconfig.Resolver, key, item, harness string, registries ...map[string]wsagent.BackendRegistration) (wsconfig.ResolvedValue, string, error) {
-	p := wsagent.BuiltinCompaction(harness)
-	for _, regs := range registries {
-		if reg, ok := regs[harness]; ok {
-			p = reg.CompactionProtocol()
-			break
-		}
-	}
-	rv, answered, err := r.Compaction(key, item, harness, p.LegacyKey(item))
+	rv, answered, err := r.Compaction(key, item, harness)
 	if err == nil && item == wsconfig.ItemCompactionLeadMode {
 		rv.Value = wsagent.EffectiveLeadCompactionMode(harness, rv.Value, registries...)
 	}

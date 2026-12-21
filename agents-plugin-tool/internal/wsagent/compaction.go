@@ -829,7 +829,7 @@ func (c *conv) configuredWorkerCompactionMode(rec Record) string {
 	var raw string
 	if !WorkerCompactionWSOnly(rec.Backend, c.r.opts.Backends) {
 		resolver := c.compactionResolver(rec)
-		if value, _, err := resolver.Compaction(rec.WSKey, wsconfig.ItemCompactionWorkerMode, rec.Backend, ""); err == nil {
+		if value, _, err := resolver.Compaction(rec.WSKey, wsconfig.ItemCompactionWorkerMode, rec.Backend); err == nil {
 			raw = value.Value
 		}
 	}
@@ -877,7 +877,7 @@ func (c *conv) configuredLeadCompactionMode(rec Record) string {
 	var raw string
 	if !LeadCompactionWSOnly(rec.Backend, c.r.opts.Backends) {
 		resolver := c.compactionResolver(rec)
-		if value, _, err := resolver.Compaction(rec.WSKey, wsconfig.ItemCompactionLeadMode, rec.Backend, ""); err == nil {
+		if value, _, err := resolver.Compaction(rec.WSKey, wsconfig.ItemCompactionLeadMode, rec.Backend); err == nil {
 			raw = value.Value
 		}
 	}
@@ -919,7 +919,7 @@ func (c *conv) loadCompactionThresholds() {
 		to   *wsconfig.Threshold
 	}{{"advisory", &c.compactAdvisory}, {"hard", &c.compactHard}} {
 		key := "compaction." + role + "_" + slot.name
-		v, _, err := r.Compaction(c.rec.WSKey, key, c.rec.Backend, p.LegacyKey(key))
+		v, _, err := r.Compaction(c.rec.WSKey, key, c.rec.Backend)
 		if err == nil {
 			*slot.to, err = wsconfig.ParseThreshold(v.Value)
 		}

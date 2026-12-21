@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -233,4 +234,112 @@ func TestConfigListHiddenDiscoveryPreservesRAMSnapshotUnderConcurrency(t *testin
 		}()
 	}
 	wg.Wait()
+}
+
+func TestConfigListRetiredPiKeysHiddenButPreserved(t *testing.T) {
+	f := roleRenderFixture(t)
+	opts := f.s.sessionConfigOptions(f.leadKey)
+	r := wsconfig.NewResolver(opts, builtinConfigDefaults(), nil, nil)
+	retired := map[string]string{
+		"pi.dashboard_enabled":           "false",
+		"pi.compaction_advisory_percent": "42%",
+		"dashboard.pi_spawn_enabled":     "false",
+	}
+	for key, value := range retired {
+		if err := r.Set(key, value, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.SetStructured("pi.structured_sample", json.RawMessage(`{"retired":true}`), wsconfig.ScopeGlobal); err != nil {
+		t.Fatal(err)
+	}
+	globalPath, err := wsconfig.GlobalPath(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(globalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"json", "text"} {
+		resp := keyedCall(t, f.s, 160, f.leadKey, "config.list", map[string]any{"format": format})
+		if toolIsError(t, resp) {
+			t.Fatal(toolText(t, resp))
+		}
+		out := toolText(t, resp)
+		if !strings.Contains(out, "workflow.lang") {
+			t.Fatalf("config.list sentinel workflow.lang missing in %s output:\n%s", format, out)
+		}
+		for key := range retired {
+			if strings.Contains(out, key) {
+				t.Fatalf("retired key %s leaked in %s output: %s", key, format, out)
+			}
+		}
+		if strings.Contains(out, "pi.structured_sample") || strings.Contains(out, `"retired":true`) {
+			t.Fatalf("retired structured key leaked in %s output: %s", format, out)
+		}
+		if format == "json" {
+			var view wsconfig.View
+			if err := json.Unmarshal([]byte(out), &view); err != nil {
+				t.Fatal(err)
+			}
+			for key := range retired {
+				if _, ok := view.Config.Overrides[key]; ok {
+					t.Fatalf("retired key %s in Config.Overrides", key)
+				}
+			}
+			if _, ok := view.Config.StructuredOverrides["pi.structured_sample"]; ok {
+				t.Fatal("retired structured key in Config.StructuredOverrides")
+			}
+			for _, row := range view.ResolvedOverrides {
+				if isRetiredConfigKey(row.Key) {
+					t.Fatalf("retired key %s in ResolvedOverrides", row.Key)
+				}
+			}
+		}
+	}
+	// Resolver reads still return the stored retired values.
+	for key, want := range retired {
+		if v, err := r.Get(f.leadKey, key); err != nil || v.Value != want {
+			t.Fatalf("Get(%s) = (%+v, %v), want %s", key, v, err, want)
+		}
+	}
+	// config.list and refused tunes leave the file bytes identical.
+	for key := range retired {
+		resp := keyedCall(t, f.s, 161, f.leadKey, "config.tune", map[string]any{"key": key, "value": "true"})
+		if !toolIsError(t, resp) {
+			t.Fatalf("config.tune accepted retired key %s: %s", key, toolText(t, resp))
+		}
+	}
+	after, err := os.ReadFile(globalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("global config bytes changed by list/refused tune:\nbefore: %s\nafter:  %s", before, after)
+	}
+	// An unrelated accepted write preserves retired entries/values through
+	// the existing writer (JSON re-serialization is allowed).
+	if err := r.Set("workflow.lang", "en", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(globalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg wsconfig.Config
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range retired {
+		if cfg.Overrides[key] != want {
+			t.Fatalf("unrelated write lost retired key %s: got %q want %q", key, cfg.Overrides[key], want)
+		}
+		if v, err := r.Get(f.leadKey, key); err != nil || v.Value != want {
+			t.Fatalf("Get(%s) after unrelated write = (%+v, %v)", key, v, err)
+		}
+	}
+	if _, ok := cfg.StructuredOverrides["pi.structured_sample"]; !ok {
+		t.Fatal("unrelated write lost retired structured key")
+	}
 }

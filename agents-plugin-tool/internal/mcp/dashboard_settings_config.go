@@ -62,9 +62,6 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 			rule.Decode = key.parse
 			rule.NoRepo, rule.NoSession = dashboardAdapterReadLimits(key.Key)
 		}
-		if rule.Compaction {
-			rule.LegacyKey = func(harness string) string { return wsagent.BuiltinCompaction(harness).LegacyKey(entry.Key) }
-		}
 		if entry.Key == wsconfig.ItemCompactionWorkerMode {
 			rule.ValidateHarnessValue = func(harness, value string) error {
 				return validateCompactionWorkerModeTarget(entry.Key, harness, value)

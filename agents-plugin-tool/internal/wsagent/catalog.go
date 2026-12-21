@@ -155,8 +155,6 @@ type CompactionProtocol struct {
 	// CompactEnd notification.
 	CommandEndConfirms bool
 	PromptPersists     bool
-	LegacyAdvisory     string
-	LegacyHard         string
 	AdvisoryEnabled    string
 }
 
@@ -164,17 +162,6 @@ type CompactionProtocol struct {
 // completion signal (either explicit wire events or descriptor usage-drop).
 func (p CompactionProtocol) DetectsLifecycle() bool {
 	return p.Lifecycle || (p.UsageDropRatio > 0 && p.UsageDropRatio < 1)
-}
-
-// LegacyKey returns only the matching lead migration key.
-func (p CompactionProtocol) LegacyKey(key string) string {
-	switch key {
-	case "compaction.lead_advisory":
-		return p.LegacyAdvisory
-	case "compaction.lead_hard":
-		return p.LegacyHard
-	}
-	return ""
 }
 
 type HarnessProfile struct {

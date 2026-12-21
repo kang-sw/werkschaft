@@ -3,14 +3,13 @@ package wsconfigservice_test
 import (
 	"testing"
 
-	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
 )
 
 func TestCompactionHostedClaudeProvenance(t *testing.T) {
 	const key = "compaction.lead_advisory"
-	catalog, err := wsconfigservice.NewCatalog([]wsconfigservice.Rule{{Key: key, Default: wsconfig.CompactionDefaults[key], Compaction: true, Harnesses: []string{"claude"}, LegacyKey: func(h string) string { return wsagent.BuiltinCompaction(h).LegacyKey(key) }}})
+	catalog, err := wsconfigservice.NewCatalog([]wsconfigservice.Rule{{Key: key, Default: wsconfig.CompactionDefaults[key], Compaction: true, Harnesses: []string{"claude"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
