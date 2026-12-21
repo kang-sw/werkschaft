@@ -96,9 +96,34 @@ test('construction: real package list shapes the payload, nsh, json sidecar and 
     assert.equal(section(lines, 'Section "Uninstall"', 'SectionEnd')[1], forced,
       variant + ' Uninstall section forces exact baked root first');
     assert.ok(code.includes('RequestExecutionLevel user'), variant + ' stays unelevated');
-    for (const re of [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/,
-      /\bDeleteReg(?:Key|Value)\b/, /nsExec::/, /taskkill/, /tasklist/, /\/REBOOTOK/, /^Exec\s/m]) {
+    // Process commands: only the real-kill variant keeps the three real
+    // ExecToStack lines (exact-tasklist/taskkill exception); every other
+    // variant stubs just those command lines with the fixture Push pair
+    // and carries no process-command text at all.
+    const processRe = variant === 'real-kill'
+      ? [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/, /\bDeleteReg(?:Key|Value)\b/, /\/REBOOTOK/, /^Exec\s/m]
+      : [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/, /\bDeleteReg(?:Key|Value)\b/, /nsExec::/, /taskkill/, /tasklist/, /\/REBOOTOK/, /^Exec\s/m];
+    for (const re of processRe) {
       assert.ok(!re.test(code), variant + ' must not contain ' + re);
+    }
+    if (variant === 'real-kill') {
+      assert.deepEqual(lines.filter(line => line.includes('nsExec::ExecToStack')), [
+        'nsExec::ExecToStack /TIMEOUT=5000 \'"$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq __ws_no_such_image_7c41d9e2__.exe"\'',
+        'nsExec::ExecToStack /TIMEOUT=5000 \'"$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq ${MAINBINARYNAME}"\'',
+        'nsExec::ExecToStack /TIMEOUT=10000 \'"$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}\''
+      ], 'real-kill keeps all three exact process commands');
+      assert.ok(!src.includes('fixture-no-match'), 'real-kill carries no fixture stub');
+      assert.ok(!code.includes('!define MAINBINARYNAME "werkschaft-desktop.exe"'),
+        'real-kill drops the production image default');
+      assert.ok(code.includes('!if "${MAINBINARYNAME}" != "' + h.realKillImage + '"'),
+        'real-kill compile-time guard pins pid-unique image ' + h.realKillImage);
+      assert.match(h.realKillImage, /^werkschaft-close-test-\d+\.exe$/, 'pid-unique test image');
+      assert.notEqual(h.realKillImage, 'werkschaft-desktop.exe');
+      assert.match(h.realKillDaemonImage, /^werkschaft-close-daemon-\d+\.exe$/, 'pid-unique daemon image');
+    } else {
+      const stubAt = lines.map((line, index) => line === 'Push "fixture-no-match"' ? index : -1).filter(index => index >= 0);
+      assert.equal(stubAt.length, 3, variant + ' stubs exactly three command lines');
+      for (const at of stubAt) assert.equal(lines[at + 1], 'Push "0"', variant + ' stub pushes 0 exit after fixture output');
     }
     const macroAt = src.indexOf('!macro CreateAppShortcut LINK');
     assert.ok(macroAt >= 0 && !/CreateShortcut\s/.test(src.slice(macroAt, src.indexOf('!macroend', macroAt))),
@@ -131,6 +156,21 @@ test('construction: asserted substitutions fail loud on drift, unknown variant o
   // `$` would be NSIS-interpolated inside the quoted baked root.
   assert.throws(() => harness.transformBridgeSource(PROD,
     { installRoot: 'C:\\Fixture\\$INSTDIR', variant: 'base' }), /fixture install root/);
+  // Real-kill override must be pid-unique shaped: the production image
+  // (or any other name) is rejected at transform time, and an explicit
+  // valid pid name lands verbatim in the compile-time guard.
+  assert.throws(() => harness.transformBridgeSource(PROD,
+    { installRoot: 'C:\\Fixture\\Werkschaft', variant: 'real-kill', mainBinaryName: 'werkschaft-desktop.exe' }), /pid-unique/);
+  assert.throws(() => harness.transformBridgeSource(PROD,
+    { installRoot: 'C:\\Fixture\\Werkschaft', variant: 'real-kill', mainBinaryName: 'other.exe' }), /pid-unique/);
+  const explicit = harness.transformBridgeSource(PROD,
+    { installRoot: 'C:\\Fixture\\Werkschaft', variant: 'real-kill', mainBinaryName: 'werkschaft-close-test-99999.exe' });
+  assert.ok(codeOf(explicit).includes('!if "${MAINBINARYNAME}" != "werkschaft-close-test-99999.exe"'),
+    'explicit pid-unique image pinned in guard');
+  const derived = harness.transformBridgeSource(PROD,
+    { installRoot: 'C:\\Fixture\\Werkschaft', variant: 'real-kill' });
+  assert.ok(codeOf(derived).includes('!if "${MAINBINARYNAME}" != "' + harness.realKillImageName(process.pid) + '"'),
+    'derived pid-unique image pinned in guard');
 });
 
 test('catalog: every native control and fault exists exactly once, bounded by suiteBudgetMs', () => {
@@ -140,7 +180,7 @@ test('catalog: every native control and fault exists exactly once, bounded by su
     'engine-abort-passive', 'engine-abort-silent', 'rollback-partial-move',
     'failed-restore-retention', 'lock-nonempty', 'lock-held', 'lock-held-uninstall',
     'committed-sweep-next-install', 'committed-sweep-uninstall',
-    'committed-locked-next-install', 'committed-locked-uninstall',
+    'committed-locked-next-install', 'committed-locked-uninstall', 'real-kill',
   ]);
   for (const scenario of harness.SCENARIOS) {
     assert.ok(harness.VARIANTS.includes(scenario.variant), scenario.name + ' variant');
@@ -158,6 +198,8 @@ test('catalog: every native control and fault exists exactly once, bounded by su
   assert.equal(byName['committed-locked-next-install'].mode, 'passive');
   assert.equal(byName['committed-locked-uninstall'].variant, 'base');
   assert.equal(byName['committed-locked-uninstall'].mode, 'silent');
+  assert.equal(byName['real-kill'].variant, 'real-kill');
+  assert.equal(byName['real-kill'].mode, 'passive');
   // Process bounds come from the shared testwait suite budget, never literals.
   assert.equal(harness.PROCESS_TIMEOUT_MS, suiteBudgetMs());
 });
@@ -233,11 +275,16 @@ test('ordering: commit marker is flushed then published last; sweep proves eligi
 test('boundaries: production mutations stay inside owned roots, typed checks reject reparse points', () => {
   const MUTATION = /^(Delete|RMDir|Rename|CreateDirectory|FileOpen|WriteUninstaller|SetOutPath|CreateShortcut)\b/;
   const ALLOWED = /\$(INSTDIR|WSStageDir|WSBackupDir|WSCheckPath|WSRenameSrc|WSRenameDst|WSDeletePath|WSMarkerTmp|WSMarkerPath|WSPath|WSCleanBase|R2|R6)\b/;
+  // The one approved filesystem exception: the close-failure diagnostic
+  // overwrite-mode write, exactly this line and no other $TEMP use.
+  const TEMP_LOG_OPEN = 'FileOpen $R0 "$TEMP\\werkschaft-install-close.log" w';
   for (const line of CODE) {
     if (!MUTATION.test(line)) continue;
     const shortcut = /PRODUCTNAME\}\.lnk"$/.test(line) && /\$(SMPROGRAMS|DESKTOP)\\/.test(line);
-    assert.ok(ALLOWED.test(line) || shortcut, 'mutation outside owned roots: ' + line);
+    assert.ok(ALLOWED.test(line) || shortcut || line === TEMP_LOG_OPEN, 'mutation outside owned roots: ' + line);
   }
+  assert.deepEqual(CODE.filter(line => line.includes('$TEMP')), [TEMP_LOG_OPEN],
+    'only the exact diagnostic-log overwrite open may touch $TEMP');
   // The allowed variable roots are themselves assigned only from owned roots.
   for (const expected of [
     'StrCpy $R2 "$INSTDIR\\$R1"',
@@ -252,7 +299,8 @@ test('boundaries: production mutations stay inside owned roots, typed checks rej
   assert.ok(typed.some(line => line.includes('GetFileAttributesW')), 'typed check reads attributes');
   assert.ok(typed.some(line => line.includes('& 1024')), 'typed check rejects reparse points');
   const CODE_TEXT = CODE.join('\n');
-  assert.doesNotMatch(CODE_TEXT, /\$TEMP|\$APPDATA|\$PROFILE|daemon-stages/);
+  assert.doesNotMatch(CODE_TEXT, /\$APPDATA|\$PROFILE|daemon-stages/);
+  assert.doesNotMatch(CODE_TEXT, /\$TEMP(?!\\werkschaft-install-close\.log)/, 'no $TEMP use beyond the diagnostic log path');
   // Registry surface stays HKCU uninstall/manufacturer keys only.
   const regLines = CODE.filter(line => /\b(WriteReg|DeleteReg)/.test(line));
   assert.ok(regLines.length > 0);
@@ -318,9 +366,59 @@ test('native harness: external uninstall copy, raw _?=, quoting split and locked
   assert.ok(!src.includes('bounded('), 'no bounded() timer wrapper remains');
   assert.ok(!/setTimeout\s*\(/.test(src), 'no manual timer in native harness');
   assert.ok(!src.includes('clearTimeout'), 'no manual timer cleanup in native harness');
-  assert.equal(src.split('timeout: PROCESS_TIMEOUT_MS').length - 1, 4, 'runProcess, uninstall and both holders carry the suite-budget spawn timeout');
+  assert.equal(src.split('timeout: PROCESS_TIMEOUT_MS').length - 1, 5, 'runProcess, uninstall, both holders and the real-kill parent carry the suite-budget spawn timeout');
   // stopChild: skip a child that already signalled exit, and attach the
   // 'close' listener BEFORE kill so a racing exit cannot be missed.
   assert.match(src, /if \(child\.exitCode !== null \|\| child\.signalCode !== null\)/, 'stopChild skips already-signalled exit');
   assert.match(src, /const closed = once\(child, 'close'\);\s*child\.kill\(\);\s*await closed;/, 'stopChild attaches close listener before kill');
+  // Real-kill tree: copied-node parent spawns a same-image child via its
+  // own process.execPath plus a differently named daemon sibling, all
+  // causal-ready on the harness-held socket (waitUntil, no parent pipe
+  // liveness), with deterministic cleanup in finally and daemon
+  // survival asserted after parent+child socket close.
+  assert.ok(src.includes('spawnRealKillTree'), 'real-kill tree spawner');
+  assert.ok(src.includes('cleanupRealKillTree'), 'real-kill deterministic cleanup');
+  assert.ok(src.includes("spawnRole(process.execPath,'child')"), 'same-image child via parent process.execPath');
+  assert.ok(src.includes("spawnRole(process.env.WS_BRIDGE_KILL_DAEMON_EXE,'daemon')"), 'daemon sibling from copied daemon exe');
+  assert.ok(src.includes('net.createServer'), 'harness-held local socket server');
+  assert.ok(src.includes('waitUntil'), 'waitUntil causal waits');
+  assert.ok(src.includes("installTree.daemonAlive()"), 'daemon survival after install close');
+  assert.ok(src.includes("uninstallTree.daemonAlive()"), 'daemon survival after uninstall close');
+  assert.ok(src.includes("ctx.install('real-kill', ['/P'])"), 'real-kill /P install phase');
+  assert.ok(!src.includes("taskkill.exe\" /T"), 'no tree-kill flag anywhere in the harness');
+  // Installer/uninstaller (and makensis) run with TMP/TEMP isolated in
+  // the fixture temp dir, so a diagnostic-log failure can never
+  // overwrite the user log; the close log name is pinned in one place.
+  assert.ok(src.includes('TMP: h.fixtureTemp'), 'isolated TMP');
+  assert.ok(src.includes('TEMP: h.fixtureTemp'), 'isolated TEMP');
+  assert.ok(src.includes("'werkschaft-install-close.log'"), 'diagnostic log name pinned');
+  // Makensis safety + zero-warning gate live in the exported helpers.
+  assert.ok(src.includes("'/DMAINBINARYNAME=' + h.realKillImage"), 'pid-unique define built from harness image');
+  assert.ok(src.includes('findMakensisWarning'), 'warning rejection helper');
+  assert.ok(src.includes('r.stdout'), 'warnings captured from stdout too');
+});
+
+test('real-kill compile: pid-unique /D immediately before script; makensis warnings rejected from stdout', (t) => {
+  const base = tmp(t);
+  const h = harness.buildHarness(base);
+  const outFile = path.join(base, 'real-kill-setup.exe');
+  const args = harness.buildMakensisArgs(h, 'real-kill', outFile);
+  assert.equal(args[args.length - 2], '/DMAINBINARYNAME=' + h.realKillImage,
+    'define immediately before the script');
+  assert.equal(args[args.length - 1], h.scripts['real-kill'], 'script path last');
+  assert.equal(args.filter(arg => arg.indexOf('/DMAINBINARYNAME=') === 0).length, 1, 'exactly one define');
+  assert.notEqual(h.realKillImage, 'werkschaft-desktop.exe', 'never the production image');
+  for (const variant of harness.VARIANTS) {
+    if (variant === 'real-kill') continue;
+    const other = harness.buildMakensisArgs(h, variant, outFile);
+    assert.ok(!other.some(arg => arg.indexOf('/DMAINBINARYNAME=') === 0), variant + ' carries no override');
+    assert.equal(other[other.length - 1], h.scripts[variant], variant + ' script last');
+  }
+  // Warnings on either stream fail; clean makensis chatter passes.
+  assert.ok(harness.findMakensisWarning('Processing script ...\nWarning: command line '), 'stdout warning detected');
+  assert.ok(harness.findMakensisWarning('error text\nwarning #4210: unused'), 'stderr-style warning detected');
+  assert.equal(harness.findMakensisWarning('Processing script...\nOutput: "setup.exe"\n'), null, 'clean output passes');
+  assert.equal(harness.findMakensisWarning(''), null, 'empty output passes');
+  assert.ok(harness.fixtureEnv(h).TMP === h.fixtureTemp && harness.fixtureEnv(h).TEMP === h.fixtureTemp,
+    'fixture env isolates both TMP and TEMP');
 });
