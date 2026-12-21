@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -142,4 +143,83 @@ func statHolderCutoverRegular(path string) (holderCutoverStamp, bool, error) {
 
 func sameHolderCutoverStamp(a, b holderCutoverStamp) bool {
 	return a.id == b.id && a.size == b.size && a.mod.Equal(b.mod)
+}
+
+// holderCutoverAncestors pins the identity of the two directories above a
+// point-read registration (sessions/ and sessions/<reply-id>/). A symlink at
+// either level, or a swapped directory, changes the identity or fails the
+// Lstat check, so a read or repair through them can be refused before it
+// follows the link outside the dashboard directory.
+type holderCutoverAncestors struct {
+	sessionsID wsstate.FileID
+	sessionID  wsstate.FileID
+}
+
+func statHolderCutoverDir(path string) (wsstate.FileID, bool, error) {
+	info, err := wsstate.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return wsstate.FileID{}, false, nil
+	}
+	if err != nil {
+		return wsstate.FileID{}, false, fmt.Errorf("unreadable: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return wsstate.FileID{}, false, errors.New("unsafe: symbolic link")
+	}
+	if !info.IsDir() {
+		return wsstate.FileID{}, false, errors.New("not a directory")
+	}
+	stamp, err := wsstate.StatPath(path)
+	if err != nil {
+		return wsstate.FileID{}, false, fmt.Errorf("unreadable: %w", err)
+	}
+	if stamp.ID == (wsstate.FileID{}) {
+		return wsstate.FileID{}, false, errors.New("directory identity is unavailable")
+	}
+	return stamp.ID, true, nil
+}
+
+// statHolderCutoverAncestors verifies sessions/ and sessions/<id>/ are
+// non-symlink directories and returns their identities. exists is false when
+// either directory is missing (no registration can exist below it).
+func statHolderCutoverAncestors(dir, id string) (holderCutoverAncestors, bool, error) {
+	if !ValidReplyID(id) {
+		return holderCutoverAncestors{}, false, errors.New("invalid reply-id")
+	}
+	sessionsID, exists, err := statHolderCutoverDir(filepath.Join(dir, sessionsDirName))
+	if err != nil || !exists {
+		return holderCutoverAncestors{}, exists, err
+	}
+	sessionID, exists, err := statHolderCutoverDir(SessionDir(dir, id))
+	if err != nil || !exists {
+		return holderCutoverAncestors{}, exists, err
+	}
+	return holderCutoverAncestors{sessionsID: sessionsID, sessionID: sessionID}, true, nil
+}
+
+// verifyHolderCutoverAncestors re-stats the point path and requires the same
+// directory identities captured before a read or repair.
+func verifyHolderCutoverAncestors(dir, id string, want holderCutoverAncestors) error {
+	got, exists, err := statHolderCutoverAncestors(dir, id)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return errors.New("registration directory is missing")
+	}
+	if got != want {
+		return errors.New("registration directory changed while reading")
+	}
+	return nil
+}
+
+// validateHolderCutoverRegistrationSchema rejects registration evidence this
+// build cannot interpret. Schema 0 (absent) and the current version are
+// readable; anything newer or negative is future/malformed data and stays
+// corrupt on both the complete-index and fallback paths.
+func validateHolderCutoverRegistrationSchema(id string, version int) error {
+	if version < 0 || version > registrationSchemaVersion {
+		return fmt.Errorf("%w: registration %s has future schema_version %d", errHolderCutoverCorrupt, id, version)
+	}
+	return nil
 }

@@ -131,6 +131,9 @@ func classifyHolderCutoverCandidate(dir string, cand wsmeta.HolderCutoverCandida
 		if err := json.Unmarshal(cand.Record, &entry.rec); err != nil {
 			return entry, false, fmt.Errorf("%w: agent record %s is malformed", errHolderCutoverCorrupt, id)
 		}
+		if entry.rec.SchemaVersion < 0 || entry.rec.SchemaVersion > wsmeta.SchemaVersion {
+			return entry, false, fmt.Errorf("%w: agent record %s has future schema_version %d", errHolderCutoverCorrupt, id, entry.rec.SchemaVersion)
+		}
 		if entry.rec.ReplyID != id {
 			return entry, false, fmt.Errorf("%w: agent record %s has a mismatched reply-id", errHolderCutoverCorrupt, id)
 		}
@@ -154,6 +157,9 @@ func classifyHolderCutoverCandidate(dir string, cand wsmeta.HolderCutoverCandida
 		}
 		if entry.reg.ReplyID == "" || entry.reg.ReplyID != id {
 			return entry, false, fmt.Errorf("%w: registration %s has a mismatched reply-id", errHolderCutoverCorrupt, id)
+		}
+		if err := validateHolderCutoverRegistrationSchema(id, entry.reg.SchemaVersion); err != nil {
+			return entry, false, err
 		}
 		entry.hasReg = true
 	}
@@ -224,16 +230,67 @@ func classifyHolderCutoverCandidate(dir string, cand wsmeta.HolderCutoverCandida
 	return entry, false, nil
 }
 
+// freshHolderCutoverRegistration point-reads one candidate's registration
+// from disk (the complete-index path discards the advisory index clone).
+// The read is safeguarded before and after: sessions/ and the session
+// directory must be non-symlink directories with unchanged identities, the
+// registration must be a bounded regular non-symlink file with an unchanged
+// stamp after the read, and future-schema evidence is corrupt. Errors name
+// only the reply-id and the refusal class; registration contents (including
+// unknown members that may hold capabilities) never surface in them.
 func freshHolderCutoverRegistration(dir, id string) (holderCutoverRegistration, bool, error) {
+	if !ValidReplyID(id) {
+		return holderCutoverRegistration{}, false, fmt.Errorf("%w: registration has an invalid reply-id", errHolderCutoverCorrupt)
+	}
+	ancestors, dirsExist, err := statHolderCutoverAncestors(dir, id)
+	if err != nil {
+		return holderCutoverRegistration{}, false, fmt.Errorf("%w: registration %s is unsafe: %v", errHolderCutoverCorrupt, id, err)
+	}
+	if !dirsExist {
+		return holderCutoverRegistration{}, false, nil
+	}
+	path := RegistrationPath(dir, id)
+	before, exists, err := statHolderCutoverRegular(path)
+	if err != nil {
+		return holderCutoverRegistration{}, false, fmt.Errorf("%w: registration %s is unsafe: %v", errHolderCutoverCorrupt, id, err)
+	}
+	if !exists {
+		return holderCutoverRegistration{}, false, nil
+	}
+	if before.size > holderCutoverRecordLimit {
+		return holderCutoverRegistration{}, false, fmt.Errorf("%w: registration %s is malformed: exceeds size limit", errHolderCutoverCorrupt, id)
+	}
 	reg, err := ReadRegistrationFresh(dir, id)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return holderCutoverRegistration{}, false, nil
-		}
-		if errors.Is(err, errRegistrationMismatch) {
+		switch {
+		case errors.Is(err, errRegistrationMismatch):
 			return holderCutoverRegistration{}, false, fmt.Errorf("%w: registration %s has a mismatched reply-id", errHolderCutoverCorrupt, id)
+		case errors.Is(err, fs.ErrNotExist):
+			return holderCutoverRegistration{}, false, fmt.Errorf("%w: registration %s is unstable: disappeared while reading", errHolderCutoverCorrupt, id)
+		default:
+			var syntaxErr *json.SyntaxError
+			var typeErr *json.UnmarshalTypeError
+			if errors.As(err, &syntaxErr) || errors.As(err, &typeErr) {
+				return holderCutoverRegistration{}, false, fmt.Errorf("%w: registration %s is malformed", errHolderCutoverCorrupt, id)
+			}
+			return holderCutoverRegistration{}, false, fmt.Errorf("%w: registration %s is unreadable", errHolderCutoverCorrupt, id)
 		}
-		return holderCutoverRegistration{}, false, fmt.Errorf("%w: registration %s is unreadable: %v", errHolderCutoverCorrupt, id, err)
+	}
+	if err := verifyHolderCutoverAncestors(dir, id, ancestors); err != nil {
+		return holderCutoverRegistration{}, false, fmt.Errorf("%w: registration %s is unsafe: %v", errHolderCutoverCorrupt, id, err)
+	}
+	after, exists, err := statHolderCutoverRegular(path)
+	if err != nil {
+		return holderCutoverRegistration{}, false, fmt.Errorf("%w: registration %s is unsafe: %v", errHolderCutoverCorrupt, id, err)
+	}
+	if !exists || !sameHolderCutoverStamp(before, after) {
+		return holderCutoverRegistration{}, false, fmt.Errorf("%w: registration %s is unstable: changed while reading", errHolderCutoverCorrupt, id)
+	}
+	if err := validateHolderCutoverRegistrationSchema(id, reg.SchemaVersion); err != nil {
+		return holderCutoverRegistration{}, false, err
+	}
+	if reg.ReplyID != id {
+		return holderCutoverRegistration{}, false, fmt.Errorf("%w: registration %s has a mismatched reply-id", errHolderCutoverCorrupt, id)
 	}
 	return holderCutoverRegistration{
 		SchemaVersion: reg.SchemaVersion, ReplyID: reg.ReplyID, Hosted: reg.Hosted,
@@ -297,7 +354,7 @@ func (p holderRecordPlan) reconcileRegistrations(dir string, logw io.Writer) err
 		if codes == "" {
 			codes = "registration_repair"
 		}
-		raw, exists, err := readHolderCutoverRegistrationRaw(dir, rep.id)
+		raw, stamp, ancestors, exists, err := readHolderCutoverRegistrationRaw(dir, rep.id)
 		if err != nil {
 			return fmt.Errorf("holder cutover reconcile registration %s: %w", rep.id, err)
 		}
@@ -315,6 +372,9 @@ func (p holderRecordPlan) reconcileRegistrations(dir string, logw io.Writer) err
 		}
 		if typed.ReplyID != rep.id {
 			return fmt.Errorf("%w: registration %s has a mismatched reply-id", errHolderCutoverCorrupt, rep.id)
+		}
+		if err := validateHolderCutoverRegistrationSchema(rep.id, typed.SchemaVersion); err != nil {
+			return err
 		}
 		actions := []string{}
 		if typed.HostPID != 0 {
@@ -364,7 +424,7 @@ func (p holderRecordPlan) reconcileRegistrations(dir string, logw io.Writer) err
 		if notifyReg.ReplyID == "" {
 			notifyReg.ReplyID = rep.id
 		}
-		if err := writeHolderCutoverRegistrationRaw(dir, rep.id, newRaw, notifyReg); err != nil {
+		if err := writeHolderCutoverRegistrationRaw(dir, rep.id, newRaw, notifyReg, stamp, ancestors); err != nil {
 			return fmt.Errorf("holder cutover reconcile registration %s: %w", rep.id, err)
 		}
 		fmt.Fprintf(logw, "holder-cutover reconcile: reply_id=%s reasons=%s action=%s result=repaired\n", rep.id, codes, strings.Join(actions, ","))
@@ -372,37 +432,83 @@ func (p holderRecordPlan) reconcileRegistrations(dir string, logw io.Writer) err
 	return nil
 }
 
-func readHolderCutoverRegistrationRaw(dir, id string) ([]byte, bool, error) {
+// readHolderCutoverRegistrationRaw reads one registration for post-floor
+// repair under the same point-path safeguards as the fresh planning read:
+// verified non-symlink ancestors pinned by identity before and after, a
+// bounded regular non-symlink file, and an unchanged file stamp after the
+// read. It also returns that stamp and the ancestor identities so the
+// paired write can refuse any swap that lands after planning or after this
+// read. A missing ancestor directory or file reports exists=false.
+func readHolderCutoverRegistrationRaw(dir, id string) ([]byte, holderCutoverStamp, holderCutoverAncestors, bool, error) {
+	if !ValidReplyID(id) {
+		return nil, holderCutoverStamp{}, holderCutoverAncestors{}, false, fmt.Errorf("%w: registration has an invalid reply-id", errHolderCutoverCorrupt)
+	}
+	ancestors, dirsExist, err := statHolderCutoverAncestors(dir, id)
+	if err != nil {
+		return nil, holderCutoverStamp{}, holderCutoverAncestors{}, false, fmt.Errorf("%w: registration %s is unsafe: %v", errHolderCutoverCorrupt, id, err)
+	}
+	if !dirsExist {
+		return nil, holderCutoverStamp{}, holderCutoverAncestors{}, false, nil
+	}
 	path := RegistrationPath(dir, id)
 	before, exists, err := statHolderCutoverRegular(path)
 	if err != nil {
-		return nil, false, fmt.Errorf("registration %s: %w", id, err)
+		return nil, holderCutoverStamp{}, holderCutoverAncestors{}, false, fmt.Errorf("%w: registration %s is unsafe: %v", errHolderCutoverCorrupt, id, err)
 	}
 	if !exists {
-		return nil, false, nil
+		return nil, holderCutoverStamp{}, ancestors, false, nil
+	}
+	if before.size > holderCutoverRecordLimit {
+		return nil, holderCutoverStamp{}, holderCutoverAncestors{}, false, fmt.Errorf("%w: registration %s is malformed: exceeds size limit", errHolderCutoverCorrupt, id)
 	}
 	raw, err := wsstate.ReadFileOnce(path)
 	if err != nil {
-		return nil, false, fmt.Errorf("registration %s is unreadable: %w", id, err)
+		return nil, holderCutoverStamp{}, holderCutoverAncestors{}, false, fmt.Errorf("%w: registration %s is unreadable", errHolderCutoverCorrupt, id)
 	}
 	if len(raw) > holderCutoverRecordLimit {
-		return nil, false, fmt.Errorf("registration %s is malformed: exceeds size limit", id)
+		return nil, holderCutoverStamp{}, holderCutoverAncestors{}, false, fmt.Errorf("%w: registration %s is malformed: exceeds size limit", errHolderCutoverCorrupt, id)
+	}
+	if err := verifyHolderCutoverAncestors(dir, id, ancestors); err != nil {
+		return nil, holderCutoverStamp{}, holderCutoverAncestors{}, false, fmt.Errorf("%w: registration %s is unsafe: %v", errHolderCutoverCorrupt, id, err)
 	}
 	after, exists, err := statHolderCutoverRegular(path)
 	if err != nil {
-		return nil, false, fmt.Errorf("registration %s: %w", id, err)
+		return nil, holderCutoverStamp{}, holderCutoverAncestors{}, false, fmt.Errorf("%w: registration %s is unsafe: %v", errHolderCutoverCorrupt, id, err)
 	}
 	if !exists || !sameHolderCutoverStamp(before, after) {
-		return nil, false, fmt.Errorf("registration %s is unstable: changed while reading", id)
+		return nil, holderCutoverStamp{}, holderCutoverAncestors{}, false, fmt.Errorf("%w: registration %s is unstable: changed while reading", errHolderCutoverCorrupt, id)
 	}
-	return raw, true, nil
+	return raw, before, ancestors, true, nil
 }
 
-func writeHolderCutoverRegistrationRaw(dir, id string, raw []byte, notifyReg Registration) error {
-	sessionDir := SessionDir(dir, id)
-	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+// writeHolderCutoverRegistrationRaw replaces one registration only through
+// the verified point path captured by readHolderCutoverRegistrationRaw: the
+// ancestor directory identities and the file stamp must still match before
+// the temporary file is created and again before the atomic replace. It
+// never creates a missing parent (no MkdirAll through an unverified
+// sessions/ or session directory), so a swap after planning refuses instead
+// of writing through a symlink to a location outside the dashboard.
+func writeHolderCutoverRegistrationRaw(dir, id string, raw []byte, notifyReg Registration, expectedFile holderCutoverStamp, expectedAncestors holderCutoverAncestors) error {
+	if !ValidReplyID(id) {
+		return fmt.Errorf("%w: registration has an invalid reply-id", errHolderCutoverCorrupt)
+	}
+	verify := func() error {
+		if err := verifyHolderCutoverAncestors(dir, id, expectedAncestors); err != nil {
+			return fmt.Errorf("%w: registration %s is unsafe: %v", errHolderCutoverCorrupt, id, err)
+		}
+		stamp, exists, err := statHolderCutoverRegular(RegistrationPath(dir, id))
+		if err != nil {
+			return fmt.Errorf("%w: registration %s is unsafe: %v", errHolderCutoverCorrupt, id, err)
+		}
+		if !exists || !sameHolderCutoverStamp(expectedFile, stamp) {
+			return fmt.Errorf("%w: registration %s is unstable: changed before repair", errHolderCutoverCorrupt, id)
+		}
+		return nil
+	}
+	if err := verify(); err != nil {
 		return err
 	}
+	sessionDir := SessionDir(dir, id)
 	tmp, err := wsstate.CreateTemp(sessionDir, registrationFileName+".*.tmp")
 	if err != nil {
 		return err
@@ -414,6 +520,10 @@ func writeHolderCutoverRegistrationRaw(dir, id string, raw []byte, notifyReg Reg
 		return err
 	}
 	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := verify(); err != nil {
 		_ = os.Remove(name)
 		return err
 	}

@@ -534,3 +534,442 @@ func TestHolderCutoverRecordsPlanFallbackSinglePass(t *testing.T) {
 		}
 	})
 }
+
+type holderCutoverPlanCompleteRow struct{ id, record, reg string }
+
+// seedHolderCutoverPlanCompleteRows builds a minimal complete-import
+// metadata.sqlite (import_state=complete, seeded index) holding exactly the
+// given agent_records/session_index rows. Disk registrations are the
+// caller's to write (or replace with symlinks) afterwards.
+func seedHolderCutoverPlanCompleteRows(t *testing.T, rows []holderCutoverPlanCompleteRow) string {
+	t.Helper()
+	dir := t.TempDir()
+	store, err := wsmeta.Open(dir, wsmeta.Options{CheckpointIdle: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", wssqlite.FileURI(filepath.Join(dir, wsmeta.DBName)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	tx, err := db.Begin()
+	if err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{
+		"import_state": "complete", "import_attempt": "1", "session_index_seeded": "1",
+	} {
+		if _, err := tx.Exec(`INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, k, v); err != nil {
+			_ = tx.Rollback()
+			_ = db.Close()
+			t.Fatal(err)
+		}
+	}
+	for _, r := range rows {
+		if _, err := tx.Exec(`INSERT INTO agent_records(reply_id, session_gen, snapshot_json, next_delta) VALUES(?, 'gen1', ?, 1)`, r.id, r.record); err != nil {
+			_ = tx.Rollback()
+			_ = db.Close()
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(`INSERT INTO session_index(reply_id, registration_json, ended_at, updated_at) VALUES(?, ?, '', 0)`, r.id, r.reg); err != nil {
+			_ = tx.Rollback()
+			_ = db.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func holderCutoverPlanDirNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func holderCutoverPlanRequireCorrupt(t *testing.T, err error, secret string) {
+	t.Helper()
+	if !errors.Is(err, errHolderCutoverCorrupt) || errors.Is(err, ErrCutoverHoldersActive) {
+		t.Fatalf("err = %v, want corrupt (not holders-active) refusal", err)
+	}
+	if secret != "" && strings.Contains(err.Error(), secret) {
+		t.Fatalf("err exposed registration contents: %q", err.Error())
+	}
+}
+
+// TestHolderCutoverPlanCompleteSymlinkAncestors covers the complete-index
+// point-read regression: a symlink at sessions/, the session directory, or
+// registration.json itself must refuse as corrupt before any fresh read
+// follows it, and the outside target must never be mutated.
+func TestHolderCutoverPlanCompleteSymlinkAncestors(t *testing.T) {
+	ctx := context.Background()
+	const secret = "OUTSIDE-SECRET-MARKER"
+	record := holderCutoverRecordJSON(t, "alpha", map[string]any{"holder_id": "h-alpha"})
+	indexReg := holderCutoverRegJSON(t, "alpha", map[string]any{"host_pid": 77})
+	outsideReg := holderCutoverRegJSON(t, "alpha", map[string]any{
+		"host_pid": 77, "capability_marker": secret,
+	})
+
+	seed := func(t *testing.T) string {
+		return seedHolderCutoverPlanCompleteRows(t, []holderCutoverPlanCompleteRow{
+			{id: "alpha", record: record, reg: indexReg},
+		})
+	}
+
+	t.Run("sessions-symlink", func(t *testing.T) {
+		dir := seed(t)
+		outside := t.TempDir()
+		outsideRegPath := filepath.Join(outside, "alpha", registrationFileName)
+		holderCutoverWriteFile(t, outsideRegPath, outsideReg)
+		before, err := os.ReadFile(outsideRegPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(filepath.Join(dir, sessionsDirName)); err != nil {
+			t.Fatal(err)
+		}
+		holderCutoverSymlink(t, outside, filepath.Join(dir, sessionsDirName))
+		for _, consent := range []bool{true, false} {
+			_, err := planHolderCutoverRecords(ctx, dir, consent)
+			holderCutoverPlanRequireCorrupt(t, err, secret)
+		}
+		after, err := os.ReadFile(outsideRegPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Fatalf("outside registration mutated through sessions symlink:\nbefore %s\nafter  %s", before, after)
+		}
+		if names := holderCutoverPlanDirNames(t, filepath.Join(outside, "alpha")); !reflect.DeepEqual(names, []string{registrationFileName}) {
+			t.Fatalf("outside session dir entries = %v, want unchanged", names)
+		}
+	})
+
+	t.Run("session-symlink", func(t *testing.T) {
+		dir := seed(t)
+		outsideAlpha := t.TempDir()
+		outsideRegPath := filepath.Join(outsideAlpha, registrationFileName)
+		holderCutoverWriteFile(t, outsideRegPath, outsideReg)
+		before, err := os.ReadFile(outsideRegPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, sessionsDirName), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		holderCutoverSymlink(t, outsideAlpha, filepath.Join(dir, sessionsDirName, "alpha"))
+		for _, consent := range []bool{true, false} {
+			_, err := planHolderCutoverRecords(ctx, dir, consent)
+			holderCutoverPlanRequireCorrupt(t, err, secret)
+		}
+		after, err := os.ReadFile(outsideRegPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Fatalf("outside registration mutated through session symlink:\nbefore %s\nafter  %s", before, after)
+		}
+		if names := holderCutoverPlanDirNames(t, outsideAlpha); !reflect.DeepEqual(names, []string{registrationFileName}) {
+			t.Fatalf("outside session dir entries = %v, want unchanged (no temp files)", names)
+		}
+	})
+
+	t.Run("registration-symlink", func(t *testing.T) {
+		dir := seed(t)
+		outside := t.TempDir()
+		outsideRegPath := filepath.Join(outside, registrationFileName)
+		holderCutoverWriteFile(t, outsideRegPath, outsideReg)
+		before, err := os.ReadFile(outsideRegPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessionDir := filepath.Join(dir, sessionsDirName, "alpha")
+		if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		holderCutoverSymlink(t, outsideRegPath, filepath.Join(sessionDir, registrationFileName))
+		_, err = planHolderCutoverRecords(ctx, dir, true)
+		holderCutoverPlanRequireCorrupt(t, err, secret)
+		after, err := os.ReadFile(outsideRegPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Fatalf("outside registration mutated through registration symlink:\nbefore %s\nafter  %s", before, after)
+		}
+		if names := holderCutoverPlanDirNames(t, outside); !reflect.DeepEqual(names, []string{registrationFileName}) {
+			t.Fatalf("outside dir entries = %v, want unchanged", names)
+		}
+	})
+}
+
+// TestHolderCutoverPlanSwapAfterPlanRefusesOutsideMutation proves the
+// post-floor repair re-verifies the point path it captured at planning/read
+// time: swapping any component for a symlink after the plan succeeds must
+// refuse corrupt and leave the outside target byte-identical.
+func TestHolderCutoverPlanSwapAfterPlanRefusesOutsideMutation(t *testing.T) {
+	ctx := context.Background()
+	const secret = "OUTSIDE-SECRET-MARKER"
+	ended := "2026-12-01T00:00:01Z"
+	record := holderCutoverRecordJSON(t, "alpha", map[string]any{"holder_id": "h-alpha"})
+	indexReg := holderCutoverRegJSON(t, "alpha", map[string]any{"host_pid": 77})
+	outsideReg := holderCutoverRegJSON(t, "alpha", map[string]any{
+		"host_pid": 77, "capability_marker": secret,
+	})
+
+	seedPlanned := func(t *testing.T) (string, holderRecordPlan) {
+		t.Helper()
+		dir := seedHolderCutoverPlanCompleteRows(t, []holderCutoverPlanCompleteRow{
+			{id: "alpha", record: record, reg: indexReg},
+		})
+		holderCutoverWriteSession(t, dir, "alpha", record,
+			holderCutoverRegJSON(t, "alpha", map[string]any{"host_pid": 77, "mystery_member": "kept-value"}))
+		plan, err := planHolderCutoverRecords(ctx, dir, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.repairs) != 1 || plan.repairs[0].id != "alpha" {
+			t.Fatalf("plan repairs = %+v, want [alpha]", plan.repairs)
+		}
+		return dir, plan
+	}
+
+	requireOutsideUnchanged := func(t *testing.T, path string, before []byte, dir string) {
+		t.Helper()
+		after, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Fatalf("outside registration mutated by swapped repair:\nbefore %s\nafter  %s", before, after)
+		}
+		if names := holderCutoverPlanDirNames(t, dir); !reflect.DeepEqual(names, []string{registrationFileName}) {
+			t.Fatalf("outside dir entries = %v, want unchanged (no temp files)", names)
+		}
+	}
+
+	t.Run("session-dir-swapped-to-symlink", func(t *testing.T) {
+		dir, plan := seedPlanned(t)
+		outsideAlpha := t.TempDir()
+		outsideRegPath := filepath.Join(outsideAlpha, registrationFileName)
+		holderCutoverWriteFile(t, outsideRegPath, outsideReg)
+		before, err := os.ReadFile(outsideRegPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(filepath.Join(dir, sessionsDirName, "alpha")); err != nil {
+			t.Fatal(err)
+		}
+		holderCutoverSymlink(t, outsideAlpha, filepath.Join(dir, sessionsDirName, "alpha"))
+		var log bytes.Buffer
+		err = plan.reconcileRegistrations(dir, &log)
+		holderCutoverPlanRequireCorrupt(t, err, secret)
+		if strings.Contains(log.String(), secret) {
+			t.Fatalf("audit log leaked contents: %q", log.String())
+		}
+		requireOutsideUnchanged(t, outsideRegPath, before, outsideAlpha)
+	})
+
+	t.Run("sessions-dir-swapped-to-symlink", func(t *testing.T) {
+		dir, plan := seedPlanned(t)
+		outsideSessions := t.TempDir()
+		outsideRegPath := filepath.Join(outsideSessions, "alpha", registrationFileName)
+		holderCutoverWriteFile(t, outsideRegPath, outsideReg)
+		before, err := os.ReadFile(outsideRegPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(dir, sessionsDirName), filepath.Join(dir, "sessions-moved")); err != nil {
+			t.Fatal(err)
+		}
+		holderCutoverSymlink(t, outsideSessions, filepath.Join(dir, sessionsDirName))
+		var log bytes.Buffer
+		err = plan.reconcileRegistrations(dir, &log)
+		holderCutoverPlanRequireCorrupt(t, err, secret)
+		requireOutsideUnchanged(t, outsideRegPath, before, filepath.Join(outsideSessions, "alpha"))
+	})
+
+	t.Run("registration-swapped-to-symlink", func(t *testing.T) {
+		dir, plan := seedPlanned(t)
+		outside := t.TempDir()
+		outsideRegPath := filepath.Join(outside, registrationFileName)
+		holderCutoverWriteFile(t, outsideRegPath, outsideReg)
+		before, err := os.ReadFile(outsideRegPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		realReg := filepath.Join(dir, sessionsDirName, "alpha", registrationFileName)
+		if err := os.Remove(realReg); err != nil {
+			t.Fatal(err)
+		}
+		holderCutoverSymlink(t, outsideRegPath, realReg)
+		var log bytes.Buffer
+		err = plan.reconcileRegistrations(dir, &log)
+		holderCutoverPlanRequireCorrupt(t, err, secret)
+		requireOutsideUnchanged(t, outsideRegPath, before, outside)
+	})
+
+	t.Run("complete-reconcile-preserves-unknown-and-unchanged-paths", func(t *testing.T) {
+		betaRecord := holderCutoverRecordJSON(t, "beta", map[string]any{"holder_id": "h-beta", "closed_at": ended})
+		betaReg := holderCutoverRegJSON(t, "beta", map[string]any{"ended_at": ended})
+		dir := seedHolderCutoverPlanCompleteRows(t, []holderCutoverPlanCompleteRow{
+			{id: "alpha", record: record, reg: indexReg},
+			{id: "beta", record: betaRecord, reg: betaReg},
+		})
+		holderCutoverWriteSession(t, dir, "alpha", record,
+			holderCutoverRegJSON(t, "alpha", map[string]any{
+				"host_pid": 77, "mystery_member": "kept-value", "project": "/repo",
+			}))
+		holderCutoverWriteSession(t, dir, "beta", betaRecord, betaReg)
+		betaRegBefore, err := os.ReadFile(filepath.Join(dir, sessionsDirName, "beta", registrationFileName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		recordBefore, err := os.ReadFile(filepath.Join(dir, sessionsDirName, "alpha", "agent.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := planHolderCutoverRecords(ctx, dir, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(plan.agentIDs, []string{"alpha"}) {
+			t.Fatalf("agentIDs = %v, want [alpha] (settled beta excluded)", plan.agentIDs)
+		}
+		var log bytes.Buffer
+		if err := plan.reconcileRegistrations(dir, &log); err != nil {
+			t.Fatal(err)
+		}
+		reg, _ := holderCutoverPlanReadRegMap(t, dir, "alpha")
+		if reg["host_pid"] != float64(0) || reg["host_stopped"] != true {
+			t.Fatalf("repaired reg = %v", reg)
+		}
+		if reg["mystery_member"] != "kept-value" || reg["project"] != "/repo" {
+			t.Fatalf("unknown/history members lost: %v", reg)
+		}
+		recordAfter, err := os.ReadFile(filepath.Join(dir, sessionsDirName, "alpha", "agent.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(recordBefore, recordAfter) {
+			t.Fatal("reconcile changed preserved agent record")
+		}
+		betaRegAfter, err := os.ReadFile(filepath.Join(dir, sessionsDirName, "beta", registrationFileName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(betaRegBefore, betaRegAfter) {
+			t.Fatal("reconcile changed settled beta registration")
+		}
+		if strings.Contains(log.String(), "kept-value") || strings.Contains(log.String(), "key-alpha") {
+			t.Fatalf("audit log leaked contents: %q", log.String())
+		}
+	})
+}
+
+// TestHolderCutoverPlanMalformedAndFutureRegistrationSchema proves future
+// and malformed registration evidence refuses corrupt (never
+// holders-active, never leaked) on the complete-index path, the fallback
+// traversal, and the post-floor repair read.
+func TestHolderCutoverPlanMalformedAndFutureRegistrationSchema(t *testing.T) {
+	ctx := context.Background()
+	const secret = "CAPABILITY-SECRET-MARKER"
+	record := holderCutoverRecordJSON(t, "alpha", map[string]any{"holder_id": "h-alpha"})
+
+	t.Run("complete-future-schema", func(t *testing.T) {
+		futureReg := holderCutoverRegJSON(t, "alpha", map[string]any{
+			"schema_version": 99, "host_pid": 77, "capability_marker": secret,
+		})
+		dir := seedHolderCutoverPlanCompleteRows(t, []holderCutoverPlanCompleteRow{
+			{id: "alpha", record: record, reg: futureReg},
+		})
+		holderCutoverWriteSession(t, dir, "alpha", "", futureReg)
+		for _, consent := range []bool{true, false} {
+			_, err := planHolderCutoverRecords(ctx, dir, consent)
+			holderCutoverPlanRequireCorrupt(t, err, secret)
+			if !strings.Contains(err.Error(), "future") {
+				t.Fatalf("consent=%v err = %v, want future-schema refusal", consent, err)
+			}
+		}
+	})
+
+	t.Run("complete-malformed-registration", func(t *testing.T) {
+		indexReg := holderCutoverRegJSON(t, "alpha", map[string]any{"host_pid": 77})
+		dir := seedHolderCutoverPlanCompleteRows(t, []holderCutoverPlanCompleteRow{
+			{id: "alpha", record: record, reg: indexReg},
+		})
+		malformed := `{"schema_version":1,"reply_id":"alpha","capability_marker":"` + secret + `","host_pid":`
+		holderCutoverWriteSession(t, dir, "alpha", "", malformed)
+		_, err := planHolderCutoverRecords(ctx, dir, true)
+		holderCutoverPlanRequireCorrupt(t, err, secret)
+		if !strings.Contains(err.Error(), "malformed") {
+			t.Fatalf("err = %v, want malformed refusal", err)
+		}
+	})
+
+	t.Run("fallback-future-schema", func(t *testing.T) {
+		dir := t.TempDir()
+		futureReg := holderCutoverRegJSON(t, "alpha", map[string]any{
+			"schema_version": 99, "host_pid": 77, "capability_marker": secret,
+		})
+		holderCutoverWriteSession(t, dir, "alpha", record, futureReg)
+		for _, consent := range []bool{true, false} {
+			_, err := planHolderCutoverRecords(ctx, dir, consent)
+			holderCutoverPlanRequireCorrupt(t, err, secret)
+			if !strings.Contains(err.Error(), "future") {
+				t.Fatalf("consent=%v err = %v, want future-schema refusal", consent, err)
+			}
+		}
+	})
+
+	t.Run("repair-future-schema-after-plan", func(t *testing.T) {
+		indexReg := holderCutoverRegJSON(t, "alpha", map[string]any{"host_pid": 77})
+		dir := seedHolderCutoverPlanCompleteRows(t, []holderCutoverPlanCompleteRow{
+			{id: "alpha", record: record, reg: indexReg},
+		})
+		holderCutoverWriteSession(t, dir, "alpha", "",
+			holderCutoverRegJSON(t, "alpha", map[string]any{"host_pid": 77, "mystery_member": "kept-value"}))
+		plan, err := planHolderCutoverRecords(ctx, dir, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		futureReg := holderCutoverRegJSON(t, "alpha", map[string]any{
+			"schema_version": 99, "host_pid": 77, "mystery_member": "kept-value",
+		})
+		regPath := filepath.Join(dir, sessionsDirName, "alpha", registrationFileName)
+		if err := os.WriteFile(regPath, []byte(futureReg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var log bytes.Buffer
+		err = plan.reconcileRegistrations(dir, &log)
+		holderCutoverPlanRequireCorrupt(t, err, "kept-value")
+		if !strings.Contains(err.Error(), "future") {
+			t.Fatalf("err = %v, want future-schema refusal", err)
+		}
+		after, err := os.ReadFile(regPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(after) != futureReg {
+			t.Fatalf("future-schema registration rewritten by repair:\nbefore %s\nafter  %s", futureReg, after)
+		}
+	})
+}
