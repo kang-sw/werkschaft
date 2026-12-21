@@ -56,6 +56,19 @@ import (
 //     folder stays paused. Replaying the page after Resume is safe
 //     because cache/upsert ingestion is idempotent and precedes any
 //     cursor advance.
+//   - A brief control mutex serializes every durable control
+//     transition (Start/Resume/Pause and page settlement CASs) with a
+//     per-folder generation counter. Pause, and every fresh
+//     idle/paused/error -> running transition, bump the generation,
+//     invalidating any page still in flight from an older generation:
+//     its checkpoint, completion, and error settlement are all
+//     discarded under the same lock that performed the transition, so a
+//     rapid pause+resume (ABA) cannot let a stale page commit over the
+//     new running row. A resume enqueues fresh work for the new
+//     generation even while an older page is still in flight, so the
+//     resumed request is never lost when the stale page retires. No
+//     adapter call runs under the control mutex, and no database or
+//     adapter call runs under the hot queue mutex.
 //   - Capabilities are checked from the supervisor snapshot without
 //     pinging at Start/ResumeRunning time. An adapter whose capabilities
 //     are not yet known (registered but never initialized) is only ever
@@ -77,6 +90,14 @@ type MailBackfillRunner struct {
 	closed       bool
 	workerCancel context.CancelFunc
 	workerDone   chan struct{}
+	// ctrlMu serializes durable control/state transitions (Start,
+	// Resume, Pause, ResumeRunning validation failures, and page
+	// settlement) together with the per-folder generation counter.
+	// It is held only for quick metadata CASs and brief in-memory
+	// updates — never across an adapter fetch — and it is always
+	// acquired before mu (lock order ctrlMu -> mu).
+	ctrlMu sync.Mutex
+	gens   map[wsmailarchive.Folder]uint64
 	// wake is a 1-buffered edge signal: enqueue sends non-blocking, the
 	// worker drains it only when the queue runs dry. No timer per folder.
 	wake chan struct{}
@@ -85,6 +106,7 @@ type MailBackfillRunner struct {
 type mailBackfillWork struct {
 	folder wsmailarchive.Folder
 	cursor string // byte-exact expected oldest_cursor for the next fetch
+	gen    uint64 // control generation this page belongs to; stale generations never settle
 }
 
 var (
@@ -140,6 +162,7 @@ func NewMailBackfillRunner(svc *Service, archive *wsmailarchive.Store, opts Mail
 	return &MailBackfillRunner{
 		svc: svc, archive: archive, pageLimit: limit, minDelay: delay,
 		wake: make(chan struct{}, 1),
+		gens: make(map[wsmailarchive.Folder]uint64),
 	}
 }
 
@@ -247,13 +270,30 @@ func (r *MailBackfillRunner) startOrResume(ctx context.Context, folder wsmailarc
 	if err := r.validatePluginSnapshot(folder); err != nil {
 		return wsmailarchive.MailBackfillState{}, err
 	}
+	// Serialize the durable transition, the generation bump, and the
+	// enqueue against Pause and page settlement: no stale page can
+	// commit between the CAS and the fresh enqueue, and no pause
+	// cleanup can remove work this call is about to queue. Validation
+	// above ran outside the lock; only quick metadata CASs run here.
+	r.ctrlMu.Lock()
+	defer r.ctrlMu.Unlock()
+	r.mu.Lock()
+	closed = r.closed
+	r.mu.Unlock()
+	if closed {
+		return wsmailarchive.MailBackfillState{}, ErrMailBackfillClosed
+	}
 	st, err := r.archive.StartBackfill(ctx, folder)
 	if err != nil {
 		if errors.Is(err, wsmailarchive.ErrBackfillStateConflict) {
 			// Already running (or completed). Running is the
 			// idempotent success case; anything else propagates.
+			// No generation bump: a same-generation in-flight or
+			// queued page keeps ownership, and enqueueLocked only
+			// suppresses a duplicate of the SAME generation — a
+			// stale in-flight page never swallows this request.
 			if got, found, getErr := r.archive.GetBackfillState(ctx, folder); getErr == nil && found && got.Status == wsmailarchive.BackfillStatusRunning {
-				if enqueueErr := r.enqueue(got.Folder(), got.OldestCursor); enqueueErr != nil {
+				if enqueueErr := r.enqueueLocked(got.Folder(), got.OldestCursor, r.currentGenLocked(got.Folder())); enqueueErr != nil {
 					return wsmailarchive.MailBackfillState{}, enqueueErr
 				}
 				return got, nil
@@ -261,7 +301,12 @@ func (r *MailBackfillRunner) startOrResume(ctx context.Context, folder wsmailarc
 		}
 		return wsmailarchive.MailBackfillState{}, err
 	}
-	if err := r.enqueue(st.Folder(), st.OldestCursor); err != nil {
+	// Fresh idle/paused/error -> running transition: invalidate any
+	// older generation still in flight or queued, then queue the new
+	// generation's replay at the stored cursor. enqueueLocked purges
+	// stale-generation queue entries for this folder.
+	gen := r.bumpGenLocked(folder)
+	if err := r.enqueueLocked(st.Folder(), st.OldestCursor, gen); err != nil {
 		return wsmailarchive.MailBackfillState{}, err
 	}
 	return st, nil
@@ -273,6 +318,15 @@ func (r *MailBackfillRunner) startOrResume(ctx context.Context, folder wsmailarc
 // paused row, so the pause is preserved and nothing is counted. Pausing
 // a folder that is not running returns the store's conflict/not-found
 // error unchanged.
+//
+// The CAS, the generation bump, and the queue cleanup all run under
+// ctrlMu, so they are atomic against a concurrent Resume: a resume
+// either lands wholly before the pause (and its queued work is removed
+// here, the pause being the later intent) or wholly after it (its work
+// is queued under a newer generation and survives). The bump also
+// invalidates any in-flight page: its later checkpoint, completion,
+// or error settlement is discarded instead of committing over a
+// resumed running row (the ABA case).
 func (r *MailBackfillRunner) Pause(ctx context.Context, folder wsmailarchive.Folder) (wsmailarchive.MailBackfillState, error) {
 	if err := r.depsReady(); err != nil {
 		return wsmailarchive.MailBackfillState{}, err
@@ -280,10 +334,13 @@ func (r *MailBackfillRunner) Pause(ctx context.Context, folder wsmailarchive.Fol
 	if err := validMailBackfillFolder(folder); err != nil {
 		return wsmailarchive.MailBackfillState{}, err
 	}
+	r.ctrlMu.Lock()
+	defer r.ctrlMu.Unlock()
 	st, err := r.archive.PauseBackfill(ctx, folder)
 	if err != nil {
 		return wsmailarchive.MailBackfillState{}, err
 	}
+	r.bumpGenLocked(folder)
 	r.mu.Lock()
 	kept := r.queue[:0]
 	for _, work := range r.queue {
@@ -344,12 +401,16 @@ func (r *MailBackfillRunner) ResumeRunning(ctx context.Context) ([]wsmailarchive
 	resumed := []wsmailarchive.MailBackfillState{}
 	for _, row := range rows {
 		folder := row.Folder()
+		// Capture the generation before validation (which runs
+		// outside ctrlMu): if a pause/resume lands meanwhile, the
+		// validation-failure settlement below is stale and dropped.
+		gen := r.currentGen(folder)
 		if err := r.validateMailFolder(ctx, folder); err != nil {
-			r.failRunning(ctx, folder, row.OldestCursor, err)
+			r.failIfCurrent(ctx, folder, row.OldestCursor, gen, err)
 			continue
 		}
 		if err := r.validatePluginSnapshot(folder); err != nil {
-			r.failRunning(ctx, folder, row.OldestCursor, err)
+			r.failIfCurrent(ctx, folder, row.OldestCursor, gen, err)
 			continue
 		}
 		if err := r.enqueue(folder, row.OldestCursor); err != nil {
@@ -368,12 +429,16 @@ func (r *MailBackfillRunner) Close(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
+	// Take ctrlMu so Close cannot interleave with a control transition
+	// or a page settlement CAS (lock order ctrlMu -> mu).
+	r.ctrlMu.Lock()
 	r.mu.Lock()
 	r.closed = true
 	cancel := r.workerCancel
 	done := r.workerDone
 	r.queue = nil
 	r.mu.Unlock()
+	r.ctrlMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
@@ -388,7 +453,46 @@ func (r *MailBackfillRunner) Close(ctx context.Context) error {
 	}
 }
 
-func (r *MailBackfillRunner) failRunning(ctx context.Context, folder wsmailarchive.Folder, expectedCursor string, cause error) {
+// currentGenLocked reads folder's generation. Caller holds ctrlMu.
+func (r *MailBackfillRunner) currentGenLocked(folder wsmailarchive.Folder) uint64 {
+	return r.gens[folder]
+}
+
+// bumpGenLocked advances folder's generation, invalidating every
+// older-generation page still queued or in flight. Caller holds ctrlMu.
+// Generations are never reused or deleted while a runner lives, so a
+// stale page can never alias a later one.
+func (r *MailBackfillRunner) bumpGenLocked(folder wsmailarchive.Folder) uint64 {
+	if r.gens == nil {
+		r.gens = make(map[wsmailarchive.Folder]uint64)
+	}
+	r.gens[folder]++
+	return r.gens[folder]
+}
+
+func (r *MailBackfillRunner) currentGen(folder wsmailarchive.Folder) uint64 {
+	r.ctrlMu.Lock()
+	defer r.ctrlMu.Unlock()
+	return r.currentGenLocked(folder)
+}
+
+func (r *MailBackfillRunner) isCurrentGen(folder wsmailarchive.Folder, gen uint64) bool {
+	return r.currentGen(folder) == gen
+}
+
+// failIfCurrent durably errors the row only when gen is still folder's
+// current generation. The check and the CAS run under ctrlMu — the same
+// lock Pause/Start hold for their transitions — so a stale failure
+// (fetch error, validation failure, blank/repeated cursor, …) that
+// raced a pause+resume can never error the new generation's running
+// row. A stale failure is simply dropped: the new generation's queued
+// page replays the same cursor.
+func (r *MailBackfillRunner) failIfCurrent(ctx context.Context, folder wsmailarchive.Folder, expectedCursor string, gen uint64, cause error) {
+	r.ctrlMu.Lock()
+	defer r.ctrlMu.Unlock()
+	if r.currentGenLocked(folder) != gen {
+		return
+	}
 	reason := strings.TrimSpace(cause.Error())
 	if reason == "" {
 		reason = "mail backfill validation failed"
@@ -396,23 +500,44 @@ func (r *MailBackfillRunner) failRunning(ctx context.Context, folder wsmailarchi
 	_, _ = r.archive.FailBackfill(context.WithoutCancel(ctx), folder, expectedCursor, reason)
 }
 
-// enqueue appends work exactly once (queue + in-flight dedupe by exact
-// Folder) and lazily starts the single worker.
+// enqueue queues work for folder's CURRENT generation exactly once
+// (queue + in-flight dedupe by exact Folder and generation) and lazily
+// starts the single worker.
 func (r *MailBackfillRunner) enqueue(folder wsmailarchive.Folder, cursor string) error {
+	r.ctrlMu.Lock()
+	defer r.ctrlMu.Unlock()
+	return r.enqueueLocked(folder, cursor, r.currentGenLocked(folder))
+}
+
+// enqueueLocked is enqueue for callers already holding ctrlMu. Dedupe
+// is generation-scoped: an in-flight or queued page of the SAME
+// generation already owns the folder, but a stale-generation visitor
+// never suppresses fresh work — the new entry waits behind the stale
+// page and runs when the single worker retires it. Queued entries for
+// this folder from older generations are purged.
+func (r *MailBackfillRunner) enqueueLocked(folder wsmailarchive.Folder, cursor string, gen uint64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
 		return ErrMailBackfillClosed
 	}
-	if r.inFlight != nil && r.inFlight.folder == folder {
+	kept := r.queue[:0]
+	for _, work := range r.queue {
+		if work.folder == folder && work.gen != gen {
+			continue // stale generation: superseded by this enqueue
+		}
+		kept = append(kept, work)
+	}
+	r.queue = kept
+	if r.inFlight != nil && r.inFlight.folder == folder && r.inFlight.gen == gen {
 		return nil
 	}
 	for _, work := range r.queue {
-		if work.folder == folder {
+		if work.folder == folder && work.gen == gen {
 			return nil
 		}
 	}
-	r.queue = append(r.queue, mailBackfillWork{folder: folder, cursor: cursor})
+	r.queue = append(r.queue, mailBackfillWork{folder: folder, cursor: cursor, gen: gen})
 	r.ensureWorkerLocked()
 	select {
 	case r.wake <- struct{}{}:
@@ -455,15 +580,32 @@ func (r *MailBackfillRunner) run(ctx context.Context, done chan struct{}) {
 
 		nextCursor, requeue := r.processPage(ctx, work)
 
+		// Settlement queue update is serialized with Pause/Resume by
+		// ctrlMu: a pause that landed after processPage bumped the
+		// generation (and already cleaned the queue), so this stale
+		// page must not requeue over it; a resume that landed queued
+		// fresh-generation work behind this page, which stays queued.
+		r.ctrlMu.Lock()
 		r.mu.Lock()
 		r.inFlight = nil
-		if requeue {
+		if requeue && !r.closed && r.currentGenLocked(work.folder) == work.gen {
 			// Round-robin: this folder's next page goes behind every
-			// other queued folder, so turns stay fair.
-			r.queue = append(r.queue, mailBackfillWork{folder: work.folder, cursor: nextCursor})
+			// other queued folder, so turns stay fair. Never queue a
+			// second entry for a folder that already has one.
+			queued := false
+			for _, pendingWork := range r.queue {
+				if pendingWork.folder == work.folder {
+					queued = true
+					break
+				}
+			}
+			if !queued {
+				r.queue = append(r.queue, mailBackfillWork{folder: work.folder, cursor: nextCursor, gen: work.gen})
+			}
 		}
 		pending := len(r.queue)
 		r.mu.Unlock()
+		r.ctrlMu.Unlock()
 
 		if ctx.Err() != nil {
 			return
@@ -486,10 +628,22 @@ func (r *MailBackfillRunner) run(ctx context.Context, done chan struct{}) {
 // supervisor fence), and checkpointed durably — the caller then
 // requeues it at the back. Every other outcome drops the folder from
 // the queue: completed, paused (CAS lost), errored (durable error row),
-// or superseded by a newer durable cursor.
+// or superseded by a newer durable cursor. A page whose generation a
+// pause/resume invalidated settles as a plain drop: no checkpoint, no
+// completion, and no durable error — the new generation replays the
+// same cursor.
 func (r *MailBackfillRunner) processPage(ctx context.Context, work mailBackfillWork) (string, bool) {
 	folder := work.folder
 	expected := work.cursor
+
+	// A pause (or fresh start) that landed while this work sat in the
+	// queue invalidated its generation: never spend a fetch or settle
+	// anything for it. The settlement paths below re-check the
+	// generation under ctrlMu, so a pause+resume landing DURING the
+	// fetch is caught there even though this check passes now.
+	if !r.isCurrentGen(folder, work.gen) {
+		return "", false
+	}
 
 	// Re-read the durable row before spending a fetch: a pause, reset,
 	// or competing runner that landed while this work sat in the queue
@@ -499,14 +653,14 @@ func (r *MailBackfillRunner) processPage(ctx context.Context, work mailBackfillW
 		if ctx.Err() != nil {
 			return "", false
 		}
-		r.failRunning(ctx, folder, expected, err)
+		r.failIfCurrent(ctx, folder, expected, work.gen, err)
 		return "", false
 	}
 	if !found || st.Status != wsmailarchive.BackfillStatusRunning || st.OldestCursor != expected {
 		return "", false
 	}
 	if err := r.validateMailFolder(ctx, folder); err != nil {
-		r.failRunning(ctx, folder, expected, err)
+		r.failIfCurrent(ctx, folder, expected, work.gen, err)
 		return "", false
 	}
 	// Fetch-time capability gate. Service.capabilities checks
@@ -520,11 +674,11 @@ func (r *MailBackfillRunner) processPage(ctx context.Context, work mailBackfillW
 		if ctx.Err() != nil {
 			return "", false
 		}
-		r.failRunning(ctx, folder, expected, err)
+		r.failIfCurrent(ctx, folder, expected, work.gen, err)
 		return "", false
 	}
 	if err := caps.Require("mail", "sync_backfill"); err != nil {
-		r.failRunning(ctx, folder, expected, err)
+		r.failIfCurrent(ctx, folder, expected, work.gen, err)
 		return "", false
 	}
 
@@ -545,11 +699,11 @@ func (r *MailBackfillRunner) processPage(ctx context.Context, work mailBackfillW
 		}
 		// Pending/failed mail ingestion (supervisor fence), transport
 		// errors, and adapter errors alike: never advance.
-		r.failRunning(ctx, folder, expected, err)
+		r.failIfCurrent(ctx, folder, expected, work.gen, err)
 		return "", false
 	}
 	if res.Fetched < 0 {
-		r.failRunning(ctx, folder, expected, fmt.Errorf("adapter returned negative fetched count %d", res.Fetched))
+		r.failIfCurrent(ctx, folder, expected, work.gen, fmt.Errorf("adapter returned negative fetched count %d", res.Fetched))
 		return "", false
 	}
 	if ctx.Err() != nil {
@@ -559,31 +713,53 @@ func (r *MailBackfillRunner) processPage(ctx context.Context, work mailBackfillW
 	}
 	if res.NextCursor == nil {
 		// Terminal page: completion and its fetched count in one CAS.
-		if _, err := r.archive.CompleteBackfillPage(context.WithoutCancel(ctx), folder, expected, expected, int64(res.Fetched)); err != nil {
+		// The generation check and the CAS run under ctrlMu, so a
+		// pause+resume that landed during the fetch (ABA: running
+		// again at the same cursor) discards this stale completion
+		// instead of completing the new generation early; the new
+		// generation replays the page.
+		r.ctrlMu.Lock()
+		if r.currentGenLocked(folder) != work.gen {
+			r.ctrlMu.Unlock()
+			return "", false
+		}
+		_, err := r.archive.CompleteBackfillPage(context.WithoutCancel(ctx), folder, expected, expected, int64(res.Fetched))
+		r.ctrlMu.Unlock()
+		if err != nil {
 			if errors.Is(err, wsmailarchive.ErrBackfillStateConflict) {
 				return "", false // paused (or otherwise superseded) wins
 			}
-			r.failRunning(ctx, folder, expected, err)
+			r.failIfCurrent(ctx, folder, expected, work.gen, err)
 		}
 		return "", false
 	}
 
 	next := *res.NextCursor // opaque: stored byte-exact, never normalized
 	if strings.TrimSpace(next) == "" {
-		r.failRunning(ctx, folder, expected, errors.New("adapter returned a blank next_cursor"))
+		r.failIfCurrent(ctx, folder, expected, work.gen, errors.New("adapter returned a blank next_cursor"))
 		return "", false
 	}
 	if next == expected {
 		// Repeated cursor: stop instead of paging forever on a stuck
 		// adapter. The page is not checkpointed or counted.
-		r.failRunning(ctx, folder, expected, errors.New("adapter repeated the current cursor"))
+		r.failIfCurrent(ctx, folder, expected, work.gen, errors.New("adapter repeated the current cursor"))
 		return "", false
 	}
-	if _, err := r.archive.CheckpointBackfill(context.WithoutCancel(ctx), folder, expected, next, int64(res.Fetched)); err != nil {
+	// Checkpoint under ctrlMu with the generation check, for the same
+	// ABA reason as the terminal CAS above: a stale success must never
+	// advance the resumed generation's cursor or count.
+	r.ctrlMu.Lock()
+	if r.currentGenLocked(folder) != work.gen {
+		r.ctrlMu.Unlock()
+		return "", false
+	}
+	_, err = r.archive.CheckpointBackfill(context.WithoutCancel(ctx), folder, expected, next, int64(res.Fetched))
+	r.ctrlMu.Unlock()
+	if err != nil {
 		if errors.Is(err, wsmailarchive.ErrBackfillStateConflict) {
 			return "", false // pause landed during the fetch; preserved
 		}
-		r.failRunning(ctx, folder, expected, err)
+		r.failIfCurrent(ctx, folder, expected, work.gen, err)
 		return "", false
 	}
 	return next, true

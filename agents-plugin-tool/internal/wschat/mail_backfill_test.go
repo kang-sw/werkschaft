@@ -383,6 +383,155 @@ func TestBackfillRunnerPauseDuringInflightFetchPreservesPause(t *testing.T) {
 	}
 }
 
+// TestBackfillRunnerRapidResumeDiscardsStaleInflightPage is the ABA
+// regression: Pause AND Resume both complete while the first fetch is
+// still blocked, so the folder is running again at the same cursor
+// when the stale page returns. Its checkpoint, completion, or error
+// must still be discarded (generation invalidated by the pause), the
+// resumed generation's queued page must replay the same cursor, and
+// the stale page must never be counted. This is deterministic: the
+// resume fully returns before release, so the overlap is established
+// by construction, not by scheduler luck. It complements
+// TestBackfillRunnerPauseDuringInflightFetchPreservesPause, which
+// waits for worker idle before resuming (the plain CAS-lost replay).
+func TestBackfillRunnerRapidResumeDiscardsStaleInflightPage(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		first func() (wsext.HistoryFetchResult, error)
+	}{
+		{
+			name: "stale success does not checkpoint",
+			first: func() (wsext.HistoryFetchResult, error) {
+				return bfNext("c1", 5), nil
+			},
+		},
+		{
+			name: "stale error does not fail resumed generation",
+			first: func() (wsext.HistoryFetchResult, error) {
+				return wsext.HistoryFetchResult{}, errors.New("adapter exploded")
+			},
+		},
+		{
+			name: "stale terminal does not complete resumed generation",
+			first: func() (wsext.HistoryFetchResult, error) {
+				return bfTerminal(5), nil
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fx := newBfFixture(t, nil)
+			release := make(chan struct{})
+			var calls atomic.Int32
+			fx.rt.setFetchFn(func(_ context.Context, p wsext.HistoryFetchParams) (wsext.HistoryFetchResult, error) {
+				if calls.Add(1) == 1 {
+					<-release
+					return tt.first()
+				}
+				switch p.Cursor {
+				case "":
+					return bfNext("c1", 2), nil
+				case "c1":
+					return bfTerminal(1), nil
+				default:
+					return bfTerminal(0), nil
+				}
+			})
+
+			if _, err := fx.runner.Start(context.Background(), fx.folder); err != nil {
+				t.Fatal(err)
+			}
+			wstestutil.WaitSignal(t, "fetch entered", fx.rt.entered)
+			st, err := fx.runner.Pause(context.Background(), fx.folder)
+			if err != nil || st.Status != wsmailarchive.BackfillStatusPaused {
+				t.Fatalf("Pause = %+v err=%v, want paused", st, err)
+			}
+			// Resume while the first fetch is STILL blocked: durable row
+			// is running again at cursor "" and fresh work is queued
+			// behind the stale in-flight page.
+			st, err = fx.runner.Resume(context.Background(), fx.folder)
+			if err != nil || st.Status != wsmailarchive.BackfillStatusRunning {
+				t.Fatalf("Resume = %+v err=%v, want running", st, err)
+			}
+			close(release)
+
+			st = bfWaitStatus(t, fx.runner, fx.folder, "backfill completed after rapid resume", func(s wsmailarchive.MailBackfillState) bool {
+				return s.Status == wsmailarchive.BackfillStatusCompleted
+			})
+			if st.FetchedCount != 3 || st.OldestCursor != "c1" {
+				t.Fatalf("completed = %+v, want fetched 3 at c1 (stale page never counted)", st)
+			}
+			bfWaitIdle(t, fx.runner)
+			if got := bfCursors(fx.rt.fetched()); len(got) != 3 || got[0] != "" || got[1] != "" || got[2] != "c1" {
+				t.Fatalf("fetch cursors = %q, want stale page replayed [%q %q c1]", got, "", "")
+			}
+		})
+	}
+}
+
+// TestBackfillRunnerPauseAfterRapidResumeRemainsPausedUntilResume
+// covers the queue-cleanup side of the same interleaving: a second
+// Pause landing after a rapid Resume removes the resumed
+// generation's queued work (the pause is the later intent), the stale
+// in-flight page settles as a drop, and a later Resume still replays
+// the page exactly once at commit.
+func TestBackfillRunnerPauseAfterRapidResumeRemainsPausedUntilResume(t *testing.T) {
+	fx := newBfFixture(t, nil)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	fx.rt.setFetchFn(func(_ context.Context, p wsext.HistoryFetchParams) (wsext.HistoryFetchResult, error) {
+		if calls.Add(1) == 1 {
+			<-release
+			return bfNext("c1", 5), nil
+		}
+		switch p.Cursor {
+		case "":
+			return bfNext("c1", 2), nil
+		case "c1":
+			return bfTerminal(1), nil
+		default:
+			return bfTerminal(0), nil
+		}
+	})
+
+	if _, err := fx.runner.Start(context.Background(), fx.folder); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.WaitSignal(t, "fetch entered", fx.rt.entered)
+	if _, err := fx.runner.Pause(context.Background(), fx.folder); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	if _, err := fx.runner.Resume(context.Background(), fx.folder); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	st, err := fx.runner.Pause(context.Background(), fx.folder)
+	if err != nil || st.Status != wsmailarchive.BackfillStatusPaused {
+		t.Fatalf("second Pause = %+v err=%v, want paused", st, err)
+	}
+	close(release)
+	bfWaitIdle(t, fx.runner)
+
+	st, found, err := fx.runner.Status(context.Background(), fx.folder)
+	if err != nil || !found || st.Status != wsmailarchive.BackfillStatusPaused || st.OldestCursor != "" || st.FetchedCount != 0 {
+		t.Fatalf("after stale release = %+v found=%v err=%v, want pause preserved unmoved uncounted", st, found, err)
+	}
+	if n := len(fx.rt.fetched()); n != 1 {
+		t.Fatalf("fetches = %d, want exactly the one stale in-flight page", n)
+	}
+
+	if _, err := fx.runner.Resume(context.Background(), fx.folder); err != nil {
+		t.Fatalf("second Resume: %v", err)
+	}
+	st = bfWaitStatus(t, fx.runner, fx.folder, "backfill completed after second resume", func(s wsmailarchive.MailBackfillState) bool {
+		return s.Status == wsmailarchive.BackfillStatusCompleted
+	})
+	if st.FetchedCount != 3 {
+		t.Fatalf("completed = %+v, want fetched 3 (only the replay counted)", st)
+	}
+	if got := bfCursors(fx.rt.fetched()); len(got) != 3 || got[0] != "" || got[1] != "" || got[2] != "c1" {
+		t.Fatalf("fetch cursors = %q, want stale page replayed [%q %q c1]", got, "", "")
+	}
+}
+
 func TestBackfillRunnerRepeatedCursorStopsUncounted(t *testing.T) {
 	fx := newBfFixture(t, nil)
 	fx.rt.setFetchFn(func(_ context.Context, p wsext.HistoryFetchParams) (wsext.HistoryFetchResult, error) {

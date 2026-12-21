@@ -450,25 +450,19 @@ func TestExtMailArchiveBackfillPauseResumeAndRestart(t *testing.T) {
 	if st["status"] != wsmailarchive.BackfillStatusPaused {
 		t.Fatalf("pause=%v", st)
 	}
-	close(release)
-	// The in-flight page's checkpoint must lose to the pause: fetched_count
-	// stays 0 at the pre-pause cursor even though the fetch returned 2.
-	wstestutil.Wait(t, "paused page discarded", func() (bool, string) {
-		got, found, err := fx.runner.Status(context.Background(), folder)
-		if err != nil {
-			return false, err.Error()
-		}
-		// Worker idle is not observable cross-package; fetched_count==0 is
-		// only stable once the checkpoint CAS has been attempted and lost
-		// OR has not run yet, so also require the queue to have drained by
-		// observing a Resume below. Here we only pin the durable pause.
-		return found && got.Status == wsmailarchive.BackfillStatusPaused && got.FetchedCount == 0, fmt.Sprintf("%+v", got)
-	})
-
+	// Rapid resume as the deterministic causal barrier: Resume completes
+	// while the first RPC is still blocked (release is not yet closed),
+	// so the in-flight page's generation is already invalidated when it
+	// returns. Its checkpoint/complete must lose even though the row is
+	// running again at the same cursor (ABA), and the resumed
+	// generation must replay the page from "". No wait is placed on the
+	// already-paused durable state: that predicate is true from the
+	// moment Pause commits and proves nothing about the worker.
 	st = mailArchiveWantJSON(t, mailArchiveRequest(fx.mux, http.MethodPost, "/api/ext/chat/mail/archive/backfill/resume", mailArchiveFolderJSON(folder), true), http.StatusOK)
 	if st["status"] != wsmailarchive.BackfillStatusRunning {
 		t.Fatalf("resume=%v", st)
 	}
+	close(release)
 	// The paused page was never checkpointed: after Resume it replays from
 	// the pre-pause cursor "" and counts exactly once at its eventual
 	// commit (2 replayed + 3 terminal), never skipped and never double-led.
