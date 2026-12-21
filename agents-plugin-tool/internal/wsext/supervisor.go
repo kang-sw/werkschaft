@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsmailarchive"
 )
 
 const maxStderrLineBytes = 16 * 1024
@@ -34,20 +36,24 @@ type LogEntry struct {
 // PluginSnapshot is the in-memory runtime state of one supervised extension.
 // It never carries config_secrets or runtime_session values.
 type PluginSnapshot struct {
-	ConfigRestartRequired bool                  `json:"config_restart_required,omitempty"`
-	ConfigApplyAction     string                `json:"config_apply_action,omitempty"`
-	ConfigApplyMessage    string                `json:"config_apply_message,omitempty"`
-	PluginID              string                `json:"plugin_id"`
-	InstanceID            string                `json:"instance_id"`
-	Enabled               bool                  `json:"enabled"`
-	RunMode               string                `json:"run_mode"`
-	Running               bool                  `json:"running"`
-	PID                   int                   `json:"pid,omitempty"`
-	Status                string                `json:"status,omitempty"`
-	RetryAfterMs          int64                 `json:"retry_after_ms,omitempty"`
-	Message               string                `json:"message,omitempty"`
-	AuthState             string                `json:"auth_state,omitempty"`
-	Capabilities          []string              `json:"capabilities,omitempty"`
+	ConfigRestartRequired bool     `json:"config_restart_required,omitempty"`
+	ConfigApplyAction     string   `json:"config_apply_action,omitempty"`
+	ConfigApplyMessage    string   `json:"config_apply_message,omitempty"`
+	PluginID              string   `json:"plugin_id"`
+	InstanceID            string   `json:"instance_id"`
+	Enabled               bool     `json:"enabled"`
+	RunMode               string   `json:"run_mode"`
+	Running               bool     `json:"running"`
+	PID                   int      `json:"pid,omitempty"`
+	Status                string   `json:"status,omitempty"`
+	RetryAfterMs          int64    `json:"retry_after_ms,omitempty"`
+	Message               string   `json:"message,omitempty"`
+	AuthState             string   `json:"auth_state,omitempty"`
+	Capabilities          []string `json:"capabilities,omitempty"`
+	// MailPendingIngest counts mail records whose archive ingestion is
+	// pending replay for this plugin (cursor fence engaged). Zero for
+	// non-mail plugins.
+	MailPendingIngest     int                   `json:"mail_pending_ingest,omitempty"`
 	Limits                AdapterLimits         `json:"limits"`
 	Progress              *ProgressNotification `json:"progress,omitempty"`
 	ActiveChallenge       *ActiveChallenge      `json:"active_challenge,omitempty"`
@@ -71,18 +77,25 @@ type SupervisorOptions struct {
 	// Invoked outside r.mu; write-back to r.spec holds r.mu and checks
 	// !r.uninstalled && r.stopEpoch == startEpoch.
 	// Nil or non-local plugins perform zero extra disk I/O.
-	BeforeStart    func(spec PluginSpec) (PluginSpec, error)
-	StateStore     *StateStore
-	CredStore      *wscred.Store
-	Cache          *CacheStore
-	Blobs          *BlobStore
-	Ephemeral      *EphemeralBus
-	Timing         TimingConfig
-	Network        *NetworkOptions // nil or unset TLSVerify defaults to TLSVerify=true
-	OnLog          func(LogEntry)
-	OnStatus       func(PluginSnapshot)
-	OnRequest      ExtRequestHandler
-	OnNotification ExtNotificationHandler
+	BeforeStart func(spec PluginSpec) (PluginSpec, error)
+	StateStore  *StateStore
+	CredStore   *wscred.Store
+	Cache       *CacheStore
+	Blobs       *BlobStore
+	// MailArchive, when non-nil, enables the mail_archive_stream host
+	// capability: scoped staging uploads committed into this store.
+	// Nil keeps mail adapters on the legacy capped blob path.
+	MailArchive *wsmailarchive.Store
+	// MailArchiveStagingDir overrides the scoped upload staging directory.
+	// Empty derives <state dir>/mail-archive-staging from StateStore.
+	MailArchiveStagingDir string
+	Ephemeral             *EphemeralBus
+	Timing                TimingConfig
+	Network               *NetworkOptions // nil or unset TLSVerify defaults to TLSVerify=true
+	OnLog                 func(LogEntry)
+	OnStatus              func(PluginSnapshot)
+	OnRequest             ExtRequestHandler
+	OnNotification        ExtNotificationHandler
 
 	// Optional seams for deterministic testing and platform overrides.
 	PythonResolver PythonResolver
@@ -116,6 +129,7 @@ type Supervisor struct {
 	plugins     map[string]*pluginRunner
 	blobFetchMu sync.Mutex
 	blobFetches map[blobFetchKey]*blobFetchFlight
+	mailArchive *mailArchiveStaging
 
 	// Optional test scheduler; set before any runners start.
 	dispatchBackgroundSync func(func())
@@ -138,14 +152,26 @@ func NewSupervisor(opts SupervisorOptions) (*Supervisor, error) {
 		netCfg = opts.Network.Resolve()
 	}
 	netCfg = NormalizeNetworkConfig(netCfg, opts.Getenv)
-	return &Supervisor{
+	sup := &Supervisor{
 		opts:              opts,
 		timing:            opts.Timing.withDefaults(),
 		netCfg:            netCfg,
 		plugins:           map[string]*pluginRunner{},
 		configUpdateGates: map[string]*sync.Mutex{},
 		blobFetches:       map[blobFetchKey]*blobFetchFlight{},
-	}, nil
+	}
+	if opts.MailArchive != nil {
+		dir := opts.MailArchiveStagingDir
+		if dir == "" {
+			dir = filepath.Join(filepath.Dir(opts.StateStore.Path()), MailArchiveStagingDirName)
+		}
+		staging, err := newMailArchiveStaging(opts.MailArchive, dir, opts.Now)
+		if err != nil {
+			return nil, err
+		}
+		sup.mailArchive = staging
+	}
+	return sup, nil
 }
 
 func (s *Supervisor) now() time.Time {
@@ -553,9 +579,32 @@ func (s *Supervisor) HistoryFetch(ctx context.Context, pluginID string, params H
 	if params.Limit <= 0 {
 		return HistoryFetchResult{}, errors.New("history/fetch requires limit > 0")
 	}
+	// Mail cursor fence: a history/fetch result is only a cursor hint; the
+	// records themselves arrive via cache/upsert. Never report fetch success
+	// across pending/failed mail ingestion — before the call (pending from
+	// an earlier batch) or after it (an upsert the adapter fired while
+	// handling this fetch failed its archive hook). The returned cursor is
+	// withheld until the batch replays successfully.
+	runner, runnerErr := s.runner(pluginID)
+	if runnerErr == nil && runner.mailTracked() {
+		if err := runner.waitMailQuiescent(ctx); err != nil {
+			return HistoryFetchResult{}, err
+		}
+		if err := runner.mailPendingError(); err != nil {
+			return HistoryFetchResult{}, err
+		}
+	}
 	var res HistoryFetchResult
 	if err := s.Call(ctx, pluginID, MethodHistoryFetch, params, &res); err != nil {
 		return HistoryFetchResult{}, err
+	}
+	if runnerErr == nil && runner.mailTracked() {
+		if err := runner.waitMailQuiescent(ctx); err != nil {
+			return HistoryFetchResult{}, err
+		}
+		if err := runner.mailPendingError(); err != nil {
+			return HistoryFetchResult{}, err
+		}
 	}
 	return res, nil
 }
@@ -775,6 +824,13 @@ type pluginRunner struct {
 	limits       AdapterLimits
 	progress     *ProgressNotification
 	auth         authMachine
+
+	// Mail ingestion cursor fence (see mail_archive.go). mailMu guards
+	// mailChanged/mailInFlight/mailPending; never held while taking mu.
+	mailMu       sync.Mutex
+	mailChanged  chan struct{}
+	mailInFlight int
+	mailPending  map[string]mailPendingEntry
 }
 
 func newPluginRunner(sup *Supervisor, spec PluginSpec, state PluginState) *pluginRunner {
@@ -815,6 +871,7 @@ func (r *pluginRunner) snapshotLocked() PluginSnapshot {
 		Message:               r.message,
 		AuthState:             r.authState,
 		Capabilities:          slices.Clone(r.capabilities),
+		MailPendingIngest:     r.mailPendingCount(),
 		Limits:                r.limits,
 		Progress:              prog,
 		ActiveChallenge:       r.auth.snapshot(),
@@ -1221,7 +1278,7 @@ func (r *pluginRunner) buildInitializeParams(spec PluginSpec, state PluginState)
 			runtimeSess = sessRaw
 		}
 	}
-	return InitializeParams{
+	params := InitializeParams{
 		Protocol:       ProtocolV1,
 		PluginID:       spec.ID,
 		InstanceID:     state.InstanceID,
@@ -1230,7 +1287,11 @@ func (r *pluginRunner) buildInitializeParams(spec PluginSpec, state PluginState)
 		RuntimeSession: runtimeSess,
 		Network:        r.sup.netCfg,
 		LimitsHint:     LimitsHint{MaxFrameBytes: MaxFrameBytes},
-	}, nil
+	}
+	if r.sup.mailArchive != nil {
+		params.HostCapabilities = []string{CapabilityMailArchiveStream}
+	}
+	return params, nil
 }
 
 func (r *pluginRunner) touchActivity() {
@@ -1358,7 +1419,9 @@ func (r *pluginRunner) handleInboundRequest(ctx context.Context, method string, 
 		if err := dec.Decode(&req); err != nil {
 			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "invalid cache/upsert params"}
 		}
+		tracked := r.beginMailIngest()
 		res, err := r.sup.opts.Cache.Upsert(ctx, r.pluginID, req)
+		r.finishMailIngest(tracked, req, res, err)
 		if err != nil {
 			var rpcErr *RPCError
 			if errors.As(err, &rpcErr) {
@@ -1378,6 +1441,9 @@ func (r *pluginRunner) handleInboundRequest(ctx context.Context, method string, 
 		var req SyncCursorSaveParams
 		if err := json.Unmarshal(params, &req); err != nil {
 			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "invalid sync/cursor_save params"}
+		}
+		if err := r.fenceMailCursor(ctx); err != nil {
+			return nil, err
 		}
 		if err := r.sup.opts.Cache.SaveCursor(ctx, r.pluginID, req); err != nil {
 			var rpcErr *RPCError
@@ -1471,6 +1537,59 @@ func (r *pluginRunner) handleInboundRequest(ctx context.Context, method string, 
 				return nil, rpcErr
 			}
 			return nil, &RPCError{Code: JSONRPCInternalError, Message: err.Error()}
+		}
+		return map[string]any{}, nil
+
+	case MethodMailArchiveBlobPrepare:
+		staging, err := r.mailArchiveNegotiated()
+		if err != nil {
+			if r.sup.opts.OnRequest != nil {
+				return r.sup.opts.OnRequest(ctx, r.pluginID, method, params)
+			}
+			return nil, err
+		}
+		var req MailArchiveBlobPrepareParams
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "invalid mail/archive_blob_prepare params"}
+		}
+		res, err := staging.prepare(r, req)
+		if err != nil {
+			return nil, err
+		}
+		return res, nil
+
+	case MethodMailArchiveBlobCommit:
+		staging, err := r.mailArchiveNegotiated()
+		if err != nil {
+			if r.sup.opts.OnRequest != nil {
+				return r.sup.opts.OnRequest(ctx, r.pluginID, method, params)
+			}
+			return nil, err
+		}
+		var req MailArchiveBlobCommitParams
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "invalid mail/archive_blob_commit params"}
+		}
+		res, err := staging.commit(ctx, r, req)
+		if err != nil {
+			return nil, err
+		}
+		return res, nil
+
+	case MethodMailArchiveBlobAbort:
+		staging, err := r.mailArchiveNegotiated()
+		if err != nil {
+			if r.sup.opts.OnRequest != nil {
+				return r.sup.opts.OnRequest(ctx, r.pluginID, method, params)
+			}
+			return nil, err
+		}
+		var req MailArchiveBlobAbortParams
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &RPCError{Code: JSONRPCInvalidParams, Message: "invalid mail/archive_blob_abort params"}
+		}
+		if err := staging.abort(r, req); err != nil {
+			return nil, err
 		}
 		return map[string]any{}, nil
 
@@ -1812,6 +1931,9 @@ func (r *pluginRunner) stop(ctx context.Context) {
 		r.auth.clear()
 		r.mu.Unlock()
 
+		if r.sup.mailArchive != nil {
+			r.sup.mailArchive.dropRunner(r)
+		}
 		if startCancel != nil {
 			startCancel()
 		}
@@ -1851,6 +1973,9 @@ func (r *pluginRunner) stopIfGeneration(ctx context.Context, gen uint64) {
 	r.auth.clear()
 	r.mu.Unlock()
 
+	if r.sup.mailArchive != nil {
+		r.sup.mailArchive.dropRunner(r)
+	}
 	if loopCancel != nil {
 		loopCancel()
 	}

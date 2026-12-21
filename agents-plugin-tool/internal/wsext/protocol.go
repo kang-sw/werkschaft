@@ -42,6 +42,14 @@ const (
 	AuthActionCancel = "cancel"
 )
 
+// Capability names negotiated during ext/initialize. mail_archive_stream is
+// additive (T0/T1): old hosts ignore unknown host_capabilities, old adapters
+// simply never call the mail archive methods and keep the capped blob path.
+const (
+	CapabilityMail              = "mail"
+	CapabilityMailArchiveStream = "mail_archive_stream"
+)
+
 // Host -> Ext JSON-RPC 2.0 methods.
 const (
 	MethodExtConfigUpdated  = "ext/config_updated"
@@ -77,6 +85,12 @@ const (
 	MethodBlobPrepare        = "blob/prepare"
 	MethodBlobCommit         = "blob/commit"
 	MethodBlobAbort          = "blob/abort"
+	// Mail archive staging methods (Ext -> Host, capability-gated by
+	// mail + mail_archive_stream). Frames stay metadata-only; payload bytes
+	// travel through the private staging file returned by prepare.
+	MethodMailArchiveBlobPrepare = "mail/archive_blob_prepare"
+	MethodMailArchiveBlobCommit  = "mail/archive_blob_commit"
+	MethodMailArchiveBlobAbort   = "mail/archive_blob_abort"
 	// MethodHostEvent is reserved for protocol stage 2 daemon_events.
 	// The protocol stage 1 host never sends it and answers adapter calls with -32601.
 	MethodHostEvent = "host/event"
@@ -161,6 +175,10 @@ type InitializeParams struct {
 	RuntimeSession json.RawMessage   `json:"runtime_session"`
 	Network        NetworkConfig     `json:"network"`
 	LimitsHint     LimitsHint        `json:"limits_hint"`
+	// HostCapabilities advertises optional host-side capabilities (currently
+	// only mail_archive_stream, present when a mail archive store is wired).
+	// Old adapters ignore the unknown field.
+	HostCapabilities []string `json:"host_capabilities,omitempty"`
 }
 
 // AdapterLimits is returned by ext/initialize to describe adapter-side caps.
