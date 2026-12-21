@@ -5,6 +5,9 @@ const {
   FAILURE_CATEGORIES, isFailureCategory,
   projectRemainingItems, remainingDetails, logFullStopOutcome,
 } = require('../electron/full-stop-diagnostics.cjs');
+const { classifyFullStop } = require('../electron/daemon-endpoint.cjs');
+const { fullStopMessage } = require('../electron/runtime-manager.cjs');
+const { fullStopReport } = require('../electron/close.cjs');
 
 const UUID = '3f8a1c2e-1234-4a5b-8c9d-0123456789ab';
 const UUID_UPPER = '3F8A1C2E-1234-4A5B-8C9D-0123456789AB';
@@ -140,6 +143,50 @@ test('projection preserves known safe errors and redacts everything else', () =>
   ];
   for (const [input, want] of cases) {
     assert.deepEqual(projectRemainingItems([{ error: input }]), [{ error: want }], input);
+  }
+});
+
+test('projection is a fixed point for bare Core and legacy code classifications', () => {
+  const coreCodes = [
+    'adapter', 'authentication', 'capacity', 'cleanup_failed', 'cleanup_pending',
+    'closed', 'detached', 'disconnected', 'drain_only', 'draining', 'executable',
+    'frame_too_large', 'id_conflict', 'identity', 'identity_uncertain',
+    'incarnation_changed', 'input_closed', 'internal', 'invalid_limits',
+    'invalid_record', 'inventory_incomplete', 'malformed', 'not_exited',
+    'not_found', 'not_running', 'not_started', 'outcome_unknown', 'pending',
+    'process', 'quarantined', 'request_id', 'result_expired',
+    'shard_close_expired', 'shard_exited', 'slow_consumer', 'startup_ownership',
+    'tenant_quarantined', 'unsupported_feature', 'unsupported_operation',
+    'unsupported_record', 'unsupported_signal', 'validation',
+  ];
+  const legacyCodes = [
+    'already_spawned', 'bad_request', 'input_closed', 'input_overflow',
+    'no_child', 'not_pty', 'protocol', 'resize_failed', 'signal_failed',
+    'spawn_failed', 'stopping', 'token', 'unknown_op',
+  ];
+  for (const code of coreCodes) {
+    const bare = [{ error: code }];
+    assert.deepEqual(projectRemainingItems(bare), bare, code);
+    const projected = projectRemainingItems([{ error: `${code}: SECRET_TAIL` }]);
+    assert.deepEqual(projected, bare, code);
+    assert.deepEqual(projectRemainingItems(projected), projected, code);
+  }
+  for (const code of legacyCodes) {
+    const bare = [{ error: `holder: ${code}` }];
+    assert.deepEqual(projectRemainingItems(bare), bare, code);
+    const projected = projectRemainingItems([{ error: `holder: ${code}: SECRET_TAIL` }]);
+    assert.deepEqual(projected, bare, code);
+    assert.deepEqual(projectRemainingItems(projected), projected, code);
+  }
+  // Exactness: suffixed or unprefixed lookalikes are not fixed points.
+  const rejected = [
+    'cleanup_failed SECRET_TAIL', 'cleanup_failed\nSECRET_TAIL', 'cleanup_failed ',
+    'cleanup_failed:', 'made_up_code', 'token', 'protocol',
+    'holder: bad_request SECRET_TAIL', 'holder: bad_request\nSECRET_TAIL',
+    'holder: bad_request ', 'holder: made_up_code',
+  ];
+  for (const error of rejected) {
+    assert.deepEqual(projectRemainingItems([{ error }]), [{ error: 'error_redacted' }], error);
   }
 });
 
@@ -285,4 +332,47 @@ test('failure category vocabulary is the closed safe set', () => {
   assert.equal(isFailureCategory('SECRET'), false);
   assert.equal(isFailureCategory(undefined), false);
   assert.equal(isFailureCategory(null), false);
+});
+
+// ---- chained 409 classification to both dialogs and the log -------------------
+
+test('409 wire codes survive classifyFullStop into both dialogs and the log', () => {
+  const wire = Buffer.from(JSON.stringify({
+    remaining: [
+      { id: 'hjob', pid: 4200, error: 'cleanup_failed: holder retirement failed SECRET_CORE_TAIL' },
+      { id: 'gc-abc', error: 'holder: bad_request: SECRET_LEGACY_TAIL' },
+      { id: 'gs-def', error: 'detached: SECRET_PEER_TAIL' },
+    ],
+  }));
+  const outcome = classifyFullStop(409, wire);
+  assert.equal(outcome.kind, 'incomplete');
+  assert.equal(outcome.remaining, 3);
+  assert.deepEqual(outcome.remainingItems.map(item => item.error),
+    ['cleanup_failed', 'holder: bad_request', 'detached']);
+
+  const dialog = fullStopMessage(outcome);
+  assert.ok(dialog.includes('error=cleanup_failed'));
+  assert.ok(dialog.includes('error=holder: bad_request'));
+  assert.ok(dialog.includes('error=detached'));
+
+  const report = fullStopReport(outcome);
+  assert.equal(report.type, 'warning');
+  assert.equal(report.exits, false);
+  assert.ok(report.message.includes('error=cleanup_failed'));
+  assert.ok(report.message.includes('error=holder: bad_request'));
+  assert.ok(report.message.includes('error=detached'));
+
+  const lines = [];
+  logFullStopOutcome(line => lines.push(line), outcome);
+  assert.equal(lines.length, 4);
+  assert.ok(lines[0].includes('"error":"cleanup_failed"'));
+  assert.ok(lines[1].includes('"error":"holder: bad_request"'));
+  assert.ok(lines[2].includes('"error":"detached"'));
+  assert.equal(lines[3], 'full-stop incomplete: 3 remain (total=3 logged=3 omitted=0)');
+
+  for (const text of [dialog, report.message, lines.join('\n')]) {
+    assert.equal(text.includes('SECRET'), false);
+    assert.equal(text.includes('holder retirement failed'), false);
+    assert.equal(text.includes('error_redacted'), false);
+  }
 });

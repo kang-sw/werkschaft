@@ -191,9 +191,17 @@ function knownError(s) {
   }
   if (s.startsWith('holder: ')) {
     const rest = s.slice('holder: '.length);
+    // The bare legacy classification this projection itself emits
+    // ('holder: <code>') is a fixed point: accept it exactly, with no
+    // suffix, so sink reprojection preserves it.
+    if (LEGACY_HOLDER_CODES.has(rest)) return s;
     const cut = rest.indexOf(': ');
     if (cut > 0 && LEGACY_HOLDER_CODES.has(rest.slice(0, cut))) return 'holder: ' + rest.slice(0, cut);
   }
+  // The bare Core code this projection itself emits is a fixed point:
+  // accept the exact closed-set code only, never a suffixed/free-text
+  // variant, so sink reprojection preserves it.
+  if (CORE_CODES.has(s)) return s;
   const cut = s.indexOf(': ');
   if (cut > 0 && CORE_CODES.has(s.slice(0, cut))) return s.slice(0, cut);
   return null;
