@@ -51,6 +51,16 @@ type AgentStartupHost interface {
 	StartForPublication(notify func(replyID, project string), serving <-chan struct{})
 }
 
+// AgentCutoverStartupHost is an optional AgentStartupHost extension used
+// only while a committed-floor cutover recovery is pending: it settles the
+// given dead-holder candidate IDs through the ordinary lifecycle before
+// publication and returns an error so the caller keeps recovery pending
+// (marker retained, endpoint unpublished) on incomplete settlement.
+// Ordinary same-minor startup never calls it.
+type AgentCutoverStartupHost interface {
+	StartForCutoverPublication(notify func(replyID, project string), serving <-chan struct{}, ids []string) error
+}
+
 // AgentShutdownHost is an optional AgentHost told that daemon shutdown has
 // begun, before the daemon stops serving HTTP. It must return at once.
 type AgentShutdownHost interface {

@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/holderhub"
 )
 
 // holderCutoverFloor is the first minor that requires the read-only holder
@@ -25,6 +29,26 @@ type holderCutoverStartHooks struct {
 	stopPriorMinorHolders func(context.Context, string) error
 	updateFloor           func(dir, candidateVersion string, floor MinorVersion, hasFloor bool, belowFloor bool) error
 	readFloor             func(dir string) (MinorVersion, bool, error)
+	// stage builds the consented read-only cutover plan (records + hosted
+	// exec) after the opt-in stop on a fresh crossing, and recomputes it
+	// on a pending-floor restart. It performs no persistent writes.
+	stage func(context.Context, string) (holderCutoverStage, error)
+	// verifyQuiescent is the read-only post-stop quiescence proof. On a
+	// pending-floor restart it runs before recomputation so live or new
+	// holder work is refused, never misclassified as dead candidates. On
+	// a fresh opt-in crossing the production stop already quiesces.
+	verifyQuiescent func(context.Context, string) error
+	// reconcileRegistrations applies staged registration-only repairs;
+	// invoked only after the verified floor commit.
+	reconcileRegistrations func(dir string, plan holderRecordPlan, logw io.Writer) error
+	// reconcileHosted settles staged hosted-exec running rows; invoked
+	// only after the verified floor commit.
+	reconcileHosted func(context.Context, execjob.HostedCutoverPlan, io.Writer) error
+	// writeIntent/readIntent/clearIntent own the bounded pending-recovery
+	// marker beside the minor floor (see holder_cutover_recovery.go).
+	writeIntent func(dir string, intent holderCutoverIntent) error
+	readIntent  func(dir string) (holderCutoverIntent, bool, error)
+	clearIntent func(dir string) error
 	// afterStartupResources is an optional package-local seam invoked once the
 	// pre-publish resources (companion messenger ring, plan usage, foreign
 	// schedule) are open, before archive-layout restoration can fail.
@@ -33,10 +57,17 @@ type holderCutoverStartHooks struct {
 
 func defaultHolderCutoverStartHooks() holderCutoverStartHooks {
 	return holderCutoverStartHooks{
-		preflight:             preflightHolderCutover,
-		stopPriorMinorHolders: stopPriorMinorHolders,
-		updateFloor:           updateMinorFloor,
-		readFloor:             ReadMinorFloor,
+		preflight:              preflightHolderCutover,
+		stopPriorMinorHolders:  stopPriorMinorHolders,
+		updateFloor:            updateMinorFloor,
+		readFloor:              ReadMinorFloor,
+		stage:                  stageHolderCutover,
+		verifyQuiescent:        holderhub.VerifyCutoverQuiescent,
+		reconcileRegistrations: reconcileHolderCutoverRegistrations,
+		reconcileHosted:        reconcileHolderCutoverHosted,
+		writeIntent:            writeHolderCutoverIntent,
+		readIntent:             readHolderCutoverIntent,
+		clearIntent:            clearHolderCutoverIntent,
 	}
 }
 
@@ -53,6 +84,27 @@ func (h holderCutoverStartHooks) normalize() holderCutoverStartHooks {
 	}
 	if h.readFloor == nil {
 		h.readFloor = def.readFloor
+	}
+	if h.stage == nil {
+		h.stage = def.stage
+	}
+	if h.verifyQuiescent == nil {
+		h.verifyQuiescent = def.verifyQuiescent
+	}
+	if h.reconcileRegistrations == nil {
+		h.reconcileRegistrations = def.reconcileRegistrations
+	}
+	if h.reconcileHosted == nil {
+		h.reconcileHosted = def.reconcileHosted
+	}
+	if h.writeIntent == nil {
+		h.writeIntent = def.writeIntent
+	}
+	if h.readIntent == nil {
+		h.readIntent = def.readIntent
+	}
+	if h.clearIntent == nil {
+		h.clearIntent = def.clearIntent
 	}
 	return h
 }

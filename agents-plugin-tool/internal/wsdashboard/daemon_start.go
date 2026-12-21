@@ -118,19 +118,90 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		return nil, err
 	}
 	crossing := firstHolderCutoverCrossing(opts.Version, floor, hasFloor)
-	if crossing && opts.CutoverStopHolders {
-		if err := hooks.stopPriorMinorHolders(context.Background(), opts.Dir); err != nil {
-			guided := holderCutoverOptInError(err)
+	// Pending-recovery marker beside the floor. It is honored only on a
+	// committed >=0.56 floor for a >=0.56 candidate (never below-floor
+	// rollback): the restart then recomputes the plan read-only, unions
+	// the original candidate IDs, and finishes recovery without a
+	// destructive stop or fresh consent. A marker found below a committed
+	// cutover floor is a pre-floor crash remnant: clean it before any
+	// advance and never honor it, so it cannot authorize a later
+	// unconsented crossing.
+	intent, hasIntent, intentErr := hooks.readIntent(opts.Dir)
+	if intentErr != nil {
+		guided := holderCutoverIntentReadError(intentErr)
+		fmt.Fprintf(logw, "dashboard: %v\n", guided)
+		return nil, guided
+	}
+	committedFloor := hasFloor && floor.Compare(holderCutoverFloor) >= 0
+	candidateMinor, candidateOK := parseMinorFromVersion(opts.Version)
+	pendingRecovery := false
+	if hasIntent {
+		if committedFloor && candidateOK && candidateMinor.Compare(holderCutoverFloor) >= 0 && !opts.BelowFloor {
+			pendingRecovery = true
+		} else if err := hooks.clearIntent(opts.Dir); err != nil {
+			guided := holderCutoverIntentReadError(err)
+			fmt.Fprintf(logw, "dashboard: %v\n", guided)
+			return nil, guided
+		} else {
+			hasIntent = false
+		}
+	}
+	var staged holderCutoverStage
+	stagedOK := false
+	cutoverPending := pendingRecovery
+	var cutoverAgentIDs []string
+	if pendingRecovery {
+		// No stopPriorMinorHolders and no consent flag: the persisted
+		// marker is the consent record. Quiescence first, so live or new
+		// holder work refuses instead of being settled as dead.
+		reportProgress("cutover")
+		if err := hooks.verifyQuiescent(context.Background(), opts.Dir); err != nil {
+			guided := holderCutoverPendingError(err)
 			fmt.Fprintf(logw, "dashboard: %v\n", guided)
 			return nil, guided
 		}
-		if err := hooks.preflight(context.Background(), opts.Dir); err != nil {
-			guided := holderCutoverOptInError(err)
+		stage, stageErr := hooks.stage(context.Background(), opts.Dir)
+		if stageErr != nil {
+			guided := holderCutoverPendingError(stageErr)
 			fmt.Fprintf(logw, "dashboard: %v\n", guided)
 			return nil, guided
 		}
+		staged, stagedOK = stage, true
+		union, unionErr := unionCutoverAgentIDs(intent.AgentIDs, stage.agentIDs())
+		if unionErr != nil {
+			guided := holderCutoverPendingError(unionErr)
+			fmt.Fprintf(logw, "dashboard: %v\n", guided)
+			return nil, guided
+		}
+		cutoverAgentIDs = union
 	} else if crossing {
-		if err := hooks.preflight(context.Background(), opts.Dir); err != nil {
+		reportProgress("cutover")
+		if opts.CutoverStopHolders {
+			if err := hooks.stopPriorMinorHolders(context.Background(), opts.Dir); err != nil {
+				guided := holderCutoverOptInError(err)
+				fmt.Fprintf(logw, "dashboard: %v\n", guided)
+				return nil, guided
+			}
+			stage, stageErr := hooks.stage(context.Background(), opts.Dir)
+			if stageErr != nil {
+				guided := holderCutoverOptInError(stageErr)
+				fmt.Fprintf(logw, "dashboard: %v\n", guided)
+				return nil, guided
+			}
+			staged, stagedOK = stage, true
+			if stage.hasWork() {
+				// Part of the floor commit: persist the bounded intent
+				// after the read-only stage, before the atomic floor
+				// advance below. No store writes happen before it.
+				if err := hooks.writeIntent(opts.Dir, holderCutoverIntentFromStage(opts.Version, stage)); err != nil {
+					guided := holderCutoverOptInError(err)
+					fmt.Fprintf(logw, "dashboard: %v\n", guided)
+					return nil, guided
+				}
+				cutoverPending = true
+				cutoverAgentIDs = stage.agentIDs()
+			}
+		} else if err := hooks.preflight(context.Background(), opts.Dir); err != nil {
 			guided := holderCutoverLockedRecheckError(err)
 			fmt.Fprintf(logw, "dashboard: %v\n", guided)
 			return nil, guided
@@ -143,6 +214,23 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	if err := verifyDurableMinorFloor(hooks.readFloor, opts.Dir, opts.Version); err != nil {
 		fmt.Fprintf(logw, "dashboard: verify minor floor: %v\n", err)
 		return nil, fmt.Errorf("verify minor floor: %w", err)
+	}
+	// Post-floor writable reconciliation, still under dashboard.lock and
+	// before any store open or publication: registration repairs (never
+	// agent records) then hosted-exec settlement. Both are idempotent;
+	// on failure the intent stays pending for the next start and no
+	// endpoint is published (the startup gate is not released).
+	if cutoverPending && stagedOK {
+		if err := hooks.reconcileRegistrations(opts.Dir, staged.records, logw); err != nil {
+			guided := holderCutoverPendingError(err)
+			fmt.Fprintf(logw, "dashboard: %v\n", guided)
+			return nil, guided
+		}
+		if err := hooks.reconcileHosted(context.Background(), staged.hosted, logw); err != nil {
+			guided := holderCutoverPendingError(err)
+			fmt.Fprintf(logw, "dashboard: %v\n", guided)
+			return nil, guided
+		}
 	}
 	var nudgeAdapter *sessionNudgeAdapter
 	var leadNudges leadNudgesLifecycle = opts.LeadNudges
@@ -609,7 +697,32 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	// The runner takes its change hook before the first request can reach
 	// it.
 	reportProgress("agents")
-	d.startAgents(accepting)
+	if err := d.startAgentsForCutover(accepting, cutoverAgentIDs, cutoverPending); err != nil {
+		// Settlement did not complete: keep the intent pending, publish
+		// nothing, and let the deferred rollback release the lock. The
+		// next start resumes recovery idempotently. Stop the runner
+		// loops the failed start launched (Close is idempotent).
+		if d.agents != nil {
+			d.agents.Close()
+		}
+		guided := holderCutoverPendingError(err)
+		fmt.Fprintf(logw, "dashboard: %v\n", guided)
+		return nil, guided
+	}
+	if cutoverPending {
+		// Settlement completed: clear the marker after settlement and
+		// before endpoint publication, then report recovery so the
+		// starter's timing budget can stop measuring cutover work.
+		if err := hooks.clearIntent(opts.Dir); err != nil {
+			if d.agents != nil {
+				d.agents.Close()
+			}
+			guided := holderCutoverPendingError(err)
+			fmt.Fprintf(logw, "dashboard: %v\n", guided)
+			return nil, guided
+		}
+		reportProgress("cutover-recovered")
+	}
 	if opts.OnAgentsReady != nil {
 		opts.OnAgentsReady(d)
 	}
@@ -816,11 +929,19 @@ func newToken() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-// startAgents completes held-session ownership recovery before enabling audit
-// dormancy. StartForPublication waits on Runner.rejoined, not on accepting;
-// only fresh process launches wait for publication. Neither start API returns
-// an error, so there is no separate runner-start failure path here.
+// startAgents is the ordinary no-cutover entry point.
 func (d *Daemon) startAgents(accepting <-chan struct{}) {
+	_ = d.startAgentsForCutover(accepting, nil, false)
+}
+
+// startAgentsForCutover completes held-session ownership recovery before enabling audit
+// dormancy. StartForPublication waits on Runner.rejoined, not on accepting;
+// only fresh process launches wait for publication. While a committed-floor
+// cutover recovery is pending (cutoverPending with candidate IDs), the
+// settlement runs through AgentCutoverStartupHost instead, scoped to those
+// IDs only, and its error keeps recovery pending so the caller publishes
+// nothing. Ordinary startup is unchanged.
+func (d *Daemon) startAgentsForCutover(accepting <-chan struct{}, cutoverIDs []string, cutoverPending bool) error {
 	_, hasLive := d.agents.(interface{ OwnsLive(string) bool })
 	_, hasParked := d.agents.(interface{ OwnsParked(string) bool })
 	waitForOwnership := hasLive && hasParked
@@ -838,14 +959,27 @@ func (d *Daemon) startAgents(accepting <-chan struct{}) {
 			ah.SetAuditSink(d.AuditSink())
 		}
 		d.agentStarting.Store(true)
-		if startup, ok := d.agents.(AgentStartupHost); ok {
+		if cutoverPending && len(cutoverIDs) > 0 {
+			ch, ok := d.agents.(AgentCutoverStartupHost)
+			if !ok {
+				d.agentStarting.Store(false)
+				return fmt.Errorf("agent host does not support cutover publication settlement for %d candidate(s)", len(cutoverIDs))
+			}
+			err := ch.StartForCutoverPublication(d.agentChanged, accepting, cutoverIDs)
+			d.agentStarting.Store(false)
+			if err != nil {
+				return err
+			}
+		} else if startup, ok := d.agents.(AgentStartupHost); ok {
 			startup.StartForPublication(d.agentChanged, accepting)
+			d.agentStarting.Store(false)
 		} else {
 			d.agents.Start(d.agentChanged)
+			d.agentStarting.Store(false)
 		}
-		d.agentStarting.Store(false)
 	}
 	if waitForOwnership {
 		d.auditRunnersKnown()
 	}
+	return nil
 }
