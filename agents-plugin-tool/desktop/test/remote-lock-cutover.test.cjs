@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { fixture } = require('../scripts/daemon-fixture.cjs');
 const identity = require('../electron/identity.cjs');
+const { RESCUE_MAX_BYTES } = require('../electron/remote-lock-rescue.cjs');
 const { RuntimeManager } = require('../electron/runtime-manager.cjs');
 const { createExitController, EXIT } = require('../electron/close.cjs');
 const { PLATFORM, BINARY, World, autoClock, stageRuntime, json } = require('./runtime-harness.cjs');
@@ -35,10 +36,14 @@ function rescueItems(modern, mixed = false) {
 // The frozen 0.55.x answer to the literal ?history=0 route
 // (3eaa55f7 lock_routes.go: the decoded value "0" is the only one
 // that skips the history snapshot): the current view only - summary
-// plus active/queued local work, history empty because the 409
-// blockers have aged out of the retained >7-day history window.
-// Eligibility comes from this view plus the original 409 evidence;
-// no history row is needed or consulted.
+// plus active/queued local work. Its history is [] always and only
+// because ?history=0 skips the snapshot; that emptiness says
+// nothing about retention. The simulated 409 blockers are absent
+// even from the default history below - they aged out of the
+// retained >7-day window before route choice - so no history read
+// at any size could ever join them 1:1. Eligibility comes from
+// this view plus the original 409 evidence; no history row is
+// needed or consulted.
 const LOCAL_ACTIVE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const LOCAL_QUEUED = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 function currentLocksView() {
@@ -57,17 +62,19 @@ function currentLocksView() {
 // Any other request (including the bare route) includes the full
 // history snapshot, modelled here at the live 0.55.13-dev scale:
 // over the 1 MiB rescue read bound, so a client that ignores the
-// literal route fails closed instead of classifying. The blockers
-// are absent from it - they aged out - so even a larger read could
-// never join them 1:1.
+// literal route fails closed instead of classifying. Its rows are
+// unrelated newer history retained inside the window - neither
+// 409 blocker appears anywhere in it (both aged out), so even a
+// larger read could never join the blockers 1:1.
+const UNRELATED_HISTORY_DOMAIN = '99999999-9999-4999-8999-999999999999';
 function oversizedHistoryView() {
-  const aged = { attempt_id: DOMAINS[0], lane: 'default', pid: 0, state: 'pass', outcome: 'pass',
-    profile: 'builder-1', exec_id: 'exec_aged-out-row', finished_at: 1760000060000,
-    padding: 'x'.repeat(1024) };
+  const unrelatedNewer = { attempt_id: UNRELATED_HISTORY_DOMAIN, lane: 'default', pid: 0,
+    state: 'pass', outcome: 'pass', profile: 'builder-1', exec_id: 'exec_unrelated-newer-row',
+    finished_at: 1760000060000, padding: 'x'.repeat(1024) };
   return { rev: 9, can_fence: true, error: '',
     summary: { active: 1, remote_active: 0, queued: 1, has_suspect: false, has_fencing: false },
     active: currentLocksView().active, queued: currentLocksView().queued,
-    history: Array.from({ length: 1100 }, () => aged) };
+    history: Array.from({ length: 1100 }, () => unrelatedNewer) };
 }
 
 function liveHolder(id) {
@@ -318,10 +325,25 @@ test('explicit 0.55.12 cutover Continue: separate warning, holder stop, legacy d
   assertNoSecrets(prompt.message, 'prompt');
   assert.deepEqual(s.state.stopIds, ['term1']);
   // Inspect, post-consent revalidation and the 409 recheck each read
-  // the current view on the literal route; the blockers have aged
-  // out of history, so every served answer carried history: [].
+  // the current view on the literal route, so every served answer
+  // carried history: [] (the route skips the snapshot; the blockers
+  // are absent from the default history too - see below).
   assertLiteralLockReads(s, 3);
   assert.deepEqual(s.state.servedHistories, [0, 0, 0]);
+  // Fixture contract, checked against the production bound: the
+  // default (bare-route) history exceeds RESCUE_MAX_BYTES and
+  // contains neither blocker (unrelated newer rows only), while
+  // the ?history=0 current response fits the same bound.
+  const defaultView = oversizedHistoryView();
+  assert.ok(Buffer.byteLength(JSON.stringify(defaultView)) > RESCUE_MAX_BYTES,
+    'default history exceeds the rescue read bound');
+  const defaultAttemptIds = new Set(defaultView.history.map(entry => entry.attempt_id));
+  assert.deepEqual([...defaultAttemptIds], [UNRELATED_HISTORY_DOMAIN]);
+  assert.equal(defaultAttemptIds.has(DOMAINS[0]), false, 'blocker 1 aged out of default history');
+  assert.equal(defaultAttemptIds.has(DOMAINS[1]), false, 'blocker 2 aged out of default history');
+  assert.ok(Buffer.byteLength(JSON.stringify(currentLocksView())) <= RESCUE_MAX_BYTES,
+    'current view fits the rescue read bound');
+  assert.deepEqual(currentLocksView().history, []);
   const locksRequest = s.state.requests.find(request => request.path === '/api/locks');
   assert.equal(locksRequest.headers.Cookie, `ws_session=cookie-${owner.pid}`);
   assert.ok(locksRequest.headers.Origin);
