@@ -33,17 +33,22 @@ import (
 // Performance contract (bounded Go residency throughout):
 //   - ListThreads groups explicit thread_root_id rows AND parentless/
 //     no-References singleton rows directly in SQL (thread ID is the
-//     stored root, else the message's own ID), aggregates, orders and
-//     keyset-pages in SQL, and only then loads the representatives of
-//     the returned page. Only linked fallback candidates (rows with
-//     neither a root nor a provably empty parent set) are streamed — in
-//     bounded batches — through the chain resolver into a TEMP mapping
-//     table the same aggregate joins, so typical mail pays no resolver
-//     calls and no per-message reads, and a large folder is never
-//     copied, mapped, or sorted in Go.
-//   - GetThreadMessages expands reverse chosen-parent edges from the
-//     requested thread only (thread_resolver.go's member collector);
-//     unrelated fallback rows are never loaded.
+//     stored root, else the message's own ID), ranks each thread's
+//     candidates once (ROW_NUMBER by canonical sort key DESC, message
+//     ID DESC), aggregates/orders/keyset-pages in the same statement,
+//     and joins the representative row back by rowid only for the
+//     returned page — no per-thread rescans of the filtered folder.
+//     Only linked fallback candidates (rows with neither a root nor a
+//     provably empty parent set) are streamed — in bounded batches —
+//     through the chain resolver into a temp.-qualified TEMP mapping
+//     table the same ranked query joins, so typical mail pays no
+//     resolver calls and no per-message reads, and a large folder is
+//     never copied, mapped, or sorted in Go.
+//   - GetThreadMessages and SourceFoldersByReply resolve membership
+//     the same way: one workspace-wide streamed mapping of the linked
+//     fallback candidates, then a single linear threadIDExprSQL
+//     filter over the workspace scope (thread_resolver.go) — never a
+//     reverse scan per thread member.
 //   - Summaries never select body columns (plain_fallback, text_md,
 //     body_html_sanitized, recipients, attachment lists).
 
@@ -103,9 +108,9 @@ type ThreadQuery struct {
 }
 
 // ThreadSummary aggregates one thread's matching messages in the queried
-// folder. Subject/Sender* describe the latest matching message (greatest
-// canonical sort key, then message ID); LatestSentAt is the maximum
-// sent_at among the matching messages.
+// folder. Subject/Sender*/LatestSentAt describe the latest matching
+// message (greatest canonical sort key, then message ID): every field
+// comes from that one representative row.
 type ThreadSummary struct {
 	ThreadID          string `json:"thread_id"`
 	MessageCount      int64  `json:"message_count"`
@@ -287,10 +292,10 @@ func encodeThreadCursor(sortBy, sortDir string, s ThreadSummary) string {
 
 // threadIDExprSQL is the SQL thread identity of one candidate row:
 // the stored root for explicit rows, the message's own ID for
-// singletons, and the pre-resolved TEMP mapping for linked fallback
-// rows. Mixing is exact: a fallback reply resolving to an explicit
-// root (or to a singleton in this folder) lands in that thread's SQL
-// group and merges by GROUP BY.
+// singletons, and the pre-resolved temp.-qualified TEMP mapping for
+// linked fallback rows. Mixing is exact: a fallback reply resolving to
+// an explicit root (or to a singleton in this folder) lands in that
+// thread's SQL group and merges by GROUP BY.
 const threadIDExprSQL = `(CASE WHEN ` + threadExplicitSQL + ` THEN m.thread_root_id WHEN ` + threadSingletonSQL +
 	` THEN m.ext_msg_id ELSE (SELECT fm.thread_id FROM ` + threadFallbackMapTable + ` fm WHERE fm.ext_msg_id = m.ext_msg_id) END)`
 
@@ -332,22 +337,49 @@ func (s *Store) ListThreads(ctx context.Context, q ThreadQuery) (ThreadPage, err
 			return err
 		}
 
-		var sb strings.Builder
+		dir := "DESC"
+		if n.sortDir == "asc" {
+			dir = "ASC"
+		}
+		orderColumn := "max_eff"
+		if n.sortBy == "size" {
+			orderColumn = "total_size"
+		}
 		queryArgs := append([]any{}, args...)
-		sb.WriteString(`SELECT tid, message_count, unread_count, total_size, has_attachments, max_eff, max_sent FROM (
-			SELECT ` + threadIDExprSQL + ` AS tid, COUNT(*) AS message_count,
-				COALESCE(SUM(m.is_unread), 0) AS unread_count,
-				COALESCE(SUM(m.size_bytes), 0) AS total_size,
-				COALESCE(MAX(m.has_attachments), 0) AS has_attachments,
-				MAX(` + effectiveSortKeySQL + `) AS max_eff, MAX(m.sent_at) AS max_sent
+		var sb strings.Builder
+		// One ranked pass over the candidates: ROW_NUMBER ranks each
+		// thread's messages newest-first (canonical sort key, then
+		// message ID), agg folds the per-thread sums and the rank-1
+		// rowid, page applies cursor/order/LIMIT, and only then is
+		// the representative row joined back by rowid (page-sized,
+		// indexed point lookups). LatestSentAt therefore always
+		// describes the representative, never an independent MAX.
+		sb.WriteString(`WITH candidates AS (
+			SELECT m.rowid AS rid, m.ext_msg_id AS ext_msg_id,
+				` + threadIDExprSQL + ` AS tid,
+				` + effectiveSortKeySQL + ` AS eff,
+				m.is_unread AS is_unread, m.size_bytes AS size_bytes,
+				m.has_attachments AS has_attachments
 			FROM ` + from + ` WHERE ` + where + `
-			GROUP BY tid
-		) WHERE tid IS NOT NULL`)
+		), ranked AS (
+			SELECT rid, tid, eff, is_unread, size_bytes, has_attachments,
+				ROW_NUMBER() OVER (PARTITION BY tid ORDER BY eff DESC, ext_msg_id DESC) AS rn
+			FROM candidates WHERE tid IS NOT NULL
+		), agg AS (
+			SELECT tid, COUNT(*) AS message_count,
+				COALESCE(SUM(is_unread), 0) AS unread_count,
+				COALESCE(SUM(size_bytes), 0) AS total_size,
+				COALESCE(MAX(has_attachments), 0) AS has_attachments,
+				MAX(eff) AS max_eff,
+				MAX(CASE WHEN rn = 1 THEN rid END) AS rep_rid
+			FROM ranked GROUP BY tid
+		), page AS (
+			SELECT tid, message_count, unread_count, total_size, has_attachments, max_eff, rep_rid
+			FROM agg WHERE tid IS NOT NULL`)
 		if cursor != nil {
-			valueColumn := "max_eff"
+			valueColumn := orderColumn
 			var valueArg any = cursor.value
 			if n.sortBy == "size" {
-				valueColumn = "total_size"
 				sizeValue, _ := strconv.ParseInt(cursor.value, 10, 64)
 				valueArg = sizeValue
 			}
@@ -358,17 +390,14 @@ func (s *Store) ListThreads(ctx context.Context, q ThreadQuery) (ThreadPage, err
 			sb.WriteString(" AND (" + valueColumn + " " + op + " ? OR (" + valueColumn + " = ? AND tid " + op + " ?))")
 			queryArgs = append(queryArgs, valueArg, valueArg, cursor.threadID)
 		}
-		dir := "DESC"
-		if n.sortDir == "asc" {
-			dir = "ASC"
-		}
-		if n.sortBy == "size" {
-			sb.WriteString(" ORDER BY total_size " + dir + ", tid " + dir)
-		} else {
-			sb.WriteString(" ORDER BY max_eff " + dir + ", tid " + dir)
-		}
-		sb.WriteString(" LIMIT ?")
+		sb.WriteString(" ORDER BY " + orderColumn + " " + dir + ", tid " + dir + " LIMIT ?")
 		queryArgs = append(queryArgs, n.limit+1)
+		sb.WriteString(`)
+		SELECT page.tid, page.message_count, page.unread_count, page.total_size,
+			page.has_attachments, page.max_eff, rep.sent_at, rep.subject,
+			rep.sender_name, rep.sender_email, rep.sender_ext_id
+		FROM page JOIN mail_archive_messages rep ON rep.rowid = page.rep_rid
+		ORDER BY page.` + orderColumn + ` ` + dir + `, page.tid ` + dir)
 
 		rows, err := tx.QueryContext(shielded, sb.String(), queryArgs...)
 		if err != nil {
@@ -379,7 +408,8 @@ func (s *Store) ListThreads(ctx context.Context, q ThreadQuery) (ThreadPage, err
 			var summary ThreadSummary
 			var hasAttach int64
 			if err := rows.Scan(&summary.ThreadID, &summary.MessageCount, &summary.UnreadCount,
-				&summary.TotalSizeBytes, &hasAttach, &summary.LatestSortKeyText, &summary.LatestSentAt); err != nil {
+				&summary.TotalSizeBytes, &hasAttach, &summary.LatestSortKeyText, &summary.LatestSentAt,
+				&summary.Subject, &summary.SenderName, &summary.SenderEmail, &summary.SenderExtID); err != nil {
 				rows.Close()
 				return err
 			}
@@ -397,11 +427,6 @@ func (s *Store) ListThreads(ctx context.Context, q ThreadQuery) (ThreadPage, err
 		hasExtra := len(summaries) > n.limit
 		if hasExtra {
 			summaries = summaries[:n.limit]
-		}
-		for i := range summaries {
-			if err := fillThreadRepresentative(shielded, tx, from, where, args, &summaries[i]); err != nil {
-				return err
-			}
 		}
 		pageSummaries = summaries
 		if hasExtra && len(pageSummaries) > 0 {
@@ -422,41 +447,18 @@ func (s *Store) ListThreads(ctx context.Context, q ThreadQuery) (ThreadPage, err
 	return page, nil
 }
 
-// fillThreadRepresentative loads the latest candidate message of one
-// returned page thread — explicit rows for the root, the singleton row
-// itself, and linked fallback rows mapped to it in the TEMP table —
-// latest by (canonical sort key, message ID), matching the summary's
-// Subject/Sender* contract.
-func fillThreadRepresentative(ctx context.Context, tx *sql.Tx, from, where string, args []any, summary *ThreadSummary) error {
-	repArgs := append(append([]any{}, args...), summary.ThreadID, summary.ThreadID, summary.ThreadID)
-	var eff, repSentAt string
-	err := tx.QueryRowContext(ctx,
-		`SELECT `+effectiveSortKeySQL+`, m.sent_at, m.subject, m.sender_name, m.sender_email, m.sender_ext_id
-		FROM `+from+` WHERE `+where+` AND (
-			(`+threadExplicitSQL+` AND m.thread_root_id = ?)
-			OR (`+threadSingletonSQL+` AND m.ext_msg_id = ?)
-			OR EXISTS (SELECT 1 FROM `+threadFallbackMapTable+` fm WHERE fm.ext_msg_id = m.ext_msg_id AND fm.thread_id = ?)
-		)
-		ORDER BY `+effectiveSortKeySQL+` DESC, m.ext_msg_id DESC LIMIT 1`,
-		repArgs...).Scan(&eff, &repSentAt, &summary.Subject, &summary.SenderName, &summary.SenderEmail, &summary.SenderExtID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	return err
-}
-
 // GetThreadMessages returns the full Message rows of one thread within
 // the exact requested scope (same filters as ListThreads), oldest first
 // by (canonical sort key, message ID) — conversation reading order,
 // independent of the list sort. An unknown thread, or an AIAllowedOnly
 // query without the folder opt-in assertion, returns an empty slice.
 //
-// Membership is expanded from the requested thread only: explicit
-// thread_root_id rows, the thread's own seed node and its ancestors,
-// and reverse chosen-parent edges for fallback replies anchored at any
-// of those (including the virtual missing-parent root). Unrelated
-// fallback rows in the folder are never loaded or resolved; full bodies
-// are fetched solely for member messages matching the scope filters.
+// Membership is the threadIDExprSQL identity (explicit thread_root_id,
+// singleton self, or resolver-mapped linked root — explicit, inferred,
+// cycle-minimum and missing-parent roots alike) evaluated in one linear
+// pass: the linked fallback candidates of the whole workspace are
+// streamed once into the temp fallback map, then the scoped fetch
+// keeps exactly the rows whose resolved thread ID is threadID.
 func (s *Store) GetThreadMessages(ctx context.Context, q ThreadQuery, threadID string) ([]Message, error) {
 	if !validID(threadID) {
 		return []Message{}, fmt.Errorf("%w: thread_id is required", ErrInvalidThreadQuery)
@@ -474,61 +476,33 @@ func (s *Store) GetThreadMessages(ctx context.Context, q ThreadQuery, threadID s
 	out := []Message{}
 	err = s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
 		out = []Message{}
-		resolver := newThreadResolver(shielded, tx, q.PluginID, q.WorkspaceExtID)
-		collector := newThreadMemberCollector(resolver, threadID)
-		// Explicit members anywhere in the workspace seed the reverse
-		// walk (their fallback descendants may live in this folder).
-		if err := collector.seedExplicitMembers(threadID); err != nil {
+		workspaceWhere, workspaceArgs := threadWorkspaceScope(q.PluginID, q.WorkspaceExtID)
+		if _, err := populateThreadFallbackMap(shielded, tx, q.PluginID, q.WorkspaceExtID,
+			"mail_archive_messages m", workspaceWhere, workspaceArgs); err != nil {
 			return err
 		}
-		// The thread's own message, when one carries this ID, plus its
-		// ancestors: they share its root (itself, a cycle minimum, a
-		// missing parent, or an explicit ancestor root). A root
-		// message carrying no thread_root_id joins through this too.
-		if err := collector.seedTargetNodes(); err != nil {
+		fetchArgs := append(append([]any{}, args...), threadID)
+		rows, err := tx.QueryContext(shielded,
+			`SELECT `+messageColumns+` FROM `+from+`
+			WHERE `+where+` AND (`+threadIDExprSQL+`) = ?`,
+			fetchArgs...)
+		if err != nil {
 			return err
 		}
-		// Reverse chosen-parent expansion, virtual frontier included:
-		// finds fallback descendants of every member and, for a
-		// missing-parent root, the orphans naming it directly.
-		if err := collector.expand(); err != nil {
-			return err
-		}
-
-		memberIDs := make([]string, 0, len(collector.members))
-		for id := range collector.members {
-			memberIDs = append(memberIDs, id)
-		}
-		sort.Strings(memberIDs)
-		for start := 0; start < len(memberIDs); start += folderRoleBatchSize {
-			end := min(start+folderRoleBatchSize, len(memberIDs))
-			batch := memberIDs[start:end]
-			fetchArgs := append([]any{}, args...)
-			for _, id := range batch {
-				fetchArgs = append(fetchArgs, id)
-			}
-			rows, err := tx.QueryContext(shielded,
-				`SELECT `+messageColumns+` FROM `+from+`
-				WHERE `+where+` AND m.ext_msg_id IN (`+placeholders(len(batch))+`)`,
-				fetchArgs...)
+		for rows.Next() {
+			m, err := scanMessageRow(rows)
 			if err != nil {
-				return err
-			}
-			for rows.Next() {
-				m, err := scanMessageRow(rows)
-				if err != nil {
-					rows.Close()
-					return err
-				}
-				out = append(out, m)
-			}
-			if err := rows.Err(); err != nil {
 				rows.Close()
 				return err
 			}
-			if err := rows.Close(); err != nil {
-				return err
-			}
+			out = append(out, m)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
 		}
 		sort.Slice(out, func(i, j int) bool {
 			a, b := out[i].CanonicalSortKeyText(), out[j].CanonicalSortKeyText()
@@ -537,6 +511,7 @@ func (s *Store) GetThreadMessages(ctx context.Context, q ThreadQuery, threadID s
 			}
 			return out[i].ExtMsgID < out[j].ExtMsgID
 		})
+		_, _ = tx.ExecContext(shielded, `DROP TABLE IF EXISTS `+threadFallbackMapTable)
 		return nil
 	})
 	if err != nil {

@@ -3,6 +3,7 @@ package wsmailarchive
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -105,6 +106,10 @@ func TestSourceFoldersByReplyMissingFailsClosed(t *testing.T) {
 		{"no-such", ""},            // parent only, missing
 		{"", "no-such"},            // thread only, missing
 		{"ghostroot", "ghostroot"}, // same ID: parent message missing though explicit thread exists
+		{"   ", "rt-1"},            // blank-but-supplied parent, thread resolves
+		{"root", " \t"},            // parent resolves, blank-but-supplied thread
+		{"   ", ""},                // blank-but-supplied parent only
+		{"", "  "},                 // blank-but-supplied thread only
 	}
 	for _, tc := range missing {
 		if _, err := s.SourceFoldersByReply(ctx, "p1", "w1", tc.parent, tc.thread); !errors.Is(err, ErrInvalidThreadQuery) {
@@ -120,4 +125,61 @@ func TestSourceFoldersByReplyMissingFailsClosed(t *testing.T) {
 	// Cycle members and their feeder share one inferred thread.
 	wantSourceFolders(t, s, "cy-a", "", []string{"denied", "inbox", "sent"})
 	wantSourceFolders(t, s, "cy-c", "", []string{"denied", "inbox", "sent"})
+}
+
+// TestSourceFoldersAndDetailLargeLinkedChain pushes a linked fallback
+// chain longer than one temp-map batch (320 replies rotating across
+// three folders) through detail and source lookups: the mapped
+// membership must stay exact — detail returns only the requested
+// folder's members oldest-first, source folders cover every folder
+// the chain touches, and unrelated missing-parent noise in the same
+// folder neither joins the chain nor widens its scope.
+func TestSourceFoldersAndDetailLargeLinkedChain(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	folders := []string{"inbox", "denied", "sent"}
+	const chainLen = 320
+	chainID := func(i int) string { return fmt.Sprintf("chain-%03d", i) }
+	for i := 0; i < chainLen; i++ {
+		m := threadTestMessage(chainID(i), folders[i%len(folders)], int64(1000+i*1000))
+		if i > 0 {
+			m.InReplyTo = chainID(i - 1)
+		}
+		putThreadMessage(t, s, m)
+	}
+	// Unrelated linked noise in the detail folder.
+	for i := 0; i < 30; i++ {
+		noise := threadTestMessage(fmt.Sprintf("chain-noise-%02d", i), "inbox", int64(500000+i*1000))
+		noise.InReplyTo = "chain-ghost"
+		putThreadMessage(t, s, noise)
+	}
+
+	wantInbox := make([]string, 0, chainLen/len(folders)+1)
+	for i := 0; i < chainLen; i += len(folders) {
+		wantInbox = append(wantInbox, chainID(i))
+	}
+	q := ThreadQuery{PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: "inbox"}
+	msgs, err := s.GetThreadMessages(ctx, q, "chain-000")
+	if err != nil {
+		t.Fatalf("GetThreadMessages chain: %v", err)
+	}
+	gotIDs := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		gotIDs = append(gotIDs, m.ExtMsgID)
+	}
+	if !equalStrings(gotIDs, wantInbox) {
+		t.Fatalf("chain inbox detail = %d msgs %v..., want %d msgs %v...", len(gotIDs), gotIDs[:min(3, len(gotIDs))], len(wantInbox), wantInbox[:3])
+	}
+
+	// The noise forms its own missing-parent thread, inbox-only.
+	noiseMsgs, err := s.GetThreadMessages(ctx, q, "chain-ghost")
+	if err != nil || len(noiseMsgs) != 30 {
+		t.Fatalf("noise detail = %d msgs, %v; want 30", len(noiseMsgs), err)
+	}
+
+	wantFolders := []string{"denied", "inbox", "sent"}
+	wantSourceFolders(t, s, chainID(chainLen-1), "", wantFolders)
+	wantSourceFolders(t, s, "", chainID(0), wantFolders)
+	wantSourceFolders(t, s, chainID(chainLen/2), chainID(0), wantFolders)
 }

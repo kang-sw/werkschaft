@@ -683,3 +683,101 @@ func TestThreadDetailLinkedOnlyAndMissingRoot(t *testing.T) {
 		t.Fatalf("missing-root detail = %d msgs, %v; want 40 inbox orphans", len(msgs), err)
 	}
 }
+
+// TestThreadListRepresentativeIsRankedLatest pins the ranked-summary
+// contract: the representative is the message ranked first by
+// (canonical sort key DESC, message ID DESC) — not the row carrying
+// the largest sent_at — and LatestSentAt describes that same row even
+// when other members were sent later but sort earlier.
+func TestThreadListRepresentativeIsRankedLatest(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	// Same canonical sort key as rep-b but a smaller message ID, and
+	// the latest sent_at in the thread: must not become representative.
+	repA := threadTestMessage("rep-a", "inbox", 5000)
+	repA.ThreadRootID = "rep-thread"
+	repA.SentAt = formatArchiveTime(time.UnixMilli(9000).UTC())
+	putThreadMessage(t, s, repA)
+	// Ranked latest: same sort key, greater ID. Its sent_at is neither
+	// the thread maximum nor the minimum.
+	repB := threadTestMessage("rep-b", "inbox", 5000)
+	repB.ThreadRootID = "rep-thread"
+	repB.SentAt = formatArchiveTime(time.UnixMilli(6000).UTC())
+	putThreadMessage(t, s, repB)
+	// Older sort key, latest sent_at overall: an independent
+	// MAX(sent_at) would wrongly surface this row's timestamp.
+	repC := threadTestMessage("rep-c", "inbox", 4000)
+	repC.ThreadRootID = "rep-thread"
+	repC.SentAt = formatArchiveTime(time.UnixMilli(9500).UTC())
+	putThreadMessage(t, s, repC)
+
+	page, err := s.ListThreads(ctx, ThreadQuery{PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: "inbox"})
+	if err != nil {
+		t.Fatalf("ListThreads: %v", err)
+	}
+	if len(page.Threads) != 1 {
+		t.Fatalf("threads = %+v, want the single rep-thread summary", page.Threads)
+	}
+	summary := page.Threads[0]
+	if summary.ThreadID != "rep-thread" || summary.MessageCount != 3 ||
+		summary.Subject != repB.Subject || summary.SenderEmail != repB.SenderEmail ||
+		summary.LatestSortKeyText != repB.SortKeyText || summary.LatestSentAt != repB.SentAt {
+		t.Fatalf("representative summary = %+v, want rep-b fields (subject %q, sent_at %q)", summary, repB.Subject, repB.SentAt)
+	}
+}
+
+// TestThreadFallbackTempMapPreservesDurableNamesake proves every
+// fallback-map reference is temp.-qualified: a durable table named
+// mail_thread_fallback_map in the archive file survives ListThreads,
+// GetThreadMessages and SourceFoldersByReply (each of which drops and
+// recreates its temp mapping) with its rows intact, while the scoped
+// results stay correct.
+func TestThreadFallbackTempMapPreservesDurableNamesake(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE mail_thread_fallback_map (note TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create durable namesake: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO mail_thread_fallback_map (note) VALUES ('durable-sentinel')`); err != nil {
+		t.Fatalf("seed durable namesake: %v", err)
+	}
+	assertDurableNamesake := func(stage string) {
+		t.Helper()
+		var note string
+		var count int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(note), '') FROM mail_thread_fallback_map`).Scan(&count, &note); err != nil {
+			t.Fatalf("%s: durable namesake unreadable (dropped?): %v", stage, err)
+		}
+		if count != 1 || note != "durable-sentinel" {
+			t.Fatalf("%s: durable namesake = %d rows/%q, want the untouched sentinel", stage, count, note)
+		}
+	}
+
+	putThreadMessage(t, s, threadTestMessage("ns-root", "inbox", 1000))
+	reply := threadTestMessage("ns-reply", "inbox", 2000)
+	reply.InReplyTo = "ns-root"
+	putThreadMessage(t, s, reply)
+	explicit := threadTestMessage("ns-explicit", "archive", 3000)
+	explicit.ThreadRootID = "ns-root"
+	putThreadMessage(t, s, explicit)
+
+	q := ThreadQuery{PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: "inbox"}
+	if got := listThreadIDs(t, s, q); !equalStrings(got, []string{"ns-root"}) {
+		t.Fatalf("ListThreads ids = %v, want [ns-root]", got)
+	}
+	assertDurableNamesake("after ListThreads")
+
+	msgs, err := s.GetThreadMessages(ctx, q, "ns-root")
+	if err != nil {
+		t.Fatalf("GetThreadMessages: %v", err)
+	}
+	if len(msgs) != 2 || msgs[0].ExtMsgID != "ns-root" || msgs[1].ExtMsgID != "ns-reply" {
+		t.Fatalf("detail = %+v, want inbox ns-root + ns-reply", msgs)
+	}
+	assertDurableNamesake("after GetThreadMessages")
+
+	wantSourceFolders(t, s, "ns-root", "", []string{"archive", "inbox"})
+	assertDurableNamesake("after SourceFoldersByReply")
+}

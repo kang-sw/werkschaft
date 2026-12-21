@@ -28,34 +28,51 @@ import (
 //     thread_root_id, or fallback members resolving to it (a
 //     missing-parent root). Otherwise it is an error even when
 //     inReplyTo resolves.
+//   - A supplied reference that is blank after trimming (whitespace
+//     only) is an error, never silently treated as unsupplied: the
+//     caller named a parent/thread it believes exists, and ignoring it
+//     would return folders for a thread the draft does not reference.
 //   - Neither supplied is an error (unchanged).
 //
-// Expansion walks reverse chosen-parent edges from the referenced
-// threads only (thread_resolver.go's member collector), so the state
-// held is bounded by the referenced threads, and a denied folder
-// holding any member — root, ancestor, explicit child, or fallback
-// descendant — is always present in the result.
+// Membership is resolved in one linear pass: the linked fallback
+// candidates of the whole workspace are streamed once into the temp
+// fallback map (populateThreadFallbackMap), then a single
+// threadIDExprSQL scan keeps the rows whose resolved thread ID is one
+// of the referenced roots — the state held is the referenced threads'
+// folders, and a denied folder holding any member — root, ancestor,
+// explicit child, or fallback descendant — is always present.
 func (s *Store) SourceFoldersByReply(ctx context.Context, pluginID, workspaceExtID, inReplyTo, replyThreadID string) ([]Folder, error) {
 	if !validID(pluginID) || !validID(workspaceExtID) {
 		return []Folder{}, fmt.Errorf("%w: plugin_id and workspace_ext_id are required", ErrInvalidThreadQuery)
 	}
-	hasParent, hasThread := validID(inReplyTo), validID(replyThreadID)
+	if inReplyTo != "" && !validID(inReplyTo) {
+		return []Folder{}, fmt.Errorf("%w: in_reply_to is blank", ErrInvalidThreadQuery)
+	}
+	if replyThreadID != "" && !validID(replyThreadID) {
+		return []Folder{}, fmt.Errorf("%w: reply_thread_id is blank", ErrInvalidThreadQuery)
+	}
+	hasParent, hasThread := inReplyTo != "", replyThreadID != ""
 	if !hasParent && !hasThread {
 		return []Folder{}, fmt.Errorf("%w: in_reply_to or reply_thread_id is required", ErrInvalidThreadQuery)
 	}
 	out := []Folder{}
 	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
 		out = []Folder{}
-		resolver := newThreadResolver(shielded, tx, pluginID, workspaceExtID)
+		workspaceWhere, workspaceArgs := threadWorkspaceScope(pluginID, workspaceExtID)
+		resolver, err := populateThreadFallbackMap(shielded, tx, pluginID, workspaceExtID,
+			"mail_archive_messages m", workspaceWhere, workspaceArgs)
+		if err != nil {
+			return err
+		}
 
 		// Resolve each supplied reference before any folder can be
 		// returned, so a missing input fails closed outright.
-		type seed struct {
-			id   string
-			node threadNode
+		targetsSet := map[string]bool{}
+		addTarget := func(id string) {
+			if validID(id) {
+				targetsSet[id] = true
+			}
 		}
-		var seeds []seed
-		var targets []string
 		threadMessageFound := false
 		if hasParent {
 			node, err := resolver.node(inReplyTo)
@@ -65,61 +82,79 @@ func (s *Store) SourceFoldersByReply(ctx context.Context, pluginID, workspaceExt
 			if !node.found {
 				return fmt.Errorf("%w: in_reply_to %q does not resolve in scope", ErrInvalidThreadQuery, inReplyTo)
 			}
-			root, _, err := resolver.walk(inReplyTo, node, true)
+			root, err := resolver.walk(inReplyTo, node)
 			if err != nil {
 				return err
 			}
-			targets = append(targets, root)
-			seeds = append(seeds, seed{id: inReplyTo, node: node})
+			addTarget(root)
 		}
 		if hasThread {
-			targets = append(targets, replyThreadID)
+			addTarget(replyThreadID)
 			node, err := resolver.node(replyThreadID)
 			if err != nil {
 				return err
 			}
 			if node.found {
 				threadMessageFound = true
-				root, _, err := resolver.walk(replyThreadID, node, true)
+				root, err := resolver.walk(replyThreadID, node)
 				if err != nil {
 					return err
 				}
-				targets = append(targets, root)
-				seeds = append(seeds, seed{id: replyThreadID, node: node})
+				addTarget(root)
 			}
 		}
+		if len(targetsSet) == 0 {
+			return fmt.Errorf("%w: reply references do not resolve in scope", ErrInvalidThreadQuery)
+		}
+		targets := make([]string, 0, len(targetsSet))
+		for target := range targetsSet {
+			targets = append(targets, target)
+		}
+		sort.Strings(targets)
 
-		collector := newThreadMemberCollector(resolver, targets...)
-		// Explicit members of every target (covers explicit children
-		// of a root that carries no thread_root_id of its own: the
-		// root's resolved root is the target they carry).
-		for target := range collector.targets {
-			if err := collector.seedExplicitMembers(target); err != nil {
-				return err
-			}
+		// Every member of every target thread, workspace-wide, in one
+		// linear threadIDExprSQL pass over the populated fallback map.
+		memberArgs := append([]any{}, workspaceArgs...)
+		for _, target := range targets {
+			memberArgs = append(memberArgs, target)
 		}
-		for _, sd := range seeds {
-			if _, err := collector.seedFromNode(sd.id, sd.node); err != nil {
-				return err
-			}
-		}
-		// A target may name a root message that carries no
-		// thread_root_id (explicit children point at it); seed every
-		// target's own message so its folder is included too.
-		if err := collector.seedTargetNodes(); err != nil {
+		rows, err := tx.QueryContext(shielded,
+			`SELECT (`+threadIDExprSQL+`) AS tid, m.folder_ext_id
+			FROM mail_archive_messages m
+			WHERE `+workspaceWhere+` AND (`+threadIDExprSQL+`) IN (`+placeholders(len(targets))+`)`,
+			memberArgs...)
+		if err != nil {
 			return err
 		}
-		if err := collector.expand(); err != nil {
+		folders := map[string]struct{}{}
+		hits := map[string]bool{}
+		for rows.Next() {
+			var tid, folder string
+			if err := rows.Scan(&tid, &folder); err != nil {
+				rows.Close()
+				return err
+			}
+			hits[tid] = true
+			if validID(folder) {
+				folders[folder] = struct{}{}
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
 			return err
 		}
 
 		// replyThreadID fail-closed: supplied but neither a message,
 		// explicit members, nor fallback members resolving to it.
-		if hasThread && !threadMessageFound && !collector.targetHit[replyThreadID] {
+		if hasThread && !threadMessageFound && !hits[replyThreadID] {
 			return fmt.Errorf("%w: reply_thread_id %q does not resolve in scope", ErrInvalidThreadQuery, replyThreadID)
 		}
 
-		for folderExtID := range collector.folders {
+		_, _ = tx.ExecContext(shielded, `DROP TABLE IF EXISTS `+threadFallbackMapTable)
+		for folderExtID := range folders {
 			out = append(out, Folder{PluginID: pluginID, WorkspaceExtID: workspaceExtID, FolderExtID: folderExtID})
 		}
 		sort.Slice(out, func(i, j int) bool { return out[i].FolderExtID < out[j].FolderExtID })
