@@ -5,6 +5,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 8f8621c7804268e7
+completed: 2026-12-22
 ---
 
 # Detect Early Exit on Detached `daemon-start` to Avoid 270s Wait Before Cutover Refusal
@@ -133,3 +134,18 @@ Root cause verified on `develop@d64e71c2d977`:
      - `go test -count=1 ./cmd/ws-mcp/ -run 'TestSelfSpawnGuard|TestDaemonStartServe'`
      - `go test -count=1 ./internal/wstestutil/...` (`TestTestwaitRatchet`, `TestWindowsTestStaticGuards`)
      - `GOOS=windows GOARCH=amd64 go test -c ./internal/wsdashboard ./cmd/ws-mcp`
+
+### Result (a61554ad3a1e) - 2026-12-22
+
+Phase 1 landed: detached cold-spawn child exit now terminates the successor wait immediately instead of burning the phased detached budget (~270s).
+
+- SpawnDetachedContextWithExit (spawn.go): sibling of SpawnDetachedContext (which delegates unchanged); one reaper goroutine calls cmd.Wait() exactly once and sends on a cap-1 never-closed channel; launchd non-strict returns (nil, nil).
+- EnsureOptions.SuccessorDone: sampled once per wait and never consulted by prepared waits. On receipt the wait runs one final readiness check, then returns unmet immediately for both nonzero and code-0 exits; ensureWaitUnavailable keeps SuccessorFailure/bounded-census classification and maxSpawns semantics (no early-exit retry).
+- dashboardStarters returns (spawn, prepare, successorDone) with a mutex-held latest-channel holder replaced per spawn; wired at proxy.go LAN-change and daemon-start sites; the in-process serve branch explicitly clears SuccessorDone = nil. startDashboard (test-retained, no production callers) unchanged.
+- TestSelfSpawnGuard: sibling whitelisted under the same dashboardStarters/--lock-wait constraint, plus a rejected direct-call fixture; dashboard_detach_test.go updated for the 3-return arity.
+
+Verification (all via ws/exec.locked omitting profile/lane, plus narrow exec.shell reruns): go test -race -count=1 ./internal/wsdashboard/ -run 'TestEnsureCutover|TestWaitForSuccessor|TestDetached|TestEnsure' pass (incl. new TestWaitForSuccessorDone*, TestEnsureDetachedExitClassifiesViaCensus, real helper-process TestSpawnDetachedContextWithExitBuffersLateExit); go test -count=1 ./cmd/ws-mcp/ -run 'TestSelfSpawnGuard|TestDaemonStartServe' pass; TestDashboardReplacementLifetimeWiring|TestStartDashboard pass; go test -count=1 ./internal/wstestutil/... pass (testwait ratchet + OS guards); GOOS=windows GOARCH=amd64 go test -c for both packages pass. No warnings emitted.
+
+Review: full partitioned scope over d6709d29fa35..a61554ad3a1e — correctness/fit/performance clean in Round 1; test lens Round 1 Minor (synthetic channel) repaired with the real-spawner helper test, Round 2 found and the repair closed a Windows identity-handshake Important in that fixture; Round 2 closure re-review clean with receipt recorded for the exact final range. No escalation signals (all lenses ran native :large).
+
+Decisions: prepared waits ignore SuccessorDone (readiness-pipe admission owns failure detection; also prevents a stale buffered exit from an earlier cold spawn failing a prepared successor); strict spawn in the helper test only on darwin (launchd would return no channel), cold mode elsewhere.
