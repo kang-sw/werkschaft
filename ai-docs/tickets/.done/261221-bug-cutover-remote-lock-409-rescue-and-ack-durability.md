@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 5de664f3b6f97b70
 sage-review-completeness-reviewed: 53f2532fbffc5431
+completed: 2026-12-21
 ---
 
 # Cutover 409 remote-lock rescue, safe 0.55.12 transition, cleanup-ack durability, and observability hardening
@@ -379,3 +380,75 @@ Owner confirmed on `office-056-upgrade` on 2026-12-21. Only the Desktop
   `.go` files. Record fresh 4/4 `:large` read-only review receipts for
   `55d290e0a5ae4fb414f75cd9119b157cc32fd1d7..<new_head>`.
 - Complete the native Windows 11 acceptance in (6408).
+
+### Result (043de038294d) - 2026-12-21
+
+The reviewed implementation spans `55d290e0a5ae..043de038294d`.
+
+- R1 at `1d0b50b885584eeae4d03588085ad5315557f149` delivered the Go and
+  Desktop changes. Remote fences persist proof on success or confirmed
+  absence. Terminal wakes retry until HTTP 204 or bounded exhaustion.
+  Default shutdown still refuses unverified cleanup. The modern override
+  requires consent and a durable known-terminal row. Diagnostics exclude
+  `Info.Session`. Prior-minor retirement under (6411) requires OS proof of
+  owner death and never fabricates an Ack.
+- The Owner confirmed (6427)=a in ticket revision
+  `943a51a0c553d6f40fdd8e89209dc9ae621c22d1` after the live dry run exposed
+  oversized responses and pruned history. Desktop-only R2 at
+  `043de038294d25531a035ae3bed948f745287362` checks the current lock view
+  with `?history=0` at inspection, after consent and on the repeated 409.
+  The 1 MiB bound, second warning, exact blocker comparison and owner checks
+  remain in force. The eight changed paths since `1d0b50b88558` comprise
+  the revised ticket and seven Desktop files, with zero `.go` changes.
+
+#### macOS verification
+
+The R1 Go `-race` baseline at `1d0b50b88558` remains valid for R2.
+All commands exited 0 with zero failures and zero warnings.
+
+| Package or selector | Passed | Skipped |
+|---|---:|---:|
+| `cmd/ws-mcp` | 1,857 | 11 |
+| `wsdashboard` | 8,862 | 8 |
+| `execjob` | 1,161 | 5 |
+| `wslockremote` | 1,881 | 0 |
+| `wsholdergo` | 591 | 0 |
+| `holderhub` | 340 | 0 |
+| `wslockview` | 131 | 0 |
+| `wsholder` | 121 | 1 |
+| `wslock` fence tests | 16 | 0 |
+| `wstestutil` wait and Windows static guards | 4 | 0 |
+
+The guard selector `TestTestwaitRatchet|TestWindowsTestStaticGuards`
+passed 4/4. At `043de038294d`, Desktop `npm test` passed 1,012 of 1,018
+with 0 failures, 6 skips and 0 warnings in 7.41s. The separate Chromium
+toast check passed 1/1 in 0.51s with 0 warnings.
+
+#### Independent review
+
+All four fresh same-daemon `read-only` `:large` receipts were clean for
+`55d290e0a5ae4fb414f75cd9119b157cc32fd1d7..043de038294d25531a035ae3bed948f745287362`.
+No review findings remain.
+
+| Review | Reviewer | Receipt time (UTC) |
+|---|---|---|
+| Correctness | `id:fanfarelassosubmarineroundish` | `2026-12-21T07:55:14Z` |
+| Fit | `id:prowesslimitdeceasedcorrosive` | `2026-12-21T07:52:50Z` |
+| Test | `id:fogdonorbalancingmountain` | `2026-12-21T07:53:51Z` |
+| Performance | `id:unloadersketchbroadsideappointee` | `2026-12-21T07:56:33Z` |
+
+#### Native Windows 11 acceptance
+
+The lead reported that ThinkPad acceptance passed for both legacy versions.
+
+   - Verbatim Native Windows 11 `(6408)` + `(6427)=a` R2 Acceptance Evidence (ThinkPad `ki608@192.168.33.6`, preserving R1 Win11 Go suites baseline at `1d0b50b88558`):
+     - Commit: `043de038294d25531a035ae3bed948f745287362` (exact 8-file zero-Go delta over `1d0b50b885584eeae4d03588085ad5315557f149`).
+     - Win11 Desktop `npm test`: exit 0, `31.22s`, `1018` tests -> `999 pass / 0 fail / 19 skipped / 0 todo`, 0 warnings (incl. `daemon-endpoint.test.cjs` 37/0, `remote-lock-rescue.test.cjs` 13/0, `remote-lock-cutover.test.cjs` 9/0, `runtime-manager.test.cjs` 73/0, plus native Win suites: `bridge-nsh` 29/0, `package-win` 17/0, `update-install` 16/0, `update-portable` 10/0, `windows-version-info` 2/0, `shell-install-recovery` 6/0, `startup-sweep` 23/0, `close` 23/0, `full-stop-diagnostics` 29/0, `main` 55/0).
+     - Validated Win11 `CGO_ENABLED=0 GOOS=windows GOARCH=amd64` `ws-mcp.exe` binaries:
+       - `0.55.12` (`3eaa55f757e96c5be03099d0af269affbd5f560b`): `109,259,264` B, SHA-256 `77d118002945c01977f0f1c029ee24b7e2c964e33fb3a1fee5291f1f8895caf6`
+       - `0.55.13-dev` (`ff79ace4ab55b52b8d7a8bcd2e1ecddba1ed6b33`): `109,884,416` B, SHA-256 `69ed6a36629addb23ad52834d78103385f4012f870125df50a220f0975dd8bbb`
+       - `0.56.0-canary.4` (`043de038294d25531a035ae3bed948f745287362`): `113,668,096` B, SHA-256 `3e7d248046f8a4fb63ab98a05c5404c35c3d369435fa7cf9626ac7824fb27f68`
+     - Positive E2E (`0.55.12 -> 0.56.0-canary.4`): seeded >7d aged-out unacked remote blocker absent from `exec-lock-history.db` + 2,500 history rows + live PTY holder; live `GET /api/locks` = `3,769,563` B (> 1 MiB) vs live `GET /api/locks?history=0` = `394` B (`history: []`, `summary.remote_active === 0`). Cancel refused cleanly (0 drains, 0 flagged launches, floor `[0, 55]`, `0.55.12` alive). Continue hit literal `GET /api/locks?history=0` x3 (HTTP 200), 1 `POST /shutdown` drain (HTTP 202), 1 `--cutover-stop-holders` launch FIRST-TRY PASS, floor -> `[0, 56]`, 0 surviving `0.55` processes, Row 63 = `1`, 0 secret leaks.
+     - Positive E2E (`0.55.13-dev -> 0.56.0-canary.4`): seeded >7d aged-out unacked remote blocker + 2,500 history rows + live PTY holder; live `GET /api/locks` = `3,777,063` B (> 1 MiB) vs live `GET /api/locks?history=0` = `394` B. Cancel + Continue FIRST-TRY PASS (3x `?history=0`, 1 drain, 1 flagged launch, floor -> `[0, 56]`, 0 surviving `0.55` processes, Row 63 = `1`, 0 secret leaks).
+     - Negative Fail-Closed E2E (`0.55.12`): live active remote lock via `POST /locks/wake` (`summary.remote_active === 1` on `GET /api/locks?history=0`) + aged-out blocker + live PTY holder -> Desktop refused rescue (`refusalCode: "cutover-holders-active"`, `rescue_prompt_shown: false`, 0 drains, 0 flagged launches, `0.55.12` stayed alive).
+     - Cleanup: ThinkPad temp dir deleted, zero leftover `ws-mcp*` processes, checkout clean, `dogfood_surprises: none`.
