@@ -42,6 +42,14 @@ type Service struct {
 	// interleave archive writes or duplicate folder creation. It is a
 	// service-level mutex only; no cache lock is held across the RPC.
 	mailActionMu sync.Mutex
+	// mailUnsupportedMu guards mailUnsupported, the per-action
+	// degraded registry: a mail method the adapter answered -32601
+	// for, keyed by plugin + runtime instance + method (see
+	// mail_action_sync.go). In-memory only, so it resets on restart;
+	// the instance key additionally scopes it to the current adapter
+	// process, so a restarted adapter is re-probed cleanly.
+	mailUnsupportedMu sync.Mutex
+	mailUnsupported   map[mailUnsupportedKey]struct{}
 }
 
 func NewService(cache *wsext.CacheStore, runtime Runtime, blobs *wsext.BlobStore, opts Options) *Service {

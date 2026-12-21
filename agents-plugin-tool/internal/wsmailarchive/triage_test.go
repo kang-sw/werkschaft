@@ -329,3 +329,112 @@ func TestTriageValidation(t *testing.T) {
 		t.Fatalf("invalid requests changed the row: %+v", got)
 	}
 }
+
+func TestTriageReviveDeletedClaimsTombstonedRowBackLive(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	// Two rows tombstoned in their source folder (the post-RPC sync
+	// delivered the source tombstone before the destination echo).
+	plain := threadTestMessage("d1", "inbox", 1000)
+	plain.ServerDeletedAt = "2024-01-01T00:00:00.000000000Z"
+	putThreadMessage(t, s, plain)
+	revived := threadTestMessage("d2", "inbox", 2000)
+	revived.ServerDeletedAt = "2024-01-01T00:00:00.000000000Z"
+	putThreadMessage(t, s, revived)
+
+	// Without ReviveDeleted the deleted row is still untouched.
+	res, err := s.BulkTriage(ctx, TriageRequest{
+		Action: TriageMove, PluginID: "p1", WorkspaceExtID: "w1",
+		ExtMsgIDs: []string{"d1"}, TargetFolderExtID: "proj", TargetFolderRole: "",
+	})
+	if err != nil || res.Affected != 0 {
+		t.Fatalf("plain move of deleted row = %+v, %v, want 0 affected", res, err)
+	}
+	if got := getThreadMessage(t, s, "p1", "w1", "d1"); got.ServerState != ServerStateDeleted || got.FolderExtID != "inbox" {
+		t.Fatalf("plain move touched deleted row: %+v", got)
+	}
+
+	// With ReviveDeleted the row is claimed back live in the target.
+	res, err = s.BulkTriage(ctx, TriageRequest{
+		Action: TriageMove, PluginID: "p1", WorkspaceExtID: "w1",
+		ExtMsgIDs: []string{"d2"}, TargetFolderExtID: "proj", TargetFolderRole: "",
+		ReviveDeleted: true,
+	})
+	if err != nil || res.Affected != 1 {
+		t.Fatalf("revive move = %+v, %v, want 1 affected", res, err)
+	}
+	if got := getThreadMessage(t, s, "p1", "w1", "d2"); got.FolderExtID != "proj" || got.ServerState != ServerStateLive || got.ServerDeletedAt != "" {
+		t.Fatalf("revived row = %+v, want live in proj with deletion cleared", got)
+	}
+	// Idempotent replay: already live in the target, no rewrite.
+	res, err = s.BulkTriage(ctx, TriageRequest{
+		Action: TriageMove, PluginID: "p1", WorkspaceExtID: "w1",
+		ExtMsgIDs: []string{"d2"}, TargetFolderExtID: "proj", TargetFolderRole: "",
+		ReviveDeleted: true,
+	})
+	if err != nil || res.Affected != 0 {
+		t.Fatalf("revive replay = %+v, %v, want 0", res, err)
+	}
+
+	// ReviveDeleted is rejected where it would resurrect wrongly:
+	// toggles and permanent delete never revive.
+	for name, req := range map[string]TriageRequest{
+		"mark_read": {Action: TriageMarkRead, PluginID: "p1", WorkspaceExtID: "w1", ExtMsgIDs: []string{"d1"}, Unread: boolPtr(true), ReviveDeleted: true},
+		"star":      {Action: TriageStar, PluginID: "p1", WorkspaceExtID: "w1", ExtMsgIDs: []string{"d1"}, Starred: boolPtr(true), ReviveDeleted: true},
+		"permanent": {Action: TriageDelete, PluginID: "p1", WorkspaceExtID: "w1", ExtMsgIDs: []string{"d1"}, Permanent: boolPtr(true), Confirmed: true, ReviveDeleted: true},
+	} {
+		if _, err := s.BulkTriage(ctx, req); !errors.Is(err, ErrInvalidTriageRequest) {
+			t.Fatalf("%s with revive_deleted err=%v, want ErrInvalidTriageRequest", name, err)
+		}
+	}
+}
+
+func TestTriageEmptyFolderLimitIDsRetainsUnlistedRows(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	for i, id := range []string{"a", "b", "c"} {
+		m := threadTestMessage(id, "trash-1", int64(1000*(i+1)))
+		m.FolderRole = "trash"
+		putThreadMessage(t, s, m)
+	}
+
+	// Only the snapshotted IDs empty; the unlisted row (a
+	// post-action arrival) stays live.
+	res, err := s.EmptyFolder(ctx, EmptyFolderRequest{
+		PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: "trash-1", Confirmed: true,
+		LimitToIDs: true, LimitIDs: []string{"a", "b", "a"},
+	})
+	if err != nil || res.Affected != 2 || res.Requested != 2 {
+		t.Fatalf("limited empty = %+v, %v, want affected=requested=2", res, err)
+	}
+	for _, id := range []string{"a", "b"} {
+		if got := getThreadMessage(t, s, "p1", "w1", id); got.ServerState != ServerStateDeleted {
+			t.Fatalf("limited row %s server_state=%q, want deleted_on_server", id, got.ServerState)
+		}
+	}
+	if got := getThreadMessage(t, s, "p1", "w1", "c"); got.ServerState != ServerStateLive {
+		t.Fatalf("unlisted row server_state=%q, want live retained", got.ServerState)
+	}
+
+	// An empty limit set is an idempotent no-op, not unlimited.
+	res, err = s.EmptyFolder(ctx, EmptyFolderRequest{
+		PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: "trash-1", Confirmed: true,
+		LimitToIDs: true, LimitIDs: []string{},
+	})
+	if err != nil || res.Affected != 0 || res.Requested != 0 {
+		t.Fatalf("empty-limit empty = %+v, %v, want 0/0", res, err)
+	}
+	if got := getThreadMessage(t, s, "p1", "w1", "c"); got.ServerState != ServerStateLive {
+		t.Fatalf("empty-limit emptied unlisted row: %+v", got)
+	}
+
+	// A blank limit ID is invalid and changes nothing.
+	if _, err := s.EmptyFolder(ctx, EmptyFolderRequest{
+		PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: "trash-1", Confirmed: true,
+		LimitToIDs: true, LimitIDs: []string{" "},
+	}); !errors.Is(err, ErrInvalidTriageRequest) {
+		t.Fatalf("blank limit id err=%v, want ErrInvalidTriageRequest", err)
+	}
+}

@@ -24,6 +24,26 @@ import (
 // with the RPC result because the remote effect already happened and every
 // action here is set-state (idempotent) on retry. No Chat mutation path
 // (msg/*) is ever used for mail triage.
+//
+// Folder authorization for a remote action is exact and current only:
+// the folder must exist as a visible, non-tombstoned mail_folder
+// conversation in the ext-cache right now. Archived folder roles are
+// never consulted to authorize a destructive action — an archive-only
+// or tombstoned folder fails closed pre-RPC (the archive keeps rows
+// for folders the server has since removed, and their retained roles
+// must not resurrect authority).
+//
+// Folder-changing mirrors (move/soft delete/spam) claim rows back to
+// live in the destination even when the post-RPC sync delivered the
+// source-folder tombstone before the destination echo
+// (TriageRequest.ReviveDeleted), and afterwards retire any stale
+// ext-cache source projection so search/get cannot expose the moved
+// mail under the old folder's authorization. A folder_empty mirror
+// only empties the live IDs snapshotted before the RPC, so
+// post-action arrivals synced in afterwards stay live. An adapter
+// -32601 for a method that advertises its token is remembered
+// per-action for the current plugin instance (mail_action_sync.go)
+// and surfaced on folder listings, hiding only that control.
 
 // ErrMailActionUnsupported reports an adapter that lacks the mail
 // capability for the method, or answered -32601 (method not found) despite
@@ -68,6 +88,12 @@ type MailFolder struct {
 	MailFolders  bool `json:"mail_folders"`
 	MailHTML     bool `json:"mail_html"`
 	SyncBackfill bool `json:"sync_backfill"`
+	// UnsupportedActions is the per-action degraded set for the
+	// current adapter instance: RPC methods (mail/mark_read, …)
+	// the adapter answered -32601 for despite advertising its token.
+	// The UI hides only those controls; every other action on the
+	// same adapter stays available. Omitted when nothing degraded.
+	UnsupportedActions map[string]bool `json:"unsupported_actions,omitempty"`
 }
 
 func mailFolderRoleRank(role string) int {
@@ -124,21 +150,23 @@ func (s *Service) MailFolders(ctx context.Context, plugin, workspace string) ([]
 	}
 	caps := s.mailCapabilityFlags(plugin)
 	mailCap := caps["mail"]
+	unsupported := s.unsupportedMailActions(plugin)
 	out := make([]MailFolder, 0, len(convs))
 	for _, conv := range convs {
 		folder := MailFolder{
-			PluginID:       plugin,
-			WorkspaceExtID: workspace,
-			FolderExtID:    conv.ConversationExtID,
-			FolderRole:     conv.FolderRole,
-			Name:           conv.DisplayName,
-			ParentExtID:    conv.ParentExtID,
-			AgentReadOptIn: conv.AgentReadOptIn,
-			Mail:           mailCap,
-			MailTriage:     mailCap && caps["mail_triage"],
-			MailFolders:    mailCap && caps["mail_folders"],
-			MailHTML:       mailCap && caps["mail_html"],
-			SyncBackfill:   mailCap && caps["sync_backfill"],
+			PluginID:           plugin,
+			WorkspaceExtID:     workspace,
+			FolderExtID:        conv.ConversationExtID,
+			FolderRole:         conv.FolderRole,
+			Name:               conv.DisplayName,
+			ParentExtID:        conv.ParentExtID,
+			AgentReadOptIn:     conv.AgentReadOptIn,
+			Mail:               mailCap,
+			MailTriage:         mailCap && caps["mail_triage"],
+			MailFolders:        mailCap && caps["mail_folders"],
+			MailHTML:           mailCap && caps["mail_html"],
+			SyncBackfill:       mailCap && caps["sync_backfill"],
+			UnsupportedActions: unsupported,
 		}
 		if s.mailArchive != nil {
 			counts, err := s.mailArchive.FolderCounts(ctx, wsmailarchive.Folder{
@@ -170,82 +198,58 @@ func (s *Service) MailFolders(ctx context.Context, plugin, workspace string) ([]
 }
 
 // mailFolderRole resolves the stored role of one exact folder in owner
-// scope. The live conversation row is authoritative; the archive is the
-// fallback (its rows carry the folder role). found=false means the folder
-// is unknown in this plugin/workspace — distinct from a found custom
-// folder whose role is "".
+// scope. ONLY the live conversation row authorizes: the folder must
+// currently exist as a visible (non-tombstoned workspace), non-
+// tombstoned mail_folder in the ext-cache. There is deliberately no
+// archive fallback: archived rows outlive their folder (a folder the
+// server removed keeps its role in retained archive rows, including
+// for tombstoned folders), and that stale role must never authorize a
+// remote folder action. found=false means the folder is unknown/not
+// visible in this plugin/workspace, distinct from a found custom
+// folder whose role is "". A nil cache fails closed.
 func (s *Service) mailFolderRole(ctx context.Context, plugin, workspace, folder string) (string, bool, error) {
-	if s.cache != nil {
-		var role string
-		found := false
-		err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
-			err := tx.QueryRowContext(ctx, `SELECT r.folder_role FROM chat_conversations r WHERE r.plugin_id=? AND r.workspace_ext_id=? AND r.conversation_ext_id=? AND r.kind='mail_folder' AND r.tombstone=0 AND `+workspaceVisible,
-				plugin, workspace, folder).Scan(&role)
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil
-			}
-			if err == nil {
-				found = true
-			}
-			return err
-		})
-		if err != nil || found {
-			return role, found, err
-		}
+	if s.cache == nil {
+		return "", false, nil
 	}
-	if s.mailArchive != nil {
-		msgs, err := s.mailArchive.ListMessages(ctx, plugin, workspace, folder, 1)
-		if err != nil {
-			return "", false, err
+	var role string
+	found := false
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT r.folder_role FROM chat_conversations r WHERE r.plugin_id=? AND r.workspace_ext_id=? AND r.conversation_ext_id=? AND r.kind='mail_folder' AND r.tombstone=0 AND `+workspaceVisible,
+			plugin, workspace, folder).Scan(&role)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
 		}
-		if len(msgs) > 0 {
-			return msgs[0].FolderRole, true, nil
+		if err == nil {
+			found = true
 		}
-	}
-	return "", false, nil
+		return err
+	})
+	return role, found, err
 }
 
-// mailFolderByRole finds the deterministic (smallest ext id) folder carrying
-// a standard role in owner scope, cache first then archive.
+// mailFolderByRole finds the deterministic (smallest ext id) visible
+// current folder carrying a standard role in owner scope. Cache-only
+// like mailFolderRole: no archive scan (the previous newest-1000
+// envelope fallback loaded full unrelated bodies and could resurrect
+// a tombstoned folder's role).
 func (s *Service) mailFolderByRole(ctx context.Context, plugin, workspace, role string) (string, bool, error) {
-	if s.cache != nil {
-		var id string
-		found := false
-		err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
-			err := tx.QueryRowContext(ctx, `SELECT r.conversation_ext_id FROM chat_conversations r WHERE r.plugin_id=? AND r.workspace_ext_id=? AND r.kind='mail_folder' AND r.folder_role=? AND r.tombstone=0 AND `+workspaceVisible+` ORDER BY r.conversation_ext_id LIMIT 1`,
-				plugin, workspace, role).Scan(&id)
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil
-			}
-			if err == nil {
-				found = true
-			}
-			return err
-		})
-		if err != nil || found {
-			return id, found, err
-		}
+	if s.cache == nil {
+		return "", false, nil
 	}
-	if s.mailArchive != nil {
-		// Bounded fallback scan (newest 1000 envelopes of the workspace):
-		// the smallest matching folder id wins, so the answer is
-		// deterministic within the page. A miss here only rejects the
-		// action pre-RPC (fail closed), never widens scope.
-		msgs, err := s.mailArchive.ListMessages(ctx, plugin, workspace, "", 1000)
-		if err != nil {
-			return "", false, err
+	var id string
+	found := false
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT r.conversation_ext_id FROM chat_conversations r WHERE r.plugin_id=? AND r.workspace_ext_id=? AND r.kind='mail_folder' AND r.folder_role=? AND r.tombstone=0 AND `+workspaceVisible+` ORDER BY r.conversation_ext_id LIMIT 1`,
+			plugin, workspace, role).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
 		}
-		best := ""
-		for _, m := range msgs {
-			if m.FolderRole == role && (best == "" || m.FolderExtID < best) {
-				best = m.FolderExtID
-			}
+		if err == nil {
+			found = true
 		}
-		if best != "" {
-			return best, true, nil
-		}
-	}
-	return "", false, nil
+		return err
+	})
+	return id, found, err
 }
 
 func (s *Service) mailFolderIDs(ctx context.Context, plugin, workspace string) (map[string]bool, error) {
@@ -421,6 +425,10 @@ func (s *Service) planMailAction(ctx context.Context, plugin, method string, p M
 	// everything else via plain move. The wire RPC stays mail/move.
 	moveTriage := func(ids []string, target, role string) wsmailarchive.TriageRequest {
 		req := base(wsmailarchive.TriageMove, ids)
+		// A successful remote move is authoritative even if the
+		// post-RPC sync tombstones the source folder before the
+		// destination echo arrives: claim the row back live.
+		req.ReviveDeleted = true
 		switch role {
 		case "trash":
 			req.Action = wsmailarchive.TriageDelete
@@ -515,6 +523,7 @@ func (s *Service) planMailAction(ctx context.Context, plugin, method string, p M
 				}
 				req := base(wsmailarchive.TriageDelete, ids)
 				req.Permanent = p.Permanent
+				req.ReviveDeleted = true
 				req.TrashFolderExtID = trash
 				plan.triage = &req
 			}
@@ -527,6 +536,7 @@ func (s *Service) planMailAction(ctx context.Context, plugin, method string, p M
 			}
 			req := base(wsmailarchive.TriageSpam, ids)
 			req.IsSpam = p.IsSpam
+			req.ReviveDeleted = true
 			if *p.IsSpam {
 				junk := p.TargetFolderExtID
 				if junk != "" {
@@ -617,13 +627,17 @@ func (s *Service) planMailAction(ctx context.Context, plugin, method string, p M
 // folders this action touched. Errors are ignored on purpose: the archive
 // update below applies the requested state deterministically regardless,
 // and a later push overwrites with the same authoritative state.
-func (s *Service) syncMailActionFolders(ctx context.Context, plugin string, p MailActionParams) {
+// alsoFolder, when non-empty, is an additional folder to sync: the
+// server-assigned destination from the RPC reply when it differs
+// from the requested target, so its authoritative echo is pulled in
+// on this sync instead of waiting for a later push.
+func (s *Service) syncMailActionFolders(ctx context.Context, plugin string, p MailActionParams, alsoFolder ...string) {
 	if s.runtime == nil {
 		return
 	}
 	convs := []string{}
 	seen := map[string]bool{}
-	for _, conv := range []string{p.FolderExtID, p.TargetFolderExtID, p.ParentExtID} {
+	for _, conv := range append([]string{p.FolderExtID, p.TargetFolderExtID, p.ParentExtID}, alsoFolder...) {
 		if conv != "" && !seen[conv] {
 			seen[conv] = true
 			convs = append(convs, conv)
@@ -648,10 +662,13 @@ func (s *Service) syncMailActionFolders(ctx context.Context, plugin string, p Ma
 // requested state with a cancellation-detached context, so a caller
 // disconnect after the remote effect cannot leave the archive stale.
 // folder_create returns the new folder_ext_id (from the reply, or the
-// single newly-pushed folder matching name+parent); mail/move returns the
-// server's destination folder when it reports one, else the requested
-// target. Archive copies are never erased: soft delete moves live rows to
-// Trash, permanent delete and folder-empty only mark deleted_on_server.
+// single newly-pushed folder matching name+parent); every folder-changing
+// action returns and mirrors the server's actual destination folder when
+// the reply reports one, else the requested target. Archive copies are
+// never erased: soft delete moves live rows to Trash, permanent delete
+// and folder-empty only mark deleted_on_server. See the file header and
+// mail_action_sync.go for the degraded-flag, revive, snapshot and
+// cache-retirement guarantees.
 func (s *Service) MailAction(ctx context.Context, plugin, method string, p MailActionParams) (MailActionResult, error) {
 	if err := wsext.ValidatePluginID(plugin); err != nil {
 		return MailActionResult{}, invalid(err.Error())
@@ -670,12 +687,32 @@ func (s *Service) MailAction(ctx context.Context, plugin, method string, p MailA
 	if err := caps.Require("mail", plan.token); err != nil {
 		return MailActionResult{}, fmt.Errorf("%w: %w", ErrMailActionUnsupported, err)
 	}
+	if s.mailActionUnsupportedFor(plugin, method) {
+		// This adapter instance already answered -32601 for exactly
+		// this method; folder listings hide the control, and the
+		// service refuses to re-dispatch it until the adapter
+		// restarts (new instance) or the host restarts.
+		return MailActionResult{}, fmt.Errorf("%w: adapter method not found (-32601)", ErrMailActionUnsupported)
+	}
 	var beforeFolders map[string]bool
 	if plan.create {
 		beforeFolders, err = s.mailFolderIDs(ctx, plugin, p.WorkspaceID)
 		if err != nil {
 			return MailActionResult{}, err
 		}
+	}
+	// Snapshot the folder's live IDs BEFORE the folder_empty RPC (and
+	// therefore before the post-RPC sync): the archive mirror may only
+	// empty rows the remote action actually targeted, never
+	// post-action arrivals the sync merely brought in afterwards.
+	var emptyIDs []string
+	if plan.empty != nil && s.mailArchive != nil {
+		emptyIDs, err = s.snapshotLiveFolderIDs(ctx, plugin, p.WorkspaceID, plan.empty.FolderExtID)
+		if err != nil {
+			return MailActionResult{}, err
+		}
+		plan.empty.LimitToIDs = true
+		plan.empty.LimitIDs = emptyIDs
 	}
 	if err := ctx.Err(); err != nil {
 		return MailActionResult{}, err
@@ -688,6 +725,7 @@ func (s *Service) MailAction(ctx context.Context, plugin, method string, p MailA
 	if err := s.runtime.Call(ctx, plugin, method, rpcParams, &result); err != nil {
 		var rpcErr *wsext.RPCError
 		if errors.As(err, &rpcErr) && rpcErr.Code == wsext.JSONRPCMethodNotFound {
+			s.recordMailActionUnsupported(plugin, method)
 			return MailActionResult{}, fmt.Errorf("%w: %w", ErrMailActionUnsupported, err)
 		}
 		return MailActionResult{}, err
@@ -695,7 +733,7 @@ func (s *Service) MailAction(ctx context.Context, plugin, method string, p MailA
 	// The remote effect happened; local synchronization must not be
 	// abandoned just because the caller went away.
 	syncCtx := context.WithoutCancel(ctx)
-	s.syncMailActionFolders(syncCtx, plugin, p)
+	s.syncMailActionFolders(syncCtx, plugin, p, result.FolderExtID)
 
 	if plan.create {
 		if !validMailID(result.FolderExtID) {
@@ -709,20 +747,26 @@ func (s *Service) MailAction(ctx context.Context, plugin, method string, p MailA
 			result.FolderExtID = id
 		}
 	}
-	if method == MethodMailMove {
-		effective := result.FolderExtID
-		if !validMailID(effective) {
-			effective = p.TargetFolderExtID
-		}
-		result.FolderExtID = effective
-		if effective != p.TargetFolderExtID && plan.triage != nil {
-			// Server-assigned destination: re-derive the role mapping for
-			// the actual folder; unknown stays with the requested
-			// target's mapping under the effective id.
-			if role, found, rerr := s.mailFolderRole(syncCtx, plugin, p.WorkspaceID, effective); rerr == nil && found && knownMailFolderRole(role) {
-				plan.triage = mailMoveTriage(*plan.triage, effective, role)
-			} else {
-				plan.triage = mailMoveTriage(*plan.triage, effective, plan.moveRole)
+	// Honor the server's actual destination for every folder-changing
+	// action (move, soft delete, spam either way): when the reply
+	// names a different folder than requested, retarget the mirror
+	// onto it, resolving its role from the now-current folder row,
+	// else from the just-synced archive row, else the planned role.
+	if plan.triage != nil {
+		if planned := plannedMailDest(plan.triage); planned != "" {
+			effective := result.FolderExtID
+			if !validMailID(effective) {
+				effective = planned
+			}
+			result.FolderExtID = effective
+			if effective != planned {
+				role := plannedMailDestRole(plan)
+				if r, found, rerr := s.mailFolderRole(syncCtx, plugin, p.WorkspaceID, effective); rerr == nil && found && knownMailFolderRole(r) {
+					role = r
+				} else if r, ok := s.syncedMailFolderRole(syncCtx, plugin, p.WorkspaceID, plan.ids, effective); ok {
+					role = r
+				}
+				plan.triage = retargetMailTriage(*plan.triage, effective, role)
 			}
 		}
 	}
@@ -743,11 +787,71 @@ func (s *Service) MailAction(ctx context.Context, plugin, method string, p MailA
 			affected = res.Affected
 		}
 	}
+	// Retire stale ext-cache source projections now that the archive
+	// owns the new state: moved mail must not remain gettable/searchable
+	// under its old folder (which may be agent-opted-in while the
+	// destination is denied). The archive copy is untouched. Runs in
+	// one short cache transaction, after the RPC, so no cache lock is
+	// ever held across the adapter call. Permanent delete and
+	// folder-empty retire in every mail folder (keepFolder ""); folder
+	// changes keep the effective destination's projection.
+	if plan.empty != nil {
+		if err := s.retireStaleMailCacheProjections(syncCtx, plugin, p.WorkspaceID, emptyIDs, ""); err != nil {
+			return result, fmt.Errorf("wschat: mail folder_empty cache retire: %w", err)
+		}
+	} else if plan.triage != nil && plan.triage.Action != wsmailarchive.TriageMarkRead && plan.triage.Action != wsmailarchive.TriageStar {
+		keep := plannedMailDest(plan.triage)
+		if err := s.retireStaleMailCacheProjections(syncCtx, plugin, p.WorkspaceID, plan.ids, keep); err != nil {
+			return result, fmt.Errorf("wschat: mail action cache retire: %w", err)
+		}
+	}
 	s.publish(plugin, "mail.action", map[string]any{
 		"method": method, "workspace_id": p.WorkspaceID,
 		"folder_ext_id": result.FolderExtID, "affected": affected,
 	})
 	return result, nil
+}
+
+// plannedMailDestRole returns the role a triage plan already resolved
+// for its destination, used only when a server-assigned destination
+// folder cannot be resolved after sync.
+func plannedMailDestRole(plan mailActionPlan) string {
+	if plan.triage == nil {
+		return plan.moveRole
+	}
+	switch plan.triage.Action {
+	case wsmailarchive.TriageMove:
+		return plan.moveRole
+	case wsmailarchive.TriageDelete:
+		return "trash"
+	case wsmailarchive.TriageSpam:
+		if plan.triage.IsSpam != nil && *plan.triage.IsSpam {
+			return "junk"
+		}
+		return plan.triage.TargetFolderRole
+	}
+	return plan.moveRole
+}
+
+// syncedMailFolderRole reports the folder role of a just-synced
+// archive row that the authoritative delta already placed in folder.
+// It is consulted only after the post-RPC sync, for a single named
+// message (never a scan), and only to label a server-assigned
+// destination the cache does not know yet.
+func (s *Service) syncedMailFolderRole(ctx context.Context, plugin, workspace string, ids []string, folder string) (string, bool) {
+	if s.mailArchive == nil {
+		return "", false
+	}
+	for _, id := range ids {
+		m, found, err := s.mailArchive.GetMessage(ctx, plugin, workspace, id)
+		if err != nil || !found {
+			continue
+		}
+		if m.FolderExtID == folder && knownMailFolderRole(m.FolderRole) {
+			return m.FolderRole, true
+		}
+	}
+	return "", false
 }
 
 // mailMoveTriage rewrites a validated move plan onto an effective

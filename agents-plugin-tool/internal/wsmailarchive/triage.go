@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -65,6 +66,18 @@ const (
 // delete (to TrashFolderExtID) and junk only by spam (to
 // JunkFolderExtID); move/un-spam destinations must not claim either
 // role. Confirmed must be true for permanent delete.
+//
+// ReviveDeleted widens folder-changing actions (move, soft delete,
+// spam in either direction) to rows currently marked
+// deleted_on_server: such a row is returned to live in the destination
+// folder (server_state cleared). It exists for the post-RPC archive
+// mirror, where a server tombstone for the SOURCE folder can land
+// (via sync) before the destination echo, marking the row deleted
+// while it still sits in the old folder; the successful remote move
+// is authoritative, so the mirror must be able to claim the row back
+// live into its destination instead of leaving a stale
+// deleted-on-server badge. It is rejected for mark_read/star and
+// permanent delete, which never revive a row.
 type TriageRequest struct {
 	Action            TriageAction `json:"action"`
 	PluginID          string       `json:"plugin_id"`
@@ -80,6 +93,7 @@ type TriageRequest struct {
 	Permanent         *bool        `json:"permanent,omitempty"`
 	IsSpam            *bool        `json:"is_spam,omitempty"`
 	Confirmed         bool         `json:"confirmed,omitempty"`
+	ReviveDeleted     bool         `json:"revive_deleted,omitempty"`
 }
 
 // TriageResult reports distinct requested IDs and rows actually changed
@@ -94,11 +108,21 @@ type TriageResult struct {
 // folder is marked deleted_on_server (payloads retained). Confirmed
 // must be true, and the folder's live rows must all carry role trash or
 // junk, otherwise nothing changes.
+//
+// LimitToIDs restricts the emptying to LimitIDs (deduplicated
+// byte-exact; an empty list limits to nothing and succeeds as a
+// no-op). Callers that empty as the mirror of a remote folder_empty
+// RPC snapshot the folder's live IDs BEFORE the RPC/sync and pass them
+// here, so rows that merely arrived in the folder after the remote
+// action (brought in by the post-action sync) stay live instead of
+// being marked deleted solely because they were synced in time.
 type EmptyFolderRequest struct {
-	PluginID       string `json:"plugin_id"`
-	WorkspaceExtID string `json:"workspace_ext_id"`
-	FolderExtID    string `json:"folder_ext_id"`
-	Confirmed      bool   `json:"confirmed,omitempty"`
+	PluginID       string   `json:"plugin_id"`
+	WorkspaceExtID string   `json:"workspace_ext_id"`
+	FolderExtID    string   `json:"folder_ext_id"`
+	Confirmed      bool     `json:"confirmed,omitempty"`
+	LimitToIDs     bool     `json:"limit_to_ids,omitempty"`
+	LimitIDs       []string `json:"limit_ids,omitempty"`
 }
 
 const triageBatchSize = 500
@@ -147,11 +171,39 @@ func rejectTrashJunkRole(role string) error {
 	return nil
 }
 
+// reviveUpdate rewrites a folder-changing update so it also claims
+// deleted_on_server rows back to live in the destination: the SET
+// clause clears the server-deletion state and the predicate treats a
+// not-yet-live row as changed even when folder/role already match.
+func reviveUpdate(setClause string, setArgs []any, predicate string, predicateArgs []any) (string, []any, string, []any) {
+	setClause += ", server_state = ?, server_deleted_at = ?"
+	setArgs = append(slices.Clone(setArgs), ServerStateLive, "")
+	if predicate == "" {
+		predicate = "server_state <> ? OR server_deleted_at <> ''"
+	} else {
+		predicate = "(" + predicate + " OR server_state <> ? OR server_deleted_at <> '')"
+	}
+	predicateArgs = append(slices.Clone(predicateArgs), ServerStateLive)
+	return setClause, setArgs, predicate, predicateArgs
+}
+
 // triageUpdate builds the SET clause, its args, and the
 // only-rewrite-on-change predicate (plus its args) for one validated
 // action. updated_at is part of every SET clause; rows already in the
 // target state fail the predicate and are left completely untouched.
-func triageUpdate(req TriageRequest, now string) (setClause string, setArgs []any, predicate string, predicateArgs []any, err error) {
+// triageUpdate is triageUpdateBase plus the ReviveDeleted widening:
+// validated folder-changing requests claiming deleted rows back get
+// the revival SET/predicate; every other request is unchanged.
+func triageUpdate(req TriageRequest, now string) (string, []any, string, []any, error) {
+	setClause, setArgs, predicate, predicateArgs, err := triageUpdateBase(req, now)
+	if err != nil || !req.ReviveDeleted {
+		return setClause, setArgs, predicate, predicateArgs, err
+	}
+	setClause, setArgs, predicate, predicateArgs = reviveUpdate(setClause, setArgs, predicate, predicateArgs)
+	return setClause, setArgs, predicate, predicateArgs, nil
+}
+
+func triageUpdateBase(req TriageRequest, now string) (setClause string, setArgs []any, predicate string, predicateArgs []any, err error) {
 	switch req.Action {
 	case TriageMarkRead:
 		value := boolToInt(*req.Unread)
@@ -277,6 +329,17 @@ func validateTriageRequest(req TriageRequest) ([]string, error) {
 	default:
 		return nil, invalidTriage("unknown action %q", req.Action)
 	}
+	// ReviveDeleted is meaningful only where a destination folder
+	// claims the row live again: move, soft delete, and spam either
+	// way. Mark-read/star never change ownership, and permanent
+	// delete marks deleted by definition.
+	if req.ReviveDeleted {
+		reviveOK := req.Action == TriageMove || req.Action == TriageSpam ||
+			(req.Action == TriageDelete && req.Permanent != nil && !*req.Permanent)
+		if !reviveOK {
+			return nil, invalidTriage("revive_deleted is only allowed for move, soft delete and spam actions")
+		}
+	}
 	return ids, nil
 }
 
@@ -288,10 +351,12 @@ func validateNotConfirmedDestination(req TriageRequest) error {
 	})
 }
 
-// BulkTriage applies one triage action to the named live messages in a
+// BulkTriage applies one triage action to the named messages in a
 // single transaction. Rows outside the exact scope, rows no longer in
-// FolderExtID (when given), and deleted-on-server rows are never
-// touched; payloads and identity are preserved (see the file contract).
+// FolderExtID (when given), and — unless ReviveDeleted widens a
+// folder-changing action — deleted-on-server rows are never
+// touched; payloads and identity are preserved (see the file
+// contract).
 func (s *Store) BulkTriage(ctx context.Context, req TriageRequest) (TriageResult, error) {
 	ids, err := validateTriageRequest(req)
 	if err != nil {
@@ -314,10 +379,17 @@ func (s *Store) BulkTriage(ctx context.Context, req TriageRequest) (TriageResult
 			batch := ids[start:end]
 			args := make([]any, 0, len(setArgs)+len(batch)+4)
 			args = append(args, setArgs...)
-			args = append(args, req.PluginID, req.WorkspaceExtID, ServerStateLive)
+			args = append(args, req.PluginID, req.WorkspaceExtID)
+			stateCond := "server_state = ?"
+			if req.ReviveDeleted {
+				stateCond = "server_state IN (?, ?)"
+				args = append(args, ServerStateLive, ServerStateDeleted)
+			} else {
+				args = append(args, ServerStateLive)
+			}
 			var sb strings.Builder
 			sb.WriteString("UPDATE mail_archive_messages SET " + setClause +
-				" WHERE plugin_id = ? AND workspace_ext_id = ? AND server_state = ?")
+				" WHERE plugin_id = ? AND workspace_ext_id = ? AND " + stateCond + "")
 			if scopeFolder != "" {
 				sb.WriteString(" AND folder_ext_id = ?")
 				args = append(args, scopeFolder)
@@ -367,10 +439,17 @@ func (s *Store) EmptyFolder(ctx context.Context, req EmptyFolderRequest) (Triage
 	if !req.Confirmed {
 		return TriageResult{}, invalidTriage("empty folder requires confirmed=true")
 	}
+	limitIDs, err := emptyLimitIDs(req)
+	if err != nil {
+		return TriageResult{}, err
+	}
 	result := TriageResult{}
 	now := formatArchiveTime(s.nowUTC())
-	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
+	err = s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
 		result = TriageResult{}
+		if req.LimitToIDs {
+			return emptyFolderLimited(shielded, tx, req, limitIDs, now, &result)
+		}
 		rows, err := tx.QueryContext(shielded,
 			`SELECT folder_role, COUNT(*) FROM mail_archive_messages
 			WHERE plugin_id = ? AND workspace_ext_id = ? AND folder_ext_id = ? AND server_state = ?
@@ -461,4 +540,90 @@ func (s *Store) EmptyFolder(ctx context.Context, req EmptyFolderRequest) (Triage
 		return TriageResult{}, err
 	}
 	return result, nil
+}
+
+// emptyLimitIDs validates and deduplicates the LimitIDs snapshot
+// (byte-exact, like every identity here). It returns nil for an
+// unlimited request.
+func emptyLimitIDs(req EmptyFolderRequest) ([]string, error) {
+	if !req.LimitToIDs {
+		return nil, nil
+	}
+	seen := map[string]struct{}{}
+	out := make([]string, 0, len(req.LimitIDs))
+	for _, id := range req.LimitIDs {
+		if !validID(id) {
+			return nil, invalidTriage("limit_ids contains a blank message id")
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+// emptyFolderLimited is the LimitToIDs form of EmptyFolder: only the
+// snapshotted live rows can be emptied, under the same trash/junk
+// role gate as the unlimited form (evaluated over the limited live
+// rows only). Rows that arrived in the folder after the snapshot —
+// e.g. brought in by a post-action sync — are not in the limit set
+// and stay live. An empty limit set is an idempotent no-op.
+func emptyFolderLimited(ctx context.Context, tx *sql.Tx, req EmptyFolderRequest, limitIDs []string, now string, result *TriageResult) error {
+	for start := 0; start < len(limitIDs); start += triageBatchSize {
+		end := min(start+triageBatchSize, len(limitIDs))
+		batch := limitIDs[start:end]
+		args := make([]any, 0, len(batch)+4)
+		args = append(args, req.PluginID, req.WorkspaceExtID, req.FolderExtID, ServerStateLive)
+		args = append(args, predArgsAsAny(batch)...)
+		rows, err := tx.QueryContext(ctx,
+			`SELECT folder_role, COUNT(*) FROM mail_archive_messages
+			WHERE plugin_id = ? AND workspace_ext_id = ? AND folder_ext_id = ? AND server_state = ?
+				AND ext_msg_id IN (`+placeholders(len(batch))+`)
+			GROUP BY folder_role`, args...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var role string
+			var count int64
+			if err := rows.Scan(&role, &count); err != nil {
+				rows.Close()
+				return err
+			}
+			if role != folderRoleTrash && role != folderRoleJunk {
+				rows.Close()
+				return fmt.Errorf("%w: folder %s/%s/%s has live rows with role %q",
+					ErrFolderNotTrashOrJunk, req.PluginID, req.WorkspaceExtID, req.FolderExtID, role)
+			}
+			result.Requested += count
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+	}
+	for start := 0; start < len(limitIDs); start += triageBatchSize {
+		end := min(start+triageBatchSize, len(limitIDs))
+		batch := limitIDs[start:end]
+		ordered := make([]any, 0, len(batch)+7)
+		ordered = append(ordered, ServerStateDeleted, now, now, req.PluginID, req.WorkspaceExtID, ServerStateLive, req.FolderExtID)
+		ordered = append(ordered, predArgsAsAny(batch)...)
+		res, err := tx.ExecContext(ctx,
+			`UPDATE mail_archive_messages
+			SET server_state = ?, server_deleted_at = ?, updated_at = ?
+			WHERE plugin_id = ? AND workspace_ext_id = ? AND server_state = ? AND folder_ext_id = ?
+				AND ext_msg_id IN (`+placeholders(len(batch))+`)`, ordered...)
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		result.Affected += affected
+	}
+	return nil
 }
