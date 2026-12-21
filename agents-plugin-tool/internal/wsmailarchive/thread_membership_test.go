@@ -275,3 +275,75 @@ func TestThreadMembershipMissingCycleAndOpaqueTargets(t *testing.T) {
 		t.Fatalf("spaced explicit membership = %v, want [exps-1 exps-2]", got)
 	}
 }
+
+// A deep in_reply_to-only chain must not pay one linked-history
+// mention scan per hop (nor one per 64 frontier IDs on a broad
+// thread): reverse expansion stops at the fixed frontier cap and
+// ONE forward keyset pass completes membership, retaining only
+// matching IDs/folders -- including the late denied tip -- while
+// unrelated linked history is streamed past page by page and dropped.
+// Scan counts are asserted as fixed counters, never by timing.
+func TestThreadMembershipLongChainCapsReverseScanAndForwards(t *testing.T) {
+	s := openTestStore(t)
+
+	const chainNodes = 320
+	wantIDs := make([]string, 0, chainNodes)
+	for i := 0; i < chainNodes; i++ {
+		id := fmt.Sprintf("chain-%04d", i)
+		folder := "inbox"
+		switch i {
+		case chainNodes - 1:
+			folder = "denied"
+		case chainNodes - 2:
+			folder = "vault"
+		}
+		msg := threadTestMessage(id, folder, int64(1000+i*1000))
+		if i > 0 {
+			msg.InReplyTo = fmt.Sprintf("chain-%04d", i-1)
+		}
+		putThreadMessage(t, s, msg)
+		wantIDs = append(wantIDs, id)
+	}
+
+	// Unrelated linked history in missing-parent groups: distinct
+	// folders (sent/archive) prove a leak would surface in the
+	// source-folder assertion below.
+	noiseFolders := []string{"sent", "archive", "inbox"}
+	const noiseRows = 400
+	for i := 0; i < noiseRows; i++ {
+		noise := threadTestMessage(fmt.Sprintf("noise-%04d", i), noiseFolders[i%len(noiseFolders)], int64(1000000+i*1000))
+		noise.InReplyTo = fmt.Sprintf("noise-root-%02d", i%10)
+		putThreadMessage(t, s, noise)
+	}
+
+	membership, _ := runThreadMembership(t, s, []string{"chain-0000"})
+	if got := membership.memberIDs(); !equalStrings(got, wantIDs) {
+		t.Fatalf("long-chain membership = %d ids %v..., want %d chain ids", len(got), got[:min(len(got), 5)], len(wantIDs))
+	}
+	// Fixed scan count: reverse expansion capped regardless of chain
+	// length (formerly ~one mention scan per hop, i.e. ~320), then a
+	// single forward pass in bounded keyset pages.
+	if membership.frontierExpansions != threadMembershipMaxReverseFrontiers {
+		t.Fatalf("frontierExpansions = %d, want fixed cap %d", membership.frontierExpansions, threadMembershipMaxReverseFrontiers)
+	}
+	if membership.mentionQueries > threadMembershipMaxReverseFrontiers {
+		t.Fatalf("mentionQueries = %d, want <= fixed cap %d (one linked-history scan per hop regression)", membership.mentionQueries, threadMembershipMaxReverseFrontiers)
+	}
+	const linkedRows = (chainNodes - 1) + noiseRows
+	wantForwardPages := (linkedRows + threadFallbackBatchSize - 1) / threadFallbackBatchSize
+	if membership.forwardQueries != wantForwardPages {
+		t.Fatalf("forwardQueries = %d, want %d keyset pages for %d linked rows in one pass", membership.forwardQueries, wantForwardPages, linkedRows)
+	}
+	if membership.forwardRows != linkedRows {
+		t.Fatalf("forwardRows = %d, want %d (every linked row streamed exactly once)", membership.forwardRows, linkedRows)
+	}
+	if got := membership.folderByID[fmt.Sprintf("chain-%04d", chainNodes-1)]; got != "denied" {
+		t.Fatalf("late denied descendant folder = %q, want denied", got)
+	}
+	if got := membership.folderByID[fmt.Sprintf("chain-%04d", chainNodes-2)]; got != "vault" {
+		t.Fatalf("second-to-last descendant folder = %q, want vault", got)
+	}
+	wantFolders := []string{"denied", "inbox", "vault"}
+	wantSourceFolders(t, s, "", "chain-0000", wantFolders)
+	wantSourceFolders(t, s, fmt.Sprintf("chain-%04d", chainNodes-1), "", wantFolders)
+}
