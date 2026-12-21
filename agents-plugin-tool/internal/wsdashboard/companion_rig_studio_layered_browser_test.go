@@ -20,11 +20,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// studioLayeredShotsOverride is captured before the package TestMain scrubs
-// WS_* variables not on its allowlist, preserving this browser test's
-// WS_STUDIO_LAYERED_SHOTS proof directory override.
-var studioLayeredShotsOverride = os.Getenv("WS_STUDIO_LAYERED_SHOTS")
-
 const studioLayeredDeskLoopClip = `{
   "schema": "ws-companion-clip/v2",
   "key": "desk_loop",
@@ -215,7 +210,7 @@ func seedStudioLayeredPack(t *testing.T, packRoot, packID string) {
 // studio-capture command held at sandbox readiness is bounded-cancelled by its
 // deadline with no late upload, preview, mutation or state drift.
 // Screenshots (mode-d-controls, layered-preview, layered-preview-events,
-// solo-baseline and contact-sheet) land in WS_STUDIO_LAYERED_SHOTS or a
+// solo-baseline and contact-sheet) land in WS_STUDIO_CAPTURE_DIR or a
 // per-test temp dir.
 func TestCompanionRigStudioLayeredCaptureBrowser(t *testing.T) {
 	if testing.Short() {
@@ -235,12 +230,12 @@ func TestCompanionRigStudioLayeredCaptureBrowser(t *testing.T) {
 		}
 		t.Skip("frontend build has not run")
 	}
-	shots := studioLayeredShotsOverride
+	shots := os.Getenv("WS_STUDIO_CAPTURE_DIR")
 	if shots == "" {
 		shots = t.TempDir()
 	}
 	if !filepath.IsAbs(shots) {
-		t.Fatal("WS_STUDIO_LAYERED_SHOTS must be absolute")
+		t.Fatal("WS_STUDIO_CAPTURE_DIR must be absolute")
 	}
 	fx := startCompanionVrmBrowserFixture(t, "studio-layered", func(c *CompanionConfig) {
 		c.Enabled = true
