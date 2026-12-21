@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -750,5 +751,74 @@ func TestExtMailArchiveStartupStagingFailureKeepsChatAndCleanCloseLog(t *testing
 	}
 	if err := reopened.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestMailArchiveCloseLogRelocationGuidance pins decision 9 at the
+// logMailArchiveClose seam: the verified single-file move guidance is
+// emitted only when quiescence and the archive checkpoint both succeed.
+// A prior quiescence failure (for example an exhausted shutdown deadline
+// joining the backfill worker) or a checkpoint failure yields only the
+// retain-the-original failure guidance, never the affirmative move text.
+func TestMailArchiveCloseLogRelocationGuidance(t *testing.T) {
+	quiescenceErr := errors.New("quiescence sentinel: worker did not join")
+	checkpointErr := errors.New("checkpoint sentinel: busy")
+	const (
+		failureGuidance = "keep the original mail-archive.sqlite with its -wal/-shm sidecars together"
+		doNotCopy       = "do not copy only the .sqlite file"
+		verifiedMove    = "WAL checkpoint verified; only the mail-archive.sqlite file needs to be moved to relocate"
+	)
+	cases := []struct {
+		name       string
+		priorErr   error
+		archiveErr error
+		wantSub    []string
+		wantAbsent []string
+	}{
+		{
+			name:       "quiescence failure",
+			priorErr:   quiescenceErr,
+			archiveErr: nil,
+			wantSub:    []string{"mail archive close not verified clean", quiescenceErr.Error(), failureGuidance, doNotCopy},
+			wantAbsent: []string{verifiedMove, "mail archive closed (WAL checkpoint verified"},
+		},
+		{
+			name:       "checkpoint failure",
+			priorErr:   nil,
+			archiveErr: checkpointErr,
+			wantSub:    []string{"mail archive close failed", checkpointErr.Error(), failureGuidance, doNotCopy},
+			wantAbsent: []string{verifiedMove, "mail archive closed (WAL checkpoint verified"},
+		},
+		{
+			name:       "quiescence and checkpoint failure",
+			priorErr:   quiescenceErr,
+			archiveErr: checkpointErr,
+			wantSub:    []string{"mail archive close failed", quiescenceErr.Error(), checkpointErr.Error(), failureGuidance, doNotCopy},
+			wantAbsent: []string{verifiedMove, "mail archive closed (WAL checkpoint verified"},
+		},
+		{
+			name:       "complete success",
+			priorErr:   nil,
+			archiveErr: nil,
+			wantSub:    []string{"mail archive closed (" + verifiedMove + ")"},
+			wantAbsent: []string{failureGuidance, doNotCopy, "close failed", "not verified clean"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			logMailArchiveClose(&logs, tc.priorErr, tc.archiveErr)
+			out := logs.String()
+			for _, want := range tc.wantSub {
+				if !strings.Contains(out, want) {
+					t.Fatalf("log %q lacks %q", out, want)
+				}
+			}
+			for _, absent := range tc.wantAbsent {
+				if strings.Contains(out, absent) {
+					t.Fatalf("log %q unexpectedly contains %q", out, absent)
+				}
+			}
+		})
 	}
 }

@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -276,10 +277,36 @@ func (d *Daemon) openExtensions(logw io.Writer) {
 	}
 }
 
+// logMailArchiveClose reports whether the single mail-archive.sqlite file
+// may be moved alone. That guidance is verified only when every prior
+// quiescence step succeeded (priorErr == nil: the backfill worker joined,
+// the supervisor stopped, ext-cache closed) and the archive's own WAL
+// checkpoint+close succeeded (archiveErr == nil). Any failure — an
+// exhausted shutdown deadline included — retains the original file with
+// its -wal/-shm sidecars instead of guiding a single-file copy.
+func logMailArchiveClose(logw io.Writer, priorErr, archiveErr error) {
+	if archiveErr != nil || priorErr != nil {
+		err := errors.Join(priorErr, archiveErr)
+		if archiveErr != nil {
+			fmt.Fprintf(logw, "dashboard: mail archive close failed: %v (keep the original mail-archive.sqlite with its -wal/-shm sidecars together, reopen the original database, and retry; do not copy only the .sqlite file)\n", err)
+		} else {
+			fmt.Fprintf(logw, "dashboard: mail archive close not verified clean: %v (keep the original mail-archive.sqlite with its -wal/-shm sidecars together, reopen the original database, and retry; do not copy only the .sqlite file)\n", err)
+		}
+		return
+	}
+	fmt.Fprintf(logw, "dashboard: mail archive closed (WAL checkpoint verified; only the mail-archive.sqlite file needs to be moved to relocate)\n")
+}
+
 // closeExtensions stops all supervised extension adapters, halts the blob
 // staging sweeper, cleans up any cached source clones, and closes
 // ext-cache.sqlite cleanly before dashboard.lock is released.
 func (d *Daemon) closeExtensions() {
+	// Quiescence errors from the steps below (a backfill worker that did
+	// not join before its deadline, a supervisor or ext-cache close
+	// failure) are captured alongside the archive's own close result:
+	// any of them voids the verified single-file relocation guidance,
+	// but every close is still attempted in order.
+	var quiescenceErr error
 	// Quiesce backfill first: its worker may be mid-fetch (adapter RPCs
 	// ingest through the supervisor/cache this teardown closes next).
 	// Close cancels and joins the one worker; an interrupted page keeps
@@ -287,6 +314,7 @@ func (d *Daemon) closeExtensions() {
 	if d.extMailBackfill != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownDeadline)
 		if err := d.extMailBackfill.Close(ctx); err != nil {
+			quiescenceErr = errors.Join(quiescenceErr, err)
 			fmt.Fprintf(d.log, "dashboard: mail backfill runner close: %v\n", err)
 		}
 		cancel()
@@ -298,7 +326,10 @@ func (d *Daemon) closeExtensions() {
 	d.extPanels.clear()
 	if d.extSupervisor != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownDeadline)
-		_ = d.extSupervisor.Close(ctx)
+		if err := d.extSupervisor.Close(ctx); err != nil {
+			quiescenceErr = errors.Join(quiescenceErr, err)
+			fmt.Fprintf(d.log, "dashboard: ext-supervisor close: %v\n", err)
+		}
 		cancel()
 		d.extSupervisor = nil
 	}
@@ -308,22 +339,23 @@ func (d *Daemon) closeExtensions() {
 	}
 	if d.extCache != nil {
 		if err := d.extCache.Close(); err != nil {
+			quiescenceErr = errors.Join(quiescenceErr, err)
 			fmt.Fprintf(d.log, "dashboard: ext-cache close: %v\n", err)
 		}
 		d.extCache = nil
 	}
 	// Last, after every writer (backfill worker, adapters, ingest) has
-	// stopped: checkpoint the WAL, then close. Only a verified clean
-	// close makes the single .sqlite file safe to move alone; on failure
-	// the store stays open underneath us, so retain the original file and
-	// its -wal/-shm sidecars together and retry from the original.
+	// been asked to stop: checkpoint the WAL, then close. Only a verified
+	// clean close — no quiescence failure above and no archive failure —
+	// makes the single .sqlite file safe to move alone; on any failure
+	// retain the original file and its -wal/-shm sidecars together and
+	// retry from the original.
 	if d.extMailArchive != nil {
-		if err := d.extMailArchive.Close(); err != nil {
-			d.extMailArchiveErr = err.Error()
-			fmt.Fprintf(d.log, "dashboard: mail archive close failed: %v (keep the original mail-archive.sqlite with its -wal/-shm sidecars together, reopen the original database, and retry; do not copy only the .sqlite file)\n", err)
-		} else {
-			fmt.Fprintf(d.log, "dashboard: mail archive closed (WAL checkpoint verified; only the mail-archive.sqlite file needs to be moved to relocate)\n")
+		archiveErr := d.extMailArchive.Close()
+		if archiveErr != nil {
+			d.extMailArchiveErr = archiveErr.Error()
 		}
+		logMailArchiveClose(d.log, quiescenceErr, archiveErr)
 		d.extMailArchive = nil
 	}
 }
