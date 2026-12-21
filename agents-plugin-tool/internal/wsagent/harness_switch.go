@@ -103,7 +103,7 @@ func (c *conv) prepareHarnessTarget(ctx context.Context, spec HarnessSwitchSpec,
 		}
 	}
 	rec := c.record()
-	if c.closed || rec.ClosedAt != "" || rec.handedOff() {
+	if c.closedMirror.Load() || rec.ClosedAt != "" || rec.handedOff() {
 		return nil, endedError(rec)
 	}
 	if c.isForeign() {

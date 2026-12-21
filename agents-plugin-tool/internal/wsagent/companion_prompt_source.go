@@ -155,7 +155,7 @@ func (r *Runner) RefreshAndRotateCompanionPrompt(target string) (rotated bool, e
 		return false, nil
 	}
 	c.do(func() {
-		if c.closed || c.quitting || !c.rec.Lead || c.rec.CompanionRole != companionRoleWork {
+		if c.closedMirror.Load() || c.quitting || !c.rec.Lead || c.rec.CompanionRole != companionRoleWork {
 			return
 		}
 		before := c.record().CompanionSystemPrompt

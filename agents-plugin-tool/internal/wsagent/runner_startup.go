@@ -953,7 +953,7 @@ func (r *Runner) reconcileHolders(retiredPiHolders map[string]bool, inventory ws
 				}
 				return
 			}
-			if c.hidden {
+			if c.hiddenMirror.Load() {
 				c.requestStop("")
 				if err := c.retireHolder(); err != nil {
 					c.setStatus(func() { c.lastErr = "archive process: " + err.Error() })

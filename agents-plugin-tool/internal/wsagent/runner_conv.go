@@ -991,7 +991,7 @@ func (c *conv) loop() {
 	// Keep its rejoined transport and persisted identity until holdersScanned
 	// can establish absence or stop it; otherwise releaseHolder could forget
 	// a still-running process and a later unhide could launch a second one.
-	if c.hidden && c.r.scanDone() {
+	if c.hiddenMirror.Load() && c.r.scanDone() {
 		c.requestStop("")
 		if err := c.retireHolder(); err != nil {
 			c.setStatus(func() { c.lastErr = "archive process: " + err.Error() })
@@ -1289,7 +1289,7 @@ func (c *conv) heartbeat() {
 // harness took is let go (release), and it reports whether the loop ends
 // (the conversation closed, or was let go), having stopped the mail watch.
 func (c *conv) settle() bool {
-	if c.isForeign() && !c.closed {
+	if c.isForeign() && !c.closedMirror.Load() {
 		c.release()
 	}
 	c.mu.Lock()

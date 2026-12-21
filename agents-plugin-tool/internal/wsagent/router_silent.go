@@ -331,7 +331,7 @@ func (c *conv) routerLoop() {
 // slash commands, steers, delegation and restart journals never own this turn.
 func (c *conv) startRouterTurn() {
 	s := c.silent
-	if s.prompt == "" || c.turn || c.closed || s.revoked.Load() || c.degenerationTeardownActive() || c.piEffortTeardownActive() {
+	if s.prompt == "" || c.turn || c.closedMirror.Load() || s.revoked.Load() || c.degenerationTeardownActive() || c.piEffortTeardownActive() {
 		return
 	}
 	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {

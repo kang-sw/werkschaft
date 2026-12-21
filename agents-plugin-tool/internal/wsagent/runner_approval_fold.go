@@ -48,7 +48,7 @@ func (r *Runner) escalationsChanged(rootID string) {
 func (r *Runner) escalationNotice(rootID string, notice *wslive.PermissionDenial) {
 	if root := r.resident(rootID); root != nil {
 		go root.do(func() {
-			if !root.closed && root.proc != nil {
+			if !root.closedMirror.Load() && root.proc != nil {
 				root.emitPermissionDenial(notice)
 			}
 		})

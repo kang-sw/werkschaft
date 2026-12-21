@@ -1047,7 +1047,7 @@ func (m *childTurnMail) afterCommit(r *Runner, rec Record, res TurnResult, membe
 	r.grantWorkLater(func() {
 		parked := false
 		parent.do(func() {
-			if !parent.closed && parent.parkable() {
+			if !parent.closedMirror.Load() && parent.parkable() {
 				parent.parkReport(text)
 				parked = true
 			}
@@ -1085,7 +1085,7 @@ func (r *Runner) worktreeNudge(rec Record) string {
 // protected, so no snapshot-and-restore wraps this call.
 func (c *conv) interrupted() {
 	c.clearReplayTurn()
-	if c.closed || !c.rec.TurnOpen || (c.rec.DurableTurn != nil && c.cutoverProtected()) {
+	if c.closedMirror.Load() || !c.rec.TurnOpen || (c.rec.DurableTurn != nil && c.cutoverProtected()) {
 		return
 	}
 	status, reason := TurnInterrupted, "the dashboard daemon exited while the turn ran"

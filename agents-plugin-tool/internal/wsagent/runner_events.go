@@ -1258,7 +1258,7 @@ func (c *conv) close() error {
 	if err := c.closeRetired(); err != nil {
 		return err
 	}
-	if c.closed {
+	if c.closedMirror.Load() {
 		return nil
 	}
 	if c.r.durableProcess(c.rec.Backend) {
@@ -1274,7 +1274,7 @@ func (c *conv) closeIfPermitted(done func() bool) (bool, error) {
 	if err := c.closeRetired(); err != nil {
 		return false, err
 	}
-	if c.closed {
+	if c.closedMirror.Load() {
 		return false, nil
 	}
 	if c.r.durableProcess(c.rec.Backend) {

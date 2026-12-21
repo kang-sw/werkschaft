@@ -61,7 +61,7 @@ func (r *Runner) DeliverWhiteboardAudit(replyID, text string) error {
 		delivered := false
 		var deliveryErr error
 		c.do(func() {
-			if !c.closed && r.migrationAdmissionError(replyID) == nil {
+			if !c.closedMirror.Load() && r.migrationAdmissionError(replyID) == nil {
 				if deliveryErr = r.checkStoredHarness(c.rec.Backend); deliveryErr != nil {
 					return
 				}

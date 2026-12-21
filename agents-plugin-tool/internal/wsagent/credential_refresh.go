@@ -93,7 +93,7 @@ func (r *Runner) AccountSignedIn(harness, slotID string) {
 // start credential generation predates the current slot generation. Caller
 // holds c.mu or runs on c's loop goroutine.
 func (c *conv) credentialStaleLocked() bool {
-	if c == nil || c.r == nil || c.closed || c.proc == nil {
+	if c == nil || c.r == nil || c.closedMirror.Load() || c.proc == nil {
 		return false
 	}
 	if !c.r.credSlotEligible(c.rec.Backend) {

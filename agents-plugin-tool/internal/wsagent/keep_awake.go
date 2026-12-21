@@ -77,7 +77,7 @@ func (r *Runner) readKeepAwake() bool {
 // after the whole first holder scan, which waits on every other holder in
 // turn: until then the dead turn must not hold the assertion.
 func (c *conv) wantAwake() bool {
-	return !c.closed && c.rejoinErr == "" && (c.turn || c.compactCommand || c.awakeSending)
+	return !c.closedMirror.Load() && c.rejoinErr == "" && (c.turn || c.compactCommand || c.awakeSending)
 }
 
 // syncAwake publishes the conversation's membership when it changed. It runs
@@ -87,7 +87,7 @@ func (c *conv) wantAwake() bool {
 // runs; replayDone publishes the reconstructed state (wrapHold's
 // conservative running turn included) at the next step.
 func (c *conv) syncAwake() {
-	if c.replaying && !c.closed {
+	if c.replaying && !c.closedMirror.Load() {
 		return
 	}
 	c.publishAwake(c.wantAwake())

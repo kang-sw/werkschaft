@@ -51,7 +51,7 @@ func (c *conv) allowsCompactionSteer() bool {
 }
 
 func (c *conv) canSteerCompaction() bool {
-	return c.turn && c.proc != nil && !c.quitting && !c.replaying && !c.wrapHold && !c.closed && !c.hidden &&
+	return c.turn && c.proc != nil && !c.quitting && !c.replaying && !c.wrapHold && !c.closedMirror.Load() && !c.hiddenMirror.Load() &&
 		!c.compacting && !c.compactCommand && (c.compactPending == nil || c.compactQueuedForIdle()) && !c.compactHardHandled && !c.compactHardIssued && !c.compactInterruptOwned() &&
 		c.compactCut.issued == nil && c.allowsCompactionSteer() &&
 		// A turn that outlived its checkout's release gets no guidance.

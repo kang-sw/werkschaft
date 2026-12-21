@@ -197,7 +197,7 @@ func (r *Runner) ApproveExec(ctx context.Context, id string, call ExecApproval) 
 	answer := make(chan execAnswer, 1)
 	var refusal error
 	if !c.do(func() {
-		if c.closed {
+		if c.closedMirror.Load() {
 			refusal = endedError(c.record())
 			return
 		}

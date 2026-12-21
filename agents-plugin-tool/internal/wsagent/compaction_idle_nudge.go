@@ -412,7 +412,7 @@ func (c *conv) onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasComp
 
 func (c *conv) idleNudgeEligibleLead() bool {
 	return c.rec.Lead && c.rec.CompanionRole != companionRoleBody &&
-		!c.closed && !c.hidden && !c.quitting && !c.replaying && !c.isForeign() &&
+		!c.closedMirror.Load() && !c.hiddenMirror.Load() && !c.quitting && !c.replaying && !c.isForeign() &&
 		c.released() == "" && c.compactUnsupported() == ""
 }
 

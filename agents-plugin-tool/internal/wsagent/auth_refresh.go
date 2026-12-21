@@ -109,7 +109,7 @@ func (c *conv) drainShardsForAuthRefresh() {
 		return
 	}
 	rec := c.record()
-	if !rec.Lead || c.closed || rec.ClosedAt != "" || rec.handedOff() {
+	if !rec.Lead || c.closedMirror.Load() || rec.ClosedAt != "" || rec.handedOff() {
 		return
 	}
 	sh, ok := c.r.opts.Holders.(wsholder.ShardHost)
@@ -159,7 +159,7 @@ func (c *conv) authRefreshPending() bool {
 // with the current credentials. Pooled rotation and pending compaction work
 // keep their own start. It runs in the loop.
 func (c *conv) authRefreshAfterSettingsStop(settingsStopped bool) {
-	if !settingsStopped || !c.authRefreshQueued || c.proc != nil || c.closed || c.turn {
+	if !settingsStopped || !c.authRefreshQueued || c.proc != nil || c.closedMirror.Load() || c.turn {
 		return
 	}
 	if c.summaryPending != nil || c.compactPending != nil || c.compactResume || c.released() != "" {

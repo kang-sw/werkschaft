@@ -257,7 +257,7 @@ func (c *conv) closeDeletedWorktree(target string) {
 		return
 	}
 	c.deletionCloseConsumed = true
-	if c.closed || c.rec.handedOff() {
+	if c.closedMirror.Load() || c.rec.handedOff() {
 		return
 	}
 	if err := c.closeDeadBindingWithAttempts(checkoutReleasedRefusal(target), worktreeClosePersistAttempts); err != nil {

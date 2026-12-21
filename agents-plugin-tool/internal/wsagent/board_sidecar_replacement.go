@@ -104,7 +104,7 @@ func (r *Runner) ReserveBoardSidecarReplacement(caller AgentCaller, childKey, pr
 	var guardErr error
 	if !c.do(func() {
 		rec := c.record()
-		if c.closed || rec.ClosedAt != "" || rec.RetiredNonRecoverable {
+		if c.closedMirror.Load() || rec.ClosedAt != "" || rec.RetiredNonRecoverable {
 			guardErr = check(rec, true)
 			return
 		}

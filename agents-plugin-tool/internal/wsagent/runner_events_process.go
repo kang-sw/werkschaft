@@ -40,7 +40,7 @@ func (c *conv) processExitedWithoutRecovery() {
 	// CompactEnd can precede the command's TurnEnd. A clean EOF in
 	// between loses the command even though compacting is already false.
 	const lostCommand = "agent process exited during compaction"
-	if !c.replaying && !c.closed && !c.quitting && c.openCutCommand() {
+	if !c.replaying && !c.closedMirror.Load() && !c.quitting && c.openCutCommand() {
 		c.clearDroppedPendingCompaction()
 		c.abandonStandaloneCut(lostCommand)
 	}
@@ -94,7 +94,7 @@ func (c *conv) processExitedWithoutRecovery() {
 	})
 	c.processEnded()
 	c.notifyProcessCrash()
-	if !c.closed && !c.quitting && c.refreshHolding() {
+	if !c.closedMirror.Load() && !c.quitting && c.refreshHolding() {
 		c.watched()
 	}
 	if rejoining {
@@ -110,7 +110,7 @@ func (c *conv) processExitedWithoutRecovery() {
 }
 
 func (c *conv) notifyProcessCrash() {
-	if !c.closed && !c.quitting && c.rec.CompanionRole != "" && c.r.opts.OnCompanionClose != nil {
+	if !c.closedMirror.Load() && !c.quitting && c.rec.CompanionRole != "" && c.r.opts.OnCompanionClose != nil {
 		c.r.opts.OnCompanionClose(c.rec.CompanionRole, c.rec.ReplyID, c.rec.WSKey, "crash")
 	}
 }
@@ -165,7 +165,7 @@ func (c *conv) processGone() {
 // that perform their own record update pass persistClear=false and clear
 // rec.PendingCompaction in the same write to avoid extra I/O.
 func (c *conv) dropFailedRejoinLeadQueuedCompaction(persistClear bool) bool {
-	if c.closed || c.quitting || !c.rec.Lead || c.r == nil || c.r.durableProcess(c.rec.Backend) || c.quitKeepsRetiredHandoff() {
+	if c.closedMirror.Load() || c.quitting || !c.rec.Lead || c.r == nil || c.r.durableProcess(c.rec.Backend) || c.quitKeepsRetiredHandoff() {
 		return false
 	}
 	pc := c.rec.PendingCompaction
@@ -243,7 +243,7 @@ func (c *conv) processEnded() {
 		// A turn the process took with it. A close settles none (its
 		// parent ended it), and the daemon's exit leaves it to the next
 		// daemon (interrupted).
-		if !c.closed && !c.quitting && !internal && c.rec.DurableTurn == nil && (c.rec.Parent == nil || c.rec.TurnOpen) {
+		if !c.closedMirror.Load() && !c.quitting && !internal && c.rec.DurableTurn == nil && (c.rec.Parent == nil || c.rec.TurnOpen) {
 			turnErr := c.lastError()
 			if degenerationEnded {
 				turnErr = degenerationAbortedError
@@ -262,7 +262,7 @@ func (c *conv) processEnded() {
 	if c.rec.Capability != "" || c.rec.MCPToken != "" {
 		c.update(func(rec *Record) { rec.Capability = ""; rec.forgetMCP() })
 	}
-	if c.requeueSteered() && !c.closed && !c.quitting {
+	if c.requeueSteered() && !c.closedMirror.Load() && !c.quitting {
 		// The steered reports the process took with it go as the next
 		// turn; nothing else would send them.
 		c.signalInbox()
@@ -278,7 +278,7 @@ func (c *conv) processEnded() {
 	c.clearProcessMCP()
 	c.clearWorkerRejoin()
 	holdingChanged := c.refreshHolding()
-	if hadBackgroundTasks || hadBgGrace || (!c.closed && !c.quitting && holdingChanged) {
+	if hadBackgroundTasks || hadBgGrace || (!c.closedMirror.Load() && !c.quitting && holdingChanged) {
 		// A child's held background state clears and its parent's idle
 		// timer re-arms once the process exits and clears background work
 		// (including when the process exits during bgResumeGrace).
@@ -300,7 +300,7 @@ func (c *conv) processEnded() {
 		c.live.endAgents()
 		c.live.writeSnapshot()
 	}
-	if !c.closed && !c.quitting && !hadTurn && !hadBackgroundTasks && !hadBgGrace && !holdingChanged {
+	if !c.closedMirror.Load() && !c.quitting && !hadTurn && !hadBackgroundTasks && !hadBgGrace && !holdingChanged {
 		c.watched()
 	}
 	c.r.notify(c.rec.ReplyID, c.rec.Root)
@@ -359,7 +359,7 @@ func (c *conv) releaseHolder(proc Process) {
 // abort the summary; close and quit still cancel it through their own paths.
 func (c *conv) retiredSummaryPending() bool {
 	p := c.summaryPending
-	return p != nil && p.retired && c.proc == nil && !c.closed && !c.quitting
+	return p != nil && p.retired && c.proc == nil && !c.closedMirror.Load() && !c.quitting
 }
 
 // interruptRetiredSummary stops the summary passes of a retired-holder
@@ -434,7 +434,7 @@ func (c *conv) stopProcessEvidence(reason string) error {
 	}
 	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
-	if c.openCutCommand() && !c.closed && !c.quitting {
+	if c.openCutCommand() && !c.closedMirror.Load() && !c.quitting {
 		c.abandonStandaloneCut(compactStopProcessText(reason))
 	}
 	c.compactCut, c.compactCutResume = compactTurnCut{}, false
@@ -479,7 +479,7 @@ func (c *conv) stopProcessEvidence(reason string) error {
 		return nil
 	}
 	if c.proc == nil {
-		if !c.closed && !c.quitting && c.refreshHolding() {
+		if !c.closedMirror.Load() && !c.quitting && c.refreshHolding() {
 			c.watched()
 		}
 		return nil
@@ -514,7 +514,7 @@ func (c *conv) stopProcessEvidence(reason string) error {
 	}
 	c.replaying, c.replayAsked = false, false
 	c.processEnded()
-	if !c.closed && !c.quitting && c.refreshHolding() {
+	if !c.closedMirror.Load() && !c.quitting && c.refreshHolding() {
 		c.watched()
 	}
 	c.r.signalMigrationReplaySettled(c)
@@ -591,7 +591,7 @@ func (c *conv) letGo() {
 // a process is put to sleep across a daemon restart rather than kept alive
 // or restarted. It runs in the loop.
 func (c *conv) finishedIdleChild() bool {
-	if c.rec.Lead || c.rec.Parent == nil || c.closed || c.proc == nil {
+	if c.rec.Lead || c.rec.Parent == nil || c.closedMirror.Load() || c.proc == nil {
 		return false
 	}
 	if c.wrapHold || c.retiringHolder() || c.crossHarnessRejoin || len(c.approvals) != 0 || !c.idleNow() {

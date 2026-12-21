@@ -195,7 +195,7 @@ func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 // Recheck ownership on the loop. A delayed cancellation must never interrupt
 // another call or withdraw unrelated messages from the inbox.
 func (c *conv) cancelPersistent(owner *OwnedTurn) {
-	if c.owned != owner || c.closed || c.pendingSettlement != nil {
+	if c.owned != owner || c.closedMirror.Load() || c.pendingSettlement != nil {
 		return
 	}
 	if !c.turn {

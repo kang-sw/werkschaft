@@ -229,12 +229,12 @@ func (r *Runner) settleCutoverCandidate(id string) error {
 // with no HolderID, an ordinary open turn whose identity a crash cleared
 // before interrupted(), and unconfirmed steers on a processless candidate.
 func (c *conv) settleCutoverLocked() error {
-	if c.closed || c.rec.ClosedAt != "" || c.rec.handedOff() {
+	if c.closedMirror.Load() || c.rec.ClosedAt != "" || c.rec.handedOff() {
 		return nil
 	}
 	if c.replaying && c.proc != nil {
 		c.checkReattach()
-		if c.closed || c.rec.ClosedAt != "" || c.rec.handedOff() {
+		if c.closedMirror.Load() || c.rec.ClosedAt != "" || c.rec.handedOff() {
 			return nil
 		}
 	}
@@ -289,13 +289,13 @@ func (c *conv) settleCutoverLocked() error {
 	// would lose unconfirmed steers the lifecycle must requeue or resume
 	// after serving. Queued/Mail/Reports likewise stay in the record;
 	// only the dead binding above was cleared.
-	if c.requeueSteered() && !c.closed && !c.quitting {
+	if c.requeueSteered() && !c.closedMirror.Load() && !c.quitting {
 		c.signalInbox()
 	}
 	if err := c.cutoverSettlementErr(); err != nil {
 		return err
 	}
-	if !c.closed && !c.quitting && !c.crossHarnessRejoin {
+	if !c.closedMirror.Load() && !c.quitting && !c.crossHarnessRejoin {
 		// Mirrors processGone's tail: unpublished kicks defer until
 		// serving (durable turns resume then); a closed serving channel
 		// resumes them now that settlement is complete.
@@ -319,7 +319,7 @@ func (c *conv) cutoverSettlementErr() error {
 	if dirty {
 		return fmt.Errorf("agent %s: cutover settlement incomplete: record write pending", c.rec.ReplyID)
 	}
-	if c.rec.DurableTurn == nil && c.rec.TurnOpen && !c.closed && c.rec.ClosedAt == "" && !c.rec.handedOff() {
+	if c.rec.DurableTurn == nil && c.rec.TurnOpen && !c.closedMirror.Load() && c.rec.ClosedAt == "" && !c.rec.handedOff() {
 		return fmt.Errorf("agent %s: cutover settlement incomplete: turn still open", c.rec.ReplyID)
 	}
 	if c.rec.HolderID != "" || c.rec.HostPID != 0 {

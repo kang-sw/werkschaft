@@ -37,7 +37,7 @@ func (c *conv) restartCanceled(ctx context.Context) bool {
 	case <-c.r.quit:
 		return true
 	default:
-		return ctx.Err() != nil || c.r.stopping.Load() || c.closed || c.quitting || c.hidden || c.migrationHold.Load()
+		return ctx.Err() != nil || c.r.stopping.Load() || c.closedMirror.Load() || c.quitting || c.hiddenMirror.Load() || c.migrationHold.Load()
 	}
 }
 

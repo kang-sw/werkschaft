@@ -77,7 +77,7 @@ func (c *conv) handleACPDeadSession(err error) bool {
 		return true
 	}
 	fmt.Fprintf(c.r.opts.Log, "agent %s: dead ACP session: %v\n", c.rec.ReplyID, dead)
-	if c.closed || c.quitting || !c.turn || c.interruptAsked || c.acpRecoveryRetried {
+	if c.closedMirror.Load() || c.quitting || !c.turn || c.interruptAsked || c.acpRecoveryRetried {
 		c.queueACPRecoveryRestore()
 		diagnostic := dead.Error()
 		if c.acpRecoveryRetried {

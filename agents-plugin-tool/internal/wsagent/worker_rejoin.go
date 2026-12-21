@@ -175,7 +175,7 @@ func (c *conv) crossHarnessRetired() {
 	c.setStatus(func() { c.lastErr, c.wakeRefused = refusal.Error(), true })
 	c.update(func(rec *Record) { rec.LastActiveAt = c.r.opts.Now().UTC().Format(time.RFC3339) })
 	c.closeDeadAfterRefusal(refusal)
-	if !c.closed {
+	if !c.closedMirror.Load() {
 		c.writeRegistration()
 	}
 }

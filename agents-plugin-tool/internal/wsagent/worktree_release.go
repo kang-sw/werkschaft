@@ -457,7 +457,7 @@ func (r *Runner) CheckoutReleased(worktree string, releasedAt time.Time, cancelT
 				continue
 			}
 			ran = c.do(func() {
-				if c.closed || c.quitting || c.crossHarnessRejoin && c.rec.HolderID != "" {
+				if c.closedMirror.Load() || c.quitting || c.crossHarnessRejoin && c.rec.HolderID != "" {
 					return
 				}
 				if cancelTurns {

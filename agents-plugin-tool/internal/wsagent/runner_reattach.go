@@ -208,7 +208,7 @@ func (c *conv) reattach() {
 			// candidate discard both honor cutoverProtected in their
 			// own writes); ordinary leads settle as before.
 			c.settleNativeUnanswered(false)
-			if c.requeueSteered() && !c.closed && !c.quitting {
+			if c.requeueSteered() && !c.closedMirror.Load() && !c.quitting {
 				c.signalInbox()
 			}
 			c.settleQuotaInFlightAfterReplay()
@@ -803,7 +803,7 @@ func (c *conv) probeWrapHold() {
 // and its end releases the hold). A running answer, or an ask that failed,
 // keeps the hold until the harness ends a turn.
 func (c *conv) wrapProbed(proc Process, running bool, err error) {
-	if c.closed || proc != c.proc || !c.wrapHold {
+	if c.closedMirror.Load() || proc != c.proc || !c.wrapHold {
 		return
 	}
 	switch {

@@ -599,7 +599,7 @@ func (c *conv) recoverSlot2aTurn(cause error) error {
 // require authentication before either path, including a direct binding.
 func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitchResult, error) {
 	rec := c.record()
-	if c.closed || rec.ClosedAt != "" || rec.handedOff() {
+	if c.closedMirror.Load() || rec.ClosedAt != "" || rec.handedOff() {
 		return wsdashboard.AccountSlotSwitchResult{}, endedError(rec)
 	}
 	if err := c.r.checkStoredHarness(rec.Backend); err != nil {
@@ -1197,7 +1197,7 @@ func (r *Runner) QueueConversationAccountSlot(id, slotID string) (wsdashboard.Ac
 		var res wsdashboard.AccountSlotSwitchResult
 		if !c.do(func() {
 			rec := c.record()
-			if c.closed || rec.ClosedAt != "" || rec.handedOff() {
+			if c.closedMirror.Load() || rec.ClosedAt != "" || rec.handedOff() {
 				err = endedError(rec)
 				return
 			}
