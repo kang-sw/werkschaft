@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
 // LockDomainProbe is an optional projector capability used at stop boundaries.
@@ -32,23 +33,81 @@ func (h *Hosted) rememberOrphanLock(info wsholder.Info) {
 	h.mu.Unlock()
 }
 
-func (h *Hosted) lockRows(holder string) []HostedJobRow {
+// knownTerminalState is the closed set of persisted terminal states a
+// remote-unverified override may consider. HostedJobRow.Terminal alone also
+// accepts empty and unknown states, which stay fail-closed.
+func knownTerminalState(state string) bool {
+	switch state {
+	case HostedExited, HostedStopped, HostedFailed, HostedLost, HostedTimedOut:
+		return true
+	}
+	return false
+}
+
+// remoteUnverifiedTerminalRow reports whether row is exactly a durable
+// known-terminal remote row with no cleanup proof recorded: known terminal
+// state, nonempty domain, a safe (validated) remote profile, and empty raw
+// cleanup state. It reads no Session data.
+func remoteUnverifiedTerminalRow(row HostedJobRow) bool {
+	return knownTerminalState(row.State) && row.LockDomain != "" &&
+		row.RemoteCleanupState == "" && wslockremote.ValidateProfileName(row.LockProfile) == nil
+}
+
+// lockCensusEntry is one census row plus the facts the remote-unverified
+// marker needs beyond the census copy: the raw (pre-blanking) cleanup state,
+// whether proof is pending a terminal Put, whether a qualifying blank
+// terminal snapshot was durably persisted, and whether the row is an orphan
+// (orphans are never durable job rows and never carry the marker).
+type lockCensusEntry struct {
+	row               HostedJobRow // Census copy: pending proof is blanked.
+	rawCleanupState   string
+	pending           bool
+	durableUnverified bool
+	orphan            bool
+}
+
+func (e lockCensusEntry) remoteUnverifiedTerminal() bool {
+	if e.orphan || e.pending || !e.durableUnverified {
+		return false
+	}
+	if e.rawCleanupState != "" || e.row.RemoteCleanupState != "" {
+		return false
+	}
+	return remoteUnverifiedTerminalRow(e.row)
+}
+
+func (h *Hosted) lockCensusEntries(holder string) []lockCensusEntry {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	rows := []HostedJobRow{}
+	entries := []lockCensusEntry{}
 	for _, j := range h.jobs {
 		if j.row.LockDomain != "" && (holder == "" || j.row.HolderID == holder) {
+			entry := lockCensusEntry{
+				rawCleanupState:   j.row.RemoteCleanupState,
+				pending:           j.remoteCleanupPending,
+				durableUnverified: j.durableRemoteUnverifiedTerminal.Load(),
+			}
 			row := j.row
 			if j.remoteCleanupPending {
 				row.RemoteCleanupState = ""
 			}
-			rows = append(rows, row)
+			entry.row = row
+			entries = append(entries, entry)
 		}
 	}
 	for _, row := range h.lockOrphans {
 		if holder == "" || row.HolderID == holder {
-			rows = append(rows, row)
+			entries = append(entries, lockCensusEntry{row: row, rawCleanupState: row.RemoteCleanupState, orphan: true})
 		}
+	}
+	return entries
+}
+
+func (h *Hosted) lockRows(holder string) []HostedJobRow {
+	entries := h.lockCensusEntries(holder)
+	rows := make([]HostedJobRow, 0, len(entries))
+	for _, e := range entries {
+		rows = append(rows, e.row)
 	}
 	return rows
 }
@@ -81,7 +140,7 @@ func (h *Hosted) lockFailure(row HostedJobRow) *wsholder.StopFailure {
 		message += ": " + err.Error()
 	}
 	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: row.ID, Owner: row.Owner, LockDomain: row.LockDomain, LockLane: row.LockLane, LockProfile: row.LockProfile})
-	return &wsholder.StopFailure{Info: wsholder.Info{ID: row.HolderID, Session: session}, LockDomain: row.LockDomain, Error: message}
+	return &wsholder.StopFailure{Info: wsholder.Info{ID: row.HolderID, Session: session}, LockDomain: row.LockDomain, LockProfile: row.LockProfile, RemoteCleanupState: row.RemoteCleanupState, Error: message}
 }
 
 // LockSurvivors is the full-quit hook. Terminal rows remain eligible: a
@@ -89,8 +148,13 @@ func (h *Hosted) lockFailure(row HostedJobRow) *wsholder.StopFailure {
 // automatic kill of Alive/Unknown supervisors is authorized by this census.
 func (h *Hosted) LockSurvivors() []wsholder.StopFailure {
 	failures := []wsholder.StopFailure{}
-	for _, row := range h.lockRows("") {
-		if failure := h.lockFailure(row); failure != nil {
+	for _, entry := range h.lockCensusEntries("") {
+		if failure := h.lockFailure(entry.row); failure != nil {
+			if entry.remoteUnverifiedTerminal() {
+				failure.RemoteUnverifiedTerminal = true
+				failure.LockProfile = entry.row.LockProfile
+				failure.RemoteCleanupState = ""
+			}
 			failures = append(failures, *failure)
 		}
 	}

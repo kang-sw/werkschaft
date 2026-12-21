@@ -8,6 +8,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
 func (h *Hub) target(id string) (*entry, *core.Client, uint64, error) {
@@ -502,6 +503,30 @@ func (h *Hub) list(retryExits bool, shards *bool) wsholder.Listing {
 	return result
 }
 func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
+	return h.stopAllFenced(false)
+}
+
+// StopAllFencedIgnoreUnverifiedRemote is the explicit opt-in full stop: it
+// behaves exactly like StopAllFenced except that hosted-probe survivors
+// positively marked as durable known-terminal remote rows with no cleanup
+// proof recorded are filtered out before any generation is drained. Every
+// other failure - live or attached holders, local domains, unknown states,
+// orphan rows, unmarked or malformed marker fields - still blocks the stop
+// fail-closed. It synthesizes no cleanup Ack and reads no Session data.
+func (h *Hub) StopAllFencedIgnoreUnverifiedRemote() (wsholder.StopAllResult, func()) {
+	return h.stopAllFenced(true)
+}
+
+// ignoreUnverifiedRemoteFailure revalidates the marker's own fields at the
+// hub boundary: a positive marker with a nonempty domain, a safe remote
+// profile and empty cleanup state. The hosted census is the authority for
+// durability and terminal state; this check never trusts Error or Session.
+func ignoreUnverifiedRemoteFailure(f wsholder.StopFailure) bool {
+	return f.RemoteUnverifiedTerminal && f.LockDomain != "" &&
+		f.RemoteCleanupState == "" && wslockremote.ValidateProfileName(f.LockProfile) == nil
+}
+
+func (h *Hub) stopAllFenced(ignoreUnverifiedRemote bool) (wsholder.StopAllResult, func()) {
 	h.lifecycleMu.Lock()
 	defer h.lifecycleMu.Unlock()
 	h.mu.Lock()
@@ -578,7 +603,21 @@ func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
 	probe := h.domainSurvivors
 	h.mu.Unlock()
 	if probe != nil {
-		result.AddDomainSurvivors(probe())
+		failures := probe()
+		if ignoreUnverifiedRemote {
+			// Filter while admissions are still fenced and before the
+			// Remaining checks below gate irreversible generation
+			// shutdown, so a stop whose only survivors are marked
+			// remote-unverified rows can drain its generations.
+			var kept []wsholder.StopFailure
+			for _, failure := range failures {
+				if !ignoreUnverifiedRemoteFailure(failure) {
+					kept = append(kept, failure)
+				}
+			}
+			failures = kept
+		}
+		result.AddDomainSurvivors(failures)
 	}
 	for id, g := range gens {
 		h.mu.Lock()

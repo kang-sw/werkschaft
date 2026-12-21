@@ -25,5 +25,8 @@ func (l *hostedExecLink) CommitRemoteLockFence(profile, lane, domain string) (*e
 	if h := l.hosted.Load(); h != nil {
 		return h.CommitRemoteLockFence(profile, lane, domain)
 	}
+	if l.hostedNotReady() {
+		return nil, errHostedExecNotReady
+	}
 	return nil, nil
 }

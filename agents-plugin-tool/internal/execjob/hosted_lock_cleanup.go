@@ -72,6 +72,7 @@ func (h *Hosted) recordRemoteCleanup(profile, lane, domain string, remote json.R
 			return nil
 		}
 		previous := j.row.RemoteCleanupState
+		previousPending := j.remoteCleanupPending
 		j.row.RemoteCleanupState = state
 		j.remoteCleanupPending = true
 		h.hudProofChangedLocked(j)
@@ -100,6 +101,7 @@ func (h *Hosted) recordRemoteCleanup(profile, lane, domain string, remote json.R
 			h.mu.Lock()
 			if j.row.RemoteCleanupState == state && !j.row.Terminal() {
 				j.row.RemoteCleanupState = previous
+				j.remoteCleanupPending = previousPending
 				h.hudProofChangedLocked(j)
 				h.hudAppendLocked(h.hudIdentityLocked(j))
 			}

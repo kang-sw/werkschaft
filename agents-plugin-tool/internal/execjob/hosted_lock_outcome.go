@@ -2,6 +2,7 @@ package execjob
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"time"
 
@@ -161,6 +162,12 @@ func (h *Hosted) CommitLockFence(domain string) (*LockFinish, error) {
 	return nil, nil
 }
 
+// errRemoteLockFenceMismatch is the generic error for a fence whose
+// (profile, lane) does not match the retained hosted row for its domain.
+// It carries no profile or domain values; callers answer a sanitized
+// failure and never attribute a fence to the mismatched row.
+var errRemoteLockFenceMismatch = errors.New("remote lock fence does not match the retained hosted row")
+
 // CommitRemoteLockFence durably attributes a proven remote operator fence
 // (a successful fence or a confirmed remote not-found) to the single hosted
 // row bound to the exact (profile, lane, domain) triple. The fenced outcome
@@ -176,14 +183,19 @@ func (h *Hosted) CommitLockFence(domain string) (*LockFinish, error) {
 // write. Rows with any other profile, lane, or domain — including local
 // rows — are never marked.
 func (h *Hosted) CommitRemoteLockFence(profile, lane, domain string) (*LockFinish, error) {
-	if profile == "" || lane == "" || domain == "" {
+	if domain == "" {
 		return nil, nil
 	}
 	h.remoteCleanupMu.Lock()
 	defer h.remoteCleanupMu.Unlock()
 	h.mu.Lock()
+	sawDomain := false
 	for _, j := range h.hud.domains[domain] {
-		if j.row.LockDomain != domain || j.row.LockLane != lane || j.row.LockProfile != profile {
+		if j.row.LockDomain != domain {
+			continue
+		}
+		sawDomain = true
+		if j.row.LockLane != lane || j.row.LockProfile != profile {
 			continue
 		}
 		terminal := j.row.Terminal()
@@ -198,6 +210,7 @@ func (h *Hosted) CommitRemoteLockFence(profile, lane, domain string) (*LockFinis
 		}
 		previousOutcome := j.row.LockOutcome
 		previousState := j.row.RemoteCleanupState
+		previousPending := j.remoteCleanupPending
 		j.row.LockOutcome = wslock.OutcomeFenced
 		j.row.RemoteCleanupState = RemoteCleanupAcked
 		j.remoteCleanupPending = true
@@ -220,6 +233,7 @@ func (h *Hosted) CommitRemoteLockFence(profile, lane, domain string) (*LockFinis
 				if j.row.LockOutcome == wslock.OutcomeFenced && j.row.RemoteCleanupState == RemoteCleanupAcked && !j.row.Terminal() {
 					j.row.LockOutcome = previousOutcome
 					j.row.RemoteCleanupState = previousState
+					j.remoteCleanupPending = previousPending
 					h.hudProofChangedLocked(j)
 					h.hudAppendLocked(h.hudIdentityLocked(j))
 				}
@@ -235,5 +249,12 @@ func (h *Hosted) CommitRemoteLockFence(profile, lane, domain string) (*LockFinis
 		return &f, nil
 	}
 	h.mu.Unlock()
+	if sawDomain {
+		// A retained row owns this domain under another profile/lane: the
+		// caller must not mistake the mismatch for a successful running-row
+		// commit (nil finish, nil error) or attribute the fence to it. An
+		// absent domain stays nil,nil (external/unknown domains).
+		return nil, errRemoteLockFenceMismatch
+	}
 	return nil, nil
 }

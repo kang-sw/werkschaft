@@ -170,6 +170,14 @@ type hostedJob struct {
 	hudSummary                      *HostedSummary // Last indexed base summary; protected by h.mu.
 
 	remoteCleanupPending bool // Proof is census-ineligible until a terminal store write succeeds.
+	// durableRemoteUnverifiedTerminal is set (atomically, after a successful
+	// terminal Put in save, or at restore from a loaded row) when a known
+	// terminal remote snapshot with a safe profile, a domain and empty
+	// cleanup reached the store. The census rechecks the live row before it
+	// may mark a survivor, so a later ack or pending transition still wins.
+	// Atomic so publication never takes h.mu while saveMu is held and the
+	// census never acquires saveMu.
+	durableRemoteUnverifiedTerminal atomic.Bool
 
 	remoteCancelAddress, remoteCancelToken string
 	lastOutputAt                           int64 // Memory-only activity time; restored jobs fall back to their start.
@@ -366,6 +374,9 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	slices.SortFunc(rows, func(a, b HostedJobRow) int { return compareRetentionAge(&hostedJob{row: a}, &hostedJob{row: b}) })
 	for _, row := range rows {
 		j := &hostedJob{row: row, done: make(chan struct{}), endStored: row.Terminal(), restored: !row.Terminal(), restoredTerminal: row.Terminal()}
+		if remoteUnverifiedTerminalRow(row) {
+			j.durableRemoteUnverifiedTerminal.Store(true)
+		}
 		// Only OriginUser is kept: an empty (older daemon's) or unknown
 		// stored origin reads as an agent's job. j.origin is the one copy.
 		if row.Origin == OriginUser {
@@ -1326,6 +1337,12 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 		return err
 	}
 	j.storeInserted = true
+	if remoteUnverifiedTerminalRow(row) {
+		// Publish the durable-blank witness atomically: the census reads it
+		// under h.mu without ever taking saveMu, and this store never takes
+		// h.mu, so neither side blocks the other during the Put above.
+		j.durableRemoteUnverifiedTerminal.Store(true)
+	}
 	if wroteTails {
 		j.previewStored.Store(true)
 	}

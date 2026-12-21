@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
 // fullStopDiagnosticMaxItems bounds the remaining-item records one full
@@ -31,6 +32,12 @@ const fullStopDiagnosticMaxString = 512
 // copying arbitrary (possibly secret-bearing) prose into the log.
 const fullStopErrorRedacted = "error_redacted"
 
+// fullStopRemoteCleanupUnrecorded is the log value for a remote-shaped
+// remaining entry whose cleanup state is empty or not an allowlisted proof
+// value, so an absent proof reads as an explicit unrecorded state rather
+// than a silently omitted field.
+const fullStopRemoteCleanupUnrecorded = "unrecorded"
+
 // fullStopRemainingDiagnostic is one projected remaining entry. Field
 // order is the log record's key order; a zero value means the wire value
 // was absent or failed its format check and is omitted.
@@ -40,7 +47,14 @@ type fullStopRemainingDiagnostic struct {
 	Attached   bool   `json:"attached"`
 	Cause      string `json:"cause,omitempty"`
 	LockDomain string `json:"lock_domain,omitempty"`
-	Error      string `json:"error,omitempty"`
+	// LockProfile is the validated remote profile token, and
+	// RemoteCleanupState is an allowlisted proof value or the explicit
+	// unrecorded marker for remote-shaped entries. Both are omitted for
+	// non-remote failures.
+	LockProfile              string `json:"lock_profile,omitempty"`
+	RemoteCleanupState       string `json:"remote_cleanup_state,omitempty"`
+	RemoteUnverifiedTerminal bool   `json:"remote_unverified_terminal,omitempty"`
+	Error                    string `json:"error,omitempty"`
 }
 
 // projectFullStopRemaining copies only the allowlisted fields of failure,
@@ -54,10 +68,44 @@ func projectFullStopRemaining(failure wsholder.StopFailure) fullStopRemainingDia
 		LockDomain: boundFullStopDiagnostic(safeFullStopLockDomain(failure.LockDomain)),
 		Error:      safeFullStopError(failure.Error),
 	}
+	if profile := safeFullStopLockProfile(failure.LockProfile); profile != "" {
+		d.LockProfile = boundFullStopDiagnostic(profile)
+	}
+	d.RemoteCleanupState = safeFullStopRemoteCleanupState(failure)
+	if failure.RemoteUnverifiedTerminal && d.LockProfile != "" && d.LockDomain != "" &&
+		d.RemoteCleanupState == fullStopRemoteCleanupUnrecorded {
+		d.RemoteUnverifiedTerminal = true
+	}
 	if failure.PID > 0 {
 		d.PID = failure.PID
 	}
 	return d
+}
+
+// safeFullStopLockProfile keeps a remote profile only when it is a valid
+// safe profile token (wslockremote.ValidateProfileName). Anything else -
+// endpoints, credentials, free text, the reserved local name - is omitted.
+func safeFullStopLockProfile(profile string) string {
+	if wslockremote.ValidateProfileName(profile) == nil {
+		return profile
+	}
+	return ""
+}
+
+// safeFullStopRemoteCleanupState projects the cleanup proof allowlist:
+// acked and never_started pass through, and a remote-shaped entry (a lock
+// profile or the unverified-terminal marker is present) with any other
+// value - including empty - reads as unrecorded. Non-remote failures omit
+// the field. The raw value is never copied unless it is allowlisted.
+func safeFullStopRemoteCleanupState(failure wsholder.StopFailure) string {
+	switch failure.RemoteCleanupState {
+	case "acked", "never_started":
+		return failure.RemoteCleanupState
+	}
+	if failure.LockProfile != "" || failure.RemoteUnverifiedTerminal {
+		return fullStopRemoteCleanupUnrecorded
+	}
+	return ""
 }
 
 // logFullStopRemaining writes up to fullStopDiagnosticMaxItems structured

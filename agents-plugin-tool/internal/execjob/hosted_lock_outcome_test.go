@@ -468,20 +468,33 @@ func TestHostedRemoteLockFenceDurableCommit(t *testing.T) {
 		domain := v.LockDomain
 		holders.exit(v.HolderID, 0)
 		waitRemoteTerminal(t, store, domain)
+		// A fence for the retained domain under a different profile/lane
+		// (or an empty one) conflicts with the retained row: it must fail
+		// generically, never answering nil,nil (which a running commit also
+		// returns for a nil finish) and never marking the row.
 		for _, tc := range [][3]string{
 			{"other", "build", domain},
 			{"builder", "other", domain},
-			{"builder", "build", uuid.NewString()},
 			{"", "build", domain},
 			{"builder", "", domain},
 		} {
 			finish, err := h.CommitRemoteLockFence(tc[0], tc[1], tc[2])
-			if err != nil || finish != nil {
-				t.Fatalf("mismatch %v committed: finish=%+v err=%v", tc, finish, err)
+			if err == nil || finish != nil {
+				t.Fatalf("conflicting mismatch %v accepted: finish=%+v err=%v", tc, finish, err)
 			}
 			row := remoteFenceStoredRow(t, store, domain)
 			if row.LockOutcome != wslock.OutcomePass || row.RemoteCleanupState != "" {
 				t.Fatalf("mismatch %v marked row: %+v", tc, row)
+			}
+		}
+		// An absent domain (no retained row) keeps nil,nil.
+		for _, tc := range [][3]string{
+			{"builder", "build", uuid.NewString()},
+			{"other", "other", uuid.NewString()},
+		} {
+			finish, err := h.CommitRemoteLockFence(tc[0], tc[1], tc[2])
+			if err != nil || finish != nil {
+				t.Fatalf("absent domain %v committed: finish=%+v err=%v", tc, finish, err)
 			}
 		}
 		finish, err := h.CommitRemoteLockFence("builder", "build", domain)
