@@ -4753,6 +4753,8 @@
   "js.settings.key.dashboard.enabled.label": "仪表板会话登记",
   "js.settings.key.dashboard.extension_sources.description": "以空格分隔的扩展市场来源 URL：通过 https 或 ssh 访问的 git 仓库，或通过 https 访问的 zip 文件，最多 16 个。只有在你请求时才会获取来源。仅全局值生效。",
   "js.settings.key.dashboard.extension_sources.label": "扩展来源",
+  "js.settings.key.dashboard.ext_mail_archive_db_path.description": "专用本地邮件存档数据库文件（mail-archive.sqlite）的可选绝对路径。留空则使用仪表板状态目录中的 mail-archive.sqlite。下次守护进程启动时生效；守护进程不会自动复制存档。要迁移现有历史记录，请干净地停止守护进程，确认其已退出，然后将 .sqlite 文件移动到新路径，再重新启动守护进程。仅全局值生效。",
+  "js.settings.key.dashboard.ext_mail_archive_db_path.label": "邮件存档数据库路径",
   "js.settings.key.dashboard.harness_binary_agy.description": "此设备上 Antigravity CLI 的绝对可执行文件路径。留空时使用自动发现；当指定路径不可用时不会静默回退到 Auto。",
   "js.settings.key.dashboard.harness_binary_agy.label": "Antigravity CLI 路径",
   "js.settings.key.dashboard.harness_binary_claude.description": "此设备上 Claude Code CLI 的绝对可执行文件路径。留空时使用自动发现；当指定路径不可用时不会静默回退到 Auto。",

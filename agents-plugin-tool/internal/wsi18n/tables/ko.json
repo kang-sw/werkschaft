@@ -4753,6 +4753,8 @@
   "js.settings.key.dashboard.enabled.label": "대시보드 세션 노출",
   "js.settings.key.dashboard.extension_sources.description": "확장 프로그램 마켓플레이스 소스 URL을 공백으로 구분해 적습니다. https 또는 ssh의 git 저장소나 https의 zip 파일이며 최대 16개입니다. 소스는 직접 요청할 때만 가져옵니다. 전역 값만 적용됩니다.",
   "js.settings.key.dashboard.extension_sources.label": "확장 프로그램 소스",
+  "js.settings.key.dashboard.ext_mail_archive_db_path.description": "전용 로컬 메일 아카이브 데이터베이스 파일(mail-archive.sqlite)의 선택적 절대 경로입니다. 비워 두면 대시보드 상태 디렉터리의 mail-archive.sqlite를 사용합니다. 다음 데몬 시작 시 적용되며, 데몬이 아카이브를 자동으로 복사하지는 않습니다. 기존 기록을 옮기려면 데몬을 깨끗하게 중지하고 종료되었는지 확인한 뒤 .sqlite 파일을 새 경로로 이동하고 데몬을 다시 시작하세요. 전역 값만 적용됩니다.",
+  "js.settings.key.dashboard.ext_mail_archive_db_path.label": "메일 아카이브 데이터베이스 경로",
   "js.settings.key.dashboard.harness_binary_agy.description": "이 머신의 Antigravity CLI 절대 실행 파일 경로입니다. 비워 두면 자동 탐색을 사용하며, 지정 경로를 찾을 수 없을 때 자동으로 대체하지 않습니다.",
   "js.settings.key.dashboard.harness_binary_agy.label": "Antigravity CLI 바이너리",
   "js.settings.key.dashboard.harness_binary_claude.description": "이 머신의 Claude Code CLI 절대 실행 파일 경로입니다. 비워 두면 자동 탐색을 사용하며, 지정 경로를 찾을 수 없을 때 자동으로 대체하지 않습니다.",

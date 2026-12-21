@@ -4753,6 +4753,8 @@
   "js.settings.key.dashboard.enabled.label": "Dashboard registration",
   "js.settings.key.dashboard.extension_sources.description": "Extension marketplace source URLs, separated by spaces: git repositories over https or ssh, or zip files over https, at most 16. A source is fetched only when you ask. Only the global value applies.",
   "js.settings.key.dashboard.extension_sources.label": "Extension sources",
+  "js.settings.key.dashboard.ext_mail_archive_db_path.description": "Optional absolute path to the dedicated local mail archive database file (mail-archive.sqlite). Leave empty to use mail-archive.sqlite in the dashboard state directory. Takes effect at the next daemon start; the daemon never copies the archive automatically. To relocate existing history, cleanly stop the daemon, verify it has exited, then move the .sqlite file to the new path and start the daemon again. Only the global value applies.",
+  "js.settings.key.dashboard.ext_mail_archive_db_path.label": "Mail archive database path",
   "js.settings.key.dashboard.harness_binary_agy.description": "Absolute executable path for the Antigravity CLI on this machine. Empty uses Auto discovery; an unavailable explicit path never falls back to Auto.",
   "js.settings.key.dashboard.harness_binary_agy.label": "Antigravity CLI binary",
   "js.settings.key.dashboard.harness_binary_claude.description": "Absolute executable path for the Claude Code CLI on this machine. Empty uses Auto discovery; an unavailable explicit path never falls back to Auto.",

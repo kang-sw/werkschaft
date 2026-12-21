@@ -4753,6 +4753,8 @@
   "js.settings.key.dashboard.enabled.label": "Регистрация на панели",
   "js.settings.key.dashboard.extension_sources.description": "Адреса источников расширений через пробел: git-репозитории по https или ssh, либо zip-файлы по https, не больше 16. Источник загружается только по вашему запросу. Применяется только глобальное значение.",
   "js.settings.key.dashboard.extension_sources.label": "Источники расширений",
+  "js.settings.key.dashboard.ext_mail_archive_db_path.description": "Необязательный абсолютный путь к файлу базы данных специального локального почтового архива (mail-archive.sqlite). Пустое значение использует mail-archive.sqlite в каталоге состояния панели. Изменение применяется при следующем запуске демона; демон никогда не копирует архив автоматически. Чтобы переместить существующую историю, чисто остановите демон, убедитесь, что он завершился, переместите файл .sqlite по новому пути и снова запустите демон. Применяется только глобальное значение.",
+  "js.settings.key.dashboard.ext_mail_archive_db_path.label": "Путь к базе данных почтового архива",
   "js.settings.key.dashboard.harness_binary_agy.description": "Абсолютный путь к исполняемому файлу Antigravity CLI на этом компьютере. Пустое значение включает автопоиск; отсутствующий явный путь никогда не откатывается к Auto автоматически.",
   "js.settings.key.dashboard.harness_binary_agy.label": "Бинарный файл Antigravity CLI",
   "js.settings.key.dashboard.harness_binary_claude.description": "Абсолютный путь к исполняемому файлу Claude Code CLI на этом компьютере. Пустое значение включает автопоиск; отсутствующий явный путь никогда не откатывается к Auto автоматически.",

@@ -4753,6 +4753,8 @@
   "js.settings.key.dashboard.enabled.label": "Registro en el panel",
   "js.settings.key.dashboard.extension_sources.description": "URL de fuentes de extensiones separadas por espacios: repositorios git por https o ssh, o archivos zip por https, como máximo 16. Una fuente solo se descarga cuando lo pides. Solo se aplica el valor global.",
   "js.settings.key.dashboard.extension_sources.label": "Fuentes de extensiones",
+  "js.settings.key.dashboard.ext_mail_archive_db_path.description": "Ruta absoluta opcional al archivo de base de datos del archivo de correo local dedicado (mail-archive.sqlite). Déjalo vacío para usar mail-archive.sqlite en el directorio de estado del panel. Se aplica en el próximo inicio del daemon; el daemon nunca copia el archivo automáticamente. Para reubicar el historial existente, detén el daemon de forma limpia, verifica que haya terminado, mueve el archivo .sqlite a la nueva ruta e inicia el daemon de nuevo. Solo se aplica el valor global.",
+  "js.settings.key.dashboard.ext_mail_archive_db_path.label": "Ruta de la base de datos del archivo de correo",
   "js.settings.key.dashboard.harness_binary_agy.description": "Ruta absoluta del ejecutable de Antigravity CLI en este equipo. Si está vacía, usa detección automática; una ruta explícita ausente nunca vuelve a Auto silenciosamente.",
   "js.settings.key.dashboard.harness_binary_agy.label": "Binario CLI de Antigravity",
   "js.settings.key.dashboard.harness_binary_claude.description": "Ruta absoluta del ejecutable de Claude Code CLI en este equipo. Si está vacía, usa detección automática; una ruta explícita ausente nunca vuelve a Auto silenciosamente.",

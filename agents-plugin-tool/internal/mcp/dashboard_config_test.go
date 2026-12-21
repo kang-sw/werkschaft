@@ -76,8 +76,8 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 				t.Fatalf("rejected: %v", declared.rejected)
 			}
 			own := loadDeclaredConfig(pkg.own)
-			if len(declared.keys) != len(own.keys)+55 {
-				t.Fatalf("%d keys loaded, want the package's %d plus 55 dashboard keys", len(declared.keys), len(own.keys))
+			if len(declared.keys) != len(own.keys)+56 {
+				t.Fatalf("%d keys loaded, want the package's %d plus 56 dashboard keys", len(declared.keys), len(own.keys))
 			}
 			onboarding, ok := declared.lookup(DashboardOnboardingCompletedKey)
 			if !ok || onboarding.Type != "boolean" || onboarding.DefaultValue != false || onboarding.DefaultScope != wsconfig.ScopeGlobal ||
@@ -108,6 +108,7 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 				// accepts any text; an invalid entry never fails the whole key.
 				{"dashboard.companion_sources", "string", "", "", nil, "https://example.invalid/packs.git http://bad", nil},
 				{"dashboard.extension_sources", "string", "", "", nil, "https://example.invalid/ext.git http://bad", nil},
+				{"dashboard.ext_mail_archive_db_path", "string", "", "", nil, `D:\mail archive\mail-archive.sqlite`, nil},
 				{"dashboard.companion_soul", "string", "^([a-z0-9][a-z0-9_-]{0,63})?$", "", nil, "work_soul-1", []string{"Bad Soul", "-bad"}},
 				{"dashboard.companion_soul_dir", "string", "", "", nil, "~/companion-soul", nil},
 				{"dashboard.companion_body_tier", "string", companionTierPattern, "", nil, "claude.small", []string{"Claude.small", "a b", ".small", "claude."}},
@@ -194,6 +195,19 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 			}
 			if _, err := undelivered.parse("0"); err == nil {
 				t.Fatal("undelivered threshold accepted 0")
+			}
+			// The mail archive path applies at the next daemon start and is
+			// never copied automatically: relocation is a clean-shutdown
+			// manual move of the single .sqlite file, and only the global
+			// value applies.
+			archivePath, ok := declared.lookup("dashboard.ext_mail_archive_db_path")
+			if !ok {
+				t.Fatal("dashboard.ext_mail_archive_db_path is not declared")
+			}
+			for _, phrase := range []string{"mail-archive.sqlite", "next daemon start", "never copies", "cleanly stop the daemon", "verify it has exited", "Only the global value applies"} {
+				if !strings.Contains(archivePath.Description, phrase) {
+					t.Errorf("dashboard.ext_mail_archive_db_path description must state %q: %q", phrase, archivePath.Description)
+				}
 			}
 			got := dashboardServer(t, list).DashboardSettings()
 			if want := (DashboardSettings{Enabled: pkg.enabled, Port: wsdashboard.DefaultPort}); got != want {

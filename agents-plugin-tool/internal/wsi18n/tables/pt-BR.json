@@ -4753,6 +4753,8 @@
   "js.settings.key.dashboard.enabled.label": "Registro no painel",
   "js.settings.key.dashboard.extension_sources.description": "URLs de fontes de extensões separadas por espaços: repositórios git por https ou ssh, ou arquivos zip por https, no máximo 16. Uma fonte só é baixada quando você pede. Somente o valor global se aplica.",
   "js.settings.key.dashboard.extension_sources.label": "Fontes de extensões",
+  "js.settings.key.dashboard.ext_mail_archive_db_path.description": "Caminho absoluto opcional para o arquivo de banco de dados do arquivo de e-mail local dedicado (mail-archive.sqlite). Deixe vazio para usar mail-archive.sqlite no diretório de estado do painel. A alteração entra em vigor na próxima inicialização do daemon; o daemon nunca copia o arquivo automaticamente. Para realocar o histórico existente, pare o daemon de forma limpa, verifique se ele foi encerrado, mova o arquivo .sqlite para o novo caminho e inicie o daemon novamente. Somente o valor global se aplica.",
+  "js.settings.key.dashboard.ext_mail_archive_db_path.label": "Caminho do banco de dados do arquivo de e-mail",
   "js.settings.key.dashboard.harness_binary_agy.description": "Caminho absoluto do executável do Antigravity CLI nesta máquina. Vazio usa descoberta automática; um caminho explícito ausente nunca volta silenciosamente para Auto.",
   "js.settings.key.dashboard.harness_binary_agy.label": "Binário CLI do Antigravity",
   "js.settings.key.dashboard.harness_binary_claude.description": "Caminho absoluto do executável do Claude Code CLI nesta máquina. Vazio usa descoberta automática; um caminho explícito ausente nunca volta silenciosamente para Auto.",
