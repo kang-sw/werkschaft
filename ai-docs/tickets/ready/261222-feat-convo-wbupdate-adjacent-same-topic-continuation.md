@@ -1,5 +1,13 @@
 ---
 title: 대화 피드 인접 동일 토픽 화이트보드 카드 연속 결합(중복 헤더 숨김·경계 보정)
+related:
+  261222-feat-convo-wbupdate-pair-no-collapse: landed paired-card navigation and preview contract
+  261209-feat-wb-reply-panel-pairing: landed same-update pairing contract
+  261212-feat-chat-panel-chronological-stream-and-sumi-rework: landed chronological stream and retirement of clone-based whiteboard coalescing
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-completeness-reviewed: 0b43f215fdde3d25
+sage-review-design-reviewed: 0b43f215fdde3d25
 ---
 
 # Conversation Feed Adjacent Same-Topic Whiteboard Card Continuation
@@ -52,9 +60,9 @@ Verified seams in worktree `7c463e60a070` (`origin/develop`):
 - Browser seams: `dashboard-conversation.js:9` `entryKeys(box)` (1-entry=1-node
   bookkeeping), `dashboard-conversation.js:558` `mergeEntries`,
   `dashboard-conversation.js:759` `convoDatePlan` (date headers),
-  `dashboard-conversation.js:848` `convoEntrySpacer` and spacer restore around
-  `dashboard-conversation.js:1038-1097`, `dashboard-conversation.js:1380`
-  `mergeEntriesRegion` (full swap at `:1410/:1437`); history prepend at
+  `dashboard-conversation.js:848` `convoEntrySpacer` and spacer restore at
+  `dashboard-conversation.js:1222-1246`, `dashboard-conversation.js:1380`
+  `mergeEntriesRegion` (incremental merges at `:1410/:1437`, full replacement at `:1421`); history prepend at
   `dashboard-conv-navigation.js:428` `fetchHistoryPage` with scroll-anchor
   capture/restore at `dashboard-conv-navigation.js:450-452` and `:467-469`;
   hydration at `dashboard-wbupdate-cards.js:121` `hydrateWbUpdateItems`.
@@ -80,7 +88,9 @@ browser fix-up at live SSE insert, history prepend, spacer restore, and full
 swap (`dashboard-wbupdate-cards.js`, `dashboard-conversation.js`,
 `dashboard-conv-navigation.js`). This covers both `whiteboard.execute` sidecar
 per-intent updates and direct multi-call `whiteboard.update` seamlessly, keeps
-real-time progressive streaming, and is flicker-free on SSR paint.
+real-time progressive streaming. Go provides initial presentation hints;
+the viewer-local date/continuation initialization in (6604) completes the
+flicker-free first-visible-paint guarantee.
 
 Rejected alternatives:
 
@@ -148,19 +158,89 @@ whiteboard transaction semantics, 1-entry=1-node invariants, or existing
   cards (tight vertical gap / flush shared border-radius per
   `dashboard-style.md` tonal surface tokens, extending
   `dashboard-conversation.css:293` and `:298-304`) without losing per-entry
-  diagnostics, timestamps, jump links, or residency restore fidelity.
+  diagnostics, timestamp metadata, jump links, or residency restore fidelity.
+  Timestamp preservation is at the DOM/data level per (6591); topic cards
+  continue to have no visible clock.
 - **Cache & O(1) FE boundary reconciliation:** include the continuation bit in
   `entryCacheKey` (`entry_cache.go:50`, precedent `MailWakeSuppressed` at
   `entry_cache.go:55`). In browser JS reconcile ONLY immediate visible
   neighbors in O(1) at the existing hooks — `mergeEntries`
   (`dashboard-conversation.js:558`), residency restore, full swap
   (`mergeEntriesRegion`, `dashboard-conversation.js:1380`), and
-  `fetchHistoryPage` prepend (`dashboard-conv-navigation.js:428`) — inside the
-  existing scroll-anchor capture/restore (`dashboard-conv-navigation.js:452`,
-  `:467-469`), honoring `frontend-authoring.md` (zero O(N) sweeps per SSE
-  event, read/write phase discipline, anchor-preserving eviction).
+  `fetchHistoryPage` prepend (`dashboard-conv-navigation.js:428`). Also update
+  affected boundaries in dateWork/eviction write phases and reevaluate the
+  existing successor after restore/prepend per (6606), before anchor compensation. Use bounded visible-neighbor
+  bookkeeping per (6605), not hidden-sibling walks. Coordinate viewer-local
+  dates before initial visible paint per (6604). Preserve existing scroll-anchor
+  capture/restore (`dashboard-conv-navigation.js:452`, `:467-469`) and honor
+  `frontend-authoring.md`: zero new O(N) sweeps per SSE event, read/write
+  phase discipline, and anchor-preserving eviction.
+
+### (6591)=a [policy] — Preserve current timestamp visibility
+
+Owner confirmed on 2026-12-22: hide only the duplicate first .wbupdate-bar
+on adjacent same-topic continuation cards; do not newly expose per-item
+timestamps. Keep original card DOM nodes and existing timestamp metadata
+(data-ms in the clock, data-at on the article, and hidden .wbupdate-head)
+intact. This clarifies timestamp preservation in (6584) as DOM/data
+preservation without changing visual timestamp visibility.
+
+Verified premise: dashboard.tmpl#L547 emits the clock inside the first
+topic bar, but dashboard-conversation.css#L301-L302 already hides
+.wbupdate-bar > .wbupdate-head with display: none; no hover or compact
+reveal exists. Only the no-topic fallback renders a visible .wbupdate-head
+outside that bar (dashboard.tmpl#L545). Preserve that fallback.
+
+Rejected: newly exposing visible per-item timestamps on topic/continuation
+cards, either through a new metadata line at the continuation body start
+or by unhiding .wbupdate-head within .wbupdate-bar. The original option
+(a) wording relied on an incorrect visible-clock premise; this corrected
+Owner contract governs.
+
+### (6606) [technical] — Reconcile every changed adjacency boundary
+
+Auto-confirmed from the design reviewer autonomous date/eviction issue:
+reconcile the changed row and its existing visible successor in the same
+write phase as dateWork application, predecessor eviction/spacer insertion,
+restore, and history prepend, before anchor compensation. Update both sides
+of a stitched seam so predecessor trailing and successor leading radii/gaps
+agree. Rejected: limiting reconciliation to insert/restore/swap hooks, which
+leaves stale continuation after later date or residency changes.
+
+### (6604) [technical] — Resolve viewer-local dates before first visible paint
+
+Auto-confirmed from the design reviewer autonomous initial-paint issue:
+Go continuation flags are provisional across calendar boundaries because
+the browser owns viewer-local dates (frontend/src/conv-date-separator.ts#L56-L84).
+Coordinate the initial browser date plan and continuation reconciliation
+before the conversation first becomes visible; use an initialization-only
+pre-paint/reveal barrier if the ordinary scheduled residency pass is too
+late. Keep this work bounded to the initially mounted feed; never infer the
+viewer date from the server timezone. Rejected: treating Go flags alone as
+a flicker-free guarantee or repairing a wrong cross-midnight stitch after
+visible paint. This implements the already confirmed first-paint guarantee.
+
+### (6605) [technical] — Maintain bounded visible-neighbor bookkeeping
+
+Auto-confirmed from the design reviewer autonomous constant-time issue:
+maintain a bounded index of visible predecessor/successor and breaker state
+during existing membership updates, so a continuation lookup is O(1) even
+across long invisible runs. Initialize/rebuild once for initial/full swaps
+within the mounted residency bound, update incrementally for inserts, removals,
+date changes and spacer transitions, and release stale references on teardown.
+Per mutation, reconcile only affected boundaries, proportional to changed
+rows, with no new O(N) feed scan per SSE event. Rejected: walking hidden
+siblings per lookup, which is O(hidden-run length).
 
 ## Constraints
+
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- Convention: ai-docs/manuals/frontend-authoring.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, agents-plugin-tool/internal/wsdashboard/generated_assets.go)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
 
 Implementation Conventions rows covering this ticket's paths
 (`AGENTS.md:191-205`), copied per convention:
@@ -226,6 +306,59 @@ Hard invariants:
   `wbupdatereply` templates composing the same-update pair inside one card —
   untouched by this ticket.
 
+## Prior Decisions
+
+- 24530395fd71 (2026-12-12, commit): "Retire clone/observer folding entirely instead of retaining dead compatibility functions; ENTRY_CAP=150 and AU_ROW_BUDGET=120 remain." — bearing: constrains
+- 261222-feat-convo-wbupdate-pair-no-collapse (2026-12-22, commit): "261222-feat-convo-wbupdate-pair-no-collapse" — bearing: constrains
+- db33b40f0a4f (2026-11-27, commit): "Eliminate 4.6-6.1s UI freezes from O(cards * virtualStore) DOM rescans in wbUpdateQueryBoard via WeakMap/generation-indexed O(1) lookups and swap() batch coalescing (P0-1, P0-2)." — bearing: constrains
+- 261209-feat-wb-reply-panel-pairing (2026-12-09, commit): "Pairing is decided in presentation (conversationEffectTopic.pairReplies) from the committed forEntry pin only: never from current board text, and never across topics (decisions 3047-3049)." — bearing: constrains
+- b55dccfa86e5 (2026-12-02, commit): "Merge consecutive same-topic whiteboard update card coalescing (commit 2590e9865, owner decisions (2040)=a and (2041)=b) into develop per owner auto-merge policy (76)=ok." — bearing: constrains
+
+Prior ticket statuses: all three frontmatter related tickets are done
+(point-resolved 2026-12-22); none is a hard landing prerequisite. Rationale
+discovery used six path/title/site calls, followed by bounded reads of known
+commits 2590e9865, b55dccfa86e5, and 24530395fd and the full chronological
+stream ticket. Broader discovery was byte-truncated; the named historical
+coalescing precedent is resolved below.
+
+Historical coalescer: 2590e9865 (merged by b55dccfa86e5) implemented
+whiteboard-only clone cards with exact ordered-topic signatures, transparent
+silent/foldable rows, and merged cards above folded turns under confirmed
+(2040)=a / (2041)=b (commit AI Context). It was removed by 24530395fd under
+confirmed (3635)=a / (3636)=a: unified chronological rendering rejects
+whiteboard-only folding and clones (ai-docs/tickets/.done/261212-feat-chat-panel-chronological-stream-and-sumi-rework.md#L23-L27,
+#L215-L218). Thus it is historical, not an active reuse point or a reason to
+restore its folding semantics. Bounded current-tree search of dashboard
+assets finds no wbMergeSync/wbMergeOff implementation. Surviving obsolete
+coalescing CSS is [data-wb-merged="1"] in
+agents-plugin-tool/internal/wsdashboard/assets/dashboard-conv-turns.css#L280-L281;
+it has no current JS producer. The retained regression suite now asserts no
+merged clones/attributes and preserves chronological originals
+(agents-plugin-tool/internal/wsdashboard/testdata/wbupdate-coalescing.test.cjs#L23-L34).
+This ticket retains keyed originals and breaks on visible turns, so it does
+not restore the retired clone/fold contract. No prior decision is superseded
+by this factual note.
+
+Timestamp visibility was verified in the worktree and settled by (6591):
+the topic clock already exists as hidden metadata, so suppressing its parent
+bar needs no new visible timestamp placement.
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Phase 1 names pageview_conversation.go, entry_cache.go, dashboard.tmpl, CSS and three JS files under agents-plugin-tool/internal/wsdashboard/ |
+| scope.surface | internal | Dashboard presentation and assets; no MCP or ring-format change under decision 6583 |
+| scope.new_public_symbol | no | Phase 1 adds presentation metadata; no exported API requested |
+| scope.new_type_contract | yes | Phase 1 adds a continuation flag to ConvEntry presentation and entryCacheKey plus Go-template-browser marker agreement |
+| scope.test_surface | existing | agents-plugin-tool/internal/wsdashboard/conversation_reply_pair_test.go; asset_source_test.go; targeted browser harnesses |
+| complexity.reuse_points | confirmed | pageview_conversation.go#L145-L147; entry_cache.go#L50-L55; dashboard-conversation.js#L558; dashboard-conv-navigation.js#L428 |
+| complexity.side_effect_risk | moderate | Header removal changes geometry across live inserts, history prepend and residency restore |
+| risk.correctness | high | Date headers, hidden records and cached restoration must agree with server continuation flags |
+| risk.fit | moderate | Confirmed neighbor-only approach fits existing projection seam; (6591) preserves hidden timestamp metadata |
+| risk.test | moderate | Existing pair regression is named, but new continuation and lifecycle cases still need targeted coverage |
+| risk.security_or_contract | moderate | Preserve per-entry identity, jumps, diagnostics and same-update pairing across markup and browser cache |
+
 ## Phases
 
 ### Phase 1: Adjacent same-topic continuation (Go flag + template/CSS + O(1) JS fix-up)
@@ -244,14 +377,23 @@ Behavior:
    `dashboard-conversation.css:293,298-304` (and the compact override at
    `dashboard-compact.css:341` if needed) stitches the pair flush using
    `dashboard-style.md` tonal tokens. Per-entry diagnostics, timestamps, and
-   jump links remain.
+   jump links remain. Timestamp metadata remains in the original article and
+   hidden clock nodes per (6591); topic/continuation clocks stay invisible,
+   with no new timestamp row and no change to visible no-topic fallback clocks.
 3. Browser JS reconciles only immediate visible neighbors in O(1) at
    `mergeEntries` (`dashboard-conversation.js:558`), residency restore
-   (`dashboard-conversation.js:1038-1097`), full swap
+   (`dashboard-conversation.js:1222-1246`), full swap
    (`mergeEntriesRegion`, `dashboard-conversation.js:1380`), and history
    prepend (`fetchHistoryPage`, `dashboard-conv-navigation.js:428`), inside the
    existing anchor capture/restore. Date-header insertion (`convoDatePlan`,
-   `dashboard-conversation.js:759`) remains a breaker.
+   `dashboard-conversation.js:759`) remains a breaker. Apply (6606) within
+   dateWork/eviction writes (`:1185-1246`) and before anchor compensation
+   (`:1252-1265`); restore/prepend reevaluate the existing successor as well
+   as arriving rows. Maintain (6605) bounded visible-neighbor/breaker state
+   during membership changes; no traversal of hidden runs per lookup.
+   Initialize viewer-local date separators and continuations together before
+   first visible feed paint per (6604). Initial/full-swap setup may process
+   the bounded mounted feed once; live mutation work scales with changed rows.
 4. Assets regenerate through the normal pipeline
    (`scripts/generate-package-assets.py`, guarded by `asset_source_test.go`
    and `internal/frontendcontract`) so shipped assets match sources.
@@ -266,9 +408,10 @@ Verification (targeted only; no unfiltered browser suite, per
   (run from `agents-plugin-tool/`; confirm exact test names when authoring).
   The preserved pair test must pass unmodified.
 - Go contract/asset gates:
-  `go test ./internal/wsdashboard -run TestAssetSource -count=1` and
+  `go test ./internal/wsdashboard -run TestDashboardAssetSourceAssembly -count=1` and
   `go test ./internal/frontendcontract -count=1`, after regenerating assets
-  with `python3 scripts/generate-package-assets.py`.
+  with `python3 scripts/generate-package-assets.py` (from `agents-plugin-tool/`;
+  assembly test: `agents-plugin-tool/internal/wsdashboard/asset_source_test.go#L40-L71`).
 - Frontend fast gates (from `agents-plugin-tool/`, where applicable):
   `node frontend/build.mjs --install` and
   `npm run --prefix frontend verify`.
@@ -286,3 +429,19 @@ Verification (targeted only; no unfiltered browser suite, per
 - New/modified tests follow `testing.md` unified wait criteria (no new
   `time.Sleep`/`time.After`/raw timers or fixed browser sleeps) and run in
   isolation via a single `-run` filter.
+
+- Timestamp regression: topic/continuation clock nodes and data-ms/data-at
+  remain attached to their original entry, with computed visibility hidden
+  in normal/compact and light/dark modes; no-topic fallback clocks retain
+  their existing visible behavior.
+
+- Lifecycle regressions: dateWork adds/removes a local-date separator after
+  insertion; predecessor eviction creates a spacer breaker; restoration and
+  history prepend update an already-mounted successor; both seam sides reset.
+  Verify anchor stability after these writes, including compact layout.
+- First-paint regression: two same-topic records straddling viewer-local
+  midnight in timezones differing from the server never paint as one joined
+  block; an ordinary same-day pair first paints stitched.
+- Complexity regression: long invisible runs have constant-time neighbor
+  lookup through bounded bookkeeping; repeated SSE membership changes and
+  teardown do not retain removed nodes or trigger a new full-feed scan.
