@@ -508,6 +508,9 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		// mail, a message from the page) would otherwise start a second
 		// process, and end this one to do it.
 		c.reattach()
+		// Publish the replay boundary before exposing this conversation so
+		// release validation can wait without reading replaying off-loop.
+		c.syncLoopBusy()
 	}
 	if rec.historicalAssociation {
 		// Real fresh work owns this open conversation now: its loop may

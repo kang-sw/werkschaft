@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"sync"
@@ -802,6 +803,10 @@ type conv struct {
 	awakeSending bool
 	// loopBusy mirrors loop-owned safe-stop blockers for lock-free reads off the loop.
 	loopBusy atomic.Bool
+	// replaySignal mirrors the loop-owned replay boundary for release validation.
+	// While replaying, it points to an open channel; the loop clears and closes
+	// that channel when replay settles. The pointer is never replaced off-loop.
+	replaySignal atomic.Pointer[chan struct{}]
 
 	// Turn settles (spawn.go). sends counts Runner.Send's messages and
 	// settled retains the covering answer and counts every publication.
@@ -906,7 +911,42 @@ func (c *conv) doLoop(fn func()) bool {
 }
 
 func (c *conv) syncLoopBusy() {
+	if c.replaying {
+		if c.replaySignal.Load() == nil {
+			done := make(chan struct{})
+			c.replaySignal.Store(&done)
+		}
+	} else if done := c.replaySignal.Swap(nil); done != nil {
+		close(*done)
+	}
 	c.loopBusy.Store(c.pendingSettlement != nil || c.replaying || c.bgGraceTimer != nil || c.compacting || c.compactCommand)
+}
+
+// waitForReplay waits for the loop-published replay boundary without reading
+// replaying off-loop. Initialization publishes the signal before the
+// conversation is registered, so an absent signal is the settled state; all
+// waits remain cancellable and create no helper goroutine.
+func (c *conv) waitForReplay(ctx context.Context) error {
+	if c == nil || c.silent != nil {
+		return nil
+	}
+	for {
+		done := c.replaySignal.Load()
+		if done == nil {
+			return nil
+		}
+		select {
+		case <-*done:
+			continue
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-c.done:
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return errDaemonDetached
+		}
+	}
 }
 
 // safeStopSelfLocked reports whether this conversation's own process is safe to
