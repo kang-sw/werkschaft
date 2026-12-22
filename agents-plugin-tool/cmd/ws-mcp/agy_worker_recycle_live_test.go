@@ -195,11 +195,12 @@ func parseRecycleWireEvent(line []byte) (recycleWireEvent, bool) {
 			ev.mcpCalls = append(ev.mcpCalls, recycleMCPCallRef{serverName: serverName, toolName: toolName})
 		}
 	}
+	// Inspect both name and title: a suffixed tool may hide in either.
 	addName := func(name, title string) {
-		switch {
-		case name != "":
+		if name != "" {
 			ev.toolNames = append(ev.toolNames, name)
-		case strings.HasPrefix(title, "mcp_"):
+		}
+		if title != "" && title != name {
 			ev.toolNames = append(ev.toolNames, title)
 		}
 	}
@@ -340,6 +341,44 @@ func expectedRecycleAlias(replyID string) string {
 	return "ws_" + hex.EncodeToString(sum[:4])
 }
 
+func recycleIsHex8(s string) bool {
+	if len(s) != 8 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+// recycleHasExtraHash reports a scenario tool name carrying an extra
+// _<8hex> segment, either trailing (valid_<hash>) or immediately after
+// the exact mcp_<alias>_ / mcp_ws_ prefix (mcp_ws_<hash>_<tool>). It is
+// checked for every observed name/title, even when a valid call is also
+// present, so a double-hash rotation cannot hide behind a good call.
+func recycleHasExtraHash(name, alias string) bool {
+	for _, base := range []string{
+		"mcp_" + alias + "_" + recycleScenarioTool, "mcp_" + alias + "_fs_write",
+		"mcp_ws_" + recycleScenarioTool, "mcp_ws_fs_write",
+		recycleScenarioTool, "fs_write",
+	} {
+		if len(name) == len(base)+9 && strings.HasPrefix(name, base+"_") && recycleIsHex8(name[len(name)-8:]) {
+			return true
+		}
+	}
+	for _, p := range []string{"mcp_" + alias + "_", "mcp_ws_"} {
+		if strings.HasPrefix(name, p) {
+			rest := name[len(p):]
+			if len(rest) > 8 && rest[8] == '_' && recycleIsHex8(rest[:8]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // recycleInboundAliasErr mirrors liveInboundAliasErr adapted to the
 // scenario tool: every ServerName on the physical wire for sid must be
 // the exact alias, and a paired {alias, recycleScenarioTool} call (or the
@@ -358,6 +397,9 @@ func recycleInboundAliasErr(events []recycleWireEvent, sid, wantAlias string) er
 			}
 		}
 		for _, call := range ev.mcpCalls {
+			if recycleHasExtraHash(call.toolName, wantAlias) {
+				return fmt.Errorf("physical inbound ToolName = %q carries an extra _<8hex> suffix (method=%s)", call.toolName, ev.method)
+			}
 			if call.serverName != "" && call.serverName != wantAlias {
 				return fmt.Errorf("physical inbound ServerName = %q, want exact alias %q (method=%s)", call.serverName, wantAlias, ev.method)
 			}
@@ -366,6 +408,9 @@ func recycleInboundAliasErr(events []recycleWireEvent, sid, wantAlias string) er
 			}
 		}
 		for _, name := range ev.toolNames {
+			if recycleHasExtraHash(name, wantAlias) {
+				return fmt.Errorf("physical inbound tool name/title = %q carries an extra _<8hex> suffix (method=%s)", name, ev.method)
+			}
 			if name == wantTool || name == wantSanitized {
 				seen = true
 			}
@@ -393,11 +438,17 @@ func recycleCanonicalErr(events []recycleWireEvent, wantAlias string) error {
 			}
 		}
 		for _, call := range ev.mcpCalls {
+			if recycleHasExtraHash(call.toolName, wantAlias) {
+				return fmt.Errorf("child observed ToolName = %q carries an extra _<8hex> suffix (method=%s)", call.toolName, ev.method)
+			}
 			if call.serverName == "ws" && (call.toolName == recycleScenarioTool || call.toolName == "fs_write") {
 				seen = true
 			}
 		}
 		for _, name := range ev.toolNames {
+			if recycleHasExtraHash(name, wantAlias) {
+				return fmt.Errorf("child observed tool name/title = %q carries an extra _<8hex> suffix (method=%s)", name, ev.method)
+			}
 			if strings.Contains(name, wantAlias) {
 				return fmt.Errorf("child observed tool name %q containing physical alias %q, want canonical mcp_ws_*", name, wantAlias)
 			}
@@ -957,6 +1008,40 @@ func (c *recycleCounter) handler(target string) http.Handler {
 	})
 }
 
+// recycleCountingProxyHost wraps the real proxyHost and counts actual
+// /mcp server creations (ProxyModeMCP Accept calls). The daemon calls
+// Accept only on a token cache miss, so exactly one creation for the
+// worker token proves parked/resumed probes reused the cached server
+// instead of fabricating fresh cache evidence.
+type recycleCountingProxyHost struct {
+	inner *proxyHost
+	mu    sync.Mutex
+	n     int
+}
+
+func (h *recycleCountingProxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySession, error) {
+	sess, err := h.inner.Accept(hello)
+	if err == nil && hello.Mode == wsdashboard.ProxyModeMCP {
+		h.mu.Lock()
+		h.n++
+		h.mu.Unlock()
+	}
+	return sess, err
+}
+
+func (h *recycleCountingProxyHost) creations() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.n
+}
+
+func recycleAssertOneServerCreation(t *testing.T, fx *recycleFixture, where string) {
+	t.Helper()
+	if n := fx.proxyGen.creations(); n != 1 {
+		t.Fatalf("%s: /mcp server creations = %d, want exactly 1 (cached server reused)", where, n)
+	}
+}
+
 type recycleStatusRecorder struct {
 	http.ResponseWriter
 	status int
@@ -979,6 +1064,7 @@ type recycleFixture struct {
 	daemonBase string
 	proxyURL   string
 	counter    *recycleCounter
+	proxyGen   *recycleCountingProxyHost
 	holders    *recycleShardHolders
 	physObs    *recycleWireObserver
 	virtObs    *recycleWireObserver
@@ -1073,6 +1159,7 @@ func newRecycleFixture(t *testing.T, agyBin, slotHome, model, effort string) *re
 
 	host := runnerProxyHost(t, runner)
 	host.dir = stateDir
+	proxyGen := &recycleCountingProxyHost{inner: host}
 
 	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
 		Dir:      stateDir,
@@ -1080,7 +1167,7 @@ func newRecycleFixture(t *testing.T, agyBin, slotHome, model, effort string) *re
 		Port:     0,
 		Version:  version,
 		LockWait: 200 * time.Millisecond,
-		Proxy:    host,
+		Proxy:    proxyGen,
 		Agents:   runner,
 		Log:      io.Discard,
 	})
@@ -1123,6 +1210,7 @@ func newRecycleFixture(t *testing.T, agyBin, slotHome, model, effort string) *re
 		daemonBase: daemonBase,
 		proxyURL:   proxySrv.URL,
 		counter:    counter,
+		proxyGen:   proxyGen,
 		holders:    holders,
 		physObs:    physObs,
 		virtObs:    virtObs,
@@ -1136,6 +1224,24 @@ func newRecycleFixture(t *testing.T, agyBin, slotHome, model, effort string) *re
 // ---------------------------------------------------------------------------
 // Scenario
 // ---------------------------------------------------------------------------
+
+// recycleBindingVoid resolves tok1 and returns its worker binding and
+// void channel. Both must be present and the void channel still open;
+// identity (same pointer / same channel) across turns proves the live
+// entry was reused in place instead of voided and re-minted.
+func recycleBindingVoid(t *testing.T, fx *recycleFixture, tok string) (*wsdashboard.WorkerMCPBinding, <-chan struct{}) {
+	t.Helper()
+	hello, void, ok := fx.runner.ResolveMCPToken(tok)
+	if !ok || hello.WorkerMCP == nil || void == nil {
+		t.Fatal("retained MCP token did not resolve to a live worker binding")
+	}
+	select {
+	case <-void:
+		t.Fatal("retained MCP token void channel is closed")
+	default:
+	}
+	return hello.WorkerMCP, void
+}
 
 func recycleRecord(t *testing.T, fx *recycleFixture, replyID string) wsagent.Record {
 	t.Helper()
@@ -1264,12 +1370,10 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 		}
 		return string(data) == val1, "file content mismatch"
 	})
-	_, physIn1 := fx.physObs.snapshot()
 	wstestutil.Wait(t, "turn 1 physical inbound text", func() (bool, string) {
 		_, in := fx.physObs.snapshot()
 		return recycleTextSince(in, 0, val1), "probe value not seen on physical inbound wire"
 	})
-	_ = physIn1
 
 	sid := sidFromRecord
 	if sid == "" {
@@ -1290,6 +1394,8 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 		}
 	}
 	t.Logf("recycle turn1 proxy initialize=%d tools_list=%d tools_call=%d statuses=%v", init1, list1, call1, statuses1)
+	bind1, void1 := recycleBindingVoid(t, fx, tok1)
+	recycleAssertOneServerCreation(t, fx, "turn 1")
 
 	// Pre-park capability sanity (direct daemon probe; not counted).
 	if code := recycleCapProbe(t, fx, cap1); code != http.StatusOK {
@@ -1317,8 +1423,9 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	if starts := fx.starter.starts(); len(starts) != 1 || starts[0] != pid1 {
 		t.Fatalf("physical starts = %v, want exactly [%d]", starts, pid1)
 	}
-	if _, _, ok := fx.runner.ResolveMCPToken(tok1); !ok {
-		t.Fatal("retained MCP token no longer resolves while parked")
+	bindPark, voidPark := recycleBindingVoid(t, fx, tok1)
+	if bindPark != bind1 || voidPark != void1 {
+		t.Fatal("parked MCP entry is not the turn 1 live entry (binding/void identity changed)")
 	}
 	if code := recycleCapProbe(t, fx, cap1); code != http.StatusUnauthorized {
 		t.Fatalf("parked old capability probe = %d, want 401", code)
@@ -1326,8 +1433,11 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	t.Logf("recycle parked live_entry_retained=true old_capability_revoked=status_401")
 
 	// Idle tools/call must be denied with zero side effects.
+	// No initialize(): the first tools/call takes the replay path, so
+	// a dropped cache would be counted below instead of masked by a
+	// fresh housekeeping handshake recreating the cached server.
+	authParkBefore := fx.counter.agentAuthLen()
 	parkedClient := newExternalWorkerMCPClient(t, fx.mcpURL(), tok1)
-	parkedClient.initialize()
 	parkedPath := filepath.Join(fx.root, "parked.txt")
 	reply := parkedClient.callTool(recycleScenarioTool, map[string]any{
 		"session_key": wsKey,
@@ -1344,6 +1454,10 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	if _, err := os.Stat(parkedPath); !os.IsNotExist(err) {
 		t.Fatalf("parked write left %s behind (stat err=%v)", parkedPath, err)
 	}
+	if n := fx.counter.agentAuthLen(); n != authParkBefore {
+		t.Fatalf("parked denied calls forwarded %d additional /agents requests, want 0", n-authParkBefore)
+	}
+	recycleAssertOneServerCreation(t, fx, "parked probes")
 	initP, listP, callP, _, _ := fx.counter.snapshot()
 	if initP != init1 || listP != list1 || callP != call1 {
 		t.Fatalf("parked probes moved counting proxy: initialize %d->%d list %d->%d call %d->%d", init1, initP, list1, listP, call1, callP)
@@ -1355,27 +1469,37 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	physOutBefore, physInBefore := fx.physObs.offsets()
 	_, virtInBefore := fx.virtObs.offsets()
 	initBefore, listBefore, callBefore, _, _ := fx.counter.snapshot()
-	authBefore := fx.counter.agentAuthLen()
 	start := time.Now()
 	if _, err := fx.runner.Deliver(replyID, wsagent.Delivery{Text: recyclePrompt(file2, val2, wsKey)}); err != nil {
 		t.Fatalf("Deliver turn 2: %v", err)
 	}
-	var resumeAt time.Time
-	wstestutil.Wait(t, "physical session/resume", func() (bool, string) {
+	// Start latency is measured through successful open, not mere
+	// resume delivery: session/resume precedes the Connected wait
+	// (acp_process.go), while the first same-session session/prompt
+	// after resume is only sent once open has succeeded. Model time
+	// after that prompt is excluded.
+	var resumeAt, promptAt time.Time
+	wstestutil.Wait(t, "physical session/prompt after resume", func() (bool, string) {
 		out, _ := fx.physObs.snapshot()
 		for _, ev := range out[physOutBefore:] {
-			if ev.method == "session/resume" {
+			if ev.method == "session/resume" && resumeAt.IsZero() {
 				resumeAt = ev.at
+			}
+			if ev.method == "session/prompt" && ev.sessionID == sid {
+				promptAt = ev.at
+				if resumeAt.IsZero() || promptAt.Before(resumeAt) {
+					return false, "same-session prompt observed before resume"
+				}
 				return true, ""
 			}
 		}
-		return false, "no session/resume on physical wire yet"
+		return false, "no same-session session/prompt after resume on physical wire yet"
 	})
-	latency := resumeAt.Sub(start)
-	if latency >= 10*time.Second {
-		t.Fatalf("turn 2 resume latency = %v, want well under 10s", latency)
+	latency := promptAt.Sub(start)
+	if latency >= 5*time.Second {
+		t.Fatalf("turn 2 start latency (deliver to first same-session prompt after resume) = %v, want well under 10s", latency)
 	}
-	t.Logf("recycle turn2 resume latency_ms=%d", latency.Milliseconds())
+	t.Logf("recycle turn2 open latency_ms=%d resume_latency_ms=%d", latency.Milliseconds(), resumeAt.Sub(start).Milliseconds())
 
 	recycleWaitRecord(t, fx, replyID, "turn 2 completion", func(rec wsagent.Record) (bool, string) {
 		if rec.LastTurn != nil && rec.LastTurn.Mark <= mark1 {
@@ -1417,6 +1541,13 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	}
 	if got := fx.holders.ChildPID(rec2.HolderID); got != pid1 {
 		t.Fatalf("turn 2 shard child pid = %d, want %d", got, pid1)
+	}
+	bind2, void2 := recycleBindingVoid(t, fx, tok1)
+	if bind2 != bind1 || void2 != void1 {
+		t.Fatal("turn 2 MCP entry is not the turn 1 live entry (binding/void identity changed)")
+	}
+	if code := recycleCapProbe(t, fx, cap1); code != http.StatusUnauthorized {
+		t.Fatalf("post-restart old capability probe = %d, want 401", code)
 	}
 	t.Logf("recycle turn2 same_physical_pid=%d same_token=true fresh_capability=true", pid1)
 
@@ -1466,21 +1597,28 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 	// capability (cap2), never the revoked cap1. The probe itself goes
 	// direct to the daemon; only its forwarding leg crosses the proxy.
 	fx.counter.expectedCap.Store(cap2)
+	authProbeBefore := fx.counter.agentAuthLen()
 	fwdClient := newExternalWorkerMCPClient(t, fx.mcpURL(), tok1)
 	fwd := fwdClient.callTool("agent.list", map[string]any{"session_key": wsKey})
 	if fwd.IsError {
 		t.Fatalf("post-recycle agent.list forwarded call failed: text=%q rpc=%q", fwd.Text, fwd.RPCErr)
 	}
-	forwarded := fx.counter.agentAuthFrom(authBefore)
-	if !slices.Contains(forwarded, true) {
-		t.Fatalf("no forwarded /agents request carried the fresh capability (matches=%v)", forwarded)
+	forwarded := fx.counter.agentAuthFrom(authProbeBefore)
+	if len(forwarded) == 0 {
+		t.Fatal("fresh forwarding probe made no /agents request, want forwarding with the fresh capability")
 	}
+	for _, match := range forwarded {
+		if !match {
+			t.Fatalf("fresh forwarding probe /agents matches=%v, want every request to carry only the fresh capability", forwarded)
+		}
+	}
+	recycleAssertOneServerCreation(t, fx, "turn 2 forwarding")
 	t.Logf("recycle forwarding fresh_capability=true forwarded_requests=%d", len(forwarded))
 
 	// No credential material may appear in wire evidence or shard
 	// diagnostics. (Counts, alias, pid and latency only are logged.)
 	secretText := fmt.Sprintf("%+v %+v %+v", physOut, physIn, virtIn) + fx.diag.String()
-	for i, secret := range []string{tok1, cap1, cap2} {
+	for i, secret := range []string{tok1, cap1, cap2, wsKey} {
 		if secret != "" && strings.Contains(secretText, secret) {
 			t.Fatalf("wire/diagnostic evidence leaked credential #%d", i)
 		}
@@ -1488,6 +1626,59 @@ func runRecycleScenario(t *testing.T, fx *recycleFixture) {
 }
 
 // ---------------------------------------------------------------------------
+// recycleNumericVersion extracts the first dotted numeric version from
+// CLI output without retaining any other output text.
+func recycleNumericVersion(out string) string {
+	for i := 0; i < len(out); i++ {
+		if out[i] < '0' || out[i] > '9' {
+			continue
+		}
+		j, dots := i, 0
+		for j < len(out) && (out[j] >= '0' && out[j] <= '9' || out[j] == '.') {
+			if out[j] == '.' {
+				dots++
+			}
+			j++
+		}
+		k := j
+		for k > i && out[k-1] == '.' {
+			k--
+		}
+		if dots > 0 && k > i {
+			return out[i:k]
+		}
+		i = j
+	}
+	return ""
+}
+
+// recycleAgyVersion runs the opted-in CLI under the isolated slot home
+// with file token storage forced, and returns only its numeric version.
+func recycleAgyVersion(t *testing.T, bin, slotHome string) string {
+	t.Helper()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "--version")
+	env := make([]string, 0, len(os.Environ())+3)
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(k, "HOME") || strings.EqualFold(k, "USERPROFILE") || strings.EqualFold(k, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	cmd.Env = append(env, "HOME="+slotHome, "USERPROFILE="+slotHome, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("isolated agy --version failed: %v", err)
+	}
+	v := recycleNumericVersion(string(out))
+	if v == "" {
+		t.Fatal("isolated agy --version output contained no numeric version")
+	}
+	return v
+}
+
 // Mandatory live test (ticket 261223, decision 6660).
 // ---------------------------------------------------------------------------
 
@@ -1506,6 +1697,15 @@ func TestAgyShardLiveWorkerIdleRecycleMCPTokenStability(t *testing.T) {
 		}
 		agyBin = abs
 	}
+
+	// Slot-scope the process environment before any model discovery
+	// subprocess runs, and record only the CLI's numeric version.
+	t.Setenv("HOME", slotHome)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", slotHome)
+	}
+	t.Setenv("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
+	t.Logf("recycle live agy_version=%s", recycleAgyVersion(t, agyBin, slotHome))
 
 	backend := wsagent.AgyBackend{
 		Command:         agyBin,
