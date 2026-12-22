@@ -815,7 +815,7 @@ func ReadOnlyShellLaunchReach(owner, tool, root, cwdArg, line string, environ []
 	}
 	cwd, err := ResolveWorkingDirRoots(root, reach.Roots, cwdArg)
 	if err != nil {
-		return HostedLaunch{}, fmt.Errorf("%w; use a cwd within granted roots, or ask the spawning session for agent.grant extra_paths", err)
+		return HostedLaunch{}, WrapExternalCwd(err, root, cwdArg)
 	}
 	if strings.TrimSpace(line) == "" {
 		return HostedLaunch{}, fmt.Errorf("%s: cmd is required", tool)
@@ -900,9 +900,10 @@ func ReadOnlyArgvLaunchReach(owner, tool, root, cwd string, argv []string, envir
 	if err := checkReadOnlyArgvReach(argv, reach.Programs); err != nil {
 		return HostedLaunch{}, err
 	}
+	requested := cwd
 	cwd, err := ResolveWorkingDirRoots(root, reach.Roots, cwd)
 	if err != nil {
-		return HostedLaunch{}, fmt.Errorf("%w; use a cwd within granted roots, or ask the spawning session for agent.grant extra_paths", err)
+		return HostedLaunch{}, WrapExternalCwd(err, root, requested)
 	}
 	admitted, err := readOnlyPaths(root, cwd, argv, reach)
 	if err != nil {
