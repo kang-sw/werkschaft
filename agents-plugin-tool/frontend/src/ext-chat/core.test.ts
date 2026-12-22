@@ -21,11 +21,28 @@ class Node {
   dataset:Record<string,string>={};
   value=''; className=''; onclick:(()=>void)|null=null; href='';src='';loading='';rel='';target='';download='';alt='';text='';
   style:Record<string,string>={};isConnected=true;
+  listeners=new Map<string,Array<(event:Event)=>void>>();
   classList={add:(...names:string[])=>{this.className=[...new Set([...this.className.split(' ').filter(Boolean),...names])].join(' ');},remove:(...names:string[])=>{this.className=this.className.split(' ').filter(n=>!names.includes(n)).join(' ');}};
   replaceChildren(...nodes:Node[]){for(const n of [...this.children])n.detach();this.text='';this.append(...nodes);}
   querySelector(_selector:string):null{return null;}
   querySelectorAll(selector:string):Node[]{return this.children.flatMap(n=>[...(n.tag===selector?[n]:[]),...n.querySelectorAll(selector)]);}
-  contains(node:Node):boolean{return this.children.includes(node);}
+  contains(node:Node):boolean{for(let n:Node|null=node;n;n=n.parent)if(n===this)return true;return false;}
+  closest(selector:string):Node|null{
+    const matches=(n:Node):boolean=>{
+      const s=selector.trim();
+      if(s.startsWith('[')){
+        const inner=s.slice(1,s.indexOf(']')),eq=inner.indexOf('='),name=(eq<0?inner:inner.slice(0,eq)).trim(),value=eq<0?undefined:inner.slice(eq+1).trim().replace(/^['"]|['"]$/g,'');
+        if(name.startsWith('data-')){const key=name.slice(5).replace(/-([a-z])/g,(_m:string,c:string)=>c.toUpperCase()),actual=n.dataset[key];return value===undefined?actual!==undefined:actual===value;}
+        const actual=n.attributes.get(name);return value===undefined?actual!==undefined:actual===value;
+      }
+      if(s.startsWith('.'))return n.className.split(' ').filter(Boolean).includes(s.slice(1));
+      if(s.startsWith('#'))return n.getAttribute('id')===s.slice(1)||(n as unknown as {id?:string}).id===s.slice(1);
+      return n.tag.toLowerCase()===s.toLowerCase();
+    };
+    for(let n:Node|null=this;n;n=n.parent)if(matches(n))return n;
+    return null;
+  }
+  getBoundingClientRect():{top:number;bottom:number;left:number;right:number;width:number;height:number;x:number;y:number}{return {top:0,bottom:100,left:0,right:100,width:100,height:100,x:0,y:0};}
   focus(){}
   static operations=0;
   constructor(tag='text',text=''){this.tag=tag;this.text=text;}
@@ -43,15 +60,49 @@ class Node {
   get parentElement():Node|null{return this.parent;}
   removeAttribute(k:string){this.attributes.delete(k);}
   getAttribute(k:string):string|null{return this.attributes.get(k) ?? null;}
-  dispatchEvent(_event:unknown):boolean{return true;}
+  addEventListener(type:string,handler:(event:Event)=>void):void{const list=this.listeners.get(type)||[];list.push(handler);this.listeners.set(type,list);}
+  removeEventListener(type:string,handler:(event:Event)=>void):void{const list=this.listeners.get(type)||[];this.listeners.set(type,list.filter(h=>h!==handler));}
+  dispatchEvent(event:Event):boolean{
+    const e=event as Event & {target?:unknown};
+    if(e.target===undefined)try{e.target=this;}catch{/* native Event target is read-only */}
+    for(let node:Node|null=this;node;node=node.parent){
+      for(const handler of [...(node.listeners.get(e.type)||[])])handler(e);
+      if(!e.bubbles)break;
+    }
+    return true;
+  }
   get firstElementChild():Node|null{return this.children[0] || null;}
   get nextElementSibling():Node|null{if(!this.parent)return null;return this.parent.children[this.parent.children.indexOf(this)+1] || null;}
 }
 const dom={
+  body:new Node('body'),
+  activeElement:null as Node|null,
+  hidden:false,
   getElementById:(_id:string)=>null,
   createElement:(tag:string)=>new Node(tag),
   createTextNode:(text:string)=>new Node('text',text),
   createElementNS:(_ns:string,tag:string)=>new Node(tag),
+  querySelector:(selector:string):Node|null=>{
+    const parts=selector.trim().split(/\s+/);
+    const matchesPart=(n:Node,part:string):boolean=>{
+      if(part.startsWith('#'))return n.getAttribute('id')===(part.slice(1).split(/[.[]/)[0])||(n as unknown as {id?:string}).id===part.slice(1);
+      if(part.startsWith('.'))return n.className.split(' ').filter(Boolean).includes(part.slice(1).split(/[.[]/)[0]!);
+      const tag=part.split(/[.[]/)[0]!;return !tag||n.tag.toLowerCase()===tag.toLowerCase();
+    };
+    let found:Node|null=null;
+    const walk=(n:Node,depth:number):void=>{
+      if(found)return;
+      if(matchesPart(n,parts[depth]!)){
+        if(depth===parts.length-1){found=n;return;}
+      }
+      const next=matchesPart(n,parts[depth]!)&&depth<parts.length-1?depth+1:depth;
+      for(const c of n.children){walk(c,next);if(found)return;}
+    };
+    walk(dom.body,0);
+    return found;
+  },
+  addEventListener:(_type:string,_handler:unknown)=>{},
+  removeEventListener:(_type:string,_handler:unknown)=>{},
 };
 Object.defineProperty(globalThis,'document',{value:dom,configurable:true});
 Object.defineProperty(globalThis,'window',{value:{wsT:(k:string)=>k,setTimeout,clearTimeout},configurable:true});
@@ -466,14 +517,16 @@ test('covering detail panels block mark-read until the last cover is gone',async
   assert.equal(detailOccludes('overlay',false),false);
   assert.equal(detailOccludes('split',true),false);
   const marks:string[]=[];
-  const drawer={dataset:{detailMode:'overlay'},contains:(_n:unknown)=>true};
+  const drawer=new Node('section');drawer.dataset.detailMode='overlay';drawer.setAttribute('open','');drawer.setAttribute('id','ecdrawer');
+  const viewSlot=new Node('div');viewSlot.className='ec-view-slot';drawer.append(viewSlot);dom.body.append(drawer);
   const rectNode={getBoundingClientRect:()=>({top:10,bottom:50})};
   const nodes=new Map<string,unknown>([['m2',{node:rectNode,signature:''}],['m3',{node:rectNode,signature:''}],['m4',{node:rectNode,signature:''}],['m5',{node:rectNode,signature:''}],['m6',{node:rectNode,signature:''}]]);
+  const paneHost=new Node('section');viewSlot.append(paneHost);
   const pane=Object.create(RoomPane.prototype) as RoomPane;
   Object.assign(pane,{
     disposed:false,cursor:new ReadCursor(10,'m1'),
     rows:[{...message('m2','','committed',20),sender_ext_id:'alice'}],
-    host:{isConnected:true,closest:(_sel:string)=>drawer},
+    host:asElement(paneHost),
     timeline:{getBoundingClientRect:()=>({top:0,bottom:100})},
     list:{nodes},
     error:new Node('div'),
@@ -481,15 +534,11 @@ test('covering detail panels block mark-read until the last cover is gone',async
   });
   const incoming=(id:string,ts:number)=>{pane.rows=[{...message(id,'','committed',ts),sender_ext_id:'alice'}];};
   const closedEvents:Event[]=[];
-  const openPanel=(parent:Node,title:string)=>{
-    const panel=detailPanel(parent as unknown as HTMLElement,title);
-    const orig=(panel.host as unknown as Node).dispatchEvent.bind(panel.host as unknown as Node);
-    (panel.host as unknown as Node).dispatchEvent=(event:unknown)=>{closedEvents.push(event as Event);return orig(event);};
-    return panel;
-  };
+  drawer.addEventListener('ec-detail-closed',e=>{closedEvents.push(e);});
+  const openPanel=(parent:Node,title:string)=>detailPanel(parent as unknown as HTMLElement,title);
   // Members in room A, then a room switch detaches the panel without close():
   // returning to A must not stay falsely occluded (CHAT-R2-01).
-  const contentA=new Node('div');
+  const contentA=new Node('div');viewSlot.append(contentA);
   openPanel(contentA,'Members');
   await pane.markVisible();
   assert.deepEqual(marks,[] as string[],'members overlay blocks mark-read');
@@ -498,7 +547,7 @@ test('covering detail panels block mark-read until the last cover is gone',async
   assert.equal(marks.length,1,'room-switch detachment exposes the timeline again');
   // Profile overlay from the timeline (CHAT-R1-01): blocks in overlay, not in split.
   incoming('m3',30);
-  const profilePanel=openPanel(new Node('div'),'Profile');
+  const profilePanel=openPanel(viewSlot,'Profile');
   await pane.markVisible();
   assert.equal(marks.length,1,'profile overlay blocks mark-read');
   drawer.dataset.detailMode='split';
@@ -514,8 +563,8 @@ test('covering detail panels block mark-read until the last cover is gone',async
   assert.equal(marks.length,3,'closing the profile settles and marks read');
   // Stacked covers: closing one while another remains keeps blocking.
   incoming('m5',50);
-  const first=openPanel(new Node('div'),'Thread');
-  const second=openPanel(new Node('div'),'Profile');
+  const first=openPanel(viewSlot,'Thread');
+  const second=openPanel(viewSlot,'Profile');
   first.close();
   await pane.markVisible();
   assert.equal(marks.length,3,'one remaining cover still blocks mark-read');
@@ -525,6 +574,139 @@ test('covering detail panels block mark-read until the last cover is gone',async
   const drawerSource=await readFile(new URL('../ext-chat-drawer.ts',import.meta.url),'utf8');
   assert.match(drawerSource,/ec-detail-closed/,'drawer listens for final-cover close');
   assert.match(drawerSource,/mode==='split'\)this\.currentRoom\(\)\?\.settle\(\)/,'drawer re-settles the room pane when resizing into split mode');
+  drawer.remove();
+});
+
+test('restored cached thread still covers its room after switching away and back (CHAT-R3-COR-01)',async()=>{
+  Object.assign(window,{addEventListener:()=>{}});
+  Object.assign(globalThis,{MutationObserver:class {observe(){} disconnect(){}}});
+  const {DrawerClient}=await import('../ext-chat-drawer.ts');
+  const marks:string[]=[];
+  let markSignal=armSignal();
+  const api={room:(_p:string,c:string)=>'/room/'+c,plugin:(id:string)=>'/plugins/'+id,call:async(path:string)=>{if(path.includes('/mark-read')){marks.push(path);markSignal.fire();}return {};}};
+  const drawerNode=new Node('section');drawerNode.dataset.detailMode='overlay';drawerNode.setAttribute('open','');drawerNode.setAttribute('id','ecdrawer');
+  const viewSlot=new Node('div');viewSlot.className='ec-view-slot';drawerNode.append(viewSlot);dom.body.append(drawerNode);
+  const content=new Node('div');viewSlot.append(content);
+  const rectNode={getBoundingClientRect:()=>({top:10,bottom:50})};
+  const makePane=(roomId:string)=>{
+    const pane=Object.create(RoomPane.prototype) as RoomPane;
+    const nodes=new Map<string,unknown>();
+    for(const id of ['m2','m3','m4','m5'])nodes.set(id,{node:rectNode,signature:''});
+    Object.assign(pane,{disposed:false,settleTimer:0,cursor:new ReadCursor(10,'m1'),rows:[] as Message[],host:asElement(new Node('section')),threadHost:asElement(new Node('aside')),threadPane:null,timeline:{getBoundingClientRect:()=>({top:0,bottom:100})},list:{nodes},error:new Node('div'),load:async()=>{},proposals:async()=>{},options:{plugin:'p',workspace:'w',thread:undefined,room:{conversation_ext_id:roomId},api}});
+    return pane;
+  };
+  const paneA=makePane('room-a'),paneB=makePane('room-b');
+  const roomA={conversation_ext_id:'room-a',kind:'channel_public',display_name:'A'} as unknown as Conversation;
+  const roomB={conversation_ext_id:'room-b',kind:'channel_public',display_name:'B'} as unknown as Conversation;
+  const view=Object.create(ChatView.prototype) as ChatView;
+  Object.assign(view,{content:asElement(content),panes:new Map([['room-a',paneA],['room-b',paneB]]),pane:null,selected:'',rooms:[roomA,roomB],options:{api,plugin:'p',workspace:'w',selected:()=>{}},update:()=>{}});
+  const drawerClient=Object.create(DrawerClient.prototype) as InstanceType<typeof DrawerClient>;
+  Object.assign(drawerClient,{tab:'chat',views:new Map([['chat',view]]),sheet:asElement(drawerNode)});
+  const onDetailClosed=():void=>{drawerClient.currentRoom()?.settle();};
+  drawerNode.addEventListener('ec-detail-closed',onDetailClosed);
+  try{
+    view.pick('room-a');
+    const stubThread=Object.create(RoomPane.prototype) as RoomPane;
+    Object.assign(stubThread,{dispose:()=>{}});
+    paneA.threadPane=stubThread;
+    const threadPanel=detailPanel(asElement(content),'js.extchat.thread',()=>{paneA.threadPane?.dispose();paneA.threadPane=null;},paneA.threadHost);
+    paneA.rows=[{...message('m2','','committed',20),sender_ext_id:'alice'}];
+    await paneA.markVisible();
+    assert.deepEqual(marks,[] as string[],'open thread covers room A in overlay');
+    view.pick('room-b');
+    paneB.rows=[{...message('m2','','committed',20),sender_ext_id:'alice'}];
+    await paneB.markVisible();
+    assert.deepEqual(marks,['/room/room-b/mark-read'],'room B is not covered by room A detached thread');
+    view.pick('room-a');
+    paneA.rows=[{...message('m3','','committed',30),sender_ext_id:'alice'}];
+    await paneA.markVisible();
+    assert.equal(marks.length,1,'restored cached thread covers room A again');
+    markSignal=armSignal();
+    threadPanel.close();
+    await markSignal.promise;
+    assert.deepEqual(marks,['/room/room-b/mark-read','/room/room-a/mark-read'],'closing the restored thread settles through bubbling ec-detail-closed');
+    const stubThread2=Object.create(RoomPane.prototype) as RoomPane;
+    Object.assign(stubThread2,{dispose:()=>{}});
+    paneA.threadPane=stubThread2;
+    const threadPanel2=detailPanel(asElement(content),'js.extchat.thread',()=>{paneA.threadPane?.dispose();paneA.threadPane=null;},paneA.threadHost);
+    drawerNode.dataset.detailMode='split';
+    paneA.rows=[{...message('m4','','committed',40),sender_ext_id:'alice'}];
+    await paneA.markVisible();
+    assert.equal(marks.length,3,'split presentation does not suppress mark-read behind the restored thread');
+    drawerNode.removeEventListener('ec-detail-closed',onDetailClosed);
+    threadPanel2.close();
+  }finally{
+    drawerNode.removeEventListener('ec-detail-closed',onDetailClosed);
+    drawerNode.remove();
+  }
+});
+
+test('profile close settles through the bubbling ec-detail-closed listener; stacked covers block until the last closes (CHAT-R3-TEST-01)',async()=>{
+  Object.assign(window,{addEventListener:()=>{}});
+  Object.assign(globalThis,{MutationObserver:class {observe(){} disconnect(){}}});
+  const {DrawerClient}=await import('../ext-chat-drawer.ts');
+  const marks:string[]=[];
+  let markSignal=armSignal();
+  let settleSignal=armSignal();
+  const api={room:(_p:string,c:string)=>'/room/'+c,plugin:(id:string)=>'/plugins/'+id,call:async(path:string)=>{if(path.includes('/mark-read')){marks.push(path);markSignal.fire();}if(path.includes('/users'))return {users:[{ext_user_id:'u1',display_name:'Alice',title:'Eng',department:'Engineering',email:'alice@example.com',handle:'alice'}]};return {};}};
+  const drawerNode=new Node('section');drawerNode.dataset.detailMode='overlay';drawerNode.setAttribute('open','');drawerNode.setAttribute('id','ecdrawer');
+  const viewSlot=new Node('div');viewSlot.className='ec-view-slot';drawerNode.append(viewSlot);dom.body.append(drawerNode);
+  const rectNode={getBoundingClientRect:()=>({top:10,bottom:50})};
+  const nodes=new Map<string,unknown>();
+  for(const id of ['m2','m3','m4','m5'])nodes.set(id,{node:rectNode,signature:''});
+  const pane=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(pane,{disposed:false,settleTimer:0,cursor:new ReadCursor(10,'m1'),rows:[] as Message[],host:asElement(new Node('section')),timeline:{getBoundingClientRect:()=>({top:0,bottom:100})},list:{nodes},error:new Node('div'),options:{plugin:'p',workspace:'w',thread:undefined,room:{conversation_ext_id:'room-a'},api}});
+  viewSlot.append(pane.host as unknown as Node);
+  let settleCalls=0;
+  Object.assign(pane,{settle:()=>{settleCalls++;settleSignal.fire();RoomPane.prototype.settle.call(pane);}});
+  const view=Object.create(ChatView.prototype) as ChatView;
+  Object.assign(view,{pane,selected:'room-a'});
+  const drawerClient=Object.create(DrawerClient.prototype) as InstanceType<typeof DrawerClient>;
+  Object.assign(drawerClient,{tab:'chat',views:new Map([['chat',view]]),sheet:asElement(drawerNode)});
+  const onDetailClosed=():void=>{drawerClient.currentRoom()?.settle();};
+  drawerNode.addEventListener('ec-detail-closed',onDetailClosed);
+  try{
+    profile(api as unknown as ChatAPI,'p','w','u1',new Set(),()=>{});
+    for(let i=0;i<8;i++)await Promise.resolve();
+    const panelHost=viewSlot.children.find(n=>n.dataset.ecDetailPanel==='1');
+    assert(panelHost,'profile mounts a marked detail panel in .ec-view-slot');
+    const panelHostNode=panelHost!;
+    pane.rows=[{...message('m2','','committed',20),sender_ext_id:'alice'}];
+    await pane.markVisible();
+    assert.deepEqual(marks,[] as string[],'profile overlay blocks mark-read');
+    drawerNode.dataset.detailMode='split';
+    await pane.markVisible();
+    assert.equal(marks.length,1,'split presentation does not suppress mark-read behind profile');
+    drawerNode.dataset.detailMode='overlay';
+    pane.rows=[{...message('m3','','committed',30),sender_ext_id:'alice'}];
+    await pane.markVisible();
+    assert.equal(marks.length,1,'overlay again blocks mark-read behind profile');
+    const dismiss=findNode(panelHostNode,n=>n.tag==='button'&&n.className.includes('ec-detail-close'));
+    markSignal=armSignal();settleSignal=armSignal();const settlesBefore=settleCalls;
+    (dismiss as unknown as {onclick:()=>void}).onclick!();
+    await settleSignal.promise;
+    assert.equal(settleCalls,settlesBefore+1,'bubbling ec-detail-closed reached the drawer listener');
+    await markSignal.promise;
+    assert.equal(marks.length,2,'closing profile settles and marks read without a manual markVisible');
+    pane.rows=[{...message('m4','','committed',40),sender_ext_id:'alice'}];
+    const first=detailPanel(asElement(viewSlot),'Thread');
+    const second=detailPanel(asElement(viewSlot),'Profile');
+    await pane.markVisible();
+    assert.equal(marks.length,2,'stacked covers block mark-read');
+    settleSignal=armSignal();
+    first.close();
+    await settleSignal.promise;
+    await pane.markVisible();
+    assert.equal(marks.length,2,'one remaining cover still blocks after its close event reached the listener');
+    markSignal=armSignal();settleSignal=armSignal();
+    second.close();
+    await settleSignal.promise;
+    await markSignal.promise;
+    assert.equal(marks.length,3,'closing the final cover settles and marks read');
+  }finally{
+    drawerNode.removeEventListener('ec-detail-closed',onDetailClosed);
+    drawerNode.remove();
+  }
 });
 
 test('org search filters the retained snapshot without per-keystroke RPCs',async()=>{
