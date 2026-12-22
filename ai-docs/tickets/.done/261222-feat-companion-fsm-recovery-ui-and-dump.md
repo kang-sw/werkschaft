@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 09e7b2d1e8097dc1
 sage-review-completeness-reviewed: 09e7b2d1e8097dc1
+completed: 2026-12-22
 ---
 
 # Companion avatar state-machine self-recovery, stage recovery UI, and frontend dump diagnostics enrichment
@@ -771,3 +772,31 @@ absence (no `scriptText`, `etag` hex, `sessionId`, `run.recent`), a size test
 asserts the serialized companion snapshot stays `< 10 KB`, browser/route tests
 confirm the `.ws-companion` / `#rail-companion-slot` selectors resolve and the
 schema string remains `werkschaft.frontend-dump.v1`.
+
+### Result (6a1eab3982) - 2026-12-22
+
+Kept werkschaft.frontend-dump.v1 and added stage, rig, conductor and history
+to the companion snapshot. The stage counts mixer applications locally. The
+host reports legacy call activity and update queue state. lastAckAgeMs uses
+the ticker's acknowledgement request marker. A detached 16-entry history
+survives manual retry on the same attachment. The collector uses closed codes,
+redacts authored values even in legacy fields, maps ws-companion-clip/v2 to
+clip-v2, and bounds the embedded JSON below 10,000 bytes. It resolves
+.ws-companion and #rail-companion-slot. Compatibility row 69 documents T0
+in both directions with unchanged Go ZIP transport and Settings retry wire.
+
+Rebuilt 95 bundles and checked package assets and the served accessor. Go
+build, wsi18n, static guards, 16 focused Go checks, 224 state-machine tests,
+132 focused Node tests and frontend verify passed (4,953 TypeScript and
+2,543 Node passes, three opt-in skips). Eight browser-tagged checks passed.
+The real mounted-stage snapshots were 1,576 to 3,967 bytes across healthy,
+transient lock, permanent fault and both manual retries. Both selectors
+resolved. The locked snapshot held 16 entries. The build flagged the existing
+remote-chat size. Browser fixtures reported an asserted stall warning, four
+non-sandbox HTTP responses and two session iframe ResizeObserver notices.
+
+The integrated full review of 2c3f8e4533..6a1eab3982 cleared correctness, fit,
+test and performance at the large tier. All four reviewed both Phase 2
+lifecycle concerns. One minor coverage gap remains. Tests verify ordinary
+pill dismissal but do not interrupt the exit transition with suspension
+or disposal. Reviewers confirmed both paths clear the timer and listener.
