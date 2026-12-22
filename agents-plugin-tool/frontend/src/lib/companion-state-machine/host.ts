@@ -156,7 +156,21 @@ export type SandboxHost = {
   stepUpdate?(dtMs: number, events: unknown[], ctx: unknown, pendingEpoch?: number, options?: { replay?: boolean }): Promise<SandboxUpdateStep>;
 };
 
+/** One owner per attachment target. Only a responsive, idle bridge may be
+ * handed to a replacement host. The owner removes parked frames on detach. */
+export type SandboxBridgeSlot = {
+  frame?: FrameHandle;
+  lastGeneration?: number;
+};
+
 export type SandboxHostOptions = {
+  /** Live recovery preserves a distinct bridge and startup budget per target. */
+  bridgeSlot?: SandboxBridgeSlot;
+  startupBudgetMs?: number;
+  onStartupTimeout?: () => void;
+  onBooted?: () => void;
+  /** A validated, within-budget update or heartbeat, including clean holds. */
+  onCleanUpdate?: () => void;
   env?: SandboxEnv;
   src?: string;
   /**
