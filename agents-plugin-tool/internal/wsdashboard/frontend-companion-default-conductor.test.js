@@ -30,7 +30,7 @@ async function fixture(t, options = {}) {
     clearTimeout(id) { fakeTimers.delete(id); },
   } : {};
   const storage = new Map(options.builtin ? [["ws.companion.stateMachine.builtin.pack", "1"]] : []);
-  const { C, context } = loadCompanion({ ...timerGlobals, fetch: async (url, init) => {
+  const { C, context } = loadCompanion({ ...timerGlobals, performance: { now: () => now }, fetch: async (url, init) => {
     // The memory bootstrap shares this fetch; answer it empty (404) outside
     // the script-request accounting below (it is not a script fetch).
     if (String(url).includes("/state-machine/memory")) {
@@ -69,7 +69,7 @@ async function fixture(t, options = {}) {
     let diagnostic, mixer, swap, spec, disposed = false, tickStopped = false;
     const events = [];
     const api = {
-      events, loads: [], contexts: [], commitMemory: hostOptions.commitMemory,
+      events, loads: [], contexts: [], commitMemory: hostOptions.commitMemory, hostOptions,
       onDiagnostic(fn) { diagnostic = fn; return () => {}; },
       onMixerState(fn) { mixer = fn; return () => {}; },
       onSwapLaptop(fn) { swap = fn; return () => {}; },
@@ -154,14 +154,15 @@ async function fixture(t, options = {}) {
 }
 
 for (const [label, options, status] of [
-  ["legacy contract", { legacy: true }, "active"],
-  ["fetch failure", { packHTTP: 404 }, "fallback"],
-  ["load failure", { packLoadFail: true }, "fallback"],
+  ["legacy contract", { legacy: true, manualTimers: true }, "active"],
+  ["fetch failure", { packHTTP: 404, manualTimers: true }, "fallback"],
+  ["load failure", { packLoadFail: true, manualTimers: true }, "fallback"],
   ["declared missing script", { missing: true }, "none"],
   ["never-loaded script", { noScript: true }, "none"],
   ["builtin preference", { builtin: true }, "builtin"],
 ]) test(label + " runs the default conductor against the pack catalog", async t => {
   const f = await fixture(t, options);
+  await f.advance(300); // inter-generation quiet before the replacement default host
   const active = f.hosts.find(h => !h.disposed);
   assert.equal(active.loads.at(-1).scriptText, DEFAULT);
   assert.equal(active.loads.at(-1).etag, "default-rev");
@@ -181,16 +182,23 @@ for (const options of [
   { defaultLoadFail: true },
   { defaultLoadFail: { status: "fallback", reason: "syntax", recoverable: false } },
 ])
-test("non-recoverable default-conductor failure leaves one static fallback and never retries", async t => {
+test("non-recoverable default-conductor failure leaves one static fallback and never retries automatically", async t => {
   const f = await fixture(t, { missing: true, manualTimers: true, ...options });
   assert.equal(f.reports.filter(r => r.status === "fallback").length, 1);
   assertStaticStage(f);
+  assert.equal(f.C.stateMachine.recoveryState(), "permanent");
   const count = f.hosts.length;
+  // A manual retry is the one explicit reset that may try again; it fails
+  // deterministically again and schedules no automatic retry.
   f.C.stateMachine.retry("pack");
+  await f.settled();
+  assert.equal(f.hosts.length, count + 1, "manual reset makes one fresh attempt");
+  assertStaticStage(f);
+  assert.equal(f.C.stateMachine.recoveryState(), "permanent");
   f.S.runner.fire("session.error", 10);
   await f.advance(60_000);
-  assert.equal(f.hosts.length, count);
-  assert.equal(f.reports.filter(r => r.status === "fallback").length, 1);
+  assert.equal(f.hosts.length, count + 1, "no automatic retries after a deterministic failure");
+  assert.equal(f.reports.filter(r => r.status === "fallback").length, 2);
   assert.equal(f.timerCount(), 0);
   assert.deepEqual(f.classic, ["session.error"], "the classic runner plays scenarios while static");
   assertStaticStage(f);
@@ -216,18 +224,21 @@ test("static fallback after exhausted recovery yields the stage, warns into the 
   let loads = 0;
   const f = await fixture(t, {
     missing: true, manualTimers: true, capture: true,
-    defaultLoadFail: () => (++loads <= 3 ? { status: "fallback", reason: "startup timeout", recoverable: true } : false),
+    defaultLoadFail: () => (++loads <= 5 ? { status: "fallback", reason: "startup timeout", recoverable: true } : false),
   });
   const sm = f.C.stateMachine;
   assertStaticStage(f);
   assert.equal(sm.diagnostics().attachment.recoveryPending, true);
   await f.advance(1000);
   await f.advance(4000);
-  assert.equal(f.hosts.length, 3);
+  await f.advance(15000);
+  await f.advance(60000);
+  assert.equal(f.hosts.length, 5);
   assert.equal(f.timerCount(), 0, "recovery budget exhausted");
   assertStaticStage(f);
+  assert.equal(sm.recoveryState(), "locked");
   const diag = sm.diagnostics();
-  assert.equal(diag.attachment.recoveryCount, 2);
+  assert.equal(diag.attachment.recoveryCount, 4);
   assert.equal(diag.attachment.recoveryPending, false);
   assert.equal(diag.attachment.defaultFailed, true);
   assert.equal(diag.attachment.failureReason, "startup timeout");
@@ -239,8 +250,8 @@ test("static fallback after exhausted recovery yields the stage, warns into the 
   // Every fallback step reached console.warn, so the capture ring records it for console.json.
   const ring = f.context.window.WsFrontendLog.snapshot().entries.filter(e => e.kind === "console.warn");
   assert.equal(ring.length, f.warnings.length);
-  assert.match(ring[0].msg, /static fallback, retry 1\/2: startup timeout/);
-  assert.match(ring[1].msg, /static fallback, retry 2\/2: startup timeout/);
+  assert.match(ring[0].msg, /static fallback, retry 1\/4: startup timeout/);
+  assert.match(ring[1].msg, /static fallback, retry 2\/4: startup timeout/);
   assert.match(ring.at(-1).msg, /static fallback, recovery exhausted: startup timeout/);
 
   // The dump collector snapshots the same status and diagnostics without throwing.
@@ -249,13 +260,13 @@ test("static fallback after exhausted recovery yields the stage, warns into the 
   assert.equal(dumped.status.status, "fallback");
   assert.equal(dumped.updateActive, false);
   assert.equal(dumped.diagnostics.attachment.mode, "static");
-  assert.equal(dumped.diagnostics.attachment.recoveryCount, 2);
+  assert.equal(dumped.diagnostics.attachment.recoveryCount, 4);
   assert.match(dumped.diagnostics.lastFault.kind, /recovery exhausted/);
 
   // A manual retry of a transient failure restarts the conductor and reclaims the stage.
   sm.retry("pack");
   await f.settled();
-  assert.equal(f.hosts.length, 4);
+  assert.equal(f.hosts.length, 6);
   assert.equal(sm.isUpdateActive(), true, "restart re-enables update authority");
   assert.equal(f.flags.at(-1), true);
   f.hosts.at(-1).diagnostic({ kind: "strike", message: "update ran 40 ms (strike 1/3)" });
@@ -271,6 +282,7 @@ test("static fallback after exhausted recovery yields the stage, warns into the 
 test("re-attaching a pack whose script failed starts a fresh attachment that retries the pack", async t => {
   const f = await fixture(t, { manualTimers: true,
     packLoadFail: { status: "fallback", reason: "syntax error", recoverable: false } });
+  await f.advance(300);
   const sm = f.C.stateMachine;
   assert.equal(sm.diagnostics().attachment.packFailed, true);
   assert.equal(sm.diagnostics().attachment.mode, "default");
@@ -278,6 +290,7 @@ test("re-attaching a pack whose script failed starts a fresh attachment that ret
   const before = packFetches();
   f.attach({ ...f.pack });
   await f.settled();
+  await f.advance(300);
   assert.equal(packFetches(), before + 1, "a fresh attachment fetches the pack script again");
   assert.equal(sm.diagnostics().attachment.packFailed, true, "the same broken script fails again");
   f.attach({ ...f.pack, id: "other" });
@@ -301,7 +314,7 @@ test("rejected default fetch is evicted so recovery retry or subsequent attach r
   assert.equal(f.C.stateMachine.status().status, "none");
   f.hosts.at(-1).emit({ base: null, expression: "happy" });
   assert.equal(f.S.mixerState.expression, "happy");
-  assert.equal(f.timerCount(), 0);
+  assert.equal(f.timerCount(), 1, "only the 30s healthy-reset timer remains armed");
 
   // Subsequent attach also re-fetches cleanly after a rejected default fetch.
   const f2 = await fixture(t, {
@@ -316,8 +329,8 @@ test("rejected default fetch is evicted so recovery retry or subsequent attach r
   assert.equal(f2.timerCount(), 0);
 });
 
-test("recoverable default-conductor failures run bounded 1s/4s two recovery retries and stop", async t => {
-  // Always failing with recoverable: true -> initial + 1s retry + 4s retry = 3 total attempts, never a 4th.
+test("recoverable default-conductor failures run bounded 1s/4s/15s/60s four recovery retries and stop", async t => {
+  // Always failing with recoverable: true -> initial + 1s + 4s + 15s + 60s retries = 5 attempts.
   const f = await fixture(t, {
     missing: true, manualTimers: true,
     defaultLoadFail: { status: "fallback", reason: "startup timeout", recoverable: true },
@@ -332,9 +345,18 @@ test("recoverable default-conductor failures run bounded 1s/4s two recovery retr
   assert.equal(f.hosts.length, 2);
   await f.advance(1);
   assert.equal(f.hosts.length, 3, "second recovery retry runs at +4s");
+  await f.advance(14999);
+  assert.equal(f.hosts.length, 3);
+  await f.advance(1);
+  assert.equal(f.hosts.length, 4, "third recovery retry runs at +15s");
+  await f.advance(59999);
+  assert.equal(f.hosts.length, 4);
+  await f.advance(1);
+  assert.equal(f.hosts.length, 5, "fourth recovery retry runs at +60s");
   await f.advance(60_000);
-  assert.equal(f.hosts.length, 3, "bounded to two recovery retries");
+  assert.equal(f.hosts.length, 5, "bounded to four recovery retries");
   assert.equal(f.timerCount(), 0);
+  assert.equal(f.C.stateMachine.recoveryState(), "locked");
 
   // Runtime diagnostic fallback with recoverable: true recovers on 2nd retry (+4s after 1s failure).
   let defaultAttempt = 0;
@@ -362,13 +384,15 @@ test("recoverable default-conductor failures run bounded 1s/4s two recovery retr
   assert.equal(f3.timerCount(), 0);
 });
 
-test("recoverable pack failures retry bounded 1s/4s while broken packs stay in fallback during default recovery", async t => {
-  // Recoverable pack load failure runs default conductor immediately and retries pack at 1s.
+test("recoverable pack failures retry bounded 1s/4s/15s while broken packs stay in fallback during default recovery", async t => {
+  // Recoverable pack load failure hands to the default conductor after the
+  // 300ms quiet spacing and retries the pack at 1s.
   let packLoads = 0;
   const f = await fixture(t, {
     manualTimers: true,
     packLoadFail: () => (++packLoads === 1 ? { status: "fallback", reason: "bridge timeout", recoverable: true } : false),
   });
+  await f.advance(300);
   assert.equal(f.C.stateMachine.status().status, "fallback");
   assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, DEFAULT);
   await f.advance(1000);
@@ -382,6 +406,7 @@ test("recoverable pack failures retry bounded 1s/4s while broken packs stay in f
     packLoadFail: { status: "fallback", reason: "syntax error", recoverable: false },
     defaultHTTP: n => (n === 1 ? 500 : 200),
   });
+  await f2.advance(300);
   const packFetchesBefore = f2.requests.filter(u => !u.includes("/default-pack/")).length;
   assert.equal(f2.C.stateMachine.status().status, "fallback");
   await f2.advance(1000);
@@ -405,43 +430,49 @@ test("recoverable pack failures retry bounded 1s/4s while broken packs stay in f
   primary.emit({ base: null, expression: "happy" });
   assert.equal(f3.S.mixerState.expression, "happy");
 
-  // Default conductor emitting healthy MixerState during pending pack recovery must NOT cancel pack retry,
-  // and recoveryCount stays bounded to at most 2 retries across the revision (no reset on success).
+  // Default conductor emitting healthy MixerState during pending pack recovery must NOT cancel pack retry;
+  // the backoff index advances across the revision (no reset on a bare success within 30s).
   let f4PackLoads = 0;
   const f4 = await fixture(t, {
     manualTimers: true,
     packLoadFail: () => (++f4PackLoads === 1 ? { status: "fallback", reason: "bridge timeout", recoverable: true } : false),
   });
+  await f4.advance(300);
   assert.equal(f4.C.stateMachine.status().status, "fallback");
   assert.equal(f4.timerCount(), 1);
   // Default-mode primary emits healthy MixerState during pending 1s pack recovery.
   f4.hosts.at(-1).emit({ base: null, expression: "relaxed" });
   assert.equal(f4.S.mixerState.expression, "relaxed");
-  assert.equal(f4.timerCount(), 1, "default MixerState must not cancel pending pack load recovery");
+  assert.equal(f4.timerCount(), 2, "default MixerState must not cancel pending pack load recovery (recovery + healthy timers)");
   await f4.advance(1000);
   assert.equal(f4.C.stateMachine.status().status, "active");
   assert.equal(f4.hosts.at(-1).loads.at(-1).scriptText, PACK);
   assert.equal(f4.timerCount(), 0);
 
   // Runtime recoverable fallback -> fallbackSandbox default host emits healthy MixerState during pending 4s retry
-  // (using the 2nd and final retry of the 2-retry budget; recoveryCount was NOT reset on the 1s success).
+  // (the 2nd retry; the backoff index was not reset by the 1s success).
   f4.hosts.at(-1).diagnostic({ kind: "fallback", message: "stalled", recoverable: true });
   await f4.settled();
+  await f4.advance(300);
   assert.equal(f4.C.stateMachine.status().status, "fallback");
   assert.equal(f4.timerCount(), 1);
   f4.hosts.at(-1).emit({ base: null, expression: "blink" });
   assert.equal(f4.S.mixerState.expression, "blink");
-  assert.equal(f4.timerCount(), 1, "fallbackSandbox MixerState must not cancel pending pack runtime recovery");
+  assert.equal(f4.timerCount(), 2, "fallbackSandbox MixerState must not cancel pending pack runtime recovery (recovery + healthy timers)");
   await f4.advance(3999);
-  assert.equal(f4.C.stateMachine.status().status, "fallback", "2nd retry waits full 4s (budget not reset on success)");
+  assert.equal(f4.C.stateMachine.status().status, "fallback", "2nd retry waits full 4s (backoff not reset on success)");
   await f4.advance(1);
   assert.equal(f4.C.stateMachine.status().status, "active");
   assert.equal(f4.hosts.at(-1).loads.at(-1).scriptText, PACK);
 
-  // A 3rd recoverable failure in the same revision exceeds the 2-retry budget and schedules no retry.
+  // A 3rd recoverable failure in the same revision schedules the 15s retry.
   f4.hosts.at(-1).diagnostic({ kind: "fallback", message: "stalled", recoverable: true });
   await f4.settled();
-  assert.equal(f4.timerCount(), 0, "no 3rd recovery retry beyond 2/revision budget");
+  await f4.advance(300);
+  assert.equal(f4.timerCount(), 1, "3rd recovery retry scheduled at 15s");
+  await f4.advance(15000);
+  assert.equal(f4.C.stateMachine.status().status, "active");
+  assert.equal(f4.hosts.at(-1).loads.at(-1).scriptText, PACK);
 });
 
 test("manual attachment retry invokes rig.retryClipMixer to clear render fault latch", async t => {
@@ -454,24 +485,27 @@ test("manual attachment retry invokes rig.retryClipMixer to clear render fault l
   assert.equal(f.retryMixerCalls, 1);
   assert.equal(f.hosts.length, 2);
 
-  // Even under builtin or defaultPermanentFailure, manual retry still clears the render fault latch without restarting the host.
-  const f2 = await fixture(t, { missing: true, defaultLoadFail: true });
+  // Even under a permanent default failure, manual retry clears the render
+  // fault latch and makes one fresh reset attempt (which fails again here).
+  const f2 = await fixture(t, { missing: true, manualTimers: true, defaultLoadFail: true });
   const beforeHosts = f2.hosts.length;
+  assert.equal(f2.C.stateMachine.recoveryState(), "permanent");
   f2.C.stateMachine.retry("pack");
   await f2.settled();
   assert.equal(f2.retryMixerCalls, 1);
-  assert.equal(f2.hosts.length, beforeHosts);
+  assert.equal(f2.hosts.length, beforeHosts + 1, "manual reset restarts even a permanently failed default conductor");
+  assert.equal(f2.C.stateMachine.recoveryState(), "permanent");
 
-  // Healthy builtin host is also not restarted by manual retry, while render fault latch still clears.
+  // A healthy builtin host is restarted by the same manual reset path.
   const fBuiltin = await fixture(t, { builtin: true });
   const builtinHosts = fBuiltin.hosts.length;
   fBuiltin.C.stateMachine.retry("pack");
   await fBuiltin.settled();
   assert.equal(fBuiltin.retryMixerCalls, 1);
-  assert.equal(fBuiltin.hosts.length, builtinHosts);
+  assert.equal(fBuiltin.hosts.length, builtinHosts + 1);
 });
 
-test("manual retry recovers transient default failures (pending timer or exhausted budget) without granting new auto retries", async t => {
+test("manual retry recovers transient default failures (pending timer or exhausted budget) and replenishes the automatic budget", async t => {
   // 1. Pending timer under defaultMode (missing: true) and under prefersBuiltin (builtin: true):
   // manual retry clears the pending timer, makes 1 fresh attempt, succeeds, and leaves no stale timer.
   for (const opts of [{ missing: true }, { builtin: true }]) {
@@ -495,50 +529,63 @@ test("manual retry recovers transient default failures (pending timer or exhaust
     assert.equal(f.timerCount(), 0);
   }
 
-  // 2. After 2 automatic retries are exhausted, manual retry makes 1 fresh attempt and succeeds.
+  // 2. After 4 automatic retries are exhausted, manual retry makes 1 fresh attempt and succeeds.
   let loadAttempt = 0;
   const fExhausted = await fixture(t, {
     missing: true, manualTimers: true,
-    defaultLoadFail: () => (++loadAttempt <= 3 ? { status: "fallback", reason: "startup timeout", recoverable: true } : false),
+    defaultLoadFail: () => (++loadAttempt <= 5 ? { status: "fallback", reason: "startup timeout", recoverable: true } : false),
   });
   assert.equal(fExhausted.hosts.length, 1);
   await fExhausted.advance(1000);
   assert.equal(fExhausted.hosts.length, 2);
   await fExhausted.advance(4000);
   assert.equal(fExhausted.hosts.length, 3);
-  assert.equal(fExhausted.timerCount(), 0, "2 auto retries exhausted");
+  await fExhausted.advance(15000);
+  assert.equal(fExhausted.hosts.length, 4);
+  await fExhausted.advance(60000);
+  assert.equal(fExhausted.hosts.length, 5);
+  assert.equal(fExhausted.timerCount(), 0, "4 auto retries exhausted");
+  assert.equal(fExhausted.C.stateMachine.recoveryState(), "locked");
   fExhausted.C.stateMachine.retry("pack");
   await fExhausted.settled();
-  assert.equal(fExhausted.hosts.length, 4, "manual retry makes 1 fresh attempt after exhaustion");
+  assert.equal(fExhausted.hosts.length, 6, "manual retry makes 1 fresh attempt after exhaustion");
   assert.equal(fExhausted.timerCount(), 0);
+  assert.equal(fExhausted.C.stateMachine.recoveryState(), "");
   fExhausted.hosts.at(-1).emit({ base: null, expression: "relaxed" });
   assert.equal(fExhausted.S.mixerState.expression, "relaxed");
 
-  // 3. After 2 auto retries are exhausted, a failing manual retry preserves the 2/revision budget (no new auto retries).
+  // 3. After 4 auto retries are exhausted, a failing manual retry is a full
+  // reset: its transient failure schedules a fresh 1s automatic retry.
   const fPreserve = await fixture(t, {
     builtin: true, manualTimers: true,
     defaultLoadFail: { status: "fallback", reason: "startup timeout", recoverable: true },
   });
   await fPreserve.advance(1000);
   await fPreserve.advance(4000);
-  assert.equal(fPreserve.hosts.length, 3);
+  await fPreserve.advance(15000);
+  await fPreserve.advance(60000);
+  assert.equal(fPreserve.hosts.length, 5);
   assert.equal(fPreserve.timerCount(), 0);
   fPreserve.C.stateMachine.retry("pack");
   await fPreserve.settled();
-  assert.equal(fPreserve.hosts.length, 4, "manual retry made exactly 1 fresh attempt");
-  assert.equal(fPreserve.timerCount(), 0, "preserved recoveryCount grants no new automatic budget");
-  await fPreserve.advance(60_000);
-  assert.equal(fPreserve.hosts.length, 4);
+  assert.equal(fPreserve.hosts.length, 6, "manual retry made exactly 1 fresh attempt");
+  assert.equal(fPreserve.timerCount(), 1, "full reset replenishes the automatic budget (fresh 1s retry)");
+  assert.equal(fPreserve.C.stateMachine.recoveryState(), "", "silent auto-recovery is hidden");
+  await fPreserve.advance(1000);
+  assert.equal(fPreserve.hosts.length, 7, "the replenished 1s retry runs");
 
-  // 4. Permanent runtime default failure ({ fallback: true }) remains blocked on manual retry.
+  // 4. Permanent runtime default failure ({ fallback: true }) is revived by
+  // the explicit manual reset (and only by it).
   const fPerm = await fixture(t, { missing: true, manualTimers: true });
   assert.equal(fPerm.hosts.length, 1);
   fPerm.hosts[0].emit({ fallback: true });
   await fPerm.settled();
   assert.equal(fPerm.C.stateMachine.status().status, "fallback");
+  assert.equal(fPerm.C.stateMachine.recoveryState(), "permanent");
   fPerm.C.stateMachine.retry("pack");
   await fPerm.settled();
-  assert.equal(fPerm.hosts.length, 1, "permanent default failure remains blocked");
+  assert.equal(fPerm.hosts.length, 2, "manual reset revives a permanently failed default conductor");
+  assert.equal(fPerm.C.stateMachine.recoveryState(), "");
   assert.equal(fPerm.timerCount(), 0);
 });
 
@@ -594,9 +641,10 @@ test("runtime fallback fans events to one second host and returns authority with
 });
 
 test("diagnostic fallback uses the conductor and its own fallback is static once", async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { manualTimers: true });
   f.hosts[0].diagnostic({ kind: "fallback", message: "stalled" });
   await f.settled();
+  await f.advance(300);
   assert.equal(f.hosts.length, 2);
   const fallback = f.hosts[1];
   fallback.emit({ fallback: true });
@@ -735,9 +783,11 @@ test("pack replaced by the default conductor cannot read the seeded slot or writ
   const saved = Date.now() - 1000;
   const trap = memResponse(200, JSON.stringify({ schema: 1, value: { n: 1 }, savedAtMs: saved }), saved + 600000);
   const f = await fixture(t, {
+    manualTimers: true,
     packLoadFail: { status: "fallback", reason: "syntax error", recoverable: false },
     memoryHandler: (_url, init) => init?.method === "POST" ? okMemory() : trap,
   });
+  await f.advance(300);
   const obsolete = f.hosts[0];
   const replacement = f.hosts.at(-1);
   assert.notEqual(replacement, obsolete);

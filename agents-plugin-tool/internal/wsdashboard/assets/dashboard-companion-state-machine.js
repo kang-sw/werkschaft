@@ -8,7 +8,15 @@
   // stage-integration.test.ts pins all three copies together.
   const CHANNEL = "ws-companion-state-machine";
   const PREF = "ws.companion.stateMachine.builtin.";
-  const RECOVERY_DELAYS_MS = [1000, 4000];
+  const RECOVERY_DELAYS_MS = [1000, 4000, 15000, 60000];
+  const RECOVERY_WINDOW_MS = 600000;
+  const RECOVERY_WINDOW_MAX = 6;
+  const VISIBILITY_COOLDOWN_MS = 15000;
+  const HEALTHY_RESET_MS = 30000;
+  const QUIET_MS = 300;
+  const STARTUP_BASE_MS = 2000;
+  const STARTUP_STEP_MS = 1000;
+  const STARTUP_MAX_MS = 5000;
   const BRAIN_PHASES = new Set(["working", "waiting_subagent", "bg_job", "idle"]);
   const BRAIN_COUNT_MAX = 9999;
 
@@ -194,15 +202,23 @@
     const dBeat = directedBeatOverride !== undefined ? directedBeatOverride : st.runner?.directedBeat?.(st.now);
     return !(dBeat && C.clipV2?.hasDirectedClip?.(st.model, dBeat));
   }
+  function stagePaused(S) {
+    return !!(S?.doc?.hidden || S?.characterHidden || S?.vrmRailVisible === false);
+  }
   function syncVisibility(S) {
     if (current?.S === S) {
-      const paused = !!(S.doc?.hidden || S.characterHidden || S.vrmRailVisible === false);
+      const att = current;
+      const paused = stagePaused(S);
+      const wasPaused = att.paused;
+      att.paused = paused;
       host?.setPaused(paused);
-      current.run?.fallback?.host?.setPaused(paused);
+      att.run?.fallback?.host?.setPaused(paused);
       // The live-memory mirror follows the same paused (hidden/opted-out)
       // stage state: no mirror timers run while paused, pending writes
       // resume on visibility, and page RAM is kept throughout.
       if (liveMemory) liveMemory.setHidden(paused);
+      if (paused) interruptHealthy(att);
+      else if (wasPaused === true) maybeVisibilityRetry(att);
     }
   }
   function reportSignal(kind, payload) {
@@ -458,6 +474,151 @@
 
   function alive(att, run) { return current === att && att.run === run; }
 
+  // Recovery clocks use performance.now (fakeable in tests) with Date.now as
+  // a fallback; the rolling history is independent of the backoff index:
+  // the 30s healthy reset clears the index, never the window.
+  function nowMs() {
+    try {
+      const n = performance.now();
+      if (Number.isFinite(n)) return n;
+    } catch (_) { /* fall through to Date.now */ }
+    const d = Date.now();
+    return Number.isFinite(d) ? d : 0;
+  }
+  function pruneRecoveryWindow(att, now) {
+    if (!Array.isArray(att.recoveryTimes)) att.recoveryTimes = [];
+    att.recoveryTimes = att.recoveryTimes.filter(t => now - t < RECOVERY_WINDOW_MS);
+  }
+  function autoAttemptAllowed(att, now = nowMs()) {
+    pruneRecoveryWindow(att, now);
+    return att.recoveryTimes.length < RECOVERY_WINDOW_MAX;
+  }
+  function recordAutoAttempt(att, now = nowMs()) {
+    pruneRecoveryWindow(att, now);
+    if (att.recoveryTimes.length >= RECOVERY_WINDOW_MAX) return false;
+    att.recoveryTimes.push(now);
+    att.lastAutoAttemptAt = now;
+    return true;
+  }
+  function startupBudgetFor(att, target) {
+    const count = att.startupTimeouts?.[target] || 0;
+    return Math.min(STARTUP_MAX_MS, STARTUP_BASE_MS + STARTUP_STEP_MS * count);
+  }
+  function removeSlotFrame(slot) {
+    if (!slot) return;
+    try { slot.frame?.remove?.(); } catch (_) { /* a closing frame only loses reuse */ }
+    slot.frame = undefined;
+  }
+  function removeAllSlotFrames(att) {
+    if (!att) return;
+    removeSlotFrame(att.primarySlot);
+    removeSlotFrame(att.defaultSlot);
+  }
+  function markTeardown(att) { att.lastTeardownAt = nowMs(); }
+  function cancelQuiet(att) {
+    att.quietGen = (att.quietGen || 0) + 1;
+    if (att.quietTimer !== null && att.quietTimer !== undefined) {
+      clearTimeout(att.quietTimer);
+      att.quietTimer = null;
+    }
+    const resolve = att.quietResolve;
+    att.quietResolve = null;
+    if (resolve) resolve(false);
+  }
+  function waitQuiet(att, run) {
+    const elapsed = nowMs() - (att.lastTeardownAt ?? -Infinity);
+    const wait = Math.max(0, QUIET_MS - elapsed);
+    if (wait <= 0 || typeof setTimeout !== "function") return Promise.resolve(alive(att, run));
+    return new Promise(resolve => {
+      const gen = att.quietGen = (att.quietGen || 0) + 1;
+      att.quietResolve = resolve;
+      att.quietTimer = setTimeout(() => {
+        att.quietTimer = null;
+        if (att.quietResolve === resolve) att.quietResolve = null;
+        resolve(gen === att.quietGen && alive(att, run));
+      }, wait);
+    });
+  }
+  function interruptHealthy(att) {
+    if (!att) return;
+    att.healthyGen = (att.healthyGen || 0) + 1;
+    if (att.healthyTimer !== null && att.healthyTimer !== undefined) {
+      clearTimeout(att.healthyTimer);
+      att.healthyTimer = null;
+    }
+  }
+  // A clean streak counts only while the host is the stage authority;
+  // starting one never cancels a pending pack recovery timer (only a
+  // healthy primary mixer apply does, in its handler below).
+  function noteClean(att, run, hostObj) {
+    if (!alive(att, run) || !hostObj || att.authority !== hostObj || !att.updateAuthority) return;
+    if (stagePaused(att.S)) { interruptHealthy(att); return; }
+    if (att.healthyTimer !== null && att.healthyTimer !== undefined) return;
+    if (typeof setTimeout !== "function") return;
+    const gen = att.healthyGen = (att.healthyGen || 0) + 1;
+    att.healthyTimer = setTimeout(() => {
+      att.healthyTimer = null;
+      if (gen !== att.healthyGen || !alive(att, run) || att.authority !== hostObj || stagePaused(att.S)) return;
+      att.recoveryCount = 0;
+      notifyRecovery(att);
+    }, HEALTHY_RESET_MS);
+  }
+  function recoveryStateFor(att) {
+    if (!att || !att.run) return "";
+    if (att.manualRetryActive && att.manualRun === att.run) return "retrying";
+    const run = att.run;
+    if (att.authority !== "static" || !run.defaultFailed) return "";
+    if (run.defaultPermanentFailure) return "permanent";
+    if (att.recoveryTimer !== null && att.recoveryTimer !== undefined) return "";
+    return "locked";
+  }
+  function notifyRecovery(att) {
+    if (!att || !att.S) return;
+    const state = recoveryStateFor(att);
+    if (state === att.recoveryStateCache) return;
+    att.recoveryStateCache = state;
+    try { att.S.syncRecovery?.(); } catch (_) { /* stage observers must not break recovery */ }
+  }
+  function settleManual(att, run) {
+    if (att.manualRetryActive && att.manualRun === run) {
+      att.manualRetryActive = false;
+      att.manualRun = null;
+    }
+  }
+  function latchPackFailure(att, recoverable, reason) {
+    if (!recoverable) {
+      att.packFailed = true;
+      att.packPermanentFailure = true;
+      att.packReason = reason || "";
+    } else if (att.recoveryCount >= RECOVERY_DELAYS_MS.length || !autoAttemptAllowed(att)) {
+      att.packFailed = true;
+      att.packReason = reason || "";
+    }
+  }
+  function maybeVisibilityRetry(att) {
+    const run = att.run;
+    if (!alive(att, run) || att.authority !== "static" || !run.defaultFailed) return;
+    if (run.defaultPermanentFailure) return;
+    if (att.recoveryTimer !== null && att.recoveryTimer !== undefined) return;
+    const now = nowMs();
+    pruneRecoveryWindow(att, now);
+    if (att.recoveryTimes.length >= RECOVERY_WINDOW_MAX) return;
+    if (att.lastAutoAttemptAt !== null && att.lastAutoAttemptAt !== undefined && now - att.lastAutoAttemptAt < VISIBILITY_COOLDOWN_MS) return;
+    interruptHealthy(att);
+    if (!recordAutoAttempt(att, now)) return;
+    if (run.fallback && run.host && !run.hostDisposed && !run.defaultMode) {
+      run.defaultFailed = false;
+      run.defaultPermanentFailure = false;
+      run.failureReason = "";
+      run.fallback = null;
+      fallbackSandbox(att, run, run.fallbackReason || "", { fault: true, claimed: true });
+    } else {
+      stop(att);
+      start(att);
+    }
+    notifyRecovery(att);
+  }
+
   function applyMixer(att, state) {
     // A static fallback yields the stage; only switchAuthority hands it back.
     if (att.authority === "static") return;
@@ -500,6 +661,8 @@
     run.defaultFailed = true;
     run.defaultPermanentFailure = !recoverable;
     run.failureReason = reason;
+    interruptHealthy(att);
+    cancelQuiet(att);
     const isFallbackTarget = !!run.fallback;
     const target = run.fallback || run;
     target.stopTicker?.();
@@ -507,38 +670,52 @@
     if (host === target.host) host = null;
     target.host?.dispose();
     target.host = null;
+    markTeardown(att);
     switchAuthority(att, "static");
     reportFallback(att, run, reason);
     const retrying = recoverable && scheduleRecovery(att, run, isFallbackTarget && !run.hostDisposed ? "fallback" : "primary");
+    settleManual(att, run);
     warnFault(retrying ? "static fallback, retry " + att.recoveryCount + "/" + RECOVERY_DELAYS_MS.length
       : recoverable ? "static fallback, recovery exhausted" : "static fallback", reason, recoverable);
+    notifyRecovery(att);
   }
 
   function clearRecoveryTimer(att) {
-    if (!att || att.recoveryTimer === null || att.recoveryTimer === undefined) return;
+    if (!att) return;
+    att.recoveryGen = (att.recoveryGen || 0) + 1;
+    if (att.recoveryTimer === null || att.recoveryTimer === undefined) return;
     clearTimeout(att.recoveryTimer);
     att.recoveryTimer = null;
   }
 
   function scheduleRecovery(att, run, kind) {
     if (!alive(att, run) || att.S.cancel?.signal?.aborted) return false;
-    if (att.recoveryTimer !== null) return false;
+    if (att.recoveryTimer !== null && att.recoveryTimer !== undefined) return false;
     if (att.recoveryCount >= RECOVERY_DELAYS_MS.length) return false;
+    if (!autoAttemptAllowed(att)) return false;
+    if (typeof setTimeout !== "function") return false;
+    const gen = att.recoveryGen = (att.recoveryGen || 0) + 1;
     const delayMs = RECOVERY_DELAYS_MS[att.recoveryCount++];
     att.recoveryTimer = setTimeout(() => {
+      if (gen !== att.recoveryGen) return;
       att.recoveryTimer = null;
-      if (current !== att || att.S.cancel?.signal?.aborted) return;
-      if (kind === "fallback" && att.run === run && run.host && !run.hostDisposed) {
+      if (current !== att || att.run !== run || att.S.cancel?.signal?.aborted) return;
+      interruptHealthy(att);
+      if (!recordAutoAttempt(att)) { notifyRecovery(att); return; }
+      if (kind === "fallback" && att.run === run && run.host && !run.hostDisposed && !run.defaultMode) {
         run.defaultFailed = false;
         run.defaultPermanentFailure = false;
         run.failureReason = "";
         run.fallback = null;
-        fallbackSandbox(att, run, run.fallbackReason || "");
+        fallbackSandbox(att, run, run.fallbackReason || "", { fault: true, claimed: true });
+        notifyRecovery(att);
         return;
       }
       stop(att);
       start(att);
+      notifyRecovery(att);
     }, delayMs);
+    notifyRecovery(att);
     return true;
   }
 
@@ -549,12 +726,15 @@
     fallback.stopTicker?.();
     fallback.host?.dispose();
     fallback.host = null;
+    removeSlotFrame(att.defaultSlot);
     switchAuthority(att, run.host);
   }
 
   function stop(att) {
     liveMemory?.setHidden(true);
     clearRecoveryTimer(att);
+    interruptHealthy(att);
+    cancelQuiet(att);
     const run = att.run;
     att.run = null;
     if (run) {
@@ -672,7 +852,7 @@
       () => att.S.rig?.getCoLeadState?.()?.pendingLaptopSwapEpoch || 0);
   }
 
-  async function fallbackSandbox(att, run, reason) {
+  async function fallbackSandbox(att, run, reason, opts = {}) {
     if (!alive(att, run) || run.fallback) return;
     if (run.defaultFailed) {
       switchAuthority(att, "static");
@@ -681,21 +861,48 @@
     }
     run.fallbackReason = reason;
     warnFault("fallback to the default conductor", reason, true);
-    const target = run.fallback = { host: run.lib.createSandboxHost(), events: run.recent.splice(0), ready: false };
+    let fbHost = null;
+    const target = run.fallback = { host: null, events: run.recent.splice(0), ready: false };
+    if (opts.fault) {
+      const quiet = await waitQuiet(att, run);
+      if (!quiet || !alive(att, run) || run.fallback !== target || run.defaultFailed) return;
+      if (!opts.claimed && !recordAutoAttempt(att)) {
+        staticFallback(att, run, "automatic recovery window exhausted", true);
+        return;
+      }
+    }
+    fbHost = run.lib.createSandboxHost({
+      bridgeSlot: att.defaultSlot,
+      startupBudgetMs: startupBudgetFor(att, "default"),
+      onBooted: () => {
+        if (!alive(att, run) || run.fallback !== target || target.host !== fbHost) return;
+        att.startupTimeouts.default = 0;
+      },
+      onStartupTimeout: () => {
+        if (!alive(att, run) || run.fallback !== target || target.host !== fbHost) return;
+        att.startupTimeouts.default = Math.min(3, (att.startupTimeouts.default || 0) + 1);
+      },
+      onCleanUpdate: () => {
+        if (!alive(att, run) || run.fallback !== target || target.host !== fbHost || run.defaultFailed) return;
+        noteClean(att, run, fbHost);
+      },
+    });
+    target.host = fbHost;
     switchAuthority(att, target.host);
     reportFallback(att, run, reason);
     target.host.onDiagnostic(d => {
+      if (alive(att, run) && run.fallback === target && d.kind === "strike") interruptHealthy(att);
       if (alive(att, run) && run.fallback === target && target.ready && d.kind === "fallback") {
         staticFallback(att, run, d.message, d.recoverable === true);
       } else if (d.kind !== "ready" && d.kind !== "fallback" && d.message) warnOnce("default conductor " + d.kind + ": " + d.message);
     });
     target.host.onMixerState(state => {
       if (!alive(att, run) || run.fallback !== target || run.defaultFailed) return;
-      if (state?.fallback) staticFallback(att, run, "the default conductor requested fallback", false);
-      else applyMixer(att, state);
+      if (state?.fallback) { interruptHealthy(att); staticFallback(att, run, "the default conductor requested fallback", false); }
+      else { applyMixer(att, state); noteClean(att, run, target.host); }
     });
     target.host.onSwapLaptop(epoch => {
-      if (alive(att, run) && run.fallback === target) att.S.rig?.commitLaptopSwap?.(epoch);
+      if (alive(att, run) && run.fallback === target && target.host === fbHost) att.S.rig?.commitLaptopSwap?.(epoch);
     });
     let script;
     try {
@@ -729,16 +936,14 @@
       scriptText: script.text, builtinScenarios: run.table, ctx: getCtx(att, run, run) });
     if (!alive(att, run)) return;
     if (result.status !== "active" || primary.contract() !== "update") {
+      interruptHealthy(att);
       if (useDefault) {
         const recoverable = result.status === "fallback" && result.recoverable === true;
         staticFallback(att, run, result.reason || "the default conductor did not load", recoverable);
       } else {
         const recoverable = result.status === "fallback" && result.recoverable === true;
         const why = result.status === "active" ? "" : (result.reason || "the script did not load");
-        if (!recoverable || att.recoveryCount >= RECOVERY_DELAYS_MS.length) {
-          att.packFailed = true;
-          att.packReason = why;
-        }
+        latchPackFailure(att, recoverable, why);
         await replaceWithDefault(att, run, why);
         if (recoverable && alive(att, run) && !run.defaultFailed) {
           scheduleRecovery(att, run, "primary");
@@ -751,6 +956,8 @@
     report(att.S, att.pack.id, run.status || "active", run.reason || "");
     if (run.status === "fallback") run.fallbackReported = true;
     startTicker(att, run, run);
+    settleManual(att, run);
+    notifyRecovery(att);
   }
 
   async function replaceWithDefault(att, run, reason) {
@@ -763,7 +970,14 @@
     run.host.dispose();
     run.host = null;
     run.hostDisposed = true;
-    run.host = host = createPrimary(att, run);
+    markTeardown(att);
+    const quiet = await waitQuiet(att, run);
+    if (!quiet || !alive(att, run)) return;
+    if (!recordAutoAttempt(att)) {
+      staticFallback(att, run, "automatic recovery window exhausted", true);
+      return;
+    }
+    run.host = host = createPrimary(att, run, "default");
     switchAuthority(att, run.host);
     let script;
     try {
@@ -777,9 +991,26 @@
     } catch (error) { staticFallback(att, run, String(error?.message || error), false); }
   }
 
-  function createPrimary(att, run) {
+  function createPrimary(att, run, target = "primary") {
     const memory = ensureLiveMemory(run);
-    const primary = run.lib.createSandboxHost({
+    let primary = null;
+    let hostGone = false;
+    const hostLive = () => alive(att, run) && run.host === primary && !hostGone;
+    primary = run.lib.createSandboxHost({
+      bridgeSlot: target === "default" ? att.defaultSlot : att.primarySlot,
+      startupBudgetMs: startupBudgetFor(att, target),
+      onBooted: () => {
+        if (!hostLive()) return;
+        att.startupTimeouts[target] = 0;
+      },
+      onStartupTimeout: () => {
+        if (!hostLive()) return;
+        att.startupTimeouts[target] = Math.min(3, (att.startupTimeouts[target] || 0) + 1);
+      },
+      onCleanUpdate: () => {
+        if (!hostLive() || run.defaultFailed) return;
+        noteClean(att, run, primary);
+      },
       // Writes bind to the primary pack conductor's own host: a stale
       // host or a default-mode run drops the commit, while the primary
       // keeps writing its own slot even while a separate reversible
@@ -792,17 +1023,19 @@
     });
     primary.onDiagnostic(async d => {
       if (!alive(att, run) || run.host !== primary) return;
+      if (d.kind === "strike") interruptHealthy(att);
       if (d.kind === "fallback" && run.ready) {
+        if (hostGone) return;
+        interruptHealthy(att);
         if (run.defaultMode) {
           staticFallback(att, run, d.message, d.recoverable === true);
         } else {
+          hostGone = true;
           run.hostDisposed = true;
+          markTeardown(att);
           const recoverable = d.recoverable === true;
-          if (!recoverable || att.recoveryCount >= RECOVERY_DELAYS_MS.length) {
-            att.packFailed = true;
-            att.packReason = d.message || "";
-          }
-          await fallbackSandbox(att, run, d.message);
+          latchPackFailure(att, recoverable, d.message || "");
+          await fallbackSandbox(att, run, d.message, { fault: true });
           if (recoverable && alive(att, run) && !run.defaultFailed) {
             scheduleRecovery(att, run, "primary");
           }
@@ -812,8 +1045,9 @@
     primary.onMixerState(state => {
       if (!alive(att, run) || run.host !== primary) return;
       if (state?.fallback) {
+        interruptHealthy(att);
         if (run.defaultMode) staticFallback(att, run, "the default conductor requested fallback", false);
-        else fallbackSandbox(att, run, "the script requested fallback");
+        else fallbackSandbox(att, run, "the script requested fallback", { fault: false });
         return;
       }
       if (run.defaultMode && run.defaultFailed) return;
@@ -825,9 +1059,10 @@
         report(att.S, att.pack.id, run.status || "active", run.reason || "");
       }
       applyMixer(att, state);
+      noteClean(att, run, primary);
     });
     primary.onSwapLaptop(epoch => {
-      if (alive(att, run) && run.host === primary && !run.fallback) att.S.rig?.commitLaptopSwap?.(epoch);
+      if (alive(att, run) && run.host === primary && !hostGone && !run.fallback) att.S.rig?.commitLaptopSwap?.(epoch);
     });
     return primary;
   }
@@ -845,7 +1080,7 @@
       if (!alive(att, run)) return;
       run.table = run.lib.mergeScenarioTable(window.WsCompanionBuiltins?.scenarios || {}, att.pack.manifest?.scenarios);
       const { catalog } = catalogOf(run.lib, att.pack, run.table);
-      run.host = host = createPrimary(att, run);
+      run.host = host = createPrimary(att, run, run.status ? "default" : "primary");
       liveSignals = run.lib.createLiveSignals(event => queueFor(att, run, event), () => Date.now());
       for (const [topic, data] of Object.entries(queuedMetadata)) liveSignals.report(topic, data);
       queuedMetadata = {};
@@ -873,10 +1108,13 @@
         try { script = await fetchScript(att.pack.id, revOf(att), att.S.cancel?.signal); }
         catch (error) {
           if (alive(att, run)) {
+            // Transport/fetch failure is transient timing pressure, unlike
+            // a script that arrived and then failed to execute: hand to the
+            // default conductor and keep the pack retryable.
             const why = String(error?.message || error);
-            att.packFailed = true;
-            att.packReason = why;
+            latchPackFailure(att, true, why);
             await replaceWithDefault(att, run, why);
+            if (alive(att, run) && !run.defaultFailed) scheduleRecovery(att, run, "primary");
           }
           return;
         }
@@ -892,7 +1130,9 @@
 
   function detachInternal(preserveBrain) {
     const prevS = current?.S || activeRunnerEntry?.S || null;
+    const prevAtt = current;
     if (current) stop(current);
+    if (prevAtt) removeAllSlotFrames(prevAtt);
     current = null;
     liveSignals = null;
     dormant = null;
@@ -900,6 +1140,7 @@
     resetLiveInput();
     inputTrackers = new WeakMap();
     if (!preserveBrain) resetBrain({ S: prevS, silent: true });
+    if (prevS) { try { prevS.syncRecovery?.(); } catch (_) { /* stage observers must not break detach */ } }
   }
 
   function detach() {
@@ -917,9 +1158,12 @@
       if (prefersBuiltin(packId)) return;
       att.recoveryCount = 0;
       att.packFailed = false;
+      att.packPermanentFailure = false;
       att.packReason = "";
+      if (att.startupTimeouts) att.startupTimeouts.primary = 0;
       stop(att);
       start(att);
+      notifyRecovery(att);
     } else if (dormant && dormant.pack.id === packId && dormant.S.model === dormant.pack && !dormant.S.cancel?.signal?.aborted) {
       activate(dormant.S, dormant.pack, etag);
     }
@@ -955,8 +1199,14 @@
   function activate(S, pack, etag) {
     dormant = null;
     const att = current = { S, pack, runner: S.runner, wrap: null, stopTicker: null, etag,
-      recoveryCount: 0, recoveryTimer: null, packFailed: false, packReason: "" };
+      recoveryCount: 0, recoveryTimer: null, recoveryGen: 0, recoveryTimes: [], lastAutoAttemptAt: null,
+      packFailed: false, packReason: "", packPermanentFailure: false,
+      primarySlot: {}, defaultSlot: {}, startupTimeouts: { primary: 0, default: 0 },
+      healthyTimer: null, healthyGen: 0, quietTimer: null, quietResolve: null, quietGen: 0,
+      lastTeardownAt: -Infinity, paused: stagePaused(S), manualRetryActive: false, manualRun: null,
+      recoveryStateCache: "" };
     start(att);
+    notifyRecovery(att);
   }
 
   function engineChanged(packId, builtin) {
@@ -964,30 +1214,53 @@
     if (!att || att.pack.id !== packId) return;
     att.recoveryCount = 0;
     att.packFailed = false;
+    att.packPermanentFailure = false;
     att.packReason = "";
+    if (att.startupTimeouts) { att.startupTimeouts.primary = 0; att.startupTimeouts.default = 0; }
     if (builtin) {
       stop(att);
       disposeHost();
+      removeAllSlotFrames(att);
       start(att);
     } else {
       stop(att);
+      removeAllSlotFrames(att);
       start(att);
     }
+    notifyRecovery(att);
   }
 
-  // Manual retry clears any pending recovery timer and makes one fresh attempt
-  // (including transient default/builtin faults), preserving the per-revision
-  // automatic recoveryCount budget; permanent default failures stay blocked.
+  // Full manual reset for the current attachment: replenishes the backoff
+  // index and the rolling window, clears every failure latch and pending
+  // timer, and restarts immediately. Discarding the old hosts also drops
+  // their failed-script caches; the bridge slots carry across so a parked
+  // responsive frame is reused by the fresh host.
+  function resetAndRetry() {
+    const att = current;
+    if (!att) return;
+    att.S.rig?.retryClipMixer?.();
+    clearRecoveryTimer(att);
+    interruptHealthy(att);
+    cancelQuiet(att);
+    att.recoveryCount = 0;
+    att.recoveryTimes = [];
+    att.lastAutoAttemptAt = null;
+    att.packFailed = false;
+    att.packPermanentFailure = false;
+    att.packReason = "";
+    if (att.startupTimeouts) { att.startupTimeouts.primary = 0; att.startupTimeouts.default = 0; }
+    stop(att);
+    const started = start(att);
+    att.manualRetryActive = true;
+    att.manualRun = att.run;
+    notifyRecovery(att);
+    return started;
+  }
+
   function retry(packId) {
     const att = current;
     if (!att || att.pack.id !== packId) return;
-    att.S.rig?.retryClipMixer?.();
-    if (att.run?.defaultPermanentFailure) return;
-    if (prefersBuiltin(packId) && !att.run?.defaultFailed) return;
-    att.packFailed = false;
-    att.packReason = "";
-    stop(att);
-    start(att);
+    resetAndRetry();
   }
 
   function ensureChannel() {
@@ -1029,7 +1302,7 @@
   }
 
   C.stateMachine = {
-    attach, detach, wrapRunner, retry, setBuiltin, prefersBuiltin, eligible, fetchScript, reportInput, inputState,
+    attach, detach, wrapRunner, retry, resetAndRetry, recoveryState: () => recoveryStateFor(current), setBuiltin, prefersBuiltin, eligible, fetchScript, reportInput, inputState,
     reportBrain, resetBrain, reportMetadata, reportSignal, isUpdateActive, scriptOwnsBase, composeBeat, syncVisibility,
     brain() { return getBrainContext(); },
     status() { return { ...last }; },
