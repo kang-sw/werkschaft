@@ -19,6 +19,18 @@
   const STARTUP_MAX_MS = 5000;
   const BRAIN_PHASES = new Set(["working", "waiting_subagent", "bg_job", "idle"]);
   const BRAIN_COUNT_MAX = 9999;
+  // Recovery history (ticket 261222 (6550)/(6558)): an attachment-local
+  // ring of at most 16 entries, each exactly seven primitive fields built
+  // only from the closed code sets below. Raw fault reasons, script text,
+  // and pack/session identifiers are never passed into recordHistory:
+  // callers pass one of these stable internal codes instead.
+  const RECOVERY_HISTORY_MAX = 16;
+  const HISTORY_KINDS = new Set(["fault", "fallback", "timer", "visibility", "reset"]);
+  const HISTORY_TARGETS = new Set(["primary", "default", "fallback", "static", "none"]);
+  const HISTORY_REASONS = new Set(["none", "unknown", "host-fallback", "host-strike", "load-failure",
+    "fetch-failure", "execution-failure", "script-requested-fallback", "conductor-requested-fallback",
+    "recovery-window-exhausted"]);
+  const HISTORY_ACTIONS = new Set(["static", "fallback", "handoff", "arm", "fire", "cancel", "retry", "reset", "interrupt"]);
 
   let liveBrain = { phase: "idle", runningSubagents: 0, runningExecJobs: 0 };
   let brainIdentity = "";
@@ -500,6 +512,89 @@
     const d = Date.now();
     return Number.isFinite(d) ? d : 0;
   }
+  // Append one history entry to the attachment-local ring. The ring lives
+  // on the attachment (not the run), so manual stop/start and reset on the
+  // same attachment keep it; a fresh attachment starts a fresh ring. Every
+  // field is validated against the closed code sets above, so no caller
+  // can smuggle freeform text into a snapshot. Runs only on recovery
+  // transitions, never on a hot path.
+  function recordHistory(att, kind, target, reason, recoverable, action) {
+    if (!att) return;
+    if (!Array.isArray(att.history)) att.history = [];
+    const at = nowMs();
+    const count = Number(att.recoveryCount);
+    att.history.push({
+      atMs: Number.isFinite(at) ? at : null,
+      kind: HISTORY_KINDS.has(kind) ? kind : "fault",
+      target: HISTORY_TARGETS.has(target) ? target : "none",
+      reason: HISTORY_REASONS.has(reason) ? reason : "unknown",
+      recoverable: recoverable === true,
+      recoveryCount: Number.isFinite(count) && count > 0 ? Math.floor(count) : 0,
+      action: HISTORY_ACTIONS.has(action) ? action : "fallback"
+    });
+    if (att.history.length > RECOVERY_HISTORY_MAX) {
+      att.history.splice(0, att.history.length - RECOVERY_HISTORY_MAX);
+    }
+  }
+  // The conductor target whose startup budget a cold (static/loading/
+  // host-less) snapshot should report: the fallback host is created with
+  // the default slot's budget, a default-mode primary likewise.
+  function conductorTargetOf(att) {
+    const run = att?.run;
+    if (run?.fallback && att.authority === run.fallback.host) return "default";
+    if (run?.defaultMode) return "default";
+    if (att?.authority === "static" && run?.fallback) return "default";
+    return "primary";
+  }
+  function cleanCount(value) {
+    return Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  }
+  // A detached, primitive-only copy of a host conductor snapshot with
+  // exactly the (6550) fields; anything else the host returned is dropped.
+  function cleanConductorSnapshot(raw, att) {
+    if (!raw || typeof raw !== "object") return null;
+    const budget = Number(raw.startupBudgetMs);
+    return {
+      generationId: cleanCount(raw.generationId),
+      strikes: cleanCount(raw.strikes),
+      paused: raw.paused === true,
+      inflight: raw.inflight === true,
+      pendingUpdatesCount: cleanCount(raw.pendingUpdatesCount),
+      pendingAck: raw.pendingAck === true,
+      lastAckAgeMs: Number.isFinite(raw.lastAckAgeMs) && raw.lastAckAgeMs >= 0 ? raw.lastAckAgeMs : null,
+      startupBudgetMs: Number.isFinite(budget) && budget > 0 ? Math.floor(budget) : startupBudgetFor(att || {}, conductorTargetOf(att))
+    };
+  }
+  function coldConductorSnapshot(att) {
+    return {
+      generationId: 0,
+      strikes: 0,
+      paused: att ? stagePaused(att.S) : false,
+      inflight: false,
+      pendingUpdatesCount: 0,
+      pendingAck: false,
+      lastAckAgeMs: null,
+      startupBudgetMs: att ? startupBudgetFor(att, conductorTargetOf(att)) : STARTUP_BASE_MS
+    };
+  }
+  // recoverySnapshot(): { conductor, history } for frontend dumps (6550).
+  // The conductor comes from the current authority host's
+  // conductorSnapshot() when the authority is a live host; static,
+  // loading, host-less, and throwing/absent cases fall back to a cold
+  // snapshot for the current target. History entries are fresh copies.
+  function recoverySnapshot() {
+    const att = current;
+    const history = att && Array.isArray(att.history) ? att.history.map(entry => ({
+      atMs: entry.atMs, kind: entry.kind, target: entry.target, reason: entry.reason,
+      recoverable: entry.recoverable, recoveryCount: entry.recoveryCount, action: entry.action
+    })) : [];
+    let conductor = null;
+    const authority = att?.authority;
+    if (authority && typeof authority === "object") {
+      try { conductor = cleanConductorSnapshot(authority.conductorSnapshot?.(), att); } catch (_) { conductor = null; }
+    }
+    return { conductor: conductor || coldConductorSnapshot(att), history };
+  }
   function pruneRecoveryWindow(att, now) {
     if (!Array.isArray(att.recoveryTimes)) att.recoveryTimes = [];
     att.recoveryTimes = att.recoveryTimes.filter(t => now - t < RECOVERY_WINDOW_MS);
@@ -705,12 +800,14 @@
     // latch returned above). Clearing before the restart keeps start()
     // from treating the fresh pack attempt as a forced fallback.
     if (packLatched) { att.packFailed = false; att.packReason = ""; }
-    if (staticLocked && run.fallback && run.host && !run.hostDisposed && !run.defaultMode) {
+    const fallbackRetry = staticLocked && run.fallback && run.host && !run.hostDisposed && !run.defaultMode;
+    recordHistory(att, "visibility", fallbackRetry ? "fallback" : "primary", "none", true, "retry");
+    if (fallbackRetry) {
       run.defaultFailed = false;
       run.defaultPermanentFailure = false;
       run.failureReason = "";
       run.fallback = null;
-      fallbackSandbox(att, run, run.fallbackReason || "", { fault: true, claimed: true });
+      fallbackSandbox(att, run, run.fallbackReason || "", { fault: true, claimed: true, reasonCode: "none", recoverable: true });
     } else {
       stop(att);
       start(att);
@@ -722,6 +819,9 @@
     // A static fallback yields the stage; only switchAuthority hands it back.
     if (att.authority === "static") return;
     att.S.mixerState = state;
+    // Monotone local count of applied mixer updates for stage diagnostics
+    // (6550): MixerState itself carries no top-level sequence.
+    att.S.mixerSeq = (Number.isSafeInteger(att.S.mixerSeq) && att.S.mixerSeq >= 0 ? att.S.mixerSeq : 0) + 1;
     att.S.rig?.setUpdatePathActive?.(true);
     att.S.rig?.setMixerState?.(state, !att.S.characterHidden && att.S.model?.renderer === "vrm"
       && att.S.vrmRailVisible && !att.S.doc?.hidden && !att.S.root?.hasAttribute?.("data-fdim"));
@@ -757,15 +857,16 @@
     report(att.S, att.pack.id, "fallback", reason);
   }
 
-  function staticFallback(att, run, reason, recoverable) {
+  function staticFallback(att, run, reason, recoverable, reasonCode) {
     if (!alive(att, run) || run.defaultFailed) return;
+    const isFallbackTarget = !!run.fallback;
+    recordHistory(att, "fault", isFallbackTarget ? "fallback" : run.defaultMode ? "default" : "primary", reasonCode, recoverable === true, "static");
     clearRecoveryTimer(att);
     run.defaultFailed = true;
     run.defaultPermanentFailure = !recoverable;
     run.failureReason = reason;
     interruptHealthy(att);
     cancelQuiet(att);
-    const isFallbackTarget = !!run.fallback;
     const target = run.fallback || run;
     target.stopTicker?.();
     target.stopTicker = null;
@@ -784,11 +885,15 @@
 
   function clearRecoveryTimer(att) {
     if (!att) return;
+    const pendingKind = att.recoveryPending?.kind;
+    const hadPending = !!att.recoveryPending;
+    const hadTimer = att.recoveryTimer !== null && att.recoveryTimer !== undefined;
     att.recoveryGen = (att.recoveryGen || 0) + 1;
     att.recoveryPending = null;
-    if (att.recoveryTimer === null || att.recoveryTimer === undefined) return;
-    clearTimeout(att.recoveryTimer);
+    if (!hadPending && !hadTimer) return;
+    if (hadTimer) clearTimeout(att.recoveryTimer);
     att.recoveryTimer = null;
+    recordHistory(att, "timer", pendingKind, "none", false, "cancel");
   }
 
   function armRecoveryTimer(att, pending, delayMs) {
@@ -813,6 +918,7 @@
         return;
       }
       att.recoveryPending = null;
+      recordHistory(att, "timer", kind, "none", true, "fire");
       interruptHealthy(att);
       if (!recordAutoAttempt(att)) { notifyRecovery(att); return; }
       if (kind === "fallback" && att.run === run && run.host && !run.hostDisposed && !run.defaultMode) {
@@ -820,7 +926,7 @@
         run.defaultPermanentFailure = false;
         run.failureReason = "";
         run.fallback = null;
-        fallbackSandbox(att, run, run.fallbackReason || "", { fault: true, claimed: true });
+        fallbackSandbox(att, run, run.fallbackReason || "", { fault: true, claimed: true, reasonCode: "none", recoverable: true });
         notifyRecovery(att);
         return;
       }
@@ -867,6 +973,7 @@
     } else {
       armRecoveryTimer(att, pending, delayMs);
     }
+    recordHistory(att, "timer", kind, "none", true, "arm");
     notifyRecovery(att);
     return true;
   }
@@ -1017,11 +1124,12 @@
     warnFault("fallback to the default conductor", reason, true);
     let fbHost = null;
     const target = run.fallback = { host: null, events: run.recent.splice(0), ready: false };
+    recordHistory(att, "fallback", "fallback", opts.reasonCode, opts.recoverable === true, opts.fault ? "fallback" : "handoff");
     if (opts.fault) {
       const quiet = await waitQuiet(att, run);
       if (!quiet || !alive(att, run) || run.fallback !== target || run.defaultFailed) return;
       if (!opts.claimed && !recordAutoAttempt(att)) {
-        staticFallback(att, run, "automatic recovery window exhausted", true);
+        staticFallback(att, run, "automatic recovery window exhausted", true, "recovery-window-exhausted");
         return;
       }
     }
@@ -1045,14 +1153,17 @@
     switchAuthority(att, target.host);
     reportFallback(att, run, reason);
     target.host.onDiagnostic(d => {
-      if (alive(att, run) && run.fallback === target && d.kind === "strike") interruptHealthy(att);
+      if (alive(att, run) && run.fallback === target && d.kind === "strike") {
+        interruptHealthy(att);
+        recordHistory(att, "fault", "fallback", "host-strike", true, "interrupt");
+      }
       if (alive(att, run) && run.fallback === target && target.ready && d.kind === "fallback") {
-        staticFallback(att, run, d.message, d.recoverable === true);
+        staticFallback(att, run, d.message, d.recoverable === true, "host-fallback");
       } else if (d.kind !== "ready" && d.kind !== "fallback" && d.message) warnOnce("default conductor " + d.kind + ": " + d.message);
     });
     target.host.onMixerState(state => {
       if (!alive(att, run) || run.fallback !== target || run.defaultFailed) return;
-      if (state?.fallback) { interruptHealthy(att); staticFallback(att, run, "the default conductor requested fallback", false); }
+      if (state?.fallback) { interruptHealthy(att); staticFallback(att, run, "the default conductor requested fallback", false, "conductor-requested-fallback"); }
       else { applyMixer(att, state); noteClean(att, run, target.host); }
     });
     target.host.onSwapLaptop(epoch => {
@@ -1066,7 +1177,7 @@
       // A late fetch rejection after the primary reclaimed (or a static
       // fallback already landed) must not force the stage back to static.
       if (!fallbackLive()) return;
-      staticFallback(att, run, String(error?.message || error), true);
+      staticFallback(att, run, String(error?.message || error), true, "fetch-failure");
       return;
     }
     if (!fallbackLive()) return;
@@ -1076,7 +1187,7 @@
       if (!fallbackLive()) return;
       if (result.status !== "active" || target.host.contract() !== "update") {
         const recoverable = result.status === "fallback" && result.recoverable === true;
-        staticFallback(att, run, result.reason || "the default conductor did not load", recoverable);
+        staticFallback(att, run, result.reason || "the default conductor did not load", recoverable, "load-failure");
         return;
       }
       target.ready = true;
@@ -1084,7 +1195,7 @@
       startTicker(att, run, target);
     } catch (error) {
       if (!fallbackLive()) return;
-      staticFallback(att, run, String(error?.message || error), false);
+      staticFallback(att, run, String(error?.message || error), false, "execution-failure");
     }
   }
 
@@ -1098,10 +1209,12 @@
     // same non-recoverable result a failed load returns, so a pack script
     // latches deterministically and the default path latches permanent.
     let result;
+    let reasonCode = "load-failure";
     try {
       result = await primary.load({ packId: att.pack.id, etag: script.rev,
         scriptText: script.text, builtinScenarios: run.table, ctx: getCtx(att, run, run) });
     } catch (error) {
+      reasonCode = "execution-failure";
       result = { status: "fallback", reason: String(error?.message || error), recoverable: false };
     }
     if (!alive(att, run)) return;
@@ -1114,18 +1227,18 @@
       // pack retry. A later script revision re-attempts the pack through
       // scriptChanged. Real failures below keep every charge and delay.
       if (!useDefault && result.status === "active" && contract === "legacy") {
-        await replaceWithDefault(att, run, "", { normalHandoff: true });
+        await replaceWithDefault(att, run, "", { normalHandoff: true, reasonCode: "none" });
         return;
       }
       interruptHealthy(att);
       if (useDefault) {
         const recoverable = result.status === "fallback" && result.recoverable === true;
-        staticFallback(att, run, result.reason || "the default conductor did not load", recoverable);
+        staticFallback(att, run, result.reason || "the default conductor did not load", recoverable, reasonCode);
       } else {
         const recoverable = result.status === "fallback" && result.recoverable === true;
         const why = result.status === "active" ? "" : (result.reason || "the script did not load");
         latchPackFailure(att, recoverable, why);
-        await replaceWithDefault(att, run, why);
+        await replaceWithDefault(att, run, why, { reasonCode, recoverable });
         if (recoverable && alive(att, run) && !run.defaultFailed) {
           scheduleRecovery(att, run, "primary");
         }
@@ -1143,6 +1256,10 @@
 
   async function replaceWithDefault(att, run, reason, opts = {}) {
     if (!alive(att, run)) return;
+    if (!opts.normalHandoff) {
+      recordHistory(att, "fault", "primary", opts.reasonCode, opts.recoverable === true, "fallback");
+    }
+    recordHistory(att, "fallback", "default", opts.reasonCode, opts.recoverable === true, opts.normalHandoff ? "handoff" : "fallback");
     if (reason) { run.status = "fallback"; run.reason = reason; warnFault("pack script replaced by the default conductor", reason, !att.packFailed); }
     run.stopTicker?.();
     run.stopTicker = null;
@@ -1159,7 +1276,7 @@
       const quiet = await waitQuiet(att, run);
       if (!quiet || !alive(att, run)) return;
       if (!recordAutoAttempt(att)) {
-        staticFallback(att, run, "automatic recovery window exhausted", true);
+        staticFallback(att, run, "automatic recovery window exhausted", true, "recovery-window-exhausted");
         return;
       }
     }
@@ -1169,14 +1286,14 @@
     try {
       script = await fetchDefaultScript();
     } catch (error) {
-      staticFallback(att, run, String(error?.message || error), true);
+      staticFallback(att, run, String(error?.message || error), true, "fetch-failure");
       return;
     }
     try {
       if (alive(att, run)) await loadConductor(att, run, script, true);
     } catch (error) {
       if (!alive(att, run) || run.defaultFailed) return;
-      staticFallback(att, run, String(error?.message || error), false);
+      staticFallback(att, run, String(error?.message || error), false, "execution-failure");
     }
   }
 
@@ -1218,12 +1335,15 @@
     });
     primary.onDiagnostic(async d => {
       if (!alive(att, run) || run.host !== primary) return;
-      if (d.kind === "strike") interruptHealthy(att);
+      if (d.kind === "strike") {
+        interruptHealthy(att);
+        recordHistory(att, "fault", run.defaultMode ? "default" : "primary", "host-strike", true, "interrupt");
+      }
       if (d.kind === "fallback" && run.ready) {
         if (hostGone) return;
         interruptHealthy(att);
         if (run.defaultMode) {
-          staticFallback(att, run, d.message, d.recoverable === true);
+          staticFallback(att, run, d.message, d.recoverable === true, "host-fallback");
         } else {
           hostGone = true;
           run.hostDisposed = true;
@@ -1234,7 +1354,8 @@
           markTeardown(att);
           const recoverable = d.recoverable === true;
           latchPackFailure(att, recoverable, d.message || "");
-          await fallbackSandbox(att, run, d.message, { fault: true });
+          recordHistory(att, "fault", "primary", "host-fallback", recoverable, "fallback");
+          await fallbackSandbox(att, run, d.message, { fault: true, reasonCode: "host-fallback", recoverable });
           if (recoverable && alive(att, run) && !run.defaultFailed) {
             scheduleRecovery(att, run, "primary");
           }
@@ -1248,8 +1369,8 @@
       if (!alive(att, run) || run.host !== primary || hostGone) return;
       if (state?.fallback) {
         interruptHealthy(att);
-        if (run.defaultMode) staticFallback(att, run, "the default conductor requested fallback", false);
-        else fallbackSandbox(att, run, "the script requested fallback", { fault: false });
+        if (run.defaultMode) staticFallback(att, run, "the default conductor requested fallback", false, "conductor-requested-fallback");
+        else fallbackSandbox(att, run, "the script requested fallback", { fault: false, reasonCode: "script-requested-fallback" });
         return;
       }
       if (run.defaultMode && run.defaultFailed) return;
@@ -1316,7 +1437,7 @@
         catch (error) {
           // Fetch failure is transient; an execution rejection inside
           // loadConductor is deterministic and handled there.
-          if (alive(att, run)) staticFallback(att, run, String(error?.message || error), true);
+          if (alive(att, run)) staticFallback(att, run, String(error?.message || error), true, "fetch-failure");
           return;
         }
         if (alive(att, run)) await loadConductor(att, run, script, true);
@@ -1338,7 +1459,7 @@
             // default conductor and keep the pack retryable.
             const why = String(error?.message || error);
             latchPackFailure(att, true, why);
-            await replaceWithDefault(att, run, why);
+            await replaceWithDefault(att, run, why, { reasonCode: "fetch-failure", recoverable: true });
             if (alive(att, run) && !run.defaultFailed) scheduleRecovery(att, run, "primary");
           }
           return;
@@ -1350,7 +1471,7 @@
         switchAuthority(att, run.host);
         await loadConductor(att, run, script, false);
       }
-    } catch (error) { staticFallback(att, run, String(error?.message || error), true); }
+    } catch (error) { staticFallback(att, run, String(error?.message || error), true, "unknown"); }
   }
 
   function detachInternal(preserveBrain) {
@@ -1425,6 +1546,7 @@
     dormant = null;
     const att = current = { S, pack, runner: S.runner, wrap: null, stopTicker: null, etag,
       recoveryCount: 0, recoveryTimer: null, recoveryGen: 0, recoveryPending: null, recoveryTimes: [], lastAutoAttemptAt: null,
+      history: [],
       packFailed: false, packReason: "", packPermanentFailure: false,
       primarySlot: {}, defaultSlot: {}, startupTimeouts: { primary: 0, default: 0 },
       healthyTimer: null, healthyGen: 0, quietTimer: null, quietResolve: null, quietGen: 0, quietPending: null,
@@ -1463,6 +1585,11 @@
   function resetAndRetry() {
     const att = current;
     if (!att) return;
+    const resetRun = att.run;
+    const resetTarget = att.authority === "static" ? "static"
+      : resetRun?.fallback && att.authority === resetRun.fallback.host ? "fallback"
+      : resetRun && att.authority === resetRun.host ? (resetRun.defaultMode ? "default" : "primary")
+      : "none";
     att.S.rig?.retryClipMixer?.();
     clearRecoveryTimer(att);
     interruptHealthy(att);
@@ -1474,6 +1601,7 @@
     att.packPermanentFailure = false;
     att.packReason = "";
     if (att.startupTimeouts) { att.startupTimeouts.primary = 0; att.startupTimeouts.default = 0; }
+    recordHistory(att, "reset", resetTarget, "none", false, "reset");
     stop(att);
     const started = start(att);
     att.manualRetryActive = true;
@@ -1527,7 +1655,7 @@
   }
 
   C.stateMachine = {
-    attach, detach, wrapRunner, retry, resetAndRetry, recoveryState: () => recoveryStateFor(current), setBuiltin, prefersBuiltin, eligible, fetchScript, reportInput, inputState,
+    attach, detach, wrapRunner, retry, resetAndRetry, recoveryState: () => recoveryStateFor(current), recoverySnapshot, setBuiltin, prefersBuiltin, eligible, fetchScript, reportInput, inputState,
     reportBrain, resetBrain, reportMetadata, reportSignal, isUpdateActive, scriptOwnsBase, composeBeat, syncVisibility,
     brain() { return getBrainContext(); },
     status() { return { ...last }; },

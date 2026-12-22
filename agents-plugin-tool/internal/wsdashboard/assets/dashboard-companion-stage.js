@@ -325,6 +325,7 @@
       nextIdle: 45000,
       userAway: !!C.focus?.away?.(),
       lastVrmRenderAt: -Infinity,
+      mixerSeq: 0,
       lastVrmActivityAt: performance.now(),
       vrmIdleMode: false,
       vrmBreakoutActive: false,
@@ -1175,6 +1176,16 @@
       debugState() {
         const slotEl = S.rail?.querySelector("#rail-companion-slot");
         const slotRect = slotEl && !slotEl.hidden ? slotEl.getBoundingClientRect() : null;
+        // Stage diagnostics (6550)/(6558): primitive fields only, computed
+        // on this demand read (never on the RAF hot path). The render age
+        // uses the same performance clock as the RAF stamp that set
+        // lastVrmRenderAt; the -Infinity sentinel and any non-finite or
+        // negative age serialize as null. No raw mixer state is exposed
+        // here beyond the pre-existing vrm debugState below.
+        const renderedAt = Number.isFinite(S.lastVrmRenderAt) ? S.lastVrmRenderAt : null;
+        const renderAge = renderedAt === null ? null : performance.now() - renderedAt;
+        let leaseActive = false;
+        try { leaseActive = !!stageLease?.isActive?.(); } catch (_) { leaseActive = false; }
         return {
           renderer: S.rig?.renderer || "none",
           pack: S.model?.id || "",
@@ -1200,6 +1211,16 @@
           unread: S.unreadCount,
           unreadPopBox: S.lastUnreadPopStyle.hidden ? null : { left: S.lastUnreadPopStyle.left, top: S.lastUnreadPopStyle.top, side: S.lastUnreadPopStyle.side },
           messengerOpen: !!window.WsCompanionMessenger?.isOpen?.(),
+          stage: {
+            frameActive: !!S.frame,
+            idleTimerActive: !!S.idleTimer,
+            lastVrmRenderAt: renderedAt,
+            lastVrmRenderAgeMs: renderAge !== null && Number.isFinite(renderAge) && renderAge >= 0 ? renderAge : null,
+            leaseActive,
+            hasMixerState: S.mixerState != null,
+            mixerSeq: Number.isSafeInteger(S.mixerSeq) && S.mixerSeq >= 0 ? S.mixerSeq : 0,
+            hasBaseClip: S.mixerState?.base != null
+          },
           vrm: S.rig?.debugState?.() || null,
           projectedBounds: isVrm() ? (S.rig?.getCharacterBounds?.() || null) : null,
           headAnchor: isVrm() ? (S.rig?.getHeadAnchor?.() || null) : null

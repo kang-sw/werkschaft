@@ -1708,3 +1708,225 @@ test("stale healthy callback cannot clear a newer streak, and a script change re
   assert.equal(f2.hosts.at(-1).loads.at(-1).scriptText, DEFAULT);
   assert.equal(budgets().at(-1), 2000, "script change also resets the default startup counter");
 });
+
+// --- recoverySnapshot diagnostics (261222 (6550)/(6558), phase 3) ---
+
+const HISTORY_CODE_SETS = {
+  kind: new Set(["fault", "fallback", "timer", "visibility", "reset"]),
+  target: new Set(["primary", "default", "fallback", "static", "none"]),
+  reason: new Set(["none", "unknown", "host-fallback", "host-strike", "load-failure", "fetch-failure",
+    "execution-failure", "script-requested-fallback", "conductor-requested-fallback", "recovery-window-exhausted"]),
+  action: new Set(["static", "fallback", "handoff", "arm", "fire", "cancel", "retry", "reset", "interrupt"])
+};
+const HISTORY_KEYS = ["atMs", "kind", "target", "reason", "recoverable", "recoveryCount", "action"];
+const CONDUCTOR_KEYS = ["generationId", "strikes", "paused", "inflight", "pendingUpdatesCount", "pendingAck", "lastAckAgeMs", "startupBudgetMs"];
+function assertHistoryShape(history) {
+  assert.ok(Array.isArray(history));
+  assert.ok(history.length <= 16, "history ring is bounded at 16");
+  let previousAt = -Infinity;
+  for (const entry of history) {
+    assert.deepEqual(Object.keys(entry), HISTORY_KEYS, "exactly the seven history fields");
+    assert.ok(entry.atMs === null || Number.isFinite(entry.atMs));
+    assert.ok(HISTORY_CODE_SETS.kind.has(entry.kind), "kind is a closed code: " + entry.kind);
+    assert.ok(HISTORY_CODE_SETS.target.has(entry.target), "target is a closed code: " + entry.target);
+    assert.ok(HISTORY_CODE_SETS.reason.has(entry.reason), "reason is a closed code: " + entry.reason);
+    assert.equal(typeof entry.recoverable, "boolean");
+    assert.ok(Number.isSafeInteger(entry.recoveryCount) && entry.recoveryCount >= 0);
+    assert.ok(HISTORY_CODE_SETS.action.has(entry.action), "action is a closed code: " + entry.action);
+    if (entry.atMs !== null) {
+      assert.ok(entry.atMs >= previousAt, "history atMs is non-decreasing");
+      previousAt = entry.atMs;
+    }
+  }
+}
+function assertConductorShape(conductor) {
+  assert.deepEqual(Object.keys(conductor), CONDUCTOR_KEYS, "exactly the eight conductor fields");
+}
+
+test("recoverySnapshot orders fault/fallback/static transitions, redacts raw reasons, and tracks mixerSeq", async t => {
+  const f = await fixture(t, { manualTimers: true });
+  const sm = f.C.stateMachine;
+  const snap = () => plain(sm.recoverySnapshot());
+  const SECRET = "TOPSECRET-reason-12345";
+  const primary = f.hosts[0];
+  assert.deepEqual(Object.keys(snap()).sort(), ["conductor", "history"]);
+  assertConductorShape(snap().conductor);
+  assert.equal(snap().conductor.startupBudgetMs, 2000, "host without conductorSnapshot falls back to a cold primary snapshot");
+  assert.deepEqual(snap().history, [], "a clean activation records no recovery history");
+
+  const seqAfterMount = f.S.mixerSeq;
+  assert.ok(Number.isSafeInteger(seqAfterMount) && seqAfterMount > 0, "authority switches apply (and count) the idle mixer");
+  primary.emit({ base: null, expression: "happy" });
+  assert.equal(f.S.mixerSeq, seqAfterMount + 1, "each applied mixer update increments mixerSeq by one");
+
+  primary.diagnostic({ kind: "strike", message: "update ran long " + SECRET, recoverable: true });
+  await f.settled();
+  primary.diagnostic({ kind: "fallback", message: "stalled at etag SECRETETAG with " + SECRET, recoverable: true });
+  await f.settled();
+  await f.advance(300);
+  assert.equal(f.hosts.length, 2, "the faulted primary handed off to the fallback conductor");
+  const fallback = f.hosts[1];
+  let history = snap().history;
+  assertHistoryShape(history);
+  assert.deepEqual(history.map(e => [e.kind, e.target, e.reason, e.action]), [
+    ["fault", "primary", "host-strike", "interrupt"],
+    ["fault", "primary", "host-fallback", "fallback"],
+    ["fallback", "fallback", "host-fallback", "fallback"],
+    ["timer", "primary", "none", "arm"]
+  ], "strike, primary fault, fallback activation, then the pack retry arm, in order");
+  assert.equal(history[1].recoverable, true);
+  assert.equal(history[3].recoveryCount, 1, "the arm spends the first backoff index");
+  assert.ok(!JSON.stringify(history).includes(SECRET), "no raw diagnostic message reaches history");
+  assert.ok(!JSON.stringify(history).includes("SECRETETAG"), "no raw etag reaches history");
+
+  // The live authority host's conductorSnapshot wins, cleaned to the exact
+  // eight primitive fields (extra host fields and secrets are dropped).
+  fallback.hostOptions.onStartupTimeout();
+  fallback.conductorSnapshot = () => ({ generationId: 7, strikes: 2, paused: true, inflight: true,
+    pendingUpdatesCount: 3, pendingAck: true, lastAckAgeMs: 42, startupBudgetMs: 5000,
+    packId: SECRET, reason: SECRET });
+  const live = snap();
+  assertConductorShape(live.conductor);
+  assert.deepEqual(live.conductor, { generationId: 7, strikes: 2, paused: true, inflight: true,
+    pendingUpdatesCount: 3, pendingAck: true, lastAckAgeMs: 42, startupBudgetMs: 5000 });
+  assert.ok(!JSON.stringify(live).includes(SECRET));
+
+  // Copy isolation: mutating a returned snapshot reaches neither the next
+  // snapshot nor the host state behind it.
+  const seqBeforeFallbackEmit = f.S.mixerSeq;
+  fallback.emit({ base: null, expression: "idle_doze" });
+  assert.equal(f.S.mixerSeq, seqBeforeFallbackEmit + 1);
+  // Mutate the raw (non-plain) snapshot: only a genuinely detached copy
+  // leaves the next snapshot untouched.
+  const rawLive = sm.recoverySnapshot();
+  rawLive.conductor.generationId = 999;
+  rawLive.history[0].kind = "reset";
+  rawLive.history.push({ atMs: 0, kind: "reset", target: "none", reason: "none", recoverable: false, recoveryCount: 0, action: "reset" });
+  const again = snap();
+  assert.equal(again.conductor.generationId, 7, "mutating a returned conductor copy is inert");
+  assert.equal(again.history.length, 4, "mutating a returned history copy is inert");
+  assert.equal(again.history[0].kind, "fault");
+
+  // The fallback conductor requesting fallback lands in static: its fault
+  // is recorded against the fallback target, no further mixer applies.
+  fallback.emit({ fallback: true });
+  await f.settled();
+  history = snap().history;
+  assertHistoryShape(history);
+  assert.deepEqual(history.at(-2), { atMs: 300, kind: "fault", target: "fallback",
+    reason: "conductor-requested-fallback", recoverable: false, recoveryCount: 1, action: "static" });
+  assert.deepEqual(history.at(-1), { atMs: 300, kind: "timer", target: "primary", reason: "none",
+    recoverable: false, recoveryCount: 1, action: "cancel" }, "landing in static cancels the pending pack retry");
+  const seqStatic = f.S.mixerSeq;
+  fallback.emit({ base: null, expression: "cry" });
+  primary.emit({ base: null, expression: "happy" });
+  assert.equal(f.S.mixerSeq, seqStatic, "stale emits apply nothing while static");
+  assert.equal(f.S.mixerState, null);
+  // Static authority has no live host: the cold fallback reports the
+  // default target budget (one startup timeout was recorded above).
+  assertConductorShape(snap().conductor);
+  assert.deepEqual(snap().conductor, { generationId: 0, strikes: 0, paused: false, inflight: false,
+    pendingUpdatesCount: 0, pendingAck: false, lastAckAgeMs: null, startupBudgetMs: 3000 });
+});
+
+test("recoverySnapshot records timer arm/fire/cancel and explicit reset, and keeps history across a manual restart", async t => {
+  const f = await fixture(t, { missing: true, manualTimers: true,
+    defaultLoadFail: { status: "fallback", reason: "startup timeout " + "TOPSECRET-load-6789", recoverable: true } });
+  const sm = f.C.stateMachine;
+  const snap = () => plain(sm.recoverySnapshot());
+  let history = snap().history;
+  assertHistoryShape(history);
+  assert.deepEqual(history[0], { atMs: 0, kind: "fault", target: "default", reason: "load-failure",
+    recoverable: true, recoveryCount: 0, action: "static" });
+  assert.deepEqual(history[1], { atMs: 0, kind: "timer", target: "primary", reason: "none",
+    recoverable: true, recoveryCount: 1, action: "arm" });
+  assert.ok(!JSON.stringify(history).includes("TOPSECRET"), "no raw load reason reaches history");
+
+  await f.advance(999);
+  assert.equal(snap().history.length, 2, "no fire before the 1s backoff elapses");
+  await f.advance(1);
+  history = snap().history;
+  assertHistoryShape(history);
+  assert.deepEqual(history.map(e => e.action), ["static", "arm", "fire", "static", "arm"],
+    "the 1s timer fires, the retry faults again, and the 4s backoff arms");
+  assert.deepEqual(history[2], { atMs: 1000, kind: "timer", target: "primary", reason: "none",
+    recoverable: true, recoveryCount: 1, action: "fire" });
+  assert.equal(history[4].recoveryCount, 2);
+
+  // A manual reset cancels the pending timer (recorded before the reset
+  // entry) and restarts on the same attachment without clearing history.
+  sm.resetAndRetry();
+  await f.settled();
+  history = snap().history;
+  assertHistoryShape(history);
+  const cancelAt = history.findIndex(e => e.kind === "timer" && e.action === "cancel");
+  const resetAt = history.findIndex(e => e.kind === "reset");
+  assert.ok(cancelAt > 0 && resetAt === cancelAt + 1, "timer cancel immediately precedes the reset entry");
+  assert.deepEqual(history[resetAt], { atMs: 1000, kind: "reset", target: "static", reason: "none",
+    recoverable: false, recoveryCount: 0, action: "reset" });
+  assert.deepEqual(history[0], { atMs: 0, kind: "fault", target: "default", reason: "load-failure",
+    recoverable: true, recoveryCount: 0, action: "static" }, "the pre-reset history survives the manual restart");
+  assert.deepEqual(history.at(-2), { atMs: 1000, kind: "fault", target: "default", reason: "load-failure",
+    recoverable: true, recoveryCount: 0, action: "static" }, "the fresh attempt faults with a replenished count");
+  assert.equal(history.at(-1).action, "arm");
+  assert.equal(history.at(-1).recoveryCount, 1, "the replenished budget arms the 1s retry again");
+});
+
+test("recoverySnapshot ring keeps only the newest 16 entries and records the visibility retry", async t => {
+  let loads = 0;
+  const SECRET = "TOPSECRET-strike-oidc";
+  const f = await fixture(t, { missing: true, manualTimers: true,
+    defaultLoadFail: () => ++loads <= 5 ? { status: "fallback", reason: "startup timeout " + SECRET, recoverable: true } : false });
+  const sm = f.C.stateMachine;
+  const show = () => { f.S.doc.hidden = true; sm.syncVisibility(f.S); f.S.doc.hidden = false; sm.syncVisibility(f.S); };
+  await f.advance(1000);
+  await f.advance(4000);
+  await f.advance(15_000);
+  await f.advance(60_000);
+  assert.equal(f.hosts.length, 5, "initial attempt plus four automatic retries");
+  assert.equal(sm.recoveryState(), "locked");
+  let history = plain(sm.recoverySnapshot()).history;
+  assertHistoryShape(history);
+  assert.equal(history.length, 13, "two entries for the initial fault, three per retry, two for the last");
+  assert.deepEqual(history.map(e => e.action), ["static", "arm", "fire", "static", "arm", "fire", "static", "arm", "fire", "static", "arm", "fire", "static"]);
+
+  await f.advance(15_000);
+  show();
+  await f.settled();
+  assert.equal(f.hosts.length, 6, "the visibility return spends the locked retry");
+  history = plain(sm.recoverySnapshot()).history;
+  assertHistoryShape(history);
+  assert.deepEqual(history.at(-1), { atMs: 95_000, kind: "visibility", target: "primary", reason: "none",
+    recoverable: true, recoveryCount: 4, action: "retry" });
+
+  // Five strike faults overflow the ring: only the newest 16 entries
+  // survive, still in chronological order and fully redacted.
+  for (let i = 0; i < 5; i++) f.hosts.at(-1).diagnostic({ kind: "strike", message: "self-time " + SECRET });
+  await f.settled();
+  history = plain(sm.recoverySnapshot()).history;
+  assertHistoryShape(history);
+  assert.equal(history.length, 16);
+  assert.deepEqual(history[0], { atMs: 1000, kind: "fault", target: "default", reason: "load-failure",
+    recoverable: true, recoveryCount: 1, action: "static" }, "the three oldest entries were evicted");
+  assert.ok(history.some(e => e.kind === "visibility"), "the visibility retry survives inside the ring");
+  assert.ok(history.slice(-5).every(e => e.kind === "fault" && e.reason === "host-strike" && e.action === "interrupt"));
+  assert.ok(!JSON.stringify(history).includes(SECRET));
+});
+
+test("recoverySnapshot falls back to a cold conductor for null/throwing host snapshots and after detach", async t => {
+  const f = await fixture(t, { manualTimers: true });
+  const sm = f.C.stateMachine;
+  const cold = { generationId: 0, strikes: 0, paused: false, inflight: false,
+    pendingUpdatesCount: 0, pendingAck: false, lastAckAgeMs: null, startupBudgetMs: 2000 };
+  f.hosts[0].conductorSnapshot = () => null;
+  assert.deepEqual(plain(sm.recoverySnapshot()).conductor, cold, "a null host snapshot yields the cold primary snapshot");
+  f.hosts[0].conductorSnapshot = () => { throw new Error("boom"); };
+  assert.deepEqual(plain(sm.recoverySnapshot()).conductor, cold, "a throwing host snapshot yields the cold primary snapshot");
+  f.hosts[0].conductorSnapshot = () => ({ generationId: -1, strikes: 1.5, paused: "yes", inflight: 1,
+    pendingUpdatesCount: -2, pendingAck: 1, lastAckAgeMs: Infinity, startupBudgetMs: -5 });
+  assert.deepEqual(plain(sm.recoverySnapshot()).conductor, cold, "non-finite and wrongly-typed fields are coerced to the cold values");
+  sm.detach();
+  const detached = plain(sm.recoverySnapshot());
+  assert.deepEqual(detached.history, [], "no attachment, no history");
+  assert.deepEqual(detached.conductor, cold, "no attachment still reports a cold primary conductor");
+});
