@@ -258,6 +258,8 @@
   .caret { animation: none !important; }
 }
 
+@media (scripting: enabled) { .centries[data-wb-init="1"] { visibility: hidden; } }
+
 /* Display-only conversation projections; board/composer component rules stay with their owners. */
 .conv-row, .msg .mh.conv-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) 44px 18px; column-gap: 8px; align-items: baseline; padding: 5px 0; font: 13px/1.5 var(--wb-sans); color: var(--wb-muted-fg); }
 .conv-row > .row-icon { display: flex; justify-content: center; align-self: center; }
@@ -562,5 +564,3 @@ summary.conv-row:focus-visible, .conv-row a:focus-visible, .wbupdate :is(a, summ
 .wbupdate[data-wb-cont="1"] > .wbupdate-topic:first-of-type { border-top-left-radius: 0; border-top-right-radius: 0; }
 .wbupdate[data-wb-cont="1"] > .wbupdate-topic:first-of-type > .wbupdate-bar { display: none; }
 .wbupdate[data-wb-cont-next="1"] > .wbupdate-topic:last-of-type { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-
-@media (scripting: enabled) { .centries[data-wb-init="1"] { visibility: hidden; } }
