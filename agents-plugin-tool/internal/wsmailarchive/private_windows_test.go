@@ -109,7 +109,7 @@ func TestOpenWindowsSpecialPathAdoption(t *testing.T) {
 
 // TestCreateDraftUploadSpoolWindowsOwnerOnly verifies the spool carries
 // its protected owner-only DACL from creation even inside a controlled
-// subfolder whose own DACL broadly grants Everyone full access with
+// subfolder whose own DACL broadly grants Everyone read access with
 // inheritable ACEs: the spool must not inherit the parent's broader
 // permissions (the os.CreateTemp-on-Windows failure this guards), and
 // the DACL is checked while the spool handle is still open. The folder
@@ -123,11 +123,11 @@ func TestCreateDraftUploadSpoolWindowsOwnerOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Broader inheritable parent DACL: Everyone (WD) plus the current
-	// user, full access, object+container inheritable. A spool created
+	// Everyone (WD) gets read access, and the current user gets full
+	// access. Both grants apply to child files and folders. A spool created
 	// by plain path inheritance would pick these ACEs up.
 	broad, err := windows.SecurityDescriptorFromString(
-		"D:P(A;;OICI;FA;;;WD)(A;;OICI;FA;;;" + user.User.Sid.String() + ")")
+		"D:P(A;OICI;FR;;;WD)(A;OICI;FA;;;" + user.User.Sid.String() + ")")
 	if err != nil {
 		t.Fatalf("broad parent descriptor: %v", err)
 	}
