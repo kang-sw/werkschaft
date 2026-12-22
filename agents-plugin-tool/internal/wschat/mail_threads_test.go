@@ -45,6 +45,14 @@ func TestMailThreadsGroupingFiltersAndPagination(t *testing.T) {
 	if got := byID["t1"]; got.MessageCount != 3 || got.UnreadCount != 1 {
 		t.Fatalf("t1 summary=%+v", got)
 	}
+	// Thread-any derivation: a3 is the ranked-latest (representative)
+	// message, a2 (middle) carries the star, and no message is deleted.
+	if got := byID["t1"]; got.LatestExtMsgID != "a3" || !got.IsStarred || got.ServerState != "live" {
+		t.Fatalf("t1 latest/star/state=%+v, want a3/starred/live", got)
+	}
+	if got := byID["t2"]; got.LatestExtMsgID != "b1" || got.IsStarred || got.ServerState != "live" {
+		t.Fatalf("t2 latest/star/state=%+v, want b1/unstarred/live", got)
+	}
 	if got := byID["t2"]; got.MessageCount != 1 {
 		t.Fatalf("t2 summary=%+v", got)
 	}
@@ -82,6 +90,46 @@ func TestMailThreadsGroupingFiltersAndPagination(t *testing.T) {
 	}
 	if second.Threads[0].ThreadID == first.Threads[0].ThreadID {
 		t.Fatalf("pagination overlapped on %s", first.Threads[0].ThreadID)
+	}
+}
+
+// TestMailThreadSummaryStorageStateDerivation covers the mixed
+// server-state cases at the service projection: all-deleted reads
+// deleted_on_server, a deleted+live mix reads live.
+func TestMailThreadSummaryStorageStateDerivation(t *testing.T) {
+	fx := newMailTriageFixture(t)
+	ctx := context.Background()
+
+	g1 := fx.seed(t, "inbox", "inbox", "g1", 100)
+	g1.ThreadRootID = "gone"
+	g1.ServerDeletedAt = "2023-11-15T00:00:00.000000000Z"
+	putArchiveMail(t, fx.archive, g1)
+	g2 := fx.seed(t, "inbox", "inbox", "g2", 200)
+	g2.ThreadRootID = "gone"
+	g2.ServerDeletedAt = "2023-11-15T00:00:00.000000000Z"
+	putArchiveMail(t, fx.archive, g2)
+
+	m1 := fx.seed(t, "inbox", "inbox", "x1", 300)
+	m1.ThreadRootID = "mixed"
+	m1.ServerDeletedAt = "2023-11-15T00:00:00.000000000Z"
+	putArchiveMail(t, fx.archive, m1)
+	m2 := fx.seed(t, "inbox", "inbox", "x2", 400)
+	m2.ThreadRootID = "mixed"
+	putArchiveMail(t, fx.archive, m2)
+
+	page, err := fx.svc.MailThreads(ctx, threadQuery())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]MailThreadSummary{}
+	for _, th := range page.Threads {
+		byID[th.ThreadID] = th
+	}
+	if got := byID["gone"]; got.LatestExtMsgID != "g2" || got.ServerState != "deleted_on_server" {
+		t.Fatalf("gone summary=%+v, want latest g2 deleted_on_server", got)
+	}
+	if got := byID["mixed"]; got.LatestExtMsgID != "x2" || got.ServerState != "live" {
+		t.Fatalf("mixed summary=%+v, want latest x2 live", got)
 	}
 }
 
