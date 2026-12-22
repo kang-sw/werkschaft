@@ -1017,7 +1017,7 @@
     "name": "fs.read"
   },
   {
-    "description": "Skip binaries and .git. Direct text: 100 matches (max 1000) in 4 KiB. Git ignore rules apply by default. Scan caps can truncate JSON without next_offset. Narrow path/glob or use git.search when listed. See ws/doc for limits.",
+    "description": "Skip binaries and .git. Direct text defaults to 100 matches (max 1000) in 4 KiB. Git ignore rules apply. Scan caps may truncate JSON without next_offset. Narrow path/glob or use git.search if listed. See ws/doc for limits.",
     "inputSchema": {
       "properties": {
         "after": {
