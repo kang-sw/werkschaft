@@ -3433,7 +3433,11 @@ authority. On restart, in-place reuse requires `startChild` to prove the same
 `(coreGenID, tenantID, pid)` tuple and immutable policy/hello inputs (URL, harness,
 cwd, env except `EnvPiToken`, and cached policy/`fileWrites` fields) with a fresh
 forwarding capability. Tool access resumes only after successful session open.
-Terminal exits void the entry. Only a mismatched later launch creates a fresh one.
+Terminal exits void the entry. A periodic runner sweep (`sweepDeadParkedMCP`) also
+voids parked entries after detecting physical host exit and clears their stored
+MCP fields while preserving resumability. A positive live-PID check never
+substitutes for full tuple verification on wake, and fresh credentials are used
+after mismatch or retirement.
 
 Who uses it (`internal/wsagent/mcp_session.go`): a hosted Claude process the
 runner starts while it knows its daemon endpoint. Every start draws a new
