@@ -2,6 +2,9 @@ package acpshard
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -286,6 +289,338 @@ func buildLiveSlotEnv(base []string) []string {
 	return append(out, agyForceFileEnv+"=1")
 }
 
+// expectedLiveMCPServerName independently recomputes the deterministic
+// per-conversation shard alias from reply_id (never calls router code):
+// "ws_" + hex(SHA-256("ws-acp-mcp-alias-v1:"+replyID)[:4]).
+func expectedLiveMCPServerName(replyID string) string {
+	sum := sha256.Sum256([]byte("ws-acp-mcp-alias-v1:" + replyID))
+	return "ws_" + hex.EncodeToString(sum[:4])
+}
+
+func liveReplySession(t *testing.T, replyID string) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(map[string]string{"reply_id": replyID})
+	if err != nil {
+		t.Fatalf("marshal live reply session: %v", err)
+	}
+	return raw
+}
+
+// liveWireEvent is a sanitized physical-wire observation: method, session
+// id, MCP server names/URLs (loopback port only, never headers), routed
+// ServerName fields and tool names. Authorization values are never stored,
+// so snapshots are safe to scan for synthetic-secret leakage.
+type liveWireEvent struct {
+	gen         int
+	method      string
+	sessionID   string
+	mcpServers  []liveMCPServerRef
+	serverNames []string
+	toolNames   []string
+}
+
+type liveMCPServerRef struct {
+	name string
+	url  string
+}
+
+type liveWireObserver struct {
+	mu       sync.Mutex
+	nextGen  int
+	outbound []liveWireEvent
+	inbound  []liveWireEvent
+}
+
+func (o *liveWireObserver) snapshot() ([]liveWireEvent, []liveWireEvent) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.outbound), slices.Clone(o.inbound)
+}
+
+func (o *liveWireObserver) assertNoSecrets(t *testing.T, secrets ...string) {
+	t.Helper()
+	out, in := o.snapshot()
+	text := fmt.Sprintf("%+v %+v", out, in)
+	for i, secret := range secrets {
+		if secret != "" && strings.Contains(text, secret) {
+			t.Fatalf("physical wire observer leaked synthetic secret #%d", i)
+		}
+	}
+}
+
+func liveBlobServerName(raw json.RawMessage) string {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return ""
+	}
+	var blob struct {
+		ServerName string `json:"ServerName"`
+	}
+	if json.Unmarshal(raw, &blob) != nil {
+		return ""
+	}
+	return blob.ServerName
+}
+
+func parseLiveWireEvent(gen int, line []byte) (liveWireEvent, bool) {
+	var msg struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if json.Unmarshal(line, &msg) != nil || msg.Method == "" {
+		return liveWireEvent{}, false
+	}
+	var params struct {
+		SessionID  string `json:"sessionId"`
+		MCPServers []struct {
+			Name string `json:"name"`
+			URL  string `json:"url"`
+		} `json:"mcpServers"`
+		ToolCall *struct {
+			Name     string          `json:"name"`
+			Title    string          `json:"title"`
+			Args     json.RawMessage `json:"args"`
+			RawInput json.RawMessage `json:"rawInput"`
+		} `json:"toolCall"`
+		Update *struct {
+			Name     string          `json:"name"`
+			Title    string          `json:"title"`
+			Args     json.RawMessage `json:"args"`
+			RawInput json.RawMessage `json:"rawInput"`
+		} `json:"update"`
+	}
+	_ = json.Unmarshal(msg.Params, &params)
+	ev := liveWireEvent{gen: gen, method: msg.Method, sessionID: params.SessionID}
+	for _, s := range params.MCPServers {
+		ev.mcpServers = append(ev.mcpServers, liveMCPServerRef{name: s.Name, url: s.URL})
+	}
+	addBlob := func(raw json.RawMessage) {
+		if name := liveBlobServerName(raw); name != "" {
+			ev.serverNames = append(ev.serverNames, name)
+		}
+	}
+	addName := func(name, title string) {
+		switch {
+		case name != "":
+			ev.toolNames = append(ev.toolNames, name)
+		case strings.HasPrefix(title, "mcp_"):
+			ev.toolNames = append(ev.toolNames, title)
+		}
+	}
+	if params.ToolCall != nil {
+		addBlob(params.ToolCall.Args)
+		addBlob(params.ToolCall.RawInput)
+		addName(params.ToolCall.Name, params.ToolCall.Title)
+	}
+	if params.Update != nil {
+		addBlob(params.Update.Args)
+		addBlob(params.Update.RawInput)
+		addName(params.Update.Name, params.Update.Title)
+	}
+	return ev, true
+}
+
+func (o *liveWireObserver) record(gen int, outbound bool, line []byte) {
+	ev, ok := parseLiveWireEvent(gen, line)
+	if !ok {
+		return
+	}
+	o.mu.Lock()
+	if outbound {
+		o.outbound = append(o.outbound, ev)
+	} else {
+		o.inbound = append(o.inbound, ev)
+	}
+	o.mu.Unlock()
+}
+
+type liveLineSplitter struct {
+	buf []byte
+}
+
+func (s *liveLineSplitter) feed(p []byte, emit func([]byte)) {
+	s.buf = append(s.buf, p...)
+	for {
+		i := bytes.IndexByte(s.buf, '\n')
+		if i < 0 {
+			return
+		}
+		line := bytes.TrimRight(s.buf[:i], "\r")
+		s.buf = s.buf[i+1:]
+		emit(line)
+	}
+}
+
+func (s *liveLineSplitter) flush(emit func([]byte)) {
+	if len(bytes.TrimSpace(s.buf)) > 0 {
+		emit(bytes.TrimRight(s.buf, "\r"))
+	}
+	s.buf = nil
+}
+
+// liveObservedStarter wraps the native starter so tests observe the actual
+// physical process stdin/stdout wire of a shard host: outbound lines are
+// what agy receives (rewritten mcpServers names), inbound lines are what
+// agy emits (permission/update alias usage). One starter per host gives
+// each physical process its own generation.
+type liveObservedStarter struct {
+	inner wsholdergo.Starter
+	obs   *liveWireObserver
+	gen   int
+}
+
+func newLiveObservedStarter(obs *liveWireObserver, inner wsholdergo.Starter) *liveObservedStarter {
+	obs.mu.Lock()
+	obs.nextGen++
+	gen := obs.nextGen
+	obs.mu.Unlock()
+	return &liveObservedStarter{inner: inner, obs: obs, gen: gen}
+}
+
+func (s *liveObservedStarter) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (wsholdergo.Process, error) {
+	proc, err := s.inner.Start(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	return &liveObservedProcess{proc: proc, obs: s.obs, gen: s.gen}, nil
+}
+
+type liveObservedProcess struct {
+	proc wsholdergo.Process
+	obs  *liveWireObserver
+	gen  int
+
+	stdinOnce  sync.Once
+	stdin      io.WriteCloser
+	stdoutOnce sync.Once
+	stdout     io.ReadCloser
+}
+
+func (p *liveObservedProcess) PID() int { return p.proc.PID() }
+
+func (p *liveObservedProcess) Stdin() io.WriteCloser {
+	p.stdinOnce.Do(func() {
+		p.stdin = &liveObservedWriter{w: p.proc.Stdin(), obs: p.obs, gen: p.gen}
+	})
+	return p.stdin
+}
+
+func (p *liveObservedProcess) Stdout() io.ReadCloser {
+	p.stdoutOnce.Do(func() {
+		p.stdout = &liveObservedReader{r: p.proc.Stdout(), obs: p.obs, gen: p.gen}
+	})
+	return p.stdout
+}
+
+func (p *liveObservedProcess) Stderr() io.ReadCloser { return p.proc.Stderr() }
+func (p *liveObservedProcess) Wait() wsholdergo.ExitStatus {
+	return p.proc.Wait()
+}
+func (p *liveObservedProcess) SignalTree(signal string) error {
+	return p.proc.SignalTree(signal)
+}
+func (p *liveObservedProcess) Close() error { return p.proc.Close() }
+
+type liveObservedWriter struct {
+	w     io.WriteCloser
+	obs   *liveWireObserver
+	gen   int
+	split liveLineSplitter
+}
+
+func (w *liveObservedWriter) Write(p []byte) (int, error) {
+	n, err := w.w.Write(p)
+	if n > 0 {
+		w.split.feed(p[:n], func(line []byte) { w.obs.record(w.gen, true, line) })
+	}
+	return n, err
+}
+
+func (w *liveObservedWriter) Close() error {
+	w.split.flush(func(line []byte) { w.obs.record(w.gen, true, line) })
+	return w.w.Close()
+}
+
+type liveObservedReader struct {
+	r     io.ReadCloser
+	obs   *liveWireObserver
+	gen   int
+	split liveLineSplitter
+}
+
+func (r *liveObservedReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		r.split.feed(p[:n], func(line []byte) { r.obs.record(r.gen, false, line) })
+	}
+	return n, err
+}
+
+func (r *liveObservedReader) Close() error {
+	r.split.flush(func(line []byte) { r.obs.record(r.gen, false, line) })
+	return r.r.Close()
+}
+
+// assertLiveOutboundAlias proves the physical session/new|resume wire
+// registered epURL under exactly wantAlias (never canonical "ws").
+func assertLiveOutboundAlias(t *testing.T, obs *liveWireObserver, method, epURL, wantAlias string) {
+	t.Helper()
+	out, _ := obs.snapshot()
+	found := false
+	for _, ev := range out {
+		if ev.method != method {
+			continue
+		}
+		for _, srv := range ev.mcpServers {
+			if srv.url != epURL {
+				continue
+			}
+			if srv.name != wantAlias {
+				t.Fatalf("physical %s wire registered endpoint as %q, want exact derived alias %q", method, srv.name, wantAlias)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no physical %s wire event registered the endpoint (want exact alias %q)", method, wantAlias)
+	}
+	t.Logf("alias evidence outbound method=%s alias=%s endpoint_match=true", method, wantAlias)
+}
+
+// assertLiveInboundAlias proves agy itself used the exact derived alias
+// for sid on the physical inbound wire (permission toolCall and/or
+// session/update ServerName or mcp_<alias>_* tool name), and never the
+// canonical name host-side for that session.
+func assertLiveInboundAlias(t *testing.T, obs *liveWireObserver, sid, wantAlias string) {
+	t.Helper()
+	_, in := obs.snapshot()
+	seen := false
+	for _, ev := range in {
+		if ev.sessionID != sid {
+			continue
+		}
+		for _, name := range ev.serverNames {
+			if name == wantAlias {
+				seen = true
+			}
+			if name != wantAlias {
+				t.Fatalf("physical inbound ServerName for session = %q, want exact alias %q (method=%s)", name, wantAlias, ev.method)
+			}
+		}
+		for _, name := range ev.toolNames {
+			if strings.HasPrefix(name, "mcp_"+wantAlias+"_") {
+				seen = true
+			}
+			if strings.HasPrefix(name, "mcp_") && !strings.HasPrefix(name, "mcp_"+wantAlias+"_") {
+				t.Fatalf("physical inbound tool name for session = %q, want mcp_<alias>_* form (method=%s)", name, ev.method)
+			}
+		}
+	}
+	if !seen {
+		t.Fatalf("no physical inbound alias usage observed for session (want %q in permission/update)", wantAlias)
+	}
+	t.Logf("alias evidence inbound session_alias_used=true alias=%s", wantAlias)
+}
+
 func matchChildResponseEvent(t *testing.T, label string, ev childLineEvent, wantKey string) map[string]any {
 	t.Helper()
 	if ev.eof || ev.err != nil {
@@ -390,6 +725,12 @@ func TestMuxLiveIsolation(t *testing.T) {
 		}
 	}
 
+	reply1 := "live-isolation-reply-1-" + randomLiveHex(t, 8)
+	reply2 := "live-isolation-reply-2-" + randomLiveHex(t, 8)
+	alias1 := expectedLiveMCPServerName(reply1)
+	alias2 := expectedLiveMCPServerName(reply2)
+	obs := &liveWireObserver{}
+
 	// Register HTTP endpoints and host cleanup before starting processes so LIFO
 	// cleanup closes children -> host -> HTTP endpoints before TempDir removal.
 	ep1 := newSyntheticMCPEndpoint(t, "synthetic-ws-token-1", "probe_worker_one")
@@ -402,7 +743,7 @@ func TestMuxLiveIsolation(t *testing.T) {
 	ep2.armLiveCheck()
 
 	diag := &syncDiagBuffer{}
-	host := New(wsholdergo.NativeStarter(), neutralDir, diag).(*Host)
+	host := New(newLiveObservedStarter(obs, wsholdergo.NativeStarter()), neutralDir, diag).(*Host)
 	t.Cleanup(func() {
 		if err := host.CloseHost(); err != nil {
 			t.Errorf("CloseHost failed: %v", err)
@@ -419,12 +760,14 @@ func TestMuxLiveIsolation(t *testing.T) {
 		vp  wsholdergo.Process
 		err error
 	}
-	startWorker := func(childID, cwd string) <-chan startResult {
+	startWorker := func(childID, cwd, replyID string) <-chan startResult {
+		session := liveReplySession(t, replyID)
 		ch := make(chan startResult, 1)
 		go func() {
 			vp, err := host.Start(ctx, wsholdergo.SpawnSpec{
 				ChildID: childID,
 				Kind:    "worker",
+				Session: session,
 				Cwd:     cwd,
 				Argv:    argv,
 				Env:     slices.Clone(env),
@@ -434,8 +777,8 @@ func TestMuxLiveIsolation(t *testing.T) {
 		return ch
 	}
 
-	s1Ch := startWorker("live-w1", cwd1)
-	s2Ch := startWorker("live-w2", cwd2)
+	s1Ch := startWorker("live-w1", cwd1, reply1)
+	s2Ch := startWorker("live-w2", cwd2, reply2)
 	var s1, s2 startResult
 	var got1, got2 bool
 	startTimer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
@@ -570,6 +913,13 @@ func TestMuxLiveIsolation(t *testing.T) {
 		return ok1 && ok2, fmt.Sprintf("ep1=(%s) ep2=(%s)", st1, st2)
 	})
 
+	assertLiveOutboundAlias(t, obs, "session/new", ep1.url(), alias1)
+	assertLiveOutboundAlias(t, obs, "session/new", ep2.url(), alias2)
+	if alias1 == alias2 {
+		t.Fatalf("distinct reply_ids derived colliding aliases %q", alias1)
+	}
+	t.Logf("alias evidence isolation alias1=%s alias2_distinct=true", alias1)
+
 	// Stop worker 1 cleanly via stdin EOF and verify worker 2 stays alive on the same OS PID.
 	if err := vp1.Stdin().Close(); err != nil {
 		t.Fatalf("vp1.Stdin().Close failed: %v", err)
@@ -608,6 +958,7 @@ func TestMuxLiveIsolation(t *testing.T) {
 		t.Fatalf("vp2 exit status = %+v, want Code 0", st2)
 	}
 
+	obs.assertNoSecrets(t, ep1.token, ep2.token)
 	for label, ep := range map[string]*syntheticMCPEndpoint{"ep1": ep1, "ep2": ep2} {
 		ep.mu.Lock()
 		rejects := ep.liveAuthRejects
