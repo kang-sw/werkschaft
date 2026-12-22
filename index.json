@@ -415,7 +415,14 @@
       "registered_at": "2026-12-18T06:30:51Z"
     },
     "261218-feat-vanilla-mode-tool-hiding-slim-manual-and-context": {
-      "registered_at": "2026-12-18T06:30:39Z"
+      "registered_at": "2026-12-18T06:30:39Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-22T11:30:16Z"
+      }
     },
     "261218-feat-workflow-mode-page0-tutorial-hub-settings-and-tier-ui": {
       "registered_at": "2026-12-18T06:30:57Z"
