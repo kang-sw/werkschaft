@@ -27,6 +27,13 @@ const manualsAuthoringGuidancePlain = "Shared project procedures (build, deploy,
 	"`summary:` frontmatter. Keep machine-local details (credentials, IPs, hostnames)\n" +
 	"out of shared manuals — write them to a sibling `*.local.md`."
 
+// manualsAuthoringGuidanceVanilla is the guidance for a vanilla-mode
+// session: shared team procedures, with no tracked/Git framing.
+const manualsAuthoringGuidanceVanilla = "Shared team procedures and guides live here: one markdown\n" +
+	"file per procedure under `ai-docs/manuals/`, each opening with a one-line\n" +
+	"`summary:` frontmatter. Keep machine-local details (credentials, IPs, hostnames)\n" +
+	"out of shared manuals — write them to a sibling `*.local.md`."
+
 // computeManuals computes the always-on ambient "# Manuals" block: the header,
 // the fixed manualsAuthoringGuidance paragraph, then one line per manual under
 // ai-docs/manuals/ (or a "- (none yet)" placeholder when none exist yet). The
@@ -53,6 +60,12 @@ func computeManuals(root string) string {
 
 // computeManualsFor is computeManuals with the plain-folder guidance variant.
 func computeManualsFor(root string, plain bool) string {
+	return computeManualsForVariant(root, plain, false)
+}
+
+// computeManualsForVariant is computeManualsFor with the vanilla-mode
+// guidance variant, which takes precedence over the plain-folder one.
+func computeManualsForVariant(root string, plain, vanilla bool) string {
 	manuals, err := wsdoc.ManualsList(root)
 	if err != nil {
 		return ""
@@ -60,7 +73,9 @@ func computeManualsFor(root string, plain bool) string {
 
 	var sb strings.Builder
 	sb.WriteString("# Manuals\n")
-	if plain {
+	if vanilla {
+		sb.WriteString(manualsAuthoringGuidanceVanilla)
+	} else if plain {
 		sb.WriteString(manualsAuthoringGuidancePlain)
 	} else {
 		sb.WriteString(manualsAuthoringGuidance)

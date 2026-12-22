@@ -22,6 +22,24 @@ const projectModePlain = "plain"
 // carries; the shipped playbooks branch on it.
 const projectModePlainLine = "project_mode: " + projectModePlain + " (this folder is not a Git repository: skip branch, commit, merge, worktree, and review-watermark steps; edits/ticket moves stay on disk uncommitted; git.* and worktree.* answer unsupported; /lead-review and /lead-ship require Git; `git init` enables them in place, keeping notes, tickets, and sessions)"
 
+// projectModePlainShortLine is the vanilla Session State line for a
+// plain folder: the bare value, with none of the Git/ticket guidance the
+// wsflow line carries.
+const projectModePlainShortLine = "project_mode: " + projectModePlain
+
+// withProjectModeForMode is withProjectMode for this connection's mode:
+// vanilla renders the short plain line, wsflow the full guidance line.
+func (s *Server) withProjectModeForMode(state string, plain bool) string {
+	if !plain || !s.vanillaManual() {
+		return withProjectMode(state, plain)
+	}
+	const heading = "## Session State\n"
+	if !strings.HasPrefix(state, heading) {
+		return projectModePlainShortLine + "\n\n" + state
+	}
+	return heading + projectModePlainShortLine + "\n" + state[len(heading):]
+}
+
 // withProjectMode inserts the project_mode line right under the Session State
 // heading for a plain-folder session; a Git session's state is unchanged.
 func withProjectMode(state string, plain bool) string {

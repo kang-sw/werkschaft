@@ -228,6 +228,13 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		if daemonAgents && name == workflowManualPlaybookName {
 			target = ""
 		}
+		if name == workflowManualPlaybookName && s.vanillaManual() {
+			prefer, err := workflowPreferSubagentEnabled(configOpts)
+			if err != nil {
+				return wsrsrc.LoadedPlaybook{}, fmt.Errorf("resolve %s: %w", wsconfig.ItemWorkflowPreferSubagent, err)
+			}
+			return wsrsrc.LoadPartsFS(rsrcRoot, name, target, profile, nil, vanillaManualParts(prefer), adaptVanillaManualPart)
+		}
 		return wsrsrc.LoadFS(rsrcRoot, name, target, profile, nil)
 	}
 	var inlineSize string
@@ -319,7 +326,9 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 	if err != nil {
 		return "", "", err
 	}
-	if leadPolicyActive && name == workflowManualPlaybookName {
+	// The native/spawn-only rewrites patch legacy manual sentences; the
+	// vanilla parts already state their delegation and tier wording.
+	if leadPolicyActive && name == workflowManualPlaybookName && !s.vanillaManual() {
 		if nativeFirst {
 			body = nativeFirstManual(body, s.runtimeNamespace())
 		} else {
@@ -367,6 +376,13 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 			}
 			body = playbookCredential(childKey, keyUse) + body
 		}
+	}
+
+	// Mode blocks resolve before override markers and product-mode
+	// selection, on the substituted body.
+	body, err = selectModeBlocks(body, s.workflowMode().ManualVariant)
+	if err != nil {
+		return "", "", err
 	}
 
 	// Override-marker pass: runs before product-mode selection so that override
