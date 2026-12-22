@@ -229,7 +229,9 @@ func (c *conv) rolloutResolver(rec Record) wsconfig.Resolver {
 		}
 	}
 	reader, _ := c.r.opts.Keys.(wsconfig.SessionReader)
-	return wsconfig.NewResolver(cfg, nil, reader, nil)
+	// Single-key additive builtin: only the Codex multiplexer switch
+	// defaults on here; every other rollout key keeps its unset value.
+	return wsconfig.NewResolver(cfg, map[string]string{wsconfig.ItemCodexAppServerMultiplexer: "true"}, reader, nil)
 }
 
 // errExecNotBound refuses a fresh process start before the daemon bound its
