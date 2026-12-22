@@ -201,20 +201,25 @@ func (r *Runner) attachMCP(id, token string, env map[string]string, cwd string, 
 	session := &MCPSession{URL: url, Token: token}
 	// A parked retained entry is never voided or overwritten here: the
 	// launch stages its policy on a provisional entry and selection
-	// happens after startChild proves the physical host (agy.go).
+	// happens after startChild proves the physical host (agy.go). Staging
+	// requires the newly created token to be retention-eligible as well
+	// (its binding is set); a launch under a backend that declares no
+	// retention falls through, so the void below retires the parked
+	// candidate instead of staging a provisional entry for it.
 	if candidate := r.mcpTokens[r.mcpTokenOf[id]]; !restore && candidate != nil &&
 		candidate.state == mcpAdmitParked && candidate.binding != nil && candidate.staged == nil &&
 		r.recordedMCPTokenLocked(id) == candidate.token {
-		t := newToken()
-		t.candidate = candidate
-		candidate.staged = t
-		r.mcpTokens[token] = t
-		session.Connected = t.connected
-		session.Started = r.startedFunc(t, token, knownPID, harness)
-		session.finalizeRecycle = func(holderID string, pid int, harnessEnv []string) bool {
-			return r.finalizeWorkerMCPSession(session, holderID, pid, harnessEnv)
+		if t := newToken(); t.binding != nil {
+			t.candidate = candidate
+			candidate.staged = t
+			r.mcpTokens[token] = t
+			session.Connected = t.connected
+			session.Started = r.startedFunc(t, token, knownPID, harness)
+			session.finalizeRecycle = func(holderID string, pid int, harnessEnv []string) bool {
+				return r.finalizeWorkerMCPSession(session, holderID, pid, harnessEnv)
+			}
+			return session
 		}
-		return session
 	}
 	r.voidMCPLocked(id)
 	t := newToken()
@@ -357,25 +362,20 @@ type fileCallApprover interface {
 
 // mcpFileWrites supplies the live reach shared by external and durable workers.
 // Authority and recorder policy are installed separately for each process kind.
-// The grants closure resolves the current conversation by id at call time,
-// so it holds no conv: a parked entry outlives its conv's eviction and the
-// same closure serves the rehydrated conversation, failing closed (empty)
-// while no conv is resident.
+// The grants closure captures only the runner, the conversation id and the
+// conversation's immutable directory (never the conv or the whole record):
+// liveCapabilityGrants resolves the in-memory grants for that id/dir, so a
+// binding works whether or not its conv is registered in r.convs, and a
+// parked entry keeps resolving against the same id/dir after eviction.
 func (c *conv) mcpFileWrites(t *mcpToken, rec Record) *wsfs.FileWriteSession {
-	r := c.r
+	r, id, dir := c.r, rec.ReplyID, c.dir
 	return &wsfs.FileWriteSession{Grants: func() wsfs.CapabilityGrants {
 		select {
 		case <-t.void:
 			return wsfs.CapabilityGrants{}
 		default:
 		}
-		r.mu.Lock()
-		current := r.convs[rec.ReplyID]
-		r.mu.Unlock()
-		if current == nil {
-			return wsfs.CapabilityGrants{}
-		}
-		return r.liveCapabilityGrants(rec.ReplyID, current.dir)
+		return r.liveCapabilityGrants(id, dir)
 	}}
 }
 

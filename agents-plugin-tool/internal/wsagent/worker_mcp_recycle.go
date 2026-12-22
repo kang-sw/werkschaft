@@ -359,6 +359,13 @@ func (c *conv) tryWorkerMCPPark(reason string) (parked *mcpToken, busy bool) {
 	return t, false
 }
 
+// mcpForwarding reports whether t's binding carries forwarding
+// credentials. Reuse requires the same forwarding role on the parked
+// candidate and the staged entry: a changed role cannot reuse.
+func mcpForwarding(t *mcpToken) bool {
+	return t.binding != nil && t.binding.Credentials != nil
+}
+
 // finalizeWorkerMCPSession runs after startChild exposed the physical
 // host, before Started or any credentials are sent. The hub identity is
 // read before Runner.mu is taken, and the actual PID startChild reported
@@ -395,6 +402,8 @@ func (r *Runner) finalizeWorkerMCPSession(session *MCPSession, holderID string, 
 	match := false
 	if proven && candidate.binding != nil && candidate.tupleOK && tuple == candidate.tuple &&
 		candidate.state == mcpAdmitParked && candidate.snapshotOK &&
+		(candidate.fileWrites != nil) == (staged.fileWrites != nil) &&
+		mcpForwarding(candidate) == mcpForwarding(staged) &&
 		r.mcpTokenOf[staged.id] == candidate.token {
 		routerExplore := false
 		if conv := r.convs[staged.id]; conv != nil {
@@ -408,27 +417,11 @@ func (r *Runner) finalizeWorkerMCPSession(session *MCPSession, holderID string, 
 	if match {
 		delete(r.mcpTokens, staged.token)
 		close(staged.void)
-		// Rebind the candidate to the staged launch's selected policy
-		// before Started: static marks copy by value (slices cloned, never
-		// shared with the discarded staged entry) and FileWrites keeps
-		// the staged statics with a Grants closure over the candidate
-		// token, so eviction and void checks follow the live entry.
-		candidate.cutover = staged.cutover
-		candidate.nativeReadsRemoved = staged.nativeReadsRemoved
-		candidate.extChatAccess = slices.Clone(staged.extChatAccess)
-		candidate.convHistoryAccess = staged.convHistoryAccess
-		candidate.computerUseAccess = staged.computerUseAccess
-		candidate.dashboardControlAccess = staged.dashboardControlAccess
-		if staged.fileWrites != nil {
-			fw := *staged.fileWrites
-			if conv := r.convs[staged.id]; conv != nil {
-				conv.mu.Lock()
-				recCopy := conv.rec
-				conv.mu.Unlock()
-				fw.Grants = conv.mcpFileWrites(candidate, recCopy).Grants
-			}
-			candidate.fileWrites = &fw
-		}
+		// Exact policy and tuple match: keep the candidate's own marks
+		// and fileWrites untouched. Snapshot equality already proves the
+		// marks the same, and the cached HTTP session holds the
+		// candidate's fileWrites pointer, so overwriting either with the
+		// staged entry's equal copies would break the in-place reuse.
 		session.Token, session.URL, session.Connected = candidate.token, candidate.url, candidate.connected
 		session.activateRecycle = func() bool {
 			return r.activateWorkerMCPSession(candidate)

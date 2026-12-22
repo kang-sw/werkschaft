@@ -563,6 +563,17 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 			spec.MCPSession = c.r.attachMCP(rec.ReplyID, "", env, rec.workDir(), 0, rec.Backend)
 		}
 	}
+	if !attach && c.silent == nil && spec.MCPSession == nil {
+		// No hosted MCP session this launch (no tool surface, or a backend
+		// without WorkerHTTPMCP, so attachMCP never ran): retire a stale
+		// parked bearer and its persisted metadata instead of leaving them
+		// resolvable. forgetMCP never touches Capability, so a capability
+		// issued above for the standalone MCP command stays valid.
+		if c.r.voidParkedMCP(rec.ReplyID) || rec.MCPToken != "" {
+			c.update(func(stored *Record) { stored.forgetMCP() })
+			rec.forgetMCP()
+		}
+	}
 	if !attach && !durable && c.silent == nil && (spec.MCPSession != nil || rec.Capability != "") {
 		// A failed launch after this point must not leak its staged
 		// provisional entry, park its retained candidate across a
