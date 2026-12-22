@@ -786,7 +786,12 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		}
 		// A worker now connects through the launcher too. Its capability
 		// token, not a lead runner handle, scopes its nested pi.* calls.
-		if strings.TrimSpace(hello.Env[wsagent.EnvPiToken]) == "" {
+		// A forwarding-bound worker whose hello snapshot lost that token
+		// still scopes through its binding's per-call credentials, so it
+		// never receives the lead runner handle either; a launcher hello
+		// (no binding) keeps the legacy grant below.
+		forwardingBound := hello.WorkerMCP != nil && hello.WorkerMCP.Credentials != nil
+		if strings.TrimSpace(hello.Env[wsagent.EnvPiToken]) == "" && !forwardingBound {
 			opts.Agents = h.agents
 		}
 	}

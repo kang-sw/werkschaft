@@ -65,13 +65,17 @@ func (s *Server) workerForward() (token, endpoint string, ok bool) {
 // (Credentials present only for forwarding workers), so discovery keeps
 // listing the tools while the current credential is momentarily
 // unavailable; each actual forwarded call re-checks Credentials and
-// fails closed instead.
+// fails closed instead. A forwarding binding wins over any agents
+// handle present on this server: a bound worker forwards on its own
+// credential (or fails closed) and never falls back to a lead runner.
+// A bound worker without Credentials likewise never revives the hello's
+// environment snapshot below.
 func (s *Server) workerForwards() bool {
-	if s.agents != nil {
-		return false
-	}
 	if s.workerMCP != nil {
 		return s.workerMCP.Credentials != nil
+	}
+	if s.agents != nil {
+		return false
 	}
 	_, _, ok := s.workerForward()
 	return ok
