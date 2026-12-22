@@ -70,7 +70,11 @@ func (s *Server) sidecarLeadPrompt(key string) bool {
 }
 
 func (s *Server) executeGuide(root fs.FS) (string, error) {
-	guide, err := wsrsrc.LoadPartFS(root, workflowManualPlaybookName, "whiteboard-execute")
+	part := "whiteboard-execute"
+	if s.vanillaManual() {
+		part = "vanilla-whiteboard-execute"
+	}
+	guide, err := wsrsrc.LoadPartFS(root, workflowManualPlaybookName, part)
 	if err != nil {
 		return "", fmt.Errorf("read whiteboard execute guide: %w", err)
 	}
@@ -186,6 +190,32 @@ func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardO
 			section = trackerCommandSyntax(section)
 		}
 		body = strings.TrimRight(body, "\n") + "\n\n" + section
+	}
+	// In vanilla the conditional sections are the short mode parts, not
+	// the full whiteboard/tracker playbooks; the command-syntax section
+	// above still applies, and the diagram/emoji knobs still govern.
+	if name == workflowManualPlaybookName && s.vanillaManual() {
+		if whiteboardOn {
+			section, err := s.loadVanillaManualPart(rsrcRoot, "vanilla-whiteboard")
+			if err != nil {
+				return "", err
+			}
+			if preferDiagram {
+				section = injectDiagramRule(section)
+			}
+			if logEmoji {
+				section = injectWhiteboardRule(section, whiteboardLogEmojiRule)
+			}
+			body = strings.TrimRight(body, "\n") + "\n\n" + section
+		}
+		if trackerOn {
+			section, err := s.loadVanillaManualPart(rsrcRoot, "vanilla-tracker")
+			if err != nil {
+				return "", err
+			}
+			body = strings.TrimRight(body, "\n") + "\n\n" + section
+		}
+		return body, nil
 	}
 	body, err := applyWhiteboardVariants(s, rsrcRoot, name, body, whiteboardOn, preferDiagram, logEmoji, opts)
 	if err != nil {

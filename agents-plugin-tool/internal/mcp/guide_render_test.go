@@ -8,6 +8,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdoc"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
@@ -16,7 +17,9 @@ func TestGuideRenderContracts(t *testing.T) {
 
 	root := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	resources := os.DirFS(root)
-	s := newTestServerWithHarness(t, "claude")
+	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", WorkflowMode: wsflowmode.ModeWSFlow})
+	t.Cleanup(s.Close)
+	s.observeHarness("test", "claude")
 	pb, err := wsrsrc.LoadFS(resources, "wsflow-guide", "", "", nil)
 	if err != nil {
 		t.Fatal(err)

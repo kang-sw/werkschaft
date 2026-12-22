@@ -112,6 +112,7 @@ func (s *Server) handleAgentTool(ctx context.Context, id json.RawMessage, tool s
 	caller := wsagent.LeadCaller(replyID, entry.root, s.playbookHarness(), s.sessionConfigOptions(key))
 	caller.VerifiedBackend = s.agentAdmissionBackend()
 	caller.PolicyKey = key
+	caller = s.withParentWorkflowMode(caller)
 	runner := s.agents
 	switch tool {
 	case "agent.grant", "agent.revoke":

@@ -274,7 +274,7 @@ func TestDocBoardReturnShapeFlattening(t *testing.T) {
 func TestDocReturnShapeJSONThroughHandler(t *testing.T) {
 	setupMailboxTestEnv(t)
 	t.Setenv(envAllowedTools, "")
-	s := newCallTestServer(t.TempDir())
+	s := newWSFlowDocServer(t.TempDir())
 	defer s.Close()
 	for _, name := range []string{"git.status", "doc", "do"} {
 		var got map[string]any

@@ -25,6 +25,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsdostate"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsindex"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -66,16 +67,25 @@ type Server struct {
 	auditSink                wsaudit.Sink
 	boardOwner               bool
 
-	root           string
-	version        string
-	sourceCommit   string
-	notes          *wsnote.Cache
-	noteBindings   sync.Map // session keys already bound on this connection
-	rootMu         sync.RWMutex
-	sessionHarness string
-	piDaemonAgents bool // initialize experimental capability, protected by rootMu
-	sessions       *sessionStore
-	mailbox        mailboxRuntimeState
+	// workflowModeSpec is the connection's captured workflow mode
+	// (workflow_mode.go): a trusted pin is set by NewServerWithOptions;
+	// an unpinned server resolves it once at its first workflowMode()
+	// read (workflowModePending + workflowModeOnce) and never changes it
+	// afterwards. workflowModeLaunchRoot grounds that one resolution.
+	workflowModeSpec       wsflowmode.ModeSpec
+	workflowModeOnce       sync.Once
+	workflowModePending    bool
+	workflowModeLaunchRoot string
+	root                   string
+	version                string
+	sourceCommit           string
+	notes                  *wsnote.Cache
+	noteBindings           sync.Map // session keys already bound on this connection
+	rootMu                 sync.RWMutex
+	sessionHarness         string
+	piDaemonAgents         bool // initialize experimental capability, protected by rootMu
+	sessions               *sessionStore
+	mailbox                mailboxRuntimeState
 	// mailGroups keeps fan-out audiences (mailbox_groups.go); mailLabels
 	// resolves sender labels, nil for none.
 	mailGroups   *MailGroupStore

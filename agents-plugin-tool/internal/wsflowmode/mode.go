@@ -2,6 +2,8 @@
 // workspace detection and their consumers. Keep this package stdlib-only.
 package wsflowmode
 
+import "strings"
+
 // ModeID is the string stored in the workflow.mode override.
 type ModeID string
 
@@ -42,6 +44,21 @@ type ModeSpec struct {
 	// Compatibility.
 	BuiltIn        bool
 	CompatTierNote string
+}
+
+// HidesTool only narrows the caller's existing authority. Pass the canonical
+// dotted name after resolving any harness alias. New tools in the software
+// workflow namespaces inherit the same policy on every discovery and call path.
+func (spec ModeSpec) HidesTool(name string) bool {
+	if !spec.HideSWWorkflowTools {
+		return false
+	}
+	namespace, _, dotted := strings.Cut(name, ".")
+	switch namespace {
+	case "git", "worktree", "tickets", "review":
+		return dotted
+	}
+	return name == "rationale.query" || name == "route.resolve_implement"
 }
 
 // ResolvedMode keeps the winning preference separate from workspace fallback.

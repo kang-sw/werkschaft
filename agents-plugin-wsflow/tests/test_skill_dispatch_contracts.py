@@ -1,6 +1,13 @@
 import re
+import sys
 import unittest
 from pathlib import Path
+
+TESTS_DIR = Path(__file__).resolve().parent
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
+
+from lead_workflow_manual_support import assemble_lead_workflow_manual  # noqa: E402
 
 
 SKILLS_DIR = Path(__file__).resolve().parents[1] / "skills"
@@ -50,6 +57,8 @@ RETIRED_SKILL_NAMES = (
 
 
 def playbook_source(name):
+    if name == "lead-workflow-manual":
+        return assemble_lead_workflow_manual(RSRC_DIR)
     if name in {"lead-ticket", "lead-delegate", "lead-run", "lead-review"}:
         return (RSRC_DIR / f"{name[5:]}-section.md").read_text(encoding="utf-8")
     return (RSRC_DIR / name / f"{name}.md").read_text(encoding="utf-8")
@@ -57,12 +66,16 @@ def playbook_source(name):
 
 class SkillDispatchContractsTest(unittest.TestCase):
     def test_core_flows_share_flat_manual_sections(self):
-        manual = playbook_source("lead-workflow-manual")
-        includes = manual.split("includes:\n", 1)[1].split("variables:", 1)[0]
+        raw_manual = (RSRC_DIR / "lead-workflow-manual" / "lead-workflow-manual.md").read_text(encoding="utf-8")
+        includes = raw_manual.split("includes:\n", 1)[1].split("variables:", 1)[0]
         self.assertEqual(includes.splitlines(), [
-            "  - native-spawn-binding", "  - ticket-section", "  - delegate-section",
-            "  - run-section", "  - risk-rubric", "  - review-section",
+            "  - wsflow-on-invoke", "  - user-preferences", "  - wsflow-asking-and-discussion",
+            "  - explanations", "  - spawning-helpers", "  - wsflow-tiers", "  - tier-table",
+            "  - wsflow-lookups-and-artifacts", "  - notes-and-agenda", "  - alerts-and-peers",
+            "  - wsflow-git-and-worktree", "  - native-spawn-binding", "  - ticket-section",
+            "  - delegate-section", "  - run-section", "  - risk-rubric", "  - review-section",
         ])
+        manual = playbook_source("lead-workflow-manual")
         for name in ("ticket", "delegate", "run", "review"):
             source = (RSRC_DIR / f"lead-{name}" / f"lead-{name}.md").read_text(encoding="utf-8")
             expected = f"---\nkind: print\nincludes:\n  - {name}-section\n"
@@ -600,7 +613,10 @@ class SkillDispatchContractsTest(unittest.TestCase):
 
     def test_placed_lead_bodies_carry_no_unresolved_review_marker(self):
         for skill in ("lead-workflow-manual", "lead-ticket", "lead-review", "lead-ship"):
-            text = (RSRC_DIR / skill / f"{skill}.md").read_text(encoding="utf-8")
+            if skill == "lead-workflow-manual":
+                text = playbook_source(skill)
+            else:
+                text = (RSRC_DIR / skill / f"{skill}.md").read_text(encoding="utf-8")
             self.assertNotIn("[design-review:", text, msg=skill)
 
     def test_worker_roles_and_retired_surface(self):

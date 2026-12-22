@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 4a6a7fbfeee7ff99
 sage-review-design-reviewed: 4a6a7fbfeee7ff99
+completed: 2026-12-22
 ---
 
 # Vanilla Mode: Hide 30 SW Tools, Slim Lead Manual, and Clean Initial Context
@@ -124,3 +125,14 @@ Building on Child 1's `internal/wsflowmode` registry and resolved effective mode
 **Verification boundary:**
 - `go -C agents-plugin-tool test ./internal/mcp ./internal/wsrsrc ./internal/wsagent ./internal/wsflowmode ./internal/wstestutil` (including golden, manifest, `TestTestwaitRatchet`, and `TestWindowsTestStaticGuards`; pending 261218-feat-workflow-mode-registry-and-scoped-config for `./internal/wsflowmode`).
 - `pytest agents-plugin-wsflow/tests/test_wsflow_skill_bundle.py` (or repo's standard Python test runner for `agents-plugin-wsflow/tests/`).
+
+### Result (a958578784) - 2026-12-22
+
+- The live inventory contains 180 tools. Vanilla subtracts all 31 software-workflow tools, including `review.receipt`, across discovery, both Code Mode cache keys, direct calls, `ws/call`, and `ws/do` preflight and runtime. The predicate covers future namespace members. Agentless execution restrictions remain in force.
+- Hosted sessions keep wsflow until Child 4 supplies a trusted launch pin. Unpinned standalone connections read scoped configuration once without installing watchers. Worker launches filter the final profile before projecting catalogs, environment, and approvals. The additive, deny-only `parent_workflow_mode` record field preserves the restriction across rejoin and nested spawns (compatibility Row 71, T0).
+- The manifest stays at schema 1. The legacy default, Codex, and Claude `LoadFS` byte digests matched their pre-extraction fixtures. Shared helper text lives in `spawning-helpers.md`. With optional sections enabled, Vanilla static prose measured about 12.9 KB and the paired catalog shrank by 7,480 B. The full wsflow lead catalog remained 31,990 B. Context checks covered retained manuals, notes, and session state alongside omitted software-specific banners.
+- Normal and race runs covered mcp, wsagent, wsrsrc, wsflowmode, wsconfig, wstestutil, and wspackage, including both static guards and the manifest check. Split runs and focused retries covered every outstanding case after process timeouts, Git subprocess crashes under ThreadSanitizer, and intermittent watcher, inbox, and holder timing failures. The combined runs were not uniformly green. Top-level inventories reconciled to 3,212 passes and 13 skips for MCP and 3,603 passes and 6 skips for workers. No Go data race was reported. Worker fixtures emitted 33 expected compaction and rotation warnings per complete suite.
+- Go vet and Windows amd64 test compilation passed for all seven packages. Package asset verification, the Python bundle and shipped-boundary checks passed. Python discovery ran 271 tests with five skips.
+- Temporary Go overlays exercised 31 gated names with a shared stress allowlist and again using the seven nonempty registered worker and support allowlists individually. All seven retained exactly the harmless tools their baseline exposed. The five lead registrations have empty worker lists. The committed suite retains the registry filter table and the independent four-surface tests.
+- Child 4 must carry the hosted launch pin into daemon-originated router and board launches in `wsagent/router_silent.go` when hosted leads can first select Vanilla.
+- Full independent review of `16a6121d89ba..a958578784` found no Critical or Important items. Minor notes covered Whiteboard heading depth, fixture duplication and spelling, and retaining the combined profile matrix as a future regression test.

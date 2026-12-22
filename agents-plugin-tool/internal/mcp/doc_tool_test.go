@@ -16,8 +16,20 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsfs"
 )
+
+// newWSFlowDocServer is newCallTestServer with the workflow mode pinned to
+// wsflow. Doc visibility tests contract over the full preexisting wsflow
+// catalog (git.*, worktree.*, route.*, tickets.*, ...), so a plain TempDir
+// root must not fall back to Vanilla hiding and shrink the catalog.
+func newWSFlowDocServer(root string) *Server {
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", WorkflowMode: wsflowmode.ModeWSFlow})
+	s.descriptor = connectionDescriptor{callFallback: true}
+	s.descriptorResolved = true
+	return s
+}
 
 func docJSON(t *testing.T, s *Server, key string, args map[string]any, out any) string {
 	t.Helper()
@@ -100,7 +112,7 @@ func TestDocLookupAndFilters(t *testing.T) {
 	setupMailboxTestEnv(t)
 	t.Setenv(envAllowedTools, "")
 	root := t.TempDir()
-	s := newCallTestServer(root)
+	s := newWSFlowDocServer(root)
 	defer s.Close()
 	key, err := s.sessions.mint(root, roleLead, "")
 	if err != nil {
@@ -257,7 +269,7 @@ func TestDocRoleAndPermissionVisibility(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(wsagent.EnvPermissionLevel, tc.level)
-			s := newCallTestServer(root)
+			s := newWSFlowDocServer(root)
 			defer s.Close()
 			key := ""
 			if tc.role != "" {
@@ -280,14 +292,16 @@ func TestDocAgentlessAndProfileVisibility(t *testing.T) {
 	setupMailboxTestEnv(t)
 	t.Setenv(envNoAgent, "1")
 	t.Setenv(envAllowedTools, "")
-	s := NewServer(t.TempDir(), "test")
+	// Pin wsflow (see newWSFlowDocServer): agentless/profile visibility is
+	// contracted over the full wsflow catalog, not the Vanilla subset.
+	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", WorkflowMode: wsflowmode.ModeWSFlow})
 	defer s.Close()
 	assertDocVisibility(t, s, "", "agent.spawn", false)
 	assertDocVisibility(t, s, "", "exec.run", false)
 	assertDocVisibility(t, s, "", "doc", true)
 	t.Setenv(envNoAgent, "")
 	t.Setenv(envAllowedTools, "doc,git.status")
-	profile := NewServer(t.TempDir(), "test")
+	profile := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", WorkflowMode: wsflowmode.ModeWSFlow})
 	defer profile.Close()
 	assertDocVisibility(t, profile, "", "git.status", true)
 	assertDocVisibility(t, profile, "", "git.log", false)
@@ -301,7 +315,7 @@ func TestDocCompanionVisibilityAndPhonePiggyback(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "ai-docs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s := newCallTestServer(root)
+	s := newWSFlowDocServer(root)
 	defer s.Close()
 	host := &testCompanionHost{}
 	s.companion = host
@@ -364,7 +378,7 @@ func TestDocRigStudioVisibility(t *testing.T) {
 	}
 	assertDocVisibility(t, s, key, "fs.write", true)
 	assertDocVisibility(t, s, key, "git.commit", false)
-	ordinary := newCallTestServer(root)
+	ordinary := newWSFlowDocServer(root)
 	defer ordinary.Close()
 	assertDocVisibility(t, ordinary, "", "studio.inspect", false)
 	assertDocVisibility(t, ordinary, "", "studio.materialize", false)
@@ -526,7 +540,7 @@ func checkFerruleDoc(t *testing.T, ns string) {
 	setupMailboxTestEnv(t)
 	t.Setenv(envNamespace, ns)
 	root := t.TempDir()
-	s := newCallTestServer(root)
+	s := newWSFlowDocServer(root)
 	defer s.Close()
 	key, err := s.sessions.mint(root, roleLead, "")
 	if err != nil {
@@ -664,7 +678,7 @@ func TestDocPreservesRootAdditionalPropertiesInSignature(t *testing.T) {
 	setupMailboxTestEnv(t)
 	t.Setenv(envAllowedTools, "")
 	root := t.TempDir()
-	s := newCallTestServer(root)
+	s := newWSFlowDocServer(root)
 	defer s.Close()
 	leadKey, err := s.sessions.mint(root, roleLead, "")
 	if err != nil {
@@ -860,7 +874,7 @@ func TestDocToolDirectReadOnlyExec(t *testing.T) {
 	setupMailboxTestEnv(t)
 	t.Setenv(envAllowedTools, "")
 	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
-	s := newCallTestServer(t.TempDir())
+	s := newWSFlowDocServer(t.TempDir())
 	defer s.Close()
 	s.conversation, s.execCutover = "lead", "codex"
 	s.exec = func() *execjob.Hosted { return &execjob.Hosted{} }
@@ -899,7 +913,7 @@ func TestDocToolDirectReadOnlyExec(t *testing.T) {
 func TestDocToolEffectiveFSTiers(t *testing.T) {
 	setupMailboxTestEnv(t)
 	t.Setenv(envAllowedTools, "")
-	s := newCallTestServer(t.TempDir())
+	s := newWSFlowDocServer(t.TempDir())
 	defer s.Close()
 	s.conversation, s.execCutover = "lead", "codex"
 	s.fileWrites = &FileWriteSession{Root: s.root, Cwd: s.root, Authority: wsfs.AuthorityWorkdirWrite}
@@ -924,7 +938,7 @@ func TestDocToolReadOnlyFSTiers(t *testing.T) {
 	setupMailboxTestEnv(t)
 	t.Setenv(envAllowedTools, "")
 	t.Setenv(wsagent.EnvPermissionLevel, "read-only")
-	s := newCallTestServer(t.TempDir())
+	s := newWSFlowDocServer(t.TempDir())
 	defer s.Close()
 	s.conversation, s.execCutover = "child", "codex"
 	s.fileWrites = &FileWriteSession{Root: s.root, Authority: wsfs.AuthorityReadOnly}
@@ -1243,7 +1257,7 @@ func TestDocCapabilityKeywords(t *testing.T) {
 	setupMailboxTestEnv(t)
 	t.Setenv(envAllowedTools, "")
 	root := t.TempDir()
-	s := newCallTestServer(root)
+	s := newWSFlowDocServer(root)
 	defer s.Close()
 	key, err := s.sessions.mint(root, roleLead, "")
 	if err != nil {

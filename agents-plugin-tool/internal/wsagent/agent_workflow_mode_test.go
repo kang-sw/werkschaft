@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -252,6 +253,52 @@ func TestCallerWorkflowModeWithoutSessionReader(t *testing.T) {
 	setWorkflowMode(t, caller.Config, wsconfig.ScopeGlobal, "bogus")
 	if got := h.runner.callerWorkflowMode(caller); got != "wsflow" {
 		t.Fatalf("invalid stored mode = %q, want wsflow fallback", got)
+	}
+}
+
+// A captured caller pin wins over live configuration in both directions:
+// the MCP layer stamps every agent caller with its connection's immutable
+// captured mode, so a later workflow.mode edit must not change a live
+// session's discovery view. An unknown pin is not a capture and falls
+// through to live resolution, as does a holder record's hiding
+// restriction when the caller itself carries no pin.
+func TestCallerWorkflowModeCapturedPinWinsOverLiveConfig(t *testing.T) {
+	t.Parallel()
+	h, _ := workflowModeHarness(t)
+	caller := h.leadCaller()
+	caller.PolicyKey = "mode-lead-key"
+	setWorkflowMode(t, caller.Config, wsconfig.ScopeGlobal, "vanilla")
+	if got := h.runner.callerWorkflowMode(caller); got != "vanilla" {
+		t.Fatalf("unpinned global vanilla = %q, want vanilla", got)
+	}
+
+	pinnedWSFlow := caller
+	pinnedWSFlow.ParentWorkflowMode = wsflowmode.ModeWSFlow
+	if got := h.runner.callerWorkflowMode(pinnedWSFlow); got != "wsflow" {
+		t.Fatalf("wsflow pin over global vanilla = %q, want wsflow", got)
+	}
+	routes := workflowModeRoutes(t, h, pinnedWSFlow)
+	requireRouteModes(t, routes, "sw-role:medium", []string{"wsflow"})
+	requireRouteAbsent(t, routes, "vanilla-role:large")
+
+	setWorkflowMode(t, caller.Config, wsconfig.ScopeGlobal, "wsflow")
+	pinnedVanilla := caller
+	pinnedVanilla.ParentWorkflowMode = wsflowmode.ModeVanilla
+	if got := h.runner.callerWorkflowMode(pinnedVanilla); got != "vanilla" {
+		t.Fatalf("vanilla pin over global wsflow = %q, want vanilla", got)
+	}
+
+	bogusPin := caller
+	bogusPin.ParentWorkflowMode = wsflowmode.ModeID("bogus")
+	if got := h.runner.callerWorkflowMode(bogusPin); got != "wsflow" {
+		t.Fatalf("unknown pin falls through to live wsflow = %q, want wsflow", got)
+	}
+
+	holderRec := Record{ReplyID: "holder-reply", Backend: BackendClaude, ParentWorkflowMode: wsflowmode.ModeVanilla}
+	holderCaller := caller
+	holderCaller.holder = &holderRec
+	if got := h.runner.callerWorkflowMode(holderCaller); got != "vanilla" {
+		t.Fatalf("holder-record vanilla over global wsflow = %q, want vanilla", got)
 	}
 }
 

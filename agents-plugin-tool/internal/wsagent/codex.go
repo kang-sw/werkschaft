@@ -526,7 +526,7 @@ func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[s
 }
 
 func codexChildSafeTools(spec StartSpec) map[string]any {
-	safe := childSafeWSToolsFor(spec.Profile)
+	safe := childSafeWSToolsForMode(spec.Profile, spec.parentWorkflowMode)
 	tools := make(map[string]any, len(safe))
 	for _, name := range safe {
 		tools[name] = map[string]any{"approval_mode": "approve"}

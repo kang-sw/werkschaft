@@ -25,6 +25,7 @@ const codeModeBlobGuidance = "ws/do: 32 KiB script, 32 main tool calls; split la
 const codeModeJSGuidance = "Write plain ES6+ JS (no TS type annotations, `as`, or `interface`); `ws.*` calls are sync (return values/throw; use `try/catch`, not `.catch()`) per the TS catalog; the `ws.*` declarations below are callable inside `ws/do`, not as direct tools; `ws/do` runs one call at a time; use parallel tool calls for concurrency."
 
 type codeCatalogKey struct {
+	WorkflowMode                                                       string
 	Board                                                              boardDiscovery
 	Role                                                               toolRole
 	TopLevelLead, WhiteboardAllowed, BoardExplorer                     bool
@@ -38,6 +39,7 @@ type codeCatalogKey struct {
 	TrackerSupportKey                                                  string
 }
 type codeSurfaceKey struct {
+	WorkflowMode                                                                      string
 	AuthorityKey                                                                      string
 	CatalogHash                                                                       string
 	WebResearch, WebFetch, ConvListed, ConvLive, CompanionWorkConv, ConvPeekAvailable bool
@@ -164,6 +166,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		ImmutableReadOnly:  s.immutableReadOnlyWorker(),
 		Namespace:          s.runtimeNamespace(), AliasKey: stableCodeModeKey(descriptor.aliases.catalogAliases()),
 		ExplicitAllowedKey: stableCodeModeKey(s.explicitAllowedTools()), BuildVersion: catalogBuildVersion,
+		WorkflowMode:      string(s.workflowMode().ID),
 		TrackerSupportKey: trackerSupportKey,
 	}
 	sk := codeSurfaceKey{
@@ -175,6 +178,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		CompanionWorkConv: s.convGuestCaller(), ConvPeekAvailable: s.convPeekAvailable(),
 		DaemonControlEffective: s.dashboardControlEffective, DaemonGuideEffective: s.dashboardGuideEffective,
 		DaemonControlLive: s.daemonControlCallRefusal(daemonCurlTool) == "",
+		WorkflowMode:      string(s.workflowMode().ID),
 	}
 	var ext []string
 	if s.extChatToolsListed() && s.extChatAccessRefusal(extChatListTool) == "" {
@@ -198,8 +202,12 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 	var support map[string]bool
 	_ = json.Unmarshal([]byte(sk.TrackerSupportKey), &support)
 	var visible []map[string]any
+	mode := s.workflowMode()
 	for _, tool := range tools() {
 		name := tool["name"].(string)
+		if mode.HidesTool(name) {
+			continue
+		}
 		if !s.toolSchemaVisible(name) || isDeprecatedHiddenTool(name) || isAdapterOnlyTool(name) || s.nativeAutoIndirectRefusal(name) != "" {
 			continue
 		}

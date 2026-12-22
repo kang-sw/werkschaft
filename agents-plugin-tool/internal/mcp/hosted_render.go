@@ -9,6 +9,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -36,11 +37,15 @@ type HostedRender struct {
 	Harness              string
 	PlaybookCommands     bool
 	PreferNativeSubagent bool
-	ResolveLeadSubagent  func(cfg wsconfig.Options, reader wsconfig.SessionReader, wsKey string) wsagent.LeadSubagentPolicy
-	ToolNameScheme       string
-	CallFallback         bool
-	DirectTools          []string
-	Conversation         string
+	// WorkflowMode is the rendered connection's trusted workflow-mode pin.
+	// Empty (unpinned) renders always use the wsflow default: a synthetic
+	// render never resolves the workspace's configured mode itself.
+	WorkflowMode        wsflowmode.ModeID
+	ResolveLeadSubagent func(cfg wsconfig.Options, reader wsconfig.SessionReader, wsKey string) wsagent.LeadSubagentPolicy
+	ToolNameScheme      string
+	CallFallback        bool
+	DirectTools         []string
+	Conversation        string
 	// Transcript is the daemon's transcript host. With Conversation it lists
 	// transcript.* in rendered catalogs as the hosted connection lists them.
 	Transcript         TranscriptHost
@@ -91,7 +96,11 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	// the runner's spawning interface. Plain record readers keep builtin policy.
 	backends, _ := records.(AgentBackendRegistry)
 	callerBinding, _ := records.(CallerBindingReader)
-	s := NewServerWithOptions(ServerOptions{Endpoint: render.Endpoint, RegistrationLookup: render.RegistrationLookup, SessionRecords: render.SessionRecords, Version: render.Version, Root: root, Env: kept, Harness: render.Harness, Conversation: render.Conversation, Transcript: render.Transcript, NativeReadsRemoved: render.NativeReadsRemoved, FileWrites: render.FileWrites, ExecCutover: render.ExecCutover, Diag: io.Discard, BoardOwner: render.Boards != nil, Boards: render.Boards, RecordReader: records, AgentBackends: backends, CallerBinding: callerBinding})
+	workflowMode := render.WorkflowMode
+	if _, ok := wsflowmode.Get(workflowMode); !ok {
+		workflowMode = wsflowmode.ModeWSFlow
+	}
+	s := NewServerWithOptions(ServerOptions{WorkflowMode: workflowMode, Endpoint: render.Endpoint, RegistrationLookup: render.RegistrationLookup, SessionRecords: render.SessionRecords, Version: render.Version, Root: root, Env: kept, Harness: render.Harness, Conversation: render.Conversation, Transcript: render.Transcript, NativeReadsRemoved: render.NativeReadsRemoved, FileWrites: render.FileWrites, ExecCutover: render.ExecCutover, Diag: io.Discard, BoardOwner: render.Boards != nil, Boards: render.Boards, RecordReader: records, AgentBackends: backends, CallerBinding: callerBinding})
 	// The harness is declared here, not detected: a name the detection list
 	// does not know (agy) still selects the manual's overlay. leadRender
 	// renders as the daemon-hosted connection, which lists the agent tools.

@@ -105,6 +105,14 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if opts.doInner || opts.callInner {
 		params.Name = s.canonicalInnerToolName(params.Name)
 	}
+	// Workflow-mode gate: the name is canonical by now (direct alias,
+	// ws/do path, or ws/call inner spelling), so one check covers direct
+	// dispatch, ws/do static preflight and runtime, and ws/call. It runs
+	// before every other policy so a hidden tool always gets the
+	// mode-specific refusal, and before any handler can mutate.
+	if refusal := s.workflowModeRefusal(params.Name); refusal != "" {
+		return toolErrorTextResponse(req.ID, refusal)
+	}
 	if refusal := s.routerExploreRefusal(params.Name, params.Arguments); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
@@ -141,6 +149,12 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			canonicalName := s.canonicalInnerToolName(name)
 			if canonicalName == "call" {
 				return toolErrorTextResponse(req.ID, "call cannot target itself")
+			}
+			// The envelope's own name is never hidden, but its target is:
+			// refuse here so both the executing recursion and the
+			// schema-only inspection below stay inside the mode.
+			if refusal := s.workflowModeRefusal(canonicalName); refusal != "" {
+				return toolErrorTextResponse(req.ID, refusal)
 			}
 			if raw, present := params.Arguments["arguments"]; present {
 				arguments, ok := raw.(map[string]any)

@@ -90,6 +90,11 @@ func (s *Server) handleDoc(id json.RawMessage, args map[string]any, key string, 
 	}
 	requested := strings.TrimSpace(textArg("tool"))
 	if requested != "" {
+		// A mode-hidden tool gets the mode refusal, not the generic
+		// not-found: the caller must learn the captured mode hides it.
+		if refusal := s.workflowModeRefusal(s.canonicalInnerToolName(requested)); refusal != "" {
+			return toolErrorTextResponse(id, refusal)
+		}
 		name := normalizeDocToolName(requested, s.runtimeNamespace())
 		for _, tool := range visible {
 			display, _ := tool["name"].(string)

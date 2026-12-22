@@ -10,6 +10,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 )
 
 // AgentWorkerProfile is the internal builtin profile an agent.spawn child
@@ -78,6 +79,12 @@ type AgentCaller struct {
 	PolicyKey string
 	// AllowedTools is the launched worker's MCP allowlist on the token path.
 	AllowedTools string
+	// ParentWorkflowMode is the trusted deny-only workflow restriction the
+	// caller's MCP connection captured (its workflowMode().ID in
+	// internal/mcp), propagated to every child this caller spawns. It is
+	// server-side state only, never a tool argument. Only a mode that hides
+	// software-workflow tools restricts; wsflow or empty is legacy.
+	ParentWorkflowMode wsflowmode.ModeID
 	// holder is a token holder's own record (a nested spawn): its depth
 	// and tier cap the child's. Nil for a lead.
 	holder *Record
@@ -104,7 +111,11 @@ func (r *Runner) holderCaller(rec Record) AgentCaller {
 		VerifiedBackend: rec.Backend,
 		Config:          cfg,
 		PolicyKey:       rec.WSKey,
-		holder:          &rec,
+		// A token descendant inherits its holder's restriction from the
+		// holder record, so nested spawns stay gated across restarts even
+		// when the forwarding worker's own connection reports no mode.
+		ParentWorkflowMode: recordParentWorkflowMode(rec),
+		holder:             &rec,
 	}
 }
 

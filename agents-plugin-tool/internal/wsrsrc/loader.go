@@ -126,6 +126,24 @@ func Load(root, name, harness, profile string, vars map[string]string) (LoadedPl
 // LoadFS loads and verifies a playbook from a resource filesystem. Load is the
 // on-disk authoring/inspection adapter; daemon callers use LoadFS.
 func LoadFS(root fs.FS, name, harness, profile string, vars map[string]string) (LoadedPlaybook, error) {
+	return loadFS(root, name, harness, profile, vars, nil, nil)
+}
+
+// PartTransform adapts one include body before the parts are joined. It is
+// nil-safe in LoadPartsFS: a nil transform joins the verified bodies as-is.
+type PartTransform func(part, body string) (string, error)
+
+// LoadPartsFS is LoadFS with an explicit ordered include list replacing the
+// playbook frontmatter's includes. The main body, manifest verification,
+// variant resolution, and variable substitution are LoadFS's; a non-nil
+// parts list is used even when empty. transform, when set, adapts each
+// part body before the join, so a mode-specific load can adjust shared
+// parts without changing the legacy assembled bytes.
+func LoadPartsFS(root fs.FS, name, harness, profile string, vars map[string]string, parts []string, transform PartTransform) (LoadedPlaybook, error) {
+	return loadFS(root, name, harness, profile, vars, parts, transform)
+}
+
+func loadFS(root fs.FS, name, harness, profile string, vars map[string]string, partsOverride []string, transform PartTransform) (LoadedPlaybook, error) {
 	if !isBareStem(name) {
 		return LoadedPlaybook{}, fmt.Errorf("invalid playbook name %q: must be a bare stem", name)
 	}
@@ -162,7 +180,11 @@ func LoadFS(root fs.FS, name, harness, profile string, vars map[string]string) (
 	}
 
 	// Resolve includes.
-	includeText, err := resolveIncludes(root, name, harness, profile, meta.Includes, manifest)
+	includes := meta.Includes
+	if partsOverride != nil {
+		includes = partsOverride
+	}
+	includeText, err := resolveIncludes(root, name, harness, profile, includes, manifest, transform)
 	if err != nil {
 		return LoadedPlaybook{}, err
 	}
@@ -417,7 +439,7 @@ func validateFrontmatterModes(fm map[string]any) error {
 //   - <root>/<include>.md
 //
 // Includes are NOT recursively resolved. This avoids include cycles by design.
-func resolveIncludes(root fs.FS, playbookName, harness, profile string, names []string, manifest Manifest) (string, error) {
+func resolveIncludes(root fs.FS, playbookName, harness, profile string, names []string, manifest Manifest, transform PartTransform) (string, error) {
 	if len(names) == 0 {
 		return "", nil
 	}
@@ -434,7 +456,15 @@ func resolveIncludes(root fs.FS, playbookName, harness, profile string, names []
 		}
 
 		_, body := parseFrontmatter(string(data))
-		parts = append(parts, strings.TrimSpace(body))
+		text := strings.TrimSpace(body)
+		if transform != nil {
+			text, err = transform(name, text)
+			if err != nil {
+				return "", fmt.Errorf("include %q (%s): %w", name, relPath, err)
+			}
+			text = strings.TrimSpace(text)
+		}
+		parts = append(parts, text)
 	}
 	return strings.Join(parts, "\n\n"), nil
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -107,6 +108,11 @@ type SpawnSpec struct {
 	spawnerBackend string
 	// rootLeadHarness is the caller's resolved tree root, copied to every child.
 	rootLeadHarness string
+	// parentWorkflowMode is the spawning caller's trusted deny-only
+	// workflow restriction (AgentCaller.ParentWorkflowMode): only a mode
+	// that hides software-workflow tools is recorded, on every launch and
+	// rejoin of this child.
+	parentWorkflowMode wsflowmode.ModeID
 	// policyKey is the spawning caller's ws key (AgentCaller.PolicyKey): the
 	// child's key inherits that session's config. Empty is none.
 	policyKey      string
@@ -143,6 +149,9 @@ func (spec *SpawnSpec) apply(rec *Record) {
 		rec.Provider = spec.provider
 	}
 	rec.RootLeadHarness = spec.rootLeadHarness
+	if _, ok := parentWorkflowModeSpec(spec.parentWorkflowMode); ok {
+		rec.ParentWorkflowMode = spec.parentWorkflowMode
+	}
 	rec.Label = spec.Label
 	rec.Tier = spec.Tier
 	rec.TierBundle = spec.TierBundle

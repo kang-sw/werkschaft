@@ -13,6 +13,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdostate"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsprovenance"
 )
@@ -54,10 +55,13 @@ func closeReviewEnv(t *testing.T) (cache, config string) {
 	return t.TempDir(), t.TempDir()
 }
 
+// newCloseReviewServer pins wsflow: tickets.close review-gate behavior is a
+// preexisting wsflow contract, including its plain-folder auto-allow case,
+// which the plain-folder -> Vanilla fallback would otherwise hide.
 func newCloseReviewServer(t *testing.T, root, cache, config string, reader AgentRecordReader, extraEnv ...string) *Server {
 	t.Helper()
 	kv := append([]string{"WS_CACHE_HOME=" + cache, "WS_CONFIG_HOME=" + config}, extraEnv...)
-	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: parallelTestEnv(t, kv...)})
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: parallelTestEnv(t, kv...), WorkflowMode: wsflowmode.ModeWSFlow})
 	if reader != nil {
 		s.recordReader = reader
 	}

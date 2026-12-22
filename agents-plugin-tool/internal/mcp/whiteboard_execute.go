@@ -265,6 +265,7 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 	caller := wsagent.LeadCaller(wsmailbox.ReplyID(key), entry.root, s.playbookHarness(), s.sessionConfigOptions(key))
 	caller.VerifiedBackend = s.agentAdmissionBackend()
 	caller.PolicyKey = key
+	caller = s.withParentWorkflowMode(caller)
 	if err := s.dispatchBoardExecution(wait, caller, p, prompt, turn); err != nil {
 		// No child loop owns the reservation on failed admission.
 		turn.Cancel()

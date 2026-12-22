@@ -160,13 +160,16 @@ func (s *Server) renderWorkflowManualParts(args map[string]any, includeSessionSt
 			// The rootless FRESH sentinel remains a bare, unkeyed manual.
 			body = stripModeGatedRegion(body, true)
 			if skepticalPosture {
-				body = injectSkepticalPosture(body)
+				body = injectSkepticalPosture(body, s.vanillaManual())
 			}
 			return manualRender{static: body}, nil
 		}
 		// Validate committed profiles before minting, just as CONTINUE does.
-		if _, err := worktreeProfilesForManual(knobOpts); err != nil {
-			return manualRender{}, err
+		// The SW profiles are not gated or validated in vanilla.
+		if s.workflowMode().IncludeSWBanners {
+			if _, err := worktreeProfilesForManual(knobOpts); err != nil {
+				return manualRender{}, err
+			}
 		}
 		resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMint, scope: roleLead, root: canonical})
 		if err != nil {
@@ -178,7 +181,7 @@ func (s *Server) renderWorkflowManualParts(args map[string]any, includeSessionSt
 	}
 
 	body = stripModeGatedRegion(body, false)
-	if rec.Root != "" {
+	if rec.Root != "" && s.workflowMode().IncludeSWBanners {
 		profilesBlock, err := worktreeProfilesForManual(s.sessionConfigOptions(key))
 		if err != nil {
 			return manualRender{}, err
@@ -189,12 +192,16 @@ func (s *Server) renderWorkflowManualParts(args map[string]any, includeSessionSt
 	body += "\n\n## Session Key\n" + key
 	plain := s.rootIsPlain(rec.Root)
 	if !includeSessionState && plain {
-		body += "\n\n" + projectModePlainLine
+		if s.vanillaManual() {
+			body += "\n\n" + projectModePlainShortLine
+		} else {
+			body += "\n\n" + projectModePlainLine
+		}
 	}
 	if skepticalPosture {
-		body = injectSkepticalPosture(body)
+		body = injectSkepticalPosture(body, s.vanillaManual())
 	}
-	if rec.Root != "" && !plain && wsstate.NewManager(s.stateOptions()).ParallelWorktreeModeFresh(rec.Root) {
+	if rec.Root != "" && !plain && s.workflowMode().IncludeSWBanners && wsstate.NewManager(s.stateOptions()).ParallelWorktreeModeFresh(rec.Root) {
 		body = s.injectParallelWorktreeDirective(body)
 	}
 	// FRESH-with-root historically returns no callable index. CONTINUE and
@@ -219,7 +226,7 @@ func (s *Server) renderWorkflowManualParts(args map[string]any, includeSessionSt
 	context := s.renderManualContext(key, rec, true)
 	state := ""
 	if includeSessionState {
-		state = s.withCollectionState(withProjectMode(s.renderSessionStateFor(rec, key), plain), key)
+		state = s.withCollectionState(s.withProjectModeForMode(s.renderSessionStateFor(rec, key), plain), key)
 	}
 	return manualRender{
 		static:       body,
@@ -268,15 +275,18 @@ func (s *Server) renderManualContext(key string, rec sessionRecord, oneShots boo
 			context.standing = strings.TrimRight(injectBootstrapStalenessWarning(context.standing, text), "\n")
 		}
 	}
+	spec := s.workflowMode()
 	plain := s.rootIsPlain(rec.Root)
 	topLead := (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead()
-	if skillsRoot, err := s.skillsRoot(); err == nil {
-		adapter := sessionConfigAdapter{s: s.sessions}
-		resolver := wsconfig.NewResolver(s.configOptions(), builtinConfigDefaults(), adapter, adapter)
-		prepend(bootstrapStalenessWarning(rec.Root, skillsRoot, &resolver, key), true)
-	}
-	if rec.Parent == "" && !plain {
-		prepend(occupiedRootAnnouncement(s.gitRunner(), rec.Root), true)
+	if spec.IncludeSWBanners {
+		if skillsRoot, err := s.skillsRoot(); err == nil {
+			adapter := sessionConfigAdapter{s: s.sessions}
+			resolver := wsconfig.NewResolver(s.configOptions(), builtinConfigDefaults(), adapter, adapter)
+			prepend(bootstrapStalenessWarning(rec.Root, skillsRoot, &resolver, key), true)
+		}
+		if rec.Parent == "" && !plain {
+			prepend(occupiedRootAnnouncement(s.gitRunner(), rec.Root), true)
+		}
 	}
 	prepend(mailboxAddressAnnouncement(s, key, rec.Root), true)
 	if oneShots && topLead {
@@ -284,8 +294,8 @@ func (s *Server) renderManualContext(key string, rec sessionRecord, oneShots boo
 		prepend(text, false)
 		effects = append(effects, commit)
 	}
-	prepend(computeManualsFor(rec.Root, plain), true)
-	if !plain {
+	prepend(computeManualsForVariant(rec.Root, plain, s.vanillaManual()), true)
+	if spec.IncludeSWBanners && !plain {
 		prepend(s.reviewWatermarkNudge(rec.Root, key), true)
 		if oneShots && !rec.ReviewTrackNudgeShown {
 			if nudge := reviewTrackNudge(rec.Root); nudge != "" {

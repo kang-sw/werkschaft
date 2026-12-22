@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 )
 
 // renderReviewReceiptPrompt renders a real shipped playbook for the given
@@ -14,7 +15,9 @@ func renderReviewReceiptPrompt(t *testing.T, namespace, name string) string {
 	t.Helper()
 	t.Setenv(envNamespace, namespace)
 	t.Setenv(envNoAgent, map[string]string{"ws": "0", "wsflow": "1"}[namespace])
-	s := newTestServerWithHarness(t, "claude")
+	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", WorkflowMode: wsflowmode.ModeWSFlow})
+	t.Cleanup(s.Close)
+	s.observeHarness("test", "claude")
 	rsrcRoot := shippedRsrcRootForTest()
 	opts := wsconfig.Options{CacheHome: t.TempDir()}
 	var (

@@ -251,7 +251,10 @@ func TestPlaybookPrintWsflowProductModeFiltersHiddenGuidance(t *testing.T) {
 	t.Setenv(envNamespace, "wsflow")
 	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
 	t.Setenv("WS_SKILLS_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "skills"))
-	s := newTestServerWithHarness(t, "codex")
+	// Exercise the legacy manual independently of the plain-folder fallback.
+	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", WorkflowMode: "wsflow"})
+	t.Cleanup(s.Close)
+	s.observeHarness("test", "codex")
 	configOpts := isolatedPlaybookConfigOptions(t)
 
 	assertCleanWsflowManual := func(label, body string) {

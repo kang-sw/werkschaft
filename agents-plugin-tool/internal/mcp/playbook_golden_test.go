@@ -11,6 +11,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/claudeagents"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 )
 
 func TestLeadTuneRenderGatesAdapterSettingOnConfigCatalog(t *testing.T) {
@@ -809,7 +810,9 @@ title: Risk fixture
 | risk.security_or_contract | unknown | fixture |
 `)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	s := newTestServerWithHarness(t, "codex")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", WorkflowMode: wsflowmode.ModeWSFlow})
+	t.Cleanup(s.Close)
+	s.observeHarness("test", "codex")
 	key, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 	if err != nil {
 		t.Fatal(err)

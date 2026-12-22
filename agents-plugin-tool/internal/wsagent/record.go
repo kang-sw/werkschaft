@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -45,6 +46,19 @@ type Record struct {
 	// RootLeadHarness preserves the session tree's root harness even after
 	// an intermediate parent expires. Additive top-level recovery state (T0).
 	RootLeadHarness string `json:"root_lead_harness,omitempty"`
+
+	// ParentWorkflowMode is the deny-only workflow restriction captured
+	// from the spawning MCP caller (its connection's workflow mode): a
+	// hiding mode (vanilla) subtracts software-workflow tools at every
+	// launch, rejoin, and nested token spawn of this record. It must ride
+	// the record because SpawnSpec exists only at creation, while a
+	// restart or rejoin re-resolves the profile and a token descendant
+	// derives its caller from this record alone (holderCaller);
+	// Record.MCPEnv is absent on launches that never reported a holder.
+	// Additive top-level member (T0): an older daemon keeps it as an
+	// unknown member across its read-modify-write, and a reader that
+	// finds it unknown simply launches the legacy unfiltered profile.
+	ParentWorkflowMode wsflowmode.ModeID `json:"parent_workflow_mode,omitempty"`
 
 	SchemaVersion int    `json:"schema_version"`
 	ReplyID       string `json:"reply_id"`

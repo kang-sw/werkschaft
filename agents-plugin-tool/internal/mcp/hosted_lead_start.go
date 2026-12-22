@@ -22,7 +22,7 @@ func RenderHostedLeadStartState(env []string, root string, render HostedRender, 
 		return HostedLeadStartState{}, err
 	}
 	context := s.renderManualContext(key, rec, true)
-	state := s.withCollectionState(withProjectMode(s.renderSessionStateFor(rec, key), s.rootIsPlain(rec.Root)), key)
+	state := s.withCollectionState(s.withProjectModeForMode(s.renderSessionStateFor(rec, key), s.rootIsPlain(rec.Root)), key)
 	text := state + "\n\n" + context.withState("")
 	return HostedLeadStartState{Text: text, Delivered: context.delivered}, nil
 }
