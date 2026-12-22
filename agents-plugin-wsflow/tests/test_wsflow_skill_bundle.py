@@ -69,6 +69,29 @@ def _emit_fresh_body(raw_template_text: str) -> str:
     return text
 
 
+def _declared_modes(text: str) -> list:
+    # Block-list `modes:` from the YAML frontmatter (the only supported
+    # shape); an untagged playbook declares no modes and is wsflow-only.
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return []
+    modes = []
+    in_modes = False
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if re.match(r"^modes:\s*$", line):
+            in_modes = True
+            continue
+        if in_modes:
+            item = re.match(r"^\s+-\s+(\S+)\s*$", line)
+            if item:
+                modes.append(item.group(1))
+                continue
+            in_modes = False
+    return modes
+
+
 class WsflowSkillBundleTest(unittest.TestCase):
     def test_shipped_skill_inventory_is_curated(self):
         actual = {path.name for path in SKILLS_DIR.iterdir() if path.is_dir()}
@@ -111,6 +134,54 @@ class WsflowSkillBundleTest(unittest.TestCase):
         for skill in sorted(EXPECTED_SKILLS):
             text = (SKILLS_DIR / skill / "SKILL.md").read_text(encoding="utf-8")
             self.assertTrue(text.strip(), skill)
+
+    def test_file_editor_and_shared_modes_pin(self):
+        # file-editor is the bounded general file-edit worker: delegate
+        # role (so direct renders mint a child key), delegates off, small
+        # under implement:*. The exact vanilla-tagged set is the 9
+        # user-facing shared playbooks plus the 3 internal kinds; every
+        # other base playbook stays untagged (wsflow-only by default).
+        editor = (RSRC_DIR / "file-editor" / "file-editor.md").read_text(encoding="utf-8")
+        for needle in (
+            "role: delegate",
+            "delegates: false",
+            "tier: small",
+            "tier-role: file-editor",
+            "tier-parent: implement:*",
+        ):
+            self.assertIn(needle, editor)
+        self.assertEqual(_declared_modes(editor), ["vanilla", "wsflow"])
+
+        vanilla = set()
+        tier_roles = 0
+        for playbook in sorted(RSRC_DIR.glob("*/*.md")):
+            if playbook.stem != playbook.parent.name:
+                continue
+            text = playbook.read_text(encoding="utf-8")
+            modes = _declared_modes(text)
+            if "vanilla" in modes:
+                vanilla.add(playbook.parent.name)
+                self.assertEqual(modes, ["vanilla", "wsflow"], playbook.parent.name)
+            if re.search(r"^tier-role:", text, re.MULTILINE):
+                tier_roles += 1
+        self.assertEqual(
+            vanilla,
+            {
+                "explore",
+                "file-editor",
+                "mockup-writer",
+                "ops-runner",
+                "prose-writer",
+                "web-research",
+                "whiteboard-executor",
+                "whiteboard-explore",
+                "wsflow-guide",
+                "compaction-summary",
+                "worker-supervisor-alert",
+                "worker-supervisor-triage",
+            },
+        )
+        self.assertEqual(tier_roles, 35)
 
     def test_preload_blocks_name_their_own_playbook(self):
         # The Claude mod expands a block only when its playbook attribute names

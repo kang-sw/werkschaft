@@ -61,7 +61,7 @@ Unpack concepts, effects, and policy trade-offs in plain language rather than as
 
 ### Spawning helpers
 
-- Use **Bundled launch** `ops-runner[:<size>]` for commands and `prose-writer[:<size>]` for reader prose, passing `authority: "workdir-write"` explicitly (including fallback and native host permissions); keep code on implementation playbooks.
+- Use **Bundled launch** `ops-runner[:<size>]` for commands, `file-editor[:<size>]` for bounded general file edits, and `prose-writer[:<size>]` for reader prose, passing `authority: "workdir-write"` explicitly (including fallback and native host permissions); keep code on implementation playbooks.
 - Search directly for known targets. For independent scoped questions, use
   an exploration agent at the tier the question needs (`### Choosing a tier`).
   Write questions and boundaries in English, require cited evidence and gaps, run independent ones in parallel, and synthesize results.

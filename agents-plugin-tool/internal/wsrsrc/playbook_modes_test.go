@@ -1,10 +1,17 @@
 package wsrsrc
 
 import (
+	"io/fs"
 	"os"
+	"path"
+	"path/filepath"
 	"reflect"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 )
 
 func TestPlaybookMetaEffectiveModesDefaultsAndClones(t *testing.T) {
@@ -164,4 +171,110 @@ func TestTierRolesRejectsMalformedModes(t *testing.T) {
 			t.Fatalf("TierRoles = %v, want modes rejection", err)
 		}
 	})
+}
+
+// shippedVanillaPlaybooks is the exact shared/internal set carrying a
+// vanilla+wsflow block-list tag in the shipped tree: 9 user-facing roles
+// (explore, file-editor, mockup-writer, ops-runner, prose-writer,
+// web-research, whiteboard-executor, whiteboard-explore, wsflow-guide)
+// plus 3 internal kinds (compaction-summary and the two worker-supervisor
+// stages). Every other shipped base playbook is untagged and therefore
+// wsflow-only by EffectiveModes default; tagging a new playbook vanilla
+// must update this pin deliberately.
+var shippedVanillaPlaybooks = map[string]string{
+	"explore":                  "playbook-explore",
+	"file-editor":              "file-editor",
+	"mockup-writer":            "mockup-writer",
+	"ops-runner":               "ops-runner",
+	"prose-writer":             "prose-writer",
+	"web-research":             "playbook-web-research",
+	"whiteboard-executor":      "whiteboard-executor",
+	"whiteboard-explore":       "whiteboard-explore",
+	"wsflow-guide":             "wsflow-guide",
+	"compaction-summary":       "compaction-summary",
+	"worker-supervisor-alert":  "worker-supervisor-alert",
+	"worker-supervisor-triage": "worker-supervisor-triage",
+}
+
+func TestShippedPlaybookModesInventory(t *testing.T) {
+	rootPath := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
+	root := os.DirFS(rootPath)
+	manifest, err := ReadManifestFS(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rels := make([]string, 0, len(manifest.Files))
+	for rel := range manifest.Files {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+	seenVanilla := map[string]bool{}
+	for _, rel := range rels {
+		dir, file := path.Split(rel)
+		dir = strings.TrimSuffix(dir, "/")
+		if dir == "" || strings.Contains(dir, "/") || file != dir+".md" {
+			continue
+		}
+		data, err := fs.ReadFile(root, rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fm, _ := parseFrontmatter(string(data))
+		if err := validateFrontmatterModes(fm); err != nil {
+			t.Errorf("%s: %v", rel, err)
+			continue
+		}
+		meta := metaFromFrontmatter(fm)
+		if wantRole, shared := shippedVanillaPlaybooks[dir]; shared {
+			seenVanilla[dir] = true
+			if !reflect.DeepEqual(meta.Modes, []string{"vanilla", "wsflow"}) {
+				t.Errorf("%s Modes = %v, want declared [vanilla wsflow]", rel, meta.Modes)
+			}
+			_ = wantRole
+		} else if len(meta.Modes) != 0 {
+			t.Errorf("%s Modes = %v, want untagged (wsflow-only by default)", rel, meta.Modes)
+		} else if got := meta.EffectiveModes(); !reflect.DeepEqual(got, []string{"wsflow"}) {
+			t.Errorf("%s EffectiveModes = %v, want [wsflow]", rel, got)
+		}
+	}
+	if len(seenVanilla) != len(shippedVanillaPlaybooks) {
+		t.Fatalf("vanilla-tagged playbooks seen = %v, want the exact 12", seenVanilla)
+	}
+
+	roles, err := TierRoles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vanillaRoles := map[string]string{}
+	for _, role := range roles {
+		if slices.Contains(role.Modes, "vanilla") {
+			vanillaRoles[role.Playbook] = role.Role
+		}
+	}
+	if !reflect.DeepEqual(vanillaRoles, shippedVanillaPlaybooks) {
+		t.Fatalf("vanilla TierRoles (playbook->role) = %v, want %v", vanillaRoles, shippedVanillaPlaybooks)
+	}
+
+	pb, err := Load(rootPath, "file-editor", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := pb.Meta
+	if meta.Role != "delegate" || meta.Delegates || meta.Kind != "render" || meta.Tier != "small" ||
+		meta.TierRole != "file-editor" || meta.TierParent != "implement:*" ||
+		!reflect.DeepEqual(meta.Modes, []string{"vanilla", "wsflow"}) ||
+		!slices.Contains(meta.Includes, "delegate-report") {
+		t.Fatalf("file-editor meta = %+v, want delegate/delegates=false/small/implement:*/both modes/delegate-report", meta)
+	}
+
+	for _, mode := range []string{"vanilla", "wsflow"} {
+		if !wsflowmode.IsValid(wsflowmode.ModeID(mode)) {
+			t.Errorf("IsValid(%q) = false, want true", mode)
+		}
+	}
+	for _, mode := range []string{"", "bogus", "Vanilla", "ws-flow"} {
+		if wsflowmode.IsValid(wsflowmode.ModeID(mode)) {
+			t.Errorf("IsValid(%q) = true, want false", mode)
+		}
+	}
 }

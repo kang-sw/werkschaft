@@ -118,6 +118,7 @@ var shippedTierRoleInventory = map[string][2]string{
 	"mockup-writer":                {"design:*", "medium"},
 	"prose-writer":                 {"design:*", "medium"},
 	"ops-runner":                   {"ops:*", "small"},
+	"file-editor":                  {"implement:*", "small"},
 	// Supervisor stages fall through to Caller with their own default sizes.
 	"worker-supervisor-triage": {"", "small"},
 	"worker-supervisor-alert":  {"", "medium"},
