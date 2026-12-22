@@ -59,8 +59,9 @@ test('flags: /P /S /UPDATE /R are read only from the part before /ARGS', () => {
   // Every flag the updater sends before /ARGS is one the script reads.
   const params = nsisParameters(['--hidden', 'a b']);
   const head = params.slice(0, params.indexOf(' /ARGS')).split(' ');
-  assert.deepEqual(head, ['/P', '/UPDATE', '/R']);
+  assert.deepEqual(head, ['/P', '/UPDATE', '/R', '/LANGUAGE=1033']);
   assert.match(nsisParameters([]), / \/ARGS$/);
+  assert.deepEqual(nsisParameters([], 'ko-KR').split(' ').slice(0, 5), ['/P', '/UPDATE', '/R', '/LANGUAGE=1042', '/ARGS']);
   assert.ok(LINES.includes('SetAutoClose true'));
   assert.ok(section('Function SkipIfPassiveOrUpdate', 'FunctionEnd').includes('${OrIf} $UpdateMode = 1'));
 });
@@ -209,20 +210,20 @@ test('CloseRunningApp: grace, one shared retry prompt, one extra batch, bounded 
     'MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$WSFailMsg" /SD IDCANCEL IDRETRY ws_close_retry IDCANCEL ws_close_cancel',
   ], 'one shared retry prompt for consent and retry, defaulting to Cancel');
   const promptAt = fn.findIndex(line => line.startsWith('MessageBox'));
-  const consentAt = fn.findIndex(line => line.includes('Choose Retry to close it (background sessions keep running), or Cancel to stop setup.'));
-  assert.ok(consentAt >= 0 && consentAt < promptAt && fn[consentAt].startsWith('StrCpy $WSFailMsg '), 'consent text is set before the first force close');
+  const consentAt = fn.findIndex(line => line.includes('!insertmacro WSLangSet $WSFailMsg WSLangRunning1_EN WSLangRunning1_KO'));
+  assert.ok(consentAt >= 0 && consentAt < promptAt, 'consent text is set before the first force close');
   const silentGateAt = fn.indexOf('${If} ${Silent}');
   assert.ok(silentGateAt >= 0 && fn[silentGateAt + 1] === '${OrIf} $PassiveMode = 1' && fn[silentGateAt + 2] === 'Goto ws_close_kill' && silentGateAt < consentAt,
     'silent/passive modes skip the prompt entirely');
   const cancelAt = fn.indexOf('ws_close_cancel:');
-  assert.equal(fn[cancelAt + 1], 'Abort "${PRODUCTNAME} is still running."', 'Cancel preserves the still-running abort');
+  assert.equal(fn[cancelAt + 1], '!insertmacro WSLangAbort WSLangRunningAbort_EN WSLangRunningAbort_KO', 'Cancel preserves the still-running abort');
   assert.equal(fn.filter(line => line === 'StrCpy $WSCloseBatch 1').length, 1, 'the retry flag is set exactly once: one extra batch maximum');
   assert.equal(fn.filter(line => line === 'Goto ws_close_prompt').length, 2, 'consent and retry share the single prompt instruction');
   assert.equal(fn.filter(line => line === 'ws_close_kill:').length, 1, 'both prompts enter the same kill batch');
   assert.deepEqual(fn.filter(line => line === '${LoopUntil} $R6 >= 20'), ['${LoopUntil} $R6 >= 20'], 'kill loop bounded at 20, not 5');
   assert.ok(!fn.some(line => line.includes('LoopUntil') && line.includes('>= 5')));
   const loopEndAt = fn.indexOf('${LoopUntil} $R6 >= 20');
-  const retryTextAt = fn.findIndex(line => line.includes('Choose Retry to try closing it again, or Cancel to stop setup.'));
+  const retryTextAt = fn.findIndex(line => line.includes('!insertmacro WSLangSet $WSFailMsg WSLangRunningRetry_EN WSLangRunningRetry_KO'));
   assert.ok(retryTextAt > loopEndAt, 'retry text is offered only after a failed batch');
   const retryGateAt = fn.indexOf('${IfNot} ${Silent}', loopEndAt);
   assert.ok(retryGateAt > loopEndAt && retryGateAt < retryTextAt && fn[retryGateAt + 1] === '${AndIf} $PassiveMode <> 1',
@@ -405,8 +406,8 @@ test('staging: owned JSON staged as resources/installer-owned.json, errors guard
   assert.ok(install.includes('SetOutPath "$WSStageDir\\resources"'));
   assert.ok(install.includes('File "/oname=installer-owned.json" "${UNINSTALL_LIST}.json"'));
   assert.ok(install.filter(line => line === 'Goto ws_staged_fail').length >= 5);
-  assert.ok(install.some(line => line.includes('Staged extraction or validation failed; the previous installation is untouched.')));
-  assert.ok(install.some(line => line.includes('Incomplete staging retained at $WSBackupDir')));
+  assert.ok(install.some(line => line.includes('!insertmacro WSLangSet $WSFailMsg WSLangStagedFail_EN WSLangStagedFail_KO')));
+  assert.ok(LINES.some(line => line.includes('LangString WSLangStagedFail_EN ${LANG_ENGLISH} "Preparing the new version failed. Your previous version was not changed.')));
   const validate = section('!macro WS_VALIDATE_STAGED', '!macroend');
   assert.ok(validate.includes('${If} "${SOURCE}" != "legacy"'), 'legacy entries ship nothing to stage');
   assert.ok(validate.includes('Call WSCheckTyped'), 'typed check via the shared helper');
@@ -431,7 +432,8 @@ test('rollback: separate passes, stacked install names moved back before restore
   const cleanAt = rollback.indexOf('!insertmacro WS_OWNED_ENTRIES WS_CLEAN_CHILD');
   const restoreAt = rollback.indexOf('!insertmacro WS_OWNED_ENTRIES WS_RESTORE_ONE');
   assert.ok(cleanAt > 0 && restoreAt > cleanAt, 'partial new payload leaves the stage before old entries return');
-  assert.ok(rollback.some(line => line.includes('recoverable backup is retained at $WSBackupDir')));
+  assert.ok(rollback.some(line => line.includes('WSLangRollbackIncomplete_EN')), 'incomplete rollback selects the localized retention copy');
+  assert.ok(LINES.some(line => line.includes('LangString WSLangRollbackIncomplete_EN ${LANG_ENGLISH} "Installing the new version failed, and the previous version could not be fully restored. The backup copy was kept at $WSBackupDir"')));
   assert.ok(!CODE.includes('RMDir /r "$WSBackupDir"'));
   const backupFail = install.slice(install.indexOf('ws_backup_fail:'), install.indexOf('ws_rollback:'));
   assert.ok(backupFail.includes('!insertmacro WS_OWNED_ENTRIES WS_RESTORE_ONE'));
@@ -491,7 +493,7 @@ test('typed clean: reparse and mismatched children preserved, REBOOTOK only for 
   assert.ok(clean.indexOf('Delete /REBOOTOK "$WSCheckPath"') > rmAt);
   assert.ok(clean.indexOf('RMDir /r /REBOOTOK "$WSCheckPath"') > rmAt);
   assert.ok(clean.includes('${If} $WSCleanRebootOk = 1'), 'reboot registration gated to unique backup paths, never live names');
-  assert.ok(clean.some(line => line.startsWith('DetailPrint "Werkschaft: retained locked residue at $WSCheckPath"')));
+  assert.ok(clean.some(line => line.includes('!insertmacro WSLangDetailPrint WSLangRetainedCheckPath_EN WSLangRetainedCheckPath_KO')));
   const helpers = section('!macro WS_COMMON_HELPERS', '!macroend');
   assert.ok(helpers.includes('IntOp $1 $0 & 1024'), 'reparse child never followed');
   assert.ok(helpers.includes('Sleep 250'), 'bounded rename retry');
@@ -620,9 +622,9 @@ test('passive /P: progress retained, staging silent with SetOverwrite try, expli
   const closePassiveAt = close.indexOf('DetailPrint "$WSFailMsg"');
   assert.ok(closePassiveAt > 0 && close[closePassiveAt - 1] === '${If} $PassiveMode = 1' && close[closePassiveAt + 1] === 'SetErrorLevel 2' && close[closePassiveAt + 2] === 'Quit',
     'close-running-app passive failure logs $WSFailMsg before error level 2/Quit');
-  assert.ok(close.some(line => line.startsWith('StrCpy $WSFailMsg "Could not close')), 'close failure message recorded in $WSFailMsg');
+  assert.ok(close.some(line => line.includes('!insertmacro WSLangSet $WSFailMsg WSLangCloseFail_EN WSLangCloseFail_KO')), 'close failure message recorded in $WSFailMsg');
   assert.ok(close.includes('Abort "$WSFailMsg"'), 'close-running-app interactive Abort retained');
-  assert.ok(install.some(line => line.startsWith('StrCpy $WSFailMsg "Another installer or cleanup holds')), 'lock failure routes through the passive-safe release path');
+  assert.ok(install.some(line => line.includes('!insertmacro WSLangSet $WSFailMsg WSLangLockInstall_EN WSLangLockInstall_KO')), 'lock failure routes through the passive-safe release path');
   assert.ok(install.includes('Goto ws_fail_release'));
   assert.doesNotMatch(SOURCE, /never raise a Retry dialog or wait for a manual close/, 'staging comment must not claim a fatal File error cannot wait for manual close');
   // A fatal engine File error bypasses ws_fail_release entirely (abort
@@ -641,7 +643,7 @@ test('passive /P: progress retained, staging silent with SetOverwrite try, expli
     'non-abort leave returns untouched (success and interactive paths preserved)');
   const leavePassiveAt = leave.indexOf('${If} $PassiveMode = 1');
   assert.ok(leavePassiveAt > abortAt, 'passive guard is inside the abort branch only: /S and interactive aborts are not quit here');
-  assert.ok(leave[leavePassiveAt + 1] === 'DetailPrint "Werkschaft: installation failed; the recoverable backup and incomplete staging are retained at $WSBackupDir"'
+  assert.ok(leave[leavePassiveAt + 1] === '!insertmacro WSLangDetailPrint WSLangInstfilesAbort_EN WSLangInstfilesAbort_KO'
     && leave[leavePassiveAt + 2] === 'SetErrorLevel 2' && leave[leavePassiveAt + 3] === 'Quit',
     'engine abort in /P logs the failure path, sets error level 2 and quits instead of hanging on Cancel');
   assert.ok(!leave.some(line => line.includes('LaunchApp') || line.startsWith('Exec ')), 'no relaunch on engine-abort failure');
@@ -717,7 +719,7 @@ test('sweep: .stage absence via typed check (only err 2/3), marker FileSeek leng
     'FileSeek length (to end, rewound) gates the single marker read, handle closed after');
   assert.ok(sweep.includes('${If} $R4 != $R3'), 'marker byte length must equal basename length (rejects trailing NUL and oversized content)');
   assert.ok(!sweep.includes('FileRead $R7 $R3'), 'no second-read whole-file trick remains');
-  assert.ok(sweep.some(line => line.includes('DetailPrint "Werkschaft: retained locked residue at $R2"')));
+  assert.ok(sweep.some(line => line.includes('!insertmacro WSLangDetailPrint WSLangRetainedR2_EN WSLangRetainedR2_KO')));
   assert.ok(!sweep.some(line => line.includes('System::Call')), 'no inline attribute System::Call in sweep (.r8/$R8 trap gone)');
 });
 
@@ -733,4 +735,72 @@ test('uninstall registry work stays inside the lock', () => {
     assert.ok(at >= 0 && at < releaseAt, `${line} before lock release`);
   }
   assert.ok(releaseAt < uninstall.indexOf('RMDir "$INSTDIR"'));
+});
+
+test('i18n: every installer copy string is an en/ko LangString pair; approved Retry/Cancel copy verbatim', () => {
+  assert.deepEqual(LINES.filter(line => line.startsWith('!insertmacro MUI_LANGUAGE')), [
+    '!insertmacro MUI_LANGUAGE "English"',
+    '!insertmacro MUI_LANGUAGE "Korean"',
+  ]);
+  const arms = new Map();
+  for (const line of LINES) {
+    const m = /^LangString (\S+) \$\{(LANG_\w+)\} "(.*)"$/.exec(line);
+    if (!m) continue;
+    const [, id, lang, text] = m;
+    if (!arms.has(id)) arms.set(id, new Map());
+    assert.ok(!arms.get(id).has(lang), `duplicate LangString ${id} ${lang}`);
+    arms.get(id).set(lang, text);
+  }
+  const bases = ['WSLangRunning1', 'WSLangRunningRetry', 'WSLangCloseFail', 'WSLangRunningAbort',
+    'WSLangInstfilesAbort', 'WSLangRetainedCheckPath', 'WSLangRetainedR2', 'WSLangLockInstall',
+    'WSLangLockUninstall', 'WSLangReserveBackup', 'WSLangStagedFail', 'WSLangBackupFailIncomplete',
+    'WSLangBackupFailRestored', 'WSLangRollbackIncomplete', 'WSLangRollbackRestoredStaging', 'WSLangRollbackRestored'];
+  const text = (id, lang) => arms.get(id)?.get(lang);
+  for (const base of bases) {
+    for (const arm of ['EN', 'KO']) {
+      const byLang = arms.get(`${base}_${arm}`);
+      assert.ok(byLang, `${base}_${arm} is defined`);
+      // Each arm is defined for both languages with identical text, so the
+      // WSLang* selector returns it regardless of the stock MUI selection.
+      assert.equal(byLang.get('LANG_KOREAN'), byLang.get('LANG_ENGLISH'), `${base}_${arm} identical for both languages`);
+      assert.ok(byLang.get('LANG_ENGLISH').length > 0, `${base}_${arm} nonempty`);
+      assert.ok(!byLang.get('LANG_ENGLISH').includes('&'), `${base}_${arm} has no Win32 '&' mnemonic`);
+      assert.ok(LINES.some(line => line.includes('!insertmacro WSLang') && line.includes(`${base}_${arm}`)),
+        `${base}_${arm} is selected at a use site`);
+    }
+    assert.notEqual(text(`${base}_EN`, 'LANG_ENGLISH'), text(`${base}_KO`, 'LANG_ENGLISH'), `${base} en/ko differ`);
+  }
+  // Approved copy, verbatim (including the $\r$\n line breaks).
+  assert.equal(text('WSLangRunning1_EN', 'LANG_ENGLISH'),
+    'Werkschaft is currently running.$\\r$\\n$\\r$\\nChoose Retry to close the app window and continue setup (background sessions keep running), or Cancel to stop setup.');
+  assert.equal(text('WSLangRunning1_KO', 'LANG_KOREAN'),
+    'Werkschaft가 실행 중입니다.$\\r$\\n$\\r$\\n[다시 시도]를 누르면 열려 있는 Werkschaft 창을 닫고 설치를 계속합니다(실행 중인 백그라운드 세션은 유지됩니다).$\\r$\\n설치를 중단하려면 [취소]를 누르세요.');
+  assert.equal(text('WSLangRunningRetry_EN', 'LANG_ENGLISH'),
+    'Werkschaft is still running.$\\r$\\n$\\r$\\nChoose Retry to try closing it again, or Cancel to stop setup.');
+  assert.equal(text('WSLangRunningRetry_KO', 'LANG_KOREAN'),
+    'Werkschaft를 아직 닫지 못했습니다.$\\r$\\n$\\r$\\n[다시 시도]를 눌러 다시 종료를 시도하거나, [취소]를 눌러 설치를 중단하세요.');
+  assert.equal(text('WSLangCloseFail_EN', 'LANG_ENGLISH'),
+    'Could not close Werkschaft. Please close it manually and run the installer again.');
+  assert.equal(text('WSLangCloseFail_KO', 'LANG_KOREAN'),
+    'Werkschaft를 종료할 수 없습니다. 열려 있는 창을 직접 닫은 뒤 설치 프로그램을 다시 실행해 주세요.');
+  // No user-facing literal remains outside the LangString definitions: the
+  // only quoted DetailPrint target is the already-selected $WSFailMsg.
+  assert.deepEqual(LINES.filter(line => /^DetailPrint "/.test(line) && line !== 'DetailPrint "$WSFailMsg"'), []);
+  assert.deepEqual(LINES.filter(line => /^Abort "/.test(line) && line !== 'Abort "$WSFailMsg"'), []);
+  assert.deepEqual(LINES.filter(line => /^StrCpy \$WSFailMsg "/.test(line)), []);
+});
+
+test('i18n: /LANGUAGE= is read from the head only, accepts only 1042/1033, defaults to the OS language', () => {
+  const init = section('Function .onInit', 'FunctionEnd');
+  assert.ok(init.some(line => line.includes('$LANGUAGE = ${LANG_KOREAN}')), 'defaults from the stock OS-selected language');
+  assert.ok(init.some(line => line.includes('StrCpy $3 $OptHead 10 $2')), 'scans the pre-/ARGS head for /LANGUAGE=');
+  assert.ok(init.some(line => line.includes('"/LANGUAGE="')));
+  const langAt = init.findIndex(line => line.includes('"1042"'));
+  assert.ok(langAt > 0 && init[langAt + 1].includes('StrCpy $WSLanguageId ${LANG_KOREAN}'), '1042 selects Korean');
+  assert.ok(init.some(line => line.includes('"1033"')) && init.some(line => line.includes('StrCpy $WSLanguageId ${LANG_ENGLISH}')), '1033 selects English');
+  assert.ok(!init.some(line => line.includes('/LANGUAGE=') && line.includes('$LaunchArgs')), 'app arguments after /ARGS never carry the flag');
+  const unInit = section('Function un.onInit', 'FunctionEnd');
+  assert.ok(unInit.some(line => line.includes('StrCpy $WSLanguageId')), 'uninstaller initializes the language id');
+  assert.ok(unInit.some(line => line.includes('$LANGUAGE = ${LANG_KOREAN}')), 'uninstaller defaults from the OS language');
+  assert.ok(!LINES.some(line => line.includes('MUI_PAGE_LANGUAGE')), 'no language picker page: passive updates never block on one');
 });

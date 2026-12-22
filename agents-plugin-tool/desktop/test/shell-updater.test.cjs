@@ -222,7 +222,7 @@ test('restart waits for drafts, then starts the NSIS installer and quits', async
   drafts = true;
   assert.equal(await up.command('restart'), null);
   assert.equal(h.record.spawns.length, 1);
-  assert.deepEqual(h.record.spawns[0].args, ['/P /UPDATE /R /ARGS']);
+  assert.deepEqual(h.record.spawns[0].args, ['/P /UPDATE /R /LANGUAGE=1033 /ARGS']);
   assert.equal(h.record.quits, 1);
 });
 

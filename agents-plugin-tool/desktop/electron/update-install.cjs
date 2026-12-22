@@ -14,6 +14,7 @@ const identity = require('./identity.cjs');
 const { extractTarGz } = require('./tar-reader.cjs');
 const { installPortable } = require('./update-portable.cjs');
 const { appImagePath, installAppImage } = require('./update-appimage.cjs');
+const { resolveLocale } = require('./i18n.cjs');
 
 // --- bundle detection (Platform::installed) ---
 
@@ -224,8 +225,14 @@ function escapeMsiArg(arg) {
 }
 
 // Passive install mode with restart-after-install (the plugin defaults).
-function nsisParameters(args = []) {
-  return ['/P', '/UPDATE', '/R', '/ARGS', ...args.map(escapeNsisArg)].join(' ');
+// /LANGUAGE=<lcid> sits before /ARGS so the restarted app's arguments can
+// never read as an installer flag (bridge.nsi re-reads it from the head):
+// Korean locales get 1042, everything else 1033. `locale` accepts the
+// same string-or-lazy-reader values as i18n resolveLocale, so the shell
+// updater's lazy app.getLocale() reader passes through unchanged.
+function nsisParameters(args = [], locale = 'en') {
+  const language = resolveLocale(locale) === 'ko' ? '/LANGUAGE=1042' : '/LANGUAGE=1033';
+  return ['/P', '/UPDATE', '/R', language, '/ARGS', ...args.map(escapeNsisArg)].join(' ');
 }
 
 function msiParameters(file, args = []) {
@@ -300,7 +307,7 @@ async function spawnDetached(spawn, program, parameters) {
 
 // Writes the installer and starts it detached; resolves once it has spawned.
 async function installWindows({ bytes, bundleType, version, args = [], env = {}, fs = nodeFs, spawn,
-  tmpdir = nodeOs.tmpdir(), random = crypto.randomBytes }) {
+  tmpdir = nodeOs.tmpdir(), random = crypto.randomBytes, locale = 'en' }) {
   const fsp = fs.promises;
   const nsis = bundleType === 'nsis';
   if (nsis ? !bytes.subarray(0, 2).equals(MZ) : !bytes.subarray(0, 8).equals(OLE)) {
@@ -310,7 +317,7 @@ async function installWindows({ bytes, bundleType, version, args = [], env = {},
   const file = path.join(dir, `${identity.PRODUCT_NAME}-${version}-installer${random(6).toString('hex')}${nsis ? '.exe' : '.msi'}`);
   await fsp.writeFile(file, bytes, { flag: 'wx' });
   const program = nsis ? file : (env.SYSTEMROOT ? `${env.SYSTEMROOT}\\System32\\msiexec.exe` : 'msiexec.exe');
-  const parameters = nsis ? nsisParameters(args) : msiParameters(file, args);
+  const parameters = nsis ? nsisParameters(args, locale) : msiParameters(file, args);
   const child = await spawnDetached(spawn, program, parameters);
   // Unref before any further await/failure: the child is detached and must
   // never hold the parent, even when the NSIS handoff below rejects.

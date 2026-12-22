@@ -228,13 +228,13 @@ test('ordering: install runs lock, close, settle, sweep, stage, validate, backup
 test('ordering: staged failure touches nothing, backup failure restores, rollback cleans stage then restores', () => {
   const install = section(CODE, 'Section "Install"', 'SectionEnd');
   const staged = slice(install, 'ws_staged_fail:', 'ws_backup_fail:');
-  assert.ok(staged.some(line => line.includes('previous installation is untouched')), 'staged failure message');
-  assert.ok(staged.some(line => line.includes('Incomplete staging retained at $WSBackupDir')), 'staging retained message');
+  assert.ok(staged.some(line => line.includes('!insertmacro WSLangSet $WSFailMsg WSLangStagedFail_EN WSLangStagedFail_KO')), 'staged failure message selects a localized LangString arm');
+  assert.ok(CODE.some(line => line.includes('LangString WSLangStagedFail_EN ${LANG_ENGLISH} "Preparing the new version failed. Your previous version was not changed. The incomplete new files were kept at $WSBackupDir"')), 'staged English copy keeps the previous version unchanged and retains staging');
   assert.ok(!staged.some(line => /WS_CLEAN_CHILD|WS_RESTORE_ONE/.test(line)), 'no restore or delete on staged failure');
   const backupFail = slice(install, 'ws_backup_fail:', 'ws_rollback:');
   chain(backupFail, [
     ['restore after backup failure', '!insertmacro WS_OWNED_ENTRIES WS_RESTORE_ONE'],
-    ['incomplete restore retention message', /restoration is incomplete; the recoverable backup is retained at/],
+    ['incomplete restore retention message', /WSLangBackupFailIncomplete_EN/],
   ]);
   const rollback = slice(install, 'ws_rollback:', 'ws_fail_release:');
   chain(rollback, [
