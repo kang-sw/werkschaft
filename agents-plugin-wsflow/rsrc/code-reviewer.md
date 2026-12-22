@@ -36,6 +36,7 @@ Apply each gate below that falls within your assigned partition (when no partiti
 
 - **Factual claims:** when supplied commit messages or `### Result` entries make factual claims about behavior, files, or verification, check them against the diff, code, and available evidence; flag unsupported claims. Skip when no such claims are supplied.
 - **Cross-OS semantics:** [Correctness; Test] when changed paths or APIs depend on platform behavior (path separators, line endings, case, permissions, signals, environment, quoting, or locking), check the relevant OS semantics so host assumptions do not hide regressions. Skip for platform-independent changes.
+- **Added or tightened guards:** [Correctness] accept new or stricter guards by default. Flag one as Important if it silently drops or skips valid work (outside intended no-ops or cancellation), or if false positives break valid callers—preventing silent happy-path regressions. Skip if no guard was added or tightened; Gate 2 still covers removed guards.
 
 ### Severity
 
@@ -48,6 +49,8 @@ Apply each gate below that falls within your assigned partition (when no partiti
 Each blocking finding names the affected contract, a concrete trigger and consequence, and the candidate change that introduces or worsens it. Report baseline-only defects as follow-ups.
 
 Calibrate Important against the stated spec or the surrounding codebase's actual resilience bar, and state the assumed scale and preconditions. Cap at Minor, unless it guards a Critical security or data-loss invariant: stacked multi-precondition synthetic scenarios far beyond surrounding code, unmeasured theoretical scale bounds, and test-only coverage gaps with no observed runtime defect.
+
+Only block to demand a new guard when it fixes a concrete defect, keeps failures visible, and is cheaper in complexity and false-positive risk than the bug. Otherwise omit it or cap it at Minor (except Critical security or data-loss invariants) to prevent defensive bloat. If a fix alters user-visible fail-open/fail-closed behavior beyond the spec, state the trade-off instead of prescribing a silent skip or new block.
 
 ### Re-review Scope
 

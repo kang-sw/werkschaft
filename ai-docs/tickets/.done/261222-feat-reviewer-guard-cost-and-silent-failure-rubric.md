@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 28da4858fc6ec43f
 sage-review-design-reviewed: 28da4858fc6ec43f
+completed: 2026-12-23
 ---
 # Reviewer Guard-Cost, False-Positive Radius, and Silent-Failure Rubric
 
@@ -142,3 +143,23 @@ Run and confirm passing with zero warnings or drift:
    - `go test ./internal/wsrsrc -count=1`
    - `go test ./internal/mcp -count=1 -run 'TestHarnessWordingGolden|TestTicketDesignReviewExplorationBindings|TestBatchPromotionRenderedContract|TestRenderGoldenShippedPhase4Delegates|TestRenderReturnsFrontmatterRecommendedTier|TestNativeFirstLeavesPlaybookRenderUnchanged'`
 4. Confirm `git diff --check` is clean and `ticket-handler.md` / sibling partitions / frontmatter blocks have zero diff.
+
+### Result (a8c9848032) - 2026-12-23
+
+- **Implemented:**
+  - `agents-plugin-wsflow/rsrc/code-reviewer.md`: added verbatim `Added or tightened guards` bullet under `### Review Gates` and guard-cost third paragraph under `### Severity` per `(6640)=ok` (preserving `Gate 1`–`Gate 3`, `Gate 2`, and the `Critical security or data-loss invariants` exception).
+  - `agents-plugin-wsflow/rsrc/code-review-correctness/code-review-correctness.md`: replaced Checklist items 2 and 5 verbatim with partition pointers per `(6625)=ok` and `(6640)=ok`.
+  - `agents-plugin-wsflow/rsrc/ticket-reviewer-design/ticket-reviewer-design.md`: appended thin advisory Checklist item 8 (`minor` / `resolution: autonomous`) per `(6624)=b` (preserving items 1–7 numbering).
+  - Regenerated `agents-plugin-wsflow/rsrc/manifest.json` (only the three changed resource hashes; `schema_version: 1` unchanged) and the three `ticket-reviewer-design` harness-wording goldens (`claude`, `codex`, `pi`).
+  - Left `ticket-handler.md`, `review-handler.md`, sibling code-review partitions, frontmatter blocks, and template variables untouched.
+- **Verification:**
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --regen-manifest && generate-package-assets.py && --check`: pass.
+  - `git diff --check`: clean.
+  - `python3 -m unittest discover -s agents-plugin-tool/scripts -p test_generate_package_assets.py -v`: 18 tests OK.
+  - `python3 -m unittest discover -s agents-plugin-wsflow/tests -v`: 272 tests OK (skipped=5).
+  - `go test ./internal/wsrsrc ./internal/wsi18n/... -count=1` (non-exclusive `exec.locked`): pass (`wsrsrc` 39.353s, `wsi18n` 9.773s).
+  - `go test ./internal/mcp -count=1 -run 'TestHarnessWordingGolden|TestTicketDesignReviewExplorationBindings|TestBatchPromotionRenderedContract|TestRenderGoldenShippedPhase4Delegates|TestRenderReturnsFrontmatterRecommendedTier|TestNativeFirstLeavesPlaybookRenderUnchanged'` (non-exclusive `exec.locked`): pass (3.363s).
+  - `go test ./internal/wstestutil -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'` (non-exclusive `exec.locked`): pass (4.487s).
+- **Fresh-reader audit (`id:lunchtimecannedaviatorcherub`, `review:medium`):** zero downstream-neutrality leaks; zero actionable issues on `code-reviewer.md` insertions and `code-review-correctness.md` items 2/5; 6 pre-existing findings out of scope; 1 minor finding on Checklist 8 (no intended-no-op/cancellation exception) classified `risk accepted` per lead confirmation to keep ticket-specified prose verbatim.
+- **Code review (`full`, clamped from `large` to worker tier `medium`, range `b37c6af347ab7c0be0f254ee1d30a0ce97d3c7c8..a8c98480328713cb1afe41a4490f0d516048cbcb`):** all four lenses returned `clean` with zero `escalation:` lines and authenticated pinned clean `review.receipt`s recorded (`correctness: aca9f28c-01-findings.md`, `fit: 9d6b4625-01-findings.md`, `test: 5fb8ffc9-01-findings.md`, `performance: 7066529e-01-findings.md`).
+- **Compatibility:** T0 transparent confirmed (`schema_version: 1`, unchanged frontmatter/template variables, zero wire/store changes).
