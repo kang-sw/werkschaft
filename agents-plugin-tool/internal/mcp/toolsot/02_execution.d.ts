@@ -28,7 +28,7 @@ declare namespace ws {
        */
       stdin?: string;
       /**
-       * Command working directory. Defaults to the resolved ws worktree root; relative paths resolve beneath that root. External local cwd: a read/write grant admits it (writable shells are not sandboxes); fs.write still needs a write grant.
+       * Command working directory. Defaults to the resolved ws worktree root; relative paths resolve beneath that root. Must resolve inside that root; path grants do not admit external directories here.
        */
       working_dir?: string;
     }): string;

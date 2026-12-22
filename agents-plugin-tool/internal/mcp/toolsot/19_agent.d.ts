@@ -14,7 +14,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Child's first message.
+       * First message.
        */
       prompt: string;
       /**
@@ -34,7 +34,7 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Display label.
+       * Display label (workflow.lang).
        */
       label?: string;
       /**
@@ -46,7 +46,7 @@ declare namespace ws {
        */
       system_prompt_path?: string;
       /**
-       * Acquired worktree as cwd/root with child key; relative to the session's root. Excludes cwd.
+       * Worktree as cwd/root with child key; relative to the session's root. Excludes cwd.
        */
       worktree?: string;
     }): Record<string, unknown>;
@@ -72,7 +72,7 @@ declare namespace ws {
        */
       playbook: string;
       /**
-       * Child's first message.
+       * First message.
        */
       prompt: string;
       /**
@@ -88,7 +88,7 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Display label.
+       * Display label (workflow.lang).
        */
       label?: string;
       /**
@@ -272,7 +272,7 @@ declare namespace ws {
       session_key: string;
       /** Descendant address from agent.spawn or agent.list, including subtree rows. */
       address: string;
-      /** Absolute paths; read admits external exec cwd, write required for fs.write/edit.
+      /** Absolute existing paths; read admits external exec cwd, write required for fs.write/edit.
        * @maxItems 16
        */
       extra_paths?: Array<{ path: string; access: "read" | "write" }>;

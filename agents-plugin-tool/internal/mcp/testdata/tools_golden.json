@@ -605,7 +605,7 @@
           "type": "string"
         },
         "working_dir": {
-          "description": "Command working directory. Defaults to the resolved ws worktree root; relative paths resolve beneath that root. External local cwd: a read/write grant admits it (writable shells are not sandboxes); fs.write still needs a write grant.",
+          "description": "Command working directory. Defaults to the resolved ws worktree root; relative paths resolve beneath that root. Must resolve inside that root; path grants do not admit external directories here.",
           "type": "string"
         }
       },
@@ -6334,11 +6334,11 @@
           "type": "string"
         },
         "label": {
-          "description": "Display label.",
+          "description": "Display label (workflow.lang).",
           "type": "string"
         },
         "prompt": {
-          "description": "Child's first message.",
+          "description": "First message.",
           "type": "string"
         },
         "session_key": {
@@ -6358,7 +6358,7 @@
           "type": "string"
         },
         "worktree": {
-          "description": "Acquired worktree as cwd/root with child key; relative to the session's root. Excludes cwd.",
+          "description": "Worktree as cwd/root with child key; relative to the session's root. Excludes cwd.",
           "type": "string"
         }
       },
@@ -6394,7 +6394,7 @@
           "type": "string"
         },
         "label": {
-          "description": "Display label.",
+          "description": "Display label (workflow.lang).",
           "type": "string"
         },
         "playbook": {
@@ -6402,7 +6402,7 @@
           "type": "string"
         },
         "prompt": {
-          "description": "Child's first message.",
+          "description": "First message.",
           "type": "string"
         },
         "session_key": {
@@ -6577,7 +6577,7 @@
           "type": "array"
         },
         "extra_paths": {
-          "description": "Absolute paths; read admits external exec cwd, write required for fs.write/edit.",
+          "description": "Absolute existing paths; read admits external exec cwd, write required for fs.write/edit.",
           "items": {
             "properties": {
               "access": {
