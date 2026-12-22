@@ -773,9 +773,10 @@
     window.WsCommandModalOwner?.trigger("search-button", "open");
   }
 
-  var shWorkflowModeCtrl = null, shWorkflowModeMutating = false, shWorkflowModeQueued = false;
+  var shWorkflowModeEnabled = !!(shell && root && typeof root.hasAttribute === "function" && root.hasAttribute("data-sysopen"));
+  var shWorkflowModeCtrl = null;
   function ensureWorkflowModeCtrl() {
-    if (shWorkflowModeCtrl || !shell) return shWorkflowModeCtrl;
+    if (shWorkflowModeCtrl || !shWorkflowModeEnabled) return shWorkflowModeCtrl;
     var W = window.WsWorkflowModeUI;
     if (!W || typeof W.createWorkspaceFallbackBadgeController !== "function") return null;
     shWorkflowModeCtrl = W.createWorkspaceFallbackBadgeController({
@@ -790,27 +791,22 @@
       },
       t: function () { return typeof wsT === "function" ? wsT.apply(null, arguments) : arguments[0]; },
       isHomeManaged: function (pathname, activeRid) {
-        return pathname === "/" && !activeRid && root.hasAttribute("data-sysopen");
+        return pathname === "/" && !activeRid;
       }
     });
     return shWorkflowModeCtrl;
   }
   function shWorkflowModeSync(kind, msg, fromSettings) {
-    if (!shell) return;
+    if (!shWorkflowModeEnabled) return;
     var ctrl = ensureWorkflowModeCtrl();
     if (!ctrl) return;
-    shWorkflowModeMutating = true;
-    try {
-      if (kind === "message") ctrl.onMessage(msg, fromSettings);
-      else if (kind === "route") ctrl.onRouteChange();
-      else if (kind === "settings-closed") ctrl.onSettingsClosed();
-      else if (kind === "rail") ctrl.onRailMutated();
-      else ctrl.sync();
-    } finally {
-      shWorkflowModeMutating = false;
-    }
+    if (kind === "message") ctrl.onMessage(msg, fromSettings);
+    else if (kind === "route") ctrl.onRouteChange();
+    else if (kind === "settings-closed") ctrl.onSettingsClosed();
+    else if (kind === "rail") ctrl.onRailMutated();
+    else ctrl.sync();
   }
-  if (shell) {
+  if (shWorkflowModeEnabled) {
     window.addEventListener("message", function (e) {
       if (e.origin !== location.origin) return;
       var m = window.WsShell && typeof window.WsShell.message === "function" ? window.WsShell.message(e.data) : null;
@@ -820,30 +816,10 @@
       if (!fromSettings && !fromActive) return;
       shWorkflowModeSync("message", m, fromSettings);
     });
-    var shRailObserveTarget = typeof railEl !== "undefined" && railEl ? railEl : region("rail");
-    if (shRailObserveTarget && typeof MutationObserver === "function") {
-      new MutationObserver(function (records) {
-        if (shWorkflowModeMutating || shWorkflowModeQueued) return;
-        var relevant = records.some(function (rec) {
-          for (var i = 0; i < rec.addedNodes.length; i++) {
-            var a = rec.addedNodes[i];
-            if (!a || a.nodeType !== 1 || !a.hasAttribute("data-workflow-mode-fallback")) return true;
-          }
-          for (var j = 0; j < rec.removedNodes.length; j++) {
-            var r = rec.removedNodes[j];
-            if (!r || r.nodeType !== 1 || !r.hasAttribute("data-workflow-mode-fallback")) return true;
-          }
-          return false;
-        });
-        if (!relevant) return;
-        shWorkflowModeQueued = true;
-        Promise.resolve().then(function () {
-          shWorkflowModeQueued = false;
-          shWorkflowModeSync("rail");
-        });
-      }).observe(shRailObserveTarget, { childList: true, subtree: true });
-    }
-    Promise.resolve().then(function () { shWorkflowModeSync("init"); });
+    Promise.resolve().then(function () {
+      if (location.pathname.indexOf("/w/") === 0 && typeof railMarks === "function") railMarks();
+      shWorkflowModeSync("init");
+    });
   }
 
   if (shell) {
