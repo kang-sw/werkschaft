@@ -66,19 +66,16 @@
     return postJson("/api/config/set", { scope: "global", key: key, value: value });
   }
   function activeProjectInfo() {
-    var info = { target: "", name: "", worktree: "", session: "" }, pdoc = document;
+    var pdoc = document, base = { target: "", name: "", worktree: "" }, W = wui();
     try { if (window.parent && window.parent !== window && window.parent.document) pdoc = window.parent.document; } catch (_) {}
     if (window.WsShell && typeof window.WsShell.railActiveWorkspace === "function") {
-      try { Object.assign(info, window.WsShell.railActiveWorkspace(pdoc) || {}); } catch (_) {}
+      try { base = window.WsShell.railActiveWorkspace(pdoc) || base; } catch (_) {}
     }
-    try {
-      var row = pdoc.querySelector('.rail .rws .rs[data-active="1"]');
-      if (row) {
-        info.session = row.getAttribute("data-rid") || row.getAttribute("data-session") || "";
-        if (!info.worktree) info.worktree = row.getAttribute("data-worktree") || "";
-      }
-    } catch (_) {}
-    return info;
+    return W && typeof W.resolveActiveProjectInfo === "function" ? W.resolveActiveProjectInfo(pdoc, base) : base;
+  }
+  function chapterIndex(list, id) {
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return i;
+    return -1;
   }
   function wui() {
     var m = window.WsWorkflowModeUI;
@@ -160,11 +157,13 @@
   // initialChapter picks the chapter Home opens on: the first unfinished Basic
   // step, or Chapter 3 (Companion & Tour) if all Basic items are set before
   // completion, or Chapter 1 once setup is finished.
-  function initialChapter(f) {
+  function initialChapter(f, list) {
     if (!f || f.forced || f.completed) return 0;
-    var s = status(f);
-    for (var i = 0; i < BASIC.length; i++) if (!s[BASIC[i].id]) return i;
-    return BASIC.length - 1;
+    var s = status(f), all = list || CHAPTERS;
+    var basic = all.filter(function (c) { return c.group === "basic"; });
+    if (!basic.length) return 0;
+    for (var i = 0; i < basic.length; i++) if (!s[basic[i].id]) return all.indexOf(basic[i]);
+    return all.indexOf(basic[basic.length - 1]);
   }
   function forcedQuery(search) { return /(?:^|[?&])onboarding=1(?:&|$)/.test(String(search || "")); }
   function forcedByUrl() {
@@ -295,15 +294,6 @@
     this.load(token);
   };
   P.effectiveSnapshot = function () { return this.state.projectSnapshot || this.state.snapshot || null; };
-  P.isNonSWCopy = function () { var W = wui(); return W ? W.isNonSWCopy(this.effectiveSnapshot()) : false; };
-  P.workflowMode = function () { var W = wui(); return W ? W.effectiveMode(this.effectiveSnapshot()) : "wsflow"; };
-  P.computeInitialChapter = function () {
-    if (!this.facts || this.facts.forced || this.facts.completed) return 0;
-    var s = status(this.facts), basic = this.list.filter(function (c) { return c.group === "basic"; });
-    if (!basic.length) return 0;
-    for (var i = 0; i < basic.length; i++) if (!s[basic[i].id]) return this.list.indexOf(basic[i]);
-    return this.list.indexOf(basic[basic.length - 1]);
-  };
   P.runAutoSeed = function (token, gen) {
     var self = this, globalSnap = this.state.snapshot;
     if (this.autoSeedTried || !globalSnap || !NS.workflow || typeof NS.workflow.autoSeedLang !== "function") return Promise.resolve();
@@ -317,12 +307,19 @@
       }
     }).then(function () { if (token === self.token && !self.stopped && gen === self.modeGen) self.marks(); });
   };
+  P.clearSnaps = function () { this.snapPromise = null; this.projSnapPromise = null; };
+  P.stale = function (token, gen, snapP, projP) {
+    return token !== this.token || this.stopped || this.savingMode || gen !== this.modeGen ||
+      (snapP && this.snapPromise && this.snapPromise !== snapP) ||
+      (projP && this.projSnapPromise && this.projSnapPromise !== projP);
+  };
   P.load = function (token) {
     var self = this, H = NS.harness, gen = this.modeGen;
-    this.snapPromise = null; this.projSnapPromise = null;
+    this.clearSnaps();
+    var snapP = this.snapshot(), projP = this.projectSnapshot();
     var harness = H && H.load ? H.load(api) : Promise.resolve({ choices: null, status: null });
-    return Promise.all([this.snapshot(), this.projectSnapshot(), harness]).then(function (r) {
-      if (token !== self.token || self.stopped || self.savingMode || gen !== self.modeGen) return;
+    return Promise.all([snapP, projP, harness]).then(function (r) {
+      if (self.stale(token, gen, snapP, projP)) return;
       self.state.harnessRaw = r[2]; self.state.harnessAt = Date.now();
       self.state.harness = H && H.aggregate ? H.aggregate(r[2].choices, r[2].status) : { readyCount: 0 };
       self.apply(r[0], r[1]); self.syncModeUi();
@@ -330,9 +327,9 @@
       if (W && !self.userMoved && W.shouldShowPage0(r[0], self.facts.completed)) { self.showPage0(false); return; }
       if (self.view !== "hub") self.showHub();
       return self.runAutoSeed(token, gen).then(function () {
-        if (token !== self.token || self.stopped || self.view !== "hub" || gen !== self.modeGen) return;
+        if (self.stale(token, gen) || self.view !== "hub") return;
         if (self.stepApi && typeof self.stepApi.sync === "function") self.stepApi.sync();
-        var want = self.computeInitialChapter();
+        var want = initialChapter(self.facts, self.list);
         if ((!self.userMoved && want !== self.index) || self.index < 0) self.go(want, false);
       });
     });
@@ -340,11 +337,14 @@
   P.snapshot = function () {
     var self = this;
     if (!this.snapPromise) {
-      this.snapPromise = api("/api/config/snapshot?scope=global").then(function (r) {
+      var token = this.token, gen = this.modeGen;
+      var p = api("/api/config/snapshot?scope=global").then(function (r) {
+        if (token !== self.token || self.stopped || gen !== self.modeGen || self.snapPromise !== p) return null;
         var snap = r.ok ? r.data : null;
         if (snap) self.state.snapshot = snap; else self.snapPromise = null;
         return snap;
       });
+      this.snapPromise = p;
     }
     return this.snapPromise;
   };
@@ -354,12 +354,17 @@
       var info = activeProjectInfo(), W = wui();
       var url = W && typeof W.projectSnapshotUrl === "function"
         ? W.projectSnapshotUrl(info)
-        : (info.target ? "/api/config/snapshot?scope=project&target=" + encodeURIComponent(info.target) + (info.worktree ? "&worktree=" + encodeURIComponent(info.worktree) : "") + (info.session ? "&session=" + encodeURIComponent(info.session) : "") : "");
+        : (info.target ? "/api/config/snapshot?scope=project&target=" + encodeURIComponent(info.target) : "");
       if (!url) { self.state.projectSnapshot = null; this.projSnapPromise = Promise.resolve(null); }
-      else this.projSnapPromise = api(url).then(function (r) {
-        var snap = r.ok && r.data && (Array.isArray(r.data.entries) || r.data.workspace_workflow_mode) ? r.data : null;
-        self.state.projectSnapshot = snap; return snap;
-      });
+      else {
+        var token = this.token, gen = this.modeGen;
+        var p = api(url).then(function (r) {
+          if (token !== self.token || self.stopped || gen !== self.modeGen || self.projSnapPromise !== p) return null;
+          var snap = r.ok && r.data && (Array.isArray(r.data.entries) || r.data.workspace_workflow_mode) ? r.data : null;
+          self.state.projectSnapshot = snap; return snap;
+        });
+        this.projSnapPromise = p;
+      }
     }
     return this.projSnapPromise;
   };
@@ -390,7 +395,7 @@
     if (this.view === "page0") { if (this.page0Api) this.page0Api.update(this.state.snapshot || this.state.projectSnapshot); return; }
     if (this.view !== "hub") return;
     if (modeChanged) {
-      var nextIdx = prevId ? this.list.map(function (c) { return c.id; }).indexOf(prevId) : this.index;
+      var nextIdx = prevId ? chapterIndex(this.list, prevId) : this.index;
       this.go(nextIdx < 0 ? 0 : nextIdx, false);
     } else if (redrawOpen) {
       var c = this.list[this.index];
@@ -400,10 +405,11 @@
   P.revalidate = function () {
     if (this.stopped || this.checking || this.savingMode || !this.landing) return Promise.resolve();
     var self = this, token = this.token, gen = this.modeGen;
-    this.checking = true; this.snapPromise = null; this.projSnapPromise = null;
-    return Promise.all([this.snapshot(), this.projectSnapshot()]).then(function (r) {
+    this.checking = true; this.clearSnaps();
+    var snapP = this.snapshot(), projP = this.projectSnapshot();
+    return Promise.all([snapP, projP]).then(function (r) {
       self.checking = false;
-      if (token !== self.token || self.stopped || self.savingMode || gen !== self.modeGen || !r[0]) return;
+      if (self.stale(token, gen, snapP, projP) || !r[0]) return;
       var prevId = self.list[self.index] ? self.list[self.index].id : "";
       self.apply(r[0], r[1]); self.afterRefresh(prevId, false);
     });
@@ -411,10 +417,11 @@
   P.settingsClosed = function () {
     if (this.stopped || this.savingMode || !this.landing) return;
     var self = this, token = this.token, gen = this.modeGen, H = NS.harness;
-    this.snapPromise = null; this.projSnapPromise = null;
+    this.clearSnaps();
+    var snapP = this.snapshot(), projP = this.projectSnapshot();
     var harness = H && H.load ? H.load(api) : Promise.resolve(null);
-    return Promise.all([this.snapshot(), this.projectSnapshot(), harness]).then(function (r) {
-      if (token !== self.token || self.stopped || self.savingMode || gen !== self.modeGen) return;
+    return Promise.all([snapP, projP, harness]).then(function (r) {
+      if (self.stale(token, gen, snapP, projP)) return;
       if (r[2] && H.aggregate) {
         self.state.harnessRaw = r[2]; self.state.harnessAt = Date.now();
         self.state.harness = H.aggregate(r[2].choices, r[2].status);
@@ -487,25 +494,21 @@
     var self = this, parts = this.parts;
     if (!parts || !parts.tocGroups) return;
     var W = wui(), eff = this.effectiveSnapshot(), all = chapters();
-    var vis = W ? W.visibleTutorialChapters(all, eff) : all, nonSW = W ? W.isNonSWCopy(eff) : false, hidden = W ? W.hiddenTutorialChapters(eff) : [];
+    var vis = W ? W.visibleTutorialChapters(all, eff) : all, nonSW = W ? W.isNonSWCopy(eff) : false;
     this.list = vis;
     parts.tocGroups.textContent = "";
     GROUPS.forEach(function (grp) {
-      var items = vis.filter(function (c) { return c.group === grp.id; });
-      var hid = all.filter(function (c) { return c.group === grp.id && hidden.indexOf(c.id) >= 0; });
-      if (!items.length && !hid.length) return;
+      var has = vis.some(function (c) { return c.group === grp.id; });
+      var note = W && typeof W.hiddenChapterNote === "function" ? W.hiddenChapterNote(all, grp.id, eff, t) : null;
+      if (!has && !note) return;
       parts.tocGroups.appendChild(el("p", "wob-toc-label", t(grp.label)));
-      if (items.length) {
+      if (has) {
         var ol = el("ol", "wob-toc-list");
         ol.setAttribute("data-group", grp.id);
         vis.forEach(function (c, i) { if (c.group === grp.id) ol.appendChild(self.tocItem(c, i, nonSW)); });
         parts.tocGroups.appendChild(ol);
       }
-      if (grp.id === "advanced" && hid.length) {
-        var note = el("p", "wob-toc-muted-note", t("js.onboarding.toc.hidden_in_mode", hid.map(function (c) { return t(c.label); }).join(" · ")));
-        note.setAttribute("data-workflow-mode-hidden-note", "1");
-        parts.tocGroups.appendChild(note);
-      }
+      if (note) parts.tocGroups.appendChild(note);
     });
     this.marks();
   };
@@ -527,7 +530,9 @@
     var self = this, parts = this.parts, W = wui();
     if (!parts || !W) return;
     this.disposeStep(); this.disposePage0(); this.index = -1; this.view = "page0";
-    parts.root.setAttribute("data-view", "page0"); parts.root.removeAttribute("data-chapter");
+    parts.root.setAttribute("data-view", "page0");
+    parts.root.setAttribute("aria-labelledby", "wob-p0-title");
+    parts.root.removeAttribute("data-chapter");
     parts.gateLoading.hidden = true; parts.gateLoading.textContent = ""; parts.shell.hidden = true; parts.p0Host.hidden = false;
     this.page0Api = W.renderPage0({
       container: parts.p0Host, snapshot: this.state.snapshot || this.state.projectSnapshot, t: t, canReturn: !!canReturn,
@@ -537,11 +542,13 @@
   P.showHub = function () {
     var parts = this.parts;
     if (!parts) return;
-    this.disposePage0(); this.view = "hub"; parts.root.setAttribute("data-view", "hub");
+    this.disposePage0(); this.view = "hub";
+    parts.root.setAttribute("data-view", "hub");
+    parts.root.setAttribute("aria-labelledby", "wob-title");
     parts.gateLoading.hidden = true; parts.gateLoading.textContent = ""; parts.p0Host.hidden = true; parts.shell.hidden = false;
     this.rebuildToc(); this.renderModeBar();
   };
-  P.returnToHub = function () { if (!this.savingMode && !this.stopped) { this.modeGen++; this.showHub(); this.go(this.computeInitialChapter(), false); } };
+  P.returnToHub = function () { if (!this.savingMode && !this.stopped) { this.modeGen++; this.showHub(); this.go(initialChapter(this.facts, this.list), false); } };
   P.saveWorkflowMode = function (modeId) {
     var self = this;
     if (this.savingMode || this.stopped) return Promise.resolve({ ok: false });
@@ -553,13 +560,13 @@
         var e = r && r.data && r.data.error;
         return { ok: false, error: typeof e === "string" ? e : (e && e.message) || "" };
       }
-      self.snapPromise = null; self.projSnapPromise = null;
+      self.clearSnaps();
       return Promise.all([self.snapshot(), self.projectSnapshot()]).then(function (snaps) {
         self.savingMode = false;
         if (tok !== self.token || self.stopped || saveGen !== self.modeGen) return { ok: true };
         self.apply(snaps[0], snaps[1]); self.syncModeUi(); self.showHub();
         return self.runAutoSeed(tok, saveGen).then(function () {
-          if (tok === self.token && !self.stopped && self.view === "hub" && saveGen === self.modeGen) self.go(self.computeInitialChapter(), false);
+          if (tok === self.token && !self.stopped && self.view === "hub" && saveGen === self.modeGen) self.go(initialChapter(self.facts, self.list), false);
           return { ok: true };
         });
       });
@@ -568,38 +575,94 @@
   P.renderCard = function (initialView) {
     var self = this, view = initialView || "hub";
     this.view = view;
-    var stage = el("div", "wob-stage"); stage.setAttribute("data-onboarding", "stage");
+    var stage = el("div", "wob-stage");
+    stage.setAttribute("data-onboarding", "stage");
+
     var w = el("section", "wob");
-    w.setAttribute("data-onboarding", "card"); w.setAttribute("data-view", view); w.setAttribute("aria-labelledby", "wob-title");
-    var gateLoading = el("div", "wob-gate-loading"); gateLoading.hidden = view !== "loading";
-    if (view === "loading") { var lm = el("p", "wob-loading", t("js.onboarding.harness.loading")); lm.setAttribute("role", "status"); gateLoading.appendChild(lm); }
+    w.setAttribute("data-onboarding", "card");
+    w.setAttribute("data-view", view);
+    w.setAttribute("aria-labelledby", view === "page0" ? "wob-p0-title" : "wob-title");
+    var gateLoading = el("div", "wob-gate-loading");
+    gateLoading.hidden = view !== "loading";
+    if (view === "loading") {
+      var lm = el("p", "wob-loading", t("js.onboarding.harness.loading"));
+      lm.setAttribute("role", "status");
+      gateLoading.appendChild(lm);
+    }
     w.appendChild(gateLoading);
-    var p0Host = el("div", "p0-host"); p0Host.hidden = view !== "page0"; w.appendChild(p0Host);
-    var shell = el("div", "wob-shell"); shell.hidden = view !== "hub";
-    var toc = el("nav", "wob-toc"); toc.setAttribute("aria-label", t("js.onboarding.toc.label"));
-    var head = el("div", "wob-toc-head"), headRow = el("div", "wob-toc-head-row");
+    var p0Host = el("div", "p0-host");
+    p0Host.hidden = view !== "page0";
+    w.appendChild(p0Host);
+    var shell = el("div", "wob-shell");
+    shell.hidden = view !== "hub";
+
+    var toc = el("nav", "wob-toc");
+    toc.setAttribute("aria-label", t("js.onboarding.toc.label"));
+    var head = el("div", "wob-toc-head");
+    var headRow = el("div", "wob-toc-head-row");
     headRow.appendChild(el("span", "wob-kicker", t("js.onboarding.kicker")));
-    var rnBadgeSlot = el("div", "wob-rn-badge-slot"); rnBadgeSlot.setAttribute("data-wob-slot", "release-notes-badge"); rnBadgeSlot.hidden = true;
-    headRow.appendChild(rnBadgeSlot); head.appendChild(headRow);
-    var h = el("h2", "wob-title", t("js.onboarding.hub.title")); h.id = "wob-title"; head.appendChild(h);
-    var badge = el("span", "wob-badge"); badge.setAttribute("data-onboarding-badge", "1"); head.appendChild(badge);
+    var rnBadgeSlot = el("div", "wob-rn-badge-slot");
+    rnBadgeSlot.setAttribute("data-wob-slot", "release-notes-badge");
+    rnBadgeSlot.hidden = true;
+    headRow.appendChild(rnBadgeSlot);
+    head.appendChild(headRow);
+
+    var h = el("h2", "wob-title", t("js.onboarding.hub.title"));
+    h.id = "wob-title";
+    head.appendChild(h);
+    var badge = el("span", "wob-badge");
+    badge.setAttribute("data-onboarding-badge", "1");
+    head.appendChild(badge);
     toc.appendChild(head);
-    var tocGroups = el("div", "wob-toc-groups"); toc.appendChild(tocGroups); shell.appendChild(toc);
-    var main = el("div", "wob-main"), topBar = el("div", "wob-top-bar"), crumb = el("p", "wob-crumb"), modeBar = el("div", "wob-mode-bar");
-    modeBar.hidden = true; topBar.appendChild(crumb); topBar.appendChild(modeBar); main.appendChild(topBar);
-    var body = el("div", "wob-body"); main.appendChild(body);
+
+    var tocGroups = el("div", "wob-toc-groups");
+    toc.appendChild(tocGroups);
+    shell.appendChild(toc);
+
+    var main = el("div", "wob-main");
+    var topBar = el("div", "wob-top-bar");
+    var crumb = el("p", "wob-crumb");
+    var modeBar = el("div", "wob-mode-bar");
+    modeBar.hidden = true;
+    topBar.appendChild(crumb);
+    topBar.appendChild(modeBar);
+    main.appendChild(topBar);
+    var body = el("div", "wob-body");
+    main.appendChild(body);
     var foot = el("div", "wob-foot");
     var back = button("wob-btn wob-ghost wob-back", t("js.onboarding.back"), function () { self.go(self.index - 1, true); });
-    var settingsLink = button("wob-btn wob-ghost wob-settings-link", t("js.onboarding.view_in_settings"), function () { var href = settingsLink.getAttribute("data-href"); if (href) openSettings(href); });
+    var settingsLink = button("wob-btn wob-ghost wob-settings-link", t("js.onboarding.view_in_settings"), function () {
+      var href = settingsLink.getAttribute("data-href");
+      if (href) openSettings(href);
+    });
     settingsLink.setAttribute("data-onboarding-settings-link", "1");
     var next = button("wob-btn wob-primary wob-next", t("js.onboarding.next"), function () { self.go(self.index + 1, true); });
-    foot.appendChild(back); foot.appendChild(settingsLink); foot.appendChild(el("span", "wob-foot-sp")); foot.appendChild(next);
-    main.appendChild(foot); shell.appendChild(main); w.appendChild(shell);
-    var rnSlot = el("aside", "wob-rn-slot"); rnSlot.setAttribute("data-wob-slot", "release-notes"); rnSlot.hidden = true;
-    stage.appendChild(w); stage.appendChild(rnSlot);
-    this.parts = { stage: stage, root: w, shell: shell, gateLoading: gateLoading, p0Host: p0Host, toc: toc, tocGroups: tocGroups, badge: badge, main: main, topBar: topBar, modeBar: modeBar, crumb: crumb, body: body, foot: foot, back: back, settingsLink: settingsLink, next: next, rnSlot: rnSlot, rnBadgeSlot: rnBadgeSlot };
-    this.stage = stage; this.node = w; this.landing.setAttribute("data-onboarding", "card");
-    this.place(stage); this.rebuildToc();
+    foot.appendChild(back);
+    foot.appendChild(settingsLink);
+    foot.appendChild(el("span", "wob-foot-sp"));
+    foot.appendChild(next);
+    main.appendChild(foot);
+    shell.appendChild(main);
+    w.appendChild(shell);
+
+    var rnSlot = el("aside", "wob-rn-slot");
+    rnSlot.setAttribute("data-wob-slot", "release-notes");
+    rnSlot.hidden = true;
+
+    stage.appendChild(w);
+    stage.appendChild(rnSlot);
+
+    this.parts = {
+      stage: stage, root: w, shell: shell, gateLoading: gateLoading, p0Host: p0Host,
+      toc: toc, tocGroups: tocGroups, badge: badge, main: main, topBar: topBar, modeBar: modeBar,
+      crumb: crumb, body: body, foot: foot, back: back, settingsLink: settingsLink, next: next,
+      rnSlot: rnSlot, rnBadgeSlot: rnBadgeSlot
+    };
+    this.stage = stage;
+    this.node = w;
+    this.landing.setAttribute("data-onboarding", "card");
+    this.place(stage);
+    this.rebuildToc();
     if (NS.releaseNotes) this.rnApi = NS.releaseNotes.mount(this.ctx(), { stage: stage, sideSlot: rnSlot, badgeSlot: rnBadgeSlot });
   };
   P.marks = function () {
@@ -749,8 +812,8 @@
       },
       projectSnapshot: function () { return self.state.projectSnapshot || null; },
       effectiveSnapshot: function () { return self.effectiveSnapshot(); },
-      workflowMode: function () { return self.workflowMode(); },
-      isNonSWCopy: function () { return self.isNonSWCopy(); },
+      workflowMode: function () { var W = wui(); return W ? W.effectiveMode(self.effectiveSnapshot()) : "wsflow"; },
+      isNonSWCopy: function () { var W = wui(); return W ? W.isNonSWCopy(self.effectiveSnapshot()) : false; },
       level: function () { return levelOf(self.facts); },
       remember: function (key, value) {
         rememberInSnap(self.state.snapshot, key, value, "");
@@ -838,7 +901,7 @@
     if (!controller) return;
     if (controller.view !== "hub" && controller.parts) controller.showHub();
     var target = id === "tour" ? "vrm" : (id || "harness");
-    var i = controller.list.map(function (c) { return c.id; }).indexOf(target);
+    var i = chapterIndex(controller.list, target);
     controller.go(i < 0 ? 0 : i, true);
   };
   NS.unmount = function () { if (controller) controller.stop(); controller = null; };

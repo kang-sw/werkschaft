@@ -264,6 +264,30 @@ export function modeSignature(snapshot: WorkflowModeSnapshot | null | undefined)
   return `${mode}|${nonSW}|${hidden}|${fb}|${hasMeta}`;
 }
 
+export function hiddenChapterNote(
+  chapters: readonly { id: string; group: string; label: string }[],
+  groupId: string,
+  snapshot: WorkflowModeSnapshot | null | undefined,
+  t: TranslateFn,
+  doc?: Document,
+): HTMLElement | null {
+  if (groupId !== "advanced") return null;
+  const hidden = hiddenTutorialChapters(snapshot);
+  if (hidden.length === 0) return null;
+  const hiddenSet = new Set(hidden);
+  const labels = chapters
+    .filter((c) => c.group === groupId && hiddenSet.has(c.id))
+    .map((c) => translate(t, c.label));
+  if (labels.length === 0) return null;
+  const owner = doc || (typeof document !== "undefined" ? document : null);
+  if (!owner) return null;
+  const note = owner.createElement("p");
+  note.className = "wob-toc-muted-note";
+  note.setAttribute("data-workflow-mode-hidden-note", "1");
+  note.textContent = translate(t, "js.onboarding.toc.hidden_in_mode", labels.join(" · "));
+  return note;
+}
+
 export function chapterLabelKey(chapter: { id: string; label: string }, nonSW: boolean): string {
   if (nonSW && chapter.id === "workflow") return "js.onboarding.step.workflow_non_sw";
   if (nonSW && chapter.id === "tier-routing") return "js.onboarding.step.tier_routing_non_sw";
@@ -275,10 +299,62 @@ export function projectSnapshotUrl(info: { target?: string; worktree?: string; s
   if (!target) return "";
   let qs = "?scope=project&target=" + encodeURIComponent(target);
   const worktree = cleanStr(info?.worktree);
-  if (worktree) qs += "&worktree=" + encodeURIComponent(worktree);
   const session = cleanStr(info?.session);
-  if (session) qs += "&session=" + encodeURIComponent(session);
+  if (worktree) {
+    qs += "&worktree=" + encodeURIComponent(worktree);
+    if (session) qs += "&session=" + encodeURIComponent(session);
+  }
   return "/api/config/snapshot" + qs;
+}
+
+export interface ActiveProjectInfo {
+  target: string;
+  name: string;
+  worktree: string;
+  session: string;
+}
+
+export function resolveActiveProjectInfo(
+  doc: ParentNode | null | undefined,
+  base?: Partial<ActiveProjectInfo> | null,
+): ActiveProjectInfo {
+  const info: ActiveProjectInfo = {
+    target: cleanStr(base?.target),
+    name: cleanStr(base?.name),
+    worktree: cleanStr(base?.worktree),
+    session: "",
+  };
+  if (!doc || typeof doc.querySelector !== "function") return info;
+  const row = doc.querySelector('.rail .rws .rs[data-active="1"]');
+  if (!row) return info;
+
+  let gear: HTMLElement | null = null;
+  if (typeof row.querySelectorAll === "function") {
+    const gears = row.querySelectorAll('[data-scope-entry="session"]');
+    for (let i = 0; i < gears.length; i++) {
+      const candidate = gears[i] as HTMLElement;
+      if (typeof candidate.closest !== "function" || candidate.closest(".rs") === row) {
+        gear = candidate;
+        break;
+      }
+    }
+  }
+  const wt = cleanStr(gear?.dataset?.settingsWorktree);
+  const sess = cleanStr(gear?.dataset?.settingsTarget);
+  if (wt && sess) {
+    info.worktree = wt;
+    info.session = sess;
+    return info;
+  }
+
+  info.session = "";
+  const rwt = typeof row.closest === "function" ? row.closest(".rwt") : null;
+  const repo = rwt && typeof rwt.querySelector === "function"
+    ? (rwt.querySelector('[data-scope-entry="repo"][data-settings-target]') as HTMLElement | null)
+    : null;
+  const repoWt = cleanStr(repo?.dataset?.settingsTarget);
+  if (repoWt) info.worktree = repoWt;
+  return info;
 }
 
 export function renderModeBar(options: RenderModeBarOptions): boolean {

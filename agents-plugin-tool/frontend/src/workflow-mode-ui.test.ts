@@ -6,6 +6,7 @@ import {
   fallbackBadge,
   globalConfiguredMode,
   hasModeMetadata,
+  hiddenChapterNote,
   hiddenTutorialChapters,
   isNonSWCopy,
   isPlainFolderFallback,
@@ -16,6 +17,7 @@ import {
   projectSnapshotUrl,
   renderModeBar,
   renderPage0,
+  resolveActiveProjectInfo,
   shouldShowPage0,
   sortedModes,
   visibleTutorialChapters,
@@ -418,6 +420,60 @@ test("renderModeBar renders mode pill, non-git fallback badge, and switch button
   assert.equal(chapterLabelKey({ id: "tier-routing", label: "js.onboarding.step.tier_routing" }, true), "js.onboarding.step.tier_routing_non_sw");
   assert.equal(chapterLabelKey({ id: "workflow", label: "js.onboarding.step.workflow" }, false), "js.onboarding.step.workflow");
   assert.notEqual(modeSignature(fallbackSnap), modeSignature(null));
+  const hiddenNote = hiddenChapterNote(
+    [
+      { id: "worktree", group: "advanced", label: "js.onboarding.step.worktree" },
+      { id: "review-gates", group: "advanced", label: "js.onboarding.step.review_gates" },
+    ],
+    "advanced",
+    fallbackSnap,
+    t,
+    doc as unknown as Document,
+  );
+  assert.ok(hiddenNote);
+  assert.equal(hiddenNote.getAttribute("data-workflow-mode-hidden-note"), "1");
+  assert.equal(hiddenChapterNote([], "basic", fallbackSnap, t, doc as unknown as Document), null);
   assert.equal(projectSnapshotUrl({ target: "ws-1", worktree: "wt-1", session: "s-1" }), "/api/config/snapshot?scope=project&target=ws-1&worktree=wt-1&session=s-1");
+  assert.equal(projectSnapshotUrl({ target: "ws-1", worktree: "", session: "s-1" }), "/api/config/snapshot?scope=project&target=ws-1");
   assert.equal(projectSnapshotUrl({ target: "" }), "");
+});
+
+test("resolveActiveProjectInfo picks active row live session gear and avoids stale/multi-worktree mismatches", () => {
+  type MockEl = {
+    dataset?: Record<string, string>;
+    closest?: (sel: string) => unknown;
+    querySelector?: (sel: string) => unknown;
+    querySelectorAll?: (sel: string) => unknown[];
+  };
+
+  // Multi-worktree project: base points at worktree 1, active row is in worktree 2 with a live gear.
+  const nestedRow: MockEl = {};
+  const liveRow: MockEl = {};
+  const nestedGear: MockEl = {
+    dataset: { settingsWorktree: "wt-nested", settingsTarget: "sess-nested" },
+    closest: (sel) => (sel === ".rs" ? nestedRow : null),
+  };
+  const ownGear: MockEl = {
+    dataset: { settingsWorktree: "wt-2", settingsTarget: "sess-2" },
+    closest: (sel) => (sel === ".rs" ? liveRow : null),
+  };
+  liveRow.querySelectorAll = () => [nestedGear, ownGear];
+  const liveDoc = { querySelector: () => liveRow } as unknown as ParentNode;
+  assert.deepEqual(
+    resolveActiveProjectInfo(liveDoc, { target: "ws-1", name: "Repo", worktree: "wt-1" }),
+    { target: "ws-1", name: "Repo", worktree: "wt-2", session: "sess-2" },
+  );
+
+  // Stale active row lacking a live session gear omits session and uses its own .rwt repo worktree.
+  const repoGear: MockEl = { dataset: { settingsTarget: "wt-2" } };
+  const rwtNode: MockEl = { querySelector: () => repoGear };
+  const staleRow: MockEl = {
+    querySelectorAll: () => [],
+    closest: (sel) => (sel === ".rwt" ? rwtNode : null),
+  };
+  const staleDoc = { querySelector: () => staleRow } as unknown as ParentNode;
+  assert.deepEqual(
+    resolveActiveProjectInfo(staleDoc, { target: "ws-1", name: "Repo", worktree: "wt-1", session: "stale-should-clear" }),
+    { target: "ws-1", name: "Repo", worktree: "wt-2", session: "" },
+  );
 });
