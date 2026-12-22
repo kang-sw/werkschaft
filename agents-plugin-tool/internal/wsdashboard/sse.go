@@ -328,6 +328,8 @@ func (d *Daemon) handleSessionEvents(w http.ResponseWriter, r *http.Request, rep
 		only[railHistorySeqRegion] = true
 	}
 	gitWatch := d.git != nil && s.Project != "" && only.has(regionGit)
+	initialVisibleGitWatch := r.URL.Query().Get("display") == "1"
+	initialVisibleGitWatchUsed := false
 	// The session rail is a render of its own, shared by every session
 	// page, sent over the same stream; its worktree lists are read while
 	// some stream shows it. A page the shell frames (?frame=1) shows no
@@ -347,7 +349,13 @@ func (d *Daemon) handleSessionEvents(w http.ResponseWriter, r *http.Request, rep
 	d.stream(w, r, src, only, side, func(fresh bool) func() {
 		var releases []func()
 		if gitWatch {
-			if fresh {
+			if fresh && initialVisibleGitWatch && !initialVisibleGitWatchUsed {
+				// stream_ws reports the initial visible WebSocket acquisition as
+				// fresh too; restore the retained gate for that first display=1
+				// acquisition, while later visible resumes stay forced.
+				initialVisibleGitWatchUsed = true
+				releases = append(releases, d.git.watch(s.Project))
+			} else if fresh {
 				releases = append(releases, d.git.watchFresh(s.Project))
 			} else {
 				releases = append(releases, d.git.watch(s.Project))
