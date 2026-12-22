@@ -669,20 +669,78 @@ func callSite(path string, line int, args []ast.Expression) ToolCallSite {
 		}
 		return s
 	}
-	// Proof-based serialized-shape inference (see literal.go): a literal
-	// string computed key, a closed inline spread, or a numeric key keeps
-	// the shape closed only when every final serialized key is proven;
-	// unproven values stay dynamic and their keys stay out of StaticKeys,
-	// while final proven writes after a dynamic event remain checked.
-	shape := analyzeObjectLiteral(o)
 	s.ArgShape = ArgObjectLiteral
-	if !shape.closed() {
-		s.ArgShape = ArgDynamic
+	s.LiteralProps = make(map[string]any)
+	seen := make(map[string]bool)
+	for _, prop := range o.Value {
+		switch p := prop.(type) {
+		case *ast.SpreadElement:
+			clear(s.LiteralProps)
+			s.HasSpread = true
+			s.ArgShape = ArgDynamic
+		case *ast.PropertyShort:
+			key := p.Name.Name.String()
+			if !seen[key] {
+				s.StaticKeys = append(s.StaticKeys, key)
+				seen[key] = true
+			}
+			delete(s.LiteralProps, key)
+		case *ast.PropertyKeyed:
+			if p.Computed {
+				clear(s.LiteralProps)
+				s.HasComputed = true
+				s.ArgShape = ArgDynamic
+				continue
+			}
+			if _, numeric := p.Key.(*ast.NumberLiteral); numeric {
+				s.ArgShape = ArgDynamic
+			}
+			key, ok := staticKey(p.Key)
+			if !ok {
+				clear(s.LiteralProps)
+				s.ArgShape = ArgDynamic
+				continue
+			}
+			if !seen[key] {
+				s.StaticKeys = append(s.StaticKeys, key)
+				seen[key] = true
+			}
+			delete(s.LiteralProps, key)
+			if p.Kind == ast.PropertyKindValue {
+				if val, ok := jsonLiteral(p.Value); ok {
+					s.LiteralProps[key] = val
+				}
+			}
+		}
 	}
-	s.HasSpread = shape.hasSpread
-	s.HasComputed = shape.hasComputed
-	s.StaticKeys = shape.keys()
-	s.LiteralProps = shape.literalProps()
+	// Keep only final known literals: a spread or computed key invalidates
+	// earlier values, while later literal properties remain statically final.
+	if len(s.LiteralProps) == 0 {
+		s.LiteralProps = nil
+	}
+	// Narrow overlay (literal.go): close a candidate shape only when the
+	// entire literal proves own-data pure JSON. Any failed proof keeps the
+	// fallback above unchanged, contributing no newly inferred keys/values.
+	if hasClosedCandidate(o) && !hasTopLevelHookOrAccessor(o) {
+		if props, keys, ok := closedLiteralProps(o); ok {
+			s.ArgShape = ArgObjectLiteral
+			s.StaticKeys = keys
+			if len(props) > 0 {
+				s.LiteralProps = props
+			} else {
+				s.LiteralProps = nil
+			}
+			return s
+		}
+	}
+	// An actual toJSON hook or accessor syntax stays dynamic with no static
+	// keys: serialization may replace or delete sibling keys unsoundly
+	// checked as unknown arguments.
+	if hasTopLevelHookOrAccessor(o) {
+		s.ArgShape = ArgDynamic
+		s.StaticKeys = nil
+		s.LiteralProps = nil
+	}
 	return s
 }
 
