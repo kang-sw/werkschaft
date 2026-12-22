@@ -465,6 +465,9 @@
     "261221-feat-ws-interact-thin-uikit-and-authoring": {
       "registered_at": "2026-12-21T12:11:11Z"
     },
+    "261222-bug-worktree-release-granter-wake-and-codex-turn-probe": {
+      "registered_at": "2026-12-22T04:03:26Z"
+    },
     "261222-feat-convo-wbupdate-pair-no-collapse": {
       "registered_at": "2026-12-22T01:05:04Z"
     },
@@ -476,19 +479,6 @@
     },
     "261222-feat-v056-agy-mcp-alias-stability-and-mux-defaults": {
       "registered_at": "2026-12-22T01:16:41Z"
-    },
-    "261222-feat-v056-codex-mux-default-on": {
-      "registered_at": "2026-12-22T02:01:10Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-22T03:45:11Z",
-        "impl": {
-          "branch": "impl/develop/saved-doze-herbs"
-        }
-      }
     },
     "261222-feat-wsdo-schema-refusal-and-preflight-hardening": {
       "registered_at": "2026-12-22T01:57:16Z"
