@@ -20,6 +20,8 @@ import (
 // derives those at read time with the running binary's parser.
 type Commit struct {
 	Hash string
+	// ParentCount is the number of git parent OIDs (%P), including zero for roots.
+	ParentCount int
 	// Date is the author date in the author's zone, YYYY-MM-DD (%ad with
 	// --date=short), exactly as the uncached scan records it.
 	Date string

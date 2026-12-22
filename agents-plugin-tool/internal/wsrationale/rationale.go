@@ -62,7 +62,9 @@ type Options struct {
 	ExcludeStem string
 	Kinds       []string
 	Order       string
-	Limit       int // distinct threads in a contiguous prefix of ranked records
+	// IncludeMerges overrides the mode default: paths exclude merges; other modes include them.
+	IncludeMerges *bool
+	Limit         int // distinct threads in a contiguous prefix of ranked records
 
 	// Before filters candidates before ranking in both orders. A date alone
 	// keeps older dates. A date|seconds|pointer cursor resumes in time order.
@@ -84,10 +86,12 @@ type Record struct {
 	Provenance *wsprovenance.Provenance `json:"provenance,omitempty"`
 	Kind       string                   `json:"kind"`
 	Hash       string                   `json:"-"`
-	Stem       string                   `json:"-"`
-	Section    string                   `json:"-"`
-	Status     string                   `json:"-"`
-	Date       string                   `json:"date"`
+	// ParentCount comes from git's parent header; tickets leave it zero.
+	ParentCount int    `json:"-"`
+	Stem        string `json:"-"`
+	Section     string `json:"-"`
+	Status      string `json:"-"`
+	Date        string `json:"date"`
 	// committerUnix is the commit's committer timestamp in seconds (%ct);
 	// zero for tickets and undated records. Same-day ordering breaks ties
 	// with it before Pointer, newest committer timestamp first.

@@ -48,6 +48,7 @@ type rawCommit struct {
 	hash          string
 	date          string
 	committerUnix int64
+	parentCount   int
 	subject       string
 	body          string
 	paths         []string
