@@ -421,7 +421,14 @@
       "registered_at": "2026-12-18T06:30:57Z"
     },
     "261218-feat-workflow-mode-registry-and-scoped-config": {
-      "registered_at": "2026-12-18T06:30:33Z"
+      "registered_at": "2026-12-18T06:30:33Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-22T10:11:55Z"
+      }
     },
     "261218-refactor-split-dashboard-locks-view-asset": {
       "registered_at": "2026-12-17T22:13:30Z"
