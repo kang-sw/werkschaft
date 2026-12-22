@@ -408,7 +408,7 @@ func (c *conv) hasPendingKick() bool {
 	return c.boardRoute.Load() != nil || c.boardReplace.Load() != nil || held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 && !c.reportsParked() ||
 		c.rec.DurableTurn != nil || c.compactCutResume && c.compactPending != nil || c.kickDeferred.Load() || c.quotaPendingFire ||
 		(c.compactResume && c.compactNote != "") ||
-		c.compactPending != nil && c.compactPending.triggerPath == retiredSummaryTriggerPath
+		c.compactPending != nil && (c.compactPending.triggerPath == retiredSummaryTriggerPath || c.compactPending.retiredSummary)
 }
 
 // deferKickIfUnpublished defers a processless start kick until

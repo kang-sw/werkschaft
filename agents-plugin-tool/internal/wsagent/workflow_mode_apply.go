@@ -66,6 +66,61 @@ func (c *conv) workflowModeReusableNote(rec Record) (string, bool) {
 	return note, true
 }
 
+// workflowModeReusableNoteBody strips the stale instructions that rode a
+// completed checkpoint note (the static span appended at its compaction)
+// from the body a workflow rotation reuses, so the delivered note carries
+// the checkpoint prose without re-installing the previous mode's manual.
+func (c *conv) workflowModeReusableNoteBody(rec Record, body string) string {
+	body = strings.TrimSpace(strings.TrimPrefix(body, compactionRestoreMarker))
+	for _, static := range []string{c.compactNoteStatic, c.restoreInstructionsText()} {
+		if span := strings.TrimSpace(static); span != "" && strings.Contains(body, span) {
+			body = strings.Replace(body, span, "", 1)
+		}
+	}
+	return strings.TrimSpace(body)
+}
+
+// commitRecordPublishAfterPersist stages a record change on a private copy,
+// persists it, and only then publishes it to c.rec. Unlike c.update (which
+// mutates c.rec before the write), a failed write leaves no transient state
+// for concurrent readers — the property the workflow-mode stamp settlement
+// needs. A deferred persist keeps c.update semantics (dirty marking).
+func (c *conv) commitRecordPublishAfterPersist(stage func(*Record)) error {
+	if c.deferRecordPersist {
+		return c.update(stage)
+	}
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	c.mu.Lock()
+	next := c.rec
+	c.mu.Unlock()
+	stage(&next)
+	if err := c.writeRecord(next); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.rec = next
+	c.recordDirty = false
+	c.syncStateLocked()
+	c.mu.Unlock()
+	return nil
+}
+
+// restoreWorkflowModeStampIdentity puts a captured pre-rotation stamp back
+// whole — raw mode, binding, holder and session identity — after a failed
+// settlement retired the replacement process (which cleared the holder the
+// old binding validated against). Restoring only the raw string would leave
+// the binding contradicting the live identity, so the logical applied mode
+// would fall back to the default instead of surviving as the old mode.
+func (c *conv) restoreWorkflowModeStampIdentity(old Record) {
+	_ = c.update(func(rec *Record) {
+		rec.WorkflowModeApplied = old.WorkflowModeApplied
+		rec.WorkflowModeBinding = old.WorkflowModeBinding
+		rec.HolderID, rec.HostPID, rec.HolderSeq = old.HolderID, old.HostPID, old.HolderSeq
+		rec.SessionID, rec.SessionFile = old.SessionID, old.SessionFile
+	})
+}
+
 // ApplyWorkflowMode admits (or coalesces) a forced-rotation apply of the
 // currently effective workflow mode for a hosted lead. expected, when
 // the caller supplied one, must still name that effective mode.
@@ -140,6 +195,14 @@ func (c *conv) applyWorkflowMode(expected string, hasExpected bool) (workflowMod
 		// edit back to the applied mode).
 		return workflowModeApplyResult{}, errWorkflowModeApplyBusy
 	}
+	if intent != nil && (c.compactPending != nil || c.compactCommand || c.compacting || c.summaryPending != nil || c.frozenCut()) {
+		// A compaction is in flight but carries no dispatchable workflow
+		// request (a pooled rotation between cancel and re-dispatch, an
+		// ordinary checkpoint ahead of the queued restart). The accepted
+		// intent must survive it: never clear it as already applied on a
+		// config revert, and never queue over the running compaction.
+		return workflowModeApplyResult{}, errWorkflowModeApplyBusy
+	}
 	if applied == effective {
 		if intent != nil {
 			// The accepted rotation already landed (or its intent was
@@ -198,8 +261,11 @@ func (c *conv) applyWorkflowMode(expected string, hasExpected bool) (workflowMod
 
 // workflowModeDispatchable reports whether a live mechanism will carry
 // the intent to a rotation: a queued or running workflow request, an
-// in-flight pooled summary for it, or a persisted retired handoff the
-// next kick reconstructs. An intent with none of these behind it is an
+// in-flight pooled summary for it, a durable checkpoint already dispatched
+// (dispatch clears c.compactPending and runs the checkpoint async under
+// compactCommand/compacting with the mirror still queued — its CompactEnd
+// queues the restart for any live intent), or a persisted retired handoff
+// the next kick reconstructs. An intent with none of these behind it is an
 // orphan (its pending mirror was dropped, consumed, or inherited by a
 // clone snapshot) and a fresh admission re-dispatches it.
 func (c *conv) workflowModeDispatchable(intent *workflowModeIntent) bool {
@@ -212,13 +278,17 @@ func (c *conv) workflowModeDispatchable(intent *workflowModeIntent) bool {
 	if p := c.summaryPending; p != nil && p.workflowModeTarget == intent.Target {
 		return true
 	}
-	if c.compactCommand || c.compacting {
-		if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRetired {
+	pc := c.rec.PendingCompaction
+	if pc != nil && pc.Stage == compactStageRetired {
+		return true
+	}
+	if (c.compactCommand || c.compacting) && pc != nil && c.r != nil && c.r.durableProcess(c.rec.Backend) {
+		switch pc.Stage {
+		case compactStageQueued, compactStageRunning, compactStageCompleted:
 			return true
 		}
 	}
-	fields := c.rec.PendingCompaction
-	return fields != nil && fields.Stage == compactStageRetired
+	return false
 }
 
 // persistWorkflowModeApply writes the intent and its queued mirror in
@@ -235,20 +305,13 @@ func (c *conv) persistWorkflowModeApply(intent *workflowModeIntent, pending *Pen
 			rec.PendingCompaction = saved
 		}, nil)
 	}
-	prevIntent := c.rec.PendingWorkflowMode
-	prevPending := clonePendingCompaction(c.rec.PendingCompaction)
-	if err := c.update(func(rec *Record) {
+	// Publish-after-persist: a failed write leaves the in-memory record
+	// (intent and mirror) exactly as it was, so nothing is acknowledged
+	// that was not persisted and no transient intent is ever visible.
+	return c.commitRecordPublishAfterPersist(func(rec *Record) {
 		rec.PendingWorkflowMode = intent
 		rec.PendingCompaction = pending
-	}); err != nil {
-		_ = c.update(func(rec *Record) {
-			rec.PendingWorkflowMode = prevIntent
-			rec.PendingCompaction = prevPending
-			rec.rebindUnanswered()
-		})
-		return err
-	}
-	return nil
+	})
 }
 
 // clearWorkflowModeIntent drops the pending apply intent for target
@@ -302,6 +365,10 @@ func (c *conv) failWorkflowModeApply(req *compactRequest) {
 // start stages publishes only when the restart succeeded; a failure
 // retains the previous applied stamp.
 func (c *conv) restartForWorkflowMode(req *compactRequest) error {
+	// Captured before the restart so a failed stamp publish can restore
+	// the logical old mode whole — the restart replaces the holder and
+	// session identity the old binding validates against.
+	oldRec := c.record()
 	c.beginWorkflowModeStart(req.workflowModeTarget, true)
 	err := c.restartProcess()
 	c.endWorkflowModeStart()
@@ -319,9 +386,16 @@ func (c *conv) restartForWorkflowMode(req *compactRequest) error {
 		if c.r.durableProcess(c.rec.Backend) {
 			pubErr = c.commitDurableRecord(publish, nil)
 		} else {
-			pubErr = c.update(publish)
+			pubErr = c.commitRecordPublishAfterPersist(publish)
 		}
 		if pubErr != nil {
+			// The replacement already runs the new mode's instructions:
+			// retire it so no process lives under an unstamped mode,
+			// restore the captured stamp identity, and only then fail
+			// the apply (which clears the intent).
+			_ = c.retireCompactionProcess()
+			c.rollbackWorkflowModeStamp()
+			c.restoreWorkflowModeStampIdentity(oldRec)
 			c.failWorkflowModeApply(req)
 			return pubErr
 		}
