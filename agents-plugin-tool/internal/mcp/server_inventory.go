@@ -676,6 +676,12 @@ func publicToolDefinition(tool map[string]any, advertisedName, namespace string)
 }
 
 func (s *Server) toolAllowed(name string) bool {
+	// The workflow-mode gate precedes every allowlist: an explicit
+	// allowed-tools list (or a search hint consulting this predicate)
+	// can never re-admit a tool the captured mode hides.
+	if s.workflowMode().HidesTool(name) {
+		return false
+	}
 	if s.routerExplore && !s.routerTool(name) {
 		return false
 	}

@@ -11,21 +11,28 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// workflow_mode.go captures one workflow mode per connection at construction
-// and enforces it on every discovery and dispatch surface. The capture is
-// immutable: later config edits never change a live connection (a new
-// connection re-captures). Manual rendering and worker-profile wiring read
-// the same captured spec through workflowMode instead of resolving again.
+// workflow_mode.go captures one workflow mode per connection and enforces it
+// on every discovery and dispatch surface. A trusted pin resolves in the
+// constructor with no I/O. An unpinned connection resolves exactly once, at
+// its first workflowMode read — never in the constructor, where the bound
+// conversation is not assigned yet and a test may not have registered its
+// hosted identity — and is immutable afterwards: later config edits never
+// change a live connection (a new connection re-captures). Manual rendering
+// and worker-profile wiring read the same captured spec through
+// workflowMode instead of resolving again.
 
 // workflowMode returns the connection's captured mode spec. The stored spec
-// is never mutated after construction; the registry copy is returned so a
-// caller cannot mutate shared slices through it either.
+// is returned as-is (read-only for callers): no registry clone, config read,
+// or Git probe repeats per tool. A server built without the constructor has
+// no captured spec and keeps the legacy default.
 func (s *Server) workflowMode() wsflowmode.ModeSpec {
-	if spec, ok := wsflowmode.Get(s.workflowModeSpec.ID); ok {
-		return spec
+	if s.workflowModePending {
+		s.workflowModeOnce.Do(s.resolveWorkflowMode)
 	}
-	spec, _ := wsflowmode.Get(wsflowmode.DefaultID())
-	return spec
+	if s.workflowModeSpec.ID != "" {
+		return s.workflowModeSpec
+	}
+	return defaultWorkflowModeSpec()
 }
 
 // workflowModeRefusal reports the mode-specific refusal for a canonical tool
@@ -38,7 +45,7 @@ func (s *Server) workflowModeRefusal(canonical string) string {
 	if !spec.HidesTool(canonical) {
 		return ""
 	}
-	return fmt.Sprintf("%s is unavailable in %s mode: software-workflow tools are hidden in this mode. Reconnect in wsflow mode (set workflow.mode to wsflow, for example with config.tune, and start a new session) to use it.", canonical, spec.ID)
+	return fmt.Sprintf("%s is unavailable in %s mode: software-workflow tools are hidden in this mode. Open a Git workspace with workflow.mode set to wsflow and start a new session there to use it; wsflow mode needs Git, so a plain folder stays in vanilla mode.", canonical, spec.ID)
 }
 
 // defaultWorkflowModeSpec is the legacy wsflow spec every unpinned
@@ -48,77 +55,100 @@ func defaultWorkflowModeSpec() wsflowmode.ModeSpec {
 	return spec
 }
 
-// captureWorkflowMode resolves the one mode a new connection carries.
-//
-//   - An explicit ServerOptions.WorkflowMode is a trusted pin: a valid id
-//     wins verbatim on every surface, hosted or standalone, with no
-//     plain-folder fallback. An invalid id keeps the legacy default.
-//   - An unpinned authenticated hosted connection (token-bound
-//     Conversation), any daemon-hosted server (Live set), and a worker
-//     connection (its session key in the caller environment) always keep
-//     the default: mode pinning travels with the trusted launch that
-//     creates them, never with a later config read. Synthetic hosted
-//     renders pass an explicit default from hostedRenderServer.
-//   - Otherwise the server stands alone (stdio or a test server): resolve
-//     workflow.mode once through the scoped resolver anchored at the
-//     launch root, then apply the registry plain-folder fallback. No
-//     session scope participates — no session exists at construction.
-func captureWorkflowMode(opts ServerOptions, getenv func(string) string, environ []string) wsflowmode.ModeSpec {
+// planWorkflowMode records the constructor-time half of capture: a valid
+// explicit pin wins verbatim (an invalid one keeps the legacy default), and
+// an unpinned server defers to resolveWorkflowMode with its launch root
+// grounded from opts alone. It performs no I/O and never forces
+// hostedSessionKey.
+func (s *Server) planWorkflowMode(opts ServerOptions) {
+	s.workflowModeLaunchRoot = workflowLaunchRoot(opts)
 	if opts.WorkflowMode != "" {
 		if spec, ok := wsflowmode.Get(opts.WorkflowMode); ok {
-			return spec
-		}
-		return defaultWorkflowModeSpec()
-	}
-	if opts.Conversation != "" || opts.Live != nil || strings.TrimSpace(getenv(wsagent.EnvAgentSessionKey)) != "" {
-		return defaultWorkflowModeSpec()
-	}
-
-	launchRoot := ""
-	if root := filepath.Clean(opts.Root); root != "." && root != "" {
-		launchRoot = root
-	}
-	if launchRoot != "" && !filepath.IsAbs(launchRoot) {
-		if opts.Env != nil {
-			// A relative root names the caller process's directory, which
-			// a snapshot environment cannot reproduce; never ground the
-			// probe in this process's cwd.
-			launchRoot = ""
-		} else if abs, err := filepath.Abs(launchRoot); err == nil {
-			launchRoot = abs
+			s.workflowModeSpec = spec
 		} else {
-			launchRoot = ""
+			s.workflowModeSpec = defaultWorkflowModeSpec()
 		}
+		return
 	}
-	if opts.Root == "." || opts.Root == "" {
-		// The launch root is this process's working directory (the
-		// NewServer(".") shape). Ground it only for a server describing
-		// its own process; a snapshot environment belongs to another
-		// process whose cwd is unknowable here.
-		if opts.Env == nil {
-			if cwd, err := filepath.Abs("."); err == nil {
-				launchRoot = cwd
-			}
-		}
-	}
+	s.workflowModePending = true
+}
 
-	configured, scope := "", wsflowmode.SourceScopeBuiltin
+// resolveWorkflowMode runs once, at the first workflowMode read of an
+// unpinned server. True hosted connections keep the legacy default: a
+// token-bound conversation, a worker launch, or the legacy validated-PID
+// hosted session (hostedSessionKey, whose sync.Once is only consumed here,
+// after construction completed and any test registration landed). Live is
+// deliberately not proof of hosting: the proxy sets it on standalone
+// launcher connections too. Every other connection — standalone stdio, a
+// test server, or a standalone client the daemon forwards — resolves the
+// scoped workflow.mode once. No session scope participates: no session is
+// bound to the connection at capture time.
+func (s *Server) resolveWorkflowMode() {
+	if s.conversation != "" || strings.TrimSpace(s.getenv(wsagent.EnvAgentSessionKey)) != "" || s.hostedSessionKey() != "" {
+		s.workflowModeSpec = defaultWorkflowModeSpec()
+		return
+	}
+	s.workflowModeSpec = resolveConfiguredWorkflowMode(s.workflowModeLaunchRoot, s.getenv, s.environ())
+}
+
+// workflowLaunchRoot grounds opts.Root for the one-time config resolution.
+// A relative root over a snapshot environment names the caller process's
+// directory, which this process cannot reproduce, so it grounds nothing
+// rather than probing this process's cwd; "." or "" grounds only for a
+// server describing its own process (no snapshot environment).
+func workflowLaunchRoot(opts ServerOptions) string {
+	root := filepath.Clean(opts.Root)
+	if root == "." {
+		if opts.Env != nil {
+			return ""
+		}
+		if cwd, err := filepath.Abs("."); err == nil {
+			return cwd
+		}
+		return ""
+	}
+	if filepath.IsAbs(root) {
+		return root
+	}
+	if opts.Env != nil {
+		return ""
+	}
+	if abs, err := filepath.Abs(root); err == nil {
+		return abs
+	}
+	return ""
+}
+
+// resolveConfiguredWorkflowMode resolves workflow.mode once through the
+// scoped resolver (project > repo > global > builtin, anchored at the
+// launch root on Git and plain folders alike), then applies the registry
+// plain-folder fallback through wsstate.IsPlainFolder on the connection
+// environment. The plain probe runs only when the configured mode could
+// fall back at all, so known-Git and explicit-vanilla captures pay no Git
+// run beyond the resolver's own cached identity resolution.
+func resolveConfiguredWorkflowMode(launchRoot string, getenv func(string) string, environ []string) wsflowmode.ModeSpec {
 	resolverOpts := wsconfig.Options{
 		Env:        environ,
 		ConfigHome: getenv(wsconfig.EnvConfigHome),
 		CacheHome:  getenv(wsstate.EnvCacheHome),
 	}
 	if launchRoot != "" {
+		resolverOpts.ProjectRoot = launchRoot
 		resolverOpts.RepoRoot = launchRoot
 	}
 	resolver := wsconfig.NewResolver(resolverOpts, builtinConfigDefaults(), nil, nil)
+	configured, scope := "", wsflowmode.SourceScopeBuiltin
 	if resolved, err := resolver.Get("", wsconfig.ItemWorkflowMode); err == nil {
 		configured, scope = resolved.Value, string(resolved.Scope)
 	}
-	isPlainFolder := launchRoot != "" && convPeekPlainFolder(launchRoot)
+	spec, ok := wsflowmode.Get(wsflowmode.ModeID(configured))
+	if !ok {
+		spec, _ = wsflowmode.Get(wsflowmode.DefaultID())
+	}
+	isPlainFolder := launchRoot != "" && spec.RequiresGit && spec.FallbackMode != "" && wsstate.IsPlainFolder(environ, launchRoot)
 	effective := wsflowmode.Resolve(configured, scope, isPlainFolder).EffectiveID
-	if spec, ok := wsflowmode.Get(effective); ok {
-		return spec
+	if resolvedSpec, ok := wsflowmode.Get(effective); ok {
+		return resolvedSpec
 	}
 	return defaultWorkflowModeSpec()
 }

@@ -87,10 +87,10 @@ type ServerOptions struct {
 
 	// WorkflowMode is a trusted explicit pin for the connection's workflow
 	// mode. A valid id (wsflowmode.ModeWSFlow or ModeVanilla) wins verbatim
-	// on every surface; empty leaves capture to the connection kind (see
-	// captureWorkflowMode): standalone servers resolve the scoped
-	// workflow.mode once, while unpinned hosted, worker, and synthetic
-	// render connections keep the wsflow default.
+	// on every surface; empty leaves capture to the first workflowMode()
+	// read (see planWorkflowMode): true hosted, worker, and synthetic
+	// render connections keep the wsflow default, while standalone
+	// servers resolve the scoped workflow.mode once.
 	WorkflowMode wsflowmode.ModeID
 	// Root is the repository root the server resolves tool roots from.
 	Root string
@@ -318,9 +318,10 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.drainCtx, s.drainCancel = context.WithCancel(context.Background())
 	s.sessions = newSessionStore()
 	s.sessions.records = opts.SessionRecords
-	// Captured once, before any surface can read it; the resolver probe
-	// and plain-folder walk never repeat on a hot path.
-	s.workflowModeSpec = captureWorkflowMode(opts, s.getenv, s.environ())
+	// Plan the workflow mode now (pins only, no I/O); an unpinned server
+	// resolves hosted-vs-configured once at its first workflowMode()
+	// read, after construction has bound its conversation.
+	s.planWorkflowMode(opts)
 	s.webResearchMemoEnabled = opts.WebResearchMemo
 	s.registrationLookup = opts.RegistrationLookup
 	s.endpoint = opts.Endpoint

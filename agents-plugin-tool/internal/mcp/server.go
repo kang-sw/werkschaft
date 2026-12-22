@@ -68,19 +68,24 @@ type Server struct {
 	boardOwner               bool
 
 	// workflowModeSpec is the connection's captured workflow mode
-	// (workflow_mode.go): set once by NewServerWithOptions, read through
-	// workflowMode(), never mutated afterwards.
-	workflowModeSpec wsflowmode.ModeSpec
-	root             string
-	version          string
-	sourceCommit     string
-	notes            *wsnote.Cache
-	noteBindings     sync.Map // session keys already bound on this connection
-	rootMu           sync.RWMutex
-	sessionHarness   string
-	piDaemonAgents   bool // initialize experimental capability, protected by rootMu
-	sessions         *sessionStore
-	mailbox          mailboxRuntimeState
+	// (workflow_mode.go): a trusted pin is set by NewServerWithOptions;
+	// an unpinned server resolves it once at its first workflowMode()
+	// read (workflowModePending + workflowModeOnce) and never changes it
+	// afterwards. workflowModeLaunchRoot grounds that one resolution.
+	workflowModeSpec       wsflowmode.ModeSpec
+	workflowModeOnce       sync.Once
+	workflowModePending    bool
+	workflowModeLaunchRoot string
+	root                   string
+	version                string
+	sourceCommit           string
+	notes                  *wsnote.Cache
+	noteBindings           sync.Map // session keys already bound on this connection
+	rootMu                 sync.RWMutex
+	sessionHarness         string
+	piDaemonAgents         bool // initialize experimental capability, protected by rootMu
+	sessions               *sessionStore
+	mailbox                mailboxRuntimeState
 	// mailGroups keeps fan-out audiences (mailbox_groups.go); mailLabels
 	// resolves sender labels, nil for none.
 	mailGroups   *MailGroupStore
