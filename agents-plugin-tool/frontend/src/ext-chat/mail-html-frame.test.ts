@@ -1,5 +1,7 @@
 import { test } from 'node:test';
+import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { waitUntil } from '../../../internal/wstestutil/js/testwait.mjs';
 import { MailHTMLFrame, authoredColors, declaredRasterMime, imageBudget, mailFrameDocument, mailSizer, rasterInfo, remoteImageLimits, remoteImageURL } from './mail-html-frame.ts';
 import type { BlockedImage } from './mail-html-frame.ts';
 
@@ -72,7 +74,8 @@ function network(): Held[] {
   }) });
   return calls;
 }
-const idle = (): void => assert.deepEqual([imageBudget.loads, imageBudget.bytes, imageBudget.pixels], [0, 0, 0]);
+const used = (): { loads: number; bytes: number; pixels: number; placements: number } => ({ loads: imageBudget.loads, bytes: imageBudget.bytes, pixels: imageBudget.pixels, placements: imageBudget.placements });
+const idle = (): void => assert.deepEqual(used(), { loads: 0, bytes: 0, pixels: 0, placements: 0 });
 const mounted = (view: MailHTMLFrame): Node | undefined => named(node(view.host), 'em-html-frame');
 const press = (view: MailHTMLFrame, name: string): void => named(node(view.host), name)!.onclick!();
 const state = (view: MailHTMLFrame): string | undefined => named(node(view.host), 'em-html-banner')!.dataset.state;
@@ -113,6 +116,7 @@ test('the frame document keeps the strict policy first and activates only loaded
   assert.equal(out.split(' src="').length, 2); assert(out.includes(' src="' + data + '" data-blocked-image-id="img-1"')); assert(!out.includes('onerror'));
   const avifDoc = mailFrameDocument(markup(1), new Map([['img-1', { src: 'data:image/avif;base64,AAAA' }]]), true);
   assert(avifDoc.includes(' src="data:image/avif;base64,AAAA"'));
+  assert.equal(mailFrameDocument(markup(1) + markup(1), new Map([['img-1', { src: data }]]), true).split(' src="').length, 2);
   assert(authoredColors('<td bgcolor="#fff">')); assert(authoredColors('<p style="margin: 0; color: #333">')); assert(!authoredColors('<p style="margin: 0">color: red</p>'));
 });
 
@@ -191,4 +195,132 @@ test('markup is parsed through an inert template without a parent DOMParser', as
   assert.equal(lastTemplateHTML, markup(1));
   assert(mounted(view));
   view.dispose();
+});
+
+const MiB = 1 << 20;
+const opened = (images: BlockedImage[]): MailHTMLFrame => {
+  const view = new MailHTMLFrame(images.map(b => '<img data-blocked-image-id="' + b.id + '">').join(''), images);
+  view.setActive(true); press(view, 'em-html-images'); return view;
+};
+const repeated = (n: number): BlockedImage[] => blocked(n).map(b => ({ ...b, original_url: 'https://cdn.example/same.png' }));
+const shown = (view: MailHTMLFrame): number => mounted(view)!.srcdoc.split(' src="data:image/').length - 1;
+const bannerText = (view: MailHTMLFrame): string => named(node(view.host), 'em-html-banner-text')!.textContent;
+const settled = (view: MailHTMLFrame): Promise<void> => waitUntil('image loads settle', () => state(view) !== 'loading');
+
+interface HeldDecode { settle(ok?: boolean): void }
+function holdDecodes(t: TestContext): HeldDecode[] {
+  const original = globalThis.createImageBitmap, held: HeldDecode[] = [];
+  t.after(() => install({ createImageBitmap: original }));
+  install({ createImageBitmap: async (blob: Blob) => {
+    const { width, height } = rasterInfo(new Uint8Array(await blob.arrayBuffer()))!;
+    return new Promise((resolve, reject) => { held.push({ settle: (ok = true) => { if (ok) resolve({ width, height, close: () => {} }); else reject(new TypeError('decode failed')); } }); });
+  } });
+  return held;
+}
+
+interface HeldBody { stream: ReadableStream<Uint8Array<ArrayBuffer>>; cancelled: boolean; push(bytes: Uint8Array<ArrayBuffer>): void; close(): void; fail(): void }
+function heldBody(): HeldBody {
+  let control!: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>>;
+  const held: HeldBody = {
+    stream: new ReadableStream<Uint8Array<ArrayBuffer>>({ start: c => { control = c; }, cancel: () => { held.cancelled = true; } }), cancelled: false,
+    push: bytes => control.enqueue(bytes), close: () => control.close(), fail: () => control.error(new TypeError('network')),
+  };
+  return held;
+}
+
+test('overlapping decodes share one pixel ceiling across frames and hold it until they settle', async t => {
+  const calls = network(), decodes = holdDecodes(t), a = opened(blocked(2)), b = opened(blocked(2)), big = png(4000, 4000);
+  await waitUntil('four requests', () => calls.length === 4);
+  calls[0]!.answer(big); await waitUntil('first decode', () => decodes.length === 1);
+  calls[2]!.answer(big); await waitUntil('second decode', () => decodes.length === 2);
+  calls[1]!.answer(big); calls[3]!.answer(big); await waitUntil('refused images leave', () => imageBudget.loads === 2);
+  const full = { loads: 2, bytes: 48, pixels: 32_000_000, placements: 2 };
+  assert.equal(decodes.length, 2); assert.deepEqual(used(), full);
+  a.dispose(); await tick(); assert.deepEqual(used(), full);
+  decodes[0]!.settle(); await waitUntil('disposed decode releases', () => imageBudget.loads === 1);
+  assert.deepEqual(used(), { loads: 1, bytes: 24, pixels: 16_000_000, placements: 1 });
+  decodes[1]!.settle(); await settled(b); assert.equal(state(b), 'partial'); assert.equal(shown(b), 1);
+  const c = opened(blocked(1)); await waitUntil('new request', () => calls.length === 5);
+  calls[4]!.answer(big); await waitUntil('freed pixels are admitted again', () => decodes.length === 3);
+  assert.equal(imageBudget.pixels, 32_000_000); decodes[2]!.settle(); await settled(c); assert.equal(state(c), 'shown');
+  a.dispose(); b.dispose(); assert.equal(imageBudget.pixels, 16_000_000); c.dispose(); idle();
+});
+
+test('held bodies share one byte ceiling across frames and hiding frees their share', async () => {
+  const calls = network(), a = opened(blocked(2)), b = opened(blocked(2)), bodies = [heldBody(), heldBody(), heldBody(), heldBody()];
+  await waitUntil('four requests', () => calls.length === 4);
+  const full = png(10, 10, remoteImageLimits.imageBytes - 24);
+  for (const [i, body] of bodies.entries()) calls[i]!.answer(body.stream, 200, 'image/png');
+  for (const body of bodies.slice(0, 3)) body.push(full.slice());
+  await waitUntil('three full bodies', () => imageBudget.bytes === 15 * MiB);
+  bodies[3]!.push(full.slice(0, MiB)); await waitUntil('the ceiling', () => imageBudget.bytes === remoteImageLimits.totalBytes);
+  assert.equal(imageBudget.loads, 4);
+  bodies[3]!.push(new Uint8Array(1)); await waitUntil('one byte more is refused', () => imageBudget.loads === 3);
+  assert.equal(bodies[3]!.cancelled, true); assert.equal(imageBudget.bytes, 15 * MiB);
+  a.setActive(false); await waitUntil('hidden bodies release', () => imageBudget.loads === 1);
+  assert.deepEqual(bodies.map(body => body.cancelled), [true, true, false, true]); assert.equal(imageBudget.bytes, 5 * MiB);
+  const c = opened(blocked(1)); await waitUntil('new request', () => calls.length === 5);
+  calls[4]!.answer(full, 200, 'image/png'); await settled(c); assert.equal(state(c), 'shown'); assert.equal(imageBudget.bytes, 10 * MiB);
+  bodies[2]!.close(); await settled(b); assert.equal(state(b), 'partial'); assert.equal(shown(b), 1); assert.equal(imageBudget.bytes, 10 * MiB);
+  a.dispose(); b.dispose(); c.dispose(); idle();
+});
+
+test('stopping releases a finished image that still waits for a held sibling', async () => {
+  const stops: ((view: MailHTMLFrame) => void)[] = [view => view.setActive(false), view => view.dispose(), view => press(view, 'em-html-images')];
+  for (const stop of stops) {
+    const calls = network(), view = opened(blocked(2)); await waitUntil('two requests', () => calls.length === 2);
+    calls[0]!.answer(); await waitUntil('the first image finishes', () => imageBudget.loads === 1);
+    assert.deepEqual(used(), { loads: 1, bytes: 24, pixels: 200, placements: 2 }); assert.equal(state(view), 'loading');
+    stop(view); assert.deepEqual(used(), { loads: 1, bytes: 0, pixels: 0, placements: 1 });
+    await waitUntil('the held sibling stops', () => imageBudget.loads === 0); idle(); view.dispose(); view.dispose(); idle();
+  }
+});
+
+test('a stale decode neither fills nor charges the run that replaced it', async t => {
+  const calls = network(), decodes = holdDecodes(t), view = opened(blocked(1)); await waitUntil('request', () => calls.length === 1);
+  calls[0]!.answer(); await waitUntil('decode', () => decodes.length === 1);
+  view.setActive(false); view.setActive(true); await waitUntil('second request', () => calls.length === 2);
+  calls[1]!.answer(png(30, 10)); await waitUntil('second decode', () => decodes.length === 2);
+  assert.deepEqual(used(), { loads: 2, bytes: 48, pixels: 500, placements: 2 });
+  decodes[0]!.settle(); await waitUntil('the stale decode releases', () => imageBudget.loads === 1);
+  assert.deepEqual(used(), { loads: 1, bytes: 24, pixels: 300, placements: 1 }); assert.equal(state(view), 'loading'); assert.equal(shown(view), 0);
+  decodes[1]!.settle(); await settled(view); assert.equal(shown(view), 1); assert.deepEqual(used(), { loads: 0, bytes: 24, pixels: 300, placements: 1 });
+  view.dispose(); idle();
+});
+
+test('every failure returns its whole share once', async t => {
+  const encode = globalThis.btoa; t.after(() => install({ btoa: encode }));
+  const failures: [string, (call: Held) => void | Promise<void>][] = [
+    ['network', call => call.fail()],
+    ['body', async call => { const body = heldBody(); call.answer(body.stream, 200, 'image/png'); body.push(png(20, 10)); await waitUntil('first chunk', () => imageBudget.bytes === 24); body.fail(); }],
+    ['decode', call => call.answer(corruptPng())],
+    ['conversion', call => { install({ btoa: () => { throw new Error('conversion failed'); } }); call.answer(); }],
+  ];
+  for (const [name, fail] of failures) {
+    const calls = network(), view = opened(blocked(1)); await waitUntil('request', () => calls.length === 1);
+    await fail(calls[0]!); await settled(view); assert.equal(state(view), 'failed', name); assert.equal(shown(view), 0, name); idle();
+    view.setActive(false); view.dispose(); idle();
+  }
+});
+
+test('a repeated URL is fetched once and every placement pays for its copy', async () => {
+  const cases: [string, Uint8Array<ArrayBuffer>, number, number][] = [
+    ['pixels', png(4000, 2000), 10, 4], ['bytes', png(10, 10, 3 * MiB - 24), 10, 5], ['placements', png(1, 1), remoteImageLimits.placements + 10, remoteImageLimits.placements],
+  ];
+  for (const [name, image, total, fit] of cases) {
+    const calls = network(), view = opened(repeated(total)), { width, height } = rasterInfo(image)!; await waitUntil('request', () => calls.length === 1);
+    calls[0]!.answer(image); await settled(view);
+    assert.equal(calls.length, 1, name); assert.equal(shown(view), fit, name); assert.equal(state(view), 'partial', name); assert(bannerText(view).endsWith('mail_images_failed ' + (total - fit) + ' ' + total), name);
+    assert.deepEqual(used(), { loads: 0, bytes: fit * image.length, pixels: fit * width * height, placements: fit }, name);
+    press(view, 'em-html-images'); idle(); view.dispose(); idle();
+  }
+});
+
+test('repeats never displace a distinct image of the same message', async () => {
+  const other = { id: 'other', original_url: 'https://cdn.example/other.png' }, calls = network(), view = opened([...repeated(10), other]);
+  await waitUntil('two requests', () => calls.length === 2);
+  calls[0]!.answer(png(4000, 2000)); await waitUntil('the repeated image finishes', () => imageBudget.loads === 1);
+  calls[1]!.answer(png(2000, 4000)); await settled(view);
+  assert.equal(shown(view), 4); assert.match(mounted(view)!.srcdoc, / src="data:image\/png;base64,[^"]+" data-blocked-image-id="other"/);
+  view.dispose(); idle();
 });

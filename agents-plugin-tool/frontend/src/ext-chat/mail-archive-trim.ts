@@ -1,5 +1,6 @@
 import { ApiError, button, el, field, holdButton, query, tr } from './api.ts';
 import type { ChatAPI } from './api.ts';
+import { setText } from './mail-list-dom.ts';
 
 interface Backfill { folder_ext_id: string; status: string; fetched_count: number; last_error?: string }
 interface Stats { db_path: string; db_size_bytes: number; total_messages: number; deleted_on_server_count: number; blob_count: number; total_blob_bytes: number }
@@ -41,7 +42,6 @@ export function byteText(bytes: number): string {
 }
 const count = (n: number): string => n.toLocaleString();
 const message = (e: unknown): string => e instanceof ApiError ? String(e.detail.reason || e.message) : e instanceof Error ? e.message : String(e);
-const setText = (node: HTMLElement, text: string): void => { if (node.textContent !== text) node.textContent = text; };
 
 /**
  * Backfill progress strip and the local archive dialog. It starts inactive.

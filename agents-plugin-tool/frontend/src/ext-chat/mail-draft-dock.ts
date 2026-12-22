@@ -5,6 +5,7 @@ import type { DraftScope } from './mail-draft-handoff.ts';
 import type { DraftEntry, MailDraftAttachment, MailDraftSeed, MailDraftStore } from './mail-draft-store.ts';
 import { draftFields, lineDiff, recipientChanges, recipientFields, sameField } from './mail-draft-text.ts';
 import type { DraftField } from './mail-draft-text.ts';
+import { setAttr, setText, setTitle, show } from './mail-list-dom.ts';
 import type { MailFolder } from './mail-list-model.ts';
 import { KeyedList } from './state.ts';
 
@@ -14,10 +15,6 @@ interface TabNode { main: HTMLButtonElement; origin: HTMLElement; label: HTMLEle
 interface Notice { text: string; alert: boolean; action?: { label: string; run(): void } }
 
 const diffLineCap = 400, previewCap = 2000, instructionCap = 2000;
-const show = (node: HTMLElement, visible: boolean): void => { if (node.hidden === visible) node.hidden = !visible; };
-const setText = (node: HTMLElement, text: string): void => { if (node.textContent !== text) node.textContent = text; };
-const setTitle = (node: HTMLElement, text: string): void => { if (node.title !== text) node.title = text; };
-const setAttr = (node: HTMLElement, name: string, value: string): void => { if (node.getAttribute(name) !== value) node.setAttribute(name, value); };
 /** Rebuilds a block only when what it shows changed, so focus inside it survives. */
 function rebuild(node: HTMLElement, signature: string, build: () => Element[]): void { if (node.dataset.signature === signature) return; node.dataset.signature = signature; node.replaceChildren(...build()); }
 const fieldLabel = (field: DraftField): string => field === 'to' ? tr("js.extchat.to") : field === 'cc' ? tr("js.extchat.cc") : field === 'bcc' ? tr("js.extchat.bcc") : field === 'subject' ? tr("js.extchat.subject") : tr("js.extchat.mail_draft_body");
