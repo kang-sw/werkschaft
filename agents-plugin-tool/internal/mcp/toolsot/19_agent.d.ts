@@ -6,7 +6,7 @@ declare namespace ws {
      * @returnsGo wsagent.AgentSpawnResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Completion by mail. Follow up with mailbox.send.
+     * @brief Done by mail; follow up via mailbox.send.
      */
     function spawn(args: {
       /**
@@ -60,7 +60,7 @@ declare namespace ws {
      * @returnsGo wsagent.AgentSpawnResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Use playbook.render for subleads.
+     * @brief Subleads: playbook.render.
      */
     function spawn_playbook(args: {
       /**
@@ -80,7 +80,7 @@ declare namespace ws {
        */
       authority?: "read-only" | "workdir-write" | "full";
       /**
-       * Working directory, absolute or relative to the session's root (default). Native cwd only; root/key unchanged. Split bases when cwd differs: reads, git.*, default local exec.* use root; fs.write/edit use cwd. Excludes worktree.
+       * Working directory, absolute or relative to the session's root (default). Native cwd only; root/key unchanged. Split cwd: relative fs.* and omitted/relative local exec.* (incl. hold) refused; retry absolute. Excludes worktree.
        */
       cwd?: string;
       /**
@@ -207,7 +207,7 @@ declare namespace ws {
      * [Deprecated] Requires a lead or forwarding worker. Use agent.spawn or agent.spawn_playbook instead. Launch children with ordered results. Collect holds group mail for joint delivery. Set timeout_sec for interactive children.
      * @returnsGo wsagent.AgentBatchResult
      * @tier 2
-     * @brief [Deprecated] Ordered batch with mail collection. Use agent.spawn or agent.spawn_playbook.
+     * @brief [Deprecated] Batch; collect mail. Use agent.spawn or agent.spawn_playbook.
      */
     function spawn_batch(args: {
       /**

@@ -8,7 +8,7 @@ declare namespace ws {
      */
     function spawn(args: {
       /**
-       * Executable argv0 to run; not a shell command line.
+       * Executable argv0; not a shell line.
        */
       cmd: string;
       /**
@@ -16,7 +16,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Arguments after argv0, passed literally.
+       * Arguments after argv0.
        */
       args?: Array<string>;
       /**
@@ -24,11 +24,11 @@ declare namespace ws {
        */
       env?: Record<string, string>;
       /**
-       * Text stdin for the process.
+       * Text stdin.
        */
       stdin?: string;
       /**
-       * Command working directory. Defaults to the resolved ws worktree root; relative paths resolve beneath that root. Must resolve inside that root; path grants do not admit external directories here.
+       * Command working directory. Defaults to the resolved ws worktree root; relative paths resolve beneath that root unless cwd differs (refused; retry absolute). Must resolve inside that root; grants do not admit external directories.
        */
       working_dir?: string;
     }): string;
@@ -51,7 +51,7 @@ declare namespace ws {
       cmd?: string;
       /** Legacy; do not mix. */
       command?: string;
-      /** Working dir; root default; external: read grant. */
+      /** Working dir; root default (split: refused unless absolute); external: read grant. */
       cwd?: string;
       /** Env overlay. */
       env?: Record<string, string>;
@@ -65,11 +65,11 @@ declare namespace ws {
       working_dir?: string;
       /** Bytes: default 4096, max 65536. */
       max_bytes?: int;
-      /** SSH profile; local omit. */
+      /** SSH profile. */
       profile?: string;
-      /** Remote lane; default "default"; profile required. */
+      /** Remote lane; profile required. */
       lane?: string;
-      /** Job deadline seconds, 0 disables. */
+      /** Deadline; 0 disables. */
       timeout_sec?: int;
     }): string;
   }
@@ -78,7 +78,7 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Run exe and args (default for light commands and thin remote waits like ssh). Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Local/offloaded heavy builds or tests: exec.locked. Async completion wakes you; end your turn without polling.
+     * Run exe and args (default for light/thin ssh waits). Optional profile: unlocked/no-sync remote inspection (relative cwd: remote workspace) with CPU breaker; write authority required. Local/offloaded heavy builds/tests: exec.locked. Async completion wakes you; end your turn without polling.
      * @tier 0
      * @brief Literal argv or remote probe. Heavy jobs use exec.locked. End turn on async.
      */
@@ -91,7 +91,7 @@ declare namespace ws {
       args?: Array<string>;
       /** Return immediately. */
       async?: boolean;
-      /** Working dir; root default. External local cwd needs read/write grant. */
+      /** Working dir; root default (split: refused unless absolute). External local cwd needs read/write grant. */
       cwd?: string;
       /** Environment overlay. */
       env?: Record<string, string>;
@@ -105,7 +105,7 @@ declare namespace ws {
       profile?: string;
       /** Remote lane; default "default". Requires profile. */
       lane?: string;
-      /** Job deadline seconds, 0 disables (no inheritance). */
+      /** Deadline seconds; 0 disables (no inheritance). */
       timeout_sec?: int;
     }): string;
   }
@@ -148,7 +148,7 @@ declare namespace ws {
        */
       args?: string[];
       /**
-       * Working directory relative to the session root by default. Remote runs map it into the workspace and require it inside the root. Local external cwd: a read or write path grant admits it (writable shells are not sandboxes); fs.write/edit require a write grant.
+       * Working directory relative to the session root by default; split-session local calls (including hold) refuse an omitted or relative cwd; retry with an absolute cwd. Remote runs map it into the workspace and require it inside the root. Local external cwd: a read or write path grant admits it (writable shells are not sandboxes); fs.write/edit require a write grant.
        * @wireOmit
        */
       cwd?: string;
@@ -344,7 +344,7 @@ declare namespace ws {
      */
     function read(args: {
       /**
-       * The file to read. A relative path resolves beneath the session's worktree root; an absolute path is read as given.
+       * File to read. Relative path: beneath the session's worktree root, unless cwd differs (refused; retry absolute).
        */
       path: string;
       /**
@@ -378,7 +378,7 @@ declare namespace ws {
   namespace fs {
     /**
      * Search text (RE2), skipping binaries and .git dirs. Legacy text uses path:line:text with a 100-match cap. Direct text defaults to 100 matches (max 1000) within 4 KiB. Scan caps: 10000 files, 256 MiB, 100000 entries, 8 MiB/file, 25s. respect_gitignore reads scoped .gitignore and repo info/exclude, not global core.excludesFile. For broad searches, narrow path/glob or use git.search when listed. In JSON, root is the session root. Paths are relative inside it and absolute outside. Direct JSON cuts lines at a UTF-8 boundary at 4096 bytes with a note. In ws/do lines stay intact and oversized replies fail. next_offset requires more records. Scan caps can truncate without it. Only stopped scans include scan_* fields. The frontier is slash-relative to the search path and counters include ignore reads.
-     * @wireDesc Skip binaries and .git. Direct text defaults to 100 matches (max 1000) within 4 KiB. Git ignore rules apply by default. Scan caps can truncate JSON without next_offset. Narrow path/glob or use git.search when listed. See ws/doc for limits.
+     * @wireDesc Skip binaries and .git. Direct text: 100 matches (max 1000) in 4 KiB. Git ignore rules apply by default. Scan caps can truncate JSON without next_offset. Narrow path/glob or use git.search when listed. See ws/doc for limits.
      * @returnShape { root: string; mode: "content" | "files" | "count"; matches?: { path: string; line: number; text: string; before?: GrepLine[]; after?: GrepLine[] }[]; files?: { path: string; count?: number }[]; truncated: boolean; next_offset?: number; scan_stopped?: boolean; scan_frontier?: string; scan_stats?: { bytes_read: number; files_scanned: number; entries_visited: number; stop_reason?: string }; notes?: string[] }; type GrepLine = { line: number; text: string }
      * @tier 2
      * @brief Search text with context, per-file counts or file lists. Request JSON for paging.
@@ -386,11 +386,11 @@ declare namespace ws {
     function grep(args: {
       /** RE2 pattern; exact text if literal=true. */
       pattern: string;
-      /** File/directory; absolute or session-root-relative. */
+      /** Path; absolute or root-relative unless split (refused; retry absolute). */
       path: string;
       /** Your ws session key. */
       session_key: string;
-      /** Without / match basenames, with / match from the search root. Supports **, {a,b}, commas, !exclusions. */
+      /** Without /: basenames; with /: from search root. Supports **, {a,b}, commas, !exclusions. */
       glob?: string;
       /** Default content; count gives matching-line counts per file. */
       mode?: "content" | "files" | "count";
@@ -449,7 +449,7 @@ declare namespace ws {
        */
       pattern: string;
       /**
-       * Base directory; defaults to the session root. Relative paths resolve beneath that root; absolute paths are used as given. Rig Studio confines this directory to its pack root.
+       * Base directory; defaults to the session root. Relative paths resolve beneath that root unless cwd differs (refused; retry absolute). Rig Studio confines it to its pack root.
        */
       path?: string;
       /** Your ws session key. */
@@ -476,7 +476,7 @@ declare namespace ws {
      */
     function list(args: {
       /**
-       * The directory to list. A relative path resolves beneath the session's worktree root; an absolute path is read as given.
+       * Directory to list. Relative path: beneath the session's worktree root, unless cwd differs (refused; retry absolute).
        */
       path: string;
       /**
@@ -503,7 +503,7 @@ declare namespace ws {
      */
     function edit(args: {
       /**
-       * File to edit, absolute or relative to your working directory, which may differ from the session root (fs.read uses the root). Outside the root requires a write path grant; a read grant never permits writes.
+       * File to edit, absolute or relative to cwd only when it equals the session root; refused when split (retry absolute). Outside the root requires a write path grant; a read grant never permits writes.
        */
       path: string;
       /**
@@ -544,7 +544,7 @@ declare namespace ws {
      */
     function write(args: {
       /**
-       * File to write, absolute or relative to your working directory, which may differ from the session root (fs.read uses the root). Outside the root requires a write path grant; a read grant never permits writes.
+       * File to write, absolute or relative to cwd only when it equals the session root; refused when split (retry absolute). Outside the root requires a write path grant; a read grant never permits writes.
        */
       path: string;
       /**

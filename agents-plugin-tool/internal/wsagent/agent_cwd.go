@@ -3,13 +3,14 @@
 // used by both the spawn-time warning and the child's startup notice.
 //
 // A child's session key stays bound to its root while its native process
-// runs in its working directory, so relative paths split across two bases:
-// reads, git and default local exec resolve against the root, while the
-// native shell and relative writes resolve against the working directory.
-// The guidance therefore tells split-session callers to use explicit
-// absolute paths (fs.*) and an explicit absolute cwd (local exec.*) rather
-// than relying on that split; a later tightening that refuses relative or
-// omitted bases under a split session only strengthens the same advice.
+// runs in its working directory. In such a split session, relative or
+// omitted-base fs.* calls and local exec.* calls with an omitted or
+// relative cwd are refused (the dispatch guard owns that enforcement);
+// the guidance therefore tells split-session callers to retry with
+// explicit absolute paths (fs.*) and an explicit absolute cwd (local
+// exec.*, including exec.locked hold mode), while preserving that the
+// native shell still runs in the working directory and ws/git.* still
+// resolve against the session root.
 package wsagent
 
 import (
@@ -56,6 +57,9 @@ func classifyCwdBase(root, cwd string) (cwdMismatchClass, string, string) {
 	if root == "" || cwd == "" || !filepath.IsAbs(root) || !filepath.IsAbs(cwd) {
 		return cwdMismatchNone, root, cwd
 	}
+	if root == cwd {
+		return cwdMismatchNone, root, cwd
+	}
 	canonRoot := canonicalWorktreePath(root)
 	canonCwd := canonicalWorktreePath(cwd)
 	if cwdPathsEqual(canonRoot, canonCwd) {
@@ -74,23 +78,29 @@ func cwdPathsEqual(a, b string) bool {
 	return a == b
 }
 
-// classifyCwdMismatch is the spawn-time classification: like
+// classifyCwdSpawn is the spawn-time classification: like
 // classifyCwdBase, except an outside-root working directory is split into a
 // plain folder and a Git checkout root by probing for a .git entry at the
 // working directory itself. That probe runs only here (spawn time, external
-// cwd only); instruction-time notices must not look it up.
-func classifyCwdMismatch(root, cwd string) cwdMismatchClass {
-	class, _, displayCwd := classifyCwdBase(root, cwd)
+// cwd only); instruction-time notices must not look it up. It returns the
+// cleaned spellings to display so a spawn classifies exactly once.
+func classifyCwdSpawn(root, cwd string) (cwdMismatchClass, string, string) {
+	class, displayRoot, displayCwd := classifyCwdBase(root, cwd)
 	if class != cwdMismatchOutsideRoot {
-		return class
+		return class, displayRoot, displayCwd
 	}
 	if _, err := os.Lstat(filepath.Join(displayCwd, ".git")); err == nil {
-		return cwdMismatchOutsideGit
+		return cwdMismatchOutsideGit, displayRoot, displayCwd
 	}
-	return cwdMismatchOutsidePlain
+	return cwdMismatchOutsidePlain, displayRoot, displayCwd
 }
 
-const cwdSplitGuidance = "relative `ws/fs.read`/`ws/fs.list`/`ws/fs.grep`/`ws/fs.glob`, `ws/git.*`, and default local `ws/exec.*` resolve against the session root, while the native shell and relative `ws/fs.write`/`ws/fs.edit` resolve against the working directory"
+func classifyCwdMismatch(root, cwd string) cwdMismatchClass {
+	class, _, _ := classifyCwdSpawn(root, cwd)
+	return class
+}
+
+const cwdSplitGuidance = "relative or omitted-base `fs.*` calls and local `exec.*` calls with an omitted or relative `cwd` (including `exec.locked` hold mode) are refused in a split session (session root and cwd differ). The native shell still runs in the working directory, and `ws/git.*` still resolve against the session root"
 
 const cwdAbsoluteGuidance = "Use explicit absolute paths for `fs.*` calls and an explicit absolute `cwd` for local `exec.*` calls so the intended directory is unambiguous."
 
@@ -102,15 +112,13 @@ func spawnCwdMismatchWarnings(root, cwd string, skip bool) []string {
 	if skip {
 		return nil
 	}
-	switch classifyCwdMismatch(root, cwd) {
+	class, displayRoot, displayCwd := classifyCwdSpawn(root, cwd)
+	switch class {
 	case cwdMismatchInsideRoot:
-		_, displayRoot, displayCwd := classifyCwdBase(root, cwd)
 		return []string{fmt.Sprintf("child working directory `%s` is a subdirectory of its session root `%s`: %s. %s", displayCwd, displayRoot, cwdSplitGuidance, cwdAbsoluteGuidance)}
 	case cwdMismatchOutsidePlain:
-		_, displayRoot, displayCwd := classifyCwdBase(root, cwd)
 		return []string{fmt.Sprintf("child working directory `%s` is outside its session root `%s` and has no `.git` entry, so it is not a Git checkout root: a different `cwd` does not change the child's session key root or grant write or exec-cwd access. %s. Use explicit absolute paths plus `ws/agent.grant` for access outside the session root, and an explicit absolute `cwd` for local `exec.*` calls.", displayCwd, displayRoot, cwdSplitGuidance)}
 	case cwdMismatchOutsideGit:
-		_, displayRoot, displayCwd := classifyCwdBase(root, cwd)
 		return []string{fmt.Sprintf("child working directory `%s` is a Git checkout root outside its session root `%s`: a different `cwd` does not change the child's session key root or grant write or exec-cwd access. %s. Spawn it with `worktree: %s` (without `cwd`) so its session root, session key, and working directory coincide, or use explicit absolute paths plus `ws/agent.grant` and an explicit absolute `cwd` for local `exec.*` calls.", displayCwd, displayRoot, cwdSplitGuidance, displayCwd)}
 	}
 	return nil
