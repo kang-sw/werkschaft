@@ -64,67 +64,127 @@ type resolvedGitDirs struct {
 var gitCommonMetadataFiles = []string{"commondir", "gitdir", "config", "config.worktree", "packed-refs", "shallow"}
 var gitMetadataSubdirs = []string{"refs", "worktrees", "reftable"}
 
-// resolveGitDirs resolves root's admin and common directories and fingerprints
-// the caller's uncached local metadata: the .git pointer, commondir, caller's
-// own admin/HEAD and admin/index (even when admin == common), and for linked
-// worktrees admin's own files and metadata subdirs.
-func resolveGitDirs(root string) (resolvedGitDirs, error) {
+// gitAdminDir is one worktree's own git directories: worktree is the
+// canonical top-level directory holding .git, and admin is its real
+// (symlink-resolved) admin directory. admin is per-worktree even for
+// linked worktrees, unlike the shared common directory.
+type gitAdminDir struct {
+	worktree string
+	admin    string
+}
+
+// lookupGitAdminDir finds root's own git admin directory by ascending from
+// the symlink-resolved root to the first .git directory or pointer file.
+// It is the lightweight shared lookup behind resolveGitDirs and
+// gitBadgeWorktree: the custom-GIT_* guards, pointer handling and admin
+// resolution only — no commondir resolution, no HEAD/index fingerprinting,
+// no metadata walks, and no git process. When h is non-nil it also writes
+// the .git entry and pointer contents to h, in the order resolveGitDirs
+// has always fingerprinted them.
+func lookupGitAdminDir(root string, h io.Writer) (gitAdminDir, error) {
 	for _, name := range []string{"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
 		if os.Getenv(name) != "" {
-			return resolvedGitDirs{}, fmt.Errorf("custom %s", name)
+			return gitAdminDir{}, fmt.Errorf("custom %s", name)
 		}
 	}
 	root, err := filepath.Abs(root)
 	if err != nil {
-		return resolvedGitDirs{}, err
+		return gitAdminDir{}, err
 	}
 	info, err := os.Stat(root)
 	if err != nil {
-		return resolvedGitDirs{}, err
+		return gitAdminDir{}, err
 	}
 	if !info.IsDir() {
-		return resolvedGitDirs{}, fmt.Errorf("git root is not a directory")
+		return gitAdminDir{}, fmt.Errorf("git root is not a directory")
 	}
-	h := sha256.New()
-	var admin string
+	// Resolve symlinks before ascending: a link to a nested directory must
+	// still reach the top level that holds .git.
+	if root, err = filepath.EvalSymlinks(root); err != nil {
+		return gitAdminDir{}, err
+	}
+	var admin, worktree string
 	for dir := root; ; dir = filepath.Dir(dir) {
 		path := filepath.Join(dir, ".git")
 		info, err := os.Lstat(path)
 		if err == nil {
-			writeGitMetadata(h, path, info)
+			if h != nil {
+				writeGitMetadata(h, path, info)
+			}
 			switch {
 			case info.IsDir():
 				admin = path
 			case info.Mode().IsRegular():
 				raw, err := os.ReadFile(path)
 				if err != nil {
-					return resolvedGitDirs{}, err
+					return gitAdminDir{}, err
 				}
 				text := strings.TrimSpace(string(raw))
 				if !strings.HasPrefix(text, "gitdir:") {
-					return resolvedGitDirs{}, fmt.Errorf("invalid git pointer")
+					return gitAdminDir{}, fmt.Errorf("invalid git pointer")
 				}
 				admin = strings.TrimSpace(strings.TrimPrefix(text, "gitdir:"))
 				if admin == "" {
-					return resolvedGitDirs{}, fmt.Errorf("empty git pointer")
+					return gitAdminDir{}, fmt.Errorf("empty git pointer")
 				}
-				fmt.Fprintf(h, "pointer:%q\n", raw)
+				if h != nil {
+					fmt.Fprintf(h, "pointer:%q\n", raw)
+				}
 				if !filepath.IsAbs(admin) {
 					admin = filepath.Join(dir, admin)
 				}
 			default:
-				return resolvedGitDirs{}, fmt.Errorf("unsupported git pointer")
+				return gitAdminDir{}, fmt.Errorf("unsupported git pointer")
 			}
+			worktree = dir
 			break
 		}
 		if !os.IsNotExist(err) {
-			return resolvedGitDirs{}, err
+			return gitAdminDir{}, err
 		}
 		if filepath.Dir(dir) == dir {
-			return resolvedGitDirs{}, fmt.Errorf("no git directory")
+			return gitAdminDir{}, fmt.Errorf("no git directory")
 		}
 	}
 	admin = filepath.Clean(admin)
+	realAdmin, err := filepath.EvalSymlinks(admin)
+	if err != nil {
+		return gitAdminDir{}, err
+	}
+	return gitAdminDir{worktree: worktree, admin: filepath.Clean(realAdmin)}, nil
+}
+
+// gitBadgeWorktree resolves root to the badge watcher's per-worktree
+// identity: the symlink-resolved admin directory of root's own worktree —
+// never the shared common dir, so linked worktrees stay distinct — folded
+// for Windows case-insensitivity exactly as admissionPathKey folds
+// workspace paths, plus the canonical worktree top-level directory that
+// probe/read calls operate on. The lookup is lightweight (see
+// lookupGitAdminDir): no metadata fingerprinting, no git process. On any
+// failure it returns an empty admin key and gitKey(root) as the worktree
+// fallback; mapping or hashing the identity further is the caller's job.
+func gitBadgeWorktree(root string) (admin, worktree string) {
+	if root == "" {
+		return "", gitKey(root)
+	}
+	found, err := lookupGitAdminDir(root, nil)
+	if err != nil {
+		return "", gitKey(root)
+	}
+	return admissionPathKey(found.admin), found.worktree
+}
+
+// resolveGitDirs resolves root's admin and common directories and fingerprints
+// the caller's uncached local metadata: the .git pointer, commondir, caller's
+// own admin/HEAD and admin/index (even when admin == common), and for linked
+// worktrees admin's own files and metadata subdirs.
+func resolveGitDirs(root string) (resolvedGitDirs, error) {
+	h := sha256.New()
+	found, err := lookupGitAdminDir(root, h)
+	if err != nil {
+		return resolvedGitDirs{}, err
+	}
+	admin := found.admin
 	common := admin
 	if raw, err := os.ReadFile(filepath.Join(admin, "commondir")); err == nil {
 		common = strings.TrimSpace(string(raw))
