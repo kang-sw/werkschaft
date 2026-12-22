@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -461,6 +463,22 @@ func (c *extMailUploadCountingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// assertNoExtMailUploadSpool fails if any draft-upload spool file is
+// left beside the fixture archive DB (close-before-remove on every
+// upload exit path, success and rejection alike).
+func assertNoExtMailUploadSpool(t *testing.T, fx *extMailFixture) {
+	t.Helper()
+	entries, err := os.ReadDir(fx.archiveDir)
+	if err != nil {
+		t.Fatalf("ReadDir archive dir: %v", err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".draft-upload-") && strings.HasSuffix(e.Name(), ".spool") {
+			t.Fatalf("leaked upload spool %s in %s, want none", filepath.Join(fx.archiveDir, e.Name()), fx.archiveDir)
+		}
+	}
+}
+
 // extMailUploadRequest issues one raw-body upload POST against the
 // fixture mux. Empty mime leaves the Content-Type header unset.
 func extMailUploadRequest(fx *extMailFixture, draftID, filename string, expectedRevision int64, mime string, body io.Reader, sameOrigin bool) *httptest.ResponseRecorder {
@@ -490,8 +508,12 @@ func TestExtMailDraftUploadOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Multi-chunk payload (more than two 128 KiB staging chunks).
-	payload := bytes.Repeat([]byte("0123456789abcdef"), (wsmailarchive.ChunkSize*2)/16+99)
+	// Multi-chunk payload beyond the extChatJSONLimit (4 MiB) JSON cap:
+	// raw upload bodies are uncapped, so this must round-trip whole.
+	payload := bytes.Repeat([]byte("0123456789abcdef"), (extChatJSONLimit+(1<<20))/16)
+	if int64(len(payload)) <= extChatJSONLimit {
+		t.Fatalf("payload = %d bytes, want beyond extChatJSONLimit %d", len(payload), extChatJSONLimit)
+	}
 	sum := sha256.Sum256(payload)
 	wantSHA := hex.EncodeToString(sum[:])
 
@@ -514,6 +536,7 @@ func TestExtMailDraftUploadOverHTTP(t *testing.T) {
 	if err != nil || !bytes.Equal(roundTrip, payload) {
 		t.Fatalf("blob round-trip err=%v identical=%v", err, bytes.Equal(roundTrip, payload))
 	}
+	assertNoExtMailUploadSpool(t, fx)
 
 	// No Content-Type header falls back to application/octet-stream.
 	body = mailArchiveWantJSON(t, extMailUploadRequest(fx, created.DraftID, "second.bin", 2, "", strings.NewReader("small"), true), 200)
@@ -538,6 +561,7 @@ func TestExtMailDraftUploadOverHTTP(t *testing.T) {
 	if _, owned, err := fx.archive.LookupBlob(ctx, owner, hex.EncodeToString(staleSum[:])); err != nil || owned {
 		t.Fatalf("stale payload leaked a draft-owned blob: owned=%v err=%v", owned, err)
 	}
+	assertNoExtMailUploadSpool(t, fx)
 
 	// Invalid filenames are rejected before any byte is consumed.
 	for _, name := range []string{"../evil.txt", "a/b.txt", `a\b.txt`, "a\x01b.txt", ".."} {
