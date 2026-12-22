@@ -1,7 +1,13 @@
 ---
 title: "v0.56.1 AGY MCP 별칭 고정(Boundary 4) 및 AGY 멀티플렉싱 기본값 활성화"
+blocked-by:
+  - 261222-feat-v056-codex-mux-default-on
 related:
   261222-feat-v056-codex-mux-default-on: prerequisite
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-completeness-reviewed: 2bbeb5d157507970
+sage-review-design-reviewed: 2bbeb5d157507970
 ---
 
 # v0.56.1 AGY MCP Alias Stability (Boundary 4) and AGY Multiplexer Default-ON
@@ -37,7 +43,7 @@ per session with 15-minute idle parking and is out of scope.
   `wsholder.LaunchSpec{Session: raw, ...}`. Lead/worker holder sessions are
   built with that `ReplyID` at
   `agents-plugin-tool/internal/wsagent/runner_lead_start.go:119` and
-  `agents-plugin-tool/internal/wsagent/runner_process.go:543`.
+  `agents-plugin-tool/internal/wsagent/runner_process.go:539`.
 - `agents-plugin-tool/internal/holderhub/core_shards.go:234-238` forwards
   `Session: spec.Session` into `core.ShardLaunchOptions`.
 - `agents-plugin-tool/internal/wsholdergo/tenant_registry.go:301-312`
@@ -150,11 +156,12 @@ precedent after `v0.56.0` is
     requests (`params` `ServerName` in `router.fromHostRequest`,
     `router.go:403-443`) and notifications (`mcp_ws_<8hex>_*` tool names in
     `router.fromHostNotification`, `router.go:446-456`) back to `"ws"` /
-    `mcp_ws_*`. Reserve `^ws_[0-9a-f]{8}$` in `Profile.validate`
-    (`agents-plugin-tool/internal/wsagent/profile.go:249`, MCP loop at
-    `:279-285`, alongside the existing `ReservedMCPServer = "ws"` rejection
-    at `:283-285` and `serverNamePattern` at `:64`) so user MCP server names
-    cannot collide with derived aliases.
+    `mcp_ws_*`. As corrected by `(6581)=a`, do not globally reserve
+    `^ws_[0-9a-f]{8}$` in `Profile.validate`: keep stored profiles valid and
+    contain user MCP names matching that namespace exclusively at shared AGY
+    launch by using a dedicated 1:1 process for affected profiles. Normal
+    shared launches keep exact deterministic aliases; dedicated launches
+    keep canonical `"ws"`. Existing literal `"ws"` rejection is unchanged.
     - Rejected: ephemeral `ChildID`/`SessionID`/bearer-token alias keys as
       the primary derivation (they do not survive recycle/resume/restart —
       `ChildID` is only the empty-`reply_id` fallback key, above);
@@ -207,7 +214,8 @@ precedent after `v0.56.0` is
   gate**:
   - **Phase 1:** Implement and verify Boundary 4 (deterministic `reply_id`
     MCP alias derivation, bidirectional outbound/inbound rewriting,
-    `Profile.validate` `^ws_[0-9a-f]{8}$` reservation, unit tests + expanded
+    shared-AGY collision detection with dedicated fallback per `(6581)=a`,
+    stored-profile compatibility and isolation unit tests + expanded
     live tests covering recycle+resume, daemon-restart/holder-handoff
     rejoin, and `tools/call` round-trip) while the AGY default remains
     `false`.
@@ -238,10 +246,53 @@ precedent after `v0.56.0` is
     AGY from the shipped Codex `(6528)` contract and the existing
     `noSession` UI limits).
 
+- `(6580)` [technical, auto-confirmed from completeness autonomous findings]:
+  Require executed, passing live evidence for the Phase 1 gate and repeat it
+  for Phase 2; skipped/unavailable probes and historical probe claims do not
+  satisfy either gate. Office/Home post-merge canary acceptance requires the
+  existing alias lifecycle, tools/call and explicit-false recovery checks on
+  each host, under direct live Owner supervision. Record pending canaries in
+  the implementation Result; keep ticket completion pending until both pass.
+  - Rejected: treating env-gated skips or startup alone as passing evidence,
+    because neither verifies the confirmed two-phase stability contract.
+
+- `(6582)` [technical, auto-confirmed from design autonomous findings]:
+  Extend routed-child exact-alias translation to notification
+  `params.update.args.ServerName` and `params.update.rawInput.ServerName`,
+  preserving unrelated values. Seed live SpawnSpecs with `Session.reply_id`
+  and observe the derived alias at the host boundary, separately checking
+  canonical child-side names and tools/call success across required lifecycles.
+  - Rejected: tool-name-only notification rewriting and child-only alias
+    assertions, because structured aliases would leak and canonical child
+    observations cannot prove deterministic host registration.
+
+- `(6581)=a` [policy, Owner-confirmed 2026-12-22]: Correct `(6574)`
+  global reservation: keep existing stored profile names valid across every
+  backend, preserving `(6573)` T0 compatibility and untouched Claude/Pi.
+  User MCP server names matching `^ws_[0-9a-f]{8}$` trigger dedicated 1:1
+  process fallback exclusively at shared AGY launch for affected profiles;
+  normal shared profiles retain exact deterministic aliases and dedicated
+  profiles retain canonical `"ws"`. Add stored-profile launch/list and
+  collision-isolation tests.
+  - Evidence: current `Profile.validate` accepts `ws_deadbeef`
+    (`profile.go:279-285`); ParseProfile validates stored profiles
+    (`:243,444`), and ResolveProfiles aborts enumeration on an invalid
+    entry (`:390-405`). Global rejection would break existing profiles.
+  - Rejected: Option B, retaining global reservation and revising the T0 /
+    untouched-backend commitments or introducing a new release boundary.
+
 ## Constraints
 
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/wsflow-mirroring.md (declared for agents-plugin-wsflow/)
+- Convention: ai-docs/manuals/ws-mcp.md (declared for agents-plugin-tool/internal/mcp/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/config-settings-ui.md (declared for agents-plugin-wsflow/agy-config-manifest.json)
+
 Matching manuals from `AGENTS.md` Implementation Conventions
-(`AGENTS.md:193-205`), copied per paths covering this change — read each
+(`AGENTS.md:191-205`), copied per paths covering this change — read each
 before editing files under its paths:
 
 - `agents-plugin-tool/`, `agents-plugin-wsflow/` →
@@ -269,6 +320,11 @@ frontend edits — `page_format.go` tolerance is preserved untouched), and
 
 Explicit invariants:
 
+- Preserve stored profile-name admission across all backends: no global
+  `ws_<8hex>` reservation. Such user MCP names select dedicated fallback
+  only for otherwise-shared AGY launches per `(6581)=a`; no user-server
+  renaming or profile-list invalidation is permitted.
+
 - Non-sharded AGY (`agyShardEligible == false`, `--process-per-session`
   dedicated launch) NEVER enters `acpshard` and keeps literal `"ws"`
   unchanged (`agy_shard.go:25-41`; dedicated argv asserted at
@@ -292,6 +348,29 @@ Explicit invariants:
 - Never hardcode remote exec profile names or machine-local paths in
   tracked files; run heavy verification through the project's standard
   remote-build lane.
+
+## Prior Decisions
+
+- 261222-feat-v056-codex-mux-default-on (2026-12-22, Decisions): "Defer AGY to post-v0.56.0 (v0.56.1): AGY Dogfood #254 Boundary 4 alias stability plus the agy.acp_multiplexer default ON flip." — bearing: supports
+- 261214-feat-agy-acp-single-process-multiplexer (2026-12-15, commit): "Failed closed on non-session/ client methods other than initialize" — bearing: constrains
+- 3ca5eb1a9c3b (2026-12-15, commit): "Guard both silenceTimerEnabled and headerlessStall so short headerless cutoff does not arm" — bearing: constrains
+- 375036e76043 (2026-12-19, commit): "T3 0.55 -> 0.56 compatibility boundary" — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Phases 1–2 name acpshard/router.go, host.go, wsagent/agy_shard.go, agy_watchdog.go, manifest, 11 locale tables, tests and manuals; profile.go admission stays unchanged. |
+| scope.surface | cross-module | Existing agy.acp_multiplexer configuration and shared-AGY profile collision fallback span wsagent, acpshard, mcp, wsconfig and wsflow. |
+| scope.new_public_symbol | no | Unfinished phases extend existing symbols and configuration key; no new exported symbol specified. |
+| scope.new_type_contract | no | Existing SpawnSpec.Session carries reply_id; host-only childState gains internal alias state without LaunchSpec/SpawnSpec schema changes. |
+| scope.test_surface | existing | Existing acpshard/router_test.go, mux_test.go, host_test.go, live_test.go, lead_live_test.go; wsagent/profile_test.go and agy_shard_recovery_test.go; mcp parity/digest tests. |
+| complexity.reuse_points | confirmed | holder.go#L121-L134 and core_shards.go#L234-L238 carry Session; router.go#L187-L277 and #L403-L456 own both routing directions; existing readBool and settings digest harness. |
+| complexity.side_effect_risk | high | Phase 2 changes unset launch defaults and session-scope resolution; Phase 1 rewrites shared-host request and notification payloads. |
+| risk.correctness | high | Alias must survive recycle/resume and holder handoff while router-internal ensureChild calls preserve per-child state. |
+| risk.fit | moderate | Router boundary ownership is established, but permission input envelopes and strict child-alias matching must fit existing ACP mapping. |
+| risk.test | high | Existing live harness is environment gated and hosted-lead test skips Windows; expanded recycle/restart/tools-call coverage is required by Phase 1. |
+| risk.security_or_contract | high | Per-child alias rewriting and shared-AGY collision fallback affect isolation and permission routing while stored profile names remain valid; explicit false overrides must survive the default flip. |
 
 ## Phases
 
@@ -329,18 +408,31 @@ rotating-alias bug.
   marshaled (`router.go:246-248`). Other MCP server entries pass through
   unchanged.
 - Inbound rewrite in `router.fromHostRequest` (`router.go:403-443`):
-  rewrite `params.ServerName` equal to the routed child's derived alias
+  rewrite `ServerName` in `params.toolCall.args` and
+  `params.toolCall.rawInput` equal to the routed child's derived alias
+  (envelopes: `agents-plugin-tool/internal/acpshard/lead_live_test.go#L115-L123`
+  and `#L156-L179`; mapper: `agents-plugin-tool/internal/wsagent/acp_mapper.go#L506-L515`)
   back to `"ws"` (`session/request_permission` arrives with the derived
   name; the child session expects `"ws"`). In
   `router.fromHostNotification` (`router.go:446-456`): rewrite
-  `mcp_ws_<8hex>_*` tool names back to `mcp_ws_*` before routing the line
-  to the child (today the trimmed line is cloned verbatim at `:455`).
-- Reserve `^ws_[0-9a-f]{8}$` in `Profile.validate`
-  (`agents-plugin-tool/internal/wsagent/profile.go:279-285`): reject any
-  `mcp_servers` name matching the reserved pattern, next to the existing
-  `ReservedMCPServer` (`"ws"`, `profile.go:56`) rejection at `:283-285`.
+  `mcp_ws_<8hex>_*` tool names back to `mcp_ws_*`, and rewrite the routed
+  child's exact derived alias in `params.update.args.ServerName` and
+  `params.update.rawInput.ServerName` back to `ws`, before routing the line
+  to the child (today the trimmed line is cloned verbatim at `:455`). Preserve
+  unrelated payloads and other server names; test each structured field and
+  a nonmatching alias explicitly.
+- At shared AGY launch only, inspect user `mcp_servers` names for
+  `^ws_[0-9a-f]{8}$`; affected profiles must take the existing dedicated
+  1:1 launch path before registration reaches a shared host (existing
+  eligibility seam: `agents-plugin-tool/internal/wsagent/agy_shard.go:25-41`), preserving
+  canonical `"ws"`. Normal profiles retain shared deterministic aliases.
+  Retire the proposed global-pattern rejection entirely: preserve existing
+  `Profile.validate` admission (`profile.go:279-285`), including the existing
+  literal `"ws"` reservation; do not rename user MCP servers or change
+  Claude/Pi/Codex launch behavior. This implements `(6581)=a`.
 - Unit tests (`agents-plugin-tool/internal/acpshard/router_test.go`,
   `mux_test.go`, `host_test.go`,
+  `agents-plugin-tool/internal/wsagent/agy_shard_test.go`,
   `agents-plugin-tool/internal/wsagent/profile_test.go` — existing
   reserved-server case at `:110`) covering: deterministic derivation from
   the same `reply_id` across two child incarnations, distinct aliases
@@ -348,8 +440,11 @@ rotating-alias bug.
   (fallback keyed on `ChildID`, never literal `"ws"`), `ensureChild`
   preservation across router-internal calls, outbound rewrite for both
   `session/new` and `session/resume`, inbound rewrite for permission
-  requests and notifications, and `Profile.validate` rejection of
-  `ws_<8hex>`-shaped names. New/modified tests follow
+  requests and notifications, stored-profile parsing/listing/launch with
+  `ws_<8hex>` user names remaining valid across backends, and shared-AGY
+  collision fallback isolation. Verify affected AGY profiles use dedicated
+  launch with canonical `ws`, unaffected profiles stay shared with the exact
+  derived alias, and unrelated user MCP names/payloads remain intact. New/modified tests follow
   `ai-docs/manuals/testing.md` unified wait criteria
   (`wstestutil.Wait`/`WaitSignal`/`WaitContext`; no new `time.Sleep`/
   `time.After`/per-test timeout literals).
@@ -357,7 +452,11 @@ rotating-alias bug.
   `:372`, `acpshard/lead_live_test.go` `TestMuxLiveHostedLeads` `:399`,
   and `wsagent/agy_shard_recovery_test.go`
   `TestAgyShardRestartMCPRestorationForHeldWorker` `:367`) to assert the
-  EXACT deterministic alias for the conversation's `reply_id` — replacing
+  EXACT deterministic alias for the conversation's `reply_id`. Seed each
+  live SpawnSpec.Session with that reply_id (currently omitted at
+  `live_test.go:425-431` and `lead_live_test.go:484-490`); capture host-bound
+  registration and host-side alias observations, separately asserting
+  canonical child-side `ws` / `mcp_ws_*` and tools/call success — replacing
   the any-`ws_<8hex>` allowlist (`lead_live_test.go:126-140`) for these
   paths — across idle recycle+resume, daemon-restart/holder-handoff
   rejoin, AND a `tools/call` round-trip (the stale cached tool-prefix
@@ -365,11 +464,16 @@ rotating-alias bug.
 - Verification boundary (Phase 1, default still `false`):
   `cd agents-plugin-tool && go test ./internal/acpshard/...` plus
   focused `go test ./internal/wsagent/ -run 'TestProfile|TestAgyShard' -count=1`,
-  and the env-gated live probes where the harness supports them
+  and the required env-gated live probes on a supported harness
   (`WS_ACP_SHARD_LIVE_AGY`/`WS_ACP_SHARD_LIVE_SLOT` per
   `live_test.go:23-27`; `WS_ACP_SHARD_LIVE_LEADS=1` additionally for
   `lead_live_test.go`):
   `go test ./internal/acpshard/ -run 'TestMuxLiveIsolation|TestMuxLiveHostedLeads' -count=1`.
+  Record executed test names, harness/version, and alias/recycle/resume/
+  restart/tools-call evidence in the Result. A skipped, unavailable, or
+  unsupported live probe is pending verification, never a pass: stop before
+  Phase 2 until fresh passing evidence is available. Historical probes do not
+  satisfy this gate.
   Run heavy jobs through the project's standard remote-build lane;
   do not name machine-local profiles in tracked files.
 
@@ -434,7 +538,15 @@ its manifest/registry entry. Codex sites are NOT touched.
   `TestSettingsDescriptionsMatchTheLocaleReviewFixture`, and the parity
   suite; re-run the Phase 1 live probes
   (`TestMuxLiveIsolation|TestMuxLiveHostedLeads`) against the flipped
-  default, then Office/Home canary verification after merge. All
+  default (the same no-skip evidence rule applies), then Office/Home canary
+  verification after merge. On each host, under direct live Owner supervision
+  before enabling or piloting either multiplexer, verify exact per-reply_id
+  alias stability across idle recycle/resume and daemon-restart/holder-handoff,
+  a successful tools/call round-trip, and explicit-false opt-out/recovery at
+  project/repo/global scopes. Record per-host versions, checks, and results;
+  unavailable supervision or a skipped/failed check leaves canary acceptance
+  pending. The implementation Result may record post-merge canaries as pending,
+  but ticket completion requires both hosts to pass. All
   new/modified tests follow `ai-docs/manuals/testing.md` unified wait
   criteria; heavy runs go through the project's standard remote-build
   lane without naming machine-local profiles in tracked files.
