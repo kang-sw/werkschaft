@@ -834,6 +834,13 @@
     var rs = window.getComputedStyle(row);
     return hr.height + (parseFloat(hs.marginTop) || 0) + (parseFloat(hs.marginBottom) || 0) + convoDateFlowGap(rs);
   }
+  function convoReadingAnchorFlow(row) {
+    // A continuation break exposes the topic bar as well as a possible date
+    // header. Keep the reading body fixed while either leading surface changes.
+    var topic = row.classList.contains("wbupdate") && childByClass(row, "wbupdate-topic");
+    var body = topic && childByClass(topic, "wbupdate-rows");
+    return body ? body.getBoundingClientRect().top - row.getBoundingClientRect().top : convoDateHeaderFlow(row);
+  }
   function convoDateAnchor(box, view) {
     for (var c = box.firstElementChild; c; c = c.nextElementSibling) {
       if (c.wsRange || !c.getAttribute("data-entry")) continue;
@@ -1275,7 +1282,7 @@
         if (!view) view = pane.getBoundingClientRect();
         if (view && view.bottom > view.top) pass.anchor = convoDateAnchor(box, view);
       }
-      if (pass.anchor) pass.anchor.offset = convoDateHeaderFlow(pass.anchor.node);
+      if (pass.anchor) pass.anchor.offset = convoReadingAnchorFlow(pass.anchor.node);
     }
     var exhausted = !!ledger && !ledger.canAutoExpand("conversation");
     if (!acct.length && !gone.length && !leases.length && !evict.length && !restore.length &&
@@ -1393,7 +1400,7 @@
           var current = pane.scrollTop, delta = 0;
           if (anchor && anchor.node.parentNode === box) {
             var after = anchor.node.getBoundingClientRect();
-            delta = after.top + convoDateHeaderFlow(anchor.node) - (anchor.rect.top + (anchor.offset || 0));
+            delta = after.top + convoReadingAnchorFlow(anchor.node) - (anchor.rect.top + (anchor.offset || 0));
           }
           wsWritePhase(function () {
             if (epoch !== convoResidencyEpoch) return;

@@ -104,7 +104,7 @@ test('continuation first visible paint, local dates, timestamps and flush geomet
             pane.scrollTop=500;
             const top=pane.getBoundingClientRect().top;
             const anchor=Array.from(box.children).find(row=>row.getBoundingClientRect().bottom>top);
-            window.readingAnchor={key:anchor.dataset.entry,top:anchor.querySelector(".wbupdate-topic").getBoundingClientRect().top};
+            window.readingAnchor={key:anchor.dataset.entry,top:anchor.querySelector(".wbupdate-rows").getBoundingClientRect().top};
             window.wsResidencyLedger.configure({convoEntries:4});
             api.queueConvoResidency(box);
             release();
@@ -116,11 +116,12 @@ test('continuation first visible paint, local dates, timestamps and flush geomet
           const anchor=await page.evaluate(()=>{
             const saved=window.readingAnchor,row=document.querySelector('[data-entry="'+saved.key+'"]');
             const broken=Array.from(document.querySelectorAll('.centries > .wbupdate')).filter(row=>row.previousElementSibling?.hasAttribute('data-convo-spacer'));
-            return {delta:row.querySelector(".wbupdate-topic").getBoundingClientRect().top-saved.top,broken:broken.map(row=>row.dataset.wbCont||''),spacers:document.querySelectorAll('[data-convo-spacer]').length};
+            return {delta:row.querySelector(".wbupdate-rows").getBoundingClientRect().top-saved.top,broken:broken.map(row=>({cont:row.dataset.wbCont||'',date:row.hasAttribute('data-date-sep')})),spacers:document.querySelectorAll('[data-convo-spacer]').length};
           });
           assert(Math.abs(anchor.delta)<=1,JSON.stringify({compact,anchor}));
           assert(anchor.spacers>0);
-          assert(anchor.broken.every(value=>value===''),'spacer resets the leading seam');
+          assert(anchor.broken.every(row=>row.cont===''),'spacer resets the leading seam');
+          assert(anchor.broken.every(row=>row.date),'first surviving same-day card owns the date header');
           console.log(JSON.stringify({compact,evictionAnchorDelta:anchor.delta,spacers:anchor.spacers}));
           // Restore needs available residency capacity; the preceding cap deliberately
           // exhausts automatic expansion while all on-screen rows stay protected.
