@@ -436,6 +436,15 @@ func (c *conv) kick() {
 		c.signalInbox()
 		return
 	}
+	if c.workflowModeStagedStamp != nil {
+		// A deferred workflow-mode rotation owns the replacement
+		// process until its checked stamp publication lands: no
+		// input may dispatch to it under the still-unpublished
+		// stamp. Requeue the wake so held work redispatches after
+		// settlement (publication, or retire-and-restore on failure).
+		c.signalInbox()
+		return
+	}
 	if c.degenerationTeardownActive() || c.piEffortTeardownActive() {
 		return
 	}

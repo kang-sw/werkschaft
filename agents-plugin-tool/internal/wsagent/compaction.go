@@ -1372,13 +1372,25 @@ func (c *conv) compactIdle() bool {
 			// arms below run before the transition admission this
 			// dispatch would otherwise take, because the restart's own
 			// start acquires that admission itself.
-			if _, reusable := c.workflowModeReusableNote(c.record()); reusable {
-				// The completed note is the checkpoint: reuse it
-				// without invoking a summarizer again.
-				if c.compactNote == "" {
-					c.restorePendingCompaction(c.rec.PendingCompaction)
-					c.compactResume, c.compactResumeInternal = false, false
-				}
+			if body, reusable := c.workflowModeReusableNote(c.record()); reusable {
+				// The completed note is the checkpoint: reuse it without
+				// invoking a summarizer again. Install it as a fresh lazy
+				// compaction restore (marker when a bundle provider
+				// exists, bare stripped prose otherwise) and repair the
+				// mirror to match, so a restart before the first send
+				// restores the same form instead of the stale manual.
+				stripped := c.workflowModeReusableNoteBody(c.record(), body)
+				c.compactNoteStatic = ""
+				c.pendingCompactionBytes, c.deliveredCompactionBytes = 0, 0
+				c.compactNote = c.compactionRestoreNote(stripped)
+				hasBundle := c.r != nil && c.r.opts.RestoreBundle != nil
+				_ = c.update(func(rec *Record) {
+					if rec.PendingCompaction != nil {
+						rec.PendingCompaction.Note = stripped
+						rec.PendingCompaction.RestoreBundle = hasBundle
+					}
+				})
+				c.compactResume, c.compactResumeInternal = false, false
 				c.compactPending = nil
 				if err := c.restartForWorkflowMode(req); err != nil {
 					req.err = err
@@ -1845,6 +1857,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		}
 
 		noteBefore := c.compactNote
+		staticBefore := c.compactNoteStatic
 		var switchState *harnessSwitchState
 		if req.target != nil {
 			switchState = c.beginHarnessSwitch(req.target)
@@ -1933,7 +1946,13 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			// records the rebuilt checkpoint from in.summary.
 			c.compactNoteStatic = ""
 			c.pendingCompactionBytes, c.deliveredCompactionBytes = 0, 0
-			c.compactNote = in.reusedNote
+			// Install a fresh lazy restore marker (when a bundle
+			// provider exists): without it the reused body would
+			// bypass renderPendingNote's fresh-bundle resolution
+			// entirely and PendingCompaction.RestoreBundle would
+			// persist false. No provider keeps the bare-body
+			// fallback.
+			c.compactNote = c.compactionRestoreNote(in.reusedNote)
 		} else {
 			c.queueRestore(RestoreCompaction)
 			c.appendRestoreInstructions()
@@ -1987,11 +2006,18 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 					rec.rebindUnanswered()
 				})
 				retireErr := c.retireCompactionProcess()
-				// Retiring cleared the holder the old binding validated
-				// against; restore the captured stamp identity whole (raw
-				// mode, binding, holder and session) so the logical old
-				// mode — not only its raw string — survives the failure.
+				// Retiring ended the replacement holder; restore the
+				// captured stamp (raw mode, binding, backend session)
+				// so the logical old mode survives through that
+				// still-valid session — never the retired holder
+				// identity itself.
 				c.restoreWorkflowModeStampIdentity(old)
+				// The failed rotation's note must not survive settlement:
+				// rollbackHarnessSwitch is a no-op without a harness
+				// switch (the workflow case), so restore the
+				// pre-rotation note (and its static span) explicitly.
+				c.compactNote = noteBefore
+				c.compactNoteStatic = staticBefore
 				c.rollbackHarnessSwitch(switchState, noteBefore)
 				return errors.Join(fmt.Errorf("persist workflow mode rotation: %w", err), retireErr)
 			}
@@ -2016,6 +2042,10 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 				c.rollbackHarnessSwitch(switchState, noteBefore)
 				return errors.Join(fmt.Errorf("persist switched record: %w", err), retireErr)
 			}
+			// The switch commits its own record and never applies a
+			// workflow staged stamp; drop any staged remainder so it
+			// cannot linger and gate later kicks.
+			c.rollbackWorkflowModeStamp()
 		}
 
 		prevPostRotationNoShrink := max(c.compactPostRotationNoShrink, c.compactNoShrink)

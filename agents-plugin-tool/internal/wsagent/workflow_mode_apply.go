@@ -106,17 +106,20 @@ func (c *conv) commitRecordPublishAfterPersist(stage func(*Record)) error {
 	return nil
 }
 
-// restoreWorkflowModeStampIdentity puts a captured pre-rotation stamp back
-// whole — raw mode, binding, holder and session identity — after a failed
-// settlement retired the replacement process (which cleared the holder the
-// old binding validated against). Restoring only the raw string would leave
-// the binding contradicting the live identity, so the logical applied mode
-// would fall back to the default instead of surviving as the old mode.
+// restoreWorkflowModeStampIdentity puts a captured pre-rotation stamp
+// back after a failed settlement retired the replacement process.
+// Only the raw mode, its binding and the backend session identity are
+// restored: the holder fields stay cleared by the retire, because that
+// process is ending and resurrecting its holder ID/PID/seq into the
+// live record would let a later start try to reattach a stale
+// registration. The logical applied mode then validates through the
+// still-valid backend session (matching session id/file in the
+// binding); with no such positive evidence it reads as the logical
+// wsflow baseline per decision (5573) instead of a synthesized stamp.
 func (c *conv) restoreWorkflowModeStampIdentity(old Record) {
 	_ = c.update(func(rec *Record) {
 		rec.WorkflowModeApplied = old.WorkflowModeApplied
 		rec.WorkflowModeBinding = old.WorkflowModeBinding
-		rec.HolderID, rec.HostPID, rec.HolderSeq = old.HolderID, old.HostPID, old.HolderSeq
 		rec.SessionID, rec.SessionFile = old.SessionID, old.SessionFile
 	})
 }
@@ -367,15 +370,27 @@ func (c *conv) failWorkflowModeApply(req *compactRequest) {
 func (c *conv) restartForWorkflowMode(req *compactRequest) error {
 	// Captured before the restart so a failed stamp publish can restore
 	// the logical old mode whole — the restart replaces the holder and
-	// session identity the old binding validates against.
+	// session identity the old binding validates against. The pending
+	// note is captured too: a failed restart or publication must not
+	// leave the failed rotation's note (or a start-prepended marker)
+	// behind for the next genuine input.
 	oldRec := c.record()
+	noteBefore := c.compactNote
+	staticBefore := c.compactNoteStatic
 	c.beginWorkflowModeStart(req.workflowModeTarget, true)
 	err := c.restartProcess()
 	c.endWorkflowModeStart()
 	if err != nil {
+		c.compactNote = noteBefore
+		c.compactNoteStatic = staticBefore
 		c.failWorkflowModeApply(req)
 		return err
 	}
+	// restartProcess held its post-restart kick/notify while the
+	// deferred stamp was unpublished; this owner owes that kick once
+	// the checked publication below succeeds (and never on failure:
+	// the replacement is retired and held input stays held).
+	deferredRestart := c.workflowModeStagedStamp != nil
 	if c.workflowModeStagedStamp != nil {
 		publish := func(rec *Record) {
 			if c.applyStagedWorkflowModeStamp(rec) {
@@ -396,6 +411,8 @@ func (c *conv) restartForWorkflowMode(req *compactRequest) error {
 			_ = c.retireCompactionProcess()
 			c.rollbackWorkflowModeStamp()
 			c.restoreWorkflowModeStampIdentity(oldRec)
+			c.compactNote = noteBefore
+			c.compactNoteStatic = staticBefore
 			c.failWorkflowModeApply(req)
 			return pubErr
 		}
@@ -406,5 +423,16 @@ func (c *conv) restartForWorkflowMode(req *compactRequest) error {
 	// live config now the accepted target is stamped.
 	c.refreshWorkflowModeState()
 	c.publishCompaction(false)
+	if deferredRestart {
+		// The stamp is published: release the held post-restart kick
+		// (and its notification/idle arming) that restartProcess
+		// deferred, so queued input delivers to the replacement
+		// only now that it runs under the stamped mode.
+		c.kick()
+		if !c.turn {
+			c.armIdle()
+		}
+		c.r.notify(c.rec.ReplyID, c.rec.Root)
+	}
 	return nil
 }

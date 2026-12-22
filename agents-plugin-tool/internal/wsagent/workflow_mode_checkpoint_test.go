@@ -10,6 +10,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -434,5 +435,296 @@ func TestWorkflowModeRetiredRestoreRetainsTrigger(t *testing.T) {
 	}
 	if req.workflowModeTarget != wsflowmode.ModeVanilla || !req.forceRotate || !req.rotate || req.resume {
 		t.Fatalf("reconstructed request mangled: %+v", req)
+	}
+}
+
+// A durable restart-for-workflow-mode must not deliver queued user
+// work to the replacement process before the checked stamp publication
+// lands: restartProcess's post-restart kick/notify is gated while the
+// rotation's deferred stamp is unpublished, and the owner kicks only
+// after the publication succeeds. On publication failure the
+// replacement is retired having received nothing, and the queued work
+// stays held (inbox/queue, or a later old-mode process) — never sent
+// to the failed replacement.
+func TestWorkflowModeDurableRestartHoldsQueuedInputUntilStampPublish(t *testing.T) {
+	for _, failPublish := range []bool{false, true} {
+		name := "publish succeeds"
+		if failPublish {
+			name = "publish fails"
+		}
+		t.Run(name, func(t *testing.T) {
+			runner, fb, c, id, _, cfgOpts := durableWorkflowLead(t)
+			fb.mu.Lock()
+			p1 := fb.procs[0]
+			fb.mu.Unlock()
+
+			// Turn A runs on p1; user work B queues behind it in the inbox.
+			if _, err := runner.Send(id, "turn-a-holder-work"); err != nil {
+				t.Fatal(err)
+			}
+			waitWSCompact(t, "turn A running on p1", func() bool {
+				p1.mu.Lock()
+				defer p1.mu.Unlock()
+				for _, s := range p1.sends {
+					if strings.Contains(s, "turn-a-holder-work") {
+						return true
+					}
+				}
+				return false
+			})
+			if _, err := runner.Send(id, "queued-user-work-b"); err != nil {
+				t.Fatal(err)
+			}
+
+			var obsMu sync.Mutex
+			sendsAtPublish := -1
+			hookFired := false
+			c.do(func() {
+				_ = c.update(func(rec *Record) {
+					rec.PendingCompaction = &PendingCompaction{
+						Note: "completed checkpoint prose", Stage: compactStageCompleted, Resume: true, Origin: "manual",
+					}
+				})
+				c.r.opts.beforeDurableWrite = func(rec Record) error {
+					if rec.WorkflowModeApplied != string(wsflowmode.ModeVanilla) {
+						return nil
+					}
+					fb.mu.Lock()
+					var p2 *fakeDurableBrainProc
+					if len(fb.procs) > 1 {
+						p2 = fb.procs[1]
+					}
+					fb.mu.Unlock()
+					obsMu.Lock()
+					hookFired = true
+					if p2 != nil {
+						p2.mu.Lock()
+						sendsAtPublish = len(p2.sends)
+						p2.mu.Unlock()
+					}
+					obsMu.Unlock()
+					if failPublish {
+						return errors.New("injected durable stamp publish failure")
+					}
+					return nil
+				}
+			})
+			defer c.do(func() { c.r.opts.beforeDurableWrite = nil })
+
+			setWorkflowMode(t, cfgOpts, wsconfig.ScopeGlobal, "vanilla")
+			got, err := runner.ApplyWorkflowMode(id, "", false)
+			if err != nil || got.Status != "queued" {
+				t.Fatalf("admission = %+v err=%v", got, err)
+			}
+			// Ending turn A dispatches the reusable-note durable restart.
+			p1.events <- Event{TurnID: p1.turnID(), TurnEnd: true}
+
+			if !failPublish {
+				waitWSCompact(t, "durable restart published", func() bool {
+					fb.mu.Lock()
+					defer fb.mu.Unlock()
+					return len(fb.starts) == 2 && appliedWorkflowMode(c.record()) == wsflowmode.ModeVanilla
+				})
+				c.do(func() {})
+				obsMu.Lock()
+				atPublish := sendsAtPublish
+				obsMu.Unlock()
+				if atPublish != 0 {
+					t.Fatalf("replacement sends at stamp publish = %d, want 0 (queued work delivered before the stamp landed)", atPublish)
+				}
+				fb.mu.Lock()
+				p2 := fb.procs[1]
+				fb.mu.Unlock()
+				waitWSCompact(t, "queued work delivered after publish", func() bool {
+					p2.mu.Lock()
+					defer p2.mu.Unlock()
+					for _, s := range p2.sends {
+						if strings.Contains(s, "queued-user-work-b") {
+							return true
+						}
+					}
+					return false
+				})
+				p1.mu.Lock()
+				for _, s := range p1.sends {
+					if strings.Contains(s, "queued-user-work-b") {
+						t.Fatalf("queued work leaked to the pre-rotation process: %q", s)
+					}
+				}
+				p1.mu.Unlock()
+				return
+			}
+
+			waitWSCompact(t, "durable publish failure settled", func() bool {
+				obsMu.Lock()
+				fired := hookFired
+				obsMu.Unlock()
+				fb.mu.Lock()
+				starts := len(fb.starts)
+				fb.mu.Unlock()
+				return fired && starts >= 2 && c.record().PendingWorkflowMode == nil
+			})
+			c.do(func() {})
+			fb.mu.Lock()
+			p2 := fb.procs[1]
+			procCount := len(fb.procs)
+			fb.mu.Unlock()
+			p2.mu.Lock()
+			p2Sends := append([]string(nil), p2.sends...)
+			p2Closed := p2.closed
+			p2.mu.Unlock()
+			if !p2Closed {
+				t.Fatal("failed replacement was not retired")
+			}
+			if len(p2Sends) != 0 {
+				t.Fatalf("failed replacement received sends %q, want none (queued work must stay held)", p2Sends)
+			}
+			p1.mu.Lock()
+			for _, s := range p1.sends {
+				if strings.Contains(s, "queued-user-work-b") {
+					t.Fatalf("queued work leaked to the pre-rotation process: %q", s)
+				}
+			}
+			p1.mu.Unlock()
+			// B must still be held somewhere recoverable: the inbox, the
+			// record queue, or a later old-mode process — never lost.
+			held := false
+			c.do(func() {
+				if entries, err := wsinbox.Held(c.inbox); err == nil {
+					for _, e := range entries {
+						for _, part := range e.Entry.Parts {
+							if strings.Contains(part, "queued-user-work-b") {
+								held = true
+							}
+						}
+					}
+				}
+				for _, q := range c.rec.Queued {
+					if strings.Contains(q.Text, "queued-user-work-b") {
+						held = true
+					}
+				}
+			})
+			if !held && procCount > 2 {
+				fb.mu.Lock()
+				p3 := fb.procs[2]
+				fb.mu.Unlock()
+				p3.mu.Lock()
+				for _, s := range p3.sends {
+					if strings.Contains(s, "queued-user-work-b") {
+						held = true
+					}
+				}
+				p3.mu.Unlock()
+			}
+			if !held {
+				t.Fatal("queued user work lost after stamp publish failure (not in inbox, queue, or a successor process)")
+			}
+		})
+	}
+}
+
+// A failed vanilla -> wsflow external rotation must roll back to the
+// previous raw stamp and backend session with the logical vanilla mode
+// still validating through that session — without resurrecting the
+// retired holder identity — and must leave the pre-rotation compact
+// note untouched (no failed-rotation note).
+func TestWorkflowModeExternalVanillaToWSFlowStampFailureKeepsLogicalVanilla(t *testing.T) {
+	runner, b, c, id := workflowModeLead(t)
+
+	// Land a vanilla rotation first so the previous applied mode is
+	// vanilla (≠ the wsflow logical baseline).
+	setModeGlobal(t, runner, "vanilla")
+	if got, err := runner.ApplyWorkflowMode(id, "", false); err != nil || got.Status != "queued" {
+		t.Fatalf("vanilla admission = %+v err=%v", got, err)
+	}
+	p1 := b.latest()
+	p1.events <- Event{TurnEnd: true}
+	waitWSCompact(t, "vanilla rotation", func() bool {
+		starts, _, _ := b.snapshot()
+		return len(starts) == 2 && appliedWorkflowMode(c.record()) == wsflowmode.ModeVanilla
+	})
+	c.do(func() {})
+
+	// Give the vanilla process a backend session identity the binding
+	// can validate against after its holder retires.
+	p2 := b.latest()
+	p2.events <- Event{SessionID: "sess-vanilla-2"}
+	waitWSCompact(t, "vanilla session folded", func() bool {
+		return c.record().SessionID == "sess-vanilla-2"
+	})
+
+	// Hold a turn on p2 so the wsflow apply cannot dispatch (and the
+	// injected failure cannot be installed too late) before we arm it.
+	if _, err := runner.Send(id, "hold-turn-vanilla"); err != nil {
+		t.Fatal(err)
+	}
+	waitWSCompact(t, "hold turn running", func() bool {
+		sends, _ := p2.sent()
+		for _, s := range sends {
+			if strings.Contains(s, "hold-turn-vanilla") {
+				return true
+			}
+		}
+		return false
+	})
+
+	const noteSentinel = "pre-rotation-note-sentinel-61"
+	var mu sync.Mutex
+	var transient string
+	c.do(func() {
+		c.compactNote = noteSentinel
+		c.onPersistRecord = func(rec Record) error {
+			if rec.WorkflowModeApplied == string(wsflowmode.ModeWSFlow) {
+				mu.Lock()
+				transient = c.record().WorkflowModeApplied
+				mu.Unlock()
+				return errors.New("injected wsflow stamp publish failure")
+			}
+			return nil
+		}
+	})
+	setModeGlobal(t, runner, "wsflow")
+	if got, err := runner.ApplyWorkflowMode(id, "", false); err != nil || got.Status != "queued" {
+		t.Fatalf("wsflow admission = %+v err=%v", got, err)
+	}
+	p2.events <- Event{TurnEnd: true}
+	waitWSCompact(t, "wsflow publish failure rolled back", func() bool {
+		starts, _, _ := b.snapshot()
+		if len(starts) != 3 {
+			return false
+		}
+		rec := c.record()
+		return rec.PendingWorkflowMode == nil && rec.WorkflowModeApplied == string(wsflowmode.ModeVanilla)
+	})
+	c.do(func() { c.onPersistRecord = nil })
+	mu.Lock()
+	seen := transient
+	mu.Unlock()
+	if seen != string(wsflowmode.ModeVanilla) {
+		t.Fatalf("transient applied stamp during failed publish = %q, want vanilla", seen)
+	}
+
+	rec := c.record()
+	if rec.HolderID != "" || rec.HostPID != 0 || rec.HolderSeq != 0 {
+		t.Fatalf("retired holder identity resurrected: holder=%q pid=%d seq=%d, want all cleared", rec.HolderID, rec.HostPID, rec.HolderSeq)
+	}
+	if rec.SessionID != "sess-vanilla-2" {
+		t.Fatalf("backend session = %q, want the still-valid previous session sess-vanilla-2", rec.SessionID)
+	}
+	if appliedWorkflowMode(rec) != wsflowmode.ModeVanilla {
+		t.Fatalf("logical applied after rollback = %q (raw=%q binding=%+v), want vanilla via session", appliedWorkflowMode(rec), rec.WorkflowModeApplied, rec.WorkflowModeBinding)
+	}
+	var note string
+	var procLive bool
+	c.do(func() {
+		note = c.compactNote
+		procLive = c.proc != nil
+	})
+	if note != noteSentinel {
+		t.Fatalf("compactNote after rollback = %q, want the untouched pre-rotation note %q", note, noteSentinel)
+	}
+	if procLive {
+		t.Fatal("failed replacement process survived publish rollback")
 	}
 }
