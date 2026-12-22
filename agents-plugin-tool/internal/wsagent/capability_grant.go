@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -405,6 +406,9 @@ func (r *Runner) AgentGrant(caller AgentCaller, req AgentGrantRequest) (AgentGra
 }
 
 // AgentRevoke removes only grants issued by the caller or its descendants.
+// The mutation runs on the resident loop or, for a parked target, under
+// admission without unparking it (runGrantRemoval); the removal notice
+// steers a running turn or stages passively and never wakes an idle one.
 func (r *Runner) AgentRevoke(caller AgentCaller, req AgentRevokeRequest) (AgentRevokeResult, error) {
 	const tool = "agent.revoke"
 	var result AgentRevokeResult
@@ -416,86 +420,53 @@ func (r *Runner) AgentRevoke(caller AgentCaller, req AgentRevokeRequest) (AgentR
 		return result, err
 	}
 	var removed []capabilityGrant
-	_, err = r.act(target.ReplyID, func(c *conv) error {
+	err = r.runGrantRemoval(target.ReplyID, caller, func(c *conv) error {
 		rec := c.record()
+		if rec.ClosedAt != "" {
+			return endedError(rec)
+		}
 		release := r.holdGrantAdmission(rec, caller)
-		defer func() { release() }()
-		ceiling, err := r.grantCeiling(caller.Parent)
-		if err != nil || ceiling.rank() < PermissionWorkdirWrite.rank() {
-			return grantForbidden(tool, "caller must currently be workdir-write or full")
-		}
-		current, explicit, err := r.residentPermissionSelection(rec.ReplyID, c.dir)
-		if err != nil || !explicit {
-			return grantForbidden(tool, "target must have an explicit permission selection")
-		}
-		grants := r.grantsOf(rec.ReplyID, c.dir)
-		var keep []capabilityGrant
-		for _, g := range grants.Active {
-			if !req.All && g.ID != req.GrantID {
-				keep = append(keep, g)
-				continue
-			}
-			allowed := g.By == caller.Parent.ReplyID
-			if !allowed {
-				granter, ok := r.memoryRecordOf(g.By)
-				allowed = ok && r.grantAncestor(caller.Parent, granter)
-			}
-			if !allowed {
-				return grantForbidden(tool, "only the original granter or a strict ancestor of the granter may revoke")
-			}
-			removed = append(removed, g)
-		}
-		if len(removed) == 0 {
-			return &requestError{status: http.StatusNotFound, msg: tool + ": no matching active grant"}
-		}
-		grants.Active = keep
-		at := r.opts.Now().UTC().Format(time.RFC3339Nano)
-		narrowed := false
-		for _, g := range removed {
-			grants.remember(capabilityGrantEvent{ID: g.ID, Op: "revoke", By: caller.Parent.ReplyID, At: at, Reason: GrantReasonExplicit, Summary: grantSummary(g)})
-			narrowed = narrowed || g.Applied && g.Authority != ""
-		}
-		level := current
-		if narrowed {
-			level = grants.appliedLevel()
-			if level.rank() == 0 || level.rank() > current.rank() {
-				level = current
-			}
-		}
-		if err := r.writePermissionGrants(rec.ReplyID, c.dir, level, grants); err != nil {
+		list, level, current, err := r.computeRevokeGrants(caller, req, rec, c.dir)
+		release()
+		if err != nil {
 			return err
 		}
-		release()
-		release = func() {}
+		removed = list
 		r.cascadeGrantsLater(rec.ReplyID)
-		if level != current || c.nativeGrantPathsRemoved(removed) {
+		narrowed := level != current || c.nativeGrantPathsRemoved(removed)
+		if narrowed {
 			c.grantLevelChanged(level)
 		}
 		result.Address = AgentAddress(rec.ReplyID)
-		result.Native = grantNativeState(rec, capabilityGrant{}, level, "", r.lifecycle(rec.Backend))
-		if c.dirtyPermission && c.r.lifecycle(rec.Backend).PerTurnWriteGrants {
-			result.Native = GrantNativePending
-		}
+		result.Native = r.removalNativeState(rec, level, c, narrowed)
 		for _, g := range removed {
 			result.Revoked = append(result.Revoked, g.ID)
 		}
+		r.reportGrantRemovals(c, rec, []grantRemovalReport{{by: caller.Parent.ReplyID, grant: combinedRemovalGrant(removed), change: "removed"}}, result.Native)
+		return nil
+	}, func(rec Record) error {
+		dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
+		list, level, current, err := r.computeRevokeGrants(caller, req, rec, dir)
+		if err != nil {
+			return err
+		}
+		removed = list
+		r.noteParkedGrantNarrowed(rec.ReplyID, dir, level, current)
+		r.cascadeGrantsLater(rec.ReplyID)
+		result.Address = AgentAddress(rec.ReplyID)
+		result.Native = r.removalNativeState(rec, level, nil, level.rank() < current.rank())
+		for _, g := range removed {
+			result.Revoked = append(result.Revoked, g.ID)
+		}
+		r.reportGrantRemovals(nil, rec, []grantRemovalReport{{by: caller.Parent.ReplyID, grant: combinedRemovalGrant(removed), change: "removed"}}, result.Native)
 		return nil
 	})
+	if errors.Is(err, errGrantTargetGone) {
+		return AgentRevokeResult{}, endedError(target)
+	}
 	if err != nil {
 		return AgentRevokeResult{}, err
 	}
-	// Deliver re-enters the target loop: never call it while on that loop or
-	// while holding admission locks.
-	combined := removed[0]
-	for _, g := range removed[1:] {
-		combined.ID += ", " + g.ID
-		combined.Paths = append(combined.Paths, g.Paths...)
-		combined.Commands = append(combined.Commands, g.Commands...)
-		if g.Authority.rank() > combined.Authority.rank() {
-			combined.Authority = g.Authority
-		}
-	}
-	r.capabilityGrantNotice(target.ReplyID, caller.Parent.ReplyID, combined, "removed", result.Native)
 	return result, nil
 }
 
@@ -537,12 +508,25 @@ func grantSummary(g capabilityGrant) string {
 	return strings.Join(strings.Fields(strings.Join(parts, "; ")), " ")
 }
 
-func (r *Runner) capabilityGrantNotice(target, by string, g capabilityGrant, change, native string) {
+// grantNoticeText builds the one notice wording shared by the waking
+// added path (Deliver) and the non-waking removal reports.
+func grantNoticeText(g capabilityGrant, change, native string) string {
 	text := fmt.Sprintf("Capability grant %s: %s %s. Native: %s. Note: %s", g.ID, change, grantSummary(g), native, strings.Join(strings.Fields(g.Note), " "))
 	if strings.HasPrefix(native, "daemon-only") {
 		text += ". Native harness tools keep their launch reach; use ws exec.* / fs.* for the granted reach."
 	}
+	return text
+}
+
+func (r *Runner) logGrantNotice(target, by string, g capabilityGrant, change, native string) {
 	fmt.Fprintf(r.opts.Log, "agent %s: capability grant %s by %s: %s %s; native %s; note %s\n", target, g.ID, by, change, grantSummary(g), native, strings.Join(strings.Fields(g.Note), " "))
+}
+
+// capabilityGrantNotice delivers a grant *added* notice (unchanged waking
+// semantics). Removal notices use reportGrantRemovals instead.
+func (r *Runner) capabilityGrantNotice(target, by string, g capabilityGrant, change, native string) {
+	text := grantNoticeText(g, change, native)
+	r.logGrantNotice(target, by, g, change, native)
 	if _, err := r.Deliver(target, Delivery{From: AgentAddress(by), Text: text, SystemNotice: true}); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: capability notice delivery: %v\n", target, err)
 	}

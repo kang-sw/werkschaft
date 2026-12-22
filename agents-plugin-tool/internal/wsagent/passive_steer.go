@@ -24,6 +24,7 @@ func (c *conv) passiveForSend(whiteboardOnly bool) (string, []passiveTake) {
 		c.passive.dropStaleAdvisory(rev, ok)
 	}
 	var held map[uint64]bool
+	var grantHeld map[uint64]bool
 	hold := func(reservation *passiveReservation) {
 		if reservation == nil {
 			return
@@ -33,6 +34,12 @@ func (c *conv) passiveForSend(whiteboardOnly bool) (string, []passiveTake) {
 		}
 		for _, t := range reservation.takes {
 			held[t.ver] = true
+			if t.grantSeq != 0 {
+				if grantHeld == nil {
+					grantHeld = map[uint64]bool{}
+				}
+				grantHeld[t.grantSeq] = true
+			}
 		}
 	}
 	for _, steer := range c.steered {
@@ -41,7 +48,19 @@ func (c *conv) passiveForSend(whiteboardOnly bool) (string, []passiveTake) {
 	for _, steer := range c.rec.DurableSteers {
 		hold(steer.passive)
 	}
-	return c.passive.renderForBoard(c.openGen(), boardAdvisory(c.rec.BoardSidecarEnabled), held)
+	// Staged capability-grant removal notices live on the permission
+	// selection (they survive parking); render them here and acknowledge
+	// exactly the seqs this send accepted, like every other take.
+	c.passive.setGrantAck(func(seqs []uint64) { c.r.ackGrantRemovalNotices(c.id, c.dir, seqs) })
+	block, takes := c.passive.renderForBoard(c.openGen(), boardAdvisory(c.rec.BoardSidecarEnabled), held)
+	if grantBlock, grantTakes := c.r.renderGrantRemovalNotices(c.id, c.dir, c.openGen(), grantHeld); grantBlock != "" {
+		if block != "" {
+			block += "\n\n"
+		}
+		block += grantBlock
+		takes = append(takes, grantTakes...)
+	}
+	return block, takes
 }
 
 // Only a direct user inbox steer carries passive context. General steer

@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -202,7 +203,9 @@ func (c *conv) applyGrantLaunch() error {
 		// Unlike dirtyPermission, reaching here proves all own work ended.
 		c.stopProcess("")
 	}
-	c.grantDropNotices(dropped, reasons)
+	// workingLocked guarantees no turn runs here, so drops stage passively
+	// and ride the turn this launch precedes.
+	c.r.reportGrantRemovals(c, rec, removalReports(dropped, reasons), c.r.removalNativeState(rec, level, c, false))
 	if len(dropped) > 0 {
 		c.r.cascadeGrantsLater(rec.ReplyID)
 	}
@@ -222,27 +225,11 @@ func (r *Runner) grantWorkLater(fn func()) {
 	go func() { defer r.wg.Done(); fn() }()
 }
 
-func (c *conv) grantDropNotices(grants []capabilityGrant, reasons []string) {
-	if len(grants) == 0 {
-		return
-	}
-	id := c.rec.ReplyID
-	rec := c.record()
-	level, _, _ := c.r.residentPermissionSelection(id, c.dir)
-	native := grantNativeState(rec, capabilityGrant{}, level, "", c.r.lifecycle(rec.Backend))
-	if c.dirtyPermission && c.r.lifecycle(rec.Backend).PerTurnWriteGrants {
-		native = GrantNativePending
-	}
-	c.r.grantWorkLater(func() {
-		for i, g := range grants {
-			c.r.capabilityGrantNotice(id, g.By, g, "removed ("+reasons[i]+")", native)
-		}
-	})
-}
-
 // cascadeGrantsLater is called after a narrowing commits and admission unlocks.
-// Each target's own loop rechecks current bounds, so overlapping cascades cannot
-// resurrect grants or overwrite a concurrent revoke/level control.
+// Each target revalidates on its resident loop, or under admission while
+// parked without unparking, so overlapping cascades cannot resurrect grants
+// or overwrite a concurrent revoke/level control, and a parked grantee is
+// never woken by its granter's close.
 func (r *Runner) cascadeGrantsLater(id string) {
 	r.grantWorkLater(func() {
 		for _, node := range r.Subtree(id) {
@@ -253,46 +240,49 @@ func (r *Runner) cascadeGrantsLater(id string) {
 			if !ok || rec.ClosedAt != "" {
 				continue
 			}
-			_, err := r.act(node.ID, func(c *conv) error { return c.revalidateGrants() })
-			if err != nil {
+			err := r.runGrantRemoval(node.ID, AgentCaller{}, func(c *conv) error { return c.revalidateGrants() }, func(rec Record) error { return r.revalidateGrantsParked(rec) })
+			if err != nil && !errors.Is(err, errGrantTargetGone) {
 				fmt.Fprintf(r.opts.Log, "agent %s: capability cascade: %v\n", node.ID, err)
 			}
 		}
 	})
 }
 
+// revalidateGrants runs on the target loop (cascade resident branch and
+// reattach). The removal classifies synchronously here: a running turn is
+// steered, any other state stages the notice passively.
 func (c *conv) revalidateGrants() error {
 	rec := c.record()
+	if rec.ClosedAt != "" {
+		return nil
+	}
 	release := c.r.holdGrantAdmission(rec, AgentCaller{})
-	grants := c.r.grantsOf(rec.ReplyID, c.dir)
-	current, _, err := c.r.residentPermissionSelection(rec.ReplyID, c.dir)
-	var removed []capabilityGrant
-	var reasons []string
-	keep := grants.Active[:0]
-	for _, g := range grants.Active {
-		if reason := c.r.grantReason(rec, g); reason != "" {
-			removed, reasons = append(removed, g), append(reasons, reason)
-			grants.remember(capabilityGrantEvent{ID: g.ID, Op: "revoke", By: g.By, At: c.r.opts.Now().UTC().Format(time.RFC3339Nano), Reason: reason, Summary: grantSummary(g)})
-		} else {
-			keep = append(keep, g)
-		}
-	}
-	grants.Active = keep
-	level := grants.appliedLevel()
-	if level.rank() == 0 || level.rank() > current.rank() {
-		level = current
-	}
-	if err == nil && len(removed) > 0 {
-		err = c.r.writePermissionGrants(rec.ReplyID, c.dir, level, grants)
-	}
+	removed, reasons, level, current, err := c.r.computeCascadeGrantRemoval(rec, c.dir)
 	release()
 	if err != nil || len(removed) == 0 {
 		return err
 	}
-	if level != current || c.nativeGrantPathsRemoved(removed) {
+	narrowed := level != current || c.nativeGrantPathsRemoved(removed)
+	if narrowed {
 		c.grantLevelChanged(level)
 	}
-	c.grantDropNotices(removed, reasons)
+	c.r.reportGrantRemovals(c, rec, removalReports(removed, reasons), c.r.removalNativeState(rec, level, c, narrowed))
 	c.r.cascadeGrantsLater(rec.ReplyID)
+	return nil
+}
+
+// revalidateGrantsParked is the cascade branch for a parked target: the
+// caller (runGrantRemoval) holds target admission then ancestor locks and
+// has rechecked the parked generation. It narrows and stages without
+// unparking, waking or starting the grantee.
+func (r *Runner) revalidateGrantsParked(rec Record) error {
+	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
+	removed, reasons, level, current, err := r.computeCascadeGrantRemoval(rec, dir)
+	if err != nil || len(removed) == 0 {
+		return err
+	}
+	r.noteParkedGrantNarrowed(rec.ReplyID, dir, level, current)
+	r.reportGrantRemovals(nil, rec, removalReports(removed, reasons), r.removalNativeState(rec, level, nil, level.rank() < current.rank()))
+	r.cascadeGrantsLater(rec.ReplyID)
 	return nil
 }
