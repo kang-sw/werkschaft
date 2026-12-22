@@ -709,6 +709,30 @@ recovery; plus a side-by-side visual capture comparison against
 live capture at 220, 230, 231, and 240 px docked (hover controls + unread bubble shown)
 and floating mode beside the mockup's Variant A scenes.
 
+### Result (58eb92d24d) - 2026-12-22
+
+Added the localized Variant A recovery pill to the stage. It follows the
+full rail width independently of the trimmed VRM canvas, uses the short label
+at 230 px and below, and tracks the floating body in roam mode. Stage Retry
+resets only this tab. Settings keeps the existing channel and calls the same
+reset through its receiver. All eleven locale tables include the six keys.
+
+Verified the Go rebuild, wsi18n suite, six shell, CSS, embed and Settings tests,
+package assets, frontend verify (4,949 TypeScript and 2,538 Node passes, three
+opt-in skips), 96 focused dashboard tests, static guards and stage, default
+authority and recovery browsers. TestMain permits the optional screenshot
+directory. The recovery matrix passed with and without captures, including
+keyboard, tab isolation, hidden/restore, modal dimming and both lock types.
+
+Compared /private/tmp/ws-companion-261222-visual/contact-sheet-live-vs-mockup.png
+with the approved Variant A at 92bff0692a. Pill geometry, tokens and labels
+matched in docked 220/230/231/240 px and floating scenes. The required 58 px
+left clamp plus 178 px width extends 5 px past a 231 px rail. The live stage
+keeps the edge visible. Three extra out-of-suite relay and VRM overlay tests
+also failed on base 2c3f8e4533 with identical assertions, tracked as #293.
+Both lite reviews cleared b0759be5ef..58eb92d24d and requested full review
+of transition timer ownership and cleanup in the integrated candidate.
+
 ### Phase 3: Frontend dump diagnostics enrichment
 
 Enrich `companionOf()` in
