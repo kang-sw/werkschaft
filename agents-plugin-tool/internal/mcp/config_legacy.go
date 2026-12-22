@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
@@ -28,6 +29,8 @@ func deprecatedTuneValue(key, value string) (string, bool) {
 // input is the value as sent, stored the value written.
 func deprecatedTuneNote(key, input, stored string) string {
 	switch {
+	case key == wsconfig.ItemAgentUserMessagePreRouter:
+		return fmt.Sprintf("deprecated: %s is a legacy scalar; use per-session pre-router mode in Unified Session Controls; this setting has no runtime effect\n", key)
 	case key == wsdashboard.CompanionModeKey || key == wsdashboard.CompanionEnabledKey:
 		return fmt.Sprintf("deprecated: %s is an alias of %s (stored together); use %s\n",
 			key, wsdashboard.CompanionLevelKey, wsdashboard.CompanionLevelKey)
