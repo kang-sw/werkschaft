@@ -42,14 +42,17 @@ type passiveItem struct {
 // board marks a board closure keyed separately from exec receipts.
 // advisory marks the one-shot advisory (putAdvisory), whose ver is its own
 // write number. routerID and report distinguish the T1 and T2 references.
+// grantSeq marks a staged capability-grant removal notice (seq on grantSlot).
 type passiveTake struct {
-	execID   string
-	ver      uint64
-	advisory bool
-	board    bool
-	boardKey passiveBoardKey
-	routerID string
-	report   bool
+	execID    string
+	ver       uint64
+	advisory  bool
+	board     bool
+	boardKey  passiveBoardKey
+	routerID  string
+	report    bool
+	grantSlot *permissionSelection
+	grantSeq  uint64
 }
 
 // passiveInput is a conversation's pending receipts under one open
@@ -327,10 +330,14 @@ func (p *passiveInput) ack(takes []passiveTake) {
 		return
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	taken := make(map[string]uint64)
 	var routerTakes map[uint64]bool
+	var grantTakes []passiveTake
 	for _, t := range takes {
+		if t.grantSlot != nil && t.grantSeq != 0 {
+			grantTakes = append(grantTakes, t)
+			continue
+		}
 		if t.board {
 			p.ackBoardLocked(t)
 			continue
@@ -362,6 +369,10 @@ func (p *passiveInput) ack(takes []passiveTake) {
 	}
 	clear(p.items[len(kept):])
 	p.items = kept
+	p.mu.Unlock()
+	for _, t := range grantTakes {
+		t.grantSlot.ackGrantRemoval(t.grantSeq)
+	}
 }
 
 // pending counts the receipts waiting (tests, diagnostics).

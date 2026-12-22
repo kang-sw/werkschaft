@@ -91,7 +91,7 @@ func (c *conv) refreshAmbient() {
 // the ambient block once, model-only.
 func (c *conv) turnInput(text string, whiteboard bool) string {
 	whiteboardOnly := c.rec.Lead && (whiteboard || c.rec.WhiteboardOnly)
-	if block, took := c.passiveForSend(whiteboardOnly); block != "" {
+	if block, took := c.passiveForSend(whiteboardOnly, !c.rec.Lead && c.rec.Parent != nil); block != "" {
 		// Passive receipts and board notices ride this send; they are
 		// acknowledged only once the send is accepted (passiveTook).
 		c.passiveTook = took

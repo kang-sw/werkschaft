@@ -6,6 +6,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 02fa966f1b5e0bd5
+completed: 2026-12-22
 ---
 
 # Prevent granter-closed wake during worktree.release and fix Codex TurnRunning probe
@@ -139,3 +140,18 @@ Note on `#269` (`id:thusfrequentdivisionstylized`): live audit timestamps confir
    - `go test -count=1 ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`
 
    Source selector evidence: `worktree_park_race_test.go#L69-L126` and `park_test.go#L99-L222` contain the parking tests; bounded `rg` over `agents-plugin-tool/internal/wsagent/*_test.go` found no `func TestWorktreePark` or `func TestWorkerHolderRecovery`. Codex recovery tests are covered by `TestCodex` (`codex_shard_recovery_test.go`).
+
+### Result (c77a73a9c6) - 2026-12-22
+
+Implemented and reviewed `238000589e4dea63c0bc57efec5487212dfd0cb1..c77a73a9c63ce65f15c65f36e6c517aee3e91bcb`.
+
+- Grant revocation updates permissions and persisted history immediately. Running workers receive a system steer. Idle, parked and open historical workers receive the notice on a genuine turn without an extra process, wake or send. Bounded in-memory notices survive parking, use exact acknowledgement, and are released on terminal close, historical expiry and dead-binding closure. Grant additions retain their existing wake behavior. T0 applies because record formats and wire contracts are unchanged.
+- Worktree release validates ownership and closes deepest descendants first. A channel published by the conversation loop lets release wait for replay without reading loop-owned state off-loop or blocking behind a stalled checkpoint. Failed final quiet checks report the reason and preserve the wrapped error.
+- Codex probes parse thread and turn status and fail safely on inconclusive responses. The mapped event stream owns idle settlement so a recovered reply precedes settlement and queued input on dedicated and multiplexed transports (6529). A missing process no longer strands the wrap hold.
+
+#### Verification and review
+
+- At `55e06fb2f6`, the Phase 1 race selector passed 498 tests with 3 skips. Five focused race runs with `GOMAXPROCS=2` passed 305 with 5 skips. The recursive suite passed 8,552 with 6 skips and 33 compaction-test warning lines. Skips were opt-in live probes or helpers. A whiteboard assertion now waits for the loop to acknowledge its send. A stop-tree mail assertion failed once and passed 20 isolated runs and the unchanged recursive rerun.
+- Full large-tier review covered the initial candidate through `ad23341ca1` and repairs through `55e06fb2f6`. Correctness, fit and test cleared the repairs. The lead accepted the minor coverage gap for successful resumption of the original replay waiter. Performance identified a remaining cleanup path on forced checkout release and deletion.
+- At `c77a73a9c6`, the dead-binding regression reproduced retention before the fix and passed afterward. The focused race suite passed 76 tests with no skips. The wait and Windows guards passed 4 tests. Vet, formatting and whitespace checks passed. These final checks emitted no warnings. The lead selected targeted verification for this last one-line production change.
+- Independent read-only performance and correctness reviewers cleared `55e06fb2f6..c77a73a9c6` with clean receipts at `2026-12-22T07:33:00Z`. Performance reviewer `oopsprovokeprimarilydaintily` recorded `e6904574-01-findings.md` and correctness reviewer `snowyuneasilyovercoatplatform` recorded `10b72263-01-findings.md`. All four review lenses cleared with no Critical or Important findings remaining.
