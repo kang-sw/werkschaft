@@ -331,9 +331,11 @@ type gitWatcher struct {
 	idleCap  int
 	idle     map[string]*list.Element
 	idleList *list.List
-	// aliases maps a watched spelling's gitKey to its canonical key, so
-	// active and retained resolved roots are found without re-resolving
-	// the filesystem on every render or passive read.
+	// aliases maps each active viewer spelling's gitKey to its root's
+	// key, so an already-watched spelling joins and reads from RAM
+	// alone. An entry lives only while a viewer holds that spelling:
+	// release deletes it, so it can never grow with churned
+	// subdirectories or outlive a retargeted spelling.
 	aliases map[string]string
 }
 
@@ -356,12 +358,10 @@ type gitRoot struct {
 	admin       string
 	opRoot      string
 	worktreeKey string
-	// aliasCounts counts viewers per watched spelling (gitKey form) of
-	// this one canonical root, so a read wakes every spelling's pages;
-	// aliasSet remembers every spelling ever watched here, for transfer
-	// into idle retention. Both guarded by gitWatcher.mu.
+	// aliasCounts counts viewers per active spelling (gitKey form) of
+	// this canonical root, so a read wakes every spelling's pages and a
+	// spelling's entry dies with its last viewer. Guarded by gitWatcher.mu.
 	aliasCounts map[string]int
-	aliasSet    map[string]struct{}
 	// force is a coalesced forced wake (watchFresh/refresh/follow),
 	// guarded by mu; ordinary wakes (first watch, release, interval)
 	// never set it, so a restored or fast-reattached root probes
@@ -403,18 +403,13 @@ func (g *gitWatcher) watchFresh(root string) (release func()) { return g.watchWi
 
 func (g *gitWatcher) watchWithRefresh(root string, fresh bool) (release func()) {
 	alias := gitKey(root)
-	// An already-active or retained spelling joins from RAM alone; only
-	// a never-watched spelling pays the resolving lookup, off-lock.
+	// An already-active spelling joins from RAM alone; only a spelling
+	// no viewer holds pays the resolving lookup, off-lock.
 	g.mu.Lock()
-	if key, ok := g.aliases[alias]; ok && (g.roots[key] != nil || g.peekIdleLocked(key) != nil) {
-		r, spawn := g.joinLocked(key, alias, gitIdentity{}, fresh)
+	if key, ok := g.aliases[alias]; ok && g.roots[key] != nil {
+		r, _ := g.joinLocked(key, alias, gitIdentity{}, fresh)
 		g.mu.Unlock()
-		if spawn {
-			go g.run(key, r)
-		}
 		return g.releaseFor(key, r, alias)
-	} else if ok {
-		delete(g.aliases, alias) // stale spelling: resolve it fresh below
 	}
 	g.mu.Unlock()
 
@@ -433,108 +428,40 @@ func (g *gitWatcher) watchWithRefresh(root string, fresh bool) (release func()) 
 	return g.releaseFor(key, r, alias)
 }
 
-// joinLocked attaches one viewer of alias to the root at key, creating
-// (or restoring from idle retention, or adopting a legacy lexical-keyed
-// entry) and reporting whether its worker must be spawned. A fresh join
-// coalesces into the root's pending forced wake. Caller holds g.mu;
-// id is the caller's resolution (zero on the RAM alias path, where the
-// stored root or retained entry already carries the identity).
+// joinLocked attaches one viewer of alias to the root at key, creating it
+// (or restoring a resolved root's retained badge and gate) and reporting
+// whether its worker must be spawned. A fresh join coalesces into the
+// root's pending forced wake. Caller holds g.mu; id is the caller's
+// off-lock resolution (zero only on the RAM path, where the root already
+// exists and id is unused).
 func (g *gitWatcher) joinLocked(key, alias string, id gitIdentity, fresh bool) (*gitRoot, bool) {
-	if g.roots == nil {
-		g.roots = map[string]*gitRoot{}
-	}
-	register := func(r *gitRoot) {
-		if r.admin != "" {
-			g.ensureIdleLocked()
-			g.aliases[alias] = key
-		}
-	}
 	if r := g.roots[key]; r != nil {
 		r.addViewerLocked(alias)
-		register(r)
+		g.aliases[alias] = key
 		if fresh {
 			r.force = true
 			signal(r.wake)
 		}
 		return r, false
 	}
-	if alias != key {
-		if r := g.roots[alias]; r != nil {
-			// A legacy entry seeded under the lexical key: adopt it under
-			// the canonical key so its badge (and this worker) is shared.
-			delete(g.roots, alias)
-			g.roots[key] = r
-			if r.admin == "" {
-				r.admin = id.admin
-			}
-			if r.opRoot == "" {
-				r.opRoot = id.worktree
-			}
-			if r.opRoot == "" {
-				r.opRoot = alias
-			}
-			if r.worktreeKey == "" {
-				r.worktreeKey = id.worktreeKey
-			}
-			spawn := r.wake == nil
-			if spawn {
-				r.wake = make(chan struct{}, 1)
-				signal(r.wake)
-			}
-			if fresh {
-				r.force = true
-			}
-			r.addViewerLocked(alias)
-			register(r)
-			return r, spawn
-		}
-	}
-	if e := g.takeIdleLocked(key); e != nil {
-		badge := e.badge
-		r := &gitRoot{
-			wake:        make(chan struct{}, 1),
-			badge:       &badge,
-			gate:        e.gate,
-			admin:       e.admin,
-			opRoot:      e.opRoot,
-			worktreeKey: e.worktreeKey,
-			lastRead:    e.lastRead,
-			force:       fresh,
-		}
-		signal(r.wake) // the restored worker's ordinary (non-forced) initial probe
-		for _, a := range e.aliases {
-			r.trackAliasLocked(a)
-		}
-		r.addViewerLocked(alias)
-		g.roots[key] = r
-		register(r)
-		return r, true
-	}
-	opRoot := id.worktree
-	if opRoot == "" {
-		opRoot = alias
-	}
 	r := &gitRoot{
 		wake:        make(chan struct{}, 1),
 		admin:       id.admin,
-		opRoot:      opRoot,
+		opRoot:      id.worktree,
 		worktreeKey: id.worktreeKey,
 		force:       fresh,
 	}
-	signal(r.wake)
+	if e := g.takeIdleLocked(key); e != nil {
+		badge := e.badge
+		r.badge = &badge
+		r.gate = e.gate
+		r.lastRead = e.lastRead
+	}
+	signal(r.wake) // the new worker's first wake (forced only when fresh)
 	r.addViewerLocked(alias)
 	g.roots[key] = r
-	register(r)
+	g.aliases[alias] = key
 	return r, true
-}
-
-// trackAliasLocked remembers a spelling this root was ever watched under.
-// Caller holds g.mu.
-func (r *gitRoot) trackAliasLocked(alias string) {
-	if r.aliasSet == nil {
-		r.aliasSet = map[string]struct{}{}
-	}
-	r.aliasSet[alias] = struct{}{}
 }
 
 // addViewerLocked counts one viewer of alias. Caller holds g.mu.
@@ -544,12 +471,14 @@ func (r *gitRoot) addViewerLocked(alias string) {
 		r.aliasCounts = map[string]int{}
 	}
 	r.aliasCounts[alias]++
-	r.trackAliasLocked(alias)
 }
 
-// releaseFor is the idempotent release of one watch of alias on r. Its
-// last-viewer wake is ordinary, never forced: a fast reattach probes
-// non-forced, and a worker that finds no viewer retains the root idle.
+// releaseFor is the idempotent release of one watch of alias on r. The
+// spelling's registry entry dies with its last viewer, so aliases never
+// outlive the watch that made them. Its last-viewer wake is ordinary,
+// never forced: a fast reattach probes non-forced and its gate can
+// suppress an unchanged read, while a forced wake queued before the
+// release stays on r for the worker to honour in retention.
 func (g *gitWatcher) releaseFor(key string, r *gitRoot, alias string) func() {
 	var once sync.Once
 	return func() {
@@ -557,28 +486,19 @@ func (g *gitWatcher) releaseFor(key string, r *gitRoot, alias string) func() {
 			g.mu.Lock()
 			defer g.mu.Unlock()
 			r.viewers--
-			if n := r.aliasCounts[alias]; n <= 1 {
-				delete(r.aliasCounts, alias)
+			if n := r.aliasCounts[alias] - 1; n > 0 {
+				r.aliasCounts[alias] = n
 			} else {
-				r.aliasCounts[alias] = n - 1
+				delete(r.aliasCounts, alias)
+				if g.aliases[alias] == key {
+					delete(g.aliases, alias)
+				}
 			}
 			if r.viewers == 0 {
 				signal(r.wake)
 			}
 		})
 	}
-}
-
-// rootLockedForAlias returns the active root a watched spelling joins:
-// the canonical root its alias registration names, else a legacy
-// lexical-keyed entry. Caller holds g.mu.
-func (g *gitWatcher) rootLockedForAlias(alias string) *gitRoot {
-	if key, ok := g.aliases[alias]; ok {
-		if r := g.roots[key]; r != nil {
-			return r
-		}
-	}
-	return g.roots[alias]
 }
 
 // refresh asks for an immediate read of root; false when no page watches
@@ -590,24 +510,13 @@ func (g *gitWatcher) refresh(root string) bool {
 		return false
 	}
 	alias := gitKey(root)
-	forced := func(r *gitRoot) bool {
-		if r == nil || r.viewers == 0 {
-			return false
-		}
-		r.force = true
-		signal(r.wake)
-		return true
-	}
 	g.mu.Lock()
-	if r := g.rootLockedForAlias(alias); forced(r) {
-		g.mu.Unlock()
-		return true
-	}
 	if key, ok := g.aliases[alias]; ok {
-		if e := g.peekIdleLocked(key); e != nil {
-			e.gate = gitReadGate{}
+		if r := g.roots[key]; r != nil && r.viewers > 0 {
+			r.force = true
+			signal(r.wake)
 			g.mu.Unlock()
-			return false
+			return true
 		}
 	}
 	g.mu.Unlock()
@@ -620,13 +529,12 @@ func (g *gitWatcher) refresh(root string) bool {
 	if k, ok := g.aliases[alias]; ok {
 		key = k
 	}
-	if r := g.roots[key]; forced(r) {
+	if r := g.roots[key]; r != nil && r.viewers > 0 {
+		r.force = true
+		signal(r.wake)
 		return true
 	}
-	if alias != key && forced(g.roots[alias]) {
-		return true
-	}
-	if e := g.peekIdleLocked(key); e != nil {
+	if e := g.idleEntryLocked(key); e != nil {
 		e.gate = gitReadGate{}
 	}
 	return false
@@ -638,52 +546,35 @@ func (g *gitWatcher) refresh(root string) bool {
 // unchanged snapshot asks for nothing, so a badge and a band that keep
 // disagreeing never make the root read in a loop. A root no page watches, a
 // root whose first read is still to land, and a snapshot without a branch
-// ask for nothing.
+// ask for nothing. It consults only the spellings viewers currently hold,
+// so it touches no filesystem.
 func (g *gitWatcher) follow(root, replyID string, repo wslive.Repo) {
 	if g == nil || root == "" || repo.Branch == "" {
 		return
 	}
 	repo = followRepo(repo)
-	alias := gitKey(root)
-	apply := func(r *gitRoot) bool {
-		if r == nil || r.viewers == 0 {
-			return false
-		}
-		if seen, ok := r.seen[replyID]; ok && seen == repo {
-			return true
-		}
-		if r.seen == nil {
-			r.seen = map[string]wslive.Repo{}
-		}
-		r.seen[replyID] = repo
-		if r.badge == nil || (r.badge.State == gitOK && followRepo(r.badge.Repo) == repo) {
-			return true
-		}
-		r.force = true
-		signal(r.wake)
-		return true
-	}
-	g.mu.Lock()
-	if apply(g.rootLockedForAlias(alias)) {
-		g.mu.Unlock()
-		return
-	}
-	g.mu.Unlock()
-
-	id := gitIdentityFor(root)
-
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	key := id.key
-	if k, ok := g.aliases[alias]; ok {
-		key = k
-	}
-	if r := g.roots[key]; apply(r) {
+	key, ok := g.aliases[gitKey(root)]
+	if !ok {
 		return
 	}
-	if alias != key {
-		apply(g.roots[alias])
+	r := g.roots[key]
+	if r == nil || r.viewers == 0 {
+		return
 	}
+	if seen, ok := r.seen[replyID]; ok && seen == repo {
+		return
+	}
+	if r.seen == nil {
+		r.seen = map[string]wslive.Repo{}
+	}
+	r.seen[replyID] = repo
+	if r.badge == nil || (r.badge.State == gitOK && followRepo(r.badge.Repo) == repo) {
+		return
+	}
+	r.force = true
+	signal(r.wake)
 }
 
 // followRepo is r in the form follow compares: as a snapshot keeps it, and
@@ -699,10 +590,10 @@ func followRepo(r wslive.Repo) wslive.Repo {
 // badge is root's badge: its last read (active or retained idle), or
 // pending before the first; nil for an empty root. The returned copy
 // carries the requested spelling as Root and the resolved worktree's
-// digest as WorktreeKey (empty when unresolved). An already-watched or
-// retained spelling is served from RAM alone; only a never-watched
-// spelling pays the resolving lookup, off-lock, so page renders of an
-// active root touch no filesystem.
+// digest as WorktreeKey (empty when unresolved). An already-watched
+// spelling is served from RAM alone; any other spelling re-resolves
+// off-lock, so a retargeted symlink or .git pointer never returns
+// another worktree's retained counts.
 func (g *gitWatcher) badge(root string) *GitBadge {
 	if g == nil || root == "" {
 		return nil
@@ -719,15 +610,33 @@ func (g *gitWatcher) badge(root string) *GitBadge {
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if b := g.badgeForIdentityLocked(root, alias, id); b != nil {
-		return b
+	if key, ok := g.aliases[alias]; ok {
+		if r := g.roots[key]; r != nil {
+			return badgeCopyOf(r, root, id.worktreeKey)
+		}
+	}
+	if r := g.roots[id.key]; r != nil {
+		return badgeCopyOf(r, root, id.worktreeKey)
+	}
+	if alias != id.key {
+		if r := g.roots[alias]; r != nil {
+			return badgeCopyOf(r, root, id.worktreeKey)
+		}
+	}
+	if e := g.idleEntryLocked(id.key); e != nil {
+		b := e.badge
+		b.Root = root
+		if b.WorktreeKey == "" {
+			b.WorktreeKey = id.worktreeKey
+		}
+		return &b
 	}
 	return &GitBadge{State: gitPending, Root: root, WorktreeKey: id.worktreeKey}
 }
 
 // cachedBadge is badge's passive RAM-only form for non-render readers
 // (overviews, alerts, history, the bootstrap prompt): it never resolves
-// the filesystem, so a spelling no watch ever registered reads pending
+// the filesystem, so a spelling no active watch registered reads pending
 // here even though badge could resolve it. Nil for an empty root.
 func (g *gitWatcher) cachedBadge(root string) *GitBadge {
 	if g == nil || root == "" {
@@ -741,16 +650,12 @@ func (g *gitWatcher) cachedBadge(root string) *GitBadge {
 	return &GitBadge{State: gitPending, Root: root}
 }
 
-// cachedBadgeLocked serves root from the alias registry, an active root,
-// a retained idle entry, or a legacy lexical-keyed entry, RAM only.
-// Caller holds g.mu.
+// cachedBadgeLocked serves root from an active watcher's spelling or a
+// root stored under the lexical key, RAM only. Caller holds g.mu.
 func (g *gitWatcher) cachedBadgeLocked(root, alias string) *GitBadge {
 	if key, ok := g.aliases[alias]; ok {
 		if r := g.roots[key]; r != nil {
 			return badgeCopyOf(r, root, "")
-		}
-		if e := g.peekIdleLocked(key); e != nil {
-			return idleBadgeCopy(e, root)
 		}
 	}
 	if r := g.roots[alias]; r != nil {
@@ -759,99 +664,74 @@ func (g *gitWatcher) cachedBadgeLocked(root, alias string) *GitBadge {
 	return nil
 }
 
-// badgeForIdentityLocked is badge's slow path once root resolved off-lock:
-// the canonical root, a legacy lexical entry, or the retained entry.
-// Caller holds g.mu.
-func (g *gitWatcher) badgeForIdentityLocked(root, alias string, id gitIdentity) *GitBadge {
-	if r := g.roots[id.key]; r != nil {
-		return badgeCopyOf(r, root, id.worktreeKey)
-	}
-	if alias != id.key {
-		if r := g.roots[alias]; r != nil {
-			return badgeCopyOf(r, root, id.worktreeKey)
-		}
-	}
-	if e := g.peekIdleLocked(id.key); e != nil {
-		return idleBadgeCopy(e, root)
-	}
-	return nil
-}
-
 // badgeCopyOf copies r's last read (pending before its first), stamped
 // with the requested spelling and the worktree digest.
 func badgeCopyOf(r *gitRoot, root, digest string) *GitBadge {
-	var b GitBadge
+	b := GitBadge{State: gitPending}
 	if r.badge != nil {
 		b = *r.badge
-	} else {
-		b = GitBadge{State: gitPending}
 	}
 	b.Root = root
 	if r.worktreeKey != "" {
 		b.WorktreeKey = r.worktreeKey
 	} else if digest != "" {
 		b.WorktreeKey = digest
-	} else if r.badge == nil {
-		b.WorktreeKey = ""
 	}
-	return &b
-}
-
-func idleBadgeCopy(e *gitBadgeIdleEntry, root string) *GitBadge {
-	b := e.badge
-	b.Root = root
-	b.WorktreeKey = e.worktreeKey
 	return &b
 }
 
 // run is a watched root's goroutine: it reads on each wake or interval
 // while the root has a viewer, and ends once it has none, retaining a
 // resolved root's last badge+gate idle (viewed). This worker alone owns
-// r.gate; forced wakes (watchFresh/refresh/follow) coalesce in r.force,
-// ordinary wakes never force, so a restored root's first probe stays
-// non-forced and an unchanged stamp suppresses the read.
+// r.gate; forced wakes (watchFresh/refresh/follow) coalesce in r.force
+// and honour the refresh gap, while ordinary wakes never force, so a
+// restored root's first probe stays non-forced and an unchanged stamp
+// suppresses the read.
 func (g *gitWatcher) run(key string, r *gitRoot) {
 	opRoot := r.opRoot
-	if opRoot == "" {
-		opRoot = key
-	}
 	last := r.lastRead
 	// tick is the interval wait since the last read; nil before the first,
 	// which the first viewer's wake starts.
 	var tick <-chan time.Time
 	for {
-		woken := false
 		select {
 		case <-g.stop:
 			return
 		case <-r.wake:
-			woken = true
 		case <-tick:
 		}
 		if !g.viewed(key, r) {
 			return
 		}
 		forced := g.takeForce(r)
-		if forced {
-			woken = true
-		}
-		if wait := g.gap - g.now().Sub(last); woken && !last.IsZero() && wait > 0 {
-			// A refresh inside the gap after a read waits for its end;
-			// requests that arrive meanwhile fold into that one read.
-			select {
-			case <-g.stop:
-				return
-			case <-g.after(wait):
-			}
-			select {
-			case <-r.wake:
-			default:
-			}
-			if !g.viewed(key, r) {
-				return
-			}
-			if g.takeForce(r) {
-				forced = true
+		if forced && !last.IsZero() {
+			if wait := g.gap - g.now().Sub(last); wait > 0 {
+				// A forced read inside the gap after a read waits for
+				// its end; requests that arrive meanwhile fold into
+				// that one read.
+				select {
+				case <-g.stop:
+					return
+				case <-g.after(wait):
+				}
+				select {
+				case <-r.wake:
+				default:
+				}
+				// Restore the consumed forced wake until viewed has had
+				// its say: if the last viewer left during the gap,
+				// retention clears the gate on r.force, so the queued
+				// refresh is not lost; otherwise takeForce below
+				// consumes it straight back.
+				g.mu.Lock()
+				r.force = true
+				g.mu.Unlock()
+				if !g.viewed(key, r) {
+					return
+				}
+				if g.takeForce(r) {
+					forced = true
+				}
 			}
 		}
 		probe := g.probe
@@ -877,11 +757,11 @@ func (g *gitWatcher) run(key string, r *gitRoot) {
 		stored := badge
 		r.badge = &stored
 		r.lastRead = last
-		aliases := r.activeAliases()
-		g.mu.Unlock()
-		if len(aliases) == 0 {
-			aliases = []string{opRoot}
+		aliases := make([]string, 0, len(r.aliasCounts))
+		for alias := range r.aliasCounts {
+			aliases = append(aliases, alias)
 		}
+		g.mu.Unlock()
 		// A read that found what the last one did wakes no page: every
 		// session page on the root would re-render for nothing. A changed
 		// read wakes every active spelling, outside the lock, so each
@@ -914,10 +794,12 @@ func sameBadge(a, b GitBadge) bool {
 // viewed reports whether r still has a viewer and the daemon runs. When
 // the last viewer has left it drops r from the watched roots and, for a
 // resolved root with a read, retains its badge+gate passive-idle (no
-// worker, viewer, or seen state survives); an unresolved root is dropped
-// outright, exactly as before retention existed, so lexical fixtures and
-// false cross-spelling matches cannot form. Called only by r's worker,
-// which owns r.gate.
+// worker, viewer, spelling, or seen state survives); an unresolved root
+// is dropped outright, exactly as before retention existed, so lexical
+// fixtures and false cross-spelling matches cannot form. A forced wake
+// queued before the last release survives retention as a cleared gate,
+// so the next restore re-reads instead of suppressing on the stamp.
+// Called only by r's worker, which owns r.gate.
 func (g *gitWatcher) viewed(key string, r *gitRoot) bool {
 	select {
 	case <-g.stop:
@@ -933,34 +815,13 @@ func (g *gitWatcher) viewed(key string, r *gitRoot) bool {
 		delete(g.roots, key)
 	}
 	if r.admin != "" && r.badge != nil {
-		opRoot := r.opRoot
-		if opRoot == "" {
-			opRoot = key
+		gate := r.gate
+		if r.force {
+			gate = gitReadGate{}
 		}
-		aliases := make([]string, 0, len(r.aliasSet))
-		for alias := range r.aliasSet {
-			aliases = append(aliases, alias)
-		}
-		g.insertIdleLocked(&gitBadgeIdleEntry{
-			key:         key,
-			admin:       r.admin,
-			opRoot:      opRoot,
-			worktreeKey: r.worktreeKey,
-			badge:       *r.badge,
-			gate:        r.gate,
-			lastRead:    r.lastRead,
-			aliases:     aliases,
+		g.putIdleLocked(&gitBadgeIdleEntry{
+			key: key, badge: *r.badge, gate: gate, lastRead: r.lastRead,
 		})
-		g.ensureIdleLocked()
-		for _, alias := range aliases {
-			g.aliases[alias] = key
-		}
-	} else {
-		for alias := range r.aliasSet {
-			if g.aliases[alias] == key {
-				delete(g.aliases, alias)
-			}
-		}
 	}
 	return false
 }
