@@ -62,6 +62,8 @@ const iconPaths: Record<string,string> = {
   'chevron-down':'M6 9l6 6 6-6',
   paperclip:'M21 11l-9 9a6 6 0 0 1-8-8L14 2a4 4 0 0 1 6 6L10 18a2 2 0 0 1-3-3l9-9',
   'list-checks':'M9 6h12 M9 12h12 M9 18h12 M2 6l2 2 3-4 M2 12l2 2 3-4 M2 18l2 2 3-4',
+  dock:'M3 4h18v16H3z M14 4v16 M17 8h1 M17 12h1',
+  float:'M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6',
   settings:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2',
 };
 export function icon(name: string): SVGSVGElement {
@@ -97,7 +99,6 @@ export function userDirectory(plugin:string, workspace:string):BoundedUserMap {
   if(!users){users=new BoundedUserMap();directories.set(key,users);while(directories.size>userDirectoryWorkspaceCap){const oldest=directories.keys().next().value;if(oldest===undefined)break;directories.delete(oldest);}}return users;
 }
 export function releaseUserDirectory(plugin:string, workspace:string):void { directories.delete(JSON.stringify([plugin,workspace])); }
-export function releaseDepartedUserDirectories(keepPlugin?:string, keepWorkspace?:string):void { const keep=keepPlugin&&keepWorkspace?JSON.stringify([keepPlugin,keepWorkspace]):null; for(const key of [...directories.keys()]) if(key!==keep) directories.delete(key); }
 export function avatar(plugin:string,name:string,blob?:string,extRef?:string):HTMLElement {
   const n=el('span','ec-initial',name.trim().split(/\s+/).map(s=>Array.from(s)[0]).slice(0,2).join('').toUpperCase());
   let hue=0;for(const c of name)hue=(hue*31+c.charCodeAt(0))%360;
