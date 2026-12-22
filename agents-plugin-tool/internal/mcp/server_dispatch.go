@@ -312,8 +312,12 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 				onBoard["session_key"] = sublead.boardKey
 				params.Arguments = onBoard
 			}
-			if !opts.preflight && entry.isTopLevelLead() && entry.companionRole == "" {
+			if !opts.preflight && entry.isTopLevelLead() && entry.companionRole == "" && params.Name != "do" {
 				// Registers the session on the dashboard, or keeps it off.
+				// The outer ws/do call is excluded here: its registration
+				// is deferred to handleDo after a successful run, so a
+				// split-base refusal (static or runtime) leaves dashboard
+				// and mailbox registration untouched (6532).
 				s.dashboardTouch(keyStr, entry.root, false)
 				// A worktree/clone mailbox identity registers at the first
 				// call that carries a root: the ferrule login, or, for a

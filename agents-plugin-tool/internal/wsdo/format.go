@@ -36,6 +36,11 @@ func FormatSuccess(val any, hasVal bool, trace []TraceEntry, totalMS int64, limi
 func FormatResult(result Result, trace bool, limits Limits, spill Spiller) string {
 	l := normalizeLimits(limits)
 	if result.Err != nil {
+		if result.SplitBaseRefusal != "" {
+			// Typed split-base refusal: emit the exact text verbatim, with
+			// no header, line diagnostics, or trace.
+			return result.SplitBaseRefusal
+		}
 		return FormatError(resultHeaderErr(result), result.SecondaryFinallyErr, result.StaticDiagnostics, result.Trace, result.TotalMS, l)
 	}
 	return formatSuccessSpill(result.Value, result.HasValue, result.Trace, result.TotalMS, l, retainTrace(result, trace), spill)

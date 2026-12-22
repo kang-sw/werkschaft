@@ -38,15 +38,25 @@ const (
 	splitBaseArgOmitted = iota
 	splitBaseArgString
 	splitBaseArgMalformed
+	// splitBaseArgUnknown marks a doUnknown sentinel (ws/do static
+	// preflight): the value exists statically but is only known at
+	// runtime, so it proves neither omission nor a literal shape.
+	splitBaseArgUnknown
 )
 
 // splitBaseStringArg reads one argument defensively: the guard runs before
 // schema validation, so a non-string value is malformed (fail open to the
 // schema/handler error), never a panic and never proof of absoluteness.
+// A doUnknown sentinel (ws/do static preflight) is reported distinctly: it
+// proves neither a literal value nor an omission, so omission-shaped
+// rules must defer to the runtime guard.
 func splitBaseStringArg(args map[string]any, key string) (string, int) {
 	raw, present := args[key]
 	if !present || raw == nil {
 		return "", splitBaseArgOmitted
+	}
+	if _, unknown := raw.(doUnknown); unknown {
+		return "", splitBaseArgUnknown
 	}
 	value, ok := raw.(string)
 	if !ok {
@@ -68,7 +78,9 @@ func splitBaseShapeFor(tool string, args map[string]any) splitBaseShape {
 		return splitBaseShape{candidate: true, retry: splitBaseRetryPath}
 	case "fs.glob":
 		value, state := splitBaseStringArg(args, "path")
-		if state == splitBaseArgMalformed {
+		if state == splitBaseArgMalformed || state == splitBaseArgUnknown {
+			// Unknown is not omitted: a dynamic script may supply an
+			// absolute path at runtime, where the same guard applies.
 			return splitBaseShape{}
 		}
 		// An omitted glob path defaults to "." at the handler, so omission
@@ -84,9 +96,6 @@ func splitBaseShapeFor(tool string, args map[string]any) splitBaseShape {
 }
 
 func splitBaseExecShapeFor(tool string, args map[string]any) splitBaseShape {
-	if splitBaseRemoteExcluded(tool, args) {
-		return splitBaseShape{}
-	}
 	key, retry := "cwd", splitBaseRetryCwd
 	switch tool {
 	case "exec.spawn":
@@ -105,13 +114,50 @@ func splitBaseExecShapeFor(tool string, args map[string]any) splitBaseShape {
 		}
 	}
 	value, state := splitBaseStringArg(args, key)
-	if state == splitBaseArgMalformed {
+	if state == splitBaseArgMalformed || state == splitBaseArgUnknown {
+		// Malformed fails open to schema/handler validation; unknown
+		// (ws/do static preflight) is enforced by the runtime guard on
+		// the actual value.
 		return splitBaseShape{}
 	}
-	if state == splitBaseArgOmitted || strings.TrimSpace(value) == "" || !filepath.IsAbs(value) {
-		return splitBaseShape{candidate: true, retry: retry}
+	if state == splitBaseArgString && strings.TrimSpace(value) != "" && filepath.IsAbs(value) {
+		return splitBaseShape{}
 	}
-	return splitBaseShape{}
+	// The working-directory shape is proven bad (omitted, empty, or a
+	// relative literal). A proven remote exclusion, or an unproven one
+	// whose dynamic profile/mode may prove exclusion at runtime, defers
+	// to the runtime guard instead of refusing here.
+	if splitBaseRemoteExcluded(tool, args) || splitBaseExclusionUnproven(tool, args) {
+		return splitBaseShape{}
+	}
+	return splitBaseShape{candidate: true, retry: retry}
+}
+
+// splitBaseExclusionUnproven reports a remote exclusion that static
+// preflight cannot prove either way: a dynamic (doUnknown) profile that
+// may select a remote profile at runtime, or a proven remote profile
+// whose exec.locked mode is dynamic and may be "run" (excluded) rather
+// than "hold" (local). A proven hold mode stays guarded regardless of
+// profile. Literal malformed values prove nothing new and keep the
+// existing fail-to-guard behavior.
+func splitBaseExclusionUnproven(tool string, args map[string]any) bool {
+	if tool == "exec.spawn" {
+		return false
+	}
+	profile, pState := splitBaseStringArg(args, "profile")
+	if pState == splitBaseArgUnknown {
+		if tool == "exec.locked" {
+			if mode, mState := splitBaseStringArg(args, "mode"); mState == splitBaseArgString && mode == wslockremote.ModeHold {
+				return false
+			}
+		}
+		return true
+	}
+	if tool == "exec.locked" && pState == splitBaseArgString && profile != "" {
+		_, mState := splitBaseStringArg(args, "mode")
+		return mState == splitBaseArgUnknown
+	}
+	return false
 }
 
 // splitBaseRemoteExcluded reports a positively proven remote execution:

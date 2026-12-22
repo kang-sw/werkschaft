@@ -89,6 +89,16 @@ type ToolCallSite struct {
 	ArgError               string
 }
 
+// OmissionProven reports whether the call's argument shape proves that a
+// key absent from LiteralProps is genuinely omitted at runtime. It holds
+// only for a complete object literal with no spread or computed keys
+// (ArgObjectLiteral) or for a call with no argument object at all
+// (ArgNone). Every dynamic shape (ArgDynamic) may still supply any key at
+// runtime, so an absent literal key proves nothing there.
+func (site ToolCallSite) OmissionProven() bool {
+	return site.ArgShape == ArgObjectLiteral || site.ArgShape == ArgNone
+}
+
 // Diagnostic reports a pre-execution refusal on a one-based user line.
 type Diagnostic struct {
 	Line    int
@@ -120,6 +130,11 @@ type CallResult struct {
 	Value      any
 	Summary    string
 	Err        error
+	// SplitBaseRefusal, when non-empty, is the exact split-base refusal text
+	// carried (typed, never substring-derived) alongside Err. When that error
+	// escapes as the run's primary failure, Result.SplitBaseRefusal carries
+	// the same text and formatting emits it verbatim.
+	SplitBaseRefusal string
 }
 
 // InvokeFunc dispatches a host tool. Implementations must honor ctx cancellation;
@@ -162,6 +177,10 @@ type Result struct {
 	Err, PrimaryErr, SecondaryFinallyErr error
 	StaticRefused                        bool
 	Formatted                            string
+	// SplitBaseRefusal is the exact refusal text when the primary failure is
+	// a typed split-base refusal (see CallResult.SplitBaseRefusal); empty
+	// otherwise. Formatted then holds the text verbatim.
+	SplitBaseRefusal string
 }
 
 // State scopes and strict JSON graph bounds are shared with injected bridges.

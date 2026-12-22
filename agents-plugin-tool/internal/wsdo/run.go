@@ -34,7 +34,14 @@ func Run(ctx context.Context, opts RunOptions) (result Result) {
 			if result.StaticRefused && len(result.StaticDiagnostics) > 0 {
 				headerErr = fmt.Errorf("static validation failed (%d issue(s))", len(result.StaticDiagnostics))
 			}
-			result.Formatted = FormatError(headerErr, result.SecondaryFinallyErr, result.StaticDiagnostics, result.Trace, result.TotalMS, l)
+			if result.SplitBaseRefusal != "" {
+				// A typed split-base refusal that escaped as the primary
+				// failure surfaces verbatim: no error header, no line
+				// diagnostic, no trace, and no whitespace normalization.
+				result.Formatted = result.SplitBaseRefusal
+			} else {
+				result.Formatted = FormatError(headerErr, result.SecondaryFinallyErr, result.StaticDiagnostics, result.Trace, result.TotalMS, l)
+			}
 		} else {
 			result.Formatted = formatSuccess(result.Value, result.HasValue, result.Trace, result.TotalMS, l, retainTrace(result, opts.Trace))
 		}
@@ -157,6 +164,7 @@ func Run(ctx context.Context, opts RunOptions) (result Result) {
 		case goja.PromiseStateRejected:
 			result.Err = bridge.errorFor(p.Result())
 			bridge.preservePrimary(p.Result())
+			result.SplitBaseRefusal = bridge.splitTextFor(p.Result())
 		case goja.PromiseStateFulfilled:
 			if !goja.IsUndefined(p.Result()) {
 				result.HasValue = true
@@ -414,6 +422,9 @@ func (s *runState) sampleWatchdogLocked(now time.Time, postGC bool, gcCooldown t
 type hostFailure struct {
 	err   error
 	value goja.Value
+	// split is the exact typed split-base refusal text when this failure
+	// carries one (see CallResult.SplitBaseRefusal); empty otherwise.
+	split string
 }
 
 type hostBridge struct {
@@ -435,6 +446,8 @@ type hostBridge struct {
 type completionError struct {
 	value              goja.Value
 	primary, secondary error
+	// split mirrors the primary failure's typed split-base refusal text.
+	split string
 }
 
 func (b *hostBridge) bind(paths []string) error {
@@ -516,6 +529,33 @@ func (b *hostBridge) throw(err error, line int) {
 	v := jsError(b.vm, "Error", err.Error())
 	b.failures = append(b.failures, hostFailure{err: fmt.Errorf("L%d: %w", line, err), value: v})
 	panic(v)
+}
+
+// throwSplit is throw for a typed split-base refusal: the JS Error message
+// stays the exact refusal text (catchable verbatim in script), and the
+// failure records the refusal so an uncaught escape can surface it
+// verbatim at the Run boundary.
+func (b *hostBridge) throwSplit(err error, line int, split string) {
+	v := jsError(b.vm, "Error", err.Error())
+	b.failures = append(b.failures, hostFailure{err: fmt.Errorf("L%d: %w", line, err), value: v, split: split})
+	panic(v)
+}
+
+// splitTextFor returns the typed split-base refusal text recorded for a
+// JS error value (masked primary first, then host failures), or "" when
+// the value carries none. Identity is by JS value, never by message text.
+func (b *hostBridge) splitTextFor(value goja.Value) string {
+	for i := len(b.masked) - 1; i >= 0; i-- {
+		if b.masked[i].value.SameAs(value) {
+			return b.masked[i].split
+		}
+	}
+	for i := len(b.failures) - 1; i >= 0; i-- {
+		if b.failures[i].value.SameAs(value) {
+			return b.failures[i].split
+		}
+	}
+	return ""
 }
 
 func (b *hostBridge) call(path string, call goja.FunctionCall) goja.Value {
@@ -650,6 +690,9 @@ func (b *hostBridge) call(path string, call goja.FunctionCall) goja.Value {
 	}
 	s.mu.Unlock()
 	if res.Err != nil {
+		if res.SplitBaseRefusal != "" {
+			b.throwSplit(res.Err, line, res.SplitBaseRefusal)
+		}
 		b.throw(res.Err, line)
 	}
 	if budget != nil {
@@ -672,13 +715,13 @@ func (b *hostBridge) completion(call goja.FunctionCall) goja.Value {
 	switch call.Argument(1).ToInteger() {
 	case 0:
 		value := call.Argument(2)
-		b.pending[token] = completionError{value: value, primary: b.errorFor(value)}
+		b.pending[token] = completionError{value: value, primary: b.errorFor(value), split: b.splitTextFor(value)}
 	case 1, 3:
 		delete(b.pending, token)
 	case 2:
 		value := call.Argument(2)
 		if pending, ok := b.pending[token]; ok && !pending.value.SameAs(value) {
-			b.masked = append(b.masked, completionError{value: value, primary: pending.primary, secondary: b.errorFor(value)})
+			b.masked = append(b.masked, completionError{value: value, primary: pending.primary, secondary: b.errorFor(value), split: pending.split})
 		}
 	}
 	return goja.Undefined()
