@@ -90,7 +90,7 @@ new value survives intervening old writes.
   event changes take their tier from the actual reader/writer behavior, not
   from being called a protocol change.
 
-The current dispatcher refuses unknown tools (`mcp/server_dispatch.go:701`),
+The current dispatcher refuses unknown tools (`mcp/server_dispatch.go:711`),
 and the argument precheck refuses missing required or undeclared top-level
 arguments (`mcp/tool_arguments.go:84–172`). Thus discovery refresh or a migration
 hint is not a behavior-preserving alias. These are wire-call refusals; they
