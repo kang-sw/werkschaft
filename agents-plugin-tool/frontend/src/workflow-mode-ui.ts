@@ -1,8 +1,52 @@
-// Typed workflow.mode snapshot helpers, shared fallback badge, and Home Page 0
-// mode selector. Built as classic global window.WsWorkflowModeUI for both the
-// dashboard script (ahead of onboarding) and SettingsScript (ahead of settings
-// and tier consumers). Classic callers degrade gracefully when this bundle or
-// snapshot mode metadata is absent.
+// Typed workflow.mode snapshot helpers, shared fallback badge, Tier Routing
+// mode filter helpers, and Home Page 0 mode selector. Built as classic global
+// window.WsWorkflowModeUI for both the dashboard script (ahead of onboarding)
+// and SettingsScript (ahead of settings and tier consumers). Classic callers
+// degrade gracefully when this bundle or snapshot mode metadata is absent.
+
+import {
+  TIER_MODE_FILTERS,
+  countTierRolesByMode,
+  defaultTierModeFilter,
+  effectiveNodeModes,
+  filterTierRoutingNodes,
+  filterTierRoutingView,
+  isTierEdgeKeyVisible,
+  isTierFocusVisible,
+  isTierNodeVisible,
+  isTierNodeVisibleInView,
+  normalizeTierModeFilter,
+} from "./lib/tier-mode-filter.ts";
+import type {
+  TierFocusLike,
+  TierModeFilter,
+  TierModeNodeLike,
+  TierModeRoleCounts,
+  TierModeSnapshotLike,
+  TierModeViewLike,
+} from "./lib/tier-mode-filter.ts";
+
+export {
+  TIER_MODE_FILTERS,
+  countTierRolesByMode,
+  defaultTierModeFilter,
+  effectiveNodeModes,
+  filterTierRoutingNodes,
+  filterTierRoutingView,
+  isTierEdgeKeyVisible,
+  isTierFocusVisible,
+  isTierNodeVisible,
+  isTierNodeVisibleInView,
+  normalizeTierModeFilter,
+};
+export type {
+  TierFocusLike,
+  TierModeFilter,
+  TierModeNodeLike,
+  TierModeRoleCounts,
+  TierModeSnapshotLike,
+  TierModeViewLike,
+};
 
 export interface GlobalWorkflowMode {
   configured_mode: string;
@@ -1022,4 +1066,81 @@ export function renderPage0(options: RenderPage0Options): Page0Handle {
       container.textContent = "";
     },
   };
+}
+
+export interface RenderTierModeFilterBarOptions {
+  container: HTMLElement;
+  view: TierModeViewLike | null | undefined;
+  active: TierModeFilter;
+  t: TranslateFn;
+  onChange: (mode: TierModeFilter) => void;
+  doc?: Document;
+}
+
+const TIER_MODE_FILTER_LABELS: Record<TierModeFilter, string> = {
+  vanilla: "js.settings.tier_routing.mode_filter.vanilla",
+  wsflow: "js.settings.tier_routing.mode_filter.wsflow",
+  all: "js.settings.tier_routing.mode_filter.all",
+};
+
+export function renderTierModeFilterBar(options: RenderTierModeFilterBarOptions): boolean {
+  const { container, view, t, onChange } = options;
+  const owner = options.doc || container.ownerDocument || document;
+  const activeEl = owner.activeElement as HTMLElement | null;
+  const focusedMode =
+    activeEl && typeof container.contains === "function" && container.contains(activeEl)
+      ? activeEl.getAttribute("data-tier-mode-filter")
+      : null;
+  container.textContent = "";
+  if (!view || !Array.isArray(view.nodes)) {
+    container.hidden = true;
+    return false;
+  }
+  const active = normalizeTierModeFilter(options.active);
+  const counts = countTierRolesByMode(view.nodes);
+
+  const label = owner.createElement("span");
+  label.className = "blbl";
+  label.textContent = translate(t, "js.settings.tier_routing.mode_filter.label");
+
+  const seg = owner.createElement("div");
+  seg.className = "seg tr-mode-filter";
+  seg.setAttribute("role", "group");
+  seg.setAttribute("aria-label", translate(t, "js.settings.tier_routing.mode_filter.aria"));
+
+  let restoreFocusBtn: HTMLButtonElement | null = null;
+  for (const mode of TIER_MODE_FILTERS) {
+    const btn = owner.createElement("button");
+    btn.type = "button";
+    btn.className = "tr-mode-chip";
+    btn.setAttribute("data-tier-mode-filter", mode);
+    btn.setAttribute("aria-pressed", String(active === mode));
+    const textLabel = translate(t, TIER_MODE_FILTER_LABELS[mode]);
+    const count = counts[mode];
+    btn.setAttribute("aria-label", translate(t, "js.settings.tier_routing.mode_filter.chip_aria", textLabel, count));
+
+    const nameEl = owner.createElement("span");
+    nameEl.className = "tr-mode-lbl";
+    nameEl.textContent = textLabel;
+    const countEl = owner.createElement("span");
+    countEl.className = "tr-mode-cnt";
+    countEl.setAttribute("data-tier-mode-count", mode);
+    countEl.textContent = String(count);
+
+    btn.appendChild(nameEl);
+    btn.appendChild(countEl);
+    btn.addEventListener("click", () => {
+      onChange(mode);
+    });
+    seg.appendChild(btn);
+    if (focusedMode === mode) restoreFocusBtn = btn;
+  }
+
+  container.appendChild(label);
+  container.appendChild(seg);
+  container.hidden = false;
+  if (restoreFocusBtn && typeof restoreFocusBtn.focus === "function") {
+    restoreFocusBtn.focus();
+  }
+  return true;
 }

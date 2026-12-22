@@ -80,40 +80,40 @@
     {
       id: "explore",
       pill: "js.onboarding.routing.sc.explore.pill",
-      req: "explore:small",
-      rule: "explore -> explore:*",
+      req: "playbook-explore:small",
+      rule: "playbook-explore -> explore:*",
       tier: "small",
       note: "js.onboarding.routing.non_sw.sc.explore.note"
     },
     {
+      id: "edit",
+      pill: "js.onboarding.routing.non_sw.sc.edit.pill",
+      req: "file-editor:small",
+      rule: "file-editor -> implement:*",
+      tier: "small",
+      note: "js.onboarding.routing.non_sw.sc.edit.note"
+    },
+    {
       id: "design",
       pill: "js.onboarding.routing.non_sw.sc.design.pill",
-      req: "writer:medium",
-      rule: "writer -> design:*",
+      req: "prose-writer:medium",
+      rule: "prose-writer -> design:*",
       tier: "medium",
       note: "js.onboarding.routing.non_sw.sc.design.note"
     },
     {
-      id: "critique",
-      pill: "js.onboarding.routing.sc.critique.pill",
-      req: "checker:large",
-      rule: "checker -> critique:*",
-      tier: "large",
-      note: "js.onboarding.routing.non_sw.sc.critique.note"
-    },
-    {
-      id: "orchestrate",
-      pill: "js.onboarding.routing.non_sw.sc.orchestrate.pill",
-      req: "coordinator:large",
-      rule: "coordinator -> orchestrate:*",
-      tier: "large",
-      note: "js.onboarding.routing.non_sw.sc.orchestrate.note"
+      id: "whiteboard",
+      pill: "js.onboarding.routing.non_sw.sc.whiteboard.pill",
+      req: "whiteboard-executor:medium",
+      rule: "whiteboard-executor -> @lead.medium",
+      tier: "medium",
+      note: "js.onboarding.routing.non_sw.sc.whiteboard.note"
     },
     {
       id: "ops",
       pill: "js.onboarding.routing.non_sw.sc.ops.pill",
-      req: "runner:small",
-      rule: "runner -> ops:*",
+      req: "ops-runner:small",
+      rule: "ops-runner -> ops:*",
       tier: "small",
       note: "js.onboarding.routing.non_sw.sc.ops.note"
     }
@@ -307,6 +307,11 @@
           workspaceName: wsInfo.name || "",
           globalContextWorktree: wsInfo.worktree || "",
           snapshotPath: snap.path || "",
+          snapshot: function () {
+            return typeof ctx.effectiveSnapshot === "function"
+              ? ctx.effectiveSnapshot()
+              : (ctx.state.projectSnapshot || ctx.state.snapshot || null);
+          },
           label: t("js.onboarding.routing.editor_title"),
           description: t(nonSW ? "js.onboarding.routing.non_sw.editor_desc" : "js.onboarding.routing.editor_desc"),
           lockText: "",
