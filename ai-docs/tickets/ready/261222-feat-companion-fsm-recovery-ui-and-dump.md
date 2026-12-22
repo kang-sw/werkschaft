@@ -644,6 +644,29 @@ Rebuild the recovery core in
 Deferred to later phases: any stage-surface UI (Phase 2) and dump additions
 (Phase 3). This phase changes no dump schema and no visible UI.
 
+### Result (43f0e1109a) - 2026-12-22
+
+Implemented attachment-owned recovery with one tagged timer, 300 ms quiet
+spacing, 1/4/15/60 s delays, a six-attempt rolling ten-minute cap, and the
+15 s visibility retry. Healthy operation resets backoff after 30 s while
+retaining rolling timestamps. Manual reset clears both. Primary handoff stays
+reversible. Startup budgets follow the target across host replacements, and
+responsive bridge frames retain generation and source checks. The stage now
+backs off after frame exceptions and stops retries on teardown.
+
+Full review of 2c3f8e4533..7992e6e37a identified malformed mixer output on
+the transient strike path. Repair 43f0e1109a latches validation faults on
+the first rejection and exercises teardown inside a throwing frame.
+
+Verified the 95-bundle rebuild, package asset check, frontend verify (4,949
+TypeScript and 2,538 Node passes, three opt-in skips), 220 FSM tests, 96
+focused dashboard tests, both Go static guards, and sandbox, stage, default
+authority and memory browsers. The hidden-rail fixture now hides the rail as
+an in-flight mixer state arrives to avoid asking a paused Worker for work.
+One existing remote-chat size warning appeared during build. The sandbox
+fixture logged four non-sandbox HTTP 500/503 responses.
+All four large reviewers cleared 7992e6e37a..43f0e1109a in round two.
+
 ### Phase 2: Stage-surface recovery pill (Variant A)
 
 Implement the approved Variant A pill (6552) as node-level DOM in the stage
