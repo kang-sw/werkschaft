@@ -561,6 +561,6 @@ jobs:
             else
               # With attachments gh creates a draft and publishes it only after every upload succeeds.
               gh release create "$PUBLISH_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \
-                --title "$PUBLISH_TAG" --notes "Automated ws-mcp release assets for ${PUBLISH_TAG}. Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
+                --title "$PUBLISH_TAG" --notes "Automated Werkschaft release assets for ${PUBLISH_TAG}. When upgrading across a minor version, active sessions from the previous minor version stop during cutover while session history, workspace state, and tickets are preserved. See the dashboard release notes for full changelog details."
             fi
           fi
