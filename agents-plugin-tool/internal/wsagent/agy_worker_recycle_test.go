@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // agy_worker_recycle_test.go exercises the real runner paths behind the
@@ -74,6 +75,20 @@ func (h *recycleShardIdentityHolders) ShardHostIdentity(id string) (string, stri
 		pid = pidO
 	}
 	return gen, tenant, pid, true
+}
+
+// recycleCloseErrorProc wraps a worker process to inject an independent
+// Close failure: the underlying close still runs (so the holder stands
+// released with a nil StopError), but Close reports err.
+type recycleCloseErrorProc struct {
+	Process
+	holderProcess
+	err error
+}
+
+func (p *recycleCloseErrorProc) Close() error {
+	_ = p.Process.Close()
+	return p.err
 }
 
 func newRecycleAgyHarness(t *testing.T, shard bool) (*leadHarness, *agyShardACPResponder, *shardFakeHolders, *recycleShardIdentityHolders) {
@@ -199,6 +214,9 @@ func TestAgyWorkerMCPRecycleIdleStopReusesSameHostBearer(t *testing.T) {
 	c := h.runner.conv(id)
 	rec1 := h.record(id)
 	tok1, cap1 := rec1.MCPToken, rec1.Capability
+	if tok1 == "" || cap1 == "" {
+		t.Fatalf("worker record token=%q capability=%q, want both issued before the park", tok1, cap1)
+	}
 	entry := recycleEntryOf(h.runner, tok1)
 	if entry == nil || entry.binding == nil || entry.binding.Admit == nil {
 		t.Fatal("worker entry carries no admission binding")
@@ -260,11 +278,11 @@ func TestAgyWorkerMCPRecycleIdleStopReusesSameHostBearer(t *testing.T) {
 			<-release
 		}
 	})
-	stopDone := make(chan error, 1)
+	stopDone := make(chan struct{})
+	var stopErr error
 	go func() {
-		var err error
-		c.do(func() { err = c.stopProcessEvidence("idle_timeout") })
-		stopDone <- err
+		c.do(func() { stopErr = c.stopProcessEvidence("idle_timeout") })
+		close(stopDone)
 	}()
 	wait(t, "the close to reach the holder EOF barrier", entered)
 	if rel := entry.admit(id); rel != nil {
@@ -278,8 +296,9 @@ func TestAgyWorkerMCPRecycleIdleStopReusesSameHostBearer(t *testing.T) {
 		t.Fatal("housekeeping resolution refused during Close")
 	}
 	releaseClose()
-	if err := <-stopDone; err != nil {
-		t.Fatalf("idle stop through the barrier: %v", err)
+	wstestutil.WaitSignal(t, "the idle stop to finish through Close", stopDone)
+	if stopErr != nil {
+		t.Fatalf("idle stop through the barrier: %v", stopErr)
 	}
 	h.quiesce(id)
 	shardHost.set(func() { shardHost.onInput = nil })
@@ -493,6 +512,66 @@ func TestAgyWorkerMCPRecycleTerminalTeardowns(t *testing.T) {
 		if rec.DeadBindingClosure == nil {
 			t.Fatal("dead-binding closure record carries no closure stamp")
 		}
+	})
+	t.Run("process close error alone voids despite a released holder", func(t *testing.T) {
+		t.Parallel()
+		h, _, shardHost, _ := newRecycleAgyHarness(t, true)
+		id, _ := recycleSpawnCompletedWorker(t, h, shardHost)
+		entry := recycleEntryOf(h.runner, h.record(id).MCPToken)
+		closeErr := errors.New("injected close failure")
+		c := h.runner.conv(id)
+		wrapped := false
+		c.do(func() {
+			if hp, ok := c.proc.(holderProcess); ok {
+				c.proc = &recycleCloseErrorProc{Process: c.proc, holderProcess: hp, err: closeErr}
+				wrapped = true
+			}
+		})
+		if !wrapped {
+			t.Fatal("the worker process is not holder-backed; cannot inject the Close failure")
+		}
+		err := recycleStopEvidence(t, h, id, "idle_timeout")
+		if !errors.Is(err, closeErr) {
+			t.Fatalf("stopProcessEvidence error = %v, want the injected Close failure", err)
+		}
+		// The holder stands released (nil StopError), so the Close error
+		// alone is the independent cause of the terminal void.
+		recycleAssertTerminalVoid(t, h, id, entry)
+		if rec := h.record(id); rec.HolderID != "" {
+			t.Fatalf("record HolderID = %q, want the holder released despite the Close failure", rec.HolderID)
+		}
+	})
+	t.Run("nil process requestStop after park", func(t *testing.T) {
+		t.Parallel()
+		h, _, shardHost, _ := newRecycleAgyHarness(t, true)
+		id, _ := recycleSpawnCompletedWorker(t, h, shardHost)
+		_, _, entry := recycleParkViaIdleStop(t, h, id)
+		c := h.runner.conv(id)
+		c.do(func() { c.requestStop("explicit_stop") })
+		recycleAssertTerminalVoid(t, h, id, entry)
+	})
+	t.Run("nil process letGo after park", func(t *testing.T) {
+		t.Parallel()
+		h, _, shardHost, _ := newRecycleAgyHarness(t, true)
+		id, _ := recycleSpawnCompletedWorker(t, h, shardHost)
+		_, _, entry := recycleParkViaIdleStop(t, h, id)
+		c := h.runner.conv(id)
+		c.do(func() { c.letGo() })
+		recycleAssertTerminalVoid(t, h, id, entry)
+	})
+	t.Run("closeAfterReport excludes retention", func(t *testing.T) {
+		t.Parallel()
+		h, _, shardHost, _ := newRecycleAgyHarness(t, true)
+		id, _ := recycleSpawnCompletedWorker(t, h, shardHost)
+		c := h.runner.conv(id)
+		c.do(func() {
+			_ = c.update(func(rec *Record) { rec.CloseAfterReport = true })
+		})
+		entry := recycleEntryOf(h.runner, h.record(id).MCPToken)
+		if err := recycleStopEvidence(t, h, id, "idle_timeout"); err != nil {
+			t.Fatalf("stopProcessEvidence with CloseAfterReport: %v", err)
+		}
+		recycleAssertTerminalVoid(t, h, id, entry)
 	})
 }
 
