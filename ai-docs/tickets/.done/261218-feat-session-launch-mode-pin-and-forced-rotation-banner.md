@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 034e89724cbffbdd
 sage-review-design-reviewed: 034e89724cbffbdd
+completed: 2026-12-23
 ---
 
 # Session Launch-Mode Pinning, Event-Driven Mismatch Banner, and Forced-Rotation Compaction Apply
@@ -154,3 +155,13 @@ This ticket pins each live session's effective workflow mode at launch, detects 
 - `go -C agents-plugin-tool test ./internal/wsagent ./internal/wslive ./internal/wsdashboard ./internal/mcp ./internal/wsi18n ./internal/frontendcontract ./internal/wstestutil`
 - `node agents-plugin-tool/frontend/build.mjs --install && npm run --prefix agents-plugin-tool/frontend verify`
 - Fast-verification-first policy: run targeted `-tags browser -run` only if debugging a live DOM issue; do not run unfiltered browser suites.
+
+### Result (3c9b7bd0b1) - 2026-12-23
+
+- Hosted leads capture one mode for the launch instructions, catalog and MCP attachment. A validated stamp survives reattachment. Legacy and untrusted stamps use the logical `wsflow` baseline. Silent router and board launches inherit the lead restriction through the separate deny-only `ParentWorkflowMode`, including checks before worker reuse.
+- Config changes update resident lead metadata and its snapshot mirror. A localized card before the chat composer offers Compact & Apply or Later. Fallback alone does not display the card. The apply endpoint persists the accepted target before acknowledgement, coalesces duplicates, distinguishes the two 409 reasons and forces a fresh launch or durable Werk restart. Settlement preserves the old stamp on failure and exposes a subsequent mode change as a new mismatch.
+- T0 storage compatibility follows the existing top-level JSON preservation path. The new writer adds the fields in `internal/wsagent/record.go:318-332`. At `fae6a41762`, that file's lines 429–484 and 492–508 retain and re-emit unknown fields. On reopen, `workflow_mode_launch.go:32` and `workflow_mode_apply.go:38` read the stamp and intent. JSON and SQLite round trips passed.
+- Frontend build, package asset check and npm verification passed (7,616 passed, 6 skipped). Go vet and Windows amd64 test compilation passed for all six changed packages. The eight Go test packages passed on the final candidate after reruns with four base failures excluded from wsdashboard. Frontend contracts, all 11 locale tables, the wait ratchet and Windows static guards passed.
+- Focused two-CPU race checks passed five times. Full cmd/ws-mcp, wslive, wsi18n and split dashboard race checks passed with the same dashboard exclusions. The wsagent and MCP split runs encountered Git crashes, sanitizer runtime errors, an intermittent mailbox assertion and a timeout. Both affected wsagent tests and all nine affected MCP tests passed isolated race reruns. Final split runs and retries emitted zero warnings.
+- Base archive `fae6a41762` independently reproduced `TestDaemonCloseUnregistersNotifySuppressionAndClosesWatchers`, `TestStreamingTickChangesOnlyTheLiveRegion`, `TestConversationPresentationStyleContract`, `TestCSSInfiniteAnimationBudget`, `TestStopTreeWakeOldPreBarrierMailStaysResidual` and two extra frontend idle checks for the voice LED and CSS selectors. Tests used isolated fixtures. No live daemon or browser suite was used.
+- Full independent correctness, fit, test and performance review covered `fae6a41762..3c9b7bd0b1`. No Critical or Important findings. Minor fit notes concerned reuse of the request constructor and redundant legacy manual wiring.
