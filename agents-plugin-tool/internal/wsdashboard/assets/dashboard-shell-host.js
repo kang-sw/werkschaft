@@ -773,55 +773,6 @@
     window.WsCommandModalOwner?.trigger("search-button", "open");
   }
 
-  var shWorkflowModeEnabled = !!(shell && root && typeof root.hasAttribute === "function" && root.hasAttribute("data-sysopen"));
-  var shWorkflowModeCtrl = null;
-  function ensureWorkflowModeCtrl() {
-    if (shWorkflowModeCtrl || !shWorkflowModeEnabled) return shWorkflowModeCtrl;
-    var W = window.WsWorkflowModeUI;
-    if (!W || typeof W.createWorkspaceFallbackBadgeController !== "function") return null;
-    shWorkflowModeCtrl = W.createWorkspaceFallbackBadgeController({
-      doc: doc,
-      getRailRoot: function () { return region("rail") || (typeof railEl !== "undefined" ? railEl : null); },
-      getRoute: function () { return { pathname: location.pathname, rid: rid || "" }; },
-      getBaseWorkspace: function (d) { return window.WsShell && typeof window.WsShell.railActiveWorkspace === "function" ? window.WsShell.railActiveWorkspace(d) : null; },
-      fetchSnapshot: function (url) {
-        return fetch(url, { credentials: "same-origin", cache: "no-store" })
-          .then(function (res) { return res.ok ? res.json() : null; })
-          .catch(function () { return null; });
-      },
-      t: function () { return typeof wsT === "function" ? wsT.apply(null, arguments) : arguments[0]; },
-      isHomeManaged: function (pathname, activeRid) {
-        return pathname === "/" && !activeRid;
-      }
-    });
-    return shWorkflowModeCtrl;
-  }
-  function shWorkflowModeSync(kind, msg, fromSettings) {
-    if (!shWorkflowModeEnabled) return;
-    var ctrl = ensureWorkflowModeCtrl();
-    if (!ctrl) return;
-    if (kind === "message") ctrl.onMessage(msg, fromSettings);
-    else if (kind === "route") ctrl.onRouteChange();
-    else if (kind === "settings-closed") ctrl.onSettingsClosed();
-    else if (kind === "rail") ctrl.onRailMutated();
-    else ctrl.sync();
-  }
-  if (shWorkflowModeEnabled) {
-    window.addEventListener("message", function (e) {
-      if (e.origin !== location.origin) return;
-      var m = window.WsShell && typeof window.WsShell.message === "function" ? window.WsShell.message(e.data) : null;
-      if (!m || m.wsShell !== "workflow-mode-state") return;
-      var fromSettings = !!(shSettingsEntry && e.source === shSettingsEntry.el.contentWindow);
-      var fromActive = !!(shOn && e.source === shOn.el.contentWindow);
-      if (!fromSettings && !fromActive) return;
-      shWorkflowModeSync("message", m, fromSettings);
-    });
-    Promise.resolve().then(function () {
-      if (location.pathname.indexOf("/w/") === 0 && typeof railMarks === "function") railMarks();
-      shWorkflowModeSync("init");
-    });
-  }
-
   if (shell) {
     // The Companion Brain picker lives in the Messenger's session frame;
     // Settings and the Guide only link to it, on a user's click. A Settings

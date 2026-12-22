@@ -431,9 +431,9 @@ var wsSettingsChoiceLabels = {
   function hasPrimaryWorkspaceContext() {
     return scope === "project" || Boolean(selection && selection.context && selection.context.worktree);
   }
-  function workflowContextInfo() {
-    var base = {target: selection.scope === "project" ? selection.target : "", name: "", worktree: selection.context && selection.context.worktree || ""};
-    if (window.WsShell && typeof window.WsShell.railWorkspaceInfo === "function" && typeof window.WsShell.railActiveWorkspace === "function") {
+  function workflowContextInfo(baseInfo) {
+    var base = baseInfo || {target: selection.scope === "project" ? selection.target : "", name: "", worktree: selection.context && selection.context.worktree || ""};
+    if (!baseInfo && window.WsShell && typeof window.WsShell.railWorkspaceInfo === "function" && typeof window.WsShell.railActiveWorkspace === "function") {
       try { base = transferProjectInfo() || base; } catch (_) {}
     }
     var pdoc = null;
@@ -465,7 +465,25 @@ var wsSettingsChoiceLabels = {
     var W = window.WsWorkflowModeUI;
     return W && typeof W.projectSnapshotUrl === "function" ? W.projectSnapshotUrl(info) : "";
   }
-  async function loadProjectWorkflowSnapshot(preflightInfo, preflightUrl) {
+  function projectWorkflowModeMeta(loaded) {
+    if (!loaded || !loaded.workspace_workflow_mode) return null;
+    var meta = {workspace_workflow_mode: loaded.workspace_workflow_mode};
+    if (Array.isArray(loaded.modes)) meta.modes = loaded.modes;
+    return meta;
+  }
+  function sameWorkflowContext(a, b) {
+    if (!a || !b) return false;
+    var aTarget = typeof a.target === "string" ? a.target.trim() : "";
+    var bTarget = typeof b.target === "string" ? b.target.trim() : "";
+    if (!aTarget || aTarget !== bTarget) return false;
+    var aWt = typeof a.worktree === "string" ? a.worktree.trim() : "";
+    var bWt = typeof b.worktree === "string" ? b.worktree.trim() : "";
+    if (aWt !== bWt) return false;
+    var aSess = aWt && typeof a.session === "string" ? a.session.trim() : "";
+    var bSess = bWt && typeof b.session === "string" ? b.session.trim() : "";
+    return aSess === bSess;
+  }
+  async function loadProjectWorkflowSnapshot(preflightInfo, preflightUrl, preloaded) {
     var info = preflightInfo || workflowContextInfo();
     projectWorkflowInfo = info;
     var url = preflightUrl !== undefined ? preflightUrl : projectWorkflowRequestUrl(info);
@@ -473,9 +491,13 @@ var wsSettingsChoiceLabels = {
       projectWorkflowSnapshot = null;
       return null;
     }
+    if (preloaded && preloaded.snapshot && sameWorkflowContext(preloaded, info)) {
+      projectWorkflowSnapshot = projectWorkflowModeMeta(preloaded.snapshot);
+      return projectWorkflowSnapshot;
+    }
     try {
       var loaded = await request(url);
-      projectWorkflowSnapshot = loaded && (Array.isArray(loaded.entries) || loaded.workspace_workflow_mode) ? loaded : null;
+      projectWorkflowSnapshot = projectWorkflowModeMeta(loaded);
     } catch (_) {
       projectWorkflowSnapshot = null;
     }
@@ -1171,24 +1193,35 @@ var wsSettingsChoiceLabels = {
     }));
     var projInfo = typeof transferProjectInfo === "function" ? transferProjectInfo() : {target: selection.scope === "project" ? selection.target : "", worktree: selection.context.worktree || ""};
     var refreshScopes = ["global"].concat(projInfo.target || selection.context.worktree ? ["project"] : []);
-    var loaded = await Promise.all(refreshScopes.map(function (targetScope) {
+    var loadedEntries = await Promise.all(refreshScopes.map(function (targetScope) {
       var params = new URLSearchParams({scope: targetScope});
       if (targetScope === "project" && projInfo.target) params.set("target", projInfo.target);
       var wt = selection.context.worktree || (targetScope === "global" ? "" : projInfo.worktree);
       if (wt) params.set("worktree", wt);
-      if (selection.context.session && wt === selection.context.worktree) params.set("session", selection.context.session);
-      return request("/api/config/snapshot?" + params);
+      var sess = selection.context.session && wt === selection.context.worktree ? selection.context.session : "";
+      if (sess) params.set("session", sess);
+      return request("/api/config/snapshot?" + params).then(function (item) {
+        return {
+          scope: targetScope,
+          target: targetScope === "project" ? (projInfo.target || "") : "",
+          worktree: wt || "",
+          session: sess,
+          snapshot: item
+        };
+      });
     }));
     var hiDraftConflict = typeof refreshHarnessInstructionsAfterTransfer === "function" ? await refreshHarnessInstructionsAfterTransfer() : false;
     var drafts = hiDraftConflict || graphConflicts.some(Boolean) ||
       Array.from(content.querySelectorAll(transferDraftSelector)).some(function (input) { return transferDraftInputs.has(input); }) ||
       !!(extension.operations && extension.operations(selection).length);
-    var current = loaded.find(function (item) { return item.scope === scope; });
+    var currentEntry = loadedEntries.find(function (entry) { return entry.snapshot && entry.snapshot.scope === scope; });
+    var current = currentEntry ? currentEntry.snapshot : null;
     if (!current) {
       current = await request("/api/config/snapshot" + (query.size ? "?" + query.toString() : ""));
     }
     snapshot = current;
-    await loadProjectWorkflowSnapshot();
+    var preloadedProject = loadedEntries.find(function (entry) { return entry.scope === "project"; }) || null;
+    await loadProjectWorkflowSnapshot(workflowContextInfo(projInfo), undefined, preloadedProject);
     publishWorkflowModeState();
     if (typeof renderLegacyNotice === "function") renderLegacyNotice();
     renderCounts();
