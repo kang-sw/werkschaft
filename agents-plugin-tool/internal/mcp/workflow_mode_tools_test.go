@@ -15,10 +15,15 @@ import (
 
 // workflow_mode_tools_test.go is the strict enforcement leaf for vanilla
 // mode: the gated inventory is derived independently from tools_golden.json
-// (never from ModeSpec.HidesTool or hiddenSWTools), and every surface is
-// compared against the same-credential wsflow baseline minus exactly the
-// gated intersection. Existing TestWorkflowMode* coverage (capture,
-// samples, worker env) is reused, not duplicated.
+// (never from ModeSpec.HidesTool or hiddenSWTools), once per fixture, and
+// every surface is compared against the same-credential wsflow baseline
+// minus the gated intersection of that baseline. The verified baseline
+// inventory (vanillaBaselineSWTools in workflow_mode_test.go) is required
+// only as a subset of the derived gated set: future gated and non-gated
+// additions are allowed, so inventory sizes are logged via t.Log and
+// never asserted as frozen counts (ticket decision (5565)). Existing
+// TestWorkflowMode* coverage (capture, samples, worker env) is reused,
+// not duplicated.
 
 // vanillaGatedIndependently classifies by the ticket's namespace contract.
 func vanillaGatedIndependently(name string) bool {
@@ -49,50 +54,38 @@ func vanillaGoldenNames(t *testing.T) []string {
 	return names
 }
 
-// vanillaGated31 derives the HEAD gated inventory from the golden file and
-// pins both landing orders against the ticket baseline 30.
-func vanillaGated31(t *testing.T) []string {
+// vanillaGatedFromNames derives the gated inventory from golden names
+// already read once by the caller, classifying independently by the
+// ticket's namespace contract. Counts are logged, not pinned: the
+// verified baseline is required as a subset, and any additional current
+// or future gated names flow through automatically.
+func vanillaGatedFromNames(t *testing.T, names []string) []string {
 	t.Helper()
-	names := vanillaGoldenNames(t)
-	if len(names) != 180 {
-		t.Fatalf("golden inventory = %d tools, want HEAD pin 180", len(names))
-	}
 	var gated []string
+	gatedSet := make(map[string]bool)
 	for _, name := range names {
 		if vanillaGatedIndependently(name) {
 			gated = append(gated, name)
+			gatedSet[name] = true
 		}
 	}
 	sort.Strings(gated)
-	if len(gated) != 31 {
-		t.Fatalf("derived gated inventory = %d %v, want HEAD pin 31", len(gated), gated)
-	}
-	baseline := []string{
-		"git.status", "git.diff", "git.log", "git.followups", "git.search",
-		"git.merge_base", "git.merge_plan", "git.merge", "git.commit", "git.resolve_impl_branch",
-		"worktree.acquire", "worktree.release", "worktree.remove", "worktree.list",
-		"tickets.query", "tickets.close", "tickets.move", "tickets.create_empty",
-		"tickets.template", "tickets.checklist", "tickets.sage_gate", "tickets.sage_stamp",
-		"tickets.acquire", "tickets.release", "tickets.index_init", "tickets.verify",
-		"review.marker", "review.stamp", "rationale.query", "route.resolve_implement",
-	}
-	sort.Strings(baseline)
-	var without []string
-	for _, name := range gated {
-		if name != "review.receipt" {
-			without = append(without, name)
-		}
-	}
-	if strings.Join(without, ",") != strings.Join(baseline, ",") {
-		t.Fatalf("pre-receipt order gated = %v, want baseline 30 %v", without, baseline)
-	}
+	t.Logf("vanilla gated inventory derived independently from golden: %d golden tools, %d gated (verified baseline %d required as subset; future gated/non-gated additions allowed, counts not pinned)", len(names), len(gated), len(vanillaBaselineSWTools))
+	requireVanillaBaselineSubset(t, gatedSet)
 	return gated
+}
+
+// vanillaGatedFromGolden reads tools_golden.json once and derives the
+// gated inventory from it (see vanillaGatedFromNames).
+func vanillaGatedFromGolden(t *testing.T) []string {
+	t.Helper()
+	return vanillaGatedFromNames(t, vanillaGoldenNames(t))
 }
 
 func vanillaGatedSet(t *testing.T) map[string]bool {
 	t.Helper()
 	set := make(map[string]bool)
-	for _, name := range vanillaGated31(t) {
+	for _, name := range vanillaGatedFromGolden(t) {
 		set[name] = true
 	}
 	return set
@@ -190,17 +183,27 @@ func vanillaAssertMinusGated(t *testing.T, surface string, wsflowSet, vanillaSet
 	}
 }
 
-// TestVanillaGoldenInventoryAndServerPredicate: the golden-derived 31 (30
-// baseline + review.receipt, both orders) match the registry predicate and
-// the live server refusal/toolAllowed wiring, including synthetic future
-// namespace tools and near-miss spellings.
+// TestVanillaGoldenInventoryAndServerPredicate: the golden-derived gated
+// inventory (verified baseline as a subset, every other current gated
+// name included, counts logged not pinned) matches the registry predicate
+// and the live server refusal/toolAllowed wiring, including synthetic
+// future namespace tools and near-miss spellings. Landing-order cases run
+// synthetically on an independent copy of the derived list (filtering
+// review.receipt out, then adding it back with synthetic future tools),
+// while the real current review.receipt flows through the full-surface
+// tests below via this same derived set.
 func TestVanillaGoldenInventoryAndServerPredicate(t *testing.T) {
 	t.Parallel()
-	gated := vanillaGatedSet(t)
-	for _, pin := range []string{"git.search", "review.receipt"} {
-		if !gated[pin] {
-			t.Fatalf("HEAD gated inventory lost pin %s", pin)
-		}
+	goldenNames := vanillaGoldenNames(t) // the single golden read for this fixture
+	gated := vanillaGatedFromNames(t, goldenNames)
+	gatedSet := make(map[string]bool, len(gated))
+	for _, name := range gated {
+		gatedSet[name] = true
+	}
+	// Real current receipt: pinned by name (not by count) so its
+	// full-surface coverage cannot silently vanish with a golden edit.
+	if !gatedSet["review.receipt"] {
+		t.Fatalf("current golden gated inventory lost review.receipt: %v", gated)
 	}
 	vanillaSpec, ok := wsflowmode.Get(wsflowmode.ModeVanilla)
 	if !ok {
@@ -210,7 +213,47 @@ func TestVanillaGoldenInventoryAndServerPredicate(t *testing.T) {
 	if !ok {
 		t.Fatal("wsflow spec missing")
 	}
-	future := []string{"git.future_tool", "worktree.future_tool", "tickets.future_tool", "review.future_tool"}
+
+	// Synthetic landing orders, independently on a copy: the pre-receipt
+	// order still contains the verified baseline as a subset, and adding
+	// review.receipt plus synthetic future namespace tools gates each of
+	// them without mutating the real derived inventory. Subset checks
+	// only — future names in either order must not break this test.
+	realGatedLen := len(gated)
+	preReceipt := make([]string, 0, len(gated))
+	for _, name := range gated {
+		if name != "review.receipt" {
+			preReceipt = append(preReceipt, name)
+		}
+	}
+	preReceiptSet := make(map[string]bool, len(preReceipt))
+	for _, name := range preReceipt {
+		preReceiptSet[name] = true
+	}
+	requireVanillaBaselineSubset(t, preReceiptSet)
+	// Synthetic future gated names plus the real receipt; the same list
+	// drives the registry/refusal synthetic loops below.
+	futureSynthetic := []string{"review.receipt", "git.future_tool", "worktree.future_tool", "tickets.future_tool", "review.future_tool"}
+	postReceipt := append(append([]string(nil), preReceipt...), futureSynthetic...)
+	sort.Strings(postReceipt)
+	postReceiptSet := make(map[string]bool, len(postReceipt))
+	for _, name := range postReceipt {
+		postReceiptSet[name] = true
+	}
+	requireVanillaBaselineSubset(t, postReceiptSet)
+	future := futureSynthetic
+	for _, name := range futureSynthetic {
+		if !postReceiptSet[name] || !vanillaGatedIndependently(name) {
+			t.Fatalf("synthetic post-receipt inventory mishandles %q: inCopy=%v independentlyGated=%v", name, postReceiptSet[name], vanillaGatedIndependently(name))
+		}
+		if !vanillaSpec.HidesTool(name) || wsflowSpec.HidesTool(name) {
+			t.Fatalf("registry predicate mishandles synthetic %q: vanilla=%v wsflow=%v", name, vanillaSpec.HidesTool(name), wsflowSpec.HidesTool(name))
+		}
+	}
+	if len(gated) != realGatedLen || !gatedSet["review.receipt"] {
+		t.Fatalf("synthetic copy mutated the real derived inventory: %v", gated)
+	}
+	t.Logf("synthetic landing orders: real gated=%d pre-receipt copy=%d post-receipt+future copy=%d (counts logged, not pinned)", len(gated), len(preReceipt), len(postReceipt))
 	nearMiss := []string{
 		"", "git", "worktree", "tickets", "review", "gitx.status", "xgit.status",
 		"Git.status", "ticketsx.query", "worktrees.list", "rationale.queryx",
@@ -229,7 +272,7 @@ func TestVanillaGoldenInventoryAndServerPredicate(t *testing.T) {
 
 	vanS, _, _ := modeTestServer(t, wsflowmode.ModeVanilla)
 	wsS, _, _ := modeTestServer(t, wsflowmode.ModeWSFlow)
-	for _, name := range vanillaGoldenNames(t) {
+	for _, name := range goldenNames {
 		want := vanillaGatedIndependently(name)
 		if got := vanillaSpec.HidesTool(name); got != want {
 			t.Fatalf("vanilla HidesTool(%q) = %v, want independently derived %v", name, got, want)
@@ -253,7 +296,7 @@ func TestVanillaGoldenInventoryAndServerPredicate(t *testing.T) {
 			t.Fatalf("wsflow workflowModeRefusal(%q) synthetic = %q", name, wsS.workflowModeRefusal(name))
 		}
 	}
-	for name := range gated {
+	for _, name := range gated {
 		if vanS.toolAllowed(name) {
 			t.Fatalf("vanilla toolAllowed(%q) = true despite the mode gate", name)
 		}
@@ -346,7 +389,7 @@ func TestVanillaDiscoverySurfacesEqualWSFlowMinusGated(t *testing.T) {
 // blocked script never writes.
 func TestVanillaDispatchRefusesAllGatedTools(t *testing.T) {
 	t.Parallel()
-	gated := vanillaGated31(t)
+	gated := vanillaGatedFromGolden(t)
 	vanS, vanKey, _ := modeTestServer(t, wsflowmode.ModeVanilla)
 	wsS, wsKey, _ := modeTestServer(t, wsflowmode.ModeWSFlow)
 
@@ -440,11 +483,14 @@ func gatedSentinelScript(name string) string {
 // TestVanillaCatalogCacheKeysTargetAndSavings: both cache keys carry the
 // captured vanilla target, differ from wsflow only by mode-derived fields,
 // stay distinct after warming with identical inputs, and the rendered
-// catalog shrinks by at least 6000 B while the wsflow full catalog stays
-// within its existing 32000 B budget.
+// catalog shrinks by at least 6000 B on this paired sample. The paired
+// servers here are the smaller modeTestServer lead sample, not the fully
+// opted-in full-lead fixture: TestToolCatalogTiersAndBudget owns the true
+// full-lead catalog and its 32000 B budget, while this test only checks
+// its paired wsflow sample against that ceiling as a sanity bound.
 func TestVanillaCatalogCacheKeysTargetAndSavings(t *testing.T) {
 	t.Parallel()
-	gated := vanillaGated31(t)
+	gated := vanillaGatedFromGolden(t)
 	wsS, wsKey, _ := modeTestServer(t, wsflowmode.ModeWSFlow)
 	vanS, vanKey, _ := modeTestServer(t, wsflowmode.ModeVanilla)
 	wsEntry, _ := wsS.lookupSession(wsKey)
@@ -520,15 +566,18 @@ func TestVanillaCatalogCacheKeysTargetAndSavings(t *testing.T) {
 		t.Fatal("post-warm key identity changed or collided")
 	}
 
-	// Existing budget fixture shape (TestToolCatalogTiersAndBudget): the
-	// wsflow full brief catalog stays <= 32000 B.
+	// Paired sample only (see the test comment): these are the smaller
+	// modeTestServer lead catalogs, not TestToolCatalogTiersAndBudget's
+	// fully opted-in full-lead fixture. The 32000 B check is therefore a
+	// sanity ceiling for the paired wsflow sample, not the full-lead
+	// budget itself; the asserted savings floor is the >= 6000 B below.
 	wsFull := wsS.renderBriefCatalogForTools(wsS.callDiscoveryTools(wsKey, wsEntry, true))
 	vanFull := vanS.renderBriefCatalogForTools(vanS.callDiscoveryTools(vanKey, vanEntry, true))
 	savings := len(wsBlock) - len(vanBlock)
-	t.Logf("code catalog: wsflow=%d B vanilla=%d B savings=%d B; brief catalog: wsflow=%d B vanilla=%d B savings=%d B",
+	t.Logf("paired sample — code catalog: wsflow=%d B vanilla=%d B savings=%d B; brief catalog (paired sample): wsflow=%d B vanilla=%d B savings=%d B",
 		len(wsBlock), len(vanBlock), savings, len(wsFull), len(vanFull), len(wsFull)-len(vanFull))
 	if len(wsFull) > 32000 {
-		t.Fatalf("wsflow full catalog = %d B, exceeds the existing 32000 B budget", len(wsFull))
+		t.Fatalf("paired-sample wsflow catalog = %d B, exceeds the 32000 B sanity ceiling (true full-lead budget is owned by TestToolCatalogTiersAndBudget)", len(wsFull))
 	}
 	if savings < 6000 {
 		t.Fatalf("vanilla catalog savings = %d B, want >= 6000 B", savings)

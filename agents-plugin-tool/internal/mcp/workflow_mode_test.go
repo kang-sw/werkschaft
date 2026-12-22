@@ -150,41 +150,48 @@ func modeTestServer(t *testing.T, mode wsflowmode.ModeID) (*Server, string, stri
 	return s, key, root
 }
 
-// hiddenSWTools derives the gated inventory from the live tool list: every
-// current software-workflow tool and every future namespace addition the
-// predicate covers. The explicit baseline names below pin the verified
-// current inventory (review.receipt included) by name, never by count, so
-// a namespace addition neither breaks this helper nor escapes the gate.
+// vanillaBaselineSWTools is the single verified baseline inventory for
+// vanilla mode (ticket 261218-feat-vanilla-mode-tool-hiding-slim-manual-and-context,
+// decision (5565)): the 30 SW tools verified on the pre-receipt golden.
+// It is a required subset, never a frozen count or exact set — names are
+// listed only so a baseline tool cannot silently drop out of the gated
+// inventory, while tools later added to the gated namespaces (e.g.
+// review.receipt, present on the current golden and exercised across
+// every surface via the golden-derived gated set) and any future
+// non-gated additions must not break these tests. Do not duplicate this
+// list in other test files; derive the actual gated inventory from
+// tools_golden.json instead (see workflow_mode_tools_test.go).
+var vanillaBaselineSWTools = []string{
+	"git.status", "git.diff", "git.log", "git.followups", "git.search",
+	"git.merge_base", "git.merge_plan", "git.merge", "git.commit", "git.resolve_impl_branch",
+	"worktree.acquire", "worktree.release", "worktree.remove", "worktree.list",
+	"tickets.query", "tickets.close", "tickets.move", "tickets.create_empty",
+	"tickets.template", "tickets.checklist", "tickets.sage_gate", "tickets.sage_stamp",
+	"tickets.acquire", "tickets.release", "tickets.index_init", "tickets.verify",
+	"review.marker", "review.stamp",
+	"rationale.query", "route.resolve_implement",
+}
+
+// requireVanillaBaselineSubset fails when any verified baseline tool is
+// missing from a derived gated inventory. Extra (future) names in the
+// derived set are allowed and expected to grow over time.
+func requireVanillaBaselineSubset(t *testing.T, derived map[string]bool) {
+	t.Helper()
+	for _, name := range vanillaBaselineSWTools {
+		if !derived[name] {
+			t.Fatalf("verified baseline SW tool %s missing from the derived gated inventory (counts are logged, not pinned): %v", name, derived)
+		}
+	}
+}
+
+// hiddenSWTools returns every actual gated name, derived independently
+// from tools_golden.json once per call (vanillaGatedFromGolden, never
+// from ModeSpec.HidesTool), so current tools such as review.receipt and
+// any future namespace additions are covered automatically while the
+// verified baseline above is required as a subset.
 func hiddenSWTools(t *testing.T) []string {
 	t.Helper()
-	spec, ok := wsflowmode.Get(wsflowmode.ModeVanilla)
-	if !ok {
-		t.Fatal("vanilla spec missing")
-	}
-	var hidden []string
-	derived := map[string]bool{}
-	for _, tool := range tools() {
-		if name, _ := tool["name"].(string); spec.HidesTool(name) {
-			hidden = append(hidden, name)
-			derived[name] = true
-		}
-	}
-	baseline := []string{
-		"git.status", "git.diff", "git.log", "git.followups", "git.search",
-		"git.merge_base", "git.merge_plan", "git.merge", "git.commit", "git.resolve_impl_branch",
-		"worktree.acquire", "worktree.release", "worktree.remove", "worktree.list",
-		"tickets.query", "tickets.close", "tickets.move", "tickets.create_empty",
-		"tickets.template", "tickets.checklist", "tickets.sage_gate", "tickets.sage_stamp",
-		"tickets.acquire", "tickets.release", "tickets.index_init", "tickets.verify",
-		"review.marker", "review.stamp", "review.receipt",
-		"rationale.query", "route.resolve_implement",
-	}
-	for _, name := range baseline {
-		if !derived[name] {
-			t.Fatalf("baseline SW tool %s missing from the vanilla-hidden inventory derived from tools(): %v", name, hidden)
-		}
-	}
-	return hidden
+	return vanillaGatedFromGolden(t)
 }
 
 func assertModeRefusal(t *testing.T, text string) {
