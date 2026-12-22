@@ -3,6 +3,7 @@ package wsrsrc
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -38,8 +39,8 @@ func TestTierRolesReadsBasePlaybookFrontmatter(t *testing.T) {
 	if len(roles) != 2 {
 		t.Fatalf("roles = %+v, want the two base declarations", roles)
 	}
-	if roles[0] != (PlaybookTierRole{Playbook: "explore", Role: "playbook-explore", Parent: "explore:*", Size: "small"}) ||
-		roles[1] != (PlaybookTierRole{Description: "Implement the ticket.", Playbook: "worker", Role: "ticket-worker", Parent: "implement:*", Size: "medium"}) {
+	if !reflect.DeepEqual(roles[0], PlaybookTierRole{Playbook: "explore", Role: "playbook-explore", Parent: "explore:*", Size: "small", Modes: []string{"wsflow"}}) ||
+		!reflect.DeepEqual(roles[1], PlaybookTierRole{Description: "Implement the ticket.", Playbook: "worker", Role: "ticket-worker", Parent: "implement:*", Size: "medium", Modes: []string{"wsflow"}}) {
 		t.Fatalf("roles = %+v", roles)
 	}
 	pb, err := Load(root, "worker", "", "", nil)

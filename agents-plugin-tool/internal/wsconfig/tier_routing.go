@@ -8,6 +8,8 @@ import (
 	"maps"
 	"regexp"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 )
 
 // ItemAgentTierRouting stores nodes and named harness/model/effort bundles in
@@ -294,11 +296,14 @@ func isTierSize(s string) bool {
 }
 
 // TierRole is one packaged playbook role node: its name, its default
-// pointer target, and the size its playbook declares.
+// pointer target, and the size its playbook declares. Modes is in-memory
+// workflow-mode metadata only (never persisted in TierRouting); empty
+// defaults to ["wsflow"] for the role-kind graph node.
 type TierRole struct {
 	Name   string
 	Parent string
 	Size   string
+	Modes  []string
 }
 
 // TierNodeKind classifies a graph node.
@@ -311,11 +316,14 @@ const (
 )
 
 // TierNodeInfo describes one node for listings: its kind, the size its
-// playbook declares (roles only), and its effective pointers.
+// playbook declares (roles only), its effective pointers, and — for
+// packaged role-kind nodes only — its effective workflow modes. Groups
+// and user nodes carry no Modes (nil means unrestricted).
 type TierNodeInfo struct {
 	Name     string            `json:"name"`
 	Kind     TierNodeKind      `json:"kind"`
 	Size     string            `json:"size,omitempty"`
+	Modes    []string          `json:"modes,omitempty"`
 	Pointers map[string]string `json:"pointers,omitempty"`
 }
 
@@ -338,8 +346,27 @@ type TierGraph struct {
 type tierNode struct {
 	kind     TierNodeKind
 	size     string
+	modes    []string // effective modes for packaged role-kind nodes; nil for groups/user nodes
 	pointers map[string]string
 	packaged bool // pointers["*"] is the packaged role parent (packagedAt)
+}
+
+// effectiveTierRoleModes clones a packaged role's declared modes into the
+// graph node's immutable effective set: empty defaults to ["wsflow"],
+// and any entry that is not a known workflow mode reports ok=false.
+func effectiveTierRoleModes(modes []string) (out []string, ok bool) {
+	if len(modes) == 0 {
+		return []string{string(wsflowmode.ModeWSFlow)}, true
+	}
+	out = make([]string, 0, len(modes))
+	for _, mode := range modes {
+		trimmed := strings.TrimSpace(mode)
+		if trimmed == "" || !wsflowmode.IsValid(wsflowmode.ModeID(trimmed)) {
+			return nil, false
+		}
+		out = append(out, trimmed)
+	}
+	return out, true
 }
 
 // NewTierGraph overlays routing on the packaged groups and roles. aliases
@@ -369,6 +396,12 @@ func newTierGraph(roles []TierRole, routing TierRouting, aliases map[string]stri
 			continue
 		}
 		node := &tierNode{kind: TierNodeRole, size: NormalizedTier(role.Size), pointers: map[string]string{}}
+		modes, valid := effectiveTierRoleModes(role.Modes)
+		if !valid {
+			errs = append(errs, fmt.Sprintf("packaged role %q declares unknown mode in %q", role.Name, role.Modes))
+		} else {
+			node.modes = modes
+		}
 		if p := strings.TrimSpace(role.Parent); p != "" {
 			node.pointers[tierSelectorAll], node.packaged = p, true
 		}

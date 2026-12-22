@@ -21,6 +21,8 @@ var tierGroupsAfterBundles = map[string]bool{"orchestrate": true, "critique": tr
 
 const executorTierRole = "whiteboard-executor"
 
+const fileEditorTierRole = "file-editor"
+
 // tierRolesAfterBundles preserves legacy bundles and the caller fallthrough
 // of stored user nodes that predate these packaged roles.
 var tierRolesAfterBundles = map[string]bool{
@@ -28,6 +30,7 @@ var tierRolesAfterBundles = map[string]bool{
 	"ops-runner":            true,
 	"prose-writer":          true,
 	executorTierRole:        true,
+	fileEditorTierRole:      true,
 	DecisionTierRole:        true,
 }
 
