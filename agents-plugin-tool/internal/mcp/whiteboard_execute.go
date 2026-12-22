@@ -70,6 +70,21 @@ func (b *WhiteboardStores) ReserveWhiteboardSidecarChange(key string) (func(), e
 	}), nil
 }
 
+// ExecutionActiveForReplyID reports active board writers without opening a board.
+func (b *WhiteboardStores) ExecutionActiveForReplyID(replyID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.executionReplies[replyID] > 0
+}
+
+// SetExecutionReleased installs the notification run after a reservation is removed.
+// The callback may read the store again; it runs outside the store mutex.
+func (b *WhiteboardStores) SetExecutionReleased(fn func(replyID string)) {
+	b.mu.Lock()
+	b.executionReleased = fn
+	b.mu.Unlock()
+}
+
 func (b *WhiteboardStores) reserveExecution(p *boardExecution) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -83,6 +98,10 @@ func (b *WhiteboardStores) reserveExecution(p *boardExecution) error {
 		b.executions = make(map[string]*boardExecution)
 	}
 	b.executions[p.boardKey] = p
+	if b.executionReplies == nil {
+		b.executionReplies = make(map[string]int)
+	}
+	b.executionReplies[wsmailbox.ReplyID(p.boardKey)]++
 	return nil
 }
 
@@ -101,11 +120,22 @@ func (b *WhiteboardStores) releaseExecution(p *boardExecution) {
 	p.mu.Lock()
 	p.sealLocked()
 	p.mu.Unlock()
+	replyID := wsmailbox.ReplyID(p.boardKey)
 	b.mu.Lock()
+	var released func(string)
 	if b.executions[p.boardKey] == p {
 		delete(b.executions, p.boardKey)
+		if b.executionReplies[replyID] <= 1 {
+			delete(b.executionReplies, replyID)
+		} else {
+			b.executionReplies[replyID]--
+		}
+		released = b.executionReleased
 	}
 	b.mu.Unlock()
+	if released != nil {
+		released(replyID)
+	}
 }
 
 // Check direct calls and the call envelope before re-marshalling can

@@ -358,6 +358,11 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	})
 	companion := newCompanionRuntime(dir, "", agents, host.live.Load, logw)
 	companionRT.Store(companion)
+	boards.SetExecutionReleased(func(replyID string) {
+		if d := host.live.Load(); d != nil {
+			d.PokeAnswerCheck(replyID)
+		}
+	})
 	boards.SetChanged(func(root, key string) {
 		if d := host.live.Load(); d != nil {
 			d.InvalidateBoardAudit(wsmailbox.ReplyID(key))
@@ -438,10 +443,11 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		Proxy:              host,
 		Pprof:              wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv)),
 		// User-curated, so beside the config file rather than in the cache.
-		WorkspacesFile: wsdashboard.WorkspacesFilePath(configPath),
-		Sessions:       sessions,
-		SessionKeys:    records,
-		Config:         settings,
+		WorkspacesFile:       wsdashboard.WorkspacesFilePath(configPath),
+		BoardExecutionActive: boards.ExecutionActiveForReplyID,
+		Sessions:             sessions,
+		SessionKeys:          records,
+		Config:               settings,
 		// Warmed after a post-boot delay, then closed by the daemon.
 		RationaleCache: rationaleCache,
 		Worktrees:      sessions,
