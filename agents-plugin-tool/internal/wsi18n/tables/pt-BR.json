@@ -8831,5 +8831,13 @@
   "js.extchat.mail_trim_run": "Remover cópias locais",
   "js.extchat.mail_trim_running": "Removendo…",
   "js.extchat.mail_unread": "Não lida",
-  "js.extchat.mail_unstar": "Remover estrela"
+  "js.extchat.mail_unstar": "Remover estrela",
+  "js.workflow_mode.banner.title": "Modo de fluxo de trabalho alterado",
+  "js.workflow_mode.banner.body": "Esta sessão ainda está fixada em {0}. Compacte e aplique para mudar para {1}.",
+  "js.workflow_mode.banner.apply": "Compactar e aplicar",
+  "js.workflow_mode.banner.applying": "Compactando…",
+  "js.workflow_mode.banner.later": "Mais tarde",
+  "js.workflow_mode.banner.conflict_mismatch": "O modo de fluxo de trabalho mudou novamente. Atualizando o modo de destino.",
+  "js.workflow_mode.banner.conflict_busy": "A sessão está ocupada com outra compactação. Tente novamente quando terminar.",
+  "js.workflow_mode.banner.conflict_generic": "Não foi possível aplicar o modo de fluxo de trabalho agora. Atualizando o estado da sessão."
 }

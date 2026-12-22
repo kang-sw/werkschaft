@@ -389,6 +389,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	}
 	if settings != nil {
 		settings.HarnessInstructionsChanged = agents.HarnessInstructionsChanged
+		settings.WorkflowModeChanged = agents.RefreshWorkflowModes
 		settings.HarnessInstructionHarnesses = func() []string {
 			var names []string
 			for name := range agents.BackendRegistrations() {

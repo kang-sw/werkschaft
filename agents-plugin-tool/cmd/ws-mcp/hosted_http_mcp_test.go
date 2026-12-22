@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -49,12 +51,31 @@ func TestHostedWorkerOverHTTPSeesOnlyItsProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
+	// A genuine hosted worker, as the runner stamps it at launch
+	// (runner_process.go: WS_MCP_ALLOWED_TOOLS beside
+	// WS_MCP_AGENT_SESSION_KEY and the permission level, with blank Pi
+	// credentials)
+	// and as token resolution binds it (ProxyHello.Conversation is the
+	// worker record's reply ID). Without the worker session key the
+	// connection resolves as standalone instead, and the configured
+	// plain-folder vanilla fallback hides the profile's tickets.query.
+	// Mint the key under the hello's own cache home so the server's
+	// session lookup finds the same store the launcher wrote.
+	cacheHome, configHome := t.TempDir(), t.TempDir()
+	t.Setenv("WS_CACHE_HOME", cacheHome)
+	t.Setenv("WS_CONFIG_HOME", configHome)
+	workerKey, err := mcp.NewAgentKeyStore().Mint(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	agents := &httpTokenAgents{token: "worker-session-token", void: make(chan struct{}), hello: wsdashboard.ProxyHello{
-		Protocol: wsdashboard.ProxyProtocol, Mode: wsdashboard.ProxyModeMCP, Conversation: "worker-session", Cwd: root, ProjectRoot: root,
-		OwnerPID: os.Getpid(), Harness: "claude", Version: "0.50.2",
+		Protocol: wsdashboard.ProxyProtocol, Mode: wsdashboard.ProxyModeMCP, Cwd: root, ProjectRoot: root,
+		Conversation: wsmailbox.ReplyID(workerKey),
+		OwnerPID:     os.Getpid(), Harness: "claude", Version: "0.50.2",
 		Env: map[string]string{
-			"WS_CACHE_HOME": t.TempDir(), "WS_CONFIG_HOME": t.TempDir(), wsrsrc.EnvRsrcRoot: rsrc,
+			"WS_CACHE_HOME": cacheHome, "WS_CONFIG_HOME": configHome, wsrsrc.EnvRsrcRoot: rsrc,
 			"WS_MCP_NO_DASHBOARD": "1", "WS_MCP_ALLOWED_TOOLS": "tickets.query",
+			wsagent.EnvAgentSessionKey: workerKey, wsagent.EnvPermissionLevel: "",
 			wsagent.EnvPiToken: "", wsagent.EnvPiEndpoint: "",
 		},
 	}}

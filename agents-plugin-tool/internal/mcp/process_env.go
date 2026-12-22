@@ -86,11 +86,14 @@ type ServerOptions struct {
 	LeadDelegationGate *LeadDelegationGate
 
 	// WorkflowMode is a trusted explicit pin for the connection's workflow
-	// mode. A valid id (wsflowmode.ModeWSFlow or ModeVanilla) wins verbatim
-	// on every surface; empty leaves capture to the first workflowMode()
-	// read (see planWorkflowMode): true hosted, worker, and synthetic
-	// render connections keep the wsflow default, while standalone
-	// servers resolve the scoped workflow.mode once.
+	// mode: daemon token resolution (ProxyHello.WorkflowMode), a launch
+	// capture threaded through a render callback, or a test. A valid id
+	// (wsflowmode.ModeWSFlow or ModeVanilla) wins verbatim on every
+	// surface; empty leaves capture to the first workflowMode() read
+	// (see planWorkflowMode): true hosted, worker, and synthetic render
+	// connections keep the wsflow default (a hiding launch env still
+	// narrows), while standalone servers resolve the scoped
+	// workflow.mode once. Never populated from wire or tool input.
 	WorkflowMode wsflowmode.ModeID
 	// Root is the repository root the server resolves tool roots from.
 	Root string

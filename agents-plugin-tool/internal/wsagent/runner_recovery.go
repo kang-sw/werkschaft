@@ -427,6 +427,16 @@ func (c *conv) restartProcess() error {
 			c.r.notify(c.rec.ReplyID, c.rec.Root)
 			return err
 		}
+		if c.workflowModeStagedStamp != nil {
+			// A deferred workflow-mode rotation owns this restart: its
+			// stamp is not yet checked-published, so held input must
+			// not be kicked (or announced) into the replacement
+			// process yet. The rotation owner kicks and notifies only
+			// after publication succeeds; on failure it retires the
+			// replacement and the input stays held. Restarts without
+			// a staged stamp keep the immediate kick below.
+			return nil
+		}
 		c.kick()
 		if !c.turn {
 			c.armIdle()

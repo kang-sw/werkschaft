@@ -8831,5 +8831,13 @@
   "js.extchat.mail_trim_run": "删除本地副本",
   "js.extchat.mail_trim_running": "正在删除…",
   "js.extchat.mail_unread": "未读",
-  "js.extchat.mail_unstar": "取消星标"
+  "js.extchat.mail_unstar": "取消星标",
+  "js.workflow_mode.banner.title": "工作流模式已更改",
+  "js.workflow_mode.banner.body": "当前会话仍固定在 {0}。压缩并应用即可切换到 {1}。",
+  "js.workflow_mode.banner.apply": "压缩并应用",
+  "js.workflow_mode.banner.applying": "正在压缩…",
+  "js.workflow_mode.banner.later": "稍后",
+  "js.workflow_mode.banner.conflict_mismatch": "工作流模式已再次更改。正在刷新目标模式。",
+  "js.workflow_mode.banner.conflict_busy": "当前会话正在执行另一项压缩。请在完成后重试。",
+  "js.workflow_mode.banner.conflict_generic": "暂时无法应用工作流模式。正在刷新会话状态。"
 }

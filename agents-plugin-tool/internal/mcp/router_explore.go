@@ -76,6 +76,13 @@ func (s *Server) routerExploreActive() bool {
 // Never delegate exploration from a private request. The persistent
 // executor's nested explorer has its own, broader capabilities.
 func (s *Server) routerTool(name string) bool {
+	// Deny-only workflow gate first: a captured hiding mode (the launch
+	// env stamp on a silent worker, or a trusted pin) removes the
+	// software-workflow tools from this worker's surface even though the
+	// static router list names them, so discovery and call agree.
+	if s.workflowMode().HidesTool(name) {
+		return false
+	}
 	if s.routerBoard != nil {
 		if name == "whiteboard.update" && s.routerBoard.route.readOnly {
 			return false

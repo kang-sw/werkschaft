@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
 // workflowModeTestEnv builds a connection environment with isolated config
@@ -495,4 +496,60 @@ func TestWorkflowModeCaptureDirectEditsAndMalformedFallback(t *testing.T) {
 	badPlain := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Env: env})
 	defer badPlain.Close()
 	wantMode(t, badPlain, wsflowmode.ModeVanilla)
+}
+
+// stampedRecordReader serves one stamped record by reply id, standing
+// in for the runner's in-memory record store.
+type stampedRecordReader struct{ rec wsagent.Record }
+
+func (s stampedRecordReader) RecordByReplyID(id string) (wsagent.Record, bool) {
+	if id == s.rec.ReplyID {
+		return s.rec, true
+	}
+	return wsagent.Record{}, false
+}
+
+func stampedWorkflowRecord(t *testing.T, replyID, applied, bindingReply string) wsagent.Record {
+	t.Helper()
+	raw := []byte(`{"reply_id":"` + replyID + `","backend":"claude","holder_id":"holder-1",` +
+		`"workflow_mode_applied":"` + applied + `",` +
+		`"workflow_mode_binding":{"reply_id":"` + bindingReply + `","backend":"claude","holder_id":"holder-1"}}`)
+	var rec wsagent.Record
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+// TestWorkflowModeHostedRenderFallsBackToStampedRecord: an unpinned
+// render binds to the rendered conversation's validated launch stamp;
+// an untrusted binding falls back to the wsflow baseline, never the
+// claimed mode.
+func TestWorkflowModeHostedRenderFallsBackToStampedRecord(t *testing.T) {
+	t.Parallel()
+	env, _, _ := workflowModeTestEnv(t)
+	root := t.TempDir()
+	base := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	defer base.Close()
+	key, err := base.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replyID := wsmailbox.ReplyID(key)
+
+	renderWith := func(rec wsagent.Record) *Server {
+		t.Helper()
+		s, release, err := hostedRenderServer(env, root, HostedRender{
+			Harness: "claude", Conversation: replyID, Records: stampedRecordReader{rec: rec},
+		}, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(release)
+		return s
+	}
+
+	wantMode(t, renderWith(stampedWorkflowRecord(t, replyID, "vanilla", replyID)), wsflowmode.ModeVanilla)
+	wantMode(t, renderWith(stampedWorkflowRecord(t, replyID, "vanilla", "someone-else")), wsflowmode.ModeWSFlow)
+	wantMode(t, renderWith(stampedWorkflowRecord(t, replyID, "wsflow", replyID)), wsflowmode.ModeWSFlow)
 }

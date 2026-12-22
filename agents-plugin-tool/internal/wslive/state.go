@@ -317,6 +317,13 @@ type State struct {
 	// host is what a host that runs the harness itself reports (SetHost);
 	// an adapter's reset keeps it.
 	host *Host
+	// workflowModeApplied/Effective/Stale/Fallback mirror the hosted
+	// lead's launch-pin projection (SetWorkflowMode); Snapshot copies
+	// them verbatim. Zero for adapter-fed and non-lead sessions.
+	workflowModeApplied   string
+	workflowModeEffective string
+	workflowModeStale     bool
+	workflowModeFallback  bool
 	// batchesEnded counts the tool batches finished so far, the lead's and
 	// every subagent's (BatchesEnded).
 	batchesEnded uint64
@@ -395,6 +402,22 @@ func NewState(sessionKey string) *State {
 	st.scrub.add(sessionKey)
 	st.lead.phase = PhaseIdle
 	return st
+}
+
+// SetWorkflowMode installs the hosted lead's launch-pin projection:
+// the applied (launch) mode, the live effective mode, their mismatch,
+// and the plain-folder fallback flag. It reports whether the projection
+// changed. The caller owns the values; the runner refreshes them only
+// at cold boundaries (launch, rejoin, rotation settlement, config
+// writes), never on the streaming hot path.
+func (st *State) SetWorkflowMode(applied, effective string, stale, fallback bool) bool {
+	if st.workflowModeApplied == applied && st.workflowModeEffective == effective &&
+		st.workflowModeStale == stale && st.workflowModeFallback == fallback {
+		return false
+	}
+	st.workflowModeApplied, st.workflowModeEffective = applied, effective
+	st.workflowModeStale, st.workflowModeFallback = stale, fallback
+	return true
 }
 
 // BatchesEnded counts the tool batches finished so far, the lead's and

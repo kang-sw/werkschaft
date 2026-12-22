@@ -8831,5 +8831,13 @@
   "js.extchat.mail_trim_run": "Удалить локальные копии",
   "js.extchat.mail_trim_running": "Удаление…",
   "js.extchat.mail_unread": "Не прочитано",
-  "js.extchat.mail_unstar": "Убрать звезду"
+  "js.extchat.mail_unstar": "Убрать звезду",
+  "js.workflow_mode.banner.title": "Режим рабочего процесса изменён",
+  "js.workflow_mode.banner.body": "Эта сессия всё ещё закреплена за режимом {0}. Выполните сжатие и примените, чтобы переключиться на {1}.",
+  "js.workflow_mode.banner.apply": "Сжать и применить",
+  "js.workflow_mode.banner.applying": "Сжатие…",
+  "js.workflow_mode.banner.later": "Позже",
+  "js.workflow_mode.banner.conflict_mismatch": "Режим рабочего процесса снова изменился. Обновление целевого режима.",
+  "js.workflow_mode.banner.conflict_busy": "Сессия занята другим сжатием. Повторите попытку после его завершения.",
+  "js.workflow_mode.banner.conflict_generic": "Не удалось применить режим рабочего процесса прямо сейчас. Обновление состояния сессии."
 }

@@ -493,6 +493,8 @@ func (st *State) SeedFinished(prev Snapshot) {
 	if prev.ReplyID != st.replyID {
 		return
 	}
+	st.workflowModeApplied, st.workflowModeEffective = prev.WorkflowModeApplied, prev.WorkflowModeEffective
+	st.workflowModeStale, st.workflowModeFallback = prev.WorkflowModeStale, prev.WorkflowModeFallback
 	for _, p := range prev.Agents {
 		if p.Status != StatusDone && p.Status != StatusFailed {
 			continue
@@ -563,11 +565,15 @@ func (st *State) SeedFinished(prev Snapshot) {
 // (ObservedEvidence). Everything else is the caller's own copy.
 func (st *State) Snapshot(now int64) Snapshot {
 	snap := Snapshot{
-		SchemaVersion: SchemaVersion,
-		ReplyID:       st.replyID,
-		Adapter:       st.adapter,
-		UpdatedAt:     now,
-		HeartbeatMs:   HeartbeatInterval.Milliseconds(),
+		SchemaVersion:         SchemaVersion,
+		ReplyID:               st.replyID,
+		Adapter:               st.adapter,
+		UpdatedAt:             now,
+		HeartbeatMs:           HeartbeatInterval.Milliseconds(),
+		WorkflowModeApplied:   st.workflowModeApplied,
+		WorkflowModeEffective: st.workflowModeEffective,
+		WorkflowModeStale:     st.workflowModeStale,
+		WorkflowModeFallback:  st.workflowModeFallback,
 		Lead: Lead{
 			Observed:         st.observed[""],
 			LastTurnOutput:   cloneObservation(st.lastTurnOutput),

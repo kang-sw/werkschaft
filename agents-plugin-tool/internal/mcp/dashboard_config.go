@@ -25,6 +25,9 @@ func (s *Server) writeScalarTune(resolver *wsconfig.Resolver, opts wsconfig.Opti
 
 func (s *Server) notifyScalarTune(key string, opts wsconfig.Options) {
 	notifyCompactionTune(key)
+	if key == wsconfig.ItemWorkflowMode {
+		s.refreshAgentWorkflowModes()
+	}
 	if key == wsconfig.ItemWorkflowLang {
 		s.refreshAgentAmbient()
 	}

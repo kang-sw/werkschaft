@@ -50,22 +50,31 @@ func (r *Runner) callerWorkflowMode(caller AgentCaller) string {
 	if id := effectiveParentWorkflowMode(caller); id != "" {
 		return string(id)
 	}
+	return string(r.scopedWorkflowMode(caller.Config, caller.PolicyKey).EffectiveID)
+}
+
+// scopedWorkflowMode is the fresh layered walk both discovery and a
+// fresh launch capture share: session > project > repo > global >
+// builtin for cfg's anchors and sessionKey, then the registry
+// plain-folder fallback. A read error continues without that layer
+// (builtin floor) instead of failing the caller.
+func (r *Runner) scopedWorkflowMode(cfg wsconfig.Options, sessionKey string) wsflowmode.ResolvedMode {
 	sessionReader, _ := r.opts.Keys.(wsconfig.SessionReader)
-	resolver := wsconfig.NewResolver(caller.Config, nil, sessionReader, nil)
+	resolver := wsconfig.NewResolver(cfg, nil, sessionReader, nil)
 	configured, scope := "", string(wsconfig.ScopeBuiltin)
-	if value, err := resolver.Get(caller.PolicyKey, wsconfig.ItemWorkflowMode); err == nil {
+	if value, err := resolver.Get(sessionKey, wsconfig.ItemWorkflowMode); err == nil {
 		configured, scope = strings.TrimSpace(value.Value), string(value.Scope)
 	}
 	resolved := wsflowmode.Resolve(configured, scope, false)
 	spec, ok := wsflowmode.Get(resolved.EffectiveID)
 	if !ok || !spec.RequiresGit || spec.FallbackMode == "" {
-		return string(resolved.EffectiveID)
+		return resolved
 	}
-	candidate := workflowModeWorkspaceRoot(caller.Config)
-	if candidate == "" || !wsstate.IsPlainFolder(caller.Config.Env, candidate) {
-		return string(resolved.EffectiveID)
+	candidate := workflowModeWorkspaceRoot(cfg)
+	if candidate == "" || !wsstate.IsPlainFolder(cfg.Env, candidate) {
+		return resolved
 	}
-	return string(wsflowmode.Resolve(configured, scope, true).EffectiveID)
+	return wsflowmode.Resolve(configured, scope, true)
 }
 
 // workflowModeWorkspaceRoot is the workspace caller's config scopes are

@@ -83,7 +83,7 @@ func (p *pageRoute) Admit(record wsinbox.Record) bool {
 			p.router.skipf(c.id, routerStageAdmission, routerSkipAdmissionStale)
 			return
 		}
-		lead, live := r.routerLead(c.id)
+		lead, _, live := r.routerLead(c.id)
 		if !live || lead.OpenGen != p.gen || r.resident(c.id) != c {
 			p.router.skipf(c.id, routerStageAdmission, routerSkipAdmissionStale)
 			return

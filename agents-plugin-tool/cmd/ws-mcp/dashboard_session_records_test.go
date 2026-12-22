@@ -162,8 +162,16 @@ func TestDaemonSessionRecordsRenderAndStandaloneConstruction(t *testing.T) {
 	if !strings.Contains(source, "r.SessionRecords = companion.sessionRecords") {
 		t.Fatal("render lost daemon cache")
 	}
-	if strings.Count(source, "render(backends[") != 8 {
+	if strings.Count(source, "render(backends[") != 9 {
 		t.Fatal("a hosted renderer bypasses the shared capture")
+	}
+	// The workflow-mode manual callback is the ninth shared-capture user:
+	// it must take the captured mode through the same render() capture.
+	if !strings.Contains(source, "LeadManualWithMode: func(backend, dir, key string, mode wsflowmode.ModeID)") {
+		t.Fatal("lead manual callback lost its captured workflow mode")
+	}
+	if !strings.Contains(source, "return renderLeadManualWithMode(withConversation(render(backends[backend]), key), dir, key, mode)") {
+		t.Fatal("mode-aware lead manual bypasses the shared capture or drops the captured mode")
 	}
 	if !strings.Contains(source, "return renderHostedLeadStartState(render(backends[backend]), dir, key)") {
 		t.Fatal("first-turn renderer bypasses the backend's shared capture")

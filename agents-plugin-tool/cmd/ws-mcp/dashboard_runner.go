@@ -9,6 +9,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -154,6 +155,9 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		LeadManual: func(backend, dir, key string) (string, error) {
 			return renderLeadManual(withConversation(render(backends[backend]), key), dir, key)
 		},
+		LeadManualWithMode: func(backend, dir, key string, mode wsflowmode.ModeID) (string, error) {
+			return renderLeadManualWithMode(withConversation(render(backends[backend]), key), dir, key, mode)
+		},
 		WorkerNotes: workerNotesHook(notes),
 		WorkerDirectTools: func(backend, dir, key string, allowed []string, permission wsagent.PermissionLevel, forwards bool, exposure wsagent.WorkerToolExposure) ([]string, error) {
 			projection := render(backends[backend])
@@ -166,7 +170,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		WorkerToolCatalog: func(backend, dir, key string, allowedTools []string, permission wsagent.PermissionLevel, workerForwards bool) (string, error) {
 			return renderWorkerToolCatalog(withConversation(render(backends[backend]), key), dir, key, allowedTools, permission, workerForwards)
 		},
-		LeadNativeAutoAllowedTools: func(backend, root, key string, rec wsagent.Record) ([]string, error) {
+		LeadNativeAutoAllowedToolsWithMode: func(backend, root, key string, rec wsagent.Record, mode wsflowmode.ModeID) ([]string, error) {
 			env, err := hostedRenderEnv(root)
 			if err != nil {
 				return nil, err
@@ -174,6 +178,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 			hello := wsdashboard.ProxyHello{
 				Cwd: root, ProjectRoot: rec.Root, Env: map[string]string{}, Harness: backend,
 				Conversation: rec.ReplyID, ConvHistoryAccess: rec.ConvHistoryAccess,
+				WorkflowMode:           mode,
 				DashboardControlAccess: rec.DashboardControlAccess,
 				ComputerUseAccess:      rec.ComputerUseAccess, ExtChatAccess: rec.ExtChatAccess,
 				FileWrites: &wsfs.FileWriteSession{Root: rec.Root, Cwd: root, Authority: wsfs.AuthorityWorkdirWrite},
@@ -197,6 +202,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 				AgentBackends: runner, CallerBinding: runner, Agents: runner,
 				Conversation: rec.ReplyID, ExecCutover: hello.ExecCutover,
 				NativeReadsRemoved: hello.NativeReadsRemoved, FileWrites: hello.FileWrites,
+				WorkflowMode: mode,
 			}
 			if companion.nativeAutoOptions != nil {
 				opts = companion.nativeAutoOptions(callerHello(hello))

@@ -9,6 +9,21 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
+// compactionRestoreNote returns the compact-note form of a checkpoint
+// body: a lazy compaction-restore marker prefix when a RestoreBundle
+// provider exists (renderPendingNote resolves it to a fresh bundle,
+// catalog included, at send time), or the bare body when none does
+// (the no-bundle fallback delivers the prose as-is). Any marker
+// already on the body is normalized away first so the prose appears
+// exactly once.
+func (c *conv) compactionRestoreNote(body string) string {
+	body = strings.TrimSpace(strings.TrimPrefix(body, compactionRestoreMarker))
+	if c.r == nil || c.r.opts.RestoreBundle == nil {
+		return body
+	}
+	return compactionRestoreMarker + body
+}
+
 // renderPendingNote resolves the marker at the last possible point before a
 // send. The marker stays in compactNote until that send succeeds, so a failed
 // send retries with newly read state.

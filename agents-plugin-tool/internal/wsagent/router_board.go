@@ -53,7 +53,7 @@ func (r *Runner) boardTranscriptOwns(c *conv, key, id string) bool {
 	if r.opts.BoardRouter == nil || IsRouterExploreKey(key) {
 		return false
 	}
-	lead, ok := r.routerLead(id)
+	lead, _, ok := r.routerLead(id)
 	if !ok || !lead.BoardSidecarEnabled || lead.BoardSidecarKey != key || r.isChildRecord(lead) ||
 		!r.opts.BoardRouter.BoundBoardSidecar(lead.WSKey, key) {
 		return false
@@ -189,7 +189,7 @@ func (b *boardRoute) unpin() {
 func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly bool) func() {
 	c, id := b.lead, b.card.ID
 	r := c.r
-	lead, live := r.routerLead(c.id)
+	lead, _, live := r.routerLead(c.id)
 	if !live || !b.matches(lead) {
 		u.skipf(c.id, routerStageAdmission, routerSkipAdmissionStale)
 		return nil
@@ -268,7 +268,7 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 		u.skipf(c.id, routerStageAdmission, routerSkipAdmissionStale)
 		return nil
 	}
-	lead, live = r.routerLead(c.id)
+	lead, _, live = r.routerLead(c.id)
 	if !live || !b.matches(lead) || r.userRouter.Load() != u {
 		u.skipf(c.id, routerStageAdmission, routerSkipAdmissionStale)
 		return nil
@@ -327,13 +327,27 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 func (b *boardRoute) run(spec SpawnSpec) TurnResult {
 	c := b.lead
 	r := c.r
-	lead, ok := r.routerLead(c.id)
+	lead, proj, ok := r.routerLead(c.id)
 	if !ok || !b.matches(lead) {
 		return TurnResult{Status: TurnInterrupted, Error: "whiteboard request interrupted"}
 	}
 	prompt := b.execution.Prompt()
 	if strings.TrimSpace(prompt) == "" {
 		return TurnResult{Status: TurnFailed, Error: "missing whiteboard executor prompt"}
+	}
+	// The spec was built at admission; a lead rotation (or a first
+	// launch stamping the mode a never-started lead's allocation
+	// propagated from RAM) since then must stamp its mode onto this
+	// launch, never the captured one. Rebuild so the private executor
+	// launches under the lead's current settled restriction (profile,
+	// env, and filtered tool list) — validated stamp, RAM effective
+	// for a never-started lead, wsflow baseline for a legacy one.
+	if !sameWorkflowRestriction(spec.parentWorkflowMode, routerLeadWorkflowMode(lead, proj)) {
+		fresh, err := r.boardWorkerSpec(lead)
+		if err != nil {
+			return TurnResult{Status: TurnFailed, Error: "could not launch whiteboard executor"}
+		}
+		spec = fresh
 	}
 	spec.silent.board = b
 	id, receipt, err := r.spawnRouterWorker(spec, prompt, make(chan TurnResult, 1))
