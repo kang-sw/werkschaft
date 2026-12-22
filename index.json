@@ -467,7 +467,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-22T14:44:22Z"
+        "touched_at": "2026-12-22T14:44:52Z",
+        "impl": {
+          "branch": "impl/develop/relax-props-stool"
+        }
       }
     },
     "261222-feat-v056-agy-mcp-alias-stability-and-mux-defaults": {
