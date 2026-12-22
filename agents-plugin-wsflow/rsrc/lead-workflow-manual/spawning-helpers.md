@@ -1,6 +1,3 @@
----
-# Seam: hosted-only blocks below are wsflow-only; the other lines are the shared block.
----
 ### Spawning helpers
 
 - Use **Bundled launch** `ops-runner[:<size>]` for commands and `prose-writer[:<size>]` for reader prose, passing `authority: "workdir-write"` explicitly (including fallback and native host permissions); keep code on implementation playbooks.
