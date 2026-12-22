@@ -99,6 +99,74 @@ func TestRationaleQueryDispatchMapsArguments(t *testing.T) {
 	}
 }
 
+// TestRationaleQueryIncludeMergesDispatch exercises the include_merges
+// argument mapping at the MCP boundary against a real merge commit: the
+// paths-mode default excludes the merge (with the re-query hint), an
+// explicit true includes it, an explicit false excludes it in query mode,
+// and a non-bool value is rejected.
+func TestRationaleQueryIncludeMergesDispatch(t *testing.T) {
+	useLeadProfile(t)
+	root := t.TempDir()
+	initGit(t, root)
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	commitDated(t, root, "2026-01-01", "seed\n\n## AI Context\n- seedrationale token\n",
+		map[string]string{"svc/handler.go": "package svc\n\n// v1\n"})
+	branch := headBranch(t, root)
+	runGit(t, root, "checkout", "-b", "feature-merge-fixture")
+	commitDated(t, root, "2026-01-02", "branch\n\n## AI Context\n- branchrationale token\n",
+		map[string]string{"svc/handler.go": "package svc\n\n// v2\n"})
+	runGit(t, root, "checkout", branch)
+	t.Setenv("GIT_AUTHOR_DATE", "2026-01-03T00:00:00")
+	t.Setenv("GIT_COMMITTER_DATE", "2026-01-03T00:00:00")
+	runGit(t, root, "merge", "--no-ff", "-m", "merge feature\n\n## AI Context\n- mergerationale token\n", "feature-merge-fixture")
+
+	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
+	key, err := server.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatalf("mint key: %v", err)
+	}
+	call := func(id int, args map[string]any) string {
+		t.Helper()
+		return toolText(t, callToolOnce(t, server, id, "rationale.query", args))
+	}
+
+	// Paths mode default: merge excluded, hint shown, branch commit visible.
+	def := call(2, map[string]any{"session_key": key, "paths": []any{"svc"}})
+	if strings.Contains(def, "mergerationale") {
+		t.Fatalf("paths default included the merge commit:\n%s", def)
+	}
+	if !strings.Contains(def, "branchrationale") {
+		t.Fatalf("paths default lost the regular branch commit:\n%s", def)
+	}
+	if !strings.Contains(def, "1 merge commits excluded; re-query with include_merges: true") {
+		t.Fatalf("paths default missing merge hint:\n%s", def)
+	}
+
+	// Explicit true with paths: merge included, no hint.
+	inc := call(3, map[string]any{"session_key": key, "paths": []any{"svc"}, "include_merges": true})
+	if !strings.Contains(inc, "mergerationale") {
+		t.Fatalf("include_merges:true did not surface the merge commit:\n%s", inc)
+	}
+	if strings.Contains(inc, "merge commits excluded") {
+		t.Fatalf("include_merges:true still emitted the exclusion hint:\n%s", inc)
+	}
+
+	// Explicit false in query mode: merge excluded.
+	exc := call(4, map[string]any{"session_key": key, "query": "mergerationale", "include_merges": false})
+	if strings.Contains(exc, "mergerationale token") {
+		t.Fatalf("include_merges:false kept the merge commit:\n%s", exc)
+	}
+
+	// Non-bool include_merges is rejected.
+	badLine := callToolOnce(t, server, 5, "rationale.query", map[string]any{
+		"session_key": key, "include_merges": "yes",
+	})
+	if !toolIsError(t, badLine) {
+		t.Fatalf("include_merges:string was not rejected: %s", badLine)
+	}
+}
+
 // commitDated stages files and commits them at a given author/committer date
 // (YYYY-MM-DD), returning the new commit's short hash. wsrationale's own
 // commitFixture helper lives in an unexported package, so the dispatch tests

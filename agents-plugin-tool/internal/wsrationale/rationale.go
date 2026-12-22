@@ -299,6 +299,56 @@ func effectiveDetail(detail string) string {
 	return DetailCompact
 }
 
+// effectiveIncludeMerges resolves the merge policy: an explicit *bool wins;
+// otherwise paths modes (even combined with query/since/kinds) exclude merges
+// and every other mode (query-only, site, pickaxe, unscoped) includes them.
+func effectiveIncludeMerges(opts Options) bool {
+	if opts.IncludeMerges != nil {
+		return *opts.IncludeMerges
+	}
+	return len(opts.Paths) == 0
+}
+
+// isMergeRecord reports whether a record comes from a merge commit
+// (parent_count >= 2 from the git header). Ticket records carry 0.
+func isMergeRecord(rec Record) bool {
+	return rec.ParentCount >= 2
+}
+
+// partitionMergeRecords stably partitions records into non-merge records
+// first, then merge records, preserving relative order within each part.
+// It returns a copy so callers' record slices (and their seq/rank indexes)
+// are never reordered in place.
+func partitionMergeRecords(records []Record) []Record {
+	if len(records) == 0 {
+		return records
+	}
+	out := make([]Record, 0, len(records))
+	for _, rec := range records {
+		if !isMergeRecord(rec) {
+			out = append(out, rec)
+		}
+	}
+	for _, rec := range records {
+		if isMergeRecord(rec) {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+// mergeExcludedNote is the Result.Omitted hint emitted when the merge
+// policy excluded at least one distinct merge commit.
+func mergeExcludedNote(count int) string {
+	return fmt.Sprintf("%d merge commits excluded; re-query with include_merges: true", count)
+}
+
+// isMergeExcludedNote recognizes mergeExcludedNote notes so byte-budget
+// floors can preserve the count and re-query hint instead of dropping them.
+func isMergeExcludedNote(note string) bool {
+	return strings.Contains(note, "merge commits excluded")
+}
+
 // scanSince preserves historical inputs that can affect surviving records:
 // ticket path inheritance and corpus-wide BM25 statistics. Thread linking and
 // title/status come from each surviving record and need no historical commits.
@@ -547,6 +597,8 @@ func assemblePage(ctx context.Context, records []Record, opts Options, since, un
 	kinds := kindSet(opts.Kinds)
 	stemFilter := stringSet(opts.Stems)
 	compiledPaths := compileGlobs(opts.Paths)
+	includeMerges := effectiveIncludeMerges(opts)
+	var excludedMerges map[string]bool
 
 	// Filter. The before cursor is a candidate filter in both orders, so it
 	// applies before ranking and limit never counts records it discards.
@@ -589,6 +641,18 @@ func assemblePage(ctx context.Context, records []Record, opts Options, since, un
 			if rec.Score == 0 {
 				continue
 			}
+		}
+		// Merge policy runs last, after every other candidate filter
+		// (kinds, dates, before cursor, stems, paths, query score) over the
+		// original BM25 corpus, so the hint counts distinct merge commits
+		// that would otherwise have survived this query. Excluding here
+		// keeps merges out of pageLen slots and the next_before cursor.
+		if !includeMerges && isMergeRecord(rec) {
+			if excludedMerges == nil {
+				excludedMerges = map[string]bool{}
+			}
+			excludedMerges[rec.Hash] = true
+			continue
 		}
 		candidates = append(candidates, rec)
 	}
@@ -639,6 +703,9 @@ func assemblePage(ctx context.Context, records []Record, opts Options, since, un
 		if order == "time" {
 			res.NextBefore = cursorOf(page[n-1])
 		}
+	}
+	if len(excludedMerges) > 0 {
+		res.Omitted = append(res.Omitted, mergeExcludedNote(len(excludedMerges)))
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
@@ -794,6 +861,9 @@ func groupThreads(records []Record, order string, primaries map[string]string, p
 	for _, key := range keysInOrder {
 		th := index[key]
 		sortRecords(th.Records, "time") // within a thread, always date descending
+		// Presentation demotes merges within the thread only; thread order
+		// and each record's seq (global page/cursor order) are unchanged.
+		th.Records = partitionMergeRecords(th.Records)
 		th.Paths = unionPaths(th.Records, pathGlobs)
 		threads = append(threads, *th)
 	}

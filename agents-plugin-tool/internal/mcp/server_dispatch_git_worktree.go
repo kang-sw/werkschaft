@@ -163,25 +163,36 @@ func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, a
 		}
 	}
 
+	if value, present := args["include_merges"]; present && value != nil {
+		if _, ok := value.(bool); !ok {
+			return toolTextResponse(id, "", fmt.Errorf("include_merges must be a bool; got %s", jsonValueTypeName(value)))
+		}
+	}
+
 	root, err := s.resolveToolRoot(args, meta)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	var includeMerges *bool
+	if b, ok := args["include_merges"].(bool); ok {
+		includeMerges = &b
+	}
 	opts := wsrationale.Options{
-		Before:      optString(args["before"]),
-		Detail:      optString(args["detail"]),
-		Query:       optString(args["query"]),
-		Paths:       stringList(args["paths"]),
-		Site:        optString(args["site"]),
-		Occurrence:  intFromArgument(args["occurrence"], 0),
-		Pickaxe:     optString(args["pickaxe"]),
-		Since:       optString(args["since"]),
-		Until:       optString(args["until"]),
-		Stems:       stringList(args["stems"]),
-		ExcludeStem: optString(args["exclude_stem"]),
-		Kinds:       stringList(args["kinds"]),
-		Order:       optString(args["order"]),
-		Limit:       intFromArgument(args["limit"], 0),
+		Before:        optString(args["before"]),
+		Detail:        optString(args["detail"]),
+		Query:         optString(args["query"]),
+		Paths:         stringList(args["paths"]),
+		Site:          optString(args["site"]),
+		Occurrence:    intFromArgument(args["occurrence"], 0),
+		Pickaxe:       optString(args["pickaxe"]),
+		Since:         optString(args["since"]),
+		Until:         optString(args["until"]),
+		Stems:         stringList(args["stems"]),
+		ExcludeStem:   optString(args["exclude_stem"]),
+		Kinds:         stringList(args["kinds"]),
+		IncludeMerges: includeMerges,
+		Order:         optString(args["order"]),
+		Limit:         intFromArgument(args["limit"], 0),
 	}
 	runner := s.rationaleGitRunner()
 	opts.CommitSource = s.rationaleCommitSource(runner)
