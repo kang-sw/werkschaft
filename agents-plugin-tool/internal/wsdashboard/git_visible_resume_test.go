@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -133,7 +134,7 @@ func TestVisibilitySessionGitDisplayReconnectRetainsWithoutRespawn(t *testing.T)
 		t.Fatalf("fixture project did not resolve: %+v", id)
 	}
 	clock := &gitRetentionClock{now: time.Unix(1700000000, 0)}
-	timers := newGitRetentionTimer()
+	timers := newFakeGit()
 	f.d.git.gap = 0
 	f.d.git.now = clock.Now
 	f.d.git.after = timers.after
@@ -174,10 +175,26 @@ func TestVisibilitySessionGitDisplayReconnectRetainsWithoutRespawn(t *testing.T)
 	}
 	waitRetentionIdle(t, f.d.git, 1)
 
-	// Ordinary display=1 reconnect to the same worktree: probe runs, the
+	if code, _, body := fetchFragment(t, http.MethodGet, f.base+"/s/boardsession/fragment?frame=1&regions=git"); code != http.StatusOK {
+		t.Fatalf("board fragment = %d: %s", code, body)
+	} else {
+		var answer fragmentAnswer
+		if err := json.Unmarshal([]byte(body), &answer); err != nil {
+			t.Fatal(err)
+		}
+		gitRegion, ok := answer.Regions[regionGit]
+		if !ok || !strings.Contains(gitRegion.HTML, `data-state="ok"`) || !strings.Contains(gitRegion.HTML, `data-ahead="1"`) {
+			t.Fatalf("board fragment git region = %+v, want retained ok counts", gitRegion)
+		}
+	}
+	if watched(f.d.git) != 0 {
+		t.Fatalf("board fragment acquired git watch: %d", watched(f.d.git))
+	}
+
+	// Ordinary display=1 reconnect to the switched worktree: probe runs, the
 	// unchanged retained gate suppresses the read (timer barrier), and the
 	// retained badge is what the stream serves.
-	second := openWS(t, f.base, "/s/livesession/events?frame=1&display=1", f.base, true)
+	second := openWS(t, f.base, "/s/boardsession/events?frame=1&display=1", f.base, true)
 	if got := recvRetention(t, "reconnect probe", probeEntered); got != id.worktree {
 		t.Fatalf("reconnect probe in %q", got)
 	}

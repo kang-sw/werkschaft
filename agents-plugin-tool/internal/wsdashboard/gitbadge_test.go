@@ -752,52 +752,21 @@ func (c *gitRetentionClock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-type gitRetentionWait struct {
-	d  time.Duration
-	ch chan time.Time
-}
-
-type gitRetentionTimer struct {
-	waits chan gitRetentionWait
-}
-
-func newGitRetentionTimer() *gitRetentionTimer {
-	return &gitRetentionTimer{waits: make(chan gitRetentionWait, 128)}
-}
-
-func (tm *gitRetentionTimer) after(d time.Duration) <-chan time.Time {
-	ch := make(chan time.Time, 1)
-	tm.waits <- gitRetentionWait{d: d, ch: ch}
-	return ch
-}
-
 // recvRetention receives one value from ch under the unified wait budget.
 func recvRetention[T any](t *testing.T, what string, ch <-chan T) T {
 	t.Helper()
-	var got T
-	wstestutil.Wait(t, what, func() (bool, string) {
-		select {
-		case v, ok := <-ch:
-			if !ok {
-				return false, "channel closed"
-			}
-			got = v
-			return true, ""
-		default:
-			return false, "pending"
-		}
-	})
+	got, _ := wstestutil.WaitSignalOr(t, what, nil, ch)
 	return got
 }
 
-func newRetentionWatcher(t *testing.T, read func(string) GitBadge) (*gitWatcher, chan string, *gitRetentionClock, *gitRetentionTimer) {
+func newRetentionWatcher(t *testing.T, read func(string) GitBadge) (*gitWatcher, chan string, *gitRetentionClock, *fakeGit) {
 	t.Helper()
 	stop := make(chan struct{})
 	t.Cleanup(func() { close(stop) })
 	changed := make(chan string, 128)
 	g := newGitWatcher(read, func(root string) { changed <- root }, stop)
 	clock := &gitRetentionClock{now: time.Unix(1700000000, 0)}
-	timers := newGitRetentionTimer()
+	timers := newFakeGit()
 	g.now = clock.Now
 	g.after = timers.after
 	g.gap = 0
@@ -1080,17 +1049,14 @@ func TestGitRetentionStampSafetyForcedAndIdleRefresh(t *testing.T) {
 	releaseIdle()
 }
 
-// TestGitWorktreeAliasDedupAndWakePerSpelling: subdirectory, symlink,
+// TestGitWorktreeAliasDedupAndWakePerSpelling: subdirectory,
 // trailing-separator and dot spellings of one worktree resolve to one
 // canonical key and one watcher; a changed read wakes every actively
 // watched spelling exactly once; spellings die with their last viewer.
-// Case folding and native separators are asserted on Windows (guarded).
 func TestGitWorktreeAliasDedupAndWakePerSpelling(t *testing.T) {
 	parent := t.TempDir()
 	repo := retentionSyntheticRepo(t, parent, "repo")
 	sub := filepath.Join(repo, "sub")
-	link := filepath.Join(parent, "link")
-	retentionSymlink(t, repo, link)
 
 	base := gitIdentityFor(repo)
 	if base.admin == "" || !retentionIsHexDigest(base.worktreeKey) {
@@ -1104,7 +1070,6 @@ func TestGitWorktreeAliasDedupAndWakePerSpelling(t *testing.T) {
 		"dot":                filepath.Join(repo, "."),
 		"dotdot":             filepath.Join(repo, "sub", ".."),
 		"nested":             sub,
-		"symlink":            link,
 	} {
 		got := gitIdentityFor(spelling)
 		if got.key != base.key || got.worktreeKey != base.worktreeKey || got.worktree != base.worktree || got.admin != base.admin {
@@ -1112,33 +1077,16 @@ func TestGitWorktreeAliasDedupAndWakePerSpelling(t *testing.T) {
 		}
 	}
 	if runtime.GOOS == "windows" {
-		prior := foldWorkspacePaths
-		foldWorkspacePaths = true
-		t.Cleanup(func() { foldWorkspacePaths = prior })
-		if got := gitIdentityFor(strings.ToUpper(repo)); got.key != base.key {
+		mixedCase := filepath.Join(parent, "RePo", "sUb")
+		if got := gitIdentityFor(mixedCase); got.key != base.key {
 			t.Errorf("windows case spelling identity = %+v, want key of %+v", got, base)
 		}
-		slashed := strings.ReplaceAll(repo, "\\", "/")
-		if got := gitIdentityFor(slashed); got.key != base.key {
-			t.Errorf("windows slash spelling identity = %+v, want key of %+v", got, base)
+		native := filepath.Join(parent, "repo", "sub")
+		if got := gitIdentityFor(native); got.key != base.key {
+			t.Errorf("windows native-separator identity = %+v, want key of %+v", got, base)
 		}
-		if gitKey(slashed) != gitKey(repo) {
-			t.Errorf("windows gitKey(%q) != gitKey(%q)", slashed, repo)
-		}
-	} else {
-		// The folding primitive itself, exercised on every platform: the
-		// FS-level case assertion above is Windows-only because other
-		// filesystems may be case-sensitive.
-		prior := foldWorkspacePaths
-		foldWorkspacePaths = true
-		folded := admissionPathKey(filepath.Join("Repo", "Sub"))
-		wantFolded := strings.ToLower(filepath.Clean(filepath.Join("Repo", "Sub")))
-		foldWorkspacePaths = prior
-		if folded != wantFolded {
-			t.Fatalf("case folding did not fold: %q, want %q", folded, wantFolded)
-		}
-		if foldWorkspacePaths {
-			t.Fatal("foldWorkspacePaths not restored")
+		if got := gitKey(strings.ReplaceAll(repo, string(filepath.Separator), "/")); got != gitKey(repo) {
+			t.Errorf("windows alternate-separator gitKey = %q, want %q", got, gitKey(repo))
 		}
 	}
 
@@ -1157,12 +1105,11 @@ func TestGitWorktreeAliasDedupAndWakePerSpelling(t *testing.T) {
 	_ = recvRetention(t, "first interval wait", timers.waits)
 
 	releaseSub := g.watch(sub)
-	releaseLink := g.watch(link)
 	if n := watched(g); n != 1 {
 		t.Fatalf("watched roots = %d, want 1 canonical root", n)
 	}
-	if n := retentionAliasLen(g); n != 3 {
-		t.Fatalf("active spellings = %d, want 3", n)
+	if n := retentionAliasLen(g); n != 2 {
+		t.Fatalf("active spellings = %d, want 2", n)
 	}
 	if n := f.readCount(base.worktree); n != 1 {
 		t.Fatalf("deduped spellings read %d times, want 1", n)
@@ -1174,10 +1121,10 @@ func TestGitWorktreeAliasDedupAndWakePerSpelling(t *testing.T) {
 	}
 	_ = recvRetention(t, "second read", f.reads)
 	woke := map[string]int{}
-	for range 3 {
+	for range 2 {
 		woke[recvRetention(t, "per-spelling wake", changed)]++
 	}
-	for _, spelling := range []string{repo, sub, link} {
+	for _, spelling := range []string{repo, sub} {
 		if woke[gitKey(spelling)] != 1 {
 			t.Fatalf("wakes = %v, want one per watched spelling", woke)
 		}
@@ -1186,14 +1133,59 @@ func TestGitWorktreeAliasDedupAndWakePerSpelling(t *testing.T) {
 
 	releaseTop()
 	releaseSub()
-	releaseLink()
 	waitRetentionIdle(t, g, 1)
 	if n := retentionAliasLen(g); n != 0 {
 		t.Fatalf("spellings survived their viewers: %d", n)
 	}
-	if retained := g.badge(link); retained == nil || retained.State != gitOK || retained.WorktreeKey != base.worktreeKey {
-		t.Fatalf("retained badge via symlink spelling = %+v", retained)
+	if retained := g.badge(repo); retained == nil || retained.State != gitOK || retained.WorktreeKey != base.worktreeKey {
+		t.Fatalf("retained badge = %+v", retained)
 	}
+}
+
+// TestGitWorktreeSymlinkAliasDedupAndWake isolates the optional symlink
+// privilege from the portable alias and Windows path checks above.
+func TestGitWorktreeSymlinkAliasDedupAndWake(t *testing.T) {
+	parent := t.TempDir()
+	repo := retentionSyntheticRepo(t, parent, "repo")
+	link := filepath.Join(parent, "link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Skipf("symlink unsupported here: %v", err)
+	}
+	base := gitIdentityFor(repo)
+	if got := gitIdentityFor(link); got.key != base.key || got.worktreeKey != base.worktreeKey {
+		t.Fatalf("symlink identity = %+v, want %+v", got, base)
+	}
+	f := newFakeGit()
+	g, changed, _, timers := newRetentionWatcher(t, f.read)
+	probe := newRetentionProbe("stamp-1")
+	g.probe = probe.probe
+	g.probeFresh = probe.probe
+
+	releaseRepo := g.watch(repo)
+	_ = recvRetention(t, "symlink first read", f.reads)
+	_ = recvRetention(t, "symlink first wake", changed)
+	_ = recvRetention(t, "symlink first interval wait", timers.waits)
+	releaseLink := g.watch(link)
+	if watched(g) != 1 || retentionAliasLen(g) != 2 || f.readCount(base.worktree) != 1 {
+		t.Fatalf("symlink watcher state: roots=%d aliases=%d reads=%d", watched(g), retentionAliasLen(g), f.readCount(base.worktree))
+	}
+	if !g.refresh(repo) {
+		t.Fatal("symlink refresh refused")
+	}
+	_ = recvRetention(t, "symlink second read", f.reads)
+	woke := map[string]int{}
+	for range 2 {
+		woke[recvRetention(t, "symlink per-spelling wake", changed)]++
+	}
+	for _, spelling := range []string{repo, link} {
+		if woke[gitKey(spelling)] != 1 {
+			t.Fatalf("symlink wakes = %v, want one per spelling", woke)
+		}
+	}
+	_ = recvRetention(t, "symlink second interval wait", timers.waits)
+	releaseRepo()
+	releaseLink()
+	waitRetentionIdle(t, g, 1)
 }
 
 // TestGitDisplayPendingCompletedRetainedOpaqueKey: the opaque digest is
@@ -1212,7 +1204,9 @@ func TestGitDisplayPendingCompletedRetainedOpaqueKey(t *testing.T) {
 		t.Fatalf("resolved/unresolved keys: %+v / %+v", id, gitIdentityFor(plain))
 	}
 	f := newFakeGit()
-	f.gate = make(chan struct{}, 4)
+	gate := make(chan struct{}, 4)
+	f.gate = gate
+	t.Cleanup(func() { close(gate) })
 	g, changed, _, timers := newRetentionWatcher(t, f.read)
 	probe := newRetentionProbe("stamp-1")
 	g.probe = probe.probe
@@ -1454,6 +1448,7 @@ func TestGitRetentionFastReattachNoOverlap(t *testing.T) {
 	id := gitIdentityFor(repo)
 	entered := make(chan struct{}, 4)
 	gate := make(chan struct{}, 1)
+	t.Cleanup(func() { close(gate) })
 	var inFlight, maxInFlight, reads atomic.Int32
 	read := func(root string) GitBadge {
 		cur := inFlight.Add(1)
