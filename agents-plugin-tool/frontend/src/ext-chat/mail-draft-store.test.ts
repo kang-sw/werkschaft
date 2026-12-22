@@ -6,6 +6,7 @@ import { MailDraftDock } from './mail-draft-dock.ts';
 import { handoffEvent } from './mail-draft-handoff.ts';
 import { MailDraftStore } from './mail-draft-store.ts';
 import type { MailDraftView } from './mail-draft-store.ts';
+import type { MailFolder } from './mail-list-model.ts';
 
 type Handler = (event: Record<string, unknown>) => void;
 class Node {
@@ -139,6 +140,7 @@ test('a fresh suggestion warns about recipients, applies and can be undone', asy
   const f = await fixture([{ to: ['a@x'], body: 'one\ntwo', ai_linked_session_key: 'lead-1' }]); f.tab(0).onclick!(); await drain();
   f.dock.onEvent('mail.draft.updated', payload(f.server.propose('d1', { proposed_to: ['b@x'], proposed_body: 'one\nthree' }))); await drain();
   const card = f.find('em-ai-diff-card'); assert.equal(card.hidden, false); assert(f.find('em-ai-rcpt-diff-warn').textContent.includes('+ b@x- a@x')); assert.deepEqual(f.all('em-diff-line').map(n => n.textContent), ['  one', '- two', '+ three']);
+  assert.deepEqual(f.all('em-diff-line').map(n => n.className), ['em-diff-line', 'em-diff-line del', 'em-diff-line add'], 'unchanged lines take no class that page styles also use');
   f.find('em-ai-diff-apply').onclick!(); await drain(); assert.equal(f.input('body').value, 'one\nthree'); assert.equal(card.hidden, true); assert.equal(f.find('em-undo-pill-btn').hidden, false);
   f.find('em-undo-pill-btn').onclick!(); await drain(); assert.equal(f.input('body').value, 'before'); assert.equal(f.find('em-undo-pill-btn').hidden, true); f.end();
 });
@@ -191,6 +193,17 @@ test('a private draft starts unlinked, and handing off links it and only prepare
   assert.equal(prompts.length, 1); assert.equal(prompts[0]!.rid, 'lead-1'); assert(prompts[0]!.text.includes('"draft_id":"d2"')); assert(!prompts[0]!.text.includes('secret')); assert.equal(prompts[0]!.text.split('\n').length, 2);
   composer = false; await f.dock.compose({}, 'handoff'); await drain(); assert(f.find('em-draft-notice').textContent.includes('mail_prompt_refused'));
   dom.documentElement.dataset.rid = ''; const count = f.server.drafts.size; await f.dock.compose({}, 'handoff'); assert.equal(f.server.drafts.size, count); f.end();
+});
+
+test('a draft linked here says when its folder is closed to AI, and stays as usable', async () => {
+  const f = await fixture([{ source_conversation_ext_id: 'in', ai_linked_session_key: 'lead-1' }]); f.tab(0).onclick!(); await drain();
+  const folders = (id: string, open: boolean): MailFolder[] => [{ folder_ext_id: id, name: 'Inbox', total_count: 0, unread_count: 0, draft_count: 0, agent_read_opt_in: open }], hint = f.find('em-comp-ai-excluded'), pill = f.find('em-privacy-toggle-pill');
+  assert.equal(hint.hidden, true, 'no folders are known yet'); f.dock.setFolders(folders('other', false)); assert.equal(hint.hidden, true, 'the folder of the draft is not known');
+  f.dock.setFolders(folders('in', false)); assert.equal(hint.hidden, false); assert.equal(hint.textContent, 'mail_ai_excluded · Inbox'); assert.equal(f.find('em-ai-ask').hidden, false); assert.equal(pill.disabled, false);
+  f.dock.setFolders(folders('in', true)); assert.equal(hint.hidden, true); f.dock.setFolders(folders('in', false)); assert.equal(hint.hidden, false); assert.equal(f.server.writes().length, 0, 'the hint changes no access');
+  pill.onclick!(); await drain(); assert.equal(f.server.drafts.get('d1')!.ai_linked_session_key, undefined); assert.equal(hint.hidden, true);
+  pill.onclick!(); await drain(); assert.equal(f.server.drafts.get('d1')!.ai_linked_session_key, 'lead-1'); assert.equal(hint.hidden, false);
+  dom.documentElement.dataset.rid = 'lead-2'; f.dock.setFolders(folders('in', false)); assert.equal(hint.hidden, true, 'linked to another session'); f.end();
 });
 
 test('a lost send that never reached the server stays locked through a deletion event until a read-only check, then only the Send button sends', async () => {

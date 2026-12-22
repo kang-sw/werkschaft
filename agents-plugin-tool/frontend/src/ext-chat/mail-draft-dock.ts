@@ -5,6 +5,7 @@ import type { DraftScope } from './mail-draft-handoff.ts';
 import type { DraftEntry, MailDraftAttachment, MailDraftSeed, MailDraftStore } from './mail-draft-store.ts';
 import { draftFields, lineDiff, recipientChanges, recipientFields, sameField } from './mail-draft-text.ts';
 import type { DraftField } from './mail-draft-text.ts';
+import type { MailFolder } from './mail-list-model.ts';
 import { KeyedList } from './state.ts';
 
 export type ComposeMode = 'human' | 'handoff' | 'ai';
@@ -38,7 +39,7 @@ export class MailDraftDock {
   private readonly store: MailDraftStore; private readonly onSent: () => void; private readonly canSend: boolean; private readonly unsubscribe: () => void;
   private active = false; private disposed = false; private expanded = false; private selected = ''; private wanted = ''; private menu: '' | 'tabs' | 'drafts' = '';
   private notice: Notice | null = null; private composing: Input | null = null; private shown = ''; private bccFor = ''; private readonly creatingSeeds = new Set<string>();
-  private focusField: DraftField | 'auto' | '' = '';
+  private focusField: DraftField | 'auto' | '' = ''; private folders: readonly MailFolder[] = [];
 
   private readonly noticeBar = el('div', 'em-draft-notice'); private readonly noticeText = el('span', 'em-draft-notice-text'); private readonly noticeAction = button('', () => { const action = this.notice?.action; this.say(null); action?.run(); }, 'ec-button em-draft-notice-action');
   private readonly scrim = el('div', 'em-draft-dock-scrim'); private readonly panel = el('section', 'em-draft-composer-panel'); private readonly menuHost = el('div', 'em-draft-menu'); private readonly strip = el('footer', 'em-draft-dock');
@@ -48,6 +49,7 @@ export class MailDraftDock {
   private observer: IntersectionObserver | null = null; private readonly observed = new Set<Element>(); private readonly clipped = new Set<Element>();
 
   private readonly origin = el('span', 'em-comp-origin-ico'); private readonly summary = el('span', 'em-comp-summary-text');
+  private readonly excluded = el('span', 'em-mini-chip em-ai-excluded em-comp-ai-excluded');
   private readonly privacy = button('', () => { void this.togglePrivacy(); }, 'em-privacy-toggle-pill'); private readonly undoButton = button(tr("js.extchat.mail_draft_undo"), () => { void this.store.undo(this.selected); }, 'em-undo-pill-btn'); private readonly saved = el('span', 'em-comp-saved-hint');
   private readonly problem = el('div', 'em-comp-error'); private readonly problemText = el('span'); private readonly problemAction = button('', () => this.recover(), 'ec-button em-comp-error-action'); private readonly unlockButton = button(tr("js.extchat.mail_send_unlock"), () => this.store.unlock(this.selected), 'ec-button em-comp-unlock');
   private readonly conflict = el('div', 'em-draft-conflict'); private readonly inputs = new Map<DraftField, Input>(); private readonly rows = new Map<DraftField, HTMLElement>();
@@ -81,6 +83,9 @@ export class MailDraftDock {
   }
 
   refresh(): void { if (this.active) void this.store.refresh(); }
+
+  /** Folders as last read. They only decide whether a linked draft says that its folder is closed to AI. */
+  setFolders(folders: readonly MailFolder[]): void { if (this.disposed || folders === this.folders) return; this.folders = folders; this.render(); }
 
   /** Draft events. While inactive only the wish to open a tab is kept: activation reloads the list. */
   onEvent(kind: string, payload: Record<string, unknown>): void {
@@ -131,7 +136,7 @@ export class MailDraftDock {
   private buildPanel(): void {
     const bar = el('div', 'em-comp-status-bar'), title = el('div', 'em-comp-title-summary'), form = el('div', 'em-composer-form'), foot = el('div', 'em-composer-foot'), minimize = button('', () => this.expand(false), 'em-ibtn em-comp-minimize-btn'), minimizeLabel = tr("js.extchat.mail_draft_minimize");
     this.panel.setAttribute('aria-label', tr("js.extchat.mail_draft_composer")); minimize.append(icon('chevron-down')); minimize.title = minimizeLabel; minimize.setAttribute('aria-label', minimizeLabel); this.origin.setAttribute('aria-hidden', 'true'); this.saved.setAttribute('role', 'status');
-    title.append(this.origin, this.summary); bar.append(title, this.privacy, this.undoButton, this.saved, minimize);
+    title.append(this.origin, this.summary); bar.append(title, this.privacy, this.excluded, this.undoButton, this.saved, minimize);
     this.problem.setAttribute('role', 'alert'); this.problem.append(this.problemText, this.problemAction, this.unlockButton); this.conflict.setAttribute('role', 'alert');
     for (const field of draftFields) {
       if (field === 'body') { const area = el('textarea', 'em-comp-body-area'); area.setAttribute('aria-label', fieldLabel(field)); this.rows.set(field, area); this.wire(field, area); continue; }
@@ -305,6 +310,9 @@ export class MailDraftDock {
     const label = draftLabel(e), to = e.text('to').trim(), summary = to && to !== label ? label + ' · ' + to : label; setText(this.summary, summary); setTitle(this.summary, summary);
     this.privacy.classList.toggle('linked', !!linked); this.privacy.classList.toggle('private', !linked); setText(this.privacy, !linked ? '🔒 ' + tr("js.extchat.mail_draft_private") : '🔗 ' + (here ? tr("js.extchat.mail_draft_linked") : tr("js.extchat.mail_draft_linked_other")));
     setTitle(this.privacy, linked ? tr("js.extchat.mail_draft_unlink_hint") : session ? tr("js.extchat.mail_draft_link_hint") : tr("js.extchat.mail_draft_no_session")); this.privacy.disabled = still || !linked && !session;
+    // Linking alone does not open the folder: the session is refused until a person allows it there.
+    const folder = here ? this.folders.find(f => f.folder_ext_id === view?.source_conversation_ext_id) : undefined, closed = !!folder && !folder.agent_read_opt_in, hint = closed ? tr("js.extchat.mail_ai_excluded") + ' · ' + folder.name : '';
+    show(this.excluded, closed); setText(this.excluded, hint); setTitle(this.excluded, hint);
     const filled = view?.last_edited_by === 'ai' && !e.edits.size; show(this.banner, filled); show(this.bannerUndo, e.undoable); show(this.undoButton, e.undoable && !filled); this.undoButton.disabled = this.bannerUndo.disabled = still;
     setText(this.saved, e.busy === 'send' ? tr("js.extchat.sending") : !view ? tr("js.extchat.mail_draft_loading") : e.gone ? '' : e.work > 0 ? tr("js.extchat.mail_draft_saving") : e.dirty ? tr("js.extchat.mail_draft_unsaved") : tr("js.extchat.mail_draft_saved"));
     const problem = e.error || (e.gone ? tr("js.extchat.mail_draft_gone") : ''); show(this.problem, !!problem); setText(this.problemText, problem);
@@ -357,7 +365,7 @@ export class MailDraftDock {
       }
       if (pending.proposed_subject !== view.subject) { const row = el('div', 'em-ai-subject-diff'); row.append(el('strong', '', tr("js.extchat.subject")), el('span', 'em-rcpt-chip-del', '- ' + view.subject), el('span', 'em-rcpt-chip-add', '+ ' + pending.proposed_subject)); out.push(row); }
       const all = lineDiff(view.body, pending.proposed_body); lines.setAttribute('role', 'group'); lines.setAttribute('aria-label', tr("js.extchat.mail_diff_body"));
-      for (const line of all.slice(0, diffLineCap)) lines.append(el('div', 'em-diff-line ' + line.kind, (line.kind === 'add' ? '+ ' : line.kind === 'del' ? '- ' : '  ') + line.text));
+      for (const line of all.slice(0, diffLineCap)) lines.append(el('div', 'em-diff-line' + (line.kind === 'ctx' ? '' : ' ' + line.kind), (line.kind === 'add' ? '+ ' : line.kind === 'del' ? '- ' : '  ') + line.text));
       if (all.length > diffLineCap) lines.append(el('div', 'em-diff-more', tr("js.extchat.mail_diff_more", all.length - diffLineCap)));
       out.push(lines); return out;
     });

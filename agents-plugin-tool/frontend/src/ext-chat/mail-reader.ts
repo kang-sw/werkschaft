@@ -33,7 +33,7 @@ const initials = (name: string): string => name.trim().split(/\s+/).map(part => 
 /** One message: a bar while closed, header and body while open. */
 export class MessageCard {
   readonly host = el('div', 'em-msg-thread-item'); readonly body = el('div', 'em-msg-card-body'); readonly thread: string; readonly open: boolean; message: MailMessage; near = false; seen = false;
-  readonly frame: MailHTMLFrame | null = null; private active = false; private readonly card: HTMLElement; private readonly badge = localBadge(); private readonly star: HTMLInputElement; private readonly view: ReaderHost;
+  readonly frame: MailHTMLFrame | null = null; private active = false; private readonly card: HTMLElement; private readonly badge = localBadge(); private readonly star: HTMLInputElement; private readonly view: ReaderHost; private readonly replies: HTMLButtonElement[] = [];
 
   constructor(view: ReaderHost, thread: string, message: MailMessage, open: boolean, depth: number) {
     this.view = view; this.thread = thread; this.message = message; this.open = open; this.card = el('article', 'em-msg-card ' + (open ? 'expanded' : 'collapsed'));
@@ -48,6 +48,8 @@ export class MessageCard {
     const locked = !this.view.canStar() || localCopy(message); if (this.star.disabled !== locked) this.star.disabled = locked;
   }
 
+  /** The answer buttons in the heading. They go when the action bar below already answers this very message. */
+  setReplies(on: boolean): void { for (const b of this.replies) show(b, on); }
   /** The frame loads only near the screen, and never in a hidden view. */
   setActive(active: boolean): void { this.active = active; this.frame?.setActive(active && this.near); }
   setNear(near: boolean): void { this.near = near; this.frame?.setActive(this.active && near); }
@@ -72,7 +74,8 @@ export class MessageCard {
     summary.append(icon('chevron-down')); summary.setAttribute('aria-expanded', 'false'); details.hidden = true;
     for (const [key, value] of [[tr("js.extchat.from"), m.sender_email && m.sender_email !== name ? name + ' <' + m.sender_email + '>' : name], [tr("js.extchat.to"), to.join(', ')], [tr("js.extchat.cc"), cc.join(', ')], [tr("js.extchat.bcc"), bcc.join(', ')], [tr("js.extchat.mail_sent_at"), fullDate(m.sent_at)]] as const) if (value) details.append(el('dt', '', key), el('dd', '', value));
     time.dateTime = m.sent_at; block.append(line, summary); right.append(time, this.star);
-    if (this.view.canCompose) for (const [kind, glyph, text] of [['reply', 'reply', tr("js.extchat.reply")], ['reply-all', 'reply-all', tr("js.extchat.mail_reply_all")], ['forward', 'forward', tr("js.extchat.mail_forward")]] as const) right.append(iconButton(glyph, text, () => this.view.compose(kind, this.thread, this.message.ext_msg_id), 'em-msg-' + kind));
+    if (this.view.canCompose) for (const [kind, glyph, text] of [['reply', 'reply', tr("js.extchat.reply")], ['reply-all', 'reply-all', tr("js.extchat.mail_reply_all")], ['forward', 'forward', tr("js.extchat.mail_forward")]] as const) this.replies.push(iconButton(glyph, text, () => this.view.compose(kind, this.thread, this.message.ext_msg_id), 'em-msg-' + kind));
+    right.append(...this.replies);
     right.append(this.toggleButton(iconButton('chevron-up', tr("js.extchat.mail_collapse"), () => this.view.toggle(this.thread, this.message.ext_msg_id), 'em-msg-collapse')));
     main.append(this.avatar(name), block, right); head.append(main, details);
     this.body.append(this.frame ? this.frame.host : renderBody(m.text_md || m.plain_fallback || '', '', this.view.ctx));
@@ -100,10 +103,10 @@ function content(m: MailMessage): string { let text = contents.get(m); if (text 
 export class ThreadBody {
   readonly host = el('div', 'em-tree-indented-body'); readonly end = el('div', 'em-thread-end'); readonly cards = new Map<string, MessageCard>(); readonly thread: string;
   private readonly rows = el('div', 'em-msg-list'); private readonly list = new KeyedList<MailMessage>(this.rows); private readonly bar = el('div', 'em-tree-action-bar'); private readonly note = el('div', 'em-thread-note'); private readonly noteText = el('span');
-  private readonly view: ReaderHost; private active = false; private last = ''; private readonly aiNote = el('span', 'em-mini-chip em-ai-excluded', tr("js.extchat.mail_ai_excluded"));
+  private readonly view: ReaderHost; private readonly inline: boolean; private active = false; private last = ''; private readonly aiNote = el('span', 'em-mini-chip em-ai-excluded', tr("js.extchat.mail_ai_excluded"));
 
   constructor(view: ReaderHost, thread: string, inline: boolean) {
-    this.view = view; this.thread = thread; this.host.dataset.thread = thread; this.end.setAttribute('aria-hidden', 'true');
+    this.view = view; this.thread = thread; this.inline = inline; this.host.dataset.thread = thread; this.end.setAttribute('aria-hidden', 'true');
     this.note.append(this.noteText, button(tr("js.extchat.retry"), () => view.retry(thread), 'ec-button em-thread-retry')); this.note.setAttribute('role', 'status');
     this.bar.setAttribute('role', 'group'); this.bar.setAttribute('aria-label', tr("js.extchat.mail_thread_actions"));
     const act = (name: string, text: string, kind: ReplyKind): HTMLButtonElement => { const b = button('', () => view.compose(kind, thread, this.last), 'em-tb-btn em-act-' + kind); b.append(icon(name), el('span', '', text)); return b; };
@@ -125,7 +128,8 @@ export class ThreadBody {
       // Read, star and server state change in place: rebuilding would reload the body.
     }, m => [Number(shown.has(m.ext_msg_id)), depth.get(m.ext_msg_id), content(m)].join(' '));
     for (const [id, card] of this.cards) if (!this.list.nodes.has(id)) { card.dispose(); this.cards.delete(id); }
-    for (const m of rows) this.cards.get(m.ext_msg_id)!.sync(m);
+    const alone = this.inline && rows.length === 1;
+    for (const m of rows) { const card = this.cards.get(m.ext_msg_id)!; card.sync(m); card.setReplies(!alone); }
   }
 
   setActive(active: boolean): void { this.active = active; for (const card of this.cards.values()) card.setActive(active); }

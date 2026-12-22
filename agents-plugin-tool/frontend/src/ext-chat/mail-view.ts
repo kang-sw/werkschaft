@@ -114,7 +114,7 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
     listing.inline = layout === 'list-only';
     for (const id of listing.opened()) { const messages = listing.details.get(id); if (messages?.length) state.open[id] ??= defaultOpen(messages); }
     if (listing.loaded && this.selected.size) { const listed = new Set(listing.threads.map(t => t.thread_id)); for (const id of [...this.selected]) if (!listed.has(id)) this.selected.delete(id); }
-    setData(this.host, 'bp', this.at); setData(this.host, 'rowDensity', this.density); setData(this.workspaceHost, 'layout', layout); this.archive.setFolder(state.folder);
+    setData(this.host, 'bp', this.at); setData(this.host, 'rowDensity', this.density); setData(this.workspaceHost, 'layout', layout); this.archive.setFolder(state.folder); this.dock.setFolders(listing.folders);
     this.sidebar.update(wide); this.toolbar.update(this.at, wide ? !state.sidebarCollapsed : this.sidebar.open); this.list.update({ layout, density: this.density, aiAllowed });
     const active = layout === 'list-only' ? '' : state.active, messages = listing.details.get(active); show(this.reader.host, layout !== 'list-only');
     this.reader.update(active, messages, state.open[active] || [], listing.detailErrors.get(active) || '', { subject: listing.thread(active)?.subject || messages?.at(-1)?.subject || '', folder: folder?.name || '', aiAllowed });

@@ -179,6 +179,30 @@ test('rows carry no buttons, open in place side by side and keep one action bar 
   view.collapseAll(); assert.deepEqual(view.state.expanded, []); assert.equal(node(view.list.host).querySelectorAll('.em-tree-action-bar').length, 0);
 });
 
+test('a mail alone in its row is answered from the action bar only', async () => {
+  const f = fixture({ a: [mail('a1')] }), view = await list(f); view.pick('a'); await drain();
+  const at = card(view, 'a1'), replies = (n: Node): boolean[] => ['reply', 'reply-all', 'forward'].map(kind => !one(n, 'em-msg-' + kind).hidden);
+  assert.deepEqual(replies(at), [false, false, false]); assert(!one(at, 'em-star-input').hidden && !one(at, 'em-msg-collapse').hidden);
+  const bar = one(node(view.list.rows.get('a')!.host), 'em-tree-action-bar'); for (const kind of ['reply', 'reply-all', 'forward']) assert(!one(bar, 'em-act-' + kind).hidden);
+  // With a second mail the bar answers the last one, so each needs its own buttons again.
+  f.net.threads.a = [mail('a1'), mail('a2')]; view.refresh(); await drain(); assert.equal(card(view, 'a1'), at, 'the body is not rebuilt'); assert.deepEqual(replies(at), [true, true, true]); view.toggle('a', 'a2'); assert.deepEqual(replies(card(view, 'a2')), [true, true, true]);
+  const g = fixture({ a: [mail('a1')] }), split = await g.open(); split.pick('a'); await drain(); assert.deepEqual(replies(card(split, 'a1')), [true, true, true]);
+});
+
+test('the icon that empties a folder keeps its name, says what a hold does and still empties', async () => {
+  const f = fixture({ a: [mail('a1')] }), view = await f.open(), empty = one(node(view.host), 'em-empty-btn');
+  assert.equal(empty.textContent, 'mail_folder_empty'); assert.equal(empty.title, 'mail_folder_empty · js.hold.hint');
+  press(empty); await drain(); assert(f.calls.some(c => c.method === 'POST' && c.path.includes('empty')), 'a confirmed hold empties the folder');
+});
+
+test('a linked draft follows the AI permission of its folder', async () => {
+  const f = fixture({ a: [mail('a1')] }), view = await f.open(); dom.documentElement.dataset.rid = 'lead-1';
+  const seed = { source_conversation_ext_id: 'inbox', ai_linked_session_key: 'lead-1' }; await view.dock.compose(seed); await drain();
+  const hint = one(node(view.host), 'em-comp-ai-excluded'); assert(!hint.hidden); assert(hint.textContent.includes('inbox'));
+  f.net.folders = [folder('inbox', { agent_read_opt_in: true }), folder('trash')]; view.allowFolderAI(true); await drain(); assert(hint.hidden);
+  f.net.folders = [folder('inbox'), folder('trash')]; view.refresh(); await drain(); assert(!hint.hidden); delete dom.documentElement.dataset.rid;
+});
+
 test('a refresh leaves row, body and focus in place', async () => {
   const f = fixture({ a: [mail('a1')], b: [mail('b1')] }), view = await list(f); view.pick('a'); await drain();
   const row = node(view.list.rows.get('a')!.row), body = card(view, 'a1'); row.focus(); f.net.threads.a = [mail('a1', { is_starred: true })]; view.refresh(); await drain();
