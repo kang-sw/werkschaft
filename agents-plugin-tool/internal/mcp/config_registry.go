@@ -632,9 +632,8 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		ResolverBacked:        true,
 	},
 	{
-		// T0 reservation: registered for resolution and direct
-		// config.tune writes, but Unimplemented keeps it hidden from
-		// discovery and the live UI until launch-mode pinning lands.
+		// Live discovery: registered for resolution, direct config.tune
+		// writes, config.list discovery, and the settings panel.
 		// Non-bucketed: the exact "workflow.mode" string at every scope.
 		Key:        wsconfig.ItemWorkflowMode,
 		WriterTool: "config.tune",
@@ -650,7 +649,6 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 			Enum:        workflowModeEnum,
 		}},
 		NoAgentVisible: true,
-		Unimplemented:  true,
 		// A lead-only knob at every scope, like workflow.profile: it
 		// shapes the lead's own workflow, so a write needs a lead
 		// session_key.

@@ -290,11 +290,11 @@ func TestWorkflowModeConfigTuneRejectsWithoutMutation(t *testing.T) {
 	}
 }
 
-// TestWorkflowModeHiddenFromConfigListAfterPersist: the T0 reservation hides
-// workflow.mode from config.list discovery (resolved view and the lead-tune
-// catalog alike) in both formats even after a value is persisted, while
-// direct config.get still reads it.
-func TestWorkflowModeHiddenFromConfigListAfterPersist(t *testing.T) {
+// TestWorkflowModeVisibleInConfigListAfterPersist: workflow.mode is live
+// in config.list discovery (resolved view and the lead-tune catalog alike)
+// in both formats even after a value is persisted, while direct config.get
+// still reads it and lead authority / agentless visibility stay declared.
+func TestWorkflowModeVisibleInConfigListAfterPersist(t *testing.T) {
 	server, _, key := profileServer(t)
 	workflowModeTuneOK(t, server, 962400, key, map[string]any{"value": "vanilla"})
 	workflowModeTuneOK(t, server, 962401, key, map[string]any{"value": "vanilla", "scope": "session"})
@@ -305,25 +305,45 @@ func TestWorkflowModeHiddenFromConfigListAfterPersist(t *testing.T) {
 		if toolIsError(t, resp) {
 			t.Fatalf("config.list failed: %s", toolText(t, resp))
 		}
-		if out := toolText(t, resp); strings.Contains(out, wsconfig.ItemWorkflowMode) {
-			t.Fatalf("config.list(args=%v) exposes persisted workflow.mode:\n%s", args, out)
+		if out := toolText(t, resp); !strings.Contains(out, wsconfig.ItemWorkflowMode) {
+			t.Fatalf("config.list(args=%v) does not expose persisted workflow.mode:\n%s", args, out)
 		}
 	}
-	// The JSON knob list is the lead-tune catalog surface: no knob id may
-	// name the key (substring checks above cover the view, this pins knobs).
+	// The JSON knob list is the lead-tune catalog surface: exactly one knob
+	// must name the key (substring checks above cover the view, this pins
+	// knobs), its Current must resolve to the persisted session value, and
+	// the registry row must stay lead-only and agent-visible.
+	if entry := registryEntryByKey(wsconfig.ItemWorkflowMode); entry.Unimplemented || entry.HideFromDiscovery || entry.HiddenFromDiscovery() || !entry.NoAgentVisible || !entry.RequiresLeadAuthority {
+		t.Fatalf("workflow.mode registry flags = (Unimplemented=%t, HideFromDiscovery=%t, Hidden=%t, NoAgentVisible=%t, RequiresLeadAuthority=%t), want live, agent-visible, lead-only", entry.Unimplemented, entry.HideFromDiscovery, entry.HiddenFromDiscovery(), entry.NoAgentVisible, entry.RequiresLeadAuthority)
+	}
 	resp := keyedCall(t, server, 962420, key, "config.list", map[string]any{"format": "json"})
 	var view struct {
 		Knobs []struct {
-			ID string `json:"id"`
+			ID      string          `json:"id"`
+			Current json.RawMessage `json:"current"`
 		} `json:"knobs"`
 	}
 	if err := json.Unmarshal([]byte(toolText(t, resp)), &view); err != nil {
 		t.Fatalf("config.list json: %v\n%s", err, toolText(t, resp))
 	}
+	knobCount := 0
 	for _, knob := range view.Knobs {
 		if knob.ID == wsconfig.ItemWorkflowMode {
-			t.Fatal("lead-tune catalog carries a workflow.mode knob")
+			knobCount++
+			var current struct {
+				Value string `json:"value"`
+				Scope string `json:"scope"`
+			}
+			if err := json.Unmarshal(knob.Current, &current); err != nil {
+				t.Fatalf("workflow.mode knob current: %v (%s)", err, knob.Current)
+			}
+			if current.Value != "vanilla" || current.Scope != "session" {
+				t.Fatalf("workflow.mode knob current = %+v, want vanilla/session", current)
+			}
 		}
+	}
+	if knobCount != 1 {
+		t.Fatalf("lead-tune catalog carries %d workflow.mode knobs, want exactly 1", knobCount)
 	}
 }
 
