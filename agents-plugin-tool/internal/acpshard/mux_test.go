@@ -1128,3 +1128,357 @@ func TestMuxAliasInboundExactOnlyPermissionAndNotification(t *testing.T) {
 		})
 	}
 }
+
+// TestMuxAliasInboundStrictSuffixBoundary pins the strict exact-alias
+// boundary on both inbound paths: permission requests (names=false) and
+// session/update notifications (names=true). A ServerName carrying an
+// extra _<8hex> suffix after the routed child's exact alias -- the
+// double-hash shape -- must pass through untouched on both paths, as
+// must other-child suffixed, double-suffixed and near-miss spellings.
+// For tool names, only the exact mcp_<alias>_ prefix is translated and
+// the entire remainder is preserved, so mcp_<alias>_<8hex>_<tool>
+// becomes mcp_ws_<8hex>_<tool>, never mcp_ws_<tool>: an unexpected
+// extra hash stays visible instead of being normalized away.
+func TestMuxAliasInboundStrictSuffixBoundary(t *testing.T) {
+	r := &router{}
+	seedAliasForTest(t, r, "c1", testAliasReplyPin)
+	openSessionForTest(t, r, "c1", "i1", "n1", "s1")
+	seedAliasForTest(t, r, "c2", testAliasReplyAlpha)
+	openSessionForTest(t, r, "c2", "i2", "n2", "s2")
+
+	const extraHash = "a9d79d8c"
+	suffixedPin := testAliasReplyPin + "_" + extraHash
+	suffixedAlpha := testAliasReplyAlpha + "_" + extraHash
+	pinToolName := "mcp_" + testAliasReplyPin + "_fs_read"
+	suffixedPinToolName := "mcp_" + suffixedPin + "_fs_read"
+	wantSuffixedPinToolName := "mcp_ws_" + extraHash + "_fs_read"
+
+	permToolCall := func(t *testing.T, routes []route, wantChild string) map[string]any {
+		t.Helper()
+		msg := assertSingleChildRoute(t, routes, wantChild)
+		return nestedObjectForTest(t, nestedObjectForTest(t, msg, "params"), "toolCall")
+	}
+	updateOf := func(t *testing.T, routes []route, wantChild string) map[string]any {
+		t.Helper()
+		msg := assertSingleChildRoute(t, routes, wantChild)
+		return nestedObjectForTest(t, nestedObjectForTest(t, msg, "params"), "update")
+	}
+	strField := func(t *testing.T, obj map[string]any, field string) string {
+		t.Helper()
+		v, ok := obj[field].(string)
+		if !ok {
+			t.Fatalf("%s = %#v, want string (in %v)", field, obj[field], obj)
+		}
+		return v
+	}
+	permWire := func(id, sid, name, title, argsServer, rawServer string) []byte {
+		return []byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"method":"session/request_permission","params":{"sessionId":%q,"toolCall":{"name":%q,"title":%q,"args":{"ServerName":%q,"nested":{"ServerName":%q}},"rawInput":{"ServerName":%q}}}}`,
+			id, sid, name, title, argsServer, testAliasReplyPin, rawServer))
+	}
+
+	// names=false: suffixed ServerNames (own and other-child) stay put,
+	// the nested exact alias stays put, and tool name/title are never
+	// translated even though they carry the exact alias prefix.
+	t.Run("permission_suffixed_servername_and_tool_name_untouched", func(t *testing.T) {
+		routes, err := r.fromHost(permWire("sp1", "s1", suffixedPinToolName, suffixedPinToolName, suffixedPin, suffixedAlpha))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tc := permToolCall(t, routes, "c1")
+		if got := strField(t, tc, "name"); got != suffixedPinToolName {
+			t.Fatalf("toolCall.name = %q, want untouched %q", got, suffixedPinToolName)
+		}
+		if got := strField(t, tc, "title"); got != suffixedPinToolName {
+			t.Fatalf("toolCall.title = %q, want untouched %q", got, suffixedPinToolName)
+		}
+		args := nestedObjectForTest(t, tc, "args")
+		if got := serverNameForTest(t, args); got != suffixedPin {
+			t.Fatalf("args.ServerName = %q, want untouched suffixed %q", got, suffixedPin)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, args, "nested")); got != testAliasReplyPin {
+			t.Fatalf("nested.ServerName = %q, want untouched %s", got, testAliasReplyPin)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, tc, "rawInput")); got != suffixedAlpha {
+			t.Fatalf("rawInput.ServerName = %q, want untouched other-child suffixed %q", got, suffixedAlpha)
+		}
+	})
+
+	// names=false: an exact ServerName still rewrites to ws while the
+	// suffixed tool name in the same payload stays untouched.
+	t.Run("permission_exact_servername_rewrites_suffixed_tool_name_untouched", func(t *testing.T) {
+		routes, err := r.fromHost(permWire("sp2", "s1", suffixedPinToolName, pinToolName, testAliasReplyPin, suffixedPin))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tc := permToolCall(t, routes, "c1")
+		if got := strField(t, tc, "name"); got != suffixedPinToolName {
+			t.Fatalf("toolCall.name = %q, want untouched %q", got, suffixedPinToolName)
+		}
+		if got := strField(t, tc, "title"); got != pinToolName {
+			t.Fatalf("toolCall.title = %q, want untouched %q", got, pinToolName)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, tc, "args")); got != "ws" {
+			t.Fatalf("args.ServerName = %q, want ws", got)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, tc, "rawInput")); got != suffixedPin {
+			t.Fatalf("rawInput.ServerName = %q, want untouched suffixed %q", got, suffixedPin)
+		}
+	})
+
+	nearMisses := [][2]string{
+		{testAliasReplyPin + "_", testAliasReplyPin + "_a9d79d8"},
+		{testAliasReplyPin + "_a9d79d8ce", testAliasReplyPin + "a9d79d8c"},
+		{testAliasReplyPin + "-" + extraHash, testAliasReplyPin + "_a9d79d8g"},
+		{"ws_A28F1E5D_" + extraHash, "WS_" + testAliasReplyPin[len("ws_"):] + "_" + extraHash},
+		{suffixedPin + "_deadbeef", suffixedAlpha},
+	}
+	for i, pair := range nearMisses {
+		t.Run(fmt.Sprintf("permission_near_miss_suffix_spellings_%d", i), func(t *testing.T) {
+			routes, err := r.fromHost(permWire(fmt.Sprintf("spnm%d", i), "s1", pinToolName, pinToolName, pair[0], pair[1]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc := permToolCall(t, routes, "c1")
+			if got := serverNameForTest(t, nestedObjectForTest(t, tc, "args")); got != pair[0] {
+				t.Fatalf("args.ServerName = %q, want untouched %q", got, pair[0])
+			}
+			if got := serverNameForTest(t, nestedObjectForTest(t, tc, "rawInput")); got != pair[1] {
+				t.Fatalf("rawInput.ServerName = %q, want untouched %q", got, pair[1])
+			}
+			if got := strField(t, tc, "name"); got != pinToolName {
+				t.Fatalf("toolCall.name = %q, want untouched %q", got, pinToolName)
+			}
+		})
+	}
+
+	updateWire := func(_ string, sid, sessionUpdate string, extra map[string]any) []byte {
+		t.Helper()
+		update := map[string]any{"sessionUpdate": sessionUpdate}
+		for k, v := range extra {
+			update[k] = v
+		}
+		return mustMarshalJSON(t, map[string]any{
+			// No "id": a session/update notification must stay a
+			// notification (method without id), not a request.
+			"jsonrpc": "2.0", "method": "session/update",
+			"params": map[string]any{"sessionId": sid, "update": update},
+		})
+	}
+	blob := func(serverName string) map[string]any {
+		return map[string]any{"ServerName": serverName}
+	}
+
+	// names=true: the exact prefix translates, the extra hash is kept
+	// as part of the remainder, and the suffixed ServerName is untouched.
+	t.Run("update_suffixed_tool_name_preserves_extra_hash", func(t *testing.T) {
+		wire := updateWire("su1", "s1", "tool_call", map[string]any{
+			"name": suffixedPinToolName, "title": "Display Title",
+			"args": blob(suffixedPin), "rawInput": blob(testAliasReplyPin),
+		})
+		routes, err := r.fromHost(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		update := updateOf(t, routes, "c1")
+		if got := strField(t, update, "name"); got != wantSuffixedPinToolName {
+			t.Fatalf("update.name = %q, want %q (extra hash preserved, never mcp_ws_fs_read)", got, wantSuffixedPinToolName)
+		}
+		if got := strField(t, update, "title"); got != "Display Title" {
+			t.Fatalf("update.title = %q, want Display Title", got)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, update, "args")); got != suffixedPin {
+			t.Fatalf("args.ServerName = %q, want untouched suffixed %q", got, suffixedPin)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, update, "rawInput")); got != "ws" {
+			t.Fatalf("rawInput.ServerName = %q, want ws", got)
+		}
+	})
+
+	// The preserved remainder is everything after the exact prefix,
+	// including further segments beyond the extra hash.
+	t.Run("update_suffixed_tool_name_preserves_multi_segment_remainder", func(t *testing.T) {
+		wire := updateWire("su2", "s1", "tool_call", map[string]any{
+			"name": "mcp_" + suffixedPin + "_extra_fs_read",
+			"args": blob(suffixedPin + "_deadbeef"),
+		})
+		routes, err := r.fromHost(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		update := updateOf(t, routes, "c1")
+		want := "mcp_ws_" + extraHash + "_extra_fs_read"
+		if got := strField(t, update, "name"); got != want {
+			t.Fatalf("update.name = %q, want %q", got, want)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, update, "args")); got != suffixedPin+"_deadbeef" {
+			t.Fatalf("args.ServerName = %q, want untouched double-suffixed %q", got, suffixedPin+"_deadbeef")
+		}
+	})
+
+	// Title fallback carries the same preservation.
+	t.Run("update_title_fallback_suffixed_preserves_extra_hash", func(t *testing.T) {
+		wire := updateWire("su3", "s1", "tool_call_update", map[string]any{
+			"name": "", "title": suffixedPinToolName,
+			"args": blob(suffixedPin),
+		})
+		routes, err := r.fromHost(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		update := updateOf(t, routes, "c1")
+		if got := strField(t, update, "title"); got != wantSuffixedPinToolName {
+			t.Fatalf("update.title = %q, want %q (extra hash preserved)", got, wantSuffixedPinToolName)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, update, "args")); got != suffixedPin {
+			t.Fatalf("args.ServerName = %q, want untouched suffixed %q", got, suffixedPin)
+		}
+	})
+
+	// Only the first non-empty of name/title is a candidate: a
+	// non-matching first name consumes the slot, so an exact-alias
+	// title behind it is not translated, and nothing else changes.
+	t.Run("update_first_nonempty_name_consumes_title_fallback", func(t *testing.T) {
+		wire := updateWire("su4", "s1", "tool_call", map[string]any{
+			"name": "mcp_" + suffixedAlpha + "_fs_read", "title": pinToolName,
+			"args": blob(suffixedPin), "rawInput": blob(suffixedAlpha),
+		})
+		routes, err := r.fromHost(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(routes) != 1 || routes[0].child != "c1" {
+			t.Fatalf("routes = %+v, want single route to c1", routes)
+		}
+		if !bytes.Equal(routes[0].line, wire) {
+			t.Fatalf("line altered:\n got: %s\nwant: %s", routes[0].line, wire)
+		}
+	})
+
+	identical := []struct {
+		name string
+		wire []byte
+	}{
+		{
+			name: "update_other_child_suffixed_byte_identical",
+			wire: updateWire("su5", "s1", "tool_call", map[string]any{
+				"name": "mcp_" + suffixedAlpha + "_fs_read",
+				"args": blob(suffixedAlpha), "rawInput": blob(suffixedPin),
+			}),
+		},
+		{
+			name: "update_empty_remainder_tool_name_byte_identical",
+			wire: updateWire("su6", "s1", "tool_call", map[string]any{
+				"name": "mcp_" + testAliasReplyPin + "_",
+				"args": blob(suffixedPin),
+			}),
+		},
+		{
+			name: "update_bare_alias_tool_name_byte_identical",
+			wire: updateWire("su7", "s1", "tool_call", map[string]any{
+				"name": "mcp_" + testAliasReplyPin,
+				"args": blob(suffixedPin),
+			}),
+		},
+		{
+			name: "update_non_tool_kind_suffixed_byte_identical",
+			wire: updateWire("su8", "s1", "agent_thought_chunk", map[string]any{
+				"name": suffixedPinToolName,
+				"args": blob(suffixedPin),
+			}),
+		},
+	}
+	for i, pair := range nearMisses {
+		identical = append(identical, struct {
+			name string
+			wire []byte
+		}{
+			name: fmt.Sprintf("update_near_miss_suffix_spellings_%d", i),
+			wire: updateWire(fmt.Sprintf("sunm%d", i), "s1", "tool_call", map[string]any{
+				"name": "mcp_" + testAliasReplyAlpha + "_fs_read",
+				"args": blob(pair[0]), "rawInput": blob(pair[1]),
+			}),
+		})
+	}
+	for _, tc := range identical {
+		t.Run(tc.name, func(t *testing.T) {
+			routes, err := r.fromHost(tc.wire)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(routes) != 1 || routes[0].child != "c1" {
+				t.Fatalf("routes = %+v, want single route to c1", routes)
+			}
+			if !bytes.Equal(routes[0].line, tc.wire) {
+				t.Fatalf("line altered:\n got: %s\nwant: %s", routes[0].line, tc.wire)
+			}
+		})
+	}
+
+	// ServerName rewriting is independent of the tool name: an exact
+	// own ServerName rewrites while an other-child suffixed tool name
+	// and ServerName stay put.
+	t.Run("update_own_exact_servername_other_child_suffixed_name", func(t *testing.T) {
+		wire := updateWire("su9", "s1", "tool_call", map[string]any{
+			"name": "mcp_" + suffixedAlpha + "_fs_read",
+			"args": blob(testAliasReplyPin), "rawInput": blob(suffixedAlpha),
+		})
+		routes, err := r.fromHost(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		update := updateOf(t, routes, "c1")
+		wantName := "mcp_" + suffixedAlpha + "_fs_read"
+		if got := strField(t, update, "name"); got != wantName {
+			t.Fatalf("update.name = %q, want untouched %q", got, wantName)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, update, "args")); got != "ws" {
+			t.Fatalf("args.ServerName = %q, want ws", got)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, update, "rawInput")); got != suffixedAlpha {
+			t.Fatalf("rawInput.ServerName = %q, want untouched %q", got, suffixedAlpha)
+		}
+	})
+
+	// The routed sibling session applies its own alias boundary: its
+	// suffixed tool name keeps the extra hash and the other child's
+	// suffixed ServerName is untouched.
+	t.Run("update_sibling_session_suffixed_uses_own_alias", func(t *testing.T) {
+		wire := updateWire("su10", "s2", "tool_call", map[string]any{
+			"name": "mcp_" + suffixedAlpha + "_fs_read",
+			"args": blob(suffixedAlpha), "rawInput": blob(suffixedPin),
+		})
+		routes, err := r.fromHost(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		update := updateOf(t, routes, "c2")
+		if got := strField(t, update, "name"); got != wantSuffixedPinToolName {
+			t.Fatalf("update.name = %q, want %q (extra hash preserved)", got, wantSuffixedPinToolName)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, update, "args")); got != suffixedAlpha {
+			t.Fatalf("args.ServerName = %q, want untouched %q", got, suffixedAlpha)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, update, "rawInput")); got != suffixedPin {
+			t.Fatalf("rawInput.ServerName = %q, want untouched %q", got, suffixedPin)
+		}
+	})
+
+	// Permission on the sibling session: its suffixed ServerName is
+	// untouched and the first child's alias is not its exact alias.
+	t.Run("permission_sibling_session_suffixed_servername_untouched", func(t *testing.T) {
+		routes, err := r.fromHost(permWire("sp3", "s2", pinToolName, suffixedPinToolName, suffixedAlpha, suffixedPin))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tc := permToolCall(t, routes, "c2")
+		if got := serverNameForTest(t, nestedObjectForTest(t, tc, "args")); got != suffixedAlpha {
+			t.Fatalf("args.ServerName = %q, want untouched %q", got, suffixedAlpha)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, tc, "rawInput")); got != suffixedPin {
+			t.Fatalf("rawInput.ServerName = %q, want untouched %q", got, suffixedPin)
+		}
+		if got := strField(t, tc, "name"); got != pinToolName {
+			t.Fatalf("toolCall.name = %q, want untouched %q", got, pinToolName)
+		}
+	})
+}

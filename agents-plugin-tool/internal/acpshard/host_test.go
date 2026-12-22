@@ -1842,3 +1842,142 @@ func TestMuxAliasHostPhysicalWireFirstReusedAndFallback(t *testing.T) {
 		t.Fatalf("native.Start called %d times, want 1 shared physical host", got)
 	}
 }
+
+// TestMuxAliasReusedHostResumeKeepsSameAlias pins the reused-host
+// resume path: a recycled incarnation (new ChildID, same reply_id) that
+// resumes on the still-running physical host sends the identical
+// single-hash alias on the wire -- never an alias with an appended
+// _<8hex> suffix -- and repeated resumes keep it byte-identical. A
+// pre-suffixed mcpServers entry is not a bare "ws" entry, so it passes
+// through untouched rather than being stripped or re-derived.
+func TestMuxAliasReusedHostResumeKeepsSameAlias(t *testing.T) {
+	starter := newFakeNativeStarter(6100)
+	neutralDir := t.TempDir()
+	diag := &syncDiagBuffer{}
+	host := New(starter, neutralDir, diag).(*Host)
+	t.Cleanup(func() { _ = host.CloseHost() })
+
+	const extraHash = "a9d79d8c"
+	suffixedPin := testAliasReplyPin + "_" + extraHash
+
+	startChild := func(childID string, session json.RawMessage) (wsholdergo.Process, *childLineReader) {
+		t.Helper()
+		vp, err := host.Start(context.Background(), wsholdergo.SpawnSpec{
+			ChildID: childID,
+			Kind:    "worker",
+			Cwd:     t.TempDir(),
+			Argv:    []string{"agy", "acp"},
+			Env:     []string{"PATH=/bin", "AGY_TEST=1"},
+			Session: session,
+		})
+		if err != nil {
+			t.Fatalf("host.Start(%s): %v", childID, err)
+		}
+		return vp, newChildLineReader(t, vp.Stdout())
+	}
+
+	doInit := func(vp wsholdergo.Process, lr *childLineReader, id string, physical bool) {
+		t.Helper()
+		hp := starter.proc(0)
+		writeChildJSON(t, vp, map[string]any{
+			"jsonrpc": "2.0", "id": id, "method": "initialize",
+			"params": map[string]any{"protocolVersion": 1},
+		})
+		if physical {
+			hostInit := mustUnmarshalMap(t, hp.stdin.readLine(t))
+			if hostInit["method"] != "initialize" {
+				t.Fatalf("expected initialize on host stdin, got %v", hostInit)
+			}
+			hp.sendStdoutLine(t, mustMarshalJSON(t, map[string]any{
+				"jsonrpc": "2.0", "id": hostInit["id"],
+				"result": map[string]any{"protocolVersion": 1, "agentInfo": map[string]any{"version": "1.5.30"}},
+			}))
+		}
+		reply := mustUnmarshalMap(t, lr.nextLine(t))
+		if fmt.Sprint(reply["id"]) != id {
+			t.Fatalf("initialize reply id = %v, want %v", reply["id"], id)
+		}
+	}
+
+	// doSession sends one session/new or session/resume wire request,
+	// asserts the exact mcpServers names on the physical host wire,
+	// then answers it and checks the child reply.
+	doSession := func(vp wsholdergo.Process, lr *childLineReader, id, method, sid string, wire string, wantNames []string) {
+		t.Helper()
+		hp := starter.proc(0)
+		if _, err := vp.Stdin().Write(append([]byte(wire), '\n')); err != nil {
+			t.Fatalf("%s write: %v", method, err)
+		}
+		line := hp.stdin.readLine(t)
+		msg := mustUnmarshalMap(t, line)
+		if msg["method"] != method {
+			t.Fatalf("expected %s on host stdin, got %v", method, msg)
+		}
+		assertMCPServerNames(t, line, wantNames)
+		hp.sendStdoutLine(t, mustMarshalJSON(t, map[string]any{
+			"jsonrpc": "2.0", "id": msg["id"],
+			"result": map[string]any{"sessionId": sid},
+		}))
+		reply := mustUnmarshalMap(t, lr.nextLine(t))
+		if fmt.Sprint(reply["id"]) != id {
+			t.Fatalf("%s reply id = %v, want %v", method, reply["id"], id)
+		}
+	}
+
+	pinSession := json.RawMessage(`{"reply_id":"reply-6574-pin","extra":1}`)
+
+	// First child starts the physical host via session/new. The bare
+	// "ws" entry becomes the pinned alias; the already-suffixed entry
+	// is not bare "ws" and passes through byte-identical.
+	vpFirst, lrFirst := startChild("child-first", pinSession)
+	doInit(vpFirst, lrFirst, "i-first", true)
+	doSession(vpFirst, lrFirst, "n-first", "session/new", "s-first",
+		fmt.Sprintf(`{"jsonrpc":"2.0","id":"n-first","method":"session/new","params":{"cwd":"/w","mcpServers":[{"name":"ws"},{"name":%q},{"name":"user-mcp"}]}}`, suffixedPin),
+		[]string{testAliasReplyPin, suffixedPin, "user-mcp"})
+	if vpFirst.PID() != starter.proc(0).PID() {
+		t.Fatalf("first child PID = %d, want physical host PID %d", vpFirst.PID(), starter.proc(0).PID())
+	}
+
+	// Recycled incarnation resumes on the same live physical host: the
+	// wire alias is exactly the pinned alias, with no appended suffix.
+	vpResumed, lrResumed := startChild("child-resumed-1", pinSession)
+	doInit(vpResumed, lrResumed, "i-resumed-1", false)
+	doSession(vpResumed, lrResumed, "r-resumed-1", "session/resume", "s-resumed-1",
+		`{"jsonrpc":"2.0","id":"r-resumed-1","method":"session/resume","params":{"sessionId":"s-resumed-1","cwd":"/w","mcpServers":[{"name":"ws"},{"name":"user-mcp"}]}}`,
+		[]string{testAliasReplyPin, "user-mcp"})
+	if vpResumed.PID() != starter.proc(0).PID() {
+		t.Fatalf("resumed child PID = %d, want reused physical host PID %d", vpResumed.PID(), starter.proc(0).PID())
+	}
+
+	// A second recycled incarnation resumes again on the same host:
+	// the alias is still exactly the pinned alias (no suffix
+	// accumulation across resumes), and a pre-suffixed entry on the
+	// resume wire still passes through untouched.
+	vpResumed2, lrResumed2 := startChild("child-resumed-2", pinSession)
+	doInit(vpResumed2, lrResumed2, "i-resumed-2", false)
+	doSession(vpResumed2, lrResumed2, "r-resumed-2", "session/resume", "s-resumed-2",
+		fmt.Sprintf(`{"jsonrpc":"2.0","id":"r-resumed-2","method":"session/resume","params":{"sessionId":"s-resumed-2","cwd":"/w","mcpServers":[{"name":"ws"},{"name":%q}]}}`, suffixedPin),
+		[]string{testAliasReplyPin, suffixedPin})
+	if vpResumed2.PID() != starter.proc(0).PID() {
+		t.Fatalf("second resumed child PID = %d, want reused physical host PID %d", vpResumed2.PID(), starter.proc(0).PID())
+	}
+
+	// Control: a distinct reply_id resuming on the same host derives
+	// its own alias, so the pinned alias above is not sticky state.
+	vpAlpha, lrAlpha := startChild("child-alpha", json.RawMessage(`{"reply_id":"reply-alpha"}`))
+	doInit(vpAlpha, lrAlpha, "i-alpha", false)
+	doSession(vpAlpha, lrAlpha, "r-alpha", "session/resume", "s-alpha",
+		`{"jsonrpc":"2.0","id":"r-alpha","method":"session/resume","params":{"sessionId":"s-alpha","cwd":"/w","mcpServers":[{"name":"ws"}]}}`,
+		[]string{testAliasReplyAlpha})
+
+	// The per-ChildID fallback also applies on the resume path.
+	vpFallback, lrFallback := startChild("child-fallback-a", nil)
+	doInit(vpFallback, lrFallback, "i-fallback-a", false)
+	doSession(vpFallback, lrFallback, "r-fallback-a", "session/resume", "s-fallback-a",
+		`{"jsonrpc":"2.0","id":"r-fallback-a","method":"session/resume","params":{"sessionId":"s-fallback-a","cwd":"/w","mcpServers":[{"name":"ws"}]}}`,
+		[]string{"ws_a8102b3f"})
+
+	if got := starter.startCount(); got != 1 {
+		t.Fatalf("native.Start called %d times, want 1 shared physical host", got)
+	}
+}
