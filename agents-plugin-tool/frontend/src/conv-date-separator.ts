@@ -87,3 +87,5 @@ export function planDateHeaders(
   }
   return out;
 }
+
+export { VisibleNeighbors } from "./lib/conv-continuation.ts";

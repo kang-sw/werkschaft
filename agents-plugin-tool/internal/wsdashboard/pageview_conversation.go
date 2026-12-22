@@ -145,6 +145,7 @@ func conversation(lead wslive.Lead, ring []wslive.RingRecord, bodies map[string]
 	projectDoFragments(cv.Entries)
 	linkMailWakes(cv.Entries, self.ReplyID)
 	collapseBoardNudges(cv.Entries)
+	linkWhiteboardContinuations(cv.Entries)
 	// Only in-flight calls belong in the live block; idle snapshots stay hidden.
 	if leadTurnRunning(lead) && lead.ToolGap != nil && lead.ToolGap.Calls > 0 {
 		ctx := makeAuditToolsCtx("", 0, "", lead.ToolGap, doAnchors(lead.ToolGap, "live", liveAnchors))

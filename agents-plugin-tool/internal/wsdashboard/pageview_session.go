@@ -133,6 +133,10 @@ type ConvEntry struct {
 	// MailWakeSuppressed leaves only a hidden keyed marker when this mail is
 	// shown at its associated wake or nudge run. Keeping the key preserves cursors.
 	MailWakeSuppressed bool
+	// WhiteboardContinuation and WhiteboardContinues are provisional visual seams.
+	// The viewer reconciles local dates and mounted residency boundaries.
+	WhiteboardContinuation bool
+	WhiteboardContinues    bool
 	// BoardNudgeMails holds each raw envelope once on the first row of a
 	// collapsed run. Ring text and all absorbed entry keys remain unchanged.
 	BoardNudgeMails []string
