@@ -172,6 +172,18 @@ func TestCapabilityGrantRemovalPassiveHistory(t *testing.T) {
 }
 
 func TestCapabilityGrantRemovalReleasedOnClose(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) {
+		checkGrantRemovalReleasedOnClose(t, (*conv).close)
+	})
+	t.Run("dead_binding", func(t *testing.T) {
+		checkGrantRemovalReleasedOnClose(t, func(c *conv) error {
+			return c.closeDeadBinding(checkoutReleasedRefusal(c.rec.Root))
+		})
+	})
+}
+
+func checkGrantRemovalReleasedOnClose(t *testing.T, closeTarget func(*conv) error) {
+	t.Helper()
 	f := newGrantRemovalFixture(t, false)
 	capabilityRevoke(t, f.h, f.h.leadCaller(), f.target, f.grant.Grant.ID)
 
@@ -188,7 +200,7 @@ func TestCapabilityGrantRemovalReleasedOnClose(t *testing.T) {
 	slot.mu.Unlock()
 
 	starts := f.h.backend.startCount()
-	if _, err := f.h.runner.act(f.target, func(c *conv) error { return c.close() }); err != nil {
+	if _, err := f.h.runner.act(f.target, closeTarget); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.h.backend.startCount(); got != starts {
