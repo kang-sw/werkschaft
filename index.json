@@ -415,7 +415,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-22T15:12:00Z"
+        "touched_at": "2026-12-22T15:12:36Z",
+        "impl": {
+          "branch": "impl/develop/sushi-decal-dried"
+        }
       }
     },
     "261218-feat-workflow-mode-page0-tutorial-hub-settings-and-tier-ui": {
