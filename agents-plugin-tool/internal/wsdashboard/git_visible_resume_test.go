@@ -1,9 +1,16 @@
 package wsdashboard
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
+	"golang.org/x/net/websocket"
 )
 
 func TestFreshGitWatchRefreshesAnAlreadySharedRoot(t *testing.T) {
@@ -75,5 +82,141 @@ func TestFreshRailWatchRefreshesWithAnotherViewer(t *testing.T) {
 	_ = nextWait(t, timers, 3*time.Minute)
 	if fake.count("/repo") != 3 {
 		t.Fatal("visible rail resumption suppressed a complete read")
+	}
+}
+
+// recvRetentionRegion receives the first region event named name whose
+// HTML contains want, under the unified wait budget.
+func recvRetentionRegion(t *testing.T, events <-chan sseEvent, name, want string) regionEvent {
+	t.Helper()
+	var got regionEvent
+	wstestutil.Wait(t, "region event", func() (bool, string) {
+		select {
+		case ev, ok := <-events:
+			if !ok || ev.name != "region" {
+				return false, "non-region or closed event"
+			}
+			var re regionEvent
+			if err := json.Unmarshal([]byte(ev.data), &re); err != nil {
+				return false, "malformed region event"
+			}
+			if re.Name == name && strings.Contains(re.HTML, want) {
+				got = re
+				return true, ""
+			}
+			return false, "region mismatch"
+		default:
+			return false, "pending"
+		}
+	})
+	return got
+}
+
+// TestVisibilitySessionGitDisplayReconnectRetainsWithoutRespawn: the actual
+// display=1 WebSocket path over a frame=1 fragment page. The first
+// connection reads once; after it closes the worker exits and its gate is
+// retained passive-idle. An ordinary display=1 reconnect to the same
+// worktree probes (non-forced) and the unchanged gate suppresses any new
+// read while the retained badge is served; a forced hide/show on that
+// connection (visibility false then true) goes through watchFresh and
+// re-reads. Probe signals and timer registrations are the barriers.
+func TestVisibilitySessionGitDisplayReconnectRetainsWithoutRespawn(t *testing.T) {
+	git := newFakeGit()
+	f := startPageFixture(t, gitBadgeOn(git))
+	// Resolved identity for the fixture project: a bare .git directory is
+	// enough for lookupGitAdminDir; reads/probes stay injected.
+	if err := os.MkdirAll(filepath.Join(f.project, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	id := gitIdentityFor(f.project)
+	if id.admin == "" || id.worktreeKey == "" {
+		t.Fatalf("fixture project did not resolve: %+v", id)
+	}
+	clock := &gitRetentionClock{now: time.Unix(1700000000, 0)}
+	timers := newGitRetentionTimer()
+	f.d.git.gap = 0
+	f.d.git.now = clock.Now
+	f.d.git.after = timers.after
+	probeEntered := make(chan string, 16)
+	var probeCalls, freshCalls atomic.Int32
+	f.d.git.probe = func(root string) (string, error) {
+		probeCalls.Add(1)
+		probeEntered <- root
+		return "stamp-1", nil
+	}
+	f.d.git.probeFresh = func(root string) (string, error) {
+		freshCalls.Add(1)
+		probeEntered <- root
+		return "stamp-1", nil
+	}
+
+	// First display=1 connection on the fragment page: one ordinary read.
+	first := openWS(t, f.base, "/s/livesession/events?frame=1&display=1", f.base, true)
+	if got := recvRetention(t, "first probe", probeEntered); got != id.worktree {
+		t.Fatalf("first probe in %q, want operational top %q", got, id.worktree)
+	}
+	if got := recvRetention(t, "first git read", git.reads); got != id.worktree {
+		t.Fatalf("first read in %q, want operational top %q", got, id.worktree)
+	}
+	_ = recvRetention(t, "first interval wait", timers.waits)
+	firstRegion := recvRetentionRegion(t, first.events, regionGit, `data-ahead="1"`)
+	if !strings.Contains(firstRegion.HTML, `data-state="ok"`) {
+		t.Fatalf("first git region = %q, want ok carrier", firstRegion.HTML)
+	}
+	completedKey := f.d.git.badge(f.project).WorktreeKey
+	if completedKey != id.worktreeKey {
+		t.Fatalf("completed badge key = %q, want %q", completedKey, id.worktreeKey)
+	}
+
+	// Disconnect: worker exits, badge+gate retained passive-idle.
+	if err := first.conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitRetentionIdle(t, f.d.git, 1)
+
+	// Ordinary display=1 reconnect to the same worktree: probe runs, the
+	// unchanged retained gate suppresses the read (timer barrier), and the
+	// retained badge is what the stream serves.
+	second := openWS(t, f.base, "/s/livesession/events?frame=1&display=1", f.base, true)
+	if got := recvRetention(t, "reconnect probe", probeEntered); got != id.worktree {
+		t.Fatalf("reconnect probe in %q", got)
+	}
+	_ = recvRetention(t, "reconnect suppression wait", timers.waits)
+	if n := git.readCount(id.worktree); n != 1 {
+		t.Fatalf("ordinary reconnect reads = %d, want 1 (no respawn)", n)
+	}
+	if probeCalls.Load() != 2 || freshCalls.Load() != 0 {
+		t.Fatalf("probe/fresh calls = %d/%d, want 2/0 on ordinary reconnect", probeCalls.Load(), freshCalls.Load())
+	}
+	_ = recvRetentionRegion(t, second.events, regionGit, `data-ahead="1"`)
+	if retained := f.d.git.badge(f.project); retained == nil || retained.State != gitOK || retained.WorktreeKey != completedKey {
+		t.Fatalf("retained badge on reconnect = %+v", retained)
+	}
+
+	// Forced hide/show on the same connection: hide releases the watch
+	// (worker exits, retention holds), show acquires watchFresh.
+	if err := websocket.Message.Send(second.conn, `{"event":"visibility","visible":false}`); err != nil {
+		t.Fatal(err)
+	}
+	waitRetentionIdle(t, f.d.git, 1)
+	if err := websocket.Message.Send(second.conn, `{"event":"visibility","visible":true}`); err != nil {
+		t.Fatal(err)
+	}
+	if got := recvRetention(t, "forced probe", probeEntered); got != id.worktree {
+		t.Fatalf("forced probe in %q", got)
+	}
+	if got := recvRetention(t, "forced read", git.reads); got != id.worktree {
+		t.Fatalf("forced read in %q", got)
+	}
+	_ = recvRetention(t, "forced interval wait", timers.waits)
+	if freshCalls.Load() != 1 {
+		t.Fatalf("fresh probe calls = %d, want 1 via watchFresh", freshCalls.Load())
+	}
+	if n := git.readCount(id.worktree); n != 2 {
+		t.Fatalf("reads after hide/show = %d, want 2", n)
+	}
+	_ = recvRetentionRegion(t, second.events, regionGit, `data-ahead="2"`)
+	if err := second.conn.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
