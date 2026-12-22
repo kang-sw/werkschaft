@@ -412,7 +412,14 @@
       "registered_at": "2026-12-18T06:30:51Z"
     },
     "261218-feat-workflow-mode-page0-tutorial-hub-settings-and-tier-ui": {
-      "registered_at": "2026-12-18T06:30:57Z"
+      "registered_at": "2026-12-18T06:30:57Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-22T22:27:53Z"
+      }
     },
     "261218-refactor-split-dashboard-locks-view-asset": {
       "registered_at": "2026-12-17T22:13:30Z"
