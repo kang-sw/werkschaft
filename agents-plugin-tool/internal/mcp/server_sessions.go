@@ -13,12 +13,10 @@ import (
 )
 
 // canonicalSetupRoot is the root a lead session binds to: root's Git worktree
-// top level, or, only when Git explicitly reports no repository there, the
-// plain folder's canonical path (wsstate.PlainRoot: absolute, symlinks
-// evaluated, cleaned, the steps canonicalGitRoot applies to a top level).
-// Any other Git failure (unsafe ownership, an invalid gitdir, permissions)
-// keeps its fail-loud error, as does the <cwd> sentinel. Git-only primitives
-// (git.merge, worktree acquisition) keep calling canonicalGitRoot.
+// top level, or wsstate.PlainRoot's canonical plain path when Git finds no
+// repository there — explicitly, or via exec.ErrNotFound plus the bounded
+// classifier. Any other Git failure keeps its error, as does <cwd>.
+// Git-only primitives keep calling canonicalGitRoot.
 func canonicalSetupRoot(runner wsgit.Runner, root string) (string, error) {
 	root = strings.TrimSpace(root)
 	if root == "<cwd>" {

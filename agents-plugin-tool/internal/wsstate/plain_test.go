@@ -155,10 +155,16 @@ func TestPlainIdentityIsRememberedAndRevalidated(t *testing.T) {
 		t.Fatalf("remembered plain answer = %+v, want %+v", got, want)
 	}
 
-	// Past the TTL Git is asked again.
+	// Past the TTL the answer is re-probed: with no git on PATH the bounded
+	// filesystem classifier (plain_nogit.go) re-derives it for a true plain
+	// folder, and the fresh answer is remembered again.
 	now = now.Add(plainIdentityTTL)
-	if _, _, _, err := noGit.Resolve(dir); err == nil {
-		t.Fatal("Resolve past the TTL answered without running git")
+	got, _, _, err = noGit.Resolve(dir)
+	if err != nil {
+		t.Fatalf("Resolve past the TTL without git did not re-probe as plain: %v", err)
+	}
+	if got.ProjectKey != want.ProjectKey || !got.Plain {
+		t.Fatalf("re-probed plain answer = %+v, want %+v", got, want)
 	}
 	if _, _, _, err := withGit.Resolve(dir); err != nil {
 		t.Fatal(err)
@@ -229,14 +235,6 @@ func TestPlainFallbackRefusesEverythingButGitsExplicitNonRepository(t *testing.T
 		layout, _, _, err := manager.Resolve(repo)
 		if err != nil || layout.Plain {
 			t.Fatalf("Resolve(repository) = plain %v, err %v", layout.Plain, err)
-		}
-	})
-	t.Run("missing git binary", func(t *testing.T) {
-		dir := plainFolder(t)
-		ForgetPlainRoot(dir)
-		noGit := NewManager(Options{CacheHome: filepath.Join(t.TempDir(), "cache"), Env: gitEnvWithoutGit(t)})
-		if _, _, _, err := noGit.Resolve(dir); err == nil {
-			t.Fatal("Resolve without git succeeded")
 		}
 	})
 	t.Run("invalid gitfile format", func(t *testing.T) {
