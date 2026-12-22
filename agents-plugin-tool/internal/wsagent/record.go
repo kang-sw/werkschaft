@@ -233,6 +233,11 @@ type Record struct {
 	// whole: after a daemon restart the holder replays its ring, and
 	// records up to this one rebuild state without being written again.
 	HolderSeq uint64 `json:"holder_seq,omitempty"`
+	// HolderIdleSeq is the last settled turn boundary in this holder's
+	// ring. An older writer preserves these top-level members but cannot
+	// clear them on submission, so any change in Sends invalidates them.
+	HolderIdleSeq   uint64 `json:"holder_idle_seq,omitempty"`
+	HolderIdleSends uint64 `json:"holder_idle_sends,omitempty"`
 	// Answered are the request ids of the tool permission prompts answered
 	// and not yet seen settled. The answer went to the process's input,
 	// which the holder's ring does not hold, so a replay shows such a
@@ -438,6 +443,15 @@ type Record struct {
 	// unknown holds newer writers' top-level members across read-modify-write.
 	// It is immutable after decoding, so value copies of Record can share it.
 	unknown map[string]json.RawMessage
+}
+
+func (rec *Record) clearHolderIdle() {
+	rec.HolderIdleSeq, rec.HolderIdleSends = 0, 0
+}
+
+func (rec *Record) resetHolder(id string, pid int) {
+	rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
+	rec.clearHolderIdle()
 }
 
 // UnmarshalJSON keeps fields this daemon does not know without treating known

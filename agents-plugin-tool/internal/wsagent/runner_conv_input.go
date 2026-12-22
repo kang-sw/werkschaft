@@ -978,9 +978,22 @@ func (c *conv) kickInput() {
 	startedAt := sentAt.UnixMilli()
 	heldAgy := c.r.heldInternalWorker(c.record())
 
-	if !durable && len(recs) > 0 {
-		// Keep drained input recoverable until the send succeeds.
-		c.update(func(rec *Record) { rec.Queued = queue })
+	c.holderIdleLine = 0
+	if !durable && (len(recs) > 0 || c.rec.HolderIdleSeq != 0) {
+		// Revoke the idle proof before the holder can accept input, even
+		// when only previously queued input or mail is being submitted.
+		hadIdle := c.rec.HolderIdleSeq != 0
+		saveErr := c.update(func(rec *Record) {
+			rec.Queued = queue
+			rec.clearHolderIdle()
+		})
+		if saveErr != nil && hadIdle {
+			// A crash could still find the old proof. Keep the input queued
+			// and retire this holder before another attempt.
+			c.setStatus(func() { c.lastErr = saveErr.Error() })
+			c.stopProcess("")
+			return
+		}
 		if len(orphanClaims) > 0 {
 			c.checkedOrphanClaims = true
 		}

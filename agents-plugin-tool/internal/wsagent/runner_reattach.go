@@ -288,7 +288,7 @@ func (c *conv) checkReattach() {
 					c.events = nil
 					c.clearWorkerRejoin()
 					c.update(func(rec *Record) {
-						rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
+						rec.resetHolder("", 0)
 						if !rec.Lead {
 							rec.HandedOffAt = ""
 						}
@@ -486,8 +486,8 @@ func (c *conv) hasReplayContinuation() bool {
 
 // replayDone ends a rejoin: the state the holder's records rebuilt is
 // written, and the conversation takes input again. A replay that lost
-// records (lost: the ring dropped records, even ones an earlier daemon
-// applied; or a gap during it) and showed no turn boundary after them
+// records beyond the last proven idle boundary (even ones an earlier
+// daemon applied) and showed no turn boundary after them
 // cannot tell whether a turn runs: the turn is taken as running, and
 // nothing is submitted until the harness ends one (wrapHold), since a
 // message sent into a running turn may be refused.
@@ -844,9 +844,23 @@ func (c *conv) lineEnd(seq uint64) {
 		return
 	}
 	c.seq, c.seqDirty = seq, true
-	if c.live.ringDirty {
+	if c.holderIdleLine == seq {
+		c.holderIdleLine = 0
+		c.persistHolderIdle()
+	} else if c.live.ringDirty {
 		c.persistSeq()
 	}
+}
+
+func (c *conv) persistHolderIdle() {
+	if c.seq == 0 || c.rec.HolderID == "" {
+		return
+	}
+	c.seqDirty, c.live.ringDirty = false, false
+	c.update(func(rec *Record) {
+		rec.HolderSeq = max(rec.HolderSeq, c.seq)
+		rec.HolderIdleSeq, rec.HolderIdleSends = c.seq, rec.Sends
+	})
 }
 
 func (c *conv) persistSeq() {
