@@ -529,6 +529,28 @@
     removeSlotFrame(att.primarySlot);
     removeSlotFrame(att.defaultSlot);
   }
+  // Single-conductor switches (pack <-> default replacement, recovery and
+  // script-revision restarts) run through createPrimary after the previous
+  // host was disposed, so its responsive bridge sits idle in its slot.
+  // Adopt that frame plus the monotonic generation floor into the target
+  // slot instead of stranding it beside a second iframe; when the target
+  // already parks a frame, drop the duplicate source frame. A live host
+  // never leaves its frame in its slot (host.start consumes it), so
+  // adoption can never share an active frame. The reversible fallback
+  // path (fallbackSandbox) does not adopt: its primary stays live.
+  function adoptSlotFrame(fromSlot, toSlot) {
+    if (!fromSlot || !toSlot || fromSlot === toSlot) return;
+    const generation = Math.max(fromSlot.lastGeneration || 0, toSlot.lastGeneration || 0);
+    if (fromSlot.frame) {
+      if (toSlot.frame && toSlot.frame !== fromSlot.frame) removeSlotFrame(fromSlot);
+      else if (toSlot.frame !== fromSlot.frame) {
+        toSlot.frame = fromSlot.frame;
+        fromSlot.frame = undefined;
+      } else fromSlot.frame = undefined;
+    }
+    toSlot.lastGeneration = generation;
+    fromSlot.lastGeneration = generation;
+  }
   function markTeardown(att) { att.lastTeardownAt = nowMs(); }
   function cancelQuiet(att) {
     att.quietGen = (att.quietGen || 0) + 1;
@@ -1083,7 +1105,18 @@
       result = { status: "fallback", reason: String(error?.message || error), recoverable: false };
     }
     if (!alive(att, run)) return;
-    if (result.status !== "active" || primary.contract() !== "update") {
+    const contract = primary.contract();
+    if (result.status !== "active" || contract !== "update") {
+      // A pack that loaded cleanly on the legacy onEvent contract is a
+      // normal handoff, not a fault: the default conductor speaks the
+      // update contract, so replace it immediately with no recovery
+      // charge, no quiet delay, no pack-failure latch and no scheduled
+      // pack retry. A later script revision re-attempts the pack through
+      // scriptChanged. Real failures below keep every charge and delay.
+      if (!useDefault && result.status === "active" && contract === "legacy") {
+        await replaceWithDefault(att, run, "", { normalHandoff: true });
+        return;
+      }
       interruptHealthy(att);
       if (useDefault) {
         const recoverable = result.status === "fallback" && result.recoverable === true;
@@ -1108,7 +1141,7 @@
     notifyRecovery(att);
   }
 
-  async function replaceWithDefault(att, run, reason) {
+  async function replaceWithDefault(att, run, reason, opts = {}) {
     if (!alive(att, run)) return;
     if (reason) { run.status = "fallback"; run.reason = reason; warnFault("pack script replaced by the default conductor", reason, !att.packFailed); }
     run.stopTicker?.();
@@ -1119,11 +1152,16 @@
     run.host = null;
     run.hostDisposed = true;
     markTeardown(att);
-    const quiet = await waitQuiet(att, run);
-    if (!quiet || !alive(att, run)) return;
-    if (!recordAutoAttempt(att)) {
-      staticFallback(att, run, "automatic recovery window exhausted", true);
-      return;
+    // A normal handoff (legacy contract) skips both the inter-generation
+    // quiet and the automatic-recovery charge: nothing failed. Fault
+    // replacements keep the quiet spacing and the rolling-window charge.
+    if (!opts.normalHandoff) {
+      const quiet = await waitQuiet(att, run);
+      if (!quiet || !alive(att, run)) return;
+      if (!recordAutoAttempt(att)) {
+        staticFallback(att, run, "automatic recovery window exhausted", true);
+        return;
+      }
     }
     run.host = host = createPrimary(att, run, "default");
     switchAuthority(att, run.host);
@@ -1143,6 +1181,12 @@
   }
 
   function createPrimary(att, run, target = "primary") {
+    // This host replaces a disposed predecessor (pack <-> default,
+    // recovery restart, script revision): adopt its idle parked bridge
+    // into this target's slot so the switch keeps one conductor frame
+    // instead of stranding the predecessor's beside a fresh one.
+    if (target === "default") adoptSlotFrame(att.primarySlot, att.defaultSlot);
+    else adoptSlotFrame(att.defaultSlot, att.primarySlot);
     const memory = ensureLiveMemory(run);
     let primary = null;
     let hostGone = false;

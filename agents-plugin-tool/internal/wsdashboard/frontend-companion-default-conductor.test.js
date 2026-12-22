@@ -17,9 +17,9 @@ const response = (status, text) => ({ ok: status === 200, status,
 
 async function fixture(t, options = {}) {
   const lib = await import(moduleUrl("companion-state-machine"));
-  const hosts = [], requests = [], reports = [], channels = [], flags = [], applied = [], classic = [], spawns = [], memoryRequests = [];
+  const hosts = [], requests = [], reports = [], channels = [], flags = [], applied = [], classic = [], spawns = [], memoryRequests = [], frames = [];
   let channelHandler, switchCallback, markCallback;
-  let now = 0, nextTimerId = 1;
+  let now = 0, nextTimerId = 1, packLoadSeq = 0;
   const fakeTimers = new Map();
   const timerGlobals = options.manualTimers ? {
     setTimeout(fn, ms) {
@@ -68,19 +68,47 @@ async function fixture(t, options = {}) {
   }
   function sandbox(hostOptions = {}) {
     let diagnostic, mixer, swap, spec, disposed = false, tickStopped = false;
+    // Model host.ts bridge parking: load consumes the slot's parked frame
+    // (or creates one), dispose parks a responsive frame back into the
+    // slot with its generation floor, and the slot owner may remove it.
+    const bridgeSlot = hostOptions.bridgeSlot;
+    let frame = null, bridgeReady = false, generation = 0, ownGeneration = 0;
+    function ensureFrame() {
+      if (frame) return frame;
+      if (bridgeSlot?.frame) {
+        frame = bridgeSlot.frame;
+        bridgeSlot.frame = undefined;
+        api.reusedFrame = true;
+      } else {
+        frame = { removed: false, remove() { this.removed = true; } };
+        frames.push(frame);
+      }
+      return frame;
+    }
     const events = [];
     const api = {
       events, loads: [], contexts: [], commitMemory: hostOptions.commitMemory, hostOptions,
+      frame: null, generation: 0, reusedFrame: false, packLoadSeq: 0,
       onDiagnostic(fn) { diagnostic = fn; return () => {}; },
       onMixerState(fn) { mixer = fn; return () => {}; },
       onSwapLaptop(fn) { swap = fn; return () => {}; },
-      contract: () => spec?.scriptText === PACK && options.legacy ? "legacy" : "update",
+      contract: () => {
+        const legacy = typeof options.legacy === "function" ? options.legacy(api.packLoadSeq) : options.legacy;
+        return spec?.scriptText === PACK && legacy ? "legacy" : "update";
+      },
       isUpdateActive: () => !disposed,
       state: () => ({ status: "active" }),
       queueEvent(event) { assert.equal(disposed, false); events.push(plain(event)); },
       setPaused(value) { api.paused = value; },
       async load(next) {
         spec = next; api.loads.push(next);
+        ensureFrame();
+        bridgeReady = true;
+        generation = bridgeSlot ? (bridgeSlot.lastGeneration || 0) + 1 : ++ownGeneration;
+        if (bridgeSlot) bridgeSlot.lastGeneration = generation;
+        api.frame = frame;
+        api.generation = generation;
+        if (next.scriptText === PACK) api.packLoadSeq = ++packLoadSeq;
         if (next.scriptText === DEFAULT && options.defaultLoadGate) await options.defaultLoadGate(next, api.loads.length);
         if (next.scriptText === PACK && options.packLoadGate) await options.packLoadGate(next, api.loads.length);
         const throwDefault = typeof options.defaultLoadThrow === "function"
@@ -108,7 +136,17 @@ async function fixture(t, options = {}) {
         return { status: "active" };
       },
       startUpdateTicker(ctx) { api.contexts.push(ctx); return () => { tickStopped = true; }; },
-      dispose() { disposed = true; },
+      dispose() {
+        if (disposed) return;
+        disposed = true;
+        if (frame) {
+          if (bridgeSlot && bridgeReady && !frame.removed) {
+            bridgeSlot.frame = frame;
+            bridgeSlot.lastGeneration = Math.max(bridgeSlot.lastGeneration || 0, generation);
+          } else frame.remove();
+          frame = null;
+        }
+      },
       get disposed() { return disposed; }, get stopped() { return tickStopped; },
       emit: value => mixer(value), diagnostic: value => diagnostic(value), swap: epoch => swap(epoch),
     };
@@ -159,7 +197,8 @@ async function fixture(t, options = {}) {
   }
   attach();
   await settled();
-  return { C, S, pack, hosts, requests, reports, channels, flags, applied, classic, spawns, breakouts, warnings, context, memoryRequests,
+  return { C, S, pack, hosts, requests, reports, channels, flags, applied, classic, spawns, breakouts, warnings, context, memoryRequests, frames,
+    liveFrameCount: () => frames.filter(frame => !frame.removed).length,
     attach, settled, advance, timerCount: () => fakeTimers.size,
     pendingTimerCallbacks: () => [...fakeTimers.values()].map(entry => entry.fn),
     broadcast: data => channelHandler({ data }),
@@ -192,6 +231,104 @@ for (const [label, options, status] of [
   f.attach({ ...f.pack, id: "next" });
   await f.settled();
   assert.equal(f.requests.filter(u => u.includes("/default-pack/")).length, 1, "page caches script by digest");
+});
+
+test("legacy contract pack hands off to the default conductor immediately on its parked bridge frame, and a script revision reclaims the pack on the same frame", async t => {
+  const f = await fixture(t, { legacy: seq => seq === 1, manualTimers: true });
+  const sm = f.C.stateMachine;
+  // No clock advance: a normal handoff owes no 300ms quiet wait.
+  assert.equal(f.hosts.length, 2, "default host replaces the legacy host without waiting");
+  const [legacyHost, defaultHost] = f.hosts;
+  assert.equal(legacyHost.loads.at(-1).scriptText, PACK);
+  assert.equal(legacyHost.contract(), "legacy");
+  assert.equal(legacyHost.disposed, true);
+  assert.equal(defaultHost.loads.at(-1).scriptText, DEFAULT);
+  assert.equal(sm.status().status, "active");
+  assert.equal(sm.diagnostics().attachment.mode, "default");
+  assert.equal(sm.diagnostics().attachment.packFailed, false, "legacy detection never latches a pack failure");
+  assert.equal(sm.diagnostics().attachment.recoveryCount, 0, "legacy detection consumes no backoff budget");
+  assert.equal(f.timerCount(), 0, "no quiet or recovery timer is armed");
+  assert.equal(defaultHost.frame, legacyHost.frame, "default host reuses the disposed legacy host's parked frame");
+  assert.equal(defaultHost.reusedFrame, true);
+  assert.ok(defaultHost.generation > legacyHost.generation, "generation stays monotonic across the slot transfer");
+  assert.notEqual(defaultHost.hostOptions.bridgeSlot, legacyHost.hostOptions.bridgeSlot);
+  assert.equal(legacyHost.hostOptions.bridgeSlot.frame, undefined, "source slot no longer parks the transferred frame");
+  assert.equal(defaultHost.hostOptions.bridgeSlot.frame, undefined, "target slot is consumed by its live host");
+  assert.equal(f.liveFrameCount(), 1, "exactly one conductor frame");
+  await f.advance(60_000);
+  assert.equal(f.hosts.length, 2, "no automatic pack retry is scheduled for a legacy script");
+  assert.equal(f.timerCount(), 0);
+  // A script revision from the default conductor re-attempts the pack and
+  // reuses the same single frame instead of stranding the default's.
+  f.script("r2");
+  await f.settled();
+  assert.equal(f.hosts.length, 3);
+  const revised = f.hosts.at(-1);
+  assert.equal(defaultHost.disposed, true);
+  assert.equal(revised.loads.at(-1).scriptText, PACK);
+  assert.equal(revised.contract(), "update");
+  assert.equal(sm.status().status, "active");
+  assert.equal(revised.frame, legacyHost.frame, "pack host reuses the same parked frame after the revision");
+  assert.equal(revised.reusedFrame, true);
+  assert.ok(revised.generation > defaultHost.generation, "generation stays monotonic back to the pack");
+  assert.equal(f.liveFrameCount(), 1, "the revision strands no idle extra frame");
+});
+
+test("recoverable pack failure keeps the quiet delay and recovery charges while reusing one bridge frame in both directions", async t => {
+  let packLoads = 0;
+  const f = await fixture(t, {
+    manualTimers: true,
+    packLoadFail: () => (++packLoads === 1 ? { status: "fallback", reason: "bridge timeout", recoverable: true } : false),
+  });
+  const sm = f.C.stateMachine;
+  assert.equal(f.hosts.length, 1, "real faults keep the 300ms inter-generation quiet");
+  await f.advance(299);
+  assert.equal(f.hosts.length, 1, "still quiet at 299ms");
+  await f.advance(1);
+  assert.equal(f.hosts.length, 2);
+  const [packHost, defaultHost] = f.hosts;
+  assert.equal(defaultHost.loads.at(-1).scriptText, DEFAULT);
+  assert.equal(sm.status().status, "fallback");
+  assert.equal(sm.diagnostics().attachment.recoveryCount, 1, "the real fault still spends the first backoff step");
+  assert.equal(defaultHost.frame, packHost.frame, "fault replacement reuses the parked frame");
+  assert.ok(defaultHost.generation > packHost.generation);
+  assert.equal(f.liveFrameCount(), 1);
+  await f.advance(1000);
+  assert.equal(f.hosts.length, 3, "scheduled recovery restarts the pack at 1s");
+  const recovered = f.hosts.at(-1);
+  assert.equal(defaultHost.disposed, true);
+  assert.equal(recovered.loads.at(-1).scriptText, PACK);
+  assert.equal(sm.status().status, "active");
+  assert.equal(recovered.frame, packHost.frame, "default-to-pack recovery reuses the same frame");
+  assert.equal(recovered.reusedFrame, true);
+  assert.ok(recovered.generation > defaultHost.generation, "generation stays monotonic across recovery");
+  assert.equal(f.liveFrameCount(), 1, "recovery strands no idle extra frame");
+  assert.equal(f.timerCount(), 0);
+});
+
+test("reversible fallback keeps two live conductor frames, reclaim removes the parked fallback frame, and detach removes every frame", async t => {
+  const f = await fixture(t, { manualTimers: true });
+  const primary = f.hosts[0];
+  primary.emit({ fallback: true });
+  await f.settled();
+  assert.equal(f.hosts.length, 2);
+  const fallback = f.hosts[1];
+  assert.equal(primary.disposed, false, "the primary stays live beside the fallback");
+  assert.equal(fallback.disposed, false);
+  assert.notEqual(fallback.frame, primary.frame, "a live primary frame is never shared with the fallback");
+  assert.equal(fallback.reusedFrame, false);
+  assert.equal(f.liveFrameCount(), 2, "two-live reversible hosts keep two frames");
+  primary.emit({ base: null, expression: "happy" });
+  assert.equal(fallback.disposed, true);
+  assert.equal(fallback.frame.removed, true, "reclaim removes the parked fallback frame instead of stranding it");
+  assert.equal(primary.frame.removed, false);
+  assert.equal(f.liveFrameCount(), 1);
+  primary.emit({ fallback: true });
+  await f.settled();
+  assert.equal(f.hosts.length, 3);
+  assert.equal(f.liveFrameCount(), 2, "a later reversible handoff gets its own second frame again");
+  f.C.stateMachine.detach();
+  assert.equal(f.liveFrameCount(), 0, "detach tears down every parked frame");
 });
 
 for (const options of [
