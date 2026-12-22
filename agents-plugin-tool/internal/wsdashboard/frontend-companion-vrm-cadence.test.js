@@ -206,7 +206,7 @@ test("detaching resets input ordering before the next direct report", () => {
 function animateHarness() {
   let now = 1000, id = 0;
   const frames = new Map(), timers = new Map(), delays = [], logs = [], syncCalls = [];
-  const behavior = { failPlace: false, throwOnRaf: false, throwOnTimeout: false, placeAttempts: 0 };
+  const behavior = { failPlace: false, abortDuringPlace: false, throwOnRaf: false, throwOnTimeout: false, placeAttempts: 0 };
   const S = { frame: 0, idleTimer: 0, lastVrmRenderAt: -Infinity, lastVrmActivityAt: 1000, doc: { hidden: false },
     vrmRailVisible: true, characterHidden: false, dirty: false, quipUntil: 0, now: 0, last: 0, viewStart: 0,
     posture: { activity: "idle" }, nextIdle: 45000, alertUntil: -Infinity, state: {}, marks: {}, gaze: { x: 0, y: 0 },
@@ -225,7 +225,7 @@ function animateHarness() {
     slowPhase() { return now; }, clamp: (v, a, b) => Math.min(b, Math.max(a, v)),
     reducedMotion: { matches: true }, resetScrollMotion() {}, settleScrollMotion() {}, railVelocity: 0, railAcceleration: 0,
     layoutCtrl: { layout() {}, measureCharacter() {},
-      placeCharacter() { behavior.placeAttempts++; if (behavior.failPlace) throw new Error("place boom"); } },
+      placeCharacter() { behavior.placeAttempts++; if (behavior.abortDuringPlace) cancel.signal.aborted = true; if (behavior.failPlace) throw new Error("place boom"); } },
     signals: { clearDialogue() {}, setBeat() {}, look() {}, effects() {} },
     leaseStub: { sync() {}, isActive: () => true, setResources() {} },
     VRM_BREAKOUT_FPS: 60, VRM_ACTIVE_FPS: 30, VRM_IDLE_FPS: 6, VRM_IDLE_AFTER_MS: 90000,
@@ -304,8 +304,16 @@ test("a throwing retry timer is contained in the catch path", () => {
 test("animate failures after teardown schedule no retry", () => {
   const h = animateHarness();
   h.behavior.failPlace = true;
-  h.cancel.signal.aborted = true;
+  // Teardown lands during the throwing call itself, so animateFrame reaches
+  // placeCharacter (it would otherwise early-return on the aborted signal)
+  // and noteAnimateError must then swallow the failure silently.
+  h.behavior.abortDuringPlace = true;
   h.animate(1000);
+  assert.equal(h.behavior.placeAttempts, 1, "the throwing placeCharacter call ran before teardown");
+  assert.equal(h.cancel.signal.aborted, true);
+  assert.deepEqual(h.logs, [], "no retry log after teardown");
+  assert.equal(h.S.rafErrorStreak, 0);
+  assert.deepEqual(h.delays, [], "no retry scheduled after teardown");
   assert.equal(h.timers.size, 0);
   assert.equal(h.frames.size, 0);
 });

@@ -592,8 +592,8 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
       if (hasState) {
         const checked = validateMixerState(data["state"], pending.catalog);
         if (!checked.ok) {
-          deps.strike("invalid mixer state: " + checked.error, durationMs);
-          finish(null, ["invalid mixer state: " + checked.error], !deps.isActive(), false);
+          deps.fallBack("protocol violation: invalid mixer state: " + checked.error, false);
+          finish(null, [], true, false);
           return;
         }
         for (const warning of checked.warnings) deps.emit("warning", warning, durationMs);
