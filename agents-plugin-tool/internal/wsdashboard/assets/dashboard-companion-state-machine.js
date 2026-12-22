@@ -658,6 +658,7 @@
 
   function staticFallback(att, run, reason, recoverable) {
     if (!alive(att, run) || run.defaultFailed) return;
+    clearRecoveryTimer(att);
     run.defaultFailed = true;
     run.defaultPermanentFailure = !recoverable;
     run.failureReason = reason;
@@ -1068,6 +1069,7 @@
   }
 
   async function start(att) {
+    clearRecoveryTimer(att);
     const forcedFallback = att.packFailed && !prefersBuiltin(att.pack.id);
     const run = att.run = { host: null, fallback: null, recent: [], defaultFailed: false, defaultPermanentFailure: false, hostDisposed: false,
       status: prefersBuiltin(att.pack.id) ? "builtin" : !eligible(att.pack) && !att.etag ? "none" : forcedFallback ? "fallback" : "",

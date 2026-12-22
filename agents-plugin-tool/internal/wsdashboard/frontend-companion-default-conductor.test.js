@@ -147,7 +147,10 @@ async function fixture(t, options = {}) {
   attach();
   await settled();
   return { C, S, pack, hosts, requests, reports, channels, flags, applied, classic, spawns, breakouts, warnings, context, memoryRequests,
-    attach, settled, advance, timerCount: () => fakeTimers.size, get resets() { return resets; },
+    attach, settled, advance, timerCount: () => fakeTimers.size,
+    pendingTimerCallbacks: () => [...fakeTimers.values()].map(entry => entry.fn),
+    broadcast: data => channelHandler({ data }),
+    get resets() { return resets; },
     get retryMixerCalls() { return retryMixerCalls; },
     script: etag => channelHandler({ data: { type: "script", packId: pack.id, etag } }),
     marks: () => markCallback, switches: () => switchCallback };
@@ -688,6 +691,386 @@ test("engine preference swaps pack and default-conductor authority", async t => 
   assert.equal(builtin.disposed, true);
   assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, PACK);
   assert.ok(f.resets >= before + 2);
+});
+
+// --- Recovery decision matrix (261222 (6546)/(6549)/(6555)-(6557)) ---
+
+test("pending pack recovery is cancelled by a later deterministic default fault and its stale callback is a no-op", async t => {
+  let packLoads = 0;
+  const f = await fixture(t, { manualTimers: true,
+    packLoadFail: () => (++packLoads === 1 ? { status: "fallback", reason: "bridge timeout", recoverable: true } : false) });
+  await f.advance(300);
+  const sm = f.C.stateMachine;
+  assert.equal(sm.status().status, "fallback", "default conductor serves while pack recovery is pending");
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, DEFAULT);
+  assert.equal(f.timerCount(), 1, "1s pack recovery timer is pending");
+  assert.equal(sm.diagnostics().attachment.recoveryPending, true);
+  const [staleTimer] = f.pendingTimerCallbacks();
+  assert.equal(typeof staleTimer, "function");
+  const packFetches = () => f.requests.filter(u => !u.includes("/default-pack/")).length;
+  const fetchesBeforeFault = packFetches();
+  // The serving default conductor now fails deterministically (manual-only):
+  // a default-mode script-requested fallback is a permanent fault.
+  f.hosts.at(-1).emit({ fallback: true });
+  await f.settled();
+  assertStaticStage(f);
+  assert.equal(sm.recoveryState(), "permanent");
+  assert.equal(sm.diagnostics().attachment.defaultPermanentFailure, true);
+  assert.equal(f.timerCount(), 0, "static fallback cancels the pending pack recovery timer");
+  const hostsAfterFault = f.hosts.length;
+  staleTimer();
+  await f.settled();
+  assert.equal(f.hosts.length, hostsAfterFault, "forced stale pack-recovery callback must not resurrect a permanently locked conductor");
+  assertStaticStage(f);
+  assert.equal(sm.recoveryState(), "permanent");
+  await f.advance(60_000);
+  assert.equal(f.hosts.length, hostsAfterFault, "no automatic retry after the deterministic fault");
+  assert.equal(packFetches(), fetchesBeforeFault, "the pack is not re-fetched by the stale timer");
+  assert.equal(f.timerCount(), 0);
+});
+
+test("manual and Settings-channel resets cancel pending pack recovery and stale-host callbacks cannot retake a replacement", async t => {
+  let packLoads = 0;
+  const f = await fixture(t, { manualTimers: true,
+    packLoadFail: () => (++packLoads === 1 ? { status: "fallback", reason: "bridge timeout", recoverable: true } : false) });
+  await f.advance(300);
+  assert.equal(f.C.stateMachine.status().status, "fallback");
+  assert.equal(f.timerCount(), 1, "pack recovery pending");
+  const staleDefault = f.hosts.at(-1);
+  const [staleTimer] = f.pendingTimerCallbacks();
+  f.broadcast({ type: "retry", packId: "pack" });
+  await f.settled();
+  const replacement = f.hosts.at(-1);
+  assert.notEqual(replacement, staleDefault);
+  assert.equal(replacement.loads.at(-1).scriptText, PACK, "Settings retry restarts the pack conductor");
+  assert.equal(f.C.stateMachine.status().status, "active");
+  assert.equal(f.timerCount(), 0, "pending pack recovery was cancelled by the reset");
+  const hostsAfterReset = f.hosts.length;
+  staleTimer();
+  staleDefault.emit({ base: null, expression: "cry" });
+  staleDefault.diagnostic({ kind: "fallback", message: "stalled", recoverable: true });
+  staleDefault.emit({ fallback: true });
+  await f.settled();
+  assert.equal(f.hosts.length, hostsAfterReset, "stale timer and stale-host callbacks spawn nothing");
+  assert.equal(replacement.disposed, false, "stale diagnostic cannot kill the replacement");
+  assert.equal(f.C.stateMachine.isUpdateActive(), true);
+  assert.notEqual(f.S.mixerState?.expression, "cry", "stale host cannot retake the rig");
+
+  let defaultLoads = 0;
+  const f2 = await fixture(t, { missing: true, manualTimers: true,
+    defaultLoadFail: () => (++defaultLoads === 1 ? { status: "fallback", reason: "syntax error", recoverable: false } : false) });
+  assert.equal(f2.C.stateMachine.recoveryState(), "permanent");
+  const obsolete = f2.hosts.at(-1);
+  f2.broadcast({ type: "retry", packId: "pack" });
+  await f2.settled();
+  const revived = f2.hosts.at(-1);
+  assert.notEqual(revived, obsolete);
+  assert.equal(revived.loads.at(-1).scriptText, DEFAULT);
+  assert.equal(f2.C.stateMachine.isUpdateActive(), true, "Settings retry revives a permanently locked default conductor");
+  const hostsAfterRevive = f2.hosts.length;
+  obsolete.emit({ base: null, expression: "cry" });
+  obsolete.diagnostic({ kind: "fallback", message: "stalled", recoverable: true });
+  obsolete.emit({ fallback: true });
+  await f2.settled();
+  assert.equal(f2.hosts.length, hostsAfterRevive);
+  assert.equal(revived.disposed, false);
+  assert.equal(f2.S.mixerState?.expression, "idle", "only the replacement authority owns the stage");
+  revived.emit({ base: null, expression: "happy" });
+  assert.equal(f2.S.mixerState.expression, "happy", "the replacement host still applies clean state");
+});
+
+test("script-requested handoff is immediate and consumes no recovery budget, a faulted primary waits 300ms, and a reset during quiet cancels the stale fallback", async t => {
+  const f = await fixture(t, { manualTimers: true });
+  const sm = f.C.stateMachine;
+  const primary = f.hosts[0];
+  primary.emit({ fallback: true });
+  await f.settled();
+  assert.equal(f.hosts.length, 2, "reversible handoff spawns the default host immediately, without a teardown quiet wait");
+  assert.equal(primary.disposed, false, "handoff keeps the primary alive");
+  assert.equal(sm.diagnostics().attachment.recoveryCount, 0, "handoff consumes no backoff budget");
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, DEFAULT);
+  primary.emit({ base: null, expression: "happy" });
+  assert.equal(f.hosts[1].disposed, true, "clean primary output reclaims authority from the handoff host");
+  primary.diagnostic({ kind: "fallback", message: "the state machine stalled for 250 ms", recoverable: true });
+  await f.settled();
+  assert.equal(f.hosts.length, 2, "no replacement host during the inter-generation quiet");
+  await f.advance(299);
+  assert.equal(f.hosts.length, 2, "still quiet at 299ms");
+  await f.advance(1);
+  assert.equal(f.hosts.length, 3, "fallback host spawns at the full 300ms quiet");
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, DEFAULT);
+  assert.equal(sm.diagnostics().attachment.recoveryCount, 1, "the real fault schedules the first (1s) retry, proving the handoff consumed none");
+  await f.advance(999);
+  assert.equal(f.hosts.length, 3);
+  await f.advance(1);
+  assert.equal(f.hosts.length, 4, "1s retry runs");
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, PACK);
+  assert.equal(sm.status().status, "active");
+
+  const f2 = await fixture(t, { manualTimers: true });
+  f2.hosts[0].diagnostic({ kind: "fallback", message: "stalled", recoverable: true });
+  await f2.settled();
+  assert.equal(f2.hosts.length, 1, "fault fallback is inside its quiet wait");
+  await f2.advance(100);
+  f2.C.stateMachine.resetAndRetry();
+  await f2.settled();
+  assert.equal(f2.hosts.length, 2, "manual reset makes its one fresh attempt");
+  assert.equal(f2.hosts.at(-1).loads.at(-1).scriptText, PACK);
+  await f2.advance(1000);
+  assert.equal(f2.hosts.length, 2, "the cancelled quiet callback spawns no stale fallback host");
+  assert.ok(f2.hosts.every(h => h.loads.every(l => l.scriptText === PACK)), "no DEFAULT host was ever created for the discarded generation");
+});
+
+test("30s authoritative clean operation resets the backoff index, and strike or pause interrupts the streak", async t => {
+  let loads = 0;
+  const f = await fixture(t, { missing: true, manualTimers: true,
+    defaultLoadFail: () => (++loads <= 2 || loads === 4 ? { status: "fallback", reason: "startup timeout", recoverable: true } : false) });
+  const sm = f.C.stateMachine;
+  const count = () => sm.diagnostics().attachment.recoveryCount;
+  assert.equal(count(), 1);
+  await f.advance(1000);
+  assert.equal(f.hosts.length, 2);
+  assert.equal(count(), 2);
+  await f.advance(4000);
+  assert.equal(f.hosts.length, 3, "third default attempt succeeds");
+  assert.equal(sm.isUpdateActive(), true);
+  f.hosts.at(-1).emit({ base: null, expression: "happy" });
+  assert.equal(f.timerCount(), 1, "clean authoritative apply arms the healthy-reset timer");
+  await f.advance(29_999);
+  assert.equal(count(), 2, "no reset before 30s of clean operation");
+  await f.advance(1);
+  assert.equal(count(), 0, "30s clean resets the backoff index");
+  assert.equal(f.timerCount(), 0);
+  f.hosts.at(-1).diagnostic({ kind: "fallback", message: "stalled", recoverable: true });
+  await f.settled();
+  assertStaticStage(f);
+  await f.advance(999);
+  assert.equal(f.hosts.length, 3, "post-reset fault retries at 1s, not the pre-reset 15s step");
+  await f.advance(1);
+  assert.equal(f.hosts.length, 4);
+  assert.equal(count(), 2, "the failed 1s retry schedules the 4s step");
+  await f.advance(4000);
+  assert.equal(f.hosts.length, 5, "recovered default conductor");
+  f.hosts.at(-1).emit({ base: null, expression: "relaxed" });
+  assert.equal(f.timerCount(), 1);
+  f.hosts.at(-1).diagnostic({ kind: "strike", message: "update ran 40 ms" });
+  assert.equal(f.timerCount(), 0, "a strike interrupts the healthy streak");
+  await f.advance(30_000);
+  assert.equal(count(), 2, "interrupted streak does not reset");
+  f.hosts.at(-1).emit({ base: null, expression: "relaxed" });
+  assert.equal(f.timerCount(), 1, "a fresh clean streak re-arms");
+  f.S.doc.hidden = true;
+  sm.syncVisibility(f.S);
+  assert.equal(f.timerCount(), 0, "pausing the stage interrupts the healthy streak");
+  await f.advance(30_000);
+  assert.equal(count(), 2);
+  f.S.doc.hidden = false;
+  sm.syncVisibility(f.S);
+  f.hosts.at(-1).emit({ base: null, expression: "happy" });
+  assert.equal(f.timerCount(), 1);
+  await f.advance(30_000);
+  assert.equal(count(), 0, "an uninterrupted 30s streak resets again");
+});
+
+test("visibility retry fires exactly at the 15s cooldown edge when locked, and never for a permanent lock", async t => {
+  let loads = 0;
+  const f = await fixture(t, { missing: true, manualTimers: true,
+    defaultLoadFail: () => (++loads <= 5 ? { status: "fallback", reason: "startup timeout", recoverable: true } : false) });
+  const sm = f.C.stateMachine;
+  const show = () => { f.S.doc.hidden = true; sm.syncVisibility(f.S); f.S.doc.hidden = false; sm.syncVisibility(f.S); };
+  await f.advance(1000);
+  await f.advance(4000);
+  await f.advance(15_000);
+  await f.advance(60_000);
+  assert.equal(f.hosts.length, 5, "initial attempt plus four automatic retries");
+  assert.equal(f.timerCount(), 0);
+  assert.equal(sm.recoveryState(), "locked");
+  show();
+  await f.settled();
+  assert.equal(f.hosts.length, 5, "visibility inside the 15s cooldown does not retry");
+  await f.advance(14_999);
+  show();
+  await f.settled();
+  assert.equal(f.hosts.length, 5, "still inside the cooldown at 14999ms since the last attempt");
+  await f.advance(1);
+  show();
+  await f.settled();
+  assert.equal(f.hosts.length, 6, "visibility at exactly 15000ms triggers the one automatic retry");
+  assert.equal(sm.isUpdateActive(), true);
+  assert.equal(sm.recoveryState(), "");
+  f.hosts.at(-1).emit({ base: null, expression: "happy" });
+  assert.equal(f.S.mixerState.expression, "happy");
+
+  const f2 = await fixture(t, { missing: true, manualTimers: true,
+    defaultLoadFail: { status: "fallback", reason: "syntax error", recoverable: false } });
+  assert.equal(f2.C.stateMachine.recoveryState(), "permanent");
+  await f2.advance(60_000);
+  f2.S.doc.hidden = true;
+  f2.C.stateMachine.syncVisibility(f2.S);
+  f2.S.doc.hidden = false;
+  f2.C.stateMachine.syncVisibility(f2.S);
+  await f2.settled();
+  assert.equal(f2.hosts.length, 1, "visibility never retries a permanent (deterministic) lock");
+  assert.equal(f2.C.stateMachine.recoveryState(), "permanent");
+  assert.equal(f2.timerCount(), 0);
+});
+
+test("the 6-per-10-minute rolling cap survives repeated 30s healthy resets and visibility retries, then slides open", async t => {
+  let loads = 0;
+  const failing = new Set([1, 2, 4, 6]);
+  const f = await fixture(t, { missing: true, manualTimers: true,
+    defaultLoadFail: () => failing.has(++loads) ? { status: "fallback", reason: "startup timeout", recoverable: true } : false });
+  const sm = f.C.stateMachine;
+  const count = () => sm.diagnostics().attachment.recoveryCount;
+  const fault = () => f.hosts.at(-1).diagnostic({ kind: "fallback", message: "stalled", recoverable: true });
+  const show = () => { f.S.doc.hidden = true; sm.syncVisibility(f.S); f.S.doc.hidden = false; sm.syncVisibility(f.S); };
+  await f.advance(1000);
+  await f.advance(4000);
+  assert.equal(f.hosts.length, 3, "automatic attempts 1-2 consumed");
+  f.hosts.at(-1).emit({ base: null, expression: "happy" });
+  await f.advance(30_000);
+  assert.equal(count(), 0, "healthy reset clears the backoff index");
+  fault();
+  await f.settled();
+  await f.advance(1000);
+  await f.advance(4000);
+  assert.equal(f.hosts.length, 5, "automatic attempts 3-4 consumed");
+  f.hosts.at(-1).emit({ base: null, expression: "happy" });
+  await f.advance(30_000);
+  assert.equal(count(), 0);
+  fault();
+  await f.settled();
+  await f.advance(1000);
+  await f.advance(4000);
+  assert.equal(f.hosts.length, 7, "automatic attempts 5-6 consumed");
+  f.hosts.at(-1).emit({ base: null, expression: "happy" });
+  await f.advance(30_000);
+  assert.equal(count(), 0, "a third healthy reset still leaves the rolling window full");
+  fault();
+  await f.settled();
+  assert.equal(f.hosts.length, 7);
+  assert.equal(f.timerCount(), 0, "the seventh automatic generation is refused by the rolling cap");
+  assert.equal(sm.recoveryState(), "locked");
+  await f.advance(60_000);
+  show();
+  await f.settled();
+  assert.equal(f.hosts.length, 7, "visibility cannot bypass the rolling cap");
+  await f.advance(435_999);
+  show();
+  await f.settled();
+  assert.equal(f.hosts.length, 7, "oldest attempt is still inside the 10-minute window");
+  await f.advance(1);
+  show();
+  await f.settled();
+  assert.equal(f.hosts.length, 8, "once the oldest attempt ages out, exactly one visibility retry is allowed");
+  assert.equal(sm.isUpdateActive(), true);
+});
+
+test("startup budgets step 2000/4000/5000 on fresh default hosts, cap, and reset on booted", async t => {
+  const f = await fixture(t, { missing: true, manualTimers: true });
+  const budgets = () => f.hosts.map(h => h.hostOptions.startupBudgetMs);
+  const fault = () => f.hosts.at(-1).diagnostic({ kind: "fallback", message: "startup timeout", recoverable: true });
+  assert.deepEqual(budgets(), [2000]);
+  f.hosts.at(-1).hostOptions.onStartupTimeout();
+  f.hosts.at(-1).hostOptions.onStartupTimeout();
+  fault();
+  await f.settled();
+  await f.advance(1000);
+  assert.deepEqual(budgets(), [2000, 4000], "a fresh host object receives the attachment-owned budget");
+  f.hosts.at(-1).hostOptions.onBooted();
+  f.hosts.at(-1).emit({ base: null, expression: "happy" });
+  await f.advance(30_000);
+  fault();
+  await f.settled();
+  await f.advance(1000);
+  assert.deepEqual(budgets(), [2000, 4000, 2000], "booted resets that target to the 2000ms base");
+  f.hosts.at(-1).hostOptions.onStartupTimeout();
+  f.hosts.at(-1).hostOptions.onStartupTimeout();
+  f.hosts.at(-1).hostOptions.onStartupTimeout();
+  f.hosts.at(-1).emit({ base: null, expression: "happy" });
+  await f.advance(30_000);
+  fault();
+  await f.settled();
+  await f.advance(1000);
+  assert.deepEqual(budgets(), [2000, 4000, 2000, 5000]);
+  f.hosts.at(-1).hostOptions.onStartupTimeout();
+  f.hosts.at(-1).emit({ base: null, expression: "happy" });
+  await f.advance(30_000);
+  fault();
+  await f.settled();
+  await f.advance(1000);
+  assert.deepEqual(budgets(), [2000, 4000, 2000, 5000, 5000], "the budget caps at 5000ms");
+});
+
+test("startup counters are independent per target and reset by booted, script revision, and manual reset", async t => {
+  const f = await fixture(t, { manualTimers: true });
+  const budgets = () => f.hosts.map(h => h.hostOptions.startupBudgetMs);
+  const sm = f.C.stateMachine;
+  const faultPrimary = () => f.hosts.at(-1).diagnostic({ kind: "fallback", message: "stalled", recoverable: true });
+  const healthyReset = async () => { f.hosts.at(-1).emit({ base: null, expression: "happy" }); await f.advance(30_000); };
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, PACK);
+  f.hosts.at(-1).hostOptions.onStartupTimeout();
+  f.hosts.at(-1).hostOptions.onStartupTimeout();
+  faultPrimary();
+  await f.settled();
+  await f.advance(300);
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, DEFAULT);
+  assert.equal(budgets().at(-1), 2000, "primary startup timeouts do not inflate the default target");
+  await f.advance(1000);
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, PACK);
+  assert.equal(budgets().at(-1), 4000, "the primary counter survives host-object replacement");
+  f.hosts.at(-1).hostOptions.onBooted();
+  f.hosts.at(-1).hostOptions.onStartupTimeout();
+  await healthyReset();
+  faultPrimary();
+  await f.settled();
+  await f.advance(300);
+  assert.equal(budgets().at(-1), 2000, "default target is still at its base");
+  await f.advance(1000);
+  assert.equal(budgets().at(-1), 3000, "booted reset the primary counter, then one timeout stepped it once");
+  await healthyReset();
+  f.hosts.at(-1).hostOptions.onStartupTimeout();
+  f.hosts.at(-1).hostOptions.onStartupTimeout();
+  f.script("r2");
+  await f.settled();
+  assert.equal(budgets().at(-1), 2000, "a script revision change resets the primary startup counter");
+  f.hosts.at(-1).hostOptions.onStartupTimeout();
+  f.hosts.at(-1).hostOptions.onStartupTimeout();
+  faultPrimary();
+  await f.settled();
+  await f.advance(300);
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, DEFAULT);
+  f.hosts.at(-1).hostOptions.onStartupTimeout();
+  f.broadcast({ type: "retry", packId: "pack" });
+  await f.settled();
+  assert.equal(budgets().at(-1), 2000, "manual reset clears the primary startup counter");
+  faultPrimary();
+  await f.settled();
+  await f.advance(300);
+  assert.equal(budgets().at(-1), 2000, "manual reset also cleared the default startup counter");
+  assert.equal(sm.status().status, "fallback");
+});
+
+test("script acquisition failure is transient while script execution failure is deterministic and manual-only", async t => {
+  const f = await fixture(t, { manualTimers: true, packHTTP: n => n === 1 ? 404 : 200 });
+  await f.advance(300);
+  assert.equal(f.C.stateMachine.status().status, "fallback", "default conductor serves after the fetch failure");
+  assert.equal(f.C.stateMachine.diagnostics().attachment.packFailed, false, "acquisition failure does not latch the pack");
+  const packFetches = () => f.requests.filter(u => !u.includes("/default-pack/")).length;
+  await f.advance(1000);
+  assert.equal(packFetches(), 2, "the pack is re-fetched on the automatic retry");
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, PACK);
+  assert.equal(f.C.stateMachine.status().status, "active");
+
+  const f2 = await fixture(t, { manualTimers: true,
+    packLoadFail: { status: "fallback", reason: "syntax error", recoverable: false } });
+  await f2.advance(300);
+  assert.equal(f2.C.stateMachine.status().status, "fallback", "default conductor serves after the execution failure");
+  assert.equal(f2.C.stateMachine.diagnostics().attachment.packFailed, true, "execution failure latches the pack");
+  const fetches = f2.requests.filter(u => !u.includes("/default-pack/")).length;
+  await f2.advance(60_000);
+  assert.equal(f2.requests.filter(u => !u.includes("/default-pack/")).length, fetches, "a deterministic pack failure is never auto-retried");
+  assert.equal(f2.hosts.at(-1).loads.at(-1).scriptText, DEFAULT);
 });
 
 // --- Ephemeral memory binding (primary pack conductor only) ---
