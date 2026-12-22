@@ -18,10 +18,34 @@ import (
 // workerForwardTimeout bounds a forwarded call.
 const workerForwardTimeout = 60 * time.Second
 
+// workerForwardCredentials looks up a forwarding worker's current
+// capability and endpoint from its token-resolved binding. It runs per
+// forwarded call, never falls back to the hello's original environment
+// snapshot, and fails closed when the binding cannot authenticate this
+// conversation right now (parked, rotated away, or mismatched).
+func (s *Server) workerForwardCredentials() (token, endpoint string, ok bool) {
+	binding := s.workerMCP
+	if binding == nil || binding.Credentials == nil || s.conversation == "" {
+		return "", "", false
+	}
+	token, endpoint, ok = binding.Credentials(s.conversation)
+	token = strings.TrimSpace(token)
+	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	if !ok || token == "" || endpoint == "" {
+		return "", "", false
+	}
+	return token, endpoint, true
+}
+
 // workerForward uses the hosting daemon endpoint in memory, or discovers the
 // current daemon for standalone processes that can outlive a replacement.
 // The inherited endpoint remains a fallback for older setups and tests.
+// A token-resolved worker with a binding never uses that snapshot path:
+// its current credential comes from the binding alone.
 func (s *Server) workerForward() (token, endpoint string, ok bool) {
+	if s.workerMCP != nil {
+		return s.workerForwardCredentials()
+	}
 	// Existing worker processes pass these environment names across the daemon boundary.
 	token = strings.TrimSpace(s.getenv(wsagent.EnvPiToken))
 	endpoint = strings.TrimRight(strings.TrimSpace(s.getenv(wsagent.EnvPiEndpoint)), "/")
@@ -36,10 +60,18 @@ func (s *Server) workerForward() (token, endpoint string, ok bool) {
 }
 
 // workerForwards reports whether this server forwards worker tools: it has
-// no runner of its own and the runner gave it a token.
+// no runner of its own and the runner gave it a token. With a
+// token-resolved binding the role is fixed by the binding itself
+// (Credentials present only for forwarding workers), so discovery keeps
+// listing the tools while the current credential is momentarily
+// unavailable; each actual forwarded call re-checks Credentials and
+// fails closed instead.
 func (s *Server) workerForwards() bool {
 	if s.agents != nil {
 		return false
+	}
+	if s.workerMCP != nil {
+		return s.workerMCP.Credentials != nil
 	}
 	_, _, ok := s.workerForward()
 	return ok
@@ -82,7 +114,10 @@ func definiteDaemonRefusal(err error) bool {
 func (s *Server) workerCall(ctx context.Context, op string, body any, timeout time.Duration, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	token, endpoint, _ := s.workerForward()
+	token, endpoint, ok := s.workerForward()
+	if s.workerMCP != nil && !ok {
+		return errors.New("worker forwarding credentials unavailable for this session")
+	}
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return err

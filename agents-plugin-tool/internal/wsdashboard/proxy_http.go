@@ -255,6 +255,18 @@ func (d *Daemon) handleProxyHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
+	// A parked worker session refuses new tool calls before they queue:
+	// admission is synchronous with the runner's park transition, so a
+	// call is either admitted here or refused here, never slipped in
+	// late. The session's cached handler admits again at dispatch.
+	if msg.Method != nil && *msg.Method == "tools/call" {
+		release, admitted := admitHTTPWorkerMCP(hello, s)
+		if !admitted {
+			writeRPCError(w, http.StatusOK, id, -32000, "session parked: tool calls are unavailable")
+			return
+		}
+		defer release()
+	}
 	// A tool call counts as in flight for its conversation from here until
 	// this request returns: answered, abandoned by its client, or ended
 	// with the session. A late answer after an abandon is dropped by the
@@ -292,6 +304,31 @@ func (d *Daemon) handleProxyHTTP(w http.ResponseWriter, r *http.Request) {
 			writeRPCError(w, http.StatusOK, id, -32000, "ws-mcp session ended")
 		}
 	}
+}
+
+// admitHTTPWorkerMCP joins one tools/call request to its token-resolved
+// worker binding before the request is queued to the cached session. An
+// admitted call holds its release until this HTTP request returns; the
+// cached handler re-admits at dispatch, so a call that outlives an HTTP
+// disconnect stays guarded through completion. A nil binding (ordinary
+// launcher or lead session) admits freely; a binding without Admit, an
+// empty conversation, or a nil release refuses. Protocol housekeeping
+// never reaches this gate.
+func admitHTTPWorkerMCP(hello ProxyHello, s *httpMCPSession) (release func(), admitted bool) {
+	binding, conversation := hello.WorkerMCP, hello.Conversation
+	if binding == nil && s != nil {
+		binding, conversation = s.hello.WorkerMCP, s.hello.Conversation
+	}
+	if binding == nil {
+		return func() {}, true
+	}
+	if binding.Admit == nil || conversation == "" {
+		return nil, false
+	}
+	if release = binding.Admit(conversation); release == nil {
+		return nil, false
+	}
+	return release, true
 }
 
 // httpSession returns token's session, building and starting it on the

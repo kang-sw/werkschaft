@@ -78,11 +78,41 @@ func (s *Server) preDispatchCheckWithGuard(ctx context.Context, req request, gua
 	return s.callToolInternal(ctx, req, dispatchOptions{preflight: true, doInner: true, suppressPiggyback: true, splitGuardArgs: guardArgs})
 }
 
+// admitWorkerMCP joins one outermost tools/call dispatch to the
+// token-resolved worker binding before any gate or handler can produce
+// a side effect. Inner ws/do and ws/call re-entries ride the outer
+// call's admission, and preflight checks never execute, so neither
+// admits again. The release is deferred through the whole dispatch, so
+// a call whose client disconnected mid-flight stays admitted (or stays
+// refused) until its handler completes. A nil binding admits freely
+// (ordinary behavior); a binding without Admit, an empty bound
+// conversation, or a nil release refuses.
+func (s *Server) admitWorkerMCP() (release func(), admitted bool) {
+	binding := s.workerMCP
+	if binding == nil {
+		return func() {}, true
+	}
+	if binding.Admit == nil || s.conversation == "" {
+		return nil, false
+	}
+	if release = binding.Admit(s.conversation); release == nil {
+		return nil, false
+	}
+	return release, true
+}
+
 // callToolInternal is the single gate sequence for direct calls and ws/do's
 // static and dynamic checks. Execution hooks are explicitly excluded in
 // preflight mode; do not add policy gates in a second script-only dispatcher.
 // Retained name check: old MCP tool names remain callable through 0.52 (TestRetiredPiExecutionToolsAreHiddenAndRefuse).
 func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatchOptions) (resp response) {
+	if !opts.preflight && !opts.doInner && !opts.callInner {
+		release, admitted := s.admitWorkerMCP()
+		if !admitted {
+			return toolErrorTextResponse(req.ID, "session parked: tool calls are unavailable")
+		}
+		defer release()
+	}
 	var params struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`

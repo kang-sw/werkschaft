@@ -799,6 +799,11 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 	opts.UserAlerts = h
 	opts.UserCommandsDiscovery = h.userCommandsFor(hello.Conversation)
 	opts.Conversation = hello.Conversation
+	// The token-resolved worker binding rides in-process only (a launcher
+	// hello can never decode it): it gates tools/call admission for the
+	// cached session and, for forwarding workers, supplies the current
+	// credential per call instead of the hello's original snapshot.
+	opts.WorkerMCP = hello.WorkerMCP
 	opts.RouterExplore = hello.RouterExplore
 	opts.ExecCutover = hello.ExecCutover
 	opts.NativeReadsRemoved = hello.NativeReadsRemoved
