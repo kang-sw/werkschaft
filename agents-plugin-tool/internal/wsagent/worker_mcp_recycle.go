@@ -1,11 +1,13 @@
 package wsagent
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
@@ -23,7 +25,6 @@ type mcpAdmissionState int
 
 const (
 	mcpAdmitActive mcpAdmissionState = iota
-	mcpAdmitParking
 	mcpAdmitParked
 )
 
@@ -137,10 +138,6 @@ func (t *mcpToken) admit(conversation string) func() {
 		once.Do(func() {
 			r.mu.Lock()
 			t.inflight--
-			if t.inflight == 0 && t.drainCh != nil {
-				close(t.drainCh)
-				t.drainCh = nil
-			}
 			r.mu.Unlock()
 		})
 	}
@@ -171,13 +168,88 @@ func (t *mcpToken) credentials(conversation string) (string, string, bool) {
 	return capability, r.endpoint, true
 }
 
-// workerMCPRetained reports (holding r.mu not required) whether id's entry
-// is parked after a clean idle stop.
-func (r *Runner) workerMCPRetained(id string) bool {
+// revokeCapabilityForParked atomically revalidates a parked entry at
+// process-end cleanup: only when it is still the conversation's current
+// parked entry, unvoided, on a runner that is neither closing nor
+// stopping does it revoke just the capability token and report true.
+// Every negative leaves revocation to the ordinary terminal path, so a
+// failed or raced cleanup never leaves a reusable token behind.
+func (r *Runner) revokeCapabilityForParked(id string, parked *mcpToken) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closing || r.stopping.Load() || parked == nil ||
+		r.mcpTokens[parked.token] != parked || r.mcpTokenOf[id] != parked.token ||
+		parked.state != mcpAdmitParked {
+		return false
+	}
+	select {
+	case <-parked.void:
+		return false
+	default:
+	}
+	r.revokeCapabilityLocked(id)
+	r.clearPendingMCPRecoveryByIDLocked(id)
+	return true
+}
+
+// voidParkedMCP terminally voids id's entry when it is parked-retained,
+// reporting whether it did. An active entry is never touched here: a
+// live or detached process keeps its token for rejoin.
+func (r *Runner) voidParkedMCP(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	t := r.mcpTokens[r.mcpTokenOf[id]]
-	return t != nil && t.state == mcpAdmitParked
+	if t == nil || t.state != mcpAdmitParked {
+		return false
+	}
+	r.voidMCPLocked(id)
+	return true
+}
+
+// sweepParkedMCP is Runner.Close's terminal sweep for parked-retained
+// entries: it voids each in RAM and wipes its persisted MCP fields.
+// A conversation maybePark evicted from memory keeps its full record in
+// r.closed, so the wipe reaches it too; a resident conversation's goes
+// through its own update. Active entries are untouched: a detached
+// process rejoins in the next daemon with its persisted token. Callers
+// run it after every loop has ended, so no new park can appear.
+func (r *Runner) sweepParkedMCP() {
+	r.mu.Lock()
+	ids := make([]string, 0, len(r.mcpTokenOf))
+	for id, token := range r.mcpTokenOf {
+		if t := r.mcpTokens[token]; t != nil && t.state == mcpAdmitParked {
+			ids = append(ids, id)
+		}
+	}
+	r.mu.Unlock()
+	for _, id := range ids {
+		r.mu.Lock()
+		conv := r.convs[id]
+		rec, closed := r.closed[id]
+		r.mu.Unlock()
+		switch {
+		case conv != nil:
+			conv.update(func(rec *Record) {
+				rec.Capability = ""
+				rec.forgetMCP()
+			})
+		case closed:
+			rec.Capability = ""
+			rec.forgetMCP()
+			if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, id), rec); err != nil {
+				if r.opts.Log != nil {
+					fmt.Fprintf(r.opts.Log, "agent %s: sweep parked MCP record: %v\n", id, err)
+				}
+			} else {
+				r.mu.Lock()
+				if _, ok := r.closed[id]; ok {
+					r.closed[id] = rec
+				}
+				r.mu.Unlock()
+			}
+		}
+		r.voidParkedMCP(id)
+	}
 }
 
 // discardWorkerMCPStaged drops id's provisional next-launch entry without
@@ -210,83 +282,85 @@ func (r *Runner) mcpMarkTargetLocked(id string) *mcpToken {
 	return t
 }
 
-// beginWorkerMCPPark atomically parks id's retained entry: new
-// admits refuse from the parking transition, admitted calls drain, then
-// the static key and physical tuple are captured. It runs in the conv
-// loop before the process is cleared or closed, and returns the parked
-// entry or nil when this exit is not a clean retention stop.
-func (c *conv) beginWorkerMCPPark(reason string) *mcpToken {
-	if reason != "idle_timeout" || c.silent != nil {
-		return nil
+// tryWorkerMCPPark is the non-blocking first step of an idle stop. When
+// the entry is retention-eligible and no admitted call is in flight, it
+// parks the entry in place under Runner.mu (new admits refuse from here)
+// and returns it. When admitted calls are still active it reports busy
+// instead: the caller keeps the process serving events and re-arms the
+// idle timer, because admitted calls may need this very loop to finish
+// and parking must never block the loop on a drain. Any other
+// ineligibility returns (nil, false) and the stop proceeds as an
+// ordinary terminal exit. It runs in the conv loop before anything is
+// cleared or closed, so the process, holder and physical-tuple evidence
+// are all still live; tupleOK is only ever set here today (the launch
+// leaf records it at start), so an absent tuple is captured now and a
+// recorded one must match the live host exactly.
+func (c *conv) tryWorkerMCPPark(reason string) (parked *mcpToken, busy bool) {
+	if reason != "idle_timeout" || c.silent != nil || c.proc == nil || c.replaying || c.retiringHolder() {
+		return nil, false
 	}
 	c.mu.Lock()
-	rec, closed, quitting, turn := c.rec, c.closed, c.quitting, c.turn
+	rec, closed, quitting, turn, lastErr := c.rec, c.closed, c.quitting, c.turn, c.lastErr
+	proc := c.proc
 	c.mu.Unlock()
-	if closed || quitting || turn || rec.Lead || rec.Parent == nil || rec.WebResearchOnly ||
-		!c.r.lifecycle(rec.Backend).RetainIdleShardMCP || !c.isShardHolder() {
-		return nil
+	if closed || quitting || turn || lastErr != "" || rec.Lead || rec.Parent == nil || rec.WebResearchOnly ||
+		rec.CloseAfterReport || rec.SessionID == "" || rec.TurnOpen || rec.ClosedAt != "" ||
+		!c.r.lifecycle(rec.Backend).RetainIdleShardMCP || c.r.stopping.Load() {
+		return nil, false
 	}
-	holderID := rec.HolderID
-	if hp, ok := c.proc.(holderProcess); ok {
-		if id, _, held := hp.HolderInfo(); held {
-			holderID = id
-		}
-	}
-	tuple, ok := c.r.shardIdentity(holderID)
+	hp, ok := proc.(holderProcess)
 	if !ok {
-		return nil
+		return nil, false
+	}
+	holderID, pid, held := hp.HolderInfo()
+	if pid <= 0 {
+		// An attached process reports no PID; the record holds it.
+		pid = rec.HostPID
+	}
+	if !held || holderID == "" || pid <= 0 || !strings.HasPrefix(holderID, "gs-") ||
+		rec.HolderID != holderID || rec.MCPHolder != holderID || rec.HostPID != pid || !c.isShardHolder() {
+		return nil, false
+	}
+	tuple, tupleOK := c.r.shardIdentity(holderID)
+	if !tupleOK {
+		return nil, false
 	}
 	r := c.r
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closing {
+		return nil, false
+	}
 	t := r.mcpTokens[r.mcpTokenOf[rec.ReplyID]]
-	if t == nil || t.binding == nil || t.state != mcpAdmitActive {
-		r.mu.Unlock()
-		return nil
+	if t == nil || t.binding == nil || t.state != mcpAdmitActive || t.id != rec.ReplyID ||
+		t.token != rec.MCPToken || r.mcpTokens[t.token] != t || r.mcpTokenOf[t.id] != t.token {
+		return nil, false
 	}
-	t.state = mcpAdmitParking
-	var drain chan struct{}
-	if t.inflight > 0 {
-		drain = make(chan struct{})
-		t.drainCh = drain
+	select {
+	case <-t.ready:
+	default:
+		return nil, false
 	}
-	r.mu.Unlock()
-	if drain != nil {
-		select {
-		case <-drain:
-		case <-t.void:
-			return nil
-		case <-r.quit:
-			return nil
-		}
-	}
-	r.mu.Lock()
-	if r.mcpTokens[t.token] != t || r.mcpTokenOf[t.id] != t.token {
-		r.mu.Unlock()
-		return nil
+	select {
+	case <-t.connected:
+	default:
+		return nil, false
 	}
 	select {
 	case <-t.void:
-		r.mu.Unlock()
-		return nil
+		return nil, false
 	default:
+	}
+	if t.tupleOK && t.tuple != tuple {
+		return nil, false
+	}
+	if t.inflight > 0 {
+		return nil, true
 	}
 	t.state = mcpAdmitParked
 	t.tuple, t.tupleOK = tuple, true
 	t.snapshot, t.snapshotOK = snapshotOf(t, t.hello.RouterExplore), true
-	r.mu.Unlock()
-	return t
-}
-
-// rollbackWorkerMCPPark voids a parked entry whose stop then failed, so a
-// failed Close/StopError never leaves a reusable token behind.
-func (c *conv) rollbackWorkerMCPPark() {
-	c.r.mu.Lock()
-	c.r.voidMCPLocked(c.rec.ReplyID)
-	c.r.mu.Unlock()
-	c.update(func(rec *Record) {
-		rec.Capability = ""
-		rec.forgetMCP()
-	})
+	return t, false
 }
 
 // finalizeWorkerMCPSession selects the actual entry for a staged launch

@@ -441,8 +441,14 @@ func (r *Runner) installHistoricalWatch(target historicalWatchTarget, recovery b
 // dropParkedLocked forgets id's parked state and stops its mail watch.
 // Dropping a parked incarnation is terminal (closed/archive/purge), so a
 // retained parked MCP entry is voided with it, never left resolvable.
+// The void is scoped to an actually parked incarnation: callers also
+// reach this helper for ids whose rows merely became droppable while a
+// live conversation still owns the MCP entry, and that entry must not
+// be voided from under it.
 func (r *Runner) dropParkedLocked(id string) {
-	r.voidMCPLocked(id)
+	if r.parked[id] {
+		r.voidMCPLocked(id)
+	}
 	delete(r.parkedMailFlush, id)
 	delete(r.parked, id)
 	delete(r.parkedSlotCursor, id)

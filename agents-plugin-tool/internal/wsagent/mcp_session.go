@@ -137,7 +137,6 @@ type mcpToken struct {
 	// Retention state (worker_mcp_recycle.go), under Runner.mu.
 	state      mcpAdmissionState
 	inflight   int
-	drainCh    chan struct{}
 	tuple      shardTuple
 	tupleOK    bool
 	snapshot   mcpStaticKey
