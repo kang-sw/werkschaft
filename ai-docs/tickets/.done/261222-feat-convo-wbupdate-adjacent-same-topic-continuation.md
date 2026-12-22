@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 0b43f215fdde3d25
 sage-review-design-reviewed: 0b43f215fdde3d25
+completed: 2026-12-22
 ---
 
 # Conversation Feed Adjacent Same-Topic Whiteboard Card Continuation
@@ -445,3 +446,50 @@ Verification (targeted only; no unfiltered browser suite, per
 - Complexity regression: long invisible runs have constant-time neighbor
   lookup through bounded bookkeeping; repeated SSE membership changes and
   teardown do not retain removed nodes or trigger a new full-feed scan.
+
+### Result (d9be74b) - 2026-12-22
+
+Implemented visual continuation in `d9be74b`, with reviewed boundary repairs
+in `9bccef1` and `42a85c4`. The Go projection and entry-cache bits supply
+leading/trailing hints; the template and tonal CSS join adjacent same-topic
+cards while retaining original entry nodes, timestamps, diagnostics and jumps.
+Same-update-only reply/panel pairing remains unchanged (T0).
+
+The browser maintains visible-only linked neighbors with a bounded skip index:
+seam lookup and writes are O(1), arbitrary membership changes are expected
+O(log V), and steady-state tail appends avoid feed scans or array shifts.
+Initialization resolves viewer-local dates before reveal. Insertions, date
+writes, history prepend, spacer eviction/restoration and teardown reconcile
+changed boundaries and release stale references through the existing lifecycle.
+
+Review repairs exclude spacer timestamps from resident date ownership and
+update both seam sides before history anchor restoration. Residency anchoring
+now measures the whiteboard reading body so exposing a topic bar or date
+header does not move that content. Focused regressions reproduced the original
+header/seam failures and a 37px body jump before fixing them. Browser setup
+uses the standard Playwright resolver and no shared screenshot output.
+
+Verification (final changed inputs; zero warnings):
+
+- `node --test frontend/src/conv-continuation.test.ts internal/wsdashboard/testdata/conversation-date-separator.test.cjs internal/wsdashboard/testdata/conversation-residency.test.cjs`: 35 passed, no skips.
+- `go test ./internal/frontendcontract -count=1`: passed.
+- `go test ./internal/wsdashboard -run "TestDashboardAssetSourceAssembly|TestConversationReplyPairLaterTurnShowsResolvedChip|TestConversation.*Whiteboard|TestConversation.*WbUpdate" -count=1`: passed; preserved pair regression is unmodified.
+- `go test ./internal/wstestutil -run "TestTestwaitRatchet|TestWindowsTestStaticGuards|TestPlaywrightResolutionGuard" -count=1`: passed.
+- `python3 scripts/generate-package-assets.py --check` and `git diff --check`: passed.
+- `go test -tags browser ./internal/wsdashboard -run TestConversationWhiteboardContinuationBrowser -count=1 -v`: passed, no skips; eight timezone/layout/theme combinations show 0px seam gaps. Normal/compact dark-mode eviction preserves the identified reading body at 0px drift and requires the surviving date header; cached restoration repairs successor seams.
+- Initial frontend build, TypeScript typecheck and `npm run --prefix frontend verify`: passed; the latter reported six unrelated opt-in browser skips and zero warnings. Their TypeScript/build inputs were unchanged by review repairs.
+
+Full four-lens large review completed over cumulative candidate
+`e61261c179f0cfa7036b71b70379c8dc7cda25c6..42a85c4aca76788e3b56d1be64584bebc6bd33a7`.
+Round 1 covered `e61261c..d9be74b`; fresh Round 2 covered finding closure and
+repair regressions in `d9be74b..42a85c4`. All Critical/Important items are
+closed, all four final receipts are clean and independently read-only, and no
+reviewer emitted an escalation. Minor notes remain about helper/predicate
+deduplication, one dead test assignment, and broader real-history/cached-restore
+geometry coverage; immediate prepend seam ordering is now asserted.
+
+Omitted: unfiltered browser/backend race suites per the targeted frontend test
+strategy. The active daemon live-source slot was reserved by the lead under
+(6602); isolated product-source Chromium verification was used instead. No
+approved visual reference was attached. No new storage, MCP, transaction or
+cross-record pairing behavior was introduced.
