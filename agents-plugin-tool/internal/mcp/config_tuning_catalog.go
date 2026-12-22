@@ -195,6 +195,21 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		Current:        currentHarnessBucketedValue(resolver, sessionKey, workflowProfileEntry.Key, harness),
 	})
 
+	workflowModeEntry := registryEntryByKey(wsconfig.ItemWorkflowMode)
+	appendKnob(workflowModeEntry, tuningKnob{
+		ID:          workflowModeEntry.Key,
+		Kind:        "workflow_preference",
+		Description: "Workflow mode (builtin wsflow), held on the bare non-bucketed key. wsflow is the full software-engineering workflow; vanilla is the clean general-purpose workflow for non-software work such as plain-folder design tasks. A write lands in global scope (all of the user's projects) unless scope names another; session, project, and repo overrides are supported. Reserved unimplemented: direct config.tune writes work for dev/dogfood testing, but the knob stays hidden from discovery and live controls until launch-mode pinning lands.",
+		Writer:      tuningWriter{Tool: workflowModeEntry.WriterTool, FixedArguments: map[string]string{"key": workflowModeEntry.Key}},
+		Reset: &tuningWriter{
+			Tool:           workflowModeEntry.ResetTool,
+			FixedArguments: map[string]string{"key": workflowModeEntry.Key, "reset": "true"},
+		},
+		SelectorFields: workflowModeEntry.SelectorFields,
+		ValueFields:    workflowModeEntry.ValueFields,
+		Current:        currentWorkflowPreference(resolver, sessionKey, workflowModeEntry.Key),
+	})
+
 	bootstrapEntry := registryEntryByKey(wsconfig.ItemBootstrapAlarm)
 	appendKnob(bootstrapEntry, tuningKnob{
 		ID:          "bootstrap_alarm",

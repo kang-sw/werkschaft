@@ -228,6 +228,13 @@ func normalizeTuneScalar(entry configKeyEntry, value string, hasValue bool) (str
 		if err := validateEnumValue("config.tune", entry.ValueFields, "value", value); err != nil {
 			return "", err
 		}
+		if entry.Normalize != nil {
+			normalized, err := entry.Normalize(value)
+			if err != nil {
+				return "", fmt.Errorf("config.tune: %w", err)
+			}
+			value = normalized
+		}
 	}
 	return value, nil
 }

@@ -36,6 +36,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"agent.werk_endpoints":                        "/excluded",
 		"workflow.lang":                               "workflow/portable",
 		"workflow.profile":                            "workflow/portable",
+		"workflow.mode":                               "workflow/portable",
 		"workflow.prefer_subagent":                    "workflow/portable",
 		"workflow.whiteboard_log_emoji":               "workflow/portable",
 		"workflow.prefer_diagram":                     "workflow/portable",

@@ -7,6 +7,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
@@ -31,6 +32,31 @@ var (
 // the rsrc loader selects (<name>.<profile>.md). No shipped file carries the
 // direct suffix, so direct reads the base playbooks.
 var profileEnum = wsrsrc.ProfileNames
+
+// workflowModeEnum lists the workflow.mode values in registry display
+// order, derived from wsflowmode.List() so the registry, validation, and
+// the production dashboard catalog always read the identical list.
+var workflowModeEnum = workflowModeEnumValues()
+
+func workflowModeEnumValues() []string {
+	specs := wsflowmode.List()
+	values := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		values = append(values, string(spec.ID))
+	}
+	return values
+}
+
+// normalizeWorkflowMode safely normalizes a workflow.mode value to the
+// canonical registry ID (trimmed, lower-cased) or rejects it.
+func normalizeWorkflowMode(value string) (string, error) {
+	id := wsflowmode.ModeID(strings.ToLower(strings.TrimSpace(value)))
+	spec, ok := wsflowmode.Get(id)
+	if !ok || !wsflowmode.IsValid(id) {
+		return "", fmt.Errorf("%s must be one of %s; got %q", wsconfig.ItemWorkflowMode, strings.Join(workflowModeEnum, ", "), value)
+	}
+	return string(spec.ID), nil
+}
 
 // configKeyEntry is the per-key config registry row: the single source of
 // truth for a config.* knob's value schema, harness/no-agent applicability,
@@ -600,6 +626,33 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		// playbooks, so a write needs a lead session_key.
 		RequiresLeadAuthority: true,
 		ResolverBacked:        true,
+	},
+	{
+		// T0 reservation (5556): registered for resolution and direct
+		// config.tune writes, but Unimplemented keeps it hidden from
+		// discovery and the live UI until launch-mode pinning lands.
+		// Non-bucketed: the exact "workflow.mode" string at every scope.
+		Key:        wsconfig.ItemWorkflowMode,
+		WriterTool: "config.tune",
+		ResetTool:  "config.tune",
+		SelectorFields: []tuningField{{
+			Name:        "scope",
+			Description: "Storage scope. When omitted the write lands in the item's declared default scope (global).",
+			Enum:        wsconfig.ScopeSchemaEnum(),
+		}},
+		ValueFields: []tuningField{{
+			Name:        "value",
+			Description: "Desired workflow mode: wsflow or vanilla. Omit when reset is true.",
+			Enum:        workflowModeEnum,
+		}},
+		NoAgentVisible: true,
+		Unimplemented:  true,
+		// A lead-only knob at every scope, like workflow.profile: it
+		// shapes the lead's own workflow, so a write needs a lead
+		// session_key.
+		RequiresLeadAuthority: true,
+		ResolverBacked:        true,
+		Normalize:             normalizeWorkflowMode,
 	},
 	{
 		Key:        wsconfig.ItemBootstrapAlarm,

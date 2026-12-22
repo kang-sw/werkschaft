@@ -82,6 +82,12 @@ const (
 	// Builtin default: direct, held on the bare key only.
 	ItemWorkflowProfile = "workflow.profile"
 
+	// ItemWorkflowMode selects the workflow mode (wsflow or vanilla) as a
+	// plain, non-bucketed string in overrides. It resolves through every
+	// scope (session > project > repo > global > builtin) and defaults to
+	// a global write. Builtin default: wsflow.
+	ItemWorkflowMode = "workflow.mode"
+
 	// ItemSageReview is the layered config key for the completeness stage of the
 	// sage review gate at actionable ready/ promotion. Value "auto" requires the
 	// completeness reviewer; "ask" recommends it; absent/empty/"off" skips it.
@@ -451,6 +457,10 @@ func init() {
 	RegisterDefaultScope(ItemSageReviewCompletenessTier, ScopeProject)
 	// workflow.lang defaults to global scope: language is a cross-project user preference.
 	RegisterDefaultScope(ItemWorkflowLang, ScopeGlobal)
+	// workflow.mode is a cross-project workflow preference held on the bare
+	// (non-bucketed) key: a scope-less write lands in global, while every
+	// scope still resolves.
+	RegisterDefaultScope(ItemWorkflowMode, ScopeGlobal)
 	RegisterDefaultScope(ItemWorkflowPreferDiagram, ScopeGlobal)
 	RegisterDefaultScope(ItemWorkflowWhiteboardLogEmoji, ScopeGlobal)
 	// worktree_pool defaults to project scope: the pool location is a per-project
