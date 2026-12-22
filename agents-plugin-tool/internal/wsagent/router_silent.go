@@ -98,15 +98,20 @@ func (r *Runner) RouterTranscriptOwns(callerID, callerKey, leadID string) bool {
 	return c.silent.leadID == leadID && r.RouterExploreActive(callerID, callerKey)
 }
 
-func (r *Runner) routerLead(id string) (Record, bool) {
+// routerLead snapshots a resident lead's record together with its RAM
+// workflow projection under the same c.mu hold, so router admission can
+// settle the lead's workflow from one coherent pair (see
+// routerLeadWorkflowMode) without resolving config or touching disk
+// while later holding the child's lock.
+func (r *Runner) routerLead(id string) (Record, workflowModeProjection, bool) {
 	c := r.resident(id)
 	if c == nil || r.stopping.Load() {
-		return Record{}, false
+		return Record{}, workflowModeProjection{}, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	rec := c.rec
-	return rec, !c.closed && !c.parkedOut && !c.hidden && !c.isForeign() && !c.migrationHold.Load() &&
+	return rec, c.workflowMode, !c.closed && !c.parkedOut && !c.hidden && !c.isForeign() && !c.migrationHold.Load() &&
 		rec.ClosedAt == "" && !rec.handedOff() && rec.topLevelInteractiveLead() &&
 		rec.WSKey != "" && rec.ReplyID == id && wsmailbox.ReplyID(rec.WSKey) == id
 }
@@ -127,15 +132,19 @@ func (r *Runner) routerExploreOwns(callerID, callerKey, leadID string) bool {
 		wsmailbox.ReplyID(callerKey) != callerID || c.silent.leadID != leadID {
 		return false
 	}
-	lead, ok := r.routerLead(leadID)
+	lead, proj, ok := r.routerLead(leadID)
 	if !ok || lead.OpenGen != c.silent.gen || !c.silent.board.owns(lead) {
 		return false
 	}
+	// Settle the lead mode from the atomic snapshot before taking the
+	// child's lock: the comparison below is pure, and no lock is taken
+	// (let alone a config read) while owning c.mu.
+	leadMode := routerLeadWorkflowMode(lead, proj)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	rec := c.rec
 	return (c.silent.board == nil || c.turn && rec.TurnOpen && rec.Playbook == "whiteboard-executor") &&
-		sameWorkflowRestriction(recordParentWorkflowMode(rec), appliedWorkflowMode(lead)) &&
+		sameWorkflowRestriction(recordParentWorkflowMode(rec), leadMode) &&
 		!c.silent.revoked.Load() && !c.closed && !c.parkedOut && !c.isForeign() && !rec.Lead &&
 		rec.silent == c.silent && rec.Backend == c.silent.backend && !rec.handedOff() &&
 		rec.ClosedAt == "" && rec.WSKey == callerKey && rec.ReplyID == callerID &&
@@ -162,6 +171,30 @@ func workflowRestrictionID(id wsflowmode.ModeID) wsflowmode.ModeID {
 // launch identically under the deny-only policy.
 func sameWorkflowRestriction(a, b wsflowmode.ModeID) bool {
 	return workflowRestrictionID(a) == workflowRestrictionID(b)
+}
+
+// routerSpecWorkflowMode settles the restriction a new router worker
+// inherits from lead. A validated stamp or a previously-live record
+// (legacy evidence) settles purely from the passed record — no lock,
+// no lookup. Only a never-started lead needs its resident RAM
+// projection, snapshotted atomically (record + cache) under one brief
+// c.mu hold; callers must not hold the lead's mu. A vanished resident
+// falls back to the record's own applied read.
+func (r *Runner) routerSpecWorkflowMode(lead Record) wsflowmode.ModeID {
+	if mode, validated := validatedAppliedWorkflowMode(lead); validated {
+		return mode
+	}
+	if !workflowModeNeverStarted(lead) || !workflowModeProjected(lead) || r == nil {
+		return appliedWorkflowMode(lead)
+	}
+	c := r.resident(lead.ReplyID)
+	if c == nil {
+		return appliedWorkflowMode(lead)
+	}
+	c.mu.Lock()
+	rec, proj := c.rec, c.workflowMode
+	c.mu.Unlock()
+	return routerLeadWorkflowMode(rec, proj)
 }
 
 func (r *Runner) routerWorkerSpec(lead Record, tier, label string) (SpawnSpec, error) {
@@ -195,13 +228,16 @@ func (r *Runner) routerWorkerSpec(lead Record, tier, label string) (SpawnSpec, e
 	return SpawnSpec{
 		silent:  &silentReport{backend: harness, leadID: lead.ReplyID, gen: lead.OpenGen},
 		Profile: profile, Root: lead.Root, Cwd: lead.workDir(), Parent: &caller.Parent,
-		// The lead's validated launch mode (the logical wsflow baseline
-		// for an unpinned legacy lead) is the only restriction this
-		// worker may inherit: deny-only, so a vanilla lead's explorer
-		// and board executor lose the software-workflow tools at
-		// launch (profile, env, discovery, and call alike) while a
-		// wsflow lead keeps the legacy surface verbatim.
-		parentWorkflowMode: appliedWorkflowMode(lead),
+		// The lead's settled launch restriction is the only restriction
+		// this worker may inherit: a validated stamp wins, a
+		// never-started lead propagates its RAM effective mode (what
+		// its first launch will capture), and a previously-live
+		// unstamped lead keeps the logical wsflow baseline. Deny-only,
+		// so a vanilla lead's explorer and board executor lose the
+		// software-workflow tools at launch (profile, env, discovery,
+		// and call alike) while a wsflow lead keeps the legacy surface
+		// verbatim.
+		parentWorkflowMode: r.routerSpecWorkflowMode(lead),
 		Model:              mapping.Model, provider: mapping.Provider, Effort: mapping.Effort,
 		Tier: size, TierBundle: bundle.slug, TierBundleTier: bundle.slot,
 		PermissionLevel: PermissionReadOnly, delegatedAuthority: true,
@@ -211,7 +247,7 @@ func (r *Runner) routerWorkerSpec(lead Record, tier, label string) (SpawnSpec, e
 }
 
 func (r *Runner) routerExploreAvailable(leadID string) bool {
-	lead, ok := r.routerLead(leadID)
+	lead, _, ok := r.routerLead(leadID)
 	if !ok {
 		return false
 	}
@@ -220,7 +256,7 @@ func (r *Runner) routerExploreAvailable(leadID string) bool {
 }
 
 func (r *Runner) runRouterExplore(leadID string, gen uint64, reuseID, query string) (string, <-chan TurnResult, error) {
-	lead, ok := r.routerLead(leadID)
+	lead, _, ok := r.routerLead(leadID)
 	if !ok || lead.OpenGen != gen || strings.TrimSpace(query) == "" {
 		return "", nil, errClosed
 	}

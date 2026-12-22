@@ -45,9 +45,10 @@ func stampedLeadCopy(rec Record, mode wsflowmode.ModeID) Record {
 // TestWorkflowModeRouterWorkerSpecPropagatesLeadMode pins the spec-level
 // contract: a validated vanilla lead propagates its mode onto both the
 // silent explorer and the board executor specs, filtering subtracts the
-// software-workflow tools without mutating the shared lists, and an
-// unpinned legacy lead reads the logical wsflow baseline (no restriction
-// recorded, legacy tools verbatim).
+// software-workflow tools without mutating the shared lists, a
+// previously-live unstamped (legacy) lead reads the logical wsflow
+// baseline (no restriction recorded, legacy tools verbatim), and a
+// never-started lead propagates its RAM effective mode instead.
 func TestWorkflowModeRouterWorkerSpecPropagatesLeadMode(t *testing.T) {
 	f := newSilentFixture(t)
 	exploreBefore := slices.Clone(routerExploreTools)
@@ -81,9 +82,13 @@ func TestWorkflowModeRouterWorkerSpecPropagatesLeadMode(t *testing.T) {
 		t.Fatalf("shared routerExploreTools mutated: %v -> %v", exploreBefore, routerExploreTools)
 	}
 
-	// Legacy unstamped lead: logical wsflow baseline, nothing recorded,
-	// tools byte-identical to the legacy list.
+	// Legacy previously-live lead: holder/session evidence but no stamp
+	// — logical wsflow baseline, nothing recorded, tools byte-identical
+	// to the legacy list. (The bare fixture lead below is never-started,
+	// not legacy: only this evidence separates the two.)
 	legacyLead := f.lead
+	legacyLead.HolderID = "holder-router-test"
+	legacyLead.SessionID = "sess-router-test"
 	legacyLead.WorkflowModeApplied = ""
 	legacyLead.WorkflowModeBinding = nil
 	legacySpec, err := f.runner.routerExploreSpec(legacyLead)
@@ -100,6 +105,45 @@ func TestWorkflowModeRouterWorkerSpecPropagatesLeadMode(t *testing.T) {
 	legacySpec.apply(&legacyApplied)
 	if legacyApplied.ParentWorkflowMode != "" {
 		t.Fatalf("legacy record mode = %q, want unset", legacyApplied.ParentWorkflowMode)
+	}
+
+	// Never-started fixture lead (no stamp, no holder/session/file) in
+	// this plain-folder TempDir root: the applied read is still the
+	// wsflow baseline, but the RAM projection's effective mode is
+	// vanilla — exactly what its first launch will capture fresh. The
+	// router spec must propagate that RAM effective, not the baseline,
+	// or the first explorer launches wsflow and reuse dies as policy
+	// drift once the lead's first launch stamps vanilla.
+	neverLead := f.lead
+	if !workflowModeNeverStarted(neverLead) {
+		t.Fatalf("fixture lead is not never-started: %+v", neverLead)
+	}
+	if got := appliedWorkflowMode(neverLead); got != wsflowmode.ModeWSFlow {
+		t.Fatalf("never-started applied read = %q, want wsflow baseline", got)
+	}
+	leadConv := f.runner.resident(f.lead.ReplyID)
+	leadConv.mu.Lock()
+	proj := leadConv.workflowMode
+	leadConv.mu.Unlock()
+	if proj.effective != string(wsflowmode.ModeVanilla) {
+		t.Fatalf("never-started RAM effective = %q, want vanilla (plain-folder fixture)", proj.effective)
+	}
+	neverSpec, err := f.runner.routerExploreSpec(neverLead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if neverSpec.parentWorkflowMode != wsflowmode.ModeVanilla {
+		t.Fatalf("never-started explorer spec mode = %q, want vanilla from RAM effective", neverSpec.parentWorkflowMode)
+	}
+	var neverApplied Record
+	neverSpec.apply(&neverApplied)
+	if neverApplied.ParentWorkflowMode != wsflowmode.ModeVanilla {
+		t.Fatalf("never-started record mode = %q, want vanilla", neverApplied.ParentWorkflowMode)
+	}
+	for _, hidden := range []string{"tickets.query", "git.status", "git.diff", "git.log"} {
+		if slices.Contains(filterWSToolsForParentMode(routerExploreTools, neverSpec.parentWorkflowMode), hidden) {
+			t.Fatalf("never-started vanilla explorer tools still contain %s", hidden)
+		}
 	}
 
 	// An untrusted vanilla stamp (contradictory session) never restricts:
@@ -131,6 +175,16 @@ func TestWorkflowModeRouterWorkerSpecPropagatesLeadMode(t *testing.T) {
 	}
 	if !slices.Equal(boardSidecarPrivateWSTools, boardBefore) {
 		t.Fatalf("shared boardSidecarPrivateWSTools mutated: %v -> %v", boardBefore, boardSidecarPrivateWSTools)
+	}
+
+	// Never-started board fixture lead propagates its RAM effective
+	// (vanilla, plain folder) exactly like the explorer above.
+	neverBoardSpec, err := bf.runner.boardWorkerSpec(bf.lead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if neverBoardSpec.parentWorkflowMode != wsflowmode.ModeVanilla {
+		t.Fatalf("never-started board spec mode = %q, want vanilla from RAM effective", neverBoardSpec.parentWorkflowMode)
 	}
 }
 
@@ -219,12 +273,13 @@ func TestWorkflowModeRouterExploreLaunchFiltersToolsAndEnv(t *testing.T) {
 }
 
 // TestWorkflowModeRouterExploreReuseRejectsRotatedLead launches the
-// explorer under the legacy wsflow baseline, rotates the lead onto
+// explorer under a stamped wsflow lead, rotates the lead onto
 // vanilla, and pins that the stale binding dies: the live MCP identity
 // no longer resolves and reuse refuses instead of serving the new mode
 // through the old launch surface.
 func TestWorkflowModeRouterExploreReuseRejectsRotatedLead(t *testing.T) {
 	f := newSilentFixture(t)
+	stampLeadModeForRouterTest(t, f.runner, f.lead.ReplyID, wsflowmode.ModeWSFlow)
 	w := f.explore(t)
 	w.p.reply("one.go:42")
 	silentReceipt(t, w.receipt, w.c.id, TurnDone, "one.go:42")
@@ -282,9 +337,110 @@ func TestWorkflowModeRouterBoardLaunchAndStaleSpec(t *testing.T) {
 
 	t.Run("stale admission spec rebuilt after rotation", func(t *testing.T) {
 		f := newBoardRunner(t)
+		stampLeadModeForRouterTest(t, f.runner, f.c.id, wsflowmode.ModeWSFlow)
 		b, route := f.admit(t, boardDirect, routerQuestion(boardQuestion))
 		stampLeadModeForRouterTest(t, f.runner, f.c.id, wsflowmode.ModeVanilla)
 		w := f.launch(t, route)
 		assertVanillaBoardLaunch(t, f, b, route, w)
 	})
+
+	// A spec allocated for a never-started lead already carries the RAM
+	// effective (vanilla here); the first-launch stamp landing between
+	// admission and run stamps that same mode, so the launch proceeds
+	// vanilla with no rebuild and no wsflow window.
+	t.Run("never-started spec survives first-launch stamp", func(t *testing.T) {
+		f := newBoardRunner(t)
+		b, route := f.admit(t, boardDirect, routerQuestion(boardQuestion))
+		stampLeadModeForRouterTest(t, f.runner, f.c.id, wsflowmode.ModeVanilla)
+		w := f.launch(t, route)
+		assertVanillaBoardLaunch(t, f, b, route, w)
+	})
+}
+
+// TestWorkflowModeRouterExploreNeverStartedReuseAfterFirstLaunch pins
+// the never-started end-to-end: the first explorer launches under the
+// RAM effective (vanilla in this plain-folder fixture, with the
+// restricted tool surface), the lead's first-launch stamp then lands
+// with that same vanilla (its real capture is pinned by
+// TestWorkflowModeNeverStartedLeadNotStale and the board-fixture
+// busy-reuse admission test), and reuse of the still-resident explorer
+// succeeds on its existing process — no policy-drift refusal, no cold
+// start, and no software-workflow tools under the vanilla lead.
+func TestWorkflowModeRouterExploreNeverStartedReuseAfterFirstLaunch(t *testing.T) {
+	f := newSilentFixture(t)
+	if !workflowModeNeverStarted(f.lead) {
+		t.Fatalf("fixture lead is not never-started: %+v", f.lead)
+	}
+	leadConv := f.runner.resident(f.lead.ReplyID)
+	leadConv.mu.Lock()
+	proj := leadConv.workflowMode
+	leadConv.mu.Unlock()
+	if proj.effective != string(wsflowmode.ModeVanilla) {
+		t.Fatalf("never-started RAM effective = %q, want vanilla (plain-folder fixture)", proj.effective)
+	}
+
+	n := f.backend.startCount()
+	id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, "", "which file?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	var p *fakeProc
+	wstestutil.Wait(t, "never-started explorer launch", func() (bool, string) {
+		if f.backend.startCount() > n {
+			p = f.backend.proc(n)
+			return true, ""
+		}
+		return len(ch) > 0, "waiting for backend or settlement"
+	})
+	if p == nil {
+		t.Fatalf("launch failed: %+v", <-ch)
+	}
+	select {
+	case prompt := <-p.sent:
+		if !strings.Contains(prompt, "which file?") {
+			t.Fatalf("wrong prompt %q", prompt)
+		}
+	case res := <-ch:
+		t.Fatalf("settled before send: %+v", res)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	spec := f.backend.start(n)
+	if spec.parentWorkflowMode != wsflowmode.ModeVanilla {
+		t.Fatalf("never-started explorer spec mode = %q, want vanilla", spec.parentWorkflowMode)
+	}
+	want := []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "transcript.read", "transcript.search"}
+	if !slices.Equal(spec.Profile.WSTools, want) || !slices.Equal(spec.workerDirectTools, want) {
+		t.Fatalf("never-started explorer tools = %v / %v, want restricted %v", spec.Profile.WSTools, spec.workerDirectTools, want)
+	}
+	p.reply("one.go:42")
+	silentReceipt(t, ch, id, TurnDone, "one.go:42")
+
+	// The lead's first-launch stamp lands with vanilla. (The silent
+	// fixture's holder-free fake backend cannot run an ordinary lead
+	// launch; the stamp helper lands exactly the record a successful
+	// first launch publishes.)
+	stampLeadModeForRouterTest(t, f.runner, f.lead.ReplyID, wsflowmode.ModeVanilla)
+	if got := appliedWorkflowMode(f.runner.resident(f.lead.ReplyID).record()); got != wsflowmode.ModeVanilla {
+		t.Fatalf("lead mode after first-launch stamp = %q, want vanilla", got)
+	}
+
+	// Reuse resumes the idle explorer's existing process (no cold start).
+	_, ch2, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, id, "follow-up?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prompt := p.nextSent(t); !strings.Contains(prompt, "follow-up?") {
+		t.Fatalf("reuse prompt %q", prompt)
+	}
+	if got := f.backend.startCount(); got != n+1 {
+		t.Fatalf("reuse started a cold process: starts=%d, want %d", got, n+1)
+	}
+	p.reply("two.go:7")
+	silentReceipt(t, ch2, id, TurnDone, "two.go:7")
+	c := f.runner.resident(id)
+	f.runner.closeRouterExplore(id)
+	wstestutil.WaitSignal(t, "silent loop teardown", c.done)
 }

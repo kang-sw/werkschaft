@@ -120,7 +120,21 @@ func (f *silentFixture) explore(t *testing.T) silentWorker {
 		t.Fatal(ctx.Err())
 	}
 	spec := f.backend.start(n)
-	want := []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "tickets.query", "git.status", "git.diff", "git.log", "transcript.read", "transcript.search"}
+	// The launch restriction decides the honest tool surface: a wsflow
+	// explorer keeps the full legacy list, a vanilla explorer (a
+	// stamped vanilla lead, or a never-started plain-folder lead whose
+	// first launch captures vanilla) loses every software-workflow
+	// tool. Both expected lists are hardcoded here, never derived from
+	// the production filter.
+	var want []string
+	switch spec.parentWorkflowMode {
+	case "wsflow", "":
+		want = []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "tickets.query", "git.status", "git.diff", "git.log", "transcript.read", "transcript.search"}
+	case "vanilla":
+		want = []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "transcript.read", "transcript.search"}
+	default:
+		t.Fatalf("explorer launch mode = %q, want wsflow or vanilla", spec.parentWorkflowMode)
+	}
 	if spec.Holder != nil || spec.audit != nil || !spec.silentReport || !spec.ExecCutover || !spec.FSCutover || !spec.RemoveSubagents || spec.CapabilityGrants != nil ||
 		spec.PermissionLevel != PermissionReadOnly || spec.ApprovalStrategy != ApprovalStrategyManual ||
 		len(spec.Profile.Tools)+len(spec.Profile.MCPServers)+len(spec.Profile.Plugins) != 0 || spec.Profile.Skills ||

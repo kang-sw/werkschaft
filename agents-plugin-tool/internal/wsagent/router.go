@@ -75,7 +75,7 @@ func (p *pageRoute) Admit(record wsinbox.Record) bool {
 		if record.ID() == "" || r.userRouter.Load() != p.router {
 			return
 		}
-		lead, live := r.routerLead(c.id)
+		lead, _, live := r.routerLead(c.id)
 		if !live || !r.userMessagePreRouterActive(lead) ||
 			lead.OpenGen != p.gen || r.resident(c.id) != c {
 			return

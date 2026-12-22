@@ -18,7 +18,7 @@ Return only a JSON object with route, confidence (high, medium or low) and mixed
 
 func (u *userRouter) classify(ctx context.Context, c *conv, entry wsinbox.Entry, query string, explore bool) wsdashboard.PageRoute {
 	r, id := c.r, c.id
-	lead, live := r.routerLead(id)
+	lead, _, live := r.routerLead(id)
 	if !live || !r.userMessagePreRouterActive(lead) || ctx.Err() != nil ||
 		r.resident(id) != c {
 		return nil

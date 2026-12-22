@@ -1,5 +1,7 @@
 package wsagent
 
+import "github.com/kang-sw/devenv/internal/wsflowmode"
+
 // workflow_mode_state.go carries the hosted lead's launch-pin projection:
 // the RAM cache behind State.WorkflowMode* and
 // wsdashboard.AgentSessionMeta's workflow fields. The cache is refreshed
@@ -121,6 +123,36 @@ func (c *conv) settleWorkflowModeState(publishSnapshot bool) bool {
 func workflowModeNeverStarted(rec Record) bool {
 	return rec.WorkflowModeApplied == "" && rec.HolderID == "" &&
 		rec.SessionID == "" && rec.SessionFile == ""
+}
+
+// routerLeadWorkflowMode settles the one workflow restriction a router
+// worker (silent explorer or board executor) may inherit from a lead,
+// from an atomic record+projection snapshot: a validated stamp wins
+// (positive provenance); a previously-live record with no trustworthy
+// stamp (holder/session/file evidence, or an untrusted stamp) reads the
+// logical wsflow baseline, exactly as its own first launch would;
+// a never-started lead (no stamp, no holder/session/file) has no pin
+// yet, so its first launch captures the then-effective mode fresh
+// (captureWorkflowMode) — the RAM projection's effective mode is that
+// settled fresh resolution, propagated here instead of the wsflow
+// baseline the unstamped record reads as. Without it the first router
+// worker launches unpinned wsflow in a vanilla (e.g. plain-folder)
+// workspace, and reuse dies as policy drift the moment the lead's
+// first real launch stamps its actual mode. Pure: reads no config and
+// touches no disk, so it is safe beside any lock the snapshot caught.
+func routerLeadWorkflowMode(rec Record, proj workflowModeProjection) wsflowmode.ModeID {
+	if mode, validated := validatedAppliedWorkflowMode(rec); validated {
+		return mode
+	}
+	if !workflowModeNeverStarted(rec) || !workflowModeProjected(rec) {
+		return appliedWorkflowMode(rec)
+	}
+	if id := wsflowmode.ModeID(proj.effective); id != "" {
+		if _, ok := wsflowmode.Get(id); ok {
+			return id
+		}
+	}
+	return appliedWorkflowMode(rec)
 }
 
 // enqueueWorkflowModeRefresh asks the loop to re-settle the projection
