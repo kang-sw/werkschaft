@@ -9,7 +9,7 @@ related:
   261216-epic-global-panel-drawer-docking: parent global docking epic synchronized with unified mail responsive layout
 sage-review-design: completed
 sage-review-completeness: completed
-sage-review-design-reviewed: ede0aa4fbc30d40a
+sage-review-design-reviewed: f45177d9f7a514cb
 sage-review-completeness-reviewed: ede0aa4fbc30d40a
 ---
 
@@ -17,9 +17,9 @@ sage-review-completeness-reviewed: ede0aa4fbc30d40a
 
 ## Background
 
-The current `agents-plugin-tool/frontend/src/ext-chat/mail-view.ts` is an 88-line wrapper whose private `MailRoom` extends chat's `RoomPane` (agents-plugin-tool/frontend/src/ext-chat/mail-view.ts#L9-L40, #L41-L88) with reversed rows, display-only stars, no folder total counts, no search/filter/bulk actions, no HTML body viewer, no draft tabs, and no AI co-authoring UX. Following multi-round visual iteration, the Owner approved the interactive HTML prototype v3 at `ai-docs/assets/mockups/261221/mail-extension/index.html` (with sibling `styles.css`, `app.js`, `mock-api.js`) in `(5471)=ok`.
+At base `10261f4853e044c7747bc3a7613a3d5be68206c5`, the dockable Mail controller still used `MailRoom extends RoomPane` with reversed rows, display-only stars and a single selected message (`agents-plugin-tool/frontend/src/ext-chat/mail-view.ts:9-40`). The Owner approved the interactive HTML prototype v3 in `(5471)=ok`.
 
-This ticket delivers the full production Mail Extension frontend UX v3 inside the multi-instance `ext-mail` controller to be extracted by `261216-feat-ext-chat-mail-hub-multi-instance-docking` (Child #3) (pending 261216-feat-ext-chat-mail-hub-multi-instance-docking), wired end-to-end to the dedicated single-file Mail Archive (`261221-feat-ext-mail-local-archive-sqlite-and-path-config`) and Mail Protocol / Co-Authoring / `lv4-chat-mail` demo backend (`261221-feat-ext-mail-protocol-triage-html-coauthor-and-demo`) (pending 261221-feat-ext-mail-protocol-triage-html-coauthor-and-demo). Archive storage and controls are also required (pending 261221-feat-ext-mail-local-archive-sqlite-and-path-config).
+Replace that wrapper with Mail UX v3 in the existing multi-instance `ext-mail` controller. All three prerequisites are in `.done/` at this base. The remaining backend scope is limited to the two additive changes in Decision 9.
 
 ## Approved Visual Reference
 
@@ -79,8 +79,17 @@ All layout breakpoints, tonal surface hierarchy (`ai-docs/manuals/dashboard-styl
 6. **Retire `proposal-tray.ts` for Mail ONLY — preserve for Chat (`(5477)=ok`)**:
    - Decouple `MailView` from `RoomPane`'s `ProposalTray` instantiation so Mail uses the Unified Multi-Draft Tab Strip exclusively, while keeping `proposal-tray.ts` 100% live and unmodified for `ChatView` (`ext-chat-proposal-tray.browser.cjs` must remain green).
 
-7. **(5491) [technical] Browser-only remote-image opt-in under unchanged CSP.** After a per-message human opt-in, fetch validated http(s) image URLs in the browser with credentials omitted and CORS enforced, create blob URLs for successful responses, and pass only those blob URLs to the sandboxed viewer. Keep img-src blob: data: and all other sandbox/CSP restrictions unchanged; CORS/network failures retain the inert placeholder and a localized failure state. Bound concurrent loads and decoded-image residency; abort pending fetches and revoke blobs when the message/controller is disposed or hidden. Never proxy through the daemon. Rejected: direct remote iframe image sources/CSP relaxation or a server fetch proxy.
+7. **(5491) [technical] Browser-only remote-image opt-in under unchanged CSP, amended by Owner `(6570)=ok` (2026-12-22 18:45 KST).** Chromium 156 blocks parent-origin `blob:` URLs in the opaque origin of the sandboxed `srcdoc` iframe. Never enable `allow-same-origin`.
+   - Only after human opt-in for that message, fetch validated HTTP(S) URLs in the browser with `credentials: 'omit'` and `mode: 'cors'`. Never proxy through the daemon.
+   - Allow only declared `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `image/avif`. Require matching raster format, valid dimensions and successful decode. Reject SVG (`image/svg+xml`) and all other types. Bound concurrent loads, per-image and aggregate bytes and pixels, and decoded-image residency.
+   - Transfer accepted images into `srcdoc` only as raster `data:` URIs under Decision 5's exact sandbox and CSP. On CORS, network, MIME, format, decode or size failure, retain the inert placeholder and show a localized failure state. Abort pending fetches and clear image references on hide or disposal.
+   - Rejected: parent-origin blob URLs in the frame, direct remote sources, weaker isolation and server-side fetching.
 8. **(5492) [technical] Guard only unacknowledged Mail work.** Durable saved unsent drafts alone do not count as unsaved work. Register outstanding save acknowledgements, attachment uploads and in-flight send attempts with the inherited hub guard; clear a dirty state only after the corresponding durable acknowledgement and revision. Restore durable drafts on reopen. Rejected: blocking every leave for a saved draft, which provides no additional data-loss protection.
+
+9. **Minimal additive Go backend scope (Owner `(6569)=a`, 2026-12-22 18:45 KST).**
+   - **Draft attachment upload.** Register `POST /api/ext/chat/mail/drafts/{draft_id}/attachments?plugin_id=...&workspace_id=...&expected_revision=...&filename=...` through `extMailArchiveRoute` (loopback-only, same-origin `TrustedWrite`). Validate the filename as a safe display name. Check draft scope and `expected_revision` before consuming the raw body. Bypass `extChatDecode` and its JSON body cap. Stream through the archive's `PutBlob` storage path in 128 KiB chunks without an arbitrary regular payload cap (`(5479)=a`). Commit blob references and the revision-checked draft append in one transaction. Return `{draft}` on success and HTTP 409 on revision conflict, leaving no orphan blob references.
+   - **Thread summaries.** Extend `MailThreadSummary` over the matching messages in each thread. Set `is_starred` when `MAX(is_starred) > 0`, `server_state` to `deleted_on_server` iff all matching messages have that state (otherwise `live`), and `latest_ext_msg_id` to the ranked representative's `rep.ext_msg_id`.
+   - **Compatibility tier T0 (transparent).** Old clients ignore the extra response fields and never call the new endpoint. Uploads write existing draft and blob records with unchanged `schema_version = 1`. Both versions can read the records and reopening requires no recovery. Preserve the existing `ws-ext/v1` tiers. Update Row 65 of `ai-docs/manuals/release-compatibility.md` in place with the source evidence below. Do not allocate a new row.
 
 ## Constraints
 
@@ -99,6 +108,7 @@ All layout breakpoints, tonal surface hierarchy (`ai-docs/manuals/dashboard-styl
   - `ai-docs/manuals/live-ui-workflow.md`
   - `ai-docs/manuals/testing.md`
   - `ai-docs/manuals/performance.md`
+  - `ai-docs/manuals/release-compatibility.md`
 - **Frontend authoring & i18n parity**: strict TypeScript under `agents-plugin-tool/frontend/src/ext-chat/`, bounded residency & hidden-card producer suspension per `frontend-authoring.md`, complete i18n keys added across ALL `agents-plugin-tool/internal/wsi18n/tables/*.json` locales, and regenerated package assets via `scripts/generate-package-assets.py`.
 - **Fast-verification-first discipline**: run fast quantitative gates first (`node frontend/build.mjs --install`, `npm run --prefix frontend verify`, `scripts/generate-package-assets.py`, `internal/frontendcontract`, targeted untagged `go test`), and use targeted `go test -tags browser -run ...` for Playwright verification rather than unfiltered broad browser packages.
 - **Unified test wait criteria (`ai-docs/manuals/testing.md`, `frontend-authoring.md`)**: condition-based waits only — no fixed `page.waitForTimeout` sleeps or per-test timeout literals.
@@ -106,11 +116,15 @@ All layout breakpoints, tonal surface hierarchy (`ai-docs/manuals/dashboard-styl
 
 ## Source Grounding
 
-- Current baseline: agents-plugin-tool/frontend/src/ext-chat/mail-view.ts#L9-L40 reverses rows and uses display-only stars; #L35-L38 still gates read settlement with closest('[open]'). The controller visibility and ExtDockHub.hasUnsavedDrafts() contract are pending 261216-feat-ext-chat-mail-hub-multi-instance-docking (ready); its Decisions and Phase 1 define the integration, not a landed symbol in this tree. Bounded search of agents-plugin-tool/frontend/src/ext-chat for class ExtDockHub or hasUnsavedDrafts returned no matches.
-- Mail folders, sanitized HTML, PendingAIDiff, draft HTTP/SSE lifecycle and expanded demo behavior are pending 261221-feat-ext-mail-protocol-triage-html-coauthor-and-demo (todo; Literal Wire, HTTP & MCP Contract Sketches). Archive stats/trim/backfill/blob streaming and restart-applied path setting are pending 261221-feat-ext-mail-local-archive-sqlite-and-path-config (todo; Federated Search, Trim, Blob Stream & Backfill API Contracts). Bounded search of agents-plugin-tool/internal/wsdashboard/ext_chat*.go for /mail/folders, body_html_sanitized or PendingAIDiff returned no matches.
-- The four mockup files exist. app.js#L354-L384 implements the 720/960px row-density and 1280px horizontal-split thresholds. Its HTML bodies are simulated divs (app.js#L720, #L1292), not evidence of production iframe/CSP safety. mail-draft-dock.ts, mail-html-frame.ts and mail-archive-trim.ts are proposed new modules; the current frontend/src/ext-chat directory has none of them.
-- Existing reuse and verification: agents-plugin-tool/frontend/src/ext-chat/chat-view.ts#L78 constructs ProposalTray; frontend/src/ext-chat/core.test.ts#L174-L182 checks eleven locales; frontend/package.json#L6-L13 defines verify; internal/wsdashboard/ext_chat_proposal_tray_browser_test.go#L117 defines TestExtChatProposalTrayBrowser and #L219 invokes testdata/ext-chat-proposal-tray.browser.cjs. Short frontend/, internal/ and scripts/ evidence paths in this paragraph are relative to agents-plugin-tool/.
-- Confirmed owner decisions (107)-(110), (123)-(126), and (5465)-(5482) remain binding. The archive dependency owns 128 KiB chunked SHA-256 deduplicated BLOBs with no arbitrary cap on regular payload attachments. Preserve T0/T1 compatibility and Chat's proposal tray; this fact pass does not revise those decisions.
+Paths beginning with `frontend/`, `internal/` and `scripts/` are relative to `agents-plugin-tool/`. Base evidence uses `10261f4853`. Implementation references use `8ee9d684e4`.
+
+- `261216-feat-ext-chat-mail-hub-multi-instance-docking` (.done) supplies the host lifecycle. See `frontend/src/ext-chat/hub.ts:76,131` for `ExtDockHub`, `controller.ts:96-102,162,416` for dirty aggregation, suspension and Mail construction, and `chat-view.ts:118` for Chat's retained `ProposalTray`.
+- `261221-feat-ext-mail-local-archive-sqlite-and-path-config` (.done) supplies archive stats, trim, blob streaming and backfill (`internal/wsdashboard/ext_mail_archive_routes.go:27-67`), plus the restart-applied path setting. `internal/wsmailarchive/identity.go:44` defines 128 KiB chunks.
+- `261221-feat-ext-mail-protocol-triage-html-coauthor-and-demo` (.done) supplies folders, threads, triage, sanitized HTML, revision-checked drafts, metadata-only SSE and the `lv4-chat-mail` demo. See `internal/wsdashboard/ext_mail_routes.go:21-25,172-188`, `ext_mail_draft_routes.go:36-52` and `internal/wschat/mail_protocol.go:42` (`PendingAIDiff`).
+- **T0 evidence** (paths relative to `internal/`). Compare base `wsdashboard/ext_mail_draft_routes.go:36-43` and `wschat/mail_threads.go:43-58` with the new POST registration at `wsdashboard/ext_mail_draft_routes.go:43-45` and JSON projection at `wsmailarchive/threads.go:370-411`, `wschat/mail_threads.go:56-58,195`. The new client consumes these in `frontend/src/ext-chat/mail-draft-store.ts:498` and `mail-list-model.ts:13-14,346`.
+- **Upload and reopen** (relative to `internal/`). `wsdashboard/ext_mail_draft_upload.go:28-57` passes the body through `wschat/mail_draft_upload.go:27-49` to `wsmailarchive/draft_upload.go:63-176`. It shares `stageBlobTx` with `PutBlob` (`wsmailarchive/blob.go:55-148`) so the blob and draft CAS cannot commit separately. Both versions use `wsmailarchive/schema.go:3-8` and `wsmailarchive/draft.go:278-304` to identify the v1 format and read a draft.
+- The approved mockup's `app.js:354-384` defines the width thresholds. Its simulated HTML bodies cannot establish iframe safety. Check `frontend/src/ext-chat/mail-html-frame.ts:6-17,166-179,194-198,289-328` and the real frame assertions in `internal/wsdashboard/testdata/ext-mail-ux.browser.cjs:477-482`.
+- Owner decisions (107)-(110), (123)-(126), (5465)-(5482), (6569) and (6570) remain binding.
 
 ## Prior Decisions
 
@@ -126,15 +140,15 @@ All layout breakpoints, tonal surface hierarchy (`ai-docs/manuals/dashboard-styl
 
 | fact | value | evidence |
 |---|---|---|
-| scope.span | multi-file | Phase 1 names mail-view.ts, three new mail modules, CSS and i18n tables |
-| scope.surface | cross-module | MailView, controller visibility, ExtDockHub dirty guard and backend HTTP/SSE integration |
-| scope.new_public_symbol | unknown | New modules are planned but exports and controller-facing signatures are unspecified |
-| scope.new_type_contract | unknown | PendingAIDiff is a pending backend contract; frontend module interfaces are unspecified |
-| scope.test_surface | existing | frontend/src/ext-chat/core.test.ts and internal/wsdashboard/ext_chat_proposal_tray_browser_test.go; new Mail test filenames unspecified |
-| complexity.reuse_points | confirmed | Existing MailView, RoomPane, ProposalTray, verify script and prototype layout |
+| scope.span | multi-file | Phase 1 spans frontend/src/ext-chat/mail-*.ts, dashboard assets, i18n, Go services, tests and compatibility Row 65 |
+| scope.surface | cross-module | MailView and controller consume HTTP/SSE across internal/wsdashboard, internal/wschat and internal/wsmailarchive |
+| scope.new_public_symbol | yes | MailDraftStore, MailDraftDock, Service.UploadMailDraftAttachment and Store.UploadDraftAttachment |
+| scope.new_type_contract | yes | Raw draft upload with expected_revision and three additional MailThreadSummary JSON fields (Decision 9) |
+| scope.test_surface | existing | Extend ext-chat unit and browser suites with mail-*.test.ts, ext_mail_ux_browser_test.go, archive/service draft_upload and thread tests, ext_mail_routes_test.go and existing Chat regressions |
+| complexity.reuse_points | confirmed | ExtDockHub, controller lifecycle, extMailArchiveRoute, PutBlob chunk storage, revision-checked drafts, Chat ProposalTray and approved mockup |
 | complexity.side_effect_risk | high | Refactoring shared Mail/Chat composition can lose drafts or settle hidden reads |
 | risk.correctness | high | Multi-draft persistence, async diffs, focus and read visibility interact |
-| risk.fit | high | Three unlanded dependencies supply controller, archive and protocol contracts |
+| risk.fit | high | The landed docking, archive and protocol contracts must agree on visibility, workspace scope and draft revisions across remounts |
 | risk.test | high | Geometry, iframe safety, SSE focus and retention require live browser verification |
 | risk.security_or_contract | high | Private draft access, human-only send, HTML isolation and remote-image loading cross trust boundaries |
 
@@ -142,17 +156,33 @@ All layout breakpoints, tonal surface hierarchy (`ai-docs/manuals/dashboard-styl
 
 ### Phase 1: Mail Extension Frontend UX v3, Stationary Multi-Draft Tabs, AI Co-Authoring, Sandboxed HTML Viewer & Local Archive UI
 
-1. Replace the thin `mail-view.ts` wrapper inside Child #3's extracted `ext-mail` controller with the full Mail UX v3 module set (`mail-view.ts`, `mail-draft-dock.ts`, `mail-html-frame.ts`, `mail-archive-trim.ts`, `ext-chat-drawer.css` / mail styles) decoupled from `RoomPane`'s `ProposalTray` instantiation (keeping `ProposalTray` untouched for `ChatView`).
+1. Retire Mail's `MailRoom extends RoomPane` wrapper and inherited proposal tray. Keep Chat's `ProposalTray` intact. Integrate the following modules under `frontend/src/ext-chat/` with `api.ts`, `hub.ts`, `controller.ts`, `snapshot.ts` and the dashboard assets `ext-chat-drawer.css` and `dashboard-stream.js`.
+   - Shell, folders and list: `mail-view.ts`, `mail-folders.ts`, `mail-list.ts`, `mail-list-model.ts`, `mail-list-dom.ts`, `mail-list-toolbar.ts`.
+   - Reading and archive controls: `mail-reader.ts`, `mail-html-frame.ts`, `mail-archive-trim.ts`.
+   - Drafts and session integration: `mail-draft-store.ts`, `mail-draft-dock.ts`, `mail-draft-text.ts`, `mail-draft-handoff.ts`.
 2. Implement the unified container-width responsive layout (`<1280px` List-Only + Vertical Split only, `>=1280px` adds Horizontal Split, zero 1-pane drilldown, 3 tabular row densities with zero text overlap) and quiet identical-column inline sticky-header expansion with inner action bar, multi-open, collapse-all pill, and floating end-of-body jump button, integrated with Child #3's explicit visibility read-settlement predicate.
 3. Implement the stationary bottom Unified Multi-Draft Tab Strip and composer panel above it (active-tab toggle idempotency, `✦` AI indicator, `requested` focus vs `background` quiet notice dot, `×` close-to-drafts vs permanent delete, `🔒 비공개 작성` / `🔗 현재 세션과 공동 작성 중` toggle, inline `PendingAIDiff` preview with amber recipient warning + apply/discard/undo, strictly human-owned send, SSE live sync, and `ExtDockHub.hasUnsavedDrafts()` registration for unacknowledged work only). Use backend revisions for save/diff/undo; surface conflicts without losing local edits or overwriting newer server state.
-4. Implement the sandboxed HTML body iframe with per-message remote-image opt-in, streaming attachment downloads, capability-gated triage/folder controls, infinite scroll + advanced search/filter bar, `"서버에서 삭제됨 · 로컬 사본"` archive badges, resumable backfill progress/pause strip, and explicit Local Archive Trim dialog.
-5. Add complete i18n keys across all `agents-plugin-tool/internal/wsi18n/tables/*.json` locales, run `node frontend/build.mjs --install`, `npm run --prefix frontend verify`, and `scripts/generate-package-assets.py`, and add targeted unit + Playwright browser tests against `lv4-chat-mail`.
+4. Implement the sandboxed HTML body iframe and Decision 7's opt-in raster `data:` transfer, streaming attachment downloads, capability-gated triage/folder controls, infinite scroll + advanced search/filter bar, `"서버에서 삭제됨 · 로컬 사본"` archive badges, resumable backfill progress/pause strip and explicit Local Archive Trim dialog.
+5. Implement Decision 9's raw upload and thread projections across `internal/wsmailarchive/`, `internal/wschat/` and `internal/wsdashboard/`. Wire uploads to the draft store and the three summary fields to the list. Record T0 evidence in existing Row 65 of `ai-docs/manuals/release-compatibility.md`.
+6. Add complete i18n keys across all eleven `internal/wsi18n/tables/*.json` locales, regenerate package assets and cover the changes with TypeScript, Go and targeted Playwright tests.
 
-**Verification**:
+**Verification**
 
-All verification commands below run from `agents-plugin-tool/`; use the host-configured Python 3 interpreter for `scripts/generate-package-assets.py` (for example, `python3 scripts/generate-package-assets.py`). Select the configured execution/lock profile through `ws/config.get` and `ws/exec.locked`; omit profile when none is configured. No machine/profile name is prescribed. The existing Chat browser command is `go test -tags browser -run '^TestExtChatProposalTrayBrowser$' ./internal/wsdashboard`; new Mail test names must be recorded when implemented.
+Run from `agents-plugin-tool/` using the configured execution environment and Python 3 interpreter. Start with the fast gates.
 
-- Fast quantitative gates: `node frontend/build.mjs --install`, `npm run --prefix frontend verify` (including `ext-chat/core.test.ts` i18n parity & unit tests), `scripts/generate-package-assets.py`, `go test ./internal/frontendcontract/...`, and targeted untagged Go tests.
+```sh
+node frontend/build.mjs --install
+npm run --prefix frontend verify
+python3 scripts/generate-package-assets.py
+go test ./internal/frontendcontract/... ./internal/wsmailarchive ./internal/wschat ./internal/wsi18n
+go test -run '^TestExt(Mail|Chat)' ./internal/wsdashboard
+go test -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil
+go vet -tags browser ./internal/wsdashboard
+go test -tags browser -run '^TestExt(MailUX|ChatDrawer|ChatDocking|ChatProposalTray)Browser$' ./internal/wsdashboard
+```
+
+- Check eleven-locale key and placeholder parity (`frontend/src/ext-chat/core.test.ts:242-250`) and Mail unit tests.
+- Verify loopback, same-origin and POST gates, filename rejection, multi-chunk raw uploads beyond the JSON cap, returned draft revision and attachment, and rollback on cancellation or stream error. A stale revision must return HTTP 409 without consuming the body or leaving orphan references. Check filtered thread summaries with mixed stars, mixed and all-deleted messages and the ranked representative ID. Confirm the v1 schema and Row 65 evidence remain consistent.
 - Targeted Playwright browser tests (`go test -tags browser -run ...`) verifying against live `lv4-chat-mail`:
   - Container-width transitions at `640px`, `900px`, and `1280px+` (confirming zero 1-pane drilldown, Horizontal Split hidden `<1280px` with fallback/restore, and zero text overlap / subject clipping).
   - Quiet inline sticky-header expansion (identical column geometry, zero buttons in sticky header, inner action bar, sticky-header collapse, multi-open, jump button, effective read-visibility only when expanded/visible).
@@ -160,4 +190,6 @@ All verification commands below run from `agents-plugin-tool/`; use the host-con
   - Sandboxed HTML XSS/remote-image blocking with per-message opt-in load, `"서버에서 삭제됨 · 로컬 사본"` badge, backfill pause/resume, Local Archive Trim `dry_run` + execution, and Chat `ext-chat-proposal-tray.browser.cjs` non-regression.
 - **Required visual comparison (`tickets_checklist`)**: capture rendered screenshots at `640px` docked card, `900px` drawer, and `1280px+` wide (covering inline expansion and open composer above the stationary bottom tab strip) and perform a side-by-side comparison against the approved interactive mockup `ai-docs/assets/mockups/261221/mail-extension/index.html`, recording parity notes and any deliberate deltas in `### Result`.
 
-- Contract regression verification: verify remote images make zero requests before opt-in, CORS failure stays inert, successful blobs load without CSP relaxation, resources are released on hide/dispose, and durable drafts do not guard leave while pending saves/uploads/sends do.
+- Verify zero remote image requests before opt-in. After opt-in, check credential omission, CORS enforcement and successful raster `data:` URI rendering in the opaque `srcdoc` frame with Decision 5's exact sandbox and CSP. Check network/CORS failures, SVG, missing or mismatched MIME, invalid raster data, byte/pixel limits and concurrency bounds. Failed images must remain inert with localized feedback. Hide or dispose during loading and after success to verify abort, reference cleanup and no late repopulation.
+- Verify durable drafts alone do not guard leave while pending saves, uploads and sends do.
+- Retain the close/reopen regressions in `frontend/src/ext-chat/mail-draft-store.test.ts:154-171`. Record in the Phase 1 Result that while an AI suggestion is pending, tab state stays local to the page and a closed tab can reappear after reload. Persisting that tab change would advance the revision and make the suggestion stale (`internal/wsmailarchive/draft_mutations.go:290-303,342-365`, `frontend/src/ext-chat/mail-draft-store.ts:336-348`).
