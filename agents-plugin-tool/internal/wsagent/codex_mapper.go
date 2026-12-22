@@ -165,8 +165,9 @@ type codexMapper struct {
 	sessionID string
 	turnID    string
 	endedTurn string
-	// liveBoundarySinceReplay prevents a delayed thread/read response from
-	// resurrecting a turn after live notifications have settled or started it.
+	// A recovery read issued for a replay gap becomes stale only if a
+	// live turn boundary wins after the holder's ReplayDone marker.
+	replayComplete          bool
 	liveBoundarySinceReplay bool
 	batches                 batchTracker
 	texts                   map[string]string
@@ -221,6 +222,7 @@ func (m *codexMapper) replayState(ev Event) []Event {
 		m.endedTurn = ""
 	}
 	if ev.ReplayDone {
+		m.replayComplete = true
 		m.liveBoundarySinceReplay = false
 	}
 	return nil
@@ -789,7 +791,7 @@ func (m *codexMapper) endTurn(turn codexTurn, now int64) []Event {
 // recover runs on the reader, in order with notifications. Its final reply
 // precedes TurnEnd on the same stream, so queued input cannot overtake it.
 func (m *codexMapper) recover(raw json.RawMessage, now int64) []Event {
-	if m.liveBoundarySinceReplay {
+	if m.replayComplete && m.liveBoundarySinceReplay {
 		return nil
 	}
 	var r struct {
