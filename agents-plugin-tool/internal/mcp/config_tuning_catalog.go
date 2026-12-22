@@ -196,10 +196,13 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 	})
 
 	workflowModeEntry := registryEntryByKey(wsconfig.ItemWorkflowMode)
-	appendKnob(workflowModeEntry, tuningKnob{
+	// The knob stays present while hidden from discovery, but its Current
+	// is not resolved: hideConfigDiscovery strips the knob before
+	// exposure, so evaluating it here would only spend a resolver read.
+	workflowModeKnob := tuningKnob{
 		ID:          workflowModeEntry.Key,
 		Kind:        "workflow_preference",
-		Description: "Workflow mode (builtin wsflow), held on the bare non-bucketed key. wsflow is the full software-engineering workflow; vanilla is the clean general-purpose workflow for non-software work such as plain-folder design tasks. A write lands in global scope (all of the user's projects) unless scope names another; session, project, and repo overrides are supported. Reserved unimplemented: direct config.tune writes work for dev/dogfood testing, but the knob stays hidden from discovery and live controls until launch-mode pinning lands.",
+		Description: "Workflow mode (builtin wsflow). wsflow is the full software-engineering workflow; vanilla is the clean general-purpose workflow for non-software work such as plain-folder design tasks. A write lands in global scope (all of the user's projects) unless scope names another; session, project, and repo overrides are supported.",
 		Writer:      tuningWriter{Tool: workflowModeEntry.WriterTool, FixedArguments: map[string]string{"key": workflowModeEntry.Key}},
 		Reset: &tuningWriter{
 			Tool:           workflowModeEntry.ResetTool,
@@ -207,8 +210,11 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		},
 		SelectorFields: workflowModeEntry.SelectorFields,
 		ValueFields:    workflowModeEntry.ValueFields,
-		Current:        currentWorkflowPreference(resolver, sessionKey, workflowModeEntry.Key),
-	})
+	}
+	if !workflowModeEntry.HiddenFromDiscovery() {
+		workflowModeKnob.Current = currentWorkflowPreference(resolver, sessionKey, workflowModeEntry.Key)
+	}
+	appendKnob(workflowModeEntry, workflowModeKnob)
 
 	bootstrapEntry := registryEntryByKey(wsconfig.ItemBootstrapAlarm)
 	appendKnob(bootstrapEntry, tuningKnob{

@@ -209,6 +209,17 @@ func normalizeTuneScalar(entry configKeyEntry, value string, hasValue bool) (str
 			return "", fmt.Errorf("config.tune: %s value is required unless reset is true", key)
 		}
 		// Preserve text verbatim; an explicit empty string clears the slot.
+	} else if entry.Key == wsconfig.ItemWorkflowMode && entry.Normalize != nil {
+		// workflow.mode's sole validation is its registry Normalize (one
+		// wsflowmode.IsValid on the canonical value); its Enum stays
+		// schema/catalog metadata, so the generic enum check below must not
+		// also run. Scoped to this key: unrelated enum entries keep
+		// dispatching through Enum only, as before workflow.mode existed.
+		normalized, err := entry.Normalize(value)
+		if err != nil {
+			return "", fmt.Errorf("config.tune: %w", err)
+		}
+		value = normalized
 	} else if len(fieldEnum(entry.ValueFields, "value")) == 0 {
 		// Free-form knob (workflow.lang): keep the caller's case. An empty
 		// value would store a blank override; reset is the unset path.
@@ -227,13 +238,6 @@ func normalizeTuneScalar(entry configKeyEntry, value string, hasValue bool) (str
 		value = strings.ToLower(strings.TrimSpace(value))
 		if err := validateEnumValue("config.tune", entry.ValueFields, "value", value); err != nil {
 			return "", err
-		}
-		if entry.Normalize != nil {
-			normalized, err := entry.Normalize(value)
-			if err != nil {
-				return "", fmt.Errorf("config.tune: %w", err)
-			}
-			value = normalized
 		}
 	}
 	return value, nil

@@ -47,15 +47,16 @@ func workflowModeEnumValues() []string {
 	return values
 }
 
-// normalizeWorkflowMode safely normalizes a workflow.mode value to the
-// canonical registry ID (trimmed, lower-cased) or rejects it.
+// normalizeWorkflowMode validates a workflow.mode value against the mode
+// registry exactly once, on its canonical trimmed, lower-cased form. The
+// enum derived from List() is schema/catalog metadata (and the wording of
+// the rejection below), not a second validation pass.
 func normalizeWorkflowMode(value string) (string, error) {
-	id := wsflowmode.ModeID(strings.ToLower(strings.TrimSpace(value)))
-	spec, ok := wsflowmode.Get(id)
-	if !ok || !wsflowmode.IsValid(id) {
+	canonical := strings.ToLower(strings.TrimSpace(value))
+	if !wsflowmode.IsValid(wsflowmode.ModeID(canonical)) {
 		return "", fmt.Errorf("%s must be one of %s; got %q", wsconfig.ItemWorkflowMode, strings.Join(workflowModeEnum, ", "), value)
 	}
-	return string(spec.ID), nil
+	return canonical, nil
 }
 
 // configKeyEntry is the per-key config registry row: the single source of
@@ -123,8 +124,11 @@ type configKeyEntry struct {
 	// file's structured_overrides member (the worktree.profile.<name> family)
 	// rather than a string in overrides. It never has a session-scope value.
 	Structured bool
-	// Normalize, when set, checks a free-form knob's trimmed value before
-	// config.tune writes it and returns the value to store.
+	// Normalize, when set, checks a knob's trimmed value before config.tune
+	// writes it and returns the value to store. Free-form knobs run it in
+	// normalizeTuneScalar's free-form branch; workflow.mode (enum-valued)
+	// runs it through that function's scoped workflow.mode branch instead
+	// of the generic enum check.
 	Normalize func(string) (string, error)
 }
 
