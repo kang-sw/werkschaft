@@ -128,6 +128,102 @@ func TestRouterForwardPageAdmission(t *testing.T) {
 	}
 }
 
+func TestRouterVoiceForwardPageAdmission(t *testing.T) {
+	const voiceDecision = `{"text":"record this by voice","voiceInput":true,"chips":[{"id":"42","answer":"a","sentAt":1}],"topics":[{"topic":"plan","note":"approved"}],"mentions":[{"topic":"plan","id":"42","entry":"e5","text":"option A"}],"closeRequests":[{"topic":"plan","reason":"resolved"}],"steer":true,"utcOffsetMinutes":540}`
+	for _, tc := range []struct {
+		name    string
+		decline bool
+	}{
+		{"routed", false},
+		{"declined", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &forwardPageHost{}
+			h.accept = !tc.decline
+			ids := make(chan string, 4)
+			f := startPageFixture(t, func(o *DaemonOptions) {
+				o.Agents = h
+				o.Sessions = &answerRevisionRecorder{SessionSource: o.Sessions, ids: ids}
+			})
+			h.dir = f.inbox("livesession")
+			reg, err := ReadRegistration(f.dir, "livesession")
+			if err != nil {
+				t.Fatal(err)
+			}
+			reg.Hosted = true
+			if err := WriteRegistration(f.dir, reg); err != nil {
+				t.Fatal(err)
+			}
+			f.d.Index().Refresh()
+			wstestutil.Wait(t, "hosted Lead registration", func() (bool, string) {
+				return f.d.routerSessionOpen("livesession"), "Lead not visible"
+			})
+
+			res := routerPost(f.d, voiceDecision)
+			var ack struct {
+				ID     string
+				Routed bool
+			}
+			if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &ack) != nil || ack.ID == "" || ack.Routed == tc.decline {
+				t.Fatalf("voice board send = %d %s, stage error = %v", res.Code, res.Body, h.stageErr)
+			}
+			offset := 540
+			want := wsinbox.Entry{SchemaVersion: wsinbox.SchemaVersion, User: true, Operator: true, VoiceInput: true,
+				Parts: []string{"record this by voice"}, SentAt: h.classifiedEntry.SentAt, UTCOffsetMinutes: &offset,
+				Chips:         []wsinbox.Chip{{ID: "42", Answer: "a", SentAt: h.classifiedEntry.SentAt}},
+				Topics:        []wsinbox.TopicNote{{Topic: "plan", Note: "approved"}},
+				Mentions:      []wsinbox.Mention{{Topic: "plan", ID: "42", Entry: "e5", Text: "option A"}},
+				CloseRequests: []wsinbox.CloseRequest{{Topic: "plan", Reason: "resolved"}},
+			}
+			if h.classified.Load() != 1 || h.pages != 1 || h.wrongOrder || h.admissions != 0 || h.boardCalls != 1 || h.stageErr != nil ||
+				!h.classifiedEntry.VoiceInput || h.candidate.ID() != ack.ID || !reflect.DeepEqual(h.candidate.Entry, want) {
+				t.Fatalf("voice board classification=%d pages=%d wrong=%v ordinary=%d board=%d stage=%v classified=%+v candidate=%+v want=%+v",
+					h.classified.Load(), h.pages, h.wrongOrder, h.admissions, h.boardCalls, h.stageErr, h.classifiedEntry, h.candidate, want)
+			}
+			wstestutil.Wait(t, "voice board answer replay", func() (bool, string) {
+				f.d.inboxMu.Lock()
+				defer f.d.inboxMu.Unlock()
+				return !f.d.answerPending["livesession"], "answer still pending"
+			})
+			if len(ids) != 1 || <-ids != ack.ID {
+				t.Fatalf("expected exactly one revision for %s", ack.ID)
+			}
+			held := f.held(t)
+			if !tc.decline {
+				if h.starts != 1 || len(held) != 0 || h.commits.Load() != 0 || h.wakes.Load() != 0 {
+					t.Fatalf("routed voice board starts=%d held=%v commits=%d wakes=%d", h.starts, held, h.commits.Load(), h.wakes.Load())
+				}
+				if ok, err := wsinbox.PublishRouterForward(h.dir, ack.ID); err != nil || !ok {
+					t.Fatalf("missing voice forward after replay: %v %v", ok, err)
+				}
+				wantForward := want
+				wantForward.Parts = append([]string(nil), want.Parts...)
+				wantForward.Parts = append(wantForward.Parts, "[sidecar-pre "+ack.ID+" interrupted, inspect uncertain edits, do not replay]")
+				held = f.held(t)
+				if len(held) != 1 || held[0].ID() != ack.ID || !reflect.DeepEqual(held[0].Entry, wantForward) {
+					t.Fatalf("published voice forward = %+v, want %q %+v", held, ack.ID, wantForward)
+				}
+				if ok, err := wsinbox.PublishRouterForward(h.dir, ack.ID); err != nil || ok {
+					t.Fatalf("duplicate voice forward publication: %t %v", ok, err)
+				}
+				if held := f.held(t); len(held) != 1 {
+					t.Fatalf("duplicate publication changed held voice forward: %+v", held)
+				}
+				return
+			}
+			if h.starts != 0 || len(held) != 1 || held[0].ID() != ack.ID || !reflect.DeepEqual(held[0].Entry, want) || h.commits.Load() != 1 || h.wakes.Load() != 1 {
+				t.Fatalf("declined voice board starts=%d held=%+v commits=%d wakes=%d", h.starts, held, h.commits.Load(), h.wakes.Load())
+			}
+			if ok, err := wsinbox.PublishRouterForward(h.dir, ack.ID); err != nil || ok {
+				t.Fatalf("declined voice board created a forward: %t %v", ok, err)
+			}
+			if held := f.held(t); len(held) != 1 || held[0].ID() != ack.ID || !reflect.DeepEqual(held[0].Entry, want) {
+				t.Fatalf("declined voice board delivery changed: %+v", held)
+			}
+		})
+	}
+}
+
 func TestRouterForwardBoardReferences(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string

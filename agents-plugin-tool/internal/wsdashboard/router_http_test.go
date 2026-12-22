@@ -130,6 +130,57 @@ func TestRouterHTTPAdmission(t *testing.T) {
 	}
 }
 
+func TestRouterVoiceHTTPPlainVoice(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		accept, decline bool
+	}{
+		{"routed", true, false},
+		{"admission declined", false, false},
+		{"classifier fallback", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &routerHTTPHost{accept: tc.accept, decline: tc.decline}
+			f := routerStreamFixture(t, h, false)
+			res := routerPost(f.d, `{"text":"\n  Where is the index by voice?  ","voiceInput":true,"utcOffsetMinutes":540}`)
+			var ack map[string]any
+			if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &ack) != nil {
+				t.Fatalf("voice send = %d %s", res.Code, res.Body)
+			}
+			id, _ := ack["id"].(string)
+			entry := h.classifiedEntry
+			if h.classified.Load() != 1 || h.pages != 1 || h.wrongOrder || id == "" || !entry.VoiceInput ||
+				!entry.User || entry.Steer || entry.UTCOffsetMinutes == nil || *entry.UTCOffsetMinutes != 540 ||
+				len(entry.Parts) != 1 || entry.Parts[0] != "  Where is the index by voice?" {
+				t.Fatalf("classified voice entry %+v, ack %v", entry, ack)
+			}
+			held := f.held(t)
+			if tc.accept && !tc.decline {
+				if h.admissions != 1 || h.candidate.ID() != id || !reflect.DeepEqual(entry, h.candidate.Entry) {
+					t.Fatalf("voice candidate %+v, want %q %+v", h.candidate, id, entry)
+				}
+				if !reflect.DeepEqual(ack, map[string]any{"id": id, "routed": true}) || h.starts != 1 || len(held) != 0 || h.commits.Load() != 0 || h.wakes.Load() != 0 {
+					t.Fatalf("routed voice %v starts=%d held=%v commits=%d wakes=%d", ack, h.starts, held, h.commits.Load(), h.wakes.Load())
+				}
+				return
+			}
+			wantAdmissions := 1
+			if tc.decline {
+				wantAdmissions = 0
+			} else if h.candidate.ID() != id || !reflect.DeepEqual(entry, h.candidate.Entry) {
+				t.Fatalf("declined voice candidate %+v, want %+v", h.candidate, entry)
+			}
+			if h.admissions != wantAdmissions || h.starts != 0 || len(held) != 1 || held[0].ID() != id ||
+				!reflect.DeepEqual(held[0].Entry, entry) || !held[0].Entry.VoiceInput || h.commits.Load() != 1 || h.wakes.Load() != 1 {
+				t.Fatalf("declined voice ack=%v admissions=%d starts=%d held=%+v commits=%d wakes=%d", ack, h.admissions, h.starts, held, h.commits.Load(), h.wakes.Load())
+			}
+			if ack["routed"] == true {
+				t.Fatalf("declined voice reported routed: %v", ack)
+			}
+		})
+	}
+}
+
 func TestRouterHTTPBinaryAttachmentsBypassClassification(t *testing.T) {
 	for _, tc := range []struct{ name, body string }{
 		{"upload", `{"text":"Check [File #1]","files":[{"n":1,"data":"AP8="}]}`},
@@ -305,7 +356,9 @@ func TestRouterHTTPMessageEligibility(t *testing.T) {
 	for i, tc := range []struct{ body, header string }{
 		{body, "true"},
 		{`{"text":"/help"}`, "1"},
-		{`{"text":"Where is the log?","voiceInput":true}`, "1"},
+		// VoiceInput alone is now eligible (see TestRouterVoiceHTTPPlainVoice),
+		// but raw voice markup already in Text still bypasses classification.
+		{`{"text":"<ws:voice-input/>Where is the log?","voiceInput":true}`, "1"},
 	} {
 		res := composerHTTP(f.d, http.MethodPost, routerMessagePath, tc.body, routerOrigin, routerPeer, map[string]string{"X-WS-Router": tc.header})
 		if res.Code != http.StatusOK || len(f.held(t)) != i+1 || h.classified.Load() != 0 || h.starts != 0 {

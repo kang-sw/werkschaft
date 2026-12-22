@@ -121,9 +121,11 @@ func (u *userRouter) notify(id string) {
 
 // Only a fresh human send is eligible. Steer is also set on ordinary
 // questions submitted to a busy Lead. A promotion has SteeredFrom instead.
+// VoiceInput alone does not disqualify: the voice wrapper is synthesized
+// later by Entry.Text(), while raw markup in Parts is still rejected below.
 func routerInput(e wsinbox.Entry, allowBoard bool) (query string, explore bool) {
 	if !e.User || e.Interrupt || e.Command != nil || e.Cron != nil || e.SystemNotice || e.EventID != "" ||
-		e.SteeredFrom != "" || e.VoiceInput || len(e.Images)+len(e.ImageNums)+len(e.Picks)+len(e.Consoles) != 0 || len(e.Parts) > 1 {
+		e.SteeredFrom != "" || len(e.Images)+len(e.ImageNums)+len(e.Picks)+len(e.Consoles) != 0 || len(e.Parts) > 1 {
 		return "", false
 	}
 	if len(e.Parts) == 1 {

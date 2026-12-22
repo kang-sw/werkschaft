@@ -25,10 +25,12 @@ func (req messageRequest) boardLinks() bool {
 	return len(req.Chips)+len(req.Topics)+len(req.Mentions)+len(req.CloseRequests) != 0
 }
 
-// Commands (including those expanded to text), voice, web and file input
-// stay on their existing paths. Never resolve a reference for inference.
+// Commands (including those expanded to text), web and file input stay
+// on their existing paths. Voice input is eligible like typed text: the
+// voice wrapper is synthesized later by Entry.Text(), so raw markup in
+// Text still bypasses. Never resolve a reference for inference.
 func (req messageRequest) routeCandidate() bool {
-	if req.Command != "" || req.Args != "" || req.VoiceInput ||
+	if req.Command != "" || req.Args != "" ||
 		req.attachmentCount() != 0 || len(req.RefNums)+len(req.Picks)+len(req.Consoles) != 0 {
 		return false
 	}
