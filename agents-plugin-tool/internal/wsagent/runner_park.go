@@ -539,7 +539,10 @@ func (r *Runner) unparkWithGen(id string, gen uint64, checkGen bool) *conv {
 		delete(r.parkStop, id)
 		r.mu.Unlock()
 		slot := r.permissionSlot(id, wsdashboard.SessionDir(r.opts.Dir, id))
+		// Wait for a parked revoke that already passed its ownership check.
+		// Publishing unparking above fences later revokes through startup.
 		slot.grantRendezvous.Lock()
+		slot.grantRendezvous.Unlock()
 		if stop != nil {
 			stop()
 		}
@@ -564,7 +567,6 @@ func (r *Runner) unparkWithGen(id string, gen uint64, checkGen bool) *conv {
 		delete(r.unparking, id)
 		r.mu.Unlock()
 		close(ch)
-		slot.grantRendezvous.Unlock()
 		if closed {
 			return nil
 		}

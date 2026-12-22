@@ -145,8 +145,8 @@ func worktreeReleaseQuiet(r *Runner, c *conv, replaying bool) (bool, string) {
 	if replaying {
 		reasons = append(reasons, "replaying")
 	}
-	if len(c.inboxC) != 0 {
-		reasons = append(reasons, fmt.Sprintf("inbox=%d", len(c.inboxC)))
+	if n := len(c.inboxC); n != 0 {
+		reasons = append(reasons, fmt.Sprintf("inbox=%d", n))
 	}
 	mailQueue := len(c.mailC)
 	mailDebounce := c.mailDebounce.armed.Load()

@@ -916,7 +916,8 @@ func (c *conv) syncLoopBusy() {
 			done := make(chan struct{})
 			c.replaySignal.Store(&done)
 		}
-	} else if done := c.replaySignal.Swap(nil); done != nil {
+	} else if done := c.replaySignal.Load(); done != nil {
+		c.replaySignal.Store(nil)
 		close(*done)
 	}
 	c.loopBusy.Store(c.pendingSettlement != nil || c.replaying || c.bgGraceTimer != nil || c.compacting || c.compactCommand)
