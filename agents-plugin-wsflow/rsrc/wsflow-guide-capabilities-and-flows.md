@@ -63,6 +63,31 @@ ticket-scoped execution to spawned playbooks:
   mutations (`note.write`, `note.erase`, `note.mute`, `note.unmute`), and
   flow-owned merges (`git.merge`) remain lead-only.
 
+### Spawn Directories and Path Grants
+
+- **`cwd` vs. `worktree`:** `agent.spawn` and `agent.spawn_playbook` take `cwd`
+  to set only the child's native working directory while leaving its session
+  root and key unchanged. `worktree` (a Git checkout root) sets both `root` and
+  `cwd` to that checkout, rebinds the child's session key to it, and overrides
+  any supplied `cwd`.
+- **Relative spawn arguments:** relative `cwd`, `worktree`, and `agent.spawn`'s
+  `system_prompt_path` (and an omitted `cwd`) resolve against the caller's
+  `WorkDir` when set, otherwise its session root.
+- **Split bases when `cwd` differs from `root`:** `git.*` is root-bound, and
+  relative `fs.read`/`fs.list`/`fs.grep`/`fs.glob` and default or relative
+  local `exec.*` working directories resolve against the session root, while
+  native tools and relative `fs.write`/`fs.edit` resolve against `cwd`. Use
+  explicit absolute `fs.*` paths and an explicit absolute local `exec.*` `cwd`
+  whenever `cwd` differs from the session root.
+- **External `cwd` and grants:** a differing `cwd` grants no write or exec-`cwd`
+  authority. On modern hosted local `exec.run`, `exec.shell`, and `exec.locked`,
+  either a live `read` or `write` path grant (`agent.grant`) admits an explicit
+  external `cwd` — even for writable shells, which are not OS sandboxes.
+- **Root-confined and write-only boundaries:** legacy `exec.spawn` (and legacy
+  `exec.shell` `command` calls) stay confined to the session root regardless of
+  path grants. `fs.write` and `fs.edit` outside the session root require a
+  `write` path grant; a `read` grant never permits writes.
+
 ## Whiteboard and Interactive Views
 
 - **Session whiteboard:** shared live workspace between a top-level lead and
