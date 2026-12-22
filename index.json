@@ -478,7 +478,14 @@
       "registered_at": "2026-12-22T01:16:41Z"
     },
     "261222-feat-v056-desktop-nsis-i18n-prose-and-release-notes": {
-      "registered_at": "2026-12-22T00:51:45Z"
+      "registered_at": "2026-12-22T00:51:45Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-22T01:50:30Z"
+      }
     }
   }
 }
