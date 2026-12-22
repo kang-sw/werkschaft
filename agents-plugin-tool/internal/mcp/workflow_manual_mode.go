@@ -48,9 +48,16 @@ func vanillaManualParts(preferSubagent bool) []string {
 }
 
 // adaptVanillaManualPart narrows shared parts to vanilla wording before
-// the loader joins them. It replaces only the named SW phrases, so edits
-// to a shared part still appear in both manuals.
+// the loader joins them. It is the LoadPartsFS transform for the alternate
+// (vanilla) manual load only: it first resolves ws:mode blocks in the
+// verified part body, before variable substitution, so caller-injected
+// text is never re-parsed for mode markers. It then replaces only the
+// named SW phrases, so edits to a shared part still appear in both manuals.
 func adaptVanillaManualPart(part, body string) (string, error) {
+	body, err := selectModeBlocks(body, vanillaManualVariant)
+	if err != nil {
+		return "", err
+	}
 	switch part {
 	case "notes-and-agenda":
 		// Keep the heading and the agenda bullet; vanilla-notes carries
@@ -59,10 +66,16 @@ func adaptVanillaManualPart(part, body string) (string, error) {
 			body = body[:i]
 		}
 	case "spawning-helpers":
+		// Drop SW-only guidance (implementation-playbook routing, acquired
+		// checkouts, and the `worktree` spawn parameter) while keeping the
+		// shared helper references and the hosted/native launch wording the
+		// native-first and spawn-only rewrites patch.
 		body = strings.NewReplacer(
-			"keep code on implementation playbooks", "route code changes through the task's implementation playbook",
-			"`worktree` for acquired checkouts", "`worktree` for the selected checkout",
-			"acquired `root_override` plus `worktree`", "selected `root_override` plus `worktree`",
+			"; keep code on implementation playbooks.", ".",
+			"(`read-only`) in the target checkout.", "(`read-only`).",
+			"`worktree` for acquired checkouts, ", "",
+			", and acquired `root_override` plus `worktree`", "",
+			"\n  Select the checkout at render time.", "",
 		).Replace(body)
 	case "alerts-and-peers":
 		body = strings.ReplaceAll(body, "(in your worktree)", "(in your workspace)")
@@ -86,12 +99,10 @@ const (
 	modeBlockSuf = " -->"
 )
 
-// selectModeBlocks resolves paired <!-- ws:mode=<variant> --> /
-// <!-- /ws:mode --> marker lines for variant. Content is kept only when
-// every enclosing block names variant; nested blocks nest as a stack.
-// Marker lines are removed. A stray end, an end that closes a block of
-// another variant is impossible (the end marker is unlabelled, so it
-// closes the innermost block), and an unterminated block is an error.
+// selectModeBlocks keeps content whose enclosing ws:mode blocks all name
+// variant (nested blocks stack; the unlabelled end marker closes the
+// innermost block) and removes the marker lines. A stray end marker or
+// an unterminated block is an error.
 func selectModeBlocks(body, variant string) (string, error) {
 	lines := strings.Split(body, "\n")
 	out := make([]string, 0, len(lines))

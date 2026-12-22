@@ -327,8 +327,11 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		return "", "", err
 	}
 	// The native/spawn-only rewrites patch legacy manual sentences; the
-	// vanilla parts already state their delegation and tier wording.
-	if leadPolicyActive && name == workflowManualPlaybookName && !s.vanillaManual() {
+	// shared spawning-helpers part is in both manuals, so the rewrites
+	// apply in vanilla mode too (their wsflow-only targets are no-ops
+	// there). Vanilla-only parts already state their delegation and tier
+	// wording.
+	if leadPolicyActive && name == workflowManualPlaybookName {
 		if nativeFirst {
 			body = nativeFirstManual(body, s.runtimeNamespace())
 		} else {
@@ -378,12 +381,10 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		}
 	}
 
-	// Mode blocks resolve before override markers and product-mode
-	// selection, on the substituted body.
-	body, err = selectModeBlocks(body, s.workflowMode().ManualVariant)
-	if err != nil {
-		return "", "", err
-	}
+	// ws:mode blocks resolve only in the alternate vanilla manual load,
+	// per verified part in adaptVanillaManualPart before substitution.
+	// No global pass runs here: unrelated and legacy playbooks keep their
+	// bytes, and caller-injected text is never re-parsed for markers.
 
 	// Override-marker pass: runs before product-mode selection so that override
 	// substitution operates on the shared body (including full-only sections)

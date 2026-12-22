@@ -313,7 +313,7 @@ func TestVanillaWorkflowModeManualAndContext(t *testing.T) {
 		"Evidence posture is active.",
 		"Verify claims about names, behavior, and facts against the available evidence.",
 		"### Spawning helpers",
-		"route code changes through the task's implementation playbook",
+		"`ops-runner[:<size>]` for commands and `prose-writer[:<size>]` for reader prose, passing `authority: \"workdir-write\"` explicitly (including fallback and native host permissions).",
 		"### Delegation preference",
 		"delegate multi-file searches",
 		"Launch via",
@@ -337,6 +337,9 @@ func TestVanillaWorkflowModeManualAndContext(t *testing.T) {
 		"for bounded investigation, diagnosis, drafting",
 		"against repository evidence",
 		"keep code on implementation playbooks",
+		"route code changes through the task's implementation playbook",
+		"`worktree`",
+		"checkout",
 		"(in your worktree)",
 	)
 	// Volatile context: SW banners suppressed, manuals/notes/mailbox kept.

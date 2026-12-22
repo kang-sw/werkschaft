@@ -26,7 +26,7 @@ func TestVanillaWorkflowManualSmoke(t *testing.T) {
 	for _, want := range []string{
 		"## On: invoke",
 		"### Delegation preference",
-		"route code changes through the task's implementation playbook",
+		"`ops-runner[:<size>]` for commands and `prose-writer[:<size>]` for reader prose, passing `authority: \"workdir-write\"` explicitly (including fallback and native host permissions).",
 		"(in your workspace)",
 		"# Manuals",
 		"Shared team procedures and guides",
@@ -39,6 +39,12 @@ func TestVanillaWorkflowManualSmoke(t *testing.T) {
 	for _, unwanted := range []string{
 		"lead-delegate",
 		"keep code on implementation playbooks",
+		"route code changes through the task's implementation playbook",
+		"implementation playbook",
+		"`worktree` for acquired checkouts",
+		"in the target checkout",
+		"Select the checkout at render time",
+		"acquired `root_override` plus `worktree`",
 		"(in your worktree)",
 		"ws:mode=",
 		"### Git\n",
@@ -46,6 +52,21 @@ func TestVanillaWorkflowManualSmoke(t *testing.T) {
 	} {
 		if strings.Contains(manual, unwanted) {
 			t.Fatalf("vanilla workflow_manual unexpectedly contains %q", unwanted)
+		}
+	}
+	// The shared spawning-helpers section carries no SW guidance at all:
+	// no `worktree` parameter and no checkout selection (catalog and
+	// session-state text mentioning those words is outside this section).
+	section := manual
+	if start := strings.Index(manual, "### Spawning helpers"); start >= 0 {
+		section = manual[start:]
+		if end := strings.Index(section[len("### Spawning helpers"):], "\n### "); end >= 0 {
+			section = section[:len("### Spawning helpers")+end]
+		}
+	}
+	for _, unwanted := range []string{"worktree", "checkout"} {
+		if strings.Contains(section, unwanted) {
+			t.Fatalf("vanilla Spawning helpers unexpectedly contains %q:\n%s", unwanted, section)
 		}
 	}
 	if n := strings.Count(manual, "workflow_mode: vanilla"); n != 1 {
