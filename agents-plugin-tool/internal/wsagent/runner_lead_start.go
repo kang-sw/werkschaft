@@ -615,6 +615,13 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 			rec.MCPToolset = companionMCPToolset(rec.CompanionRole)
 		}
 	})
+	if !c.workflowModeStampDeferred {
+		// Launch settlement: the stamp above is published, so a config
+		// edit that landed while this start was blocked now reads as a
+		// fresh mismatch instead of mutating the captured launch. A
+		// deferred (rotation-owned) stamp refreshes at its publish site.
+		c.refreshWorkflowModeState()
+	}
 	c.writeRegistration()
 	if rec.SessionID != "" || rec.SessionFile != "" {
 		c.queryRecoveryUsage()

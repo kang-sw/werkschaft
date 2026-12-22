@@ -217,6 +217,18 @@ type State struct {
 	// instruction state (current, pending with its stale levels, or unknown);
 	// nil when no process runs or the session composes none. Additive.
 	HarnessInstructions *HarnessInstructionsStatus `json:"harness_instructions,omitempty"`
+	// WorkflowModeApplied is the validated launch-pin mode this lead's
+	// instructions were installed with (the logical wsflow baseline for
+	// a legacy unstamped record); WorkflowModeEffective is the scoped
+	// config's live resolved mode at the last cold-boundary refresh;
+	// WorkflowModeStale is their mismatch; WorkflowModeFallback mirrors
+	// the resolution's plain-folder fallback exactly and never triggers
+	// stale by itself. Hosted leads with a workflow manual only; never
+	// resolved on a hot path. Additive snake_case, T0.
+	WorkflowModeApplied   string `json:"workflow_mode_applied,omitempty"`
+	WorkflowModeEffective string `json:"workflow_mode_effective,omitempty"`
+	WorkflowModeStale     bool   `json:"workflow_mode_stale,omitempty"`
+	WorkflowModeFallback  bool   `json:"workflow_mode_fallback,omitempty"`
 	// ActiveMs excludes the open segment. Only TurnStartedAt identifies a turn.
 	ActivityStartedAt int64 `json:"activity_started_at,omitempty"`
 	ActiveMs          int64 `json:"active_ms,omitempty"`
@@ -340,6 +352,13 @@ func closedState(rec Record) State {
 		st.ComputerUseAccessEffective = rec.ComputerUseAccess
 		st.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
 		st.ExtChatAccessEffective = slices.Clone(rec.ExtChatAccess)
+	}
+	if workflowModeProjected(rec) {
+		// A non-resident presentation never resolves config (hot path):
+		// the logical applied mode stands as effective until a resident
+		// refresh at launch/rejoin/settlement replaces it.
+		st.WorkflowModeApplied = string(appliedWorkflowMode(rec))
+		st.WorkflowModeEffective = st.WorkflowModeApplied
 	}
 	if rec.Parent != nil {
 		parent := *rec.Parent

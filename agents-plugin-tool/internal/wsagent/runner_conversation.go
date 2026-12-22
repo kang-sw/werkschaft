@@ -662,6 +662,10 @@ func (c *conv) startRegistration(persistRecovery bool) bool {
 		// replay folds that file's evidence (finishAgyNativeReplay): this
 		// write, and any before then, reaches the live slot alone.
 		c.live.diskHold = rec.HolderID != ""
+		// Rejoin/creation settlement: settle the launch-pin projection
+		// from the record's validated stamp against live scoped config
+		// before the first snapshot goes out.
+		c.refreshWorkflowModeState()
 		c.live.writeSnapshot()
 	}
 	return foreign

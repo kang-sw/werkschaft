@@ -64,6 +64,14 @@ type SessionView struct {
 	// beside data-process-running so the page does not read the retired
 	// harness as a dead holder.
 	Compacting bool
+	// WorkflowModeApplied/Effective/Stale/Fallback are the hosted
+	// lead's launch-pin head fields (AgentSessionMeta's, gated to a
+	// hosted session in buildSessionView): the template's mode-change
+	// banner reads them, with Stale as its show condition.
+	WorkflowModeApplied   string
+	WorkflowModeEffective string
+	WorkflowModeStale     bool
+	WorkflowModeFallback  bool
 	// Adapter reports a live host adapter (a fresh snapshot naming one):
 	// the page shows live activity, the subagent tree, the composer, and
 	// the layout control. Saved history does not require an adapter.

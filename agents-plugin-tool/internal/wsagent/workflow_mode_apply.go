@@ -328,6 +328,9 @@ func (c *conv) restartForWorkflowMode(req *compactRequest) error {
 		c.rollbackWorkflowModeStamp()
 	}
 	c.clearWorkflowModeIntent(req.workflowModeTarget)
+	// Rotation settlement (durable restart path): re-settle against
+	// live config now the accepted target is stamped.
+	c.refreshWorkflowModeState()
 	c.publishCompaction(false)
 	return nil
 }

@@ -35,6 +35,18 @@ func streamSnapshotEvent(ev wslive.Event) bool {
 		(ev.Kind == wslive.KindAgent && (ev.AgentID == "" || len(ev.Batches) > 0))
 }
 
+// setWorkflowMode installs the lead launch-pin projection in the live
+// state and marks the snapshot disk-dirty; the next flush (slot or
+// file) carries it, mirroring setAdapterQuiet. Loop-owned like every
+// liveWriter mutator.
+func (w *liveWriter) setWorkflowMode(applied, effective string, stale, fallback bool) bool {
+	if w == nil || w.st == nil || !w.st.SetWorkflowMode(applied, effective, stale, fallback) {
+		return false
+	}
+	w.stateRev++
+	return true
+}
+
 func (w *liveWriter) isDiskDirty() bool {
 	return w.stateRev != w.diskRev || w.pendingOutputRate != nil
 }

@@ -635,6 +635,8 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 	preRouterRev := int64(0)
 	credentialStale := false
 	authRefreshQueued := false
+	var workflowMode workflowModeProjection
+	workflowProjected := false
 	var canSteer *bool
 	if open {
 		c.mu.Lock()
@@ -652,6 +654,15 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		preRouterRev = c.userMessagePreRouterRev
 		credentialStale = c.credentialStaleLocked()
 		authRefreshQueued = hasProcess && c.authRefreshQueued && r.credSlotEligible(rec.Backend)
+		workflowMode = c.workflowMode
+		workflowProjected = workflowModeProjected(rec)
+		if workflowProjected && workflowMode == (workflowModeProjection{}) {
+			// Before the first cold-boundary refresh settles the cache,
+			// present the agreed logical pair rather than blanks; the
+			// refresh at registration replaces it without a config read
+			// on this hot path.
+			workflowMode = workflowModeProjectionOfAgreed(rec)
+		}
 		c.mu.Unlock()
 	} else if !closed {
 		if hasRedirect {
@@ -695,6 +706,10 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 	if !preRouterCapable {
 		preRouterRev = 0
 	}
+	if !open && workflowModeProjected(rec) {
+		workflowMode = workflowModeProjectionOfAgreed(rec)
+		workflowProjected = true
+	}
 	var hiStatus *wsdashboard.AgentHarnessInstructionsStatus
 	if hasProcess {
 		if st := r.harnessInstructionsStatus(rec); st != nil {
@@ -727,6 +742,10 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		TierBundle:              rec.TierBundle,
 		TierBundleTier:          rec.bundleTier(),
 		HarnessInstructions:     hiStatus,
+		WorkflowModeApplied:     workflowMode.applied,
+		WorkflowModeEffective:   workflowMode.effective,
+		WorkflowModeStale:       workflowModeStaleForMeta(workflowMode, workflowProjected, closed),
+		WorkflowModeFallback:    workflowMode.fallback && workflowProjected,
 		CredentialStale:         credentialStale,
 		AuthRefreshQueued:       authRefreshQueued,
 		RetiredNonRecoverable:   retired,

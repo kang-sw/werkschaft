@@ -73,6 +73,17 @@ type conv struct {
 	// resume leaves the record's stamp state untouched. Loop-owned,
 	// consumed inside the start's success update.
 	workflowModeStampEligible bool
+	// workflowMode is the cached launch-pin projection State and
+	// SessionMeta publish (workflow_mode_state.go): refreshed only at
+	// cold boundaries on this loop (launch settlement, rejoin,
+	// rotation settlement, config-write notification), never resolved
+	// while this mu is held or on a streaming hot path.
+	workflowMode workflowModeProjection
+	// workflowModeRefreshPending coalesces config-write refresh
+	// requests into one queued loop run; the pending run resolves
+	// fresh when it executes, so a mutation during a blocked launch
+	// surfaces after settlement instead of being lost.
+	workflowModeRefreshPending atomic.Bool
 
 	// Retain the observed turn holder when exit cleanup clears Record.HolderID.
 	lifecycleHolderID string

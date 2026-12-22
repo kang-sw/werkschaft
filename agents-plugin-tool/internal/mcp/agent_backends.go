@@ -47,6 +47,26 @@ func (s *Server) refreshAgentAmbient() {
 	}
 }
 
+// workflowModeRefresher is the runner's launch-pin re-settlement:
+// after a workflow.mode write it re-resolves every resident lead's
+// applied-vs-effective projection on that lead's loop (enqueued, never
+// blocking the config writer behind a blocked launch).
+type workflowModeRefresher interface {
+	RefreshWorkflowModes()
+}
+
+// refreshAgentWorkflowModes reaches the runner through either daemon
+// wiring path, mirroring refreshAgentAmbient.
+func (s *Server) refreshAgentWorkflowModes() {
+	if refresher, ok := s.agentBackendSource.(workflowModeRefresher); ok {
+		refresher.RefreshWorkflowModes()
+		return
+	}
+	if refresher, ok := s.agents.(workflowModeRefresher); ok {
+		refresher.RefreshWorkflowModes()
+	}
+}
+
 // agentBackends binds config admission and connection descriptors to the
 // daemon's one runner registry. A standalone server has no process registry
 // and retains builtin-only reads.

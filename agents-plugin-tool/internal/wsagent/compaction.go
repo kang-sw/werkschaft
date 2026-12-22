@@ -1942,6 +1942,12 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			c.rollbackWorkflowModeStamp()
 			publishedWorkflow = true
 		}
+		if publishedWorkflow {
+			// Rotation settlement: the staged stamp just published, so
+			// re-settle the projection against live config — a concurrent
+			// later edit stays a fresh mismatch.
+			c.refreshWorkflowModeState()
+		}
 		if switchState != nil {
 			// Commit the switched record before emitting CompactEnd so a WAL/disk
 			// persistence failure rolls back and emits CompactFailed instead of
