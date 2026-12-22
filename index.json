@@ -482,7 +482,14 @@
       "registered_at": "2026-12-22T01:05:04Z"
     },
     "261222-feat-topbar-badge-capsule-and-tonal-polish": {
-      "registered_at": "2026-12-22T00:57:35Z"
+      "registered_at": "2026-12-22T00:57:35Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-22T06:42:03Z"
+      }
     },
     "261222-feat-topbar-git-badge-worktree-retention-and-no-flicker": {
       "registered_at": "2026-12-22T01:06:16Z"
