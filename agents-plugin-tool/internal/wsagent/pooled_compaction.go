@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -236,6 +237,9 @@ type pendingRotation struct {
 	// retired marks a compaction rotation whose holder already retired; only
 	// conversation close or daemon quit may still abort it.
 	retired bool
+	// workflowModeTarget is the accepted apply target this rotation
+	// carries, empty for ordinary compactions.
+	workflowModeTarget wsflowmode.ModeID
 }
 
 func (*pendingRotation) Error() string { return "compaction summary pending" }
@@ -536,7 +540,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		in.spanCapture = &sc
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
-	p := &pendingRotation{done: make(chan struct{}), cancel: cancel, retired: retired}
+	p := &pendingRotation{done: make(chan struct{}), cancel: cancel, retired: retired, workflowModeTarget: req.workflowModeTarget}
 	proc, turnEpoch := c.proc, c.summaryTurnEpoch
 	c.summaryPending = p
 	c.stopCompactWatchdog()
@@ -813,6 +817,7 @@ func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {
 			return nil
 		}
 		req.err = err
+		c.failWorkflowModeApply(req)
 		// Only a queued rotation owns the suppressed worker completion. A
 		// process-start slot switch also defers here with just a resume flag.
 		// Interim success updates Wait but leaves no terminal LastTurn stamp.

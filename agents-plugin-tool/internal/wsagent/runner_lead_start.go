@@ -573,16 +573,33 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 			rec.WorkflowModeDurableFreshSessionID = ""
 		}
 		if life.ComposedLeadInstructions && workflowMode != "" && c.workflowModeStampEligible {
-			// Publish the workflow stamp only now that the start
-			// succeeded, bound to the launch input (spec), not to
-			// whatever session identity the record carries today:
-			// a rotation clears SessionID in its fresh record while
-			// the conv record still names the old session. A legacy
-			// or untrusted resume captured the wsflow baseline without
-			// stamp eligibility (captureWorkflowMode), so its record
-			// stays unstamped / untouched until a fresh launch or an
-			// explicit rotation earns a stamp.
-			stampWorkflowMode(rec, workflowMode, id, spec.SessionID, spec.SessionFile)
+			if c.workflowModeStampDeferred {
+				// The rotation that owns this start publishes the stamp
+				// only when the whole rotation completes; until then the
+				// previous applied stamp stays authoritative, so a
+				// checkpoint failure after this start cannot leave the
+				// new mode stamped on a retired process. The binding
+				// identity comes from the launch input (spec), never
+				// from the live record, for the same stale-session
+				// reason as the direct stamp below.
+				c.workflowModeStagedStamp = &stagedWorkflowModeStamp{
+					mode:        workflowMode,
+					holderID:    id,
+					sessionID:   spec.SessionID,
+					sessionFile: spec.SessionFile,
+				}
+			} else {
+				// Publish the workflow stamp only now that the start
+				// succeeded, bound to the launch input (spec), not to
+				// whatever session identity the record carries today:
+				// a rotation clears SessionID in its fresh record while
+				// the conv record still names the old session. A legacy
+				// or untrusted resume captured the wsflow baseline without
+				// stamp eligibility (captureWorkflowMode), so its record
+				// stays unstamped / untouched until a fresh launch or an
+				// explicit rotation earns a stamp.
+				stampWorkflowMode(rec, workflowMode, id, spec.SessionID, spec.SessionFile)
+			}
 		}
 		rec.ExecCutoverHolder = cutoverHolder(cutover, id)
 		rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)

@@ -11,12 +11,11 @@ import (
 // launch target for a hosted lead: capture it once before MCP attachment,
 // thread that same value to the manual/native-auto renders and the MCP
 // token, and publish the durable stamp only after the launch succeeds.
-// Later leaves reuse stampWorkflowMode/appliedWorkflowMode for the
-// forced-rotation apply path (staging the target, then stamping from the
-// launch input after the rotation's start succeeds).
+// The forced-rotation apply path stages its start's stamp and publishes
+// it only once the whole rotation (checkpoint included) succeeds.
 
 // workflowModeDefault is the logical mode every unstamped or
-// untrusted-stamp record reads as (decision 5562): the builtin default.
+// untrusted-stamp record reads as: the builtin default.
 func workflowModeDefault() wsflowmode.ModeID {
 	return wsflowmode.DefaultID()
 }
@@ -111,6 +110,55 @@ func stampWorkflowMode(rec *Record, mode wsflowmode.ModeID, holderID, launchSess
 	rec.WorkflowModeBinding = workflowModeBindingFor(*rec, holderID, launchSessionID, launchSessionFile)
 }
 
+// stagedWorkflowModeStamp is a successful start's stamp held back from
+// the record until the operation that owns the start completes. An
+// external rotation starts the replacement process before its audit
+// checkpoint commits, so publishing at start would stamp the new mode
+// even when the checkpoint then fails; staging keeps the previous
+// applied stamp authoritative until the rotation publishes it.
+type stagedWorkflowModeStamp struct {
+	mode        wsflowmode.ModeID
+	holderID    string
+	sessionID   string
+	sessionFile string
+}
+
+// beginWorkflowModeStart arms the explicit rotation target for one
+// start attempt. captureWorkflowMode consumes the target, so callers
+// set it before every start the target must govern and call
+// endWorkflowModeStart afterwards to drop any unconsumed remainder.
+func (c *conv) beginWorkflowModeStart(target wsflowmode.ModeID, deferStamp bool) {
+	c.workflowModeTarget = target
+	c.workflowModeStampDeferred = deferStamp
+}
+
+// endWorkflowModeStart clears the explicit target and deferral a
+// start attempt did not consume, so neither can leak into an unrelated
+// later launch. A staged stamp survives: it belongs to the rotation,
+// which publishes or rolls it back at completion.
+func (c *conv) endWorkflowModeStart() {
+	c.workflowModeTarget = ""
+	c.workflowModeStampDeferred = false
+}
+
+// applyStagedWorkflowModeStamp folds a staged stamp into rec, bound to
+// the launch identity the start captured. It reports whether a stamp
+// was staged.
+func (c *conv) applyStagedWorkflowModeStamp(rec *Record) bool {
+	s := c.workflowModeStagedStamp
+	if s == nil {
+		return false
+	}
+	stampWorkflowMode(rec, s.mode, s.holderID, s.sessionID, s.sessionFile)
+	return true
+}
+
+// rollbackWorkflowModeStamp drops a staged stamp without publishing
+// it, leaving the record's previous applied stamp intact.
+func (c *conv) rollbackWorkflowModeStamp() {
+	c.workflowModeStagedStamp = nil
+}
+
 // noteWorkflowSessionID folds a backend session-id event into the
 // binding, in place of the (possibly empty) launch-input identity the
 // stamp captured. A backend that only reports its session after start
@@ -164,10 +212,10 @@ func (r *Runner) resolveWorkflowMode(rec Record) wsflowmode.ResolvedMode {
 // start. It runs on the conv loop before retireHolder or any other
 // record mutation, so a genuine resume validates against the holder
 // and session identity the previous process stamped, never the
-// half-retired record. Rules (decision 5567):
+// half-retired record. Rules:
 //
 //   - An explicit actor-set c.workflowModeTarget (the accepted
-//     forced-rotation apply, set by the later leaf before start) wins
+//     forced-rotation apply, set by the apply path before start) wins
 //     on a non-attach start only; it is consumed here so a stale target
 //     can never govern a later unrelated launch. Set it again before
 //     every restart attempt it should govern.

@@ -376,7 +376,12 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		staleDurableWorker := durable && !rec.Lead && !c.compactCutResume
 		deadHolderStage := !bound && !durable && rec.HolderID == "" &&
 			(pc.Stage == compactStageQueued || !rec.Lead && pc.Stage == compactStageRunning)
-		if (!bound && pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || staleDurableWorker || deadHolderStage {
+		// A live apply intent keeps its mirror across the restart: the
+		// rotation summarizes the current ring at dispatch, so neither
+		// an overtaken send count nor a holderless queued stage makes
+		// the accepted target stale.
+		intentLive := rec.Lead && workflowModeIntentOf(rec) != nil
+		if !intentLive && ((!bound && pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || staleDurableWorker || deadHolderStage) {
 			// An older daemon (which preserves unknown Record fields as T0)
 			// ran at least one newer turn after rotation without consuming
 			// PendingCompaction, or a holder exited before completing
@@ -402,6 +407,14 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 			// any inbox/mail signal can kick. canKick's scan/replay gates
 			// order delivery after holder reconciliation.
 			c.restorePendingCompaction(pc)
+		}
+	} else if loaded != nil && rec.PendingCompaction == nil {
+		// The durable intent survived a close/reopen whose transient
+		// queues were cleared, but its compaction mirror did not.
+		// Reconstruct the queued rotation from the intent itself;
+		// fresh clone destinations (loaded == nil) never inherit one.
+		if intent := workflowModeIntentOf(rec); intent != nil && rec.Lead {
+			c.compactPending = newWorkflowModeApplyRequest(intent.Target, workflowModeApplyTriggerPath)
 		}
 	} else if loaded == nil && rec.PendingCompaction != nil && rec.PendingCompaction.Origin == migrationCompactionOrigin {
 		// Newly created migrated leads carry a seeded checkpoint so their

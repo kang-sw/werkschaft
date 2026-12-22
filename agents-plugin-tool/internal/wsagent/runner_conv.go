@@ -55,6 +55,12 @@ type conv struct {
 	// captureWorkflowMode consumes it on the next non-attach launch and
 	// clears it, so it never persists or survives into a reattach.
 	workflowModeTarget wsflowmode.ModeID
+	// workflowModeStampDeferred holds a rotation start's stamp back
+	// from the record until the rotation completes; the staged stamp
+	// itself lives in workflowModeStagedStamp. Loop-owned, set and
+	// cleared around one start attempt by begin/endWorkflowModeStart.
+	workflowModeStampDeferred bool
+	workflowModeStagedStamp   *stagedWorkflowModeStamp
 	// workflowModeDurableFresh marks that this attempt minted the
 	// durable session id it launches with (runner_process preassign),
 	// so that preassigned id reads as a first launch, not a resume.
