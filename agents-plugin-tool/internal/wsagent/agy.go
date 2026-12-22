@@ -357,10 +357,13 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 		pid = cmd.Process.Pid
 	}
 	if s := spec.MCPSession; s != nil {
-		// A staged retention launch selects its entry only now, with the
-		// physical host proven, before Started/p.open send credentials.
-		// The early holder record is refreshed with the final token.
-		if s.finalizeRecycle != nil && s.finalizeRecycle(holder) && spec.Holder != nil && spec.Holder.spawned != nil {
+		// A retention launch proves its physical host here, after
+		// startChild and before Started/p.open send credentials: a
+		// staged launch selects its entry now (revoking the loser),
+		// a plain one records the proven tuple on its fresh entry.
+		// The early holder record is refreshed with the final token
+		// when the session was repointed at a retained candidate.
+		if s.finalizeRecycle != nil && s.finalizeRecycle(holder, pid, cmd.Env) && spec.Holder != nil && spec.Holder.spawned != nil {
 			spec.Holder.spawned(holder, pid)
 		}
 		if s.Started != nil {
@@ -378,6 +381,12 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 	if err := p.open(ctx, spec); err != nil {
 		_ = p.Close()
 		return nil, fmt.Errorf("agy backend: %w", err)
+	}
+	if s := spec.MCPSession; s != nil && s.activateRecycle != nil && !s.activateRecycle() {
+		// A reused candidate stayed parked fail-closed through open;
+		// a terminal void raced it, so nothing may serve on it.
+		_ = p.Close()
+		return nil, errors.New("agy backend: retained MCP session was voided during start")
 	}
 	reportInjectedPrompt(spec, p.promptBytes)
 	return p, nil

@@ -3,6 +3,7 @@ package wsagent
 import (
 	"fmt"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -52,13 +53,14 @@ type mcpStaticKey struct {
 	fwScratch          wsfs.ScratchBinding
 }
 
-// snapshotOf captures t's static key under Runner.mu. routerExplore is the
-// already-started hello's for a candidate, the next launch's silent fact
-// for a staged entry.
-func snapshotOf(t *mcpToken, routerExplore bool) mcpStaticKey {
+// snapshotOf captures t's static key under Runner.mu from its complete
+// hello environment (harness env laid under the ws-mcp entry env, as
+// mcpHello built it). routerExplore is the already-started hello's for a
+// candidate, the next launch's silent fact for a staged entry.
+func snapshotOf(t *mcpToken, helloEnv map[string]string, routerExplore bool) mcpStaticKey {
 	k := mcpStaticKey{
 		url: t.url, harness: t.harness, cwd: t.cwd,
-		env:     mcpEnvWithoutPiToken(t.env),
+		env:     mcpEnvWithoutPiToken(helloEnv),
 		cutover: t.cutover, nativeReadsRemoved: t.nativeReadsRemoved,
 		convHistory: t.convHistoryAccess, computerUse: t.computerUseAccess,
 		dashboardControl: t.dashboardControlAccess, routerExplore: routerExplore,
@@ -73,13 +75,25 @@ func snapshotOf(t *mcpToken, routerExplore bool) mcpStaticKey {
 	return k
 }
 
+// mcpEnvWithoutPiToken copies a complete hello environment for static
+// comparison, dropping only the rotating capability credential
+// (EnvPiToken). Keys compare case-sensitively, except on Windows where
+// mcpHello already folds duplicates: the fold is canonicalized there so
+// Path and PATH stay one variable, as the hello merge treats them. The
+// copy never mutates the source map, which records and sessions share.
 func mcpEnvWithoutPiToken(env map[string]string) map[string]string {
 	if len(env) == 0 {
 		return nil
 	}
+	windows := runtime.GOOS == "windows"
 	out := make(map[string]string, len(env))
 	for name, value := range env {
-		if strings.EqualFold(name, EnvPiToken) {
+		if windows {
+			if strings.EqualFold(name, EnvPiToken) {
+				continue
+			}
+			name = strings.ToUpper(name)
+		} else if name == EnvPiToken {
 			continue
 		}
 		out[name] = value
@@ -252,25 +266,6 @@ func (r *Runner) sweepParkedMCP() {
 	}
 }
 
-// discardWorkerMCPStaged drops id's provisional next-launch entry without
-// touching its parked candidate, for start failures before finalization.
-func (r *Runner) discardWorkerMCPStaged(id string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.discardStagedLocked(id)
-}
-
-func (r *Runner) discardStagedLocked(id string) {
-	t := r.mcpTokens[r.mcpTokenOf[id]]
-	if t == nil || t.staged == nil {
-		return
-	}
-	staged := t.staged
-	t.staged = nil
-	delete(r.mcpTokens, staged.token)
-	close(staged.void)
-}
-
 // mcpMarkTargetLocked is the entry start-time marks bind to: the staged
 // provisional while a launch is pending, else the current entry. A parked
 // candidate's cached fields are never overwritten by the next start.
@@ -292,9 +287,9 @@ func (r *Runner) mcpMarkTargetLocked(id string) *mcpToken {
 // ineligibility returns (nil, false) and the stop proceeds as an
 // ordinary terminal exit. It runs in the conv loop before anything is
 // cleared or closed, so the process, holder and physical-tuple evidence
-// are all still live; tupleOK is only ever set here today (the launch
-// leaf records it at start), so an absent tuple is captured now and a
-// recorded one must match the live host exactly.
+// are all still live; the stored tuple must already have been proven at
+// launch (finalizeWorkerMCPSession) and is only verified here against
+// the live host and the actual holder PID, never synthesized at stop.
 func (c *conv) tryWorkerMCPPark(reason string) (parked *mcpToken, busy bool) {
 	if reason != "idle_timeout" || c.silent != nil || c.proc == nil || c.replaying || c.retiringHolder() {
 		return nil, false
@@ -305,6 +300,7 @@ func (c *conv) tryWorkerMCPPark(reason string) (parked *mcpToken, busy bool) {
 	c.mu.Unlock()
 	if closed || quitting || turn || lastErr != "" || rec.Lead || rec.Parent == nil || rec.WebResearchOnly ||
 		rec.CloseAfterReport || rec.SessionID == "" || rec.TurnOpen || rec.ClosedAt != "" ||
+		(rec.LastTurn != nil && rec.LastTurn.Result.Status != TurnDone) ||
 		!c.r.lifecycle(rec.Backend).RetainIdleShardMCP || c.r.stopping.Load() {
 		return nil, false
 	}
@@ -322,7 +318,7 @@ func (c *conv) tryWorkerMCPPark(reason string) (parked *mcpToken, busy bool) {
 		return nil, false
 	}
 	tuple, tupleOK := c.r.shardIdentity(holderID)
-	if !tupleOK {
+	if !tupleOK || pid != tuple.pid {
 		return nil, false
 	}
 	r := c.r
@@ -351,7 +347,7 @@ func (c *conv) tryWorkerMCPPark(reason string) (parked *mcpToken, busy bool) {
 		return nil, false
 	default:
 	}
-	if t.tupleOK && t.tuple != tuple {
+	if !t.tupleOK || t.tuple != tuple {
 		return nil, false
 	}
 	if t.inflight > 0 {
@@ -359,18 +355,36 @@ func (c *conv) tryWorkerMCPPark(reason string) (parked *mcpToken, busy bool) {
 	}
 	t.state = mcpAdmitParked
 	t.tuple, t.tupleOK = tuple, true
-	t.snapshot, t.snapshotOK = snapshotOf(t, t.hello.RouterExplore), true
+	t.snapshot, t.snapshotOK = snapshotOf(t, t.hello.Env, t.hello.RouterExplore), true
 	return t, false
 }
 
-// finalizeWorkerMCPSession selects the actual entry for a staged launch
-// after startChild exposed the physical host, before any credentials are
-// sent. It reports whether the session was repointed at the candidate.
-func (r *Runner) finalizeWorkerMCPSession(session *MCPSession, holderID string) bool {
+// finalizeWorkerMCPSession runs after startChild exposed the physical
+// host, before Started or any credentials are sent. The hub identity is
+// read before Runner.mu is taken, and the actual PID startChild reported
+// must equal the proven tuple's PID. A plain retention launch records
+// that proven tuple on its fresh entry, so a later park verifies a
+// launch-time proof instead of synthesizing one at stop. A staged
+// launch selects its entry here: a tuple-and-static-key match repoints
+// the session at the parked candidate, which STAYS parked through the
+// backend's open and is activated only on successful open (see
+// activateWorkerMCPSession); any missing or mismatched proof voids the
+// candidate and keeps the staged entry as the fresh one, recording the
+// proven tuple on it. It reports whether the session was repointed, so
+// the caller refreshes the holder record with the selected token.
+func (r *Runner) finalizeWorkerMCPSession(session *MCPSession, holderID string, pid int, harnessEnv []string) bool {
+	tuple, tupleOK := r.shardIdentity(holderID)
+	proven := tupleOK && pid > 0 && tuple.pid == pid
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	staged := r.mcpTokens[session.Token]
-	if staged == nil || staged.candidate == nil {
+	if staged == nil {
+		return false
+	}
+	if staged.candidate == nil {
+		if proven && staged.binding != nil {
+			staged.tuple, staged.tupleOK = tuple, true
+		}
 		return false
 	}
 	candidate := staged.candidate
@@ -379,23 +393,46 @@ func (r *Runner) finalizeWorkerMCPSession(session *MCPSession, holderID string) 
 		candidate.staged = nil
 	}
 	match := false
-	if r.mcpTokenOf[staged.id] == candidate.token && candidate.state == mcpAdmitParked && candidate.snapshotOK {
+	if proven && candidate.binding != nil && candidate.tupleOK && tuple == candidate.tuple &&
+		candidate.state == mcpAdmitParked && candidate.snapshotOK &&
+		r.mcpTokenOf[staged.id] == candidate.token {
 		routerExplore := false
 		if conv := r.convs[staged.id]; conv != nil {
 			conv.mu.Lock()
 			routerExplore = conv.silent != nil
 			conv.mu.Unlock()
 		}
-		if tuple, ok := r.shardIdentity(holderID); ok && candidate.tupleOK && tuple == candidate.tuple &&
-			candidate.snapshot.equal(snapshotOf(staged, routerExplore)) {
-			match = true
-		}
+		helloEnv := mcpHello(harnessEnv, staged.env, staged.cwd, pid, r.opts.DaemonVersion).Env
+		match = candidate.snapshot.equal(snapshotOf(staged, helloEnv, routerExplore))
 	}
 	if match {
 		delete(r.mcpTokens, staged.token)
 		close(staged.void)
-		candidate.state = mcpAdmitActive
+		// Rebind the candidate to the staged launch's selected policy
+		// before Started: static marks copy by value (slices cloned, never
+		// shared with the discarded staged entry) and FileWrites keeps
+		// the staged statics with a Grants closure over the candidate
+		// token, so eviction and void checks follow the live entry.
+		candidate.cutover = staged.cutover
+		candidate.nativeReadsRemoved = staged.nativeReadsRemoved
+		candidate.extChatAccess = slices.Clone(staged.extChatAccess)
+		candidate.convHistoryAccess = staged.convHistoryAccess
+		candidate.computerUseAccess = staged.computerUseAccess
+		candidate.dashboardControlAccess = staged.dashboardControlAccess
+		if staged.fileWrites != nil {
+			fw := *staged.fileWrites
+			if conv := r.convs[staged.id]; conv != nil {
+				conv.mu.Lock()
+				recCopy := conv.rec
+				conv.mu.Unlock()
+				fw.Grants = conv.mcpFileWrites(candidate, recCopy).Grants
+			}
+			candidate.fileWrites = &fw
+		}
 		session.Token, session.URL, session.Connected = candidate.token, candidate.url, candidate.connected
+		session.activateRecycle = func() bool {
+			return r.activateWorkerMCPSession(candidate)
+		}
 		return true
 	}
 	select {
@@ -406,5 +443,32 @@ func (r *Runner) finalizeWorkerMCPSession(session *MCPSession, holderID string) 
 	delete(r.mcpTokens, candidate.token)
 	r.mcpTokens[staged.token] = staged
 	r.mcpTokenOf[staged.id] = staged.token
+	if proven && staged.binding != nil {
+		staged.tuple, staged.tupleOK = tuple, true
+	}
 	return false
+}
+
+// activateWorkerMCPSession admits tools/call on a reused candidate only
+// after the backend's open succeeded on the verified physical host.
+// A terminal void that raced the open (entry gone, voided, or no longer
+// the conversation's current parked entry) fails activation, and the
+// caller closes the just-opened process instead of serving it.
+func (r *Runner) activateWorkerMCPSession(candidate *mcpToken) bool {
+	if candidate == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if candidate.state != mcpAdmitParked || r.mcpTokens[candidate.token] != candidate ||
+		r.mcpTokenOf[candidate.id] != candidate.token {
+		return false
+	}
+	select {
+	case <-candidate.void:
+		return false
+	default:
+	}
+	candidate.state = mcpAdmitActive
+	return true
 }

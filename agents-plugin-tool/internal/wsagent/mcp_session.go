@@ -94,10 +94,16 @@ type MCPSession struct {
 	// the context the stdio launcher would have sent in its hello. A rejoin
 	// calls it too.
 	Started func(env []string, pid int)
-	// finalizeRecycle, when set, selects the actual entry for a staged
-	// retention launch after startChild exposes the physical host; it
-	// runs before Started and reports whether the session was repointed.
-	finalizeRecycle func(holderID string) bool
+	// finalizeRecycle, when set, runs after startChild exposes the
+	// physical host and before Started: it records the proven shard
+	// tuple on a plain retention launch, or selects the actual entry
+	// for a staged retention launch; it reports whether the session
+	// was repointed at a retained candidate.
+	finalizeRecycle func(holderID string, pid int, harnessEnv []string) bool
+	// activateRecycle, when set by a successful retained-candidate
+	// selection, admits the reused entry only after the backend's
+	// open succeeded; until then it stays parked fail-closed.
+	activateRecycle func() bool
 	// Connected is closed once the token first resolves on the route: the
 	// harness reached ws-mcp with it. A harness that drops a refused
 	// server silently is checked against it.
@@ -205,8 +211,8 @@ func (r *Runner) attachMCP(id, token string, env map[string]string, cwd string, 
 		r.mcpTokens[token] = t
 		session.Connected = t.connected
 		session.Started = r.startedFunc(t, token, knownPID, harness)
-		session.finalizeRecycle = func(holderID string) bool {
-			return r.finalizeWorkerMCPSession(session, holderID)
+		session.finalizeRecycle = func(holderID string, pid int, harnessEnv []string) bool {
+			return r.finalizeWorkerMCPSession(session, holderID, pid, harnessEnv)
 		}
 		return session
 	}
@@ -216,6 +222,14 @@ func (r *Runner) attachMCP(id, token string, env map[string]string, cwd string, 
 	r.clearPendingMCPRecoveryLocked(id, token)
 	session.Connected = t.connected
 	session.Started = r.startedFunc(t, token, knownPID, harness)
+	if t.binding != nil && !restore {
+		// A plain retention launch proves its physical tuple at start
+		// (finalizeWorkerMCPSession), so a later idle park can verify
+		// that launch-time proof instead of synthesizing one at stop.
+		session.finalizeRecycle = func(holderID string, pid int, harnessEnv []string) bool {
+			return r.finalizeWorkerMCPSession(session, holderID, pid, harnessEnv)
+		}
+	}
 	return session
 }
 
