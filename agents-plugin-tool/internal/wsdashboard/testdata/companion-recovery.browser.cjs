@@ -160,6 +160,137 @@ async function readRecoveryDom(page) {
   });
 }
 
+// --- Frontend dump companion contract (Phase 3) ---
+// Drives the REAL collector loaded on this shell page (window.WsDumpCollect:
+// companionOf + collectAll) against the mounted stage, and captures the live
+// sources synchronously right after companionOf so mixerSeq / conductor /
+// history / rig values can be compared 1:1 with no await in between.
+const DUMP_HISTORY_KINDS = new Set(['fault', 'fallback', 'timer', 'visibility', 'reset', '[redacted]']);
+const DUMP_HISTORY_TARGETS = new Set(['primary', 'default', 'fallback', 'static', 'none', '[redacted]']);
+const DUMP_HISTORY_REASONS = new Set(['none', 'unknown', 'host-fallback', 'host-strike', 'load-failure', 'fetch-failure', 'execution-failure', 'script-requested-fallback', 'conductor-requested-fallback', 'recovery-window-exhausted', '[redacted]']);
+const DUMP_HISTORY_ACTIONS = new Set(['static', 'fallback', 'handoff', 'arm', 'fire', 'cancel', 'retry', 'reset', 'interrupt', '[redacted]']);
+
+async function collectCompanionDump(page) {
+  return page.evaluate(async () => {
+    if (typeof window.WsDumpCollect?.companionOf !== 'function' || typeof window.WsDumpCollect?.collectAll !== 'function') {
+      throw new Error('real WsDumpCollect collector is not loaded on the shell page');
+    }
+    const sm = window.WsCompanion.stateMachine;
+    const companion = window.WsDumpCollect.companionOf(window);
+    const stage = window.WsCompanion.debugStage?.() || null;
+    const vrm = stage?.vrm || null;
+    // Synchronous adjacency with companionOf above: no mixer apply, ack or
+    // history append can interleave inside this single task.
+    const liveRec = (() => { try { return sm?.recoverySnapshot?.() || null; } catch { return null; } })();
+    const live = {
+      mixerSeq: stage?.stage?.mixerSeq ?? null,
+      framesRendered: vrm?.framesRendered ?? null,
+      activeClipSchema: vrm?.activeClip?.schema ?? null,
+      activeSentinel: typeof vrm?.activeSentinel === 'string' ? vrm.activeSentinel.length > 0 : null,
+      pose: typeof vrm?.pose === 'string' ? vrm.pose : null,
+      gesture: typeof vrm?.gesture === 'string' ? vrm.gesture : null,
+      expression: typeof vrm?.expression === 'string' ? vrm.expression : null,
+      conductor: liveRec?.conductor ?? null,
+      history: liveRec?.history ?? null,
+    };
+    const collected = await window.WsDumpCollect.collectAll(window, { healthMs: 0 });
+    const files = {};
+    for (const f of collected.files) files[f.name] = f.data;
+    return { companion, live, files, summarySchema: collected.summary?.schema ?? null };
+  });
+}
+
+function assertCompanionDump(collected, label, expect = {}) {
+  const { companion, live, files, summarySchema } = collected;
+  assert.equal(summarySchema, 'werkschaft.frontend-dump.v1', label + ': dump schema stays v1');
+  const frames = JSON.parse(files['frames.json']);
+  const keyElements = frames.shell.keyElements;
+  assert.equal(keyElements['#companion-stage'], undefined, label + ': stale #companion-stage selector is gone');
+  assert.equal(keyElements['.ws-companion']?.found, true, label + ': frames.json shell keyElements resolves .ws-companion on the mounted stage');
+  assert.equal(keyElements['#rail-companion-slot']?.found, true, label + ': frames.json shell keyElements resolves #rail-companion-slot');
+  const summary = JSON.parse(files['summary.json']);
+  assert.equal(summary.schema, 'werkschaft.frontend-dump.v1', label + ': summary.json schema stays v1');
+  const embedded = summary.companion;
+  assert.ok(companion && typeof companion === 'object' && !companion.error, label + ': companion snapshot is present, not the unavailable marker');
+  assert.deepEqual(Object.keys(companion).sort(), ['conductor', 'diagnostics', 'history', 'rig', 'stage', 'status', 'updateActive'], label + ': companion snapshot is the closed whitelist shape');
+  assert.ok(embedded && typeof embedded === 'object' && !embedded.error, label + ': summary.json embeds the companion snapshot');
+  const embeddedJson = JSON.stringify({ companion: embedded });
+  assert.ok(Buffer.byteLength(embeddedJson, 'utf8') < 10000, label + ': companion snapshot stays under the 10 KB budget');
+  assert.ok(!embeddedJson.includes(packID), label + ': pack id never leaks into the companion dump');
+  assert.ok(!embeddedJson.includes('ws-companion-clip/v2'), label + ': raw v2 schema string is mapped, never dumped verbatim');
+  assert.equal(companion.status.packId, '[redacted]', label + ': status pack id is redacted');
+  assert.equal(companion.diagnostics.attachment.packId, '[redacted]', label + ': attachment pack id is redacted');
+
+  const stageSection = companion.stage;
+  assert.ok(stageSection && typeof stageSection === 'object', label + ': stage section present');
+  assert.deepEqual(Object.keys(stageSection).sort(), ['frameActive', 'hasBaseClip', 'hasMixerState', 'idleTimerActive', 'lastVrmRenderAgeMs', 'lastVrmRenderAt', 'leaseActive', 'mixerSeq'], label + ': stage section is the whitelisted shape');
+  for (const field of ['frameActive', 'idleTimerActive', 'leaseActive', 'hasMixerState', 'hasBaseClip']) {
+    assert.equal(typeof stageSection[field], 'boolean', label + ': stage.' + field + ' is boolean');
+  }
+  assert.ok(Number.isSafeInteger(stageSection.mixerSeq) && stageSection.mixerSeq >= 0, label + ': stage.mixerSeq is a safe count');
+  assert.equal(stageSection.mixerSeq, live.mixerSeq, label + ': stage.mixerSeq matches the live stage mixerSeq');
+  assert.ok(stageSection.lastVrmRenderAt === null || Number.isFinite(stageSection.lastVrmRenderAt), label + ': stage.lastVrmRenderAt is finite or null');
+  assert.ok(stageSection.lastVrmRenderAgeMs === null || (Number.isFinite(stageSection.lastVrmRenderAgeMs) && stageSection.lastVrmRenderAgeMs >= 0), label + ': stage.lastVrmRenderAgeMs is a bounded age or null');
+  if (expect.hasMixerState !== undefined) assert.equal(stageSection.hasMixerState, expect.hasMixerState, label + ': stage.hasMixerState');
+  if (expect.hasBaseClip !== undefined) assert.equal(stageSection.hasBaseClip, expect.hasBaseClip, label + ': stage.hasBaseClip');
+
+  const rig = companion.rig;
+  assert.ok(rig && typeof rig === 'object', label + ': rig section present');
+  assert.deepEqual(Object.keys(rig).sort(), ['activeClip', 'contextLost', 'expression', 'framesRendered', 'gesture', 'layers', 'mixer', 'mixerFault', 'paused', 'pose'], label + ': rig section is the whitelisted shape');
+  // authored() yields a string ("[redacted]" or "") for present values and
+  // null for absent ones; it never copies the live value through.
+  for (const field of ['pose', 'gesture', 'expression']) assert.ok(rig[field] === null || typeof rig[field] === 'string', label + ': rig.' + field + ' is a redacted string or null');
+  for (const field of ['pose', 'gesture', 'expression']) {
+    const liveValue = live[field];
+    if (typeof liveValue === 'string' && liveValue.length > 0) {
+      // Exact-field equality only: a whole-blob substring check would
+      // false-positive on authored values that coincide with closed codes
+      // (e.g. live expression "idle" vs the status enum "idle").
+      assert.equal(rig[field], '[redacted]', label + ': live ' + field + ' string is redacted, not dumped');
+    }
+  }
+  assert.ok(rig.activeClip === null || typeof rig.activeClip === 'object', label + ': rig.activeClip is null or an object');
+  assert.ok(Array.isArray(rig.layers) && rig.layers.length <= 16, label + ': rig.layers bounded at 16');
+  assert.ok(Number.isSafeInteger(rig.framesRendered) && rig.framesRendered >= live.framesRendered, label + ': rig.framesRendered is a safe count at least the live value');
+  assert.equal(typeof rig.contextLost, 'boolean', label + ': rig.contextLost is boolean');
+  assert.equal(typeof rig.paused, 'boolean', label + ': rig.paused is boolean');
+  assert.ok(rig.mixerFault === null || (typeof rig.mixerFault === 'object' && (rig.mixerFault.atMs === null || (Number.isFinite(rig.mixerFault.atMs) && rig.mixerFault.atMs >= 0))), label + ': rig.mixerFault bounded to its timestamp');
+  assert.deepEqual(Object.keys(rig.mixer).sort(), ['base', 'isSentinel', 'overlays', 'schema'], label + ': rig.mixer is the whitelisted layered-mixer shape');
+  const wantMixerSchema = live.activeClipSchema === 'ws-companion-clip/v2' ? 'clip-v2' : null;
+  assert.equal(rig.mixer.schema, wantMixerSchema, label + ': rig.mixer.schema maps live ws-companion-clip/v2 to clip-v2 (live=' + String(live.activeClipSchema) + ')');
+  assert.equal(typeof rig.mixer.isSentinel, 'boolean', label + ': rig.mixer.isSentinel is boolean');
+  if (live.activeSentinel !== null) assert.equal(rig.mixer.isSentinel, live.activeSentinel, label + ': rig.mixer.isSentinel matches the live sentinel flag');
+  assert.ok(rig.mixer.base === null || rig.mixer.base.id === 'base', label + ': rig.mixer.base is the base lane or null');
+  assert.ok(Array.isArray(rig.mixer.overlays) && rig.mixer.overlays.length <= 16, label + ': rig.mixer.overlays bounded at 16');
+
+  const conductor = companion.conductor;
+  assert.ok(live.conductor && typeof live.conductor === 'object', label + ': live conductor snapshot exists');
+  assert.ok(conductor && typeof conductor === 'object' && !conductor.error, label + ': conductor section present');
+  assert.deepEqual(Object.keys(conductor).sort(), ['generationId', 'inflight', 'lastAckAgeMs', 'paused', 'pendingAck', 'pendingUpdatesCount', 'startupBudgetMs', 'strikes'], label + ': conductor section is the whitelisted shape');
+  assert.equal(conductor.generationId, live.conductor.generationId, label + ': conductor.generationId matches the live conductor generation');
+  assert.ok(Number.isSafeInteger(conductor.strikes) && conductor.strikes >= 0, label + ': conductor.strikes is a safe count');
+  assert.ok(Number.isSafeInteger(conductor.pendingUpdatesCount) && conductor.pendingUpdatesCount >= 0, label + ': conductor.pendingUpdatesCount is a safe count');
+  for (const field of ['paused', 'inflight', 'pendingAck']) assert.equal(typeof conductor[field], 'boolean', label + ': conductor.' + field + ' is boolean');
+  assert.ok(conductor.lastAckAgeMs === null || (Number.isFinite(conductor.lastAckAgeMs) && conductor.lastAckAgeMs >= 0), label + ': conductor.lastAckAgeMs bounded or null');
+  assert.ok(conductor.startupBudgetMs === null || (Number.isSafeInteger(conductor.startupBudgetMs) && conductor.startupBudgetMs >= 2000 && conductor.startupBudgetMs <= 5000), label + ': conductor.startupBudgetMs within the adaptive 2000..5000ms band');
+
+  assert.ok(Array.isArray(live.history), label + ': live history exists');
+  assert.ok(Array.isArray(companion.history) && companion.history.length <= 16, label + ': history bounded at 16 entries');
+  assert.equal(companion.history.length, live.history.length, label + ': history length matches the live recovery ring');
+  for (const entry of companion.history) {
+    assert.deepEqual(Object.keys(entry).sort(), ['action', 'atMs', 'kind', 'reason', 'recoverable', 'recoveryCount', 'target'], label + ': history entry is the whitelisted shape');
+    assert.ok(entry.atMs === null || (Number.isFinite(entry.atMs) && entry.atMs >= 0), label + ': history.atMs bounded or null');
+    assert.ok(DUMP_HISTORY_KINDS.has(entry.kind), label + ': history.kind is a closed code');
+    assert.ok(DUMP_HISTORY_TARGETS.has(entry.target), label + ': history.target is a closed code');
+    assert.ok(DUMP_HISTORY_REASONS.has(entry.reason), label + ': history.reason is a closed code');
+    assert.ok(DUMP_HISTORY_ACTIONS.has(entry.action), label + ': history.action is a closed code');
+    assert.equal(typeof entry.recoverable, 'boolean', label + ': history.recoverable is boolean');
+    assert.ok(Number.isSafeInteger(entry.recoveryCount) && entry.recoveryCount >= 0, label + ': history.recoveryCount is a safe count');
+  }
+  console.log(label + ': dump companion verified (mixerSeq=' + stageSection.mixerSeq + ', generationId=' + conductor.generationId + ', history=' + companion.history.length + ', liveClipSchema=' + String(live.activeClipSchema) + ', mixerSchema=' + String(rig.mixer.schema) + ', companionBytes=' + Buffer.byteLength(embeddedJson, 'utf8') + ')');
+  return companion;
+}
+
 function rectsOverlap(a, b, margin = 0) {
   if (!a || !b || a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0) return false;
   return a.left < b.right + margin && a.right + margin > b.left
@@ -421,6 +552,11 @@ async function buildContactSheet(browser, scenes, mockupShots) {
     assert.equal(healthy.labels.busy.text, KO.retrying, 'Korean retrying label');
     assert.equal(healthy.retry.text, KO.retry, 'Korean retry button');
     console.log('1. healthy state & KO strings verified');
+    const healthyDump = assertCompanionDump(await collectCompanionDump(pageA), 'healthy mounted dump', { hasMixerState: true, hasBaseClip: true });
+    assert.ok(healthyDump.stage.mixerSeq > 0, 'healthy dump carries a live mixerSeq');
+    assert.ok(healthyDump.rig.framesRendered > 0, 'healthy dump carries live rig frames');
+    assert.equal(healthyDump.updateActive, true, 'healthy dump reports update authority');
+    console.log('1b. healthy real-collector dump on the mounted stage verified');
 
     // --- 2. Silent auto-recovery & 3. Exhausted transient (locked) ---
     const faultA = await driveToExhaustedTransient(pageA, 'transient-a', allowA);
@@ -449,6 +585,12 @@ async function buildContactSheet(browser, scenes, mockupShots) {
     assert.equal(locked.retry.hidden, false, 'locked retry button visible');
     assert.equal(locked.retry.disabled, false, 'locked retry button enabled');
     console.log('3. exhausted transient locked state verified');
+    const lockedDump = assertCompanionDump(await collectCompanionDump(pageA), 'locked transient dump');
+    assert.equal(lockedDump.diagnostics.attachment.mode, 'static', 'locked dump diagnostic attachment is static');
+    assert.ok(lockedDump.history.length > 0, 'locked dump carries fault history');
+    assert.ok(lockedDump.history.some(e => e.kind === 'fault' || e.kind === 'fallback'), 'locked dump history records the fault/fallback entries');
+    assert.ok(lockedDump.history.some(e => e.recoveryCount >= 1), 'locked dump history records recovery attempts');
+    console.log('3b. locked transient real-collector dump (fault history) verified');
 
     // --- 4. Literal actual slot widths 220 / 230 / 231 / 240 px ---
     // Seed real unread count through the Brain unread event so the unread pop
@@ -730,6 +872,9 @@ async function buildContactSheet(browser, scenes, mockupShots) {
     assert.ok(busyIdx >= 0 && leavingIdx > busyIdx && hiddenIdx > leavingIdx,
       `expected busy -> leaving -> hidden trace, got ${JSON.stringify(trace)}`);
     console.log('8a. idle/hover, keyboard Enter retry, busy -> leaving -> settled verified');
+    const manualPillDump = assertCompanionDump(await collectCompanionDump(pageA), 'manual pill retry dump', { hasMixerState: true });
+    assert.ok(manualPillDump.history.some(e => e.kind === 'reset' && e.action === 'reset'), 'manual pill retry records a reset history entry');
+    console.log('8c. manual pill retry history entry verified in the real-collector dump');
 
     // Prove current-tab-only: sibling tab pageB received zero retry broadcast and stays locked.
     await pageB.bringToFront();
@@ -780,6 +925,11 @@ async function buildContactSheet(browser, scenes, mockupShots) {
     assert.equal(permSnap.pill.state, 'permanent', 'deterministic pill data-state is permanent');
     assert.equal(permSnap.pill.title, KO.permanentTitle, 'deterministic pill carries permanent KO tooltip');
     console.log('9a. deterministic permanent fault verified');
+    const permanentDump = assertCompanionDump(await collectCompanionDump(pageB), 'permanent fault dump');
+    assert.equal(permanentDump.diagnostics.attachment.defaultPermanentFailure, true, 'permanent dump diagnostic latches the permanent failure');
+    assert.equal(permanentDump.diagnostics.attachment.recoveryPending, false, 'permanent dump schedules no auto retry');
+    assert.ok(permanentDump.history.some(e => e.kind === 'fault' || e.kind === 'fallback'), 'permanent dump history records the deterministic fault');
+    console.log('9c. permanent real-collector dump (fault history) verified');
 
     // Restore valid pack script on pageB and revive via existing Settings Retry
     // channel (opened from the dock gear modal on pageB so no second VRM stage
@@ -809,6 +959,10 @@ async function buildContactSheet(browser, scenes, mockupShots) {
     await sframe.locator('[data-settings-close]').click();
     await pageB.waitForFunction(() => !document.querySelector('#workflow-settings[open]'));
     console.log('9b. existing Settings retry channel revived permanently-latched pack');
+    const settingsManualDump = assertCompanionDump(await collectCompanionDump(pageB), 'manual settings retry dump', { hasMixerState: true });
+    assert.ok(settingsManualDump.history.some(e => e.kind === 'reset' && e.action === 'reset'), 'Settings retry records a reset history entry');
+    assert.equal(settingsManualDump.updateActive, true, 'settings-revived dump reports update authority');
+    console.log('9d. manual Settings retry history entry verified in the real-collector dump');
 
     // --- 10. Opt-in contact sheet (live KO vs approved Variant A mockup) ---
     if (CAPTURE_TARGET) {

@@ -98,6 +98,27 @@ function validate(files, label) {
   assert.ok(frames.cache && frames.cache.cacheLimit >= 1 && frames.cache.lruOldestFirst.length >= 1, 'shell iframe cache snapshot');
   assert.ok(frames.frames[0].inner.doc.readyState && frames.frames[0].inner.keyElements['#composer'] !== undefined, 'frame inner inspection');
   assert.ok(frames.shell.keyElements['#gear'].found && frames.shell.keyElements['#frames'].found, 'shell key element rects');
+  // Companion shell selectors (Phase 3): the stale #companion-stage entry is
+  // gone; .ws-companion and #rail-companion-slot resolve as key elements.
+  // Their found flags are asserted true on the mounted-stage fixture in
+  // companion-recovery.browser.cjs; this fixture never mounts a stage, so
+  // here they must at least resolve to well-formed entries.
+  assert.equal(frames.shell.keyElements['#companion-stage'], undefined, label + ': stale #companion-stage selector removed');
+  for (const sel of ['.ws-companion', '#rail-companion-slot']) {
+    const entry = frames.shell.keyElements[sel];
+    assert.ok(entry && typeof entry.found === 'boolean', label + ': shell keyElements resolves ' + sel + ' to an entry');
+  }
+  const companion = summary.companion;
+  if (companion !== null && companion !== undefined) {
+    assert.ok(typeof companion === 'object' && !companion.error, label + ': companion snapshot is present, not the unavailable marker');
+    assert.deepEqual(Object.keys(companion).sort(), ['conductor', 'diagnostics', 'history', 'rig', 'stage', 'status', 'updateActive'], label + ': companion snapshot is the closed whitelist shape');
+    assert.ok(Buffer.byteLength(JSON.stringify({ companion }, null, 1), 'utf8') < 10000, label + ': companion snapshot under the 10 KB budget');
+    assert.ok(!JSON.stringify(companion).includes('ws-companion-clip/v2'), label + ': raw v2 schema string never reaches the dump (mapped to clip-v2)');
+    if (companion.rig && companion.rig.mixer) assert.ok(companion.rig.mixer.schema === null || companion.rig.mixer.schema === 'clip-v2', label + ': rig.mixer.schema is null or the mapped clip-v2');
+    if (Array.isArray(companion.history)) assert.ok(companion.history.length <= 16, label + ': companion history bounded at 16 entries');
+    if (companion.stage && typeof companion.stage.mixerSeq === 'number') assert.ok(Number.isSafeInteger(companion.stage.mixerSeq) && companion.stage.mixerSeq >= 0, label + ': stage.mixerSeq is a safe count');
+    if (companion.conductor && typeof companion.conductor.generationId === 'number') assert.ok(Number.isSafeInteger(companion.conductor.generationId) && companion.conductor.generationId >= 0, label + ': conductor.generationId is a safe count');
+  }
   const storage = JSON.parse(files['storage.json']);
   assert.equal(storage.localStorage.items['e2e-theme'].value, 'dark');
   assert.match(storage.localStorage.items['e2e-auth-token'].value, /redacted/);
