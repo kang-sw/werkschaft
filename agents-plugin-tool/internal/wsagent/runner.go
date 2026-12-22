@@ -648,8 +648,14 @@ type Runner struct {
 	supervisorUntracked func(ctx context.Context, dir string) string
 	supervisorCommits   func(ctx context.Context, dir string, turnStartSec int64) string
 
-	mu                   sync.Mutex
-	convs                map[string]*conv
+	mu    sync.Mutex
+	convs map[string]*conv
+	// workflowModeGen bumps on every RefreshWorkflowModes BEFORE its convs
+	// snapshot (see workflow_mode_state.go): a conversation still
+	// registering reads a generation past its settlement capture and
+	// re-drives its own refresh after insertion. Atomic so registration
+	// can compare without holding mu.
+	workflowModeGen      atomic.Uint64
 	closed               map[string]Record
 	grantStartupRecords  map[string]Record // mu; canonical roots for pre-publication grant validation
 	worktreeDiscardOnce  sync.Once

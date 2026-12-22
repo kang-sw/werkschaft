@@ -46,21 +46,53 @@ func (r *Runner) resolveWorkflowModeProjection(rec Record) workflowModeProjectio
 }
 
 // refreshWorkflowModeState re-settles the projection on the conversation
-// loop and publishes it to State's cache and the live snapshot state. It
-// wakes the session's dashboard streams only when the projection
-// actually changed, so a config write that resolves to the same
-// effective mode (a plain-folder toggle, another session's override)
-// stays silent. It returns whether the projection changed.
+// loop, publishes it to State's cache and the live snapshot state, flushes
+// that snapshot (slot and/or disk, subject to the snapshot throttle), and
+// wakes the session's dashboard streams. It publishes and wakes only when
+// the projection actually changed, so a config write that resolves to the
+// identical projection stays silent. A fallback-only flip is a projection
+// change: in a plain folder, toggling the configured mode between wsflow
+// and vanilla keeps the effective mode at vanilla but flips the fallback
+// flag, so the cache and snapshot update (and readers wake) while stale
+// stays false: the flag alone never triggers a banner or rotation. It
+// returns whether the projection changed.
 //
 // The fresh resolution and the applied read both snapshot rec first, so
 // ordering is by construction: a config edit that lands while a launch
 // or rotation is blocked is read here exactly once the loop reaches
 // this refresh — never against a half-published stamp.
 func (c *conv) refreshWorkflowModeState() bool {
+	return c.settleWorkflowModeState(true)
+}
+
+// settleWorkflowModeState is refreshWorkflowModeState with the snapshot
+// flush under caller control: registration settlement passes false
+// because startRegistration writes the snapshot itself immediately after,
+// so the projection still reaches the slot/disk exactly once there.
+// Every other boundary (config notification, launch and rotation
+// settlement) publishes through the flush: an idle lead with no turn in
+// flight would otherwise never carry a config-only transition to disk.
+func (c *conv) settleWorkflowModeState(publishSnapshot bool) bool {
+	if c.r != nil {
+		// Capture the runner generation BEFORE resolving: a mutation whose
+		// RefreshWorkflowModes lands during (or after) this resolution
+		// bumps the generation past the capture, which the post-insert
+		// registration check and any resident enqueue both re-drive.
+		c.workflowModeGenSeen.Store(c.r.workflowModeGen.Load())
+	}
 	rec := c.record()
 	var proj workflowModeProjection
 	if workflowModeProjected(rec) {
 		proj = c.r.resolveWorkflowModeProjection(rec)
+		if workflowModeNeverStarted(rec) {
+			// A never-started lead has no launch pin to be stale against:
+			// its first launch captures the then-effective mode fresh.
+			// Reporting the wsflow baseline against a vanilla effective
+			// mode here would show a false mismatch banner for a prompt
+			// that does not exist yet. Legacy unstamped LIVE sessions
+			// (holder/session evidence) keep the real mismatch.
+			proj.stale = false
+		}
 	}
 	changed := false
 	c.setStatus(func() {
@@ -74,9 +106,21 @@ func (c *conv) refreshWorkflowModeState() bool {
 	}
 	if c.live != nil {
 		c.live.setWorkflowMode(proj.applied, proj.effective, proj.stale, proj.fallback)
+		if publishSnapshot {
+			c.live.writeSnapshot()
+		}
 	}
 	c.changed(false)
 	return true
+}
+
+// workflowModeNeverStarted reports a record with no launch evidence: no
+// stamp (stamps publish only after a successful start) and no holder or
+// native session/file (set only by a start). Such a lead was registered
+// but never launched, so it carries no pinned prompt mode yet.
+func workflowModeNeverStarted(rec Record) bool {
+	return rec.WorkflowModeApplied == "" && rec.HolderID == "" &&
+		rec.SessionID == "" && rec.SessionFile == ""
 }
 
 // enqueueWorkflowModeRefresh asks the loop to re-settle the projection
@@ -84,25 +128,67 @@ func (c *conv) refreshWorkflowModeState() bool {
 // behind a blocked launch, and a coalesced pending run resolves fresh
 // whenever the loop reaches it, which is exactly the settlement
 // ordering the mismatch needs.
+//
+// Lost-wakeup rule: pending is cleared at the loop callback's entry,
+// BEFORE resolving -- never after c.do returns. A mutation arriving while
+// the queued refresh is resolving can then CAS a fresh pending and queue
+// a follow-up run, instead of being coalesced into a run that already
+// read the old config and then dropped until the next mutation. A
+// mutation arriving before the callback entry needs no follow-up: the
+// queued run has not read yet, so its resolution sees that mutation.
+// On a rejected do (loop ended) the callback never runs and pending is
+// still this goroutine's to clear. Non-projected conversations (workers,
+// companion-body and web-research sessions) and clone-staged
+// destinations never spawn the goroutine at all.
 func (c *conv) enqueueWorkflowModeRefresh() {
-	if c.silent != nil || !c.workflowModeRefreshPending.CompareAndSwap(false, true) {
+	if c.silent != nil {
+		return
+	}
+	rec := c.record()
+	if rec.cloneStaged || !workflowModeProjected(rec) {
+		return
+	}
+	if !c.workflowModeRefreshPending.CompareAndSwap(false, true) {
 		return
 	}
 	go func() {
-		defer c.workflowModeRefreshPending.Store(false)
-		c.do(func() { c.refreshWorkflowModeState() })
+		if !c.do(func() {
+			c.workflowModeRefreshPending.Store(false)
+			c.refreshWorkflowModeState()
+		}) {
+			c.workflowModeRefreshPending.Store(false)
+		}
 	}()
+}
+
+// enqueueWorkflowModeRefreshIfGenerationChanged re-drives the refresh when
+// the runner's workflow-mode generation moved past the generation this
+// conversation last captured at resolution start. Registration calls it
+// after inserting the conversation into r.convs: a config mutation that
+// landed after startRegistration's settlement but before insertion was
+// absent from that RefreshWorkflowModes snapshot, so only the generation
+// bump proves it still needs a settlement here. No bump, no goroutine.
+func (c *conv) enqueueWorkflowModeRefreshIfGenerationChanged() {
+	if c.r == nil || c.workflowModeGenSeen.Load() == c.r.workflowModeGen.Load() {
+		return
+	}
+	c.enqueueWorkflowModeRefresh()
 }
 
 // RefreshWorkflowModes re-settles every resident lead's launch-pin
 // projection after a workflow.mode write (config set, reset, or tune at
 // any scope). It never blocks on a conversation loop: each refresh is
 // enqueued coalesced and resolves on that loop when reached. Sessions
-// whose effective mode is unchanged are not woken.
+// whose projection is unchanged are not woken. The generation bump comes
+// BEFORE the convs snapshot: a conversation registering concurrently is
+// either in the snapshot (enqueued directly) or absent from it with a
+// generation past its captured settlement (re-driven after insertion by
+// enqueueWorkflowModeRefreshIfGenerationChanged).
 func (r *Runner) RefreshWorkflowModes() {
 	if r == nil {
 		return
 	}
+	r.workflowModeGen.Add(1)
 	r.mu.Lock()
 	convs := make([]*conv, 0, len(r.convs))
 	for _, c := range r.convs {
@@ -120,9 +206,12 @@ func workflowModeStaleForMeta(proj workflowModeProjection, projected, closed boo
 	return projected && !closed && proj.stale
 }
 
-// workflowModeProjectionOf is the pure applied-vs-effective read for a
-// record no resident loop serves (closed rows): appliedWorkflowMode
-// against itself, so it never reads config and never reports stale.
+// workflowModeProjectionOfAgreed is the pure applied-vs-itself read for
+// a record no resident loop serves (closed rows) and for a resident lead
+// before its first settlement: appliedWorkflowMode against itself, so it
+// never reads config, never resolves an effective mode, and never
+// reports stale. It is not a settlement -- callers must not read it as the
+// live effective mode.
 func workflowModeProjectionOfAgreed(rec Record) workflowModeProjection {
 	applied := string(appliedWorkflowMode(rec))
 	return workflowModeProjection{applied: applied, effective: applied}

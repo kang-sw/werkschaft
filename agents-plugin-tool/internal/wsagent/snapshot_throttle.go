@@ -36,9 +36,12 @@ func streamSnapshotEvent(ev wslive.Event) bool {
 }
 
 // setWorkflowMode installs the lead launch-pin projection in the live
-// state and marks the snapshot disk-dirty; the next flush (slot or
-// file) carries it, mirroring setAdapterQuiet. Loop-owned like every
-// liveWriter mutator.
+// state and marks the snapshot disk-dirty. Callers flush at their
+// boundary: settleWorkflowModeState publishes immediately except at
+// registration, where startRegistration's own writeSnapshot carries it,
+// so an idle config-only change reaches the slot/disk from the refresh
+// itself rather than waiting for unrelated turn I/O. Loop-owned like
+// every liveWriter mutator.
 func (w *liveWriter) setWorkflowMode(applied, effective string, stale, fallback bool) bool {
 	if w == nil || w.st == nil || !w.st.SetWorkflowMode(applied, effective, stale, fallback) {
 		return false

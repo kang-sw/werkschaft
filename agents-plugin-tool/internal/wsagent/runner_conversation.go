@@ -602,6 +602,16 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		go c.loop()
 	}
 	r.mu.Unlock()
+	if !foreign && !rec.cloneStaged {
+		// Close the registration window: startRegistration settled the
+		// launch-pin projection before this conversation entered r.convs,
+		// so a config mutation landing between that settlement and the
+		// insertion above was absent from RefreshWorkflowModes' snapshot.
+		// The generation bump it left behind re-drives the settlement
+		// here; no bump, no goroutine. Clone-staged destinations settle
+		// at publication (startRegistration there) instead.
+		c.enqueueWorkflowModeRefreshIfGenerationChanged()
+	}
 	if staleParkStop != nil {
 		staleParkStop()
 	}
@@ -663,9 +673,10 @@ func (c *conv) startRegistration(persistRecovery bool) bool {
 		// write, and any before then, reaches the live slot alone.
 		c.live.diskHold = rec.HolderID != ""
 		// Rejoin/creation settlement: settle the launch-pin projection
-		// from the record's validated stamp against live scoped config
-		// before the first snapshot goes out.
-		c.refreshWorkflowModeState()
+		// from the record's validated stamp against live scoped config.
+		// The snapshot flush stays with the writeSnapshot below (exactly
+		// one flush carries both), so settlement itself does not publish.
+		c.settleWorkflowModeState(false)
 		c.live.writeSnapshot()
 	}
 	return foreign

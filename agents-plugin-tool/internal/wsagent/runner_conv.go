@@ -82,8 +82,17 @@ type conv struct {
 	// workflowModeRefreshPending coalesces config-write refresh
 	// requests into one queued loop run; the pending run resolves
 	// fresh when it executes, so a mutation during a blocked launch
-	// surfaces after settlement instead of being lost.
+	// surfaces after settlement instead of being lost. Cleared at the
+	// queued callback's entry (before it resolves) so a mutation
+	// arriving during that resolution queues a follow-up run instead
+	// of being coalesced away (workflow_mode_state.go).
 	workflowModeRefreshPending atomic.Bool
+	// workflowModeGenSeen is the runner workflow-mode generation this
+	// conversation captured at its last settlement resolution start.
+	// Registration compares it against the runner generation after
+	// inserting into r.convs to close the pre-insertion window where a
+	// RefreshWorkflowModes snapshot could not see this conversation.
+	workflowModeGenSeen atomic.Uint64
 
 	// Retain the observed turn holder when exit cleanup clears Record.HolderID.
 	lifecycleHolderID string
