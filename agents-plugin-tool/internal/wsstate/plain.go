@@ -32,8 +32,9 @@ const notRepositoryPrefix = "fatal: not a git repository (or any"
 
 // plainIdentityTTL bounds how long a remembered plain answer is trusted
 // before Git is asked again, so a repository created in an ancestor folder
-// is noticed within it. A .git entry created in the folder itself is seen on
-// the next hit, through the same stat a Git entry pays.
+// is noticed within it. A .git entry created in the folder itself is seen
+// on the next hit: a remembered plain candidate pays one Lstat of .git
+// (which also sees a dangling .git symlink a Stat would miss).
 const plainIdentityTTL = 30 * time.Second
 
 // IsNotRepositoryOutput reports whether out, the output of a git discovery
@@ -80,37 +81,30 @@ func PlainRoot(env []string, path string) (string, error) {
 	}
 	abs = filepath.Clean(abs)
 	key := gitIdentityKey(env, abs)
-	dotGitPath := filepath.Join(abs, ".git")
-	_, dotGitErr := Stat(dotGitPath)
-	if root, ok := cachedPlain(key, plainCacheDotGitAbsent(dotGitErr, dotGitPath)); ok {
+	if root, ok := cachedPlain(key, abs); ok {
 		return root, nil
 	}
 	return probePlain(env, key, path)
 }
 
-// plainCacheDotGitAbsent reports whether a folder's .git entry is truly
-// absent, given the caller's Stat of it. Stat follows symlinks, so its
-// ErrNotExist also covers a dangling .git symlink; that case (a plain
-// candidate only) is settled with one Lstat, which sees the link itself.
-// Any other Stat outcome leaves the entry present for cache purposes.
-func plainCacheDotGitAbsent(statErr error, dotGitPath string) bool {
-	if !errors.Is(statErr, os.ErrNotExist) {
-		return false
-	}
-	_, err := Lstat(dotGitPath)
-	return errors.Is(err, os.ErrNotExist)
-}
-
-// cachedPlain answers from plainIdentities while the entry is fresh and the
-// folder still has no .git entry (noDotGit, the caller's stat); a stale or
-// promoted entry is dropped.
-func cachedPlain(key string, noDotGit bool) (string, bool) {
+// cachedPlain answers from plainIdentities while the entry is fresh and
+// the folder still has no .git entry. It checks the remembered-answer map
+// before touching the filesystem, so a miss (or a stale entry) costs no
+// file operation; only a fresh remembered candidate pays one Lstat of
+// the folder's .git entry, which sees a dangling symlink that a Stat
+// following links would report as absent. A present .git entry (a
+// promotion) or a stale entry drops the remembered answer.
+func cachedPlain(key, abs string) (string, bool) {
 	cached, ok := plainIdentities.Load(key)
 	if !ok {
 		return "", false
 	}
 	entry := cached.(plainIdentityEntry)
-	if noDotGit && plainNow().Sub(entry.probedAt) < plainIdentityTTL {
+	if plainNow().Sub(entry.probedAt) >= plainIdentityTTL {
+		plainIdentities.Delete(key)
+		return "", false
+	}
+	if _, err := Lstat(filepath.Join(abs, ".git")); errors.Is(err, os.ErrNotExist) {
 		return entry.root, true
 	}
 	plainIdentities.Delete(key)
@@ -175,9 +169,9 @@ func confirmPlainRoot(key, root string) (string, error) {
 }
 
 // IsPlainFolder reports whether path resolves as a plain folder, through the
-// same cached resolution Manager.Resolve uses (one stat on a warm hit, no Git
-// run). Any resolution error, a Git worktree included, reports false. env is
-// the environment git runs under (nil: this process's).
+// same cached resolution Manager.Resolve uses (one .git Lstat on a warm
+// plain hit, no Git run). Any resolution error, a Git worktree included,
+// reports false. env is the environment git runs under (nil: this process's).
 func IsPlainFolder(env []string, path string) bool {
 	_, _, plain, err := gitIdentity(env, path)
 	return err == nil && plain
@@ -185,7 +179,7 @@ func IsPlainFolder(env []string, path string) bool {
 
 // ForgetPlainRoot drops every remembered plain answer for the folder path
 // names, so the next resolution asks Git again (the hook a `git init` in that
-// folder calls; the .git stat on every hit would notice it too).
+// folder calls; the .git Lstat on a remembered-plain hit would notice it too).
 func ForgetPlainRoot(path string) {
 	root, err := canonicalPath(path)
 	if err != nil {

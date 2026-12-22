@@ -174,6 +174,64 @@ func TestMissingGitColdRejectsRepositoryEvidence(t *testing.T) {
 		reject(t, dir)
 	})
 
+	// A partial bare layout is uncertainty, not ordinary content: HEAD
+	// beside only objects/, or only refs/, must not become plain.
+	t.Run("HEAD with only objects directory", func(t *testing.T) {
+		dir := coldPlainDir(t)
+		writeTestFile(t, filepath.Join(dir, "HEAD"), "ref: refs/heads/main\n")
+		mkdirAll(t, filepath.Join(dir, "objects"))
+		reject(t, dir)
+	})
+
+	t.Run("HEAD with only refs directory", func(t *testing.T) {
+		dir := coldPlainDir(t)
+		writeTestFile(t, filepath.Join(dir, "HEAD"), "ref: refs/heads/main\n")
+		mkdirAll(t, filepath.Join(dir, "refs"))
+		reject(t, dir)
+	})
+
+	// A symlink at objects/ or refs/ is judged by Lstat metadata alone:
+	// its target might be a directory, so HEAD beside it is uncertainty.
+	t.Run("HEAD with objects symlink", func(t *testing.T) {
+		dir := coldPlainDir(t)
+		writeTestFile(t, filepath.Join(dir, "HEAD"), "ref: refs/heads/main\n")
+		target := filepath.Join(t.TempDir(), "objects-target")
+		mkdirAll(t, target)
+		if err := os.Symlink(target, filepath.Join(dir, "objects")); err != nil {
+			t.Skipf("symlink: %v", err)
+		}
+		reject(t, dir)
+	})
+
+	t.Run("HEAD with refs symlink", func(t *testing.T) {
+		dir := coldPlainDir(t)
+		writeTestFile(t, filepath.Join(dir, "HEAD"), "ref: refs/heads/main\n")
+		target := filepath.Join(t.TempDir(), "refs-target")
+		mkdirAll(t, target)
+		if err := os.Symlink(target, filepath.Join(dir, "refs")); err != nil {
+			t.Skipf("symlink: %v", err)
+		}
+		reject(t, dir)
+	})
+
+	// A HEAD symlink counts as a HEAD file/link beside objects/.
+	t.Run("HEAD symlink with objects directory", func(t *testing.T) {
+		dir := coldPlainDir(t)
+		writeTestFile(t, filepath.Join(dir, "head-target"), "ref: refs/heads/main\n")
+		if err := os.Symlink(filepath.Join(dir, "head-target"), filepath.Join(dir, "HEAD")); err != nil {
+			t.Skipf("symlink: %v", err)
+		}
+		mkdirAll(t, filepath.Join(dir, "objects"))
+		reject(t, dir)
+	})
+
+	t.Run("HEAD with gitdir metadata", func(t *testing.T) {
+		dir := coldPlainDir(t)
+		writeTestFile(t, filepath.Join(dir, "HEAD"), "ref: refs/heads/main\n")
+		writeTestFile(t, filepath.Join(dir, "gitdir"), filepath.Join(dir, ".git")+"\n")
+		reject(t, dir)
+	})
+
 	t.Run(".git directory invalid", func(t *testing.T) {
 		dir := coldPlainDir(t)
 		mkdirAll(t, filepath.Join(dir, ".git"))
@@ -278,10 +336,6 @@ func TestMissingGitOrdinaryFilesAreNotBareEvidence(t *testing.T) {
 			writeTestFile(t, filepath.Join(dir, "objects"), "not a directory\n")
 			writeTestFile(t, filepath.Join(dir, "refs"), "not a directory\n")
 		},
-		"HEAD with only objects directory": func(t *testing.T, dir string) {
-			writeTestFile(t, filepath.Join(dir, "HEAD"), "ref: refs/heads/main\n")
-			mkdirAll(t, filepath.Join(dir, "objects"))
-		},
 		"config declaring bare alone": func(t *testing.T, dir string) {
 			writeTestFile(t, filepath.Join(dir, "config"), "[core]\n\tbare = true\n")
 		},
@@ -323,7 +377,7 @@ func TestMissingGitPlainCacheReuseAndTTLReprobe(t *testing.T) {
 	}
 
 	// Ancestor repository evidence created inside the TTL is not seen on
-	// a warm hit: no probes beyond the selected folder's own .git stat.
+	// a warm hit: no probes beyond the selected folder's own .git Lstat.
 	mkdirAll(t, filepath.Join(base, ".git"))
 	if _, _, _, err := manager.Resolve(dir); err != nil {
 		t.Fatalf("warm Resolve inside TTL = %v, want remembered plain answer", err)
@@ -374,5 +428,27 @@ func TestMissingGitPlainCacheInvalidatedByDanglingDotGit(t *testing.T) {
 	}
 	if _, _, _, err := manager.Resolve(dir); err != nil {
 		t.Fatalf("Resolve after dangling .git removal = %v", err)
+	}
+}
+
+// A warm plain hit pays exactly one counted file operation — the .git
+// Lstat cachedPlain performs for a remembered candidate — not a
+// Stat+Lstat pair, and no Git run on the cached path.
+func TestMissingGitWarmPlainSingleFileOperation(t *testing.T) {
+	dir := coldPlainDir(t)
+	manager, _ := noGitTestManager(t)
+	if _, _, _, err := manager.Resolve(dir); err != nil {
+		t.Fatalf("cold Resolve without git = %v", err)
+	}
+	before := FileIOTotal()
+	layout, _, _, err := manager.Resolve(dir)
+	if err != nil {
+		t.Fatalf("warm Resolve without git = %v", err)
+	}
+	if !layout.Plain {
+		t.Fatal("warm Resolve without git did not report plain")
+	}
+	if delta := FileIOTotal() - before; delta != 1 {
+		t.Fatalf("warm plain Resolve file operations = %d, want 1", delta)
 	}
 }

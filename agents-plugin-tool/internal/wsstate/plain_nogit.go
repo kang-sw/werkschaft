@@ -75,10 +75,19 @@ func ambiguousGitRedirection(env []string) string {
 }
 
 // rejectRepositoryEvidence fails when dir itself carries repository
-// evidence: a .git entry of any kind, a bare/gitdir layout (a HEAD file
-// beside objects/ and refs/ directories), or linked-worktree gitdir
-// metadata (a HEAD file beside a commondir file). A lone HEAD, objects,
-// refs, or config file is ordinary folder content, not evidence.
+// evidence, judged from Lstat metadata only: file contents are never
+// read and symlinks are never followed, so a named pipe or symlink at
+// a checked name can neither block nor redirect the classifier. Any
+// .git entry (directory, gitfile, symlink, dangling or otherwise, via
+// Lstat) is evidence. Beside a HEAD file/symlink, an objects or refs
+// entry that is a directory or a symlink is evidence too — a symlink
+// there might point at a directory Lstat cannot see through, and even
+// a partial layout (HEAD with only objects/, or only refs/) is
+// uncertainty, not ordinary content. Beside a HEAD file/symlink,
+// commondir or gitdir metadata (a file or symlink) is linked-worktree
+// gitdir evidence. A lone HEAD, objects, refs, commondir, gitdir, or
+// config name — or a HEAD beside a regular objects/refs file — is
+// ordinary folder content, not evidence.
 func rejectRepositoryEvidence(dir string) error {
 	dotGit := filepath.Join(dir, ".git")
 	if _, err := Lstat(dotGit); err == nil {
@@ -102,26 +111,19 @@ func rejectRepositoryEvidence(dir string) error {
 	if err != nil {
 		return err
 	}
-	if objects != nil && objects.IsDir() && refs != nil && refs.IsDir() {
-		return notPlainError{fmt.Errorf("%s has a bare-repository layout (HEAD with objects/ and refs/), so it is not a plain folder without Git", dir)}
+	if isDirOrSymlink(objects) || isDirOrSymlink(refs) {
+		return notPlainError{fmt.Errorf("%s has a bare-repository layout (HEAD with objects/ or refs/), so it is not a plain folder without Git", dir)}
 	}
 	commondir, err := gitDirEntry(filepath.Join(dir, "commondir"))
 	if err != nil {
 		return err
 	}
-	if commondir != nil && isFileOrSymlink(commondir) {
-		return notPlainError{fmt.Errorf("%s has linked-worktree gitdir metadata (HEAD with commondir), so it is not a plain folder without Git", dir)}
+	gitdir, err := gitDirEntry(filepath.Join(dir, "gitdir"))
+	if err != nil {
+		return err
 	}
-	// A HEAD file beside one of objects/ or refs/ plus a config declaring
-	// core.bare is a (possibly damaged) bare layout, not ordinary content.
-	if (objects != nil && objects.IsDir()) || (refs != nil && refs.IsDir()) {
-		bare, err := configDeclaresBare(filepath.Join(dir, "config"))
-		if err != nil {
-			return err
-		}
-		if bare {
-			return notPlainError{fmt.Errorf("%s has a bare-repository layout (HEAD and core.bare config), so it is not a plain folder without Git", dir)}
-		}
+	if (commondir != nil && isFileOrSymlink(commondir)) || (gitdir != nil && isFileOrSymlink(gitdir)) {
+		return notPlainError{fmt.Errorf("%s has linked-worktree gitdir metadata (HEAD with commondir/gitdir), so it is not a plain folder without Git", dir)}
 	}
 	return nil
 }
@@ -143,36 +145,9 @@ func isFileOrSymlink(info os.FileInfo) bool {
 	return info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0
 }
 
-// configDeclaresBare reports whether the git config at path sets core.bare
-// true. An absent config is no declaration; a read failure is uncertainty.
-func configDeclaresBare(path string) (bool, error) {
-	data, err := ReadFileOnce(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, notPlainError{fmt.Errorf("read %s: %w", path, err)}
-	}
-	section := ""
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[") {
-			if end := strings.Index(line, "]"); end > 0 {
-				section = strings.ToLower(strings.TrimSpace(line[1:end]))
-			}
-			continue
-		}
-		if section != "core" {
-			continue
-		}
-		key, value, ok := strings.Cut(line, "=")
-		if !ok || !strings.EqualFold(strings.TrimSpace(key), "bare") {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "true", "yes", "on", "1":
-			return true, nil
-		}
-	}
-	return false, nil
+// isDirOrSymlink reports whether info is a directory or a symlink,
+// from Lstat metadata alone: a symlink's target type is not inspected
+// (following it would need a second probe and could be redirected).
+func isDirOrSymlink(info os.FileInfo) bool {
+	return info != nil && (info.IsDir() || info.Mode()&os.ModeSymlink != 0)
 }

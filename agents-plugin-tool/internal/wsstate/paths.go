@@ -343,9 +343,19 @@ func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot
 				return entry.worktreeRoot, entry.commonRoot, false, nil
 			}
 		}
+		// A remembered plain answer is checked before the Git Stat below:
+		// cachedPlain checks its map before touching the filesystem, so
+		// a miss costs no file operation here and a warm Git hit still
+		// pays exactly its one revalidation Stat, while a fresh plain
+		// candidate pays a single .git Lstat (which also sees a dangling
+		// .git symlink) instead of a Stat+Lstat pair. A .git entry
+		// created in the folder (a promotion) drops the plain answer
+		// here and falls through to the Git revalidation below.
+		if root, ok := cachedPlain(key, abs); ok {
+			return root, root, true, nil
+		}
 		// Revalidate every standalone call, or an expired daemon window, before Git.
-		var dotGitErr error
-		dotGit, dotGitErr = Stat(filepath.Join(abs, ".git"))
+		dotGit, _ = Stat(filepath.Join(abs, ".git"))
 		if cached, ok := gitIdentities.Load(key); ok {
 			entry := cached.(gitIdentityEntry)
 			if dotGit != nil && entry.stable && sameDotGit(entry.dotGit, dotGit) {
@@ -354,13 +364,6 @@ func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot
 				return entry.worktreeRoot, entry.commonRoot, false, nil
 			}
 			gitIdentities.Delete(key)
-		}
-		// The same stat revalidates a remembered plain answer: a .git entry
-		// created in the folder (a promotion) drops it at once. Stat alone
-		// cannot tell a dangling .git symlink from absence, so that case
-		// (plain candidates only) is settled with one Lstat.
-		if root, ok := cachedPlain(key, plainCacheDotGitAbsent(dotGitErr, filepath.Join(abs, ".git"))); ok {
-			return root, root, true, nil
 		}
 	}
 	abs, err := canonicalPath(repoPath)
