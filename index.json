@@ -475,19 +475,6 @@
     "261221-feat-ws-interact-thin-uikit-and-authoring": {
       "registered_at": "2026-12-21T12:11:11Z"
     },
-    "261222-feat-convo-wbupdate-pair-no-collapse": {
-      "registered_at": "2026-12-22T01:05:04Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-22T07:38:11Z",
-        "impl": {
-          "branch": "impl/develop/steam-marry-rerun"
-        }
-      }
-    },
     "261222-feat-rationale-query-merge-filtering-and-cache-v3": {
       "registered_at": "2026-12-22T06:59:16Z"
     },
