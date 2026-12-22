@@ -453,6 +453,9 @@ func buildRecords(ctx context.Context, commits []rawCommit, tickets []rawTicket)
 			}
 		}
 		recs := commitRecords(c)
+		for j := range recs {
+			recs[j].ParentCount = c.parentCount
+		}
 		commitRecs = append(commitRecs, recs...)
 		if len(c.paths) > highFanoutPaths {
 			continue

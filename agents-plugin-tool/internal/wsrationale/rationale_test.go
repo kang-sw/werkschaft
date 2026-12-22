@@ -903,6 +903,8 @@ func formatStreamCommit(hash, date, subject, body string, paths ...string) strin
 	b.WriteString(recSep)
 	b.WriteString(hash)
 	b.WriteString(fieldSep)
+	b.WriteString("1111111111111111111111111111111111111111") // %P: one parent
+	b.WriteString(fieldSep)
 	b.WriteString(date)
 	b.WriteString(fieldSep)
 	b.WriteString("1767225600") // %ct
@@ -1266,6 +1268,7 @@ func TestParseCommitStreamReaderBoundariesAndParity(t *testing.T) {
 				hash:          "aaaa1111",
 				date:          "2026-01-01",
 				committerUnix: 1767225600,
+				parentCount:   1,
 				subject:       "large commit",
 				body:          largeBody,
 				paths:         []string{"a/large.go", "b/small.go"},
@@ -1274,6 +1277,7 @@ func TestParseCommitStreamReaderBoundariesAndParity(t *testing.T) {
 				hash:          "bbbb2222",
 				date:          "2026-01-02",
 				committerUnix: 1767225600,
+				parentCount:   1,
 				subject:       "second commit",
 				body:          smallBody,
 				paths:         []string{"c/second.go"},
@@ -1293,7 +1297,7 @@ func TestParseCommitStreamReaderBoundariesAndParity(t *testing.T) {
 		v3 := formatStreamCommit("3333cccc", "2026-01-03", "valid three", "## AI Context\n- three\n", "three.go")
 
 		leadingBlank := recSep + "   \n\t\n"
-		tooFewFields := recSep + "deadbeef" + fieldSep + "2026-01-01" + fieldSep + "1767225600" + fieldSep + "missing-body" + bodyEnd + "ignored.go\n"
+		tooFewFields := recSep + "deadbeef" + fieldSep + "1111111111111111111111111111111111111111" + fieldSep + "2026-01-01" + fieldSep + "1767225600" + fieldSep + "missing-body" + bodyEnd + "ignored.go\n"
 		interleavedBlank := recSep + "\n  \n"
 		emptyHash := formatStreamCommit("   ", "2026-01-02", "empty-hash", "## AI Context\n- skip\n", "skip.go")
 

@@ -41,7 +41,13 @@ const (
 )
 
 func logFormat() string {
-	return "--pretty=format:" + recSep + "%H" + fieldSep + "%ad" + fieldSep + "%ct" + fieldSep + "%s" + fieldSep + "%b" + bodyEnd
+	return "--pretty=format:" + recSep + "%H" + fieldSep + "%P" + fieldSep + "%ad" + fieldSep + "%ct" + fieldSep + "%s" + fieldSep + "%b" + bodyEnd
+}
+
+// countParentOIDs converts git's %P parent list (space-separated OIDs,
+// empty for a root commit) into a parent count.
+func countParentOIDs(parents string) int {
+	return len(strings.Fields(parents))
 }
 
 type rawCommit struct {
@@ -169,17 +175,18 @@ func parseCommitChunk(chunk string) (rawCommit, bool) {
 		return rawCommit{}, false
 	}
 	header, rest, hasBodyEnd := strings.Cut(chunk, bodyEnd)
-	fields := strings.SplitN(header, fieldSep, 5)
-	if len(fields) < 5 {
+	fields := strings.SplitN(header, fieldSep, 6)
+	if len(fields) < 6 {
 		return rawCommit{}, false
 	}
 	c := rawCommit{
-		hash:    strings.TrimSpace(fields[0]),
-		date:    strings.TrimSpace(fields[1]),
-		subject: strings.TrimSpace(fields[3]),
-		body:    fields[4],
+		hash:        strings.TrimSpace(fields[0]),
+		parentCount: countParentOIDs(fields[1]),
+		date:        strings.TrimSpace(fields[2]),
+		subject:     strings.TrimSpace(fields[4]),
+		body:        fields[5],
 	}
-	c.committerUnix, _ = strconv.ParseInt(strings.TrimSpace(fields[2]), 10, 64)
+	c.committerUnix, _ = strconv.ParseInt(strings.TrimSpace(fields[3]), 10, 64)
 	if c.hash == "" {
 		return rawCommit{}, false
 	}
@@ -220,6 +227,7 @@ func commitRecords(c rawCommit) []Record {
 				records = append(records, Record{
 					Kind:          "commit",
 					Hash:          c.hash,
+					ParentCount:   c.parentCount,
 					Date:          date,
 					committerUnix: c.committerUnix,
 					Subject:       c.subject,
