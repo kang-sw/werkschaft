@@ -5692,7 +5692,7 @@
   "js.tiers.playbook.fresh-reader-audit.description": "Review a document independently for clarity and a complete reader experience.",
   "js.tiers.playbook.implementer.description": "Implement the assigned change and verify its behavior.",
   "js.tiers.playbook.mockup-writer.description": "Build an interactive HTML mockup for whiteboard review.",
-  "js.tiers.playbook.ops-runner.description": "运行项目命令并报告其输出。",
+ "js.tiers.playbook.ops-runner.description": "运行工作区命令、脚本和自动化任务，并报告其输出。",
   "js.tiers.playbook.playbook-explore.description": "Investigate a focused question and report findings with source references.",
   "js.tiers.playbook.playbook-web-research.description": "研究外部来源并返回附有引用的简明综合结果。",
   "js.tiers.playbook.prose-writer.description": "在指定范围内撰写或修改面向读者的文章，并报告结果。",

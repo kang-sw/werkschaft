@@ -5692,7 +5692,7 @@
   "js.tiers.playbook.fresh-reader-audit.description": "Review a document independently for clarity and a complete reader experience.",
   "js.tiers.playbook.implementer.description": "Implement the assigned change and verify its behavior.",
   "js.tiers.playbook.mockup-writer.description": "Build an interactive HTML mockup for whiteboard review.",
-  "js.tiers.playbook.ops-runner.description": "プロジェクトのコマンドを実行し、その出力を報告します。",
+ "js.tiers.playbook.ops-runner.description": "ワークスペースのコマンド、スクリプト、自動化タスクを実行し、その出力を報告します。",
   "js.tiers.playbook.playbook-explore.description": "Investigate a focused question and report findings with source references.",
   "js.tiers.playbook.playbook-web-research.description": "外部情報を調査し、出典付きの簡潔なまとめを返します。",
   "js.tiers.playbook.prose-writer.description": "指定された範囲で読者向けの文章を執筆・推敲し、結果を報告します。",

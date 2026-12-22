@@ -5692,7 +5692,7 @@
   "js.tiers.playbook.fresh-reader-audit.description": "문서의 명확성과 독자가 작업을 끝까지 수행할 수 있는지 독립적으로 검토합니다.",
   "js.tiers.playbook.implementer.description": "할당된 변경을 구현하고 동작을 검증합니다.",
   "js.tiers.playbook.mockup-writer.description": "화이트보드 검토를 위한 인터랙티브 HTML 목업을 제작합니다.",
-  "js.tiers.playbook.ops-runner.description": "프로젝트 명령을 실행하고 출력을 보고합니다.",
+ "js.tiers.playbook.ops-runner.description": "작업 공간 명령, 스크립트 및 자동화 작업을 실행하고 출력을 보고합니다.",
   "js.tiers.playbook.playbook-explore.description": "구체적인 질문을 조사하고 출처와 함께 결과를 보고합니다.",
   "js.tiers.playbook.playbook-web-research.description": "외부 자료를 조사하고 출처를 명시한 간결한 종합 결과를 반환합니다.",
   "js.tiers.playbook.prose-writer.description": "범위가 정해진 독자용 문서를 작성하거나 다듬고 결과를 보고합니다.",
