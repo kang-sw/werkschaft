@@ -1,5 +1,9 @@
 ---
 title: "상단 바 Git 상태 배지 워크트리 단위 유휴 캐시 유지 및 동일 워크트리 전환 깜빡임 방지"
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-completeness-reviewed: bd303b86fa5643af
+sage-review-design-reviewed: bd303b86fa5643af
 ---
 
 # Topbar Git badge worktree retention and no-flicker on same-worktree switch
@@ -22,8 +26,9 @@ Verified current behavior:
   read and the metadata gate (`gitReadGate`, `git_metadata.go:22`) and
   re-spawns `git` even when nothing changed.
 - The current map key is only `gitKey` (`gitbadge.go:348`):
-  `filepath.Clean(root)`. It does not canonicalize symlinks, case, separators,
-  or subdirectory spellings of the same worktree, and it does not use
+  `filepath.Clean(root)`. It performs host-native lexical cleaning, but does not canonicalize
+  symlinks, Windows case, or subdirectory spellings of the same worktree
+  (`agents-plugin-tool/internal/wsdashboard/gitbadge.go#L347-L348`), and it does not use
   `resolveGitDirs` (`git_metadata.go:71`), which already resolves a root's
   admin/common git directories and fingerprints per-worktree metadata.
 - `agents-plugin-tool/internal/wsdashboard/assets/dashboard.tmpl:484`
@@ -32,7 +37,8 @@ Verified current behavior:
   `<html>` is `data-project`, rendered only when
   `{{if and .SysOpen .Project}}` (`dashboard.tmpl:50`), so non-`SysOpen`
   sessions have no reliable identity for the client to compare. The
-  unconditional `data-worktree` on `<html>` is the session's worktree name,
+  `data-worktree` on `<html>` is conditional on nonempty `.Worktree`
+  (`agents-plugin-tool/internal/wsdashboard/assets/dashboard.tmpl#L50`), and is the session's worktree name,
   not a canonical root key.
 - `agents-plugin-tool/frontend/src/lib/topbar-git-diff.ts`: `readGitData`
   returns `null` for any `data-state` other than `ok`, and `mount`'s `sync`
@@ -73,6 +79,10 @@ Implement both layers:
    missing identity.
 
 Target release: `v0.56.1`, post-`v0.56.0` cut.
+
+(6522) — Confirmed `ok` `[announced]` acknowledgement:
+
+supersedes 6a68404cebb336e0e6ae5a3517e3f9dfb836ce2e: replace last-viewer badge disposal with bounded passive badge/gate retention to avoid redundant Git spawns and same-worktree flicker, while preserving forced refresh and safety deadlines.
 
 Rejected:
 
@@ -118,12 +128,40 @@ violating the bounded/passive retention rule.
 worktree's diff counts next to the new worktree's branch on cross-worktree
 switches.
 
+### (6520) — Auto-confirmed `[technical]`: separate identity from operational paths
+
+Use the canonical admin-directory key only for identity and cache ownership;
+retain the operational worktree root separately for probe/read/changed calls.
+Keep complete metadata fingerprinting out of hot identity lookups. This follows
+the design reviewer's autonomous safeguard and preserves existing read semantics.
+
+Rejected: passing the canonical admin-directory key as the Git working directory;
+that directory is not the worktree whose status the badge represents.
+
+### (6521) — Auto-confirmed `[technical]`: ordinary restore is not forced refresh
+
+Restore an ordinary watch with a non-forced initial probe so the retained gate
+can suppress unchanged reads. Preserve forced reads for `watchFresh` and explicit
+refresh. This follows the design reviewer's autonomous safeguard and keeps the
+confirmed no-redundant-spawn and freshness requirements compatible.
+
+Rejected: treating every restored worker wake as forced; it bypasses the retained
+gate and reintroduces redundant Git spawns.
+
 ## Constraints
 
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- Convention: ai-docs/manuals/frontend-authoring.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, agents-plugin-tool/internal/wsdashboard/generated_assets.go)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
 - `ai-docs/manuals/performance.md` — Rules 1, 5, 6, 9: bounded hot RAM cache
   with TTL + entry cap and O(1) expiry/eviction; passive retention only (no
   goroutine kept alive per idle worktree); minimize redundant `git` spawns,
-  which cost 10–100x on Windows under AV. The retained cache must not grow
+  because file syscalls cost 10–100x on Windows under AV
+  (`ai-docs/manuals/performance.md#L7-L10`). The retained cache must not grow
   without bound as distinct worktrees are visited.
 - `ai-docs/manuals/frontend-authoring.md` — client changes stay in the
   existing module/lifecycle shape (`mount` observer + keyed patching); no
@@ -156,7 +194,31 @@ switches.
   `watchFresh`, a metadata stamp change, and the 5-minute safety deadline
   (`gitSafetyInterval`) continue to force fresh reads; retention never locks
   in stale data.
-- NEVER hardcode remote profile names (e.g. `w5090`) in tracked tickets.
+- NEVER hardcode remote profile names in tracked tickets.
+
+## Prior Decisions
+
+- 76c3fbec8f (2026-11-29, commit): "T0 transparent compatibility: zero schema, wire, MCP tool, /mcp hello, or on-disk format changes; existing readers/writers and direct gitMetadataStamp(root) keep identical contracts." — bearing: constrains
+- 60347cacc9 (2026-12-03, commit): "Unmerged entries still count in Modified (Git page parity) and additionally in Conflicted." — bearing: constrains
+- 261116-feat-ws-daemon-hub-first-polling (2026-11-16, commit): "Phase 3 of 261116-feat-ws-daemon-hub-first-polling, based on owner-assigned develop 9da24fcbb." — bearing: supports
+- 6a68404cebb336e0e6ae5a3517e3f9dfb836ce2e (2026-11-08, commit): "One goroutine per watched root owns every read, keyed by the cleaned root: shared roots share reads and no two git runs of a root overlap." — bearing: constrains
+- 261218-feat-workflow-mode-page0-tutorial-hub-settings-and-tier-ui (2026-12-18, Decisions): "**(5541) Non-git fallback badge (derived strictly from resolved mode metadata):" — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | agents-plugin-tool/internal/wsdashboard/gitbadge.go, git_metadata.go, assets/dashboard.tmpl; agents-plugin-tool/frontend/src/lib/topbar-git-diff.ts and existing tests |
+| scope.surface | cross-module | Server GitBadge and r-git carrier feed frontend readGitData and mount; optional dashboard-session-swap.js change |
+| scope.new_public_symbol | unknown | No new exported symbol named; canonical key helper visibility is unspecified |
+| scope.new_type_contract | yes | Phase 2 adds canonical worktree identity to the r-git DOM carrier consumed by the client |
+| scope.test_surface | existing | agents-plugin-tool/internal/wsdashboard/gitbadge_test.go, git_visible_resume_test.go; agents-plugin-tool/frontend/src/topbar-git-diff.test.ts |
+| complexity.reuse_points | confirmed | resolveGitDirs, gitReadGate, gitWatcher after/now/probe seams, mount MutationObserver and keyed patching |
+| complexity.side_effect_risk | moderate | Cache lifecycle changes goroutine termination, reconnect admission and forced refresh behavior |
+| risk.correctness | high | Canonical aliases must dedupe without merging linked worktrees; gate ownership must survive worker termination safely |
+| risk.fit | moderate | Existing watcher and client observer support the route; canonical admin identity must remain distinct from the worktree path used to read git |
+| risk.test | high | Fake-clock TTL/cap and concurrency tests plus Windows aliases, linked worktrees and client swap coverage are required |
+| risk.security_or_contract | moderate | Additive T0 DOM identity contract must never retain counts across mismatched or missing worktree identities |
 
 ## Phases
 
@@ -168,12 +230,16 @@ Goals:
   key built on `resolveGitDirs` + `filepath.Abs` + `EvalSymlinks` +
   Windows case-folding, keyed by the worktree's own admin directory so
   linked worktrees stay distinct while spellings of one worktree dedupe.
+  Keep an operational worktree root separate from that identity for
+  `probe`/read/`changed` calls; avoid full metadata fingerprinting on hot
+  identity lookups.
 - On the last viewer leaving (`viewed` path), retain the last `GitBadge`
   and its `gitReadGate` in a bounded RAM cache with a TTL and an entry cap
   with O(1) eviction; stop the per-root goroutine as today (passive
   retention, no idle goroutines). Reconnect within TTL reuses the retained
   badge/gate and re-reads only when the metadata stamp changed, the safety
-  deadline passed, or the read was forced.
+  deadline passed, or the read was forced. An ordinary restored watch uses a
+  non-forced initial probe; `watchFresh` and explicit refresh still force reads.
 - `badge()` returns the retained badge instead of `gitPending` when a
   retained entry for the canonical key is within TTL; expired or evicted
   entries fall back to today's `pending` behavior.
@@ -191,6 +257,9 @@ runner invocations), canonical path deduplication (symlink / case /
 separator / subdirectory spellings), linked-worktree separation (two
 worktrees sharing a common dir keep distinct badges), TTL/cap eviction,
 and explicit invalidation via refresh / stamp change / safety deadline.
+Also verify operational reads use the worktree root rather than the admin
+identity, alias watchers receive wake delivery, and ordinary restored watches
+suppress unchanged reads while `watchFresh` remains forced.
 Use the existing fake-clock / injected `after`/`now`/`probe` seams and
 `wstestutil.Wait*`; no raw sleeps.
 
