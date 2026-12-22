@@ -1160,3 +1160,93 @@ test("without a bridgeSlot the frame is still removed when a generation ends", a
   host.dispose();
   void retried;
 });
+
+const CONDUCTOR_KEYS = [
+  "generationId", "strikes", "paused", "inflight",
+  "pendingUpdatesCount", "pendingAck", "lastAckAgeMs", "startupBudgetMs",
+];
+
+test("conductorSnapshot is cold-readable, exactly ticket-shaped, and reports the clamped setup budget", () => {
+  const cases: Array<[number | undefined, number]> = [
+    [undefined, BRIDGE_STARTUP_TIMEOUT_MS],
+    [3500, 3500],
+    [99999, 5000],
+    [1, BRIDGE_STARTUP_TIMEOUT_MS],
+    [Number.NaN, BRIDGE_STARTUP_TIMEOUT_MS],
+    [Number.POSITIVE_INFINITY, BRIDGE_STARTUP_TIMEOUT_MS],
+  ];
+  for (const [budget, expected] of cases) {
+    const fake = fakeEnv();
+    const host = createSandboxHost({ env: fake.env, ...(budget === undefined ? {} : { startupBudgetMs: budget }) });
+    const snap = host.conductorSnapshot!();
+    assert.deepEqual(Object.keys(snap), CONDUCTOR_KEYS, "exactly the (6550) conductor fields, in order");
+    assert.deepEqual(snap, {
+      generationId: 0, strikes: 0, paused: false, inflight: false,
+      pendingUpdatesCount: 0, pendingAck: false, lastAckAgeMs: null, startupBudgetMs: expected,
+    });
+    host.dispose();
+  }
+});
+
+test("conductorSnapshot tracks legacy inflight and strikes, hides secrets, and is a detached copy", async () => {
+  const secret = "do-not-leak-6550";
+  const { fake, host, frame, generationId } = await activeHost(fakeEnv(), {
+    ...LOAD, packId: "pack-" + secret, etag: "rev-" + secret,
+    scriptText: "export const token = '" + secret + "';",
+  });
+  const snap = () => host.conductorSnapshot!();
+  assert.deepEqual(snap(), {
+    generationId, strikes: 0, paused: false, inflight: false,
+    pendingUpdatesCount: 0, pendingAck: false, lastAckAgeMs: null, startupBudgetMs: BRIDGE_STARTUP_TIMEOUT_MS,
+  });
+
+  // A thrown handler carrying a secret string strikes (1) but the raw
+  // reason/error text, pack, etag and script bytes never reach a snapshot.
+  const struck = track(host.onEvent(EVENT, CTX));
+  assert.equal(snap().inflight, true, "the legacy call slot is occupied while the call is out");
+  reply(fake, frame, { error: "boom " + secret });
+  await flush();
+  assert.equal(struck.result?.fallback, false);
+  const afterStrike = snap();
+  assert.equal(afterStrike.strikes, 1);
+  assert.equal(afterStrike.inflight, false);
+  assert.deepEqual(Object.keys(afterStrike), CONDUCTOR_KEYS);
+  assert.ok(Object.values(afterStrike).every(v => v === null || typeof v === "number" || typeof v === "boolean"),
+    "every conductor field is a number, boolean or null");
+  const serialized = JSON.stringify(afterStrike);
+  assert.ok(!serialized.includes(secret), "no secret-bearing strings in the snapshot: " + serialized);
+
+  // A clean reply resets strikes, and mutating a returned snapshot cannot
+  // reach host state: the next call is a fresh, unaffected object.
+  const clean = track(host.onEvent(EVENT, CTX));
+  assert.equal(snap().inflight, true);
+  reply(fake, frame);
+  await flush();
+  assert.equal(clean.result?.fallback, false);
+  afterStrike.strikes = 99;
+  afterStrike.generationId = 99;
+  afterStrike.lastAckAgeMs = 99;
+  const fresh = snap();
+  assert.notStrictEqual(fresh, afterStrike);
+  assert.equal(fresh.strikes, 0, "a clean reply reset the strike count");
+  assert.equal(fresh.generationId, generationId);
+  assert.equal(fresh.lastAckAgeMs, null);
+
+  // Paused follows document visibility and the explicit pause switch even
+  // with no update ticker running (the legacy contract).
+  fake.setHidden(true);
+  assert.equal(snap().paused, true);
+  fake.setHidden(false);
+  assert.equal(snap().paused, false);
+  host.setPaused(true);
+  assert.equal(snap().paused, true);
+  host.setPaused(false);
+  assert.equal(snap().paused, false);
+
+  // Dispose resets to the cold shape (generation dropped, nothing pending).
+  host.dispose();
+  assert.deepEqual(snap(), {
+    generationId: 0, strikes: 0, paused: false, inflight: false,
+    pendingUpdatesCount: 0, pendingAck: false, lastAckAgeMs: null, startupBudgetMs: BRIDGE_STARTUP_TIMEOUT_MS,
+  });
+});

@@ -56,6 +56,21 @@ export type SandboxUpdateStep = {
   pendingEpoch?: number;
 };
 
+/**
+ * Read-only update-controller diagnostics for the conductor snapshot
+ * (ticket 261222 (6550)): primitives only, freshly built per call, with no
+ * scheduling side effects. `lastAckAgeMs` is `env.now()` minus the ticker's
+ * `lastAckAt` ack-cadence marker (when the last ack-requesting tick was
+ * dispatched, not when its reply arrived); it is `null` when no ticker is
+ * running or the age is unavailable/non-finite (6558).
+ */
+export type UpdateControllerSnapshot = {
+  paused: boolean;
+  pendingUpdatesCount: number;
+  pendingAck: boolean;
+  lastAckAgeMs: number | null;
+};
+
 type PendingUpdate = {
   catalog: StateMachineContext["catalog"];
   expectedEpoch?: number;
@@ -66,6 +81,8 @@ type PendingUpdate = {
 export type UpdateController = {
   contract(): StateMachineContract | null;
   isUpdateActive(): boolean;
+  /** Bounded read-only diagnostics snapshot (6550); never drives the scheduler. */
+  snapshot(): UpdateControllerSnapshot;
   onReady(contract: StateMachineContract): void;
   onReset(): void;
   onDispose(): void;
@@ -391,6 +408,20 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
     contract: () => activeContract,
 
     isUpdateActive: () => deps.isActive() && activeContract === "update" && !reversibleFallback,
+
+    snapshot(): UpdateControllerSnapshot {
+      let lastAckAgeMs: number | null = null;
+      if (ticker) {
+        const age = env.now() - ticker.lastAckAt;
+        if (Number.isFinite(age) && age >= 0) lastAckAgeMs = age;
+      }
+      return {
+        paused: isEffectivelyPaused(),
+        pendingUpdatesCount: pendingUpdates.size,
+        pendingAck: pendingAck !== null,
+        lastAckAgeMs,
+      };
+    },
 
     onReady(nextContract) {
       activeContract = nextContract;

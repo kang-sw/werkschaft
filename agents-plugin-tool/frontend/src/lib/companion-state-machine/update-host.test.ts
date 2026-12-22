@@ -593,3 +593,106 @@ test("invalid mixer state is an immediate deterministic protocol fallback, first
   assert.equal(f2.states.length, 1, "only the valid over-budget state applied; invalid applies none");
   f2.host.dispose();
 });
+
+test("conductorSnapshot reports cold, pending, ack, elapsed, paused, and reset states", async () => {
+  const f = fixture();
+  const snap = () => f.host.conductorSnapshot!();
+  // Cold: a never-loaded host has no generation, ticker, or ack marker.
+  assert.deepEqual(snap(), {
+    generationId: 0, strikes: 0, paused: false, inflight: false,
+    pendingUpdatesCount: 0, pendingAck: false, lastAckAgeMs: null, startupBudgetMs: 2000,
+  });
+  await f.ready();
+  assert.equal(snap().generationId, 1);
+  assert.equal(snap().lastAckAgeMs, null, "no ticker yet: the ack age is the null sentinel");
+
+  // Ticker running: fire-and-forget updates stay pending until replied to,
+  // and the ack age counts from the ticker's lastAckAt cadence marker (0).
+  f.host.startUpdateTicker(ctx);
+  assert.equal(snap().lastAckAgeMs, 0);
+  assert.equal(snap().pendingUpdatesCount, 0);
+  f.advance(120);
+  assert.equal(f.updates().length, 2);
+  assert.equal(snap().pendingUpdatesCount, 2);
+  assert.equal(snap().pendingAck, false);
+  assert.equal(snap().lastAckAgeMs, 120);
+  f.reply(f.updates()[1]!, { state: {} });
+  f.reply(f.updates()[0]!, { state: {} });
+  assert.equal(snap().pendingUpdatesCount, 0);
+  assert.equal(snap().lastAckAgeMs, 120, "replies do not move the ack-cadence marker");
+
+  // The 1 Hz ack tick posts ack:true, arms pendingAck, and resets the age
+  // to 0 at dispatch; the age then grows until the next ack tick.
+  f.advance(880);
+  const ackPost = f.updates().at(-1)!;
+  assert.equal(ackPost.ack, true);
+  assert.equal(snap().pendingAck, true);
+  assert.equal(snap().lastAckAgeMs, 0);
+  assert.equal(snap().pendingUpdatesCount, 18, "every unreplied ticker post stays pending");
+  f.advance(30);
+  assert.equal(snap().lastAckAgeMs, 30);
+  assert.equal(snap().pendingAck, true);
+  f.send({ type: "alive", seq: ackPost.seq, durationMs: 1 });
+  assert.equal(snap().pendingAck, false, "a clean alive releases the ack slot");
+  assert.equal(snap().lastAckAgeMs, 30, "the ack reply itself does not move the marker");
+
+  // Explicit pause: no posts, the ack slot is released, and the age keeps
+  // counting from the same marker. Resuming fires a fresh ack tick.
+  f.host.setPaused(true);
+  assert.equal(snap().paused, true);
+  const postsAtPause = f.updates().length;
+  f.advance(4000);
+  assert.equal(f.updates().length, postsAtPause);
+  assert.equal(snap().paused, true);
+  assert.equal(snap().lastAckAgeMs, 4030);
+  f.host.setPaused(false);
+  assert.equal(snap().paused, false);
+  assert.equal(snap().pendingAck, true, "resume posts an overdue ack tick immediately");
+  assert.equal(snap().lastAckAgeMs, 0);
+
+  // Hidden behaves like the explicit pause for the snapshot.
+  f.hidden(true);
+  assert.equal(snap().paused, true);
+  assert.equal(snap().pendingAck, false);
+  f.hidden(false);
+  assert.equal(snap().paused, false);
+
+  // Dispose resets the update side: nothing pending, no ticker marker.
+  f.host.dispose();
+  assert.deepEqual(snap(), {
+    generationId: 0, strikes: 0, paused: false, inflight: false,
+    pendingUpdatesCount: 0, pendingAck: false, lastAckAgeMs: null, startupBudgetMs: 2000,
+  });
+});
+
+test("conductorSnapshot counts stepUpdate pendings without arming the ticker ack, and stays detached", async () => {
+  const f = fixture(); await f.ready();
+  const snap = () => f.host.conductorSnapshot!();
+  assert.equal(snap().lastAckAgeMs, null);
+  const pending = f.host.stepUpdate!(50, [], ctx());
+  assert.equal(snap().pendingUpdatesCount, 1);
+  assert.equal(snap().pendingAck, false, "stepUpdate never arms the ticker ack slot");
+  assert.equal(snap().inflight, false, "the legacy call slot is untouched by updates");
+  f.reply(f.updates().at(-1)!, { state: {} });
+  await pending;
+  assert.equal(snap().pendingUpdatesCount, 0);
+
+  // A secret-bearing handler error strikes through diagnostics, yet never
+  // reaches the snapshot, and scribbling on a returned copy is harmless.
+  const secret = "do-not-leak-6550";
+  const struck = f.host.stepUpdate!(50, [], ctx());
+  f.reply(f.updates().at(-1)!, { error: "boom " + secret });
+  await struck;
+  const copy = snap();
+  assert.equal(copy.strikes, 1);
+  assert.ok(!JSON.stringify(copy).includes(secret));
+  copy.strikes = 99;
+  copy.pendingUpdatesCount = 99;
+  copy.lastAckAgeMs = 99;
+  const fresh = snap();
+  assert.notStrictEqual(fresh, copy);
+  assert.equal(fresh.strikes, 1);
+  assert.equal(fresh.pendingUpdatesCount, 0);
+  assert.equal(fresh.lastAckAgeMs, null);
+  f.host.dispose();
+});

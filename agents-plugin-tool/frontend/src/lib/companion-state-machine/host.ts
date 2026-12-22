@@ -55,7 +55,7 @@ import { buildContext, sanitizeEvent } from "./dto.ts";
 import { validateIntent } from "./intent.ts";
 import { createUpdateController } from "./update-host.ts";
 import type { SandboxUpdateStep } from "./update-host.ts";
-export type { SandboxUpdateStep } from "./update-host.ts";
+export type { SandboxUpdateStep, UpdateControllerSnapshot } from "./update-host.ts";
 import {
   BRIDGE_STARTUP_TIMEOUT_MAX_MS, BRIDGE_STARTUP_TIMEOUT_MS, CALL_TIMEOUT_MS, HARD_STALL_MS, INIT_TIMEOUT_MS, SCRIPT_MAX_BYTES, SELF_BUDGET_MS,
   STRIKE_LIMIT, TICK_INTERVAL_MS,
@@ -130,6 +130,26 @@ export type SandboxDiagnostic = {
   recoverable?: boolean;
 };
 
+/**
+ * Read-only conductor diagnostics (ticket 261222 (6550)): exactly these
+ * primitive fields, freshly built per call, so the result is safe to
+ * serialize into a frontend dump (6558) and mutating it cannot reach host
+ * state. `inflight` is the legacy single-call slot; `paused`,
+ * `pendingUpdatesCount`, `pendingAck` and `lastAckAgeMs` come from the
+ * update controller (`null` age when unavailable). No pack/etag, script
+ * text, reason or error strings are ever included.
+ */
+export type ConductorSnapshot = {
+  generationId: number;
+  strikes: number;
+  paused: boolean;
+  inflight: boolean;
+  pendingUpdatesCount: number;
+  pendingAck: boolean;
+  lastAckAgeMs: number | null;
+  startupBudgetMs: number;
+};
+
 export type SandboxHost = {
   load(spec: SandboxLoad): Promise<SandboxState>;
   onEvent(event: unknown, ctx: unknown): Promise<SandboxResult>;
@@ -140,6 +160,12 @@ export type SandboxHost = {
   retry(): Promise<SandboxState>;
   dispose(): void;
   state(): SandboxState;
+  /**
+   * Read-only conductor snapshot (6550). Optional so preexisting structural
+   * `SandboxHost` fakes (Studio tests, classic-bundle stand-ins) stay valid;
+   * the real host always provides it. Callers must tolerate its absence.
+   */
+  conductorSnapshot?: () => ConductorSnapshot;
   onDiagnostic(listener: (diagnostic: SandboxDiagnostic) => void): () => void;
   /** Ticks every 250 ms while the document is visible; returns stop. */
   startTicker(getCtx: () => unknown, onIntent: (intent: CompanionIntent, result: SandboxResult) => void): () => void;
@@ -903,6 +929,20 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     },
 
     state,
+
+    conductorSnapshot(): ConductorSnapshot {
+      const updateSnapshot = updates.snapshot();
+      return {
+        generationId,
+        strikes,
+        paused: updateSnapshot.paused,
+        inflight: inflight !== null,
+        pendingUpdatesCount: updateSnapshot.pendingUpdatesCount,
+        pendingAck: updateSnapshot.pendingAck,
+        lastAckAgeMs: updateSnapshot.lastAckAgeMs,
+        startupBudgetMs,
+      };
+    },
 
     onDiagnostic(listener) {
       listeners.add(listener);

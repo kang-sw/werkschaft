@@ -11,6 +11,6 @@ export {
 export { createLiveMemory } from "./lib/companion-state-machine/live-memory.ts";
 export type { LiveMemory, LiveMemoryOptions } from "./lib/companion-state-machine/live-memory.ts";
 export type {
-  FrameHandle, SandboxBridgeSlot, SandboxDiagnostic, SandboxEnv, SandboxHost, SandboxHostOptions, SandboxLoad, SandboxResult, SandboxState,
-  SandboxUpdateStep, TimerHandle,
+  ConductorSnapshot, FrameHandle, SandboxBridgeSlot, SandboxDiagnostic, SandboxEnv, SandboxHost, SandboxHostOptions, SandboxLoad, SandboxResult, SandboxState,
+  SandboxUpdateStep, TimerHandle, UpdateControllerSnapshot,
 } from "./lib/companion-state-machine/host.ts";
