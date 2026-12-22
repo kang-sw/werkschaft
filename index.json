@@ -439,7 +439,14 @@
       "registered_at": "2026-12-21T07:55:14Z"
     },
     "261221-feat-ext-mail-frontend-ux-v3-unified-draft-tabs": {
-      "registered_at": "2026-12-21T08:24:36Z"
+      "registered_at": "2026-12-21T08:24:36Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-22T09:29:04Z"
+      }
     },
     "261221-feat-spawn-cwd-mismatch-warnings-and-diagnostics": {
       "registered_at": "2026-12-21T11:31:20Z",
