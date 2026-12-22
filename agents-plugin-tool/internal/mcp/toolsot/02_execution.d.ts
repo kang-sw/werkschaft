@@ -28,7 +28,7 @@ declare namespace ws {
        */
       stdin?: string;
       /**
-       * Command working directory. Defaults to the resolved ws worktree root; relative paths resolve beneath that root unless cwd differs (refused; retry absolute). Must resolve inside that root; grants do not admit external directories.
+       * Command working directory. Defaults to the resolved ws worktree root; when cwd differs, omitted or relative values are refused (supply absolute). Must resolve inside that root; grants do not admit external directories.
        */
       working_dir?: string;
     }): string;
@@ -51,7 +51,7 @@ declare namespace ws {
       cmd?: string;
       /** Legacy; do not mix. */
       command?: string;
-      /** Working dir; root default (split: refused unless absolute); external: read grant. */
+      /** Local default root. Split needs absolute. External needs read grant. */
       cwd?: string;
       /** Env overlay. */
       env?: Record<string, string>;
@@ -91,7 +91,7 @@ declare namespace ws {
       args?: Array<string>;
       /** Return immediately. */
       async?: boolean;
-      /** Working dir; root default (split: refused unless absolute). External local cwd needs read/write grant. */
+      /** Local default root. Split needs absolute. External local cwd needs read/write grant. */
       cwd?: string;
       /** Environment overlay. */
       env?: Record<string, string>;
@@ -449,7 +449,7 @@ declare namespace ws {
        */
       pattern: string;
       /**
-       * Base directory; defaults to the session root. Relative paths resolve beneath that root unless cwd differs (refused; retry absolute). Rig Studio confines it to its pack root.
+       * Base directory defaults to the session root. When cwd differs, supply an absolute path. Rig Studio confines reads to its pack root.
        */
       path?: string;
       /** Your ws session key. */
@@ -503,7 +503,7 @@ declare namespace ws {
      */
     function edit(args: {
       /**
-       * File to edit, absolute or relative to cwd only when it equals the session root; refused when split (retry absolute). Outside the root requires a write path grant; a read grant never permits writes.
+       * Use an absolute path when cwd differs from the session root; otherwise relative paths use cwd. Outside writes need a write-path grant; a read grant never permits writes.
        */
       path: string;
       /**
@@ -544,7 +544,7 @@ declare namespace ws {
      */
     function write(args: {
       /**
-       * File to write, absolute or relative to cwd only when it equals the session root; refused when split (retry absolute). Outside the root requires a write path grant; a read grant never permits writes.
+       * Use an absolute path when cwd differs from the session root; otherwise relative paths use cwd. Outside writes need a write-path grant; a read grant never permits writes.
        */
       path: string;
       /**

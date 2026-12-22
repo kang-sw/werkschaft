@@ -605,7 +605,7 @@
           "type": "string"
         },
         "working_dir": {
-          "description": "Command working directory. Defaults to the resolved ws worktree root; relative paths resolve beneath that root unless cwd differs (refused; retry absolute). Must resolve inside that root; grants do not admit external directories.",
+          "description": "Command working directory. Defaults to the resolved ws worktree root; when cwd differs, omitted or relative values are refused (supply absolute). Must resolve inside that root; grants do not admit external directories.",
           "type": "string"
         }
       },
@@ -634,7 +634,7 @@
           "type": "string"
         },
         "cwd": {
-          "description": "Working dir; root default (split: refused unless absolute); external: read grant.",
+          "description": "Local default root. Split needs absolute. External needs read grant.",
           "type": "string"
         },
         "env": {
@@ -704,7 +704,7 @@
           "type": "boolean"
         },
         "cwd": {
-          "description": "Working dir; root default (split: refused unless absolute). External local cwd needs read/write grant.",
+          "description": "Local default root. Split needs absolute. External local cwd needs read/write grant.",
           "type": "string"
         },
         "env": {
@@ -1110,7 +1110,7 @@
           "type": "integer"
         },
         "path": {
-          "description": "Base directory; defaults to the session root. Relative paths resolve beneath that root unless cwd differs (refused; retry absolute). Rig Studio confines it to its pack root.",
+          "description": "Base directory defaults to the session root. When cwd differs, supply an absolute path. Rig Studio confines reads to its pack root.",
           "type": "string"
         },
         "pattern": {
@@ -1210,7 +1210,7 @@
           "type": "string"
         },
         "path": {
-          "description": "File to edit, absolute or relative to cwd only when it equals the session root; refused when split (retry absolute). Outside the root requires a write path grant; a read grant never permits writes.",
+          "description": "Use an absolute path when cwd differs from the session root; otherwise relative paths use cwd. Outside writes need a write-path grant; a read grant never permits writes.",
           "type": "string"
         }
       },
@@ -1243,7 +1243,7 @@
           "type": "string"
         },
         "path": {
-          "description": "File to write, absolute or relative to cwd only when it equals the session root; refused when split (retry absolute). Outside the root requires a write path grant; a read grant never permits writes.",
+          "description": "Use an absolute path when cwd differs from the session root; otherwise relative paths use cwd. Outside writes need a write-path grant; a read grant never permits writes.",
           "type": "string"
         }
       },
