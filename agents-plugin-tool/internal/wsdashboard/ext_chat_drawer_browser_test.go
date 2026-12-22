@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -178,6 +179,23 @@ func (f *extChatBrowserFixture) control(w http.ResponseWriter, r *http.Request) 
 		rec := extChatBrowserRecord("workspace", "gone", "", nil)
 		rec.Tombstone = true
 		err = f.upsert("gone", rec)
+	case "/message":
+		q := r.URL.Query()
+		var ts int64
+		if ts, err = strconv.ParseInt(q.Get("ts"), 10, 64); err == nil {
+			err = f.upsert(q.Get("plugin"), extChatBrowserMessage(q.Get("plugin"), q.Get("room"), q.Get("id"), ts, q.Get("text")))
+		}
+	case "/availability":
+		// A service that stops and returns keeps its drawers and its cache.
+		id, status := r.URL.Query().Get("plugin"), r.URL.Query().Get("status")
+		snap, ok := f.runtime.Snapshot(id)
+		if !ok || (status != "stopped" && status != "ready") {
+			http.Error(w, "unknown plugin or status", http.StatusBadRequest)
+			return
+		}
+		snap.Status, snap.Running = status, status == "ready"
+		f.runtime.set(id, snap)
+		f.d.extChatEvents.publish(id, []wsext.ProjectionEvent{{Kind: "plugin.status", Payload: snap}})
 	case "/tracker-change":
 		f.tracker.mu.Lock()
 		f.tracker.stores = append(f.tracker.stores, TrackerStore{ID: "second", Label: "Second", Member: "ada"})
@@ -194,7 +212,10 @@ func (f *extChatBrowserFixture) control(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-func TestExtChatDrawerBrowser(t *testing.T) {
+// startExtChatBrowserFixture seeds a fresh daemon, so each browser test owns
+// its state. The returned control server changes only adapter-side state.
+func startExtChatBrowserFixture(t *testing.T) (f *extChatBrowserFixture, base, cookie, controlURL string) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("live daemon and Chromium")
 	}
@@ -214,7 +235,7 @@ func TestExtChatDrawerBrowser(t *testing.T) {
 		o.bindHost = "127.0.0.1"
 		o.Config = extensionSettingsBackend(t)
 	})
-	f := &extChatBrowserFixture{d: page.d, tracker: tracker, runtime: &extChatTestRuntime{snapshots: map[string]wsext.PluginSnapshot{}}, release: make(chan struct{})}
+	f = &extChatBrowserFixture{d: page.d, tracker: tracker, runtime: &extChatTestRuntime{snapshots: map[string]wsext.PluginSnapshot{}}, release: make(chan struct{})}
 	t.Cleanup(func() { f.releaseOnce.Do(func() { close(f.release) }) })
 	// No browser/request can observe the replacement until setup finishes. The
 	// daemon retains its original held CacheStore, projector and BlobStore.
@@ -281,14 +302,34 @@ func TestExtChatDrawerBrowser(t *testing.T) {
 		}
 	}
 	control := httptest.NewServer(http.HandlerFunc(f.control))
-	defer func() { f.releaseOnce.Do(func() { close(f.release) }); control.Close() }()
+	t.Cleanup(func() { f.releaseOnce.Do(func() { close(f.release) }); control.Close() })
 	cookie, err := f.d.localhostCookieValue()
 	if err != nil {
 		t.Fatal(err)
 	}
+	return f, page.base, cookie, control.URL
+}
+
+// TestExtChatDockingBrowser covers the docked cards, Dock/Float moves, read
+// gating, container widths and the draft leave guard in the assembled shell.
+// Set WS_EXT_CHAT_CAPTURES to a directory under the system temp directory to
+// save PNGs, with WS_TEST_WAIT_TIMEOUT raised for the extra pages.
+func TestExtChatDockingBrowser(t *testing.T) {
+	_, base, cookie, control := startExtChatBrowserFixture(t)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/ext-chat-docking.browser.cjs", base, cookie, control).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Chromium Chat/Mail docking: %v", err)
+	}
+}
+
+func TestExtChatDrawerBrowser(t *testing.T) {
+	f, base, cookie, control := startExtChatBrowserFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/ext-chat-drawer.browser.cjs", page.base, cookie, control.URL).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "node", "testdata/ext-chat-drawer.browser.cjs", base, cookie, control).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("Chromium Chat/Mail drawer: %v", err)
