@@ -5,14 +5,20 @@ related:
   261202-feat-ws-companion-sandbox-state-machine-and-optimize-skill: sandbox host/Worker foundation
   261201-feat-ws-companion-clip-v2-schema-evaluator-porting: clip-v2 layered mixer foundation
   261220-bug-clip-v2-phone-hide-eye-fade-and-outgoing-handoff-stage: most recent clip-v2 stage handoff fix
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 09e7b2d1e8097dc1
+sage-review-completeness-reviewed: 09e7b2d1e8097dc1
 ---
 
 # Companion avatar state-machine self-recovery, stage recovery UI, and frontend dump diagnostics enrichment
 
 ## Background
 
-Live incident (`werkschaft-frontend-dump-20261222-165728.zip`, app `v0.56.0-dev` /
-Electron 45.3.2, `hana` VRM pack): WebGL2 healthy (`lost: false`), 0 shell JS errors,
+Owner-reported incident (artifact not available during promotion; exact telemetry
+and causal sequence below remain unverified):
+`werkschaft-frontend-dump-20261222-165728.zip`, app `v0.56.0-dev` /
+Electron 45.3.2, `hana` VRM pack: WebGL2 healthy (`lost: false`), 0 shell JS errors,
 SSE connected, page visible, and the Three.js/VRM RAF loop still rendering
 `animate.character` / `render.bounds` 13 s before the dump. During a 39 s window
 (`16:22:02..16:22:41 KST`, alongside a 307.5 ms main-thread `FrameRequestCallback`
@@ -26,8 +32,8 @@ motions, expressions, and spawns dead) for **34 m 47 s**, despite
 `recoverable: true`, `defaultPermanentFailure: false`, and **16 subsequent
 `visibilitychange` events**.
 
-Code-verified root causes (pre-existing since `e20a7752f` / `e34f867b0`, not the
-Dec 21 commits):
+Source-verified current failure paths (historical records include `e20a7752f` /
+`e34f867b0`; complete pre-Dec-21 attribution remains unverified):
 
 1. **Lifetime 2-attempt recovery budget with no replenishment.**
    `RECOVERY_DELAYS_MS = [1000, 4000]` (`agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-state-machine.js:11`);
@@ -39,17 +45,20 @@ Dec 21 commits):
 2. **One shared, untagged recovery-timer slot raced by primary recovery and
    `staticFallback`.** `staticFallback()` (:498-515) never clears a pending
    primary recovery timer (`clearRecoveryTimer()` exists at :517-521 but is not
-   called there), which explains the `seq=11 -> seq=12` resurrection. Fallback
-   respawn is zero-delay synchronous `fallbackSandbox()` churn (:522 wake path,
-   :536), and every generation tears down and re-navigates its sandbox iframe
+   called there), which explains the `seq=11 -> seq=12` resurrection. The primary
+   diagnostic path invokes `fallbackSandbox()` without an
+   inter-generation quiet delay (:793-807); the recovery callback invokes it
+   at :536 after the scheduled recovery delay (:523-541). Every generation tears
+   down and re-navigates its sandbox iframe
    (`dropFrame()` `frame.remove()` in
    `agents-plugin-tool/frontend/src/lib/companion-state-machine/host.ts:498-509`;
    `start()` creates a fresh frame at :547) under the fixed 2000 ms startup clock
    (:550-554).
-3. **`retry()` cannot recover a locked avatar.** `retry(packId)` (:981-991)
+3. **`retry()` does not fully reset recovery state.** `retry(packId)` (:981-991)
    early-returns on `run.defaultPermanentFailure` (:985) and preserves
-   `recoveryCount`; Settings Retry therefore stays dead after budget exhaustion
-   or a permanent latch. No recovery UI exists on the stage surface itself.
+   `recoveryCount`; Settings Retry does not replenish an exhausted automatic budget,
+   and a permanent latch blocks restart (:981-991). No recovery UI exists on the
+   stage surface itself.
 4. **`animate()` has no exception guard before its trailing `schedule()`.**
    In `agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-stage.js`,
    `animate()` (:763-859) ends with a bare `schedule()` (:858); any throw in the
@@ -63,8 +72,9 @@ Dec 21 commits):
    `lastAckAgeMs`), and no fault/recovery history. `KEY_SELECTORS` (:25) still
    queries the non-existent `#companion-stage`.
 
-All decisions below ((6545)-(6553)) are Owner-confirmed. There is no open
-decision queue for this ticket.
+Decisions (6545)-(6553) are Owner-confirmed, including the (6552) correction
+to a <= 230 px narrow-label threshold and the (6546) primary/default fallback
+distinction. Items (6555)-(6559) are settled.
 
 ## Decisions
 
@@ -110,13 +120,21 @@ Constants today live in `agents-plugin-tool/frontend/src/lib/companion-state-mac
 - **Deterministic script faults (manual-only — never auto-retried):** syntax
   error, script load error, `INIT_TIMEOUT_MS` (200 ms), protocol/clone/intent
   validation failure, script oversize (`SCRIPT_MAX_BYTES`), bridge unavailable,
-  script-requested fallback (`state?.fallback`, already permanent at
-  `dashboard-companion-state-machine.js:694` / `:815`). These latch the
+  default-conductor script-requested fallback (`state?.fallback` in
+  `defaultMode`, already permanent at dashboard-companion-state-machine.js:694
+  / :815). These latch the
   permanent/manual-only state immediately until an explicit user Retry, builtin
   toggle (`engineChanged`), script etag change (`scriptChanged`), or pack
   switch.
+- **Primary script-requested fallback is not a fault:** preserve the reversible
+  temporary handoff to the default conductor. The primary stays eligible and the
+  next clean primary output reclaims authority; no fault-recovery budget is
+  consumed. This preserves dashboard-companion-state-machine.js:812-827,
+  update-host.test.ts:78-87, and e34f867b0e4. Retain the reversible handoff
+  regression test. Only the default conductor requesting fallback is manual-only.
 
-Rejected: classifying the 3-strike burst as permanent manual-only; keeping the
+Rejected: treating primary script-requested handoff as permanent/manual-only;
+classifying the 3-strike burst as permanent manual-only; keeping the
 fixed `[1s, 4s]` lifetime cap with only a reset and visibility retry added.
 
 ### (6547) Stage recovery pill click semantics and Settings Retry alignment
@@ -345,7 +363,7 @@ version.
     adaptive `2->5s` boot timeout + bridge iframe reuse, `animate()` try/catch
     backoff guard, TS/asset rebuild, deterministic unit tests.
   - **Phase 2:** stage-surface recovery pill UI (Variant A, (6552), (6553)),
-    node-level DOM, bottom-left dock `>=58px` clamp + `<=220px` narrow label,
+    node-level DOM, bottom-left dock `>=58px` clamp + `<=230px` narrow label,
     floating bottom-center, `fdim` exclusion, hidden-character hide rule,
     `resetAndRetry` wiring for the stage pill + Settings retry, 11 `wsi18n`
     locale tables, CSS tokens per `dashboard-style.md`, targeted browser tests,
@@ -365,11 +383,14 @@ class undiagnosable.
 
 ### (6552) Approved UI placement — Variant A
 
+Owner-confirmed correction: use <= 230 px consistently, preserving the literal
+approved mockup query; verify 220/230/231/240 px rail-width boundaries.
+
 26 px frosted tonal pill at the bottom of the foot zone: amber dot +
 `상태 머신 멈춤` + flat `재시도`, left-clamped `>= 58px` in the docked rail slot to
 clear the bottom-left `.ws-companion-dock` gear/remote buttons
 (`dashboard-companion.css:76-88`; gear at :112), shortened `멈춤` label at
-`<= 220px` rail width, bottom-center in floating mode. Literal mockup geometry
+`<= 230px` rail width, bottom-center in floating mode. Literal mockup geometry
 (`ai-docs/assets/mockups/261222/companion-recovery-pill/index.html`):
 
 - shared pill: `border-radius:999px`, frosted background
@@ -411,7 +432,82 @@ immediately on restore if still locked in static fallback.
 
 Rejected: showing the recovery pill while the character is hidden.
 
+### (6555) Fetch-versus-load classification boundary (technical; auto-confirmed)
+
+Treat transport/HTTP/revision acquisition failures in fetchScript/fetchDefaultScript
+as transient. Treat Worker script evaluation/import or initialization failure
+after bytes arrive as deterministic, including syntax errors. Classify by stage
+rather than matching ambiguous text such as "load failed": this preserves (6546)
+without making the same fault both automatic and manual-only. Tests cover both
+acquisition and execution paths in Phase 1.
+
+Rejected: classifying every failure containing "load" as deterministic.
+
+### (6556) Independent rolling-cap history (technical; auto-confirmed)
+
+The 30 s healthy reset clears the transient/backoff counter, not timestamps of
+automatic generations still inside the 10-minute window. Every automatic entry
+point, including visibility retry, checks the same rolling cap. Window entries
+expire by age; explicit resetAndRetry clears the window per (6547). Phase 1
+verification must prove repeated healthy resets and visibility transitions cannot
+bypass 6/10m. Preserve independent rolling history over resetting both counters
+together because otherwise the confirmed rolling cap is not a rolling cap.
+
+Rejected: clearing rolling history after 30 s healthy operation.
+
+### (6557) Startup counter ownership (technical; auto-confirmed)
+
+Keep consecutive startup-timeout state on the attachment, separately for primary
+and default conductor targets, and pass the current budget into each replacement
+host. Preserve it across host-object replacement; reset the relevant target on
+booted and clear it on explicit resetAndRetry, revision change, or attachment
+replacement. Phase 1 tests create new host objects between timeout attempts and
+assert 2000/3000/4000/5000 ms budgets and reset. Attachment ownership over a
+host-local counter is necessary because existing fallback/recovery creates new
+host instances (dashboard-companion-state-machine.js:684).
+
+Rejected: storing the only counter on the discarded SandboxHost instance.
+
+### (6558) Safe diagnostic serialization (technical; auto-confirmed)
+
+Unavailable or non-finite timestamps and ages serialize as null, including
+lastVrmRenderAt before the first render. Build every new diagnostic section from
+primitive allowlisted fields. Use bounded internal codes for history kind,
+target, reason and action; never copy raw exception, script, URL, or host reason
+strings. User-authored labels/identifiers in rig/mixer summaries must be omitted
+or replaced with fixed redacted markers; truncation alone does not satisfy zero
+PII. Bound arrays and strings before serialization and enforce the total <10 KB
+cap with deterministic reduction. Phase 3 tests include secrets in raw reason
+strings, authored labels, oversized payloads, and the never-rendered sentinel.
+Structured codes and nulls over truncated raw strings and non-finite numbers
+preserve (6550)'s explicit whitelist, zero-PII, bounded JSON contract.
+
+Rejected: forwarding arbitrary debugState strings or relying only on truncation.
+
+### (6559) Slot-relative pill coordinates (technical; auto-confirmed)
+
+Adapt the mockup's slot-sized coordinate system to the viewport-sized
+.ws-companion node using existing --companion-slot-left/top/width/height values
+(dashboard-companion-stage-layout.js:119-124). A slot-sized wrapper or a
+slot-width-driven label class must apply the <=230 px threshold to the actual
+rail slot rather than viewport width. Preserve approved geometry and mockup
+unchanged; Phase 2 verifies actual rail widths 220/230/231/240 px. Slot-relative
+positioning over direct viewport-relative placement preserves the confirmed
+visual contract on the real mounted stage (dashboard-companion.css:28-33).
+
+Rejected: applying the slot mockup's percentage positions or narrow-label
+container query directly against the viewport-sized stage.
+
 ## Constraints
+
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/config-settings-ui.md (declared for agents-plugin-tool/internal/wsdashboard/assets/dashboard-settings*)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, ai-docs/assets/mockups/)
+- Convention: ai-docs/manuals/frontend-authoring.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, agents-plugin-tool/internal/wsdashboard/generated_assets.go)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
 
 Applicable manuals (AGENTS.md Implementation Conventions rows covering the
 edited paths):
@@ -419,16 +515,21 @@ edited paths):
 - `ai-docs/manuals/frontend-authoring.md` — covers
   `agents-plugin-tool/frontend/`,
   `agents-plugin-tool/internal/wsdashboard/assets/`, and
-  `agents-plugin-tool/internal/wswhiteboard/assets/` /
-  `generated_assets.go` (candidate Phase 1/3 asset regen destinations;
-  regenerated files are produced by the frontend build, never hand-edited).
+  `agents-plugin-tool/internal/wswhiteboard/assets/`. The frontend build writes
+  `agents-plugin-tool/internal/wsdashboard/assets/generated/`
+  (`agents-plugin-tool/frontend/build.mjs#L23-L29`);
+  `agents-plugin-tool/internal/wsdashboard/generated_assets.go#L15-L23` embeds
+  that directory and is not a generated output. Rebuilt modules are never
+  hand-edited.
 - `ai-docs/manuals/dashboard-style.md` — covers
   `agents-plugin-tool/internal/wsdashboard/assets/` and
   `ai-docs/assets/mockups/`; pill styling uses canonical dashboard tokens
   (6552), no ad-hoc colors.
 - `ai-docs/manuals/live-ui-workflow.md` — covers the same frontend/dashboard
-  asset paths and mockups. Trap 4 applies: new `wsi18n` keys and TS bundle
-  regen require a Go rebuild before the dashboard serves them.
+  asset paths and mockups. New `wsi18n` keys require a Go rebuild; asset-only
+  edits can use the live-source loop. Trap 4 lists non-live surfaces
+  (`ai-docs/manuals/live-ui-workflow.md#L94-L102`); generated modules are
+  embedded by `agents-plugin-tool/internal/wsdashboard/generated_assets.go#L15-L23`.
 - `ai-docs/manuals/release-compatibility.md` — covers
   `agents-plugin-tool/internal/`; T0 grading per (6551), with the source-backed
   T0 scenario row in that manual as a Phase 3 landing deliverable.
@@ -462,6 +563,33 @@ never unfiltered browser suites.
 - Approved Variant A/B mockup:
   `ai-docs/assets/mockups/261222/companion-recovery-pill/index.html` (6552).
 
+## Prior Decisions
+
+- e34f867b0e4 (2026-12-13, commit): "applyMixer ignores emits while authority is 'static'." — bearing: constrains
+- e20a7752f1e (2026-12-08, commit): "Keep automatic conductor retries capped at two per revision with 1s/4s cooldowns; healthy default frames must not cancel pending pack recovery." — bearing: constrains
+- 261221-feat-companion-sm-ephemeral-memory (2026-12-21, commit): "pack wire contract unchanged from ready/, T0 transparent (at most T1 for guarded new packs on old hosts)." — bearing: constrains
+- 261206-feat-companion-animgraph-montage-declarative-mixer (2026-12-06, commit): "Keep legacy runner arbitration and directed priority-62 commands while update scripts own declared layers, expression, and gaze; preserve procedural evaluator targets through pose ownership." — bearing: constrains
+
+The two-attempt 1s/4s policy from e20a7752f1e is superseded by Owner-confirmed
+(6546); the healthy-default-versus-primary-recovery distinction remains relevant.
+The static-authority and opaque-origin/generation-authentication invariants remain.
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Phases 1–3: dashboard assets, frontend host/update-host/bridge, 11 locale tables, compatibility manual |
+| scope.surface | cross-module | WsCompanion.stateMachine, SandboxHost, UpdateController, stage and dump collector |
+| scope.new_public_symbol | yes | resetAndRetry on WsCompanion.stateMachine; new host/update-host accessor per (6547), (6550) |
+| scope.new_type_contract | yes | Conductor diagnostic accessor and additive stage/rig/conductor/history dump shapes in (6550) |
+| scope.test_surface | existing | frontend/src/lib/companion-state-machine/host.test.ts; internal/wsdashboard/testdata/frontend-dump.test.cjs and frontend-dump.browser.cjs under agents-plugin-tool/ |
+| complexity.reuse_points | confirmed | Existing scheduleRecovery, idleTimer scheduling, bridge stop/start, rig.debugState and dump collector |
+| complexity.side_effect_risk | high | Recovery scheduling and iframe lifetime changes affect active Worker ownership across fallback generations |
+| risk.correctness | high | Stale callbacks, watchdog clocks, rate cap and healthy replenishment interact across primary/default hosts |
+| risk.fit | moderate | Literal approved mockup and hidden-character/fdim rules constrain stage UI integration |
+| risk.test | high | Fake-clock recovery matrices plus real bridge/Worker and docked/floating visual acceptance are required |
+| risk.security_or_contract | high | Opaque-origin iframe reuse must preserve source/generation authentication; diagnostics must stay whitelisted and below 10 KB |
+
 ## Phases
 
 ### Phase 1: Recovery state machine and watchdog/RAF hardening
@@ -474,7 +602,10 @@ Rebuild the recovery core in
   stalls, adaptive startup timeouts, script fetch failures) as transient
   auto-recoverable; latch deterministic faults (syntax/load/protocol/clone/
   intent validation, `INIT_TIMEOUT_MS`, `SCRIPT_MAX_BYTES` oversize, bridge
-  unavailable, script-requested `state?.fallback`) as manual-only per (6546).
+  unavailable, default-conductor script-requested `state?.fallback` in
+  `defaultMode`) as manual-only per (6546). Preserve primary-script fallback
+  as a reversible temporary handoff to the default conductor, outside the
+  fault-recovery budget; next clean primary output reclaims authority.
 - Backoff `[1000, 4000, 15000, 60000]` ms, rolling cap 6 automatic generations /
   10 min sliding window, 30 s healthy replenishment reset, and the 15 s-cooldown
   visibility retry from `syncVisibility()` (:197-207).
@@ -501,6 +632,8 @@ Rebuild the recovery core in
   catch-path reschedule call itself guarded.
 - TS/asset rebuild for every touched TS source; deterministic unit tests
   (fake-clock host/state-machine tests in the `host.test.ts` style) covering:
+  retained primary reversible handoff -> clean primary authority return without
+  fault-budget consumption, default-conductor fallback -> manual-only latch,
   strike-out reclassification, backoff sequence + 6/10 min cap, 30 s healthy
   reset, 15 s visibility retry (including the incident shape: exhausted budget
   then visibility return), deterministic-fault latch immunity to visibility
@@ -524,7 +657,7 @@ surface (`.ws-companion`, `dashboard-companion.css`), wired to the Phase 1
   locked.
 - Placement/geometry literally per (6552): 26 px frosted pill, docked in the
   rail slot bottom-left with the `>= 58px` left clamp clearing
-  `.ws-companion-dock` gear/remote buttons, shortened label at `<= 220px`
+  `.ws-companion-dock` gear/remote buttons, shortened label at `<= 230px`
   rail width, bottom-center in floating mode; busy state pulses the dot and
   shows the retrying label until the state machine settles, then the pill
   leaves (`.leaving` transition).
@@ -546,11 +679,11 @@ surface (`.ws-companion`, `dashboard-companion.css`), wired to the Phase 1
 Verification: targeted browser tests (`-tags browser -run` scoped to the
 companion stage/state-machine tests only) for pill visibility matrix
 (normal / auto-recovering / transient-exhausted / deterministic latch /
-hidden-character / fdim), docked 220 px and 240 px widths with hover controls
+hidden-character / fdim), docked 220, 230, 231, and 240 px widths with hover controls
 and unread bubble, floating mode, and click -> `resetAndRetry` -> settled
 recovery; plus a side-by-side visual capture comparison against
 `ai-docs/assets/mockups/261222/companion-recovery-pill/index.html` (6548) —
-live capture at 220 px and 240 px docked (hover controls + unread bubble shown)
+live capture at 220, 230, 231, and 240 px docked (hover controls + unread bubble shown)
 and floating mode beside the mockup's Variant A scenes.
 
 ### Phase 3: Frontend dump diagnostics enrichment
