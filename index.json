@@ -409,17 +409,7 @@
       "registered_at": "2026-12-18T06:30:27Z"
     },
     "261218-feat-session-launch-mode-pin-and-forced-rotation-banner": {
-      "registered_at": "2026-12-18T06:30:51Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-22T15:12:36Z",
-        "impl": {
-          "branch": "impl/develop/sushi-decal-dried"
-        }
-      }
+      "registered_at": "2026-12-18T06:30:51Z"
     },
     "261218-feat-workflow-mode-page0-tutorial-hub-settings-and-tier-ui": {
       "registered_at": "2026-12-18T06:30:57Z"
