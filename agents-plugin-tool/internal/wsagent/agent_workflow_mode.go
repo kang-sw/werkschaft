@@ -21,6 +21,18 @@ import (
 // reader available, resolution simply continues without that layer
 // instead of failing the listing.
 //
+// A caller carrying a captured workflow-mode pin keeps that mode for
+// discovery: the MCP layer stamps every agent caller with its
+// connection's immutable captured mode (`ParentWorkflowMode`), and later
+// config edits must not change a live session's tier view while its
+// manual, tools, and worker policy stay pinned. Any registered mode
+// counts here, wsflow included — a pin is a capture, not a restriction
+// (deny-only normalization stays in effectiveParentWorkflowMode). A
+// hiding restriction recorded on the caller's holder record likewise
+// wins over live resolution. Only a caller with neither (an older
+// worker, a direct Runner call) falls through to the live walk below,
+// which keeps the session-reader fallback chain Child 3 shipped.
+//
 // The plain-folder probe runs only when the preliminary mode could fall
 // back (its spec requires Git), and only through wsstate.IsPlainFolder:
 // a read-only, cached resolution (one .git Lstat on a warm plain hit, no
@@ -32,6 +44,12 @@ import (
 // empty anchor means no workspace scope exists for this caller, which is
 // not evidence of plainness, so no probe runs.
 func (r *Runner) callerWorkflowMode(caller AgentCaller) string {
+	if _, ok := wsflowmode.Get(caller.ParentWorkflowMode); ok {
+		return string(caller.ParentWorkflowMode)
+	}
+	if id := effectiveParentWorkflowMode(caller); id != "" {
+		return string(id)
+	}
 	sessionReader, _ := r.opts.Keys.(wsconfig.SessionReader)
 	resolver := wsconfig.NewResolver(caller.Config, nil, sessionReader, nil)
 	configured, scope := "", string(wsconfig.ScopeBuiltin)
