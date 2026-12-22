@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 57802fbbb9524405
 sage-review-completeness-reviewed: 57802fbbb9524405
+completed: 2026-12-22
 ---
 
 # Playbook `modes:` Frontmatter Metadata, Shared Playbook Generalization, Lightweight File-Edit Worker, and Tier Routing API Exposure
@@ -143,3 +144,27 @@ This ticket adds T0-compatible block-list YAML frontmatter `modes:` metadata to 
 **Verification boundary:**
 - `go -C agents-plugin-tool test ./internal/wsrsrc ./internal/wsconfig ./internal/mcp ./internal/wsagent ./internal/wsdashboard ./internal/wstestutil` (including `TestShippedManifestUpToDate`, `TestTierRoles*`, `TestPackagedTierGroup*`, `TestLegacyBundleNamedAfterNewRole`, `TestWhiteboardExecutorPreservesStoredRoutes`, `TestWhiteboardExecutorProjectPointers`, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`).
 - Run `agents-plugin-wsflow/tests/test_wsflow_skill_bundle.py` and verify `git diff` confirms `rsrc/manifest.json` stays `schema_version: 1`, zero `<!-- ws:playbook-meta -->` or `agent.tier_routing` schema changes occurred, and the parameterized compatibility tests keep every pre-existing executor case passing ((5570)).
+
+### Result (2a78a476a6) - 2026-12-22
+
+Implemented the complete phase in seven commits (`62edfe952a696d676bf7c772d9eb9507673b0694..2a78a476a619f0e4a5f6c978f528a978ea3a35da`). Added validated block-list mode metadata with the legacy `wsflow` default, defensive copies through the existing role/graph carriers, additive dashboard/agent discovery metadata, and caller-mode filtering of packaged role offers. Full graphs and explicit/stored route resolution remain available across mode changes; persisted routing schema is unchanged. Tagged the 12 shared/internal playbooks, generalized shared reader/operations guidance, and shipped the bounded `file-editor` delegate with after-bundle compatibility, guarded old-reader references, manifest entries, goldens, and generated metadata.
+
+Decisions:
+- The existing shared after-bundle missing-target guard was already refactored on the base; registered `file-editor` there rather than recreating the retired executor-only helper. Inventory counts include the MCP-only synthetic `decision` role (35 resource roles; 36 MCP roles).
+- The lead explicitly approved `file-editor` as `role: delegate`, using the same bounded permission/profile path as prose-writer; it remains unable to delegate. Safety tests cover both modes, live toggles, default/read-only, workdir-write, inherited full, parent ceilings, credential/tool scope, and independent file-write permission observations. The latter compose the real FileWriteSession permission fixture with actual spawn/profile checks because the fake hosted runner lacks a live daemon conversation binding.
+- Compatibility is T0; scenario Row 72 records old/new readers and writers. Manifest schema stays 1, strict identity markers stay unchanged, and mode metadata is not persisted in `agent.tier_routing`. The shared Spawning helpers seam remains order-independent with Child 2.
+
+Verification (all listed passing checks exited 0; 0 warnings):
+- `go generate ./...`, `go vet ./...`, and `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`.
+- `python3 -m unittest discover agents-plugin-wsflow/tests`: 272 tests, 5 existing platform/fixture-gated skips; 8 expected negative-fixture launcher diagnostics, no warnings.
+- MCP catalog/golden/return-shape/Code Mode parity checks: pass; full-lead brief catalog **31,972 / 32,000 bytes**, 28 bytes spare.
+- Focused short `-race` checks across `wsrsrc`, `wsconfig`, `wsagent`, `mcp`, and `wsdashboard` covering modes, live caller mode, file-editor authority, inventory, packaged groups, and preserved legacy references.
+- Unfiltered `-short` suites for `wsrsrc`, `wsconfig`, `wsagent`, `wstestutil`, and `wsdashboard`: pass, including `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`.
+- MCP unfiltered `-short` run `exec_virtuous-cheddar-headsman`: package-wide 10-minute timeout while tests continued progressing (active test only 2 seconds); no assertion failure before timeout. Retry `exec_sprint-stark-superhero` with `-parallel=8 -timeout=20m` completed in 936 seconds with the sole known pre-existing failure `TestCodeModeCatalogVisibilityParityAndMemoryCache`: process-global counter observed 3 unrelated file operations. The same test passed isolated `-count=3` (`exec_stunt-limit-venomous`). Lead supplied untouched-base reproduction (3/20 on `494c762a55`, dogfood batch #292/id270), and a fresh read-only source audit confirmed no new I/O on the warmed catalog-cache path (`code_mode_catalog.go:279-352`). Lead directed no unrelated cache edit or third broad retry. These failures remain explicit verification limitations.
+- `git diff --check`: pass. No UI/browser surface changed.
+
+Review: lead selected **full**. Fresh same-daemon read-only `code-review-correctness:large`, `code-review-fit:large`, `code-review-test:large`, and `code-review-performance:large` independently reviewed the exact seven-commit range above; all four verdicts clean with no findings. All four clean receipts were recorded (correctness 13:04:56Z, fit 12:57:51Z, test 12:51:36Z, performance 12:53:47Z). Every findings artifact was inspected; no reviewer emitted an escalation signal. No second round or repair was needed.
+
+Omitted: a third unfiltered MCP retry and unrelated cache changes per the lead's verified pre-existing-flake disposition; unfiltered broad race/browser suites do not match this bounded surface. Reviewers used supplied test evidence and did not duplicate suites. No unresolved implementation or review findings.
+
+Dogfood observations relayed to the lead: the known global-counter test flake; child ws/do call-shape mistakes recovered with `code` and direct ws returns; large read/grep output spooled to scratch and was read in narrowed slices; a bounded reviewer explorer failed to converge (15 minutes/186 calls), recovered through mailbox stop-and-synthesize because reviewer interruption was unavailable. The call-shape/output-budget observations did not establish a runtime defect or leave a coverage gap.

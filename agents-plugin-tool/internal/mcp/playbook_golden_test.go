@@ -185,7 +185,7 @@ func assertExploreWorkerContract(t *testing.T, body string) {
 		"Otherwise, use the full report as",
 		"your final output for automatic forwarding.",
 		"Format the report as concise English Markdown",
-		"checkout-relative `path:line`",
+		"workspace-relative `path:line`",
 		"`## Answer` and `## Evidence`", "`## Assumptions / Gaps`", "`## Omitted / Deferred`", "`## Follow-ups` only when",
 	)
 	assertLacks(t, "explore worker", body,

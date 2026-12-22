@@ -22,6 +22,7 @@ import (
 //     that exists in both the manifest and on disk.
 //     b. No undeclared variables ({{.Name}} patterns not in the variables list
 //     or ImplicitVariableNames).
+//     c. Any declared `modes:` is a block list of known workflow-mode IDs.
 //
 // Validate is used both by the CI tree check (TestValidateRealTree) and by
 // callers that want pre-flight validation before loading.
@@ -135,6 +136,9 @@ func validatePlaybookFile(root, playbookName, filePath string, manifest Manifest
 	}
 	fm, body := parseFrontmatter(string(data))
 	meta := metaFromFrontmatter(fm)
+	if err := validateFrontmatterModes(fm); err != nil {
+		return fmt.Errorf("playbook %q: %w", playbookName, err)
+	}
 
 	// 5a. All declared includes must resolve to a manifest-listed file on disk.
 	harness, profile := "", ""

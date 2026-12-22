@@ -17,6 +17,9 @@ type PlaybookTierRole struct {
 	Role        string
 	Parent      string
 	Size        string
+	// Modes is the playbook's effective workflow-mode visibility:
+	// its declared block-list modes, or ["wsflow"] when untagged.
+	Modes []string
 }
 
 // TierRoles lists the tier-role declarations of every base playbook file
@@ -42,6 +45,9 @@ func TierRoles(root fs.FS) ([]PlaybookTierRole, error) {
 		}
 		fm, _ := parseFrontmatter(string(data))
 		meta := metaFromFrontmatter(fm)
+		if err := validateFrontmatterModes(fm); err != nil {
+			return nil, fmt.Errorf("%s: %w", rel, err)
+		}
 		role := strings.TrimSpace(meta.TierRole)
 		if role == "" {
 			continue
@@ -51,7 +57,7 @@ func TierRoles(root fs.FS) ([]PlaybookTierRole, error) {
 			return nil, fmt.Errorf("tier-role %q is declared by both %s and %s", role, other, dir)
 		}
 		seen[role] = dir
-		out = append(out, PlaybookTierRole{Description: meta.Description, Playbook: dir, Role: role, Parent: parent, Size: strings.TrimSpace(meta.Tier)})
+		out = append(out, PlaybookTierRole{Description: meta.Description, Playbook: dir, Role: role, Parent: parent, Size: strings.TrimSpace(meta.Tier), Modes: meta.EffectiveModes()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Role < out[j].Role })
 	return out, nil
