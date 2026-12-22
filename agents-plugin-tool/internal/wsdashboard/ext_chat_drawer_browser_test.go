@@ -260,6 +260,7 @@ func startExtChatBrowserFixture(t *testing.T) (f *extChatBrowserFixture, base, c
 			extChatBrowserMessage(preset.id, "c", "root", 10, "Release searchable summary"),
 			extChatBrowserRecord("user", preset.id, "u1", map[string]any{"display_name": "Alice", "department": "Engineering", "org_node_ext_id": "org", "email": "alice@example.dev"}),
 			extChatBrowserRecord("org_node", preset.id, "org", map[string]any{"display_name": "Engineering", "member_count": 1}),
+			extChatBrowserRecord("org_node", preset.id, "qa", map[string]any{"parent_org_node_ext_id": "org", "display_name": "Quality", "member_count": 0}),
 		)
 	}
 	// Cached Type 5 data is resolved lazily by actual browser HTTP, never upstream.

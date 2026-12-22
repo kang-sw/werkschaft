@@ -30,7 +30,9 @@ class Emitter {
 
 class FakeNode extends Emitter {
   children: FakeNode[] = []; parent: FakeNode | null = null; dataset: Record<string, string> = {}; attributes = new Map<string, string>();
-  className = ''; id = ''; text = ''; value = ''; hidden = false; disabled = false; inert = false; scroll = 0; scrollHeight = 500; width = 780;
+  // Every node whose attributes, children or text were written.
+  static writes: FakeNode[] = [];
+  className = ''; id = ''; text = ''; value = ''; hidden = false; off = false; inert = false; scroll = 0; scrollHeight = 500; width = 780;
   onclick: (() => void) | null = null; onclose: (() => void) | null = null; readonly tag: string; readonly nodeType = 1;
   readonly style = { display: '', values: new Map<string, string>(), setProperty(name: string, value: string): void { this.values.set(name, value); } };
   readonly classList = {
@@ -38,6 +40,9 @@ class FakeNode extends Emitter {
     remove: (...names: string[]): void => { this.className = this.className.split(' ').filter(name => !names.includes(name)).join(' '); },
   };
   constructor(tag: string, text = '') { super(); this.tag = tag; this.text = text; }
+  // Chromium moves focus off a control that becomes disabled.
+  get disabled(): boolean { return this.off; }
+  set disabled(off: boolean) { this.off = off; if (off) this.blur(); }
   get ownerDocument(): FakeDocument { return doc; }
   get isConnected(): boolean { let n: FakeNode = this; while (n.parent) n = n.parent; return n === html; }
   get parentElement(): FakeNode | null { return this.parent; }
@@ -47,7 +52,7 @@ class FakeNode extends Emitter {
   get childElementCount(): number { return this.children.length; }
   get nextElementSibling(): FakeNode | null { return this.parent?.children[this.parent.children.indexOf(this) + 1] ?? null; }
   get textContent(): string { return this.text + this.children.map(n => n.textContent).join(''); }
-  set textContent(text: string) { this.replaceChildren(); this.text = text; }
+  set textContent(text: string) { this.replaceChildren(); if (text) FakeNode.writes.push(this); this.text = text; }
   // A detached element has no scroll offset, and detaching resets it.
   get scrollTop(): number { return this.isConnected ? this.scroll : 0; }
   set scrollTop(top: number) { if (this.isConnected) this.scroll = top; }
@@ -55,11 +60,11 @@ class FakeNode extends Emitter {
   contains(node: FakeNode | null): boolean { for (let n = node; n; n = n.parent) if (n === this) return true; return false; }
   detach(): void {
     if (!this.parent) return;
-    if (this.contains(doc.activeElement)) doc.activeElement = body;
+    FakeNode.writes.push(this.parent); if (this.contains(doc.activeElement)) doc.activeElement = body;
     this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; for (const n of this.all()) n.scroll = 0;
   }
   insertBefore(node: FakeNode, before: FakeNode | null): void {
-    node.detach(); node.parent = this; const at = before ? this.children.indexOf(before) : -1;
+    FakeNode.writes.push(this); node.detach(); node.parent = this; const at = before ? this.children.indexOf(before) : -1;
     if (at < 0) this.children.push(node); else this.children.splice(at, 0, node);
   }
   append(...nodes: FakeNode[]): void { for (const node of nodes) this.insertBefore(node, null); }
@@ -68,7 +73,7 @@ class FakeNode extends Emitter {
   replaceChildren(...nodes: FakeNode[]): void { for (const node of [...this.children]) node.detach(); this.text = ''; this.append(...nodes); }
   replaceWith(node: FakeNode): void { const { parent } = this, next = this.nextElementSibling; this.detach(); parent!.insertBefore(node, next); }
   remove(): void { this.detach(); }
-  setAttribute(name: string, value: string): void { this.attributes.set(name, value); }
+  setAttribute(name: string, value: string): void { FakeNode.writes.push(this); this.attributes.set(name, value); }
   getAttribute(name: string): string | null { return this.attributes.get(name) ?? null; }
   hasAttribute(name: string): boolean { return this.attributes.has(name); }
   removeAttribute(name: string): void { this.attributes.delete(name); }
@@ -104,6 +109,7 @@ class FakeNode extends Emitter {
 const html = new FakeNode('html'), body = new FakeNode('body'); html.append(body);
 class FakeDocument extends Emitter {
   readonly documentElement = html; readonly body = body; activeElement: FakeNode = body; hidden = false;
+  hasFocus(): boolean { return true; }
   createElement(tag: string): FakeNode { return new FakeNode(tag); }
   createElementNS(_: string, tag: string): FakeNode { return new FakeNode(tag); }
   createTextNode(text: string): FakeNode { return new FakeNode('text', text); }
@@ -168,7 +174,7 @@ type Mutation = Parameters<GlobalDockingBridge['post']>[0];
 // The gallery around the core: page shells, a catalog and the page picker.
 function gallery(saved: Panel[]) {
   const shells = new Map<string, FakeNode>(), pickers = new Map<string, { label: string; kind: string }>(), writes: Mutation[] = [], kinds: string[] = [];
-  const state = { active: null as string | null, panels: [] as Panel[], rev: -1, writable: true };
+  const state = { active: null as string | null, panels: [] as Panel[], rev: -1, writable: true, gate: Promise.resolve() };
   let server = structuredClone(saved), rev = 0;
   win.WsGalLaunch = { register: (entry: { id: string; label: string; kind: string }) => { pickers.set(entry.id, entry); }, unregister: (id: string) => { pickers.delete(id); } };
   const drop = (id: string): void => { shells.get(id)?.remove(); shells.delete(id); if (state.active === id) state.active = null; };
@@ -183,7 +189,7 @@ function gallery(saved: Panel[]) {
     rev: () => state.rev, panels: () => state.panels, body: id => (shells.get(id) ?? null) as unknown as HTMLElement | null,
     placeholder(id) { shells.get(id)!.replaceChildren(new FakeNode('unavailable')); }, apply,
     async post(payload) {
-      const change = structuredClone(payload); writes.push(change); let panel: Panel | undefined;
+      const change = structuredClone(payload); writes.push(change); await state.gate; let panel: Panel | undefined;
       if (change.action === 'add') { panel = { id: change.id!, kind: change.kind, data: change.data, ...(change.title ? { title: change.title } : {}) }; server.push(panel); }
       else if (change.action === 'remove') server = server.filter(p => p.id !== change.id);
       return { rev: ++rev, panels: structuredClone(server), ok: true, writable: true, ...(panel ? { panel } : {}) };
@@ -214,6 +220,7 @@ async function fixture(t: TestContext, options: Options = {}) {
     if (method === 'POST' && path.endsWith('/messages')) {
       const sent = { ...message('sent', 99), client_msg_id: (JSON.parse(String(body)) as { client_msg_id: string }).client_msg_id }; net.messages.a!.push(sent); return { message: sent };
     }
+    if (path.endsWith('/open-dm')) { net.rooms = [...net.rooms, room('new-dm')]; return { conversation: { conv_id: 'new-dm' } }; }
     if (path.endsWith('/drawers')) return { drawers: net.drawers, available_plugins: net.plugins };
     if (path.endsWith('/workspaces')) return { workspaces: net.workspaces, capabilities: net.plugins[0]?.capabilities ?? [], limits: net.limits, status: 'running', auth_state: 'connected' };
     if (path.includes('/conversations?')) return { conversations: net.rooms };
@@ -416,6 +423,89 @@ test('stale answers never reach a newer view', async t => {
   f.net.hold = '/drawers'; f.net.drawers = [drawer('d1'), drawer('old')]; const first = f.hub.reload(); await drain(); f.net.drawers = [drawer('d1'), drawer('new')]; const second = f.hub.reload(); await drain();
   f.net.held[1]!.release(); await drain(); assert(f.handle('new')); f.net.held[0]!.release(); await Promise.all([first, second]);
   assert(f.handle('new')); assert.equal(f.handle('old'), null);
+});
+
+const dmPlugin = (): Plugin => plugin({ capabilities: ['chat', 'dm', 'send', 'user_directory', 'open_dm'] });
+const selected = (c: TargetController): string => (c.views.get('chat') as ChatView).selected;
+
+for (const order of [[0, 1], [1, 0]]) test('an opened direct message survives overlapping room reads answered in order ' + order.join(), async t => {
+  const f = await fixture(t, { plugins: [dmPlugin()] }), c = await f.open('d1'); c.showTab('contacts'); await drain();
+  f.net.hold = '/conversations?'; void c.openDM(['alice']); await drain();
+  f.events.send('conversation.updated', { workspace_id: 'w' }); await drain(); assert.equal(f.net.held.length, 2, 'the event read supersedes the first');
+  f.net.held[order[0]!]!.release(); await drain();
+  assert.equal(selected(c), order[0] ? 'new-dm' : 'a', 'a superseded list never selects a room'); assert.equal(c.tab, order[0] ? 'chat' : 'contacts');
+  f.net.held[order[1]!]!.release(); await drain();
+  assert.equal(c.tab, 'chat'); assert.equal(selected(c), 'new-dm'); assert.equal(c.opening, ''); assert.equal(f.count('/b/messages'), 0);
+});
+
+test('a failed superseded room read does not fail the direct message', async t => {
+  const f = await fixture(t, { plugins: [dmPlugin()] }), c = await f.open('d1'), read = c.readRooms.bind(c); let fail!: (error: Error) => void, first = true;
+  c.readRooms = () => { const run = read(); if (!first) return run; first = false; return new Promise((_, reject) => { fail = reject; }); };
+  void c.openDM(['alice']); await drain(); f.net.hold = '/conversations?'; void c.loadRooms(); await drain();
+  fail(new Error('late')); await drain(); assert.equal(c.error.textContent, ''); assert.equal(selected(c), 'a');
+  f.net.held[0]!.release(); await drain(); assert.equal(selected(c), 'new-dm');
+});
+
+test('a direct message opened while hidden waits for the view to be shown', async t => {
+  const f = await fixture(t, { plugins: [dmPlugin()] }), c = await f.open('d1');
+  for (const hold of ['/open-dm', '/conversations?']) {
+    (c.views.get('chat') as ChatView).pick('a'); await drain(); f.net.hold = hold; f.net.held = []; void c.openDM(['alice']); await drain();
+    doc.hidden = true; doc.emit('visibilitychange'); FakeNode.writes = []; const before = f.net.calls.length;
+    f.net.hold = ''; f.net.held[0]!.release(); await drain();
+    assert.equal(f.net.calls.length, before); assert.equal(selected(c), 'a'); assert(!FakeNode.writes.some(n => node(c.root).contains(n)), 'hidden results leave the DOM alone');
+    doc.hidden = false; doc.emit('visibilitychange'); await f.layout(c); assert.equal(selected(c), 'new-dm');
+  }
+});
+
+test('a direct message opened before a workspace switch is dropped', async t => {
+  const f = await fixture(t, { plugins: [dmPlugin()], drawers: [drawer('d1', { workspace_ext_id: '' })] }); f.net.workspaces.push({ workspace_ext_id: 'x', display_name: 'X' });
+  const c = await f.open('d1'); f.net.hold = '/conversations?'; void c.openDM(['alice']); await drain(); f.net.hold = '';
+  c.selectWorkspace('x'); await drain(); f.net.held[0]!.release(); await drain(); assert.equal(c.workspace, 'x'); assert.equal(selected(c), 'a'); assert.equal(c.opening, '');
+});
+
+test('Dock and Float keep focus through the pending write and ignore a second press', async t => {
+  const f = await fixture(t), c = await f.open('d1'), root = node(c.root);
+  for (const [name, host] of [['dock', 'global'], ['float', 'drawer']] as const) {
+    let open!: () => void; f.cards.state.gate = new Promise(resolve => { open = resolve; }); const before = f.cards.writes.length;
+    const button = root.querySelector('.ec-' + name)!; button.focus(); press(button); press(button); await drain();
+    assert.equal(f.cards.writes.length, before + 1);
+    if (name === 'dock') {
+      assert.equal(doc.activeElement, button); assert.equal(button.getAttribute('aria-disabled'), 'true');
+      // A label change during the write must not replace the focused button.
+      f.net.drawers = [drawer('d1', { label: 'renamed' })]; f.events.send('drawer.changed'); await drain(); assert.equal(doc.activeElement, button);
+    }
+    open(); await drain(); assert.equal(root.dataset.host, host); assert.equal(doc.activeElement, root, name + ' returns lost focus to the view'); await f.layout(c);
+    assert.equal(root.querySelector('.ec-title')!.textContent, 'renamed');
+  }
+});
+
+test('focus lost by a Dock returns once its card becomes active, unless the user moved it', async t => {
+  for (const moved of [false, true]) {
+    const f = await fixture(t), c = await f.open('d1'), root = node(c.root), grant = c.setGranted.bind(c); let late: (() => void) | undefined;
+    c.setGranted = granted => { if (granted) late = () => grant(true); else grant(false); };
+    const button = root.querySelector('.ec-dock')!, other = new FakeNode('button'); body.append(other); button.focus(); press(button); await drain();
+    assert.equal(root.dataset.host, 'global'); assert(!c.active); assert.equal(doc.activeElement, body);
+    if (moved) other.focus(); assert(late); late(); assert.equal(doc.activeElement, moved ? other : root); other.remove(); f.hub.dispose();
+  }
+});
+
+test('a pending Dock never takes focus from a field the user moved to', async t => {
+  const f = await fixture(t), c = await f.open('d1'), button = node(c.root).querySelector('.ec-dock')!, text = node(f.chat(c).composer.text);
+  let open!: () => void; f.cards.state.gate = new Promise(resolve => { open = resolve; });
+  button.focus(); press(button); await drain(); text.focus(); open(); await drain();
+  assert.equal(doc.activeElement, text); assert.equal(node(c.root).dataset.host, 'drawer'); assert.equal(button.getAttribute('aria-disabled'), null);
+});
+
+test('a hidden card is not written to until it is shown', async t => {
+  const f = await fixture(t, { drawers: [drawer('d1'), drawer('d2')], saved: ['d1', 'd2'].map(id => ({ id: 'gp-' + id, kind: 'ext-chat', data: { drawer_id: id } })) });
+  f.cards.activate('gp-d1'); await drain(); const c = f.hub.controllers.get('d1')!, root = node(c.root); await f.layout(c);
+  const written = (): FakeNode[] => FakeNode.writes.filter(n => root.contains(n));
+  f.cards.activate('gp-d2'); await drain(); FakeNode.writes = [];
+  f.net.drawers = [drawer('d1', { label: 'renamed', unread_count: 3 }), drawer('d2')];
+  for (const kind of ['message.upsert', 'drawer.changed', 'plugin.status']) { f.events.send(kind, { conversation_ext_id: 'a' }); await drain(); }
+  assert.deepEqual(written(), []);
+  f.cards.activate('gp-d1'); await f.layout(c); assert.equal(root.getAttribute('aria-label'), 'renamed'); assert.equal(root.querySelector('.ec-title')!.textContent, 'renamed');
+  FakeNode.writes = []; c.update({ ...c.drawer }); assert.deepEqual(written(), [], 'an unchanged drawer writes nothing');
 });
 
 test('dormant targets are bounded but drafts never count against the bound', async t => {

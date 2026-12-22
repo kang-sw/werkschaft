@@ -51,7 +51,8 @@ const dom = { body, activeElement: body as Node | null, hidden: false, createEle
 const timers = new Map<number, () => void>(); let timerID = 0;
 const runTimers = (): void => { for (const [id, run] of [...timers]) { timers.delete(id); run(); } };
 const win = { wsT: (k: string) => k, setTimeout: (run: () => void) => { timers.set(++timerID, run); return timerID; }, clearTimeout: (id: number) => { timers.delete(id); }, WsHoldConfirm: { attach: (n: Node, o: { onConfirm(): void }) => { n.onclick = () => o.onConfirm(); } } };
-for (const [name, value] of Object.entries({ document: dom, window: win, HTMLElement: Node })) Object.defineProperty(globalThis, name, { value, configurable: true });
+const getComputedStyle = (): object => ({ overflow: 'visible' });
+for (const [name, value] of Object.entries({ document: dom, window: win, HTMLElement: Node, getComputedStyle })) Object.defineProperty(globalThis, name, { value, configurable: true });
 
 const node = (value: unknown): Node => value as Node;
 const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve));

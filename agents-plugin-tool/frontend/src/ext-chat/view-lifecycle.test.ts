@@ -53,7 +53,8 @@ const dom={body,activeElement:body as Node|null,hidden:false,createElement:(tag:
 const timers=new Map<number,()=>void>();let timerID=0;
 const runTimers=():void=>{for(const [id,run] of [...timers]){timers.delete(id);run();}};
 const win={wsT:(k:string)=>k,setTimeout:(run:()=>void)=>{timers.set(++timerID,run);return timerID;},clearTimeout:(id:number)=>{timers.delete(id);},WsHoldConfirm:{attach:(n:Node,o:{onConfirm():void})=>{n.onclick=()=>o.onConfirm();}}};
-for(const [name,value] of Object.entries({document:dom,window:win,HTMLElement:Node}))Object.defineProperty(globalThis,name,{value,configurable:true});
+const getComputedStyle=(n:Node):object=>({overflow:n.style.overflow || 'visible'});
+for(const [name,value] of Object.entries({document:dom,window:win,HTMLElement:Node,getComputedStyle}))Object.defineProperty(globalThis,name,{value,configurable:true});
 
 const node=(value:unknown):Node=>value as Node;
 const element=(value:Node):HTMLElement=>value as unknown as HTMLElement;
@@ -190,6 +191,18 @@ test('mail reads only a body that is on screen and uncovered',async()=>{
   reader.box=shown;const cover=detailPanel(element(f.sheet),'cover');await pane.markVisible();assert.equal(f.count('mark-read'),0,'covered');
   cover.close();f.view.setActive(false);await pane.markVisible();assert.equal(f.count('mark-read'),0,'suspended');
   f.view.setActive(true);await tick();await pane.markVisible();assert.equal(f.count('mark-read'),1);
+});
+
+test('mail scrolled out of a narrow card sideways stays unread until its body is reached',async()=>{
+  const f=await mail({inbox:[message('one',10)]},[folder('inbox')]),pane=f.view.pane!,content=node(f.view.host);
+  const at=(left:number):void=>{for(const n of [node(pane.reader),node(pane.mailBody)])n.box={top:0,bottom:100,left,right:left+80};};
+  content.style.overflow='auto hidden';content.box={top:0,bottom:100,left:0,right:60};
+  at(60);await pane.markVisible();assert.equal(f.count('mark-read'),0,'past the right edge of the scroller');
+  at(-80);await pane.markVisible();assert.equal(f.count('mark-read'),0,'past the left edge');
+  content.style.overflow='visible';content.box={top:0,bottom:100,left:0,right:0};at(100);
+  await pane.markVisible();assert.equal(f.count('mark-read'),0,'outside the card itself');
+  at(20);node(pane.mailBody).box={top:0,bottom:100,left:100,right:180};await pane.markVisible();assert.equal(f.count('mark-read'),0,'outside the reader');
+  at(20);await pane.markVisible();assert.equal(f.count('mark-read'),1,'a box that does not clip hides nothing');
 });
 
 test('mail metadata is a draft and an acknowledged send clears it without moving focus',async()=>{

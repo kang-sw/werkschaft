@@ -69,7 +69,13 @@ export class TargetController implements DockHandle {
   host: ExtHost | null = null; leased = false; granted = false; active = false; loaded = false; running = false; disposed = false;
   width = 0; signature = ''; headerSignature = ''; navSignature = '';
   // Every async result checks the epoch: it changes when the views it was for go away.
-  epoch = 0; generation = 0; roomGeneration = 0; loading = false;
+  epoch = 0; generation = 0; roomGeneration = 0; loading = false; roomRead: Promise<void> = Promise.resolve();
+  // A direct message the server opened, waiting for a list that has it and for this view to be shown.
+  opening = '';
+  // A Dock or Float is in flight. Its focused button must stay in place.
+  moving = false;
+  // The move replaced its focused button, leaving focus on nothing.
+  stranded = false;
   needs = noNeeds(); size: ResizeObserver | null = null;
   readonly ephemeral = new Map<string, { text: string; expires: number; room: string }>(); ephemeralTimer = 0;
 
@@ -109,7 +115,7 @@ export class TargetController implements DockHandle {
     const active = !this.disposed && this.leased && !!this.host && this.hub.pageVisible;
     if (active === this.active) return;
     this.active = active;
-    if (active) this.observe(); else this.suspend();
+    if (active) { this.syncDrawer(); this.recoverFocus(); this.observe(); } else this.suspend();
   }
   // The first size arrives with the first layout, so Chat knows whether its
   // timeline is on screen before it loads or reads anything.
@@ -139,7 +145,7 @@ export class TargetController implements DockHandle {
     void this.flush();
   }
   suspend(): void {
-    this.running = false; this.size?.disconnect(); this.size = null; window.clearTimeout(this.ephemeralTimer);
+    this.running = this.stranded = false; this.size?.disconnect(); this.size = null; window.clearTimeout(this.ephemeralTimer);
     this.views.get(this.tab)?.setActive(false);
     if (this.loading) { this.generation++; this.loading = false; this.needs.runtime = true; }
   }
@@ -152,7 +158,7 @@ export class TargetController implements DockHandle {
     this.setLease(false);
     const focused = document.activeElement; // Blurring first ends an IME composition cleanly.
     if (focused instanceof HTMLElement && this.root.contains(focused)) focused.blur();
-    this.retireViews(); this.epoch++; this.generation++; this.loaded = false; this.loading = false; this.signature = '';
+    this.retireViews(); this.epoch++; this.generation++; this.loaded = false; this.loading = false; this.signature = this.opening = '';
     this.runtime = null; this.rooms = []; this.needs = noNeeds(); this.width = 0; this.navSignature = this.headerSignature = '';
     this.error.textContent = ''; this.header.replaceChildren(); this.main.replaceChildren();
   }
@@ -196,8 +202,15 @@ export class TargetController implements DockHandle {
 
   // --- data --------------------------------------------------------------------
   update(drawer: Drawer): void {
-    this.drawer = drawer; this.root.setAttribute('aria-label', drawer.label || tr("js.extchat.client"));
-    if (this.loaded) this.renderHeader();
+    this.drawer = drawer; this.syncDrawer();
+  }
+  // Hidden views catch up when shown. During a move the header has to wait:
+  // replacing the focused button would cancel the move.
+  syncDrawer(): void {
+    if (!this.active || this.moving) return;
+    const label = this.drawer.label || tr("js.extchat.client");
+    if (this.root.getAttribute('aria-label') !== label) this.root.setAttribute('aria-label', label);
+    this.renderHeader();
   }
   invalidate(kind?: string, event?: LiveEvent): void {
     if (!this.host) return;
@@ -207,13 +220,16 @@ export class TargetController implements DockHandle {
   }
   async flush(): Promise<void> {
     if (!this.active || !this.running || !this.loaded) return;
-    const { runtime, rooms, messages, proposals } = this.needs, before = this.views.get(this.tab); this.needs = noNeeds();
+    const { runtime, rooms, messages, proposals } = this.needs, before = this.views.get(this.tab), { opening } = this; this.needs = noNeeds();
     try {
-      if (runtime) await this.load(); else if (rooms) await this.loadRooms();
+      if (runtime) await this.load();
+      // Only a list requested after the message was opened is sure to have it.
+      if (opening || (rooms && !runtime)) await this.loadRooms();
+      if (opening && opening === this.opening && this.active && this.running) { this.showOpened(); return; }
       const view = this.views.get(this.tab);
       if (!this.active || !roomView(view) || view !== before) return;
       if (messages) view.refresh(); else if (proposals) void view.pane?.proposals();
-    } catch (e) { report(e, this.error); }
+    } catch (e) { if (opening) this.opening = ''; report(e, this.error); }
   }
   reason(runtime: Runtime): string {
     const { drawer } = this, plugin = this.hub.plugins().find(p => p.plugin_id === drawer.plugin_id);
@@ -238,7 +254,7 @@ export class TargetController implements DockHandle {
       if (!drawer.workspace_ext_id && !runtime.workspaces.some(w => w.workspace_ext_id === this.workspace)) this.workspace = runtime.workspaces[0]?.workspace_ext_id || '';
       const reason = this.reason(runtime);
       if (reason) { this.loaded = true; this.showUnavailable(reason); return; }
-      this.renderHeader();
+      this.syncDrawer();
       const signature = JSON.stringify([this.workspace, [...this.caps].sort(), runtime.limits]);
       if (signature !== this.signature) { this.retireViews(); this.signature = signature; }
       if (!tabs(this.caps).includes(this.tab)) this.tab = tabs(this.caps)[0]!;
@@ -250,10 +266,22 @@ export class TargetController implements DockHandle {
       report(e, this.error); this.loaded = true; if (!this.views.size) this.showUnavailable("js.extchat.unavailable");
     } finally { if (gen === this.generation) this.loading = false; }
   }
+  // Overlapping reads settle together on the newest list, so whoever waits
+  // here never continues with rooms older than its own request.
   async loadRooms(): Promise<void> {
+    const { epoch } = this; let read = this.readRooms(); this.roomRead = read;
+    for (;;) {
+      try { await read; } catch (e) { if (epoch === this.epoch && read === this.roomRead) throw e; }
+      if (epoch !== this.epoch || read === this.roomRead) return;
+      read = this.roomRead;
+    }
+  }
+  async readRooms(): Promise<void> {
     const { api } = this.hub, { epoch, workspace } = this, gen = ++this.roomGeneration;
     const result = await api.call<{ conversations: Conversation[] }>(api.plugin(this.drawer.plugin_id) + '/conversations' + query({ workspace_id: workspace }));
     if (epoch !== this.epoch || workspace !== this.workspace || gen !== this.roomGeneration) return;
+    // Hidden while reading: leave the DOM alone and read again when shown.
+    if (!this.active) { this.needs.rooms = true; return; }
     this.rooms = result.conversations || [];
     for (const view of this.views.values()) if (roomView(view)) view.update(this.rooms);
   }
@@ -269,7 +297,7 @@ export class TargetController implements DockHandle {
   selectWorkspace(workspace: string): void {
     if (workspace === this.workspace) return;
     this.retireViews(); this.hub.releaseDirectory(this.drawer.plugin_id, this.workspace, this);
-    this.epoch++; this.workspace = workspace; this.signature = ''; void this.start();
+    this.epoch++; this.workspace = workspace; this.signature = this.opening = ''; void this.start();
   }
 
   // --- rendering ---------------------------------------------------------------
@@ -297,8 +325,23 @@ export class TargetController implements DockHandle {
     if (!docked) this.header.append(button(tr("js.extchat.close"), () => this.hub.close(this), 'ec-close'));
   }
   moveButton(name: 'dock' | 'float', key: string, move: () => Promise<unknown>): HTMLButtonElement {
-    const b = button('', () => { b.disabled = true; void move().finally(() => { b.disabled = false; }); }, 'ec-button ec-' + name);
+    // Native disabling would blur the button, and the core drops a move whose
+    // focus went away.
+    const b = button('', () => {
+      if (this.moving) return;
+      this.moving = true; b.setAttribute('aria-disabled', 'true');
+      void move().finally(() => {
+        this.moving = false; b.removeAttribute('aria-disabled'); this.syncDrawer();
+        if (!b.isConnected) { this.stranded = true; this.recoverFocus(); }
+      });
+    }, 'ec-button ec-' + name);
     b.title = tr(key); b.setAttribute('aria-label', b.title); b.append(icon(name)); return b;
+  }
+  // A docked card can become active only after its move settled. Focus the user
+  // has put somewhere else by then stays there.
+  recoverFocus(): void {
+    if (!this.stranded || !this.active) return;
+    this.stranded = false; if (document.activeElement === document.body && document.hasFocus()) this.focus();
   }
   showTab(tab: Tab): void {
     if (!this.runtime || !tabs(this.caps).includes(tab)) return;
@@ -358,9 +401,14 @@ export class TargetController implements DockHandle {
     try {
       const result = await api.call<{ conversation: { conv_id: string } }>(api.plugin(this.drawer.plugin_id) + '/conversations/open-dm', 'POST', { workspace_id: this.workspace, ext_user_ids: ids });
       if (epoch !== this.epoch) return;
-      await this.loadRooms(); if (epoch !== this.epoch) return;
-      this.showTab('chat'); const chat = this.views.get('chat'); if (chat instanceof ChatView) chat.pick(result.conversation.conv_id);
+      this.opening = result.conversation.conv_id; await this.flush();
     } catch (e) { if (epoch === this.epoch) report(e, this.error); }
+  }
+  // A room the list does not have is never picked: that would select another one.
+  showOpened(): void {
+    const id = this.opening; this.opening = ''; if (!this.views.size) return;
+    this.showTab('chat'); const chat = this.views.get('chat');
+    if (chat instanceof ChatView && chat.rooms.some(c => c.conversation_ext_id === id)) chat.pick(id);
   }
   dialog(...content: Node[]): HTMLDialogElement {
     const dialog = el('dialog', 'ec-dialog'); dialog.append(...content); dialog.onclose = () => dialog.remove();

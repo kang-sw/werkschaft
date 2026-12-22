@@ -210,7 +210,7 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
       docking.release(id);
     }
     if (docking.register(drawer) && this.floating?.id === id && this.locals.has(this.floating)) void docking.cards.focusOrCreateGlobal(dockSpec(drawer), 'drawer');
-    this.controllers.get(id)?.renderHeader();
+    this.controllers.get(id)?.syncDrawer();
   }
   canDock(id: string): boolean { return !!this.docking?.has(id); }
   ensure(id: string): TargetController | null {

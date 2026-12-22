@@ -41,9 +41,21 @@ class MailRoom extends RoomPane {
   }
   override visibleMessage():Message|undefined{
     const message=this.rows.find(m=>m.ext_msg_id===this.selectedMessage);if(!message || this.options.thread)return;
-    const view=this.reader.getBoundingClientRect(),body=this.mailBody.getBoundingClientRect();
-    if(view.bottom<=view.top || view.right<=view.left || body.bottom<=body.top || body.bottom<=view.top || body.top>=view.bottom)return;
-    return message;
+    return this.bodyShown()?message:undefined;
+  }
+  // A narrow card scrolls sideways around the reader, so the body has to be
+  // inside every box that clips it, up to the card itself.
+  bodyShown():boolean{
+    let {left,top,right,bottom}=this.mailBody.getBoundingClientRect();
+    for(let n:HTMLElement|null=this.reader;n;n=n.parentElement){
+      const root=!!n.dataset.detailMode;
+      if(n===this.reader || root || getComputedStyle(n).overflow!=='visible'){
+        const box=n.getBoundingClientRect();left=Math.max(left,box.left);top=Math.max(top,box.top);right=Math.min(right,box.right);bottom=Math.min(bottom,box.bottom);
+      }
+      if(right<=left || bottom<=top)return false;
+      if(root)break;
+    }
+    return true;
   }
 }
 export class MailView extends PaneView<MailRoom> {
