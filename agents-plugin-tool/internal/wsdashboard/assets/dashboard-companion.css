@@ -604,7 +604,7 @@
   background: var(--wb-warn);
 }
 .ws-companion-recovery.busy .ws-companion-recovery-dot {
-  animation: ws-recovery-pulse .6s ease-in-out infinite;
+  animation: ws-recovery-pulse .6s steps(2, end) infinite;
 }
 @keyframes ws-recovery-pulse {
   50% { opacity: .3; }
@@ -657,7 +657,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .ws-companion-recovery { transition: none; }
-  .ws-companion-recovery.busy .ws-companion-recovery-dot { animation: none; }
+  .ws-companion-recovery.busy .ws-companion-recovery-dot { animation: none !important; }
 }
 
 .ws-companion-remote[aria-pressed="true"] { opacity: 1; color: var(--wb-primary); background: var(--wb-muted); }

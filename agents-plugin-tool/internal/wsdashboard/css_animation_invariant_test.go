@@ -29,10 +29,12 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wsdashboard/assets/dashboard-voice.css|[data-voice-span=\"refining\"]::after":                                                                "ws-step-rot",
 		"wsdashboard/assets/dashboard-voice.css|[data-voice-span=\"listening\"]::after":                                                               "ws-eq8",
 		"wsdashboard/assets/dashboard-board-audit.css|.board-audit[data-state=\"running\"] .li":                                                       "ws-step-rot",
-		"wsdashboard/assets/dashboard-companion-messenger.css|.ws-cm-status-dot[data-state=\"buzz\"], .ws-cm-status-dot[data-state=\"approval\"]":     "ws-wave8",
-		"wsdashboard/assets/dashboard-companion-rig-studio.css|.rs-save-pulse":                                                                        "rs-spin",
-		"wsdashboard/assets/dashboard-companion-rig-studio.css|.rs-spinner":                                                                           "rs-spin",
-		"wsdashboard/assets/dashboard-composer.css|.ibadge.busy .istop":                                                                               "ws-step-rot",
+		// Transient busy-state cue; active only while `.busy` companion recovery is running, gated off under reduced-motion.
+		"wsdashboard/assets/dashboard-companion.css|.ws-companion-recovery.busy .ws-companion-recovery-dot":                                       "ws-recovery-pulse",
+		"wsdashboard/assets/dashboard-companion-messenger.css|.ws-cm-status-dot[data-state=\"buzz\"], .ws-cm-status-dot[data-state=\"approval\"]": "ws-wave8",
+		"wsdashboard/assets/dashboard-companion-rig-studio.css|.rs-save-pulse":                                                                    "rs-spin",
+		"wsdashboard/assets/dashboard-companion-rig-studio.css|.rs-spinner":                                                                       "rs-spin",
+		"wsdashboard/assets/dashboard-composer.css|.ibadge.busy .istop":                                                                           "ws-step-rot",
 		// Active background-job terminal cursor; dropped when the count returns to zero.
 		"wsdashboard/assets/dashboard-composer.css|.bgbadge.active .bg-cursor":                                                      "bg-term-cursor",
 		"wsdashboard/assets/dashboard-composer.css|.tt-cmp .d-now::before":                                                          "ws-wave8",
