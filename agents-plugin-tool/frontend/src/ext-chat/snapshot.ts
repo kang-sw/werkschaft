@@ -57,6 +57,16 @@ function composerSnapshot(pane: RoomPane): ComposerSnapshot {
   // the attempt snapshot carries them. Suppress the fields that belong to
   // that attempt so restoring does not resurrect them as a second draft,
   // while keeping anything changed afterwards (for example a fresh quote).
+  // The attempt may live on another pane (mail composed in Inbox is routed
+  // through Sent), so consult the originating composer's exact submitted
+  // values first; the per-pane attempts below stay as the same-pane path.
+  const pending = composer.pendingSubmit;
+  if (pending) {
+    if (text === pending.text) text = '';
+    if (sameFiles(files, pending.files)) files = [];
+    if (reply === pending.reply) { reply = ''; replyText = ''; }
+    for (const [key, value] of Object.entries(pending.meta)) if ((meta[key] ?? '') === value) meta[key] = '';
+  }
   if (composer.text.disabled) {
     for (const attempt of pane.attempts.values()) {
       const p = attempt.payload;

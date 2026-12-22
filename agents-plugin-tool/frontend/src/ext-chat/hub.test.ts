@@ -7,6 +7,7 @@ import type { DockKind } from '../lib/global-docking-contract.ts';
 import { ChatAPI, userDirectory } from './api.ts';
 import type { Conversation, Drawer, Message, Plugin } from './api.ts';
 import { ChatView } from './chat-view.ts';
+import { MailView } from './mail-view.ts';
 import type { RoomPane } from './chat-view.ts';
 import type { ExtDockHub } from './hub.ts';
 import type { TargetController } from './controller.ts';
@@ -218,7 +219,10 @@ async function fixture(t: TestContext, options: Options = {}) {
   const answer = (method: string, path: string, body: unknown): unknown => {
     if (method === 'DELETE') { const id = path.split('/').at(-1); net.drawers = net.drawers.filter(d => d.drawer_id !== id); return {}; }
     if (method === 'POST' && path.endsWith('/messages')) {
-      const sent = { ...message('sent', 99), client_msg_id: (JSON.parse(String(body)) as { client_msg_id: string }).client_msg_id }; net.messages.a!.push(sent); return { message: sent };
+      const conv = /conversations\/([^/]+)\/messages$/.exec(path)![1]!;
+      const payload = body instanceof FormData ? String(body.get('payload')) : String(body);
+      const sent = { ...message('sent', 99), conversation_ext_id: conv, client_msg_id: (JSON.parse(payload) as { client_msg_id: string }).client_msg_id };
+      (net.messages[conv] ??= []).push(sent); return { message: sent };
     }
     if (path.endsWith('/open-dm')) { net.rooms = [...net.rooms, room('new-dm')]; return { conversation: { conv_id: 'new-dm' } }; }
     if (path.endsWith('/drawers')) return { drawers: net.drawers, available_plugins: net.plugins };
@@ -526,6 +530,81 @@ test('a send that finishes after closing is no longer a draft', async t => {
   node(again.composer.sendButton).onclick!(); await drain(); f.hub.close(); await drain(); f.net.hold = '';
   await f.open('d1'); for (const held of f.net.held) held.release(); f.events.send('message.upsert', { conversation_ext_id: 'a' }); await drain();
   assert(!f.hub.hasUnsavedDrafts()); assert.equal(f.draft(c), ''); assert.equal(f.count('POST /plugins/p/conversations/a/messages'), 2);
+});
+
+test('a mail send composed in Inbox and routed through Sent settles clean after closing while pending', async t => {
+  const rooms = [room('inbox', { kind: 'mail_folder', folder_role: 'inbox' }), room('sent', { kind: 'mail_folder', folder_role: 'sent' })];
+  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' })], rooms });
+  f.net.messages.inbox = []; f.net.messages.sent = [];
+  const mail = (c: TargetController): MailView => c.views.get('mail') as MailView;
+  const meta = (c: TargetController, id: string): string => mail(c).panes.get(id)!.composer.metaInputs.get('subject')!.value;
+  const compose = (c: TargetController, text: string, subject: string, file: string): void => {
+    const pane = mail(c).panes.get('inbox')!;
+    pane.composer.metaInputs.get('to')!.value = 'bob@example.com';
+    pane.composer.metaInputs.get('cc')!.value = 'carol@example.com';
+    pane.composer.metaInputs.get('subject')!.value = subject;
+    pane.composer.metaInputs.get('bcc')!.value = 'dan@example.com';
+    pane.composer.metaInputs.get('in_reply_to')!.value = 'm1';
+    pane.composer.files = [new File(['x'], file)]; pane.composer.updateFiles();
+    pane.composer.text.value = text;
+  };
+  const assertInboxClean = (c: TargetController): void => {
+    const pane = mail(c).panes.get('inbox')!;
+    assert.equal(pane.composer.text.value, ''); assert.equal(pane.composer.files.length, 0);
+    for (const key of ['to', 'cc', 'subject', 'bcc', 'in_reply_to']) assert.equal(pane.composer.metaInputs.get(key)!.value, '', key);
+  };
+
+  // Close while the routed send is pending, acknowledge it, then reopen:
+  // neither the Sent attempt nor a resurrected Inbox draft may remain.
+  let c = await f.open('m1');
+  assert.equal(mail(c).selected, 'inbox');
+  compose(c, 'hello sent', 'Hi', 'note.txt');
+  f.net.hold = '/sent/messages';
+  node(mail(c).panes.get('inbox')!.composer.sendButton).onclick!(); await drain();
+  assert.equal(f.count('POST /plugins/p/conversations/sent/messages'), 1);
+  assert.equal(mail(c).selected, 'sent');
+  assert.equal(mail(c).panes.get('sent')!.attempts.size, 1);
+  assert.equal(mail(c).panes.get('inbox')!.composer.text.disabled, true);
+  assert.equal(mail(c).panes.get('inbox')!.composer.text.value, 'hello sent');
+  f.hub.close(); await drain();
+  assert(f.hub.hasUnsavedDrafts(), 'an undelivered routed send blocks leaving');
+  assert(win.ExtDockHub!.hasUnsavedDrafts(), 'the leave guard sees the pending attempt');
+  f.net.hold = ''; for (const held of f.net.held.splice(0)) held.release(); await drain();
+  assert(!f.hub.hasUnsavedDrafts(), 'ACK after closing settles the snapshot');
+  assert(!win.ExtDockHub!.hasUnsavedDrafts());
+  c = await f.open('m1'); await drain();
+  assert.equal(mail(c).panes.get('sent')!.attempts.size, 0);
+  mail(c).pick('inbox'); await drain();
+  assertInboxClean(c);
+  assert.equal(meta(c, 'inbox'), '');
+  assert(!f.hub.hasUnsavedDrafts());
+  assert.equal(f.count('POST /plugins/p/conversations/sent/messages'), 1, 'reopening resends nothing');
+
+  // Reopen before the ACK while Inbox is the visible folder: the restored
+  // Sent attempt carries the same client id and must settle in place on
+  // ACK, without picking Sent to load its echo first.
+  compose(c, 'second hello', 'Again', 'second.txt');
+  f.net.hold = '/sent/messages';
+  node(mail(c).panes.get('inbox')!.composer.sendButton).onclick!(); await drain();
+  assert.equal(f.count('POST /plugins/p/conversations/sent/messages'), 2);
+  const clientID = [...mail(c).panes.get('sent')!.attempts.keys()][0]!;
+  mail(c).pick('inbox');
+  f.hub.close(); await drain();
+  assert(f.hub.hasUnsavedDrafts());
+  f.net.hold = '/sent/messages';
+  c = await f.open('m1'); await drain();
+  assert.equal(mail(c).selected, 'inbox');
+  assert.equal(mail(c).panes.get('sent')!.attempts.size, 1, 'restored attempt is waiting on Sent');
+  assertInboxClean(c);
+  assert(f.hub.hasUnsavedDrafts(), 'still undelivered before the ACK');
+  f.net.hold = ''; for (const held of f.net.held.splice(0)) held.release(); await drain();
+  assert.equal(mail(c).selected, 'inbox', 'settled without showing Sent');
+  assert.equal(mail(c).panes.get('sent')!.attempts.size, 0);
+  assert.equal(mail(c).panes.get('sent')!.rows.some(m => m.client_msg_id === clientID && m.delivery_state !== 'committed'), false);
+  assertInboxClean(c);
+  assert(!f.hub.hasUnsavedDrafts());
+  assert(!win.ExtDockHub!.hasUnsavedDrafts());
+  assert.equal(f.count('POST /plugins/p/conversations/sent/messages'), 2);
 });
 
 test('Escape closes a visible detail before the drawer', async t => {

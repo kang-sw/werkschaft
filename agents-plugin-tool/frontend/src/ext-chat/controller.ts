@@ -177,6 +177,9 @@ export class TargetController implements DockHandle {
     for (const [old] of clean.slice(0, Math.max(0, clean.length - cleanSnapshotCap))) this.snapshots.delete(old);
   }
   // A send can finish after its view was snapshotted. It is no longer a draft.
+  // It can also finish after that snapshot was restored into a live view:
+  // the restored attempt carries the same client id, so settle it in place
+  // too, without waiting for its folder to be shown and load its echo.
   settleSnapshots(clientID: string): void {
     for (const snapshot of this.snapshots.values()) {
       for (const pane of snapshot.panes) {
@@ -185,6 +188,14 @@ export class TargetController implements DockHandle {
         pane.dirty = parts.some(part => part.composer.dirty || part.attempts.length > 0);
       }
       snapshot.dirty = snapshot.panes.some(pane => pane.dirty);
+    }
+    for (const view of this.views.values()) {
+      if (!roomView(view)) continue;
+      for (const pane of [...view.retainedPanes()]) {
+        if (!pane.attempts.delete(clientID)) continue;
+        pane.rows = pane.rows.filter(m => m.client_msg_id !== clientID || m.delivery_state === 'committed');
+        pane.render(); pane.options.settled?.();
+      }
     }
   }
   discard(): void { this.setLease(false); for (const view of this.views.values()) view.dispose(); this.views.clear(); this.snapshots.clear(); this.viewSlot.replaceChildren(); }

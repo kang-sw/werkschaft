@@ -239,6 +239,124 @@ test('mail remount restores selected message, metadata, list and reader scrolls,
   assert.equal(view2.panes.get('sent')!.suspended, true);
 });
 
+test('mail in-flight capture suppresses only exact submitted fields at the origin composer, preserving fresh edits and unrelated drafts', async () => {
+  const rows = {
+    inbox: [message('m1', 10, { conversation_ext_id: 'inbox' }), message('m2', 20, { conversation_ext_id: 'inbox', sender_ext_id: 'erin@example.com', mail_meta: { subject: 'Fresh subject', to: [] } })],
+    sent: [], archive: [],
+  };
+  const f = fixture(rows), view = new MailView(f.options(['send', 'quoted_replies', 'attachments_out'])); f.sheet.append(node(view.host));
+  view.update([folder('inbox'), folder('sent', 'sent'), folder('archive')]); await tick();
+  view.pick('archive'); await tick();
+  draft(view.pane!, 'archive draft'); view.pane!.composer.metaInputs.get('subject')!.value = 'archive subject';
+  view.pick('inbox'); await tick();
+  const inbox = view.pane!, file = fakeFile('inflight.txt');
+  inbox.composer.metaInputs.get('to')!.value = 'bob@example.com';
+  inbox.composer.metaInputs.get('cc')!.value = 'carol@example.com';
+  inbox.composer.metaInputs.get('subject')!.value = 'Hi';
+  inbox.composer.metaInputs.get('bcc')!.value = 'dan@example.com';
+  inbox.composer.metaInputs.get('in_reply_to')!.value = 'm1';
+  inbox.composer.files = [file]; inbox.composer.updateFiles(); draft(inbox, 'hello sent');
+  let releaseSend!: () => void;
+  const gate = new Promise<void>(resolve => { releaseSend = resolve; });
+  const ok = f.state.send;
+  f.state.send = async p => { await gate; return ok(p); };
+  submit(inbox); await tick();
+  const sentPane = view.panes.get('sent')!;
+  assert.equal(view.selected, 'sent', 'the send is routed through Sent');
+  assert.equal(sentPane.attempts.size, 1);
+  assert.equal(inbox.composer.text.disabled, true, 'origin composer stays disabled while pending');
+  assert.equal(inbox.composer.text.value, 'hello sent');
+  // Fresh edits started from the origin while the send is in flight.
+  inbox.composer.quote(rows.inbox[0]!);
+  inbox.composer.mailReply(rows.inbox[1]!);
+  const snap = captureView(view);
+  const inboxSnap = snap.panes.find(p => p.roomId === 'inbox')!;
+  assert.equal(inboxSnap.composer.text, '', 'submitted text belongs to the Sent attempt');
+  assert.equal(inboxSnap.composer.files.length, 0);
+  assert.equal(inboxSnap.composer.meta['cc'], ''); assert.equal(inboxSnap.composer.meta['bcc'], '');
+  assert.equal(inboxSnap.composer.meta['subject'], 'Fresh subject', 'fresh metadata edit is preserved');
+  assert.equal(inboxSnap.composer.meta['to'], 'erin@example.com');
+  assert.equal(inboxSnap.composer.meta['in_reply_to'], 'm2');
+  assert.equal(inboxSnap.composer.reply, 'm1', 'fresh quote is preserved');
+  assert.equal(inboxSnap.composer.replyText, 'm1');
+  assert.equal(inboxSnap.dirty, true, 'only because of the fresh edits');
+  const sentSnap = snap.panes.find(p => p.roomId === 'sent')!;
+  assert.equal(sentSnap.attempts.length, 1); assert.equal(sentSnap.attempts[0]!.inFlight, true);
+  assert.equal(sentSnap.attempts[0]!.payload.text_md, 'hello sent');
+  assert.equal(sentSnap.attempts[0]!.payload.mail_meta!.subject, 'Hi');
+  assert.deepEqual(sentSnap.attempts[0]!.payload.mail_meta!.to, ['bob@example.com']);
+  assert.equal(sentSnap.attempts[0]!.files[0], file);
+  const archiveSnap = snap.panes.find(p => p.roomId === 'archive')!;
+  assert.equal(archiveSnap.composer.text, 'archive draft', 'unrelated draft is untouched');
+  assert.equal(archiveSnap.composer.meta['subject'], 'archive subject');
+  releaseSend(); await tick(); await tick();
+  assert.equal(inbox.composer.text.value, ''); assert.equal(inbox.composer.files.length, 0);
+  assert.equal(inbox.composer.metaInputs.get('cc')!.value, ''); assert.equal(inbox.composer.metaInputs.get('bcc')!.value, '');
+  assert.equal(inbox.composer.metaInputs.get('subject')!.value, 'Fresh subject', 'ACK does not erase the fresh edit');
+  assert.equal(inbox.composer.reply, 'm1');
+  assert.equal(sentPane.attempts.size, 0);
+  view.dispose();
+
+  const view2 = new MailView(f.options(['send', 'quoted_replies', 'attachments_out'])); f.sheet.replaceChildren(node(view2.host));
+  view2.update([folder('inbox'), folder('sent', 'sent'), folder('archive')]);
+  restoreView(view2, snap); await tick();
+  const restoredInbox = view2.panes.get('inbox')!;
+  assert.equal(restoredInbox.composer.text.value, ''); assert.equal(restoredInbox.composer.files.length, 0);
+  assert.equal(restoredInbox.composer.metaInputs.get('subject')!.value, 'Fresh subject');
+  assert.equal(restoredInbox.composer.metaInputs.get('cc')!.value, '');
+  assert.equal(restoredInbox.composer.reply, 'm1');
+  assert.equal(view2.panes.get('archive')!.composer.text.value, 'archive draft');
+  const restoredSent = view2.panes.get('sent')!;
+  assert.equal(restoredSent.attempts.size, 1, 'the in-flight attempt is restored once, on Sent');
+  const attempt = [...restoredSent.attempts.values()][0]!; attempt.retryAt = 0;
+  await restoredSent.sendAttempt(attempt); await tick();
+  assert.equal(restoredSent.attempts.size, 0);
+  assert.equal(restoredInbox.composer.text.value, '');
+  assert.equal(restoredInbox.composer.metaInputs.get('subject')!.value, 'Fresh subject');
+});
+
+test('mail cross-folder failure leaves the Sent attempt owning the submitted values, not a second origin draft', async () => {
+  const f = fixture({ inbox: [], sent: [] }), view = new MailView(f.options(['send', 'attachments_out'])); f.sheet.append(node(view.host));
+  view.update([folder('inbox'), folder('sent', 'sent')]); await tick();
+  const inbox = view.pane!, file = fakeFile('failed.txt'), ok = f.state.send;
+  inbox.composer.metaInputs.get('to')!.value = 'bob@example.com';
+  inbox.composer.metaInputs.get('subject')!.value = 'Hi';
+  inbox.composer.files = [file]; inbox.composer.updateFiles(); draft(inbox, 'will fail');
+  f.state.send = async () => { throw new ApiError({ message: 'down', retry_after_ms: 60000 }); };
+  submit(inbox); await tick(); await tick();
+  const sentPane = view.panes.get('sent')!;
+  assert.equal(sentPane.attempts.size, 1);
+  assert.equal(inbox.composer.text.value, '', 'settled failure clears the origin into the attempt');
+  assert.equal(inbox.composer.files.length, 0);
+  assert.equal(inbox.composer.metaInputs.get('to')!.value, '');
+  assert.equal(inbox.composer.metaInputs.get('subject')!.value, '');
+  assert.equal(view.hasUnsavedDrafts(), true, 'the failed attempt still blocks leaving');
+  const id = [...sentPane.attempts.keys()][0]!;
+  const snap = captureView(view); view.dispose();
+  const inboxSnap = snap.panes.find(p => p.roomId === 'inbox')!;
+  assert.equal(inboxSnap.composer.text, ''); assert.equal(inboxSnap.composer.dirty, false);
+  assert.equal(inboxSnap.composer.meta['to'], ''); assert.equal(inboxSnap.composer.meta['subject'], '');
+  const sentSnap = snap.panes.find(p => p.roomId === 'sent')!;
+  assert.equal(sentSnap.attempts.length, 1);
+  assert.equal(sentSnap.attempts[0]!.payload.client_msg_id, id);
+  assert.equal(sentSnap.attempts[0]!.payload.text_md, 'will fail');
+  assert.equal(sentSnap.attempts[0]!.inFlight, false);
+
+  const view2 = new MailView(f.options(['send', 'attachments_out'])); f.sheet.replaceChildren(node(view2.host));
+  view2.update([folder('inbox'), folder('sent', 'sent')]);
+  restoreView(view2, snap); await tick();
+  const restoredInbox = view2.panes.get('inbox')!, restoredSent = view2.panes.get('sent')!;
+  assert.equal(restoredInbox.composer.text.value, ''); assert.equal(restoredInbox.composer.files.length, 0);
+  assert.equal(restoredInbox.composer.metaInputs.get('subject')!.value, '');
+  assert.equal(restoredSent.attempts.size, 1);
+  assert.equal(view2.hasUnsavedDrafts(), true);
+  f.state.send = ok;
+  const attempt = restoredSent.attempts.get(id)!; attempt.retryAt = 0;
+  await restoredSent.sendAttempt(attempt); await tick();
+  assert.equal(restoredSent.attempts.size, 0);
+  assert.equal(view2.hasUnsavedDrafts(), false, 'retry ACK leaves neither attempt nor resurrected draft');
+});
+
 test('a hidden mail reply target alone is not dirty and restores without phantom dirty', async () => {
   const f = fixture({ inbox: [] }), view = new MailView(f.options(['send'])); f.sheet.append(node(view.host));
   view.update([folder('inbox')]); await tick();

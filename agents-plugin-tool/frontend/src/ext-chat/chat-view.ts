@@ -10,11 +10,17 @@ import type { RoomFilter } from './state.ts';
 import type { Proposal } from './api.ts';
 
 const validationKeys: Record<string,string> = {empty:"js.extchat.empty",text_limit:"js.extchat.text_limit",count_limit:"js.extchat.count_limit",file_limit:"js.extchat.file_limit"};
+// Exact values handed to submit() by one in-flight send, kept on the
+// originating composer. A routed send (mail composed in Inbox, delivered
+// through Sent) records its attempt on another pane, so the origin is the
+// only place that still knows which visible fields it submitted.
+export interface SubmittedValues { text:string; files:File[]; reply:string; meta:Record<string,string> }
 export class Composer {
   readonly host=el('form','ec-composer'); readonly text=el('textarea','ec-compose-text');
   readonly error=el('div','ec-error'); readonly context=el('div','ec-compose-context');
   readonly filesInput=el('input'); readonly filesRow=el('div','ec-files'); readonly sendButton: HTMLButtonElement;
   files:File[]=[]; reply=''; broadcast=false; settled:()=>void=()=>{}; readonly metaInputs=new Map<string,HTMLInputElement>();
+  pendingSubmit:SubmittedValues|null=null;
   constructor(caps:ReadonlySet<string>, limits:Limits, submit:(text:string,files:File[],meta?:MailMeta)=>Promise<void>, mail=false) {
     this.text.placeholder=tr("js.extchat.compose");this.text.rows=2;this.text.setAttribute('aria-label',tr("js.extchat.compose"));
     this.context.hidden=true;
@@ -42,13 +48,15 @@ export class Composer {
       // Submission transfers a snapshot to the failed-send registry before the
       // composer is cleared. Editing a new draft cannot change an explicit retry.
       const text=this.text.value,files=[...this.files],reply=this.reply,fields=[...this.metaInputs.values()].map(input=>[input,input.value] as const);
+      const pending:SubmittedValues={text,files:[...files],reply,meta:Object.fromEntries(fields.map(([input,value])=>[input.name,value]))};
+      this.pendingSubmit=pending;
       try {
         await submit(text,files,meta);this.text.value='';this.files=[];this.updateFiles();
         // Quote and Reply stay clickable while sending. Keep what they started.
         if(this.reply===reply){this.reply='';this.context.hidden=true;}
         for(const [input,value] of fields)if(input.value===value)input.value='';
       }
-      catch(e){report(e,this.error);}finally{this.text.disabled=false;this.filesInput.disabled=false;for(const input of this.metaInputs.values())input.disabled=false;count();this.settled();}
+      catch(e){report(e,this.error);}finally{if(this.pendingSubmit===pending)this.pendingSubmit=null;this.text.disabled=false;this.filesInput.disabled=false;for(const input of this.metaInputs.values())input.disabled=false;count();this.settled();}
     };
     if (caps.has('thread_broadcast') && !mail) { const input=el('input');input.type='checkbox';input.onchange=()=>{this.broadcast=input.checked;}; tools.append(field(tr("js.extchat.broadcast"),input)); }
     this.text.oninput=count;
