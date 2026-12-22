@@ -482,3 +482,82 @@ test("wsDtf date-only kind caches per language and matches local year/month/day/
   assert.equal(ko.format(ms), label(ms, "ko"));
   assert.equal(ko.format(NaN), "");
 });
+
+// Continuation cases share the real scheduler/read-write guards and byte-cache
+// restoration fixture above; cards always retain their original entry key.
+function continuationRow(key, at, topics = ["topic-a"], stale = false) {
+  return { key, html: `<article class="wbeffects wbupdate" data-entry="e${String(key).padStart(4, "0")}" data-at="${iso(at)}"${stale ? ' data-wb-cont="1" data-wb-cont-next="1"' : ''}>${topics.map(topic => `<section class="wbupdate-topic" data-wb-topic="${topic}"><div class="wbupdate-bar"><span class="wbupdate-head"><time data-ms="${at}"></time></span><b>Label</b></div><div class="wbupdate-rows">body</div></section>`).join("")}</article>` };
+}
+const continuing = row => row.getAttribute("data-wb-cont") === "1";
+const continues = row => row.getAttribute("data-wb-cont-next") === "1";
+
+test("whiteboard same-topic initialization and prepend repair both seam sides", () => {
+  const at = day(2026,12,22);
+  const h = fixture({ rows: [continuationRow(2,at),continuationRow(3,at)] });
+  assert.equal(continuing(h.rowByKey(2)), false);
+  assert.equal(continuing(h.rowByKey(3)), true);
+  assert.equal(continues(h.rowByKey(2)), true);
+  const original = h.rowByKey(3);
+  h.merge([continuationRow(1,at)]);
+  assert.equal(continuing(h.rowByKey(2)), true, "old first row continues the prepended card");
+  assert.equal(h.rowByKey(3), original, "existing original stays mounted");
+  assert.equal(h.box.wsWBNeighbors.size,3);
+  h.ctx.convoResidencyClear();
+  assert.equal(h.box.wsWBNeighbors, undefined, "teardown drops index and DOM references");
+});
+
+test("viewer-local midnight and autonomous date writes reset both seam sides", () => {
+  const at = day(2026,12,22,23,59);
+  const h = fixture({ rows: [continuationRow(1,at),continuationRow(2,at+120000,["topic-a"],true)] });
+  assert.equal(continuing(h.rowByKey(2)),false);
+  assert.equal(continues(h.rowByKey(1)),false);
+  h.merge([continuationRow(2,at+1000)], {e0002:true});
+  assert.equal(continuing(h.rowByKey(2)),true);
+  assert.equal(continues(h.rowByKey(1)),true);
+  // Date work is an autonomous geometry-changing write, without an SSE insert.
+  const row = h.rowByKey(2);
+  row.setAttribute("data-at",iso(at+120000));
+  h.ctx.convoDateScan=true; h.ctx.queueConvoResidency(h.box); h.settle();
+  assert.equal(continuing(row),false);
+  assert.equal(continues(h.rowByKey(1)),false);
+});
+
+test("whiteboard visible breakers, multi-topic seams, and invisible runs use linked neighbors", () => {
+  const at = day(2026,12,22);
+  const rows=[continuationRow(1,at,["topic-x","topic-a"])];
+  for(let key=2;key<302;key++) rows.push({key,hidden:true,at:iso(at)});
+  rows.push(continuationRow(302,at,["topic-a","topic-b"]));
+  const h=fixture({rows,cap:1000});
+  assert.equal(continuing(h.rowByKey(302)),true);
+  assert.equal(h.box.wsWBNeighbors.size,2,"hidden records have no index slots");
+  const hidden=rows.slice(1,-1).map(r=>h.rowByKey(r.key));
+  hidden.forEach(row=>Object.defineProperty(row,"previousElementSibling",{get(){throw Error("hidden sibling walk")},configurable:true}));
+  h.ctx.convoWBPut(h.box,h.rowByKey(302));
+  assert.equal(continuing(h.rowByKey(302)),true);
+  hidden.forEach(row=>delete row.previousElementSibling);
+  h.merge([{key:200,cls:"turnline",at:iso(at)}],{e0200:true});
+  assert.equal(continuing(h.rowByKey(302)),false,"visible turn resets continuation");
+  assert.equal(continues(h.rowByKey(1)),false);
+  h.merge([continuationRow(303,at,["topic-a"])]);
+  assert.equal(continuing(h.rowByKey(303)),false,"compare last topic, never any topic");
+});
+
+test("eviction and cached restore discard stale seam flags and repair the mounted successor", () => {
+  const at=day(2026,12,22);
+  const h=fixture({rows:Array.from({length:12},(_,i)=>continuationRow(i+1,at,["topic-a"],true)),cap:4,top:800});
+  assert.ok(h.spacers().length>0);
+  for(const row of h.mounted()){
+    const before=row.previousElementSibling;
+    if(before && before.hasAttribute("data-convo-spacer")) assert.equal(continuing(row),false);
+  }
+  h.move(0);
+  for(const row of h.mounted()){
+    const before=row.previousElementSibling;
+    if(before && before.classList.contains("wbupdate")) {
+      assert.equal(continuing(row),!row.hasAttribute("data-date-sep"));
+      assert.equal(continues(before),!row.hasAttribute("data-date-sep"));
+    }
+    if(before && before.hasAttribute("data-convo-spacer")) assert.equal(continuing(row),false);
+  }
+  assert.equal(h.box.wsWBNeighbors.size,h.box.children.filter(row=>!row.hidden).length);
+});

@@ -555,3 +555,12 @@ summary.conv-row:focus-visible, .conv-row a:focus-visible, .wbupdate :is(a, summ
 #convo .centries > .sysline.boundary-badge.compaction[data-date-sep][open] {
   background-image: none;
 }
+
+/* Each ring entry keeps its own card and metadata; only the boundary joins. */
+.conv > .wbeffects.wbupdate[data-wb-cont="1"] { margin-top: 0; }
+.conv > .wbeffects.wbupdate[data-wb-cont-next="1"] { margin-bottom: 0; }
+.wbupdate[data-wb-cont="1"] > .wbupdate-topic:first-of-type { border-top-left-radius: 0; border-top-right-radius: 0; }
+.wbupdate[data-wb-cont="1"] > .wbupdate-topic:first-of-type > .wbupdate-bar { display: none; }
+.wbupdate[data-wb-cont-next="1"] > .wbupdate-topic:last-of-type { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+
+@media (scripting: enabled) { .centries[data-wb-init="1"] { visibility: hidden; } }

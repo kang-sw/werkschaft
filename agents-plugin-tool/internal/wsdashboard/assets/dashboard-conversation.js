@@ -13,6 +13,88 @@
     }
     return box.wsKeys;
   }
+  // Visible-only neighbor state. Membership uses a bounded ordered index;
+  // reconciliation reads at most the changed row and its two linked neighbors.
+  function convoWBIndex(box) {
+    if (box.wsWBNeighbors) return box.wsWBNeighbors;
+    var api = typeof WsConvDateSeparator !== "undefined" ? WsConvDateSeparator : null;
+    if (!api || !api.VisibleNeighbors) return null;
+    var index = box.wsWBNeighbors = new api.VisibleNeighbors();
+    Array.prototype.forEach.call(box.children, function (row) { convoWBStore(index, row); });
+    return index;
+  }
+  function convoWBStore(index, row, hidden) {
+    var key = row.getAttribute("data-entry");
+    if (!key) return;
+    var spacer = !!row.wsRange || row.hasAttribute("data-convo-spacer");
+    hidden = hidden === undefined ? row.hidden || row.hasAttribute("hidden") || row.style.display === "none" : hidden;
+    if (hidden && !spacer) { index.delete(key); return; }
+    var topics = row.classList.contains("wbupdate") && !spacer
+      ? Array.prototype.filter.call(row.children, function (c) { return c.classList.contains("wbupdate-topic"); }) : [];
+    index.set(key, { node: row, key: key,
+      first: topics.length ? topics[0].getAttribute("data-wb-topic") || "" : "",
+      last: topics.length ? topics[topics.length - 1].getAttribute("data-wb-topic") || "" : "" });
+  }
+  function convoWBFlag(row, attr, yes) {
+    if (yes) { if (row.getAttribute(attr) !== "1") row.setAttribute(attr, "1"); }
+    else if (row.hasAttribute(attr)) row.removeAttribute(attr);
+  }
+  function convoWBJoined(a, b) {
+    if (!(a && b && a.last && a.last === b.first) || b.node.hasAttribute("data-date-sep")) return false;
+    // Dates belong to the viewer. Prevent a provisional cross-midnight seam
+    // even on a live insertion before the scheduled date-header write.
+    var api = typeof WsConvDateSeparator !== "undefined" ? WsConvDateSeparator : null;
+    if (api && api.localDayKey) {
+      var at = api.parseTimestamp(a.node.getAttribute("data-at"));
+      var bt = api.parseTimestamp(b.node.getAttribute("data-at"));
+      if (at !== null && bt !== null && api.localDayKey(at) !== api.localDayKey(bt)) return false;
+    }
+    return true;
+  }
+  function convoWBReconcile(index, value) {
+    if (!value) return;
+    var links = index.neighbors(value.key);
+    // A prepend can demote the old first card's date header. Resolve the
+    // immediate dated boundary before history restores its reading anchor.
+    // An undated predecessor or spacer leaves ownership to the full date plan.
+    if (value.first && typeof WsDateSep !== "undefined" && WsDateSep) {
+      var ts = convoDateRowTime(value.node);
+      var previousTS = links.previous ? convoDateRowTime(links.previous.node) : null;
+      if (ts !== null && (!links.previous || previousTS !== null)) {
+        var day = WsDateSep.localDayKey(ts);
+        var plan = !links.previous || WsDateSep.localDayKey(previousTS) !== day
+          ? { day: day, label: convoDateFormat(ts) } : null;
+        if (convoDateApply(value.node, plan) && convoResidencyLedger) {
+          var resident = convoResidencyRows.get(value.key);
+          if (resident && resident.node === value.node) {
+            resident.count = convoResidencyLedger.countDomNodes(value.node);
+            convoResidencyLedger.setSurfaceItemNodes("conversation", value.key, resident.count);
+          }
+        }
+      }
+    }
+    convoWBFlag(value.node, "data-wb-cont", convoWBJoined(links.previous, value));
+    convoWBFlag(value.node, "data-wb-cont-next", convoWBJoined(value, links.next));
+  }
+  function convoWBPut(box, row, hidden) {
+    var index = convoWBIndex(box);
+    if (!index) return;
+    var key = row.getAttribute("data-entry"), before = index.neighbors(key);
+    convoWBStore(index, row, hidden);
+    var value = index.get(key), after = index.neighbors(key);
+    convoWBReconcile(index, before.previous); convoWBReconcile(index, before.next);
+    convoWBReconcile(index, value);
+    convoWBReconcile(index, after.previous); convoWBReconcile(index, after.next);
+    if (!value) { convoWBFlag(row, "data-wb-cont", false); convoWBFlag(row, "data-wb-cont-next", false); }
+  }
+  function convoWBRemove(box, row) {
+    var index = box.wsWBNeighbors;
+    if (!index) return;
+    var key = row.getAttribute("data-entry"), current = index.get(key);
+    if (!current || current.node !== row) return;
+    var links = index.delete(key);
+    convoWBReconcile(index, links.previous); convoWBReconcile(index, links.next);
+  }
   function firstEntryEl(box) {
     var c = box && box.firstElementChild;
     while (c && (!c.getAttribute || !c.getAttribute("data-entry"))) c = c.nextSibling;
@@ -561,6 +643,7 @@
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("convo", "mergeEntries") : null;
     try {
       var have = entryKeys(box);
+      convoWBIndex(box);
       Array.prototype.slice.call(src.children).forEach(function (n) {
         var k = n.getAttribute("data-entry");
         if (!k) return;
@@ -573,6 +656,7 @@
           if (!convoEntrySpacer(old) && !missingView && !(changed && changed[k]) &&
               old.getAttribute("data-mail-wake") === n.getAttribute("data-mail-wake")) return;
           graftLiveCalls(old, n, updated, isLiveHandoff ? liveTurn : null);
+          convoWBRemove(box, old);
           box.replaceChild(n, old);
           if (old.wsRange) convoSpacers.delete(old);
           if (convoEntryHTML) convoEntryHTML.delete(k);
@@ -592,7 +676,7 @@
           if (isLiveHandoff) graftLiveCalls(null, n, updated, liveTurn);
           box.insertBefore(n, nextSib);
         }
-        have[k] = n; added.push(n); restoreOpen(n); fmtTimes(n);
+        have[k] = n; convoWBPut(box, n); added.push(n); restoreOpen(n); fmtTimes(n);
         // Register finished reply frames at insertion, including an empty-band boot.
         if (typeof convoFramesSync === "function") convoFramesSync();
         if (typeof convoFrameScan === "function") convoFrameScan(n);
@@ -848,6 +932,9 @@
   function convoEntrySpacer(node) { return node.hasAttribute("data-convo-spacer"); }
   function convoEntryOwner(key) { return "convo:" + key; }
   function convoResidencyClear(box) {
+    var wbBox = box || convoResidencyBox;
+    if (wbBox && wbBox.wsWBNeighbors) { wbBox.wsWBNeighbors.clear(); delete wbBox.wsWBNeighbors; }
+    if (wbBox) delete wbBox.wsWBReady;
     if (box && box !== convoResidencyBox) return;
     convoResidencyEpoch++;
     window.wsLayoutScheduler.cancelOwner("conversation-residency");
@@ -964,10 +1051,12 @@
   function convoSplit(box, sp, i) {
     var r = sp.wsRange, n = r.items.length;
     if (i <= 0 || i >= n) return i <= 0 ? [null, sp] : [sp, null];
+    convoWBRemove(box, sp);
     var tail = n - i >= i, moved = tail ? r.items.splice(0, i) : r.items.splice(i);
     convoRangeAdd(r, moved, -1); convoSpacerSync(sp);
     var other = convoSpacerMake(box, moved, r.gap);
     box.insertBefore(other, tail ? sp : sp.nextSibling);
+    convoWBPut(box, sp); convoWBPut(box, other);
     return tail ? [other, sp] : [sp, other];
   }
   // convoIsolate returns a spacer holding only key, splitting sp around it.
@@ -978,22 +1067,31 @@
   }
   function convoJoin(box, a, b) {
     var big = a.wsRange.items.length >= b.wsRange.items.length ? a : b, small = big === a ? b : a, keys = entryKeys(box);
+    convoWBRemove(box, a); convoWBRemove(box, b);
     small.wsRange.items.forEach(function (it) { keys[it.k] = big; });
     big.wsRange.items = a.wsRange.items.concat(b.wsRange.items);
     convoRangeAdd(big.wsRange, small.wsRange.items, 1);
     convoSpacers.delete(small); box.removeChild(small);
+    convoSpacerSync(big);
+    convoWBPut(box, big);
     return big;
   }
   function convoEvictInto(box, row, item, gap) {
     var prev = row.previousElementSibling, next = row.nextElementSibling, sp;
     prev = prev && prev.wsRange ? prev : null; next = next && next.wsRange ? next : null;
-    if (!prev && !next) { box.replaceChild(convoSpacerMake(box, [item], gap), row); return; }
+    convoWBRemove(box, row);
+    if (!prev && !next) {
+      sp = convoSpacerMake(box, [item], gap); box.replaceChild(sp, row);
+      convoWBPut(box, sp); return;
+    }
     sp = prev || next;
+    convoWBRemove(box, sp);
     if (prev) sp.wsRange.items.push(item); else sp.wsRange.items.unshift(item);
     convoRangeAdd(sp.wsRange, [item], 1);
     entryKeys(box)[item.k] = sp; box.removeChild(row);
     if (prev && next) sp = convoJoin(box, prev, next);
     convoSpacerSync(sp);
+    convoWBPut(box, sp);
   }
   // The key after item i of sp: where /history?before= recovers that item.
   function convoAfter(sp, key) {
@@ -1079,6 +1177,7 @@
     var epoch = convoResidencyEpoch, ledger = convoResidencyLedger, rows = convoResidencyRows;
     var cap = ledger ? ledger.limits().convoEntries : ENTRY_CAP;
     var dirty = convoDirty, acct = [], gone = [], leases = [], held = new Map();
+    var wbMembership = [], wbRemoved = [];
     convoDirty = new Map();
     // Records pending here come from other writers: rescan membership.
     if (convoResidencyObserver && convoResidencyObserver.takeRecords().length) convoScan = true;
@@ -1088,12 +1187,20 @@
       for (var c = box.firstElementChild; c; c = c.nextElementSibling) {
         var k = c.getAttribute("data-entry"), prev = k && rows.get(k);
         if (!k) continue;
-        if (c.wsRange) { spacers.set(c, c); continue; }
+        if (c.wsRange) {
+          spacers.set(c, c);
+          if (!convoSpacers.has(c)) wbMembership.push({ row: c, hidden: false });
+          continue;
+        }
         if (prev && prev.node === c) { next.set(k, prev); continue; }
         next.set(k, { node: c, count: ledger ? ledger.countDomNodes(c) : 0, sig: prev ? prev.sig : "", fresh: true });
         acct.push(k); dirty.set(c, c);
+        wbMembership.push({ row: c, hidden: convoDateRowHidden(c) });
       }
-      rows.forEach(function (_, k) { if (!next.has(k)) gone.push(k); });
+      rows.forEach(function (old, k) {
+        if (!next.has(k)) { gone.push(k); wbRemoved.push(old.node); }
+      });
+      convoSpacers.forEach(function (old) { if (!spacers.has(old)) wbRemoved.push(old); });
       convoResidencyRows = rows = next; convoSpacers = spacers;
     }
     var sel = convoSelected(box), check = new Map(dirty);
@@ -1142,6 +1249,10 @@
       }
       var gap = evict.length ? parseFloat(window.getComputedStyle(box).rowGap) || 0 : 0;
     }
+    var wbInitial = box.hasAttribute("data-wb-init") || (!box.wsWBReady && !box.wsWBNeighbors);
+    var wbRows = wbInitial ? Array.prototype.map.call(box.children, function (row) {
+      return { row: row, hidden: convoDateRowHidden(row) };
+    }) : null;
     var dateWork = null, dateLayout = false;
     if (WsDateSep && (convoDateScan || acct.length || gone.length || evict.length || restore.length)) {
       dateWork = convoDatePlan(box, evict, restore);
@@ -1151,10 +1262,10 @@
     } else if (convoDateScan) {
       convoDateScan = false;
     }
-    if (restore.length || dateLayout) {
+    if (restore.length || dateLayout || evict.length) {
       if (restore.length) while (t) t = nextTop();
       top = pane.scrollTop;
-      if (dateLayout && top > 0 && !pass.anchor) {
+      if ((dateLayout || evict.length) && top > 0 && !pass.anchor) {
         if (!view) view = pane.getBoundingClientRect();
         if (view && view.bottom > view.top) pass.anchor = convoDateAnchor(box, view);
       }
@@ -1162,7 +1273,7 @@
     }
     var exhausted = !!ledger && !ledger.canAutoExpand("conversation");
     if (!acct.length && !gone.length && !leases.length && !evict.length && !restore.length &&
-        !(dateWork && dateWork.ops.length) &&
+        !wbInitial && !(dateWork && dateWork.ops.length) &&
         exhausted === !!convoManualLoad && convoSpacers.size === convoSpacerNodes) return;
     // Evict in document order so runs append to their neighbouring spacer.
     evict = evict.filter(function (x) { return x.down; }).concat(evict.filter(function (x) { return !x.down; }).reverse());
@@ -1182,8 +1293,13 @@
           if (typeof rh === "string") restoreHTML.set(restore[ri], rh);
         }
       }
+      wbRemoved.forEach(function (row) { if (row.parentNode !== box) convoWBRemove(box, row); });
+      wbMembership.forEach(function (item) {
+        if (item.row.parentNode === box) convoWBPut(box, item.row, item.hidden);
+      });
       if (dateWork) dateWork.ops.forEach(function (op) {
         if (!convoDateApply(op.row, op.plan)) return;
+        convoWBPut(box, op.row);
         if (ledger) {
           var de = rows.get(op.key);
           if (de && de.node === op.row) {
@@ -1217,7 +1333,7 @@
         if (ledger) { ledger.deleteSurfaceItemNodes("conversation", item.k); ledger.disposeOwner(convoEntryOwner(item.k)); }
       });
       var cold = null, dateReconcile = false, overflowAnchor = pane.style.overflowAnchor, keys = entryKeys(box);
-      var compensate = restore.length || (dateLayout && pass.anchor && top > 0);
+      var compensate = restore.length || ((dateLayout || evict.length) && pass.anchor && top > 0);
       if (compensate) pane.style.overflowAnchor = "none";
       restore.forEach(function (k) {
         var sp = keys[k], html = restoreHTML && restoreHTML.get(k);
@@ -1234,7 +1350,9 @@
         var row = entryRowNode(html, k);
         if (!row || !(sp = convoIsolate(box, sp, k))) { if (planned) dateReconcile = true; return; }
         if (dateWork) convoDateApply(row, dateWork.want[k] || null);
+        convoWBRemove(box, sp);
         box.replaceChild(row, sp); convoSpacers.delete(sp); keys[k] = row;
+        convoWBPut(box, row);
         convoEntryHTML.delete(k);
         rows.set(k, { node: row, count: ledger ? ledger.countDomNodes(row) : 0, sig: "" });
         if (ledger) {
@@ -1245,6 +1363,19 @@
         if (typeof convoFrameScan === "function") convoFrameScan(row);
         if (typeof hydrateWbUpdateItems === "function") hydrateWbUpdateItems(row);
       });
+      if (wbRows) {
+        var wbIndex = convoWBIndex(box);
+        wbRows.forEach(function (item) {
+          if (item.row.parentNode === box) convoWBPut(box, item.row, item.hidden);
+        });
+        // Missing generated modules degrade to separate cards, never a wrong
+        // cross-midnight seam, and must not leave the feed hidden.
+        if (!wbIndex) Array.prototype.forEach.call(box.children, function (row) {
+          convoWBFlag(row, "data-wb-cont", false); convoWBFlag(row, "data-wb-cont-next", false);
+        });
+        box.wsWBReady = true;
+        box.removeAttribute("data-wb-init");
+      }
       if (ledger && convoSpacers.size !== convoSpacerNodes) {
         convoSpacerNodes = convoSpacers.size;
         ledger.setSurfaceItemNodes("conversation", "~spacers", convoSpacerNodes);
@@ -1310,7 +1441,7 @@
       if (!c) break;
       while (c.previousElementSibling) box.removeChild(c.previousElementSibling);
       delete keys[c.getAttribute("data-entry")];
-      box.removeChild(c);
+      convoWBRemove(box, c); box.removeChild(c);
     }
     var oldest = box.firstElementChild;
     while (oldest && (!oldest.getAttribute || !oldest.getAttribute("data-entry"))) oldest = oldest.nextSibling;
