@@ -61,7 +61,9 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
     if (!active) { this.saveScroll(); this.pending = { list: this.state.listTop, reader: this.state.readerTop }; this.suspended = true; this.turn++; this.refreshing = 0; this.again = false; this.listing.stop(); this.toolbar.closeMenus(); }
     this.suspended = !active;
     if (active) {
-      if (typeof ResizeObserver === 'function') { this.size = new ResizeObserver(entries => { const width = entries.at(-1)?.contentRect.width; if (width) this.resize(width); }); this.size.observe(this.host); } else this.resize(this.host.getBoundingClientRect().width);
+      // Breakpoints are for the whole panel, rail included, so the drawer root is measured. A view mounted outside one measures itself.
+      const panel = this.host.closest<HTMLElement>('[data-detail-mode]') ?? this.host;
+      if (typeof ResizeObserver === 'function') { this.size = new ResizeObserver(entries => { const width = entries.at(-1)?.contentRect.width; if (width) this.resize(width); }); this.size.observe(panel); } else this.resize(panel.getBoundingClientRect().width);
       this.held.clear(); if (typeof IntersectionObserver === 'function') this.seen = new IntersectionObserver(entries => { for (const e of entries) { const card = this.cards.get(e.target); if (card) card.seen = e.isIntersecting; } this.settle(); });
       for (const card of this.cards.values()) this.observe(card);
     } else { this.size?.disconnect(); this.size = null; this.seen?.disconnect(); this.seen = null; for (const observer of new Set(this.near.values())) observer.disconnect(); this.near.clear(); this.nearList = this.nearReader = null; window.clearTimeout(this.readTimer); this.readTimer = 0; }
@@ -102,7 +104,7 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
   // ---- Rendering ----
 
   private resize(width: number): void {
-    if (width <= 0) return;
+    if (this.suspended || width <= 0) return;
     const at = breakpoint(width), density = rowDensity(width); if (at === this.at && density === this.density && this.host.dataset.bp) return;
     if (at !== this.at) this.sidebar.open = false; this.at = at; this.density = density; this.render();
   }

@@ -123,7 +123,7 @@ function fixture(threads: Threads, folders: MailFolder[] = [folder('inbox'), fol
   const store = new MailDraftStore(api, 'p', 'w');
   const open = async (width = 1400, state?: MailState): Promise<View> => {
     const view = new MailView({ api, plugin: 'p', workspace: 'w', ctx: { plugin: 'p', mention: () => {}, channel: () => {}, quote: () => {} }, store, canSend: true, ...(state ? { state } : {}) });
-    sheet.replaceChildren(node(view.host)); view.setActive(true); measure(node(view.host), width); await drain(); return view;
+    sheet.replaceChildren(node(view.host)); view.setActive(true); measure(sheet, width); await drain(); return view;
   };
   const of = (path: string): Call[] => calls.filter(c => c.path === path);
   return { calls, net, sheet, store, open, of, reads: (): string[][] => of('/mail/actions/mark-read').map(c => c.body.ext_msg_ids as string[]) };
@@ -132,22 +132,40 @@ const list = async (f: ReturnType<typeof fixture>, width = 1400): Promise<View> 
 const card = (view: View, id: string): Node => { const hit = node(view.host).all().find(n => n.dataset.message === id); assert(hit, 'missing message ' + id); return hit; };
 const seg = (view: View, layout: string): Node => node(view.toolbar.host).all().find(n => n.tag === 'button' && n.dataset.layout === layout)!;
 
-test('the card width alone picks the layout, and the chosen one returns with the room', async () => {
+test('the panel width alone picks the layout, and the chosen one returns with the room', async () => {
   const f = fixture({ a: [mail('a1')], b: [mail('b1')] }), view = await f.open(1400), host = node(view.host), workspace = one(host, 'em-mail-workspace'); view.pick('a'); await drain();
   const now = (): unknown[] => [host.dataset.bp, host.dataset.rowDensity, workspace.dataset.layout, node(view.list.rows.get('a')!.row).className.split(' ')[0]];
   assert.deepEqual(now(), ['wide', 'wide', 'split-right', 'em-mail-row-card']);
-  measure(host, 1279); assert.deepEqual(now(), ['medium', 'wide', 'split-bottom', 'em-mail-row-table']); assert(seg(view, 'split-right').hidden); assert.equal(seg(view, 'split-bottom').getAttribute('aria-pressed'), 'true');
-  measure(host, 900); assert.deepEqual(now(), ['medium', 'medium', 'split-bottom', 'em-mail-row-table']);
-  measure(host, 640); assert.deepEqual(now(), ['compact', 'compact', 'split-bottom', 'em-mail-row-table']); assert(!node(view.list.host).hidden && !node(view.reader.host).hidden, 'both panes stay on screen');
+  measure(f.sheet, 1279); assert.deepEqual(now(), ['medium', 'wide', 'split-bottom', 'em-mail-row-table']); assert(seg(view, 'split-right').hidden); assert.equal(seg(view, 'split-bottom').getAttribute('aria-pressed'), 'true');
+  measure(f.sheet, 900); assert.deepEqual(now(), ['medium', 'medium', 'split-bottom', 'em-mail-row-table']);
+  measure(f.sheet, 640); assert.deepEqual(now(), ['compact', 'compact', 'split-bottom', 'em-mail-row-table']); assert(!node(view.list.host).hidden && !node(view.reader.host).hidden, 'both panes stay on screen');
   assert.equal(view.state.layout, 'split-right', 'the preference is untouched');
-  measure(host, 1280); assert.deepEqual(now(), ['wide', 'wide', 'split-right', 'em-mail-row-card']); assert.equal(view.reader.body!.thread, 'a');
-  measure(host, 640); view.layout('list-only'); measure(host, 1400); assert.equal(workspace.dataset.layout, 'list-only'); assert(node(view.reader.host).hidden);
+  measure(f.sheet, 1280); assert.deepEqual(now(), ['wide', 'wide', 'split-right', 'em-mail-row-card']); assert.equal(view.reader.body!.thread, 'a');
+  measure(f.sheet, 640); view.layout('list-only'); measure(f.sheet, 1400); assert.equal(workspace.dataset.layout, 'list-only'); assert(node(view.reader.host).hidden);
+});
+
+test('the breakpoints are for the panel around the view, rail included', async () => {
+  const f = fixture({ a: [mail('a1')] }), view = await f.open(1280), host = node(view.host), workspace = one(host, 'em-mail-workspace'); view.pick('a'); await drain();
+  const at = (width: number): unknown[] => { measure(f.sheet, width); return [host.dataset.bp, host.dataset.rowDensity, workspace.dataset.layout, seg(view, 'split-right').hidden]; };
+  const observer = [...FakeResize.live].find(o => o.targets.has(f.sheet))!; assert(observer); assert(![...FakeResize.live].some(o => o.targets.has(host)));
+  assert.deepEqual(at(719), ['compact', 'compact', 'split-bottom', true]); assert.deepEqual(at(720), ['medium', 'medium', 'split-bottom', true]);
+  assert.deepEqual(at(959), ['medium', 'medium', 'split-bottom', true]); assert.deepEqual(at(960), ['medium', 'wide', 'split-bottom', true]);
+  assert.deepEqual(at(1280), ['wide', 'wide', 'split-right', false]); assert.deepEqual(at(1279), ['medium', 'wide', 'split-bottom', true]); assert.deepEqual(at(1280), ['wide', 'wide', 'split-right', false]);
+  // A hidden view ignores a report already on its way, and measures again when shown.
+  view.setActive(false); observer.report([{ target: f.sheet, contentRect: { width: 640 } }]); assert.equal(host.dataset.bp, 'wide'); assert(![...FakeResize.live].some(o => o.targets.has(f.sheet)));
+  view.setActive(true); assert.deepEqual(at(640), ['compact', 'compact', 'split-bottom', true]); view.dispose();
+});
+
+test('a view mounted outside a drawer measures itself', async () => {
+  const f = fixture({ a: [mail('a1')] }), first = await f.open(); first.dispose();
+  const view = new MailView({ api: first.options.api, plugin: 'p', workspace: 'w', ctx: first.ctx, store: f.store, canSend: true }), host = node(view.host);
+  body.replaceChildren(host); view.setActive(true); measure(host, 720); await drain(); assert.equal(host.dataset.bp, 'medium'); view.dispose();
 });
 
 test('a narrow sidebar is a drawer that closes itself, a wide one a column that remembers', async () => {
   const f = fixture({ a: [mail('a1')] }), view = await f.open(800), side = node(view.sidebar.host); assert(side.matches('.drawer-closed'));
   press(node(view.toolbar.sidebarButton)); assert(!side.matches('.drawer-closed')); assert(node(view.sidebar.scrim).matches('.open')); node(view.sidebar.scrim).onclick!({}); assert(side.matches('.drawer-closed')); assert.equal(dom.activeElement, node(view.toolbar.sidebarButton));
-  measure(node(view.host), 1300); assert(!side.matches('.collapsed') && !side.matches('.drawer-closed')); press(node(view.toolbar.sidebarButton)); assert(side.matches('.collapsed')); assert.equal(view.capture().sidebarCollapsed, true);
+  measure(f.sheet, 1300); assert(!side.matches('.collapsed') && !side.matches('.drawer-closed')); press(node(view.toolbar.sidebarButton)); assert(side.matches('.collapsed')); assert.equal(view.capture().sidebarCollapsed, true);
 });
 
 test('rows carry no buttons, open in place side by side and keep one action bar each', async () => {
@@ -266,7 +284,7 @@ test('only a body that is on screen and uncovered is read', async () => {
   const cover = detailPanel(f.sheet as unknown as HTMLElement, 'cover'); await none('covered by a detail'); cover.close();
   dom.dialog = new Node('dialog'); await none('covered by a dialog'); dom.dialog = null; dom.hidden = true; await none('hidden page'); dom.hidden = false;
   await view.dock.compose(); await drain(); await none('covered by the composer'); node(view.host).querySelector('.em-draft-composer-panel')!.hidden = true;
-  measure(node(view.host), 800); view.toggleSidebar(); await none('covered by the folder drawer'); view.toggleSidebar();
+  measure(f.sheet, 800); view.toggleSidebar(); await none('covered by the folder drawer'); view.toggleSidebar();
   view.setActive(false); await none('suspended'); view.setActive(true); await drain(); await view.markVisible(); assert.deepEqual(f.reads()[0], ['a1']);
   assert.equal(view.listing.details.get('a')![0]!.is_unread, false);
 });

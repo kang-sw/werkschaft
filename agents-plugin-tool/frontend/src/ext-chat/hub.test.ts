@@ -409,6 +409,12 @@ test('mail opens wide enough for three panes', async t => {
   assert.equal(width(), 780); f.hub.floatingSheet.apply(1500, true); assert.equal(width(), 1500);
 });
 
+test('mail takes its breakpoints from the drawer root, not the shell beside the rail', async t => {
+  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' })] }), c = await f.open('m1'), root = node(c.root), host = node(c.mail()!.host);
+  assert(observed(root)); assert(!observed(host));
+  await f.layout(c, 1280); assert.equal(host.dataset.bp, 'wide'); await f.layout(c, 1279); assert.equal(host.dataset.bp, 'medium');
+});
+
 test('pages without a gallery still open, keep and close drawers', async t => {
   const f = await fixture(t, { standalone: true }), c = await f.open('d1');
   assert.equal(f.hub.docking, null); assert(c.active); assert(f.sheet.hasAttribute('open')); assert.equal(node(c.root).querySelector('.ec-dock'), null); f.type(c, 'solo');
