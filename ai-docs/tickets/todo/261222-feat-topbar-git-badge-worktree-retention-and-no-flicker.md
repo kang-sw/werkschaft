@@ -83,16 +83,40 @@ Rejected:
 - `(6503)=c` — defer / no-op: leaves both the redundant `git` spawns on
   Windows (AV-amplified syscall cost) and the visible flicker in place.
 
-## Open Decision Queue
+### (6508) — Confirmed `ok` `[announced]`: T0 compatibility and standalone placement
 
-Last ID: (6509)
+This work is T0 transparent: an internal daemon RAM cache plus a dashboard
+topbar DOM attribute/sync change only, with no MCP, store, or cross-version
+wire break. It is a standalone `todo/` ticket under
+`261222-feat-topbar-git-badge-worktree-retention-and-no-flicker`, scoped to
+`v0.56.1`.
 
-- `(6508) [open] [announced] T0 compatibility (internal daemon RAM cache + dashboard topbar DOM attribute/sync only; no MCP, store, or cross-version wire break) and standalone todo/ ticket placement under 261222-feat-topbar-git-badge-worktree-retention-and-no-flicker (v0.56.1 scope).`
-  - Citation: `AGENTS.md` Compatibility Tiers (T0 transparent) &
-    `ai-docs/manuals/release-compatibility.md`; standalone ticket required by
-    `AGENTS.md` Surgical-only Delegation Gate (`>2` files across Go +
-    TypeScript + tests).
-- `(6509) [open] [technical] Retain the last git badge and metadata gate per canonical worktree identity in a bounded RAM cache (TTL + entry cap, O(1) eviction) after viewers hit 0 in gitbadge.go (keeping canonical per-worktree key distinct across linked worktrees via resolveGitDirs + Abs/EvalSymlinks/case-folding on Windows), and gate client-side stale-while-revalidate on data-state="pending" in frontend/src/lib/topbar-git-diff.ts strictly by matching worktree identity (plus skipping redundant git region innerHTML rewrites when hash unchanged if safe) — over keeping watcher goroutines permanently alive or blindly holding .tph-gdiff across any pending state — because bounded passive RAM retention obeys performance.md Rules 1/5/6/9 without goroutine/RAM leaks and worktree-keyed client SWR prevents cross-worktree count bleed.`
+Citation: `AGENTS.md` Compatibility Tiers (T0 transparent) &
+`ai-docs/manuals/release-compatibility.md`; standalone ticket required by
+`AGENTS.md` Surgical-only Delegation Gate (`>2` files across Go +
+TypeScript + tests).
+
+### (6509) — Confirmed `ok` `[technical]`: bounded retention keyed by canonical worktree identity; identity-gated client SWR
+
+Retain the last git badge and metadata gate per canonical worktree identity
+in a bounded RAM cache (TTL + entry cap, O(1) eviction) after viewers hit 0
+in `gitbadge.go`, keeping the canonical per-worktree key distinct across
+linked worktrees via `resolveGitDirs` + `Abs`/`EvalSymlinks`/case-folding on
+Windows. Gate client-side stale-while-revalidate on `data-state="pending"`
+in `frontend/src/lib/topbar-git-diff.ts` strictly by matching worktree
+identity (plus skipping redundant git region `innerHTML` rewrites when hash
+unchanged if safe). Bounded passive RAM retention obeys `performance.md`
+Rules 1/5/6/9 without goroutine/RAM leaks, and worktree-keyed client SWR
+prevents cross-worktree count bleed.
+
+Rejected:
+
+- Keeping watcher goroutines permanently alive for idle worktrees: leaks
+goroutines (and their periodic reads) for every worktree ever visited,
+violating the bounded/passive retention rule.
+- Blindly holding `.tph-gdiff` across any `pending` state: shows the previous
+worktree's diff counts next to the new worktree's branch on cross-worktree
+switches.
 
 ## Constraints
 
