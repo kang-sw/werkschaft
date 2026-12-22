@@ -312,7 +312,8 @@ const (
 	ItemAgyACPMultiplexer = "agy.acp_multiplexer"
 
 	// ItemCodexAppServerMultiplexer opts hosted Codex launches into shared app-server processes.
-	// Read from repo/project/global/builtin layers; disabled by default.
+	// Read at launch from project > repo > global > builtin layers; enabled by default.
+	// Session overrides are intentionally unsupported.
 	ItemCodexAppServerMultiplexer = "codex.app_server_multiplexer"
 
 	// ItemExecNativeToolRemoval is the per-harness rollout switch of the

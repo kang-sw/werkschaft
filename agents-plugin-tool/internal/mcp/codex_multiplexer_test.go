@@ -17,8 +17,8 @@ func TestCodexMultiplexerRegistration(t *testing.T) {
 	}
 	if codexAppServerMultiplexerKey.DefaultScope != wsconfig.ScopeGlobal ||
 		codexAppServerMultiplexerKey.Type != declaredTypeBoolean ||
-		codexAppServerMultiplexerKey.DefaultValue != false ||
-		builtinConfigDefaults()[key] != "false" {
+		codexAppServerMultiplexerKey.DefaultValue != true ||
+		builtinConfigDefaults()[key] != "true" {
 		t.Fatalf("declaration = %+v, defaults = %q", codexAppServerMultiplexerKey, builtinConfigDefaults()[key])
 	}
 	if noRepo, noSession := dashboardAdapterReadLimits(key); noRepo || !noSession {
@@ -73,7 +73,7 @@ func TestCodexMultiplexerTuneAndList(t *testing.T) {
 		}
 		t.Fatal("multiplexer absent from config.list")
 	}
-	list("false", string(wsconfig.ScopeBuiltin))
+	list("true", string(wsconfig.ScopeBuiltin))
 	for _, value := range []string{"true", "false", "invalid"} {
 		raw, failed, _ := invokeToolRaw(t, s, "config.tune", map[string]any{"session_key": key, "key": wsconfig.ItemCodexAppServerMultiplexer, "value": value})
 		if failed != (value == "invalid") {
