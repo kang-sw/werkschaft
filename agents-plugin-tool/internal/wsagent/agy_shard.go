@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -17,6 +18,13 @@ const (
 )
 
 var agyShardGates shardSlotGates
+
+// agyShardUserMCPServerAliasPattern matches the deterministic ws_<8hex>
+// alias namespace the shared AGY host derives per conversation. A user MCP
+// server in that namespace would collide with a derived alias on a shared
+// host, so such profiles keep the dedicated 1:1 launch (which preserves the
+// canonical "ws" name); the stored name itself stays valid everywhere.
+var agyShardUserMCPServerAliasPattern = regexp.MustCompile(`^ws_[0-9a-f]{8}$`)
 
 // agyShardEligible reports whether spec and its resolved environment may run
 // through the opt-in AGY ACP single-process shard pool (fresh non-ephemeral
@@ -36,6 +44,11 @@ func agyShardEligible(spec StartSpec, env []string) bool {
 	}
 	if _, ok := spec.Holder.host.(wsholder.ShardHost); !ok {
 		return false
+	}
+	for name := range spec.Profile.MCPServers {
+		if agyShardUserMCPServerAliasPattern.MatchString(name) {
+			return false
+		}
 	}
 	return !agyEnvHasHTTP2Debug(env)
 }

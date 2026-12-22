@@ -1,8 +1,12 @@
 package wsagent
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -387,6 +391,37 @@ func TestAgyShardRestartMCPRestorationForHeldWorker(t *testing.T) {
 		t.Fatal("pre-restart MCPToken failed to resolve")
 	}
 
+	// The exact-alias identity chain: the real acpshard host derives
+	// ws_<8hex> from the launched Session's reply_id (covered by acpshard
+	// unit/live tests; this mock shard host performs no wire rewriting).
+	// Pin that the reply_id actually launched with is the pre-restart
+	// record's, and below that the restored record/hello after rejoin on
+	// the same child still carry it, so the derived alias is unchanged.
+	aliasFor := func(replyID string) string {
+		sum := sha256.Sum256([]byte("ws-acp-mcp-alias-v1:" + replyID))
+		return "ws_" + hex.EncodeToString(sum[:4])
+	}
+	launchedReplyID := ""
+	for _, l := range shardHost.launches() {
+		if l.holderID != holder {
+			continue
+		}
+		var sess struct {
+			ReplyID string `json:"reply_id"`
+		}
+		if err := json.Unmarshal(l.launch.Session, &sess); err != nil {
+			t.Fatalf("launched Session for %q: %v", holder, err)
+		}
+		launchedReplyID = sess.ReplyID
+	}
+	wantAlias := aliasFor(launchedReplyID)
+	if launchedReplyID == "" || launchedReplyID != id || launchedReplyID != before.ReplyID {
+		t.Fatalf("launched Session.reply_id = %q, want worker/record reply_id %q/%q", launchedReplyID, id, before.ReplyID)
+	}
+	if !regexp.MustCompile(`^ws_[0-9a-f]{8}$`).MatchString(wantAlias) {
+		t.Fatalf("derived alias from launched reply_id = %q, want exact ws_<8hex>", wantAlias)
+	}
+
 	// Simulate daemon restart with agy.acp_multiplexer toggled off before restart:
 	// held gs- workers must still rejoin, restore MCP, and keep shard stall behavior.
 	h.runner.Close()
@@ -409,6 +444,16 @@ func TestAgyShardRestartMCPRestorationForHeldWorker(t *testing.T) {
 	}
 	if hello.Conversation != id || hello.Env[EnvAgentSessionKey] != wsKey {
 		t.Fatalf("restored ProxyHello = %+v, want Conversation=%q Env[%s]=%q", hello, id, EnvAgentSessionKey, wsKey)
+	}
+	restored := h.record(id)
+	if restored.ReplyID != launchedReplyID || hello.Conversation != launchedReplyID {
+		t.Fatalf("restored ReplyID/hello.Conversation = %q/%q, want launched Session.reply_id %q", restored.ReplyID, hello.Conversation, launchedReplyID)
+	}
+	if restored.MCPToken != tok || restored.WSKey != wsKey || restored.HolderID != holder || h.holder(id) != holder {
+		t.Fatalf("rejoined record = (token %q wsKey %q holder %q, live holder %q), want same child %q with restored token/wsKey", restored.MCPToken, restored.WSKey, restored.HolderID, h.holder(id), holder)
+	}
+	if got := aliasFor(restored.ReplyID); got != wantAlias {
+		t.Fatalf("alias derived from restored ReplyID = %q, want %q from launched reply_id", got, wantAlias)
 	}
 
 	c := h.runner.conv(id)
