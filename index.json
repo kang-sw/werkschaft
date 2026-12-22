@@ -461,7 +461,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-22T08:27:33Z"
+        "touched_at": "2026-12-22T08:28:06Z",
+        "impl": {
+          "branch": "impl/develop/shank-spry-saga"
+        }
       }
     },
     "261221-feat-ws-interact-authoring-playbook-and-pilot1-validation": {
