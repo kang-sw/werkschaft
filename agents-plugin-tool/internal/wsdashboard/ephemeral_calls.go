@@ -94,15 +94,32 @@ type EphemeralCallSummary struct {
 	Flags     EphemeralCallFlags        `json:"flags"`
 }
 
+// RouterPreExecuteSummary follows the call list's session filter. Counts
+// are global and recent skips are newest first, limited to that session.
+type RouterPreExecuteSummary struct {
+	Counts map[string]uint64 `json:"counts"`
+	Recent []RouterSkip      `json:"recent"`
+}
+
+// RouterSkip contains only a timestamp in milliseconds, a reply ID and
+// fixed diagnostic codes. Message contents and backend errors stay private.
+type RouterSkip struct {
+	At      int64  `json:"at"`
+	Session string `json:"session"`
+	Stage   string `json:"stage"`
+	Reason  string `json:"reason"`
+}
+
 // EphemeralCallList is the JSON payload of GET /api/ephemeral/calls.
 type EphemeralCallList struct {
-	Rev           uint64                 `json:"rev"`
-	Capacity      int                    `json:"capacity"`
-	OnCount       int                    `json:"on_count"`
-	ErrCount      int                    `json:"err_count"`
-	TotalRecorded uint64                 `json:"total_recorded"`
-	EvictedCount  uint64                 `json:"evicted_count"`
-	Calls         []EphemeralCallSummary `json:"calls"`
+	Rev              uint64                   `json:"rev"`
+	Capacity         int                      `json:"capacity"`
+	OnCount          int                      `json:"on_count"`
+	ErrCount         int                      `json:"err_count"`
+	TotalRecorded    uint64                   `json:"total_recorded"`
+	EvictedCount     uint64                   `json:"evicted_count"`
+	Calls            []EphemeralCallSummary   `json:"calls"`
+	RouterPreExecute *RouterPreExecuteSummary `json:"router_pre_execute,omitempty"`
 }
 
 // EphemeralCallDetail is the JSON payload of GET /api/ephemeral/calls/<id>.

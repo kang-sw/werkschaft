@@ -586,6 +586,8 @@
   "js.router.error": "Não foi possível atualizar o histórico do sidecar.",
   "js.router.prompt": "[{0}] “{1}” — {2} → Com base nisso,",
   "js.router.draft": "Termine de editar o comando ou aguarde o carregamento do rascunho.",
+  "js.router.failure_toast": "O pré-roteador falhou. Verifique as configurações de Roteamento de níveis.",
+  "js.router.open_tier_routing": "Roteamento de níveis",
   "js.cron.badge": "{0} tarefas agendadas",
   "js.cron.title": "Tarefas agendadas",
   "js.cron.empty": "Nenhuma tarefa agendada",

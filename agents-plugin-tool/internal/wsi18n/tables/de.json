@@ -586,6 +586,8 @@
   "js.router.error": "Sidecar-Verlauf konnte nicht aktualisiert werden.",
   "js.router.prompt": "[{0}] „{1}“ — {2} → Bitte auf dieser Grundlage",
   "js.router.draft": "Bitte beende die Bearbeitung des Befehls oder warte, bis der Entwurf geladen ist.",
+  "js.router.failure_toast": "Pre-Router fehlgeschlagen. Überprüfen Sie die Tier-Routing-Einstellungen.",
+  "js.router.open_tier_routing": "Tier-Routing",
   "js.cron.badge": "{0} geplante Jobs",
   "js.cron.title": "Geplante Jobs",
   "js.cron.empty": "Keine geplanten Jobs",

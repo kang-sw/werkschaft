@@ -40,7 +40,6 @@ func TestRouterBypass(t *testing.T) {
 		func(e *wsinbox.Entry) { e.User = false },
 		func(e *wsinbox.Entry) { e.Interrupt = true },
 		func(e *wsinbox.Entry) { e.SteeredFrom = "previous" },
-		func(e *wsinbox.Entry) { e.VoiceInput = true },
 		func(e *wsinbox.Entry) { e.SystemNotice = true },
 		func(e *wsinbox.Entry) { e.Command = &wsinbox.Command{Name: "help"} },
 		func(e *wsinbox.Entry) { e.Chips = []wsinbox.Chip{{ID: "1", Answer: "a"}} },
@@ -67,6 +66,54 @@ func TestRouterBypass(t *testing.T) {
 	enableRouter(t, r, id, false)
 	if r.ClassifyPageInput(context.Background(), id, query) != nil || len(pool.requests()) != 1 {
 		t.Fatal("classified after disabling")
+	}
+	f.quiet(t)
+}
+
+// VoiceInput alone must classify like typed text, while raw markup already
+// present in Parts still bypasses even when the voice flag is set. The
+// synthesized <ws:voice-input> wrapper is produced later by Entry.Text()
+// and must not appear in the plain classifier query.
+func TestRouterVoiceInputClassification(t *testing.T) {
+	plain := routerQuestion("Where is the parser?")
+	plain.VoiceInput = true
+	if q, explore := routerInput(plain, false); q != "Where is the parser?" || !explore {
+		t.Fatalf("plain voice routerInput = %q, %t", q, explore)
+	}
+	for _, text := range []string{wsinbox.VoiceInputTag + "\nWhere is the parser?", "<ws:user>Where is the parser?", "<ws-foo>Where is the parser?"} {
+		raw := plain
+		raw.Parts = []string{text}
+		if q, explore := routerInput(raw, true); q != "" || explore {
+			t.Fatalf("raw markup voice routerInput(%q) = %q, %t", text, q, explore)
+		}
+	}
+	// Structured voice board input resolves to the synthesized Text() body.
+	board := boardDecisionInput()
+	board.VoiceInput = true
+	if q, explore := routerInput(board, true); explore || !strings.Contains(q, wsinbox.VoiceInputTag) || !strings.Contains(q, "Record the decision") {
+		t.Fatalf("structured voice routerInput = %q, %t", q, explore)
+	}
+	if q, _ := routerInput(board, false); q != "" {
+		t.Fatalf("structured voice without board registration = %q", q)
+	}
+
+	f := newSilentFixture(t)
+	pool := newFakeSupervisorPool()
+	r, id := f.runner, f.lead.ReplyID
+	r.SetUserRouter(pool, nil)
+	enableRouter(t, r, id, true)
+	raw := plain
+	raw.Parts = []string{wsinbox.VoiceInputTag + "\nWhere is the parser?"}
+	if route := r.ClassifyPageInput(context.Background(), id, raw); route != nil || len(pool.requests()) != 0 {
+		t.Fatalf("raw markup voice classified: %v requests", len(pool.requests()))
+	}
+	pool.script("haiku", supervisorPoolReply{text: routerDecision("explore_new")})
+	if r.ClassifyPageInput(context.Background(), id, plain) == nil || len(pool.requests()) != 1 {
+		t.Fatal("plain voice was not classified")
+	}
+	prompt := pool.requests()[0].Prompt
+	if !strings.Contains(prompt, "Where is the parser?") || strings.Contains(prompt, "<ws:voice-input") || strings.Contains(prompt, "<ws:user") {
+		t.Fatalf("plain voice classifier prompt = %q", prompt)
 	}
 	f.quiet(t)
 }
@@ -163,9 +210,9 @@ func TestRouterDynamicTarget(t *testing.T) {
 	var eligible atomic.Bool
 	eligible.Store(true)
 	started := make(chan string, 2)
-	f.runner.userRouter.Load().register = func(c *conv, lead Record, e wsinbox.Entry, targets routerTargets) {
+	f.runner.userRouter.Load().register = func(c *conv, lead Record, e wsinbox.Entry, targets routerTargets) error {
 		if c != f.c || lead.ReplyID != f.c.id || !eligible.Load() {
-			return
+			return nil
 		}
 		targets["sidecar-direct"] = routerTarget{description: "Read board", admit: func(record wsinbox.Record) func() {
 			if !eligible.Load() {
@@ -173,6 +220,7 @@ func TestRouterDynamicTarget(t *testing.T) {
 			}
 			return func() { started <- record.ID() }
 		}}
+		return nil
 	}
 	route, staged := f.classify(t, "sidecar-direct", "Summarize the board?")
 	checkRouterSchema(t, f.pool.requests()[0], "lead", "sidecar-direct", "explore_new")

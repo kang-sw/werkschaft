@@ -15,9 +15,11 @@ type StagedMessage struct {
 	used    atomic.Bool
 }
 
+// VoiceInput alone is stageable: Entry.Text() synthesizes the voice
+// wrapper later, so routed and declined sends keep the original fields.
 func stageableMessage(add Entry) bool {
 	return add.User && !add.Interrupt && add.Command == nil && add.Cron == nil && !add.SystemNotice &&
-		add.EventID == "" && add.SteeredFrom == "" && !add.VoiceInput &&
+		add.EventID == "" && add.SteeredFrom == "" &&
 		len(add.Images)+len(add.ImageNums)+len(add.Picks)+len(add.Consoles) == 0
 }
 

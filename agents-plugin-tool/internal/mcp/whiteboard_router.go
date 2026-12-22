@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -47,6 +48,11 @@ func (b *WhiteboardStores) ReserveBoardRoute(req wsagent.BoardRouteRequest) (wsa
 	}
 	r.p = p
 	if err := b.reserveExecution(p); err != nil {
+		// Ordinary busy/draining declines are skips for the router, never
+		// runtime failures; keep the underlying error reachable and intact.
+		if errors.Is(err, errWhiteboardDraining) || err.Error() == "whiteboard executor busy" {
+			return nil, fmt.Errorf("%w: %w", wsagent.ErrRouterBoardBusy, err)
+		}
 		return nil, err
 	}
 	return r, nil
