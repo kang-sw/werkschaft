@@ -10,6 +10,9 @@ includes:
   - delegate-report
 variables:
   - ExploreAgent
+modes:
+  - vanilla
+  - wsflow
 ---
 # Mockup Writer
 

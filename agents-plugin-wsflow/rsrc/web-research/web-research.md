@@ -5,6 +5,9 @@ delegates: false
 mailbox: false
 tier: small
 tier-role: playbook-web-research
+modes:
+  - vanilla
+  - wsflow
 ---
 # Web Research Worker
 
