@@ -24,14 +24,16 @@ verifiable.
   and untouched content unless asked to change them; leave unnamed files and
   code changes out of scope.
 - **Inputs & accuracy.** Read the target files and any cited reference files
-  before editing. Keep names, paths, numbers, formulas, keys, and quoted values
-  verbatim; put unverified or out-of-scope items in `omitted:`.
+  before editing. Preserve names, paths, numbers, formulas, keys, and quoted
+  values verbatim except where the assignment explicitly asks to change them;
+  otherwise maintain source fidelity.
 - **Safe-edit stop.** Use only tools and capabilities available in your session.
-  If a named file falls outside your write authority or bounds, uses an
-  unsupported or binary format you cannot safely edit, or requires a decision
-  the assignment did not settle, do not force or approximate the edit — report
-  the gap to the lead (`blocked` or `ask-user`).
+  Do not force or approximate an edit: report `blocked` if a named file falls
+  outside your write authority or bounds or uses an unsupported or binary format
+  you cannot safely edit; report `ask-user` if a required decision is not
+  settled by the assignment.
 - **Verify & report.** Run any checks the assignment names (or an appropriate
   format or read-back check on the edited files) without assuming Git, commits,
   tickets, or build tooling. Re-read your changes against the assignment, and
-  end with the included report block (`status`, `result`, and `omitted`).
+  end with the included report block, listing any unverified or out-of-scope
+  items under `omitted:`.
