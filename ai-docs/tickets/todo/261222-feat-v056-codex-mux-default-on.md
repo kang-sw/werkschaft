@@ -39,39 +39,41 @@ cut"):
   v0.56.1 because the Boundary 4 rewrite is too risky immediately before the
   release cut. Claude CLI 2.1.346 muxing — rejected (no), per re-audit; out
   of scope entirely.
-
-## Open Decision Queue
-
-Last ID: `(6519)`
-
-- `(6518)` [open] [announced] T0 compatibility within the already-approved
-  v0.56.0 T3 minor boundary (explicit stored `false` overrides in
-  user/repo/session config remain honored; unset default for
-  `codex.app_server_multiplexer` flips to `true`; `agy.acp_multiplexer`
-  stays `false` in v0.56.0 and is deferred with Boundary 4 to v0.56.1) and
-  standalone v0.56.0 pre-release ticket placement under
-  `261222-feat-v056-codex-mux-default-on`.
-  - Citation: `AGENTS.md` Compatibility Tiers &
+- Confirmed `(6518)` [announced] (Owner-confirmed 2026-12-22): T0
+  compatibility within the already-approved v0.56.0 T3 minor boundary —
+  explicit stored `false` overrides in user/repo/session config remain
+  honored; unset default for `codex.app_server_multiplexer` flips to `true`;
+  `agy.acp_multiplexer` stays `false` in v0.56.0 and is deferred with
+  Boundary 4 to v0.56.1. Placement is the standalone v0.56.0 pre-release
+  ticket `261222-feat-v056-codex-mux-default-on`.
+  - Citation basis: `AGENTS.md` Compatibility Tiers &
     `ai-docs/manuals/release-compatibility.md` Row 63; Owner 2026-12-22
     10:57 KST directive deferring AGY default ON past v0.56.0 cut; standalone
     ticket required by `AGENTS.md` Surgical-only Delegation Gate
     (multi-package config/runtime/i18n/manual/test change).
-- `(6519)` [open] [technical] Wire runtime builtin default `true` into Codex
-  `rolloutResolver` (`exec_cutover.go:232` currently passes `nil` builtins,
-  so catalog-only flips are a runtime no-op) alongside
-  `config_registry_lookup.go` default/description, all 11 `wsi18n` locale
-  files (`js.settings.key.codex.app_server_multiplexer.description`),
+- Confirmed `(6519)` [technical] (Owner-confirmed 2026-12-22): wire runtime
+  builtin default `true` into Codex `rolloutResolver` (`exec_cutover.go:232`
+  currently passes `nil` builtins, so catalog-only flips are a runtime
+  no-op) alongside `config_registry_lookup.go` default/description, all 11
+  `wsi18n` locale files
+  (`js.settings.key.codex.app_server_multiplexer.description`),
   `release-compatibility.md` Row 63 / `ws-mcp.md` docs, and false-default
-  tests — over catalog/manifest-only edits — while preserving existing
-  Codex `>= 0.177.1` gate and config precedence
-  (`session > project > repo > global > builtin`).
+  tests, while preserving the existing Codex `>= 0.177.1` gate and config
+  precedence (`session > project > repo > global > builtin`).
+  - Rejected: catalog/manifest-only edits as the mechanism — rejected
+    because `rolloutResolver` passes `nil` builtins, so they never reach
+    the Codex launch path at runtime.
 
 ## Constraints
 
-- Out of scope — do not touch: `agy.acp_multiplexer` defaults,
-  `agy_watchdog.go`, `agy-config-manifest.json`, `acpshard/`, or any Claude
-  CLI muxing. AGY stays documented and shipped as default `false` in
-  v0.56.0.
+- Compatibility tier: `codex.app_server_multiplexer` default ON is **T0**
+  within the existing `v0.56.0` **T3** boundary (`(6518)`) — explicit stored
+  `false` overrides remain honored; only the unset builtin default flips.
+- Deferred out of scope to `v0.56.1`: AGY Boundary 4 alias stability plus
+  the `agy.acp_multiplexer` default ON flip. Do not touch
+  `agy.acp_multiplexer` defaults, `agy_watchdog.go`,
+  `agy-config-manifest.json`, `acpshard/`, or any Claude CLI muxing here.
+  AGY stays documented and shipped as default `false` in v0.56.0.
 - Read errors on the switch keep today's fail-closed behavior:
   `codex_shard.go` `configureShard` logs the error and leaves multiplexing
   off. Only the unset-default changes.
