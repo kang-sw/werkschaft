@@ -106,7 +106,7 @@ test('fullStopReport falls back to the count alone when no remaining item is usa
     { id: 'https://user:SECRET_PW@host.internal/x' }, null,
   ] };
   const { message } = fullStopReport(outcome);
-  assert.equal(message, 'The full quit is incomplete: 3 sessions or jobs could not be stopped, so the background keeps running. Werkschaft stays open.');
+  assert.equal(message, 'The full quit is incomplete: 3 sessions or jobs could not be stopped, so the background service keeps running. Werkschaft stays open.');
   assert.equal(message.includes('SECRET'), false);
 });
 
@@ -114,9 +114,9 @@ test('fullStopReport distinguishes request-not-sent from uncertain categories, w
   const notSent = Object.assign(new Error('SECRET verification blew up at https://SECRET_ENDPOINT/x'),
     { failureCategory: 'request-not-sent' });
   assert.equal(fullStopReport(null, notSent).message,
-    'Nothing was stopped: the background could not be verified before the stop request was sent.');
+    'Nothing was stopped: the background service could not be verified before the stop request was sent.');
   assert.equal(fullStopReport({ kind: 'error', failureCategory: 'request-not-sent' }).message,
-    'Nothing was stopped: the background could not be verified before the stop request was sent.');
+    'Nothing was stopped: the background service could not be verified before the stop request was sent.');
   for (const category of ['request-failed', 'response-read-failed', 'response-too-large']) {
     const report = fullStopReport({ kind: 'unknown', failureCategory: category });
     assert.ok(report.message.includes('could not confirm the full quit'), category);
@@ -170,8 +170,8 @@ test('every window is asked even after one is not ready', async () => {
 });
 
 test('a successor background is reported, not hidden', () => {
-  assert.ok(successorMessage('0.50.9').includes('new, empty background (version 0.50.9)'));
-  assert.ok(successorMessage('').endsWith('new, empty background.'));
+  assert.ok(successorMessage('0.50.9').includes('new, empty background service (version 0.50.9)'));
+  assert.ok(successorMessage('').endsWith('new, empty background service.'));
 });
 
 test('the draft check polls until the page answers, within the deadline', async () => {
@@ -390,7 +390,7 @@ test('ordinary Full Quit: a separate unverified remote-lock warning defaults to 
   assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
   const warning = c.dialog.shown[0];
   assert.equal(warning.type, 'warning');
-  assert.equal(warning.title, 'Unverified remote locks');
+  assert.equal(warning.title, 'Unverified remote jobs detected');
   assert.equal(warning.message, safe);
   assert.deepEqual([...warning.buttons], ['Cancel', 'Continue']);
   assert.equal(warning.defaultId, 0);
@@ -403,7 +403,7 @@ test('ordinary Full Quit: a separate unverified remote-lock warning defaults to 
   assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), true);
   assert.equal(resumes, 1);
   assert.deepEqual(c.quits, ['quit']);
-  assert.equal(c.dialog.shown[2].title, 'Unverified remote locks');
+  assert.equal(c.dialog.shown[2].title, 'Unverified remote jobs detected');
   // A hostile prompt never leaks raw text into the warning.
   const hostile = controller({ runtime: { runningSessions: async () => 0, fullStop: async options => {
     await options.confirmRemoteLockRescue({ get message() { throw new Error('SECRET_RAW'); } });

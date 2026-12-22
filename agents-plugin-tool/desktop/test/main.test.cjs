@@ -1044,22 +1044,24 @@ for (const platform of ['darwin', 'win32']) {
     s.main.minimize();
     const attempt = {};
     s.hooks.state.connecting = attempt;
-    const first = confirm();
-    const second = confirm();
+    const first = confirm({ target: '0.57.0', prev: '0.56.2' });
+    const second = confirm({ target: '0.57.0', prev: '0.56.2' });
     assert.strictEqual(first, second, 'one dialog per connect attempt');
     assert.equal(await first, true, 'the Stop button (index 1) consents');
     assert.deepEqual(s.main.calls.map(([name]) => name), ['minimize', 'show', 'restore', 'focus', 'dialog']);
     assert.equal(s.dialogCalls.length, 1);
     const [parent, dialogOptions] = s.dialogCalls[0];
     assert.equal(parent, s.main);
-    assert.deepEqual([...dialogOptions.buttons], ['Cancel', 'Stop Sessions & Upgrade']);
+    assert.deepEqual([...dialogOptions.buttons], ['Cancel', 'Stop Sessions and Upgrade']);
     assert.equal(dialogOptions.defaultId, 0, 'Cancel is the safe default');
     assert.equal(dialogOptions.cancelId, 0);
     assert.equal(dialogOptions.type, 'warning');
-    assert.match(dialogOptions.message, /Active 0\.55\.x sessions must stop before 0\.56\.0 can start/);
-    assert.match(dialogOptions.message, /Stop Sessions & Upgrade stops 0\.55\.x directly in one step, ending its sessions and jobs \(including exec\.locked jobs\)/);
-    assert.match(dialogOptions.message, /Unresolved session records may still block the upgrade/);
-    assert.match(dialogOptions.message, /Cancel keeps sessions running/);
+    assert.equal(dialogOptions.title, 'Stop running sessions and upgrade?');
+    assert.match(dialogOptions.message, /Active sessions from the previous version \(0\.56\.2\) must stop before Werkschaft 0\.57\.0 can start\./);
+    assert.match(dialogOptions.message, /Stops running sessions and background jobs in one step, then starts the 0\.57\.0 upgrade\./);
+    assert.match(dialogOptions.message, /Keeps your current sessions running\./);
+    assert.equal(dialogOptions.message.includes('0.55.x'), false);
+    assert.equal(dialogOptions.buttons.some(label => label.includes('&')), false, 'no Win32 mnemonic truncation');
 
     // A new connect attempt prompts again; Cancel (and any non-Yes answer) declines.
     s.hooks.state.connecting = {};
@@ -1085,11 +1087,37 @@ test('remote-lock rescue dialog uses the shared prompt and safe Cancel default',
   assert.equal(allowed, true);
   const [parent, options] = s.dialogCalls[0];
   assert.equal(parent, s.main);
-  assert.equal(options.title, 'Unverified remote locks');
-  assert.equal(options.message, 'The background has 2 unverified remote lock records whose cleanup cannot be proven.\nProfiles: builder-1.\n\nContinue to stop the background without confirming remote cleanup. Unverified remote work may still run.');
+  assert.equal(options.title, 'Unverified remote jobs detected');
+  assert.equal(options.message, '2 remote job records could not be verified as finished.\nProfiles: builder-1.\n\nContinuing will stop the background service without confirming remote cleanup. Unverified remote work may still be running.');
   assert.deepEqual([...options.buttons], ['Cancel', 'Continue']);
   assert.equal(options.defaultId, 0);
   assert.equal(options.cancelId, 0);
+});
+
+test('ko locale: cutover, remote rescue and notice dialogs localize with safe defaults', async ctx => {
+  let s;
+  s = await startApp(ctx, { locale: 'ko-KR', dialogResponder: async () => ({ response: 1 }) });
+  s.hooks.state.connecting = {};
+  assert.equal(await s.runtime.options.confirmCutoverStopHolders({ target: '0.57.0', prev: '0.56.2' }), true);
+  let options = s.dialogCalls.at(-1)[1];
+  assert.equal(options.title, '실행 중인 세션을 종료하고 업그레이드할까요?');
+  assert.deepEqual([...options.buttons], ['취소', '세션 종료 후 업그레이드']);
+  assert.equal(options.defaultId, 0);
+  assert.equal(options.cancelId, 0);
+  assert.match(options.message, /Werkschaft 0\.57\.0 버전을 시작하려면 이전 버전\(0\.56\.2\)에서/);
+  assert.equal(options.message.includes('&'), false);
+  const prompt = { message: require('../electron/remote-lock-rescue.cjs').buildRescuePromptMessage({
+    count: 2, profiles: ['builder-1'], locale: 'ko',
+  }) };
+  s.hooks.state.connecting = null;
+  assert.equal(await s.runtime.options.confirmRemoteLockRescue(prompt), true);
+  options = s.dialogCalls.at(-1)[1];
+  assert.equal(options.title, '확인되지 않은 원격 작업이 남아 있습니다');
+  assert.deepEqual([...options.buttons], ['취소', '계속 진행']);
+  assert.equal(options.message, prompt.message);
+  assert.match(options.message, /원격 작업 기록이 2건 남아 있습니다/);
+  await s.runtime.options.cutoverNotice('warning', '제목', '본문');
+  assert.deepEqual([...s.dialogCalls.at(-1)[1].buttons], ['확인']);
 });
 
 test('cutoverNotice reveals the window and maps types; quitNow exits through the wired callback', async ctx => {

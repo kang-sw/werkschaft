@@ -12,6 +12,7 @@ const cache = require('./update-cache.cjs');
 const endpoint = require('./daemon-endpoint.cjs');
 const { comparePrecedence } = require('./daemon-version.cjs');
 const install = require('./update-install.cjs');
+const { resolveLocale, translate } = require('./i18n.cjs');
 
 const { ACTIONS, Feed, actionLabel, isCanary, parseSemver, releasePage, platformFor } = feedModule;
 
@@ -54,17 +55,70 @@ const RECOGNIZED_CHECK_ERRORS = new Set([
   CHECK_ERROR_GENERIC,
 ]);
 
-function normalizeCheckErrorMessage(message) {
-  if (typeof message !== 'string') return CHECK_ERROR_GENERIC;
-  if (RECOGNIZED_CHECK_ERRORS.has(message)) return message;
-  if (/^GitHub API rate limit exceeded \(HTTP (?:403|429)\)\. Retry later\.$/.test(message)) return message;
-  if (/^The update server refused the request \(HTTP \d{3}\)\.$/.test(message)) return message;
+// Exact English feed/runtime reasons mapped to catalog keys. The English
+// strings remain the only recognized inputs; localization happens only
+// after this closed-set check, so an unrecognized message can never ride
+// along into a localized dialog.
+const CHECK_ERROR_KEYS = new Map([
+  ['Timed out contacting the update feed.', 'updater.error.timeout'],
+  ['Could not reach the update feed.', 'updater.error.unreachable'],
+  ['The update server refused the request.', 'updater.error.refused'],
+  ['The update metadata is invalid.', 'updater.error.invalidMetadata'],
+  ['The release list is missing.', 'updater.error.releaseListMissing'],
+  ['The stable release is missing valid update assets.', 'updater.error.stableAssetsMissing'],
+  ['The update manifest is missing.', 'updater.error.manifestMissing'],
+  ['The release and update versions differ.', 'updater.error.versionDiffer'],
+  ['The shell revision is invalid.', 'updater.error.shellRevisionInvalid'],
+  ['The installed version is invalid.', 'updater.error.installedVersionInvalid'],
+  ['The release is missing valid update integrity data.', 'updater.error.integrityMissing'],
+  ['The update version is invalid.', 'updater.error.updateVersionInvalid'],
+  ['The signed update metadata is invalid.', 'updater.error.signedMetadataInvalid'],
+  ['The update response exceeded its expected size.', 'updater.error.responseTooLarge'],
+  ['The update download was interrupted.', 'updater.error.downloadInterrupted'],
+  ['Shell update storage is unavailable.', 'updater.error.storageUnavailable'],
+  ['Could not clear the previous shell update.', 'updater.error.clearPreviousFailed'],
+  ['Runtime update service request failed.', 'updater.error.runtimeServiceFailed'],
+  ['The runtime version differs from the selected release.', 'updater.error.runtimeVersionDiffer'],
+  ['The runtime update target is invalid.', 'updater.error.runtimeTargetInvalid'],
+  [RUNTIME_CHECK_ERROR_FALLBACK, 'updater.error.runtimeFallback'],
+  [CHECK_ERROR_GENERIC, 'updater.error.generic'],
+]);
+const DOWNLOAD_ERROR_KEYS = new Map([
+  ['The update file did not match its release checksum.', 'updater.error.downloadChecksum'],
+  ['The update signature could not be verified.', 'updater.error.downloadSignature'],
+  ['The update file is missing.', 'updater.error.downloadFileMissing'],
+]);
+
+function normalizeCheckErrorMessage(message, locale = 'en') {
+  if (typeof message !== 'string') return translate(locale, 'updater.error.generic');
+  const key = CHECK_ERROR_KEYS.get(message);
+  if (key) return translate(locale, key);
+  let match = /^GitHub API rate limit exceeded \(HTTP (403|429)\)\. Retry later\.$/.exec(message);
+  if (match) return translate(locale, 'updater.error.rateLimited', { code: match[1] });
+  match = /^The update server refused the request \(HTTP (\d{3})\)\.$/.exec(message);
+  if (match) return translate(locale, 'updater.error.refusedHttp', { code: match[1] });
   // The Go runtime fetch's fixed incompatibility reason (Reason is never in
   // JSON; a runtime outcome may still carry it as its error text). Digits
   // only, so nothing else can ride along.
-  if (/^runtime needs shell API \d+, this shell provides \d+$/.test(message)) return message;
-  if (/^no runtime package for platform [a-z0-9][a-z0-9-]*$/.test(message)) return message;
-  return CHECK_ERROR_GENERIC;
+  match = /^runtime needs shell API (\d+), this shell provides (\d+)$/.exec(message);
+  if (match) return translate(locale, 'updater.error.runtimeApiNeeds', { required: match[1], provided: match[2] });
+  match = /^no runtime package for platform ([a-z0-9][a-z0-9-]*)$/.exec(message);
+  if (match) return translate(locale, 'updater.error.runtimePlatformMissing', { platform: match[1] });
+  return translate(locale, 'updater.error.generic');
+}
+
+// Download failures keep their English status-event text (the page bridge
+// contract); only the native dialog localizes, through the same exact-match
+// boundary. English keeps the message unchanged, other locales fall back to
+// a fixed sentence rather than showing raw error text.
+function normalizeDownloadErrorMessage(message, locale = 'en') {
+  if (resolveLocale(locale) === 'en') return message;
+  const key = typeof message === 'string' ? DOWNLOAD_ERROR_KEYS.get(message) : undefined;
+  if (key) return translate(locale, key);
+  if (typeof message === 'string' && RECOGNIZED_CHECK_ERRORS.has(message)) {
+    return normalizeCheckErrorMessage(message, locale);
+  }
+  return translate(locale, 'updater.downloadFallback');
 }
 
 // Overflow diagnostics reach the local log only as a rebuilt object of
@@ -95,8 +149,8 @@ const COMMANDS = Object.freeze({
   check: ACTIONS.STABLE, canary: ACTIONS.CANARY, 'stable-return': ACTIONS.STABLE_RETURN,
 });
 
-function menuLabel(ready) {
-  return ready ? `Restart to Update (v${ready})` : CHECK_LABEL;
+function menuLabel(ready, locale = 'en') {
+  return ready ? translate(locale, 'updater.restartLabel', { version: ready }) : translate(locale, 'updater.checkLabel');
 }
 
 function failure(state, version, message) {
@@ -108,7 +162,7 @@ class ShellUpdater extends EventEmitter {
     paths, shellVersion, shellRevision, runtimeUpdate = async () => null, platform = process.platform, arch = process.arch, execPath = process.execPath,
     env = process.env, fetch = globalThis.fetch, spawn = childProcess.spawn, log = () => {},
     timers = { setTimeout, clearTimeout }, now = Date.now, pubkey = '', draftReady = async () => true,
-    quit = () => {}, relaunch, releaseDrafts, waitForConnection = async () => {}, ask = async () => false, tell = async () => {},
+    quit = () => {}, relaunch, releaseDrafts, waitForConnection = async () => {}, ask = async () => false, tell = async () => {}, locale = 'en',
     bundleType, resourcesDir = process.resourcesPath, evaluation = false, args = [], fs = nodeFs, tmpdir = nodeOs.tmpdir(),
     discoverDaemon = () => endpoint.discoverAt(endpoint.activeCacheRoot({ env, platform }), { fetch, timers, now }),
   } = {}) {
@@ -131,6 +185,7 @@ class ShellUpdater extends EventEmitter {
     this.waitForConnection = waitForConnection;
     this.ask = ask;
     this.tell = tell;
+    this.locale = locale;
     this.args = args;
     this.fs = fs;
     this.tmpdir = tmpdir;
@@ -143,7 +198,7 @@ class ShellUpdater extends EventEmitter {
     this.cache = null;
     this.closing = false;
     this.installing = false;
-    this.label = CHECK_LABEL;
+    this.label = translate(locale, 'updater.checkLabel');
     this.timer = null;
     this.started = false;
   }
@@ -177,7 +232,11 @@ class ShellUpdater extends EventEmitter {
     return this.available() ? { state: 'phase', phase: this.phase() } : null;
   }
 
-  menuLabel() { return menuLabel(this.readyVersion()); }
+  resolvedLocale() { return resolveLocale(this.locale); }
+
+  t(key, values) { return translate(this.resolvedLocale(), key, values); }
+
+  menuLabel() { return menuLabel(this.readyVersion(), this.resolvedLocale()); }
 
   publish(event) {
     const status = { ...event, phase: this.phase() };
@@ -295,7 +354,7 @@ class ShellUpdater extends EventEmitter {
       const failed = !outcome || ['error', 'incompatible', 'quarantined'].includes(outcome.status);
       if (failed && !manual) this.log('Background runtime update check failed: ' + (outcome?.error || outcome?.status || 'no answer'));
       event = { state: manual ? (failed ? 'error' : 'runtime') : 'phase', runtimeStatus: outcome?.status, version: result.runtime.version, action: label,
-        message: failed ? normalizeCheckErrorMessage(outcome?.error || RUNTIME_CHECK_ERROR_FALLBACK) : undefined };
+        message: failed ? normalizeCheckErrorMessage(outcome?.error || RUNTIME_CHECK_ERROR_FALLBACK, this.resolvedLocale()) : undefined };
     } else if (result.ok && result.offer) {
       state.checked = true;
       const { version, same } = result.offer;
@@ -310,7 +369,7 @@ class ShellUpdater extends EventEmitter {
       this.log(`Shell update check failed: ${result.message}`);
       forwardUpdateDiagnostic(this.log, result.updateDiagnostic);
       event = { state: manual ? 'error' : 'phase', action: label,
-        ...(manual ? { message: normalizeCheckErrorMessage(result.message) } : null) };
+        ...(manual ? { message: normalizeCheckErrorMessage(result.message, this.resolvedLocale()) } : null) };
     }
     return this.publish(event);
   }
@@ -407,7 +466,7 @@ class ShellUpdater extends EventEmitter {
       return () => {};
     }
     await install.installWindows({ ...common, bundleType: this.bundleType, version: offer.version,
-      args: this.args, env: this.env });
+      args: this.args, env: this.env, locale: this.locale });
     // The installer relaunches the app after it replaces it (/R, AUTOLAUNCHAPP).
     return () => {};
   }
@@ -419,11 +478,11 @@ class ShellUpdater extends EventEmitter {
     let message;
     let drafted = false;
     if (!owns) {
-      message = 'The window is closing or has changed. Try again.';
+      message = this.t('updater.install.windowClosing');
     } else {
       try { drafted = (await this.draftReady({ requester })) === true; } catch { drafted = false; }
       if (!drafted) {
-        message = 'Could not save the dashboard draft. Send or discard it, then try again.';
+        message = this.t('updater.install.draftSaveFailed');
       } else {
         this.installing = true;
         let drainAttempted = false, applied = false;
@@ -439,7 +498,7 @@ class ShellUpdater extends EventEmitter {
           return null;
         } catch (error) {
           this.log(`Shell update install failed: ${error.message}`);
-          message = 'Could not install the shell update. Retry or reinstall Werkschaft.';
+          message = this.t('updater.install.failed');
         } finally {
           this.installing = false;
           this.emit('install-settled', { failed: !applied, drainAttempted });
@@ -481,48 +540,49 @@ class ShellUpdater extends EventEmitter {
 
   // The Connection menu's and the tray's update item: native dialogs only.
   async menuCheck() {
-    if (!this.available()) return this.tell('info', 'Updates unavailable', UNAVAILABLE);
+    if (!this.available()) return this.tell('info', this.t('updater.unavailableTitle'), this.t('updater.unavailable'));
     if (this.readyVersion()) return this.offerRestart();
-    if (!this.beginCheck(true)) return this.tell('info', 'Updates', BUSY);
+    if (!this.beginCheck(true)) return this.tell('info', this.t('updater.busyTitle'), this.t('updater.busy'));
     const event = await this.check(ACTIONS.STABLE, true);
     const version = event.version || '';
     switch (event.state) {
       case 'ready': return this.offerRestart();
       case 'available': {
-        const proceed = await this.ask(`Werkschaft v${version} is available`,
-          `Download and install Werkschaft v${version}? Werkschaft asks before it restarts.`, 'Download');
+        const proceed = await this.ask(this.t('updater.availableTitle', { version }),
+          this.t('updater.availableMessage', { version }), this.t('common.download'));
         if (!proceed) return undefined;
         const offer = this.beginSelection('download');
-        if (!offer) return this.tell('info', 'Updates', BUSY);
+        if (!offer) return this.tell('info', this.t('updater.busyTitle'), this.t('updater.busy'));
         const result = await this.download(offer);
         if (result.state === 'ready') return this.offerRestart();
-        return this.tell('warning', 'Update not downloaded', result.message || 'Could not download the shell update.');
+        return this.tell('warning', this.t('updater.notDownloadedTitle'),
+          normalizeDownloadErrorMessage(result.message, this.resolvedLocale()) || this.t('updater.downloadFallback'));
       }
       case 'runtime':
-        return this.tell('info', 'Runtime update checked',
-          event.runtimeStatus === 'up-to-date' ? 'The shell and runtime are up to date.' :
-            'The shell is current. Runtime updates appear in the dashboard; apply the downloaded update there.');
+        return this.tell('info', this.t('updater.runtimeCheckedTitle'),
+          event.runtimeStatus === 'up-to-date' ? this.t('updater.runtimeUpToDate') : this.t('updater.runtimeDashboard'));
       case 'current':
-        return this.tell('info', 'Werkschaft is up to date', `Werkschaft v${version} is the newest version.`);
+        return this.tell('info', this.t('updater.upToDateTitle'), this.t('updater.upToDateMessage', { version }));
       default:
-        return this.tell('warning', 'Update check failed',
-          event.message || 'Could not check for updates. Check the network connection and try again.');
+        return this.tell('warning', this.t('updater.checkFailedTitle'),
+          event.message || this.t('updater.error.generic'));
     }
   }
 
   async offerRestart() {
     const version = this.readyVersion();
     if (!version) return;
-    const proceed = await this.ask(`Restart to Update (v${version})`,
-      `Werkschaft v${version} is downloaded and verified. Restart Werkschaft now to finish the update?`, 'Restart');
+    const proceed = await this.ask(this.t('updater.restartTitle', { version }),
+      this.t('updater.restartMessage', { version }), this.t('common.restartNow'));
     if (!proceed) return;
     const offer = this.beginSelection('restart');
     if (!offer) return;
     const failed = await this.install(offer, 'menu');
-    if (failed) await this.tell('warning', 'Update not applied', failed);
+    if (failed) await this.tell('warning', this.t('updater.notAppliedTitle'), failed);
   }
 }
 
 module.exports = {
   ShellUpdater, FIRST_CHECK_MS, INTERVAL_MS, MIN_CHECK_INTERVAL_MS, CHECK_LABEL, UNAVAILABLE, BUSY, menuLabel,
+  normalizeCheckErrorMessage, normalizeDownloadErrorMessage,
 };

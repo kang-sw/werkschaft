@@ -21,6 +21,7 @@ const { FAILURE_CATEGORIES, isFailureCategory, remainingDetails, logFullStopOutc
 const { classifyDaemonVersion, normalizeCutoverOwnerProof, buildRescuePromptMessage } = require('./remote-lock-rescue.cjs');
 const { stopPriorDaemonDirect, createCutoverProcessTools } = require('./cutover-process.cjs');
 const pruner = require('./runtime-prune.cjs');
+const { resolveLocale, translate } = require('./i18n.cjs');
 
 const WATCH_MS = 8000;
 const RECOVERY_WINDOW_MS = 30 * 1000;
@@ -28,13 +29,30 @@ const RECOVERY_BURST = 2;
 const QUARANTINE_CAP = 2;
 const WAIT_STOPPED_MS = 20 * 1000;
 const SUCCESSOR_GRACE_MS = 1500;
-const STOPPED_BUT_RUNNING = 'Every session was stopped, but the background did not exit. Werkschaft stays open.';
+const STOPPED_BUT_RUNNING = 'Every session was stopped, but the background service did not exit. Werkschaft stays open.';
 const CUTOVER_MINOR = 56;
-const CUTOVER_STOP_TITLE = 'Upgrade to 0.56.0 stopped';
-const CUTOVER_RECORDS_TITLE = 'Upgrade to 0.56.0 blocked';
-const CUTOVER_STILL_ACTIVE = 'Active 0.55.x sessions are still running after the stop request, so the upgrade did not start. Close those sessions, then retry.';
-const CUTOVER_NO_HANDOFF = 'Another background started while preparing the upgrade, so the upgrade stopped without touching its sessions. Retry when it is safe to upgrade.';
-const CUTOVER_DECLINED = 'The upgrade was declined; the previous version stays running and the staged update was kept.';
+const CUTOVER_TARGET_FALLBACK = '';
+function cutoverTitle(locale, kind, target) {
+  const version = typeof target === 'string' && target ? target : CUTOVER_TARGET_FALLBACK;
+  if (kind === 'blocked') {
+    return version
+      ? translate(locale, 'cutover.abort.titleBlocked', { target: version })
+      : translate(locale, 'cutover.abort.titleBlockedNoVersion');
+  }
+  return version
+    ? translate(locale, 'cutover.abort.titleStopped', { target: version })
+    : translate(locale, 'cutover.abort.titleStoppedNoVersion');
+}
+function localizeCutoverRefusal(reason, locale) {
+  if (resolveLocale(locale) === 'en') return reason;
+  if (reason === 'Some 0.55.x session records could not be resolved. Finish or close the original 0.55.x owner, then retry.') {
+    return translate(locale, 'cutover.abort.recordsUnresolved');
+  }
+  if (reason === 'Active 0.55.x sessions or holders must stop before 0.56.0 can start.') {
+    return translate(locale, 'cutover.abort.holdersActiveRefusal');
+  }
+  return translate(locale, 'cutover.abort.recordsUnresolved');
+}
 const POST_FLOOR_RETAIN_MESSAGE = 'The update did not finish starting, and the daemon-minor floor has already advanced, so rolling back to an older version is not safe. The staged update was kept — retry the upgrade to finish it forward.';
 const CUTOVER_REFUSAL_CODES = new Set(['cutover-holders-active', 'cutover-records-unresolved']);
 const isCutoverCode = code => CUTOVER_REFUSAL_CODES.has(code);
@@ -135,14 +153,14 @@ function validateRescuePlan(plan, legacyCutover, callerVersion) {
 // Bounded, safe modal payload: never raw plan fields, errors, ids or
 // session material. Only validated profile tokens (at most five plus a
 // count of the rest) and the positive lock-record count survive.
-function buildRemoteLockRescuePrompt(plan) {
+function buildRemoteLockRescuePrompt(plan, locale = 'en') {
   const count = ownValue(plan, 'count');
   const legacy = ownValue(plan, 'legacy') === true;
   const profiles = ownValue(plan, 'profiles');
   const safe = profiles.filter(profile => typeof profile === 'string' && isValidProfileName(profile));
   const shown = safe.slice(0, 5);
   const more = safe.length - shown.length;
-  const message = buildRescuePromptMessage({ count, legacy, profiles: safe });
+  const message = buildRescuePromptMessage({ count, legacy, profiles: safe, locale });
   return Object.freeze({ legacy, count, profiles: Object.freeze(shown.slice()), more, message });
 }
 
@@ -174,38 +192,44 @@ function atLeastCutover(version) {
 }
 
 // shell.rs Notice: what the dashboard is told once it loads.
-function notice(result) {
+function notice(result, locale = 'en') {
   if (result.fallback) {
     const version = result.fallback.lkgVersion || '';
-    return { kind: 'fallback', version, title: `Werkschaft — Safe Fallback v${version}`,
-      text: `Running on Safe Fallback v${version}. The bundled runtime failed to start, so Werkschaft recovered with the last known good version and is checking for a hotfix in the background.` };
+    return { kind: 'fallback', version,
+      title: translate(locale, 'policy.fallbackTitle', { version }),
+      text: translate(locale, 'policy.fallbackText', { version }) };
   }
-  if (result.refusal) return { kind: 'refusal', version: null, title: `Werkschaft — ${result.refusal}`, text: result.refusal };
+  if (result.refusal) {
+    return { kind: 'refusal', version: null,
+      title: translate(locale, 'policy.noticeTitle', { reason: result.refusal }), text: result.refusal };
+  }
   return null;
 }
 
-function fullStopMessage(outcome) {
+function fullStopMessage(outcome, locale = 'en') {
   switch (outcome.kind) {
     case 'incomplete': {
-      const sessions = outcome.remaining === 1 ? '1 session or job' : `${outcome.remaining} sessions or jobs`;
-      const base = `The full quit is incomplete: ${sessions} could not be stopped, so the background keeps running. Werkschaft stays open.`;
+      const sessions = outcome.remaining === 1
+        ? translate(locale, 'fullStop.sessionsOne')
+        : translate(locale, 'fullStop.sessionsMany', { count: outcome.remaining });
+      const base = translate(locale, 'fullStop.incomplete', { sessions });
       // Bounded, reprojected at this sink: raw or tampered remainingItems
       // never reach the dialog; no usable details keep the count-only text.
       const details = remainingDetails(outcome);
       return details ? `${base}\n${details}` : base;
     }
-    case 'unsupported': return 'The running background is older than this app and cannot stop its sessions. Nothing was stopped; update the plugin or restart the background, then quit again.';
-    case 'unauthorized': return "The background refused this app's credential. Nothing was stopped; retry the connection, then quit again.";
-    case 'already-stopping': return 'The background was already stopping, so its sessions were not stopped and may still be running.';
-    case 'stopped': return STOPPED_BUT_RUNNING;
+    case 'unsupported': return translate(locale, 'fullStop.unsupported');
+    case 'unauthorized': return translate(locale, 'fullStop.unauthorized');
+    case 'already-stopping': return translate(locale, 'fullStop.alreadyStopping');
+    case 'stopped': return translate(locale, 'fullStop.stoppedButRunning');
     default: {
       // Only the closed-set category may refine the generic text: a
       // not-sent stop is certain nothing was sent, every other failure
       // category (and no category) leaves the stop uncertain.
       if (safeFailureCategory(outcome) === FAILURE_CATEGORIES.REQUEST_NOT_SENT) {
-        return 'Nothing was stopped: the background could not be verified before the stop request was sent.';
+        return translate(locale, 'fullStop.notSent');
       }
-      return 'Werkschaft could not confirm the full quit. Some sessions or the background may still be running.';
+      return translate(locale, 'fullStop.uncertain');
     }
   }
 }
@@ -257,6 +281,7 @@ class RuntimeManager extends EventEmitter {
     this._fetchDisabled = false;
     this._recovery = null;
     this._watch = null;
+    this.locale = options.locale ?? 'en';
     this.confirmCutoverStopHolders = typeof options.confirmCutoverStopHolders === 'function' ? options.confirmCutoverStopHolders : null;
     this.confirmRemoteLockRescue = typeof options.confirmRemoteLockRescue === 'function' ? options.confirmRemoteLockRescue : null;
     this.cutoverProcessTools = options.cutoverProcessTools || null;
@@ -266,6 +291,10 @@ class RuntimeManager extends EventEmitter {
   }
 
   // ---- connection --------------------------------------------------------
+
+  resolvedLocale() { return resolveLocale(this.locale); }
+
+  t(key, values) { return translate(this.resolvedLocale(), key, values); }
 
   pinned() {
     const pin = this._pinned;
@@ -415,7 +444,7 @@ class RuntimeManager extends EventEmitter {
       }
       return null;
     };
-    const askConsent = () => {
+    const askConsent = (context = {}) => {
       if (!consent) {
         consent = (async () => {
           if (typeof this.confirmCutoverStopHolders !== 'function') {
@@ -424,7 +453,7 @@ class RuntimeManager extends EventEmitter {
           }
           this.log('cutover stop consent modal shown');
           try {
-            const answer = (await this.confirmCutoverStopHolders()) === true;
+            const answer = (await this.confirmCutoverStopHolders(context)) === true;
             this.log(answer ? 'cutover stop consent confirmed' : 'cutover stop consent cancelled');
             return answer;
           } catch {
@@ -455,7 +484,9 @@ class RuntimeManager extends EventEmitter {
     const handleUnresolved = async (entry) => {
       const reason = entry.result ? entry.result.refusal : entry.error.reason;
       this.log(`cutover records unresolved (alive=${!!entry.result})`);
-      await this._notifyCutover('info', CUTOVER_RECORDS_TITLE, reason);
+      await this._notifyCutover('info',
+        cutoverTitle(this.resolvedLocale(), 'blocked', candidateVersionText(activeCandidate) || this.shellVersion || ''),
+        localizeCutoverRefusal(reason, this.resolvedLocale()));
       if (entry.result) return finish(entry.result, entry.lc);
       throw entry.error;
     };
@@ -466,7 +497,8 @@ class RuntimeManager extends EventEmitter {
       // caller-supplied fixed classification token.
       const classification = CUTOVER_ABORT_REASONS.has(reason) ? reason : 'unknown';
       this.log(`cutover aborted (reason=${classification})`);
-      await this._notifyCutover('warning', CUTOVER_STOP_TITLE, message);
+      await this._notifyCutover('warning',
+        cutoverTitle(this.resolvedLocale(), 'stopped', candidateVersionText(activeCandidate) || this.shellVersion || ''), message);
       const useLc = context || lc || firstCutover.lc;
       let current = null;
       try { current = await useLc.discover(); } catch { current = null; }
@@ -493,15 +525,15 @@ class RuntimeManager extends EventEmitter {
         return attachCurrent(state.current, lc);
       }
       if (state.discoverFailed || state.floorUnreadable || !state.floorBelow) {
-        return abortCutover('The upgrade state changed or could not be read before the holder stop could run, so the upgrade was not started.', { lc, reason: 'state-unreadable-before-holder-stop' });
+        return abortCutover(this.t('cutover.abort.stateUnreadableBeforeHolderStop'), { lc, reason: 'state-unreadable-before-holder-stop' });
       }
-      if (state.current) return abortCutover(CUTOVER_NO_HANDOFF, { lc, reason: 'no-handoff' });
+      if (state.current) return abortCutover(this.t('cutover.abort.noHandoff'), { lc, reason: 'no-handoff' });
       this.log(`cutover direct flagged launch requested (proof=${cutoverOwnerProof ? 'captured' : 'none'})`);
       const flagged = await raw(retryOptions, true, true, cutoverOwnerProof);
       const flaggedCutover = cutoverOf(flagged);
       if (!flaggedCutover) return finish(flagged.result, flagged.lc);
       if (flaggedCutover.code === 'cutover-records-unresolved') return handleUnresolved(flaggedCutover);
-      return abortCutover(CUTOVER_STILL_ACTIVE, { lc: flagged.lc, aliveResult: flagged.result || null, reason: 'holders-still-active' });
+      return abortCutover(this.t('cutover.abort.stillActive'), { lc: flagged.lc, aliveResult: flagged.result || null, reason: 'holders-still-active' });
     };
 
     // Recheck before prompting: a late 0.56+ winner is attached as-is with
@@ -512,11 +544,16 @@ class RuntimeManager extends EventEmitter {
       return attachCurrent(beforeModal.current, lc);
     }
     if (beforeModal.discoverFailed || beforeModal.floorUnreadable || !beforeModal.floorBelow) {
-      return abortCutover('The upgrade state changed or could not be read before any session was stopped. Nothing was stopped; retry the connection.',
+      return abortCutover(this.t('cutover.abort.stateUnreadableBeforeStop'),
         { lc, aliveResult: firstCutover.result, reason: 'state-unreadable-before-stop' });
     }
 
-    const yes = await askConsent();
+    const yes = await askConsent({
+      target: candidateVersionText(activeCandidate) || this.shellVersion || '',
+      prev: (beforeModal.current && beforeModal.current.version) ||
+        (firstCutover.result && firstCutover.result.daemon && firstCutover.result.daemon.version) ||
+        (firstCutover.error && firstCutover.error.daemon && firstCutover.error.daemon.version) || '',
+    });
     if (!yes) {
       if (firstCutover.result) {
         // The refusal's daemon may have stopped or been replaced while the
@@ -556,7 +593,7 @@ class RuntimeManager extends EventEmitter {
       }
       await this._quitCutover();
       throw firstCutover.error || Object.assign(
-        new ConnectionError(firstCutover.result ? firstCutover.result.refusal : CUTOVER_STILL_ACTIVE, { code: firstCutover.code }),
+        new ConnectionError(firstCutover.result ? firstCutover.result.refusal : this.t('cutover.abort.stillActive'), { code: firstCutover.code }),
         { candidate: activeCandidate, attempted: true });
     }
 
@@ -569,19 +606,19 @@ class RuntimeManager extends EventEmitter {
       return attachCurrent(afterConsent.current, lc);
     }
     if (afterConsent.discoverFailed || afterConsent.floorUnreadable || !afterConsent.floorBelow) {
-      return abortCutover('The upgrade state changed or could not be read before any session was stopped. Nothing was stopped; retry the connection.',
+      return abortCutover(this.t('cutover.abort.stateUnreadableBeforeStop'),
         { lc, aliveResult: firstCutover.result, reason: 'state-unreadable-before-stop' });
     }
     let expectedDaemon = null;
     if (firstCutover.result) {
       expectedDaemon = firstCutover.result.daemon;
       if (!afterConsent.current || !sameDaemon(afterConsent.current, expectedDaemon)) {
-        return abortCutover('The previous background stopped or changed before the upgrade could continue. Nothing was stopped by the upgrade.',
+        return abortCutover(this.t('cutover.abort.ownerChangedBeforeStop'),
           { lc, aliveResult: firstCutover.result, reason: 'owner-changed-before-stop' });
       }
       this.log('cutover owner revalidated (same=true)');
     } else {
-      if (afterConsent.current) return abortCutover(CUTOVER_NO_HANDOFF, { lc, reason: 'no-handoff' });
+      if (afterConsent.current) return abortCutover(this.t('cutover.abort.noHandoff'), { lc, reason: 'no-handoff' });
       // No active daemon (force-crashed/stopped predecessor): the one
       // consent already given is the whole gate — launch the staged
       // candidate flagged exactly once, with no LKG-reopen prerequisite
@@ -593,7 +630,7 @@ class RuntimeManager extends EventEmitter {
     const outcome = await this.fullStop({ daemon: expectedDaemon, lifecycle: lc, callerVersion: candidateVersionText(activeCandidate) });
     const ownerContext = { lc, aliveResult: firstCutover.result, reason: 'full-stop-not-stopped' };
     if (!outcome || outcome.kind !== 'stopped' || outcome.exited !== true) {
-      const message = (outcome && outcome.message) || fullStopMessage(outcome || {});
+      const message = (outcome && outcome.message) || fullStopMessage(outcome || {}, this.resolvedLocale());
       return abortCutover(message, ownerContext);
     }
 
@@ -602,15 +639,15 @@ class RuntimeManager extends EventEmitter {
     // is an uncertain handoff: attach only a 0.56+ winner, flag nothing.
     const afterStop = await this._cutoverState(lc);
     if (afterStop.discoverFailed || afterStop.floorUnreadable) {
-      return abortCutover('The upgrade state could not be read after stopping the background, so the upgrade was not started.', { lc, reason: 'state-unreadable-after-stop' });
+      return abortCutover(this.t('cutover.abort.stateUnreadableAfterStop'), { lc, reason: 'state-unreadable-after-stop' });
     }
     if (afterStop.current && atLeastCutover(afterStop.current.version) && !isCutoverOwner(afterStop.current.version)) {
       return attachCurrent(afterStop.current, lc);
     }
     if (!afterStop.floorBelow) {
-      return abortCutover('The upgrade state changed after stopping the background, so the upgrade was not started.', { lc, reason: 'state-changed-after-stop' });
+      return abortCutover(this.t('cutover.abort.stateChangedAfterStop'), { lc, reason: 'state-changed-after-stop' });
     }
-    if (afterStop.current) return abortCutover(CUTOVER_NO_HANDOFF, { lc, reason: 'no-handoff' });
+    if (afterStop.current) return abortCutover(this.t('cutover.abort.noHandoff'), { lc, reason: 'no-handoff' });
 
     // The verified direct stop already drained or terminated the
     // 0.55.x owner: launch the staged candidate flagged exactly once,
@@ -649,7 +686,7 @@ class RuntimeManager extends EventEmitter {
     const pin = this.pinned();
     this._setStartupProgress(null);
     this.emit('connected', pin);
-    const out = { ...pin, refusal: result.refusal, refusalCode: result.refusalCode, notice: notice(result),
+    const out = { ...pin, refusal: result.refusal, refusalCode: result.refusalCode, notice: notice(result, this.resolvedLocale()),
       fallback: result.fallback, attempted: !!result.attempted, launched: result.launched || null,
       keepDocument, cookie, cookieSet };
     if (result.cutoverDeclined) out.cutoverDeclined = true;
@@ -766,7 +803,7 @@ class RuntimeManager extends EventEmitter {
       const pin = this._pinned;
       if (!pin) {
         const result = { kind: 'not-connected', exited: false, successor: null,
-          message: 'Werkschaft is not connected to the background, so nothing was stopped. Connect with Connection → Retry, then quit again.' };
+          message: this.t('fullStop.notConnected') };
         this._logFullStopOutcome(result);
         return result;
       }
@@ -786,7 +823,7 @@ class RuntimeManager extends EventEmitter {
     const lifecycle = options.lifecycle || null;
     if (!expectedDaemon || !lifecycle) {
       const result = { kind: 'error', exited: false, successor: null,
-        message: 'Nothing was stopped: the expected 0.55.x background was not identified.' };
+        message: this.t('cutover.abort.expectedNotIdentified') };
       this._logFullStopOutcome(result);
       return result;
     }
@@ -839,7 +876,7 @@ class RuntimeManager extends EventEmitter {
       this.log('remote-lock rescue revalidation failed (phase=before)');
       return original;
     }
-    const prompt = buildRemoteLockRescuePrompt(plan);
+    const prompt = buildRemoteLockRescuePrompt(plan, this.resolvedLocale());
     this.log('remote-lock rescue warning shown');
     let allowed = false;
     try { allowed = (await confirm(prompt)) === true; } catch { allowed = false; }
@@ -896,7 +933,7 @@ class RuntimeManager extends EventEmitter {
       const category = safeFailureCategory(error);
       const result = { kind: 'error', exited: false, successor: null,
         ...(category ? { failureCategory: category } : {}),
-        message: fullStopMessage({ kind: 'error', ...(category ? { failureCategory: category } : {}) }) };
+        message: fullStopMessage({ kind: 'error', ...(category ? { failureCategory: category } : {}) }, this.resolvedLocale()) };
       this._logFullStopOutcome(result);
       return result;
     }
@@ -931,13 +968,13 @@ class RuntimeManager extends EventEmitter {
     }
     if (outcome.kind !== 'stopped') {
       const result = { ...outcome, kind: safeFullStopKind(outcome), exited: false, successor: null,
-        message: fullStopMessage(outcome) };
+        message: fullStopMessage(outcome, this.resolvedLocale()) };
       this._logFullStopOutcome(result);
       return result;
     }
     if (stopWatch) this.stopWatch();
     if (!(await daemon.waitStopped(WAIT_STOPPED_MS))) {
-      const result = { kind: 'stopped', exited: false, successor: null, message: STOPPED_BUT_RUNNING };
+      const result = { kind: 'stopped', exited: false, successor: null, message: this.t('fullStop.stoppedButRunning') };
       this._logFullStopOutcome(result);
       return result;
     }
@@ -954,9 +991,9 @@ class RuntimeManager extends EventEmitter {
       this._logFullStopOutcome(result);
       return result;
     }
-    const version = successor.version ? ` (version ${successor.version})` : '';
+    const suffix = successor.version ? this.t('fullStop.successorSuffix', { version: successor.version }) : '';
     const result = { kind: 'stopped', exited: true, successor: { version: successor.version },
-      message: `Every session and the background were stopped, but another client still running outside Werkschaft has since started a new, empty background${version}.` };
+      message: this.t('fullStop.successor', { suffix }) };
     if (rescuedLegacyProof) {
       result.rescuedLegacy = true;
       result.rescueOwnerProof = rescuedLegacyProof;
@@ -997,11 +1034,11 @@ class RuntimeManager extends EventEmitter {
     const fail = verified => {
       const result = verified.missing
         ? { kind: 'not-connected', exited: false, successor: null,
-            message: 'Werkschaft is not connected to the background, so nothing was stopped. Retry the connection, then try the upgrade again.' }
+            message: this.t('cutover.abort.notConnectedRetry') }
         : { kind: 'changed', exited: false, successor: null,
             message: verified.notOwner
-              ? 'The running background is not the expected 0.55.x version, so nothing was stopped.'
-              : 'The upgrade state changed before the background was stopped. Nothing was stopped; retry the connection.' };
+              ? this.t('cutover.abort.notOwner')
+              : this.t('cutover.abort.stateChangedBeforeStop') };
       this._logFullStopOutcome(result);
       return result;
     };
@@ -1048,7 +1085,7 @@ class RuntimeManager extends EventEmitter {
     });
     const result = outcome && outcome.kind === 'stopped' && outcome.exited === true
       ? outcome
-      : { ...outcome, message: fullStopMessage(outcome || {}) };
+      : { ...outcome, message: fullStopMessage(outcome || {}, this.resolvedLocale()) };
     if (result.exited === true && this._pinned && sameDaemon(this._pinned.daemon, expectedDaemon)) {
       this._pinned = null;
     }
@@ -1255,7 +1292,7 @@ class RuntimeManager extends EventEmitter {
     // A first-crossing cutover refusal (including the consent modal path) is a
     // holder/record state, not a bad package: keep the pending dir intact.
     if (failure && isCutoverCode(failure.code)) return finish(false, failure.message, true);
-    if (result && result.cutoverDeclined) return finish(false, result.refusal || CUTOVER_DECLINED, true);
+    if (result && result.cutoverDeclined) return finish(false, result.refusal || this.t('cutover.abort.declined'), true);
     if (result && !result.refusal) {
       const verdict = await this._verify(expected);
       if (verdict === null) {
@@ -1322,7 +1359,7 @@ class RuntimeManager extends EventEmitter {
       } catch { continue; }
     }
     this.log('Post-floor update failure has no eligible last known good fallback; retaining the staged update for a forward retry');
-    return POST_FLOOR_RETAIN_MESSAGE;
+    return this.t('cutover.abort.postFloor');
   }
 
   // A fresh /health: the ws-dashboard service at the expected version (equal
@@ -1330,11 +1367,11 @@ class RuntimeManager extends EventEmitter {
   // not verify against the daemon it was meant to replace).
   async _verify(expected) {
     const pin = this._pinned;
-    if (!pin) return 'No daemon is connected after the update';
+    if (!pin) return this.t('runtime.verifyNoDaemon');
     try {
       const { health } = await checkHealth(this.fetch, pin.daemon.endpoint);
-      if (health.service !== 'ws-dashboard') return 'The updated daemon is not the dashboard service';
-      if (comparePrecedence(health.version, expected) !== 0) return `The updated daemon reports version ${health.version || 'unknown'}`;
+      if (health.service !== 'ws-dashboard') return this.t('runtime.verifyNotDashboard');
+      if (comparePrecedence(health.version, expected) !== 0) return this.t('runtime.verifyVersionMismatch', { version: health.version || 'unknown' });
       return null;
     } catch (error) { return error.message; }
   }
