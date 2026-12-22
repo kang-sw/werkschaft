@@ -19,7 +19,7 @@ func (e *missingGitError) Unwrap() error { return e.err }
 
 // ambiguousGitRedirectionNames are environment redirections that make Git
 // discover a repository other than the one the filesystem walk below would
-// find, so their presence (with a value) fails the classifier closed.
+// find, so any assignment fails the classifier closed.
 var ambiguousGitRedirectionNames = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"}
 
 // confirmPlainRootWithoutGit confirms plain only for the initial
@@ -50,14 +50,15 @@ func confirmPlainRootWithoutGit(env []string, key, root string) (string, error) 
 }
 
 // ambiguousGitRedirection returns the canonical name of the first
-// redirection variable env sets to a non-empty value, or "".
+// redirection variable env assigns, even empty or whitespace (Git reads
+// values literally), or "".
 func ambiguousGitRedirection(env []string) string {
 	if env == nil {
 		env = os.Environ()
 	}
 	for _, kv := range env {
-		name, value, _ := strings.Cut(kv, "=")
-		if strings.TrimSpace(value) == "" {
+		name, _, found := strings.Cut(kv, "=")
+		if !found {
 			continue
 		}
 		for _, want := range ambiguousGitRedirectionNames {

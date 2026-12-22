@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -309,14 +310,57 @@ func TestAmbiguousGitRedirectionNames(t *testing.T) {
 		"GIT_DIR=/x":                "GIT_DIR",
 		"GIT_WORK_TREE=/x":          "GIT_WORK_TREE",
 		"git_common_dir=/x":         "GIT_COMMON_DIR",
-		"GIT_DIR=":                  "",
-		"GIT_DIR=  ":                "",
+		"GIT_DIR=":                  "GIT_DIR",
+		"GIT_DIR=  ":                "GIT_DIR",
+		"GIT_WORK_TREE=":            "GIT_WORK_TREE",
+		"GIT_COMMON_DIR=  ":         "GIT_COMMON_DIR",
+		"GIT_DIR":                   "",
 		"PATH=/x":                   "",
 		"GIT_OBJECT_DIRECTORY=/x":   "",
 		"GIT_CEILING_DIRECTORIES=/": "",
 	} {
 		if got := ambiguousGitRedirection([]string{env}); got != want {
 			t.Errorf("ambiguousGitRedirection(%q) = %q, want %q", env, got, want)
+		}
+	}
+}
+
+// Empty or whitespace-only redirection values are still Git assignments:
+// Git reads "  " as a literal path and "" as an error, never as absence,
+// so the cold no-Git entry points must reject them without needing a real
+// whitespace-named path (which Windows may not allow).
+func TestMissingGitColdRejectsEmptyOrWhitespaceRedirection(t *testing.T) {
+	_, env := noGitTestManager(t)
+	// Strip any inherited redirection so the case below is the only one.
+	base := make([]string, 0, len(env))
+	for _, kv := range env {
+		name, _, found := strings.Cut(kv, "=")
+		skip := false
+		if found {
+			for _, want := range ambiguousGitRedirectionNames {
+				skip = skip || strings.EqualFold(name, want)
+			}
+		}
+		if !skip {
+			base = append(base, kv)
+		}
+	}
+	for _, name := range ambiguousGitRedirectionNames {
+		for _, tc := range []struct{ label, value string }{{"empty", ""}, {"whitespace", "  "}} {
+			t.Run(tc.label+" "+name, func(t *testing.T) {
+				testEnv := append(append([]string{}, base...), name+"="+tc.value)
+				dir := coldPlainDir(t)
+				redirected := NewManager(Options{CacheHome: filepath.Join(t.TempDir(), "cache"), Env: testEnv})
+				if _, _, _, err := redirected.Resolve(dir); err == nil {
+					t.Fatalf("cold Resolve with %s=%q succeeded without git", name, tc.value)
+				}
+				if IsPlainFolder(testEnv, dir) {
+					t.Fatalf("cold IsPlainFolder with %s=%q succeeded without git", name, tc.value)
+				}
+				if _, err := PlainRoot(testEnv, dir); err == nil {
+					t.Fatalf("cold PlainRoot with %s=%q succeeded without git", name, tc.value)
+				}
+			})
 		}
 	}
 }
