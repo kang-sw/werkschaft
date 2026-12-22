@@ -473,6 +473,9 @@
         }
       }
     },
+    "261222-feat-pre-router-observability-and-gate-cleanup": {
+      "registered_at": "2026-12-22T14:46:11Z"
+    },
     "261222-feat-reviewer-guard-cost-and-silent-failure-rubric": {
       "registered_at": "2026-12-22T14:45:06Z"
     },
