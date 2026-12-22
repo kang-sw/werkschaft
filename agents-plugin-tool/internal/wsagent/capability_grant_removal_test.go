@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -78,20 +79,16 @@ func assertGrantRemovalQuiescent(t *testing.T, f grantRemovalFixture, reason str
 		}
 		return false, fmt.Sprintf("history=%+v", g.History)
 	})
-	// Reopen the permission slot before asserting: grantsOf is deliberately a
-	// memory-only accessor and must not be the persistence proof.
-	slot, loaded := permissionSelections.Load(dir)
-	if !loaded {
-		t.Fatal("grant permission slot was not loaded")
+	// Read the persisted selection without replacing the live slot. A cascade
+	// can still be staging its passive notice after it publishes the grant.
+	raw, err := readPermissionFile(filepath.Join(dir, wsdashboard.SessionPermissionFileName))
+	if err != nil {
+		t.Fatal(err)
 	}
-	permissionSelections.Delete(dir)
-	if _, _, err := cachedPermissionSelection(dir); err != nil {
-		t.Fatalf("reload grant state: %v", err)
+	g, err := parseCapabilityGrants(raw)
+	if err != nil {
+		t.Fatal(err)
 	}
-	reopened := NewRunner(Options{Dir: f.h.dir}).grantsOf(f.target, dir)
-	permissionSelections.Delete(dir)
-	permissionSelections.Store(dir, slot)
-	g := reopened
 	if len(g.Active) != 0 || len(g.History) == 0 || g.History[len(g.History)-1].ID != f.grant.Grant.ID || g.History[len(g.History)-1].Reason != reason {
 		t.Fatalf("reloaded grant state = %+v, want removed %s", g, reason)
 	}
