@@ -3,7 +3,7 @@
 // Electron: window options, web preferences, the ws:init answer, the
 // capability list, who counts as the dashboard, and permissions.rs.
 const navigation = require('./navigation.cjs');
-const { translate } = require('./i18n.cjs');
+const { translate, localizeDaemonReason } = require('./i18n.cjs');
 
 const { Destination } = navigation;
 
@@ -177,7 +177,7 @@ function fallbackTitle(version, locale = 'en') {
 function noticeTitle(notice, locale = 'en') {
   if (!notice) return TITLE;
   if (notice.fallback) return fallbackTitle(notice.fallback.version ?? '', locale);
-  return translate(locale, 'policy.noticeTitle', { reason: notice.reason });
+  return translate(locale, 'policy.noticeTitle', { reason: localizeDaemonReason(notice.reason, locale) });
 }
 
 function fallbackText(version, locale = 'en') {
@@ -187,15 +187,17 @@ function fallbackText(version, locale = 'en') {
 // shell.rs local_title.
 function localTitle(page, diagnostics = {}, locale = 'en') {
   if (page === navigation.PYTHON_VIEW) {
-    return translate(locale, 'policy.pythonTitle', { reason: diagnostics.reason || translate(locale, 'policy.pythonRequired') });
+    const reason = localizeDaemonReason(diagnostics.reason || translate(locale, 'policy.pythonRequired'), locale);
+    return translate(locale, 'policy.pythonTitle', { reason });
   }
   if (diagnostics.floor_blocked || diagnostics.floorBlocked) return translate(locale, 'policy.recoveryBlocked');
   return translate(locale, 'policy.recovery');
 }
 
 const notice = (reason, version, locale = 'en') => {
+  const presented = localizeDaemonReason(reason, locale);
   const fallback = version == null ? null : { version: String(version) };
-  return { reason, fallback, title: fallback ? fallbackTitle(fallback.version, locale) : translate(locale, 'policy.noticeTitle', { reason }) };
+  return { reason: presented, fallback, title: fallback ? fallbackTitle(fallback.version, locale) : translate(locale, 'policy.noticeTitle', { reason: presented }) };
 };
 
 /**

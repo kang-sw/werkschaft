@@ -21,7 +21,7 @@ const { FAILURE_CATEGORIES, isFailureCategory, remainingDetails, logFullStopOutc
 const { classifyDaemonVersion, normalizeCutoverOwnerProof, buildRescuePromptMessage } = require('./remote-lock-rescue.cjs');
 const { stopPriorDaemonDirect, createCutoverProcessTools } = require('./cutover-process.cjs');
 const pruner = require('./runtime-prune.cjs');
-const { resolveLocale, translate } = require('./i18n.cjs');
+const { resolveLocale, translate, localizeDaemonReason } = require('./i18n.cjs');
 
 const WATCH_MS = 8000;
 const RECOVERY_WINDOW_MS = 30 * 1000;
@@ -44,16 +44,9 @@ function cutoverTitle(locale, kind, target) {
     : translate(locale, 'cutover.abort.titleStoppedNoVersion');
 }
 function localizeCutoverRefusal(reason, locale) {
-  if (resolveLocale(locale) === 'en') return reason;
-  if (reason === 'Some 0.55.x session records could not be resolved. Finish or close the original 0.55.x owner, then retry.') {
-    return translate(locale, 'cutover.abort.recordsUnresolved');
-  }
-  if (reason === 'Active 0.55.x sessions or holders must stop before 0.56.0 can start.') {
-    return translate(locale, 'cutover.abort.holdersActiveRefusal');
-  }
-  return translate(locale, 'cutover.abort.recordsUnresolved');
+  return localizeDaemonReason(reason, locale);
 }
-const POST_FLOOR_RETAIN_MESSAGE = 'The update did not finish starting, and the daemon-minor floor has already advanced, so rolling back to an older version is not safe. The staged update was kept — retry the upgrade to finish it forward.';
+const POST_FLOOR_RETAIN_MESSAGE = translate('en', 'cutover.abort.postFloor');
 const CUTOVER_REFUSAL_CODES = new Set(['cutover-holders-active', 'cutover-records-unresolved']);
 const isCutoverCode = code => CUTOVER_REFUSAL_CODES.has(code);
 // Closed-set abort classifications for the shell log: abortCutover receives
@@ -200,8 +193,9 @@ function notice(result, locale = 'en') {
       text: translate(locale, 'policy.fallbackText', { version }) };
   }
   if (result.refusal) {
+    const reason = localizeDaemonReason(result.refusal, locale);
     return { kind: 'refusal', version: null,
-      title: translate(locale, 'policy.noticeTitle', { reason: result.refusal }), text: result.refusal };
+      title: translate(locale, 'policy.noticeTitle', { reason }), text: reason };
   }
   return null;
 }

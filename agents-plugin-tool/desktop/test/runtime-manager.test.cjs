@@ -9,7 +9,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { fixture } = require('../scripts/daemon-fixture.cjs');
 const identity = require('../electron/identity.cjs');
-const { RuntimeManager, QUARANTINE_CAP } = require('../electron/runtime-manager.cjs');
+const { RuntimeManager, QUARANTINE_CAP, notice: runtimeManagerNotice, POST_FLOOR_RETAIN_MESSAGE } = require('../electron/runtime-manager.cjs');
 const { LOCAL_CHANNELS, CONNECT_PAGE, installLocalPages } = require('../electron/local-pages.cjs');
 const lkg = require('../electron/lkg.cjs');
 const { freezePlan, validatePlan } = require('../electron/remote-lock-rescue.cjs');
@@ -103,6 +103,34 @@ test('connect attaches to a newer running daemon; replace refuses it (newer-runn
   assert.equal(refused.keepDocument, true, 'the open document of the same daemon is kept');
   assert.equal(refused.notice.kind, 'refusal');
   assert.equal(manager.pinned().version, '0.52.0');
+});
+
+test('notice() localizes known refusals in en and ko without mutating the result', () => {
+  const raw = 'Could not prepare the replacement daemon. Retry later.';
+  const enPlain = 'Could not prepare the replacement background service. Retry later.';
+  const koPlain = '교체할 백그라운드 서비스를 준비하지 못했습니다. 나중에 다시 시도하세요.';
+  const refused = Object.freeze({ refusal: raw, refusalCode: 'staging-failed', fallback: null });
+  assert.deepEqual(runtimeManagerNotice(refused, 'en'),
+    { kind: 'refusal', version: null, title: `Werkschaft — ${enPlain}`, text: enPlain });
+  assert.deepEqual(runtimeManagerNotice(refused, 'ko'),
+    { kind: 'refusal', version: null, title: `Werkschaft — ${koPlain}`, text: koPlain });
+  assert.deepEqual(runtimeManagerNotice(refused),
+    { kind: 'refusal', version: null, title: `Werkschaft — ${enPlain}`, text: enPlain });
+  assert.equal(refused.refusal, raw, 'structured refusal payload is never mutated');
+  assert.equal(refused.refusalCode, 'staging-failed');
+  // Already-localized plain copy is idempotent at this sink too.
+  assert.equal(runtimeManagerNotice({ refusal: koPlain, refusalCode: 'staging-failed' }, 'ko').text, koPlain);
+  assert.equal(runtimeManagerNotice({ refusal: enPlain, refusalCode: 'staging-failed' }, 'en').text, enPlain);
+  // Unknown future refusal text passes through in both locales.
+  assert.equal(runtimeManagerNotice({ refusal: 'Busy in 2030', refusalCode: 'refused' }, 'ko').text, 'Busy in 2030');
+  assert.equal(runtimeManagerNotice({ refusal: 'Busy in 2030', refusalCode: 'refused' }, 'ko').title, 'Werkschaft — Busy in 2030');
+  assert.equal(runtimeManagerNotice({ refusal: 'Busy in 2030', refusalCode: 'refused' }, 'en').text, 'Busy in 2030');
+  // The post-floor forward-retry refusal reuses the plain postFloor copy.
+  const forwardRaw = 'The daemon did not finish starting, and the daemon-minor floor has already advanced, so no older version can be started instead. Retry to finish starting the staged update.';
+  assert.equal(runtimeManagerNotice({ refusal: forwardRaw, refusalCode: 'below-floor-forward' }, 'en').text,
+    'The update did not finish starting after the data format moved forward, so rolling back to an older version is not safe. The staged update was kept. Retry the upgrade to finish it forward.');
+  assert.equal(POST_FLOOR_RETAIN_MESSAGE,
+    'The update did not finish starting after the data format moved forward, so rolling back to an older version is not safe. The staged update was kept. Retry the upgrade to finish it forward.');
 });
 
 test('connect replaces an older running daemon, handing over its identity', async (t) => {
@@ -1430,13 +1458,29 @@ test('cutover records unresolved: informational notice, no modal, no stop, pendi
     const answer = await s.manager.applyPending();
     assert.equal(answer.ok, false, `absent=${absent}`);
     assert.match(answer.error, /could not be resolved\. Finish or close the original 0\.55\.x owner/);
-    assert.deepEqual(calls.notices, [['info', 'Werkschaft 0.56.0 upgrade blocked', answer.error]]);
+    assert.deepEqual(calls.notices, [['info', 'Werkschaft 0.56.0 upgrade blocked',
+      'Some session records from the previous version could not be resolved. Finish or close the original sessions, then retry.']]);
     assert.equal(calls.confirm, 0);
     assert.equal(shutdownAll(s), 0);
     assert.deepEqual(starts56(s), [false]);
     assertPendingKept(s, runtime);
     if (!absent) assert.equal(s.manager.pinned().version, '0.55.1');
   }
+});
+
+test('cutover records unresolved (ko): blocked notice body is localized while the error text stays raw', async t => {
+  const { calls, options } = cutoverCallbacks(true);
+  const s = await running055(t, { ...options, locale: 'ko' });
+  script56(s, ['cutover_records_unresolved', 'success']);
+  await offer56(s);
+  s.world.stop();
+  const answer = await s.manager.applyPending();
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /could not be resolved\. Finish or close the original 0\.55\.x owner/, 'structured error payload keeps the raw reason');
+  assert.deepEqual(calls.notices, [['info', 'Werkschaft 0.56.0 업그레이드를 시작할 수 없습니다',
+    '이전 버전 세션의 일부 기록을 확인할 수 없습니다. 원래 세션을 완료하거나 닫은 뒤 다시 시도하세요.']]);
+  assert.equal(calls.confirm, 0);
+  assert.equal(shutdownAll(s), 0);
 });
 
 test('cutover Yes (absence): directly flagged once after consent, no LKG owner reopened or stopped', async t => {

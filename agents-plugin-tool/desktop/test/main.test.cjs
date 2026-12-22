@@ -249,6 +249,60 @@ test('connectNotice reads RuntimeManager answers', () => {
   assert.deepEqual(policy.connectNotice({ refusal: 'Busy' }), { reason: 'Busy', fallback: null, title: 'Werkschaft — Busy' });
 });
 
+test('connectNotice and local titles localize known daemon refusals without mutating the result', () => {
+  const raw = 'Could not prepare the replacement daemon. Retry later.';
+  const enPlain = 'Could not prepare the replacement background service. Retry later.';
+  const koPlain = '교체할 백그라운드 서비스를 준비하지 못했습니다. 나중에 다시 시도하세요.';
+  const refused = Object.freeze({ refusal: raw, refusalCode: 'staging-failed' });
+  assert.deepEqual(policy.connectNotice(refused, 'en'),
+    { reason: enPlain, fallback: null, title: `Werkschaft — ${enPlain}` });
+  assert.deepEqual(policy.connectNotice(refused, 'ko'),
+    { reason: koPlain, fallback: null, title: `Werkschaft — ${koPlain}` });
+  assert.equal(refused.refusal, raw);
+  assert.equal(refused.refusalCode, 'staging-failed');
+  assert.equal(policy.connectNotice(refused).reason, enPlain, 'en is the default locale');
+
+  // A RuntimeManager notice text that is already localized stays as-is
+  // (idempotent), in both directions.
+  const givenKo = Object.freeze({ notice: Object.freeze({ kind: 'refusal', version: null, title: 'x', text: koPlain }) });
+  assert.equal(policy.connectNotice(givenKo, 'ko').reason, koPlain);
+  assert.equal(policy.connectNotice(givenKo, 'ko').title, `Werkschaft — ${koPlain}`);
+  const givenEn = { notice: { kind: 'refusal', version: null, title: 'x', text: enPlain } };
+  assert.equal(policy.connectNotice(givenEn, 'en').reason, enPlain);
+  assert.equal(policy.connectNotice(givenEn, 'ko').reason, koPlain);
+  assert.equal(givenEn.notice.text, enPlain, 'given text is not mutated');
+  // Raw given text also localizes.
+  assert.equal(policy.connectNotice({ notice: { kind: 'refusal', text: raw } }, 'ko').reason, koPlain);
+  assert.equal(policy.connectNotice({ notice: { reason: raw } }, 'en').reason, enPlain);
+
+  // Fallback precedence is unchanged: a fallback wins over a refusal, and
+  // already-localized fallback text passes through untouched.
+  const both = policy.connectNotice({ fallback: { lkgVersion: '0.9.0' }, refusal: raw }, 'ko');
+  assert.deepEqual(both.fallback, { version: '0.9.0' });
+  assert.equal(both.reason, policy.fallbackText('0.9.0', 'ko'));
+  assert.equal(both.title, 'Werkschaft — 안전 폴백 v0.9.0');
+  const fallbackGiven = policy.connectNotice({ notice: { kind: 'fallback', version: '1.0.0', text: koPlain } }, 'ko');
+  assert.deepEqual(fallbackGiven.fallback, { version: '1.0.0' });
+  assert.equal(fallbackGiven.reason, koPlain, 'already-localized fallback text is preserved verbatim');
+
+  // Unknown future refusals are preserved verbatim in both locales.
+  assert.deepEqual(policy.connectNotice({ refusal: 'Busy in 2030' }, 'ko'),
+    { reason: 'Busy in 2030', fallback: null, title: 'Werkschaft — Busy in 2030' });
+
+  // noticeTitle and the Python local title follow the same rule.
+  assert.equal(policy.noticeTitle({ reason: raw, fallback: null }, 'ko'), `Werkschaft — ${koPlain}`);
+  assert.equal(policy.noticeTitle({ reason: koPlain, fallback: null }, 'ko'), `Werkschaft — ${koPlain}`);
+  assert.equal(policy.noticeTitle({ reason: 'Busy in 2030', fallback: null }, 'ko'), 'Werkschaft — Busy in 2030');
+  assert.equal(policy.localTitle(nav.PYTHON_VIEW, { reason: 'Python 3 is required' }, 'ko'),
+    'Werkschaft — Python 3이 필요합니다 — 연결 → 다시 연결');
+  assert.equal(policy.localTitle(nav.PYTHON_VIEW, { reason: 'Python 3 is required' }),
+    'Werkschaft — Python 3 is required — Connection → Retry');
+  assert.equal(policy.localTitle(nav.PYTHON_VIEW, { reason: 'Python 3 not found' }, 'ko'),
+    'Werkschaft — Python 3 not found — 연결 → 다시 연결', 'unknown diagnostics reason is preserved');
+  assert.equal(policy.localTitle(nav.PYTHON_VIEW, {}, 'ko'),
+    'Werkschaft — Python 3이 필요합니다 — 연결 → 다시 연결');
+});
+
 test('failurePage: python errors show the Python view', () => {
   assert.equal(policy.failurePage({ code: 'python-missing' }), nav.PYTHON_VIEW);
   assert.equal(policy.failurePage({ code: 'launch-failed', pythonRequired: true }), nav.PYTHON_VIEW);

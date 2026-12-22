@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { resolveLocale, translate, messages } = require('../electron/i18n.cjs');
+const { resolveLocale, translate, messages, localizeDaemonReason } = require('../electron/i18n.cjs');
 const policy = require('../electron/main-policy.cjs');
 const trayMenu = require('../electron/tray-menu.cjs');
 const closeModule = require('../electron/close.cjs');
@@ -168,6 +168,58 @@ test('runtime-manager messages and daemon notice localize without losing en defa
   assert.equal(ko.includes('Dismiss'), false);
   const en = daemonNotice.daemonNoticeScript('http://127.0.0.1:1', 'reason', true);
   assert.ok(en.includes('"Dismiss"') && en.includes('"Check for Updates"'));
+});
+
+test('known daemon refusal reasons localize at presentation sinks only, unknown text is preserved', () => {
+  const rawToKey = new Map([
+    ['Python 3 is required', 'policy.pythonRequired'],
+    ['Could not prepare the replacement daemon. Retry later.', 'daemonRefusal.stagingFailed'],
+    ['Cannot determine the daemon version. Update the plugin before retrying.', 'daemonRefusal.versionUnknown'],
+    ['The running daemon is newer than this app. Update Werkschaft before retrying.', 'daemonRefusal.newerRunning'],
+    ['No healthy replacement was found. Keeping the current connection.', 'daemonRefusal.replacementFailed'],
+    ['Could not recheck the daemon after staging. Retry later.', 'daemonRefusal.healthUncertain'],
+    ['Werkschaft could not start the bundled daemon', 'daemonRefusal.packageRejected'],
+    ['Dashboard did not become healthy. Retry to reconnect.', 'daemonRefusal.notHealthy'],
+    ['Could not start the dashboard daemon. Retry to reconnect.', 'daemonRefusal.startFailed'],
+    ['Cannot select the replacement daemon. Keeping the current connection.', 'daemonRefusal.cannotSelect'],
+    ['Cannot authenticate the replacement. Keeping the current connection.', 'daemonRefusal.cannotAuthenticate'],
+    ['Python 3 is required to replace the daemon. Keeping the current connection.', 'daemonRefusal.pythonForReplace'],
+    ['No healthy daemon was found after replacement. Retry to reconnect.', 'daemonRefusal.noneAfterReplacement'],
+    ['Another daemon is serving an older core than this app. Attaching to it.', 'daemonRefusal.olderAttached'],
+    ['An older or unidentified daemon won the handoff. Retry to reconnect.', 'daemonRefusal.olderWon'],
+    ['Active 0.55.x sessions or holders must stop before 0.56.0 can start.', 'cutover.abort.holdersActiveRefusal'],
+    ['Some 0.55.x session records could not be resolved. Finish or close the original 0.55.x owner, then retry.', 'cutover.abort.recordsUnresolved'],
+    ['The selected daemon is below the daemon-minor floor and will not be started.', 'daemonRefusal.belowFloor'],
+    ['The daemon did not finish starting, and the daemon-minor floor has already advanced, so no older version can be started instead. Retry to finish starting the staged update.', 'cutover.abort.postFloor'],
+    ['Invalid cutover owner proof', 'daemonRefusal.invalidCutoverProof'],
+  ]);
+  for (const [raw, key] of rawToKey) {
+    assert.equal(localizeDaemonReason(raw, 'en'), translate('en', key), key);
+    assert.equal(localizeDaemonReason(raw, 'ko'), translate('ko', key), key);
+    assert.equal(localizeDaemonReason(raw), translate('en', key), `${key} default locale`);
+  }
+  assert.equal(localizeDaemonReason('Could not prepare the replacement daemon. Retry later.', 'en'),
+    'Could not prepare the replacement background service. Retry later.');
+  assert.equal(localizeDaemonReason('Could not prepare the replacement daemon. Retry later.', 'ko'),
+    '교체할 백그라운드 서비스를 준비하지 못했습니다. 나중에 다시 시도하세요.');
+  assert.equal(localizeDaemonReason('The selected daemon is below the daemon-minor floor and will not be started.', 'ko'),
+    messages.ko['daemonRefusal.belowFloor']);
+  assert.equal(localizeDaemonReason('The daemon did not finish starting, and the daemon-minor floor has already advanced, so no older version can be started instead. Retry to finish starting the staged update.', 'en'),
+    'The update did not finish starting after the data format moved forward, so rolling back to an older version is not safe. The staged update was kept. Retry the upgrade to finish it forward.');
+  // Already-localized plain copy is idempotent, and converts across locales.
+  const raw = 'Active 0.55.x sessions or holders must stop before 0.56.0 can start.';
+  const koPlain = localizeDaemonReason(raw, 'ko');
+  assert.equal(localizeDaemonReason(koPlain, 'ko'), koPlain);
+  assert.equal(localizeDaemonReason(koPlain, 'en'), translate('en', 'cutover.abort.holdersActiveRefusal'));
+  assert.equal(localizeDaemonReason(localizeDaemonReason(raw, 'en'), 'en'), translate('en', 'cutover.abort.holdersActiveRefusal'));
+  // Unknown and non-string payloads pass through untouched.
+  assert.equal(localizeDaemonReason('A future refusal from 2030', 'ko'), 'A future refusal from 2030');
+  assert.equal(localizeDaemonReason('A future refusal from 2030', 'en'), 'A future refusal from 2030');
+  assert.equal(localizeDaemonReason('', 'ko'), '');
+  assert.equal(localizeDaemonReason(null, 'ko'), null);
+  assert.equal(localizeDaemonReason(42, 'ko'), 42);
+  assert.equal(runtimeManager.POST_FLOOR_RETAIN_MESSAGE, translate('en', 'cutover.abort.postFloor'));
+  assert.equal(runtimeManager.POST_FLOOR_RETAIN_MESSAGE.includes('daemon-minor floor'), false);
 });
 
 test('button labels carry no ampersand and safe defaults stay explicit in modules', () => {

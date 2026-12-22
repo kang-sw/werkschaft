@@ -152,6 +152,22 @@ const messages = {
     'policy.pythonRequired': 'Python 3 is required',
     'policy.pythonTitle': 'Werkschaft — {reason} — Connection → Retry',
     'policy.noticeTitle': 'Werkschaft — {reason}',
+    'daemonRefusal.stagingFailed': 'Could not prepare the replacement background service. Retry later.',
+    'daemonRefusal.versionUnknown': 'Could not determine the background service version. Update Werkschaft, then retry.',
+    'daemonRefusal.newerRunning': 'The running background service is newer than this app. Update Werkschaft before retrying.',
+    'daemonRefusal.replacementFailed': 'No working replacement background service was found. Keeping the current connection.',
+    'daemonRefusal.healthUncertain': 'Could not recheck the background service after preparing the replacement. Retry later.',
+    'daemonRefusal.packageRejected': 'Werkschaft could not start the bundled background service.',
+    'daemonRefusal.notHealthy': 'The background service did not become ready. Retry to reconnect.',
+    'daemonRefusal.startFailed': 'Could not start the background service. Retry to reconnect.',
+    'daemonRefusal.cannotSelect': 'Could not select the replacement background service. Keeping the current connection.',
+    'daemonRefusal.cannotAuthenticate': 'Could not verify the replacement background service. Keeping the current connection.',
+    'daemonRefusal.pythonForReplace': 'Python 3 is required to replace the background service. Keeping the current connection.',
+    'daemonRefusal.noneAfterReplacement': 'No working background service was found after replacement. Retry to reconnect.',
+    'daemonRefusal.olderAttached': 'Another background service is running an older version than this app. Connecting to it.',
+    'daemonRefusal.olderWon': 'An older or unidentified background service started first. Retry to reconnect.',
+    'daemonRefusal.belowFloor': 'The selected background service version is too old and will not be started.',
+    'daemonRefusal.invalidCutoverProof': 'The upgrade details could not be verified, so the upgrade did not start.',
     'runtime.verifyNoDaemon': 'No background service is connected after the update',
     'runtime.verifyNotDashboard': 'The updated background service is not the dashboard service',
     'runtime.verifyVersionMismatch': 'The updated background service reports version {version}',
@@ -313,6 +329,22 @@ const messages = {
     'policy.pythonRequired': 'Python 3이 필요합니다',
     'policy.pythonTitle': 'Werkschaft — {reason} — 연결 → 다시 연결',
     'policy.noticeTitle': 'Werkschaft — {reason}',
+    'daemonRefusal.stagingFailed': '교체할 백그라운드 서비스를 준비하지 못했습니다. 나중에 다시 시도하세요.',
+    'daemonRefusal.versionUnknown': '백그라운드 서비스 버전을 확인할 수 없습니다. Werkschaft를 업데이트한 뒤 다시 시도하세요.',
+    'daemonRefusal.newerRunning': '실행 중인 백그라운드 서비스가 이 앱보다 새 버전입니다. 다시 시도하기 전에 Werkschaft를 업데이트하세요.',
+    'daemonRefusal.replacementFailed': '작동하는 교체 백그라운드 서비스를 찾지 못했습니다. 현재 연결을 유지합니다.',
+    'daemonRefusal.healthUncertain': '교체본을 준비한 뒤 백그라운드 서비스를 다시 확인하지 못했습니다. 나중에 다시 시도하세요.',
+    'daemonRefusal.packageRejected': 'Werkschaft가 포함된 백그라운드 서비스를 시작하지 못했습니다.',
+    'daemonRefusal.notHealthy': '백그라운드 서비스가 준비되지 않았습니다. 다시 연결하려면 다시 시도하세요.',
+    'daemonRefusal.startFailed': '백그라운드 서비스를 시작하지 못했습니다. 다시 연결하려면 다시 시도하세요.',
+    'daemonRefusal.cannotSelect': '교체할 백그라운드 서비스를 선택하지 못했습니다. 현재 연결을 유지합니다.',
+    'daemonRefusal.cannotAuthenticate': '교체할 백그라운드 서비스를 확인하지 못했습니다. 현재 연결을 유지합니다.',
+    'daemonRefusal.pythonForReplace': '백그라운드 서비스를 교체하려면 Python 3이 필요합니다. 현재 연결을 유지합니다.',
+    'daemonRefusal.noneAfterReplacement': '교체한 뒤 작동하는 백그라운드 서비스를 찾지 못했습니다. 다시 연결하려면 다시 시도하세요.',
+    'daemonRefusal.olderAttached': '이 앱보다 오래된 버전의 백그라운드 서비스가 실행 중입니다. 해당 서비스에 연결합니다.',
+    'daemonRefusal.olderWon': '오래되었거나 확인할 수 없는 백그라운드 서비스가 먼저 시작되었습니다. 다시 연결하려면 다시 시도하세요.',
+    'daemonRefusal.belowFloor': '선택한 백그라운드 서비스 버전이 너무 오래되어 시작할 수 없습니다.',
+    'daemonRefusal.invalidCutoverProof': '업그레이드 정보를 확인할 수 없어 업그레이드를 시작하지 못했습니다.',
     'runtime.verifyNoDaemon': '업데이트 후 연결된 백그라운드 서비스가 없습니다',
     'runtime.verifyNotDashboard': '업데이트된 백그라운드 서비스가 대시보드 서비스가 아닙니다',
     'runtime.verifyVersionMismatch': '업데이트된 백그라운드 서비스의 버전은 {version}입니다',
@@ -342,4 +374,47 @@ function translate(locale, key, values = {}) {
     Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : placeholder);
 }
 
-module.exports = { resolveLocale, translate, messages };
+// Presentation-only mapping for the fixed English refusal reasons the
+// background-service connection layer produces. Exact-match only: known
+// raw reasons become the plain catalog copy above, already-localized
+// plain copy maps back to the same key (idempotent across sinks), and
+// any unknown or future text passes through untouched. Structured
+// refusal fields and codes are never read or changed here.
+const DAEMON_REASON_KEYS = new Map([
+  ['Python 3 is required', 'policy.pythonRequired'],
+  ['Could not prepare the replacement daemon. Retry later.', 'daemonRefusal.stagingFailed'],
+  ['Cannot determine the daemon version. Update the plugin before retrying.', 'daemonRefusal.versionUnknown'],
+  ['The running daemon is newer than this app. Update Werkschaft before retrying.', 'daemonRefusal.newerRunning'],
+  ['No healthy replacement was found. Keeping the current connection.', 'daemonRefusal.replacementFailed'],
+  ['Could not recheck the daemon after staging. Retry later.', 'daemonRefusal.healthUncertain'],
+  ['Werkschaft could not start the bundled daemon', 'daemonRefusal.packageRejected'],
+  ['Dashboard did not become healthy. Retry to reconnect.', 'daemonRefusal.notHealthy'],
+  ['Could not start the dashboard daemon. Retry to reconnect.', 'daemonRefusal.startFailed'],
+  ['Cannot select the replacement daemon. Keeping the current connection.', 'daemonRefusal.cannotSelect'],
+  ['Cannot authenticate the replacement. Keeping the current connection.', 'daemonRefusal.cannotAuthenticate'],
+  ['Python 3 is required to replace the daemon. Keeping the current connection.', 'daemonRefusal.pythonForReplace'],
+  ['No healthy daemon was found after replacement. Retry to reconnect.', 'daemonRefusal.noneAfterReplacement'],
+  ['Another daemon is serving an older core than this app. Attaching to it.', 'daemonRefusal.olderAttached'],
+  ['An older or unidentified daemon won the handoff. Retry to reconnect.', 'daemonRefusal.olderWon'],
+  ['Active 0.55.x sessions or holders must stop before 0.56.0 can start.', 'cutover.abort.holdersActiveRefusal'],
+  ['Some 0.55.x session records could not be resolved. Finish or close the original 0.55.x owner, then retry.', 'cutover.abort.recordsUnresolved'],
+  ['The selected daemon is below the daemon-minor floor and will not be started.', 'daemonRefusal.belowFloor'],
+  ['The daemon did not finish starting, and the daemon-minor floor has already advanced, so no older version can be started instead. Retry to finish starting the staged update.', 'cutover.abort.postFloor'],
+  ['The update did not finish starting, and the daemon-minor floor has already advanced, so rolling back to an older version is not safe. The staged update was kept — retry the upgrade to finish it forward.', 'cutover.abort.postFloor'],
+  ['Invalid cutover owner proof', 'daemonRefusal.invalidCutoverProof'],
+]);
+const DAEMON_REASON_PLAIN_KEYS = (() => {
+  const byPlainText = new Map();
+  for (const key of new Set(DAEMON_REASON_KEYS.values())) {
+    for (const locale of ['en', 'ko']) byPlainText.set(messages[locale][key], key);
+  }
+  return byPlainText;
+})();
+
+function localizeDaemonReason(reason, locale = 'en') {
+  if (typeof reason !== 'string' || !reason) return reason;
+  const key = DAEMON_REASON_KEYS.get(reason) || DAEMON_REASON_PLAIN_KEYS.get(reason);
+  return key ? translate(locale, key) : reason;
+}
+
+module.exports = { resolveLocale, translate, messages, localizeDaemonReason };
