@@ -86,10 +86,6 @@ test('continuation first visible paint, local dates, timestamps and flush geomet
         assert.equal(await page.locator('[data-entry="01"]').getAttribute('data-wb-cont'),'1');
         assert.equal(await page.locator('[data-entry="02"]').getAttribute('data-wb-cont'),null);
         assert.equal(await page.locator('.centries > [data-entry]').count(),6);
-        if(timezoneId==='America/Los_Angeles'&&!compact&&theme==='dark'){
-          await page.screenshot({path:'/tmp/wb-continuation-dark.png'});
-          console.log('visual capture: /tmp/wb-continuation-dark.png');
-        }
         if(timezoneId==='America/Los_Angeles'&&theme==='dark'){
           // Exercise real layout, not VM fixture heights: breaking a seam at
           // eviction adds a leading margin and must preserve the reading row.
@@ -108,7 +104,7 @@ test('continuation first visible paint, local dates, timestamps and flush geomet
             pane.scrollTop=500;
             const top=pane.getBoundingClientRect().top;
             const anchor=Array.from(box.children).find(row=>row.getBoundingClientRect().bottom>top);
-            window.readingAnchor={key:anchor.dataset.entry,top:anchor.getBoundingClientRect().top};
+            window.readingAnchor={key:anchor.dataset.entry,top:anchor.querySelector(".wbupdate-topic").getBoundingClientRect().top};
             window.wsResidencyLedger.configure({convoEntries:4});
             api.queueConvoResidency(box);
             release();
@@ -120,7 +116,7 @@ test('continuation first visible paint, local dates, timestamps and flush geomet
           const anchor=await page.evaluate(()=>{
             const saved=window.readingAnchor,row=document.querySelector('[data-entry="'+saved.key+'"]');
             const broken=Array.from(document.querySelectorAll('.centries > .wbupdate')).filter(row=>row.previousElementSibling?.hasAttribute('data-convo-spacer'));
-            return {delta:row.getBoundingClientRect().top-saved.top,broken:broken.map(row=>row.dataset.wbCont||''),spacers:document.querySelectorAll('[data-convo-spacer]').length};
+            return {delta:row.querySelector(".wbupdate-topic").getBoundingClientRect().top-saved.top,broken:broken.map(row=>row.dataset.wbCont||''),spacers:document.querySelectorAll('[data-convo-spacer]').length};
           });
           assert(Math.abs(anchor.delta)<=1,JSON.stringify({compact,anchor}));
           assert(anchor.spacers>0);

@@ -498,7 +498,12 @@ test("whiteboard same-topic initialization and prepend repair both seam sides", 
   assert.equal(continuing(h.rowByKey(3)), true);
   assert.equal(continues(h.rowByKey(2)), true);
   const original = h.rowByKey(3);
-  h.merge([continuationRow(1,at)]);
+  const incoming = h.doc.createElement("div");
+  incoming.appendChild(h.parseRows(h.makeRow(continuationRow(1,at)))[0]);
+  h.ctx.mergeEntries(h.box, incoming);
+  assert.equal(continuing(h.rowByKey(2)), true, "old first row continues before history anchor restoration");
+  assert.equal(continues(h.rowByKey(1)), true, "prepended row loses its bottom radius before history anchor restoration");
+  h.settle();
   assert.equal(continuing(h.rowByKey(2)), true, "old first row continues the prepended card");
   assert.equal(h.rowByKey(3), original, "existing original stays mounted");
   assert.equal(h.box.wsWBNeighbors.size,3);
@@ -546,6 +551,7 @@ test("eviction and cached restore discard stale seam flags and repair the mounte
   const at=day(2026,12,22);
   const h=fixture({rows:Array.from({length:12},(_,i)=>continuationRow(i+1,at,["topic-a"],true)),cap:4,top:800});
   assert.ok(h.spacers().length>0);
+  assert.ok(hdr(h, 4), "first surviving whiteboard row keeps its date header after head eviction");
   for(const row of h.mounted()){
     const before=row.previousElementSibling;
     if(before && before.hasAttribute("data-convo-spacer")) assert.equal(continuing(row),false);

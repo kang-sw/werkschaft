@@ -3,13 +3,15 @@
 package wsdashboard
 
 import (
-	"os"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestConversationWhiteboardContinuationBrowser(t *testing.T) {
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run the focused Chromium continuation gate")
+	if testing.Short() {
+		t.Skip("heavy fixture: browser")
 	}
+	wstestutil.RequirePlaywright(t)
 	runNodeTestSuite(t, "testdata/conversation-continuation.browser.cjs")
 }

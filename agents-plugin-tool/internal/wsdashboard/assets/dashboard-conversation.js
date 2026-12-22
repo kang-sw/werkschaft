@@ -59,7 +59,9 @@
     // An undated predecessor or spacer leaves ownership to the full date plan.
     if (value.first && typeof WsDateSep !== "undefined" && WsDateSep) {
       var ts = convoDateRowTime(value.node);
-      var previousTS = links.previous ? convoDateRowTime(links.previous.node) : null;
+      var previousRow = links.previous && links.previous.node;
+      var previousTS = previousRow && !previousRow.wsRange && !previousRow.hasAttribute("data-convo-spacer")
+        ? convoDateRowTime(previousRow) : null;
       if (ts !== null && (!links.previous || previousTS !== null)) {
         var day = WsDateSep.localDayKey(ts);
         var plan = !links.previous || WsDateSep.localDayKey(previousTS) !== day
@@ -73,7 +75,11 @@
         }
       }
     }
-    convoWBFlag(value.node, "data-wb-cont", convoWBJoined(links.previous, value));
+    var joined = convoWBJoined(links.previous, value);
+    // Date ownership can change above. Update both sides of that seam before
+    // anchor restoration, including a predecessor already reconciled this pass.
+    if (links.previous) convoWBFlag(links.previous.node, "data-wb-cont-next", joined);
+    convoWBFlag(value.node, "data-wb-cont", joined);
     convoWBFlag(value.node, "data-wb-cont-next", convoWBJoined(value, links.next));
   }
   function convoWBPut(box, row, hidden) {
