@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: f45177d9f7a514cb
 sage-review-completeness-reviewed: ede0aa4fbc30d40a
+completed: 2026-12-22
 ---
 
 # Mail Extension Frontend UX v3 — Unified Responsive Layout, Quiet Inline Expansion, Stationary Multi-Draft Tabs, and AI Co-Authoring
@@ -193,3 +194,65 @@ go test -tags browser -run '^TestExt(MailUX|ChatDrawer|ChatDocking|ChatProposalT
 - Verify zero remote image requests before opt-in. After opt-in, check credential omission, CORS enforcement and successful raster `data:` URI rendering in the opaque `srcdoc` frame with Decision 5's exact sandbox and CSP. Check network/CORS failures, SVG, missing or mismatched MIME, invalid raster data, byte/pixel limits and concurrency bounds. Failed images must remain inert with localized feedback. Hide or dispose during loading and after success to verify abort, reference cleanup and no late repopulation.
 - Verify durable drafts alone do not guard leave while pending saves, uploads and sends do.
 - Retain the close/reopen regressions in `frontend/src/ext-chat/mail-draft-store.test.ts:154-171`. Record in the Phase 1 Result that while an AI suggestion is pending, tab state stays local to the page and a closed tab can reappear after reload. Persisting that tab change would advance the revision and make the suggestion stale (`internal/wsmailarchive/draft_mutations.go:290-303,342-365`, `frontend/src/ext-chat/mail-draft-store.ts:336-348`).
+
+### Result (75106ec1cc) - 2026-12-22
+
+Decisions 1–9 landed. Mail now uses the dockable controller with its own responsive thread list, reader, archive controls and revision-checked draft tabs. List-only expansion preserves the sticky row. Vertical split works at every width and horizontal split starts at 1280 px. The fixed tab strip supports private drafts, opt-in co-authoring, inline recipient warnings, apply and undo with revision checks, and human-only send. Mail also supports capability-gated triage, advanced search, backfill and explicit archive trim. Chat retains its proposal tray. The leave guard tracks unacknowledged Mail work. The docking browser test reloads the page, verifies the saved body and subject and leaves again without a prompt (`ext-chat-docking.browser.cjs:521-537`).
+
+While an AI suggestion is pending, opening or closing its tab changes only the current page. A closed tab can reappear after reload. Persisting the tab change would advance the draft revision and invalidate the suggestion. On adapters without `mail_triage`, the bounded read overlay updates viewed rows locally. Server-side unread filters and counts outside those rows can lag.
+
+- Decision 9 keeps the v1 store and adds the T0 upload and thread fields documented in compatibility row 65. The repaired upload (`2ebded9c90`) checks scope and revision, spools 128 KiB chunks to a private file beside the database without holding the archive lock, then rechecks and commits atomically. This uses temporary disk space to keep unrelated reads and edits responsive. Tests cover a held stream, cancellation, conflicts, cleanup and a 5 MiB HTTP round trip above the JSON cap.
+- Decision 7 keeps the opaque sandbox and CSP. The browser fetches opt-in images with CORS and omitted credentials, then passes decoded, validated raster content via `data:` because Chromium 156 blocks parent blob URLs here. The repair (`05d688793c`) reserves incoming bytes and pixels before decoding and charges repeated placements. The shared limits are 16 MiB of image data, 32 million pixels, four concurrent loads and 256 placements. Overflow stays blocked and can be retried.
+
+**Verification**
+
+All commands below passed from `agents-plugin-tool/`. The integrated run at `05d688793c` used `WS_EXT_CHAT_CAPTURES` set to a temporary directory.
+
+```sh
+node frontend/build.mjs --install
+npm run --prefix frontend verify
+python3 scripts/generate-package-assets.py
+python3 scripts/generate-package-assets.py --check
+go test ./internal/frontendcontract/... ./internal/wsi18n/... ./internal/wschat/... ./internal/wsmailarchive/...
+go test -count=1 -run '^TestExt(Mail|Chat)' ./internal/wsdashboard
+go test -count=1 -run '^Test(TestwaitRatchet|WindowsTestStaticGuards)$' ./internal/wstestutil
+go vet -tags browser ./internal/wsdashboard
+WS_TEST_WAIT_TIMEOUT=10m go test -v -count=1 -timeout=20m -tags browser -run '^Test(ExtChat(Drawer|Docking|ProposalTray)|ExtMailUX)Browser$' ./internal/wsdashboard
+```
+
+The final archive repair left the frontend unchanged. On Linux the affected checks passed again, including upload race coverage and the two browser scenarios that exercise sending and pending uploads.
+
+```sh
+node frontend/build.mjs --install > /dev/null
+python3 scripts/generate-package-assets.py
+python3 scripts/generate-package-assets.py --check
+go test -count=1 ./internal/wsmailarchive ./internal/wschat/...
+go test -count=1 -race -run 'Upload|Spool' ./internal/wsmailarchive
+go test -count=1 -run '^TestExt(Mail|Chat)' ./internal/wsdashboard
+go test -count=1 -run '^Test(TestwaitRatchet|WindowsTestStaticGuards)$' ./internal/wstestutil
+go vet -tags browser ./internal/wsdashboard
+WS_TEST_WAIT_TIMEOUT=10m go test -v -count=1 -timeout=20m -tags browser -run '^TestExtMailUXBrowser$/^(guard|drafts)$' ./internal/wsdashboard
+```
+
+Native Windows verification passed with `go test -count=1 -v ./internal/wsmailarchive -run 'Upload|Spool|PrivateWindowsOwnerOnlyDACL'`.
+
+- Frontend build with `--install`, npm verification (7,584 passed, three optional Chromium checks skipped), package asset generation and `--check` passed. Eleven locales passed key and placeholder checks.
+- Go tests passed for frontendcontract, wsi18n, wschat, wsmailarchive, dashboard `^TestExt(Mail|Chat)`, TestTestwaitRatchet and TestWindowsTestStaticGuards. Archive upload tests passed with `-race`. Browser-tagged dashboard vet passed.
+- Targeted browser runs passed for Mail UX (layout, list, drafts, suggestions, guard, HTML, archive and captures), Chat Drawer, Docking and Proposal Tray. Zero warnings. Unfiltered dashboard and whiteboard browser suites were omitted per the targeted frontend policy.
+- Separate standalone Node diagnostics for `stream-gone.test.cjs` and `visibility-stream.test.cjs` had seven passes and six failures both with the candidate stream source and after reversing its only patch to the base version. Those diagnostics are outside npm verification.
+- Full independent review covered `10261f4853..75106ec1cc` and rechecked the repairs through `05d688793c` for correctness, fit, tests and performance. Independent follow-up review cleared the Windows privacy repair and cancellation test. All four final receipts cover `10261f4853e044c7747bc3a7613a3d5be68206c5..a60694c6bbe41a0397cf729dcd119008a85cf162` with no outstanding findings.
+
+The follow-up repair (`cb3703b84d`, fixture correction `a60694c6bb`) creates each Windows spool with the archive’s protected owner-only DACL. All 11 native upload, spool and privacy tests passed, including inspection of the open handle’s file under a directory with inheritable read access. A context-oblivious reader now verifies cancellation stops copying before the next chunk.
+
+**Visual comparison**
+
+Compared the following capture sheets side by side with `ai-docs/assets/mockups/261221/mail-extension/index.html` in both theme settings. The mockup remains dark under a light preference, so the light comparison covers layout. I checked the card, selection tint and amber warning in the light captures against the dashboard’s `--wb-card`, `--wb-primary` and `--wb-warn` tokens in `ext-chat-drawer.css`. The product retains the hub controls. Test messages, locale, available height and tab count differ from the reference.
+
+| Capture | Result |
+| --- | --- |
+| `640-docked-expanded.png` | Match. Compact controls wrap above the aligned row and actions stay inside the expanded thread. |
+| `640-docked-composer.png` | Match. The composer sits above the fixed tabs with a narrow overflow menu. |
+| `900-drawer-expanded.png` | Match. The tinted row preserves the list columns above the inset reader. |
+| `900-drawer-composer.png` | Match. The recipient warning and inline changes stay above the action row and tab strip. |
+| `1280-wide-expanded.png` | Match. The visible folder sidebar and wide list leave room for the size column and inline body. |
+| `1280-wide-composer.png` | Match. The composer spans the Mail surface over the dimmed list and folders while tabs retain their position. |
