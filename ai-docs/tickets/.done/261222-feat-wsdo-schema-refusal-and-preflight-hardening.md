@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 0a230ada0c074889
 sage-review-completeness-reviewed: 0a230ada0c074889
+completed: 2026-12-22
 ---
 
 # Harden ws/do Argument Refusals with Input Schema Guidance and Closed-Literal Preflight
@@ -316,3 +317,36 @@ Verification expectations:
 9. Test oversized base diagnostics, zero/tiny remaining appendix budgets, and uncaught runtime
    schema overflow; compare retained diagnostic/trace bytes against the no-schema baseline.
 10. Complete the deterministic-caller audit and directional retry evidence in Decision 11.
+
+### Result (bd84f66961) - 2026-12-22
+
+- Added per-tool input schemas to strict argument refusals. Typed `wsdo.ArgumentError`
+  keeps the catchable message separate from the primary error and trace.
+  `Diagnostic.Schema` lets `FormatError` preserve its signature, deduplicate by tool,
+  and use only spare response bytes for whole entries and a complete omission notice.
+  Policy refusals stay schema-free. Recursive and invalid-literal sites report once.
+- Restricted new static checks to proven computed-string, numeric, and inline spread
+  literals. The proof follows overwrite order and falls back on uncertain serialization.
+  Paired static and runtime tests cover omitted values, valid reads, and refusal before
+  mutation. The runtime validator and direct MCP refusal text are unchanged.
+- Compatibility row 66 records both directions at T0. Source comparison and same-runtime
+  tests show that preflight can stop an invalid script before line 1, even
+  inside a try block. On the older daemon inspect the trace before retrying to avoid repeating earlier writes.
+- Decision 11 audit searched shipped sources for `ws/do`, `ws.do`, `mcp__ws__do`,
+  `mcp_ws_do`, `wsdo.Run`, and `tools/call`. No deterministic caller depended on
+  earlier writes before an invalid closed call. Under `agents-plugin-wsflow/hooks/claude-mod`,
+  `session-bootstrap.ts:222–227,363–367` and `mailbox-bridge.ts:445–470` call tools
+  directly. Under `agents-plugin-tool`, `cmd/ws-mcp/hosted_cli.go:249–258,566–615`
+  handles smoke calls and generic relay, `scripts/smoke-ws-mcp.sh:46–77` uses direct
+  calls, and `sdk/ws-ext-python/ws_ext_sdk/core.py:92–142,266–272` uses ws-ext/v1.
+  The only production `wsdo.Run` site is `internal/mcp/do_tool.go:400`.
+- Verification passed with zero warnings. Ran gofmt, `git diff --check`, row 66 checks,
+  `go vet ./internal/wsdo ./internal/mcp`, `TestTestwaitRatchet` and
+  `TestWindowsTestStaticGuards`, focused `-short -race` tests (56 wsdo, 37 mcp),
+  and full non-race tests (117 wsdo, 3,179 mcp passed, 12 environment-dependent
+  skips). The first MCP run reached the default 10m timeout and reported an intake
+  failure. That test passed alone and in the full rerun with
+  `env -u WS_MCP_NAMESPACE go test -timeout 25m -parallel 8 -count=1 ./internal/mcp`.
+- Full independent review of `802eb65503..bd84f66961` completed with clean
+  correctness, fit, test, and performance receipts. No live two-version retry
+  fixture was available.
