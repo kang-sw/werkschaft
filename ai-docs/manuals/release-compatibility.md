@@ -96,6 +96,62 @@ arguments (`mcp/tool_arguments.go:84–172`). Thus discovery refresh or a migrat
 hint is not a behavior-preserving alias. These are wire-call refusals; they
 perform no handler write, and reopening does not restore the old call.
 
+### LLM 1-Turn Self-Recoverable MCP Tool Input Refusals
+
+Approved under Owner decision `(6510)=a` (with Home Mac Main alignment).
+This is a **narrow sub-rule**, NOT a new compatibility tier and NOT a silent
+T3 bypass: the T0–T4 ladder and cross-minor plugin lockout (`0.50+` /
+`0.56 -> 0.57`) remain unchanged, and every qualifying change still requires
+an explicit source-backed row in `## Scenario Sheet` citing the guardrails
+and tests.
+
+A refusal may qualify for same-minor patch delivery only when all eight
+mandatory guardrails hold:
+
+1. **LLM-only caller boundary:** Applies exclusively to LLM-facing MCP tool
+   call inputs; never applies to on-disk stores, `/mcp` hello, Desktop IPC,
+   `worker_forward`, tracker events, config/rsrc manifests, or deterministic
+   hooks/scripts (those remain under strict T0–T4 rules).
+2. **Zero side effects pre-handler + corrective refusal output:** The refusal
+   must fire before any state mutation or tool side effect
+   (`agents-plugin-tool/internal/mcp/server_dispatch.go:364-398`,
+   `agents-plugin-tool/internal/mcp/tool_arguments.go:84-172,209-227`),
+   returning actionable corrective guidance.
+3. **Same-minor reachability only:** Applies only within a patch line where
+   older clients can still connect to the upgraded daemon (e.g., `0.56.x`
+   after `v0.56.0` cut); does not relax cross-minor plugin lockout or
+   cross-minor boundaries.
+4. **Bidirectional semantics-preserving retry:** The corrective retry must
+   preserve caller intent in both directions — never permit a change whose
+   new-client retry against an older daemon silently falls back to the wrong
+   target or semantics (e.g., passing a new argument rejected by an older
+   daemon so the LLM strips it and silently operates on a different base).
+5. **Bundled playbook and schema-doc sync in the same PR:** Update affected
+   bundled playbooks, instructions, and tool schema docs in the same change
+   so small models do not enter retry loops.
+6. **No deterministic or programmatic MCP caller breakage:** Explicitly
+   verify that no shipped deterministic or programmatic caller without an LLM
+   retry loop (hooks, CLI shims, `ws-mcp` internal callers, `ws-ext-python`,
+   or workflow scripts) invokes the tightened tool in the refused shape.
+7. **Concrete replacement guidance, unit test, and `ws/do` propagation /
+   schema gate:** Refusal text must print concrete actionable replacement
+   values (e.g., exact `root` and `cwd` paths, not vague prose) pinned by a
+   unit test. For `ws/do` scripts
+   (`agents-plugin-tool/internal/mcp/do_tool.go:136-198,391-410`,
+   `agents-plugin-tool/internal/wsdo/run.go:70-106`), verify the refused call
+   has zero side effects, surfaces the refusal message verbatim, and catches
+   literal violations in static preflight before line 1 executes; **any
+   future schema-shape tightening** (adding required arguments, narrowing
+   types/enums, or closing open objects) remains strictly gated until the
+   companion `ws/do` schema-refusal and dynamic-preflight hardening lands
+   (zero-schema-growth pre-dispatch input guards may qualify beforehand when
+   they verify verbatim `ws/do` propagation and literal preflight).
+8. **Never silently regress the common default path:** Reserve this sub-rule
+   for narrow mismatched, ambiguous, or opt-in input shapes (e.g.,
+   `cwd != root`); tightening a common default path (e.g., `cwd == root`)
+   does not auto-qualify and still requires explicit Owner approval and
+   migration assessment.
+
 ## Scenario Sheet
 
 Each verdict is limited to the path described. “Reopen” means reopening with
