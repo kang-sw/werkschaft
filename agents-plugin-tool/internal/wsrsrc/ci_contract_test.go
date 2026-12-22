@@ -1351,7 +1351,7 @@ func TestCIReleasePublication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := "<release>\n<create>\n<" + tt.tag + ">\n<--verify-tag>\n<--title>\n<" + tt.tag + ">\n<--notes>\n<Automated ws-mcp release assets for " + tt.tag + ". " + electronCutoverWarning + ">\n"
+			want := "<release>\n<create>\n<" + tt.tag + ">\n<--verify-tag>\n<--title>\n<" + tt.tag + ">\n<--notes>\n<Automated Werkschaft release assets for " + tt.tag + ". " + electronCutoverWarning + ">\n"
 			if tt.canary {
 				want += "<--prerelease>\n<--latest=false>\n"
 			}
@@ -1500,7 +1500,7 @@ func TestCIRuntimeFeedContract(t *testing.T) {
 
 }
 
-const electronCutoverWarning = "Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
+const electronCutoverWarning = "When upgrading across a minor version, active sessions from the previous minor version stop during cutover while session history, workspace state, and tickets are preserved. See the dashboard release notes for full changelog details."
 
 // Canary notes are version-agnostic: they warn about the same Tauri-state loss
 // on any canary core, not only the Electron 0.55 cutover.
@@ -1514,12 +1514,12 @@ func TestCIElectronCutoverContracts(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := string(raw)
+		if strings.Contains(text, "Electron 0.55 upgrade:") {
+			t.Errorf("%s must not contain stale Electron 0.55 cutover wording", name)
+		}
 		wantWarning := electronCutoverWarning
 		if name == "ws-canary.yml" {
 			wantWarning = canaryCutoverWarning
-			if strings.Contains(text, "Electron 0.55 upgrade:") {
-				t.Errorf("%s must use version-agnostic canary notes, not the stale Electron 0.55 cutover wording", name)
-			}
 		}
 		if !strings.Contains(text, wantWarning) {
 			t.Errorf("%s must warn release users before the shell switch", name)

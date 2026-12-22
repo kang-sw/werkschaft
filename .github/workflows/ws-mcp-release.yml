@@ -475,7 +475,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PUBLISH_TAG: ${{ needs.build.outputs.publish_tag }}
         run: |
-          notes="Automated ws-mcp release assets for ${PUBLISH_TAG}. Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri. Send or save drafts before updating. Runtime, daemon, session and ticket data are retained; Tauri browser profiles remain untouched for rollback."
+          notes="Automated Werkschaft release assets for ${PUBLISH_TAG}. When upgrading across a minor version, active sessions from the previous minor version stop during cutover while session history, workspace state, and tickets are preserved. See the dashboard release notes for full changelog details."
           release_flags=()
           if [[ "$PUBLISH_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$ ]]; then
             release_flags=(--prerelease --latest=false)

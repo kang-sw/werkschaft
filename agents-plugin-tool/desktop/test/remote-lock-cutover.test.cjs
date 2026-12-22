@@ -458,7 +458,7 @@ test('direct stop drain: a 0.55 successor or a floor committed during the drain 
     await connectRunning(s, '0.55.12');
     const { runtime, answer } = await offerAndApply(s, '0.56.0');
     assert.equal(answer.ok, false);
-    assert.match(answer.error, /Another background started while preparing the upgrade/);
+    assert.match(answer.error, /Another background service started while preparing the upgrade/);
     assert.equal(s.state.lockReads, 0, 'no locks reads on the direct path');
     assert.equal(s.state.drains.length, 1);
     assert.deepEqual(s.starts.map(start => [start.version, start.flagged]),
@@ -488,7 +488,7 @@ test('ordinary legacy Full Quit via close+RuntimeManager never offers rescue and
   await connectRunning(s, '0.55.12');
   const c = closeController(s, [1, 0]);
   assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
-  assert.equal(c.dialog.shown.some(options => options.title === 'Unverified remote locks'), false);
+  assert.equal(c.dialog.shown.some(options => options.title === 'Unverified remote jobs detected'), false);
   assert.ok(c.dialog.shown.at(-1).message.includes('could not be stopped'));
   assert.equal(c.quits.length, 0);
   assert.equal(c.exit.isClosing(), false);
@@ -507,17 +507,17 @@ test('ordinary 0.56 Full Quit via close+RuntimeManager: warning defaults Cancel,
   assert.equal('WS_DASHBOARD_CUTOVER_OWNER' in s.starts[0].env, false, 'inherited env scrubbed on ordinary modern launch');
   const c = closeController(s, [1, 0, 0, 1, 1]);
   assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
-  const cancelled = c.dialog.shown.find(options => options.title === 'Unverified remote locks');
+  const cancelled = c.dialog.shown.find(options => options.title === 'Unverified remote jobs detected');
   assert.ok(cancelled);
   assert.equal(cancelled.type, 'warning');
   assert.deepEqual([...cancelled.buttons], ['Cancel', 'Continue']);
   assert.equal(cancelled.defaultId, 0);
   assert.equal(cancelled.cancelId, 0);
   assert.equal(cancelled.noLink, true);
-  assert.match(cancelled.message, /2 unverified remote lock records/);
+  assert.match(cancelled.message, /^2 remote job records could not be verified as finished\./);
   assert.match(cancelled.message, /Profiles: builder-1, offload2\./);
-  assert.ok(cancelled.message.endsWith('Unverified remote work may still run.'));
-  assert.ok(cancelled.message.endsWith('Continue to stop the background without confirming remote cleanup. Unverified remote work may still run.'));
+  assert.ok(cancelled.message.endsWith('Unverified remote work may still be running.'));
+  assert.ok(cancelled.message.endsWith('Continuing will stop the background service without confirming remote cleanup. Unverified remote work may still be running.'));
   assert.equal(cancelled.message.includes('attempt the upgrade'), false, 'ordinary Full Quit prompts for no upgrade');
   assert.equal(cancelled.message.includes(DOMAINS[0]), false);
   assertNoSecrets(cancelled.message, 'warning');

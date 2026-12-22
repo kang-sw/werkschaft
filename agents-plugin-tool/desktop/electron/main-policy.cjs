@@ -3,6 +3,7 @@
 // Electron: window options, web preferences, the ws:init answer, the
 // capability list, who counts as the dashboard, and permissions.rs.
 const navigation = require('./navigation.cjs');
+const { translate, localizeDaemonReason } = require('./i18n.cjs');
 
 const { Destination } = navigation;
 
@@ -46,13 +47,17 @@ function webPreferences({ preload, spellcheck = true, devTools = false } = {}) {
 // title; a secondary stays hidden until its page is set (open_secondary).
 // On Windows and Linux the main window draws its own title strip when the
 // window-chrome module is there.
-function windowOptions({ main, platform = process.platform, preload, icon, ownTitleStrip = false, spellcheck, devTools = false } = {}) {
+function mainTitleConnecting(locale = 'en') {
+  return translate(locale, 'policy.connecting');
+}
+
+function windowOptions({ main, platform = process.platform, preload, icon, ownTitleStrip = false, spellcheck, devTools = false, locale = 'en' } = {}) {
   const options = {
     width: 1280,
     height: 860,
     minWidth: 760,
     minHeight: 520,
-    title: main ? MAIN_TITLE_CONNECTING : TITLE,
+    title: main ? mainTitleConnecting(locale) : TITLE,
     show: Boolean(main),
     autoHideMenuBar: false,
     webPreferences: webPreferences({ preload, spellcheck, devTools }),
@@ -165,30 +170,34 @@ function permissionCheckAllowed({ permission, mediaType, requestingOrigin, pin }
 }
 
 // shell.rs Notice titles.
-function fallbackTitle(version) {
-  return `Werkschaft — Safe Fallback v${version}`;
+function fallbackTitle(version, locale = 'en') {
+  return translate(locale, 'policy.fallbackTitle', { version });
 }
 
-function noticeTitle(notice) {
+function noticeTitle(notice, locale = 'en') {
   if (!notice) return TITLE;
-  if (notice.fallback) return fallbackTitle(notice.fallback.version ?? '');
-  return `Werkschaft — ${notice.reason}`;
+  if (notice.fallback) return fallbackTitle(notice.fallback.version ?? '', locale);
+  return translate(locale, 'policy.noticeTitle', { reason: localizeDaemonReason(notice.reason, locale) });
 }
 
-function fallbackText(version) {
-  return `Running on Safe Fallback v${version}. The bundled runtime failed to start, so Werkschaft recovered with the last known good version and is checking for a hotfix in the background.`;
+function fallbackText(version, locale = 'en') {
+  return translate(locale, 'policy.fallbackText', { version });
 }
 
 // shell.rs local_title.
-function localTitle(page, diagnostics = {}) {
-  if (page === navigation.PYTHON_VIEW) return `Werkschaft — ${diagnostics.reason || 'Python 3 is required'} — Connection → Retry`;
-  if (diagnostics.floor_blocked || diagnostics.floorBlocked) return 'Werkschaft — Recovery (Fallback Blocked)';
-  return 'Werkschaft — Recovery';
+function localTitle(page, diagnostics = {}, locale = 'en') {
+  if (page === navigation.PYTHON_VIEW) {
+    const reason = localizeDaemonReason(diagnostics.reason || translate(locale, 'policy.pythonRequired'), locale);
+    return translate(locale, 'policy.pythonTitle', { reason });
+  }
+  if (diagnostics.floor_blocked || diagnostics.floorBlocked) return translate(locale, 'policy.recoveryBlocked');
+  return translate(locale, 'policy.recovery');
 }
 
-const notice = (reason, version) => {
+const notice = (reason, version, locale = 'en') => {
+  const presented = localizeDaemonReason(reason, locale);
   const fallback = version == null ? null : { version: String(version) };
-  return { reason, fallback, title: fallback ? fallbackTitle(fallback.version) : `Werkschaft — ${reason}` };
+  return { reason: presented, fallback, title: fallback ? fallbackTitle(fallback.version, locale) : translate(locale, 'policy.noticeTitle', { reason: presented }) };
 };
 
 /**
@@ -197,24 +206,24 @@ const notice = (reason, version) => {
  * refusal. Reads RuntimeManager's `result.notice` ({ kind, version, text })
  * or, without one, `result.fallback` ({ lkgVersion }) / `result.refusal`.
  */
-function connectNotice(result) {
+function connectNotice(result, locale = 'en') {
   if (!result || typeof result !== 'object') return null;
   const given = result.notice;
   if (given && typeof given === 'object') {
     if (given.kind === 'fallback' || given.fallback) {
       const version = given.version ?? given.fallback?.version ?? '';
-      return notice(given.text || given.reason || fallbackText(version), version);
+      return notice(given.text || given.reason || fallbackText(version, locale), version, locale);
     }
     const reason = given.text || given.reason;
-    return typeof reason === 'string' && reason ? notice(reason, null) : null;
+    return typeof reason === 'string' && reason ? notice(reason, null, locale) : null;
   }
   if (result.fallback) {
     const version = typeof result.fallback === 'object'
       ? result.fallback.lkgVersion ?? result.fallback.version ?? ''
       : String(result.fallback);
-    return notice(fallbackText(version), version);
+    return notice(fallbackText(version, locale), version, locale);
   }
-  if (typeof result.refusal === 'string' && result.refusal) return notice(result.refusal, null);
+  if (typeof result.refusal === 'string' && result.refusal) return notice(result.refusal, null, locale);
   return null;
 }
 
@@ -286,7 +295,7 @@ function cookieDetails({ url, name, value, maxAge }, now = Date.now()) {
 }
 
 module.exports = {
-  MAIN_TITLE_CONNECTING, TITLE, BASE_FEATURES,
+  MAIN_TITLE_CONNECTING, TITLE, BASE_FEATURES, mainTitleConnecting,
   devToolsAllowed, webPreferences, windowOptions, buildCaps, isDashboardFrame, isAudioDuckFrame, initAnswer, updatePhase,
   permissionAllowed, permissionCheckAllowed, fallbackTitle, noticeTitle, fallbackText, localTitle,
   connectNotice, failurePage, attachTarget, closeStep, navigationVerdict, loadFailureRecovers, recordRendererCrash, cookieDetails,

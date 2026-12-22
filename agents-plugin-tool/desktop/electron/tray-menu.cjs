@@ -6,6 +6,7 @@
 // Menu item ids keep the Tauri ids, so main.cjs's action routing reads like
 // main.rs on_menu_event / menu_action.
 
+const { translate } = require('./i18n.cjs');
 const CHECK_LABEL = 'Check for Updates…';
 
 const TRAY = Object.freeze({
@@ -17,7 +18,7 @@ const TRAY = Object.freeze({
 const TRAY_LABELS = Object.freeze({
   SHOW: 'Show Werkschaft',
   CLOSE: 'Close Werkschaft',
-  FULL_QUIT: 'Quit Werkschaft and Stop the Background…',
+  FULL_QUIT: 'Quit Werkschaft and Stop the Background Service…',
 });
 
 const MENU = Object.freeze({
@@ -60,28 +61,38 @@ function restores(platform, button) {
   return !menuOnLeftClick(platform) && button === 'left';
 }
 
-function devtoolsItem(platform) {
+function devtoolsItem(platform, locale = 'en') {
   return platform === 'darwin'
-    ? { label: 'Toggle Developer Tools', accelerator: 'Cmd+Alt+I' }
-    : { label: 'Open Developer Tools', accelerator: 'Ctrl+Shift+I' };
+    ? { label: translate(locale, 'tray.devtoolsToggle'), accelerator: 'Cmd+Alt+I' }
+    : { label: translate(locale, 'tray.devtoolsOpen'), accelerator: 'Ctrl+Shift+I' };
 }
 
-function traceItem(snapshot, click) {
+function trayLabels(locale = 'en') {
+  return Object.freeze({
+    SHOW: translate(locale, 'tray.show'),
+    CLOSE: translate(locale, 'tray.close'),
+    FULL_QUIT: translate(locale, 'tray.fullQuit'),
+  });
+}
+
+function traceItem(snapshot, click, locale = 'en') {
   const phase = snapshot?.phase;
   const busy = phase === 'starting' || phase === 'stopping';
-  const label = phase === 'recording' ? 'Stop and Save Perfetto Trace' : phase === 'starting' ? 'Starting Perfetto Trace…' : phase === 'stopping' ? 'Saving Perfetto Trace…' : 'Start Perfetto Trace';
+  const key = phase === 'recording' ? 'tray.traceStopSave' : phase === 'starting' ? 'tray.traceStarting' : phase === 'stopping' ? 'tray.traceSaving' : 'tray.traceStart';
+  const label = translate(locale, key);
   return { id: MENU.TRACE_TOGGLE, label: label + ' (Ctrl+F9)', enabled: !!snapshot && !busy, click: () => click(MENU.TRACE_TOGGLE) };
 }
 
-function trayTemplate(updateLabel, click, traceState = null) {
+function trayTemplate(updateLabel, click, traceState = null, locale = 'en') {
   const item = (id, label) => ({ id, label, click: () => click(id) });
+  const labels = trayLabels(locale);
   return [
-    item(TRAY.SHOW, TRAY_LABELS.SHOW),
+    item(TRAY.SHOW, labels.SHOW),
     item(TRAY.CHECK_UPDATES, updateLabel),
-    { label: 'Diagnostics', submenu: [traceItem(traceState, click)] },
+    { label: translate(locale, 'tray.diagnostics'), submenu: [traceItem(traceState, click, locale)] },
     { type: 'separator' },
-    item(TRAY.CLOSE, TRAY_LABELS.CLOSE),
-    item(TRAY.FULL_QUIT, TRAY_LABELS.FULL_QUIT),
+    item(TRAY.CLOSE, labels.CLOSE),
+    item(TRAY.FULL_QUIT, labels.FULL_QUIT),
   ];
 }
 
@@ -90,29 +101,29 @@ function trayTemplate(updateLabel, click, traceState = null) {
 // zoom roles: the shell's zoom is persisted and shared, see zoom.cjs).
 // The developer tools items (and their F12 accelerator) are there only when
 // `devTools` (main-policy devToolsAllowed) says so.
-function appMenuTemplate({ platform, updateLabel, click, devTools = false, traceState = null }) {
+function appMenuTemplate({ platform, updateLabel, click, devTools = false, traceState = null, locale = 'en' }) {
   const item = (id, label, accelerator) => ({ id, label, accelerator, click: (_item, window) => click(id, window) });
-  const devtools = devtoolsItem(platform);
+  const devtools = devtoolsItem(platform, locale);
   const viewItems = [
     ...(devTools === true ? [
       item(MENU.DEVTOOLS, devtools.label, devtools.accelerator),
       item(MENU.DEVTOOLS_F12, devtools.label, 'F12'),
       { type: 'separator' },
     ] : []),
-    item(MENU.RELOAD, 'Reload', 'CmdOrCtrl+R'),
-    item(MENU.FORCE_RELOAD, 'Force Reload', 'CmdOrCtrl+Shift+R'),
+    item(MENU.RELOAD, translate(locale, 'tray.reload'), 'CmdOrCtrl+R'),
+    item(MENU.FORCE_RELOAD, translate(locale, 'tray.forceReload'), 'CmdOrCtrl+Shift+R'),
     { type: 'separator' },
-    item(MENU.ZOOM_RESET, 'Actual Size', 'CmdOrCtrl+0'),
-    item(MENU.ZOOM_IN, 'Zoom In', 'CmdOrCtrl+='),
-    item(MENU.ZOOM_IN_SHIFTED, 'Zoom In', 'CmdOrCtrl+Shift+='),
-    item(MENU.ZOOM_OUT, 'Zoom Out', 'CmdOrCtrl+-'),
+    item(MENU.ZOOM_RESET, translate(locale, 'tray.zoomReset'), 'CmdOrCtrl+0'),
+    item(MENU.ZOOM_IN, translate(locale, 'tray.zoomIn'), 'CmdOrCtrl+='),
+    item(MENU.ZOOM_IN_SHIFTED, translate(locale, 'tray.zoomIn'), 'CmdOrCtrl+Shift+='),
+    item(MENU.ZOOM_OUT, translate(locale, 'tray.zoomOut'), 'CmdOrCtrl+-'),
   ];
   const connection = {
-    label: 'Connection',
+    label: translate(locale, 'tray.connection'),
     submenu: [
-      item(MENU.RETRY, 'Retry'),
-      item(MENU.REPLACE_DAEMON, 'Replace daemon (same core)'),
-      item(MENU.COPY_LOGIN, 'Copy Browser Login Link to Clipboard'),
+      item(MENU.RETRY, translate(locale, 'tray.retry')),
+      item(MENU.REPLACE_DAEMON, translate(locale, 'tray.replaceDaemon')),
+      item(MENU.COPY_LOGIN, translate(locale, 'tray.copyLogin')),
       { type: 'separator' },
       // Reachable when the dashboard cannot load: the label becomes
       // "Restart to Update (vX.Y.Z)" once an update is ready.
@@ -124,10 +135,10 @@ function appMenuTemplate({ platform, updateLabel, click, devTools = false, trace
       { role: 'appMenu' },
       { role: 'fileMenu' },
       { role: 'editMenu' },
-      { label: 'View', submenu: [{ role: 'togglefullscreen' }, { type: 'separator' }, ...viewItems] },
+      { label: translate(locale, 'tray.view'), submenu: [{ role: 'togglefullscreen' }, { type: 'separator' }, ...viewItems] },
       { role: 'windowMenu' },
       connection,
-      { label: 'Diagnostics', submenu: [traceItem(traceState, click)] },
+      { label: translate(locale, 'tray.diagnostics'), submenu: [traceItem(traceState, click, locale)] },
     ];
   }
   return [
@@ -135,8 +146,8 @@ function appMenuTemplate({ platform, updateLabel, click, devTools = false, trace
     { role: 'editMenu' },
     { role: 'windowMenu' },
     connection,
-    { label: 'Diagnostics', submenu: [traceItem(traceState, click)] },
-    { label: 'View', submenu: viewItems },
+    { label: translate(locale, 'tray.diagnostics'), submenu: [traceItem(traceState, click, locale)] },
+    { label: translate(locale, 'tray.view'), submenu: viewItems },
   ];
 }
 
@@ -158,9 +169,10 @@ function trayImage({ nativeImage, iconPath, platform }) {
  *   devTools: whether the View menu carries the developer tools items.
  * -> { relabelUpdate(label), destroy(), tray }
  */
-function installMenus({ Menu, Tray, nativeImage, platform = process.platform, iconPath, initialLabel = CHECK_LABEL, onAction,
-  log = () => {}, devTools = false }) {
-  let label = initialLabel || CHECK_LABEL;
+function installMenus({ Menu, Tray, nativeImage, platform = process.platform, iconPath, initialLabel, onAction,
+  log = () => {}, devTools = false, locale = 'en' }) {
+  const checkLabel = translate(locale, 'updater.checkLabel');
+  let label = initialLabel || checkLabel;
   let tray = null;
   let destroyed = false;
   let idleImage = null;
@@ -168,7 +180,7 @@ function installMenus({ Menu, Tray, nativeImage, platform = process.platform, ic
   let traceState = null;
   const tooltip = () => {
     const trace = traceState && traceState.phase !== 'idle';
-    if (tray) tray.setToolTip('Werkschaft' + (meeting ? ' — Meeting recording' : '') + (trace ? ' — Perfetto trace ' + traceState.phase : ''));
+    if (tray) tray.setToolTip('Werkschaft' + (meeting ? translate(locale, 'tray.tooltipMeeting') : '') + (trace ? translate(locale, 'tray.tooltipTrace', { phase: traceState.phase }) : ''));
   };
   const click = (id, window) => {
     try {
@@ -179,10 +191,10 @@ function installMenus({ Menu, Tray, nativeImage, platform = process.platform, ic
   };
 
   const buildAppMenu = () => {
-    Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ platform, updateLabel: label, click, devTools, traceState })));
+    Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ platform, updateLabel: label, click, devTools, traceState, locale })));
   };
   const buildTrayMenu = () => {
-    if (tray) tray.setContextMenu(Menu.buildFromTemplate(trayTemplate(label, click, traceState)));
+    if (tray) tray.setContextMenu(Menu.buildFromTemplate(trayTemplate(label, click, traceState, locale)));
   };
 
   buildAppMenu();
@@ -223,7 +235,7 @@ function installMenus({ Menu, Tray, nativeImage, platform = process.platform, ic
     },
     // Native menus do not repaint a changed label everywhere; rebuild both.
     relabelUpdate(next) {
-      const text = typeof next === 'string' && next ? next : CHECK_LABEL;
+      const text = typeof next === 'string' && next ? next : checkLabel;
       if (destroyed || text === label) return;
       label = text;
       buildAppMenu();
@@ -240,11 +252,11 @@ function installMenus({ Menu, Tray, nativeImage, platform = process.platform, ic
 }
 
 // updates.rs menu_label, for callers without a ShellUpdater label.
-function menuLabel(ready) {
-  return ready ? `Restart to Update (v${ready})` : CHECK_LABEL;
+function menuLabel(ready, locale = 'en') {
+  return ready ? translate(locale, 'updater.restartLabel', { version: ready }) : translate(locale, 'updater.checkLabel');
 }
 
 module.exports = {
-  CHECK_LABEL, TRAY, TRAY_LABELS, MENU, Exit,
+  CHECK_LABEL, TRAY, TRAY_LABELS, trayLabels, MENU, Exit,
   action, menuOnLeftClick, restores, devtoolsItem, trayTemplate, appMenuTemplate, installMenus, menuLabel,
 };

@@ -10,7 +10,7 @@ const { FakeWindow, FakeWebContents, FakeIpcMain, FakeClock, senderEvent } = req
 const PIN = 'http://127.0.0.1:39417';
 
 async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech = null, audioDuck = null, powerMonitor,
-  nativeBridges = false, contentTracing = null, startupSweep = null, clock = new FakeClock(), dialogResponder: initialDialogResponder = null } = {}) {
+  nativeBridges = false, contentTracing = null, startupSweep = null, clock = new FakeClock(), dialogResponder: initialDialogResponder = null, locale = 'en' } = {}) {
   const { EventEmitter } = require('node:events');
   const { installNativeBridges } = require('../electron/native-bridges.cjs');
   const file = require.resolve('../electron/main.cjs'), requireFromMain = Module.createRequire(file);
@@ -59,7 +59,8 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
       startup.push('ready');
       return { then(fn) { started = Promise.resolve().then(fn); return started; } };
     },
-    isPackaged: true, getVersion: () => '1.0.0', exit: code => exits.push(code), isReady: () => true });
+    isPackaged: true, getVersion: () => '1.0.0', getLocale: () => (typeof locale === 'function' ? locale() : locale),
+    exit: code => exits.push(code), isReady: () => true });
   class Window extends FakeWindow {
     constructor(options) {
       const contents = new FakeWebContents(); super(contents); windows.push(this);
@@ -156,7 +157,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     './crash-breadcrumbs.cjs', './crash-diagnostics.cjs', './local-pages.cjs', './frontend-dump-shortcut.cjs', './companion-shortcut.cjs',
     './devtools-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs',
     './speech-loader.cjs', './window-chrome.cjs', './trace-capture.cjs', './trace-shortcut.cjs',
-    './remote-lock-rescue.cjs',
+    './remote-lock-rescue.cjs', './i18n.cjs',
   ]);
   require('node:vm').runInNewContext(source + `
 Object.assign(hooks, {

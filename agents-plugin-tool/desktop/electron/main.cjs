@@ -30,7 +30,17 @@ const crash = require('./crash-diagnostics.cjs');
 const { createCrashBreadcrumbs, isBreadcrumbSender } = require('./crash-breadcrumbs.cjs');
 const { createShellLog } = require('./shell-log.cjs');
 const { loadSpeech, loadAudioDuck } = require('./speech-loader.cjs');
-const { REMOTE_LOCK_RESCUE_TITLE, remoteLockRescueMessage } = require('./remote-lock-rescue.cjs');
+const { remoteLockRescueMessage } = require('./remote-lock-rescue.cjs');
+const { resolveLocale, translate } = require('./i18n.cjs');
+
+// The OS locale, read lazily so a missing or throwing app.getLocale can
+// never break startup; every dialog and menu resolves through this.
+function locale() {
+  try {
+    return resolveLocale(() => (typeof app.getLocale === 'function' ? app.getLocale() : 'en'));
+  } catch { return 'en'; }
+}
+const t = (key, values) => translate(locale(), key, values);
 
 const UI_DIR = nodePath.join(__dirname, '..', 'ui');
 const PRELOAD = nodePath.join(__dirname, 'preload.cjs');
@@ -75,7 +85,7 @@ let menus = null;
 let traceCapture = null;
 let traceShortcut = null;
 let traceState = null;
-let shellTitle = policy.MAIN_TITLE_CONNECTING;
+let shellTitle = policy.mainTitleConnecting ? policy.mainTitleConnecting(locale()) : policy.MAIN_TITLE_CONNECTING;
 const traceInputs = new Set();
 function attachTraceInput(contents, allowed) {
   if (!traceCapture || !traceShortcut) return;
@@ -95,16 +105,16 @@ function traceChanged(snapshot) {
   setTitle(shellTitle);
   sendDashboard(DASHBOARD.TRACE_CHANGED, snapshot);
   let body;
-  if (snapshot.outcome === 'saved') body = snapshot.fileName + ' saved to Downloads. Path copied to clipboard.';
-  else if (snapshot.outcome === 'copy-failed') body = snapshot.fileName + ' saved to Downloads, but the path could not be copied.';
-  else if (snapshot.outcome === 'failed') body = 'Perfetto trace capture failed. Check Diagnostics for the current recording status.';
-  else if (snapshot.phase === 'recording') body = 'Perfetto trace recording. Use Diagnostics or Ctrl+F9 to stop and save.';
+  if (snapshot.outcome === 'saved') body = t('main.traceSaved', { fileName: snapshot.fileName });
+  else if (snapshot.outcome === 'copy-failed') body = t('main.traceCopyFailed', { fileName: snapshot.fileName });
+  else if (snapshot.outcome === 'failed') body = t('main.traceFailed');
+  else if (snapshot.phase === 'recording') body = t('main.traceRecording');
   if (body) {
     try {
-      const shown = bridges?.notifier.show('Perfetto Trace', body);
+      const shown = bridges?.notifier.show(t('main.traceTitle'), body);
       Promise.resolve(shown).then((ok) => {
         if (ok === false && !state.quitting && !state.finalized) {
-          dialog.showMessageBox(mainHandle(), { type: 'info', title: 'Perfetto Trace', message: body }).catch(() => {});
+          dialog.showMessageBox(mainHandle(), { type: 'info', title: t('main.traceTitle'), message: body }).catch(() => {});
         }
       }).catch(() => {});
     } catch { log('Could not show trace capture notification'); }
@@ -153,7 +163,7 @@ const shellContents = () => [mainContents(), ...[...state.secondaries].map((w) =
 
 function setTitle(text) {
   shellTitle = text;
-  if (traceState && traceState.phase !== 'idle') text = '[Perfetto trace ' + traceState.phase + '] ' + text;
+  if (traceState && traceState.phase !== 'idle') text = t('main.tracePrefix', { phase: traceState.phase }) + text;
   const host = state.main;
   if (!host || !alive(host.window)) return;
   try { host.window.setTitle(text); } catch {}
@@ -169,7 +179,7 @@ function sendDashboard(channel, payload) {
 function createMainWindow() {
   const chrome = PLATFORM === 'win32' || PLATFORM === 'linux' ? optional('window-chrome') : null;
   const ownTitleStrip = !!(chrome && WebContentsView);
-  const options = policy.windowOptions({ main: true, platform: PLATFORM, preload: PRELOAD, icon: ICON, ownTitleStrip, devTools });
+  const options = policy.windowOptions({ main: true, platform: PLATFORM, preload: PRELOAD, icon: ICON, ownTitleStrip, devTools, locale: locale() });
   const window = new BrowserWindow(options);
   const host = {
     window, contents: window.webContents, strip: null, cards: null,
@@ -286,7 +296,7 @@ function restoreMain() {
 }
 
 function openSecondary(url) {
-  const window = new BrowserWindow(policy.windowOptions({ main: false, platform: PLATFORM, preload: PRELOAD, icon: ICON, devTools }));
+  const window = new BrowserWindow(policy.windowOptions({ main: false, platform: PLATFORM, preload: PRELOAD, icon: ICON, devTools, locale: locale() }));
   state.secondaries.add(window);
   wireContents(window, false);
   window.on('page-title-updated', (event) => event.preventDefault());
@@ -450,7 +460,7 @@ function presentNotice(contents, notice) {
   setTitle(notice.title);
   if (typeof showDaemonNotice !== 'function') return;
   try {
-    showDaemonNotice(contents, state.pin, notice.reason, notice.fallback);
+    showDaemonNotice(contents, state.pin, notice.reason, notice.fallback, locale());
   } catch (error) {
     log(`Could not show the daemon notice: ${error && error.message ? error.message : error}`);
   }
@@ -523,7 +533,7 @@ function showCrashRecovery() {
     return;
   }
   recovery.shown = true;
-  setTitle(policy.localTitle(navigation.CONNECT_VIEW));
+  setTitle(policy.localTitle(navigation.CONNECT_VIEW, {}, locale()));
   recovery.card = localPages?.showRecovery(recovery.payload);
   loadLocal(navigation.CONNECT_VIEW);
 }
@@ -551,7 +561,7 @@ function connect(intent, { reload = false } = {}) {
   state.connecting = attempt;
   const current = () => !attempt.cancelled && !connectionBlocked() && host === state.main &&
     (!host || (mainHandle() && mainContents()));
-  setTitle(policy.MAIN_TITLE_CONNECTING);
+  setTitle(policy.mainTitleConnecting ? policy.mainTitleConnecting(locale()) : policy.MAIN_TITLE_CONNECTING);
   if (localPages) { try { localPages.showRecovery(null); } catch {} }
   attempt.promise = (async () => {
     try {
@@ -614,7 +624,7 @@ function waitForConnection() {
 
 function attach(result, { reload = false } = {}) {
   state.pin = result.origin || navigation.originOf(result.url);
-  const notice = policy.connectNotice(result);
+  const notice = policy.connectNotice(result, locale());
   const contents = mainContents();
   if (!contents) return;
   state.main.reloadPending = false;
@@ -648,7 +658,7 @@ function attach(result, { reload = false } = {}) {
 function showFailure(error) {
   const page = policy.failurePage(error);
   const payload = (error && error.payload) || {};
-  setTitle(policy.localTitle(page, { ...payload, reason: error && error.reason }));
+  setTitle(policy.localTitle(page, { ...payload, reason: error && error.reason }, locale()));
   // The connect view shows the recorded failure on load (local-pages.cjs).
   if (localPages) { try { localPages.showRecovery(error); } catch {} }
   loadLocal(page);
@@ -659,10 +669,10 @@ async function copyLoginLink() {
   try { link = await runtime.loginLink(urlOf(mainContents())); } catch {}
   if (typeof link === 'string' && link) {
     clipboard.writeText(link);
-    setTitle('Werkschaft — Browser login link copied');
+    setTitle(t('main.loginCopied'));
     return true;
   }
-  setTitle('Werkschaft — Could not copy browser login link');
+  setTitle(t('main.loginCopyFailed'));
   return false;
 }
 
@@ -731,7 +741,7 @@ function menuCheck() {
 // ---- dialogs the updater asks ----------------------------------------------
 
 async function ask(title, message, proceed) {
-  const options = { type: 'question', title, message, buttons: ['Cancel', proceed || 'OK'], defaultId: 1, cancelId: 0, noLink: true };
+  const options = { type: 'question', title, message, buttons: [t('common.cancel'), proceed || t('common.ok')], defaultId: 1, cancelId: 0, noLink: true };
   try {
     const answer = state.main && alive(state.main.window)
       ? await dialog.showMessageBox(state.main.window, options)
@@ -743,7 +753,7 @@ async function ask(title, message, proceed) {
 }
 
 async function tell(type, title, message) {
-  const options = { type: type === 'warning' ? 'warning' : 'info', title, message, buttons: ['OK'], noLink: true };
+  const options = { type: type === 'warning' ? 'warning' : 'info', title, message, buttons: [t('common.ok')], defaultId: 0, cancelId: 0, noLink: true };
   try {
     if (state.main && alive(state.main.window)) await dialog.showMessageBox(state.main.window, options);
     else await dialog.showMessageBox(options);
@@ -752,8 +762,6 @@ async function tell(type, title, message) {
 
 // ---- first-crossing cutover dialogs ---------------------------------------
 
-const CUTOVER_STOP_TITLE = 'Stop sessions and upgrade?';
-const CUTOVER_STOP_MESSAGE = 'Active 0.55.x sessions must stop before 0.56.0 can start.\n\nStop Sessions & Upgrade stops 0.55.x directly in one step, ending its sessions and jobs (including exec.locked jobs), terminates only that verified background process if it does not exit after the stop requests, then attempts the 0.56.0 upgrade. Unresolved session records may still block the upgrade.\n\nCancel keeps sessions running: Werkschaft stays on 0.55.x, falls back to the last known good 0.55.x when available, or quits.';
 let cutoverDialog = null;
 
 function revealForDialog() {
@@ -767,13 +775,19 @@ function revealForDialog() {
   return window;
 }
 
-function confirmCutoverStopHolders() {
+function confirmCutoverStopHolders(context = {}) {
+  const target = (context && typeof context.target === 'string' && context.target) ||
+    (context && typeof context.targetVersion === 'string' && context.targetVersion) ||
+    (() => { try { return app.getVersion(); } catch { return ''; } })();
+  const prev = (context && typeof context.prev === 'string' && context.prev) ||
+    (context && typeof context.prevVersion === 'string' && context.prevVersion) || '';
   const attempt = state.connecting || null;
   if (attempt && cutoverDialog && cutoverDialog.attempt === attempt) return cutoverDialog.promise;
   const promise = (async () => {
     const parent = revealForDialog();
-    const options = { type: 'warning', title: CUTOVER_STOP_TITLE, message: CUTOVER_STOP_MESSAGE,
-      buttons: ['Cancel', 'Stop Sessions & Upgrade'], defaultId: 0, cancelId: 0, noLink: true };
+    const options = { type: 'warning', title: t('cutover.consent.title'),
+      message: prev ? t('cutover.consent.message', { target, prev }) : t('cutover.consent.messageNoPrev', { target }),
+      buttons: [t('common.cancel'), t('common.stopSessionsAndUpgrade')], defaultId: 0, cancelId: 0, noLink: true };
     try {
       const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
       return !!answer && answer.response === 1;
@@ -787,8 +801,8 @@ function confirmCutoverStopHolders() {
 
 async function confirmRemoteLockRescue(prompt) {
   const parent = revealForDialog();
-  const options = { type: 'warning', title: REMOTE_LOCK_RESCUE_TITLE, message: remoteLockRescueMessage(prompt),
-    buttons: ['Cancel', 'Continue'], defaultId: 0, cancelId: 0, noLink: true };
+  const options = { type: 'warning', title: t('remote.rescue.title'), message: remoteLockRescueMessage(prompt, locale()),
+    buttons: [t('common.cancel'), t('common.continue')], defaultId: 0, cancelId: 0, noLink: true };
   try {
     const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
     return !!answer && answer.response === 1;
@@ -801,7 +815,7 @@ async function cutoverNotice(type, title, message) {
   const parent = revealForDialog();
   try {
     const options = { type: type === 'warning' ? 'warning' : 'info', title, message,
-      buttons: ['OK'], defaultId: 0, cancelId: 0, noLink: true };
+      buttons: [t('common.ok')], defaultId: 0, cancelId: 0, noLink: true };
     if (parent) await dialog.showMessageBox(parent, options);
     else await dialog.showMessageBox(options);
   } catch {}
@@ -886,6 +900,7 @@ async function start() {
       homedir: os.homedir(), log, logPath: log.path,
       serviceFetch: (daemon, body) => daemon.runtimeFetch(body),
       setCookie: async (cookie) => { await ses.cookies.set(policy.cookieDetails(cookie)); return true; },
+      locale,
       confirmCutoverStopHolders,
       confirmRemoteLockRescue,
       quitNow,
@@ -895,7 +910,7 @@ async function start() {
   const closeModule = optional('close');
   if (closeModule) {
     exitCtl = closeModule.createExitController({
-      app, dialog, getWindows: allHandles, getMainWindow: mainHandle, runtime, log, quit: quitNow, setTitle,
+      app, dialog, getWindows: allHandles, getMainWindow: mainHandle, runtime, log, quit: quitNow, setTitle, locale,
     });
   }
   const updaterModule = optional('shell-updater');
@@ -906,7 +921,7 @@ async function start() {
     // cancelled") instead of returning it. RuntimeManager's loopback /health
     // calls stay on Node's fetch too.
     updater = new updaterModule.ShellUpdater({
-      paths, shellVersion: app.getVersion(), log, ...updaterSettings, ask, tell, quit: quitNow,
+      paths, shellVersion: app.getVersion(), log, ...updaterSettings, ask, tell, quit: quitNow, locale,
       runtimeUpdate: (target) => runtime ? runtime.checkForUpdate(target) : Promise.resolve(null),
       // app.relaunch queues the new copy for after quit, so it never meets
       // the old instance's single-instance lock (open -n can).
@@ -996,7 +1011,7 @@ async function start() {
 
   menus = trayMenu.installMenus({
     Menu, Tray, nativeImage, platform: PLATFORM, iconPath: nodePath.join(__dirname, '..', 'icons', 'icon.png'),
-    initialLabel: updater ? updater.menuLabel() : trayMenu.CHECK_LABEL, onAction: menuAction, log, devTools,
+    initialLabel: updater ? updater.menuLabel() : trayMenu.CHECK_LABEL, onAction: menuAction, log, devTools, locale,
   });
   menus.setTraceState(traceState);
   caps = policy.buildCaps({

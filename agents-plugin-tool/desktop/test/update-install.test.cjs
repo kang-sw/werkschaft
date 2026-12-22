@@ -219,7 +219,7 @@ test('Windows NSIS and MSI start with the plugin passive-update arguments', asyn
   const exe = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(30)]);
   const nsis = await inst.installWindows({ bytes: exe, bundleType: 'nsis', version: '1.3.0', spawn: fakeSpawn(calls), tmpdir: temp });
   assert.equal(calls[0].file, nsis.file);
-  assert.deepEqual(calls[0].args, ['/P /UPDATE /R /ARGS']);
+  assert.deepEqual(calls[0].args, ['/P /UPDATE /R /LANGUAGE=1033 /ARGS']);
   assert.equal(calls[0].options.detached, true);
   assert.equal(calls[0].options.windowsVerbatimArguments, true);
   assert.ok(path.basename(nsis.file).startsWith('Werkschaft-1.3.0-installer') && nsis.file.endsWith('.exe'));
@@ -233,7 +233,14 @@ test('Windows NSIS and MSI start with the plugin passive-update arguments', asyn
   assert.equal(calls[2].file, 'msiexec.exe');
   await assert.rejects(inst.installWindows({ bytes: msiBytes, bundleType: 'nsis', version: '1.3.0', spawn: fakeSpawn(calls), tmpdir: temp }),
     /not a Windows installer/);
-  assert.equal(inst.nsisParameters(['--flag', 'a b', 'x/y']), '/P /UPDATE /R /ARGS --flag "a b" "x/y"');
+  assert.equal(inst.nsisParameters(['--flag', 'a b', 'x/y']), '/P /UPDATE /R /LANGUAGE=1033 /ARGS --flag "a b" "x/y"');
+  // /LANGUAGE= placement: ko* (string or lazy reader) -> 1042, else 1033, always before /ARGS.
+  assert.equal(inst.nsisParameters(['--flag'], 'ko'), '/P /UPDATE /R /LANGUAGE=1042 /ARGS --flag');
+  assert.equal(inst.nsisParameters([], 'ko-KR'), '/P /UPDATE /R /LANGUAGE=1042 /ARGS');
+  assert.equal(inst.nsisParameters([], () => 'ko-KR'), '/P /UPDATE /R /LANGUAGE=1042 /ARGS');
+  assert.equal(inst.nsisParameters([], 'en-US'), '/P /UPDATE /R /LANGUAGE=1033 /ARGS');
+  assert.equal(inst.nsisParameters([], 'fr-FR'), '/P /UPDATE /R /LANGUAGE=1033 /ARGS');
+  assert.equal(inst.nsisParameters([], () => { throw new Error('no locale'); }), '/P /UPDATE /R /LANGUAGE=1033 /ARGS');
   assert.equal(inst.escapeNsisArg('say "hi"\\'), '"say \\"hi\\"\\\\"');
   assert.equal(inst.escapeMsiArg(''), '""""');
   assert.equal(inst.escapeMsiArg('plain'), 'plain');
@@ -254,7 +261,7 @@ test('installer paths with spaces are quoted on the verbatim command line', asyn
   assert.ok(nsis.file.includes('John Doe'));
   assert.equal(calls[0].file, nsis.file, 'the image path itself stays unquoted');
   assert.equal(calls[0].options.argv0, `"${nsis.file}"`);
-  assert.equal(verbatimCommandLine(calls[0]), `"${nsis.file}" /P /UPDATE /R /ARGS`);
+  assert.equal(verbatimCommandLine(calls[0]), `"${nsis.file}" /P /UPDATE /R /LANGUAGE=1033 /ARGS`);
   const msiBytes = Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.alloc(30)]);
   const msi = await inst.installWindows({ bytes: msiBytes, bundleType: 'msi', version: '1.3.0', env: { SYSTEMROOT: 'D:\\My Windows' },
     spawn: fakeSpawn(calls), tmpdir: temp });
@@ -302,7 +309,7 @@ test('NSIS handoff publishes updater metadata with the detached child pid before
   const dir = path.dirname(res.file);
   assert.equal(path.basename(res.file), 'Werkschaft-0.56.0-canary.2-installera1b2c3d4e5f6.exe');
   assert.match(path.basename(dir), /^Werkschaft-0\.56\.0-canary\.2-updater-[A-Za-z0-9]{6}$/);
-  assert.deepEqual(calls[0].args, ['/P /UPDATE /R /ARGS']);
+  assert.deepEqual(calls[0].args, ['/P /UPDATE /R /LANGUAGE=1033 /ARGS']);
   assert.equal(children[0].unrefed, true);
   // The recorded pid is the detached installer's own, never this process's:
   // the parent quits right after installWindows resolves.
@@ -373,4 +380,18 @@ test('bad installer magic creates no temp directory', async (t) => {
   await assert.rejects(inst.installWindows({ bytes: ole, bundleType: 'nsis', version: '1.3.0',
     spawn: fakeSpawn([]), tmpdir: temp }), /not a Windows installer/);
   assert.deepEqual(fs.readdirSync(temp), []);
+});
+
+test('installWindows forwards the locale to /LANGUAGE= before /ARGS, args quoting untouched', async (t) => {
+  const temp = tmp(t);
+  const calls = [];
+  const exe = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(30)]);
+  const ko = await inst.installWindows({ bytes: exe, bundleType: 'nsis', version: '1.3.0',
+    args: ['--flag', 'a b'], locale: () => 'ko-KR', spawn: fakeSpawn(calls), tmpdir: temp });
+  assert.deepEqual(calls[0].args, ['/P /UPDATE /R /LANGUAGE=1042 /ARGS --flag "a b"']);
+  assert.equal(ko.parameters, '/P /UPDATE /R /LANGUAGE=1042 /ARGS --flag "a b"');
+  const en = await inst.installWindows({ bytes: exe, bundleType: 'nsis', version: '1.3.0',
+    locale: 'en', spawn: fakeSpawn(calls), tmpdir: temp });
+  assert.deepEqual(calls[1].args, ['/P /UPDATE /R /LANGUAGE=1033 /ARGS']);
+  assert.equal(en.parameters, calls[1].args[0]);
 });

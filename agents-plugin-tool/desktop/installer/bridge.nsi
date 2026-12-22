@@ -6,6 +6,11 @@
 ;   /S        silent (NSIS built-in)
 ;   /UPDATE   an update: skip the directory page, keep a removed desktop shortcut removed
 ;   /R        start the app after a passive or silent install
+;   /LANGUAGE=<lcid> 1033 (English) or 1042 (Korean), before /ARGS, sent by
+;             update-install.cjs nsisParameters(); .onInit re-reads a
+;             well-formed token from the head and assigns $LANGUAGE, so
+;             app arguments after /ARGS can never spoof it and both
+;             stock MUI pages and the LangStrings below follow it
 ;   /ARGS ... everything after /ARGS is the restarted app's command line
 ;
 ; scripts/package-win.cjs (buildNsis) builds it with makensis and these defines:
@@ -154,6 +159,49 @@ Var WSGraceCount
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "Korean"
+
+; --- installer copy (en/ko) -------------------------------------------------
+; Every user-facing installer string is one LangString ID defined for both
+; languages, so $(ID) follows $LANGUAGE. .onInit leaves $LANGUAGE at the
+; stock OS selection unless a well-formed /LANGUAGE=1042|1033 token in the
+; pre-/ARGS head overrides it; assigning $LANGUAGE there makes NSIS rerun
+; language selection for stock MUI pages and these strings alike, with no
+; language picker. Approved Retry/Cancel copy is verbatim; other copy uses
+; only Werkschaft / background service / sessions vocabulary. $ variables
+; inside a LangString expand at the use site, exactly where they are assigned.
+LangString WSLangRunning1 ${LANG_ENGLISH} "Werkschaft is currently running.$\r$\n$\r$\nChoose Retry to close the app window and continue setup (background sessions keep running), or Cancel to stop setup."
+LangString WSLangRunning1 ${LANG_KOREAN} "Werkschaft가 실행 중입니다.$\r$\n$\r$\n[다시 시도]를 누르면 열려 있는 Werkschaft 창을 닫고 설치를 계속합니다(실행 중인 백그라운드 세션은 유지됩니다).$\r$\n설치를 중단하려면 [취소]를 누르세요."
+LangString WSLangRunningRetry ${LANG_ENGLISH} "Werkschaft is still running.$\r$\n$\r$\nChoose Retry to try closing it again, or Cancel to stop setup."
+LangString WSLangRunningRetry ${LANG_KOREAN} "Werkschaft를 아직 닫지 못했습니다.$\r$\n$\r$\n[다시 시도]를 눌러 다시 종료를 시도하거나, [취소]를 눌러 설치를 중단하세요."
+LangString WSLangCloseFail ${LANG_ENGLISH} "Could not close Werkschaft. Please close it manually and run the installer again."
+LangString WSLangCloseFail ${LANG_KOREAN} "Werkschaft를 종료할 수 없습니다. 열려 있는 창을 직접 닫은 뒤 설치 프로그램을 다시 실행해 주세요."
+LangString WSLangRunningAbort ${LANG_ENGLISH} "Werkschaft is still running."
+LangString WSLangRunningAbort ${LANG_KOREAN} "Werkschaft가 아직 실행 중입니다."
+LangString WSLangInstfilesAbort ${LANG_ENGLISH} "Werkschaft: installation failed. The backup copy and the incomplete new files were kept at $WSBackupDir"
+LangString WSLangInstfilesAbort ${LANG_KOREAN} "Werkschaft: 설치에 실패했습니다. 백업 복사본과 완료되지 않은 새 파일은 $WSBackupDir에 남겨 두었습니다."
+LangString WSLangRetainedCheckPath ${LANG_ENGLISH} "Werkschaft: a locked file could not be removed and was kept at $WSCheckPath"
+LangString WSLangRetainedCheckPath ${LANG_KOREAN} "Werkschaft: 잠긴 파일을 제거하지 못해 $WSCheckPath에 남겨 두었습니다."
+LangString WSLangRetainedR2 ${LANG_ENGLISH} "Werkschaft: a locked file could not be removed and was kept at $R2"
+LangString WSLangRetainedR2 ${LANG_KOREAN} "Werkschaft: 잠긴 파일을 제거하지 못해 $R2에 남겨 두었습니다."
+LangString WSLangLockInstall ${LANG_ENGLISH} "Another installer or cleanup is using $INSTDIR\.werkschaft-install.lock, or it is not an empty file. Close the other app and try again. The lock file was kept at $INSTDIR\.werkschaft-install.lock, and your previous version was not changed."
+LangString WSLangLockInstall ${LANG_KOREAN} "다른 설치 프로그램이나 정리가 $INSTDIR\.werkschaft-install.lock을(를) 사용 중이거나, 그 파일이 비어 있지 않습니다. 다른 앱을 닫고 다시 시도해 주세요. 잠금 파일은 $INSTDIR\.werkschaft-install.lock에 그대로 두었고, 이전 버전은 변경되지 않았습니다."
+LangString WSLangLockUninstall ${LANG_ENGLISH} "Another installer or cleanup is using $INSTDIR\.werkschaft-install.lock, or it is not an empty file. Close the other app and try again. The lock file was kept at $INSTDIR\.werkschaft-install.lock, and Werkschaft was not changed."
+LangString WSLangLockUninstall ${LANG_KOREAN} "다른 설치 프로그램이나 정리가 $INSTDIR\.werkschaft-install.lock을(를) 사용 중이거나, 그 파일이 비어 있지 않습니다. 다른 앱을 닫고 다시 시도해 주세요. 잠금 파일은 $INSTDIR\.werkschaft-install.lock에 그대로 두었고, Werkschaft는 변경되지 않았습니다."
+LangString WSLangReserveBackup ${LANG_ENGLISH} "Could not create a Werkschaft backup folder under $INSTDIR. Your previous version was not changed."
+LangString WSLangReserveBackup ${LANG_KOREAN} "$INSTDIR 아래에 Werkschaft 백업 폴더를 만들 수 없습니다. 이전 버전은 변경되지 않았습니다."
+LangString WSLangStagedFail ${LANG_ENGLISH} "Preparing the new version failed. Your previous version was not changed. The incomplete new files were kept at $WSBackupDir"
+LangString WSLangStagedFail ${LANG_KOREAN} "새 버전을 준비하는 데 실패했습니다. 이전 버전은 변경되지 않았습니다. 완료되지 않은 새 파일은 $WSBackupDir에 남겨 두었습니다."
+LangString WSLangBackupFailIncomplete ${LANG_ENGLISH} "Saving a backup of the previous version failed, and the previous version could not be fully restored. The backup copy was kept at $WSBackupDir"
+LangString WSLangBackupFailIncomplete ${LANG_KOREAN} "이전 버전의 백업을 저장하지 못했고, 이전 버전을 완전히 복원하지 못했습니다. 백업 복사본은 $WSBackupDir에 남겨 두었습니다."
+LangString WSLangBackupFailRestored ${LANG_ENGLISH} "Saving a backup of the previous version failed. The previous version was restored. The incomplete new files were kept at $WSBackupDir"
+LangString WSLangBackupFailRestored ${LANG_KOREAN} "이전 버전의 백업을 저장하지 못했습니다. 이전 버전은 복원되었습니다. 완료되지 않은 새 파일은 $WSBackupDir에 남겨 두었습니다."
+LangString WSLangRollbackIncomplete ${LANG_ENGLISH} "Installing the new version failed, and the previous version could not be fully restored. The backup copy was kept at $WSBackupDir"
+LangString WSLangRollbackIncomplete ${LANG_KOREAN} "새 버전을 설치하는 데 실패했고, 이전 버전을 완전히 복원하지 못했습니다. 백업 복사본은 $WSBackupDir에 남겨 두었습니다."
+LangString WSLangRollbackRestoredStaging ${LANG_ENGLISH} "Installing the new version failed. The previous version was restored. The incomplete new files were kept at $WSBackupDir"
+LangString WSLangRollbackRestoredStaging ${LANG_KOREAN} "새 버전을 설치하는 데 실패했습니다. 이전 버전은 복원되었습니다. 완료되지 않은 새 파일은 $WSBackupDir에 남겨 두었습니다."
+LangString WSLangRollbackRestored ${LANG_ENGLISH} "Installing the new version failed. The previous version was restored."
+LangString WSLangRollbackRestored ${LANG_KOREAN} "새 버전을 설치하는 데 실패했습니다. 이전 버전은 복원되었습니다."
 
 VIProductVersion "${VERSION_NUMERIC}"
 VIAddVersionKey "ProductName" "${PRODUCTNAME}"
@@ -220,6 +268,48 @@ Function .onInit
   ${IfNot} ${Errors}
     StrCpy $RestartApp 1
   ${EndIf}
+  ; Installer language: leave $LANGUAGE at the stock OS selection unless
+  ; a well-formed /LANGUAGE=<lcid> token in the head ($OptHead, before
+  ; /ARGS) overrides it. A token is well-formed only when it starts at the
+  ; head start or after a space AND its four-digit value ends at a space
+  ; or the head end, so an arbitrary flag merely containing /LANGUAGE=
+  ; (e.g. /X/LANGUAGE=1042 or /LANGUAGE=10421) never counts. Only 1042
+  ; (Korean) and 1033 (English) are accepted; anything else leaves the OS
+  ; selection untouched. Assigning $LANGUAGE here makes NSIS rerun
+  ; language selection, so stock MUI pages follow it as well as the
+  ; LangStrings below; a passive /P run needs no picker because the
+  ; updater always sends one.
+  StrLen $1 $OptHead
+  StrCpy $2 0
+  ${While} $2 < $1
+    StrCpy $3 $OptHead 10 $2
+    ${If} $3 == "/LANGUAGE="
+      StrCpy $0 ""
+      ${If} $2 > 0
+        IntOp $3 $2 - 1
+        StrCpy $0 $OptHead 1 $3
+      ${EndIf}
+      ${If} $0 == ""
+      ${OrIf} $0 == " "
+        IntOp $3 $2 + 10
+        StrCpy $3 $OptHead 4 $3
+        IntOp $0 $2 + 14
+        StrCpy $0 $OptHead 1 $0
+        ${If} $0 == ""
+        ${OrIf} $0 == " "
+          ${If} $3 == "1042"
+            StrCpy $LANGUAGE ${LANG_KOREAN}
+          ${Else}
+            ${If} $3 == "1033"
+              StrCpy $LANGUAGE ${LANG_ENGLISH}
+            ${EndIf}
+          ${EndIf}
+        ${EndIf}
+        ${Break}
+      ${EndIf}
+    ${EndIf}
+    IntOp $2 $2 + 1
+  ${EndWhile}
   ${If} $PassiveMode = 1
     SetAutoClose true
   ${EndIf}
@@ -254,7 +344,7 @@ Function InstfilesLeaveOnPassiveAbort
   Return
   ws_instfiles_abort:
   ${If} $PassiveMode = 1
-    DetailPrint "Werkschaft: installation failed; the recoverable backup and incomplete staging are retained at $WSBackupDir"
+    DetailPrint $(WSLangInstfilesAbort)
     SetErrorLevel 2
     Quit
   ${EndIf}
@@ -529,12 +619,12 @@ Function ${UN}CloseRunningApp
   ${OrIf} $PassiveMode = 1
     Goto ws_close_kill
   ${EndIf}
-  StrCpy $WSFailMsg "${PRODUCTNAME} is still running. Choose Retry to close it (background sessions keep running), or Cancel to stop setup."
+  StrCpy $WSFailMsg $(WSLangRunning1)
   Goto ws_close_prompt
   ws_close_prompt:
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$WSFailMsg" /SD IDCANCEL IDRETRY ws_close_retry IDCANCEL ws_close_cancel
   ws_close_cancel:
-  Abort "${PRODUCTNAME} is still running."
+  Abort $(WSLangRunningAbort)
   ws_close_retry:
   ws_close_kill:
   StrCpy $R6 0
@@ -558,12 +648,12 @@ Function ${UN}CloseRunningApp
     ${AndIf} $PassiveMode <> 1
       Call ${UN}WSWriteCloseLog
       StrCpy $WSCloseBatch 1
-      StrCpy $WSFailMsg "${PRODUCTNAME} is still running. Choose Retry to try closing it again, or Cancel to stop setup."
+      StrCpy $WSFailMsg $(WSLangRunningRetry)
       Goto ws_close_prompt
     ${EndIf}
   ${EndIf}
   Call ${UN}WSWriteCloseLog
-  StrCpy $WSFailMsg "Could not close ${PRODUCTNAME}. Close it and run the installer again."
+  StrCpy $WSFailMsg $(WSLangCloseFail)
   ${If} $PassiveMode = 1
     DetailPrint "$WSFailMsg"
     SetErrorLevel 2
@@ -945,7 +1035,7 @@ FunctionEnd
           RMDir /r /REBOOTOK "$WSCheckPath"
         ${EndIf}
       ${EndIf}
-      DetailPrint "Werkschaft: retained locked residue at $WSCheckPath"
+      DetailPrint $(WSLangRetainedCheckPath)
     ${EndIf}
   ${EndIf}
 !macroend
@@ -1360,7 +1450,7 @@ Function ${UN}WSSweepCommittedBackups
         Delete "$R6"
         RMDir "$R2"
         ${If} ${FileExists} "$R2"
-          DetailPrint "Werkschaft: retained locked residue at $R2"
+          DetailPrint $(WSLangRetainedR2)
         ${EndIf}
       ${EndIf}
     ${EndIf}
@@ -1394,7 +1484,7 @@ Section "Install"
   StrCpy $WSInstalledCount 0
   Call WSAcquireLock
   ${If} $WSLockOk != 1
-    StrCpy $WSFailMsg "Another installer or cleanup holds $INSTDIR\.werkschaft-install.lock, or it is not an empty regular file. Close the other process and retry; the lock was preserved at $INSTDIR\.werkschaft-install.lock and the previous installation is untouched."
+    StrCpy $WSFailMsg $(WSLangLockInstall)
     Goto ws_fail_release
   ${EndIf}
   Call CloseRunningApp
@@ -1404,7 +1494,7 @@ Section "Install"
   Call WSSweepCommittedBackups
   Call WSReserveBackup
   ${If} $WSReserveOk != 1
-    StrCpy $WSFailMsg "Could not reserve a unique backup directory under $INSTDIR; the previous installation is untouched."
+    StrCpy $WSFailMsg $(WSLangReserveBackup)
     Goto ws_fail_release
   ${EndIf}
   StrCpy $WSStageDir "$WSBackupDir\.stage"
@@ -1555,16 +1645,16 @@ Section "Install"
   Goto ws_install_success
 
   ws_staged_fail:
-    StrCpy $WSFailMsg "Staged extraction or validation failed; the previous installation is untouched. Incomplete staging retained at $WSBackupDir"
+    StrCpy $WSFailMsg $(WSLangStagedFail)
     Goto ws_fail_release
 
   ws_backup_fail:
     StrCpy $WSRestoreFailures 0
     !insertmacro WS_OWNED_ENTRIES WS_RESTORE_ONE
     ${If} $WSRestoreFailures > 0
-      StrCpy $WSFailMsg "Backup failed and restoration is incomplete; the recoverable backup is retained at $WSBackupDir"
+      StrCpy $WSFailMsg $(WSLangBackupFailIncomplete)
     ${Else}
-      StrCpy $WSFailMsg "Backup failed; the previous installation was restored. Incomplete staging retained at $WSBackupDir"
+      StrCpy $WSFailMsg $(WSLangBackupFailRestored)
     ${EndIf}
     Goto ws_fail_release
 
@@ -1605,12 +1695,12 @@ Section "Install"
     RMDir "$WSBackupDir"
     ${If} $WSRollbackFailures > 0
     ${OrIf} $WSRestoreFailures > 0
-      StrCpy $WSFailMsg "Installation failed and rollback is incomplete; the recoverable backup is retained at $WSBackupDir"
+      StrCpy $WSFailMsg $(WSLangRollbackIncomplete)
     ${Else}
       ${If} ${FileExists} "$WSBackupDir"
-        StrCpy $WSFailMsg "Installation failed and the previous version was restored. Incomplete staging retained at $WSBackupDir"
+        StrCpy $WSFailMsg $(WSLangRollbackRestoredStaging)
       ${Else}
-        StrCpy $WSFailMsg "Installation failed and the previous version was restored."
+        StrCpy $WSFailMsg $(WSLangRollbackRestored)
       ${EndIf}
     ${EndIf}
     Goto ws_fail_release
@@ -1636,6 +1726,8 @@ SectionEnd
 Function un.onInit
   StrCpy $PassiveMode 0
   StrCpy $UpdateMode 0
+  ; No $LANGUAGE assignment here: the uninstaller keeps the stock
+  ; OS-selected language for its pages and LangStrings alike.
 FunctionEnd
 
 ; Removes only the generated owned entries (current, legacy and the
@@ -1647,7 +1739,7 @@ Section "Uninstall"
   StrCpy $WSLockHandle ""
   Call un.WSAcquireLock
   ${If} $WSLockOk != 1
-    Abort "Another installer or cleanup holds $INSTDIR\.werkschaft-install.lock, or it is not an empty regular file. Close the other process and retry; the lock was preserved at $INSTDIR\.werkschaft-install.lock and the installation is untouched."
+    Abort $(WSLangLockUninstall)
   ${EndIf}
   Call un.CloseRunningApp
   Sleep 1000

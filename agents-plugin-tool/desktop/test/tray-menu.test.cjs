@@ -24,7 +24,7 @@ test('tray template: labels, order and the update label', () => {
   const clicks = [];
   const items = tm.trayTemplate('Restart to Update (v1.2.3)', (id) => clicks.push(id));
   assert.deepEqual(items.map((i) => i.type === 'separator' ? '-' : i.label),
-    ['Show Werkschaft', 'Restart to Update (v1.2.3)', 'Diagnostics', '-', 'Close Werkschaft', 'Quit Werkschaft and Stop the Background…']);
+    ['Show Werkschaft', 'Restart to Update (v1.2.3)', 'Diagnostics', '-', 'Close Werkschaft', 'Quit Werkschaft and Stop the Background Service…']);
   items[0].click();
   items[5].click();
   assert.deepEqual(clicks, ['tray_show', 'tray_full_quit']);
@@ -48,7 +48,7 @@ test('app menu: Connection and View items on both platforms', () => {
     assert.deepEqual(ids(template).sort(), Object.values(tm.MENU).sort(), platform);
     const connection = template.find((m) => m.label === 'Connection');
     assert.deepEqual(connection.submenu.filter((i) => i.label).map((i) => i.label),
-      ['Retry', 'Replace daemon (same core)', 'Copy Browser Login Link to Clipboard', tm.CHECK_LABEL]);
+      ['Retry', 'Replace background service (same version)', 'Copy Browser Login Link to Clipboard', tm.CHECK_LABEL]);
   }
   const mac = tm.appMenuTemplate({ platform: 'darwin', updateLabel: 'x', click: () => {} });
   assert.deepEqual(mac[0], { role: 'appMenu' });

@@ -14,22 +14,23 @@ const nodePath = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { isDashboardUrl, pinOrigin, currentUrl, logger } = require('./bridge-util.cjs');
 const { FAILURE_CATEGORIES, isFailureCategory, remainingDetails } = require('./full-stop-diagnostics.cjs');
-const { REMOTE_LOCK_RESCUE_TITLE, remoteLockRescueMessage } = require('./remote-lock-rescue.cjs');
+const { remoteLockRescueMessage } = require('./remote-lock-rescue.cjs');
+const { resolveLocale, translate } = require('./i18n.cjs');
 
 const EXIT = Object.freeze({ CLOSE: 'close', FULL_QUIT: 'full-quit' });
 const TITLE = 'Werkschaft';
-const STOPPING_TITLE = 'Werkschaft — Stopping the background…';
+const STOPPING_TITLE = 'Werkschaft — Stopping the background service…';
 const DRAFT_DEADLINE_MS = 2000;
 const DRAFT_POLL_MS = 40;
 const WAIT_STOPPED_MS = 20000;
 const SUCCESSOR_DELAY_MS = 1500;
 
 const CLOSE_TITLE = 'Close Werkschaft?';
-const CLOSE_MESSAGE = 'Some changes may not be saved. Close Werkschaft anyway? The background keeps running.';
+const CLOSE_MESSAGE = 'Some changes may not be saved. Close Werkschaft anyway? The background service keeps running.';
 const NOT_CONNECTED_TITLE = 'Background not stopped';
-const NOT_CONNECTED = 'Werkschaft is not connected to the background, so nothing was stopped. Connect with Connection → Retry, then quit again.';
-const QUIT_TITLE = 'Quit Werkschaft and stop the background?';
-const STOPPED_BUT_RUNNING = 'Every session was stopped, but the background did not exit. Werkschaft stays open.';
+const NOT_CONNECTED = 'Werkschaft is not connected to the background service, so nothing was stopped. Connect with Connection → Retry, then quit again.';
+const QUIT_TITLE = 'Quit Werkschaft and stop the background service?';
+const STOPPED_BUT_RUNNING = 'Every session was stopped, but the background service did not exit. Werkschaft stays open.';
 const UI_DIR = nodePath.join(__dirname, '..', 'ui');
 
 // Whether every item passes, checking each one even after a failure: each
@@ -46,22 +47,22 @@ async function every(items, check) {
 
 // The confirmation a full quit asks, null when nothing would be lost.
 // `sessions` null means the count could not be read (never taken as zero).
-function fullQuitQuestion(sessions, draftsReady) {
+function fullQuitQuestion(sessions, draftsReady, locale = 'en') {
   const lines = [];
   if (sessions === 1) {
-    lines.push('1 running session or job (an agent session, subagent, terminal, or exec job) will be stopped with the background.');
+    lines.push(translate(locale, 'close.questionOne'));
   } else if (Number.isSafeInteger(sessions) && sessions > 1) {
-    lines.push(`${sessions} running sessions and jobs (agent sessions, subagents, terminals, and exec jobs) will be stopped with the background.`);
+    lines.push(translate(locale, 'close.questionMany', { count: sessions }));
   } else if (sessions !== 0) {
-    lines.push('The running sessions and jobs could not be counted. Everything still running will be stopped with the background.');
+    lines.push(translate(locale, 'close.questionUnknown'));
   }
-  if (!draftsReady) lines.push('Some changes may not be saved.');
+  if (!draftsReady) lines.push(translate(locale, 'close.draftsUnsaved'));
   return lines.length ? lines.join('\n\n') : null;
 }
 
-function successorMessage(version) {
-  const suffix = version ? ` (version ${version})` : '';
-  return `Every session and the background were stopped, but another client still running outside Werkschaft has since started a new, empty background${suffix}.`;
+function successorMessage(version, locale = 'en') {
+  const suffix = version ? translate(locale, 'fullStop.successorSuffix', { version }) : '';
+  return translate(locale, 'fullStop.successor', { suffix });
 }
 
 // Normalizes whatever runtime.fullStop() answered into
@@ -84,35 +85,41 @@ function safeFailureCategory(value) {
   } catch { return null; }
 }
 
-const NOT_SENT_MESSAGE = 'Nothing was stopped: the background could not be verified before the stop request was sent.';
-const UNCERTAIN_MESSAGE = 'Werkschaft could not confirm the full quit. Some sessions or the background may still be running.';
+const NOT_SENT_MESSAGE = 'Nothing was stopped: the background service could not be verified before the stop request was sent.';
+const UNCERTAIN_MESSAGE = 'Werkschaft could not confirm the full quit. Some sessions or the background service may still be running.';
 
 // What the app reports for a full stop that did not complete. `error` is a
 // thrown value: only its closed-set failureCategory may shape the text,
 // never its message — a throw is uncertain unless it proves not-sent.
-function fullStopReport(outcome, error) {
+function fullStopReport(outcome, error, locale = 'en') {
+  const notSent = translate(locale, 'fullStop.notSent');
+  const uncertain = translate(locale, 'fullStop.uncertain');
   if (error !== undefined) {
     const message = safeFailureCategory(error) === FAILURE_CATEGORIES.REQUEST_NOT_SENT
-      ? NOT_SENT_MESSAGE : UNCERTAIN_MESSAGE;
+      ? notSent : uncertain;
     return { type: 'warning', message, exits: false };
   }
   let message;
   switch (outcome.kind) {
-    case 'stopped': message = STOPPED_BUT_RUNNING; break;
+    case 'stopped': message = translate(locale, 'fullStop.stoppedButRunning'); break;
     case 'incomplete': {
       const remaining = Number(outcome.remaining);
-      const sessions = remaining === 1 ? '1 session or job' : `${Number.isFinite(remaining) ? remaining : 'Some'} sessions or jobs`;
-      const base = `The full quit is incomplete: ${sessions} could not be stopped, so the background keeps running. Werkschaft stays open.`;
+      const sessions = remaining === 1
+        ? translate(locale, 'fullStop.sessionsOne')
+        : Number.isFinite(remaining)
+          ? translate(locale, 'fullStop.sessionsMany', { count: remaining })
+          : translate(locale, 'fullStop.sessionsSome');
+      const base = translate(locale, 'fullStop.incomplete', { sessions });
       // Bounded and reprojected at this sink; count-only when unusable.
       const details = remainingDetails(outcome);
       message = details ? `${base}\n${details}` : base;
       break;
     }
-    case 'unsupported': message = 'The running background is older than this app and cannot stop its sessions. Nothing was stopped; update the plugin or restart the background, then quit again.'; break;
-    case 'unauthorized': message = "The background refused this app's credential. Nothing was stopped; retry the connection, then quit again."; break;
-    case 'already-stopping': message = 'The background was already stopping, so its sessions were not stopped and may still be running.'; break;
+    case 'unsupported': message = translate(locale, 'fullStop.unsupported'); break;
+    case 'unauthorized': message = translate(locale, 'fullStop.unauthorized'); break;
+    case 'already-stopping': message = translate(locale, 'fullStop.alreadyStopping'); break;
     default: message = safeFailureCategory(outcome) === FAILURE_CATEGORIES.REQUEST_NOT_SENT
-      ? NOT_SENT_MESSAGE : UNCERTAIN_MESSAGE;
+      ? notSent : uncertain;
   }
   return { type: 'warning', message, exits: false };
 }
@@ -202,9 +209,11 @@ function defaultIsLocalUrl(url) {
 function createExitController({
   app, dialog, getWindows, getMainWindow, runtime, log,
   timers = { setTimeout, clearTimeout }, now = Date.now,
-  isLocalUrl = defaultIsLocalUrl, quit, setTitle,
+  isLocalUrl = defaultIsLocalUrl, quit, setTitle, locale = 'en',
 } = {}) {
   const say = logger(log);
+  const loc = () => resolveLocale(locale);
+  const t = (key, values) => translate(loc(), key, values);
   let closing = false;
   let proceeding = false;
   const exitApp = typeof quit === 'function' ? quit : () => app.exit(0);
@@ -258,7 +267,7 @@ function createExitController({
   async function inform(type, heading, message) {
     const parent = reveal();
     try {
-      const options = { type, title: heading, message, buttons: ['OK'], defaultId: 0, noLink: true };
+      const options = { type, title: heading, message, buttons: [t('common.ok')], defaultId: 0, cancelId: 0, noLink: true };
       if (parent) await dialog.showMessageBox(parent, options);
       else await dialog.showMessageBox(options);
     } catch {}
@@ -278,7 +287,7 @@ function createExitController({
 
   async function fullQuit(draftsReady) {
     if (!pinned()) {
-      await inform('warning', NOT_CONNECTED_TITLE, NOT_CONNECTED);
+      await inform('warning', t('close.notConnectedTitle'), t('fullStop.notConnected'));
       return false;
     }
     let sessions = null;
@@ -288,25 +297,25 @@ function createExitController({
         sessions = Number.isSafeInteger(count) && count >= 0 ? count : null;
       } catch { sessions = null; }
     }
-    const question = fullQuitQuestion(sessions, draftsReady);
-    if (question !== null && !(await confirm(QUIT_TITLE, question, 'Cancel', 'Stop and Quit'))) return false;
-    title(STOPPING_TITLE);
+    const question = fullQuitQuestion(sessions, draftsReady, loc());
+    if (question !== null && !(await confirm(t('close.quitTitle'), question, t('common.cancel'), t('common.stopAndQuit')))) return false;
+    title(t('close.stoppingTitle'));
     let outcome;
     try {
       if (!runtime || typeof runtime.fullStop !== 'function') throw new Error('the background cannot be reached');
       outcome = normalizeOutcome(await runtime.fullStop({
-        confirmRemoteLockRescue: async prompt => confirm(REMOTE_LOCK_RESCUE_TITLE, remoteLockRescueMessage(prompt), 'Cancel', 'Continue'),
+        confirmRemoteLockRescue: async prompt => confirm(t('remote.rescue.title'), remoteLockRescueMessage(prompt, loc()), t('common.cancel'), t('common.continue')),
       }));
     } catch (error) {
       // Pass the thrown value itself: fullStopReport reads only its
       // closed-set category, so error text never reaches the dialog.
-      const report = fullStopReport(null, error);
-      await inform(report.type, 'Full quit', report.message);
+      const report = fullStopReport(null, error, loc());
+      await inform(report.type, t('close.fullQuitTitle'), report.message);
       return false;
     }
     if (outcome.kind !== 'stopped') {
-      const report = fullStopReport(outcome);
-      await inform(report.type, 'Full quit', report.message);
+      const report = fullStopReport(outcome, undefined, loc());
+      await inform(report.type, t('close.fullQuitTitle'), report.message);
       return false;
     }
     let exited = outcome.exited;
@@ -314,7 +323,7 @@ function createExitController({
       try { exited = (await runtime.waitStopped(WAIT_STOPPED_MS)) === true; } catch { exited = false; }
     }
     if (exited === false) {
-      await inform('warning', 'Full quit', STOPPED_BUT_RUNNING);
+      await inform('warning', t('close.fullQuitTitle'), t('fullStop.stoppedButRunning'));
       return false;
     }
     let successor = outcome.successor;
@@ -326,7 +335,7 @@ function createExitController({
     }
     if (successor) {
       const version = typeof successor === 'string' ? successor : String(successor.version || '');
-      await inform('info', 'Full quit', successorMessage(version));
+      await inform('info', t('close.fullQuitTitle'), successorMessage(version, loc()));
     }
     return true;
   }
@@ -343,7 +352,7 @@ function createExitController({
       const ready = await every(all, draftsSaved);
       done = kind === EXIT.FULL_QUIT
         ? await fullQuit(ready)
-        : ready || (await confirm(CLOSE_TITLE, CLOSE_MESSAGE, 'Stay', 'Close'));
+        : ready || (await confirm(t('close.title'), t('close.message'), t('common.stay'), t('common.close')));
     } catch (error) {
       say(`Exit failed: ${error && error.message ? error.message : String(error)}`);
       done = false;

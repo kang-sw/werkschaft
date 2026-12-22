@@ -151,31 +151,34 @@ function normalizeCutoverOwnerProof(proof) {
 // deletes or acknowledges them, and unverified remote work may still
 // run. On the legacy cutover path an upgrade is attempted only after
 // the 0.55.x background stops.
-const REMOTE_LOCK_RESCUE_TITLE = 'Unverified remote locks';
+const { translate } = require('./i18n.cjs');
+const REMOTE_LOCK_RESCUE_TITLE = 'Unverified remote jobs detected';
 const REMOTE_LOCK_RESCUE_FALLBACK = 'Unverified remote work may still run.';
 
-function remoteLockRescueMessage(prompt) {
+function remoteLockRescueMessage(prompt, locale = 'en') {
   try {
     if (prompt && typeof prompt === 'object' && typeof prompt.message === 'string' &&
         prompt.message.length > 0 && prompt.message.length <= 4096) return prompt.message;
   } catch {}
-  return REMOTE_LOCK_RESCUE_FALLBACK;
+  return translate(locale, 'remote.rescue.fallback');
 }
 
 // Bounded prompt text from a validated plan's count and profile tokens:
 // at most five validated profile names plus a count of the rest.
-function buildRescuePromptMessage({ count, legacy = false, profiles } = {}) {
+function buildRescuePromptMessage({ count, legacy = false, profiles, locale = 'en' } = {}) {
   const safe = (Array.isArray(profiles) ? profiles : [])
     .filter(profile => typeof profile === 'string' && isValidProfileName(profile));
   const shown = safe.slice(0, 5);
   const more = safe.length - shown.length;
-  const records = count === 1 ? '1 unverified remote lock record' : `${count} unverified remote lock records`;
-  const profileLine = shown.length
-    ? `Profiles: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.\n` : '';
-  const action = legacy
-    ? 'Continue to stop the 0.55.x background and attempt the upgrade without confirming remote cleanup. Unverified remote work may still run.'
-    : 'Continue to stop the background without confirming remote cleanup. Unverified remote work may still run.';
-  return `The background has ${records} whose cleanup cannot be proven.\n${profileLine}\n${action}`;
+  const profilesText = shown.length
+    ? translate(locale, 'remote.rescue.profilesLine', {
+        list: shown.join(', '),
+        more: more > 0 ? translate(locale, 'remote.rescue.more', { more }) : '',
+      }) : '';
+  const key = legacy
+    ? (count === 1 ? 'remote.rescue.messageSingularLegacy' : 'remote.rescue.messagePluralLegacy')
+    : (count === 1 ? 'remote.rescue.messageSingular' : 'remote.rescue.messagePlural');
+  return translate(locale, key, { count, profiles: profilesText });
 }
 
 // ---- original 409 evidence ----------------------------------------------------

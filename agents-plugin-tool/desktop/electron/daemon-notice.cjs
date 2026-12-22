@@ -25,19 +25,30 @@ const DAEMON_NOTICE_SOURCE = `(origin, reason, fallback) => {
   return 1;
 }`;
 
+const { translate } = require('./i18n.cjs');
+
 // The expression evaluated in the page: the function applied to JSON
-// literals, so no argument is ever spliced in as code.
-function daemonNoticeScript(origin, reason, fallback) {
+// literals, so no argument is ever spliced in as code. The English source
+// above stays verbatim for existing readers; other locales swap only the
+// two injected button labels inside it.
+function daemonNoticeScript(origin, reason, fallback, locale = 'en') {
+  const dismiss = translate(locale, 'notice.dismiss');
+  const checkLabel = translate(locale, 'notice.checkForUpdates');
+  const source = dismiss === 'Dismiss' && checkLabel === 'Check for Updates'
+    ? DAEMON_NOTICE_SOURCE
+    : DAEMON_NOTICE_SOURCE
+      .replace('"Dismiss"', JSON.stringify(dismiss))
+      .replace('"Check for Updates"', JSON.stringify(checkLabel));
   const args = [String(origin || ''), String(reason || ''), Boolean(fallback)].map((value) => JSON.stringify(value));
-  return `(${DAEMON_NOTICE_SOURCE})(${args.join(', ')})`;
+  return `(${source})(${args.join(', ')})`;
 }
 
 // Shows the notice in `webContents`; resolves true when the page showed it.
-async function showDaemonNotice(webContents, origin, reason, fallback) {
+async function showDaemonNotice(webContents, origin, reason, fallback, locale = 'en') {
   try {
     if (!webContents || (typeof webContents.isDestroyed === 'function' && webContents.isDestroyed())) return false;
     if (!origin || !reason) return false;
-    const shown = await webContents.executeJavaScript(daemonNoticeScript(origin, reason, fallback), false);
+    const shown = await webContents.executeJavaScript(daemonNoticeScript(origin, reason, fallback, locale), false);
     return shown === 1;
   } catch {
     return false;

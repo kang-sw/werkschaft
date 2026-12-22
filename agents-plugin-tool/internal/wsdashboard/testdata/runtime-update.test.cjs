@@ -1,7 +1,7 @@
 // Run locally: node --test agents-plugin-tool/internal/wsdashboard/testdata/runtime-update.test.cjs
 // The runtime update notice (dashboard-runtime-update.js) over the shared
 // toast stack (toast.js): shown while a runtime is pending, a minor-change
-// warning, [Restart daemon] calling apply() only on a click, errors, hidden
+// warning, [Restart service] calling apply() only on a click, errors, hidden
 // while applying, the close button dismissing the version, rebuilt only when
 // what it shows changes, and nothing without the bridge.
 const test = require('node:test');
@@ -112,7 +112,7 @@ test('no notice without the runtime update bridge or capability', async () => {
   assert.equal(framed.win.WsRuntimeUpdate.mount(framed.win), null, 'only the top frame shows it');
 });
 
-test('a pending runtime shows one notice with Restart daemon and a close button', async () => {
+test('a pending runtime shows one notice with Restart service and a close button', async () => {
   const bridge = fakeBridge(pending('0.55.1', '0.55.0'));
   const p = page({ bridge });
   assert.ok(p.win.WsRuntimeUpdate.mount(p.win));
@@ -120,9 +120,9 @@ test('a pending runtime shows one notice with Restart daemon and a close button'
   await flush();
   const [t] = p.toasts();
   assert.equal(p.toasts().length, 1);
-  assert.equal(text(t), 'Werkschaft runtime v0.55.1 is ready.');
+  assert.equal(text(t), 'Werkschaft background service v0.55.1 is ready.');
   assert.match(t.className, /\binfo\b/);
-  assert.equal(button(t, 'wst-act').textContent, 'Restart daemon');
+  assert.equal(button(t, 'wst-act').textContent, 'Restart service');
   assert.equal(button(t, 'wst-x').attrs['aria-label'], 'Close');
   assert.equal(bridge.applied, 0, 'showing never applies');
 });
@@ -140,7 +140,7 @@ test('a minor change warns about sessions on the previous minor', async () => {
   p.win.WsRuntimeUpdate.mount(p.win);
   await flush();
   const [t] = p.toasts();
-  assert.equal(text(t), 'Werkschaft runtime v0.56.0 is ready. Minor version change (v0.55 → v0.56): sessions still on v0.55 must update or restart their plugin.');
+  assert.equal(text(t), 'Werkschaft background service v0.56.0 is ready. Minor version change (v0.55 -> v0.56): sessions still on v0.55 must update or restart their plugin.');
   assert.match(t.className, /\bwarn\b/);
   bridge.emit(pending('0.55.4', '0.55.3', { minorChange: true }));
   assert.match(text(p.toasts()[0]), /Minor version change/, 'the shell\'s minorChange flag also warns');
@@ -164,7 +164,7 @@ test('only a click applies; a failed apply shows its error with the action again
   assert.equal(p.toasts().length, 0, 'the toast closes on the click');
   await flush();
   const [t] = p.toasts();
-  assert.equal(text(t), 'Werkschaft runtime v0.55.1 is ready. Runtime update failed: user-activation');
+  assert.equal(text(t), 'Werkschaft background service v0.55.1 is ready. Background service update failed: user-activation');
   assert.match(t.className, /\bwarn\b/);
   button(t, 'wst-act').click();
   await flush();
@@ -180,7 +180,7 @@ test('the state\'s error shows; applying hides the notice', async () => {
   bridge.emit({ ...pending('0.55.1', '0.55.0'), applying: true });
   assert.equal(p.toasts().length, 0, 'hidden while applying');
   bridge.emit({ ...pending('0.55.1', '0.55.0'), error: 'health check failed; rolled back' });
-  assert.equal(text(p.toasts()[0]), 'Werkschaft runtime v0.55.1 is ready. Runtime update failed: health check failed; rolled back');
+  assert.equal(text(p.toasts()[0]), 'Werkschaft background service v0.55.1 is ready. Background service update failed: health check failed; rolled back');
   bridge.emit({ pending: null, applying: false, error: null });
   assert.equal(p.toasts().length, 0, 'nothing pending, nothing shown');
 });
@@ -223,11 +223,11 @@ test('stack eviction allows the unchanged notice to reappear without dismissing 
   assert.equal(bridge.dismissed, 0, 'eviction is not user dismissal');
   assert.equal(p.toasts().length, 3, 'eviction never synchronously reshow-loops');
   bridge.emit(pending('0.55.1', '0.55.0'));
-  const next = p.toasts().find(t => text(t).includes('Werkschaft runtime'));
+  const next = p.toasts().find(t => text(t).includes('Werkschaft background service'));
   assert.ok(next);
   button(next, 'wst-x').click();
   bridge.emit(pending('0.55.1', '0.55.0'));
-  assert.equal(p.toasts().some(t => text(t).includes('Werkschaft runtime')), false);
+  assert.equal(p.toasts().some(t => text(t).includes('Werkschaft background service')), false);
   assert.equal(bridge.dismissed, 1);
   notice.destroy();
 });
@@ -242,8 +242,9 @@ test('a change before the first state() answer wins over it', async () => {
 });
 
 test('strings come from the client table when it has them', async () => {
-  const table = { 'js.runtimeupdate.ready': 'Laufzeit v{0} bereit.', 'js.runtimeupdate.restart': 'Daemon neu starten', 'js.card.close': 'Schließen' };
-  const wsT = (key, ...args) => (table[key] || key).replace(/\{(\d+)\}/g, (m, i) => args[i]);
+  const table = { 'js.runtimeupdate.ready': 'Laufzeit v{0} bereit.', 'js.runtimeupdate.restart': 'Daemon neu starten', 'js.runtimeupdate.close': 'Schließen' };
+  const requested = [];
+  const wsT = (key, ...args) => { requested.push(key); return (table[key] || key).replace(/\{(\d+)\}/g, (m, i) => args[i]); };
   const bridge = fakeBridge(pending('0.56.0', '0.55.0'));
   const p = page({ bridge, wsT });
   p.win.WsRuntimeUpdate.mount(p.win);
@@ -251,6 +252,8 @@ test('strings come from the client table when it has them', async () => {
   const [t] = p.toasts();
   assert.match(text(t), /^Laufzeit v0\.56\.0 bereit\. Minor version change/, 'a missing key falls back to English');
   assert.equal(button(t, 'wst-act').textContent, 'Daemon neu starten');
+  assert.ok(requested.includes('js.runtimeupdate.close'), 'the close label is looked up via js.runtimeupdate.close');
+  assert.equal(requested.includes('js.card.close'), false, 'the old js.card.close key is no longer requested');
   assert.equal(button(t, 'wst-x').attrs['aria-label'], 'Schließen');
 });
 

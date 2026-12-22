@@ -249,6 +249,60 @@ test('connectNotice reads RuntimeManager answers', () => {
   assert.deepEqual(policy.connectNotice({ refusal: 'Busy' }), { reason: 'Busy', fallback: null, title: 'Werkschaft — Busy' });
 });
 
+test('connectNotice and local titles localize known daemon refusals without mutating the result', () => {
+  const raw = 'Could not prepare the replacement daemon. Retry later.';
+  const enPlain = 'Could not prepare the replacement background service. Retry later.';
+  const koPlain = '교체할 백그라운드 서비스를 준비하지 못했습니다. 나중에 다시 시도하세요.';
+  const refused = Object.freeze({ refusal: raw, refusalCode: 'staging-failed' });
+  assert.deepEqual(policy.connectNotice(refused, 'en'),
+    { reason: enPlain, fallback: null, title: `Werkschaft — ${enPlain}` });
+  assert.deepEqual(policy.connectNotice(refused, 'ko'),
+    { reason: koPlain, fallback: null, title: `Werkschaft — ${koPlain}` });
+  assert.equal(refused.refusal, raw);
+  assert.equal(refused.refusalCode, 'staging-failed');
+  assert.equal(policy.connectNotice(refused).reason, enPlain, 'en is the default locale');
+
+  // A RuntimeManager notice text that is already localized stays as-is
+  // (idempotent), in both directions.
+  const givenKo = Object.freeze({ notice: Object.freeze({ kind: 'refusal', version: null, title: 'x', text: koPlain }) });
+  assert.equal(policy.connectNotice(givenKo, 'ko').reason, koPlain);
+  assert.equal(policy.connectNotice(givenKo, 'ko').title, `Werkschaft — ${koPlain}`);
+  const givenEn = { notice: { kind: 'refusal', version: null, title: 'x', text: enPlain } };
+  assert.equal(policy.connectNotice(givenEn, 'en').reason, enPlain);
+  assert.equal(policy.connectNotice(givenEn, 'ko').reason, koPlain);
+  assert.equal(givenEn.notice.text, enPlain, 'given text is not mutated');
+  // Raw given text also localizes.
+  assert.equal(policy.connectNotice({ notice: { kind: 'refusal', text: raw } }, 'ko').reason, koPlain);
+  assert.equal(policy.connectNotice({ notice: { reason: raw } }, 'en').reason, enPlain);
+
+  // Fallback precedence is unchanged: a fallback wins over a refusal, and
+  // already-localized fallback text passes through untouched.
+  const both = policy.connectNotice({ fallback: { lkgVersion: '0.9.0' }, refusal: raw }, 'ko');
+  assert.deepEqual(both.fallback, { version: '0.9.0' });
+  assert.equal(both.reason, policy.fallbackText('0.9.0', 'ko'));
+  assert.equal(both.title, 'Werkschaft — 안전 폴백 v0.9.0');
+  const fallbackGiven = policy.connectNotice({ notice: { kind: 'fallback', version: '1.0.0', text: koPlain } }, 'ko');
+  assert.deepEqual(fallbackGiven.fallback, { version: '1.0.0' });
+  assert.equal(fallbackGiven.reason, koPlain, 'already-localized fallback text is preserved verbatim');
+
+  // Unknown future refusals are preserved verbatim in both locales.
+  assert.deepEqual(policy.connectNotice({ refusal: 'Busy in 2030' }, 'ko'),
+    { reason: 'Busy in 2030', fallback: null, title: 'Werkschaft — Busy in 2030' });
+
+  // noticeTitle and the Python local title follow the same rule.
+  assert.equal(policy.noticeTitle({ reason: raw, fallback: null }, 'ko'), `Werkschaft — ${koPlain}`);
+  assert.equal(policy.noticeTitle({ reason: koPlain, fallback: null }, 'ko'), `Werkschaft — ${koPlain}`);
+  assert.equal(policy.noticeTitle({ reason: 'Busy in 2030', fallback: null }, 'ko'), 'Werkschaft — Busy in 2030');
+  assert.equal(policy.localTitle(nav.PYTHON_VIEW, { reason: 'Python 3 is required' }, 'ko'),
+    'Werkschaft — Python 3이 필요합니다 — 연결 → 다시 연결');
+  assert.equal(policy.localTitle(nav.PYTHON_VIEW, { reason: 'Python 3 is required' }),
+    'Werkschaft — Python 3 is required — Connection → Retry');
+  assert.equal(policy.localTitle(nav.PYTHON_VIEW, { reason: 'Python 3 not found' }, 'ko'),
+    'Werkschaft — Python 3 not found — 연결 → 다시 연결', 'unknown diagnostics reason is preserved');
+  assert.equal(policy.localTitle(nav.PYTHON_VIEW, {}, 'ko'),
+    'Werkschaft — Python 3이 필요합니다 — 연결 → 다시 연결');
+});
+
 test('failurePage: python errors show the Python view', () => {
   assert.equal(policy.failurePage({ code: 'python-missing' }), nav.PYTHON_VIEW);
   assert.equal(policy.failurePage({ code: 'launch-failed', pythonRequired: true }), nav.PYTHON_VIEW);
@@ -1044,22 +1098,24 @@ for (const platform of ['darwin', 'win32']) {
     s.main.minimize();
     const attempt = {};
     s.hooks.state.connecting = attempt;
-    const first = confirm();
-    const second = confirm();
+    const first = confirm({ target: '0.57.0', prev: '0.56.2' });
+    const second = confirm({ target: '0.57.0', prev: '0.56.2' });
     assert.strictEqual(first, second, 'one dialog per connect attempt');
     assert.equal(await first, true, 'the Stop button (index 1) consents');
     assert.deepEqual(s.main.calls.map(([name]) => name), ['minimize', 'show', 'restore', 'focus', 'dialog']);
     assert.equal(s.dialogCalls.length, 1);
     const [parent, dialogOptions] = s.dialogCalls[0];
     assert.equal(parent, s.main);
-    assert.deepEqual([...dialogOptions.buttons], ['Cancel', 'Stop Sessions & Upgrade']);
+    assert.deepEqual([...dialogOptions.buttons], ['Cancel', 'Stop Sessions and Upgrade']);
     assert.equal(dialogOptions.defaultId, 0, 'Cancel is the safe default');
     assert.equal(dialogOptions.cancelId, 0);
     assert.equal(dialogOptions.type, 'warning');
-    assert.match(dialogOptions.message, /Active 0\.55\.x sessions must stop before 0\.56\.0 can start/);
-    assert.match(dialogOptions.message, /Stop Sessions & Upgrade stops 0\.55\.x directly in one step, ending its sessions and jobs \(including exec\.locked jobs\)/);
-    assert.match(dialogOptions.message, /Unresolved session records may still block the upgrade/);
-    assert.match(dialogOptions.message, /Cancel keeps sessions running/);
+    assert.equal(dialogOptions.title, 'Stop running sessions and upgrade?');
+    assert.match(dialogOptions.message, /Active sessions from the previous version \(0\.56\.2\) must stop before Werkschaft 0\.57\.0 can start\./);
+    assert.match(dialogOptions.message, /Stops running sessions and background jobs in one step, then starts the 0\.57\.0 upgrade\./);
+    assert.match(dialogOptions.message, /Keeps your current sessions running\./);
+    assert.equal(dialogOptions.message.includes('0.55.x'), false);
+    assert.equal(dialogOptions.buttons.some(label => label.includes('&')), false, 'no Win32 mnemonic truncation');
 
     // A new connect attempt prompts again; Cancel (and any non-Yes answer) declines.
     s.hooks.state.connecting = {};
@@ -1085,11 +1141,37 @@ test('remote-lock rescue dialog uses the shared prompt and safe Cancel default',
   assert.equal(allowed, true);
   const [parent, options] = s.dialogCalls[0];
   assert.equal(parent, s.main);
-  assert.equal(options.title, 'Unverified remote locks');
-  assert.equal(options.message, 'The background has 2 unverified remote lock records whose cleanup cannot be proven.\nProfiles: builder-1.\n\nContinue to stop the background without confirming remote cleanup. Unverified remote work may still run.');
+  assert.equal(options.title, 'Unverified remote jobs detected');
+  assert.equal(options.message, '2 remote job records could not be verified as finished.\nProfiles: builder-1.\n\nContinuing will stop the background service without confirming remote cleanup. Unverified remote work may still be running.');
   assert.deepEqual([...options.buttons], ['Cancel', 'Continue']);
   assert.equal(options.defaultId, 0);
   assert.equal(options.cancelId, 0);
+});
+
+test('ko locale: cutover, remote rescue and notice dialogs localize with safe defaults', async ctx => {
+  let s;
+  s = await startApp(ctx, { locale: 'ko-KR', dialogResponder: async () => ({ response: 1 }) });
+  s.hooks.state.connecting = {};
+  assert.equal(await s.runtime.options.confirmCutoverStopHolders({ target: '0.57.0', prev: '0.56.2' }), true);
+  let options = s.dialogCalls.at(-1)[1];
+  assert.equal(options.title, '실행 중인 세션을 종료하고 업그레이드할까요?');
+  assert.deepEqual([...options.buttons], ['취소', '세션 종료 후 업그레이드']);
+  assert.equal(options.defaultId, 0);
+  assert.equal(options.cancelId, 0);
+  assert.match(options.message, /Werkschaft 0\.57\.0 버전을 시작하려면 이전 버전\(0\.56\.2\)에서/);
+  assert.equal(options.message.includes('&'), false);
+  const prompt = { message: require('../electron/remote-lock-rescue.cjs').buildRescuePromptMessage({
+    count: 2, profiles: ['builder-1'], locale: 'ko',
+  }) };
+  s.hooks.state.connecting = null;
+  assert.equal(await s.runtime.options.confirmRemoteLockRescue(prompt), true);
+  options = s.dialogCalls.at(-1)[1];
+  assert.equal(options.title, '확인되지 않은 원격 작업이 남아 있습니다');
+  assert.deepEqual([...options.buttons], ['취소', '계속 진행']);
+  assert.equal(options.message, prompt.message);
+  assert.match(options.message, /원격 작업 기록이 2건 남아 있습니다/);
+  await s.runtime.options.cutoverNotice('warning', '제목', '본문');
+  assert.deepEqual([...s.dialogCalls.at(-1)[1].buttons], ['확인']);
 });
 
 test('cutoverNotice reveals the window and maps types; quitNow exits through the wired callback', async ctx => {

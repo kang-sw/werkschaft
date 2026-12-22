@@ -9,7 +9,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { fixture } = require('../scripts/daemon-fixture.cjs');
 const identity = require('../electron/identity.cjs');
-const { RuntimeManager, QUARANTINE_CAP } = require('../electron/runtime-manager.cjs');
+const { RuntimeManager, QUARANTINE_CAP, notice: runtimeManagerNotice, POST_FLOOR_RETAIN_MESSAGE } = require('../electron/runtime-manager.cjs');
 const { LOCAL_CHANNELS, CONNECT_PAGE, installLocalPages } = require('../electron/local-pages.cjs');
 const lkg = require('../electron/lkg.cjs');
 const { freezePlan, validatePlan } = require('../electron/remote-lock-rescue.cjs');
@@ -103,6 +103,34 @@ test('connect attaches to a newer running daemon; replace refuses it (newer-runn
   assert.equal(refused.keepDocument, true, 'the open document of the same daemon is kept');
   assert.equal(refused.notice.kind, 'refusal');
   assert.equal(manager.pinned().version, '0.52.0');
+});
+
+test('notice() localizes known refusals in en and ko without mutating the result', () => {
+  const raw = 'Could not prepare the replacement daemon. Retry later.';
+  const enPlain = 'Could not prepare the replacement background service. Retry later.';
+  const koPlain = '교체할 백그라운드 서비스를 준비하지 못했습니다. 나중에 다시 시도하세요.';
+  const refused = Object.freeze({ refusal: raw, refusalCode: 'staging-failed', fallback: null });
+  assert.deepEqual(runtimeManagerNotice(refused, 'en'),
+    { kind: 'refusal', version: null, title: `Werkschaft — ${enPlain}`, text: enPlain });
+  assert.deepEqual(runtimeManagerNotice(refused, 'ko'),
+    { kind: 'refusal', version: null, title: `Werkschaft — ${koPlain}`, text: koPlain });
+  assert.deepEqual(runtimeManagerNotice(refused),
+    { kind: 'refusal', version: null, title: `Werkschaft — ${enPlain}`, text: enPlain });
+  assert.equal(refused.refusal, raw, 'structured refusal payload is never mutated');
+  assert.equal(refused.refusalCode, 'staging-failed');
+  // Already-localized plain copy is idempotent at this sink too.
+  assert.equal(runtimeManagerNotice({ refusal: koPlain, refusalCode: 'staging-failed' }, 'ko').text, koPlain);
+  assert.equal(runtimeManagerNotice({ refusal: enPlain, refusalCode: 'staging-failed' }, 'en').text, enPlain);
+  // Unknown future refusal text passes through in both locales.
+  assert.equal(runtimeManagerNotice({ refusal: 'Busy in 2030', refusalCode: 'refused' }, 'ko').text, 'Busy in 2030');
+  assert.equal(runtimeManagerNotice({ refusal: 'Busy in 2030', refusalCode: 'refused' }, 'ko').title, 'Werkschaft — Busy in 2030');
+  assert.equal(runtimeManagerNotice({ refusal: 'Busy in 2030', refusalCode: 'refused' }, 'en').text, 'Busy in 2030');
+  // The post-floor forward-retry refusal reuses the plain postFloor copy.
+  const forwardRaw = 'The daemon did not finish starting, and the daemon-minor floor has already advanced, so no older version can be started instead. Retry to finish starting the staged update.';
+  assert.equal(runtimeManagerNotice({ refusal: forwardRaw, refusalCode: 'below-floor-forward' }, 'en').text,
+    'The update did not finish starting after the data format moved forward, so rolling back to an older version is not safe. The staged update was kept. Retry the upgrade to finish it forward.');
+  assert.equal(POST_FLOOR_RETAIN_MESSAGE,
+    'The update did not finish starting after the data format moved forward, so rolling back to an older version is not safe. The staged update was kept. Retry the upgrade to finish it forward.');
 });
 
 test('connect replaces an older running daemon, handing over its identity', async (t) => {
@@ -426,8 +454,8 @@ test('applyPending post-floor failure with no eligible LKG retains the candidate
   };
   const answer = await s.manager.applyPending();
   assert.equal(answer.ok, false);
-  assert.match(answer.error, /floor has already advanced/);
-  assert.match(answer.error, /retry the upgrade to finish it forward/);
+  assert.match(answer.error, /data format moved forward/);
+  assert.match(answer.error, /Retry the upgrade to finish it forward/);
   assert.equal(fs.existsSync(s.paths.quarantine), false, 'the committed candidate is not quarantined');
   assert.equal(fs.existsSync(runtime.dir), true, 'the staged candidate dir is retained');
   assert.equal(s.manager.runtimeUpdateState().pending.version, '0.56.0', 'the update stays pending for retry');
@@ -655,7 +683,7 @@ test('fullStop: stopped and exited, incomplete, not connected', async (t) => {
   s.world.shutdown = () => ({ status: 409, body: { remaining: ['a'] } });
   const incomplete = await s.manager.fullStop();
   assert.equal(incomplete.kind, 'incomplete');
-  assert.match(incomplete.message, /1 session or job could not be stopped/);
+  assert.match(incomplete.message, /1 session could not be stopped/);
   s.world.shutdown = null;
   const stopped = await s.manager.fullStop();
   assert.deepEqual(stopped, { kind: 'stopped', exited: true, successor: null, message: null });
@@ -683,7 +711,7 @@ test('fullStop: 409 details reach the dialog and the log with the helper summary
   assert.equal(outcome.kind, 'incomplete');
   assert.equal(outcome.remaining, 7, 'the original wire count is preserved');
   const lines = outcome.message.split('\n');
-  assert.ok(lines[0].startsWith('The full quit is incomplete: 7 sessions or jobs could not be stopped'));
+  assert.ok(lines[0].startsWith('The full quit is incomplete: 7 sessions could not be stopped'));
   const itemLines = lines.slice(1, 6);
   assert.equal(itemLines.length, 5);
   for (const line of itemLines) assert.ok(Array.from(line).length <= 160, line);
@@ -718,7 +746,7 @@ test('fullStop: count-only fallback when every 409 remaining item is unusable', 
   assert.equal(outcome.kind, 'incomplete');
   assert.equal(outcome.remaining, 2);
   assert.equal(outcome.message,
-    'The full quit is incomplete: 2 sessions or jobs could not be stopped, so the background keeps running. Werkschaft stays open.');
+    'The full quit is incomplete: 2 sessions could not be stopped, so the background service keeps running. Werkschaft stays open.');
   assert.ok(s.logs.includes('full-stop incomplete: 2 remain (total=2 logged=0 omitted=2)'));
   assert.equal(s.logs.some(line => line.startsWith('full-stop remaining ')), false);
   assert.equal(s.logs.join('\n').includes('SECRET'), false);
@@ -755,7 +783,7 @@ test('fullStop: a request-not-sent throw is certain, other failures stay uncerta
   assert.equal(notSent.kind, 'error');
   assert.equal(notSent.failureCategory, 'request-not-sent');
   assert.equal(notSent.error, undefined, 'no raw error rides on the outcome');
-  assert.equal(notSent.message, 'Nothing was stopped: the background could not be verified before the stop request was sent.');
+  assert.equal(notSent.message, 'Nothing was stopped: the background service could not be verified before the stop request was sent.');
   assert.ok(s.logs.includes('full-stop outcome (kind=error exited=false failureCategory=request-not-sent)'));
   assert.ok(s.logs.includes('full-stop unknown (failureCategory=request-not-sent)'));
   assert.equal(s.logs.at(-1), 'full-stop unknown (failureCategory=request-not-sent)', 'helper line remains last');
@@ -1235,7 +1263,7 @@ test('cutover lifecycle: an incomplete stop logs helper summary last, then the a
   s.logs.length = 0;
   assert.equal((await s.manager.applyPending()).ok, false);
   const notice = calls.notices[0][2];
-  assert.ok(notice.startsWith('The full quit is incomplete: 6 sessions or jobs could not be stopped'));
+  assert.ok(notice.startsWith('The full quit is incomplete: 6 sessions could not be stopped'));
   assert.ok(notice.includes('id=holder-a pid=301 cause=token error=the holder still runs after the stop'));
   assert.ok(notice.includes('+1 more — see shell.log'));
   assert.equal(notice.includes('SECRET'), false);
@@ -1430,13 +1458,29 @@ test('cutover records unresolved: informational notice, no modal, no stop, pendi
     const answer = await s.manager.applyPending();
     assert.equal(answer.ok, false, `absent=${absent}`);
     assert.match(answer.error, /could not be resolved\. Finish or close the original 0\.55\.x owner/);
-    assert.deepEqual(calls.notices, [['info', 'Upgrade to 0.56.0 blocked', answer.error]]);
+    assert.deepEqual(calls.notices, [['info', 'Werkschaft 0.56.0 upgrade blocked',
+      'Some session records from the previous version could not be resolved. Finish or close the original sessions, then retry.']]);
     assert.equal(calls.confirm, 0);
     assert.equal(shutdownAll(s), 0);
     assert.deepEqual(starts56(s), [false]);
     assertPendingKept(s, runtime);
     if (!absent) assert.equal(s.manager.pinned().version, '0.55.1');
   }
+});
+
+test('cutover records unresolved (ko): blocked notice body is localized while the error text stays raw', async t => {
+  const { calls, options } = cutoverCallbacks(true);
+  const s = await running055(t, { ...options, locale: 'ko' });
+  script56(s, ['cutover_records_unresolved', 'success']);
+  await offer56(s);
+  s.world.stop();
+  const answer = await s.manager.applyPending();
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /could not be resolved\. Finish or close the original 0\.55\.x owner/, 'structured error payload keeps the raw reason');
+  assert.deepEqual(calls.notices, [['info', 'Werkschaft 0.56.0 업그레이드를 시작할 수 없습니다',
+    '이전 버전 세션의 일부 기록을 확인할 수 없습니다. 원래 세션을 완료하거나 닫은 뒤 다시 시도하세요.']]);
+  assert.equal(calls.confirm, 0);
+  assert.equal(shutdownAll(s), 0);
 });
 
 test('cutover Yes (absence): directly flagged once after consent, no LKG owner reopened or stopped', async t => {
@@ -1462,7 +1506,7 @@ test('cutover Yes (absence): a daemon appearing during consent is a no-handoff a
   s.world.stop();
   const answer = await s.manager.applyPending();
   assert.equal(answer.ok, false);
-  assert.match(answer.error, /Another background started while preparing the upgrade/);
+  assert.match(answer.error, /Another background service started while preparing the upgrade/);
   assert.equal(s.manager.pinned().version, '0.55.9');
   assert.equal(shutdownAll(s), 0);
   assert.deepEqual(startVersions(s), ['0.55.1', '0.56.0'], 'no LKG relaunch, no retry');
@@ -1558,7 +1602,7 @@ test('cutover Yes: uncertain fullStop outcomes abort with a notice and never ret
   const scenarios = [
     ['unsupported', () => ({ status: 404, body: { error: 'not found' } }), /cannot stop its sessions/],
     ['unauthorized', () => ({ status: 401, body: { error: 'unauthorized' } }), /refused this app's credential/],
-    ['incomplete', () => ({ status: 409, body: { remaining: ['session-1'] } }), /1 session or job could not be stopped/],
+    ['incomplete', () => ({ status: 409, body: { remaining: ['session-1'] } }), /1 session could not be stopped/],
     ['already-stopping', () => ({ status: 503, body: { error: 'shutting_down' } }), /already stopping/],
     ['unknown', () => ({ status: 500, body: {} }), /could not confirm the full quit/],
     ['error', () => { throw new Error('connection reset'); }, /could not confirm the full quit/],
@@ -1573,7 +1617,7 @@ test('cutover Yes: uncertain fullStop outcomes abort with a notice and never ret
     const answer = await s.manager.applyPending();
     assert.equal(answer.ok, false, label);
     assert.match(answer.error, pattern, label);
-    assert.deepEqual(calls.notices.map(([type, title]) => [type, title]), [['warning', 'Upgrade to 0.56.0 stopped']], label);
+    assert.deepEqual(calls.notices.map(([type, title]) => [type, title]), [['warning', 'Werkschaft 0.56.0 upgrade stopped']], label);
     assert.deepEqual(starts56(s), [false], `${label}: no unflagged retry, no flag fallback`);
     assert.equal(shutdownAll(s), 1, label);
     assert.equal(s.manager.pinned().version, '0.55.1', label);
@@ -1610,7 +1654,7 @@ test('cutover fullStop({daemon, lifecycle}): only the verified 0.55.x owner unde
   const notOwner = fakeDaemon('0.56.0');
   const refused = await s.manager.fullStop({ daemon: notOwner, lifecycle: lifecycle(lkg.Floor.ABSENT, async () => notOwner) });
   assert.equal(refused.kind, 'changed');
-  assert.match(refused.message, /not the expected 0\.55\.x version/);
+  assert.match(refused.message, /not the expected previous version/);
   assert.equal(owner.calls + notOwner.calls, 0, 'nothing destructive from an unverified state');
 
   // The floor commits between the two verification passes: still no POST.
@@ -1700,7 +1744,7 @@ test('cutover Yes: a successor after the verified stop is revalidated before act
     s.world.shutdown = () => { s.world.stop(); s.world.run({ version: '0.55.9' }); return stoppedBody; };
     const answer = await s.manager.applyPending();
     assert.equal(answer.ok, false);
-    assert.match(answer.error, /Another background started while preparing the upgrade/);
+    assert.match(answer.error, /Another background service started while preparing the upgrade/);
     assert.equal(s.manager.pinned().version, '0.55.9');
     assert.deepEqual(starts56(s), [false], 'no retry and no flag after a successor');
     assertPendingKept(s, runtime);
@@ -1740,7 +1784,7 @@ test('cutover Yes: launch budget is the initial refusal plus exactly one flagged
     const answer = await s.manager.applyPending();
     assert.equal(answer.ok, false);
     assert.match(answer.error, /could not be resolved/);
-    assert.deepEqual(calls.notices.map(([type, title]) => [type, title]), [['info', 'Upgrade to 0.56.0 blocked']]);
+    assert.deepEqual(calls.notices.map(([type, title]) => [type, title]), [['info', 'Werkschaft 0.56.0 upgrade blocked']]);
     assert.deepEqual(starts56(s), [false, true]);
     assertPendingKept(s, runtime);
   }
@@ -1880,10 +1924,10 @@ test('ordinary Full Quit rescue: modern 409 shows a bounded safe prompt, resumes
   assert.equal(prompt.count, 6);
   assert.deepEqual(prompt.profiles, ['builder-1', 'offload2', 'builder-3', 'offload4', 'builder-5']);
   assert.equal(prompt.more, 1);
-  assert.match(prompt.message, /The background has 6 unverified remote lock records/);
+  assert.match(prompt.message, /^6 remote job records could not be verified as finished\./);
   assert.match(prompt.message, /Profiles: builder-1, offload2, builder-3, offload4, builder-5 and 1 more\./);
-  assert.ok(prompt.message.endsWith('Unverified remote work may still run.'));
-  assert.ok(prompt.message.endsWith('Continue to stop the background without confirming remote cleanup. Unverified remote work may still run.'));
+  assert.ok(prompt.message.endsWith('Unverified remote work may still be running.'));
+  assert.ok(prompt.message.endsWith('Continuing will stop the background service without confirming remote cleanup. Unverified remote work may still be running.'));
   assert.equal(prompt.message.includes('attempt the upgrade'), false, 'modern prompt promises no upgrade');
   for (const text of [prompt.message, s.logs.join('\n')]) {
     assert.equal(text.includes('SECRET_DOMAIN'), false);

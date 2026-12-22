@@ -222,7 +222,7 @@ test('restart waits for drafts, then starts the NSIS installer and quits', async
   drafts = true;
   assert.equal(await up.command('restart'), null);
   assert.equal(h.record.spawns.length, 1);
-  assert.deepEqual(h.record.spawns[0].args, ['/P /UPDATE /R /ARGS']);
+  assert.deepEqual(h.record.spawns[0].args, ['/P /UPDATE /R /LANGUAGE=1033 /ARGS']);
   assert.equal(h.record.quits, 1);
 });
 
@@ -235,7 +235,7 @@ test('an install failure reports apply-error and releases the drafts', async (t)
   await up.start();
   await up.command('check');
   await up.command('download');
-  assert.equal(await up.command('restart'), 'Could not install the shell update. Retry or reinstall Werkschaft.');
+  assert.equal(await up.command('restart'), 'Could not install the Werkschaft update. Retry or reinstall Werkschaft.');
   assert.deepEqual(released, ['page']);
   assert.equal(h.record.quits, 0);
   assert.equal(up.state.busy, false);
@@ -402,7 +402,7 @@ test('failed runtime-only checks stay visible and never fall back to shell downl
   await up.start(); t.after(() => up.stop());
   const result = await up.command('check');
   assert.equal(result.state, 'error');
-  assert.equal(result.message, 'runtime needs shell API 2, this shell provides 1');
+  assert.equal(result.message, 'The background service needs Werkschaft API 2, but this Werkschaft provides API 1.');
   assert.equal(up.readyVersion(), null);
   assert.equal(await up.command('download'), null);
   assert.equal(h.record.fetches.length, 2);
@@ -453,9 +453,9 @@ test('manual check errors are normalized at the status boundary (feed and runtim
     return rup.command('check');
   }
   assert.equal((await runtimeCase(async () => ({ status: 'error', error: 'Runtime update service request failed.' }))).message,
-    'Runtime update service request failed.');
+    'The background service update request failed.');
   assert.equal((await runtimeCase(async () => ({ status: 'incompatible', error: 'no runtime package for platform darwin-arm64' }))).message,
-    'no runtime package for platform darwin-arm64');
+    'No background service package for platform darwin-arm64.');
   const rawRuntime = await runtimeCase(async () => ({ status: 'error', error: `runtime manifest: GET https://x/y?${secret}` }));
   assert.equal(rawRuntime.state, 'error');
   assert.equal(rawRuntime.message, generic);

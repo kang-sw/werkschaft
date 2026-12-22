@@ -45,19 +45,19 @@ function controller({ windows = [dashboard()], responses = [], runtime = {}, pin
 test('full quit asks only when something would be lost', () => {
   assert.equal(fullQuitQuestion(0, true), null);
   const one = fullQuitQuestion(1, true);
-  assert.ok(one.startsWith('1 running session or job (') && one.includes('exec job') && !one.includes('changes'));
-  assert.ok(fullQuitQuestion(3, true).startsWith('3 running sessions and jobs (agent sessions, subagents, terminals, and exec jobs)'));
+  assert.ok(one.startsWith('1 running session will be stopped') && !one.includes('exec job') && !one.includes('changes'));
+  assert.ok(fullQuitQuestion(3, true).startsWith('3 running sessions will be stopped'));
   assert.ok(fullQuitQuestion(null, true).includes('could not be counted'));
   assert.ok(fullQuitQuestion(-1, true).includes('could not be counted'));
   assert.equal(fullQuitQuestion(0, false), 'Some changes may not be saved.');
   const both = fullQuitQuestion(2, false);
-  assert.ok(both.startsWith('2 running sessions and jobs') && both.endsWith('Some changes may not be saved.'));
+  assert.ok(both.startsWith('2 running sessions will be stopped') && both.endsWith('Some changes may not be saved.'));
 });
 
 test('an incomplete full stop never exits and says what happened', () => {
   for (const [outcome, expected] of [
-    [{ kind: 'incomplete', remaining: 2 }, '2 sessions or jobs could not be stopped'],
-    [{ kind: 'incomplete', remaining: 1 }, '1 session or job could not be stopped'],
+    [{ kind: 'incomplete', remaining: 2 }, '2 sessions could not be stopped'],
+    [{ kind: 'incomplete', remaining: 1 }, '1 session could not be stopped'],
     [{ kind: 'unsupported' }, 'older than this app'],
     [{ kind: 'unauthorized' }, "refused this app's credential"],
     [{ kind: 'already-stopping' }, 'already stopping'],
@@ -89,7 +89,7 @@ test('fullStopReport shows bounded safe remaining details, capped at five 160-ch
   ] };
   const { message } = fullStopReport(outcome);
   const lines = message.split('\n');
-  assert.ok(lines[0].startsWith('The full quit is incomplete: 7 sessions or jobs could not be stopped'), lines[0]);
+  assert.ok(lines[0].startsWith('The full quit is incomplete: 7 sessions could not be stopped'), lines[0]);
   const itemLines = lines.slice(1, 6);
   assert.equal(itemLines.length, 5);
   for (const line of itemLines) assert.ok(Array.from(line).length <= 160, line);
@@ -106,7 +106,7 @@ test('fullStopReport falls back to the count alone when no remaining item is usa
     { id: 'https://user:SECRET_PW@host.internal/x' }, null,
   ] };
   const { message } = fullStopReport(outcome);
-  assert.equal(message, 'The full quit is incomplete: 3 sessions or jobs could not be stopped, so the background keeps running. Werkschaft stays open.');
+  assert.equal(message, 'The full quit is incomplete: 3 sessions could not be stopped, so the background service keeps running. Werkschaft stays open.');
   assert.equal(message.includes('SECRET'), false);
 });
 
@@ -114,9 +114,9 @@ test('fullStopReport distinguishes request-not-sent from uncertain categories, w
   const notSent = Object.assign(new Error('SECRET verification blew up at https://SECRET_ENDPOINT/x'),
     { failureCategory: 'request-not-sent' });
   assert.equal(fullStopReport(null, notSent).message,
-    'Nothing was stopped: the background could not be verified before the stop request was sent.');
+    'Nothing was stopped: the background service could not be verified before the stop request was sent.');
   assert.equal(fullStopReport({ kind: 'error', failureCategory: 'request-not-sent' }).message,
-    'Nothing was stopped: the background could not be verified before the stop request was sent.');
+    'Nothing was stopped: the background service could not be verified before the stop request was sent.');
   for (const category of ['request-failed', 'response-read-failed', 'response-too-large']) {
     const report = fullStopReport({ kind: 'unknown', failureCategory: category });
     assert.ok(report.message.includes('could not confirm the full quit'), category);
@@ -143,7 +143,7 @@ test('a full quit dialog carries safe remaining details from a raw runtime outco
   const c = controller({ runtime });
   assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
   const message = c.dialog.shown.at(-1).message;
-  assert.ok(message.startsWith('The full quit is incomplete: 6 sessions or jobs could not be stopped'));
+  assert.ok(message.startsWith('The full quit is incomplete: 6 sessions could not be stopped'));
   assert.ok(message.includes('id=holder-a pid=201 cause=token error=the holder still runs after the stop'));
   assert.ok(message.includes('+1 more — see shell.log'));
   assert.equal(message.includes('SECRET'), false);
@@ -170,8 +170,8 @@ test('every window is asked even after one is not ready', async () => {
 });
 
 test('a successor background is reported, not hidden', () => {
-  assert.ok(successorMessage('0.50.9').includes('new, empty background (version 0.50.9)'));
-  assert.ok(successorMessage('').endsWith('new, empty background.'));
+  assert.ok(successorMessage('0.50.9').includes('new, empty background service (version 0.50.9)'));
+  assert.ok(successorMessage('').endsWith('new, empty background service.'));
 });
 
 test('the draft check polls until the page answers, within the deadline', async () => {
@@ -286,7 +286,7 @@ test('a full quit with running sessions asks first; Cancel stops nothing', async
 
 test('a full stop that does not complete keeps the app and restores the title', async () => {
   for (const [fullStop, expected] of [
-    [async () => ({ kind: 'incomplete', remaining: 2 }), '2 sessions or jobs could not be stopped'],
+    [async () => ({ kind: 'incomplete', remaining: 2 }), '2 sessions could not be stopped'],
     [async () => { throw new Error('SECRET_ENDPOINT https://user:SECRET_PW@host.internal/x'); }, 'could not confirm the full quit'],
     [async () => ({ kind: 'stopped', exited: false }), STOPPED_BUT_RUNNING],
   ]) {
@@ -390,20 +390,20 @@ test('ordinary Full Quit: a separate unverified remote-lock warning defaults to 
   assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
   const warning = c.dialog.shown[0];
   assert.equal(warning.type, 'warning');
-  assert.equal(warning.title, 'Unverified remote locks');
+  assert.equal(warning.title, 'Unverified remote jobs detected');
   assert.equal(warning.message, safe);
   assert.deepEqual([...warning.buttons], ['Cancel', 'Continue']);
   assert.equal(warning.defaultId, 0);
   assert.equal(warning.cancelId, 0);
   assert.equal(warning.noLink, true);
   assert.equal(resumes, 0, 'Cancel never resumes the destructive rescue');
-  assert.ok(c.dialog.shown[1].message.includes('2 sessions or jobs could not be stopped'));
+  assert.ok(c.dialog.shown[1].message.includes('2 sessions could not be stopped'));
   assert.equal(c.quits.length, 0);
   assert.equal(c.exit.isClosing(), false);
   assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), true);
   assert.equal(resumes, 1);
   assert.deepEqual(c.quits, ['quit']);
-  assert.equal(c.dialog.shown[2].title, 'Unverified remote locks');
+  assert.equal(c.dialog.shown[2].title, 'Unverified remote jobs detected');
   // A hostile prompt never leaks raw text into the warning.
   const hostile = controller({ runtime: { runningSessions: async () => 0, fullStop: async options => {
     await options.confirmRemoteLockRescue({ get message() { throw new Error('SECRET_RAW'); } });
