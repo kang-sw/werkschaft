@@ -15,6 +15,14 @@ export function coveringDetailOpen(drawer: HTMLElement): boolean {
   return false;
 }
 
+// Elements lose their scroll offset when they leave the document. A view saves
+// it before its host is detached and puts it back once the host is attached.
+export class ScrollMemory {
+  saved:{host:HTMLElement;top:number}[]=[];
+  capture(hosts:readonly HTMLElement[]):void { this.saved=hosts.filter(h=>h.isConnected).map(host=>({host,top:host.scrollTop})); }
+  restore():void { for(const {host,top} of this.saved)host.scrollTop=top;this.saved=[]; }
+}
+
 // The drawer owns Escape dispatch; detached panels carry no document listeners.
 export function detailPanel(parent:HTMLElement,title:string,onClose:()=>void=()=>{},host=el('aside','ec-detail')):{host:HTMLElement;body:HTMLElement;close:()=>void} {
   host.classList.add('ec-detail');host.setAttribute('aria-label',title);host.dataset.ecDetailPanel='1';

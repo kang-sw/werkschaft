@@ -1,6 +1,6 @@
 import { avatar, userDirectory, blobURL, button, el, field, query, report, tr } from './api.ts';
 import type { ChatAPI, OrgNode, User } from './api.ts';
-import { detailPanel } from './detail-panel.ts';
+import { detailPanel, ScrollMemory } from './detail-panel.ts';
 import { KeyedList } from './state.ts';
 export function hierarchy<T>(rows: readonly T[], id: (r:T)=>string, parent: (r:T)=>string): {row:T; depth:number}[] {
   const result: {row:T; depth:number}[] = [], seen = new Set<string>(), ids = new Set(rows.map(id));
@@ -8,9 +8,8 @@ export function hierarchy<T>(rows: readonly T[], id: (r:T)=>string, parent: (r:T
   for (const row of rows) if (!parent(row) || !ids.has(parent(row))) visit(row,0);
   for (const row of rows) visit(row,0); return result;
 }
-export function profile(api: ChatAPI, plugin: string, workspace: string, id: string, caps: ReadonlySet<string>, openDM: (ids:string[])=>void): void {
-  if (!id) return;
-  const parent=document.querySelector<HTMLElement>('#ecdrawer .ec-view-slot');if(!parent)return;
+export function profile(api: ChatAPI, plugin: string, workspace: string, id: string, caps: ReadonlySet<string>, openDM: (ids:string[])=>void, parent: HTMLElement|null = document.querySelector<HTMLElement>('#ecdrawer .ec-view-slot')): void {
+  if (!id || !parent) return;
   const panel=detailPanel(parent,tr("js.extchat.contacts")),body=panel.body,error=el('div','ec-error');body.append(error);
   void api.call<{users:User[]}>(api.plugin(plugin) + '/users' + query({workspace_id:workspace,ids:id})).then(result=>{
     for(const u of result.users || [])userDirectory(plugin,workspace).set(u.ext_user_id,u);
@@ -24,14 +23,17 @@ export function profile(api: ChatAPI, plugin: string, workspace: string, id: str
 interface OrgSnapshot { nodes:OrgNode[]; users:User[]; fallback_mode:string }
 export class ContactsOrgView {
   readonly host = el('section','ec-pane ec-directory'); readonly api: ChatAPI; generation=0;
-  searchTimer=0; inflight:AbortController|null=null; disposed=false;
+  searchTimer=0; inflight:AbortController|null=null; disposed=false; suspended=false;
+  // The load that suspension interrupted, repeated on resume.
+  request:{append:boolean;refresh:boolean}|null=null; readonly scroll=new ScrollMemory(); readonly scrollers:HTMLElement[];
+  readonly load:(append:boolean,refresh:boolean)=>Promise<void>; readonly cancel:()=>void;
   constructor(api: ChatAPI, plugin: string, workspace: string, caps: ReadonlySet<string>, org: boolean, openDM: (ids:string[])=>void) {
     this.api=api;
     const form = el('form','ec-search-form'), input = el('input'), remote = el('input'), list = el('div','ec-scroll'), error = el('div','ec-error'), more = button(tr("js.extchat.more"),()=>{void load(true);});
     input.type='search'; input.placeholder=tr("js.extchat.contacts"); remote.type='checkbox'; let cursor='', users:User[]=[], orgSnapshot:OrgSnapshot|null=null;
     const keyed = new KeyedList<User>(list);
     const renderUser = (u:User): HTMLElement => {
-      const row=el('div','ec-person'), choose=button(u.display_name,()=>profile(api,plugin,workspace,u.ext_user_id,caps,openDM));
+      const row=el('div','ec-person'), choose=button(u.display_name,()=>profile(api,plugin,workspace,u.ext_user_id,caps,openDM,this.host.parentElement));
       const text=el('div','ec-person-text'),meta=el('div','ec-person-meta');for(const value of [u.title,u.department,u.email].filter(Boolean))meta.append(el('small','ec-muted',value));text.append(choose,meta);row.append(avatar(plugin,u.display_name,u.avatar_blob_id,u.avatar_ext_ref),text);
       if (caps.has('open_dm')) row.append(button(tr("js.extchat.open_dm"),()=>openDM([u.ext_user_id]))); return row;
     };
@@ -58,6 +60,7 @@ export class ContactsOrgView {
       promise=(async():Promise<OrgSnapshot>=>{
         try{
           const res=await api.call<OrgSnapshot>(api.plugin(plugin)+'/org-tree'+query({workspace_id:workspace,refresh}),'GET',undefined,controller.signal);
+          if(controller.signal.aborted)return res;
           orgSnapshot=res;
           for(const u of res.users || [])userDirectory(plugin,workspace).set(u.ext_user_id,u);
           if(orgFetch?.promise===promise)orgFetch=null;
@@ -74,6 +77,7 @@ export class ContactsOrgView {
     };
     const load = async (append=false, explicitRefresh=false): Promise<void> => {
       if (this.disposed) return;
+      this.request={append,refresh:explicitRefresh};if(this.suspended)return;
       const gen=++this.generation;
       try {
         error.textContent='';more.hidden=true;
@@ -91,7 +95,9 @@ export class ContactsOrgView {
           keyed.update(users,u=>u.ext_user_id,renderUser); more.hidden=!cursor; error.textContent=users.length?'':tr("js.extchat.no_results");
         }
       } catch(e) { if(gen===this.generation) report(e,error); }
+      finally { if(gen===this.generation) this.request=null; }
     };
+    this.load=load;this.cancel=()=>{this.inflight?.abort();this.inflight=null;orgFetch?.controller.abort();orgFetch=null;};this.scrollers=[this.host,list];
     form.append(field(tr(org?"js.extchat.org":"js.extchat.contacts"),input),field(tr("js.extchat.remote"),remote),button(tr("js.extchat.refresh"),()=>{window.clearTimeout(this.searchTimer);void load(false,true);}));
     const toggle=el('div','ec-directory-toggle');toggle.setAttribute('role','tablist');
     const listLabel=tr("js.extchat.directory_list");
@@ -102,9 +108,18 @@ export class ContactsOrgView {
     input.oninput=()=>{
       if (org) { if (orgSnapshot) renderOrg(orgSnapshot); else void load(); return; }
       window.clearTimeout(this.searchTimer);
-      this.searchTimer=window.setTimeout(()=>{void load();},250);
+      this.searchTimer=window.setTimeout(()=>{this.searchTimer=0;void load();},250);
     };
     form.onsubmit=e=>{e.preventDefault();window.clearTimeout(this.searchTimer);if(org&&orgSnapshot)renderOrg(orgSnapshot);else void load();}; more.hidden=true;this.host.append(form,error,list,more);void load();
   }
-  dispose():void{this.disposed=true;this.generation++;window.clearTimeout(this.searchTimer);this.inflight?.abort();this.inflight=null;}
+  setActive(active:boolean):void{
+    if(this.disposed || this.suspended===!active)return;
+    if(!active){
+      this.suspended=true;this.scroll.capture(this.scrollers);
+      if(this.searchTimer){window.clearTimeout(this.searchTimer);this.searchTimer=0;this.request={append:false,refresh:false};}
+      this.generation++;this.cancel();return;
+    }
+    this.suspended=false;this.scroll.restore();if(this.request)void this.load(this.request.append,this.request.refresh);
+  }
+  dispose():void{if(this.disposed)return;this.disposed=true;this.generation++;this.request=null;window.clearTimeout(this.searchTimer);this.cancel();}
 }

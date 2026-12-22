@@ -12,7 +12,7 @@ import { SearchView } from './search-view.ts';
 import { MailView } from './mail-view.ts';
 import { ProposalTray } from './proposal-tray.ts';
 import { ContactsOrgView, hierarchy, profile } from './contacts-org-view.ts';
-import { detailPanel } from './detail-panel.ts';
+import { detailPanel, ScrollMemory } from './detail-panel.ts';
 
 // A deliberately small DOM with mutation counters. No HTML parser is present:
 // any accidental innerHTML use fails instead of making the test safe by accident.
@@ -259,7 +259,7 @@ test('room metadata changes preserve the composer and rebuild preferences only o
   const room={...folder('r'),display_name:'Room',topic:'Topic',agent_read_opt_in:false,allow_approval_mode:false,pinned_local:false};
   let rebuilds=0;
   const composer={draft:'keep this draft'};
-  Object.assign(pane,{options:{room},composer,title:{textContent:'Room'},topic:{textContent:'Topic'},prefControls:()=>rebuilds++});
+  Object.assign(pane,{options:{room},composer,threads:new Map(),title:{textContent:'Room'},topic:{textContent:'Topic'},prefControls:()=>rebuilds++});
   pane.updateRoom({...room,unread_count:2});
   assert.equal(rebuilds,0);assert.equal(pane.composer,composer);
   pane.updateRoom({...room,display_name:'Renamed',agent_read_opt_in:true});
@@ -421,6 +421,7 @@ test('mail rows decode previews and preserve raw subjects',()=>{
   try {
     const view=new MailView({api:new ChatAPI(),plugin:'p',workspace:'w',caps:new Set(),limits:{},ctx:{plugin:'p',mention:()=>{},channel:()=>{},quote:()=>{}}});
     view.rooms=[{...folder('r'),display_name:'Room',topic:'Topic'}];const pane=view.getPane('r')!;
+    pane.suspended=false;
     pane.rows=[{...message('m'),plain_fallback:escapedPreview,mail_meta:{subject:escapedPreview,to:[]}}];
     pane.render();
     const row=pane.mailList.children[0]!;
@@ -592,14 +593,14 @@ test('restored cached thread still covers its room after switching away and back
     const pane=Object.create(RoomPane.prototype) as RoomPane;
     const nodes=new Map<string,unknown>();
     for(const id of ['m2','m3','m4','m5'])nodes.set(id,{node:rectNode,signature:''});
-    Object.assign(pane,{disposed:false,settleTimer:0,cursor:new ReadCursor(10,'m1'),rows:[] as Message[],host:asElement(new Node('section')),threadHost:asElement(new Node('aside')),threadPane:null,timeline:{getBoundingClientRect:()=>({top:0,bottom:100})},list:{nodes},error:new Node('div'),load:async()=>{},proposals:async()=>{},options:{plugin:'p',workspace:'w',thread:undefined,room:{conversation_ext_id:roomId},api}});
+    Object.assign(pane,{disposed:false,settleTimer:0,generation:new Generation(),proposalGeneration:new Generation(),scroll:new ScrollMemory(),retries:new Map(),threads:new Map(),cursor:new ReadCursor(10,'m1'),rows:[] as Message[],host:asElement(new Node('section')),threadHost:asElement(new Node('aside')),threadPane:null,timeline:{getBoundingClientRect:()=>({top:0,bottom:100})},list:{nodes},error:new Node('div'),load:async()=>{},proposals:async()=>{},options:{plugin:'p',workspace:'w',thread:undefined,room:{conversation_ext_id:roomId},api}});
     return pane;
   };
   const paneA=makePane('room-a'),paneB=makePane('room-b');
   const roomA={conversation_ext_id:'room-a',kind:'channel_public',display_name:'A'} as unknown as Conversation;
   const roomB={conversation_ext_id:'room-b',kind:'channel_public',display_name:'B'} as unknown as Conversation;
   const view=Object.create(ChatView.prototype) as ChatView;
-  Object.assign(view,{content:asElement(content),panes:new Map([['room-a',paneA],['room-b',paneB]]),pane:null,selected:'',rooms:[roomA,roomB],options:{api,plugin:'p',workspace:'w',selected:()=>{}},update:()=>{}});
+  Object.assign(view,{content:asElement(content),panes:new Map([['room-a',paneA],['room-b',paneB]]),pane:null,selected:'',rooms:[roomA,roomB],options:{api,plugin:'p',workspace:'w',selected:()=>{}},renderRooms:()=>{}});
   const drawerClient=Object.create(DrawerClient.prototype) as InstanceType<typeof DrawerClient>;
   Object.assign(drawerClient,{tab:'chat',views:new Map([['chat',view]]),sheet:asElement(drawerNode)});
   const onDetailClosed=():void=>{drawerClient.currentRoom()?.settle();};
@@ -607,7 +608,7 @@ test('restored cached thread still covers its room after switching away and back
   try{
     view.pick('room-a');
     const stubThread=Object.create(RoomPane.prototype) as RoomPane;
-    Object.assign(stubThread,{dispose:()=>{}});
+    Object.assign(stubThread,{dispose:()=>{},setActive:()=>{}});
     paneA.threadPane=stubThread;
     const threadPanel=detailPanel(asElement(content),'js.extchat.thread',()=>{paneA.threadPane?.dispose();paneA.threadPane=null;},paneA.threadHost);
     paneA.rows=[{...message('m2','','committed',20),sender_ext_id:'alice'}];
@@ -626,7 +627,7 @@ test('restored cached thread still covers its room after switching away and back
     await markSignal.promise;
     assert.deepEqual(marks,['/room/room-b/mark-read','/room/room-a/mark-read'],'closing the restored thread settles through bubbling ec-detail-closed');
     const stubThread2=Object.create(RoomPane.prototype) as RoomPane;
-    Object.assign(stubThread2,{dispose:()=>{}});
+    Object.assign(stubThread2,{dispose:()=>{},setActive:()=>{}});
     paneA.threadPane=stubThread2;
     const threadPanel2=detailPanel(asElement(content),'js.extchat.thread',()=>{paneA.threadPane?.dispose();paneA.threadPane=null;},paneA.threadHost);
     drawerNode.dataset.detailMode='split';
