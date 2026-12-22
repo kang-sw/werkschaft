@@ -171,6 +171,41 @@ func TestCapabilityGrantRemovalPassiveHistory(t *testing.T) {
 	}
 }
 
+func TestCapabilityGrantRemovalReleasedOnClose(t *testing.T) {
+	f := newGrantRemovalFixture(t, false)
+	capabilityRevoke(t, f.h, f.h.leadCaller(), f.target, f.grant.Grant.ID)
+
+	dir := wsdashboard.SessionDir(f.h.dir, f.target)
+	slot := f.h.runner.permissionSlotIfPresent(f.target, dir)
+	if slot == nil {
+		t.Fatal("explicit revoke did not retain the existing permission slot")
+	}
+	slot.mu.Lock()
+	if len(slot.grantRemovalNotices) == 0 {
+		slot.mu.Unlock()
+		t.Fatal("explicit revoke did not stage a pending removal notice")
+	}
+	slot.mu.Unlock()
+
+	starts := f.h.backend.startCount()
+	if _, err := f.h.runner.act(f.target, func(c *conv) error { return c.close() }); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.h.backend.startCount(); got != starts {
+		t.Fatalf("closing the idle target started a process: before=%d after=%d", starts, got)
+	}
+
+	slot = f.h.runner.permissionSlotIfPresent(f.target, dir)
+	if slot == nil {
+		t.Fatal("terminal close removed the permission slot")
+	}
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if slot.grantRemovalNotices != nil {
+		t.Fatalf("terminal close retained removal notice backing storage: %+v", slot.grantRemovalNotices)
+	}
+}
+
 func TestCapabilityGrantRemovalPark(t *testing.T) {
 	for _, trigger := range []string{"revoke", "granter-close"} {
 		t.Run(trigger, func(t *testing.T) {

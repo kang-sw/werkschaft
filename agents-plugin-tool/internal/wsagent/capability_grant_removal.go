@@ -171,6 +171,34 @@ func (r *Runner) stageGrantRemovalNotices(id, dir string, openGen uint64, texts 
 	}
 }
 
+// releaseGrantRemovalNotices drops notices from generations that have
+// successfully closed. Keep the current and newer generations because a
+// close can race a staged notice for a later open incarnation. The present
+// slot is deliberately looked up without creating one, and this is RAM-only.
+func (r *Runner) releaseGrantRemovalNotices(id, dir string, openGen uint64) {
+	slot := r.permissionSlotIfPresent(id, dir)
+	if slot == nil {
+		return
+	}
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if len(slot.grantRemovalNotices) == 0 {
+		return
+	}
+	kept := slot.grantRemovalNotices[:0]
+	for _, n := range slot.grantRemovalNotices {
+		if n.openGen >= openGen {
+			kept = append(kept, n)
+		}
+	}
+	clear(slot.grantRemovalNotices[len(kept):])
+	if len(kept) == 0 {
+		slot.grantRemovalNotices = nil
+		return
+	}
+	slot.grantRemovalNotices = kept
+}
+
 func compactGrantRemovalNotice(g capabilityGrant, change, native string) string {
 	text := grantNoticeText(g, change, native)
 	if len(text) <= maxGrantRemovalBytes {
