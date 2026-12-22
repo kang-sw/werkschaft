@@ -457,19 +457,6 @@
     "261221-feat-ws-interact-thin-uikit-and-authoring": {
       "registered_at": "2026-12-21T12:11:11Z"
     },
-    "261222-bug-prebind-exec-sentinel-drops-rejoined-child-report": {
-      "registered_at": "2026-12-22T13:30:01Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-22T14:44:52Z",
-        "impl": {
-          "branch": "impl/develop/relax-props-stool"
-        }
-      }
-    },
     "261222-feat-pre-router-observability-and-gate-cleanup": {
       "registered_at": "2026-12-22T14:46:11Z",
       "lease": {
