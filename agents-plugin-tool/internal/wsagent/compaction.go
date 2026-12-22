@@ -1772,12 +1772,16 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 
 func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string, in externalRotationInput) (rotated bool, err error) {
 	defer func() {
-		if req.workflowModeTarget != "" && (err != nil || !rotated) {
+		if err != nil || !rotated {
 			// A rotation that did not complete is terminal here: the
-			// staged stamp rolls back and the intent clears, leaving
-			// the previous applied mode authoritative and the mismatch
-			// visible for a fresh apply.
-			c.failWorkflowModeApply(req)
+			// staged stamp rolls back for every external rotation (it must
+			// never linger as a sticky kick gate), and a workflow apply's
+			// intent clears, leaving the previous applied mode authoritative
+			// and the mismatch visible for a fresh apply.
+			c.rollbackWorkflowModeStamp()
+			if req.workflowModeTarget != "" {
+				c.failWorkflowModeApply(req)
+			}
 		}
 	}()
 	rec, rp := in.rec, in.rp
@@ -1895,13 +1899,17 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 				clearPendingAccountSlotIfApplied(&fresh, pendingSlot)
 			}
 		}
-		if req.workflowModeTarget != "" {
-			c.beginWorkflowModeStart(req.workflowModeTarget, true)
-		}
+		// Every external rotation defers its start's workflow stamp until
+		// the audit checkpoint and the settlement write below succeed:
+		// the previous applied stamp (and its projection) stays
+		// authoritative in between, so a checkpoint or transfer failure
+		// cannot leave the new mode stamped on a retired replacement.
+		// An empty target captures the effective mode fresh for the
+		// cleared-session rotation record as before; only publication
+		// waits. The workflow-apply path passes its accepted target.
+		c.beginWorkflowModeStart(req.workflowModeTarget, true)
 		startErr := c.startOnSlot(fresh, rp.Definition, admitted)
-		if req.workflowModeTarget != "" {
-			c.endWorkflowModeStart()
-		}
+		c.endWorkflowModeStart()
 		if startErr != nil {
 			if req.target != nil {
 				c.r.revokeToken(rec.ReplyID)
@@ -2042,10 +2050,12 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 				c.rollbackHarnessSwitch(switchState, noteBefore)
 				return errors.Join(fmt.Errorf("persist switched record: %w", err), retireErr)
 			}
-			// The switch commits its own record and never applies a
-			// workflow staged stamp; drop any staged remainder so it
-			// cannot linger and gate later kicks.
+			// The switch commit folds the start's staged workflow stamp
+			// into the record it persists (harness_switch.go); drop any
+			// staged remainder so it cannot linger and gate later kicks,
+			// then settle the projection against the committed stamp.
 			c.rollbackWorkflowModeStamp()
+			c.refreshWorkflowModeState()
 		}
 
 		prevPostRotationNoShrink := max(c.compactPostRotationNoShrink, c.compactNoShrink)
@@ -2090,6 +2100,10 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 				}
 				rec.PendingCompaction = saved
 				rec.rebindUnanswered()
+				// Settlement: the audit checkpoint committed above, so the
+				// rotation start's deferred stamp folds into this same
+				// record write instead of having published at start.
+				c.applyStagedWorkflowModeStamp(rec)
 				if !rec.Lead && rec.InitialPrompt == "" && initialPrompt != "" {
 					rec.InitialPrompt = initialPrompt
 					if rec.LatestInstruction == "" && latestInstruction != "" && latestInstruction != initialPrompt {
@@ -2097,6 +2111,8 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 					}
 				}
 			})
+			c.rollbackWorkflowModeStamp()
+			c.refreshWorkflowModeState()
 			if pendingSlot != "" {
 				c.changed(false)
 				c.watched()

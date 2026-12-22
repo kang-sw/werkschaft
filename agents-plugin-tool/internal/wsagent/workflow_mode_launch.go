@@ -127,6 +127,10 @@ type stagedWorkflowModeStamp struct {
 // start attempt. captureWorkflowMode consumes the target, so callers
 // set it before every start the target must govern and call
 // endWorkflowModeStart afterwards to drop any unconsumed remainder.
+// An empty target arms deferral only: the start still captures fresh
+// (or validated-resume) per captureWorkflowMode, but its stamp stages
+// instead of publishing, for rotations whose audit/transfer settlement
+// owns publication.
 func (c *conv) beginWorkflowModeStart(target wsflowmode.ModeID, deferStamp bool) {
 	c.workflowModeTarget = target
 	c.workflowModeStampDeferred = deferStamp
