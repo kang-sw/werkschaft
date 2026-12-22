@@ -7,19 +7,27 @@
   // The top frame shows one sticky toast while an update is pending: the
   // version, a warning when the minor version changes (sessions on the old
   // minor need their plugin updated or restarted), the last error, and
-  // [Restart daemon]. The toast is keyed by what it shows and rebuilt only
+  // [Restart service]. The toast is keyed by what it shows and rebuilt only
   // when that changes; it hides while the shell applies, and its close
   // button dismisses this version. No timers or frames run while idle.
   if (typeof window === "undefined" || window.WsRuntimeUpdate) return;
 
-  var PREFIX = "js.runtimeupdate.";
-  // English copy used until the client tables carry PREFIX keys.
+  // English copy used until the client tables carry the runtimeupdate keys.
   var EN = {
-    ready: "Werkschaft runtime v{0} is ready.",
-    minor: "Minor version change (v{0} → v{1}): sessions still on v{0} must update or restart their plugin.",
-    failed: "Runtime update failed: {0}",
-    restart: "Restart daemon",
+    ready: "Werkschaft background service v{0} is ready.",
+    minor: "Minor version change (v{0} -> v{1}): sessions still on v{0} must update or restart their plugin.",
+    failed: "Background service update failed: {0}",
+    restart: "Restart service",
     close: "Close"
+  };
+  // Explicit full keys, so the i18n key sweep discovers every
+  // js.runtimeupdate.* lookup by its double-quoted literal.
+  var KEYS = {
+    ready: "js.runtimeupdate.ready",
+    minor: "js.runtimeupdate.minor",
+    failed: "js.runtimeupdate.failed",
+    restart: "js.runtimeupdate.restart",
+    close: "js.runtimeupdate.close"
   };
 
   function fill(s, args) {
@@ -29,7 +37,7 @@
   function translator(t) {
     return function (name) {
       var args = Array.prototype.slice.call(arguments, 1);
-      var key = PREFIX + name, s = key;
+      var key = KEYS[name] || name, s = key;
       if (typeof t === "function") { try { s = t.apply(null, [key].concat(args)); } catch (e) { s = key; } }
       return typeof s === "string" && s && s !== key ? s : fill(EN[name], args);
     };
@@ -69,8 +77,8 @@
     var toasts = opts.toast || win.WsToast;
     if (!toasts || typeof toasts.show !== "function") return null;
     var t = opts.t || win.wsT, tr = translator(t);
-    var closeLabel = typeof t === "function" ? t("js.card.close") : "";
-    if (typeof closeLabel !== "string" || !closeLabel || closeLabel === "js.card.close") closeLabel = EN.close;
+    var closeLabel = typeof t === "function" ? t("js.runtimeupdate.close") : "";
+    if (typeof closeLabel !== "string" || !closeLabel || closeLabel === "js.runtimeupdate.close") closeLabel = EN.close;
 
     var last = null, shown = null, shownKey = "", dismissed = "", changed = false, unsub = null;
 
