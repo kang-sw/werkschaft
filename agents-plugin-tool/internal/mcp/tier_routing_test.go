@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -294,7 +295,13 @@ func TestPackagedTierRolesFromAResourceTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(roles) != 2 || roles[0] != (wsconfig.TierRole{Name: "ticket-worker", Parent: "implement:*", Size: "medium"}) || roles[1] != (wsconfig.TierRole{Name: wsconfig.DecisionTierRole, Size: "small"}) {
+	// Untagged playbooks carry their effective [wsflow] modes through the
+	// carrier, and the synthetic decision role is offered in both modes.
+	wantRoles := []wsconfig.TierRole{
+		{Name: "ticket-worker", Parent: "implement:*", Size: "medium", Modes: []string{"wsflow"}},
+		{Name: wsconfig.DecisionTierRole, Size: "small", Modes: []string{"wsflow", "vanilla"}},
+	}
+	if len(roles) != 2 || !reflect.DeepEqual(roles, wantRoles) {
 		t.Fatalf("roles = %+v", roles)
 	}
 }
