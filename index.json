@@ -399,19 +399,6 @@
     "261216-feat-composite-budget-load-aware-frame-ms": {
       "registered_at": "2026-12-16T02:46:44Z"
     },
-    "261216-feat-ext-chat-mail-hub-multi-instance-docking": {
-      "registered_at": "2026-12-16T05:36:14Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-22T06:44:19Z",
-        "impl": {
-          "branch": "impl/develop/polar-icy-barn"
-        }
-      }
-    },
     "261216-feat-wsagent-non-lead-parent-idle-process-sleep": {
       "registered_at": "2026-12-16T11:09:04Z"
     },
