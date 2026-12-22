@@ -291,9 +291,9 @@ func (c *conv) grantNoticeHeld(slot *permissionSelection, seq uint64) bool {
 	return false
 }
 
-// noteParkedGrantNarrowed marks a parked narrowing so the next launch
-// rearms as a native narrowing (rearmGrantLaunch), mirroring recovery.
-func (r *Runner) noteParkedGrantNarrowed(id, dir string, level, current PermissionLevel) {
+// notePassiveGrantNarrowed marks a parked or historical narrowing so the next
+// launch rearms as a native narrowing (rearmGrantLaunch), mirroring recovery.
+func (r *Runner) notePassiveGrantNarrowed(id, dir string, level, current PermissionLevel) {
 	if level.rank() >= current.rank() || current.rank() == 0 {
 		return
 	}
@@ -304,14 +304,16 @@ func (r *Runner) noteParkedGrantNarrowed(id, dir string, level, current Permissi
 }
 
 // grantRemovalSnapshot classifies a removal target under r.mu only; the
-// caller acts without r.mu held. A resident loop, a parked record with its
-// incarnation generation, an in-flight unpark to wait for, or gone.
+// caller acts without r.mu held. A resident loop, a parked or historical record
+// with its incarnation generation, an in-flight wake to wait for, or gone.
 type grantRemovalSnapshot struct {
-	c    *conv
-	rec  Record
-	gen  uint64
-	wait <-chan struct{}
-	gone bool
+	c          *conv
+	rec        Record
+	gen        uint64
+	openGen    uint64
+	historical bool
+	wait       <-chan struct{}
+	gone       bool
 }
 
 func (r *Runner) grantRemovalSnapshot(id string) grantRemovalSnapshot {
@@ -320,34 +322,54 @@ func (r *Runner) grantRemovalSnapshot(id string) grantRemovalSnapshot {
 	if c := r.convs[id]; c != nil {
 		return grantRemovalSnapshot{c: c}
 	}
-	if !r.parked[id] {
-		return grantRemovalSnapshot{gone: true}
-	}
 	if ch := r.unparking[id]; ch != nil {
 		return grantRemovalSnapshot{wait: ch}
 	}
-	rec, ok := r.closed[id]
-	if !ok || rec.ClosedAt != "" {
+	rec, ok := r.closedRecordLocked(id)
+	if !ok || rec.ClosedAt != "" || rec.handedOff() {
 		return grantRemovalSnapshot{gone: true}
 	}
-	return grantRemovalSnapshot{rec: rec, gen: r.convGen[id]}
+	if r.parked[id] {
+		return grantRemovalSnapshot{rec: rec, gen: r.convGen[id], openGen: rec.OpenGen}
+	}
+	if !r.historicalLocked(id) || rec.retiredHistory || retainedPiBackend(rec.Backend) {
+		return grantRemovalSnapshot{gone: true}
+	}
+	return grantRemovalSnapshot{rec: rec, gen: r.convGen[id], openGen: rec.OpenGen, historical: true}
 }
 
-func (r *Runner) stillParkedGrantTarget(id string, gen uint64) bool {
+func (r *Runner) stillPassiveGrantTarget(id string, snap grantRemovalSnapshot) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.parked[id] && r.convGen[id] == gen && r.convs[id] == nil && r.unparking[id] == nil
+	if r.convGen[id] != snap.gen || r.convs[id] != nil || r.unparking[id] != nil {
+		return false
+	}
+	rec, ok := r.closedRecordLocked(id)
+	if !ok || rec.OpenGen != snap.openGen || !sameGrantParent(rec.Parent, snap.rec.Parent) || rec.ClosedAt != "" || rec.handedOff() {
+		return false
+	}
+	if snap.historical {
+		return !r.parked[id] && r.historicalLocked(id) && !rec.retiredHistory && !retainedPiBackend(rec.Backend)
+	}
+	return r.parked[id]
+}
+
+func sameGrantParent(a, b *ParentRef) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Kind == b.Kind && a.ReplyID == b.ReplyID
 }
 
 // runGrantRemoval runs a removal mutation against a resident loop or a
-// parked record, never unparking the target. The resident branch runs
-// onResident on the loop (which acquires admission itself, as before); a
-// loop that parked out mid-flight reclassifies. The parked branch takes
-// the target admission lock, then ancestor read locks via
-// holdGrantAdmission, and rechecks the parked generation and unpark race
-// under that admission before onParked mutates and stages. No r.mu is held
+// parked or historical record, never waking the target. The resident branch
+// runs onResident on the loop (which acquires admission itself, as before); a
+// loop that parked out mid-flight reclassifies. The passive branch takes the
+// target admission lock, then ancestor read locks via holdGrantAdmission, and
+// rechecks the generation and wake race under grantRendezvous before mutating
+// and staging. No r.mu is held
 // across I/O or callbacks on either branch.
-func (r *Runner) runGrantRemoval(id string, caller AgentCaller, onResident func(c *conv) error, onParked func(rec Record) error) error {
+func (r *Runner) runGrantRemoval(id string, caller AgentCaller, onResident func(c *conv) error, onPassive func(rec Record) error) error {
 	var lastFailed *conv
 	for {
 		if r.quit != nil {
@@ -380,12 +402,12 @@ func (r *Runner) runGrantRemoval(id string, caller AgentCaller, onResident func(
 			release := r.holdGrantAdmission(snap.rec, caller)
 			slot := r.permissionSlot(snap.rec.ReplyID, wsdashboard.SessionDir(r.opts.Dir, snap.rec.ReplyID))
 			slot.grantRendezvous.Lock()
-			if !r.stillParkedGrantTarget(id, snap.gen) {
+			if !r.stillPassiveGrantTarget(id, snap) {
 				slot.grantRendezvous.Unlock()
 				release()
 				continue
 			}
-			err := onParked(snap.rec)
+			err := onPassive(snap.rec)
 			slot.grantRendezvous.Unlock()
 			release()
 			return err

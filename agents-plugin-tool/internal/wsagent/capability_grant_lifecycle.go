@@ -281,7 +281,7 @@ func (r *Runner) revalidateGrantsParked(rec Record) error {
 	if err != nil || len(removed) == 0 {
 		return err
 	}
-	r.noteParkedGrantNarrowed(rec.ReplyID, dir, level, current)
+	r.notePassiveGrantNarrowed(rec.ReplyID, dir, level, current)
 	r.reportGrantRemovals(nil, rec, removalReports(removed, reasons), r.removalNativeState(rec, level, nil, level.rank() < current.rank()))
 	r.cascadeGrantsLater(rec.ReplyID)
 	return nil

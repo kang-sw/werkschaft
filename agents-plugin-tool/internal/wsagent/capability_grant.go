@@ -464,7 +464,7 @@ func (r *Runner) AgentRevoke(caller AgentCaller, req AgentRevokeRequest) (AgentR
 			return err
 		}
 		removed = list
-		r.noteParkedGrantNarrowed(rec.ReplyID, dir, level, current)
+		r.notePassiveGrantNarrowed(rec.ReplyID, dir, level, current)
 		r.cascadeGrantsLater(rec.ReplyID)
 		result.Address = AgentAddress(rec.ReplyID)
 		result.Native = r.removalNativeState(rec, level, nil, level.rank() < current.rank())
