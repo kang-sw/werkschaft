@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"crypto/sha256"
 	"encoding/hex"
+	"sync"
 	"time"
 )
 
@@ -57,6 +58,36 @@ func gitIdentityFor(root string) gitIdentity {
 		key:         "\x00" + admin,
 		worktreeKey: gitWorktreeKeyDigest(admin),
 	}
+}
+
+// gitBadgeSlot memoizes one session page source's resolved identity for
+// a stable project spelling, so its recurring renders (including a hidden
+// or filtered stream's, which releases its watch but keeps rendering)
+// consult the newest active or retained badge from RAM alone instead of
+// re-resolving the filesystem on every wake. The slot holds only the
+// identity, never a badge snapshot: badgeResolved rechecks the active
+// root and the idle entry (with its TTL) on each render, and a project
+// change rebinds. One slot per page source; a new stream or fragment
+// source starts unbound and resolves off-lock once, as a cold lookup.
+type gitBadgeSlot struct {
+	mu      sync.Mutex
+	project string
+	id      gitIdentity
+	bound   bool
+}
+
+// badge returns g's badge for project under the slot's resolved identity,
+// resolving off g.mu only on first use or a project change.
+func (s *gitBadgeSlot) badge(g *gitWatcher, project string) *GitBadge {
+	s.mu.Lock()
+	if !s.bound || s.project != project {
+		s.id = g.identityFor(project)
+		s.project = project
+		s.bound = true
+	}
+	id := s.id
+	s.mu.Unlock()
+	return g.badgeResolved(project, id)
 }
 
 // gitBadgeIdleEntry is one retained resolved worktree: its last badge and

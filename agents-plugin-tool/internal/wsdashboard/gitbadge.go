@@ -317,6 +317,10 @@ type gitWatcher struct {
 	now        func() time.Time
 	probe      func(string) (string, error)
 	probeFresh func(string) (string, error)
+	// resolveIdentity resolves a root's identity off-lock; nil means
+	// gitIdentityFor. Tests inject a counting resolver to prove recurring
+	// renders stop resolving (see gitBadgeSlot).
+	resolveIdentity func(string) gitIdentity
 	// changed is told the root after each read.
 	changed func(root string)
 	// stop ends every root's goroutine.
@@ -394,6 +398,15 @@ func newGitWatcher(read func(string) GitBadge, changed func(string), stop <-chan
 // gitKey is the map key of a root.
 func gitKey(root string) string { return filepath.Clean(root) }
 
+// identityFor resolves root's identity through the injected resolver when
+// set, else gitIdentityFor. Callers keep it off g.mu.
+func (g *gitWatcher) identityFor(root string) gitIdentity {
+	if g != nil && g.resolveIdentity != nil {
+		return g.resolveIdentity(root)
+	}
+	return gitIdentityFor(root)
+}
+
 // watch adds a viewer of root and returns its release. The first viewer
 // starts the root's goroutine, which reads at once.
 func (g *gitWatcher) watch(root string) (release func()) { return g.watchWithRefresh(root, false) }
@@ -407,42 +420,54 @@ func (g *gitWatcher) watchWithRefresh(root string, fresh bool) (release func()) 
 	// no viewer holds pays the resolving lookup, off-lock.
 	g.mu.Lock()
 	if key, ok := g.aliases[alias]; ok && g.roots[key] != nil {
-		r, _ := g.joinLocked(key, alias, gitIdentity{}, fresh)
+		r, _, _ := g.joinLocked(key, alias, gitIdentity{}, fresh)
 		g.mu.Unlock()
 		return g.releaseFor(key, r, alias)
 	}
 	g.mu.Unlock()
 
-	id := gitIdentityFor(root)
+	id := g.identityFor(root)
 
 	g.mu.Lock()
 	key := id.key
 	if k, ok := g.aliases[alias]; ok {
 		key = k // a concurrent watch registered this spelling meanwhile
 	}
-	r, spawn := g.joinLocked(key, alias, id, fresh)
+	r, spawn, admitWake := g.joinLocked(key, alias, id, fresh)
 	g.mu.Unlock()
 	if spawn {
 		go g.run(key, r)
+	}
+	// A newly admitted spelling may hold a stale cached render: while it
+	// was away, another spelling's reads updated the shared badge and
+	// woke only that spelling. Wake this spelling alone, outside g.mu, so
+	// its stream rechecks Git even when the read this admission triggers
+	// finds the badge unchanged (and so wakes nobody). No read is spawned
+	// by the wake itself.
+	if admitWake && g.changed != nil {
+		g.changed(alias)
 	}
 	return g.releaseFor(key, r, alias)
 }
 
 // joinLocked attaches one viewer of alias to the root at key, creating it
 // (or restoring a resolved root's retained badge and gate) and reporting
-// whether its worker must be spawned. A fresh join coalesces into the
-// root's pending forced wake. Caller holds g.mu; id is the caller's
-// off-lock resolution (zero only on the RAM path, where the root already
-// exists and id is unused).
-func (g *gitWatcher) joinLocked(key, alias string, id gitIdentity, fresh bool) (*gitRoot, bool) {
+// whether its worker must be spawned and whether alias was newly admitted
+// to a root that already holds a badge (the caller then wakes that
+// spelling alone, outside g.mu; see watchWithRefresh). A fresh join
+// coalesces into the root's pending forced wake. Caller holds g.mu; id is
+// the caller's off-lock resolution (zero only on the RAM path, where the
+// root already exists and id is unused).
+func (g *gitWatcher) joinLocked(key, alias string, id gitIdentity, fresh bool) (*gitRoot, bool, bool) {
 	if r := g.roots[key]; r != nil {
+		admitWake := r.aliasCounts[alias] == 0 && r.badge != nil
 		r.addViewerLocked(alias)
 		g.aliases[alias] = key
 		if fresh {
 			r.force = true
 			signal(r.wake)
 		}
-		return r, false
+		return r, false, admitWake
 	}
 	r := &gitRoot{
 		wake:        make(chan struct{}, 1),
@@ -461,7 +486,9 @@ func (g *gitWatcher) joinLocked(key, alias string, id gitIdentity, fresh bool) (
 	r.addViewerLocked(alias)
 	g.roots[key] = r
 	g.aliases[alias] = key
-	return r, true
+	// A badge restored from idle retention counts as already held: a
+	// reacquiring spelling may render it stale.
+	return r, true, r.badge != nil
 }
 
 // addViewerLocked counts one viewer of alias. Caller holds g.mu.
@@ -521,7 +548,7 @@ func (g *gitWatcher) refresh(root string) bool {
 	}
 	g.mu.Unlock()
 
-	id := gitIdentityFor(root)
+	id := g.identityFor(root)
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -606,24 +633,47 @@ func (g *gitWatcher) badge(root string) *GitBadge {
 	}
 	g.mu.Unlock()
 
-	id := gitIdentityFor(root)
+	id := g.identityFor(root)
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if key, ok := g.aliases[alias]; ok {
-		if r := g.roots[key]; r != nil {
+	return g.badgeResolvedLocked(root, alias, id)
+}
+
+// badgeResolved is badge under a caller's already-resolved identity: RAM
+// only, consulting the newest active root or retained idle entry (TTL
+// enforced) on every call. Recurring renders use it through gitBadgeSlot
+// so a stable project's identity is never re-resolved per wake.
+func (g *gitWatcher) badgeResolved(root string, id gitIdentity) *GitBadge {
+	if g == nil || root == "" {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.badgeResolvedLocked(root, gitKey(root), id)
+}
+
+// badgeResolvedLocked serves root under id from the active roots or the
+// idle retention. Caller holds g.mu.
+func (g *gitWatcher) badgeResolvedLocked(root, alias string, id gitIdentity) *GitBadge {
+	key := id.key
+	if key == "" {
+		key = alias
+	}
+	if k, ok := g.aliases[alias]; ok {
+		if r := g.roots[k]; r != nil {
 			return badgeCopyOf(r, root, id.worktreeKey)
 		}
 	}
-	if r := g.roots[id.key]; r != nil {
+	if r := g.roots[key]; r != nil {
 		return badgeCopyOf(r, root, id.worktreeKey)
 	}
-	if alias != id.key {
+	if alias != key {
 		if r := g.roots[alias]; r != nil {
 			return badgeCopyOf(r, root, id.worktreeKey)
 		}
 	}
-	if e := g.idleEntryLocked(id.key); e != nil {
+	if e := g.idleEntryLocked(key); e != nil {
 		b := e.badge
 		b.Root = root
 		if b.WorktreeKey == "" {

@@ -1105,6 +1105,11 @@ func TestGitWorktreeAliasDedupAndWakePerSpelling(t *testing.T) {
 	_ = recvRetention(t, "first interval wait", timers.waits)
 
 	releaseSub := g.watch(sub)
+	// Admission of a new spelling to a badged root wakes that spelling
+	// alone, synchronously outside the lock, before any read it triggers.
+	if got := recvRetention(t, "sub admission wake", changed); got != gitKey(sub) {
+		t.Fatalf("sub admission wake = %q, want %q", got, gitKey(sub))
+	}
 	if n := watched(g); n != 1 {
 		t.Fatalf("watched roots = %d, want 1 canonical root", n)
 	}
@@ -1166,6 +1171,9 @@ func TestGitWorktreeSymlinkAliasDedupAndWake(t *testing.T) {
 	_ = recvRetention(t, "symlink first wake", changed)
 	_ = recvRetention(t, "symlink first interval wait", timers.waits)
 	releaseLink := g.watch(link)
+	if got := recvRetention(t, "link admission wake", changed); got != gitKey(link) {
+		t.Fatalf("link admission wake = %q, want %q", got, gitKey(link))
+	}
 	if watched(g) != 1 || retentionAliasLen(g) != 2 || f.readCount(base.worktree) != 1 {
 		t.Fatalf("symlink watcher state: roots=%d aliases=%d reads=%d", watched(g), retentionAliasLen(g), f.readCount(base.worktree))
 	}
@@ -1186,6 +1194,101 @@ func TestGitWorktreeSymlinkAliasDedupAndWake(t *testing.T) {
 	releaseRepo()
 	releaseLink()
 	waitRetentionIdle(t, g, 1)
+}
+
+// TestGitBadgeSlotReusesIdentityPerSource: one page source's slot
+// resolves identity once for a stable project and then serves every
+// recurring render (here the hidden sub-spelling's, after its watch is
+// released) from RAM: no filesystem discovery, yet always the newest
+// active or retained badge, past idle TTL expiry to pending. A project
+// change re-resolves.
+func TestGitBadgeSlotReusesIdentityPerSource(t *testing.T) {
+	parent := t.TempDir()
+	repo := retentionSyntheticRepo(t, parent, "repo")
+	other := retentionSyntheticRepo(t, parent, "other")
+	sub := filepath.Join(repo, "sub")
+
+	f := newFakeGit()
+	g, changed, clock, timers := newRetentionWatcher(t, f.read)
+	probe := newRetentionProbe("stamp-1")
+	g.probe = probe.probe
+	g.probeFresh = probe.probe
+	var resolves atomic.Int32
+	g.resolveIdentity = func(root string) gitIdentity {
+		resolves.Add(1)
+		return gitIdentityFor(root)
+	}
+
+	releaseTop := g.watch(repo)
+	_ = recvRetention(t, "slot first read", f.reads)
+	_ = recvRetention(t, "slot first wake", changed)
+	_ = recvRetention(t, "slot first interval wait", timers.waits)
+	releaseSub := g.watch(sub)
+	if got := recvRetention(t, "slot sub admission wake", changed); got != gitKey(sub) {
+		t.Fatalf("sub admission wake = %q, want %q", got, gitKey(sub))
+	}
+
+	resolves.Store(0)
+	slot := &gitBadgeSlot{}
+	b := slot.badge(g, sub)
+	if b == nil || b.Ahead != 1 || resolves.Load() != 1 {
+		t.Fatalf("bound slot badge = %+v resolves=%d, want ahead 1 with one resolve", b, resolves.Load())
+	}
+	for range 3 {
+		if b = slot.badge(g, sub); b == nil || b.Ahead != 1 {
+			t.Fatalf("repeated slot badge = %+v", b)
+		}
+	}
+	if n := resolves.Load(); n != 1 {
+		t.Fatalf("repeated renders resolved %d times, want 1", n)
+	}
+
+	// Hidden: sub's watch released, top spelling refreshes the shared
+	// badge. Slot renders keep consulting the newest badge, RAM only.
+	releaseSub()
+	wstestutil.Wait(t, "sub alias released", func() (bool, string) {
+		return retentionAliasLen(g) == 1, "aliases"
+	})
+	if !g.refresh(repo) {
+		t.Fatal("refresh refused")
+	}
+	_ = recvRetention(t, "slot refresh read", f.reads)
+	if got := recvRetention(t, "slot refresh wake", changed); got != gitKey(repo) {
+		t.Fatalf("refresh wake = %q, want only the visible spelling %q", got, gitKey(repo))
+	}
+	_ = recvRetention(t, "slot refresh interval wait", timers.waits)
+	for range 3 {
+		if b = slot.badge(g, sub); b == nil || b.Ahead != 2 {
+			t.Fatalf("hidden slot badge = %+v, want newest ahead 2", b)
+		}
+	}
+	if n := resolves.Load(); n != 1 {
+		t.Fatalf("hidden renders resolved %d times, want 1", n)
+	}
+
+	// Idle retention serves the slot until its TTL expires; expiry falls
+	// back to pending under the same bound identity, still unresolved-free.
+	releaseTop()
+	waitRetentionIdle(t, g, 1)
+	if b = slot.badge(g, sub); b == nil || b.Ahead != 2 || b.State != gitOK {
+		t.Fatalf("retained slot badge = %+v, want newest retained", b)
+	}
+	clock.Advance(gitBadgeIdleTTL + time.Second)
+	if b = slot.badge(g, sub); b == nil || b.State != gitPending {
+		t.Fatalf("expired slot badge = %+v, want pending", b)
+	}
+	if n := resolves.Load(); n != 1 {
+		t.Fatalf("idle renders resolved %d times, want 1", n)
+	}
+
+	// A project change rebinds and re-resolves exactly once.
+	wantKey := gitIdentityFor(other).worktreeKey
+	if b = slot.badge(g, other); b == nil || b.State != gitPending || b.WorktreeKey != wantKey {
+		t.Fatalf("rebound slot badge = %+v, want other pending %q", b, wantKey)
+	}
+	if n := resolves.Load(); n != 2 {
+		t.Fatalf("project change resolves = %d, want 2", n)
+	}
 }
 
 // TestGitDisplayPendingCompletedRetainedOpaqueKey: the opaque digest is
@@ -1252,8 +1355,25 @@ func TestGitDisplayPendingCompletedRetainedOpaqueKey(t *testing.T) {
 // probe/read runs in the operational worktree top -- never the admin dir.
 func TestGitWorktreeLinkedSeparation(t *testing.T) {
 	mainDir, linkedDir, _ := makeLinkedWorktreeFixture(t)
+	// Expected operational tops derived independently from the fixture
+	// directories (symlink-resolved), never from the identity code under
+	// test: a regression returning an admin directory as the top must fail.
+	wantMainTop, err := filepath.EvalSymlinks(mainDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLinkedTop, err := filepath.EvalSymlinks(linkedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	idMain := gitIdentityFor(mainDir)
 	idLinked := gitIdentityFor(linkedDir)
+	if idMain.worktree != wantMainTop || idLinked.worktree != wantLinkedTop {
+		t.Fatalf("tops = %q/%q, want fixture tops %q/%q", idMain.worktree, idLinked.worktree, wantMainTop, wantLinkedTop)
+	}
+	if idMain.worktree == idMain.admin || idLinked.worktree == idLinked.admin {
+		t.Fatalf("admin returned as operational top: main=%+v linked=%+v", idMain, idLinked)
+	}
 	if idMain.admin == "" || idLinked.admin == "" || idMain.key == idLinked.key || idMain.worktreeKey == "" || idMain.worktreeKey == idLinked.worktreeKey {
 		t.Fatalf("linked identities merged: main=%+v linked=%+v", idMain, idLinked)
 	}
@@ -1270,7 +1390,7 @@ func TestGitWorktreeLinkedSeparation(t *testing.T) {
 		mu.Unlock()
 		reads <- root
 		branch := "main-branch"
-		if root == idLinked.worktree {
+		if root == wantLinkedTop {
 			branch = "linked-branch"
 		}
 		return GitBadge{State: gitOK, Root: root, Repo: wslive.Repo{Branch: branch}}
@@ -1310,13 +1430,13 @@ func TestGitWorktreeLinkedSeparation(t *testing.T) {
 	// of the two worktree tops.
 	mu.Lock()
 	for _, root := range readRoots {
-		if root != idMain.worktree && root != idLinked.worktree {
+		if root != wantMainTop && root != wantLinkedTop {
 			t.Errorf("read ran in %q, want a worktree top", root)
 		}
 	}
 	mu.Unlock()
 	for _, root := range probe.recorded() {
-		if root != idMain.worktree && root != idLinked.worktree {
+		if root != wantMainTop && root != wantLinkedTop {
 			t.Errorf("probe ran in %q, want a worktree top", root)
 		}
 	}

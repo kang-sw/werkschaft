@@ -429,6 +429,10 @@ func (d *Daemon) sessionPageSourceModeFor(captured *wsdevassets.Snapshot, assets
 
 func (d *Daemon) sessionPageSourceForReader(captured *wsdevassets.Snapshot, assets *dashboardAssets, replyID, theme string, pages pageReader) pageSource {
 	lang, timing := pages.lang, pages.timing
+	// One identity slot for this source's lifetime: recurring renders of a
+	// stable project reuse its resolved identity (RAM only), while a new
+	// source (stream or fragment) resolves cold off-lock once.
+	slot := &gitBadgeSlot{}
 	return pageSource{
 		timing: timing,
 		key:    pageKey{replyID: replyID, lang: lang, theme: theme, boardJSON: pages.boardJSON},
@@ -472,10 +476,12 @@ func (d *Daemon) sessionPageSourceForReader(captured *wsdevassets.Snapshot, asse
 			}
 			if d.git != nil && view.Project != "" {
 				deps = append(deps, gitDep(view.Project))
+				view.Git = slot.badge(d.git, view.Project)
+			} else {
+				view.Git = d.git.badge(view.Project)
 			}
 			pr := pageRender{row: row, ok: true, deps: deps, inputs: inputs, reads: reads}
 			view.Lang, view.Theme = lang, theme
-			view.Git = d.git.badge(view.Project)
 			pr.view = &view
 			// The snapshot's repo figures come from the session's ws-mcp;
 			// the handle reads again when they changed (follow).
