@@ -1830,6 +1830,14 @@ func TestMuxAliasHostPhysicalWireFirstReusedAndFallback(t *testing.T) {
 		`{"jsonrpc":"2.0","id":"r-recycled","method":"session/resume","params":{"sessionId":"s-first","cwd":"/w","mcpServers":[{"name":"ws"}]}}`,
 		[]string{testAliasReplyPin})
 
+	// A further recycled incarnation (another new ChildID, same
+	// reply_id) keeps the identical alias via session/new as well.
+	vpRecycledNew, lrRecycledNew := startChild("child-recycled-new", pinSession)
+	doInit(vpRecycledNew, lrRecycledNew, "i-recycled-new", false)
+	doSession(vpRecycledNew, lrRecycledNew, "n-recycled", "session/new", "s-recycled",
+		`{"jsonrpc":"2.0","id":"n-recycled","method":"session/new","params":{"cwd":"/w","mcpServers":[{"name":"ws"}]}}`,
+		[]string{testAliasReplyPin})
+
 	// Distinct reply_id on a reused-host child, via session/resume.
 	vpAlpha, lrAlpha := startChild("child-alpha", json.RawMessage(`{"reply_id":"reply-alpha"}`))
 	doInit(vpAlpha, lrAlpha, "i-alpha", false)
