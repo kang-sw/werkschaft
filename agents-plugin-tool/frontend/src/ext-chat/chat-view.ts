@@ -61,6 +61,18 @@ export class Composer {
   updateFiles():void { this.filesRow.replaceChildren(...this.files.map((file,i)=>button(file.name+' ×',()=>{this.files.splice(i,1);this.updateFiles();this.text.dispatchEvent(new Event('input'));},'ec-attachment'))); }
   quote(m:Message):void {this.reply=m.ext_msg_id;this.context.replaceChildren(el('span','',unescapeText(m.plain_fallback || m.text_md)),button(tr("js.extchat.close"),()=>{this.reply='';this.context.hidden=true;}));this.context.hidden=false;this.text.focus();}
   mailReply(m:Message):void {this.metaInputs.get('subject')!.value=m.mail_meta?.subject || '';this.metaInputs.get('to')!.value=m.sender_ext_id;this.metaInputs.get('in_reply_to')!.value=m.ext_msg_id;this.text.focus();}
+  // Same-document remount only: reinstall a captured draft verbatim. The
+  // quoted-reply label is carried separately because the quoted message may
+  // not be loaded yet; focus is never taken.
+  restoreDraft(text:string,files:File[],reply:string,replyText:string,broadcast:boolean,meta:Readonly<Record<string,string>>):void {
+    this.text.value=text;this.files=[...files];this.reply=reply;this.broadcast=broadcast;
+    for(const [key,input] of this.metaInputs)input.value=meta[key] ?? '';
+    this.updateFiles();
+    if(reply){this.context.replaceChildren(el('span','',replyText),button(tr("js.extchat.close"),()=>{this.reply='';this.context.hidden=true;}));this.context.hidden=false;}
+    else{this.context.hidden=true;this.context.replaceChildren();}
+    const box=this.host.querySelector('input[type=checkbox]') as HTMLInputElement|null;if(box)box.checked=broadcast;
+    this.text.dispatchEvent(new Event('input'));
+  }
 }
 export interface Attempt {payload:SendPayload;files:File[];retryAt:number;error:string}
 export interface RoomOptions { api:ChatAPI; plugin:string; workspace:string; room:Conversation; caps:ReadonlySet<string>; limits:Limits; ctx:RenderContext; thread?:string; mail?:boolean; submitTo?(text:string,files:File[],meta?:MailMeta):Promise<void>; sent?(m:Message):void; selected?():void; settled?():void; relocate?(source:RoomPane,m:Message,attempt?:Attempt):Promise<void> }
@@ -74,6 +86,9 @@ export class RoomPane {
   readonly threadHost=el('aside','ec-thread ec-detail'); readonly preferences=el('div','ec-room-prefs'); readonly header=el('header','ec-room-header');
   // Closed threads that still hold a draft or an undelivered send, by root id.
   readonly threads=new Map<string,RoomPane>(); readonly scroll=new ScrollMemory(); readonly retries=new Map<string,HTMLButtonElement>();
+  // Scroll tops from a remount snapshot, applied once the first load renders
+  // (the element is too short before that for a scroll offset to stick).
+  pendingScroll:number[]|null=null;
   suspended=false; renderPending=false; retryTimer=0;
   constructor(options:RoomOptions,active=true) {
     this.suspended=!active;this.options=options;const {room,caps,limits,api}=options;this.cursor=new ReadCursor(room.local_last_read_ts_ms,room.local_last_read_ext_msg_id);this.initialCursor=this.cursor.ts;this.initialCursorID=this.cursor.id;
@@ -162,7 +177,9 @@ export class RoomPane {
       this.rows=mergeMessages(retained,messages);
       this.hasOlder=page.has_more_older || (caps.has('sync_backfill') && !this.backfillExhausted);this.older.hidden=!this.hasOlder;
       const firstLoad=!this.list.nodes.size;this.render();
-      if(older)this.timeline.scrollTop+=this.timeline.scrollHeight-beforeHeight;else if(firstLoad)this.timeline.scrollTop=this.timeline.scrollHeight;
+      if(older)this.timeline.scrollTop+=this.timeline.scrollHeight-beforeHeight;
+      else if(this.pendingScroll){const tops=this.pendingScroll;this.pendingScroll=null;const hosts=this.scrollers();tops.forEach((top,i)=>{const host=hosts[i];if(host)host.scrollTop=top;});}
+      else if(firstLoad)this.timeline.scrollTop=this.timeline.scrollHeight;
       this.settle();if(settled)this.options.settled?.();
     }catch(e){if(!this.disposed && this.generation.current(gen))report(e,this.error);}finally{if(older)this.loadingOlder=false;}
   }
