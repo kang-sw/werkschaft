@@ -471,7 +471,14 @@
       }
     },
     "261222-feat-pre-router-observability-and-gate-cleanup": {
-      "registered_at": "2026-12-22T14:46:11Z"
+      "registered_at": "2026-12-22T14:46:11Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-22T15:18:28Z"
+      }
     },
     "261222-feat-reviewer-guard-cost-and-silent-failure-rubric": {
       "registered_at": "2026-12-22T14:45:06Z",
