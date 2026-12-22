@@ -1,0 +1,440 @@
+---
+title: "v0.56.1 AGY MCP 별칭 고정(Boundary 4) 및 AGY 멀티플렉싱 기본값 활성화"
+related:
+  261222-feat-v056-codex-mux-default-on: prerequisite
+---
+
+# v0.56.1 AGY MCP Alias Stability (Boundary 4) and AGY Multiplexer Default-ON
+
+## Background
+
+Dogfood `#254`: an AGY conversation hosted through the shared `acpshard`
+multiplexer loses its stable MCP identity. The downstream `ws` MCP server is
+registered under the literal name `"ws"`, but a shared `agy acp` child serving
+multiple conversations disambiguates duplicate names, so the effective alias
+rotates to a `ws_<8hex>` form after an idle recycle or `session/resume`. The
+downstream contract expects `"ws"`, so the alias must be made deterministic
+per conversation and translated at the shard boundary instead of leaking the
+child-local disambiguator to callers.
+
+Separately, `agy.acp_multiplexer` still ships disabled by default. The live
+probe evidence below shows the AGY alias behaviour is now understood and
+fixable, so this `v0.56.1` patch fixes `#254` (Boundary 4) and then flips the
+AGY multiplexer default to `true` — in that order, behind a strict 2-phase
+gate. Codex already flipped in `v0.56.0` (see Decisions); Pi SDK multiplexing
+has no user toggle and is already unconditional; Claude CLI 2.1.346 stays 1:1
+per session with 15-minute idle parking and is out of scope.
+
+### Verified plumbing finding (seam check, re-verified on `7c463e60a070`)
+
+`SpawnSpec.Session` already carries the persistent conversation identity into
+`acpshard.Host.Start` — no new durable field in `LaunchSpec` or
+`SpawnSpec` is needed:
+
+- `agents-plugin-tool/internal/wsagent/holder.go:121-134` defines
+  `holderSession` with `ReplyID` (`json:"reply_id"`, line 125);
+  `holder.go:262,266-267` marshals `h.session` into
+  `wsholder.LaunchSpec{Session: raw, ...}`. Lead/worker holder sessions are
+  built with that `ReplyID` at
+  `agents-plugin-tool/internal/wsagent/runner_lead_start.go:119` and
+  `agents-plugin-tool/internal/wsagent/runner_process.go:543`.
+- `agents-plugin-tool/internal/holderhub/core_shards.go:234-238` forwards
+  `Session: spec.Session` into `core.ShardLaunchOptions`.
+- `agents-plugin-tool/internal/wsholdergo/tenant_registry.go:301-312`
+  (`reserveTenantChildLocked`) stores the launch `Session` on the reserved
+  child (`c.session = append(json.RawMessage(nil), o.Session...)`, line 312).
+- `agents-plugin-tool/internal/wsholdergo/child.go:213-220` restores it at
+  spawn (`raw.Session = c.session` when `c.shardLaunch != nil`, line 217), and
+  `child.go:330-331` passes the normalized `SpawnSpec` — including
+  `Session` (`internal/wsholdergo/types.go:258-263`, field at line 263) — to
+  `Starter.Start`, i.e. `acpshard.Host.Start` at
+  `agents-plugin-tool/internal/acpshard/host.go:125`.
+- Gap to close in Phase 1 only: `normalizeHostSpec`
+  (`host.go:1011-1077`) builds a host-only copy (`host.go:1068-1075`) that
+  drops `Session`, and `Host.Start` calls `h.router.ensureChild(spec.ChildID)`
+  with the child id alone (`host.go:180` and `host.go:236`). Phase 1 therefore
+  parses `reply_id` out of the incoming `spec.Session` in `Host.Start`
+  BEFORE `normalizeHostSpec(spec, ...)` runs at `host.go:144`, and threads it
+  into `childState` — no `LaunchSpec`/`SpawnSpec` schema change.
+
+### Verified live-probe finding (Boundary 4, recorded 2026-12-22)
+
+Empirical probes on `agy 1.6.1` (recorded in the superseded pre-`v0.56.0`
+draft of this work):
+
+- Probe 1 confirmed duplicate `"ws"` triggers AGY's `_<8hex>`
+  disambiguator.
+- Probe 2 confirmed unique deterministic `"ws_<8hex>"` names are preserved
+  verbatim.
+- Probe 3 confirmed `session/resume` in a fresh recycled `agy acp` process
+  (new loopback port, new bearer token) preserved `"ws_11223344"` 100%
+  verbatim.
+
+### Verified locale count (seam check, re-verified on `7c463e60a070`)
+
+All 11 locale tables under `agents-plugin-tool/internal/wsi18n/tables/`
+(`de.json`, `en.json`, `es.json`, `fr.json`, `it.json`, `ja.json`, `ko.json`,
+`pt-BR.json`, `ru.json`, `zh-Hans.json`, `zh-Hant.json`) carry
+`js.settings.key.agy.acp_multiplexer.description` at line 4593, currently
+with neutral wording (no enabled-by-default / opt-out text). The Codex
+precedent after `v0.56.0` is
+`js.settings.key.codex.app_server_multiplexer.description` at
+`en.json:8541` ("Read at launch; enabled by default. Set false to disable.
+…") — the AGY wording in Phase 2 mirrors that pattern.
+
+## Decisions
+
+- `(6497)` (revised 2026-12-22 10:57 KST) & `(6572)=a` (2026-12-22
+  18:59 KST) [provenance]: Codex default-ON shipped in `v0.56.0`
+  (`261222-feat-v056-codex-mux-default-on`, `.done/`, consuming
+  `(6518)`/`(6519)`/`(6528)`); AGY Boundary 4 + AGY default-ON were deferred
+  to `v0.56.1` in a refreshed AGY-only ticket. This ticket is that refresh:
+  the superseded prior draft's Codex half (Phase-2 Codex flip) and its reused
+  decision IDs `(6518)`/`(6519)` are discarded entirely — no Codex work
+  remains here, and no decision in this ticket reuses those IDs.
+  - Rejected: carrying the prior combined Codex+AGY draft forward unchanged;
+    `(6497)=b` (ship Codex only in `v0.56.0` inside the combined ticket
+    without an AGY-only follow-up — superseded by the deferral above);
+    `(6497)=c` (flip both ON in `v0.56.0` without fixing `#254`).
+- `(6573)=ok` [announced]: Create a standalone `v0.56.1` AGY-only **T0**
+  patch ticket within the existing `0.56` T3 boundary. Update
+  `ai-docs/manuals/release-compatibility.md` Row 63 (`:225`) AGY entry to
+  reflect default-ON in `v0.56.1`: an explicit stored `false` is still
+  honored, and only unset defaults flip to `true`.
+  - T0 compatibility rationale (source-backed): the flip changes only the
+    unset/builtin default — the built-in `"false"` at
+    `agents-plugin-tool/internal/wsagent/agy_watchdog.go:159` and the
+    `readBool(..., false)` fallback at `agy_watchdog.go:178`, plus the
+    manifest `"default": false` at
+    `agents-plugin-wsflow/agy-config-manifest.json:46` — while an explicit
+    `false` at project/repo/global scope keeps winning under the existing
+    `project > repo > global > builtin` precedence (Codex precedent:
+    `ai-docs/manuals/ws-mcp.md:2927-2930`). Every guardrail below is
+    preserved verbatim, so no caller-visible contract changes for sessions
+    that store an explicit value: non-sharded AGY never enters `acpshard`
+    (`agyShardEligible`,
+    `agents-plugin-tool/internal/wsagent/agy_shard.go:25-41`); the
+    `http2debug`/custom-env bypass stays (`agy_shard.go:29-40` eligibility,
+    `agyEnvHasHTTP2Debug` at `agy_shard.go:43-58`, and the shared-host
+    rejection at `acpshard/host.go:1054-1055`); the stall log check stays
+    disabled on shared shards (`agy_watchdog.go:216`,
+    `silenceTimerEnabled` requires `!c.isShardHolder()`); legacy
+    `ws_<8hex>` / `mcp_ws_<8hex>_*` transcript tolerance stays intact
+    (`agents-plugin-tool/internal/wsagent/agy_dialect.go:303-324`,
+    `agents-plugin-tool/internal/wsdashboard/page_format.go:234-257`);
+    Claude and Pi are untouched, and Codex's shipped default wiring
+    (`exec_cutover.go:234` builtin `"true"`) is not modified.
+  - Rejected: a separate T3 minor-boundary change for the AGY flip;
+    flipping the default without updating Row 63.
+- `(6574)=ok` [technical]:
+  - **Boundary 4 deterministic alias & bidirectional rewrite:** Derive the
+    deterministic alias inside `acpshard` as
+    `ws_<8hex> = "ws_" + hex(SHA-256("ws-acp-mcp-alias-v1:" + reply_id)[:4])`.
+    Parse `reply_id` from `SpawnSpec.Session` in `Host.Start` BEFORE
+    `normalizeHostSpec` (`host.go:144`), seed `childState`
+    (`agents-plugin-tool/internal/acpshard/router.go:53-57`), and ensure
+    every router-internal `ensureChild` call (`router.go:253,291,304,327,359`)
+    preserves the seeded alias without clobbering it — only the `Host.Start`
+    seeding path (`host.go:180,236`) may set it. When `reply_id` is
+    empty/missing/unparseable, derive a per-child unique fallback keyed on
+    `ChildID` instead: the shared literal `"ws"` (or any constant alias) is
+    NEVER forwarded to a shared `agy acp` host. The fallback's rotation on
+    `ChildID` recycle and the accepted 32-bit suffix collision margin
+    across a single slot's concurrent child count are documented in code
+    and pinned by tests. Rewrite outbound `session/new` and
+    `session/resume` `params.mcpServers` entries named `"ws"` to the child's
+    deterministic `ws_<8hex>` in `router.fromChildRequest`
+    (`router.go:187-277`; note the line is marshaled at
+    `router.go:246-248`, before `ensureChild` at `:253`, so the rewrite must
+    happen before marshaling), and transparently rewrite inbound permission
+    requests (`params` `ServerName` in `router.fromHostRequest`,
+    `router.go:403-443`) and notifications (`mcp_ws_<8hex>_*` tool names in
+    `router.fromHostNotification`, `router.go:446-456`) back to `"ws"` /
+    `mcp_ws_*`. Reserve `^ws_[0-9a-f]{8}$` in `Profile.validate`
+    (`agents-plugin-tool/internal/wsagent/profile.go:249`, MCP loop at
+    `:279-285`, alongside the existing `ReservedMCPServer = "ws"` rejection
+    at `:283-285` and `serverNamePattern` at `:64`) so user MCP server names
+    cannot collide with derived aliases.
+    - Rejected: ephemeral `ChildID`/`SessionID`/bearer-token alias keys as
+      the primary derivation (they do not survive recycle/resume/restart —
+      `ChildID` is only the empty-`reply_id` fallback key, above);
+      manifest-only default flip without the runtime watchdog flip (the
+      manifest is not the runtime authority: `agy_watchdog.go:159,178`
+      hardcoded fallbacks would keep unset resolving to `false`).
+  - **11-locale settings descriptions & digest:** Add enabled-by-default
+    and explicit-`false` opt-out wording (mirroring the Codex precedent at
+    `en.json:8541`) to all 11 locale AGY multiplexer descriptions
+    (`agents-plugin-tool/internal/wsi18n/tables/*.json:4593`), the
+    `agents-plugin-wsflow/agy-config-manifest.json:47` description, and
+    refresh `agents-plugin-tool/internal/mcp/testdata/settings-description-digests.json`
+    (AGY entry at line 2; enforced by
+    `TestSettingsDescriptionsMatchTheLocaleReviewFixture` in
+    `agents-plugin-tool/internal/mcp/settings_description_digest_test.go:58`).
+    - Rejected: leaving the AGY descriptions neutral without
+      default/opt-out wording (users could not discover the explicit-
+      `false` opt-out from the settings surface).
+  - **AGY-only flip sites:** Flip only AGY-owned default sites —
+    `agy_watchdog.go:159` builtin `"false" -> "true"` and `:178` `readBool`
+    fallback `false -> true`;
+    `agents-plugin-wsflow/agy-config-manifest.json:46` `"default": true`;
+    the `wsconfig/scope.go:308-312` comment (from "(default false,
+    dedicated process per session)" to enabled-by-default with project >
+    repo > global > builtin precedence, mirroring the Codex comment at
+    `scope.go:314-317`); `config_manifest_parity_test.go` AGY pin
+    (`TestShippedAgyStallCutoffConfig`, `:131-140`, `"agy.acp_multiplexer": false`
+    at `:139`); `agy_shard_test.go` unset-default case
+    (`:416-426`); and new explicit-`false` / unset-`true` runtime tests.
+    Docs: `ai-docs/manuals/ws-mcp.md:2927-2932` and `:4104-4108` (keep the
+    explicit-disable recovery guidance) plus Row 63
+    (`release-compatibility.md:225`). Do NOT touch Codex's shipped
+    `rolloutResolver` builtin (`exec_cutover.go:221-234`, `"true"` at
+    `:234`).
+  - **Expanded live verification:** Extend the live tests
+    (`agents-plugin-tool/internal/acpshard/live_test.go`
+    `TestMuxLiveIsolation` at `:372`;
+    `agents-plugin-tool/internal/acpshard/lead_live_test.go`
+    `TestMuxLiveHostedLeads` at `:399`) and the recovery coverage
+    (`agents-plugin-tool/internal/wsagent/agy_shard_recovery_test.go`
+    `TestAgyShardRestartMCPRestorationForHeldWorker` at `:367`) to assert
+    the EXACT deterministic derived alias — not merely any `ws_<8hex>`
+    (the current weak allowlist is `isAllowedLeadMCPServerName` at
+    `lead_live_test.go:126-140`) — across idle recycle+resume,
+    daemon-restart/holder-handoff rejoin, AND a `tools/call` round-trip
+    (reproducing/guarding the stale cached tool-prefix bug observed in
+    live `whiteboard-executor` sessions; cf. the existing `tools/call`
+    count assertion at `lead_live_test.go:732-733`).
+- `(6575)=a` [policy]: Single `v0.56.1` ticket with a strict **2-phase
+  gate**:
+  - **Phase 1:** Implement and verify Boundary 4 (deterministic `reply_id`
+    MCP alias derivation, bidirectional outbound/inbound rewriting,
+    `Profile.validate` `^ws_[0-9a-f]{8}$` reservation, unit tests + expanded
+    live tests covering recycle+resume, daemon-restart/holder-handoff
+    rejoin, and `tools/call` round-trip) while the AGY default remains
+    `false`.
+  - **Phase 2 (gated on Phase 1 passing):** Flip the AGY multiplexer
+    default to `true`, enforce `session`-scope exclusion (`(6576)=a`),
+    update 11-locale i18n/manifest/digest/docs/Row 63/tests, and verify
+    full unit + parity + live tests (followed by Office/Home canary
+    verification after merge).
+  - Rejected `(6575)=b`: Splitting Phase 1 and Phase 2 into two separate
+    tickets.
+- `(6576)=a` [policy]: Exclude `session` scope for
+  `agy.acp_multiplexer` — align the runtime precedence to
+  `project > repo > global > builtin` (matching Codex `(6528)` in
+  `codex_shard.go:21-26`, where `GetBool("", ...)` at `:26` deliberately
+  supplies an empty session key, and the existing dashboard settings UI
+  `noSession` contract at
+  `agents-plugin-tool/internal/mcp/dashboard_settings_config.go:398-409`,
+  which already lists `agy.acp_multiplexer` at `:405-407` and Codex at
+  `:408-409`). This fixes the current mismatch where `agy_watchdog.go:162`
+  reads `bools.Get(c.rec.WSKey, ...)` (session-keyed) for the multiplexer:
+  the multiplexer lookup must use the empty session key instead. Pin with
+  unit tests proving a session-scoped value is ignored while
+  `project`/`repo`/`global` `false` overrides builtin `true`, and update
+  `scope.go:308-312` / `ws-mcp.md` (the `:4104-4108` recovery guidance
+  already says project/repo/global) / Row 63 accordingly.
+  - Rejected `(6576)=b`: Keeping session-level override for AGY and
+    modifying the dashboard settings UI read-limits (that would diverge
+    AGY from the shipped Codex `(6528)` contract and the existing
+    `noSession` UI limits).
+
+## Constraints
+
+Matching manuals from `AGENTS.md` Implementation Conventions
+(`AGENTS.md:193-205`), copied per paths covering this change — read each
+before editing files under its paths:
+
+- `agents-plugin-tool/`, `agents-plugin-wsflow/` →
+  `ai-docs/manuals/shipped-surface-boundary.md`
+- `agents-plugin-wsflow/` → `ai-docs/manuals/wsflow-mirroring.md`
+  (`agy-config-manifest.json` must stay in sync with the tool-side defaults)
+- `agents-plugin-tool/internal/mcp/` → `ai-docs/manuals/ws-mcp.md`
+  (settings catalog / dashboard settings config / parity & digest tests)
+- `agents-plugin-tool/internal/` → `ai-docs/manuals/release-compatibility.md`
+  (Row 63, `(6573)=ok` T0 framing)
+- `agents-plugin-tool/` → `ai-docs/manuals/performance.md` (the shared shard
+  must not add a per-conversation process)
+- `agents-plugin-tool/` → `ai-docs/manuals/testing.md` (unified wait
+  criteria: `wstestutil.Wait*` positive waits; no new raw sleeps/timeouts —
+  see Phases verification)
+- `agents-plugin-wsflow/agy-config-manifest.json` →
+  `ai-docs/manuals/config-settings-ui.md` (catalog, registry, manifest, and
+  descriptions move together)
+
+Not matching (no edits under their paths in this ticket):
+`ai-docs/manuals/dashboard-style.md`, `ai-docs/manuals/frontend-authoring.md`,
+`ai-docs/manuals/live-ui-workflow.md` (no dashboard/whiteboard asset or
+frontend edits — `page_format.go` tolerance is preserved untouched), and
+`ai-docs/manuals/skill-authoring.md` (no skills/conventions edits).
+
+Explicit invariants:
+
+- Non-sharded AGY (`agyShardEligible == false`, `--process-per-session`
+  dedicated launch) NEVER enters `acpshard` and keeps literal `"ws"`
+  unchanged (`agy_shard.go:25-41`; dedicated argv asserted at
+  `agy_shard_test.go:424`).
+- Explicit `false` overrides at `project`/`repo`/`global` scope MUST keep
+  disabling `agy.acp_multiplexer` after the flip; `session` scope is
+  excluded per `(6576)=a` for both the enabling and disabling direction.
+- The deterministic derivation is exactly
+  `"ws_" + hex(SHA-256("ws-acp-mcp-alias-v1:" + reply_id)[:4])` (lowercase
+  hex, 8 chars, matching `^ws_[0-9a-f]{8}$`); inbound rewriting accepts
+  only that exact derived alias for the routed child.
+- Codex's shipped wiring is untouched: `rolloutResolver` builtin
+  (`exec_cutover.go:234`), the Codex `>= 0.177.1` version gate
+  (`codex_shard_version.go:22`, `codexShardMinimum = "0.177.1"`) with
+  dedicated-process fallback, and Codex locale wording.
+- Legacy transcript tolerance remains intact: `agy_dialect.go:303-324`
+  (`agyMCPToolNameMatches`) and `page_format.go:234-257`
+  (`agyMCPToolSuffix`) are not modified.
+- Claude and Pi are untouched. Phase 1 must not change any default; the
+  flip lands only in gated Phase 2.
+- Never hardcode remote exec profile names or machine-local paths in
+  tracked files; run heavy verification through the project's standard
+  remote-build lane.
+
+## Phases
+
+### Phase 1: AGY Boundary 4 deterministic per-conversation MCP alias (`#254`)
+
+Implement the alias only, while the AGY default remains `false`. Phase 2
+depends on this phase's `### Result` and its live verification passing,
+so the `agy.acp_multiplexer=true` default never ships against the
+rotating-alias bug.
+
+- Plumb the persistent `reply_id` (verified `SpawnSpec.Session` /
+  `LaunchSpec` path in Background above) into `acpshard.Host.Start` ->
+  `childState` (`router.go:53-57`). Parse `reply_id` from the incoming
+  `spec.Session` JSON in `Host.Start` BEFORE `normalizeHostSpec` discards
+  it (`host.go:144` calls it; `host.go:1068-1075` builds the host-only copy
+  without `Session`), seed the derived alias on the child state at both
+  `ensureChild` sites (`host.go:180`, `host.go:236`), and store no schema
+  change in `LaunchSpec`/`SpawnSpec`.
+- Router-internal `ensureChild` calls (`router.go:253,291,304,327,359`)
+  MUST preserve an already-derived alias on `childState` rather than
+  overwriting or clearing it; only the `Host.Start` seeding path may set
+  the alias for a child.
+- Derive deterministic `ws_<8hex>` as
+  `"ws_" + hex(sha256("ws-acp-mcp-alias-v1:" + replyID)[:4])` per
+  `(6574)=ok`. Handle missing/empty/unparseable `replyID` without
+  colliding across children: never forward the shared literal `"ws"` or a
+  constant alias to a shared host; use a per-child-unique derivation keyed
+  on `ChildID`, document its rotation on `ChildID` recycle and the
+  accepted 32-bit collision margin for one slot's concurrent children,
+  and pin the non-collision behaviour in tests.
+- Outbound rewrite in `router.fromChildRequest` (`router.go:187-277`):
+  rewrite the `params.mcpServers` entry named `"ws"` to the child's
+  deterministic `ws_<8hex>` for both `session/new` (`router.go:204-215`)
+  and `session/resume` (`router.go:216-234`), before the request line is
+  marshaled (`router.go:246-248`). Other MCP server entries pass through
+  unchanged.
+- Inbound rewrite in `router.fromHostRequest` (`router.go:403-443`):
+  rewrite `params.ServerName` equal to the routed child's derived alias
+  back to `"ws"` (`session/request_permission` arrives with the derived
+  name; the child session expects `"ws"`). In
+  `router.fromHostNotification` (`router.go:446-456`): rewrite
+  `mcp_ws_<8hex>_*` tool names back to `mcp_ws_*` before routing the line
+  to the child (today the trimmed line is cloned verbatim at `:455`).
+- Reserve `^ws_[0-9a-f]{8}$` in `Profile.validate`
+  (`agents-plugin-tool/internal/wsagent/profile.go:279-285`): reject any
+  `mcp_servers` name matching the reserved pattern, next to the existing
+  `ReservedMCPServer` (`"ws"`, `profile.go:56`) rejection at `:283-285`.
+- Unit tests (`agents-plugin-tool/internal/acpshard/router_test.go`,
+  `mux_test.go`, `host_test.go`,
+  `agents-plugin-tool/internal/wsagent/profile_test.go` — existing
+  reserved-server case at `:110`) covering: deterministic derivation from
+  the same `reply_id` across two child incarnations, distinct aliases
+  for distinct `reply_id`s, missing/empty-`reply_id` non-collision
+  (fallback keyed on `ChildID`, never literal `"ws"`), `ensureChild`
+  preservation across router-internal calls, outbound rewrite for both
+  `session/new` and `session/resume`, inbound rewrite for permission
+  requests and notifications, and `Profile.validate` rejection of
+  `ws_<8hex>`-shaped names. New/modified tests follow
+  `ai-docs/manuals/testing.md` unified wait criteria
+  (`wstestutil.Wait`/`WaitSignal`/`WaitContext`; no new `time.Sleep`/
+  `time.After`/per-test timeout literals).
+- Extend live coverage (`acpshard/live_test.go` `TestMuxLiveIsolation`
+  `:372`, `acpshard/lead_live_test.go` `TestMuxLiveHostedLeads` `:399`,
+  and `wsagent/agy_shard_recovery_test.go`
+  `TestAgyShardRestartMCPRestorationForHeldWorker` `:367`) to assert the
+  EXACT deterministic alias for the conversation's `reply_id` — replacing
+  the any-`ws_<8hex>` allowlist (`lead_live_test.go:126-140`) for these
+  paths — across idle recycle+resume, daemon-restart/holder-handoff
+  rejoin, AND a `tools/call` round-trip (the stale cached tool-prefix
+  guard; cf. `lead_live_test.go:732-733`).
+- Verification boundary (Phase 1, default still `false`):
+  `cd agents-plugin-tool && go test ./internal/acpshard/...` plus
+  focused `go test ./internal/wsagent/ -run 'TestProfile|TestAgyShard' -count=1`,
+  and the env-gated live probes where the harness supports them
+  (`WS_ACP_SHARD_LIVE_AGY`/`WS_ACP_SHARD_LIVE_SLOT` per
+  `live_test.go:23-27`; `WS_ACP_SHARD_LIVE_LEADS=1` additionally for
+  `lead_live_test.go`):
+  `go test ./internal/acpshard/ -run 'TestMuxLiveIsolation|TestMuxLiveHostedLeads' -count=1`.
+  Run heavy jobs through the project's standard remote-build lane;
+  do not name machine-local profiles in tracked files.
+
+### Phase 2: Flip `agy.acp_multiplexer` default to `true` + session-scope exclusion, i18n, and docs
+
+Depends on Phase 1's `### Result`. Manifest-only flips are runtime
+no-ops, so every AGY runtime default site below must move together with
+its manifest/registry entry. Codex sites are NOT touched.
+
+- AGY runtime default: `agy_watchdog.go:159` builtin `"false" -> "true"`
+  and `agy_watchdog.go:178` `readBool(wsconfig.ItemAgyACPMultiplexer, false -> true)`.
+  Keep the error/invalid-value behaviour of `readBool` (`:161-173`)
+  otherwise unchanged.
+- Session-scope exclusion (`(6576)=a`): the multiplexer lookup uses the
+  empty session key (`GetBool("", ...)` precedent,
+  `codex_shard.go:26`) instead of `bools.Get(c.rec.WSKey, ...)` at
+  `agy_watchdog.go:162` for this item, so precedence is
+  `project > repo > global > builtin`. Other `readBool` items keep their
+  current reads. Tests prove: a session-scoped `agy.acp_multiplexer`
+  value is ignored (both `true` and `false` at session scope do not
+  override the builtin), while `project`/`repo`/`global` explicit `false`
+  disables against builtin `true`, and unset resolves to `true`.
+- AGY manifest & comment: flip
+  `agents-plugin-wsflow/agy-config-manifest.json:46` to
+  `"default": true` and update its `:47` description with
+  enabled-by-default + explicit-`false` opt-out wording;
+  update `agents-plugin-tool/internal/wsconfig/scope.go:308-312` comment
+  to enabled-by-default with `project > repo > global > builtin`
+  precedence and session overrides intentionally unsupported (mirroring
+  Codex at `scope.go:314-317`; note AGY has no `RegisterDefaultScope`
+  call today — do not add one unless a test proves it required).
+- i18n: add enabled-by-default / explicit-`false` opt-out wording to
+  `js.settings.key.agy.acp_multiplexer.description` in all 11
+  `agents-plugin-tool/internal/wsi18n/tables/*.json` files (line 4593
+  each), mirroring the Codex precedent (`en.json:8541`: "Read at launch;
+  enabled by default. Set false to disable."). Keep each locale's
+  existing bypass/stall sentences intact apart from the default wording.
+- Digest: refresh
+  `agents-plugin-tool/internal/mcp/testdata/settings-description-digests.json`
+  (AGY multiplexer entry at line 2) so
+  `TestSettingsDescriptionsMatchTheLocaleReviewFixture`
+  (`settings_description_digest_test.go:58`) passes against the new
+  manifest + locale descriptions.
+- Docs: update `ai-docs/manuals/ws-mcp.md:2927-2932` (`agy.acp_multiplexer`
+  defaults to `true` in `v0.56.1`, requires the Phase 1 alias fix,
+  precedence/exclusion aligned with Codex; custom-env/unset-ACP bypasses
+  preserved) and keep the recovery explicit-disable guidance at
+  `ws-mcp.md:4104-4108` (setting `agy.acp_multiplexer=false` at
+  project/repo/global); update `ai-docs/manuals/release-compatibility.md`
+  Row 63 (`:225`) AGY entry per `(6573)=ok`.
+- Tests: flip the false-default pins —
+  `config_manifest_parity_test.go:131-140`
+  (`TestShippedAgyStallCutoffConfig`, pin at `:139`),
+  `agy_shard_test.go:416-426` (unset-default subtest) — and add
+  explicit-`false` (project/repo/global) -> disabled AND unset -> enabled
+  runtime tests, plus the `(6576)=a` session-ignored tests above. Do not
+  modify Codex default tests or `exec_cutover.go:234`.
+- Verification (Phase 2): `cd agents-plugin-tool && go test
+  ./internal/acpshard/... ./internal/wsagent/... ./internal/mcp/...
+  ./internal/wsi18n/... ./internal/wsconfig/... -count=1`, including
+  `TestShippedAgyStallCutoffConfig`,
+  `TestSettingsDescriptionsMatchTheLocaleReviewFixture`, and the parity
+  suite; re-run the Phase 1 live probes
+  (`TestMuxLiveIsolation|TestMuxLiveHostedLeads`) against the flipped
+  default, then Office/Home canary verification after merge. All
+  new/modified tests follow `ai-docs/manuals/testing.md` unified wait
+  criteria; heavy runs go through the project's standard remote-build
+  lane without naming machine-local profiles in tracked files.
