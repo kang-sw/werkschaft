@@ -54,6 +54,22 @@ keeps its `wbupdate-reply-jump` / `re:` chip controls.
   `re:` chip). Rejected: `(6501)=b` (making the paired header inert on click).
 - `(6502)` (policy, confirmed `a`): Target `v0.56.1` (land on `develop` after
   the `v0.56.0` cut; does not block `v0.56.0`).
+- `(6506)` (announced, confirmed `ok`): T0 compatibility (conversation-pane
+  UI/markup only; no MCP, store, or wire-format change) and standalone `todo/`
+  ticket placement under `261222-feat-convo-wbupdate-pair-no-collapse`
+  (v0.56.1 scope). Citation: `AGENTS.md` Compatibility Tiers (T0 transparent)
+  & `ai-docs/manuals/release-compatibility.md`; standalone ticket required by
+  `AGENTS.md` Surgical-only Delegation Gate (`>2` files, observable behavior
+  change + contract test updates).
+- `(6507)` (technical, confirmed `ok`): Render `wbupdate-pair-bar` as a
+  static non-button `<div>` without `aria-expanded`, `data-open`, or
+  `.wbupdate-pair-chev`; delete `pairToggleClick` and the `:not([data-open])`
+  hide/chevron CSS rules; wire/allow existing `effectJumpClick` to jump to
+  the panel on paired header click; update Go and Playwright reply-pair
+  contract tests. Matching the existing unpaired/no-preview static `<div>`
+  structure and reusing `effectJumpClick` eliminates dead toggle state and
+  keeps paired and unpaired card headers behaviorally identical. Rejected:
+  keeping a disabled button, and adding a separate JS jump listener.
 
 ## Constraints
 
@@ -72,22 +88,11 @@ keeps its `wbupdate-reply-jump` / `re:` chip controls.
 - Conversation-pane UI/markup only: no MCP, store, or wire-format change
   (see `(6506)`).
 
-## Open Decision Queue
-
-Last ID: (6507)
-
-- `(6506) [open] [announced] T0 compatibility (conversation-pane UI/markup only; no MCP, store, or wire-format change) and standalone todo/ ticket placement under 261222-feat-convo-wbupdate-pair-no-collapse (v0.56.1 scope).`
-  - Citation: `AGENTS.md` Compatibility Tiers (T0 transparent) &
-    `ai-docs/manuals/release-compatibility.md`; standalone ticket required by
-    `AGENTS.md` Surgical-only Delegation Gate (`>2` files, observable behavior
-    change + contract test updates).
-- `(6507) [open] [technical] Render wbupdate-pair-bar as a static non-button <div> without aria-expanded, data-open, or .wbupdate-pair-chev; delete pairToggleClick and :not([data-open]) hide/chevron CSS rules; wire/allow existing effectJumpClick to jump to the panel on paired header click; update Go and Playwright reply-pair contract tests — over keeping a disabled button or adding a separate JS jump listener — because matching the existing unpaired/no-preview static <div> structure and reusing effectJumpClick eliminates dead toggle state and keeps paired and unpaired card headers behaviorally identical.`
-
 ## Phases
 
 ### Phase 1: Remove wbupdate-pair collapse toggle, unify header click to board jump, and update tests
 
-Implement the behavior settled in `(6501)` using the mechanism proposed in
+Implement the behavior settled in `(6501)` using the mechanism settled in
 `(6507)`. Touch only these files:
 
 - `agents-plugin-tool/internal/wsdashboard/assets/dashboard-wbupdate.tmpl`
