@@ -263,6 +263,33 @@ suppress unchanged reads while `watchFresh` remains forced.
 Use the existing fake-clock / injected `after`/`now`/`probe` seams and
 `wstestutil.Wait*`; no raw sleeps.
 
+### Result (8106e419d6) - 2026-12-22
+
+The badge watcher identifies each worktree by its canonical Git admin
+directory, keeping the working directory for Git operations and the existing
+lexical `gitKey` for other caches and wake tokens. The server supplies an
+opaque SHA-256 digest in `GitBadge.WorktreeKey`. Unresolved identities get
+an empty key and no idle retention. A bounded map and list retain up to 64
+badges and read gates for ten minutes without idle workers.
+
+The initial visible session WebSocket watch now uses the ordinary gate.
+Visibility resume and explicit refresh still force reads. The review fixes
+in `2a3ce5214f` wake a returning alias with the current badge, cache identity
+per page source to avoid filesystem work on repeated hidden renders, and
+check linked worktree paths independently of the lookup helper.
+
+Verification on macOS passed 62 focused dashboard tests under `-race` plus
+`TestTestwaitRatchet` and `TestWindowsTestStaticGuards`, with zero skips or
+warnings. Coverage includes a counting Git runner with zero extra commands
+on unchanged reconnect, a WebSocket fragment switch, alias and linked
+worktree behavior, expiry, eviction, forced reads and the safety deadline.
+`go vet ./internal/wsdashboard` passed. Native Windows path variants remain
+for Windows CI. The new alias registration test now uses the shared wait
+budget (`e99bc2df82`). Its isolated race run and both static guards passed
+again after the wait change. All four full review lenses cleared the server
+repairs through `2a3ce5214f`. The integrated review will include the
+subsequent test-only wait correction.
+
 ### Phase 2: Client same-worktree SWR no-flicker
 
 Goals:
