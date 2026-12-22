@@ -89,10 +89,27 @@ type ToolCallSite struct {
 	ArgError               string
 }
 
+// InputSchema is corrective guidance for one canonical tool. Text is compact
+// JSON or the host's marshal-failure notice. Keep it out of trace summaries.
+type InputSchema struct {
+	Tool, Text string
+}
+
+// ArgumentError separates the exact catchable JS message from the diagnostic
+// used for bounded output. Wrapping the error preserves the schema on rethrow.
+type ArgumentError struct {
+	Problem string
+	Message string
+	Schema  *InputSchema
+}
+
+func (e *ArgumentError) Error() string { return e.Problem }
+
 // Diagnostic reports a pre-execution refusal on a one-based user line.
 type Diagnostic struct {
 	Line    int
 	Message string
+	Schema  *InputSchema
 }
 
 // StaticCheckFunc checks tool visibility, authorization, and literal arguments
