@@ -109,6 +109,13 @@ func (f *extChatBrowserFixture) rpc(method string, p map[string]any, out any) er
 		rec.Data["client_msg_id"] = p["client_msg_id"]
 		if meta, ok := p["mail_meta"]; ok {
 			rec.Data["mail_meta"] = meta
+			// This echo is the committed mail, so it names the files it was sent with.
+			files := []map[string]any{}
+			for _, raw := range asBrowserArray(p["attachments"]) {
+				a := raw.(map[string]any)
+				files = append(files, map[string]any{"ext_ref": "blob:" + a["blob_id"].(string), "blob_id": a["blob_id"], "filename": a["filename"], "mime": a["mime"], "size_bytes": a["size_bytes"]})
+			}
+			rec.Data["attachments"] = files
 		}
 		// An authoritative adapter echo commits before the RPC answers, exercising
 		// the real client_msg_id reconciliation and committed projector SSE path.
@@ -183,7 +190,12 @@ func (f *extChatBrowserFixture) control(w http.ResponseWriter, r *http.Request) 
 		q := r.URL.Query()
 		var ts int64
 		if ts, err = strconv.ParseInt(q.Get("ts"), 10, 64); err == nil {
-			err = f.upsert(q.Get("plugin"), extChatBrowserMessage(q.Get("plugin"), q.Get("room"), q.Get("id"), ts, q.Get("text")))
+			rec := extChatBrowserMessage(q.Get("plugin"), q.Get("room"), q.Get("id"), ts, q.Get("text"))
+			if q.Has("subject") {
+				// New mail arrives unread. Without this mark nothing would be left to read.
+				rec.Data["mail_meta"] = map[string]any{"subject": q.Get("subject"), "to": []string{"team@example.dev"}, "is_unread": true}
+			}
+			err = f.upsert(q.Get("plugin"), rec)
 		}
 	case "/availability":
 		// A service that stops and returns keeps its drawers and its cache.
@@ -238,8 +250,19 @@ func startExtChatBrowserFixture(t *testing.T) (f *extChatBrowserFixture, base, c
 	f = &extChatBrowserFixture{d: page.d, tracker: tracker, runtime: &extChatTestRuntime{snapshots: map[string]wsext.PluginSnapshot{}}, release: make(chan struct{})}
 	t.Cleanup(func() { f.releaseOnce.Do(func() { close(f.release) }) })
 	// No browser/request can observe the replacement until setup finishes. The
-	// daemon retains its original held CacheStore, projector and BlobStore.
-	f.d.extChat = wschat.NewService(f.d.extCache, f.runtime, f.d.extBlobs, wschat.Options{Publish: f.d.extChatEvents.publish})
+	// daemon retains its original held CacheStore, projector, BlobStore and mail
+	// archive. The archive's ingest hook is already on that CacheStore, so the
+	// seeded mail below is archived the way an adapter's would be.
+	if f.d.extMailArchive == nil || f.d.extMailBackfill == nil || f.d.extMailStreamErr != "" {
+		t.Fatalf("daemon has no mail runtime: archive=%v backfill=%v stream=%q", f.d.extMailArchive != nil, f.d.extMailBackfill != nil, f.d.extMailStreamErr)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if err := f.d.extMailBackfill.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.d.extChat = wschat.NewService(f.d.extCache, f.runtime, f.d.extBlobs, wschat.Options{Publish: f.d.extChatEvents.publish, MailArchive: f.d.extMailArchive})
+	f.d.extMailBackfill = wschat.NewMailBackfillRunner(f.d.extChat, f.d.extMailArchive, wschat.MailBackfillOptions{})
 	f.runtime.hook = f.rpc
 	lv1 := []string{"chat", "channels", "dm", "send"}
 	lv2 := append(append([]string{}, lv1...), "user_directory", "open_dm", "member_roster", "threads", "quoted_replies", "reactions", "edit", "delete", "attachments_in", "attachments_out", "rich_ext_tags", "presence", "typing")

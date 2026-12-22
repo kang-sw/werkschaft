@@ -149,9 +149,10 @@ function client(tab) {
     calls: (from, pattern) => frame().evaluate(({ from, source }) => window.__probe.calls.slice(from)
       .filter(call => new RegExp(source).test(call.method + ' ' + call.path)), { from, source: pattern.source }),
     // Resolves after the shared stream delivered this very message.
-    async deliver(plugin, room, id, ts) {
+    // With a subject it is unread mail.
+    async deliver(plugin, room, id, ts, mail = {}) {
       const seen = await frame().evaluate(() => window.__probe.events.length);
-      await act('message', { plugin, room, id, ts, text: 'Committed ' + id });
+      await act('message', { plugin, room, id, ts, text: 'Committed ' + id, ...mail });
       await frame().waitForFunction(({ seen, plugin }) =>
         window.__probe.events.slice(seen).some(e => e.startsWith('message.') && e.includes(plugin)), { seen, plugin });
     },
@@ -174,6 +175,46 @@ function client(tab) {
     closeReady: () => page.evaluate(() => window.wsNativeCloseReady()),
   };
   return c;
+}
+
+// The Mail view of one target. Its panes, folders and drafts replace the Chat room parts above.
+function mailbox(c, target) {
+  const $ = selector => c.root(target).locator(selector), scope = new URLSearchParams({ plugin_id: target.plugin_id, workspace_id: target.workspace_ext_id });
+  const drafts = async () => (await c.api('/api/ext/chat/mail/drafts?' + scope)).drafts || [];
+  const m = {
+    $, drafts,
+    row: id => $(`.em-tree-row-group[data-thread="${id}"] .em-mail-row-table, .em-tree-row-group[data-thread="${id}"] .em-mail-row-card`),
+    message: id => $(`.em-reader-pane .em-msg-thread-item[data-message="${id}"] .em-msg-card.expanded`),
+    async open(id) { await m.row(id).locator('.em-cell-subj-text').click(); await m.message(id).waitFor(); },
+    // Below 1280px the folders open over the list, and picking one closes them.
+    async folders() { if (await $('.em-shell').getAttribute('data-bp') !== 'wide' && !await $('.em-sidebar-scrim.open').count()) await $('.em-sidebar-toggle').click(); await $('.em-folder-row[data-folder="inbox"]').waitFor(); },
+    async folder(id) { await m.folders(); await $(`.em-folder-row[data-folder="${id}"] .em-folder-btn`).click(); },
+    // Looked up on use, because a reload replaces the frame.
+    get panel() { return $('.em-draft-composer-panel'); }, get body() { return $('.em-comp-body-area'); }, get tabs() { return $('.em-draft-tab'); },
+    field: name => $('.em-draft-composer-panel .em-comp-field').nth(['to', 'cc', 'bcc', 'subject'].indexOf(name)).locator('input'),
+    async expand() { await m.tabs.first().locator('.em-draft-tab-main').click(); await m.panel.waitFor(); await waitUntil('draft loaded', () => m.body.evaluate(n => !n.readOnly)); },
+    async minimize() { await $('.em-comp-minimize-btn').click(); await m.panel.waitFor({ state: 'hidden' }); },
+    text: async () => [await m.body.inputValue(), await m.field('subject').inputValue()],
+    async saved(check) {
+      await waitUntil('Mail draft saved', async () => { const all = await drafts(); return { ok: all.length === 1 && check(all[0]), detail: JSON.stringify(all) }; });
+      await waitUntil('Mail guard released', async () => !await c.dirty());
+    },
+  };
+  return m;
+}
+
+/** Holds matching requests at the network edge until release(). */
+async function gate(page, method, pattern) {
+  let open; const opened = new Promise(done => { open = done; }), held = [];
+  const handler = route => {
+    if (route.request().method() !== method) return route.fallback();
+    const run = opened.then(() => route.continue()); held.push(run); return run;
+  };
+  await page.route(pattern, handler);
+  return {
+    arrived: () => waitUntil(`${method} request held`, () => held.length > 0),
+    release: async () => { open(); await Promise.all(held); await page.unroute(pattern, handler); },
+  };
 }
 
 const pass = message => console.log('PASS', message);
@@ -215,7 +256,7 @@ async function exercise(browser, drawers) {
   }));
   assert.deepEqual(shape, { sheets: 1, sources: 1, duplicates: [] }, 'one sheet and one event stream for every target');
   // Capability tabs do not change what a card is.
-  await c.root(chat).locator('.ec-nav[data-tab="mail"]').click(); await c.root(chat).locator('.ec-folders').waitFor();
+  await c.root(chat).locator('.ec-nav[data-tab="mail"]').click(); await mailbox(c, chat).row('mail').waitFor();
   assert.deepEqual(await identities(), [chat, mail, second].map(c.spec));
   await c.root(chat).locator('.ec-nav[data-tab="chat"]').click(); await c.timeline(chat).waitFor();
   pass('picker, focus-existing, three simultaneous targets, one stream');
@@ -322,18 +363,24 @@ async function exercise(browser, drawers) {
   pass('hidden cards, session pages and paused frames settle no reads and do no work');
 
   // Mail settles its selected body only while that body is on screen.
-  await c.activate(mail); await c.room(mail, 'Inbox').click();
-  await c.root(mail).locator('.ec-mail-reader [data-message="mail"]').waitFor(); await c.idle();
+  const m = mailbox(c, mail), mailReads = async from => (await c.calls(from, /^POST .*mark-read$/)).filter(r => /\/conversations\/inbox\/|\/mail\//.test(r.path));
+  await c.activate(mail); await m.folder('inbox'); await m.open('mail'); await c.idle();
   await c.activate(chat); await c.idle();
   let from = await c.mark();
-  await c.deliver('lv4', 'inbox', 'mail-hidden', 2000); await c.idle();
-  assert.deepEqual(await reads(from, 'inbox'), [], 'hidden Mail settles no read');
+  await c.deliver('lv4', 'inbox', 'mail-hidden', 2000, { subject: 'Arrived while hidden' }); await c.idle();
+  assert.deepEqual(await mailReads(from), [], 'hidden Mail settles no read');
   await c.activate(mail);
-  const arrived = c.root(mail).locator('.ec-mail-row').filter({ hasText: 'Committed mail-hidden' });
-  await arrived.waitFor(); await c.idle();
-  assert.equal((await reads(from, 'inbox')).some(r => r.body.includes('mail-hidden')), false, 'a listed but unselected mail stays unread');
-  await arrived.click();
-  await waitUntil('selected mail body read', async () => (await reads(from, 'inbox')).some(r => r.body.includes('mail-hidden')));
+  await m.row('mail-hidden').waitFor(); await c.idle();
+  assert.deepEqual(await mailReads(from), [], 'a listed but unselected mail stays unread');
+  assert.equal(await m.row('mail-hidden').evaluate(n => n.classList.contains('unread')), true);
+  await m.open('mail-hidden');
+  await waitUntil('selected mail body read', async () => (await mailReads(from)).some(r => r.body.includes('mail-hidden')));
+  // An open composer covers the reader, so a body under it is not seen either.
+  await c.deliver('lv4', 'inbox', 'mail-covered', 2001, { subject: 'Arrived under the composer' }); await m.row('mail-covered').waitFor();
+  await m.folders(); await m.$('.em-compose-btn').click(); await m.panel.waitFor(); await waitUntil('draft loaded', () => m.body.evaluate(n => !n.readOnly)); await c.idle();
+  from = await c.mark(); await m.row('mail-covered').locator('.em-cell-subj-text').evaluate(n => n.click()); await m.message('mail-covered').waitFor({ state: 'attached' }); await c.idle();
+  assert.deepEqual(await mailReads(from), [], 'a body under the composer settles no read');
+  await m.minimize(); await waitUntil('uncovered mail body read', async () => (await mailReads(from)).some(r => r.body.includes('mail-covered')));
   pass('Mail reads follow the selected visible body');
 
   // --- container widths in one fixed viewport ----------------------------------
@@ -375,50 +422,59 @@ async function exercise(browser, drawers) {
   await c.composer(chat).fill('');
 
   await c.activate(mail);
-  const mailText = c.composer(mail), subject = c.root(mail).locator('.ec-room-slot > .ec-room [name=subject]');
-  await mailText.fill('Mail survives resizing'); await subject.fill('Width check');
-  for (const width of [640, 900, 1280]) {
+  await m.expand();
+  const written = ['Mail survives resizing', 'Width check'];
+  await m.field('to').fill('team@example.dev'); await m.field('subject').fill(written[1]); await m.body.fill(written[0]);
+  await m.saved(d => d.subject === written[1] && d.to_count === 1);
+  for (const width of [640, 900, 1280, 360]) {
     await c.width(mail, width);
-    const layout = await c.root(mail).evaluate(node => {
+    const bp = width < 720 ? 'compact' : width < 1280 ? 'medium' : 'wide', density = width < 720 ? 'compact' : width < 960 ? 'medium' : 'wide', side = width >= 1280;
+    await m.$(`.em-shell[data-bp="${bp}"][data-row-density="${density}"] .em-mail-workspace[data-layout="${side ? 'split-right' : 'split-bottom'}"]`).waitFor(); await c.idle();
+    // Both panes stay on screen at every width, and nothing scrolls sideways.
+    const layout = await c.root(mail).evaluate((node, side) => {
       const box = s => node.querySelector(s).getBoundingClientRect(), outer = node.getBoundingClientRect(), slack = 1;
-      const parts = ['.ec-folders', '.ec-mail-list', '.ec-mail-reader'].map(box);
+      const [list, reader, panel, strip] = ['.em-list-pane', '.em-reader-pane', '.em-draft-composer-panel', '.em-draft-dock'].map(box);
       return {
-        inside: parts.every(r => r.width > 0 && r.left >= outer.left - slack && r.right <= outer.right + slack),
-        ordered: parts[0].right <= parts[1].left + slack && parts[1].right <= parts[2].left + slack,
+        inside: [list, reader, panel, strip].every(r => r.width > 0 && r.height > 0 && r.left >= outer.left - slack && r.right <= outer.right + slack && r.bottom <= outer.bottom + slack),
+        ordered: side ? list.right <= reader.left + slack : list.bottom <= reader.top + slack,
+        docked: panel.bottom <= strip.top + slack,
         drill: node.querySelectorAll('.ec-back,[data-chat-pane]').length,
-        cut: [...node.querySelectorAll('.ec-mail-reader .ec-compose-text,.ec-mail-reader .ec-mail-meta')].some(n => n.getBoundingClientRect().right > box('.ec-mail-reader').right + slack),
+        sideways: ['.ec-sheet', '.em-shell', '.em-mail-workspace', '.em-list-scroll', '.em-reader-scroll', '.em-draft-composer-panel', '.em-composer-form'].filter(s => { const n = node.matches(s) ? node : node.querySelector(s); return n.scrollWidth > n.clientWidth + slack; }),
       };
-    });
-    assert.deepEqual(layout, { inside: true, ordered: true, drill: 0, cut: false }, 'Mail at ' + width);
+    }, side);
+    assert.deepEqual(layout, { inside: true, ordered: true, docked: true, drill: 0, sideways: [] }, 'Mail at ' + width);
+    assert.deepEqual(await m.text(), written, 'the draft at ' + width);
+    assert.equal(await m.$('.em-view-seg button[data-layout="split-right"]').isVisible(), side, 'side by side is offered from 1280px');
   }
-  // Below its minimum Mail scrolls sideways. The reader must be fully reachable.
-  await c.width(mail, 360);
-  const reach = await c.root(mail).locator('.ec-content').evaluate(n => {
-    n.scrollLeft = n.scrollWidth;
-    const view = n.getBoundingClientRect(), reader = n.querySelector('.ec-mail-reader').getBoundingClientRect();
-    const text = n.querySelector('.ec-mail-reader .ec-compose-text').getBoundingClientRect();
-    const result = { scrolls: n.scrollWidth > n.clientWidth, left: reader.left >= view.left - 1, right: reader.right <= view.right + 1, text: text.width > 0 && text.right <= view.right + 1 };
-    n.scrollLeft = 0; return result;
-  });
-  assert.deepEqual(reach, { scrolls: true, left: true, right: true, text: true }, 'a very narrow reader is reachable, not cut off');
-  // A trial click scrolls to the control and checks that it receives the pointer.
-  const reader = c.root(mail).locator('.ec-mail-reader');
-  for (const control of [c.room(mail, 'Sent').first(), c.root(mail).locator('.ec-mail-row').first(), await c.button(reader, 'reply'), subject, mailText,
-    reader.locator('.ec-compose-actions .ec-button').first(), reader.locator('.ec-compose-actions .ec-primary'), c.root(mail).locator('.ec-float')]) await control.click({ trial: true });
-  await c.root(mail).locator('.ec-content').evaluate(n => { n.scrollLeft = 0; });
-  assert.deepEqual([await mailText.inputValue(), await subject.inputValue()], ['Mail survives resizing', 'Width check']);
+  // Still at 360px. A trial click scrolls to the control and checks that it receives the pointer.
+  for (const control of [m.field('subject'), m.body, m.$('.em-comp-attach-btn'), m.$('.em-comp-send-btn'), m.$('.em-comp-minimize-btn'), c.root(mail).locator('.ec-float')]) await control.click({ trial: true });
+  await m.minimize();
+  for (const control of [m.$('.em-sidebar-toggle'), m.row('mail'), m.$('.em-reader-pane .em-msg-reply').first(), m.$('.em-view-seg button[data-layout="list-only"]'), m.$('.em-draft-expand-btn')]) await control.click({ trial: true });
+  await m.folders(); await m.$('.em-folder-row[data-folder="a-sent"] .em-folder-btn').click({ trial: true }); await m.$('.em-folder-row[data-folder="inbox"] .em-folder-btn').click();
+  // Another tab and another host keep the opened mail and the draft.
   await c.width(mail, 700);
+  await c.root(mail).locator('.ec-nav[data-tab="chat"]').click(); await c.timeline(mail).waitFor();
+  await c.root(mail).locator('.ec-nav[data-tab="mail"]').click(); await m.message('mail-covered').waitFor();
+  assert.equal(await frame.evaluate(spec => WsCards.floatGlobal(spec), c.spec(mail)), true); await c.floating(mail); await m.message('mail-covered').waitFor();
+  assert.equal(await frame.evaluate(spec => WsCards.dockGlobal(spec), c.spec(mail)), true); await c.docked(mail); await m.message('mail-covered').waitFor();
+  await m.expand(); assert.deepEqual(await m.text(), written, 'the draft returns with its view'); await c.idle();
   pass('Chat 360/480/640/1100 and Mail 360/640/900/1280 in a fixed viewport');
 
   // --- leave guard and native close --------------------------------------------
-  await c.activate(second);
-  assert.equal(await c.dirty(), true, 'a hidden card still guards its draft');
-  assert.equal(await c.closeReady(), false);
-  await c.activate(mail); await mailText.fill('');
-  assert.equal(await c.dirty(), true, 'Mail metadata alone is a draft');
-  await subject.fill('');
-  assert.equal(await c.dirty(), false);
-  assert.equal(await c.closeReady(), true, 'clean targets release native close');
+  // Chat drafts live in memory, so they guard as long as they exist. Mail
+  // drafts are stored, so only work the server has not acknowledged guards.
+  assert.deepEqual([await c.dirty(), await c.closeReady()], [false, true], 'a stored Mail draft holds nothing back');
+  const held = await gate(page, 'PATCH', '**/api/ext/chat/mail/drafts/*');
+  await m.field('subject').fill('Width check, edited');
+  assert.deepEqual([await c.dirty(), await c.closeReady()], [true, false], 'an edit to the Mail heading alone guards');
+  await held.arrived(); await c.activate(second);
+  assert.deepEqual([await c.dirty(), await c.closeReady()], [true, false], 'a hidden card still guards its unacknowledged edit');
+  await held.release(); await m.saved(d => d.subject === 'Width check, edited');
+  assert.equal(await c.closeReady(), true, 'an acknowledged edit releases native close');
+  await c.activate(chat); await c.composer(chat).fill('Unsent'); await c.activate(second);
+  assert.deepEqual([await c.dirty(), await c.closeReady()], [true, false], 'a hidden card still guards its Chat draft');
+  await c.activate(chat); await c.composer(chat).fill('');
+  assert.deepEqual([await c.dirty(), await c.closeReady()], [false, true], 'clean targets release native close');
   await c.activate(chat); await c.composer(chat).fill(secret);
   await c.handle(second).click(); await c.docked(second);
   const stored = async () => {
@@ -433,7 +489,7 @@ async function exercise(browser, drawers) {
   assert.equal(page.isClosed(), false);
   await c.activate(chat);
   assert.equal(await c.composer(chat).inputValue(), secret, 'cancelling the leave keeps the draft');
-  pass('leave guard covers hidden and metadata-only drafts and survives cancellation');
+  pass('leave guard covers Chat drafts and unacknowledged Mail edits, hidden or not, and survives cancellation');
 
   // --- service churn -----------------------------------------------------------
   const before = await c.catalog();
@@ -459,14 +515,17 @@ async function exercise(browser, drawers) {
   frame = await tab.enter();
   await c.activate(chat); await c.composer(chat).waitFor(); await c.idle();
   assert.deepEqual(await c.catalog(), before, 'reload restores the saved cards');
-  assert.equal(await c.composer(chat).inputValue(), '', 'drafts end with the document');
+  assert.equal(await c.composer(chat).inputValue(), '', 'a Chat draft ends with the document');
   assert.equal(await stored(), false);
   assert.equal(await c.dirty(), false); assert.equal(await c.closeReady(), true);
   assert.equal(await frame.evaluate(() => window.__probe.sources), 1);
+  await c.activate(mail); await m.tabs.first().waitFor(); assert.equal(await m.tabs.count(), 1); await m.expand();
+  assert.deepEqual(await m.text(), [written[0], 'Width check, edited'], 'a stored Mail draft outlives the document');
+  assert.equal(await c.dirty(), false); await c.idle();
   let prompted = false; page.once('dialog', d => { prompted = true; void d.accept(); });
   await page.reload({ waitUntil: 'domcontentloaded' }); frame = await tab.enter();
   assert.equal(prompted, false, 'a clean page leaves without a prompt');
-  pass('reload restores canonical cards and no transient state');
+  pass('reload restores canonical cards and stored Mail drafts, and no transient state');
 
   // --- removal and teardown ----------------------------------------------------
   await c.activate(mail);
@@ -578,8 +637,11 @@ async function readable(browser, theme, { chat, mail }) {
   await check(chat, ['.ec-room-link.active strong', '.ec-room-link.active .ec-room-preview', '.ec-room-link.active time', '.ec-proposal-header small']);
   await c.root(chat).locator('.ec-close').click(); await tab.frame.locator('#ecdrawer[open]').waitFor({ state: 'detached' });
   await c.handle(mail).click(); await c.floating(mail);
-  await c.room(mail, 'Inbox').click(); await c.root(mail).locator('.ec-mail-row').first().click(); await c.idle();
-  await check(mail, ['.ec-folders .ec-room-link.active', '.ec-mail-row.active strong', '.ec-mail-row.active small', '.ec-mail-row.active span']);
+  const m = mailbox(c, mail);
+  await m.folder('inbox'); await m.open('mail'); await c.idle();
+  const row = '.em-mail-row-table.selected ';
+  await check(mail, [row + '.em-cell-subj-text', row + '.em-cell-sender-name', row + '.em-date-cell time', '.em-reader-subject', '.em-msg-sender-name', '.em-msg-rcpt-summary']);
+  await m.folders(); await check(mail, ['.em-folder-row.active .em-folder-name', '.em-folder-row:not(.active) .em-folder-name']); await m.folder('inbox');
   // A pending move marks its button with this attribute instead of disabling it.
   const dock = c.root(mail).locator('.ec-dock'), look = () => dock.evaluate(n => { const s = getComputedStyle(n); return { faded: Number(s.opacity) < 1, cursor: s.cursor, lifted: s.backgroundColor !== 'rgba(0, 0, 0, 0)' }; });
   await dock.hover(); assert.deepEqual(await look(), { faded: false, cursor: 'pointer', lifted: true });
@@ -597,9 +659,7 @@ async function shoot(browser, theme, { chat, mail }) {
     if (target === chat) {
       await c.timeline(chat).locator('[data-message="rich"]').waitFor();
     } else {
-      await c.room(mail, 'Inbox').click(); await c.root(mail).locator('.ec-mail-row').filter({ hasText: 'Release review' }).first().click();
-      const reader = c.root(mail).locator('.ec-mail-reader'); await reader.locator('[data-message="mail"]').waitFor();
-      await (await c.button(reader, 'reply')).click();
+      const m = mailbox(c, mail); await m.folder('inbox'); await m.open('mail');
     }
     await c.idle();
   };
@@ -622,13 +682,12 @@ async function shoot(browser, theme, { chat, mail }) {
   await palette(theme);
   if (theme === 'light' && !themed) console.log('REFERENCE has no light palette: light was requested, and the light.reference captures show its unchanged dark colors');
   await reference.locator('[data-level="4"]').click(); await reference.locator('[data-policy="hide"]').click();
-  for (const [name, id] of [['chat', 'dr-team-chat'], ['mail', 'dr-work-mail']]) {
-    const pill = reference.locator(`[data-handle-id="${id}"]`);
-    if (await pill.getAttribute('aria-pressed') !== 'true') await pill.click();
-    await reference.waitForFunction(() => document.querySelector('#toast-host').childElementCount === 0);
-    await reference.mouse.move(20, 500);
-    await save(reference, `${name}-drawer.${theme}.reference`);
-  }
+  // Its Mail predates the current one. TestExtMailUXBrowser captures Mail beside its own mockup.
+  const pill = reference.locator('[data-handle-id="dr-team-chat"]');
+  if (await pill.getAttribute('aria-pressed') !== 'true') await pill.click();
+  await reference.waitForFunction(() => document.querySelector('#toast-host').childElementCount === 0);
+  await reference.mouse.move(20, 500);
+  await save(reference, `chat-drawer.${theme}.reference`);
   await tab.context.close();
 
   const cards = await openTab(browser, theme, wide), d = client(cards);
