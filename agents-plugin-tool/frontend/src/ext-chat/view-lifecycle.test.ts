@@ -8,6 +8,7 @@ import { MailView } from './mail-view.ts';
 import { ContactsOrgView } from './contacts-org-view.ts';
 import { SearchView } from './search-view.ts';
 import { detailPanel } from './detail-panel.ts';
+import { captureView } from './snapshot.ts';
 
 // Small DOM that models what these views depend on: connection, focus loss and
 // scroll loss on detach, and layout boxes. Timers only run when a test asks.
@@ -123,10 +124,104 @@ test('room and thread drafts, attachments and quotes stay dirty while hidden and
   f.view.pick('a');assert.equal(pane.threadPane,thread);assert.equal(thread.suspended,false);
   node(pane.threadHost).all().find(n=>n.className==='ec-detail-close')!.onclick!();
   assert.equal(pane.threadPane,null);assert.equal(thread.disposed,false);assert.equal(f.view.hasUnsavedDrafts(),true);
+  assert.equal(thread.rows.some(m=>m.delivery_state==='committed'),false,'closing sheds the loaded history');
+  assert.equal(thread.list.nodes.size,0);assert.equal(node(thread.rowsHost).childElementCount,0);
   assert.deepEqual([...f.view.retainedPanes()].includes(thread),true);
   pane.openThread('other');await tick();pane.openThread('root');await tick();
   assert.equal(pane.threadPane,thread);assert.equal(thread.composer.text.value,'thread draft');
+  assert.equal(thread.rows.some(m=>m.delivery_state==='committed'),true,'reopen refetches the shed history');
   draft(thread,'');pane.closeThread();assert.equal(thread.disposed,true);assert.equal(f.view.hasUnsavedDrafts(),false);
+});
+
+test('many closed draft threads shed histories and DOM but keep composer, attempts and scroll until reopen',async()=>{
+  const roots=['r1','r2','r3','r4'],history=roots.map((id,i)=>message(id,(i+1)*10));
+  const f=await chat({a:history},[room('a')]),pane=f.view.pane!,ok=f.state.send,closed:RoomPane[]=[];
+  for(const [i,id] of roots.entries()){
+    pane.openThread(id);await tick();const thread=pane.threadPane!;
+    assert.equal(thread.rows.filter(m=>m.delivery_state==='committed').length,history.length);
+    assert(thread.list.nodes.size>0);
+    if(i%2===0){f.state.send=async()=>{throw new Error('down');};draft(thread,'boom '+id);submit(thread);await tick();assert.equal(thread.attempts.size,1);assert.equal(thread.retries.size,1,'the failed attempt renders a retry while open');}
+    else f.state.send=ok;
+    draft(thread,'draft '+id);
+    node(thread.timeline).scrollTop=100+i;node(thread.timeline).dispatchEvent(new Event('scroll'));
+    pane.closeThread();closed.push(thread);
+    assert.equal(pane.threads.get(id),thread);assert.equal(thread.disposed,false);assert.equal(thread.suspended,true);
+    assert.equal(thread.composer.text.value,'draft '+id);
+    assert.equal(thread.rows.some(m=>m.delivery_state==='committed'),false,id+' committed history shed');
+    assert.equal(thread.list.nodes.size,0,id+' keyed DOM shed');assert.equal(node(thread.rowsHost).childElementCount,0);
+    assert.equal(thread.retries.size,0,id+' retry buttons shed');
+    assert.deepEqual(thread.pendingScroll,[100+i]);
+    if(i%2===0){assert.equal(thread.rows.length,1);assert.equal(thread.rows[0]!.delivery_state,'failed');}
+    else assert.equal(thread.rows.length,0);
+  }
+  assert.equal(pane.threads.size,roots.length);
+  assert.equal(closed.reduce((n,t)=>n+t.rows.length,0),2,'only outstanding attempt rows survive across closed threads');
+  assert.equal(closed.reduce((n,t)=>n+t.list.nodes.size,0),0);
+  assert.equal(f.view.hasUnsavedDrafts(),true);
+  const snapThread=captureView(f.view).panes[0]!.threads.find(t=>t.rootId==='r1')!;
+  assert.equal(snapThread.composer.text,'draft r1');assert.deepEqual(snapThread.scroll,[100]);
+  assert.equal(snapThread.attempts[0]?.payload.text_md,'boom r1');assert.equal(snapThread.attempts[0]?.row?.delivery_state,'failed');
+  const before=f.count('/messages');
+  pane.openThread('r3');await tick();const reopened=pane.threadPane!;
+  assert.equal(reopened,closed[2]);assert.equal(reopened.composer.text.value,'draft r3');assert.equal(reopened.attempts.size,1);
+  assert.equal(f.count('/messages'),before+1,'reopen lazily refetches exactly once');
+  assert.equal(reopened.rows.filter(m=>m.delivery_state==='committed').length,history.length);
+  assert.equal(reopened.rows.some(m=>m.delivery_state==='failed'),true);assert.equal(reopened.retries.size,1);
+  assert(reopened.list.nodes.size>0);assert.equal(node(reopened.timeline).scrollTop,102);
+});
+
+test('a send settling while its thread is closed does not revive the shed history',async()=>{
+  const f=await chat({a:[message('root',10)]},[room('a')]),pane=f.view.pane!;
+  pane.openThread('root');await tick();const thread=pane.threadPane!;
+  let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve;}),ok=f.state.send;
+  f.state.send=async p=>{await gate;return ok(p);};
+  draft(thread,'inflight');submit(thread);assert.equal(thread.attempts.size,1);
+  pane.closeThread();
+  assert.equal(pane.threads.get('root'),thread);
+  assert.equal(thread.rows.length,1);assert.equal(thread.rows[0]!.delivery_state,'sending');
+  assert.equal(thread.list.nodes.size,0);assert.equal(thread.retries.size,0);
+  release();await tick();await tick();
+  assert.equal(thread.disposed,true,'the settled clean thread is pruned, not revived');
+  assert.equal(pane.threads.has('root'),false);assert.equal(f.view.hasUnsavedDrafts(),false);
+});
+
+test('a send failing while its thread is closed keeps only its attempt row until reopen',async()=>{
+  const f=await chat({a:[message('root',10),message('second',20)]},[room('a')]),pane=f.view.pane!;
+  pane.openThread('root');await tick();const thread=pane.threadPane!;
+  let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve;}),ok=f.state.send;
+  f.state.send=async()=>{await gate;throw new Error('down');};
+  draft(thread,'boom closed');submit(thread);pane.closeThread();
+  assert.equal(thread.rows.length,1);assert.equal(thread.rows[0]!.delivery_state,'sending');assert.equal(thread.list.nodes.size,0);
+  release();await tick();await tick();
+  assert.equal(pane.threads.get('root'),thread);assert.equal(thread.attempts.size,1);
+  assert.equal(thread.rows.length,1);assert.equal(thread.rows[0]!.delivery_state,'failed');
+  assert.equal(thread.rows.some(m=>m.delivery_state==='committed'),false);
+  assert.equal(thread.list.nodes.size,0);assert.equal(thread.retries.size,0,'retry DOM is not rebuilt while closed');
+  f.state.send=ok;pane.openThread('root');await tick();
+  assert.equal(pane.threadPane,thread);assert.equal(thread.attempts.size,1);
+  assert.equal(thread.rows.filter(m=>m.delivery_state==='committed').length,2);
+  assert.equal(thread.rows.some(m=>m.delivery_state==='failed'),true);assert.equal(thread.retries.size,1);
+  named(node(thread.host),'ec-retry')[0]!.onclick!();await tick();await tick();
+  assert.equal(thread.attempts.size,0);assert.equal(f.view.hasUnsavedDrafts(),false);
+});
+
+test('a load landing after its thread closed cannot repopulate the shed history',async()=>{
+  const rows={a:[message('root',10),message('second',20)]},f=await chat(rows,[room('a')]),pane=f.view.pane!;
+  pane.openThread('root');await tick();const thread=pane.threadPane!;
+  assert.equal(thread.rows.filter(m=>m.delivery_state==='committed').length,2);
+  draft(thread,'keep me');
+  f.state.hold='/messages';const loading=thread.load();
+  pane.closeThread();
+  assert.equal(thread.rows.length,0);assert.equal(thread.list.nodes.size,0);
+  f.held.find(h=>h.path.includes('/messages'))!.release({messages:[message('late',99)],has_more_older:false});
+  await loading;await tick();
+  assert.equal(thread.rows.some(m=>m.ext_msg_id==='late'),false,'stale response dropped');
+  assert.equal(thread.rows.some(m=>m.delivery_state==='committed'),false);assert.equal(thread.list.nodes.size,0);
+  f.state.hold='';rows.a.push(message('late',99));
+  pane.openThread('root');await tick();
+  assert.equal(pane.threadPane,thread);assert.equal(thread.composer.text.value,'keep me');
+  assert.equal(thread.rows.some(m=>m.ext_msg_id==='late'),true,'reopen refetches');
+  assert.equal(thread.rows.filter(m=>m.delivery_state==='committed').length,3);
 });
 
 test('failed sends stay dirty until delivered, echoed or dismissed',async()=>{

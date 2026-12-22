@@ -89,6 +89,10 @@ export class RoomPane {
   // Scroll tops from a remount snapshot, applied once the first load renders
   // (the element is too short before that for a scroll offset to stick).
   pendingScroll:number[]|null=null;
+  // Last timeline offset seen while attached. Detaching (the detail panel
+  // closes before closeThread runs) can lose the element's own offset, so
+  // shedHistory falls back to this scalar; snapshot reads pendingScroll.
+  scrollTopSaved=0;
   suspended=false; renderPending=false; retryTimer=0;
   constructor(options:RoomOptions,active=true) {
     this.suspended=!active;this.options=options;const {room,caps,limits,api}=options;this.cursor=new ReadCursor(room.local_last_read_ts_ms,room.local_last_read_ext_msg_id);this.initialCursor=this.cursor.ts;this.initialCursorID=this.cursor.id;
@@ -99,7 +103,7 @@ export class RoomPane {
       header.append(this.preferences);
     }
     this.older=button(tr("js.extchat.older"),()=>{void this.load(true);});this.timeline.tabIndex=0;this.timeline.setAttribute('aria-label',tr("js.extchat.messages"));
-    this.timeline.append(this.older,this.rowsHost);this.timeline.onscroll=()=>{if(this.timeline.scrollTop<8 && this.hasOlder) void this.load(true);this.settle();};
+    this.timeline.append(this.older,this.rowsHost);this.timeline.onscroll=()=>{this.scrollTopSaved=this.timeline.scrollTop;if(this.timeline.scrollTop<8 && this.hasOlder) void this.load(true);this.settle();};
     this.composer=new Composer(caps,limits,(text,files,meta)=>options.submitTo ? options.submitTo(text,files,meta) : this.submit(text,files,meta),!!options.mail);
     this.composer.settled=()=>this.options.settled?.();
     if(!options.thread) { const broadcast=this.composer.host.querySelector('input[type=checkbox]')?.closest('label');if(broadcast)broadcast.remove(); }
@@ -116,6 +120,7 @@ export class RoomPane {
     if(!active){
       this.suspended=true;window.clearTimeout(this.settleTimer);window.clearTimeout(this.retryTimer);
       this.generation.next();this.proposalGeneration.next();
+      if(this.timeline.isConnected)this.scrollTopSaved=this.timeline.scrollTop;
       this.scroll.capture(this.scrollers());this.threadPane?.setActive(false);return;
     }
     this.suspended=false;if(this.renderPending)this.render();else this.armRetries();
@@ -257,9 +262,36 @@ export class RoomPane {
     panel.body.append(thread.host);if(retained)thread.timeline.scrollTop=thread.timeline.scrollHeight;
     if(!this.suspended)thread.setActive(true);
   }
+  // A closed thread kept only for its draft/attempts must not keep its
+  // history alive: drop committed rows, keyed DOM (plus signature strings),
+  // retry buttons and pagination state, and invalidate in-flight loads.
+  // The composer object, outstanding attempt rows and a pendingScroll top
+  // survive, so snapshot capture/restore and a later reopen (which lazily
+  // refetches) reconcile exactly as for a hand-built minimal pane. Sends
+  // still in flight settle against the reduced rows only. Identity is
+  // preserved: the same pane stays in `threads`.
+  shedHistory():void {
+    if(this.disposed)return;
+    if(!this.pendingScroll){
+      this.pendingScroll=this.scrollers().map(host=>{
+        const saved=this.scroll.saved.find(s=>s.host===host)?.top;
+        if(saved!==undefined)return saved;
+        if(host===this.timeline&&!host.isConnected)return host.scrollTop||this.scrollTopSaved;
+        return host.scrollTop;
+      });
+    }
+    this.scroll.saved=[];
+    this.generation.next();this.proposalGeneration.next();
+    window.clearTimeout(this.settleTimer);window.clearTimeout(this.retryTimer);
+    this.rows=this.rows.filter(m=>!!m.client_msg_id&&this.attempts.has(m.client_msg_id));
+    this.list.nodes.clear();this.rowsHost.replaceChildren();this.retries.clear();
+    this.hasOlder=false;this.backfillCursor='';this.backfillExhausted=false;this.loadingOlder=false;this.older.hidden=true;
+    this.error.textContent='';this.ephemeral.textContent='';
+    this.renderPending=true;
+  }
   closeThread():void {
     const thread=this.threadPane;if(!thread)return;this.threadPane=null;thread.setActive(false);
-    if(thread.hasUnsavedDrafts())this.threads.set(thread.options.thread!,thread);else thread.dispose();
+    if(thread.hasUnsavedDrafts()){thread.shedHistory();this.threads.set(thread.options.thread!,thread);}else thread.dispose();
   }
   pruneThreads():void { for(const [id,thread] of this.threads)if(!thread.hasUnsavedDrafts()){thread.dispose();this.threads.delete(id);} }
   discard(attempt:Attempt):void {
