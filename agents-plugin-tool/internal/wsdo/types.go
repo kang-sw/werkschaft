@@ -89,12 +89,12 @@ type ToolCallSite struct {
 	ArgError               string
 }
 
-// OmissionProven reports whether the call's argument shape proves that a
-// key absent from LiteralProps is genuinely omitted at runtime. It holds
-// only for a complete object literal with no spread or computed keys
-// (ArgObjectLiteral) or for a call with no argument object at all
-// (ArgNone). Every dynamic shape (ArgDynamic) may still supply any key at
-// runtime, so an absent literal key proves nothing there.
+// OmissionProven reports whether absence from StaticKeys proves a key is
+// omitted at runtime. For ArgNone and ArgObjectLiteral, it does, including
+// pure JSON spreads and computed properties resolved by closedLiteralProps.
+// LiteralProps alone is insufficient: statically named keys may have dynamic
+// values, so their literal entries can be absent. ArgDynamic absence is
+// inconclusive because runtime expressions may still supply the key.
 func (site ToolCallSite) OmissionProven() bool {
 	return site.ArgShape == ArgObjectLiteral || site.ArgShape == ArgNone
 }
