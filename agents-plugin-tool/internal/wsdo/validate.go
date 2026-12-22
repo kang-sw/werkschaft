@@ -718,10 +718,11 @@ func callSite(path string, line int, args []ast.Expression) ToolCallSite {
 	if len(s.LiteralProps) == 0 {
 		s.LiteralProps = nil
 	}
-	// Narrow overlay (literal.go): close a candidate shape only when the
-	// entire literal proves own-data pure JSON. Any failed proof keeps the
-	// fallback above unchanged, contributing no newly inferred keys/values.
-	if hasClosedCandidate(o) && !hasTopLevelHookOrAccessor(o) {
+	// Narrow overlay (literal.go): the loop leaves ArgDynamic for candidates
+	// and other dynamic shapes closedLiteralProps rejects; close only a
+	// proven pure-JSON shape with no hook/accessor, else keep the fallback.
+	hook := hasTopLevelHookOrAccessor(o)
+	if s.ArgShape == ArgDynamic && !hook {
 		if props, keys, ok := closedLiteralProps(o); ok {
 			s.ArgShape = ArgObjectLiteral
 			s.StaticKeys = keys
@@ -733,10 +734,9 @@ func callSite(path string, line int, args []ast.Expression) ToolCallSite {
 			return s
 		}
 	}
-	// An actual toJSON hook or accessor syntax stays dynamic with no static
-	// keys: serialization may replace or delete sibling keys unsoundly
-	// checked as unknown arguments.
-	if hasTopLevelHookOrAccessor(o) {
+	// An actual or possible toJSON hook or accessor stays dynamic with no
+	// static keys: serialization may replace or delete sibling keys.
+	if hook {
 		s.ArgShape = ArgDynamic
 		s.StaticKeys = nil
 		s.LiteralProps = nil

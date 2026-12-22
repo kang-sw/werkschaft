@@ -184,6 +184,11 @@ func TestLiteralPlainUnknownValuesKeepObjectLiteral(t *testing.T) {
 	if s.ArgShape != ArgObjectLiteral || !reflect.DeepEqual(s.StaticKeys, []string{"toJSON", "path"}) || literalJSON(t, s) != `{"path":"a","toJSON":"x"}` {
 		t.Fatalf("data toJSON must not be treated as a hook: %+v", s)
 	}
+	// The same plain data toJSON without a candidate keeps the fallback.
+	s = siteForArgs(t, `{toJSON:"x"}`)
+	if s.ArgShape != ArgObjectLiteral || !reflect.DeepEqual(s.StaticKeys, []string{"toJSON"}) || literalJSON(t, s) != `{"toJSON":"x"}` {
+		t.Fatalf("plain data toJSON must keep object literal: %+v", s)
+	}
 }
 
 func TestLiteralNestedShapes(t *testing.T) {
@@ -253,9 +258,11 @@ func TestLiteralSideEffectValuesFailOverlay(t *testing.T) {
 	}
 }
 
-// Actual toJSON hooks and accessor syntax stay dynamic with no static keys,
-// so sibling keys they may replace or delete at serialization time are
-// never refused as unknown arguments. These shapes were valid before the
+// Actual or possible toJSON hooks and accessor syntax stay dynamic with no
+// static keys, so sibling keys they may replace or delete at serialization
+// time are never refused as unknown arguments. A toJSON value that is not
+// proven plain JSON (identifier, shorthand, or call) may bind a function,
+// so it counts as a possible hook. These shapes were valid before the
 // overlay and must not gain newly inferred keys.
 func TestLiteralHookAccessorRegressions(t *testing.T) {
 	for _, args := range []string{
@@ -268,6 +275,10 @@ func TestLiteralHookAccessorRegressions(t *testing.T) {
 		`{set bad(v){}}`,
 		`{toJSON(){return {path:"a"}}, bad:1}`,
 		`{toJSON:()=>({path:"a"}), bad:1}`,
+		`{toJSON:fn, bad:1}`,
+		`{["toJSON"]:fn,bad:1}`,
+		`{toJSON}`,
+		`{toJSON:helper(),bad:1}`,
 		`{...{toJSON(){return {path:"a"}}}, ["bad"]:1}`,
 	} {
 		t.Run(args, func(t *testing.T) {

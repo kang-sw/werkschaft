@@ -41,7 +41,7 @@ func FormatSuccess(val any, hasVal bool, trace []TraceEntry, totalMS int64, limi
 func FormatResult(result Result, trace bool, limits Limits, spill Spiller) string {
 	l := normalizeLimits(limits)
 	if result.Err != nil {
-		return FormatError(resultHeaderErr(result), result.SecondaryFinallyErr, result.StaticDiagnostics, result.Trace, result.TotalMS, l)
+		return formatError(resultHeaderErr(result), result.SecondaryFinallyErr, result.StaticDiagnostics, result.Trace, result.TotalMS, l)
 	}
 	return formatSuccessSpill(result.Value, result.HasValue, result.Trace, result.TotalMS, l, retainTrace(result, trace), spill)
 }
@@ -55,8 +55,9 @@ func resultHeaderErr(result Result) error {
 	return result.Err
 }
 
+// formatSuccess normalizes raw limits once for formatSuccessSpill.
 func formatSuccess(val any, hasVal bool, trace []TraceEntry, totalMS int64, limits Limits, includeTrace bool) string {
-	return formatSuccessSpill(val, hasVal, trace, totalMS, limits, includeTrace, nil)
+	return formatSuccessSpill(val, hasVal, trace, totalMS, normalizeLimits(limits), includeTrace, nil)
 }
 
 func formatSuccessSpill(val any, hasVal bool, trace []TraceEntry, totalMS int64, limits Limits, includeTrace bool, spill Spiller) string {
@@ -73,22 +74,26 @@ func formatSuccessSpill(val any, hasVal bool, trace []TraceEntry, totalMS int64,
 		enc := json.NewEncoder(&b)
 		enc.SetEscapeHTML(false)
 		if err := enc.Encode(val); err != nil {
-			return FormatError(fmt.Errorf("serialize return value: %w", err), nil, nil, trace, totalMS, limits)
+			return formatError(fmt.Errorf("serialize return value: %w", err), nil, nil, trace, totalMS, limits)
 		}
 		// Custom marshalers may supply whitespace even to Encoder.
 		var compact bytes.Buffer
 		if err := json.Compact(&compact, b.Bytes()); err != nil {
-			return FormatError(err, nil, nil, trace, totalMS, limits)
+			return formatError(err, nil, nil, trace, totalMS, limits)
 		}
 		// The threshold measures the inlined body alone, never the trace.
 		if spill != nil && compact.Len() > SpillThreshold {
 			if nudge, ok := spillReturn(val, compact.Bytes(), spill); ok {
-				return formatResponse(nudge, "", trace, totalMS, limits, includeTrace)
+				total, ret := returnBudgets(limits)
+				_, full := boundedResponse(nudge, "", trace, totalMS, total, ret, includeTrace)
+				return full
 			}
 		}
 		result = compact.String()
 	}
-	return formatResponse(result, returnTruncateHint, trace, totalMS, limits, includeTrace)
+	total, ret := returnBudgets(limits)
+	_, full := boundedResponse(result, returnTruncateHint, trace, totalMS, total, ret, includeTrace)
+	return full
 }
 
 // spillReturn writes the complete body and returns the one-line nudge that
@@ -123,6 +128,12 @@ func spillReturn(val any, compact []byte, spill Spiller) (string, bool) {
 // Any input schemas carried by the errors (ArgumentError, possibly wrapped or
 // joined) or diagnostics follow that leading portion, before the trace.
 func FormatError(err error, secondary error, diagnostics []Diagnostic, trace []TraceEntry, totalMS int64, limits Limits) string {
+	return formatError(err, secondary, diagnostics, trace, totalMS, normalizeLimits(limits))
+}
+
+// formatError assumes normalized limits. Schema bytes come only from slack
+// under both budgets, so enrichment never displaces baseline bytes.
+func formatError(err error, secondary error, diagnostics []Diagnostic, trace []TraceEntry, totalMS int64, limits Limits) string {
 	var b strings.Builder
 	b.WriteString("error")
 	if err != nil {
@@ -137,24 +148,10 @@ func FormatError(err error, secondary error, diagnostics []Diagnostic, trace []T
 		fmt.Fprintf(&b, "\nL%d %s", d.Line, formatOneLine(d.Message))
 	}
 	base := b.String()
+	total, ret := returnBudgets(limits)
+	boundedBase, baseline := boundedResponse(base, "", trace, totalMS, total, ret, true)
 	schemas := collectInputSchemas(err, secondary, diagnostics)
 	if len(schemas) == 0 {
-		return formatResponse(base, "", trace, totalMS, limits, true)
-	}
-	return formatErrorWithSchemas(base, schemas, trace, totalMS, limits)
-}
-
-// formatErrorWithSchemas inserts the schema appendix between the bounded
-// base and the bounded trace. The no-schema response is the baseline: schema
-// bytes come only from slack under BOTH the return budget (after the bounded
-// base) and the total budget (after the whole baseline, trace included), so
-// enrichment never displaces base or trace bytes the same response without
-// schemas would retain. The trace bytes themselves stay identical.
-func formatErrorWithSchemas(base string, schemas []InputSchema, trace []TraceEntry, totalMS int64, limits Limits) string {
-	baseline := formatResponse(base, "", trace, totalMS, limits, true)
-	total, ret := returnBudgets(limits)
-	boundedBase := formatTruncateHint(base, ret, "")
-	if !strings.HasPrefix(baseline, boundedBase) {
 		return baseline
 	}
 	budget := min(ret-len(boundedBase), total-len(baseline))
@@ -214,91 +211,91 @@ func collectInputSchemas(err, secondary error, diagnostics []Diagnostic) []Input
 	return out
 }
 
-// buildInputSchemaAppendix renders one marker line followed by one
-// "<tool>: <compact text>" line per schema, plus a whole omission notice
-// when not every schema fits. Only whole entries are emitted: later entries
-// are admitted only while the omission notice for everything after them is
-// already reserved. When even marker+notice exceeds budget it reports false
-// and the caller omits the appendix entirely.
+// buildInputSchemaAppendix renders a marker plus one "<tool>: <text>" line
+// per schema, with a whole omission notice when not all fit. Lengths are
+// counted arithmetically (canonical tool/text are single-line by contract),
+// stopping past budget, so text is built only for entries that fit.
 func buildInputSchemaAppendix(schemas []InputSchema, budget int) (string, bool) {
 	if budget <= 0 || len(schemas) == 0 {
 		return "", false
 	}
 	marker := "\n" + InputSchemaMarker
-	lines := make([]string, len(schemas))
+	entryLen := func(s *InputSchema) int {
+		n := 1 + len(s.Text) // leading newline
+		if s.Tool != "" {
+			n += len(s.Tool) + 2 // "<tool>: "
+		}
+		return n
+	}
+	noticeLen := func(n int) int {
+		digits := 1
+		for n >= 10 {
+			n /= 10
+			digits++
+		}
+		return 28 + digits // "\n... " + digits + " inputSchema(s) omitted"
+	}
 	used := len(marker)
+	allFit := true
 	for i := range schemas {
-		lines[i] = "\n" + schemaEntryLine(&schemas[i])
-		used += len(lines[i])
+		used += entryLen(&schemas[i])
+		if used > budget {
+			allFit = false
+			break
+		}
 	}
-	if used <= budget {
-		return marker + strings.Join(lines, ""), true
-	}
-	notice := func(n int) string { return fmt.Sprintf("\n... %d inputSchema(s) omitted", n) }
-	if len(marker)+len(notice(len(lines))) > budget {
+	if !allFit && len(marker)+noticeLen(len(schemas)) > budget {
 		return "", false
 	}
 	var b strings.Builder
 	b.WriteString(marker)
 	used = len(marker)
 	accepted := 0
-	for i, line := range lines {
+	for i := range schemas {
 		reserve := 0
-		if omitted := len(lines) - (i + 1); omitted > 0 {
-			reserve = len(notice(omitted))
+		if omitted := len(schemas) - (i + 1); !allFit && omitted > 0 {
+			reserve = noticeLen(omitted)
 		}
-		if used+len(line)+reserve > budget {
+		lineLen := entryLen(&schemas[i])
+		if used+lineLen+reserve > budget {
 			break
 		}
-		b.WriteString(line)
-		used += len(line)
+		used += lineLen
+		b.WriteString("\n")
+		if tool := schemas[i].Tool; tool != "" {
+			b.WriteString(tool)
+			b.WriteString(": ")
+		}
+		b.WriteString(schemas[i].Text)
 		accepted++
 	}
-	b.WriteString(notice(len(lines) - accepted))
+	if accepted < len(schemas) {
+		fmt.Fprintf(&b, "\n... %d inputSchema(s) omitted", len(schemas)-accepted)
+	}
 	return b.String(), true
 }
 
-// schemaEntryLine renders one appendix entry. The tool name is flattened;
-// the schema text keeps its spacing (it is compact JSON) with line breaks
-// folded so one entry stays on one line.
-func schemaEntryLine(s *InputSchema) string {
-	text := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(strings.ToValidUTF8(s.Text, "\ufffd"))
-	if tool := formatOneLine(s.Tool); tool != "" {
-		return tool + ": " + text
-	}
-	return text
+// returnBudgets resolves the effective total/return caps from already
+// normalized limits: negatives clamp to zero and the return cap never
+// exceeds the total.
+func returnBudgets(l Limits) (int, int) {
+	total := max(l.MaxTotalBytes, 0)
+	return total, min(max(l.MaxReturnBytes, 0), total)
 }
 
-// returnBudgets resolves the effective total/return caps: negatives clamp
-// to zero and the return cap never exceeds the total.
-func returnBudgets(limits Limits) (total, ret int) {
-	l := normalizeLimits(limits)
-	total, ret = l.MaxTotalBytes, l.MaxReturnBytes
-	if total < 0 {
-		total = 0
-	}
-	if ret < 0 {
-		ret = 0
-	}
-	if ret > total {
-		ret = total
-	}
-	return total, ret
-}
-
-// formatResponse truncates result to the return budget, closing its notice
-// with hint, then appends the bounded trace when includeTrace is set.
-func formatResponse(result, hint string, trace []TraceEntry, totalMS int64, limits Limits, includeTrace bool) string {
-	limits = normalizeLimits(limits)
-	total, ret := returnBudgets(limits)
+// boundedResponse truncates result to ret (notice closed with hint), then
+// appends the bounded trace if includeTrace. It also returns the bounded
+// body so the schema path inserts its appendix without re-truncating.
+func boundedResponse(result, hint string, trace []TraceEntry, totalMS int64, total, ret int, includeTrace bool) (string, string) {
 	result = formatTruncateHint(result, ret, hint)
 	if !includeTrace {
-		return result
+		return result, result
 	}
 	header := fmt.Sprintf("\n\n--- trace (%d calls, %dms) ---", len(trace), totalMS)
 	remaining := total - len(result)
 	if len(header) > remaining {
-		return result + formatTruncate(header, remaining)
+		full := result + formatTruncate(header, remaining)
+		return result, full
 	}
 	var b strings.Builder
 	b.WriteString(result)
@@ -324,12 +321,12 @@ func formatResponse(result, hint string, trace []TraceEntry, totalMS int64, limi
 		}
 		if len(line)+len(notice) > remaining {
 			b.WriteString(formatTruncate(fmt.Sprintf("\n... %d calls omitted", len(trace)-i), remaining))
-			return b.String()
+			return result, b.String()
 		}
 		b.WriteString(line)
 		remaining -= len(line)
 	}
-	return b.String()
+	return result, b.String()
 }
 
 func formatOneLine(s string) string {
