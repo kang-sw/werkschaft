@@ -1,4 +1,4 @@
-/* Top bar live branch diff (frontend/src/topbar-git-diff.ts): the counts the
+/* Top bar live branch diff (frontend/src/lib/topbar-git-diff.ts): the counts the
    git badge's read carries, beside the branch pill of the head region. The
    module takes it out on a clean, in-sync tree; it lives inside the head
    region, so the IDE shell mirrors it with the rest of the frame's header. */
@@ -46,9 +46,123 @@
 }
 :root[data-shell] .dwrap > .top .tph.tph-gdiff {
   height: 22px;
-  padding: 0 4px;
   gap: 5px;
   font: 600 11px/1.2 var(--wb-mono);
+}
+/* Unified 22px borderless tonal topbar pills (branch + diff capsule, pending
+   instructions chip, scoped ack count, and stream dot). Classic .top.tch keeps
+   its standalone branch pill; IDE-shell .top.tch branch hiding stays intact. */
+:root .dwrap > .top .tph.tph-branch,
+:root .dwrap > .top .tph.tph-gdiff {
+  align-self: flex-start;
+  height: 22px;
+  margin-top: 8px;
+  border-radius: 999px;
+  background: var(--wb-wash);
+  box-shadow: none;
+}
+:root[data-shell] .dwrap > .top .tph.tph-branch,
+:root[data-shell] .dwrap > .top .tph.tph-gdiff {
+  align-self: center;
+  margin-top: 0;
+}
+:root .dwrap > .top .tph.tph-branch {
+  padding: 0 9px;
+  color: var(--wb-muted-fg);
+}
+:root .dwrap > .top .tph-branch .worktree-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font: 600 11px/1.2 var(--wb-mono);
+  color: var(--wb-muted-fg);
+}
+:root .dwrap > .top .tph-branch .worktree-branch .i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--wb-primary);
+}
+:root .dwrap > .top:not(.tch) .tph.tph-branch:has(+ .tph-gdiff > b) {
+  padding-right: 6px;
+  border-radius: 999px 0 0 999px;
+}
+:root .dwrap > .top .tph.tph-branch + .tph-gdiff {
+  margin-left: -6px;
+  padding: 0 9px 0 0;
+  border-radius: 0 999px 999px 0;
+}
+:root[data-shell] .dwrap > .top .tph.tph-branch + .tph-gdiff {
+  margin-left: -4px;
+}
+:root .dwrap > .top .tph.tph-branch + .tph-gdiff::before {
+  content: "";
+  flex: none;
+  width: 1px;
+  height: 11px;
+  margin-right: 1px;
+  background: color-mix(in srgb, var(--wb-fg) 18%, transparent);
+}
+:root .dwrap > .top .tph.tph-branch + .tph-gdiff:has(> .gd-op:last-child) {
+  padding-right: 3px;
+}
+:root .dwrap > .top .tph-chips > .chip.hi-chip.is-pending {
+  display: inline-block;
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 999px;
+  box-shadow: none;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 22px;
+}
+:root .dwrap > .top .tph-chips .counts > .chip.ok {
+  height: 22px;
+  padding: 0 9px;
+  gap: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 14%, transparent);
+  color: color-mix(in srgb, var(--wb-primary) 78%, var(--wb-fg));
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+:root .dwrap > .top .tph-chips .counts > .chip.ok .i {
+  width: 12px;
+  height: 12px;
+}
+/* Beat :root[data-shell] .dwrap > .top .top-left > #sse (1,5,0) without
+   setting display so .r-head:empty + #sse { display: none; } keeps hiding it. */
+:root .dwrap > .top #sse.sse {
+  flex: none;
+  box-sizing: border-box;
+  align-self: flex-start;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 8px;
+  padding: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-ok) 12%, transparent);
+}
+:root[data-shell] .dwrap > .top .top-left > #sse.sse {
+  align-self: center;
+  margin-top: 0;
+  padding: 0;
+  background: color-mix(in srgb, var(--wb-ok) 12%, transparent);
+}
+:root .dwrap > .top #sse.sse.off,
+:root[data-shell] .dwrap > .top .top-left > #sse.sse.off {
+  background: var(--wb-wash);
+}
+:root .dwrap > .top #sse.sse .dot {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-ok) 22%, transparent);
+}
+:root .dwrap > .top #sse.sse.off .dot {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-muted-fg) 18%, transparent);
 }
 /* A short strip keeps the counts that ask for action; line counts and the
    upstream standing step out first, then the whole indicator with the
@@ -64,6 +178,19 @@
   .tph-gdiff .gd-behind,
   .tph-gdiff .gd-new {
     display: none;
+  }
+  .tph-gdiff:not(:has(> :not(.gd-add, .gd-del, .gd-ahead, .gd-behind, .gd-new))) {
+    display: none;
+  }
+  /* Avoid nested :has() (invalid in CSS Selectors 4): restore the standalone
+     branch pill, then re-join only when a narrow-visible diff entry remains. */
+  :root .dwrap > .top:not(.tch) .tph.tph-branch:has(+ .tph-gdiff > b) {
+    padding-right: 9px;
+    border-radius: 999px;
+  }
+  :root .dwrap > .top:not(.tch) .tph.tph-branch:has(+ .tph-gdiff > :not(.gd-add, .gd-del, .gd-ahead, .gd-behind, .gd-new)) {
+    padding-right: 6px;
+    border-radius: 999px 0 0 999px;
   }
 }
 .top.tu .tph-gdiff .gd-add,
