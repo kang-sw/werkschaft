@@ -45,6 +45,23 @@ test('catalog parity: identical nonempty en/ko keys with identical placeholders'
   }
 });
 
+test('every catalog key expands fully in both locales with complete placeholder values', () => {
+  const sentinel = (name) => `TESTVAL-${name}-TESTVAL`;
+  for (const key of Object.keys(messages.en)) {
+    const names = [...new Set([...placeholders(messages.en[key]), ...placeholders(messages.ko[key])])];
+    const values = Object.fromEntries(names.map((name) => [name, sentinel(name)]));
+    for (const locale of ['en', 'ko']) {
+      const output = translate(locale, key, values);
+      assert.equal(typeof output, 'string', `${locale} ${key}`);
+      assert.ok(output.trim().length > 0, `${locale} ${key} nonempty after expansion`);
+      assert.equal(/\{[A-Za-z0-9_]+\}/.test(output), false, `${locale} ${key} has no unexpanded placeholder: ${output}`);
+      for (const name of names) {
+        assert.ok(output.includes(sentinel(name)), `${locale} ${key} expands {${name}}`);
+      }
+    }
+  }
+});
+
 test('no ampersand anywhere in the catalog (no Win32 mnemonic truncation)', () => {
   for (const locale of ['en', 'ko']) {
     for (const [key, value] of Object.entries(messages[locale])) {
@@ -107,7 +124,7 @@ test('shell updater error normalization stays strict before localization', () =>
   assert.equal(n(undefined, 'ko'), '업데이트를 확인하지 못했습니다. 네트워크 연결을 확인하고 다시 시도하세요.');
   assert.equal(n('GitHub API rate limit exceeded (HTTP 403). Retry later.', 'ko'),
     'GitHub API 사용 제한을 초과했습니다(HTTP 403). 나중에 다시 시도하세요.');
-  assert.match(n('runtime needs shell API 3, this shell provides 2', 'ko'), /API 3이\(가\) 필요하지만.*API 2을\(를\) 제공합니다\./);
+  assert.match(n('runtime needs shell API 3, this shell provides 2', 'ko'), /API는 3이지만.*API는 2입니다\./);
   assert.equal(shellUpdater.normalizeDownloadErrorMessage('The update signature could not be verified.', 'ko'),
     '업데이트 서명을 검증하지 못했습니다.');
   assert.equal(shellUpdater.normalizeDownloadErrorMessage('raw SECRET error', 'ko'), 'Werkschaft 업데이트를 다운로드하지 못했습니다.');
@@ -143,7 +160,7 @@ test('main-policy titles localize fallback and recovery surfaces', () => {
 
 test('runtime-manager messages and daemon notice localize without losing en defaults', () => {
   assert.match(runtimeManager.fullStopMessage({ kind: 'unsupported' }, 'ko'), /백그라운드 서비스가 이 앱보다 오래되어/);
-  assert.match(runtimeManager.fullStopMessage({ kind: 'incomplete', remaining: 2 }, 'ko'), /2개의 세션 또는 작업 종료하지 못해/);
+  assert.match(runtimeManager.fullStopMessage({ kind: 'incomplete', remaining: 2 }, 'ko'), /세션 2개를 종료하지 못해/);
   assert.equal(runtimeManager.fullStopMessage({ kind: 'stopped' }),
     'Every session was stopped, but the background service did not exit. Werkschaft stays open.');
   const ko = daemonNotice.daemonNoticeScript('http://127.0.0.1:1', 'reason', true, 'ko');

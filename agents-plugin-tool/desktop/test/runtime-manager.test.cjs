@@ -426,8 +426,8 @@ test('applyPending post-floor failure with no eligible LKG retains the candidate
   };
   const answer = await s.manager.applyPending();
   assert.equal(answer.ok, false);
-  assert.match(answer.error, /floor has already advanced/);
-  assert.match(answer.error, /retry the upgrade to finish it forward/);
+  assert.match(answer.error, /data format moved forward/);
+  assert.match(answer.error, /Retry the upgrade to finish it forward/);
   assert.equal(fs.existsSync(s.paths.quarantine), false, 'the committed candidate is not quarantined');
   assert.equal(fs.existsSync(runtime.dir), true, 'the staged candidate dir is retained');
   assert.equal(s.manager.runtimeUpdateState().pending.version, '0.56.0', 'the update stays pending for retry');
@@ -655,7 +655,7 @@ test('fullStop: stopped and exited, incomplete, not connected', async (t) => {
   s.world.shutdown = () => ({ status: 409, body: { remaining: ['a'] } });
   const incomplete = await s.manager.fullStop();
   assert.equal(incomplete.kind, 'incomplete');
-  assert.match(incomplete.message, /1 session or job could not be stopped/);
+  assert.match(incomplete.message, /1 session could not be stopped/);
   s.world.shutdown = null;
   const stopped = await s.manager.fullStop();
   assert.deepEqual(stopped, { kind: 'stopped', exited: true, successor: null, message: null });
@@ -683,7 +683,7 @@ test('fullStop: 409 details reach the dialog and the log with the helper summary
   assert.equal(outcome.kind, 'incomplete');
   assert.equal(outcome.remaining, 7, 'the original wire count is preserved');
   const lines = outcome.message.split('\n');
-  assert.ok(lines[0].startsWith('The full quit is incomplete: 7 sessions or jobs could not be stopped'));
+  assert.ok(lines[0].startsWith('The full quit is incomplete: 7 sessions could not be stopped'));
   const itemLines = lines.slice(1, 6);
   assert.equal(itemLines.length, 5);
   for (const line of itemLines) assert.ok(Array.from(line).length <= 160, line);
@@ -718,7 +718,7 @@ test('fullStop: count-only fallback when every 409 remaining item is unusable', 
   assert.equal(outcome.kind, 'incomplete');
   assert.equal(outcome.remaining, 2);
   assert.equal(outcome.message,
-    'The full quit is incomplete: 2 sessions or jobs could not be stopped, so the background service keeps running. Werkschaft stays open.');
+    'The full quit is incomplete: 2 sessions could not be stopped, so the background service keeps running. Werkschaft stays open.');
   assert.ok(s.logs.includes('full-stop incomplete: 2 remain (total=2 logged=0 omitted=2)'));
   assert.equal(s.logs.some(line => line.startsWith('full-stop remaining ')), false);
   assert.equal(s.logs.join('\n').includes('SECRET'), false);
@@ -1235,7 +1235,7 @@ test('cutover lifecycle: an incomplete stop logs helper summary last, then the a
   s.logs.length = 0;
   assert.equal((await s.manager.applyPending()).ok, false);
   const notice = calls.notices[0][2];
-  assert.ok(notice.startsWith('The full quit is incomplete: 6 sessions or jobs could not be stopped'));
+  assert.ok(notice.startsWith('The full quit is incomplete: 6 sessions could not be stopped'));
   assert.ok(notice.includes('id=holder-a pid=301 cause=token error=the holder still runs after the stop'));
   assert.ok(notice.includes('+1 more — see shell.log'));
   assert.equal(notice.includes('SECRET'), false);
@@ -1558,7 +1558,7 @@ test('cutover Yes: uncertain fullStop outcomes abort with a notice and never ret
   const scenarios = [
     ['unsupported', () => ({ status: 404, body: { error: 'not found' } }), /cannot stop its sessions/],
     ['unauthorized', () => ({ status: 401, body: { error: 'unauthorized' } }), /refused this app's credential/],
-    ['incomplete', () => ({ status: 409, body: { remaining: ['session-1'] } }), /1 session or job could not be stopped/],
+    ['incomplete', () => ({ status: 409, body: { remaining: ['session-1'] } }), /1 session could not be stopped/],
     ['already-stopping', () => ({ status: 503, body: { error: 'shutting_down' } }), /already stopping/],
     ['unknown', () => ({ status: 500, body: {} }), /could not confirm the full quit/],
     ['error', () => { throw new Error('connection reset'); }, /could not confirm the full quit/],
