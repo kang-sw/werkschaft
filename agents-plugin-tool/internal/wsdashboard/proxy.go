@@ -54,6 +54,16 @@ const (
 	proxyCloseTail = 300 * time.Millisecond
 )
 
+// WorkerMCPBinding joins a cached HTTP session to its original runner entry.
+// Both callbacks authenticate the conversation and entry incarnation. Admit
+// returns nil on refusal or a release function to defer through dispatch.
+// Credentials is present only for forwarding workers. Its failure is final,
+// even when the original hello still contains a capability.
+type WorkerMCPBinding struct {
+	Admit       func(conversation string) (release func())
+	Credentials func(conversation string) (token, endpoint string, ok bool)
+}
+
 // ProxyHello is the first line the launcher sends after the 101: the
 // caller process's context, from which the daemon builds the session.
 type ProxyHello struct {
@@ -85,6 +95,8 @@ type ProxyHello struct {
 	// session the daemon started. It is never decoded from a launcher's
 	// hello, so a client cannot name one.
 	Conversation string `json:"-"`
+	// WorkerMCP is supplied only by trusted worker token resolution.
+	WorkerMCP *WorkerMCPBinding `json:"-"`
 	// RouterExplore pins the restrictive profile to a resolved token even
 	// when the worker exits before the HTTP server accepts its first call.
 	RouterExplore bool `json:"-"`
