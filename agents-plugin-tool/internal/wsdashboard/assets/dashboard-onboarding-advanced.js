@@ -359,6 +359,9 @@
 
     function render() {
       if (disposed) return;
+      var nonSW = typeof ctx.isNonSWCopy === "function"
+        ? !!ctx.isNonSWCopy()
+        : !!(window.WsWorkflowModeUI && typeof window.WsWorkflowModeUI.isNonSWCopy === "function" && window.WsWorkflowModeUI.isNonSWCopy(ctx.state.projectSnapshot || ctx.state.snapshot));
       root.textContent = "";
       root.appendChild(el("h3", "wob-step-title", t("js.onboarding.compaction.title")));
       root.appendChild(el("p", "wob-step-lead", t("js.onboarding.compaction.lead")));
@@ -386,8 +389,8 @@
         key: "compaction.lead_mode",
         scope: "global",
         harness: "*",
-        label: "js.onboarding.compaction.lead_mode.label",
-        desc: "js.onboarding.compaction.lead_mode.desc",
+        label: nonSW ? "js.onboarding.compaction.non_sw.lead_mode.label" : "js.onboarding.compaction.lead_mode.label",
+        desc: nonSW ? "js.onboarding.compaction.non_sw.lead_mode.desc" : "js.onboarding.compaction.lead_mode.desc",
         fallback: "ws",
         options: [
           { value: "ws", label: "js.onboarding.compaction.mode.ws" },
@@ -398,8 +401,8 @@
         key: "compaction.worker_mode",
         scope: "global",
         harness: "*",
-        label: "js.onboarding.compaction.worker_mode.label",
-        desc: "js.onboarding.compaction.worker_mode.desc",
+        label: nonSW ? "js.onboarding.compaction.non_sw.worker_mode.label" : "js.onboarding.compaction.worker_mode.label",
+        desc: nonSW ? "js.onboarding.compaction.non_sw.worker_mode.desc" : "js.onboarding.compaction.worker_mode.desc",
         fallback: "ws",
         options: [
           { value: "ws", label: "js.onboarding.compaction.mode.ws" },
@@ -410,7 +413,7 @@
       root.appendChild(modeSection);
 
       var threshSection = el("section", "wob-ctrl-section");
-      threshSection.appendChild(el("p", "wob-sub", t("js.onboarding.compaction.thresholds_title")));
+      threshSection.appendChild(el("p", "wob-sub", t(nonSW ? "js.onboarding.compaction.non_sw.thresholds_title" : "js.onboarding.compaction.thresholds_title")));
       var slot = el("div", "wob-cmp-slot");
       slot.setAttribute("data-wob-cmp-slot", "1");
 
