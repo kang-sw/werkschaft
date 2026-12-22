@@ -406,7 +406,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-22T06:43:05Z"
+        "touched_at": "2026-12-22T06:44:19Z",
+        "impl": {
+          "branch": "impl/develop/polar-icy-barn"
+        }
       }
     },
     "261216-feat-wsagent-non-lead-parent-idle-process-sleep": {
