@@ -4,10 +4,10 @@ export interface Limits { max_text_bytes?: number; max_attachments_per_msg?: num
 export interface Plugin { plugin_id: string; name: string; domains: string[]; capabilities: string[]; capabilities_known: boolean; limits: Limits; status: string; enabled: boolean }
 export interface Drawer { drawer_id: string; plugin_id: string; domain: 'chat' | 'mail'; workspace_ext_id: string; label: string; accent: string; hidden: boolean; plugin_status: string; auth_state: string; unread_count: number; unread_mention_count: number; workspace_removed: boolean }
 export interface Workspace { workspace_ext_id: string; display_name: string }
-export interface Conversation { workspace_ext_id: string; conversation_ext_id: string; kind: string; display_name: string; parent_ext_id: string; folder_role: string; topic: string; is_archived: boolean; tombstone: boolean; unread_count: number; unread_mention_count: number; agent_read_opt_in: boolean; allow_approval_mode: boolean; pinned_local: boolean; local_last_read_ext_msg_id: string; local_last_read_ts_ms: number }
+export interface Conversation { last_activity_ts_ms?: number; last_message_preview?: string; last_message_sender_name?: string; last_message_ts_ms?: number; is_muted?: boolean; workspace_ext_id: string; conversation_ext_id: string; kind: string; display_name: string; parent_ext_id: string; folder_role: string; topic: string; is_archived: boolean; tombstone: boolean; unread_count: number; unread_mention_count: number; agent_read_opt_in: boolean; allow_approval_mode: boolean; pinned_local: boolean; local_last_read_ext_msg_id: string; local_last_read_ts_ms: number }
 export interface Attachment { ext_ref: string; blob_id?: string; filename: string; mime: string; size_bytes: number; thumb_ext_ref?: string }
 export interface MailMeta { subject: string; to: string[]; cc?: string[]; bcc?: string[]; in_reply_to?: string; is_starred?: boolean }
-export interface Message { plugin_id: string; workspace_ext_id: string; conversation_ext_id: string; ext_msg_id: string; client_msg_id: string; delivery_state: string; delivery_error: string; ts_ms: number; sort_key: string; sender_ext_id: string; text_md: string; plain_fallback: string; ext_tags_json: string; thread_root_id: string; thread_broadcast: boolean; reply_to_ext_msg_id: string; reply_preview?: {sender_name: string; snippet: string}; reactions?: {emoji: string; count: number; reacted_by_self: boolean}[]; attachments?: Attachment[]; read_receipt?: {read_count: number; unread_count: number}; mail_meta?: MailMeta; deleted_at_ms: number; tombstone?: boolean }
+export interface Message { sender_display_name?: string; sender_avatar_blob_id?: string; sender_is_self?: boolean; plugin_id: string; workspace_ext_id: string; conversation_ext_id: string; ext_msg_id: string; client_msg_id: string; delivery_state: string; delivery_error: string; ts_ms: number; sort_key: string; sender_ext_id: string; text_md: string; plain_fallback: string; ext_tags_json: string; thread_root_id: string; thread_broadcast: boolean; reply_to_ext_msg_id: string; reply_preview?: {sender_name: string; snippet: string}; reactions?: {emoji: string; count: number; reacted_by_self: boolean}[]; attachments?: Attachment[]; read_receipt?: {read_count: number; unread_count: number}; mail_meta?: MailMeta; deleted_at_ms: number; tombstone?: boolean }
 export interface MessagePage { messages: Message[]; has_more_older: boolean; local_last_read_ext_msg_id: string; local_last_read_ts_ms: number }
 export interface User { ext_user_id: string; display_name: string; handle?: string; email?: string; department?: string; title?: string; org_node_ext_id?: string; avatar_ext_ref?: string; avatar_blob_id?: string }
 export interface OrgNode { org_node_ext_id: string; parent_org_node_ext_id: string; display_name: string; member_count: number }
@@ -24,9 +24,9 @@ export class ApiError extends Error {
 export class ChatAPI {
   readonly request: typeof fetch;
   constructor(request: typeof fetch = fetch) { this.request = request; }
-  async call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  async call<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
     const multipart = typeof FormData !== 'undefined' && body instanceof FormData;
-    const response = await this.request(path.startsWith('/api/') ? path : '/api/ext/chat' + path, { method, credentials: 'same-origin', cache: 'no-store', ...(body === undefined ? {} : {headers: multipart ? {} : {'Content-Type': 'application/json'}, body: multipart ? body : JSON.stringify(body)}) });
+    const response = await this.request(path.startsWith('/api/') ? path : '/api/ext/chat' + path, { method, credentials: 'same-origin', cache: 'no-store', ...(signal ? {signal} : {}), ...(body === undefined ? {} : {headers: multipart ? {} : {'Content-Type': 'application/json'}, body: multipart ? body : JSON.stringify(body)}) });
     if (response.status === 204) return undefined as T;
     const result: unknown = await response.json();
     if (!response.ok) throw new ApiError(result as Record<string, unknown>);
@@ -78,4 +78,29 @@ export function holdButton(label:string, action:()=>void, options?: HoldOptions)
   const hold=holdConfirm(window);
   if(hold)hold.attach(n,{...options,onConfirm:action});else n.disabled=true;
   return n;
+}
+
+export interface MembersResult { members: {ext_user_id:string;role:string}[]; users?: User[]; next_cursor?: string }
+export const userDirectoryCap = 512;
+class BoundedUserMap extends Map<string,User> {
+  override set(id: string, user: User): this {
+    if (this.has(id)) this.delete(id);
+    super.set(id, user);
+    while (this.size > userDirectoryCap) { const oldest = this.keys().next().value; if (oldest === undefined) break; this.delete(oldest); }
+    return this;
+  }
+}
+const directories = new Map<string,BoundedUserMap>();
+export const userDirectoryWorkspaceCap = 8;
+export function userDirectory(plugin:string, workspace:string):BoundedUserMap {
+  const key=JSON.stringify([plugin,workspace]);let users=directories.get(key);
+  if(!users){users=new BoundedUserMap();directories.set(key,users);while(directories.size>userDirectoryWorkspaceCap){const oldest=directories.keys().next().value;if(oldest===undefined)break;directories.delete(oldest);}}return users;
+}
+export function releaseUserDirectory(plugin:string, workspace:string):void { directories.delete(JSON.stringify([plugin,workspace])); }
+export function releaseDepartedUserDirectories(keepPlugin?:string, keepWorkspace?:string):void { const keep=keepPlugin&&keepWorkspace?JSON.stringify([keepPlugin,keepWorkspace]):null; for(const key of [...directories.keys()]) if(key!==keep) directories.delete(key); }
+export function avatar(plugin:string,name:string,blob?:string,extRef?:string):HTMLElement {
+  const n=el('span','ec-initial',name.trim().split(/\s+/).map(s=>Array.from(s)[0]).slice(0,2).join('').toUpperCase());
+  let hue=0;for(const c of name)hue=(hue*31+c.charCodeAt(0))%360;
+  n.style.backgroundColor='hsl('+hue+' 22% 48% / .18)';
+  if(blob || extRef){const img=el('img');img.alt='';img.loading='lazy';img.src=blobURL(plugin,extRef || (blob!.startsWith('blob:')?blob!:'blob:'+blob),'avatar');img.onerror=()=>img.remove();n.append(img);}return n;
 }

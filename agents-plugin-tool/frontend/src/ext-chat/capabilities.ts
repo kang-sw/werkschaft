@@ -1,6 +1,6 @@
 import type { Conversation, Limits, Plugin } from './api.ts';
-export type Tab = 'chat' | 'contacts' | 'org' | 'mail' | 'search';
-export function tabs(caps: ReadonlySet<string>): Tab[] { return [caps.has('chat') ? 'chat' : null, caps.has('user_directory') ? 'contacts' : null, caps.has('org_tree') || caps.has('user_directory') ? 'org' : null, caps.has('mail') ? 'mail' : null, 'search'].filter((v): v is Tab => v !== null); }
+export type Tab = 'chat' | 'contacts' | 'mail' | 'search';
+export function tabs(caps: ReadonlySet<string>): Tab[] { return [caps.has('chat') ? 'chat' : null, caps.has('org_tree') || caps.has('user_directory') ? 'contacts' : null, caps.has('mail') ? 'mail' : null, 'search'].filter((v): v is Tab => v !== null); }
 export function available(plugins: readonly Plugin[], domain: string): {known: Plugin[]; unknown: Plugin[]} { return {known: plugins.filter(p => p.capabilities_known && p.domains.includes(domain)), unknown: plugins.filter(p => !p.capabilities_known)}; }
 export function composeTarget(rooms: readonly Conversation[], selected: string): string { return rooms.filter(c => c.kind === 'mail_folder' && c.folder_role === 'sent' && !c.is_archived && !c.tombstone).map(c=>c.conversation_ext_id).sort(byteCompare)[0] || selected; }
 export function byteCompare(a: string, b: string): number { const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b); for (let i = 0; i < Math.min(x.length,y.length); i++) { const d = x[i]! - y[i]!; if (d) return d; } return x.length-y.length; }

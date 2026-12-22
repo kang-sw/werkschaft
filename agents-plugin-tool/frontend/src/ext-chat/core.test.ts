@@ -1,17 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { ApiError, ChatAPI, blobURL, holdButton } from './api.ts';
+import { ApiError, ChatAPI, blobURL, holdButton, releaseUserDirectory, userDirectory, userDirectoryCap, userDirectoryWorkspaceCap } from './api.ts';
 import type { HoldOptions } from '../lib/hold-confirm.ts';
 import type { Conversation, Message, Plugin, Proposal, SendPayload } from './api.ts';
 import { available, drawerAccent, byteCompare, composeTarget, preflight, roomVisible, tabs } from './capabilities.ts';
-import { eventWork, Generation, KeyedList, mergeMessages, ReadCursor } from './state.ts';
+import { detailMode, detailOccludes, filterRooms, groupedMessage, eventWork, Generation, KeyedList, mergeMessages, ReadCursor } from './state.ts';
 import { parseAST, renderBody, safeURL, unescapeText } from './wsext-render.ts';
 import { Composer, ChatView, RoomPane } from './chat-view.ts';
 import { SearchView } from './search-view.ts';
 import { MailView } from './mail-view.ts';
 import { ProposalTray } from './proposal-tray.ts';
-import { hierarchy, profile } from './contacts-org-view.ts';
+import { ContactsOrgView, hierarchy, profile } from './contacts-org-view.ts';
+import { detailPanel } from './detail-panel.ts';
 
 // A deliberately small DOM with mutation counters. No HTML parser is present:
 // any accidental innerHTML use fails instead of making the test safe by accident.
@@ -20,10 +21,28 @@ class Node {
   dataset:Record<string,string>={};
   value=''; className=''; onclick:(()=>void)|null=null; href='';src='';loading='';rel='';target='';download='';alt='';text='';
   style:Record<string,string>={};isConnected=true;
-  classList={add:(..._names:string[])=>{},remove:(..._names:string[])=>{}};
+  listeners=new Map<string,Array<(event:Event)=>void>>();
+  classList={add:(...names:string[])=>{this.className=[...new Set([...this.className.split(' ').filter(Boolean),...names])].join(' ');},remove:(...names:string[])=>{this.className=this.className.split(' ').filter(n=>!names.includes(n)).join(' ');}};
   replaceChildren(...nodes:Node[]){for(const n of [...this.children])n.detach();this.text='';this.append(...nodes);}
   querySelector(_selector:string):null{return null;}
-  contains(node:Node):boolean{return this.children.includes(node);}
+  querySelectorAll(selector:string):Node[]{return this.children.flatMap(n=>[...(n.tag===selector?[n]:[]),...n.querySelectorAll(selector)]);}
+  contains(node:Node):boolean{for(let n:Node|null=node;n;n=n.parent)if(n===this)return true;return false;}
+  closest(selector:string):Node|null{
+    const matches=(n:Node):boolean=>{
+      const s=selector.trim();
+      if(s.startsWith('[')){
+        const inner=s.slice(1,s.indexOf(']')),eq=inner.indexOf('='),name=(eq<0?inner:inner.slice(0,eq)).trim(),value=eq<0?undefined:inner.slice(eq+1).trim().replace(/^['"]|['"]$/g,'');
+        if(name.startsWith('data-')){const key=name.slice(5).replace(/-([a-z])/g,(_m:string,c:string)=>c.toUpperCase()),actual=n.dataset[key];return value===undefined?actual!==undefined:actual===value;}
+        const actual=n.attributes.get(name);return value===undefined?actual!==undefined:actual===value;
+      }
+      if(s.startsWith('.'))return n.className.split(' ').filter(Boolean).includes(s.slice(1));
+      if(s.startsWith('#'))return n.getAttribute('id')===s.slice(1)||(n as unknown as {id?:string}).id===s.slice(1);
+      return n.tag.toLowerCase()===s.toLowerCase();
+    };
+    for(let n:Node|null=this;n;n=n.parent)if(matches(n))return n;
+    return null;
+  }
+  getBoundingClientRect():{top:number;bottom:number;left:number;right:number;width:number;height:number;x:number;y:number}{return {top:0,bottom:100,left:0,right:100,width:100,height:100,x:0,y:0};}
   focus(){}
   static operations=0;
   constructor(tag='text',text=''){this.tag=tag;this.text=text;}
@@ -32,18 +51,58 @@ class Node {
   get textContent():string{return this.text+this.children.map(n=>n.textContent).join('');}
   setAttribute(k:string,v:string){this.attributes.set(k,v);}
   append(...nodes:Node[]){for(const n of nodes)this.insertBefore(n,null);}
+  prepend(...nodes:Node[]){let at=0;for(const n of nodes){n.detach();n.parent=this;this.children.splice(at++,0,n);}}
   insertBefore(n:Node,before:Node|null){Node.operations++;n.detach();n.parent=this;const i=before?this.children.indexOf(before):-1;if(i<0)this.children.push(n);else this.children.splice(i,0,n);}
   detach(){if(this.parent){this.parent.children.splice(this.parent.children.indexOf(this),1);this.parent=null;}}
   remove(){Node.operations++;this.detach();}
   replaceWith(n:Node){Node.operations++;const p=this.parent;if(!p)throw Error('missing parent');const i=p.children.indexOf(this);n.detach();p.children[i]=n;n.parent=p;this.parent=null;}
+  get childElementCount():number{return this.children.length;}
+  get parentElement():Node|null{return this.parent;}
+  removeAttribute(k:string){this.attributes.delete(k);}
+  getAttribute(k:string):string|null{return this.attributes.get(k) ?? null;}
+  addEventListener(type:string,handler:(event:Event)=>void):void{const list=this.listeners.get(type)||[];list.push(handler);this.listeners.set(type,list);}
+  removeEventListener(type:string,handler:(event:Event)=>void):void{const list=this.listeners.get(type)||[];this.listeners.set(type,list.filter(h=>h!==handler));}
+  dispatchEvent(event:Event):boolean{
+    const e=event as Event & {target?:unknown};
+    if(e.target===undefined)try{e.target=this;}catch{/* native Event target is read-only */}
+    for(let node:Node|null=this;node;node=node.parent){
+      for(const handler of [...(node.listeners.get(e.type)||[])])handler(e);
+      if(!e.bubbles)break;
+    }
+    return true;
+  }
   get firstElementChild():Node|null{return this.children[0] || null;}
   get nextElementSibling():Node|null{if(!this.parent)return null;return this.parent.children[this.parent.children.indexOf(this)+1] || null;}
 }
 const dom={
+  body:new Node('body'),
+  activeElement:null as Node|null,
+  hidden:false,
   getElementById:(_id:string)=>null,
   createElement:(tag:string)=>new Node(tag),
   createTextNode:(text:string)=>new Node('text',text),
   createElementNS:(_ns:string,tag:string)=>new Node(tag),
+  querySelector:(selector:string):Node|null=>{
+    const parts=selector.trim().split(/\s+/);
+    const matchesPart=(n:Node,part:string):boolean=>{
+      if(part.startsWith('#'))return n.getAttribute('id')===(part.slice(1).split(/[.[]/)[0])||(n as unknown as {id?:string}).id===part.slice(1);
+      if(part.startsWith('.'))return n.className.split(' ').filter(Boolean).includes(part.slice(1).split(/[.[]/)[0]!);
+      const tag=part.split(/[.[]/)[0]!;return !tag||n.tag.toLowerCase()===tag.toLowerCase();
+    };
+    let found:Node|null=null;
+    const walk=(n:Node,depth:number):void=>{
+      if(found)return;
+      if(matchesPart(n,parts[depth]!)){
+        if(depth===parts.length-1){found=n;return;}
+      }
+      const next=matchesPart(n,parts[depth]!)&&depth<parts.length-1?depth+1:depth;
+      for(const c of n.children){walk(c,next);if(found)return;}
+    };
+    walk(dom.body,0);
+    return found;
+  },
+  addEventListener:(_type:string,_handler:unknown)=>{},
+  removeEventListener:(_type:string,_handler:unknown)=>{},
 };
 Object.defineProperty(globalThis,'document',{value:dom,configurable:true});
 Object.defineProperty(globalThis,'window',{value:{wsT:(k:string)=>k,setTimeout,clearTimeout},configurable:true});
@@ -53,8 +112,9 @@ const folder=(id:string,role='sent',extra:Partial<Conversation>={}):Conversation
 
 test('capabilities select tabs independently of drawer domain and group stopped unknown plugins',()=>{
   const caps=new Set(['chat','mail','user_directory','dm']);
-  assert.deepEqual(tabs(caps),['chat','contacts','org','mail','search']);
+  assert.deepEqual(tabs(caps),['chat','contacts','mail','search']);
   assert.deepEqual(tabs(new Set()),['search']);
+  assert.deepEqual(tabs(new Set(['org_tree'])),['contacts','search']);
   const p=(id:string,known:boolean,domains:string[]):Plugin=>({plugin_id:id,capabilities_known:known,domains} as Plugin);
   const plugins=[p('both',true,['chat','mail']),p('stopped',false,[]),p('mail',true,['mail'])];
   assert.deepEqual(available(plugins,'chat').known.map(p=>p.plugin_id),['both']);
@@ -312,11 +372,11 @@ test('unnamed senders stay text and cannot open an unrelated directory profile',
   Object.assign(pane,{options:{caps:new Set(),limits:{},ctx:{plugin:'p',mention:(id:string)=>visits.push(id)}},attempts:new Map()});
   for(const state of ['sending','failed','committed']){
     const row=pane.message({...message('pending','client',state),sender_ext_id:''}) as unknown as Node;
-    const sender=row.children[0]!.children[0]!;
+    const sender=row.children.find(n=>n.className==='ec-message-head')!.children[0]!;
     assert.equal(sender.tag,'span');assert.equal(sender.textContent,'js.extchat.you');assert.equal(sender.onclick,null);
   }
   const row=pane.message({...message('known'),sender_ext_id:'alice'}) as unknown as Node;
-  row.children[0]!.children[0]!.onclick!();assert.deepEqual(visits,['alice']);
+  row.children.find(n=>n.className==='ec-message-head')!.children[0]!.onclick!();assert.deepEqual(visits,['alice']);
   let requests=0;
   profile({call:()=>{requests++;}} as unknown as ChatAPI,'p','w','',new Set(['open_dm']),()=>{throw Error('unexpected DM');});
   assert.equal(requests,0,'empty profile ids cannot become a directory listing');
@@ -390,4 +450,425 @@ test('drawer quote context decodes the persisted snippet once',async()=>{
   drawer.showTab('chat');const view=drawer.views.get('chat') as ChatView;
   Object.assign(view,{pane:{rows:[{...message('m'),plain_fallback:escapedPreview}]}});
   assert.equal(view.options.ctx.snippet!('m'),plainPreview);
+});
+
+test('sender grouping respects sender, deletion, quote, day and five minute boundaries',()=>{
+  const first={...message('a','','committed',new Date(2026,11,8,12).getTime()),sender_ext_id:'alice'};
+  const next={...first,ext_msg_id:'b',ts_ms:first.ts_ms+300_000};
+  assert.equal(groupedMessage(first,next),true);
+  for(const row of [{...next,ts_ms:next.ts_ms+1},{...next,sender_ext_id:'bob'},{...next,deleted_at_ms:1},{...next,reply_to_ext_msg_id:'quote'}])assert.equal(groupedMessage(first,row),false);
+  assert.equal(groupedMessage(undefined,next),false);
+  const late={...first,ts_ms:new Date(2026,11,8,23,59).getTime()};
+  assert.equal(groupedMessage(late,{...late,ts_ms:late.ts_ms+120_000}),false);
+});
+test('enriched sender names replace external ids and continuation headers omit sender',()=>{
+  const pane=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(pane,{options:{plugin:'test',workspace:'test',caps:new Set(),limits:{},ctx:{plugin:'test',mention:()=>{}}}});
+  const m={...message('name'),sender_ext_id:'raw-id',sender_display_name:'Alice Example'};
+  const first=pane.message(m) as unknown as Node,second=pane.message(m,true) as unknown as Node;
+  assert(first.textContent.includes('Alice Example'));
+  assert(!first.textContent.includes('raw-id'));
+  assert(!second.textContent.includes('Alice Example'));
+});
+
+test('room sidebar presents name and sender preview on separate lines',()=>{
+  const view=Object.create(ChatView.prototype) as ChatView;
+  const host=new Node('aside');
+  Object.assign(view,{options:{plugin:'p',caps:new Set(['chat','channels'])},list:new KeyedList<Conversation>(asElement(host)),empty:new Node('p'),filters:new Node('div'),selected:'room',panes:new Map()});
+  view.update([{conversation_ext_id:'room',kind:'channel_public',display_name:'Team',last_message_preview:'Ready',last_message_sender_name:'Alice',unread_count:3} as Conversation]);
+  const row=host.children[0]!,text=row.children.find(n=>n.className==='ec-room-text')!;
+  assert.equal(text.children[0]!.textContent,'# Team');
+  assert.equal(text.children[1]!.textContent,'Alice: Ready3');
+});
+
+test('quick filters compose with text search and newest-first ordering',()=>{
+  const room=(id:string,kind:string,ts:number,unread=0):Conversation=>({conversation_ext_id:id,display_name:id,kind,last_message_ts_ms:ts,unread_count:unread} as Conversation);
+  const rows=[room('old','dm',1),room('team','channel_public',3,2),room('alice','dm',2,1),room('group','mpim',4)];
+  assert.deepEqual(filterRooms(rows,'all').map(c=>c.conversation_ext_id),['group','team','alice','old']);
+  assert.deepEqual(filterRooms(rows,'unread').map(c=>c.conversation_ext_id),['team','alice']);
+  assert.deepEqual(filterRooms(rows,'dm','ali').map(c=>c.conversation_ext_id),['alice']);
+  assert.deepEqual(filterRooms(rows,'channel').map(c=>c.conversation_ext_id),['team']);
+  assert.deepEqual(filterRooms(rows,'channel','missing'),[]);
+  assert.equal(filterRooms([{...rows[0]!,last_activity_ts_ms:5},...rows.slice(1)],'all')[0]!.conversation_ext_id,'old');
+});
+test('self messages retain the left-aligned message structure with a tonal class',()=>{
+  const pane=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(pane,{options:{plugin:'p',workspace:'w',caps:new Set(),limits:{},ctx:{plugin:'p'}}});
+  const row=pane.message({...message('self'),sender_ext_id:'me',sender_display_name:'Me',sender_is_self:true}) as unknown as Node;
+  assert(row.className.split(' ').includes('ec-msg-self'));
+  assert.equal(row.children[0]!.className,'ec-initial');
+  assert.equal(row.children[1]!.className,'ec-message-head');
+});
+test('detail mode follows actual drawer width and switches exactly at 1100px',async()=>{
+  assert.equal(detailMode(780),'overlay');assert.equal(detailMode(1099),'overlay');
+  assert.equal(detailMode(1100),'split');assert.equal(detailMode(1180),'split');
+  const drawer=await readFile(new URL('../ext-chat-drawer.ts',import.meta.url),'utf8');
+  assert.match(drawer,/detailMode\(entry.contentRect.width\)/);
+  const css=await readFile(new URL('../../../internal/wsdashboard/assets/ext-chat-drawer.css',import.meta.url),'utf8');
+  assert(css.includes('.ec-drawer[data-detail-mode=split] .ec-detail'));
+});
+
+const findNode=(root:Node,pred:(n:Node)=>boolean):Node=>{const stack=[root];while(stack.length){const n=stack.pop()!;if(pred(n))return n;stack.push(...n.children);}throw Error('node not found');};
+const armSignal=()=>{let fire!:()=>void;const promise=new Promise<void>(resolve=>{fire=resolve;});return {promise,fire};};
+
+test('covering detail panels block mark-read until the last cover is gone',async()=>{
+  if(!('HTMLElement' in globalThis))Object.defineProperty(globalThis,'HTMLElement',{value:class {},configurable:true});
+  assert.equal(detailOccludes('overlay',true),true);
+  assert.equal(detailOccludes('overlay',false),false);
+  assert.equal(detailOccludes('split',true),false);
+  const marks:string[]=[];
+  const drawer=new Node('section');drawer.dataset.detailMode='overlay';drawer.setAttribute('open','');drawer.setAttribute('id','ecdrawer');
+  const viewSlot=new Node('div');viewSlot.className='ec-view-slot';drawer.append(viewSlot);dom.body.append(drawer);
+  const rectNode={getBoundingClientRect:()=>({top:10,bottom:50})};
+  const nodes=new Map<string,unknown>([['m2',{node:rectNode,signature:''}],['m3',{node:rectNode,signature:''}],['m4',{node:rectNode,signature:''}],['m5',{node:rectNode,signature:''}],['m6',{node:rectNode,signature:''}]]);
+  const paneHost=new Node('section');viewSlot.append(paneHost);
+  const pane=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(pane,{
+    disposed:false,cursor:new ReadCursor(10,'m1'),
+    rows:[{...message('m2','','committed',20),sender_ext_id:'alice'}],
+    host:asElement(paneHost),
+    timeline:{getBoundingClientRect:()=>({top:0,bottom:100})},
+    list:{nodes},
+    error:new Node('div'),
+    options:{plugin:'p',workspace:'w',thread:undefined,room:{conversation_ext_id:'r'},api:{room:(_p:string,c:string)=>'/room/'+c,call:async(path:string)=>{marks.push(path);return {};}}},
+  });
+  const incoming=(id:string,ts:number)=>{pane.rows=[{...message(id,'','committed',ts),sender_ext_id:'alice'}];};
+  const closedEvents:Event[]=[];
+  drawer.addEventListener('ec-detail-closed',e=>{closedEvents.push(e);});
+  const openPanel=(parent:Node,title:string)=>detailPanel(parent as unknown as HTMLElement,title);
+  // Members in room A, then a room switch detaches the panel without close():
+  // returning to A must not stay falsely occluded (CHAT-R2-01).
+  const contentA=new Node('div');viewSlot.append(contentA);
+  openPanel(contentA,'Members');
+  await pane.markVisible();
+  assert.deepEqual(marks,[] as string[],'members overlay blocks mark-read');
+  contentA.replaceChildren();
+  await pane.markVisible();
+  assert.equal(marks.length,1,'room-switch detachment exposes the timeline again');
+  // Profile overlay from the timeline (CHAT-R1-01): blocks in overlay, not in split.
+  incoming('m3',30);
+  const profilePanel=openPanel(viewSlot,'Profile');
+  await pane.markVisible();
+  assert.equal(marks.length,1,'profile overlay blocks mark-read');
+  drawer.dataset.detailMode='split';
+  await pane.markVisible();
+  assert.equal(marks.length,2,'split presentation does not suppress mark-read');
+  drawer.dataset.detailMode='overlay';
+  incoming('m4',40);
+  await pane.markVisible();
+  assert.equal(marks.length,2,'overlay again blocks mark-read');
+  profilePanel.close();
+  assert(closedEvents.some(e=>e.type==='ec-detail-closed' && e.bubbles),'closing the final cover announces ec-detail-closed');
+  await pane.markVisible();
+  assert.equal(marks.length,3,'closing the profile settles and marks read');
+  // Stacked covers: closing one while another remains keeps blocking.
+  incoming('m5',50);
+  const first=openPanel(viewSlot,'Thread');
+  const second=openPanel(viewSlot,'Profile');
+  first.close();
+  await pane.markVisible();
+  assert.equal(marks.length,3,'one remaining cover still blocks mark-read');
+  second.close();
+  await pane.markVisible();
+  assert.equal(marks.length,4,'closing the last cover unblocks mark-read');
+  const drawerSource=await readFile(new URL('../ext-chat-drawer.ts',import.meta.url),'utf8');
+  assert.match(drawerSource,/ec-detail-closed/,'drawer listens for final-cover close');
+  assert.match(drawerSource,/mode==='split'\)this\.currentRoom\(\)\?\.settle\(\)/,'drawer re-settles the room pane when resizing into split mode');
+  drawer.remove();
+});
+
+test('restored cached thread still covers its room after switching away and back (CHAT-R3-COR-01)',async()=>{
+  Object.assign(window,{addEventListener:()=>{}});
+  Object.assign(globalThis,{MutationObserver:class {observe(){} disconnect(){}}});
+  const {DrawerClient}=await import('../ext-chat-drawer.ts');
+  const marks:string[]=[];
+  let markSignal=armSignal();
+  const api={room:(_p:string,c:string)=>'/room/'+c,plugin:(id:string)=>'/plugins/'+id,call:async(path:string)=>{if(path.includes('/mark-read')){marks.push(path);markSignal.fire();}return {};}};
+  const drawerNode=new Node('section');drawerNode.dataset.detailMode='overlay';drawerNode.setAttribute('open','');drawerNode.setAttribute('id','ecdrawer');
+  const viewSlot=new Node('div');viewSlot.className='ec-view-slot';drawerNode.append(viewSlot);dom.body.append(drawerNode);
+  const content=new Node('div');viewSlot.append(content);
+  const rectNode={getBoundingClientRect:()=>({top:10,bottom:50})};
+  const makePane=(roomId:string)=>{
+    const pane=Object.create(RoomPane.prototype) as RoomPane;
+    const nodes=new Map<string,unknown>();
+    for(const id of ['m2','m3','m4','m5'])nodes.set(id,{node:rectNode,signature:''});
+    Object.assign(pane,{disposed:false,settleTimer:0,cursor:new ReadCursor(10,'m1'),rows:[] as Message[],host:asElement(new Node('section')),threadHost:asElement(new Node('aside')),threadPane:null,timeline:{getBoundingClientRect:()=>({top:0,bottom:100})},list:{nodes},error:new Node('div'),load:async()=>{},proposals:async()=>{},options:{plugin:'p',workspace:'w',thread:undefined,room:{conversation_ext_id:roomId},api}});
+    return pane;
+  };
+  const paneA=makePane('room-a'),paneB=makePane('room-b');
+  const roomA={conversation_ext_id:'room-a',kind:'channel_public',display_name:'A'} as unknown as Conversation;
+  const roomB={conversation_ext_id:'room-b',kind:'channel_public',display_name:'B'} as unknown as Conversation;
+  const view=Object.create(ChatView.prototype) as ChatView;
+  Object.assign(view,{content:asElement(content),panes:new Map([['room-a',paneA],['room-b',paneB]]),pane:null,selected:'',rooms:[roomA,roomB],options:{api,plugin:'p',workspace:'w',selected:()=>{}},update:()=>{}});
+  const drawerClient=Object.create(DrawerClient.prototype) as InstanceType<typeof DrawerClient>;
+  Object.assign(drawerClient,{tab:'chat',views:new Map([['chat',view]]),sheet:asElement(drawerNode)});
+  const onDetailClosed=():void=>{drawerClient.currentRoom()?.settle();};
+  drawerNode.addEventListener('ec-detail-closed',onDetailClosed);
+  try{
+    view.pick('room-a');
+    const stubThread=Object.create(RoomPane.prototype) as RoomPane;
+    Object.assign(stubThread,{dispose:()=>{}});
+    paneA.threadPane=stubThread;
+    const threadPanel=detailPanel(asElement(content),'js.extchat.thread',()=>{paneA.threadPane?.dispose();paneA.threadPane=null;},paneA.threadHost);
+    paneA.rows=[{...message('m2','','committed',20),sender_ext_id:'alice'}];
+    await paneA.markVisible();
+    assert.deepEqual(marks,[] as string[],'open thread covers room A in overlay');
+    view.pick('room-b');
+    paneB.rows=[{...message('m2','','committed',20),sender_ext_id:'alice'}];
+    await paneB.markVisible();
+    assert.deepEqual(marks,['/room/room-b/mark-read'],'room B is not covered by room A detached thread');
+    view.pick('room-a');
+    paneA.rows=[{...message('m3','','committed',30),sender_ext_id:'alice'}];
+    await paneA.markVisible();
+    assert.equal(marks.length,1,'restored cached thread covers room A again');
+    markSignal=armSignal();
+    threadPanel.close();
+    await markSignal.promise;
+    assert.deepEqual(marks,['/room/room-b/mark-read','/room/room-a/mark-read'],'closing the restored thread settles through bubbling ec-detail-closed');
+    const stubThread2=Object.create(RoomPane.prototype) as RoomPane;
+    Object.assign(stubThread2,{dispose:()=>{}});
+    paneA.threadPane=stubThread2;
+    const threadPanel2=detailPanel(asElement(content),'js.extchat.thread',()=>{paneA.threadPane?.dispose();paneA.threadPane=null;},paneA.threadHost);
+    drawerNode.dataset.detailMode='split';
+    paneA.rows=[{...message('m4','','committed',40),sender_ext_id:'alice'}];
+    await paneA.markVisible();
+    assert.equal(marks.length,3,'split presentation does not suppress mark-read behind the restored thread');
+    drawerNode.removeEventListener('ec-detail-closed',onDetailClosed);
+    threadPanel2.close();
+  }finally{
+    drawerNode.removeEventListener('ec-detail-closed',onDetailClosed);
+    drawerNode.remove();
+  }
+});
+
+test('profile close settles through the bubbling ec-detail-closed listener; stacked covers block until the last closes (CHAT-R3-TEST-01)',async()=>{
+  Object.assign(window,{addEventListener:()=>{}});
+  Object.assign(globalThis,{MutationObserver:class {observe(){} disconnect(){}}});
+  const {DrawerClient}=await import('../ext-chat-drawer.ts');
+  const marks:string[]=[];
+  let markSignal=armSignal();
+  let settleSignal=armSignal();
+  const api={room:(_p:string,c:string)=>'/room/'+c,plugin:(id:string)=>'/plugins/'+id,call:async(path:string)=>{if(path.includes('/mark-read')){marks.push(path);markSignal.fire();}if(path.includes('/users'))return {users:[{ext_user_id:'u1',display_name:'Alice',title:'Eng',department:'Engineering',email:'alice@example.com',handle:'alice'}]};return {};}};
+  const drawerNode=new Node('section');drawerNode.dataset.detailMode='overlay';drawerNode.setAttribute('open','');drawerNode.setAttribute('id','ecdrawer');
+  const viewSlot=new Node('div');viewSlot.className='ec-view-slot';drawerNode.append(viewSlot);dom.body.append(drawerNode);
+  const rectNode={getBoundingClientRect:()=>({top:10,bottom:50})};
+  const nodes=new Map<string,unknown>();
+  for(const id of ['m2','m3','m4','m5'])nodes.set(id,{node:rectNode,signature:''});
+  const pane=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(pane,{disposed:false,settleTimer:0,cursor:new ReadCursor(10,'m1'),rows:[] as Message[],host:asElement(new Node('section')),timeline:{getBoundingClientRect:()=>({top:0,bottom:100})},list:{nodes},error:new Node('div'),options:{plugin:'p',workspace:'w',thread:undefined,room:{conversation_ext_id:'room-a'},api}});
+  viewSlot.append(pane.host as unknown as Node);
+  let settleCalls=0;
+  Object.assign(pane,{settle:()=>{settleCalls++;settleSignal.fire();RoomPane.prototype.settle.call(pane);}});
+  const view=Object.create(ChatView.prototype) as ChatView;
+  Object.assign(view,{pane,selected:'room-a'});
+  const drawerClient=Object.create(DrawerClient.prototype) as InstanceType<typeof DrawerClient>;
+  Object.assign(drawerClient,{tab:'chat',views:new Map([['chat',view]]),sheet:asElement(drawerNode)});
+  const onDetailClosed=():void=>{drawerClient.currentRoom()?.settle();};
+  drawerNode.addEventListener('ec-detail-closed',onDetailClosed);
+  try{
+    profile(api as unknown as ChatAPI,'p','w','u1',new Set(),()=>{});
+    for(let i=0;i<8;i++)await Promise.resolve();
+    const panelHost=viewSlot.children.find(n=>n.dataset.ecDetailPanel==='1');
+    assert(panelHost,'profile mounts a marked detail panel in .ec-view-slot');
+    const panelHostNode=panelHost!;
+    pane.rows=[{...message('m2','','committed',20),sender_ext_id:'alice'}];
+    await pane.markVisible();
+    assert.deepEqual(marks,[] as string[],'profile overlay blocks mark-read');
+    drawerNode.dataset.detailMode='split';
+    await pane.markVisible();
+    assert.equal(marks.length,1,'split presentation does not suppress mark-read behind profile');
+    drawerNode.dataset.detailMode='overlay';
+    pane.rows=[{...message('m3','','committed',30),sender_ext_id:'alice'}];
+    await pane.markVisible();
+    assert.equal(marks.length,1,'overlay again blocks mark-read behind profile');
+    const dismiss=findNode(panelHostNode,n=>n.tag==='button'&&n.className.includes('ec-detail-close'));
+    markSignal=armSignal();settleSignal=armSignal();const settlesBefore=settleCalls;
+    (dismiss as unknown as {onclick:()=>void}).onclick!();
+    await settleSignal.promise;
+    assert.equal(settleCalls,settlesBefore+1,'bubbling ec-detail-closed reached the drawer listener');
+    await markSignal.promise;
+    assert.equal(marks.length,2,'closing profile settles and marks read without a manual markVisible');
+    pane.rows=[{...message('m4','','committed',40),sender_ext_id:'alice'}];
+    const first=detailPanel(asElement(viewSlot),'Thread');
+    const second=detailPanel(asElement(viewSlot),'Profile');
+    await pane.markVisible();
+    assert.equal(marks.length,2,'stacked covers block mark-read');
+    settleSignal=armSignal();
+    first.close();
+    await settleSignal.promise;
+    await pane.markVisible();
+    assert.equal(marks.length,2,'one remaining cover still blocks after its close event reached the listener');
+    markSignal=armSignal();settleSignal=armSignal();
+    second.close();
+    await settleSignal.promise;
+    await markSignal.promise;
+    assert.equal(marks.length,3,'closing the final cover settles and marks read');
+  }finally{
+    drawerNode.removeEventListener('ec-detail-closed',onDetailClosed);
+    drawerNode.remove();
+  }
+});
+
+test('org search filters the retained snapshot without per-keystroke RPCs',async()=>{
+  const calls:string[]=[];
+  const fixture={nodes:[{org_node_ext_id:'eng',parent_org_node_ext_id:'',display_name:'Engineering',member_count:1},{org_node_ext_id:'qa',parent_org_node_ext_id:'eng',display_name:'Ops',member_count:1}],users:[{ext_user_id:'u1',display_name:'Alice',department:'Engineering',org_node_ext_id:'eng'},{ext_user_id:'u2',display_name:'Bob',department:'Support',org_node_ext_id:'qa'}],fallback_mode:''};
+  const api={call:async(path:string)=>{calls.push(path);return fixture;},plugin:(id:string)=>'/plugins/'+id};
+  const view=new ContactsOrgView(api as unknown as ChatAPI,'p','w',new Set(),true,()=>{});
+  const host=view.host as unknown as Node;
+  const list=findNode(host,n=>n.className.includes('ec-scroll'));
+  let render=armSignal();
+  const origAppend=list.append.bind(list);
+  list.append=(...nodes:Node[])=>{origAppend(...nodes);render.fire();};
+  await render.promise;
+  assert.equal(calls.length,1);
+  assert(!calls[0]!.includes('refresh=true'),'initial snapshot load never passively refreshes');
+  assert(list.textContent.includes('Alice') && list.textContent.includes('Bob'));
+  const input=findNode(host,n=>n.tag==='input' && (n as unknown as {type?:string}).type==='search');
+  const type=(value:string)=>{input.value=value;(input as unknown as HTMLInputElement).oninput!({} as InputEvent);};
+  for(const value of ['A','Al','Ali']){type(value);assert.equal(calls.length,1,`typing ${JSON.stringify(value)} must not re-fetch the org tree`);}
+  assert(list.textContent.includes('Alice'));
+  assert(!list.textContent.includes('Bob'),'non-matching entries are excluded while filtering');
+  type('');
+  assert(list.textContent.includes('Alice') && list.textContent.includes('Bob'),'clearing restores every snapshot entry');
+  assert.equal(calls.length,1);
+  render=armSignal();
+  const refresh=findNode(host,n=>n.tag==='button' && n.textContent==='js.extchat.refresh');
+  (refresh as unknown as {onclick:()=>void}).onclick!();
+  assert.equal(calls.length,2,'explicit refresh refetches exactly once');
+  assert(calls[1]!.includes('refresh=true'),'explicit refresh uses native refresh');
+  await render.promise;
+  view.dispose();
+  assert.equal(view.disposed,true);
+});
+
+test('list search pending requests: supersession aborts and late responses never render',async()=>{
+  const calls:{path:string;signal?:AbortSignal}[]=[];
+  const pending:{resolve:(v:unknown)=>void}[]=[];
+  let nextCall=armSignal();
+  const api={call:(path:string,_method?:string,_body?:unknown,signal?:AbortSignal)=>{calls.push({path,signal});nextCall.fire();return new Promise<unknown>(resolve=>{pending.push({resolve});});},plugin:(id:string)=>'/plugins/'+id};
+  const view=new ContactsOrgView(api as unknown as ChatAPI,'p','w',new Set(),false,()=>{});
+  const host=view.host as unknown as Node;
+  const list=findNode(host,n=>n.className.includes('ec-scroll'));
+  let rendered=armSignal();
+  const origInsert=list.insertBefore.bind(list);
+  list.insertBefore=(node:Node,before:Node|null)=>{origInsert(node,before);rendered.fire();};
+  const drain=async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
+  assert.equal(calls.length,1,'initial request is pending');
+  const input=findNode(host,n=>n.tag==='input' && (n as unknown as {type?:string}).type==='search');
+  const type=(value:string)=>{input.value=value;(input as unknown as HTMLInputElement).oninput!({} as InputEvent);};
+  // Supersession while request 1 is still pending: typing (debounced) starts
+  // request 2, which must abort request 1 before either resolves.
+  nextCall=armSignal();
+  type('a');type('al');type('ali');
+  await nextCall.promise;
+  assert.equal(calls.length,2,'three keystrokes coalesce into one dispatched request');
+  assert(calls[1]!.path.includes('q=ali'));
+  assert.equal(calls[0]!.signal?.aborted,true,'request 2 aborts the still-pending request 1');
+  pending[1]!.resolve({users:[{ext_user_id:'u9',display_name:'Alicia',department:'Engineering'}]});
+  await rendered.promise;
+  assert(list.textContent.includes('Alicia'));
+  pending[0]!.resolve({users:[{ext_user_id:'u0',display_name:'Stale',department:'Engineering'}]});
+  await drain();
+  assert(list.textContent.includes('Alicia') && !list.textContent.includes('Stale'),'late stale response does not overwrite rendered rows');
+  // Disposal while request 3 is pending: abort fires, late response renders nothing.
+  nextCall=armSignal();
+  type('zz');
+  await nextCall.promise;
+  assert.equal(calls.length,3);
+  view.dispose();
+  assert.equal(calls[2]!.signal?.aborted,true,'dispose aborts the still-pending request');
+  pending[2]!.resolve({users:[{ext_user_id:'u5',display_name:'Disposed',department:'Engineering'}]});
+  await drain();
+  assert(list.textContent.includes('Alicia') && !list.textContent.includes('Disposed'),'late response after dispose renders nothing');
+});
+
+test('muted room indicator consumes the backend is_muted field',()=>{
+  const view=Object.create(ChatView.prototype) as ChatView;
+  const host=new Node('aside');
+  Object.assign(view,{options:{plugin:'p',caps:new Set(['chat','channels'])},list:new KeyedList<Conversation>(asElement(host)),empty:new Node('p'),filters:new Node('div'),selected:'room',panes:new Map(),filter:'all',searchText:''});
+  const room=(extra:Record<string,unknown>):Conversation=>({conversation_ext_id:'room',kind:'channel_public',display_name:'Team',unread_count:0,...extra} as Conversation);
+  const topText=()=>{const row=host.children[0]!,text=row.children.find(n=>n.className==='ec-room-text')!;return text.children[0]!.textContent;};
+  view.update([room({is_muted:true})]);
+  assert(topText().includes('◇'),'muted rooms show the muted indicator');
+  view.update([room({is_muted:false})]);
+  assert(!topText().includes('◇'),'unmuted rooms show no muted indicator');
+});
+
+test('user directory cache is bounded, capped across workspaces, and releasable',async()=>{
+  const dir=userDirectory('cap-plugin','cap-ws');
+  for(let i=0;i<userDirectoryCap+5;i++)dir.set('u'+i,{ext_user_id:'u'+i,display_name:'U'+i});
+  assert.equal(dir.size,userDirectoryCap);
+  assert.equal(dir.has('u0'),false);
+  assert.equal(dir.has('u5'),true);
+  dir.set('u5',{ext_user_id:'u5',display_name:'U5 again'});
+  dir.set('fresh',{ext_user_id:'fresh',display_name:'Fresh'});
+  assert.equal(dir.has('u5'),true,'recently written entries survive eviction');
+  assert.equal(dir.has('u6'),false);
+  releaseUserDirectory('cap-plugin','cap-ws');
+  assert.equal(userDirectory('cap-plugin','cap-ws').size,0);
+  // Outer workspace map is bounded too: the oldest workspace key is evicted.
+  for(let i=0;i<userDirectoryWorkspaceCap+1;i++)userDirectory('outer-plugin','ws-'+i).set('u',{ext_user_id:'u',display_name:'U'});
+  assert.equal(userDirectory('outer-plugin','ws-0').size,0,'oldest departed workspace key is evicted');
+  assert.equal(userDirectory('outer-plugin','ws-'+userDirectoryWorkspaceCap).size,1);
+  // close() releases the active workspace; clearViews() releases departed keys.
+  Object.assign(window,{addEventListener:()=>{}});
+  Object.assign(globalThis,{MutationObserver:class {observe(){} disconnect(){}}});
+  const {DrawerClient}=await import('../ext-chat-drawer.ts');
+  const drawer=Object.create(DrawerClient.prototype) as InstanceType<typeof DrawerClient>;
+  Object.assign(drawer,{
+    generation:0,active:{plugin_id:'p',drawer_id:'d1'},workspace:'w1',ephemeralTimer:0,
+    sheet:asElement(new Node('section')),renderHandles:()=>{},
+    views:new Map(),viewSlot:asElement(new Node()),ephemeral:new Map(),
+  });
+  userDirectory('p','w1').set('a',{ext_user_id:'a',display_name:'A'});
+  userDirectory('other','w1').set('b',{ext_user_id:'b',display_name:'B'});
+  drawer.close();
+  assert.equal(userDirectory('p','w1').size,0,'close releases the active workspace cache');
+  assert.equal(userDirectory('other','w1').size,1,'unrelated workspace cache survives close');
+  userDirectory('p','w1').set('a',{ext_user_id:'a',display_name:'A'});
+  drawer.active=null;
+  drawer.clearViews();
+  assert.equal(userDirectory('p','w1').size,0,'clearViews releases departed keys');
+  assert.equal(userDirectory('other','w1').size,0,'clearViews with no active drawer releases every key');
+  const drawerSource=await readFile(new URL('../ext-chat-drawer.ts',import.meta.url),'utf8');
+  const selectAt=drawerSource.indexOf('select.onchange');
+  assert(selectAt>0 && drawerSource.slice(selectAt,selectAt+240).includes('releaseUserDirectory'),'workspace select releases the departed workspace');
+});
+
+test('cold org snapshot is single-flight and passive loads never refresh natively',async()=>{
+  const calls:{path:string;signal?:AbortSignal}[]=[];
+  const pending:{resolve:(v:unknown)=>void}[]=[];
+  const api={call:(path:string,_method?:string,_body?:unknown,signal?:AbortSignal)=>{calls.push({path,signal});return new Promise<unknown>(resolve=>{pending.push({resolve});});},plugin:(id:string)=>'/plugins/'+id};
+  const view=new ContactsOrgView(api as unknown as ChatAPI,'p','w',new Set(),false,()=>{});
+  const host=view.host as unknown as Node;
+  const listRoot=findNode(host,n=>n.className.includes('ec-scroll'));
+  let rendered=armSignal();
+  const origInsert=listRoot.insertBefore.bind(listRoot);
+  listRoot.insertBefore=(node:Node,before:Node|null)=>{origInsert(node,before);rendered.fire();};
+  pending.shift()!.resolve({users:[{ext_user_id:'u1',display_name:'Alice',department:'Engineering'}]});
+  await rendered.promise;
+  assert.equal(calls.length,1,'initial list request settled');
+  const remote=findNode(host,n=>n.tag==='input' && (n as unknown as {type?:string}).type==='checkbox');
+  (remote as unknown as {checked:boolean}).checked=true;
+  rendered=armSignal();
+  const origAppend=listRoot.append.bind(listRoot);
+  listRoot.append=(...nodes:Node[])=>{origAppend(...nodes);if(nodes.length)rendered.fire();};
+  const orgTab=findNode(host,n=>n.tag==='button' && n.textContent==='js.extchat.org');
+  (orgTab as unknown as {onclick:()=>void}).onclick!();
+  assert.equal(calls.length,2,'switching to Org Tree starts the cold snapshot request');
+  assert(calls[1]!.path.includes('/org-tree'));
+  assert(!calls[1]!.path.includes('refresh=true'),'passive switch never carries remote.checked into refresh=true');
+  const input=findNode(host,n=>n.tag==='input' && (n as unknown as {type?:string}).type==='search');
+  for(const value of ['A','Al','Ali']){input.value=value;(input as unknown as HTMLInputElement).oninput!({} as InputEvent);assert.equal(calls.length,2,'typing during the pending snapshot dispatches no extra org-tree request');}
+  pending.shift()!.resolve({nodes:[{org_node_ext_id:'eng',parent_org_node_ext_id:'',display_name:'Engineering',member_count:1},{org_node_ext_id:'ops',parent_org_node_ext_id:'eng',display_name:'Ops',member_count:1}],users:[{ext_user_id:'u1',display_name:'Alice',department:'Engineering',org_node_ext_id:'eng'},{ext_user_id:'u2',display_name:'Bob',department:'Support',org_node_ext_id:'ops'}],fallback_mode:''});
+  await rendered.promise;
+  assert(listRoot.textContent.includes('Alice') && !listRoot.textContent.includes('Bob'),'the single pending snapshot renders filtered to the latest query');
+  rendered=armSignal();
+  const refresh=findNode(host,n=>n.tag==='button' && n.textContent==='js.extchat.refresh');
+  (refresh as unknown as {onclick:()=>void}).onclick!();
+  assert.equal(calls.length,3,'explicit refresh dispatches one more request');
+  assert(calls[2]!.path.includes('refresh=true'),'explicit refresh uses native refresh');
+  pending.shift()!.resolve({nodes:[{org_node_ext_id:'eng',parent_org_node_ext_id:'',display_name:'Engineering',member_count:1}],users:[{ext_user_id:'u1',display_name:'Alice',department:'Engineering',org_node_ext_id:'eng'}],fallback_mode:''});
+  await rendered.promise;
+  view.dispose();
 });
