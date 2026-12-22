@@ -1,5 +1,9 @@
 ---
 title: "대화창 화이트보드 페어 패널 미리보기 접기·펴기 제거 및 헤더 이동 통일"
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 6fcce1dd7cb8b25b
+sage-review-completeness-reviewed: 6fcce1dd7cb8b25b
 ---
 
 # Remove wbupdate-pair collapse toggle and unify paired header click to board jump
@@ -40,8 +44,11 @@ click to reach `effectJumpTo` with that id.
 The preview body itself stays: it is clipped to four lines by the shared
 `.wbupdate-panel-body` rule
 (`agents-plugin-tool/internal/wsdashboard/assets/dashboard-conversation.css:332`,
-`max-height: calc(4 * 1.45em + 12px)`), and the reply band below the header
-keeps its `wbupdate-reply-jump` / `re:` chip controls.
+`max-height: calc(4 * 1.45em + 12px)`), with paired padding overridden to `8px 12px` by
+`dashboard-conv-turns.css#L416` (the shared max-height remains unchanged).
+The paired reply band keeps its `wbupdate-reply-jump`; paired replies have
+no `re:` chip, while standalone replies retain theirs
+(`conversation_reply_pair_test.go#L47-L71`, `#L84-L106`).
 
 ## Decisions
 
@@ -50,8 +57,14 @@ keeps its `wbupdate-reply-jump` / `re:` chip controls.
   (`wbupdate-pair`), keeping the preview body permanently expanded with its
   existing 4-line clip. Clicking the paired header bar navigates directly to
   that panel on the Whiteboard (consistent with unpaired panel preview
-  headers), while keeping the reply-band jump link (`wbupdate-reply-jump` /
-  `re:` chip). Rejected: `(6501)=b` (making the paired header inert on click).
+  headers), while keeping the paired reply-band `wbupdate-reply-jump` link
+  and standalone-reply `re:` chips unchanged. Paired replies continue to have
+  no `re:` chip (`dashboard-wbupdate.tmpl:1-5`;
+  `conversation_reply_pair_test.go:47-71,84-106`). Lead correction clarified
+  the original Owner question only chose header navigation versus an inert
+  header; the earlier chip wording was a transcription slip. Rejected:
+  `(6501)=b` (making the paired header inert on click), and introducing a new
+  paired `re:` chip (out of scope).
 - `(6502)` (policy, confirmed `a`): Target `v0.56.1` (land on `develop` after
   the `v0.56.0` cut; does not block `v0.56.0`).
 - `(6506)` (announced, confirmed `ok`): T0 compatibility (conversation-pane
@@ -71,7 +84,24 @@ keeps its `wbupdate-reply-jump` / `re:` chip controls.
   keeps paired and unpaired card headers behaviorally identical. Rejected:
   keeping a disabled button, and adding a separate JS jump listener.
 
+- `(6527)` (announced, confirmed `ok`): Confirmed `(6501)`/`(6507)`
+  supersede the prior conversation collapse contract in `20f81650f8`
+  (`261209-feat-wb-reply-panel-pairing`, Result lines 222-224): replace
+  conversation-preview folding with direct panel navigation, preserving the
+  existing four-line clip, paired `wbupdate-reply-jump`, and standalone
+  `re:` chips. Citation: the prior Result and commit chose the header button
+  and collapsible preview; confirmed `(6501)`/`(6507)` replace that behavior.
+  Rejected: retaining conversation-preview folding under the prior contract.
+
 ## Constraints
+
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- Convention: ai-docs/manuals/frontend-authoring.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, agents-plugin-tool/internal/wsdashboard/generated_assets.go)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
 
 - Manuals that govern this change, per `AGENTS.md` Implementation Conventions:
   `ai-docs/manuals/frontend-authoring.md`,
@@ -80,13 +110,36 @@ keeps its `wbupdate-reply-jump` / `re:` chip controls.
   `ai-docs/manuals/shipped-surface-boundary.md`.
 - Zero changes to `internal/wswhiteboard`: the Whiteboard view does not reuse
   `wbupdate` markup, so the board side of the jump target is untouched.
-- Preserve the 4-line `.wbupdate-panel-body` preview clip and the reply-band
-  jump controls (`wbupdate-reply-jump` and the `re:` chip in
-  `wbupdatereply`, `dashboard-wbupdate.tmpl:13`).
+- Preserve the 4-line `.wbupdate-panel-body` preview clip and the paired
+  reply-band `wbupdate-reply-jump`; preserve `re:` chips on standalone replies
+  (`conversation_reply_pair_test.go#L47-L71`, `#L84-L106`;
+  `dashboard-wbupdate.tmpl:13`).
 - Preserve the no-`<details>` invariant for `wbupdate-pair` cards: the
   header stays a static `<div>`, never a `<button>` or `<details>` element.
 - Conversation-pane UI/markup only: no MCP, store, or wire-format change
   (see `(6506)`).
+
+## Prior Decisions
+
+- 261209-feat-wb-reply-panel-pairing (2026-12-09, Result (9fb36dec6)): "Further replies and pins to panels outside the card get a .wbupdate-rechip (data-wb-quiet)." — bearing: constrains chip preservation; its conversation collapse contract in 20f81650f8 (Result lines 222-224) is superseded by (6527), while the remaining pairing contract stays intact
+- 261218-bug-whiteboard-edit-hold-nav-freeze-and-pressed-option-conflict (2026-12-18, commit): "Compatibility Tier T0" — bearing: supports
+- 261127-refactor-split-oversized-multi-responsibility-files (2026-11-29, commit): "Verified SHA-256 byte-for-byte identical concatenation for both assembled dashboard.css and dashboard.js fragments" — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Phase 1 names six dashboard asset/test files. |
+| scope.surface | internal | Dashboard conversation markup and delegated navigation; no MCP/store/wire change under (6506). |
+| scope.new_public_symbol | no | Remove pairToggleClick and reuse effectJumpClick; no new exported symbol. |
+| scope.new_type_contract | no | No Go type/signature or persisted format change planned. |
+| scope.test_surface | existing | conversation_reply_pair_test.go; testdata/whiteboard-reply-pair-browser.cjs; TestWhiteboardReplyPairBrowser. |
+| complexity.reuse_points | confirmed | dashboard-conv-navigation.js#L237-L252 handles static header clicks via existing data-wb-element. |
+| complexity.side_effect_risk | moderate | Delegated click behavior changes from preview folding to board navigation. |
+| risk.correctness | moderate | Preserve nearest panel target, reply jump, and preview visibility while deleting toggle state. |
+| risk.fit | moderate | Preserve paired reply jump links and standalone re: chips under corrected (6501); paired replies keep no chip. |
+| risk.test | moderate | Existing browser script asserts button/Space folding and must replace it with panel-ID navigation assertions. |
+| risk.security_or_contract | low | Planned UI-only removal reuses existing navigation guards and adds no API, store, or wire surface under (6506). |
 
 ## Phases
 
@@ -132,7 +185,10 @@ Implement the behavior settled in `(6501)` using the mechanism settled in
   static-div form, remove the collapse/expand and Space-toggle assertions
   (lines 98-119), and replace them with: preview body always visible and
   still clipped to four lines, and a header click navigating via the
-  `loadTarget` spy to the paired panel entry (`ids.v1`, non-quiet).
+  `loadTarget` spy to the paired panel ID (`p2`, non-quiet), not the
+  entry ID `ids.v1` (`conversation_presentation.go#L259-L265`;
+  `whiteboard-reply-pair-browser.cjs#L69`,
+  `whiteboard_effects_browser_test.go#L437-L444`).
 - `agents-plugin-tool/internal/wsdashboard/whiteboard_effects_browser_test.go`
   — No fixture change expected; the browser test entry point is
   `TestWhiteboardReplyPairBrowser` (line 367), which runs the `.cjs` script
