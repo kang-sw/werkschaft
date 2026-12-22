@@ -63,11 +63,14 @@ type configSelection struct {
 
 type configSnapshot struct {
 	configSelection
-	Path           *string                 `json:"path"`
-	LegacyCopy     *wsconfig.LegacyCopy    `json:"legacy_copy,omitempty"`
-	SessionHarness string                  `json:"session_harness,omitempty"`
-	Entries        []wsconfigservice.Entry `json:"entries"`
-	Companion      CompanionConfig         `json:"companion"`
+	Path                  *string                 `json:"path"`
+	LegacyCopy            *wsconfig.LegacyCopy    `json:"legacy_copy,omitempty"`
+	SessionHarness        string                  `json:"session_harness,omitempty"`
+	Entries               []wsconfigservice.Entry `json:"entries"`
+	Companion             CompanionConfig         `json:"companion"`
+	GlobalWorkflowMode    globalWorkflowMode      `json:"global_workflow_mode"`
+	WorkspaceWorkflowMode workspaceWorkflowMode   `json:"workspace_workflow_mode"`
+	Modes                 []workflowModeMeta      `json:"modes"`
 }
 
 type configRequest struct {
@@ -159,10 +162,22 @@ type configResolved struct {
 	session       Registration
 	targetSession Registration
 	targetRoot    string
+	// Verified inspection anchor for workflow-mode resolution: set only from
+	// daemon-maintained rail data (the selected context worktree, or the
+	// project-only target workspace), never from browser-supplied paths or
+	// selection targets. inspectionGit marks a root the rail already knows
+	// is a Git repository, so plain-folder confirmation must skip it without
+	// probing; an unset anchor is unverified and never reads as plain.
+	inspectionRoot string
+	inspectionGit  bool
+	inspectionOK   bool
 }
 
 type configWorktree struct {
 	path, workspace string
+	// repo is the rail workspace's trusted classification: the worktree
+	// belongs to a Git repository (true) or is a plain folder (false).
+	repo bool
 }
 
 func settingsID(kind, root string) string {
@@ -196,10 +211,10 @@ func (d *Daemon) settingsTargets() (map[string]string, map[string]configWorktree
 		id := workspace.SettingsID()
 		workspaces[id] = workspace.Path
 		for _, worktree := range workspace.Worktrees {
-			worktrees[worktree.SettingsID()] = configWorktree{worktree.Path, id}
+			worktrees[worktree.SettingsID()] = configWorktree{path: worktree.Path, workspace: id, repo: workspace.Repo}
 		}
 		if !workspace.Repo {
-			worktrees[settingsID("worktree", workspace.Path)] = configWorktree{workspace.Path, id}
+			worktrees[settingsID("worktree", workspace.Path)] = configWorktree{path: workspace.Path, workspace: id, repo: workspace.Repo}
 		}
 		for _, row := range workspace.AllSessions() {
 			sessions[row.ReplyID] = row.SettingsWorktree()
@@ -279,6 +294,23 @@ func (d *Daemon) resolveConfig(selection configSelection) (configResolved, confi
 			return result, badConfigContext
 		}
 		result.opts.RepoRoot = worktree.path
+		result.inspectionRoot = worktree.path
+		result.inspectionGit = worktree.repo
+		result.inspectionOK = true
+	} else if selection.Scope == wsconfig.ScopeProject && selection.Target != "" {
+		// Project-only selection: the verified target workspace itself is
+		// the inspection root its project layer anchors to. Its trusted
+		// Git/plain classification comes from the same rail inventory;
+		// a workspace the rail lists without any worktree entry stays
+		// unverified and fails closed (never plain).
+		for _, worktree := range worktrees {
+			if worktree.workspace == selection.Target {
+				result.inspectionRoot = result.opts.ProjectRoot
+				result.inspectionGit = worktree.repo
+				result.inspectionOK = true
+				break
+			}
+		}
 	}
 	if ctx.Session != "" {
 		session, ok := d.settingsSession(ctx.Session)
@@ -408,13 +440,17 @@ func (d *Daemon) handleConfigSnapshot(w http.ResponseWriter, r *http.Request) {
 	if sel.Scope == wsconfig.ScopeProject {
 		legacyCopy = layers.Files[wsconfig.ScopeProject].LegacyCopy
 	}
+	globalMode, workspaceMode, modes := workflowModeSnapshot(resolved, layers)
 	writeJSON(w, http.StatusOK, configSnapshot{
-		configSelection: sel,
-		LegacyCopy:      legacyCopy,
-		Path:            resolved.path,
-		SessionHarness:  strings.ToLower(strings.TrimSpace(resolved.session.Harness)),
-		Entries:         d.config.Catalog.Entries(sel.Scope, layers),
-		Companion:       d.companion.current().config,
+		configSelection:       sel,
+		LegacyCopy:            legacyCopy,
+		Path:                  resolved.path,
+		SessionHarness:        strings.ToLower(strings.TrimSpace(resolved.session.Harness)),
+		Entries:               d.config.Catalog.Entries(sel.Scope, layers),
+		Companion:             d.companion.current().config,
+		GlobalWorkflowMode:    globalMode,
+		WorkspaceWorkflowMode: workspaceMode,
+		Modes:                 modes,
 	})
 }
 
