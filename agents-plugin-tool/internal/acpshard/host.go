@@ -141,6 +141,12 @@ func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (process ws
 	if spec.ChildID == "" {
 		return nil, errors.New("acpshard: child id is required")
 	}
+	// Derive the child's deterministic MCP alias from the incoming
+	// session identity BEFORE normalizeHostSpec builds its host-only
+	// copy (which drops Session). The alias is seeded onto childState
+	// under mu at both Start paths below; router-internal ensureChild
+	// calls never set it.
+	mcpAlias := mcpAliasForChild(spec.ChildID, spec.Session)
 	hostSpec, argvDigest, envDigest, err := normalizeHostSpec(spec, h.neutralDir)
 	if err != nil {
 		return nil, err
@@ -177,7 +183,7 @@ func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (process ws
 			}
 			vp := newVirtualProcess(h, spec.ChildID, h.hostPID)
 			h.children[spec.ChildID] = vp
-			h.router.ensureChild(spec.ChildID)
+			h.router.ensureChild(spec.ChildID).mcpAlias = mcpAlias
 			lock.Unlock()
 			return vp, nil
 		}
@@ -233,7 +239,7 @@ func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (process ws
 		}
 		vp := newVirtualProcess(h, spec.ChildID, h.hostPID)
 		h.children[spec.ChildID] = vp
-		h.router.ensureChild(spec.ChildID)
+		h.router.ensureChild(spec.ChildID).mcpAlias = mcpAlias
 		h.startPumps(proc, stdoutDone, stderrDone)
 		pumpsStarted = true
 		lock.Unlock()

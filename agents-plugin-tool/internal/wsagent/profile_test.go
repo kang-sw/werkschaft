@@ -128,6 +128,63 @@ func TestParseProfileRefusesInvalid(t *testing.T) {
 	}
 }
 
+// TestProfileMCPServerAliasNamesPreservedAcrossBackends pins: a
+// user MCP server named like the shared-host derived alias (ws_<8hex>)
+// stays a valid stored profile on every existing backend; only shared AGY
+// launch diverts it (see TestAgyShardBypasses). The literal "ws" reservation
+// and the repo-scope mcp_servers ban keep applying.
+func TestProfileMCPServerAliasNamesPreservedAcrossBackends(t *testing.T) {
+	t.Parallel()
+	backends := []string{BackendClaude, BackendCodex, BackendAgy, BackendWerk, BackendPi, BackendPiRPC}
+	stored := map[string]string{}
+	var agyProfile Profile
+	for _, backend := range backends {
+		raw := `{"backend":"` + backend + `","mcp_servers":{"ws_deadbeef":{"command":"x"},"docs":{"command":"docs"}}}`
+		p, err := ParseProfile(json.RawMessage(raw))
+		if err != nil {
+			t.Fatalf("%s: ParseProfile(alias-named server): %v", backend, err)
+		}
+		if got := string(p.MCPServers["ws_deadbeef"]); got != `{"command":"x"}` {
+			t.Errorf("%s: ws_deadbeef server value = %s, want preserved verbatim", backend, got)
+		}
+		if names := p.MCPServerNames(); len(names) != 2 || names[0] != "docs" || names[1] != "ws_deadbeef" {
+			t.Errorf("%s: MCPServerNames = %v, want [docs ws_deadbeef] (user name preserved)", backend, names)
+		}
+		if backend == BackendAgy {
+			agyProfile = p
+		}
+		stored[ProfilePrefix+"alias-"+backend] = raw
+	}
+	if _, err := ParseProfile(json.RawMessage(`{"backend":"agy","mcp_servers":{"ws":{"command":"x"}}}`)); err == nil || !strings.Contains(err.Error(), `"ws"`) {
+		t.Errorf("literal ws server: want reservation refusal naming ws, got %v", err)
+	}
+	if err := CheckProfileScope(agyProfile, wsconfig.ScopeRepo); err == nil || !strings.Contains(err.Error(), "mcp_servers") {
+		t.Errorf("repo scope: want mcp_servers refusal (existing restriction), got %v", err)
+	}
+
+	opts := testConfig(t)
+	writeStructured(t, filepath.Join(opts.ConfigHome, "config.json"), stored)
+	resolver := wsconfig.NewResolver(opts, nil, nil, nil)
+	resolved, err := ResolveProfiles(&resolver)
+	if err != nil {
+		t.Fatalf("ResolveProfiles with alias-named stored profiles: %v", err)
+	}
+	byName := map[string]ResolvedProfile{}
+	for _, r := range resolved {
+		byName[r.Name] = r
+	}
+	for _, backend := range backends {
+		r, ok := byName["alias-"+backend]
+		if !ok {
+			t.Errorf("ResolveProfiles missing alias-%s", backend)
+			continue
+		}
+		if r.Definition.Backend != backend || string(r.Definition.MCPServers["ws_deadbeef"]) != `{"command":"x"}` {
+			t.Errorf("alias-%s resolved = %+v, want backend %q with ws_deadbeef preserved", backend, r.Definition, backend)
+		}
+	}
+}
+
 // writeStructured writes a config file holding structured overrides.
 func writeStructured(t *testing.T, path string, values map[string]string) {
 	t.Helper()
