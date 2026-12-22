@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
@@ -228,7 +229,11 @@ func TestCompanionPostureLockDirectAndDiscovery(t *testing.T) {
 		t.Fatalf("EnqueueUserMessage: %v", err)
 	}
 
-	s := NewServer(root, "test")
+	// Pin wsflow: this posture-lock test asserts the preexisting RPC
+	// profile denial for forbidden wsflow tools (git.commit, tickets.close,
+	// config.tune, ...); a plain TempDir must not fall back to Vanilla
+	// hiding, which answers with a different denial shape.
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", WorkflowMode: wsflowmode.ModeWSFlow})
 	s.descriptor = connectionDescriptor{callFallback: true}
 	s.companion = host
 	bodyKey := mintCompanionTestKey(t, s, root, CompanionRoleBody)

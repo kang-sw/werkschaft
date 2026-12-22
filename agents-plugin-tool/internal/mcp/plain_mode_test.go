@@ -8,18 +8,24 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // plainFolderServer logs a lead in at a fresh plain (non-Git) folder and
-// returns the folder, the server, and the lead key.
+// returns the folder, the server, and the lead key. It pins wsflow
+// explicitly: these legacy plain-folder tests exercise preexisting wsflow
+// handler behavior (tickets, Git-only refusals, and the Git-only workflow
+// manual guidance) without Git, so the plain-folder -> Vanilla fallback
+// must not hide the tools under test. New unpinned plain-folder behavior
+// is covered by separate tests.
 func plainFolderServer(t *testing.T, loginID int) (string, *Server, string) {
 	t.Helper()
 	useLeadProfile(t)
 	root := t.TempDir()
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", WorkflowMode: wsflowmode.ModeWSFlow})
 	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, loginID, root, nil))
 	if key == "" {

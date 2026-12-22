@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 )
 
 // assertRouteResolveSchemaIsOpaque asserts the published tools/list schema for
@@ -79,7 +81,9 @@ func assertRouteResolveSchemaIsOpaque(t *testing.T, listLine, toolName, skillPoi
 
 func TestRouteResolveImplementSchemaIsOpaque(t *testing.T) {
 	useLeadProfile(t)
-	server := NewServer(t.TempDir(), "test")
+	// Pin wsflow: route.resolve_implement is a preexisting wsflow tool and
+	// must be advertised here; a plain TempDir must not fall back to Vanilla.
+	server := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", WorkflowMode: wsflowmode.ModeWSFlow})
 	ordinaryToolInventory(t, server)
 	assertRouteResolveSchemaIsOpaque(t, callToolsList(t, server), "route.resolve_implement", "ticket-worker")
 }
