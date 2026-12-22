@@ -311,11 +311,11 @@ func liveReplySession(t *testing.T, replyID string) json.RawMessage {
 // ServerName fields and tool names. Authorization values are never stored,
 // so snapshots are safe to scan for synthetic-secret leakage.
 type liveWireEvent struct {
-	gen         int
 	method      string
 	sessionID   string
 	mcpServers  []liveMCPServerRef
 	serverNames []string
+	mcpCalls    []liveMCPCallRef
 	toolNames   []string
 }
 
@@ -324,9 +324,16 @@ type liveMCPServerRef struct {
 	url  string
 }
 
+// liveMCPCallRef is one parsed {ServerName, ToolName} blob pair from a
+// permission toolCall or a session/update. Pairing matters: a ServerName
+// alone does not prove the child invoked identify.
+type liveMCPCallRef struct {
+	serverName string
+	toolName   string
+}
+
 type liveWireObserver struct {
 	mu       sync.Mutex
-	nextGen  int
 	outbound []liveWireEvent
 	inbound  []liveWireEvent
 }
@@ -335,6 +342,16 @@ func (o *liveWireObserver) snapshot() ([]liveWireEvent, []liveWireEvent) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return slices.Clone(o.outbound), slices.Clone(o.inbound)
+}
+
+// inboundOffset is the turn-scoping cursor for inbound evidence: capture it
+// just before driving a prompt, then assert only on events recorded since.
+// The same SessionID is reused across recycle/resume and holder handoff, so
+// a whole-history scan would let an earlier phase satisfy a later turn.
+func (o *liveWireObserver) inboundOffset() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.inbound)
 }
 
 func (o *liveWireObserver) assertNoSecrets(t *testing.T, secrets ...string) {
@@ -348,20 +365,26 @@ func (o *liveWireObserver) assertNoSecrets(t *testing.T, secrets ...string) {
 	}
 }
 
-func liveBlobServerName(raw json.RawMessage) string {
+func liveBlobMCPCall(raw json.RawMessage) (serverName, toolName string) {
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return ""
+		return "", ""
 	}
 	var blob struct {
 		ServerName string `json:"ServerName"`
+		ToolName   string `json:"ToolName"`
 	}
 	if json.Unmarshal(raw, &blob) != nil {
-		return ""
+		return "", ""
 	}
-	return blob.ServerName
+	return blob.ServerName, blob.ToolName
 }
 
-func parseLiveWireEvent(gen int, line []byte) (liveWireEvent, bool) {
+func liveBlobServerName(raw json.RawMessage) string {
+	serverName, _ := liveBlobMCPCall(raw)
+	return serverName
+}
+
+func parseLiveWireEvent(line []byte) (liveWireEvent, bool) {
 	var msg struct {
 		Method string          `json:"method"`
 		Params json.RawMessage `json:"params"`
@@ -389,13 +412,17 @@ func parseLiveWireEvent(gen int, line []byte) (liveWireEvent, bool) {
 		} `json:"update"`
 	}
 	_ = json.Unmarshal(msg.Params, &params)
-	ev := liveWireEvent{gen: gen, method: msg.Method, sessionID: params.SessionID}
+	ev := liveWireEvent{method: msg.Method, sessionID: params.SessionID}
 	for _, s := range params.MCPServers {
 		ev.mcpServers = append(ev.mcpServers, liveMCPServerRef{name: s.Name, url: s.URL})
 	}
 	addBlob := func(raw json.RawMessage) {
-		if name := liveBlobServerName(raw); name != "" {
-			ev.serverNames = append(ev.serverNames, name)
+		serverName, toolName := liveBlobMCPCall(raw)
+		if serverName != "" {
+			ev.serverNames = append(ev.serverNames, serverName)
+		}
+		if serverName != "" || toolName != "" {
+			ev.mcpCalls = append(ev.mcpCalls, liveMCPCallRef{serverName: serverName, toolName: toolName})
 		}
 	}
 	addName := func(name, title string) {
@@ -419,8 +446,8 @@ func parseLiveWireEvent(gen int, line []byte) (liveWireEvent, bool) {
 	return ev, true
 }
 
-func (o *liveWireObserver) record(gen int, outbound bool, line []byte) {
-	ev, ok := parseLiveWireEvent(gen, line)
+func (o *liveWireObserver) record(outbound bool, line []byte) {
+	ev, ok := parseLiveWireEvent(line)
 	if !ok {
 		return
 	}
@@ -433,6 +460,12 @@ func (o *liveWireObserver) record(gen int, outbound bool, line []byte) {
 	o.mu.Unlock()
 }
 
+// liveLineSplitter reassembles newline-framed wire lines from arbitrary
+// chunks. feed emits only newline-terminated lines and retains any partial
+// tail. flush is solely for a stream-EOF remainder (the holder line pump
+// on a child exit event, mirroring the direct stdout reader which emits a
+// final unterminated line before EOF); it must never be called from a
+// Close path, where a partial tail is an incomplete frame, not evidence.
 type liveLineSplitter struct {
 	buf []byte
 }
@@ -460,20 +493,15 @@ func (s *liveLineSplitter) flush(emit func([]byte)) {
 // liveObservedStarter wraps the native starter so tests observe the actual
 // physical process stdin/stdout wire of a shard host: outbound lines are
 // what agy receives (rewritten mcpServers names), inbound lines are what
-// agy emits (permission/update alias usage). One starter per host gives
-// each physical process its own generation.
+// agy emits (permission/update alias usage). Turn scoping uses
+// inboundOffset cursors on the shared observer, not per-process epochs.
 type liveObservedStarter struct {
 	inner wsholdergo.Starter
 	obs   *liveWireObserver
-	gen   int
 }
 
 func newLiveObservedStarter(obs *liveWireObserver, inner wsholdergo.Starter) *liveObservedStarter {
-	obs.mu.Lock()
-	obs.nextGen++
-	gen := obs.nextGen
-	obs.mu.Unlock()
-	return &liveObservedStarter{inner: inner, obs: obs, gen: gen}
+	return &liveObservedStarter{inner: inner, obs: obs}
 }
 
 func (s *liveObservedStarter) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (wsholdergo.Process, error) {
@@ -481,13 +509,12 @@ func (s *liveObservedStarter) Start(ctx context.Context, spec wsholdergo.SpawnSp
 	if err != nil {
 		return nil, err
 	}
-	return &liveObservedProcess{proc: proc, obs: s.obs, gen: s.gen}, nil
+	return &liveObservedProcess{proc: proc, obs: s.obs}, nil
 }
 
 type liveObservedProcess struct {
 	proc wsholdergo.Process
 	obs  *liveWireObserver
-	gen  int
 
 	stdinOnce  sync.Once
 	stdin      io.WriteCloser
@@ -499,14 +526,14 @@ func (p *liveObservedProcess) PID() int { return p.proc.PID() }
 
 func (p *liveObservedProcess) Stdin() io.WriteCloser {
 	p.stdinOnce.Do(func() {
-		p.stdin = &liveObservedWriter{w: p.proc.Stdin(), obs: p.obs, gen: p.gen}
+		p.stdin = &liveObservedWriter{WriteCloser: p.proc.Stdin(), obs: p.obs}
 	})
 	return p.stdin
 }
 
 func (p *liveObservedProcess) Stdout() io.ReadCloser {
 	p.stdoutOnce.Do(func() {
-		p.stdout = &liveObservedReader{r: p.proc.Stdout(), obs: p.obs, gen: p.gen}
+		p.stdout = &liveObservedReader{ReadCloser: p.proc.Stdout(), obs: p.obs}
 	})
 	return p.stdout
 }
@@ -520,44 +547,40 @@ func (p *liveObservedProcess) SignalTree(signal string) error {
 }
 func (p *liveObservedProcess) Close() error { return p.proc.Close() }
 
+// liveObservedWriter embeds the underlying WriteCloser so Close is the
+// underlying close alone: it never touches the splitter. The previous
+// Close flushed the splitter, racing concurrent Host writes during
+// cleanup and fabricating an event from an unterminated partial line.
+// The wire is newline framed, so only feed (on complete lines) records.
 type liveObservedWriter struct {
-	w     io.WriteCloser
+	io.WriteCloser
 	obs   *liveWireObserver
-	gen   int
 	split liveLineSplitter
 }
 
 func (w *liveObservedWriter) Write(p []byte) (int, error) {
-	n, err := w.w.Write(p)
+	n, err := w.WriteCloser.Write(p)
 	if n > 0 {
-		w.split.feed(p[:n], func(line []byte) { w.obs.record(w.gen, true, line) })
+		w.split.feed(p[:n], func(line []byte) { w.obs.record(true, line) })
 	}
 	return n, err
 }
 
-func (w *liveObservedWriter) Close() error {
-	w.split.flush(func(line []byte) { w.obs.record(w.gen, true, line) })
-	return w.w.Close()
-}
-
+// liveObservedReader embeds the underlying ReadCloser for the same reason
+// as liveObservedWriter: Close closes the underlying reader only and
+// never flushes a partial, unterminated tail into the observer.
 type liveObservedReader struct {
-	r     io.ReadCloser
+	io.ReadCloser
 	obs   *liveWireObserver
-	gen   int
 	split liveLineSplitter
 }
 
 func (r *liveObservedReader) Read(p []byte) (int, error) {
-	n, err := r.r.Read(p)
+	n, err := r.ReadCloser.Read(p)
 	if n > 0 {
-		r.split.feed(p[:n], func(line []byte) { r.obs.record(r.gen, false, line) })
+		r.split.feed(p[:n], func(line []byte) { r.obs.record(false, line) })
 	}
 	return n, err
-}
-
-func (r *liveObservedReader) Close() error {
-	r.split.flush(func(line []byte) { r.obs.record(r.gen, false, line) })
-	return r.r.Close()
 }
 
 // assertLiveOutboundAlias proves the physical session/new|resume wire
@@ -586,39 +609,63 @@ func assertLiveOutboundAlias(t *testing.T, obs *liveWireObserver, method, epURL,
 	t.Logf("alias evidence outbound method=%s alias=%s endpoint_match=true", method, wantAlias)
 }
 
-// assertLiveInboundAlias proves agy itself used the exact derived alias
-// for sid on the physical inbound wire (permission toolCall and/or
-// session/update ServerName or mcp_<alias>_* tool name), and never the
-// canonical name host-side for that session.
-func assertLiveInboundAlias(t *testing.T, obs *liveWireObserver, sid, wantAlias string) {
-	t.Helper()
-	_, in := obs.snapshot()
-	seen := false
-	for _, ev := range in {
+// liveInboundAliasErr checks one turn's worth of inbound events (already
+// sliced by the caller via an inboundOffset cursor) for sid. It requires
+// actual identify evidence under the exact derived alias -- a paired
+// {ServerName: alias, ToolName: "identify"} blob or the
+// mcp_<alias>_identify tool name -- and rejects any other ServerName or
+// any other mcp_ physical prefix for the session. An ordinary
+// run_command (no MCP server/tool pairing) never satisfies it.
+func liveInboundAliasErr(events []liveWireEvent, sid, wantAlias string) error {
+	seenIdentify := false
+	wantTool := "mcp_" + wantAlias + "_identify"
+	for _, ev := range events {
 		if ev.sessionID != sid {
 			continue
 		}
 		for _, name := range ev.serverNames {
-			if name == wantAlias {
-				seen = true
-			}
 			if name != wantAlias {
-				t.Fatalf("physical inbound ServerName for session = %q, want exact alias %q (method=%s)", name, wantAlias, ev.method)
+				return fmt.Errorf("physical inbound ServerName for session = %q, want exact alias %q (method=%s)", name, wantAlias, ev.method)
+			}
+		}
+		for _, call := range ev.mcpCalls {
+			if call.serverName != "" && call.serverName != wantAlias {
+				return fmt.Errorf("physical inbound ServerName for session = %q, want exact alias %q (method=%s)", call.serverName, wantAlias, ev.method)
+			}
+			if call.serverName == wantAlias && call.toolName == "identify" {
+				seenIdentify = true
 			}
 		}
 		for _, name := range ev.toolNames {
-			if strings.HasPrefix(name, "mcp_"+wantAlias+"_") {
-				seen = true
+			if name == wantTool {
+				seenIdentify = true
 			}
 			if strings.HasPrefix(name, "mcp_") && !strings.HasPrefix(name, "mcp_"+wantAlias+"_") {
-				t.Fatalf("physical inbound tool name for session = %q, want mcp_<alias>_* form (method=%s)", name, ev.method)
+				return fmt.Errorf("physical inbound tool name for session = %q, want mcp_<alias>_* form (method=%s)", name, ev.method)
 			}
 		}
 	}
-	if !seen {
-		t.Fatalf("no physical inbound alias usage observed for session (want %q in permission/update)", wantAlias)
+	if !seenIdentify {
+		return fmt.Errorf("no physical inbound identify alias usage observed for session (want ServerName %q with ToolName identify or tool %q in permission/update)", wantAlias, wantTool)
 	}
-	t.Logf("alias evidence inbound session_alias_used=true alias=%s", wantAlias)
+	return nil
+}
+
+// assertLiveInboundAlias proves agy itself used the exact derived alias
+// for sid on the physical inbound wire within a single driven turn: only
+// events recorded at or after the inboundOffset captured just before that
+// turn's prompt are considered, so an earlier phase sharing the same
+// SessionID (resume, holder handoff) cannot satisfy a later turn.
+func assertLiveInboundAlias(t *testing.T, obs *liveWireObserver, sid, wantAlias string, from int) {
+	t.Helper()
+	_, in := obs.snapshot()
+	if from < 0 || from > len(in) {
+		t.Fatalf("inbound offset %d out of range [0,%d]", from, len(in))
+	}
+	if err := liveInboundAliasErr(in[from:], sid, wantAlias); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("alias evidence inbound session_alias_used=true alias=%s turn_from=%d", wantAlias, from)
 }
 
 func matchChildResponseEvent(t *testing.T, label string, ev childLineEvent, wantKey string) map[string]any {

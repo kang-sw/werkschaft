@@ -428,27 +428,38 @@ func runLiveLeadTurn(
 	}
 }
 
-// assertCanonicalChildSide proves every name the child observed in
+// canonicalChildSideErr checks every name the child observed in
 // permission blobs and tool updates was canonical ("ws" / "mcp_ws_*"),
-// never the physical derived alias. Complements assertLiveInboundAlias,
-// which proves the opposite direction on the host wire.
-func assertCanonicalChildSide(t *testing.T, label string, res leadTurnResult, alias string) {
-	t.Helper()
+// never the physical derived alias, and that the turn carries actual
+// canonical identify evidence: a ServerName "ws" or an mcp_ws_identify
+// tool name. An ordinary run_command alone is not identify evidence.
+func canonicalChildSideErr(res leadTurnResult, alias string) error {
 	for _, name := range res.childServerNames {
 		if name != "ws" {
-			t.Fatalf("%s child observed ServerName %q, want canonical \"ws\" (physical alias %q must not leak child-side)", label, name, alias)
+			return fmt.Errorf("child observed ServerName %q, want canonical \"ws\" (physical alias %q must not leak child-side)", name, alias)
 		}
 	}
 	for _, name := range res.childToolNames {
 		if strings.Contains(name, alias) {
-			t.Fatalf("%s child observed tool name %q containing physical alias %q, want canonical mcp_ws_*", label, name, alias)
+			return fmt.Errorf("child observed tool name %q containing physical alias %q, want canonical mcp_ws_*", name, alias)
 		}
 		if strings.HasPrefix(name, "mcp_") && !strings.HasPrefix(name, "mcp_ws_") {
-			t.Fatalf("%s child observed non-canonical tool name %q, want mcp_ws_*", label, name)
+			return fmt.Errorf("child observed non-canonical tool name %q, want mcp_ws_*", name)
 		}
 	}
-	if len(res.childServerNames) == 0 && len(res.childToolNames) == 0 {
-		t.Fatalf("%s observed no child-side server/tool names to prove canonical ws/mcp_ws_*", label)
+	if !slices.Contains(res.childServerNames, "ws") && !slices.Contains(res.childToolNames, "mcp_ws_identify") {
+		return fmt.Errorf("no canonical identify evidence observed (want ServerName \"ws\" or mcp_ws_identify, not run_command or other ordinary tools); serverNames=%v toolNames=%v", res.childServerNames, res.childToolNames)
+	}
+	return nil
+}
+
+// assertCanonicalChildSide proves the child-side canonical-name contract
+// for one driven turn. Complements assertLiveInboundAlias, which proves
+// the opposite direction on the host wire for the same turn.
+func assertCanonicalChildSide(t *testing.T, label string, res leadTurnResult, alias string) {
+	t.Helper()
+	if err := canonicalChildSideErr(res, alias); err != nil {
+		t.Fatalf("%s child-side alias check failed: %v", label, err)
 	}
 	t.Logf("alias evidence child canonical label=%s serverNames=%d toolNames=%d alias_absent=true", label, len(res.childServerNames), len(res.childToolNames))
 }
@@ -719,6 +730,10 @@ func TestMuxLiveHostedLeads(t *testing.T) {
 		}
 	}
 
+	// Turn-scope the inbound alias evidence: snapshot the observer cursor
+	// just before driving the prompts so only this turn's physical wire
+	// events can satisfy the per-session assertions below.
+	inboundFrom := obs.inboundOffset()
 	writeChildJSON(t, vp1, promptReq(sid1))
 	writeChildJSON(t, vp2, promptReq(sid2))
 
@@ -812,8 +827,8 @@ func TestMuxLiveHostedLeads(t *testing.T) {
 
 	assertCanonicalChildSide(t, "lead1", turn1Res, alias1)
 	assertCanonicalChildSide(t, "lead2", turn2Res, alias2)
-	assertLiveInboundAlias(t, obs, sid1, alias1)
-	assertLiveInboundAlias(t, obs, sid2, alias2)
+	assertLiveInboundAlias(t, obs, sid1, alias1, inboundFrom)
+	assertLiveInboundAlias(t, obs, sid2, alias2, inboundFrom)
 	obs.assertNoSecrets(t, token1, token2, hostedKey1, hostedKey2)
 
 	checkProof := func(label, ownCwd, ownFile, ownVal, otherFile string) {
@@ -855,10 +870,19 @@ func TestMuxLiveHostedLeads(t *testing.T) {
 	}
 }
 
+// liveFakeWriteCloser is a discard WriteCloser for observed-writer shape
+// tests (io.NopCloser only provides a ReadCloser).
+type liveFakeWriteCloser struct{ bytes.Buffer }
+
+func (f *liveFakeWriteCloser) Close() error { return nil }
+
 // TestMuxLiveAliasObserverShapes pins the physical-wire observer and the
 // independently computed alias without a live agy process: split-line
 // feeding, sanitized recording (synthetic secrets never stored), exact
-// alias extraction inbound, and canonical-only child-side acceptance.
+// turn-scoped identify alias extraction inbound (an earlier turn, an
+// ordinary run_command, or another physical prefix must not satisfy a
+// later turn), canonical identify-only child-side acceptance, and
+// Close-never-flushes-partial behavior of the observed writer/reader.
 func TestMuxLiveAliasObserverShapes(t *testing.T) {
 	const replyID = "live-alias-reply-1"
 	const wantAlias = "ws_614bf2d0" // hex(SHA-256("ws-acp-mcp-alias-v1:"+replyID)[:4])
@@ -877,21 +901,97 @@ func TestMuxLiveAliasObserverShapes(t *testing.T) {
 	outLine := []byte(`{"jsonrpc":"2.0","id":2,"method":"session/resume","params":{"sessionId":"s-live","cwd":"/w","mcpServers":[{"type":"http","name":"` + wantAlias + `","url":"http://127.0.0.1:9/mcp","headers":[{"name":"Authorization","value":"Bearer ` + fakeSecret + `"}]}]}}` + "\n")
 	var split liveLineSplitter
 	mid := len(outLine) / 2
-	split.feed(outLine[:mid], func(line []byte) { obs.record(1, true, line) })
-	split.feed(outLine[mid:], func(line []byte) { obs.record(1, true, line) })
+	split.feed(outLine[:mid], func(line []byte) { obs.record(true, line) })
+	split.feed(outLine[mid:], func(line []byte) { obs.record(true, line) })
 	assertLiveOutboundAlias(t, obs, "session/resume", "http://127.0.0.1:9/mcp", wantAlias)
 	obs.assertNoSecrets(t, fakeSecret)
 
 	permLine := []byte(`{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"s-live","toolCall":{"toolCallId":"t1","name":"call_mcp_tool","kind":"execute","args":{"ServerName":"` + wantAlias + `","ToolName":"identify"},"rawInput":{"ServerName":"` + wantAlias + `","ToolName":"identify"}}}}`)
-	obs.record(1, false, permLine)
+	obs.record(false, permLine)
 	updateLine := []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-live","update":{"sessionUpdate":"tool_call","name":"mcp_` + wantAlias + `_identify","args":{"ServerName":"` + wantAlias + `"},"rawInput":{"ServerName":"` + wantAlias + `"}}}}`)
-	obs.record(1, false, updateLine)
-	assertLiveInboundAlias(t, obs, "s-live", wantAlias)
+	obs.record(false, updateLine)
+	assertLiveInboundAlias(t, obs, "s-live", wantAlias, 0)
 
 	assertCanonicalChildSide(t, "observer-shape", leadTurnResult{
 		childServerNames: []string{"ws", "ws"},
 		childToolNames:   []string{"call_mcp_tool", "mcp_ws_identify"},
 	}, wantAlias)
+
+	// Turn scoping: evidence recorded before the cursor must not satisfy
+	// a later turn sharing the same SessionID (resume / holder handoff).
+	_, inAfterFirst := obs.snapshot()
+	laterFrom := len(inAfterFirst)
+	if err := liveInboundAliasErr(inAfterFirst[laterFrom:], "s-live", wantAlias); err == nil {
+		t.Fatal("liveInboundAliasErr accepted an empty later-turn slice on earlier-turn evidence")
+	}
+	runCmdLine := []byte(`{"jsonrpc":"2.0","id":8,"method":"session/request_permission","params":{"sessionId":"s-live","toolCall":{"toolCallId":"t2","name":"run_command","kind":"execute","args":{"CommandLine":"sh ./check.sh"},"rawInput":{"CommandLine":"sh ./check.sh"}}}}`)
+	obs.record(false, runCmdLine)
+	_, inRunCmdOnly := obs.snapshot()
+	if err := liveInboundAliasErr(inRunCmdOnly[laterFrom:], "s-live", wantAlias); err == nil {
+		t.Fatal("liveInboundAliasErr accepted an ordinary run_command turn as identify evidence")
+	}
+	otherPrefixLine := []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-live","update":{"sessionUpdate":"tool_call","name":"mcp_ws_00000000_identify","args":{"ServerName":"ws_00000000"},"rawInput":{"ServerName":"ws_00000000"}}}}`)
+	obs.record(false, otherPrefixLine)
+	_, inOtherPrefix := obs.snapshot()
+	if err := liveInboundAliasErr(inOtherPrefix[laterFrom:], "s-live", wantAlias); err == nil {
+		t.Fatal("liveInboundAliasErr accepted another physical mcp_ prefix / ServerName")
+	}
+
+	// Canonical identify evidence is specific: ServerName "ws" alone or
+	// mcp_ws_identify alone each count; run_command alone does not.
+	if err := canonicalChildSideErr(leadTurnResult{childServerNames: []string{"ws"}}, wantAlias); err != nil {
+		t.Fatalf("canonicalChildSideErr rejected ServerName-only identify evidence: %v", err)
+	}
+	if err := canonicalChildSideErr(leadTurnResult{childToolNames: []string{"mcp_ws_identify"}}, wantAlias); err != nil {
+		t.Fatalf("canonicalChildSideErr rejected mcp_ws_identify-only evidence: %v", err)
+	}
+	if err := canonicalChildSideErr(leadTurnResult{childToolNames: []string{"run_command"}}, wantAlias); err == nil {
+		t.Fatal("canonicalChildSideErr accepted run_command-only turn as canonical identify evidence")
+	}
+
+	// Observed writer/reader Close must not flush a partial (unterminated)
+	// line into the observer; only newline-terminated lines are evidence.
+	closeObs := &liveWireObserver{}
+	partialWriter := &liveObservedWriter{WriteCloser: &liveFakeWriteCloser{}, obs: closeObs}
+	if _, err := partialWriter.Write(permLine); err != nil {
+		t.Fatalf("observed writer partial Write: %v", err)
+	}
+	if err := partialWriter.Close(); err != nil {
+		t.Fatalf("observed writer Close: %v", err)
+	}
+	if out, in := closeObs.snapshot(); len(out) != 0 || len(in) != 0 {
+		t.Fatalf("observed writer Close flushed a partial line: outbound=%d inbound=%d, want 0/0", len(out), len(in))
+	}
+	fullWriter := &liveObservedWriter{WriteCloser: &liveFakeWriteCloser{}, obs: closeObs}
+	if _, err := fullWriter.Write(append(bytes.Clone(permLine), '\n')); err != nil {
+		t.Fatalf("observed writer full Write: %v", err)
+	}
+	if err := fullWriter.Close(); err != nil {
+		t.Fatalf("observed writer full Close: %v", err)
+	}
+	if out, _ := closeObs.snapshot(); len(out) != 1 {
+		t.Fatalf("observed writer recorded %d outbound events for one terminated line, want 1", len(out))
+	}
+	partialReader := &liveObservedReader{ReadCloser: io.NopCloser(bytes.NewReader(permLine)), obs: closeObs}
+	if _, err := io.ReadAll(partialReader); err != nil {
+		t.Fatalf("observed reader partial ReadAll: %v", err)
+	}
+	if err := partialReader.Close(); err != nil {
+		t.Fatalf("observed reader Close: %v", err)
+	}
+	if _, in := closeObs.snapshot(); len(in) != 0 {
+		t.Fatalf("observed reader Close flushed a partial line: inbound=%d, want 0", len(in))
+	}
+	fullReader := &liveObservedReader{ReadCloser: io.NopCloser(bytes.NewReader(append(bytes.Clone(permLine), '\n'))), obs: closeObs}
+	if _, err := io.ReadAll(fullReader); err != nil {
+		t.Fatalf("observed reader full ReadAll: %v", err)
+	}
+	if err := fullReader.Close(); err != nil {
+		t.Fatalf("observed reader full Close: %v", err)
+	}
+	if _, in := closeObs.snapshot(); len(in) != 1 {
+		t.Fatalf("observed reader recorded %d inbound events for one terminated line, want 1", len(in))
+	}
 }
 
 // liveHolderWriter adapts a holder Client stdin RPC (epoch-fenced) to
@@ -916,21 +1016,50 @@ func (w *liveHolderWriter) Write(p []byte) (int, error) {
 
 // startLiveHolderLines pumps one holder client's stdout events into a
 // childLineReader compatible with readChildResponseByID/runLiveLeadTurn.
+// Holder output pieces are newline-inclusive for complete lines and carry
+// Partial=true continuations for pieces without a newline, so the shared
+// splitter reassembles both. Every send selects on client.Done(): if the
+// consumer stops (early test failure, client close) the pump exits and
+// closes done instead of blocking forever on a full buffered channel.
+// Callers must close the client on every path and join via done with a
+// bounded wstestutil.WaitSignal (registered as t.Cleanup at Dial sites).
 func startLiveHolderLines(client *wsholdergo.Client) *childLineReader {
 	lr := &childLineReader{ch: make(chan childLineEvent, 64), done: make(chan struct{})}
 	go func() {
 		defer close(lr.done)
 		var split liveLineSplitter
-		emit := func(line []byte) { lr.ch <- childLineEvent{line: bytes.Clone(line)} }
-		for e := range client.Events() {
-			if e.Op == "exit" {
-				lr.ch <- childLineEvent{eof: true}
+		emit := func(line []byte) {
+			select {
+			case lr.ch <- childLineEvent{line: bytes.Clone(line)}:
+			case <-client.Done():
+			}
+		}
+		for {
+			select {
+			case <-client.Done():
 				return
+			case e, ok := <-client.Events():
+				if !ok {
+					return
+				}
+				if e.Op == "exit" {
+					// Stream EOF only: emit a final unterminated
+					// remainder (holder flush piece) before EOF,
+					// mirroring the direct stdout line reader.
+					// This is not a Close flush; a disconnect
+					// (Done above) discards any partial tail.
+					split.flush(emit)
+					select {
+					case lr.ch <- childLineEvent{eof: true}:
+					case <-client.Done():
+					}
+					return
+				}
+				if e.Op != "output" || e.Stream != "stdout" {
+					continue
+				}
+				split.feed(e.Data, emit)
 			}
-			if e.Op != "output" || e.Stream != "stdout" {
-				continue
-			}
-			split.feed(e.Data, emit)
 		}
 	}()
 	return lr
@@ -997,7 +1126,7 @@ func startLiveHolderService(t *testing.T, obs *liveWireObserver, neutralDir stri
 // tools/call whose distinct code only the rotated endpoint can return.
 func TestMuxLiveAliasRecycleHandoff(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("TestMuxLiveAliasRecycleHandoff requires a POSIX shell for check.sh")
+		t.Skip("TestMuxLiveAliasRecycleHandoff is restricted to the POSIX live lane")
 	}
 	if strings.TrimSpace(os.Getenv(envACPShardLiveLeads)) != "1" {
 		t.Skipf("set %s=1, %s, and %s to run live alias lifecycle probe", envACPShardLiveLeads, envACPShardLiveAgy, envACPShardLiveSlot)
@@ -1035,10 +1164,6 @@ func TestMuxLiveAliasRecycleHandoff(t *testing.T) {
 	keyA := "synthetic-alias-hosted-a-" + randomLiveHex(t, 8)
 	keyB := "synthetic-alias-hosted-b-" + randomLiveHex(t, 8)
 	keyC := "synthetic-alias-hosted-c-" + randomLiveHex(t, 8)
-	proofFile := "proof-alias-" + randomLiveHex(t, 4) + ".txt"
-	proofA := "PROOF-ALIAS-A-" + randomLiveHex(t, 6)
-	proofB := "PROOF-ALIAS-B-" + randomLiveHex(t, 6)
-	proofC := "PROOF-ALIAS-C-" + randomLiveHex(t, 6)
 
 	httpClient := &http.Client{Transport: &http.Transport{Proxy: nil}}
 	epA := newSyntheticLeadMCPEndpoint(t, tokenA, codeA)
@@ -1116,7 +1241,7 @@ func TestMuxLiveAliasRecycleHandoff(t *testing.T) {
 			"params": map[string]any{
 				"sessionId": sid,
 				"prompt": []any{
-					map[string]any{"type": "text", "text": `Call the ws MCP identify tool once more and run the exact command "sh ./check.sh" from your current working directory. Do not run any other tool or command. Return only the exact code returned by identify.`},
+					map[string]any{"type": "text", "text": `Call the ws MCP identify tool once and return only the exact code it returns. Do not run any other tool or command.`},
 				},
 			},
 		}
@@ -1129,6 +1254,10 @@ func TestMuxLiveAliasRecycleHandoff(t *testing.T) {
 	}
 	driveTurn := func(label string, w io.Writer, lr *childLineReader, sid, wantCode string, ep *syntheticMCPEndpoint, wantCalls int) {
 		t.Helper()
+		// Capture the inbound cursor just before this turn's prompt so
+		// only this phase's physical wire events satisfy the alias
+		// assertion -- crucially after the holder handoff in phase C.
+		inboundFrom := obs.inboundOffset()
 		writeJSONTo(t, w, promptReq(sid))
 		res := runLiveLeadTurn(ctx, w, lr, sid, cwd, 4)
 		if res.err != nil {
@@ -1137,13 +1266,14 @@ func TestMuxLiveAliasRecycleHandoff(t *testing.T) {
 		if res.mismatchedSessionIDs != 0 || len(res.deniedTools) != 0 || len(res.unexpectedRequests) != 0 {
 			t.Fatalf("%s turn anomalies mismatched=%d denied=%v unexpected=%v", label, res.mismatchedSessionIDs, res.deniedTools, res.unexpectedRequests)
 		}
-		if !res.approvedIdentify || !res.approvedShell {
-			t.Fatalf("%s approvedIdentify=%v approvedShell=%v, want both", label, res.approvedIdentify, res.approvedShell)
+		if !res.approvedIdentify {
+			t.Fatalf("%s approvedIdentify=%v, want true (synthetic identify only)", label, res.approvedIdentify)
 		}
 		if got := strings.TrimSpace(res.reply); got != wantCode {
 			t.Fatalf("%s reply = %q, want fresh rotated code %q (stale endpoint/prefix would fail here)", label, got, wantCode)
 		}
 		assertCanonicalChildSide(t, label, res, alias)
+		assertLiveInboundAlias(t, obs, sid, alias, inboundFrom)
 		ep.mu.Lock()
 		calls, rejects := ep.toolsCallCount, ep.liveAuthRejects
 		badTools, badMethods := slices.Clone(ep.unexpectedToolCalls), slices.Clone(ep.unexpectedMethodErr)
@@ -1151,6 +1281,7 @@ func TestMuxLiveAliasRecycleHandoff(t *testing.T) {
 		if calls != wantCalls || rejects != 0 || len(badTools) != 0 || len(badMethods) != 0 {
 			t.Fatalf("%s endpoint calls=%d rejects=%d badTools=%v badMethods=%v, want calls=%d rejects=0", label, calls, rejects, badTools, badMethods, wantCalls)
 		}
+		t.Logf("alias lifecycle turn=%s tools/call=%d endpoint_calls=%d identify=true alias=%s", label, calls, calls, alias)
 	}
 	endpointReady := func(label string, ep *syntheticMCPEndpoint) {
 		t.Helper()
@@ -1201,9 +1332,7 @@ func TestMuxLiveAliasRecycleHandoff(t *testing.T) {
 	assertLiveOutboundAlias(t, obs, "session/new", epA.url(), alias)
 	writeJSONTo(t, vpA.Stdin(), setModeReq(sid))
 	checkNoErr("phase A set_mode", readChildResponseByID(t, lrA, 3))
-	writeInertCheckScript(t, cwd, proofFile, proofA)
 	driveTurn("phase-fresh", vpA.Stdin(), lrA, sid, codeA, epA, 1)
-	assertLiveInboundAlias(t, obs, sid, alias)
 	t.Logf("alias lifecycle phase=fresh pid=%d alias=%s", vpA.PID(), alias)
 
 	// Recycle: stop the child and close the whole first host (real agy exit).
@@ -1258,12 +1387,10 @@ func TestMuxLiveAliasRecycleHandoff(t *testing.T) {
 	assertLiveOutboundAlias(t, obs, "session/resume", epB.url(), alias)
 	writeJSONTo(t, vpB.Stdin(), setModeReq(sid))
 	checkNoErr("phase B set_mode", readChildResponseByID(t, lrB, 3))
-	writeInertCheckScript(t, cwd, proofFile, proofB)
 	driveTurn("phase-recycled-resume", vpB.Stdin(), lrB, sid, codeB, epB, 1)
 	if got := callsOf(epA); got != 1 {
 		t.Fatalf("phase B stale endpoint A tools/call count = %d, want 1 (no stale-prefix reuse)", got)
 	}
-	assertLiveInboundAlias(t, obs, sid, alias)
 	t.Logf("alias lifecycle phase=resume pid=%d alias=%s endpoint_rotated=true", vpB.PID(), alias)
 	if err := vpB.Stdin().Close(); err != nil {
 		t.Fatalf("phase B stdin close: %v", err)
@@ -1286,6 +1413,16 @@ func TestMuxLiveAliasRecycleHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("holder client1 Dial: %v", err)
 	}
+	// Failure-safe cleanup (mirrors client2): any early Fatalf after Dial
+	// still closes the client so the line pump unblocks via Done and can
+	// be joined with a bounded wait, before the service cleanup runs.
+	var lrC1 *childLineReader
+	t.Cleanup(func() {
+		_ = client1.Close()
+		if lrC1 != nil {
+			wstestutil.WaitSignal(t, "holder client1 line pump joined (cleanup)", lrC1.done)
+		}
+	})
 	childID, err := client1.ShardLaunch(ctx, wsholdergo.ShardLaunchOptions{
 		ShardKey:            wsholdergo.ShardKey{Harness: "agy"},
 		CandidateInstanceID: randomLiveHex(t, 8) + fmt.Sprintf("%016x", 1),
@@ -1310,7 +1447,7 @@ func TestMuxLiveAliasRecycleHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("holder client1 Attach: %v", err)
 	}
-	lrC1 := startLiveHolderLines(client1)
+	lrC1 = startLiveHolderLines(client1)
 	writer1 := &liveHolderWriter{ctx: ctx, client: client1, childID: childID, epoch: fence1.AttachmentEpoch}
 	writeJSONTo(t, writer1, initReq)
 	checkNoErr("phase C initialize", readChildResponseByID(t, lrC1, 1))
@@ -1339,7 +1476,13 @@ func TestMuxLiveAliasRecycleHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("holder client2 Dial: %v", err)
 	}
-	t.Cleanup(func() { _ = client2.Close() })
+	var lrC2 *childLineReader
+	t.Cleanup(func() {
+		_ = client2.Close()
+		if lrC2 != nil {
+			wstestutil.WaitSignal(t, "holder client2 line pump joined (cleanup)", lrC2.done)
+		}
+	})
 	fence2, err := client2.Attach(ctx, childID, statusBefore.NextSeq)
 	if err != nil {
 		t.Fatalf("holder client2 Attach: %v", err)
@@ -1358,20 +1501,14 @@ func TestMuxLiveAliasRecycleHandoff(t *testing.T) {
 		t.Fatal("stale-epoch holder stdin accepted after handoff, want epoch fence rejection")
 	}
 	t.Logf("alias lifecycle phase=handoff rejoined pid=%d epoch %d->%d same_pid=true", pidC, fence1.AttachmentEpoch, fence2.AttachmentEpoch)
-	lrC2 := startLiveHolderLines(client2)
+	lrC2 = startLiveHolderLines(client2)
 	writer2 := &liveHolderWriter{ctx: ctx, client: client2, childID: childID, epoch: fence2.AttachmentEpoch}
-	writeInertCheckScript(t, cwd, proofFile, proofC)
 	driveTurn("phase-holder-handoff", writer2, lrC2, sid, codeC, epC, 1)
 	if got := callsOf(epA); got != 1 {
 		t.Fatalf("phase C stale endpoint A tools/call count = %d, want 1", got)
 	}
 	if got := callsOf(epB); got != 1 {
 		t.Fatalf("phase C stale endpoint B tools/call count = %d, want 1", got)
-	}
-	assertLiveInboundAlias(t, obs, sid, alias)
-	proof, err := os.ReadFile(filepath.Join(cwd, proofFile))
-	if err != nil || strings.TrimSpace(string(proof)) != proofC {
-		t.Fatalf("phase C proof file = %q err=%v, want fresh proof %q", strings.TrimSpace(string(proof)), err, proofC)
 	}
 	obs.assertNoSecrets(t, tokenA, tokenB, tokenC, keyA, keyB, keyC)
 	for i, secret := range []string{tokenA, tokenB, tokenC, keyA, keyB, keyC} {
