@@ -216,7 +216,7 @@ export class MailDraftDock {
   private recover(): void {
     const e = this.store.get(this.selected); if (!e) return;
     if (e.gone) void this.store.recreate(e.id).then(id => { if (id && !this.disposed) this.select(id); });
-    else if (e.sendRevision) { if (this.canSend) void this.store.send(e.id); }
+    else if (e.sendRevision) void this.store.checkSend(e.id);
     else if (e.edits.size) this.store.save(e.id);
     else { e.error = ''; void this.store.load(e.id); }
   }

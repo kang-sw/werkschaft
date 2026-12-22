@@ -18,7 +18,7 @@ export interface DraftListener { change(): void; sent?(): void }
 
 /** Unsaved text of one field, the server text it was typed over, and sent texts that may have been saved without an answer. */
 interface DraftEdit { text: string; base: string; tried: string[]; conflict: boolean }
-type Busy = '' | 'apply' | 'discard' | 'undo' | 'link' | 'send' | 'delete';
+type Busy = '' | 'apply' | 'discard' | 'undo' | 'link' | 'send' | 'check' | 'delete';
 
 const path = '/mail/drafts', saveMs = 800, listLimit = 200, viewCap = 4, tombstoneCap = 256, triedCap = 8, attempts = 4;
 // Answers proving that nothing was sent. Any other failed send may have gone out.
@@ -144,7 +144,7 @@ export class MailDraftStore {
   load(id: string): Promise<void> {
     const e = this.entries.get(id); if (!e || e.gone || this.disposed) return Promise.resolve();
     e.used = ++this.clock;
-    return e.loading ??= this.reload(e).then(() => { this.trim(); }, error => { if (this.entries.has(id)) e.error = explain(error); }).finally(() => { e.loading = null; this.emit(); });
+    return e.loading ??= this.reload(e).then(() => { this.trim(); }, error => { if (this.entries.has(id)) e.error = e.sendRevision ? tr("js.extchat.mail_send_unknown") : explain(error); }).finally(() => { e.loading = null; this.emit(); });
   }
 
   private async reload(e: DraftEntry): Promise<void> {
@@ -198,15 +198,23 @@ export class MailDraftStore {
 
   private drop(e: DraftEntry): void { clearTimeout(e.timer); this.bury(e.id); if (this.entries.get(e.id) === e) this.entries.delete(e.id); }
 
-  /** The server no longer has this draft. Unsaved work on it stays visible. */
+  /** The server no longer has this draft. Unsaved work on it stays visible.
+   *
+   * While a send outcome is uncertain the disappearance proves nothing on
+   * its own: the draft may have been settled by that send, or deleted
+   * elsewhere. It must never trigger another send — the entry, its lock and
+   * the leave guard stay until a human checks (checkSend) or unlocks.
+   */
   private vanish(e: DraftEntry): void {
     if (this.entries.get(e.id) !== e || e.gone) return;
+    // Its own answer settles a running send.
+    if (e.busy === 'send') { this.bury(e.id); return; }
+    if (e.sendRevision) {
+      clearTimeout(e.timer); e.timer = 0;
+      if (!e.busy) e.error = tr("js.extchat.mail_send_unknown");
+      return;
+    }
     this.bury(e.id);
-    // Its own answer settles a running send or delete.
-    if (e.busy === 'send') return;
-    // The draft being gone usually means the send went through. Nothing is left
-    // to send, and asking again at the same revision reports the outcome.
-    if (e.sendRevision) { void this.send(e.id); return; }
     if ((e.edits.size || e.uploads.length) && e.busy !== 'delete') { e.gone = true; clearTimeout(e.timer); } else this.drop(e);
   }
 
@@ -396,8 +404,10 @@ export class MailDraftStore {
 
   /**
    * Sends exactly the content shown when the user asked. After an unclear
-   * outcome the draft stays locked at that revision, where a repeated request
-   * is answered with the first result instead of a second mail.
+   * outcome the draft stays locked at that revision. Only a new explicit
+   * press of the Send button may ask again (the server answers a repeated
+   * revision with the first result instead of a second mail); no event,
+   * disappearance, refresh or check ever replays it automatically.
    */
   send(id: string): Promise<boolean> {
     const asked = this.entries.get(id); if (!asked || !asked.sendable) return Promise.resolve(false);
@@ -421,7 +431,33 @@ export class MailDraftStore {
     });
   }
 
-  /** Gives up on the outcome of an unclear send and allows editing again. */
+  /**
+   * Human-requested outcome check for an unclear send. Read-only: this never
+   * POSTs /send. A draft still present on the server proves the locked
+   * revision was not sent, so the lock lifts and the user may edit and press
+   * Send again explicitly. A missing draft proves nothing by itself (a sent
+   * draft is settled and deleted server-side), so the lock, the uncertainty
+   * message and the leave guard stay until the user verifies Sent and
+   * unlocks — never offering to recreate a possibly sent mail.
+   */
+  async checkSend(id: string): Promise<boolean> {
+    const asked = this.entries.get(id); if (!asked?.sendRevision || asked.gone || asked.busy || this.disposed) return false;
+    return this.perform(id, 'check', async e => {
+      try {
+        const { draft } = await this.api.call<{ draft: MailDraftView }>(path + '/' + encodeURIComponent(e.id) + query(this.scope));
+        this.tombstones.delete(e.id); this.absorb(e, draft);
+        e.sendRevision = 0;
+        e.error = tr("js.extchat.mail_send_not_sent");
+      } catch { e.error = tr("js.extchat.mail_send_unknown"); }
+    });
+  }
+
+  /**
+   * Human resolution of an unclear outcome, after verifying Sent (or its
+   * absence) themselves: gives up the lock and allows editing again. A draft
+   * that is durably gone then settles away through load(); one still present
+   * simply becomes editable.
+   */
   unlock(id: string): void { const e = this.entries.get(id); if (!e || e.busy) return; e.sendRevision = 0; e.error = ''; void this.load(id); this.emit(); }
 
   // ---- Attachments ----

@@ -44,7 +44,7 @@ type Reply = { draft?: MailDraftView } | Record<string, unknown>;
 
 /** Daemon stand-in with the real revision rules: each change adds one, stale writes change nothing. */
 class Server {
-  drafts = new Map<string, MailDraftView>(); calls: Call[] = []; gate: Promise<void> | null = null; lose = ''; refuse: ApiError | null = null; sent: string[] = []; mails = 0; files: { url: string; type: string; body: unknown }[] = []; private next = 0;
+  drafts = new Map<string, MailDraftView>(); calls: Call[] = []; gate: Promise<void> | null = null; lose = ''; loseBefore = ''; refuse: ApiError | null = null; sent: string[] = []; mails = 0; files: { url: string; type: string; body: unknown }[] = []; private next = 0;
   add(over: Partial<MailDraftView> = {}): MailDraftView {
     const draft: MailDraftView = { draft_id: 'd' + ++this.next, revision: 1, origin: 'human', tab_open: true, has_notice_dot: false, to: [], cc: [], bcc: [], subject: '', body: '', attachments: [], ai_edited: false, last_edited_by: 'human', updated_at: '2026-12-22T00:00:0' + this.next + 'Z', ...over };
     this.drafts.set(draft.draft_id, draft); return draft;
@@ -73,6 +73,7 @@ class Server {
   call = async (path: string, method = 'GET', input: Record<string, unknown> = {}): Promise<unknown> => {
     this.calls.push({ method, path, body: input }); const { gate } = this; if (method !== 'GET' && gate) await gate;
     if (method !== 'GET' && this.refuse) throw this.refuse;
+    if (this.loseBefore && path.includes(this.loseBefore) && method !== 'GET') { this.loseBefore = ''; throw new TypeError('network'); }
     const reply = structuredClone(this.answer(method, path, input));
     if (this.lose && path.includes(this.lose) && method !== 'GET') { this.lose = ''; throw new TypeError('network'); }
     return reply;
@@ -156,6 +157,20 @@ test('closing a tab keeps the draft, but leaves a waiting suggestion usable', as
   assert.equal(f.find('em-draft-composer-panel').hidden, false); assert.equal(f.find('em-ai-diff-apply').disabled, false); f.end();
 });
 
+test('closing a tab with a pending diff keeps it usable, and a stale diff never applies', async () => {
+  const f = await fixture([{ to: ['a@x'], body: 'one', ai_linked_session_key: 'lead-1' }]); f.tab(0).onclick!(); await drain();
+  f.dock.onEvent('mail.draft.updated', payload(f.server.propose('d1', { proposed_body: 'ai' }))); await drain();
+  const revision = f.server.drafts.get('d1')!.revision, writes = f.server.writes().length;
+  f.all('em-draft-tab-close')[0]!.onclick!(); await drain();
+  assert.equal(f.server.drafts.get('d1')!.revision, revision); assert.equal(f.server.writes().length, writes); assert.equal(f.find('em-draft-dock').hidden, true);
+  f.dock.showDrafts(); await drain(); f.all('em-draft-menu-row')[0]!.onclick!(); await drain();
+  assert.equal(f.find('em-ai-diff-apply').disabled, false); f.find('em-ai-diff-apply').onclick!(); await drain(); assert.equal(f.input('body').value, 'ai');
+  f.dock.onEvent('mail.draft.updated', payload(f.server.propose('d1', { proposed_body: 'stale' }))); await drain();
+  f.server.change('d1', { body: 'someone else' }); f.dock.refresh(); await drain();
+  assert.equal(f.find('em-ai-diff-apply').disabled, true); assert.equal(await f.store.apply('d1'), false);
+  assert.equal(f.server.drafts.get('d1')!.body, 'someone else'); assert.equal(f.server.drafts.get('d1')!.pending_ai!.proposed_body, 'stale'); f.end();
+});
+
 test('clicking the active tab collapses the panel and the strip stays', async () => {
   const f = await fixture([{ subject: 'a' }, { subject: 'b' }]); const panel = f.find('em-draft-composer-panel'); assert.equal(panel.hidden, true);
   const tab = f.tab(0); tab.onclick!(); await drain(); assert.equal(panel.hidden, false); f.tab(1).onclick!(); await drain(); assert.equal(f.input('subject').value, 'b');
@@ -178,10 +193,39 @@ test('a private draft starts unlinked, and handing off links it and only prepare
   dom.documentElement.dataset.rid = ''; const count = f.server.drafts.size; await f.dock.compose({}, 'handoff'); assert.equal(f.server.drafts.size, count); f.end();
 });
 
-test('a lost send answer stays guarded and is checked without a second mail', async () => {
-  const f = await fixture([{ to: ['a@x'] }]); f.tab(0).onclick!(); await drain(); f.type('body', 'hi'); f.server.lose = '/send'; const send = f.find('em-comp-send-btn'); send.onclick!(); send.onclick!(); await drain();
-  assert.equal(f.server.mails, 1); assert.equal(f.sends(), 0); assert.equal(f.store.hasUnsavedDrafts(), true); assert.equal(f.input('body').readOnly, true);
-  f.find('em-comp-error-action').onclick!(); await drain(); assert.equal(f.server.mails, 1); assert.equal(f.sends(), 1); assert.equal(f.store.entries.size, 0); assert.equal(f.store.hasUnsavedDrafts(), false); f.end();
+test('a lost send that never reached the server stays locked through a deletion event until a read-only check, then only the Send button sends', async () => {
+  const f = await fixture([{ to: ['a@x'] }]); f.tab(0).onclick!(); await drain(); f.type('body', 'hi');
+  const posts = (): number => f.server.calls.filter(c => c.method === 'POST' && c.path.includes('/send')).length;
+  f.server.loseBefore = '/send'; const send = f.find('em-comp-send-btn'); send.onclick!(); send.onclick!(); await drain();
+  assert.equal(f.server.mails, 0); assert.equal(posts(), 1); assert.equal(f.sends(), 0); assert.equal(f.store.hasUnsavedDrafts(), true); assert.equal(f.input('body').readOnly, true);
+  assert(f.find('em-comp-error').textContent.includes('mail_send_unknown'));
+  // A deletion event for the still-uncertain draft must not replay the send.
+  f.dock.onEvent('mail.draft.deleted', payload(f.store.get('d1')!.view!)); await drain();
+  assert.equal(posts(), 1); assert.equal(f.server.mails, 0); assert.equal(f.store.get('d1')!.gone, false); assert.equal(f.store.get('d1')!.sendRevision > 0, true); assert.equal(f.store.hasUnsavedDrafts(), true);
+  assert(f.find('em-comp-error-action').textContent.includes('mail_send_check'));
+  // Checking reads only: the draft is still there, so nothing was sent and the lock lifts.
+  f.find('em-comp-error-action').onclick!(); await drain();
+  assert.equal(posts(), 1); assert.equal(f.server.mails, 0); assert.equal(f.store.get('d1')!.sendRevision, 0); assert.equal(f.input('body').readOnly, false); assert.equal(f.store.hasUnsavedDrafts(), false);
+  assert(f.find('em-comp-error').textContent.includes('mail_send_not_sent'));
+  // Only the explicit Send button may send now.
+  f.find('em-comp-send-btn').onclick!(); await drain(); assert.equal(posts(), 2); assert.equal(f.server.mails, 1); assert.equal(f.sends(), 1); assert.equal(f.store.entries.size, 0); f.end();
+});
+
+test('a lost send answer for a sent draft stays uncertain through refresh and check until the human unlocks', async () => {
+  const f = await fixture([{ to: ['a@x'] }]); f.tab(0).onclick!(); await drain(); f.type('body', 'hi');
+  const posts = (): number => f.server.calls.filter(c => c.method === 'POST' && c.path.includes('/send')).length;
+  f.server.lose = '/send'; f.find('em-comp-send-btn').onclick!(); await drain();
+  assert.equal(f.server.mails, 1); assert.equal(posts(), 1); assert.equal(f.sends(), 0); assert.equal(f.store.hasUnsavedDrafts(), true);
+  // Disappearance from a refresh must not replay the send either.
+  f.dock.refresh(); await drain();
+  assert.equal(posts(), 1); assert.equal(f.store.entries.size, 1); assert.equal(f.store.get('d1')!.gone, false); assert.equal(f.store.hasUnsavedDrafts(), true);
+  // Checking reads only: the durable draft is gone, which proves neither sent nor unsent.
+  f.find('em-comp-error-action').onclick!(); await drain();
+  assert.equal(posts(), 1); assert.equal(f.server.mails, 1); assert.equal(f.sends(), 0); assert.equal(f.store.entries.size, 1); assert.equal(f.store.hasUnsavedDrafts(), true);
+  assert(f.find('em-comp-error').textContent.includes('mail_send_unknown')); assert(f.find('em-comp-error-action').textContent.includes('mail_send_check'));
+  // The human verified Sent and resolves the ambiguity; the draft settles away, unsent count unchanged.
+  f.find('em-comp-unlock').onclick!(); await drain();
+  assert.equal(posts(), 1); assert.equal(f.sends(), 0); assert.equal(f.store.entries.size, 0); assert.equal(f.store.hasUnsavedDrafts(), false); assert.equal(guards.size, 0); f.end();
 });
 
 test('sending refuses content changed since the click, and a refusal unlocks the draft', async () => {
