@@ -721,7 +721,7 @@ func (r *Runner) wakeHistoricalWithGenStatus(id string, gen uint64, checkGen boo
 		// rendezvous keeps a committed notice from arriving after startup.
 		slot := r.permissionSlot(id, wsdashboard.SessionDir(r.opts.Dir, id))
 		slot.grantRendezvous.Lock()
-		defer slot.grantRendezvous.Unlock()
+		slot.grantRendezvous.Unlock()
 		if stop != nil {
 			stop()
 		}

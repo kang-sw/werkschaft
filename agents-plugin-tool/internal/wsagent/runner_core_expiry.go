@@ -462,15 +462,12 @@ func (r *Runner) retireDueHistorical(candidate historicalExpiryCandidate, now ti
 	stop := r.parkStop[candidate.id]
 	delete(r.parkStop, candidate.id)
 	r.mu.Unlock()
-	grantSlot := r.permissionSlotIfPresent(candidate.id, wsdashboard.SessionDir(r.opts.Dir, candidate.id))
-	if grantSlot != nil {
-		grantSlot.grantRendezvous.Lock()
-	}
-	releaseGrantRendezvous := func() {
-		if grantSlot != nil {
-			grantSlot.grantRendezvous.Unlock()
-			grantSlot = nil
-		}
+	// The expiry claim fences later removals. Drain only a mutation that
+	// already passed its ownership check before taking the registration lock.
+	dir := wsdashboard.SessionDir(r.opts.Dir, candidate.id)
+	if slot := r.permissionSlotIfPresent(candidate.id, dir); slot != nil {
+		slot.grantRendezvous.Lock()
+		slot.grantRendezvous.Unlock()
 	}
 	if stop != nil {
 		stop()
@@ -480,7 +477,6 @@ func (r *Runner) retireDueHistorical(candidate historicalExpiryCandidate, now ti
 		r.mu.Lock()
 		r.releaseHistoricalExpiryLocked(candidate.id, ch)
 		r.mu.Unlock()
-		releaseGrantRendezvous()
 		r.watchHistorical(historicalWatchTarget{id: candidate.id, root: rec.Root, key: rec.WSKey})
 	}
 	unlock, err := wsdashboard.LockRegistration(r.opts.Dir, candidate.id)
@@ -523,11 +519,10 @@ func (r *Runner) retireDueHistorical(candidate historicalExpiryCandidate, now ti
 		return false
 	}
 	r.loadClosed(closed)
-	r.releaseGrantRemovalNotices(candidate.id, wsdashboard.SessionDir(r.opts.Dir, candidate.id), rec.OpenGen)
+	r.releaseGrantRemovalNotices(candidate.id, dir, closed.OpenGen)
 	r.mu.Lock()
 	r.releaseHistoricalExpiryLocked(candidate.id, ch)
 	r.mu.Unlock()
-	releaseGrantRendezvous()
 	unlock()
 	r.releaseParent(candidate.id)
 	r.notify(closed.ReplyID, closed.Root)
