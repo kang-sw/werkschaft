@@ -356,6 +356,7 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 		return []map[string]any{}
 	}
 	s.webResearchToolsForRole(markerEntry)
+	mode := s.workflowMode()
 	namespace := s.runtimeNamespace()
 	descriptor := s.connectionDescriptor()
 	base := tools()
@@ -366,6 +367,9 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 	filtered := make([]map[string]any, 0, len(base))
 	for _, tool := range base {
 		name, _ := tool["name"].(string)
+		if mode.HidesTool(name) {
+			continue
+		}
 		if !s.toolSchemaVisible(name) || isDeprecatedHiddenTool(name) {
 			continue
 		}
@@ -526,6 +530,9 @@ func (s *Server) codeModeDiscoveryTools(key string, entry sessionEntry, found bo
 // call discovery. A successful sub-lead board access also supplies the board
 // rewrite execution needs; discovery never runs a handler or writes a board.
 func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*subleadBoard, string) {
+	if refusal := s.workflowModeRefusal(name); refusal != "" {
+		return nil, refusal
+	}
 	if s.routerExplore && s.routerBoard != nil {
 		board, ok := s.boardSidecarFor(key, entry)
 		if !ok || !s.routerTool(name) {

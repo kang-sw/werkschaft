@@ -25,6 +25,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
@@ -84,6 +85,13 @@ type ServerOptions struct {
 	// LeadDelegationGate shares the RAM-only compaction-window nudge budget.
 	LeadDelegationGate *LeadDelegationGate
 
+	// WorkflowMode is a trusted explicit pin for the connection's workflow
+	// mode. A valid id (wsflowmode.ModeWSFlow or ModeVanilla) wins verbatim
+	// on every surface; empty leaves capture to the connection kind (see
+	// captureWorkflowMode): standalone servers resolve the scoped
+	// workflow.mode once, while unpinned hosted, worker, and synthetic
+	// render connections keep the wsflow default.
+	WorkflowMode wsflowmode.ModeID
 	// Root is the repository root the server resolves tool roots from.
 	Root string
 	// Version is the ws-mcp version reported to the client.
@@ -310,6 +318,9 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.drainCtx, s.drainCancel = context.WithCancel(context.Background())
 	s.sessions = newSessionStore()
 	s.sessions.records = opts.SessionRecords
+	// Captured once, before any surface can read it; the resolver probe
+	// and plain-folder walk never repeat on a hot path.
+	s.workflowModeSpec = captureWorkflowMode(opts, s.getenv, s.environ())
 	s.webResearchMemoEnabled = opts.WebResearchMemo
 	s.registrationLookup = opts.RegistrationLookup
 	s.endpoint = opts.Endpoint
