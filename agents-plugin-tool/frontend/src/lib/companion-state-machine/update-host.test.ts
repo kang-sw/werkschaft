@@ -6,7 +6,7 @@ import type { FrameHandle, SandboxEnv, SandboxDiagnostic } from "./host.ts";
 import type { HostToBridge, MemoryCommit, MixerUpdate } from "./types.ts";
 
 type Update = Extract<HostToBridge, { type: "update" }>;
-function fixture(opts: { sink?: boolean; sinkThrows?: boolean } = {}) {
+function fixture(opts: { sink?: boolean; sinkThrows?: boolean; onCleanUpdate?: () => void } = {}) {
   let now = 0, hidden = false, next = 0;
   const timers = new Map<number, { at: number; fn(): void }>();
   let receive: (source: unknown, data: unknown) => void = () => {};
@@ -22,7 +22,7 @@ function fixture(opts: { sink?: boolean; sinkThrows?: boolean } = {}) {
     onVisibilityChange: fn => { visibility.add(fn); return () => visibility.delete(fn); },
   };
   const commits: MemoryCommit[] = [];
-  const host = createSandboxHost({ env, ...(opts.sink === false ? {} : { commitMemory: (change: MemoryCommit) => {
+  const host = createSandboxHost({ env, ...(opts.onCleanUpdate ? { onCleanUpdate: opts.onCleanUpdate } : {}), ...(opts.sink === false ? {} : { commitMemory: (change: MemoryCommit) => {
     commits.push(change);
     if (opts.sinkThrows) throw new Error("sink broke");
   } }) });
@@ -134,6 +134,8 @@ test("strikes reset only clean valid results or clean alive; three budget violat
   assert.equal(f.host.state().status, "active");
   f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: 6 });
   assert.equal(f.host.state().status, "fallback");
+  const struck = f.host.state();
+  assert.equal(struck.status === "fallback" ? struck.recoverable : undefined, true, "three strikes are transient timing pressure");
 });
 
 test("epoch-matched clean flags commit once; stale and errored flags never commit", async () => {
@@ -461,5 +463,69 @@ test("update-host without a memory sink (Studio/fallback shape) drops valid writ
   assert.equal(f2.commits.length, 1, "sink saw the commit before throwing");
   assert.deepEqual(f2.states, [{}], "state still applied");
   assert.equal(f2.host.state().status, "active");
+  f2.host.dispose();
+});
+
+test("onCleanUpdate fires only for validated within-budget update, hold and alive replies", async () => {
+  let clean = 0;
+  const f = fixture({ onCleanUpdate: () => { clean++; } });
+  await f.ready();
+
+  // Clean state result.
+  const statePromise = f.host.stepUpdate!(50, [], ctx());
+  f.reply(f.updates().at(-1)!, { state: {} });
+  await statePromise;
+  assert.equal(clean, 1);
+
+  // Clean hold (no state field) still counts as clean operation.
+  const holdPromise = f.host.stepUpdate!(50, [], ctx());
+  f.reply(f.updates().at(-1)!, {});
+  await holdPromise;
+  assert.equal(clean, 2);
+
+  // Clean alive heartbeat resolving a stepUpdate hold.
+  const alivePromise = f.host.stepUpdate!(50, [], ctx());
+  const aliveUpdate = f.updates().at(-1)!;
+  f.send({ type: "alive", seq: aliveUpdate.seq, durationMs: 1 });
+  await alivePromise;
+  assert.equal(clean, 3);
+
+  // Over-budget alive proves liveness without counting as clean.
+  const slowAlive = f.host.stepUpdate!(50, [], ctx());
+  f.send({ type: "alive", seq: f.updates().at(-1)!.seq, durationMs: 6 });
+  await slowAlive;
+  assert.equal(clean, 3);
+
+  // Over-budget state, an error, and an invalid mixer state never count clean.
+  const overBudget = f.host.stepUpdate!(50, [], ctx());
+  f.reply(f.updates().at(-1)!, { state: {}, durationMs: 6 });
+  await overBudget;
+  assert.equal(clean, 3);
+  const errored = f.host.stepUpdate!(50, [], ctx());
+  f.reply(f.updates().at(-1)!, { error: "boom" });
+  await errored;
+  assert.equal(clean, 3);
+  assert.equal(f.host.state().status, "active");
+  const invalid = f.host.stepUpdate!(50, [], ctx());
+  f.reply(f.updates().at(-1)!, { state: { base: [] } });
+  await invalid;
+  assert.equal(clean, 3);
+  // The three strikes above (over-budget, throw, invalid state) end the
+  // generation as a transient, recoverable fallback.
+  assert.equal(f.host.state().status, "fallback");
+  const st = f.host.state();
+  assert.equal(st.status === "fallback" ? st.recoverable : undefined, true);
+  f.host.dispose();
+
+  // A protocol violation is deterministic and never clean.
+  let clean2 = 0;
+  const f2 = fixture({ onCleanUpdate: () => { clean2++; } });
+  await f2.ready();
+  const bad = f2.host.stepUpdate!(50, [], ctx());
+  f2.reply(f2.updates().at(-1)!, { protocolError: "not cloneable" });
+  await bad;
+  assert.equal(clean2, 0);
+  const st2 = f2.host.state();
+  assert.equal(st2.status === "fallback" ? st2.recoverable : undefined, false);
   f2.host.dispose();
 });

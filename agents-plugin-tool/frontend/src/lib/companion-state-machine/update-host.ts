@@ -30,6 +30,8 @@ export type UpdateHostDeps = {
   strike(why: string, durationMs?: number): void;
   resetStrikes(): void;
   fallBack(why: string, recoverable?: boolean): void;
+  /** A validated, within-budget update-result (state or clean hold) or a clean alive heartbeat. */
+  onCleanUpdate?: () => void;
   /** Optional memory sink; only the live primary host injects one. */
   commitMemory?: (change: MemoryCommit) => void;
 };
@@ -564,7 +566,10 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
       };
 
       if (type === "alive") {
-        if (durationMs <= SELF_BUDGET_MS) deps.resetStrikes();
+        if (durationMs <= SELF_BUDGET_MS) {
+          deps.resetStrikes();
+          deps.onCleanUpdate?.();
+        }
         finish(null, [], false, false);
         return;
       }
@@ -608,17 +613,22 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
           deps.strike("handler ran " + durationMs.toFixed(1) + " ms (budget " + SELF_BUDGET_MS + " ms)", durationMs);
         } else {
           deps.resetStrikes();
+          deps.onCleanUpdate?.();
         }
         finish(checked.state, stepWarnings, !deps.isActive(), swapFlag);
         return;
       }
 
       // Hold reply: reported because of swapLaptop, memory, and/or over-budget self time.
+      // A within-budget hold is clean operation for live-recovery purposes
+      // (it fires onCleanUpdate) but, as before, it does not reset strikes.
       const holdWarnings: string[] = [];
       maybeCommitSwap(data, pending.expectedEpoch);
       maybeCommitMemory(data, pending, seq, durationMs, holdWarnings);
       if (durationMs > SELF_BUDGET_MS) {
         deps.strike("handler ran " + durationMs.toFixed(1) + " ms (budget " + SELF_BUDGET_MS + " ms)", durationMs);
+      } else {
+        deps.onCleanUpdate?.();
       }
       finish(null, holdWarnings, !deps.isActive(), swapFlag);
     },

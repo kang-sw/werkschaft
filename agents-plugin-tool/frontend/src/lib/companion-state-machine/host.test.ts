@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSandboxHost } from "./host.ts";
-import type { FrameHandle, SandboxDiagnostic, SandboxEnv, SandboxHost, SandboxResult } from "./host.ts";
+import type { FrameHandle, SandboxBridgeSlot, SandboxDiagnostic, SandboxEnv, SandboxHost, SandboxResult } from "./host.ts";
 import { TIMESTAMP_MAX } from "./dto.ts";
 import {
   BRIDGE_STARTUP_TIMEOUT_MS, CALL_TIMEOUT_MS, HARD_STALL_MS, INIT_TIMEOUT_MS, STRIKE_LIMIT, TICK_INTERVAL_MS,
@@ -959,15 +959,15 @@ test("recoverable classification separates transient timeouts from script and pr
   assert.equal(s4.status === "fallback" ? s4.recoverable : undefined, false);
   h4.dispose();
 
-  // Three consecutive strikes -> recoverable: false.
+  // Three consecutive strikes -> recoverable: true (timing pressure, (6546)).
   const a5 = await activeHost();
   for (let i = 0; i < STRIKE_LIMIT; i++) {
     void a5.host.onEvent(EVENT, CTX);
     reply(a5.fake, a5.frame, { durationMs: 6 });
   }
   const s5 = a5.host.state();
-  assert.equal(s5.status === "fallback" ? s5.recoverable : undefined, false);
-  assert.equal(a5.diagnostics.findLast(d => d.kind === "fallback")?.recoverable, false);
+  assert.equal(s5.status === "fallback" ? s5.recoverable : undefined, true);
+  assert.equal(a5.diagnostics.findLast(d => d.kind === "fallback")?.recoverable, true);
   a5.host.dispose();
 
   // Protocol violation -> recoverable: false.
@@ -977,4 +977,186 @@ test("recoverable classification separates transient timeouts from script and pr
   const s6 = a6.host.state();
   assert.equal(s6.status === "fallback" ? s6.recoverable : undefined, false);
   a6.host.dispose();
+});
+
+test("startupBudgetMs is bounded to 2000..5000 and the startup/boot hooks fire once", async () => {
+  // Over-ceiling request clamps to 5000; onStartupTimeout fires exactly once.
+  const fake = fakeEnv();
+  let timeouts = 0;
+  const host = createSandboxHost({ env: fake.env, startupBudgetMs: 99999, onStartupTimeout: () => { timeouts++; } });
+  const loaded = host.load(LOAD);
+  fake.advance(BRIDGE_STARTUP_TIMEOUT_MS);
+  assert.equal(host.state().status, "loading", "the clamped budget runs past the 2000 ms base");
+  fake.advance(3000 - 1);
+  assert.equal(host.state().status, "loading");
+  fake.advance(1);
+  const state = await loaded;
+  assert.match(reasonOf(state), /bridge did not load within 5000 ms/);
+  assert.equal(timeouts, 1);
+  fake.advance(BRIDGE_STARTUP_TIMEOUT_MS);
+  assert.equal(timeouts, 1, "the startup timeout does not refire");
+  host.dispose();
+
+  // Under-floor and non-finite requests clamp to the 2000 ms base.
+  for (const budget of [1, Number.NaN]) {
+    const f = fakeEnv();
+    const h = createSandboxHost({ env: f.env, startupBudgetMs: budget });
+    const p = h.load(LOAD);
+    f.advance(BRIDGE_STARTUP_TIMEOUT_MS - 1);
+    assert.equal(h.state().status, "loading");
+    f.advance(1);
+    assert.match(reasonOf(await p), /bridge did not load within 2000 ms/);
+    h.dispose();
+  }
+
+  // onBooted fires once on the booted transition, never on a duplicate.
+  const f2 = fakeEnv();
+  let boots = 0;
+  const h2 = createSandboxHost({ env: f2.env, startupBudgetMs: 3500, onBooted: () => { boots++; } });
+  const p2 = h2.load(LOAD);
+  const frame2 = f2.frames[0]!;
+  f2.send(frame2.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  const { generationId } = lastPost(frame2);
+  f2.send(frame2.window, { type: "booted", generationId });
+  f2.send(frame2.window, { type: "booted", generationId });
+  assert.equal(boots, 1);
+  f2.send(frame2.window, { type: "ready", generationId, ok: true, durationMs: 1 });
+  assert.equal((await p2).status, "active");
+  h2.dispose();
+});
+
+test("a slotted responsive bridge is parked on fallback and reused on the next generation", async () => {
+  const fake = fakeEnv();
+  const slot: SandboxBridgeSlot = {};
+  const host = createSandboxHost({ env: fake.env, bridgeSlot: slot });
+  const loaded = host.load(LOAD);
+  const frame = fake.frames[0]!;
+  fake.send(frame.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  const first = lastPost(frame);
+  assert.equal(first.type, "init");
+  fake.send(frame.window, { type: "booted", generationId: first.generationId });
+  fake.send(frame.window, { type: "ready", generationId: first.generationId, ok: true, durationMs: 1 });
+  assert.equal((await loaded).status, "active");
+
+  // A deterministic protocol violation ends the generation: the old Worker
+  // is disposed, but the responsive bridge is parked, not removed.
+  void host.onEvent(EVENT, CTX);
+  reply(fake, frame, { intent: { pose: 7 } });
+  assert.equal(host.state().status, "fallback");
+  assert.equal(frame.removed, false);
+  assert.equal(slot.frame, frame);
+  assert.equal(slot.lastGeneration, first.generationId);
+  assert.equal(lastPost(frame).type, "dispose");
+
+  // Retry reuses the parked bridge: no new frame, init posts immediately
+  // (the bridge's one-time hello is not awaited again), generation advances.
+  const retried = host.retry();
+  assert.equal(fake.frames.length, 1);
+  assert.equal(slot.frame, undefined, "the host owns the frame again");
+  const second = lastPost(frame);
+  assert.equal(second.type, "init");
+  assert.ok(second.generationId > first.generationId, "generations stay unique on a reused frame");
+  fake.send(frame.window, { type: "booted", generationId: second.generationId });
+  fake.send(frame.window, { type: "ready", generationId: second.generationId, ok: true, durationMs: 1 });
+  assert.equal((await retried).status, "active");
+
+  // Stale-generation traffic on the same window is rejected.
+  const pending = track(host.onEvent(EVENT, CTX));
+  const { seq } = callPost(frame);
+  fake.send(frame.window, { type: "result", generationId: first.generationId, seq, intent: { pose: "stand" }, durationMs: 1 });
+  await flush();
+  assert.equal(pending.result === undefined, true);
+  reply(fake, frame, { intent: { pose: "stand" } });
+  await flush();
+  assert.deepEqual(pending.result?.intent, { pose: "stand", priority: 1 });
+  host.dispose();
+});
+
+test("a slotted bridge is recreated on a failed handshake or an unresponsive startup", async () => {
+  const fake = fakeEnv();
+  const slot: SandboxBridgeSlot = {};
+  let timeouts = 0;
+  const host = createSandboxHost({ env: fake.env, bridgeSlot: slot, onStartupTimeout: () => { timeouts++; } });
+
+  // Bridge never loads within the budget: removed, nothing parked.
+  const noBridge = host.load(LOAD);
+  fake.advance(BRIDGE_STARTUP_TIMEOUT_MS);
+  assert.match(reasonOf(await noBridge), /bridge did not load/);
+  assert.equal(fake.frames[0]!.removed, true);
+  assert.equal(slot.frame, undefined);
+  assert.equal(timeouts, 1);
+
+  // Bridge stand-in reports unavailable: a failed handshake, removed.
+  const unavailable = host.load({ ...LOAD, etag: "rev-2" });
+  assert.equal(fake.frames.length, 2, "a fresh frame replaces the timed-out one");
+  fake.send(fake.frames[1]!.window, { type: "ready", generationId: 0, ok: false, durationMs: 0 });
+  assert.match(reasonOf(await unavailable), /bridge is unavailable/);
+  assert.equal(fake.frames[1]!.removed, true);
+  assert.equal(slot.frame, undefined);
+
+  // Hello landed and init posted, but the Worker never boots: removed.
+  const noWorker = host.load({ ...LOAD, etag: "rev-3" });
+  assert.equal(fake.frames.length, 3);
+  const frame3 = fake.frames[2]!;
+  fake.send(frame3.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  assert.equal(lastPost(frame3).type, "init");
+  fake.advance(BRIDGE_STARTUP_TIMEOUT_MS);
+  assert.match(reasonOf(await noWorker), /Worker did not start/);
+  assert.equal(frame3.removed, true);
+  assert.equal(slot.frame, undefined);
+  assert.equal(timeouts, 2);
+  host.dispose();
+});
+
+test("a slotted bridge survives live host disposal and is reused by a replacement host", async () => {
+  const fake = fakeEnv();
+  const slot: SandboxBridgeSlot = {};
+  const first = createSandboxHost({ env: fake.env, bridgeSlot: slot });
+  const loaded = first.load(LOAD);
+  const frame = fake.frames[0]!;
+  fake.send(frame.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  const init1 = lastPost(frame);
+  fake.send(frame.window, { type: "booted", generationId: init1.generationId });
+  fake.send(frame.window, { type: "ready", generationId: init1.generationId, ok: true, durationMs: 1 });
+  assert.equal((await loaded).status, "active");
+
+  first.dispose();
+  assert.equal(frame.removed, false, "dispose parks a responsive slotted frame");
+  assert.equal(slot.frame, frame);
+  assert.equal(slot.lastGeneration, init1.generationId);
+  assert.equal(lastPost(frame).type, "dispose");
+
+  const second = createSandboxHost({ env: fake.env, bridgeSlot: slot });
+  const reloaded = second.load(LOAD);
+  assert.equal(fake.frames.length, 1, "the replacement host reuses the parked frame");
+  const init2 = lastPost(frame);
+  assert.equal(init2.type, "init", "init posts without a second hello");
+  assert.ok(init2.generationId > init1.generationId, "the generation counter travels with the slot");
+  // A delayed reply for the disposed host's generation cannot authenticate.
+  fake.send(frame.window, { type: "ready", generationId: init1.generationId, ok: true, durationMs: 1 });
+  assert.equal(second.state().status, "loading");
+  fake.send(frame.window, { type: "booted", generationId: init2.generationId });
+  fake.send(frame.window, { type: "ready", generationId: init2.generationId, ok: true, durationMs: 1 });
+  assert.equal((await reloaded).status, "active");
+
+  second.dispose();
+  assert.equal(slot.frame, frame);
+  // Detach is the slot owner's job: it removes the parked frame itself.
+  slot.frame!.remove();
+  slot.frame = undefined;
+  assert.equal(frame.removed, true);
+});
+
+test("without a bridgeSlot the frame is still removed when a generation ends", async () => {
+  const { fake, host, frame } = await activeHost();
+  void host.onEvent(EVENT, CTX);
+  reply(fake, frame, { intent: { pose: 7 } });
+  assert.equal(host.state().status, "fallback");
+  assert.equal(frame.removed, true, "standalone Studio cleanup is preserved");
+  const retried = host.retry();
+  assert.equal(fake.frames.length, 2, "the next generation frames fresh without a slot");
+  const fresh = fake.frames[1]!;
+  assert.equal(fresh.posts.length, 0, "a fresh frame awaits its hello again");
+  host.dispose();
+  void retried;
 });

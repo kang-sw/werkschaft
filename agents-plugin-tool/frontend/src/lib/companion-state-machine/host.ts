@@ -11,8 +11,10 @@
 //   call in flight; everything else is dropped.
 // - Calls run one at a time (a queued tick is coalesced), so a call's 50 ms
 //   window never includes time spent behind another call.
-// - Startup is two clocks. BRIDGE_STARTUP_TIMEOUT_MS (2 s) bounds the host's
-//   own work: framing the bridge, its hello, the Worker spawn and bootstrap.
+// - Startup is two clocks. The startup budget (BRIDGE_STARTUP_TIMEOUT_MS by
+//   default, bounded to [2000, 5000] via options.startupBudgetMs for live
+//   adaptive cold-start budgets) bounds the host's own work: framing the
+//   bridge, its hello, the Worker spawn and bootstrap.
 //   It counts responsive time only (100 ms slices; a late slice counts its
 //   scheduled length), since the same-origin bridge frame shares the main
 //   thread with whatever else the page is doing, such as a VRM parse.
@@ -30,12 +32,19 @@
 //   background throttling are never charged to the script. A 50 ms miss
 //   resolves the caller with no intent and is a strike; a self-measured
 //   duration over 5 ms or a thrown handler is a strike; a clean reply resets
-//   the count. Three consecutive strikes, a hard stall, an init timeout or
-//   failure, or a protocol violation (an intent validateIntent rejects, or one
-//   the Worker could not clone) end the generation: the frame is removed, which
-//   kills its Worker, and the host falls back (classifying startup/hard-stall
-//   timeouts as recoverable and script/protocol failures as non-recoverable).
-//   Unknown catalog names are warnings only.
+//   the count. Three consecutive strikes are timing pressure, not a dead
+//   script, so the strike limit falls back recoverable (ticket 261222
+//   (6546)); a hard stall, an init timeout or failure, or a protocol
+//   violation (an intent validateIntent rejects, or one the Worker could not
+//   clone) end the generation with their established classifications
+//   (startup/hard-stall/strike recoverable, script/protocol/oversize not).
+//   Ending a generation posts "dispose" so the bridge terminates the old
+//   Worker. Without an external bridgeSlot the frame is then removed (the
+//   standalone Studio cleanup); with one, a bridge that proved responsive
+//   (its hello landed and this generation did not end in a startup timeout
+//   or a failed handshake) is parked in the slot for the next generation or
+//   a replacement host to reuse, while an unresponsive bridge is removed
+//   and recreated. Unknown catalog names are warnings only.
 // - Fallback means "no script opinion": calls resolve with intent null and
 //   fallback true, and the classic scenario runner (the arbitration
 //   authority, which already runs the built-in table) decides. Fallback is
@@ -48,7 +57,7 @@ import { createUpdateController } from "./update-host.ts";
 import type { SandboxUpdateStep } from "./update-host.ts";
 export type { SandboxUpdateStep } from "./update-host.ts";
 import {
-  BRIDGE_STARTUP_TIMEOUT_MS, CALL_TIMEOUT_MS, HARD_STALL_MS, INIT_TIMEOUT_MS, SCRIPT_MAX_BYTES, SELF_BUDGET_MS,
+  BRIDGE_STARTUP_TIMEOUT_MAX_MS, BRIDGE_STARTUP_TIMEOUT_MS, CALL_TIMEOUT_MS, HARD_STALL_MS, INIT_TIMEOUT_MS, SCRIPT_MAX_BYTES, SELF_BUDGET_MS,
   STRIKE_LIMIT, TICK_INTERVAL_MS,
 } from "./types.ts";
 import type {
@@ -157,7 +166,9 @@ export type SandboxHost = {
 };
 
 /** One owner per attachment target. Only a responsive, idle bridge may be
- * handed to a replacement host. The owner removes parked frames on detach. */
+ * handed to a replacement host. The owner removes parked frames on detach
+ * (and clears `frame` when it does); `lastGeneration` travels with the slot
+ * so generations stay unique across host replacement. */
 export type SandboxBridgeSlot = {
   frame?: FrameHandle;
   lastGeneration?: number;
@@ -252,6 +263,19 @@ function none(fallback: boolean, warnings: string[] = []): SandboxResult {
 export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost {
   const env = options.env ?? browserEnv();
   const src = options.src ?? SANDBOX_ROUTE;
+  const bridgeSlot = options.bridgeSlot;
+  const startupBudgetMs = typeof options.startupBudgetMs === "number" && Number.isFinite(options.startupBudgetMs)
+    ? Math.min(BRIDGE_STARTUP_TIMEOUT_MAX_MS, Math.max(BRIDGE_STARTUP_TIMEOUT_MS, Math.round(options.startupBudgetMs)))
+    : BRIDGE_STARTUP_TIMEOUT_MS;
+
+  function callHook(hook: (() => void) | undefined): void {
+    if (!hook) return;
+    try {
+      hook();
+    } catch {
+      // A live-recovery hook's failure must not stop the watchdog.
+    }
+  }
 
   let status: SandboxState["status"] = "idle";
   let current: Current | null = null;
@@ -261,6 +285,10 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
   let generationId = 0;
   let frame: FrameHandle | null = null;
   let initPosted = false;
+  /** The current frame's bridge hello landed (or it was adopted already proven). */
+  let bridgeReady = false;
+  /** This frame must be removed rather than parked: startup timeout or failed handshake. */
+  let frameDoomed = false;
   /** The Worker reported "booted": the startup clock ended and the init window runs. */
   let booted = false;
   let lifecycleTimers: TimerHandle[] = [];
@@ -290,6 +318,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     strike,
     resetStrikes: () => { strikes = 0; },
     fallBack,
+    onCleanUpdate: options.onCleanUpdate ? () => callHook(options.onCleanUpdate) : undefined,
     commitMemory: options.commitMemory,
   });
 
@@ -514,11 +543,21 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     updates.onReset();
     if (frame) {
       if (generationId && initPosted) frame.post({ type: "dispose", generationId });
-      frame.remove();
+      if (bridgeSlot && bridgeReady && !frameDoomed) {
+        // Park the responsive bridge for the next generation or a
+        // replacement host; the dispose above already terminated its Worker.
+        bridgeSlot.frame = frame;
+      } else {
+        frame.remove();
+        if (bridgeSlot && bridgeSlot.frame === frame) bridgeSlot.frame = undefined;
+      }
+      if (bridgeSlot) bridgeSlot.lastGeneration = Math.max(bridgeSlot.lastGeneration ?? 0, lastGeneration);
     }
     frame = null;
     generationId = 0;
     initPosted = false;
+    bridgeReady = false;
+    frameDoomed = false;
     booted = false;
   }
 
@@ -556,16 +595,32 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     reason = "";
     recoverableFallback = false;
     strikes = 0;
+    if (bridgeSlot) lastGeneration = Math.max(lastGeneration, bridgeSlot.lastGeneration ?? 0);
     generationId = ++lastGeneration;
+    if (bridgeSlot) bridgeSlot.lastGeneration = generationId;
     const generation = generationId;
-    frame = env.createFrame(src);
+    const reused = bridgeSlot?.frame;
+    if (reused) {
+      // The parked bridge already sent its one-time hello; post init now.
+      // Its startup clock below still bounds the Worker spawn and boot.
+      bridgeSlot!.frame = undefined;
+      frame = reused;
+      bridgeReady = true;
+      postInit();
+    } else {
+      frame = env.createFrame(src);
+    }
     // Startup clock: bridge load and hello, init post, Worker spawn and
     // bootstrap, ending at "booted".
-    responsiveDeadline(lifecycleTimers, BRIDGE_STARTUP_TIMEOUT_MS,
+    responsiveDeadline(lifecycleTimers, startupBudgetMs,
       () => generationId === generation && status === "loading" && !booted,
-      () => fallBack(initPosted
-        ? "the sandbox Worker did not start within " + BRIDGE_STARTUP_TIMEOUT_MS + " ms"
-        : "the sandbox bridge did not load within " + BRIDGE_STARTUP_TIMEOUT_MS + " ms", true));
+      () => {
+        frameDoomed = true;
+        callHook(options.onStartupTimeout);
+        fallBack(initPosted
+          ? "the sandbox Worker did not start within " + startupBudgetMs + " ms"
+          : "the sandbox bridge did not load within " + startupBudgetMs + " ms", true);
+      });
   }
 
   function postInit(): void {
@@ -583,6 +638,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     if (status !== "loading" || !initPosted || booted) return;
     booted = true;
     clearTimers(lifecycleTimers);
+    callHook(options.onBooted);
     const generation = generationId;
     responsiveDeadline(lifecycleTimers, INIT_TIMEOUT_MS,
       () => generationId === generation && status === "loading",
@@ -592,7 +648,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
   function strike(why: string, durationMs?: number): void {
     strikes++;
     emit("strike", why, durationMs);
-    if (strikes >= STRIKE_LIMIT) fallBack(STRIKE_LIMIT + " consecutive strikes; last: " + why, false);
+    if (strikes >= STRIKE_LIMIT) fallBack(STRIKE_LIMIT + " consecutive strikes; last: " + why, true);
   }
 
   function pump(): void {
@@ -675,8 +731,13 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     if (type === "ready" && generation === 0) {
       // The bridge's hello, or the daemon's "bridge unavailable" stand-in.
       if (status !== "loading" || initPosted) return;
-      if (data["ok"] === true) postInit();
-      else fallBack("the sandbox bridge is unavailable");
+      if (data["ok"] === true) {
+        bridgeReady = true;
+        postInit();
+      } else {
+        frameDoomed = true;
+        fallBack("the sandbox bridge is unavailable");
+      }
       return;
     }
     if (generation !== generationId || generation === 0) return;
