@@ -2,8 +2,10 @@
 title: "코드 실행(ws/do) 인자 거부 스키마 안내 및 정적 사전 검사 보강"
 related:
   261221-feat-spawn-cwd-mismatch-warnings-and-diagnostics: sibling companion under 8-guardrail LLM 1-turn self-recoverable tool input refusal sub-rule ((6510)=a)
-sage-review-design: pending
-sage-review-completeness: pending
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 0a230ada0c074889
+sage-review-completeness-reviewed: 0a230ada0c074889
 ---
 
 # Harden ws/do Argument Refusals with Input Schema Guidance and Closed-Literal Preflight
@@ -38,9 +40,12 @@ Under the Owner-approved 8-guardrail LLM 1-turn self-recoverable MCP tool input 
 **any future schema-shape tightening** — adding required arguments, narrowing types/enums, or
 closing open objects — is strictly gated on this companion ticket landing first. Once `ws/do`
 refusals carry the same schema guidance as direct MCP calls, such tightenings can rely on 1-turn
-LLM self-recovery inside `ws/do` as well as on direct calls. The sibling ticket
-`261221-feat-spawn-cwd-mismatch-warnings-and-diagnostics` is the companion for direct MCP refusals;
-this ticket is its `ws/do` counterpart.
+LLM self-recovery inside `ws/do` as well as on direct calls. The related sibling
+`261221-feat-spawn-cwd-mismatch-warnings-and-diagnostics` plans a zero-schema-growth split-base
+pre-dispatch guard and is independent of this ticket, with no hard landing prerequisite between
+them (sibling Decisions, Compatibility Tier and Promotion Gate;
+`ai-docs/manuals/release-compatibility.md#L136-L148`). The eight-guardrail policy has landed
+in ed7652910e; the sibling ticket still contains stale pending-policy wording.
 
 ## Decisions
 
@@ -66,7 +71,8 @@ this ticket is its `ws/do` counterpart.
      continue matching unmodified.
    - For **runtime** refusals inside `ws/do` (`server_dispatch.go:367-372`, `do_tool.go:577-640`,
      `wsdo/run.go:515-518,630-654`), the schema-bearing refusal reaches `catch(e)` via `e.message`
-     verbatim, and the uncaught path goes through the outer `FormatError` with prior executed trace
+     verbatim after existing guidance composition (Decision 10), and the uncaught path goes through
+     the outer `FormatError` with bounded prior executed trace
      entries preserved.
 
 3. **Multi-site static preflight per-tool schema dedup and bounded appendix (`(6513)=ok`).**
@@ -80,7 +86,7 @@ this ticket is its `ws/do` counterpart.
      when no schema appendix is attached.
    - Enforce an explicit schema-appendix byte budget inside `MaxReturnBytes = 49152` /
      `MaxTotalBytes = 65536` (`wsdo/types.go:45-50`, `wsdo/format.go:137-187`) so multi-tool schemas
-     never truncate problem lines mid-diagnostic or crowd out the execution trace. Omit overflow
+     never displace existing bounded diagnostics or trace output (Decision 9). Omit overflow
      schemas cleanly with a concise omission notice rather than mid-JSON truncation.
 
 4. **Sound provably-closed `ArgDynamic` static-preflight refinement (`(6523)=a`, renumbered from
@@ -136,7 +142,52 @@ this ticket is its `ws/do` counterpart.
      refusals) in automatic JSON schema attachment: out of scope — those already print their own
      specific guidance (e.g. `261221` prints concrete `session root` and `cwd`).
 
+8. **Safe literal boundary (`(6536)`, technical, auto-confirmed from fact-populator gap).**
+   Prefer conservative own-data-property analysis over treating every inline literal as safe.
+   Respect left-to-right overwrite order; never evaluate JavaScript in preflight. Getters/setters,
+   prototype setters (`__proto__` syntax), side-effecting computed keys/values, and spreads whose
+   complete own-data-property shape cannot be proven remain dynamic. Decision 4's three subcases
+   are eligible only within this boundary. Analyze the runtime JSON-serialized shape, not raw
+   JavaScript own properties: the wrapper serializes arguments before validation
+   (`internal/wsdo/run.go#L572-L588`), omitting object properties whose values are `undefined`.
+   A computed `unused` key with an `undefined` value must not cause an unknown-key refusal when
+   serialization omits it. Account for other JSON-omitted values and serialization hooks; any
+   shape whose serialized keys/values cannot be proven without evaluation remains dynamic.
+   Rejected: unsound flattening of arbitrary inline spreads or checking pre-serialization keys.
+
+9. **Budget precedence (`(6537)`, technical, auto-confirmed from fact-populator gap).**
+   Preserve existing bounded base-diagnostic and trace output before allocating appendix bytes:
+   schema enrichment cannot displace bytes the same response without schemas would retain.
+   Existing truncation of oversized base output remains unchanged. Emit only whole JSON entries,
+   reserve a complete omission notice in the remaining budget, and omit the appendix entirely if
+   even that notice cannot fit. Uncaught runtime schemas follow the same rule and must be carried
+   separately from flattenable/truncatable primary errors. Caught runtime payloads are not outer
+   formatted responses. Rejected: unbounded output or mid-JSON truncation.
+
+10. **Exact runtime surface (`(6538)`, technical, auto-confirmed from fact-populator gap).**
+    `catch(e).message` equals the schema-bearing refusal after existing `doOuterSessionKeyGuidance`
+    composition (`do_tool.go#L581-L585`); do not remove or duplicate that guidance. Header/problem
+    lines remain unchanged, schema follows them. Outer uncaught `FormatError` retains existing
+    whitespace flattening for primary/diagnostic lines and bounded trace rendering; schemas use
+    Decision 9. Rejected: byte equality between the entire outer formatted response and inner error.
+
+11. **Earlier-refusal compatibility evidence (`(6539)`, technical, auto-confirmed from
+    fact-populator gap).**
+    Retain the confirmed T0 target, but verify all newly refined shapes were already runtime-invalid
+    and audit deterministic MCP callers (hooks, CLI shims, internal callers, ws-ext-python and
+    workflow scripts) for reliance on preceding calls before a later invalid call. Record both
+    directional retry scenarios and guardrails 6/8 evidence in the implementation scenario row.
+    Valid-script regressions or programmatic caller dependencies invalidate the premise: return
+    those findings for a decision before expanding coverage. Rejected: inferring compatibility
+    solely from unchanged schemas or error substring tests.
+
 ## Constraints
+
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/ws-mcp.md (declared for agents-plugin-tool/internal/mcp/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
 
 - Applicable `AGENTS.md` `### Implementation Conventions` manuals:
   `ai-docs/manuals/shipped-surface-boundary.md`, `ai-docs/manuals/ws-mcp.md`,
@@ -153,11 +204,33 @@ this ticket is its `ws/do` counterpart.
   `tools/list_changed` (`261112`), attaching schemas to non-argument policy refusals
   (`do_tool.go:404`), or breaking variable-arg `ArgDynamic` scripts.
 
+## Prior Decisions
+
+- ec404728 (2026-12-13, commit): "Track B Phase 1 Leaf L1 (D1): ws/compact is now advertised as a zero-argument immediate compaction lever (T0 compatibility) while hidden aliases continue working for old callers and ws/do." — bearing: constrains
+- 261209-feat-werkschaft-native-auto-permission-mode (2026-12-09, commit): "Keep wsdo's existing ban on nesting ws.call inside ws.do." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Phase 1 names internal/mcp/do_tool.go, internal/wsdo/validate.go, format.go, tests and release-compatibility.md. |
+| scope.surface | cross-module | mcp.StaticCheck integration into wsdo.Run and caller-visible refusal output; do_tool.go#L388-L415. |
+| scope.new_public_symbol | unknown | Phase 1 leaves schema appendix transport across package boundaries unspecified. |
+| scope.new_type_contract | unknown | No signature is settled for carrying schemas into FormatError. |
+| scope.test_surface | existing | internal/mcp/do_tool_test.go, server_fs_do_budget_test.go, internal/wsdo/format_test.go and run_test.go. |
+| complexity.reuse_points | confirmed | tool_arguments.go#L209-L227 and #L268-L280; server_inventory.go#L755-L786; do_tool.go#L87-L104. |
+| complexity.side_effect_risk | moderate | Closed-literal classification changes whether the entire script executes; validate.go#L106-L122. |
+| risk.correctness | high | Property overwrite, computed-key and spread semantics must preserve the zero-valid-script-regression invariant. |
+| risk.fit | moderate | Schema appendix transport must respect the wsdo package boundary and existing error layout. |
+| risk.test | moderate | New coverage must distinguish static whole-script refusal from caught runtime refusal and bounded truncation. |
+| risk.security_or_contract | high | Pre-handler refusal and bidirectional recovery are explicit compatibility conditions; release-compatibility.md#L108-L153. |
+
 ## Phases
 
 ### Phase 1: Add deduped inputSchema guidance to ws/do refusals, refine closed-literal static preflight, and clean duplicate diagnostics
 
 Single phase (default) — all parts land cleanly together as one reviewable slice.
+Apply Decisions 8–11 to every deliverable and verification expectation below.
 
 Deliverables:
 
@@ -196,7 +269,7 @@ Deliverables:
   `fs.read` appears twice in diagnostics but only once in the appendix. When the appendix byte
   budget inside `MaxReturnBytes=49152` / `MaxTotalBytes=65536` cannot hold every failing schema,
   overflow schemas are omitted whole with a concise omission notice (never mid-JSON truncation),
-  and problem lines and trace entries are never truncated to make room.
+  and existing bounded problem/trace output is never displaced to make room (Decision 9).
 
 - **Closed-literal `ArgDynamic` refinement** (`wsdo/validate.go:622-707`, `do_tool.go:391-410`)
   for exactly the three provably-closed subcases in Decision 4; genuinely dynamic shapes
@@ -219,7 +292,8 @@ Verification expectations:
    trace remain intact, total bytes stay within `MaxReturnBytes`/`MaxTotalBytes`, and there is no
    mid-JSON corruption.
 3. Runtime `ArgDynamic` refusal inside `ws/do`: `catch(e)` observes the schema-bearing `e.message`
-   verbatim; an uncaught refusal includes the schema and preserves the trace of earlier
+   verbatim after existing guidance composition (Decision 10); uncaught rendering includes only
+   whole schemas that fit without displacing the bounded trace of earlier
    side-effecting calls while the refused call itself has zero side effects.
 4. `doMissingSessionKeyRefusal` test: session-key guidance still fires verbatim when `inputSchema`
    is appended after the problem lines.
@@ -232,3 +306,13 @@ Verification expectations:
 7. Existing suites (`internal/mcp`, `internal/wsdo`) stay green (`wsdo/format_test.go:58-66`,
    `wsdo/run_test.go:511-540`, `mcp/do_tool_test.go`, `server_fs_do_budget_test.go`), plus the
    added `release-compatibility.md` scenario row.
+
+8. Exercise accessors, prototype setters, property overwrites, and side-effecting computed
+   expressions, JSON-omitted values (`undefined`, functions, symbols), and serialization hooks
+   (`toJSON`): uncertain serialized shapes stay dynamic; safe closed shapes respect final JS
+   key/value order and runtime JSON serialization. Include the valid regression
+   `ws.fs_read({path:"AGENTS.md", ["unused"]:undefined})`: it must not be newly refused because
+   runtime JSON serialization omits `unused`.
+9. Test oversized base diagnostics, zero/tiny remaining appendix budgets, and uncaught runtime
+   schema overflow; compare retained diagnostic/trace bytes against the no-schema baseline.
+10. Complete the deterministic-caller audit and directional retry evidence in Decision 11.
