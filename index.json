@@ -480,7 +480,14 @@
       "registered_at": "2026-12-22T14:27:19Z"
     },
     "261223-bug-agy-mux-worker-recycle-mcp-token-stability": {
-      "registered_at": "2026-12-22T15:31:27Z"
+      "registered_at": "2026-12-22T15:31:27Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-22T16:18:37Z"
+      }
     }
   }
 }
