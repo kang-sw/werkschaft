@@ -266,9 +266,9 @@ func TestVisibilitySessionGitAliasResumeCatchesUpWithoutReadChange(t *testing.T)
 	}
 	register(t, f.dir, "boardsession", sub, time.Now())
 	f.d.Index().Refresh()
-	waitFor(t, "boardsession sub project", func() bool {
+	wstestutil.Wait(t, "boardsession sub project", func() (bool, string) {
 		s, ok := f.d.Index().Session("boardsession")
-		return ok && s.Project == sub
+		return ok && s.Project == sub, "current project: " + s.Project
 	})
 	id := gitIdentityFor(f.project)
 	if id.admin == "" {
