@@ -207,6 +207,40 @@ This phase delivers the code and cross-platform automated verification. It is co
 - Verify `bridge.nsi` syntax/UTF-8 `LangString` structure (and `makensis` compile check if available in the test environment or Windows CI).
 - Verify no stale `Electron 0.55 upgrade` remains under `.github/workflows/`.
 
+### Result (e8695936e2) - 2026-12-22
+
+Phase 1 is implemented and automated verification is complete on Home Mac. The ticket remains open in `ready/`; Phase 2 native Windows ko/en dialog and interactive/passive NSIS acceptance is deferred to Office PC after Phase 1 lands on `origin/develop`, as required by (6505). Ticket close and `v0.56.0` ship still require Phase 2.
+
+- Added a zero-dependency, injectable Electron locale/catalog helper and wired en/ko native dialogs, menus, notices, known connection-refusal presentation, and installer handoff. The approved consent and remote-work copy is retained; other prose follows the three-term vocabulary. Unknown connection reasons and original refusal fields/codes remain intact.
+- Preserved destructive `defaultId: 0, cancelId: 0` and updater `ask()` `1/0` defaults, with explicit informational `0/0` defaults. Catalog and behavior tests cover locale fallback, complete interpolation, mnemonic-free button labels, both remote-rescue call paths, and ko integration.
+- NSIS now has canonical English/Korean `LangString` pairs and stock OS selection. Valid token-bounded `/LANGUAGE=1042|1033` options in the pre-`/ARGS` head set `$LANGUAGE` in `.onInit`, governing stock pages and custom copy without adding a picker. The updater places the locale before `/ARGS` while preserving argument escaping.
+- Added all five runtime-update keys to all 11 tables, used explicit full-key literals, and exercised `js.runtimeupdate.close` (including the German assertion). English fallback uses the approved ASCII `->`; Korean retains `→`.
+- Both release workflows now emit the approved version-neutral Werkschaft note. `electronCutoverWarning` remains suffix-only; publication prefix and tag checks agree. `ws-canary.yml` is byte-for-byte unchanged, its assertion remains, and the three workflows contain no stale `Electron 0.55 upgrade:` text.
+- Compatibility remains T0: copy, additive local locale inputs, packaging-language selection, locale keys, and release-note/test pins only. One-step cutover, NSIS rename-aside/rollback, HTTP endpoints, daemon floor rules, and shared stores are unchanged. No live daemon, `dev.py rerun`, push, or GitHub Actions trigger was used.
+
+Verification (module-relative commands run from `agents-plugin-tool/` unless stated; all heavy jobs used non-exclusive `ws/exec.locked` without lane/profile):
+
+- `cd desktop && npm test` with the installed Playwright module: **1,114 tests; 1,109 pass; 0 fail; 5 Windows-only skips; 7,769.063417 ms; 0 emitted warnings**. Includes all desktop test files and packaging/script suites. The three warning-regex matches were passing test names. Pinned desktop dependencies were installed using `npm ci --ignore-scripts --no-audit --no-fund` (15 packages; 0 warnings); the previously missing `resedit` packaging check then passed 17/17.
+- `node frontend/build.mjs --install`: **95 bundles in 203 ms, exit 0**; 0 compiler warnings and one size advisory for untouched `remote-chat.mjs` (1.1 MB).
+- `npm run --prefix frontend verify`: **typechecks pass; 7,384 Node tests, 7,378 pass, 0 fail, 6 opt-in Chromium skips**; static source/JS wait contract `ok .../internal/frontendcontract 5.478s`; 0 emitted warnings (26 warning-regex matches were passing test names).
+- `python3 -B scripts/generate-package-assets.py` and `python3 -B scripts/generate-package-assets.py --check`: **exit 0, no output**; a final root-invoked `python3 -B agents-plugin-tool/scripts/generate-package-assets.py --check` also passed. Generated bundles remain ignored and no generated tracked changes were needed.
+- `go test -count=1 ./internal/wsi18n/... ./internal/frontendcontract/...`: **ok .../internal/wsi18n 9.172s; ok .../internal/frontendcontract 5.866s** (includes `TestEveryEnglishKeyIsUsed`); 0 warnings.
+- `go test -count=1 ./internal/wsrsrc -run 'TestCIElectronCutoverContracts|TestCIReleasePublication'`: **ok .../internal/wsrsrc 0.861s**; 0 warnings.
+- `go test -count=1 ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`: **ok .../internal/wstestutil 4.161s**; 0 warnings. No new timeout/sleep sites or baseline rows were added.
+- `WS_REQUIRE_FRONTEND_BUILD=1 go test -count=1 -timeout 25m -parallel 8 ./internal/wsdashboard/...`: **ok .../internal/wsdashboard 834.474s**; 0 warnings. The initial default-budget run first observed a rail-stream closure in `TestRailRowsStreams`, then exhausted Go's default 10-minute package timeout (602.101s, the next test had run 0s). No code was changed: three targeted repeats of `TestRailRowsStreams|TestSessionPagesShareOneRailRender` passed (31.449s), then the complete package passed with the sufficient budget above. The initial failure is retained here, not dismissed as pre-existing.
+- Direct `node --test internal/wsdashboard/testdata/runtime-update.test.cjs`: **12/12 pass, 0 fail/skips/warnings**. NSIS source/transaction and adjacent installer tests passed, including every native-harness source transformation; UTF-8 pairs, supported locale tokens, no picker, and real-source anchors are checked statically.
+- `git diff 990cea370e..HEAD --check`: **exit 0**; stale-release-copy scan: **none**; canary comparison: **unchanged**.
+
+Omitted/deferred: `makensis` and Wine are unavailable on Home Mac, so native compilation/rendering is not claimed. Phase 2 must run `cd agents-plugin-tool/desktop && node test/bridge-native.cjs` plus the ticket's native ko/en Electron, Enter/Escape, NSIS OS-language and passive `/LANGUAGE=` acceptance. Live-source visual peeking was not run because this task explicitly prohibits touching the live daemon. Unrelated broad browser/race suites were not run; the six frontend Chromium skips are optional alert/telemetry/palette/composer acceptance cases outside this copy-only change. No ticket close or move was attempted.
+
+File-size advisories (changed files at least 40 KiB; bytes): `desktop/electron/i18n.cjs` 41,555 (new); `main.cjs` 45,862; `runtime-manager.cjs` 70,340; `desktop/installer/bridge.nsi` 58,156; `desktop/test/bridge-nsh.test.cjs` 64,299; `main.test.cjs` 69,447; `runtime-manager.test.cjs` 109,267; `internal/wsrsrc/ci_contract_test.go` 118,069. The 11 existing locale tables are also above threshold: de 613,259; en 558,003; es 607,801; fr 622,984; it 606,752; ja 682,372; ko 632,377; pt-BR 602,804; ru 802,422; zh-Hans 557,980; zh-Hant 563,757.
+
+Mandatory Office intent-audit watch-items (verbatim):
+
+1. Copy outside verbatim `(6493)` sets (NSIS `FailMsg`/`DetailPrint`, abort bodies, tray/daemon strings) follows the unified 3-term vocabulary without claiming verbatim approval.
+2. Localization also touches assertions in `desktop/test/remote-lock-cutover.test.cjs:510-520`, `runtime-manager.test.cjs:1885-1886`, and `close.test.cjs:393-415` (running the full desktop test suite catches them).
+3. `TestCIReleasePublication` (`agents-plugin-tool/internal/wsrsrc/ci_contract_test.go:1354`) builds `prefix + tag + ". " + electronCutoverWarning` — keep `electronCutoverWarning` as the suffix sentence only while updating the prefix to `"Automated Werkschaft release assets"`.
+
 ### Phase 2: Native Windows ko/en Dialog and NSIS Interactive/Passive Acceptance
 
 Depends on Phase 1 code landing. Run on a native Windows host (Office PC or Windows CI with the required GUI capability) after Phase 1 and before ticket close or `v0.56.0` ship. This phase verifies the implementation; it does not expand localization or change cutover/installer state machines.
