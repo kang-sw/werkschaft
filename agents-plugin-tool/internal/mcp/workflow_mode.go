@@ -35,6 +35,18 @@ func (s *Server) workflowMode() wsflowmode.ModeSpec {
 	return defaultWorkflowModeSpec()
 }
 
+// withParentWorkflowMode stamps a spawn caller with this connection's
+// captured mode (s.workflowMode().ID), the spine every worker spawn reads:
+// agent.spawn, agent.spawn_playbook, and agent.spawn_batch all launch
+// through the caller built in handleAgentTool, and the whiteboard and
+// web-research spawn paths stamp their own callers the same way. The mode
+// is trusted server state, never a tool argument; wsagent normalizes it
+// deny-only downstream (only a hiding mode restricts, wsflow is legacy).
+func (s *Server) withParentWorkflowMode(caller wsagent.AgentCaller) wsagent.AgentCaller {
+	caller.ParentWorkflowMode = s.workflowMode().ID
+	return caller
+}
+
 // workflowModeRefusal reports the mode-specific refusal for a canonical tool
 // name the captured mode hides, or "" when the mode allows it. Callers pass
 // the canonical dotted name (aliases resolved first); the predicate in
@@ -75,16 +87,32 @@ func (s *Server) planWorkflowMode(opts ServerOptions) {
 
 // resolveWorkflowMode runs once, at the first workflowMode read of an
 // unpinned server. True hosted connections keep the legacy default: a
-// token-bound conversation, a worker launch, or the legacy validated-PID
-// hosted session (hostedSessionKey, whose sync.Once is only consumed here,
-// after construction completed and any test registration landed). Live is
+// token-bound conversation or the legacy validated-PID hosted session
+// (hostedSessionKey, whose sync.Once is only consumed here, after
+// construction completed and any test registration landed). A worker
+// launch keeps the legacy default too unless the runner stamped a hiding
+// parent restriction into its environment (see below). Live is
 // deliberately not proof of hosting: the proxy sets it on standalone
 // launcher connections too. Every other connection — standalone stdio, a
 // test server, or a standalone client the daemon forwards — resolves the
 // scoped workflow.mode once. No session scope participates: no session is
 // bound to the connection at capture time.
 func (s *Server) resolveWorkflowMode() {
-	if s.conversation != "" || strings.TrimSpace(s.getenv(wsagent.EnvAgentSessionKey)) != "" || s.hostedSessionKey() != "" {
+	if strings.TrimSpace(s.getenv(wsagent.EnvAgentSessionKey)) != "" {
+		// A worker connection: the runner's launch stamped the parent's
+		// deny-only restriction into EnvWorkflowMode beside the tool
+		// allowlist. Honor it only here (a worker launch, never a hosted
+		// lead or standalone connection) and only when it hides tools, so
+		// the env can subtract but never grant. With no hiding stamp the
+		// worker keeps the legacy wsflow default.
+		if spec, ok := wsflowmode.Get(wsflowmode.ModeID(strings.TrimSpace(s.getenv(wsagent.EnvWorkflowMode)))); ok && spec.HideSWWorkflowTools {
+			s.workflowModeSpec = spec
+			return
+		}
+		s.workflowModeSpec = defaultWorkflowModeSpec()
+		return
+	}
+	if s.conversation != "" || s.hostedSessionKey() != "" {
 		s.workflowModeSpec = defaultWorkflowModeSpec()
 		return
 	}

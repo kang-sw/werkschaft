@@ -18,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsexec"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -45,9 +46,15 @@ type registrationBackend interface {
 type StartSpec struct {
 	// workerDirectTools is nil for legacy exposure; otherwise it is the direct discovery projection.
 	workerDirectTools []string
-	lookPath          func(string) (string, error)
-	binaryResolver    *wsexec.HarnessResolver
-	ApprovalStrategy  ApprovalStrategy
+	// parentWorkflowMode is the record's trusted deny-only workflow
+	// restriction for this launch: backends consult it where they project
+	// approvals from the profile (Claude read-only rules, Codex child-safe
+	// tools) so a fallback can never re-approve a hidden tool. The
+	// profile's WSTools already carry the filtered list.
+	parentWorkflowMode wsflowmode.ModeID
+	lookPath           func(string) (string, error)
+	binaryResolver     *wsexec.HarnessResolver
+	ApprovalStrategy   ApprovalStrategy
 	// NativeAutoAllowedTools contains the authorized worker MCP catalog split.
 	NativeAutoAllowedTools []string
 	// DaemonVersion identifies the ws runtime on hosted lead and worker launches.

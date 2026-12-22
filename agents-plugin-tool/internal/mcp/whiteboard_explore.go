@@ -57,6 +57,7 @@ func (s *Server) handleWhiteboardExplore(ctx context.Context, id json.RawMessage
 		caller = wsagent.LeadCaller(s.mailboxReplyID(key), entry.root, s.playbookHarness(), s.sessionConfigOptions(key))
 		caller.VerifiedBackend = s.agentAdmissionBackend()
 		caller.PolicyKey = key
+		caller = s.withParentWorkflowMode(caller)
 	default:
 		sidecar, ok := s.boardSidecarFor(key, entry)
 		host := s.sidecarExplorerRunner()

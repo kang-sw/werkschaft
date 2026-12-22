@@ -145,6 +145,7 @@ func (s *Server) callWebResearch(ctx context.Context, id json.RawMessage, args m
 	if caller.WorkDir == "" {
 		caller.WorkDir = caller.Root
 	}
+	caller = s.withParentWorkflowMode(caller)
 	resources, err := s.resolveRsrcRoot("")
 	if err != nil {
 		return toolTextResponse(id, "", err)

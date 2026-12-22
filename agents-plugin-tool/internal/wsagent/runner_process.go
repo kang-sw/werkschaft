@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
@@ -404,6 +403,25 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		}
 		def = Profile{Backend: rec.Backend, WSTools: slices.Clone(tools)}
 	}
+	// Subtractive per-launch workflow gating on the final copied
+	// definition (builtin worker, silent replacement, and custom profiles
+	// alike): every downstream surface of this launch — workerAllowedTools,
+	// the MCP allowlist env, the tool catalog, direct-tool projection,
+	// native-auto approvals, instructions, and the backend StartSpec —
+	// reads this one filtered list, so no family can re-add a hidden tool.
+	// Filtering allocates a fresh slice; the resolved/shared profile is
+	// never mutated, and a wsflow record keeps its list verbatim.
+	parentWorkflowMode := recordParentWorkflowMode(rec)
+	_, parentModeHides := parentWorkflowModeSpec(parentWorkflowMode)
+	filterEmptiedTools := false
+	if parentModeHides {
+		preFilterTools := len(def.WSTools)
+		def.WSTools = filterWSToolsForParentMode(def.WSTools, parentWorkflowMode)
+		// Only a list filtering emptied still attaches below; a profile
+		// that was already empty (web-research isolation sets WSTools nil
+		// above) keeps its no-MCP launch exactly as before.
+		filterEmptiedTools = preFilterTools > 0 && len(def.WSTools) == 0
+	}
 	c.workerAllowedTools = append([]string(nil), def.WSTools...)
 	c.workerForwards = mayHoldToken(rec, def)
 	strategy := ApprovalStrategyManual
@@ -413,22 +431,23 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	var injectedBytes int
 	var hasInjectedBytes bool
 	spec := StartSpec{
-		lookPath:         c.r.lookPathFn(),
-		binaryResolver:   c.r.harnessResolver(),
-		ApprovalStrategy: strategy,
-		WebResearchOnly:  rec.WebResearchOnly,
-		DaemonVersion:    c.r.opts.DaemonVersion,
-		Root:             rec.Root,
-		Dir:              c.dir,
-		Profile:          def,
-		Model:            rec.Model,
-		Provider:         rec.Provider,
-		Effort:           rec.Effort,
-		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
-		AccountConfigDir: slotDir,
-		SessionID:        rec.SessionID,
-		SessionFile:      rec.SessionFile,
-		Cwd:              rec.Cwd,
+		lookPath:           c.r.lookPathFn(),
+		binaryResolver:     c.r.harnessResolver(),
+		parentWorkflowMode: parentWorkflowMode,
+		ApprovalStrategy:   strategy,
+		WebResearchOnly:    rec.WebResearchOnly,
+		DaemonVersion:      c.r.opts.DaemonVersion,
+		Root:               rec.Root,
+		Dir:                c.dir,
+		Profile:            def,
+		Model:              rec.Model,
+		Provider:           rec.Provider,
+		Effort:             rec.Effort,
+		AccountSlotID:      c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
+		AccountConfigDir:   slotDir,
+		SessionID:          rec.SessionID,
+		SessionFile:        rec.SessionFile,
+		Cwd:                rec.Cwd,
 		// The child's authority, which a backend that sandboxes its worker
 		// maps itself (codexWorkerMode).
 		PermissionLevel: level,
@@ -477,7 +496,12 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	if attach && len(def.WSTools) > 0 {
 		// The mapper needs the original ws tool surface, not a new bridge.
 		spec.WSMCP = &MCPCommand{}
-	} else if len(def.WSTools) > 0 {
+	} else if !attach && (len(def.WSTools) > 0 || filterEmptiedTools) {
+		// A hiding parent restriction attaches the MCP even when filtering
+		// emptied the list (deny sentinel below), so the worker keeps an
+		// attached, honestly-empty surface with actionable vanilla refusals
+		// instead of no bridge or an unrestricted one. A rejoin attach
+		// keeps its existing holder surface untouched.
 		cmd, err := c.r.mcpCommand(durable)(rec.Root)
 		if err != nil {
 			return fmt.Errorf("ws-mcp command: %w", err)
@@ -490,7 +514,14 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		for k, v := range cmd.Env {
 			env[k] = v
 		}
-		env[EnvAllowedTools] = strings.Join(def.WSTools, ",")
+		env[EnvAllowedTools] = workerAllowedToolsEnv(def.WSTools, parentWorkflowMode)
+		// Forward the deny-only restriction itself: ws-mcp honors it only
+		// on this worker connection, and only to hide. Without a hiding
+		// restriction the variable stays absent (legacy launches).
+		delete(env, EnvWorkflowMode)
+		if parentModeHides {
+			env[EnvWorkflowMode] = string(parentWorkflowMode)
+		}
 		env[EnvNoDashboard] = "1"
 		env[EnvPermissionLevel] = string(level)
 		env[EnvAgentSessionKey] = rec.WSKey
@@ -516,9 +547,13 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		if c.silent != nil {
 			// Only the daemon's HTTP hello carries the private key. Keep the
 			// backend's MCP descriptor free of credentials and stdio fallback.
-			cmd = MCPCommand{Env: map[string]string{
+			silentEnv := map[string]string{
 				EnvAllowedTools: env[EnvAllowedTools], EnvPermissionLevel: string(level), EnvNoDashboard: "1",
-			}}
+			}
+			if parentModeHides {
+				silentEnv[EnvWorkflowMode] = string(parentWorkflowMode)
+			}
+			cmd = MCPCommand{Env: silentEnv}
 		} else {
 			cmd.Env = env
 		}
