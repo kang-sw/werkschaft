@@ -14,7 +14,7 @@ import (
 // releaseGrantedTree creates an older granter and younger granted reviewers
 // in the same checkout. The grant is real, and the reviewers have completed a
 // turn before release validation begins.
-func releaseGrantedTree(t *testing.T, parked bool) (*harness, string, string, []string) {
+func releaseGrantedTree(t *testing.T, parked bool) (*harness, string, string, string) {
 	t.Helper()
 	h, parent, granter, _, granterProc := releaseRunningFixture(t, func(o *Options) { o.ParkIdleChildren = parked })
 	// Settle the granter before creating its child. Its next genuine turn is
@@ -24,7 +24,7 @@ func releaseGrantedTree(t *testing.T, parked bool) (*harness, string, string, []
 	grantee, granteeProc := h.agentRunning(h.holderOf(granter), AgentSpawnRequest{
 		Prompt: "grantee", Tier: "small", Authority: "read-only",
 	})
-	grant := mustCapabilityGrant(t, h, h.holderOf(granter), grantee, AgentGrantRequest{
+	mustCapabilityGrant(t, h, h.holderOf(granter), grantee, AgentGrantRequest{
 		ExtraCommands: []string{"make"}, Note: "release ordering probe",
 	})
 	takeGrantSteer(t, h.runner.conv(grantee), granteeProc)
@@ -50,14 +50,30 @@ func releaseGrantedTree(t *testing.T, parked bool) (*harness, string, string, []
 			})
 		}
 	}
-	return h, parent, grantee, []string{granter, grant.Grant.ID}
+	bound := h.runner.ActiveChildrenInWorktree(h.root)
+	positions := map[string]int{}
+	for i, child := range bound {
+		positions[strings.TrimPrefix(string(child.Address), "id:")] = i
+	}
+	if _, ok := positions[granter]; !ok {
+		t.Fatalf("ActiveChildrenInWorktree omitted granter: %+v", bound)
+	}
+	if _, ok := positions[grantee]; !ok {
+		t.Fatalf("ActiveChildrenInWorktree omitted grantee: %+v", bound)
+	}
+	granterRec, _ := h.runner.memoryRecordOf(granter)
+	granteeRec, _ := h.runner.memoryRecordOf(grantee)
+	if granterRec.CreatedUnixNano > granteeRec.CreatedUnixNano ||
+		(granterRec.CreatedUnixNano == granteeRec.CreatedUnixNano && granterRec.CreatedAt > granteeRec.CreatedAt) {
+		t.Fatalf("creation order reversed: granter=%+v grantee=%+v", granterRec, granteeRec)
+	}
+	return h, parent, grantee, granter
 }
 
 func TestWorktreeReleaseGrantBottomUp(t *testing.T) {
 	for _, parked := range []bool{false, true} {
 		t.Run(fmt.Sprintf("parked=%v", parked), func(t *testing.T) {
-			h, parent, grantee, details := releaseGrantedTree(t, parked)
-			granter := details[0]
+			h, parent, grantee, granter := releaseGrantedTree(t, parked)
 			starts := h.backend.startCount()
 			var mu sync.Mutex
 			var closed []string

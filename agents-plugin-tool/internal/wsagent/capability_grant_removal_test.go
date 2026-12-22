@@ -78,7 +78,20 @@ func assertGrantRemovalQuiescent(t *testing.T, f grantRemovalFixture, reason str
 		}
 		return false, fmt.Sprintf("history=%+v", g.History)
 	})
-	g := f.h.runner.grantsOf(f.target, dir)
+	// Reopen the permission slot before asserting: grantsOf is deliberately a
+	// memory-only accessor and must not be the persistence proof.
+	slot, loaded := permissionSelections.Load(dir)
+	if !loaded {
+		t.Fatal("grant permission slot was not loaded")
+	}
+	permissionSelections.Delete(dir)
+	if _, _, err := cachedPermissionSelection(dir); err != nil {
+		t.Fatalf("reload grant state: %v", err)
+	}
+	reopened := NewRunner(Options{Dir: f.h.dir}).grantsOf(f.target, dir)
+	permissionSelections.Delete(dir)
+	permissionSelections.Store(dir, slot)
+	g := reopened
 	if len(g.Active) != 0 || len(g.History) == 0 || g.History[len(g.History)-1].ID != f.grant.Grant.ID || g.History[len(g.History)-1].Reason != reason {
 		t.Fatalf("reloaded grant state = %+v, want removed %s", g, reason)
 	}
@@ -87,6 +100,10 @@ func assertGrantRemovalQuiescent(t *testing.T, f grantRemovalFixture, reason str
 	}
 	if f.h.backend.startCount() != f.starts {
 		t.Fatalf("grant removal started a process: before=%d after=%d", f.starts, f.h.backend.startCount())
+	}
+	rec, ok := f.h.runner.memoryRecordOf(f.target)
+	if !ok || !f.h.runner.recordParkable(rec) {
+		t.Fatalf("removed target is not record-parkable: ok=%v record=%+v", ok, rec)
 	}
 	if f.parked {
 		if !f.h.runner.isParked(f.target) || f.h.runner.residentConv(f.target) {
@@ -101,6 +118,9 @@ func assertGrantRemovalQuiescent(t *testing.T, f grantRemovalFixture, reason str
 	c.do(func() {})
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if quiet, reason := worktreeReleaseQuiet(f.h.runner, c, c.replaySignal.Load() != nil); !quiet {
+		t.Fatalf("idle target is not quiet after removal: %s", reason)
+	}
 	if c.turn || c.held != f.held || c.sends != f.sends || len(c.inboxC) != f.inbox {
 		t.Fatalf("idle target changed: turn=%v held=%d sends=%d inbox=%d; before held=%d sends=%d inbox=%d",
 			c.turn, c.held, c.sends, len(c.inboxC), f.held, f.sends, f.inbox)
