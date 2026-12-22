@@ -31,6 +31,13 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 			return err
 		}
 	}
+	// Capture the one workflow-mode launch target before any record
+	// mutation below (retireHolder, companion refresh): a genuine
+	// resume validates against the identity the previous process
+	// stamped. The same target threads the manual render, the native-
+	// auto allowlist, the MCP token, the stdio entry env, and — only
+	// after this start succeeds — the durable stamp.
+	workflowMode := c.captureWorkflowMode(rec, attach)
 	slotDir, err := c.r.launchSlotConfigDir(rec, attach, admitted)
 	if err != nil {
 		return err
@@ -73,7 +80,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	catalogHash := ""
 	var sections map[string][32]byte
 	launchManual := func() string {
-		manual := c.leadManual(rec)
+		manual := c.leadManualWithMode(rec, workflowMode)
 		guidance = permanentWhiteboardGuidance(manual)
 		catalogHash = wscompact.ExtractToolCatalogHash(manual)
 		sections = wsrsrc.LeadSectionHashes(manual)
@@ -206,6 +213,9 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 					env[name] = ""
 				}
 				env[EnvHostedSession], env[EnvHostedSessionKey] = "1", rec.WSKey
+				if workflowMode != "" {
+					env[EnvWorkflowMode] = string(workflowMode)
+				}
 				env[EnvHostedSessionRow] = wsdashboard.RegistrationPath(c.r.opts.Dir, rec.ReplyID)
 				cmd.Env = env
 				return cmd, nil
@@ -335,6 +345,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 			c.bindMCPFileWrites(spec.MCPSession, rec, level)
 		}
 		c.r.markMCPDashboardControl(rec.ReplyID, dashboardControlEffective)
+		c.r.markMCPWorkflowMode(rec.ReplyID, workflowMode)
 	}
 	extChatEffective := leadExtChatAccess(rec, attach, durable)
 	c.setStatus(func() { c.extChatAccessEffective = slices.Clone(extChatEffective) })
@@ -430,11 +441,16 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 			spec.Instructions, spec.instructionsBytes = instructions, instrBytes
 		}
 	}
-	if !attach && c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto && spec.Lead.PermissionMode == "auto" && c.r.opts.LeadNativeAutoAllowedTools != nil {
+	if !attach && c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto && spec.Lead.PermissionMode == "auto" && (c.r.opts.LeadNativeAutoAllowedTools != nil || c.r.opts.LeadNativeAutoAllowedToolsWithMode != nil) {
 		launchRec := rec
 		launchRec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, "launch")
 		launchRec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, "launch")
-		allowed, err := c.r.opts.LeadNativeAutoAllowedTools(rec.Backend, rec.workDir(), rec.WSKey, launchRec)
+		var allowed []string
+		if c.r.opts.LeadNativeAutoAllowedToolsWithMode != nil {
+			allowed, err = c.r.opts.LeadNativeAutoAllowedToolsWithMode(rec.Backend, rec.workDir(), rec.WSKey, launchRec, workflowMode)
+		} else {
+			allowed, err = c.r.opts.LeadNativeAutoAllowedTools(rec.Backend, rec.workDir(), rec.WSKey, launchRec)
+		}
 		if err != nil || len(allowed) == 0 {
 			c.spawning = false
 			c.writeRegistration()
@@ -550,6 +566,14 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
 		c.r.applyHarnessInstructionsStamp(rec, harnessParts, harnessSetup, resumedInstructions, life.ResumeReappliesInstructions, oldHarnessRecord)
+		if life.ComposedLeadInstructions && workflowMode != "" {
+			// Publish the workflow stamp only now that the start
+			// succeeded, bound to the launch input (spec), not to
+			// whatever session identity the record carries today:
+			// a rotation clears SessionID in its fresh record while
+			// the conv record still names the old session.
+			stampWorkflowMode(rec, workflowMode, id, spec.SessionID, spec.SessionFile)
+		}
 		rec.ExecCutoverHolder = cutoverHolder(cutover, id)
 		rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
 		rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0

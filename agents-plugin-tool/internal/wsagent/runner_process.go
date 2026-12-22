@@ -117,6 +117,7 @@ func (c *conv) startProcessOnce() error {
 }
 
 func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
+	c.workflowModeDurableFresh = false
 	if c.degenerationFenced {
 		return errors.New("degeneration disposal unconfirmed")
 	}
@@ -228,6 +229,9 @@ func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
 		}
 		rec.SessionID = session
 		rec.NativeDiscardedAt = ""
+		// This attempt minted the id: a lead capture must read it as a
+		// first launch, not a resume of a session that never ran.
+		c.workflowModeDurableFresh = true
 	}
 	if start != nil {
 		return c.startPendingRestart(rec, rp, start)

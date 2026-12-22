@@ -17,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexec"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -269,6 +270,12 @@ type Options struct {
 	// daemon supplies the function; nil, or an error, leaves the prompt
 	// with the key sentence alone.
 	LeadManual func(backend, dir, key string) (string, error)
+	// LeadManualWithMode is LeadManual at a launch whose workflow mode
+	// the runner already captured: mode is that one pre-MCP target, so
+	// the manual (and its catalog hash) render for the mode the stamp
+	// will publish, never a second resolution. When set it takes
+	// precedence over LeadManual; nil keeps the legacy callback.
+	LeadManualWithMode func(backend, dir, key string, mode wsflowmode.ModeID) (string, error)
 	// WorkerNotes renders the "# Worker Notes" block appended to every
 	// non-lead agent.spawn child's instructions (composeInstructions),
 	// resolved against the child record's Root. Nil, or an empty return,
@@ -294,6 +301,11 @@ type Options struct {
 	// LeadNativeAutoAllowedTools resolves the lead connection's authorized MCP rules.
 	// A configured callback must succeed with a nonempty result before native auto launches.
 	LeadNativeAutoAllowedTools func(backend, root, wsKey string, rec Record) ([]string, error)
+	// LeadNativeAutoAllowedToolsWithMode is LeadNativeAutoAllowedTools
+	// plus the launch's captured workflow-mode target, so a native-auto
+	// allowlist renders for the pinned mode instead of resolving again.
+	// When set it takes precedence; nil keeps the legacy callback.
+	LeadNativeAutoAllowedToolsWithMode func(backend, root, wsKey string, rec Record, mode wsflowmode.ModeID) ([]string, error)
 	// LeadSessionState renders current state for the first model-bound turn
 	// after a lead process launches. A pending restore serves that turn instead.
 	LeadSessionState func(backend, dir, key string) (LeadStartState, error)

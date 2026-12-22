@@ -79,7 +79,7 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(name) {
-		case envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey:
+		case envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey, wsagent.EnvWorkflowMode:
 			continue
 		case envAllowedTools, wsagent.EnvPermissionLevel, envNoDashboard:
 			if stripWorker {
@@ -98,7 +98,21 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	callerBinding, _ := records.(CallerBindingReader)
 	workflowMode := render.WorkflowMode
 	if _, ok := wsflowmode.Get(workflowMode); !ok {
+		// No explicit render pin: bind to the rendered session's
+		// validated launch stamp when the record reader knows it, so
+		// restore/start-state/catalog renders follow the mode the
+		// launch actually installed. An unstamped or untrusted record
+		// reads as the wsflow baseline (AppliedWorkflowMode), exactly
+		// the legacy default this replaces. A launch-time manual
+		// render passes its captured target explicitly instead.
 		workflowMode = wsflowmode.ModeWSFlow
+		replyID := render.Conversation
+		if replyID == "" {
+			replyID = wsmailbox.ReplyID(key)
+		}
+		if rec, found := records.RecordByReplyID(replyID); found {
+			workflowMode = wsagent.AppliedWorkflowMode(rec)
+		}
 	}
 	s := NewServerWithOptions(ServerOptions{WorkflowMode: workflowMode, Endpoint: render.Endpoint, RegistrationLookup: render.RegistrationLookup, SessionRecords: render.SessionRecords, Version: render.Version, Root: root, Env: kept, Harness: render.Harness, Conversation: render.Conversation, Transcript: render.Transcript, NativeReadsRemoved: render.NativeReadsRemoved, FileWrites: render.FileWrites, ExecCutover: render.ExecCutover, Diag: io.Discard, BoardOwner: render.Boards != nil, Boards: render.Boards, RecordReader: records, AgentBackends: backends, CallerBinding: callerBinding})
 	// The harness is declared here, not detected: a name the detection list

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
@@ -115,6 +116,11 @@ type ProxyHello struct {
 	RecordExecLaunch func(context.Context, execjob.ModelLaunch) (bool, error) `json:"-"`
 	// ApprovalStrategy reads live trusted process state; wire input cannot set it.
 	ApprovalStrategy func() string `json:"-"`
+	// WorkflowMode is the hosted lead launch's captured workflow-mode
+	// target for this connection, set only by trusted in-daemon token
+	// resolution (wsagent's per-token state) and never decoded from a
+	// launcher hello: a wire claim can neither pin nor unpin a session.
+	WorkflowMode wsflowmode.ModeID `json:"-"`
 }
 
 // ProxyAccept is the daemon's one-line answer to the hello: accepted, and

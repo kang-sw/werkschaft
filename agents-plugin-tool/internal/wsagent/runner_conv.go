@@ -10,6 +10,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -48,6 +49,17 @@ type conv struct {
 	turnAlarmCheckOnly   bool
 	turnDaemonInternal   bool
 	alarmNudgeSuppressed bool
+
+	// workflowModeTarget is the actor-only explicit-rotation target.
+	// The apply path sets it on the conv loop before a start/restart;
+	// captureWorkflowMode consumes it on the next non-attach launch and
+	// clears it, so it never persists or survives into a reattach.
+	workflowModeTarget wsflowmode.ModeID
+	// workflowModeDurableFresh marks that this attempt minted the
+	// durable session id it launches with (runner_process preassign),
+	// so that preassigned id reads as a first launch, not a resume.
+	// Set and consumed on the loop around one start attempt.
+	workflowModeDurableFresh bool
 
 	// Retain the observed turn holder when exit cleanup clears Record.HolderID.
 	lifecycleHolderID string

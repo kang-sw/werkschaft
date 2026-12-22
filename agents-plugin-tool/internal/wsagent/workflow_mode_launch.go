@@ -1,0 +1,185 @@
+package wsagent
+
+import (
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
+)
+
+// workflow_mode_launch.go carries the one captured pre-MCP workflow-mode
+// launch target for a hosted lead: capture it once before MCP attachment,
+// thread that same value to the manual/native-auto renders and the MCP
+// token, and publish the durable stamp only after the launch succeeds.
+// Later leaves reuse stampWorkflowMode/appliedWorkflowMode for the
+// forced-rotation apply path (staging the target, then stamping from the
+// launch input after the rotation's start succeeds).
+
+// workflowModeDefault is the logical mode every unstamped or
+// untrusted-stamp record reads as (decision 5562): the builtin default.
+func workflowModeDefault() wsflowmode.ModeID {
+	return wsflowmode.DefaultID()
+}
+
+// appliedWorkflowMode is the pure, validated read of a record's stamped
+// launch mode. It returns the stamped mode only when the stamp names a
+// registered mode AND its binding still matches the record's launch
+// identity (reply id and backend always; holder and session ids whenever
+// both sides carry them, unless the holder matches exactly). Every other
+// shape — empty stamp, unknown mode, missing/mismatched binding — reads
+// as the logical wsflow baseline and synthesizes nothing. It never
+// mutates rec and is safe on a copy taken at any lifecycle point,
+// including after retireHolder cleared HolderID or a session-id event
+// has not landed yet.
+func appliedWorkflowMode(rec Record) wsflowmode.ModeID {
+	mode := wsflowmode.ModeID(strings.TrimSpace(rec.WorkflowModeApplied))
+	spec, ok := wsflowmode.Get(mode)
+	if !ok || spec.ID != mode {
+		return workflowModeDefault()
+	}
+	b := rec.WorkflowModeBinding
+	if b == nil || b.ReplyID == "" || b.ReplyID != rec.ReplyID || b.Backend == "" || b.Backend != rec.Backend {
+		return workflowModeDefault()
+	}
+	holderMatches := b.HolderID != "" && rec.HolderID != "" && b.HolderID == rec.HolderID
+	if b.HolderID != "" && rec.HolderID != "" && !holderMatches {
+		return workflowModeDefault()
+	}
+	if !holderMatches {
+		if b.SessionID != "" && rec.SessionID != "" && b.SessionID != rec.SessionID {
+			return workflowModeDefault()
+		}
+		if b.SessionFile != "" && rec.SessionFile != "" && b.SessionFile != rec.SessionFile {
+			return workflowModeDefault()
+		}
+	}
+	return mode
+}
+
+// AppliedWorkflowMode is appliedWorkflowMode for the daemon command and
+// the MCP render layer, which bind renders to a stamped record instead
+// of threading a launch capture. The validation rules are identical.
+func AppliedWorkflowMode(rec Record) wsflowmode.ModeID {
+	return appliedWorkflowMode(rec)
+}
+
+// workflowModeBindingFor builds the launch identity a successful launch
+// stamps beside its mode. Session identity comes from the caller, never
+// from rec: a rotation's fresh record has its SessionID cleared for the
+// start while the live conv record still names the old session until the
+// checkpoint lands, so the start's launch input (the StartSpec the
+// backend resumed/started from) is the only trustworthy source.
+func workflowModeBindingFor(rec Record, holderID, launchSessionID, launchSessionFile string) *workflowModeBinding {
+	return &workflowModeBinding{
+		ReplyID:     rec.ReplyID,
+		Backend:     rec.Backend,
+		HolderID:    holderID,
+		SessionID:   launchSessionID,
+		SessionFile: launchSessionFile,
+	}
+}
+
+// stampWorkflowMode publishes a successful launch's mode and binding in
+// one write. It validates mode against the registry and refuses an
+// unknown one, leaving any prior stamp intact; callers run it only
+// after the backend start (or rotation) succeeded, inside the same
+// record update that installs the new holder.
+func stampWorkflowMode(rec *Record, mode wsflowmode.ModeID, holderID, launchSessionID, launchSessionFile string) {
+	if _, ok := wsflowmode.Get(mode); !ok {
+		return
+	}
+	rec.WorkflowModeApplied = string(mode)
+	rec.WorkflowModeBinding = workflowModeBindingFor(*rec, holderID, launchSessionID, launchSessionFile)
+}
+
+// noteWorkflowSessionID folds a backend session-id event into the
+// binding, in place of the (possibly empty) launch-input identity the
+// stamp captured. A backend that only reports its session after start
+// (or assigns a new one on resume) must not invalidate its own stamp.
+// The binding pointer is replaced, never mutated, so record copies
+// already handed out keep the snapshot they read. A binding whose
+// reply/backend no longer matches, or whose holder contradicts the
+// record's current holder, is left untouched and reads untrusted.
+func (rec *Record) noteWorkflowSessionID(sessionID string) {
+	b := rec.WorkflowModeBinding
+	if b == nil || sessionID == "" || b.SessionID == sessionID {
+		return
+	}
+	if b.ReplyID == "" || b.ReplyID != rec.ReplyID || b.Backend == "" || b.Backend != rec.Backend {
+		return
+	}
+	if b.HolderID != "" && rec.HolderID != "" && b.HolderID != rec.HolderID {
+		return
+	}
+	next := *b
+	next.SessionID = sessionID
+	rec.WorkflowModeBinding = &next
+}
+
+// resolveWorkflowMode resolves the effective workflow mode fresh for a
+// record about to launch: session > project > repo > global > builtin
+// through the layered resolver (the same walk callerWorkflowMode uses
+// for discovery), then the registry plain-folder fallback. It is the
+// fresh-launch capture ONLY — resumes and reattachments reuse
+// appliedWorkflowMode so a mid-session config edit never flips a live
+// session's tools under its installed manual.
+func (r *Runner) resolveWorkflowMode(rec Record) wsflowmode.ResolvedMode {
+	if r == nil {
+		return wsflowmode.Resolve("", string(wsconfig.ScopeBuiltin), false)
+	}
+	cfg := r.opts.Config
+	cfg.RepoRoot = rec.Root
+	if roots, ok := r.opts.Keys.(interface{ Root(string) (string, bool) }); ok {
+		if root, found := roots.Root(rec.WSKey); found {
+			cfg.RepoRoot = root
+		}
+	}
+	return r.scopedWorkflowMode(cfg, rec.WSKey)
+}
+
+// captureWorkflowMode settles the one launch target for a lead process
+// start. It runs on the conv loop before retireHolder or any other
+// record mutation, so a genuine resume validates against the holder
+// and session identity the previous process stamped, never the
+// half-retired record. Rules (decision 5567):
+//
+//   - An explicit actor-set c.workflowModeTarget (the accepted
+//     forced-rotation apply, set by the later leaf before start) wins
+//     on a non-attach start only; it is consumed here so a stale target
+//     can never govern a later unrelated launch. Set it again before
+//     every restart attempt it should govern.
+//   - A genuine resume (a recorded backend session the launch resumes,
+//     except a durable session id minted by this very attempt's
+//     preassign, which c.workflowModeDurableFresh marks) reuses the
+//     validated applied mode — wsflow for a legacy unstamped record —
+//     even when the backend reapplies instructions on resume: other
+//     instructions may refresh, the workflow prompt does not.
+//   - A fresh launch resolves the scoped config now.
+//   - Attach/reattach always reuses the validated applied mode and
+//     never captures fresh; a target set for a restart does not leak
+//     into a rejoin.
+//
+// Sessions whose instructions carry no workflow manual (companion body
+// and Rig Studio roles, web-research-only helpers) capture "" and keep
+// the legacy default on every surface, matching
+// harnessInstructionsEligible.
+func (c *conv) captureWorkflowMode(rec Record, attach bool) wsflowmode.ModeID {
+	target := c.workflowModeTarget
+	durableFresh := c.workflowModeDurableFresh
+	c.workflowModeTarget = ""
+	c.workflowModeDurableFresh = false
+	if !harnessInstructionsEligible(rec) {
+		return ""
+	}
+	if attach {
+		return appliedWorkflowMode(rec)
+	}
+	if _, ok := wsflowmode.Get(target); ok {
+		return target
+	}
+	resumed := (rec.SessionID != "" || rec.SessionFile != "") && !durableFresh
+	if resumed {
+		return appliedWorkflowMode(rec)
+	}
+	return c.r.resolveWorkflowMode(rec).EffectiveID
+}

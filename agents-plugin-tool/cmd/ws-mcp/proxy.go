@@ -816,5 +816,10 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 	opts.ConnectionCwd = hello.Cwd
 	opts.RecordExecLaunch = hello.RecordExecLaunch
 	opts.ApprovalStrategy = hello.ApprovalStrategy
+	// The trusted token-resolved pin only: hello.WorkflowMode is a
+	// daemon-only field (json:"-"), so no launcher wire claim reaches
+	// this. Empty leaves the connection unpinned (standalone capture,
+	// worker env, or the hosted legacy default in mcp's resolver).
+	opts.WorkflowMode = hello.WorkflowMode
 	return opts
 }
