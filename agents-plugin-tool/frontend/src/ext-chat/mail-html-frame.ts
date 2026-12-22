@@ -9,6 +9,14 @@ export const mailFrameCSP = "default-src 'none'; style-src 'unsafe-inline'; img-
 // Document-wide ceilings shared by every open message.
 export const remoteImageLimits = { loads: 4, images: 64, imageBytes: 5 << 20, totalBytes: 16 << 20, imagePixels: 16_000_000, totalPixels: 32_000_000, deadlineMs: 20_000 } as const;
 const maxStageHeight = 8000, maxSizerNodes = 4000;
+const rasterMimes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']);
+
+/** Declared Content-Type essence, kept only when it is an allowed raster type. */
+export function declaredRasterMime(contentType: string | null): string {
+  if (!contentType) return '';
+  const essence = contentType.split(';')[0]!.trim().toLowerCase();
+  return rasterMimes.has(essence) ? essence : '';
+}
 
 /** Absolute http(s) URL that may be fetched after opt-in, or '' when refused. */
 export function remoteImageURL(raw: string, pageOrigin: string): string {
@@ -22,6 +30,48 @@ export function remoteImageURL(raw: string, pageOrigin: string): string {
 }
 
 export interface Raster { mime: string; width: number; height: number }
+
+interface Box { type: string; content: number; end: number }
+/** Bounded ISOBMFF box walk: every box stays inside its parent, and every parent inside the buffer. */
+function* boxes(b: Uint8Array, v: DataView, start: number, end: number): Generator<Box> {
+  for (let at = start; at + 8 <= end;) {
+    let size = v.getUint32(at), header = 8;
+    if (size === 1) {
+      if (at + 16 > end || v.getUint32(at + 8) !== 0) return;
+      size = v.getUint32(at + 12); header = 16;
+    } else if (size === 0) size = end - at;
+    if (size < header || at + size > end) return;
+    yield { type: String.fromCharCode(b[at + 4]!, b[at + 5]!, b[at + 6]!, b[at + 7]!), content: at + header, end: at + size };
+    at += size;
+  }
+}
+
+/** Static AVIF dimensions from the `meta/iprp/ipco/ispe` property set; other brands (including animated `avis`) are refused. */
+function avifRaster(b: Uint8Array, v: DataView): Raster | null {
+  const ascii = (at: number, text: string): boolean => [...text].every((c, i) => b[at + i] === c.charCodeAt(0));
+  let ftyp: Box | undefined, meta: Box | undefined;
+  for (const box of boxes(b, v, 0, b.length)) {
+    if (box.type === 'ftyp' && !ftyp) ftyp = box;
+    else if (box.type === 'meta' && !meta) meta = box;
+    if (ftyp && meta) break;
+  }
+  if (!ftyp || !meta || meta.content + 4 > meta.end) return null;
+  const compatible = (from: number): boolean => { for (let at = from; at + 4 <= ftyp!.end; at += 4) if (ascii(at, 'avif')) return true; return false; };
+  if (!(ftyp.end >= ftyp.content + 4 && ascii(ftyp.content, 'avif')) && !compatible(ftyp.content + 8)) return null;
+  let width = 0, height = 0;
+  for (const child of boxes(b, v, meta.content + 4, meta.end)) {
+    if (child.type !== 'iprp') continue;
+    for (const prop of boxes(b, v, child.content, child.end)) {
+      if (prop.type !== 'ipco') continue;
+      for (const item of boxes(b, v, prop.content, prop.end)) {
+        if (item.type !== 'ispe' || item.content + 12 > item.end) continue;
+        width = Math.max(width, v.getUint32(item.content + 4)); height = Math.max(height, v.getUint32(item.content + 8));
+      }
+    }
+  }
+  return width > 0 && height > 0 ? { mime: 'image/avif', width, height } : null;
+}
+
 /** Type and dimensions from the file header, so oversized images are refused before any decode. */
 export function rasterInfo(b: Uint8Array): Raster | null {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength), ascii = (at: number, text: string): boolean => [...text].every((c, i) => b[at + i] === c.charCodeAt(0));
@@ -43,7 +93,7 @@ export function rasterInfo(b: Uint8Array): Raster | null {
       const size = v.getUint16(at + 2); if (size < 2) return null; at += 2 + size;
     }
   }
-  return null;
+  return avifRaster(b, v);
 }
 
 interface LoadedImage extends Raster { src: string; bytes: number }
@@ -61,10 +111,13 @@ class ImageBudget {
   }
   // The slot passes straight to the next waiter, so the count never overshoots.
   done(): void { const next = this.waiting.values().next().value; if (next) { this.waiting.delete(next); next(); } else this.loads--; }
-  keep(image: Raster, bytes: number): boolean {
+  fits(image: Raster, bytes: number): boolean {
     const pixels = image.width * image.height;
-    if (pixels > remoteImageLimits.imagePixels || this.pixels + pixels > remoteImageLimits.totalPixels || this.bytes + bytes > remoteImageLimits.totalBytes) return false;
-    this.pixels += pixels; this.bytes += bytes; return true;
+    return pixels <= remoteImageLimits.imagePixels && this.pixels + pixels <= remoteImageLimits.totalPixels && this.bytes + bytes <= remoteImageLimits.totalBytes;
+  }
+  keep(image: Raster, bytes: number): boolean {
+    if (!this.fits(image, bytes)) return false;
+    this.pixels += image.width * image.height; this.bytes += bytes; return true;
   }
   release(image: LoadedImage): void { this.pixels -= image.width * image.height; this.bytes -= image.bytes; }
 }
@@ -86,14 +139,43 @@ function dataURL(mime: string, bytes: Uint8Array): string {
   return parts.join('');
 }
 
+/** Platform decode gate: header-valid bytes that do not decode to the claimed size stay unshown. */
+async function decodeRaster(bytes: Uint8Array, info: Raster): Promise<boolean> {
+  const blob = new Blob([new Uint8Array(bytes)], { type: info.mime });
+  if (typeof createImageBitmap === 'function') {
+    let bitmap: ImageBitmap | undefined;
+    try {
+      bitmap = await createImageBitmap(blob);
+      return bitmap.width === info.width && bitmap.height === info.height;
+    } catch { return false; } finally { bitmap?.close(); }
+  }
+  if (typeof Image === 'undefined') return false;
+  const url = URL.createObjectURL(blob), image = new Image();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error('raster decode failed'));
+      image.src = url;
+    });
+    return image.naturalWidth === info.width && image.naturalHeight === info.height;
+  } catch { return false; } finally {
+    image.onload = null; image.onerror = null; URL.revokeObjectURL(url);
+  }
+}
+
 async function loadRemoteImage(raw: string, signal: AbortSignal): Promise<LoadedImage | null> {
   const origin = location.origin, url = remoteImageURL(raw, origin); if (!url) return null;
   try { await imageBudget.slot(signal); } catch { return null; }
   try {
-    const response = await fetch(url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.any([signal, AbortSignal.timeout(remoteImageLimits.deadlineMs)]) });
-    if (!response.ok || !response.body || !remoteImageURL(response.url || url, origin)) { void response.body?.cancel().catch(() => {}); return null; }
+    // redirect:'error' refuses before any redirect target (e.g. loopback) is requested.
+    const response = await fetch(url, { mode: 'cors', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: AbortSignal.any([signal, AbortSignal.timeout(remoteImageLimits.deadlineMs)]) });
+    const declared = declaredRasterMime(response.headers.get('content-type'));
+    const length = response.headers.get('content-length');
+    const oversized = length !== null && (!/^\d+$/.test(length.trim()) || Number(length) > remoteImageLimits.imageBytes);
+    if (!response.ok || !response.body || !declared || oversized || !remoteImageURL(response.url || url, origin)) { void response.body?.cancel().catch(() => {}); return null; }
     const bytes = await readBounded(response.body, remoteImageLimits.imageBytes), info = bytes && rasterInfo(bytes);
-    if (!bytes || !info || signal.aborted || !imageBudget.keep(info, bytes.length)) return null;
+    if (!bytes || !info || info.mime !== declared || signal.aborted || !imageBudget.fits(info, bytes.length)) return null;
+    if (!(await decodeRaster(bytes, info)) || signal.aborted || !imageBudget.keep(info, bytes.length)) return null;
     return { ...info, bytes: bytes.length, src: dataURL(info.mime, bytes) };
   } catch { return null; } finally { imageBudget.done(); }
 }
@@ -112,7 +194,7 @@ export function authoredColors(html: string): boolean { return /\sbgcolor="|\sst
 /** Sandboxed document. Sanitized HTML has no active remote source; only loaded data: images are added. */
 export function mailFrameDocument(html: string, images: ReadonlyMap<string, { src: string }>, dark: boolean): string {
   // The sanitizer escapes quotes in text and values, so this literal only matches its own attribute.
-  const body = html.replace(/ data-blocked-image-id="([^"]*)"/g, (all, id: string) => { const image = images.get(id); return image && /^data:image\/(?:png|gif|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(image.src) ? ' src="' + image.src + '"' + all : all; });
+  const body = html.replace(/ data-blocked-image-id="([^"]*)"/g, (all, id: string) => { const image = images.get(id); return image && /^data:image\/(?:png|gif|jpeg|webp|avif);base64,[A-Za-z0-9+/=]+$/.test(image.src) ? ' src="' + image.src + '"' + all : all; });
   return '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + mailFrameCSP + '"><meta name="referrer" content="no-referrer"><style>' + frameCSS(dark) + '</style></head><body class="em-doc">' + body + '</body></html>';
 }
 
@@ -131,7 +213,7 @@ function inlineRaster(src: string): Raster | null {
  * handlers. The frame's opaque origin hides its height from this document, so
  * this invisible copy gives the box its size without scripts in the frame.
  */
-export function mailSizer(source: Element, images: ReadonlyMap<string, Raster>): HTMLElement {
+export function mailSizer(source: Node, images: ReadonlyMap<string, Raster>): HTMLElement {
   const root = el('div', 'em-doc'), work: { from: Node; to: HTMLElement }[] = []; let nodes = 0;
   const push = (from: Node, to: HTMLElement): void => { for (let n = from.lastChild; n; n = n.previousSibling) work.push({ from: n, to }); };
   push(source, root);
@@ -239,7 +321,10 @@ export class MailHTMLFrame {
     const dark = document.documentElement.dataset.theme !== 'light' && !authoredColors(this.html);
     const sizer = el('div', 'em-html-sizer'), style = el('style', '', frameCSS(dark)), frame = el('iframe', 'em-html-frame');
     sizer.setAttribute('aria-hidden', 'true'); sizer.inert = true; Object.assign(sizer.style, { visibility: 'hidden', pointerEvents: 'none' });
-    sizer.attachShadow({ mode: 'closed' }).append(style, mailSizer(new DOMParser().parseFromString(this.html, 'text/html').body, this.images));
+    const template = el('template');
+    // Template contents stay inert in this document: nothing loads or runs while the sizer copies layout.
+    template.innerHTML = this.html;
+    sizer.attachShadow({ mode: 'closed' }).append(style, mailSizer(template.content, this.images));
     frame.setAttribute('sandbox', mailFrameSandbox); frame.referrerPolicy = 'no-referrer'; frame.title = tr("js.extchat.mail_body");
     Object.assign(frame.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', border: '0' });
     frame.srcdoc = mailFrameDocument(this.html, this.images, dark); this.stage.replaceChildren(sizer, frame);
