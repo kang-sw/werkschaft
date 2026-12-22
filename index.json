@@ -514,7 +514,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-22T07:49:39Z"
+        "touched_at": "2026-12-22T07:50:10Z",
+        "impl": {
+          "branch": "impl/develop/jiffy-gills-ladle"
+        }
       }
     }
   }
