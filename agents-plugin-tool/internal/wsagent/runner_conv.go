@@ -60,6 +60,13 @@ type conv struct {
 	// so that preassigned id reads as a first launch, not a resume.
 	// Set and consumed on the loop around one start attempt.
 	workflowModeDurableFresh bool
+	// workflowModeStampEligible is settled by captureWorkflowMode for
+	// the in-flight lead start: only a fresh capture, an explicit
+	// actor target, or a resume whose prior stamp validated may
+	// publish a stamp once that start succeeds. A legacy or untrusted
+	// resume leaves the record's stamp state untouched. Loop-owned,
+	// consumed inside the start's success update.
+	workflowModeStampEligible bool
 
 	// Retain the observed turn holder when exit cleanup clears Record.HolderID.
 	lifecycleHolderID string

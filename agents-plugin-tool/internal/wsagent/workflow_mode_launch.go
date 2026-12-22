@@ -24,36 +24,55 @@ func workflowModeDefault() wsflowmode.ModeID {
 // appliedWorkflowMode is the pure, validated read of a record's stamped
 // launch mode. It returns the stamped mode only when the stamp names a
 // registered mode AND its binding still matches the record's launch
-// identity (reply id and backend always; holder and session ids whenever
-// both sides carry them, unless the holder matches exactly). Every other
-// shape — empty stamp, unknown mode, missing/mismatched binding — reads
-// as the logical wsflow baseline and synthesizes nothing. It never
-// mutates rec and is safe on a copy taken at any lifecycle point,
-// including after retireHolder cleared HolderID or a session-id event
-// has not landed yet.
+// identity with positive evidence. Every other shape — empty stamp,
+// unknown mode, missing/mismatched binding, or a binding with neither a
+// matching holder nor a matching native session/file — reads as the
+// logical wsflow baseline and synthesizes nothing. It never mutates rec
+// and is safe on a copy taken at any lifecycle point, including after
+// retireHolder cleared HolderID or a session-id event has not landed yet.
 func appliedWorkflowMode(rec Record) wsflowmode.ModeID {
+	mode, _ := validatedAppliedWorkflowMode(rec)
+	return mode
+}
+
+// validatedAppliedWorkflowMode is appliedWorkflowMode plus its verdict:
+// the stamped mode and true only for a registered stamp whose binding
+// (a) agrees with the record on reply id and backend, (b) carries no
+// contradictory identity — a holder, session id, or session file present
+// on both sides and differing rejects the stamp even when another field
+// matches — and (c) carries positive evidence: a non-empty matching
+// holder, native session id, or session file. Condition (c) is what a
+// retired-holder or durable (holderless) resume validates against: the
+// matching native session/file. A binding whose holder matches but whose
+// session was cleared still validates through the holder; a binding with
+// no matching holder and no matching session/file never validates, so a
+// bare reply/backend match cannot resurrect a stamp.
+func validatedAppliedWorkflowMode(rec Record) (wsflowmode.ModeID, bool) {
 	mode := wsflowmode.ModeID(strings.TrimSpace(rec.WorkflowModeApplied))
 	spec, ok := wsflowmode.Get(mode)
 	if !ok || spec.ID != mode {
-		return workflowModeDefault()
+		return workflowModeDefault(), false
 	}
 	b := rec.WorkflowModeBinding
 	if b == nil || b.ReplyID == "" || b.ReplyID != rec.ReplyID || b.Backend == "" || b.Backend != rec.Backend {
-		return workflowModeDefault()
+		return workflowModeDefault(), false
 	}
-	holderMatches := b.HolderID != "" && rec.HolderID != "" && b.HolderID == rec.HolderID
-	if b.HolderID != "" && rec.HolderID != "" && !holderMatches {
-		return workflowModeDefault()
+	if workflowIdentityContradicts(b.HolderID, rec.HolderID) ||
+		workflowIdentityContradicts(b.SessionID, rec.SessionID) ||
+		workflowIdentityContradicts(b.SessionFile, rec.SessionFile) {
+		return workflowModeDefault(), false
 	}
-	if !holderMatches {
-		if b.SessionID != "" && rec.SessionID != "" && b.SessionID != rec.SessionID {
-			return workflowModeDefault()
-		}
-		if b.SessionFile != "" && rec.SessionFile != "" && b.SessionFile != rec.SessionFile {
-			return workflowModeDefault()
-		}
+	holderMatch := b.HolderID != "" && b.HolderID == rec.HolderID
+	sessionMatch := b.SessionID != "" && b.SessionID == rec.SessionID
+	fileMatch := b.SessionFile != "" && b.SessionFile == rec.SessionFile
+	if !holderMatch && !sessionMatch && !fileMatch {
+		return workflowModeDefault(), false
 	}
-	return mode
+	return mode, true
+}
+
+func workflowIdentityContradicts(bindingValue, recordValue string) bool {
+	return bindingValue != "" && recordValue != "" && bindingValue != recordValue
 }
 
 // AppliedWorkflowMode is appliedWorkflowMode for the daemon command and
@@ -97,18 +116,22 @@ func stampWorkflowMode(rec *Record, mode wsflowmode.ModeID, holderID, launchSess
 // stamp captured. A backend that only reports its session after start
 // (or assigns a new one on resume) must not invalidate its own stamp.
 // The binding pointer is replaced, never mutated, so record copies
-// already handed out keep the snapshot they read. A binding whose
-// reply/backend no longer matches, or whose holder contradicts the
-// record's current holder, is left untouched and reads untrusted.
+// already handed out keep the snapshot they read.
+//
+// The OLD binding must validate against the record's pre-event identity
+// before anything is folded in: callers invoke this before overwriting
+// rec.SessionID with the event id, so a reassignment validates against
+// the session the launch actually resumed/started with. An untrusted
+// binding — contradictory holder/session/file, or no positive holder or
+// session/file match — is left untouched and reads untrusted; folding
+// the event id in would let a backend report launder a stamp that never
+// validated into a trusted one.
 func (rec *Record) noteWorkflowSessionID(sessionID string) {
 	b := rec.WorkflowModeBinding
 	if b == nil || sessionID == "" || b.SessionID == sessionID {
 		return
 	}
-	if b.ReplyID == "" || b.ReplyID != rec.ReplyID || b.Backend == "" || b.Backend != rec.Backend {
-		return
-	}
-	if b.HolderID != "" && rec.HolderID != "" && b.HolderID != rec.HolderID {
+	if _, ok := validatedAppliedWorkflowMode(*rec); !ok {
 		return
 	}
 	next := *b
@@ -150,15 +173,24 @@ func (r *Runner) resolveWorkflowMode(rec Record) wsflowmode.ResolvedMode {
 //     every restart attempt it should govern.
 //   - A genuine resume (a recorded backend session the launch resumes,
 //     except a durable session id minted by this very attempt's
-//     preassign, which c.workflowModeDurableFresh marks) reuses the
-//     validated applied mode — wsflow for a legacy unstamped record —
-//     even when the backend reapplies instructions on resume: other
-//     instructions may refresh, the workflow prompt does not.
+//     preassign, which c.workflowModeDurableFresh marks, or its persisted
+//     WorkflowModeDurableFreshSessionID marker surviving a failed first
+//     start across a restart) reuses the validated applied mode — wsflow
+//     for a legacy unstamped record — even when the backend reapplies
+//     instructions on resume: other instructions may refresh, the
+//     workflow prompt does not.
 //   - A fresh launch resolves the scoped config now.
 //   - Attach/reattach always reuses the validated applied mode and
 //     never captures fresh; a target set for a restart does not leak
 //     into a rejoin.
 //
+// The capture also settles c.workflowModeStampEligible, consumed by the
+// successful-start stamp in runner_lead_start: fresh launches, explicit
+// targets, and resumes whose stamp VALIDATED may publish a (possibly
+// re-bound) stamp after success. A legacy or untrusted resume captures
+// the wsflow baseline for this launch but must not synthesize a
+// persisted stamp — leaving the record unstamped (or its untrusted stamp
+// untouched) until a fresh launch or an explicit rotation earns one.
 // Sessions whose instructions carry no workflow manual (companion body
 // and Rig Studio roles, web-research-only helpers) capture "" and keep
 // the legacy default on every surface, matching
@@ -168,6 +200,7 @@ func (c *conv) captureWorkflowMode(rec Record, attach bool) wsflowmode.ModeID {
 	durableFresh := c.workflowModeDurableFresh
 	c.workflowModeTarget = ""
 	c.workflowModeDurableFresh = false
+	c.workflowModeStampEligible = false
 	if !harnessInstructionsEligible(rec) {
 		return ""
 	}
@@ -175,11 +208,30 @@ func (c *conv) captureWorkflowMode(rec Record, attach bool) wsflowmode.ModeID {
 		return appliedWorkflowMode(rec)
 	}
 	if _, ok := wsflowmode.Get(target); ok {
+		c.workflowModeStampEligible = true
 		return target
 	}
+	// A durable id minted by a first attempt that never succeeded —
+	// marked in-process by workflowModeDurableFresh or persisted on the
+	// record so the marker survives a daemon restart between the failed
+	// attempt and its retry — is a first launch, not a genuine resume.
+	durableFresh = durableFresh || workflowModeDurableFreshSession(rec)
 	resumed := (rec.SessionID != "" || rec.SessionFile != "") && !durableFresh
 	if resumed {
-		return appliedWorkflowMode(rec)
+		mode, validated := validatedAppliedWorkflowMode(rec)
+		c.workflowModeStampEligible = validated
+		return mode
 	}
+	c.workflowModeStampEligible = true
 	return c.r.resolveWorkflowMode(rec).EffectiveID
+}
+
+// workflowModeDurableFreshSession reports whether rec carries the
+// persisted marker tying its recorded session id to a durable first
+// launch attempt that has not yet succeeded. The marker names the exact
+// minted id, so a later genuine resume of a different (or subsequently
+// assigned) session never reads as fresh.
+func workflowModeDurableFreshSession(rec Record) bool {
+	return rec.WorkflowModeDurableFreshSessionID != "" &&
+		rec.WorkflowModeDurableFreshSessionID == rec.SessionID
 }

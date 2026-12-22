@@ -167,12 +167,15 @@ func (c *conv) handle(ev Event) {
 	case ev.SessionID != "":
 		if ev.SessionID != c.rec.SessionID || c.rec.NativeDiscardedAt != "" {
 			c.update(func(rec *Record) {
+				// Validate and fold against the pre-event identity
+				// first: a session id the backend only reports now
+				// (or assigns on resume) must fold into a binding
+				// that already validated, never launder an
+				// untrusted one into trust. Only then does the
+				// record name the reported session.
+				rec.noteWorkflowSessionID(ev.SessionID)
 				rec.SessionID = ev.SessionID
 				rec.NativeDiscardedAt = ""
-				// The stamp bound the launch input; a session id the
-				// backend only reports now (or assigns on resume)
-				// must fold into that binding, not invalidate it.
-				rec.noteWorkflowSessionID(ev.SessionID)
 			})
 		}
 	case ev.ReasoningSummary != nil:

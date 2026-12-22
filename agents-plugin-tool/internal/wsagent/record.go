@@ -320,6 +320,13 @@ type Record struct {
 	// ParentWorkflowMode remains a separate, deny-only worker restriction.
 	WorkflowModeApplied string               `json:"workflow_mode_applied,omitempty"`
 	WorkflowModeBinding *workflowModeBinding `json:"workflow_mode_binding,omitempty"`
+	// WorkflowModeDurableFreshSessionID is the additive top-level marker
+	// (T0) runner_process persists beside a durable session id it mints
+	// for a first launch attempt. It distinguishes a failed-first-start
+	// retry after a daemon restart (the minted id is recorded but no
+	// process ever ran under it) from a true legacy resume, and is
+	// cleared by the first successful start that carries that id.
+	WorkflowModeDurableFreshSessionID string `json:"workflow_mode_durable_fresh_session_id,omitempty"`
 	// Keep the apply intent at the top level. Older writers preserve unknown
 	// Record members, but rewrite the fields inside PendingCompaction.
 	PendingWorkflowMode *workflowModeIntent `json:"pending_workflow_mode,omitempty"`

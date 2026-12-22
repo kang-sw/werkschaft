@@ -566,12 +566,22 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
 		c.r.applyHarnessInstructionsStamp(rec, harnessParts, harnessSetup, resumedInstructions, life.ResumeReappliesInstructions, oldHarnessRecord)
-		if life.ComposedLeadInstructions && workflowMode != "" {
+		// The durable-fresh marker has done its job once a start carrying
+		// the minted id succeeded, whatever label this launch stamps:
+		// the next launch is a genuine resume of a session that ran.
+		if rec.WorkflowModeDurableFreshSessionID != "" && rec.WorkflowModeDurableFreshSessionID == spec.SessionID {
+			rec.WorkflowModeDurableFreshSessionID = ""
+		}
+		if life.ComposedLeadInstructions && workflowMode != "" && c.workflowModeStampEligible {
 			// Publish the workflow stamp only now that the start
 			// succeeded, bound to the launch input (spec), not to
 			// whatever session identity the record carries today:
 			// a rotation clears SessionID in its fresh record while
-			// the conv record still names the old session.
+			// the conv record still names the old session. A legacy
+			// or untrusted resume captured the wsflow baseline without
+			// stamp eligibility (captureWorkflowMode), so its record
+			// stays unstamped / untouched until a fresh launch or an
+			// explicit rotation earns a stamp.
 			stampWorkflowMode(rec, workflowMode, id, spec.SessionID, spec.SessionFile)
 		}
 		rec.ExecCutoverHolder = cutoverHolder(cutover, id)

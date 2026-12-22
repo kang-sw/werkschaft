@@ -224,10 +224,15 @@ func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
 	}
 	if c.r.durableProcess(rec.Backend) && rec.SessionID == "" {
 		session := newReportID()
-		if err := c.commitDurableRecord(func(rec *Record) { rec.SessionID = session; rec.NativeDiscardedAt = "" }, nil); err != nil {
+		if err := c.commitDurableRecord(func(rec *Record) {
+			rec.SessionID = session
+			rec.WorkflowModeDurableFreshSessionID = session
+			rec.NativeDiscardedAt = ""
+		}, nil); err != nil {
 			return fmt.Errorf("save the backend session identity: %w", err)
 		}
 		rec.SessionID = session
+		rec.WorkflowModeDurableFreshSessionID = session
 		rec.NativeDiscardedAt = ""
 		// This attempt minted the id: a lead capture must read it as a
 		// first launch, not a resume of a session that never ran.
