@@ -22,6 +22,9 @@ type userRouter struct {
 	// The callback contributes only currently usable targets and must not
 	// claim the input. Admission receives the original stamped inbox record.
 	register func(*conv, Record, wsinbox.Entry, routerTargets)
+
+	// Bounded pre-Execute skip diagnostics, independent of the call log.
+	skips routerSkipRing
 }
 
 // SetUserRouter wires the shared decision pool and page invalidation. Each
@@ -72,18 +75,29 @@ func (p *pageRoute) Admit(record wsinbox.Record) bool {
 	ok := false
 	p.admitted.Do(func() {
 		c, r := p.c, p.c.r
-		if record.ID() == "" || r.userRouter.Load() != p.router {
+		if record.ID() == "" {
+			p.router.skipf(c.id, routerStageAdmission, routerSkipAdmissionNoRecord)
+			return
+		}
+		if r.userRouter.Load() != p.router {
+			p.router.skipf(c.id, routerStageAdmission, routerSkipAdmissionStale)
 			return
 		}
 		lead, live := r.routerLead(c.id)
-		if !live || !r.userMessagePreRouterActive(lead) ||
-			lead.OpenGen != p.gen || r.resident(c.id) != c {
+		if !live || lead.OpenGen != p.gen || r.resident(c.id) != c {
+			p.router.skipf(c.id, routerStageAdmission, routerSkipAdmissionStale)
+			return
+		}
+		if !r.userMessagePreRouterActive(lead) {
+			p.router.skipf(c.id, routerStageAdmission, routerSkipRouterDisabled)
 			return
 		}
 		input, _ := routerInput(record.Entry, p.router.register != nil)
 		if input != p.input {
+			p.router.skipf(c.id, routerStageAdmission, routerSkipAdmissionInputChanged)
 			return
 		}
+		// The admitting target records its own deciding gate on decline.
 		p.run = p.target.admit(record)
 		ok = p.run != nil
 	})
@@ -160,18 +174,35 @@ func routerInput(e wsinbox.Entry, allowBoard bool) (query string, explore bool) 
 // classifier steps share one deadline, including queueing and final validation.
 func (r *Runner) ClassifyPageInput(ctx context.Context, replyID string, entry wsinbox.Entry) wsdashboard.PageRoute {
 	u := r.userRouter.Load()
-	if u == nil || r.stopping.Load() || ctx.Err() != nil {
+	if u == nil || u.pool == nil {
+		if d := r.diagRouter(); d != nil {
+			d.skipf(replyID, routerStageInput, routerSkipRouterUnavailable)
+		}
+		return nil
+	}
+	if r.stopping.Load() {
+		u.skipf(replyID, routerStageInput, routerSkipRouterStopping)
+		return nil
+	}
+	if ctx.Err() != nil {
+		u.skipf(replyID, routerStageClassify, routerSkipClassifyCanceled)
 		return nil
 	}
 	query, explore := routerInput(entry, u.register != nil)
 	if strings.TrimSpace(query) == "" {
+		u.skipf(replyID, routerStageInput, routerSkipInputIneligible)
 		return nil
 	}
 	// Capture the exact resident incarnation without waiting on a runner
 	// lock. A parked child has a sentinel here and can never be a Lead.
 	owner, _ := r.liveOwners.Load(replyID)
 	c, ok := owner.(*conv)
-	if !ok || c.closedOrParked.Load() {
+	if !ok {
+		u.skipf(replyID, routerStageInput, routerSkipSessionUnavailable)
+		return nil
+	}
+	if c.closedOrParked.Load() {
+		u.skipf(replyID, routerStageInput, routerSkipSessionClosed)
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -180,6 +211,7 @@ func (r *Runner) ClassifyPageInput(ctx context.Context, replyID string, entry ws
 	select {
 	case u.classifying <- struct{}{}:
 	default:
+		u.skipf(replyID, routerStageClassify, routerSkipClassifierBusy)
 		return nil
 	}
 	result := make(chan wsdashboard.PageRoute, 1)
@@ -187,13 +219,23 @@ func (r *Runner) ClassifyPageInput(ctx context.Context, replyID string, entry ws
 		defer func() { <-u.classifying }()
 		result <- u.classify(ctx, c, entry, query, explore)
 	}()
+	// The classify goroutine records its own terminal gate; only a route it
+	// produced and this caller discarded as stale is recorded here.
 	select {
 	case <-ctx.Done():
 	case <-r.quit:
 	case <-c.done:
 	case route := <-result:
-		if ctx.Err() == nil && time.Now().Before(deadline) && !r.stopping.Load() && !c.closedOrParked.Load() {
-			return route
+		if route != nil {
+			if ctx.Err() != nil || !time.Now().Before(deadline) {
+				u.skipf(replyID, routerStageClassify, routerSkipClassifyCanceled)
+			} else if r.stopping.Load() {
+				u.skipf(replyID, routerStageInput, routerSkipRouterStopping)
+			} else if c.closedOrParked.Load() {
+				u.skipf(replyID, routerStageInput, routerSkipSessionClosed)
+			} else {
+				return route
+			}
 		}
 	}
 	return nil

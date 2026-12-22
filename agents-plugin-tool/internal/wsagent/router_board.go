@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"errors"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -90,14 +91,29 @@ func boardHousekeeping(query string) bool {
 
 func (u *userRouter) boardTargets(c *conv, lead Record, entry wsinbox.Entry, targets routerTargets) {
 	r := c.r
-	if !lead.WhiteboardOnly || !lead.BoardSidecarEnabled || r.isChildRecord(lead) || c.boardModeBusy() || !r.startupReady() {
+	if !lead.WhiteboardOnly || !lead.BoardSidecarEnabled || r.isChildRecord(lead) {
+		return
+	}
+	if c.boardModeBusy() {
+		u.skipf(c.id, routerStageBoard, routerSkipBoardBusy)
+		return
+	}
+	if !r.startupReady() {
+		u.skipf(c.id, routerStageBoard, routerSkipBoardNotReady)
 		return
 	}
 	idle := false
-	if !c.do(func() { idle = c.boardIdle() }) || !idle {
+	if !c.do(func() { idle = c.boardIdle() }) {
+		u.skipf(c.id, routerStageBoard, routerSkipBoardStale)
+		return
+	}
+	if !idle {
+		u.skipf(c.id, routerStageBoard, routerSkipBoardBusy)
 		return
 	}
 	if _, err := r.boardWorkerSpec(lead); err != nil {
+		u.skipf(c.id, routerStageBoard, routerSkipBoardSpecFailed)
+		u.recordRuntimeFailure(c, lead.OpenGen, routerSkipBoardSpecFailed)
 		return
 	}
 	query, plain := routerInput(entry, true)
@@ -105,6 +121,7 @@ func (u *userRouter) boardTargets(c *conv, lead Record, entry wsinbox.Entry, tar
 		targets[name] = routerTarget{description: description, board: name, admit: func(record wsinbox.Record) func() {
 			actual, ordinary := routerInput(record.Entry, true)
 			if actual != query || ordinary != plain || !ordinary && name != boardPre {
+				u.skipf(c.id, routerStageAdmission, routerSkipAdmissionInputChanged)
 				return nil
 			}
 			b := &boardRoute{lead: c, gen: lead.OpenGen, boardKey: lead.WSKey, sidecarKey: lead.BoardSidecarKey,
@@ -155,12 +172,30 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 	c, id := b.lead, b.card.ID
 	r := c.r
 	lead, live := r.routerLead(c.id)
-	if !live || !b.matches(lead) || !r.userMessagePreRouterActive(lead) ||
-		!lead.WhiteboardOnly || c.boardModeBusy() || r.boundBoardSidecarBusy(lead) {
+	if !live || !b.matches(lead) {
+		u.skipf(c.id, routerStageAdmission, routerSkipAdmissionStale)
+		return nil
+	}
+	if !r.userMessagePreRouterActive(lead) {
+		u.skipf(c.id, routerStageAdmission, routerSkipRouterDisabled)
+		return nil
+	}
+	if !lead.WhiteboardOnly {
+		u.skipf(c.id, routerStageBoard, routerSkipBoardIneligible)
+		return nil
+	}
+	if c.boardModeBusy() || r.boundBoardSidecarBusy(lead) {
+		u.skipf(c.id, routerStageBoard, routerSkipBoardBusy)
 		return nil
 	}
 	spec, err := r.boardWorkerSpec(lead)
-	if err != nil || !c.reserveRouter(b.gen, b.card) {
+	if err != nil {
+		u.skipf(c.id, routerStageBoard, routerSkipBoardSpecFailed)
+		u.recordRuntimeFailure(c, b.gen, routerSkipBoardSpecFailed)
+		return nil
+	}
+	if !c.reserveRouter(b.gen, b.card) {
+		u.skipf(c.id, routerStageAdmission, routerSkipCardUnavailable)
 		return nil
 	}
 	req := BoardRouteRequest{BoardKey: b.boardKey, Input: record, ReadOnly: readOnly}
@@ -186,28 +221,58 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 		}
 	}()
 	if err != nil || b.execution == nil {
+		switch {
+		case errors.Is(err, ErrRouterBoardBusy), errors.Is(err, ErrConversationBusy):
+			u.skipf(c.id, routerStageBoard, routerSkipBoardBusy)
+		default:
+			u.skipf(c.id, routerStageBoard, routerSkipBoardReserveFailed)
+			u.recordRuntimeFailure(c, b.gen, routerSkipBoardReserveFailed)
+		}
 		return nil
 	}
 	pinned = b.pin()
 	if !pinned {
+		u.skipf(c.id, routerStageBoard, routerSkipBoardBusy)
 		return nil
 	}
 	// Verify held and claimed names too. Signals can lag durable publication.
-	if names, err := wsinbox.Names(c.inbox); err != nil || len(names) != 0 {
+	if names, err := wsinbox.Names(c.inbox); err != nil {
+		u.skipf(c.id, routerStageBoard, routerSkipBoardAdmissionFailed)
+		u.recordRuntimeFailure(c, b.gen, routerSkipBoardAdmissionFailed)
+		return nil
+	} else if len(names) != 0 {
+		u.skipf(c.id, routerStageAdmission, routerSkipAdmissionStale)
 		return nil
 	}
-	if names, err := wsinbox.ClaimNames(c.inbox); err != nil || len(names) != 0 {
+	if names, err := wsinbox.ClaimNames(c.inbox); err != nil {
+		u.skipf(c.id, routerStageBoard, routerSkipBoardAdmissionFailed)
+		u.recordRuntimeFailure(c, b.gen, routerSkipBoardAdmissionFailed)
+		return nil
+	} else if len(names) != 0 {
+		u.skipf(c.id, routerStageAdmission, routerSkipAdmissionStale)
 		return nil
 	}
 	lead, live = r.routerLead(c.id)
-	if !live || !b.matches(lead) || !r.userMessagePreRouterActive(lead) ||
-		!lead.WhiteboardOnly || r.boundBoardSidecarBusy(lead) ||
-		r.userRouter.Load() != u {
+	if !live || !b.matches(lead) || r.userRouter.Load() != u {
+		u.skipf(c.id, routerStageAdmission, routerSkipAdmissionStale)
+		return nil
+	}
+	if !r.userMessagePreRouterActive(lead) {
+		u.skipf(c.id, routerStageAdmission, routerSkipRouterDisabled)
+		return nil
+	}
+	if !lead.WhiteboardOnly {
+		u.skipf(c.id, routerStageBoard, routerSkipBoardIneligible)
+		return nil
+	}
+	if r.boundBoardSidecarBusy(lead) {
+		u.skipf(c.id, routerStageBoard, routerSkipBoardBusy)
 		return nil
 	}
 	r.mu.Lock()
 	if r.closing || r.stopping.Load() || r.convs[c.id] != c {
 		r.mu.Unlock()
+		u.skipf(c.id, routerStageAdmission, routerSkipAdmissionStale)
 		return nil
 	}
 	r.wg.Add(1)
@@ -216,6 +281,8 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 	if b.card.Route == boardPre {
 		if err := wsinbox.StageRouterForward(c.inbox, record); err != nil {
 			r.logf("agent %s: stage board forward %s: %v", c.id, id, err)
+			u.skipf(c.id, routerStageBoard, routerSkipBoardAdmissionFailed)
+			u.recordRuntimeFailure(c, b.gen, routerSkipBoardAdmissionFailed)
 			return nil
 		}
 	}

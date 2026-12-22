@@ -60,11 +60,17 @@ func (u *userRouter) exploreTargets(c *conv, gen uint64, targets routerTargets, 
 			description: description,
 			admit: func(record wsinbox.Record) func() {
 				query, eligible := routerInput(record.Entry, false)
-				if !eligible || !c.r.routerExploreAvailable(c.id) {
+				if !eligible {
+					u.skipf(c.id, routerStageAdmission, routerSkipAdmissionInputChanged)
+					return nil
+				}
+				if !c.r.routerExploreAvailable(c.id) {
+					u.skipf(c.id, routerStageExplore, routerSkipExploreUnavailable)
 					return nil
 				}
 				card := wsdashboard.RouterCard{ID: record.ID(), SentAt: record.Entry.SentAt, Query: query, Route: name}
 				if !c.reserveRouter(gen, card) {
+					u.skipf(c.id, routerStageAdmission, routerSkipCardUnavailable)
 					return nil
 				}
 				run := u.claimExplore(c, gen, card, reuse)
@@ -102,6 +108,7 @@ func (u *userRouter) claimExplore(c *conv, gen uint64, card wsdashboard.RouterCa
 			}
 		}
 		if previous == nil {
+			u.skipf(c.id, routerStageExplore, routerSkipExploreBusy)
 			return nil
 		}
 	}
@@ -111,6 +118,7 @@ func (u *userRouter) claimExplore(c *conv, gen uint64, card wsdashboard.RouterCa
 		agent.Topic = strings.Clone(routerPrefix(card.Query, 160))
 	}
 	if !c.startRouter(gen, card.ID, agent.ID) {
+		u.skipf(c.id, routerStageAdmission, routerSkipCardUnavailable)
 		return nil
 	}
 	if previous != nil {

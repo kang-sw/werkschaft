@@ -3,6 +3,7 @@ package wsagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"sort"
 	"strings"
@@ -19,8 +20,20 @@ Return only a JSON object with route, confidence (high, medium or low) and mixed
 func (u *userRouter) classify(ctx context.Context, c *conv, entry wsinbox.Entry, query string, explore bool) wsdashboard.PageRoute {
 	r, id := c.r, c.id
 	lead, live := r.routerLead(id)
-	if !live || !r.userMessagePreRouterActive(lead) || ctx.Err() != nil ||
-		r.resident(id) != c {
+	if !live {
+		u.skipf(id, routerStageClassify, routerSkipSessionUnavailable)
+		return nil
+	}
+	if !r.userMessagePreRouterActive(lead) {
+		u.skipf(id, routerStageClassify, routerSkipRouterDisabled)
+		return nil
+	}
+	if ctx.Err() != nil {
+		u.skipf(id, routerStageClassify, routerSkipClassifyCanceled)
+		return nil
+	}
+	if r.resident(id) != c {
+		u.skipf(id, routerStageClassify, routerSkipSessionStale)
 		return nil
 	}
 	targets := routerTargets{}
@@ -28,20 +41,38 @@ func (u *userRouter) classify(ctx context.Context, c *conv, entry wsinbox.Entry,
 		u.register(c, lead, entry, targets)
 	}
 	roster := c.router.snapshot()
+	exploreOK := true
 	if explore && r.routerExploreAvailable(id) {
 		u.exploreTargets(c, lead.OpenGen, targets, roster)
+	} else if explore {
+		exploreOK = false
 	}
 	if len(targets) == 0 || ctx.Err() != nil {
+		switch {
+		case ctx.Err() != nil:
+			u.skipf(id, routerStageClassify, routerSkipClassifyCanceled)
+		case explore && !exploreOK:
+			u.skipf(id, routerStageExplore, routerSkipExploreUnavailable)
+		default:
+			u.skipf(id, routerStageClassify, routerSkipNoTargets)
+		}
 		return nil
 	}
 	targets["lead"] = routerTarget{description: "Deliver the original input to the Lead."}
 	acquire, err := r.tinyAcquire(u.pool, lead.Root, id, lead.Backend, routerInstructions)
-	if err != nil || ctx.Err() != nil {
+	if ctx.Err() != nil {
+		u.skipf(id, routerStageClassify, routerSkipClassifyCanceled)
+		return nil
+	}
+	if err != nil {
+		u.skipf(id, routerStageClassify, routerSkipClassifierAcquire)
+		u.recordRuntimeFailure(c, lead.OpenGen, routerSkipClassifierAcquire)
 		return nil
 	}
 	prompt := c.routerPrompt(lead, targets, roster, query)
 	deadline, _ := ctx.Deadline()
 	if ctx.Err() != nil || !time.Now().Before(deadline) {
+		u.skipf(id, routerStageClassify, routerSkipClassifyCanceled)
 		return nil
 	}
 	reply, err := u.pool.Execute(ctx, EphemeralRequest{
@@ -58,12 +89,31 @@ func (u *userRouter) classify(ctx context.Context, c *conv, entry wsinbox.Entry,
 		},
 	})
 	if err != nil || ctx.Err() != nil {
+		switch {
+		case ctx.Err() != nil || routerContextErr(err):
+			// Includes late returns after the caller deadline fired: the
+			// page already fell back, so this is a skip, never a failure.
+			u.skipf(id, routerStageClassify, routerSkipClassifyCanceled)
+		case errors.Is(err, ErrSchemaViolation):
+			// A malformed reply is an ordinary classifier decline: the
+			// reply never selected a target, so no failure marker.
+			u.skipf(id, routerStageClassify, routerSkipClassifierInvalid)
+		default:
+			u.skipf(id, routerStageClassify, routerSkipClassifierExecute)
+			u.recordRuntimeFailure(c, lead.OpenGen, routerSkipClassifierExecute)
+		}
 		return nil
 	}
 	// SupervisorPool implementations need not run EphemeralPool's validator.
 	name, ok := targets.decision(reply)
+	if !ok {
+		u.skipf(id, routerStageClassify, routerSkipClassifierInvalid)
+		return nil
+	}
 	target := targets[name]
-	if !ok || target.admit == nil {
+	if target.admit == nil {
+		// Lead delivery, including low confidence and mixed intent.
+		u.skipf(id, routerStageClassify, routerSkipClassifierDeclined)
 		return nil
 	}
 	return &pageRoute{c: c, router: u, gen: lead.OpenGen, input: query, target: target}
