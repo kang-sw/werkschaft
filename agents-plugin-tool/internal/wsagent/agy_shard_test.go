@@ -716,7 +716,31 @@ func TestAgyShardBypasses(t *testing.T) {
 				backend, shardHost, table, acp := newDirectAgyShardFixture(t)
 				workDir := wstestutil.CanonicalTempDir(t)
 				spec := directAgyStartSpec(t, shardHost, table, workDir, true)
-				spec.Profile.MCPServers = tc.servers
+
+				// Launch from the stored profile, not an in-memory map: persist
+				// tc.servers at global scope, resolve it back, and pin that the
+				// loaded server names survived intact before Start consumes them.
+				serversJSON, err := json.Marshal(tc.servers)
+				if err != nil {
+					t.Fatalf("marshal stored mcp_servers: %v", err)
+				}
+				opts := testConfig(t)
+				writeStructured(t, filepath.Join(opts.ConfigHome, "config.json"), map[string]string{
+					ProfilePrefix + "agy-alias": `{"backend":"` + BackendAgy + `","mcp_servers":` + string(serversJSON) + `}`,
+				})
+				resolved, err := ResolveProfile(opts, workDir, "agy-alias")
+				if err != nil {
+					t.Fatalf("ResolveProfile(stored agy-alias): %v", err)
+				}
+				wantNames := make([]string, 0, len(tc.servers))
+				for name := range tc.servers {
+					wantNames = append(wantNames, name)
+				}
+				slices.Sort(wantNames)
+				if got := resolved.Definition.MCPServerNames(); !slices.Equal(got, wantNames) {
+					t.Fatalf("stored MCP server names = %v, want %v intact", got, wantNames)
+				}
+				spec.Profile = resolved.Definition
 
 				if got := agyShardEligible(spec, spec.Env); got != tc.wantShard {
 					t.Fatalf("agyShardEligible(servers=%v) = %v, want %v", tc.servers, got, tc.wantShard)

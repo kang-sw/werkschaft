@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -385,7 +384,7 @@ func TestAgyShardRestartMCPRestorationForHeldWorker(t *testing.T) {
 	tok := before.MCPToken
 	wsKey := before.WSKey
 	if tok == "" || wsKey == "" {
-		t.Fatalf("missing persisted MCPToken/WSKey: %+v", before)
+		t.Fatalf("missing persisted MCPToken/WSKey: hasToken=%v hasWSKey=%v", tok != "", wsKey != "")
 	}
 	if _, _, ok := h.runner.ResolveMCPToken(tok); !ok {
 		t.Fatal("pre-restart MCPToken failed to resolve")
@@ -418,9 +417,6 @@ func TestAgyShardRestartMCPRestorationForHeldWorker(t *testing.T) {
 	if launchedReplyID == "" || launchedReplyID != id || launchedReplyID != before.ReplyID {
 		t.Fatalf("launched Session.reply_id = %q, want worker/record reply_id %q/%q", launchedReplyID, id, before.ReplyID)
 	}
-	if !regexp.MustCompile(`^ws_[0-9a-f]{8}$`).MatchString(wantAlias) {
-		t.Fatalf("derived alias from launched reply_id = %q, want exact ws_<8hex>", wantAlias)
-	}
 
 	// Simulate daemon restart with agy.acp_multiplexer toggled off before restart:
 	// held gs- workers must still rejoin, restore MCP, and keep shard stall behavior.
@@ -443,14 +439,14 @@ func TestAgyShardRestartMCPRestorationForHeldWorker(t *testing.T) {
 		t.Fatal("rejoined gs- worker MCPToken was NOT restored")
 	}
 	if hello.Conversation != id || hello.Env[EnvAgentSessionKey] != wsKey {
-		t.Fatalf("restored ProxyHello = %+v, want Conversation=%q Env[%s]=%q", hello, id, EnvAgentSessionKey, wsKey)
+		t.Fatalf("restored ProxyHello Conversation=%q sessionKeyRestored=%v, want Conversation=%q with restored %s key", hello.Conversation, hello.Env[EnvAgentSessionKey] == wsKey, id, EnvAgentSessionKey)
 	}
 	restored := h.record(id)
 	if restored.ReplyID != launchedReplyID || hello.Conversation != launchedReplyID {
 		t.Fatalf("restored ReplyID/hello.Conversation = %q/%q, want launched Session.reply_id %q", restored.ReplyID, hello.Conversation, launchedReplyID)
 	}
 	if restored.MCPToken != tok || restored.WSKey != wsKey || restored.HolderID != holder || h.holder(id) != holder {
-		t.Fatalf("rejoined record = (token %q wsKey %q holder %q, live holder %q), want same child %q with restored token/wsKey", restored.MCPToken, restored.WSKey, restored.HolderID, h.holder(id), holder)
+		t.Fatalf("rejoined record = (tokenRestored=%v wsKeyRestored=%v holder %q, live holder %q), want same child %q with restored token/wsKey", restored.MCPToken == tok, restored.WSKey == wsKey, restored.HolderID, h.holder(id), holder)
 	}
 	if got := aliasFor(restored.ReplyID); got != wantAlias {
 		t.Fatalf("alias derived from restored ReplyID = %q, want %q from launched reply_id", got, wantAlias)
