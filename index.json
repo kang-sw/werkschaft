@@ -408,9 +408,6 @@
     "261218-epic-workflow-mode-vanilla-and-registry": {
       "registered_at": "2026-12-18T06:30:27Z"
     },
-    "261218-feat-session-launch-mode-pin-and-forced-rotation-banner": {
-      "registered_at": "2026-12-18T06:30:51Z"
-    },
     "261218-feat-workflow-mode-page0-tutorial-hub-settings-and-tier-ui": {
       "registered_at": "2026-12-18T06:30:57Z",
       "lease": {
@@ -418,7 +415,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-22T22:27:53Z"
+        "touched_at": "2026-12-22T22:28:27Z",
+        "impl": {
+          "branch": "impl/develop/crust-union-spout"
+        }
       }
     },
     "261218-refactor-split-dashboard-locks-view-asset": {
