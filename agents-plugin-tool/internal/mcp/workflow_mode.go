@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -148,25 +149,35 @@ func workflowLaunchRoot(opts ServerOptions) string {
 }
 
 // resolveConfiguredWorkflowMode resolves workflow.mode once through the
-// scoped resolver (project > repo > global > builtin, anchored at the
-// launch root on Git and plain folders alike), then applies the registry
-// plain-folder fallback through wsstate.IsPlainFolder on the connection
-// environment. The plain probe runs only when the configured mode could
-// fall back at all, so known-Git and explicit-vanilla captures pay no Git
-// run beyond the resolver's own cached identity resolution.
+// one-shot fresh reader (project > repo > global > builtin, anchored at
+// the launch root on Git and plain folders alike), then applies the
+// registry plain-folder fallback through wsstate.IsPlainFolder on the
+// connection environment. The plain probe runs only when the configured
+// mode could fall back at all, so known-Git and explicit-vanilla captures
+// pay no Git run beyond the resolver's own cached identity resolution.
+//
+// The fresh reader registers no config-snapshot watch: capture is a
+// one-time decision per connection, and arming live directory watchers on
+// the project/repo/global config paths from a catalog hot path would keep
+// watcher goroutines doing file I/O long after the single read.
 func resolveConfiguredWorkflowMode(launchRoot string, getenv func(string) string, environ []string) wsflowmode.ModeSpec {
-	resolverOpts := wsconfig.Options{
+	configOpts := wsconfig.Options{
 		Env:        environ,
 		ConfigHome: getenv(wsconfig.EnvConfigHome),
 		CacheHome:  getenv(wsstate.EnvCacheHome),
 	}
 	if launchRoot != "" {
-		resolverOpts.ProjectRoot = launchRoot
-		resolverOpts.RepoRoot = launchRoot
+		// ProjectRoot keeps the launch root as given: the per-clone
+		// project identity resolves subdirectories to their common root
+		// itself, and keeping the spelling lets capture populate the same
+		// identity-cache entries the connection's own config accessors
+		// (anchored at this root) will hit. RepoRoot instead takes the
+		// canonical worktree top level, the anchor RepoPath requires.
+		configOpts.ProjectRoot = launchRoot
+		configOpts.RepoRoot = canonicalWorkflowLaunchRoot(launchRoot)
 	}
-	resolver := wsconfig.NewResolver(resolverOpts, builtinConfigDefaults(), nil, nil)
 	configured, scope := "", wsflowmode.SourceScopeBuiltin
-	if resolved, err := resolver.Get("", wsconfig.ItemWorkflowMode); err == nil {
+	if resolved, err := wsconfig.FreshWorkflowMode(configOpts, builtinConfigDefaults()[wsconfig.ItemWorkflowMode]); err == nil {
 		configured, scope = resolved.Value, string(resolved.Scope)
 	}
 	spec, ok := wsflowmode.Get(wsflowmode.ModeID(configured))
@@ -179,4 +190,34 @@ func resolveConfiguredWorkflowMode(launchRoot string, getenv func(string) string
 		return resolvedSpec
 	}
 	return defaultWorkflowModeSpec()
+}
+
+// canonicalWorkflowLaunchRoot maps a launch root inside a Git worktree
+// subdir to the worktree's top level, so the repo-scope file at
+// <toplevel>/.ws-workflow/config.json anchors correctly when the server
+// was launched below the top level: the nearest ancestor carrying a .git
+// entry (a directory for a normal checkout, a gitfile for a linked
+// worktree or submodule) is the top level Git itself would report. A
+// launch root that is already the top level (it carries .git itself) or
+// has no .git ancestor (a plain folder, a missing root) is returned as
+// given, preserving the caller's spelling — and with it the identity-
+// cache keys the connection's own config accessors resolve under. The
+// walk is symlink-resolved and in-process: capture must not spawn Git or
+// churn the identity caches on a catalog hot path.
+func canonicalWorkflowLaunchRoot(launchRoot string) string {
+	if _, err := os.Lstat(filepath.Join(launchRoot, ".git")); err == nil {
+		return launchRoot
+	}
+	root := launchRoot
+	if evaluated, err := filepath.EvalSymlinks(launchRoot); err == nil {
+		root = evaluated
+	}
+	for dir := filepath.Dir(root); ; dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		if parent := filepath.Dir(dir); parent == dir {
+			return launchRoot
+		}
+	}
 }

@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -421,4 +422,70 @@ func TestWorkflowModeCaptureNonexistentRootAndScopes(t *testing.T) {
 	plainS := NewServerWithOptions(ServerOptions{Root: plainRoot, Version: "test", Env: env})
 	defer plainS.Close()
 	wantMode(t, plainS, wsflowmode.ModeVanilla)
+}
+
+// TestWorkflowModeCaptureGitSubdirAnchorsRepoScope: a standalone launch
+// from a Git subdirectory resolves the repo layer at the canonical
+// worktree top level, where the committed .ws-workflow/config.json lives;
+// anchoring RepoRoot at the uncanonicalized subdirectory would miss it.
+func TestWorkflowModeCaptureGitSubdirAnchorsRepoScope(t *testing.T) {
+	t.Parallel()
+	env, configHome, cacheHome := workflowModeTestEnv(t)
+	gitRoot := t.TempDir()
+	initGit(t, gitRoot)
+
+	opts := wsconfig.Options{ConfigHome: configHome, CacheHome: cacheHome, Env: env, ProjectRoot: gitRoot, RepoRoot: gitRoot}
+	resolver := wsconfig.NewResolver(opts, builtinConfigDefaults(), nil, nil)
+	if err := resolver.Set(wsconfig.ItemWorkflowMode, "vanilla", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeRepo}); err != nil {
+		t.Fatal(err)
+	}
+
+	sub := filepath.Join(gitRoot, "sub", "dir")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := NewServerWithOptions(ServerOptions{Root: sub, Version: "test", Env: env})
+	defer s.Close()
+	wantMode(t, s, wsflowmode.ModeVanilla)
+}
+
+// TestWorkflowModeCaptureDirectEditsAndMalformedFallback: a direct file
+// edit (bypassing the wsconfig writers and their snapshots) is visible to
+// the next connection's capture while an already-captured connection never
+// moves, and a malformed global file falls back to the builtin default
+// (with the plain-folder fallback still applying on a plain root).
+func TestWorkflowModeCaptureDirectEditsAndMalformedFallback(t *testing.T) {
+	t.Parallel()
+	env, configHome, _ := workflowModeTestEnv(t)
+	gitRoot := t.TempDir()
+	initGit(t, gitRoot)
+	writeGlobal := func(body string) {
+		t.Helper()
+		if err := os.MkdirAll(configHome, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(configHome, "config.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s := NewServerWithOptions(ServerOptions{Root: gitRoot, Version: "test", Env: env})
+	defer s.Close()
+	wantMode(t, s, wsflowmode.ModeWSFlow)
+
+	writeGlobal(`{"overrides":{"workflow.mode":"vanilla"}}` + "\n")
+	wantMode(t, s, wsflowmode.ModeWSFlow) // captured connections never move
+
+	fresh := NewServerWithOptions(ServerOptions{Root: gitRoot, Version: "test", Env: env})
+	defer fresh.Close()
+	wantMode(t, fresh, wsflowmode.ModeVanilla)
+
+	writeGlobal("{malformed\n")
+	bad := NewServerWithOptions(ServerOptions{Root: gitRoot, Version: "test", Env: env})
+	defer bad.Close()
+	wantMode(t, bad, wsflowmode.ModeWSFlow)
+
+	badPlain := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Env: env})
+	defer badPlain.Close()
+	wantMode(t, badPlain, wsflowmode.ModeVanilla)
 }

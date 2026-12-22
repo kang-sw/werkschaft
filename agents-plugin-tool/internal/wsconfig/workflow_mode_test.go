@@ -418,3 +418,140 @@ func TestWorkflowModeProjectScopeWithoutGit(t *testing.T) {
 		t.Fatalf("other plain folder = %+v, want wsflow/builtin (project isolation)", got)
 	}
 }
+
+// writeModeOverrideFile writes one config file directly, bypassing every
+// wsconfig writer and snapshot, so a following read can only see the mode
+// through a fresh disk read.
+func writeModeOverrideFile(t *testing.T, path, mode string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"overrides":{%q:%q}}`+"\n", ItemWorkflowMode, mode)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func freshModePath(t *testing.T, opts Options, scope Scope) string {
+	t.Helper()
+	var (
+		path string
+		err  error
+	)
+	switch scope {
+	case ScopeProject:
+		path, err = Path(opts)
+	case ScopeRepo:
+		path, _ = RepoPath(opts)
+	case ScopeGlobal:
+		path, err = GlobalPath(opts)
+	}
+	if err != nil {
+		t.Fatalf("%s path: %v", scope, err)
+	}
+	if path == "" {
+		t.Fatalf("%s path empty", scope)
+	}
+	return path
+}
+
+func wantFreshMode(t *testing.T, opts Options, wantValue string, wantScope Scope) {
+	t.Helper()
+	got, err := FreshWorkflowMode(opts, "wsflow")
+	if err != nil {
+		t.Fatalf("FreshWorkflowMode: %v", err)
+	}
+	if got.Value != wantValue || got.Scope != wantScope {
+		t.Fatalf("FreshWorkflowMode = %+v, want %s/%s", got, wantValue, wantScope)
+	}
+}
+
+// TestFreshWorkflowModePrecedenceAndDirectEdits: the fresh reader walks
+// project > repo > global > builtin, and a direct file edit (no writer,
+// no snapshot delivery) is visible at the next call.
+func TestFreshWorkflowModePrecedenceAndDirectEdits(t *testing.T) {
+	opts := workflowModeOptions(t)
+
+	wantFreshMode(t, opts, "wsflow", ScopeBuiltin)
+
+	globalPath := freshModePath(t, opts, ScopeGlobal)
+	writeModeOverrideFile(t, globalPath, "vanilla")
+	wantFreshMode(t, opts, "vanilla", ScopeGlobal)
+
+	writeModeOverrideFile(t, globalPath, "wsflow")
+	wantFreshMode(t, opts, "wsflow", ScopeGlobal)
+
+	writeModeOverrideFile(t, freshModePath(t, opts, ScopeRepo), "vanilla")
+	wantFreshMode(t, opts, "vanilla", ScopeRepo)
+
+	writeModeOverrideFile(t, freshModePath(t, opts, ScopeProject), "wsflow")
+	wantFreshMode(t, opts, "wsflow", ScopeProject)
+}
+
+// TestFreshWorkflowModeMalformedLayers: the first malformed file in
+// precedence order fails the whole read (matching Resolver.Get), while a
+// winning upper layer short-circuits malformed lower layers unseen.
+func TestFreshWorkflowModeMalformedLayers(t *testing.T) {
+	writeMalformed := func(path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{malformed\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantErr := func(opts Options, stage string) {
+		t.Helper()
+		if _, err := FreshWorkflowMode(opts, "wsflow"); err == nil {
+			t.Fatalf("%s: FreshWorkflowMode succeeded, want malformed-layer error", stage)
+		}
+	}
+
+	opts := workflowModeOptions(t)
+	writeModeOverrideFile(t, freshModePath(t, opts, ScopeGlobal), "vanilla")
+	writeMalformed(freshModePath(t, opts, ScopeProject))
+	wantErr(opts, "malformed project")
+
+	opts = workflowModeOptions(t)
+	writeModeOverrideFile(t, freshModePath(t, opts, ScopeGlobal), "vanilla")
+	writeMalformed(freshModePath(t, opts, ScopeRepo))
+	wantErr(opts, "malformed repo")
+
+	opts = workflowModeOptions(t)
+	writeMalformed(freshModePath(t, opts, ScopeGlobal))
+	wantErr(opts, "malformed global")
+
+	opts = workflowModeOptions(t)
+	writeModeOverrideFile(t, freshModePath(t, opts, ScopeProject), "vanilla")
+	writeMalformed(freshModePath(t, opts, ScopeRepo))
+	writeMalformed(freshModePath(t, opts, ScopeGlobal))
+	wantFreshMode(t, opts, "vanilla", ScopeProject)
+}
+
+// TestFreshWorkflowModeRegistersNoSnapshotWatch: the fresh reader must
+// not enter any consulted path into the live config snapshots, whose
+// directory watchers would keep doing file I/O after the one-shot read.
+func TestFreshWorkflowModeRegistersNoSnapshotWatch(t *testing.T) {
+	opts := workflowModeOptions(t)
+	projectPath := freshModePath(t, opts, ScopeProject)
+	repoPath := freshModePath(t, opts, ScopeRepo)
+	globalPath := freshModePath(t, opts, ScopeGlobal)
+	writeModeOverrideFile(t, globalPath, "vanilla")
+	wantFreshMode(t, opts, "vanilla", ScopeGlobal)
+
+	snapshots.Lock()
+	registered := map[string]bool{}
+	for _, path := range []string{projectPath, repoPath, globalPath} {
+		_, file := snapshots.files[path]
+		_, dir := snapshots.dirs[filepath.Dir(path)]
+		registered[path] = file || dir
+	}
+	snapshots.Unlock()
+	for path, seen := range registered {
+		if seen {
+			t.Fatalf("FreshWorkflowMode registered a snapshot watch for %s", path)
+		}
+	}
+}
