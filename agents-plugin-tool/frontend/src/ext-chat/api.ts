@@ -5,7 +5,7 @@ export interface Plugin { plugin_id: string; name: string; domains: string[]; ca
 export interface Drawer { drawer_id: string; plugin_id: string; domain: 'chat' | 'mail'; workspace_ext_id: string; label: string; accent: string; hidden: boolean; plugin_status: string; auth_state: string; unread_count: number; unread_mention_count: number; workspace_removed: boolean }
 export interface Workspace { workspace_ext_id: string; display_name: string }
 export interface Conversation { last_activity_ts_ms?: number; last_message_preview?: string; last_message_sender_name?: string; last_message_ts_ms?: number; is_muted?: boolean; workspace_ext_id: string; conversation_ext_id: string; kind: string; display_name: string; parent_ext_id: string; folder_role: string; topic: string; is_archived: boolean; tombstone: boolean; unread_count: number; unread_mention_count: number; agent_read_opt_in: boolean; allow_approval_mode: boolean; pinned_local: boolean; local_last_read_ext_msg_id: string; local_last_read_ts_ms: number }
-export interface Attachment { ext_ref: string; blob_id?: string; filename: string; mime: string; size_bytes: number; thumb_ext_ref?: string }
+export interface Attachment { ext_ref: string; blob_id?: string; filename: string; mime: string; size_bytes: number; thumb_ext_ref?: string; sha256?: string; external_link?: boolean; url?: string }
 export interface MailMeta { subject: string; to: string[]; cc?: string[]; bcc?: string[]; in_reply_to?: string; is_starred?: boolean }
 export interface Message { sender_display_name?: string; sender_avatar_blob_id?: string; sender_is_self?: boolean; plugin_id: string; workspace_ext_id: string; conversation_ext_id: string; ext_msg_id: string; client_msg_id: string; delivery_state: string; delivery_error: string; ts_ms: number; sort_key: string; sender_ext_id: string; text_md: string; plain_fallback: string; ext_tags_json: string; thread_root_id: string; thread_broadcast: boolean; reply_to_ext_msg_id: string; reply_preview?: {sender_name: string; snippet: string}; reactions?: {emoji: string; count: number; reacted_by_self: boolean}[]; attachments?: Attachment[]; read_receipt?: {read_count: number; unread_count: number}; mail_meta?: MailMeta; deleted_at_ms: number; tombstone?: boolean }
 export interface MessagePage { messages: Message[]; has_more_older: boolean; local_last_read_ext_msg_id: string; local_last_read_ts_ms: number }
@@ -16,7 +16,7 @@ export interface Runtime { workspaces: Workspace[]; capabilities: string[]; limi
 export interface SendPayload { workspace_id: string; conversation_ext_id: string; client_msg_id: string; text_md: string; thread_root_id?: string; thread_broadcast?: boolean; reply_to_ext_msg_id?: string; mail_meta?: MailMeta }
 export interface Proposal { proposal_id: string; plugin_id: string; workspace_ext_id: string; conversation_ext_id: string; kind: string; mode: string; status: string; proposer_label: string; payload: Record<string, unknown>; error_text: string }
 export interface LiveEvent { plugin_id: string; payload: Record<string, unknown> }
-export const eventNames = ['message.upsert', 'message.reconciled', 'message.deleted', 'conversation.updated', 'workspace.updated', 'ephemeral', 'plugin.status', 'proposal.created', 'proposal.updated', 'drawer.changed'] as const;
+export const eventNames = ['message.upsert', 'message.reconciled', 'message.deleted', 'conversation.updated', 'workspace.updated', 'ephemeral', 'plugin.status', 'proposal.created', 'proposal.updated', 'drawer.changed', 'mail.draft.created', 'mail.draft.updated', 'mail.draft.deleted'] as const;
 export class ApiError extends Error {
   readonly detail: Record<string, unknown>;
   constructor(detail: Record<string, unknown>) { super(String(detail.message || detail.error)); this.detail = detail; }
@@ -54,6 +54,18 @@ const iconPaths: Record<string,string> = {
   edit:'M15 4l5 5 M4 15L16 3l5 5L9 20l-6 1z',
   trash:'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7',
   mail:'M3 5h18v14H3z M3 5l9 7 9-7',
+  'mail-open':'M3 10l9-7 9 7v11H3z M3 10l9 6 9-6',
+  star:'M12 3l2.8 5.8 6.2.9-4.5 4.4 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.7l6.2-.9z',
+  menu:'M4 6h16 M4 12h16 M4 18h16',
+  refresh:'M21 12a9 9 0 1 1-2.64-6.36L21 8 M21 3v5h-5',
+  forward:'M15 10V5l7 7-7 7v-5c-6 0-9 1-13 5 1-7 5-9 13-9z',
+  'reply-all':'M12 10V5l-7 7 7 7v-5c5 0 7 1 10 5-1-7-4-9-10-9z M7 5l-6 7 6 7',
+  folder:'M3 5h6l2 3h10v11H3z',
+  'arrow-up':'M12 20V4 M5 11l7-7 7 7',
+  'arrow-down':'M12 4v16 M5 13l7 7 7-7',
+  'layout-list':'M4 6h16 M4 12h16 M4 18h16',
+  'layout-right':'M3 4h18v16H3z M10 4v16',
+  'layout-bottom':'M3 4h18v16H3z M3 12h18',
   users:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M16 3a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4 M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8',
   network:'M9 3h6v6H9z M2 16h6v6H2z M16 16h6v6h-6z M12 9v4 M5 16v-3h14v3',
   search:'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l6 6',

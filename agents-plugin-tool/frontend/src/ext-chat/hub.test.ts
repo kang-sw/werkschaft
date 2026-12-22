@@ -39,6 +39,7 @@ class FakeNode extends Emitter {
   readonly classList = {
     add: (...names: string[]): void => { this.className = [...new Set([...this.className.split(' ').filter(Boolean), ...names])].join(' '); },
     remove: (...names: string[]): void => { this.className = this.className.split(' ').filter(name => !names.includes(name)).join(' '); },
+    toggle: (name: string, on: boolean): void => { if (on) this.classList.add(name); else this.classList.remove(name); },
   };
   constructor(tag: string, text = '') { super(); this.tag = tag; this.text = text; }
   // Chromium moves focus off a control that becomes disabled.
@@ -50,6 +51,7 @@ class FakeNode extends Emitter {
   get parentNode(): FakeNode | null { return this.parent; }
   get childNodes(): FakeNode[] { return this.children; }
   get firstElementChild(): FakeNode | null { return this.children[0] ?? null; }
+  get lastElementChild(): FakeNode | null { return this.children.at(-1) ?? null; }
   get childElementCount(): number { return this.children.length; }
   get nextElementSibling(): FakeNode | null { return this.parent?.children[this.parent.children.indexOf(this) + 1] ?? null; }
   get textContent(): string { return this.text + this.children.map(n => n.textContent).join(''); }
@@ -97,6 +99,8 @@ class FakeNode extends Emitter {
   getBoundingClientRect(): object { return { top: 0, bottom: 100, left: 0, right: this.width, width: this.width, height: 100 }; }
   getClientRects(): object[] { return this.isConnected && !this.hidden ? [{}] : []; }
   focus(): void { if (this.isConnected) doc.activeElement = this; }
+  scrollIntoView(): void { /* No layout. */ }
+  setSelectionRange(): void { /* No text selection. */ }
   blur(): void { if (doc.activeElement === this) doc.activeElement = body; }
   showModal(): void { this.setAttribute('open', ''); }
   close(): void { this.removeAttribute('open'); this.onclose?.(); }
@@ -216,6 +220,19 @@ async function fixture(t: TestContext, options: Options = {}) {
     workspaces: [{ workspace_ext_id: 'w', display_name: 'W' }], messages: { a: [message('one', 10)] } as Record<string, Message[]>, limits: {} as object,
     calls: [] as string[], hold: '', held: [] as { path: string; release(): void }[], fail: '',
   };
+  const drafts = new Map<string, Record<string, unknown>>();
+  const answerMail = (method: string, path: string, body: unknown): unknown => {
+    const url = new URL('http://t' + path), [, , area = '', id = '', action = ''] = url.pathname.split('/'), input = typeof body === 'string' ? JSON.parse(body) as Record<string, unknown> : {};
+    if (area === 'folders') return { folders: [{ folder_ext_id: 'inbox', folder_role: 'inbox', name: 'Inbox', total_count: 1, unread_count: 0, draft_count: 0, agent_read_opt_in: false, mail: true, mail_triage: true }] };
+    const mail = { ext_msg_id: 'm1', folder_ext_id: 'inbox', thread_root_id: 't1', sent_at: '2026-12-01T00:00:00Z', sender_name: 'Ann', subject: 'Plan', text_md: 'hello', has_attachments: false, size_bytes: 1, is_starred: false, is_unread: false, server_state: 'live' };
+    if (area === 'threads') return id ? { messages: id === 't1' ? [mail] : [] } : { threads: [{ thread_id: 't1', message_count: 1, unread_count: 0, total_size_bytes: 1, has_attachments: false, is_starred: false, server_state: 'live', latest_ext_msg_id: 'm1', latest_sent_at: mail.sent_at, subject: 'Plan', sender_name: 'Ann' }] };
+    if (area !== 'drafts') return {};
+    if (!id && method === 'GET') return { drafts: [...drafts.values()] };
+    if (action === 'send') { drafts.delete(id); return {}; }
+    const old = drafts.get(id) ?? { draft_id: 'd' + (drafts.size + 1), revision: 0, origin: 'human', tab_open: true, has_notice_dot: false, to: [], cc: [], bcc: [], subject: '', body: '', attachments: [], ai_edited: false, has_pending_ai: false, updated_at: '' };
+    if (method === 'GET') return { draft: old };
+    const draft = { ...old, ...input, revision: Number(old.revision) + 1 }; drafts.set(String(old.draft_id), draft); return { draft };
+  };
   const answer = (method: string, path: string, body: unknown): unknown => {
     if (method === 'DELETE') { const id = path.split('/').at(-1); net.drawers = net.drawers.filter(d => d.drawer_id !== id); return {}; }
     if (method === 'POST' && path.endsWith('/messages')) {
@@ -224,6 +241,7 @@ async function fixture(t: TestContext, options: Options = {}) {
       const sent = { ...message('sent', 99), conversation_ext_id: conv, client_msg_id: (JSON.parse(payload) as { client_msg_id: string }).client_msg_id };
       (net.messages[conv] ??= []).push(sent); return { message: sent };
     }
+    if (path.startsWith('/mail/')) return answerMail(method, path, body);
     if (path.endsWith('/open-dm')) { net.rooms = [...net.rooms, room('new-dm')]; return { conversation: { conv_id: 'new-dm' } }; }
     if (path.endsWith('/drawers')) return { drawers: net.drawers, available_plugins: net.plugins };
     if (path.endsWith('/workspaces')) return { workspaces: net.workspaces, capabilities: net.plugins[0]?.capabilities ?? [], limits: net.limits, status: 'running', auth_state: 'connected' };
@@ -391,6 +409,12 @@ test('mail opens wide enough for three panes', async t => {
   assert.equal(width(), 780); f.hub.floatingSheet.apply(1500, true); assert.equal(width(), 1500);
 });
 
+test('mail takes its breakpoints from the drawer root, not the shell beside the rail', async t => {
+  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' })] }), c = await f.open('m1'), root = node(c.root), host = node(c.mail()!.host);
+  assert(observed(root)); assert(!observed(host));
+  await f.layout(c, 1280); assert.equal(host.dataset.bp, 'wide'); await f.layout(c, 1279); assert.equal(host.dataset.bp, 'medium');
+});
+
 test('pages without a gallery still open, keep and close drawers', async t => {
   const f = await fixture(t, { standalone: true }), c = await f.open('d1');
   assert.equal(f.hub.docking, null); assert(c.active); assert(f.sheet.hasAttribute('open')); assert.equal(node(c.root).querySelector('.ec-dock'), null); f.type(c, 'solo');
@@ -532,79 +556,49 @@ test('a send that finishes after closing is no longer a draft', async t => {
   assert(!f.hub.hasUnsavedDrafts()); assert.equal(f.draft(c), ''); assert.equal(f.count('POST /plugins/p/conversations/a/messages'), 2);
 });
 
-test('a mail send composed in Inbox and routed through Sent settles clean after closing while pending', async t => {
-  const rooms = [room('inbox', { kind: 'mail_folder', folder_role: 'inbox' }), room('sent', { kind: 'mail_folder', folder_role: 'sent' })];
-  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' })], rooms });
-  f.net.messages.inbox = []; f.net.messages.sent = [];
-  const mail = (c: TargetController): MailView => c.views.get('mail') as MailView;
-  const meta = (c: TargetController, id: string): string => mail(c).panes.get(id)!.composer.metaInputs.get('subject')!.value;
-  const compose = (c: TargetController, text: string, subject: string, file: string): void => {
-    const pane = mail(c).panes.get('inbox')!;
-    pane.composer.metaInputs.get('to')!.value = 'bob@example.com';
-    pane.composer.metaInputs.get('cc')!.value = 'carol@example.com';
-    pane.composer.metaInputs.get('subject')!.value = subject;
-    pane.composer.metaInputs.get('bcc')!.value = 'dan@example.com';
-    pane.composer.metaInputs.get('in_reply_to')!.value = 'm1';
-    pane.composer.files = [new File(['x'], file)]; pane.composer.updateFiles();
-    pane.composer.text.value = text;
-  };
-  const assertInboxClean = (c: TargetController): void => {
-    const pane = mail(c).panes.get('inbox')!;
-    assert.equal(pane.composer.text.value, ''); assert.equal(pane.composer.files.length, 0);
-    for (const key of ['to', 'cc', 'subject', 'bcc', 'in_reply_to']) assert.equal(pane.composer.metaInputs.get(key)!.value, '', key);
-  };
 
-  // Close while the routed send is pending, acknowledge it, then reopen:
-  // neither the Sent attempt nor a resurrected Inbox draft may remain.
-  let c = await f.open('m1');
-  assert.equal(mail(c).selected, 'inbox');
-  compose(c, 'hello sent', 'Hi', 'note.txt');
-  f.net.hold = '/sent/messages';
-  node(mail(c).panes.get('inbox')!.composer.sendButton).onclick!(); await drain();
-  assert.equal(f.count('POST /plugins/p/conversations/sent/messages'), 1);
-  assert.equal(mail(c).selected, 'sent');
-  assert.equal(mail(c).panes.get('sent')!.attempts.size, 1);
-  assert.equal(mail(c).panes.get('inbox')!.composer.text.disabled, true);
-  assert.equal(mail(c).panes.get('inbox')!.composer.text.value, 'hello sent');
-  f.hub.close(); await drain();
-  assert(f.hub.hasUnsavedDrafts(), 'an undelivered routed send blocks leaving');
-  assert(win.ExtDockHub!.hasUnsavedDrafts(), 'the leave guard sees the pending attempt');
-  f.net.hold = ''; for (const held of f.net.held.splice(0)) held.release(); await drain();
-  assert(!f.hub.hasUnsavedDrafts(), 'ACK after closing settles the snapshot');
-  assert(!win.ExtDockHub!.hasUnsavedDrafts());
-  c = await f.open('m1'); await drain();
-  assert.equal(mail(c).panes.get('sent')!.attempts.size, 0);
-  mail(c).pick('inbox'); await drain();
-  assertInboxClean(c);
-  assert.equal(meta(c, 'inbox'), '');
-  assert(!f.hub.hasUnsavedDrafts());
-  assert.equal(f.count('POST /plugins/p/conversations/sent/messages'), 1, 'reopening resends nothing');
+test('mail drafts outlive the view, block leaving until the server has them and are sent once', async t => {
+  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' })] }), c = await f.open('m1'), mail = (): MailView => c.mail()!;
+  assert.equal(mail().state.folder, 'inbox'); await mail().dock.compose({ to: ['bob@example.com'], subject: 'Hi' }); await drain();
+  const store = c.drafts('w'), id = [...store.entries.keys()][0]!; assert(!f.hub.hasUnsavedDrafts(), 'a saved draft does not block');
+  f.net.hold = '/mail/drafts/'; store.edit(id, 'body', 'typed'); f.hub.close(); await drain();
+  assert(f.hub.hasUnsavedDrafts(), 'an unsaved draft blocks leaving'); assert(win.ExtDockHub!.hasUnsavedDrafts());
+  f.net.hold = ''; for (const held of f.net.held.splice(0)) held.release(); await drain(); assert(!f.hub.hasUnsavedDrafts(), 'closing saved it');
+  await f.open('m1'); assert.equal(c.drafts('w'), store); assert.equal(store.get(id)!.text('body'), 'typed');
 
-  // Reopen before the ACK while Inbox is the visible folder: the restored
-  // Sent attempt carries the same client id and must settle in place on
-  // ACK, without picking Sent to load its echo first.
-  compose(c, 'second hello', 'Again', 'second.txt');
-  f.net.hold = '/sent/messages';
-  node(mail(c).panes.get('inbox')!.composer.sendButton).onclick!(); await drain();
-  assert.equal(f.count('POST /plugins/p/conversations/sent/messages'), 2);
-  const clientID = [...mail(c).panes.get('sent')!.attempts.keys()][0]!;
-  mail(c).pick('inbox');
-  f.hub.close(); await drain();
-  assert(f.hub.hasUnsavedDrafts());
-  f.net.hold = '/sent/messages';
-  c = await f.open('m1'); await drain();
-  assert.equal(mail(c).selected, 'inbox');
-  assert.equal(mail(c).panes.get('sent')!.attempts.size, 1, 'restored attempt is waiting on Sent');
-  assertInboxClean(c);
-  assert(f.hub.hasUnsavedDrafts(), 'still undelivered before the ACK');
-  f.net.hold = ''; for (const held of f.net.held.splice(0)) held.release(); await drain();
-  assert.equal(mail(c).selected, 'inbox', 'settled without showing Sent');
-  assert.equal(mail(c).panes.get('sent')!.attempts.size, 0);
-  assert.equal(mail(c).panes.get('sent')!.rows.some(m => m.client_msg_id === clientID && m.delivery_state !== 'committed'), false);
-  assertInboxClean(c);
-  assert(!f.hub.hasUnsavedDrafts());
-  assert(!win.ExtDockHub!.hasUnsavedDrafts());
-  assert.equal(f.count('POST /plugins/p/conversations/sent/messages'), 2);
+  // Closed and reopened while the send is still out: it settles without a second one.
+  f.net.hold = '/send'; void store.send(id); await drain(); f.hub.close(); await drain(); assert(f.hub.hasUnsavedDrafts());
+  await f.open('m1'); assert.equal(store.get(id)!.busy, 'send'); f.net.hold = ''; for (const held of f.net.held.splice(0)) held.release(); await drain();
+  assert(!f.hub.hasUnsavedDrafts()); assert.equal(store.get(id), undefined); assert.equal(f.count('POST /mail/drafts/' + id + '/send'), 1);
+});
+
+test('draft events reach only the mail of their workspace and never reload the drawers', async t => {
+  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' }), drawer('d1')], saved: ['m1', 'd1'].map(id => ({ id: 'gp-' + id, kind: id === 'm1' ? 'ext-mail' : 'ext-chat', data: { drawer_id: id } })) });
+  f.cards.activate('gp-m1'); await drain(); const c = f.hub.controllers.get('m1')!; await f.layout(c); const drawers = f.count('GET /drawers'), listed = (): number => f.count('GET /mail/drafts?'); let before = listed();
+  const event = { plugin_id: 'p', workspace_ext_id: 'w', draft_id: 'd9', revision: 1, origin: 'human' };
+  f.events.send('mail.draft.created', event); await drain(); assert.equal(listed(), before + 1); before = listed();
+  f.events.send('mail.draft.updated', { ...event, workspace_ext_id: 'other' }); f.events.send('mail.draft.updated', { ...event, plugin_id: 'q' }, 'q'); await drain(); assert.equal(listed(), before);
+  f.events.send('mail.draft.updated', { refetch: true }); await drain(); assert.equal(listed(), before + 1); assert.equal(f.count('GET /drawers'), drawers);
+
+  // A hidden view does not read; showing it does. A new connection reads again.
+  f.cards.activate('gp-d1'); await drain(); before = listed(); f.events.send('mail.draft.updated', { ...event, revision: 5 }); await drain(); assert.equal(listed(), before);
+  f.cards.activate('gp-m1'); await f.layout(c); assert(listed() > before); before = listed(); f.events.onopen!(); await drain(); f.events.onopen!(); await drain(); assert(listed() > before);
+});
+
+test('mail remembers its look per workspace, bounds clean ones and forgets all when discarded', async t => {
+  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail', workspace_ext_id: '' })] }); for (let i = 0; i < 8; i++) f.net.workspaces.push({ workspace_ext_id: 'x' + i, display_name: 'X' });
+  const c = await f.open('m1'); c.mail()!.layout('list-only'); c.mail()!.pick('t1'); await drain(); await c.mail()!.dock.compose(); await drain(); const dirty = c.drafts('w'), id = [...dirty.entries.keys()][0]!; f.net.fail = '/mail/drafts/'; dirty.edit(id, 'body', 'unsent');
+  c.selectWorkspace('x0'); await drain(); assert.equal(c.mail()!.state.layout, 'split-right'); assert(f.hub.hasUnsavedDrafts());
+  c.selectWorkspace('w'); await drain(); assert.equal(c.mail()!.state.layout, 'list-only'); assert.deepEqual(c.mail()!.state.expanded, ['t1']);
+  for (let i = 0; i < 8; i++) { c.selectWorkspace('x' + i); await drain(); }
+  assert.equal(c.draftStores.get('w'), dirty, 'unsaved work is never dropped'); assert(c.draftStores.size <= 6); assert(!c.draftStores.has('x0')); assert(c.mailStates.size <= 4);
+  c.discard(); assert.equal(c.draftStores.size, 0); assert.equal(c.mailStates.size, 0); assert(!c.hasUnsavedDrafts());
+});
+
+test('a mail search hit opens its thread and says when it cannot', async t => {
+  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' })] }), c = await f.open('m1'), hit = { conversation_ext_id: 'inbox', thread_root_id: 't1', ext_msg_id: 'm1' };
+  await c.revealMail(c.mail()!, hit); assert.equal(c.mail()!.state.active, 't1'); assert.equal(node(c.error).textContent, '');
+  await c.revealMail(c.mail()!, { ...hit, ext_msg_id: 'gone' }); assert.equal(node(c.error).textContent, 'js.extchat.message_not_loaded');
 });
 
 test('Escape closes a visible detail before the drawer', async t => {

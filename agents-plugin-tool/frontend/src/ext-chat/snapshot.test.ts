@@ -4,7 +4,6 @@ import { ApiError } from './api.ts';
 import type { ChatAPI, Conversation, Message, SendPayload } from './api.ts';
 import { ChatView } from './chat-view.ts';
 import type { RoomOptions, RoomPane } from './chat-view.ts';
-import { MailView } from './mail-view.ts';
 import { captureView, restoreView } from './snapshot.ts';
 
 // Small DOM modelling connection, focus loss and scroll loss on detach,
@@ -59,7 +58,6 @@ const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 const named = (root: Node, name: string): Node[] => root.all().filter(n => n.className.split(' ').includes(name));
 const message = (id: string, ts: number, extra: Partial<Message> = {}): Message => ({ ext_msg_id: id, client_msg_id: '', delivery_state: 'committed', ts_ms: ts, sort_key: String(ts).padStart(20, '0'), sender_ext_id: 'alice', text_md: id, plain_fallback: id, ext_tags_json: '', deleted_at_ms: 0, conversation_ext_id: 'a', ...extra } as Message);
 const room = (id: string, extra: Partial<Conversation> = {}): Conversation => ({ conversation_ext_id: id, kind: 'group', display_name: id, topic: '', local_last_read_ts_ms: 0, local_last_read_ext_msg_id: '', unread_count: 0, ...extra } as Conversation);
-const folder = (id: string, role = ''): Conversation => room(id, { kind: 'mail_folder', folder_role: role });
 
 interface Call { path: string }
 function fixture(rows: Record<string, Message[]> = {}) {
@@ -204,172 +202,6 @@ test('suspended restore performs no network or activation churn; inactive open t
   assert.equal(node(view2.pane!.threadHost).parent, node(view2.content), 'open thread panel is back in the content slot');
 });
 
-test('mail remount restores selected message, metadata, list and reader scrolls, and the inactive folder draft', async () => {
-  const rows = { inbox: [message('m1', 10, { conversation_ext_id: 'inbox' }), message('m2', 20, { conversation_ext_id: 'inbox' })], sent: [] };
-  const f = fixture(rows), view = new MailView(f.options(['send'])); f.sheet.append(node(view.host));
-  view.update([folder('inbox'), folder('sent', 'sent')]); await tick();
-  const pane = view.pane!;
-  pane.selectedMessage = 'm1'; pane.render();
-  pane.composer.metaInputs.get('to')!.value = 'bob@example.com';
-  pane.composer.metaInputs.get('subject')!.value = 'Hi';
-  pane.composer.metaInputs.get('in_reply_to')!.value = 'm1';
-  draft(pane, 'hello');
-  node(pane.mailList).scrollTop = 66; node(pane.reader).scrollTop = 44;
-  view.pick('sent'); await tick();
-  view.pane!.composer.metaInputs.get('subject')!.value = 'sent draft'; draft(view.pane!, 'body');
-  view.pick('inbox');
-  const snap = captureView(view);
-  assert.equal(snap.dirty, true); assert.equal(snap.mail, true); assert.equal(snap.selectedRoom, 'inbox');
-  view.dispose();
-
-  const view2 = new MailView(f.options(['send'])); f.sheet.replaceChildren(node(view2.host));
-  view2.update([folder('inbox'), folder('sent', 'sent')]);
-  const sentMessages = f.count('/room/sent/messages');
-  restoreView(view2, snap); await tick(); runTimers(); await tick();
-  assert.equal(f.count('/room/sent/messages'), sentMessages, 'restoring the inactive folder loads nothing');
-  const restored = view2.pane!;
-  assert.equal(restored.selectedMessage, 'm1');
-  assert.equal(restored.composer.metaInputs.get('to')!.value, 'bob@example.com');
-  assert.equal(restored.composer.metaInputs.get('subject')!.value, 'Hi');
-  assert.equal(restored.composer.metaInputs.get('in_reply_to')!.value, 'm1');
-  assert.equal(restored.composer.text.value, 'hello');
-  assert.equal(node(restored.mailList).scrollTop, 66);
-  assert.equal(node(restored.reader).scrollTop, 44);
-  assert.equal(view2.panes.get('sent')!.composer.metaInputs.get('subject')!.value, 'sent draft');
-  assert.equal(view2.panes.get('sent')!.suspended, true);
-});
-
-test('mail in-flight capture suppresses only exact submitted fields at the origin composer, preserving fresh edits and unrelated drafts', async () => {
-  const rows = {
-    inbox: [message('m1', 10, { conversation_ext_id: 'inbox' }), message('m2', 20, { conversation_ext_id: 'inbox', sender_ext_id: 'erin@example.com', mail_meta: { subject: 'Fresh subject', to: [] } })],
-    sent: [], archive: [],
-  };
-  const f = fixture(rows), view = new MailView(f.options(['send', 'quoted_replies', 'attachments_out'])); f.sheet.append(node(view.host));
-  view.update([folder('inbox'), folder('sent', 'sent'), folder('archive')]); await tick();
-  view.pick('archive'); await tick();
-  draft(view.pane!, 'archive draft'); view.pane!.composer.metaInputs.get('subject')!.value = 'archive subject';
-  view.pick('inbox'); await tick();
-  const inbox = view.pane!, file = fakeFile('inflight.txt');
-  inbox.composer.metaInputs.get('to')!.value = 'bob@example.com';
-  inbox.composer.metaInputs.get('cc')!.value = 'carol@example.com';
-  inbox.composer.metaInputs.get('subject')!.value = 'Hi';
-  inbox.composer.metaInputs.get('bcc')!.value = 'dan@example.com';
-  inbox.composer.metaInputs.get('in_reply_to')!.value = 'm1';
-  inbox.composer.files = [file]; inbox.composer.updateFiles(); draft(inbox, 'hello sent');
-  let releaseSend!: () => void;
-  const gate = new Promise<void>(resolve => { releaseSend = resolve; });
-  const ok = f.state.send;
-  f.state.send = async p => { await gate; return ok(p); };
-  submit(inbox); await tick();
-  const sentPane = view.panes.get('sent')!;
-  assert.equal(view.selected, 'sent', 'the send is routed through Sent');
-  assert.equal(sentPane.attempts.size, 1);
-  assert.equal(inbox.composer.text.disabled, true, 'origin composer stays disabled while pending');
-  assert.equal(inbox.composer.text.value, 'hello sent');
-  // Fresh edits started from the origin while the send is in flight.
-  inbox.composer.quote(rows.inbox[0]!);
-  inbox.composer.mailReply(rows.inbox[1]!);
-  const snap = captureView(view);
-  const inboxSnap = snap.panes.find(p => p.roomId === 'inbox')!;
-  assert.equal(inboxSnap.composer.text, '', 'submitted text belongs to the Sent attempt');
-  assert.equal(inboxSnap.composer.files.length, 0);
-  assert.equal(inboxSnap.composer.meta['cc'], ''); assert.equal(inboxSnap.composer.meta['bcc'], '');
-  assert.equal(inboxSnap.composer.meta['subject'], 'Fresh subject', 'fresh metadata edit is preserved');
-  assert.equal(inboxSnap.composer.meta['to'], 'erin@example.com');
-  assert.equal(inboxSnap.composer.meta['in_reply_to'], 'm2');
-  assert.equal(inboxSnap.composer.reply, 'm1', 'fresh quote is preserved');
-  assert.equal(inboxSnap.composer.replyText, 'm1');
-  assert.equal(inboxSnap.dirty, true, 'only because of the fresh edits');
-  const sentSnap = snap.panes.find(p => p.roomId === 'sent')!;
-  assert.equal(sentSnap.attempts.length, 1); assert.equal(sentSnap.attempts[0]!.inFlight, true);
-  assert.equal(sentSnap.attempts[0]!.payload.text_md, 'hello sent');
-  assert.equal(sentSnap.attempts[0]!.payload.mail_meta!.subject, 'Hi');
-  assert.deepEqual(sentSnap.attempts[0]!.payload.mail_meta!.to, ['bob@example.com']);
-  assert.equal(sentSnap.attempts[0]!.files[0], file);
-  const archiveSnap = snap.panes.find(p => p.roomId === 'archive')!;
-  assert.equal(archiveSnap.composer.text, 'archive draft', 'unrelated draft is untouched');
-  assert.equal(archiveSnap.composer.meta['subject'], 'archive subject');
-  releaseSend(); await tick(); await tick();
-  assert.equal(inbox.composer.text.value, ''); assert.equal(inbox.composer.files.length, 0);
-  assert.equal(inbox.composer.metaInputs.get('cc')!.value, ''); assert.equal(inbox.composer.metaInputs.get('bcc')!.value, '');
-  assert.equal(inbox.composer.metaInputs.get('subject')!.value, 'Fresh subject', 'ACK does not erase the fresh edit');
-  assert.equal(inbox.composer.reply, 'm1');
-  assert.equal(sentPane.attempts.size, 0);
-  view.dispose();
-
-  const view2 = new MailView(f.options(['send', 'quoted_replies', 'attachments_out'])); f.sheet.replaceChildren(node(view2.host));
-  view2.update([folder('inbox'), folder('sent', 'sent'), folder('archive')]);
-  restoreView(view2, snap); await tick();
-  const restoredInbox = view2.panes.get('inbox')!;
-  assert.equal(restoredInbox.composer.text.value, ''); assert.equal(restoredInbox.composer.files.length, 0);
-  assert.equal(restoredInbox.composer.metaInputs.get('subject')!.value, 'Fresh subject');
-  assert.equal(restoredInbox.composer.metaInputs.get('cc')!.value, '');
-  assert.equal(restoredInbox.composer.reply, 'm1');
-  assert.equal(view2.panes.get('archive')!.composer.text.value, 'archive draft');
-  const restoredSent = view2.panes.get('sent')!;
-  assert.equal(restoredSent.attempts.size, 1, 'the in-flight attempt is restored once, on Sent');
-  const attempt = [...restoredSent.attempts.values()][0]!; attempt.retryAt = 0;
-  await restoredSent.sendAttempt(attempt); await tick();
-  assert.equal(restoredSent.attempts.size, 0);
-  assert.equal(restoredInbox.composer.text.value, '');
-  assert.equal(restoredInbox.composer.metaInputs.get('subject')!.value, 'Fresh subject');
-});
-
-test('mail cross-folder failure leaves the Sent attempt owning the submitted values, not a second origin draft', async () => {
-  const f = fixture({ inbox: [], sent: [] }), view = new MailView(f.options(['send', 'attachments_out'])); f.sheet.append(node(view.host));
-  view.update([folder('inbox'), folder('sent', 'sent')]); await tick();
-  const inbox = view.pane!, file = fakeFile('failed.txt'), ok = f.state.send;
-  inbox.composer.metaInputs.get('to')!.value = 'bob@example.com';
-  inbox.composer.metaInputs.get('subject')!.value = 'Hi';
-  inbox.composer.files = [file]; inbox.composer.updateFiles(); draft(inbox, 'will fail');
-  f.state.send = async () => { throw new ApiError({ message: 'down', retry_after_ms: 60000 }); };
-  submit(inbox); await tick(); await tick();
-  const sentPane = view.panes.get('sent')!;
-  assert.equal(sentPane.attempts.size, 1);
-  assert.equal(inbox.composer.text.value, '', 'settled failure clears the origin into the attempt');
-  assert.equal(inbox.composer.files.length, 0);
-  assert.equal(inbox.composer.metaInputs.get('to')!.value, '');
-  assert.equal(inbox.composer.metaInputs.get('subject')!.value, '');
-  assert.equal(view.hasUnsavedDrafts(), true, 'the failed attempt still blocks leaving');
-  const id = [...sentPane.attempts.keys()][0]!;
-  const snap = captureView(view); view.dispose();
-  const inboxSnap = snap.panes.find(p => p.roomId === 'inbox')!;
-  assert.equal(inboxSnap.composer.text, ''); assert.equal(inboxSnap.composer.dirty, false);
-  assert.equal(inboxSnap.composer.meta['to'], ''); assert.equal(inboxSnap.composer.meta['subject'], '');
-  const sentSnap = snap.panes.find(p => p.roomId === 'sent')!;
-  assert.equal(sentSnap.attempts.length, 1);
-  assert.equal(sentSnap.attempts[0]!.payload.client_msg_id, id);
-  assert.equal(sentSnap.attempts[0]!.payload.text_md, 'will fail');
-  assert.equal(sentSnap.attempts[0]!.inFlight, false);
-
-  const view2 = new MailView(f.options(['send', 'attachments_out'])); f.sheet.replaceChildren(node(view2.host));
-  view2.update([folder('inbox'), folder('sent', 'sent')]);
-  restoreView(view2, snap); await tick();
-  const restoredInbox = view2.panes.get('inbox')!, restoredSent = view2.panes.get('sent')!;
-  assert.equal(restoredInbox.composer.text.value, ''); assert.equal(restoredInbox.composer.files.length, 0);
-  assert.equal(restoredInbox.composer.metaInputs.get('subject')!.value, '');
-  assert.equal(restoredSent.attempts.size, 1);
-  assert.equal(view2.hasUnsavedDrafts(), true);
-  f.state.send = ok;
-  const attempt = restoredSent.attempts.get(id)!; attempt.retryAt = 0;
-  await restoredSent.sendAttempt(attempt); await tick();
-  assert.equal(restoredSent.attempts.size, 0);
-  assert.equal(view2.hasUnsavedDrafts(), false, 'retry ACK leaves neither attempt nor resurrected draft');
-});
-
-test('a hidden mail reply target alone is not dirty and restores without phantom dirty', async () => {
-  const f = fixture({ inbox: [] }), view = new MailView(f.options(['send'])); f.sheet.append(node(view.host));
-  view.update([folder('inbox')]); await tick();
-  view.pane!.composer.metaInputs.get('in_reply_to')!.value = 'm1';
-  const snap = captureView(view);
-  assert.equal(snap.dirty, false);
-  view.dispose();
-  const view2 = new MailView(f.options(['send'])); f.sheet.replaceChildren(node(view2.host));
-  view2.update([folder('inbox')]); restoreView(view2, snap); await tick();
-  assert.equal(view2.pane!.composer.metaInputs.get('in_reply_to')!.value, 'm1');
-  assert.equal(view2.hasUnsavedDrafts(), false);
-});
-
 test('missing rooms: dirty state is orphaned and reachable, clean state is not resurrected', async () => {
   const f = fixture({ a: [], b: [] }), view = await chatView(f, [room('a'), room('b')]);
   view.pick('b'); await tick(); draft(view.pane!, 'in b');
@@ -392,28 +224,6 @@ test('missing rooms: dirty state is orphaned and reachable, clean state is not r
   view3.update([room('a')]); restoreView(view3, cleanSnap); await tick();
   assert.equal(view3.panes.has('b'), false, 'clean departed room creates no phantom pane');
   assert.equal(view3.selected, 'a'); assert.equal(view3.hasUnsavedDrafts(), false);
-});
-
-test('restore before the first load completes keeps scroll and selected mail across the async boundary', async () => {
-  const rows = { inbox: [message('m1', 10, { conversation_ext_id: 'inbox' }), message('m2', 20, { conversation_ext_id: 'inbox' })] };
-  const f = fixture(rows), view = new MailView(f.options(['send'])); f.sheet.append(node(view.host));
-  view.update([folder('inbox')]); await tick();
-  view.pane!.selectedMessage = 'm1'; view.pane!.render();
-  node(view.pane!.reader).scrollTop = 44; node(view.pane!.mailList).scrollTop = 66;
-  draft(view.pane!, 'later');
-  const snap = captureView(view); view.dispose();
-
-  const view2 = new MailView(f.options(['send'])); f.sheet.replaceChildren(node(view2.host));
-  f.state.hold = '/messages';
-  view2.update([folder('inbox')]);
-  restoreView(view2, snap);
-  assert.equal(view2.pane!.selectedMessage, 'm1', 'selection is installed before rows arrive');
-  f.state.hold = ''; for (const h of [...f.held]) h.release(); f.held.length = 0;
-  await tick();
-  assert.equal(view2.pane!.selectedMessage, 'm1');
-  assert.equal(node(view2.pane!.reader).scrollTop, 44);
-  assert.equal(node(view2.pane!.mailList).scrollTop, 66);
-  assert.equal(view2.pane!.composer.text.value, 'later');
 });
 
 test('narrow chat restores the timeline pane instead of falling back to the room list', async () => {

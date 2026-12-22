@@ -9,7 +9,6 @@ import { detailMode, detailOccludes, filterRooms, groupedMessage, eventWork, Gen
 import { parseAST, renderBody, safeURL, unescapeText } from './wsext-render.ts';
 import { Composer, ChatView, RoomPane } from './chat-view.ts';
 import { SearchView } from './search-view.ts';
-import { MailView } from './mail-view.ts';
 import { ProposalTray } from './proposal-tray.ts';
 import { ContactsOrgView, hierarchy, profile } from './contacts-org-view.ts';
 import { detailPanel, ScrollMemory } from './detail-panel.ts';
@@ -275,25 +274,6 @@ test('room metadata changes preserve the composer and rebuild preferences only o
   assert.equal(rebuilds,1);assert.equal(pane.title.textContent,'Renamed');assert.equal(pane.composer,composer);
 });
 
-test('mail follows a newly returned server folder on failure and success while moving the same retry snapshot',async()=>{
-  const p:SendPayload={workspace_id:'w',conversation_ext_id:'new-sent',client_msg_id:'stable',text_md:'draft'};
-  const files=[new File(['attachment'],'a.txt')],attempt={payload:p,files,retryAt:500,error:'retry'};
-  const failed={...message('pending:stable','stable','failed'),conversation_ext_id:'new-sent'};
-  const source=Object.create(RoomPane.prototype) as RoomPane,target=Object.create(RoomPane.prototype) as RoomPane;
-  Object.assign(source,{options:{room:folder('old')},rows:[failed],attempts:new Map([['stable',attempt]]),render:()=>{}});
-  Object.assign(target,{options:{room:folder('new-sent')},rows:[],attempts:new Map(),render:()=>{}});
-  const view=Object.create(MailView.prototype) as MailView;let fetched=0,picked='';
-  Object.assign(view,{rooms:[folder('old')],options:{plugin:'p',workspace:'w',api:{plugin:()=>'/plugins/p',call:async(path:string)=>{fetched++;assert.equal(path,'/plugins/p/conversations?workspace_id=w');return {conversations:[folder('old'),folder('new-sent')]};}}},update:(rooms:Conversation[])=>{view.rooms=rooms;},getPane:()=>target,pick:(id:string)=>{picked=id;}});
-  await view.relocate(source,failed,attempt);
-  assert.equal(fetched,1);assert.equal(picked,'new-sent');assert.equal(source.rows.length,0);assert.equal(source.attempts.size,0);
-  assert.equal(target.attempts.get('stable'),attempt);assert.equal(target.attempts.get('stable')!.files,files);
-  assert.equal(target.rows[0],failed);
-  const committed={...failed,ext_msg_id:'server',delivery_state:'committed'};
-  source.rows=[committed];target.attempts.delete('stable');
-  await view.relocate(source,committed);
-  assert.equal(fetched,1);assert.equal(target.rows.length,1);assert.equal(target.rows[0]!.ext_msg_id,'server');assert.equal(source.rows.length,0);
-});
-
 test('destructive controls invoke the shared hold contract instead of a click confirmation',()=>{
   type Options=HoldOptions & {onConfirm():void};
   let attached!:Options,calls=0;
@@ -422,22 +402,6 @@ test('chat quote decodes its preview while mail drafts preserve raw subjects',()
   composer.quote(m);composer.mailReply(m);
   assert.equal(composer.context.firstElementChild!.textContent,plainPreview);
   assert.equal(composer.metaInputs.get('subject')!.value,escapedPreview);
-});
-
-test('mail rows decode previews and preserve raw subjects',()=>{
-  const load=RoomPane.prototype.load,proposals=RoomPane.prototype.proposals;
-  RoomPane.prototype.load=async()=>{};RoomPane.prototype.proposals=async()=>{};
-  try {
-    const view=new MailView({api:new ChatAPI(),plugin:'p',workspace:'w',caps:new Set(),limits:{},ctx:{plugin:'p',mention:()=>{},channel:()=>{},quote:()=>{}}});
-    view.rooms=[{...folder('r'),display_name:'Room',topic:'Topic'}];const pane=view.getPane('r')!;
-    pane.suspended=false;
-    pane.rows=[{...message('m'),plain_fallback:escapedPreview,mail_meta:{subject:escapedPreview,to:[]}}];
-    pane.render();
-    const row=pane.mailList.children[0]!;
-    assert.equal(row.children[0]!.textContent,escapedPreview);
-    assert.equal(row.children[2]!.textContent,plainPreview);
-    assert.equal(pane.mailBody.firstElementChild!.firstElementChild!.textContent,escapedPreview);
-  } finally {RoomPane.prototype.load=load;RoomPane.prototype.proposals=proposals;}
 });
 
 test('search hits decode snippets and preserve raw subjects',async()=>{

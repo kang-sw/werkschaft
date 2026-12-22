@@ -40,6 +40,10 @@ type MailThreadQuery struct {
 
 // MailThreadSummary aggregates one thread's matching messages in the
 // queried folder (mirrors wsmailarchive.ThreadSummary plus its scope).
+// LatestExtMsgID names the representative (ranked-latest) message,
+// IsStarred is thread-any over the matching messages, and ServerState is
+// "deleted_on_server" only when every matching message is deleted on
+// the server, otherwise "live".
 type MailThreadSummary struct {
 	PluginID          string `json:"plugin_id"`
 	WorkspaceExtID    string `json:"workspace_ext_id"`
@@ -49,6 +53,9 @@ type MailThreadSummary struct {
 	UnreadCount       int64  `json:"unread_count"`
 	TotalSizeBytes    int64  `json:"total_size_bytes"`
 	HasAttachments    bool   `json:"has_attachments"`
+	IsStarred         bool   `json:"is_starred"`
+	ServerState       string `json:"server_state"`
+	LatestExtMsgID    string `json:"latest_ext_msg_id"`
 	LatestSentAt      string `json:"latest_sent_at,omitempty"`
 	LatestSortKeyText string `json:"latest_sort_key_text,omitempty"`
 	Subject           string `json:"subject,omitempty"`
@@ -185,6 +192,7 @@ func (s *Service) MailThreads(ctx context.Context, q MailThreadQuery) (MailThrea
 			PluginID: q.PluginID, WorkspaceExtID: q.WorkspaceExtID, FolderExtID: q.FolderExtID,
 			ThreadID: t.ThreadID, MessageCount: t.MessageCount, UnreadCount: t.UnreadCount,
 			TotalSizeBytes: t.TotalSizeBytes, HasAttachments: t.HasAttachments,
+			IsStarred: t.IsStarred, ServerState: t.ServerState, LatestExtMsgID: t.LatestExtMsgID,
 			LatestSentAt: t.LatestSentAt, LatestSortKeyText: t.LatestSortKeyText,
 			Subject: t.Subject, SenderName: t.SenderName, SenderEmail: t.SenderEmail, SenderExtID: t.SenderExtID,
 		})
