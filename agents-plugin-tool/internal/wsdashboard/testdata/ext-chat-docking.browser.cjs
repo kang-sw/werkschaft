@@ -375,6 +375,14 @@ async function exercise(browser, drawers) {
   assert.equal(await m.row('mail-hidden').evaluate(n => n.classList.contains('unread')), true);
   await m.open('mail-hidden');
   await waitUntil('selected mail body read', async () => (await mailReads(from)).some(r => r.body.includes('mail-hidden')));
+  // The archive goes on reporting it as unread. What was read here stays read through a refresh.
+  const unread = id => m.row(id).evaluate(n => n.classList.contains('unread')), hiddenReads = async () => (await mailReads(from)).filter(r => r.body.includes('mail-hidden')).length;
+  await c.idle(); assert.equal(await unread('mail-hidden'), false, 'the selected mail is read once its position was accepted');
+  const refreshed = await c.mark(); await m.$('.em-tb-refresh').click();
+  await waitUntil('explicit refresh reads the rows again', async () => (await c.calls(refreshed, /^GET .*\/mail\/threads$/)).length > 0); await c.idle();
+  const archived = (await c.api('/api/ext/chat/mail/threads?' + new URLSearchParams({ plugin_id: mail.plugin_id, workspace_id: mail.workspace_ext_id, folder_ext_id: 'inbox' }))).threads.find(t => t.thread_id === 'mail-hidden');
+  assert.equal(archived.unread_count, 1, 'the archive itself never learned of the read');
+  assert.equal(await unread('mail-hidden'), false, 'a refresh keeps the read'); assert.equal(await hiddenReads(), 1, 'one read is reported once');
   // An open composer covers the reader, so a body under it is not seen either.
   await c.deliver('lv4', 'inbox', 'mail-covered', 2001, { subject: 'Arrived under the composer' }); await m.row('mail-covered').waitFor();
   await m.folders(); await m.$('.em-compose-btn').click(); await m.panel.waitFor(); await waitUntil('draft loaded', () => m.body.evaluate(n => !n.readOnly)); await c.idle();
@@ -452,11 +460,12 @@ async function exercise(browser, drawers) {
   for (const control of [m.$('.em-sidebar-toggle'), m.row('mail'), m.$('.em-reader-pane .em-msg-reply').first(), m.$('.em-view-seg button[data-layout="list-only"]'), m.$('.em-draft-expand-btn')]) await control.click({ trial: true });
   await m.folders(); await m.$('.em-folder-row[data-folder="a-sent"] .em-folder-btn').click({ trial: true }); await m.$('.em-folder-row[data-folder="inbox"] .em-folder-btn').click();
   // Another tab and another host keep the opened mail and the draft.
-  await c.width(mail, 700);
+  await c.width(mail, 700); await c.idle(); from = await c.mark();
   await c.root(mail).locator('.ec-nav[data-tab="chat"]').click(); await c.timeline(mail).waitFor();
   await c.root(mail).locator('.ec-nav[data-tab="mail"]').click(); await m.message('mail-covered').waitFor();
   assert.equal(await frame.evaluate(spec => WsCards.floatGlobal(spec), c.spec(mail)), true); await c.floating(mail); await m.message('mail-covered').waitFor();
   assert.equal(await frame.evaluate(spec => WsCards.dockGlobal(spec), c.spec(mail)), true); await c.docked(mail); await m.message('mail-covered').waitFor();
+  await c.idle(); assert.deepEqual([await unread('mail-hidden'), await unread('mail-covered')], [false, false], 'read mails stay read in a rebuilt view'); assert.deepEqual(await mailReads(from), [], 'and are not reported again');
   await m.expand(); assert.deepEqual(await m.text(), written, 'the draft returns with its view'); await c.idle();
   pass('Chat 360/480/640/1100 and Mail 360/640/900/1280 in a fixed viewport');
 

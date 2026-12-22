@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError } from './api.ts';
 import type { ChatAPI } from './api.ts';
-import { actionBatch, allows, breakpoint, defaultOpen, detailCap, detailReads, effectiveLayout, forwardSeed, MailListing, newMailState, pageSize, refreshPage, replySeed, rowCap, rowDensity, trailCap } from './mail-list-model.ts';
+import { AcknowledgedReads, actionBatch, allows, breakpoint, copyMailState, defaultOpen, detailCap, detailReads, effectiveLayout, forwardSeed, MailListing, newMailState, pageSize, readCap, refreshPage, replySeed, rowCap, rowDensity, trailCap } from './mail-list-model.ts';
 import type { MailFolder, MailMessage, MailSummary } from './mail-list-model.ts';
 
 Object.defineProperty(globalThis, 'window', { value: { wsT: (key: string, ...args: unknown[]) => [key, ...args].join(' ') }, configurable: true });
@@ -94,7 +94,7 @@ test('every row of a folder far beyond the cap can be reached, down and back up 
 test('a refresh deep in a folder keeps the window, and so does a rebuilt list', async () => {
   const f = archive(1500); await f.listing.refresh(); await f.onward(1000); const before = f.shown(); await f.listing.refresh();
   assert.deepEqual(f.shown(), before); assert(f.box.most <= refreshPage); assert.equal(f.listing.threads.length, rowCap);
-  const again = archive(1500, structuredClone(f.listing.state)); await again.listing.refresh(); assert.deepEqual(again.shown(), before);
+  const again = archive(1500, copyMailState(f.listing.state)); await again.listing.refresh(); assert.deepEqual(again.shown(), before);
   await again.listing.back(); again.whole(); assert.equal(again.shown()[0], before[0]! - pageSize); await again.onward(1500); assert.equal(again.shown().at(-1), 1499);
 });
 
@@ -210,6 +210,45 @@ test('an acknowledged read shows at once in the message, its row and its folder'
   const f = fixture(({ path }) => path === '/mail/folders' ? folders : path === '/mail/threads' ? { threads: [thread('t', { message_count: 2, unread_count: 2 })] } : { messages: [mail('a', { is_unread: true }), mail('b', { is_unread: true })] });
   await f.listing.refresh(); await f.listing.read('t'); f.listing.markRead(new Set(['a', 'elsewhere']));
   assert.deepEqual(f.listing.details.get('t')!.map(m => m.is_unread), [false, true]); assert.equal(f.listing.thread('t')!.unread_count, 1); assert.equal(f.listing.folder!.unread_count, 2);
+});
+
+/** An archive that goes on reporting mails as unread until a test changes them. */
+function olderServer(mails: Record<string, MailMessage[]>, state = newMailState()) {
+  const count = (rows: MailMessage[]): number => rows.filter(m => m.is_unread).length, server = { mails, folder: 0 };
+  const f = fixture(({ path }) => path === '/mail/folders' ? { folders: [folder('inbox', { mail_triage: false, unread_count: count(Object.values(server.mails).flat()) + server.folder })] }
+    : path === '/mail/threads' ? { threads: Object.entries(server.mails).map(([id, rows]) => thread(id, { message_count: rows.length, unread_count: count(rows), latest_ext_msg_id: rows.at(-1)!.ext_msg_id })) }
+    : path.startsWith('/mail/threads/') ? { messages: server.mails[path.split('/').at(-1)!] || [] } : {}, state);
+  return { ...f, server, shown: (id: string): number[] => [f.listing.thread(id)!.unread_count, f.listing.folder!.unread_count] };
+}
+const fresh = (id: string): MailMessage => mail(id, { is_unread: true });
+
+test('a read the archive ignores is taken out once, and a new mail in its thread still counts', async () => {
+  const f = olderServer({ t: [fresh('a'), fresh('b')], u: [fresh('c')] }); await f.listing.refresh(); await f.listing.read('t'); f.listing.acknowledge('inbox', [{ thread: 't', id: 'a' }, { thread: 't', id: 'b' }], 5); assert.deepEqual(f.shown('t'), [0, 1]);
+  await f.listing.refresh(); assert.deepEqual(f.shown('t'), [0, 1]); const looks = f.of('/mail/threads/t').length; await f.listing.refresh(); await f.listing.refresh(); assert.equal(f.of('/mail/threads/t').length, looks, 'an unchanged row needs no look inside');
+  f.server.mails.t = [fresh('a'), fresh('b'), fresh('n')]; await f.listing.refresh(); assert.deepEqual(f.shown('t'), [1, 2]); assert.deepEqual(f.shown('u'), [1, 2]);
+  await f.listing.read('t'); assert.deepEqual(f.listing.details.get('t')!.map(m => m.is_unread), [false, false, true]);
+});
+
+test('a read the archive takes over is not subtracted again', async () => {
+  const f = olderServer({ t: [fresh('a'), fresh('b')], u: [fresh('c')] }); await f.listing.refresh(); f.listing.acknowledge('inbox', [{ thread: 't', id: 'a' }], 5); await f.listing.refresh(); assert.deepEqual(f.shown('t'), [1, 2]);
+  f.server.mails.t = [mail('a'), fresh('b')]; await f.listing.refresh(); assert.deepEqual(f.shown('t'), [1, 2]); assert.equal(f.listing.state.reads.of('inbox').length, 0);
+  f.server.mails.t = [fresh('a'), fresh('b')]; await f.listing.refresh(); assert.deepEqual(f.shown('t'), [2, 3], 'unread again elsewhere is unread here');
+});
+
+test('a folder count that fell is checked against threads that are not listed', async () => {
+  const f = olderServer({ u: [fresh('c')] }); f.server.folder = 1; await f.listing.refresh(); f.listing.acknowledge('inbox', [{ thread: 'far', id: 'x' }], 5);
+  await f.listing.refresh(); assert.equal(f.listing.folder!.unread_count, 1); f.server.folder = 0; await f.listing.refresh(); assert.equal(f.listing.folder!.unread_count, 1); assert.equal(f.of('/mail/threads/far').length, 1);
+});
+
+test('triage takes a mail out of the older reads', async () => {
+  const f = olderServer({ t: [fresh('a')] }); await f.listing.refresh(); f.listing.acknowledge('inbox', [{ thread: 't', id: 'a' }], 5); await f.listing.triage('mark-read', ['a'], { unread: true }); await f.listing.refresh(); assert.deepEqual(f.shown('t'), [1, 1]);
+});
+
+test('remembered reads are bounded, and the position survives them', () => {
+  const reads = new AcknowledgedReads(); for (let i = 0; i < readCap + 5; i++) reads.add('inbox', 't' + i, ['m' + i], i, 0);
+  assert.equal(reads.of('inbox').length, readCap); assert.equal(reads.get('inbox', 't4'), undefined); assert(reads.get('inbox', 't5')); assert.equal(reads.shown(folder('inbox', { unread_count: readCap + 5 })).unread_count, 5);
+  reads.add('inbox', 'old', ['m'], 3, 0); assert.equal(reads.cursor('inbox'), readCap + 4, 'it only moves forward'); assert.equal(reads.cursor('trash'), 0);
+  reads.add('inbox', 'long', Array.from({ length: readCap + 1 }, (_, i) => 'l' + i), 3, 0); assert.equal(reads.of('inbox').length, 1); assert.equal(reads.get('inbox', 'long')!.ids.size, readCap);
 });
 
 test('an opened mail stays in an unread list after it was read', async () => {

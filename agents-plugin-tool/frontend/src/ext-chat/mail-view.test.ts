@@ -338,8 +338,39 @@ test('a mail marked unread stays so while open, until it is opened again', async
 test('without triage the older read position moves forward and then rests', async () => {
   const f = fixture({ a: [mail('a1', { is_unread: true }), mail('a2', { is_unread: true, sent_at: '2026-12-02T00:00:00Z' })] }, [folder('inbox', { mail_triage: false })]), view = await f.open(); view.pick('a'); await drain(); await runTimers();
   assert.deepEqual(f.of('/room/inbox/mark-read').map(c => c.body), [{ workspace_id: 'w', up_to_ext_msg_id: 'a2', up_to_ts_ms: Date.parse('2026-12-02T00:00:00Z') }]); assert.equal(f.reads().length, 0);
-  // The server still calls it unread: nothing newer can be reported, so nothing repeats.
+  // The server still calls it unread: nothing newer can be reported, so nothing repeats and the mail stays read here.
   view.refresh(); await drain(); for (let i = 0; i < 4; i++) await runTimers(); assert.equal(f.of('/room/inbox/mark-read').length, 1); assert.equal(timers.size, 0, 'no timer keeps coming back');
+  assert.deepEqual(unreadIn(view, 'a'), [false, false, false]); assert.equal(view.listing.folder!.unread_count, 1, 'two of the three are read');
+});
+
+const unreadIn = (view: View, id: string): boolean[] => [node(view.list.rows.get(id)!.row).matches('.unread'), ...view.listing.details.get(id)!.map(m => m.is_unread)];
+const older = [folder('inbox', { mail_triage: false }), folder('trash', { mail_triage: false })];
+
+test('without triage a read outlives another folder and a rebuilt view, and only there', async () => {
+  const f = fixture({ a: [mail('a1', { is_unread: true })], b: [mail('b1', { is_unread: true, sent_at: '2026-12-03T00:00:00Z' })], z: [mail('a1', { is_unread: true, folder_ext_id: 'trash' })] }, older), first = await f.open(); first.pick('a'); await drain(); await runTimers();
+  const posts = (): number => f.of('/room/inbox/mark-read').length; assert.equal(posts(), 1); assert(node(first.list.rows.get('b')!.row).matches('.unread'), 'an unopened mail is not read');
+  first.pickFolder(older[1]!); await drain(); await runTimers(); assert(node(first.list.rows.get('z')!.row).matches('.unread'), 'the same message id in another folder is another mail');
+  first.pickFolder(older[0]!); await drain(); assert(!node(first.list.rows.get('a')!.row).matches('.unread')); first.pick('a'); await drain(); await runTimers(); assert.deepEqual(unreadIn(first, 'a'), [false, false]);
+  first.setActive(false); const saved = first.capture(); first.dispose(); const second = await f.open(1400, saved); for (let i = 0; i < 4; i++) await runTimers();
+  assert.deepEqual(unreadIn(second, 'a'), [false, false]); assert(node(second.list.rows.get('b')!.row).matches('.unread')); assert.equal(second.listing.folder!.unread_count, 2); assert.equal(posts(), 1, 'nothing is reported twice');
+});
+
+test('without triage an older mail is covered once it is seen, and a mail without a date never is', async () => {
+  const f = fixture({ a: [mail('a1', { is_unread: true, sent_at: '2026-12-05T00:00:00Z' })], b: [mail('b1', { is_unread: true })], c: [mail('c1', { is_unread: true })], d: [mail('d1', { is_unread: true, sent_at: '' })] }, older), view = await f.open(); view.pick('a'); await drain(); await runTimers();
+  assert(node(view.list.rows.get('b')!.row).matches('.unread'), 'the position alone reads nothing'); view.pick('b'); await drain(); await runTimers(); assert.deepEqual(unreadIn(view, 'b'), [false, false]);
+  view.pick('d'); await drain(); await runTimers(); view.refresh(); await drain(); await runTimers(); assert.deepEqual(unreadIn(view, 'd'), [true, true]); assert(node(view.list.rows.get('c')!.row).matches('.unread'));
+  assert.deepEqual(f.of('/room/inbox/mark-read').map(c => c.body.up_to_ext_msg_id), ['a1']);
+});
+
+test('without triage a refused read shows nothing as read', async () => {
+  const f = fixture({ a: [mail('a1', { is_unread: true })] }, older), view = await f.open(); f.net.refuse = '/mark-read'; view.pick('a'); await drain(); await runTimers(); view.refresh(); await drain(); await runTimers();
+  assert.equal(f.of('/room/inbox/mark-read').length, 1); assert.deepEqual(unreadIn(view, 'a'), [true, true]); assert.equal(view.listing.folder!.unread_count, 3);
+});
+
+test('without triage a read acknowledged after its view closed counts in the next one', async () => {
+  const f = fixture({ a: [mail('a1', { is_unread: true })] }, older), first = await f.open(); first.pick('a'); await drain(); f.net.hold = '/room/inbox/mark-read'; await runTimers(); first.setActive(false); const saved = first.capture(); first.dispose();
+  f.net.hold = ''; for (const go of f.net.held.splice(0)) go(); await drain(); const second = await f.open(1400, saved); for (let i = 0; i < 4; i++) await runTimers();
+  assert.deepEqual(unreadIn(second, 'a'), [false, false]); assert.equal(f.of('/room/inbox/mark-read').length, 1);
 });
 
 test('a refused read is not repeated while the mail stays open', async () => {

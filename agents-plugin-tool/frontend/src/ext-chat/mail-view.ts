@@ -8,7 +8,7 @@ import type { MailDraftStore } from './mail-draft-store.ts';
 import { FolderSidebar } from './mail-folders.ts';
 import type { FolderHost } from './mail-folders.ts';
 import { setData, setText, show } from './mail-list-dom.ts';
-import { breakpoint, defaultOpen, effectiveLayout, filtered, forwardSeed, localCopy, MailListing, newMailState, noFilters, replySeed, rowDensity } from './mail-list-model.ts';
+import { breakpoint, copyMailState, defaultOpen, effectiveLayout, filtered, forwardSeed, localCopy, MailListing, newMailState, noFilters, replySeed, rowDensity } from './mail-list-model.ts';
 import type { Breakpoint, MailAction, MailFilters, MailFolder, MailLayout, MailMessage, MailSort, MailState, MailSummary } from './mail-list-model.ts';
 import { MailToolbar } from './mail-list-toolbar.ts';
 import type { ToolbarHost } from './mail-list-toolbar.ts';
@@ -38,11 +38,11 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
   private at: Breakpoint = 'wide'; private density: Breakpoint = 'wide'; private size: ResizeObserver | null = null; private refreshing = 0; private again = false; private turn = 0; private pending: { list: number; reader: number } | null;
   private readonly cards = new Map<Element, MessageCard>(); private readonly near = new Map<Element, IntersectionObserver>(); private seen: IntersectionObserver | null = null; private nearList: IntersectionObserver | null = null; private nearReader: IntersectionObserver | null = null;
   // Messages the user marked unread, and ones whose read was refused, are left alone while open.
-  private readonly held = new Set<string>(); private readTimer = 0; private reading = false; private cursor = 0;
+  private readonly held = new Set<string>(); private readTimer = 0; private reading = false;
 
   constructor(options: MailViewOptions) {
     this.options = options; const { api, plugin, workspace } = options; this.plugin = plugin; this.workspace = workspace; this.ctx = options.ctx; this.canCompose = options.canSend;
-    const state = options.state ? structuredClone(options.state) : newMailState(); this.pending = options.state ? { list: state.listTop, reader: state.readerTop } : null;
+    const state = options.state ? copyMailState(options.state) : newMailState(); this.pending = options.state ? { list: state.listTop, reader: state.readerTop } : null;
     this.listing = new MailListing(api, plugin, workspace, state, () => this.render()); this.toolbar = new MailToolbar(this); this.sidebar = new FolderSidebar(this, () => { this.sidebar.open = false; this.render(); this.toolbar.sidebarButton.focus(); }); this.list = new ListPane(this); this.reader = new ReaderPane(this);
     this.dock = new MailDraftDock(options.store, options.canSend, () => this.refresh()); this.archive = new MailArchiveTrim(api, plugin, workspace, () => this.refresh());
     const body = el('div', 'em-mail-body'), main = el('div', 'em-mail-main'); this.notice.setAttribute('role', 'status'); this.notice.hidden = true; this.notice.append(this.noticeText, button(tr("js.extchat.close"), () => this.say(''), 'em-ibtn em-mail-notice-close'));
@@ -78,7 +78,7 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
   }
   refreshDrafts(): void { this.dock.refresh(); }
   onDraftEvent(kind: string, payload: Record<string, unknown>): void { this.dock.onEvent(kind, payload); }
-  capture(): MailState { if (!this.suspended) this.saveScroll(); return structuredClone(this.state); }
+  capture(): MailState { if (!this.suspended) this.saveScroll(); return copyMailState(this.state); }
   dispose(): void {
     if (this.disposed) return;
     this.setActive(false); this.disposed = true; this.listing.dispose(); this.list.dispose(); this.reader.dispose(); this.archive.dispose(); this.dock.dispose(); this.cards.clear(); this.host.remove();
@@ -161,7 +161,7 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
 
   // ---- Folders and drafts ----
 
-  pickFolder(folder: MailFolder): void { this.sidebar.open = false; if (folder.folder_role === 'drafts') this.showDrafts(); if (folder.folder_ext_id === this.state.folder) { this.render(); return; } this.restart(); this.held.clear(); this.cursor = 0; void this.listing.show(s => { s.folder = folder.folder_ext_id; }); }
+  pickFolder(folder: MailFolder): void { this.sidebar.open = false; if (folder.folder_role === 'drafts') this.showDrafts(); if (folder.folder_ext_id === this.state.folder) { this.render(); return; } this.restart(); this.held.clear(); void this.listing.show(s => { s.folder = folder.folder_ext_id; }); }
   async allowAI(folder: MailFolder, on: boolean): Promise<void> { const { api } = this.options; await api.call(api.room(this.plugin, folder.folder_ext_id) + '/prefs', 'PATCH', { workspace_id: this.workspace, agent_read_opt_in: on }); await this.listing.loadFolders(); }
   allowFolderAI(on: boolean): void { const { folder } = this.listing; if (folder) this.allowAI(folder, on).catch(error => this.fail(error)); }
   async emptyFolder(folder: MailFolder): Promise<void> { await this.listing.act('folder-empty', { folder_ext_id: folder.folder_ext_id }); this.refresh(); }
@@ -235,16 +235,19 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
   }
   async markVisible(): Promise<void> {
     if (this.reading || !this.readable()) return;
-    const { listing } = this, triage = listing.allows('mark-read'), rows = [...this.cards.values()].filter(c => c.seen && c.message.is_unread && !this.held.has(c.message.ext_msg_id) && !(triage && localCopy(c.message)) && this.bodyShown(c.body)).map(c => c.message); if (!rows.length) return;
-    const ids = rows.map(m => m.ext_msg_id), { folder } = this.state; this.reading = true;
+    const { listing } = this, triage = listing.allows('mark-read'), rows = [...this.cards.values()].filter(c => c.seen && c.message.is_unread && !this.held.has(c.message.ext_msg_id) && !(triage && localCopy(c.message)) && this.bodyShown(c.body)); if (!rows.length) return;
+    let ids = rows.map(c => c.message.ext_msg_id); const { folder } = this.state; this.reading = true;
     try {
-      if (triage) await listing.triage('mark-read', ids, { unread: false }, folder);
+      if (triage) { await listing.triage('mark-read', ids, { unread: false }, folder); if (!this.disposed && folder === this.state.folder) listing.markRead(new Set(ids)); }
       else {
-        // The older read state is one position per folder and only moves forward.
-        const last = rows.reduce((a, b) => Date.parse(b.sent_at) > Date.parse(a.sent_at) ? b : a), at = Date.parse(last.sent_at), { api } = this.options; if (!(at > this.cursor)) { for (const id of ids) this.held.add(id); return; }
-        await api.call(api.room(this.plugin, folder) + '/mark-read', 'POST', { workspace_id: this.workspace, up_to_ext_msg_id: last.ext_msg_id, up_to_ts_ms: at }); if (folder === this.state.folder) this.cursor = at;
+        // The older read state is one position per folder and only moves forward. A mail it already covers needs no new one.
+        const { api } = this.options, cursor = this.state.reads.cursor(folder), mails = rows.map(c => ({ thread: c.thread, id: c.message.ext_msg_id, at: Date.parse(c.message.sent_at) }));
+        for (const m of mails) if (!(m.at > 0)) this.held.add(m.id);
+        listing.acknowledge(folder, mails.filter(m => m.at > 0 && m.at <= cursor), cursor);
+        const later = mails.filter(m => m.at > cursor); ids = later.map(m => m.id); if (!later.length) return;
+        const last = later.reduce((a, b) => b.at > a.at ? b : a); await api.call(api.room(this.plugin, folder) + '/mark-read', 'POST', { workspace_id: this.workspace, up_to_ext_msg_id: last.id, up_to_ts_ms: last.at });
+        listing.acknowledge(folder, later, last.at);
       }
-      if (!this.disposed && folder === this.state.folder) listing.markRead(new Set(ids));
     } catch { if (!triage || listing.allows('mark-read')) for (const id of ids) this.held.add(id); }
     finally { this.reading = false; this.settle(); }
   }

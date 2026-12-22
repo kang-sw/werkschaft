@@ -29,13 +29,52 @@ interface LoadedPage extends PageMark { first: string }
 /** What a rebuilt view needs to look the same. Mail text and drafts are never part of it. */
 export interface MailState {
   folder: string; expanded: string[]; open: Record<string, string[]>; active: string; layout: MailLayout; sidebarCollapsed: boolean;
-  filters: MailFilters; sort: MailSort; head: string; trail: PageMark[]; count: number; listTop: number; readerTop: number;
+  filters: MailFilters; sort: MailSort; head: string; trail: PageMark[]; count: number; listTop: number; readerTop: number; reads: AcknowledgedReads;
 }
 
-export const pageSize = 50, refreshPage = 200, rowCap = 600, trailCap = 400, detailCap = 12, detailReads = 4, actionBatch = 200;
+export const pageSize = 50, refreshPage = 200, rowCap = 600, trailCap = 400, detailCap = 12, detailReads = 4, actionBatch = 200, readCap = 500;
+
+interface ThreadReads { folder: string; thread: string; ids: Set<string>; row: string; stale: number }
+interface FolderReads { cursor: number; unread: number; pending: number }
+/**
+ * Reads that a folder without mail_triage acknowledged. The server keeps only
+ * one position per folder for them and the archive goes on reporting the mails
+ * as unread, so they are remembered here for as long as the document lives. An
+ * entry goes once the archive agrees; the oldest go when there are too many.
+ */
+export class AcknowledgedReads {
+  private readonly folders = new Map<string, FolderReads>(); private readonly threads = new Map<string, ThreadReads>(); private size = 0;
+  private key(folder: string, thread: string): string { return JSON.stringify([folder, thread]); }
+  /** The newest position the server accepted, or 0. */
+  cursor(folder: string): number { return this.folders.get(folder)?.cursor || 0; }
+  get(folder: string, thread: string): ThreadReads | undefined { return this.threads.get(this.key(folder, thread)); }
+  of(folder: string): ThreadReads[] { return [...this.threads.values()].filter(t => t.folder === folder); }
+  add(folder: string, thread: string, ids: readonly string[], cursor: number, unread: number): void {
+    const at = this.folders.get(folder) || { cursor: 0, unread, pending: 0 }, key = this.key(folder, thread), entry = this.threads.get(key) || { folder, thread, ids: new Set<string>(), row: '', stale: 0 };
+    at.cursor = Math.max(at.cursor, cursor); this.folders.set(folder, at); entry.row = ''; this.threads.delete(key); this.threads.set(key, entry);
+    for (const id of ids) if (!entry.ids.has(id)) { entry.ids.add(id); at.pending++; this.size++; }
+    for (const old of this.threads.values()) { if (this.size <= readCap) break; for (const id of [...old.ids]) { if (this.size <= readCap) break; this.drop(old, id); } }
+  }
+  drop(entry: ThreadReads, id: string): void {
+    if (!entry.ids.delete(id)) return;
+    entry.row = ''; this.size--; this.folders.get(entry.folder)!.pending--; if (!entry.ids.size) this.threads.delete(this.key(entry.folder, entry.thread));
+  }
+  release(folder: string, ids: readonly string[]): void { if (this.size) for (const entry of this.of(folder)) for (const id of ids) this.drop(entry, id); }
+  /** Forgets what the archive no longer reports as unread. */
+  confirm(folder: string, thread: string, messages: readonly MailMessage[]): void {
+    const entry = this.get(folder, thread); if (!entry) return;
+    const unread = new Set(messages.filter(m => m.is_unread).map(m => m.ext_msg_id)); for (const id of [...entry.ids]) if (!unread.has(id)) this.drop(entry, id);
+  }
+  /** A count that fell may already leave out some of these reads. */
+  fell(f: MailFolder): boolean { const at = this.folders.get(f.folder_ext_id); return !!at?.pending && f.unread_count < at.unread; }
+  counted(f: MailFolder): void { const at = this.folders.get(f.folder_ext_id); if (at) at.unread = f.unread_count; }
+  shown(f: MailFolder): MailFolder { const pending = this.folders.get(f.folder_ext_id)?.pending; return pending ? { ...f, unread_count: Math.max(0, f.unread_count - pending) } : f; }
+}
 
 export const noFilters = (): MailFilters => ({ query: '', sender: '', subject: '', server_state: 'all', unread_only: false, has_attachment: false, starred_only: false, ai_allowed_only: false });
-export const newMailState = (): MailState => ({ folder: '', expanded: [], open: {}, active: '', layout: 'split-right', sidebarCollapsed: false, filters: noFilters(), sort: { by: 'date', dir: 'desc' }, head: '', trail: [], count: 0, listTop: 0, readerTop: 0 });
+export const newMailState = (): MailState => ({ folder: '', expanded: [], open: {}, active: '', layout: 'split-right', sidebarCollapsed: false, filters: noFilters(), sort: { by: 'date', dir: 'desc' }, head: '', trail: [], count: 0, listTop: 0, readerTop: 0, reads: new AcknowledgedReads() });
+/** A copy for another view. The reads stay shared, so one acknowledged after its view was closed still counts. */
+export function copyMailState({ reads, ...state }: MailState): MailState { return { ...structuredClone(state), reads }; }
 export const breakpoint = (width: number): Breakpoint => width < 720 ? 'compact' : width < 1280 ? 'medium' : 'wide';
 export const rowDensity = (width: number): Breakpoint => width < 720 ? 'compact' : width < 960 ? 'medium' : 'wide';
 /** Side by side needs a wide card. The preference itself is kept for when there is room again. */
@@ -112,7 +151,7 @@ export class MailListing {
   /** Whether opened threads show inside their rows. Otherwise only the active one is on screen, in the reader. */
   inline = true; paging = false;
   private pages: LoadedPage[] = []; private turning: Promise<void> | null = null; private stops = 0;
-  private run: AbortController | null = null; private folderRun = 0; private pinned = ''; private readonly reading = new Map<string, AbortController>(); private disposed = false;
+  private run: AbortController | null = null; private folderRun = 0; private pinned = ''; private unread = new Map<string, number>(); private readonly reading = new Map<string, AbortController>(); private disposed = false;
 
   constructor(api: ChatAPI, plugin: string, workspace: string, state: MailState, changed: () => void) { this.api = api; this.plugin = plugin; this.workspace = workspace; this.state = state; this.changed = changed; }
 
@@ -143,10 +182,21 @@ export class MailListing {
     try {
       const { folders } = await this.api.call<{ folders?: MailFolder[] }>('/mail/folders' + query(this.scope));
       if (this.disposed || run !== this.folderRun) return;
-      this.folders = folders || []; this.foldersLoaded = true; this.error = '';
+      const { reads } = this.state, listed = folders || [];
+      for (const f of listed) { if (!reads.fell(f) || await this.recheck(f.folder_ext_id, run)) reads.counted(f); if (this.disposed || run !== this.folderRun) return; }
+      this.unread = new Map(listed.map(f => [f.folder_ext_id, f.unread_count])); this.folders = listed.map(f => reads.shown(f)); this.foldersLoaded = true; this.error = '';
       if (!this.folder) this.reset(() => { this.state.folder = (this.folders.find(f => f.folder_role === 'inbox') || this.folders[0])?.folder_ext_id || ''; });
     } catch (error) { if (this.disposed || run !== this.folderRun) return; this.error = message(error); }
     this.changed();
+  }
+  /** Asks again for the threads read here. False when an answer is missing. */
+  private async recheck(folder: string, run: number): Promise<boolean> {
+    let complete = true;
+    await pool(this.state.reads.of(folder), detailReads, async ({ thread }) => {
+      if (this.disposed || run !== this.folderRun) { complete = false; return; }
+      try { this.state.reads.confirm(folder, thread, await this.fetch(thread, false, undefined, folder)); } catch { complete = false; }
+    });
+    return complete;
   }
 
   private reset(change: () => void): void {
@@ -189,7 +239,26 @@ export class MailListing {
   }
   private async fetchPage(cursor: string, limit: number, signal: AbortSignal): Promise<{ rows: MailSummary[]; next: string }> {
     const { folder, sort } = this.state, page = await this.api.call<{ threads?: MailSummary[]; next_cursor?: string }>('/mail/threads' + query({ ...this.scope, folder_ext_id: folder, ...this.filterQuery(), sort_by: sort.by, sort_dir: sort.dir, limit, cursor }), 'GET', undefined, signal);
-    return { rows: page.threads || [], next: page.next_cursor || '' };
+    return { rows: await this.withReads(folder, page.threads || [], signal), next: page.next_cursor || '' };
+  }
+  /** Rows without the reads that the archive still counts. Only a thread that changed and holds other mails too needs a look inside. */
+  private async withReads(folder: string, rows: readonly MailSummary[], signal: AbortSignal): Promise<MailSummary[]> {
+    const { reads, filters } = this.state, out = [...rows], all = !filtered(filters), known = [...rows.entries()].filter(([, t]) => reads.get(folder, t.thread_id));
+    await pool(known, detailReads, async ([i, t]) => {
+      const entry = reads.get(folder, t.thread_id); if (!entry || signal.aborted) return;
+      if (!t.unread_count) { if (all) reads.confirm(folder, t.thread_id, []); return; }
+      let stale = 0; const row = JSON.stringify([filters, t.message_count, t.unread_count, t.latest_ext_msg_id]);
+      if (t.message_count === 1) stale = entry.ids.has(t.latest_ext_msg_id) ? 1 : 0;
+      else if (entry.row === row) ({ stale } = entry);
+      else {
+        try {
+          const messages = await this.fetch(t.thread_id, true, signal, folder); stale = messages.filter(m => m.is_unread && entry.ids.has(m.ext_msg_id)).length;
+          if (all) reads.confirm(folder, t.thread_id, messages); entry.row = row; entry.stale = stale;
+        } catch { return; }
+      }
+      if (stale) out[i] = { ...t, unread_count: Math.max(0, t.unread_count - stale) };
+    });
+    return out;
   }
 
   private async onward(signal: AbortSignal): Promise<void> {
@@ -253,7 +322,8 @@ export class MailListing {
     if (!id || this.disposed) return;
     this.reading.get(id)?.abort(); const run = new AbortController(); this.reading.set(id, run);
     try {
-      const messages = await this.fetch(id, false, run.signal); if (this.reading.get(id) !== run) return;
+      const { folder, reads } = this.state, answer = await this.fetch(id, false, run.signal); if (this.reading.get(id) !== run) return;
+      reads.confirm(folder, id, answer); const known = reads.get(folder, id)?.ids, messages = known ? answer.map(m => known.has(m.ext_msg_id) ? { ...m, is_unread: false } : m) : answer;
       this.details.delete(id); this.details.set(id, messages); this.detailErrors.delete(id);
       for (const m of messages) if (m.folder_role === 'sent' && m.sender_email) this.own.add(address(m.sender_email));
       const { state } = this, shown = new Set([...state.expanded, state.active]), spare = [...this.details.keys()].filter(key => !shown.has(key)); for (const key of spare.slice(0, Math.max(0, spare.length - detailCap))) this.details.delete(key);
@@ -263,8 +333,8 @@ export class MailListing {
     this.reading.delete(id); this.changed();
   }
 
-  private async fetch(id: string, matching: boolean, signal?: AbortSignal): Promise<MailMessage[]> {
-    const { messages } = await this.api.call<{ messages?: MailMessage[] }>('/mail/threads/' + encodeURIComponent(id) + query({ ...this.scope, folder_ext_id: this.state.folder, ...(matching ? this.filterQuery() : {}) }), 'GET', undefined, signal);
+  private async fetch(id: string, matching: boolean, signal?: AbortSignal, folder = this.state.folder): Promise<MailMessage[]> {
+    const { messages } = await this.api.call<{ messages?: MailMessage[] }>('/mail/threads/' + encodeURIComponent(id) + query({ ...this.scope, folder_ext_id: folder, ...(matching ? this.filterQuery() : {}) }), 'GET', undefined, signal);
     return messages || [];
   }
 
@@ -286,7 +356,19 @@ export class MailListing {
   }
   /** One action on many messages, sent in bounded parts for the folder it was started in. */
   async triage(action: MailAction, ids: readonly string[], extra: Record<string, unknown>, folder = this.state.folder): Promise<void> {
-    for (let at = 0; at < ids.length; at += actionBatch) await this.act(action, { folder_ext_id: folder, ext_msg_ids: ids.slice(at, at + actionBatch), ...extra });
+    for (let at = 0; at < ids.length; at += actionBatch) {
+      const part = ids.slice(at, at + actionBatch); await this.act(action, { folder_ext_id: folder, ext_msg_ids: part, ...extra });
+      // The archive itself keeps this state, so nothing older may cover it.
+      if (action === 'mark-read') this.state.reads.release(folder, part);
+    }
+  }
+
+  /** Keeps reads that the folder's position covers, wherever the user went since. */
+  acknowledge(folder: string, mails: readonly { thread: string; id: string }[], cursor: number): void {
+    if (!mails.length) return;
+    const threads = new Map<string, string[]>(); for (const { thread, id } of mails) threads.set(thread, [...threads.get(thread) || [], id]);
+    for (const [thread, ids] of threads) this.state.reads.add(folder, thread, ids, cursor, this.unread.get(folder) || 0);
+    if (!this.disposed && folder === this.state.folder) this.markRead(new Set(mails.map(m => m.id)));
   }
 
   /** Shows an acknowledged read state at once. The next refresh confirms it. */
