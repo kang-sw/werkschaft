@@ -259,6 +259,8 @@
       currentConfig: config,
       frame: 0,
       idleTimer: 0,
+      rafErrorStreak: 0,
+      rafErrorLogged: false,
       last: 0,
       now: 0,
       viewStart: 0,
@@ -477,7 +479,18 @@
     }
 
     reducedMotion?.addEventListener?.("change", resetScrollMotion, options);
-    doc.addEventListener("visibilitychange", resetScrollMotion, options);
+    function onStageVisibilityChange() {
+      resetScrollMotion();
+      // A hidden document runs no frame and schedule() returns on the
+      // inactive lease, so the transition itself must notify the state
+      // machine (hosts pause, live-memory mirror pauses with records kept
+      // in page RAM; on return the visibility retry runs). The lease sync
+      // suspends/resumes stage work; both calls are idempotent while the
+      // visible state is unchanged.
+      C.stateMachine?.syncVisibility(S);
+      stageLease?.sync?.();
+    }
+    doc.addEventListener("visibilitychange", onStageVisibilityChange, options);
 
     // The focus report carries the session this stage shows and the pack it
     // renders; when no VRM pack is active, empty pack is reported.
@@ -523,6 +536,13 @@
         S.last = 0; S.lastVrmRenderAt = -Infinity;
         S.rig?.pause?.();
         stageLease.setResources({ raf: 0, timers: 0 });
+        S.rafErrorStreak = 0;
+        S.rafErrorLogged = false;
+        // Suspension runs no frame (and schedule() returns on the inactive
+        // lease), so notify the state machine here: hosts and the
+        // live-memory mirror pause from the stagePaused() snapshot of S,
+        // with activity/memory state preserved for the resume below.
+        C.stateMachine?.syncVisibility(S);
       },
       onActive({ suspendedMs }) {
         // Speech uses simulation dt; its visible bubble deadline must pause too.
@@ -534,6 +554,9 @@
         S.alertCtrl?.setActive(true);
         layoutCtrl.setActive(true);
         S.rig?.resume?.();
+        // Resume notification precedes the first frame (visibility retry
+        // and live-memory unpause); schedule() repeats it idempotently.
+        C.stateMachine?.syncVisibility(S);
         if (railBindDirty || railWindowDirty) scheduleRailSync();
         schedule();
       }
@@ -760,7 +783,56 @@
     function packsChanged() { requestPack(true); }
 
     let compositeBase, compositePatch, compositeBeat, frameSlot = -Infinity;
+
+    // RAF exception guard: a throwing frame (layout, beat composition,
+    // character placement, or the trailing schedule() itself) must not kill
+    // the loop silently. Log once per consecutive streak to the captured
+    // console (console.warn feeds the frontend log ring) and retry through
+    // the existing S.idleTimer -> schedule() path after 0/50/250ms, capped
+    // at 1000ms; the first clean frame resets streak and latch. Reusing
+    // schedule() keeps frame acquisition in its one designated site, and
+    // the retry timer call is guarded so a throwing schedule() re-enters
+    // here with the next backoff instead of escaping the timer callback.
+    function noteAnimateError(err) {
+      if (cancel.signal.aborted) return;
+      const delays = [0, 50, 250, 1000];
+      const streak = S.rafErrorStreak || 0;
+      const delay = delays[Math.min(streak, delays.length - 1)];
+      S.rafErrorStreak = streak + 1;
+      if (!S.rafErrorLogged) {
+        S.rafErrorLogged = true;
+        try {
+          if (typeof console !== "undefined") (console.warn || console.debug)?.call(console, "[companion stage] animate frame failed; retrying with backoff:", err);
+        } catch (_) { /* the capture ring must not break the retry path */ }
+      }
+      try {
+        // schedule() may already have booked a frame/timer before throwing
+        // (e.g. while accounting frames); that booking keeps the loop alive.
+        if (S.frame || S.idleTimer) return;
+        S.idleTimer = setTimeout(function () {
+          S.idleTimer = 0;
+          try {
+            schedule();
+          } catch (retryErr) {
+            noteAnimateError(retryErr);
+          }
+        }, delay);
+        accountFrames();
+      } catch (_) { /* contained: the next wake path calls schedule() afresh */ }
+    }
+
     function animate(stamp) {
+      try {
+        animateFrame(stamp);
+      } catch (err) {
+        noteAnimateError(err);
+        return;
+      }
+      S.rafErrorStreak = 0;
+      S.rafErrorLogged = false;
+    }
+
+    function animateFrame(stamp) {
       S.frame = 0;
       accountFrames();
       if (S.doc.hidden || cancel.signal.aborted || S.rig?.isContextLost?.()) {
@@ -862,9 +934,12 @@
       if (stageLease) {
         stageLease.sync();
         accountFrames();
-        if (!stageLease.isActive()) return;
       }
+      // Notification precedes the inactive-lease return: syncVisibility is
+      // the only path that pauses the hosts/live-memory mirror while
+      // suspended and, on return to visible, fires the static-lock retry.
       C.stateMachine?.syncVisibility(S);
+      if (stageLease && !stageLease.isActive()) return;
       if (S.lastVrmRenderAt === -Infinity && S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = 0; }
       if (S.characterHidden || S.frame || S.idleTimer || !isVrm() || S.doc.hidden || cancel.signal.aborted || S.rig?.isContextLost?.() || !S.vrmRailVisible) return;
       const fps = S.vrmBreakoutActive ? VRM_BREAKOUT_FPS : (S.vrmIdleMode ? VRM_IDLE_FPS : VRM_ACTIVE_FPS);
