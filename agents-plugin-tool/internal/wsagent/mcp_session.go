@@ -94,6 +94,10 @@ type MCPSession struct {
 	// the context the stdio launcher would have sent in its hello. A rejoin
 	// calls it too.
 	Started func(env []string, pid int)
+	// finalizeRecycle, when set, selects the actual entry for a staged
+	// retention launch after startChild exposes the physical host; it
+	// runs before Started and reports whether the session was repointed.
+	finalizeRecycle func(holderID string) bool
 	// Connected is closed once the token first resolves on the route: the
 	// harness reached ws-mcp with it. A harness that drops a refused
 	// server silently is checked against it.
@@ -102,7 +106,12 @@ type MCPSession struct {
 
 // mcpToken is one live token's state, under Runner.mu.
 type mcpToken struct {
-	id string
+	r     *Runner
+	token string
+	url   string
+	// harness is the record's backend identity the token was drawn for.
+	harness string
+	id      string
 	// env is the ws-mcp entry's environment, laid over the harness's.
 	env map[string]string
 	cwd string
@@ -122,6 +131,21 @@ type mcpToken struct {
 	dashboardControlAccess bool
 	fileWrites             *wsfs.FileWriteSession
 	recordExecLaunch       func(context.Context, execjob.ModelLaunch) (bool, error)
+	// binding is the stable runtime-only admission/credential source handed
+	// to every resolution of this token; nil unless retention-eligible.
+	binding *wsdashboard.WorkerMCPBinding
+	// Retention state (worker_mcp_recycle.go), under Runner.mu.
+	state      mcpAdmissionState
+	inflight   int
+	drainCh    chan struct{}
+	tuple      shardTuple
+	tupleOK    bool
+	snapshot   mcpStaticKey
+	snapshotOK bool
+	// candidate is a parked entry this staged entry may replace;
+	// staged is the provisional entry a parked candidate awaits.
+	candidate *mcpToken
+	staged    *mcpToken
 }
 
 // newMCPToken draws a token, or "" when no random source answers.
@@ -154,39 +178,96 @@ func (r *Runner) attachMCP(id, token string, env map[string]string, cwd string, 
 	if r.endpoint == "" && !restore {
 		return nil
 	}
-	r.voidMCPLocked(id)
-	t := &mcpToken{id: id, env: env, cwd: cwd, ready: make(chan struct{}), void: make(chan struct{}), connected: make(chan struct{})}
+	url := r.endpoint + wsdashboard.ProxyHTTPPath
+	newToken := func() *mcpToken {
+		t := &mcpToken{r: r, token: token, url: url, harness: harness, id: id, env: env, cwd: cwd,
+			ready: make(chan struct{}), void: make(chan struct{}), connected: make(chan struct{})}
+		if r.retentionBindingLocked(t) {
+			t.binding = &wsdashboard.WorkerMCPBinding{Admit: t.admit}
+			if env[EnvPiToken] != "" {
+				t.binding.Credentials = t.credentials
+			}
+		}
+		return t
+	}
 	if r.mcpTokens == nil {
 		r.mcpTokens, r.mcpTokenOf = map[string]*mcpToken{}, map[string]string{}
 	}
+	session := &MCPSession{URL: url, Token: token}
+	// A parked retained entry is never voided or overwritten here: the
+	// launch stages its policy on a provisional entry and selection
+	// happens after startChild proves the physical host (agy.go).
+	if candidate := r.mcpTokens[r.mcpTokenOf[id]]; !restore && candidate != nil &&
+		candidate.state == mcpAdmitParked && candidate.binding != nil && candidate.staged == nil &&
+		r.recordedMCPTokenLocked(id) == candidate.token {
+		t := newToken()
+		t.candidate = candidate
+		candidate.staged = t
+		r.mcpTokens[token] = t
+		session.Connected = t.connected
+		session.Started = r.startedFunc(t, token, knownPID, harness)
+		session.finalizeRecycle = func(holderID string) bool {
+			return r.finalizeWorkerMCPSession(session, holderID)
+		}
+		return session
+	}
+	r.voidMCPLocked(id)
+	t := newToken()
 	r.mcpTokens[token], r.mcpTokenOf[id] = t, token
 	r.clearPendingMCPRecoveryLocked(id, token)
-	version := r.opts.DaemonVersion
-	return &MCPSession{
-		URL:       r.endpoint + wsdashboard.ProxyHTTPPath,
-		Token:     token,
-		Connected: t.connected,
-		Started: func(harnessEnv []string, pid int) {
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			if r.mcpTokens[token] != t {
-				return
-			}
-			select {
-			case <-t.ready:
-				return
-			default:
-			}
-			if pid <= 0 {
-				pid = knownPID
-			}
-			t.hello = mcpHello(harnessEnv, t.env, t.cwd, pid, version)
-			t.hello.Harness = harness
-			if c := r.convs[id]; c != nil {
-				t.hello.RouterExplore = c.silent != nil
-			}
-			close(t.ready)
-		},
+	session.Connected = t.connected
+	session.Started = r.startedFunc(t, token, knownPID, harness)
+	return session
+}
+
+// retentionBindingLocked reports whether t may park across idle stops:
+// a non-lead, non-silent worker of a backend declaring retention.
+func (r *Runner) retentionBindingLocked(t *mcpToken) bool {
+	if !r.lifecycle(t.harness).RetainIdleShardMCP {
+		return false
+	}
+	c := r.convs[t.id]
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.rec.Lead && c.silent == nil
+}
+
+// recordedMCPTokenLocked is the persisted MCP token of conversation id.
+func (r *Runner) recordedMCPTokenLocked(id string) string {
+	c := r.convs[id]
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rec.MCPToken
+}
+
+func (r *Runner) startedFunc(t *mcpToken, token string, knownPID int, harness string) func([]string, int) {
+	id, version := t.id, r.opts.DaemonVersion
+	return func(harnessEnv []string, pid int) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.mcpTokens[token] != t {
+			return
+		}
+		select {
+		case <-t.ready:
+			return
+		default:
+		}
+		if pid <= 0 {
+			pid = knownPID
+		}
+		t.hello = mcpHello(harnessEnv, t.env, t.cwd, pid, version)
+		t.hello.Harness = harness
+		if c := r.convs[id]; c != nil {
+			t.hello.RouterExplore = c.silent != nil
+		}
+		close(t.ready)
 	}
 }
 
@@ -263,14 +344,25 @@ type fileCallApprover interface {
 
 // mcpFileWrites supplies the live reach shared by external and durable workers.
 // Authority and recorder policy are installed separately for each process kind.
+// The grants closure resolves the current conversation by id at call time,
+// so it holds no conv: a parked entry outlives its conv's eviction and the
+// same closure serves the rehydrated conversation, failing closed (empty)
+// while no conv is resident.
 func (c *conv) mcpFileWrites(t *mcpToken, rec Record) *wsfs.FileWriteSession {
+	r := c.r
 	return &wsfs.FileWriteSession{Grants: func() wsfs.CapabilityGrants {
 		select {
 		case <-t.void:
 			return wsfs.CapabilityGrants{}
 		default:
-			return c.r.liveCapabilityGrants(rec.ReplyID, c.dir)
 		}
+		r.mu.Lock()
+		current := r.convs[rec.ReplyID]
+		r.mu.Unlock()
+		if current == nil {
+			return wsfs.CapabilityGrants{}
+		}
+		return r.liveCapabilityGrants(rec.ReplyID, current.dir)
 	}}
 }
 
@@ -455,14 +547,14 @@ func (c *conv) bindDurableMCP(session *MCPSession, rec Record, proc Process, lev
 func (r *Runner) markMCPDashboardControl(id string, enabled bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if token, ok := r.mcpTokenOf[id]; ok {
-		if t := r.mcpTokens[token]; t != nil {
-			t.dashboardControlAccess = enabled
-		}
+	if t := r.mcpMarkTargetLocked(id); t != nil {
+		t.dashboardControlAccess = enabled
 	}
 }
 
-// voidMCPLocked voids conversation id's token, if any; r.mu is held.
+// voidMCPLocked voids conversation id's token, if any; r.mu is held. A
+// staged provisional entry is voided with its candidate so no start
+// failure leaks an unselected entry.
 func (r *Runner) voidMCPLocked(id string) {
 	token, ok := r.mcpTokenOf[id]
 	if !ok {
@@ -470,6 +562,11 @@ func (r *Runner) voidMCPLocked(id string) {
 	}
 	if t := r.mcpTokens[token]; t != nil {
 		close(t.void)
+		if t.staged != nil {
+			close(t.staged.void)
+			delete(r.mcpTokens, t.staged.token)
+			t.staged = nil
+		}
 	}
 	delete(r.mcpTokens, token)
 	delete(r.mcpTokenOf, id)
@@ -768,16 +865,25 @@ func (r *Runner) resolveMCPTokenContext(ctx context.Context, token string, conne
 	hello.DashboardControlAccess = t.dashboardControlAccess
 	hello.FileWrites = t.fileWrites
 	hello.RecordExecLaunch = t.recordExecLaunch
+	// One stable binding pointer per entry across every resolution and
+	// reuse, so ingress can prove the cached session's identity.
+	hello.WorkerMCP = t.binding
 	// Both fresh and restored tokens bind to the conversation, never a call's key.
-	if c := r.convs[t.id]; c != nil {
-		hello.ApprovalStrategy = func() string {
-			select {
-			case <-t.void:
-				return string(ApprovalStrategyManual)
-			default:
-				return string(c.effectiveApprovalStrategy())
-			}
+	// The closure resolves the current conv by id (no conv is retained):
+	// while parked no conv is resident and approval stays manual.
+	hello.ApprovalStrategy = func() string {
+		select {
+		case <-t.void:
+			return string(ApprovalStrategyManual)
+		default:
 		}
+		r.mu.Lock()
+		current := r.convs[t.id]
+		r.mu.Unlock()
+		if current == nil {
+			return string(ApprovalStrategyManual)
+		}
+		return string(current.effectiveApprovalStrategy())
 	}
 	return hello, t.void, "", recoveryAttemptID, false
 }
@@ -786,7 +892,7 @@ func (r *Runner) resolveMCPTokenContext(ctx context.Context, token string, conne
 func (r *Runner) markMCPExtChatAccess(id string, plugins []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if t := r.mcpTokens[r.mcpTokenOf[id]]; t != nil {
+	if t := r.mcpMarkTargetLocked(id); t != nil {
 		t.extChatAccess = slices.Clone(plugins)
 	}
 }
@@ -796,7 +902,7 @@ func (r *Runner) markMCPExtChatAccess(id string, plugins []string) {
 func (r *Runner) markMCPConvHistoryAccess(id string, on bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if t := r.mcpTokens[r.mcpTokenOf[id]]; t != nil {
+	if t := r.mcpMarkTargetLocked(id); t != nil {
 		t.convHistoryAccess = on
 	}
 }

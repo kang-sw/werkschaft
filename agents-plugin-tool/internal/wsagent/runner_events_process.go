@@ -255,11 +255,23 @@ func (c *conv) processEnded() {
 			c.watched()
 		}
 	}
-	c.r.revokeToken(c.rec.ReplyID)
+	// A clean idle stop (beginWorkerMCPPark) keeps the parked MCP entry
+	// resolvable and the record's MCP fields, revoking only the
+	// capability; every other exit voids the entry and forgets them.
+	retained := c.r.workerMCPRetained(c.rec.ReplyID)
+	if retained {
+		c.r.revokeCapabilityToken(c.rec.ReplyID)
+	} else {
+		c.r.revokeToken(c.rec.ReplyID)
+	}
 	if c.r.opts.OnRevokeDaemonGrants != nil {
 		c.r.opts.OnRevokeDaemonGrants(c.rec.ReplyID)
 	}
-	if c.rec.Capability != "" || c.rec.MCPToken != "" {
+	if retained {
+		if c.rec.Capability != "" {
+			c.update(func(rec *Record) { rec.Capability = "" })
+		}
+	} else if c.rec.Capability != "" || c.rec.MCPToken != "" {
 		c.update(func(rec *Record) { rec.Capability = ""; rec.forgetMCP() })
 	}
 	if c.requeueSteered() && !c.closedMirror.Load() && !c.quitting {
@@ -487,6 +499,9 @@ func (c *conv) stopProcessEvidence(reason string) error {
 	proc := c.proc
 	c.events = nil
 	c.rememberDeadACP(proc)
+	// A clean idle stop parks the retained MCP entry (new tools/call
+	// refuse from here) before the process is closed or cleared.
+	parked := c.beginWorkerMCPPark(reason)
 	closeErr := proc.Close()
 	c.setStatus(func() {
 		c.proc = nil
@@ -514,16 +529,26 @@ func (c *conv) stopProcessEvidence(reason string) error {
 	}
 	c.replaying, c.replayAsked = false, false
 	c.processEnded()
+	if parked != nil && closeErr != nil {
+		c.rollbackWorkerMCPPark()
+		parked = nil
+	}
 	if !c.closedMirror.Load() && !c.quitting && c.refreshHolding() {
 		c.watched()
 	}
 	c.r.signalMigrationReplaySettled(c)
 	if hp, ok := proc.(holderProcess); ok {
 		if err := hp.StopError(); err != nil {
+			if parked != nil {
+				c.rollbackWorkerMCPPark()
+			}
 			return fmt.Errorf("end holder of %s: %w", c.rec.ReplyID, err)
 		}
 	}
 	if c.rec.HolderID != "" {
+		if parked != nil {
+			c.rollbackWorkerMCPPark()
+		}
 		// releaseHolder kept the holder's identity (an unscanned replay,
 		// a holder that vanished from a shard inventory): the process
 		// object ended, but its holder was not conclusively ended.

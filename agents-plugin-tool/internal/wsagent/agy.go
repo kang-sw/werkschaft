@@ -107,6 +107,7 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 			SingleHardCompactionSteer: true,
 			EphemeralIsolatedStateDir: true,
 			DefaultSlotUsesKeychain:   true,
+			RetainIdleShardMCP:        true,
 		},
 		// Native default mode asks before each run_command, and the daemon
 		// refuses it (agy 1.5.14 live probe: native auto and
@@ -355,8 +356,16 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 	if cmd.Process != nil {
 		pid = cmd.Process.Pid
 	}
-	if s := spec.MCPSession; s != nil && s.Started != nil {
-		s.Started(cmd.Env, pid)
+	if s := spec.MCPSession; s != nil {
+		// A staged retention launch selects its entry only now, with the
+		// physical host proven, before Started/p.open send credentials.
+		// The early holder record is refreshed with the final token.
+		if s.finalizeRecycle != nil && s.finalizeRecycle(holder) && spec.Holder != nil && spec.Holder.spawned != nil {
+			spec.Holder.spawned(holder, pid)
+		}
+		if s.Started != nil {
+			s.Started(cmd.Env, pid)
+		}
 	}
 	if attach {
 		return p, nil

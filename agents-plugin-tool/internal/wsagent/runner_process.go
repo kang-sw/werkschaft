@@ -665,6 +665,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		}
 		spec.workerDirectTools, err = c.r.opts.WorkerDirectTools(rec.Backend, rec.workDir(), rec.WSKey, def.WSTools, level, mayHoldToken(rec, def), exposure)
 		if err != nil {
+			c.r.discardWorkerMCPStaged(rec.ReplyID)
 			return err
 		}
 	}
@@ -682,6 +683,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 			spec.NativeAutoAllowedTools = append(spec.NativeAutoAllowedTools, rule)
 		}
 		if len(spec.NativeAutoAllowedTools) == 0 {
+			c.r.discardWorkerMCPStaged(rec.ReplyID)
 			return errors.New("native auto requires an explicit worker MCP tool allowlist")
 		}
 	}
