@@ -390,6 +390,11 @@ func (c *conv) handle(ev Event) {
 		c.resetPiEffortForNewTurn()
 		c.summaryReason = ev.TurnReason
 		c.live.summaryNaturalEnd = true
+		if ev.codexRecoverySettlement && c.wrapHold && !c.rec.Lead && c.rec.Parent != nil {
+			// This TurnEnd is the mapped response to the probe that created
+			// the wrap hold. It is not a fresh worker replay-gap failure.
+			c.wrapHold = false
+		}
 		c.endTurn(ev.TurnError, quiet)
 		c.live.summaryNaturalEnd = false
 		c.live.summarySource, c.summaryReason, c.summaryGap = "", "", false
@@ -841,18 +846,11 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		// A gap while streaming is reconciled at agent_settled, not left
 		// dependent on acknowledgements that may have left the ring.
 		// Either this probe or the original replay probe may return first.
-		if c.proc == nil {
-			// A vanished process with no attach in flight cannot answer a
-			// recovery probe. Clear the hold and let normal settlement close
-			// the turn instead of re-entering probeWorkerRecovery forever.
-			c.wrapHold = false
-		} else {
-			if c.compactCutAttributor() != nil {
-				c.replayTurnError = turnErr
-			}
-			c.probeWorkerRecovery()
-			return
+		if c.compactCutAttributor() != nil {
+			c.replayTurnError = turnErr
 		}
+		c.probeWorkerRecovery()
+		return
 	}
 	if !c.turn && !c.rec.Lead && !compactCommand && !wasCompacting {
 		return

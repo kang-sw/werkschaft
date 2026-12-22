@@ -204,6 +204,21 @@ type codexMapper struct {
 	codexHome string
 }
 
+var _ replayStateMapper = (*codexMapper)(nil)
+
+// replayState advances the mapper past a terminal boundary that was observed
+// before the holder's gap. A recovery read after that gap must be allowed to
+// settle the new hold once; the persisted native identity still suppresses
+// duplicate final text.
+func (m *codexMapper) replayState(ev Event) []Event {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ev.ReplayGap {
+		m.endedTurn = ""
+	}
+	return nil
+}
+
 // codexNativeSeenCap bounds the remembered subAgentActivity ids; an id
 // forgotten past it is harmless, since the reducer keeps a settled native
 // row from changing again.
@@ -781,25 +796,46 @@ func (m *codexMapper) recover(raw json.RawMessage, now int64) []Event {
 	}
 	out := []Event{{HarnessState: codexHarnessState(r.Thread.Status)}}
 	if running {
+		activeTurn := ""
 		for _, turn := range r.Thread.Turns {
 			if turn.Status == "inProgress" {
-				m.turnID = turn.ID
+				activeTurn = turn.ID
 			}
+		}
+		// A delayed active read must not replace a newer live turn (or
+		// resurrect one that already completed after the read began).
+		if activeTurn != "" && ((m.turnID != "" && activeTurn != m.turnID) ||
+			(m.turnID == "" && m.endedTurn != "" && activeTurn != m.endedTurn)) {
+			return out
+		}
+		if activeTurn != "" {
+			m.turnID = activeTurn
 		}
 		return out
 	}
 	if len(r.Thread.Turns) == 0 {
 		// An empty history proves only an idle, never-used thread.
-		return append(out, Event{TurnEnd: true})
+		if m.turnID != "" || m.endedTurn != "" {
+			return out
+		}
+		return append(out, Event{TurnEnd: true, codexRecoverySettlement: true})
 	}
 	turn := r.Thread.Turns[len(r.Thread.Turns)-1]
+	if (m.turnID != "" && turn.ID != "" && turn.ID != m.turnID) ||
+		(m.turnID == "" && m.endedTurn != "" && turn.ID != "" && turn.ID != m.endedTurn) {
+		return out
+	}
 	// A live turn/completed may have won the race with this read. Its mapper
 	// path already emitted the final reply and TurnEnd; stale recovery must not
 	// append a second settlement.
 	if turn.ID != "" && turn.ID == m.endedTurn {
 		return out
 	}
-	return append(out, m.endTurn(turn, now)...)
+	settled := m.endTurn(turn, now)
+	if len(settled) > 0 && settled[len(settled)-1].TurnEnd {
+		settled[len(settled)-1].codexRecoverySettlement = true
+	}
+	return append(out, settled...)
 }
 
 func (m *codexMapper) request(msg codexWire, replies lineReplies, now int64) []Event {

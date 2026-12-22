@@ -785,8 +785,12 @@ func (c *conv) probeWorkerRecovery() {
 // its answer comes back to the loop (wrapProbed).
 func (c *conv) probeWrapHold() {
 	if c.proc == nil {
-		// No attach is in flight. Do not leave a replay hold stranded on a
-		// process-less conversation; settle it through the normal path.
+		// A stale callback or an attach still being admitted must not settle
+		// an unrelated conversation. Only this held, non-spawning path has a
+		// process-less replay turn to close.
+		if !c.wrapHold || c.spawning {
+			return
+		}
 		c.wrapHold = false
 		c.endTurn("", false)
 		return
@@ -823,8 +827,9 @@ func (c *conv) wrapProbed(proc Process, running bool, err error) {
 	default:
 		if owner, ok := proc.(recoveryStreamSettlementOwner); ok && owner.recoveryStreamOwnsSettlement() {
 			// Codex's thread/read response is mapped on this same FIFO stream;
-			// its recovered reply and exactly one TurnEnd arrive before the RPC
-			// waiter callback can run. Never settle idle independently here.
+			// its recovered reply and TurnEnd own settlement. The RPC waiter
+			// callback may run before or after those mapped events are handled.
+			c.wrapHold = false
 			return
 		}
 		fmt.Fprintf(c.r.opts.Log, "agent %s: the harness reports no turn running; the held turn ends\n", c.rec.ReplyID)
