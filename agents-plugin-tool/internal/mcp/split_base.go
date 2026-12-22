@@ -41,15 +41,21 @@ const (
 	// splitBaseArgUnknown marks a doUnknown sentinel (ws/do static
 	// preflight): the value exists statically but is only known at
 	// runtime, so it proves neither omission nor a literal shape.
+	// Sentinels are recognized only as typed in-process values (the
+	// dispatchOptions guard view, or a direct Go caller); JSON decoding
+	// never yields one, so an empty object arriving from JSON is
+	// malformed, never unknown.
 	splitBaseArgUnknown
 )
 
 // splitBaseStringArg reads one argument defensively: the guard runs before
 // schema validation, so a non-string value is malformed (fail open to the
 // schema/handler error), never a panic and never proof of absoluteness.
-// A doUnknown sentinel (ws/do static preflight) is reported distinctly: it
-// proves neither a literal value nor an omission, so omission-shaped
-// rules must defer to the runtime guard.
+// A doUnknown sentinel (ws/do static preflight, carried in-process via
+// dispatchOptions) is reported distinctly: it proves neither a literal
+// value nor an omission, so omission-shaped rules must defer to the
+// runtime guard. A sentinel-shaped value decoded from JSON (an empty
+// object) is malformed here, never unknown.
 func splitBaseStringArg(args map[string]any, key string) (string, int) {
 	raw, present := args[key]
 	if !present || raw == nil {
@@ -176,12 +182,11 @@ func splitBaseRemoteExcluded(tool string, args map[string]any) bool {
 	if tool != "exec.locked" {
 		return true
 	}
-	raw, present := args["mode"]
-	if !present || raw == nil {
+	mode, mState := splitBaseStringArg(args, "mode")
+	if mState == splitBaseArgOmitted {
 		return true
 	}
-	mode, ok := raw.(string)
-	return ok && mode == wslockremote.ModeRun
+	return mState == splitBaseArgString && mode == wslockremote.ModeRun
 }
 
 // splitBaseIsSplit is the canonical predicate: split when cwd is known and

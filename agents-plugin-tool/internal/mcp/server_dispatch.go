@@ -23,13 +23,39 @@ type dispatchOptions struct {
 	suppressPiggyback bool
 	inner             *wsdo.CallRequest
 	doCall            *doCallState
+	// splitGuardArgs, when non-nil, is the typed guard-only argument view
+	// for ws/do static preflight. It may hold doUnknown sentinels for
+	// statically named or dynamically-omitted guard keys; it travels
+	// in-process only, is never serialized, and is never reconstructed
+	// from JSON. Normal preflight auth/schema gates keep seeing
+	// params.Arguments (the true partial shape, no injected keys); only
+	// the split-base guard reads this view.
+	splitGuardArgs map[string]any
+}
+
+// splitGuardArguments returns the typed guard view when one was supplied
+// (ws/do static preflight), otherwise the dispatch arguments themselves.
+func (opts dispatchOptions) splitGuardArguments(fallback map[string]any) map[string]any {
+	if opts.splitGuardArgs != nil {
+		return opts.splitGuardArgs
+	}
+	return fallback
 }
 
 // preDispatchCheck never observes/registers a harness, asks for approval,
 // consumes burst budget, nudges a dashboard, or invokes a handler. The caller
 // supplies a cloned argument map because hosted key resolution may fill it.
 func (s *Server) preDispatchCheck(ctx context.Context, req request) response {
-	return s.callToolInternal(ctx, req, dispatchOptions{preflight: true, doInner: true, suppressPiggyback: true})
+	return s.preDispatchCheckWithGuard(ctx, req, nil)
+}
+
+// preDispatchCheckWithGuard is preDispatchCheck plus the typed split-base
+// guard view for ws/do static preflight. The guard view is carried
+// in-process through dispatchOptions and never enters req.Params, so a
+// doUnknown sentinel survives intact instead of being erased by JSON into
+// an empty object the guard would read as a malformed literal.
+func (s *Server) preDispatchCheckWithGuard(ctx context.Context, req request, guardArgs map[string]any) response {
+	return s.callToolInternal(ctx, req, dispatchOptions{preflight: true, doInner: true, suppressPiggyback: true, splitGuardArgs: guardArgs})
 }
 
 // callToolInternal is the single gate sequence for direct calls and ws/do's
@@ -122,6 +148,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 					return toolTextResponse(req.ID, "", err)
 				}
 				opts.callInner = true
+				// The guard view describes the outer envelope's arguments, not
+				// the inner call it re-enters with; never carry it across.
+				opts.splitGuardArgs = nil
 				return s.callToolInternal(ctx, request{ID: req.ID, Method: req.Method, Params: inner}, opts)
 			}
 			schemaOnly = true
@@ -282,7 +311,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			// registration, companion approval, and the schemaOnly
 			// discovery return below. Unknown cwd fails open inside.
 			if !schemaOnly {
-				if text := s.splitBaseRefusalText(params.Name, params.Arguments, callerKey, entry, true); text != "" {
+				if text := s.splitBaseRefusalText(params.Name, opts.splitGuardArguments(params.Arguments), callerKey, entry, true); text != "" {
 					return splitBaseRefusalResponse(req.ID, text)
 				}
 			}
@@ -345,7 +374,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		// the caller's bases here; an explicit unknown key fails open
 		// inside splitBaseRefusalText with no connection fallback.
 		if !schemaOnly {
-			if text := s.splitBaseRefusalText(params.Name, params.Arguments, callerKey, caller, false); text != "" {
+			if text := s.splitBaseRefusalText(params.Name, opts.splitGuardArguments(params.Arguments), callerKey, caller, false); text != "" {
 				return splitBaseRefusalResponse(req.ID, text)
 			}
 		}

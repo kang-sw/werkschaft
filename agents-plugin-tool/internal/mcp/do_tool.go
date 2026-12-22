@@ -404,25 +404,20 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 			}
 			maps.Copy(static, site.LiteralProps)
 			static = doArguments(canonical, static, callerKey)
-			// (6534) A partial static map proves omission only when the
-			// argument shape is complete (site.OmissionProven). For every
-			// dynamic shape, guard-relevant keys the static map cannot
-			// prove absent get a doUnknown sentinel so the split-base
-			// guard defers to its runtime enforcement on actual values;
-			// proven final literals (including literals after a spread)
-			// stay literal and still refuse at preflight. The sentinel
-			// copy is used only for preDispatchCheck; strictDoArguments
-			// keeps the un-injected static map.
-			guardArgs := static
-			if !site.OmissionProven() {
-				guardArgs = maps.Clone(static)
-				for _, key := range doSplitBaseGuardKeys(canonical) {
-					if _, present := guardArgs[key]; !present {
-						guardArgs[key] = doUnknown{}
-					}
-				}
-			}
-			check := s.preDispatchCheck(ctx, doRequest(id, canonical, guardArgs, meta))
+			// (6534) The split-base guard needs typed knowledge that JSON
+			// cannot carry: a doUnknown sentinel marshaled through
+			// doRequest decodes as an empty object, so a dynamic profile or
+			// mode would read as malformed instead of unproven and a proven
+			// relative cwd would wrongly refuse at preflight. The guard
+			// therefore reads a guard-only view (doSplitBaseGuardArgs)
+			// carried in-process via dispatchOptions, while normal
+			// preflight auth/schema keeps the true partial shape in static
+			// with no injected keys. Proven final literals (including
+			// literals after a spread) stay literal in the guard view and
+			// still refuse here; unknown shapes defer to the runtime guard
+			// on actual values.
+			guardArgs := doSplitBaseGuardArgs(canonical, static, site)
+			check := s.preDispatchCheckWithGuard(ctx, doRequest(id, canonical, static, meta), guardArgs)
 			if check.splitBaseRefusal != "" {
 				if splitStaticRefusal == "" {
 					splitStaticRefusal = check.splitBaseRefusal
@@ -454,12 +449,15 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		s.debugEvent("do.static_refused", map[string]any{"diagnostics": len(result.StaticDiagnostics)})
 	}
 	s.debugEvent("do.completed", map[string]any{"calls": len(result.Trace), "ok": result.Err == nil, "duration_ms": result.TotalMS})
-	// (6532) The deferred outer registration lands only on a successful
-	// run. A static literal refusal, a runtime split refusal the script
-	// did not recover, or any other failure leaves dashboard/mailbox
+	// (6532) The deferred outer registration lands once static
+	// preflight has passed: on a successful run and on ordinary
+	// runtime errors alike. A static refusal (StaticRefused,
+	// including a static split-base literal refusal captured in
+	// splitStaticRefusal) or a typed runtime split-base refusal
+	// escaping as the primary failure leaves dashboard/mailbox
 	// registration untouched; executed inner calls keep their own
 	// per-call registration.
-	if result.Err == nil && callerFound && strings.TrimSpace(callerKey) != "" && caller.isTopLevelLead() && caller.companionRole == "" {
+	if !result.StaticRefused && splitStaticRefusal == "" && result.SplitBaseRefusal == "" && callerFound && strings.TrimSpace(callerKey) != "" && caller.isTopLevelLead() && caller.companionRole == "" {
 		s.dashboardTouch(callerKey, caller.root, false)
 		s.ensureMailboxRegistered(caller.root)
 	}
@@ -479,16 +477,66 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	return images.appendTo(toolTextResponse(id, result.Formatted, nil))
 }
 
+// doSplitBaseGuardArgs builds the typed guard-only argument view for one
+// static site: a clone of the true partial static shape, plus a doUnknown
+// sentinel for each guard-relevant key a dynamic shape cannot prove
+// omitted. It is carried in-process (dispatchOptions.splitGuardArgs) and
+// never serialized into the preflight request, so doUnknown survives as a
+// Go value instead of decoding back from JSON as an empty object. A
+// shape whose omission is proven (complete object literal or no argument)
+// needs no injection: a missing key there is a proven omission.
+func doSplitBaseGuardArgs(canonical string, static map[string]any, site wsdo.ToolCallSite) map[string]any {
+	guardArgs := maps.Clone(static)
+	if guardArgs == nil {
+		guardArgs = map[string]any{}
+	}
+	if site.OmissionProven() {
+		return guardArgs
+	}
+	for _, key := range doSplitBaseGuardKeys(canonical, static) {
+		if _, present := guardArgs[key]; !present {
+			guardArgs[key] = doUnknown{}
+		}
+	}
+	return guardArgs
+}
+
 // doSplitBaseGuardKeys lists the argument keys whose omission the
-// split-base guard treats as a refused shape, per guarded tool. Static
-// preflight injects a doUnknown sentinel for any of these a dynamic
-// argument shape cannot prove omitted (6534); tools not listed need no
-// injection.
-func doSplitBaseGuardKeys(canonical string) []string {
+// split-base guard treats as a refused shape, per guarded tool. For
+// exec.shell the keys follow the argument family the static shape already
+// names: a legacy shape (command/working_dir) gets only working_dir, a
+// current shape (cmd/cwd) gets cwd and profile, and a shape naming both
+// families gets nothing (the guard fails open on a true mixed form and
+// the family/schema refusal stands). Injecting a current-family key into
+// a legacy shape would manufacture a mixed form that hides a proven
+// final working_dir literal. A shape naming neither family may supply
+// either at runtime, so it defaults to the current family and defers on
+// the unknown cwd.
+func doSplitBaseGuardKeys(canonical string, static map[string]any) []string {
 	switch canonical {
 	case "fs.read", "fs.list", "fs.grep", "fs.glob", "fs.write", "fs.edit":
 		return []string{"path"}
-	case "exec.shell", "exec.run":
+	case "exec.shell":
+		legacy, current := false, false
+		for _, name := range execShellLegacyOnly {
+			if _, present := static[name]; present {
+				legacy = true
+			}
+		}
+		for _, name := range execShellNewOnly {
+			if _, present := static[name]; present {
+				current = true
+			}
+		}
+		switch {
+		case legacy && !current:
+			return []string{"working_dir"}
+		case legacy && current:
+			return nil
+		default:
+			return []string{"cwd", "profile"}
+		}
+	case "exec.run":
 		return []string{"cwd", "profile"}
 	case "exec.locked":
 		return []string{"cwd", "profile", "mode"}
