@@ -99,7 +99,9 @@ func TestFileWriteToolsResolveWorkingDirectoryAndRefuseUnrecordedCalls(t *testin
 	}
 	mustWrite(t, cwd, "edit.txt", "old\n")
 	binding := &FileWriteSession{Root: root, Cwd: cwd, Authority: wsfs.AuthorityWorkdirWrite}
+	var recordIDs []string
 	binding.Record = func(_ context.Context, call FileWriteCall) error {
+		recordIDs = append(recordIDs, call.ID)
 		if call.ID != "okay" || call.Tool != "fs.edit" {
 			return errors.New("no pending call")
 		}
@@ -118,12 +120,36 @@ func TestFileWriteToolsResolveWorkingDirectoryAndRefuseUnrecordedCalls(t *testin
 			t.Fatalf("split relative edit with call %q: %v, %s", id, failed, text)
 		}
 	}
+	if len(recordIDs) != 0 {
+		t.Fatalf("relative edits invoked recorder with IDs %v", recordIDs)
+	}
 	if data, err := os.ReadFile(filepath.Join(cwd, "edit.txt")); err != nil || string(data) != "old\n" {
 		t.Fatalf("refused edit target = %q, %v", data, err)
 	}
 	absoluteEdit := map[string]any{"path": filepath.Join(cwd, "edit.txt"), "edits": []map[string]string{{"oldText": "old", "newText": "new"}}}
+	if text, failed := rawCorrelatedToolCall(t, s, "fs.edit", "", absoluteEdit); !failed || !strings.Contains(text, "active model call identity is required") {
+		t.Fatalf("absolute edit without call ID = %v, %s", failed, text)
+	}
+	if len(recordIDs) != 0 {
+		t.Fatalf("missing-ID edit invoked recorder with IDs %v", recordIDs)
+	}
+	if data, err := os.ReadFile(filepath.Join(cwd, "edit.txt")); err != nil || string(data) != "old\n" {
+		t.Fatalf("missing-ID edit target = %q, %v", data, err)
+	}
+	if text, failed := rawCorrelatedToolCall(t, s, "fs.edit", "unknown", absoluteEdit); !failed || !strings.Contains(text, "no pending call") {
+		t.Fatalf("absolute edit with unknown call ID = %v, %s", failed, text)
+	}
+	if !slices.Equal(recordIDs, []string{"unknown"}) {
+		t.Fatalf("unknown-ID edit recorder IDs = %v, want [unknown]", recordIDs)
+	}
+	if data, err := os.ReadFile(filepath.Join(cwd, "edit.txt")); err != nil || string(data) != "old\n" {
+		t.Fatalf("unknown-ID edit target = %q, %v", data, err)
+	}
 	if text, failed := rawCorrelatedToolCall(t, s, "fs.edit", "okay", absoluteEdit); failed || !strings.Contains(text, "-old") || !strings.Contains(text, "+new") {
 		t.Fatalf("recorded edit = %v, %s", failed, text)
+	}
+	if !slices.Equal(recordIDs, []string{"unknown", "okay"}) {
+		t.Fatalf("recorded edit recorder IDs = %v, want [unknown okay]", recordIDs)
 	}
 	if data, err := os.ReadFile(filepath.Join(cwd, "edit.txt")); err != nil || string(data) != "new\n" {
 		t.Fatalf("edited target = %q, %v", data, err)
