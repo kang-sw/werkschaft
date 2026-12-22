@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6c1a7a66358755a9
 sage-review-completeness-reviewed: 6c1a7a66358755a9
+completed: 2026-12-22
 ---
 
 # Workflow Mode 7-Slot Registry, 4-Tier Scoped `workflow.mode` Config, and Git-Less Plain-Folder Support
@@ -162,3 +163,11 @@ This foundation child ticket introduces the declarative 7-slot mode registry (`i
 **Verification boundary:**
 - `go -C agents-plugin-tool test ./internal/wsflowmode ./internal/wstestutil ./internal/wsstate ./internal/wsconfig ./internal/wsconfigservice ./internal/mcp ./internal/wsdashboard ./internal/wsi18n` (targeted suites including config-catalog drift, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, and i18n key-parity tests; both named guards live in `./internal/wstestutil`).
 - Confirm `go -C agents-plugin-tool list -f '{{.Imports}} {{.TestImports}}' ./internal/wsflowmode` contains zero `github.com/kang-sw/devenv/...` imports.
+
+### Result (7c13bc9150) - 2026-12-22
+
+- Landed the shared registry and scoped preference. The production dashboard catalog already derives its enum and validator from the MCP registry. Its existing adapter now serves this setting without a second registration. The portable transfer inventory also needed an explicit entry in `wsconfigservice/transfer_portability.go`. Compatibility scenario 70 documents T0 storage across v0.56.0 and this branch. Live controls remain staged for Children 4 and 5.
+- Git-less discovery checks metadata only on initial `exec.ErrNotFound`. Even an empty or whitespace-only Git redirection makes discovery uncertain. A whitespace-only `GIT_DIR` resolved a real bare repository in an isolated reproduction. A warm plain identity rechecks the local `.git` entry with one Lstat. Snapshot fallback uses a verified rail path only when the selected mode requires Git.
+- All eight Go packages passed uncached with 17,376 passing tests and subtests, 24 skips and zero warnings. MCP and dashboard hit the default ten-minute deadline and passed unchanged with the documented `-timeout 20m`. Coverage includes the wait and Windows guards, reload and four-scope reset sequences, lead and proposal gates, string and sibling preservation, missing-Git safeguards, snapshot wire shapes, seven Tutorial Hub IDs, catalog budget, transfer inventory and 11 locales.
+- Focused race tests passed in six packages. Windows amd64 test binaries compiled in five packages. Native Windows execution was unavailable. Registry imports including tests were `[sort] [reflect testing] []`. Frontend build, type checks, source contracts, asset regeneration and parity checks passed with 7,477 tests passing, six skipped and zero warnings. No browser run was requested for the hidden setting.
+- Full independent correctness, fit, test and performance review of `7c463e60a0..7c13bc9150` recorded four clean receipts. The only minor note concerned import order and alignment in `wsdashboard/config_workflow_mode_test.go`.

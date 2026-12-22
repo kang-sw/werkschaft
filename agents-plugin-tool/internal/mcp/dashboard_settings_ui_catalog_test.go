@@ -238,6 +238,7 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	}
 	unimplementedKeys := []string{
 		wsconfig.ItemAgentTierRoutingDynamic,
+		wsconfig.ItemWorkflowMode,
 	}
 	var panelCompanion []string
 	for _, row := range ui {
@@ -296,7 +297,7 @@ func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
 	if !(configKeyEntry{Unimplemented: true}).HiddenFromDiscovery() {
 		t.Fatal("Unimplemented: true must imply HiddenFromDiscovery()")
 	}
-	for _, key := range []string{wsconfig.ItemAgentTierRoutingDynamic, wsconfig.ItemAgentTierRoutingDynamicClassifier} {
+	for _, key := range []string{wsconfig.ItemAgentTierRoutingDynamic, wsconfig.ItemAgentTierRoutingDynamicClassifier, wsconfig.ItemWorkflowMode} {
 		entry := registryEntryByKey(key)
 		if !entry.Unimplemented || !entry.HideFromDiscovery || !entry.HiddenFromDiscovery() {
 			t.Fatalf("%s registry flags = (Unimplemented=%t, HideFromDiscovery=%t), want both true", key, entry.Unimplemented, entry.HideFromDiscovery)
@@ -313,7 +314,7 @@ func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
 				t.Fatal(toolText(t, resp))
 			}
 			out := toolText(t, resp)
-			for _, key := range []string{wsconfig.ItemAgentTierRoutingDynamic, wsconfig.ItemAgentTierRoutingDynamicClassifier} {
+			for _, key := range []string{wsconfig.ItemAgentTierRoutingDynamic, wsconfig.ItemAgentTierRoutingDynamicClassifier, wsconfig.ItemWorkflowMode} {
 				if strings.Contains(out, key) {
 					t.Fatalf("config.list exposed unimplemented key %s:\n%s", key, out)
 				}

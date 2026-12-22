@@ -28,11 +28,12 @@ type AgentBatchRequest struct {
 }
 
 type AgentBatchItemResult struct {
-	OK      bool   `json:"ok"`
-	ID      string `json:"id,omitempty"`
-	Address string `json:"address,omitempty"`
-	Status  string `json:"status,omitempty"`
-	Error   string `json:"error,omitempty"`
+	OK       bool     `json:"ok"`
+	ID       string   `json:"id,omitempty"`
+	Address  string   `json:"address,omitempty"`
+	Status   string   `json:"status,omitempty"`
+	Error    string   `json:"error,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 type AgentBatchResult struct {
@@ -102,5 +103,5 @@ func (r *Runner) launchBatchItem(caller AgentCaller, item AgentBatchItem, render
 	if err != nil {
 		return AgentBatchItemResult{Error: err.Error()}
 	}
-	return AgentBatchItemResult{OK: true, ID: strings.TrimPrefix(res.Address, "id:"), Address: res.Address, Status: res.Status}
+	return AgentBatchItemResult{OK: true, ID: strings.TrimPrefix(res.Address, "id:"), Address: res.Address, Status: res.Status, Warnings: res.Warnings}
 }

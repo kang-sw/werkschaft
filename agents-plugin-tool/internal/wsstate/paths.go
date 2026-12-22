@@ -59,8 +59,9 @@ type Layout struct {
 	TmpDir           string
 
 	// Plain reports, in memory only, that the resolved root is a plain
-	// folder (Git explicitly found no repository) rather than a Git
-	// worktree. It is never persisted: the plain key equals the key the
+	// folder (Git found no repository, or Git is unavailable and the
+	// bounded classifier cleared it) rather than a Git worktree. It is
+	// never persisted: the plain key equals the key the
 	// same folder gets once `git init` runs there, so a stored marker would
 	// go stale under the same key.
 	Plain bool
@@ -323,9 +324,10 @@ func sameDotGit(a, b os.FileInfo) bool {
 }
 
 // gitIdentity resolves repoPath's worktree top level and common root. When
-// Git explicitly reports no repository, it falls back to the plain-folder
-// identity (plain.go): both roots are the canonical folder and plain is true.
-// Any other Git failure is returned unchanged.
+// Git explicitly reports no repository, or Git is unavailable
+// (exec.ErrNotFound) and the bounded classifier clears it, it falls back
+// to the plain-folder identity (plain.go): both roots are the canonical
+// folder and plain is true. Any other Git failure is returned unchanged.
 func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot string, plain bool, err error) {
 	var key string
 	var dotGit os.FileInfo
@@ -343,9 +345,13 @@ func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot
 				return entry.worktreeRoot, entry.commonRoot, false, nil
 			}
 		}
+		// A remembered plain answer is checked first; a .git entry in the
+		// folder drops it and falls through to Git revalidation.
+		if root, ok := cachedPlain(key, abs); ok {
+			return root, root, true, nil
+		}
 		// Revalidate every standalone call, or an expired daemon window, before Git.
-		var dotGitErr error
-		dotGit, dotGitErr = Stat(filepath.Join(abs, ".git"))
+		dotGit, _ = Stat(filepath.Join(abs, ".git"))
 		if cached, ok := gitIdentities.Load(key); ok {
 			entry := cached.(gitIdentityEntry)
 			if dotGit != nil && entry.stable && sameDotGit(entry.dotGit, dotGit) {
@@ -354,11 +360,6 @@ func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot
 				return entry.worktreeRoot, entry.commonRoot, false, nil
 			}
 			gitIdentities.Delete(key)
-		}
-		// The same stat revalidates a remembered plain answer: a .git entry
-		// created in the folder (a promotion) drops it at once.
-		if root, ok := cachedPlain(key, errors.Is(dotGitErr, os.ErrNotExist)); ok {
-			return root, root, true, nil
 		}
 	}
 	abs, err := canonicalPath(repoPath)
@@ -370,6 +371,14 @@ func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot
 		var notRepo *notGitRepositoryError
 		if errors.As(err, &notRepo) {
 			root, plainErr := confirmPlainRoot(key, abs)
+			if plainErr != nil {
+				return "", "", false, plainErr
+			}
+			return root, root, true, nil
+		}
+		var missingGit *missingGitError
+		if errors.As(err, &missingGit) {
+			root, plainErr := confirmPlainRootWithoutGit(env, key, abs)
 			if plainErr != nil {
 				return "", "", false, plainErr
 			}
@@ -397,6 +406,12 @@ func isExplicitNotGitRepository(exit *exec.ExitError) bool {
 func gitIdentityAt(env []string, abs string) (worktreeRoot string, commonRoot string, err error) {
 	root, exit, err := gitWithExit(env, abs, "rev-parse", "--show-toplevel")
 	if err != nil {
+		// Only this initial discovery may fall back to the no-Git
+		// classifier: once Git has answered affirmatively, a later
+		// ErrNotFound is an ordinary failure, never plain evidence.
+		if errors.Is(err, exec.ErrNotFound) {
+			return "", "", &missingGitError{err: err}
+		}
 		if isExplicitNotGitRepository(exit) {
 			return "", "", &notGitRepositoryError{err: err}
 		}

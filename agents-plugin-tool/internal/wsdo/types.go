@@ -89,6 +89,16 @@ type ToolCallSite struct {
 	ArgError               string
 }
 
+// OmissionProven reports whether absence from StaticKeys proves a key is
+// omitted at runtime. For ArgNone and ArgObjectLiteral, it does, including
+// pure JSON spreads and computed properties resolved by closedLiteralProps.
+// LiteralProps alone is insufficient: statically named keys may have dynamic
+// values, so their literal entries can be absent. ArgDynamic absence is
+// inconclusive because runtime expressions may still supply the key.
+func (site ToolCallSite) OmissionProven() bool {
+	return site.ArgShape == ArgObjectLiteral || site.ArgShape == ArgNone
+}
+
 // InputSchema is corrective guidance for one canonical tool. Text is compact
 // JSON or the host's marshal-failure notice. Keep it out of trace summaries.
 type InputSchema struct {
@@ -140,6 +150,11 @@ type CallResult struct {
 	Value      any
 	Summary    string
 	Err        error
+	// SplitBaseRefusal, when non-empty, is the exact split-base refusal text
+	// carried (typed, never substring-derived) alongside Err. When that error
+	// escapes as the run's primary failure, Result.SplitBaseRefusal carries
+	// the same text and formatting emits it verbatim.
+	SplitBaseRefusal string
 }
 
 // InvokeFunc dispatches a host tool. Implementations must honor ctx cancellation;
@@ -182,6 +197,10 @@ type Result struct {
 	Err, PrimaryErr, SecondaryFinallyErr error
 	StaticRefused                        bool
 	Formatted                            string
+	// SplitBaseRefusal is the exact refusal text when the primary failure is
+	// a typed split-base refusal (see CallResult.SplitBaseRefusal); empty
+	// otherwise. Formatted then holds the text verbatim.
+	SplitBaseRefusal string
 }
 
 // State scopes and strict JSON graph bounds are shared with injected bridges.

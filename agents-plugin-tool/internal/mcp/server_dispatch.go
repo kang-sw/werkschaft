@@ -23,6 +23,14 @@ type dispatchOptions struct {
 	suppressPiggyback bool
 	inner             *wsdo.CallRequest
 	doCall            *doCallState
+	// splitGuardArgs, when non-nil, is the typed guard-only argument view
+	// for ws/do static preflight. It may hold doUnknown sentinels for
+	// statically named or dynamically-omitted guard keys; it travels
+	// in-process only, is never serialized, and is never reconstructed
+	// from JSON. Normal preflight auth/schema gates keep seeing
+	// params.Arguments (the true partial shape, no injected keys); only
+	// the split-base guard reads this view.
+	splitGuardArgs map[string]any
 	// strictArgSchema, when non-nil, is set only at the ws/do
 	// strictDoArguments failure point in callToolInternal. It is an
 	// explicit per-call output signal: callers must not infer it by
@@ -30,11 +38,44 @@ type dispatchOptions struct {
 	strictArgSchema **wsdo.InputSchema
 }
 
+// splitGuardArguments returns the typed guard view when one was supplied
+// (ws/do static preflight), otherwise the dispatch arguments themselves.
+func (opts dispatchOptions) splitGuardArguments(fallback map[string]any) map[string]any {
+	if opts.splitGuardArgs != nil {
+		return opts.splitGuardArgs
+	}
+	return fallback
+}
+
+// splitGuardView returns the argument view the split-base guard reads. On
+// the direct and ws/call boundaries (a callInner re-entry carries no guard
+// view and is not doInner) a malformed non-string at an effective-omission
+// key is normalized for the guard only (splitBaseDirectGuardArguments); the
+// handler still sees the caller's exact arguments. ws/do runtime and
+// preflight views are returned untouched, preserving strict ws/do
+// validation and doUnknown deferral.
+func (opts dispatchOptions) splitGuardView(tool string, fallback map[string]any) map[string]any {
+	view := opts.splitGuardArguments(fallback)
+	if opts.doInner || opts.splitGuardArgs != nil {
+		return view
+	}
+	return splitBaseDirectGuardArguments(tool, view)
+}
+
 // preDispatchCheck never observes/registers a harness, asks for approval,
 // consumes burst budget, nudges a dashboard, or invokes a handler. The caller
 // supplies a cloned argument map because hosted key resolution may fill it.
 func (s *Server) preDispatchCheck(ctx context.Context, req request) response {
-	return s.callToolInternal(ctx, req, dispatchOptions{preflight: true, doInner: true, suppressPiggyback: true})
+	return s.preDispatchCheckWithGuard(ctx, req, nil)
+}
+
+// preDispatchCheckWithGuard is preDispatchCheck plus the typed split-base
+// guard view for ws/do static preflight. The guard view is carried
+// in-process through dispatchOptions and never enters req.Params, so a
+// doUnknown sentinel survives intact instead of being erased by JSON into
+// an empty object the guard would read as a malformed literal.
+func (s *Server) preDispatchCheckWithGuard(ctx context.Context, req request, guardArgs map[string]any) response {
+	return s.callToolInternal(ctx, req, dispatchOptions{preflight: true, doInner: true, suppressPiggyback: true, splitGuardArgs: guardArgs})
 }
 
 // callToolInternal is the single gate sequence for direct calls and ws/do's
@@ -127,6 +168,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 					return toolTextResponse(req.ID, "", err)
 				}
 				opts.callInner = true
+				// The guard view describes the outer envelope's arguments, not
+				// the inner call it re-enters with; never carry it across.
+				opts.splitGuardArgs = nil
 				return s.callToolInternal(ctx, request{ID: req.ID, Method: req.Method, Params: inner}, opts)
 			}
 			schemaOnly = true
@@ -172,6 +216,11 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		jsonFormat := schemaOnly || params.Name == "call" || wantsJSON(params.Arguments)
 		keyStr, _ := params.Arguments["session_key"].(string)
 		defer func() {
+			// A split-base refusal is surfaced verbatim: no piggyback
+			// badge or surface decoration may be appended to it.
+			if resp.splitBaseRefusal != "" {
+				return
+			}
 			if keyStr != "" {
 				resp = s.applyMailboxPiggyback(resp, keyStr, jsonFormat)
 			}
@@ -276,6 +325,16 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			if refusal != "" {
 				return errorResponse(req.ID, -32601, refusal)
 			}
+			// Split-base guard (6488 ordering): after the caller
+			// identity/access checks above, on the pre-rewrite
+			// caller/entry, before the sublead rewrite, dashboard/mailbox
+			// registration, companion approval, and the schemaOnly
+			// discovery return below. Unknown cwd fails open inside.
+			if !schemaOnly {
+				if text := s.splitBaseRefusalText(params.Name, opts.splitGuardView(params.Name, params.Arguments), callerKey, entry, true); text != "" {
+					return splitBaseRefusalResponse(req.ID, text)
+				}
+			}
 			// The same gate runs in ws/do preflight and runtime dispatch. Direct
 			// deletes keep their native per-call approval boundary.
 			if opts.doInner && entry.companionRole == CompanionRoleRigStudio && params.Name == studioFileDeleteTool {
@@ -302,8 +361,12 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 				onBoard["session_key"] = sublead.boardKey
 				params.Arguments = onBoard
 			}
-			if !opts.preflight && entry.isTopLevelLead() && entry.companionRole == "" {
+			if !opts.preflight && entry.isTopLevelLead() && entry.companionRole == "" && params.Name != "do" {
 				// Registers the session on the dashboard, or keeps it off.
+				// The outer ws/do call is excluded here: its registration
+				// is deferred to handleDo after a successful run, so a
+				// split-base refusal (static or runtime) leaves dashboard
+				// and mailbox registration untouched (6532).
 				s.dashboardTouch(keyStr, entry.root, false)
 				// A worktree/clone mailbox identity registers at the first
 				// call that carries a root: the ferrule login, or, for a
@@ -325,6 +388,15 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		}
 		if refusal := s.companionMarkerAllowsTool(sessionEntry{}, params.Name); refusal != "" {
 			return errorResponse(req.ID, -32601, refusal)
+		}
+		// Keyless split-base guard: only an authenticated/bound
+		// connection (FileWriteSession binding or hello cwd) can name
+		// the caller's bases here; an explicit unknown key fails open
+		// inside splitBaseRefusalText with no connection fallback.
+		if !schemaOnly {
+			if text := s.splitBaseRefusalText(params.Name, opts.splitGuardView(params.Name, params.Arguments), callerKey, caller, false); text != "" {
+				return splitBaseRefusalResponse(req.ID, text)
+			}
 		}
 	}
 

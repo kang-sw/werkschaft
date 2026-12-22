@@ -15,6 +15,7 @@ type sessionContext struct {
 	parent        string
 	root          string
 	companionRole string
+	cwd           string // recorded launch cwd; empty is unknown (fail-open)
 	hosted        bool
 	found         bool
 	transient     bool // cached activity inspection could not read the record
@@ -40,6 +41,7 @@ type sessionAccess struct {
 	root   string // already canonicalized by the caller, preserving its error order
 	scope  toolRole
 	parent string
+	cwd    string // launch cwd to record on mint modes; empty is unknown
 }
 
 // resolveSession is the shared adoption core. It deliberately owns no storage
@@ -55,11 +57,11 @@ func (s *Server) resolveSession(in sessionAccess) (sessionContext, error) {
 		// Existing identity-only mint consumers already supply the root and
 		// lineage. Preserve the store-only operation: no hosted probe, extra
 		// record read, or adoption normalization belongs to this path.
-		key, err := s.sessions.mint(in.root, in.scope, in.parent)
+		key, err := s.sessions.mintCwd(in.root, in.scope, in.parent, in.cwd)
 		if err != nil {
 			return sessionContext{}, err
 		}
-		return contextForEntry(key, sessionEntry{root: in.root, scope: in.scope, parent: in.parent}, true), nil
+		return contextForEntry(key, sessionEntry{root: in.root, scope: in.scope, parent: in.parent, cwd: storedHarnessCwd(in.cwd)}, true), nil
 	case sessionAccessIdentity:
 		entry, found := s.sessions.lookup(in.key)
 		return contextForEntry(in.key, entry, found), nil
@@ -94,7 +96,7 @@ func (s *Server) resolveSession(in sessionAccess) (sessionContext, error) {
 					return sessionContext{}, fmt.Errorf("session bootstrap: parent_session_key %q is not a known session key", in.parent)
 				}
 			}
-			key, err := s.sessions.mint(in.root, in.scope, in.parent)
+			key, err := s.sessions.mintCwd(in.root, in.scope, in.parent, in.cwd)
 			if err != nil {
 				return sessionContext{}, err
 			}
@@ -129,7 +131,7 @@ func (s *Server) resolveSession(in sessionAccess) (sessionContext, error) {
 			}
 		}
 	case sessionAccessMint:
-		key, err := s.sessions.mint(in.root, in.scope, in.parent)
+		key, err := s.sessions.mintCwd(in.root, in.scope, in.parent, in.cwd)
 		if err != nil {
 			return sessionContext{}, err
 		}
@@ -141,13 +143,13 @@ func (s *Server) resolveSession(in sessionAccess) (sessionContext, error) {
 	entry, found, transient := s.sessions.inspectAndTouch(in.key)
 	out.found, out.transient = found, transient
 	if found {
-		out.root, out.scope, out.parent, out.companionRole = entry.root, entry.scope, entry.parent, entry.companionRole
+		out.root, out.scope, out.parent, out.companionRole, out.cwd = entry.root, entry.scope, entry.parent, entry.companionRole, entry.cwd
 	}
 	return out, nil
 }
 
 func contextForEntry(key string, entry sessionEntry, found bool) sessionContext {
-	return sessionContext{key: key, root: entry.root, scope: entry.scope, parent: entry.parent, companionRole: entry.companionRole, found: found}
+	return sessionContext{key: key, root: entry.root, scope: entry.scope, parent: entry.parent, companionRole: entry.companionRole, cwd: entry.cwd, found: found}
 }
 
 // lookupSession adapts existing identity-only consumers to the shared resolver
@@ -164,7 +166,7 @@ func (s *Server) lookupSession(key string) (sessionEntry, bool) {
 }
 
 func (c sessionContext) entry() sessionEntry {
-	return sessionEntry{root: c.root, scope: c.scope, parent: c.parent, companionRole: c.companionRole}
+	return sessionEntry{root: c.root, scope: c.scope, parent: c.parent, companionRole: c.companionRole, cwd: c.cwd}
 }
 
 // intakeSession preserves the adapter-only cache and its bounded revocation.

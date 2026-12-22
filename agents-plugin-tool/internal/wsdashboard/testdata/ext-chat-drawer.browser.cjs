@@ -14,6 +14,9 @@ const viewport = { width: 1440, height: 1000 };
  await context.addCookies([{ name: 'ws_dashboard_localhost', value: cookie, url: base, httpOnly: true, sameSite: 'Strict' }]);
  const page = await context.newPage(), errors = [], requests = [], writes = [];
  page.on('pageerror', e => errors.push(e.message));
+ const consoleErrors = [];
+ // HTTP status notices come from the fixture's intentional error responses.
+ page.on('console', m => { if (m.type() === 'error' && !m.text().startsWith('Failed to load resource:')) consoleErrors.push(m.text()); });
  page.on('request', r => { requests.push(r.url()); if (r.method() !== 'GET') writes.push({ url: r.url(), body: r.postData() }); });
  let frame, reference, unknownStarted=false;
  const api = async (url, method = 'GET', body) => {
@@ -142,6 +145,13 @@ const viewport = { width: 1440, height: 1000 };
   assert.equal(await frame.evaluate(()=>window.__xss),undefined);
   assert.equal(requests.filter(u=>new URL(u).origin!==base).length,0,'no injected or direct upstream fetches');
   await pane.locator('.ec-new').waitFor();
+  const dates=pane.locator('.ec-date-sep');await dates.first().waitFor();
+  assert.equal(await dates.count(),1,'one local day yields one date separator');
+  const date=await dates.first().evaluate(n=>({text:n.textContent.trim(),first:n.parentElement.firstElementChild===n,position:getComputedStyle(n).position,rules:['::before','::after'].map(p=>{const s=getComputedStyle(n,p);return {height:s.height,color:s.backgroundColor};})}));
+  assert(date.text && !date.text.includes('Invalid Date'),date.text);
+  assert(date.first,'date separator precedes the first message');assert.equal(date.position,'static','date separator scrolls inline');
+  for(const rule of date.rules){assert.equal(rule.height,'1px');assert.notEqual(rule.color,'rgba(0, 0, 0, 0)');}
+  assert.deepEqual({errors,consoleErrors},{errors:[],consoleErrors:[]},'date separators render without console or page errors');
   assert.equal(await pane.locator('[data-message="thread"]').count(),0,'thread reply stays out of main timeline');
   assert.equal(await pane.locator('[data-message="quote"] > .ec-quote').count(),1,'quoted preview is inline');
   await (await btn(pane.locator('[data-message="root"]'), 'thread')).click();

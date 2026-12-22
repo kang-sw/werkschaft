@@ -195,14 +195,15 @@ func boardExplorerPrompt(system string) bool {
 type AgentPlaybookRenderer func(AgentCaller, AgentPlaybookRef, func(tier string) (harness string, err error)) (AgentPlaybook, error)
 
 func (r *Runner) ensureWorkerKey(rec Record) error {
+	cwd := distinctLaunchCwd(rec.Root, rec.Cwd)
 	if rec.PlaybookCredential == nil {
-		return r.opts.Keys.Ensure(rec.Root, rec.WSKey)
+		return ensureKeyWithLaunchCwd(r.opts.Keys, rec.Root, rec.WSKey, cwd)
 	}
 	keys, ok := r.opts.Keys.(PlaybookChildKeyStore)
 	if !ok {
 		return badRequest("%s: playbook key store unavailable", AgentSpawnPlaybookTool)
 	}
-	return keys.EnsurePlaybookChild(rec.Root, rec.WSKey, *rec.PlaybookCredential)
+	return ensurePlaybookChildWithLaunchCwd(keys, rec.Root, rec.WSKey, *rec.PlaybookCredential, cwd)
 }
 
 type agentPlaybookLaunch struct {

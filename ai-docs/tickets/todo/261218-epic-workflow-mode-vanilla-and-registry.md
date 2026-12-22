@@ -30,11 +30,11 @@ This epic delivers Phase 1 of the mode architecture:
 
 | Child | Status | Dependencies | Outcome |
 |---|---|---|---|
-| `261218-feat-workflow-mode-registry-and-scoped-config` | `todo` | none | Leaf `internal/wsflowmode` 7-slot registry, 4-tier `workflow.mode` key, Git-less plain-folder/project-scope fix, non-git auto-fallback |
-| `261218-feat-vanilla-mode-tool-hiding-slim-manual-and-context` | `todo` | `261218-feat-workflow-mode-registry-and-scoped-config` | Hide/block 30 SW tools across all 4 surfaces, ~12 KB slim vanilla lead manual with codified general rules, clean initial context |
-| `261218-feat-playbook-modes-metadata-shared-playbooks-and-edit-worker` | `todo` | `261218-feat-workflow-mode-registry-and-scoped-config` | Block-list YAML `modes:` frontmatter (T0, manifest regen), generalized shared playbooks, new `file-editor` playbook, additive `modes` on Tier Routing API |
-| `261218-feat-session-launch-mode-pin-and-forced-rotation-banner` | `todo` | `261218-feat-workflow-mode-registry-and-scoped-config`, `261218-feat-vanilla-mode-tool-hiding-slim-manual-and-context` | Pin launch mode per live session (T0 `Record` field), event-driven mismatch banner before `#qcbox`, dedicated forced-rotation compaction apply endpoint across all 4 harnesses + Werk |
-| `261218-feat-workflow-mode-page0-tutorial-hub-settings-and-tier-ui` | `todo` | `261218-feat-workflow-mode-registry-and-scoped-config`, `261218-feat-playbook-modes-metadata-shared-playbooks-and-edit-worker` | Approved Home Page 0 selector, Vanilla Tutorial Hub, non-git fallback badge, Settings `workflow.mode` 4-tier UI, shared Tier Routing mode filter chips + 11-locale i18n |
+| `261218-feat-workflow-mode-registry-and-scoped-config` | `done` | none | Leaf `internal/wsflowmode` 7-slot registry, 4-tier `workflow.mode` key, Git-less plain-folder/project-scope fix, non-git auto-fallback |
+| `261218-feat-vanilla-mode-tool-hiding-slim-manual-and-context` | `ready` | `261218-feat-workflow-mode-registry-and-scoped-config` | Hide/block 30 SW tools across all 4 surfaces, ~12 KB slim vanilla lead manual with codified general rules, clean initial context |
+| `261218-feat-playbook-modes-metadata-shared-playbooks-and-edit-worker` | `ready` | `261218-feat-workflow-mode-registry-and-scoped-config` | Block-list YAML `modes:` frontmatter (T0, manifest regen), generalized shared playbooks, new `file-editor` playbook, additive `modes` on Tier Routing API |
+| `261218-feat-session-launch-mode-pin-and-forced-rotation-banner` | `ready` | `261218-feat-workflow-mode-registry-and-scoped-config`, `261218-feat-vanilla-mode-tool-hiding-slim-manual-and-context` | Pin launch mode per live session (T0 `Record` field), event-driven mismatch banner before `#qcbox`, dedicated forced-rotation compaction apply endpoint across all 4 harnesses + Werk |
+| `261218-feat-workflow-mode-page0-tutorial-hub-settings-and-tier-ui` | `ready` | `261218-feat-workflow-mode-registry-and-scoped-config`, `261218-feat-playbook-modes-metadata-shared-playbooks-and-edit-worker`, `261218-feat-session-launch-mode-pin-and-forced-rotation-banner` | Approved Home Page 0 selector, Vanilla Tutorial Hub, non-git fallback badge, Settings `workflow.mode` 4-tier UI, shared Tier Routing mode filter chips + 11-locale i18n |
 
 ## Cross-Child Decisions
 

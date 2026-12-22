@@ -7,10 +7,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// A plain folder is a workspace root Git explicitly reports as no repository
-// (wsstate.PlainRoot). Sessions, notes, mailbox, delegation, and ticket
-// tracking work there; Git-only primitives answer plainUnsupportedError
-// instead of an opaque git failure.
+// A plain folder is a workspace root wsstate.PlainRoot confirms: Git
+// explicitly reports no repository, or Git is unavailable
+// (exec.ErrNotFound) and the bounded classifier clears it. Sessions,
+// notes, mailbox, delegation, and ticket tracking work there; Git-only
+// primitives answer plainUnsupportedError instead of an opaque git failure.
 
 // projectModePlain is the project_mode value workflow_manual and
 // workflow_state report for a plain-folder session. A Git root reports no

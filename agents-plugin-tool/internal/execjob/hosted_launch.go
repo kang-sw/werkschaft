@@ -88,7 +88,7 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 		return HostedView{}, errors.New("exec.locked: remote cwd must be inside session root")
 	}
 	if req.ReadOnly && !withinLaunchRoots(realRoot, realCwd, req.ExtraRoots) {
-		return HostedView{}, refuse("the resolved working directory %q is outside the worktree root %q", realCwd, realRoot)
+		return HostedView{}, refuse("the resolved working directory %q is outside the worktree root %q; %s", realCwd, realRoot, ExternalCwdGuidance(realRoot, realCwd))
 	}
 	// The program resolves before the approval, so the prompt names the
 	// binary that starts.
@@ -136,7 +136,7 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 				reach := req.CurrentReach()
 				if !withinLaunchRoots(realRoot, realCwd, reach.Roots) {
 					release()
-					return nil, errors.New("permission denied: the working directory is outside the session's current granted reach")
+					return nil, fmt.Errorf("permission denied: the working directory is outside the session's current granted reach; %s", ExternalCwdGuidance(realRoot, realCwd))
 				}
 				for _, program := range req.requestedPrograms {
 					if !ReadOnlyProgramAllowed(program) && !slices.Contains(reach.Programs, program) {
@@ -841,7 +841,7 @@ func ShellLaunch(owner, tool, root, cwdArg, line string, environ []string, overl
 func ShellLaunchReach(owner, tool, root, cwdArg, line string, environ []string, overlay map[string]string, reach Reach) (HostedLaunch, error) {
 	cwd, err := ResolveWorkingDirRoots(root, reach.Roots, cwdArg)
 	if err != nil {
-		return HostedLaunch{}, err
+		return HostedLaunch{}, WrapExternalCwd(err, root, cwdArg)
 	}
 	if strings.TrimSpace(line) == "" {
 		return HostedLaunch{}, errors.New(tool + ": cmd is required")

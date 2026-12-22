@@ -6,7 +6,7 @@ declare namespace ws {
      * @returnsGo wsagent.AgentSpawnResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Spawn within your authority. Completion by mail. Follow up with mailbox.send.
+     * @brief Done by mail; follow up via mailbox.send.
      */
     function spawn(args: {
       /**
@@ -14,19 +14,19 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Child's first message.
+       * First message.
        */
       prompt: string;
       /**
-       * See agent.tiers for role:size, bundles, <harness>.<size> or @lead.<size>. Bare sizes may fail.
+       * agent.tiers: role:size/bundles/<harness>.<size>/@lead.<size>. Bare may fail.
        */
       tier: string;
       /**
-       * Lead or forwarding worker only. At most your level.
+       * Lead or forwarding worker only; capped at yours.
        */
       authority: "read-only" | "workdir-write" | "full";
       /**
-       * Absolute or relative to the session's root (default). Excludes worktree.
+       * Absolute or relative to the session's root (default); root/key unchanged. Excludes worktree.
        */
       cwd?: string;
       /**
@@ -34,7 +34,7 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Display label in workflow.lang or prompt line.
+       * Display label (workflow.lang).
        */
       label?: string;
       /**
@@ -42,11 +42,11 @@ declare namespace ws {
        */
       system_prompt?: string;
       /**
-       * Append file (absolute or relative to session root). Excludes system_prompt.
+       * Append file (absolute or relative to the session's root). Excludes system_prompt.
        */
       system_prompt_path?: string;
       /**
-       * Acquired worktree as cwd/root with child key. Root-relative. Excludes cwd.
+       * Worktree as cwd/root with child key; relative to the session's root. Excludes cwd.
        */
       worktree?: string;
     }): Record<string, unknown>;
@@ -60,7 +60,7 @@ declare namespace ws {
      * @returnsGo wsagent.AgentSpawnResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Spawn in memory. Use playbook.render for subleads.
+     * @brief Subleads: playbook.render.
      */
     function spawn_playbook(args: {
       /**
@@ -72,7 +72,7 @@ declare namespace ws {
        */
       playbook: string;
       /**
-       * Child's first message.
+       * First message.
        */
       prompt: string;
       /**
@@ -80,7 +80,7 @@ declare namespace ws {
        */
       authority?: "read-only" | "workdir-write" | "full";
       /**
-       * Working directory, absolute or relative to the session's root. Excludes worktree.
+       * Working directory, absolute or relative to the session's root (default). Native cwd only; root/key unchanged. Split cwd: relative fs.* and omitted/relative local exec.* (incl. hold) refused; retry absolute. Excludes worktree.
        */
       cwd?: string;
       /**
@@ -88,11 +88,11 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Display label in workflow.lang or prompt line.
+       * Display label (workflow.lang).
        */
       label?: string;
       /**
-       * Acquired worktree as cwd+root, absolute or relative to the session's root. Excludes cwd.
+       * Acquired worktree as cwd+root, absolute or relative to the session's root; root/key rebind to it. Excludes cwd.
        */
       worktree?: string;
     }): Record<string, unknown>;
@@ -207,7 +207,7 @@ declare namespace ws {
      * [Deprecated] Requires a lead or forwarding worker. Use agent.spawn or agent.spawn_playbook instead. Launch children with ordered results. Collect holds group mail for joint delivery. Set timeout_sec for interactive children.
      * @returnsGo wsagent.AgentBatchResult
      * @tier 2
-     * @brief [Deprecated] Ordered batch with mail collection. Use agent.spawn or agent.spawn_playbook.
+     * @brief [Deprecated] Batch; collect mail. Use agent.spawn or agent.spawn_playbook.
      */
     function spawn_batch(args: {
       /**
@@ -272,7 +272,7 @@ declare namespace ws {
       session_key: string;
       /** Descendant address from agent.spawn or agent.list, including subtree rows. */
       address: string;
-      /** Absolute existing paths with read or write access.
+      /** Absolute existing paths; read admits external exec cwd, write required for fs.write/edit.
        * @maxItems 16
        */
       extra_paths?: Array<{ path: string; access: "read" | "write" }>;

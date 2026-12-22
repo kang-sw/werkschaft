@@ -810,6 +810,10 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 	opts.ConvHistoryAccess = hello.ConvHistoryAccess
 	opts.ExtChatAccess = slices.Clone(hello.ExtChatAccess)
 	opts.FileWrites = hello.FileWrites
+	// The daemon-accepted launcher cwd is this connection's launch fact
+	// for the split-base guard (a standalone launch from a repository
+	// subdirectory records no key cwd). It never becomes a tool argument.
+	opts.ConnectionCwd = hello.Cwd
 	opts.RecordExecLaunch = hello.RecordExecLaunch
 	opts.ApprovalStrategy = hello.ApprovalStrategy
 	return opts

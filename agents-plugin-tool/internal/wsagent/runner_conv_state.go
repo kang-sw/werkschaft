@@ -197,7 +197,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st.Error = appendDiagnostic(st.Error, c.unrequestedCmdWarn)
 	}
 	if c.rejoinKeyPending && checkKey {
-		if err := c.r.opts.LeadKeys.EnsureLead(c.rec.Root, c.rec.WSKey); err != nil {
+		if err := ensureLeadWithLaunchCwd(c.r.opts.LeadKeys, c.rec.Root, c.rec.WSKey, distinctLaunchCwd(c.rec.Root, c.rec.Cwd)); err != nil {
 			st.Error = appendDiagnostic(st.Error, "rejoin ws session key (advisory): "+err.Error())
 		} else {
 			c.rejoinKeyPending = false

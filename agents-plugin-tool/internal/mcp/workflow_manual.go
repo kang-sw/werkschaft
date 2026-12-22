@@ -579,7 +579,7 @@ func (s *Server) handleWorkflowState(id json.RawMessage, args map[string]any) re
 	if s.codeModeEnabledForKey(key) {
 		entry, found := s.lookupSession(key)
 		if !found {
-			entry = sessionEntry{root: rec.Root, scope: toolRole(rec.Scope), parent: rec.Parent}
+			entry = sessionEntry{root: rec.Root, scope: toolRole(rec.Scope), parent: rec.Parent, cwd: rec.HarnessCwd}
 		}
 		if !s.codeModeBypassEntry(entry) {
 			s.prepareCodeModeAuthority(key, entry)

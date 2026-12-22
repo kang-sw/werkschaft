@@ -94,6 +94,13 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 		}
 		parts = append(parts, key)
 	}
+	// Split-base notice: path-only classification, so it never probes for a
+	// .git entry at instruction time. Same-root sessions append nothing and
+	// keep byte-identical output; the silent/web-research return above has
+	// already bypassed this point unchanged.
+	if notice := cwdMismatchNotice(rec.Root, rec.workDir()); notice != "" {
+		parts = append(parts, notice)
+	}
 	if !rec.Lead && rec.Parent != nil && !strings.Contains(strings.Join(strings.Fields(system), " "), hostedAsyncWaitGuidance) {
 		parts = append(parts, hostedAsyncWaitGuidance)
 	}
