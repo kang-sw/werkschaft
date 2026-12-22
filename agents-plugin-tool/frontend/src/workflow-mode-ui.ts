@@ -314,6 +314,84 @@ export interface ActiveProjectInfo {
   session: string;
 }
 
+export interface WorkflowModeStateMessage {
+  wsShell: "workflow-mode-state";
+  target: string;
+  worktree: string;
+  session: string;
+  effectiveMode: string;
+  configuredMode: string;
+  sourceScope: string;
+  fallback: boolean;
+  fallbackReason: string;
+}
+
+export interface RenderWorkflowModeSummaryOptions {
+  snapshot: WorkflowModeSnapshot | null | undefined;
+  entry?: { value?: unknown; source_scope?: string } | null;
+  scope?: string;
+  scopeName?: (scope: string) => string;
+  t: TranslateFn;
+  doc?: Document;
+}
+
+export interface WorkspaceFallbackBadgeControllerOptions {
+  doc: Document;
+  getRailRoot: () => ParentNode | null;
+  getRoute: () => { pathname: string; rid: string };
+  getBaseWorkspace?: (doc: ParentNode) => Partial<ActiveProjectInfo> | null | undefined;
+  fetchSnapshot: (url: string) => Promise<WorkflowModeSnapshot | null>;
+  t: TranslateFn;
+  isHomeManaged?: (pathname: string, rid: string) => boolean;
+}
+
+export interface WorkspaceFallbackBadgeController {
+  sync: () => void;
+  onMessage: (msg: Partial<WorkflowModeStateMessage> | null | undefined, fromSettings?: boolean) => void;
+  onRouteChange: () => void;
+  onSettingsClosed: () => void;
+  onRailMutated: () => void;
+  invalidate: () => void;
+  dispose: () => void;
+}
+
+function readSectionTargetAndName(ws: Element | null): { target: string; name: string } {
+  if (!ws || typeof ws.querySelector !== "function") return { target: "", name: "" };
+  const proj = ws.querySelector('.wsbar [data-scope-entry="project"]') as HTMLElement | null;
+  const target = cleanStr(proj?.dataset?.settingsTarget);
+  const nm = ws.querySelector(".wsbar .nm");
+  const name = cleanStr(nm?.textContent);
+  return { target, name };
+}
+
+function readRowSessionGear(row: Element): HTMLElement | null {
+  if (typeof row.querySelectorAll !== "function") return null;
+  const gears = row.querySelectorAll('[data-scope-entry="session"]');
+  for (let i = 0; i < gears.length; i++) {
+    const candidate = gears[i] as HTMLElement;
+    if (typeof candidate.closest !== "function" || candidate.closest(".rs") === row) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function readWorktreeTarget(node: Element): string {
+  const rwt = typeof node.closest === "function" ? node.closest(".rwt") : null;
+  const repo = rwt && typeof rwt.querySelector === "function"
+    ? (rwt.querySelector('[data-scope-entry="repo"][data-settings-target]') as HTMLElement | null)
+    : null;
+  return cleanStr(repo?.dataset?.settingsTarget);
+}
+
+export function activeWorkspaceKey(
+  info: { target?: string; worktree?: string; session?: string } | null | undefined,
+): string {
+  const target = cleanStr(info?.target);
+  if (!target) return "";
+  return `${target}|${cleanStr(info?.worktree)}|${cleanStr(info?.session)}`;
+}
+
 export function resolveActiveProjectInfo(
   doc: ParentNode | null | undefined,
   base?: Partial<ActiveProjectInfo> | null,
@@ -322,39 +400,408 @@ export function resolveActiveProjectInfo(
     target: cleanStr(base?.target),
     name: cleanStr(base?.name),
     worktree: cleanStr(base?.worktree),
-    session: "",
+    session: cleanStr(base?.session),
   };
   if (!doc || typeof doc.querySelector !== "function") return info;
-  const row = doc.querySelector('.rail .rws .rs[data-active="1"]');
-  if (!row) return info;
 
-  let gear: HTMLElement | null = null;
-  if (typeof row.querySelectorAll === "function") {
-    const gears = row.querySelectorAll('[data-scope-entry="session"]');
-    for (let i = 0; i < gears.length; i++) {
-      const candidate = gears[i] as HTMLElement;
-      if (typeof candidate.closest !== "function" || candidate.closest(".rs") === row) {
-        gear = candidate;
-        break;
-      }
+  const row = doc.querySelector('.rail .rws .rs.cur, .rail .rws .rs[data-active="1"]');
+  if (row) {
+    const rowWs = typeof row.closest === "function" ? row.closest(".rws") : null;
+    const wsMeta = readSectionTargetAndName(rowWs);
+    if (info.target && wsMeta.target && wsMeta.target !== info.target) {
+      return info;
     }
-  }
-  const wt = cleanStr(gear?.dataset?.settingsWorktree);
-  const sess = cleanStr(gear?.dataset?.settingsTarget);
-  if (wt && sess) {
-    info.worktree = wt;
-    info.session = sess;
+    if (!info.target && wsMeta.target) info.target = wsMeta.target;
+    if (!info.name && wsMeta.name) info.name = wsMeta.name;
+
+    const gear = readRowSessionGear(row);
+    const wt = cleanStr(gear?.dataset?.settingsWorktree);
+    const sess = cleanStr(gear?.dataset?.settingsTarget);
+    if (wt && sess) {
+      info.worktree = wt;
+      info.session = sess;
+      return info;
+    }
+
+    info.session = "";
+    const repoWt = readWorktreeTarget(row);
+    if (repoWt) info.worktree = repoWt;
     return info;
   }
 
-  info.session = "";
-  const rwt = typeof row.closest === "function" ? row.closest(".rwt") : null;
-  const repo = rwt && typeof rwt.querySelector === "function"
-    ? (rwt.querySelector('[data-scope-entry="repo"][data-settings-target]') as HTMLElement | null)
-    : null;
-  const repoWt = cleanStr(repo?.dataset?.settingsTarget);
-  if (repoWt) info.worktree = repoWt;
+  const wtHead = doc.querySelector(".rail .rws .wthd.worktree-selected");
+  if (wtHead) {
+    const wtWs = typeof wtHead.closest === "function" ? wtHead.closest(".rws") : null;
+    const wsMeta = readSectionTargetAndName(wtWs);
+    if (info.target && wsMeta.target && wsMeta.target !== info.target) {
+      return info;
+    }
+    if (!info.target && wsMeta.target) info.target = wsMeta.target;
+    if (!info.name && wsMeta.name) info.name = wsMeta.name;
+    info.session = "";
+    const repoWt = readWorktreeTarget(wtHead);
+    if (repoWt) info.worktree = repoWt;
+  }
   return info;
+}
+
+export function resolveShellWorkspaceContext(
+  doc: ParentNode | null | undefined,
+  railRoot: ParentNode | null | undefined,
+  pathname: string,
+  rid: string,
+  base?: Partial<ActiveProjectInfo> | null,
+): ActiveProjectInfo {
+  const cleanPath = cleanStr(pathname) || "/";
+  const cleanRid = cleanStr(rid);
+  if (!railRoot || typeof railRoot.querySelector !== "function") {
+    return { target: "", name: "", worktree: "", session: "" };
+  }
+
+  if (cleanRid || cleanPath.startsWith("/s/")) {
+    let row: Element | null = null;
+    if (cleanRid) {
+      const safeRid = cleanRid.replace(/["\\]/g, "");
+      row = railRoot.querySelector(`.rws .rs[data-rid="${safeRid}"]`);
+    }
+    if (!row) {
+      row = railRoot.querySelector('.rws .rs.cur, .rws .rs[data-active="1"]');
+    }
+    if (!row) return { target: "", name: "", worktree: "", session: "" };
+    const ws = typeof row.closest === "function" ? row.closest(".rws") : null;
+    const wsMeta = readSectionTargetAndName(ws);
+    if (!wsMeta.target) return { target: "", name: "", worktree: "", session: "" };
+    const gear = readRowSessionGear(row);
+    const wt = cleanStr(gear?.dataset?.settingsWorktree);
+    const sess = cleanStr(gear?.dataset?.settingsTarget);
+    if (wt && sess) {
+      return { target: wsMeta.target, name: wsMeta.name, worktree: wt, session: sess };
+    }
+    return { target: wsMeta.target, name: wsMeta.name, worktree: readWorktreeTarget(row), session: "" };
+  }
+
+  if (cleanPath.startsWith("/w/")) {
+    const wtHead = railRoot.querySelector(".rws .wthd.worktree-selected");
+    if (!wtHead) return { target: "", name: "", worktree: "", session: "" };
+    const ws = typeof wtHead.closest === "function" ? wtHead.closest(".rws") : null;
+    const wsMeta = readSectionTargetAndName(ws);
+    if (!wsMeta.target) return { target: "", name: "", worktree: "", session: "" };
+    return { target: wsMeta.target, name: wsMeta.name, worktree: readWorktreeTarget(wtHead), session: "" };
+  }
+
+  if (cleanPath === "/") {
+    return resolveActiveProjectInfo(doc || railRoot, base);
+  }
+
+  return { target: "", name: "", worktree: "", session: "" };
+}
+
+export function mergeWorkflowModeSnapshot(
+  primary: WorkflowModeSnapshot | null | undefined,
+  projectSnap: WorkflowModeSnapshot | null | undefined,
+  hasPrimaryWorkspaceContext: boolean,
+): WorkflowModeSnapshot | null {
+  if (!primary) return projectSnap || null;
+  if (hasPrimaryWorkspaceContext || !projectSnap) return primary;
+  if (!projectSnap.workspace_workflow_mode) return primary;
+  return {
+    ...primary,
+    workspace_workflow_mode: projectSnap.workspace_workflow_mode,
+    modes: hasModeMetadata(primary) ? primary.modes : projectSnap.modes,
+  };
+}
+
+export function workflowModeStatePayload(
+  info: { target?: string; worktree?: string; session?: string } | null | undefined,
+  snapshot: WorkflowModeSnapshot | null | undefined,
+): WorkflowModeStateMessage | null {
+  const target = cleanStr(info?.target);
+  const ws = snapshot?.workspace_workflow_mode;
+  if (!target || !ws) return null;
+  return {
+    wsShell: "workflow-mode-state",
+    target,
+    worktree: cleanStr(info?.worktree),
+    session: cleanStr(info?.session),
+    effectiveMode: cleanStr(ws.effective_mode) || effectiveMode(snapshot),
+    configuredMode: cleanStr(ws.configured_mode),
+    sourceScope: cleanStr(ws.source_scope),
+    fallback: ws.fallback === true,
+    fallbackReason: cleanStr(ws.fallback_reason),
+  };
+}
+
+export function snapshotFromStateMessage(
+  msg: Partial<WorkflowModeStateMessage> | null | undefined,
+): WorkflowModeSnapshot | null {
+  if (!msg || !cleanStr(msg.target)) return null;
+  return {
+    workspace_workflow_mode: {
+      configured_mode: cleanStr(msg.configuredMode),
+      effective_mode: cleanStr(msg.effectiveMode) || DEFAULT_MODE,
+      source_scope: cleanStr(msg.sourceScope) || "builtin",
+      fallback: msg.fallback === true,
+      fallback_reason: cleanStr(msg.fallbackReason),
+    },
+  };
+}
+
+export function postWorkflowModeState(
+  win: Window | null | undefined,
+  info: { target?: string; worktree?: string; session?: string } | null | undefined,
+  snapshot: WorkflowModeSnapshot | null | undefined,
+): boolean {
+  const payload = workflowModeStatePayload(info, snapshot);
+  if (!payload || !win || !win.parent || win.parent === win) return false;
+  try {
+    win.parent.postMessage(payload, win.location.origin);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function renderWorkflowModeSummary(
+  options: RenderWorkflowModeSummaryOptions,
+): HTMLElement | null {
+  const { snapshot, entry, scopeName, t } = options;
+  if (!snapshot || (!hasModeMetadata(snapshot) && !snapshot.workspace_workflow_mode && !snapshot.global_workflow_mode)) {
+    return null;
+  }
+  const owner = options.doc || (typeof document !== "undefined" ? document : null);
+  if (!owner) return null;
+
+  const ws = snapshot.workspace_workflow_mode;
+  const glob = snapshot.global_workflow_mode;
+  const eff = effectiveMode(snapshot);
+  const configured = cleanStr(ws?.configured_mode) || cleanStr(glob?.configured_mode) || cleanStr(entry?.value) || eff;
+  const srcScope = cleanStr(ws?.source_scope) || cleanStr(glob?.source_scope) || cleanStr(entry?.source_scope) || "builtin";
+  const formatScope = (s: string): string => (typeof scopeName === "function" ? scopeName(s) : s);
+
+  const wrap = owner.createElement("div");
+  wrap.className = "workflow-mode-summary";
+  wrap.setAttribute("data-workflow-mode-summary", "1");
+
+  const pills = owner.createElement("div");
+  pills.className = "workflow-mode-pills";
+
+  const effPill = owner.createElement("span");
+  effPill.className = "workflow-mode-pill";
+  effPill.setAttribute("data-accent", modeAccent(eff));
+  effPill.setAttribute("data-workflow-mode-effective", eff);
+  effPill.textContent = translate(t, "js.settings.workflow_mode.effective", localizedModeTitle(snapshot, t, eff));
+  pills.appendChild(effPill);
+
+  const cfgPill = owner.createElement("span");
+  cfgPill.className = "workflow-mode-pill is-source";
+  cfgPill.setAttribute("data-workflow-mode-configured", configured);
+  cfgPill.setAttribute("data-workflow-mode-source", srcScope);
+  cfgPill.textContent = translate(
+    t,
+    "js.settings.workflow_mode.configured",
+    formatScope(srcScope),
+    localizedModeTitle(snapshot, t, configured),
+  );
+  pills.appendChild(cfgPill);
+
+  const fb = fallbackBadge(snapshot, t, owner);
+  if (fb) pills.appendChild(fb);
+  wrap.appendChild(pills);
+
+  if (fb) {
+    const note = owner.createElement("p");
+    note.className = "workflow-mode-fallback-note";
+    note.setAttribute("data-workflow-mode-fallback-note", "1");
+    note.textContent = translate(t, "js.workflow.mode.fallback_hint");
+    wrap.appendChild(note);
+  }
+
+  return wrap;
+}
+
+export function syncWorkspaceFallbackBadge(
+  railRoot: ParentNode | null | undefined,
+  activeTarget: string,
+  snapshot: WorkflowModeSnapshot | null | undefined,
+  t: TranslateFn,
+  doc?: Document,
+): boolean {
+  if (!railRoot || typeof railRoot.querySelectorAll !== "function") return false;
+  const owner = doc || (typeof document !== "undefined" ? document : null);
+  const wantTarget = cleanStr(activeTarget);
+  const wantFallback = Boolean(wantTarget && isPlainFolderFallback(snapshot));
+  const sections = railRoot.querySelectorAll(".rws");
+  let displayed = false;
+
+  for (let i = 0; i < sections.length; i++) {
+    const ws = sections[i];
+    if (!ws || typeof ws.querySelector !== "function") continue;
+    const bar = ws.querySelector(".wsbar");
+    if (!bar || typeof bar.querySelectorAll !== "function") continue;
+
+    const proj = bar.querySelector('[data-scope-entry="project"]') as HTMLElement | null;
+    const target = cleanStr(proj?.dataset?.settingsTarget);
+    const existing = bar.querySelectorAll("[data-workflow-mode-fallback]");
+    const match = wantFallback && target !== "" && target === wantTarget;
+
+    if (!match) {
+      for (let j = 0; j < existing.length; j++) existing[j]?.remove();
+      continue;
+    }
+
+    const expectedText = translate(t, "js.workflow.mode.fallback");
+    const expectedHint = translate(t, "js.workflow.mode.fallback_hint");
+    const first = existing[0];
+    if (
+      existing.length === 1 &&
+      first &&
+      first.getAttribute("data-workflow-mode-fallback") === NON_GIT_FALLBACK_REASON &&
+      first.textContent === expectedText &&
+      first.getAttribute("title") === expectedHint
+    ) {
+      displayed = true;
+      continue;
+    }
+
+    for (let j = 0; j < existing.length; j++) existing[j]?.remove();
+    const badge = fallbackBadge(snapshot, t, owner || undefined);
+    if (!badge) continue;
+    const anchor = bar.querySelector(".r-config-gear") || bar.querySelector(".ct");
+    if (anchor && anchor.parentNode === bar) {
+      bar.insertBefore(badge, anchor);
+    } else {
+      bar.appendChild(badge);
+    }
+    displayed = true;
+  }
+
+  return displayed;
+}
+
+const MAX_WORKSPACE_MODE_CACHE = 16;
+
+export function createWorkspaceFallbackBadgeController(
+  options: WorkspaceFallbackBadgeControllerOptions,
+): WorkspaceFallbackBadgeController {
+  const { doc, getRailRoot, getRoute, getBaseWorkspace, fetchSnapshot, t, isHomeManaged } = options;
+  const cache = new Map<string, WorkflowModeSnapshot>();
+  let inflightKey = "";
+  let fetchGen = 0;
+  let disposed = false;
+
+  function cacheSet(key: string, snap: WorkflowModeSnapshot): void {
+    cache.delete(key);
+    cache.set(key, snap);
+    while (cache.size > MAX_WORKSPACE_MODE_CACHE) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  }
+
+  function activeContext(): { info: ActiveProjectInfo; key: string; railRoot: ParentNode | null; pathname: string; rid: string } {
+    const railRoot = getRailRoot();
+    const route = getRoute();
+    const pathname = cleanStr(route?.pathname) || "/";
+    const rid = cleanStr(route?.rid);
+    const base = pathname === "/" && !rid && typeof getBaseWorkspace === "function"
+      ? getBaseWorkspace(doc)
+      : null;
+    const info = resolveShellWorkspaceContext(doc, railRoot, pathname, rid, base);
+    return { info, key: activeWorkspaceKey(info), railRoot, pathname, rid };
+  }
+
+  function shouldFetch(pathname: string, rid: string): boolean {
+    if (typeof isHomeManaged === "function") {
+      return !isHomeManaged(pathname, rid);
+    }
+    return !(pathname === "/" && !rid);
+  }
+
+  function sync(allowFetch: boolean): void {
+    if (disposed) return;
+    const { info, key, railRoot, pathname, rid } = activeContext();
+    if (!railRoot) return;
+    if (!key) {
+      syncWorkspaceFallbackBadge(railRoot, "", null, t, doc);
+      return;
+    }
+    const cached = cache.get(key);
+    if (cached) {
+      syncWorkspaceFallbackBadge(railRoot, info.target, cached, t, doc);
+      return;
+    }
+    // Always clear any stale badge from previous active workspace immediately.
+    syncWorkspaceFallbackBadge(railRoot, "", null, t, doc);
+    if (!allowFetch || !shouldFetch(pathname, rid)) return;
+    if (inflightKey === key) return;
+    const url = projectSnapshotUrl(info);
+    if (!url) return;
+    const gen = ++fetchGen;
+    inflightKey = key;
+    Promise.resolve(fetchSnapshot(url))
+      .then((snap) => {
+        if (disposed || gen !== fetchGen) return;
+        if (inflightKey === key) inflightKey = "";
+        if (!snap || !snap.workspace_workflow_mode) return;
+        cacheSet(key, snap);
+        const now = activeContext();
+        if (now.key === key && now.railRoot) {
+          syncWorkspaceFallbackBadge(now.railRoot, now.info.target, snap, t, doc);
+        }
+      })
+      .catch(() => {
+        if (gen === fetchGen && inflightKey === key) inflightKey = "";
+      });
+  }
+
+  return {
+    sync() {
+      sync(true);
+    },
+    onMessage(msg, fromSettings) {
+      if (disposed) return;
+      const snap = snapshotFromStateMessage(msg);
+      if (!snap || !msg) return;
+      const msgKey = activeWorkspaceKey({ target: msg.target, worktree: msg.worktree, session: msg.session });
+      if (!msgKey) return;
+      const now = activeContext();
+      if (fromSettings && msgKey === now.key) {
+        cache.clear();
+        fetchGen++;
+        inflightKey = "";
+      }
+      cacheSet(msgKey, snap);
+      if (msgKey === now.key) {
+        sync(false);
+      }
+    },
+    onRouteChange() {
+      fetchGen++;
+      inflightKey = "";
+      sync(true);
+    },
+    onSettingsClosed() {
+      cache.clear();
+      fetchGen++;
+      inflightKey = "";
+      sync(true);
+    },
+    onRailMutated() {
+      sync(true);
+    },
+    invalidate() {
+      cache.clear();
+      fetchGen++;
+      inflightKey = "";
+    },
+    dispose() {
+      disposed = true;
+      cache.clear();
+      fetchGen++;
+      inflightKey = "";
+    },
+  };
 }
 
 export function renderModeBar(options: RenderModeBarOptions): boolean {

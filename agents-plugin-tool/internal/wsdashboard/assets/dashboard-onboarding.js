@@ -62,9 +62,18 @@
   function postJson(url, body) {
     return api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
   }
-  function setConfig(key, value) {
-    return postJson("/api/config/set", { scope: "global", key: key, value: value });
+  function writeConfig(act, key, val, opts) {
+    opts = opts || {};
+    var scope = opts.scope || "global", body = { scope: scope, key: key };
+    if (act === "set") body.value = val;
+    if (scope === "project") {
+      body.target = opts.target || activeProjectInfo().target;
+      if (!body.target) return Promise.resolve({ ok: false, status: 404, data: null });
+    }
+    if (opts.selectors && Object.keys(opts.selectors).length) body.selectors = opts.selectors;
+    return postJson("/api/config/" + act, body);
   }
+  function setConfig(key, value) { return writeConfig("set", key, value); }
   function activeProjectInfo() {
     var pdoc = document, base = { target: "", name: "", worktree: "" }, W = wui();
     try { if (window.parent && window.parent !== window && window.parent.document) pdoc = window.parent.document; } catch (_) {}
@@ -81,30 +90,8 @@
     var m = window.WsWorkflowModeUI;
     return m && typeof m.renderPage0 === "function" ? m : null;
   }
-  function setConfigWith(key, value, opts) {
-    opts = opts || {};
-    var scope = opts.scope || "global";
-    var body = { scope: scope, key: key, value: value };
-    if (scope === "project") {
-      var target = opts.target || activeProjectInfo().target;
-      if (!target) return Promise.resolve({ ok: false, status: 404, data: null });
-      body.target = target;
-    }
-    if (opts.selectors && Object.keys(opts.selectors).length) body.selectors = opts.selectors;
-    return postJson("/api/config/set", body);
-  }
-  function resetConfig(key, opts) {
-    opts = opts || {};
-    var scope = opts.scope || "global";
-    var body = { scope: scope, key: key };
-    if (scope === "project") {
-      var target = opts.target || activeProjectInfo().target;
-      if (!target) return Promise.resolve({ ok: false, status: 404, data: null });
-      body.target = target;
-    }
-    if (opts.selectors && Object.keys(opts.selectors).length) body.selectors = opts.selectors;
-    return postJson("/api/config/reset", body);
-  }
+  function setConfigWith(key, value, opts) { return writeConfig("set", key, value, opts); }
+  function resetConfig(key, opts) { return writeConfig("reset", key, null, opts); }
   function entryOf(snapshot, key, harness) {
     var list = snapshot && Array.isArray(snapshot.entries) ? snapshot.entries : [];
     var fallback = null;
@@ -361,7 +348,9 @@
         var p = api(url).then(function (r) {
           if (token !== self.token || self.stopped || gen !== self.modeGen || self.projSnapPromise !== p) return null;
           var snap = r.ok && r.data && (Array.isArray(r.data.entries) || r.data.workspace_workflow_mode) ? r.data : null;
-          self.state.projectSnapshot = snap; return snap;
+          self.state.projectSnapshot = snap;
+          if (snap && W && W.postWorkflowModeState) W.postWorkflowModeState(window, info, snap);
+          return snap;
         });
         this.projSnapPromise = p;
       }
@@ -404,6 +393,7 @@
   };
   P.revalidate = function () {
     if (this.stopped || this.checking || this.savingMode || !this.landing) return Promise.resolve();
+    if (this.view === "loading") return this.load(this.token);
     var self = this, token = this.token, gen = this.modeGen;
     this.checking = true; this.clearSnaps();
     var snapP = this.snapshot(), projP = this.projectSnapshot();
@@ -416,6 +406,7 @@
   };
   P.settingsClosed = function () {
     if (this.stopped || this.savingMode || !this.landing) return;
+    if (this.view === "loading") return this.load(this.token);
     var self = this, token = this.token, gen = this.modeGen, H = NS.harness;
     this.clearSnaps();
     var snapP = this.snapshot(), projP = this.projectSnapshot();

@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  activeWorkspaceKey,
   chapterLabelKey,
+  createWorkspaceFallbackBadgeController,
   effectiveMode,
   fallbackBadge,
   globalConfiguredMode,
@@ -11,16 +13,22 @@ import {
   isNonSWCopy,
   isPlainFolderFallback,
   localizedModeTitle,
+  mergeWorkflowModeSnapshot,
   modeAccent,
   modeMetaById,
   modeSignature,
   projectSnapshotUrl,
   renderModeBar,
   renderPage0,
+  renderWorkflowModeSummary,
   resolveActiveProjectInfo,
+  resolveShellWorkspaceContext,
   shouldShowPage0,
+  snapshotFromStateMessage,
   sortedModes,
+  syncWorkspaceFallbackBadge,
   visibleTutorialChapters,
+  workflowModeStatePayload,
   type WorkflowModeSnapshot,
 } from "./workflow-mode-ui.ts";
 
@@ -476,4 +484,362 @@ test("resolveActiveProjectInfo picks active row live session gear and avoids sta
     resolveActiveProjectInfo(staleDoc, { target: "ws-1", name: "Repo", worktree: "wt-1", session: "stale-should-clear" }),
     { target: "ws-1", name: "Repo", worktree: "wt-2", session: "" },
   );
+
+  // Foreign .rws active row must not mix another workspace's worktree/session into an explicit base target.
+  const foreignProjGear: MockEl = { dataset: { settingsTarget: "ws-other" } };
+  const foreignWs: MockEl = { querySelector: (sel) => (sel.includes("project") ? foreignProjGear : null) };
+  const foreignRow: MockEl = {
+    closest: (sel) => (sel === ".rws" ? foreignWs : null),
+    querySelectorAll: () => [{ dataset: { settingsWorktree: "wt-other", settingsTarget: "sess-other" }, closest: () => foreignRow }],
+  };
+  const foreignDoc = { querySelector: () => foreignRow } as unknown as ParentNode;
+  assert.deepEqual(
+    resolveActiveProjectInfo(foreignDoc, { target: "ws-1", name: "Alpha", worktree: "" }),
+    { target: "ws-1", name: "Alpha", worktree: "", session: "" },
+  );
+
+  // Selected worktree header (.wthd.worktree-selected) resolves worktree when no session row is active.
+  const wtProjGear: MockEl = { dataset: { settingsTarget: "ws-2" } };
+  const wtWs: MockEl = { querySelector: (sel) => (sel.includes("project") ? wtProjGear : null) };
+  const wtRepoGear: MockEl = { dataset: { settingsTarget: "wt-selected" } };
+  const wtRwt: MockEl = { querySelector: () => wtRepoGear };
+  const wtHead: MockEl = {
+    closest: (sel) => (sel === ".rws" ? wtWs : sel === ".rwt" ? wtRwt : null),
+  };
+  const wtDoc = {
+    querySelector: (sel: string) => (sel.includes("worktree-selected") ? wtHead : null),
+  } as unknown as ParentNode;
+  assert.deepEqual(
+    resolveActiveProjectInfo(wtDoc, null),
+    { target: "ws-2", name: "", worktree: "wt-selected", session: "" },
+  );
+});
+
+test("mergeWorkflowModeSnapshot and renderWorkflowModeSummary distinguish configured, effective, builtin source, and fallback", () => {
+  const doc = new FakeDoc();
+  const globalSnap: WorkflowModeSnapshot = {
+    global_workflow_mode: { configured_mode: "wsflow", source_scope: "builtin" },
+    modes: SAMPLE_MODES,
+  };
+  const plainProjSnap: WorkflowModeSnapshot = {
+    workspace_workflow_mode: {
+      configured_mode: "wsflow",
+      effective_mode: "vanilla",
+      source_scope: "builtin",
+      fallback: true,
+      fallback_reason: "non_git_workspace",
+    },
+    modes: SAMPLE_MODES,
+  };
+
+  // Global without worktree overlays verified plain-folder project snapshot; primary with workspace context keeps its own.
+  const merged = mergeWorkflowModeSnapshot(globalSnap, plainProjSnap, false);
+  assert.equal(isPlainFolderFallback(merged), true);
+  assert.equal(effectiveMode(merged), "vanilla");
+  assert.equal(mergeWorkflowModeSnapshot(globalSnap, plainProjSnap, true), globalSnap);
+
+  const tArgs = (key: string, ...args: unknown[]) => (args.length ? `${key}:${args.join("|")}` : `T:${key}`);
+  const summary = renderWorkflowModeSummary({
+    snapshot: merged,
+    entry: { value: "wsflow", source_scope: "builtin" },
+    scope: "global",
+    scopeName: (s) => (s === "builtin" ? "Built-in" : s),
+    t: tArgs,
+    doc: doc as unknown as Document,
+  }) as unknown as FakeNode;
+  assert.ok(summary);
+  assert.equal(summary.getAttribute("data-workflow-mode-summary"), "1");
+  const eff = summary.findAttr("data-workflow-mode-effective", "vanilla")[0];
+  assert.ok(eff);
+  assert.equal(eff.getAttribute("data-accent"), "ok");
+  assert.match(eff.textContent, /js\.workflow\.mode\.vanilla\.title/);
+  const cfg = summary.findAttr("data-workflow-mode-configured", "wsflow")[0];
+  assert.ok(cfg);
+  assert.equal(cfg.getAttribute("data-workflow-mode-source"), "builtin");
+  assert.match(cfg.textContent, /Built-in/);
+  assert.equal(summary.findAttr("data-workflow-mode-fallback", "non_git_workspace").length, 1);
+  assert.equal(summary.findAttr("data-workflow-mode-fallback-note", "1").length, 1);
+
+  // Explicit vanilla override has no fallback badge or fallback note.
+  const explicitSnap: WorkflowModeSnapshot = {
+    workspace_workflow_mode: {
+      configured_mode: "vanilla",
+      effective_mode: "vanilla",
+      source_scope: "project",
+      fallback: false,
+      fallback_reason: "",
+    },
+    modes: SAMPLE_MODES,
+  };
+  const cleanSummary = renderWorkflowModeSummary({
+    snapshot: explicitSnap,
+    entry: { value: "vanilla", source_scope: "project" },
+    scope: "project",
+    scopeName: (s) => s.toUpperCase(),
+    t,
+    doc: doc as unknown as Document,
+  }) as unknown as FakeNode;
+  assert.ok(cleanSummary);
+  assert.equal(cleanSummary.findAttr("data-workflow-mode-fallback").length, 0);
+  assert.equal(cleanSummary.findAttr("data-workflow-mode-fallback-note").length, 0);
+  assert.equal(cleanSummary.findAttr("data-workflow-mode-source", "project").length, 1);
+  assert.equal(renderWorkflowModeSummary({ snapshot: null, t, doc: doc as unknown as Document }), null);
+});
+
+test("syncWorkspaceFallbackBadge and controller manage active .wsbar badge lifecycle without per-workspace scans", async () => {
+  type MiniEl = {
+    tagName: string;
+    className: string;
+    dataset: Record<string, string>;
+    attrs: Map<string, string>;
+    children: MiniEl[];
+    parentNode: MiniEl | null;
+    textContent: string;
+    getAttribute(k: string): string | null;
+    setAttribute(k: string, v: string): void;
+    appendChild(c: MiniEl): MiniEl;
+    insertBefore(c: MiniEl, ref: MiniEl | null): MiniEl;
+    remove(): void;
+    closest(sel: string): MiniEl | null;
+    querySelector(sel: string): MiniEl | null;
+    querySelectorAll(sel: string): MiniEl[];
+  };
+
+  function makeEl(tag: string, cls = "", dataset: Record<string, string> = {}, attrs: Record<string, string> = {}): MiniEl {
+    const node: MiniEl = {
+      tagName: tag.toUpperCase(),
+      className: cls,
+      dataset: { ...dataset },
+      attrs: new Map(Object.entries(attrs)),
+      children: [],
+      parentNode: null,
+      textContent: "",
+      getAttribute(k) { return node.attrs.get(k) ?? null; },
+      setAttribute(k, v) { node.attrs.set(k, v); },
+      appendChild(c) {
+        c.parentNode = node;
+        node.children.push(c);
+        return c;
+      },
+      insertBefore(c, ref) {
+        const idx = ref ? node.children.indexOf(ref) : -1;
+        c.parentNode = node;
+        if (idx >= 0) node.children.splice(idx, 0, c);
+        else node.children.push(c);
+        return c;
+      },
+      remove() {
+        if (!node.parentNode) return;
+        const idx = node.parentNode.children.indexOf(node);
+        if (idx >= 0) node.parentNode.children.splice(idx, 1);
+        node.parentNode = null;
+      },
+      closest(sel) {
+        let cur: MiniEl | null = node;
+        while (cur) {
+          if (matchesSimple(cur, sel)) return cur;
+          cur = cur.parentNode;
+        }
+        return null;
+      },
+      querySelector(sel) { return node.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const out: MiniEl[] = [];
+        const parts = sel.split(",").map((s) => s.trim()).filter(Boolean);
+        const walk = (n: MiniEl) => {
+          for (const ch of n.children) {
+            if (parts.some((p) => matchesDesc(ch, p))) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(node);
+        return out;
+      },
+    };
+    return node;
+  }
+
+  function matchesSimple(n: MiniEl, sel: string): boolean {
+    const classes = n.className.split(/\s+/).filter(Boolean);
+    const tokenRe = /(\.[a-z0-9_-]+|\[[^[\]]+\])/gi;
+    const tokens = sel.match(tokenRe) || [];
+    if (tokens.length === 0) return false;
+    return tokens.every((tok) => {
+      if (tok.startsWith(".")) return classes.includes(tok.slice(1));
+      const m = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(tok);
+      if (!m || !m[1]) return false;
+      const attr = m[1];
+      const val = attr.startsWith("data-")
+        ? (n.attrs.get(attr) ?? n.dataset[attr.slice(5).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())])
+        : n.attrs.get(attr);
+      return m[2] === undefined ? val !== undefined && val !== null : val === m[2];
+    });
+  }
+
+  function matchesDesc(n: MiniEl, path: string): boolean {
+    const segs = path.trim().split(/\s+/);
+    const last = segs[segs.length - 1];
+    if (!last || !matchesSimple(n, last)) return false;
+    let cur = n.parentNode;
+    for (let i = segs.length - 2; i >= 0; i--) {
+      const want = segs[i];
+      while (cur && (!want || !matchesSimple(cur, want))) cur = cur.parentNode;
+      if (!cur) return false;
+      cur = cur.parentNode;
+    }
+    return true;
+  }
+
+  function buildRail(opts: { activeRid?: string; plainFirst?: boolean } = {}) {
+    const root = makeEl("div", "rail");
+    const makeWs = (target: string, name: string, rid: string, wt: string, hasRgit: boolean) => {
+      const ws = makeEl("div", "rws");
+      const bar = ws.appendChild(makeEl("div", "wsbar"));
+      const tog = bar.appendChild(makeEl("button", "wstog"));
+      const nm = tog.appendChild(makeEl("span", "nm"));
+      nm.textContent = name;
+      if (hasRgit) bar.appendChild(makeEl("button", "rgit"));
+      bar.appendChild(makeEl("button", "r-config-gear", { scopeEntry: "project", settingsTarget: target }));
+      bar.appendChild(makeEl("span", "ct"));
+      const body = ws.appendChild(makeEl("div", "wsbody"));
+      const rwt = body.appendChild(makeEl("div", "rwt"));
+      if (wt) rwt.appendChild(makeEl("button", "r-config-gear", { scopeEntry: "repo", settingsTarget: wt }));
+      const row = rwt.appendChild(makeEl("div", opts.activeRid === rid ? "rs cur" : "rs", {}, { "data-rid": rid }));
+      if (wt) row.appendChild(makeEl("button", "r-config-gear", { scopeEntry: "session", settingsTarget: rid, settingsWorktree: wt }));
+      return { ws, bar, row };
+    };
+    const wsPlain = makeWs("ws-plain", "Plain", "r-plain", "", true);
+    const wsGit = makeWs("ws-git", "Repo", "r-git", "wt-git", false);
+    if (opts.plainFirst === false) {
+      root.appendChild(wsGit.ws);
+      root.appendChild(wsPlain.ws);
+    } else {
+      root.appendChild(wsPlain.ws);
+      root.appendChild(wsGit.ws);
+    }
+    return { root, wsPlain, wsGit };
+  }
+
+  const fakeDoc = { createElement: (tag: string) => makeEl(tag) } as unknown as Document;
+  const plainFallbackSnap: WorkflowModeSnapshot = {
+    workspace_workflow_mode: {
+      configured_mode: "wsflow",
+      effective_mode: "vanilla",
+      source_scope: "builtin",
+      fallback: true,
+      fallback_reason: "non_git_workspace",
+    },
+    modes: SAMPLE_MODES,
+  };
+  const plainExplicitSnap: WorkflowModeSnapshot = {
+    workspace_workflow_mode: {
+      configured_mode: "vanilla",
+      effective_mode: "vanilla",
+      source_scope: "global",
+      fallback: false,
+      fallback_reason: "",
+    },
+    modes: SAMPLE_MODES,
+  };
+  const gitSnap: WorkflowModeSnapshot = {
+    workspace_workflow_mode: {
+      configured_mode: "wsflow",
+      effective_mode: "wsflow",
+      source_scope: "builtin",
+      fallback: false,
+      fallback_reason: "",
+    },
+    modes: SAMPLE_MODES,
+  };
+
+  // Direct sync places badge immediately before .r-config-gear (keeping [gear][ct] adjacent) and never adds on non-active workspace.
+  const rail0 = buildRail({ activeRid: "" });
+  assert.equal(syncWorkspaceFallbackBadge(rail0.root as unknown as ParentNode, "ws-plain", plainFallbackSnap, t, fakeDoc), true);
+  const plainClasses = rail0.wsPlain.bar.children.map((c) => c.className);
+  assert.deepEqual(plainClasses, ["wstog", "rgit", "workflow-mode-fallback", "r-config-gear", "ct"]);
+  assert.equal(rail0.wsGit.bar.querySelectorAll("[data-workflow-mode-fallback]").length, 0);
+
+  // Payload & round-trip helper
+  const msg = workflowModeStatePayload({ target: "ws-plain", worktree: "", session: "" }, plainFallbackSnap);
+  assert.ok(msg);
+  assert.equal(activeWorkspaceKey(msg), "ws-plain||");
+  assert.equal(isPlainFolderFallback(snapshotFromStateMessage(msg)), true);
+
+  // Full controller lifecycle
+  let rail = buildRail({ activeRid: "" });
+  let route = { pathname: "/", rid: "" };
+  const fetches: string[] = [];
+  let nextPlainSnap: WorkflowModeSnapshot = plainFallbackSnap;
+
+  const ctrl = createWorkspaceFallbackBadgeController({
+    doc: fakeDoc,
+    getRailRoot: () => rail.root as unknown as ParentNode,
+    getRoute: () => route,
+    getBaseWorkspace: () => ({ target: "ws-plain", name: "Plain", worktree: "" }),
+    fetchSnapshot: async (url) => {
+      fetches.push(url);
+      if (url.includes("target=ws-plain")) return nextPlainSnap;
+      if (url.includes("target=ws-git")) return gitSnap;
+      return null;
+    },
+    t,
+  });
+
+  // 1. On Home (/), controller does NOT scan or fetch; relies on Home's verified push (never infers from .rgit).
+  ctrl.sync();
+  assert.equal(fetches.length, 0);
+  assert.equal(rail.wsPlain.bar.querySelectorAll("[data-workflow-mode-fallback]").length, 0);
+
+  // Home pushes verified plain-folder snapshot -> badge appears on ws-plain only.
+  ctrl.onMessage(msg, false);
+  assert.equal(rail.wsPlain.bar.querySelectorAll("[data-workflow-mode-fallback]").length, 1);
+  assert.equal(rail.wsGit.bar.querySelectorAll("[data-workflow-mode-fallback]").length, 0);
+
+  // 2. Rail DOM replacement preserves verified badge on active workspace with zero extra fetches.
+  rail = buildRail({ activeRid: "" });
+  ctrl.onRailMutated();
+  assert.equal(fetches.length, 0);
+  assert.equal(rail.wsPlain.bar.querySelectorAll("[data-workflow-mode-fallback]").length, 1);
+
+  // 3. Context switch to Git session (/s/r-git) clears stale badge immediately and fetches ONE snapshot with exact worktree+session.
+  route = { pathname: "/s/r-git", rid: "r-git" };
+  rail = buildRail({ activeRid: "r-git" });
+  ctrl.onRouteChange();
+  assert.equal(rail.wsPlain.bar.querySelectorAll("[data-workflow-mode-fallback]").length, 0);
+  assert.deepEqual(fetches, ["/api/config/snapshot?scope=project&target=ws-git&worktree=wt-git&session=r-git"]);
+  await Promise.resolve();
+  assert.equal(rail.wsGit.bar.querySelectorAll("[data-workflow-mode-fallback]").length, 0);
+
+  // 4. Context switch to plain-folder session (/s/r-plain) reuses verified Home cache with zero extra fetch!
+  route = { pathname: "/s/r-plain", rid: "r-plain" };
+  rail = buildRail({ activeRid: "r-plain" });
+  ctrl.onRouteChange();
+  assert.equal(fetches.length, 1, "reuses verified Home snapshot for ws-plain without refetch");
+  assert.equal(rail.wsPlain.bar.querySelectorAll("[data-workflow-mode-fallback]").length, 1);
+
+  // 5. Foreign Settings load (ws-git) does NOT clobber active ws-plain badge.
+  ctrl.onMessage(workflowModeStatePayload({ target: "ws-git", worktree: "wt-git", session: "r-git" }, gitSnap), true);
+  assert.equal(rail.wsPlain.bar.querySelectorAll("[data-workflow-mode-fallback]").length, 1);
+
+  // 6. Matching Settings write switches ws-plain to explicit vanilla (fallback=false) -> badge clears immediately.
+  ctrl.onMessage(workflowModeStatePayload({ target: "ws-plain", worktree: "", session: "" }, plainExplicitSnap), true);
+  assert.equal(rail.wsPlain.bar.querySelectorAll("[data-workflow-mode-fallback]").length, 0);
+
+  // 7. Closing Settings invalidates cache and re-verifies active workspace once with exact URL.
+  nextPlainSnap = plainFallbackSnap;
+  ctrl.onSettingsClosed();
+  assert.equal(fetches.length, 2);
+  assert.equal(fetches[1], "/api/config/snapshot?scope=project&target=ws-plain");
+  await Promise.resolve();
+  assert.equal(rail.wsPlain.bar.querySelectorAll("[data-workflow-mode-fallback]").length, 1);
+
+  // 8. Unlisted session clears badge and makes zero requests.
+  route = { pathname: "/s/r-missing", rid: "r-missing" };
+  rail = buildRail({ activeRid: "" });
+  assert.equal(resolveShellWorkspaceContext(fakeDoc, rail.root as unknown as ParentNode, route.pathname, route.rid).target, "");
+  ctrl.onRouteChange();
+  assert.equal(fetches.length, 2);
+  assert.equal(rail.wsPlain.bar.querySelectorAll("[data-workflow-mode-fallback]").length, 0);
+
+  ctrl.dispose();
 });

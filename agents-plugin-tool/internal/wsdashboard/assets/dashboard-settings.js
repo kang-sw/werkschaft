@@ -75,7 +75,7 @@ var wsSettingsChoiceLabels = {
     requestedSection = "voice";
     requestedProvider = "";
   }
-  var snapshot = null, failure = "", activeSection = sections.includes(requestedSection) ? requestedSection : "account";
+  var snapshot = null, projectWorkflowSnapshot = null, projectWorkflowInfo = null, failure = "", activeSection = sections.includes(requestedSection) ? requestedSection : "account";
   var adapterTouched = false;
   var adapter = "claude", filter = "all", focusedTierProvider = "";
   var compactionRole = "lead";
@@ -417,6 +417,9 @@ var wsSettingsChoiceLabels = {
   }
   function selectedWorkspaceInfo() {
     var target = selection.scope === "project" ? selection.target : rememberedProject();
+    if (!window.WsShell || typeof window.WsShell.railWorkspaceInfo !== "function") {
+      return {target: target || "", name: "", worktree: selection.context.worktree || ""};
+    }
     return window.WsShell.railWorkspaceInfo(window.parent.document, target, selection.context.worktree);
   }
   function workspaceName() { return selectedWorkspaceInfo().name; }
@@ -424,6 +427,72 @@ var wsSettingsChoiceLabels = {
   function transferProjectInfo() {
     var info = selectedWorkspaceInfo();
     return info.target ? info : window.WsShell.railActiveWorkspace(window.parent.document);
+  }
+  function hasPrimaryWorkspaceContext() {
+    return scope === "project" || Boolean(selection && selection.context && selection.context.worktree);
+  }
+  function workflowContextInfo() {
+    var base = {target: selection.scope === "project" ? selection.target : "", name: "", worktree: selection.context && selection.context.worktree || ""};
+    if (window.WsShell && typeof window.WsShell.railWorkspaceInfo === "function" && typeof window.WsShell.railActiveWorkspace === "function") {
+      try { base = transferProjectInfo() || base; } catch (_) {}
+    }
+    var pdoc = null;
+    try { pdoc = window.parent && window.parent.document; } catch (_) {}
+    var W = window.WsWorkflowModeUI;
+    var info = W && typeof W.resolveActiveProjectInfo === "function"
+      ? W.resolveActiveProjectInfo(pdoc, base)
+      : {target: base.target || "", name: base.name || "", worktree: base.worktree || "", session: ""};
+    if (selection && selection.context && selection.context.worktree) {
+      info.worktree = selection.context.worktree;
+      info.session = selection.context.session || "";
+    }
+    return info;
+  }
+  function effectiveWorkflowSnapshot() {
+    var W = window.WsWorkflowModeUI;
+    if (W && typeof W.mergeWorkflowModeSnapshot === "function") {
+      return W.mergeWorkflowModeSnapshot(snapshot, projectWorkflowSnapshot, hasPrimaryWorkspaceContext());
+    }
+    return snapshot;
+  }
+  function publishWorkflowModeState() {
+    var W = window.WsWorkflowModeUI;
+    if (!W || typeof W.postWorkflowModeState !== "function") return;
+    W.postWorkflowModeState(window, projectWorkflowInfo || workflowContextInfo(), effectiveWorkflowSnapshot());
+  }
+  function projectWorkflowRequestUrl(info) {
+    if (hasPrimaryWorkspaceContext()) return "";
+    var W = window.WsWorkflowModeUI;
+    return W && typeof W.projectSnapshotUrl === "function" ? W.projectSnapshotUrl(info) : "";
+  }
+  async function loadProjectWorkflowSnapshot(preflightInfo, preflightUrl) {
+    var info = preflightInfo || workflowContextInfo();
+    projectWorkflowInfo = info;
+    var url = preflightUrl !== undefined ? preflightUrl : projectWorkflowRequestUrl(info);
+    if (!url) {
+      projectWorkflowSnapshot = null;
+      return null;
+    }
+    try {
+      var loaded = await request(url);
+      projectWorkflowSnapshot = loaded && (Array.isArray(loaded.entries) || loaded.workspace_workflow_mode) ? loaded : null;
+    } catch (_) {
+      projectWorkflowSnapshot = null;
+    }
+    return projectWorkflowSnapshot;
+  }
+  async function refreshWorkflowModeSnapshot() {
+    var primaryP = request("/api/config/snapshot" + (query.size ? "?" + query.toString() : ""));
+    var projP = hasPrimaryWorkspaceContext() ? Promise.resolve(null) : loadProjectWorkflowSnapshot();
+    var results = await Promise.all([primaryP, projP]);
+    var loaded = results[0];
+    if (snapshot && loaded) {
+      if ("global_workflow_mode" in loaded) snapshot.global_workflow_mode = loaded.global_workflow_mode;
+      if ("workspace_workflow_mode" in loaded) snapshot.workspace_workflow_mode = loaded.workspace_workflow_mode;
+      if ("modes" in loaded) snapshot.modes = loaded.modes;
+    }
+    publishWorkflowModeState();
+    return effectiveWorkflowSnapshot();
   }
   function scopeHref(name) {
     if (name === "synced") return "";
@@ -536,6 +605,9 @@ var wsSettingsChoiceLabels = {
   function sectionName(name) { return tr(sectionLabels[name]); }
 
   function shownValue(value, key) {
+    if (key === "workflow.mode" && typeof value === "string" && window.WsWorkflowModeUI && typeof window.WsWorkflowModeUI.localizedModeTitle === "function") {
+      return window.WsWorkflowModeUI.localizedModeTitle(effectiveWorkflowSnapshot(), tr, value);
+    }
     var choiceKey = key && typeof value === "string" && wsSettingsChoiceLabels[key] && wsSettingsChoiceLabels[key][value];
     if (key === "dashboard.companion_stage_scene") choiceKey = window.WsSettingsCompanion?.stageSceneLabels?.[value];
     if (key === "dashboard.companion_stage_scene_quality") choiceKey = window.WsSettingsCompanion?.stageSceneQualityLabels?.[value];
@@ -591,6 +663,8 @@ var wsSettingsChoiceLabels = {
     view, search, catalog, content, buckets, warnings, openLayers, extension, preferences,
     adapters, scopes, filterLabels, sectionNotes,
     getScope: () => scope, getSelection: () => selection, getSnapshot: () => snapshot,
+    getEffectiveWorkflowSnapshot: () => effectiveWorkflowSnapshot(),
+    refreshWorkflowModeSnapshot,
     getActiveSection: () => activeSection, getAccount: () => account, getFilter: () => filter,
     getPreferenceEditor: () => preferenceEditor, getFocusedTierProvider: () => focusedTierProvider,
     setFocusedTierProvider: v => { focusedTierProvider = v; },
@@ -798,6 +872,8 @@ var wsSettingsChoiceLabels = {
     snapshot = loaded;
     selection = {scope: loaded.scope, target: loaded.target, context: loaded.context, section: activeSection};
     scope = selection.scope;
+    await loadProjectWorkflowSnapshot();
+    publishWorkflowModeState();
     if (adapterPolicy && loaded.scope === "global" && typeof adapterPolicy.applySnapshot === "function") adapterPolicy.applySnapshot(loaded);
     renderHeader();
     renderLegacyNotice();
@@ -1112,6 +1188,8 @@ var wsSettingsChoiceLabels = {
       current = await request("/api/config/snapshot" + (query.size ? "?" + query.toString() : ""));
     }
     snapshot = current;
+    await loadProjectWorkflowSnapshot();
+    publishWorkflowModeState();
     if (typeof renderLegacyNotice === "function") renderLegacyNotice();
     renderCounts();
     if (!drafts) renderContent();
@@ -1246,6 +1324,11 @@ var wsSettingsChoiceLabels = {
       snapshot = loaded;
       selection = {scope: loaded.scope, target: loaded.target, context: loaded.context, section: activeSection};
       scope = selection.scope;
+      var wfInfo = workflowContextInfo();
+      var wfUrl = projectWorkflowRequestUrl(wfInfo);
+      if (wfUrl) await loadProjectWorkflowSnapshot(wfInfo, wfUrl);
+      else { projectWorkflowInfo = wfInfo; projectWorkflowSnapshot = null; }
+      publishWorkflowModeState();
     } catch (error) {
       failure = error.code || "config_error";
     }

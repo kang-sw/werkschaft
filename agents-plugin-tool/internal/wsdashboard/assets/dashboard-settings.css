@@ -1174,6 +1174,76 @@
 .compaction-buckets { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 
 /* ==========================================================================
+   Workflow Mode Status Summary & Plain-Folder Fallback
+   ========================================================================== */
+.workflow-mode-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.workflow-mode-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.workflow-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 13%, transparent);
+  color: var(--wb-primary);
+  font: 700 11px/1.2 var(--wb-sans, system-ui, sans-serif);
+  white-space: nowrap;
+}
+.workflow-mode-pill[data-accent="ok"] {
+  background: color-mix(in srgb, var(--wb-ok) 15%, transparent);
+  color: var(--wb-ok);
+}
+.workflow-mode-pill[data-accent="warn"] {
+  background: color-mix(in srgb, var(--wb-warn) 16%, transparent);
+  color: var(--wb-warn-ink, var(--wb-warn));
+}
+.workflow-mode-pill.is-source {
+  background: var(--wb-muted);
+  color: var(--wb-muted-fg);
+  font-weight: 600;
+}
+.workflow-mode-fallback {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-warn) 16%, transparent);
+  color: var(--wb-warn-ink, var(--wb-warn));
+  font: 700 11px/1.2 var(--wb-sans, system-ui, sans-serif);
+  white-space: nowrap;
+}
+.workflow-mode-fallback::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.workflow-mode-fallback-note {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wb-warn) 10%, transparent);
+  color: var(--wb-fg);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* ==========================================================================
    Responsive Collapse
    ========================================================================== */
 @media (max-width: 1120px) {

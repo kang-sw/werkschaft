@@ -662,6 +662,85 @@ test("Chapters 6 and 7 write project-scoped worktree and review controls with wo
   assert.equal(q(noProj, '[data-wob-config="worktree_pool"]').disabled, true);
 });
 
+test("shown and settings-closed during initial Page 0 gate loading never strand loading and post verified workspace mode", async () => {
+  const modes = [
+    { id: "vanilla", display_order: 1, title_key: "js.workflow.mode.vanilla.title", summary_key: "js.workflow.mode.vanilla.summary", badge_key: "js.workflow.mode.vanilla.badge", hidden_tutorial_chapters: ["worktree", "review-gates"], non_sw_onboarding_copy: true },
+    { id: "wsflow", display_order: 2, title_key: "js.workflow.mode.wsflow.title", summary_key: "js.workflow.mode.wsflow.summary", badge_key: "js.workflow.mode.wsflow.badge", hidden_tutorial_chapters: [], non_sw_onboarding_copy: false }
+  ];
+
+  // Build deferred resolvers for /api/config/snapshot so shell events arrive deterministically mid-loading.
+  const deferredGlobal = [];
+  const deferredProject = [];
+  const posted = [];
+  const { Doc } = require("./onboarding-fake-dom.cjs");
+  const pdoc = new Doc();
+  const title = h(pdoc, "span.nm");
+  title.textContent = "Plain";
+  pdoc.body.appendChild(h(pdoc, "aside.rail", [
+    h(pdoc, "section.rws", [
+      h(pdoc, "div.wsbar", [title, h(pdoc, 'a[data-scope-entry="project"][data-settings-target="ws-plain"]')])
+    ])
+  ]));
+  const pwin = { location: { search: "" }, document: pdoc, postMessage(m) { posted.push(m); } };
+
+  const p = page({
+    mode: "index",
+    local: true,
+    frame: true,
+    parent: pwin,
+    files: ["generated/workflow-mode-ui-classic.mjs", ...ONBOARDING_FILES],
+    build: (doc) => { doc.body.appendChild(h(doc, "main#grid.dgrid", [landing(doc)])); },
+    routes: {
+      "GET /api/config/snapshot": (url) => {
+        if (url.includes("scope=project")) {
+          return new Promise((resolve) => {
+            deferredProject.push((body) => resolve({ status: 200, body }));
+          });
+        }
+        return new Promise((resolve) => {
+          deferredGlobal.push((body) => resolve({ status: 200, body }));
+        });
+      },
+      "/support/choices": { harnesses: [{ harness: "claude", available: true }] },
+      "/api/account/status": { harness_auth: [{ harness: "claude", available: true }] },
+      "/api/release-notes": { current: "0.56.0", items: [] }
+    }
+  });
+
+  // Initial mount starts in deferred loading gate while global snapshot is pending.
+  assert.equal(q(p, ".wob").getAttribute("data-view"), "loading");
+  assert.equal(deferredGlobal.length, 1);
+
+  // Fire shell "shown" and "settings-closed" while still in "loading".
+  p.win.dispatchEvent({ type: "message", source: pwin, origin: p.win.location.origin, data: { wsShell: "shown", shown: true } });
+  p.win.dispatchEvent({ type: "message", source: pwin, origin: p.win.location.origin, data: { wsShell: "settings-closed" } });
+  assert.equal(deferredGlobal.length, 3, "revalidations during loading launch fresh gate loads");
+
+  // Resolve stale first/second loads, then final load with builtin global + plain-folder fallback project snapshot.
+  const builtinSnap = {
+    entries: [{ key: DONE, value: false }, { key: LANG, value: "" }],
+    global_workflow_mode: { configured_mode: "wsflow", source_scope: "builtin" },
+    modes
+  };
+  const plainSnap = {
+    entries: [{ key: LANG, value: "" }],
+    workspace_workflow_mode: { configured_mode: "wsflow", effective_mode: "vanilla", source_scope: "builtin", fallback: true, fallback_reason: "non_git_workspace" },
+    modes
+  };
+  while (deferredGlobal.length) deferredGlobal.shift()(builtinSnap);
+  while (deferredProject.length) deferredProject.shift()(plainSnap);
+  await flush();
+
+  // Must NOT remain stranded in "loading"; resolves cleanly to Page 0 and publishes verified fallback state to parent shell.
+  assert.equal(q(p, ".wob").getAttribute("data-view"), "page0");
+  assert.ok(q(p, '[data-workflow-mode-page0="1"]'));
+  const stateMsgs = posted.filter((m) => m && m.wsShell === "workflow-mode-state");
+  assert.ok(stateMsgs.length >= 1, "Home publishes workflow-mode-state to parent shell");
+  assert.equal(stateMsgs[stateMsgs.length - 1].target, "ws-plain");
+  assert.equal(stateMsgs[stateMsgs.length - 1].fallback, true);
+  assert.equal(stateMsgs[stateMsgs.length - 1].fallbackReason, "non_git_workspace");
+});
+
 test("budgets: every onboarding source stays under 40,960 bytes and keeps literal i18n keys", () => {
   const files = [
     "dashboard-onboarding.js", "dashboard-onboarding-tiers.js", "dashboard-onboarding-harness.js",

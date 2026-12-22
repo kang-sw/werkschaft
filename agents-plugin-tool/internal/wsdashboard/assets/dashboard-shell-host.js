@@ -227,6 +227,7 @@
     }
     railSettingsMark();
     if (shOn) shSend(shOn, "settings-closed");
+    if (typeof shWorkflowModeSync === "function") shWorkflowModeSync("settings-closed");
     shFrames.forEach(function (f) {
       try { f.el.contentWindow.dispatchEvent(new Event("ws-voice-capabilities-refresh")); } catch (x) {}
     });
@@ -600,6 +601,7 @@
     rid = id;
     root.setAttribute("data-rid", id);
     railMarks();
+    if (typeof shWorkflowModeSync === "function") shWorkflowModeSync("route");
     doc.dispatchEvent(new CustomEvent("ws-shell-route", { detail: { rid: id, path: location.pathname } }));
   }
   function shShow(ent, from) {
@@ -769,6 +771,79 @@
   }
   function shSearch() {
     window.WsCommandModalOwner?.trigger("search-button", "open");
+  }
+
+  var shWorkflowModeCtrl = null, shWorkflowModeMutating = false, shWorkflowModeQueued = false;
+  function ensureWorkflowModeCtrl() {
+    if (shWorkflowModeCtrl || !shell) return shWorkflowModeCtrl;
+    var W = window.WsWorkflowModeUI;
+    if (!W || typeof W.createWorkspaceFallbackBadgeController !== "function") return null;
+    shWorkflowModeCtrl = W.createWorkspaceFallbackBadgeController({
+      doc: doc,
+      getRailRoot: function () { return region("rail") || (typeof railEl !== "undefined" ? railEl : null); },
+      getRoute: function () { return { pathname: location.pathname, rid: rid || "" }; },
+      getBaseWorkspace: function (d) { return window.WsShell && typeof window.WsShell.railActiveWorkspace === "function" ? window.WsShell.railActiveWorkspace(d) : null; },
+      fetchSnapshot: function (url) {
+        return fetch(url, { credentials: "same-origin", cache: "no-store" })
+          .then(function (res) { return res.ok ? res.json() : null; })
+          .catch(function () { return null; });
+      },
+      t: function () { return typeof wsT === "function" ? wsT.apply(null, arguments) : arguments[0]; },
+      isHomeManaged: function (pathname, activeRid) {
+        return pathname === "/" && !activeRid && root.hasAttribute("data-sysopen");
+      }
+    });
+    return shWorkflowModeCtrl;
+  }
+  function shWorkflowModeSync(kind, msg, fromSettings) {
+    if (!shell) return;
+    var ctrl = ensureWorkflowModeCtrl();
+    if (!ctrl) return;
+    shWorkflowModeMutating = true;
+    try {
+      if (kind === "message") ctrl.onMessage(msg, fromSettings);
+      else if (kind === "route") ctrl.onRouteChange();
+      else if (kind === "settings-closed") ctrl.onSettingsClosed();
+      else if (kind === "rail") ctrl.onRailMutated();
+      else ctrl.sync();
+    } finally {
+      shWorkflowModeMutating = false;
+    }
+  }
+  if (shell) {
+    window.addEventListener("message", function (e) {
+      if (e.origin !== location.origin) return;
+      var m = window.WsShell && typeof window.WsShell.message === "function" ? window.WsShell.message(e.data) : null;
+      if (!m || m.wsShell !== "workflow-mode-state") return;
+      var fromSettings = !!(shSettingsEntry && e.source === shSettingsEntry.el.contentWindow);
+      var fromActive = !!(shOn && e.source === shOn.el.contentWindow);
+      if (!fromSettings && !fromActive) return;
+      shWorkflowModeSync("message", m, fromSettings);
+    });
+    var shRailObserveTarget = typeof railEl !== "undefined" && railEl ? railEl : region("rail");
+    if (shRailObserveTarget && typeof MutationObserver === "function") {
+      new MutationObserver(function (records) {
+        if (shWorkflowModeMutating || shWorkflowModeQueued) return;
+        var relevant = records.some(function (rec) {
+          for (var i = 0; i < rec.addedNodes.length; i++) {
+            var a = rec.addedNodes[i];
+            if (!a || a.nodeType !== 1 || !a.hasAttribute("data-workflow-mode-fallback")) return true;
+          }
+          for (var j = 0; j < rec.removedNodes.length; j++) {
+            var r = rec.removedNodes[j];
+            if (!r || r.nodeType !== 1 || !r.hasAttribute("data-workflow-mode-fallback")) return true;
+          }
+          return false;
+        });
+        if (!relevant) return;
+        shWorkflowModeQueued = true;
+        Promise.resolve().then(function () {
+          shWorkflowModeQueued = false;
+          shWorkflowModeSync("rail");
+        });
+      }).observe(shRailObserveTarget, { childList: true, subtree: true });
+    }
+    Promise.resolve().then(function () { shWorkflowModeSync("init"); });
   }
 
   if (shell) {
