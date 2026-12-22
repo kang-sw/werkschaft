@@ -61,9 +61,8 @@ var (
 	doSchemaEntryMSRe = regexp.MustCompile(`\(\d+ms\)`)
 )
 
-// normalizeDoSchemaDurations rewrites only trace duration renderings, so a
-// schema-bearing response can be compared byte-for-byte with the expected
-// schema-free base/trace layout.
+// normalizeDoSchemaDurations rewrites trace durations to 0ms so a response
+// can be compared byte-for-byte with the schema-free layout.
 func normalizeDoSchemaDurations(text string) string {
 	text = doSchemaTotalMSRe.ReplaceAllString(text, ", 0ms)")
 	return doSchemaEntryMSRe.ReplaceAllString(text, "(0ms)")
@@ -76,9 +75,8 @@ func assertDoSchemaText(t *testing.T, got, want string) {
 	}
 }
 
-// TestDoSchemaStaticAppendixSingleAndMulti covers verification 1 through the
-// real server: single-site alias refusal and multi-site dedup, with unknown,
-// missing, wrong-type, and enum problems. Diagnostic lines/counts are exact.
+// TestDoSchemaStaticAppendixSingleAndMulti: single-site alias refusal and
+// multi-site dedup (unknown, missing, wrong-type, enum); diagnostics exact.
 func TestDoSchemaStaticAppendixSingleAndMulti(t *testing.T) {
 	t.Parallel()
 	s, key := newParallelDoTestServer(t)
@@ -95,9 +93,6 @@ func TestDoSchemaStaticAppendixSingleAndMulti(t *testing.T) {
 			"L1 git.status: invalid arguments; the tool did not run. unknown argument: bad\n"+
 			wsdo.InputSchemaMarker+"\n"+doSchemaEntry(t, s, "git.status")+"\n"+
 			"\n--- trace (0 calls, 0ms) ---")
-	if strings.Contains(text, "git_status:") {
-		t.Fatalf("appendix used alias spelling:\n%s", text)
-	}
 
 	// Multi site: doc fails twice (type, then enum) but is appended once;
 	// first-occurrence order is doc, todo.add, git.status.
@@ -115,22 +110,11 @@ func TestDoSchemaStaticAppendixSingleAndMulti(t *testing.T) {
 		t.Fatalf("diagnostics changed:\ngot  %q\nwant prefix %q", text, wantPrefix)
 	}
 	assertDoSchemaAppendix(t, s, text, "doc", "todo.add", "git.status")
-	for _, line := range []string{
-		"L1 doc: invalid arguments; the tool did not run. tool: expected string",
-		"L2 todo.add: invalid arguments; the tool did not run. missing required: title",
-		"L3 git.status: invalid arguments; the tool did not run. unknown argument: bad",
-		"L4 doc: invalid arguments; the tool did not run. tier: expected enum [0 1 2]",
-	} {
-		if n := strings.Count(text, "\n"+line+"\n"); n != 1 {
-			t.Fatalf("diagnostic %q count=%d, want 1:\n%s", line, n, text)
-		}
-	}
 }
 
-// TestDoSchemaStaticInvalidLiteralAndNoSchemaCases covers verifications 1, 5,
-// and 6: ArgInvalidLiteral carries its tool schema once with exactly one
-// diagnostic, while recursive, unknown-tool, and profile-policy refusals are
-// single diagnostics with no schema appendix at all.
+// TestDoSchemaStaticInvalidLiteralAndNoSchemaCases: ArgInvalidLiteral
+// carries its tool schema once; recursive, unknown-tool, and profile-policy
+// refusals are single diagnostics with no schema appendix.
 func TestDoSchemaStaticInvalidLiteralAndNoSchemaCases(t *testing.T) {
 	s, key := doTestServer(t)
 
@@ -159,9 +143,6 @@ func TestDoSchemaStaticInvalidLiteralAndNoSchemaCases(t *testing.T) {
 			}
 			assertDoSchemaText(t, normalizeDoSchemaDurations(text),
 				"error: static validation failed (1 issue(s))\n"+tc.wantLine+"\n\n--- trace (0 calls, 0ms) ---")
-			if strings.Contains(text, wsdo.InputSchemaMarker) {
-				t.Fatalf("policy/unknown refusal leaked a schema appendix:\n%s", text)
-			}
 		})
 	}
 
@@ -175,17 +156,12 @@ func TestDoSchemaStaticInvalidLiteralAndNoSchemaCases(t *testing.T) {
 	}
 	assertDoSchemaText(t, normalizeDoSchemaDurations(text),
 		"error: static validation failed (1 issue(s))\n"+wantLine+"\n\n--- trace (0 calls, 0ms) ---")
-	if strings.Contains(text, doSchemaJSON(t, s, "git.status")) {
-		t.Fatalf("policy refusal leaked git.status schema:\n%s", text)
-	}
 }
 
-// TestDoSchemaCaughtDynamicMessageByteForByte covers verifications 3 and 4:
-// caught dynamic e.message is the schema-bearing refusal verbatim — header
-// and problem lines first, schema block after them, and the outer-session-key
-// guidance exactly once after the schema when no outer key was passed. The
-// static session-key path keeps guidance inside the flattened diagnostic,
-// before the appendix.
+// TestDoSchemaCaughtDynamicMessageByteForByte: caught dynamic e.message is
+// the schema-bearing refusal verbatim: problems first, schema after, and
+// outer-session-key guidance exactly once when no outer key was passed.
+// The static twin keeps guidance inside the flattened diagnostic.
 func TestDoSchemaCaughtDynamicMessageByteForByte(t *testing.T) {
 	t.Parallel()
 	s, key := newParallelDoTestServer(t)
@@ -200,9 +176,6 @@ func TestDoSchemaCaughtDynamicMessageByteForByte(t *testing.T) {
 	if got != want {
 		t.Fatalf("caught message:\ngot  %q\nwant %q", got, want)
 	}
-	if strings.Contains(got, "Pass caller session_key") {
-		t.Fatalf("unrelated refusal gained session-key guidance: %q", got)
-	}
 
 	got, ok = doValue(t, runDo(t, s, "",
 		`const args={}; try { ws.git.status(args); } catch(e) { return e.message; }`)).(string)
@@ -214,9 +187,6 @@ func TestDoSchemaCaughtDynamicMessageByteForByte(t *testing.T) {
 		"Pass caller session_key on the outer ws/do call."
 	if got != want {
 		t.Fatalf("caught session-key message:\ngot  %q\nwant %q", got, want)
-	}
-	if n := strings.Count(got, "Pass caller session_key on the outer ws/do call."); n != 1 {
-		t.Fatalf("guidance count=%d, want 1: %q", n, got)
 	}
 
 	// Static twin: guidance is flattened into the L1 diagnostic, then the
@@ -247,70 +217,53 @@ func TestDoSchemaCaughtDynamicMessageByteForByte(t *testing.T) {
 	}
 }
 
-// TestDoSchemaStaticVsDynamicSideEffects is Decision 11's positive evidence
-// through the real server, plus verification 3's handler accounting: each
-// newly static closed shape (literal-string computed key, inline closed
-// spread, numeric key) already produced the identical runtime refusal from a
-// variable argument — but statically the whole script, prior side effect
-// included, never runs and try/catch cannot recover, while dynamically the
-// prior call completes, the refused handler never runs, and catch observes
-// the byte-identical problem lines plus schema.
+// TestDoSchemaStaticVsDynamicSideEffects: the three closed shapes that now
+// fail static preflight on missing title already produced the identical
+// runtime refusal from a variable argument. Statically the whole script
+// (prior side effect included) never runs and try/catch cannot recover;
+// dynamically the prior call completes, the refused handler creates no
+// todo, and catch observes the byte-identical problem lines plus schema.
 func TestDoSchemaStaticVsDynamicSideEffects(t *testing.T) {
 	s, key := doTestServer(t)
-	var agendaCalls, docCalls, todoCalls atomic.Int32
+	var agendaCalls, todoCalls atomic.Int32
 	old := testPanicHook
 	testPanicHook = func(name string) {
 		switch name {
 		case "agenda.set":
 			agendaCalls.Add(1)
-		case "doc":
-			docCalls.Add(1)
 		case "todo.add":
 			todoCalls.Add(1)
 		}
 	}
 	t.Cleanup(func() { testPanicHook = old })
-	reset := func() { agendaCalls.Store(0); docCalls.Store(0); todoCalls.Store(0) }
-
-	docSchema := doSchemaJSON(t, s, "doc")
-	cases := []struct {
-		name       string
-		staticCall string
-		dynamicArg string // JS object literal assigned to `a`
-		problem    string // header + problem line, newline-joined
-	}{
-		{
-			name:       "literal-string computed key",
-			staticCall: `ws.doc({["bad"]:1});`,
-			dynamicArg: `{bad:1}`,
-			problem:    "doc: invalid arguments; the tool did not run.\nunknown argument: bad",
-		},
-		{
-			name:       "inline closed spread",
-			staticCall: `ws.doc({...{bad:1}});`,
-			dynamicArg: `{bad:1}`,
-			problem:    "doc: invalid arguments; the tool did not run.\nunknown argument: bad",
-		},
-		{
-			name:       "numeric key",
-			staticCall: `ws.doc({2:"x"});`,
-			dynamicArg: `{"2":"x"}`,
-			problem:    "doc: invalid arguments; the tool did not run.\nunknown argument: 2",
-		},
+	reset := func() { agendaCalls.Store(0); todoCalls.Store(0) }
+	todoList := func() string {
+		return callToolWithKey(t, s, 9101, key, "todo.list", map[string]any{"mode": "full"})
 	}
+
+	// One canonical tool and problem per shape; the numeric shape adds its
+	// unknown key ahead of the missing title, in validator order. The
+	// dynamic twin binds the exact same expression to a variable.
+	missingTitle := "todo.add: invalid arguments; the tool did not run.\nmissing required: title"
+	cases := []struct{ name, args, problem string }{
+		{"computed string key", `{["key"]:"settled"}`, missingTitle},
+		{"inline closed spread", `{...{key:"settled"}}`, missingTitle},
+		{"numeric key", `{key:"settled",2:"x"}`, "todo.add: invalid arguments; the tool did not run.\nunknown argument: 2\nmissing required: title"},
+	}
+	todoSchema := doSchemaJSON(t, s, "todo.add")
 	prior := `ws.agenda.set({key:"sentinel",value:{x:1}});`
 	for _, tc := range cases {
 		t.Run(tc.name+"/static", func(t *testing.T) {
 			reset()
-			resp := runDo(t, s, key, prior+"\n"+tc.staticCall)
+			resp := runDo(t, s, key, prior+"\nws.todo.add("+tc.args+");")
 			text := doResponseText(resp)
 			if !responseIsError(resp) || !strings.Contains(text, "static validation failed (1 issue(s))") ||
 				!strings.Contains(text, "L2 "+strings.ReplaceAll(tc.problem, "\n", " ")+"\n") {
 				t.Fatalf("static refusal changed:\n%s", text)
 			}
-			assertDoSchemaAppendix(t, s, text, "doc")
-			if agendaCalls.Load() != 0 || docCalls.Load() != 0 {
-				t.Fatalf("static refusal executed handlers: agenda=%d doc=%d", agendaCalls.Load(), docCalls.Load())
+			assertDoSchemaAppendix(t, s, text, "todo.add")
+			if agendaCalls.Load() != 0 || todoCalls.Load() != 0 {
+				t.Fatalf("static refusal executed handlers: agenda=%d todo=%d", agendaCalls.Load(), todoCalls.Load())
 			}
 			if strings.Contains(text, "trace (1 calls") || strings.Contains(text, "trace (2 calls") {
 				t.Fatalf("static refusal recorded executed calls:\n%s", text)
@@ -318,67 +271,36 @@ func TestDoSchemaStaticVsDynamicSideEffects(t *testing.T) {
 		})
 		t.Run(tc.name+"/dynamic", func(t *testing.T) {
 			reset()
-			code := "const a=" + tc.dynamicArg + ";\n" + prior +
-				"\ntry { ws.doc(a); } catch(e) { return e.message; }"
+			code := "const a=" + tc.args + ";\n" + prior +
+				"\ntry { ws.todo.add(a); } catch(e) { return e.message; }"
 			got, ok := doValue(t, runDo(t, s, key, code)).(string)
 			if !ok {
 				t.Fatal("caught message is not a string")
 			}
-			want := tc.problem + "\n" + wsdo.InputSchemaMarker + "\n" + docSchema
-			if got != want {
+			if want := tc.problem + "\n" + wsdo.InputSchemaMarker + "\n" + todoSchema; got != want {
 				t.Fatalf("dynamic caught message:\ngot  %q\nwant %q", got, want)
 			}
-			// Identical refusal, different timing: the prior call ran and
-			// completed. (testPanicHook is a pre-handler dispatch probe fired
-			// before the strict gate, so handler-never-ran is proven
-			// observably by the todo.add victim case below.)
+			// The probe fires pre-handler, so handler-never-ran is proven by
+			// observable state: prior agenda.set ran, no todo was created.
 			if agendaCalls.Load() != 1 {
-				t.Fatalf("dynamic prior accounting: agenda=%d doc=%d, want agenda 1", agendaCalls.Load(), docCalls.Load())
+				t.Fatalf("dynamic prior accounting: agenda=%d, want 1", agendaCalls.Load())
+			}
+			if got := todoList(); got != "(no todos)\n" {
+				t.Fatalf("refused todo.add handler ran; todo.list=%q", got)
 			}
 		})
 	}
 
-	// try/catch cannot recover a static refusal: nothing before the invalid
-	// closed literal runs, even though the identical dynamic payload is
-	// caught after its prior side effect completes.
+	// try/catch cannot recover a static refusal.
 	reset()
-	resp := runDo(t, s, key, "try {\n"+prior+"\nws.doc({[\"bad\"]:1});\n} catch(e) { return \"caught\"; }")
-	if !responseIsError(resp) || agendaCalls.Load() != 0 || docCalls.Load() != 0 {
-		t.Fatalf("static try/catch recovered or executed: err=%v agenda=%d doc=%d\n%s",
-			!responseIsError(resp), agendaCalls.Load(), docCalls.Load(), doResponseText(resp))
+	resp := runDo(t, s, key, "try {\n"+prior+"\nws.todo.add("+cases[0].args+");\n} catch(e) { return \"caught\"; }")
+	if !responseIsError(resp) || agendaCalls.Load() != 0 || todoCalls.Load() != 0 {
+		t.Fatalf("static try/catch recovered or executed: agenda=%d todo=%d\n%s",
+			agendaCalls.Load(), todoCalls.Load(), doResponseText(resp))
 	}
 
-	// Handler-never-ran, proven by observable state rather than the
-	// dispatch probe: a dynamically refused todo.add leaves no todo behind,
-	// while its prior agenda.set side effect is visible afterwards. The
-	// valid control at the end of this test does create its todo.
-	todoList := func() string {
-		return callToolWithKey(t, s, 9101, key, "todo.list", map[string]any{"mode": "full"})
-	}
-	reset()
-	victimCode := "const a={key:\"victim-caught\",title:\"Victim\",bad:1};\n" + prior +
-		"\ntry { ws.todo.add(a); } catch(e) { return e.message; }"
-	gotVictim, ok := doValue(t, runDo(t, s, key, victimCode)).(string)
-	if !ok {
-		t.Fatal("caught victim message is not a string")
-	}
-	wantVictim := "todo.add: invalid arguments; the tool did not run.\nunknown argument: bad\n" +
-		wsdo.InputSchemaMarker + "\n" + doSchemaJSON(t, s, "todo.add")
-	if gotVictim != wantVictim {
-		t.Fatalf("caught victim message:\ngot  %q\nwant %q", gotVictim, wantVictim)
-	}
-	if agendaCalls.Load() != 1 {
-		t.Fatalf("victim prior accounting: agenda=%d, want 1", agendaCalls.Load())
-	}
-	if got := todoList(); got != "(no todos)\n" {
-		t.Fatalf("refused todo.add handler ran; todo.list=%q", got)
-	}
-	if got := callToolWithKey(t, s, 9102, key, "agenda.list", map[string]any{"full": true}); !strings.Contains(got, "sentinel") {
-		t.Fatalf("prior agenda.set side effect missing afterwards: %q", got)
-	}
-
-	// Uncaught dynamic: prior call completes, refused handler never runs, and
-	// the outer rendering keeps the whole schema ahead of the trace.
+	// Uncaught dynamic: prior call completes, refused handler never runs,
+	// and the outer rendering keeps the whole schema ahead of the trace.
 	reset()
 	code := "const a={key:\"victim-uncaught\",title:\"Victim\",bad:1};\n" + prior + "\nws.todo.add(a);"
 	resp = runDo(t, s, key, code)
@@ -396,10 +318,12 @@ func TestDoSchemaStaticVsDynamicSideEffects(t *testing.T) {
 	if got := todoList(); got != "(no todos)\n" {
 		t.Fatalf("uncaught refused todo.add handler ran; todo.list=%q", got)
 	}
+	if got := callToolWithKey(t, s, 9102, key, "agenda.list", map[string]any{"full": true}); !strings.Contains(got, "sentinel") {
+		t.Fatalf("prior agenda.set side effect missing afterwards: %q", got)
+	}
 
-	// Original static behavior is held for a dynamic value under a literal
-	// key: {key:variable} without title is refused before anything runs,
-	// while the valid completion executes its handler exactly once.
+	// A dynamic value under a literal key is held statically too, while the
+	// valid completion executes its handler exactly once.
 	reset()
 	resp = runDo(t, s, key, "const k=\"held\";\n"+prior+"\nws.todo.add({key:k});")
 	text = doResponseText(resp)
@@ -422,11 +346,9 @@ func TestDoSchemaStaticVsDynamicSideEffects(t *testing.T) {
 	}
 }
 
-// TestDoSchemaFSReadClosedAndDynamicShapes covers verifications 5 and 8 on
-// the required real-file regression path: provably closed fs.read shapes are
-// checked statically (including final-overwrite wins), JSON-omitted computed
-// values and serialization hooks/accessors stay valid at runtime, and
-// genuinely dynamic shapes execute normally.
+// TestDoSchemaFSReadClosedAndDynamicShapes: provably closed fs.read shapes
+// are checked statically (final overwrite wins); JSON-omitted values,
+// hooks/accessors, and genuinely dynamic shapes stay valid at runtime.
 func TestDoSchemaFSReadClosedAndDynamicShapes(t *testing.T) {
 	t.Parallel()
 	fx := newParallelFSFixture(t, "codex")
@@ -436,6 +358,8 @@ func TestDoSchemaFSReadClosedAndDynamicShapes(t *testing.T) {
 
 	valid := []struct{ name, code string }{
 		{"computed undefined omitted", `return ws.fs_read({path:"AGENTS.md", ["unused"]:undefined});`},
+		{"computed function omitted", `return ws.fs_read({path:"AGENTS.md", ["unused"]:()=>1});`},
+		{"computed symbol omitted", `return ws.fs_read({path:"AGENTS.md", ["unused"]:Symbol()});`},
 		{"computed path", `return ws.fs_read({["path"]:"AGENTS.md"});`},
 		{"computed overwrite final valid", `return ws.fs_read({["path"]:42, ["path"]:"AGENTS.md"});`},
 		{"inline spread valid", `return ws.fs_read({...{path:"AGENTS.md"}});`},
@@ -447,6 +371,8 @@ func TestDoSchemaFSReadClosedAndDynamicShapes(t *testing.T) {
 		// checker must not refuse the bad sibling it cannot prove survives.
 		{"dyn toJSON spread bad sibling", `const dyn={toJSON(){return {path:"AGENTS.md"}}}; return ws.fs_read({...dyn,["bad"]:1});`},
 		{"toJSON method bad sibling", `return ws.fs_read({["toJSON"](){return {path:"AGENTS.md"}},["bad"]:1});`},
+		{"identifier toJSON hook", `const hook=()=>({path:"AGENTS.md"}); return ws.fs_read({toJSON:hook,["bad"]:1});`},
+		{"shorthand toJSON hook", `const toJSON=()=>({path:"AGENTS.md"}); return ws.fs_read({toJSON,["bad"]:1});`},
 	}
 	for _, tc := range valid {
 		t.Run("valid/"+tc.name, func(t *testing.T) {
@@ -500,10 +426,9 @@ func TestDoSchemaFSReadClosedAndDynamicShapes(t *testing.T) {
 	}
 }
 
-// TestDoSchemaBudgetOmissionPreservesBaseAndTrace covers verifications 2, 3,
-// and 9 through the real server under shrunk budgets: whole schemas or a
-// whole omission notice only, retained base/trace bytes identical to the
-// schema-free layout (durations normalized), and total within budget.
+// TestDoSchemaBudgetOmissionPreservesBaseAndTrace: under shrunk budgets only
+// whole schemas or a whole omission notice appear; retained base/trace bytes
+// match the schema-free layout (durations normalized) and totals stay capped.
 func TestDoSchemaBudgetOmissionPreservesBaseAndTrace(t *testing.T) {
 	t.Parallel()
 	s, key := newParallelDoTestServer(t)
