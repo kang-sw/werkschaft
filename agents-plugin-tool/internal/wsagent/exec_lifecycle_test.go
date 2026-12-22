@@ -274,11 +274,9 @@ func TestExecWorkerReportHeldWhileItsJobRuns(t *testing.T) {
 	}
 }
 
-// A rejoined child's clean TurnDone arrives while exec inventory is
-// still deferred: the synthetic pre-bind sentinel must not void it as
-// interim. The settlement stays open until binding publishes the real
-// counts (zero here), then settles terminal with exactly the original
-// reply mail and stamp.
+// A fresh child's clean TurnDone arrives while exec inventory is still
+// deferred: binding publishes the real zero-job count before it settles
+// terminally with the original reply mail and stamp.
 func TestExecBindReleasesReportsHeldBeforeBinding(t *testing.T) {
 	t.Parallel()
 	h, got := configureHeldWorkerHarness(t)
@@ -318,17 +316,8 @@ func TestExecBindReleasesReportsHeldBeforeBinding(t *testing.T) {
 			fmt.Sprintf("mails=%+v rec=%+v st=%+v", mails, rec, st)
 	})
 	c.do(func() {})
-	mails := got.list()
-	if len(mails) != 1 {
-		t.Fatalf("binding delivered %d mails, want exactly the original report: %+v", len(mails), mails)
-	}
-	mail := mails[0]
-	if mail.recipient != leadParent.ReplyID || mail.env.From != "" || mail.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || mail.env.Content != "done" {
-		t.Fatalf("binding mail = %+v, want the original done report to the lead parent", mail)
-	}
-	if rec := h.record(worker.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Mark != mark || rec.LastTurn.Result.Status != TurnDone || rec.Voided == mark {
-		t.Fatalf("terminal stamp after binding = %+v, want mark %d done and no void", rec, mark)
-	}
+	assertSettledOpenTurnChild(t, h, got, worker.ID, TurnDone, "done", "")
+	requireChildStamp(t, h.record(worker.ID), mark, TurnDone)
 	waitCtx, waitCancel := wstestutil.WaitContext(t)
 	defer waitCancel()
 	if res, err := h.runner.Wait(waitCtx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "done" {
