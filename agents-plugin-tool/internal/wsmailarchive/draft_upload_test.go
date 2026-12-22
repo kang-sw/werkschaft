@@ -436,3 +436,47 @@ func TestDraftUploadCancelAfterFirstChunkLeavesNoOrphans(t *testing.T) {
 		t.Fatalf("draft after cancel = %+v found=%v err=%v, want untouched rev1", got.Draft, found, err)
 	}
 }
+
+// cancelAfterFullChunkReader is context-oblivious: it never observes
+// ctx and never returns a reader error. After delivering one successful
+// full chunk it cancels ctx as a side effect, so only spoolUploadStream's
+// own ctx check before the next read can stop the copy.
+type cancelAfterFullChunkReader struct {
+	payload []byte
+	off     int
+	reads   int
+	cancel  context.CancelFunc
+}
+
+func (r *cancelAfterFullChunkReader) Read(p []byte) (int, error) {
+	r.reads++
+	if r.off >= len(r.payload) {
+		return 0, io.EOF
+	}
+	n := copy(p, r.payload[r.off:])
+	r.off += n
+	if n == len(p) && r.cancel != nil {
+		r.cancel()
+		r.cancel = nil
+	}
+	return n, nil
+}
+
+func TestSpoolUploadStreamCancelAfterFullChunkStopsBeforeNextRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	payload := makePayload(ChunkSize * 2)
+	reader := &cancelAfterFullChunkReader{payload: payload, cancel: cancel}
+
+	var spooled bytes.Buffer
+	err := spoolUploadStream(ctx, &spooled, reader)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("spoolUploadStream err = %v, want context.Canceled", err)
+	}
+	if reader.reads != 1 {
+		t.Fatalf("reader reads = %d, want 1 (cancellation checked before any further read)", reader.reads)
+	}
+	if !bytes.Equal(spooled.Bytes(), payload[:ChunkSize]) {
+		t.Fatalf("spooled = %d bytes, want exactly the one full chunk (%d bytes)", spooled.Len(), ChunkSize)
+	}
+}

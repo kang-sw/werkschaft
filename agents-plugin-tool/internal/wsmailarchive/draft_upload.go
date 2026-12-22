@@ -104,11 +104,15 @@ func (s *Store) UploadDraftAttachment(ctx context.Context, pluginID, workspaceEx
 	}
 
 	// Phase 2: spool the raw stream outside Store.mu and any SQLite
-	// transaction into a private file beside the archive database
-	// (0600 via os.CreateTemp, matching the database's own locality
-	// and privacy; the archive directory itself is owner-only). Only
-	// one 128 KiB chunk is held in RAM at a time.
-	spool, err := os.CreateTemp(filepath.Dir(s.path), ".draft-upload-*.spool")
+	// transaction into a private file beside the archive database.
+	// createDraftUploadSpool is owner-only from the moment of creation
+	// on every platform (0600 via os.CreateTemp on Unix; a protected
+	// owner-only DACL via CREATE_NEW on Windows, where os.CreateTemp
+	// would instead inherit the parent directory's ACL), so the raw
+	// attachment bytes are never readable by anyone else even when the
+	// archive directory is shared. Only one 128 KiB chunk is held in
+	// RAM at a time.
+	spool, err := createDraftUploadSpool(filepath.Dir(s.path))
 	if err != nil {
 		return DraftWithSide{}, DraftAttachmentRef{}, fmt.Errorf("wsmailarchive: create draft upload spool: %w", err)
 	}
