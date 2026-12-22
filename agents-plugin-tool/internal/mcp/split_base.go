@@ -139,6 +139,57 @@ func splitBaseExecShapeFor(tool string, args map[string]any) splitBaseShape {
 	return splitBaseShape{candidate: true, retry: retry}
 }
 
+// splitBaseDirectGuardArguments returns a guard-only view of a direct or
+// ws/call-boundary call. The name-only precheck (tool_arguments.go) does not
+// validate types, and two handlers read an optional working-directory
+// argument with a comma-ok type assertion: a non-string fs.glob path becomes
+// "" and then "." (server_fs.go), and a non-string exec cwd/working_dir
+// becomes "" and defaults to the session root (server_exec_hosted.go). A
+// malformed value at one of those effective-omission keys must not bypass
+// the guard, so the view rewrites exactly that key to ""; the helper then
+// sees the same shape the handler would act on (omitted/empty) and applies
+// its existing remote-exclusion proof unchanged. The caller's argument map
+// is never modified, required fs.* paths keep their handler error, and
+// profile/mode values are untouched, so a malformed profile still proves no
+// remote exclusion. This runs only on the direct/ws.call boundary (see
+// dispatchOptions.splitGuardView): ws/do keeps its strict validation and
+// doUnknown sentinels (which splitBaseStringArg reports as unknown, never
+// malformed, so they are not rewritten here either).
+func splitBaseDirectGuardArguments(tool string, args map[string]any) map[string]any {
+	if args == nil {
+		return args
+	}
+	key := ""
+	switch tool {
+	case "fs.glob":
+		key = "path"
+	case "exec.run", "exec.locked":
+		key = "cwd"
+	case "exec.spawn":
+		key = "working_dir"
+	case "exec.shell":
+		family, refusal := execShellFamily(args)
+		if refusal != "" {
+			return args
+		}
+		key = "cwd"
+		if family.legacy {
+			key = "working_dir"
+		}
+	default:
+		return args
+	}
+	if _, state := splitBaseStringArg(args, key); state != splitBaseArgMalformed {
+		return args
+	}
+	view := make(map[string]any, len(args))
+	for name, value := range args {
+		view[name] = value
+	}
+	view[key] = ""
+	return view
+}
+
 // splitBaseExclusionUnproven reports a remote exclusion that static
 // preflight cannot prove either way: a dynamic (doUnknown) profile that
 // may select a remote profile at runtime, or a proven remote profile
@@ -262,10 +313,19 @@ func (s *Server) splitBaseRoots(callerKey string, entry sessionEntry, found bool
 	return root, cwd, true
 }
 
-func (s *Server) splitBaseRigStudioExcluded(entry sessionEntry, found bool) bool {
+func (s *Server) splitBaseRigStudioExcluded(callerKey string, entry sessionEntry, found bool) bool {
 	if found && entry.companionRole == CompanionRoleRigStudio {
 		return true
 	}
+	if found && strings.TrimSpace(callerKey) != "" && strings.TrimSpace(callerKey) == strings.TrimSpace(s.hostedSessionKey()) {
+		// The already-resolved caller is the hosted session itself, so the
+		// entry above is the hosted entry: a non-Rig result there settles
+		// the hosted pack binding without a second key read on every
+		// candidate fs read.
+		return false
+	}
+	// Unknown/keyless and non-matching callers keep the hosted lookup: a
+	// hosted Rig Studio connection's pack binding still excludes its reads.
 	hosted, ok := s.hostedSessionEntry()
 	return ok && hosted.companionRole == CompanionRoleRigStudio
 }
@@ -282,7 +342,7 @@ func (s *Server) splitBaseRefusalText(tool string, args map[string]any, callerKe
 	switch tool {
 	case "fs.read", "fs.list", "fs.grep", "fs.glob":
 		// Rig Studio pack reads resolve against the single pack root.
-		if s.splitBaseRigStudioExcluded(entry, found) {
+		if s.splitBaseRigStudioExcluded(callerKey, entry, found) {
 			return ""
 		}
 	}

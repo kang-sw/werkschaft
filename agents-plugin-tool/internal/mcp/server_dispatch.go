@@ -42,6 +42,21 @@ func (opts dispatchOptions) splitGuardArguments(fallback map[string]any) map[str
 	return fallback
 }
 
+// splitGuardView returns the argument view the split-base guard reads. On
+// the direct and ws/call boundaries (a callInner re-entry carries no guard
+// view and is not doInner) a malformed non-string at an effective-omission
+// key is normalized for the guard only (splitBaseDirectGuardArguments); the
+// handler still sees the caller's exact arguments. ws/do runtime and
+// preflight views are returned untouched, preserving strict ws/do
+// validation and doUnknown deferral.
+func (opts dispatchOptions) splitGuardView(tool string, fallback map[string]any) map[string]any {
+	view := opts.splitGuardArguments(fallback)
+	if opts.doInner || opts.splitGuardArgs != nil {
+		return view
+	}
+	return splitBaseDirectGuardArguments(tool, view)
+}
+
 // preDispatchCheck never observes/registers a harness, asks for approval,
 // consumes burst budget, nudges a dashboard, or invokes a handler. The caller
 // supplies a cloned argument map because hosted key resolution may fill it.
@@ -311,7 +326,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			// registration, companion approval, and the schemaOnly
 			// discovery return below. Unknown cwd fails open inside.
 			if !schemaOnly {
-				if text := s.splitBaseRefusalText(params.Name, opts.splitGuardArguments(params.Arguments), callerKey, entry, true); text != "" {
+				if text := s.splitBaseRefusalText(params.Name, opts.splitGuardView(params.Name, params.Arguments), callerKey, entry, true); text != "" {
 					return splitBaseRefusalResponse(req.ID, text)
 				}
 			}
@@ -374,7 +389,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		// the caller's bases here; an explicit unknown key fails open
 		// inside splitBaseRefusalText with no connection fallback.
 		if !schemaOnly {
-			if text := s.splitBaseRefusalText(params.Name, opts.splitGuardArguments(params.Arguments), callerKey, caller, false); text != "" {
+			if text := s.splitBaseRefusalText(params.Name, opts.splitGuardView(params.Name, params.Arguments), callerKey, caller, false); text != "" {
 				return splitBaseRefusalResponse(req.ID, text)
 			}
 		}
