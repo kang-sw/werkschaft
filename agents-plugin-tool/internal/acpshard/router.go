@@ -24,6 +24,7 @@ const (
 	methodSessionResume       = "session/resume"
 	methodSessionClose        = "session/close"
 	methodRequestPermission   = "session/request_permission"
+	methodSessionUpdate       = "session/update"
 	jsonRPCMethodNotFoundCode = -32601
 	jsonRPCInternalErrorCode  = -32603
 )
@@ -56,10 +57,7 @@ type childState struct {
 	sessionID   string
 	opening     bool
 	initPending bool
-	// mcpAlias is the deterministic ws_<8hex> alias seeded only by
-	// Host.Start (under Host.mu) from the child's persistent session
-	// identity. Router-internal paths must preserve it untouched:
-	// ensureChild is creation-only and never sets or clears it.
+	// mcpAlias is seeded only by Host.Start; ensureChild never sets it.
 	mcpAlias string
 }
 
@@ -144,9 +142,7 @@ func (r *router) canTrack(extraBytes int) bool {
 	return r.trackedCount()+1 <= r.requestLimit() && r.trackedBytes+extraBytes <= r.byteLimit()
 }
 
-// ensureChild returns the child's state, creating it on first use. It is
-// creation-only with respect to the MCP alias: it never sets, overwrites,
-// or clears childState.mcpAlias. Only Host.Start seeds the alias.
+// ensureChild creates child state on first use; it never touches mcpAlias.
 func (r *router) ensureChild(child string) *childState {
 	if r.children == nil {
 		r.children = make(map[string]*childState)
@@ -159,92 +155,85 @@ func (r *router) ensureChild(child string) *childState {
 	return c
 }
 
-// mcpAliasDomainReply and mcpAliasDomainChild are the separate hash
-// domains for the reply_id-derived alias and the ChildID fallback. The
-// fallback domain keeps a ChildID-derived alias from ever colliding by
-// construction with a reply_id-derived one for the same input string.
 const (
 	mcpAliasDomainReply = "ws-acp-mcp-alias-v1:"
 	mcpAliasDomainChild = "ws-acp-mcp-alias-v1-child:"
-	mcpServerNameWS     = "ws"
 )
 
-// mcpAliasForChild derives the deterministic ws_<8hex> MCP server alias
-// for a child. When session carries a valid (non-empty string) reply_id,
-// the alias is exactly "ws_" + hex(SHA-256(domain+reply_id)[:4]), so it
-// survives child recycle, session/resume, and holder handoff for the same
-// conversation. When reply_id is missing, empty, or unparseable, a
-// per-child fallback keyed on childID under a separate hash domain is
-// derived instead: the literal "ws" (or any constant alias) is never
-// forwarded to a shared host. The fallback therefore rotates whenever
-// the ChildID incarnation rotates, and -- like the primary derivation --
-// carries the accepted 32-bit suffix collision margin across the small
-// number of children concurrent on a single slot.
+// mcpAliasForChild derives ws_<8hex> from reply_id in session, exactly
+// "ws_"+hex(SHA-256("ws-acp-mcp-alias-v1:"+replyID)[:4]), so it survives
+// recycle/resume/handoff. Without a usable reply_id it falls back to a
+// separate domain keyed on childID (never the shared literal "ws"); that
+// fallback rotates when the ChildID incarnation rotates. Both truncate
+// to 32 bits, so distinct inputs can collide -- accepted for the few
+// children concurrent on one slot.
 func mcpAliasForChild(childID string, session json.RawMessage) string {
-	if replyID := replyIDFromSession(session); replyID != "" {
-		sum := sha256.Sum256([]byte(mcpAliasDomainReply + replyID))
-		return "ws_" + hex.EncodeToString(sum[:4])
-	}
-	sum := sha256.Sum256([]byte(mcpAliasDomainChild + childID))
-	return "ws_" + hex.EncodeToString(sum[:4])
-}
-
-func replyIDFromSession(session json.RawMessage) string {
-	if len(bytes.TrimSpace(session)) == 0 {
-		return ""
-	}
+	domain, key := mcpAliasDomainChild, childID
 	var parsed struct {
 		ReplyID string `json:"reply_id"`
 	}
-	if err := json.Unmarshal(session, &parsed); err != nil {
-		return ""
+	if json.Unmarshal(session, &parsed) == nil && parsed.ReplyID != "" {
+		domain, key = mcpAliasDomainReply, parsed.ReplyID
 	}
-	return parsed.ReplyID
+	sum := sha256.Sum256([]byte(domain + key))
+	return "ws_" + hex.EncodeToString(sum[:4])
 }
 
-// effectiveMCPALias returns the child's seeded alias when Host.Start has
-// seeded one. For a zero-value standalone router (no seeding path ran),
-// it computes the ChildID fallback on the fly without mutating
-// childState, so router-internal paths never set the alias.
-func (r *router) effectiveMCPALias(child string) string {
-	if r.children != nil {
-		if c := r.children[child]; c != nil && c.mcpAlias != "" {
-			return c.mcpAlias
-		}
+// mcpAlias returns the seeded alias, or the ChildID fallback computed on
+// the fly. It never mutates childState; only Host.Start seeds.
+func (r *router) mcpAlias(child string) string {
+	if c := r.children[child]; c != nil && c.mcpAlias != "" {
+		return c.mcpAlias
 	}
 	return mcpAliasForChild(child, nil)
 }
 
-// rewriteOutboundMCPServerNames rewrites params.mcpServers entries named
-// exactly "ws" to the child's deterministic alias. Other entries and
-// other fields pass through untouched (values stay json.RawMessage, so
-// numbers and nested payloads are never decoded or re-encoded). It must
-// run before the request line is marshaled for the host.
-func rewriteOutboundMCPServerNames(rawMap map[string]json.RawMessage, alias string) error {
-	paramsObj, err := inspectParamsObject(rawMap["params"])
-	if err != nil || paramsObj == nil {
-		return err
+func rawObject(raw json.RawMessage) map[string]json.RawMessage {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil {
+		return nil
 	}
-	serversRaw, ok := paramsObj["mcpServers"]
-	if !ok {
+	return obj
+}
+
+func stringField(obj map[string]json.RawMessage, field string) (string, bool) {
+	var s string
+	if raw, ok := obj[field]; !ok || json.Unmarshal(raw, &s) != nil {
+		return "", false
+	}
+	return s, true
+}
+
+// jsonString encodes via the JSON encoder; strconv.Quote is Go syntax
+// and is unsafe for arbitrary tool suffixes.
+func jsonString(s string) json.RawMessage {
+	b, _ := marshalLine(s)
+	return b
+}
+
+// rewriteOutboundMCPNames rewrites exact "ws" mcpServers entries to
+// alias. Values stay RawMessage, so other entries/fields keep their
+// bytes and numeric precision. Runs before the request is marshaled.
+func rewriteOutboundMCPNames(rawMap map[string]json.RawMessage, alias string) error {
+	params := rawObject(rawMap["params"])
+	if params == nil {
 		return nil
 	}
 	var servers []json.RawMessage
-	if err := json.Unmarshal(serversRaw, &servers); err != nil {
-		return nil // not an array: leave the payload for the host to judge
+	if json.Unmarshal(params["mcpServers"], &servers) != nil {
+		return nil // not an array: leave for the host to judge
 	}
 	changed := false
-	for i, entryRaw := range servers {
-		var entry map[string]json.RawMessage
-		if err := json.Unmarshal(entryRaw, &entry); err != nil || entry == nil {
+	for i, entry := range servers {
+		obj := rawObject(entry)
+		if obj == nil {
 			continue
 		}
-		var name string
-		if err := json.Unmarshal(entry["name"], &name); err != nil || name != mcpServerNameWS {
+		if v, ok := stringField(obj, "name"); !ok || v != "ws" {
 			continue
 		}
-		entry["name"] = json.RawMessage(strconv.Quote(alias))
-		out, err := marshalLine(entry)
+		obj["name"] = jsonString(alias)
+		out, err := marshalLine(obj)
 		if err != nil {
 			return err
 		}
@@ -254,108 +243,93 @@ func rewriteOutboundMCPServerNames(rawMap map[string]json.RawMessage, alias stri
 	if !changed {
 		return nil
 	}
-	serversOut, err := marshalLine(servers)
+	out, err := marshalLine(servers)
 	if err != nil {
 		return err
 	}
-	paramsObj["mcpServers"] = serversOut
-	paramsOut, err := marshalLine(paramsObj)
+	params["mcpServers"] = out
+	out, err = marshalLine(params)
 	if err != nil {
 		return err
 	}
-	rawMap["params"] = paramsOut
+	rawMap["params"] = out
 	return nil
 }
 
-// rewriteServerNameBlob rewrites the top-level ServerName field of a
-// tool input blob (toolCall args/rawInput, update args/rawInput) from
-// the routed child's exact decoded alias back to "ws". Only the
-// top-level field is considered -- nested values (e.g. an Arguments
-// object) and unrelated fields are left as raw JSON, preserving their
-// bytes and numeric precision. Non-object blobs and non-matching
-// values are returned untouched with changed=false.
-func rewriteServerNameBlob(blob json.RawMessage, alias string) (json.RawMessage, bool) {
-	if alias == "" || len(bytes.TrimSpace(blob)) == 0 {
-		return blob, false
-	}
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(blob, &obj); err != nil || obj == nil {
-		return blob, false
-	}
-	var serverName string
-	if err := json.Unmarshal(obj["ServerName"], &serverName); err != nil || serverName != alias {
-		return blob, false
-	}
-	obj["ServerName"] = json.RawMessage(strconv.Quote(mcpServerNameWS))
-	out, err := marshalLine(obj)
-	if err != nil {
-		return blob, false
-	}
-	return out, true
-}
-
-// rewriteMCPToolName maps an actual AGY MCP tool name for the routed
-// child, mcp_<alias>_<tool>, back to the canonical mcp_ws_<tool> the
-// child registered under. Only the exact routed child's alias matches;
-// any other alias or name passes through untouched.
-func rewriteMCPToolName(name, alias string) (string, bool) {
-	if alias == "" {
-		return name, false
-	}
-	rest, ok := strings.CutPrefix(name, "mcp_"+alias+"_")
-	if !ok || rest == "" {
-		return name, false
-	}
-	return "mcp_" + mcpServerNameWS + "_" + rest, true
-}
-
-// rewriteInputBlobs rewrites the top-level ServerName of the args and
-// rawInput blob fields present in obj (a toolCall or session-update
-// object) from alias back to "ws". It reports whether any blob
-// changed. Blobs that are absent, non-objects, or carry any other
-// ServerName are left exactly as they were.
-func rewriteInputBlobs(obj map[string]json.RawMessage, alias string) bool {
+// rewriteToolInputs rewrites, in a toolCall/update object, the
+// top-level ServerName of args/rawInput blobs from alias back to "ws"
+// (RawMessage elsewhere preserves nested bytes/precision). With
+// names, it also rewrites mcp_<alias>_<tool> to mcp_ws_<tool> in the
+// first non-empty of name/title -- the mapper's tool-name fallback
+// (title alone is display text when a name is present).
+func rewriteToolInputs(obj map[string]json.RawMessage, alias string, names bool) bool {
 	changed := false
 	for _, field := range []string{"args", "rawInput"} {
-		blob, ok := obj[field]
-		if !ok {
+		inner := rawObject(obj[field])
+		if inner == nil {
 			continue
 		}
-		if rewritten, did := rewriteServerNameBlob(blob, alias); did {
-			obj[field] = rewritten
+		if v, ok := stringField(inner, "ServerName"); !ok || v != alias {
+			continue
+		}
+		inner["ServerName"] = jsonString("ws")
+		if out, err := marshalLine(inner); err == nil {
+			obj[field] = out
 			changed = true
+		}
+	}
+	if names {
+		for _, field := range []string{"name", "title"} {
+			v, ok := stringField(obj, field)
+			if !ok || v == "" {
+				continue
+			}
+			if rest, ok := strings.CutPrefix(v, "mcp_"+alias+"_"); ok && rest != "" {
+				obj[field] = jsonString("mcp_ws_" + rest)
+				changed = true
+			}
+			break
 		}
 	}
 	return changed
 }
 
-// rewriteToolCallServerNames applies rewriteInputBlobs to
-// params.toolCall of a host permission request in place on rawMap.
-// Unparseable shapes are left untouched for the existing forwarding
-// path to marshal as-is; this translation never fails a request.
-func rewriteToolCallServerNames(rawMap map[string]json.RawMessage, alias string) {
-	paramsObj, err := inspectParamsObject(rawMap["params"])
-	if err != nil || paramsObj == nil {
-		return
+// rewriteNestedTool applies rewriteToolInputs to params[field] in
+// place. With names (a session/update payload), an explicit
+// sessionUpdate that is not a mapper tool kind (tool_call /
+// tool_call_update) leaves the payload intact; an absent/empty one
+// still treats tool-shaped fields as a candidate. On any failure or
+// non-match rawMap is left untouched.
+func rewriteNestedTool(rawMap map[string]json.RawMessage, field, alias string, names bool) bool {
+	params := rawObject(rawMap["params"])
+	obj := rawObject(params[field])
+	if obj == nil {
+		return false
 	}
-	toolCallObj, err := inspectParamsObject(paramsObj["toolCall"])
-	if err != nil || toolCallObj == nil {
-		return
+	if names {
+		if raw, present := obj["sessionUpdate"]; present {
+			var kind string
+			if json.Unmarshal(raw, &kind) != nil || (kind != "" && kind != "tool_call" && kind != "tool_call_update") {
+				return false
+			}
+		}
 	}
-	if !rewriteInputBlobs(toolCallObj, alias) {
-		return
+	if !rewriteToolInputs(obj, alias, names) {
+		return false
 	}
-	toolCallOut, err := marshalLine(toolCallObj)
+	out, err := marshalLine(obj)
 	if err != nil {
-		return
+		return false
 	}
-	paramsObj["toolCall"] = toolCallOut
-	paramsOut, err := marshalLine(paramsObj)
+	params[field] = out
+	out, err = marshalLine(params)
 	if err != nil {
-		return
+		return false
 	}
-	rawMap["params"] = paramsOut
+	rawMap["params"] = out
+	return true
 }
+
 func (r *router) nextMuxID() (rawKey string, quotedKey string) {
 	r.seq++
 	rawKey = "mux-" + strconv.FormatUint(r.seq, 10)
@@ -450,12 +424,9 @@ func (r *router) fromChildRequest(child string, rawMap map[string]json.RawMessag
 		return nil, errors.New("acpshard: tracked request capacity exceeded")
 	}
 
-	// Outbound MCP alias translation must happen before the request line
-	// is marshaled below (and before ensureChild): only the "ws" entry
-	// of session/new and session/resume is rewritten to the child's
-	// deterministic alias; all other servers pass through unchanged.
+	// Rewrite before marshaling/ensureChild (see rewriteOutboundMCPNames).
 	if kind == reqNew || kind == reqResume {
-		if err := rewriteOutboundMCPServerNames(rawMap, r.effectiveMCPALias(child)); err != nil {
+		if err := rewriteOutboundMCPNames(rawMap, r.mcpAlias(child)); err != nil {
 			return nil, err
 		}
 	}
@@ -609,7 +580,7 @@ func (r *router) fromHost(line []byte) ([]route, error) {
 	case method != "" && hasID:
 		return r.fromHostRequest(rawMap, method, compactID)
 	case method != "":
-		return r.fromHostNotification(trimmed, rawMap)
+		return r.fromHostNotification(trimmed, rawMap, method)
 	case hasID:
 		return r.fromHostResponse(rawMap, compactID)
 	default:
@@ -642,10 +613,7 @@ func (r *router) fromHostRequest(rawMap map[string]json.RawMessage, method strin
 
 	seq, _, quotedPermID := r.nextPermID()
 	rawMap["id"] = json.RawMessage(quotedPermID)
-	// Rewrite only the routed child's exact alias in the toolCall
-	// input blobs (args/rawInput top-level ServerName) back to "ws"
-	// before marshaling; unrelated and nested fields stay raw.
-	rewriteToolCallServerNames(rawMap, r.effectiveMCPALias(child))
+	rewriteNestedTool(rawMap, "toolCall", r.mcpAlias(child), false)
 	outLine, err := marshalLine(rawMap)
 	if err != nil {
 		return nil, err
@@ -664,7 +632,7 @@ func (r *router) fromHostRequest(rawMap map[string]json.RawMessage, method strin
 	return []route{{child: child, line: outLine}}, nil
 }
 
-func (r *router) fromHostNotification(trimmed []byte, rawMap map[string]json.RawMessage) ([]route, error) {
+func (r *router) fromHostNotification(trimmed []byte, rawMap map[string]json.RawMessage, method string) ([]route, error) {
 	sid, _ := extractValidatedSessionID(rawMap["params"], r.sessionIDLimit())
 	if sid == "" {
 		return nil, nil
@@ -673,83 +641,24 @@ func (r *router) fromHostNotification(trimmed []byte, rawMap map[string]json.Raw
 	if child == "" || r.children[child] == nil {
 		return nil, nil
 	}
-	// Inbound alias translation applies only to notifications routed
-	// to a known child (ring-skip / unroutable lines above stay
-	// untouched) and only when the routed child's exact alias occurs
-	// in the line at all. The substring gate keeps hot non-tool
-	// traffic (thought/message chunks) on the byte-stable passthrough
-	// below with no structural parse; a mere mention of the alias in
-	// unrelated text still falls through to that passthrough when no
-	// actual tool field matches.
-	alias := r.effectiveMCPALias(child)
-	if alias == "" || !bytes.Contains(trimmed, []byte(alias)) {
-		return []route{{child: child, line: bytes.Clone(trimmed)}}, nil
+	passthrough := []route{{child: child, line: bytes.Clone(trimmed)}}
+	if method != methodSessionUpdate {
+		return passthrough, nil
 	}
-	if outLine, changed := rewriteNotificationMCPNames(rawMap, alias, trimmed); changed {
-		return []route{{child: child, line: outLine}}, nil
+	alias := r.mcpAlias(child)
+	// Fast gate: the plain alias, or any \u escape (a valid JSON
+	// string may escape alias chars). Common no-alias/no-escape
+	// traffic stays on this byte-stable passthrough; structural
+	// non-matches below also fall back to it.
+	if alias == "" || (!bytes.Contains(trimmed, []byte(alias)) && !bytes.Contains(trimmed, []byte(`\u`))) {
+		return passthrough, nil
 	}
-	return []route{{child: child, line: bytes.Clone(trimmed)}}, nil
-}
-
-// rewriteNotificationMCPNames rewrites, inside params.update only:
-// the top-level ServerName of the args/rawInput input blobs from the
-// routed child's exact alias back to "ws", and actual MCP tool-name
-// fields -- update.name, plus update.title only when name is absent
-// or empty (the ACP mapper's tool-name fallback; a title alongside a
-// name is display text) -- from mcp_<alias>_<tool> back to
-// mcp_ws_<tool>. Every other field (content, nested Arguments,
-// non-tool text) is preserved as raw JSON. When nothing matches, it
-// reports changed=false and the caller forwards the original bytes.
-func rewriteNotificationMCPNames(rawMap map[string]json.RawMessage, alias string, trimmed []byte) ([]byte, bool) {
-	paramsObj, err := inspectParamsObject(rawMap["params"])
-	if err != nil || paramsObj == nil {
-		return trimmed, false
-	}
-	updateObj, err := inspectParamsObject(paramsObj["update"])
-	if err != nil || updateObj == nil {
-		return trimmed, false
-	}
-	changed := rewriteInputBlobs(updateObj, alias)
-	_, hasName := updateObj["name"]
-	var nameStr string
-	if hasName {
-		_ = json.Unmarshal(updateObj["name"], &nameStr)
-	}
-	for _, field := range []string{"name", "title"} {
-		if field == "title" && hasName && nameStr != "" {
-			continue // title is display text when a tool name is present
-		}
-		raw, ok := updateObj[field]
-		if !ok {
-			continue
-		}
-		var value string
-		if err := json.Unmarshal(raw, &value); err != nil {
-			continue
-		}
-		if rewritten, did := rewriteMCPToolName(value, alias); did {
-			updateObj[field] = json.RawMessage(strconv.Quote(rewritten))
-			changed = true
+	if rewriteNestedTool(rawMap, "update", alias, true) {
+		if outLine, err := marshalLine(rawMap); err == nil {
+			return []route{{child: child, line: outLine}}, nil
 		}
 	}
-	if !changed {
-		return trimmed, false
-	}
-	updateOut, err := marshalLine(updateObj)
-	if err != nil {
-		return trimmed, false
-	}
-	paramsObj["update"] = updateOut
-	paramsOut, err := marshalLine(paramsObj)
-	if err != nil {
-		return trimmed, false
-	}
-	rawMap["params"] = paramsOut
-	outLine, err := marshalLine(rawMap)
-	if err != nil {
-		return trimmed, false
-	}
-	return outLine, true
+	return passthrough, nil
 }
 
 func (r *router) fromHostResponse(rawMap map[string]json.RawMessage, compactID []byte) ([]route, error) {
