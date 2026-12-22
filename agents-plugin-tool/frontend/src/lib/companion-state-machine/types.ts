@@ -344,6 +344,8 @@ export const INIT_TIMEOUT_MS = 200;
  * still falls back. The host counts responsive main-thread time against it.
  */
 export const BRIDGE_STARTUP_TIMEOUT_MS = 2000;
+/** Ceiling for the adaptive cold-start budget a live host may request (ticket 261222 (6549)). */
+export const BRIDGE_STARTUP_TIMEOUT_MAX_MS = 5000;
 export const CALL_TIMEOUT_MS = 50;
 export const HARD_STALL_MS = 250;
 export const STRIKE_LIMIT = 3;

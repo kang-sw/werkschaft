@@ -18,7 +18,8 @@
     let layoutSnapshot = null, framePointerOff = null, wakeLease = null;
     let observerOff = [];
     let lastHitW = "", lastHitH = "", lastHitTransform = "";
-    let lastSlotLeft = "", lastSlotTop = "", lastSlotW = "", lastSlotH = "";
+    let lastSlotLeft = "", lastSlotTop = "", lastSlotW = "", lastSlotH = "", lastSlotFullW = "";
+    let lastRecMode = "", lastRecW = "", lastRecH = "", lastRecTransform = "";
     let lastBodyHit = "", bodyDown = null, lastTipX = "", lastTipY = "";
 
     const geo = C.stageGeometry.create(S, deps, activeVrmRenderMode);
@@ -105,6 +106,7 @@
       bay?.show(visible);
       S.grip.hidden = !visible || (S.characterHidden && (!bay || bay.drivesVrm(S.grip)));
       if (S.characterHidden) { setBodyHit(false); S.crown.hidden = true; }
+      S.syncRecovery?.();
     }
 
     // The messenger entry's rect while it shows (no docked body), otherwise
@@ -116,12 +118,40 @@
       return r && r.width > 0 && r.height > 0 ? r : null;
     }
 
-    function syncSlotVars(left, top, width, height) {
+    function syncSlotVars(left, top, width, height, fullWidth) {
       const lStr = left + "px", tStr = top + "px", wStr = width + "px", hStr = height + "px";
+      const fwStr = (Number.isFinite(fullWidth) ? fullWidth : width + VRM_SPLITTER_TRIM_PX) + "px";
       if (lStr !== lastSlotLeft) { S.node.style.setProperty("--companion-slot-left", lStr); lastSlotLeft = lStr; }
       if (tStr !== lastSlotTop) { S.node.style.setProperty("--companion-slot-top", tStr); lastSlotTop = tStr; }
       if (wStr !== lastSlotW) { S.node.style.setProperty("--companion-slot-width", wStr); lastSlotW = wStr; }
       if (hStr !== lastSlotH) { S.node.style.setProperty("--companion-slot-height", hStr); lastSlotH = hStr; }
+      if (fwStr !== lastSlotFullW) { S.node.style.setProperty("--companion-slot-full-width", fwStr); lastSlotFullW = fwStr; }
+    }
+
+    // Track docked slot vs floating roam (S.bodyBox) geometry without layout reads.
+    function syncRecoveryPlacement(force) {
+      const slot = S.recoverySlot;
+      if (!slot || (!force && slot.hidden)) return;
+      const roam = activeVrmRenderMode() === "roam";
+      const mode = roam ? "roam" : "docked";
+      if (mode !== lastRecMode) {
+        slot.dataset.mode = mode;
+        lastRecMode = mode;
+      }
+      if (roam) {
+        const { x, y, width, height } = S.bodyBox;
+        if (Number.isFinite(x) && Number.isFinite(y) && width > 0 && height > 0) {
+          const wStr = width + "px", hStr = height + "px";
+          const tStr = "translate3d(" + x + "px," + y + "px,0)";
+          if (wStr !== lastRecW) { slot.style.width = wStr; lastRecW = wStr; }
+          if (hStr !== lastRecH) { slot.style.height = hStr; lastRecH = hStr; }
+          if (tStr !== lastRecTransform) { slot.style.transform = tStr; lastRecTransform = tStr; }
+          return;
+        }
+      }
+      if (lastRecW !== "") { slot.style.width = ""; lastRecW = ""; }
+      if (lastRecH !== "") { slot.style.height = ""; lastRecH = ""; }
+      if (lastRecTransform !== "") { slot.style.transform = ""; lastRecTransform = ""; }
     }
 
     function placeMenu() {
@@ -153,6 +183,7 @@
         if (tStr !== lastHitTransform) { S.hit.style.transform = tStr; lastHitTransform = tStr; }
       }
       syncLaptopHit();
+      syncRecoveryPlacement();
       return was;
     }
 
@@ -327,7 +358,7 @@
       const anchorBottom = Number.isFinite(slotRect.bottom) && slotRect.height > 0 ? slotRect.bottom : railRect.bottom;
       S.size = width;
       S.vrmHeight = targetH;
-      syncSlotVars(anchorLeft, anchorBottom - targetH, Math.max(0, width - VRM_SPLITTER_TRIM_PX), targetH);
+      syncSlotVars(anchorLeft, anchorBottom - targetH, Math.max(0, width - VRM_SPLITTER_TRIM_PX), targetH, width);
       bay?.show(true);
       S.grip.hidden = false;
       bay?.layout(railRect, bayScrollbar);
@@ -492,7 +523,8 @@
       }
       const slotTrimW = Math.max(0, Math.round(S.size) - VRM_SPLITTER_TRIM_PX);
       const slotTop = anchorBottom - S.vrmHeight;
-      syncSlotVars(anchorLeft, slotTop, slotTrimW, S.vrmHeight);
+      syncSlotVars(anchorLeft, slotTop, slotTrimW, S.vrmHeight, Math.round(S.size));
+      syncRecoveryPlacement();
       if (S.latestPhoneSnap && !C.reflex?.suppressPhoneSnapshot?.(S.latestPhoneSnap)) S.rig?.setPhoneState?.(S.latestPhoneSnap);
       if (slotChanged || !wasVisible) {
         S.bodyBox.width = slotTrimW;
@@ -576,6 +608,7 @@
       if (wStr !== lastHitW) { S.hit.style.width = wStr; lastHitW = wStr; }
       if (hStr !== lastHitH) { S.hit.style.height = hStr; lastHitH = hStr; }
       if (tStr !== lastHitTransform) { S.hit.style.transform = tStr; lastHitTransform = tStr; }
+      syncRecoveryPlacement();
       controls.place(S.position.x + width / 2 + 6, y + height, S.vw, S.vh);
     }
 
@@ -906,6 +939,7 @@
       activeVrmRenderMode,
       syncLaptopHit,
       syncUnreadPop,
+      syncRecoveryPlacement,
       abortVrmBreakout,
       resetSize,
       resetBay,
