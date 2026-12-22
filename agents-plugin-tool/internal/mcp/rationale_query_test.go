@@ -167,6 +167,60 @@ func TestRationaleQueryIncludeMergesDispatch(t *testing.T) {
 	}
 }
 
+// TestRationaleQueryIncludeMergesNullActsOmitted pins the wire-level nil:
+// an explicit JSON null include_merges must behave exactly like an omitted
+// argument (mode default), not as false and not as a type error. Paths mode
+// therefore excludes the merge with the hint, while query mode includes it.
+func TestRationaleQueryIncludeMergesNullActsOmitted(t *testing.T) {
+	useLeadProfile(t)
+	root := t.TempDir()
+	initGit(t, root)
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	commitDated(t, root, "2026-01-01", "seed\n\n## AI Context\n- seednull token\n",
+		map[string]string{"svc/handler.go": "package svc\n\n// v1\n"})
+	branch := headBranch(t, root)
+	runGit(t, root, "checkout", "-b", "feature-null-fixture")
+	commitDated(t, root, "2026-01-02", "branch\n\n## AI Context\n- branchnull token\n",
+		map[string]string{"svc/handler.go": "package svc\n\n// v2\n"})
+	runGit(t, root, "checkout", branch)
+	t.Setenv("GIT_AUTHOR_DATE", "2026-01-03T00:00:00")
+	t.Setenv("GIT_COMMITTER_DATE", "2026-01-03T00:00:00")
+	runGit(t, root, "merge", "--no-ff", "-m", "merge feature\n\n## AI Context\n- mergenull token\n", "feature-null-fixture")
+
+	server := NewServer(root, "test")
+	t.Cleanup(server.Close)
+	key, err := server.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatalf("mint key: %v", err)
+	}
+	call := func(id int, args map[string]any) string {
+		t.Helper()
+		return toolText(t, callToolOnce(t, server, id, "rationale.query", args))
+	}
+
+	// Paths + null: the paths-mode default applies (merge excluded, hint shown).
+	pathsNull := call(2, map[string]any{
+		"session_key": key, "paths": []any{"svc"}, "include_merges": nil,
+	})
+	if strings.Contains(pathsNull, "mergenull") {
+		t.Fatalf("include_merges:null with paths included the merge (want omitted=default false):\n%s", pathsNull)
+	}
+	if !strings.Contains(pathsNull, "1 merge commits excluded; re-query with include_merges: true") {
+		t.Fatalf("include_merges:null with paths missing the exclusion hint:\n%s", pathsNull)
+	}
+
+	// Query + null: the query-mode default applies (merge included, no hint).
+	queryNull := call(3, map[string]any{
+		"session_key": key, "query": "mergenull", "include_merges": nil,
+	})
+	if !strings.Contains(queryNull, "mergenull") {
+		t.Fatalf("include_merges:null with query excluded the merge (want omitted=default true):\n%s", queryNull)
+	}
+	if strings.Contains(queryNull, "merge commits excluded") {
+		t.Fatalf("include_merges:null with query emitted the exclusion hint:\n%s", queryNull)
+	}
+}
+
 // commitDated stages files and commits them at a given author/committer date
 // (YYYY-MM-DD), returning the new commit's short hash. wsrationale's own
 // commitFixture helper lives in an unexported package, so the dispatch tests
