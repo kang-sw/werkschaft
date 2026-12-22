@@ -4,6 +4,10 @@ related:
   261221-bug-cutover-one-step-reconcile-io-and-floor-safety: prior 0.56 one-step cutover flow whose modal prose is localized and simplified here
   261221-bug-win-nsis-infallible-rename-aside-install: prior NSIS rename-aside installer whose user-visible strings are localized here
   261211-feat-daemon-shutdown-headerless-rejection: explicitly deferred to 0.57.0 under (6485)=a
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: c479dcaf2331a40a
+sage-review-completeness-reviewed: c479dcaf2331a40a
 ---
 
 # v0.56.0 Desktop & NSIS ko/en Localization, Plain Copy, '&' Fix, and Release Notes Cleanup
@@ -13,8 +17,8 @@ related:
 During live `0.55 -> 0.56` cutover validation (`v0.56.0-canary.5`) and pre-release audit for `v0.56.0`, four user-facing polish defects surfaced:
 
 1. **Win32 `&` mnemonic truncation in the cutover consent button:** `agents-plugin-tool/desktop/electron/main.cjs` renders `Stop Sessions & Upgrade` in a native Windows message box; Win32 consumes `& ` as an Alt-key mnemonic prefix, visually truncating the button label to `Stop Sessions  Upgrade`.
-2. **Dense developer-jargon English-only Desktop & NSIS dialogs:** `agents-plugin-tool/desktop/electron/` currently has zero locale detection (`app.getLocale()` is unused) and mixes six internal terms (`shell`, `app`, `runtime`, `daemon`, `background`, `plugin`) in a ~500-character cutover paragraph referencing `exec.locked jobs`, `verified background process`, and `last known good 0.55.x`. Similarly, `agents-plugin-tool/desktop/installer/bridge.nsi` declares only `MUI_LANGUAGE "English"` and explains the OS-localized `Retry`/`Cancel` buttons poorly when closing a running app during overwrite setup.
-3. **Missing dashboard runtime-update toast translations:** `agents-plugin-tool/internal/wsdashboard/assets/dashboard-runtime-update.js` queries five `js.runtimeupdate.*` keys (`ready`, `minor`, `failed`, `restart`, `close`), none of which exist in any of the 11 locale tables under `agents-plugin-tool/internal/wsi18n/tables/`, causing English fallback strings (`Restart daemon`, etc.) in every locale.
+2. **Dense developer-jargon English-only Desktop & NSIS dialogs:** `agents-plugin-tool/desktop/electron/` currently has no `app.getLocale()` use for native dialog locale selection (empty search for `getLocale` under `desktop/electron/`; speech locale plumbing already exists in `preload.cjs` and `speech-forward.cjs`) and uses a roughly 500-character cutover message (`main.cjs#L755-L756`) referencing `exec.locked jobs`, `verified background process`, and `last known good 0.55.x`. Similarly, `agents-plugin-tool/desktop/installer/bridge.nsi` declares only `MUI_LANGUAGE "English"` and explains the OS-localized `Retry`/`Cancel` buttons poorly when closing a running app during overwrite setup.
+3. **Missing dashboard runtime-update toast translations:** `agents-plugin-tool/internal/wsdashboard/assets/dashboard-runtime-update.js` queries four `js.runtimeupdate.*` keys (`ready`, `minor`, `failed`, `restart`); its close label instead queries `js.card.close` and falls back to `EN.close` (`dashboard-runtime-update.js#L15-L34`, `#L71-L73`). All five planned `js.runtimeupdate.*` keys (`ready`, `minor`, `failed`, `restart`, `close`) are absent from all 11 locale tables under `agents-plugin-tool/internal/wsi18n/tables/`, causing English fallback strings (`Restart daemon`, etc.) in every locale.
 4. **Stale Electron 0.55 Tauri-migration release body:** `.github/workflows/ws-mcp-release.yml` and `.github/workflows/werkschaft-tauri-build.yml` still emit `"Electron 0.55 upgrade: unsent drafts and browser-local UI state do not transfer from Tauri..."` (pinned by `TestCIElectronCutoverContracts` in `agents-plugin-tool/internal/wsrsrc/ci_contract_test.go`), which would publish outdated 0.55 notes on `v0.56.0`.
 
 This ticket delivers all four pre-release polish items cleanly before `v0.56.0` ships.
@@ -33,7 +37,21 @@ This ticket delivers all four pre-release polish items cleanly before `v0.56.0` 
 - **(6496)=ok — Zero-dependency Electron `app.getLocale()` i18n, `&` regression guard, and NSIS `/LANGUAGE=` passive handoff:** Implement a lightweight `desktop/electron/i18n.cjs` using `app.getLocale()` (`ko*` -> `ko`, else `en`) so pre-cutover modals localize reliably before any daemon connection; add a dedicated regression test forbidding single unescaped Win32 `&` mnemonic characters in any localized dialog button label; add `MUI_LANGUAGE "Korean"` + `LangString` entries in `bridge.nsi` and pass `/LANGUAGE=1042` (ko) or `/LANGUAGE=1033` (en) from `update-install.cjs` `nsisParameters()` on `/P /UPDATE /R` so passive auto-updates never display a language picker.
   - *Rejected:* Third-party Electron i18n packages or runtime daemon locale IPC (unavailable during pre-cutover startup).
 
+- **(6504) Technical (auto-confirmed from completeness autonomous issue):** Wire the runtime-update toast close label to `js.runtimeupdate.close` and verify that lookup, rather than adding an unused key while retaining `js.card.close`; this makes the approved five-key localization scope effective.
+- **(6505) Confirmed lead correction:** Require recorded native Windows ko/en dialog and interactive/passive NSIS acceptance in a dedicated Phase 2 before ticket close and `v0.56.0` ship, leaving Phase 1 completable on non-Windows hosts via automated tests. Only native checks establish actual rendering, keyboard behavior and non-interactive language handoff.
+  - *Rejected:* Blocking Phase 1 completion on Windows GUI availability on the primary macOS implementation host; dropping native acceptance or closing/shipping after Phase 1 alone.
+
+- **(6511) Technical (auto-confirmed from design autonomous issue):** Use explicit double-quoted full `js.runtimeupdate.*` key literals in the toast lookup map over extending the key-sweep parser for concatenated names; the existing `internal/wsi18n/keys_test.go` discovery recognizes literal keys, so this preserves its guard without adding parser complexity. Verify `TestEveryEnglishKeyIsUsed` for all five keys.
+
 ## Constraints
+
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- Convention: ai-docs/manuals/frontend-authoring.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, agents-plugin-tool/internal/wsdashboard/generated_assets.go)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
 
 - **Required Implementation Convention manuals** (read before editing matching paths):
   - `ai-docs/manuals/shipped-surface-boundary.md` (`agents-plugin-tool/`)
@@ -46,9 +64,37 @@ This ticket delivers all four pre-release polish items cleanly before `v0.56.0` 
 - **Canary workflow contract preserved:** Updating `TestCIElectronCutoverContracts` in `agents-plugin-tool/internal/wsrsrc/ci_contract_test.go` must update the release workflow assertion to the new version-neutral note while preserving the canary workflow assertion (`ws-canary.yml`) and the guard forbidding stale `Electron 0.55 upgrade:` text.
 - **Unified test wait criteria:** Any new or modified Go/JS tests must follow `ai-docs/manuals/testing.md` and `ai-docs/manuals/frontend-authoring.md` (no fixed sleeps or per-test timeout literals).
 
+- **Execution and release boundary:** Phase 1 code and automated checks may complete and land on macOS or another non-Windows host. Phase 2 depends on landed Phase 1 and requires a native Windows host; ticket close and `v0.56.0` ship remain blocked until Phase 2 acceptance passes.
+
+## Prior Decisions
+
+- 261221-bug-cutover-one-step-reconcile-io-and-floor-safety (2026-12-22, commit): "Decisions (6443)=a, (6446)=a, (6447)=a, (6448)=b, (6449)=a, (6450)=ok, (6451)=b; T3 within existing 0.56.0 Row 63 minor boundary." — bearing: constrains
+- 261221-bug-win-nsis-close-running-app-hardening-and-logging (2026-12-21, commit): "Implements Owner decisions (6406)=a and auto-confirmed (6421)-(6424) (T0)." — bearing: constrains
+- 951b797 (2026-12-21, commit): "Directly import the shared remote-lock rescue exports in main.cjs and allowlist the real module in main-harness instead of retaining a lazy duplicate fallback." — bearing: supports
+- 4dab69d (2026-12-01, commit): "Keep historical workflow/job/artifact names and app/NSIS/MSI platform selection because installed Tauri updaters and release consumers still read them. Display labels now identify Electron." — bearing: constrains
+- e1b0216 (2026-11-30, commit): "Manifest published as ws-mcp-runtime.json (not ws-mcp-runtime-manifest.json) because Go's default feed URLs already request that name." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Phase 1 names Electron modules, bridge.nsi, 11 locale tables, two workflows and ci_contract_test.go. |
+| scope.surface | cross-module | Electron, NSIS packaging, wsi18n, dashboard and CI contracts; no MCP protocol change. |
+| scope.new_public_symbol | no | New i18n.cjs helper is package-local; no external API addition in Phase 1. |
+| scope.new_type_contract | yes | New shared locale/translation helper contract and locale input to nsisParameters; exact helper signature left to implementation. |
+| scope.test_surface | new-files | Phase 1 requires dedicated regression test in agents-plugin-tool/desktop/test/ and modifies existing tests. |
+| complexity.reuse_points | confirmed | main.cjs#L733-L750 ask/tell; close.cjs#L251-L261 confirm/inform; dashboard-runtime-update.js#L15-L34 translator. |
+| complexity.side_effect_risk | moderate | Locale initialization and installer language argument affect startup and passive updates. |
+| risk.correctness | moderate | Preserve destructive 0/0 and updater 1/0 defaults, interpolation and installer argument quoting. |
+| risk.fit | moderate | Approved vocabulary and exact ko/en copy span native dialogs, installer and dashboard. |
+| risk.test | high | Node assertions alone cannot prove Win32 mnemonic rendering, OS language selection or passive native installer behavior. |
+| risk.security_or_contract | moderate | Consent wording and defaults govern session termination; preserve cutover and rollback mechanics under settled T0 scope. |
+
 ## Phases
 
-### Phase 1: Localize Desktop Modals & NSIS Installer (ko/en), Add `js.runtimeupdate.*` Keys, and Update Release Notes
+### Phase 1: Implement Desktop/NSIS ko/en Localization, Mnemonic Fix, Enter Defaults, Runtime-Update Keys, and Release Contracts
+
+This phase delivers the code and cross-platform automated verification. It is completable on macOS or another non-Windows host; native GUI/installer acceptance is deferred to Phase 2 and does not block Phase 1 completion.
 
 #### 1. Electron Main Localization & Plain Copy (`agents-plugin-tool/desktop/electron/`)
 
@@ -93,7 +139,7 @@ This ticket delivers all four pre-release polish items cleanly before `v0.56.0` 
 - Localize all `_notifyCutover` / `abortCutover` bodies into plain ko/en (active sessions still running after stop request; another background service started while preparing upgrade; upgrade declined and staged update kept; update did not finish starting after data format moved forward so rollback is unavailable — retry to finish forward; state changed/unreadable notices).
 
 **d) Update Prompts, Close / Full-Quit Dialogs, Tray / App Menu, Status Titles & Daemon Notice**
-- `shell-updater.cjs` (`ask`/`tell` — keep `ask()` at `defaultId: 1`, `cancelId: 0`; ensure `tell()` passes explicit `defaultId: 0`, `cancelId: 0`):
+- `shell-updater.cjs` (copy passed to injected `ask`/`tell`; dialog options are implemented in `main.cjs#L733-L750` — keep `ask()` at `defaultId: 1`, `cancelId: 0`; ensure `tell()` passes explicit `defaultId: 0`, `cancelId: 0`):
   - Localize update available (`Werkschaft v{v} 업데이트 가능`, `다운로드`/`취소`), restart ready (`업데이트를 적용하려면 재시작하세요 (v{v})`, `지금 재시작`/`취소`), up to date (`최신 버전입니다`), check/download/install failures (`RECOGNIZED_CHECK_ERRORS` + fallbacks), and busy/unavailable notices in both `ko` and `en`.
 - `close.cjs` (`confirm`/`inform` — keep `defaultId: 0`, `cancelId: 0`, and add explicit `cancelId: 0` on `inform`):
   - Close window: `Werkschaft 창을 닫을까요?` (`저장하지 않은 내용이 있을 수 있습니다. 창을 닫아도 백그라운드 세션은 계속 실행됩니다.`, buttons `['머무르기', '닫기']` / `['Stay', 'Close']`).
@@ -137,6 +183,8 @@ This ticket delivers all four pre-release polish items cleanly before `v0.56.0` 
     - `js.runtimeupdate.restart`: `Restart service`
     - `js.runtimeupdate.close`: `Close`
   - Natural translations for the remaining 9 locales (`de`, `es`, `fr`, `it`, `ja`, `pt-BR`, `ru`, `zh-Hans`, `zh-Hant`) matching each table's existing style and placeholder syntax (`{0}`, `{1}`).
+- Replace dynamic `PREFIX + name` key construction with an explicit lookup map containing double-quoted full key literals for all five `js.runtimeupdate.*` keys so the existing i18n usage sweep discovers the actual keys; keep interpolation and fallback behavior.
+- Change the toast close-label lookup from `js.card.close` to `js.runtimeupdate.close` and add regression coverage proving that the new key is requested and its localized value is rendered.
 - Update the inline EN fallback map in `agents-plugin-tool/internal/wsdashboard/assets/dashboard-runtime-update.js` to match the updated `en` strings.
 
 #### 4. GitHub Release Workflow Notes & CI Contract Test Cleanup
@@ -150,9 +198,24 @@ This ticket delivers all four pre-release polish items cleanly before `v0.56.0` 
   ```
 - Update `electronCutoverWarning` / `TestCIElectronCutoverContracts` in `agents-plugin-tool/internal/wsrsrc/ci_contract_test.go` to assert the updated version-neutral release note on both release workflows and assert that neither release workflow nor `ws-canary.yml` contains stale `Electron 0.55 upgrade:` text.
 
+- Synchronize `TestCIReleasePublication` in the same Go test file (currently line 1354 pins `Automated ws-mcp release assets`) with the new `Automated Werkschaft release assets` body and retain its tag/prerelease/publication argument checks.
+
 #### Verification
 
 - Run Desktop Node test suite (`agents-plugin-tool/desktop` unit tests including `main.test.cjs`, `close.test.cjs`, `shell-updater.test.cjs`, `tray-menu.test.cjs`, `update-install` tests, and new `i18n` / no-single-`&` / `defaultId` tests).
-- Run Go tests covering `wsi18n` table completeness/parity (`go test ./internal/wsi18n/...`), CI contract (`go test ./internal/wsrsrc -run TestCIElectronCutoverContracts`), and frontend static contract (`go test ./internal/frontendcontract/...`).
+- Run Go tests covering `wsi18n` table completeness/parity including `TestEveryEnglishKeyIsUsed` (`go test ./internal/wsi18n/...`), CI contract (`go test ./internal/wsrsrc -run 'TestCIElectronCutoverContracts|TestCIReleasePublication'`), and frontend static contract (`go test ./internal/frontendcontract/...`).
 - Verify `bridge.nsi` syntax/UTF-8 `LangString` structure (and `makensis` compile check if available in the test environment or Windows CI).
 - Verify no stale `Electron 0.55 upgrade` remains under `.github/workflows/`.
+
+### Phase 2: Native Windows ko/en Dialog and NSIS Interactive/Passive Acceptance
+
+Depends on Phase 1 code landing. Run on a native Windows host (Office PC or Windows CI with the required GUI capability) after Phase 1 and before ticket close or `v0.56.0` ship. This phase verifies the implementation; it does not expand localization or change cutover/installer state machines.
+
+#### Verification
+
+- Record results for both `ko` and `en`, with captures showing native dialog/button rendering, including the cutover label without `&` mnemonic truncation.
+- Exercise Enter/Escape on native destructive prompts (`defaultId: 0`, `cancelId: 0`) and non-destructive updater prompts (`defaultId: 1`, `cancelId: 0`), confirming the approved actions.
+- Compile `bridge.nsi` with `makensis`, `Unicode true`, and `/INPUTCHARSET UTF8`; record successful Korean/English rendering without mojibake.
+- Launch NSIS interactively on matching Korean/English OS languages and verify automatic language selection.
+- Exercise passive `/P /UPDATE /R` with `/LANGUAGE=1042` and `/LANGUAGE=1033`; verify the expected language and no language picker.
+- Record native evidence and outcomes in the Phase 2 Result. If the native environment is unavailable or any acceptance check fails, leave Phase 2 incomplete and keep ticket close and `v0.56.0` ship blocked; completed Phase 1 remains complete.
