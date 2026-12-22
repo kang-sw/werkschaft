@@ -127,11 +127,11 @@ type AgentSpawnRequest struct {
 	Label            string `json:"label,omitempty"`
 }
 
-// AgentSpawnResult is agent.spawn's answer: the child's mailbox address,
-// its control key, and its status (AgentStatus).
+// AgentSpawnResult reports the child's mailbox address, status and optional launch warnings.
 type AgentSpawnResult struct {
-	Address string `json:"address"`
-	Status  string `json:"status"`
+	Address  string   `json:"address"`
+	Status   string   `json:"status"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // AgentInterruptResult is agent.interrupt's answer: the child's status

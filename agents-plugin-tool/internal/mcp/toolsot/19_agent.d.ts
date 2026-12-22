@@ -6,7 +6,7 @@ declare namespace ws {
      * @returnsGo wsagent.AgentSpawnResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Spawn within your authority. Completion by mail. Follow up with mailbox.send.
+     * @brief Completion by mail. Follow up with mailbox.send.
      */
     function spawn(args: {
       /**
@@ -60,7 +60,7 @@ declare namespace ws {
      * @returnsGo wsagent.AgentSpawnResult
      * @catalogReturn auto
      * @tier 1
-     * @brief Spawn in memory. Use playbook.render for subleads.
+     * @brief Use playbook.render for subleads.
      */
     function spawn_playbook(args: {
       /**
