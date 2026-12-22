@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7dfb3183975d24b4
 sage-review-completeness-reviewed: 7dfb3183975d24b4
+completed: 2026-12-23
 ---
 
 # Fix Rejoined-Child Completion Report Drop Caused by Pre-Bind Exec Sentinel
@@ -256,3 +257,32 @@ Verification:
   `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`
   (`internal/wstestutil/testwait_guard_test.go:98`,
   `internal/wstestutil/wstestutil_test.go:206`).
+
+### Result (cac56ad692) - 2026-12-23
+
+- Reportable child `TurnDone` now stays undecided in the actor's existing
+  settlement slot while `deferred && !bound`. The bind wake on `spawnC`
+  retries it immediately. Heartbeat shares the post-settlement logic and
+  still owns failed checkpoint retries. No schema, timer or waiter changed (T0).
+- Retained-holder tests cover zero jobs, live exec and background-task holds,
+  nil binding, non-expecting runners, successor/error/exit ordering, and
+  recovery after teardown before bind. Replaying the retained boundary again
+  preserves the original mark and admission identity without duplicate mail.
+  A missing boundary remains unknown.
+- The lead kept broad holding and descendant wake ordering unchanged under
+  (6613) and 96bb966fcf. A resident grandchild can still expose a cached
+  sentinel until its own bind wake runs.
+- `go vet ./internal/wsagent`, both static guards, `git diff --check` and
+  44 focused tests under `-race -count=2` passed with zero warnings.
+  Full `go test -race -parallel 8 -timeout 30m ./internal/wsagent` recorded
+  3,623 passes, 6 skips, 2 expected fixture warnings and 2 failures, with no
+  race report. Both failures passed twice under `-race -parallel 1`.
+  `TestStopTreeWakeOldPreBarrierMailStaysResidual` failed at
+  `stop_tree_wake_test.go:269` on base 80ff3b9ca6 as well (Go overlay,
+  paired filter, `-race -parallel 8 -count=10`).
+  `TestCheckoutReleaseMemoryOnlyMovesLater` hit a Git subprocess SIGSEGV
+  during fixture setup at `worktree_release_test.go:78-82,945` and passed
+  all seven reruns.
+- Full independent review of `80ff3b9ca6..cac56ad692` found no Critical
+  or Important issues across correctness, fit, tests and performance. Fit
+  noted one redundant post-bind Wait assertion in `exec_lifecycle_test.go`.

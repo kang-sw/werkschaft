@@ -1211,6 +1211,9 @@ func (c *conv) loop() {
 			} else if c.idleNudge.timerC != nil {
 				c.stopIdleCompactionNudgeTimer()
 			}
+			if pending := c.pendingSettlement; pending != nil && pending.awaitExec && !c.r.execUnbound() {
+				c.retryPendingSettlement()
+			}
 		case <-spawnC:
 			c.spawnTimer, c.spawnNext = nil, time.Time{}
 			c.live.writeSnapshot()
@@ -1291,19 +1294,8 @@ func (c *conv) heartbeat() {
 	if c.routerRetry.Load() && c.boardRoute.Load() == nil && c.recoverBoardForwards() {
 		c.signalInbox()
 	}
-	if pending := c.pendingSettlement; pending != nil {
-		wasOpen := c.rec.TurnOpen
-		if !c.trySettlement(*pending) || (c.rec.CloseAfterReport && c.rec.LastTurn != nil) {
-			return
-		}
-		// Process loss can leave queued work without another kick. A
-		// failed launch or send, however, waits for a fresh input signal.
-		if wasOpen && c.hasPendingKick() {
-			c.signalInbox()
-		}
-		if c.proc != nil && !c.turn && !c.restartIfDue() {
-			c.armIdle()
-		}
+	if c.pendingSettlement != nil && !c.retryPendingSettlement() {
+		return
 	}
 	c.persistSeq()
 	if c.unansweredSavePending || len(c.pendingSteerClaims) != 0 || len(c.pendingSteerLive) != 0 {
@@ -1324,6 +1316,24 @@ func (c *conv) heartbeat() {
 	}
 	c.expireIfDue()
 	c.maybePark()
+}
+
+func (c *conv) retryPendingSettlement() bool {
+	pending := c.pendingSettlement
+	if pending == nil || pending.awaitExec && c.r.execUnbound() {
+		return false
+	}
+	wasOpen := c.rec.TurnOpen
+	if !c.trySettlement(*pending) || c.rec.CloseAfterReport && c.rec.LastTurn != nil {
+		return false
+	}
+	if wasOpen && c.hasPendingKick() {
+		c.signalInbox()
+	}
+	if c.proc != nil && !c.turn && !c.restartIfDue() {
+		c.armIdle()
+	}
+	return true
 }
 
 // settle follows each step of the loop: a session whose row a terminal

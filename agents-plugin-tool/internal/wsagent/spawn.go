@@ -332,19 +332,31 @@ type settlementRetry struct {
 	taken           uint64 // additional receipts, never part of the admission key
 	origin          *steerOrigin
 	decision        settlementDecision
+	// awaitExec marks an undecided child TurnDone deferred until exec
+	// inventory binds. Only a bind wake (or a heartbeat after binding)
+	// may classify it; a failed classification clears the mark so the
+	// ordinary heartbeat solely retries that checkpoint.
+	awaitExec bool
 }
 
 // settleOrRetry is the loop's entry point for every turn ending, including
-// failed launches with no open turn. Cleanup may continue after an error,
-// but only the heartbeat can retry this boundary.
+// failed launches with no open turn. Cleanup may continue after an error;
+// failed checkpoints retry on heartbeat, while an exec-bind wait retries on
+// the bind wake.
 func (c *conv) settleOrRetry(status, errText string, mark uint64) bool {
 	if c.pendingSettlement != nil {
+		return false
+	}
+	if status == TurnDone && c.silent == nil && !c.recoveringBoardSidecar && c.rec.Parent != nil && c.r != nil && c.r.execUnbound() {
+		c.pendingSettlement = &settlementRetry{status: status, errText: errText, mark: mark, awaitExec: true}
 		return false
 	}
 	return c.trySettlement(settlementRetry{status: status, errText: errText, mark: mark})
 }
 
 func (c *conv) trySettlement(s settlementRetry) bool {
+	awaitingExec := s.awaitExec
+	s.awaitExec = false
 	var err error
 	switch s.decision {
 	case settlementCoverage:
@@ -364,6 +376,12 @@ func (c *conv) trySettlement(s settlementRetry) bool {
 	// A persistent call owns its terminal result through a failed write.
 	// Replaying its durable input here would execute it a second time.
 	if c.rec.Parent == nil || c.rec.DurableTurn != nil && !c.owned.isPersistent() && !c.recoveringBoardSidecar {
+		if awaitingExec {
+			// Durable-turn recovery now owns this boundary and replays it;
+			// leaving the bind wait queued would gate inbox and event
+			// wakeups behind a settlement nobody will retry.
+			c.pendingSettlement = nil
+		}
 		c.durableTurnError("save turn settlement", err)
 		c.retryDurableTurn()
 		return false
