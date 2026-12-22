@@ -76,6 +76,52 @@
     return { button, num, tipText };
   }
 
+  function createRecoveryDom(doc, options, handlers) {
+    const slot = doc.createElement("div");
+    slot.className = "ws-companion-recovery-slot";
+    slot.dataset.mode = "docked";
+    slot.hidden = true;
+    const pill = doc.createElement("div");
+    pill.className = "ws-companion-recovery";
+    pill.setAttribute("role", "status");
+    pill.setAttribute("aria-live", "polite");
+    pill.hidden = true;
+    const dot = doc.createElement("span");
+    dot.className = "ws-companion-recovery-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const label = doc.createElement("span");
+    label.className = "ws-companion-recovery-label";
+    const labelFull = doc.createElement("span");
+    labelFull.className = "ws-companion-recovery-label-full";
+    labelFull.textContent = tOr("js.companion.recovery.stopped", "State machine stopped");
+    const labelShort = doc.createElement("span");
+    labelShort.className = "ws-companion-recovery-label-short";
+    labelShort.textContent = tOr("js.companion.recovery.short", "Stopped");
+    const labelBusy = doc.createElement("span");
+    labelBusy.className = "ws-companion-recovery-label-busy";
+    labelBusy.textContent = tOr("js.companion.recovery.retrying", "Retrying…");
+    labelBusy.hidden = true;
+    label.append(labelFull, labelShort, labelBusy);
+    const retry = doc.createElement("button");
+    retry.type = "button";
+    retry.className = "ws-companion-recovery-retry";
+    retry.textContent = tOr("js.companion.recovery.retry", "Retry");
+    retry.addEventListener("click", event => {
+      event.stopPropagation();
+      handlers.onRecoveryRetry();
+    }, options);
+    pill.append(dot, label, retry);
+    slot.append(pill);
+    return {
+      recoverySlot: slot,
+      recoveryPill: pill,
+      recoveryLabelFull: labelFull,
+      recoveryLabelShort: labelShort,
+      recoveryLabelBusy: labelBusy,
+      recoveryRetry: retry
+    };
+  }
+
   function createStageDom(doc, options, handlers) {
     const node = doc.createElement("div");
     node.className = "ws-companion";
@@ -168,13 +214,14 @@
     crown.setAttribute("aria-orientation", "vertical");
     crown.setAttribute("aria-label", wsT("js.companion.resize"));
     crown.hidden = true;
+    const recovery = createRecoveryDom(doc, options, handlers);
     const menu = doc.createElement("div");
     menu.className = "ws-companion-menu";
     menu.setAttribute("aria-label", wsT("js.companion.character"));
     menu.hidden = true;
-    node.append(stageOverlay, hit, dock, grip, crown, menu);
+    node.append(stageOverlay, hit, dock, grip, crown, recovery.recoverySlot, menu);
     doc.body.append(node);
-    return { node, hit, dock, character, stageOverlay, vrmContainer, grip, crown, gear, unreadPop, unreadPopNum, unreadPopTip, laptopHit, knockFxLayer, menu };
+    return { node, hit, dock, character, stageOverlay, vrmContainer, grip, crown, gear, unreadPop, unreadPopNum, unreadPopTip, laptopHit, knockFxLayer, menu, ...recovery };
   }
 
   // opts.sceneryOnly mounts just the rail window scenery: no VRM pack, hit
@@ -209,6 +256,16 @@
         const messenger = window.WsCompanionMessenger;
         if (!messenger?.isOpen?.()) messenger?.open?.();
         signals.markBrainRead();
+        schedule();
+      },
+      // Stage pill retry is current-tab direct resetAndRetry (no BroadcastChannel).
+      onRecoveryRetry() {
+        if (isModalDimActive() || S.characterHidden || !isVrm() || !S.vrmRailVisible) return;
+        if (C.stateMachine?.recoveryState?.() === "retrying") return;
+        controls.close();
+        markVrmActivity();
+        C.stateMachine?.resetAndRetry?.();
+        syncRecovery();
         schedule();
       }
     });
@@ -345,6 +402,83 @@
     restore.addEventListener("click", () => setCharacterHidden(false), options);
 
     let stageLease = null, layoutCtrl = null;
+    let recoveryLeaveTimer = 0, recoveryLeaveListener = null, recoveryLastLock = "";
+    function clearRecoveryLeave() {
+      if (recoveryLeaveTimer) { clearTimeout(recoveryLeaveTimer); recoveryLeaveTimer = 0; }
+      if (recoveryLeaveListener) {
+        S.recoveryPill.removeEventListener("transitionend", recoveryLeaveListener);
+        recoveryLeaveListener = null;
+      }
+      accountFrames();
+    }
+    function hideRecoveryImmediate() {
+      clearRecoveryLeave();
+      S.recoveryPill.classList.remove("leaving", "busy");
+      S.recoveryPill.hidden = true;
+      S.recoverySlot.hidden = true;
+      delete S.recoveryPill.dataset.state;
+      S.recoveryRetry.disabled = false;
+      S.recoveryRetry.hidden = false;
+    }
+    function cancelRecoveryLeave() {
+      if (!recoveryLeaveTimer && !S.recoveryPill.classList.contains("leaving")) return;
+      hideRecoveryImmediate();
+    }
+    function recoveryTitle(state) {
+      const kind = state === "retrying" ? recoveryLastLock : state;
+      if (kind === "permanent") return tOr("js.companion.recovery.permanent", "Stopped by a script error. Retry to run again.");
+      if (kind === "locked") return tOr("js.companion.recovery.transient", "Temporary load exhausted auto-recovery.");
+      return tOr("js.companion.recovery.retrying", "Retrying…");
+    }
+    function syncRecovery() {
+      if (sceneryOnly) return;
+      const stageVisible = !cancel.signal.aborted && isVrm() && S.vrmRailVisible && !S.characterHidden;
+      const state = C.stateMachine?.recoveryState?.() || "";
+      if (!stageVisible) {
+        hideRecoveryImmediate();
+        return;
+      }
+      if (state === "locked" || state === "permanent" || state === "retrying") {
+        clearRecoveryLeave();
+        if (state === "locked" || state === "permanent") recoveryLastLock = state;
+        const busy = state === "retrying";
+        S.recoveryPill.classList.remove("leaving");
+        S.recoveryPill.classList.toggle("busy", busy);
+        S.recoveryPill.dataset.state = state;
+        S.recoveryPill.title = recoveryTitle(state);
+        S.recoveryLabelFull.hidden = busy;
+        S.recoveryLabelShort.hidden = busy;
+        S.recoveryLabelBusy.hidden = !busy;
+        S.recoveryRetry.hidden = busy;
+        S.recoveryRetry.disabled = busy;
+        layoutCtrl.syncRecoveryPlacement(true);
+        S.recoverySlot.hidden = false;
+        S.recoveryPill.hidden = false;
+        return;
+      }
+      if (S.recoveryPill.hidden || S.recoverySlot.hidden) {
+        hideRecoveryImmediate();
+        return;
+      }
+      if (S.recoveryPill.classList.contains("leaving")) return;
+      if (S.doc.hidden || reducedMotion?.matches) {
+        hideRecoveryImmediate();
+        return;
+      }
+      S.recoveryPill.classList.add("leaving");
+      S.recoveryRetry.disabled = true;
+      const finish = () => hideRecoveryImmediate();
+      recoveryLeaveListener = event => {
+        if (event && event.target !== S.recoveryPill) return;
+        finish();
+      };
+      S.recoveryPill.addEventListener("transitionend", recoveryLeaveListener);
+      recoveryLeaveTimer = setTimeout(finish, 320);
+      accountFrames();
+    }
+    S.syncRecovery = syncRecovery;
+    S.cancelRecoveryLeave = cancelRecoveryLeave;
+
     function setCharacterHidden(hidden) {
       S.characterRestorePending = S.characterHidden && !hidden;
       S.characterHidden = !!hidden;
@@ -535,6 +669,7 @@
         layoutCtrl.setActive(false);
         S.last = 0; S.lastVrmRenderAt = -Infinity;
         S.rig?.pause?.();
+        S.cancelRecoveryLeave?.();
         stageLease.setResources({ raf: 0, timers: 0 });
         S.rafErrorStreak = 0;
         S.rafErrorLogged = false;
@@ -566,7 +701,7 @@
     S.syncWindow = () => stageWindow?.sync();
     S.accountFrames = accountFrames;
     function accountFrames() {
-      stageLease?.setResources({ raf: (S.frame ? 1 : 0) + (S.layoutScheduled ? 1 : 0) + (railSyncFrame ? 1 : 0), timers: (S.idleTimer ? 1 : 0) + S.knockTimers.size });
+      stageLease?.setResources({ raf: (S.frame ? 1 : 0) + (S.layoutScheduled ? 1 : 0) + (railSyncFrame ? 1 : 0), timers: (S.idleTimer ? 1 : 0) + (recoveryLeaveTimer ? 1 : 0) + S.knockTimers.size });
     }
 
     function clearStage() {
@@ -610,6 +745,8 @@
       S.dock.hidden = true;
       S.grip.hidden = true;
       S.crown.hidden = true;
+      recoveryLastLock = "";
+      hideRecoveryImmediate();
       layoutCtrl.syncLaptopHit();
       controls.close();
       if (S.decoration) S.decoration.hidden = true;
@@ -651,6 +788,7 @@
             S.node.dataset.renderMode = mode || "docked";
             layoutCtrl.measureCharacter();
             layoutCtrl.syncLaptopHit();
+            layoutCtrl.syncRecoveryPlacement();
           }
         },
         onContextLost: () => {
@@ -727,6 +865,7 @@
         layoutCtrl.setOverlayVisible(S.vrmRailVisible);
       }
       reportFocus();
+      syncRecovery();
       if (!S.menu.hidden) controls.rebuild();
       schedule();
     }, () => notice("pack_failed"));
@@ -1004,7 +1143,9 @@
         if (!isVrm() || !S.vrmRailVisible || S.doc.hidden || isModalDimActive()) return "docked";
         const res = S.rig?.triggerBreakout?.(mode, spec) ?? "docked";
         S.node.dataset.renderMode = res;
+        layoutCtrl.measureCharacter();
         layoutCtrl.syncLaptopHit();
+        layoutCtrl.syncRecoveryPlacement();
         markVrmActivity();
         S.lastVrmRenderAt = -Infinity;
         schedule();
@@ -1014,7 +1155,9 @@
       setVrmRenderMode(mode) {
         const res = S.rig?.setRenderMode?.(mode) ?? "docked";
         S.node.dataset.renderMode = res;
+        layoutCtrl.measureCharacter();
         layoutCtrl.syncLaptopHit();
+        layoutCtrl.syncRecoveryPlacement();
         if (isVrm() && S.vrmRailVisible && !S.doc.hidden) {
           markVrmActivity();
           S.lastVrmRenderAt = -Infinity;
@@ -1072,6 +1215,7 @@
         stageWindow?.dispose();
         for (const tid of S.knockTimers) clearTimeout(tid);
         S.knockTimers.clear();
+        hideRecoveryImmediate();
         // The messenger host owns the popup beside a scenery-only stage.
         if (!sceneryOnly) {
           window.WsCompanionMessenger?.dispose?.();
