@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 57802fbbb9524405
 sage-review-completeness-reviewed: 57802fbbb9524405
+completed: 2026-12-22
 ---
 
 # Playbook `modes:` Frontmatter Metadata, Shared Playbook Generalization, Lightweight File-Edit Worker, and Tier Routing API Exposure
