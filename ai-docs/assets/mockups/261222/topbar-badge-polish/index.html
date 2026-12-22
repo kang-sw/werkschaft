@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>상단 바 배지 다듬기: 시각 참조 (정적 재구성)</title>
+<style>
+/* ===== Page chrome (mk- prefix: not product CSS) ===== */
+:root {
+  --wb-bg:#141518; --wb-card:#1e2024; --wb-muted:#2b2d32; --wb-fg:#e7e7e4; --wb-muted-fg:#a2a6ad;
+  --wb-primary:#7aa2ff; --wb-ok:#6cc39a; --wb-warn:#e0a36c; --wb-warn-ink:#e0a36c; --wb-fail:#f0797e;
+  --wb-technical:#26385e; --wb-on-technical:#d2dcf6;
+  --wb-wash:color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  --wb-shadow-hi:0 2px 4px rgb(0 0 0 / .55), 0 8px 22px rgb(0 0 0 / .4);
+  --wb-mono:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --wb-sans:system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+  --toph:36px; --tb-caption-w:0px; color-scheme:dark;
+}
+body { margin:0; padding:20px; background:var(--wb-bg); color:var(--wb-fg); font:14px/1.5 var(--wb-sans); }
+.mk-page { max-width:1040px; margin:0 auto; display:grid; gap:16px; }
+h1 { margin:0; font-size:18px; }
+h2 { margin:0 0 4px; font-size:14px; }
+h3 { margin:12px 0 4px; font-size:12.5px; }
+p { margin:0; }
+code { font:12px var(--wb-mono); background:var(--wb-wash); padding:0 4px; border-radius:5px; }
+.mk-sub { color:var(--wb-muted-fg); font-size:12.5px; }
+.mk-card { background:var(--wb-card); border-radius:12px; padding:14px 16px; min-width:0; }
+.mk-banner { background:color-mix(in srgb, var(--wb-warn) 13%, var(--wb-card)); }
+.mk-banner b { color:var(--wb-warn); }
+.mk-row { display:grid; grid-template-columns:132px minmax(0,1fr); gap:10px; align-items:center; margin-top:8px; }
+.mk-lbl { font-size:11.5px; font-weight:700; color:var(--wb-muted-fg); }
+.mk-lbl b { display:block; color:var(--wb-fg); }
+.mk-stage { overflow-x:auto; border-radius:10px; background:#141518; }
+.mk-stage.shell { background:#111216; }
+.mk-two { display:grid; grid-template-columns:repeat(auto-fit, minmax(380px,1fr)); gap:12px; margin-top:8px; }
+.mk-opt { background:var(--wb-muted); border-radius:10px; padding:10px 12px; min-width:0; }
+.mk-opt.rec { background:color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card)); }
+.mk-tag { font:700 11px/1.6 var(--wb-sans); padding:0 8px; border-radius:999px; background:var(--wb-wash); }
+.mk-narrow { width:360px; max-width:100%; }
+table { width:100%; border-collapse:collapse; font-size:12.5px; }
+th, td { text-align:left; vertical-align:top; padding:5px 8px; }
+th { color:var(--wb-muted-fg); font-size:11px; }
+tbody tr:nth-child(odd) { background:var(--wb-wash); }
+
+/* ===== Product CSS, baseline (develop). Selector mapping keeps specificity:
+   :root -> .mk, :root[data-shell] -> .mk.shell. @media blocks are omitted. ===== */
+/* page.css, dashboard-layout.css */
+.chip { display:inline-flex; align-items:center; gap:3px; height:20px; font-size:12px; font-weight:700; line-height:1; padding:0 8px; border-radius:999px; background:var(--wb-muted); color:var(--wb-muted-fg); white-space:nowrap; }
+.chip.ok { background:var(--wb-technical); color:var(--wb-on-technical); }
+.i { width:14px; height:14px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.chip .i { width:12px; height:12px; }
+.worktree-branch { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+.meta { color:var(--wb-muted-fg); }
+.r-head { display:contents; }
+/* dashboard.css */
+.dwrap > .top { min-height:28px; }
+.dwrap > .top { box-sizing:border-box; height:var(--toph); margin:0; display:flex; flex-wrap:nowrap; align-items:flex-start; gap:6px; min-width:0; padding:0 10px; }
+.dwrap > .top > .back, .tph { flex:none; box-sizing:border-box; height:var(--toph); display:inline-flex; align-items:center; gap:6px; padding:2px 10px 0; border:0; border-radius:0 0 8px 8px; background:var(--wb-card); color:var(--wb-muted-fg); box-shadow:var(--wb-shadow-hi); font-family:var(--wb-sans); font-size:12px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.dwrap > .top > .back { width:var(--toph,36px); padding:2px 0 0; justify-content:center; }
+.tph-id { flex:0 1 auto; min-width:0; padding:2px 6px 0 10px; overflow:hidden; }
+.tph-c { display:flex; flex-direction:column; justify-content:center; min-width:0; }
+.dwrap > .top .tph-r1 { font:500 9.5px/1.15 var(--wb-sans); color:var(--wb-muted-fg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dwrap > .top .tph-c > .sname { min-width:0; font:800 12.5px/1.2 var(--wb-sans); letter-spacing:.02em; color:var(--wb-fg); }
+.tph-chips { gap:5px; padding:2px 8px 0; }
+.tph-chips > .counts { display:inline-flex; gap:5px; margin:0; }
+.tph-chips .chip { flex:none; font-size:11px; line-height:18px; }
+.dwrap > .top.tch .tph-chips > :not(.fail):not(.mcpbad):not(.hi-chip) { display:none; }
+.mk:where(.before) .dwrap > .top.tch .tph-chips:not(:has(> .fail, > .mcpbad, > .hi-chip)) { display:none; }
+.sse { display:inline-flex; align-items:center; white-space:nowrap; }
+.sse .dot { width:7px; height:7px; border-radius:50%; background:var(--wb-ok); box-shadow:0 0 0 3px color-mix(in srgb, var(--wb-ok) 25%, transparent); }
+.sse.off .dot { background:var(--wb-muted-fg); box-shadow:0 0 0 3px color-mix(in srgb, var(--wb-muted-fg) 20%, transparent); }
+.dwrap > .top > .sse { flex:none; height:var(--toph); padding:2px 4px 0; margin-left:0; }
+/* dashboard-rail-leads.css */
+.chip.hi-chip { cursor:help; max-width:42ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chip.hi-chip.is-pending { background:color-mix(in srgb, var(--wb-warn) 16%, var(--wb-card)); color:color-mix(in srgb, var(--wb-warn-ink) 85%, var(--wb-fg)); }
+.mk:where(.before) .chip.hi-chip.is-unknown { background:var(--wb-muted); color:var(--wb-muted-fg); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--wb-muted-fg) 38%, transparent); }
+/* dashboard-ide-shell.css */
+.mk.shell .dwrap > .top { --tb-edge-pad:8px; margin:0; padding:0 var(--tb-edge-pad); height:var(--toph,36px); min-height:var(--toph,36px); display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) var(--tb-caption-w); align-items:center; column-gap:0; background:transparent; }
+.mk.shell .top-start { display:flex; align-items:center; min-width:0; height:100%; gap:6px; box-sizing:border-box; padding-right:10px; }
+.mk.shell .top-left { min-width:0; max-width:100%; height:100%; display:flex; align-items:center; gap:4px; overflow:hidden; }
+.mk.shell .dwrap > .top .back { display:inline-flex; align-items:center; justify-content:center; flex:none; width:26px; height:26px; padding:0; border:0; border-radius:6px; background:transparent; color:var(--wb-muted-fg); box-shadow:none; }
+.mk.shell .dwrap > .top .back .i { width:15px; height:15px; }
+.mk.shell .dwrap > .top .tph { height:26px; padding:0 6px; border-radius:6px; background:transparent; box-shadow:none; font-size:12px; font-weight:600; gap:5px; }
+.mk.shell .dwrap > .top .tph-id { flex:0 1 auto; min-width:0; padding:0 4px; }
+.mk.shell .dwrap > .top .tph-id .tph-c { flex-direction:row; align-items:center; gap:5px; }
+.mk.shell .dwrap > .top .tph-id .tph-r1 { font-size:11.5px; font-weight:500; line-height:1.2; color:var(--wb-muted-fg); max-width:16ch; }
+.mk.shell .dwrap > .top .tph-id .tph-r1:not(:empty)::after { content:"/"; margin-left:5px; color:color-mix(in srgb, var(--wb-fg) 38%, transparent); }
+.mk.shell .dwrap > .top .tph-id .sname { font:800 12.5px/1.2 var(--wb-sans); color:var(--wb-fg); }
+.mk.shell .dwrap > .top .tph-branch { flex:0 1 auto; min-width:0; height:22px; padding:0 6px; border-radius:5px; background:color-mix(in srgb, var(--wb-fg) 5%, transparent); color:var(--wb-muted-fg); overflow:hidden; }
+.mk.shell .dwrap > .top .tph-branch .worktree-branch { display:inline-flex; align-items:center; gap:4px; min-width:0; max-width:18ch; font:600 11px/1.2 var(--wb-mono); color:var(--wb-muted-fg); }
+.mk.shell .dwrap > .top .tph-branch .worktree-branch .i { width:12px; height:12px; flex:none; color:var(--wb-primary); }
+.mk.shell .dwrap > .top .tph-branch .wbr-tx { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mk.shell .dwrap > .top .tph-chips { height:22px; padding:0 4px; gap:4px; }
+.mk.shell .dwrap > .top .top-left > :is(#sse, .sse) { flex:none; height:22px; padding:0 6px; border-radius:999px; background:color-mix(in srgb, var(--wb-ok) 10%, transparent); }
+/* Lines 467-469: the compact hide. Option B (.optb) is the only strip that drops it. */
+.mk.shell:where(:not(.optb)) .dwrap > .top.tch .tph-branch { display:none; }
+.mk.shell .top-center .tkqs-btn { display:inline-flex; align-items:center; width:200px; height:25px; padding:0 10px; border:0; border-radius:7px; background:color-mix(in srgb, var(--wb-fg) 5.5%, transparent); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 9%, transparent); color:var(--wb-muted-fg); font:500 11.5px/1 var(--wb-sans); }
+/* dashboard-topbar-git-diff.css */
+.tph-gdiff { display:inline-flex; align-items:center; flex:0 1 auto; min-width:0; gap:5px; height:22px; padding:0 4px; overflow:hidden; white-space:nowrap; font:600 11px/1.2 var(--wb-mono); font-variant-numeric:tabular-nums; color:var(--wb-muted-fg); }
+.tph-gdiff > b { flex:none; font-weight:600; }
+.tph-gdiff .gd-new { color:var(--wb-warn); }
+.mk.shell .dwrap > .top .tph.tph-gdiff { height:22px; gap:5px; font:600 11px/1.2 var(--wb-mono); }
+.mk.shell:where(.before) .dwrap > .top .tph.tph-gdiff { padding:0 4px; }
+.top.tch .tph-gdiff { display:none; }
+
+/* ===== Approved delta (live-source, uncommitted). :where(.after) adds no specificity. ===== */
+.chip.hi-chip.is-unknown:where(.mk.after *) { display:none; }
+.tph-chips:not(:has(> :not(.hi-chip.is-unknown))):where(.mk.after *) { display:none; }
+.mk:where(.after) .dwrap > .top.tch .tph-chips:not(:has(> .fail, > .mcpbad, > .hi-chip.is-pending)) { display:none; }
+
+.mk:where(.after) .dwrap > .top .tph.tph-branch,
+.mk:where(.after) .dwrap > .top .tph.tph-gdiff { align-self:flex-start; height:22px; margin-top:8px; border-radius:999px; background:var(--wb-wash); box-shadow:none; }
+.mk.shell:where(.after) .dwrap > .top .tph.tph-branch,
+.mk.shell:where(.after) .dwrap > .top .tph.tph-gdiff { align-self:center; margin-top:0; }
+.mk:where(.after) .dwrap > .top .tph.tph-branch { padding:0 9px; color:var(--wb-muted-fg); }
+.mk:where(.after) .dwrap > .top .tph-branch .worktree-branch { display:inline-flex; align-items:center; gap:4px; min-width:0; font:600 11px/1.2 var(--wb-mono); color:var(--wb-muted-fg); }
+.mk:where(.after) .dwrap > .top .tph-branch .worktree-branch .i { flex:none; width:12px; height:12px; color:var(--wb-primary); }
+.mk:where(.after) .dwrap > .top:not(.tch) .tph.tph-branch:has(+ .tph-gdiff > b) { padding-right:6px; border-radius:999px 0 0 999px; }
+.mk:where(.after) .dwrap > .top .tph.tph-branch + .tph-gdiff { margin-left:-6px; padding:0 9px 0 0; border-radius:0 999px 999px 0; }
+.mk.shell:where(.after) .dwrap > .top .tph.tph-branch + .tph-gdiff { margin-left:-4px; }
+.mk:where(.after) .dwrap > .top .tph-branch + .tph-gdiff::before { content:""; flex:none; width:1px; height:11px; margin-right:1px; background:color-mix(in srgb, var(--wb-fg) 18%, transparent); }
+.dwrap > .top .tph-chips > .chip.hi-chip.is-pending:where(.mk.after *) { height:22px; padding:0 9px; border:0; border-radius:999px; box-shadow:none; font-size:11.5px; font-weight:700; line-height:22px; display:inline-block; }
+.dwrap > .top .tph-chips .counts > .chip.ok:where(.mk.after *) { height:22px; padding:0 9px; gap:4px; border-radius:999px; background:color-mix(in srgb, var(--wb-primary) 14%, transparent); color:color-mix(in srgb, var(--wb-primary) 78%, var(--wb-fg)); font-size:11.5px; font-weight:700; line-height:1; font-variant-numeric:tabular-nums; }
+.dwrap > .top .tph-chips .counts > .chip.ok .i:where(.mk.after *) { width:12px; height:12px; }
+/* #sse keeps its ID specificity via :is() */
+.mk:where(.after) .dwrap > .top :is(#sse, .sse).sse { flex:none; box-sizing:border-box; align-self:flex-start; justify-content:center; width:22px; height:22px; margin-top:8px; padding:0; border-radius:999px; background:color-mix(in srgb, var(--wb-ok) 12%, transparent); }
+.mk.shell:where(.after) .dwrap > .top .top-left > :is(#sse, .sse).sse { align-self:center; margin-top:0; padding:0; }
+.mk.shell:where(.after) .dwrap > .top .top-left > :is(#sse, .sse).sse.off,
+.mk:where(.after) .dwrap > .top :is(#sse, .sse).sse.off { background:var(--wb-wash); }
+.mk:where(.after) .dwrap > .top :is(#sse, .sse) .dot { box-shadow:0 0 0 2px color-mix(in srgb, var(--wb-ok) 22%, transparent); }
+.mk:where(.after) .dwrap > .top :is(#sse, .sse).off .dot { box-shadow:0 0 0 2px color-mix(in srgb, var(--wb-muted-fg) 18%, transparent); }
+/* Mockup-only layout: the live grid centres search across a full window; at this page width the empty side track is collapsed. */
+.mk.shell .dwrap > .top { grid-template-columns:minmax(0,1fr) auto; }
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="br" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+  <symbol id="ck" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="mn" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+</svg>
+
+<main class="mk-page">
+  <h1>상단 바 배지 다듬기: 시각 참조</h1>
+
+  <section class="mk-card mk-banner">
+    <p><b>출처 고지: 정적 HTML/CSS 재구성본이며, 실제 화면 캡처가 아닙니다.</b></p>
+    <p class="mk-sub">Owner가 live-source 미리보기로 승인한 CSS(<code>impl/develop/fe-topbar-badge-polish</code>, (6482)=a · (6483)=a · (6498)=a)를 옮겨 만들었습니다. 승인 당시의 래스터 스크린샷은 남아 있지 않습니다. 작성 시점에 승인 변경분은 해당 워크트리의 미커밋 수정 3개 파일(<code>dashboard.css</code>, <code>dashboard-rail-leads.css</code>, <code>dashboard-topbar-git-diff.css</code>)이었습니다. 다크 테마만 다루며, 마크업·아이콘·예시 값은 근사치이고, 글꼴과 픽셀 렌더링은 실제 앱과 다를 수 있습니다.</p>
+  </section>
+
+  <!-- ================= Classic ================= -->
+  <section class="mk-card">
+    <h2>1. 일반 폭: Classic Shell</h2>
+    <p class="mk-sub">상단에서 내려오는 36px 손잡이 구조. 승인안의 독립 알약은 <code>margin-top: 8px</code>로 중앙을 맞춥니다.</p>
+
+    <div class="mk-row"><div class="mk-lbl"><b>변경 전</b>온라인 · 지침 대기</div>
+      <div class="mk-stage mk before"><div class="dwrap"><div class="top">
+        <button class="back" type="button" aria-label="메뉴"><svg class="i"><use href="#mn"/></svg></button>
+        <div class="r-head"><span class="tph tph-id"><span class="tph-c"><span class="meta tph-r1">devenv</span><span class="meta sname">상단 바 다듬기</span></span></span><span class="tph tph-branch"><span class="worktree-branch"><svg class="i"><use href="#br"/></svg><span class="wbr-tx">develop</span></span></span><span class="tph tph-gdiff"><b class="gd-new">?38</b></span><span class="tph tph-chips"><span class="chip hi-chip is-pending">지침 대기 중</span><span class="counts"><span class="chip ok"><svg class="i"><use href="#ck"/></svg>3</span></span></span></div>
+        <span class="sse" title="실시간 업데이트"><span class="dot"></span></span>
+      </div></div></div></div>
+
+    <div class="mk-row"><div class="mk-lbl"><b>변경 후 (승인)</b>온라인 · 지침 대기</div>
+      <div class="mk-stage mk after"><div class="dwrap"><div class="top">
+        <button class="back" type="button" aria-label="메뉴"><svg class="i"><use href="#mn"/></svg></button>
+        <div class="r-head"><span class="tph tph-id"><span class="tph-c"><span class="meta tph-r1">devenv</span><span class="meta sname">상단 바 다듬기</span></span></span><span class="tph tph-branch"><span class="worktree-branch"><svg class="i"><use href="#br"/></svg><span class="wbr-tx">develop</span></span></span><span class="tph tph-gdiff"><b class="gd-new">?38</b></span><span class="tph tph-chips"><span class="chip hi-chip is-pending">지침 대기 중</span><span class="counts"><span class="chip ok"><svg class="i"><use href="#ck"/></svg>3</span></span></span></div>
+        <span class="sse" title="실시간 업데이트"><span class="dot"></span></span>
+      </div></div></div></div>
+
+    <div class="mk-row"><div class="mk-lbl"><b>변경 전</b>오프라인 · 지침 unknown</div>
+      <div class="mk-stage mk before"><div class="dwrap"><div class="top">
+        <button class="back" type="button" aria-label="메뉴"><svg class="i"><use href="#mn"/></svg></button>
+        <div class="r-head"><span class="tph tph-id"><span class="tph-c"><span class="meta tph-r1">devenv</span><span class="meta sname">상단 바 다듬기</span></span></span><span class="tph tph-branch"><span class="worktree-branch"><svg class="i"><use href="#br"/></svg><span class="wbr-tx">develop</span></span></span><span class="tph tph-gdiff"><b class="gd-new">?38</b></span><span class="tph tph-chips"><span class="chip hi-chip is-unknown">지침 확인 불가</span><span class="counts"><span class="chip ok"><svg class="i"><use href="#ck"/></svg>3</span></span></span></div>
+        <span class="sse off" title="연결 끊김, 재시도 중"><span class="dot"></span></span>
+      </div></div></div></div>
+
+    <div class="mk-row"><div class="mk-lbl"><b>변경 후 (승인)</b>오프라인 · 지침 unknown</div>
+      <div class="mk-stage mk after"><div class="dwrap"><div class="top">
+        <button class="back" type="button" aria-label="메뉴"><svg class="i"><use href="#mn"/></svg></button>
+        <div class="r-head"><span class="tph tph-id"><span class="tph-c"><span class="meta tph-r1">devenv</span><span class="meta sname">상단 바 다듬기</span></span></span><span class="tph tph-branch"><span class="worktree-branch"><svg class="i"><use href="#br"/></svg><span class="wbr-tx">develop</span></span></span><span class="tph tph-gdiff"><b class="gd-new">?38</b></span><span class="tph tph-chips"><span class="chip hi-chip is-unknown">지침 확인 불가</span><span class="counts"><span class="chip ok"><svg class="i"><use href="#ck"/></svg>3</span></span></span></div>
+        <span class="sse off" title="연결 끊김, 재시도 중"><span class="dot"></span></span>
+      </div></div></div></div>
+  </section>
+
+  <!-- ================= IDE shell ================= -->
+  <section class="mk-card">
+    <h2>2. 일반 폭: IDE Shell</h2>
+    <p class="mk-sub">36px 평면 상단 바. 배지는 세로 중앙 정렬됩니다.</p>
+
+    <div class="mk-row"><div class="mk-lbl"><b>변경 전</b>온라인 · 지침 대기</div>
+      <div class="mk-stage shell mk before"><div class="dwrap"><div class="top"><div class="top-start"><div class="top-left">
+        <button class="back" type="button" aria-label="메뉴"><svg class="i"><use href="#mn"/></svg></button>
+        <div class="r-head"><span class="tph tph-id"><span class="tph-c"><span class="meta tph-r1">devenv</span><span class="meta sname">상단 바 다듬기</span></span></span><span class="tph tph-branch"><span class="worktree-branch"><svg class="i"><use href="#br"/></svg><span class="wbr-tx">develop</span></span></span><span class="tph tph-gdiff"><b class="gd-new">?38</b></span><span class="tph tph-chips"><span class="chip hi-chip is-pending">지침 대기 중</span><span class="counts"><span class="chip ok"><svg class="i"><use href="#ck"/></svg>3</span></span></span></div>
+        <span class="sse" title="실시간 업데이트"><span class="dot"></span></span>
+      </div></div><div class="top-center"><span class="tkqs-btn">검색</span></div></div></div></div></div>
+
+    <div class="mk-row"><div class="mk-lbl"><b>변경 후 (승인)</b>온라인 · 지침 대기</div>
+      <div class="mk-stage shell mk after"><div class="dwrap"><div class="top"><div class="top-start"><div class="top-left">
+        <button class="back" type="button" aria-label="메뉴"><svg class="i"><use href="#mn"/></svg></button>
+        <div class="r-head"><span class="tph tph-id"><span class="tph-c"><span class="meta tph-r1">devenv</span><span class="meta sname">상단 바 다듬기</span></span></span><span class="tph tph-branch"><span class="worktree-branch"><svg class="i"><use href="#br"/></svg><span class="wbr-tx">develop</span></span></span><span class="tph tph-gdiff"><b class="gd-new">?38</b></span><span class="tph tph-chips"><span class="chip hi-chip is-pending">지침 대기 중</span><span class="counts"><span class="chip ok"><svg class="i"><use href="#ck"/></svg>3</span></span></span></div>
+        <span class="sse" title="실시간 업데이트"><span class="dot"></span></span>
+      </div></div><div class="top-center"><span class="tkqs-btn">검색</span></div></div></div></div></div>
+
+    <div class="mk-row"><div class="mk-lbl"><b>변경 전</b>오프라인 · 지침 unknown</div>
+      <div class="mk-stage shell mk before"><div class="dwrap"><div class="top"><div class="top-start"><div class="top-left">
+        <button class="back" type="button" aria-label="메뉴"><svg class="i"><use href="#mn"/></svg></button>
+        <div class="r-head"><span class="tph tph-id"><span class="tph-c"><span class="meta tph-r1">devenv</span><span class="meta sname">상단 바 다듬기</span></span></span><span class="tph tph-branch"><span class="worktree-branch"><svg class="i"><use href="#br"/></svg><span class="wbr-tx">develop</span></span></span><span class="tph tph-gdiff"><b class="gd-new">?38</b></span><span class="tph tph-chips"><span class="chip hi-chip is-unknown">지침 확인 불가</span><span class="counts"><span class="chip ok"><svg class="i"><use href="#ck"/></svg>3</span></span></span></div>
+        <span class="sse off" title="연결 끊김, 재시도 중"><span class="dot"></span></span>
+      </div></div><div class="top-center"><span class="tkqs-btn">검색</span></div></div></div></div></div>
+
+    <div class="mk-row"><div class="mk-lbl"><b>변경 후 (승인)</b>오프라인 · 지침 unknown</div>
+      <div class="mk-stage shell mk after"><div class="dwrap"><div class="top"><div class="top-start"><div class="top-left">
+        <button class="back" type="button" aria-label="메뉴"><svg class="i"><use href="#mn"/></svg></button>
+        <div class="r-head"><span class="tph tph-id"><span class="tph-c"><span class="meta tph-r1">devenv</span><span class="meta sname">상단 바 다듬기</span></span></span><span class="tph tph-branch"><span class="worktree-branch"><svg class="i"><use href="#br"/></svg><span class="wbr-tx">develop</span></span></span><span class="tph tph-gdiff"><b class="gd-new">?38</b></span><span class="tph tph-chips"><span class="chip hi-chip is-unknown">지침 확인 불가</span><span class="counts"><span class="chip ok"><svg class="i"><use href="#ck"/></svg>3</span></span></span></div>
+        <span class="sse off" title="연결 끊김, 재시도 중"><span class="dot"></span></span>
+      </div></div><div class="top-center"><span class="tkqs-btn">검색</span></div></div></div></div></div>
+  </section>
+
+  <!-- ================= Compact ================= -->
+  <section class="mk-card">
+    <h2>3. 좁은 폭 <code>.top.tch</code>: (6483) 재검토 비교</h2>
+    <p class="mk-sub"><code>?38</code>과 <code>✓ 3</code>은 숨고, 대기 중인 지침 칩과 SSE 배지는 남습니다. 폭 360px은 비교용 예시이며, 실제 전환은 <code>topFit</code>이 넘침을 감지할 때 일어납니다.</p>
+
+    <h3>Classic Shell: 단독 <code>develop</code> 캡슐이 온전한 알약으로 복원 (승인)</h3>
+    <div class="mk-stage mk after mk-narrow"><div class="dwrap"><div class="top tu tch">
+      <button class="back" type="button" aria-label="메뉴"><svg class="i"><use href="#mn"/></svg></button>
+      <div class="r-head"><span class="tph tph-id"><span class="tph-c"><span class="meta tph-r1">devenv</span><span class="meta sname">상단 바</span></span></span><span class="tph tph-branch"><span class="worktree-branch"><svg class="i"><use href="#br"/></svg><span class="wbr-tx">develop</span></span></span><span class="tph tph-gdiff"><b class="gd-new">?38</b></span><span class="tph tph-chips"><span class="chip hi-chip is-pending">지침 대기 중</span><span class="counts"><span class="chip ok"><svg class="i"><use href="#ck"/></svg>3</span></span></span></div>
+      <span class="sse"><span class="dot"></span></span>
+    </div></div></div>
+
+    <h3>IDE Shell: 선택지 비교</h3>
+    <div class="mk-two">
+      <div class="mk-opt rec">
+        <p><b>Option A</b> <span class="mk-tag">권장</span></p>
+        <p class="mk-sub">기존 숨김(<code>dashboard-ide-shell.css:467-469</code>)을 유지. 좁은 폭의 단독 브랜치 알약은 Classic에만 적용됩니다.</p>
+        <div class="mk-stage shell mk after mk-narrow"><div class="dwrap"><div class="top tu tch"><div class="top-start"><div class="top-left">
+          <button class="back" type="button" aria-label="메뉴"><svg class="i"><use href="#mn"/></svg></button>
+          <div class="r-head"><span class="tph tph-id"><span class="tph-c"><span class="meta tph-r1">devenv</span><span class="meta sname">상단 바</span></span></span><span class="tph tph-branch"><span class="worktree-branch"><svg class="i"><use href="#br"/></svg><span class="wbr-tx">develop</span></span></span><span class="tph tph-gdiff"><b class="gd-new">?38</b></span><span class="tph tph-chips"><span class="chip hi-chip is-pending">지침 대기 중</span><span class="counts"><span class="chip ok"><svg class="i"><use href="#ck"/></svg>3</span></span></span></div>
+          <span class="sse"><span class="dot"></span></span>
+        </div></div></div></div></div>
+      </div>
+      <div class="mk-opt">
+        <p><b>Option B</b></p>
+        <p class="mk-sub">위 숨김 규칙을 제거해 IDE Shell에서도 단독 <code>develop</code> 알약을 표시. 세션 이름과 가로 공간을 나눠 씁니다.</p>
+        <div class="mk-stage shell mk after optb mk-narrow"><div class="dwrap"><div class="top tu tch"><div class="top-start"><div class="top-left">
+          <button class="back" type="button" aria-label="메뉴"><svg class="i"><use href="#mn"/></svg></button>
+          <div class="r-head"><span class="tph tph-id"><span class="tph-c"><span class="meta tph-r1">devenv</span><span class="meta sname">상단 바</span></span></span><span class="tph tph-branch"><span class="worktree-branch"><svg class="i"><use href="#br"/></svg><span class="wbr-tx">develop</span></span></span><span class="tph tph-gdiff"><b class="gd-new">?38</b></span><span class="tph tph-chips"><span class="chip hi-chip is-pending">지침 대기 중</span><span class="counts"><span class="chip ok"><svg class="i"><use href="#ck"/></svg>3</span></span></span></div>
+          <span class="sse"><span class="dot"></span></span>
+        </div></div></div></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= Spec ================= -->
+  <section class="mk-card">
+    <h2>4. 토큰 · 수치 요약 (승인 live-source CSS)</h2>
+    <table>
+      <thead><tr><th>요소</th><th>높이 · 모서리 · 여백 · 글꼴</th><th>색 · 상태</th></tr></thead>
+      <tbody>
+        <tr><td>브랜치 알약</td><td>22px · 999px · 좌우 9px (결합 시 우측 6px, 왼쪽만 둥글게) · 600 11px/1.2 mono · 아이콘 12px, gap 4px</td><td>배경 <code>--wb-wash</code> (fg 6%) · 글자 <code>#a2a6ad</code> · 아이콘 <code>#7aa2ff</code> · 그림자 없음</td></tr>
+        <tr><td>변경 수 (<code>?38</code>)</td><td>22px · 0 999px 999px 0 · padding 0 9px 0 0 · gap 5px · margin-left −6px (Classic) / −4px (IDE)</td><td>구분선 1×11px, fg 18%, margin-right 1px · <code>?N</code> <code>#e0a36c</code> · 마지막 항목이 <code>.gd-op</code> 알약이면 우측 3px</td></tr>
+        <tr><td>지침 <code>pending</code></td><td>22px · 999px · 0 9px · 700 11.5px · line-height 22px · border/그림자 없음</td><td>배경 warn 16% + card · 글자 warn-ink 85% + fg</td></tr>
+        <tr><td>지침 <code>unknown</code></td><td><code>display: none</code></td><td>다른 항목이 없으면 <code>.tph-chips</code>도 숨김. <code>.tch</code>에서는 <code>.fail</code> · <code>.mcpbad</code> · <code>.hi-chip.is-pending</code>이 있을 때만 칩 영역 유지</td></tr>
+        <tr><td><code>✓ 3</code></td><td>22px · 999px · 0 9px · gap 4px · 700 11.5px/1 · tabular-nums · 아이콘 12px</td><td>배경 primary 14% · 글자 primary 78% + fg</td></tr>
+        <tr><td><code>#sse</code> 온라인</td><td>22×22px · 999px · padding 0 · dot 7px, ring 2px</td><td>배경 ok 12% (IDE의 기존 10% 규칙보다 우선) · ring ok 22%</td></tr>
+        <tr><td><code>#sse</code> 오프라인</td><td>동일</td><td>배경 <code>--wb-wash</code> (IDE 캐스케이드에서도 동일) · dot <code>#a2a6ad</code> · ring muted-fg 18%</td></tr>
+        <tr><td>정렬</td><td>Classic: flex-start + margin-top 8px / IDE: center + margin-top 0</td><td>손잡이형 <code>.tph-chips</code> 배경 구조는 변경 없음</td></tr>
+        <tr><td>반응형</td><td><code>.tch</code>: 변경 수 숨김, 브랜치는 완전한 알약. ≤820px: 남은 항목 없는 변경 수는 제거하고 브랜치를 다시 닫음</td><td>이 페이지는 <code>@media</code> 규칙을 재현하지 않음</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+</body>
+</html>
