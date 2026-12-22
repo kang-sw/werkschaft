@@ -13,6 +13,9 @@ import { MailView } from './mail-view.ts';
 import { ProposalTray } from './proposal-tray.ts';
 import { ContactsOrgView, hierarchy, profile } from './contacts-org-view.ts';
 import { detailPanel, ScrollMemory } from './detail-panel.ts';
+import { TargetController } from './controller.ts';
+import type { ControllerHub } from './controller.ts';
+import type { Drawer } from './api.ts';
 
 // A deliberately small DOM with mutation counters. No HTML parser is present:
 // any accidental innerHTML use fails instead of making the test safe by accident.
@@ -108,6 +111,12 @@ Object.defineProperty(globalThis,'document',{value:dom,configurable:true});
 Object.defineProperty(globalThis,'window',{value:{wsT:(k:string)=>k,setTimeout,clearTimeout},configurable:true});
 const asElement=(n:Node)=>n as unknown as HTMLElement;
 const message=(id:string,client='',state='committed',ts=10):Message=>({ext_msg_id:id,client_msg_id:client,delivery_state:state,ts_ms:ts,sort_key:String(ts).padStart(20,'0'),text_md:'hello',plain_fallback:'hello',deleted_at_ms:0} as Message);
+const drawerRow=(extra:Partial<Drawer>={}):Drawer=>({drawer_id:'d1',plugin_id:'p',domain:'chat',workspace_ext_id:'w',label:'',accent:'blue',hidden:false,plugin_status:'running',auth_state:'connected',unread_count:0,unread_mention_count:0,workspace_removed:false,...extra});
+// A real controller behind an inert hub: no discovery, events or placement.
+const controller=():TargetController=>new TargetController({
+  api:{} as ChatAPI,pageVisible:true,plugins:()=>[],missing:()=>false,canDock:()=>false,reload:async()=>{},close:()=>{},
+  dock:async()=>false,float:async()=>false,remove:async()=>{},resized:()=>{},releaseDirectory:()=>{},
+} satisfies ControllerHub,drawerRow());
 const folder=(id:string,role='sent',extra:Partial<Conversation>={}):Conversation=>({conversation_ext_id:id,kind:'mail_folder',folder_role:role,is_archived:false,tombstone:false,...extra} as Conversation);
 
 test('capabilities select tabs independently of drawer domain and group stopped unknown plugins',()=>{
@@ -442,12 +451,9 @@ test('search hits decode snippets and preserve raw subjects',async()=>{
   await done;assert.equal(results.firstElementChild!.textContent,escapedPreview+' · '+plainPreview);
 });
 
-test('drawer quote context decodes the persisted snippet once',async()=>{
-  Object.assign(window,{addEventListener:()=>{}});
-  Object.assign(globalThis,{MutationObserver:class {observe(){} disconnect(){}}});
-  const {DrawerClient}=await import('../ext-chat-drawer.ts');
-  const drawer=Object.create(DrawerClient.prototype) as InstanceType<typeof DrawerClient>;
-  Object.assign(drawer,{active:{plugin_id:'p'},runtime:{limits:{}},caps:new Set(['chat']),rooms:[],workspace:'w',views:new Map(),main:asElement(new Node()),viewSlot:asElement(new Node()),renderEphemeral:()=>{}});
+test('drawer quote context decodes the persisted snippet once',()=>{
+  const drawer=controller();
+  Object.assign(drawer,{runtime:{limits:{},workspaces:[]},caps:new Set(['chat'])});
   drawer.showTab('chat');const view=drawer.views.get('chat') as ChatView;
   Object.assign(view,{pane:{rows:[{...message('m'),plain_fallback:escapedPreview}]}});
   assert.equal(view.options.ctx.snippet!('m'),plainPreview);
@@ -503,8 +509,13 @@ test('self messages retain the left-aligned message structure with a tonal class
 test('detail mode follows actual drawer width and switches exactly at 1100px',async()=>{
   assert.equal(detailMode(780),'overlay');assert.equal(detailMode(1099),'overlay');
   assert.equal(detailMode(1100),'split');assert.equal(detailMode(1180),'split');
-  const drawer=await readFile(new URL('../ext-chat-drawer.ts',import.meta.url),'utf8');
-  assert.match(drawer,/detailMode\(entry.contentRect.width\)/);
+  const drawer=controller();let settles=0;
+  drawer.views.set('chat',Object.assign(Object.create(ChatView.prototype) as ChatView,{pane:{settle:()=>{settles++;}},setNarrow:()=>{}}));
+  Object.assign(drawer,{active:true,running:true});
+  drawer.resize(1099);assert.equal(drawer.root.dataset.detailMode,'overlay');assert.equal(settles,0);
+  drawer.resize(1100);assert.equal(drawer.root.dataset.detailMode,'split');assert.equal(drawer.root.dataset.width,'1100');
+  assert.equal(settles,1,'growing into split mode uncovers and re-settles the room');
+  drawer.resize(1180);assert.equal(settles,1);
   const css=await readFile(new URL('../../../internal/wsdashboard/assets/ext-chat-drawer.css',import.meta.url),'utf8');
   assert(css.includes('.ec-drawer[data-detail-mode=split] .ec-detail'));
 });
@@ -572,21 +583,16 @@ test('covering detail panels block mark-read until the last cover is gone',async
   second.close();
   await pane.markVisible();
   assert.equal(marks.length,4,'closing the last cover unblocks mark-read');
-  const drawerSource=await readFile(new URL('../ext-chat-drawer.ts',import.meta.url),'utf8');
-  assert.match(drawerSource,/ec-detail-closed/,'drawer listens for final-cover close');
-  assert.match(drawerSource,/mode==='split'\)this\.currentRoom\(\)\?\.settle\(\)/,'drawer re-settles the room pane when resizing into split mode');
   drawer.remove();
 });
 
 test('restored cached thread still covers its room after switching away and back (CHAT-R3-COR-01)',async()=>{
-  Object.assign(window,{addEventListener:()=>{}});
-  Object.assign(globalThis,{MutationObserver:class {observe(){} disconnect(){}}});
-  const {DrawerClient}=await import('../ext-chat-drawer.ts');
   const marks:string[]=[];
   let markSignal=armSignal();
   const api={room:(_p:string,c:string)=>'/room/'+c,plugin:(id:string)=>'/plugins/'+id,call:async(path:string)=>{if(path.includes('/mark-read')){marks.push(path);markSignal.fire();}return {};}};
-  const drawerNode=new Node('section');drawerNode.dataset.detailMode='overlay';drawerNode.setAttribute('open','');drawerNode.setAttribute('id','ecdrawer');
-  const viewSlot=new Node('div');viewSlot.className='ec-view-slot';drawerNode.append(viewSlot);dom.body.append(drawerNode);
+  // The controller's own root listens for the bubbling ec-detail-closed.
+  const drawerClient=controller(),drawerNode=drawerClient.root as unknown as Node,viewSlot=drawerClient.viewSlot as unknown as Node;
+  drawerClient.main.append(drawerClient.viewSlot);dom.body.append(drawerNode);
   const content=new Node('div');viewSlot.append(content);
   const rectNode={getBoundingClientRect:()=>({top:10,bottom:50})};
   const makePane=(roomId:string)=>{
@@ -601,10 +607,7 @@ test('restored cached thread still covers its room after switching away and back
   const roomB={conversation_ext_id:'room-b',kind:'channel_public',display_name:'B'} as unknown as Conversation;
   const view=Object.create(ChatView.prototype) as ChatView;
   Object.assign(view,{content:asElement(content),panes:new Map([['room-a',paneA],['room-b',paneB]]),pane:null,selected:'',rooms:[roomA,roomB],options:{api,plugin:'p',workspace:'w',selected:()=>{}},renderRooms:()=>{}});
-  const drawerClient=Object.create(DrawerClient.prototype) as InstanceType<typeof DrawerClient>;
-  Object.assign(drawerClient,{tab:'chat',views:new Map([['chat',view]]),sheet:asElement(drawerNode)});
-  const onDetailClosed=():void=>{drawerClient.currentRoom()?.settle();};
-  drawerNode.addEventListener('ec-detail-closed',onDetailClosed);
+  drawerClient.views.set('chat',view);
   try{
     view.pick('room-a');
     const stubThread=Object.create(RoomPane.prototype) as RoomPane;
@@ -634,24 +637,20 @@ test('restored cached thread still covers its room after switching away and back
     paneA.rows=[{...message('m4','','committed',40),sender_ext_id:'alice'}];
     await paneA.markVisible();
     assert.equal(marks.length,3,'split presentation does not suppress mark-read behind the restored thread');
-    drawerNode.removeEventListener('ec-detail-closed',onDetailClosed);
     threadPanel2.close();
   }finally{
-    drawerNode.removeEventListener('ec-detail-closed',onDetailClosed);
     drawerNode.remove();
   }
 });
 
 test('profile close settles through the bubbling ec-detail-closed listener; stacked covers block until the last closes (CHAT-R3-TEST-01)',async()=>{
-  Object.assign(window,{addEventListener:()=>{}});
-  Object.assign(globalThis,{MutationObserver:class {observe(){} disconnect(){}}});
-  const {DrawerClient}=await import('../ext-chat-drawer.ts');
   const marks:string[]=[];
   let markSignal=armSignal();
   let settleSignal=armSignal();
   const api={room:(_p:string,c:string)=>'/room/'+c,plugin:(id:string)=>'/plugins/'+id,call:async(path:string)=>{if(path.includes('/mark-read')){marks.push(path);markSignal.fire();}if(path.includes('/users'))return {users:[{ext_user_id:'u1',display_name:'Alice',title:'Eng',department:'Engineering',email:'alice@example.com',handle:'alice'}]};return {};}};
-  const drawerNode=new Node('section');drawerNode.dataset.detailMode='overlay';drawerNode.setAttribute('open','');drawerNode.setAttribute('id','ecdrawer');
-  const viewSlot=new Node('div');viewSlot.className='ec-view-slot';drawerNode.append(viewSlot);dom.body.append(drawerNode);
+  // The controller's own root listens for the bubbling ec-detail-closed.
+  const drawerClient=controller(),drawerNode=drawerClient.root as unknown as Node,viewSlot=drawerClient.viewSlot as unknown as Node;
+  drawerClient.main.append(drawerClient.viewSlot);dom.body.append(drawerNode);
   const rectNode={getBoundingClientRect:()=>({top:10,bottom:50})};
   const nodes=new Map<string,unknown>();
   for(const id of ['m2','m3','m4','m5'])nodes.set(id,{node:rectNode,signature:''});
@@ -662,12 +661,9 @@ test('profile close settles through the bubbling ec-detail-closed listener; stac
   Object.assign(pane,{settle:()=>{settleCalls++;settleSignal.fire();RoomPane.prototype.settle.call(pane);}});
   const view=Object.create(ChatView.prototype) as ChatView;
   Object.assign(view,{pane,selected:'room-a'});
-  const drawerClient=Object.create(DrawerClient.prototype) as InstanceType<typeof DrawerClient>;
-  Object.assign(drawerClient,{tab:'chat',views:new Map([['chat',view]]),sheet:asElement(drawerNode)});
-  const onDetailClosed=():void=>{drawerClient.currentRoom()?.settle();};
-  drawerNode.addEventListener('ec-detail-closed',onDetailClosed);
+  drawerClient.views.set('chat',view);
   try{
-    profile(api as unknown as ChatAPI,'p','w','u1',new Set(),()=>{});
+    profile(api as unknown as ChatAPI,'p','w','u1',new Set(),()=>{},drawerClient.viewSlot);
     for(let i=0;i<8;i++)await Promise.resolve();
     const panelHost=viewSlot.children.find(n=>n.dataset.ecDetailPanel==='1');
     assert(panelHost,'profile mounts a marked detail panel in .ec-view-slot');
@@ -705,7 +701,6 @@ test('profile close settles through the bubbling ec-detail-closed listener; stac
     await markSignal.promise;
     assert.equal(marks.length,3,'closing the final cover settles and marks read');
   }finally{
-    drawerNode.removeEventListener('ec-detail-closed',onDetailClosed);
     drawerNode.remove();
   }
 });
@@ -811,29 +806,7 @@ test('user directory cache is bounded, capped across workspaces, and releasable'
   for(let i=0;i<userDirectoryWorkspaceCap+1;i++)userDirectory('outer-plugin','ws-'+i).set('u',{ext_user_id:'u',display_name:'U'});
   assert.equal(userDirectory('outer-plugin','ws-0').size,0,'oldest departed workspace key is evicted');
   assert.equal(userDirectory('outer-plugin','ws-'+userDirectoryWorkspaceCap).size,1);
-  // close() releases the active workspace; clearViews() releases departed keys.
-  Object.assign(window,{addEventListener:()=>{}});
-  Object.assign(globalThis,{MutationObserver:class {observe(){} disconnect(){}}});
-  const {DrawerClient}=await import('../ext-chat-drawer.ts');
-  const drawer=Object.create(DrawerClient.prototype) as InstanceType<typeof DrawerClient>;
-  Object.assign(drawer,{
-    generation:0,active:{plugin_id:'p',drawer_id:'d1'},workspace:'w1',ephemeralTimer:0,
-    sheet:asElement(new Node('section')),renderHandles:()=>{},
-    views:new Map(),viewSlot:asElement(new Node()),ephemeral:new Map(),
-  });
-  userDirectory('p','w1').set('a',{ext_user_id:'a',display_name:'A'});
-  userDirectory('other','w1').set('b',{ext_user_id:'b',display_name:'B'});
-  drawer.close();
-  assert.equal(userDirectory('p','w1').size,0,'close releases the active workspace cache');
-  assert.equal(userDirectory('other','w1').size,1,'unrelated workspace cache survives close');
-  userDirectory('p','w1').set('a',{ext_user_id:'a',display_name:'A'});
-  drawer.active=null;
-  drawer.clearViews();
-  assert.equal(userDirectory('p','w1').size,0,'clearViews releases departed keys');
-  assert.equal(userDirectory('other','w1').size,0,'clearViews with no active drawer releases every key');
-  const drawerSource=await readFile(new URL('../ext-chat-drawer.ts',import.meta.url),'utf8');
-  const selectAt=drawerSource.indexOf('select.onchange');
-  assert(selectAt>0 && drawerSource.slice(selectAt,selectAt+240).includes('releaseUserDirectory'),'workspace select releases the departed workspace');
+  // Which target may release a shared key is covered by hub.test.ts.
 });
 
 test('cold org snapshot is single-flight and passive loads never refresh natively',async()=>{

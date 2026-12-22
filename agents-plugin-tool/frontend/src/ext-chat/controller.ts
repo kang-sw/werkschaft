@@ -1,0 +1,423 @@
+import { unescapeText } from './wsext-render.ts';
+import { button, el, field, holdButton, icon, query, report, tr } from './api.ts';
+import type { Challenge, ChatAPI, Conversation, Drawer, LiveEvent, Plugin, Runtime } from './api.ts';
+import { tabs } from './capabilities.ts';
+import type { Tab } from './capabilities.ts';
+import { detailMode, eventWork } from './state.ts';
+import { rail } from './rail.ts';
+import { ChatView } from './chat-view.ts';
+import type { RoomPane } from './chat-view.ts';
+import { MailView } from './mail-view.ts';
+import { ContactsOrgView, profile } from './contacts-org-view.ts';
+import { SearchView } from './search-view.ts';
+import { accentSelect } from './popover-add.ts';
+import { captureView, restoreView } from './snapshot.ts';
+import type { ViewSnapshot } from './snapshot.ts';
+import type { DockHandle, DockHost, DockKind } from '../lib/global-docking-contract.ts';
+import type { RenderContext } from './wsext-render.ts';
+
+type View = ChatView | MailView | ContactsOrgView | SearchView;
+type RoomView = ChatView | MailView;
+export type ExtHost = Pick<DockHost, 'mode' | 'body'>;
+
+// Below this width Chat shows either the room list or the timeline.
+export const narrowChatWidth = 540;
+// Clean views of other workspaces and tabs kept per target. Drafts never count.
+export const cleanSnapshotCap = 4;
+
+const statusKeys: Record<string, string> = {
+  connected: "js.extchat.online", syncing: "js.extchat.connecting", rate_limited: "js.extchat.offline",
+  reauth_required: "js.extchat.reauth", running: "js.extchat.online", ready: "js.extchat.online",
+  authenticated: "js.extchat.online", stopped: "js.extchat.stopped", error: "js.extchat.offline",
+  failed: "js.extchat.offline", starting: "js.extchat.connecting", needs_auth: "js.extchat.reauth",
+  pending: "js.extchat.reauth", unauthenticated: "js.extchat.reauth",
+};
+export function statusLabel(status: string, auth: string): string {
+  const down = ['stopped', 'error', 'rate_limited', 'starting'].includes(status);
+  return tr(statusKeys[down ? status : auth] || statusKeys[status] || "js.extchat.online");
+}
+
+// What one target needs from its document hub.
+export interface ControllerHub {
+  readonly api: ChatAPI;
+  readonly pageVisible: boolean;
+  plugins(): readonly Plugin[];
+  missing(id: string): boolean;
+  canDock(id: string): boolean;
+  reload(): Promise<void>;
+  close(controller: TargetController): void;
+  dock(controller: TargetController): Promise<unknown>;
+  float(controller: TargetController): Promise<unknown>;
+  remove(controller: TargetController): Promise<void>;
+  resized(controller: TargetController): void;
+  releaseDirectory(plugin: string, workspace: string, except: TargetController): void;
+}
+
+const roomView = (view: View | undefined): view is RoomView => view instanceof ChatView || view instanceof MailView;
+const noNeeds = () => ({ runtime: false, rooms: false, messages: false, proposals: false });
+
+// One controller per drawer_id owns its root, runtime, views and drafts,
+// whichever host shows it. Hosts move the same root. While no host shows it,
+// its views collapse into memory-only snapshots.
+export class TargetController implements DockHandle {
+  readonly root = el('section', 'tk-dr-sheet ec-sheet');
+  readonly header = el('header', 'ec-header'); readonly main = el('div', 'ec-main');
+  readonly viewSlot = el('div', 'ec-view-slot'); readonly error = el('div', 'ec-error');
+  readonly hub: ControllerHub; readonly id: string; readonly kind: DockKind;
+  readonly views = new Map<Tab, View>(); readonly snapshots = new Map<string, ViewSnapshot>();
+  drawer: Drawer; runtime: Runtime | null = null; workspace: string; tab: Tab; caps = new Set<string>(); rooms: Conversation[] = [];
+  host: ExtHost | null = null; leased = false; granted = false; active = false; loaded = false; running = false; disposed = false;
+  width = 0; signature = ''; headerSignature = ''; navSignature = '';
+  // Every async result checks the epoch: it changes when the views it was for go away.
+  epoch = 0; generation = 0; roomGeneration = 0; loading = false;
+  needs = noNeeds(); size: ResizeObserver | null = null;
+  readonly ephemeral = new Map<string, { text: string; expires: number; room: string }>(); ephemeralTimer = 0;
+
+  constructor(hub: ControllerHub, drawer: Drawer) {
+    this.hub = hub; this.drawer = drawer; this.id = drawer.drawer_id;
+    // Capability tabs never change the identity a card is saved under.
+    this.kind = drawer.domain === 'mail' ? 'ext-mail' : 'ext-chat';
+    this.workspace = drawer.workspace_ext_id || ''; this.tab = drawer.domain;
+    this.root.dataset.drawerId = this.id; this.root.dataset.detailMode = 'overlay'; this.root.tabIndex = -1;
+    this.root.setAttribute('aria-label', drawer.label || tr("js.extchat.client"));
+    this.root.addEventListener('ec-detail-closed', () => { this.currentRoom()?.settle(); });
+    this.root.append(this.header, this.error, this.main);
+  }
+
+  hasUnsavedDrafts(): boolean {
+    for (const snapshot of this.snapshots.values()) if (snapshot.dirty) return true;
+    for (const view of this.views.values()) if (roomView(view) && view.hasUnsavedDrafts()) return true;
+    return false;
+  }
+  currentRoom(): RoomPane | null { const view = this.views.get(this.tab); return roomView(view) ? view.pane : null; }
+
+  // --- host and activity -----------------------------------------------------
+  attach(host: ExtHost): void {
+    this.setLease(false); this.host = host; this.root.dataset.host = host.mode === 'global' ? 'global' : 'drawer';
+    const { body } = host;
+    if (this.root.parentElement !== body) {
+      if (body.moveBefore && body.isConnected && this.root.isConnected) body.moveBefore(this.root, null);
+      else body.append(this.root);
+    }
+    this.renderHeader();
+  }
+  setLease(leased: boolean): void { this.leased = leased; this.syncActive(); }
+  // The core resumes a view once. Closing the sheet suspends it early, so
+  // reopening before the core lets go has to know the grant still stands.
+  setGranted(granted: boolean): void { this.granted = granted; this.setLease(granted); }
+  syncActive(): void {
+    const active = !this.disposed && this.leased && !!this.host && this.hub.pageVisible;
+    if (active === this.active) return;
+    this.active = active;
+    if (active) this.observe(); else this.suspend();
+  }
+  // The first size arrives with the first layout, so Chat knows whether its
+  // timeline is on screen before it loads or reads anything.
+  observe(): void {
+    if (typeof ResizeObserver !== 'function') { this.resize(this.root.getBoundingClientRect().width); return; }
+    this.size = new ResizeObserver(entries => { for (const entry of entries) this.resize(entry.contentRect.width); });
+    this.size.observe(this.root);
+  }
+  resize(width: number): void {
+    if (!this.active || width <= 0) return;
+    if (width !== this.width) {
+      this.width = width; this.root.dataset.width = String(Math.round(width));
+      const mode = detailMode(width), split = mode === 'split' && this.root.dataset.detailMode !== mode;
+      this.root.dataset.detailMode = mode;
+      const chat = this.views.get('chat'); if (chat instanceof ChatView) chat.setNarrow(width < narrowChatWidth);
+      if (split) this.currentRoom()?.settle();
+      this.hub.resized(this);
+    }
+    if (!this.running) { this.running = true; this.resume(); }
+  }
+  resume(): void {
+    if (!this.loaded) { void this.start(); return; }
+    const view = this.views.get(this.tab);
+    view?.setActive(true); this.renderEphemeral();
+    // Reactivation already reloads the selected room and its proposals.
+    if (roomView(view)) this.needs.messages = this.needs.proposals = false;
+    void this.flush();
+  }
+  suspend(): void {
+    this.running = false; this.size?.disconnect(); this.size = null; window.clearTimeout(this.ephemeralTimer);
+    this.views.get(this.tab)?.setActive(false);
+    if (this.loading) { this.generation++; this.loading = false; this.needs.runtime = true; }
+  }
+  async start(): Promise<void> {
+    const epoch = this.epoch; await this.load();
+    if (epoch === this.epoch && this.active && this.loaded && this.views.size) void this.sync();
+  }
+  // Leaves the host's DOM empty and keeps drafts, selection and scroll in memory.
+  sleep(): void {
+    this.setLease(false);
+    const focused = document.activeElement; // Blurring first ends an IME composition cleanly.
+    if (focused instanceof HTMLElement && this.root.contains(focused)) focused.blur();
+    this.retireViews(); this.epoch++; this.generation++; this.loaded = false; this.loading = false; this.signature = '';
+    this.runtime = null; this.rooms = []; this.needs = noNeeds(); this.width = 0; this.navSignature = this.headerSignature = '';
+    this.error.textContent = ''; this.header.replaceChildren(); this.main.replaceChildren();
+  }
+  retireViews(): void {
+    for (const [tab, view] of this.views) {
+      view.setActive(false);
+      if (roomView(view) && !this.disposed) this.keepSnapshot(this.snapshotKey(view.options.workspace, tab), captureView(view));
+      view.dispose();
+    }
+    this.views.clear(); this.viewSlot.replaceChildren(); this.ephemeral.clear(); window.clearTimeout(this.ephemeralTimer);
+  }
+  snapshotKey(workspace: string, tab: Tab): string { return JSON.stringify([workspace, tab]); }
+  keepSnapshot(key: string, snapshot: ViewSnapshot): void {
+    this.snapshots.delete(key); this.snapshots.set(key, snapshot);
+    const clean = [...this.snapshots].filter(([, saved]) => !saved.dirty);
+    for (const [old] of clean.slice(0, Math.max(0, clean.length - cleanSnapshotCap))) this.snapshots.delete(old);
+  }
+  // A send can finish after its view was snapshotted. It is no longer a draft.
+  settleSnapshots(clientID: string): void {
+    for (const snapshot of this.snapshots.values()) {
+      for (const pane of snapshot.panes) {
+        const parts = [pane, ...pane.threads, ...(pane.openThread ? [pane.openThread] : [])];
+        for (const part of parts) part.attempts = part.attempts.filter(a => a.payload.client_msg_id !== clientID);
+        pane.dirty = parts.some(part => part.composer.dirty || part.attempts.length > 0);
+      }
+      snapshot.dirty = snapshot.panes.some(pane => pane.dirty);
+    }
+  }
+  discard(): void { this.setLease(false); for (const view of this.views.values()) view.dispose(); this.views.clear(); this.snapshots.clear(); this.viewSlot.replaceChildren(); }
+  dispose(): void {
+    if (this.disposed) return;
+    this.setLease(false); this.disposed = true; this.epoch++; this.generation++;
+    this.discard(); this.ephemeral.clear(); this.root.remove(); this.host = null;
+  }
+  focus(): void { if (!this.root.contains(document.activeElement)) this.root.focus({ preventScroll: true }); }
+  // Escape closes the last detail that is on screen, not one behind the other Chat pane.
+  closeDetail(): boolean {
+    const shown = [...this.root.querySelectorAll<HTMLButtonElement>('.ec-detail-close')].filter(b => b.getClientRects().length > 0);
+    const last = shown.at(-1); last?.click(); return !!last;
+  }
+
+  // --- data --------------------------------------------------------------------
+  update(drawer: Drawer): void {
+    this.drawer = drawer; this.root.setAttribute('aria-label', drawer.label || tr("js.extchat.client"));
+    if (this.loaded) this.renderHeader();
+  }
+  invalidate(kind?: string, event?: LiveEvent): void {
+    if (!this.host) return;
+    if (!kind || !event) { this.needs = { runtime: true, rooms: true, messages: true, proposals: true }; return; }
+    const work = eventWork(kind, event, { plugin: this.drawer.plugin_id, workspace: this.workspace, room: this.currentRoom()?.options.room.conversation_ext_id || '' });
+    this.needs.runtime ||= work.runtime; this.needs.rooms ||= work.rooms; this.needs.messages ||= work.messages; this.needs.proposals ||= work.proposals;
+  }
+  async flush(): Promise<void> {
+    if (!this.active || !this.running || !this.loaded) return;
+    const { runtime, rooms, messages, proposals } = this.needs, before = this.views.get(this.tab); this.needs = noNeeds();
+    try {
+      if (runtime) await this.load(); else if (rooms) await this.loadRooms();
+      const view = this.views.get(this.tab);
+      if (!this.active || !roomView(view) || view !== before) return;
+      if (messages) view.refresh(); else if (proposals) void view.pane?.proposals();
+    } catch (e) { report(e, this.error); }
+  }
+  reason(runtime: Runtime): string {
+    const { drawer } = this, plugin = this.hub.plugins().find(p => p.plugin_id === drawer.plugin_id);
+    if (drawer.workspace_removed || (drawer.workspace_ext_id && !runtime.workspaces.some(w => w.workspace_ext_id === drawer.workspace_ext_id))) return "js.extchat.workspace_removed";
+    if (!plugin?.capabilities_known) return "js.extchat.unknown_until_started";
+    if (!this.caps.has(drawer.domain)) return "js.extchat.unsupported";
+    return runtime.workspaces.length ? '' : "js.extchat.no_workspaces";
+  }
+  showUnavailable(key: string): void {
+    this.retireViews(); this.signature = this.navSignature = ''; this.renderHeader();
+    const note = el('div', 'ec-empty');
+    note.append(el('p', '', tr(key)), holdButton(tr("js.extchat.remove_drawer"), () => { void this.hub.remove(this); }));
+    this.main.replaceChildren(note);
+  }
+  async load(): Promise<void> {
+    const gen = ++this.generation, { api } = this.hub, { drawer } = this; this.loading = true;
+    try {
+      if (this.hub.missing(this.id)) { this.loaded = true; this.showUnavailable("js.extchat.unavailable"); return; }
+      const runtime = await api.call<Runtime>(api.plugin(drawer.plugin_id) + '/workspaces');
+      if (gen !== this.generation) return;
+      runtime.workspaces ||= []; this.runtime = runtime; this.caps = new Set(runtime.capabilities || []); this.error.textContent = '';
+      if (!drawer.workspace_ext_id && !runtime.workspaces.some(w => w.workspace_ext_id === this.workspace)) this.workspace = runtime.workspaces[0]?.workspace_ext_id || '';
+      const reason = this.reason(runtime);
+      if (reason) { this.loaded = true; this.showUnavailable(reason); return; }
+      this.renderHeader();
+      const signature = JSON.stringify([this.workspace, [...this.caps].sort(), runtime.limits]);
+      if (signature !== this.signature) { this.retireViews(); this.signature = signature; }
+      if (!tabs(this.caps).includes(this.tab)) this.tab = tabs(this.caps)[0]!;
+      await this.loadRooms(); if (gen !== this.generation) return;
+      this.loaded = true; this.showTab(this.tab);
+    } catch (e) {
+      if (gen !== this.generation) return;
+      // A failed revalidation keeps views that are already usable.
+      report(e, this.error); this.loaded = true; if (!this.views.size) this.showUnavailable("js.extchat.unavailable");
+    } finally { if (gen === this.generation) this.loading = false; }
+  }
+  async loadRooms(): Promise<void> {
+    const { api } = this.hub, { epoch, workspace } = this, gen = ++this.roomGeneration;
+    const result = await api.call<{ conversations: Conversation[] }>(api.plugin(this.drawer.plugin_id) + '/conversations' + query({ workspace_id: workspace }));
+    if (epoch !== this.epoch || workspace !== this.workspace || gen !== this.roomGeneration) return;
+    this.rooms = result.conversations || [];
+    for (const view of this.views.values()) if (roomView(view)) view.update(this.rooms);
+  }
+  async sync(): Promise<void> {
+    const { api } = this.hub, { epoch } = this;
+    try {
+      await api.call(api.plugin(this.drawer.plugin_id) + '/sync-now', 'POST', { workspace_id: this.workspace });
+      if (epoch !== this.epoch) return;
+      await this.hub.reload(); if (epoch !== this.epoch) return;
+      this.needs.runtime = this.needs.messages = true; await this.flush();
+    } catch (e) { if (epoch === this.epoch) report(e, this.error); }
+  }
+  selectWorkspace(workspace: string): void {
+    if (workspace === this.workspace) return;
+    this.retireViews(); this.hub.releaseDirectory(this.drawer.plugin_id, this.workspace, this);
+    this.epoch++; this.workspace = workspace; this.signature = ''; void this.start();
+  }
+
+  // --- rendering ---------------------------------------------------------------
+  renderHeader(): void {
+    const d = this.drawer, r = this.runtime; if (!this.loaded && !r) return;
+    const docked = this.host?.mode === 'global', dockable = !docked && this.hub.canDock(this.id);
+    const signature = JSON.stringify([d.label, d.accent, r?.workspaces, this.workspace, r?.status, r?.auth_state, r?.active_challenge, docked, dockable]);
+    if (signature === this.headerSignature) return;
+    this.headerSignature = signature;
+    this.header.replaceChildren(icon(d.domain === 'mail' ? 'mail' : 'messages-square'), el('strong', 'ec-title', d.label || d.plugin_id));
+    if (r && !d.workspace_ext_id && r.workspaces.length > 1) {
+      const select = el('select'); select.setAttribute('aria-label', tr("js.extchat.workspace"));
+      for (const w of r.workspaces) { const option = el('option', '', w.display_name); option.value = w.workspace_ext_id; select.append(option); }
+      select.value = this.workspace; select.onchange = () => this.selectWorkspace(select.value); this.header.append(select);
+    }
+    const challenge = r?.active_challenge, status = button(statusLabel(r?.status ?? d.plugin_status, r?.auth_state ?? d.auth_state), () => this.authenticate(challenge), 'ec-status');
+    status.disabled = !challenge; status.title = tr("js.extchat.reauth");
+    const more = el('details', 'ec-overflow'), summary = el('summary', '', '⋯'), menu = el('div', 'ec-menu'); summary.setAttribute('aria-label', tr("js.extchat.more"));
+    const item = (run: () => void) => (): void => { more.open = false; run(); };
+    menu.append(button(tr("js.extchat.rename"), item(() => this.rename())), button(tr("js.extchat.refresh"), item(() => { void this.sync(); })),
+      button(tr("js.extchat.capabilities"), item(() => this.inspect())), holdButton(tr("js.extchat.remove_drawer"), item(() => { void this.hub.remove(this); })));
+    more.append(summary, menu); this.header.append(status, more);
+    if (docked) this.header.append(this.moveButton('float', "js.tk.drawer.float", () => this.hub.float(this)));
+    else if (dockable) this.header.append(this.moveButton('dock', "js.tk.drawer.dock", () => this.hub.dock(this)));
+    if (!docked) this.header.append(button(tr("js.extchat.close"), () => this.hub.close(this), 'ec-close'));
+  }
+  moveButton(name: 'dock' | 'float', key: string, move: () => Promise<unknown>): HTMLButtonElement {
+    const b = button('', () => { b.disabled = true; void move().finally(() => { b.disabled = false; }); }, 'ec-button ec-' + name);
+    b.title = tr(key); b.setAttribute('aria-label', b.title); b.append(icon(name)); return b;
+  }
+  showTab(tab: Tab): void {
+    if (!this.runtime || !tabs(this.caps).includes(tab)) return;
+    const previous = this.views.get(this.tab); this.tab = tab;
+    const nav = JSON.stringify([tabs(this.caps), tab]);
+    if (nav !== this.navSignature) {
+      this.navSignature = nav; const next = rail(this.caps, tab, t => this.showTab(t));
+      // Replacing only the rail keeps the attached view's scroll and focus.
+      if (this.viewSlot.parentElement === this.main) this.main.firstElementChild!.replaceWith(next); else this.main.replaceChildren(next, this.viewSlot);
+    }
+    const view = this.views.get(tab) || this.createView(tab);
+    if (view !== previous) previous?.setActive(false);
+    if (view.host.parentElement !== this.viewSlot) this.viewSlot.replaceChildren(view.host);
+    view.setActive(this.active); this.currentRoom()?.settle(); this.renderEphemeral();
+  }
+  createView(tab: Tab): View {
+    const { api } = this.hub, { workspace, caps } = this, plugin = this.drawer.plugin_id;
+    const openDM = (ids: string[]): void => { void this.openDM(ids); };
+    let view: View;
+    if (tab === 'chat' || tab === 'mail') {
+      const ctx: RenderContext = {
+        plugin, mention: id => profile(api, plugin, workspace, id, caps, openDM, this.viewSlot),
+        channel: id => { this.showTab('chat'); const chat = this.views.get('chat'); if (chat instanceof ChatView) chat.pick(id); },
+        quote: id => { void this.jump(id); },
+        snippet: id => unescapeText(this.currentRoom()?.rows.find(m => m.ext_msg_id === id)?.plain_fallback || ''),
+      };
+      const options = {
+        api, plugin, workspace, caps, limits: this.runtime?.limits || {}, ctx, selected: () => this.renderEphemeral(),
+        sent: (m: { client_msg_id: string }) => { this.settleSnapshots(m.client_msg_id); if (!this.disposed) { this.needs.rooms = true; void this.hub.reload(); void this.flush(); } },
+      };
+      const rooms = tab === 'chat' ? new ChatView(options) : new MailView(options), key = this.snapshotKey(workspace, tab), saved = this.snapshots.get(key);
+      if (rooms instanceof ChatView) rooms.setNarrow(this.width > 0 && this.width < narrowChatWidth);
+      // Rebuild suspended: only the room that ends up on screen may load.
+      rooms.setActive(false); rooms.update(this.rooms);
+      if (saved) { restoreView(rooms, saved); this.snapshots.delete(key); }
+      view = rooms;
+    } else if (tab === 'search') {
+      view = new SearchView(api, plugin, workspace, caps, m => {
+        this.showTab(m.mail_meta ? 'mail' : 'chat'); const target = this.views.get(this.tab);
+        if (roomView(target)) target.pick(m.conversation_ext_id); void this.jump(m.ext_msg_id);
+      });
+    } else view = new ContactsOrgView(api, plugin, workspace, caps, !caps.has('user_directory'), openDM);
+    this.views.set(tab, view); return view;
+  }
+  async jump(id: string): Promise<void> {
+    const pane = this.currentRoom(); if (!pane) return;
+    const current = (): boolean => this.active && this.currentRoom() === pane;
+    for (let i = 0; i < 20 && current() && !pane.rows.some(m => m.ext_msg_id === id) && pane.hasOlder; i++) await pane.load(true);
+    if (!current()) return;
+    const node = pane.host.querySelector<HTMLElement>('[data-message="' + CSS.escape(id) + '"]');
+    if (node) { node.scrollIntoView({ block: 'center' }); node.tabIndex = -1; node.focus({ preventScroll: true }); }
+    else this.error.textContent = tr("js.extchat.message_not_loaded");
+  }
+  async openDM(ids: string[]): Promise<void> {
+    if (!this.caps.has('open_dm')) return;
+    const { api } = this.hub, { epoch } = this;
+    try {
+      const result = await api.call<{ conversation: { conv_id: string } }>(api.plugin(this.drawer.plugin_id) + '/conversations/open-dm', 'POST', { workspace_id: this.workspace, ext_user_ids: ids });
+      if (epoch !== this.epoch) return;
+      await this.loadRooms(); if (epoch !== this.epoch) return;
+      this.showTab('chat'); const chat = this.views.get('chat'); if (chat instanceof ChatView) chat.pick(result.conversation.conv_id);
+    } catch (e) { if (epoch === this.epoch) report(e, this.error); }
+  }
+  dialog(...content: Node[]): HTMLDialogElement {
+    const dialog = el('dialog', 'ec-dialog'); dialog.append(...content); dialog.onclose = () => dialog.remove();
+    document.body.append(dialog); dialog.showModal(); return dialog;
+  }
+  rename(): void {
+    const input = el('input'), accent = accentSelect(this.drawer.accent), error = el('div', 'ec-error'); input.value = this.drawer.label;
+    const save = async (): Promise<void> => {
+      try { await this.hub.api.call('/drawers/' + encodeURIComponent(this.id), 'PATCH', { label: input.value, accent: accent.value }); await this.hub.reload(); dialog.close(); }
+      catch (e) { report(e, error); }
+    };
+    const dialog = this.dialog(field(tr("js.extchat.label"), input), field(tr("js.extchat.accent"), accent), error,
+      button(tr("js.extchat.save"), () => { void save(); }), button(tr("js.extchat.close"), () => dialog.close()));
+  }
+  inspect(): void {
+    const list = el('ul'); for (const cap of [...this.caps].sort()) list.append(el('li', '', cap));
+    const dialog = this.dialog(el('h3', '', tr("js.extchat.capabilities")), list, button(tr("js.extchat.close"), () => dialog.close()));
+  }
+  authenticate(challenge?: Challenge): void {
+    if (!challenge) return;
+    const { api } = this.hub, extension = '/api/extensions/' + encodeURIComponent(this.drawer.plugin_id);
+    const form = el('form'), error = el('div', 'ec-error'), inputs = new Map<string, HTMLInputElement>();
+    form.append(el('h3', '', tr("js.extchat.reauth")), el('p', '', challenge.message || ''));
+    if (challenge.qr_text) form.append(el('pre', '', challenge.qr_text));
+    if (challenge.challenge_asset_blob_id) { const img = el('img', 'ec-image'); img.alt = tr("js.extchat.reauth"); img.src = extension + '/blobs/' + encodeURIComponent(challenge.challenge_asset_blob_id); form.append(img); }
+    for (const schema of challenge.fields_schema || []) {
+      const input = el('input'); input.type = schema.type === 'password' ? 'password' : 'text'; input.name = schema.key; input.required = !!schema.required;
+      input.autocomplete = 'off'; input.placeholder = schema.placeholder || ''; inputs.set(schema.key, input); form.append(field(schema.label || schema.key, input));
+    }
+    const submit = async (action: string): Promise<void> => {
+      try {
+        await api.call(extension + '/auth/submit', 'POST', { challenge_id: challenge.challenge_id, action, values: Object.fromEntries([...inputs].map(([k, input]) => [k, input.value])) });
+        dialog.close(); await this.hub.reload(); this.needs.runtime = true; await this.flush();
+      } catch (e) { report(e, error); }
+    };
+    form.append(error, button(tr("js.extchat.submit"), () => { if (form.reportValidity()) void submit('submit'); }, 'ec-primary'),
+      button(tr("js.extchat.cancel"), () => { void submit('cancel'); }), button(tr("js.extchat.close"), () => dialog.close()));
+    form.onsubmit = e => { e.preventDefault(); void submit('submit'); };
+    const dialog = this.dialog(form);
+  }
+
+  // --- typing, presence and live read cursors ----------------------------------
+  onEphemeral(event: LiveEvent): void {
+    const p = event.payload, kind = String(p.kind || ''), pane = this.active ? this.currentRoom() : null;
+    const keys: Record<string, string> = { typing: "js.extchat.typing", presence: "js.extchat.presence", read_cursor_live: "js.extchat.read_live" };
+    const cap = kind === 'typing' ? 'typing' : kind === 'presence' ? 'presence' : 'read_receipts';
+    if (!pane || !keys[kind] || !this.caps.has(cap) || this.drawer.plugin_id !== event.plugin_id || p.workspace_id !== this.workspace) return;
+    if (p.conv_id !== pane.options.room.conversation_ext_id && !(kind === 'presence' && !p.conv_id)) return;
+    const expires = Date.parse(String(p.expires_at)); if (!Number.isFinite(expires) || expires <= Date.now()) return;
+    const room = String(p.conv_id || '');
+    this.ephemeral.set([room, kind, p.ext_user_id].join(':'), { text: tr(keys[kind]!, String(p.ext_user_id || '')), expires, room }); this.renderEphemeral();
+  }
+  renderEphemeral(): void {
+    window.clearTimeout(this.ephemeralTimer); if (!this.active) return;
+    const now = Date.now(); for (const [key, value] of this.ephemeral) if (value.expires <= now) this.ephemeral.delete(key);
+    const pane = this.currentRoom(), rows = [...this.ephemeral.values()];
+    if (pane) pane.ephemeral.textContent = rows.filter(v => !v.room || v.room === pane.options.room.conversation_ext_id).map(v => v.text).join(' · ');
+    if (rows.length) this.ephemeralTimer = window.setTimeout(() => this.renderEphemeral(), Math.max(1, Math.min(...rows.map(v => v.expires)) - now));
+  }
+}
