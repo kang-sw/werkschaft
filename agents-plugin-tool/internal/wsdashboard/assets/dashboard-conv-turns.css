@@ -398,23 +398,17 @@
 .wbupdate-rechip .ttl { min-width: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--wb-fg) 82%, var(--wb-primary)); font-weight: 550; }
 .wbupdate-rechip.pending { background: color-mix(in srgb, var(--wb-muted) 70%, transparent); color: var(--wb-muted-fg); cursor: default; }
 .wbupdate-rechip.pending .ttl { color: var(--wb-muted-fg); font-style: italic; font-weight: 500; }
-/* Option B pair (mockup 261209/wb-reply-panel-pairing, dashboard pane): panel bar, always-visible dimmed reply band, collapsible faded preview, one card on the same accent spine as a panel row. */
+/* Option B pair (mockup 261209/wb-reply-panel-pairing, dashboard pane): static panel bar, always-visible dimmed reply band, permanently expanded faded preview, one card on the same accent spine as a panel row. */
 .wbupdate-pair { --wbupdate-pair-bg: color-mix(in srgb, var(--wb-primary) 4%, var(--wb-card)); display: flex; flex-direction: column; min-width: 0; border-left: 3px solid var(--wb-primary); border-radius: 3px 8px 8px 3px; background: var(--wbupdate-pair-bg); overflow: clip; }
 .wbupdate-pair > .wbupdate-pair-bar { flex: none; width: 100%; padding: 7px 10px; border: 0; border-radius: 0; background: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-card)); color: inherit; font: inherit; font-size: 12.5px; text-align: left; }
-.wbupdate-pair > button.wbupdate-pair-bar { cursor: pointer; transition: background .14s ease; }
-.wbupdate-pair > button.wbupdate-pair-bar:hover { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }
-.wbupdate-pair > button.wbupdate-pair-bar:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; }
+.wbupdate-pair[data-wb-element] > .wbupdate-pair-bar { cursor: pointer; transition: background .14s ease; }
+.wbupdate-pair[data-wb-element] > .wbupdate-pair-bar:hover { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }
 .wbupdate-pair-pid { flex: none; font: 700 10.5px var(--wb-mono); color: var(--wb-muted-fg); }
-.wbupdate-pair-chev { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 18px; color: var(--wb-muted-fg); opacity: .72; transition: transform .15s ease, opacity .14s ease; }
-.wbupdate-pair-chev .i { width: 14px; height: 14px; }
-.wbupdate-pair:not([data-open]) .wbupdate-pair-chev { transform: rotate(-90deg); }
-.wbupdate-pair-bar:hover .wbupdate-pair-chev { opacity: 1; }
 .wbupdate-pair-band { min-width: 0; }
 .wbupdate-pair-band > .wbupdate-reply { border-radius: 0; }
 .wbupdate-pair-body { min-width: 0; }
-.wbupdate-pair:not([data-open]) > .wbupdate-pair-body { display: none; }
 .wbupdate-pair .wbupdate-panel-body { margin: 0; padding: 8px 12px; border-left: 0; border-radius: 0; }
 .wbupdate-pair .wbupdate-panel-body::after { background: linear-gradient(to bottom, color-mix(in srgb, var(--wbupdate-pair-bg) 0%, transparent), var(--wbupdate-pair-bg)); }
 @media (prefers-reduced-motion: reduce) {
-  .wbupdate-rechip, .wbupdate-pair > button.wbupdate-pair-bar, .wbupdate-pair-chev { transition: none; }
+  .wbupdate-rechip, .wbupdate-pair[data-wb-element] > .wbupdate-pair-bar { transition: none; }
 }

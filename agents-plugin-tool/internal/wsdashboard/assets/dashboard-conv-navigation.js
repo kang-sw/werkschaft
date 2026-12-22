@@ -250,20 +250,6 @@
     var id = link ? link.getAttribute("data-wb-jump") : row ? row.getAttribute("data-wb-element") : card.getAttribute("data-wb-topic");
     effectJumpTo(card, id, link && link.hasAttribute("data-wb-quiet") ? { quiet: true, boardWide: true } : undefined);
   }
-  // The paired card's bar folds only the faded preview; the reply band stays.
-  function pairToggleClick(e) {
-    var t = e.target, box = entriesBox();
-    var bar = t && t.closest && t.closest("button.wbupdate-pair-bar");
-    var pair = bar && bar.closest(".wbupdate-pair");
-    if (!pair || !box || !box.contains(pair) || e.button !== 0) return;
-    e.preventDefault();
-    var open = bar.getAttribute("aria-expanded") !== "true";
-    var tok = typeof ConvoScroll === "object" ? ConvoScroll.captureAnchor() : null;
-    bar.setAttribute("aria-expanded", open ? "true" : "false");
-    pair.toggleAttribute("data-open", open);
-    if (tok) ConvoScroll.restoreAnchor(tok, true);
-  }
-  doc.addEventListener("click", pairToggleClick);
   function effectJumpKey(e) {
     if ((e.key !== "Enter" && e.key !== " ") || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var t = e.target, box = entriesBox();
