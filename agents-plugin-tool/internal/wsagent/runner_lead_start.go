@@ -600,13 +600,38 @@ func (c *conv) retireHolder() error {
 	return nil
 }
 
+// The remaining launch-cwd ensure helpers mirror
+// ensureLeadWithLaunchCwd (runner_create.go): prefer the store's optional
+// WithCwd form per restore and fall back to the plain ensure.
+func ensureCompanionLeadWithLaunchCwd(ks CompanionLeadKeyStore, root, key, role, cwd string) error {
+	if withCwd, ok := ks.(CompanionMintCwdKeyStore); ok {
+		return withCwd.EnsureCompanionLeadWithCwd(root, key, role, cwd)
+	}
+	return ks.EnsureCompanionLead(root, key, role)
+}
+
+func ensureKeyWithLaunchCwd(ks KeyStore, root, key, cwd string) error {
+	if withCwd, ok := ks.(MintCwdKeyStore); ok {
+		return withCwd.EnsureWithCwd(root, key, cwd)
+	}
+	return ks.Ensure(root, key)
+}
+
+func ensurePlaybookChildWithLaunchCwd(ks PlaybookChildKeyStore, root, key string, credential PlaybookCredential, cwd string) error {
+	if withCwd, ok := ks.(PlaybookMintCwdKeyStore); ok {
+		return withCwd.EnsurePlaybookChildWithCwd(root, key, credential, cwd)
+	}
+	return ks.EnsurePlaybookChild(root, key, credential)
+}
+
 func (c *conv) ensureLeadKey(rec Record) error {
+	cwd := distinctLaunchCwd(rec.Root, rec.Cwd)
 	if rec.CompanionRole != "" {
 		if cks, ok := c.r.opts.LeadKeys.(CompanionLeadKeyStore); ok {
-			return cks.EnsureCompanionLead(rec.Root, rec.WSKey, rec.CompanionRole)
+			return ensureCompanionLeadWithLaunchCwd(cks, rec.Root, rec.WSKey, rec.CompanionRole, cwd)
 		}
 	}
-	return c.r.opts.LeadKeys.EnsureLead(rec.Root, rec.WSKey)
+	return ensureLeadWithLaunchCwd(c.r.opts.LeadKeys, rec.Root, rec.WSKey, cwd)
 }
 
 // leadExtChatAccess restores discovery only for the process that owns the
