@@ -65,7 +65,7 @@ func (d *Daemon) handleHistory(w http.ResponseWriter, r *http.Request, replyID s
 		if a, err = loadDashboardAssetsFor(snap); err == nil {
 			cv.Lang = lang
 			if d.git != nil && cv.MailboxCtx.Dir != "" {
-				if g := d.git.badge(cv.MailboxCtx.Dir); g != nil && !g.Detached {
+				if g := d.git.cachedBadge(cv.MailboxCtx.Dir); g != nil && !g.Detached {
 					cv.MailboxCtx.Branch = g.Branch
 				}
 			}
@@ -191,7 +191,7 @@ func (d *Daemon) resolveBoardArchive(replyID string) (s Session, root, branch st
 		return s, "", "", nil, http.StatusNotFound, "no board"
 	}
 	if d.git != nil {
-		if b := d.git.badge(s.Project); b != nil {
+		if b := d.git.cachedBadge(s.Project); b != nil {
 			root = b.TopLevel
 			if b.State == gitOK && !b.Detached {
 				branch = b.Branch
