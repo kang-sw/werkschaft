@@ -11,9 +11,21 @@ import (
 // RouterSnapshot belongs to one open Lead and one daemon lifetime. Revision
 // orders updates within that opaque generation, including dismiss/restore.
 type RouterSnapshot struct {
-	Generation string       `json:"generation"`
-	Revision   uint64       `json:"revision"`
-	Cards      []RouterCard `json:"cards"`
+	Generation     string                `json:"generation"`
+	Revision       uint64                `json:"revision"`
+	Cards          []RouterCard          `json:"cards"`
+	RuntimeFailure *RouterRuntimeFailure `json:"runtime_failure,omitempty"`
+}
+
+// RouterRuntimeFailure identifies the latest failure before a card existed
+// in this generation. Reason is a short diagnostic code, never raw output.
+type RouterRuntimeFailure struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason"`
+}
+
+type routerDiagnosticsHost interface {
+	RecordRouterHTTPSkip(replyID, reason string)
 }
 
 // RouterCard keeps its send position from dispatch through completion.
