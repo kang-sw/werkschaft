@@ -64,8 +64,8 @@ func assertHistoricalGrantRemoved(t *testing.T, h *leadHarness, fixture settledH
 		t.Fatalf("historical live grant reach = %+v", live)
 	}
 	assertSettledHistoryUnchanged(t, h, []settledHistoryFixture{fixture})
-	if h.runner.convKnown(fixture.id) != nil || h.runner.resident(fixture.id) != nil {
-		t.Fatalf("historical target became resident: conv=%v resident=%v", h.runner.convKnown(fixture.id), h.runner.resident(fixture.id))
+	if h.runner.isParked(fixture.id) || h.runner.resident(fixture.id) != nil {
+		t.Fatal("historical target became parked or resident")
 	}
 	state, err := h.runner.Get(fixture.id)
 	if err != nil || state.Status != StatusIdle || state.Process {
@@ -183,18 +183,18 @@ func TestCapabilityGrantHistorical(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertHistoricalGrantRemoved(t, h, target, "g1", GrantReasonGranterClosed)
-		assertNoHistoricalHolderOps(t, h, target.id)
+		assertNoHistoricalHolderOps(t, h, target.holder)
 
 		slot := h.runner.permissionSlotIfPresent(target.id, wsdashboard.SessionDir(h.dir, target.id))
 		if slot == nil {
 			t.Fatal("cascade did not retain target permission slot")
 		}
-		slot.mu.Lock()
-		staged := len(slot.grantRemovalNotices)
-		slot.mu.Unlock()
-		if staged == 0 {
-			t.Fatal("cascade did not stage a passive removal notice")
-		}
+		// The asynchronous cascade publishes history before staging the notice.
+		wstestutil.Wait(t, "historical cascade notice staged", func() (bool, string) {
+			slot.mu.Lock()
+			defer slot.mu.Unlock()
+			return len(slot.grantRemovalNotices) != 0, "notice not staged"
+		})
 
 		clk.advance(18 * 24 * time.Hour)
 		h.runner.sweepParkedExpiry()
