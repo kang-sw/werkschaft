@@ -417,7 +417,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-22T11:30:47Z",
         "impl": {
           "branch": "impl/develop/irk-easel-agent"
@@ -475,19 +475,6 @@
     },
     "261222-bug-prebind-exec-sentinel-drops-rejoined-child-report": {
       "registered_at": "2026-12-22T13:30:01Z"
-    },
-    "261222-feat-convo-wbupdate-adjacent-same-topic-continuation": {
-      "registered_at": "2026-12-22T10:38:03Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-22T13:51:46Z",
-        "impl": {
-          "branch": "impl/develop/flop-agony-amid"
-        }
-      }
     },
     "261222-feat-v056-agy-mcp-alias-stability-and-mux-defaults": {
       "registered_at": "2026-12-22T01:16:41Z"
