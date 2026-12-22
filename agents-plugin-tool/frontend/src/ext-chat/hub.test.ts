@@ -119,7 +119,7 @@ class FakeWindow extends Emitter {
   readonly document = doc; readonly crypto = crypto; readonly innerHeight = 900; readonly console = console;
   readonly wsT = (key: string): string => key;
   readonly WsHoldConfirm = { attach: (n: FakeNode, o: { onConfirm(): void }): void => { n.onclick = () => o.onConfirm(); } };
-  WsCards: unknown; WsGalLaunch: unknown; WsExtChat?: { close(): void }; WsExtDockHub?: { hasUnsavedDrafts(): boolean };
+  WsCards: unknown; WsGalLaunch: unknown; WsExtChat?: { close(): void }; ExtDockHub?: { hasUnsavedDrafts(): boolean };
   get top(): this { return this; }
   setTimeout(run: () => void): number { timers.set(++timerID, run); return timerID; }
   clearTimeout(id: number): void { timers.delete(id); }
@@ -289,7 +289,7 @@ test('closing is synchronous, leaves no stale view in the sheet, and reopening r
   win.WsExtChat!.close();
   assert(!f.sheet.hasAttribute('open')); assert.equal(f.hub.floating, null); assert.equal(body.querySelector('.ec-nav'), null); assert.equal(body.querySelector('.ec-composer'), null);
   assert.equal(f.handle('d1')!.getAttribute('aria-expanded'), 'false');
-  await drain(); assert.equal(f.sheet.querySelector('.ec-sheet'), null); assert(f.hub.hasUnsavedDrafts()); assert(win.WsExtDockHub!.hasUnsavedDrafts());
+  await drain(); assert.equal(f.sheet.querySelector('.ec-sheet'), null); assert(f.hub.hasUnsavedDrafts()); assert(win.ExtDockHub!.hasUnsavedDrafts());
   assert.equal(await f.open('d1'), c); assert.equal(f.chat(c).options.room.conversation_ext_id, 'b'); assert.equal(f.draft(c), 'later');
   assert.deepEqual([...storage.keys()].filter(key => key !== 'ws.extchat.drawerWidth'), [], 'drafts never reach browser storage');
 });
@@ -458,7 +458,7 @@ test('disposal releases every owner and ignores answers still in flight', async 
   win.emit('pagehide', { persisted: true }); assert(f.events.closed); win.emit('pageshow', { persisted: true }); assert.equal(FakeEventSource.all.length, 2); assert.equal(f.hub.controllers.size, 2);
   win.emit('pagehide', { persisted: false }); for (const held of f.net.held) held.release(); await drain();
   assert(a.disposed && b.disposed); assert.equal(f.hub.controllers.size, 0); assert(FakeEventSource.all.every(source => source.closed)); assert.equal(FakeResizeObserver.live.size, 0);
-  assert.equal(f.cards.pickers.size, 0); assert.equal(f.cards.saved().length, 1, 'the saved card stays for the next page'); assert.equal(win.WsExtChat, undefined); assert.equal(win.WsExtDockHub, undefined);
+  assert.equal(f.cards.pickers.size, 0); assert.equal(f.cards.saved().length, 1, 'the saved card stays for the next page'); assert.equal(win.WsExtChat, undefined); assert.equal(win.ExtDockHub, undefined);
   for (const selector of ['#ecdrawer', '.ec-handle', '.ec-popover', '.ec-sheet']) assert.equal(body.querySelector(selector), null, selector);
   assert(!win.listeners.some(l => l.type === 'beforeunload')); assert.deepEqual(doc.listeners, []); assert.equal(timers.size, 0);
 });

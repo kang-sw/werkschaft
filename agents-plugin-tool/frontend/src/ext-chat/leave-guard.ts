@@ -1,65 +1,46 @@
-// Top-window draft leave guard for external Chat/Mail drafts.
+// Draft leave guard for external Chat/Mail drafts.
 //
-// The document-level hub registers one pull predicate per live owner and
-// calls the returned release on teardown (final frame/controller disposal;
-// a Dock/Float transfer keeps its registration, so coverage never gaps).
-// Registration lands on the same-origin top window when one is reachable,
-// so a frame-owned hub still protects the top-level leave; a standalone
-// top window registers on itself, and a cross-origin top falls back to
-// the registering window's own beforeunload.
+// registerDraftGuard(win, dirty) hooks one live dirty predicate per hub
+// module instance and returns an idempotent release for its teardown.
+// When the same-origin top window carries the dashboard lifecycle
+// registration hook (dashboard-lifecycle.js), registration delegates
+// there: the top realm owns the registration set, the single removable
+// beforeunload listener and the ExtDockHub.hasUnsavedDrafts() surface,
+// so a frame's release drops only its own registration and no
+// frame-realm function is retained on the top window past it. Pages
+// with no lifecycle script — a standalone top window, or a frame whose
+// top is unreachable or cross-origin — fall back to the same contract
+// on the registering window itself, created here in that window's own
+// realm.
 //
-// One removable beforeunload listener per top window pulls every live
-// predicate at unload time instead of snapshotting answers at
-// registration: a draft that appears after registration blocks, and one
-// that settles (sent or discarded) stops blocking without re-registering.
-// A predicate that throws cannot prove the window clean, so it counts as
-// dirty. Predicates are memory-only closures over live views — nothing
-// here reads or writes browser storage — and a release drops its
-// predicate (and, for the last registrant, the listener plus the window
-// surfaces below), so a torn-down frame leaks neither.
+// Predicates are pulled live at leave/native-close time, never
+// snapshotted at registration: a draft that appears later blocks, one
+// that settles stops blocking without re-registering. A predicate that
+// throws cannot prove its window clean, so it counts as dirty
+// (fail-closed). Predicates are memory-only closures over live views —
+// nothing here reads or writes browser storage.
 
 export type DraftDirtyPredicate = () => boolean;
 
-// Minimal surface the top window exposes for the native-close path and
-// for the hub's own hasUnsavedDrafts() aggregate.
+// The single public surface both owners install on their window: the
+// aggregate answer the lifecycle native-close check and any same-origin
+// reader pull. Created on the first registration, deleted on the last.
 export interface ExtDockHubDraftSurface {
   hasUnsavedDrafts(): boolean;
 }
 
 type GuardWindow = Window & Record<string, unknown>;
 type BeforeUnloadListener = (event: BeforeUnloadEvent) => string | undefined;
+type LifecycleRegister = (dirty: DraftDirtyPredicate) => () => void;
 
-interface DraftGuardRegistry {
-  // Live predicates by function identity, with a refcount so registering
-  // the same predicate twice (for example a transfer that re-registers
-  // before releasing the old registration) needs both releases.
-  counts: Map<DraftDirtyPredicate, number>;
-  // The same predicates as a plain set, for classic-script readers that
-  // only need to iterate function values.
-  predicates: Set<DraftDirtyPredicate>;
-  listener: BeforeUnloadListener;
-  hasUnsavedDrafts: () => boolean;
-  hubObject: Record<string, unknown> | null;
-  hubCreated: boolean;
-  hubAliasCreated: boolean;
-  hubOriginal: (() => boolean) | undefined;
-  hubWrapped: (() => boolean) | undefined;
-  hubInstalledOurs: boolean;
-}
+const REGISTER_KEY = 'wsExtDockRegister';
+const HUB_KEY = 'ExtDockHub';
 
-// Shared with dashboard-lifecycle.js, which reads this registry from the
-// classic-script side to answer wsNativeCloseReady(). Stored on the
-// guard window itself so every module copy and same-origin frame sees
-// the one registry (and the one listener) for that window.
-const REGISTRY_KEY = 'wsExtDraftGuard';
-const HUB_KEY = 'WsExtDockHub';
-const HUB_ALIAS_KEY = 'ExtDockHub';
-
-function pullPredicates(registry: DraftGuardRegistry): boolean {
-  for (const predicate of registry.counts.keys()) {
+function pullEntries(entries: Iterable<() => boolean>): boolean {
+  for (const entry of entries) {
     let dirty: unknown;
     try {
-      dirty = predicate();
+      dirty = entry();
     } catch {
       return true;
     }
@@ -68,223 +49,127 @@ function pullPredicates(registry: DraftGuardRegistry): boolean {
   return false;
 }
 
-function asRegistry(value: unknown): DraftGuardRegistry | null {
-  if (!value || typeof value !== 'object') return null;
-  const candidate = value as Partial<DraftGuardRegistry>;
-  // Duck-typed, not instanceof: a registry created by a same-origin frame
-  // bundle lives in that frame's realm, so its Map/Set fail instanceof
-  // checks here.
-  if (typeof candidate.hasUnsavedDrafts !== 'function' || typeof candidate.listener !== 'function') return null;
-  const counts = candidate.counts as Map<DraftDirtyPredicate, number> | undefined;
-  if (!counts || typeof counts.keys !== 'function' || typeof counts.get !== 'function') return null;
-  return candidate as DraftGuardRegistry;
-}
-
-function registryOf(target: GuardWindow): DraftGuardRegistry | null {
+// The lifecycle hook on a guard window, when that window's realm has
+// installed one. Reading it doubles as the same-origin probe: on a
+// cross-origin top window the access throws.
+function lifecycleRegister(target: GuardWindow): LifecycleRegister | null {
   try {
-    return asRegistry(target[REGISTRY_KEY]);
+    const register: unknown = target[REGISTER_KEY];
+    return typeof register === 'function' ? register as LifecycleRegister : null;
   } catch {
     return null;
   }
 }
 
-function pullRegistry(registry: DraftGuardRegistry): boolean {
-  try {
-    return registry.hasUnsavedDrafts() === true;
-  } catch {
-    return true;
-  }
-}
-
-function guardWindowFor(win: Window): GuardWindow {
+// The same-origin top window for win, or null when win is its own top,
+// has no reachable top, or the top cannot be probed (cross-origin).
+function sameOriginTop(win: Window): GuardWindow | null {
   let top: Window | null = null;
   try {
     top = win.top ?? null;
   } catch {
     top = null;
   }
-  if (!top || top === win) return win as GuardWindow;
+  if (!top || top === win) return null;
   try {
-    // Same-origin probe: reading a custom property on a cross-origin
-    // top window throws, as does touching its listener surface.
-    void (top as GuardWindow)[REGISTRY_KEY];
-    if (typeof top.addEventListener !== 'function') return win as GuardWindow;
+    void (top as GuardWindow)[REGISTER_KEY];
+    if (typeof top.addEventListener !== 'function') return null;
     return top as GuardWindow;
-  } catch {
-    return win as GuardWindow;
-  }
-}
-
-function createRegistry(): DraftGuardRegistry {
-  let registry: DraftGuardRegistry;
-  const listener: BeforeUnloadListener = (event) => {
-    if (!pullPredicates(registry)) return undefined;
-    event.preventDefault?.();
-    event.returnValue = '';
-    return '';
-  };
-  registry = {
-    counts: new Map(),
-    predicates: new Set(),
-    listener,
-    hasUnsavedDrafts: () => pullPredicates(registry),
-    hubObject: null,
-    hubCreated: false,
-    hubAliasCreated: false,
-    hubOriginal: undefined,
-    hubWrapped: undefined,
-    hubInstalledOurs: false,
-  };
-  return registry;
-}
-
-// Expose the aggregate on the guard window as WsExtDockHub (the dashboard
-// naming for window surfaces) with ExtDockHub as an alias of the same
-// object. A hub-provided object is augmented, never replaced: its own
-// hasUnsavedDrafts keeps answering first, the registry pull joins it,
-// and teardown restores whatever was there before.
-function exposeHub(target: GuardWindow, registry: DraftGuardRegistry): void {
-  try {
-    const existing = target[HUB_KEY] as Record<string, unknown> | undefined;
-    if (!existing || typeof existing !== 'object') {
-      const hub: Record<string, unknown> = { hasUnsavedDrafts: registry.hasUnsavedDrafts };
-      target[HUB_KEY] = hub;
-      registry.hubObject = hub;
-      registry.hubCreated = true;
-      try {
-        target[HUB_ALIAS_KEY] = hub;
-        registry.hubAliasCreated = true;
-      } catch {
-        registry.hubAliasCreated = false;
-      }
-      return;
-    }
-    registry.hubObject = existing;
-    const current: unknown = existing.hasUnsavedDrafts;
-    if (current === registry.hasUnsavedDrafts || current === registry.hubWrapped) return;
-    if (typeof current === 'function') {
-      const original = current as () => boolean;
-      const wrapped = (): boolean => {
-        try {
-          if (original.call(existing)) return true;
-        } catch {
-          return true;
-        }
-        return pullPredicates(registry);
-      };
-      registry.hubOriginal = original;
-      registry.hubWrapped = wrapped;
-      existing.hasUnsavedDrafts = wrapped;
-    } else {
-      existing.hasUnsavedDrafts = registry.hasUnsavedDrafts;
-      registry.hubInstalledOurs = true;
-    }
-  } catch {
-    // The hub surface is best-effort; the registry and listener above
-    // already protect the leave.
-  }
-}
-
-function releaseRegistry(target: GuardWindow, registry: DraftGuardRegistry): void {
-  try {
-    target.removeEventListener?.('beforeunload', registry.listener);
-  } catch {
-    // Listener removal is best-effort against a tearing-down window.
-  }
-  try {
-    if (target[REGISTRY_KEY] === registry) delete target[REGISTRY_KEY];
-  } catch {
-    // The window itself is going away.
-  }
-  try {
-    const hub = registry.hubObject;
-    if (!hub) return;
-    if (registry.hubCreated) {
-      if (target[HUB_KEY] === hub) delete target[HUB_KEY];
-      if (registry.hubAliasCreated && target[HUB_ALIAS_KEY] === hub) delete target[HUB_ALIAS_KEY];
-    } else if (registry.hubWrapped && hub.hasUnsavedDrafts === registry.hubWrapped) {
-      if (registry.hubOriginal) hub.hasUnsavedDrafts = registry.hubOriginal;
-      else delete hub.hasUnsavedDrafts;
-    } else if (registry.hubInstalledOurs && hub.hasUnsavedDrafts === registry.hasUnsavedDrafts) {
-      delete hub.hasUnsavedDrafts;
-    }
-  } catch {
-    // Same teardown path as the listener removal above.
-  }
-}
-
-function acquireRegistry(target: GuardWindow): DraftGuardRegistry | null {
-  const existing = registryOf(target);
-  if (existing) return existing;
-  const registry = createRegistry();
-  try {
-    if (typeof target.addEventListener !== 'function') return null;
-    target.addEventListener('beforeunload', registry.listener);
-    try {
-      target[REGISTRY_KEY] = registry;
-    } catch (error) {
-      try {
-        target.removeEventListener?.('beforeunload', registry.listener);
-      } catch {
-        // Best-effort rollback of the listener installed above.
-      }
-      throw error;
-    }
-    exposeHub(target, registry);
-    return registry;
   } catch {
     return null;
   }
 }
 
-// Register one live dirty predicate with the guard window for win (its
-// same-origin top window when reachable, otherwise win itself) and
-// return the idempotent release to call on teardown. The first
-// registration installs the single beforeunload listener; releasing the
-// last registrant removes it and the registry surfaces.
-export function registerDraftGuard(win: Window, dirty: DraftDirtyPredicate): () => void {
-  if (typeof dirty !== 'function') {
-    throw new TypeError('registerDraftGuard: dirty predicate must be a function');
-  }
-  const primary = guardWindowFor(win);
-  let target = primary;
-  let registry = acquireRegistry(target);
-  if (!registry && primary !== (win as GuardWindow)) {
-    target = win as GuardWindow;
-    registry = acquireRegistry(target);
-  }
-  if (!registry) {
+interface FallbackState {
+  entries: Set<() => boolean>;
+  listener: BeforeUnloadListener;
+  hub: Record<string, unknown>;
+}
+
+// Standalone fallback state, keyed by the registering window itself.
+// Only windows with no lifecycle hook land here, and then this module
+// runs in that window's own realm, so the state dies with the window
+// and is deleted on the last release either way.
+const fallbackByWindow = new WeakMap<GuardWindow, FallbackState>();
+
+function registerFallback(target: GuardWindow, dirty: DraftDirtyPredicate): () => void {
+  if (typeof target.addEventListener !== 'function') {
     throw new TypeError('registerDraftGuard: window does not accept a beforeunload guard');
   }
-  registry.counts.set(dirty, (registry.counts.get(dirty) ?? 0) + 1);
-  registry.predicates.add(dirty);
+  let state = fallbackByWindow.get(target);
+  if (!state) {
+    const entries = new Set<() => boolean>();
+    const listener: BeforeUnloadListener = (event) => {
+      if (!pullEntries(entries)) return undefined;
+      event.preventDefault?.();
+      event.returnValue = '';
+      return '';
+    };
+    const hub: Record<string, unknown> = { hasUnsavedDrafts: (): boolean => pullEntries(entries) };
+    state = { entries, listener, hub };
+    target.addEventListener('beforeunload', listener);
+    try {
+      target[HUB_KEY] = hub;
+    } catch (error) {
+      try {
+        target.removeEventListener?.('beforeunload', listener);
+      } catch {
+        // Best-effort rollback of the listener installed above.
+      }
+      throw error;
+    }
+    fallbackByWindow.set(target, state);
+  }
+  const registrations = state.entries;
+  const entry = (): boolean => dirty();
+  registrations.add(entry);
   let released = false;
   return (): void => {
     if (released) return;
     released = true;
-    const remaining = (registry.counts.get(dirty) ?? 0) - 1;
-    if (remaining > 0) {
-      registry.counts.set(dirty, remaining);
-      return;
+    registrations.delete(entry);
+    if (registrations.size > 0) return;
+    if (fallbackByWindow.get(target) !== state) return;
+    fallbackByWindow.delete(target);
+    try {
+      target.removeEventListener?.('beforeunload', state.listener);
+    } catch {
+      // Listener removal is best-effort against a tearing-down window.
     }
-    registry.counts.delete(dirty);
-    registry.predicates.delete(dirty);
-    if (registry.counts.size === 0) releaseRegistry(target, registry);
+    try {
+      if (target[HUB_KEY] === state.hub) delete target[HUB_KEY];
+    } catch {
+      // The window itself is going away.
+    }
   };
 }
 
-// Aggregate pull for win's guard window (and win itself when a fallback
-// registration landed there): true while any live predicate reports a
-// draft, including hidden controllers. Backs the top window's
-// WsExtDockHub.hasUnsavedDrafts() surface.
-export function hasUnsavedDrafts(win: Window): boolean {
-  const primary = guardWindowFor(win);
-  const seen = new Set<GuardWindow>();
-  for (const target of [primary, win as GuardWindow]) {
-    if (seen.has(target)) continue;
-    seen.add(target);
-    const registry = registryOf(target);
-    if (registry && pullRegistry(registry)) return true;
+// Register one live dirty predicate for win and return the idempotent
+// release to call on teardown. Registration lands on the same-origin
+// top window's lifecycle hook when one is installed there, so a
+// frame-owned hub still protects the top-level leave; otherwise it
+// falls back to win itself.
+export function registerDraftGuard(win: Window, dirty: DraftDirtyPredicate): () => void {
+  if (typeof dirty !== 'function') {
+    throw new TypeError('registerDraftGuard: dirty predicate must be a function');
   }
-  return false;
+  const target = win as GuardWindow;
+  const register = lifecycleRegister(sameOriginTop(win) ?? target);
+  if (register) {
+    try {
+      const release = register(dirty);
+      if (typeof release === 'function') {
+        let released = false;
+        return (): void => {
+          if (released) return;
+          released = true;
+          release();
+        };
+      }
+    } catch {
+      // The lifecycle hook could not take the registration; the
+      // standalone fallback below still guards this window.
+    }
+  }
+  return registerFallback(target, dirty);
 }
