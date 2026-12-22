@@ -50,7 +50,7 @@ func TestHostedWorkerOverHTTPSeesOnlyItsProfile(t *testing.T) {
 	}
 	root := t.TempDir()
 	agents := &httpTokenAgents{token: "worker-session-token", void: make(chan struct{}), hello: wsdashboard.ProxyHello{
-		Protocol: wsdashboard.ProxyProtocol, Mode: wsdashboard.ProxyModeMCP, Cwd: root, ProjectRoot: root,
+		Protocol: wsdashboard.ProxyProtocol, Mode: wsdashboard.ProxyModeMCP, Conversation: "worker-session", Cwd: root, ProjectRoot: root,
 		OwnerPID: os.Getpid(), Harness: "claude", Version: "0.50.2",
 		Env: map[string]string{
 			"WS_CACHE_HOME": t.TempDir(), "WS_CONFIG_HOME": t.TempDir(), wsrsrc.EnvRsrcRoot: rsrc,
