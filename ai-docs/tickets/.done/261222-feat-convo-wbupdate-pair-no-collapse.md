@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6fcce1dd7cb8b25b
 sage-review-completeness-reviewed: 6fcce1dd7cb8b25b
+completed: 2026-12-22
 ---
 
 # Remove wbupdate-pair collapse toggle and unify paired header click to board jump
@@ -213,3 +214,51 @@ Verification:
 - Rendered pair HTML contains no `<button ... wbupdate-pair-bar>`, no
   `aria-expanded`, no `data-open`, and no `wbupdate-pair-chev`, and the
   preview body remains present and clipped.
+
+### Result (0d778f3225) - 2026-12-22
+
+Removed the `wbupdate-pair` collapse/expand toggle and unified paired header
+clicks to non-quiet board navigation per `(6501)`/`(6502)`/`(6506)`/`(6507)`/`(6527)`:
+
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard-wbupdate.tmpl`:
+  Rendered `.wbupdate-pair-bar` unconditionally as a static `<div>`; dropped the
+  `if .PreviewHTML` `<button>` / `aria-expanded="true"` branch, `data-open`,
+  and `.wbupdate-pair-chev`; updated the leading comment (lines 1-5).
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard-conv-navigation.js`:
+  Deleted `pairToggleClick` and its click listener; existing `effectJumpClick`
+  now resolves the outer `.wbupdate-pair[data-wb-element]` panel ID without
+  adding a new listener, `tabindex`, or `<a>`.
+- `agents-plugin-tool/internal/wsdashboard/assets/dashboard-conv-turns.css`:
+  Deleted `button.wbupdate-pair-bar`, `.wbupdate-pair-chev`, and
+  `:not([data-open])` rules; retargeted cursor, hover, and reduced-motion rules
+  to `.wbupdate-pair[data-wb-element] > .wbupdate-pair-bar`; kept the base bar
+  rule and updated the comment (line 401).
+- `agents-plugin-tool/internal/wsdashboard/conversation_reply_pair_test.go`:
+  Updated `TestConversationReplyPairMergesInBothOrders`,
+  `TestConversationReplyPairWithoutPreviewUsesStaticBar`, and
+  `TestConversationReplyPairAssetsAndBudget` to require the static `<div>` bar
+  and forbid `aria-expanded`, ` data-open`, `wbupdate-pair-chev`, `<button`
+  inside the pair card, and `pairToggleClick`.
+- `agents-plugin-tool/internal/wsdashboard/testdata/whiteboard-reply-pair-browser.cjs`:
+  Switched to `div.wbupdate-pair-bar`, replaced fold/Space assertions with
+  permanently visible 4-line-clipped preview and non-quiet `p2` header-click
+  navigation checks, updated the summary log line, and added a 2-line
+  `/api/config/snapshot` route stub matching `overlay-broker.browser.cjs:24`
+  because `startIndexedDaemon` leaves `d.config` nil (`config_routes.go:221-223`
+  returns HTTP 500 `configUnavailable`). Existing 4 `jstestwait-baseline.tsv`
+  rows preserved unchanged.
+- `agents-plugin-tool/internal/wsdashboard/whiteboard_effects_browser_test.go`:
+  Updated the stale test doc comment (lines 364-366).
+
+Verification:
+
+- `go test ./internal/wsdashboard -run 'TestConversationReplyPair' -count=1` — PASS (2.434s)
+- `go test ./internal/frontendcontract -count=1` — PASS (6.122s); `TestJSTestwaitRatchet` re-run after `.cjs` stub — PASS (1.693s)
+- `go test ./internal/wstestutil -run '^TestTestwaitRatchet$' -count=1` — PASS (2.555s)
+- `go test -tags browser -v -run '^TestWhiteboardReplyPairBrowser$' ./internal/wsdashboard -count=1` — PASS (3.57s; dark and light; screenshots visually checked)
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` — exit 0
+- Full 4-lens read-only review (`8fc590c90df9..0d778f3225c0`, clamped `:large` -> `:medium` by worker tier cap, zero escalation signals):
+  - `correctness` (`id:congressdupebothhamper`): clean (`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/38e62ae6-01-findings.md`)
+  - `fit` (`id:litigatorblinksaluminumrenewable`): clean (`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/6b86c4d0-01-findings.md`)
+  - `test` (`id:muskinessshoppingepisodeshrewdly`): clean (`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/25c54847-01-findings.md`)
+  - `performance` (`id:palaceagencystainingfreely`): clean (`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/868d95fa-01-findings.md`)

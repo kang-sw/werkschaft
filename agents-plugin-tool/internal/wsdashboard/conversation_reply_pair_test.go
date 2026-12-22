@@ -54,7 +54,7 @@ func TestConversationReplyPairMergesInBothOrders(t *testing.T) {
 			if n := len(replyBlocks(html)); n != 1 {
 				t.Fatalf("the paired reply must render once, inside the card: got %d: %s", n, html)
 			}
-			bar := strings.Index(html, `<button type="button" class="wbupdate-row wbupdate-panel wbupdate-pair-bar" aria-expanded="true">`)
+			bar := strings.Index(html, `<div class="wbupdate-row wbupdate-panel wbupdate-pair-bar">`)
 			band := strings.Index(html, `<div class="wbupdate-pair-band">`)
 			body := strings.Index(html, `<div class="wbupdate-pair-body">`)
 			if bar < 0 || band <= bar || body <= band {
@@ -62,9 +62,14 @@ func TestConversationReplyPairMergesInBothOrders(t *testing.T) {
 			}
 			card0 := html[strings.Index(html, `<div class="wbupdate-pair"`):]
 			card0 = card0[:strings.Index(card0, `<div class="wbupdate-pair-body">`)]
-			for _, want := range []string{` data-open`, `data-wb-element="p1"`, "answer-marker", "panel recap", `#p1</span>`, `class="wbupdate-reply-jump" href="#e3"`} {
+			for _, want := range []string{`data-wb-element="p1"`, "answer-marker", "panel recap", `#p1</span>`, `class="wbupdate-reply-jump" href="#e3"`} {
 				if !strings.Contains(html, want) {
 					t.Errorf("pair card missing %q: %s", want, html)
+				}
+			}
+			for _, bad := range []string{"aria-expanded", " data-open", "wbupdate-pair-chev", "<button"} {
+				if strings.Contains(card0, bad) {
+					t.Errorf("pair card must not contain %q: %s", bad, card0)
 				}
 			}
 			if strings.Contains(card0, "wbupdate-rechip") {
@@ -168,7 +173,7 @@ func TestConversationReplyPairNeverGroupsAcrossTopics(t *testing.T) {
 func TestConversationReplyPairWithoutPreviewUsesStaticBar(t *testing.T) {
 	effects := append(pairPanel("e2", "p1", "recap only", ""), pairedReply("e3", "answer", "p1", "e2"))
 	html := effectHTML(t, effects...)
-	if !strings.Contains(html, `<div class="wbupdate-row wbupdate-panel wbupdate-pair-bar">`) || strings.Contains(html, "aria-expanded") || strings.Contains(html, `class="wbupdate-pair" data-wb-element="p1" data-open`) || strings.Contains(html, "wbupdate-pair-body") {
+	if !strings.Contains(html, `<div class="wbupdate-row wbupdate-panel wbupdate-pair-bar">`) || strings.Contains(html, "aria-expanded") || strings.Contains(html, " data-open") || strings.Contains(html, "wbupdate-pair-chev") || strings.Contains(html, "wbupdate-pair-body") {
 		t.Fatalf("a panel without a preview has nothing to fold: %s", html)
 	}
 }
@@ -192,9 +197,14 @@ func TestConversationReplyPairAssetsAndBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{".wbupdate-pair-bar", ".wbupdate-pair-band", ".wbupdate-pair:not([data-open]) > .wbupdate-pair-body", ".wbupdate-rechip.pending"} {
+	for _, want := range []string{".wbupdate-pair-bar", ".wbupdate-pair-band", ".wbupdate-rechip.pending"} {
 		if !strings.Contains(string(css), want) {
 			t.Errorf("pair CSS missing %q", want)
+		}
+	}
+	for _, bad := range []string{":not([data-open])", ".wbupdate-pair-chev", "button.wbupdate-pair-bar"} {
+		if strings.Contains(string(css), bad) {
+			t.Errorf("pair CSS must not contain %q", bad)
 		}
 	}
 	// The dashboard must not borrow the board's chip class: the shared
@@ -208,13 +218,27 @@ func TestConversationReplyPairAssetsAndBudget(t *testing.T) {
 			t.Errorf("%s must not use the board .wb-rechip class", name)
 		}
 	}
+	tmpl, err := dashboardTestAsset("assets/dashboard-wbupdate.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"wbupdate-pair-chev", "data-open", "aria-expanded", "button"} {
+		if strings.Contains(string(tmpl), bad) {
+			t.Errorf("wbupdate template must not contain %q", bad)
+		}
+	}
 	js, err := dashboardTestAsset("assets/dashboard-conv-navigation.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`link.hasAttribute("data-wb-quiet")`, `button.wbupdate-pair-bar`, `{ quiet: true }`} {
+	for _, want := range []string{`link.hasAttribute("data-wb-quiet")`, `{ quiet: true }`} {
 		if !strings.Contains(string(js), want) {
 			t.Errorf("navigation asset missing %q", want)
+		}
+	}
+	for _, bad := range []string{"pairToggleClick", "button.wbupdate-pair-bar"} {
+		if strings.Contains(string(js), bad) {
+			t.Errorf("navigation asset must not contain %q", bad)
 		}
 	}
 }
