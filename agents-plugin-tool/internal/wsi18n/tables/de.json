@@ -8829,5 +8829,13 @@
   "js.extchat.mail_trim_run": "Lokale Kopien entfernen",
   "js.extchat.mail_trim_running": "Wird entfernt…",
   "js.extchat.mail_unread": "Ungelesen",
-  "js.extchat.mail_unstar": "Stern entfernen"
+  "js.extchat.mail_unstar": "Stern entfernen",
+  "js.workflow_mode.banner.title": "Workflow-Modus geändert",
+  "js.workflow_mode.banner.body": "Diese Sitzung ist noch auf {0} festgelegt. Komprimieren und anwenden, um zu {1} zu wechseln.",
+  "js.workflow_mode.banner.apply": "Komprimieren & anwenden",
+  "js.workflow_mode.banner.applying": "Wird komprimiert…",
+  "js.workflow_mode.banner.later": "Später",
+  "js.workflow_mode.banner.conflict_mismatch": "Der Workflow-Modus wurde erneut geändert. Zielmodus wird aktualisiert.",
+  "js.workflow_mode.banner.conflict_busy": "Die Sitzung führt bereits eine andere Komprimierung aus. Versuche es erneut, sobald sie abgeschlossen ist.",
+  "js.workflow_mode.banner.conflict_generic": "Der Workflow-Modus konnte gerade nicht angewendet werden. Sitzungsstatus wird aktualisiert."
 }

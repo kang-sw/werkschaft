@@ -8829,5 +8829,13 @@
   "js.extchat.mail_trim_run": "刪除本機副本",
   "js.extchat.mail_trim_running": "正在刪除…",
   "js.extchat.mail_unread": "未讀",
-  "js.extchat.mail_unstar": "取消星號"
+  "js.extchat.mail_unstar": "取消星號",
+  "js.workflow_mode.banner.title": "工作流程模式已變更",
+  "js.workflow_mode.banner.body": "目前工作階段仍固定於 {0}。壓縮並套用即可切換至 {1}。",
+  "js.workflow_mode.banner.apply": "壓縮並套用",
+  "js.workflow_mode.banner.applying": "正在壓縮…",
+  "js.workflow_mode.banner.later": "稍後",
+  "js.workflow_mode.banner.conflict_mismatch": "工作流程模式已再次變更。正在重新整理目標模式。",
+  "js.workflow_mode.banner.conflict_busy": "目前工作階段正在執行另一項壓縮。請在完成後重試。",
+  "js.workflow_mode.banner.conflict_generic": "暫時無法套用工作流程模式。正在重新整理工作階段狀態。"
 }

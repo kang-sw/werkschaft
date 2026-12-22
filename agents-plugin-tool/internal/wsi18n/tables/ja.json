@@ -8829,5 +8829,13 @@
   "js.extchat.mail_trim_run": "ローカルコピーを削除",
   "js.extchat.mail_trim_running": "削除中…",
   "js.extchat.mail_unread": "未読",
-  "js.extchat.mail_unstar": "スターを外す"
+  "js.extchat.mail_unstar": "スターを外す",
+  "js.workflow_mode.banner.title": "ワークフローモードが変更されました",
+  "js.workflow_mode.banner.body": "このセッションはまだ {0} に固定されています。{1} に切り替えるには圧縮して適用してください。",
+  "js.workflow_mode.banner.apply": "圧縮して適用",
+  "js.workflow_mode.banner.applying": "圧縮中…",
+  "js.workflow_mode.banner.later": "あとで",
+  "js.workflow_mode.banner.conflict_mismatch": "ワークフローモードが再度変更されました。切り替え先を更新しています。",
+  "js.workflow_mode.banner.conflict_busy": "別の圧縮処理が進行中です。完了後に再試行してください。",
+  "js.workflow_mode.banner.conflict_generic": "現在ワークフローモードを適用できません。セッション状態を更新しています。"
 }

@@ -8829,5 +8829,13 @@
   "js.extchat.mail_trim_run": "Rimuovi copie locali",
   "js.extchat.mail_trim_running": "Rimozione…",
   "js.extchat.mail_unread": "Non letto",
-  "js.extchat.mail_unstar": "Rimuovi stella"
+  "js.extchat.mail_unstar": "Rimuovi stella",
+  "js.workflow_mode.banner.title": "Modalità del flusso di lavoro modificata",
+  "js.workflow_mode.banner.body": "Questa sessione è ancora fissata su {0}. Compatta e applica per passare a {1}.",
+  "js.workflow_mode.banner.apply": "Compatta e applica",
+  "js.workflow_mode.banner.applying": "Compattazione…",
+  "js.workflow_mode.banner.later": "Più tardi",
+  "js.workflow_mode.banner.conflict_mismatch": "La modalità del flusso di lavoro è cambiata di nuovo. Aggiornamento della modalità di destinazione.",
+  "js.workflow_mode.banner.conflict_busy": "La sessione è occupata con un’altra compattazione. Riprova al termine.",
+  "js.workflow_mode.banner.conflict_generic": "Impossibile applicare la modalità del flusso di lavoro ora. Aggiornamento dello stato della sessione."
 }

@@ -8829,5 +8829,13 @@
   "js.extchat.mail_trim_run": "Remove local copies",
   "js.extchat.mail_trim_running": "Removing…",
   "js.extchat.mail_unread": "Unread",
-  "js.extchat.mail_unstar": "Unstar"
+  "js.extchat.mail_unstar": "Unstar",
+  "js.workflow_mode.banner.title": "Workflow mode changed",
+  "js.workflow_mode.banner.body": "This session is still pinned to {0}. Compact and apply to switch to {1}.",
+  "js.workflow_mode.banner.apply": "Compact & Apply",
+  "js.workflow_mode.banner.applying": "Compacting…",
+  "js.workflow_mode.banner.later": "Later",
+  "js.workflow_mode.banner.conflict_mismatch": "Workflow mode changed again. Refreshing target mode.",
+  "js.workflow_mode.banner.conflict_busy": "Session is busy with another compaction. Try again once it finishes.",
+  "js.workflow_mode.banner.conflict_generic": "Could not apply workflow mode right now. Refreshing session state."
 }
