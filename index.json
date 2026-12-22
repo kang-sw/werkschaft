@@ -486,19 +486,6 @@
     "261221-feat-ws-interact-thin-uikit-and-authoring": {
       "registered_at": "2026-12-21T12:11:11Z"
     },
-    "261222-feat-companion-fsm-recovery-ui-and-dump": {
-      "registered_at": "2026-12-22T08:30:35Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-22T09:50:25Z",
-        "impl": {
-          "branch": "impl/develop/alike-data-paver"
-        }
-      }
-    },
     "261222-feat-convo-wbupdate-adjacent-same-topic-continuation": {
       "registered_at": "2026-12-22T10:38:03Z"
     },
