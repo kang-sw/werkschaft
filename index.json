@@ -491,14 +491,7 @@
       }
     },
     "261222-feat-v056-desktop-nsis-i18n-prose-and-release-notes": {
-      "registered_at": "2026-12-22T00:51:45Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "active",
-        "touched_at": "2026-12-22T03:16:46Z"
-      }
+      "registered_at": "2026-12-22T00:51:45Z"
     },
     "261222-feat-wsdo-schema-refusal-and-preflight-hardening": {
       "registered_at": "2026-12-22T01:57:16Z"
