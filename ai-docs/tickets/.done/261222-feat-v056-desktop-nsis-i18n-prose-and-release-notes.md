@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c479dcaf2331a40a
 sage-review-completeness-reviewed: c479dcaf2331a40a
+completed: 2026-12-22
 ---
 
 # v0.56.0 Desktop & NSIS ko/en Localization, Plain Copy, '&' Fix, and Release Notes Cleanup
@@ -277,3 +278,8 @@ Phase 2 native Windows acceptance is complete on Office PC against merged Phase 
 - **Omitted / environment boundary and non-blocking observations:**
   - Bare interactive NSIS launch (no `/LANGUAGE=`) on a separate physical `en-US` OS logon session (`GetUserDefaultUILanguage() == 1033`) could not be executed directly on Office PC because it is a single-session `ko-KR` Windows host with no local Windows Sandbox/VM and switching the active user's display language would sign out the live remote session. Native `en-US` interactive auto-selection is directly bounded by: `MUI_LANGUAGE "English"` declared first (`bridge.nsi:161`, stock NSIS default/fallback), verified `Stubs\zlib-x86-unicode` `GetUserDefaultUILanguage` import, native `ko-KR` bare launch plus 3 negative `/LANGUAGE=` runs proving `.onInit` never overwrites `$LANGUAGE` without a valid pre-`/ARGS` `/LANGUAGE=1042|1033` token, and native `/LANGUAGE=1033` interactive/passive/lock/running runs proving all English MUI pages and `LangString`s render cleanly with zero mojibake.
   - Non-blocking observations recorded for post-`v0.56.0` follow-up: (1) pre-existing test-harness temp cleanup `EPERM` without retry in `test/runtime-harness.cjs:20` and `test/bridge-native.cjs:1111`; (2) Win32 `MessageBox` system buttons (`다시 시도(R)`/`취소`) follow OS UI language when `/LANGUAGE=1033` is forced on a `ko-KR` host (expected Win32 behavior); (3) long `WSLangLockInstall` text clips visually on the single-line MUI status static (`id=1006`) while full text is intact in `WM_GETTEXT` and `Show details`/`자세히 보기`.
+
+
+## Resolution (2026-12-22)
+
+Phase 1 implemented and merged on origin/develop (a634ba8841fa); Phase 2 native Windows ko/en Electron dialog (14/14 captures, 28/28 Enter/Escape) and NSIS v3.11 interactive/passive acceptance completed on Office PC with zero product defects.
