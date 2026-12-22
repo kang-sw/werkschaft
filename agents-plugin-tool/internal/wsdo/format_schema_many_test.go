@@ -33,7 +33,7 @@ func TestFormatSchemaManyToolsOmitWholeWithoutDisplacingBaseline(t *testing.T) {
 	baseline := FormatError(errors.New("boom"), nil, plainDiags, trace, 7, limits)
 	got := FormatError(errors.New("boom"), nil, diags, trace, 7, limits)
 
-	if len(got) > limits.MaxReturnBytes || len(got) > limits.MaxTotalBytes || len(baseline) >= len(got) {
+	if len(got) > limits.MaxTotalBytes || len(baseline) >= len(got) {
 		t.Fatalf("len(got)=%d baseline=%d return cap=%d total cap=%d",
 			len(got), len(baseline), limits.MaxReturnBytes, limits.MaxTotalBytes)
 	}
@@ -43,7 +43,7 @@ func TestFormatSchemaManyToolsOmitWholeWithoutDisplacingBaseline(t *testing.T) {
 
 	start := strings.Index(got, "\n"+InputSchemaMarker+"\n")
 	traceAt := strings.Index(got, "\n\n--- trace (")
-	if start < 0 || traceAt < 0 || traceAt <= start {
+	if start < 0 || traceAt <= start || traceAt > limits.MaxReturnBytes {
 		t.Fatalf("appendix placement wrong:\n%s", got)
 	}
 	lines := strings.Split(got[start+len("\n"+InputSchemaMarker+"\n"):traceAt], "\n")

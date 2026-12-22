@@ -227,14 +227,7 @@ func buildInputSchemaAppendix(schemas []InputSchema, budget int) (string, bool) 
 		}
 		return n
 	}
-	noticeLen := func(n int) int {
-		digits := 1
-		for n >= 10 {
-			n /= 10
-			digits++
-		}
-		return 28 + digits // "\n... " + digits + " inputSchema(s) omitted"
-	}
+	notice := func(n int) string { return fmt.Sprintf("\n... %d inputSchema(s) omitted", n) }
 	used := len(marker)
 	allFit := true
 	for i := range schemas {
@@ -244,7 +237,7 @@ func buildInputSchemaAppendix(schemas []InputSchema, budget int) (string, bool) 
 			break
 		}
 	}
-	if !allFit && len(marker)+noticeLen(len(schemas)) > budget {
+	if !allFit && len(marker)+len(notice(len(schemas))) > budget {
 		return "", false
 	}
 	var b strings.Builder
@@ -254,7 +247,7 @@ func buildInputSchemaAppendix(schemas []InputSchema, budget int) (string, bool) 
 	for i := range schemas {
 		reserve := 0
 		if omitted := len(schemas) - (i + 1); !allFit && omitted > 0 {
-			reserve = noticeLen(omitted)
+			reserve = len(notice(omitted))
 		}
 		lineLen := entryLen(&schemas[i])
 		if used+lineLen+reserve > budget {
@@ -270,7 +263,7 @@ func buildInputSchemaAppendix(schemas []InputSchema, budget int) (string, bool) 
 		accepted++
 	}
 	if accepted < len(schemas) {
-		fmt.Fprintf(&b, "\n... %d inputSchema(s) omitted", len(schemas)-accepted)
+		b.WriteString(notice(len(schemas) - accepted))
 	}
 	return b.String(), true
 }
