@@ -4,6 +4,7 @@ import { ApiError } from './api.ts';
 import type { ChatAPI } from './api.ts';
 import { detailPanel } from './detail-panel.ts';
 import { MailDraftStore } from './mail-draft-store.ts';
+import { pageSize, rowCap } from './mail-list-model.ts';
 import type { MailFolder, MailMessage, MailState, MailSummary } from './mail-list-model.ts';
 import type { MailView as View } from './mail-view.ts';
 
@@ -13,7 +14,7 @@ type Handler = (event: Event) => void;
 class Node {
   children: Node[] = []; parent: Node | null = null; dataset: Record<string, string> = {}; attributes = new Map<string, string>(); style: Record<string, string> = {};
   className = ''; text = ''; value = ''; title = ''; type = ''; href = ''; download = ''; target = ''; dateTime = ''; hidden = false; disabled = false; checked = false; indeterminate = false; open = false; tabIndex = -1; top = 0; box = { top: 0, bottom: 100, left: 0, right: 100 };
-  onclick: ((event: object) => void) | null = null; onchange: (() => void) | null = null; onsubmit: ((event: object) => void) | null = null; revealed = 0;
+  onclick: ((event: object) => void) | null = null; onchange: (() => void) | null = null; onsubmit: ((event: object) => void) | null = null; revealed = 0; moves = 0;
   listeners = new Map<string, Handler[]>(); readonly tag: string;
   readonly classList = {
     add: (...names: string[]): void => { for (const name of names) this.classList.toggle(name, true); }, remove: (...names: string[]): void => { for (const name of names) this.classList.toggle(name, false); },
@@ -33,7 +34,7 @@ class Node {
   contains(node: Node | null): boolean { for (let n = node; n; n = n.parent) if (n === this) return true; return false; }
   all(): Node[] { return [this, ...this.children.flatMap(n => n.all())]; }
   detach(): void { if (!this.parent) return; if (this.contains(dom.activeElement)) dom.activeElement = body; this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; for (const n of this.all()) n.top = 0; }
-  insertBefore(n: Node, before: Node | null): void { n.detach(); n.parent = this; const at = before ? this.children.indexOf(before) : -1; if (at < 0) this.children.push(n); else this.children.splice(at, 0, n); }
+  insertBefore(n: Node, before: Node | null): void { n.detach(); n.moves++; n.parent = this; const at = before ? this.children.indexOf(before) : -1; if (at < 0) this.children.push(n); else this.children.splice(at, 0, n); }
   append(...nodes: Node[]): void { for (const n of nodes) this.insertBefore(n, null); }
   prepend(...nodes: Node[]): void { for (const n of nodes.reverse()) this.insertBefore(n, this.children[0] || null); }
   replaceChildren(...nodes: Node[]): void { for (const n of [...this.children]) n.detach(); this.text = ''; this.append(...nodes); }
@@ -46,7 +47,11 @@ class Node {
   querySelectorAll(selector: string): Node[] { return this.all().filter(n => n !== this && n.matches(selector)); }
   querySelector(selector: string): Node | null { return this.querySelectorAll(selector)[0] || null; }
   closest(selector: string): Node | null { for (let n: Node | null = this; n; n = n.parent) if (n.matches(selector)) return n; return null; }
-  getBoundingClientRect(): object { return { ...this.box, width: this.box.right - this.box.left, height: this.box.bottom - this.box.top }; }
+  getBoundingClientRect(): object {
+    // List rows stack up inside their scroller once a test gives them a height.
+    const scroller = rowHeight && this.matches('.em-tree-row-group') ? this.closest('.em-list-scroll') : null, top = scroller ? this.parent!.children.indexOf(this) * rowHeight - scroller.scrollTop : 0, box = scroller ? { ...this.box, top, bottom: top + rowHeight } : this.box;
+    return { ...box, width: box.right - box.left, height: box.bottom - box.top };
+  }
   scrollIntoView(): void { this.revealed++; }
   setSelectionRange(): void { /* No text selection. */ }
   focus(): void { if (this.isConnected) dom.activeElement = this; }
@@ -54,9 +59,10 @@ class Node {
   addEventListener(type: string, handler: Handler): void { this.listeners.set(type, [...this.listeners.get(type) || [], handler]); }
   removeEventListener(type: string, handler: Handler): void { this.listeners.set(type, (this.listeners.get(type) || []).filter(h => h !== handler)); }
 }
+let rowHeight = 0;
 const body = new Node('body');
 const dom = {
-  body, documentElement: new Node('html'), activeElement: body as Node | null, hidden: false, dialog: null as Node | null, createElement: (tag: string) => new Node(tag), createElementNS: (_: string, tag: string) => new Node(tag), createTextNode: (text: string) => new Node('text', text),
+  body, documentElement: new Node('html'), activeElement: body as Node | null, hidden: false, dialog: null as Node | null, selection: null as { isCollapsed: boolean; anchorNode: Node } | null, getSelection: () => dom.selection, createElement: (tag: string) => new Node(tag), createElementNS: (_: string, tag: string) => new Node(tag), createTextNode: (text: string) => new Node('text', text),
   querySelector: (selector: string): Node | null => selector === 'dialog[open]' ? dom.dialog : null, addEventListener: () => { /* Menus only. */ }, removeEventListener: () => { /* Menus only. */ },
 };
 const timers = new Map<number, () => void>(); let timerID = 0;
@@ -93,13 +99,16 @@ interface Call { method: string; path: string; params: URLSearchParams; body: Re
 interface Threads { [thread: string]: MailMessage[] }
 
 function fixture(threads: Threads, folders: MailFolder[] = [folder('inbox'), folder('trash')], observers = false) {
-  install({ IntersectionObserver: observers ? FakeIntersection : undefined }); FakeResize.live.clear(); FakeIntersection.live.clear(); timers.clear(); dom.hidden = false; dom.dialog = null; dom.activeElement = body;
+  install({ IntersectionObserver: observers ? FakeIntersection : undefined }); FakeResize.live.clear(); FakeIntersection.live.clear(); timers.clear(); dom.hidden = false; dom.dialog = dom.selection = null; dom.activeElement = body; rowHeight = 0;
   const calls: Call[] = [], net = { threads, folders, hold: '', held: [] as (() => void)[], refuse: '', drafts: 0 };
   const summary = (id: string, rows: MailMessage[]): MailSummary => { const last = rows.at(-1)!; return { thread_id: id, message_count: rows.length, unread_count: rows.filter(m => m.is_unread).length, total_size_bytes: 10, has_attachments: rows.some(m => m.has_attachments), is_starred: rows.some(m => m.is_starred), server_state: rows.every(m => m.server_state === 'deleted_on_server') ? 'deleted_on_server' : 'live', latest_ext_msg_id: last.ext_msg_id, latest_sent_at: last.sent_at, subject: last.subject, sender_name: last.sender_name, sender_email: last.sender_email }; };
   const answer = ({ method, path, params, body: input }: Call): unknown => {
     if (net.refuse && path.includes(net.refuse)) throw new ApiError({ error: 'mail_action_unsupported', message: 'not here' });
     if (path === '/mail/folders') return { folders: net.folders };
-    if (path === '/mail/threads') return { threads: Object.entries(net.threads).filter(([, rows]) => rows.some(m => m.folder_ext_id === params.get('folder_ext_id'))).map(([id, rows]) => summary(id, rows)) };
+    if (path === '/mail/threads') {
+      const from = Number(params.get('cursor') || 0), to = from + Number(params.get('limit')), rows = Object.entries(net.threads).filter(([, mails]) => mails.some(m => m.folder_ext_id === params.get('folder_ext_id')));
+      return { threads: rows.slice(from, to).map(([id, mails]) => summary(id, mails)), next_cursor: to < rows.length ? String(to) : '' };
+    }
     if (path.startsWith('/mail/threads/')) return { messages: net.threads[decodeURIComponent(path.split('/').at(-1)!)] || [] };
     if (path === '/mail/drafts' && method === 'GET') return { drafts: [] };
     if (path === '/mail/drafts') return { draft: { draft_id: 'd' + ++net.drafts, revision: 1, origin: 'human', tab_open: true, has_notice_dot: false, to: [], cc: [], bcc: [], subject: '', body: '', attachments: [], ai_edited: false, updated_at: '', ...input } };
@@ -156,6 +165,58 @@ test('a refresh leaves row, body and focus in place', async () => {
   const f = fixture({ a: [mail('a1')], b: [mail('b1')] }), view = await list(f); view.pick('a'); await drain();
   const row = node(view.list.rows.get('a')!.row), body = card(view, 'a1'); row.focus(); f.net.threads.a = [mail('a1', { is_starred: true })]; view.refresh(); await drain();
   assert.equal(node(view.list.rows.get('a')!.row), row); assert.equal(card(view, 'a1'), body); assert.equal(dom.activeElement, row); assert(row.querySelector('.em-star-input')!.checked);
+});
+
+// A folder of single mails named t0, t1 and so on, each its own thread.
+const many = (count: number): Threads => Object.fromEntries(Array.from({ length: count }, (_, i) => ['t' + i, [mail('m' + i)]]));
+const ends = (view: View): { top: Node; bottom: Node } => ({ top: one(node(view.list.host), 'em-list-sentinel-top'), bottom: one(node(view.list.host), 'em-list-footer').children[0]! });
+const pull = async (view: View, end: Node): Promise<void> => { intersect(end, true, node(view.list.scroll)); await drain(); };
+const fill = async (view: View): Promise<void> => { while (view.listing.threads.length < rowCap) await pull(view, ends(view).bottom); };
+
+test('an opened row keeps the very same heading', async () => {
+  const f = fixture({ a: [mail('a1', { has_attachments: true }), mail('a2')] }), view = await list(f), row = node(view.list.rows.get('a')!.row);
+  const look = (): unknown[] => row.all().slice(1).map(n => [n.tag, n.className, n.text, n.title, n.hidden, [...n.attributes]]), closed = look(); view.pick('a'); await drain();
+  assert(row.matches('.is-expanded-head')); assert.deepEqual(look(), closed);
+});
+
+test('reaching an end reads one page, however often it is reported', async () => {
+  const f = fixture(many(1000), undefined, true), view = await list(f), { bottom, top } = ends(view), pages = (): number => f.of('/mail/threads').length; assert(top.hidden); let before = pages();
+  f.net.hold = '/mail/threads'; intersect(bottom, true, node(view.list.scroll)); intersect(bottom, true, node(view.list.scroll)); await drain(); assert.equal(pages(), before + 1);
+  f.net.hold = ''; f.net.held.shift()!(); await drain(); assert.equal(pages(), before + 1, 'the next page needs a new report'); assert.equal(view.listing.threads.length, pageSize * 2);
+  assert([...FakeIntersection.live].some(o => o.targets.has(bottom)), 'the end is watched again');
+  await fill(view); await pull(view, bottom); assert.equal(view.listing.threads[0]!.thread_id, 't50'); assert.equal(view.listing.threads.length, rowCap); assert.equal(view.list.rows.size, rowCap); assert(!top.hidden);
+  before = pages(); await pull(view, top); assert.equal(pages(), before + 1); assert.equal(view.listing.threads[0]!.thread_id, 't0'); assert.equal(view.list.rows.size, rowCap); assert(top.hidden);
+});
+
+test('rows on screen stay put, unmoved in the document, while others come and go', async () => {
+  const f = fixture(many(900), undefined, true), view = await list(f), scroll = node(view.list.scroll), { bottom, top } = ends(view); await fill(view); rowHeight = 30; scroll.scrollTop = 560 * 30 + 7; view.pick('t560'); await drain();
+  const row = node(view.list.rows.get('t560')!.host), open = card(view, 'm560'), moves = [row.moves, open.moves], at = (): number => (row.getBoundingClientRect() as { top: number }).top, was = at();
+  await pull(view, bottom); assert.equal(scroll.scrollTop, 510 * 30 + 7); assert.equal(at(), was); assert(!view.list.rows.has('t0')); await pull(view, bottom); assert.equal(at(), was);
+  await pull(view, top); assert.equal(at(), was); assert.equal(node(view.list.rows.get('t560')!.host), row); assert.equal(card(view, 'm560'), open); assert.deepEqual([row.moves, open.moves], moves, 'moving a row would reload its body');
+});
+
+test('focus moves to the list when its row leaves', async () => {
+  const f = fixture(many(700), undefined, true), view = await list(f); await fill(view); node(view.list.rows.get('t0')!.row).focus(); await pull(view, ends(view).bottom); assert.equal(dom.activeElement, node(view.list.scroll));
+});
+
+test('selected mails and text leave the list only when the user asks for the page', async () => {
+  const f = fixture(many(800), undefined, true), view = await list(f), { bottom } = ends(view), footer = node(view.list.host).querySelector('.em-list-footer')!, pages = (): number => f.of('/mail/threads').length; await fill(view);
+  view.select('t3', true); let before = pages(); await pull(view, bottom); assert.equal(pages(), before); assert(view.selected.has('t3')); assert(footer.textContent.includes('mail_list_held'));
+  press(one(footer, 'em-load-more')); await drain(); assert.equal(pages(), before + 1); assert.equal(view.selected.size, 0); assert(!footer.textContent.includes('mail_list_held'));
+  dom.selection = { isCollapsed: false, anchorNode: node(view.list.rows.get('t60')!.row) }; before = pages(); await pull(view, bottom); assert.equal(pages(), before); dom.selection = null; await pull(view, bottom); assert.equal(pages(), before + 1);
+});
+
+test('a draft being written outlives the rows it came from', async () => {
+  const f = fixture(many(800), undefined, true), view = await list(f); view.pick('t1'); await drain(); view.compose('reply', 't1', 'm1'); await drain();
+  const composer = one(node(view.host), 'em-draft-composer-panel'), text = composer.querySelector('textarea')!; text.value = 'half a thought'; await fill(view); await pull(view, ends(view).bottom);
+  assert.deepEqual(view.state.expanded, []); assert.equal(one(node(view.host), 'em-draft-composer-panel'), composer); assert(!composer.hidden); assert.equal(composer.querySelector('textarea'), text); assert.equal(text.value, 'half a thought');
+});
+
+test('the reader and its actions stay with a thread whose row is gone, and the start is one press away', async () => {
+  const f = fixture(many(800), undefined, true), view = await f.open(); view.pick('t2'); await drain(); await fill(view); await pull(view, ends(view).bottom); await pull(view, ends(view).bottom);
+  assert(!view.list.rows.has('t2')); assert.equal(view.reader.body!.thread, 't2'); assert(node(view.reader.host).textContent.includes('text of m2'));
+  press(one(node(view.toolbar.host), 'em-act-star')); await drain(); assert.deepEqual(f.of('/mail/actions/star').map(c => c.body.ext_msg_ids), [['m2']]);
+  node(view.list.scroll).scrollTop = 900; press(one(node(view.list.host), 'em-list-start')); await drain(); assert.equal(view.listing.threads[0]!.thread_id, 't0'); assert.equal(node(view.list.scroll).scrollTop, 0); assert.equal(view.listing.threads.length, pageSize); assert(node(view.list.host).querySelector('.em-list-before')!.hidden);
 });
 
 test('escaped previews are decoded and subjects stay as sent', async () => {

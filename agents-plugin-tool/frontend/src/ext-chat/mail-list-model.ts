@@ -23,16 +23,19 @@ export interface MailSort { by: 'date' | 'size'; dir: 'asc' | 'desc' }
 export type MailLayout = 'list-only' | 'split-bottom' | 'split-right';
 export type Breakpoint = 'compact' | 'medium' | 'wide';
 export type MailAction = 'mark-read' | 'star' | 'move' | 'delete' | 'spam' | 'folder-create' | 'folder-empty';
+/** Where a page starts. The server only pages onward, so the way back needs the starts that were passed. */
+export interface PageMark { cursor: string; size: number }
+interface LoadedPage extends PageMark { first: string }
 /** What a rebuilt view needs to look the same. Mail text and drafts are never part of it. */
 export interface MailState {
   folder: string; expanded: string[]; open: Record<string, string[]>; active: string; layout: MailLayout; sidebarCollapsed: boolean;
-  filters: MailFilters; sort: MailSort; count: number; listTop: number; readerTop: number;
+  filters: MailFilters; sort: MailSort; head: string; trail: PageMark[]; count: number; listTop: number; readerTop: number;
 }
 
-export const pageSize = 50, refreshPage = 200, rowCap = 600, detailCap = 12, detailReads = 4, actionBatch = 200;
+export const pageSize = 50, refreshPage = 200, rowCap = 600, trailCap = 400, detailCap = 12, detailReads = 4, actionBatch = 200;
 
 export const noFilters = (): MailFilters => ({ query: '', sender: '', subject: '', server_state: 'all', unread_only: false, has_attachment: false, starred_only: false, ai_allowed_only: false });
-export const newMailState = (): MailState => ({ folder: '', expanded: [], open: {}, active: '', layout: 'split-right', sidebarCollapsed: false, filters: noFilters(), sort: { by: 'date', dir: 'desc' }, count: 0, listTop: 0, readerTop: 0 });
+export const newMailState = (): MailState => ({ folder: '', expanded: [], open: {}, active: '', layout: 'split-right', sidebarCollapsed: false, filters: noFilters(), sort: { by: 'date', dir: 'desc' }, head: '', trail: [], count: 0, listTop: 0, readerTop: 0 });
 export const breakpoint = (width: number): Breakpoint => width < 720 ? 'compact' : width < 1280 ? 'medium' : 'wide';
 export const rowDensity = (width: number): Breakpoint => width < 720 ? 'compact' : width < 960 ? 'medium' : 'wide';
 /** Side by side needs a wide card. The preference itself is kept for when there is room again. */
@@ -84,30 +87,46 @@ async function pool<T>(items: readonly T[], limit: number, run: (item: T) => Pro
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
 const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
+function summarize(id: string, messages: readonly MailMessage[]): MailSummary {
+  const last = messages.at(-1)!;
+  return {
+    thread_id: id, message_count: messages.length, unread_count: messages.filter(m => m.is_unread).length, total_size_bytes: messages.reduce((n, m) => n + m.size_bytes, 0), has_attachments: messages.some(m => m.has_attachments), is_starred: messages.some(m => m.is_starred),
+    server_state: messages.every(localCopy) ? last.server_state : 'live', latest_ext_msg_id: last.ext_msg_id, latest_sent_at: last.sent_at, subject: last.subject, sender_name: last.sender_name, sender_email: last.sender_email, sender_ext_id: last.sender_ext_id,
+  };
+}
 const aborted = (error: unknown): boolean => error instanceof Error && error.name === 'AbortError';
 
 /**
  * Folders, thread rows and opened threads of one mail workspace. It holds no
  * DOM. Every answer checks the read it belongs to, so a result for an earlier
  * folder, filter or sort never lands in the current list.
+ *
+ * The rows are a window of at most rowCap over the whole folder. Paging past
+ * either end drops whole pages at the other one, together with whatever was
+ * open there. state.head is the cursor the window starts after.
  */
 export class MailListing {
   readonly state: MailState; folders: MailFolder[] = []; threads: MailSummary[] = []; cursor = ''; error = ''; loading = false; loaded = false; foldersLoaded = false;
   readonly details = new Map<string, MailMessage[]>(); readonly detailErrors = new Map<string, string>(); readonly denied = new Set<MailAction>(); readonly own = new Set<string>();
   private readonly api: ChatAPI; private readonly plugin: string; private readonly workspace: string; private readonly changed: () => void;
+  /** Whether opened threads show inside their rows. Otherwise only the active one is on screen, in the reader. */
+  inline = true; paging = false;
+  private pages: LoadedPage[] = []; private turning: Promise<void> | null = null; private stops = 0;
   private run: AbortController | null = null; private folderRun = 0; private pinned = ''; private readonly reading = new Map<string, AbortController>(); private disposed = false;
 
   constructor(api: ChatAPI, plugin: string, workspace: string, state: MailState, changed: () => void) { this.api = api; this.plugin = plugin; this.workspace = workspace; this.state = state; this.changed = changed; }
 
   get folder(): MailFolder | undefined { return this.folders.find(f => f.folder_ext_id === this.state.folder); }
-  get full(): boolean { return this.threads.length >= rowCap; }
   thread(id: string): MailSummary | undefined { return this.threads.find(t => t.thread_id === id); }
+  /** The row of a thread, or one made from its messages when it is only in the reader. */
+  summary(id: string): MailSummary | undefined { const messages = this.details.get(id); return this.thread(id) || (messages?.length ? summarize(id, messages) : undefined); }
   allows(action: MailAction, folder = this.folder): boolean { return allows(folder, action, this.denied); }
-  /** Threads whose content is on screen or was opened last. */
-  opened(): string[] { return [...new Set([...this.state.expanded, ...(this.state.active ? [this.state.active] : [])])]; }
+  /** Threads whose content is on screen. */
+  opened(): string[] { return [...new Set([...(this.inline ? this.state.expanded : []), ...(this.state.active ? [this.state.active] : [])])]; }
 
-  stop(): void { this.run?.abort(); this.run = null; this.loading = false; this.folderRun++; for (const run of this.reading.values()) run.abort(); this.reading.clear(); }
-  dispose(): void { this.stop(); this.disposed = true; this.details.clear(); this.threads = []; }
+  private halt(): void { this.run?.abort(); this.run = this.turning = null; this.loading = this.paging = false; this.folderRun++; for (const run of this.reading.values()) run.abort(); this.reading.clear(); }
+  stop(): void { this.stops++; this.halt(); }
+  dispose(): void { this.stop(); this.disposed = true; this.details.clear(); this.threads = []; this.pages = []; }
 
   private get scope(): { plugin_id: string; workspace_id: string } { return { plugin_id: this.plugin, workspace_id: this.workspace }; }
   private filterQuery(): Record<string, string | number | boolean | undefined> {
@@ -116,7 +135,8 @@ export class MailListing {
   }
 
   /** Re-reads everything shown and keeps the rows until the new ones are complete. */
-  async refresh(): Promise<void> { await this.loadFolders(); await Promise.all([this.load(false), pool(this.opened(), detailReads, id => this.read(id))]); }
+  async refresh(): Promise<void> { const { stops } = this; await this.loadFolders(); if (stops === this.stops) await Promise.all([this.load(false), this.readOpened()]); }
+  readOpened(): Promise<void> { return pool(this.opened(), detailReads, id => this.read(id)); }
 
   async loadFolders(): Promise<void> {
     const run = ++this.folderRun;
@@ -130,42 +150,102 @@ export class MailListing {
   }
 
   private reset(change: () => void): void {
-    this.stop(); change(); Object.assign(this.state, { expanded: [], open: {}, active: '', count: 0, listTop: 0, readerTop: 0 });
-    this.threads = []; this.cursor = this.pinned = ''; this.loaded = false; this.details.clear(); this.detailErrors.clear();
+    this.halt(); change(); Object.assign(this.state, { expanded: [], open: {}, active: '', head: '', trail: [], count: 0, listTop: 0, readerTop: 0 });
+    this.threads = []; this.pages = []; this.cursor = this.pinned = ''; this.loaded = false; this.details.clear(); this.detailErrors.clear();
   }
   /** Shows another folder, filter or sort from the top. */
   async show(change: (state: MailState) => void): Promise<void> { this.reset(() => change(this.state)); await this.load(false); }
 
+  /** Reads the window again, or one page more after it. */
   async load(more: boolean): Promise<void> {
-    const { folder } = this.state; if (!folder || this.disposed || more && (this.loading || !this.cursor || this.full)) return;
-    this.run?.abort(); const run = this.run = new AbortController(); this.loading = true; this.changed();
-    const wanted = more ? this.threads.length + pageSize : Math.max(pageSize, Math.min(rowCap, this.threads.length || this.state.count)), rows = new Map(more ? this.threads.map(t => [t.thread_id, t]) : []);
-    let cursor = more ? this.cursor : '';
-    try {
-      do {
-        const page = await this.api.call<{ threads?: MailSummary[]; next_cursor?: string }>('/mail/threads' + query({ ...this.scope, folder_ext_id: folder, ...this.filterQuery(), sort_by: this.state.sort.by, sort_dir: this.state.sort.dir, limit: Math.min(refreshPage, Math.max(pageSize, wanted - rows.size)), cursor }), 'GET', undefined, run.signal);
-        if (this.run !== run) return;
-        const next = page.next_cursor || '', before = rows.size; for (const t of page.threads || []) rows.set(t.thread_id, t);
-        // A cursor that brings nothing new must not be followed forever.
-        cursor = next === cursor || rows.size === before ? '' : next;
-      } while (cursor && rows.size < wanted);
-      const list = [...rows.values()].slice(0, rowCap);
-      // Reading a mail takes it out of an unread list. It stays while it is open.
-      // So does a thread opened from a search hit that lies beyond the loaded rows.
-      if (!more) { const opened = this.opened(); this.threads.forEach((t, i) => { if ((this.state.filters.unread_only || t.thread_id === this.pinned) && opened.includes(t.thread_id) && !rows.has(t.thread_id)) list.splice(Math.min(i, list.length), 0, t); }); }
-      this.threads = list; this.cursor = cursor; this.loaded = true; this.error = ''; this.state.count = list.length;
-    } catch (error) { if (this.run !== run || aborted(error)) return; this.error = message(error); }
-    this.run = null; this.loading = false; this.changed();
+    if (!this.state.folder || this.disposed) return;
+    if (more) { if (!this.loading && this.cursor) await this.turn(signal => this.onward(signal)); return; }
+    // A page being read joins the list first. Cancelling it would let frequent refreshes keep the list from growing.
+    const { stops, turning } = this; if (turning) { await turning; if (stops !== this.stops) return; }
+    const { head, trail, count } = this.state; await this.track(signal => this.reread(signal, head, trail, Math.max(pageSize, Math.min(rowCap, this.threads.length || count))));
+  }
+  /** Reads the page before the window. */
+  async back(): Promise<void> {
+    const mark = this.state.trail.at(-1); if (!mark || this.loading || this.disposed) return;
+    await this.turn(async signal => {
+      const { state } = this, { rows, next } = await this.fetchPage(mark.cursor, mark.size, signal); if (signal.aborted) return;
+      const trail = state.trail.slice(0, -1), known = new Set(this.threads.map(t => t.thread_id));
+      // Rows moved since that page was passed: joining it here would repeat or skip some.
+      if (!rows.length || next !== state.head || rows.some(t => known.has(t.thread_id))) { await this.reread(signal, mark.cursor, trail, Math.min(rowCap, this.threads.length + mark.size)); return; }
+      this.threads = [...rows, ...this.threads]; this.pages = [{ ...mark, first: rows[0]!.thread_id }, ...this.pages]; state.head = mark.cursor; state.trail = trail; this.evict(-1);
+    });
+  }
+  /** Returns to the first page, however far the window went. */
+  async restart(): Promise<void> { if (this.state.folder && !this.disposed) await this.track(signal => this.reread(signal, '', [], pageSize)); }
+
+  private turn(work: (signal: AbortSignal) => Promise<void>): Promise<void> {
+    const turning = this.track(work, true).finally(() => { if (this.turning === turning) this.turning = null; }); this.turning = turning; return turning;
+  }
+  private async track(work: (signal: AbortSignal) => Promise<void>, paging = false): Promise<void> {
+    this.run?.abort(); const run = this.run = new AbortController(); this.loading = true; this.paging = paging; this.changed();
+    try { await work(run.signal); if (this.run !== run) return; this.loaded = true; this.error = ''; this.state.count = this.threads.length; }
+    catch (error) { if (this.run !== run || aborted(error)) return; this.error = message(error); }
+    this.run = null; this.loading = this.paging = false; this.changed();
+  }
+  private async fetchPage(cursor: string, limit: number, signal: AbortSignal): Promise<{ rows: MailSummary[]; next: string }> {
+    const { folder, sort } = this.state, page = await this.api.call<{ threads?: MailSummary[]; next_cursor?: string }>('/mail/threads' + query({ ...this.scope, folder_ext_id: folder, ...this.filterQuery(), sort_by: sort.by, sort_dir: sort.dir, limit, cursor }), 'GET', undefined, signal);
+    return { rows: page.threads || [], next: page.next_cursor || '' };
+  }
+
+  private async onward(signal: AbortSignal): Promise<void> {
+    const { cursor } = this, { rows, next } = await this.fetchPage(cursor, pageSize, signal); if (signal.aborted) return;
+    const got = new Map(rows.map(t => [t.thread_id, t])), known = new Set(this.threads.map(t => t.thread_id)), fresh = [...got.values()].filter(t => !known.has(t.thread_id));
+    this.threads = [...this.threads.map(t => got.get(t.thread_id) || t), ...fresh]; if (fresh.length) this.pages = [...this.pages, { cursor, size: rows.length, first: fresh[0]!.thread_id }];
+    // A cursor that brings nothing new must not be followed forever.
+    this.cursor = next === cursor || !fresh.length ? '' : next; this.evict(1);
+  }
+
+  private async reread(signal: AbortSignal, head: string, trail: PageMark[], wanted: number): Promise<void> {
+    const { state } = this, rows = new Map<string, MailSummary>(), pages: LoadedPage[] = []; let cursor = head;
+    do {
+      const page = await this.fetchPage(cursor, Math.min(refreshPage, Math.max(pageSize, wanted - rows.size)), signal); if (signal.aborted) return;
+      const first = page.rows.find(t => !rows.has(t.thread_id))?.thread_id; for (const t of page.rows) rows.set(t.thread_id, t);
+      if (first !== undefined) pages.push({ cursor, size: page.rows.length, first });
+      cursor = page.next === cursor || first === undefined ? '' : page.next;
+    } while (cursor && rows.size < wanted && rows.size + pageSize <= rowCap);
+    // Nothing is left after the window's start, so the list begins again at the top.
+    if (!rows.size && head) { await this.reread(signal, '', [], pageSize); return; }
+    const list = [...rows.values()];
+    // Reading a mail takes it out of an unread list. It stays while it is open.
+    // So does a thread opened from a search hit that lies beyond the loaded rows.
+    if (head === state.head) { const opened = this.opened(); this.threads.forEach((t, i) => { if ((state.filters.unread_only || t.thread_id === this.pinned) && opened.includes(t.thread_id) && !rows.has(t.thread_id)) list.splice(Math.min(i, list.length), 0, t); }); }
+    const listed = new Set(list.map(t => t.thread_id)), gone = [...this.threads.map(t => t.thread_id), ...state.expanded, state.active].filter(id => id && !listed.has(id));
+    this.threads = list; this.pages = pages; this.cursor = cursor; state.head = head; state.trail = trail; this.forget(gone);
+  }
+
+  /** Whole pages at the far end that have to go so that this many more rows fit. */
+  private excess(way: -1 | 1, extra: number): { pages: number; rows: MailSummary[] } {
+    const { threads, pages } = this; let count = 0, rows: MailSummary[] = [];
+    while (threads.length + extra - rows.length > rowCap && count < pages.length - 1) {
+      const { first } = pages[way > 0 ? count + 1 : pages.length - count - 1]!, edge = threads.findIndex(t => t.thread_id === first); if (edge < 0) break;
+      count++; rows = way > 0 ? threads.slice(0, edge) : threads.slice(edge);
+    }
+    return { pages: count, rows };
+  }
+  /** Threads that the next page in this direction would push out of the list. */
+  leaving(way: -1 | 1): string[] { return this.excess(way, way > 0 ? pageSize : this.state.trail.at(-1)?.size || 0).rows.map(t => t.thread_id); }
+  private evict(way: -1 | 1): void {
+    const { state } = this, { pages, rows } = this.excess(way, 0); if (!pages) return;
+    if (way > 0) { state.trail = [...state.trail, ...this.pages.slice(0, pages).map(({ cursor, size }) => ({ cursor, size }))].slice(-trailCap); this.pages = this.pages.slice(pages); state.head = this.pages[0]!.cursor; this.threads = this.threads.slice(rows.length); }
+    else { this.cursor = this.pages.at(-pages)!.cursor; this.pages = this.pages.slice(0, -pages); this.threads = this.threads.slice(0, -rows.length); }
+    this.forget(rows.map(t => t.thread_id));
+  }
+  /** Closes threads whose rows left the list. The reader keeps its thread, which is on screen without a row. */
+  private forget(ids: readonly string[]): void {
+    const { state } = this, gone = new Set(ids); if (!this.inline) gone.delete(state.active); if (!gone.size) return;
+    state.expanded = state.expanded.filter(id => !gone.has(id)); if (gone.has(state.active)) state.active = state.expanded.at(-1) || '';
+    for (const id of gone) { this.reading.get(id)?.abort(); this.reading.delete(id); this.details.delete(id); this.detailErrors.delete(id); delete state.open[id]; }
   }
 
   /** Lists a thread found elsewhere even when its page was not loaded. */
   pin(id: string, messages: readonly MailMessage[]): void {
-    const last = messages.at(-1); if (!last || this.thread(id)) return;
-    this.pinned = id;
-    this.threads = [{
-      thread_id: id, message_count: messages.length, unread_count: messages.filter(m => m.is_unread).length, total_size_bytes: messages.reduce((n, m) => n + m.size_bytes, 0), has_attachments: messages.some(m => m.has_attachments), is_starred: messages.some(m => m.is_starred),
-      server_state: messages.every(localCopy) ? last.server_state : 'live', latest_ext_msg_id: last.ext_msg_id, latest_sent_at: last.sent_at, subject: last.subject, sender_name: last.sender_name, sender_email: last.sender_email, sender_ext_id: last.sender_ext_id,
-    }, ...this.threads];
+    if (!messages.length || this.thread(id)) return;
+    this.pinned = id; this.threads = [summarize(id, messages), ...this.threads];
   }
 
   /** Reads the whole thread, so filters never hide part of a conversation. */
@@ -176,7 +256,9 @@ export class MailListing {
       const messages = await this.fetch(id, false, run.signal); if (this.reading.get(id) !== run) return;
       this.details.delete(id); this.details.set(id, messages); this.detailErrors.delete(id);
       for (const m of messages) if (m.folder_role === 'sent' && m.sender_email) this.own.add(address(m.sender_email));
-      const spare = [...this.details.keys()].filter(key => !this.opened().includes(key)); for (const key of spare.slice(0, Math.max(0, spare.length - detailCap))) this.details.delete(key);
+      const { state } = this, shown = new Set([...state.expanded, state.active]), spare = [...this.details.keys()].filter(key => !shown.has(key)); for (const key of spare.slice(0, Math.max(0, spare.length - detailCap))) this.details.delete(key);
+      // Which messages are open is remembered only as long as the thread itself.
+      for (const key of Object.keys(state.open)) if (!shown.has(key) && !this.details.has(key)) delete state.open[key];
     } catch (error) { if (this.reading.get(id) !== run || aborted(error)) return; this.detailErrors.set(id, message(error)); }
     this.reading.delete(id); this.changed();
   }
@@ -188,10 +270,10 @@ export class MailListing {
 
   /** Messages an action on these rows covers. Copies kept only here have nothing left to act on. */
   async actionIDs(ids: readonly string[]): Promise<string[]> {
-    const { folder } = this.state, found = new Map<string, string[]>();
-    await pool(ids, detailReads, async id => {
-      const t = this.thread(id); if (!t || localCopy(t)) return;
-      found.set(id, t.message_count <= 1 ? [t.latest_ext_msg_id] : (await this.fetch(id, true)).filter(m => !localCopy(m)).map(m => m.ext_msg_id));
+    const { folder } = this.state, found = new Map<string, string[]>(), rows = ids.map(id => this.summary(id));
+    await pool(rows, detailReads, async t => {
+      if (!t || localCopy(t)) return;
+      found.set(t.thread_id, t.message_count <= 1 ? [t.latest_ext_msg_id] : (await this.fetch(t.thread_id, true)).filter(m => !localCopy(m)).map(m => m.ext_msg_id));
     });
     // The answers belong to the folder the user acted in.
     if (this.disposed || folder !== this.state.folder) return [];

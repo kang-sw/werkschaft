@@ -109,8 +109,9 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
   private render(): void {
     if (this.suspended || this.disposed) return;
     const { listing, state } = this, { folder } = listing, layout = this.layoutNow, wide = this.at === 'wide', aiAllowed = !!folder?.agent_read_opt_in;
+    listing.inline = layout === 'list-only';
     for (const id of listing.opened()) { const messages = listing.details.get(id); if (messages?.length) state.open[id] ??= defaultOpen(messages); }
-    for (const id of [...this.selected]) if (listing.loaded && !listing.thread(id)) this.selected.delete(id);
+    if (listing.loaded && this.selected.size) { const listed = new Set(listing.threads.map(t => t.thread_id)); for (const id of [...this.selected]) if (!listed.has(id)) this.selected.delete(id); }
     setData(this.host, 'bp', this.at); setData(this.host, 'rowDensity', this.density); setData(this.workspaceHost, 'layout', layout); this.archive.setFolder(state.folder);
     this.sidebar.update(wide); this.toolbar.update(this.at, wide ? !state.sidebarCollapsed : this.sidebar.open); this.list.update({ layout, density: this.density, aiAllowed });
     const active = layout === 'list-only' ? '' : state.active, messages = listing.details.get(active); show(this.reader.host, layout !== 'list-only');
@@ -139,7 +140,10 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
   select(id: string, on: boolean): void { if (on) this.selected.add(id); else this.selected.delete(id); this.render(); }
   selectAll(on: boolean): void { this.selected.clear(); if (on) for (const t of this.listing.threads) this.selected.add(t.thread_id); this.render(); }
   private restart(): void { this.selected.clear(); this.pending = null; }
-  more(): void { void this.listing.load(true); }
+  page(way: -1 | 1, auto = false): void { if (!auto || !this.keeps(way)) void (way > 0 ? this.listing.load(true) : this.listing.back()); }
+  // Selected mails and selected text leave the list only when the user asks for the page.
+  keeps(way: -1 | 1): boolean { const leaving = this.listing.leaving(way); if (!leaving.length) return false; const quoted = this.list.quoted(); return leaving.some(id => id === quoted || this.selected.has(id)); }
+  toStart(): void { this.pending = null; void this.listing.restart().then(() => { if (!this.disposed && !this.state.head) this.list.scroll.scrollTop = 0; }); }
   sort(by: MailSort['by']): void { this.restart(); void this.listing.show(s => { s.sort = { by, dir: s.sort.by === by && s.sort.dir === 'desc' ? 'asc' : 'desc' }; }); }
   filter(change: Partial<MailFilters>): void { this.restart(); void this.listing.show(s => { s.filters = { ...s.filters, ...change }; }); }
   clearFilters(): void { this.filter(noFilters()); }
@@ -147,7 +151,7 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
   layout(layout: MailLayout): void {
     const { state } = this; state.layout = layout;
     if (this.layoutNow !== 'list-only') state.active ||= state.expanded.at(-1) || ''; else if (state.active && !state.expanded.includes(state.active)) state.expanded.push(state.active);
-    this.render();
+    this.render(); if (!this.suspended) void this.listing.readOpened();
   }
   toggleSidebar(): void { if (this.at === 'wide') this.state.sidebarCollapsed = !this.state.sidebarCollapsed; else this.sidebar.open = !this.sidebar.open; this.render(); }
   reload(): void { this.noticeFor = ''; this.held.clear(); this.refresh(); }
@@ -173,7 +177,8 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
 
   // ---- Message actions ----
 
-  targets(): MailSummary[] { const { listing, state } = this, ids = this.selected.size ? this.selected : new Set(state.active ? [state.active] : []); return listing.threads.filter(t => ids.has(t.thread_id)); }
+  // The thread in the reader can be acted on even when its row is no longer loaded.
+  targets(): MailSummary[] { const { listing, selected } = this; if (selected.size) return listing.threads.filter(t => selected.has(t.thread_id)); const t = listing.summary(this.state.active); return t ? [t] : []; }
   private fail(error: unknown): void { this.say(error instanceof Error ? error.message : String(error)); }
   private async act(action: MailAction, extra: Record<string, unknown>, threads: readonly string[], leaves = false): Promise<void> {
     if (this.busy || !threads.length) return;
