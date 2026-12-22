@@ -5687,6 +5687,7 @@
   "js.tiers.playbook.code-review-test.description": "Review test coverage, assertions, fixtures, and regression protection.",
   "js.tiers.playbook.compaction-summary.description": "Summarize the conversation so work can continue after context compaction.",
   "js.tiers.playbook.delegate-implementer.description": "Carry out a bounded delegated task and report the result to the lead.",
+ "js.tiers.playbook.file-editor.description": "Editor de archivos ligero y acotado para documentos que no sean SW, hojas de cálculo, configuraciones y archivos del espacio de trabajo.",
   "js.tiers.playbook.fresh-read-doc-auditor.description": "Audit project guidance as a fresh reader for ambiguity, friction, and contradictions.",
   "js.tiers.playbook.fresh-reader-audit.description": "Review a document independently for clarity and a complete reader experience.",
   "js.tiers.playbook.implementer.description": "Implement the assigned change and verify its behavior.",

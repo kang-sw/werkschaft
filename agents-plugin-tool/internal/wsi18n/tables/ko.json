@@ -5687,6 +5687,7 @@
   "js.tiers.playbook.code-review-test.description": "테스트 범위, 검증문, 픽스처, 회귀 방지 효과를 검토합니다.",
   "js.tiers.playbook.compaction-summary.description": "컨텍스트 압축 후 작업을 이어갈 수 있도록 대화를 요약합니다.",
   "js.tiers.playbook.delegate-implementer.description": "범위가 정해진 위임 작업을 수행하고 리드에게 결과를 보고합니다.",
+ "js.tiers.playbook.file-editor.description": "SW가 아닌 문서, 스프레드시트, 구성 및 작업 공간 파일을 위한 가볍고 범위가 제한된 파일 편집 워커입니다.",
   "js.tiers.playbook.fresh-read-doc-auditor.description": "프로젝트 지침을 처음 읽는 관점에서 모호함, 불필요한 절차, 모순을 점검합니다.",
   "js.tiers.playbook.fresh-reader-audit.description": "문서의 명확성과 독자가 작업을 끝까지 수행할 수 있는지 독립적으로 검토합니다.",
   "js.tiers.playbook.implementer.description": "할당된 변경을 구현하고 동작을 검증합니다.",
