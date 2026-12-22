@@ -3,7 +3,6 @@ import type { Conversation, Message, SendPayload } from './api.ts';
 import { RoomPane } from './chat-view.ts';
 import type { Attempt } from './chat-view.ts';
 import type { ChatView } from './chat-view.ts';
-import type { MailView } from './mail-view.ts';
 import { detailPanel } from './detail-panel.ts';
 import { mergeMessages } from './state.ts';
 import type { RoomFilter } from './state.ts';
@@ -26,12 +25,12 @@ export interface ThreadSnapshot {
   rootId: string; scroll: number[]; composer: ComposerSnapshot; attempts: AttemptSnapshot[];
 }
 export interface PaneSnapshot {
-  roomId: string; room: Conversation; scroll: number[]; selectedMessage: string;
+  roomId: string; room: Conversation; scroll: number[];
   composer: ComposerSnapshot; attempts: AttemptSnapshot[];
   openThread?: ThreadSnapshot; threads: ThreadSnapshot[]; dirty: boolean;
 }
 export interface ViewSnapshot {
-  mail: boolean; dirty: boolean; selectedRoom: string; sidebarScroll: number;
+  dirty: boolean; selectedRoom: string; sidebarScroll: number;
   chatPane?: 'rooms' | 'timeline'; filter?: RoomFilter; searchText?: string;
   panes: PaneSnapshot[];
 }
@@ -117,32 +116,29 @@ function threadSnapshot(pane: RoomPane): ThreadSnapshot {
 const threadDirty = (t: ThreadSnapshot): boolean => t.composer.dirty || t.attempts.length > 0;
 const entryDirty = (p: PaneSnapshot): boolean => p.dirty;
 
-export function captureView(view: ChatView | MailView): ViewSnapshot {
+export function captureView(view: ChatView): ViewSnapshot {
   const panes: PaneSnapshot[] = [];
   for (const [roomId, pane] of view.panes) {
     const composer = composerSnapshot(pane);
     const attempts = attemptSnapshots(pane);
     const threads = [...pane.threads.values()].map(threadSnapshot);
     const openThread = pane.threadPane ? threadSnapshot(pane.threadPane) : undefined;
-    const selectedMessage = (pane as { selectedMessage?: string }).selectedMessage ?? '';
     panes.push({
-      roomId, room: { ...pane.options.room }, scroll: scrollTops(pane), selectedMessage,
+      roomId, room: { ...pane.options.room }, scroll: scrollTops(pane),
       composer, attempts, openThread, threads,
       dirty: composer.dirty || attempts.length > 0 || threads.some(threadDirty) || (openThread ? threadDirty(openThread) : false),
     });
   }
-  const chat = view.mail ? null : view as ChatView;
   return {
-    mail: view.mail,
     dirty: panes.some(entryDirty),
     selectedRoom: view.selected,
     sidebarScroll: view.scroll.saved.find(s => s.host === view.sidebar)?.top ?? view.sidebar.scrollTop,
-    chatPane: chat?.chatPane, filter: chat?.filter, searchText: chat?.searchText,
+    chatPane: view.chatPane, filter: view.filter, searchText: view.searchText,
     panes,
   };
 }
 
-function restoredRow(view: ChatView | MailView, snap: AttemptSnapshot, payload: SendPayload): Message {
+function restoredRow(view: ChatView, snap: AttemptSnapshot, payload: SendPayload): Message {
   if (snap.row) {
     return {
       ...snap.row, conversation_ext_id: payload.conversation_ext_id, delivery_state: 'failed',
@@ -162,7 +158,7 @@ function restoredRow(view: ChatView | MailView, snap: AttemptSnapshot, payload: 
   } as Message;
 }
 
-function applyAttempts(view: ChatView | MailView, pane: RoomPane, snaps: readonly AttemptSnapshot[]): void {
+function applyAttempts(view: ChatView, pane: RoomPane, snaps: readonly AttemptSnapshot[]): void {
   const rows: Message[] = [];
   for (const snap of snaps) {
     const id = snap.payload.client_msg_id;
@@ -196,20 +192,16 @@ function applyScroll(pane: RoomPane, tops: readonly number[]): void {
 
 function projectRestored(pane: RoomPane): void {
   if (pane.suspended || pane.disposed) return;
-  // A mail reader must not project before its rows arrive: projecting an
-  // empty page would reset the restored selection.
-  if ('selectedMessage' in pane && !pane.rows.some(m => m.delivery_state === 'committed')) return;
   pane.render();
 }
 
-function applyPaneState(view: ChatView | MailView, pane: RoomPane, snap: PaneSnapshot): void {
-  if ('selectedMessage' in pane) (pane as unknown as { selectedMessage: string }).selectedMessage = snap.selectedMessage;
+function applyPaneState(view: ChatView, pane: RoomPane, snap: PaneSnapshot): void {
   applyComposer(pane, snap.composer);
   applyAttempts(view, pane, snap.attempts);
   applyScroll(pane, snap.scroll);
 }
 
-function restoreThread(view: ChatView | MailView, parent: RoomPane, snap: ThreadSnapshot, open: boolean, parentActive: boolean): void {
+function restoreThread(view: ChatView, parent: RoomPane, snap: ThreadSnapshot, open: boolean, parentActive: boolean): void {
   let thread = parent.threadPane?.options.thread === snap.rootId ? parent.threadPane : parent.threads.get(snap.rootId);
   if (!thread) {
     thread = new RoomPane({
@@ -245,23 +237,19 @@ function restoreThread(view: ChatView | MailView, parent: RoomPane, snap: Thread
   }
 }
 
-function ensureRootPane(view: ChatView | MailView, roomId: string, room: Conversation): RoomPane | null {
+function ensureRootPane(view: ChatView, roomId: string, room: Conversation): RoomPane {
   const existing = view.panes.get(roomId) as RoomPane | undefined;
   if (existing) return existing;
-  if (view.mail) return (view as MailView).getPane(roomId) as unknown as RoomPane | null;
   const pane = new RoomPane({ ...view.options, room, settled: () => view.settled() }, false);
   (view.panes as Map<string, RoomPane>).set(roomId, pane);
   return pane;
 }
 
-export function restoreView(view: ChatView | MailView, snapshot: ViewSnapshot): void {
+export function restoreView(view: ChatView, snapshot: ViewSnapshot): void {
   if (view.disposed || !snapshot) return;
-  const chat = view.mail ? null : view as ChatView;
-  if (chat) {
-    if (snapshot.chatPane) chat.chatPane = snapshot.chatPane;
-    if (snapshot.filter) chat.filter = snapshot.filter;
-    if (snapshot.searchText !== undefined) { chat.searchText = snapshot.searchText; chat.search.value = snapshot.searchText; }
-  }
+  if (snapshot.chatPane) view.chatPane = snapshot.chatPane;
+  if (snapshot.filter) view.filter = snapshot.filter;
+  if (snapshot.searchText !== undefined) { view.searchText = snapshot.searchText; view.search.value = snapshot.searchText; }
   const restored = new Map<string, RoomPane>();
   let orphanRestored = false;
   for (const entry of snapshot.panes) {
@@ -277,7 +265,6 @@ export function restoreView(view: ChatView | MailView, snapshot: ViewSnapshot): 
       orphanRestored = true;
     }
     const pane = ensureRootPane(view, entry.roomId, room);
-    if (!pane) continue;
     applyPaneState(view, pane, entry);
     for (const thread of entry.threads) restoreThread(view, pane, thread, false, entry.roomId === snapshot.selectedRoom);
     if (entry.openThread) restoreThread(view, pane, entry.openThread, true, entry.roomId === snapshot.selectedRoom);
@@ -291,13 +278,11 @@ export function restoreView(view: ChatView | MailView, snapshot: ViewSnapshot): 
       // Activating through the view's own pick/select attaches the pane and
       // refreshes the room list; inactive panes above stay suspended and
       // load nothing.
-      if (view.mail) (view as MailView).pick(snapshot.selectedRoom);
-      else (view as ChatView).select(snapshot.selectedRoom);
-    } else if (chat) chat.layout();
-    else view.activate();
+      view.select(snapshot.selectedRoom);
+    } else view.layout();
   } else {
     if (orphanRestored) view.refreshRooms();
-    if (chat && view.pane) chat.layout();
+    if (view.pane) view.layout();
   }
   view.scroll.saved = [{ host: view.sidebar, top: snapshot.sidebarScroll }];
   if (!view.suspended) view.scroll.restore();

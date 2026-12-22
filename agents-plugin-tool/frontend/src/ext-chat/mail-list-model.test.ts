@@ -1,0 +1,139 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { ApiError } from './api.ts';
+import type { ChatAPI } from './api.ts';
+import { actionBatch, allows, breakpoint, defaultOpen, detailCap, detailReads, effectiveLayout, forwardSeed, MailListing, newMailState, replySeed, rowCap, rowDensity } from './mail-list-model.ts';
+import type { MailFolder, MailMessage, MailSummary } from './mail-list-model.ts';
+
+Object.defineProperty(globalThis, 'window', { value: { wsT: (key: string, ...args: unknown[]) => [key, ...args].join(' ') }, configurable: true });
+
+const folder = (id: string, extra: Partial<MailFolder> = {}): MailFolder => ({ folder_ext_id: id, folder_role: id, name: id, total_count: 9, unread_count: 3, draft_count: 0, agent_read_opt_in: false, mail: true, mail_triage: true, mail_folders: true, ...extra });
+const thread = (id: string, extra: Partial<MailSummary> = {}): MailSummary => ({ thread_id: id, message_count: 1, unread_count: 0, total_size_bytes: 10, has_attachments: false, is_starred: false, server_state: 'live', latest_ext_msg_id: id + '-last', latest_sent_at: '2026-12-01T00:00:00Z', subject: id, ...extra });
+const mail = (id: string, extra: Partial<MailMessage> = {}): MailMessage => ({ ext_msg_id: id, folder_ext_id: 'inbox', folder_role: 'inbox', thread_root_id: 't', sent_at: '2026-12-01T00:00:00Z', sender_email: 'ann@example.com', subject: 'Plan', text_md: 'body', has_attachments: false, size_bytes: 10, is_starred: false, is_unread: false, server_state: 'live', ...extra });
+const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+
+interface Call { path: string; params: URLSearchParams; body: Record<string, unknown> | undefined; signal: AbortSignal | undefined }
+type Answer = (call: Call) => unknown;
+function fixture(answer: Answer, state = newMailState()) {
+  const calls: Call[] = [];
+  const api = { call: async (path: string, _method = 'GET', body?: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> => {
+    const url = new URL('http://t' + path), call = { path: url.pathname, params: url.searchParams, body, signal }; calls.push(call); return answer(call);
+  } } as unknown as ChatAPI;
+  return { calls, listing: new MailListing(api, 'p', 'w', state, () => { /* Nothing renders here. */ }), of: (path: string): Call[] => calls.filter(c => c.path === path) };
+}
+const folders = { folders: [folder('inbox'), folder('trash')] };
+
+test('row and card breakpoints meet the agreed widths, and side by side returns when there is room', () => {
+  assert.deepEqual([719, 720, 1279, 1280].map(breakpoint), ['compact', 'medium', 'medium', 'wide']);
+  assert.deepEqual([719, 720, 959, 960].map(rowDensity), ['compact', 'medium', 'medium', 'wide']);
+  assert.deepEqual((['compact', 'medium', 'wide'] as const).map(at => effectiveLayout('split-right', at)), ['split-bottom', 'split-bottom', 'split-right']);
+  assert.equal(effectiveLayout('list-only', 'wide'), 'list-only'); assert.equal(effectiveLayout('split-bottom', 'wide'), 'split-bottom');
+});
+
+test('an action needs its capability and is off once the server refused it', () => {
+  assert(allows(folder('inbox'), 'delete')); assert(!allows(undefined, 'delete')); assert(!allows(folder('inbox', { mail_triage: false }), 'star'));
+  assert(!allows(folder('inbox', { unsupported_actions: { 'mail/spam': true } }), 'spam')); assert(allows(folder('inbox', { unsupported_actions: { 'mail/spam': true } }), 'move'));
+  assert(!allows(folder('inbox', { mail_folders: false }), 'folder-empty')); assert(allows(folder('inbox', { mail_triage: false }), 'folder-create'));
+  assert(!allows(folder('inbox'), 'move', new Set(['move'] as const)));
+});
+
+test('an unsupported answer turns only that action off', async () => {
+  const f = fixture(({ path }) => { if (path === '/mail/folders') return folders; if (path.startsWith('/mail/actions/')) throw new ApiError({ error: 'mail_action_unsupported', message: 'no' }); return {}; });
+  await f.listing.loadFolders(); assert(f.listing.allows('spam'));
+  await assert.rejects(f.listing.triage('spam', ['m'], { is_spam: true })); assert(!f.listing.allows('spam')); assert(f.listing.allows('delete'));
+});
+
+test('filters and sorting reach the server as real parameters and defaults are left out', async () => {
+  const f = fixture(({ path }) => path === '/mail/folders' ? folders : { threads: [thread('a')] });
+  await f.listing.refresh();
+  assert.equal(f.of('/mail/threads')[0]!.params.toString(), 'plugin_id=p&workspace_id=w&folder_ext_id=inbox&sort_by=date&sort_dir=desc&limit=50');
+  await f.listing.show(s => { s.filters = { query: 'q', sender: 'ann', subject: 'plan', server_state: 'deleted_on_server', unread_only: true, has_attachment: true, starred_only: true, ai_allowed_only: true }; s.sort = { by: 'size', dir: 'asc' }; });
+  const sent = Object.fromEntries(f.of('/mail/threads')[1]!.params);
+  assert.deepEqual(sent, { plugin_id: 'p', workspace_id: 'w', folder_ext_id: 'inbox', query: 'q', sender: 'ann', subject: 'plan', server_state: 'deleted_on_server', unread_only: 'true', has_attachment: 'true', starred_only: 'true', ai_allowed_only: 'true', sort_by: 'size', sort_dir: 'asc', limit: '50' });
+});
+
+test('paging joins pages without repeats and stops at the cap', async () => {
+  let served = 0;
+  const f = fixture(({ path, params }) => {
+    if (path === '/mail/folders') return folders;
+    const from = Number(params.get('cursor') || 0), size = Number(params.get('limit')); served = Math.max(served, size);
+    // Each page repeats the last row of the one before, as a list that moved would.
+    return { threads: Array.from({ length: size }, (_, i) => thread('t' + (Math.max(0, from - 1) + i))), next_cursor: String(Math.max(0, from - 1) + size) };
+  });
+  await f.listing.refresh(); assert.equal(f.listing.threads.length, 50); await f.listing.load(true); assert.equal(new Set(f.listing.threads.map(t => t.thread_id)).size, f.listing.threads.length); assert(f.listing.threads.length >= 100);
+  while (!f.listing.full) await f.listing.load(true);
+  assert.equal(f.listing.threads.length, rowCap); const before = f.calls.length; await f.listing.load(true); assert.equal(f.calls.length, before, 'a full list asks for nothing more');
+  await f.listing.refresh(); assert.equal(f.listing.threads.length, rowCap, 'a refresh keeps the depth'); assert(served <= 200);
+});
+
+test('a cursor that brings nothing new ends the list', async () => {
+  const f = fixture(({ path }) => path === '/mail/folders' ? folders : { threads: [thread('a')], next_cursor: 'same' });
+  await f.listing.refresh(); assert.equal(f.listing.cursor, ''); assert.equal(f.listing.threads.length, 1); assert(f.of('/mail/threads').length <= 3);
+});
+
+test('an answer for the folder left behind never lands in the new one', async () => {
+  const held: { id: string; go(): void }[] = [];
+  const f = fixture(({ path, params }) => path === '/mail/folders' ? folders : new Promise(resolve => { const id = params.get('folder_ext_id')!; held.push({ id, go: () => resolve({ threads: [thread(id + '-row')] }) }); }));
+  const first = f.listing.refresh(); await tick(); const second = f.listing.show(s => { s.folder = 'trash'; }); await tick();
+  assert(f.of('/mail/threads')[0]!.signal!.aborted); held.find(h => h.id === 'trash')!.go(); await second; held.find(h => h.id === 'inbox')!.go(); await first;
+  assert.deepEqual(f.listing.threads.map(t => t.thread_id), ['trash-row']);
+});
+
+test('opened threads load a few at a time and only a bounded number stays in memory', async () => {
+  const state = newMailState(); state.folder = 'inbox'; state.expanded = Array.from({ length: 9 }, (_, i) => 'open' + i);
+  let running = 0, most = 0;
+  const f = fixture(async ({ path }) => {
+    if (path === '/mail/folders') return folders; if (path === '/mail/threads') return { threads: state.expanded.map(id => thread(id)) };
+    most = Math.max(most, ++running); await tick(); running--; return { messages: [mail(path)] };
+  }, state);
+  await f.listing.refresh(); assert.equal(f.listing.details.size, 9); assert(most <= detailReads); assert(most > 1);
+  state.expanded = ['open0']; for (let i = 0; i < detailCap + 5; i++) await f.listing.read('extra' + i);
+  assert.equal(f.listing.details.size, detailCap + 1); assert(f.listing.details.has('open0'), 'a thread on screen is never dropped'); assert(!f.listing.details.has('extra0'));
+});
+
+test('actions on several rows name every matching live message, a few reads at a time', async () => {
+  let running = 0, most = 0; const rows = [thread('one'), ...Array.from({ length: 8 }, (_, i) => thread('many' + i, { message_count: 3 })), thread('copy', { server_state: 'deleted_on_server' })];
+  const f = fixture(async ({ path, params }) => {
+    if (path === '/mail/folders') return folders; if (path === '/mail/threads') return { threads: rows };
+    if (path.startsWith('/mail/actions/')) return {};
+    assert.equal(params.get('query'), 'q', 'the filters narrow the thread as they narrowed the row');
+    const id = path.split('/').at(-1)!; most = Math.max(most, ++running); await tick(); running--; return { messages: [mail(id + '-1'), mail(id + '-2', { server_state: 'deleted_on_server' }), mail(id + '-3')] };
+  });
+  await f.listing.loadFolders(); await f.listing.show(s => { s.filters.query = 'q'; }); const before = f.calls.length;
+  assert.deepEqual(await f.listing.actionIDs(['one', 'copy']), ['one-last']); assert.equal(f.calls.length, before, 'a single message needs no extra read, a local copy no action');
+  const ids = await f.listing.actionIDs(rows.map(t => t.thread_id)); assert.equal(ids.length, 17); assert.deepEqual(ids.slice(0, 3), ['one-last', 'many0-1', 'many0-3']); assert(most <= detailReads);
+});
+
+test('a large action is sent in bounded parts for the folder it began in', async () => {
+  const f = fixture(({ path }) => path === '/mail/folders' ? folders : {}); await f.listing.loadFolders();
+  await f.listing.triage('move', Array.from({ length: actionBatch * 2 + 1 }, (_, i) => 'm' + i), { target_folder_ext_id: 'trash' }, 'inbox');
+  const sent = f.of('/mail/actions/move').map(c => c.body!); assert.deepEqual(sent.map(b => (b.ext_msg_ids as string[]).length), [actionBatch, actionBatch, 1]);
+  assert.deepEqual({ ...sent[2], ext_msg_ids: undefined }, { plugin_id: 'p', workspace_id: 'w', folder_ext_id: 'inbox', ext_msg_ids: undefined, target_folder_ext_id: 'trash' });
+});
+
+test('an acknowledged read shows at once in the message, its row and its folder', async () => {
+  const f = fixture(({ path }) => path === '/mail/folders' ? folders : path === '/mail/threads' ? { threads: [thread('t', { message_count: 2, unread_count: 2 })] } : { messages: [mail('a', { is_unread: true }), mail('b', { is_unread: true })] });
+  await f.listing.refresh(); await f.listing.read('t'); f.listing.markRead(new Set(['a', 'elsewhere']));
+  assert.deepEqual(f.listing.details.get('t')!.map(m => m.is_unread), [false, true]); assert.equal(f.listing.thread('t')!.unread_count, 1); assert.equal(f.listing.folder!.unread_count, 2);
+});
+
+test('an opened mail stays in an unread list after it was read', async () => {
+  let rows = [thread('a'), thread('b'), thread('c')];
+  const f = fixture(({ path }) => path === '/mail/folders' ? folders : path === '/mail/threads' ? { threads: rows } : { messages: [mail('m')] });
+  await f.listing.loadFolders(); await f.listing.show(s => { s.filters.unread_only = true; }); f.listing.state.active = 'b'; rows = [thread('a'), thread('c')];
+  await f.listing.refresh(); assert.deepEqual(f.listing.threads.map(t => t.thread_id), ['a', 'b', 'c']);
+  f.listing.state.active = ''; await f.listing.refresh(); assert.deepEqual(f.listing.threads.map(t => t.thread_id), ['a', 'c']);
+});
+
+test('replies address the right people once and forwards start without any', () => {
+  const m = mail('m', { sender_email: 'ann@example.com', subject: 'RE: Plan', text_md: 'a &lt; b\nc', mail_meta: { subject: '', to: ['Me <me@example.com>', 'bob@example.com'], cc: ['BOB@example.com', 'cy@example.com'] } });
+  const reply = replySeed(m, 't', false); assert.deepEqual(reply.to, ['ann@example.com']); assert.equal(reply.cc, undefined); assert.equal(reply.subject, 'RE: Plan'); assert.equal(reply.in_reply_to, 'm'); assert.equal(reply.reply_thread_id, 't'); assert(reply.body!.endsWith('> a < b\n> c'));
+  const all = replySeed(m, 't', true, new Set(['me@example.com'])); assert.deepEqual(all.to, ['ann@example.com', 'bob@example.com']); assert.deepEqual(all.cc, ['cy@example.com']);
+  const sent = replySeed({ ...m, folder_role: 'sent' }, 't', true, new Set(['ann@example.com'])); assert.deepEqual(sent.to, ['Me <me@example.com>', 'bob@example.com'], 'answering an own mail goes to its receivers');
+  const forward = forwardSeed(m); assert.equal(forward.subject, 'Fwd: RE: Plan'); assert.equal(forward.to, undefined); assert.equal(forward.in_reply_to, undefined);
+});
+
+test('a long thread opens its end and whatever is unread', () => {
+  const rows = ['a', 'b', 'c', 'd'].map(id => mail(id, { is_unread: id === 'a' }));
+  assert.deepEqual(defaultOpen(rows), ['a', 'c', 'd']); assert.deepEqual(defaultOpen(rows.slice(1, 3)), ['b', 'c']);
+});
