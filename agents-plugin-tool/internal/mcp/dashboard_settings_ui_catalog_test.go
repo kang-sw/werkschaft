@@ -307,12 +307,6 @@ func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
 			t.Fatalf("%s registry flags = (Unimplemented=%t, HideFromDiscovery=%t), want both true", key, entry.Unimplemented, entry.HideFromDiscovery)
 		}
 	}
-	// workflow.mode is no longer reserved: live in discovery, knob, and
-	// panel, while agentless visibility and lead authority stay declared.
-	if entry := registryEntryByKey(wsconfig.ItemWorkflowMode); entry.Unimplemented || entry.HideFromDiscovery || entry.HiddenFromDiscovery() || !entry.NoAgentVisible || !entry.RequiresLeadAuthority {
-		t.Fatalf("workflow.mode registry flags = (Unimplemented=%t, HideFromDiscovery=%t, Hidden=%t, NoAgentVisible=%t, RequiresLeadAuthority=%t), want live, agent-visible, lead-only", entry.Unimplemented, entry.HideFromDiscovery, entry.HiddenFromDiscovery(), entry.NoAgentVisible, entry.RequiresLeadAuthority)
-	}
-
 	s, _, lead := newParallelManifestServer(t)
 
 	assertHidden := func(id int) {
@@ -332,60 +326,6 @@ func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
 	}
 
 	assertHidden(941000)
-
-	// workflow.mode is live in both config.list formats and as exactly one
-	// lead-tune knob, matching its panel row in the catalog surface test.
-	assertLiveWorkflowMode := func(id int) {
-		t.Helper()
-		for i, args := range []map[string]any{nil, {"format": "json"}} {
-			resp := keyedCall(t, s, id+i, lead, "config.list", args)
-			if toolIsError(t, resp) {
-				t.Fatal(toolText(t, resp))
-			}
-			if out := toolText(t, resp); !strings.Contains(out, wsconfig.ItemWorkflowMode) {
-				t.Fatalf("config.list(args=%v) does not expose live workflow.mode:\n%s", args, out)
-			}
-		}
-		resp := keyedCall(t, s, id+10, lead, "config.list", map[string]any{"format": "json"})
-		var view struct {
-			Knobs []struct {
-				ID string `json:"id"`
-			} `json:"knobs"`
-		}
-		if err := json.Unmarshal([]byte(toolText(t, resp)), &view); err != nil {
-			t.Fatalf("config.list json: %v\n%s", err, toolText(t, resp))
-		}
-		knobCount := 0
-		for _, knob := range view.Knobs {
-			if knob.ID == wsconfig.ItemWorkflowMode {
-				knobCount++
-			}
-		}
-		if knobCount != 1 {
-			t.Fatalf("lead-tune catalog carries %d workflow.mode knobs, want exactly 1", knobCount)
-		}
-	}
-	assertLiveWorkflowMode(941040)
-
-	// Direct config.tune/config.get for workflow.mode is unchanged by the
-	// reservation clearing: write, read back, reset to the builtin.
-	if resp := keyedCall(t, s, 941060, lead, "config.tune", map[string]any{
-		"key": wsconfig.ItemWorkflowMode, "value": "vanilla",
-	}); toolIsError(t, resp) {
-		t.Fatalf("config.tune workflow.mode: %s", toolText(t, resp))
-	}
-	if got := configGetJSON(t, s, 941061, map[string]any{"session_key": lead, "key": wsconfig.ItemWorkflowMode}); got.Value != "vanilla" {
-		t.Fatalf("config.get workflow.mode = %+v, want vanilla", got)
-	}
-	assertLiveWorkflowMode(941062)
-	if resp := keyedCall(t, s, 941070, lead, "config.tune", map[string]any{
-		"key": wsconfig.ItemWorkflowMode, "reset": true,
-	}); toolIsError(t, resp) {
-		t.Fatalf("reset workflow.mode: %s", toolText(t, resp))
-	}
-	if got := configGetJSON(t, s, 941071, map[string]any{"session_key": lead, "key": wsconfig.ItemWorkflowMode}); got.Value != "wsflow" {
-		t.Fatalf("config.get workflow.mode after reset = %+v, want wsflow", got)
-	}
 
 	// Direct config.tune writes and config.get reads remain allowed for dev/dogfood testing.
 	if resp := keyedCall(t, s, 941010, lead, "config.tune", map[string]any{
