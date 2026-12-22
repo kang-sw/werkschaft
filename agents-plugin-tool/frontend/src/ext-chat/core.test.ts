@@ -1,17 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { ApiError, ChatAPI, blobURL, holdButton } from './api.ts';
+import { ApiError, ChatAPI, blobURL, holdButton, releaseUserDirectory, userDirectory, userDirectoryCap } from './api.ts';
 import type { HoldOptions } from '../lib/hold-confirm.ts';
 import type { Conversation, Message, Plugin, Proposal, SendPayload } from './api.ts';
 import { available, drawerAccent, byteCompare, composeTarget, preflight, roomVisible, tabs } from './capabilities.ts';
-import { detailMode, filterRooms, groupedMessage, eventWork, Generation, KeyedList, mergeMessages, ReadCursor } from './state.ts';
+import { detailMode, detailOccludes, filterRooms, groupedMessage, eventWork, Generation, KeyedList, mergeMessages, ReadCursor } from './state.ts';
 import { parseAST, renderBody, safeURL, unescapeText } from './wsext-render.ts';
 import { Composer, ChatView, RoomPane } from './chat-view.ts';
 import { SearchView } from './search-view.ts';
 import { MailView } from './mail-view.ts';
 import { ProposalTray } from './proposal-tray.ts';
-import { hierarchy, profile } from './contacts-org-view.ts';
+import { ContactsOrgView, hierarchy, profile } from './contacts-org-view.ts';
 
 // A deliberately small DOM with mutation counters. No HTML parser is present:
 // any accidental innerHTML use fails instead of making the test safe by accident.
@@ -33,6 +33,7 @@ class Node {
   get textContent():string{return this.text+this.children.map(n=>n.textContent).join('');}
   setAttribute(k:string,v:string){this.attributes.set(k,v);}
   append(...nodes:Node[]){for(const n of nodes)this.insertBefore(n,null);}
+  prepend(...nodes:Node[]){let at=0;for(const n of nodes){n.detach();n.parent=this;this.children.splice(at++,0,n);}}
   insertBefore(n:Node,before:Node|null){Node.operations++;n.detach();n.parent=this;const i=before?this.children.indexOf(before):-1;if(i<0)this.children.push(n);else this.children.splice(i,0,n);}
   detach(){if(this.parent){this.parent.children.splice(this.parent.children.indexOf(this),1);this.parent=null;}}
   remove(){Node.operations++;this.detach();}
@@ -449,4 +450,132 @@ test('detail mode follows actual drawer width and switches exactly at 1100px',as
   assert.match(drawer,/detailMode\(entry.contentRect.width\)/);
   const css=await readFile(new URL('../../../internal/wsdashboard/assets/ext-chat-drawer.css',import.meta.url),'utf8');
   assert(css.includes('.ec-drawer[data-detail-mode=split] .ec-detail'));
+});
+
+const findNode=(root:Node,pred:(n:Node)=>boolean):Node=>{const stack=[root];while(stack.length){const n=stack.pop()!;if(pred(n))return n;stack.push(...n.children);}throw Error('node not found');};
+const armSignal=()=>{let fire!:()=>void;const promise=new Promise<void>(resolve=>{fire=resolve;});return {promise,fire};};
+
+test('overlay detail suppresses main timeline mark-read until exposed',async()=>{
+  assert.equal(detailOccludes('overlay',true),true);
+  assert.equal(detailOccludes('overlay',false),false);
+  assert.equal(detailOccludes('split',true),false);
+  const marks:string[]=[];
+  const drawer={dataset:{detailMode:'overlay'}};
+  const rectNode={getBoundingClientRect:()=>({top:10,bottom:50})};
+  const nodes=new Map<string,unknown>([['m2',{node:rectNode,signature:''}],['m3',{node:rectNode,signature:''}]]);
+  const pane=Object.create(RoomPane.prototype) as RoomPane;
+  Object.assign(pane,{
+    disposed:false,detailOpen:true,cursor:new ReadCursor(10,'m1'),
+    rows:[{...message('m2','','committed',20),sender_ext_id:'alice'}],
+    host:{isConnected:true,closest:(_sel:string)=>drawer},
+    timeline:{getBoundingClientRect:()=>({top:0,bottom:100})},
+    list:{nodes},
+    error:new Node('div'),
+    options:{plugin:'p',workspace:'w',thread:undefined,room:{conversation_ext_id:'r'},api:{room:(_p:string,c:string)=>'/room/'+c,call:async(path:string)=>{marks.push(path);return {};}}},
+  });
+  await pane.markVisible();
+  assert.deepEqual(marks,[] as string[],'occluded timeline must not advance the read cursor');
+  assert.equal(pane.cursor.ts,10);
+  pane.detailOpen=false;
+  await pane.markVisible();
+  assert.equal(marks.length,1,'closing the overlay re-exposes the timeline and marks it read');
+  assert(marks[0]!.includes('/mark-read'));
+  pane.rows=[{...message('m3','','committed',30),sender_ext_id:'alice'}];
+  pane.detailOpen=true;
+  await pane.markVisible();
+  assert.equal(marks.length,1,'still occluded in overlay mode');
+  drawer.dataset.detailMode='split';
+  await pane.markVisible();
+  assert.equal(marks.length,2,'overlay-to-split transition exposes the timeline and marks it read');
+  const drawerSource=await readFile(new URL('../ext-chat-drawer.ts',import.meta.url),'utf8');
+  assert.match(drawerSource,/mode==='split'\)this\.currentRoom\(\)\?\.settle\(\)/,'drawer re-settles the room pane when resizing into split mode');
+  const chatSource=await readFile(new URL('./chat-view.ts',import.meta.url),'utf8');
+  assert.match(chatSource,/detailOpen=false;this\.settle\(\)/,'closing a detail panel re-settles the room pane');
+});
+
+test('org search filters the retained snapshot without per-keystroke RPCs',async()=>{
+  const calls:string[]=[];
+  const fixture={nodes:[{org_node_ext_id:'eng',parent_org_node_ext_id:'',display_name:'Engineering',member_count:1},{org_node_ext_id:'qa',parent_org_node_ext_id:'eng',display_name:'Ops',member_count:1}],users:[{ext_user_id:'u1',display_name:'Alice',department:'Engineering',org_node_ext_id:'eng'},{ext_user_id:'u2',display_name:'Bob',department:'Support',org_node_ext_id:'qa'}],fallback_mode:''};
+  const api={call:async(path:string)=>{calls.push(path);return fixture;},plugin:(id:string)=>'/plugins/'+id};
+  const view=new ContactsOrgView(api as unknown as ChatAPI,'p','w',new Set(),true,()=>{});
+  const host=view.host as unknown as Node;
+  const list=findNode(host,n=>n.className.includes('ec-scroll'));
+  let render=armSignal();
+  const origAppend=list.append.bind(list);
+  list.append=(...nodes:Node[])=>{origAppend(...nodes);render.fire();};
+  await render.promise;
+  assert.equal(calls.length,1);
+  assert(list.textContent.includes('Alice') && list.textContent.includes('Bob'));
+  const input=findNode(host,n=>n.tag==='input' && (n as unknown as {type?:string}).type==='search');
+  const type=(value:string)=>{input.value=value;(input as unknown as HTMLInputElement).oninput!({} as InputEvent);};
+  for(const value of ['A','Al','Ali']){type(value);assert.equal(calls.length,1,`typing ${JSON.stringify(value)} must not re-fetch the org tree`);}
+  assert(list.textContent.includes('Alice'));
+  assert(!list.textContent.includes('Bob'),'non-matching entries are excluded while filtering');
+  type('');
+  assert(list.textContent.includes('Alice') && list.textContent.includes('Bob'),'clearing restores every snapshot entry');
+  assert.equal(calls.length,1);
+  render=armSignal();
+  const refresh=findNode(host,n=>n.tag==='button' && n.textContent==='js.extchat.refresh');
+  (refresh as unknown as {onclick:()=>void}).onclick!();
+  assert.equal(calls.length,2,'explicit refresh refetches exactly once');
+  assert(calls[1]!.includes('refresh=true'),'explicit refresh uses native refresh');
+  await render.promise;
+  view.dispose();
+  assert.equal(view.disposed,true);
+});
+
+test('list search typing coalesces into one debounced request and aborts superseded calls',async()=>{
+  const calls:{path:string;signal?:AbortSignal}[]=[];
+  const pending:{resolve:(v:unknown)=>void}[]=[];
+  let nextCall=armSignal();
+  const api={call:(path:string,_method?:string,_body?:unknown,signal?:AbortSignal)=>{calls.push({path,signal});nextCall.fire();return new Promise<unknown>(resolve=>{pending.push({resolve});});},plugin:(id:string)=>'/plugins/'+id};
+  const view=new ContactsOrgView(api as unknown as ChatAPI,'p','w',new Set(),false,()=>{});
+  const host=view.host as unknown as Node;
+  const list=findNode(host,n=>n.className.includes('ec-scroll'));
+  let rendered=armSignal();
+  const origInsert=list.insertBefore.bind(list);
+  list.insertBefore=(node:Node,before:Node|null)=>{origInsert(node,before);rendered.fire();};
+  const fixture={users:[{ext_user_id:'u1',display_name:'Alice',department:'Engineering'}]};
+  pending.shift()!.resolve(fixture);
+  await rendered.promise;
+  assert.equal(calls.length,1);
+  const input=findNode(host,n=>n.tag==='input' && (n as unknown as {type?:string}).type==='search');
+  nextCall=armSignal();
+  for(const value of ['a','al','ali']){input.value=value;(input as unknown as HTMLInputElement).oninput!({} as InputEvent);}
+  await nextCall.promise;
+  assert.equal(calls.length,2,'three keystrokes coalesce into one remote request');
+  assert(calls[1]!.path.includes('q=ali'));
+  assert.equal(calls[0]!.signal?.aborted,true,'superseded request is aborted');
+  rendered=armSignal();
+  pending.shift()!.resolve({users:[{ext_user_id:'u9',display_name:'Alicia',department:'Engineering'}]});
+  await rendered.promise;
+  assert(list.textContent.includes('Alicia'));
+  view.dispose();
+  assert.equal(calls[1]!.signal?.aborted,true,'dispose aborts the in-flight request');
+});
+
+test('muted room indicator consumes the backend is_muted field',()=>{
+  const view=Object.create(ChatView.prototype) as ChatView;
+  const host=new Node('aside');
+  Object.assign(view,{options:{plugin:'p',caps:new Set(['chat','channels'])},list:new KeyedList<Conversation>(asElement(host)),empty:new Node('p'),filters:new Node('div'),selected:'room',panes:new Map(),filter:'all',searchText:''});
+  const room=(extra:Record<string,unknown>):Conversation=>({conversation_ext_id:'room',kind:'channel_public',display_name:'Team',unread_count:0,...extra} as Conversation);
+  const topText=()=>{const row=host.children[0]!,text=row.children.find(n=>n.className==='ec-room-text')!;return text.children[0]!.textContent;};
+  view.update([room({is_muted:true})]);
+  assert(topText().includes('◇'),'muted rooms show the muted indicator');
+  view.update([room({is_muted:false})]);
+  assert(!topText().includes('◇'),'unmuted rooms show no muted indicator');
+});
+
+test('user directory cache is bounded and releasable',()=>{
+  const dir=userDirectory('cap-plugin','cap-ws');
+  for(let i=0;i<userDirectoryCap+5;i++)dir.set('u'+i,{ext_user_id:'u'+i,display_name:'U'+i});
+  assert.equal(dir.size,userDirectoryCap);
+  assert.equal(dir.has('u0'),false);
+  assert.equal(dir.has('u5'),true);
+  dir.set('u5',{ext_user_id:'u5',display_name:'U5 again'});
+  dir.set('fresh',{ext_user_id:'fresh',display_name:'Fresh'});
+  assert.equal(dir.has('u5'),true,'recently written entries survive eviction');
+  assert.equal(dir.has('u6'),false);
+  releaseUserDirectory('cap-plugin','cap-ws');
+  assert.equal(userDirectory('cap-plugin','cap-ws').size,0);
 });

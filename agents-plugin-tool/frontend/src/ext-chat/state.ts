@@ -58,3 +58,4 @@ export function filterRooms(rooms:readonly Conversation[],filter:RoomFilter,text
       byteCompare(a.conversation_ext_id,b.conversation_ext_id));
 }
 export function detailMode(width:number):'overlay'|'split' { return width<1100?'overlay':'split'; }
+export function detailOccludes(mode:string|undefined,detailOpen:boolean):boolean { return detailOpen && mode==='overlay'; }

@@ -1,5 +1,5 @@
 import { unescapeText } from './ext-chat/wsext-render.ts';
-import { ChatAPI, button, el, field, holdButton, icon, eventNames, query, report, tr } from './ext-chat/api.ts';
+import { ChatAPI, button, el, field, holdButton, icon, eventNames, query, releaseUserDirectory, report, tr } from './ext-chat/api.ts';
 import type { Challenge, Conversation, Drawer, LiveEvent, Plugin, Runtime } from './ext-chat/api.ts';
 import { drawerAccent, tabs } from './ext-chat/capabilities.ts';
 import type { Tab } from './ext-chat/capabilities.ts';
@@ -41,7 +41,7 @@ export class DrawerClient {
     document.addEventListener('keydown',e=>{if(e.key==='Escape' && !document.querySelector('dialog[open]')){const panels=this.sheet.querySelectorAll<HTMLButtonElement>('.ec-detail-close');const close=panels[panels.length-1];if(close){e.preventDefault();close.click();return;}this.add.close();this.close();}});
     document.addEventListener('tk:drawer-open',e=>{if((e as CustomEvent).detail?.extChat!==true)this.close();});
     document.addEventListener('ws:drawer-open',e=>{if((e as CustomEvent).detail?.extChat!==true)this.close();});
-    const fit=new ResizeObserver(entries=>{for(const entry of entries)if(entry.target===clip)this.sheet.dataset.detailMode=detailMode(entry.contentRect.width);if(this.active)this.geometry();});fit.observe(clip);
+    const fit=new ResizeObserver(entries=>{for(const entry of entries)if(entry.target===clip){const mode=detailMode(entry.contentRect.width);if(this.sheet.dataset.detailMode!==mode){this.sheet.dataset.detailMode=mode;if(mode==='split')this.currentRoom()?.settle();}}if(this.active)this.geometry();});fit.observe(clip);
     const top=document.querySelector('.dwrap > .top'),boundary=document.getElementById('composer');if(top)fit.observe(top);if(boundary)fit.observe(boundary);
     window.addEventListener('pagehide',()=>fit.disconnect(),{once:true});
     window.addEventListener('resize',()=>this.geometry());document.addEventListener('visibilitychange',()=>{if(!document.hidden && this.active){this.currentRoom()?.settle();}});
@@ -91,7 +91,7 @@ export class DrawerClient {
   }
   async open(id:string):Promise<void>{
     const drawer=this.drawers.find(d=>d.drawer_id===id);if(!drawer)return;
-    if(this.active?.drawer_id!==id){this.clearViews();this.workspace=drawer.workspace_ext_id || '';this.signature='';this.tab=drawer.domain;}
+    if(this.active?.drawer_id!==id){if(this.active)releaseUserDirectory(this.active.plugin_id,this.workspace);this.clearViews();this.workspace=drawer.workspace_ext_id || '';this.signature='';this.tab=drawer.domain;}
     this.active=drawer;this.sheet.setAttribute('open','');this.sheet.classList.add('open');this.geometry();this.add.close();
     document.dispatchEvent(new CustomEvent('ws:drawer-open',{detail:{extChat:true}}));
     document.dispatchEvent(new CustomEvent('tk:drawer-open',{detail:{extChat:true}}));
@@ -100,7 +100,7 @@ export class DrawerClient {
     void this.sync();
   }
   close():void{this.generation++;this.active=null;this.sheet.removeAttribute('open');this.sheet.classList.remove('open');this.renderHandles();window.clearTimeout(this.ephemeralTimer);}
-  clearViews():void{for(const v of this.views.values())if(v instanceof ChatView || v instanceof MailView)v.dispose();this.views.clear();this.viewSlot.replaceChildren();this.ephemeral.clear();window.clearTimeout(this.ephemeralTimer);}
+  clearViews():void{for(const v of this.views.values())if(v instanceof ChatView || v instanceof MailView || v instanceof ContactsOrgView)v.dispose();this.views.clear();this.viewSlot.replaceChildren();this.ephemeral.clear();window.clearTimeout(this.ephemeralTimer);}
   async loadRuntime():Promise<void>{
     const drawer=this.active;if(!drawer)return;const gen=++this.generation;
     try{
@@ -170,7 +170,7 @@ export class DrawerClient {
     dlg.append(field(tr("js.extchat.label"),input),field(tr("js.extchat.accent"),accent),error,button(tr("js.extchat.save"),()=>{void this.api.call('/drawers/'+encodeURIComponent(d.drawer_id),'PATCH',{label:input.value,accent:accent.value}).then(async()=>{await this.reload();this.renderHeader();dlg.close();}).catch(e=>report(e,error));}),button(tr("js.extchat.close"),()=>dlg.close()));dlg.onclose=()=>dlg.remove();document.body.append(dlg);dlg.showModal();
   }
   async remove():Promise<void>{
-    const d=this.active;if(!d)return;try{await this.api.call('/drawers/'+encodeURIComponent(d.drawer_id),'DELETE');this.close();this.clearViews();await this.reload();}catch(e){report(e,this.error);}
+    const d=this.active;if(!d)return;try{await this.api.call('/drawers/'+encodeURIComponent(d.drawer_id),'DELETE');releaseUserDirectory(d.plugin_id,this.workspace);this.close();this.clearViews();await this.reload();}catch(e){report(e,this.error);}
   }
   inspect():void{
     const dlg=el('dialog','ec-dialog'),list=el('ul');for(const cap of [...this.caps].sort())list.append(el('li','',cap));dlg.append(el('h3','',tr("js.extchat.capabilities")),list,button(tr("js.extchat.close"),()=>dlg.close()));dlg.onclose=()=>dlg.remove();document.body.append(dlg);dlg.showModal();
