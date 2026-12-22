@@ -2923,9 +2923,13 @@ cutover on `track/0.56` (Owner `(5792)=a`), eligible adapter shards run inside
 the Core holder with zero per-tenant listeners or standalone `kind=shard`
 processes. Released `v0.55.11` (`d5135aba`) workloads cover Core/PTY and
 default-`false` opt-in `agy` (`agy.acp_multiplexer=false`), whereas `codex`
-(`codex.app_server_multiplexer=false` default) and `framed` Pi SDK shards are
-post-tag development (`48e01392`) workloads. Both rollout defaults and
-custom-env/unset-ACP bypasses stay preserved.
+and `framed` Pi SDK shards were introduced on post-tag development (`48e01392`).
+In `v0.56.0`, `codex.app_server_multiplexer` defaults to `true` at launch
+(requires Codex CLI `>= 0.177.1`, per-holder precedence
+`project > repo > global > builtin`, session overrides excluded; explicit
+`false` at `project`, `repo`, or `global` disables it), while
+`agy.acp_multiplexer` stays `false` by default. Custom-env/unset-ACP bypasses
+stay preserved.
 
 Both Go holder kinds outlive daemon restarts and replacements
 (`internal/wsholdergo`, `internal/holderhub`) so live sessions survive while
@@ -4096,8 +4100,12 @@ These steps are for the operator at a terminal, outside a hosted agent.
 Use the affected OS account and start from the repository root.
 Go source paths below are relative to `agents-plugin-tool/`.
 Keep the same `WS_CACHE_HOME` and `WS_CONFIG_HOME` as the failed owner. Pause
-automatic restarters and close clients that could launch another daemon. Keep
-both multiplexers disabled. Do not launch a successor under `exec.locked` or
+automatic restarters and close clients that could launch another daemon.
+Explicitly disable both multiplexers by setting
+`codex.app_server_multiplexer=false` and `agy.acp_multiplexer=false` in
+`project`, `repo`, or `global` config (because `codex.app_server_multiplexer`
+defaults to `true` in `v0.56.0`; session overrides do not apply to launch
+resolution). Do not launch a successor under `exec.locked` or
 `lock-supervisor`. On macOS, descendant cleanup can kill it even after
 detachment with `setsid`.
 

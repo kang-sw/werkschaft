@@ -8538,7 +8538,7 @@
   "js.recovery.banner.dump_started": "ダウンロードを開始しました",
   "js.recovery.banner.reload": "再読み込み",
   "js.recovery.banner.title": "表示エラーによりページが中断されました。",
-  "js.settings.key.codex.app_server_multiplexer.description": "同じアカウントスロットの対象ホストセッションで Codex app-server プロセスを共有します。起動時に適用され、既定では無効です。",
+  "js.settings.key.codex.app_server_multiplexer.description": "同じアカウントスロットの対象ホストセッションで Codex app-server プロセスを共有します。起動時に読み込まれ、既定で有効です。無効にするには false を設定してください。Codex CLI >= 0.177.1 が必要です。",
   "js.settings.key.codex.app_server_multiplexer.label": "Codex app-server マルチプレクサー",
   "js.rail.close.title": "完全に閉じますか？",
   "js.rail.close.accept": "完全に閉じる",

@@ -97,10 +97,10 @@ func configKeyEntryForTool(toolName string) (configKeyEntry, bool) {
 var codexAppServerMultiplexerKey = declaredConfigKey{
 	Key:          wsconfig.ItemCodexAppServerMultiplexer,
 	Type:         declaredTypeBoolean,
-	Description:  "Share one Codex app-server process across eligible hosted sessions on the same account slot. Read at launch; disabled by default.",
+	Description:  "Share one Codex app-server process across eligible hosted sessions on the same account slot. Read at launch; enabled by default. Set explicit false to opt out. Requires Codex CLI >= 0.177.1.",
 	DefaultScope: wsconfig.ScopeGlobal,
-	Default:      "false",
-	DefaultValue: false,
+	Default:      "true",
+	DefaultValue: true,
 }
 
 func extraDeclaredConfigKeys() []declaredConfigKey {

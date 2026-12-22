@@ -8538,7 +8538,7 @@
   "js.recovery.banner.dump_started": "Téléchargement lancé",
   "js.recovery.banner.reload": "Recharger",
   "js.recovery.banner.title": "Une erreur d’affichage a interrompu la page.",
-  "js.settings.key.codex.app_server_multiplexer.description": "Partage un processus app-server de Codex entre les sessions hébergées compatibles du même emplacement de compte. Lu au démarrage ; désactivé par défaut.",
+  "js.settings.key.codex.app_server_multiplexer.description": "Partage un processus app-server de Codex entre les sessions hébergées compatibles du même emplacement de compte. Lu au démarrage ; activé par défaut. Définir sur false pour désactiver. Nécessite Codex CLI >= 0.177.1.",
   "js.settings.key.codex.app_server_multiplexer.label": "Multiplexeur app-server de Codex",
   "js.rail.close.title": "Fermer définitivement ?",
   "js.rail.close.accept": "Fermer définitivement",

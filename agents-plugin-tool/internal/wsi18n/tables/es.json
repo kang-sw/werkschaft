@@ -8538,7 +8538,7 @@
   "js.recovery.banner.dump_started": "Descarga iniciada",
   "js.recovery.banner.reload": "Recargar",
   "js.recovery.banner.title": "Un error de visualización interrumpió la página.",
-  "js.settings.key.codex.app_server_multiplexer.description": "Comparte un proceso app-server de Codex entre sesiones alojadas compatibles del mismo espacio de cuenta. Se lee al iniciar; desactivado por defecto.",
+  "js.settings.key.codex.app_server_multiplexer.description": "Comparte un proceso app-server de Codex entre sesiones alojadas compatibles del mismo espacio de cuenta. Se lee al iniciar; activado por defecto. Establece false para desactivar. Requiere Codex CLI >= 0.177.1.",
   "js.settings.key.codex.app_server_multiplexer.label": "Multiplexor de app-server de Codex",
   "js.rail.close.title": "¿Cerrar permanentemente?",
   "js.rail.close.accept": "Cerrar permanentemente",

@@ -266,6 +266,7 @@ func TestCodexShardReloadAndDrain(t *testing.T) {
 		}
 		return h.shardKey.Profile
 	}
+	set(wsconfig.ScopeGlobal, "false")
 	launch(cfg.RepoRoot, false, 0)
 	if keys.reads.Load() != 0 || probes != 0 {
 		t.Fatal("read session overrides or probed while disabled")
