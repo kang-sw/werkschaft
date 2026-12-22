@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: bd303b86fa5643af
 sage-review-design-reviewed: bd303b86fa5643af
+completed: 2026-12-22
 ---
 
 # Topbar Git badge worktree retention and no-flicker on same-worktree switch
@@ -324,3 +325,35 @@ Dependencies: Phase 2's identity attribute should reuse Phase 1's
 canonical key when both land together; if Phase 1 is not yet landed, Phase 2
 must define the attribute from the same canonicalization rules and the
 Phase 1 Result must confirm the two agree.
+
+### Result (379fb9c109) - 2026-12-22
+
+`#gitdata` carries the server's opaque `data-worktree-key` for every
+resolved worktree, regardless of `SysOpen`. Unresolved identities omit the
+attribute. The observer reattaches the same indicator and children before
+paint on a matching pending swap. Missing or mismatched keys on pending,
+errors, missing elements and clean results clear the hold. Each successful
+render updates identity even when the displayed counts stay the same.
+The optional session-swap rewrite optimization was unnecessary. The observer
+handles replacement directly and keeps the existing stream hash behavior.
+
+T0 compatibility follows from the optional attribute in `dashboard.tmpl:484`.
+The older reader (`9d31591914`, `topbar-git-diff.ts:37-51`) reads only named
+fields and ignores it. The new observer (`topbar-git-diff.ts:121-137`) still
+shows successful counts from older pages and clears on pending without a key.
+`gitbadge.go:89` excludes the digest from JSON. No persistent data changes
+or recovery steps are needed.
+
+From `agents-plugin-tool/`, `node frontend/build.mjs --install` built 95
+bundles with one existing size warning for the unrelated `remote-chat.mjs`.
+`npm run --prefix frontend verify` passed 7,395 tests with six opt-in
+Chromium skips. Package asset generation and `--check` passed. The untagged
+`frontendcontract` and `wsdashboard` suites plus the two wait and Windows
+guards passed 4,087 top-level tests with eight fixture or opt-in skips. Neither
+suite emitted warnings. In isolated Chromium the worktree bundle and CSS
+passed 14 before-paint checks including matching and mismatched swaps,
+in-place updates, older carriers, and invalidation. No shared daemon swap
+or broad browser sweep was run.
+
+Full independent correctness, fit, test and performance review cleared
+`9d31591914..379fb9c109` with four clean receipts and no open findings.
