@@ -21,7 +21,7 @@ type userRouter struct {
 	// Additional capabilities register independently of read-only exploration.
 	// The callback contributes only currently usable targets and must not
 	// claim the input. Admission receives the original stamped inbox record.
-	register func(*conv, Record, wsinbox.Entry, routerTargets)
+	register func(*conv, Record, wsinbox.Entry, routerTargets) error
 
 	// Bounded pre-Execute skip diagnostics, independent of the call log.
 	skips routerSkipRing

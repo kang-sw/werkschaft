@@ -123,7 +123,7 @@ func (r *Runner) RouterHistory(replyID string) wsdashboard.RouterSnapshot {
 // is released. Stale generations and everyday declines are refused.
 func (u *userRouter) recordRuntimeFailure(c *conv, gen uint64, reason string) bool {
 	if u == nil || c == nil || c.r == nil || !routerFailureReasons[reason] ||
-		c.r.resident(c.rec.ReplyID) != c {
+		c.r.resident(c.id) != c {
 		return false
 	}
 	published := c.withRouter(func(p *passiveInput) bool {

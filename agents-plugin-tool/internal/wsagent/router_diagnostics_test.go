@@ -136,6 +136,10 @@ func TestRouterPreExecuteConcurrentDetached(t *testing.T) {
 
 func TestRouterHistoryRuntimeFailureMarker(t *testing.T) {
 	c, _ := newBoardSidecarLead(t)
+	// Real convs carry their immutable ReplyID in c.id (startConvWith); the
+	// hand-built fixture leaves it unset, and recordRuntimeFailure must not
+	// read c.rec unlocked to rediscover it.
+	c.id = c.rec.ReplyID
 	r := c.r
 	var notified []string
 	r.SetUserRouter(newFakeSupervisorPool(), func(id string) {
@@ -209,6 +213,7 @@ func TestRouterRuntimeFailureClassifierGates(t *testing.T) {
 		{"acquire error", routerDiagPool{supports: false}, false, routerSkipClassifierAcquire, routerSkipClassifierAcquire},
 		{"invalid reply", routerDiagPool{text: "not json", supports: true}, false, "", routerSkipClassifierInvalid},
 		{"wrapped canceled", routerDiagPool{err: fmt.Errorf("dial: %w", context.Canceled), supports: true}, false, "", routerSkipClassifyCanceled},
+		{"wrapped deadline", routerDiagPool{err: fmt.Errorf("dial: %w", context.DeadlineExceeded), supports: true}, false, "", routerSkipClassifyCanceled},
 		{"low confidence", routerDiagPool{text: `{"route":"explore_new","confidence":"low","mixed":false}`, supports: true}, false, "", routerSkipClassifierDeclined},
 		{"caller canceled", routerDiagPool{text: routerDecision("explore_new"), supports: true}, true, "", routerSkipClassifyCanceled},
 	} {

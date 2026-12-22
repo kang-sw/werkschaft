@@ -64,7 +64,12 @@ func (u *userRouter) exploreTargets(c *conv, gen uint64, targets routerTargets, 
 					u.skipf(c.id, routerStageAdmission, routerSkipAdmissionInputChanged)
 					return nil
 				}
-				if !c.r.routerExploreAvailable(c.id) {
+				live, specErr := c.r.routerExploreEligibility(c.id)
+				if specErr != nil {
+					u.skipPreCardFailure(nil, c, gen, routerStageExplore, routerSkipExploreSpecFailed, specErr)
+					return nil
+				}
+				if !live {
 					u.skipf(c.id, routerStageExplore, routerSkipExploreUnavailable)
 					return nil
 				}

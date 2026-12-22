@@ -205,13 +205,16 @@ func (r *Runner) routerWorkerSpec(lead Record, tier, label string) (SpawnSpec, e
 	}, nil
 }
 
-func (r *Runner) routerExploreAvailable(leadID string) bool {
+// routerExploreEligibility reports whether the Lead is live (false is an
+// ordinary stale/unavailable decline) and, when live, the genuine worker
+// spec error. Callers must not collapse a broken route into unavailability.
+func (r *Runner) routerExploreEligibility(leadID string) (bool, error) {
 	lead, ok := r.routerLead(leadID)
 	if !ok {
-		return false
+		return false, nil
 	}
 	_, err := r.routerExploreSpec(lead)
-	return err == nil
+	return true, err
 }
 
 func (r *Runner) runRouterExplore(leadID string, gen uint64, reuseID, query string) (string, <-chan TurnResult, error) {

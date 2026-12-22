@@ -45,6 +45,7 @@ const (
 	routerSkipClassifierExecute     = "classifier_execute_failed"
 	routerSkipNoTargets             = "no_targets"
 	routerSkipExploreUnavailable    = "explore_unavailable"
+	routerSkipExploreSpecFailed     = "explore_spec_failed"
 	routerSkipExploreBusy           = "explore_busy"
 	routerSkipBoardIneligible       = "board_ineligible"
 	routerSkipBoardBusy             = "board_busy"
@@ -84,7 +85,8 @@ var routerSkipReasons = map[string]bool{
 	routerSkipClassifierDeclined: true, routerSkipClassifierInvalid: true,
 	routerSkipClassifierAcquire: true, routerSkipClassifierExecute: true,
 	routerSkipNoTargets: true, routerSkipExploreUnavailable: true,
-	routerSkipExploreBusy: true, routerSkipBoardIneligible: true,
+	routerSkipExploreSpecFailed: true,
+	routerSkipExploreBusy:       true, routerSkipBoardIneligible: true,
 	routerSkipBoardBusy: true, routerSkipBoardNotReady: true,
 	routerSkipBoardStale: true, routerSkipBoardSpecFailed: true,
 	routerSkipBoardReserveFailed: true, routerSkipBoardAdmissionFailed: true,
@@ -103,6 +105,7 @@ var routerSkipStages = map[string]bool{
 var routerFailureReasons = map[string]bool{
 	routerSkipClassifierAcquire:    true,
 	routerSkipClassifierExecute:    true,
+	routerSkipExploreSpecFailed:    true,
 	routerSkipBoardSpecFailed:      true,
 	routerSkipBoardReserveFailed:   true,
 	routerSkipBoardAdmissionFailed: true,
@@ -209,4 +212,16 @@ func (r *Runner) RouterPreExecute(session string) *RouterPreExecuteSummary {
 
 func routerContextErr(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// skipPreCardFailure records a genuine pre-card failure, or an ordinary
+// canceled skip when ctx has expired or err wraps cancellation/deadline.
+// A late result after the caller fell back must never publish a marker.
+func (u *userRouter) skipPreCardFailure(ctx context.Context, c *conv, gen uint64, stage, reason string, err error) {
+	if (ctx != nil && ctx.Err() != nil) || routerContextErr(err) {
+		u.skipf(c.id, stage, routerSkipClassifyCanceled)
+		return
+	}
+	u.skipf(c.id, stage, reason)
+	u.recordRuntimeFailure(c, gen, reason)
 }

@@ -210,9 +210,9 @@ func TestRouterDynamicTarget(t *testing.T) {
 	var eligible atomic.Bool
 	eligible.Store(true)
 	started := make(chan string, 2)
-	f.runner.userRouter.Load().register = func(c *conv, lead Record, e wsinbox.Entry, targets routerTargets) {
+	f.runner.userRouter.Load().register = func(c *conv, lead Record, e wsinbox.Entry, targets routerTargets) error {
 		if c != f.c || lead.ReplyID != f.c.id || !eligible.Load() {
-			return
+			return nil
 		}
 		targets["sidecar-direct"] = routerTarget{description: "Read board", admit: func(record wsinbox.Record) func() {
 			if !eligible.Load() {
@@ -220,6 +220,7 @@ func TestRouterDynamicTarget(t *testing.T) {
 			}
 			return func() { started <- record.ID() }
 		}}
+		return nil
 	}
 	route, staged := f.classify(t, "sidecar-direct", "Summarize the board?")
 	checkRouterSchema(t, f.pool.requests()[0], "lead", "sidecar-direct", "explore_new")

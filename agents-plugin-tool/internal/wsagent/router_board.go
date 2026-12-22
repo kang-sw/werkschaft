@@ -89,32 +89,35 @@ func boardHousekeeping(query string) bool {
 	return false
 }
 
-func (u *userRouter) boardTargets(c *conv, lead Record, entry wsinbox.Entry, targets routerTargets) {
+func (u *userRouter) boardTargets(c *conv, lead Record, entry wsinbox.Entry, targets routerTargets) error {
 	r := c.r
 	if !lead.WhiteboardOnly || !lead.BoardSidecarEnabled || r.isChildRecord(lead) {
-		return
+		if boardStructuredInput(entry) {
+			u.skipf(c.id, routerStageBoard, routerSkipBoardIneligible)
+		}
+		return nil
 	}
 	if c.boardModeBusy() {
 		u.skipf(c.id, routerStageBoard, routerSkipBoardBusy)
-		return
+		return nil
 	}
 	if !r.startupReady() {
 		u.skipf(c.id, routerStageBoard, routerSkipBoardNotReady)
-		return
+		return nil
 	}
 	idle := false
 	if !c.do(func() { idle = c.boardIdle() }) {
 		u.skipf(c.id, routerStageBoard, routerSkipBoardStale)
-		return
+		return nil
 	}
 	if !idle {
 		u.skipf(c.id, routerStageBoard, routerSkipBoardBusy)
-		return
+		return nil
 	}
+	// The classifier records a genuine spec failure (guarded by its ctx);
+	// recording it here would mark late returns after the caller fell back.
 	if _, err := r.boardWorkerSpec(lead); err != nil {
-		u.skipf(c.id, routerStageBoard, routerSkipBoardSpecFailed)
-		u.recordRuntimeFailure(c, lead.OpenGen, routerSkipBoardSpecFailed)
-		return
+		return err
 	}
 	query, plain := routerInput(entry, true)
 	add := func(name, description string, readOnly bool) {
@@ -134,6 +137,21 @@ func (u *userRouter) boardTargets(c *conv, lead Record, entry wsinbox.Entry, tar
 	if plain {
 		add(boardDirect, "Only pure read-only whiteboard questions or explicitly formatting-only board housekeeping. Never decisions, approvals or closure.", !boardHousekeeping(query))
 	}
+	return nil
+}
+
+// boardStructuredInput mirrors routerInput's structured-board condition, so
+// the ineligible gate is only recorded where board routing was relevant.
+func boardStructuredInput(entry wsinbox.Entry) bool {
+	if len(entry.Chips)+len(entry.Topics)+len(entry.CloseRequests)+len(entry.Mentions) != 0 {
+		return true
+	}
+	for _, part := range entry.Parts {
+		if strings.Contains(strings.ToLower(part), "<wb:") {
+			return true
+		}
+	}
+	return false
 }
 
 // Loop only. In particular do not treat a processless Lead with pending
@@ -190,8 +208,7 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 	}
 	spec, err := r.boardWorkerSpec(lead)
 	if err != nil {
-		u.skipf(c.id, routerStageBoard, routerSkipBoardSpecFailed)
-		u.recordRuntimeFailure(c, b.gen, routerSkipBoardSpecFailed)
+		u.skipPreCardFailure(nil, c, b.gen, routerStageBoard, routerSkipBoardSpecFailed, err)
 		return nil
 	}
 	if !c.reserveRouter(b.gen, b.card) {
@@ -222,11 +239,12 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 	}()
 	if err != nil || b.execution == nil {
 		switch {
+		case routerContextErr(err):
+			u.skipPreCardFailure(nil, c, b.gen, routerStageBoard, routerSkipBoardReserveFailed, err)
 		case errors.Is(err, ErrRouterBoardBusy), errors.Is(err, ErrConversationBusy):
 			u.skipf(c.id, routerStageBoard, routerSkipBoardBusy)
 		default:
-			u.skipf(c.id, routerStageBoard, routerSkipBoardReserveFailed)
-			u.recordRuntimeFailure(c, b.gen, routerSkipBoardReserveFailed)
+			u.skipPreCardFailure(nil, c, b.gen, routerStageBoard, routerSkipBoardReserveFailed, err)
 		}
 		return nil
 	}
@@ -237,16 +255,14 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 	}
 	// Verify held and claimed names too. Signals can lag durable publication.
 	if names, err := wsinbox.Names(c.inbox); err != nil {
-		u.skipf(c.id, routerStageBoard, routerSkipBoardAdmissionFailed)
-		u.recordRuntimeFailure(c, b.gen, routerSkipBoardAdmissionFailed)
+		u.skipPreCardFailure(nil, c, b.gen, routerStageBoard, routerSkipBoardAdmissionFailed, err)
 		return nil
 	} else if len(names) != 0 {
 		u.skipf(c.id, routerStageAdmission, routerSkipAdmissionStale)
 		return nil
 	}
 	if names, err := wsinbox.ClaimNames(c.inbox); err != nil {
-		u.skipf(c.id, routerStageBoard, routerSkipBoardAdmissionFailed)
-		u.recordRuntimeFailure(c, b.gen, routerSkipBoardAdmissionFailed)
+		u.skipPreCardFailure(nil, c, b.gen, routerStageBoard, routerSkipBoardAdmissionFailed, err)
 		return nil
 	} else if len(names) != 0 {
 		u.skipf(c.id, routerStageAdmission, routerSkipAdmissionStale)
@@ -281,8 +297,7 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 	if b.card.Route == boardPre {
 		if err := wsinbox.StageRouterForward(c.inbox, record); err != nil {
 			r.logf("agent %s: stage board forward %s: %v", c.id, id, err)
-			u.skipf(c.id, routerStageBoard, routerSkipBoardAdmissionFailed)
-			u.recordRuntimeFailure(c, b.gen, routerSkipBoardAdmissionFailed)
+			u.skipPreCardFailure(nil, c, b.gen, routerStageBoard, routerSkipBoardAdmissionFailed, err)
 			return nil
 		}
 	}

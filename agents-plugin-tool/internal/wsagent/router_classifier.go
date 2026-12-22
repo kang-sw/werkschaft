@@ -37,21 +37,35 @@ func (u *userRouter) classify(ctx context.Context, c *conv, entry wsinbox.Entry,
 		return nil
 	}
 	targets := routerTargets{}
+	var boardErr error
 	if u.register != nil {
-		u.register(c, lead, entry, targets)
+		boardErr = u.register(c, lead, entry, targets)
 	}
 	roster := c.router.snapshot()
-	exploreOK := true
-	if explore && r.routerExploreAvailable(id) {
-		u.exploreTargets(c, lead.OpenGen, targets, roster)
-	} else if explore {
-		exploreOK = false
+	exploreLive, exploreErr := true, error(nil)
+	if explore {
+		exploreLive, exploreErr = r.routerExploreEligibility(id)
+		if exploreErr == nil && exploreLive {
+			u.exploreTargets(c, lead.OpenGen, targets, roster)
+		}
 	}
-	if len(targets) == 0 || ctx.Err() != nil {
+	if ctx.Err() != nil {
+		u.skipf(id, routerStageClassify, routerSkipClassifyCanceled)
+		return nil
+	}
+	// Genuine spec failures are recorded (and marked) even when another
+	// target survives; context-wrapped failures stay ordinary skips.
+	if boardErr != nil {
+		u.skipPreCardFailure(ctx, c, lead.OpenGen, routerStageBoard, routerSkipBoardSpecFailed, boardErr)
+	}
+	if exploreErr != nil {
+		u.skipPreCardFailure(ctx, c, lead.OpenGen, routerStageExplore, routerSkipExploreSpecFailed, exploreErr)
+	}
+	if len(targets) == 0 {
 		switch {
-		case ctx.Err() != nil:
-			u.skipf(id, routerStageClassify, routerSkipClassifyCanceled)
-		case explore && !exploreOK:
+		case exploreErr != nil:
+			u.skipf(id, routerStageClassify, routerSkipNoTargets)
+		case explore && !exploreLive:
 			u.skipf(id, routerStageExplore, routerSkipExploreUnavailable)
 		default:
 			u.skipf(id, routerStageClassify, routerSkipNoTargets)
@@ -60,7 +74,7 @@ func (u *userRouter) classify(ctx context.Context, c *conv, entry wsinbox.Entry,
 	}
 	targets["lead"] = routerTarget{description: "Deliver the original input to the Lead."}
 	acquire, err := r.tinyAcquire(u.pool, lead.Root, id, lead.Backend, routerInstructions)
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || routerContextErr(err) {
 		u.skipf(id, routerStageClassify, routerSkipClassifyCanceled)
 		return nil
 	}
