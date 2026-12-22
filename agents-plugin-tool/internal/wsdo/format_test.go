@@ -114,7 +114,7 @@ func TestFormatCustomCaps(t *testing.T) {
 			limits := Limits{MaxTotalBytes: total, MaxReturnBytes: ret}
 			outputs := []string{
 				FormatSuccess(strings.Repeat("界", 200), true, trace, 1, limits),
-				FormatError(errors.New(strings.Repeat("界", 200)), errors.New("cleanup"), []Diagnostic{{1, "bad"}}, trace, 1, limits),
+				FormatError(errors.New(strings.Repeat("界", 200)), errors.New("cleanup"), []Diagnostic{{Line: 1, Message: "bad"}}, trace, 1, limits),
 			}
 			for _, got := range outputs {
 				if len(got) > total || !utf8.ValidString(got) {
@@ -159,7 +159,7 @@ func TestFormatTruncationAccounting(t *testing.T) {
 }
 
 func TestFormatInvalidUTF8AndHugeTool(t *testing.T) {
-	got := FormatError(errors.New("bad\xff"), nil, []Diagnostic{{1, "bad\xff"}}, []TraceEntry{{Tool: strings.Repeat("x", 100000), Summary: "bad\xff"}}, 0, Limits{})
+	got := FormatError(errors.New("bad\xff"), nil, []Diagnostic{{Line: 1, Message: "bad\xff"}}, []TraceEntry{{Tool: strings.Repeat("x", 100000), Summary: "bad\xff"}}, 0, Limits{})
 	if !utf8.ValidString(got) || len(got) > 65536 || !strings.Contains(got, "calls omitted") {
 		t.Fatal("invalid or unbounded output")
 	}
