@@ -429,20 +429,25 @@ func (c *conv) settleRouterTurn(res TurnResult) {
 	}
 }
 
-// silentRouterWSTools is the current silent role's actual ws tool set: the
-// board executor's private surface, or the explorer's read-only surface.
-func (c *conv) silentRouterWSTools() []string {
-	if c.silent != nil && c.silent.board != nil {
-		return boardSidecarPrivateWSTools
-	}
-	return routerExploreTools
+// pendingApprovalCanceller is the optional private approval control a
+// process may expose beside AnswerApproval: it writes an ACP cancelled
+// outcome for a still-pending permission request. The silent seam uses
+// it only as the denial fallback when the process could not build a
+// reject_once answer (errNoApprovalAnswer); ordinary AnswerApproval
+// semantics and stale-request failures are unchanged.
+type pendingApprovalCanceller interface {
+	cancelPendingApproval(req ApprovalRequest) error
 }
 
 // handleSilentRouterApproval answers one prompted permission request through
 // the process approval control and reports whether an answer was written.
-// The adapter's SilentRouterAllow decides; the once-only answer the process
-// builds is the only answer ever sent to a silent worker, so no prompt here
-// can persist an always-allow rule for later requests.
+// The adapter's SilentRouterAllow decides against the conversation's actual
+// post-workflow-filter tool set (workerAllowedTools, recorded at launch),
+// never a re-derived role list. The once-only answer the process builds is
+// the only answer ever sent to a silent worker, so no prompt here can
+// persist an always-allow rule for later requests. A denial the process
+// cannot build as reject_once falls back to a cancelled outcome where the
+// process supports it; a failed fallback write is still unhandled.
 func (c *conv) handleSilentRouterApproval(req ApprovalRequest) bool {
 	support := c.r.silentLaunchSupport(c.rec.Backend)
 	if support == nil || support.SilentRouterAllow == nil {
@@ -452,21 +457,24 @@ func (c *conv) handleSilentRouterApproval(req ApprovalRequest) bool {
 	if answerer == nil {
 		return false
 	}
-	allow := support.SilentRouterAllow(c.rec.ReplyID, req, c.silentRouterWSTools())
-	if err := answerer.AnswerApproval(req, allow, ""); err != nil {
-		if c.r.opts.Log != nil {
-			fmt.Fprintf(c.r.opts.Log, "agent %s: answer router permission request %s (%s): %v\n", c.rec.ReplyID, req.ID, req.Tool, err)
+	allow := support.SilentRouterAllow(c.rec.ReplyID, req, c.workerAllowedTools)
+	err := answerer.AnswerApproval(req, allow, "")
+	if err == nil {
+		return true
+	}
+	if !allow && errors.Is(err, errNoApprovalAnswer) {
+		if canceller, ok := answerer.(pendingApprovalCanceller); ok {
+			if cerr := canceller.cancelPendingApproval(req); cerr == nil {
+				return true
+			} else {
+				err = cerr
+			}
 		}
-		return false
 	}
 	if c.r.opts.Log != nil {
-		verdict := "refused"
-		if allow {
-			verdict = "allowed"
-		}
-		fmt.Fprintf(c.r.opts.Log, "agent %s: router %s permission request %s (%s)\n", c.rec.ReplyID, verdict, req.ID, req.Tool)
+		fmt.Fprintf(c.r.opts.Log, "agent %s: answer router permission request failed: %v\n", c.rec.ReplyID, err)
 	}
-	return true
+	return false
 }
 
 func (c *conv) routerEvent(ev Event) {
@@ -486,10 +494,13 @@ func (c *conv) routerEvent(ev Event) {
 	// independently of normal worker auto-approval, bypass and the exec
 	// cutover. An unanswerable prompt (no handler, no answerer, or no answer
 	// the process could build) stays unhandled and fails the turn below.
-	if ev.Approval != nil && c.handleSilentRouterApproval(*ev.Approval) {
+	// A handled prompt must not mask a fatal/alert or promptless-violation
+	// signal riding on the same event: those still fail the turn below.
+	otherFailed := ev.Fatal != nil || ev.UnrequestedCommand != "" || ev.UnrequestedSubagent != "" || ev.Alert != nil
+	if ev.Approval != nil && !otherFailed && c.handleSilentRouterApproval(*ev.Approval) {
 		return
 	}
-	failed := ev.Fatal != nil || ev.Approval != nil || ev.UnrequestedCommand != "" || ev.UnrequestedSubagent != "" || ev.Alert != nil
+	failed := otherFailed || ev.Approval != nil
 	if c.turn && ev.degeneration != nil {
 		c.handleDegenerationTrip(ev.degeneration)
 		return

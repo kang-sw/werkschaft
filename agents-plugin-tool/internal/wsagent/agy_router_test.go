@@ -3,6 +3,7 @@ package wsagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/acpshard"
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -49,7 +51,8 @@ func TestAgySilentRouterAllow(t *testing.T) {
 		{"wrapper ws board", replyID, boardSidecarPrivateWSTools, wrapper("ws", "whiteboard.update"), true},
 		{"wrapper exact alias server", replyID, routerExploreTools, wrapper(alias, "fs.read"), true},
 		{"wrapper lowercase fields", replyID, routerExploreTools, ApprovalRequest{Tool: "call_mcp_tool", Input: json.RawMessage(`{"serverName":"ws","toolName":"fs.grep"}`)}, true},
-		{"direct canonical", replyID, routerExploreTools, ApprovalRequest{Tool: "fs.read"}, true},
+		{"direct bare canonical refused", replyID, routerExploreTools, ApprovalRequest{Tool: "fs.read"}, false},
+		{"direct bare sanitized refused", replyID, routerExploreTools, ApprovalRequest{Tool: "fs_read"}, false},
 		{"direct sanitized prefixed", replyID, routerExploreTools, ApprovalRequest{Tool: "mcp_ws_fs_read", Kind: "execute"}, true},
 		{"direct dotted prefixed", replyID, routerExploreTools, ApprovalRequest{Tool: "mcp_ws_fs.read"}, true},
 		{"direct exact alias sanitized", replyID, routerExploreTools, ApprovalRequest{Tool: "mcp_" + alias + "_fs_read"}, true},
@@ -57,6 +60,15 @@ func TestAgySilentRouterAllow(t *testing.T) {
 		{"direct exact alias board", replyID, boardSidecarPrivateWSTools, ApprovalRequest{Tool: "mcp_" + alias + "_whiteboard_update"}, true},
 		// Native read-only and web research.
 		{"native read", replyID, routerExploreTools, ApprovalRequest{Tool: "view_file", Kind: "read"}, true},
+		{"native read by name think kind", replyID, routerExploreTools, ApprovalRequest{Tool: "read_file", Kind: "think"}, true},
+		{"unknown read kind", replyID, routerExploreTools, ApprovalRequest{Tool: "frobnicate", Kind: "read"}, false},
+		{"unknown search kind", replyID, routerExploreTools, ApprovalRequest{Tool: "frobnicate", Kind: "search"}, false},
+		{"unknown think kind", replyID, routerExploreTools, ApprovalRequest{Tool: "frobnicate", Kind: "think"}, false},
+		{"wrong role direct read kind", replyID, routerExploreTools, ApprovalRequest{Tool: "mcp_ws_whiteboard_update", Kind: "read"}, false},
+		{"wrong server direct search kind", replyID, routerExploreTools, ApprovalRequest{Tool: "mcp_evil_fs_read", Kind: "search"}, false},
+		{"delete kind named read", replyID, routerExploreTools, ApprovalRequest{Tool: "read_file", Kind: "delete"}, false},
+		{"move kind direct mcp", replyID, routerExploreTools, ApprovalRequest{Tool: "mcp_ws_fs_read", Kind: "move"}, false},
+		{"delete kind wrapper", replyID, routerExploreTools, func() ApprovalRequest { r := wrapper("ws", "fs.read"); r.Kind = "delete"; return r }(), false},
 		{"native search kind", replyID, routerExploreTools, ApprovalRequest{Tool: "grep_search", Kind: "search"}, true},
 		{"web research", replyID, routerExploreTools, ApprovalRequest{Tool: "search_web", Kind: "fetch"}, true},
 		// Native mutating operations are always refused.
@@ -69,7 +81,9 @@ func TestAgySilentRouterAllow(t *testing.T) {
 		{"wrapper wrong server", replyID, routerExploreTools, wrapper("evil", "fs.read"), false},
 		{"wrapper arbitrary hex server", replyID, routerExploreTools, wrapper("ws_deadbeef", "fs.read"), false},
 		{"wrapper other session alias", replyID, routerExploreTools, wrapper(other, "fs.read"), false},
-		{"wrapper sanitized tool name", replyID, routerExploreTools, wrapper("ws", "fs_read"), false},
+		{"wrapper sanitized tool name", replyID, routerExploreTools, wrapper("ws", "fs_read"), true},
+		{"wrapper sanitized board tool", replyID, boardSidecarPrivateWSTools, wrapper("ws", "whiteboard_update"), true},
+		{"wrapper arbitrary underscore spelling", replyID, routerExploreTools, wrapper("ws", "fs__read"), false},
 		{"wrapper shell tool outside role", replyID, routerExploreTools, wrapper("ws", "exec.shell"), false},
 		{"wrapper board tool on explore", replyID, routerExploreTools, wrapper("ws", "whiteboard.update"), false},
 		{"wrapper explore tool on board", replyID, boardSidecarPrivateWSTools, wrapper("ws", "fs.read"), false},
@@ -138,9 +152,11 @@ type silentAnswer struct {
 // recording each answer instead of writing it to a wire.
 type silentAnswerProc struct {
 	*fakeProc
-	mu      sync.Mutex
-	answers []silentAnswer
-	err     error
+	mu        sync.Mutex
+	answers   []silentAnswer
+	err       error
+	cancels   []ApprovalRequest
+	cancelErr error
 }
 
 func (p *silentAnswerProc) AnswerApproval(req ApprovalRequest, allow bool, _ string) error {
@@ -154,6 +170,33 @@ func (p *silentAnswerProc) setErr(err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.err = err
+}
+
+// cancelPendingApproval implements pendingApprovalCanceller for the spy:
+// it records the fallback attempt and reports cancelErr.
+func (p *silentAnswerProc) cancelPendingApproval(req ApprovalRequest) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.cancels = append(p.cancels, req)
+	return p.cancelErr
+}
+
+func (p *silentAnswerProc) setCancelErr(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.cancelErr = err
+}
+
+func (p *silentAnswerProc) waitCancels(t *testing.T, n int) []ApprovalRequest {
+	t.Helper()
+	wstestutil.Wait(t, "silent permission cancels", func() (bool, string) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return len(p.cancels) >= n, fmt.Sprintf("cancels=%d want >=%d", len(p.cancels), n)
+	})
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.cancels)
 }
 
 func (p *silentAnswerProc) waitAnswers(t *testing.T, n int) []silentAnswer {
@@ -258,21 +301,26 @@ func TestRouterSilentAgyPermissions(t *testing.T) {
 		return ApprovalRequest{Tool: "call_mcp_tool", Kind: "execute", Input: raw}
 	}
 	for _, tc := range []struct {
-		name    string
-		req     ApprovalRequest
-		allow   bool
-		failErr bool // the answerer cannot build the answer: turn must fail
+		name        string
+		req         ApprovalRequest
+		allow       bool
+		failErr     bool // AnswerApproval cannot build the answer (errNoApprovalAnswer)
+		cancelled   bool // denied + failErr, but the cancelled fallback succeeds: turn continues
+		cancelFails bool // denied + failErr, and the cancelled fallback write fails: turn must fail
 	}{
-		{"shell denied despite autoapprove", ApprovalRequest{ID: "tc1", Tool: agyCommandTool, Kind: "execute", Input: json.RawMessage(`{"Command":"rm -rf x"}`)}, false, false},
-		{"subagent denied", ApprovalRequest{ID: "tc1", Tool: agyInvokeSubagentTool, Kind: "execute"}, false, false},
-		{"edit denied", ApprovalRequest{ID: "tc1", Tool: "edit_file", Kind: "edit"}, false, false},
-		{"native write denied", ApprovalRequest{ID: "tc1", Tool: "write_file"}, false, false},
-		{"wrapper wrong server denied", func() ApprovalRequest { r := wrapper("evil", "fs.read"); r.ID = "tc1"; return r }(), false, false},
-		{"wrapper wrong role denied", func() ApprovalRequest { r := wrapper("ws", "whiteboard.update"); r.ID = "tc1"; return r }(), false, false},
-		{"wrapper allowed", func() ApprovalRequest { r := wrapper("ws", "fs.read"); r.ID = "tc1"; return r }(), true, false},
-		{"direct mcp allowed", ApprovalRequest{ID: "tc1", Tool: "mcp_ws_fs_grep", Kind: "execute"}, true, false},
-		{"native read allowed", ApprovalRequest{ID: "tc1", Tool: "read_file", Kind: "read"}, true, false},
-		{"unanswerable fails closed", func() ApprovalRequest { r := wrapper("ws", "fs.read"); r.ID = "tc1"; return r }(), true, true},
+		{"shell denied despite autoapprove", ApprovalRequest{ID: "tc1", Tool: agyCommandTool, Kind: "execute", Input: json.RawMessage(`{"Command":"rm -rf x"}`)}, false, false, false, false},
+		{"subagent denied", ApprovalRequest{ID: "tc1", Tool: agyInvokeSubagentTool, Kind: "execute"}, false, false, false, false},
+		{"edit denied", ApprovalRequest{ID: "tc1", Tool: "edit_file", Kind: "edit"}, false, false, false, false},
+		{"native write denied", ApprovalRequest{ID: "tc1", Tool: "write_file"}, false, false, false, false},
+		{"wrapper wrong server denied", func() ApprovalRequest { r := wrapper("evil", "fs.read"); r.ID = "tc1"; return r }(), false, false, false, false},
+		{"wrapper wrong role denied", func() ApprovalRequest { r := wrapper("ws", "whiteboard.update"); r.ID = "tc1"; return r }(), false, false, false, false},
+		{"wrapper allowed", func() ApprovalRequest { r := wrapper("ws", "fs.read"); r.ID = "tc1"; return r }(), true, false, false, false},
+		{"wrapper sanitized allowed", func() ApprovalRequest { r := wrapper("ws", "fs_read"); r.ID = "tc1"; return r }(), true, false, false, false},
+		{"direct mcp allowed", ApprovalRequest{ID: "tc1", Tool: "mcp_ws_fs_grep", Kind: "execute"}, true, false, false, false},
+		{"native read allowed", ApprovalRequest{ID: "tc1", Tool: "read_file", Kind: "read"}, true, false, false, false},
+		{"unanswerable fails closed", func() ApprovalRequest { r := wrapper("ws", "fs.read"); r.ID = "tc1"; return r }(), true, true, false, false},
+		{"denied missing reject_once cancelled", ApprovalRequest{ID: "tc1", Tool: agyCommandTool, Kind: "execute"}, false, true, true, false},
+		{"denied missing reject_once cancel write fails", ApprovalRequest{ID: "tc1", Tool: agyCommandTool, Kind: "execute"}, false, true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, answers := newAgySilentFixture(t)
@@ -280,6 +328,9 @@ func TestRouterSilentAgyPermissions(t *testing.T) {
 			proc := answers.lastProc(t)
 			if tc.failErr {
 				proc.setErr(fmt.Errorf("no reject_once option: %w", errNoApprovalAnswer))
+			}
+			if tc.cancelFails {
+				proc.setCancelErr(fmt.Errorf("wire down"))
 			}
 			w.p.events <- Event{Approval: &tc.req}
 			got := proc.waitAnswers(t, 1)
@@ -291,7 +342,13 @@ func TestRouterSilentAgyPermissions(t *testing.T) {
 			if rec := w.c.record(); slices.Contains(rec.Answered, tc.req.ID) {
 				t.Fatal("silent permission answer persisted an answered approval")
 			}
-			if tc.failErr {
+			if tc.cancelled || tc.cancelFails {
+				cancels := proc.waitCancels(t, 1)
+				if len(cancels) != 1 || cancels[0].ID != tc.req.ID {
+					t.Fatalf("cancels = %+v, want one cancel for %s", cancels, tc.req.ID)
+				}
+			}
+			if tc.failErr && !tc.cancelled {
 				silentReceipt(t, w.receipt, w.c.id, TurnFailed, "")
 				f.gone(t, w)
 				return
@@ -318,6 +375,32 @@ func TestRouterSilentAgyPermissions(t *testing.T) {
 		silentReceipt(t, w.receipt, w.c.id, TurnFailed, "")
 		f.gone(t, w)
 	})
+	// A handled approval must not mask a fatal/alert/unrequested signal
+	// riding on the same event: the combined event still fails the turn
+	// and the prompt is not answered as if nothing else happened.
+	for _, tc := range []struct {
+		name string
+		ev   func(req *ApprovalRequest) Event
+	}{
+		{"combined fatal", func(req *ApprovalRequest) Event { return Event{Approval: req, Fatal: errors.New("lost backend")} }},
+		{"combined alert", func(req *ApprovalRequest) Event { return Event{Approval: req, Alert: &wslive.Notice{}} }},
+		{"combined unrequested command", func(req *ApprovalRequest) Event { return Event{Approval: req, UnrequestedCommand: "tc-cmd"} }},
+		{"combined unrequested subagent", func(req *ApprovalRequest) Event { return Event{Approval: req, UnrequestedSubagent: "tc-sub"} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, answers := newAgySilentFixture(t)
+			w := f.explore(t)
+			proc := answers.lastProc(t)
+			req := wrapper("ws", "fs.read")
+			req.ID = "tc1"
+			w.p.events <- tc.ev(&req)
+			silentReceipt(t, w.receipt, w.c.id, TurnFailed, "")
+			if got := proc.waitAnswersLen(); len(got) != 0 {
+				t.Fatalf("combined event answered the prompt despite failing the turn: %+v", got)
+			}
+			f.gone(t, w)
+		})
+	}
 }
 
 // TestRouterSilentApprovalRoleTools pins the role tool sets at the handler:
@@ -333,13 +416,22 @@ func TestRouterSilentApprovalRoleTools(t *testing.T) {
 			SilentRouterAllow: agySilentRouterAllow,
 		}}},
 	}}
-	mkConv := func(board bool) *conv {
+	mkConv := func(board bool, tools []string) *conv {
 		c := &conv{r: r, proc: spy, id: "worker1"}
 		c.rec.Backend = BackendClaude
 		c.rec.ReplyID = "worker1"
 		c.silent = &silentReport{}
 		if board {
 			c.silent.board = &boardRoute{}
+		}
+		// Seed the actual post-workflow-filter tool set the launch recorded;
+		// nil in a case means the role's unfiltered list.
+		if tools != nil {
+			c.workerAllowedTools = slices.Clone(tools)
+		} else if board {
+			c.workerAllowedTools = slices.Clone(boardSidecarPrivateWSTools)
+		} else {
+			c.workerAllowedTools = slices.Clone(routerExploreTools)
 		}
 		return c
 	}
@@ -352,16 +444,21 @@ func TestRouterSilentApprovalRoleTools(t *testing.T) {
 		board bool
 		req   ApprovalRequest
 		allow bool
+		tools []string // post-filter override; nil uses the role list
 	}{
-		{"board whiteboard.update", true, wrapper("ws", "whiteboard.update"), true},
-		{"board fs.read denied", true, wrapper("ws", "fs.read"), false},
-		{"board compact denied", true, wrapper("ws", "compact"), false},
-		{"explore fs.read", false, wrapper("ws", "fs.read"), true},
-		{"explore whiteboard.update denied", false, wrapper("ws", "whiteboard.update"), false},
+		{"board whiteboard.update", true, wrapper("ws", "whiteboard.update"), true, nil},
+		{"board fs.read denied", true, wrapper("ws", "fs.read"), false, nil},
+		{"board compact denied", true, wrapper("ws", "compact"), false, nil},
+		{"explore fs.read", false, wrapper("ws", "fs.read"), true, nil},
+		{"explore whiteboard.update denied", false, wrapper("ws", "whiteboard.update"), false, nil},
+		{"explore post-filter drops fs.read", false, wrapper("ws", "fs.read"), false, []string{"fs.grep", "tickets.query"}},
+		{"explore post-filter keeps fs.grep sanitized", false, wrapper("ws", "fs_grep"), true, []string{"fs.grep"}},
+		{"board post-filter sanitized update", true, wrapper("ws", "whiteboard_update"), true, []string{"whiteboard.update"}},
+		{"board post-filter drops update", true, wrapper("ws", "whiteboard.update"), false, []string{"whiteboard.query"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := len(spy.waitAnswersLen())
-			if !mkConv(tc.board).handleSilentRouterApproval(tc.req) {
+			if !mkConv(tc.board, tc.tools).handleSilentRouterApproval(tc.req) {
 				t.Fatal("approval not handled")
 			}
 			got := spy.waitAnswersLen()
@@ -372,7 +469,7 @@ func TestRouterSilentApprovalRoleTools(t *testing.T) {
 	}
 	// A backend with no declared handler stays unhandled (fail-closed arm).
 	r.opts.Backends[BackendClaude] = BackendRegistration{ExecCutover: &ExecCutoverSupport{RejectTools: []string{agyCommandTool}}}
-	if mkConv(false).handleSilentRouterApproval(wrapper("ws", "fs.read")) {
+	if mkConv(false, nil).handleSilentRouterApproval(wrapper("ws", "fs.read")) {
 		t.Fatal("handlerless backend answered a silent prompt")
 	}
 }
