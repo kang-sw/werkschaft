@@ -289,16 +289,26 @@
 
   var sseOn = true;
   var routerStack = null;
+  // prefillPrompt puts text before the draft of a live, loaded composer. It
+  // never sends, and returns false when the composer cannot take the text.
+  function prefillPrompt(text) {
+    if (!draftLoaded || draftDetached || cmdSel || !liveMode) return false;
+    editText(0, 0, text + (ctext.value ? "\n" : ""));
+    return true;
+  }
+  // A mail draft handed to this session asks for its prompt here
+  // (ext-chat/mail-draft-handoff.ts). An uncancelled event means refused.
+  if (doc.addEventListener) doc.addEventListener("ws:mail-draft-handoff", function (event) {
+    var detail = event.detail;
+    if (event.defaultPrevented || !detail || !rid || detail.rid !== rid || typeof detail.text !== "string" || !detail.text) return;
+    if (prefillPrompt(detail.text)) event.preventDefault();
+  });
   if (window.WsRouterStack && $("erouter-dock")) {
     var mountRouterStack = function () {
       routerStack = window.WsRouterStack.mount({
         rid: rid, hidden: pageHidden, t: wsT, warn: noteWarn,
         pin: ConvoScroll.queuePin,
-        prefill: function (prefix) {
-          if (!draftLoaded || draftDetached || cmdSel || !liveMode) return false;
-          editText(0, 0, prefix + (ctext.value ? "\n" : ""));
-          return true;
-        }
+        prefill: prefillPrompt
       });
     };
     onSessionReset(function () { routerStack?.dispose(); routerStack = null; });
