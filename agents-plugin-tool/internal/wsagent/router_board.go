@@ -253,6 +253,17 @@ func (b *boardRoute) run(spec SpawnSpec) TurnResult {
 	if strings.TrimSpace(prompt) == "" {
 		return TurnResult{Status: TurnFailed, Error: "missing whiteboard executor prompt"}
 	}
+	// The spec was built at admission; a lead rotation since then must
+	// stamp its mode onto this launch, never the captured one. Rebuild
+	// so the private executor launches under the lead's current
+	// validated restriction (profile, env, and filtered tool list).
+	if !sameWorkflowRestriction(spec.parentWorkflowMode, appliedWorkflowMode(lead)) {
+		fresh, err := r.boardWorkerSpec(lead)
+		if err != nil {
+			return TurnResult{Status: TurnFailed, Error: "could not launch whiteboard executor"}
+		}
+		spec = fresh
+	}
 	spec.silent.board = b
 	id, receipt, err := r.spawnRouterWorker(spec, prompt, make(chan TurnResult, 1))
 	if err != nil {

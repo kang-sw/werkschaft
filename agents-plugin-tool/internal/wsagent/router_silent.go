@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
@@ -134,6 +135,7 @@ func (r *Runner) routerExploreOwns(callerID, callerKey, leadID string) bool {
 	defer c.mu.Unlock()
 	rec := c.rec
 	return (c.silent.board == nil || c.turn && rec.TurnOpen && rec.Playbook == "whiteboard-executor") &&
+		sameWorkflowRestriction(recordParentWorkflowMode(rec), appliedWorkflowMode(lead)) &&
 		!c.silent.revoked.Load() && !c.closed && !c.parkedOut && !c.isForeign() && !rec.Lead &&
 		rec.silent == c.silent && rec.Backend == c.silent.backend && !rec.handedOff() &&
 		rec.ClosedAt == "" && rec.WSKey == callerKey && rec.ReplyID == callerID &&
@@ -143,6 +145,23 @@ func (r *Runner) routerExploreOwns(callerID, callerKey, leadID string) bool {
 
 func (r *Runner) routerExploreSpec(lead Record) (SpawnSpec, error) {
 	return r.routerWorkerSpec(lead, "explore:small", "Read-only exploration")
+}
+
+// workflowRestrictionID normalizes a workflow mode to the only value a
+// launch restriction can carry: a hiding mode restricts, and every other
+// shape (wsflow, empty, or unknown) is the logical wsflow baseline a
+// legacy unstamped lead reads as.
+func workflowRestrictionID(id wsflowmode.ModeID) wsflowmode.ModeID {
+	if _, ok := parentWorkflowModeSpec(id); ok {
+		return id
+	}
+	return workflowModeDefault()
+}
+
+// sameWorkflowRestriction reports whether two workflow modes restrict a
+// launch identically under the deny-only policy.
+func sameWorkflowRestriction(a, b wsflowmode.ModeID) bool {
+	return workflowRestrictionID(a) == workflowRestrictionID(b)
 }
 
 func (r *Runner) routerWorkerSpec(lead Record, tier, label string) (SpawnSpec, error) {
@@ -176,7 +195,14 @@ func (r *Runner) routerWorkerSpec(lead Record, tier, label string) (SpawnSpec, e
 	return SpawnSpec{
 		silent:  &silentReport{backend: harness, leadID: lead.ReplyID, gen: lead.OpenGen},
 		Profile: profile, Root: lead.Root, Cwd: lead.workDir(), Parent: &caller.Parent,
-		Model: mapping.Model, provider: mapping.Provider, Effort: mapping.Effort,
+		// The lead's validated launch mode (the logical wsflow baseline
+		// for an unpinned legacy lead) is the only restriction this
+		// worker may inherit: deny-only, so a vanilla lead's explorer
+		// and board executor lose the software-workflow tools at
+		// launch (profile, env, discovery, and call alike) while a
+		// wsflow lead keeps the legacy surface verbatim.
+		parentWorkflowMode: appliedWorkflowMode(lead),
+		Model:              mapping.Model, provider: mapping.Provider, Effort: mapping.Effort,
 		Tier: size, TierBundle: bundle.slug, TierBundleTier: bundle.slot,
 		PermissionLevel: PermissionReadOnly, delegatedAuthority: true,
 		spawnerBackend: lead.Backend, rootLeadHarness: lead.Backend,
