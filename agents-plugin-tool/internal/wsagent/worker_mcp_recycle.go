@@ -266,6 +266,203 @@ func (r *Runner) sweepParkedMCP() {
 	}
 }
 
+// deadParkedMCPCandidate is one snapshot of a parked-retained entry whose
+// proven physical tuple may have died: the exact token pointer plus the
+// tuple proven at launch (full post-start tuple, never synthesized from a
+// released virtual holder lookup).
+type deadParkedMCPCandidate struct {
+	id    string
+	tok   *mcpToken
+	tuple shardTuple
+}
+
+// sweepDeadParkedMCP reaps parked-retained MCP entries whose physical
+// shard host is gone. A clean idle stop keeps the entry (and its cached
+// HTTP session and goroutines) alive only because the same physical host
+// may resume it; once that host exits, no later launch can ever reuse the
+// entry, so waiting for one would leak one cached server per idle worker
+// until runner shutdown. This sweep bounds that lifetime by the proven
+// host's liveness instead.
+//
+// It snapshots proven tuples and exact token pointers under Runner.mu,
+// probes each distinct physical host/PID once with opts.Alive outside all
+// locks (snapshot work is bounded by the live in-memory parked entries),
+// and treats only a negative answer as death evidence: a live answer —
+// including a PID another process has since reused — always retains the
+// entry, and the post-start tuple check at the next launch still decides
+// reuse. A nil Alive (bare test harnesses that never defaulted it) skips
+// the sweep entirely. The runner's one periodic park sweep calls this
+// regardless of ParkIdleChildren; there is no per-worker timer.
+//
+// Reaping voids the hosted entry and wipes only the record's MCP fields:
+// the capability maps and the record's Capability are never touched (the
+// capability was already revoked at idle stop, and a concurrently issued
+// replacement must survive), and the conversation stays resident-idle or
+// parked and resumable with a fresh attach on its next launch. Active,
+// starting (provisional/staged), and replaced entries are never touched:
+// every reap revalidates the exact token pointer, its current id mapping,
+// parked state, proven tuple, and absence of a provisional under
+// Runner.mu before voiding.
+func (r *Runner) sweepDeadParkedMCP() {
+	if r.opts.Alive == nil {
+		return
+	}
+	r.mu.Lock()
+	if r.closing {
+		r.mu.Unlock()
+		return
+	}
+	var cands []deadParkedMCPCandidate
+	tuples := map[shardTuple]struct{}{}
+	for id, token := range r.mcpTokenOf {
+		t := r.mcpTokens[token]
+		if t == nil || t.state != mcpAdmitParked || !t.tupleOK || t.tuple.pid <= 0 || t.staged != nil {
+			continue
+		}
+		select {
+		case <-t.void:
+			continue
+		default:
+		}
+		cands = append(cands, deadParkedMCPCandidate{id: id, tok: t, tuple: t.tuple})
+		tuples[t.tuple] = struct{}{}
+	}
+	r.mu.Unlock()
+	if len(cands) == 0 {
+		return
+	}
+	dead := make(map[shardTuple]bool, len(tuples))
+	for tuple := range tuples {
+		if !r.opts.Alive(tuple.pid) {
+			dead[tuple] = true
+		}
+	}
+	if len(dead) == 0 {
+		return
+	}
+	slices.SortFunc(cands, func(a, b deadParkedMCPCandidate) int {
+		return strings.Compare(a.id, b.id)
+	})
+	for _, cand := range cands {
+		if dead[cand.tuple] {
+			r.reapDeadParkedMCP(cand)
+		}
+	}
+}
+
+// parkedMCPEntryCurrentLocked reports whether cand still names the
+// conversation's current parked-retained entry with no provisional launch
+// attached. Caller holds Runner.mu.
+func (r *Runner) parkedMCPEntryCurrentLocked(cand deadParkedMCPCandidate) bool {
+	t := cand.tok
+	if t == nil || t.staged != nil || t.state != mcpAdmitParked || !t.tupleOK || t.tuple != cand.tuple ||
+		r.mcpTokens[t.token] != t || r.mcpTokenOf[cand.id] != t.token {
+		return false
+	}
+	select {
+	case <-t.void:
+		return false
+	default:
+	}
+	return true
+}
+
+// reapDeadParkedMCP dispatches one dead-host candidate to its record
+// owner: a resident conversation's loop, or the parked-out record under
+// the grant rendezvous. A conversation that is neither (closing,
+// unparking, or already gone) is left for the next sweep, never woken.
+func (r *Runner) reapDeadParkedMCP(cand deadParkedMCPCandidate) {
+	r.mu.Lock()
+	c := r.convs[cand.id]
+	parked := r.parked[cand.id]
+	r.mu.Unlock()
+	switch {
+	case c != nil:
+		r.reapDeadParkedMCPResident(c, cand)
+	case parked:
+		r.reapDeadParkedMCPClosed(cand)
+	}
+}
+
+// reapDeadParkedMCPResident serializes the reap through the resident
+// conversation's loop with a nonblocking send: a busy loop simply defers
+// the reap to the next sweep instead of stalling the sweeper behind it.
+// Inside the loop the callback rechecks the loop-owned state (no
+// process, not closed/parked-out/expiring, record still naming the exact
+// entry) before voiding under Runner.mu, then wipes the record through
+// the loop's own update, again only while it still names that entry.
+func (r *Runner) reapDeadParkedMCPResident(c *conv, cand deadParkedMCPCandidate) {
+	if c == nil || c.silent != nil {
+		return
+	}
+	select {
+	case c.reqs <- func() {
+		c.mu.Lock()
+		if c.silent != nil || c.closed || c.parkedOut || c.expiring || c.proc != nil || c.rec.MCPToken != cand.tok.token {
+			c.mu.Unlock()
+			return
+		}
+		c.mu.Unlock()
+		r.mu.Lock()
+		if r.closing || !r.parkedMCPEntryCurrentLocked(cand) {
+			r.mu.Unlock()
+			return
+		}
+		c.mu.Lock()
+		recorded := c.proc == nil && c.rec.MCPToken == cand.tok.token
+		c.mu.Unlock()
+		if !recorded {
+			r.mu.Unlock()
+			return
+		}
+		r.voidMCPLocked(cand.id)
+		r.mu.Unlock()
+		_ = c.update(func(rec *Record) {
+			if rec.MCPToken == cand.tok.token {
+				rec.forgetMCP()
+			}
+		})
+	}:
+	case <-c.done:
+	case <-r.quit:
+	default:
+	}
+}
+
+// reapDeadParkedMCPClosed reaps a parked-out record without waking it.
+// The slot's grantRendezvous serializes with rehydration (unpark waits
+// there after publishing its marker, so a synthetic unparking marker —
+// which could eat a parked mail watch event — is never needed): under
+// the rendezvous, Runner.mu rechecks ownership (still parked, no
+// resident loop, no unparking or expiry transition, record still naming
+// the exact entry), the entry is voided and r.closed updated before
+// Runner.mu drops, and the record persists outside Runner.mu while an
+// unpark snapshot taken afterwards already sees the wiped fields.
+func (r *Runner) reapDeadParkedMCPClosed(cand deadParkedMCPCandidate) {
+	slot := r.permissionSlot(cand.id, wsdashboard.SessionDir(r.opts.Dir, cand.id))
+	slot.grantRendezvous.Lock()
+	defer slot.grantRendezvous.Unlock()
+	r.mu.Lock()
+	if r.closing || !r.parked[cand.id] || r.convs[cand.id] != nil ||
+		r.unparking[cand.id] != nil || r.expiring[cand.id] != nil ||
+		!r.parkedMCPEntryCurrentLocked(cand) {
+		r.mu.Unlock()
+		return
+	}
+	rec, ok := r.closed[cand.id]
+	if !ok || rec.MCPToken != cand.tok.token {
+		r.mu.Unlock()
+		return
+	}
+	r.voidMCPLocked(cand.id)
+	rec.forgetMCP()
+	r.closed[cand.id] = rec
+	r.mu.Unlock()
+	if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, cand.id), rec); err != nil && r.opts.Log != nil {
+		fmt.Fprintf(r.opts.Log, "agent %s: reap dead-host parked MCP record: %v\n", cand.id, err)
+	}
+}
+
 // mcpMarkTargetLocked is the entry start-time marks bind to: the staged
 // provisional while a launch is pending, else the current entry. A parked
 // candidate's cached fields are never overwritten by the next start.

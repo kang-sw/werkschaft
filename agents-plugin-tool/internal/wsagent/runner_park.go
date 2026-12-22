@@ -943,11 +943,16 @@ func (r *Runner) hasOpenChildLocked(id string) bool {
 // sweepParkedExpiry is the runner's one periodic sweep over parked children:
 // those past agent.child_waiting_days are deleted as an awake child's own
 // heartbeat deletes it, and their descendants with them. It reads memory.
+// The same tick also reaps parked-retained MCP entries whose physical
+// shard host is gone (sweepDeadParkedMCP), whether or not idle children
+// park out of memory: the tick itself is unconditional, and the reap is
+// bounded by the live parked MCP entries alone.
 func (r *Runner) sweepParkedExpiry() {
 	r.pruneClosedCache()
 	if !r.startupReady() {
 		return
 	}
+	r.sweepDeadParkedMCP()
 	now := r.opts.Now()
 	expiry := r.childWaitingExpiry()
 	for _, rec := range r.parkedRecords() {
