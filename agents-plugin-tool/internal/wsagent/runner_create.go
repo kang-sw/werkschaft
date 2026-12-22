@@ -56,6 +56,78 @@ func endedError(rec Record) error {
 	return errClosed
 }
 
+// distinctLaunchCwd is the cwd a launch records on its new key: the
+// explicit launch working directory, cleaned, when it is absolute and
+// differs from the key's root. Empty (unknown, fail-open) when the launch
+// shape carries no cwd, when it is not absolute, or when cwd == root by
+// construction (a worktree-only spawn, a same-root lead): no binding is
+// synthesized for those shapes.
+func distinctLaunchCwd(root, cwd string) string {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" || !filepath.IsAbs(cwd) {
+		return ""
+	}
+	cwd = filepath.Clean(cwd)
+	if cwd == filepath.Clean(strings.TrimSpace(root)) {
+		return ""
+	}
+	return cwd
+}
+
+// The launch-cwd mint helpers prefer a store's optional WithCwd form
+// (runner.go) per launch and fall back to the plain mint/ensure otherwise.
+// They never mutate shared store state to carry the cwd.
+func mintKeyWithLaunchCwd(ks KeyStore, root, cwd string) (string, error) {
+	if withCwd, ok := ks.(MintCwdKeyStore); ok {
+		return withCwd.MintWithCwd(root, cwd)
+	}
+	return ks.Mint(root)
+}
+
+func mintChildKeyWithLaunchCwd(ks ChildKeyStore, root, parentKey, cwd string) (string, error) {
+	if withCwd, ok := ks.(ChildMintCwdKeyStore); ok {
+		return withCwd.MintChildWithCwd(root, parentKey, cwd)
+	}
+	return ks.MintChild(root, parentKey)
+}
+
+func mintPlaybookChildWithLaunchCwd(ks PlaybookChildKeyStore, root, parentKey, role, cwd string) (string, PlaybookCredential, error) {
+	if withCwd, ok := ks.(PlaybookMintCwdKeyStore); ok {
+		return withCwd.MintPlaybookChildWithCwd(root, parentKey, role, cwd)
+	}
+	return ks.MintPlaybookChild(root, parentKey, role)
+}
+
+func mintBoardSidecarChildWithLaunchCwd(ks interface {
+	MintBoardSidecarChild(root, parentKey string) (string, PlaybookCredential, error)
+}, root, parentKey, cwd string) (string, PlaybookCredential, error) {
+	if withCwd, ok := ks.(PlaybookMintCwdKeyStore); ok {
+		return withCwd.MintBoardSidecarChildWithCwd(root, parentKey, cwd)
+	}
+	return ks.MintBoardSidecarChild(root, parentKey)
+}
+
+func mintLeadWithLaunchCwd(ks LeadKeyStore, root, cwd string) (string, error) {
+	if withCwd, ok := ks.(LeadMintCwdKeyStore); ok {
+		return withCwd.MintLeadWithCwd(root, cwd)
+	}
+	return ks.MintLead(root)
+}
+
+func ensureLeadWithLaunchCwd(ks LeadKeyStore, root, key, cwd string) error {
+	if withCwd, ok := ks.(LeadMintCwdKeyStore); ok {
+		return withCwd.EnsureLeadWithCwd(root, key, cwd)
+	}
+	return ks.EnsureLead(root, key)
+}
+
+func mintCompanionLeadWithLaunchCwd(ks CompanionLeadKeyStore, root, role, cwd string) (string, error) {
+	if withCwd, ok := ks.(CompanionMintCwdKeyStore); ok {
+		return withCwd.MintCompanionLeadWithCwd(root, role, cwd)
+	}
+	return ks.MintCompanionLead(root, role)
+}
+
 // LeadOptions are a lead conversation's spawn choices; an empty one takes
 // the profile's value (the harness default when it has none), except for
 // an exact direct Work binding.
@@ -390,7 +462,11 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 				root = gitRoot
 			}
 		}
-		if key, err = cks.MintCompanionLead(root, lead.CompanionRole); err != nil {
+		launchCwd := ""
+		if lead.CompanionRole == CompanionRoleMiniAssistant {
+			launchCwd = distinctLaunchCwd(root, lead.miniCwd)
+		}
+		if key, err = mintCompanionLeadWithLaunchCwd(cks, root, lead.CompanionRole, launchCwd); err != nil {
 			return State{}, fmt.Errorf("mint the companion session key: %w", err)
 		}
 	} else if lead != nil {
@@ -403,11 +479,11 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if lead.migrationSeed != nil && lead.migrationSeed.preallocatedKey != "" {
 			key = lead.migrationSeed.preallocatedKey
 			if lead.migrationSeed.ensureLead {
-				if err := r.opts.LeadKeys.EnsureLead(root, key); err != nil {
+				if err := ensureLeadWithLaunchCwd(r.opts.LeadKeys, root, key, ""); err != nil {
 					return State{}, fmt.Errorf("ensure the lead session key: %w", err)
 				}
 			}
-		} else if key, err = r.opts.LeadKeys.MintLead(root); err != nil {
+		} else if key, err = mintLeadWithLaunchCwd(r.opts.LeadKeys, root, ""); err != nil {
 			return State{}, fmt.Errorf("mint the lead session key: %w", err)
 		}
 	} else if spawn != nil && spawn.silent != nil {
@@ -424,6 +500,10 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			route.bound.Store(true)
 		}
 	} else {
+		launchCwd := ""
+		if spawn != nil {
+			launchCwd = distinctLaunchCwd(root, spawn.Cwd)
+		}
 		if spawn != nil && spawn.inlinePlaybook != nil {
 			child, ok := r.opts.Keys.(PlaybookChildKeyStore)
 			if !ok {
@@ -439,15 +519,15 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 					spawn.PermissionLevel != PermissionReadOnly {
 					return State{}, badRequest("private whiteboard executor admission unavailable")
 				}
-				key, credential, err = private.MintBoardSidecarChild(root, spawn.policyKey)
+				key, credential, err = mintBoardSidecarChildWithLaunchCwd(private, root, spawn.policyKey, launchCwd)
 			} else {
-				key, credential, err = child.MintPlaybookChild(root, spawn.policyKey, spawn.inlinePlaybook.Role)
+				key, credential, err = mintPlaybookChildWithLaunchCwd(child, root, spawn.policyKey, spawn.inlinePlaybook.Role, launchCwd)
 			}
 			playbookCredential = &credential
 		} else if child, ok := r.opts.Keys.(ChildKeyStore); ok && spawn != nil && spawn.policyKey != "" {
-			key, err = child.MintChild(root, spawn.policyKey)
+			key, err = mintChildKeyWithLaunchCwd(child, root, spawn.policyKey, launchCwd)
 		} else {
-			key, err = r.opts.Keys.Mint(root)
+			key, err = mintKeyWithLaunchCwd(r.opts.Keys, root, launchCwd)
 		}
 		if err != nil {
 			return State{}, fmt.Errorf("mint ws session key: %w", err)

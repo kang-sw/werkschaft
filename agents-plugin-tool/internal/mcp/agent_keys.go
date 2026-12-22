@@ -49,6 +49,12 @@ func (a *AgentKeyStore) Mint(root string) (string, error) {
 	return a.store.mint(root, roleDelegate, "")
 }
 
+// MintWithCwd is Mint recording the launch working directory cwd on the
+// new key. An empty or non-absolute cwd records nothing (unknown).
+func (a *AgentKeyStore) MintWithCwd(root, cwd string) (string, error) {
+	return a.store.mintCwd(root, roleDelegate, "", cwd)
+}
+
 // MintChild creates a new agent key rooted at root that inherits
 // session-scope overrides (review_phase, the sage knobs) from parentKey, the
 // ws key of the lead or worker that spawned it. The key stays parentless for
@@ -57,8 +63,22 @@ func (a *AgentKeyStore) MintChild(root, parentKey string) (string, error) {
 	return a.store.mintWithPolicyParent(root, roleDelegate, "", parentKey)
 }
 
+// MintChildWithCwd is MintChild recording the launch working directory.
+func (a *AgentKeyStore) MintChildWithCwd(root, parentKey, cwd string) (string, error) {
+	return a.store.mintWithPolicyParentCwd(root, roleDelegate, "", parentKey, cwd)
+}
+
 // MintPlaybookChild grants the playbook role only to children of lead-scoped keys.
 func (a *AgentKeyStore) MintPlaybookChild(root, parentKey, role string) (string, wsagent.PlaybookCredential, error) {
+	return a.mintPlaybookChild(root, parentKey, role, "")
+}
+
+// MintPlaybookChildWithCwd is MintPlaybookChild recording the launch cwd.
+func (a *AgentKeyStore) MintPlaybookChildWithCwd(root, parentKey, role, cwd string) (string, wsagent.PlaybookCredential, error) {
+	return a.mintPlaybookChild(root, parentKey, role, cwd)
+}
+
+func (a *AgentKeyStore) mintPlaybookChild(root, parentKey, role, cwd string) (string, wsagent.PlaybookCredential, error) {
 	parent, ok := a.store.lookup(parentKey)
 	if !ok {
 		return "", wsagent.PlaybookCredential{}, fmt.Errorf("unknown spawning session key")
@@ -72,18 +92,28 @@ func (a *AgentKeyStore) MintPlaybookChild(root, parentKey, role string) (string,
 			credentialParent = parentKey
 		}
 	}
-	key, err := a.store.mintWithPolicyParent(root, toolRole(credential.Scope), credentialParent, parentKey)
+	key, err := a.store.mintWithPolicyParentCwd(root, toolRole(credential.Scope), credentialParent, parentKey, cwd)
 	return key, credential, err
 }
 
 // MintBoardSidecarChild publishes a worker key only after its private
 // marker is in place. The subsequent Admit still has to bind the lead.
 func (a *AgentKeyStore) MintBoardSidecarChild(root, parentKey string) (string, wsagent.PlaybookCredential, error) {
+	return a.mintBoardSidecarChild(root, parentKey, "")
+}
+
+// MintBoardSidecarChildWithCwd is MintBoardSidecarChild recording the
+// launch working directory.
+func (a *AgentKeyStore) MintBoardSidecarChildWithCwd(root, parentKey, cwd string) (string, wsagent.PlaybookCredential, error) {
+	return a.mintBoardSidecarChild(root, parentKey, cwd)
+}
+
+func (a *AgentKeyStore) mintBoardSidecarChild(root, parentKey, cwd string) (string, wsagent.PlaybookCredential, error) {
 	parent, ok := a.store.lookup(parentKey)
 	if !ok || !parent.isTopLevelLead() || parent.companionRole != "" {
 		return "", wsagent.PlaybookCredential{}, fmt.Errorf("whiteboard executor requires a top-level lead")
 	}
-	key, err := a.store.mintSession(root, roleLead, parentKey, parentKey, "", parentKey)
+	key, err := a.store.mintSessionCwd(root, roleLead, parentKey, parentKey, "", parentKey, cwd)
 	if err != nil {
 		return "", wsagent.PlaybookCredential{}, fmt.Errorf("could not mint private whiteboard executor")
 	}
@@ -94,12 +124,18 @@ func (a *AgentKeyStore) MintBoardSidecarChild(root, parentKey string) (string, w
 // key. The conversation's record owns that identity even if the caller's key
 // was pruned as well.
 func (a *AgentKeyStore) EnsurePlaybookChild(root, key string, credential wsagent.PlaybookCredential) error {
+	return a.EnsurePlaybookChildWithCwd(root, key, credential, "")
+}
+
+// EnsurePlaybookChildWithCwd is EnsurePlaybookChild recording cwd when the
+// key is (re)created, or backfilling it when the record has none yet.
+func (a *AgentKeyStore) EnsurePlaybookChildWithCwd(root, key string, credential wsagent.PlaybookCredential, cwd string) error {
 	scope := toolRole(credential.Scope)
 	if !sessionKeyFilenamePattern.MatchString(credential.SpawnerKey) || credential.SpawnerKey == key ||
 		(scope != roleDelegate && !(credential.Parented && (scope == roleLead || scope == roleLeaf))) {
 		return fmt.Errorf("invalid inline playbook credential")
 	}
-	return a.ensure(root, key, scope, "", &credential)
+	return a.ensureWithCwd(root, key, scope, "", &credential, cwd)
 }
 
 // MintLead creates a parent-less lead key at root's canonical setup root (its
@@ -110,11 +146,22 @@ func (a *AgentKeyStore) EnsurePlaybookChild(root, key string, credential wsagent
 // never written into the dashboard registry, which records only its
 // reply-id.
 func (a *AgentKeyStore) MintLead(root string) (string, error) {
+	return a.mintLead(root, "")
+}
+
+// MintLeadWithCwd is MintLead recording the launch working directory cwd.
+// root is canonicalized exactly as MintLead does; cwd is recorded as given
+// (cleaned, empty unless absolute), never canonicalized to the root.
+func (a *AgentKeyStore) MintLeadWithCwd(root, cwd string) (string, error) {
+	return a.mintLead(root, cwd)
+}
+
+func (a *AgentKeyStore) mintLead(root, cwd string) (string, error) {
 	canonical, err := canonicalSetupRoot(wsgit.ExecRunner{}, root)
 	if err != nil {
 		return "", err
 	}
-	return a.store.mint(canonical, roleLead, "")
+	return a.store.mintCwd(canonical, roleLead, "", cwd)
 }
 
 // Ensure keeps key usable for root: an existing record (in sessions.db, or
@@ -123,6 +170,13 @@ func (a *AgentKeyStore) MintLead(root string) (string, error) {
 // rooted elsewhere or of another scope is an error.
 func (a *AgentKeyStore) Ensure(root, key string) error {
 	return a.ensure(root, key, roleDelegate, "", nil)
+}
+
+// EnsureWithCwd is Ensure recording cwd when the key is (re)created, or
+// backfilling it when the existing record has none yet. An existing
+// recorded cwd is never overwritten.
+func (a *AgentKeyStore) EnsureWithCwd(root, key, cwd string) error {
+	return a.ensureWithCwd(root, key, roleDelegate, "", nil, cwd)
 }
 
 // LeadRoot is root's canonical setup root, the root MintLead records: its git
@@ -138,11 +192,25 @@ func (a *AgentKeyStore) EnsureLead(canonical, key string) error {
 	return a.ensure(canonical, key, roleLead, "", nil)
 }
 
+// EnsureLeadWithCwd is EnsureLead recording cwd as EnsureWithCwd does.
+func (a *AgentKeyStore) EnsureLeadWithCwd(canonical, key, cwd string) error {
+	return a.ensureWithCwd(canonical, key, roleLead, "", nil, cwd)
+}
+
 // MintCompanionLead creates a parent-less lead key carrying a companion
 // capability marker ("companion-body" or "companion-work"). Unlike MintLead,
 // root may be any directory (the daemon state directory or a workspace root);
 // when root is inside a git worktree it normalizes to its canonical git root.
 func (a *AgentKeyStore) MintCompanionLead(root, role string) (string, error) {
+	return a.mintCompanionLead(root, role, "")
+}
+
+// MintCompanionLeadWithCwd is MintCompanionLead recording the launch cwd.
+func (a *AgentKeyStore) MintCompanionLeadWithCwd(root, role, cwd string) (string, error) {
+	return a.mintCompanionLead(root, role, cwd)
+}
+
+func (a *AgentKeyStore) mintCompanionLead(root, role, cwd string) (string, error) {
 	if role != CompanionRoleBody && role != CompanionRoleWork && role != CompanionRoleRigStudio && role != wsagent.CompanionRoleMiniAssistant {
 		return "", fmt.Errorf("invalid companion role %q", role)
 	}
@@ -152,11 +220,21 @@ func (a *AgentKeyStore) MintCompanionLead(root, role string) (string, error) {
 			canonical = gitRoot
 		}
 	}
-	return a.store.mintWithCompanionRole(canonical, roleLead, "", "", role)
+	return a.store.mintWithCompanionRoleCwd(canonical, roleLead, "", "", role, cwd)
 }
 
 // EnsureCompanionLead keeps a companion session key usable with its marker.
 func (a *AgentKeyStore) EnsureCompanionLead(canonical, key, role string) error {
+	return a.ensureCompanionLead(canonical, key, role, "")
+}
+
+// EnsureCompanionLeadWithCwd is EnsureCompanionLead recording cwd as
+// EnsureWithCwd does.
+func (a *AgentKeyStore) EnsureCompanionLeadWithCwd(canonical, key, role, cwd string) error {
+	return a.ensureCompanionLead(canonical, key, role, cwd)
+}
+
+func (a *AgentKeyStore) ensureCompanionLead(canonical, key, role, cwd string) error {
 	if role != CompanionRoleBody && role != CompanionRoleWork && role != CompanionRoleRigStudio && role != wsagent.CompanionRoleMiniAssistant {
 		return fmt.Errorf("invalid companion role %q", role)
 	}
@@ -165,7 +243,7 @@ func (a *AgentKeyStore) EnsureCompanionLead(canonical, key, role string) error {
 			canonical = root
 		}
 	}
-	return a.ensure(canonical, key, roleLead, role, nil)
+	return a.ensureWithCwd(canonical, key, roleLead, role, nil, cwd)
 }
 
 // LeadSession finds the parent-less lead key rooted at root whose reply-id
@@ -241,6 +319,10 @@ func (a *AgentKeyStore) readAgendaForCopy(d sessionDirs, sourceKey string) (sess
 }
 
 func (a *AgentKeyStore) ensure(root, key string, scope toolRole, companionRole string, credential *wsagent.PlaybookCredential) error {
+	return a.ensureWithCwd(root, key, scope, companionRole, credential, "")
+}
+
+func (a *AgentKeyStore) ensureWithCwd(root, key string, scope toolRole, companionRole string, credential *wsagent.PlaybookCredential, cwd string) error {
 	if a == nil || a.store == nil {
 		return errors.New("agent key store is nil")
 	}
@@ -262,7 +344,7 @@ func (a *AgentKeyStore) ensure(root, key string, scope toolRole, companionRole s
 	// errSessionNotFound; unreadable or storage errors must never trigger claim.
 	record, err := a.store.loadRecordWithBoard(d, key, partKey, nil, nil)
 	if err == nil {
-		return a.verifyAndTouchEnsured(d, key, record, root, scope, parent, policyParent, companionRole)
+		return a.verifyAndTouchEnsured(d, key, record, root, scope, parent, policyParent, companionRole, cwd)
 	}
 	if err != errSessionNotFound {
 		return err
@@ -273,6 +355,7 @@ func (a *AgentKeyStore) ensure(root, key string, scope toolRole, companionRole s
 		Scope:         string(scope),
 		Parent:        parent,
 		CompanionRole: companionRole,
+		HarnessCwd:    storedHarnessCwd(cwd),
 	})
 	if err != nil {
 		return err
@@ -285,7 +368,7 @@ func (a *AgentKeyStore) ensure(root, key string, scope toolRole, companionRole s
 		// A concurrent ensure may have claimed the same key after our miss.
 		record, rerr := a.store.loadRecordWithBoard(d, key, partKey, nil, nil)
 		if rerr == nil {
-			return a.verifyAndTouchEnsured(d, key, record, root, scope, parent, policyParent, companionRole)
+			return a.verifyAndTouchEnsured(d, key, record, root, scope, parent, policyParent, companionRole, cwd)
 		}
 		if rerr != errSessionNotFound {
 			return fmt.Errorf("session key record exists but is unreadable: %w", rerr)
@@ -302,7 +385,7 @@ func (a *AgentKeyStore) verifyAndTouchEnsured(
 	record sessionRecord,
 	root string,
 	scope toolRole,
-	parent, policyParent, companionRole string,
+	parent, policyParent, companionRole, cwd string,
 ) error {
 	matches := record.Scope == string(scope) && record.Parent == parent
 	if matches && policyParent != "" {
@@ -311,6 +394,23 @@ func (a *AgentKeyStore) verifyAndTouchEnsured(
 	}
 	if record.Root != root || !matches || record.CompanionRole != companionRole {
 		return fmt.Errorf("session key record is not this conversation's (root %s, scope %s)", record.Root, record.Scope)
+	}
+	// Restore backfills a launch cwd the record never recorded (a key
+	// minted before cwd plumbing, or re-created after pruning on the
+	// companion path above); an already-recorded cwd is never overwritten,
+	// and a login-recorded harness cwd is left to recordHarnessSession.
+	if record.HarnessCwd == "" {
+		if recorded := storedHarnessCwd(cwd); recorded != "" {
+			if err := a.store.mutateRecord(key, partKey, func(r *sessionRecord) error {
+				if r.HarnessCwd != "" {
+					return errRecordUnchanged
+				}
+				r.HarnessCwd = recorded
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
 	}
 	a.store.touch(d, key)
 	a.store.rememberCompanionRole(key, companionRole)
