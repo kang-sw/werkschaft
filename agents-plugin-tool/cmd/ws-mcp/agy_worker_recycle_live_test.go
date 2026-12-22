@@ -1,0 +1,1726 @@
+//go:build timing
+
+package main
+
+// Mandatory live regression for ticket 261223 (decision 6660): a real
+// persistent AGY worker, driven through the real wsagent runner and the
+// real dashboard /mcp route, must survive a clean idle stop on the same
+// physical shard PID with its MCP bearer token, live HTTP session and
+// single-hash alias intact, while the old capability is revoked and a
+// fresh one is forwarded by the already-cached MCP server.
+//
+// The same scenario driver also runs offline against a fake physical
+// `agy acp` command (TestAgyWorkerRecycleFakePhysicalRehearsal) so the
+// whole fixture can be rehearsed without touching any live account slot.
+//
+// Tool choice note: the scenario tool is fs.write, not fs.read. Direct
+// fs.read is only exposed to a worker connection when native reads are
+// removed or the backend declares ExecReadTools
+// (internal/mcp/server_exec_cutover.go fsReadDirectForRole); the AGY
+// registration declares neither, so a workdir-write AGY worker is not
+// offered fs.read over MCP. fs.write is offered (FileWriteTools) and
+// proves the same alias/transport contract with a deterministic effect.
+//
+// Synthetic probe requests made by this test go directly to the daemon
+// base URL, never through the counting proxy, so they are never counted
+// as model (physical agy) MCP calls.
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/acpshard"
+	"github.com/kang-sw/devenv/internal/mcp"
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+// Live opt-in gates are captured at package initialization, before any
+// TestMain environment scrubbing (mirrors pi_mixed_reload_test.go).
+var (
+	recycleLiveAgyGate   = strings.TrimSpace(os.Getenv("WS_ACP_SHARD_LIVE_AGY"))
+	recycleLiveSlotGate  = strings.TrimSpace(os.Getenv("WS_ACP_SHARD_LIVE_SLOT"))
+	recycleLiveLeadsGate = strings.TrimSpace(os.Getenv("WS_ACP_SHARD_LIVE_LEADS"))
+)
+
+const (
+	recycleLiveEnvAgy   = "WS_ACP_SHARD_LIVE_AGY"
+	recycleLiveEnvSlot  = "WS_ACP_SHARD_LIVE_SLOT"
+	recycleLiveEnvLeads = "WS_ACP_SHARD_LIVE_LEADS"
+	recycleScenarioTool = "fs.write"
+)
+
+// ---------------------------------------------------------------------------
+// Wire observers (adapted from internal/acpshard live_test.go helpers,
+// which are test-only to that package).
+// ---------------------------------------------------------------------------
+
+type recycleMCPServerRef struct {
+	name string
+	url  string
+}
+
+type recycleMCPCallRef struct {
+	serverName string
+	toolName   string
+}
+
+type recycleWireEvent struct {
+	method      string
+	sessionID   string
+	mcpServers  []recycleMCPServerRef
+	serverNames []string
+	mcpCalls    []recycleMCPCallRef
+	toolNames   []string
+	text        string
+	at          time.Time
+}
+
+type recycleWireObserver struct {
+	mu       sync.Mutex
+	outbound []recycleWireEvent
+	inbound  []recycleWireEvent
+}
+
+func (o *recycleWireObserver) record(outbound bool, line []byte) {
+	ev, ok := parseRecycleWireEvent(line)
+	if !ok {
+		return
+	}
+	ev.at = time.Now()
+	o.mu.Lock()
+	if outbound {
+		o.outbound = append(o.outbound, ev)
+	} else {
+		o.inbound = append(o.inbound, ev)
+	}
+	o.mu.Unlock()
+}
+
+func (o *recycleWireObserver) snapshot() ([]recycleWireEvent, []recycleWireEvent) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.outbound), slices.Clone(o.inbound)
+}
+
+func (o *recycleWireObserver) offsets() (outbound, inbound int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.outbound), len(o.inbound)
+}
+
+func recycleBlobMCPCall(raw json.RawMessage) (string, string) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return "", ""
+	}
+	var blob struct {
+		ServerName string `json:"ServerName"`
+		ToolName   string `json:"ToolName"`
+	}
+	if json.Unmarshal(raw, &blob) != nil {
+		return "", ""
+	}
+	return blob.ServerName, blob.ToolName
+}
+
+func parseRecycleWireEvent(line []byte) (recycleWireEvent, bool) {
+	var msg struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if json.Unmarshal(line, &msg) != nil || msg.Method == "" {
+		return recycleWireEvent{}, false
+	}
+	var params struct {
+		SessionID  string `json:"sessionId"`
+		MCPServers []struct {
+			Name string `json:"name"`
+			URL  string `json:"url"`
+		} `json:"mcpServers"`
+		ToolCall *struct {
+			Name     string          `json:"name"`
+			Title    string          `json:"title"`
+			Args     json.RawMessage `json:"args"`
+			RawInput json.RawMessage `json:"rawInput"`
+		} `json:"toolCall"`
+		Update *struct {
+			Name     string          `json:"name"`
+			Title    string          `json:"title"`
+			Args     json.RawMessage `json:"args"`
+			RawInput json.RawMessage `json:"rawInput"`
+			Content  *struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"update"`
+	}
+	_ = json.Unmarshal(msg.Params, &params)
+	ev := recycleWireEvent{method: msg.Method, sessionID: params.SessionID}
+	for _, s := range params.MCPServers {
+		ev.mcpServers = append(ev.mcpServers, recycleMCPServerRef{name: s.Name, url: s.URL})
+	}
+	addBlob := func(raw json.RawMessage) {
+		serverName, toolName := recycleBlobMCPCall(raw)
+		if serverName != "" {
+			ev.serverNames = append(ev.serverNames, serverName)
+		}
+		if serverName != "" || toolName != "" {
+			ev.mcpCalls = append(ev.mcpCalls, recycleMCPCallRef{serverName: serverName, toolName: toolName})
+		}
+	}
+	addName := func(name, title string) {
+		switch {
+		case name != "":
+			ev.toolNames = append(ev.toolNames, name)
+		case strings.HasPrefix(title, "mcp_"):
+			ev.toolNames = append(ev.toolNames, title)
+		}
+	}
+	if params.ToolCall != nil {
+		addBlob(params.ToolCall.Args)
+		addBlob(params.ToolCall.RawInput)
+		addName(params.ToolCall.Name, params.ToolCall.Title)
+	}
+	if params.Update != nil {
+		addBlob(params.Update.Args)
+		addBlob(params.Update.RawInput)
+		addName(params.Update.Name, params.Update.Title)
+		if params.Update.Content != nil {
+			ev.text = params.Update.Content.Text
+		}
+	}
+	return ev, true
+}
+
+type recycleLineSplitter struct {
+	buf []byte
+}
+
+func (s *recycleLineSplitter) feed(p []byte, emit func([]byte)) {
+	s.buf = append(s.buf, p...)
+	for {
+		i := bytes.IndexByte(s.buf, '\n')
+		if i < 0 {
+			return
+		}
+		line := bytes.TrimRight(s.buf[:i], "\r")
+		s.buf = s.buf[i+1:]
+		emit(line)
+	}
+}
+
+// recycleObservedStarter wraps the native starter so the test observes the
+// actual physical process wire (outbound: what agy receives with rewritten
+// mcpServers names; inbound: what agy emits) and records every physical
+// start PID. The recycle contract requires exactly one start.
+type recycleObservedStarter struct {
+	inner wsholdergo.Starter
+	obs   *recycleWireObserver
+
+	mu   sync.Mutex
+	pids []int
+}
+
+func (s *recycleObservedStarter) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (wsholdergo.Process, error) {
+	proc, err := s.inner.Start(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.pids = append(s.pids, proc.PID())
+	s.mu.Unlock()
+	return &recycleObservedProcess{proc: proc, obs: s.obs}, nil
+}
+
+func (s *recycleObservedStarter) starts() []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.pids)
+}
+
+type recycleObservedProcess struct {
+	proc wsholdergo.Process
+	obs  *recycleWireObserver
+
+	stdinOnce  sync.Once
+	stdin      io.WriteCloser
+	stdoutOnce sync.Once
+	stdout     io.ReadCloser
+}
+
+func (p *recycleObservedProcess) PID() int { return p.proc.PID() }
+
+func (p *recycleObservedProcess) Stdin() io.WriteCloser {
+	p.stdinOnce.Do(func() {
+		p.stdin = &recycleObservedWriter{WriteCloser: p.proc.Stdin(), obs: p.obs}
+	})
+	return p.stdin
+}
+
+func (p *recycleObservedProcess) Stdout() io.ReadCloser {
+	p.stdoutOnce.Do(func() {
+		p.stdout = &recycleObservedReader{ReadCloser: p.proc.Stdout(), obs: p.obs}
+	})
+	return p.stdout
+}
+
+func (p *recycleObservedProcess) Stderr() io.ReadCloser { return p.proc.Stderr() }
+func (p *recycleObservedProcess) Wait() wsholdergo.ExitStatus {
+	return p.proc.Wait()
+}
+func (p *recycleObservedProcess) SignalTree(signal string) error {
+	return p.proc.SignalTree(signal)
+}
+func (p *recycleObservedProcess) Close() error { return p.proc.Close() }
+
+// The observed writer/reader never flush their splitters on Close: the
+// wire is newline framed, so only complete lines are evidence.
+type recycleObservedWriter struct {
+	io.WriteCloser
+	obs   *recycleWireObserver
+	split recycleLineSplitter
+}
+
+func (w *recycleObservedWriter) Write(p []byte) (int, error) {
+	n, err := w.WriteCloser.Write(p)
+	if n > 0 {
+		w.split.feed(p[:n], func(line []byte) { w.obs.record(true, line) })
+	}
+	return n, err
+}
+
+type recycleObservedReader struct {
+	io.ReadCloser
+	obs   *recycleWireObserver
+	split recycleLineSplitter
+}
+
+func (r *recycleObservedReader) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if n > 0 {
+		r.split.feed(p[:n], func(line []byte) { r.obs.record(false, line) })
+	}
+	return n, err
+}
+
+// ---------------------------------------------------------------------------
+// Alias expectations (independent recomputation, mirrors
+// internal/acpshard expectedLiveMCPServerName).
+// ---------------------------------------------------------------------------
+
+func expectedRecycleAlias(replyID string) string {
+	sum := sha256.Sum256([]byte("ws-acp-mcp-alias-v1:" + replyID))
+	return "ws_" + hex.EncodeToString(sum[:4])
+}
+
+// recycleInboundAliasErr mirrors liveInboundAliasErr adapted to the
+// scenario tool: every ServerName on the physical wire for sid must be
+// the exact alias, and a paired {alias, recycleScenarioTool} call (or the
+// mcp_<alias>_<tool> tool name) must be observed in this slice.
+func recycleInboundAliasErr(events []recycleWireEvent, sid, wantAlias string) error {
+	seen := false
+	wantTool := "mcp_" + wantAlias + "_" + recycleScenarioTool
+	wantSanitized := "mcp_" + wantAlias + "_fs_write"
+	for _, ev := range events {
+		if ev.sessionID != sid {
+			continue
+		}
+		for _, name := range ev.serverNames {
+			if name != wantAlias {
+				return fmt.Errorf("physical inbound ServerName = %q, want exact alias %q (method=%s)", name, wantAlias, ev.method)
+			}
+		}
+		for _, call := range ev.mcpCalls {
+			if call.serverName != "" && call.serverName != wantAlias {
+				return fmt.Errorf("physical inbound ServerName = %q, want exact alias %q (method=%s)", call.serverName, wantAlias, ev.method)
+			}
+			if call.serverName == wantAlias && (call.toolName == recycleScenarioTool || call.toolName == "fs_write") {
+				seen = true
+			}
+		}
+		for _, name := range ev.toolNames {
+			if name == wantTool || name == wantSanitized {
+				seen = true
+			}
+			if strings.HasPrefix(name, "mcp_") && !strings.HasPrefix(name, "mcp_"+wantAlias+"_") {
+				return fmt.Errorf("physical inbound tool name = %q, want mcp_<alias>_* form (method=%s)", name, ev.method)
+			}
+		}
+	}
+	if !seen {
+		return fmt.Errorf("no physical inbound %s alias usage observed for session (want ServerName %q with ToolName %s or tool %q)", recycleScenarioTool, wantAlias, recycleScenarioTool, wantTool)
+	}
+	return nil
+}
+
+// recycleCanonicalErr mirrors canonicalChildSideErr: on the child
+// (virtual) side every ServerName must be the canonical "ws", the
+// physical alias must not leak into any tool name, and a paired
+// {ws, recycleScenarioTool} call must be observed.
+func recycleCanonicalErr(events []recycleWireEvent, wantAlias string) error {
+	seen := false
+	for _, ev := range events {
+		for _, name := range ev.serverNames {
+			if name != "ws" {
+				return fmt.Errorf("child observed ServerName %q, want canonical \"ws\" (physical alias %q must not leak child-side)", name, wantAlias)
+			}
+		}
+		for _, call := range ev.mcpCalls {
+			if call.serverName == "ws" && (call.toolName == recycleScenarioTool || call.toolName == "fs_write") {
+				seen = true
+			}
+		}
+		for _, name := range ev.toolNames {
+			if strings.Contains(name, wantAlias) {
+				return fmt.Errorf("child observed tool name %q containing physical alias %q, want canonical mcp_ws_*", name, wantAlias)
+			}
+			if strings.HasPrefix(name, "mcp_") && !strings.HasPrefix(name, "mcp_ws_") {
+				return fmt.Errorf("child observed non-canonical tool name %q, want mcp_ws_*", name)
+			}
+			if name == "mcp_ws_"+recycleScenarioTool || name == "mcp_ws_fs_write" {
+				seen = true
+			}
+		}
+	}
+	if !seen {
+		return fmt.Errorf("no canonical %s evidence observed child-side (want ServerName \"ws\" with ToolName %s)", recycleScenarioTool, recycleScenarioTool)
+	}
+	return nil
+}
+
+func countRecycleMethod(events []recycleWireEvent, method string) int {
+	n := 0
+	for _, ev := range events {
+		if ev.method == method {
+			n++
+		}
+	}
+	return n
+}
+
+func recycleTextSince(events []recycleWireEvent, from int, needle string) bool {
+	if from < 0 {
+		from = 0
+	}
+	if from > len(events) {
+		return false
+	}
+	for _, ev := range events[from:] {
+		if strings.Contains(ev.text, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func recycleSessionID(events []recycleWireEvent) string {
+	for _, ev := range events {
+		if ev.sessionID != "" {
+			return ev.sessionID
+		}
+	}
+	return ""
+}
+
+// assertRecycleOutboundAlias proves one physical session/new|resume wire
+// event registered epURL under exactly wantAlias.
+func assertRecycleOutboundAlias(t *testing.T, events []recycleWireEvent, method, epURL, wantAlias string) {
+	t.Helper()
+	found := false
+	for _, ev := range events {
+		if ev.method != method {
+			continue
+		}
+		for _, srv := range ev.mcpServers {
+			if srv.url != epURL {
+				continue
+			}
+			if srv.name != wantAlias {
+				t.Fatalf("physical %s wire registered endpoint as %q, want exact derived alias %q", method, srv.name, wantAlias)
+			}
+			found = true
+			t.Logf("alias evidence outbound method=%s alias=%s endpoint_match=true", method, wantAlias)
+		}
+	}
+	if !found {
+		t.Fatalf("no physical %s wire event registered the endpoint (want exact alias %q)", method, wantAlias)
+	}
+}
+
+func randRecycleHex(t *testing.T, n int) string {
+	t.Helper()
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		t.Fatalf("rand: %v", err)
+	}
+	return hex.EncodeToString(buf)
+}
+
+// ---------------------------------------------------------------------------
+// In-process HolderHost adapter over a real acpshard.Host. It satisfies
+// wsagent.HolderHost + wsholder.ShardHost + the runner's shard identity
+// reader, so the runner takes the genuine shard launch/recycle paths
+// against the real physical process. Only the holder transport is local;
+// the runner, acpshard router and physical agy process are all real.
+// ---------------------------------------------------------------------------
+
+type recycleLockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *recycleLockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *recycleLockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+type recycleChild struct {
+	id     string
+	key    wsholder.ShardKey
+	proc   wsholdergo.Process
+	stdin  io.WriteCloser
+	pid    int
+	seq    atomic.Uint64
+	mu     sync.Mutex
+	state  string
+	exit   *int
+	done   chan struct{}
+	exitOK bool
+	stopOK bool
+}
+
+func (c *recycleChild) status() wsholder.ChildStatus {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	st := wsholder.ChildStatus{State: c.state, PID: c.pid}
+	if c.exit != nil {
+		code := *c.exit
+		st.ExitCode = &code
+	}
+	return st
+}
+
+type recycleShardHolders struct {
+	host    wsholdergo.ShardStarter
+	virtObs *recycleWireObserver
+	coreGen string
+
+	mu       sync.Mutex
+	sinks    []wsholder.Sink
+	children map[string]*recycleChild
+	sessions map[string]json.RawMessage
+	buckets  map[string]string
+	counter  atomic.Int64
+}
+
+func newRecycleShardHolders(t *testing.T, starter wsholdergo.Starter, neutralDir string, virtObs *recycleWireObserver, diag *recycleLockedBuffer) *recycleShardHolders {
+	t.Helper()
+	if err := os.MkdirAll(neutralDir, 0o755); err != nil {
+		t.Fatalf("mkdir shard neutral dir: %v", err)
+	}
+	host := acpshard.New(starter, neutralDir, diag)
+	host.SetDrain(func() {})
+	return &recycleShardHolders{
+		host:     host,
+		virtObs:  virtObs,
+		coreGen:  "recycle-core-" + randRecycleHex(t, 8),
+		children: map[string]*recycleChild{},
+		sessions: map[string]json.RawMessage{},
+		buckets:  map[string]string{},
+	}
+}
+
+var (
+	_ wsagent.HolderHost = (*recycleShardHolders)(nil)
+	_ wsholder.ShardHost = (*recycleShardHolders)(nil)
+	_ interface {
+		ShardHostIdentity(string) (string, string, int, bool)
+	} = (*recycleShardHolders)(nil)
+)
+
+func (h *recycleShardHolders) AddSink(sink wsholder.Sink) {
+	h.mu.Lock()
+	h.sinks = append(h.sinks, sink)
+	h.mu.Unlock()
+}
+
+func (h *recycleShardHolders) emit(id string, ev wsholder.Event) {
+	h.mu.Lock()
+	sinks := slices.Clone(h.sinks)
+	h.mu.Unlock()
+	for _, sink := range sinks {
+		sink.HolderEvent(id, ev)
+	}
+}
+
+func (h *recycleShardHolders) bucketTenantLocked(key wsholder.ShardKey) string {
+	// Tenant incarnation is stable per harness+slot across turns (and
+	// across profile/credGen resamples) so the runner's physical tuple
+	// comparison can prove the same host after an idle recycle.
+	bk := key.Harness + "\x00" + key.Slot
+	if key.Slot == "" {
+		bk = key.Harness + "\x00" + key.Profile
+	}
+	if tenant, ok := h.buckets[bk]; ok {
+		return tenant
+	}
+	tenant := "tenant-" + hex.EncodeToString([]byte(bk)) + "-" + strconv.FormatInt(h.counter.Load(), 10)
+	h.buckets[bk] = tenant
+	return tenant
+}
+
+func (h *recycleShardHolders) LaunchWith(spec wsholder.LaunchSpec) (string, error) {
+	return h.LaunchShard(spec, wsholder.ShardKey{Harness: wsagent.BackendAgy})
+}
+
+func (h *recycleShardHolders) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (string, error) {
+	id := fmt.Sprintf("gs-recycle-%d", h.counter.Add(1))
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sessions[id] = slices.Clone(spec.Session)
+	child := &recycleChild{id: id, key: key, state: "none", done: make(chan struct{})}
+	h.children[id] = child
+	_ = h.bucketTenantLocked(key)
+	return id, nil
+}
+
+func (h *recycleShardHolders) DrainShards(string, string, uint64) {}
+
+func (h *recycleShardHolders) ShardHostIdentity(id string) (string, string, int, bool) {
+	h.mu.Lock()
+	child := h.children[id]
+	var tenant string
+	if child != nil {
+		tenant = h.bucketTenantLocked(child.key)
+	}
+	h.mu.Unlock()
+	if child == nil {
+		return "", "", 0, false
+	}
+	st := child.status()
+	if st.PID <= 0 {
+		return "", "", 0, false
+	}
+	return h.coreGen, tenant, st.PID, true
+}
+
+func (h *recycleShardHolders) childLocked(id string) *recycleChild {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.children[id]
+}
+
+func (h *recycleShardHolders) ChildPID(id string) int {
+	child := h.childLocked(id)
+	if child == nil {
+		return 0
+	}
+	return child.status().PID
+}
+
+func (h *recycleShardHolders) Spawn(id string, spec wsholder.SpawnSpec) (wsholder.ChildStatus, error) {
+	child := h.childLocked(id)
+	if child == nil {
+		return wsholder.ChildStatus{}, wsholder.ErrDetached
+	}
+	if len(spec.Argv) == 0 {
+		return wsholder.ChildStatus{}, errors.New("recycle holders: empty argv")
+	}
+	env := make([]string, 0, len(spec.Env))
+	for k, v := range spec.Env {
+		env = append(env, k+"="+v)
+	}
+	sort.Strings(env)
+	h.mu.Lock()
+	session := slices.Clone(h.sessions[id])
+	h.mu.Unlock()
+	proc, err := h.host.Start(context.Background(), wsholdergo.SpawnSpec{
+		ChildID: id,
+		Kind:    "worker",
+		Session: session,
+		Cwd:     spec.Cwd,
+		Argv:    slices.Clone(spec.Argv),
+		Env:     env,
+		Mode:    "pipe",
+	})
+	if err != nil {
+		return wsholder.ChildStatus{}, err
+	}
+	child.mu.Lock()
+	child.proc = proc
+	child.stdin = proc.Stdin()
+	child.pid = proc.PID()
+	child.state = "running"
+	child.mu.Unlock()
+
+	if len(spec.Input) > 0 {
+		if _, err := child.stdin.Write(spec.Input); err != nil {
+			return wsholder.ChildStatus{}, err
+		}
+	}
+	if spec.InputEOF {
+		_ = child.stdin.Close()
+		child.mu.Lock()
+		child.stopOK = true
+		child.mu.Unlock()
+	}
+
+	go h.pumpStdout(child, proc.Stdout())
+	go h.pumpStderr(child, proc.Stderr())
+	go func() {
+		st := proc.Wait()
+		code := st.Code
+		child.mu.Lock()
+		if !child.exitOK {
+			child.exitOK = true
+			child.exit = &code
+			child.state = "exited"
+			close(child.done)
+		}
+		child.mu.Unlock()
+	}()
+	return wsholder.ChildStatus{State: "running", PID: proc.PID()}, nil
+}
+
+func (h *recycleShardHolders) pumpStdout(child *recycleChild, stdout io.ReadCloser) {
+	defer stdout.Close()
+	reader := bufio.NewReader(stdout)
+	for {
+		line, err := reader.ReadString('\n')
+		trimmed := strings.TrimRight(line, "\r\n")
+		if trimmed != "" {
+			h.virtObs.record(false, []byte(trimmed))
+			seq := child.seq.Add(1)
+			h.emit(child.id, wsholder.Event{
+				Event: "output", Stream: "stdout", Seq: seq,
+				Data: []byte(trimmed + "\n"),
+			})
+		}
+		if err != nil {
+			break
+		}
+	}
+	<-child.done
+	child.mu.Lock()
+	if child.exitOK {
+		child.exitOK = false
+		code := 0
+		if child.exit != nil {
+			code = *child.exit
+		}
+		child.mu.Unlock()
+		seq := child.seq.Add(1)
+		h.emit(child.id, wsholder.Event{Event: "exit", Seq: seq, ExitCode: &code})
+		return
+	}
+	child.mu.Unlock()
+}
+
+func (h *recycleShardHolders) pumpStderr(child *recycleChild, stderr io.ReadCloser) {
+	defer stderr.Close()
+	buf := make([]byte, 8192)
+	for {
+		n, err := stderr.Read(buf)
+		if n > 0 {
+			seq := child.seq.Add(1)
+			h.emit(child.id, wsholder.Event{
+				Event: "output", Stream: "stderr", Seq: seq,
+				Data: slices.Clone(buf[:n]),
+			})
+		}
+		if err != nil {
+			return
+		}
+	}
+	// Unreachable.
+}
+
+func (h *recycleShardHolders) Input(id string, data []byte, eof bool) error {
+	child := h.childLocked(id)
+	if child == nil || child.proc == nil {
+		return wsholder.ErrDetached
+	}
+	for _, line := range strings.SplitAfter(string(data), "\n") {
+		if strings.TrimSpace(line) != "" {
+			h.virtObs.record(true, []byte(strings.TrimRight(line, "\r\n")))
+		}
+	}
+	child.mu.Lock()
+	stdin := child.stdin
+	closed := child.stopOK
+	child.mu.Unlock()
+	if stdin == nil {
+		return wsholder.ErrDetached
+	}
+	if len(data) > 0 {
+		if _, err := stdin.Write(data); err != nil {
+			return err
+		}
+	}
+	if eof && !closed {
+		child.mu.Lock()
+		child.stopOK = true
+		child.mu.Unlock()
+		return stdin.Close()
+	}
+	return nil
+}
+
+func (h *recycleShardHolders) Status(id string) (wsholder.AttachInfo, error) {
+	child := h.childLocked(id)
+	if child == nil {
+		return wsholder.AttachInfo{}, wsholder.ErrDetached
+	}
+	return wsholder.AttachInfo{
+		Protocol: 1,
+		Child:    child.status(),
+		NextSeq:  child.seq.Load() + 1,
+	}, nil
+}
+
+func (h *recycleShardHolders) List() wsholder.Listing {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]wsholder.Info, 0, len(h.children))
+	for id, child := range h.children {
+		st := child.status()
+		out = append(out, wsholder.Info{
+			ID: id, Attached: true, Protocol: 1,
+			Session: slices.Clone(h.sessions[id]),
+			Child:   &st,
+			PID:     st.PID,
+		})
+	}
+	return wsholder.Listing{Holders: out}
+}
+
+func (h *recycleShardHolders) Scan() {}
+
+func (h *recycleShardHolders) Stop(id string) error {
+	child := h.childLocked(id)
+	if child == nil {
+		return nil
+	}
+	child.mu.Lock()
+	if child.stopOK {
+		child.mu.Unlock()
+		return nil
+	}
+	child.stopOK = true
+	stdin, proc := child.stdin, child.proc
+	child.mu.Unlock()
+	if stdin != nil {
+		_ = stdin.Close()
+	}
+	if proc != nil {
+		_ = proc.Close()
+	}
+	return nil
+}
+
+func (h *recycleShardHolders) Close() error {
+	h.mu.Lock()
+	ids := make([]string, 0, len(h.children))
+	for id := range h.children {
+		ids = append(ids, id)
+	}
+	h.mu.Unlock()
+	for _, id := range ids {
+		_ = h.Stop(id)
+	}
+	if h.host != nil {
+		return h.host.CloseHost()
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Counting proxy: sits between the physical agy process (session MCP URL)
+// and the daemon forwarding endpoint, and records only sanitized shape:
+// JSON-RPC method + HTTP status for /mcp/session, and whether an
+// /agents/ request carried the currently expected capability. Token
+// strings are never stored or logged.
+// ---------------------------------------------------------------------------
+
+type recycleCounter struct {
+	mu           sync.Mutex
+	initCount    int
+	listCount    int
+	callCount    int
+	callStatuses []int
+	agentAuth    []bool
+	expectedCap  atomic.Value // string
+}
+
+func (c *recycleCounter) snapshot() (initN, listN, callN int, statuses []int, agentAuth []bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.initCount, c.listCount, c.callCount, slices.Clone(c.callStatuses), slices.Clone(c.agentAuth)
+}
+
+func (c *recycleCounter) agentAuthFrom(from int) []bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if from < 0 {
+		from = 0
+	}
+	if from > len(c.agentAuth) {
+		return nil
+	}
+	return slices.Clone(c.agentAuth[from:])
+}
+
+func (c *recycleCounter) agentAuthLen() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.agentAuth)
+}
+
+func (c *recycleCounter) handler(target string) http.Handler {
+	base, _ := url.Parse(target)
+	proxy := httputil.NewSingleHostReverseProxy(base)
+	proxy.FlushInterval = -1
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/agents/") {
+			exp, _ := c.expectedCap.Load().(string)
+			match := exp != "" && r.Header.Get("Authorization") == "Bearer "+exp
+			c.mu.Lock()
+			c.agentAuth = append(c.agentAuth, match)
+			c.mu.Unlock()
+		}
+		if r.URL.Path == wsdashboard.ProxyHTTPPath && r.Method == http.MethodPost && r.Body != nil {
+			body, _ := io.ReadAll(r.Body)
+			_ = r.Body.Close()
+			method := ""
+			var env struct {
+				Method string `json:"method"`
+			}
+			_ = json.Unmarshal(body, &env)
+			method = env.Method
+			rec := &recycleStatusRecorder{ResponseWriter: w}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			r.ContentLength = int64(len(body))
+			r.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
+			proxy.ServeHTTP(rec, r)
+			c.mu.Lock()
+			switch method {
+			case "initialize":
+				c.initCount++
+			case "tools/list":
+				c.listCount++
+			case "tools/call":
+				c.callCount++
+				status := rec.status
+				if status == 0 {
+					status = http.StatusOK
+				}
+				c.callStatuses = append(c.callStatuses, status)
+			}
+			c.mu.Unlock()
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	})
+}
+
+type recycleStatusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *recycleStatusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+// ---------------------------------------------------------------------------
+// Fixture
+// ---------------------------------------------------------------------------
+
+type recycleFixture struct {
+	t          *testing.T
+	root       string
+	runner     *wsagent.Runner
+	daemon     *wsdashboard.Daemon
+	daemonBase string
+	proxyURL   string
+	counter    *recycleCounter
+	holders    *recycleShardHolders
+	physObs    *recycleWireObserver
+	virtObs    *recycleWireObserver
+	starter    *recycleObservedStarter
+	diag       *recycleLockedBuffer
+	parent     wsagent.AgentCaller
+	cfg        wsconfig.Options
+}
+
+func (f *recycleFixture) mcpURL() string {
+	return f.daemonBase + wsdashboard.ProxyHTTPPath
+}
+
+func (f *recycleFixture) proxyMCPURL() string {
+	return f.proxyURL + wsdashboard.ProxyHTTPPath
+}
+
+func newRecycleFixture(t *testing.T, agyBin, slotHome, model, effort string) *recycleFixture {
+	t.Helper()
+	cacheHome := filepath.Join(t.TempDir(), "cache")
+	configHome := filepath.Join(t.TempDir(), "config")
+	stateDir := filepath.Join(t.TempDir(), "state")
+	t.Setenv("WS_CACHE_HOME", cacheHome)
+	t.Setenv("WS_CONFIG_HOME", configHome)
+	t.Setenv("WS_MCP_NO_AGENT", "")
+	t.Setenv("WS_MCP_NO_DASHBOARD", "")
+	t.Setenv(wsagent.EnvPermissionLevel, "")
+	// Isolated account home: the live slot for the mandatory test, an
+	// empty temp home for the fake rehearsal. Never a real user home.
+	t.Setenv("HOME", slotHome)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", slotHome)
+	}
+	t.Setenv("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
+
+	root := wstestutil.CanonicalTempDir(t)
+	runGit(t, root, "init")
+	neutralDir := filepath.Join(t.TempDir(), "shard-neutral")
+
+	cfg := wsconfig.Options{ConfigHome: configHome, CacheHome: cacheHome}
+	resolver := wsconfig.NewResolver(cfg, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemAgyACPMultiplexer, "true", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatalf("enable isolated agy.acp_multiplexer: %v", err)
+	}
+	if _, err := wsconfig.SetGlobalAgentsTierForHarness(cfg, "small", "", model, wsagent.BackendAgy, effort); err != nil {
+		t.Fatalf("SetGlobalAgentsTierForHarness: %v", err)
+	}
+
+	builtin := wsagent.BuiltinBackendRegistrations()
+	reg, ok := builtin[wsagent.BackendAgy]
+	if !ok {
+		t.Fatalf("missing builtin agy backend registration")
+	}
+	reg.Backend = wsagent.AgyBackend{
+		Command:         agyBin,
+		ResolveSlotHome: func() string { return slotHome },
+	}
+	regs := map[string]wsagent.BackendRegistration{wsagent.BackendAgy: reg}
+
+	physObs := &recycleWireObserver{}
+	virtObs := &recycleWireObserver{}
+	starter := &recycleObservedStarter{inner: wsholdergo.NativeStarter(), obs: physObs}
+	diag := &recycleLockedBuffer{}
+	holders := newRecycleShardHolders(t, starter, neutralDir, virtObs, diag)
+
+	link := &hostedExecLink{}
+	execHolders := newDirectExecHolders(link)
+
+	keys := mcp.NewAgentKeyStore()
+	runner := wsagent.NewRunner(wsagent.Options{
+		Dir:           stateDir,
+		Config:        cfg,
+		Keys:          keys,
+		LeadKeys:      keys,
+		Holders:       holders,
+		DaemonVersion: version,
+		Backends:      regs,
+		WSMCP: func(string) (wsagent.MCPCommand, error) {
+			return wsagent.MCPCommand{
+				Command: "unused",
+				Env: map[string]string{
+					"WS_CACHE_HOME":       cacheHome,
+					"WS_CONFIG_HOME":      configHome,
+					"WS_MCP_NO_AGENT":     "0",
+					"WS_MCP_PROJECT_ROOT": root,
+				},
+			}, nil
+		},
+		Log: io.Discard,
+	})
+	runner.ExpectExecJobs()
+
+	host := runnerProxyHost(t, runner)
+	host.dir = stateDir
+
+	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
+		Dir:      stateDir,
+		Home:     configHome,
+		Port:     0,
+		Version:  version,
+		LockWait: 200 * time.Millisecond,
+		Proxy:    host,
+		Agents:   runner,
+		Log:      io.Discard,
+	})
+	if err != nil {
+		t.Fatalf("StartDaemon: %v", err)
+	}
+	host.live.Store(d)
+
+	daemonBase := "http://127.0.0.1:" + strconv.Itoa(d.Endpoint().Port)
+	counter := &recycleCounter{}
+	proxySrv := httptest.NewServer(counter.handler(daemonBase))
+
+	jobs := openHostedExecWithHolders(stateDir, execHolders, runner, link, io.Discard, runner.ExecJobsChanged)
+	if jobs == nil {
+		d.Close()
+		proxySrv.Close()
+		t.Fatal("openHostedExecWithHolders returned nil")
+	}
+	host.exec.Store(jobs)
+	runner.BindExecJobs(jobs)
+	// The model's MCP URL and the daemon's forwarding endpoint both go
+	// through the counting proxy; the test's own probes go direct.
+	runner.SetEndpoint(proxySrv.URL)
+
+	t.Cleanup(func() {
+		d.Close()
+		_ = holders.Close()
+		proxySrv.Close()
+		if err := jobs.Close(); err != nil {
+			t.Errorf("close hosted exec jobs: %v", err)
+		}
+		execHolders.Close()
+	})
+
+	return &recycleFixture{
+		t:          t,
+		root:       root,
+		runner:     runner,
+		daemon:     d,
+		daemonBase: daemonBase,
+		proxyURL:   proxySrv.URL,
+		counter:    counter,
+		holders:    holders,
+		physObs:    physObs,
+		virtObs:    virtObs,
+		starter:    starter,
+		diag:       diag,
+		parent:     wsagent.LeadCaller("recyclelead", root, wsagent.BackendAgy, cfg),
+		cfg:        cfg,
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Scenario
+// ---------------------------------------------------------------------------
+
+func recycleRecord(t *testing.T, fx *recycleFixture, replyID string) wsagent.Record {
+	t.Helper()
+	rec, ok := fx.runner.RecordByReplyID(replyID)
+	if !ok {
+		t.Fatalf("no record for reply %q", replyID)
+	}
+	return rec
+}
+
+func recycleWaitRecord(t *testing.T, fx *recycleFixture, replyID, what string, pred func(wsagent.Record) (bool, string)) wsagent.Record {
+	t.Helper()
+	var last wsagent.Record
+	var lastWhy string
+	wstestutil.Wait(t, what, func() (bool, string) {
+		rec, ok := fx.runner.RecordByReplyID(replyID)
+		if !ok {
+			return false, "record not found yet"
+		}
+		last = rec
+		done, why := pred(rec)
+		lastWhy = why
+		return done, why
+	})
+	_ = lastWhy
+	return last
+}
+
+func recycleTurnDone(rec wsagent.Record) (bool, string) {
+	if rec.TurnOpen {
+		return false, "turn still open"
+	}
+	if rec.LastTurn == nil {
+		return false, "no settled turn yet"
+	}
+	if rec.LastTurn.Result.Status != wsagent.TurnDone {
+		return false, "last turn status = " + rec.LastTurn.Result.Status
+	}
+	return true, ""
+}
+
+// recycleCapProbe POSTs /agents/by-token/list directly to the daemon
+// base (never through the counting proxy) with the given capability.
+func recycleCapProbe(t *testing.T, fx *recycleFixture, capability string) int {
+	t.Helper()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fx.daemonBase+"/agents/by-token/list", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+capability)
+	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("capability probe: %v", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode
+}
+
+func recyclePrompt(file, value, sessionKey string) string {
+	keyClause := ""
+	if sessionKey != "" {
+		keyClause = fmt.Sprintf(" Pass session_key %q to the tool.", sessionKey)
+	}
+	return fmt.Sprintf("Call the ws MCP %s tool exactly once to write the file %s in your current working directory with exact content %q.%s Do not use native file tools or any other tool. After the write succeeds, return only the exact content you wrote.", recycleScenarioTool, file, value, keyClause)
+}
+
+func runRecycleScenario(t *testing.T, fx *recycleFixture) {
+	t.Helper()
+	val1 := "RECYCLE-PROBE-1-" + randRecycleHex(t, 4)
+	val2 := "RECYCLE-PROBE-2-" + randRecycleHex(t, 4)
+	file1, file2 := "written1.txt", "written2.txt"
+
+	res, err := fx.runner.AgentSpawn(fx.parent, wsagent.AgentSpawnRequest{
+		Tier:      "agy.small",
+		Prompt:    recyclePrompt(file1, val1, ""),
+		Authority: string(wsagent.PermissionWorkdirWrite),
+	})
+	if err != nil {
+		t.Fatalf("AgentSpawn: %v", err)
+	}
+	replyID := strings.TrimPrefix(res.Address, "id:")
+	if replyID == "" {
+		t.Fatalf("AgentSpawn address = %q, want id:<reply>", res.Address)
+	}
+
+	rec1 := recycleWaitRecord(t, fx, replyID, "turn 1 launch record", func(rec wsagent.Record) (bool, string) {
+		if rec.MCPToken == "" {
+			return false, "mcp token not yet issued"
+		}
+		if rec.Capability == "" {
+			return false, "capability not yet issued"
+		}
+		if rec.HostPID <= 0 {
+			return false, "host pid not yet recorded"
+		}
+		if !strings.HasPrefix(rec.HolderID, "gs-") {
+			return false, "holder id = " + rec.HolderID + ", want gs- shard holder"
+		}
+		return true, ""
+	})
+	tok1, cap1, holder1, pid1 := rec1.MCPToken, rec1.Capability, rec1.HolderID, rec1.HostPID
+	wsKey := rec1.WSKey
+	if wsKey == "" {
+		t.Fatal("worker record has no session key")
+	}
+	t.Logf("recycle turn1 launched holder_present=true pid=%d", pid1)
+
+	recycleWaitRecord(t, fx, replyID, "turn 1 completion", recycleTurnDone)
+	rec1Done := recycleRecord(t, fx, replyID)
+	if rec1Done.LastTurn == nil {
+		t.Fatal("turn 1 finished without a settled turn")
+	}
+	mark1 := rec1Done.LastTurn.Mark
+	sidFromRecord := rec1Done.SessionID
+
+	// Turn 1 effect + physical text evidence.
+	wstestutil.Wait(t, "turn 1 written file", func() (bool, string) {
+		data, err := os.ReadFile(filepath.Join(fx.root, file1))
+		if err != nil {
+			return false, err.Error()
+		}
+		return string(data) == val1, "file content mismatch"
+	})
+	_, physIn1 := fx.physObs.snapshot()
+	wstestutil.Wait(t, "turn 1 physical inbound text", func() (bool, string) {
+		_, in := fx.physObs.snapshot()
+		return recycleTextSince(in, 0, val1), "probe value not seen on physical inbound wire"
+	})
+	_ = physIn1
+
+	sid := sidFromRecord
+	if sid == "" {
+		_, in := fx.physObs.snapshot()
+		sid = recycleSessionID(in)
+	}
+	if sid == "" {
+		t.Fatal("no session id observed on physical wire or record after turn 1")
+	}
+
+	init1, list1, call1, statuses1, _ := fx.counter.snapshot()
+	if init1 < 1 || list1 < 1 || call1 < 1 {
+		t.Fatalf("turn 1 counting proxy: initialize=%d tools/list=%d tools/call=%d, want each >=1", init1, list1, call1)
+	}
+	for _, st := range statuses1 {
+		if st != http.StatusOK {
+			t.Fatalf("turn 1 model tools/call HTTP status = %d, want 200", st)
+		}
+	}
+	t.Logf("recycle turn1 proxy initialize=%d tools_list=%d tools_call=%d statuses=%v", init1, list1, call1, statuses1)
+
+	// Pre-park capability sanity (direct daemon probe; not counted).
+	if code := recycleCapProbe(t, fx, cap1); code != http.StatusOK {
+		t.Fatalf("pre-park capability probe = %d, want 200", code)
+	}
+
+	// Idle stop parks the session: capability revoked, token retained,
+	// holder released, physical session/close observed, one start only.
+	recycleWaitRecord(t, fx, replyID, "idle park", func(rec wsagent.Record) (bool, string) {
+		if rec.Capability != "" {
+			return false, "capability still present"
+		}
+		if rec.MCPToken != tok1 {
+			return false, "mcp token not retained"
+		}
+		if rec.HolderID != "" {
+			return false, "holder still bound: " + rec.HolderID
+		}
+		return true, ""
+	})
+	wstestutil.Wait(t, "physical session/close", func() (bool, string) {
+		out, _ := fx.physObs.snapshot()
+		return countRecycleMethod(out, "session/close") >= 1, "no session/close on physical wire yet"
+	})
+	if starts := fx.starter.starts(); len(starts) != 1 || starts[0] != pid1 {
+		t.Fatalf("physical starts = %v, want exactly [%d]", starts, pid1)
+	}
+	if _, _, ok := fx.runner.ResolveMCPToken(tok1); !ok {
+		t.Fatal("retained MCP token no longer resolves while parked")
+	}
+	if code := recycleCapProbe(t, fx, cap1); code != http.StatusUnauthorized {
+		t.Fatalf("parked old capability probe = %d, want 401", code)
+	}
+	t.Logf("recycle parked live_entry_retained=true old_capability_revoked=status_401")
+
+	// Idle tools/call must be denied with zero side effects.
+	parkedClient := newExternalWorkerMCPClient(t, fx.mcpURL(), tok1)
+	parkedClient.initialize()
+	parkedPath := filepath.Join(fx.root, "parked.txt")
+	reply := parkedClient.callTool(recycleScenarioTool, map[string]any{
+		"session_key": wsKey,
+		"path":        parkedPath,
+		"content":     "parked-probe",
+	})
+	if !reply.IsError || !strings.Contains(reply.Text+reply.RPCErr, "parked") {
+		t.Fatalf("parked %s = error=%v text=%q, want parked denial", recycleScenarioTool, reply.IsError, reply.Text+reply.RPCErr)
+	}
+	listReply := parkedClient.callTool("agent.list", map[string]any{"session_key": wsKey})
+	if !listReply.IsError || !strings.Contains(listReply.Text+listReply.RPCErr, "parked") {
+		t.Fatalf("parked agent.list = error=%v text=%q, want parked denial", listReply.IsError, listReply.Text+listReply.RPCErr)
+	}
+	if _, err := os.Stat(parkedPath); !os.IsNotExist(err) {
+		t.Fatalf("parked write left %s behind (stat err=%v)", parkedPath, err)
+	}
+	initP, listP, callP, _, _ := fx.counter.snapshot()
+	if initP != init1 || listP != list1 || callP != call1 {
+		t.Fatalf("parked probes moved counting proxy: initialize %d->%d list %d->%d call %d->%d", init1, initP, list1, listP, call1, callP)
+	}
+	t.Logf("recycle parked denial fs_write=true agent_list=true side_effects=none")
+
+	// Turn 2: Deliver wakes the parked worker; same physical PID must
+	// resume the same session with zero new handshake.
+	physOutBefore, physInBefore := fx.physObs.offsets()
+	_, virtInBefore := fx.virtObs.offsets()
+	initBefore, listBefore, callBefore, _, _ := fx.counter.snapshot()
+	authBefore := fx.counter.agentAuthLen()
+	start := time.Now()
+	if _, err := fx.runner.Deliver(replyID, wsagent.Delivery{Text: recyclePrompt(file2, val2, wsKey)}); err != nil {
+		t.Fatalf("Deliver turn 2: %v", err)
+	}
+	var resumeAt time.Time
+	wstestutil.Wait(t, "physical session/resume", func() (bool, string) {
+		out, _ := fx.physObs.snapshot()
+		for _, ev := range out[physOutBefore:] {
+			if ev.method == "session/resume" {
+				resumeAt = ev.at
+				return true, ""
+			}
+		}
+		return false, "no session/resume on physical wire yet"
+	})
+	latency := resumeAt.Sub(start)
+	if latency >= 10*time.Second {
+		t.Fatalf("turn 2 resume latency = %v, want well under 10s", latency)
+	}
+	t.Logf("recycle turn2 resume latency_ms=%d", latency.Milliseconds())
+
+	recycleWaitRecord(t, fx, replyID, "turn 2 completion", func(rec wsagent.Record) (bool, string) {
+		if rec.LastTurn != nil && rec.LastTurn.Mark <= mark1 {
+			return false, "turn 2 has not settled yet"
+		}
+		return recycleTurnDone(rec)
+	})
+	wstestutil.Wait(t, "turn 2 written file", func() (bool, string) {
+		data, err := os.ReadFile(filepath.Join(fx.root, file2))
+		if err != nil {
+			return false, err.Error()
+		}
+		return string(data) == val2, "file content mismatch"
+	})
+	wstestutil.Wait(t, "turn 2 physical inbound text", func() (bool, string) {
+		_, in := fx.physObs.snapshot()
+		return recycleTextSince(in, physInBefore, val2), "probe value not seen on physical inbound wire for turn 2"
+	})
+
+	rec2 := recycleRecord(t, fx, replyID)
+	cap2 := rec2.Capability
+	if rec2.MCPToken != tok1 {
+		t.Fatal("turn 2 MCP token rotated; want the retained token")
+	}
+	if cap2 == "" || cap2 == cap1 {
+		t.Fatal("turn 2 capability empty or unchanged; want a fresh capability")
+	}
+	if rec2.HostPID != pid1 {
+		t.Fatalf("turn 2 host pid = %d, want retained physical pid %d", rec2.HostPID, pid1)
+	}
+	if !strings.HasPrefix(rec2.HolderID, "gs-") || rec2.HolderID == holder1 {
+		t.Fatalf("turn 2 holder = %q, want a new gs- holder (previous %q)", rec2.HolderID, holder1)
+	}
+	if rec2.SessionID != sid {
+		t.Fatalf("turn 2 session id = %q, want retained %q", rec2.SessionID, sid)
+	}
+	if starts := fx.starter.starts(); len(starts) != 1 || starts[0] != pid1 {
+		t.Fatalf("physical starts after turn 2 = %v, want exactly [%d]", starts, pid1)
+	}
+	if got := fx.holders.ChildPID(rec2.HolderID); got != pid1 {
+		t.Fatalf("turn 2 shard child pid = %d, want %d", got, pid1)
+	}
+	t.Logf("recycle turn2 same_physical_pid=%d same_token=true fresh_capability=true", pid1)
+
+	// Alias contract per turn on both wires.
+	alias := expectedRecycleAlias(replyID)
+	physOut, physIn := fx.physObs.snapshot()
+	assertRecycleOutboundAlias(t, physOut, "session/new", fx.proxyMCPURL(), alias)
+	assertRecycleOutboundAlias(t, physOut[physOutBefore:], "session/resume", fx.proxyMCPURL(), alias)
+	if err := recycleInboundAliasErr(physIn[:physInBefore], sid, alias); err != nil {
+		t.Fatalf("turn 1 inbound alias: %v", err)
+	}
+	if err := recycleInboundAliasErr(physIn[physInBefore:], sid, alias); err != nil {
+		t.Fatalf("turn 2 inbound alias: %v", err)
+	}
+	virtOut, virtIn := fx.virtObs.snapshot()
+	if err := recycleCanonicalErr(virtIn[:virtInBefore], alias); err != nil {
+		t.Fatalf("turn 1 canonical child side: %v", err)
+	}
+	if err := recycleCanonicalErr(virtIn[virtInBefore:], alias); err != nil {
+		t.Fatalf("turn 2 canonical child side: %v", err)
+	}
+	for _, ev := range virtOut {
+		for _, srv := range ev.mcpServers {
+			if srv.name != "ws" {
+				t.Fatalf("child-side session wire registered server as %q, want canonical ws", srv.name)
+			}
+		}
+	}
+	t.Logf("alias evidence recycle alias=%s single_hash=true canonical_child=true", alias)
+
+	// Zero new handshake on turn 2; every model tools/call answered 200.
+	init2, list2, call2, statuses2, _ := fx.counter.snapshot()
+	if dInit, dList := init2-initBefore, list2-listBefore; dInit != 0 || dList != 0 {
+		t.Fatalf("turn 2 handshake delta initialize=%d tools/list=%d, want zero new handshake", dInit, dList)
+	}
+	if call2-callBefore < 1 {
+		t.Fatalf("turn 2 model tools/call delta = %d, want >=1", call2-callBefore)
+	}
+	for _, st := range statuses2[callBefore:] {
+		if st != http.StatusOK {
+			t.Fatalf("turn 2 model tools/call HTTP status = %d, want 200", st)
+		}
+	}
+	t.Logf("recycle turn2 zero_handshake=true tools_call_delta=%d statuses=%v", call2-callBefore, statuses2[callBefore:])
+
+	// The already-cached MCP server must forward with the fresh
+	// capability (cap2), never the revoked cap1. The probe itself goes
+	// direct to the daemon; only its forwarding leg crosses the proxy.
+	fx.counter.expectedCap.Store(cap2)
+	fwdClient := newExternalWorkerMCPClient(t, fx.mcpURL(), tok1)
+	fwd := fwdClient.callTool("agent.list", map[string]any{"session_key": wsKey})
+	if fwd.IsError {
+		t.Fatalf("post-recycle agent.list forwarded call failed: text=%q rpc=%q", fwd.Text, fwd.RPCErr)
+	}
+	forwarded := fx.counter.agentAuthFrom(authBefore)
+	if !slices.Contains(forwarded, true) {
+		t.Fatalf("no forwarded /agents request carried the fresh capability (matches=%v)", forwarded)
+	}
+	t.Logf("recycle forwarding fresh_capability=true forwarded_requests=%d", len(forwarded))
+
+	// No credential material may appear in wire evidence or shard
+	// diagnostics. (Counts, alias, pid and latency only are logged.)
+	secretText := fmt.Sprintf("%+v %+v %+v", physOut, physIn, virtIn) + fx.diag.String()
+	for i, secret := range []string{tok1, cap1, cap2} {
+		if secret != "" && strings.Contains(secretText, secret) {
+			t.Fatalf("wire/diagnostic evidence leaked credential #%d", i)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Mandatory live test (ticket 261223, decision 6660).
+// ---------------------------------------------------------------------------
+
+func TestAgyShardLiveWorkerIdleRecycleMCPTokenStability(t *testing.T) {
+	agyBin, slotHome := recycleLiveAgyGate, recycleLiveSlotGate
+	if recycleLiveLeadsGate != "1" || agyBin == "" || slotHome == "" {
+		t.Skipf("set %s=1, %s and %s to run the live AGY worker idle-recycle regression", recycleLiveEnvLeads, recycleLiveEnvAgy, recycleLiveEnvSlot)
+	}
+	if !filepath.IsAbs(slotHome) {
+		t.Fatalf("%s must be an absolute path", recycleLiveEnvSlot)
+	}
+	if !filepath.IsAbs(agyBin) {
+		abs, err := filepath.Abs(agyBin)
+		if err != nil {
+			t.Fatalf("resolve %s: %v", recycleLiveEnvAgy, err)
+		}
+		agyBin = abs
+	}
+
+	backend := wsagent.AgyBackend{
+		Command:         agyBin,
+		ResolveSlotHome: func() string { return slotHome },
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	choices, efforts, err := backend.Choices(ctx)
+	if err != nil {
+		t.Fatalf("opted-in live agy model discovery failed (a skip is never a pass): %v", err)
+	}
+	if len(choices) == 0 {
+		t.Fatal("opted-in live agy model discovery named no model")
+	}
+	model := choices[0].ID
+	effort := "low"
+	if len(efforts) > 0 && !slices.Contains(efforts, effort) {
+		effort = efforts[0]
+	}
+	t.Logf("recycle live model_present=true efforts=%d", len(efforts))
+
+	fx := newRecycleFixture(t, agyBin, slotHome, model, effort)
+	runRecycleScenario(t, fx)
+}
+
+// ---------------------------------------------------------------------------
+// Offline rehearsal against a fake physical agy command. This exercises
+// the entire fixture (runner, shard host, proxy, daemon route, parking
+// and recycle) deterministically without any live account.
+// ---------------------------------------------------------------------------
+
+func TestAgyWorkerRecycleFakePhysicalRehearsal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake agy rehearsal requires a POSIX python3")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skipf("python3 not on PATH: %v", err)
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-agy")
+	if err := os.WriteFile(script, []byte(recycleFakeAgyScript), 0o755); err != nil {
+		t.Fatalf("write fake agy: %v", err)
+	}
+	if err := os.Chmod(script, 0o755); err != nil {
+		t.Fatalf("chmod fake agy: %v", err)
+	}
+	fakeHome := filepath.Join(t.TempDir(), "fake-home")
+	if err := os.MkdirAll(fakeHome, 0o755); err != nil {
+		t.Fatalf("mkdir fake home: %v", err)
+	}
+	fx := newRecycleFixture(t, script, fakeHome, "fake-model", "low")
+	runRecycleScenario(t, fx)
+}
+
+// recycleFakeAgyScript is a minimal ACP-speaking physical process. It
+// mirrors real agy MCP registration semantics: a server name reoffered
+// with different auth is registered under a suffixed effective name and
+// handshaken over HTTP, while the same name+auth tuple reuses the cached
+// registration with zero new HTTP. session/close does not deregister.
+const recycleFakeAgyScript = `#` + `!/usr/bin/env python3
+import sys, json, re, hashlib, urllib.request
+
+servers = {}   # effective name -> (url, auth)
+by_name = {}   # offered name -> (url, auth, effective name)
+append_text = [""]
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+def http_mcp(url, auth, method, params=None, notify=False):
+    body = {"jsonrpc": "2.0", "method": method}
+    if not notify:
+        body["id"] = 1
+    if params is not None:
+        body["params"] = params
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("Accept", "application/json, text/event-stream")
+    if auth:
+        req.add_header("Authorization", auth)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode()
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode()
+    return json.loads(raw) if raw.strip() else {}
+
+def server_auth(srv):
+    headers = srv.get("headers") or []
+    if isinstance(headers, dict):
+        for k, v in headers.items():
+            if k.lower() == "authorization":
+                return v
+        return ""
+    for h in headers:
+        if isinstance(h, dict) and h.get("name", "").lower() == "authorization":
+            return h.get("value", "")
+    return ""
+
+def handshake(url, auth):
+    http_mcp(url, auth, "initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "fake-agy", "version": "1.6.1"}})
+    http_mcp(url, auth, "notifications/initialized", notify=True)
+    http_mcp(url, auth, "tools/list", {})
+
+def register(mcp_servers):
+    eff = None
+    for srv in mcp_servers or []:
+        name = srv.get("name", "")
+        url = srv.get("url", "")
+        auth = server_auth(srv)
+        cur = by_name.get(name)
+        if cur is not None and cur[0] == url and cur[1] == auth:
+            eff = cur[2]
+            continue
+        if cur is not None:
+            eff = name + "_" + hashlib.sha256(auth.encode()).hexdigest()[:8]
+        else:
+            eff = name
+        if eff not in servers:
+            handshake(url, auth)
+            servers[eff] = (url, auth)
+        by_name[name] = (url, auth, eff)
+    return eff
+
+def find_session_key(*texts):
+    for text in texts:
+        if not text:
+            continue
+        m = re.search(r'session_key["\s:=]*"?([A-Za-z0-9][A-Za-z0-9_\-]{7,})', text)
+        if m:
+            return m.group(1)
+    return None
+
+def prompt_text(params):
+    p = params.get("prompt")
+    if isinstance(p, str):
+        return p
+    if isinstance(p, list):
+        parts = []
+        for item in p:
+            if isinstance(item, dict):
+                parts.append(item.get("text", ""))
+            elif isinstance(item, str):
+                parts.append(item)
+        return "\n".join(parts)
+    return ""
+
+def handle_prompt(sid, params):
+    text = prompt_text(params)
+    m = re.search(r'write the file (\S+) .*?exact content "([^"]+)"', text, re.S)
+    if not m:
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "fake-agy: unrecognized prompt"}}}})
+        return {"stopReason": "end_turn"}
+    fname, token = m.group(1), m.group(2)
+    if not servers:
+        return {"stopReason": "end_turn"}
+    eff = next(iter(servers))
+    url, auth = servers[eff]
+    args = {"path": fname, "content": token}
+    key = find_session_key(text)
+    if key:
+        args["session_key"] = key
+    blob = {"ServerName": eff, "ToolName": "fs.write", "Arguments": dict(args)}
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call", "toolCallId": "call-fs-write", "title": "MCP Tool fs.write", "kind": "other", "status": "in_progress", "rawInput": blob, "args": blob}}})
+    result = http_mcp(url, auth, "tools/call", {"name": "fs.write", "arguments": args})
+    if "session_key" in json.dumps(result) and "session_key" not in args:
+        key = find_session_key(append_text[0], text)
+        if key:
+            args["session_key"] = key
+            blob = {"ServerName": eff, "ToolName": "fs.write", "Arguments": dict(args)}
+            result = http_mcp(url, auth, "tools/call", {"name": "fs.write", "arguments": args})
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call_update", "toolCallId": "call-fs-write", "title": "MCP Tool fs.write", "status": "completed", "rawInput": blob, "args": blob}}})
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": token}}}})
+    return {"stopReason": "end_turn"}
+
+def main():
+    argv = sys.argv[1:]
+    if "--version" in argv or "version" in argv:
+        print("1.6.1")
+        return
+    if "models" in argv and "acp" not in argv:
+        print("fake-model\tFake")
+        return
+    sid = "fake-session-1"
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+        method = msg.get("method", "")
+        mid = msg.get("id")
+        params = msg.get("params") or {}
+        if method == "initialize":
+            if mid is not None:
+                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"resume": {}}}}})
+        elif method in ("session/new", "session/resume"):
+            append_text[0] = json.dumps(params)
+            if params.get("sessionId"):
+                sid = params["sessionId"]
+            register(params.get("mcpServers") or [])
+            if mid is not None:
+                send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": sid, "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "default"}]}, "models": {"currentModelId": "fake-model", "availableModels": [{"modelId": "fake-model"}]}}})
+        elif method == "session/prompt":
+            result = handle_prompt(params.get("sessionId", sid), params)
+            if mid is not None:
+                send({"jsonrpc": "2.0", "id": mid, "result": result})
+        elif method in ("session/close", "session/set_mode", "session/set_config_option", "session/set_model", "session/cancel"):
+            if mid is not None:
+                send({"jsonrpc": "2.0", "id": mid, "result": {}})
+        elif mid is not None:
+            send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "unknown method"}})
+
+main()
+`
