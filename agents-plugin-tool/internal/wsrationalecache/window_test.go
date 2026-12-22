@@ -98,8 +98,8 @@ func TestIndexedWindowBatches(t *testing.T) {
 	// scan would visit all of them for every batch.
 	if _, err := st.db.ExecContext(ctx, `WITH RECURSIVE other(i) AS (
 		VALUES(1) UNION ALL SELECT i+1 FROM other WHERE i < 10000
-	) INSERT INTO commits(oid, author_date, committer_ts, committer_tz, subject, body, path_ids)
-	SELECT printf('%040x', i), '', 200, '', '', '', x'' FROM other`); err != nil {
+	) INSERT INTO commits(oid, parent_count, author_date, committer_ts, committer_tz, subject, body, path_ids)
+	SELECT printf('%040x', i), 0, '', 200, '', '', '', x'' FROM other`); err != nil {
 		t.Fatal(err)
 	}
 	const since int64 = 100

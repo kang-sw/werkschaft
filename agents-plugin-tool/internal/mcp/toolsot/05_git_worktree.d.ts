@@ -132,11 +132,11 @@ declare namespace ws {
 declare namespace ws {
   namespace rationale {
     /**
-     * Results group quotes by ticket thread. limit caps distinct threads per page (default 12, max 100). The page stops before the first extra thread, and threads can recur on later pages. Only fully absent threads count as omitted threads. A thread that still renders after a byte trim is reported separately as partially trimmed, and byte trims also set truncated and continuation metadata. Time order sorts author date desc, then committer Unix seconds desc, then pointer asc. Undated and ticket records use ts=0 and sort after timestamped commits on the same date. order defaults to relevance with query, otherwise time. Combine query with at most one of paths, site or pickaxe. Narrow paths first to avoid broad scans. Only time order emits next_before for older results, and before works in both orders. The current cursor is <date>|<ts>|<pointer>, and legacy date-only and <date>|<pointer> cursors keep their old boundary. Older readers parse the timestamped cursor as a pointer, so same-day continuation across reader versions is not lossless.
+     * Results group quotes by ticket thread. limit caps distinct threads per page (default 12, max 100). The page stops before the first extra thread, and threads can recur on later pages. Only fully absent threads count as omitted threads. A thread that still renders after a byte trim is reported separately as partially trimmed, and byte trims also set truncated and continuation metadata. Time order sorts author date desc, then committer Unix seconds desc, then pointer asc. Undated and ticket records use ts=0 and sort after timestamped commits on the same date. order defaults to relevance with query, otherwise time. Combine query with at most one of paths, site or pickaxe. Narrow paths first to avoid broad scans. Only time order emits next_before for older results, and before works in both orders. The current cursor is <date>|<ts>|<pointer>, and legacy date-only and <date>|<pointer> cursors keep their old boundary. Older readers parse the timestamped cursor as a pointer, so same-day continuation across reader versions is not lossless. include_merges defaults to false when paths is set, even with query, since or kinds, and to true in all other modes; set it true with paths to surface merge-commit rationale or false to exclude merges in any mode.
      * @wireDesc Search rationale and decisions. Narrow paths. Use at most one of paths/site/pickaxe. See ws/doc.
      * @returnsGo wsrationale.jsonResult
      * @tier 2
-     * @brief Search commit rationale and ticket decisions by text, paths, site or pickaxe.
+     * @brief Search rationale by text, paths, site or pickaxe.
      */
     function query(args: {
       /**
@@ -162,6 +162,10 @@ declare namespace ws {
        */
       format?: string;
       /**
+       * Include merges (false with paths).
+       */
+      include_merges?: boolean;
+      /**
        * commit, ticket (both by default).
        */
       kinds?: Array<string>;
@@ -176,6 +180,7 @@ declare namespace ws {
       occurrence?: int;
       /**
        * Defaults to relevance with query, else time. Time is author date desc, committer sec desc, pointer asc.
+       * @wireOmit
        */
       order?: "relevance" | "time";
       /**

@@ -353,6 +353,8 @@ func TestWhiteboardOnlyNudgeStagesOnceAndCostsNoTurn(t *testing.T) {
 	if strings.Count(in, whiteboardOnlyAdvisory) != 1 || !strings.Contains(in, whiteboardFirstDirective) {
 		t.Fatalf("next turn input = %q", in)
 	}
+	// The holder sees the input before the sending loop acknowledges passive takes.
+	r.quiesce(r.id)
 	if r.advisoryPending() {
 		t.Fatal("the advisory was not acknowledged by the accepted send")
 	}

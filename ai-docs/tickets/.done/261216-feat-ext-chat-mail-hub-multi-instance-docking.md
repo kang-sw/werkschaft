@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c9b92c5b65f32b6e
 sage-review-completeness-reviewed: 80c4941bab7f822a
+completed: 2026-12-22
 ---
 
 # External Chat/Mail Hub, Per-Target Multi-Instance Controller, Container-Responsive Narrow View, and Global Panel Docking Adapter (Child #3 (`261216-feat-ext-chat-mail-hub-multi-instance-docking`))
@@ -205,3 +206,12 @@ interface ExtTargetController {
 
 - Focused shell integration with real same-origin frames proves dirty predicates reach the top browser guard/native-close hook; a non-shell fixture covers fallback. Assert registration removal after frame teardown and balanced guard cleanup, plus continuous protection during transfers.
 - Switching Chat/Mail tabs on a capability-rich drawer leaves domain-derived kind/identity and owner count unchanged. Cached room/thread drafts, attachments-only state, Mail metadata and failed-send attempts all remain guarded; shell-hidden, inactive-gallery and Mail states with no visible expanded/selected body perform no detail read settlement.
+
+### Result (c7fc3b3258) - 2026-12-22
+
+- Built on `704ec7cdbf`, which already includes the compact drawer and unified directory. A document hub shares one event stream and routes handles and picker entries to the existing owner. Controllers transfer their live DOM through the global docking contract. Inactive hosts suspend refresh and read settlement. Unavailable targets retain their card identity.
+- The existing panel data stores only `drawer_id` for each domain-derived kind (backend T0, overall T1). Drafts, selection and scroll survive same-document transfers and remounts in memory. The top window checks dirty controllers from all registered frames before browser leave and native close. A confirmed reload clears drafts.
+- Chat switches between rooms and timeline at narrow widths. Mail exposes measured host width and keeps the existing reader, with horizontal scrolling at 360 px. Full Mail v3 remains with `261221-feat-ext-mail-frontend-ux-v3-unified-draft-tabs`.
+- Full review found two issues. `2a8fd074fc` releases closed thread histories while preserving drafts, attempts and scroll. `40a8f650c7` tracks submitted fields at their source so a send routed to Sent cannot restore a duplicate Inbox draft. Regression tests cover close, stale loads, retries and acknowledgment before or after reopening. All four independent second-round reviews cleared the repaired candidate.
+- Integrated verification at `40a8f650c7` passed. `node frontend/build.mjs --install` built 95 bundles with one existing size warning for `remote-chat.mjs`. `npm run --prefix frontend verify` passed with 7,477 passes and 3 skips. Package asset generation and `--check`, Go tests for frontendcontract, wsi18n and wschat, dashboard ExtChat/GlobalDocking/GlobalPanel tests, TestTestwaitRatchet and TestWindowsTestStaticGuards passed. TestExtChatDrawerBrowser and TestExtChatDockingBrowser passed. Unfiltered dashboard and whiteboard browser suites and broad race suites were omitted under the focused frontend verification policy.
+- Compared `visual-final/docking-{chat,mail}-drawer.{dark,light}.actual.png` vs the corresponding `.reference.png` captures of `ai-docs/assets/mockups/261202/chat-drawer-client/index.html` side by side at 1920×1000. The layout hierarchy matches with the intentional unified directory and 780 px floating host in place of the full-width reference. The mockup has only a dark palette, so light contrast was checked on the built UI. Both themes also have `visual-final/docking-{chat,mail}-docked-{360,480,640}.{dark,light}.actual.png` captures in the run scratch directory.

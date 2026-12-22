@@ -4,17 +4,40 @@
 #tkhandles .tk-slot{height:26px}
 #tkhandles .tk-fold{height:26px;border-radius:14px;padding:0;box-shadow:none}
 #tkhandles .tk-add{width:26px;padding:0;justify-content:center}
-.ec-handles{display:contents}
-#tkhandles .ec-handle{height:26px;min-height:26px;gap:5px;padding:0 9px;border-radius:14px;background:color-mix(in srgb,var(--ec-accent) 16%,var(--wb-card));color:var(--wb-fg);border:0;display:inline-flex;align-items:center;font:inherit;font-size:11px;white-space:nowrap}
+/* The shell centres its search box over this frame, at most min(24vw,336px) wide,
+   with an optional 26px alert button beside it. The strip ends before that group:
+   extension handles give up their chevron, then their label, then scroll sideways.
+   Tracker handles and + keep their size. */
+#tkhandles:has(.ec-handle){justify-content:flex-end;max-width:calc(50vw - min(12vw,168px) - 24px - var(--desktop-caption-inset,0px)/2 - var(--dpad,16px) - var(--drhw,0px) - 6px - var(--rc-trigger-inset,0px))}
+#tkhandles:has(.ec-handle)>*{flex-shrink:0}
+/* The negative margin lets the scrollbar hang below the row without moving it. */
+#tkhandles>.ec-handles{display:flex;flex:0 1 auto;align-self:flex-start;gap:var(--tk-handle-gap,6px);min-width:84px;margin-bottom:-16px;overflow:auto hidden;overscroll-behavior-x:contain;pointer-events:auto}
+#tkhandles>.ec-handles:empty{display:none}
+#tkhandles .ec-handle{height:26px;min-height:26px;flex:0 1 auto;min-width:84px;gap:5px;padding:0 9px;border-radius:14px;background:color-mix(in srgb,var(--ec-accent) 16%,var(--wb-card));color:var(--wb-fg);border:0;display:inline-flex;align-items:center;font:inherit;font-size:11px;white-space:nowrap}
 #tkhandles .ec-handle.open{visibility:visible;pointer-events:auto;background:color-mix(in srgb,var(--ec-accent) 30%,var(--wb-muted))}
-#tkhandles .ec-handle .hl{max-width:160px;overflow:hidden;text-overflow:ellipsis}
+#tkhandles .ec-handle .hl{min-width:0;max-width:160px;padding-inline:0;overflow:hidden;text-overflow:ellipsis}
+/* A block truncates with an ellipsis. Tracker's narrow rule still hides it. */
+.ec-handle .hl{display:block}
+#tkhandles .ec-handle>:is(.ec-dot,.tk-badge){flex-shrink:0}
+/* The chevron carries its own gap, so it leaves no space behind. */
+#tkhandles .ec-handle>.ec-icon:last-child{flex-shrink:9999;width:21px;min-width:0;margin-inline-start:-5px}
+/* Keyboard focus shows the full label. The outline stays inside the scroller. */
+#tkhandles .ec-handle:focus-visible{flex-shrink:0;outline:1.5px solid var(--wb-primary);outline-offset:-2px}
 .ec-icon{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
 .ec-dot{width:6px;height:6px;background:var(--wb-ok);border-radius:50%}.ec-dot.off{background:var(--wb-muted-fg)}
 .ec-drawer[open] .tk-dr-clip{height:var(--tkh);visibility:visible;transition:height .18s ease-out,visibility 0s}
-.ec-drawer{--ec-well:color-mix(in srgb,var(--wb-bg) 85%,var(--wb-card));--ec-card-hi:color-mix(in srgb,var(--wb-card) 76%,var(--wb-muted))}
-.ec-drawer .ec-sheet{border:0;background:var(--wb-bg);color:var(--wb-fg);font:13px/1.45 var(--wb-sans,system-ui,sans-serif);overflow:hidden;contain:layout style}
+/* Each floating view brings its own host. A closed one stays hidden until the gallery releases it. */
+.ec-float-host{position:absolute;inset:0}.ec-float-host[hidden]{display:none}
+/* The sheet is one live root that moves between hosts, so its styles never depend on the drawer around it. */
+.ec-sheet{--ec-well:color-mix(in srgb,var(--wb-bg) 85%,var(--wb-card));--ec-card-hi:color-mix(in srgb,var(--wb-card) 76%,var(--wb-muted))}
+.ec-sheet[data-host]{border:0;background:var(--wb-bg);color:var(--wb-fg);font:13px/1.45 var(--wb-sans,system-ui,sans-serif);overflow:hidden;contain:layout style;container:ec-sheet/inline-size}
+.ec-sheet[data-host=global]{position:relative;display:flex;flex-direction:column;flex:1 1 0;width:100%;height:100%;min-width:0;min-height:0}
+.ec-sheet:focus{outline:none}
+/* The drawer inherits these from the tracker styles. A gallery card does not. */
+.ec-sheet a{color:var(--wb-primary);text-decoration:none}.ec-sheet a:hover{text-decoration:underline}
+.ec-sheet code{font-family:var(--wb-mono,monospace);font-size:12px}
 .ec-header{display:flex;align-items:center;gap:10px;min-height:42px;padding:6px 14px;background:var(--wb-bg);flex-shrink:0}
-.ec-title{font-size:13px}.ec-header select{max-width:240px}.ec-status{margin-inline-start:auto;font-size:11px!important;color:var(--wb-muted-fg)!important}
+.ec-title{font-size:13px;min-width:3em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ec-header select{max-width:240px}.ec-overflow,.ec-header .ec-close{flex-shrink:0}.ec-status{margin-inline-start:auto;font-size:11px!important;color:var(--wb-muted-fg)!important}
 .ec-main{display:flex;min-height:0;flex:1;overflow:hidden}.ec-view-slot{flex:1;margin:0 10px 10px 0;gap:8px;min-width:0;display:flex;overflow:hidden}
 .ec-rail{width:60px;flex-shrink:0;padding:10px 4px;display:flex;flex-direction:column;gap:5px;background:var(--wb-bg)}
 .ec-nav{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:52px;min-height:54px;border-radius:10px;background:transparent;color:var(--wb-muted-fg);border:0;font:inherit;font-size:10px;cursor:pointer}
@@ -22,7 +45,6 @@
 .ec-content{display:flex;gap:8px;flex:1;min-width:0;min-height:0;overflow:hidden}.ec-pane{background:var(--wb-card);min-width:0;min-height:0}
 .ec-sidebar{width:210px;flex-shrink:0;overflow:auto;border-radius:10px;background:var(--wb-card);padding:10px 7px;display:flex;flex-direction:column;gap:3px}
 .ec-room-link{display:block;flex-shrink:0;text-align:start;padding:8px 10px;border:0;border-radius:7px;background:transparent;color:var(--wb-muted-fg);font:inherit;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ec-room-link.active{background:var(--wb-now);color:var(--wb-on-now)}
 .ec-room-slot{display:flex;flex:1;min-width:0;overflow:hidden}.ec-room{display:flex;border-radius:10px;overflow:hidden;flex:1;flex-direction:column;min-width:0;min-height:0}
 .ec-room-header{display:flex;align-items:center;gap:10px;min-height:46px;padding:8px 16px;background:var(--wb-card)}
 .ec-room-header strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ec-room-header small{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -58,8 +80,9 @@
 .ec-button,.ec-primary,.ec-pill,.ec-retry,.ec-close,.ec-status{border:0;border-radius:7px;padding:6px 10px;background:var(--wb-muted);color:var(--wb-fg);font:inherit;font-size:12px;cursor:pointer}
 .ec-primary{background:var(--wb-primary);color:var(--wb-primary-fg)}.ec-pill{padding:3px 7px;background:var(--wb-muted);font-size:11px}.ec-pill[aria-pressed=true],.ec-pill.active{background:var(--wb-now);color:var(--wb-on-now)}
 .ec-button:disabled,.ec-primary:disabled,.ec-retry:disabled{opacity:.45;cursor:default}
-.ec-drawer input,.ec-drawer select,.ec-drawer textarea,.ec-dialog input,.ec-dialog select,.ec-dialog textarea{border:0;border-radius:6px;background:var(--wb-muted);color:var(--wb-fg);font:inherit;padding:6px 8px;min-width:0;outline-offset:2px}
-.ec-drawer input[type=checkbox],.ec-dialog input[type=checkbox]{accent-color:var(--wb-primary)}
+.ec-sheet input,.ec-sheet select,.ec-sheet textarea,.ec-dialog input,.ec-dialog select,.ec-dialog textarea{border:0;border-radius:6px;background:var(--wb-muted);color:var(--wb-fg);font:inherit;padding:6px 8px;min-width:0;outline-offset:2px}
+.ec-sheet input[type=checkbox],.ec-dialog input[type=checkbox]{accent-color:var(--wb-primary)}
+.ec-sheet input:focus-visible,.ec-sheet select:focus-visible,.ec-sheet textarea:focus-visible{outline:1.5px solid var(--wb-primary)}
 .ec-field{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--wb-muted-fg);margin:4px 0}.ec-field>span{min-width:52px}.ec-field>input:not([type=checkbox]),.ec-field>textarea,.ec-field>select{flex:1}
 .ec-popover,.ec-menu{z-index:60;background:var(--wb-card);color:var(--wb-fg);box-shadow:var(--wb-shadow-hi);border-radius:12px;padding:6px;min-width:190px}
 .ec-popover{position:fixed}.ec-popover[hidden]{display:none}.ec-menu-item{border:0;background:transparent;color:inherit;font:inherit;font-size:12px;width:100%;padding:9px;display:flex;gap:10px;align-items:center;border-radius:7px;cursor:pointer}.ec-menu-item:hover{background:var(--wb-muted)}
@@ -71,10 +94,9 @@
 .ec-directory,.ec-search{padding:16px;flex:1;overflow:auto}.ec-search-form{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
 .ec-scroll{overflow:auto;min-height:0}.ec-person{padding:8px;display:flex;align-items:center;gap:12px}.ec-person .ec-muted{flex:1}.ec-org-group{padding:8px;background:var(--wb-card);border-radius:9px;margin-bottom:8px}.ec-org-group h4{margin:4px 0 8px}
 .ec-search-hit{display:block;text-align:start;width:100%;padding:12px;border:0;border-radius:8px;background:var(--wb-card);color:var(--wb-fg);font:inherit;margin-bottom:5px;cursor:pointer}
-.ec-proposals{max-height:32%;overflow:auto;margin:0 10px 8px;padding:0}.ec-proposals:empty{display:none}.ec-proposal{padding:10px 12px;background:color-mix(in srgb,var(--wb-warn) 10%,var(--ec-card-hi));border-radius:10px;margin:0 0 7px;box-shadow:inset 3px 0 0 var(--wb-warn),var(--wb-shadow)}.ec-proposal-header{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:7px}.ec-proposal-header strong{font-size:12px}.ec-proposal-header small{font-size:10.5px;color:var(--wb-warn);background:var(--wb-policy);border-radius:999px;padding:2px 7px}.ec-proposal-actions{display:flex;gap:6px;margin-top:7px}.ec-proposal-actions button{min-height:28px;font-size:12px;font-weight:600}.ec-proposal-actions .ec-button{background:transparent;color:var(--wb-muted-fg)}.ec-proposal textarea{box-sizing:border-box;width:100%;min-height:54px;background:var(--ec-well);font-size:12.5px;line-height:1.5;resize:vertical}
+.ec-proposals{max-height:32%;overflow:auto;margin:0 10px 8px;padding:0}.ec-proposals:empty{display:none}.ec-proposal{padding:10px 12px;background:color-mix(in srgb,var(--wb-warn) 10%,var(--ec-card-hi));border-radius:10px;margin:0 0 7px;box-shadow:inset 3px 0 0 var(--wb-warn),var(--wb-shadow)}.ec-proposal-header{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:7px}.ec-proposal-header strong{font-size:12px}.ec-proposal-header small{font-size:10.5px;color:var(--wb-on-policy);background:var(--wb-policy);border-radius:999px;padding:2px 7px}.ec-proposal-actions{display:flex;gap:6px;margin-top:7px}.ec-proposal-actions button{min-height:28px;font-size:12px;font-weight:600}.ec-proposal-actions .ec-button{background:transparent;color:var(--wb-muted-fg)}.ec-proposal textarea{box-sizing:border-box;width:100%;min-height:54px;background:var(--ec-well);font-size:12.5px;line-height:1.5;resize:vertical}
 .ec-mail-split{display:flex;padding:0}.ec-mail-list{width:230px;flex-shrink:0;overflow:auto;padding:8px;background:var(--wb-bg)}.ec-mail-reader{display:flex;flex-direction:column;gap:12px;flex:1;overflow:auto;padding:14px 16px;min-width:0}.ec-mail-body>.ec-button{margin-top:8px}.ec-mail-meta{padding:10px 12px;border-radius:10px;background:var(--ec-well)}.ec-mail-meta h3{font-size:13px;margin:0 0 10px}
-.ec-mail-row{display:flex;flex-direction:column;gap:4px;padding:12px;width:100%;text-align:start;background:transparent;color:var(--wb-muted-fg);border:0;border-radius:8px;font:inherit;cursor:pointer;margin-bottom:3px}.ec-mail-row strong{color:var(--wb-fg)}.ec-mail-row.active{background:var(--wb-now)}.ec-mail-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}.ec-mail-meta p{font-size:11px;margin:4px 0}
-@media(max-width:900px){.ec-sidebar{width:155px}.ec-mail-list{width:195px}.ec-thread{width:260px}.ec-room-prefs{max-width:170px}.ec-room-header{flex-wrap:wrap}}
+.ec-mail-row{display:flex;flex-direction:column;gap:4px;padding:12px;width:100%;text-align:start;background:transparent;color:var(--wb-muted-fg);border:0;border-radius:8px;font:inherit;cursor:pointer;margin-bottom:3px}.ec-mail-row strong{color:var(--wb-fg)}.ec-mail-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}.ec-mail-meta p{font-size:11px;margin:4px 0}
 @media(prefers-reduced-motion:reduce){.ec-drawer .tk-dr-clip{transition:none!important}}
 
 .ec-button.danger{position:relative;isolation:isolate;overflow:hidden;color:var(--wb-fail)}
@@ -91,9 +113,6 @@
 
 .ec-mail-list>.ec-button{width:100%;margin-top:8px}
 
-/* Keep the sheet under the handle strip, with the stage's session-rail clearance. */
-@media(min-width:1100px){.tk.ec-drawer .tk-dr-clip{left:auto;width:min(1180px,calc(100% - 2 * var(--dpad,16px)))}}
-@media(min-width:1600px){:root:not([data-rail-collapsed=true]) .tk.ec-drawer .tk-dr-clip{left:calc(var(--rail-reserve,288px) + var(--dpad,16px));width:auto}}
 .ec-popover{min-width:268px;max-width:calc(100vw - 16px);border-radius:10px;box-shadow:inset 0 0 0 1px var(--wb-line),var(--wb-shadow-hi)}
 .ec-menu-label{padding:4px 8px 3px;font-size:10.5px;font-weight:800;color:var(--wb-muted-fg);letter-spacing:.04em;text-transform:uppercase}
 .ec-menu-item{text-align:start;padding:7px 8px;gap:9px}
@@ -113,3 +132,93 @@
 .ec-message-body .ec-attachment::before{content:'↳';color:var(--wb-primary);margin-inline-end:7px}
 @media(hover:none){.ec-message-actions{position:static;opacity:1;pointer-events:auto;box-shadow:none;align-self:flex-start;width:fit-content}}
 @media(prefers-reduced-motion:reduce){.ec-message-actions{transition:none}}
+
+.ec-resize-handle{position:absolute;inset:0 auto 0 0;width:7px;cursor:col-resize;touch-action:none;z-index:6;border-radius:8px}
+.ec-resize-handle:hover,.ec-resize-handle:focus-visible{background:var(--wb-muted)}
+.ec-room-link{display:flex;align-items:center;gap:8px;color:var(--wb-fg)}
+.ec-room-link:hover{background:var(--wb-muted)}
+.ec-room-link.active,.ec-mail-row.active{background:color-mix(in srgb,var(--wb-primary) 12%,var(--wb-card));color:var(--wb-fg)}
+.ec-room-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.ec-room-line{display:flex;align-items:center;gap:5px;min-width:0}
+.ec-room-line strong,.ec-room-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.ec-room-line strong{font-weight:600}.ec-room-preview{color:var(--wb-muted-fg)}
+.ec-room-line time{margin-inline-start:auto;font-size:10px;white-space:nowrap}
+.ec-unread{margin-inline-start:auto;background:var(--wb-muted);padding:1px 6px;border-radius:999px;font-size:10px}
+.ec-unread.mention{color:var(--wb-on-now);background:var(--wb-now)}
+.ec-initial{position:relative;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;flex-shrink:0;border-radius:50%;font-size:11px;font-weight:600;overflow:hidden}
+.ec-initial img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.ec-message{padding-inline-start:46px}
+.ec-message>.ec-initial{position:absolute;inset:9px auto auto 8px;width:28px;height:28px}
+.ec-message.ec-msg-grouped{padding-top:2px;padding-bottom:2px}
+.ec-msg-grouped .ec-message-head{position:absolute;left:0;top:5px;width:42px;opacity:0}
+.ec-msg-grouped .ec-sender{display:none}.ec-msg-grouped:hover .ec-message-head,.ec-msg-grouped:focus-within .ec-message-head{opacity:1}
+.ec-msg-grouped .ec-message-head time{font-size:9px}
+.ec-msg-self{background:color-mix(in srgb,var(--wb-primary) 4%,transparent)}
+.ec-message time,.ec-room-line time,.ec-unread{font-variant-numeric:tabular-nums}
+.ec-directory-toggle{display:flex;gap:3px;padding:3px;border-radius:8px;background:var(--wb-muted)}
+.ec-directory-toggle button{background:transparent}.ec-directory-toggle [aria-selected=true]{background:var(--wb-card)}
+.ec-person{border-radius:8px}.ec-person:hover{background:var(--wb-muted)}
+.ec-person-text{flex:1;min-width:0}.ec-person-text>.ec-button{padding:0;background:transparent;font-weight:600}
+.ec-person-meta{display:flex;gap:8px;flex-wrap:wrap;font-size:11px}
+.ec-org-group{background:var(--wb-bg)}.ec-org-group summary{display:flex;align-items:center;gap:8px;cursor:pointer;padding:5px}
+.ec-org-group h4{margin:0}.ec-org-group[data-depth="1"]{margin-inline-start:14px}.ec-org-group[data-depth="2"]{margin-inline-start:28px}.ec-org-group[data-depth="3"]{margin-inline-start:42px}
+
+/* Sheet width, rather than viewport width, selects the detail presentation. */
+.ec-rail{width:52px;padding-inline:0}.ec-nav{width:48px}
+.ec-sidebar{width:230px;box-sizing:border-box}
+.ec-room-rows{display:flex;flex-direction:column;gap:3px}
+.ec-room-link{width:100%;box-sizing:border-box;padding:8px 6px}
+.ec-room-search{box-sizing:border-box;width:100%;flex-shrink:0}
+.ec-room-filters{display:flex;flex-wrap:wrap;gap:3px;padding:6px 0}
+.ec-filter{border:0;border-radius:999px;background:transparent;color:var(--wb-muted-fg);padding:4px 6px;font:inherit;font-size:10px;cursor:pointer}
+.ec-filter:hover{background:var(--wb-muted)}.ec-filter[aria-pressed=true]{background:var(--wb-now);color:var(--wb-on-now)}
+.ec-sidebar>.ec-empty{padding:16px 4px;margin:0;font-size:12px}.ec-sidebar>.ec-empty[hidden]{display:none}
+.ec-view-slot,.ec-room-slot{position:relative}
+.ec-detail{position:absolute;inset:0;z-index:15;display:flex;flex-direction:row;align-items:stretch;justify-content:flex-end;min-width:0;width:auto;padding:0;background:transparent}
+.ec-detail-scrim{position:absolute;inset:0;width:100%;border:0;background:color-mix(in srgb,var(--wb-bg) 45%,transparent);font-size:0;cursor:pointer}
+.ec-detail-sheet{position:relative;display:flex;flex-direction:column;width:min(380px,90%);min-width:0;background:var(--wb-card);box-shadow:var(--wb-shadow-hi);border-radius:10px;overflow:hidden}
+.ec-detail-header{display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--wb-topic);color:var(--wb-on-topic)}
+.ec-detail-header strong{flex:1}.ec-detail-close{border:0;border-radius:6px;background:var(--wb-muted);color:var(--wb-fg);padding:5px 8px;font:inherit;cursor:pointer}
+.ec-detail-body{display:flex;flex-direction:column;min-height:0;flex:1;overflow:auto;padding:8px}
+.ec-detail-body>.ec-room{flex:1}.ec-detail-body .ec-person{flex-shrink:0}
+.ec-detail-body .ec-avatar{object-fit:cover}
+.ec-sheet[data-detail-mode=split] .ec-detail{position:relative;inset:auto;flex:0 0 320px}
+.ec-sheet[data-detail-mode=split] .ec-detail-scrim{display:none}
+.ec-sheet[data-detail-mode=split] .ec-detail-sheet{width:100%;box-shadow:none;background:var(--wb-muted)}
+
+/* Keep the sheet under the handle strip, with the stage's session-rail clearance. */
+.ec-drawer .tk-dr-clip{width:min(var(--ec-drawer-w,780px),calc(100% - 2 * var(--dpad,16px)));left:auto}
+.ec-detail-sheet .ec-room-header{flex-wrap:wrap}
+
+.ec-header .ec-dock,.ec-header .ec-float{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:26px;height:26px;padding:0;background:transparent;color:var(--wb-muted-fg)}
+.ec-header :is(.ec-dock,.ec-float):hover:not(:disabled,[aria-disabled=true]){background:var(--wb-muted);color:var(--wb-fg)}
+.ec-header :is(.ec-dock,.ec-float)[aria-disabled=true]{opacity:.45;cursor:default}
+.ec-header :is(.ec-dock,.ec-float):focus-visible,.ec-back:focus-visible{outline:1.5px solid var(--wb-primary);outline-offset:-1px}
+
+/* Compact: a docked card around 640px keeps the room list beside the timeline. */
+@container ec-sheet (width < 720px){
+.ec-sidebar{width:190px}.ec-timeline{padding:10px 8px}
+.ec-room-header{flex-wrap:wrap;padding-inline:12px}.ec-room-prefs{max-width:100%}
+.ec-compose-actions,.ec-proposal-header{flex-wrap:wrap}
+}
+/* One pane: the view marks which one is on screen while it is narrow. */
+.ec-content[data-chat-pane=rooms]>.ec-room-slot,.ec-content[data-chat-pane=timeline]>.ec-sidebar{display:none}
+.ec-content[data-chat-pane=rooms]>.ec-sidebar{flex:1 1 0;width:auto}
+.ec-back{display:inline-flex;align-items:center;gap:5px;flex-shrink:0;padding:4px 9px 4px 7px}
+.ec-back::before{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 0 1.7px 1.7px;transform:translateX(1px) rotate(45deg)}
+.ec-back:hover{background:var(--ec-card-hi)}
+/* A long room name shortens beside Back instead of dropping below it. */
+.ec-back+strong{flex:1 1 55%;min-width:0}
+@container ec-sheet (width < 540px){
+.ec-header{gap:6px;padding-inline:10px}.ec-status{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ec-composer{margin-inline:8px}.ec-room-prefs{margin-inline-start:0}
+.ec-detail-sheet{width:100%}
+}
+/* Mail keeps one layout. Folders and list give up width before the reader does.
+   Below their minimum the panes scroll sideways, so nothing is cut off. */
+.ec-mail-split{padding:0}
+.ec-folders{width:clamp(96px,calc(72cqi - 331px),230px)}
+.ec-mail-list{width:clamp(130px,calc(43cqi - 105px),230px)}
+.ec-content:has(>.ec-folders){overflow:auto hidden}
+.ec-folders+.ec-room-slot{min-width:365px}
+.ec-mail-row,.ec-mail-meta{overflow-wrap:anywhere}

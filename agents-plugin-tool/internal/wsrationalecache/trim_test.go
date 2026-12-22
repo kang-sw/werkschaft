@@ -84,14 +84,14 @@ func TestLegacyTipIsolation(t *testing.T) {
 			if err := legacy.insert(ctx, noShallow, want); err != nil {
 				t.Fatal(err)
 			}
-			// Even a legacy store larger than v2's entire allowance must
-			// neither consume that allowance nor be reclaimed by v2.
+			// Even a legacy store larger than v3's entire allowance must
+			// neither consume that allowance nor be reclaimed by v3.
 			other := wsrationale.Commit{Hash: strings.Repeat("a", 40), Body: strings.Repeat("x", 256<<10)}
 			if err := legacy.insert(ctx, noShallow, []wsrationale.Commit{other}); err != nil {
 				t.Fatal(err)
 			}
 			if live, _, err := legacy.pageBytes(ctx); err != nil || live <= m.opts.MaxDBBytes {
-				t.Fatalf("expected legacy size above v2 cap, live=%d err=%v", live, err)
+				t.Fatalf("expected legacy size above v3 cap, live=%d err=%v", live, err)
 			}
 			order := hashes(want)
 			if gap, err := legacy.missing(ctx, order, orderIndex(order)); err != nil || len(gap) != 0 {
@@ -108,7 +108,7 @@ func TestLegacyTipIsolation(t *testing.T) {
 			before, wal := readFile(path), readFile(path+"-wal")
 			trimWarm(t, m, &countingRunner{}, root)
 			st, _ := limitStore(t, m, root)
-			if st.path != filepath.Join(dir, "rationale-cache-v2.db") {
+			if st.path != filepath.Join(dir, "rationale-cache-v3.db") {
 				t.Fatalf("unexpected store path %s", st.path)
 			}
 			checkTip := func(s *store, want bool) {
@@ -131,7 +131,7 @@ func TestLegacyTipIsolation(t *testing.T) {
 			}
 			checkTip(st, false)
 			if !bytes.Equal(before, readFile(path)) || !bytes.Equal(wal, readFile(path+"-wal")) {
-				t.Fatal("v2 maintenance changed the legacy database or WAL")
+				t.Fatal("v3 maintenance changed the legacy database or WAL")
 			}
 			checkTip(legacy, false)
 			// The old writer rechecked only the shallow fingerprint.
@@ -167,7 +167,7 @@ func TestRecordTipRechecksGapAcrossHandles(t *testing.T) {
 	if gap, err := st.missing(ctx, order, pos); err != nil || len(gap) != 0 {
 		t.Fatalf("before trim gap=%v err=%v", gap, err)
 	}
-	// Interleave another v2 handle's trim between verification and publication.
+	// Interleave another v3 handle's trim between verification and publication.
 	capped := newTestManager(t, m.opts.State.CacheHome, Options{MaxHistoryCommits: 3, TrimBatch: 1})
 	trimWarm(t, capped, &countingRunner{}, root)
 	if gap, err := st.missing(ctx, order, pos); err != nil || len(gap) != 1 || gap[0] != order[3] {
@@ -177,7 +177,7 @@ func TestRecordTipRechecksGapAcrossHandles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n := tipCount(t, capped, dir); n != 0 {
-		t.Fatalf("late v2 writer published over gap, tips=%d", n)
+		t.Fatalf("late v3 writer published over gap, tips=%d", n)
 	}
 }
 
@@ -440,5 +440,52 @@ func TestTrimDeletionBatchesClearTipsAtomically(t *testing.T) {
 		if oid != full[len(full)-1-i] {
 			t.Fatalf("delete %d=%s, want oldest-first %s", i, oid, full[len(full)-1-i])
 		}
+	}
+}
+
+// TestV3CacheLeavesV2FileUntouchedAndRoundTripsParentCounts pins the v3
+// filename isolation (SchemaVersion stays 1, a pre-existing v2 file is
+// byte-untouched) and the parent_count column round trip through the cache
+// for root, regular, merge, and octopus commits.
+func TestV3CacheLeavesV2FileUntouchedAndRoundTripsParentCounts(t *testing.T) {
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if DBName != "rationale-cache-v3.db" || SchemaVersion != 1 {
+		t.Fatalf("DBName=%q SchemaVersion=%d, want rationale-cache-v3.db at 1", DBName, SchemaVersion)
+	}
+	root := buildParityRepo(t)
+	want := expectedCommits(t, root)
+	m := newTestManager(t, "", Options{})
+	dir := cloneDir(t, m.opts.State.CacheHome, root)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(dir, "rationale-cache-v2.db")
+	legacyBytes := []byte("legacy v2 cache bytes\n")
+	if err := os.WriteFile(legacyPath, legacyBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	trimWarm(t, m, &countingRunner{}, root)
+	mustServe(t, m.Source(nil), root, wsrationale.CommitQuery{}, want) // cold: sync writes v3
+	mustServe(t, m.Source(nil), root, wsrationale.CommitQuery{}, want) // warm: load reads v3
+	set, ok, err := m.Source(nil).Commits(ctx, root, wsrationale.CommitQuery{})
+	if err != nil || !ok {
+		t.Fatalf("Commits: ok=%v err=%v", ok, err)
+	}
+	counts := map[string]int{}
+	for _, c := range set.Commits {
+		counts[c.Subject] = c.ParentCount
+	}
+	for subject, wantCount := range map[string]int{"init alpha": 0, "side: cache layer": 1, "Merge side": 2, "Octopus": 3} {
+		if counts[subject] != wantCount {
+			t.Fatalf("subject %q parent count = %d, want %d (all: %v)", subject, counts[subject], wantCount, counts)
+		}
+	}
+	gotBytes, err := os.ReadFile(legacyPath)
+	if err != nil || !bytes.Equal(gotBytes, legacyBytes) {
+		t.Fatalf("legacy v2 cache changed: err=%v got=%q", err, gotBytes)
+	}
+	if _, err := os.Stat(filepath.Join(dir, DBName)); err != nil {
+		t.Fatalf("v3 cache missing: %v", err)
 	}
 }

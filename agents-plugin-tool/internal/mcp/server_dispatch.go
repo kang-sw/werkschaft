@@ -23,6 +23,11 @@ type dispatchOptions struct {
 	suppressPiggyback bool
 	inner             *wsdo.CallRequest
 	doCall            *doCallState
+	// strictArgSchema, when non-nil, is set only at the ws/do
+	// strictDoArguments failure point in callToolInternal. It is an
+	// explicit per-call output signal: callers must not infer it by
+	// parsing refusal text, and policy refusals never set it.
+	strictArgSchema **wsdo.InputSchema
 }
 
 // preDispatchCheck never observes/registers a harness, asks for approval,
@@ -368,6 +373,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			schema := toolInputSchema(params.Name)
 			harvestToolSummary(params.Arguments, catalogSchemaMap(schema["properties"]))
 			if refusal := strictDoArguments(params.Name, params.Arguments, true); refusal != "" {
+				if opts.strictArgSchema != nil {
+					*opts.strictArgSchema = toolInputSchemaGuidance(params.Name, s.runtimeNamespace())
+				}
 				return toolErrorTextResponse(req.ID, refusal)
 			}
 		} else if refusal, ok := s.precheckToolArguments(params.Name, params.Arguments); !ok {

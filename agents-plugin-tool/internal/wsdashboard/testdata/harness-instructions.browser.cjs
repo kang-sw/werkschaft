@@ -215,7 +215,7 @@ const [loginURL, replyID, ctrlURL, wtID] = process.argv.slice(2);
     await pendingBothChip.waitFor({ state: 'visible' });
     assert.match(await pendingBothChip.textContent(), /vendor\/model-initial/);
 
-    // Simulate unknown state and verify distinct unknown badge updates live.
+    // Simulate unknown state and verify the unknown badge stays attached but hidden.
     const unkRes = await fetch(ctrlURL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -223,7 +223,8 @@ const [loginURL, replyID, ctrlURL, wtID] = process.argv.slice(2);
     });
     assert.equal(unkRes.status, 200);
     const unknownChip = sessionPage.locator('#r-head .hi-chip.is-unknown[data-hi-state="unknown"]');
-    await unknownChip.waitFor({ state: 'visible' });
+    await unknownChip.waitFor({ state: 'attached' });
+    await unknownChip.waitFor({ state: 'hidden' });
     assert.match(await unknownChip.textContent(), /Instructions not verified/i);
 
     assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('\n')}`);

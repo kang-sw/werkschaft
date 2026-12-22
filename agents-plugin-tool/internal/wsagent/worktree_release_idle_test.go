@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -260,8 +261,15 @@ func TestWorktreeReleaseQuietCloseRaces(t *testing.T) {
 			resume()
 			err := wait.result(t)
 			if mode != "self_close" {
-				if err == nil || !strings.Contains(err.Error(), "became active") || h.record(child).ClosedAt != "" || p.isClosed() {
+				if err == nil || !errors.Is(err, errExpiryAborted) || !strings.Contains(err.Error(), "became active") || h.record(child).ClosedAt != "" || p.isClosed() {
 					t.Fatalf("expected active refusal at close: %v", err)
+				}
+				wantReason := "turn_active"
+				if mode == "queued_mail" {
+					wantReason = "record_mail=1"
+				}
+				if !strings.Contains(err.Error(), wantReason) {
+					t.Fatalf("close error = %v, want quiet reason %q", err, wantReason)
 				}
 				if mode == "queued_mail" {
 					requireReleaseMailQueued(t, h.runner.conv(child))

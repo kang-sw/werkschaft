@@ -844,8 +844,10 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		if c.compactCutAttributor() != nil {
 			c.replayTurnError = turnErr
 		}
-		c.probeWorkerRecovery()
-		return
+		if owner, ok := c.proc.(recoveryStreamSettlementOwner); !ok || !owner.recoveryStreamOwnsSettlement() {
+			c.probeWorkerRecovery()
+			return
+		}
 	}
 	if !c.turn && !c.rec.Lead && !compactCommand && !wasCompacting {
 		return

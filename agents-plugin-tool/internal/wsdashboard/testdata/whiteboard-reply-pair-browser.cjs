@@ -47,6 +47,8 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
       tab.on('console', m => { if (m.type() === 'error' && !/\/api\/(locks|alerts\/history)\b/.test(m.location().url || '')) consoleErrors.push(m.text() + ' ' + JSON.stringify(m.location())); });
       tab.on('pageerror', e => errors.push(e.message));
       await tab.route('**/favicon.ico', route => route.fulfill({ status: 204 }));
+      // startIndexedDaemon leaves d.config nil, so /api/config/snapshot returns 500.
+      await tab.route('**/api/config/snapshot?**', route => route.fulfill({ json: { entries: [], scope: new URL(route.request().url()).searchParams.get('scope') } }));
       await tab.goto(base + '/s/boardsession');
       const page = await activeSessionFrame(tab);
       const convo = page.locator('#convo');
@@ -58,8 +60,11 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
 
       // One merged card: bar on top, the reply band, then the preview.
       assert.equal(await page.locator('.wbupdate-pair').count(), 1, theme + ': one pair card');
-      const bar = '.wbupdate-pair > button.wbupdate-pair-bar', band = '.wbupdate-pair > .wbupdate-pair-band', pbody = '.wbupdate-pair > .wbupdate-pair-body';
-      assert.equal(await page.locator(bar).getAttribute('aria-expanded'), 'true', theme + ': preview open by default');
+      const bar = '.wbupdate-pair > div.wbupdate-pair-bar', band = '.wbupdate-pair > .wbupdate-pair-band', pbody = '.wbupdate-pair > .wbupdate-pair-body';
+      assert.equal(await page.locator(bar).getAttribute('aria-expanded'), null, theme + ': static header has no aria-expanded');
+      assert.equal(await page.locator('.wbupdate-pair').getAttribute('data-open'), null, theme + ': pair card has no data-open');
+      assert.equal(await page.locator('.wbupdate-pair .wbupdate-pair-chev').count(), 0, theme + ': pair card has no chevron');
+      assert.equal(await page.locator('.wbupdate-pair button.wbupdate-pair-bar').count(), 0, theme + ': pair card has no button header');
       let b = await rects(page, bar), r = await rects(page, band), p = await rects(page, pbody);
       assert(b && r && p, theme + ': bar, band and body present');
       assert(b.bottom <= r.top + 0.5 && r.bottom <= p.top + 0.5, `${theme}: bar above band above preview ${JSON.stringify({ b, r, p })}`);
@@ -95,28 +100,11 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
       assert.equal(await pendChip.evaluate(n => n.tagName), 'SPAN', theme + ': pending chip is inert, not a link');
       assert(/ghost/.test(await pendChip.textContent()), theme + ': pending chip names the stem');
 
-      // The bar folds only the preview; the reply band stays visible.
-      await page.locator(bar).click();
-      assert.equal(await page.locator(bar).getAttribute('aria-expanded'), 'false', theme + ': collapsed');
-      assert.equal(await page.locator('.wbupdate-pair').getAttribute('data-open'), null);
-      p = await rects(page, pbody); r = await rects(page, band);
-      assert(!p || p.display === 'none' || p.height === 0, theme + ': preview hidden ' + JSON.stringify(p));
-      assert(r.height > 0 && r.visibility === 'visible', theme + ': band stays visible while collapsed');
-      assert.deepEqual(await overflow(page), [], theme + ': no overflow while collapsed');
-      await page.locator('.wbupdate-pair').screenshot({ path: path.join(output, `reply-pair-collapsed-${theme}.png`) });
-      await page.locator(bar).click();
-      assert.equal(await page.locator(bar).getAttribute('aria-expanded'), 'true', theme + ': expanded again');
+      // Preview body stays permanently expanded and clipped to four lines.
       p = await rects(page, pbody);
-      assert(p && p.height > 0 && p.display !== 'none', theme + ': preview back');
-      // 4-line preview: it is clipped, not the full 12-sentence body.
+      assert(p && p.height > 0 && p.display !== 'none' && p.visibility === 'visible', theme + ': preview always visible ' + JSON.stringify(p));
       const clipped = await page.evaluate(() => { const e = document.querySelector('.wbupdate-pair-body .wbupdate-panel-body'); return e.scrollHeight > e.clientHeight + 1; });
       assert(clipped, theme + ': long preview is clipped to its four lines');
-      // Keyboard: the bar is a real button, Space toggles it.
-      await page.locator(bar).focus();
-      await tab.keyboard.press('Space');
-      assert.equal(await page.locator(bar).getAttribute('aria-expanded'), 'false', theme + ': Space toggles');
-      await tab.keyboard.press('Space');
-      assert.equal(await page.locator(bar).getAttribute('aria-expanded'), 'true');
       await page.locator('.wbeffects').filter({ has: page.locator('.wbupdate-pair') }).first().screenshot({ path: path.join(output, `reply-pair-${theme}.png`) });
 
       for (const width of [480, 1280]) {
@@ -137,6 +125,16 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
       });
       const calls = () => page.evaluate(() => window.__lt.splice(0));
       const panelOpen = id => page.evaluate(i => { const d = document.querySelector('[id="' + i + '"] details.entry-panel'); return d ? d.open : null; }, id);
+      // Clicking the static paired header jumps non-quietly to the paired panel
+      // ID (p2), not the entry ID (ids.v1), and leaves the preview expanded.
+      await page.locator(bar).click();
+      await until(() => page.evaluate(() => window.__lt.length > 0), theme + ': paired header click reaches the board owner');
+      const headerCalls = await calls();
+      assert.deepEqual(headerCalls, [['p2', null]], theme + ': paired header click navigates non-quietly to panel p2, not entry ' + ids.v1);
+      const pairStatus = await page.locator('.wbupdate-pair').locator('xpath=ancestor::section[contains(@class,"wbupdate-topic")]').locator('.wbupdate-status').textContent();
+      assert.equal((pairStatus || '').trim(), '', theme + ': paired header jump shows no elementmissing status');
+      p = await rects(page, pbody);
+      assert(p && p.height > 0 && p.display !== 'none' && p.visibility === 'visible', theme + ': preview remains visible after header click');
       // Board panels render open; close this one so "stays closed" is a real check.
       await page.evaluate(i => { document.querySelector('[id="' + i + '"] details.entry-panel').open = false; }, ids.notes);
       assert.equal(await panelOpen(ids.notes), false, theme + ': board panel closed before the chip click');
@@ -169,7 +167,7 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
       assert.deepEqual(await calls(), [['e90', null]], theme + ': the pending chip adds no navigation of its own');
       assert.deepEqual(errors, []);
       assert.deepEqual(consoleErrors, []);
-      console.log(`PASS ${theme}: merged card order, band visible collapsed, aria-expanded fold, chips (resolved/pending), quiet navigation, no overflow`);
+      console.log(`PASS ${theme}: merged card order, static header jump, preview always visible, chips (resolved/pending), quiet navigation, no overflow`);
       await tab.close();
     }
   } finally {

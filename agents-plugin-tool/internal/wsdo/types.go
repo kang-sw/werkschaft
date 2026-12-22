@@ -89,15 +89,35 @@ type ToolCallSite struct {
 	ArgError               string
 }
 
+// InputSchema is corrective guidance for one canonical tool. Text is compact
+// JSON or the host's marshal-failure notice. Keep it out of trace summaries.
+type InputSchema struct {
+	Tool, Text string
+}
+
+// ArgumentError separates the exact catchable JS message from the diagnostic
+// used for bounded output. Wrapping the error preserves the schema on rethrow.
+type ArgumentError struct {
+	Problem string
+	Message string
+	Schema  *InputSchema
+}
+
+func (e *ArgumentError) Error() string { return e.Problem }
+
 // Diagnostic reports a pre-execution refusal on a one-based user line.
 type Diagnostic struct {
 	Line    int
 	Message string
+	Schema  *InputSchema
 }
 
 // StaticCheckFunc checks tool visibility, authorization, and literal arguments
 // without side effects. Every call is checked before execution starts.
-type StaticCheckFunc func(site ToolCallSite) []string
+// Validate fills each returned Diagnostic's Line from the call site, so
+// checkers leave Line zero; a checker that returns diagnostics for a site
+// owns that site's refusal (including any ArgInvalidLiteral ArgError).
+type StaticCheckFunc func(site ToolCallSite) []Diagnostic
 
 // CallRequest is a synchronous inner dispatch. Args is always non-nil. Line and
 // Step are one-based. Finally denotes cleanup-grace mode, not a syntactic block.
