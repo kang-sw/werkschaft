@@ -858,3 +858,461 @@ func TestWorkerMCPRecycleSweepParkedResidentAndEvicted(t *testing.T) {
 		t.Fatal("active token stopped resolving after the sweep")
 	}
 }
+
+// --- Dead-host parked MCP sweep (sweepDeadParkedMCP) ---
+//
+// A clean idle stop parks the retained entry only so the same physical
+// shard host can resume it. Once that host PID is gone no launch can ever
+// reuse the entry, so the sweep must void it (and forget the record's MCP
+// fields) without waking the conversation: a resident loop applies the
+// reap through its own reqs queue, a parked-out record is reaped in place
+// under its grant rendezvous. Fixtures mirror the post-idle-stop shape a
+// retained entry actually lives in: nil proc, cleared HolderID/HostPID/
+// Capability, capability already revoked, durable MCP fields still naming
+// the parked entry, and (for the evicted shape) r.parked set with the
+// record in r.closed and no resident conv.
+
+type recycleAliveStub struct {
+	mu    sync.Mutex
+	calls map[int]int
+	live  map[int]bool
+	hook  func(pid int) // first probe only: mutate Runner state mid-sweep
+	fired bool
+}
+
+func (s *recycleAliveStub) alive(pid int) bool {
+	s.mu.Lock()
+	if s.calls == nil {
+		s.calls = map[int]int{}
+	}
+	s.calls[pid]++
+	hook := s.hook
+	if s.fired {
+		hook = nil
+	}
+	s.fired = true
+	s.mu.Unlock()
+	if hook != nil {
+		hook(pid)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.live[pid]
+}
+
+func (s *recycleAliveStub) callsFor(pid int) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls[pid]
+}
+
+// recycleDeadResidentPark builds a parked-retained candidate at the given
+// physical PID on a synthetic resident conv (buffered reqs, no loop
+// goroutine: tests drain the single queued reap callback directly, as
+// the conv loop would run it) in the exact shape a clean idle stop
+// leaves behind, persisted durably.
+func recycleDeadResidentPark(t *testing.T, r *Runner, dir, id string, pid int) recycleCandidate {
+	t.Helper()
+	c := recycleUnitConv(r, id, BackendAgy, dir, false, false)
+	c.reqs = make(chan func(), 1)
+	c.done = make(chan struct{})
+	cand := recycleMakeCandidate(t, r, c, true, true)
+	if pid != 5001 {
+		// The shared candidate helper proves tuple pid 5001; a second
+		// synthetic host is spelled by rewriting the proven tuple.
+		r.mu.Lock()
+		cand.entry.tuple.pid = pid
+		r.mu.Unlock()
+	}
+	recyclePark(t, r, cand) // parks the entry and revokes the capability token
+	c.mu.Lock()
+	hasProc := c.proc != nil
+	c.rec.Capability = ""
+	c.rec.HolderID = ""
+	c.rec.HostPID = 0
+	c.dir = wsdashboard.SessionDir(dir, id)
+	c.mu.Unlock()
+	if hasProc {
+		t.Fatal("fixture conv still has a proc after the idle stop")
+	}
+	if !cand.entry.tupleOK || cand.entry.tuple.pid != pid {
+		t.Fatalf("fixture tuple = %+v ok=%v, want a proven tuple at pid %d", cand.entry.tuple, cand.entry.tupleOK, pid)
+	}
+	c.deferRecordPersist = false
+	if err := c.update(func(rec *Record) {}); err != nil {
+		t.Fatalf("persist resident parked record: %v", err)
+	}
+	persisted, err := readRecord(wsdashboard.SessionDir(dir, id))
+	if err != nil {
+		t.Fatalf("read persisted parked record: %v", err)
+	}
+	if persisted.MCPToken != cand.session.Token || persisted.Capability != "" || persisted.HolderID != "" || persisted.HostPID != 0 {
+		t.Fatalf("persisted parked record = token %q cap %q holder %q hostpid %d, want the retained idle-stop shape",
+			persisted.MCPToken, persisted.Capability, persisted.HolderID, persisted.HostPID)
+	}
+	return cand
+}
+
+// recycleDeadEvictParkedOut moves a parked fixture out of memory the way
+// maybePark leaves it: conv removed, record in r.closed, r.parked set,
+// durable record naming the parked entry.
+func recycleDeadEvictParkedOut(t *testing.T, r *Runner, dir string, cand recycleCandidate) {
+	t.Helper()
+	rec := cand.conv.record()
+	if err := r.persistAgentRecord(wsdashboard.SessionDir(dir, cand.conv.id), rec); err != nil {
+		t.Fatalf("persist evicted parked record: %v", err)
+	}
+	r.mu.Lock()
+	delete(r.convs, cand.conv.id)
+	if r.parked == nil {
+		r.parked = map[string]bool{}
+	}
+	r.parked[cand.conv.id] = true
+	r.closed[cand.conv.id] = rec
+	r.mu.Unlock()
+}
+
+func recycleDrainReq(t *testing.T, c *conv) func() {
+	t.Helper()
+	select {
+	case fn := <-c.reqs:
+		return fn
+	default:
+		t.Fatalf("conv %s has no queued loop callback", c.id)
+	}
+	return nil // unreachable: Fatalf above exits the goroutine
+}
+
+func recycleAssertNoReqQueued(t *testing.T, c *conv) {
+	t.Helper()
+	if n := len(c.reqs); n != 0 {
+		t.Fatalf("conv %s has %d queued loop callbacks, want none", c.id, n)
+	}
+}
+
+func recycleDeadAssertReaped(t *testing.T, r *Runner, cand recycleCandidate) {
+	t.Helper()
+	if !recycleClosed(cand.entry.void) {
+		t.Fatalf("dead-host entry for %s was not voided", cand.conv.id)
+	}
+	if got := recycleEntryOf(r, cand.session.Token); got != nil {
+		t.Fatalf("dead-host token for %s still resolvable after the reap", cand.conv.id)
+	}
+	if got := recycleTokenOf(r, cand.conv.id); got != nil {
+		t.Fatalf("conv %s still maps to reaped entry %p", cand.conv.id, got)
+	}
+	if _, _, ok := r.ResolveMCPToken(cand.session.Token); ok {
+		t.Fatalf("reaped token for %s still resolves", cand.conv.id)
+	}
+}
+
+func recycleDeadAssertRetained(t *testing.T, r *Runner, cand recycleCandidate) {
+	t.Helper()
+	if recycleClosed(cand.entry.void) {
+		t.Fatalf("entry for %s was voided by the dead-host sweep", cand.conv.id)
+	}
+	if got := recycleEntryOf(r, cand.session.Token); got != cand.entry {
+		t.Fatalf("entry for %s = %p, want the retained %p", cand.conv.id, got, cand.entry)
+	}
+	if _, _, ok := r.ResolveMCPToken(cand.session.Token); !ok {
+		t.Fatalf("token for %s stopped resolving", cand.conv.id)
+	}
+}
+
+func recycleDeadAssertMCPForgotten(t *testing.T, where string, rec Record) {
+	t.Helper()
+	if rec.MCPToken != "" || rec.MCPURL != "" || rec.MCPEnv != nil || rec.MCPHolder != "" {
+		t.Fatalf("%s MCP fields = token %q url %q holder %q env %v, want forgotten",
+			where, rec.MCPToken, rec.MCPURL, rec.MCPHolder, rec.MCPEnv)
+	}
+}
+
+func TestWorkerMCPRecycleDeadHostReapsResidentAndParkedOut(t *testing.T) {
+	t.Parallel()
+	r, _, dir := newRecycleUnitRunner(t)
+
+	resident := recycleDeadResidentPark(t, r, dir, "w-dead-resident", 5001)
+	evicted := recycleDeadResidentPark(t, r, dir, "w-dead-evicted", 5001)
+	recycleDeadEvictParkedOut(t, r, dir, evicted)
+	live := recycleDeadResidentPark(t, r, dir, "w-live-parked", 6002)
+	active := recycleMakeCandidate(t, r, recycleUnitConv(r, "w-active", BackendAgy, dir, false, false), true, true)
+
+	stub := &recycleAliveStub{live: map[int]bool{6002: true}}
+	r.opts.Alive = stub.alive
+	r.sweepDeadParkedMCP()
+
+	if got := stub.callsFor(5001); got != 1 {
+		t.Fatalf("Alive(5001) calls = %d, want 1 deduped across both dead-host entries", got)
+	}
+	if got := stub.callsFor(6002); got != 1 {
+		t.Fatalf("Alive(6002) calls = %d, want 1", got)
+	}
+
+	// Parked-out: reaped synchronously in place, never woken.
+	recycleDeadAssertReaped(t, r, evicted)
+	recycleAssertNoReqQueued(t, evicted.conv)
+	r.mu.Lock()
+	woke := r.convs[evicted.conv.id] != nil
+	stillParked := r.parked[evicted.conv.id]
+	closedRec := r.closed[evicted.conv.id]
+	r.mu.Unlock()
+	if woke {
+		t.Fatal("the sweep woke the parked-out conversation")
+	}
+	if !stillParked {
+		t.Fatal("the reap dropped the parked-out marker")
+	}
+	recycleDeadAssertMCPForgotten(t, "parked-out closed record", closedRec)
+	persisted, err := readRecord(wsdashboard.SessionDir(dir, evicted.conv.id))
+	if err != nil {
+		t.Fatalf("read reaped parked-out record: %v", err)
+	}
+	recycleDeadAssertMCPForgotten(t, "parked-out durable record", persisted)
+	if persisted.ReplyID != evicted.conv.id || persisted.WSKey != evicted.conv.id+"-key" {
+		t.Fatalf("parked-out record identity = %q/%q, want the resumable conversation retained", persisted.ReplyID, persisted.WSKey)
+	}
+
+	// Resident: exactly one queued reap callback; run it as the loop would.
+	recycleDrainReq(t, resident.conv)()
+	recycleAssertNoReqQueued(t, resident.conv)
+	recycleDeadAssertReaped(t, r, resident)
+	r.mu.Lock()
+	stillResident := r.convs[resident.conv.id] == resident.conv
+	r.mu.Unlock()
+	if !stillResident {
+		t.Fatal("the reap evicted the resident conversation")
+	}
+	if resident.conv.proc != nil {
+		t.Fatal("the reap started a process")
+	}
+	got := resident.conv.record()
+	recycleDeadAssertMCPForgotten(t, "resident record", got)
+	if got.Capability != "" || got.ReplyID != resident.conv.id || got.WSKey != resident.conv.id+"-key" || got.Backend != BackendAgy {
+		t.Fatalf("resident record after reap = cap %q id %q wskey %q backend %q, want the resumable identity retained",
+			got.Capability, got.ReplyID, got.WSKey, got.Backend)
+	}
+	persistedRes, err := readRecord(wsdashboard.SessionDir(dir, resident.conv.id))
+	if err != nil {
+		t.Fatalf("read reaped resident record: %v", err)
+	}
+	recycleDeadAssertMCPForgotten(t, "resident durable record", persistedRes)
+
+	// Still resumable: the next launch fresh-attaches and resolves.
+	// (Started closes the fresh entry's ready barrier, as a launch does;
+	// ResolveMCPToken waits on it.)
+	s2, fresh, _ := recycleStageNext(t, r, resident.conv, true, true)
+	s2.Started(recycleHarnessEnv, 5001)
+	if s2.Token == resident.session.Token || fresh == nil || recycleClosed(fresh.void) {
+		t.Fatalf("post-reap attach = token %q entry %p, want a fresh live entry", s2.Token, fresh)
+	}
+	if _, _, ok := r.ResolveMCPToken(s2.Token); !ok {
+		t.Fatal("post-reap fresh token does not resolve")
+	}
+
+	// Same-sweep live-PID parked entry and the active entry survive.
+	recycleDeadAssertRetained(t, r, live)
+	recycleAssertNoReqQueued(t, live.conv)
+	if got := live.conv.record(); got.MCPToken != live.session.Token {
+		t.Fatalf("live-host parked record token = %q, want the retained %q", got.MCPToken, live.session.Token)
+	}
+	recycleDeadAssertRetained(t, r, active)
+}
+
+func TestWorkerMCPRecycleDeadHostLivePIDPreservesParked(t *testing.T) {
+	t.Parallel()
+	r, _, dir := newRecycleUnitRunner(t)
+	cand := recycleDeadResidentPark(t, r, dir, "w-live", 5001)
+
+	stub := &recycleAliveStub{live: map[int]bool{5001: true}}
+	r.opts.Alive = stub.alive
+	r.sweepDeadParkedMCP()
+	if got := stub.callsFor(5001); got != 1 {
+		t.Fatalf("Alive(5001) calls = %d, want 1", got)
+	}
+	recycleDeadAssertRetained(t, r, cand)
+	recycleAssertNoReqQueued(t, cand.conv)
+	r.mu.Lock()
+	state := cand.entry.state
+	r.mu.Unlock()
+	if state != mcpAdmitParked {
+		t.Fatalf("live-host entry state = %v, want still parked", state)
+	}
+	if got := cand.conv.record(); got.MCPToken != cand.session.Token {
+		t.Fatalf("live-host record token = %q, want the retained %q", got.MCPToken, cand.session.Token)
+	}
+}
+
+func TestWorkerMCPRecycleDeadHostStagedLaunchSkipsStaleCandidate(t *testing.T) {
+	t.Parallel()
+	r, _, dir := newRecycleUnitRunner(t)
+	cand := recycleDeadResidentPark(t, r, dir, "w-staged", 5001)
+
+	// A launch stages its provisional on the parked candidate while the
+	// sweep is probing the host: the snapshot the sweep queued its reap
+	// against is stale by the time the callback runs.
+	var staged *mcpToken
+	stub := &recycleAliveStub{hook: func(pid int) {
+		if pid != 5001 {
+			t.Fatalf("Alive probed pid %d, want 5001", pid)
+		}
+		_, stagedEntry, _ := recycleStageNext(t, r, cand.conv, true, true)
+		staged = stagedEntry
+	}}
+	r.opts.Alive = stub.alive
+	r.sweepDeadParkedMCP()
+	if staged == nil {
+		t.Fatal("the Alive hook did not stage the launch")
+	}
+
+	recycleDrainReq(t, cand.conv)()
+	recycleDeadAssertRetained(t, r, cand)
+	r.mu.Lock()
+	stagedNow := cand.entry.staged
+	r.mu.Unlock()
+	if stagedNow != staged {
+		t.Fatalf("candidate staged = %p, want the launch provisional %p untouched", stagedNow, staged)
+	}
+	if recycleClosed(staged.void) || recycleEntryOf(r, staged.token) != staged {
+		t.Fatal("the stale reap disturbed the staged provisional")
+	}
+	if got := cand.conv.record(); got.MCPToken != cand.session.Token {
+		t.Fatalf("record token = %q after the stale reap, want the parked candidate %q", got.MCPToken, cand.session.Token)
+	}
+}
+
+func TestWorkerMCPRecycleDeadHostReplacementSkipsStaleCandidate(t *testing.T) {
+	t.Parallel()
+	r, _, dir := newRecycleUnitRunner(t)
+	cand := recycleDeadResidentPark(t, r, dir, "w-replaced", 5001)
+
+	// Mid-probe the parked entry is retired and a fresh entry takes its
+	// place (the next launch has already persisted the new token): the
+	// reap queued against the old snapshot must leave both untouched.
+	var fresh *mcpToken
+	var freshTok string
+	var freshSession *MCPSession
+	stub := &recycleAliveStub{hook: func(pid int) {
+		r.mu.Lock()
+		r.voidMCPLocked(cand.conv.id)
+		r.mu.Unlock()
+		s2, freshEntry, _ := recycleStageNext(t, r, cand.conv, true, true)
+		fresh, freshTok, freshSession = freshEntry, s2.Token, s2
+		cand.conv.mu.Lock()
+		cand.conv.rec.MCPToken = freshTok
+		cand.conv.mu.Unlock()
+	}}
+	r.opts.Alive = stub.alive
+	r.sweepDeadParkedMCP()
+	if fresh == nil {
+		t.Fatal("the Alive hook did not install the replacement entry")
+	}
+
+	recycleDrainReq(t, cand.conv)()
+	if recycleClosed(fresh.void) {
+		t.Fatal("the stale reap voided the replacement entry")
+	}
+	if got := recycleEntryOf(r, freshTok); got != fresh {
+		t.Fatalf("replacement entry = %p, want %p untouched", got, fresh)
+	}
+	if got := recycleTokenOf(r, cand.conv.id); got != fresh {
+		t.Fatalf("conv entry = %p, want the replacement %p", got, fresh)
+	}
+	freshSession.Started(recycleHarnessEnv, 5001) // close ready, as a launch does
+	if _, _, ok := r.ResolveMCPToken(freshTok); !ok {
+		t.Fatal("replacement token stopped resolving after the stale reap")
+	}
+	if got := cand.conv.record(); got.MCPToken != freshTok {
+		t.Fatalf("record token = %q after the stale reap, want the replacement %q", got.MCPToken, freshTok)
+	}
+}
+
+func TestWorkerMCPRecycleDeadHostUnparkingSkipsThenRetryReaps(t *testing.T) {
+	t.Parallel()
+	r, _, dir := newRecycleUnitRunner(t)
+	cand := recycleDeadResidentPark(t, r, dir, "w-unparking", 5001)
+	recycleDeadEvictParkedOut(t, r, dir, cand)
+
+	// An unpark publishes its marker mid-probe: the parked-out reap
+	// rechecks under the grant rendezvous and must skip this round.
+	stub := &recycleAliveStub{hook: func(pid int) {
+		r.mu.Lock()
+		if r.unparking == nil {
+			r.unparking = map[string]chan struct{}{}
+		}
+		r.unparking[cand.conv.id] = make(chan struct{})
+		r.mu.Unlock()
+	}}
+	r.opts.Alive = stub.alive
+	r.sweepDeadParkedMCP()
+
+	recycleDeadAssertRetained(t, r, cand)
+	r.mu.Lock()
+	closedRec := r.closed[cand.conv.id]
+	r.mu.Unlock()
+	if closedRec.MCPToken != cand.session.Token {
+		t.Fatalf("closed record token = %q, want the retained %q while unparking", closedRec.MCPToken, cand.session.Token)
+	}
+	persisted, err := readRecord(wsdashboard.SessionDir(dir, cand.conv.id))
+	if err != nil {
+		t.Fatalf("read skipped parked-out record: %v", err)
+	}
+	if persisted.MCPToken != cand.session.Token {
+		t.Fatalf("durable token = %q, want the retained %q while unparking", persisted.MCPToken, cand.session.Token)
+	}
+
+	// The unpark attempt ends without rehydrating (marker cleared): the
+	// next sweep retries the reap and now takes the entry.
+	r.mu.Lock()
+	delete(r.unparking, cand.conv.id)
+	r.mu.Unlock()
+	r.sweepDeadParkedMCP()
+
+	recycleDeadAssertReaped(t, r, cand)
+	r.mu.Lock()
+	closedRec = r.closed[cand.conv.id]
+	stillParked := r.parked[cand.conv.id]
+	woke := r.convs[cand.conv.id] != nil
+	r.mu.Unlock()
+	if woke || !stillParked {
+		t.Fatalf("after retry woke=%v parked=%v, want unwoken and still parked-out", woke, stillParked)
+	}
+	recycleDeadAssertMCPForgotten(t, "parked-out closed record after retry", closedRec)
+	persisted, err = readRecord(wsdashboard.SessionDir(dir, cand.conv.id))
+	if err != nil {
+		t.Fatalf("read retried parked-out record: %v", err)
+	}
+	recycleDeadAssertMCPForgotten(t, "parked-out durable record after retry", persisted)
+}
+
+func TestWorkerMCPRecycleDeadHostBusyLoopDefersThenRetryReaps(t *testing.T) {
+	t.Parallel()
+	r, _, dir := newRecycleUnitRunner(t)
+	cand := recycleDeadResidentPark(t, r, dir, "w-busy", 5001)
+
+	// Occupy the loop's single reqs slot: the nonblocking reap send must
+	// defer whole to the next sweep instead of blocking or dropping the
+	// conversation into a wake.
+	ran := false
+	cand.conv.reqs <- func() { ran = true }
+
+	stub := &recycleAliveStub{}
+	r.opts.Alive = stub.alive
+	r.sweepDeadParkedMCP()
+	recycleDeadAssertRetained(t, r, cand)
+	if n := len(cand.conv.reqs); n != 1 {
+		t.Fatalf("queued callbacks = %d, want only the occupying callback (reap deferred)", n)
+	}
+
+	recycleDrainReq(t, cand.conv)()
+	if !ran {
+		t.Fatal("the occupying callback did not run")
+	}
+	r.sweepDeadParkedMCP()
+	if got := stub.callsFor(5001); got != 2 {
+		t.Fatalf("Alive(5001) calls = %d, want one probe per sweep", got)
+	}
+
+	recycleDrainReq(t, cand.conv)()
+	recycleDeadAssertReaped(t, r, cand)
+	recycleDeadAssertMCPForgotten(t, "resident record after retry", cand.conv.record())
+}
