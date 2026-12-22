@@ -489,6 +489,9 @@
           "branch": "impl/develop/attic-user-rope"
         }
       }
+    },
+    "261222-feat-wsdo-schema-refusal-and-preflight-hardening": {
+      "registered_at": "2026-12-22T01:57:16Z"
     }
   }
 }
