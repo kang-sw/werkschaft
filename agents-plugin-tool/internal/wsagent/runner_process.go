@@ -66,6 +66,12 @@ func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
 	c.awakeSending = true
 	c.syncAwake()
 	defer func() { c.awakeSending = false }()
+	c.holderIdleLine = 0
+	if c.rec.HolderIdleSeq != 0 {
+		if err := c.commitRecordPublishAfterPersist((*Record).clearHolderIdle); err != nil {
+			return err
+		}
+	}
 	heldAgy := c.r.heldInternalWorker(c.record())
 	startedAt := c.r.opts.Now().UnixMilli()
 	var err error
@@ -273,7 +279,7 @@ func (c *conv) rollbackHolderStart(h *holderChild) {
 		if pending {
 			return
 		}
-		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
+		rec.resetHolder("", 0)
 		if !rec.Lead {
 			rec.HandedOffAt = ""
 			rec.ExecCutoverHolder = ""
@@ -586,7 +592,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		}
 		spec.Holder = &holderChild{host: c.r.opts.Holders, table: &c.r.holders, session: session}
 		if attach {
-			spec.Holder.id, spec.Holder.skipTo = rec.HolderID, rec.HolderSeq
+			spec.Holder.resumeFrom(rec)
 			spec.Holder.attachReady = make(chan struct{})
 		}
 	}
@@ -708,7 +714,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		recorded = true
 		c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
 		c.update(func(rec *Record) {
-			rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
+			rec.resetHolder(id, pid)
 			rec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, id)
 			rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
 			rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0

@@ -129,6 +129,7 @@ func (c *conv) prepareAbnormalExit(reason string) func() {
 // finishClose is the rest of a close, once the conversation is marked
 // closed. It runs in the loop.
 func (c *conv) finishClose() {
+	c.disarmWrapHoldCancelGrace()
 	c.r.releaseGrantRemovalNotices(c.rec.ReplyID, c.dir, c.rec.OpenGen)
 	c.notifyAbnormalExit("closed")
 	c.mu.Lock()

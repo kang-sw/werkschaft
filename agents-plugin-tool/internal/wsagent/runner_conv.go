@@ -665,6 +665,10 @@ type conv struct {
 	replayBoundary bool
 	wrapHold       bool
 	wrapTurnSeen   bool
+	wrapGraceC     <-chan time.Time
+	wrapGraceStop  func()
+	// A TurnEnd is not a whole holder record until its LineEnd arrives.
+	holderIdleLine uint64
 	// seq is the last holder record sequence applied whole; seqDirty that
 	// the record does not hold it yet. live.ringDirty makes a ring line's
 	// end persist it at once.
@@ -1145,6 +1149,7 @@ func (c *conv) loop() {
 		modelWaitC = c.modelWaitC
 		modelWaitDrainC = c.modelWaitDrainC
 		modelWaitCancelC = c.modelWaitCancelC
+		wrapGraceC := c.wrapGraceC
 		modelWaitBackoffC = c.modelWaitBackoffC
 		quotaC = c.quotaC
 		if c.spawnTimer != nil {
@@ -1312,6 +1317,8 @@ func (c *conv) loop() {
 			c.modelWaitFallbackTimedOut()
 		case <-modelWaitDrainC:
 			c.modelFailureDrainTimedOut()
+		case <-wrapGraceC:
+			c.wrapHoldCancelTimedOut()
 		case <-modelWaitCancelC:
 			c.modelWaitCancelTimedOut()
 		case <-modelWaitBackoffC:

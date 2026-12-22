@@ -126,7 +126,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 		holder = &holderChild{host: c.r.opts.Holders, table: &c.r.holders, session: holderSession{Kind: holderKindLead, Backend: rec.Backend, ReplyID: rec.ReplyID, Cwd: rec.workDir(), Label: rec.Profile}}
 	}
 	if attach {
-		holder.id, holder.skipTo = rec.HolderID, rec.HolderSeq
+		holder.resumeFrom(rec)
 	} else {
 		// One process per session: whatever holder the record still names
 		// (a stop that failed, a crash) ends before --resume runs again.
@@ -239,7 +239,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 				spawned = true
 				c.setStatus(func() { c.launchedNativeAuto = launchedAuto })
 				c.update(func(rec *Record) {
-					rec.HolderID, rec.HostPID, rec.HolderSeq = holderID, pid, 0
+					rec.resetHolder(holderID, pid)
 					rec.ExecCutoverHolder = cutoverHolder(cutover, holderID)
 					rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, holderID)
 				})
@@ -564,7 +564,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	c.steerSeq, c.steerAnswers = 0, 0
 	c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
 	c.update(func(rec *Record) {
-		rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
+		rec.resetHolder(id, pid)
 		c.r.applyHarnessInstructionsStamp(rec, harnessParts, harnessSetup, resumedInstructions, life.ResumeReappliesInstructions, oldHarnessRecord)
 		// The durable-fresh marker has done its job once a start carrying
 		// the minted id succeeded, whatever label this launch stamps:
@@ -649,7 +649,7 @@ func (c *conv) retireHolder() error {
 		return wsholder.ErrUnknownHolderIncomplete
 	}
 	c.update(func(rec *Record) {
-		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
+		rec.resetHolder("", 0)
 		if !rec.Lead {
 			rec.HandedOffAt = ""
 		}
