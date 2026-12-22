@@ -4,13 +4,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 )
 
-// A plain folder is a directory Git explicitly reports as no repository. It
+// A plain folder is a directory Git explicitly reports as no repository,
+// or, when Git is unavailable altogether (the initial rev-parse reports
+// exec.ErrNotFound), a directory the bounded filesystem classifier in
+// plain_nogit.go clears of repository evidence at and above it. It
 // resolves to a main-checkout-shaped identity keyed by its own canonical path
 // (ProjectKey == WorktreeKey == shortHash(canonicalPath(folder))), which is
 // byte-identical to the key `git init` in that folder later yields, so a
@@ -76,11 +80,25 @@ func PlainRoot(env []string, path string) (string, error) {
 	}
 	abs = filepath.Clean(abs)
 	key := gitIdentityKey(env, abs)
-	_, dotGitErr := Stat(filepath.Join(abs, ".git"))
-	if root, ok := cachedPlain(key, errors.Is(dotGitErr, os.ErrNotExist)); ok {
+	dotGitPath := filepath.Join(abs, ".git")
+	_, dotGitErr := Stat(dotGitPath)
+	if root, ok := cachedPlain(key, plainCacheDotGitAbsent(dotGitErr, dotGitPath)); ok {
 		return root, nil
 	}
 	return probePlain(env, key, path)
+}
+
+// plainCacheDotGitAbsent reports whether a folder's .git entry is truly
+// absent, given the caller's Stat of it. Stat follows symlinks, so its
+// ErrNotExist also covers a dangling .git symlink; that case (a plain
+// candidate only) is settled with one Lstat, which sees the link itself.
+// Any other Stat outcome leaves the entry present for cache purposes.
+func plainCacheDotGitAbsent(statErr error, dotGitPath string) bool {
+	if !errors.Is(statErr, os.ErrNotExist) {
+		return false
+	}
+	_, err := Lstat(dotGitPath)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // cachedPlain answers from plainIdentities while the entry is fresh and the
@@ -112,6 +130,9 @@ func probePlain(env []string, key, path string) (string, error) {
 	_, exit, runErr := gitWithExit(env, root, "rev-parse", "--show-toplevel")
 	if runErr == nil {
 		return "", notPlainError{fmt.Errorf("%s is inside a Git worktree", root)}
+	}
+	if errors.Is(runErr, exec.ErrNotFound) {
+		return confirmPlainRootWithoutGit(env, key, root)
 	}
 	if !isExplicitNotGitRepository(exit) {
 		return "", notPlainError{runErr}
