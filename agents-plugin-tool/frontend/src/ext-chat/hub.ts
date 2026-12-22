@@ -320,7 +320,8 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
     this.keyed.update(rows, d => d.drawer_id, d => {
       const b = button('', () => { if (this.floating?.id === d.drawer_id) this.closeFloating(); else this.openOrFocus(d.drawer_id); }, 'tk-handle ec-handle' + (open(d) ? ' open' : ''));
       b.dataset.extChatDrawer = d.drawer_id; b.setAttribute('aria-expanded', String(open(d))); b.setAttribute('aria-controls', 'ecdrawer'); b.style.setProperty('--ec-accent', drawerAccent(d.accent));
-      b.append(icon(d.domain === 'mail' ? 'mail' : 'messages-square'), el('span', 'hl', d.label || plugin(d)));
+      b.title = d.label || plugin(d);
+      b.append(icon(d.domain === 'mail' ? 'mail' : 'messages-square'), el('span', 'hl', b.title));
       const off = ['stopped', 'error', 'rate_limited'].includes(d.plugin_status) || d.auth_state === 'reauth_required';
       const dot = el('span', 'ec-dot' + (off ? ' off' : '')); dot.title = statusLabel(d.plugin_status, d.auth_state); b.append(dot);
       if (d.unread_count || d.unread_mention_count) b.append(el('span', 'tk-badge', d.unread_mention_count ? '@' + d.unread_mention_count : String(d.unread_count)));
