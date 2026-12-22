@@ -41,6 +41,7 @@ async function fixture(t, options = {}) {
     }
     requests.push(url);
     if (url.includes("/default-pack/")) {
+      if (options.defaultFetchGate) await options.defaultFetchGate();
       const status = typeof options.defaultHTTP === "function" ? options.defaultHTTP(requests.filter(u => u.includes("/default-pack/")).length) : (options.defaultHTTP || 200);
       return response(status, DEFAULT);
     }
@@ -80,6 +81,18 @@ async function fixture(t, options = {}) {
       setPaused(value) { api.paused = value; },
       async load(next) {
         spec = next; api.loads.push(next);
+        if (next.scriptText === DEFAULT && options.defaultLoadGate) await options.defaultLoadGate(next, api.loads.length);
+        if (next.scriptText === PACK && options.packLoadGate) await options.packLoadGate(next, api.loads.length);
+        const throwDefault = typeof options.defaultLoadThrow === "function"
+          ? options.defaultLoadThrow(next, api.loads.length) : options.defaultLoadThrow;
+        if (next.scriptText === DEFAULT && throwDefault) {
+          throw throwDefault instanceof Error ? throwDefault : new Error(typeof throwDefault === "string" ? throwDefault : "default load threw");
+        }
+        const throwPack = typeof options.packLoadThrow === "function"
+          ? options.packLoadThrow(next, api.loads.length) : options.packLoadThrow;
+        if (next.scriptText === PACK && throwPack) {
+          throw throwPack instanceof Error ? throwPack : new Error(typeof throwPack === "string" ? throwPack : "pack load threw");
+        }
         const failDefault = typeof options.defaultLoadFail === "function"
           ? options.defaultLoadFail(next, api.loads.length)
           : options.defaultLoadFail;
@@ -657,13 +670,16 @@ test("diagnostic fallback uses the conductor and its own fallback is static once
   assert.equal(f.reports.filter(r => r.status === "fallback").length, 1);
   fallback.emit({ base: null, expression: "cry" });
   assertStaticStage(f);
+  // The diagnostically faulted primary is dead (hostGone): its ticker was
+  // stopped and late mixer states can neither reclaim nor re-hand-off.
+  assert.equal(f.hosts[0].stopped, true, "dead primary ticker is stopped");
   f.hosts[0].emit({ base: null, expression: "happy" });
-  assert.equal(f.S.mixerState.expression, "happy", "the primary returns and reclaims the stage");
-  assert.equal(f.C.stateMachine.isUpdateActive(), true);
+  assertStaticStage(f);
   f.hosts[0].emit({ fallback: true });
   await f.settled();
   assert.equal(f.hosts.length, 2, "a failed default conductor is never recreated automatically");
   assertStaticStage(f);
+  assert.equal(f.timerCount(), 0, "the deterministic diagnostic schedules no recovery");
 });
 
 test("dormant missing-script attachment accepts Studio script publication", async t => {
@@ -1260,4 +1276,298 @@ test("reattaching the pack serves the page-RAM slot again synchronously after a 
   assert.equal(memCalls(f, "GET").length, 2, "reattachment bootstraps again");
   assert.deepEqual(reloaded.loads.at(-1).ctx.memory, commit.snapshot, "reloaded primary init ctx reads the slot synchronously");
   assert.deepEqual(tickCtx(reloaded).memory, commit.snapshot);
+});
+
+// --- Phase-1 lifecycle repairs: pause suspension, visibility, latches ---
+
+test("pending recovery suspends while document- or character-paused, spends no cap, and resumes with its frozen remainder", async t => {
+  const f = await fixture(t, { missing: true, manualTimers: true,
+    defaultLoadFail: { status: "fallback", reason: "startup timeout", recoverable: true } });
+  const sm = f.C.stateMachine;
+  assert.equal(f.timerCount(), 1, "1s recovery timer pending");
+  assert.equal(sm.diagnostics().attachment.recoveryPending, true);
+  const [staleTimer] = f.pendingTimerCallbacks();
+  f.S.doc.hidden = true;
+  sm.syncVisibility(f.S);
+  assert.equal(sm.diagnostics().attachment.recoveryPending, true, "suspended timer keeps ownership while hidden");
+  assert.equal(f.timerCount(), 0, "no timer runs while hidden");
+  await f.advance(60_000);
+  assert.equal(f.hosts.length, 1, "no automatic start fires while hidden");
+  f.S.doc.hidden = false;
+  sm.syncVisibility(f.S);
+  assert.equal(f.timerCount(), 1, "recovery resumes on visibility return");
+  staleTimer();
+  await f.settled();
+  assert.equal(f.hosts.length, 1, "the suspended attempt's stale callback is inert");
+  await f.advance(999);
+  assert.equal(f.hosts.length, 1, "frozen remainder has not elapsed yet");
+  await f.advance(1);
+  assert.equal(f.hosts.length, 2, "the deferred 1s retry fires once after resume");
+
+  const f2 = await fixture(t, { missing: true, manualTimers: true,
+    defaultLoadFail: { status: "fallback", reason: "startup timeout", recoverable: true } });
+  f2.S.characterHidden = true;
+  f2.C.stateMachine.syncVisibility(f2.S);
+  await f2.advance(5000);
+  assert.equal(f2.hosts.length, 1, "character pause also suspends the recovery");
+  f2.S.characterHidden = false;
+  f2.C.stateMachine.syncVisibility(f2.S);
+  await f2.advance(999);
+  assert.equal(f2.hosts.length, 1);
+  await f2.advance(1);
+  assert.equal(f2.hosts.length, 2, "character restore resumes the frozen retry");
+});
+
+test("fault quiet wait suspends while paused and keeps the full 300ms after resume", async t => {
+  const f = await fixture(t, { manualTimers: true });
+  const sm = f.C.stateMachine;
+  f.hosts[0].diagnostic({ kind: "fallback", message: "stalled", recoverable: true });
+  await f.settled();
+  assert.equal(f.hosts.length, 1, "fallback is inside its quiet wait");
+  assert.equal(f.hosts[0].stopped, true, "dead primary ticker stops at the fault");
+  const [staleQuiet] = f.pendingTimerCallbacks();
+  f.S.doc.hidden = true;
+  sm.syncVisibility(f.S);
+  assert.equal(f.timerCount(), 0, "quiet timer is suspended while hidden");
+  await f.advance(10_000);
+  assert.equal(f.hosts.length, 1, "no fallback host spawns while hidden");
+  f.S.doc.hidden = false;
+  sm.syncVisibility(f.S);
+  assert.equal(f.timerCount(), 1, "quiet resumes on visibility return");
+  staleQuiet();
+  await f.settled();
+  assert.equal(f.hosts.length, 1, "stale quiet callback cannot settle the resumed wait");
+  await f.advance(299);
+  assert.equal(f.hosts.length, 1, "still owing quiet at 299ms of active time");
+  await f.advance(1);
+  assert.equal(f.hosts.length, 2, "fallback spawns at the full 300ms of active quiet");
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, DEFAULT);
+});
+
+test("only a true document visibility return spends the exhausted visibility retry, not rail or character restore", async t => {
+  let loads = 0;
+  const f = await fixture(t, { missing: true, manualTimers: true,
+    defaultLoadFail: () => (++loads <= 5 ? { status: "fallback", reason: "startup timeout", recoverable: true } : false) });
+  const sm = f.C.stateMachine;
+  await f.advance(1000);
+  await f.advance(4000);
+  await f.advance(15_000);
+  await f.advance(60_000);
+  assert.equal(f.hosts.length, 5, "automatic budget exhausted");
+  assert.equal(sm.recoveryState(), "locked");
+  await f.advance(15_000);
+  f.S.characterHidden = true;
+  sm.syncVisibility(f.S);
+  f.S.characterHidden = false;
+  sm.syncVisibility(f.S);
+  await f.settled();
+  assert.equal(f.hosts.length, 5, "character restore does not trigger the visibility retry");
+  f.S.vrmRailVisible = false;
+  sm.syncVisibility(f.S);
+  f.S.vrmRailVisible = true;
+  sm.syncVisibility(f.S);
+  await f.settled();
+  assert.equal(f.hosts.length, 5, "rail restore does not trigger the visibility retry");
+  f.S.doc.hidden = true;
+  sm.syncVisibility(f.S);
+  await f.settled();
+  assert.equal(f.hosts.length, 5, "hiding alone does not trigger a retry");
+  f.S.doc.hidden = false;
+  sm.syncVisibility(f.S);
+  await f.settled();
+  assert.equal(f.hosts.length, 6, "document return spends exactly one visibility retry");
+  assert.equal(sm.isUpdateActive(), true);
+  assert.equal(sm.recoveryState(), "");
+});
+
+test("eligible visibility return clears a transient pack latch but never a deterministic one", async t => {
+  let packLoads = 0;
+  const f = await fixture(t, { manualTimers: true,
+    packLoadFail: next => next.scriptText === PACK && ++packLoads <= 4 ? { status: "fallback", reason: "bridge timeout", recoverable: true } : false });
+  const sm = f.C.stateMachine;
+  await f.advance(300);
+  await f.advance(1000);
+  await f.advance(300);
+  await f.advance(4000);
+  await f.advance(300);
+  await f.advance(15_000);
+  await f.advance(300);
+  await f.advance(60_000);
+  await f.advance(300);
+  assert.equal(f.timerCount(), 0, "pack recovery budget exhausted");
+  assert.equal(sm.diagnostics().attachment.packFailed, true, "transient pack failure latched at exhaustion");
+  assert.equal(sm.diagnostics().attachment.defaultPermanentFailure, false, "the exhausted latch is transient, not permanent");
+  await f.advance(600_000);
+  f.S.doc.hidden = true;
+  sm.syncVisibility(f.S);
+  f.S.doc.hidden = false;
+  sm.syncVisibility(f.S);
+  await f.settled();
+  assert.equal(sm.diagnostics().attachment.packFailed, false, "visibility return clears the transient latch");
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, PACK, "the pack is retried on the visibility attempt");
+  assert.equal(sm.status().status, "active");
+
+  const f2 = await fixture(t, { manualTimers: true,
+    packLoadFail: { status: "fallback", reason: "syntax error", recoverable: false } });
+  await f2.advance(300);
+  assert.equal(f2.C.stateMachine.diagnostics().attachment.packFailed, true);
+  const packFetches = f2.requests.filter(u => !u.includes("/default-pack/")).length;
+  const hostCount = f2.hosts.length;
+  await f2.advance(15_000);
+  f2.S.doc.hidden = true;
+  f2.C.stateMachine.syncVisibility(f2.S);
+  f2.S.doc.hidden = false;
+  f2.C.stateMachine.syncVisibility(f2.S);
+  await f2.settled();
+  assert.equal(f2.C.stateMachine.diagnostics().attachment.packFailed, true, "deterministic latch survives visibility return");
+  assert.equal(f2.requests.filter(u => !u.includes("/default-pack/")).length, packFetches, "no pack refetch for a deterministic latch");
+  assert.equal(f2.hosts.length, hostCount, "no restart for a deterministic latch");
+});
+
+test("default fault during reversible handoff: permanent latch survives clean reclaim, transient latch cancels", async t => {
+  const f = await fixture(t, { manualTimers: true });
+  const sm = f.C.stateMachine;
+  const primary = f.hosts[0];
+  primary.emit({ fallback: true });
+  await f.settled();
+  assert.equal(f.hosts.length, 2, "reversible handoff host");
+  f.hosts[1].emit({ fallback: true });
+  await f.settled();
+  assertStaticStage(f);
+  assert.equal(sm.recoveryState(), "permanent");
+  primary.emit({ base: null, expression: "happy" });
+  assert.equal(f.S.mixerState.expression, "happy", "live primary reclaims after the handoff fault");
+  assert.equal(sm.isUpdateActive(), true);
+  assert.equal(sm.recoveryState(), "", "notifyRecovery clears the UI while the primary serves");
+  assert.equal(sm.diagnostics().attachment.defaultPermanentFailure, true, "permanent latch is preserved");
+  assert.equal(sm.diagnostics().attachment.defaultFailed, true);
+  await f.advance(1000);
+  assert.equal(f.hosts.length, 2, "no automatic retry for the permanent latch");
+  primary.emit({ fallback: true });
+  await f.settled();
+  assert.equal(f.hosts.length, 2, "the next handoff creates no new default host");
+  assertStaticStage(f);
+  assert.equal(sm.recoveryState(), "permanent", "the next handoff shows permanent again");
+
+  const f2 = await fixture(t, { manualTimers: true });
+  const primary2 = f2.hosts[0];
+  primary2.emit({ fallback: true });
+  await f2.settled();
+  f2.hosts[1].diagnostic({ kind: "fallback", message: "stalled", recoverable: true });
+  await f2.settled();
+  assertStaticStage(f2);
+  assert.equal(f2.C.stateMachine.diagnostics().attachment.defaultFailed, true);
+  assert.equal(f2.C.stateMachine.diagnostics().attachment.defaultPermanentFailure, false);
+  primary2.emit({ base: null, expression: "happy" });
+  assert.equal(f2.S.mixerState.expression, "happy", "live primary reclaims after the transient fault");
+  assert.equal(f2.C.stateMachine.diagnostics().attachment.defaultFailed, false, "transient latch is cancelled by the reclaim");
+  await f2.advance(2000);
+  assert.equal(f2.hosts.length, 2, "the cancelled fallback recovery spawns nothing");
+  primary2.emit({ fallback: true });
+  await f2.settled();
+  assert.equal(f2.hosts.length, 3, "a fresh handoff is permitted after the transient cancellation");
+  assert.equal(f2.hosts.at(-1).loads.at(-1).scriptText, DEFAULT);
+});
+
+test("late fallback fetch or load rejection after primary reclaim cannot force static", async t => {
+  let rejectLoad;
+  const loadGate = new Promise((_, reject) => { rejectLoad = reject; });
+  const f = await fixture(t, { manualTimers: true, defaultLoadGate: () => loadGate });
+  f.hosts[0].emit({ fallback: true });
+  await f.settled();
+  assert.equal(f.hosts.length, 2, "fallback host created, load pending");
+  f.hosts[0].emit({ base: null, expression: "happy" });
+  assert.equal(f.S.mixerState.expression, "happy", "primary reclaimed while fallback load was pending");
+  rejectLoad(new Error("late load boom"));
+  await f.settled();
+  assert.equal(f.S.mixerState.expression, "happy", "late load rejection does not force static");
+  assert.equal(f.C.stateMachine.isUpdateActive(), true);
+  assert.equal(f.C.stateMachine.recoveryState(), "");
+  assert.equal(f.hosts.length, 2);
+
+  let rejectFetch;
+  const fetchGate = new Promise((_, reject) => { rejectFetch = reject; });
+  const f2 = await fixture(t, { manualTimers: true, defaultFetchGate: () => fetchGate });
+  f2.hosts[0].emit({ fallback: true });
+  await f2.settled();
+  assert.equal(f2.hosts.length, 2, "fallback host created, fetch pending");
+  f2.hosts[0].emit({ base: null, expression: "happy" });
+  assert.equal(f2.S.mixerState.expression, "happy", "primary reclaimed while fallback fetch was pending");
+  rejectFetch(new Error("late fetch boom"));
+  await f2.settled();
+  assert.equal(f2.S.mixerState.expression, "happy", "late fetch rejection does not force static");
+  assert.equal(f2.C.stateMachine.isUpdateActive(), true);
+  assert.equal(f2.hosts.length, 2);
+});
+
+test("script execution rejection is deterministic while fetch failure is transient", async t => {
+  const f = await fixture(t, { manualTimers: true, packLoadThrow: true });
+  await f.advance(300);
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, DEFAULT, "default serves after pack execution rejection");
+  assert.equal(f.C.stateMachine.diagnostics().attachment.packFailed, true, "execution rejection latches the pack");
+  const packFetches = f.requests.filter(u => !u.includes("/default-pack/")).length;
+  await f.advance(60_000);
+  assert.equal(f.requests.filter(u => !u.includes("/default-pack/")).length, packFetches, "deterministic execution rejection is never auto-retried");
+
+  const f2 = await fixture(t, { manualTimers: true, missing: true, defaultLoadThrow: true });
+  assert.equal(f2.C.stateMachine.recoveryState(), "permanent", "default execution rejection latches permanent");
+  assert.equal(f2.C.stateMachine.diagnostics().attachment.defaultPermanentFailure, true);
+  assert.equal(f2.timerCount(), 0);
+  await f2.advance(60_000);
+  assert.equal(f2.hosts.length, 1, "no automatic retry after default execution rejection");
+
+  const f3 = await fixture(t, { manualTimers: true, missing: true,
+    defaultHTTP: n => n === 1 ? 500 : 200 });
+  assert.equal(f3.C.stateMachine.diagnostics().attachment.defaultPermanentFailure, false, "fetch failure is not permanent");
+  assert.equal(f3.timerCount(), 1, "fetch failure schedules a transient retry");
+  await f3.advance(1000);
+  assert.equal(f3.hosts.length, 2, "the transient fetch retry recovers the default conductor");
+  assert.equal(f3.C.stateMachine.isUpdateActive(), true);
+});
+
+test("stale healthy callback cannot clear a newer streak, and a script change resets both startup counters", async t => {
+  let loads = 0;
+  const f = await fixture(t, { missing: true, manualTimers: true,
+    defaultLoadFail: () => ++loads <= 2 ? { status: "fallback", reason: "startup timeout", recoverable: true } : false });
+  const sm = f.C.stateMachine;
+  const count = () => sm.diagnostics().attachment.recoveryCount;
+  await f.advance(1000);
+  await f.advance(4000);
+  assert.equal(count(), 2);
+  f.hosts.at(-1).emit({ base: null, expression: "happy" });
+  assert.equal(f.timerCount(), 1, "healthy streak armed");
+  const [staleHealthy] = f.pendingTimerCallbacks();
+  f.S.doc.hidden = true;
+  sm.syncVisibility(f.S);
+  assert.equal(f.timerCount(), 0, "pause interrupts the streak");
+  f.S.doc.hidden = false;
+  sm.syncVisibility(f.S);
+  f.hosts.at(-1).emit({ base: null, expression: "happy" });
+  assert.equal(f.timerCount(), 1, "fresh streak armed after resume");
+  staleHealthy();
+  f.hosts.at(-1).emit({ base: null, expression: "happy" });
+  assert.equal(f.timerCount(), 1, "stale healthy callback did not clear the newer handle");
+  await f.advance(29_999);
+  assert.equal(count(), 2);
+  await f.advance(1);
+  assert.equal(count(), 0, "the newer streak completes the 30s reset");
+
+  const f2 = await fixture(t, { manualTimers: true });
+  const budgets = () => f2.hosts.map(h => h.hostOptions.startupBudgetMs);
+  f2.hosts[0].hostOptions.onStartupTimeout();
+  f2.hosts[0].hostOptions.onStartupTimeout();
+  f2.hosts[0].diagnostic({ kind: "fallback", message: "stalled", recoverable: true });
+  await f2.settled();
+  await f2.advance(300);
+  assert.equal(f2.hosts.at(-1).loads.at(-1).scriptText, DEFAULT);
+  f2.hosts.at(-1).hostOptions.onStartupTimeout();
+  f2.hosts.at(-1).hostOptions.onStartupTimeout();
+  f2.script("r2");
+  await f2.settled();
+  assert.equal(budgets().at(-1), 2000, "script change resets the primary startup counter");
+  f2.hosts.at(-1).diagnostic({ kind: "fallback", message: "stalled", recoverable: true });
+  await f2.settled();
+  await f2.advance(300);
+  assert.equal(f2.hosts.at(-1).loads.at(-1).scriptText, DEFAULT);
+  assert.equal(budgets().at(-1), 2000, "script change also resets the default startup counter");
 });

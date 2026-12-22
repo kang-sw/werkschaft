@@ -209,7 +209,12 @@
     if (current?.S === S) {
       const att = current;
       const paused = stagePaused(S);
-      const wasPaused = att.paused;
+      const docHidden = !!S?.doc?.hidden;
+      // Only an observed document hidden -> visible transition may spend
+      // the exhausted-recovery visibility retry. Character/rail pauses
+      // resume suspended timers below but never trigger that retry.
+      const docReturned = att.docHidden === true && !docHidden;
+      att.docHidden = docHidden;
       att.paused = paused;
       host?.setPaused(paused);
       att.run?.fallback?.host?.setPaused(paused);
@@ -217,8 +222,18 @@
       // stage state: no mirror timers run while paused, pending writes
       // resume on visibility, and page RAM is kept throughout.
       if (liveMemory) liveMemory.setHidden(paused);
-      if (paused) interruptHealthy(att);
-      else if (wasPaused === true) maybeVisibilityRetry(att);
+      if (paused) {
+        interruptHealthy(att);
+        // Suspend (do not drop or spend) pending automatic starts: the
+        // recovery backoff and the fault quiet wait freeze with their
+        // remaining time and resume when the stage is active again.
+        suspendRecovery(att);
+        suspendQuiet(att);
+      } else {
+        const resumedRecovery = resumeRecovery(att);
+        resumeQuiet(att);
+        if (docReturned && !resumedRecovery) maybeVisibilityRetry(att);
+      }
     }
   }
   function reportSignal(kind, payload) {
@@ -521,22 +536,73 @@
       clearTimeout(att.quietTimer);
       att.quietTimer = null;
     }
-    const resolve = att.quietResolve;
+    const pending = att.quietPending;
+    att.quietPending = null;
+    const resolve = pending?.resolve || att.quietResolve;
     att.quietResolve = null;
     if (resolve) resolve(false);
+  }
+  function armQuiet(att, pending, delayMs) {
+    const gen = att.quietGen = (att.quietGen || 0) + 1;
+    pending.gen = gen;
+    pending.dueAt = nowMs() + delayMs;
+    pending.suspended = false;
+    const handle = setTimeout(() => {
+      // A stale callback must not clear a newer handle or settle the
+      // resumed wait: only the current armed handle may do either.
+      if (gen !== att.quietGen || att.quietPending !== pending) return;
+      if (att.quietTimer === handle) att.quietTimer = null;
+      if (stagePaused(att.S)) {
+        // Fired while paused (the pause arrived without syncVisibility):
+        // freeze at zero remaining instead of starting anything.
+        pending.remainingMs = 0;
+        pending.suspended = true;
+        att.quietGen = (att.quietGen || 0) + 1;
+        pending.gen = att.quietGen;
+        return;
+      }
+      att.quietPending = null;
+      if (att.quietResolve === pending.resolve) att.quietResolve = null;
+      pending.resolve(alive(att, pending.run));
+    }, delayMs);
+    att.quietTimer = handle;
+  }
+  function suspendQuiet(att) {
+    const pending = att?.quietPending;
+    if (!pending || pending.suspended) return;
+    pending.remainingMs = Math.max(0, (pending.dueAt || nowMs()) - nowMs());
+    pending.suspended = true;
+    att.quietGen = (att.quietGen || 0) + 1;
+    pending.gen = att.quietGen;
+    if (att.quietTimer !== null && att.quietTimer !== undefined) {
+      clearTimeout(att.quietTimer);
+      att.quietTimer = null;
+    }
+  }
+  function resumeQuiet(att) {
+    const pending = att?.quietPending;
+    if (!pending || !pending.suspended) return false;
+    if (!alive(att, pending.run)) { cancelQuiet(att); return false; }
+    // The 300ms inter-generation quiet is measured in active time: a
+    // teardown just before the pause still owes its remaining quiet.
+    armQuiet(att, pending, pending.remainingMs);
+    return true;
   }
   function waitQuiet(att, run) {
     const elapsed = nowMs() - (att.lastTeardownAt ?? -Infinity);
     const wait = Math.max(0, QUIET_MS - elapsed);
-    if (wait <= 0 || typeof setTimeout !== "function") return Promise.resolve(alive(att, run));
+    if (wait <= 0 && !stagePaused(att.S) || typeof setTimeout !== "function") return Promise.resolve(alive(att, run));
     return new Promise(resolve => {
-      const gen = att.quietGen = (att.quietGen || 0) + 1;
+      const pending = att.quietPending = { run, resolve, gen: 0, dueAt: 0, remainingMs: wait, suspended: false };
       att.quietResolve = resolve;
-      att.quietTimer = setTimeout(() => {
-        att.quietTimer = null;
-        if (att.quietResolve === resolve) att.quietResolve = null;
-        resolve(gen === att.quietGen && alive(att, run));
-      }, wait);
+      if (stagePaused(att.S)) {
+        // Already paused: hold the wait (remaining frozen) until active.
+        pending.suspended = true;
+        att.quietGen = (att.quietGen || 0) + 1;
+        pending.gen = att.quietGen;
+        return;
+      }
+      armQuiet(att, pending, wait);
     });
   }
   function interruptHealthy(att) {
@@ -556,12 +622,13 @@
     if (att.healthyTimer !== null && att.healthyTimer !== undefined) return;
     if (typeof setTimeout !== "function") return;
     const gen = att.healthyGen = (att.healthyGen || 0) + 1;
-    att.healthyTimer = setTimeout(() => {
-      att.healthyTimer = null;
+    const handle = setTimeout(() => {
+      if (att.healthyTimer === handle) att.healthyTimer = null;
       if (gen !== att.healthyGen || !alive(att, run) || att.authority !== hostObj || stagePaused(att.S)) return;
       att.recoveryCount = 0;
       notifyRecovery(att);
     }, HEALTHY_RESET_MS);
+    att.healthyTimer = handle;
   }
   function recoveryStateFor(att) {
     if (!att || !att.run) return "";
@@ -569,7 +636,7 @@
     const run = att.run;
     if (att.authority !== "static" || !run.defaultFailed) return "";
     if (run.defaultPermanentFailure) return "permanent";
-    if (att.recoveryTimer !== null && att.recoveryTimer !== undefined) return "";
+    if (hasPendingRecovery(att)) return "";
     return "locked";
   }
   function notifyRecovery(att) {
@@ -595,18 +662,28 @@
       att.packReason = reason || "";
     }
   }
+  function hasPendingRecovery(att) {
+    return !!att?.recoveryPending || (att?.recoveryTimer !== null && att?.recoveryTimer !== undefined);
+  }
   function maybeVisibilityRetry(att) {
     const run = att.run;
-    if (!alive(att, run) || att.authority !== "static" || !run.defaultFailed) return;
-    if (run.defaultPermanentFailure) return;
-    if (att.recoveryTimer !== null && att.recoveryTimer !== undefined) return;
+    if (!alive(att, run)) return;
+    const staticLocked = att.authority === "static" && run.defaultFailed && !run.defaultPermanentFailure;
+    const packLatched = att.packFailed === true && att.packPermanentFailure !== true;
+    if (!staticLocked && !packLatched) return;
+    if (run.defaultPermanentFailure || att.packPermanentFailure === true) return;
+    if (hasPendingRecovery(att)) return;
     const now = nowMs();
     pruneRecoveryWindow(att, now);
     if (att.recoveryTimes.length >= RECOVERY_WINDOW_MAX) return;
     if (att.lastAutoAttemptAt !== null && att.lastAutoAttemptAt !== undefined && now - att.lastAutoAttemptAt < VISIBILITY_COOLDOWN_MS) return;
     interruptHealthy(att);
     if (!recordAutoAttempt(att, now)) return;
-    if (run.fallback && run.host && !run.hostDisposed && !run.defaultMode) {
+    // Eligible return: clear only the transient pack latch (a deterministic
+    // latch returned above). Clearing before the restart keeps start()
+    // from treating the fresh pack attempt as a forced fallback.
+    if (packLatched) { att.packFailed = false; att.packReason = ""; }
+    if (staticLocked && run.fallback && run.host && !run.hostDisposed && !run.defaultMode) {
       run.defaultFailed = false;
       run.defaultPermanentFailure = false;
       run.failureReason = "";
@@ -631,6 +708,8 @@
 
   function switchAuthority(att, source) {
     if (att.authority === source) return;
+    // A clean streak belongs to the outgoing authority only.
+    interruptHealthy(att);
     att.authority = source;
     att.S.rig?.clearSpawns?.("sm");
     att.S.rig?.resetBreakoutDedupe?.();
@@ -684,23 +763,34 @@
   function clearRecoveryTimer(att) {
     if (!att) return;
     att.recoveryGen = (att.recoveryGen || 0) + 1;
+    att.recoveryPending = null;
     if (att.recoveryTimer === null || att.recoveryTimer === undefined) return;
     clearTimeout(att.recoveryTimer);
     att.recoveryTimer = null;
   }
 
-  function scheduleRecovery(att, run, kind) {
-    if (!alive(att, run) || att.S.cancel?.signal?.aborted) return false;
-    if (att.recoveryTimer !== null && att.recoveryTimer !== undefined) return false;
-    if (att.recoveryCount >= RECOVERY_DELAYS_MS.length) return false;
-    if (!autoAttemptAllowed(att)) return false;
-    if (typeof setTimeout !== "function") return false;
+  function armRecoveryTimer(att, pending, delayMs) {
     const gen = att.recoveryGen = (att.recoveryGen || 0) + 1;
-    const delayMs = RECOVERY_DELAYS_MS[att.recoveryCount++];
-    att.recoveryTimer = setTimeout(() => {
-      if (gen !== att.recoveryGen) return;
-      att.recoveryTimer = null;
+    pending.gen = gen;
+    pending.dueAt = nowMs() + delayMs;
+    pending.suspended = false;
+    const run = pending.run;
+    const kind = pending.kind;
+    const handle = setTimeout(() => {
+      if (gen !== att.recoveryGen || att.recoveryPending !== pending) return;
+      if (att.recoveryTimer === handle) att.recoveryTimer = null;
       if (current !== att || att.run !== run || att.S.cancel?.signal?.aborted) return;
+      if (stagePaused(att.S)) {
+        // Fired while paused without a syncVisibility pass: keep timer
+        // ownership with zero remaining and spend no cap while hidden.
+        pending.remainingMs = 0;
+        pending.suspended = true;
+        att.recoveryGen = (att.recoveryGen || 0) + 1;
+        pending.gen = att.recoveryGen;
+        notifyRecovery(att);
+        return;
+      }
+      att.recoveryPending = null;
       interruptHealthy(att);
       if (!recordAutoAttempt(att)) { notifyRecovery(att); return; }
       if (kind === "fallback" && att.run === run && run.host && !run.hostDisposed && !run.defaultMode) {
@@ -716,6 +806,45 @@
       start(att);
       notifyRecovery(att);
     }, delayMs);
+    att.recoveryTimer = handle;
+  }
+  function suspendRecovery(att) {
+    const pending = att?.recoveryPending;
+    if (!pending || pending.suspended) return;
+    pending.remainingMs = Math.max(0, (pending.dueAt || nowMs()) - nowMs());
+    pending.suspended = true;
+    att.recoveryGen = (att.recoveryGen || 0) + 1;
+    pending.gen = att.recoveryGen;
+    if (att.recoveryTimer !== null && att.recoveryTimer !== undefined) {
+      clearTimeout(att.recoveryTimer);
+      att.recoveryTimer = null;
+    }
+  }
+  function resumeRecovery(att) {
+    const pending = att?.recoveryPending;
+    if (!pending || !pending.suspended) return false;
+    if (!alive(att, pending.run) || att.S.cancel?.signal?.aborted) { clearRecoveryTimer(att); return false; }
+    // Resume with the frozen remainder: the backoff index was already
+    // spent at schedule time, the rolling cap is spent only on fire.
+    armRecoveryTimer(att, pending, pending.remainingMs);
+    return true;
+  }
+
+  function scheduleRecovery(att, run, kind) {
+    if (!alive(att, run) || att.S.cancel?.signal?.aborted) return false;
+    if (hasPendingRecovery(att)) return false;
+    if (att.recoveryCount >= RECOVERY_DELAYS_MS.length) return false;
+    if (!autoAttemptAllowed(att)) return false;
+    if (typeof setTimeout !== "function") return false;
+    const delayMs = RECOVERY_DELAYS_MS[att.recoveryCount++];
+    const pending = att.recoveryPending = { run, kind, gen: 0, dueAt: 0, remainingMs: delayMs, suspended: false };
+    if (stagePaused(att.S)) {
+      pending.suspended = true;
+      att.recoveryGen = (att.recoveryGen || 0) + 1;
+      pending.gen = att.recoveryGen;
+    } else {
+      armRecoveryTimer(att, pending, delayMs);
+    }
     notifyRecovery(att);
     return true;
   }
@@ -858,6 +987,8 @@
     if (run.defaultFailed) {
       switchAuthority(att, "static");
       reportFallback(att, run, run.failureReason);
+      // A preserved permanent latch re-entering static must surface again.
+      notifyRecovery(att);
       return;
     }
     run.fallbackReason = reason;
@@ -906,18 +1037,22 @@
       if (alive(att, run) && run.fallback === target && target.host === fbHost) att.S.rig?.commitLaptopSwap?.(epoch);
     });
     let script;
+    const fallbackLive = () => alive(att, run) && run.fallback === target && target.host === fbHost && !run.defaultFailed;
     try {
       script = await fetchDefaultScript();
     } catch (error) {
+      // A late fetch rejection after the primary reclaimed (or a static
+      // fallback already landed) must not force the stage back to static.
+      if (!fallbackLive()) return;
       staticFallback(att, run, String(error?.message || error), true);
       return;
     }
-    if (!alive(att, run) || run.fallback !== target) return;
+    if (!fallbackLive()) return;
     try {
       const result = await target.host.load({ packId: att.pack.id, etag: script.rev,
         scriptText: script.text, builtinScenarios: run.table, ctx: getCtx(att, run) });
-      if (!alive(att, run) || run.fallback !== target) return;
-      if (result.status !== "active" || target.host.contract() !== "update" || run.defaultFailed) {
+      if (!fallbackLive()) return;
+      if (result.status !== "active" || target.host.contract() !== "update") {
         const recoverable = result.status === "fallback" && result.recoverable === true;
         staticFallback(att, run, result.reason || "the default conductor did not load", recoverable);
         return;
@@ -925,7 +1060,10 @@
       target.ready = true;
       for (const event of target.events.splice(0)) target.host.queueEvent(event);
       startTicker(att, run, target);
-    } catch (error) { staticFallback(att, run, String(error?.message || error), false); }
+    } catch (error) {
+      if (!fallbackLive()) return;
+      staticFallback(att, run, String(error?.message || error), false);
+    }
   }
 
   async function loadConductor(att, run, script, useDefault) {
@@ -933,8 +1071,17 @@
     run.defaultMode = useDefault;
     run.ready = false;
     const primary = run.host;
-    const result = await primary.load({ packId: att.pack.id, etag: script.rev,
-      scriptText: script.text, builtinScenarios: run.table, ctx: getCtx(att, run, run) });
+    // An execution rejection is a deterministic load failure, unlike a
+    // fetch failure (handled by callers as transient): convert it to the
+    // same non-recoverable result a failed load returns, so a pack script
+    // latches deterministically and the default path latches permanent.
+    let result;
+    try {
+      result = await primary.load({ packId: att.pack.id, etag: script.rev,
+        scriptText: script.text, builtinScenarios: run.table, ctx: getCtx(att, run, run) });
+    } catch (error) {
+      result = { status: "fallback", reason: String(error?.message || error), recoverable: false };
+    }
     if (!alive(att, run)) return;
     if (result.status !== "active" || primary.contract() !== "update") {
       interruptHealthy(att);
@@ -989,7 +1136,10 @@
     }
     try {
       if (alive(att, run)) await loadConductor(att, run, script, true);
-    } catch (error) { staticFallback(att, run, String(error?.message || error), false); }
+    } catch (error) {
+      if (!alive(att, run) || run.defaultFailed) return;
+      staticFallback(att, run, String(error?.message || error), false);
+    }
   }
 
   function createPrimary(att, run, target = "primary") {
@@ -1018,7 +1168,7 @@
       // fallback conductor yields the stage. The fallback host is created
       // without this sink at all.
       commitMemory: change => {
-        if (!alive(att, run) || run.host !== primary || run.hostDisposed || run.defaultMode) return;
+        if (!alive(att, run) || run.host !== primary || hostGone || run.hostDisposed || run.defaultMode) return;
         memory.commit(att.pack.id, change);
       },
     });
@@ -1033,6 +1183,10 @@
         } else {
           hostGone = true;
           run.hostDisposed = true;
+          // The faulted host is dead: stop its ticker so it cannot tick
+          // or reclaim the stage; recovery restarts it wholesale.
+          run.stopTicker?.();
+          run.stopTicker = null;
           markTeardown(att);
           const recoverable = d.recoverable === true;
           latchPackFailure(att, recoverable, d.message || "");
@@ -1044,7 +1198,10 @@
       } else if (d.kind !== "ready" && d.message) warnOnce(d.kind + ": " + d.message);
     });
     primary.onMixerState(state => {
-      if (!alive(att, run) || run.host !== primary) return;
+      // A faulted/dead primary (hostGone) can no longer reclaim or hand
+      // off; only a live reversible primary may. Stale commits from it
+      // are dropped by the same guard in commitMemory above.
+      if (!alive(att, run) || run.host !== primary || hostGone) return;
       if (state?.fallback) {
         interruptHealthy(att);
         if (run.defaultMode) staticFallback(att, run, "the default conductor requested fallback", false);
@@ -1052,8 +1209,22 @@
         return;
       }
       if (run.defaultMode && run.defaultFailed) return;
+      const wasDefaultFailed = run.defaultFailed === true;
+      const wasPermanent = run.defaultPermanentFailure === true;
       if (!run.defaultMode && !run.hostDisposed) clearRecoveryTimer(att);
       releaseFallback(att, run);
+      if (wasDefaultFailed && !run.defaultMode) {
+        // Clean primary reclaim after the default conductor faulted
+        // during a reversible handoff. A permanent latch is preserved
+        // so the next handoff shows permanent again; a transient latch
+        // is cancelled with its pending recovery, permitting a fresh
+        // fallback under the cap.
+        if (!wasPermanent) {
+          run.defaultFailed = false;
+          run.defaultPermanentFailure = false;
+          run.failureReason = "";
+        }
+      }
       run.recent.length = 0;
       if (run.fallbackReported) {
         run.fallbackReported = false;
@@ -1061,6 +1232,7 @@
       }
       applyMixer(att, state);
       noteClean(att, run, primary);
+      notifyRecovery(att);
     });
     primary.onSwapLaptop(epoch => {
       if (alive(att, run) && run.host === primary && !hostGone && !run.fallback) att.S.rig?.commitLaptopSwap?.(epoch);
@@ -1095,7 +1267,14 @@
       if (run.status) {
         run.defaultMode = true;
         switchAuthority(att, run.host);
-        const script = await fetchDefaultScript();
+        let script;
+        try { script = await fetchDefaultScript(); }
+        catch (error) {
+          // Fetch failure is transient; an execution rejection inside
+          // loadConductor is deterministic and handled there.
+          if (alive(att, run)) staticFallback(att, run, String(error?.message || error), true);
+          return;
+        }
         if (alive(att, run)) await loadConductor(att, run, script, true);
       }
       else {
@@ -1162,7 +1341,7 @@
       att.packFailed = false;
       att.packPermanentFailure = false;
       att.packReason = "";
-      if (att.startupTimeouts) att.startupTimeouts.primary = 0;
+      if (att.startupTimeouts) { att.startupTimeouts.primary = 0; att.startupTimeouts.default = 0; }
       stop(att);
       start(att);
       notifyRecovery(att);
@@ -1201,11 +1380,11 @@
   function activate(S, pack, etag) {
     dormant = null;
     const att = current = { S, pack, runner: S.runner, wrap: null, stopTicker: null, etag,
-      recoveryCount: 0, recoveryTimer: null, recoveryGen: 0, recoveryTimes: [], lastAutoAttemptAt: null,
+      recoveryCount: 0, recoveryTimer: null, recoveryGen: 0, recoveryPending: null, recoveryTimes: [], lastAutoAttemptAt: null,
       packFailed: false, packReason: "", packPermanentFailure: false,
       primarySlot: {}, defaultSlot: {}, startupTimeouts: { primary: 0, default: 0 },
-      healthyTimer: null, healthyGen: 0, quietTimer: null, quietResolve: null, quietGen: 0,
-      lastTeardownAt: -Infinity, paused: stagePaused(S), manualRetryActive: false, manualRun: null,
+      healthyTimer: null, healthyGen: 0, quietTimer: null, quietResolve: null, quietGen: 0, quietPending: null,
+      lastTeardownAt: -Infinity, paused: stagePaused(S), docHidden: !!S?.doc?.hidden, manualRetryActive: false, manualRun: null,
       recoveryStateCache: "" };
     start(att);
     notifyRecovery(att);
@@ -1295,7 +1474,7 @@
     try { hostStatus = run?.host?.state?.()?.status || null; } catch (_) { hostStatus = "error"; }
     return {
       packId: clipText(att.pack?.id, 120), mode, updateAuthority: att.updateAuthority === true,
-      recoveryCount: att.recoveryCount, recoveryPending: att.recoveryTimer !== null && att.recoveryTimer !== undefined,
+      recoveryCount: att.recoveryCount, recoveryPending: hasPendingRecovery(att),
       packFailed: att.packFailed === true, packReason: clipText(att.packReason, 300),
       defaultMode: run?.defaultMode === true, defaultFailed: run?.defaultFailed === true,
       defaultPermanentFailure: run?.defaultPermanentFailure === true, failureReason: clipText(run?.failureReason, 300),
