@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>컴패니언 복구 알약 시안</title>
+<style>
+:root{
+  --wb-bg:#141518;--wb-card:#1e2024;--wb-muted:#2b2d32;--wb-fg:#e7e7e4;--wb-muted-fg:#a2a6ad;
+  --wb-primary:#7aa2ff;--wb-warn:#e0a36c;--wb-ok:#6cc39a;--wb-fail:#f0797e;
+  --wb-line:color-mix(in srgb,var(--wb-fg) 16%,transparent);
+  --wb-wash:color-mix(in srgb,var(--wb-fg) 6%,transparent);
+  --wb-shadow:0 1px 2px rgb(0 0 0/.5),0 2px 8px rgb(0 0 0/.3);
+  --wb-shadow-hi:0 2px 4px rgb(0 0 0/.55),0 8px 22px rgb(0 0 0/.4);
+  --d-stage-bg:#16181d;
+  --wb-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{margin:0;padding:12px;background:var(--wb-bg);color:var(--wb-fg);font:13px/1.5 var(--wb-sans)}
+[hidden]{display:none!important}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
+button:focus-visible{outline:2px solid var(--wb-primary);outline-offset:1px}
+
+/* ---- 비교용 상단 막대 ---- */
+.bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:8px 10px;border-radius:12px;background:var(--wb-card);box-shadow:var(--wb-shadow)}
+.grp{display:flex;align-items:center;gap:6px}
+.grp>b{font-size:11px;letter-spacing:.04em;color:var(--wb-muted-fg)}
+.seg{display:flex;flex-wrap:wrap;gap:2px;padding:2px;border-radius:8px;background:#16181c}
+.seg button{padding:3px 9px;border-radius:6px;color:var(--wb-muted-fg);font-size:12px}
+.seg button:hover{background:var(--wb-wash);color:var(--wb-fg)}
+.seg button[aria-pressed="true"]{background:var(--wb-muted);color:var(--wb-fg);font-weight:700}
+.chk{display:inline-flex;gap:5px;align-items:center;font-size:12px;color:var(--wb-muted-fg);cursor:pointer}
+.chk input{accent-color:var(--wb-primary);margin:0}
+.status{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 2px;min-height:26px;color:var(--wb-muted-fg);font-size:12px}
+.status strong{color:var(--wb-fg)}
+.again{padding:2px 12px;border-radius:999px;background:var(--wb-muted);font-size:12px;font-weight:700}
+
+/* ---- 시안 카드 ---- */
+.variants{display:flex;flex-wrap:wrap;gap:12px;align-items:stretch}
+.variant{flex:1 1 560px;min-width:0;padding:10px;border-radius:12px;background:var(--wb-card);box-shadow:var(--wb-shadow)}
+.variant h2{margin:0;font-size:14px}
+.variant p{margin:0 0 8px;color:var(--wb-muted-fg);font-size:12px}
+.scenes{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+.scene{display:flex;flex-direction:column;gap:4px;min-width:0}
+.scene>span{font-size:11px;font-weight:700;letter-spacing:.04em;color:var(--wb-muted-fg)}
+
+/* ---- 도킹: 좌측 세션 레일 ---- */
+.rail{position:relative;width:var(--rail-w,240px);height:520px;overflow:hidden;border-radius:12px 12px 0 0;background:#111216;box-shadow:var(--wb-shadow)}
+.rlist{position:absolute;inset:0;padding:8px 6px 250px;overflow:auto;scrollbar-width:none}
+.wsname{margin:2px 6px 6px;font-size:11px;font-weight:800;letter-spacing:.04em;color:var(--wb-muted-fg)}
+.rs{position:relative;padding:5px 8px 5px 14px;border-radius:6px;font-size:12.5px;line-height:1.35}
+.rs:hover{background:color-mix(in srgb,var(--wb-primary) 6%,var(--wb-card))}
+.rs.cur{background:color-mix(in srgb,var(--wb-primary) 13%,transparent)}
+.rs.cur::before{content:"";position:absolute;left:2px;top:5px;bottom:5px;width:2.5px;border-radius:999px;background:var(--wb-primary)}
+.rs div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rs small{display:block;color:var(--wb-muted-fg);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* 실제 슬롯: 높이 240px, 투명, 목록이 뒤로 지나감 */
+.slot{position:absolute;left:0;right:0;bottom:0;height:240px;pointer-events:none;container-type:inline-size}
+.grip{position:absolute;left:0;right:0;top:-4px;height:8px;cursor:ns-resize;pointer-events:auto}
+.grip::after{content:"";position:absolute;left:25%;right:25%;top:3px;height:2px;border-radius:999px;background:var(--wb-muted-fg);opacity:0}
+.grip:hover::after,.grip:focus-visible::after,.show-ctl .grip::after{opacity:.65}
+.dock{position:absolute;left:0;bottom:0;display:flex;gap:6px;padding:4px;pointer-events:auto;z-index:4}
+.gear{width:22px;height:22px;display:grid;place-items:center;border-radius:6px;color:var(--wb-muted-fg);opacity:0;transition:opacity .15s,background .15s}
+.gear svg{width:14px;height:14px}
+.dock:hover .gear,.dock:focus-within .gear,.show-ctl .gear{opacity:.5;background:color-mix(in srgb,var(--wb-card) 82%,transparent);color:var(--wb-fg)}
+.dock .gear:hover,.dock .gear:focus-visible{opacity:.95;background:var(--wb-muted)}
+
+/* ---- 플로팅: 화이트보드 캔버스 ---- */
+.float-scene{flex:1 1 300px}
+.canvas{position:relative;height:520px;overflow:hidden;border-radius:12px;background:var(--d-stage-bg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--wb-fg) 8%,transparent);container-type:inline-size}
+.topic{margin:10px;border-radius:12px;background:var(--wb-card);box-shadow:var(--wb-shadow);overflow:hidden}
+.topic h4{margin:0;padding:6px 10px;background:#2a2d33;font-size:12.5px}
+.topic div{padding:7px 10px;font-size:12.5px;color:var(--wb-muted-fg)}
+.msg{margin:8px 10px;padding:7px 10px;border-radius:10px;background:var(--wb-card);font-size:12.5px;max-width:78%}
+.msg.me{margin-left:auto;background:color-mix(in srgb,var(--wb-primary) 14%,var(--wb-card))}
+.floater{position:absolute;right:24px;bottom:30px;width:200px;height:250px}
+.restore{position:absolute;left:68px;bottom:40px;width:28px;height:28px;padding:5px;border-radius:7px;background:var(--wb-muted);color:var(--wb-muted-fg);box-shadow:var(--wb-shadow)}
+.restore:hover{background:var(--wb-card);color:var(--wb-fg)}
+.restore svg{width:18px;height:18px;display:block}
+
+/* ---- 아바타 ---- */
+.avatar{position:absolute;left:50%;bottom:6px;width:150px;height:222px;transform:translateX(-50%);pointer-events:auto;filter:drop-shadow(0 8px 18px rgb(0 0 0/.52)) drop-shadow(0 2px 5px rgb(0 0 0/.38))}
+.floater .avatar{width:165px;height:244px}
+.avatar svg{width:100%;height:100%;overflow:visible}
+.breath,.head,.arm,.spark,.cue{transform-box:fill-box}
+.breath{transform-origin:50% 100%;animation:breath 4.2s ease-in-out infinite}
+.head{transform-origin:50% 90%}
+.arm{transform-origin:20% 10%}
+.spark,.cue{opacity:0;transform-origin:50% 50%}
+.eyes-live,.mouth-live{display:none}
+.live .breath{animation:bob 1.6s ease-in-out infinite}
+.live .head{animation:nod 2.2s ease-in-out infinite}
+.live .arm{animation:wave 1.4s ease-in-out infinite}
+.live .spark{animation:spark 1.8s ease-in-out infinite}
+.live .spark.s2{animation-delay:.6s}
+.live .cue{animation:cue 3.6s ease-in-out infinite}
+.live .eyes-live,.live .mouth-live{display:inline}
+.live .eyes-still,.live .mouth-still{display:none}
+@keyframes breath{50%{transform:scaleY(1.012)}}
+@keyframes bob{50%{transform:translateY(-4px)}}
+@keyframes nod{40%{transform:rotate(-5deg)}70%{transform:rotate(3deg)}}
+@keyframes wave{50%{transform:rotate(-22deg)}}
+@keyframes spark{50%{opacity:1;transform:scale(1.25)}}
+@keyframes cue{10%,75%{opacity:1}90%{opacity:0}}
+.unread{position:absolute;right:8px;bottom:56px;height:26px;display:inline-flex;align-items:center;gap:4px;padding:0 9px;border-radius:12px;background:color-mix(in srgb,var(--wb-primary) 18%,#25272c);font-size:12px;font-weight:700;pointer-events:auto}
+
+/* ---- 복구 알약 공통 ---- */
+.pill,.chip{position:absolute;z-index:5;pointer-events:auto;border-radius:999px;background:color-mix(in srgb,var(--wb-card) 82%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--wb-warn) 38%,transparent),var(--wb-shadow-hi);font:600 12px/1 var(--wb-sans);white-space:nowrap;transition:opacity .28s ease,transform .28s ease}
+.leaving{opacity:0;transform:translateY(6px);pointer-events:none}
+.dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--wb-warn)}
+.busy .dot,.chip.busy svg{animation:pulse .6s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.3}}
+
+/* A안: 하단 중앙. 좌하단 톱니·원격 버튼(약 54px)을 피해 최소 58px에서 시작 */
+.pill{--w:178px;left:max(58px,calc(50% - var(--w)/2));bottom:4px;width:var(--w);height:26px;display:flex;align-items:center;gap:6px;padding:0 3px 0 10px}
+.pill .label{flex:1;overflow:hidden;text-overflow:ellipsis}
+.retry{height:20px;padding:0 9px;border-radius:999px;background:var(--wb-wash);font-size:12px;font-weight:800}
+.retry:hover{background:color-mix(in srgb,var(--wb-fg) 16%,transparent)}
+.pill.busy .label{color:var(--wb-muted-fg)}
+.floater .pill{left:calc(50% - var(--w)/2);bottom:-8px}
+/* 좁은 레일(220px): 문구 축약 */
+@container (max-width:230px){
+  .slot .pill{--w:140px}
+  .slot .pill .long,.slot .chip .long{display:none}
+}
+
+/* B안: 우하단 칩, 호버·포커스 시 왼쪽으로 확장 */
+.chip{right:4px;bottom:4px;height:24px;display:flex;align-items:center;justify-content:flex-end;overflow:hidden;color:var(--wb-warn)}
+.floater .chip{right:0;bottom:-6px}
+.chip .more{max-width:0;opacity:0;overflow:hidden;color:var(--wb-fg);transition:max-width .22s ease,opacity .18s ease,padding .22s ease}
+.chip .more em{font-style:normal;font-weight:800}
+.chip .ico{flex:none;width:24px;height:24px;display:grid;place-items:center}
+.chip svg{width:14px;height:14px}
+.chip:hover .more,.chip:focus-visible .more,.chip.busy .more,.show-ctl .chip .more{max-width:170px;opacity:1;padding-left:10px}
+.chip:hover{background:color-mix(in srgb,var(--wb-muted) 90%,transparent)}
+
+.note{margin:10px 2px 0;color:var(--wb-muted-fg);font-size:11.5px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.live .cue,.live .spark{opacity:1}}
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <div class="grp"><b>시안</b><div class="seg" data-key="variant">
+    <button data-v="both" aria-pressed="true">A/B 나란히 비교</button><button data-v="a">A안 단독</button><button data-v="b">B안 단독</button></div></div>
+  <div class="grp"><b>배치</b><div class="seg" data-key="stage">
+    <button data-v="both" aria-pressed="true">도킹 + 플로팅 동시 보기</button><button data-v="dock">도킹 슬롯만</button><button data-v="float">플로팅 모드만</button></div></div>
+  <div class="grp"><b>상태</b><div class="seg" data-key="state">
+    <button data-v="load" aria-pressed="true" title="부하 때문에 자동 복구를 여러 번 시도했지만 한도를 넘었습니다">정적 고착 (일시 부하 한도 초과)</button><button data-v="script" title="스크립트 자체에 오류가 있어 자동으로는 다시 시도하지 않습니다">확정 스크립트 오류 (수동 재시도 필요)</button><button data-v="ok" title="조용한 자동 복구 중에도 배지는 나타나지 않습니다">정상 동작 (배지 숨김)</button></div></div>
+  <div class="grp"><b>레일 폭</b><div class="seg" data-key="width">
+    <button data-v="220">220</button><button data-v="240" aria-pressed="true">240</button><button data-v="280">280</button></div></div>
+  <label class="chk"><input type="checkbox" id="ctl">호버 컨트롤·확장 상태 항상 보기</label>
+  <label class="chk"><input type="checkbox" id="unread">읽지 않은 메시지</label>
+  <label class="chk"><input type="checkbox" id="hide">캐릭터 숨김</label>
+</div>
+
+<div class="status" role="status" aria-live="polite">
+  <span id="desc"></span>
+  <button class="again" id="again" hidden>다시 정지 시뮬레이션</button>
+</div>
+
+<div class="variants" id="variants"></div>
+
+<p class="note">배지는 자동 복구가 멈춰 정적 모습으로 고정된 때에만 나타납니다. 재시도를 누르면 이 탭의 복구 한도와 오류 잠금을 초기화하고 바로 다시 시작합니다. 시안의 아바타는 실제 3D 캐릭터를 대신하는 그림입니다.</p>
+
+<template id="avatarTpl">
+<div class="avatar" role="img" aria-label="아바타 하나">
+<svg viewBox="0 0 150 222">
+  <ellipse cx="75" cy="216" rx="42" ry="5" fill="#000" opacity=".35"/>
+  <g class="breath">
+    <path d="M62 158h11v50H62zM78 158h11v50H78z" fill="#e8c4ae"/>
+    <path d="M54 206h19v8a3 3 0 0 1-3 3H56a3 3 0 0 1-3-3c0-4 0-6 1-8zM78 206h19c1 2 1 4 1 8a3 3 0 0 1-3 3H81a3 3 0 0 1-3-3z" fill="#3c4152"/>
+    <path d="M56 128h38l9 40H47z" fill="#4a5578"/>
+    <path d="M55 89q20-9 40 0l3 45H52z" fill="#8d9fd8"/>
+    <path d="M65 85l10 16 10-16z" fill="#eef0f8"/>
+    <path d="M56 91q-14 16-13 44l9 2q2-22 12-32z" fill="#7f90c6"/><circle cx="48" cy="140" r="5.5" fill="#efcdb8"/>
+    <g class="arm"><path d="M94 91q14 16 13 44l-9 2q-2-22-12-32z" fill="#7f90c6"/><circle cx="102" cy="140" r="5.5" fill="#efcdb8"/></g>
+    <g class="head">
+      <path d="M38 52C36 20 54 7 75 7s39 13 37 45c-1 22 6 34 8 42-12 4-24 0-28-6H58c-4 6-16 10-28 6 3-9 9-21 8-42z" fill="#5b4151"/>
+      <path d="M69 74h12v14H69z" fill="#e2bba5"/>
+      <ellipse cx="75" cy="51" rx="28" ry="31" fill="#f3d2bd"/>
+      <path d="M46 52C44 25 58 16 76 16s31 11 29 34c-10-3-19-10-23-20-7 13-20 20-36 22z" fill="#6b4c5e"/>
+      <g class="eyes-still" fill="#38283a"><ellipse cx="64" cy="57" rx="3.6" ry="3"/><ellipse cx="86" cy="57" rx="3.6" ry="3"/></g>
+      <g class="eyes-live" fill="none" stroke="#38283a" stroke-width="2.6" stroke-linecap="round"><path d="M59 58q5-7 10 0M81 58q5-7 10 0"/></g>
+      <path class="mouth-still" d="M70 70h10" stroke="#a8646a" stroke-width="2" stroke-linecap="round"/>
+      <path class="mouth-live" d="M68 68q7 10 14 0z" fill="#a8646a"/>
+      <g fill="#e88f8f" opacity=".35"><ellipse cx="57" cy="65" rx="5" ry="3"/><ellipse cx="93" cy="65" rx="5" ry="3"/></g>
+    </g>
+  </g>
+  <path class="spark" d="M132 36l3 8 8 3-8 3-3 8-3-8-8-3 8-3z" fill="#f6dfae"/>
+  <path class="spark s2" d="M22 118l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" fill="#d2dcf6"/>
+  <g class="cue"><path d="M-12 8h42a8 8 0 0 1 8 8v8a8 8 0 0 1-8 8H28l9 10-19-10h-30a8 8 0 0 1-8-8v-8a8 8 0 0 1 8-8z" fill="#26385e"/><text x="9" y="24" fill="#d2dcf6" font-size="11" font-weight="700" text-anchor="middle">안녕!</text></g>
+</svg>
+</div>
+</template>
+
+<script>
+(function(){
+  "use strict";
+  var S={variant:"both",stage:"both",state:"load",width:"240",unread:false,hide:false,ctl:false,lock:"load",busy:false,leaving:false};
+  var timers=[];
+  var root=document.getElementById("variants");
+  var tpl=document.getElementById("avatarTpl");
+  var WARN='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4v5h-5"/><path d="M12 8.5v4M12 16h.01"/></svg>';
+  var GEAR='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></svg>';
+  var REMOTE='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8"/></svg>';
+
+  function el(tag,cls,html){var n=document.createElement(tag);if(cls)n.className=cls;if(html)n.innerHTML=html;return n;}
+  function reason(){return S.state==="script"?"스크립트 오류로 멈췄습니다. 재시도해야 다시 실행됩니다.":"일시적인 부하로 자동 복구 한도를 넘었습니다.";}
+
+  function pill(v){
+    var busy=S.busy?" busy":"", out=S.leaving?" leaving":"";
+    if(v==="a"){
+      var p=el("div","pill"+busy+out,'<span class="dot"></span>'+(S.busy
+        ?'<span class="label">재시도 중…</span>'
+        :'<span class="label"><span class="long">상태 머신 </span>멈춤</span><button class="retry" type="button">재시도</button>'));
+      p.title=reason();
+      if(!S.busy)p.querySelector("button").onclick=retry;
+      return p;
+    }
+    var c=el("button","chip"+busy+out,'<span class="more">'+(S.busy?"재시도 중…":'<span class="long">상태 머신 </span>멈춤 · <em>재시도</em>')+'&nbsp;</span><span class="ico">'+WARN+'</span>');
+    c.type="button";c.title=reason();c.setAttribute("aria-label","상태 머신 멈춤, 재시도");
+    c.onclick=retry;
+    return c;
+  }
+  function avatar(){
+    var a=tpl.content.firstElementChild.cloneNode(true);
+    if(S.state==="ok")a.classList.add("live");
+    return a;
+  }
+  function occupant(box,v){
+    if(S.hide)return;
+    box.appendChild(avatar());
+    if(S.state!=="ok")box.appendChild(pill(v));
+  }
+  function dockScene(v){
+    var scene=el("div","scene",'<span>도킹 슬롯</span>');
+    var rail=el("div","rail");
+    rail.style.setProperty("--rail-w",S.width+"px");
+    rail.appendChild(el("div","rlist",
+      '<div class="wsname">작업공간 · 개발 도구</div>'+
+      [["아바타 복구 배지 시안","도구 실행 중 · 방금",""],["컴패니언 상태 복구","응답 대기 · 4분 전"," cur"],["대시보드 테스트 정리","완료 · 22분 전",""],["릴리스 노트 초안","유휴 · 1시간 전",""],["검색 색인 개선","유휴 · 2시간 전",""],["설정 화면 다듬기","유휴 · 어제",""],["원격 빌드 점검","유휴 · 어제",""],["문서 용어 정리","유휴 · 3일 전",""],["알림 음량 조절","유휴 · 4일 전",""]]
+      .map(function(r){return '<div class="rs'+r[2]+'"><div>'+r[0]+'</div><small>'+r[1]+'</small></div>';}).join("")));
+    var slot=el("div","slot");
+    var grip=el("div","grip");grip.tabIndex=0;grip.setAttribute("aria-label","컴패니언 높이 조절");
+    slot.appendChild(grip);
+    occupant(slot,v);
+    if(S.unread&&!S.hide)slot.appendChild(el("div","unread","💬 2"));
+    slot.appendChild(el("div","dock",'<button class="gear" type="button" aria-label="컴패니언 설정" title="컴패니언 설정">'+GEAR+'</button><button class="gear" type="button" aria-label="원격 표시" title="원격 표시">'+REMOTE+'</button>'));
+    rail.appendChild(slot);scene.appendChild(rail);
+    return scene;
+  }
+  function floatScene(v){
+    var scene=el("div","scene float-scene",'<span>플로팅 / 분리 모드</span>');
+    var cv=el("div","canvas",
+      '<div class="topic"><h4>컴패니언 상태 복구</h4><div>자동 복구가 끝내 실패하면 사용자가 직접 다시 시작할 수 있어야 합니다.</div></div>'+
+      '<div class="msg">복구 흐름을 정리했어요. 확인해 주세요.</div><div class="msg me">배지는 멈췄을 때만 보여줘.</div>'+
+      '<div class="msg">네, 평소에는 숨기겠습니다.</div>');
+    if(S.hide){
+      var r=el("button","restore",'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="7" r="3"/><path d="M5 21v-3a7 7 0 0 1 14 0v3M3 4v5h5M3 9a10 10 0 0 1 18 3"/></svg>');
+      r.type="button";r.title="캐릭터 보이기";r.setAttribute("aria-label",r.title);
+      r.onclick=function(){S.hide=false;document.getElementById("hide").checked=false;render();};
+      cv.appendChild(r);
+    }else{
+      var f=el("div","floater");
+      occupant(f,v);
+      if(S.unread)f.appendChild(el("div","unread","💬 2"));
+      cv.appendChild(f);
+    }
+    scene.appendChild(cv);
+    return scene;
+  }
+  var INFO={
+    a:["A안 (추천) — 하단 중앙 콤팩트 알약","멈추는 즉시 문구와 버튼이 모두 보입니다. 발 부근을 일부 가립니다."],
+    b:["B안 — 우하단 미니 칩, 호버 시 확장","평소 차지하는 자리가 가장 작습니다. 무슨 상태인지는 올려 봐야 알 수 있고, 누르면 바로 재시도합니다."]
+  };
+  function render(){
+    root.textContent="";
+    document.body.classList.toggle("show-ctl",S.ctl);
+    (S.variant==="both"?["a","b"]:[S.variant]).forEach(function(v){
+      var card=el("section","variant",'<h2>'+INFO[v][0]+'</h2><p>'+INFO[v][1]+'</p>');
+      var scenes=el("div","scenes");
+      if(S.stage!=="float")scenes.appendChild(dockScene(v));
+      if(S.stage!=="dock")scenes.appendChild(floatScene(v));
+      card.appendChild(scenes);root.appendChild(card);
+    });
+    document.getElementById("desc").innerHTML=S.state==="ok"
+      ?'<strong>정상 동작</strong> — 배지가 없고 아바타가 활발하게 움직입니다.'
+      :'<strong>정적 모습으로 고정</strong> — '+reason();
+    document.getElementById("again").hidden=S.state!=="ok";
+    document.querySelectorAll(".seg").forEach(function(g){
+      g.querySelectorAll("button").forEach(function(b){b.setAttribute("aria-pressed",String(S[g.dataset.key]===b.dataset.v));});
+    });
+  }
+  function cancel(){timers.forEach(clearTimeout);timers=[];S.busy=false;S.leaving=false;}
+  function retry(){
+    if(S.busy)return;
+    S.busy=true;render();
+    timers.push(setTimeout(function(){
+      S.leaving=false;
+      document.querySelectorAll(".pill,.chip").forEach(function(n){n.classList.add("leaving");});
+      timers.push(setTimeout(function(){cancel();S.state="ok";render();},300));
+    },600));
+  }
+  document.querySelectorAll(".seg").forEach(function(g){
+    g.addEventListener("click",function(e){
+      var b=e.target.closest("button");if(!b)return;
+      var key=g.dataset.key;
+      if(key==="state"){cancel();if(b.dataset.v!=="ok")S.lock=b.dataset.v;}
+      S[key]=b.dataset.v;render();
+    });
+  });
+  ["ctl","unread","hide"].forEach(function(id){
+    document.getElementById(id).addEventListener("change",function(e){S[id]=e.target.checked;render();});
+  });
+  document.getElementById("again").addEventListener("click",function(){cancel();S.state=S.lock;render();});
+  render();
+})();
+</script>
+</body>
+</html>

@@ -20,6 +20,8 @@ import (
 // derives those at read time with the running binary's parser.
 type Commit struct {
 	Hash string
+	// ParentCount is the number of git parent OIDs (%P), including zero for roots.
+	ParentCount int
 	// Date is the author date in the author's zone, YYYY-MM-DD (%ad with
 	// --date=short), exactly as the uncached scan records it.
 	Date string
@@ -75,7 +77,7 @@ func CommitLogArgs() []string {
 		"--date=short",
 		"--diff-merges=first-parent",
 		"--name-only",
-		"--pretty=format:" + recSep + "%H" + fieldSep + "%ad" + fieldSep + "%ct" + fieldSep + "%cI" + fieldSep + "%s" + fieldSep + "%b" + bodyEnd,
+		"--pretty=format:" + recSep + "%H" + fieldSep + "%P" + fieldSep + "%ad" + fieldSep + "%ct" + fieldSep + "%cI" + fieldSep + "%s" + fieldSep + "%b" + bodyEnd,
 	}
 }
 
@@ -109,21 +111,22 @@ func parseCommitLogChunk(chunk string) (Commit, bool) {
 		return Commit{}, false
 	}
 	header, rest, hasBodyEnd := strings.Cut(chunk, bodyEnd)
-	fields := strings.SplitN(header, fieldSep, 6)
-	if len(fields) < 6 {
+	fields := strings.SplitN(header, fieldSep, 7)
+	if len(fields) < 7 {
 		return Commit{}, false
 	}
 	c := Commit{
-		Hash:    strings.TrimSpace(fields[0]),
-		Date:    strings.TrimSpace(fields[1]),
-		Subject: strings.TrimSpace(fields[4]),
-		Body:    fields[5],
+		Hash:        strings.TrimSpace(fields[0]),
+		ParentCount: countParentOIDs(fields[1]),
+		Date:        strings.TrimSpace(fields[2]),
+		Subject:     strings.TrimSpace(fields[5]),
+		Body:        fields[6],
 	}
 	if c.Hash == "" {
 		return Commit{}, false
 	}
-	c.CommitterUnix, _ = strconv.ParseInt(strings.TrimSpace(fields[2]), 10, 64)
-	c.CommitterTZ = isoZoneOffset(strings.TrimSpace(fields[3]))
+	c.CommitterUnix, _ = strconv.ParseInt(strings.TrimSpace(fields[3]), 10, 64)
+	c.CommitterTZ = isoZoneOffset(strings.TrimSpace(fields[4]))
 	if hasBodyEnd {
 		for _, line := range strings.Split(rest, "\n") {
 			if line = strings.TrimSpace(line); line != "" {
@@ -202,7 +205,7 @@ func sourceCommits(ctx context.Context, src CommitSource, runner wsgit.Runner, r
 }
 
 func (c Commit) raw() rawCommit {
-	return rawCommit{hash: c.Hash, date: c.Date, committerUnix: c.CommitterUnix, subject: c.Subject, body: c.Body, paths: c.Paths}
+	return rawCommit{hash: c.Hash, date: c.Date, committerUnix: c.CommitterUnix, parentCount: c.ParentCount, subject: c.Subject, body: c.Body, paths: c.Paths}
 }
 
 // Git can select a merge because of a secondary parent even when the

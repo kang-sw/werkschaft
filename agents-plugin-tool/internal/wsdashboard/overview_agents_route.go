@@ -434,7 +434,7 @@ func (p *overviewProjection) git(workDir string, snap *wslive.Snapshot) *overvie
 	}
 	knownCounts := repo != nil && repo.Branch != ""
 	if repo == nil && p.d.git != nil && workDir != "" {
-		if b := p.d.git.badge(workDir); b != nil && b.State == gitOK {
+		if b := p.d.git.cachedBadge(workDir); b != nil && b.State == gitOK {
 			r := b.Repo
 			repo = &r
 			knownCounts = true

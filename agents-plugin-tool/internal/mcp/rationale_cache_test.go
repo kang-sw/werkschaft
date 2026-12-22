@@ -76,8 +76,8 @@ func TestRationaleCacheInjectedServesPathlessQueryWithParity(t *testing.T) {
 	t.Cleanup(uncached.Close)
 
 	db := rationaleCacheDB(t, cached, root)
-	if filepath.Base(db) != "rationale-cache-v2.db" {
-		t.Fatalf("expected the isolated v2 cache, got %s", db)
+	if filepath.Base(db) != "rationale-cache-v3.db" {
+		t.Fatalf("expected the isolated v3 cache, got %s", db)
 	}
 	for _, args := range []map[string]any{{}, {"query": "widget"}, {"query": "widget", "format": "json"}} {
 		want := rationaleCacheQuery(t, uncached, root, args)
@@ -88,6 +88,9 @@ func TestRationaleCacheInjectedServesPathlessQueryWithParity(t *testing.T) {
 	}
 	if !fileExists(db) {
 		t.Fatalf("injected cache wrote no %s after a synced query", db)
+	}
+	if fileExists(filepath.Join(filepath.Dir(db), "rationale-cache-v2.db")) {
+		t.Fatal("injected cache created a legacy v2 cache file")
 	}
 	if cached.rationaleCacheOwned {
 		t.Fatal("server claimed ownership of the injected manager")

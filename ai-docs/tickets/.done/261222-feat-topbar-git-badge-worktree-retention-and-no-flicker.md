@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: bd303b86fa5643af
 sage-review-design-reviewed: bd303b86fa5643af
+completed: 2026-12-22
 ---
 
 # Topbar Git badge worktree retention and no-flicker on same-worktree switch
@@ -263,6 +264,33 @@ suppress unchanged reads while `watchFresh` remains forced.
 Use the existing fake-clock / injected `after`/`now`/`probe` seams and
 `wstestutil.Wait*`; no raw sleeps.
 
+### Result (8106e419d6) - 2026-12-22
+
+The badge watcher identifies each worktree by its canonical Git admin
+directory, keeping the working directory for Git operations and the existing
+lexical `gitKey` for other caches and wake tokens. The server supplies an
+opaque SHA-256 digest in `GitBadge.WorktreeKey`. Unresolved identities get
+an empty key and no idle retention. A bounded map and list retain up to 64
+badges and read gates for ten minutes without idle workers.
+
+The initial visible session WebSocket watch now uses the ordinary gate.
+Visibility resume and explicit refresh still force reads. The review fixes
+in `2a3ce5214f` wake a returning alias with the current badge, cache identity
+per page source to avoid filesystem work on repeated hidden renders, and
+check linked worktree paths independently of the lookup helper.
+
+Verification on macOS passed 62 focused dashboard tests under `-race` plus
+`TestTestwaitRatchet` and `TestWindowsTestStaticGuards`, with zero skips or
+warnings. Coverage includes a counting Git runner with zero extra commands
+on unchanged reconnect, a WebSocket fragment switch, alias and linked
+worktree behavior, expiry, eviction, forced reads and the safety deadline.
+`go vet ./internal/wsdashboard` passed. Native Windows path variants remain
+for Windows CI. The new alias registration test now uses the shared wait
+budget (`e99bc2df82`). Its isolated race run and both static guards passed
+again after the wait change. All four full review lenses cleared the server
+repairs through `2a3ce5214f`. The integrated review will include the
+subsequent test-only wait correction.
+
 ### Phase 2: Client same-worktree SWR no-flicker
 
 Goals:
@@ -297,3 +325,35 @@ Dependencies: Phase 2's identity attribute should reuse Phase 1's
 canonical key when both land together; if Phase 1 is not yet landed, Phase 2
 must define the attribute from the same canonicalization rules and the
 Phase 1 Result must confirm the two agree.
+
+### Result (379fb9c109) - 2026-12-22
+
+`#gitdata` carries the server's opaque `data-worktree-key` for every
+resolved worktree, regardless of `SysOpen`. Unresolved identities omit the
+attribute. The observer reattaches the same indicator and children before
+paint on a matching pending swap. Missing or mismatched keys on pending,
+errors, missing elements and clean results clear the hold. Each successful
+render updates identity even when the displayed counts stay the same.
+The optional session-swap rewrite optimization was unnecessary. The observer
+handles replacement directly and keeps the existing stream hash behavior.
+
+T0 compatibility follows from the optional attribute in `dashboard.tmpl:484`.
+The older reader (`9d31591914`, `topbar-git-diff.ts:37-51`) reads only named
+fields and ignores it. The new observer (`topbar-git-diff.ts:121-137`) still
+shows successful counts from older pages and clears on pending without a key.
+`gitbadge.go:89` excludes the digest from JSON. No persistent data changes
+or recovery steps are needed.
+
+From `agents-plugin-tool/`, `node frontend/build.mjs --install` built 95
+bundles with one existing size warning for the unrelated `remote-chat.mjs`.
+`npm run --prefix frontend verify` passed 7,395 tests with six opt-in
+Chromium skips. Package asset generation and `--check` passed. The untagged
+`frontendcontract` and `wsdashboard` suites plus the two wait and Windows
+guards passed 4,087 top-level tests with eight fixture or opt-in skips. Neither
+suite emitted warnings. In isolated Chromium the worktree bundle and CSS
+passed 14 before-paint checks including matching and mismatched swaps,
+in-place updates, older carriers, and invalidation. No shared daemon swap
+or broad browser sweep was run.
+
+Full independent correctness, fit, test and performance review cleared
+`9d31591914..379fb9c109` with four clean receipts and no open findings.

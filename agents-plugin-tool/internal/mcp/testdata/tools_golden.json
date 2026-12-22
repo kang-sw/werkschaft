@@ -2078,6 +2078,10 @@
           "description": "\"json\" for structured output.",
           "type": "string"
         },
+        "include_merges": {
+          "description": "Include merges (false with paths).",
+          "type": "boolean"
+        },
         "kinds": {
           "description": "commit, ticket (both by default).",
           "items": {
@@ -2093,7 +2097,6 @@
           "type": "integer"
         },
         "order": {
-          "description": "Defaults to relevance with query, else time. Time is author date desc, committer sec desc, pointer asc.",
           "enum": [
             "relevance",
             "time"

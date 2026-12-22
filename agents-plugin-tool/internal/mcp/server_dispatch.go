@@ -31,6 +31,11 @@ type dispatchOptions struct {
 	// params.Arguments (the true partial shape, no injected keys); only
 	// the split-base guard reads this view.
 	splitGuardArgs map[string]any
+	// strictArgSchema, when non-nil, is set only at the ws/do
+	// strictDoArguments failure point in callToolInternal. It is an
+	// explicit per-call output signal: callers must not infer it by
+	// parsing refusal text, and policy refusals never set it.
+	strictArgSchema **wsdo.InputSchema
 }
 
 // splitGuardArguments returns the typed guard view when one was supplied
@@ -440,6 +445,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			schema := toolInputSchema(params.Name)
 			harvestToolSummary(params.Arguments, catalogSchemaMap(schema["properties"]))
 			if refusal := strictDoArguments(params.Name, params.Arguments, true); refusal != "" {
+				if opts.strictArgSchema != nil {
+					*opts.strictArgSchema = toolInputSchemaGuidance(params.Name, s.runtimeNamespace())
+				}
 				return toolErrorTextResponse(req.ID, refusal)
 			}
 		} else if refusal, ok := s.precheckToolArguments(params.Name, params.Arguments); !ok {

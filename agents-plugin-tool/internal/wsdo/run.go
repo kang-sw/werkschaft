@@ -74,18 +74,17 @@ func Run(ctx context.Context, opts RunOptions) (result Result) {
 	for _, path := range opts.ToolPaths {
 		paths[path] = true
 	}
-	check := func(site ToolCallSite) []string {
-		var messages []string
+	// Recursive ws.do/ws.call sites never reach this check: Validate owns
+	// that refusal. An unknown path short-circuits the caller's StaticCheck
+	// so its policy layer cannot emit a second unknown-tool diagnostic.
+	check := func(site ToolCallSite) []Diagnostic {
 		if !paths[site.Path] {
-			messages = append(messages, "unknown tool: "+site.Path)
-		}
-		if site.Path == "do" || site.Path == "call" {
-			messages = append(messages, "recursive ws.do/ws.call is forbidden")
+			return []Diagnostic{{Message: "unknown tool: " + site.Path}}
 		}
 		if opts.StaticCheck != nil {
-			messages = append(messages, opts.StaticCheck(site)...)
+			return opts.StaticCheck(site)
 		}
-		return messages
+		return nil
 	}
 	script, diagnostics, err := Validate(opts.Code, check, l)
 	if err == nil {
@@ -526,7 +525,17 @@ func userFrame(stack []goja.StackFrame) (int, int) {
 }
 
 func (b *hostBridge) throw(err error, line int) {
-	v := jsError(b.vm, "Error", err.Error())
+	// The JS exception carries the exact catchable message; for an
+	// ArgumentError that is Message (schema-bearing), never Problem. The
+	// wrapped Go error retained in failures still reports only Problem, so
+	// uncaught/cleanup formatting stays schema-free in its primary lines
+	// while FormatError recovers the schema from the wrapped ArgumentError.
+	message := err.Error()
+	var argErr *ArgumentError
+	if errors.As(err, &argErr) && argErr.Message != "" {
+		message = argErr.Message
+	}
+	v := jsError(b.vm, "Error", message)
 	b.failures = append(b.failures, hostFailure{err: fmt.Errorf("L%d: %w", line, err), value: v})
 	panic(v)
 }

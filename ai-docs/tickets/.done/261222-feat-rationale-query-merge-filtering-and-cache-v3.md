@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 58a7e60426161054
 sage-review-design-reviewed: 58a7e60426161054
+completed: 2026-12-22
 ---
 
 # Filter Merge Commits by Default in rationale.query via Isolated v3 Cache
@@ -329,3 +330,48 @@ Verification expectations:
    `TestWindowsTestStaticGuards`.
 
 9. Exclusion counts deduplicate multiple bullets per merge hash and ignore merges rejected by another candidate filter (including `before` and zero-score query matching). Test the note with zero surviving records as well as multi-page windows. With merges included, combine interleaved threads, quote caps, and compact/full byte cuts: rendered non-merge quotes take priority only inside the retained prefix, and every continuation uses unchanged global cursor order.
+
+### Result (39bd88f4cf) - 2026-12-22
+
+- Landed structural `%P` parent counts through uncached/shared site/followup
+  scans, cached scans, commit conversion, and isolated
+  `rationale-cache-v3.db` (`SchemaVersion = 1`); v2 bytes remain untouched.
+- Implemented nil-distinguished `include_merges` mode defaults and explicit
+  overrides, original-corpus BM25, distinct matching-merge exclusion counts
+  after other candidate filters and before paging, and the opt-in omission
+  hint including zero-survivor results.
+- Stable within-thread non-merge priority applies after page selection,
+  before compact quote caps (including relevance reselection), and after
+  byte-prefix regrouping. Global sequence/cursor order and existing output
+  floors remain intact; floors preserve the merge hint within their budgets.
+- Added MCP argument validation/mapping, terse wire prose, full function-level
+  mode documentation, `order @wireOmit`, all generated schema/golden/return
+  snapshots, and source-backed T0 compatibility scenario 68. Shortened the
+  query brief to keep the full-lead catalog at 31,990/32,000 bytes.
+- Verification (all exit 0; total warnings 0), from `agents-plugin-tool/`:
+  - `env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT go test -short -race -count=1 ./internal/wsrationale ./internal/wsrationalecache`
+  - `env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT go test -short -race -count=1 ./internal/mcp -run '^(TestRationale.*|TestListedToolSchemasFitByteCap|TestAllToolSchemasFitByteCapRatchet|TestToolsGeneratedFreshness|TestToolsGoldenParity|TestToolCatalogTiersAndBudget|TestDoAutoInjectJSONFormatParity|TestDocVisibleTransformations|TestDocReturnShape.*)$'`
+  - `env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT go test -count=1 ./internal/wsdashboard -run '^TestRationaleWarmUp'` (no short-mode skips)
+  - `env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT go test -count=1 ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`
+  - `git diff --check`; row 68 unique and table column count checked.
+- Review: lead-selected **full**, four independent read-only large lenses,
+  Round 1, over
+  `b6b70bb9781a06c12cd4b71b1a9a9026e52f5dad..39bd88f4cf224516e11f06441223c4aa7dedf7c6`.
+  All clean receipts recorded; no Critical/Important findings or escalation
+  signals. Optional Minors: redundant parent-count stamp in `buildRecords`;
+  chained byte-walk merge/thread assignments correlate, while separate
+  mixed-thread partition/quote/prefix tests cover demotion.
+- Decisions: no optional playbook hint was needed; existing calls gain the
+  mode defaults without requiring a new argument on older daemons. Updated
+  an encountered stale dispatcher citation (701 to 711). No merge or push.
+- Omitted: existing 20k+ `TestCachedScanHasNoScanCap` under `-short`;
+  unfiltered MCP/dashboard/backend and browser/release suites remain CI or
+  review-sweep work, beyond this affected surface.
+- Dogfood observations: one optional parameter exceeded the brief catalog cap
+  until its brief was shortened; ordinary merges do not enter Git's `-L`
+  chain (the site fixture uses a conflict-resolution merge); oversized quote
+  text alone did not force a compact floor (new metadata fixture does);
+  `gitOutput` retains its trailing newline (fixture expectations trim it);
+  a read-only reviewer could not access parent exec IDs with `exec.tail`
+  (`exec job not found`), so exact completion summaries were relayed by
+  mailbox. The lead received the tool-friction reports.
