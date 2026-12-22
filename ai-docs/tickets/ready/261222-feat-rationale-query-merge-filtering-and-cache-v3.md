@@ -4,8 +4,10 @@ related:
   261214-feat-rationale-query-compact-high-signal-output: supersedes (4158) %P exclusion; preserves (4167)/(4169) cursor contract
   261215-bug-sweep13-rationale-cache-v2-isolation-and-r2-hardening: follows filename-generation T0 cache isolation precedent (rationale-cache-v2.db, SchemaVersion 1)
   261217-feat-wsrationale-thread-limit-timestamp-sort-and-docs: preserves (5701) page-local contiguous-prefix pagination contract
-sage-review-design: pending
-sage-review-completeness: pending
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-completeness-reviewed: 58a7e60426161054
+sage-review-design-reviewed: 58a7e60426161054
 ---
 
 # Filter Merge Commits by Default in rationale.query via Isolated v3 Cache
@@ -26,13 +28,15 @@ implementation bug:
   `parseCommitLogChunk()`) captures the `%P` parent count.
 - `wsrationalecache` (`rationale-cache-v2.db`, `store.go:67` `commits` table)
   likewise stores no parent count.
-- The existing `>50` path cutoff (`highFanoutPaths = 50`, `commits.go:38-39`)
+- The existing `>50` path cutoff (`highFanoutPaths = 50`, `rationale.go:37-39`)
   only guards `stemCommitPaths` attribution (decision `(4158)` in
   `261214-feat-rationale-query-compact-high-signal-output`), not commit
   selection. That decision explicitly rejected adding `%P` parent hashes to
   the cache schema; this ticket supersedes that rejection.
-- Records are newest-first, paging keeps whole `(date, pointer)` thread
-  groups, and scans use `--diff-merges=first-parent`
+- Time order is author-date descending, then committer timestamp descending,
+  then pointer ascending; paging keeps pointer groups intact within a
+  page-local contiguous record prefix (`rationale.go:617-633,685-688`); scans
+  use `--diff-merges=first-parent`
   (`commits.go:60`, `source.go:73-76`), so merge commits can consume all 12
   thread slots and the 4 KiB compact ceiling first.
 
@@ -54,13 +58,13 @@ these symbols):
   `const toolSchemaByteCap = 1450`.
 - Uncached scan: `commits.go:43` `logFormat()`, `commits.go:47` `rawCommit`,
   `commits.go:166` `parseCommitChunk()` (5-field split).
-- Cached scan: `source.go:20` `Commit`, `source.go:73` `CommitLogArgs()`,
-  `source.go:107` `parseCommitLogChunk()` (6-field split), `source.go:205`
+- Cached scan: `source.go:21` `Commit`, `source.go:73` `CommitLogArgs()`,
+  `source.go:107` `parseCommitLogChunk()` (6-field split), `source.go:204-205`
   `Commit.raw()` conversion into `rawCommit`.
 - Assembly: `rationale.go:53` `Options`, `rationale.go:82` `Record`,
   `rationale.go:517` `assemblePage()` (BM25 statistics computed before the
   candidate filter loop; `pageLen` at `rationale.go:688`),
-  `rationale.go:18` `var scanTimeout = 20 * time.Second`.
+  `commits.go:16-18` `var scanTimeout = 20 * time.Second`.
 - Formatting: `format.go:205` `writeOmitted()` renders `Result.Omitted`
   (`rationale.go:167-172`); existing coverage in `format_test.go` /
   `compact_test.go`.
@@ -79,13 +83,21 @@ these symbols):
   the first).
 
 Site-mode finding (verified, not assumed): `site.go` parses commits through
-the same shared path — `scanSiteChain()` (`site.go:122-132`) calls
+the same shared path — `scanSiteChain()` (`site.go:125-136`) calls
 `logFormat()` and `runCommitStream()` / `parseCommitChunk()`. Extending
 `logFormat()` therefore flows `%P` into site-mode commits automatically; no
 separate site log format exists or is needed. The same shared `logFormat()`
 is used by `followups.go:82` `scanBodies()`, whose parser must keep working
 under the widened field layout. Ticket records have no parents and are
 never classified as merges.
+
+Measurement qualification: the current-size, headroom, and projected-size
+figures in decision `(6525)` are historical or planning estimates, not a
+reproduced live `tools/list` measurement in this checkout. No raw
+`tools/list` measurement tool is exposed to this fact-verification worker.
+The 1,450 B cap remains binding on both surfaces; implementation must
+measure the listed definitions via `TestListedToolSchemasFitByteCap`
+(`agents-plugin-tool/internal/mcp/tool_schema_size_test.go:37-74`).
 
 ## Decisions
 
@@ -176,7 +188,11 @@ never classified as merges.
      `ticket-fact-populator.md` / `explore.md` (refreshing the wsflow
      manifest/assets if any `agents-plugin-wsflow/` file is edited).
 
-6. **Rejected alternatives.**
+6. **(6541) [technical, auto-confirmed] Count distinct excluded commit hashes after the other candidate filters and before pagination.** A merge contributes once if at least one of its bullets passes kinds, dates, before, stems/exclude_stem, paths, and query matching; BM25 statistics still use the original corpus. Distinct matching commits over bullet counts or all scanned merges - the hint describes merge commits excluded from this query, without inflation from multiple AI Context bullets or unrelated history. Count before pageLen/byte trimming; the note describes the current candidate window, not only the rendered page.
+
+7. **(6542) [technical, auto-confirmed] Demotion changes thread presentation after page selection, before quote caps.** Stable-partition each selected thread's records into non-merge then merge records without changing thread order or the global active-order/sequence metadata used for pageLen, byte-tail trimming, and next_before. Reapply presentation ordering when regrouping a retained byte-bound prefix. Presentation-only partition over reordering the global candidate list - the confirmed contiguous-prefix cursor contract prohibits the latter; applying before the quote cap ensures non-merge rationale receives priority among visible quotes.
+
+8. **Rejected alternatives.**
    - Title/path-count merge heuristics — `(5590)` option b; unreliable
      (subjects vary, path counts conflate mechanical sweeps with merges).
    - Manual caller workarounds (each caller filters by hand) — `(5590)`
@@ -199,6 +215,13 @@ never classified as merges.
 
 ## Constraints
 
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/skill-authoring.md (declared for agents-plugin-wsflow/rsrc/, agents-plugin-wsflow/skills/, agents-plugin-tool/internal/wsdoc/conventions/)
+- Convention: ai-docs/manuals/wsflow-mirroring.md (declared for agents-plugin-wsflow/)
+- Convention: ai-docs/manuals/ws-mcp.md (declared for agents-plugin-tool/internal/mcp/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
 - Applicable `AGENTS.md` `### Implementation Conventions` manuals:
   `ai-docs/manuals/shipped-surface-boundary.md` (playbook/tool text ships
   downstream),
@@ -225,6 +248,29 @@ never classified as merges.
   Also out of scope: deleting legacy v1/v2 cache files, and combined-diff
   (`--diff-merges=cc`) conflict-merge detection.
 
+## Prior Decisions
+
+- 261217-feat-wsrationale-thread-limit-timestamp-sort-and-docs (2026-12-17, commit): "Ticket: 261217-feat-wsrationale-thread-limit-timestamp-sort-and-docs (T0 cache schema v1 & MCP args/response shape + T1 read-only mixed-reader same-day continuation; patch-safe)." — bearing: constrains
+- 261214-feat-rationale-query-compact-high-signal-output (2026-12-16, commit): "Verified: wsrationale/wsrationalecache/mcp -race PASS, TestTestwaitRatchet + TestWindowsTestStaticGuards PASS, wire schema 1436 B <= 1450 B" — bearing: constrains
+- 261216-bug-sweep24-audit-agy-shard-compaction-and-rationale-fixes (2026-12-16, commit): "Sweep 24 I2 preserves projected paths for display and exclusions, search arguments and the cache shape. The owning stem needs first-parent ticket changes that -L and -S can hide." — bearing: constrains
+- d1e164ab (2026-12-17, commit): "Regenerated tools_generated.go via go generate and refreshed tools_golden.json and baseline.json through the package regen flags; diffs stay inside rationale.query." — bearing: supports
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Phase 1 names internal/wsrationale, internal/wsrationalecache, internal/mcp and ai-docs/manuals/release-compatibility.md |
+| scope.surface | public-interface | rationale.query gains optional include_merges; paths-mode default and within-thread ordering change |
+| scope.new_public_symbol | yes | Options.IncludeMerges and Commit.ParentCount are planned exported fields |
+| scope.new_type_contract | yes | include_merges is an optional boolean with mode-dependent defaults; isolated commits.parent_count column |
+| scope.test_surface | existing | internal/wsrationale/source_test.go, compact_test.go; internal/wsrationalecache/trim_test.go; internal/mcp/tool_schema_size_test.go |
+| complexity.reuse_points | confirmed | commits.go#L43-L44 shared logFormat; source.go#L73-L78 CommitLogArgs; rationale.go#L517-L633 assemblePage; format.go#L205-L208 writeOmitted |
+| complexity.side_effect_risk | moderate | Manager writes a new isolated cache while old binaries retain their v2 file |
+| risk.correctness | high | Parent-count plumbing and demotion must preserve candidate order, pointer boundaries and byte-trim continuation |
+| risk.fit | moderate | Wire descriptions must stay within 1450 B and preserve full docs and the order enum |
+| risk.test | moderate | Requires cold and warm parity, root and merge fixtures, mode overrides and pagination coverage |
+| risk.security_or_contract | moderate | Optional MCP argument and changed paths defaults require directional compatibility evidence and old-server omission guidance |
+
 ## Phases
 
 ### Phase 1: `%P` parent counts, `include_merges` policy, and the v3 cache
@@ -243,6 +289,8 @@ wire description and full `ws/doc` prose; regenerate `tools_generated.go`
 via toolgen), add the `release-compatibility.md` T0 scenario row, and add at
 most the brief conditional playbook hint.
 
+Implement counting and presentation stages per (6541)/(6542); retain active-order sequence metadata through any thread regrouping.
+
 Verification expectations:
 
 1. `%P` parsing yields correct parent counts (0, 1, 2+) for uncached scans,
@@ -251,10 +299,14 @@ Verification expectations:
 2. v2 coexistence: `rationale-cache-v2.db` is byte-untouched, the new binary
    builds/selects `rationale-cache-v3.db` at `SchemaVersion = 1`, and no
    `ErrNewerSchema` path is reachable by filename isolation.
-3. Cold-start behavior: `wsdashboard/rationale_warm.go` warm-up builds the
-   v3 cache after boot, and queries still answer through the uncached
-   fallback under the 20 s `scanTimeout` (`rationale.go:18`) while the cache
-   is incomplete.
+3. Cold-start behavior: exercise post-boot warm-up and an incomplete cache
+   using a bounded repository fixture whose uncached fallback completes
+   within the existing 20 s `scanTimeout` (`commits.go:16-18`). Separately
+   verify that scans exceeding their deadline retain classified timeout
+   behavior (`rationale.go:208-246`;
+   `deadline_test.go:114-146` `TestPostLoadQueryAndClassifyScanError`).
+   This does not require arbitrary full-history scans to complete or change
+   the existing scan timeout.
 4. Full mode × override matrix: omitted `include_merges` defaults to
    excluded for `paths` alone, `paths + since`/`kinds`, and `paths + query`;
    defaults to included for `query`-only, `site`, `pickaxe`, and unscoped
@@ -275,3 +327,5 @@ Verification expectations:
    `wsrationalecache`, MCP tool schema size, `wsdashboard` warm-up) using
    the unified test wait criteria, including `TestTestwaitRatchet` and
    `TestWindowsTestStaticGuards`.
+
+9. Exclusion counts deduplicate multiple bullets per merge hash and ignore merges rejected by another candidate filter (including `before` and zero-score query matching). Test the note with zero surviving records as well as multi-page windows. With merges included, combine interleaved threads, quote caps, and compact/full byte cuts: rendered non-merge quotes take priority only inside the retained prefix, and every continuation uses unchanged global cursor order.
