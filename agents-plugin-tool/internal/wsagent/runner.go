@@ -77,6 +77,45 @@ type CompanionLeadKeyStore interface {
 	EnsureCompanionLead(canonical, key, role string) error
 }
 
+// Optional per-launch cwd mint extensions. A store implementing one records
+// the launch working directory cwd on the new (or restored) key alongside
+// its root, so a later (root, cwd) projection can tell a split session
+// from a same-root one. cwd is empty when the launch shape carries none:
+// unknown stays unknown, and no binding is synthesized for a launch whose
+// working directory is its root by construction. Stores that do not
+// implement these keep the plain Mint/Ensure behavior above; the runner
+// prefers the WithCwd form only when the store offers it, per launch,
+// without mutating any shared store state.
+type MintCwdKeyStore interface {
+	MintWithCwd(root, cwd string) (string, error)
+	EnsureWithCwd(root, key, cwd string) error
+}
+
+// ChildMintCwdKeyStore is the MintCwd extension of ChildKeyStore.
+type ChildMintCwdKeyStore interface {
+	MintChildWithCwd(root, parentKey, cwd string) (string, error)
+}
+
+// PlaybookMintCwdKeyStore is the MintCwd extension of PlaybookChildKeyStore,
+// including the private whiteboard-executor sidecar mint.
+type PlaybookMintCwdKeyStore interface {
+	MintPlaybookChildWithCwd(root, parentKey, role, cwd string) (string, PlaybookCredential, error)
+	MintBoardSidecarChildWithCwd(root, parentKey, cwd string) (string, PlaybookCredential, error)
+	EnsurePlaybookChildWithCwd(root, key string, credential PlaybookCredential, cwd string) error
+}
+
+// LeadMintCwdKeyStore is the MintCwd extension of LeadKeyStore.
+type LeadMintCwdKeyStore interface {
+	MintLeadWithCwd(root, cwd string) (string, error)
+	EnsureLeadWithCwd(canonical, key, cwd string) error
+}
+
+// CompanionMintCwdKeyStore is the MintCwd extension of CompanionLeadKeyStore.
+type CompanionMintCwdKeyStore interface {
+	MintCompanionLeadWithCwd(root, role, cwd string) (string, error)
+	EnsureCompanionLeadWithCwd(canonical, key, role, cwd string) error
+}
+
 // LeadSession is a terminal lead session as its ws key record describes it.
 type LeadSession struct {
 	// Key is the session's lead key and Root its canonical setup root (a git

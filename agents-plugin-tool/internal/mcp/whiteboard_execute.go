@@ -392,6 +392,13 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 			}
 			admitted = child
 			entry := sessionEntry{root: proof.root, scope: roleLead, parent: p.boardKey}
+			// The sidecar proof carries only the root; the child's recorded
+			// launch cwd (when minted with one) comes from its key record.
+			// An unreadable record leaves cwd empty (fail-open), and the
+			// root-checked binding below is unchanged.
+			if recorded, ok := s.lookupSession(child); ok && recorded.root == proof.root {
+				entry.cwd = recorded.cwd
+			}
 			if _, ok := s.boundBoardSidecar(child, entry); !ok {
 				return errors.New("whiteboard executor binding not confirmed")
 			}

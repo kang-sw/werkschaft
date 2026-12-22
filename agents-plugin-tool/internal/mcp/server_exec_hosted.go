@@ -256,7 +256,7 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	} else if name == "exec.run" || name == "exec.locked" && args["exe"] != nil {
 		cwd, err := execjob.ResolveWorkingDirRoots(root, reach.Roots, cwdArg)
 		if err != nil {
-			return toolTextResponse(id, "", err)
+			return toolTextResponse(id, "", execjob.WrapExternalCwd(err, root, cwdArg))
 		}
 		exe, _ := args["exe"].(string)
 		if strings.TrimSpace(exe) == "" {

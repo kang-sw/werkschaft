@@ -63,6 +63,43 @@ ticket-scoped execution to spawned playbooks:
   mutations (`note.write`, `note.erase`, `note.mute`, `note.unmute`), and
   flow-owned merges (`git.merge`) remain lead-only.
 
+### Spawn Directories and Path Grants
+
+- **Mutually exclusive `cwd` and `worktree`:** Ordinary `agent.spawn` and
+  `agent.spawn_playbook` calls accept either `cwd` or `worktree`, rejecting
+  calls that supply both. Pass `worktree` alone (omitting `cwd`) to bind a Git
+  checkout root.
+- **Session key binding:** With `cwd`, the native process runs in `cwd`, and
+  the freshly minted child session key binds to the session root. With
+  `worktree`, both the session root and `cwd` match that checkout, and the
+  freshly minted child session key binds to the worktree. `git.*` remains
+  bound to that session root.
+- **Relative spawn arguments:** Relative `cwd`, `worktree`, and `agent.spawn`
+  `system_prompt_path` values (plus an omitted `cwd`) resolve against the
+  caller's `WorkDir` when set, and otherwise against the caller's session root.
+- **Split-session refusals:** When `cwd` differs from the session root,
+  pre-handler guards refuse relative `fs.read`, `fs.list`, `fs.grep`,
+  `fs.write`, and `fs.edit` paths, relative or omitted `fs.glob` `path` values,
+  and omitted or relative working directories on local `exec.run`, `exec.shell`,
+  and `exec.locked` (including `hold` mode), legacy `exec.spawn`, and legacy
+  `exec.shell` `command` calls. Each refusal names both `session root` and `cwd`
+  so callers can retry in one turn with an explicit absolute `path`, explicit
+  absolute `cwd`, or explicit absolute `working_dir` for legacy forms.
+- **Preserved surfaces:** Same-root sessions keep existing relative path and
+  default working-directory resolution. Remote-profile `exec.run`, `exec.shell`,
+  and non-`hold` `exec.locked` calls continue mapping relative `cwd` values into
+  the synced remote root. `git.*`, `tickets.*`, `worktree.*`, and Rig Studio
+  pack reads keep their existing behavior.
+- **External `cwd` and grants:** A differing `cwd` carries zero write or
+  exec-`cwd` authority. On modern hosted local `exec.run`, `exec.shell`, and
+  `exec.locked`, either a live `read` or `write` path grant (`agent.grant`)
+  admits an explicit external `cwd`, including writable shells without OS
+  sandboxing.
+- **Write-only and root-confined boundaries:** `fs.write` and `fs.edit` outside
+  the session root require a `write` path grant. A `read` grant leaves external
+  `fs.write` and `fs.edit` denied. Legacy `exec.spawn` and legacy `exec.shell`
+  `command` calls stay confined to the session root regardless of path grants.
+
 ## Whiteboard and Interactive Views
 
 - **Session whiteboard:** shared live workspace between a top-level lead and
