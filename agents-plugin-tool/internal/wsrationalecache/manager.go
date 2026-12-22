@@ -1,6 +1,6 @@
 // Package wsrationalecache is the clone-shared SQLite commit cache behind
 // rationale.query's pathless and literal-prefix scans. It implements wsrationale.CommitSource
-// (wsrationale itself stays SQLite-free) over <CloneProjectDir>/rationale-cache-v2.db.
+// (wsrationale itself stays SQLite-free) over <CloneProjectDir>/rationale-cache-v3.db.
 //
 // Contract summary (ticket 261214-feat-rationale-query-bound-and-sqlite-cache,
 // decisions (3928), (3931)-(3934), (3846)):
@@ -42,8 +42,10 @@ import (
 
 const (
 	// DBName isolates this cache from legacy writers that can publish a
-	// complete tip after another writer trims the corresponding rows.
-	DBName = "rationale-cache-v2.db"
+	// complete tip after another writer trims the corresponding rows, and
+	// from v2 writers that know nothing of the parent_count column: each
+	// generation keeps its own file at SchemaVersion 1.
+	DBName = "rationale-cache-v3.db"
 	// SchemaVersion is the newest schema this binary reads and writes.
 	SchemaVersion = 1
 )

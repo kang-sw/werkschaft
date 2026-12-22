@@ -64,13 +64,13 @@ var errShallowChanged = errors.New("wsrationalecache: shallow boundary changed d
 // holds the per-clone backfill lease row (3934).
 var schemaDDL = []string{
 	"CREATE TABLE IF NOT EXISTS paths (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE)",
-	"CREATE TABLE IF NOT EXISTS commits (oid TEXT PRIMARY KEY, author_date TEXT NOT NULL, committer_ts INTEGER NOT NULL, committer_tz TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, path_ids BLOB NOT NULL)",
+	"CREATE TABLE IF NOT EXISTS commits (oid TEXT PRIMARY KEY, parent_count INTEGER NOT NULL, author_date TEXT NOT NULL, committer_ts INTEGER NOT NULL, committer_tz TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, path_ids BLOB NOT NULL)",
 	"CREATE INDEX IF NOT EXISTS commits_committer_ts ON commits(committer_ts)",
 	"CREATE TABLE IF NOT EXISTS complete_tips (head TEXT PRIMARY KEY, shallow TEXT NOT NULL, commit_count INTEGER NOT NULL, verified_at INTEGER NOT NULL)",
 	"CREATE TABLE IF NOT EXISTS leases (name TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at INTEGER NOT NULL)",
 }
 
-// store is one open rationale-cache-v2.db handle. SQLite coordinates writers
+// store is one open rationale-cache-v3.db handle. SQLite coordinates writers
 // across handles and processes (WAL, busy_timeout, BEGIN IMMEDIATE).
 // Never use locking_mode=EXCLUSIVE as other worktrees share the file.
 type store struct {
@@ -151,7 +151,7 @@ func storeDSN(path string) string {
 	return wssqlite.FileURI(path) + fmt.Sprintf("?_pragma=busy_timeout(%d)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(67108864)", busyTimeoutMillis)
 }
 
-// openStore opens (creating when absent) <dir>/rationale-cache-v2.db. The schema
+// openStore opens (creating when absent) <dir>/rationale-cache-v3.db. The schema
 // version is checked before journal_mode=WAL rewrites a rollback-mode header
 // and rechecked inside the migration transaction.
 func openStore(ctx context.Context, dir string) (*store, error) {
@@ -587,7 +587,7 @@ func (s *store) insertWithMode(ctx context.Context, mode writeMode, fp string, b
 			return err
 		}
 		defer insPath.Close()
-		insCommit, err := conn.PrepareContext(ctx, "INSERT OR IGNORE INTO commits(oid, author_date, committer_ts, committer_tz, subject, body, path_ids) VALUES(?, ?, ?, ?, ?, ?, ?)")
+		insCommit, err := conn.PrepareContext(ctx, "INSERT OR IGNORE INTO commits(oid, parent_count, author_date, committer_ts, committer_tz, subject, body, path_ids) VALUES(?, ?, ?, ?, ?, ?, ?, ?)")
 		if err != nil {
 			return err
 		}
@@ -614,7 +614,7 @@ func (s *store) insertWithMode(ctx context.Context, mode writeMode, fp string, b
 				}
 				enc = binary.AppendUvarint(enc, uint64(id))
 			}
-			if _, err := insCommit.ExecContext(ctx, c.Hash, c.Date, c.CommitterUnix, c.CommitterTZ, c.Subject, c.Body, append([]byte{}, enc...)); err != nil {
+			if _, err := insCommit.ExecContext(ctx, c.Hash, c.ParentCount, c.Date, c.CommitterUnix, c.CommitterTZ, c.Subject, c.Body, append([]byte{}, enc...)); err != nil {
 				return err
 			}
 		}
@@ -702,7 +702,7 @@ func (s *store) load(ctx context.Context, st headState, filter bool, sinceUnix i
 	return out, true, nil
 }
 
-const commitColumns = "oid, author_date, committer_ts, committer_tz, subject, body, path_ids"
+const commitColumns = "oid, parent_count, author_date, committer_ts, committer_tz, subject, body, path_ids"
 
 // scanCommits streams commit rows; ids is the raw path_ids blob (a copy).
 func scanCommits(ctx context.Context, conn *sql.Conn, query string, args []any, fn func(c wsrationale.Commit, ids []byte) error) error {
@@ -719,7 +719,7 @@ func scanCommits(ctx context.Context, conn *sql.Conn, query string, args []any, 
 		}
 		var c wsrationale.Commit
 		var ids []byte
-		if err := rows.Scan(&c.Hash, &c.Date, &c.CommitterUnix, &c.CommitterTZ, &c.Subject, &c.Body, &ids); err != nil {
+		if err := rows.Scan(&c.Hash, &c.ParentCount, &c.Date, &c.CommitterUnix, &c.CommitterTZ, &c.Subject, &c.Body, &ids); err != nil {
 			return err
 		}
 		if err := fn(c, ids); err != nil {
