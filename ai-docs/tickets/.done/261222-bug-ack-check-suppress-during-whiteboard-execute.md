@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 5023db798e509e50
 sage-review-completeness-reviewed: 5023db798e509e50
+completed: 2026-12-22
 ---
 
 # Suppress False Dashboard Answer Check Nudges During In-Flight `whiteboard.execute`
@@ -194,3 +195,46 @@ Verification:
      `releaseExecution` cannot deadlock under `-race`.
 - Static guards: `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` pass
   (all new/modified tests use `wstestutil.Wait` / `WaitSignal` / `WaitContext`).
+
+### Result (cb048a8bc8) - 2026-12-22
+
+Implemented exact execution suppression and release-driven answer checks in
+`cb048a8bc879b6a9285a0b169fe253617c9dde6c`.
+
+- Shared public/router admission maintains an O(1) reply-ID reservation count
+  under the store mutex. Only a matching reservation release decrements it and
+  publishes the callback; callback registration is synchronized, and invocation
+  follows both request and store unlocks.
+- Daemon startup and command wiring pass the optional activity lookup and
+  schedule the normal one-second checker after release. Activity gates before
+  reads and before committing the check preserve `Through` and the unconsumed
+  answer batch. Nil seams retain existing behavior; disabled/closed checkers
+  ignore release pokes. Internal memory and callbacks only: T0, unchanged MCP,
+  wire, persisted record, and nudge text.
+- Added independent tests for repeated suppressed pokes, both release outcomes,
+  actual board-to-daemon reply-ID wiring, activity starting before commit,
+  reentrant callbacks, concurrent callback registration, stale/duplicate
+  releases, replacement reservations, and disabled/closed checkers. New waits
+  use `wstestutil.Wait` or `WaitSignal`; existing legacy tests are unchanged.
+
+Verification (all passed, zero warnings):
+
+- `env -u WS_MCP_NAMESPACE GOMAXPROCS=2 go test -race -count=5 ./internal/wsdashboard -run '^(TestAnswerCheck|TestAckBatch|TestAckNudge|TestPokeAnswerCheck)'`
+  (94.661s package runtime).
+- `env -u WS_MCP_NAMESPACE GOMAXPROCS=2 go test -race -count=5 ./internal/mcp -run '^(TestWhiteboardExecution|TestWhiteboardExecute(ForwardsLiteralIntents|Partial|FailedAdmission|Refused|Reuse)|TestWhiteboardRouter(Pre|Direct))'`
+  (150.979s package runtime).
+- `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' -count=1`.
+- `go test ./cmd/ws-mcp -run '^$'` compiled command-package tests; execution
+  intentionally selected no tests.
+- `git diff --check`.
+
+Completed review scope: **full**, one round of four independent read-only
+`:large` lenses (correctness, fit, test, performance), covering the entire
+candidate range
+`e61261c179f0cfa7036b71b70379c8dc7cda25c6..cb048a8bc879b6a9285a0b169fe253617c9dde6c`.
+All lenses were clean on material issues and recorded same-daemon clean receipts
+for the pinned candidate head. All findings artifacts were read; none emitted
+an escalation. Fit noted only a minor `whiteboard_execution_*_test.go` filename
+prefix difference from the existing `whiteboard_execute_*_test.go` convention.
+No repair round was needed. Broad unfiltered race suites remain with CI and
+integration; focused suites cover this bounded change and its shared contracts.
