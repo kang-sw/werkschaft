@@ -386,6 +386,56 @@ func TestGitDataRendersEachState(t *testing.T) {
 	}
 }
 
+// TestGitDataCarriesOpaqueWorktreeKeyForEveryViewer: pending and completed
+// carriers expose the server-derived opaque identity to both local/system-open
+// and non-system-open sessions, without putting the worktree or admin path in
+// the DOM.
+func TestGitDataCarriesOpaqueWorktreeKeyForEveryViewer(t *testing.T) {
+	const (
+		worktree = "/private/worktrees/project-a"
+		admin    = "/private/worktrees/project-a/.git/worktrees/project-a"
+		key      = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	)
+	carrier := func(t *testing.T, badge *GitBadge, sysOpen bool) string {
+		t.Helper()
+		regions, err := renderSessionRegions(SessionView{ReplyID: "x", Git: badge}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := renderSessionPage(SessionView{ReplyID: "x", Git: badge}, regions, sysOpen, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := strings.Index(page, `<span class="gp-data" id="gitdata"`)
+		if start < 0 {
+			t.Fatalf("page has no #gitdata: %s", page)
+		}
+		end := strings.Index(page[start:], `></span>`)
+		if end < 0 {
+			t.Fatalf("#gitdata has no closing span: %s", page[start:])
+		}
+		return page[start : start+end]
+	}
+
+	for _, sysOpen := range []bool{false, true} {
+		for _, badge := range []*GitBadge{
+			{State: gitPending, Root: worktree, WorktreeKey: key},
+			{State: gitOK, Root: worktree, WorktreeKey: key, Repo: wslive.Repo{Branch: "main", Modified: 2}},
+		} {
+			html := carrier(t, badge, sysOpen)
+			if !strings.Contains(html, `data-worktree-key="`+key+`"`) {
+				t.Errorf("SysOpen=%v state=%s missing opaque key in %s", sysOpen, badge.State, html)
+			}
+			if !strings.Contains(html, `data-state="`+badge.State+`"`) {
+				t.Errorf("SysOpen=%v missing state %s in %s", sysOpen, badge.State, html)
+			}
+			if strings.Contains(html, worktree) || strings.Contains(html, admin) {
+				t.Errorf("SysOpen=%v state=%s leaked raw identity in %s", sysOpen, badge.State, html)
+			}
+		}
+	}
+}
+
 // TestGitPageMarkup pins the Git page's static markup: one #gitpage root,
 // hidden until the gallery's Git page host (#gitdock) adopts it, outside the
 // top bar and the drawer, carrying the git region, the action strip (icon-
