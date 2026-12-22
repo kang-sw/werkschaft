@@ -59,8 +59,9 @@ type Layout struct {
 	TmpDir           string
 
 	// Plain reports, in memory only, that the resolved root is a plain
-	// folder (Git explicitly found no repository) rather than a Git
-	// worktree. It is never persisted: the plain key equals the key the
+	// folder (Git found no repository, or Git is unavailable and the
+	// bounded classifier cleared it) rather than a Git worktree. It is
+	// never persisted: the plain key equals the key the
 	// same folder gets once `git init` runs there, so a stored marker would
 	// go stale under the same key.
 	Plain bool
@@ -323,9 +324,10 @@ func sameDotGit(a, b os.FileInfo) bool {
 }
 
 // gitIdentity resolves repoPath's worktree top level and common root. When
-// Git explicitly reports no repository, it falls back to the plain-folder
-// identity (plain.go): both roots are the canonical folder and plain is true.
-// Any other Git failure is returned unchanged.
+// Git explicitly reports no repository, or Git is unavailable
+// (exec.ErrNotFound) and the bounded classifier clears it, it falls back
+// to the plain-folder identity (plain.go): both roots are the canonical
+// folder and plain is true. Any other Git failure is returned unchanged.
 func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot string, plain bool, err error) {
 	var key string
 	var dotGit os.FileInfo
@@ -343,14 +345,8 @@ func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot
 				return entry.worktreeRoot, entry.commonRoot, false, nil
 			}
 		}
-		// A remembered plain answer is checked before the Git Stat below:
-		// cachedPlain checks its map before touching the filesystem, so
-		// a miss costs no file operation here and a warm Git hit still
-		// pays exactly its one revalidation Stat, while a fresh plain
-		// candidate pays a single .git Lstat (which also sees a dangling
-		// .git symlink) instead of a Stat+Lstat pair. A .git entry
-		// created in the folder (a promotion) drops the plain answer
-		// here and falls through to the Git revalidation below.
+		// A remembered plain answer is checked first; a .git entry in the
+		// folder drops it and falls through to Git revalidation.
 		if root, ok := cachedPlain(key, abs); ok {
 			return root, root, true, nil
 		}

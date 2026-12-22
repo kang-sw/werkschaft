@@ -202,7 +202,7 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 	workflowModeKnob := tuningKnob{
 		ID:          workflowModeEntry.Key,
 		Kind:        "workflow_preference",
-		Description: "Workflow mode (builtin wsflow). wsflow is the full software-engineering workflow; vanilla is the clean general-purpose workflow for non-software work such as plain-folder design tasks. A write lands in global scope (all of the user's projects) unless scope names another; session, project, and repo overrides are supported.",
+		Description: "Choose wsflow for software development or vanilla for general tasks. Writes default to global scope. Session, project, and repo overrides are supported.",
 		Writer:      tuningWriter{Tool: workflowModeEntry.WriterTool, FixedArguments: map[string]string{"key": workflowModeEntry.Key}},
 		Reset: &tuningWriter{
 			Tool:           workflowModeEntry.ResetTool,

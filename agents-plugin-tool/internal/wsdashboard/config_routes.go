@@ -162,15 +162,9 @@ type configResolved struct {
 	session       Registration
 	targetSession Registration
 	targetRoot    string
-	// Verified inspection anchor for workflow-mode resolution: set only from
-	// daemon-maintained rail data (the selected context worktree, or the
-	// project-only target workspace), never from browser-supplied paths or
-	// selection targets. inspectionGit marks a root the rail already knows
-	// is a Git repository, so plain-folder confirmation must skip it without
-	// probing; an unset anchor is unverified and never reads as plain.
-	inspectionRoot string
-	inspectionGit  bool
-	inspectionOK   bool
+	// plainCandidate is a verified plain-folder candidate from the rail
+	// inventory (never a client-supplied path); "" means no probe.
+	plainCandidate string
 }
 
 type configWorktree struct {
@@ -294,22 +288,12 @@ func (d *Daemon) resolveConfig(selection configSelection) (configResolved, confi
 			return result, badConfigContext
 		}
 		result.opts.RepoRoot = worktree.path
-		result.inspectionRoot = worktree.path
-		result.inspectionGit = worktree.repo
-		result.inspectionOK = true
+		if !worktree.repo {
+			result.plainCandidate = worktree.path
+		}
 	} else if selection.Scope == wsconfig.ScopeProject && selection.Target != "" {
-		// Project-only selection: the verified target workspace itself is
-		// the inspection root its project layer anchors to. Its trusted
-		// Git/plain classification comes from the same rail inventory;
-		// a workspace the rail lists without any worktree entry stays
-		// unverified and fails closed (never plain).
-		for _, worktree := range worktrees {
-			if worktree.workspace == selection.Target {
-				result.inspectionRoot = result.opts.ProjectRoot
-				result.inspectionGit = worktree.repo
-				result.inspectionOK = true
-				break
-			}
+		if worktree, ok := worktrees[settingsID("worktree", result.opts.ProjectRoot)]; ok && worktree.workspace == selection.Target && !worktree.repo {
+			result.plainCandidate = result.opts.ProjectRoot
 		}
 	}
 	if ctx.Session != "" {

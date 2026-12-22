@@ -632,7 +632,7 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		ResolverBacked:        true,
 	},
 	{
-		// T0 reservation (5556): registered for resolution and direct
+		// T0 reservation: registered for resolution and direct
 		// config.tune writes, but Unimplemented keeps it hidden from
 		// discovery and the live UI until launch-mode pinning lands.
 		// Non-bucketed: the exact "workflow.mode" string at every scope.

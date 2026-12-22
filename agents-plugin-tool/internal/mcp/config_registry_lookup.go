@@ -210,11 +210,7 @@ func normalizeTuneScalar(entry configKeyEntry, value string, hasValue bool) (str
 		}
 		// Preserve text verbatim; an explicit empty string clears the slot.
 	} else if entry.Key == wsconfig.ItemWorkflowMode && entry.Normalize != nil {
-		// workflow.mode's sole validation is its registry Normalize (one
-		// wsflowmode.IsValid on the canonical value); its Enum stays
-		// schema/catalog metadata, so the generic enum check below must not
-		// also run. Scoped to this key: unrelated enum entries keep
-		// dispatching through Enum only, as before workflow.mode existed.
+		// workflow.mode validates via Normalize only; Enum is schema metadata.
 		normalized, err := entry.Normalize(value)
 		if err != nil {
 			return "", fmt.Errorf("config.tune: %w", err)

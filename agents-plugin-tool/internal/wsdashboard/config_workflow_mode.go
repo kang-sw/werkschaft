@@ -58,32 +58,11 @@ func workflowModeConfigured(layers wsconfigservice.Layers) (string, string) {
 	return "", ""
 }
 
-// workflowModeSpec mirrors wsflowmode.Resolve's spec choice for a configured
-// value: an empty value names the builtin default, and an unknown value
-// resolves through the default mode's spec.
-func workflowModeSpec(configured string) (wsflowmode.ModeSpec, bool) {
-	configuredID := wsflowmode.ModeID(configured)
-	if configured == "" {
-		configuredID = wsflowmode.DefaultID()
-	}
-	if spec, ok := wsflowmode.Get(configuredID); ok {
-		return spec, true
-	}
-	return wsflowmode.Get(wsflowmode.DefaultID())
-}
-
-// workflowModeSnapshot projects the snapshot's workflow-mode fields from the
-// already-loaded config layers and the verified inspection anchor in
-// resolved; it reads no config file again and takes no path from the
-// request. The global object answers only the explicit global choice. The
-// workspace object applies the plain-folder fallback only when the winning
-// spec requires Git, the selection carries a verified inspection context,
-// and the rail does not already know the root is Git: then
-// wsstate.IsPlainFolder's cached resolution confirms the candidate (so a
-// folder promoted by `git init` stops falling back). Known-Git roots skip
-// the probe entirely — linked worktrees with racy gitfiles included — an
-// explicit vanilla skips fallback work, and an unverified context fails
-// closed as not plain.
+// workflowModeSnapshot projects the snapshot's workflow-mode fields from
+// the already-loaded layers. The workspace object first resolves as plain
+// when a verified candidate exists; only a resulting fallback pays the
+// IsPlainFolder probe, so known-Git, no-candidate, and explicit-vanilla
+// cases never probe.
 func workflowModeSnapshot(resolved configResolved, layers wsconfigservice.Layers) (globalWorkflowMode, workspaceWorkflowMode, []workflowModeMeta) {
 	globalRaw, globalPresent := layers.Files[wsconfig.ScopeGlobal].Overrides[wsconfig.ItemWorkflowMode]
 	globalScope := ""
@@ -97,12 +76,10 @@ func workflowModeSnapshot(resolved configResolved, layers wsconfigservice.Layers
 	}
 
 	configured, sourceScope := workflowModeConfigured(layers)
-	plain := false
-	if spec, ok := workflowModeSpec(configured); ok && spec.RequiresGit &&
-		resolved.inspectionOK && !resolved.inspectionGit && resolved.inspectionRoot != "" {
-		plain = wsstate.IsPlainFolder(resolved.opts.Env, resolved.inspectionRoot)
+	resolvedMode := wsflowmode.Resolve(configured, sourceScope, resolved.plainCandidate != "")
+	if resolvedMode.Fallback && !wsstate.IsPlainFolder(resolved.opts.Env, resolved.plainCandidate) {
+		resolvedMode = wsflowmode.Resolve(configured, sourceScope, false)
 	}
-	resolvedMode := wsflowmode.Resolve(configured, sourceScope, plain)
 	workspace := workspaceWorkflowMode{
 		ConfiguredMode: string(resolvedMode.ConfiguredID),
 		EffectiveMode:  string(resolvedMode.EffectiveID),
@@ -119,7 +96,10 @@ func workflowModesMeta() []workflowModeMeta {
 	specs := wsflowmode.List()
 	modes := make([]workflowModeMeta, 0, len(specs))
 	for _, spec := range specs {
-		chapters := append([]string{}, spec.HiddenTutorialChapters...)
+		chapters := spec.HiddenTutorialChapters
+		if chapters == nil {
+			chapters = []string{}
+		}
 		modes = append(modes, workflowModeMeta{
 			ID:                     string(spec.ID),
 			DisplayOrder:           spec.DisplayOrder,

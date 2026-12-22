@@ -253,6 +253,23 @@ func TestWorkflowModeConfigTuneRejectsWithoutMutation(t *testing.T) {
 		}
 	}
 
+	// Behind the profile gate, the handler itself refuses a worker.
+	if entry := registryEntryByKey(wsconfig.ItemWorkflowMode); !entry.RequiresLeadAuthority {
+		t.Fatalf("workflow.mode RequiresLeadAuthority = false, want true")
+	}
+	for _, args := range []map[string]any{
+		{"session_key": workerKey, "key": wsconfig.ItemWorkflowMode, "value": "wsflow", "scope": "session"},
+		{"session_key": workerKey, "key": wsconfig.ItemWorkflowMode, "reset": true, "scope": "global"},
+	} {
+		raw, err := json.Marshal(server.handleConfigTune(json.RawMessage("1"), args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), "session_key must belong to a lead session") {
+			t.Fatalf("direct worker handleConfigTune(%v) = %s, want lead refusal", args, raw)
+		}
+	}
+
 	// Nothing mutated: the global file is byte-identical, no repo file was
 	// created, and neither session record gained the key.
 	workflowModeGet(t, server, callID(), key, "vanilla", "global")

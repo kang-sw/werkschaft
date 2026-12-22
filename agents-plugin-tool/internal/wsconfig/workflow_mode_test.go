@@ -353,7 +353,7 @@ func TestWorkflowModeRAMSnapshotExternalEditReload(t *testing.T) {
 }
 
 // TestWorkflowModeProjectScopeWithoutGit: with no git on PATH, a plain
-// folder still resolves a project-scope path (and a descendant shares it),
+// folder still resolves a project-scope path (a descendant gets its own),
 // and project overrides round-trip through a fresh resolver. The empty PATH
 // directory plus the Windows fallback kill-switch keeps the ErrNotFound
 // classifier in charge on every OS.

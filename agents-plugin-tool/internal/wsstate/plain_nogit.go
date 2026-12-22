@@ -22,15 +22,10 @@ func (e *missingGitError) Unwrap() error { return e.err }
 // find, so their presence (with a value) fails the classifier closed.
 var ambiguousGitRedirectionNames = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"}
 
-// confirmPlainRootWithoutGit is the plain-folder confirmation for when Git
-// itself is unavailable (the initial rev-parse reported exec.ErrNotFound).
-// Git cannot prove there is no repository at or above root, so root and
-// every ancestor up to the filesystem root are inspected for repository
-// evidence: any .git entry (directory, gitfile, symlink, dangling or
-// otherwise, via Lstat), bare-repository layout, or linked-worktree gitdir
-// metadata. An ambiguous GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR redirection,
-// or any stat error other than non-existence, is uncertainty and also
-// rejects. Only an exhaustive clean walk records the plain identity.
+// confirmPlainRootWithoutGit confirms plain only for the initial
+// exec.ErrNotFound case: root and every ancestor must show no repository
+// evidence; redirection or uncertainty also rejects. Only a clean walk
+// records the plain identity.
 func confirmPlainRootWithoutGit(env []string, key, root string) (string, error) {
 	if name := ambiguousGitRedirection(env); name != "" {
 		return "", notPlainError{fmt.Errorf("%s redirects Git discovery for %s, which cannot be classified without Git", name, root)}
@@ -74,20 +69,10 @@ func ambiguousGitRedirection(env []string) string {
 	return ""
 }
 
-// rejectRepositoryEvidence fails when dir itself carries repository
-// evidence, judged from Lstat metadata only: file contents are never
-// read and symlinks are never followed, so a named pipe or symlink at
-// a checked name can neither block nor redirect the classifier. Any
-// .git entry (directory, gitfile, symlink, dangling or otherwise, via
-// Lstat) is evidence. Beside a HEAD file/symlink, an objects or refs
-// entry that is a directory or a symlink is evidence too — a symlink
-// there might point at a directory Lstat cannot see through, and even
-// a partial layout (HEAD with only objects/, or only refs/) is
-// uncertainty, not ordinary content. Beside a HEAD file/symlink,
-// commondir or gitdir metadata (a file or symlink) is linked-worktree
-// gitdir evidence. A lone HEAD, objects, refs, commondir, gitdir, or
-// config name — or a HEAD beside a regular objects/refs file — is
-// ordinary folder content, not evidence.
+// rejectRepositoryEvidence rejects dir on Lstat evidence alone: any .git
+// entry; a HEAD file/symlink beside a directory/symlink objects or refs
+// (bare layout) or a file/symlink commondir/gitdir (linked worktree).
+// Lone such names are ordinary content.
 func rejectRepositoryEvidence(dir string) error {
 	dotGit := filepath.Join(dir, ".git")
 	if _, err := Lstat(dotGit); err == nil {
@@ -146,8 +131,7 @@ func isFileOrSymlink(info os.FileInfo) bool {
 }
 
 // isDirOrSymlink reports whether info is a directory or a symlink,
-// from Lstat metadata alone: a symlink's target type is not inspected
-// (following it would need a second probe and could be redirected).
+// from Lstat metadata alone.
 func isDirOrSymlink(info os.FileInfo) bool {
 	return info != nil && (info.IsDir() || info.Mode()&os.ModeSymlink != 0)
 }
