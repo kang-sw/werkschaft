@@ -141,6 +141,27 @@ func (r *Runner) routerExploreOwns(callerID, callerKey, leadID string) bool {
 		c.workerPermissionLevel == PermissionReadOnly
 }
 
+// silentLaunchSupport is the router-scoped admission predicate: a backend
+// qualifies when it isolates native tools at launch (isolatedLaunchSupport)
+// or when its adapter declares SilentRouterAllow, the prompt-time handler
+// that answers every silent permission request on the router loop. The
+// strict predicate and every non-router path keep their launch-time
+// requirement. Minimal registrations inherit the built-in capability,
+// exactly as isolatedLaunchSupport does.
+func (r *Runner) silentLaunchSupport(backend string) *ExecCutoverSupport {
+	support := r.opts.Backends[backend].ExecCutover
+	if support == nil {
+		support = builtinRegistration(backend).ExecCutover
+	}
+	if support == nil {
+		return nil
+	}
+	if len(support.RejectTools) != 0 && support.SilentRouterAllow == nil {
+		return nil
+	}
+	return support
+}
+
 func (r *Runner) routerExploreSpec(lead Record) (SpawnSpec, error) {
 	return r.routerWorkerSpec(lead, "explore:small", "Read-only exploration")
 }
@@ -154,7 +175,7 @@ func (r *Runner) routerWorkerSpec(lead Record, tier, label string) (SpawnSpec, e
 	if err != nil {
 		return SpawnSpec{}, err
 	}
-	if r.isolatedLaunchSupport(harness) == nil {
+	if r.silentLaunchSupport(harness) == nil {
 		return SpawnSpec{}, errors.New("the router backend cannot isolate native tools")
 	}
 	profile := r.opts.Backends[harness].WorkerProfile
@@ -408,6 +429,46 @@ func (c *conv) settleRouterTurn(res TurnResult) {
 	}
 }
 
+// silentRouterWSTools is the current silent role's actual ws tool set: the
+// board executor's private surface, or the explorer's read-only surface.
+func (c *conv) silentRouterWSTools() []string {
+	if c.silent != nil && c.silent.board != nil {
+		return boardSidecarPrivateWSTools
+	}
+	return routerExploreTools
+}
+
+// handleSilentRouterApproval answers one prompted permission request through
+// the process approval control and reports whether an answer was written.
+// The adapter's SilentRouterAllow decides; the once-only answer the process
+// builds is the only answer ever sent to a silent worker, so no prompt here
+// can persist an always-allow rule for later requests.
+func (c *conv) handleSilentRouterApproval(req ApprovalRequest) bool {
+	support := c.r.silentLaunchSupport(c.rec.Backend)
+	if support == nil || support.SilentRouterAllow == nil {
+		return false
+	}
+	answerer := controlsFor(c.proc).approval
+	if answerer == nil {
+		return false
+	}
+	allow := support.SilentRouterAllow(c.rec.ReplyID, req, c.silentRouterWSTools())
+	if err := answerer.AnswerApproval(req, allow, ""); err != nil {
+		if c.r.opts.Log != nil {
+			fmt.Fprintf(c.r.opts.Log, "agent %s: answer router permission request %s (%s): %v\n", c.rec.ReplyID, req.ID, req.Tool, err)
+		}
+		return false
+	}
+	if c.r.opts.Log != nil {
+		verdict := "refused"
+		if allow {
+			verdict = "allowed"
+		}
+		fmt.Fprintf(c.r.opts.Log, "agent %s: router %s permission request %s (%s)\n", c.rec.ReplyID, verdict, req.ID, req.Tool)
+	}
+	return true
+}
+
 func (c *conv) routerEvent(ev Event) {
 	if ev.boundaryGate != nil {
 		defer close(ev.boundaryGate.done)
@@ -417,6 +478,16 @@ func (c *conv) routerEvent(ev Event) {
 	}
 	if len(ev.TokenUsages) != 0 {
 		c.emitTokenUsages(ev.Seq, ev.TokenUsages)
+	}
+	// A prompted permission on the silent loop is answered here, before the
+	// blanket approval-failure arm below: the adapter's declared handler
+	// authorizes only the role's own operations, and a refusal returns
+	// control to the worker without performing the tool. This seam runs
+	// independently of normal worker auto-approval, bypass and the exec
+	// cutover. An unanswerable prompt (no handler, no answerer, or no answer
+	// the process could build) stays unhandled and fails the turn below.
+	if ev.Approval != nil && c.handleSilentRouterApproval(*ev.Approval) {
+		return
 	}
 	failed := ev.Fatal != nil || ev.Approval != nil || ev.UnrequestedCommand != "" || ev.UnrequestedSubagent != "" || ev.Alert != nil
 	if c.turn && ev.degeneration != nil {
