@@ -45,10 +45,8 @@ func newGrantRemovalFixture(t *testing.T, parked bool) grantRemovalFixture {
 	}
 	h.asleep(target)
 	if parked {
-		waitParkEligible(t, h.runner.conv(target))
-		if !tryParkOnLoop(t, h.runner.conv(target)) {
-			t.Fatal("target did not park")
-		}
+		// The heartbeat owns parking. Looking the conversation up again
+		// here can unpark it or race its departing loop.
 		wstestutil.Wait(t, "target parked", func() (bool, string) {
 			return h.runner.isParked(target) && !h.runner.residentConv(target), "target remains resident"
 		})

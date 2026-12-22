@@ -40,11 +40,6 @@ func releaseGrantedTree(t *testing.T, parked bool) (*harness, string, string, st
 	h.asleep(granter)
 	if parked {
 		for _, id := range []string{grantee, granter} {
-			c := h.runner.conv(id)
-			waitParkEligible(t, c)
-			if !tryParkOnLoop(t, c) {
-				t.Fatalf("%s did not park", id)
-			}
 			wstestutil.Wait(t, id+" parked", func() (bool, string) {
 				return h.runner.isParked(id) && !h.runner.residentConv(id), "loop still resident"
 			})
