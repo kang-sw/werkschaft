@@ -482,19 +482,6 @@
     "261222-feat-companion-fsm-recovery-ui-and-dump": {
       "registered_at": "2026-12-22T08:30:35Z"
     },
-    "261222-feat-rationale-query-merge-filtering-and-cache-v3": {
-      "registered_at": "2026-12-22T06:59:16Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-22T08:52:20Z",
-        "impl": {
-          "branch": "impl/develop/crazy-lark-boil"
-        }
-      }
-    },
     "261222-feat-v056-agy-mcp-alias-stability-and-mux-defaults": {
       "registered_at": "2026-12-22T01:16:41Z"
     }
