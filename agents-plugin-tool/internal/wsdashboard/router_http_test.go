@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -30,6 +31,35 @@ type routerHTTPHost struct {
 	pages, admissions, starts int
 	classifiedEntry           wsinbox.Entry
 	candidate                 wsinbox.Record
+	skips                     []routerDiagSkip
+	onClassify                func()
+}
+
+type routerDiagSkip struct{ session, reason string }
+
+func (h *routerHTTPHost) RecordRouterHTTPSkip(id, reason string) {
+	h.skips = append(h.skips, routerDiagSkip{id, reason})
+}
+
+// routerDiagNoPageHost exposes AgentHost plus diagnostics only: no PageInput.
+type routerDiagNoPageHost struct {
+	AgentHost
+	h *routerHTTPHost
+}
+
+func (w routerDiagNoPageHost) RecordRouterHTTPSkip(id, reason string) {
+	w.h.RecordRouterHTTPSkip(id, reason)
+}
+
+// routerDiagPageOnlyHost exposes PageInput but no PageRouterHost.
+type routerDiagPageOnlyHost struct {
+	AgentHost
+	AgentPageInputHost
+	h *routerHTTPHost
+}
+
+func (w routerDiagPageOnlyHost) RecordRouterHTTPSkip(id, reason string) {
+	w.h.RecordRouterHTTPSkip(id, reason)
 }
 
 func (h *routerHTTPHost) SessionMeta(string) (AgentSessionMeta, bool) {
@@ -46,6 +76,9 @@ func (h *routerHTTPHost) ClassifyPageInput(_ context.Context, id string, e wsinb
 	}
 	if len(e.Chips) > 0 {
 		e.Chips[0].Answer = "c"
+	}
+	if h.onClassify != nil {
+		h.onClassify()
 	}
 	if h.decline {
 		return nil
@@ -387,4 +420,186 @@ func TestRouterSessionEligibility(t *testing.T) {
 			t.Fatalf("ineligible registration %+v", reg)
 		}
 	}
+}
+
+func TestRouterHTTPDiagnosticsSkips(t *testing.T) {
+	const plain = `{"text":"Where is the log?"}`
+	want := func(t *testing.T, h *routerHTTPHost, reasons ...string) {
+		t.Helper()
+		if len(h.skips) != len(reasons) {
+			t.Fatalf("skips = %+v, want %v", h.skips, reasons)
+		}
+		for i, reason := range reasons {
+			if h.skips[i].session != "livesession" || h.skips[i].reason != reason {
+				t.Fatalf("skips = %+v, want %v", h.skips, reasons)
+			}
+		}
+	}
+	flipParent := func(t *testing.T, f *pageFixture) {
+		t.Helper()
+		reg, err := ReadRegistration(f.dir, "livesession")
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg.ParentReplyID = "lead"
+		if err := WriteRegistration(f.dir, reg); err != nil {
+			t.Fatal(err)
+		}
+		f.d.Index().Refresh()
+		wstestutil.Wait(t, "session router-ineligible", func() (bool, string) {
+			return !f.d.routerSessionOpen("livesession"), "still router-open"
+		})
+	}
+	post := func(t *testing.T, f *pageFixture, body string, code int) {
+		t.Helper()
+		if res := routerPost(f.d, body); res.Code != code {
+			t.Fatalf("post = %d %s, want %d", res.Code, res.Body, code)
+		}
+	}
+
+	t.Run("input_ineligible", func(t *testing.T) {
+		h := &routerHTTPHost{accept: true}
+		f := routerStreamFixture(t, h, false)
+		post(t, f, `{"text":"/help"}`, http.StatusOK)
+		want(t, h, "http_input_ineligible")
+		if h.classified.Load() != 0 || len(f.held(t)) != 1 {
+			t.Fatal("ineligible input classified or lost")
+		}
+	})
+	t.Run("router_unavailable", func(t *testing.T) {
+		h := &routerHTTPHost{accept: true}
+		f := routerStreamFixture(t, routerDiagPageOnlyHost{AgentHost: h, AgentPageInputHost: h, h: h}, false)
+		post(t, f, plain, http.StatusOK)
+		want(t, h, "http_router_unavailable")
+		if h.classified.Load() != 0 || len(f.held(t)) != 1 {
+			t.Fatal("routerless host classified or lost the send")
+		}
+	})
+	t.Run("page_unavailable", func(t *testing.T) {
+		h := &routerHTTPHost{accept: true}
+		f := routerStreamFixture(t, routerDiagNoPageHost{AgentHost: h, h: h}, false)
+		post(t, f, plain, http.StatusOK)
+		want(t, h, "http_page_unavailable")
+		if h.classified.Load() != 0 || len(f.held(t)) != 1 {
+			t.Fatal("pageless host classified or lost the send")
+		}
+	})
+	t.Run("session_ineligible", func(t *testing.T) {
+		h := &routerHTTPHost{accept: true}
+		f := routerStreamFixture(t, h, false)
+		flipParent(t, f)
+		post(t, f, plain, http.StatusOK)
+		want(t, h, "http_session_ineligible")
+		if h.classified.Load() != 0 || len(f.held(t)) != 1 {
+			t.Fatal("ineligible session classified or lost the send")
+		}
+	})
+	t.Run("stage_failed", func(t *testing.T) {
+		h := &routerHTTPHost{accept: true}
+		f := routerStreamFixture(t, h, false)
+		post(t, f, `{"text":"ok","utcOffsetMinutes":900}`, http.StatusBadRequest)
+		want(t, h, "http_stage_failed")
+		if h.classified.Load() != 0 || len(f.held(t)) != 0 {
+			t.Fatal("failed stage classified or delivered")
+		}
+	})
+	t.Run("board_unsupported", func(t *testing.T) {
+		h := &routerHTTPHost{accept: true}
+		f := routerStreamFixture(t, h, false)
+		post(t, f, `{"text":" decision ","chips":[{"id":"42","answer":"a","sent_at":1}],"topics":[{"topic":"issue","note":"reason"}]}`, http.StatusOK)
+		want(t, h, "http_board_unsupported")
+		if h.classified.Load() != 1 || h.admissions != 0 || len(f.held(t)) != 1 {
+			t.Fatalf("board fallthrough classified=%d admissions=%d held=%d", h.classified.Load(), h.admissions, len(f.held(t)))
+		}
+	})
+	t.Run("session_closed_at_commit", func(t *testing.T) {
+		h := &routerHTTPHost{accept: true}
+		f := routerStreamFixture(t, h, false)
+		h.onClassify = func() { flipParent(t, f) }
+		post(t, f, plain, http.StatusOK)
+		want(t, h, "http_session_closed")
+		if h.admissions != 0 || len(f.held(t)) != 1 {
+			t.Fatal("closed-at-commit session admitted or lost the send")
+		}
+	})
+	t.Run("commit_failed", func(t *testing.T) {
+		h := &routerHTTPHost{}
+		f := routerStreamFixture(t, h, false)
+		h.onClassify = func() {
+			p := sessionInbox(f.dir, "livesession")
+			if err := os.RemoveAll(p); err != nil {
+				t.Errorf("clear inbox path: %v", err)
+				return
+			}
+			if err := os.WriteFile(p, []byte("blocked"), 0o644); err != nil {
+				t.Errorf("block inbox path: %v", err)
+			}
+		}
+		if res := routerPost(f.d, plain); res.Code == http.StatusOK {
+			t.Fatalf("commit into a file path = %d %s", res.Code, res.Body)
+		}
+		want(t, h, "http_commit_failed")
+		if h.admissions != 1 {
+			t.Fatalf("admissions = %d, want the declined admission before publish", h.admissions)
+		}
+	})
+	t.Run("classifier_decides_no_http_skip", func(t *testing.T) {
+		h := &routerHTTPHost{}
+		f := routerStreamFixture(t, h, false)
+		for _, tc := range []struct {
+			name            string
+			accept, decline bool
+		}{
+			{"routed", true, false},
+			{"admission declined", false, false},
+			{"classifier declined", false, true},
+		} {
+			h.accept, h.decline, h.skips = tc.accept, tc.decline, nil
+			post(t, f, plain, http.StatusOK)
+			want(t, h)
+		}
+	})
+	t.Run("opt_in_gating", func(t *testing.T) {
+		h := &routerHTTPHost{accept: true}
+		f := routerStreamFixture(t, h, false)
+		for _, tc := range []struct {
+			name   string
+			header map[string]string
+		}{
+			{"no header", nil},
+			{"wrong header", map[string]string{"X-WS-Router": "true"}},
+			{"cross-site", map[string]string{"X-WS-Router": "1", "Sec-Fetch-Site": "cross-site"}},
+		} {
+			h.skips = nil
+			res := composerHTTP(f.d, http.MethodPost, routerMessagePath, `{"text":"/help"}`, routerOrigin, routerPeer, tc.header)
+			if res.Code != http.StatusOK {
+				t.Fatalf("%s: send = %d %s", tc.name, res.Code, res.Body)
+			}
+			want(t, h)
+		}
+		if h.classified.Load() != 0 {
+			t.Fatal("gated-out send reached the classifier")
+		}
+	})
+	t.Run("untrusted_lan", func(t *testing.T) {
+		h := &routerHTTPHost{accept: true}
+		f := routerStreamFixture(t, h, true)
+		_, lan := fsViewers(t, f)
+		req := httptest.NewRequest(http.MethodPost, "http://"+lan.host+routerMessagePath, strings.NewReader(`{"text":"/help"}`))
+		req.RemoteAddr = lan.peer
+		req.Header.Set("Origin", "http://"+lan.host)
+		req.Header.Set("X-WS-Router", "1")
+		req.AddCookie(&http.Cookie{Name: lanTokenCookie, Value: lan.cookie})
+		out := httptest.NewRecorder()
+		f.d.Handler().ServeHTTP(out, req)
+		// The LAN slash refusal fires in writeMessage; the diag gate runs
+		// before it, so an ungated record would already be visible here.
+		if out.Code != http.StatusForbidden {
+			t.Fatalf("LAN send = %d %s", out.Code, out.Body)
+		}
+		want(t, h)
+		if h.classified.Load() != 0 {
+			t.Fatal("LAN send classified")
+		}
+	})
 }
