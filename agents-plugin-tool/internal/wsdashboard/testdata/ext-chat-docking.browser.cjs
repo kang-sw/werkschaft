@@ -401,6 +401,11 @@ async function exercise(browser, drawers) {
     n.scrollLeft = 0; return result;
   });
   assert.deepEqual(reach, { scrolls: true, left: true, right: true, text: true }, 'a very narrow reader is reachable, not cut off');
+  // A trial click scrolls to the control and checks that it receives the pointer.
+  const reader = c.root(mail).locator('.ec-mail-reader');
+  for (const control of [c.room(mail, 'Sent').first(), c.root(mail).locator('.ec-mail-row').first(), await c.button(reader, 'reply'), subject, mailText,
+    reader.locator('.ec-compose-actions .ec-button').first(), reader.locator('.ec-compose-actions .ec-primary'), c.root(mail).locator('.ec-float')]) await control.click({ trial: true });
+  await c.root(mail).locator('.ec-content').evaluate(n => { n.scrollLeft = 0; });
   assert.deepEqual([await mailText.inputValue(), await subject.inputValue()], ['Mail survives resizing', 'Width check']);
   await c.width(mail, 700);
   pass('Chat 360/480/640/1100 and Mail 360/640/900/1280 in a fixed viewport');
@@ -506,6 +511,84 @@ async function standalone(browser, { second }) {
   pass('a document without the shell guards itself');
 }
 
+// Real clicks on the top strip beside the centred shell search box.
+async function strip(browser, drawers) {
+  const targets = [drawers.chat, drawers.mail, drawers.second];
+  for (const width of [1280, 1440, 1600]) {
+    const tab = await openTab(browser, 'dark', { width, height: 1000 }), c = client(tab), { page, frame } = tab;
+    await c.handle(drawers.second).waitFor(); await c.idle();
+    const row = frame.locator('#tkhandles'), add = frame.locator('#tkadd'), tracker = row.locator('.tk-slot .tk-handle').first();
+    const inside = async (locator, label) => {
+      const box = await locator.boundingBox(), search = await page.locator('.top-center').boundingBox();
+      assert.ok(box.x >= search.x + search.width, `${label} at ${width} starts after the search box: ${JSON.stringify({ box, search })}`);
+      assert.ok(box.x + box.width <= width, `${label} at ${width} stays on screen`);
+      // The shell sits above the frame, so both documents have to agree.
+      for (const x of [box.x + 6, box.x + box.width / 2, box.x + box.width - 6]) {
+        const at = { x, y: box.y + box.height / 2 };
+        assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.matches('iframe.sframe.on'), at), true, `the shell leaves ${label} free at ${width}`);
+        assert.equal(await locator.evaluate((n, { x, y }) => n.contains(document.elementFromPoint(x, y)), at), true, `${label} takes its own pointer at ${width}`);
+      }
+      return box;
+    };
+    await inside(tracker, 'the Tracker handle'); await inside(add, 'the + button');
+    if (captures) { await page.screenshot({ path: path.join(captures, `strip-${width}.png`) }); console.log('CAPTURE', `strip-${width}.png`); }
+    for (const target of targets) {
+      const box = await inside(c.handle(target), target.label);
+      assert.equal(await row.getByRole('button', { name: target.label }).count(), 1, 'a shortened handle keeps its full name');
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); await c.floating(target);
+      await c.root(target).locator('.ec-close').click(); await frame.locator('#ecdrawer[open]').waitFor({ state: 'detached' });
+    }
+    if (width === 1280) {
+      // More services than fit scroll inside the strip and stay reachable by keyboard.
+      const extra = [];
+      for (const label of ['Overflow one', 'Overflow two', 'Overflow three']) extra.push((await c.api('/api/ext/chat/drawers', 'POST', { plugin_id: 'lv3', domain: 'chat', workspace_ext_id: 'lv3', label, accent: 'teal' })).drawer);
+      const last = extra.at(-1); await c.handle(last).waitFor();
+      assert.equal(await row.locator('.ec-handles').evaluate(n => n.scrollWidth > n.clientWidth), true, 'six services overflow the strip');
+      await inside(tracker, 'the Tracker handle'); await inside(add, 'the + button');
+      await c.handle(last).press('Enter'); await c.floating(last); await inside(c.handle(last), last.label);
+      await c.root(last).locator('.ec-close').click(); await frame.locator('#ecdrawer[open]').waitFor({ state: 'detached' });
+      for (const { drawer_id } of extra) { await c.api('/api/ext/chat/drawers/' + drawer_id, 'DELETE'); await c.handle({ drawer_id }).waitFor({ state: 'detached' }); }
+    }
+    assert.deepEqual(tab.errors, []); await tab.context.close();
+  }
+  pass('top handles stay clickable beside the shell search at 1280/1440/1600');
+}
+
+// Text contrast against the painted background, with translucent layers composited.
+const contrasts = nodes => nodes.map(node => {
+  const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+  const layers = []; for (let n = node; n; n = n.parentElement) layers.unshift(getComputedStyle(n).backgroundColor);
+  const paint = color => { pen.fillStyle = color; pen.fillRect(0, 0, 1, 1); return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  const light = rgb => { const [r, g, b] = rgb.map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+  let back = paint('white'); for (const layer of layers) back = paint(layer);
+  const [low, high] = [light(back), light(paint(getComputedStyle(node).color))].sort((a, b) => a - b);
+  return { text: node.textContent.trim().slice(0, 30), ratio: Math.round((high + .05) / (low + .05) * 100) / 100 };
+});
+
+async function readable(browser, theme, { chat, mail }) {
+  const tab = await openTab(browser, theme, { width: 1920, height: 1000 }), c = client(tab);
+  const check = async (target, selectors) => {
+    for (const selector of selectors) {
+      await c.root(target).locator(selector).first().waitFor();
+      const found = await c.root(target).locator(selector).evaluateAll(contrasts);
+      assert.deepEqual(found.filter(({ ratio }) => ratio < 4.5), [], `${theme} ${selector} is readable`);
+    }
+  };
+  await c.handle(chat).click(); await c.floating(chat); await c.timeline(chat).locator('[data-message="rich"]').waitFor(); await c.idle();
+  await check(chat, ['.ec-room-link.active strong', '.ec-room-link.active .ec-room-preview', '.ec-room-link.active time', '.ec-proposal-header small']);
+  await c.root(chat).locator('.ec-close').click(); await tab.frame.locator('#ecdrawer[open]').waitFor({ state: 'detached' });
+  await c.handle(mail).click(); await c.floating(mail);
+  await c.room(mail, 'Inbox').click(); await c.root(mail).locator('.ec-mail-row').first().click(); await c.idle();
+  await check(mail, ['.ec-folders .ec-room-link.active', '.ec-mail-row.active strong', '.ec-mail-row.active small', '.ec-mail-row.active span']);
+  // A pending move marks its button with this attribute instead of disabling it.
+  const dock = c.root(mail).locator('.ec-dock'), look = () => dock.evaluate(n => { const s = getComputedStyle(n); return { faded: Number(s.opacity) < 1, cursor: s.cursor, lifted: s.backgroundColor !== 'rgba(0, 0, 0, 0)' }; });
+  await dock.hover(); assert.deepEqual(await look(), { faded: false, cursor: 'pointer', lifted: true });
+  await dock.evaluate(n => n.setAttribute('aria-disabled', 'true')); assert.deepEqual(await look(), { faded: true, cursor: 'default', lifted: false }, 'a pending Dock looks pending');
+  await dock.evaluate(n => n.removeAttribute('aria-disabled'));
+  assert.deepEqual(tab.errors, []); await tab.context.close();
+  pass(`${theme} selections, badges and the pending Dock are readable`);
+}
+
 async function shoot(browser, theme, { chat, mail }) {
   if (!captures) return;
   fs.mkdirSync(captures, { recursive: true });
@@ -520,7 +603,7 @@ async function shoot(browser, theme, { chat, mail }) {
     }
     await c.idle();
   };
-  // Wide enough that the shell search box does not cover the top handles.
+  // The drawer and its reference share one viewport.
   const drawer = { width: 1920, height: 1000 };
   const tab = await openTab(browser, theme, drawer), c = client(tab);
   for (const [name, target] of [['chat', chat], ['mail', mail]]) {
@@ -530,22 +613,21 @@ async function shoot(browser, theme, { chat, mail }) {
   }
   const reference = await tab.context.newPage();
   await reference.goto(pathToFileURL(referencePage).href);
-  // The approved mockup may define one palette only. Never save a dark page as light.
+  // The approved mockup may define one palette only. Its light capture is still
+  // saved for the comparison, and the log says that its colors did not change.
   const palette = value => reference.evaluate(value => {
     document.documentElement.dataset.theme = value; const s = getComputedStyle(document.body); return s.backgroundColor + s.color;
   }, value);
   const themed = await palette('dark') !== await palette('light');
   await palette(theme);
-  if (theme === 'light' && !themed) console.log('REFERENCE has no light palette; light reference not captured');
-  else {
-    await reference.locator('[data-level="4"]').click(); await reference.locator('[data-policy="hide"]').click();
-    for (const [name, id] of [['chat', 'dr-team-chat'], ['mail', 'dr-work-mail']]) {
-      const pill = reference.locator(`[data-handle-id="${id}"]`);
-      if (await pill.getAttribute('aria-pressed') !== 'true') await pill.click();
-      await reference.waitForFunction(() => document.querySelector('#toast-host').childElementCount === 0);
-      await reference.mouse.move(20, 500);
-      await save(reference, `${name}-drawer.${theme}.reference`);
-    }
+  if (theme === 'light' && !themed) console.log('REFERENCE has no light palette: light was requested, and the light.reference captures show its unchanged dark colors');
+  await reference.locator('[data-level="4"]').click(); await reference.locator('[data-policy="hide"]').click();
+  for (const [name, id] of [['chat', 'dr-team-chat'], ['mail', 'dr-work-mail']]) {
+    const pill = reference.locator(`[data-handle-id="${id}"]`);
+    if (await pill.getAttribute('aria-pressed') !== 'true') await pill.click();
+    await reference.waitForFunction(() => document.querySelector('#toast-host').childElementCount === 0);
+    await reference.mouse.move(20, 500);
+    await save(reference, `${name}-drawer.${theme}.reference`);
   }
   await tab.context.close();
 
@@ -582,6 +664,8 @@ async function shoot(browser, theme, { chat, mail }) {
     };
     await seed.close();
     for (const theme of ['dark', 'light']) await shoot(browser, theme, drawers);
+    await strip(browser, drawers);
+    for (const theme of ['dark', 'light']) await readable(browser, theme, drawers);
     await exercise(browser, drawers);
     await standalone(browser, drawers);
     console.log('PASS TestExtChatDockingBrowser');
