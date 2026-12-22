@@ -507,6 +507,43 @@ test('date separators coexist with one unread divider directly before the first 
   assert.deepEqual(timeline(rows,rows[0]).order,['date','a','new','b','date','c','d']);
   assert.deepEqual(timeline(rows,rows[1]).order,['date','a','b','date','new','c','d']);
 });
+test('message ids shaped like separator keys keep their own nodes and stay readable',()=>{
+  const {pane,host,order}=timeline([at('date:a',8,9),at('a',9,9)]);
+  assert.deepEqual(order,['date','date:a','date','a']);
+  const before=[...host.children];
+  pane.project();pane.project();
+  assert.equal(host.children.length,before.length);
+  before.forEach((node,i)=>assert.equal(host.children[i],node));
+  Object.assign(pane,{timeline:new Node('div')});
+  const inside=()=>new Node('div').getBoundingClientRect();
+  const outside=()=>({...inside(),top:200,bottom:300,y:200});
+  // One message node is in the viewport at a time, so the lookup has to land on
+  // that node and not on a separator whose key shares its id text.
+  for(const shown of ['date:a','a']){
+    for(const node of before)node.getBoundingClientRect=node.dataset.message===shown?inside:outside;
+    assert.equal(pane.visibleMessage()?.ext_msg_id,shown);
+  }
+  for(const node of before)node.getBoundingClientRect=node.className==='ec-date-sep'?inside:outside;
+  assert.equal(pane.visibleMessage(),undefined);
+});
+test('date separators follow backfill and removal while message nodes stay alive',()=>{
+  const [a,b,c,d]=[at('a',8,9),at('b',8,10),at('c',9,9),at('d',9,10)] as const;
+  const {pane,host,order}=timeline([b,c,d]);
+  assert.deepEqual(order,['date','b','date','c','d']);
+  const node=(id:string)=>host.children.find(n=>n.dataset.message===id)!;
+  const shown=()=>host.children.map(n=>n.className==='ec-date-sep'?'date':n.dataset.message);
+  const separators=()=>host.children.filter(n=>n.className==='ec-date-sep').length;
+  const kept={b:node('b'),c:node('c'),d:node('d')};
+  pane.rows=[a,b,c,d];pane.project();
+  assert.deepEqual(shown(),['date','a','b','date','c','d']);
+  assert.equal(separators(),2);
+  assert.equal(node('b'),kept.b);assert.equal(node('c'),kept.c);assert.equal(node('d'),kept.d);
+  const first=node('a');
+  pane.rows=[a,b,d];pane.project();
+  assert.deepEqual(shown(),['date','a','b','date','d']);
+  assert.equal(separators(),2);
+  assert.equal(node('a'),first);assert.equal(node('b'),kept.b);assert.equal(node('d'),kept.d);
+});
 
 test('enriched sender names replace external ids and continuation headers omit sender',()=>{
   const pane=Object.create(RoomPane.prototype) as RoomPane;
@@ -572,7 +609,7 @@ test('covering detail panels block mark-read until the last cover is gone',async
   const drawer=new Node('section');drawer.dataset.detailMode='overlay';drawer.setAttribute('open','');drawer.setAttribute('id','ecdrawer');
   const viewSlot=new Node('div');viewSlot.className='ec-view-slot';drawer.append(viewSlot);dom.body.append(drawer);
   const rectNode={getBoundingClientRect:()=>({top:10,bottom:50})};
-  const nodes=new Map<string,unknown>([['m2',{node:rectNode,signature:''}],['m3',{node:rectNode,signature:''}],['m4',{node:rectNode,signature:''}],['m5',{node:rectNode,signature:''}],['m6',{node:rectNode,signature:''}]]);
+  const nodes=new Map<string,unknown>([['msg:m2',{node:rectNode,signature:''}],['msg:m3',{node:rectNode,signature:''}],['msg:m4',{node:rectNode,signature:''}],['msg:m5',{node:rectNode,signature:''}],['msg:m6',{node:rectNode,signature:''}]]);
   const paneHost=new Node('section');viewSlot.append(paneHost);
   const pane=Object.create(RoomPane.prototype) as RoomPane;
   Object.assign(pane,{
@@ -638,7 +675,7 @@ test('restored cached thread still covers its room after switching away and back
   const makePane=(roomId:string)=>{
     const pane=Object.create(RoomPane.prototype) as RoomPane;
     const nodes=new Map<string,unknown>();
-    for(const id of ['m2','m3','m4','m5'])nodes.set(id,{node:rectNode,signature:''});
+    for(const id of ['m2','m3','m4','m5'])nodes.set('msg:'+id,{node:rectNode,signature:''});
     Object.assign(pane,{disposed:false,settleTimer:0,generation:new Generation(),proposalGeneration:new Generation(),scroll:new ScrollMemory(),retries:new Map(),threads:new Map(),cursor:new ReadCursor(10,'m1'),rows:[] as Message[],host:asElement(new Node('section')),threadHost:asElement(new Node('aside')),threadPane:null,timeline:{getBoundingClientRect:()=>({top:0,bottom:100})},list:{nodes},error:new Node('div'),load:async()=>{},proposals:async()=>{},options:{plugin:'p',workspace:'w',thread:undefined,room:{conversation_ext_id:roomId},api}});
     return pane;
   };
@@ -693,7 +730,7 @@ test('profile close settles through the bubbling ec-detail-closed listener; stac
   drawerClient.main.append(drawerClient.viewSlot);dom.body.append(drawerNode);
   const rectNode={getBoundingClientRect:()=>({top:10,bottom:50})};
   const nodes=new Map<string,unknown>();
-  for(const id of ['m2','m3','m4','m5'])nodes.set(id,{node:rectNode,signature:''});
+  for(const id of ['m2','m3','m4','m5'])nodes.set('msg:'+id,{node:rectNode,signature:''});
   const pane=Object.create(RoomPane.prototype) as RoomPane;
   Object.assign(pane,{disposed:false,settleTimer:0,cursor:new ReadCursor(10,'m1'),rows:[] as Message[],host:asElement(new Node('section')),timeline:{getBoundingClientRect:()=>({top:0,bottom:100})},list:{nodes},error:new Node('div'),options:{plugin:'p',workspace:'w',thread:undefined,room:{conversation_ext_id:'room-a'},api}});
   viewSlot.append(pane.host as unknown as Node);

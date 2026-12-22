@@ -93,6 +93,10 @@ function dayLabel(ms:number):string {
 // A date separator is anchored to the message it precedes, so a day that
 // recurs in non-monotonic display order still gets a unique key.
 type TimelineRow = Message | {divider:true} | {dateMs:number;before:string};
+// Message ids are arbitrary adapter strings, so every row kind has its own key
+// prefix: no id can name a separator or the unread divider.
+const messageRowKey=(m:Message):string=>'msg:'+messageKey(m);
+const timelineKey=(row:TimelineRow):string=>'divider' in row?'unread':'dateMs' in row?'date:'+row.before:messageRowKey(row);
 export interface Attempt {payload:SendPayload;files:File[];retryAt:number;error:string}
 export interface RoomOptions { api:ChatAPI; plugin:string; workspace:string; room:Conversation; caps:ReadonlySet<string>; limits:Limits; ctx:RenderContext; thread?:string; mail?:boolean; submitTo?(text:string,files:File[],meta?:MailMeta):Promise<void>; sent?(m:Message):void; selected?():void; settled?():void; relocate?(source:RoomPane,m:Message,attempt?:Attempt):Promise<void> }
 export class RoomPane {
@@ -223,7 +227,7 @@ export class RoomPane {
     for(const row of this.rows){const rowDay=localDayKey(row.ts_ms);if(rowDay && rowDay!==day){day=rowDay;rows.push({dateMs:row.ts_ms,before:messageKey(row)});}if(!divided && (row.ts_ms>this.initialCursor || (row.ts_ms===this.initialCursor && byteCompare(row.ext_msg_id,this.initialCursorID)>0)) && row.delivery_state==='committed'){if(this.initialCursor>0)rows.push({divider:true});divided=true;}rows.push(row);}
     const groups=new Map(this.rows.map((m,i)=>[messageKey(m),groupedMessage(this.rows[i-1],m)]));
     this.list.update(rows,
-      m=>'divider' in m?'new':'dateMs' in m?'date:'+m.before:messageKey(m),
+      timelineKey,
       m=>'divider' in m?el('div','ec-new',tr("js.extchat.new_messages")):'dateMs' in m?el('div','ec-date-sep',dayLabel(m.dateMs)):this.message(m,groups.get(messageKey(m))),
       m=>'divider' in m?'new':'dateMs' in m?dayLabel(m.dateMs):JSON.stringify([m,groups.get(messageKey(m)),userDirectory(this.options.plugin,this.options.workspace).get(m.sender_ext_id)]));
   }
@@ -353,7 +357,7 @@ export class RoomPane {
   visibleMessage():Message|undefined {
     if(this.options.thread)return;
     const viewport=this.timeline.getBoundingClientRect();let latest:Message|undefined;if(viewport.bottom<=viewport.top || viewport.right<=viewport.left)return;
-    for(const m of this.rows){const node=this.list.nodes.get(messageKey(m))?.node;if(!node)continue;const box=node.getBoundingClientRect();if(box.bottom>viewport.top && box.bottom<=viewport.bottom+1 && m.delivery_state==='committed')latest=m;}
+    for(const m of this.rows){const node=this.list.nodes.get(messageRowKey(m))?.node;if(!node)continue;const box=node.getBoundingClientRect();if(box.bottom>viewport.top && box.bottom<=viewport.bottom+1 && m.delivery_state==='committed')latest=m;}
     return latest;
   }
   async markVisible():Promise<void>{
