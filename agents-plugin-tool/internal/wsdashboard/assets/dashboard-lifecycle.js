@@ -146,15 +146,49 @@
     window.WsCompanion?.focus?.token(window.wsCompanionFocusToken);
     window.addEventListener("pagehide", function (event) { if (!event.persisted) { shCompanionStop(); shCompanionHostStop(); } });
   }
+  // External Chat/Mail drafts are memory-only: leave-guard.ts keeps a pull
+  // registry of live dirty predicates on this top window (wsExtDraftGuard,
+  // with the same aggregate exposed as WsExtDockHub.hasUnsavedDrafts()).
+  // Ask it before persisting anything for a native close — including on the
+  // non-shell early return below — and again after the async persistence
+  // settles, since a draft can appear while it runs. A check that cannot
+  // answer counts as unsaved, so a close never proceeds on an unknown.
+  function wsExtDraftsUnsaved() {
+    var guard = window.wsExtDraftGuard;
+    if (guard && typeof guard.hasUnsavedDrafts === "function") {
+      try { if (guard.hasUnsavedDrafts() === true) return true; }
+      catch (x) { return true; }
+    } else if (guard && guard.predicates && typeof guard.predicates[Symbol.iterator] === "function") {
+      try {
+        for (var it = guard.predicates[Symbol.iterator](), step; !(step = it.next()).done;) {
+          var predicate = step.value;
+          try { if (typeof predicate === "function" && predicate()) return true; }
+          catch (x) { return true; }
+        }
+      } catch (x) { return true; }
+    }
+    var hub = window.WsExtDockHub;
+    if (hub && hub !== guard && typeof hub.hasUnsavedDrafts === "function" &&
+        (!guard || hub.hasUnsavedDrafts !== guard.hasUnsavedDrafts)) {
+      try { if (hub.hasUnsavedDrafts() === true) return true; }
+      catch (x) { return true; }
+    }
+    return false;
+  }
   if (window === window.top) {
     window.wsNativeCloseReady = async function () {
-      if (!shell) return persistForWindowClose();
+      if (wsExtDraftsUnsaved()) return false;
+      if (!shell) {
+        var persisted = await persistForWindowClose();
+        return persisted === true && !wsExtDraftsUnsaved();
+      }
       var frames = shFrames.slice();
       var results = await Promise.all(frames.map(function (entry) {
         var page = entry.el.contentWindow;
         return page && typeof page.wsPersistDraftForWindowClose === "function" &&
           page.wsPersistDraftForWindowClose();
       }));
+      if (wsExtDraftsUnsaved()) return false;
       // Settings repo proposals live in this window's memory
       // (dashboard-settings-extras.js) and outlive a dropped Settings frame.
       var settingsDrafts = window.wsSettingsRepoDrafts;
