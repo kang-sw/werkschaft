@@ -282,9 +282,13 @@ func holdsMessages(inbox string) bool {
 	return err != nil || len(claims) > 0
 }
 
+// PokeAnswerCheck schedules the normal settle check after board execution releases.
+// It is safe when answer checks are disabled or the daemon has closed.
+func (d *Daemon) PokeAnswerCheck(replyID string) { d.acks.poke(replyID) }
+
 // checkAnswers runs the answer check of session replyID once.
 func (d *Daemon) checkAnswers(replyID string) {
-	if d.index == nil {
+	if d.index == nil || (d.boardExecutionActive != nil && d.boardExecutionActive(replyID)) {
 		return
 	}
 	src, ok := d.source.(agentSessions)
@@ -357,7 +361,9 @@ func (d *Daemon) checkAnswers(replyID string) {
 // changed since read (another check, or an interrupt, ran in between).
 func (d *Daemon) commitAnswerCheck(s Session, sessionDir, inbox string, read ackCheckRecord, start int64, ids []int, state QueuedInboxState) {
 	d.inboxMu.Lock()
-	if state.Pending() || holdsMessages(inbox) || d.readAckCheckLocked(s.ReplyID, sessionDir) != read {
+	// Execution may have started while the unlocked board read was running.
+	// Suppression must leave Through untouched so release can check this batch.
+	if (d.boardExecutionActive != nil && d.boardExecutionActive(s.ReplyID)) || state.Pending() || holdsMessages(inbox) || d.readAckCheckLocked(s.ReplyID, sessionDir) != read {
 		d.inboxMu.Unlock()
 		return
 	}
