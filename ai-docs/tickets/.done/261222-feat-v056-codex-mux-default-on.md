@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 77a9ad439772e604
 sage-review-completeness-reviewed: 77a9ad439772e604
+completed: 2026-12-22
 ---
 
 # v0.56.0 Codex app-server multiplexer defaults ON
@@ -244,3 +245,95 @@ scoped with `-run` to the multiplexer/registration/shard tests first, then
 the package suites for the touched packages. Passing requires evidence of
 both unset → `true` and explicit `false` → `false` at the runtime
 (`rolloutResolver`/`configureShard`) layer, not only at the catalog layer.
+
+### Result (97da46b006) - 2026-12-22
+
+Landed the Codex-only default true in runtime and catalog, all 11 locale
+descriptions, and both operator manuals. AGY remains false with zero AGY
+implementation/manifest/acpshard edits. Runtime uses a one-key builtin in the
+existing shared resolver; exec/fs/quota/supervisor consumers still select their
+own keys. Scope remains project > repo > global > builtin, with session
+overrides intentionally excluded. Errors fail closed and the >=0.177.1 gate is
+preserved. This is T0 within the existing v0.56.0 T3 boundary, with no schema or
+exported-signature changes.
+
+Implementation checkpoints:
+- `2b1d7e14836293316b36e78d675be2c1a20ab745`: runtime default and explicit
+  global-false drain-test baseline.
+- `ae69b3581ba38312564ab1ca8dd23f1b2a145fa1`: nine independently runnable
+  defaults tests covering unset true, false at each scope, precedence,
+  zero session reads, alternate roots, malformed/invalid config, disabled-path
+  no-probe behavior, minimum/below/above version admission, and caller isolation.
+- `578f4f4b9296704e3ebb11a17f728a25ed12bb5a`: catalog default, scope comment,
+  registration and tune/list expectations.
+- `97da46b006d1a55853f3236bdfc5feba3e70e14a`: 11 locales and two manuals;
+  recovery explicitly opts out instead of relying on the old default.
+
+Verification (counts include subtests; Go commands run from agents-plugin-tool
+with inherited WS_* variables removed; final commands all exited 0):
+
+- `go test -json -count=1 -timeout=40m ./internal/wsagent/...`:
+  `ok github.com/kang-sw/devenv/internal/wsagent 386.812s`;
+  8516 pass, 6 opt-in/helper skips.
+- `go test -json -count=1 -timeout=40m ./internal/mcp/...` final recheck:
+  `ok github.com/kang-sw/devenv/internal/mcp 978.323s`,
+  `ok github.com/kang-sw/devenv/internal/mcp/toolgen 2.415s`;
+  7165 pass, 13 opt-in/platform/fixture/tooling skips.
+  `exec_backspace-enjoyment-tarmac`: exit 0 after 16m20.2s.
+- `go test -json -count=1 -timeout=10m ./internal/wsconfig/... ./internal/wsi18n/...`:
+  wsconfig 27.330s, wsi18n 9.884s; 630 pass, 1 Linux-only skip.
+- `go test -json -race -count=1 -timeout=10m -run 'TestCodexShard|TestCodexMultiplexer|TestDashboardSettingsUICatalog|TestConfigManifest' ./internal/wsagent/... ./internal/mcp/...`:
+  wsagent 10.223s, mcp 11.902s, toolgen 2.190s; 92 pass, 2 supervised-live
+  skips. The selector emitted one toolgen no-tests warning; its unfiltered full
+  suite subsequently passed.
+- `go test -json -race -count=1 -timeout=40m -run 'Test(Config|Settings|ComputerUseSettings)' ./internal/wsdashboard/...`:
+  wsdashboard 25.198s; 82 pass, 0 skips/warnings.
+- `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`:
+  wstestutil 4.520s; both guards pass, 0 warnings.
+- Root `python3 -B agents-plugin-tool/scripts/generate-package-assets.py --check`,
+  locale JSON/key-only validation, `ws/tickets.verify`, and
+  `git diff --check`: pass, 0 warnings/findings.
+- Full wsagent emitted 33 intentional compaction/rotation warning diagnostics
+  in untouched tests; full MCP emitted 12 intentional bootstrap/whiteboard
+  warning diagnostics. Both had 0 compiler/harness warnings; changed tests
+  introduced 0 warnings.
+- Final repo-wide `git grep -n -F app_server_multiplexer` on the code candidate
+  returned 73 lines; disabled/default-false wording sweep returned 301 lines.
+  Active runtime/catalog/i18n/docs/tests agree; residual false references are
+  historical evidence, explicit recovery opt-outs, unchanged AGY, or deliberately
+  injected test-local values. Reviewers independently repeated this sweep.
+- Existing file-size advisories >=40 KiB: all 11 edited locale tables
+  (557687-802008 bytes), release-compatibility.md (190643 bytes), ws-mcp.md
+  (328727 bytes). No new large file was introduced.
+
+Review: `pre_review: full`, lead-approved before dispatch, over exact code range
+`12392b15df317b879293bbad33db776c1c43e613..97da46b006d1a55853f3236bdfc5feba3e70e14a`.
+All four fresh read-only `:large` lenses are clean, with 0 Critical/Important/Minor
+findings: correctness (barrelcopecopiousnutshell), fit
+(ceremonyundustedbackfieldtranspire), test (canaldialdesecratewimp), performance
+(bouncyheavilywharfreptilian). Four exact-range same-daemon independent clean
+receipts succeeded. Every final artifact was inspected; no escalation signal
+was emitted. The lead approved separating subsequent ticket-only Result/closure
+from the reviewed code range.
+
+Omitted / accepted existing issue: first full MCP run had 7164 pass, 13 skips,
+and TestCodeModeCatalogVisibilityParityAndMemoryCache failing "cached hashes
+touched 3 files" (1066.431s). Exact-base
+`12392b15df317b879293bbad33db776c1c43e613` reproduced that failure 5/10 and the
+related TestCodeModeCatalogLiveConvSurface failure 3/10 under
+`go test -json -count=10 -timeout=10m -run '^TestCodeModeCatalog' ./internal/mcp`
+(632 pass, 8 fail, 66.988s, 0 warnings). Candidate isolated test passed 10/10
+(3.309s); final full recheck passed without edits. The lead accepted this
+pre-existing process-wide-counter fixture issue under omitted and logged #270;
+no unrelated cache code was edited.
+
+Dogfood surprises relayed to the lead: read-only command allowlists required
+quoted patterns or jq/ws.do JS instead of Python/heredocs; reviewers needed
+exact read grants for supplied /tmp logs; worktree.acquire rejected a commit-SHA
+base (local diagnostic branch workaround, lead follow-up #271); fs.list text
+rendered note filenames as hex (JSON workaround); broad grep output was
+tail-truncated (bounded symbol/pathspec reads). The temporary exact-base
+checkout was released.
+
+No live daemon/config changes, GHA triggers, pushes, or merges were performed.
+The implementation branch is retained for the lead.
