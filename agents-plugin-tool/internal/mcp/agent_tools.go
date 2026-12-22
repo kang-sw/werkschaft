@@ -520,7 +520,7 @@ func AgentCheckoutReleased(log io.Writer) func(from, id, checkout, reason string
 
 func agentSpawnDescription(worker bool) string {
 	parts := []string{
-		"Spawn a child. Read-only blocks commits and ticket changes.",
+		"Spawn a child. Read-only blocks commits/ticket edits.",
 	}
 	if worker {
 		parts = append(parts,
@@ -530,7 +530,7 @@ func agentSpawnDescription(worker bool) string {
 			"Completion mail arrives when clear or failed; end your turn to receive it.")
 	}
 	parts = append(parts,
-		"Mail steers supported turns; wakes idle children.")
+		"Mail steers turns; wakes idle children.")
 	return strings.Join(parts, " ")
 }
 
@@ -566,7 +566,17 @@ func agentWorkerTool(tool map[string]any) map[string]any {
 	for _, arg := range []string{"cwd", "worktree", "system_prompt_path", "tier", "authority"} {
 		if p, ok := propsClone[arg].(map[string]string); ok {
 			d := strings.ReplaceAll(p["description"], "relative to the session's root", "relative to your own working directory")
+			d = strings.ReplaceAll(d, "Relative to the session's root", "Relative to your own working directory")
+			d = strings.ReplaceAll(d, "relative to session root", "relative to your own working directory")
+			d = strings.ReplaceAll(d, "Relative to session root", "Relative to your own working directory")
+			d = strings.ReplaceAll(d, "Root-relative", "Relative to your own working directory")
+			d = strings.ReplaceAll(d, "root-relative", "relative to your own working directory")
 			d = strings.ReplaceAll(d, "Default: the session's root", "Default: your own working directory")
+			d = strings.ReplaceAll(d, "default: the session's root", "default: your own working directory")
+			d = strings.ReplaceAll(d, "the session's root", "your own working directory")
+			d = strings.ReplaceAll(d, "The session's root", "Your own working directory")
+			d = strings.ReplaceAll(d, "the session root", "your own working directory")
+			d = strings.ReplaceAll(d, "The session root", "Your own working directory")
 			d = strings.ReplaceAll(d, "this session's own", "your own")
 			d = strings.ReplaceAll(d, "this session", "you")
 			propsClone[arg] = stringProperty(d)

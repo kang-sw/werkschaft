@@ -605,7 +605,7 @@
           "type": "string"
         },
         "working_dir": {
-          "description": "Command working directory. Defaults to the resolved ws worktree root; relative paths resolve beneath that root.",
+          "description": "Command working directory. Defaults to the resolved ws worktree root; relative paths resolve beneath that root. External local cwd: a read/write grant admits it (writable shells are not sandboxes); fs.write still needs a write grant.",
           "type": "string"
         }
       },
@@ -634,7 +634,7 @@
           "type": "string"
         },
         "cwd": {
-          "description": "Working dir; root default.",
+          "description": "Working dir; root default; external: read grant.",
           "type": "string"
         },
         "env": {
@@ -677,7 +677,7 @@
           "type": "integer"
         },
         "working_dir": {
-          "description": "Legacy working dir.",
+          "description": "Legacy alias.",
           "type": "string"
         }
       },
@@ -704,7 +704,7 @@
           "type": "boolean"
         },
         "cwd": {
-          "description": "Working dir; default root.",
+          "description": "Working dir; root default. External local cwd needs read/write grant.",
           "type": "string"
         },
         "env": {
@@ -1210,7 +1210,7 @@
           "type": "string"
         },
         "path": {
-          "description": "File to edit, absolute or relative to your working directory.",
+          "description": "File to edit, absolute or relative to your working directory, which may differ from the session root (fs.read uses the root). Outside the root requires a write path grant; a read grant never permits writes.",
           "type": "string"
         }
       },
@@ -1243,7 +1243,7 @@
           "type": "string"
         },
         "path": {
-          "description": "File to write, absolute or relative to your working directory.",
+          "description": "File to write, absolute or relative to your working directory, which may differ from the session root (fs.read uses the root). Outside the root requires a write path grant; a read grant never permits writes.",
           "type": "string"
         }
       },
@@ -6317,7 +6317,7 @@
     "inputSchema": {
       "properties": {
         "authority": {
-          "description": "Lead or forwarding worker only. At most your level.",
+          "description": "Lead or forwarding worker only; capped at yours.",
           "enum": [
             "read-only",
             "workdir-write",
@@ -6326,7 +6326,7 @@
           "type": "string"
         },
         "cwd": {
-          "description": "Absolute or relative to the session's root (default). Excludes worktree.",
+          "description": "Absolute or relative to the session's root (default); root/key unchanged. Excludes worktree.",
           "type": "string"
         },
         "format": {
@@ -6334,7 +6334,7 @@
           "type": "string"
         },
         "label": {
-          "description": "Display label in workflow.lang or prompt line.",
+          "description": "Display label.",
           "type": "string"
         },
         "prompt": {
@@ -6350,15 +6350,15 @@
           "type": "string"
         },
         "system_prompt_path": {
-          "description": "Append file (absolute or relative to session root). Excludes system_prompt.",
+          "description": "Append file (absolute or relative to the session's root). Excludes system_prompt.",
           "type": "string"
         },
         "tier": {
-          "description": "See agent.tiers for role:size, bundles, \u003charness\u003e.\u003csize\u003e or @lead.\u003csize\u003e. Bare sizes may fail.",
+          "description": "agent.tiers: role:size/bundles/\u003charness\u003e.\u003csize\u003e/@lead.\u003csize\u003e. Bare may fail.",
           "type": "string"
         },
         "worktree": {
-          "description": "Acquired worktree as cwd/root with child key. Root-relative. Excludes cwd.",
+          "description": "Acquired worktree as cwd/root with child key; relative to the session's root. Excludes cwd.",
           "type": "string"
         }
       },
@@ -6386,7 +6386,7 @@
           "type": "string"
         },
         "cwd": {
-          "description": "Working directory, absolute or relative to the session's root. Excludes worktree.",
+          "description": "Working directory, absolute or relative to the session's root (default). Native cwd only; root/key unchanged. Split bases when cwd differs: reads, git.*, default local exec.* use root; fs.write/edit use cwd. Excludes worktree.",
           "type": "string"
         },
         "format": {
@@ -6394,7 +6394,7 @@
           "type": "string"
         },
         "label": {
-          "description": "Display label in workflow.lang or prompt line.",
+          "description": "Display label.",
           "type": "string"
         },
         "playbook": {
@@ -6410,7 +6410,7 @@
           "type": "string"
         },
         "worktree": {
-          "description": "Acquired worktree as cwd+root, absolute or relative to the session's root. Excludes cwd.",
+          "description": "Acquired worktree as cwd+root, absolute or relative to the session's root; root/key rebind to it. Excludes cwd.",
           "type": "string"
         }
       },
@@ -6577,7 +6577,7 @@
           "type": "array"
         },
         "extra_paths": {
-          "description": "Absolute existing paths with read or write access.",
+          "description": "Absolute paths; read admits external exec cwd, write required for fs.write/edit.",
           "items": {
             "properties": {
               "access": {

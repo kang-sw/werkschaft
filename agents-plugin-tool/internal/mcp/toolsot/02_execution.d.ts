@@ -28,7 +28,7 @@ declare namespace ws {
        */
       stdin?: string;
       /**
-       * Command working directory. Defaults to the resolved ws worktree root; relative paths resolve beneath that root.
+       * Command working directory. Defaults to the resolved ws worktree root; relative paths resolve beneath that root. External local cwd: a read/write grant admits it (writable shells are not sandboxes); fs.write still needs a write grant.
        */
       working_dir?: string;
     }): string;
@@ -51,7 +51,7 @@ declare namespace ws {
       cmd?: string;
       /** Legacy; do not mix. */
       command?: string;
-      /** Working dir; root default. */
+      /** Working dir; root default; external: read grant. */
       cwd?: string;
       /** Env overlay. */
       env?: Record<string, string>;
@@ -61,7 +61,7 @@ declare namespace ws {
       stdin?: string;
       /** Keep open; omit stdin. */
       stdin_open?: boolean;
-      /** Legacy working dir. */
+      /** Legacy alias. */
       working_dir?: string;
       /** Bytes: default 4096, max 65536. */
       max_bytes?: int;
@@ -91,7 +91,7 @@ declare namespace ws {
       args?: Array<string>;
       /** Return immediately. */
       async?: boolean;
-      /** Working dir; default root. */
+      /** Working dir; root default. External local cwd needs read/write grant. */
       cwd?: string;
       /** Environment overlay. */
       env?: Record<string, string>;
@@ -148,7 +148,7 @@ declare namespace ws {
        */
       args?: string[];
       /**
-       * Working directory relative to the session root by default. Remote runs map it into the workspace and require it inside the root.
+       * Working directory relative to the session root by default. Remote runs map it into the workspace and require it inside the root. Local external cwd: a read or write path grant admits it (writable shells are not sandboxes); fs.write/edit require a write grant.
        * @wireOmit
        */
       cwd?: string;
@@ -503,7 +503,7 @@ declare namespace ws {
      */
     function edit(args: {
       /**
-       * File to edit, absolute or relative to your working directory.
+       * File to edit, absolute or relative to your working directory, which may differ from the session root (fs.read uses the root). Outside the root requires a write path grant; a read grant never permits writes.
        */
       path: string;
       /**
@@ -544,7 +544,7 @@ declare namespace ws {
      */
     function write(args: {
       /**
-       * File to write, absolute or relative to your working directory.
+       * File to write, absolute or relative to your working directory, which may differ from the session root (fs.read uses the root). Outside the root requires a write path grant; a read grant never permits writes.
        */
       path: string;
       /**
