@@ -166,9 +166,9 @@ func TestValidateRawByteCap(t *testing.T) {
 
 func TestValidateCallOrderAndDiagnostics(t *testing.T) {
 	var calls []ToolCallSite
-	v, ds, err := Validate("ws.first();\nfunction helper(){ws.second(ws.third());}\nws.fourth();", func(s ToolCallSite) []string {
+	v, ds, err := Validate("ws.first();\nfunction helper(){ws.second(ws.third());}\nws.fourth();", func(s ToolCallSite) []Diagnostic {
 		calls = append(calls, s)
-		return []string{"refused " + s.Path, "schema " + s.Path}
+		return []Diagnostic{{Message: "refused " + s.Path}, {Message: "schema " + s.Path}}
 	}, Limits{})
 	if err == nil || len(ds) != 8 || len(v.Calls) != 4 {
 		t.Fatalf("expected every refusal: %v %+v", err, ds)

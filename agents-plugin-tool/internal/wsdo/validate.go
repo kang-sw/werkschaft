@@ -105,16 +105,31 @@ func Validate(code string, check StaticCheckFunc, limits Limits) (ValidatedScrip
 	result := ValidatedScript{Source: source, Program: p, TrySpans: v.spans}
 	for _, c := range v.calls {
 		result.Calls = append(result.Calls, c.site)
+		// Validate owns the recursive refusal: one diagnostic per recursive
+		// site even when its arguments are also invalid, and the checker (and
+		// its policy/unknown duplicates) never runs for it.
 		if c.site.Path == "do" || c.site.Path == "call" {
 			v.ds = append(v.ds, Diagnostic{Line: c.site.Line, Message: "recursive ws." + c.site.Path + " calls are forbidden"})
+			continue
+		}
+		var checkDiags []Diagnostic
+		if check != nil && c.site.Path != "blob" && !isStatePath(c.site.Path) {
+			for _, d := range check(c.site) {
+				d.Line = c.site.Line
+				checkDiags = append(checkDiags, d)
+			}
+		}
+		// A checker diagnostic owns this site's refusal: it may carry the
+		// ArgError verbatim (plus schema) or a policy/unknown refusal, so the
+		// bare ArgError must not be emitted again. With no checker diagnostic
+		// (including standalone Validate without a checker), the site's own
+		// ArgError is the single diagnostic.
+		if len(checkDiags) > 0 {
+			v.ds = append(v.ds, checkDiags...)
+			continue
 		}
 		if c.site.ArgError != "" {
 			v.ds = append(v.ds, Diagnostic{Line: c.site.Line, Message: c.site.ArgError})
-		}
-		if check != nil && c.site.Path != "blob" && !isStatePath(c.site.Path) {
-			for _, message := range check(c.site) {
-				v.ds = append(v.ds, Diagnostic{Line: c.site.Line, Message: message})
-			}
 		}
 	}
 	sort.SliceStable(v.ds, func(i, j int) bool { return v.ds[i].Line < v.ds[j].Line })

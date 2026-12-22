@@ -77,9 +77,9 @@ func TestRunExactLinesAndZeroSideEffects(t *testing.T) {
 		calls := 0
 		r := Run(context.Background(), RunOptions{Code: "ws.compact();\n\n" + tail, ToolPaths: []string{"compact", "git.status"},
 			Invoke: func(context.Context, CallRequest) CallResult { calls++; return CallResult{} },
-			StaticCheck: func(site ToolCallSite) []string {
+			StaticCheck: func(site ToolCallSite) []Diagnostic {
 				if _, ok := site.LiteralProps["denied"]; ok {
-					return []string{"policy refused"}
+					return []Diagnostic{{Message: "policy refused"}}
 				}
 				return nil
 			}})
@@ -536,6 +536,115 @@ func TestRunStaticDiagnosticsAppearOnce(t *testing.T) {
 				t.Fatal(r.Trace)
 			}
 		})
+	}
+}
+
+func TestRunStaticDuplicateDiagnostics(t *testing.T) {
+	invoke := func(context.Context, CallRequest) CallResult {
+		t.Fatal("static refusal invoked a tool")
+		return CallResult{}
+	}
+	// Validate owns recursive refusal: one diagnostic even with bad args,
+	// and no unknown/policy duplicate from Run's check wrapper.
+	for _, code := range []string{`ws.do(null);`, `ws.call({}, {});`, `ws.do({code:"x"});`} {
+		r := executeTest(code, invoke, Limits{})
+		if !r.StaticRefused || len(r.StaticDiagnostics) != 1 || !strings.Contains(r.StaticDiagnostics[0].Message, "recursive") || r.StaticDiagnostics[0].Schema != nil {
+			t.Fatalf("recursive %q: %+v\n%s", code, r.StaticDiagnostics, r.Formatted)
+		}
+	}
+	// Unknown with bad args: the single unknown diagnostic, no ArgError.
+	r := executeTest(`ws.unknown(null);`, invoke, Limits{})
+	if !r.StaticRefused || len(r.StaticDiagnostics) != 1 || r.StaticDiagnostics[0].Message != "unknown tool: unknown" || strings.Contains(r.Formatted, "must be an object") {
+		t.Fatalf("unknown: %+v\n%s", r.StaticDiagnostics, r.Formatted)
+	}
+	// Known invalid literal without a StaticCheck: the bare ArgError verbatim.
+	r = executeTest(`ws.tick(null);`, invoke, Limits{})
+	if !r.StaticRefused || len(r.StaticDiagnostics) != 1 || r.StaticDiagnostics[0].Message != "ws tool arguments must be an object" || r.StaticDiagnostics[0].Schema != nil {
+		t.Fatalf("invalid literal: %+v\n%s", r.StaticDiagnostics, r.Formatted)
+	}
+	// Standalone Validate without a checker preserves that single ArgError.
+	if _, ds, err := Validate(`ws.tick(null);`, nil, Limits{}); err == nil || len(ds) != 1 || ds[0].Message != "ws tool arguments must be an object" || ds[0].Schema != nil {
+		t.Fatalf("standalone validate: %v %+v", err, ds)
+	}
+	// Unknown short-circuits the caller's policy check; a policy diagnostic
+	// owns an invalid-literal site instead of the bare ArgError.
+	checks := 0
+	policyRun := func(code string) Result {
+		return Run(context.Background(), RunOptions{Code: code, ToolPaths: []string{"tick"}, Invoke: invoke, StaticCheck: func(site ToolCallSite) []Diagnostic {
+			checks++
+			return []Diagnostic{{Message: "policy refused"}}
+		}})
+	}
+	checks = 0
+	r = policyRun(`ws.unknown({});`)
+	if checks != 0 || len(r.StaticDiagnostics) != 1 || r.StaticDiagnostics[0].Message != "unknown tool: unknown" {
+		t.Fatalf("unknown+policy: checks=%d %+v", checks, r.StaticDiagnostics)
+	}
+	checks = 0
+	r = policyRun(`ws.tick(null);`)
+	if checks != 1 || len(r.StaticDiagnostics) != 1 || r.StaticDiagnostics[0].Message != "policy refused" || r.StaticDiagnostics[0].Schema != nil || strings.Contains(r.Formatted, "must be an object") {
+		t.Fatalf("policy+invalid literal: checks=%d %+v\n%s", checks, r.StaticDiagnostics, r.Formatted)
+	}
+	// A checker returning the ArgError verbatim with schema yields one
+	// diagnostic per site and one appendix entry across repeated sites.
+	schema := &InputSchema{Tool: "tick", Text: `{"tick":true}`}
+	r = Run(context.Background(), RunOptions{Code: "ws.tick(null);\nws.tick(null);", ToolPaths: []string{"tick"}, Invoke: invoke, StaticCheck: func(site ToolCallSite) []Diagnostic {
+		if site.ArgShape == ArgInvalidLiteral {
+			return []Diagnostic{{Message: site.ArgError, Schema: schema}}
+		}
+		return nil
+	}})
+	if len(r.StaticDiagnostics) != 2 || r.StaticDiagnostics[0].Schema != schema || r.StaticDiagnostics[1].Schema != schema {
+		t.Fatalf("schema diags: %+v", r.StaticDiagnostics)
+	}
+	if strings.Count(r.Formatted, InputSchemaMarker) != 1 || strings.Count(r.Formatted, `tick: {"tick":true}`) != 1 || strings.Count(r.Formatted, "L1 ws tool arguments must be an object") != 1 || strings.Count(r.Formatted, "L2 ws tool arguments must be an object") != 1 {
+		t.Fatalf("schema appendix: %s", r.Formatted)
+	}
+}
+
+func TestRunCatchArgumentErrorSchema(t *testing.T) {
+	problem := "tick: invalid arguments; the tool did not run.\nmissing required: x"
+	schema := &InputSchema{Tool: "tick", Text: `{"x":1}`}
+	message := problem + "\n" + InputSchemaMarker + "\n" + schema.Text
+	argErr := func() *ArgumentError { return &ArgumentError{Problem: problem, Message: message, Schema: schema} }
+	invoke := func(context.Context, CallRequest) CallResult { return CallResult{Err: argErr()} }
+	// Caught: JS sees the exact schema-bearing Message; trace stays free of it.
+	r := executeTest(`try { ws.tick({}); } catch(e) { return e.message; }`, invoke, Limits{})
+	if r.Err != nil || r.Value != message {
+		t.Fatalf("caught: value=%#v err=%v", r.Value, r.Err)
+	}
+	if len(r.Trace) != 1 || !strings.Contains(r.Trace[0].Summary, "missing required: x") || strings.Contains(r.Trace[0].Summary, InputSchemaMarker) || strings.Contains(r.Trace[0].Summary, schema.Text) {
+		t.Fatalf("caught trace: %+v", r.Trace)
+	}
+	// Uncaught: the Go error reports only Problem; the schema appears only
+	// in the bounded appendix, recovered from the wrapped ArgumentError.
+	r = executeTest(`ws.tick({});`, invoke, Limits{})
+	var asArg *ArgumentError
+	if r.Err == nil || !errors.As(r.PrimaryErr, &asArg) || asArg.Problem != problem || asArg.Message != message || asArg.Schema != schema {
+		t.Fatalf("uncaught primary: %v", r.PrimaryErr)
+	}
+	if !strings.Contains(r.Err.Error(), problem) || strings.Contains(r.Err.Error(), InputSchemaMarker) || strings.Contains(r.Err.Error(), schema.Text) {
+		t.Fatalf("uncaught err leaked schema: %v", r.Err)
+	}
+	if strings.Count(r.Formatted, InputSchemaMarker) != 1 || !strings.Contains(r.Formatted, "tick: {\"x\":1}") || !strings.Contains(r.Formatted, "--- trace (") || strings.Contains(r.Trace[0].Summary, schema.Text) {
+		t.Fatalf("uncaught formatted:\n%s", r.Formatted)
+	}
+	// Cleanup failure: primary and secondary problems stay schema-free in
+	// their lines; both schemas reach the appendix once each.
+	fail2Problem := "fail2: invalid arguments; the tool did not run.\nmissing required: y"
+	fail2Schema := &InputSchema{Tool: "fail2", Text: `{"y":2}`}
+	cleanupInvoke := func(_ context.Context, req CallRequest) CallResult {
+		if req.Path == "fail2" {
+			return CallResult{Err: &ArgumentError{Problem: fail2Problem, Message: fail2Problem + "\n" + InputSchemaMarker + "\n" + fail2Schema.Text, Schema: fail2Schema}}
+		}
+		return CallResult{Err: argErr()}
+	}
+	r = executeTest("try { ws.tick({}); } finally { ws.fail2({}); }", cleanupInvoke, Limits{})
+	if r.PrimaryErr == nil || !strings.Contains(r.PrimaryErr.Error(), "missing required: x") || strings.Contains(r.PrimaryErr.Error(), "fail2") || r.SecondaryFinallyErr == nil || !strings.Contains(r.SecondaryFinallyErr.Error(), "missing required: y") {
+		t.Fatalf("cleanup primary/secondary: %v / %v", r.PrimaryErr, r.SecondaryFinallyErr)
+	}
+	if strings.Count(r.Formatted, "tick: {\"x\":1}") != 1 || strings.Count(r.Formatted, "fail2: {\"y\":2}") != 1 || len(r.Trace) != 2 || strings.Contains(r.Trace[1].Summary, fail2Schema.Text) {
+		t.Fatalf("cleanup formatted:\n%s", r.Formatted)
 	}
 }
 

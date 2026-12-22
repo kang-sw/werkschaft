@@ -384,14 +384,23 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		stateBridge = &doStateBridge{server: s, callerKey: callerKey, caller: caller}
 	}
 	images := &doImages{}
+	// Per-invocation schema cache, populated only on refusal: repeated
+	// failing sites for the same tool reuse one guidance value; clean calls
+	// never pay the marshal. The formatter dedups appendix entries by tool.
+	schemaCache := map[string]*wsdo.InputSchema{}
+	schemaFor := func(canonical string) *wsdo.InputSchema {
+		if schema, ok := schemaCache[canonical]; ok {
+			return schema
+		}
+		schema := toolInputSchemaGuidance(canonical, s.runtimeNamespace())
+		schemaCache[canonical] = schema
+		return schema
+	}
 	trace, _ := args["trace"].(bool)
 	result := wsdo.Run(ctx, wsdo.RunOptions{
 		Trace: trace,
 		Code:  code, Blobs: blobs, ToolPaths: paths, Limits: s.doLimits, StateBridge: stateBridge,
-		StaticCheck: func(site wsdo.ToolCallSite) []string {
-			if site.ArgShape == wsdo.ArgInvalidLiteral {
-				return []string{site.ArgError}
-			}
+		StaticCheck: func(site wsdo.ToolCallSite) []wsdo.Diagnostic {
 			canonical := doPathCanonical(descriptor.aliases, underscore, site.Path)
 			static := map[string]any{}
 			for _, key := range site.StaticKeys {
@@ -399,12 +408,19 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 			}
 			maps.Copy(static, site.LiteralProps)
 			static = doArguments(canonical, static, callerKey)
+			// Policy/unknown refusals first, without schema guidance: those
+			// texts carry their own specific direction.
 			check := s.preDispatchCheck(ctx, doRequest(id, canonical, static, meta))
 			if responseIsError(check) {
-				return []string{doResponseText(check)}
+				return []wsdo.Diagnostic{{Message: doResponseText(check)}}
+			}
+			// Admitted known tool past the policy check: ArgError verbatim,
+			// with this tool's schema as the corrective appendix.
+			if site.ArgShape == wsdo.ArgInvalidLiteral {
+				return []wsdo.Diagnostic{{Message: site.ArgError, Schema: schemaFor(canonical)}}
 			}
 			if refusal := strictDoArguments(canonical, static, site.ArgShape != wsdo.ArgDynamic); refusal != "" {
-				return []string{doOuterSessionKeyGuidance(refusal, callerKey)}
+				return []wsdo.Diagnostic{{Message: doOuterSessionKeyGuidance(refusal, callerKey), Schema: schemaFor(canonical)}}
 			}
 			return nil
 		},
@@ -574,12 +590,16 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	// Data-read handlers lift their direct-MCP caps to this ceiling and fail
 	// closed beyond it; the value stays in the script heap unless returned.
 	ctx = wsdo.WithCallBudget(ctx, wsdo.DefaultCallBudget())
-	resp := s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, suppressPiggyback: true, inner: &req, doCall: state})
+	// strictArgSchema is set by callToolInternal only at its
+	// strictDoArguments failure point; never inferred from refusal text.
+	var strictArgSchema *wsdo.InputSchema
+	resp := s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, suppressPiggyback: true, inner: &req, doCall: state, strictArgSchema: &strictArgSchema})
 	for _, images := range collectors {
 		images.collect(resp)
 	}
 	text := doResponseText(resp)
 	failed := responseIsError(resp)
+	baseText := text
 	if failed {
 		text = doOuterSessionKeyGuidance(text, callerKey)
 	}
@@ -631,7 +651,16 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		}
 	}
 	if failed {
-		result.Err = fmt.Errorf("%s", text)
+		if strictArgSchema != nil {
+			// Problem is the existing schema-free text (with outer-key
+			// guidance); Message is the exact catchable JS text: the same
+			// composition over baseText plus the schema block. Trace and
+			// audit above used the schema-free text.
+			message := doOuterSessionKeyGuidance(baseText+"\n"+wsdo.InputSchemaMarker+"\n"+strictArgSchema.Text, callerKey)
+			result.Err = &wsdo.ArgumentError{Problem: text, Message: message, Schema: strictArgSchema}
+		} else {
+			result.Err = fmt.Errorf("%s", text)
+		}
 	} else if format, _ := args["format"].(string); strings.EqualFold(strings.TrimSpace(format), "json") {
 		if err := json.Unmarshal([]byte(text), &result.Value); err != nil {
 			result.Err = fmt.Errorf("%s returned invalid JSON: %w", canonical, err)

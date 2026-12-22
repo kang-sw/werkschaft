@@ -431,7 +431,7 @@ func TestStateStaticPreflight(t *testing.T) {
 		})
 	}
 	checks := 0
-	r := Run(context.Background(), RunOptions{Code: `ws.local.set("a",1);ws.global.update("a",()=>1);`, StateBridge: newMemoryState(), StaticCheck: func(ToolCallSite) []string { checks++; return []string{"MCP only"} }})
+	r := Run(context.Background(), RunOptions{Code: `ws.local.set("a",1);ws.global.update("a",()=>1);`, StateBridge: newMemoryState(), StaticCheck: func(ToolCallSite) []Diagnostic { checks++; return []Diagnostic{{Message: "MCP only"}} }})
 	stateOK(t, r)
 	if checks != 0 {
 		t.Fatal(checks)

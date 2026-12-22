@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -203,6 +204,27 @@ func schemaStringList(value any) []string {
 	}
 }
 
+// inputSchemaText is the compact JSON inputSchema text shared by the direct
+// refusal helpers and the ws/do schema guidance: namespaceValue applied,
+// then marshaled, degrading to the unavailable notice on marshal failure.
+func inputSchemaText(schema map[string]any, namespace string) string {
+	raw, err := json.Marshal(namespaceValue(schema, namespace))
+	if err != nil {
+		return fmt.Sprintf("(inputSchema unavailable: %v)", err)
+	}
+	return string(raw)
+}
+
+// toolInputSchemaGuidance returns the single-tool corrective schema for name,
+// or nil when the tool has no definition. It never includes other tools.
+func toolInputSchemaGuidance(name, namespace string) *wsdo.InputSchema {
+	schema := toolInputSchema(name)
+	if schema == nil {
+		return nil
+	}
+	return &wsdo.InputSchema{Tool: name, Text: inputSchemaText(schema, namespace)}
+}
+
 // toolArgumentsRefusal names every missing required property and every
 // unknown argument, then appends the called tool's own advertised inputSchema
 // (never the full tool list) so the caller can correct the call in one retry.
@@ -215,13 +237,8 @@ func toolArgumentsRefusal(name string, schema map[string]any, missing, unknown [
 	if len(unknown) > 0 {
 		fmt.Fprintf(&b, "unknown arguments: %s\n", strings.Join(unknown, ", "))
 	}
-	b.WriteString("Retry with arguments matching this inputSchema:\n")
-	raw, err := json.Marshal(namespaceValue(schema, namespace))
-	if err != nil {
-		fmt.Fprintf(&b, "(inputSchema unavailable: %v)\n", err)
-		return b.String()
-	}
-	b.Write(raw)
+	b.WriteString(wsdo.InputSchemaMarker + "\n")
+	b.WriteString(inputSchemaText(schema, namespace))
 	b.WriteString("\n")
 	return b.String()
 }
@@ -268,13 +285,8 @@ func execShellFamily(arguments map[string]any) (execShellArgFamily, string) {
 func toolArgumentsRefusalWithReason(name string, schema map[string]any, reason, namespace string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s: invalid arguments; the tool did not run.\n%s\n", name, reason)
-	b.WriteString("Retry with arguments matching this inputSchema:\n")
-	raw, err := json.Marshal(namespaceValue(schema, namespace))
-	if err != nil {
-		fmt.Fprintf(&b, "(inputSchema unavailable: %v)\n", err)
-		return b.String()
-	}
-	b.Write(raw)
+	b.WriteString(wsdo.InputSchemaMarker + "\n")
+	b.WriteString(inputSchemaText(schema, namespace))
 	b.WriteString("\n")
 	return b.String()
 }

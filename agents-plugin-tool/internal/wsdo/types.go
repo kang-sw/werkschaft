@@ -114,7 +114,10 @@ type Diagnostic struct {
 
 // StaticCheckFunc checks tool visibility, authorization, and literal arguments
 // without side effects. Every call is checked before execution starts.
-type StaticCheckFunc func(site ToolCallSite) []string
+// Validate fills each returned Diagnostic's Line from the call site, so
+// checkers leave Line zero; a checker that returns diagnostics for a site
+// owns that site's refusal (including any ArgInvalidLiteral ArgError).
+type StaticCheckFunc func(site ToolCallSite) []Diagnostic
 
 // CallRequest is a synchronous inner dispatch. Args is always non-nil. Line and
 // Step are one-based. Finally denotes cleanup-grace mode, not a syntactic block.
