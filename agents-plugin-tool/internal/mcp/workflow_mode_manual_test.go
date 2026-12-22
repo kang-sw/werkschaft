@@ -180,7 +180,10 @@ var vanillaManualSWMarkers = []string{
 	":lead-run",
 	":lead-review",
 	":lead-delegate",
-	"file-editor",
+	// `file-editor` is deliberately absent here: Child 3 shipped it as a
+	// shared both-modes playbook (epic decision (5555)) whose recommendation
+	// lives in the shared Spawning helpers section retained in both modes,
+	// so vanilla renders carry it like `ops-runner`/`prose-writer`.
 }
 
 var vanillaManualResidueMarkers = []string{
@@ -313,7 +316,7 @@ func TestVanillaWorkflowModeManualAndContext(t *testing.T) {
 		"Evidence posture is active.",
 		"Verify claims about names, behavior, and facts against the available evidence.",
 		"### Spawning helpers",
-		"`ops-runner[:<size>]` for commands and `prose-writer[:<size>]` for reader prose, passing `authority: \"workdir-write\"` explicitly (including fallback and native host permissions).",
+		"`ops-runner[:<size>]` for commands, `file-editor[:<size>]` for bounded general file edits, and `prose-writer[:<size>]` for reader prose, passing `authority: \"workdir-write\"` explicitly (including fallback and native host permissions).",
 		"### Delegation preference",
 		"delegate multi-file searches",
 		"Launch via",

@@ -3,7 +3,11 @@
 // build-owned workflow packages; filesystem adapters support resource authoring.
 package wsrsrc
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/kang-sw/devenv/internal/wsflowmode"
+)
 
 // SupportedSchemaVersion is the manifest schema version this binary supports.
 // Increment only when the schema SHAPE changes — not on content-only edits.
@@ -47,10 +51,28 @@ type PlaybookMeta struct {
 	TierParent string
 	// Includes is the ordered list of bare text-dep names to auto-include.
 	Includes []string
+	// Modes is the declared workflow-mode visibility from a YAML block-list
+	// `modes:` frontmatter field. Empty means untagged: EffectiveModes
+	// defaults it to ["wsflow"]. The raw frontmatter value is also retained
+	// in Extra for legacy (T0) readers that do not know the typed field.
+	Modes []string
 	// Variables is the ordered list of declared substitution variable names.
 	Variables []string
-	// Extra holds any additional frontmatter fields not covered above.
+	// Extra holds any additional frontmatter fields not covered above, plus
+	// the raw `modes` value (see Modes) for legacy readers.
 	Extra map[string]any
+}
+
+// EffectiveModes returns a clone of the declared Modes, or the default
+// ["wsflow"] when none is declared. Mutating the result never affects the
+// receiver, and later mutation of the receiver never affects the result.
+func (m PlaybookMeta) EffectiveModes() []string {
+	if len(m.Modes) == 0 {
+		return []string{string(wsflowmode.ModeWSFlow)}
+	}
+	out := make([]string, len(m.Modes))
+	copy(out, m.Modes)
+	return out
 }
 
 // LoadedPlaybook is the result of loading a playbook variant.

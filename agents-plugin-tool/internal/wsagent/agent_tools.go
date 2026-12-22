@@ -138,11 +138,11 @@ type AgentSpawnRequest struct {
 	Label            string `json:"label,omitempty"`
 }
 
-// AgentSpawnResult is agent.spawn's answer: the child's mailbox address,
-// its control key, and its status (AgentStatus).
+// AgentSpawnResult reports the child's mailbox address, status and optional launch warnings.
 type AgentSpawnResult struct {
-	Address string `json:"address"`
-	Status  string `json:"status"`
+	Address  string   `json:"address"`
+	Status   string   `json:"status"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // AgentInterruptResult is agent.interrupt's answer: the child's status
@@ -253,6 +253,11 @@ type AgentRouteEntry struct {
 	Model    string `json:"model,omitempty"`
 	Effort   string `json:"effort,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// Modes is the packaged role's effective workflow-mode visibility
+	// (additive JSON, mirroring dashboardTierNode.Modes). It is set only
+	// on packaged-role route entries; groups, user nodes, bundles and
+	// bare sizes are unrestricted and carry none.
+	Modes []string `json:"modes,omitempty"`
 }
 
 // TierHarnesses are the harness names a tier route or bundle may name: the
@@ -629,8 +634,28 @@ func (r *Runner) agentRouting(caller AgentCaller, usable map[string]map[string]w
 			out.hiddenBare[token] = true
 		}
 	}
+	// Discovery is mode-filtered, resolution is not: a packaged-role
+	// offer whose effective modes exclude the caller's workflow mode is
+	// left out of Routes (with its Modes metadata on the offers that
+	// stay), while bundles, bare sizes, groups and user nodes stay
+	// unrestricted and the graph itself keeps every node — an explicit
+	// tier, a stored alias/bundle/node reference, or an unrelated write
+	// naming a filtered role still resolves exactly as before.
+	mode := r.callerWorkflowMode(caller)
+	nodeModes := map[string][]string{}
+	for _, info := range graph.Nodes() {
+		if info.Kind == wsconfig.TierNodeRole && len(info.Modes) > 0 {
+			nodeModes[info.Name] = append([]string(nil), info.Modes...)
+		}
+	}
 	for _, token := range graph.RouteTokens() {
+		name, _, _ := strings.Cut(token, ":")
+		modes := nodeModes[name]
+		if !routeVisibleInMode(modes, mode) {
+			continue
+		}
 		if e, ok := entry(token); ok {
+			e.Modes = modes
 			out.Routes = append(out.Routes, e)
 		}
 	}

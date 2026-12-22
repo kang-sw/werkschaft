@@ -477,6 +477,56 @@ rotating-alias bug.
   Run heavy jobs through the project's standard remote-build lane;
   do not name machine-local profiles in tracked files.
 
+### Result (6359952217c8) - 2026-12-22
+
+- The shared AGY host now registers the conversation's deterministic MCP
+  alias from `reply_id`. If that identity is unavailable, a separate hash
+  domain uses `ChildID` and rotates with the child. The router translates
+  the routed child's alias back to canonical names in permission inputs
+  and tool updates. User servers matching `^ws_[0-9a-f]{8}$` select a
+  dedicated AGY process. Stored profiles remain valid across backends.
+- Owner-supervised `exec_shopper-persuader-reappoint` on Home Mac
+  (darwin/arm64, `agy 1.6.1`, disposable slot, commit
+  `6359952217c811173b3bb144f56435c8ec836127`) ran
+  `go test -race ./internal/acpshard/ -run '^TestMuxLive(Isolation|HostedLeads|AliasRecycleHandoff)$' -count=1 -v`
+  with `WS_ACP_SHARD_LIVE_AGY` and `WS_ACP_SHARD_LIVE_SLOT` set and
+  `WS_ACP_SHARD_LIVE_LEADS=1`. All three passed in 57.337s, zero skips,
+  exit 0.
+  - `TestMuxLiveHostedLeads` (15.94s) observed `ws_4e808256` and
+    `ws_63e1a743` at the expected endpoints and on inbound turns.
+    Each child saw eight canonical server names and eight tool names
+    with no alias leaked.
+  - `TestMuxLiveAliasRecycleHandoff` (37.61s) observed `ws_44e8f784`
+    on `session/new` and both `session/resume` registrations. Recycling
+    closed PID 43218 and resumed on PID 44735 with a rotated endpoint.
+    The test-local holder kept PID 46547 through client disconnect and
+    rejoin, advancing epoch 2 to 3. The session survived. Each of the
+    three turns recorded `tools/call=1 endpoint_calls=1 identify=true`,
+    eight canonical server names, four canonical tool names and no
+    child-side alias.
+  - `TestMuxLiveIsolation` (2.29s) registered distinct `ws_f12821dd` and
+    `ws_d04ff27c` aliases at the expected endpoints.
+- Non-live `acpshard` passed 37 tests both normally and under `-race`.
+  The focused `TestProfile|TestAgyShard` run passed 22 tests.
+  `go vet ./...`, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`
+  and the full-lead catalog check (31,972 of 32,000 bytes) passed.
+- Two full `wsagent -race` runs failed in disjoint tests
+  (`exec_gills-unplug-grain` and `exec_safari-pursuant-recent`, six
+  skips and two expected fixture warnings each). Neither reported a
+  data race. All five failures passed together with the 22 focused tests
+  under `-race -parallel=4` (27 passed, zero skips or warnings).
+  The first run failed `TestRouterExploreDegenerationTransportFailure`
+  and `TestClaudeMCPInitToolsRecovery`. The second failed
+  `TestWerkCompactionUsesCachedModelWindow/advisory`,
+  `TestExpiryIncarnationAbortsOnSettledCountOrMarkChange/cascade_settled_count`
+  and `TestLeadRejoinWaitsForTheFirstScan`.
+- Full independent review of `eed931270d6c..6359952217c8` returned
+  clean correctness, fit, test and performance verdicts. No code
+  changed after live verification.
+- The AGY multiplexer default remains `false`. Office PC and Home Mac
+  supervised canaries are pending after the Phase 1 merge. The ticket
+  stays open for Phase 2 and its separate verification gate.
+
 ### Phase 2: Flip `agy.acp_multiplexer` default to `true` + session-scope exclusion, i18n, and docs
 
 Depends on Phase 1's `### Result`. Manifest-only flips are runtime

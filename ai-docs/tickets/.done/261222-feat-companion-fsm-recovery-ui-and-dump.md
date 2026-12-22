@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 09e7b2d1e8097dc1
 sage-review-completeness-reviewed: 09e7b2d1e8097dc1
+completed: 2026-12-22
 ---
 
 # Companion avatar state-machine self-recovery, stage recovery UI, and frontend dump diagnostics enrichment
@@ -644,6 +645,29 @@ Rebuild the recovery core in
 Deferred to later phases: any stage-surface UI (Phase 2) and dump additions
 (Phase 3). This phase changes no dump schema and no visible UI.
 
+### Result (43f0e1109a) - 2026-12-22
+
+Implemented attachment-owned recovery with one tagged timer, 300 ms quiet
+spacing, 1/4/15/60 s delays, a six-attempt rolling ten-minute cap, and the
+15 s visibility retry. Healthy operation resets backoff after 30 s while
+retaining rolling timestamps. Manual reset clears both. Primary handoff stays
+reversible. Startup budgets follow the target across host replacements, and
+responsive bridge frames retain generation and source checks. The stage now
+backs off after frame exceptions and stops retries on teardown.
+
+Full review of 2c3f8e4533..7992e6e37a identified malformed mixer output on
+the transient strike path. Repair 43f0e1109a latches validation faults on
+the first rejection and exercises teardown inside a throwing frame.
+
+Verified the 95-bundle rebuild, package asset check, frontend verify (4,949
+TypeScript and 2,538 Node passes, three opt-in skips), 220 FSM tests, 96
+focused dashboard tests, both Go static guards, and sandbox, stage, default
+authority and memory browsers. The hidden-rail fixture now hides the rail as
+an in-flight mixer state arrives to avoid asking a paused Worker for work.
+One existing remote-chat size warning appeared during build. The sandbox
+fixture logged four non-sandbox HTTP 500/503 responses.
+All four large reviewers cleared 7992e6e37a..43f0e1109a in round two.
+
 ### Phase 2: Stage-surface recovery pill (Variant A)
 
 Implement the approved Variant A pill (6552) as node-level DOM in the stage
@@ -686,6 +710,30 @@ recovery; plus a side-by-side visual capture comparison against
 live capture at 220, 230, 231, and 240 px docked (hover controls + unread bubble shown)
 and floating mode beside the mockup's Variant A scenes.
 
+### Result (58eb92d24d) - 2026-12-22
+
+Added the localized Variant A recovery pill to the stage. It follows the
+full rail width independently of the trimmed VRM canvas, uses the short label
+at 230 px and below, and tracks the floating body in roam mode. Stage Retry
+resets only this tab. Settings keeps the existing channel and calls the same
+reset through its receiver. All eleven locale tables include the six keys.
+
+Verified the Go rebuild, wsi18n suite, six shell, CSS, embed and Settings tests,
+package assets, frontend verify (4,949 TypeScript and 2,538 Node passes, three
+opt-in skips), 96 focused dashboard tests, static guards and stage, default
+authority and recovery browsers. TestMain permits the optional screenshot
+directory. The recovery matrix passed with and without captures, including
+keyboard, tab isolation, hidden/restore, modal dimming and both lock types.
+
+Compared /private/tmp/ws-companion-261222-visual/contact-sheet-live-vs-mockup.png
+with the approved Variant A at 92bff0692a. Pill geometry, tokens and labels
+matched in docked 220/230/231/240 px and floating scenes. The required 58 px
+left clamp plus 178 px width extends 5 px past a 231 px rail. The live stage
+keeps the edge visible. Three extra out-of-suite relay and VRM overlay tests
+also failed on base 2c3f8e4533 with identical assertions, tracked as #293.
+Both lite reviews cleared b0759be5ef..58eb92d24d and requested full review
+of transition timer ownership and cleanup in the integrated candidate.
+
 ### Phase 3: Frontend dump diagnostics enrichment
 
 Enrich `companionOf()` in
@@ -724,3 +772,31 @@ absence (no `scriptText`, `etag` hex, `sessionId`, `run.recent`), a size test
 asserts the serialized companion snapshot stays `< 10 KB`, browser/route tests
 confirm the `.ws-companion` / `#rail-companion-slot` selectors resolve and the
 schema string remains `werkschaft.frontend-dump.v1`.
+
+### Result (6a1eab3982) - 2026-12-22
+
+Kept werkschaft.frontend-dump.v1 and added stage, rig, conductor and history
+to the companion snapshot. The stage counts mixer applications locally. The
+host reports legacy call activity and update queue state. lastAckAgeMs uses
+the ticker's acknowledgement request marker. A detached 16-entry history
+survives manual retry on the same attachment. The collector uses closed codes,
+redacts authored values even in legacy fields, maps ws-companion-clip/v2 to
+clip-v2, and bounds the embedded JSON below 10,000 bytes. It resolves
+.ws-companion and #rail-companion-slot. Compatibility row 69 documents T0
+in both directions with unchanged Go ZIP transport and Settings retry wire.
+
+Rebuilt 95 bundles and checked package assets and the served accessor. Go
+build, wsi18n, static guards, 16 focused Go checks, 224 state-machine tests,
+132 focused Node tests and frontend verify passed (4,953 TypeScript and
+2,543 Node passes, three opt-in skips). Eight browser-tagged checks passed.
+The real mounted-stage snapshots were 1,576 to 3,967 bytes across healthy,
+transient lock, permanent fault and both manual retries. Both selectors
+resolved. The locked snapshot held 16 entries. The build flagged the existing
+remote-chat size. Browser fixtures reported an asserted stall warning, four
+non-sandbox HTTP responses and two session iframe ResizeObserver notices.
+
+The integrated full review of 2c3f8e4533..6a1eab3982 cleared correctness, fit,
+test and performance at the large tier. All four reviewed both Phase 2
+lifecycle concerns. One minor coverage gap remains. Tests verify ordinary
+pill dismissal but do not interrupt the exit transition with suspension
+or disposal. Reviewers confirmed both paths clear the timer and listener.

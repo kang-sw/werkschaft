@@ -8,6 +8,9 @@ no-repo-context: true
 tier: small
 tier-role: whiteboard-explore
 tier-parent: explore:*
+modes:
+  - vanilla
+  - wsflow
 ---
 
 # Whiteboard Explorer

@@ -11,6 +11,136 @@ import (
 
 // --- transactional mutation core -----------------------------------------
 
+// loadDraftForMutationTx is the read half of the mutation core: ensure
+// the side table, scope-exact row read, optional exact-link check
+// (before the revision, so a foreign session learns nothing), revision
+// CAS, side read/synthesis and human-authored normalization. It runs
+// inside the caller's transaction; the draft-attachment upload calls it
+// before consuming any stream bytes so a stale or foreign-scope upload
+// fails without touching the reader.
+func loadDraftForMutationTx(ctx context.Context, tx *sql.Tx, pluginID, workspaceExtID, draftID string,
+	expectedRevision int64, expectedLink *string) (Draft, DraftSideMeta, error) {
+	if err := ensureDraftSideTx(ctx, tx); err != nil {
+		return Draft{}, DraftSideMeta{}, err
+	}
+	cur, ok, err := getDraftRowTx(ctx, tx, pluginID, workspaceExtID, draftID, nil)
+	if err != nil {
+		return Draft{}, DraftSideMeta{}, err
+	}
+	if !ok {
+		return Draft{}, DraftSideMeta{}, fmt.Errorf("%w: draft %q in scope %s/%s", ErrDraftNotFound, draftID, pluginID, workspaceExtID)
+	}
+	if expectedLink != nil && cur.AILinkedSessionKey != *expectedLink {
+		return Draft{}, DraftSideMeta{}, fmt.Errorf("%w: draft %q in scope %s/%s", ErrDraftAccessDenied, draftID, pluginID, workspaceExtID)
+	}
+	if cur.Revision != expectedRevision {
+		return Draft{}, DraftSideMeta{}, &DraftRevisionConflict{DraftID: draftID, CurrentRevision: cur.Revision, ExpectedRevision: expectedRevision}
+	}
+	side, hasSide, err := readSideTx(ctx, tx, cur.DraftID)
+	if err != nil {
+		return Draft{}, DraftSideMeta{}, err
+	}
+	if !hasSide {
+		side = synthSide(cur)
+	}
+	// Legacy/raw human rows may carry nonempty creation-time content
+	// without the HumanEdited marker (written before creation set it,
+	// or through the raw API with no side row at all). Normalize
+	// before apply so this mutation — link, tab change, or the AI
+	// proposal below — sees and persists the accurate marker instead
+	// of overwriting human content. AI-authored content
+	// (LastEditedBy="ai", e.g. a direct fill of an empty human draft)
+	// is not marked.
+	side = normalizeHumanAuthoredSide(cur, side)
+	return cur, side, nil
+}
+
+// writeDraftMutationTx is the write half of the mutation core: scope/link
+// preservation checks, normalization, blob-ownership validation, the
+// beforeCommit hook, the UPDATE whose predicate repeats revision (and
+// link, for AI commits), blob reference replacement, and the side
+// upsert. It runs inside the caller's transaction.
+func writeDraftMutationTx(ctx context.Context, tx *sql.Tx, cur Draft, side DraftSideMeta,
+	next Draft, nextSide DraftSideMeta, expectedRevision int64, expectedLink *string,
+	beforeCommit func(ctx context.Context, tx *sql.Tx) error, now string) (DraftWithSide, error) {
+	if next.DraftID != cur.DraftID || next.PluginID != cur.PluginID || next.WorkspaceExtID != cur.WorkspaceExtID {
+		return DraftWithSide{}, fmt.Errorf("%w: mutation must not move a draft across scope", ErrInvalidDraft)
+	}
+	if expectedLink != nil && next.AILinkedSessionKey != *expectedLink {
+		return DraftWithSide{}, fmt.Errorf("%w: AI mutation must not change the session link", ErrInvalidDraft)
+	}
+	next, err := normalizeDraft(next)
+	if err != nil {
+		return DraftWithSide{}, err
+	}
+	var shas []string
+	if next.BlobSHAs != nil {
+		shas, err = normalizeBlobs(next.BlobSHAs)
+		if err != nil {
+			return DraftWithSide{}, err
+		}
+		if err := requireScopeOwnedBlobsTx(ctx, tx, cur.PluginID, cur.WorkspaceExtID, shas); err != nil {
+			return DraftWithSide{}, err
+		}
+	}
+	if beforeCommit != nil {
+		if err := beforeCommit(ctx, tx); err != nil {
+			return DraftWithSide{}, err
+		}
+	}
+	query := `
+		UPDATE mail_drafts SET origin = ?, ai_linked_session_key = ?, tab_open = ?, has_notice_dot = ?,
+			reply_thread_id = ?, in_reply_to = ?, to_json = ?, cc_json = ?, bcc_json = ?,
+			subject = ?, body = ?, attachments_json = ?, pending_ai_diff_json = ?, undo_stack_json = ?,
+			revision = revision + 1, updated_at = ?
+		WHERE draft_id = ? AND plugin_id = ? AND workspace_ext_id = ? AND revision = ?`
+	args := []any{
+		next.Origin, next.AILinkedSessionKey, boolToInt(next.TabOpen), boolToInt(next.HasNoticeDot),
+		next.ReplyThreadID, next.InReplyTo, emptyDefault(next.ToJSON, "[]"), emptyDefault(next.CcJSON, "[]"),
+		emptyDefault(next.BccJSON, "[]"), next.Subject, next.Body, emptyDefault(next.AttachmentsJSON, "[]"),
+		next.PendingAIDiffJSON, emptyDefault(next.UndoStackJSON, "[]"), now,
+		cur.DraftID, cur.PluginID, cur.WorkspaceExtID, expectedRevision,
+	}
+	if expectedLink != nil {
+		query += ` AND ai_linked_session_key = ?`
+		args = append(args, *expectedLink)
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return DraftWithSide{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return DraftWithSide{}, err
+	}
+	if n != 1 {
+		return DraftWithSide{}, &DraftRevisionConflict{DraftID: cur.DraftID, CurrentRevision: cur.Revision, ExpectedRevision: expectedRevision}
+	}
+	if shas != nil {
+		if err := replaceDraftBlobsTx(ctx, tx, cur.DraftID, shas); err != nil {
+			return DraftWithSide{}, err
+		}
+		next.BlobSHAs = append([]string{}, shas...)
+	} else {
+		refs, err := draftBlobsTx(ctx, tx, cur.DraftID)
+		if err != nil {
+			return DraftWithSide{}, err
+		}
+		next.BlobSHAs = refs
+	}
+	next.Revision = expectedRevision + 1
+	next.CreatedAt = cur.CreatedAt
+	next.UpdatedAt = now
+	nextSide.UpdatedAt = now
+	if nextSide.CreatedAt == "" {
+		nextSide.CreatedAt = side.CreatedAt
+	}
+	if err := upsertSideTx(ctx, tx, nextSide); err != nil {
+		return DraftWithSide{}, err
+	}
+	return DraftWithSide{Draft: next, Side: nextSide}, nil
+}
+
 // mutateDraft runs one revision-checked mutation in a single transaction:
 // scope-exact read, optional exact-link check, revision CAS, apply, blob
 // validation, the beforeCommit hook, then the UPDATE whose predicate
@@ -36,118 +166,19 @@ func (s *Store) mutateDraft(
 	now := formatArchiveTime(s.nowUTC())
 	var out DraftWithSide
 	err := s.withTx(ctx, func(shielded context.Context, tx *sql.Tx) error {
-		if err := ensureDraftSideTx(shielded, tx); err != nil {
-			return err
-		}
-		cur, ok, err := getDraftRowTx(shielded, tx, pluginID, workspaceExtID, draftID, nil)
+		cur, side, err := loadDraftForMutationTx(shielded, tx, pluginID, workspaceExtID, draftID, expectedRevision, expectedLink)
 		if err != nil {
 			return err
 		}
-		if !ok {
-			return fmt.Errorf("%w: draft %q in scope %s/%s", ErrDraftNotFound, draftID, pluginID, workspaceExtID)
-		}
-		if expectedLink != nil && cur.AILinkedSessionKey != *expectedLink {
-			return fmt.Errorf("%w: draft %q in scope %s/%s", ErrDraftAccessDenied, draftID, pluginID, workspaceExtID)
-		}
-		if cur.Revision != expectedRevision {
-			return &DraftRevisionConflict{DraftID: draftID, CurrentRevision: cur.Revision, ExpectedRevision: expectedRevision}
-		}
-		side, hasSide, err := readSideTx(shielded, tx, cur.DraftID)
-		if err != nil {
-			return err
-		}
-		if !hasSide {
-			side = synthSide(cur)
-		}
-		// Legacy/raw human rows may carry nonempty creation-time content
-		// without the HumanEdited marker (written before creation set it,
-		// or through the raw API with no side row at all). Normalize
-		// before apply so this mutation — link, tab change, or the AI
-		// proposal below — sees and persists the accurate marker instead
-		// of overwriting human content. AI-authored content
-		// (LastEditedBy="ai", e.g. a direct fill of an empty human draft)
-		// is not marked.
-		side = normalizeHumanAuthoredSide(cur, side)
 		next, nextSide, err := apply(cur, side)
 		if err != nil {
 			return err
 		}
-		if next.DraftID != cur.DraftID || next.PluginID != cur.PluginID || next.WorkspaceExtID != cur.WorkspaceExtID {
-			return fmt.Errorf("%w: mutation must not move a draft across scope", ErrInvalidDraft)
-		}
-		if expectedLink != nil && next.AILinkedSessionKey != *expectedLink {
-			return fmt.Errorf("%w: AI mutation must not change the session link", ErrInvalidDraft)
-		}
-		next, err = normalizeDraft(next)
+		written, err := writeDraftMutationTx(shielded, tx, cur, side, next, nextSide, expectedRevision, expectedLink, beforeCommit, now)
 		if err != nil {
 			return err
 		}
-		var shas []string
-		if next.BlobSHAs != nil {
-			shas, err = normalizeBlobs(next.BlobSHAs)
-			if err != nil {
-				return err
-			}
-			if err := requireScopeOwnedBlobsTx(shielded, tx, cur.PluginID, cur.WorkspaceExtID, shas); err != nil {
-				return err
-			}
-		}
-		if beforeCommit != nil {
-			if err := beforeCommit(shielded, tx); err != nil {
-				return err
-			}
-		}
-		query := `
-			UPDATE mail_drafts SET origin = ?, ai_linked_session_key = ?, tab_open = ?, has_notice_dot = ?,
-				reply_thread_id = ?, in_reply_to = ?, to_json = ?, cc_json = ?, bcc_json = ?,
-				subject = ?, body = ?, attachments_json = ?, pending_ai_diff_json = ?, undo_stack_json = ?,
-				revision = revision + 1, updated_at = ?
-			WHERE draft_id = ? AND plugin_id = ? AND workspace_ext_id = ? AND revision = ?`
-		args := []any{
-			next.Origin, next.AILinkedSessionKey, boolToInt(next.TabOpen), boolToInt(next.HasNoticeDot),
-			next.ReplyThreadID, next.InReplyTo, emptyDefault(next.ToJSON, "[]"), emptyDefault(next.CcJSON, "[]"),
-			emptyDefault(next.BccJSON, "[]"), next.Subject, next.Body, emptyDefault(next.AttachmentsJSON, "[]"),
-			next.PendingAIDiffJSON, emptyDefault(next.UndoStackJSON, "[]"), now,
-			cur.DraftID, cur.PluginID, cur.WorkspaceExtID, expectedRevision,
-		}
-		if expectedLink != nil {
-			query += ` AND ai_linked_session_key = ?`
-			args = append(args, *expectedLink)
-		}
-		res, err := tx.ExecContext(shielded, query, args...)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			return &DraftRevisionConflict{DraftID: draftID, CurrentRevision: cur.Revision, ExpectedRevision: expectedRevision}
-		}
-		if shas != nil {
-			if err := replaceDraftBlobsTx(shielded, tx, cur.DraftID, shas); err != nil {
-				return err
-			}
-			next.BlobSHAs = append([]string{}, shas...)
-		} else {
-			refs, err := draftBlobsTx(shielded, tx, cur.DraftID)
-			if err != nil {
-				return err
-			}
-			next.BlobSHAs = refs
-		}
-		next.Revision = expectedRevision + 1
-		next.CreatedAt = cur.CreatedAt
-		next.UpdatedAt = now
-		nextSide.UpdatedAt = now
-		if nextSide.CreatedAt == "" {
-			nextSide.CreatedAt = side.CreatedAt
-		}
-		if err := upsertSideTx(shielded, tx, nextSide); err != nil {
-			return err
-		}
-		out = DraftWithSide{Draft: next, Side: nextSide}
+		out = written
 		return nil
 	})
 	if err != nil {

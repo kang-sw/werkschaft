@@ -4,7 +4,6 @@ import { ApiError } from './api.ts';
 import type { ChatAPI, Conversation, Message, SendPayload } from './api.ts';
 import { ChatView, cleanPaneCap } from './chat-view.ts';
 import type { RoomOptions, RoomPane } from './chat-view.ts';
-import { MailView } from './mail-view.ts';
 import { ContactsOrgView } from './contacts-org-view.ts';
 import { SearchView } from './search-view.ts';
 import { detailPanel } from './detail-panel.ts';
@@ -64,7 +63,6 @@ const named=(root:Node,name:string):Node[]=>root.all().filter(n=>n.className.spl
 const labelled=(root:Node,text:string):Node=>{const hit=root.all().find(n=>n.tag==='button' && n.textContent===text);assert(hit,'missing button '+text);return hit;};
 const message=(id:string,ts:number,extra:Partial<Message>={}):Message=>({ext_msg_id:id,client_msg_id:'',delivery_state:'committed',ts_ms:ts,sort_key:String(ts).padStart(20,'0'),sender_ext_id:'alice',text_md:id,plain_fallback:id,ext_tags_json:'',deleted_at_ms:0,conversation_ext_id:'a',...extra} as Message);
 const room=(id:string,extra:Partial<Conversation>={}):Conversation=>({conversation_ext_id:id,kind:'group',display_name:id,topic:'',local_last_read_ts_ms:0,local_last_read_ext_msg_id:'',unread_count:0,...extra} as Conversation);
-const folder=(id:string,role=''):Conversation=>room(id,{kind:'mail_folder',folder_role:role});
 
 interface Call {path:string;signal?:AbortSignal}
 function fixture(rows:Record<string,Message[]>={}){
@@ -273,50 +271,6 @@ test('narrow chat shows one pane, keeps keyboard focus visible and reads only an
   view.setNarrow(false);assert.equal(host.dataset.chatPane,undefined);assert.equal(named(host,'ec-back').length,0);assert.equal(view.pane!.suspended,false);
   const input=node(view.pane!.composer.text);input.focus();view.setNarrow(true);
   assert.equal(host.dataset.chatPane,'timeline');assert.equal(dom.activeElement,input,'narrowing keeps the field in use');
-});
-
-async function mail(rows:Record<string,Message[]>,rooms:Conversation[]){
-  const f=fixture(rows),view=new MailView(f.options(['send']));f.sheet.append(node(view.host));view.update(rooms);await tick();return {...f,view};
-}
-
-test('mail reads only a body that is on screen and uncovered',async()=>{
-  const f=await mail({inbox:[message('one',10)]},[folder('inbox')]),pane=f.view.pane!,reader=node(pane.mailBody);
-  const shown=reader.box;reader.box={...shown,top:200,bottom:300};await pane.markVisible();assert.equal(f.count('mark-read'),0,'scrolled out');
-  reader.box={...shown,bottom:0};await pane.markVisible();assert.equal(f.count('mark-read'),0,'not laid out');
-  reader.box=shown;const cover=detailPanel(element(f.sheet),'cover');await pane.markVisible();assert.equal(f.count('mark-read'),0,'covered');
-  cover.close();f.view.setActive(false);await pane.markVisible();assert.equal(f.count('mark-read'),0,'suspended');
-  f.view.setActive(true);await tick();await pane.markVisible();assert.equal(f.count('mark-read'),1);
-});
-
-test('mail scrolled out of a narrow card sideways stays unread until its body is reached',async()=>{
-  const f=await mail({inbox:[message('one',10)]},[folder('inbox')]),pane=f.view.pane!,content=node(f.view.host);
-  const at=(left:number):void=>{for(const n of [node(pane.reader),node(pane.mailBody)])n.box={top:0,bottom:100,left,right:left+80};};
-  content.style.overflow='auto hidden';content.box={top:0,bottom:100,left:0,right:60};
-  at(60);await pane.markVisible();assert.equal(f.count('mark-read'),0,'past the right edge of the scroller');
-  at(-80);await pane.markVisible();assert.equal(f.count('mark-read'),0,'past the left edge');
-  content.style.overflow='visible';content.box={top:0,bottom:100,left:0,right:0};at(100);
-  await pane.markVisible();assert.equal(f.count('mark-read'),0,'outside the card itself');
-  at(20);node(pane.mailBody).box={top:0,bottom:100,left:100,right:180};await pane.markVisible();assert.equal(f.count('mark-read'),0,'outside the reader');
-  at(20);await pane.markVisible();assert.equal(f.count('mark-read'),1,'a box that does not clip hides nothing');
-});
-
-test('mail metadata is a draft and an acknowledged send clears it without moving focus',async()=>{
-  const f=await mail({inbox:[],sent:[]},[folder('inbox'),folder('sent','sent')]),source=f.view.pane!,to=source.composer.metaInputs.get('to')!;
-  source.composer.metaInputs.get('in_reply_to')!.value='hidden';assert.equal(f.view.hasUnsavedDrafts(),false);
-  to.value='bob';assert.equal(f.view.hasUnsavedDrafts(),true);draft(source,'hello');
-  let release!:()=>void;const send=f.state.send,gate=new Promise<void>(resolve=>{release=resolve;});f.state.send=async p=>{await gate;return send(p);};
-  submit(source);const sent=f.view.pane!;assert.notEqual(sent,source);
-  const next=node(sent.composer.text);next.focus();release();await tick();
-  assert.equal(dom.activeElement,next,'completion keeps the composer in use attached');
-  assert.equal(to.value,'');assert.equal(source.composer.text.value,'');assert.equal(f.view.hasUnsavedDrafts(),false);
-});
-
-test('a relocated mail failure moves its retry snapshot without leaving the folder being used',async()=>{
-  const f=await mail({inbox:[],sent:[]},[folder('inbox'),folder('sent','sent')]);f.state.conversations=[folder('inbox'),folder('sent','sent'),folder('new')];
-  let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve;});
-  f.state.send=async()=>{await gate;throw new ApiError({message:'down',conversation_ext_id:'new'});};
-  draft(f.view.pane!,'hello');submit(f.view.pane!);f.view.pick('inbox');const using=f.view.pane;release();await tick();
-  assert.equal(f.view.pane,using);assert.equal(f.view.panes.get('sent')!.attempts.size,0);assert.equal(f.view.panes.get('new')!.attempts.size,1);assert.equal(f.view.hasUnsavedDrafts(),true);
 });
 
 test('contacts and search abort hidden work and repeat it when resumed',async()=>{

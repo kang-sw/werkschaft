@@ -730,3 +730,401 @@ func TestMuxRawRingSkipBytePreservation(t *testing.T) {
 		t.Fatalf("raw notification bytes were unexpectedly HTML-escaped: %s", routes[0].line)
 	}
 }
+
+// Independently computed pins: "ws_" + hex(SHA-256("ws-acp-mcp-alias-v1:"+replyID)[:4]).
+const (
+	testAliasReplyPin   = "ws_a28f1e5d" // reply-6574-pin
+	testAliasReplyAlpha = "ws_d2660752" // reply-alpha
+	testAliasReplyBeta  = "ws_95ba35af" // reply-beta
+)
+
+// seedAliasForTest mirrors the only production seeding site (Host.Start):
+// ensureChild creates state, then the derived alias is stored on it.
+func seedAliasForTest(t *testing.T, r *router, child, alias string) {
+	t.Helper()
+	r.ensureChild(child).mcpAlias = alias
+}
+
+func nestedObjectForTest(t *testing.T, obj map[string]any, field string) map[string]any {
+	t.Helper()
+	v, ok := obj[field].(map[string]any)
+	if !ok {
+		t.Fatalf("field %q = %#v, want object (in %v)", field, obj[field], obj)
+	}
+	return v
+}
+
+func serverNameForTest(t *testing.T, blob map[string]any) string {
+	t.Helper()
+	v, ok := blob["ServerName"].(string)
+	if !ok {
+		t.Fatalf("ServerName = %#v, want string (in %v)", blob["ServerName"], blob)
+	}
+	return v
+}
+
+// mcpServerNamesForTest returns each mcpServers entry's name in order,
+// using sentinels for entries without a string name.
+func mcpServerNamesForTest(t *testing.T, line []byte) []string {
+	t.Helper()
+	var decoded struct {
+		Params struct {
+			MCPServers []json.RawMessage `json:"mcpServers"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(line, &decoded); err != nil {
+		t.Fatalf("invalid json %q: %v", string(line), err)
+	}
+	names := make([]string, 0, len(decoded.Params.MCPServers))
+	for _, entry := range decoded.Params.MCPServers {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(entry, &obj); err != nil || obj == nil {
+			names = append(names, "<non-object>")
+			continue
+		}
+		var name string
+		if raw, ok := obj["name"]; !ok || json.Unmarshal(raw, &name) != nil {
+			names = append(names, "<no-name>")
+			continue
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+func assertMCPServerNames(t *testing.T, line []byte, want []string) {
+	t.Helper()
+	got := mcpServerNamesForTest(t, line)
+	if len(got) != len(want) {
+		t.Fatalf("mcpServers names = %v, want %v (line %s)", got, want, line)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("mcpServers names = %v, want %v (line %s)", got, want, line)
+		}
+	}
+}
+
+// replyHostRequestForTest answers a muxed host request by its mux id and
+// returns the single routed reply line.
+func replyHostRequestForTest(t *testing.T, r *router, hostLine []byte, result any) []route {
+	t.Helper()
+	muxID := mustUnmarshalMap(t, hostLine)["id"]
+	routes, err := r.fromHost(mustMarshalJSON(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      muxID,
+		"result":  result,
+	}))
+	if err != nil {
+		t.Fatalf("host reply failed: %v", err)
+	}
+	return routes
+}
+
+// TestMuxAliasEnsureChildPathsPreserveSeededAlias drives every router-internal
+// ensureChild path (fresh initialize, pending-initialize waiter, cached
+// initialize, generic request, child notification) for a child whose alias
+// was seeded Host.Start-style, and proves the alias survives each path by
+// observing outbound session/new rewriting and inbound notification
+// rewriting afterwards.
+func TestMuxAliasEnsureChildPathsPreserveSeededAlias(t *testing.T) {
+	r := &router{}
+	initLine := func(id string) []byte {
+		return []byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"method":"initialize","params":{"protocolVersion":1}}`, id))
+	}
+
+	// Fresh initialize path for c-fresh, pending-waiter path for c-pending.
+	seedAliasForTest(t, r, "c-fresh", testAliasReplyPin)
+	routes, err := r.fromChild("c-fresh", initLine("i-fresh"))
+	if err != nil {
+		t.Fatalf("c-fresh initialize: %v", err)
+	}
+	hostInit := assertSingleHostRoute(t, routes)
+
+	seedAliasForTest(t, r, "c-pending", testAliasReplyAlpha)
+	routes, err = r.fromChild("c-pending", initLine("i-pending"))
+	if err != nil || len(routes) != 0 {
+		t.Fatalf("c-pending initialize = (%+v, %v), want coalesced waiter", routes, err)
+	}
+
+	replies, err := r.fromHost(mustMarshalJSON(t, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      hostInit["id"],
+		"result":  map[string]any{"protocolVersion": 1},
+	}))
+	if err != nil || len(replies) != 2 {
+		t.Fatalf("init replies = (%+v, %v), want 2", replies, err)
+	}
+
+	// Cached initialize path for c-cached and c-notify.
+	seedAliasForTest(t, r, "c-cached", testAliasReplyBeta)
+	routes, err = r.fromChild("c-cached", initLine("i-cached"))
+	if err != nil {
+		t.Fatalf("c-cached initialize: %v", err)
+	}
+	assertSingleChildRoute(t, routes, "c-cached")
+
+	seedAliasForTest(t, r, "c-notify", testAliasReplyPin)
+	routes, err = r.fromChild("c-notify", initLine("i-notify"))
+	if err != nil {
+		t.Fatalf("c-notify initialize: %v", err)
+	}
+	assertSingleChildRoute(t, routes, "c-notify")
+
+	children := []struct{ child, alias string }{
+		{"c-fresh", testAliasReplyPin},
+		{"c-pending", testAliasReplyAlpha},
+		{"c-cached", testAliasReplyBeta},
+		{"c-notify", testAliasReplyPin},
+	}
+	// Generic request path (session/new) for every child: outbound rewrite
+	// must still use the seeded alias.
+	for _, tc := range children {
+		wire := fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"method":"session/new","params":{"cwd":"/w","mcpServers":[{"name":"ws","url":"http://127.0.0.1/mcp","timeoutMs":9007199254740993},{"name":"user-mcp"}]}}`, "n-"+tc.child)
+		routes, err := r.fromChild(tc.child, []byte(wire))
+		if err != nil {
+			t.Fatalf("%s session/new: %v", tc.child, err)
+		}
+		assertSingleHostRoute(t, routes)
+		assertMCPServerNames(t, routes[0].line, []string{tc.alias, "user-mcp"})
+		if !bytes.Contains(routes[0].line, []byte("9007199254740993")) {
+			t.Fatalf("%s session/new lost numeric precision: %s", tc.child, routes[0].line)
+		}
+		sid := "s-" + tc.child
+		reply := replyHostRequestForTest(t, r, routes[0].line, map[string]any{"sessionId": sid})
+		assertSingleChildRoute(t, reply, tc.child)
+	}
+
+	// Child notification path for c-fresh and c-notify.
+	for _, tc := range []struct{ child, alias string }{children[0], children[3]} {
+		wire := fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":%q}}`, "s-"+tc.child)
+		routes, err := r.fromChild(tc.child, []byte(wire))
+		if err != nil {
+			t.Fatalf("%s notification: %v", tc.child, err)
+		}
+		assertSingleHostRoute(t, routes)
+	}
+
+	// Inbound probe for every child proves the alias survived whichever
+	// ensureChild paths that child exercised above.
+	for _, tc := range children {
+		wire := fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":"tool_call","name":"mcp_%s_fs_read","args":{"ServerName":%q,"big":9007199254740993,"nested":{"ServerName":%q}},"rawInput":{"ServerName":%q}}}}`, "s-"+tc.child, tc.alias, tc.alias, tc.alias, tc.alias)
+		routes, err := r.fromHost([]byte(wire))
+		if err != nil {
+			t.Fatalf("%s inbound update: %v", tc.child, err)
+		}
+		msg := assertSingleChildRoute(t, routes, tc.child)
+		update := nestedObjectForTest(t, nestedObjectForTest(t, msg, "params"), "update")
+		if got := update["name"]; got != "mcp_ws_fs_read" {
+			t.Fatalf("%s update.name = %#v, want mcp_ws_fs_read", tc.child, got)
+		}
+		args := nestedObjectForTest(t, update, "args")
+		if got := serverNameForTest(t, args); got != "ws" {
+			t.Fatalf("%s args.ServerName = %q, want ws", tc.child, got)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, args, "nested")); got != tc.alias {
+			t.Fatalf("%s nested.ServerName = %q, want untouched %s", tc.child, got, tc.alias)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, update, "rawInput")); got != "ws" {
+			t.Fatalf("%s rawInput.ServerName = %q, want ws", tc.child, got)
+		}
+		if !bytes.Contains(routes[0].line, []byte("9007199254740993")) {
+			t.Fatalf("%s inbound update lost numeric precision: %s", tc.child, routes[0].line)
+		}
+	}
+}
+
+// TestMuxAliasInboundExactOnlyPermissionAndNotification pins (6582): only
+// the routed child's exact alias is rewritten in permission toolCall
+// args/rawInput and in session/update args/rawInput and tool names.
+// Sibling aliases, near-misses, escaped spellings, non-tool payloads and
+// non-session/update notifications must behave exactly as committed.
+func TestMuxAliasInboundExactOnlyPermissionAndNotification(t *testing.T) {
+	r := &router{}
+	seedAliasForTest(t, r, "c1", testAliasReplyPin)
+	openSessionForTest(t, r, "c1", "i1", "n1", "s1")
+	seedAliasForTest(t, r, "c2", testAliasReplyAlpha)
+	openSessionForTest(t, r, "c2", "i2", "n2", "s2")
+
+	permToolCall := func(t *testing.T, routes []route, wantChild string) map[string]any {
+		t.Helper()
+		msg := assertSingleChildRoute(t, routes, wantChild)
+		return nestedObjectForTest(t, nestedObjectForTest(t, msg, "params"), "toolCall")
+	}
+
+	t.Run("permission_exact_alias_both_blobs_nested_untouched", func(t *testing.T) {
+		wire := `{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t1","name":"call_mcp_tool","args":{"ServerName":"ws_a28f1e5d","ToolName":"identify","big":9007199254740993,"nested":{"ServerName":"ws_a28f1e5d"}},"rawInput":{"ServerName":"ws_a28f1e5d"}}}}`
+		routes, err := r.fromHost([]byte(wire))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tc := permToolCall(t, routes, "c1")
+		args := nestedObjectForTest(t, tc, "args")
+		if got := serverNameForTest(t, args); got != "ws" {
+			t.Fatalf("args.ServerName = %q, want ws", got)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, args, "nested")); got != testAliasReplyPin {
+			t.Fatalf("nested.ServerName = %q, want untouched %s", got, testAliasReplyPin)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, tc, "rawInput")); got != "ws" {
+			t.Fatalf("rawInput.ServerName = %q, want ws", got)
+		}
+		if !bytes.Contains(routes[0].line, []byte("9007199254740993")) {
+			t.Fatalf("permission lost numeric precision: %s", routes[0].line)
+		}
+	})
+
+	t.Run("permission_sibling_and_near_miss_untouched", func(t *testing.T) {
+		wire := `{"jsonrpc":"2.0","id":"p2","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"args":{"ServerName":"ws_d2660752"},"rawInput":{"ServerName":"ws_a28f1e5d2"}}}}`
+		routes, err := r.fromHost([]byte(wire))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tc := permToolCall(t, routes, "c1")
+		if got := serverNameForTest(t, nestedObjectForTest(t, tc, "args")); got != testAliasReplyAlpha {
+			t.Fatalf("args.ServerName = %q, want untouched sibling %s", got, testAliasReplyAlpha)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, tc, "rawInput")); got != "ws_a28f1e5d2" {
+			t.Fatalf("rawInput.ServerName = %q, want untouched near-miss", got)
+		}
+	})
+
+	t.Run("permission_sibling_session_uses_own_alias_only", func(t *testing.T) {
+		wire := `{"jsonrpc":"2.0","id":"p3","method":"session/request_permission","params":{"sessionId":"s2","toolCall":{"args":{"ServerName":"ws_a28f1e5d"},"rawInput":{"ServerName":"ws_d2660752"}}}}`
+		routes, err := r.fromHost([]byte(wire))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tc := permToolCall(t, routes, "c2")
+		if got := serverNameForTest(t, nestedObjectForTest(t, tc, "args")); got != testAliasReplyPin {
+			t.Fatalf("args.ServerName = %q, want untouched sibling %s", got, testAliasReplyPin)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, tc, "rawInput")); got != "ws" {
+			t.Fatalf("rawInput.ServerName = %q, want ws", got)
+		}
+	})
+
+	t.Run("permission_escaped_alias_spelling", func(t *testing.T) {
+		wire := `{"jsonrpc":"2.0","id":"p4","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"args":{"ServerName":"ws\u005fa28f1e5d"},"rawInput":{"ServerName":"\u0077s_a28f1e5d"}}}}`
+		routes, err := r.fromHost([]byte(wire))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tc := permToolCall(t, routes, "c1")
+		if got := serverNameForTest(t, nestedObjectForTest(t, tc, "args")); got != "ws" {
+			t.Fatalf("args.ServerName = %q, want ws (escaped alias)", got)
+		}
+		if got := serverNameForTest(t, nestedObjectForTest(t, tc, "rawInput")); got != "ws" {
+			t.Fatalf("rawInput.ServerName = %q, want ws (escaped alias)", got)
+		}
+	})
+
+	type notifCase struct {
+		name          string
+		wire          string
+		wantChild     string
+		wantIdentical bool
+		wantName      string
+		wantTitle     string
+		wantArgs      string
+		wantRaw       string
+	}
+	cases := []notifCase{
+		{
+			name:      "update_tool_call_name_and_blobs_exact",
+			wire:      `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","name":"mcp_ws_a28f1e5d_fs_read","title":"Display Title","status":"in_progress","args":{"ServerName":"ws_a28f1e5d","big":9007199254740993,"nested":{"ServerName":"ws_a28f1e5d"}},"rawInput":{"ServerName":"ws_a28f1e5d"}}}}`,
+			wantChild: "c1", wantName: "mcp_ws_fs_read", wantTitle: "Display Title", wantArgs: "ws", wantRaw: "ws",
+		},
+		{
+			name:      "update_title_fallback_when_no_name",
+			wire:      `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","title":"mcp_ws_a28f1e5d_fs_read","args":{"ServerName":"ws_a28f1e5d"}}}}`,
+			wantChild: "c1", wantTitle: "mcp_ws_fs_read", wantArgs: "ws",
+		},
+		{
+			name:      "update_title_fallback_when_name_empty",
+			wire:      `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","name":"","title":"mcp_ws_a28f1e5d_fs_read","rawInput":{"ServerName":"ws_a28f1e5d"}}}}`,
+			wantChild: "c1", wantTitle: "mcp_ws_fs_read", wantRaw: "ws",
+		},
+		{
+			name:      "update_no_discriminator_still_rewrites",
+			wire:      `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"name":"mcp_ws_a28f1e5d_fs_read","args":{"ServerName":"ws_a28f1e5d"},"rawInput":{"ServerName":"ws_d2660752"}}}}`,
+			wantChild: "c1", wantName: "mcp_ws_fs_read", wantArgs: "ws", wantRaw: testAliasReplyAlpha,
+		},
+		{
+			name:          "update_sibling_alias_byte_identical",
+			wire:          `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","name":"mcp_ws_d2660752_fs_read","args":{"ServerName":"ws_d2660752"}}}}`,
+			wantChild:     "c1",
+			wantIdentical: true,
+		},
+		{
+			name:          "update_near_miss_byte_identical",
+			wire:          `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","name":"mcp_ws_a28f1e5_fs_read","args":{"ServerName":"ws_a28f1e5d2"}}}}`,
+			wantChild:     "c1",
+			wantIdentical: true,
+		},
+		{
+			name:      "update_escaped_alias_spellings",
+			wire:      `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","name":"mcp\u005fws\u005fa28f1e5d\u005ffs_read","args":{"ServerName":"ws\u005fa28f1e5d"},"rawInput":{"ServerName":"\u0077s_a28f1e5d"}}}}`,
+			wantChild: "c1", wantName: "mcp_ws_fs_read", wantArgs: "ws", wantRaw: "ws",
+		},
+		{
+			name:          "update_non_tool_kind_with_alias_byte_identical",
+			wire:          `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"see ws_a28f1e5d"},"args":{"ServerName":"ws_a28f1e5d"}}}}`,
+			wantChild:     "c1",
+			wantIdentical: true,
+		},
+		{
+			name:          "non_update_notification_with_alias_byte_identical",
+			wire:          `{"jsonrpc":"2.0","method":"custom/notify","params":{"sessionId":"s1","update":{"args":{"ServerName":"ws_a28f1e5d"}},"text":"ws_a28f1e5d"}}`,
+			wantChild:     "c1",
+			wantIdentical: true,
+		},
+		{
+			name:      "update_sibling_session_own_alias",
+			wire:      `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s2","update":{"sessionUpdate":"tool_call","name":"mcp_ws_d2660752_fs_read","args":{"ServerName":"ws_a28f1e5d"},"rawInput":{"ServerName":"ws_d2660752"}}}}`,
+			wantChild: "c2", wantName: "mcp_ws_fs_read", wantArgs: testAliasReplyPin, wantRaw: "ws",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			routes, err := r.fromHost([]byte(tc.wire))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(routes) != 1 || routes[0].child != tc.wantChild {
+				t.Fatalf("routes = %+v, want single route to %q", routes, tc.wantChild)
+			}
+			if tc.wantIdentical {
+				if !bytes.Equal(routes[0].line, []byte(tc.wire)) {
+					t.Fatalf("line altered:\n got: %s\nwant: %s", routes[0].line, tc.wire)
+				}
+				return
+			}
+			msg := mustUnmarshalMap(t, routes[0].line)
+			update := nestedObjectForTest(t, nestedObjectForTest(t, msg, "params"), "update")
+			if tc.wantName != "" {
+				if got := update["name"]; got != tc.wantName {
+					t.Fatalf("update.name = %#v, want %q", got, tc.wantName)
+				}
+			}
+			if tc.wantTitle != "" {
+				if got := update["title"]; got != tc.wantTitle {
+					t.Fatalf("update.title = %#v, want %q", got, tc.wantTitle)
+				}
+			}
+			if tc.wantArgs != "" {
+				if got := serverNameForTest(t, nestedObjectForTest(t, update, "args")); got != tc.wantArgs {
+					t.Fatalf("args.ServerName = %q, want %q", got, tc.wantArgs)
+				}
+			}
+			if tc.wantRaw != "" {
+				if got := serverNameForTest(t, nestedObjectForTest(t, update, "rawInput")); got != tc.wantRaw {
+					t.Fatalf("rawInput.ServerName = %q, want %q", got, tc.wantRaw)
+				}
+			}
+			if !bytes.Contains(routes[0].line, []byte("9007199254740993")) && tc.name == "update_tool_call_name_and_blobs_exact" {
+				t.Fatalf("update lost numeric precision: %s", routes[0].line)
+			}
+		})
+	}
+}

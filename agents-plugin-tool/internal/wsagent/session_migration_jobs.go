@@ -761,7 +761,9 @@ func (r *Runner) AdmitSessionMigration(ctx context.Context, req wsdashboard.Sess
 
 func (r *Runner) mintMigrationDestination(canonicalRoot string) (string, string, error) {
 	for attempt := 0; attempt < 16; attempt++ {
-		key, err := r.opts.LeadKeys.MintLead(canonicalRoot)
+		// A migration destination lead runs at its canonical root: no
+		// distinct launch cwd exists to record (empty is fail-open).
+		key, err := mintLeadWithLaunchCwd(r.opts.LeadKeys, canonicalRoot, "")
 		if err != nil {
 			return "", "", fmt.Errorf("mint the lead session key: %w", err)
 		}

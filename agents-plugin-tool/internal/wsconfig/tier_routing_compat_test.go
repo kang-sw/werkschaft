@@ -237,12 +237,14 @@ func TestProjectDanglingLegacyGroupBundleIsolation(t *testing.T) {
 
 // Adding a packaged role must not make previously valid stored bundles unreadable.
 func TestLegacyBundleNamedAfterNewRole(t *testing.T) {
-	for _, role := range []string{"playbook-web-research", "ops-runner", "prose-writer"} {
+	for _, role := range []string{"playbook-web-research", "ops-runner", "prose-writer", fileEditorTierRole} {
 		parent := ""
 		if role == "ops-runner" {
 			parent = "ops:*"
 		} else if role == "prose-writer" {
 			parent = "design:*"
+		} else if role == fileEditorTierRole {
+			parent = "implement:*"
 		}
 		roles := []TierRole{{Name: role, Parent: parent, Size: "small"}}
 		for shape, bundle := range legacyBundleShapes {
@@ -295,92 +297,125 @@ func TestLegacyBundleNamedAfterNewRole(t *testing.T) {
 	}
 }
 
-// A bundle, a user node or a legacy alias could already use the executor's
-// name. Model old and new readers by varying only the packaged role inventory.
+// A bundle, a user node or a legacy alias could already use the after-bundle
+// role's name. Model old and new readers by varying only the packaged role
+// inventory. Parameterized over the single-slot executor and the
+// multi-slot file-editor; every pre-existing executor case is retained
+// verbatim (same stored raws, inventories, and tokens).
 func TestWhiteboardExecutorPreservesStoredRoutes(t *testing.T) {
-	const name = "whiteboard-executor"
-	roles := []TierRole{{Name: name, Parent: "@lead.medium", Size: "medium"}}
-	for label, raw := range map[string]string{
-		"bundle":       `{"bundles":{"whiteboard-executor":` + legacyBundleShapes["single"] + `},"nodes":{"mine":{"*":"whiteboard-executor:*"}}}`,
-		"sized bundle": `{"bundles":{"whiteboard-executor":` + legacyBundleShapes["sized"] + `},"nodes":{"mine":{"*":"whiteboard-executor:*"}}}`,
-		"partial node": `{"nodes":{"whiteboard-executor":{"small":"pi.large"},"mine":{"*":"whiteboard-executor:*"}}}`,
+	for _, tc := range []struct {
+		name       string
+		parent     string
+		size       string
+		singleSlot bool
+	}{
+		{"whiteboard-executor", "@lead.medium", "medium", true},
+		{fileEditorTierRole, "implement:*", "small", false},
 	} {
-		t.Run(label, func(t *testing.T) {
-			aliases := map[string]string{name + ":large": "pi.small"}
-			routing := mustRouting(t, raw)
-			old := NewTierGraph(nil, routing, aliases, testHarnesses)
-			for _, inventory := range [][]TierRole{roles, nil, roles} {
-				encoded, err := json.Marshal(routing)
-				if err != nil {
-					t.Fatal(err)
-				}
-				routing = mustRouting(t, string(encoded))
-				g := NewTierGraph(inventory, routing, aliases, testHarnesses)
-				if err := g.Err(); err != nil {
-					t.Fatal(err)
-				}
-				for _, token := range []string{name + ":small", name + ":medium", name + ":large", "mine:medium"} {
-					want, err := old.Resolve(token, "codex", "claude")
-					if err != nil {
-						t.Fatal(err)
-					}
-					got, err := g.Resolve(token, "codex", "claude")
-					// Single-slot (6181): a packaged executor ignores the legacy
-					// per-size selector and falls through; the pre-role user node
-					// (nil inventory) keeps it. Stored text is unchanged either way.
-					if label == "partial node" && token == name+":small" && inventory != nil {
-						if err != nil || got.Harness != "codex" || got.Size != "small" || got.Bundle != "" || !got.CallerFallthrough {
-							t.Errorf("%s packaged resolved to %+v, %v, want caller fallthrough", token, got, err)
+		t.Run(tc.name, func(t *testing.T) {
+			name := tc.name
+			roles := []TierRole{{Name: name, Parent: tc.parent, Size: tc.size}}
+			for label, raw := range map[string]string{
+				"bundle":       `{"bundles":{"` + name + `":` + legacyBundleShapes["single"] + `},"nodes":{"mine":{"*":"` + name + `:*"}}}`,
+				"sized bundle": `{"bundles":{"` + name + `":` + legacyBundleShapes["sized"] + `},"nodes":{"mine":{"*":"` + name + `:*"}}}`,
+				"partial node": `{"nodes":{"` + name + `":{"small":"pi.large"},"mine":{"*":"` + name + `:*"}}}`,
+			} {
+				t.Run(label, func(t *testing.T) {
+					aliases := map[string]string{name + ":large": "pi.small"}
+					routing := mustRouting(t, raw)
+					old := NewTierGraph(nil, routing, aliases, testHarnesses)
+					for _, inventory := range [][]TierRole{roles, nil, roles} {
+						encoded, err := json.Marshal(routing)
+						if err != nil {
+							t.Fatal(err)
 						}
-						continue
+						routing = mustRouting(t, string(encoded))
+						g := NewTierGraph(inventory, routing, aliases, testHarnesses)
+						if err := g.Err(); err != nil {
+							t.Fatal(err)
+						}
+						for _, token := range []string{name + ":small", name + ":medium", name + ":large", "mine:medium"} {
+							want, err := old.Resolve(token, "codex", "claude")
+							if err != nil {
+								t.Fatal(err)
+							}
+							got, err := g.Resolve(token, "codex", "claude")
+							// Single-slot (6181): a packaged executor ignores the legacy
+							// per-size selector and falls through; the pre-role user node
+							// (nil inventory) keeps it. Stored text is unchanged either way.
+							// The multi-slot file-editor keeps the per-size selector
+							// in both readers, so it shares the old reader's trace.
+							if tc.singleSlot && label == "partial node" && token == name+":small" && inventory != nil {
+								if err != nil || got.Harness != "codex" || got.Size != "small" || got.Bundle != "" || !got.CallerFallthrough {
+									t.Errorf("%s packaged resolved to %+v, %v, want caller fallthrough", token, got, err)
+								}
+								continue
+							}
+							if err != nil || got.Trace() != want.Trace() || got.Bundle != want.Bundle || got.Model != want.Model || got.Harness != want.Harness || got.Size != want.Size {
+								t.Errorf("%s resolved to %+v, %v, want %+v", token, got, err, want)
+							}
+						}
 					}
-					if err != nil || got.Trace() != want.Trace() || got.Bundle != want.Bundle || got.Model != want.Model || got.Harness != want.Harness || got.Size != want.Size {
-						t.Errorf("%s resolved to %+v, %v, want %+v", token, got, err, want)
-					}
-				}
+				})
 			}
 		})
 	}
 }
 
 func TestWhiteboardExecutorProjectPointers(t *testing.T) {
-	roles := []TierRole{{Name: "whiteboard-executor", Parent: "@lead.medium", Size: "medium"}}
-	for _, raw := range []string{
-		`{"nodes":{"mine":{"*":"whiteboard-executor:medium"}}}`,
-		`{"nodes":{"mine":{"*":"whiteboard-executor:*"}}}`,
-		`{"bare":{"medium":"whiteboard-executor:medium"}}`,
+	// Parameterized over the single-slot executor (@lead.medium fallback)
+	// and the multi-slot file-editor (implement:small fallback); every
+	// pre-existing executor pointer shape is retained for both roles.
+	for _, tc := range []struct {
+		name     string
+		parent   string
+		size     string
+		guidance string
+	}{
+		{"whiteboard-executor", "@lead.medium", "medium", "@lead.medium"},
+		{fileEditorTierRole, "implement:*", "small", "implement:small"},
 	} {
-		t.Run(raw, func(t *testing.T) {
-			opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
-			routing := mustRouting(t, raw)
-			check := func(prior string) error {
-				cfg := Config{StructuredOverrides: map[string]json.RawMessage{ItemAgentTierRouting: json.RawMessage(prior)}}
-				return CheckProjectTierRoutingWrite(opts, routing, roles, testHarnesses, cfg)
-			}
-			for _, prior := range []string{"{}", `{"nodes":{"whiteboard-executor":{},"mine":{"*":"whiteboard-executor:medium"}}}`} {
-				if err := check(prior); err == nil || !strings.Contains(err.Error(), "@lead.medium") {
-					t.Fatalf("missing target accepted or no guidance, prior %s, err %v", prior, err)
-				}
-			}
-			if routing.Nodes == nil {
-				routing.Nodes = map[string]map[string]string{}
-			}
-			routing.Nodes["unrelated"] = map[string]string{"*": "pi.*"}
-			if err := check(raw); err != nil {
-				t.Fatalf("unrelated edit with dangling reference: %v", err)
-			}
-			token := "mine:medium"
-			if len(routing.Bare) != 0 {
-				token = "medium"
-			}
-			g := NewProjectTierGraph(roles, routing, TierRouting{}, nil, testHarnesses, nil)
-			if _, err := g.Resolve(token, "codex", "claude"); err == nil || !strings.Contains(err.Error(), "whiteboard-executor") {
-				t.Fatalf("dangling %s redirected to the packaged role: %v", token, err)
-			}
-			global := mustRouting(t, `{"bundles":{"whiteboard-executor":`+legacyBundleShapes["single"]+`}}`)
-			g = NewProjectTierGraph(roles, routing, global, nil, testHarnesses, nil)
-			if got := mustResolve(t, g, token, "codex"); got.Bundle != "whiteboard-executor" {
-				t.Fatalf("inherited bundle lost: %+v", got)
+		t.Run(tc.name, func(t *testing.T) {
+			name := tc.name
+			roles := []TierRole{{Name: name, Parent: tc.parent, Size: tc.size}}
+			for _, raw := range []string{
+				`{"nodes":{"mine":{"*":"` + name + `:` + tc.size + `"}}}`,
+				`{"nodes":{"mine":{"*":"` + name + `:*"}}}`,
+				`{"bare":{"` + tc.size + `":"` + name + `:` + tc.size + `"}}`,
+			} {
+				t.Run(raw, func(t *testing.T) {
+					opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+					routing := mustRouting(t, raw)
+					check := func(prior string) error {
+						cfg := Config{StructuredOverrides: map[string]json.RawMessage{ItemAgentTierRouting: json.RawMessage(prior)}}
+						return CheckProjectTierRoutingWrite(opts, routing, roles, testHarnesses, cfg)
+					}
+					for _, prior := range []string{"{}", `{"nodes":{"` + name + `":{},"mine":{"*":"` + name + `:` + tc.size + `"}}}`} {
+						if err := check(prior); err == nil || !strings.Contains(err.Error(), tc.guidance) {
+							t.Fatalf("missing target accepted or no guidance, prior %s, err %v", prior, err)
+						}
+					}
+					if routing.Nodes == nil {
+						routing.Nodes = map[string]map[string]string{}
+					}
+					routing.Nodes["unrelated"] = map[string]string{"*": "pi.*"}
+					if err := check(raw); err != nil {
+						t.Fatalf("unrelated edit with dangling reference: %v", err)
+					}
+					token := "mine:" + tc.size
+					if len(routing.Bare) != 0 {
+						token = tc.size
+					}
+					g := NewProjectTierGraph(roles, routing, TierRouting{}, nil, testHarnesses, nil)
+					if _, err := g.Resolve(token, "codex", "claude"); err == nil || !strings.Contains(err.Error(), name) {
+						t.Fatalf("dangling %s redirected to the packaged role: %v", token, err)
+					}
+					global := mustRouting(t, `{"bundles":{"`+name+`":`+legacyBundleShapes["single"]+`}}`)
+					g = NewProjectTierGraph(roles, routing, global, nil, testHarnesses, nil)
+					if got := mustResolve(t, g, token, "codex"); got.Bundle != name {
+						t.Fatalf("inherited bundle lost: %+v", got)
+					}
+				})
 			}
 		})
 	}

@@ -207,7 +207,7 @@ func (s *Server) renderWorkflowManualParts(args map[string]any, includeSessionSt
 	// FRESH-with-root historically returns no callable index. CONTINUE and
 	// hosted launches retain their authority-filtered static catalog.
 	if !minted {
-		entry := sessionEntry{root: rec.Root, scope: toolRole(rec.Scope), parent: rec.Parent}
+		entry := sessionEntry{root: rec.Root, scope: toolRole(rec.Scope), parent: rec.Parent, cwd: rec.HarnessCwd}
 		enabled := s.codeModeEnabledForKey(key)
 		if enabled {
 			if resolved, found := s.lookupSession(key); found {

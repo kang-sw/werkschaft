@@ -172,11 +172,15 @@ type Server struct {
 	execCutover        string
 	nativeReadsRemoved bool
 	fileWrites         *FileWriteSession
-	webFetchOpts       wsweb.Options
-	webResearch        WebResearchHost
-	rationaleRunner    wsgit.Runner
-	recordExecLaunch   func(context.Context, execjob.ModelLaunch) (bool, error)
-	approvalStrategy   func() string
+	// connectionCwd is the daemon-accepted /mcp hello cwd of this
+	// connection (ServerOptions.ConnectionCwd): a launch fact, never a
+	// tool argument. Empty means unknown (split-base guard fails open).
+	connectionCwd    string
+	webFetchOpts     wsweb.Options
+	webResearch      WebResearchHost
+	rationaleRunner  wsgit.Runner
+	recordExecLaunch func(context.Context, execjob.ModelLaunch) (bool, error)
+	approvalStrategy func() string
 	// agentBackendSource exposes the daemon's registered backend descriptors
 	// independently of the agent host, so token-forwarding workers resolve their
 	// harness descriptor without receiving a lead runner handle.
@@ -263,6 +267,12 @@ type response struct {
 	ID      json.RawMessage `json:"id,omitempty"`
 	Result  any             `json:"result,omitempty"`
 	Error   *rpcError       `json:"error,omitempty"`
+
+	// splitBaseRefusal is the exact split-base refusal text when this
+	// response is that refusal (split_base.go). Unexported, so it never
+	// reaches the wire; in-process readers (the ws/do formatting layer)
+	// use it to surface the refusal verbatim. Empty on every other reply.
+	splitBaseRefusal string
 }
 
 type rpcError struct {

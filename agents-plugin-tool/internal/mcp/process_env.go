@@ -215,7 +215,12 @@ type ServerOptions struct {
 	RouterExplore bool
 	// FileWrites is the bound session's filesystem context and durable
 	// intent recorder. A launcher hello never supplies it.
-	FileWrites       *FileWriteSession
+	FileWrites *FileWriteSession
+	// ConnectionCwd is the daemon-accepted /mcp hello cwd of this
+	// connection (wsdashboard.ProxyHello.Cwd): the launcher's working
+	// directory when the daemon accepted it. It is a launch fact for the
+	// split-base guard only, never a tool argument; empty is unknown.
+	ConnectionCwd    string
 	RecordExecLaunch func(context.Context, execjob.ModelLaunch) (bool, error)
 	// ApprovalStrategy reads the live strategy of the token-bound process, never tool arguments.
 	ApprovalStrategy func() string
@@ -393,6 +398,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.extChat = opts.ExtChat
 	s.computerUse = opts.ComputerUse
 	s.exec, s.conversation = opts.Exec, opts.Conversation
+	s.connectionCwd = opts.ConnectionCwd
 	s.cron = opts.Cron
 	s.userCommands, s.userCommandsDiscovery = opts.UserCommands, opts.UserCommandsDiscovery
 	s.userAlerts = opts.UserAlerts

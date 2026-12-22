@@ -8,6 +8,8 @@ import { rail } from './rail.ts';
 import { ChatView } from './chat-view.ts';
 import type { RoomPane } from './chat-view.ts';
 import { MailView } from './mail-view.ts';
+import { MailDraftStore } from './mail-draft-store.ts';
+import type { MailState } from './mail-list-model.ts';
 import { ContactsOrgView, profile } from './contacts-org-view.ts';
 import { SearchView } from './search-view.ts';
 import { accentSelect } from './popover-add.ts';
@@ -17,7 +19,6 @@ import type { DockHandle, DockHost, DockKind } from '../lib/global-docking-contr
 import type { RenderContext } from './wsext-render.ts';
 
 type View = ChatView | MailView | ContactsOrgView | SearchView;
-type RoomView = ChatView | MailView;
 export type ExtHost = Pick<DockHost, 'mode' | 'body'>;
 
 // Below this width Chat shows either the room list or the timeline.
@@ -53,8 +54,8 @@ export interface ControllerHub {
   releaseDirectory(plugin: string, workspace: string, except: TargetController): void;
 }
 
-const roomView = (view: View | undefined): view is RoomView => view instanceof ChatView || view instanceof MailView;
-const noNeeds = () => ({ runtime: false, rooms: false, messages: false, proposals: false });
+const roomView = (view: View | undefined): view is ChatView => view instanceof ChatView;
+const noNeeds = () => ({ runtime: false, rooms: false, messages: false, proposals: false, drafts: false });
 
 // One controller per drawer_id owns its root, runtime, views and drafts,
 // whichever host shows it. Hosts move the same root. While no host shows it,
@@ -65,6 +66,8 @@ export class TargetController implements DockHandle {
   readonly viewSlot = el('div', 'ec-view-slot'); readonly error = el('div', 'ec-error');
   readonly hub: ControllerHub; readonly id: string; readonly kind: DockKind;
   readonly views = new Map<Tab, View>(); readonly snapshots = new Map<string, ViewSnapshot>();
+  // Mail keeps its drafts and its look by workspace. Both outlive the view.
+  readonly draftStores = new Map<string, MailDraftStore>(); readonly mailStates = new Map<string, MailState>();
   drawer: Drawer; runtime: Runtime | null = null; workspace: string; tab: Tab; caps = new Set<string>(); rooms: Conversation[] = [];
   host: ExtHost | null = null; leased = false; granted = false; active = false; loaded = false; running = false; disposed = false;
   width = 0; signature = ''; headerSignature = ''; navSignature = '';
@@ -86,14 +89,26 @@ export class TargetController implements DockHandle {
     this.workspace = drawer.workspace_ext_id || ''; this.tab = drawer.domain;
     this.root.dataset.drawerId = this.id; this.root.dataset.detailMode = 'overlay'; this.root.tabIndex = -1;
     this.root.setAttribute('aria-label', drawer.label || tr("js.extchat.client"));
-    this.root.addEventListener('ec-detail-closed', () => { this.currentRoom()?.settle(); });
+    this.root.addEventListener('ec-detail-closed', () => { this.settle(); });
     this.root.append(this.header, this.error, this.main);
   }
 
   hasUnsavedDrafts(): boolean {
     for (const snapshot of this.snapshots.values()) if (snapshot.dirty) return true;
     for (const view of this.views.values()) if (roomView(view) && view.hasUnsavedDrafts()) return true;
+    for (const store of this.draftStores.values()) if (store.hasUnsavedDrafts()) return true;
     return false;
+  }
+  mail(): MailView | null { const view = this.views.get('mail'); return view instanceof MailView ? view : null; }
+  settle(): void { this.currentRoom()?.settle(); if (this.tab === 'mail') this.mail()?.settle(); }
+  drafts(workspace: string): MailDraftStore {
+    const store = this.draftStores.get(workspace) || new MailDraftStore(this.hub.api, this.drawer.plugin_id, workspace);
+    this.draftStores.delete(workspace); this.draftStores.set(workspace, store); this.trimDrafts(); return store;
+  }
+  // Oldest first. A store with work the server has not taken is never dropped.
+  trimDrafts(): void {
+    const clean = [...this.draftStores].filter(([workspace, store]) => workspace !== this.workspace && !store.hasUnsavedDrafts());
+    for (const [workspace, store] of clean.slice(0, Math.max(0, clean.length - cleanSnapshotCap))) { store.dispose(); this.draftStores.delete(workspace); }
   }
   currentRoom(): RoomPane | null { const view = this.views.get(this.tab); return roomView(view) ? view.pane : null; }
 
@@ -131,7 +146,7 @@ export class TargetController implements DockHandle {
       const mode = detailMode(width), split = mode === 'split' && this.root.dataset.detailMode !== mode;
       this.root.dataset.detailMode = mode;
       const chat = this.views.get('chat'); if (chat instanceof ChatView) chat.setNarrow(width < narrowChatWidth);
-      if (split) this.currentRoom()?.settle();
+      if (split) this.settle();
       this.hub.resized(this);
     }
     if (!this.running) { this.running = true; this.resume(); }
@@ -141,7 +156,7 @@ export class TargetController implements DockHandle {
     const view = this.views.get(this.tab);
     view?.setActive(true); this.renderEphemeral();
     // Reactivation already reloads the selected room and its proposals.
-    if (roomView(view)) this.needs.messages = this.needs.proposals = false;
+    if (roomView(view) || view instanceof MailView) this.needs.messages = this.needs.proposals = this.needs.drafts = false;
     void this.flush();
   }
   suspend(): void {
@@ -166,6 +181,7 @@ export class TargetController implements DockHandle {
     for (const [tab, view] of this.views) {
       view.setActive(false);
       if (roomView(view) && !this.disposed) this.keepSnapshot(this.snapshotKey(view.options.workspace, tab), captureView(view));
+      if (view instanceof MailView && !this.disposed) this.keepMail(view.options.workspace, view.capture());
       view.dispose();
     }
     this.views.clear(); this.viewSlot.replaceChildren(); this.ephemeral.clear(); window.clearTimeout(this.ephemeralTimer);
@@ -175,6 +191,10 @@ export class TargetController implements DockHandle {
     this.snapshots.delete(key); this.snapshots.set(key, snapshot);
     const clean = [...this.snapshots].filter(([, saved]) => !saved.dirty);
     for (const [old] of clean.slice(0, Math.max(0, clean.length - cleanSnapshotCap))) this.snapshots.delete(old);
+  }
+  keepMail(workspace: string, state: MailState): void {
+    this.mailStates.delete(workspace); this.mailStates.set(workspace, state);
+    for (const old of [...this.mailStates.keys()].slice(0, Math.max(0, this.mailStates.size - cleanSnapshotCap))) this.mailStates.delete(old);
   }
   // A send can finish after its view was snapshotted. It is no longer a draft.
   // It can also finish after that snapshot was restored into a live view:
@@ -198,7 +218,9 @@ export class TargetController implements DockHandle {
       }
     }
   }
-  discard(): void { this.setLease(false); for (const view of this.views.values()) view.dispose(); this.views.clear(); this.snapshots.clear(); this.viewSlot.replaceChildren(); }
+  discard(): void { this.setLease(false); for (const view of this.views.values()) view.dispose(); this.views.clear(); this.snapshots.clear(); this.mailStates.clear(); this.discardDrafts(); this.viewSlot.replaceChildren(); }
+  // Each store starts its last saves and guards the page until they settle.
+  discardDrafts(): void { for (const store of this.draftStores.values()) store.dispose(); this.draftStores.clear(); }
   dispose(): void {
     if (this.disposed) return;
     this.setLease(false); this.disposed = true; this.epoch++; this.generation++;
@@ -225,22 +247,32 @@ export class TargetController implements DockHandle {
   }
   invalidate(kind?: string, event?: LiveEvent): void {
     if (!this.host) return;
-    if (!kind || !event) { this.needs = { runtime: true, rooms: true, messages: true, proposals: true }; return; }
-    const work = eventWork(kind, event, { plugin: this.drawer.plugin_id, workspace: this.workspace, room: this.currentRoom()?.options.room.conversation_ext_id || '' });
+    if (!kind || !event) { this.needs = { runtime: true, rooms: true, messages: true, proposals: true, drafts: true }; return; }
+    // Mail shows counts for every folder, so an event for any of them matters.
+    const room = this.tab === 'mail' ? String(event.payload.conversation_ext_id ?? event.payload.conv_id ?? '') : this.currentRoom()?.options.room.conversation_ext_id || '';
+    const work = eventWork(kind, event, { plugin: this.drawer.plugin_id, workspace: this.workspace, room });
     this.needs.runtime ||= work.runtime; this.needs.rooms ||= work.rooms; this.needs.messages ||= work.messages; this.needs.proposals ||= work.proposals;
   }
   async flush(): Promise<void> {
     if (!this.active || !this.running || !this.loaded) return;
-    const { runtime, rooms, messages, proposals } = this.needs, before = this.views.get(this.tab), { opening } = this; this.needs = noNeeds();
+    const { runtime, rooms, messages, proposals, drafts } = this.needs, before = this.views.get(this.tab), { opening } = this; this.needs = noNeeds();
     try {
       if (runtime) await this.load();
       // Only a list requested after the message was opened is sure to have it.
       if (opening || (rooms && !runtime)) await this.loadRooms();
       if (opening && opening === this.opening && this.active && this.running) { this.showOpened(); return; }
       const view = this.views.get(this.tab);
-      if (!this.active || !roomView(view) || view !== before) return;
+      if (!this.active || view !== before) return;
+      if (view instanceof MailView) { if (runtime || rooms || messages) view.refresh(); if (drafts) view.refreshDrafts(); return; }
+      if (!roomView(view)) return;
       if (messages) view.refresh(); else if (proposals) void view.pane?.proposals();
     } catch (e) { if (opening) this.opening = ''; report(e, this.error); }
+  }
+  // Without a mail view nothing is lost: showing one reads the drafts again.
+  onDraft(kind: string, event: LiveEvent): void {
+    const p = event.payload, workspace = p.workspace_ext_id ?? p.workspace_id;
+    if (event.plugin_id && event.plugin_id !== this.drawer.plugin_id || !p.refetch && workspace !== this.workspace) return;
+    this.mail()?.onDraftEvent(kind, p);
   }
   reason(runtime: Runtime): string {
     const { drawer } = this, plugin = this.hub.plugins().find(p => p.plugin_id === drawer.plugin_id);
@@ -366,25 +398,30 @@ export class TargetController implements DockHandle {
     const view = this.views.get(tab) || this.createView(tab);
     if (view !== previous) previous?.setActive(false);
     if (view.host.parentElement !== this.viewSlot) this.viewSlot.replaceChildren(view.host);
-    view.setActive(this.active); this.currentRoom()?.settle(); this.renderEphemeral();
+    view.setActive(this.active); this.settle(); this.renderEphemeral();
   }
   createView(tab: Tab): View {
     const { api } = this.hub, { workspace, caps } = this, plugin = this.drawer.plugin_id;
     const openDM = (ids: string[]): void => { void this.openDM(ids); };
     let view: View;
     if (tab === 'chat' || tab === 'mail') {
+      const mailText = (id: string): string => { for (const messages of this.mail()?.listing.details.values() || []) { const hit = messages.find(m => m.ext_msg_id === id); if (hit) return hit.plain_fallback || ''; } return ''; };
       const ctx: RenderContext = {
         plugin, mention: id => profile(api, plugin, workspace, id, caps, openDM, this.viewSlot),
         channel: id => { this.showTab('chat'); const chat = this.views.get('chat'); if (chat instanceof ChatView) chat.pick(id); },
         quote: id => { void this.jump(id); },
-        snippet: id => unescapeText(this.currentRoom()?.rows.find(m => m.ext_msg_id === id)?.plain_fallback || ''),
+        snippet: id => unescapeText(this.currentRoom()?.rows.find(m => m.ext_msg_id === id)?.plain_fallback || mailText(id)),
       };
+      if (tab === 'mail') {
+        const mail = new MailView({ api, plugin, workspace, ctx, store: this.drafts(workspace), canSend: caps.has('send'), state: this.mailStates.get(workspace) });
+        this.mailStates.delete(workspace); this.views.set(tab, mail); return mail;
+      }
       const options = {
         api, plugin, workspace, caps, limits: this.runtime?.limits || {}, ctx, selected: () => this.renderEphemeral(),
         sent: (m: { client_msg_id: string }) => { this.settleSnapshots(m.client_msg_id); if (!this.disposed) { this.needs.rooms = true; void this.hub.reload(); void this.flush(); } },
       };
-      const rooms = tab === 'chat' ? new ChatView(options) : new MailView(options), key = this.snapshotKey(workspace, tab), saved = this.snapshots.get(key);
-      if (rooms instanceof ChatView) rooms.setNarrow(this.width > 0 && this.width < narrowChatWidth);
+      const rooms = new ChatView(options), key = this.snapshotKey(workspace, tab), saved = this.snapshots.get(key);
+      rooms.setNarrow(this.width > 0 && this.width < narrowChatWidth);
       // Rebuild suspended: only the room that ends up on screen may load.
       rooms.setActive(false); rooms.update(this.rooms);
       if (saved) { restoreView(rooms, saved); this.snapshots.delete(key); }
@@ -392,10 +429,15 @@ export class TargetController implements DockHandle {
     } else if (tab === 'search') {
       view = new SearchView(api, plugin, workspace, caps, m => {
         this.showTab(m.mail_meta ? 'mail' : 'chat'); const target = this.views.get(this.tab);
+        if (target instanceof MailView) { void this.revealMail(target, m); return; }
         if (roomView(target)) target.pick(m.conversation_ext_id); void this.jump(m.ext_msg_id);
       });
     } else view = new ContactsOrgView(api, plugin, workspace, caps, !caps.has('user_directory'), openDM);
     this.views.set(tab, view); return view;
+  }
+  async revealMail(view: MailView, m: { conversation_ext_id: string; thread_root_id?: string; ext_msg_id: string }): Promise<void> {
+    this.error.textContent = ''; const found = await view.reveal(m.conversation_ext_id, m.thread_root_id || m.ext_msg_id, m.ext_msg_id);
+    if (!found && this.active && this.tab === 'mail' && this.views.get('mail') === view) this.error.textContent = tr("js.extchat.message_not_loaded");
   }
   async jump(id: string): Promise<void> {
     const pane = this.currentRoom(); if (!pane) return;

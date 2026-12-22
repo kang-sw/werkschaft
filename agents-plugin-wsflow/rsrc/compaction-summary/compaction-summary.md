@@ -4,6 +4,9 @@ kind: internal
 delegates: false
 tier: small
 tier-role: compaction-summary
+modes:
+  - vanilla
+  - wsflow
 ---
 # Compaction Summary
 

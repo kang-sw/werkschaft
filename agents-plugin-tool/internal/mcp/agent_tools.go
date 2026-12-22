@@ -337,6 +337,11 @@ func formatAgentSpawn(res wsagent.AgentSpawnResult, worker bool) string {
 		b.WriteString("Its completion mail contains the final text (or (no final message) if empty) on success with no pending work, or an explicit failed/interrupted notice even with pending work. It arrives in this session's mailbox: end your turn and let it arrive. It sleeps after its idle timer and wakes on its next message.\n")
 	}
 	b.WriteString(agentFollowUp(res.Address) + "\n")
+	for _, warning := range res.Warnings {
+		if text := oneLine(warning); text != "" {
+			fmt.Fprintf(&b, "warning: %s\n", text)
+		}
+	}
 	return b.String()
 }
 
@@ -516,7 +521,7 @@ func AgentCheckoutReleased(log io.Writer) func(from, id, checkout, reason string
 
 func agentSpawnDescription(worker bool) string {
 	parts := []string{
-		"Spawn a child. Read-only blocks commits and ticket changes.",
+		"Spawn a child. Read-only blocks commits/ticket edits.",
 	}
 	if worker {
 		parts = append(parts,

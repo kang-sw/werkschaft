@@ -4,6 +4,9 @@ kind: internal
 delegates: false
 tier: small
 tier-role: worker-supervisor-triage
+modes:
+  - vanilla
+  - wsflow
 ---
 # Worker Supervisor Triage
 

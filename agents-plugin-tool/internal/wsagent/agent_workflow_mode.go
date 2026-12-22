@@ -1,0 +1,69 @@
+package wsagent
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+// callerWorkflowMode resolves the effective workflow.mode for caller's
+// agent.tiers discovery view. It walks the layered config exactly like a
+// config.get for this caller — session (through the runner's key store
+// when it reads session overrides, the rejectBareSpawnTier pattern) >
+// project > repo > global — and then applies the mode registry's rules:
+// an unknown stored value falls back to the builtin default's policy
+// (config writes already reject unknown values; a hand-edited file must
+// not wedge discovery), and a wsflow-effective workspace that is a plain
+// folder falls back to vanilla. On a read error or with no session
+// reader available, resolution simply continues without that layer
+// instead of failing the listing.
+//
+// The plain-folder probe runs only when the preliminary mode could fall
+// back (its spec requires Git), and only through wsstate.IsPlainFolder:
+// a read-only, cached resolution (one .git Lstat on a warm plain hit, no
+// subprocess, no writes — never Manager.Ensure). The probed path is the
+// workspace the caller's config is anchored at (ProjectRoot, else
+// RepoRoot: the same precedence wsconfig.Path uses, and the anchor both
+// the lead route via sessionConfigOptions and the token route via
+// holderCaller set to the session's root, plain folders included). An
+// empty anchor means no workspace scope exists for this caller, which is
+// not evidence of plainness, so no probe runs.
+func (r *Runner) callerWorkflowMode(caller AgentCaller) string {
+	sessionReader, _ := r.opts.Keys.(wsconfig.SessionReader)
+	resolver := wsconfig.NewResolver(caller.Config, nil, sessionReader, nil)
+	configured, scope := "", string(wsconfig.ScopeBuiltin)
+	if value, err := resolver.Get(caller.PolicyKey, wsconfig.ItemWorkflowMode); err == nil {
+		configured, scope = strings.TrimSpace(value.Value), string(value.Scope)
+	}
+	resolved := wsflowmode.Resolve(configured, scope, false)
+	spec, ok := wsflowmode.Get(resolved.EffectiveID)
+	if !ok || !spec.RequiresGit || spec.FallbackMode == "" {
+		return string(resolved.EffectiveID)
+	}
+	candidate := workflowModeWorkspaceRoot(caller.Config)
+	if candidate == "" || !wsstate.IsPlainFolder(caller.Config.Env, candidate) {
+		return string(resolved.EffectiveID)
+	}
+	return string(wsflowmode.Resolve(configured, scope, true).EffectiveID)
+}
+
+// workflowModeWorkspaceRoot is the workspace caller's config scopes are
+// anchored at: the project anchor when set, else the repo anchor.
+func workflowModeWorkspaceRoot(cfg wsconfig.Options) string {
+	for _, root := range []string{cfg.ProjectRoot, cfg.RepoRoot} {
+		if root = strings.TrimSpace(root); root != "" {
+			return root
+		}
+	}
+	return ""
+}
+
+// routeVisibleInMode reports whether a packaged role offering token is
+// discoverable in mode. A nil mode set (non-role token) is unrestricted.
+// Filtering applies to discovery only; resolution never consults it.
+func routeVisibleInMode(modes []string, mode string) bool {
+	return len(modes) == 0 || slices.Contains(modes, mode)
+}

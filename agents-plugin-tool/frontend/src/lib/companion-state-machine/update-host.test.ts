@@ -6,7 +6,7 @@ import type { FrameHandle, SandboxEnv, SandboxDiagnostic } from "./host.ts";
 import type { HostToBridge, MemoryCommit, MixerUpdate } from "./types.ts";
 
 type Update = Extract<HostToBridge, { type: "update" }>;
-function fixture(opts: { sink?: boolean; sinkThrows?: boolean } = {}) {
+function fixture(opts: { sink?: boolean; sinkThrows?: boolean; onCleanUpdate?: () => void } = {}) {
   let now = 0, hidden = false, next = 0;
   const timers = new Map<number, { at: number; fn(): void }>();
   let receive: (source: unknown, data: unknown) => void = () => {};
@@ -22,7 +22,7 @@ function fixture(opts: { sink?: boolean; sinkThrows?: boolean } = {}) {
     onVisibilityChange: fn => { visibility.add(fn); return () => visibility.delete(fn); },
   };
   const commits: MemoryCommit[] = [];
-  const host = createSandboxHost({ env, ...(opts.sink === false ? {} : { commitMemory: (change: MemoryCommit) => {
+  const host = createSandboxHost({ env, ...(opts.onCleanUpdate ? { onCleanUpdate: opts.onCleanUpdate } : {}), ...(opts.sink === false ? {} : { commitMemory: (change: MemoryCommit) => {
     commits.push(change);
     if (opts.sinkThrows) throw new Error("sink broke");
   } }) });
@@ -127,13 +127,15 @@ test("hidden and collapsed pause posts, keep events and resume once with true el
 test("strikes reset only clean valid results or clean alive; three budget violations stop generation", async () => {
   const f = fixture(); await f.ready(); f.host.startUpdateTicker(ctx);
   f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: 6 });
-  f.advance(50); f.reply(f.updates().at(-1)!, { state: { base: [] } });
+  f.advance(50); f.reply(f.updates().at(-1)!, { error: "boom" });
   assert.equal(f.host.state().status, "active");
   f.advance(50); f.reply(f.updates().at(-1)!, { state: {} });
   for (let i = 0; i < 2; i++) { f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: 6 }); }
   assert.equal(f.host.state().status, "active");
   f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: 6 });
   assert.equal(f.host.state().status, "fallback");
+  const struck = f.host.state();
+  assert.equal(struck.status === "fallback" ? struck.recoverable : undefined, true, "three strikes are transient timing pressure");
 });
 
 test("epoch-matched clean flags commit once; stale and errored flags never commit", async () => {
@@ -361,7 +363,7 @@ test("update-host warn-drops malformed memory with no strike or fallback and sta
 test("update-host never commits memory on error, protocol-error, invalid-state, over-budget or alive replies", async () => {
   const cases: Array<{ label: string; data: Record<string, unknown>; applied: boolean; status: string }> = [
     { label: "error", data: { error: "boom", memory: WRITE_A }, applied: false, status: "active" },
-    { label: "invalid state", data: { state: { base: [] }, memory: WRITE_A }, applied: false, status: "active" },
+    { label: "invalid state", data: { state: { base: [] }, memory: WRITE_A }, applied: false, status: "fallback" },
     { label: "over-budget state", data: { state: { base: { clip: "idle" } }, durationMs: 6, memory: WRITE_A }, applied: true, status: "active" },
     { label: "over-budget hold", data: { durationMs: 6, memory: WRITE_A }, applied: false, status: "active" },
     { label: "protocol error", data: { protocolError: "uncloneable", memory: WRITE_A }, applied: false, status: "fallback" },
@@ -462,4 +464,235 @@ test("update-host without a memory sink (Studio/fallback shape) drops valid writ
   assert.deepEqual(f2.states, [{}], "state still applied");
   assert.equal(f2.host.state().status, "active");
   f2.host.dispose();
+});
+
+test("onCleanUpdate fires only for validated within-budget update, hold and alive replies", async () => {
+  let clean = 0;
+  const f = fixture({ onCleanUpdate: () => { clean++; } });
+  await f.ready();
+
+  // Clean state result.
+  const statePromise = f.host.stepUpdate!(50, [], ctx());
+  f.reply(f.updates().at(-1)!, { state: {} });
+  await statePromise;
+  assert.equal(clean, 1);
+
+  // Clean hold (no state field) still counts as clean operation.
+  const holdPromise = f.host.stepUpdate!(50, [], ctx());
+  f.reply(f.updates().at(-1)!, {});
+  await holdPromise;
+  assert.equal(clean, 2);
+
+  // Clean alive heartbeat resolving a stepUpdate hold.
+  const alivePromise = f.host.stepUpdate!(50, [], ctx());
+  const aliveUpdate = f.updates().at(-1)!;
+  f.send({ type: "alive", seq: aliveUpdate.seq, durationMs: 1 });
+  await alivePromise;
+  assert.equal(clean, 3);
+
+  // Over-budget alive proves liveness without counting as clean.
+  const slowAlive = f.host.stepUpdate!(50, [], ctx());
+  f.send({ type: "alive", seq: f.updates().at(-1)!.seq, durationMs: 6 });
+  await slowAlive;
+  assert.equal(clean, 3);
+
+  // Over-budget state, an error, and an invalid mixer state never count clean.
+  const overBudget = f.host.stepUpdate!(50, [], ctx());
+  f.reply(f.updates().at(-1)!, { state: {}, durationMs: 6 });
+  await overBudget;
+  assert.equal(clean, 3);
+  const errored = f.host.stepUpdate!(50, [], ctx());
+  f.reply(f.updates().at(-1)!, { error: "boom" });
+  await errored;
+  assert.equal(clean, 3);
+  assert.equal(f.host.state().status, "active");
+  const invalid = f.host.stepUpdate!(50, [], ctx());
+  f.reply(f.updates().at(-1)!, { state: { base: [] } });
+  await invalid;
+  assert.equal(clean, 3);
+  // Invalid mixer state is deterministic protocol failure, not a third
+  // strike: the generation latches as a non-recoverable fallback at once
+  // (three real self-time strikes stay recoverable; see the strikes test).
+  assert.equal(f.host.state().status, "fallback");
+  const st = f.host.state();
+  assert.equal(st.status === "fallback" ? st.recoverable : undefined, false);
+  f.host.dispose();
+
+  // A protocol violation is deterministic and never clean.
+  let clean2 = 0;
+  const f2 = fixture({ onCleanUpdate: () => { clean2++; } });
+  await f2.ready();
+  const bad = f2.host.stepUpdate!(50, [], ctx());
+  f2.reply(f2.updates().at(-1)!, { protocolError: "not cloneable" });
+  await bad;
+  assert.equal(clean2, 0);
+  const st2 = f2.host.state();
+  assert.equal(st2.status === "fallback" ? st2.recoverable : undefined, false);
+  f2.host.dispose();
+});
+
+test("invalid mixer state is an immediate deterministic protocol fallback, first upon and after strikes", async () => {
+  // First invalid reply alone: no strike needed. The pending step resolves
+  // as fallback, and swap/memory/clean/state application are all suppressed.
+  let clean = 0;
+  const f = fixture({ onCleanUpdate: () => { clean++; } });
+  await f.ready();
+  const bad = f.host.stepUpdate!(50, [], ctx(), 4);
+  f.reply(f.updates().at(-1)!, { state: { base: [] }, swapLaptop: true, pendingEpoch: 4, memory: WRITE_A });
+  assert.deepEqual(await bad, { state: null, durationMs: 1, warnings: [], fallback: true, swapLaptop: false });
+  const st = f.host.state();
+  assert.equal(st.status, "fallback");
+  assert.equal(st.status === "fallback" ? st.recoverable : undefined, false);
+  const fallbackDiag = f.diagnostics.findLast(d => d.kind === "fallback");
+  assert.match(fallbackDiag?.message ?? "", /protocol violation: invalid mixer state:/);
+  assert.equal(fallbackDiag?.recoverable, false);
+  assert.equal(f.diagnostics.some(d => d.kind === "strike"), false, "invalid state is not a strike");
+  assert.deepEqual(f.states, []);
+  assert.deepEqual(f.swaps, [], "swap suppressed");
+  assert.deepEqual(f.commits, [], "memory suppressed");
+  assert.equal(clean, 0, "clean suppressed");
+
+  // The same etag cannot be reloaded without a reset; retry() clears the latch.
+  const postsBefore = f.posts.length;
+  const again = await f.host.load({ packId: "a", etag: "1", scriptText: "test", builtinScenarios: {},
+    ctx: { catalog: { clips: ["idle"], expressions: [], gestures: [] } } });
+  assert.equal(again.status, "fallback");
+  assert.equal(again.status === "fallback" ? again.recoverable : undefined, false);
+  assert.equal(f.posts.length, postsBefore, "same-etag reload starts nothing");
+  const retried = f.host.retry();
+  f.send({ type: "ready", generationId: 0, ok: true });
+  const retryGeneration = f.posts.at(-1)!.generationId;
+  f.send({ type: "ready", generationId: retryGeneration, ok: true, durationMs: 1, contract: "update" });
+  assert.equal((await retried).status, "active", "retry() resets the deterministic latch");
+  f.host.dispose();
+
+  // Mixed: two real strikes (over-budget, handler throw) stay active; an
+  // invalid state then latches deterministic fallback instead of counting
+  // as a third (recoverable) strike.
+  let clean2 = 0;
+  const f2 = fixture({ onCleanUpdate: () => { clean2++; } });
+  await f2.ready();
+  const overBudget = f2.host.stepUpdate!(50, [], ctx());
+  f2.reply(f2.updates().at(-1)!, { state: {}, durationMs: 6 });
+  await overBudget;
+  const thrown = f2.host.stepUpdate!(50, [], ctx());
+  f2.reply(f2.updates().at(-1)!, { error: "boom" });
+  await thrown;
+  assert.equal(f2.host.state().status, "active", "two strikes do not end the generation");
+  const mixedBad = f2.host.stepUpdate!(50, [], ctx(), 5);
+  f2.reply(f2.updates().at(-1)!, { state: { base: [] }, swapLaptop: true, pendingEpoch: 5, memory: WRITE_A });
+  assert.deepEqual(await mixedBad, { state: null, durationMs: 1, warnings: [], fallback: true, swapLaptop: false });
+  const st2 = f2.host.state();
+  assert.equal(st2.status, "fallback");
+  assert.equal(st2.status === "fallback" ? st2.recoverable : undefined, false,
+    "invalid after strikes is deterministic, not a recoverable third strike");
+  assert.equal(f2.diagnostics.filter(d => d.kind === "strike").length, 2, "invalid adds no strike");
+  assert.deepEqual(f2.swaps, []);
+  assert.deepEqual(f2.commits, []);
+  assert.equal(clean2, 0);
+  assert.equal(f2.states.length, 1, "only the valid over-budget state applied; invalid applies none");
+  f2.host.dispose();
+});
+
+test("conductorSnapshot reports cold, pending, ack, elapsed, paused, and reset states", async () => {
+  const f = fixture();
+  const snap = () => f.host.conductorSnapshot!();
+  // Cold: a never-loaded host has no generation, ticker, or ack marker.
+  assert.deepEqual(snap(), {
+    generationId: 0, strikes: 0, paused: false, inflight: false,
+    pendingUpdatesCount: 0, pendingAck: false, lastAckAgeMs: null, startupBudgetMs: 2000,
+  });
+  await f.ready();
+  assert.equal(snap().generationId, 1);
+  assert.equal(snap().lastAckAgeMs, null, "no ticker yet: the ack age is the null sentinel");
+
+  // Ticker running: fire-and-forget updates stay pending until replied to,
+  // and the ack age counts from the ticker's lastAckAt cadence marker (0).
+  f.host.startUpdateTicker(ctx);
+  assert.equal(snap().lastAckAgeMs, 0);
+  assert.equal(snap().pendingUpdatesCount, 0);
+  f.advance(120);
+  assert.equal(f.updates().length, 2);
+  assert.equal(snap().pendingUpdatesCount, 2);
+  assert.equal(snap().pendingAck, false);
+  assert.equal(snap().lastAckAgeMs, 120);
+  f.reply(f.updates()[1]!, { state: {} });
+  f.reply(f.updates()[0]!, { state: {} });
+  assert.equal(snap().pendingUpdatesCount, 0);
+  assert.equal(snap().lastAckAgeMs, 120, "replies do not move the ack-cadence marker");
+
+  // The 1 Hz ack tick posts ack:true, arms pendingAck, and resets the age
+  // to 0 at dispatch; the age then grows until the next ack tick.
+  f.advance(880);
+  const ackPost = f.updates().at(-1)!;
+  assert.equal(ackPost.ack, true);
+  assert.equal(snap().pendingAck, true);
+  assert.equal(snap().lastAckAgeMs, 0);
+  assert.equal(snap().pendingUpdatesCount, 18, "every unreplied ticker post stays pending");
+  f.advance(30);
+  assert.equal(snap().lastAckAgeMs, 30);
+  assert.equal(snap().pendingAck, true);
+  f.send({ type: "alive", seq: ackPost.seq, durationMs: 1 });
+  assert.equal(snap().pendingAck, false, "a clean alive releases the ack slot");
+  assert.equal(snap().lastAckAgeMs, 30, "the ack reply itself does not move the marker");
+
+  // Explicit pause: no posts, the ack slot is released, and the age keeps
+  // counting from the same marker. Resuming fires a fresh ack tick.
+  f.host.setPaused(true);
+  assert.equal(snap().paused, true);
+  const postsAtPause = f.updates().length;
+  f.advance(4000);
+  assert.equal(f.updates().length, postsAtPause);
+  assert.equal(snap().paused, true);
+  assert.equal(snap().lastAckAgeMs, 4030);
+  f.host.setPaused(false);
+  assert.equal(snap().paused, false);
+  assert.equal(snap().pendingAck, true, "resume posts an overdue ack tick immediately");
+  assert.equal(snap().lastAckAgeMs, 0);
+
+  // Hidden behaves like the explicit pause for the snapshot.
+  f.hidden(true);
+  assert.equal(snap().paused, true);
+  assert.equal(snap().pendingAck, false);
+  f.hidden(false);
+  assert.equal(snap().paused, false);
+
+  // Dispose resets the update side: nothing pending, no ticker marker.
+  f.host.dispose();
+  assert.deepEqual(snap(), {
+    generationId: 0, strikes: 0, paused: false, inflight: false,
+    pendingUpdatesCount: 0, pendingAck: false, lastAckAgeMs: null, startupBudgetMs: 2000,
+  });
+});
+
+test("conductorSnapshot counts stepUpdate pendings without arming the ticker ack, and stays detached", async () => {
+  const f = fixture(); await f.ready();
+  const snap = () => f.host.conductorSnapshot!();
+  assert.equal(snap().lastAckAgeMs, null);
+  const pending = f.host.stepUpdate!(50, [], ctx());
+  assert.equal(snap().pendingUpdatesCount, 1);
+  assert.equal(snap().pendingAck, false, "stepUpdate never arms the ticker ack slot");
+  assert.equal(snap().inflight, false, "the legacy call slot is untouched by updates");
+  f.reply(f.updates().at(-1)!, { state: {} });
+  await pending;
+  assert.equal(snap().pendingUpdatesCount, 0);
+
+  // A secret-bearing handler error strikes through diagnostics, yet never
+  // reaches the snapshot, and scribbling on a returned copy is harmless.
+  const secret = "do-not-leak-6550";
+  const struck = f.host.stepUpdate!(50, [], ctx());
+  f.reply(f.updates().at(-1)!, { error: "boom " + secret });
+  await struck;
+  const copy = snap();
+  assert.equal(copy.strikes, 1);
+  assert.ok(!JSON.stringify(copy).includes(secret));
+  copy.strikes = 99;
+  copy.pendingUpdatesCount = 99;
+  copy.lastAckAgeMs = 99;
+  const fresh = snap();
+  assert.notStrictEqual(fresh, copy);
+  assert.equal(fresh.strikes, 1);
+  assert.equal(fresh.pendingUpdatesCount, 0);
+  assert.equal(fresh.lastAckAgeMs, null);
+  f.host.dispose();
 });

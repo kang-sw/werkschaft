@@ -25,5 +25,5 @@ func (s *sessionStore) inspectAndTouch(key string) (sessionEntry, bool, bool) {
 	if record.CompanionRole != "" {
 		s.rememberCompanionRole(key, record.CompanionRole)
 	}
-	return sessionEntry{root: record.Root, scope: toolRole(record.Scope), parent: record.Parent, companionRole: record.CompanionRole}, true, false
+	return sessionEntry{root: record.Root, scope: toolRole(record.Scope), parent: record.Parent, companionRole: record.CompanionRole, cwd: record.HarnessCwd}, true, false
 }

@@ -1,6 +1,7 @@
 package acpshard
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -469,5 +470,76 @@ func TestMuxJSONResponsePayloadsAndStopOrder(t *testing.T) {
 	closeMsg := mustUnmarshalMap(t, stopRoutes[1].line)
 	if closeMsg["method"] != "session/close" || closeMsg["params"].(map[string]any)["sessionId"] != "s1" {
 		t.Fatalf("unexpected session/close payload: %v", closeMsg)
+	}
+}
+
+// TestMuxAliasOutboundExactOnlyNewAndResume pins (6574) outbound: only
+// mcpServers entries named exactly "ws" are rewritten, on both
+// session/new and session/resume, before the request is marshaled to the
+// host. User servers (including ws_<8hex>-shaped names), near-misses,
+// non-object entries and arbitrary payload fields pass through unchanged.
+// Unseeded children use the per-child fallback alias, never literal "ws".
+func TestMuxAliasOutboundExactOnlyNewAndResume(t *testing.T) {
+	r := &router{}
+	seedAliasForTest(t, r, "c1", testAliasReplyPin)
+	seedAliasForTest(t, r, "c2", testAliasReplyAlpha)
+
+	wire := `{"jsonrpc":"2.0","id":"n1","method":"session/new","params":{"cwd":"/w1","mcpServers":[` +
+		`{"name":"ws","url":"http://127.0.0.1/mcp","command":"ws-mcp","args":["--stdio"],"timeoutMs":9007199254740993,"env":{"K":"v"},"headers":{"X-Test":"<a&b>"}},` +
+		`{"name":"user-mcp","url":"http://user"},` +
+		`{"name":"ws_deadbeef","url":"http://dead"},` +
+		`{"name":"ws_a28f1e5d","url":"http://alias-shaped"},` +
+		`{"name":"WS"},{"name":"ws "},{"Name":"ws"},` +
+		`"junk",42,null,` +
+		`{"url":"http://noname"},` +
+		`{"name":"ws","url":"http://second-ws"}` +
+		`]}}`
+	routes, err := r.fromChild("c1", []byte(wire))
+	if err != nil {
+		t.Fatalf("c1 session/new: %v", err)
+	}
+	assertSingleHostRoute(t, routes)
+	assertMCPServerNames(t, routes[0].line, []string{
+		testAliasReplyPin, "user-mcp", "ws_deadbeef", testAliasReplyPin,
+		"WS", "ws ", "<no-name>", "<non-object>", "<non-object>", "<non-object>",
+		"<no-name>", testAliasReplyPin,
+	})
+	if !bytes.Contains(routes[0].line, []byte("9007199254740993")) {
+		t.Fatalf("session/new lost numeric precision: %s", routes[0].line)
+	}
+	for _, want := range []string{`"url":"http://127.0.0.1/mcp"`, `"command":"ws-mcp"`, `"<a&b>"`} {
+		if !bytes.Contains(routes[0].line, []byte(want)) {
+			t.Fatalf("session/new lost payload %s: %s", want, routes[0].line)
+		}
+	}
+	assertSingleChildRoute(t, replyHostRequestForTest(t, r, routes[0].line, map[string]any{"sessionId": "s-out-1"}), "c1")
+
+	// session/resume rewrites the same exact "ws" entry for its own child.
+	wire = `{"jsonrpc":"2.0","id":"r1","method":"session/resume","params":{"sessionId":"s-out-2","cwd":"/w2","mcpServers":[{"name":"ws","url":"http://127.0.0.1/mcp"},{"name":"user-mcp"}]}}`
+	routes, err = r.fromChild("c2", []byte(wire))
+	if err != nil {
+		t.Fatalf("c2 session/resume: %v", err)
+	}
+	assertSingleHostRoute(t, routes)
+	assertMCPServerNames(t, routes[0].line, []string{testAliasReplyAlpha, "user-mcp"})
+	assertSingleChildRoute(t, replyHostRequestForTest(t, r, routes[0].line, map[string]any{"sessionId": "s-out-2"}), "c2")
+
+	// Unseeded standalone-router children fall back per ChildID:
+	// independently computed hex(SHA-256("ws-acp-mcp-alias-v1-child:"+childID)[:4]).
+	for _, tc := range []struct{ child, wantAlias, sid string }{
+		{"child-fallback-a", "ws_a8102b3f", "s-out-3"},
+		{"child-fallback-b", "ws_f8c0321d", "s-out-4"},
+	} {
+		wire := fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"method":"session/new","params":{"cwd":"/w","mcpServers":[{"name":"ws"}]}}`, "n-"+tc.child)
+		routes, err := r.fromChild(tc.child, []byte(wire))
+		if err != nil {
+			t.Fatalf("%s session/new: %v", tc.child, err)
+		}
+		assertSingleHostRoute(t, routes)
+		assertMCPServerNames(t, routes[0].line, []string{tc.wantAlias})
+		if tc.wantAlias == "ws" {
+			t.Fatalf("%s fallback forwarded literal ws", tc.child)
+		}
+		assertSingleChildRoute(t, replyHostRequestForTest(t, r, routes[0].line, map[string]any{"sessionId": tc.sid}), tc.child)
 	}
 }

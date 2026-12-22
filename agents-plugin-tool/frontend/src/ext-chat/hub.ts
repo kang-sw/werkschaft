@@ -148,6 +148,8 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
       let event: LiveEvent; try { event = JSON.parse((e as MessageEvent).data) as LiveEvent; } catch { return; }
       if (!event || typeof event.plugin_id !== 'string' || !event.payload || typeof event.payload !== 'object') return;
       if (kind === 'ephemeral') { for (const controller of this.controllers.values()) controller.onEphemeral(event); return; }
+      // Drafts save while the user types and never change the drawer list.
+      if (kind.startsWith('mail.draft.')) { for (const controller of this.controllers.values()) controller.onDraft(kind, event); return; }
       this.needsList = true; for (const controller of this.controllers.values()) controller.invalidate(kind, event);
       this.schedule();
     });

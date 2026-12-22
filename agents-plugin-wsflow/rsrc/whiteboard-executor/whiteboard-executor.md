@@ -10,6 +10,9 @@ tier-role: whiteboard-executor
 tier-parent: "@lead.medium"
 variables:
   - WorkflowLang
+modes:
+  - vanilla
+  - wsflow
 ---
 # Whiteboard Executor
 

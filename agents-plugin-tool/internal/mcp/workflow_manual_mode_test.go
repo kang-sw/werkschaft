@@ -26,7 +26,7 @@ func TestVanillaWorkflowManualSmoke(t *testing.T) {
 	for _, want := range []string{
 		"## On: invoke",
 		"### Delegation preference",
-		"`ops-runner[:<size>]` for commands and `prose-writer[:<size>]` for reader prose, passing `authority: \"workdir-write\"` explicitly (including fallback and native host permissions).",
+		"`ops-runner[:<size>]` for commands, `file-editor[:<size>]` for bounded general file edits, and `prose-writer[:<size>]` for reader prose, passing `authority: \"workdir-write\"` explicitly (including fallback and native host permissions).",
 		"(in your workspace)",
 		"# Manuals",
 		"Shared team procedures and guides",

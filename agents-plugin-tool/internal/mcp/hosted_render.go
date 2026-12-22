@@ -238,7 +238,7 @@ func RenderHostedRestoreBundle(env []string, root string, render HostedRender, k
 	if s.codeModeEnabledForKey(key) {
 		entry, found := s.lookupSession(key)
 		if !found {
-			entry = sessionEntry{root: rec.Root, scope: toolRole(rec.Scope), parent: rec.Parent}
+			entry = sessionEntry{root: rec.Root, scope: toolRole(rec.Scope), parent: rec.Parent, cwd: rec.HarnessCwd}
 		}
 		if !s.suppressRenderedToolCatalog(key, entry) {
 			s.prepareCodeModeAuthority(key, entry)

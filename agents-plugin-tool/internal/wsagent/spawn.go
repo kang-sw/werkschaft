@@ -62,7 +62,7 @@ type SpawnSpec struct {
 	// Normalized default means inherited CLI-managed authentication.
 	webResearchAccountSlotID string
 	// Profile is a non-lead agent profile; Root anchors mail and config
-	// (absolute). A Pi worker's ws session key is bound to Cwd instead.
+	// (absolute), and the ws session key is bound to Root, never to Cwd.
 	Profile string
 	Root    string
 	// Cwd is the directory its process runs in: absolute, an existing

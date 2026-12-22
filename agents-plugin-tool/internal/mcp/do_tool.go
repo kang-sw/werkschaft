@@ -397,6 +397,11 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		return schema
 	}
 	trace, _ := args["trace"].(bool)
+	// splitStaticRefusal captures the exact typed split-base refusal text
+	// when static preflight refuses a literal call. It is filled only from
+	// the response marker (never substring matching); a static refusal
+	// surfaces it verbatim at the response boundary below.
+	var splitStaticRefusal string
 	result := wsdo.Run(ctx, wsdo.RunOptions{
 		Trace: trace,
 		Code:  code, Blobs: blobs, ToolPaths: paths, Limits: s.doLimits, StateBridge: stateBridge,
@@ -408,9 +413,31 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 			}
 			maps.Copy(static, site.LiteralProps)
 			static = doArguments(canonical, static, callerKey)
+			// (6534) The split-base guard needs typed knowledge that JSON
+			// cannot carry: a doUnknown sentinel marshaled through
+			// doRequest decodes as an empty object, so a dynamic profile or
+			// mode would read as malformed instead of unproven and a proven
+			// relative cwd would wrongly refuse at preflight. The guard
+			// therefore reads a guard-only view (doSplitBaseGuardArgs)
+			// carried in-process via dispatchOptions, while normal
+			// preflight auth/schema keeps the true partial shape in static
+			// with no injected keys. Proven final literals (including
+			// literals after a spread) stay literal in the guard view and
+			// still refuse here; unknown shapes defer to the runtime guard
+			// on actual values.
+			guardArgs := doSplitBaseGuardArgs(canonical, static, site)
 			// Policy/unknown refusals first, without schema guidance: those
-			// texts carry their own specific direction.
-			check := s.preDispatchCheck(ctx, doRequest(id, canonical, static, meta))
+			// texts carry their own specific direction. A split-base
+			// refusal is likewise schema-free: it surfaces distinctly via
+			// the response marker captured below, never as generic schema
+			// guidance.
+			check := s.preDispatchCheckWithGuard(ctx, doRequest(id, canonical, static, meta), guardArgs)
+			if check.splitBaseRefusal != "" {
+				if splitStaticRefusal == "" {
+					splitStaticRefusal = check.splitBaseRefusal
+				}
+				return []wsdo.Diagnostic{{Message: check.splitBaseRefusal}}
+			}
 			if responseIsError(check) {
 				return []wsdo.Diagnostic{{Message: doResponseText(check)}}
 			}
@@ -441,10 +468,101 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		s.debugEvent("do.static_refused", map[string]any{"diagnostics": len(result.StaticDiagnostics)})
 	}
 	s.debugEvent("do.completed", map[string]any{"calls": len(result.Trace), "ok": result.Err == nil, "duration_ms": result.TotalMS})
+	// (6532) The deferred outer registration lands once static
+	// preflight has passed: on a successful run and on ordinary
+	// runtime errors alike. A static refusal (StaticRefused,
+	// including a static split-base literal refusal captured in
+	// splitStaticRefusal) or a typed runtime split-base refusal
+	// escaping as the primary failure leaves dashboard/mailbox
+	// registration untouched; executed inner calls keep their own
+	// per-call registration.
+	if !result.StaticRefused && splitStaticRefusal == "" && result.SplitBaseRefusal == "" && callerFound && strings.TrimSpace(callerKey) != "" && caller.isTopLevelLead() && caller.companionRole == "" {
+		s.dashboardTouch(callerKey, caller.root, false)
+		s.ensureMailboxRegistered(caller.root)
+	}
+	// (6533) A typed split-base refusal surfaces EXACTLY: no generic
+	// script header, line diagnostics, whitespace normalization, trace,
+	// collected images, or piggyback decoration. The response marker
+	// (splitBaseRefusalResponse) keeps dispatch piggyback off it.
+	if result.SplitBaseRefusal != "" {
+		return splitBaseRefusalResponse(id, result.SplitBaseRefusal)
+	}
+	if splitStaticRefusal != "" && result.StaticRefused {
+		return splitBaseRefusalResponse(id, splitStaticRefusal)
+	}
 	if result.Err != nil {
 		return images.appendTo(toolErrorTextResponse(id, result.Formatted))
 	}
 	return images.appendTo(toolTextResponse(id, result.Formatted, nil))
+}
+
+// doSplitBaseGuardArgs builds the typed guard-only argument view for one
+// static site: a clone of the true partial static shape, plus a doUnknown
+// sentinel for each guard-relevant key a dynamic shape cannot prove
+// omitted. It is carried in-process (dispatchOptions.splitGuardArgs) and
+// never serialized into the preflight request, so doUnknown survives as a
+// Go value instead of decoding back from JSON as an empty object. A
+// shape whose omission is proven (complete object literal or no argument)
+// needs no injection: a missing key there is a proven omission.
+func doSplitBaseGuardArgs(canonical string, static map[string]any, site wsdo.ToolCallSite) map[string]any {
+	guardArgs := maps.Clone(static)
+	if guardArgs == nil {
+		guardArgs = map[string]any{}
+	}
+	if site.OmissionProven() {
+		return guardArgs
+	}
+	for _, key := range doSplitBaseGuardKeys(canonical, static) {
+		if _, present := guardArgs[key]; !present {
+			guardArgs[key] = doUnknown{}
+		}
+	}
+	return guardArgs
+}
+
+// doSplitBaseGuardKeys lists the argument keys whose omission the
+// split-base guard treats as a refused shape, per guarded tool. For
+// exec.shell the keys follow the argument family the static shape already
+// names: a legacy shape (command/working_dir) gets only working_dir, a
+// current shape (cmd/cwd) gets cwd and profile, and a shape naming both
+// families gets nothing (the guard fails open on a true mixed form and
+// the family/schema refusal stands). Injecting a current-family key into
+// a legacy shape would manufacture a mixed form that hides a proven
+// final working_dir literal. A shape naming neither family may supply
+// either at runtime, so it defaults to the current family and defers on
+// the unknown cwd.
+func doSplitBaseGuardKeys(canonical string, static map[string]any) []string {
+	switch canonical {
+	case "fs.read", "fs.list", "fs.grep", "fs.glob", "fs.write", "fs.edit":
+		return []string{"path"}
+	case "exec.shell":
+		legacy, current := false, false
+		for _, name := range execShellLegacyOnly {
+			if _, present := static[name]; present {
+				legacy = true
+			}
+		}
+		for _, name := range execShellNewOnly {
+			if _, present := static[name]; present {
+				current = true
+			}
+		}
+		switch {
+		case legacy && !current:
+			return []string{"working_dir"}
+		case legacy && current:
+			return nil
+		default:
+			return []string{"cwd", "profile"}
+		}
+	case "exec.run":
+		return []string{"cwd", "profile"}
+	case "exec.locked":
+		return []string{"cwd", "profile", "mode"}
+	case "exec.spawn":
+		return []string{"working_dir"}
+	}
+	return nil
 }
 
 func canonicalCodeModeToolName(name string) string {
@@ -600,7 +718,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	text := doResponseText(resp)
 	failed := responseIsError(resp)
 	baseText := text
-	if failed {
+	if failed && resp.splitBaseRefusal == "" {
 		text = doOuterSessionKeyGuidance(text, callerKey)
 	}
 	audit(wsaudit.KindToolResult, text, !failed)
@@ -631,6 +749,12 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		}
 	}
 	result := wsdo.CallResult{Value: text, Summary: doPreview(text, callerKey, innerKey)}
+	if resp.splitBaseRefusal != "" {
+		// Typed split-base signal (6533): wsdo records it by JS error
+		// identity and formats an uncaught escape verbatim. Never derive
+		// it from text.
+		result.SplitBaseRefusal = resp.splitBaseRefusal
+	}
 	if !failed {
 		warning := doWarningSummary(resp, text)
 		if canonical == "mailbox.send" && args["format"] == "text" {

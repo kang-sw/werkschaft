@@ -11,6 +11,14 @@ import (
 
 var errNotRegular = errors.New("not a regular file")
 
+// createDraftUploadSpool creates the raw draft-attachment spool beside
+// the archive database. os.CreateTemp creates it with mode 0600,
+// owner-only from the moment of creation, under a random
+// .draft-upload-*.spool name.
+func createDraftUploadSpool(dir string) (*os.File, error) {
+	return os.CreateTemp(dir, ".draft-upload-*.spool")
+}
+
 // makePrivate creates the database and any missing side files owner-only and
 // leaves existing ones owner-only. Open calls it only after the bounded
 // preflight has accepted the file (or found it absent), so a refused foreign

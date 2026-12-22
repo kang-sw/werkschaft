@@ -30,6 +30,8 @@ export type UpdateHostDeps = {
   strike(why: string, durationMs?: number): void;
   resetStrikes(): void;
   fallBack(why: string, recoverable?: boolean): void;
+  /** A validated, within-budget update-result (state or clean hold) or a clean alive heartbeat. */
+  onCleanUpdate?: () => void;
   /** Optional memory sink; only the live primary host injects one. */
   commitMemory?: (change: MemoryCommit) => void;
 };
@@ -54,6 +56,21 @@ export type SandboxUpdateStep = {
   pendingEpoch?: number;
 };
 
+/**
+ * Read-only update-controller diagnostics for the conductor snapshot
+ * (ticket 261222 (6550)): primitives only, freshly built per call, with no
+ * scheduling side effects. `lastAckAgeMs` is `env.now()` minus the ticker's
+ * `lastAckAt` ack-cadence marker (when the last ack-requesting tick was
+ * dispatched, not when its reply arrived); it is `null` when no ticker is
+ * running or the age is unavailable/non-finite (6558).
+ */
+export type UpdateControllerSnapshot = {
+  paused: boolean;
+  pendingUpdatesCount: number;
+  pendingAck: boolean;
+  lastAckAgeMs: number | null;
+};
+
 type PendingUpdate = {
   catalog: StateMachineContext["catalog"];
   expectedEpoch?: number;
@@ -64,6 +81,8 @@ type PendingUpdate = {
 export type UpdateController = {
   contract(): StateMachineContract | null;
   isUpdateActive(): boolean;
+  /** Bounded read-only diagnostics snapshot (6550); never drives the scheduler. */
+  snapshot(): UpdateControllerSnapshot;
   onReady(contract: StateMachineContract): void;
   onReset(): void;
   onDispose(): void;
@@ -390,6 +409,20 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
 
     isUpdateActive: () => deps.isActive() && activeContract === "update" && !reversibleFallback,
 
+    snapshot(): UpdateControllerSnapshot {
+      let lastAckAgeMs: number | null = null;
+      if (ticker) {
+        const age = env.now() - ticker.lastAckAt;
+        if (Number.isFinite(age) && age >= 0) lastAckAgeMs = age;
+      }
+      return {
+        paused: isEffectivelyPaused(),
+        pendingUpdatesCount: pendingUpdates.size,
+        pendingAck: pendingAck !== null,
+        lastAckAgeMs,
+      };
+    },
+
     onReady(nextContract) {
       activeContract = nextContract;
       reversibleFallback = false;
@@ -564,7 +597,10 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
       };
 
       if (type === "alive") {
-        if (durationMs <= SELF_BUDGET_MS) deps.resetStrikes();
+        if (durationMs <= SELF_BUDGET_MS) {
+          deps.resetStrikes();
+          deps.onCleanUpdate?.();
+        }
         finish(null, [], false, false);
         return;
       }
@@ -587,8 +623,8 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
       if (hasState) {
         const checked = validateMixerState(data["state"], pending.catalog);
         if (!checked.ok) {
-          deps.strike("invalid mixer state: " + checked.error, durationMs);
-          finish(null, ["invalid mixer state: " + checked.error], !deps.isActive(), false);
+          deps.fallBack("protocol violation: invalid mixer state: " + checked.error, false);
+          finish(null, [], true, false);
           return;
         }
         for (const warning of checked.warnings) deps.emit("warning", warning, durationMs);
@@ -608,17 +644,22 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
           deps.strike("handler ran " + durationMs.toFixed(1) + " ms (budget " + SELF_BUDGET_MS + " ms)", durationMs);
         } else {
           deps.resetStrikes();
+          deps.onCleanUpdate?.();
         }
         finish(checked.state, stepWarnings, !deps.isActive(), swapFlag);
         return;
       }
 
       // Hold reply: reported because of swapLaptop, memory, and/or over-budget self time.
+      // A within-budget hold is clean operation for live-recovery purposes
+      // (it fires onCleanUpdate) but, as before, it does not reset strikes.
       const holdWarnings: string[] = [];
       maybeCommitSwap(data, pending.expectedEpoch);
       maybeCommitMemory(data, pending, seq, durationMs, holdWarnings);
       if (durationMs > SELF_BUDGET_MS) {
         deps.strike("handler ran " + durationMs.toFixed(1) + " ms (budget " + SELF_BUDGET_MS + " ms)", durationMs);
+      } else {
+        deps.onCleanUpdate?.();
       }
       finish(null, holdWarnings, !deps.isActive(), swapFlag);
     },

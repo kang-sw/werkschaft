@@ -140,6 +140,9 @@ type DaemonOptions struct {
 	// LogUnderLock begins logging after acquiring the singleton lock. Its
 	// returned callback ends logging before unlock, including startup failures.
 	LogUnderLock func() func()
+	// BoardExecutionActive reports an in-flight board writer by dashboard reply ID.
+	// Nil leaves answer checks independent of board execution.
+	BoardExecutionActive func(replyID string) bool
 	// Sessions reads registered sessions' stores for the session index; nil
 	// runs the daemon without one (no polling, and /nudge answers 404).
 	Sessions SessionSource
@@ -736,7 +739,8 @@ type Daemon struct {
 	ackChecks     map[string]ackCheckRecord // inboxMu; SQLite-backed ack-check cache when meta != nil
 	// acks runs the answer checks (ack_check.go), nil without a session
 	// index.
-	acks *ackChecker
+	acks                 *ackChecker
+	boardExecutionActive func(replyID string) bool
 	// lan is LAN mode; tokenMu serializes minting the LAN token and the
 	// localhost secret (persistedSecret) and guards both secret caches.
 	lan              bool
