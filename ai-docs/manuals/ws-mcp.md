@@ -3422,6 +3422,19 @@ JSON, `-32600` batch), and is compacted to one line; a duplicate in-flight id
 gets `-32600`. A refused hello answers 403 and a draining daemon 503, each
 with a JSON-RPC error body.
 
+AGY sharded-worker idle-stop exception (`internal/wsagent/worker_mcp_recycle.go`):
+for a resumable, non-ephemeral, non-silent AGY persistent worker exiting cleanly on
+`idle_timeout` while its shard host stays live, only the per-process capability
+token (`r.tokens`) is revoked; the hosted MCP bearer token and HTTP session stay
+parked instead of voided. While parked, an atomic admission guard fails closed for
+new local and forwarded `tools/call` dispatch (no side effects; terminal void is
+final), while protocol housekeeping (`initialize`, `tools/list`, `ping`,
+notifications) keeps the session live without reopening tool authority. On restart,
+in-place reuse requires `startChild` to prove the same `(coreGenID, tenantID, pid)`
+tuple and identical immutable policy/hello inputs (URL, harness, cwd, env except
+`EnvPiToken`, and cached policy/`fileWrites` fields) with a fresh forwarding
+capability; any mismatch, missing identity, or non-idle exit voids and fresh-attaches.
+
 Who uses it (`internal/wsagent/mcp_session.go`): a hosted Claude process the
 runner starts while it knows its daemon endpoint. Every start draws a new
 token; the harness gets the URL and token in `WS_MCP_SESSION_URL` and
