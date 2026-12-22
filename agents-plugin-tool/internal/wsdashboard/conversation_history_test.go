@@ -69,7 +69,7 @@ func TestStreamingTickChangesOnlyTheLiveRegion(t *testing.T) {
 			t.Errorf("entries region lacks the key %s: %s", r.Name, entries)
 		}
 	}
-	if !strings.Contains(entries, `<div class="conv centries">`) {
+	if !strings.Contains(entries, `<div class="conv centries" data-wb-init="1">`) {
 		t.Errorf("entries region lacks its container: %s", entries)
 	}
 }
