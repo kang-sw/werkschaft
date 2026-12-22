@@ -1,5 +1,5 @@
 import { unescapeText } from './ext-chat/wsext-render.ts';
-import { ChatAPI, button, el, field, holdButton, icon, eventNames, query, releaseUserDirectory, report, tr } from './ext-chat/api.ts';
+import { ChatAPI, button, el, field, holdButton, icon, eventNames, query, releaseDepartedUserDirectories, releaseUserDirectory, report, tr } from './ext-chat/api.ts';
 import type { Challenge, Conversation, Drawer, LiveEvent, Plugin, Runtime } from './ext-chat/api.ts';
 import { drawerAccent, tabs } from './ext-chat/capabilities.ts';
 import type { Tab } from './ext-chat/capabilities.ts';
@@ -38,6 +38,7 @@ export class DrawerClient {
       if(!target?.closest('#ec-add-popover'))this.add.close();
       if(this.active && !target?.closest('#ecdrawer,#tkhandles,.ec-dialog') && !document.querySelector('dialog.ec-dialog[open]'))this.close();
     },true);
+    this.sheet.addEventListener('ec-detail-closed',()=>{this.currentRoom()?.settle();});
     document.addEventListener('keydown',e=>{if(e.key==='Escape' && !document.querySelector('dialog[open]')){const panels=this.sheet.querySelectorAll<HTMLButtonElement>('.ec-detail-close');const close=panels[panels.length-1];if(close){e.preventDefault();close.click();return;}this.add.close();this.close();}});
     document.addEventListener('tk:drawer-open',e=>{if((e as CustomEvent).detail?.extChat!==true)this.close();});
     document.addEventListener('ws:drawer-open',e=>{if((e as CustomEvent).detail?.extChat!==true)this.close();});
@@ -99,8 +100,8 @@ export class DrawerClient {
     if(this.active?.drawer_id!==id)return;
     void this.sync();
   }
-  close():void{this.generation++;this.active=null;this.sheet.removeAttribute('open');this.sheet.classList.remove('open');this.renderHandles();window.clearTimeout(this.ephemeralTimer);}
-  clearViews():void{for(const v of this.views.values())if(v instanceof ChatView || v instanceof MailView || v instanceof ContactsOrgView)v.dispose();this.views.clear();this.viewSlot.replaceChildren();this.ephemeral.clear();window.clearTimeout(this.ephemeralTimer);}
+  close():void{this.generation++;if(this.active)releaseUserDirectory(this.active.plugin_id,this.workspace);this.active=null;this.sheet.removeAttribute('open');this.sheet.classList.remove('open');this.renderHandles();window.clearTimeout(this.ephemeralTimer);}
+  clearViews():void{releaseDepartedUserDirectories(this.active?.plugin_id,this.workspace);for(const v of this.views.values())if(v instanceof ChatView || v instanceof MailView || v instanceof ContactsOrgView)v.dispose();this.views.clear();this.viewSlot.replaceChildren();this.ephemeral.clear();window.clearTimeout(this.ephemeralTimer);}
   async loadRuntime():Promise<void>{
     const drawer=this.active;if(!drawer)return;const gen=++this.generation;
     try{
@@ -122,7 +123,7 @@ export class DrawerClient {
     if(!d.workspace_ext_id && r.workspaces.length>1){
       const select=el('select');select.setAttribute('aria-label',tr("js.extchat.workspace"));
       for(const w of r.workspaces || []){const op=el('option','',w.display_name);op.value=w.workspace_ext_id;select.append(op);}select.value=this.workspace;
-      select.onchange=()=>{this.workspace=select.value;this.signature='';void this.loadRuntime().then(()=>this.sync());};this.header.append(select);
+      select.onchange=()=>{if(this.active&&this.workspace!==select.value)releaseUserDirectory(this.active.plugin_id,this.workspace);this.workspace=select.value;this.signature='';void this.loadRuntime().then(()=>this.sync());};this.header.append(select);
     }
     const status=button(tr(statusKeys[['stopped','error','rate_limited','starting'].includes(r.status)?r.status:r.auth_state] || statusKeys[r.status] || "js.extchat.online"),()=>this.authenticate(r.active_challenge),'ec-status');
     status.disabled=!r.active_challenge;status.title=tr("js.extchat.reauth");this.header.append(status);

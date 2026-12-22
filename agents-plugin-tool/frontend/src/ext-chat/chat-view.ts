@@ -1,7 +1,7 @@
 import { ApiError, avatar, userDirectory, blobURL, button, el, field, holdButton, icon, query, report, tr } from './api.ts';
 import type { ChatAPI, Conversation, Limits, MailMeta, Message, MessagePage, SendPayload, MembersResult } from './api.ts';
 import { byteCompare, preflight, roomVisible } from './capabilities.ts';
-import { detailPanel } from './detail-panel.ts';
+import { coveringDetailOpen, detailPanel } from './detail-panel.ts';
 import { detailOccludes, filterRooms, groupedMessage, Generation, KeyedList, mergeMessages, messageKey, ReadCursor } from './state.ts';
 import { renderBody, unescapeText } from './wsext-render.ts';
 import type { RenderContext } from './wsext-render.ts';
@@ -62,7 +62,7 @@ export class RoomPane {
   readonly list=new KeyedList<Message | {divider:true}>(this.rowsHost); readonly composer:Composer; readonly tray:ProposalTray;
   readonly options:RoomOptions; readonly generation=new Generation(); readonly proposalGeneration=new Generation(); readonly error=el('div','ec-error'); readonly ephemeral=el('div','ec-ephemeral');
   readonly older:HTMLButtonElement; readonly cursor:ReadCursor; readonly initialCursor:number; readonly initialCursorID:string; readonly attempts=new Map<string,Attempt>();
-  rows:Message[]=[]; hasOlder=false; backfillCursor=''; backfillExhausted=false; loadingOlder=false; settleTimer=0; disposed=false; threadPane:RoomPane|null=null; detailOpen=false;
+  rows:Message[]=[]; hasOlder=false; backfillCursor=''; backfillExhausted=false; loadingOlder=false; settleTimer=0; disposed=false; threadPane:RoomPane|null=null;
   readonly title=el('strong');readonly topic=el('small','ec-muted');
   readonly threadHost=el('aside','ec-thread ec-detail'); readonly preferences=el('div','ec-room-prefs');
   constructor(options:RoomOptions) {
@@ -187,7 +187,7 @@ export class RoomPane {
     dlg.append(input,button(tr("js.extchat.save"),()=>{void this.mutate(m,'','PATCH',{text_md:input.value}).then(()=>dlg.close()).catch(e=>report(e,this.error));}),button(tr("js.extchat.close"),()=>dlg.close()));dlg.onclose=()=>dlg.remove();document.body.append(dlg);dlg.showModal();
   }
   async members():Promise<void>{
-    const {api,plugin,workspace,room,ctx}=this.options,parent=this.host.parentElement;if(!parent)return;this.detailOpen=true;const panel=detailPanel(parent,tr("js.extchat.members"),()=>{this.detailOpen=false;this.settle();}),body=panel.body,error=el('div','ec-error');let cursor='';
+    const {api,plugin,workspace,room,ctx}=this.options,parent=this.host.parentElement;if(!parent)return;const panel=detailPanel(parent,tr("js.extchat.members")),body=panel.body,error=el('div','ec-error');let cursor='';
     const more=button(tr("js.extchat.more"),()=>{void load();});
     const load=async():Promise<void>=>{try{const r=await api.call<MembersResult>(api.room(plugin,room.conversation_ext_id)+'/members'+query({workspace_id:workspace,cursor}));const users=userDirectory(plugin,workspace);for(const u of r.users || [])users.set(u.ext_user_id,u);for(const m of r.members || []){const u=users.get(m.ext_user_id),row=el('div','ec-person');row.append(button(u?.display_name || m.ext_user_id,()=>ctx.mention(m.ext_user_id)),el('small','ec-muted',[u?.department,u?.title,m.role].filter(Boolean).join(' / ')));body.append(row);}this.render();cursor=r.next_cursor || '';more.hidden=!cursor;}catch(e){report(e,error);}};
     body.append(error,more);await load();
@@ -195,8 +195,7 @@ export class RoomPane {
   openThread(id:string):void {
     this.threadPane?.dispose();this.threadPane=new RoomPane({...this.options,thread:id});
     const parent=this.host.parentElement;if(!parent)return;
-    const panel=detailPanel(parent,tr("js.extchat.thread"),()=>{this.threadPane?.dispose();this.threadPane=null;this.detailOpen=false;this.settle();},this.threadHost);
-    this.detailOpen=true;
+    const panel=detailPanel(parent,tr("js.extchat.thread"),()=>{this.threadPane?.dispose();this.threadPane=null;},this.threadHost);
     panel.body.append(this.threadPane.host);
   }
   async submit(text:string,files:File[],meta?:MailMeta):Promise<void>{
@@ -226,7 +225,7 @@ export class RoomPane {
   settle():void{
     window.clearTimeout(this.settleTimer);this.settleTimer=window.setTimeout(()=>{void this.markVisible();},120);
   }
-  detailOccluded():boolean { return detailOccludes(this.host.closest<HTMLElement>('[data-detail-mode]')?.dataset.detailMode,this.detailOpen); }
+  detailOccluded():boolean { const drawer=this.host.closest<HTMLElement>('[data-detail-mode]'); return !!drawer && detailOccludes(drawer.dataset.detailMode,coveringDetailOpen(drawer)); }
   async markVisible():Promise<void>{
     if(this.disposed || this.options.thread || document.hidden || !this.host.isConnected || !this.host.closest('[open]') || this.detailOccluded())return;
     const viewport=this.timeline.getBoundingClientRect();let latest:Message|undefined;
@@ -235,7 +234,7 @@ export class RoomPane {
     const {api,plugin,workspace,room}=this.options;
     try{await api.call(api.room(plugin,room.conversation_ext_id)+'/mark-read','POST',{workspace_id:workspace,up_to_ext_msg_id:latest.ext_msg_id,up_to_ts_ms:latest.ts_ms});this.cursor.advance(latest);}catch(e){report(e,this.error);}
   }
-  dispose():void{this.disposed=true;this.detailOpen=false;this.generation.next();this.proposalGeneration.next();window.clearTimeout(this.settleTimer);this.threadPane?.dispose();this.threadHost.remove();}
+  dispose():void{this.disposed=true;this.generation.next();this.proposalGeneration.next();window.clearTimeout(this.settleTimer);this.threadPane?.dispose();this.threadHost.remove();}
 }
 export class ChatView {
   readonly host=el('div','ec-content'); readonly sidebar=el('aside','ec-pane ec-sidebar');readonly content=el('div','ec-room-slot');readonly roomRows=el('div','ec-room-rows');readonly list=new KeyedList<Conversation>(this.roomRows);readonly empty=el('p','ec-empty');readonly filters=el('div','ec-room-filters');readonly search=el('input','ec-room-search');filter:RoomFilter='all';searchText='';

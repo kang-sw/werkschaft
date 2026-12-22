@@ -49,19 +49,43 @@ export class ContactsOrgView {
       }
       if (!list.childElementCount) list.append(el('p','ec-empty',tr("js.extchat.no_results")));
     };
+    let orgFetch:{promise:Promise<OrgSnapshot>;controller:AbortController}|null=null;
+    const fetchOrg=(refresh:boolean):Promise<OrgSnapshot>=>{
+      if(orgFetch && !refresh) return orgFetch.promise;
+      orgFetch?.controller.abort();
+      const controller=new AbortController(); this.inflight=controller;
+      let promise!:Promise<OrgSnapshot>;
+      promise=(async():Promise<OrgSnapshot>=>{
+        try{
+          const res=await api.call<OrgSnapshot>(api.plugin(plugin)+'/org-tree'+query({workspace_id:workspace,refresh}),'GET',undefined,controller.signal);
+          orgSnapshot=res;
+          for(const u of res.users || [])userDirectory(plugin,workspace).set(u.ext_user_id,u);
+          if(orgFetch?.promise===promise)orgFetch=null;
+          if(this.inflight===controller)this.inflight=null;
+          return res;
+        }catch(e){
+          if(orgFetch?.promise===promise)orgFetch=null;
+          if(this.inflight===controller)this.inflight=null;
+          throw e;
+        }
+      })();
+      orgFetch={promise,controller};
+      return promise;
+    };
     const load = async (append=false, explicitRefresh=false): Promise<void> => {
       if (this.disposed) return;
       const gen=++this.generation;
-      this.inflight?.abort(); const controller=new AbortController(); this.inflight=controller;
       try {
         error.textContent='';more.hidden=true;
         if (org) {
           if (orgSnapshot && !explicitRefresh) { renderOrg(orgSnapshot); return; }
-          const res=await api.call<OrgSnapshot>(api.plugin(plugin)+'/org-tree'+query({workspace_id:workspace,refresh:explicitRefresh?true:remote.checked}),'GET',undefined,controller.signal);
-          if (gen!==this.generation) return; orgSnapshot=res;
-          for(const u of res.users || [])userDirectory(plugin,workspace).set(u.ext_user_id,u);
+          const res=await fetchOrg(explicitRefresh);
+          if (gen!==this.generation) return;
           renderOrg(res);
-        } else {
+          return;
+        }
+        this.inflight?.abort(); const controller=new AbortController(); this.inflight=controller;
+        {
           const res=await api.call<{users:User[];next_cursor?:string}>(api.plugin(plugin)+'/users'+query({workspace_id:workspace,q:input.value,remote:remote.checked,cursor:append?cursor:undefined}),'GET',undefined,controller.signal);
           if (gen!==this.generation) return; for(const u of res.users || [])userDirectory(plugin,workspace).set(u.ext_user_id,u);users=append?[...users,...(res.users || [])]:res.users || [];cursor=res.next_cursor || '';
           keyed.update(users,u=>u.ext_user_id,renderUser); more.hidden=!cursor; error.textContent=users.length?'':tr("js.extchat.no_results");

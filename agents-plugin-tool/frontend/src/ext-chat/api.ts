@@ -91,11 +91,13 @@ class BoundedUserMap extends Map<string,User> {
   }
 }
 const directories = new Map<string,BoundedUserMap>();
+export const userDirectoryWorkspaceCap = 8;
 export function userDirectory(plugin:string, workspace:string):BoundedUserMap {
   const key=JSON.stringify([plugin,workspace]);let users=directories.get(key);
-  if(!users){users=new BoundedUserMap();directories.set(key,users);}return users;
+  if(!users){users=new BoundedUserMap();directories.set(key,users);while(directories.size>userDirectoryWorkspaceCap){const oldest=directories.keys().next().value;if(oldest===undefined)break;directories.delete(oldest);}}return users;
 }
 export function releaseUserDirectory(plugin:string, workspace:string):void { directories.delete(JSON.stringify([plugin,workspace])); }
+export function releaseDepartedUserDirectories(keepPlugin?:string, keepWorkspace?:string):void { const keep=keepPlugin&&keepWorkspace?JSON.stringify([keepPlugin,keepWorkspace]):null; for(const key of [...directories.keys()]) if(key!==keep) directories.delete(key); }
 export function avatar(plugin:string,name:string,blob?:string,extRef?:string):HTMLElement {
   const n=el('span','ec-initial',name.trim().split(/\s+/).map(s=>Array.from(s)[0]).slice(0,2).join('').toUpperCase());
   let hue=0;for(const c of name)hue=(hue*31+c.charCodeAt(0))%360;
