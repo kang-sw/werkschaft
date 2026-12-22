@@ -16,8 +16,8 @@ import (
 // size cap); the MIME type comes from the Content-Type header with an
 // application/octet-stream fallback, and the filename from the query
 // (validated as a plain display name before any byte is consumed).
-// Scope and expected_revision are verified inside the archive
-// transaction before the body is read, so a stale upload answers 409
+// The archive checks scope and expected_revision before reading the body
+// and again when committing the private spool. A stale upload returns 409
 // revision_conflict with current_revision and stores nothing. Success
 // returns {draft} exactly like a content PATCH (the upload is a
 // revision-checked attachment append with undo snapshot and the usual
