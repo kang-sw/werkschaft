@@ -21,6 +21,7 @@ type fakeEphemeralCallSource struct {
 	totalRecorded uint64
 	evictedCount  uint64
 	calls         []EphemeralCallDetail
+	preExecute    *RouterPreExecuteSummary
 	wake          chan struct{}
 }
 
@@ -107,13 +108,14 @@ func (s *fakeEphemeralCallSource) List(session string) EphemeralCallList {
 		}
 	}
 	return EphemeralCallList{
-		Rev:           s.rev,
-		Capacity:      s.capacity,
-		OnCount:       on,
-		ErrCount:      errCount,
-		TotalRecorded: s.totalRecorded,
-		EvictedCount:  s.evictedCount,
-		Calls:         out,
+		Rev:              s.rev,
+		Capacity:         s.capacity,
+		OnCount:          on,
+		ErrCount:         errCount,
+		TotalRecorded:    s.totalRecorded,
+		EvictedCount:     s.evictedCount,
+		Calls:            out,
+		RouterPreExecute: s.preExecute,
 	}
 }
 
@@ -474,5 +476,35 @@ func TestEphemeralCallsFoldJSON(t *testing.T) {
 				t.Fatalf("usage for %s = %v, want %v", id, fields["usage"], usage)
 			}
 		}
+	}
+}
+
+func TestEphemeralCallsRouterPreExecuteGET(t *testing.T) {
+	src := newFakeEphemeralCallSource()
+	src.preExecute = &RouterPreExecuteSummary{
+		Counts: map[string]uint64{"http_input_ineligible": 2},
+		Recent: []RouterSkip{{At: 7, Session: "sess-a", Stage: "http", Reason: "http_input_ineligible"}},
+	}
+	d := authFixture(t)
+	d.ephemeralCalls = src
+	req := authRequest(http.MethodGet, "/api/ephemeral/calls?session=sess-a", "")
+	req.AddCookie(authCookie(t, d))
+	w := authServe(d, req)
+	var list EphemeralCallList
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &list) != nil || list.RouterPreExecute == nil ||
+		list.RouterPreExecute.Counts["http_input_ineligible"] != 2 || len(list.RouterPreExecute.Recent) != 1 ||
+		list.RouterPreExecute.Recent[0].Session != "sess-a" {
+		t.Fatalf("GET with pre-execute = %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"router_pre_execute"`) {
+		t.Fatalf("GET omitted router_pre_execute: %s", w.Body.String())
+	}
+
+	d.ephemeralCalls = newFakeEphemeralCallSource()
+	req = authRequest(http.MethodGet, "/api/ephemeral/calls", "")
+	req.AddCookie(authCookie(t, d))
+	w = authServe(d, req)
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "router_pre_execute") {
+		t.Fatalf("GET without pre-execute = %d %s", w.Code, w.Body.String())
 	}
 }

@@ -586,6 +586,8 @@
   "js.router.error": "No se pudo actualizar el historial del sidecar.",
   "js.router.prompt": "[{0}] «{1}» — {2} → Teniendo en cuenta esto,",
   "js.router.draft": "Termina de editar el comando o espera a que se cargue el borrador.",
+  "js.router.failure_toast": "El pre-router falló. Revisa la configuración de Enrutamiento de niveles.",
+  "js.router.open_tier_routing": "Enrutamiento de niveles",
   "js.cron.badge": "{0} tareas programadas",
   "js.cron.title": "Tareas programadas",
   "js.cron.empty": "No hay tareas programadas",

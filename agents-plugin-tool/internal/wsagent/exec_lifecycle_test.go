@@ -274,18 +274,20 @@ func TestExecWorkerReportHeldWhileItsJobRuns(t *testing.T) {
 	}
 }
 
-// A daemon that settles a predecessor's jobs raises change signals before
-// it binds them; binding still has every conversation the unbound hold kept
-// reconsider it, clearing pre-bind holding without synthesizing fallback mail
-// when no live job remains.
+// A fresh child's clean TurnDone arrives while exec inventory is still
+// deferred: binding publishes the real zero-job count before it settles
+// terminally with the original reply mail and stamp.
 func TestExecBindReleasesReportsHeldBeforeBinding(t *testing.T) {
 	t.Parallel()
-	h, got := newHeldWorkerHarness(t)
+	h, got := configureHeldWorkerHarness(t)
+	h.opts.heartbeat = time.Hour // Only the bind wake may settle the held report.
+	h.start()
 	h.runner.ExpectExecJobs()
 	worker, holder := spawnRecoveryWorker(t, h)
 	h.holders.out(holder, recoveryWorkerReply("done")...)
 	h.idle(worker.ID)
-	// A change signal while the jobs settle, before binding.
+	// A change signal while the jobs settle, before binding, must not
+	// settle it against the sentinel either.
 	h.runner.ExecJobsChanged()
 	c := h.runner.conv(worker.ID)
 	c.do(func() {})
@@ -295,22 +297,32 @@ func TestExecBindReleasesReportsHeldBeforeBinding(t *testing.T) {
 	if mails := got.list(); len(mails) != 0 {
 		t.Fatalf("TurnDone mail went out before the jobs were bound: %+v", mails)
 	}
+	if res, err := h.runner.Wait(context.Background(), worker.ID, 0); err != nil || res.Status != TurnRunning {
+		t.Fatalf("pre-bind Wait = %+v, err=%v, want running", res, err)
+	}
+	rec := h.record(worker.ID)
+	if !rec.TurnOpen || rec.Voided != 0 || rec.LastTurn != nil {
+		t.Fatalf("pre-bind record was settled against the sentinel: %+v", rec)
+	}
+	mark := rec.TurnMark
+
+	h.runner.BindExecJobs(newFakeExecJobs())
+	wstestutil.Wait(t, "binding settles the held report terminally", func() (bool, string) {
+		rec := h.record(worker.ID)
+		st := h.state(worker.ID)
+		mails := got.lead()
+		return len(mails) == 1 && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Mark == mark &&
+				rec.LastTurn.Result.Status == TurnDone && rec.Voided == 0 && !st.Holding && !st.HoldingShell,
+			fmt.Sprintf("mails=%+v rec=%+v st=%+v", mails, rec, st)
+	})
+	c.do(func() {})
+	assertSettledOpenTurnChild(t, h, got, worker.ID, TurnDone, "done", "")
+	requireChildStamp(t, h.record(worker.ID), mark, TurnDone)
 	waitCtx, waitCancel := wstestutil.WaitContext(t)
 	defer waitCancel()
 	if res, err := h.runner.Wait(waitCtx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "done" {
-		t.Fatalf("settled Wait before binding = %+v, err=%v", res, err)
+		t.Fatalf("settled Wait after binding = %+v, err=%v", res, err)
 	}
-
-	h.runner.BindExecJobs(newFakeExecJobs())
-	wstestutil.Wait(t, "binding clears pre-bind holding", func() (bool, string) {
-		st := h.state(worker.ID)
-		return !st.Holding && !st.HoldingShell, fmt.Sprintf("st=%+v", st)
-	})
-	c.do(func() {})
-	if mails := got.list(); len(mails) != 0 {
-		t.Fatalf("binding synthesized unexpected fallback mail: %+v", mails)
-	}
-	requireInterimCheckpoint(t, h.record(worker.ID))
 }
 
 // An explicit close refuses new exec jobs of the whole tree first, then

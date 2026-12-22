@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
@@ -115,15 +116,20 @@ type EphemeralCallSummary struct {
 	Flags     EphemeralCallFlags        `json:"flags"`
 }
 
+// RouterPreExecuteSummary shares the dashboard wire type. The router owns
+// these counters independently of the execution log.
+type RouterPreExecuteSummary = wsdashboard.RouterPreExecuteSummary
+
 // EphemeralCallList is the snapshot returned by List.
 type EphemeralCallList struct {
-	Rev           uint64                 `json:"rev"`
-	Capacity      int                    `json:"capacity"`
-	OnCount       int                    `json:"on_count"`
-	ErrCount      int                    `json:"err_count"`
-	TotalRecorded uint64                 `json:"total_recorded"`
-	EvictedCount  uint64                 `json:"evicted_count"`
-	Calls         []EphemeralCallSummary `json:"calls"`
+	Rev              uint64                   `json:"rev"`
+	Capacity         int                      `json:"capacity"`
+	OnCount          int                      `json:"on_count"`
+	ErrCount         int                      `json:"err_count"`
+	TotalRecorded    uint64                   `json:"total_recorded"`
+	EvictedCount     uint64                   `json:"evicted_count"`
+	Calls            []EphemeralCallSummary   `json:"calls"`
+	RouterPreExecute *RouterPreExecuteSummary `json:"router_pre_execute,omitempty"`
 }
 
 // EphemeralCallDetail is the detail view returned by Get.

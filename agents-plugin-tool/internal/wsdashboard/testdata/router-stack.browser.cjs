@@ -15,7 +15,7 @@ function installTransport() {
   if (window === window.top) return;
   const fetch = window.fetch.bind(window);
   const server = window.routerFixture = {
-    reads: [], writes: [], sends: [], snapshot: null, receipt: null,
+    reads: [], writes: [], sends: [], snapshot: null, receipt: null, failStatus: 0,
   };
   window.fetch = async (url, init) => {
     const path = new URL(url instanceof Request ? url.url : url, location.href).pathname;
@@ -31,6 +31,7 @@ function installTransport() {
     const snapshot = server.snapshot;
     if (req.method === 'GET') {
       server.reads.push(rid);
+      if (server.failStatus) return new Response(null, { status: server.failStatus });
       const reply = snapshot ? Response.json(snapshot) : new Response(null, { status: 404 });
       if (server.hold) {
         server.hold = false;
@@ -403,6 +404,8 @@ async function history(f, { snapshot, a, b, c, follow, board }) {
 
 async function switchAndRestart(f, item) {
   const { frame } = f;
+  const beforeSwapDiag = await frame.evaluate(() => window.WsRouterDiagnostics.snapshot());
+  assert.ok(beforeSwapDiag.sent > 0, JSON.stringify(beforeSwapDiag));
   const state = { generation: 'session-a', revision: 1, cards: [item] };
   await f.publish(state);
   await counts(frame, 1, 1);
@@ -411,6 +414,17 @@ async function switchAndRestart(f, item) {
   await f.publish({ ...state, revision: 2, cards: [{ ...item, id: 'late', query: 'stale response' }] });
   await frame.waitForFunction(() => !!window.routerFixture.release);
   await f.swap();
+  assert.deepEqual(await frame.evaluate(() => window.WsRouterDiagnostics.snapshot()), {
+    sent: 0,
+    skips: {
+      compact_no_dock: 0,
+      assets_skewed: 0,
+      not_live: 0,
+      router_unavailable: 0,
+      file_send: 0,
+      direct_send: 0,
+    },
+  });
   assert.ok(await frame.evaluate(() => window.routerFixture.signal?.aborted), 'old Lead read was not aborted in place');
   assert.equal(await frame.locator(cardSelector).count(), 0);
   assert.equal(await frame.locator('#scbadge').isVisible(), false);
@@ -433,6 +447,406 @@ async function switchAndRestart(f, item) {
   assert.equal(await frame.locator(pop).isVisible(), false);
   assert.equal(await frame.locator('.ecard, .hrow').count(), 0);
   assert.equal(await frame.locator('#convo').evaluate(el => el.style.paddingBottom), '');
+  // Sending while skewed must omit X-WS-Router and record assets_skewed.
+  const sendsBeforeSkew = (await f.sends()).length;
+  await frame.evaluate(() => { window.routerFixture.receipt = { id: '20261217T000000.000000099Z-00000099' }; });
+  await editor(frame).press('Control+Enter');
+  await frame.waitForFunction(n => window.routerFixture.sends.length > n, sendsBeforeSkew);
+  assert.equal((await f.sends()).at(-1).header, null);
+  assert.equal((await frame.evaluate(() => window.WsRouterDiagnostics.snapshot())).skips.assets_skewed, 1);
+}
+
+async function installToastSpy(frame) {
+  await frame.evaluate(() => {
+    document.querySelectorAll('#wstoasts .wstoast').forEach(n => n.remove());
+    window.__routerToasts = [];
+    if (window.WsToast && !window.WsToast.__routerSpied) {
+      const orig = window.WsToast.show;
+      window.WsToast.show = function (content, opts) {
+        window.__routerToasts.push({
+          content: String(content),
+          kind: opts?.kind || 'info',
+          hasOnClick: typeof opts?.onClick === 'function',
+          actions: Array.isArray(opts?.actions) ? opts.actions.map(a => String(a.label)) : [],
+        });
+        return orig.call(this, content, opts);
+      };
+      window.WsToast.__routerSpied = true;
+    }
+  });
+}
+
+function makeCard(id, status, extra = {}) {
+  return {
+    id,
+    route: 'explore_new',
+    agent: 'explore-a01',
+    query: '질문 ' + id,
+    sent_at: Date.UTC(2026, 11, 17, 2, 0),
+    status,
+    ...extra,
+  };
+}
+
+async function failures(f) {
+  const { frame } = f;
+  await installToastSpy(frame);
+  const warns = () => frame.evaluate(() => window.__routerToasts.filter(t => t.kind === 'warn'));
+  let errSerial = 0;
+  async function failFetch(status) {
+    const before = await f.reads();
+    await frame.evaluate(code => { window.routerFixture.failStatus = code; }, status);
+    await f.emit('router', { rev: 'err/' + ++errSerial }, 3);
+    await f.flush();
+    assert.deepEqual(await f.reads(), [...before, 'livesession']);
+  }
+
+  // 1. Stale failures on generation change baseline silently.
+  const snap = {
+    generation: 'fail-g1',
+    revision: 1,
+    cards: [makeCard('f-base', 'failed', { answer: 'old failure' })],
+    runtime_failure: { id: 'rf-base', reason: 'classifier_acquire_failed' },
+  };
+  await f.publish(snap);
+  assert.deepEqual(await warns(), []);
+
+  // 2. Failed card transition emits one actionable toast and dedups across refreshes/dismissal.
+  snap.cards.push(makeCard('f-run', 'running'));
+  snap.revision++;
+  await f.publish(snap);
+  assert.equal((await warns()).length, 0);
+
+  snap.cards[1] = makeCard('f-run', 'failed', { answer: 'worker failed' });
+  snap.revision++;
+  await f.publish(snap);
+  const toast = frame.locator('#wstoasts .wstoast.warn').first();
+  await toast.waitFor({ state: 'visible' });
+  assert.equal(await toast.locator('.wst-body').textContent(), '사전 라우터가 실패했습니다. 티어 라우팅 설정을 확인해 주세요.');
+  assert.equal(await toast.locator('.wst-act').textContent(), '티어 라우팅');
+  assert.equal((await warns()).length, 1);
+  assert.deepEqual((await warns())[0], {
+    content: '사전 라우터가 실패했습니다. 티어 라우팅 설정을 확인해 주세요.',
+    kind: 'warn',
+    hasOnClick: true,
+    actions: ['티어 라우팅'],
+  });
+
+  // Polling refresh with another done card and dismissing the failed card must not re-toast.
+  snap.cards.push(makeCard('f-ok', 'done', { answer: 'ok' }));
+  snap.revision++;
+  await f.publish(snap);
+  snap.cards[1].dismissed = true;
+  snap.revision++;
+  await f.publish(snap);
+  assert.equal((await warns()).length, 1);
+
+  // 3. Pre-card markers: classifier acquire, classifier execute, and pre-card spec failure.
+  for (const [id, reason] of [
+    ['rf-acq', 'classifier_acquire_failed'],
+    ['rf-exec', 'classifier_execute_failed'],
+    ['rf-spec', 'explore_spec_failed'],
+  ]) {
+    const beforeCount = (await warns()).length;
+    snap.runtime_failure = { id, reason };
+    snap.revision++;
+    await f.publish(snap);
+    assert.equal((await warns()).length, beforeCount + 1, reason);
+    // Unchanged marker on next refresh must not re-toast.
+    snap.revision++;
+    await f.publish(snap);
+    assert.equal((await warns()).length, beforeCount + 1, reason + ' refresh dedup');
+  }
+  // Pre-admission failure still permits normal Lead delivery without extra failure toasts.
+  const countBeforeLead = (await warns()).length;
+  await send(f, '사전 분류 실패 후 리드 전달', false);
+  assert.equal((await warns()).length, countBeforeLead);
+
+  // 4. Post-card worker launch failure publishes failed card only (no runtime_failure marker).
+  delete snap.runtime_failure;
+  snap.cards.push(makeCard('f-post', 'running'));
+  snap.revision++;
+  await f.publish(snap);
+  assert.equal((await warns()).length, countBeforeLead);
+  snap.cards[snap.cards.length - 1] = makeCard('f-post', 'failed', { answer: 'post-card launch failed' });
+  snap.revision++;
+  await f.publish(snap);
+  assert.equal((await warns()).length, countBeforeLead + 1);
+
+  // 5. Normal skips / cancelled (interrupted) / done cards emit no warning toast.
+  snap.cards.push(
+    makeCard('f-int', 'interrupted', { answer: 'cancelled' }),
+    makeCard('f-done2', 'done', { answer: 'done' }),
+  );
+  snap.revision++;
+  await f.publish(snap);
+  assert.equal((await warns()).length, countBeforeLead + 1);
+
+  // 6. Reconnect with changed rev in same generation rebaselines silently; next new failure toasts.
+  await f.reconnect();
+  snap.cards.push(makeCard('f-reconn', 'failed', { answer: 'during disconnect' }));
+  snap.runtime_failure = { id: 'rf-reconn', reason: 'board_spec_failed' };
+  snap.revision++;
+  await f.publish(snap);
+  assert.equal((await warns()).length, countBeforeLead + 1, 'reconnect must baseline silently');
+
+  snap.runtime_failure = { id: 'rf-after-reconn', reason: 'classifier_execute_failed' };
+  snap.revision++;
+  await f.publish(snap);
+  assert.equal((await warns()).length, countBeforeLead + 2);
+
+  // Generation change rebaselines silently.
+  const g2 = {
+    generation: 'fail-g2',
+    revision: 1,
+    cards: [makeCard('f-g2', 'failed', { answer: 'old gen2' })],
+    runtime_failure: { id: 'rf-g2', reason: 'classifier_acquire_failed' },
+  };
+  await f.publish(g2);
+  assert.equal((await warns()).length, countBeforeLead + 2);
+
+  // 7. Transport status error window: single toast across retries/reconnects, resets after recovery.
+  await failFetch(500);
+  const afterErr = await warns();
+  assert.equal(afterErr.length, countBeforeLead + 3);
+  assert.deepEqual(afterErr.at(-1), {
+    content: '사이드카 이력을 업데이트할 수 없습니다.',
+    kind: 'warn',
+    hasOnClick: true,
+    actions: ['티어 라우팅'],
+  });
+  await failFetch(503);
+  assert.equal((await warns()).length, countBeforeLead + 3, 'repeat error in window must dedup');
+  await f.reconnect();
+  await failFetch(502);
+  assert.equal((await warns()).length, countBeforeLead + 3, 'reconnect inside error window must not repeat');
+
+  await frame.evaluate(() => { window.routerFixture.failStatus = 0; });
+  g2.cards.push(makeCard('f-outage', 'failed', { answer: 'during outage' }));
+  g2.runtime_failure = { id: 'rf-outage', reason: 'classifier_acquire_failed' };
+  g2.revision++;
+  await f.publish(g2);
+  assert.equal((await warns()).length, countBeforeLead + 3, 'recovery after reconnect baselines silently');
+
+  await failFetch(500);
+  assert.equal((await warns()).length, countBeforeLead + 4, 'fresh error window after recovery toasts once');
+
+  await frame.evaluate(() => { window.routerFixture.failStatus = 0; });
+  await f.publish({ generation: 'fail-clean', revision: 0, cards: [] });
+  await frame.evaluate(() => { document.querySelectorAll('#wstoasts .wstoast').forEach(n => n.remove()); });
+}
+
+async function shellNavigationAndReload(browser) {
+  const page = await browser.newPage({ viewport: desktop, locale: 'ko-KR', timezoneId: 'Asia/Seoul',
+    colorScheme: 'dark', reducedMotion: 'reduce' });
+  applyDefaultTimeouts(page);
+  const errors = [], sockets = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.context().addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
+  await page.addInitScript(installTransport);
+  await page.routeWebSocket(/\/s\/livesession\/events\?/, socket => {
+    const stream = { socket, pongs: 0 };
+    socket.onMessage(raw => { if (JSON.parse(raw).event === 'pong') stream.pongs++; });
+    sockets.push(stream);
+  });
+
+  async function waitSessionReady(minSockets) {
+    await page.locator('iframe.sframe.on').waitFor({ state: 'attached' });
+    const frame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
+    await frame.waitForFunction(() => window.WsSessionState?.().draftLoaded && typeof window.WsRouterStack?.mount === 'function');
+    await waitUntil('real shell session stream opened', () => sockets.length >= minSockets);
+    const flush = () => frame.evaluate(() => new Promise(resolve => window.wsLayoutScheduler.writePhase(() => resolve())));
+    async function emit(event, data) {
+      const s = sockets.at(-1);
+      const before = s.pongs;
+      s.socket.send(JSON.stringify({ event, data }));
+      s.socket.send('{"event":"ping","data":{}}');
+      await waitUntil('shell ' + event + ' processed', () => s.pongs > before);
+      await flush();
+    }
+    let rev = 0;
+    async function publish(snapshot) {
+      const before = await frame.evaluate(() => window.routerFixture.reads.length);
+      await frame.evaluate(s => { window.routerFixture.snapshot = s; }, snapshot);
+      await emit('router', { rev: 'shell-' + minSockets + '-' + ++rev });
+      await frame.waitForFunction(n => window.routerFixture.reads.length > n, before);
+      await flush();
+    }
+    return { frame, publish };
+  }
+
+  async function assertTierRoutingModalOpened() {
+    const dlg = page.locator('#workflow-settings[open]');
+    await dlg.waitFor({ state: 'visible' });
+    const iframe = page.locator('#workflow-settings-card > iframe');
+    await iframe.waitFor({ state: 'visible' });
+    const settingsFrame = await (await iframe.elementHandle()).contentFrame();
+    await settingsFrame.locator('[data-settings-section="tier_routing"][aria-current="true"]').waitFor({ state: 'visible' });
+    const parsed = new URL(settingsFrame.url());
+    assert.equal(parsed.pathname, '/settings');
+    assert.equal(parsed.searchParams.get('section'), 'tier_routing');
+    assert.equal(parsed.searchParams.get('modal'), '1');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#workflow-settings')?.hasAttribute('open'));
+  }
+
+  try {
+    await page.goto(base + '/s/livesession');
+    const first = await waitSessionReady(1);
+    await installToastSpy(first.frame);
+
+    // Baseline clean snapshot, then emit pre-card runtime failure and click action button.
+    await first.publish({ generation: 'shell-g1', revision: 1, cards: [] });
+    await first.publish({
+      generation: 'shell-g1',
+      revision: 2,
+      cards: [],
+      runtime_failure: { id: 'shell-rf-1', reason: 'explore_spec_failed' },
+    });
+    const actBtn = first.frame.locator('#wstoasts .wstoast.warn .wst-act');
+    await actBtn.waitFor({ state: 'visible' });
+    await actBtn.click();
+    await assertTierRoutingModalOpened();
+
+    // Emit failed card transition and click toast body to navigate through real shell.
+    await first.publish({ generation: 'shell-g1', revision: 3, cards: [makeCard('shell-c1', 'running')] });
+    const failedSnap = {
+      generation: 'shell-g1',
+      revision: 4,
+      cards: [makeCard('shell-c1', 'failed', { answer: 'shell launch fail' })],
+      runtime_failure: { id: 'shell-rf-1', reason: 'explore_spec_failed' },
+    };
+    await first.publish(failedSnap);
+    const toastBody = first.frame.locator('#wstoasts .wstoast.warn .wst-body');
+    await toastBody.waitFor({ state: 'visible' });
+    await toastBody.click();
+    await assertTierRoutingModalOpened();
+
+    // Real page reload silences stale failed card and runtime_failure marker.
+    const countBeforeReload = sockets.length;
+    await page.reload();
+    const reloaded = await waitSessionReady(countBeforeReload + 1);
+    await installToastSpy(reloaded.frame);
+    await reloaded.publish(failedSnap);
+    await counts(reloaded.frame, 1, 1);
+    assert.deepEqual(await reloaded.frame.evaluate(() => window.__routerToasts.filter(t => t.kind === 'warn')), []);
+
+    // A genuinely new failure after reload still toasts.
+    await reloaded.publish({
+      ...failedSnap,
+      revision: 5,
+      runtime_failure: { id: 'shell-rf-2', reason: 'classifier_acquire_failed' },
+    });
+    await reloaded.frame.locator('#wstoasts .wstoast.warn').waitFor({ state: 'visible' });
+    assert.equal(await reloaded.frame.evaluate(() => window.__routerToasts.filter(t => t.kind === 'warn').length), 1);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
+async function diagnosticsBrowser(browser) {
+  // 1. Compact iframe (?frame=1&compact=1): no router dock, header omitted, compact_no_dock counted.
+  const compactPage = await browser.newPage({ viewport: desktop, locale: 'ko-KR', timezoneId: 'Asia/Seoul',
+    colorScheme: 'dark', reducedMotion: 'reduce' });
+  applyDefaultTimeouts(compactPage);
+  const compactErrors = [];
+  compactPage.on('pageerror', err => compactErrors.push(err.message));
+  try {
+    await compactPage.context().addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
+    await compactPage.addInitScript(installTransport);
+    await compactPage.routeWebSocket(/\/s\/livesession\/events\?/, socket => {
+      socket.onMessage(() => {});
+    });
+    await compactPage.route('**/__router_compact', route => route.fulfill({ contentType: 'text/html',
+      body: '<!doctype html><style>iframe{position:fixed;inset:0;width:100%;height:100%;border:0}</style>' +
+        '<iframe src="/s/livesession?frame=1&compact=1"></iframe>' }));
+    await compactPage.goto(base + '/__router_compact');
+    const cframe = await (await compactPage.locator('iframe').elementHandle()).contentFrame();
+    await cframe.waitForFunction(() => window.WsSessionState?.().draftLoaded);
+    assert.equal(await cframe.evaluate(() => document.documentElement.hasAttribute('data-compact')), true);
+    assert.equal(await cframe.evaluate(() => document.getElementById('erouter-dock')), null);
+    assert.equal(await cframe.evaluate(() => typeof window.WsRouterDiagnostics?.snapshot), 'function');
+    await cframe.evaluate(() => { window.routerFixture.receipt = { id: '20261217T000000.000000101Z-00000101' }; });
+    await editor(cframe).fill('컴팩트 프레임 메시지');
+    await editor(cframe).press('Control+Enter');
+    await cframe.waitForFunction(() => window.routerFixture.sends.length === 1);
+    assert.equal(await cframe.evaluate(() => window.routerFixture.sends[0].header), null);
+    assert.deepEqual(await cframe.evaluate(() => window.WsRouterDiagnostics.snapshot()), {
+      sent: 0,
+      skips: {
+        compact_no_dock: 1,
+        assets_skewed: 0,
+        not_live: 0,
+        router_unavailable: 0,
+        file_send: 0,
+        direct_send: 0,
+      },
+    });
+    assert.deepEqual(compactErrors, []);
+  } finally {
+    await compactPage.close();
+  }
+
+  // 2. Real browser file_send, direct_send, router_unavailable, and not_live skips.
+  const df = await openFixture(browser);
+  try {
+    const { frame } = df;
+    await frame.evaluate(() => { window.routerFixture.receipt = { id: '20261217T000000.000000201Z-00000201' }; });
+
+    // Binary file attachment outbox send -> file_send, header omitted.
+    await frame.locator('#cfile').setInputFiles({
+      name: 'sample.bin',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from([0x00, 0xff, 0x01, 0x02]),
+    });
+    await frame.waitForFunction(() => document.querySelector('#ctext')?.value.includes('[File #1]'));
+    await editor(frame).focus();
+    await editor(frame).press('End');
+    await editor(frame).type(' 바이너리 첨부 전송');
+    await editor(frame).press('Control+Enter');
+    await frame.waitForFunction(() => window.routerFixture.sends.length === 1);
+    const fileSend = (await df.sends())[0];
+    assert.equal(fileSend.header, null);
+    assert.ok(Array.isArray(fileSend.body.files) && fileSend.body.files.length === 1, JSON.stringify(fileSend.body));
+
+    // Direct command send via user-command agent request -> direct_send, header omitted.
+    await frame.locator('#ucmdbadge').click();
+    await frame.locator('.ucmd-add-btn[aria-expanded]').click();
+    await frame.locator('.ucmd-agent-ta').fill('테스트 명령 등록 요청');
+    await frame.locator('.ucmd-btn-primary[data-act="send"]').click();
+    await frame.waitForFunction(() => window.routerFixture.sends.length === 2);
+    assert.equal((await df.sends())[1].header, null);
+
+    // Non-compact live frame with router unavailable (detached dock) -> router_unavailable.
+    await frame.evaluate(() => { document.getElementById('erouter-dock')?.remove(); });
+    await editor(frame).fill('도크 분리 상태 전송');
+    await editor(frame).press('Control+Enter');
+    await frame.waitForFunction(() => window.routerFixture.sends.length === 3);
+    assert.equal((await df.sends())[2].header, null);
+
+    // Non-live mode transition while holding draft -> not_live.
+    await editor(frame).fill('비라이브 모드 전송');
+    await df.emit('region', { name: 'mode', hash: 'm-nonlive', html: 'history' });
+    await editor(frame).press('Control+Enter');
+    await frame.waitForFunction(() => window.routerFixture.sends.length === 4);
+    assert.equal((await df.sends())[3].header, null);
+
+    assert.deepEqual(await frame.evaluate(() => window.WsRouterDiagnostics.snapshot()), {
+      sent: 0,
+      skips: {
+        compact_no_dock: 0,
+        assets_skewed: 0,
+        not_live: 1,
+        router_unavailable: 1,
+        file_send: 1,
+        direct_send: 1,
+      },
+    });
+    assert.deepEqual(df.errors, []);
+  } finally {
+    await df.page.close();
+  }
 }
 
 (async () => {
@@ -445,8 +859,12 @@ async function switchAndRestart(f, item) {
     if (process.env.WS_ROUTER_CAPTURE_DIR) {
       await require('./router-stack-capture.cjs')(browser, f, desktop, process.env.WS_ROUTER_CAPTURE_DIR);
     }
+    await failures(f);
     await switchAndRestart(f, { ...items.a, dismissed: false });
     assert.deepEqual(f.errors, []);
+    await f.page.close();
+    await shellNavigationAndReload(browser);
+    await diagnosticsBrowser(browser);
     console.log('Router stack passed on the bundled dashboard at desktop and mobile widths');
   } finally {
     await browser.close();

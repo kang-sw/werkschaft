@@ -209,6 +209,7 @@ func TestRouterExploreRegistration(t *testing.T) {
 		{"launch removal", &ExecCutoverSupport{}, true},
 		{"no native tools", &ExecCutoverSupport{NoNativeTools: true}, true},
 		{"prompt refusal overrides builtin", &ExecCutoverSupport{RejectTools: []string{"shell"}}, false},
+		{"prompt handler admits rejected tools", &ExecCutoverSupport{RejectTools: []string{"shell"}, SilentRouterAllow: func(string, ApprovalRequest, []string) bool { return false }}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newSilentFixtureWithCutover(t, tc.support)
@@ -227,13 +228,14 @@ func TestRouterExploreLaunchSupport(t *testing.T) {
 	for _, tc := range []struct {
 		backend           string
 		isolates, removes bool
+		silent            bool
 	}{
-		{BackendClaude, true, true},
-		{BackendCodex, true, true},
-		{BackendPiRPC, true, true},
-		{BackendWerk, true, false},
-		{BackendAgy, false, false},
-		{"unknown", false, false},
+		{BackendClaude, true, true, true},
+		{BackendCodex, true, true, true},
+		{BackendPiRPC, true, true, true},
+		{BackendWerk, true, false, true},
+		{BackendAgy, false, false, true},
+		{"unknown", false, false, false},
 	} {
 		r := &Runner{opts: Options{Backends: map[string]BackendRegistration{tc.backend: {}}}}
 		if got := r.isolatedLaunchSupport(tc.backend) != nil; got != tc.isolates {
@@ -241,6 +243,12 @@ func TestRouterExploreLaunchSupport(t *testing.T) {
 		}
 		if got := r.removesNativeToolsAtLaunch(tc.backend); got != tc.removes {
 			t.Errorf("%s removal = %v, want %v", tc.backend, got, tc.removes)
+		}
+		// The router-scoped predicate also admits a backend whose adapter
+		// answers silent permission prompts, while the strict predicates
+		// above keep their launch-time requirement unchanged.
+		if got := r.silentLaunchSupport(tc.backend) != nil; got != tc.silent {
+			t.Errorf("%s silent support = %v, want %v", tc.backend, got, tc.silent)
 		}
 	}
 }

@@ -133,6 +133,12 @@ confirmed decision changes them; report unexplained contract conflicts as
 7. **Unacknowledged reversal:** reverses a verified, still-current recorded
    decision without naming `supersedes <hash or stem>: <reason>`? Unnamed
    reversal is `important` with `resolution: missing` (`block`).
+8. **Guard cost and silent failure (advisory):** when the ticket adds or
+   tightens a guard, check, or fallback, check that it names its fail-open vs.
+   fail-closed behavior, visible error or diagnostic signal (not a silent drop
+   or skip), and false-positive blast radius. Emit at most advisory `minor`
+   (`resolution: autonomous`) — never raises the verdict and never triggers
+   `resolution: missing` on its own. Skip when the ticket adds no guard.
 
 ## Heuristics
 

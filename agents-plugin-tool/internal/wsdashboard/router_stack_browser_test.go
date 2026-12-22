@@ -26,7 +26,9 @@ func TestRouterStackBrowser(t *testing.T) {
 		t.Fatalf("run node frontend/build.mjs before the browser test: %v", err)
 	}
 
-	f := startComposerFixture(t)
+	f := startComposerFixture(t, func(o *DaemonOptions) {
+		o.Config = settingsTestBackend(t)
+	})
 	addLivePeer(t, f.pageFixture)
 	reg, err := ReadRegistration(f.dir, "livepeer")
 	if err != nil {

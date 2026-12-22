@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
@@ -126,6 +127,88 @@ func TestRouterBoardPre(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A voice-authored structured board reply must route through boardPre with
+// VoiceInput and every structured field intact. Declined admission must
+// fall back to exactly one held Lead record carrying the same entry.
+func TestRouterVoiceBoardPre(t *testing.T) {
+	voiceBoard := func() wsinbox.Entry {
+		e := boardDecisionInput()
+		e.VoiceInput = true
+		return e
+	}
+	t.Run("routed", func(t *testing.T) {
+		f := newBoardRunner(t)
+		f.spy.report = "verified e17"
+		b, route := f.admit(t, boardPre, voiceBoard())
+		original := f.spy.request.Input
+		if !original.Entry.VoiceInput || len(original.Entry.Chips) != 2 || len(original.Entry.Mentions) != 1 ||
+			len(original.Entry.CloseRequests) != 1 || len(original.Entry.Topics) != 1 ||
+			!strings.Contains(original.Entry.Text(), wsinbox.VoiceInputTag) {
+			t.Fatalf("voice board admission lost fields: %+v", original.Entry)
+		}
+		checkBoardJournal(t, f.c.inbox, original)
+		w := f.launch(t, route)
+		if err := f.spy.request.Checkpoint("partial e17"); err != nil {
+			t.Fatal(err)
+		}
+		f.quiet(t)
+		w.p.reply("unverified model prose")
+		card := f.settled(t, b, TurnDone)
+		if card.Answer != f.spy.report {
+			t.Fatalf("unverified T2: %+v", card)
+		}
+		// checkForward drains the published forward exactly once and proves
+		// duplicate publication/recovery are inert.
+		f.checkForward(t, f.spy.report)
+	})
+	t.Run("declined", func(t *testing.T) {
+		f := newBoardRunner(t)
+		route, m := f.candidate(t, boardPre, voiceBoard())
+		f.readyReceiver(t)
+		want := m.Entry()
+		if !want.VoiceInput {
+			t.Fatalf("staged voice board entry lost VoiceInput: %+v", want)
+		}
+		f.spy.afterReserve = func() {
+			if rev, err := f.runner.SetUserMessagePreRouter(f.c.id, false); err != nil || rev <= 0 {
+				t.Errorf("pre-router opt-out after reservation = (%d, %v)", rev, err)
+			}
+		}
+		// CommitBoard directly (not via PageInput/wmu) so the opt-out queued
+		// on the Lead loop can acquire wmu; mirrors the admission-decline
+		// fixture in router_board_admission_test.go.
+		id, routed, err := m.CommitBoard(f.c.inbox, true, route.(wsdashboard.BoardPageRoute).AdmitBoard)
+		if err != nil || routed || id == "" {
+			t.Fatalf("declined voice board: id=%q routed=%t err=%v", id, routed, err)
+		}
+		held, err := wsinbox.ReadHeld(f.c.inbox, id+".json")
+		if err != nil || !reflect.DeepEqual(held, want) {
+			t.Fatalf("declined voice board held = %+v, want %+v (%v)", held, want, err)
+		}
+		checkBoardJournal(t, f.c.inbox, wsinbox.Record{Name: id + ".json", Entry: want})
+		if names, err := wsinbox.Names(f.c.inbox); err != nil || len(names) != 1 || names[0] != id+".json" {
+			t.Fatalf("declined voice board names = %v (%v)", names, err)
+		}
+		if h := f.runner.RouterHistory(f.c.id); h.Revision != 0 || len(h.Cards) != 0 {
+			t.Fatalf("declined voice board left router card: %+v", h)
+		}
+		if f.c.boardRoute.Load() != nil || f.backend.startCount() != 0 || f.spy.attempts != 1 || f.spy.finishes != 1 || f.spy.releases != 1 {
+			t.Fatalf("declined voice board leaked start/reservation: starts=%d finish/release=%d/%d attempts=%d", f.backend.startCount(), f.spy.finishes, f.spy.releases, f.spy.attempts)
+		}
+		if _, _, err := m.CommitBoard(f.c.inbox, true, nil); !errors.Is(err, wsinbox.ErrGone) {
+			t.Fatalf("duplicate declined commit: %v", err)
+		}
+		if names, err := wsinbox.Names(f.c.inbox); err != nil || len(names) != 1 {
+			t.Fatalf("duplicate commit changed held set: %v (%v)", names, err)
+		}
+		release, err := f.spy.acquire(f.lead.WSKey)
+		if err != nil {
+			t.Fatalf("board reservation remained held: %v", err)
+		}
+		release()
+	})
 }
 
 // Fill with direct reports whose passive references are still pending. A

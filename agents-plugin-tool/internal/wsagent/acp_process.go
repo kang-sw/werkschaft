@@ -484,6 +484,24 @@ func (p *acpProcess) AnswerApproval(req ApprovalRequest, allow bool, _ string) e
 	}})
 }
 
+// cancelPendingApproval writes a cancelled outcome for a still-pending
+// permission request. It is the silent router's denial fallback for a
+// request that offered no reject_once option: AnswerApproval wrote
+// nothing there, so without this the pending request would stall the
+// turn. Only a pending request can be cancelled — a stale or unknown id
+// fails with errNoApprovalAnswer exactly as an unanswerable ordinary
+// answer does — and a failed write is returned, never reported as
+// success. No option (once or always) is ever selected here.
+func (p *acpProcess) cancelPendingApproval(req ApprovalRequest) error {
+	raw, ok := p.m.pendingApprovalRaw(req.ID)
+	if !ok {
+		return fmt.Errorf("%s has no pending permission request %q: %w", p.m.d.label(), req.ID, errNoApprovalAnswer)
+	}
+	return p.writeLine(map[string]any{"jsonrpc": "2.0", "id": raw, "result": map[string]any{
+		"outcome": map[string]any{"outcome": "cancelled"},
+	}})
+}
+
 // forgetNativeLaunches drops the launch correlation of native rows the
 // runner settled (cancellation, a replay's end, an accepted turn end): no
 // launch failure can change a settled row, so a launch that never reports

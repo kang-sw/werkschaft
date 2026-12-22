@@ -160,20 +160,29 @@ const (
 	mcpAliasDomainChild = "ws-acp-mcp-alias-v1-child:"
 )
 
-// mcpAliasForChild derives ws_<8hex> from reply_id in session, exactly
-// "ws_"+hex(SHA-256("ws-acp-mcp-alias-v1:"+replyID)[:4]), so it survives
-// recycle/resume/handoff. Without a usable reply_id it falls back to a
-// separate domain keyed on childID (never the shared literal "ws"); that
-// fallback rotates when the ChildID incarnation rotates. Both truncate
-// to 32 bits, so distinct inputs can collide -- accepted for the few
-// children concurrent on one slot.
+// MCPReplyAlias derives the exact ws_<8hex> MCP server alias for a
+// session reply_id: "ws_"+hex(SHA-256("ws-acp-mcp-alias-v1:"+replyID)[:4]).
+// Adapters that must recognize this session's alias-prefixed tool names
+// (and no other session's) share this derivation instead of trusting any
+// ws_<8hex>-shaped server name.
+func MCPReplyAlias(replyID string) string {
+	sum := sha256.Sum256([]byte(mcpAliasDomainReply + replyID))
+	return "ws_" + hex.EncodeToString(sum[:4])
+}
+
+// mcpAliasForChild derives ws_<8hex> from reply_id in session (via
+// MCPReplyAlias), so it survives recycle/resume/handoff. Without a usable
+// reply_id it falls back to a separate domain keyed on childID (never the
+// shared literal "ws"); that fallback rotates when the ChildID incarnation
+// rotates. Both truncate to 32 bits, so distinct inputs can collide --
+// accepted for the few children concurrent on one slot.
 func mcpAliasForChild(childID string, session json.RawMessage) string {
 	domain, key := mcpAliasDomainChild, childID
 	var parsed struct {
 		ReplyID string `json:"reply_id"`
 	}
 	if json.Unmarshal(session, &parsed) == nil && parsed.ReplyID != "" {
-		domain, key = mcpAliasDomainReply, parsed.ReplyID
+		return MCPReplyAlias(parsed.ReplyID)
 	}
 	sum := sha256.Sum256([]byte(domain + key))
 	return "ws_" + hex.EncodeToString(sum[:4])

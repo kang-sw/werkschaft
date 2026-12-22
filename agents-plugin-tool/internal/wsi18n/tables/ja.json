@@ -586,6 +586,8 @@
   "js.router.error": "サイドカー履歴を更新できませんでした。",
   "js.router.prompt": "[参考: {0}]「{1}」— {2} → これを踏まえて",
   "js.router.draft": "コマンドの編集を終えるか、下書きが読み込まれるまでお待ちください。",
+  "js.router.failure_toast": "プレルーターが失敗しました。ティアルーティング設定を確認してください。",
+  "js.router.open_tier_routing": "ティアルーティング",
   "js.cron.badge": "予約ジョブ {0} 件",
   "js.cron.title": "予約ジョブ",
   "js.cron.empty": "予約ジョブはありません",

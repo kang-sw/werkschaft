@@ -7,8 +7,36 @@
   // visible field's height. Width/font/placeholder changes take the same path.
   var cmeasure = null, ctextFrame = 0, ctextPhaseQueued = false;
   var composerInputEpoch = 0;
+  var ROUTER_DIAG_KEYS = ["compact_no_dock", "assets_skewed", "not_live", "router_unavailable", "file_send", "direct_send"];
+  var routerDiagSent = 0;
+  var routerDiagSkips = Object.create(null);
+  function resetRouterDiagnostics() {
+    routerDiagSent = 0;
+    for (var i = 0; i < ROUTER_DIAG_KEYS.length; i++) routerDiagSkips[ROUTER_DIAG_KEYS[i]] = 0;
+  }
+  function routerDiagIsCompact() {
+    if (typeof compact !== "undefined" && compact) return true;
+    var el = (typeof root !== "undefined" && root) || (typeof doc !== "undefined" && doc && doc.documentElement);
+    return !!(el && typeof el.hasAttribute === "function" && el.hasAttribute("data-compact"));
+  }
+  function routerDiagHasDock() {
+    var d = typeof doc !== "undefined" ? doc : (typeof document !== "undefined" ? document : null);
+    return !!(d && typeof d.getElementById === "function" && d.getElementById("erouter-dock"));
+  }
+  resetRouterDiagnostics();
   if (typeof onSessionReset === "function") onSessionReset(function () { composerInputEpoch++; });
   if (typeof onSessionReset === "function") onSessionReset(function () { ctextPhaseQueued = false; });
+  if (typeof onSessionReset === "function") onSessionReset(resetRouterDiagnostics);
+  if (window && typeof window.addEventListener === "function") window.addEventListener("pagehide", resetRouterDiagnostics);
+  if (window) {
+    window.WsRouterDiagnostics = Object.freeze({
+      snapshot: function () {
+        var skips = {};
+        for (var i = 0; i < ROUTER_DIAG_KEYS.length; i++) skips[ROUTER_DIAG_KEYS[i]] = routerDiagSkips[ROUTER_DIAG_KEYS[i]];
+        return { sent: routerDiagSent, skips: skips };
+      }
+    });
+  }
   var ctextFieldSizing = !!(window.CSS && window.CSS.supports("field-sizing", "content"));
   function prepareCtextMeasure() {
     if (!ctext.parentNode) return false;
@@ -73,7 +101,22 @@
     if (!window.fetch) { done(false, wsT("js.post.nobrowser")); return; }
     // Direct command sends also use /message, but have no routed receipt path.
     var headers = { "Content-Type": "application/json" };
-    if (fromOutbox && route === "message" && routerStack && liveMode && !assetsSkewed && routerStack.available(rid)) headers["X-WS-Router"] = "1";
+    if (route === "message") {
+      if (fromOutbox && routerStack && liveMode && !assetsSkewed && routerStack.available(rid)) {
+        headers["X-WS-Router"] = "1";
+        routerDiagSent++;
+      } else if (!fromOutbox) {
+        routerDiagSkips[body && (body.files || body.fileRefs) ? "file_send" : "direct_send"]++;
+      } else if (assetsSkewed) {
+        routerDiagSkips.assets_skewed++;
+      } else if (!liveMode) {
+        routerDiagSkips.not_live++;
+      } else if (routerDiagIsCompact() && !routerDiagHasDock()) {
+        routerDiagSkips.compact_no_dock++;
+      } else {
+        routerDiagSkips.router_unavailable++;
+      }
+    }
     fetch(route.charAt(0) === "/" ? route : "/s/" + rid + "/" + route, {
       method: "POST", credentials: "same-origin", cache: "no-store",
       headers: headers, body: JSON.stringify(body)
