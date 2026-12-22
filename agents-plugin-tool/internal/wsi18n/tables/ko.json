@@ -8533,7 +8533,7 @@
   "js.recovery.banner.dump_started": "다운로드 시작됨",
   "js.recovery.banner.reload": "새로고침",
   "js.recovery.banner.title": "화면 오류로 페이지가 중단되었습니다.",
-  "js.settings.key.codex.app_server_multiplexer.description": "같은 계정 슬롯의 적격 호스팅 세션들이 하나의 Codex app-server 프로세스를 공유합니다. 시작 시 적용되며 기본값은 꺼짐입니다.",
+  "js.settings.key.codex.app_server_multiplexer.description": "같은 계정 슬롯의 적격 호스팅 세션들이 하나의 Codex app-server 프로세스를 공유합니다. 시작 시 읽히며 기본값은 켜짐입니다. 비활성화하려면 false로 설정하세요. Codex CLI >= 0.177.1이 필요합니다.",
   "js.settings.key.codex.app_server_multiplexer.label": "Codex app-server 멀티플렉서",
   "js.rail.close.title": "영구 종료할까요?",
   "js.rail.close.accept": "영구 종료",

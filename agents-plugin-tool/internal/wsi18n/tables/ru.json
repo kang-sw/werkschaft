@@ -8533,7 +8533,7 @@
   "js.recovery.banner.dump_started": "Загрузка начата",
   "js.recovery.banner.reload": "Перезагрузить",
   "js.recovery.banner.title": "Ошибка отображения прервала работу страницы.",
-  "js.settings.key.codex.app_server_multiplexer.description": "Общий процесс app-server Codex для совместимых размещённых сеансов одного слота учётной записи. Читается при запуске; по умолчанию отключён.",
+  "js.settings.key.codex.app_server_multiplexer.description": "Общий процесс app-server Codex для совместимых размещённых сеансов одного слота учётной записи. Читается при запуске; по умолчанию включён. Установите false, чтобы отключить. Требуется Codex CLI >= 0.177.1.",
   "js.settings.key.codex.app_server_multiplexer.label": "Мультиплексор app-server Codex",
   "js.rail.close.title": "Закрыть навсегда?",
   "js.rail.close.accept": "Закрыть навсегда",

@@ -8533,7 +8533,7 @@
   "js.recovery.banner.dump_started": "已開始下載",
   "js.recovery.banner.reload": "重新載入",
   "js.recovery.banner.title": "顯示錯誤中斷了頁面。",
-  "js.settings.key.codex.app_server_multiplexer.description": "讓同一帳戶插槽中符合條件的託管工作階段共用一個 Codex app-server 程序。啟動時讀取；預設關閉。",
+  "js.settings.key.codex.app_server_multiplexer.description": "讓同一帳戶插槽中符合條件的託管工作階段共用一個 Codex app-server 程序。啟動時讀取；預設開啟。設為 false 可停用。需要 Codex CLI >= 0.177.1。",
   "js.settings.key.codex.app_server_multiplexer.label": "Codex app-server 多工器",
   "js.rail.close.title": "永久關閉？",
   "js.rail.close.accept": "永久關閉",

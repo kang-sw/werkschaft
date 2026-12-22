@@ -8533,7 +8533,7 @@
   "js.recovery.banner.dump_started": "Download iniciado",
   "js.recovery.banner.reload": "Recarregar",
   "js.recovery.banner.title": "Um erro de exibição interrompeu a página.",
-  "js.settings.key.codex.app_server_multiplexer.description": "Compartilha um processo app-server do Codex entre sessões hospedadas compatíveis no mesmo slot de conta. Lido na inicialização; desativado por padrão.",
+  "js.settings.key.codex.app_server_multiplexer.description": "Compartilha um processo app-server do Codex entre sessões hospedadas compatíveis no mesmo slot de conta. Lido na inicialização; ativado por padrão. Defina false para desativar. Requer Codex CLI >= 0.177.1.",
   "js.settings.key.codex.app_server_multiplexer.label": "Multiplexador app-server do Codex",
   "js.rail.close.title": "Fechar permanentemente?",
   "js.rail.close.accept": "Fechar permanentemente",

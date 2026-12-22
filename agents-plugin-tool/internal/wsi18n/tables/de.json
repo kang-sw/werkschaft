@@ -8533,7 +8533,7 @@
   "js.recovery.banner.dump_started": "Download gestartet",
   "js.recovery.banner.reload": "Neu laden",
   "js.recovery.banner.title": "Ein Anzeigefehler hat die Seite unterbrochen.",
-  "js.settings.key.codex.app_server_multiplexer.description": "Geeignete gehostete Sitzungen desselben Kontoslots teilen einen Codex-App-Server-Prozess. Wird beim Start gelesen; standardmäßig deaktiviert.",
+  "js.settings.key.codex.app_server_multiplexer.description": "Geeignete gehostete Sitzungen desselben Kontoslots teilen einen Codex-App-Server-Prozess. Wird beim Start gelesen; standardmäßig aktiviert. Auf false setzen, um zu deaktivieren. Erfordert Codex CLI >= 0.177.1.",
   "js.settings.key.codex.app_server_multiplexer.label": "Codex-App-Server-Multiplexer",
   "js.rail.close.title": "Dauerhaft schließen?",
   "js.rail.close.accept": "Dauerhaft schließen",
