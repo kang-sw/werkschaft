@@ -189,7 +189,7 @@ func leadComputerUseAccess(rec Record, attach, durable bool) bool {
 func (r *Runner) markMCPComputerUseAccess(id string, enabled bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if t := r.mcpTokens[r.mcpTokenOf[id]]; t != nil {
+	if t := r.mcpMarkTargetLocked(id); t != nil {
 		t.computerUseAccess = enabled
 	}
 }
