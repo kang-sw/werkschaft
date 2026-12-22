@@ -1,5 +1,6 @@
 import type { Conversation, Message } from './api.ts';
 import { byteCompare } from './capabilities.ts';
+import { localDayKey as dayKeyOf, validTimestamp } from '../conv-date-separator.ts';
 export function messageKey(m: Message): string { return m.client_msg_id || m.ext_msg_id; }
 export function mergeMessages(previous: readonly Message[], incoming: readonly Message[]): Message[] {
   const rows = new Map(previous.map(m => [messageKey(m),m]));
@@ -46,6 +47,14 @@ export function groupedMessage(previous:Message|undefined,current:Message):boole
     previous.sender_ext_id!=='system' && !current.reply_to_ext_msg_id && !previous.reply_to_ext_msg_id &&
     current.ts_ms>=previous.ts_ms && current.ts_ms-previous.ts_ms<=300_000 &&
     new Date(previous.ts_ms).toDateString()===new Date(current.ts_ms).toDateString();
+}
+
+// Local calendar day of a timeline row, with groupedMessage's local-day
+// boundary. A missing or unusable timestamp yields '' so the caller neither
+// dates the row nor resets day continuity.
+export function localDayKey(tsMs:unknown):string {
+  const ms=validTimestamp(tsMs);
+  return ms===null?'':dayKeyOf(ms);
 }
 
 export type RoomFilter = 'all'|'unread'|'dm'|'channel';

@@ -5,7 +5,7 @@ import { ApiError, ChatAPI, blobURL, holdButton, releaseUserDirectory, userDirec
 import type { HoldOptions } from '../lib/hold-confirm.ts';
 import type { Conversation, Message, Plugin, Proposal, SendPayload } from './api.ts';
 import { available, drawerAccent, byteCompare, composeTarget, preflight, roomVisible, tabs } from './capabilities.ts';
-import { detailMode, detailOccludes, filterRooms, groupedMessage, eventWork, Generation, KeyedList, mergeMessages, ReadCursor } from './state.ts';
+import { detailMode, detailOccludes, filterRooms, groupedMessage, eventWork, Generation, KeyedList, localDayKey, mergeMessages, ReadCursor } from './state.ts';
 import { parseAST, renderBody, safeURL, unescapeText } from './wsext-render.ts';
 import { Composer, ChatView, RoomPane } from './chat-view.ts';
 import { SearchView } from './search-view.ts';
@@ -468,6 +468,46 @@ test('sender grouping respects sender, deletion, quote, day and five minute boun
   const late={...first,ts_ms:new Date(2026,11,8,23,59).getTime()};
   assert.equal(groupedMessage(late,{...late,ts_ms:late.ts_ms+120_000}),false);
 });
+// Projects rows through a real keyed list and reports the display order as
+// message ids, 'date' and 'new'.
+const timeline=(rows:Message[],read?:Message)=>{
+  const pane=Object.create(RoomPane.prototype) as RoomPane,host=new Node('div');
+  Object.assign(pane,{options:{plugin:'p',workspace:'w',caps:new Set(),limits:{},ctx:{plugin:'p',mention:()=>{}}},rows,initialCursor:read?.ts_ms ?? 0,initialCursorID:read?.ext_msg_id ?? '',attempts:new Map(),retries:new Map(),list:new KeyedList(asElement(host))});
+  pane.project();
+  return {pane,host,order:host.children.map(n=>n.className==='ec-date-sep'?'date':n.className==='ec-new'?'new':n.dataset.message)};
+};
+const at=(id:string,day:number,hour:number,minute=0)=>message(id,'','committed',new Date(2026,11,day,hour,minute).getTime());
+
+test('local day keys reject missing and unusable timestamps',()=>{
+  for(const value of [undefined,null,NaN,Infinity,0,-1,9e15,''])assert.equal(localDayKey(value),'');
+  assert.equal(localDayKey(new Date(2026,11,8,0,0).getTime()),'2026-12-08');
+  assert.equal(localDayKey(new Date(2026,11,8,23,59,59,999).getTime()),'2026-12-08');
+});
+test('timeline dates the first message and each local day change only',()=>{
+  const {host,order}=timeline([at('a',8,9),at('b',8,23,59),at('c',9,0),at('d',9,12)]);
+  assert.deepEqual(order,['date','a','b','date','c','d']);
+  const expected=(day:number)=>new Intl.DateTimeFormat(undefined,{year:'numeric',month:'long',day:'numeric',weekday:'short'}).format(new Date(2026,11,day,12));
+  assert.deepEqual(host.children.filter(n=>n.className==='ec-date-sep').map(n=>n.textContent),[expected(8),expected(9)]);
+});
+test('timeline skips unusable timestamps without dating them or resetting the day',()=>{
+  const bad=(id:string,ts:unknown)=>({...message(id),ts_ms:ts as number});
+  const {host,order}=timeline([bad('nan',NaN),at('a',8,9),bad('missing',undefined),bad('zero',0),at('b',8,10)]);
+  assert.deepEqual(order,['nan','date','a','missing','zero','b']);
+  assert(!host.children.find(n=>n.className==='ec-date-sep')!.textContent.includes('Invalid Date'));
+});
+test('timeline follows display order when timestamps are not monotonic',()=>{
+  const rows=[at('a',9,9),at('b',8,9),at('c',9,10)];
+  const {pane,host,order}=timeline(rows);
+  assert.deepEqual(order,['date','a','date','b','date','c']);
+  const before=[...host.children];pane.project();
+  assert.deepEqual(host.children,before);
+});
+test('date separators coexist with one unread divider directly before the first unread message',()=>{
+  const rows=[at('a',8,9),at('b',8,10),at('c',9,9),at('d',9,10)];
+  assert.deepEqual(timeline(rows,rows[0]).order,['date','a','new','b','date','c','d']);
+  assert.deepEqual(timeline(rows,rows[1]).order,['date','a','b','date','new','c','d']);
+});
+
 test('enriched sender names replace external ids and continuation headers omit sender',()=>{
   const pane=Object.create(RoomPane.prototype) as RoomPane;
   Object.assign(pane,{options:{plugin:'test',workspace:'test',caps:new Set(),limits:{},ctx:{plugin:'test',mention:()=>{}}}});

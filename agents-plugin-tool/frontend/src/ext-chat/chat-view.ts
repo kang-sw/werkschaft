@@ -2,10 +2,11 @@ import { ApiError, avatar, userDirectory, blobURL, button, el, field, holdButton
 import type { ChatAPI, Conversation, Limits, MailMeta, Message, MessagePage, SendPayload, MembersResult } from './api.ts';
 import { byteCompare, preflight, roomVisible } from './capabilities.ts';
 import { coveringDetailOpen, detailPanel, ScrollMemory } from './detail-panel.ts';
-import { detailOccludes, filterRooms, groupedMessage, Generation, KeyedList, mergeMessages, messageKey, ReadCursor } from './state.ts';
+import { detailOccludes, filterRooms, groupedMessage, Generation, KeyedList, localDayKey, mergeMessages, messageKey, ReadCursor } from './state.ts';
 import { renderBody, unescapeText } from './wsext-render.ts';
 import type { RenderContext } from './wsext-render.ts';
 import { ProposalTray } from './proposal-tray.ts';
+import { DATE_ONLY_OPTIONS } from '../conv-date-separator.ts';
 import type { RoomFilter } from './state.ts';
 import type { Proposal } from './api.ts';
 
@@ -82,11 +83,21 @@ export class Composer {
     this.text.dispatchEvent(new Event('input'));
   }
 }
+// One formatter per UI language; building one per row is measurably slow.
+let dayFormat:{lang:string|undefined;format:Intl.DateTimeFormat}|undefined;
+function dayLabel(ms:number):string {
+  const lang=(window as unknown as {wsI18n?:{lang?:string}}).wsI18n?.lang || undefined;
+  if(!dayFormat || dayFormat.lang!==lang)dayFormat={lang,format:new Intl.DateTimeFormat(lang,DATE_ONLY_OPTIONS)};
+  return dayFormat.format.format(ms);
+}
+// A date separator is anchored to the message it precedes, so a day that
+// recurs in non-monotonic display order still gets a unique key.
+type TimelineRow = Message | {divider:true} | {dateMs:number;before:string};
 export interface Attempt {payload:SendPayload;files:File[];retryAt:number;error:string}
 export interface RoomOptions { api:ChatAPI; plugin:string; workspace:string; room:Conversation; caps:ReadonlySet<string>; limits:Limits; ctx:RenderContext; thread?:string; mail?:boolean; submitTo?(text:string,files:File[],meta?:MailMeta):Promise<void>; sent?(m:Message):void; selected?():void; settled?():void; relocate?(source:RoomPane,m:Message,attempt?:Attempt):Promise<void> }
 export class RoomPane {
   readonly host=el('section','ec-pane ec-room'); readonly timeline=el('div','ec-timeline'); readonly rowsHost=el('div');
-  readonly list=new KeyedList<Message | {divider:true}>(this.rowsHost); readonly composer:Composer; readonly tray:ProposalTray;
+  readonly list=new KeyedList<TimelineRow>(this.rowsHost); readonly composer:Composer; readonly tray:ProposalTray;
   readonly options:RoomOptions; readonly generation=new Generation(); readonly proposalGeneration=new Generation(); readonly error=el('div','ec-error'); readonly ephemeral=el('div','ec-ephemeral');
   readonly older:HTMLButtonElement; readonly cursor:ReadCursor; readonly initialCursor:number; readonly initialCursorID:string; readonly attempts=new Map<string,Attempt>();
   rows:Message[]=[]; hasOlder=false; backfillCursor=''; backfillExhausted=false; loadingOlder=false; settleTimer=0; disposed=false; threadPane:RoomPane|null=null;
@@ -208,10 +219,13 @@ export class RoomPane {
     if(next<Infinity)this.retryTimer=window.setTimeout(()=>this.armRetries(),Math.min(next,0x7fffffff));
   }
   project():void {
-    let divided=false;const rows:(Message|{divider:true})[]=[];
-    for(const row of this.rows){if(!divided && (row.ts_ms>this.initialCursor || (row.ts_ms===this.initialCursor && byteCompare(row.ext_msg_id,this.initialCursorID)>0)) && row.delivery_state==='committed'){if(this.initialCursor>0)rows.push({divider:true});divided=true;}rows.push(row);}
+    let divided=false,day='';const rows:TimelineRow[]=[];
+    for(const row of this.rows){const rowDay=localDayKey(row.ts_ms);if(rowDay && rowDay!==day){day=rowDay;rows.push({dateMs:row.ts_ms,before:messageKey(row)});}if(!divided && (row.ts_ms>this.initialCursor || (row.ts_ms===this.initialCursor && byteCompare(row.ext_msg_id,this.initialCursorID)>0)) && row.delivery_state==='committed'){if(this.initialCursor>0)rows.push({divider:true});divided=true;}rows.push(row);}
     const groups=new Map(this.rows.map((m,i)=>[messageKey(m),groupedMessage(this.rows[i-1],m)]));
-    this.list.update(rows,m=>'divider' in m?'new':messageKey(m),m=>'divider' in m?el('div','ec-new',tr("js.extchat.new_messages")):this.message(m,groups.get(messageKey(m))),m=>JSON.stringify([m,'divider' in m?false:groups.get(messageKey(m)),'divider' in m?'':userDirectory(this.options.plugin,this.options.workspace).get(m.sender_ext_id)]));
+    this.list.update(rows,
+      m=>'divider' in m?'new':'dateMs' in m?'date:'+m.before:messageKey(m),
+      m=>'divider' in m?el('div','ec-new',tr("js.extchat.new_messages")):'dateMs' in m?el('div','ec-date-sep',dayLabel(m.dateMs)):this.message(m,groups.get(messageKey(m))),
+      m=>'divider' in m?'new':'dateMs' in m?dayLabel(m.dateMs):JSON.stringify([m,groups.get(messageKey(m)),userDirectory(this.options.plugin,this.options.workspace).get(m.sender_ext_id)]));
   }
   message(m:Message,grouped=false):HTMLElement {
     const {caps,ctx,limits}=this.options, row=el('article','ec-message');row.dataset.message=m.ext_msg_id;
