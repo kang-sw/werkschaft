@@ -829,7 +829,6 @@ func (c *conv) wrapProbed(proc Process, running bool, err error) {
 			// Codex's thread/read response is mapped on this same FIFO stream;
 			// its recovered reply and TurnEnd own settlement. The RPC waiter
 			// callback may run before or after those mapped events are handled.
-			c.wrapHold = false
 			return
 		}
 		fmt.Fprintf(c.r.opts.Log, "agent %s: the harness reports no turn running; the held turn ends\n", c.rec.ReplyID)

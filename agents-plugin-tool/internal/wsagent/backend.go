@@ -680,15 +680,12 @@ type Event struct {
 	// an in-band API/stream failure that remained at the reply tail through the
 	// end. ModelFailureUpdate is an internal-only change to that terminal-tail
 	// candidate; an empty value clears a candidate after later model output.
-	TurnEnd bool
-	// codexRecoverySettlement marks a TurnEnd mapped from Codex thread/read;
-	// it may release only the wrap hold that initiated that recovery probe.
-	codexRecoverySettlement bool
-	TurnError               string
-	TurnErrorVal            error
-	TurnReason              string
-	ModelFailure            string
-	ModelFailureUpdate      *string
+	TurnEnd            bool
+	TurnError          string
+	TurnErrorVal       error
+	TurnReason         string
+	ModelFailure       string
+	ModelFailureUpdate *string
 	// ModelActivity is an internal-only signal that a raw stream update arrived
 	// during a turn, carrying the count of currently pending tool calls
 	// (including daemon commands) so the model-wait watchdog can reset or pause.

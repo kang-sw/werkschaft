@@ -165,10 +165,13 @@ type codexMapper struct {
 	sessionID string
 	turnID    string
 	endedTurn string
-	batches   batchTracker
-	texts     map[string]string
-	started   map[string]bool
-	finished  map[string]bool
+	// liveBoundarySinceReplay prevents a delayed thread/read response from
+	// resurrecting a turn after live notifications have settled or started it.
+	liveBoundarySinceReplay bool
+	batches                 batchTracker
+	texts                   map[string]string
+	started                 map[string]bool
+	finished                map[string]bool
 	// persisted contains native reply identities read once from the durable
 	// conversation ring before reattach, not merely from the holder replay.
 	persisted   map[string]bool
@@ -214,7 +217,11 @@ func (m *codexMapper) replayState(ev Event) []Event {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if ev.ReplayGap {
+		m.turnID = ""
 		m.endedTurn = ""
+	}
+	if ev.ReplayDone {
+		m.liveBoundarySinceReplay = false
 	}
 	return nil
 }
@@ -333,6 +340,7 @@ func (m *codexMapper) mapLine(line []byte, replies lineReplies) []Event {
 		if p.Turn.ID == "" || p.Turn.ID == m.turnID || p.Turn.ID == m.endedTurn {
 			return nil
 		}
+		m.liveBoundarySinceReplay = true
 		m.turnID = p.Turn.ID
 		clear(m.texts)
 		clear(m.started)
@@ -342,6 +350,7 @@ func (m *codexMapper) mapLine(line []byte, replies lineReplies) []Event {
 		if p.Turn.ID == "" || p.Turn.ID == m.endedTurn || (m.turnID != "" && p.Turn.ID != m.turnID) {
 			return nil
 		}
+		m.liveBoundarySinceReplay = true
 		return m.endTurn(p.Turn, now)
 	case "thread/status/changed":
 		return []Event{{HarnessState: codexHarnessState(p.Status)}}
@@ -781,6 +790,9 @@ func (m *codexMapper) endTurn(turn codexTurn, now int64) []Event {
 // recover runs on the reader, in order with notifications. Its final reply
 // precedes TurnEnd on the same stream, so queued input cannot overtake it.
 func (m *codexMapper) recover(raw json.RawMessage, now int64) []Event {
+	if m.liveBoundarySinceReplay {
+		return nil
+	}
 	var r struct {
 		Thread codexThread `json:"thread"`
 	}
@@ -802,12 +814,6 @@ func (m *codexMapper) recover(raw json.RawMessage, now int64) []Event {
 				activeTurn = turn.ID
 			}
 		}
-		// A delayed active read must not replace a newer live turn (or
-		// resurrect one that already completed after the read began).
-		if activeTurn != "" && ((m.turnID != "" && activeTurn != m.turnID) ||
-			(m.turnID == "" && m.endedTurn != "" && activeTurn != m.endedTurn)) {
-			return out
-		}
 		if activeTurn != "" {
 			m.turnID = activeTurn
 		}
@@ -815,27 +821,10 @@ func (m *codexMapper) recover(raw json.RawMessage, now int64) []Event {
 	}
 	if len(r.Thread.Turns) == 0 {
 		// An empty history proves only an idle, never-used thread.
-		if m.turnID != "" || m.endedTurn != "" {
-			return out
-		}
-		return append(out, Event{TurnEnd: true, codexRecoverySettlement: true})
+		return append(out, Event{TurnEnd: true})
 	}
 	turn := r.Thread.Turns[len(r.Thread.Turns)-1]
-	if (m.turnID != "" && turn.ID != "" && turn.ID != m.turnID) ||
-		(m.turnID == "" && m.endedTurn != "" && turn.ID != "" && turn.ID != m.endedTurn) {
-		return out
-	}
-	// A live turn/completed may have won the race with this read. Its mapper
-	// path already emitted the final reply and TurnEnd; stale recovery must not
-	// append a second settlement.
-	if turn.ID != "" && turn.ID == m.endedTurn {
-		return out
-	}
-	settled := m.endTurn(turn, now)
-	if len(settled) > 0 && settled[len(settled)-1].TurnEnd {
-		settled[len(settled)-1].codexRecoverySettlement = true
-	}
-	return append(out, settled...)
+	return append(out, m.endTurn(turn, now)...)
 }
 
 func (m *codexMapper) request(msg codexWire, replies lineReplies, now int64) []Event {

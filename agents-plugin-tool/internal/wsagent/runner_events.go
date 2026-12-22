@@ -390,11 +390,6 @@ func (c *conv) handle(ev Event) {
 		c.resetPiEffortForNewTurn()
 		c.summaryReason = ev.TurnReason
 		c.live.summaryNaturalEnd = true
-		if ev.codexRecoverySettlement && c.wrapHold && !c.rec.Lead && c.rec.Parent != nil {
-			// This TurnEnd is the mapped response to the probe that created
-			// the wrap hold. It is not a fresh worker replay-gap failure.
-			c.wrapHold = false
-		}
 		c.endTurn(ev.TurnError, quiet)
 		c.live.summaryNaturalEnd = false
 		c.live.summarySource, c.summaryReason, c.summaryGap = "", "", false
@@ -849,8 +844,10 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		if c.compactCutAttributor() != nil {
 			c.replayTurnError = turnErr
 		}
-		c.probeWorkerRecovery()
-		return
+		if owner, ok := c.proc.(recoveryStreamSettlementOwner); !ok || !owner.recoveryStreamOwnsSettlement() {
+			c.probeWorkerRecovery()
+			return
+		}
 	}
 	if !c.turn && !c.rec.Lead && !compactCommand && !wasCompacting {
 		return
