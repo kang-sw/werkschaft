@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8df4322bf1e18465
 sage-review-completeness-reviewed: 8df4322bf1e18465
+completed: 2026-12-22
 ---
 
 # Topbar Badge Polish — Unified Branch+Diff Capsule, Hide Unknown Instructions Chip, and 22px Borderless Tonal Parity
@@ -121,3 +122,24 @@ An Office PC live-source preview implementing the CSS-only polish was visually v
   - Targeted untagged `go test ./internal/wsdashboard/...` covering assets, CSS, `HarnessInstructions`, `Policy`, `IDEShell`, `GitDiff`, `TopBar`, `Render`, `Style`
   - Targeted browser tests: `go test -tags browser -run '^(TestHarnessInstructionsUIBrowser|TestShellTopbarBrowser|TestIdeShellPhase3Browser)$' ./internal/wsdashboard` (do NOT run unfiltered `-tags browser ./internal/wsdashboard` per fast-verification policy).
 - Compare result captures side by side with the [approved static visual reconstruction](../../assets/mockups/261222/topbar-badge-polish/index.html) selected by (6517), recording checkable result capture paths and the visual matrix above. Select compact Option A; exclude rejected Option B. Compare dark reference strips directly, and verify light-theme tokens, real narrow-width collapse, clean-tree closure, and offline SSE states against the approved Phase 1 specification in the live dashboard. Record the reconstruction commit and approval linkage; do not describe the artifact as an original preview capture.
+
+### Result (dbb22591ca00) - 2026-12-22
+
+- **Landed (`704ec7cdbf7ea305f5e767ab05fc0287d2a7ea30..dbb22591ca009af4776a78c2ab9ac672da98e656`, T0 CSS-only + 1 browser test assertion):**
+  - `agents-plugin-tool/internal/wsdashboard/assets/dashboard-rail-leads.css`: replaced `.chip.hi-chip.is-unknown` inset-ring rule with `display: none` and collapsed empty `.tph-chips` via `:not(:has(> :not(.hi-chip.is-unknown)))`.
+  - `agents-plugin-tool/internal/wsdashboard/assets/dashboard.css`: narrowed compact `.top.tch` strip visibility selector to `:has(> .fail, > .mcpbad, > .hi-chip.is-pending)`.
+  - `agents-plugin-tool/internal/wsdashboard/assets/dashboard-topbar-git-diff.css`: fixed line-1 comment path (`frontend/src/lib/topbar-git-diff.ts`), removed redundant IDE-shell `:root[data-shell] .dwrap > .top .tph.tph-gdiff` padding, applied unified `22px` borderless `999px` `.tph-branch` + `.tph-gdiff` capsule with hairline divider and `.gd-op:last-child` trim, preserved IDE-shell `.top.tch` branch hiding (Option A, `(6483)=a`), restored standalone pill only in classic compact chrome, added non-nested `:has()` `<=820px` collapse and branch restore/re-join selectors (`(6516)`), unified `.chip.hi-chip.is-pending`, scoped `.dwrap > .top .tph-chips .counts > .chip.ok` (leaving bare `.chip.ok` in `page.css:423` untouched), and beat shell `#sse` (`1,5,0`) with `#sse.sse` (`1,6,0`) / `.off` (`1,7,0`) without setting `display` (preserving `.r-head:empty + #sse { display: none; }`).
+  - `agents-plugin-tool/internal/wsdashboard/testdata/harness-instructions.browser.cjs`: asserted `#r-head .hi-chip.is-unknown[data-hi-state="unknown"]` is attached and hidden with expected text after real pending-to-unknown SSE transition, while retaining `.is-pending` visible assertions and zero new timeout literals (existing `setDefaultTimeout(10000)` at lines 19 and 187 remain frozen in `jstestwait-baseline.tsv:970-971`).
+  - Kept `dashboard.tmpl`, `frontend/src/lib/topbar-git-diff.ts`, Go handlers, bare `.chip.ok` (`page.css:423`), and IDE-shell `.top.tch` branch hiding untouched.
+- **Verification:**
+  - `node frontend/build.mjs --install && npm run --prefix frontend verify && python3 scripts/generate-package-assets.py && python3 scripts/generate-package-assets.py --check`: PASS (typecheck, unit tests, 57+1 node suites, `TestFrontendSourceContract`, `TestJSTestwaitRatchet`, asset parity).
+  - `go test -count=1 -run 'Asset|CSS|HarnessInstructions|Policy|IDEShell|GitDiff|TopBar|Render|Style' ./internal/wsdashboard/...`: PASS (`102.992s`).
+  - `go test -v -count=1 -tags browser -run '^(TestHarnessInstructionsUIBrowser|TestShellTopbarBrowser|TestIdeShellPhase3Browser)$' ./internal/wsdashboard`: `TestHarnessInstructionsUIBrowser` PASS (`3.61s`), `TestShellTopbarBrowser` PASS (`9.50s`); `TestIdeShellPhase3Browser` FAIL on pre-existing stale 4-child bottom-bar expectation at `ide-shell-phase3.browser.cjs:197` (unexpected `bot-btn camera-toggle` added in `73a11c7b0f`; `shell-topbar.browser.cjs:650` already expects 5 children). Note: that early failure skips branch/SSE/overlap assertions at lines 204-235, remaining widths, and light-theme iterations in Phase 3; kept untouched out-of-scope.
+  - Real-CSS Playwright matrix (`verify-topbar.cjs`, loading `page.css` + `dashboard*.css` in `pages.go` load order): PASS across classic/IDE × dark/light, online/offline `#sse` (without setting `display`), `.r-head:empty + #sse` hidden, bare `.chip.ok` untouched, IDE-shell `.top.tch` branch hidden (Option A), classic `.top.tch` standalone pill, and classic-dark `760px` narrow collapse & `*2`/rebase re-join.
+  - Visual comparison: compared `topbar-badge-polish-shots/verify/matrix-{classic,ide}-{dark,light}.png`, `narrow-760.png`, and `shell/{dark,light}-wide-strip.png` vs `mockup-reference.png` (static reconstruction `ai-docs/assets/mockups/261222/topbar-badge-polish/index.html`, commit `269c98306fa0bf0b0815c6504295a46337fe76d8`, approved `(6517)=ok`, not an original preview capture): match (note: `matrix-*` omits `dashboard-layout.css` `.i` stroke defaults in scratch harness only).
+- **Review (`full`, clamped `:large` -> `:medium` to worker tier, 4 independent read-only receipts on `704ec7cdbf7ea305f5e767ab05fc0287d2a7ea30..dbb22591ca009af4776a78c2ab9ac672da98e656`):**
+  - `correctness` (`id:rotundaestimatetrophysappy`): clean (`647457c6-01-findings.md`), no escalation.
+  - `fit` (`id:transfersettlingspellingpetted`): clean (`0f4866fb-01-findings.md`), no escalation.
+  - `test` (`id:retractboringsnacksteadfast`): clean (`cddbf379-01-findings.md`), no escalation.
+  - `performance` (`id:dropoutgraycopiousclip`): clean (`f621dcb4-01-findings.md`), no escalation.
+- **Decisions:** Cascade-winning selectors (`(6516)`) verified without overriding `#sse` `display`; non-nested `:has()` used for `@media (max-width: 820px)` since nested `:has()` is invalid in CSS Selectors 4 (`dbb22591ca00`).
