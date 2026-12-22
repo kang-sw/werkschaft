@@ -62,8 +62,12 @@ func workflowModeAcceptanceWerkLead(t *testing.T) (*Runner, *fakeDurableBrainBac
 	}
 	waitWSCompact(t, "werk acceptance initial turn", func() bool {
 		fb.mu.Lock()
-		defer fb.mu.Unlock()
-		return len(fb.procs) == 1 && len(fb.procs[0].sends) == 1
+		var p *fakeDurableBrainProc
+		if len(fb.procs) == 1 {
+			p = fb.procs[0]
+		}
+		fb.mu.Unlock()
+		return p != nil && durableSendCount(p) == 1
 	})
 	fb.mu.Lock()
 	p1 := fb.procs[0]

@@ -60,8 +60,12 @@ func durableWorkflowLead(t *testing.T) (*Runner, *fakeDurableBrainBackend, *conv
 	}
 	waitWSCompact(t, "werk initial turn", func() bool {
 		fb.mu.Lock()
-		defer fb.mu.Unlock()
-		return len(fb.procs) == 1 && len(fb.procs[0].sends) == 1
+		var p *fakeDurableBrainProc
+		if len(fb.procs) == 1 {
+			p = fb.procs[0]
+		}
+		fb.mu.Unlock()
+		return p != nil && durableSendCount(p) == 1
 	})
 	fb.mu.Lock()
 	p1 := fb.procs[0]
@@ -77,6 +81,15 @@ func durableWorkflowLead(t *testing.T) (*Runner, *fakeDurableBrainBackend, *conv
 		return err == nil && s.Status == StatusIdle
 	})
 	return runner, fb, runner.conv(id), id, wantSID, cfgOpts
+}
+
+// durableSendCount reports len(p.sends) under p.mu. submitTurn/Send append
+// to sends under p.mu, so reads must take p.mu: fb.mu only guards the
+// backend's proc slice and does not synchronize proc fields.
+func durableSendCount(p *fakeDurableBrainProc) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.sends)
 }
 
 // durableCompactCalls counts the /compact lines the dispatch fallthrough
