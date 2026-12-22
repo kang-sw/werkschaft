@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 58a7e60426161054
 sage-review-design-reviewed: 58a7e60426161054
+completed: 2026-12-22
 ---
 
 # Filter Merge Commits by Default in rationale.query via Isolated v3 Cache
@@ -374,4 +375,3 @@ Verification expectations:
   a read-only reviewer could not access parent exec IDs with `exec.tail`
   (`exec job not found`), so exact completion summaries were relayed by
   mailbox. The lead received the tool-friction reports.
-
