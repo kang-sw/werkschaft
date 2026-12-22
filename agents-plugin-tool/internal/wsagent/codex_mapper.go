@@ -443,9 +443,8 @@ func codexHarnessState(status codexStatus) string {
 }
 
 // codexTurnRunning is the shared status interpretation for thread/read. An
-// empty thread id is valid in older app-server responses; a non-empty foreign
-// id is not. Unknown or contradictory idle history stays fail-safe so the
-// runner keeps its hold and the mapped recovery stream cannot settle it.
+// omitted thread id is allowed. Reject a non-empty foreign id and any
+// unknown or contradictory idle history to keep the runner's hold intact.
 func codexTurnRunning(thread codexThread, sessionID string) (bool, error) {
 	if thread.ID != "" && thread.ID != sessionID {
 		return true, fmt.Errorf("Codex thread/read returned thread %q, want %q", thread.ID, sessionID)

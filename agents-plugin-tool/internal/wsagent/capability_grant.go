@@ -419,14 +419,12 @@ func (r *Runner) AgentRevoke(caller AgentCaller, req AgentRevokeRequest) (AgentR
 	if err != nil {
 		return result, err
 	}
+	// Match open's admission check even when the target stays parked.
+	if err := r.migrationAdmissionError(target.ReplyID); err != nil {
+		return result, err
+	}
 	var removed []capabilityGrant
 	err = r.runGrantRemoval(target.ReplyID, caller, func(c *conv) error {
-		// Keep the explicit revoke contract of r.act: migration admission,
-		// closed conversations, board routes and silent routers are rejected
-		// before the target mutation runs.
-		if err := r.migrationAdmissionError(c.id); err != nil {
-			return err
-		}
 		if c.silent != nil {
 			return errClosed
 		}

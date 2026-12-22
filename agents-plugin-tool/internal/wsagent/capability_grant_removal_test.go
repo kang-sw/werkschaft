@@ -178,7 +178,13 @@ func TestCapabilityGrantRemovalPark(t *testing.T) {
 		t.Run(trigger, func(t *testing.T) {
 			f := newGrantRemovalFixture(t, true)
 			if trigger == "revoke" {
-				if _, err := f.h.runner.AgentRevoke(f.h.leadCaller(), AgentRevokeRequest{Address: AgentAddress(f.target), GrantID: f.grant.Grant.ID}); err != nil {
+				req := AgentRevokeRequest{Address: AgentAddress(f.target), GrantID: f.grant.Grant.ID}
+				f.h.runner.fenceMigrationDestination(f.target)
+				if _, err := f.h.runner.AgentRevoke(f.h.leadCaller(), req); err == nil || !strings.Contains(err.Error(), "migration") {
+					t.Fatalf("parked revoke bypassed migration admission: %v", err)
+				}
+				f.h.runner.finishMigrationRouting("", f.target, true)
+				if _, err := f.h.runner.AgentRevoke(f.h.leadCaller(), req); err != nil {
 					t.Fatal(err)
 				}
 			} else if _, err := f.h.runner.act(f.granter, func(c *conv) error { return c.close() }); err != nil {
