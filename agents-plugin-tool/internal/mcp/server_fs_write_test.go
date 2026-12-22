@@ -110,12 +110,19 @@ func TestFileWriteToolsResolveWorkingDirectoryAndRefuseUnrecordedCalls(t *testin
 	}
 	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: []string{}, Conversation: "bound", ExecCutover: wsagent.BackendWerk, FileWrites: binding})
 	edit := map[string]any{"path": "edit.txt", "edits": []map[string]string{{"oldText": "old", "newText": "new"}}}
-	for _, id := range []string{"", "unknown"} {
-		if text, failed := rawCorrelatedToolCall(t, s, "fs.edit", id, edit); !failed {
-			t.Fatalf("edit with call %q: %s", id, text)
+	// The binding's cwd (root/sub) is split from its root, so the keyless
+	// authenticated connection's relative edit is refused pre-handler:
+	// no Record call and no mutation, whatever the call id.
+	for _, id := range []string{"", "unknown", "okay"} {
+		if text, failed := rawCorrelatedToolCall(t, s, "fs.edit", id, edit); !failed || !strings.Contains(text, "session root: "+root) || !strings.Contains(text, "cwd: "+cwd) || !strings.Contains(text, "explicit absolute path") {
+			t.Fatalf("split relative edit with call %q: %v, %s", id, failed, text)
 		}
 	}
-	if text, failed := rawCorrelatedToolCall(t, s, "fs.edit", "okay", edit); failed || !strings.Contains(text, "-old") || !strings.Contains(text, "+new") {
+	if data, err := os.ReadFile(filepath.Join(cwd, "edit.txt")); err != nil || string(data) != "old\n" {
+		t.Fatalf("refused edit target = %q, %v", data, err)
+	}
+	absoluteEdit := map[string]any{"path": filepath.Join(cwd, "edit.txt"), "edits": []map[string]string{{"oldText": "old", "newText": "new"}}}
+	if text, failed := rawCorrelatedToolCall(t, s, "fs.edit", "okay", absoluteEdit); failed || !strings.Contains(text, "-old") || !strings.Contains(text, "+new") {
 		t.Fatalf("recorded edit = %v, %s", failed, text)
 	}
 	if data, err := os.ReadFile(filepath.Join(cwd, "edit.txt")); err != nil || string(data) != "new\n" {

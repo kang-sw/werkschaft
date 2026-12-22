@@ -167,6 +167,11 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		jsonFormat := schemaOnly || params.Name == "call" || wantsJSON(params.Arguments)
 		keyStr, _ := params.Arguments["session_key"].(string)
 		defer func() {
+			// A split-base refusal is surfaced verbatim: no piggyback
+			// badge or surface decoration may be appended to it.
+			if resp.splitBaseRefusal != "" {
+				return
+			}
 			if keyStr != "" {
 				resp = s.applyMailboxPiggyback(resp, keyStr, jsonFormat)
 			}
@@ -271,6 +276,16 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			if refusal != "" {
 				return errorResponse(req.ID, -32601, refusal)
 			}
+			// Split-base guard (6488 ordering): after the caller
+			// identity/access checks above, on the pre-rewrite
+			// caller/entry, before the sublead rewrite, dashboard/mailbox
+			// registration, companion approval, and the schemaOnly
+			// discovery return below. Unknown cwd fails open inside.
+			if !schemaOnly {
+				if text := s.splitBaseRefusalText(params.Name, params.Arguments, callerKey, entry, true); text != "" {
+					return splitBaseRefusalResponse(req.ID, text)
+				}
+			}
 			// The same gate runs in ws/do preflight and runtime dispatch. Direct
 			// deletes keep their native per-call approval boundary.
 			if opts.doInner && entry.companionRole == CompanionRoleRigStudio && params.Name == studioFileDeleteTool {
@@ -320,6 +335,15 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		}
 		if refusal := s.companionMarkerAllowsTool(sessionEntry{}, params.Name); refusal != "" {
 			return errorResponse(req.ID, -32601, refusal)
+		}
+		// Keyless split-base guard: only an authenticated/bound
+		// connection (FileWriteSession binding or hello cwd) can name
+		// the caller's bases here; an explicit unknown key fails open
+		// inside splitBaseRefusalText with no connection fallback.
+		if !schemaOnly {
+			if text := s.splitBaseRefusalText(params.Name, params.Arguments, callerKey, caller, false); text != "" {
+				return splitBaseRefusalResponse(req.ID, text)
+			}
 		}
 	}
 

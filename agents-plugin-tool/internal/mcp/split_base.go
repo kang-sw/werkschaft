@@ -1,0 +1,259 @@
+package mcp
+
+import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wslockremote"
+)
+
+// Split-base guard: when a session's recorded launch cwd differs from its
+// root, a relative or omitted-base fs.*/local exec.* call would silently
+// resolve against one base while the caller likely means the other. The
+// guard refuses those shapes pre-handler with both bases named; absolute
+// retries and every excluded surface keep their existing resolution. An
+// unknown or empty cwd fails open (no split is proven). This file only
+// decides reachability at dispatch; it never changes how a passing call
+// resolves its path or working directory.
+
+// splitBaseRetryKind names the argument an absolute retry must set.
+type splitBaseRetryKind int
+
+const (
+	splitBaseRetryPath splitBaseRetryKind = iota
+	splitBaseRetryCwd
+	splitBaseRetryWorkingDir
+)
+
+// splitBaseShape is the guard's verdict on one call's argument shape,
+// decided without touching the filesystem.
+type splitBaseShape struct {
+	candidate bool
+	retry     splitBaseRetryKind
+}
+
+const (
+	splitBaseArgOmitted = iota
+	splitBaseArgString
+	splitBaseArgMalformed
+)
+
+// splitBaseStringArg reads one argument defensively: the guard runs before
+// schema validation, so a non-string value is malformed (fail open to the
+// schema/handler error), never a panic and never proof of absoluteness.
+func splitBaseStringArg(args map[string]any, key string) (string, int) {
+	raw, present := args[key]
+	if !present || raw == nil {
+		return "", splitBaseArgOmitted
+	}
+	value, ok := raw.(string)
+	if !ok {
+		return "", splitBaseArgMalformed
+	}
+	return value, splitBaseArgString
+}
+
+// splitBaseShapeFor reports whether tool+args have a refused shape under a
+// split session. Excluded tools (git.*, tickets.*, agent.spawn*, the exec
+// readers, and every other tool) never produce a candidate.
+func splitBaseShapeFor(tool string, args map[string]any) splitBaseShape {
+	switch tool {
+	case "fs.read", "fs.list", "fs.grep", "fs.write", "fs.edit":
+		value, state := splitBaseStringArg(args, "path")
+		if state != splitBaseArgString || strings.TrimSpace(value) == "" || filepath.IsAbs(value) {
+			return splitBaseShape{}
+		}
+		return splitBaseShape{candidate: true, retry: splitBaseRetryPath}
+	case "fs.glob":
+		value, state := splitBaseStringArg(args, "path")
+		if state == splitBaseArgMalformed {
+			return splitBaseShape{}
+		}
+		// An omitted glob path defaults to "." at the handler, so omission
+		// is itself a refused shape here.
+		if state == splitBaseArgOmitted || strings.TrimSpace(value) == "" || !filepath.IsAbs(value) {
+			return splitBaseShape{candidate: true, retry: splitBaseRetryPath}
+		}
+		return splitBaseShape{}
+	case "exec.shell", "exec.run", "exec.locked", "exec.spawn":
+		return splitBaseExecShapeFor(tool, args)
+	}
+	return splitBaseShape{}
+}
+
+func splitBaseExecShapeFor(tool string, args map[string]any) splitBaseShape {
+	if splitBaseRemoteExcluded(tool, args) {
+		return splitBaseShape{}
+	}
+	key, retry := "cwd", splitBaseRetryCwd
+	switch tool {
+	case "exec.spawn":
+		key, retry = "working_dir", splitBaseRetryWorkingDir
+	case "exec.shell":
+		// Mirror the runtime's effective working directory: the legacy
+		// form resolves working_dir, the current form resolves cwd. A
+		// mixed form is refused by the permission/schema gates, so the
+		// guard fails open and lets that refusal stand.
+		family, refusal := execShellFamily(args)
+		if refusal != "" {
+			return splitBaseShape{}
+		}
+		if family.legacy {
+			key, retry = "working_dir", splitBaseRetryWorkingDir
+		}
+	}
+	value, state := splitBaseStringArg(args, key)
+	if state == splitBaseArgMalformed {
+		return splitBaseShape{}
+	}
+	if state == splitBaseArgOmitted || strings.TrimSpace(value) == "" || !filepath.IsAbs(value) {
+		return splitBaseShape{candidate: true, retry: retry}
+	}
+	return splitBaseShape{}
+}
+
+// splitBaseRemoteExcluded reports a positively proven remote execution:
+// a non-empty string profile selecting remote mode. For exec.locked the
+// mode must be absent (the run default) or "run"; hold mode executes
+// locally and stays guarded. A malformed profile or mode proves nothing,
+// so the local guard applies instead of granting the exclusion.
+func splitBaseRemoteExcluded(tool string, args map[string]any) bool {
+	if tool == "exec.spawn" {
+		return false
+	}
+	profile, state := splitBaseStringArg(args, "profile")
+	if state != splitBaseArgString || profile == "" {
+		return false
+	}
+	if tool != "exec.locked" {
+		return true
+	}
+	raw, present := args["mode"]
+	if !present || raw == nil {
+		return true
+	}
+	mode, ok := raw.(string)
+	return ok && mode == wslockremote.ModeRun
+}
+
+// splitBaseIsSplit is the canonical predicate: split when cwd is known and
+// does not name the same directory as root. Lexically equal clean paths
+// short-circuit without filesystem I/O; otherwise both sides are
+// canonicalized with EvalSymlinks (Clean fallback) and compared with
+// pathsEqual (Windows case-insensitive, slash-normalized).
+func splitBaseIsSplit(root, cwd string) bool {
+	if strings.TrimSpace(root) == "" || strings.TrimSpace(cwd) == "" {
+		return false
+	}
+	cleanRoot, cleanCwd := filepath.Clean(root), filepath.Clean(cwd)
+	if pathsEqual(cleanRoot, cleanCwd) {
+		return false
+	}
+	return !pathsEqual(splitBaseCanon(cleanRoot), splitBaseCanon(cleanCwd))
+}
+
+func splitBaseCanon(clean string) string {
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != "" {
+		return resolved
+	}
+	return clean
+}
+
+// splitBaseConnectionCwd is the connection-bound cwd: the trusted
+// FileWriteSession binding first, then the daemon-accepted /mcp hello cwd.
+// Both are launch facts supplied by the daemon, never tool arguments.
+func (s *Server) splitBaseConnectionCwd() string {
+	if s.fileWrites != nil && strings.TrimSpace(s.fileWrites.Cwd) != "" {
+		return s.fileWrites.Cwd
+	}
+	return s.connectionCwd
+}
+
+// splitBaseRoots resolves the guard's (root, cwd) for the real caller. The
+// connection sources (FileWriteSession / hello cwd) apply only when the
+// caller key is the connection's own session, or when the call is keyless
+// on an authenticated/bound connection; every other known caller uses its
+// key record (entry). An explicit key that does not resolve fails open:
+// no connection fallback is taken on an unknown key.
+func (s *Server) splitBaseRoots(callerKey string, entry sessionEntry, found bool) (root, cwd string, ok bool) {
+	key := strings.TrimSpace(callerKey)
+	connCwd := s.splitBaseConnectionCwd()
+	if found {
+		root, cwd = entry.root, entry.cwd
+		if connKey := strings.TrimSpace(s.connectionSessionKey()); connKey != "" && key == connKey && strings.TrimSpace(connCwd) != "" {
+			cwd = connCwd
+		}
+		return root, cwd, true
+	}
+	if key != "" {
+		return "", "", false
+	}
+	if strings.TrimSpace(connCwd) == "" && s.conversation == "" && s.fileWrites == nil {
+		return "", "", false
+	}
+	root = s.root
+	if s.fileWrites != nil && s.fileWrites.Root != "" {
+		root = s.fileWrites.Root
+	}
+	cwd = connCwd
+	if connKey := strings.TrimSpace(s.connectionSessionKey()); connKey != "" {
+		if connEntry, foundConn := s.lookupSession(connKey); foundConn {
+			if s.fileWrites == nil || s.fileWrites.Root == "" {
+				root = connEntry.root
+			}
+			if strings.TrimSpace(cwd) == "" {
+				cwd = connEntry.cwd
+			}
+		}
+	}
+	return root, cwd, true
+}
+
+func (s *Server) splitBaseRigStudioExcluded(entry sessionEntry, found bool) bool {
+	if found && entry.companionRole == CompanionRoleRigStudio {
+		return true
+	}
+	hosted, ok := s.hostedSessionEntry()
+	return ok && hosted.companionRole == CompanionRoleRigStudio
+}
+
+// splitBaseRefusalText returns the exact refusal text for a guarded call
+// under a split session, or "" when the call may proceed. Both bases are
+// substituted verbatim (unnormalized) so the caller can recover both from
+// the message alone in one turn.
+func (s *Server) splitBaseRefusalText(tool string, args map[string]any, callerKey string, entry sessionEntry, found bool) string {
+	shape := splitBaseShapeFor(tool, args)
+	if !shape.candidate {
+		return ""
+	}
+	switch tool {
+	case "fs.read", "fs.list", "fs.grep", "fs.glob":
+		// Rig Studio pack reads resolve against the single pack root.
+		if s.splitBaseRigStudioExcluded(entry, found) {
+			return ""
+		}
+	}
+	root, cwd, ok := s.splitBaseRoots(callerKey, entry, found)
+	if !ok || !splitBaseIsSplit(root, cwd) {
+		return ""
+	}
+	action := "Retry with an explicit absolute path."
+	switch shape.retry {
+	case splitBaseRetryCwd:
+		action = "Retry with an explicit absolute cwd."
+	case splitBaseRetryWorkingDir:
+		action = "Retry with an explicit absolute working_dir."
+	}
+	return fmt.Sprintf("%s: refused in a split session (the session root and cwd differ)\nsession root: %s\ncwd: %s\n%s", tool, root, cwd, action)
+}
+
+// splitBaseRefusalResponse builds the refusal reply and stamps the exact
+// refusal text on the response marker, so an in-process formatting layer
+// (ws/do) can surface the text verbatim instead of re-deriving it.
+func splitBaseRefusalResponse(id json.RawMessage, text string) response {
+	resp := toolErrorTextResponse(id, text)
+	resp.splitBaseRefusal = text
+	return resp
+}
