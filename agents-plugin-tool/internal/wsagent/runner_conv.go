@@ -1211,6 +1211,22 @@ func (c *conv) loop() {
 			} else if c.idleNudge.timerC != nil {
 				c.stopIdleCompactionNudgeTimer()
 			}
+			// A TurnDone deferred for exec binding reclassifies here:
+			// BindExecJobs published the real counts before signalSpawn,
+			// so ordinary failed checkpoints (their bind mark cleared on
+			// the first failed retry) never accelerate on this wake. The
+			// post-success kick/idle handling mirrors heartbeat.
+			if pending := c.pendingSettlement; pending != nil && pending.awaitExec && !c.r.execUnbound() {
+				wasOpen := c.rec.TurnOpen
+				if c.trySettlement(*pending) && !(c.rec.CloseAfterReport && c.rec.LastTurn != nil) {
+					if wasOpen && c.hasPendingKick() {
+						c.signalInbox()
+					}
+					if c.proc != nil && !c.turn && !c.restartIfDue() {
+						c.armIdle()
+					}
+				}
+			}
 		case <-spawnC:
 			c.spawnTimer, c.spawnNext = nil, time.Time{}
 			c.live.writeSnapshot()
@@ -1291,7 +1307,9 @@ func (c *conv) heartbeat() {
 	if c.routerRetry.Load() && c.boardRoute.Load() == nil && c.recoverBoardForwards() {
 		c.signalInbox()
 	}
-	if pending := c.pendingSettlement; pending != nil {
+	// A bind wait stays quiet while inventory is unbound; binding wakes
+	// it through spawnC (or this heartbeat once bound).
+	if pending := c.pendingSettlement; pending != nil && !(pending.awaitExec && c.r.execUnbound()) {
 		wasOpen := c.rec.TurnOpen
 		if !c.trySettlement(*pending) || (c.rec.CloseAfterReport && c.rec.LastTurn != nil) {
 			return
