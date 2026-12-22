@@ -34,7 +34,8 @@ func gitWorktreeKeyDigest(admin string) string {
 // per-worktree admin directory (empty when unresolved), worktree the
 // canonical operational top probe/read calls run in (gitKey(root) when
 // unresolved), key the watcher's map key (admin when resolved, the lexical
-// gitKey otherwise), and worktreeKey admin's digest.
+// gitKey otherwise), and worktreeKey admin's digest. The NUL prefix keeps
+// a resolved admin key distinct from a session path naming that directory.
 type gitIdentity struct {
 	admin       string
 	worktree    string
@@ -53,7 +54,7 @@ func gitIdentityFor(root string) gitIdentity {
 	return gitIdentity{
 		admin:       admin,
 		worktree:    worktree,
-		key:         admin,
+		key:         "\x00" + admin,
 		worktreeKey: gitWorktreeKeyDigest(admin),
 	}
 }
