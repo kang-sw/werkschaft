@@ -491,6 +491,9 @@
     "261222-feat-convo-wbupdate-pair-no-collapse": {
       "registered_at": "2026-12-22T01:05:04Z"
     },
+    "261222-feat-rationale-query-merge-filtering-and-cache-v3": {
+      "registered_at": "2026-12-22T06:59:16Z"
+    },
     "261222-feat-topbar-git-badge-worktree-retention-and-no-flicker": {
       "registered_at": "2026-12-22T01:06:16Z",
       "lease": {
