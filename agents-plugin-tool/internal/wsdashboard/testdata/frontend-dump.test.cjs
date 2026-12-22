@@ -225,7 +225,7 @@ test('collectAll companion: strict whitelist keeps safe legacy and new sections,
       vrm: {
         pose: 'pose-secret', gesture: 'gesture-secret', expression: 'expression-secret',
         activeSentinel: 'idle',
-        activeClip: { key: 'active-clip-secret', clip: 'active-clip-secret', schema: 'clip-v2', isSentinel: false, duration: 4, time: 0.5, loop: true, weight: 1, holding: true, fadingOut: false, suspended: false, layers },
+        activeClip: { key: 'active-clip-secret', clip: 'active-clip-secret', schema: 'ws-companion-clip/v2', isSentinel: false, duration: 4, time: 0.5, loop: true, weight: 1, holding: true, fadingOut: false, suspended: false, layers },
         layers,
         mixerFault: { rev: 'REVSECRET', sig: 'SIGSECRET', message: 'fault ?token=DUMPSECRET', at: 321 },
         contextLost: true, paused: false, framesRendered: 987,
@@ -310,6 +310,52 @@ test('collectAll companion: strict whitelist keeps safe legacy and new sections,
   assert.deepEqual(co.history[0], { atMs: 100, kind: 'fault', target: 'primary', reason: 'host-strike', recoverable: true, recoveryCount: 1, action: 'fallback' });
   assert.deepEqual(co.history[1], { atMs: null, kind: '[redacted]', target: '[redacted]', reason: '[redacted]', recoverable: false, recoveryCount: 0, action: '[redacted]' });
   assert.deepEqual(co.history[2], { atMs: 300, kind: 'visibility', target: 'static', reason: 'none', recoverable: true, recoveryCount: 0, action: 'retry' });
+});
+
+test('pins: clip-v2 source schema string and recovery retry bounds', () => {
+  // The dump collector maps the exact source schema string to the fixed
+  // output code 'clip-v2' (asserted in the collectAll companion test
+  // above); pin the source literal so a rename there fails here instead
+  // of silently nulling the mixer schema in dumps.
+  assert.match(read('dashboard-companion-clip-v2.js'), /const v2Schema = "ws-companion-clip\/v2";/);
+  // warnFault formats retry <count>/<RECOVERY_DELAYS_MS.length> after
+  // scheduleRecovery increments the count, so 1/4..4/4 are the only
+  // real retry forms the collector may pass through.
+  assert.match(read('dashboard-companion-state-machine.js'), /const RECOVERY_DELAYS_MS = \[1000, 4000, 15000, 60000\];/);
+});
+
+test('collectAll companion: closed lastFault retry literals, oversized/digit-secret kinds redacted, history preserved', () => {
+  const C = collectCtx().C;
+  const plain = (o) => JSON.parse(JSON.stringify(o));
+  const snapshot = (kind, historyKind) => {
+    const win = { WsCompanion: { stateMachine: {
+      status: () => ({ packId: 'p', status: 'active', reason: '' }),
+      isUpdateActive: () => false,
+      diagnostics: () => ({ attachment: { mode: 'static' }, lastFault: { kind, message: 'm', recoverable: true, atMs: 7 }, spawns: { intent: 0, mixer: 0, last: null }, signals: null }),
+      recoverySnapshot: () => ({ conductor: null, history: [{ atMs: 9, kind: historyKind, target: 'primary', reason: 'none', recoverable: true, recoveryCount: 1, action: 'retry' }] }),
+    } } };
+    return plain(C.companionOf(win));
+  };
+  for (const ok of ['static fallback', 'static fallback, retry 1/4', 'static fallback, retry 2/4', 'static fallback, retry 3/4', 'static fallback, retry 4/4', 'static fallback, recovery exhausted', 'fallback to the default conductor', 'pack script replaced by the default conductor']) {
+    const co = snapshot(ok, 'fault');
+    assert.equal(co.diagnostics.lastFault.kind, ok, ok);
+    assert.deepEqual(co.history, [{ atMs: 9, kind: 'fault', target: 'primary', reason: 'none', recoverable: true, recoveryCount: 1, action: 'retry' }]);
+  }
+  const digitSecret = '9876543210'.repeat(30);
+  const oversized = 'static fallback, retry ' + digitSecret + '/' + digitSecret;
+  for (const bad of [oversized, 'static fallback, retry 5/4', 'static fallback, retry 0/4', 'static fallback, retry 1/5', 'static fallback, retry 12/34', 'static fallback, retry 1/4' + digitSecret]) {
+    const co = snapshot(bad, 'fault');
+    assert.equal(co.diagnostics.lastFault.kind, '[redacted]', bad.slice(0, 40));
+    assert.ok(!JSON.stringify(co).includes(digitSecret), 'digit secret leaked');
+    assert.ok(!JSON.stringify(co).includes(bad), 'injected kind leaked');
+    // History is preserved even when the lastFault kind is rejected.
+    assert.deepEqual(co.history, [{ atMs: 9, kind: 'fault', target: 'primary', reason: 'none', recoverable: true, recoveryCount: 1, action: 'retry' }]);
+  }
+  // Oversized history enum strings are likewise redacted, entry preserved.
+  const co = snapshot('static fallback, retry 4/4', 'fault' + 'x'.repeat(100));
+  assert.equal(co.diagnostics.lastFault.kind, 'static fallback, retry 4/4');
+  assert.equal(co.history.length, 1);
+  assert.equal(co.history[0].kind, '[redacted]');
 });
 
 test('collectAll companion: throwing probes and a throwing WsCompanion getter leak no raw error text', async () => {

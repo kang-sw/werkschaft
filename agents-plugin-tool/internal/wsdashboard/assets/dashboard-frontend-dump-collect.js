@@ -313,9 +313,15 @@ var WsDumpCollect = (function () {
   var HISTORY_REASONS = { none: 1, unknown: 1, "host-fallback": 1, "host-strike": 1, "load-failure": 1, "fetch-failure": 1, "execution-failure": 1, "script-requested-fallback": 1, "conductor-requested-fallback": 1, "recovery-window-exhausted": 1 };
   var HISTORY_ACTIONS = { static: 1, fallback: 1, handoff: 1, arm: 1, fire: 1, cancel: 1, retry: 1, reset: 1, interrupt: 1 };
   // Legacy lastFault kinds are fixed internal strings emitted by the state
-  // machine (the retry form carries its own counter); anything else is
-  // treated as dynamic text and marked.
-  var LASTFAULT_KINDS = { "static fallback": 1, "static fallback, recovery exhausted": 1, "fallback to the default conductor": 1, "pack script replaced by the default conductor": 1 };
+  // machine; anything else is treated as dynamic text and marked. The
+  // retry form is a closed set of literals, not a pattern: scheduleRecovery
+  // increments the count from 1 through RECOVERY_DELAYS_MS.length (4)
+  // before warnFault formats "retry <count>/<length>".
+  var LASTFAULT_KINDS = { "static fallback": 1, "static fallback, retry 1/4": 1, "static fallback, retry 2/4": 1, "static fallback, retry 3/4": 1, "static fallback, retry 4/4": 1, "static fallback, recovery exhausted": 1, "fallback to the default conductor": 1, "pack script replaced by the default conductor": 1 };
+  // Length guard for untrusted enum strings: the longest closed code above
+  // is 45 chars, so anything longer is rejected before enum lookup or copy
+  // and never reaches hasOwnProperty as an oversized/injected key.
+  var ENUM_STRING_MAX = 64;
 
   function unavailable() { return { error: "unavailable" }; }
   function isObj(v) { return !!v && typeof v === "object"; }
@@ -324,10 +330,10 @@ var WsDumpCollect = (function () {
   function finiteOrNull(v) { return typeof v === "number" && isFinite(v) ? v : null; }
   function ageOrNull(v) { return typeof v === "number" && isFinite(v) && v >= 0 ? v : null; }
   function authored(v) { if (typeof v === "string") return v.length ? REDACTED : ""; return v == null ? null : REDACTED; }
-  function enumOrMarker(v, set) { return typeof v === "string" && Object.prototype.hasOwnProperty.call(set, v) ? v : REDACTED; }
+  function enumOrMarker(v, set) { return typeof v === "string" && v.length <= ENUM_STRING_MAX && Object.prototype.hasOwnProperty.call(set, v) ? v : REDACTED; }
   function lastFaultKind(v) {
     if (typeof v !== "string") return v == null ? null : REDACTED;
-    return (Object.prototype.hasOwnProperty.call(LASTFAULT_KINDS, v) || /^static fallback, retry \d+\/\d+$/.test(v)) ? v : REDACTED;
+    return v.length <= ENUM_STRING_MAX && Object.prototype.hasOwnProperty.call(LASTFAULT_KINDS, v) ? v : REDACTED;
   }
   // Element count to read from an untrusted array, capped before any element
   // is touched; -1 when the value is not an array at all.
@@ -397,7 +403,7 @@ var WsDumpCollect = (function () {
       paused: bool(vrm.paused),
       framesRendered: count(vrm.framesRendered),
       mixer: {
-        schema: isObj(activeClipRaw) && activeClipRaw.schema === "clip-v2" ? "clip-v2" : null,
+        schema: isObj(activeClipRaw) && activeClipRaw.schema === "ws-companion-clip/v2" ? "clip-v2" : null,
         isSentinel: typeof vrm.activeSentinel === "string" && vrm.activeSentinel.length > 0,
         base: laneInfo.base,
         overlays: laneInfo.overlays
