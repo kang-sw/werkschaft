@@ -19,6 +19,9 @@ import (
 
 type permissionSelection struct {
 	mu sync.Mutex
+	// grantRendezvous serializes a parked grant mutation with the unpark
+	// handoff after r.unparking is published. It is never held with r.mu.
+	grantRendezvous sync.Mutex
 	// admission orders permission changes with file and exec admission and
 	// with descendant creation/start checks that use this session as parent.
 	admission sync.RWMutex

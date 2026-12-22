@@ -42,17 +42,17 @@ type passiveItem struct {
 // board marks a board closure keyed separately from exec receipts.
 // advisory marks the one-shot advisory (putAdvisory), whose ver is its own
 // write number. routerID and report distinguish the T1 and T2 references.
-// grantSeq marks a staged capability-grant removal notice (seq on the
-// target's permissionSelection), acknowledged through grantAck, never here.
+// grantSeq marks a staged capability-grant removal notice (seq on grantSlot).
 type passiveTake struct {
-	execID   string
-	ver      uint64
-	advisory bool
-	board    bool
-	boardKey passiveBoardKey
-	routerID string
-	report   bool
-	grantSeq uint64
+	execID    string
+	ver       uint64
+	advisory  bool
+	board     bool
+	boardKey  passiveBoardKey
+	routerID  string
+	report    bool
+	grantSlot *permissionSelection
+	grantSeq  uint64
 }
 
 // passiveInput is a conversation's pending receipts under one open
@@ -77,18 +77,6 @@ type passiveInput struct {
 	advisoryRev     uint64
 	advisoryHasRev  bool
 	advisoryWarning *BoardSidecarWarning
-
-	// grantAck, when set by the conversation's send path, drops staged
-	// capability-grant removal notices a send accepted (exact seqs).
-	grantAck func(seqs []uint64)
-}
-
-// setGrantAck installs the removal-notice acknowledgement hook. Called from
-// the conversation loop's send path before rendering.
-func (p *passiveInput) setGrantAck(fn func(seqs []uint64)) {
-	p.mu.Lock()
-	p.grantAck = fn
-	p.mu.Unlock()
 }
 
 // passiveAdvisoryBlockName frames the advisory in a turn's input.
@@ -344,11 +332,10 @@ func (p *passiveInput) ack(takes []passiveTake) {
 	p.mu.Lock()
 	taken := make(map[string]uint64)
 	var routerTakes map[uint64]bool
-	var grantSeqs []uint64
-	grantAck := p.grantAck
+	var grantTakes []passiveTake
 	for _, t := range takes {
-		if t.grantSeq != 0 {
-			grantSeqs = append(grantSeqs, t.grantSeq)
+		if t.grantSlot != nil && t.grantSeq != 0 {
+			grantTakes = append(grantTakes, t)
 			continue
 		}
 		if t.board {
@@ -383,8 +370,8 @@ func (p *passiveInput) ack(takes []passiveTake) {
 	clear(p.items[len(kept):])
 	p.items = kept
 	p.mu.Unlock()
-	if grantAck != nil && len(grantSeqs) != 0 {
-		grantAck(grantSeqs)
+	for _, t := range grantTakes {
+		t.grantSlot.ackGrantRemoval(t.grantSeq)
 	}
 }
 

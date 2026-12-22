@@ -39,8 +39,8 @@ type grantRemovalNotice struct {
 }
 
 const (
-	maxGrantRemovalNotices = 8
-	maxGrantRemovalBytes   = 16 << 10
+	maxGrantRemovalNotices = maxGrantHistory
+	maxGrantRemovalBytes   = maxGrantHistory * (1 << 10)
 )
 
 // grantRemovalBlockName frames staged removal notices in a turn's input.
@@ -106,7 +106,10 @@ func (r *Runner) reportGrantRemovals(c *conv, rec Record, reports []grantRemoval
 	texts := make([]string, 0, len(reports))
 	for _, rep := range reports {
 		r.logGrantNotice(rec.ReplyID, rep.by, rep.grant, rep.change, native)
-		texts = append(texts, grantNoticeText(rep.grant, rep.change, native))
+		texts = append(texts, compactGrantRemovalNotice(rep.grant, rep.change, native))
+	}
+	if rec.Lead || rec.Parent == nil {
+		return
 	}
 	if c == nil || !c.turn {
 		r.stageGrantRemovalNotices(rec.ReplyID, wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec.OpenGen, texts)
@@ -160,14 +163,28 @@ func (r *Runner) stageGrantRemovalNotices(id, dir string, openGen uint64, texts 
 			break
 		}
 		total -= len(slot.grantRemovalNotices[0].text)
+		slot.grantRemovalNotices[0] = grantRemovalNotice{}
 		slot.grantRemovalNotices = slot.grantRemovalNotices[1:]
 	}
+	if len(slot.grantRemovalNotices) == 0 {
+		slot.grantRemovalNotices = nil
+	}
+}
+
+func compactGrantRemovalNotice(g capabilityGrant, change, native string) string {
+	text := grantNoticeText(g, change, native)
+	if len(text) <= maxGrantRemovalBytes {
+		return text
+	}
+	// Keep the removal reason and grant identity when arbitrary note/reach
+	// detail would exceed the bounded passive hand-off.
+	return fmt.Sprintf("Capability grant %s: %s. Native: %s.", g.ID, change, native)
 }
 
 // renderGrantRemovalNotices returns the framed staged notices for openGen
 // (dropping stale-generation ones) and their exact-ack takes. Held seqs are
 // already riding an unaccepted steer reservation and stay out.
-func (r *Runner) renderGrantRemovalNotices(id, dir string, openGen uint64, held map[uint64]bool) (string, []passiveTake) {
+func (r *Runner) renderGrantRemovalNotices(c *conv, id, dir string, openGen uint64) (string, []passiveTake) {
 	slot := r.permissionSlotIfPresent(id, dir)
 	if slot == nil {
 		return "", nil
@@ -185,14 +202,14 @@ func (r *Runner) renderGrantRemovalNotices(id, dir string, openGen uint64, held 
 			continue // stale close/reopen: never delivered
 		}
 		kept = append(kept, n)
-		if held[n.seq] {
+		if c.grantNoticeHeld(slot, n.seq) {
 			continue
 		}
 		if b.Len() == 0 {
 			b.WriteString("<" + grantRemovalBlockName + ">\n")
 		}
 		b.WriteString(strings.ReplaceAll(n.text, "</"+grantRemovalBlockName, "<\\/"+grantRemovalBlockName) + "\n")
-		takes = append(takes, passiveTake{grantSeq: n.seq})
+		takes = append(takes, passiveTake{grantSlot: slot, grantSeq: n.seq})
 	}
 	clear(slot.grantRemovalNotices[len(kept):])
 	slot.grantRemovalNotices = kept
@@ -203,29 +220,47 @@ func (r *Runner) renderGrantRemovalNotices(id, dir string, openGen uint64, held 
 	return b.String(), takes
 }
 
-// ackGrantRemovalNotices drops exactly the staged notices a send accepted.
-func (r *Runner) ackGrantRemovalNotices(id, dir string, seqs []uint64) {
-	if len(seqs) == 0 {
-		return
-	}
-	slot := r.permissionSlotIfPresent(id, dir)
-	if slot == nil {
-		return
-	}
-	acked := make(map[uint64]bool, len(seqs))
-	for _, seq := range seqs {
-		acked[seq] = true
-	}
+// ackGrantRemoval drops one exact staged notice accepted by a send.
+func (slot *permissionSelection) ackGrantRemoval(seq uint64) {
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
-	kept := slot.grantRemovalNotices[:0]
-	for _, n := range slot.grantRemovalNotices {
-		if !acked[n.seq] {
-			kept = append(kept, n)
+	for i, n := range slot.grantRemovalNotices {
+		if n.seq == seq {
+			slot.grantRemovalNotices[i] = grantRemovalNotice{}
+			copy(slot.grantRemovalNotices[i:], slot.grantRemovalNotices[i+1:])
+			clear(slot.grantRemovalNotices[len(slot.grantRemovalNotices)-1:])
+			slot.grantRemovalNotices = slot.grantRemovalNotices[:len(slot.grantRemovalNotices)-1]
+			if len(slot.grantRemovalNotices) == 0 {
+				slot.grantRemovalNotices = nil
+			}
+			return
 		}
 	}
-	clear(slot.grantRemovalNotices[len(kept):])
-	slot.grantRemovalNotices = kept
+}
+
+func (c *conv) grantNoticeHeld(slot *permissionSelection, seq uint64) bool {
+	check := func(takes []passiveTake) bool {
+		for _, take := range takes {
+			if take.grantSlot == slot && take.grantSeq == seq {
+				return true
+			}
+		}
+		return false
+	}
+	if check(c.passiveTook) {
+		return true
+	}
+	for _, steer := range c.steered {
+		if steer.passive != nil && check(steer.passive.takes) {
+			return true
+		}
+	}
+	for _, steer := range c.rec.DurableSteers {
+		if steer.passive != nil && check(steer.passive.takes) {
+			return true
+		}
+	}
+	return false
 }
 
 // noteParkedGrantNarrowed marks a parked narrowing so the next launch
@@ -315,11 +350,15 @@ func (r *Runner) runGrantRemoval(id string, caller AgentCaller, onResident func(
 			continue
 		default:
 			release := r.holdGrantAdmission(snap.rec, caller)
+			slot := r.permissionSlot(snap.rec.ReplyID, wsdashboard.SessionDir(r.opts.Dir, snap.rec.ReplyID))
+			slot.grantRendezvous.Lock()
 			if !r.stillParkedGrantTarget(id, snap.gen) {
+				slot.grantRendezvous.Unlock()
 				release()
 				continue
 			}
 			err := onParked(snap.rec)
+			slot.grantRendezvous.Unlock()
 			release()
 			return err
 		}
