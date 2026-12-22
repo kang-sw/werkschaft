@@ -517,7 +517,7 @@ test('detail mode follows actual drawer width and switches exactly at 1100px',as
   assert.equal(settles,1,'growing into split mode uncovers and re-settles the room');
   drawer.resize(1180);assert.equal(settles,1);
   const css=await readFile(new URL('../../../internal/wsdashboard/assets/ext-chat-drawer.css',import.meta.url),'utf8');
-  assert(css.includes('.ec-drawer[data-detail-mode=split] .ec-detail'));
+  assert(css.includes('.ec-sheet[data-detail-mode=split] .ec-detail'));
 });
 
 const findNode=(root:Node,pred:(n:Node)=>boolean):Node=>{const stack=[root];while(stack.length){const n=stack.pop()!;if(pred(n))return n;stack.push(...n.children);}throw Error('node not found');};
