@@ -325,6 +325,13 @@ type turnProber interface {
 	TurnRunning() (bool, error)
 }
 
+// recoveryStreamSettlementOwner is an internal marker for harnesses whose
+// turn probe also maps a FIFO recovery response. Their mapped stream, rather
+// than the probe callback, owns idle settlement ordering.
+type recoveryStreamSettlementOwner interface {
+	recoveryStreamOwnsSettlement() bool
+}
+
 // workerRecoverer reconciles a worker's saved messages after a replay gap.
 // This is separate from turnProber: knowing a harness is idle alone cannot
 // recover a child's final reply or which steered messages it took.

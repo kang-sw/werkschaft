@@ -860,9 +860,24 @@ func (p *codexProcess) RunCommand(command wsinbox.Command) error {
 // recovered final answer before TurnEnd. Returning true prevents the runner's
 // separate probe callback from settling the turn ahead of those events.
 func (p *codexProcess) TurnRunning() (bool, error) {
-	_, err := p.call("recover", "thread/read", map[string]any{"threadId": p.m.session(), "includeTurns": true})
-	return true, err
+	session := p.m.session()
+	raw, err := p.call("recover", "thread/read", map[string]any{"threadId": session, "includeTurns": true})
+	if err != nil {
+		return true, err
+	}
+	var response struct {
+		Thread codexThread `json:"thread"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return true, fmt.Errorf("parse thread/read: %w", err)
+	}
+	return codexTurnRunning(response.Thread, session)
 }
+
+// recoveryStreamOwnsSettlement marks Codex's FIFO mapped thread/read stream
+// as the sole owner of an idle recovery settlement. The RPC callback must not
+// independently race the mapped recovered reply and TurnEnd.
+func (*codexProcess) recoveryStreamOwnsSettlement() bool { return true }
 
 func codexEscalationAdapter() EscalationAdapterDescriptor {
 	return EscalationAdapterDescriptor{Name: "codex", Wired: false, Kinds: []EscalationKind{EscalationPendingOperation}}

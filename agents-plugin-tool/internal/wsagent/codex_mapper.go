@@ -418,6 +418,32 @@ func codexHarnessState(status codexStatus) string {
 	return ""
 }
 
+// codexTurnRunning is the shared status interpretation for thread/read. An
+// empty thread id is valid in older app-server responses; a non-empty foreign
+// id is not. Unknown or contradictory idle history stays fail-safe so the
+// runner keeps its hold and the mapped recovery stream cannot settle it.
+func codexTurnRunning(thread codexThread, sessionID string) (bool, error) {
+	if thread.ID != "" && thread.ID != sessionID {
+		return true, fmt.Errorf("Codex thread/read returned thread %q, want %q", thread.ID, sessionID)
+	}
+	switch thread.Status.Type {
+	case "active":
+		return true, nil
+	case "idle":
+		if len(thread.Turns) == 0 {
+			return false, nil
+		}
+		switch thread.Turns[len(thread.Turns)-1].Status {
+		case "completed", "interrupted", "failed":
+			return false, nil
+		default:
+			return true, fmt.Errorf("Codex thread/read has contradictory idle turn status %q", thread.Turns[len(thread.Turns)-1].Status)
+		}
+	default:
+		return true, fmt.Errorf("Codex thread/read has unknown status %q", thread.Status.Type)
+	}
+}
+
 func (m *codexMapper) response(msg codexWire, replies lineReplies, now int64) []Event {
 	kind := codexRequestKind(msg.ID)
 	if kind == "" {
@@ -743,31 +769,37 @@ func (m *codexMapper) recover(raw json.RawMessage, now int64) []Event {
 	var r struct {
 		Thread codexThread `json:"thread"`
 	}
-	if json.Unmarshal(raw, &r) != nil || r.Thread.ID != m.sessionID {
+	if json.Unmarshal(raw, &r) != nil {
 		return []Event{{Notice: "Codex recovery returned a different or malformed thread; input remains held"}}
+	}
+	running, err := codexTurnRunning(r.Thread, m.sessionID)
+	if err != nil {
+		return []Event{{Notice: err.Error() + "; input remains held"}}
 	}
 	if r.Thread.Model != nil && strings.TrimSpace(*r.Thread.Model) != "" {
 		m.model = strings.TrimSpace(*r.Thread.Model)
 	}
 	out := []Event{{HarnessState: codexHarnessState(r.Thread.Status)}}
-	switch r.Thread.Status.Type {
-	case "active":
+	if running {
 		for _, turn := range r.Thread.Turns {
 			if turn.Status == "inProgress" {
 				m.turnID = turn.ID
 			}
 		}
-	case "idle":
-		if len(r.Thread.Turns) == 0 {
-			// An empty history proves only an idle, never-used thread.
-			return append(out, Event{TurnEnd: true})
-		}
-		turn := r.Thread.Turns[len(r.Thread.Turns)-1]
-		if turn.Status == "completed" || turn.Status == "interrupted" || turn.Status == "failed" {
-			return append(out, m.endTurn(turn, now)...)
-		}
+		return out
 	}
-	return out
+	if len(r.Thread.Turns) == 0 {
+		// An empty history proves only an idle, never-used thread.
+		return append(out, Event{TurnEnd: true})
+	}
+	turn := r.Thread.Turns[len(r.Thread.Turns)-1]
+	// A live turn/completed may have won the race with this read. Its mapper
+	// path already emitted the final reply and TurnEnd; stale recovery must not
+	// append a second settlement.
+	if turn.ID != "" && turn.ID == m.endedTurn {
+		return out
+	}
+	return append(out, m.endTurn(turn, now)...)
 }
 
 func (m *codexMapper) request(msg codexWire, replies lineReplies, now int64) []Event {
