@@ -289,7 +289,7 @@ func (u *userRouter) skipPreCardFailure(ctx context.Context, c *conv, gen uint64
 		u.skipf(c.id, stage, routerSkipClassifyCanceled)
 		return
 	}
-	subReason := sanitizeRouterSubReason(routerSubReasonOf(err))
+	subReason := routerSubReasonOf(err)
 	u.recordSkipSub(time.Now().UnixMilli(), c.id, stage, reason, subReason)
 	u.recordRuntimeFailureSub(c, gen, reason, subReason)
 }
