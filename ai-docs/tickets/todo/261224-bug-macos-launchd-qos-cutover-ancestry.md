@@ -74,19 +74,10 @@ architecture.
 
 - `(6923) [settled] [policy]` (Home `논의` WB `sweep-rperf01-macos-launchd-qos`, `2026-12-24T03:37+09:00`, exact reply `"6922,6923=a"`): Close immediate review sweep `e26ef2ab..14eada07` as `concern` with `R-PERF-01` and `M01..M08` follow-ups (`75958efafa7d`), and track the macOS `launchd` QoS vs cutover starter ancestry and detached holder lifecycle conflict in this dedicated structural design ticket rather than applying a hurried in-sweep patch.
   - Rejected: `b` (bounded in-sweep patch + re-review -> `pass`), `c` (accept `concern` and park without a tracking ticket).
-
-## Open Decision Queue
-
-Last ID: (6926)
-
-- `(6925) [open] [announced]` Place as standalone `bug` ticket `261224-bug-macos-launchd-qos-cutover-ancestry` in `todo/` tracking `(6923)=a` from sweep `e26ef2ab..14eada07`, targeting compatibility tier T0 transparent pending mechanism settlement.
+- `(6925) [settled] [announced]` (Home `논의` WB `sweep-rperf01-macos-launchd-qos`, `2026-12-24T04:04+09:00`, exact reply `"6925=ok"`): Place as standalone `bug` ticket `261224-bug-macos-launchd-qos-cutover-ancestry` in `todo/` tracking `(6923)=a` from sweep `e26ef2ab..14eada07`, targeting compatibility tier T0 transparent pending mechanism settlement.
   - Citation: Home WB `(6923)=a` (`2026-12-24T03:37+09:00`) and `ai-docs/manuals/release-compatibility.md` (macOS-local starter/QoS plumbing; cross-version `daemon-start` flag/stdin and `/mcp` contracts must remain T0 unless an explicit boundary is approved).
-- `(6926) [open] [policy]` Choose scheduling and structural investigation path before `ready/` promotion.
-  - Context: The three verified structural traps (`PrepareDetachedSuccessor` admission pipes, `AbandonProcessGroup=<false/>` reaping risk, and fail-closed kernel `PPID` in `wsproctree.cutoverAncestry`) rule out blindly reverting `!dashboard`. Empirical macOS XNU verification is needed to confirm whether in-process Darwin QoS elevation escapes an inherited Utility clamp across Go runtime threads and spawned holders, or whether a `launchd` + cutover-ancestry/process-group separation is required.
-  - Options:
-    - `a` (Recommended): Keep this ticket parked in `todo/` backlog until prioritized; when scheduled, run the empirical macOS XNU QoS probe first and settle the structural mechanism before `ready/` promotion.
-    - `b`: Run the empirical macOS XNU QoS probe now and continue straight into mechanism design and `ready/` promotion.
-    - `c`: Narrow scope to retiring dead production `launchdSpawn` code and documenting the macOS Utility-QoS trade-off instead of restoring `PRI 31`.
+- `(6926) [settled] [policy]` (Home `논의` WB `sweep-rperf01-macos-launchd-qos`, `2026-12-24T04:04+09:00`, exact reply `"6926=a"`): Keep this ticket parked in `todo/` backlog until prioritized; when scheduled, run an empirical macOS XNU QoS probe first (testing whether in-process `setpriority(PRIO_DARWIN_PROCESS)` / `pthread_set_qos_class_self_np` escapes an inherited Utility clamp across Go runtime OS threads and spawned holders) and settle the structural mechanism before `ready/` promotion.
+  - Rejected: `b` (run empirical macOS XNU QoS probe immediately and proceed straight into `ready/` promotion), `c` (narrow scope to retiring dead production `launchdSpawn` code and documenting the Utility-QoS trade-off without restoring `PRI 31`).
 
 ## Constraints
 
@@ -107,8 +98,8 @@ Last ID: (6926)
 ### Phase 1: Restore macOS Interactive QoS Without Breaking Cutover Ancestry or Detached Holder Lifecycles
 
 Design and implement the settled macOS QoS / starter-ancestry mechanism once
-`(6925)`, `(6926)`, and any mechanism decision derived from the empirical macOS
-QoS probe are confirmed and promoted to `ready/`:
+the empirical macOS XNU QoS probe (`(6926)=a`) completes and the chosen
+mechanism is confirmed and promoted to `ready/`:
 
 1. **Behavior goal:** Ensure dashboard daemons cold-started on macOS from a
    Utility-clamped parent (and holders/agents they spawn) execute at Interactive
