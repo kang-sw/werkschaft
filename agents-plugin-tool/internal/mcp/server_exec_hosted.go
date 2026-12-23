@@ -14,6 +14,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/mcpframe"
+	"github.com/kang-sw/devenv/internal/regexcache"
 	"github.com/kang-sw/devenv/internal/textreader"
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsfs"
@@ -128,7 +129,7 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		var re *regexp.Regexp
 		if hasPattern {
 			var compileErr error
-			re, compileErr = regexp.Compile(pattern)
+			re, compileErr = regexcache.Compile(pattern)
 			if compileErr != nil {
 				return toolTextResponse(id, "", fmt.Errorf("bad pattern: %v", compileErr))
 			}

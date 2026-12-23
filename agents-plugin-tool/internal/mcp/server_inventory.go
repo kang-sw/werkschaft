@@ -309,6 +309,32 @@ func workflowPreferenceWriterTool(name string) bool {
 // "news/", "rows:", "workflows/") are never mangled.
 var wsNamespaceRef = regexp.MustCompile(`\bws([/:])`)
 
+// namespaceTermPattern pairs a namespace term with its precompiled matcher.
+// Slice order is load-bearing: namespaceTerms applies patterns in order, so
+// the word terms must stay in their established sequence.
+type namespaceTermPattern struct {
+	term    string
+	pattern *regexp.Regexp
+}
+
+var wsNamespaceWordPatterns = []namespaceTermPattern{
+	{"MCP", regexp.MustCompile(`\bws MCP\b`)},
+	{"plugin", regexp.MustCompile(`\bws plugin\b`)},
+	{"project", regexp.MustCompile(`\bws project\b`)},
+	{"runtime", regexp.MustCompile(`\bws runtime\b`)},
+	{"tool", regexp.MustCompile(`\bws tool\b`)},
+	{"tools", regexp.MustCompile(`\bws tools\b`)},
+	{"workflow", regexp.MustCompile(`\bws workflow\b`)},
+	{"user", regexp.MustCompile(`\bws user\b`)},
+	{"agent", regexp.MustCompile(`\bws agent\b`)},
+	{"agents", regexp.MustCompile(`\bws agents\b`)},
+}
+
+var wsNamespaceDashedPatterns = []namespaceTermPattern{
+	{"managed", regexp.MustCompile(`\bws-managed\b`)},
+	{"owned", regexp.MustCompile(`\bws-owned\b`)},
+}
+
 func LeadToolNames(version string) []string { return leadToolNames(version, os.Getenv) }
 
 // LeadToolNamesFromEnv reports the runtime inventory under a connecting
@@ -754,13 +780,11 @@ func namespaceText(text, namespace string) string {
 
 func namespaceTerms(text, namespace string) string {
 	text = wsNamespaceRef.ReplaceAllString(text, namespace+"$1")
-	for _, term := range []string{"MCP", "plugin", "project", "runtime", "tool", "tools", "workflow", "user", "agent", "agents"} {
-		pattern := regexp.MustCompile(`\bws ` + regexp.QuoteMeta(term) + `\b`)
-		text = pattern.ReplaceAllString(text, namespace+" "+term)
+	for _, entry := range wsNamespaceWordPatterns {
+		text = entry.pattern.ReplaceAllString(text, namespace+" "+entry.term)
 	}
-	for _, term := range []string{"managed", "owned"} {
-		pattern := regexp.MustCompile(`\bws-` + regexp.QuoteMeta(term) + `\b`)
-		text = pattern.ReplaceAllString(text, namespace+"-"+term)
+	for _, entry := range wsNamespaceDashedPatterns {
+		text = entry.pattern.ReplaceAllString(text, namespace+"-"+entry.term)
 	}
 	return text
 }

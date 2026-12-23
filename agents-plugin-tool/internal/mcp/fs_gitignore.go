@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/regexcache"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
@@ -146,7 +147,7 @@ func fsPathPattern(pattern string, braces bool) (*regexp.Regexp, error) {
 	if err != nil {
 		return nil, err
 	}
-	return regexp.Compile("^(?:" + body + ")$")
+	return regexcache.Compile("^(?:" + body + ")$")
 }
 
 // fsPathPatternMaxDepth counts the maximum separators in the compiled glob.

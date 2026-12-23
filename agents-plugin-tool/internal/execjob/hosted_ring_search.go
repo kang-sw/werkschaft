@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/kang-sw/devenv/internal/regexcache"
 	"github.com/kang-sw/devenv/internal/textreader"
 )
 
@@ -413,7 +414,7 @@ func (j *JobOutput) Grep(s Stream, pattern string, before, after, maxMatches int
 	var re *regexp.Regexp
 	if regex {
 		var err error
-		re, err = regexp.Compile(pattern)
+		re, err = regexcache.Compile(pattern)
 		if err != nil {
 			return out, err
 		}
