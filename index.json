@@ -496,7 +496,14 @@
       "registered_at": "2026-12-23T19:55:47Z"
     },
     "261224-refactor-split-dashboard-settings-assets": {
-      "registered_at": "2026-12-23T19:47:13Z"
+      "registered_at": "2026-12-23T19:47:13Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-23T20:14:10Z"
+      }
     },
     "261224-refactor-split-dashboard-tracker-assets": {
       "registered_at": "2026-12-23T19:55:36Z"
@@ -519,19 +526,6 @@
     },
     "261224-refactor-split-frontend-ts-wave1": {
       "registered_at": "2026-12-23T19:38:33Z"
-    },
-    "261224-refactor-split-jstestwait-and-wsext-supervisor": {
-      "registered_at": "2026-12-23T19:38:54Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-23T19:56:21Z",
-        "impl": {
-          "branch": "impl/develop/fit-bagel-mutt"
-        }
-      }
     },
     "261224-refactor-split-wsagent-compaction": {
       "registered_at": "2026-12-23T19:38:32Z",
