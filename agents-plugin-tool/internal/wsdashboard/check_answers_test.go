@@ -3,20 +3,58 @@
 package wsdashboard
 
 import (
-	"os"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // boardNotesTestSource loads the production store so answer tests exercise its
 // persistence contract instead of emulating the retired inline textarea state.
 func boardNotesTestSource(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile("../wswhiteboard/assets/board-popup-composer.js")
+	bundles, err := wswhiteboard.ScriptBundles()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(raw)
+	parts, ok := bundles["answers"]
+	if !ok {
+		t.Fatal(`wswhiteboard.ScriptBundles()["answers"] missing`)
+	}
+	wantPaths, err := filepath.Glob("../wswhiteboard/assets/board-popup-composer*.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := make(map[string]bool, len(wantPaths))
+	for _, p := range wantPaths {
+		want[filepath.Base(p)] = true
+	}
+	var out strings.Builder
+	seen := make(map[string]bool, len(want))
+	for _, part := range parts {
+		if strings.HasPrefix(part.File, "internal/wswhiteboard/assets/board-popup-composer") && strings.HasSuffix(part.File, ".js") {
+			if part.Body == "" {
+				t.Fatalf("composer fragment %q is empty", part.File)
+			}
+			base := filepath.Base(part.File)
+			if seen[base] {
+				t.Fatalf("duplicate composer fragment %q", part.File)
+			}
+			seen[base] = true
+			out.WriteString(part.Body)
+		}
+	}
+	if len(want) == 0 || len(seen) != len(want) {
+		t.Fatalf("found %d composer fragments (%v), want %d (%v)", len(seen), seen, len(want), want)
+	}
+	for name := range want {
+		if !seen[name] {
+			t.Fatalf("missing composer fragment %q in answers bundle", name)
+		}
+	}
+	return out.String()
 }
 
 // TestBoardSwapCarriesACheckRowsAnswer pins dashboard.js's answer carry-over

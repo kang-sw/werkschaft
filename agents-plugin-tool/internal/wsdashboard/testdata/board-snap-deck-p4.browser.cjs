@@ -254,7 +254,7 @@ function buildBootstrapScript(opts = {}) {
   const savedCards = opts.savedCards || { topics: [], cards: [] };
 
   return [
-    readAsset(WSW, 'board-popup-composer.js'),
+    readAssetSource('wswhiteboard', 'board-popup-composer.js'),
     galleryJs,
     previewJs,
     cardsJs,

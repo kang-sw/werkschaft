@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
+const {readAssetSource}=require('./asset-source.cjs');
 const asset=n=>fs.readFileSync(path.join(__dirname,'../assets',n),'utf8');
 test('initial boot records mountBoard inside bootSession and restores booting state after failure',()=>{
   const source=asset('dashboard-lifecycle.js').split('  if (framed) shFrameInit();')[0];
@@ -29,7 +30,7 @@ test('initial boot records mountBoard inside bootSession and restores booting st
   run(false);run(true);
 });
 test('every non-modal input handler passes its real editor and closes attribution on exceptions',()=>{
-  const popup=fs.readFileSync(path.join(__dirname,'../../wswhiteboard/assets/board-popup-composer.js'),'utf8');
+  const popup=readAssetSource('wswhiteboard','board-popup-composer.js');
   const cases=[
     ['capsules.js',0,'editor','event'],['md-editor.js',0,'editorEl','isComposing'],
     ['ws-input.js',0,'field','trackMentions'],['dashboard-composer-keyboard.js',0,'ctext','grow'],
