@@ -110,6 +110,9 @@ func TestRetirementSlotHeldUntilTerminalCleanup(t *testing.T) {
 		return delayedNativeStop(release, entered, new(atomic.Int32)), nil
 	})
 	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }); Revert(); drainRetirements(t) })
+	// Earlier tests may still be draining async watcher cleanup; wait for
+	// those slots to free so this test's retiring count starts from zero.
+	drainRetirements(t)
 
 	Swap(openTree(t))
 	Revert()

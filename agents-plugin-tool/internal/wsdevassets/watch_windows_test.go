@@ -137,7 +137,7 @@ func TestWindowsNativeWatcherPartialSetupFailurePropagatesCleanup(t *testing.T) 
 	stop, err := platformWatchRoot(root, func() {})
 	if err == nil {
 		if stop != nil {
-			<-stop()
+			wstestutil.WaitSignal(t, "partial setup cleanup completes", stop())
 		}
 		t.Fatal("partial setup unexpectedly succeeded")
 	}

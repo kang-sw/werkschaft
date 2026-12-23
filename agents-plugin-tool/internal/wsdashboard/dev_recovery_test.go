@@ -253,6 +253,75 @@ func TestDevLiveErrorRecordAndLiteralEscaping(t *testing.T) {
 	assertDevHeaders(t, w.Header(), "no-referrer")
 }
 
+func TestDevLiveSourceStatusZeroEpochAndRetiring(t *testing.T) {
+	liveBuilds.mu.Lock()
+	previous := liveBuilds.lastError
+	liveBuilds.lastError = nil
+	liveBuilds.mu.Unlock()
+	t.Cleanup(func() { liveBuilds.mu.Lock(); liveBuilds.lastError = previous; liveBuilds.mu.Unlock() })
+
+	d := &Daemon{log: io.Discard}
+	status := wsdevassets.PublicationStatus{Snapshot: &wsdevassets.Snapshot{}, Epoch: 0, Retiring: 0}
+	raw, err := json.Marshal(d.devLiveSourceStatus(status, false, "refused"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(raw, &state); err != nil {
+		t.Fatal(err)
+	}
+	// Additive keys are always present as JSON numbers, zero included.
+	if state["epoch"] != float64(0) || state["retiring"] != float64(0) {
+		t.Fatalf("zero epoch/retiring = %s", raw)
+	}
+	if value, present := state["last_error"]; !present || value != nil {
+		t.Fatalf("last_error = %#v", state)
+	}
+}
+
+func TestDevEMSAndLiveSourceExposeEpochRetiring(t *testing.T) {
+	wsdevassets.Revert()
+	t.Cleanup(func() { wsdevassets.Revert() })
+	d := &Daemon{log: io.Discard}
+
+	r := httptest.NewRequest(http.MethodGet, "http://localhost/dev/ems", nil)
+	r.RemoteAddr = "127.0.0.1:10000"
+	w := httptest.NewRecorder()
+	d.handleDevEMS(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("EMS = %d %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	wantEpoch := fmt.Sprintf("<dt>Epoch</dt><dd>%d</dd>", wsdevassets.CurrentStatus().Epoch)
+	if !strings.Contains(body, wantEpoch) {
+		t.Fatalf("EMS missing %q: %s", wantEpoch, body)
+	}
+	// Retiring drains asynchronously, so only its numeric presence is stable.
+	const retiringRow = "<dt>Retiring</dt><dd>"
+	idx := strings.Index(body, retiringRow)
+	if idx < 0 {
+		t.Fatalf("EMS missing retiring row: %s", body)
+	}
+	if digit := body[idx+len(retiringRow)]; digit < '0' || digit > '9' {
+		t.Fatalf("EMS retiring is not numeric: %s", body)
+	}
+
+	r = httptest.NewRequest(http.MethodGet, "http://localhost/api/dev/live-source", nil)
+	r.RemoteAddr = "127.0.0.1:10000"
+	w = httptest.NewRecorder()
+	d.handleDevLiveSource(w, r)
+	var state map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	if state["epoch"] != float64(wsdevassets.CurrentStatus().Epoch) {
+		t.Fatalf("status epoch = %#v, want %d", state["epoch"], wsdevassets.CurrentStatus().Epoch)
+	}
+	if retiring, ok := state["retiring"].(float64); !ok || retiring < 0 {
+		t.Fatalf("status retiring = %#v, want a non-negative number", state["retiring"])
+	}
+}
+
 func TestDevLiveTemplateExecutionError(t *testing.T) {
 	f := startPageFixture(t)
 	dash, _ := devSource(t)

@@ -41,15 +41,17 @@ func EnableDevAssets(source string) (*wsdevassets.Root, error) {
 }
 
 // Serialize source changes with teardown even if HTTP Shutdown exhausts its
-// drain budget while a swap request is still validating a source path.
-func (d *Daemon) swapDevAssets(root *wsdevassets.Root) (*wsdevassets.Snapshot, bool) {
+// drain budget while a swap request is still validating a source path. The
+// returned status pairs the swapped snapshot with its epoch and retiring
+// count from the same publication instant, so callers need no second read.
+func (d *Daemon) swapDevAssets(root *wsdevassets.Root) (wsdevassets.PublicationStatus, bool) {
 	d.liveAssetsMu.Lock()
 	defer d.liveAssetsMu.Unlock()
 	select {
 	case <-d.stop:
-		return wsdevassets.Current(), false
+		return wsdevassets.CurrentStatus(), false
 	default:
-		return wsdevassets.Swap(root), true
+		return wsdevassets.SwapWithStatus(root), true
 	}
 }
 
