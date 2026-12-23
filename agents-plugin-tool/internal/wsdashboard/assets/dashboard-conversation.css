@@ -561,6 +561,13 @@ summary.conv-row:focus-visible, .conv-row a:focus-visible, .wbupdate :is(a, summ
 /* Each ring entry keeps its own card and metadata; only the boundary joins. */
 .conv > .wbeffects.wbupdate[data-wb-cont="1"] { margin-top: 0; }
 .conv > .wbeffects.wbupdate[data-wb-cont-next="1"] { margin-bottom: 0; }
-.wbupdate[data-wb-cont="1"] > .wbupdate-topic:first-of-type { border-top-left-radius: 0; border-top-right-radius: 0; }
+.wbupdate[data-wb-cont="1"] > .wbupdate-topic:first-of-type { border-top-left-radius: 0; border-top-right-radius: 0; clip-path: inset(0 -12px -12px -12px); }
 .wbupdate[data-wb-cont="1"] > .wbupdate-topic:first-of-type > .wbupdate-bar { display: none; }
-.wbupdate[data-wb-cont-next="1"] > .wbupdate-topic:last-of-type { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.wbupdate[data-wb-cont-next="1"] { position: relative; }
+/* Bridge the 1-device-pixel rounding gap Chromium opens where clip-path meets
+   a fractional seam height (without overlapping panel/popover layers). */
+.wbupdate[data-wb-cont-next="1"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--wb-card); pointer-events: none; z-index: 1; }
+.wbupdate[data-wb-cont-next="1"] > .wbupdate-topic:last-of-type { border-bottom-left-radius: 0; border-bottom-right-radius: 0; clip-path: inset(-12px -12px 0 -12px); }
+.wbupdate[data-wb-cont="1"][data-wb-cont-next="1"] > .wbupdate-topic:first-of-type:last-of-type { clip-path: inset(0 -12px 0 -12px); }
+.wbupdate[data-wb-cont-next="1"] > .wbupdate-topic:last-of-type > .wbupdate-rows { padding-bottom: 0; }
+.wbupdate[data-wb-cont="1"] > .wbupdate-topic:first-of-type > .wbupdate-rows { padding-top: 5px; }
