@@ -73,7 +73,7 @@ func (u *userRouter) classify(ctx context.Context, c *conv, entry wsinbox.Entry,
 		return nil
 	}
 	targets["lead"] = routerTarget{description: "Deliver the original input to the Lead."}
-	acquire, err := r.tinyAcquire(u.pool, lead.Root, id, lead.Backend, routerInstructions)
+	acquire, err := u.acquire(r, lead)
 	if ctx.Err() != nil || routerContextErr(err) {
 		u.skipf(id, routerStageClassify, routerSkipClassifyCanceled)
 		return nil

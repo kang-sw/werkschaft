@@ -247,9 +247,16 @@ func TestRouterDynamicTarget(t *testing.T) {
 }
 
 // Hold both a real pool cold start and a separate classifier returning a
-// late valid object. Neither honors cancellation. Only the caller's whole
-// classification deadline can release the page before the fixtures unblock.
+// late valid object. Neither honors cancellation. The production budget is
+// preRouterBudget (300s): the test never waits it out. Fast parent
+// cancellation (WithCancel) must release the page for both held calls,
+// and a genuinely short parent deadline (ShortTimeoutContext) must win
+// over the production budget. Deadline arithmetic is checked against the
+// contexts the pool actually received.
 func TestRouterClassifierWholeDeadline(t *testing.T) {
+	if preRouterBudget != 300*time.Second {
+		t.Fatalf("preRouterBudget = %v, want 300s", preRouterBudget)
+	}
 	f := newRouterFixture(t)
 	startup, late := newGate(t, func() {}), newGate(t, func() {})
 	backend := ephemeralBackendFunc(func(context.Context, StartSpec) (Process, error) {
@@ -265,7 +272,7 @@ func TestRouterClassifierWholeDeadline(t *testing.T) {
 		req      EphemeralRequest
 		acquired time.Time
 	}
-	seen := make(chan observed, 2)
+	seen := make(chan observed, 4)
 	f.runner.SetUserRouter(supervisorFuncPool(func(ctx context.Context, req EphemeralRequest) (string, error) {
 		seen <- observed{ctx, req, time.Now()}
 		if strings.Contains(req.Prompt, "cold start") {
@@ -278,30 +285,99 @@ func TestRouterClassifierWholeDeadline(t *testing.T) {
 	u.classifying = make(chan struct{}, 2)
 	results := make(chan wsdashboard.PageRoute, 2)
 	before := time.Now()
-	for _, q := range []string{"cold start?", "late result?"} {
-		go func() { results <- f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion(q)) }()
+	ctxCold, cancelCold := context.WithCancel(context.Background())
+	defer cancelCold()
+	ctxLate, cancelLate := context.WithCancel(context.Background())
+	defer cancelLate()
+	for _, tc := range []struct {
+		ctx context.Context
+		q   string
+	}{
+		{ctxCold, "cold start?"},
+		{ctxLate, "late result?"},
+	} {
+		go func() { results <- f.runner.ClassifyPageInput(tc.ctx, f.c.id, routerQuestion(tc.q)) }()
 	}
 	startup.awaitEntered(t)
 	late.awaitEntered(t)
 	if f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("overflow?")) != nil || len(seen) != 2 {
 		t.Fatal("classifier overload did not bypass")
 	}
+	// Causal release: both calls are held inside Execute, so cancellation
+	// (not the 300s budget) is what frees the page.
+	cancelCold()
+	cancelLate()
 	for range 2 {
-		route, _ := wstestutil.WaitSignalOr(t, "whole classification deadline", nil, results)
+		route, _ := wstestutil.WaitSignalOr(t, "caller cancellation releases classification", nil, results)
 		if route != nil {
-			t.Fatal("timed out classifier produced a candidate")
+			t.Fatal("canceled classifier produced a candidate")
 		}
 	}
-	for range 2 {
-		call, _ := wstestutil.WaitSignalOr(t, "pool acquisition", nil, seen)
-		// Check deadline arithmetic, independent of how long the caller or backend ran.
+	byPrompt := func(what string) observed {
+		t.Helper()
+		for range 3 {
+			select {
+			case call := <-seen:
+				if strings.Contains(call.req.Prompt, what) {
+					return call
+				}
+				seen <- call
+			default:
+			}
+		}
+		t.Fatalf("no pool call for %q", what)
+		return observed{}
+	}
+	// Both held calls carried the real production 300s deadline, the
+	// pre-router startup override, and the router idle TTL, with the
+	// remaining budget passed to Execute.
+	for _, what := range []string{"cold start", "late result"} {
+		call := byPrompt(what)
 		deadline, ok := call.ctx.Deadline()
-		created := deadline.Add(-3 * time.Second)
-		if !ok || created.Before(before) || created.After(call.acquired) || !errors.Is(call.ctx.Err(), context.DeadlineExceeded) || call.req.Timeout <= 0 || call.req.Timeout > 3*time.Second {
-			t.Fatalf("pool context %v timeout %v", call.ctx.Err(), call.req.Timeout)
+		created := deadline.Add(-preRouterBudget)
+		if !ok || created.Before(before) || created.After(call.acquired) {
+			t.Fatalf("pool context deadline %v (created %v, acquired %v)", deadline, created, call.acquired)
+		}
+		if !errors.Is(call.ctx.Err(), context.Canceled) {
+			t.Fatalf("pool context err = %v, want context.Canceled", call.ctx.Err())
+		}
+		if call.req.Acquire.startupTimeout != preRouterBudget {
+			t.Fatalf("startupTimeout override = %v, want %v", call.req.Acquire.startupTimeout, preRouterBudget)
+		}
+		if call.req.Acquire.IdleTTL != u.idleTTL || call.req.Acquire.IdleTTL != 10*time.Minute {
+			t.Fatalf("IdleTTL = %v, want router idleTTL %v (10m)", call.req.Acquire.IdleTTL, u.idleTTL)
+		}
+		if call.req.Timeout <= 0 || call.req.Timeout > preRouterBudget || call.req.Timeout <= preRouterBudget-10*time.Second {
+			t.Fatalf("remaining Execute timeout = %v, want within (%v, %v]", call.req.Timeout, preRouterBudget-10*time.Second, preRouterBudget)
 		}
 	}
+	// Release only the cold start so its classifier goroutine frees a slot;
+	// the late classifier stays held for the parent-expiry case below.
 	startup.release()
+	eventually(t, "cold classifier slot freed", func() bool { return len(u.classifying) == 1 })
+	// Parent expiry coverage: a short parent deadline beats the 300s
+	// production budget and is what the pool observes.
+	parentBefore := time.Now()
+	parent, cancelParent := wstestutil.ShortTimeoutContext(t, time.Second)
+	defer cancelParent()
+	if route := f.runner.ClassifyPageInput(parent, f.c.id, routerQuestion("parent expiry?")); route != nil {
+		t.Fatal("parent-expired classifier produced a candidate")
+	}
+	call := byPrompt("parent expiry")
+	deadline, ok := call.ctx.Deadline()
+	created := deadline.Add(-time.Second)
+	if !ok || created.Before(parentBefore) || created.After(call.acquired) {
+		t.Fatalf("parent pool context deadline %v (created %v, acquired %v)", deadline, created, call.acquired)
+	}
+	if !errors.Is(call.ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("parent pool context err = %v, want context.DeadlineExceeded", call.ctx.Err())
+	}
+	if call.req.Acquire.startupTimeout != preRouterBudget || call.req.Acquire.IdleTTL != u.idleTTL {
+		t.Fatalf("parent acquire override/TTL = %v/%v, want %v/%v", call.req.Acquire.startupTimeout, call.req.Acquire.IdleTTL, preRouterBudget, u.idleTTL)
+	}
+	if call.req.Timeout <= 0 || call.req.Timeout > time.Second {
+		t.Fatalf("parent remaining Execute timeout = %v, want within (0, 1s]", call.req.Timeout)
+	}
 	late.release()
 	eventually(t, "classifier calls released", func() bool { return len(u.classifying) == 0 })
 	if len(f.runner.RouterHistory(f.c.id).Cards) != 0 || f.backend.startCount() != 0 {
