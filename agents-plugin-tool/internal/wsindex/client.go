@@ -23,6 +23,13 @@ const (
 	DefaultMaxAttempts  = 5
 )
 
+// DetachedLocalContext bounds a single local step that must survive request
+// cancellation, such as recording an already landed mutation. Never use it
+// for remote commands. Each step owns its cancellation and its full budget.
+func DetachedLocalContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+}
+
 // ErrRetryExhausted is returned when every bounded CAS attempt lost the race.
 var ErrRetryExhausted = errors.New("ticket index write lost the compare-and-swap race on every attempt; the remote index is under heavy concurrent writes, retry later")
 
