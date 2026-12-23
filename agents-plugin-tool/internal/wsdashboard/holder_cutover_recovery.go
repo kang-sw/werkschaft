@@ -95,7 +95,11 @@ func (s holderCutoverStage) hasWork() bool {
 // runs before staging on a fresh crossing and refuses them there; on a
 // pending-floor restart they refuse settlement instead of being
 // reconciled). Recoverable dead-record candidates stage a plan; corruption
-// and future schemas refuse. It never writes.
+// and future schemas refuse. It never writes. Go-holder quiescence is
+// not part of this stage: the ladder verifies it through the
+// verifyQuiescent hook after the stop and again after remediation, so
+// dead/malformed Go remnants route through post-floor quarantine
+// instead of staging silently.
 func stageHolderCutover(ctx context.Context, dir string) (holderCutoverStage, error) {
 	if ctx == nil {
 		ctx = context.Background()

@@ -491,6 +491,39 @@ func TestDaemonRecoverStarterResultMapFields(t *testing.T) {
 	}
 }
 
+// The successful in-process successor quarantine path recorded by
+// daemonStartServe merges into the typed diagnostic so the starter
+// result carries quarantine_path on success (T0), while an
+// error-carried path keeps winning on failure.
+func TestDaemonRecoverQuarantinePathPlumbingMerge(t *testing.T) {
+	serving := &daemonStartServe{}
+	if got := serving.quarantine(); got != "" {
+		t.Fatalf("fresh serving quarantine = %q, want empty", got)
+	}
+	serving.recordQuarantine("")
+	serving.recordQuarantine("/synthetic/quarantine/batch")
+	if got := serving.quarantine(); got != "/synthetic/quarantine/batch" {
+		t.Fatalf("serving quarantine = %q, want recorded batch", got)
+	}
+	ep := wsdashboard.Endpoint{Port: 111, PID: 222, Version: "0.57.0"}
+	result, reason := daemonStartResultMapDiagnostic(wsdashboard.OutcomeStarted, ep, "0.57.0", nil,
+		daemonStartSuccessorDiagnostic(nil, serving.quarantine()))
+	if reason != "" || result["quarantine_path"] != "/synthetic/quarantine/batch" || result["pid"] != 222 {
+		t.Fatalf("success quarantine plumbing = %q %v, want quarantine_path with live identity", reason, result)
+	}
+	typed := &wsdashboard.CutoverError{
+		Reason:         "cutover_records_unresolved",
+		SubReason:      "stage_failed",
+		QuarantinePath: "/synthetic/error-batch",
+		Err:            errors.New("synthetic cause"),
+	}
+	result, reason = daemonStartResultMapDiagnostic(wsdashboard.OutcomeUnavailable, ep, "0.57.0", typed,
+		daemonStartSuccessorDiagnostic(typed, serving.quarantine()))
+	if reason != "cutover_records_unresolved" || result["quarantine_path"] != "/synthetic/error-batch" {
+		t.Fatalf("failure quarantine = %q %v, want error-carried path to win", reason, result)
+	}
+}
+
 func TestDaemonRecoverOldDecodingCompat(t *testing.T) {
 	// Baseline (0.56.0) starter-JSON readers decode only
 	// outcome/port/pid/version/error/reason and ignore unknown

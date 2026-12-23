@@ -130,6 +130,9 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		return nil, ladderErr
 	}
 	floor, hasFloor = ladderRes.floor, ladderRes.hasFloor
+	if ladderRes.quarantinePath != "" && opts.OnCutoverQuarantine != nil {
+		opts.OnCutoverQuarantine(ladderRes.quarantinePath)
+	}
 	crossing := ladderRes.crossing
 	staged, stagedOK := ladderRes.staged, ladderRes.stagedOK
 	cutoverPending := ladderRes.pending

@@ -98,6 +98,9 @@ type daemonStartServe struct {
 	failureMu  sync.Mutex
 	startupErr error
 	cancel     context.CancelFunc
+	// quarantinePath is the batch directory reported by a successful
+	// in-process successor's locked cutover, for the starter result.
+	quarantinePath string
 
 	// serveCommand runs the in-process successor; nil means
 	// dashboardServeCommand. Tests substitute a fake through this seam so
@@ -159,6 +162,26 @@ func (s *daemonStartServe) failure() error {
 	s.failureMu.Lock()
 	defer s.failureMu.Unlock()
 	return s.startupErr
+}
+
+// recordQuarantine stores the quarantine batch directory reported by
+// a successful in-process successor cutover (last non-empty wins).
+func (s *daemonStartServe) recordQuarantine(path string) {
+	if s == nil || path == "" {
+		return
+	}
+	s.failureMu.Lock()
+	s.quarantinePath = path
+	s.failureMu.Unlock()
+}
+
+func (s *daemonStartServe) quarantine() string {
+	if s == nil {
+		return ""
+	}
+	s.failureMu.Lock()
+	defer s.failureMu.Unlock()
+	return s.quarantinePath
 }
 
 func (s *daemonStartServe) ensureWriterLocked() {
@@ -438,6 +461,9 @@ func (s *daemonStartServe) launch(args []string, admission func() bool) error {
 	s.stageSeq = 0
 	s.cutoverStage = ""
 	s.outputMu.Unlock()
+	s.failureMu.Lock()
+	s.quarantinePath = ""
+	s.failureMu.Unlock()
 	serveAdmission := admission
 	if admission != nil {
 		serveAdmission = func() bool {
@@ -461,10 +487,11 @@ func (s *daemonStartServe) launch(args []string, admission func() bool) error {
 		code := serveCommand(
 			append(append([]string(nil), args[1:]...), "--lock-wait", wsdashboard.SuccessorLockWait.String()),
 			dashboardServeHooks{
-				admission:    serveAdmission,
-				onProgress:   s.writeProgress,
-				desktopStart: s.desktopStart,
-				onFailure:    s.recordFailure,
+				admission:           serveAdmission,
+				onProgress:          s.writeProgress,
+				desktopStart:        s.desktopStart,
+				onFailure:           s.recordFailure,
+				onCutoverQuarantine: s.recordQuarantine,
 			},
 		)
 		if code != 0 {

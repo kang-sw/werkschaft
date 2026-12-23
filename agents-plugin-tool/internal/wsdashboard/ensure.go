@@ -82,7 +82,7 @@ type EnsureOptions struct {
 	// than dir's daemon-minor-floor and lowers the floor to that candidate's
 	// minor under the singleton lock. It never drains a healthy newer daemon.
 	BelowFloor bool
-	// CutoverStopHolders defers a first-crossing preliminary refusal to the
+	// CutoverStopHolders defers a minor-crossing preliminary refusal to the
 	// successor and propagates --cutover-stop-holders to it, so the one
 	// lock-protected stop routine under dashboard.lock owns stopping. It is
 	// explicit CLI consent only (never environment-implied).

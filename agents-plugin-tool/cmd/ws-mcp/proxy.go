@@ -542,6 +542,19 @@ func daemonStartResultMap(outcome wsdashboard.Outcome, ep wsdashboard.Endpoint, 
 	return daemonStartResultMapDiagnostic(outcome, ep, candidateVersion, err, wsdashboard.ExtractCutoverDiagnostic(err))
 }
 
+// daemonStartSuccessorDiagnostic merges a successor-reported
+// quarantine path (successful in-process cutover) into the typed
+// diagnostic extracted from err, so a successful start reports the
+// additive quarantine_path while failure diagnostics keep their
+// typed fields. An error-carried path wins over the successor's.
+func daemonStartSuccessorDiagnostic(err error, quarantinePath string) wsdashboard.CutoverDiagnostic {
+	diag := wsdashboard.ExtractCutoverDiagnostic(err)
+	if diag.QuarantinePath == "" {
+		diag.QuarantinePath = quarantinePath
+	}
+	return diag
+}
+
 func daemonStartResultMapDiagnostic(outcome wsdashboard.Outcome, ep wsdashboard.Endpoint, candidateVersion string, err error, diag wsdashboard.CutoverDiagnostic) (map[string]any, string) {
 	result := map[string]any{"outcome": outcome, "port": ep.Port, "pid": ep.PID, "version": ep.Version}
 	reason := ""
@@ -588,7 +601,7 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	startWait := fs.Duration("start-wait", 0, "startup wait after predecessor handoff; drain has a separate budget; 0 means the default")
 	replace := fs.Bool("replace", false, "explicitly replace an equal-core daemon once, even with identical content; never downgrade a newer core")
 	belowFloor := fs.Bool("below-floor", false, "admit starting a daemon below the state directory's daemon-minor-floor and lower the floor to this daemon's minor")
-	cutoverStopHolders := fs.Bool("cutover-stop-holders", false, "on the first 0.56 holder cutover, stop prior-minor holders under dashboard.lock before advancing the minor floor; explicit consent only")
+	cutoverStopHolders := fs.Bool("cutover-stop-holders", false, "on a minor-crossing holder cutover, stop prior-minor holders under dashboard.lock before advancing the minor floor; explicit consent only")
 	independent := fs.Bool("require-independent-lifetime", false, "Windows Electron: prestart before drain, preferring independent lifetime (explicit job-lifetime retry supported)")
 	desktop := fs.Bool("desktop-start", false, "prestart before drain, with an observed predecessor identity or null read from stdin")
 	_ = fs.Parse(args)
@@ -709,7 +722,11 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		outcome = wsdashboard.OutcomeUnavailable
 	}
 	ep, _ := wsdashboard.ReadEndpoint(dir)
-	result, reason := daemonStartResultMap(outcome, ep, version, err)
+	successorQuarantine := ""
+	if serving != nil {
+		successorQuarantine = serving.quarantine()
+	}
+	result, reason := daemonStartResultMapDiagnostic(outcome, ep, version, err, daemonStartSuccessorDiagnostic(err, successorQuarantine))
 	if serving != nil && serving.hasOutput() {
 		// Only this duplicated pipe receives the outcome. Daemon writers
 		// already use the normal detached destinations.

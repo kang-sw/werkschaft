@@ -35,10 +35,13 @@ type holderCutoverStartHooks struct {
 	// exec) after the opt-in stop on a fresh crossing, and recomputes it
 	// on a pending-floor restart. It performs no persistent writes.
 	stage func(context.Context, string) (holderCutoverStage, error)
-	// verifyQuiescent is the read-only post-stop quiescence proof. On a
+	// verifyQuiescent is the read-only Go-holder quiescence proof. On a
 	// pending-floor restart it runs before recomputation so live or new
 	// holder work is refused, never misclassified as dead candidates. On
-	// a fresh opt-in crossing the production stop already quiesces.
+	// a fresh consented crossing the ladder runs it after the targeted
+	// stop (and again after remediation): the stage itself plans only
+	// legacy/records/hosted, so a dead or malformed Go holder invisible
+	// to the process census must still route through quarantine.
 	verifyQuiescent func(context.Context, string) error
 	// reconcileRegistrations applies staged registration-only repairs;
 	// invoked only after the verified floor commit.
@@ -160,14 +163,15 @@ func (h holderCutoverStartHooks) normalize() holderCutoverStartHooks {
 }
 
 // firstHolderCutoverCrossing reports whether starting candidateVersion
-// crosses into a new minor above the committed floor. The 0.56 minor is
-// kept only as the historical migration minimum: any candidate at or
-// above it that exceeds the trusted floor crosses (0.55 -> 0.56, then
-// 0.56 -> 0.57, and so on), while a candidate at or below the floor is a
+// crosses into a new minor above the committed floor. The historical
+// cutover minimum is kept only as the migration gate: any candidate at
+// or above it that exceeds the trusted floor crosses (each later minor
+// transition alike), while a candidate at or below the floor is a
 // compatible restart that skips the cutover census. Legacy absence
-// (hasFloor=false) is a crossing for this pure predicate; the locked
-// ladder additionally requires established legacy state before acting
-// on an absent floor (see InspectCutoverAdmission).
+// (hasFloor=false) is a crossing for this pure predicate — the strict
+// preflight therefore always runs on absence — while destructive
+// permission on absence additionally requires established state (see
+// absentFloorDestructiveCrossing / InspectCutoverAdmission).
 func firstHolderCutoverCrossing(candidateVersion string, floor MinorVersion, hasFloor bool) bool {
 	candidate, ok := parseMinorFromVersion(candidateVersion)
 	if !ok {
@@ -259,10 +263,6 @@ func holderCutoverOptInError(err error) error {
 	return fmt.Errorf("dashboard: holder cutover recheck under %s failed before minor floor advancement after --cutover-stop-holders was requested; no holder was retired or acknowledged without observed original-consumer Ack proof for every affected exit, except an exclusively exited holder retired under validated dead-owner proof with no foreign attachment; finish or complete outstanding old-owner work, restart the original owner to complete normal durable consumption, then retry the upgrade: %w", lockFileName, classified)
 }
 
-func holderCutoverPrecommitWaitError() error {
-	return holderCutoverPrecommitWaitErrorFor("")
-}
-
 func holderCutoverPrecommitWaitErrorFor(candidateVersion string) error {
 	target := holderCutoverFloor.String()
 	if cand, ok := parseMinorFromVersion(candidateVersion); ok {
@@ -283,7 +283,7 @@ func holderCutoverDetachedWaitError(err error, cutoverStopHolders bool) error {
 
 // holderCutoverDetachedWaitErrorFor is the candidate-aware form: the
 // guidance names the candidate minor the floor is still below instead
-// of always naming the historical 0.56 minimum.
+// of always naming the historical cutover minimum.
 func holderCutoverDetachedWaitErrorFor(err error, cutoverStopHolders bool, candidateVersion string) error {
 	target := holderCutoverFloor.String()
 	if cand, ok := parseMinorFromVersion(candidateVersion); ok {

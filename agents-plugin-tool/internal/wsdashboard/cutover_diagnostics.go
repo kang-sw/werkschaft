@@ -269,11 +269,15 @@ type CutoverAdmission struct {
 // evidence) and reports whether candidateVersion would cross the
 // trusted floor. A corrupt floor resolves against reconstruction
 // evidence only; with no evidence it reports floor_unknown and never a
-// crossing. An absent floor is a crossing only for established legacy
-// state (see establishedCutoverState), never for a fresh install. The
-// candidate is compared dynamically (candidate > floor, gated by the
-// historical 0.56 migration minimum) so 0.56 -> 0.57 crosses exactly
-// like the first 0.56 crossing.
+// crossing. An absent floor reports a crossing only when destructive
+// permission exists (see absentFloorDestructiveCrossing): established
+// legacy state and no known endpoint at or above the candidate. The
+// locked ladder still runs its strict read-only preflight on every
+// absent floor; admission here answers the narrower question of
+// whether anything may be stopped. The candidate is compared
+// dynamically (candidate > floor, gated by the historical cutover
+// minimum) so every later minor transition crosses exactly like the
+// first migration crossing.
 func InspectCutoverAdmission(dir, candidateVersion string) CutoverAdmission {
 	adm := CutoverAdmission{Candidate: candidateVersion}
 	candidate, ok := parseMinorFromVersion(candidateVersion)
@@ -296,7 +300,7 @@ func InspectCutoverAdmission(dir, candidateVersion string) CutoverAdmission {
 		return adm
 	}
 	if !state.HasPhysical {
-		if candidate.Compare(holderCutoverFloor) < 0 || !establishedCutoverState(dir) {
+		if !absentFloorDestructiveCrossing(dir, candidate) {
 			adm.SubReason = CutoverSubReasonNotCrossing
 			return adm
 		}
@@ -327,18 +331,48 @@ func candidateCrosses(candidate, floor MinorVersion, hasFloor bool) bool {
 
 // establishedCutoverState reports whether dir already holds state from
 // a previously running daemon (endpoint, sticky port, cutover intent,
-// holder tree, or quarantine evidence), as opposed to a fresh install
-// directory that merely exists. It is a pure filesystem existence
-// probe: no file is opened for content and nothing is written.
+// holder trees in either root, hosted-exec store or its sidecars,
+// session records, or quarantine evidence), as opposed to a fresh
+// install directory that merely exists. It is a pure filesystem
+// existence probe: no file is opened for content and nothing is written.
 func establishedCutoverState(dir string) bool {
 	if dir == "" {
 		return false
 	}
-	names := []string{endpointFileName, lastPortFileName, holderCutoverIntentFile, "holders", wsquarantine.DirName}
+	names := []string{
+		endpointFileName, lastPortFileName, holderCutoverIntentFile,
+		"holders", "holders-go", filepath.Join("live", "holders-go"),
+		"exec-jobs.db", "exec-jobs.db-wal", "exec-jobs.db-shm", "exec-jobs.db-journal",
+		sessionsDirName, wsquarantine.DirName,
+	}
 	for _, name := range names {
 		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
 			return true
 		}
 	}
 	return false
+}
+
+// absentFloorDestructiveCrossing reports whether an absent physical
+// floor permits a destructive stop for candidate: the candidate must
+// reach the historical cutover minimum, the directory must hold
+// established legacy state, and no known endpoint may name the
+// candidate minor or a newer one (a same/higher endpoint proves this
+// is not a prior-minor crossing at all, so same-minor workers are
+// never forced). It is the single permission predicate shared by the
+// locked ladder and InspectCutoverAdmission so they cannot disagree
+// into a kill; the ladder's strict no-floor preflight runs regardless.
+func absentFloorDestructiveCrossing(dir string, candidate MinorVersion) bool {
+	if candidate.Compare(holderCutoverFloor) < 0 {
+		return false
+	}
+	if !establishedCutoverState(dir) {
+		return false
+	}
+	if ep, err := ReadEndpoint(dir); err == nil && ep.Version != "" {
+		if prior, ok := parseMinorFromVersion(ep.Version); ok && prior.Compare(candidate) >= 0 {
+			return false
+		}
+	}
+	return true
 }
