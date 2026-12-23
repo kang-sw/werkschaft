@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 4bbfd860872fe4cb
 sage-review-design-reviewed: 4bbfd860872fe4cb
+completed: 2026-12-24
 ---
 
 # Split Oversized scripts/ CLI and Headless Scripts Under 30 KiB
@@ -97,3 +98,36 @@ Verification:
 - `(cd agents-plugin-tool && go test -count=1 ./internal/wsdashboard -run '^Test(DevSwap|DevLiveSource|DaemonCurlDevSwap)')` (verify `>0` tests execute and pass, including `TestDevLiveSourceCLIStatusAuthentication`)
 - Enumerate the 13 produced files explicitly (4 board-headless, 4 webcard-headless, 5 dev modules) and confirm each `wc -c <= 30,720 B`. Do not glob all existing `scripts/board-headless/*`: out-of-scope `history.mjs`, `motion.mjs`, and `overview-flow.mjs` already exceed that cap.
 - `split.test.mjs` reconstruction is opt-in through `BOARD_SPLIT_BASELINE`; the unconfigured command above runs its other cases and skips that historical reconstruction. Preserve existing reconstruction semantics; do not claim it ran when skipped.
+
+### Result (20455b4070) - 2026-12-24
+
+- **Landed commits (`de03c5242109..20455b407014` on `impl/develop/groom-rare-guide`):**
+  1. `90efcb3e8700` — `refactor(scripts): split board-headless.mjs into 4 modules <= 30 KiB`
+     - `scripts/board-headless.mjs` (`29,011 B`): retains full top doc comment, `serve()` byte-for-byte verbatim (`5,051 B`) immediately before `// --- page helpers`, all 14 named exports (`Failure`, `assert`, `assertChanged`, `growFrame`, `log`, `openBoard`, `qa`, `scrollToMiddle`, `segments`, `sleep`, `trace`, `waitQuiet`, `HISTORY_PAGE`, `LOGIC_ONLY`), `REPO`/`TOOL_DIR`/`LOGIC_ONLY`/`BROWSERS`/`openBoard`/`SCENARIOS`/`main`, and entry-level `scenarioHistory` orchestrator with `fileURLToPath(import.meta.url)` self-reexecution.
+     - `scripts/board-headless/helpers.mjs` (`13,288 B`): CLI arg parser, Playwright discovery, `run`/`topicCommands`/`seedSession`/`waitFor`, and page helpers (`waitQuiet`, `scrollToMiddle`, `growFrame`, `segments`, `assertChanged`, `trace`).
+     - `scripts/board-headless/history-cards.mjs` (`18,077 B`): `HISTORY_PAGE`, `growEntry`, `runHistoryCards`, and `runPinnedSetup`.
+     - `scripts/board-headless/history-navigation.mjs` (`19,891 B`): `arrivalChecks` and `runHistoryNavigation`.
+  2. `c753e66d2421` — `refactor(scripts): split webcard-headless.mjs into 4 modules under 21 KiB`
+     - `scripts/webcard-headless.mjs` (`16,941 B`): entry-relative `HERE`/`REPO`/`TOOL`, CLI options, fixture server (`STYLE`/`PAGES`/`startFixture`/`seedProject`), and `main()`.
+     - `scripts/webcard-headless/lifecycle.mjs` (`14,609 B`): shared utilities, daemon lifecycle (`inst`/`killDaemon`/`build`/`startDaemon`/`stopDaemon`/`seedSession`/`beat`), Playwright launch, `makeContext`, and `openDev`.
+     - `scripts/webcard-headless/scenarios-core.mjs` (`20,013 B`): first 10 scenarios verbatim in order.
+     - `scripts/webcard-headless/scenarios-advanced.mjs` (`15,048 B`): remaining 6 scenarios verbatim in order.
+  3. `20455b407014` — `refactor(scripts): split dev.py into 5 modules under 20 KiB`
+     - `scripts/dev.py` (`18,754 B`): `from __future__ import annotations`, `sys.path` insertion for `scripts/`, `_ModuleProxy(globals())` (`_DEV`) with no `sys.modules["dev"]` dependency, per-load `_WindowsLaunchJob`/`PerfWatch` subclasses, top-level imports/constants/exceptions, exact forwarding wrappers, `rerun_daemon`, `live_source_request`, `live_source`, and `main`.
+     - `scripts/dev_lib/build.py` (`10,384 B`), `scripts/dev_lib/launch.py` (`15,111 B`), `scripts/dev_lib/rollback.py` (`18,688 B`), `scripts/dev_lib/perf.py` (`9,600 B`): PEP 420 namespace package (no `dev_lib/__init__.py`, strictly 5 modules total), all resolving patched bindings through `dev.<attr>` / `self._dev.<attr>` and resolving `go-build-cache-prune.py` via `dev.Path(dev.__file__)`.
+- **Verification:**
+  - Explicit 13-file byte check (`wc -c`): all 13 files `<= 30,720 B` (board-headless max `29,011 B`, webcard-headless max `20,013 B`, dev max `18,754 B`); `scripts/dev_lib/` has only the 4 helper modules (no `__init__.py`).
+  - `node --check` on all 8 `.mjs` files: pass.
+  - `node scripts/webcard-headless.mjs --list`: pass (exit 0, 16 scenarios byte-identical to pre-split).
+  - `node scripts/board-headless.mjs` (no args): exit 2 with usage message and zero import/link errors (validates static `history.mjs` and `motion.mjs` imports).
+  - `serve()` slice byte-for-byte parity vs base HEAD `de03c5242109`: pass (`5,051 B` identical).
+  - `node --test scripts/board-headless/split.test.mjs`: 4 pass, 0 fail, 1 skipped (opt-in `BOARD_SPLIT_BASELINE`).
+  - `node --test scripts/board-headless/serve.test.cjs`: pre-existing base-HEAD (`de03c5242109`) failure introduced in `c6c05821f6ef` (`board-headless serve: scratchEnv is not defined`, 0/5 pass), reproduced identically before and after the split with zero extraction/parse regressions; left untouched per lead ruling option (a).
+  - `python3 scripts/dev.py --help` (`Python 3.15.2`) and `/usr/bin/python3 scripts/dev.py --help` (`Python 3.9.6`): pass (exit 0).
+  - `python3 -B -m unittest discover -s scripts -p 'test_dev*.py' -v`: 89 pass, 0 fail, 2 skipped (Windows-only).
+  - `(cd agents-plugin-tool && go test -count=1 ./internal/wsdashboard -run '^Test(DevSwap|DevLiveSource|DaemonCurlDevSwap)' -v)`: 10/10 pass including `TestDevLiveSourceCLIStatusAuthentication`.
+  - Live Home Mac daemon was never restarted, swapped, killed, or toggled; `.github/workflows/ws-mcp-ci.yml` untouched.
+- **Review:** `full` (4 uncapped `:large` read-only lenses over `de03c5242109..20455b407014`): `correctness` clean, `fit` clean (2 minor noted), `test` clean, `performance` clean; authenticated read-only `ws/review.receipt` entries recorded.
+- **Decisions:**
+  - Kept `scripts/board-headless/serve.test.cjs` untouched per lead ruling option (a), verifying byte-exact `5,051 B` `serve()` parity and documenting the pre-existing `c6c05821f6ef` VM fixture breakage for follow-up.
+  - Used PEP 420 namespace package `scripts/dev_lib/` (no `__init__.py`) to stay strictly within the 5-module budget, and `_ModuleProxy(globals())` so `spec_from_file_location` without `sys.modules["dev"]` preserves all `dev.*` monkeypatch seams.
