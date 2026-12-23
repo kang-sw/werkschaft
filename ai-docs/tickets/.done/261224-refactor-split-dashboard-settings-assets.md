@@ -5,6 +5,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e9d6c867634116a3
 sage-review-completeness-reviewed: e9d6c867634116a3
+completed: 2026-12-24
 ---
 
 # Split Cluster C Dashboard Settings JS Assets Below 35 KiB
@@ -206,3 +207,25 @@ Every file below was verified directly on `develop` @ `1546c988ea59` to read, sl
    - `node --test frontend-settings-bundle.test.js frontend-settings.test.js frontend-settings-extensions.test.js frontend-settings-section.test.js frontend-settings-nav.test.js frontend-settings-search.test.js frontend-settings-account-rework.test.js frontend-settings-voice.test.js frontend-choices-refresh.test.js testdata/settings-transfer-hooks.test.cjs testdata/settings-multiline-row.test.cjs testdata/settings-workflow-mode.test.cjs testdata/companion-shortcut.test.cjs testdata/daemon-guide.test.cjs testdata/locks-helpers.test.cjs`
    - `node --test testdata/tier-routing-model.test.cjs testdata/tier-routing-scope-ui.test.cjs testdata/tier-routing-ui.test.cjs testdata/tier-routing-badges-ui.test.cjs` (all four callers of `testdata/tier-routing-ui-harness.cjs`; note Go client/browser wrappers `settings_bundle_client_browser_test.go`, `macos_word_nav_browser_test.go`, `tier_routing_badges_ui_test.go`, `shell_frame_browser_test.go`, `overview_shortcut_test.go`, `daemon_guide_client_test.go`, and `locks_timeline_browser_test.go` execute these same Node suites).
 5. Confirm all checks pass with zero skipped assertions on modified bundles and zero unrequested behavior changes.
+
+### Result (0dccf31967b7) - 2026-12-24
+
+- **Landed (4 commits on `impl/develop/crate-late-blade`, `faabae2a3253..0dccf31967b7`):**
+  - `9ac678f89037` — Split `dashboard-settings-tiers-bundle-modal.js` (73,732 B) into `dashboard-settings-tiers-bundle-modal-controls.js` (19,489 B, `window.WsTierBundleModalControls`), `dashboard-settings-tiers-bundle-modal-render.js` (30,068 B, `window.WsTierBundleModalRender`), and entry `dashboard-settings-tiers-bundle-modal.js` (30,390 B, preserving `window.WsTierBundleModal = { create, buildSlotControls }`). Registered ahead of entry in both `dashboardTierRoutingScriptFiles` and `dashboardSettingsScriptFiles` (`script_bundles.go`), `settings_test.go`, `testdata/tier-routing-ui-harness.cjs`, and `frontend-settings.test.js`. Retained `buildSlotControls` and its `option..viewDisabled` helpers in the entry module with lazy sibling resolution inside `create(host)` so `frontend-choices-refresh.test.js:103` continues passing untouched.
+  - `74c6b0516788` — Split `dashboard-settings-tiers.js` (79,975 B) into `dashboard-settings-tiers-state.js` (27,102 B, `window.WsSettingsTierRoutingState`), `dashboard-settings-tiers-actions.js` (28,446 B, `window.WsSettingsTierRoutingActions`), and entry `dashboard-settings-tiers.js` (30,167 B, preserving `window.WsSettingsTierRouting = { render }`). Preserved all three `allowlist.tsv:94,95,209` symbol paths (`render.renderBody`, `render.renderBody.observer`, `render`) inside `function render(ctx)` with zero edits to `allowlist.tsv`, and kept dynamic `window.WsTierBundleModal.create(host)` with live `host.S`.
+  - `04c6e1cd5b0e` — Split `dashboard-settings-extensions.js` (66,374 B) into `dashboard-settings-extensions-state.js` (21,303 B, `window.WsSettingsExtensionsState`), `dashboard-settings-extensions-cards.js` (17,487 B, `window.WsSettingsExtensionsCards`), and entry `dashboard-settings-extensions.js` (30,111 B, preserving `window.WsSettingsExtensions = { create }`). Rebalanced `renderExtensionCard` into the entry module so all three files stay comfortably `<= 30 KiB` while keeping source/listing/consent helpers cohesive in `-cards.js`. Registered in `dashboardSettingsScriptFiles` only and updated `frontend-settings-extensions.test.js`.
+  - `0dccf31967b7` — Split `dashboard-settings.js` (68,946 B) into `dashboard-settings-sections.js` (22,190 B, `window.WsSettingsSections`), `dashboard-settings-render.js` (26,225 B, `window.WsSettingsRender`), and entry `dashboard-settings.js` (30,118 B, keeping `var wsSettingsChoiceLabels`, boot, daemon bridge, and keyboard handlers). Registered both helpers immediately before `"dashboard-settings.js"` in `dashboardSettingsScriptFiles` only; removed legacy `.gitattributes:44` (`dashboard-settings.js ws-size-guard=1300`) and dropped the settings-script clause from `.gitattributes:43` without touching `.gitattributes:45` (`mockup.html`); updated 9 affected JS/CJS test files while leaving `companion-shortcut.test.cjs`, `daemon-guide.test.cjs`, and `locks-helpers.test.cjs` untouched.
+- **Invariants & disjointness verified:**
+  - All 12 resulting JS files are strictly `<= 30 KiB` (`30,720 B`) and `< 35,840 B` (range `17,487 B`–`30,390 B`).
+  - Zero edits to `pages.go`, `allowlist.tsv`, `dashboard-locks-view*`, warm-branch overlap files, CSS files, or `.gitattributes:45`; `"\n;\n"` joiners in `script_bundles.go` unchanged.
+  - Compatibility tier: `T0 transparent`.
+- **Verification:**
+  - Integrated 15-file settings Node suite (`node --test ...`): 260/260 pass, 0 fail, 0 skipped.
+  - Integrated 5-file tier-routing & onboarding Node suite (`node --test ...`): 284/284 pass, 0 fail, 0 skipped.
+  - `node frontend/build.mjs --install && npm run --prefix frontend verify && python3 scripts/generate-package-assets.py --check`: exit 0 (including `typecheck`, `test`, `test:node`, `TestFrontendSourceContract*`, and `TestJSTestwaitRatchet`).
+  - Go verification (`agents-plugin-tool`): targeted `internal/wsdashboard` bundle/order/assembly tests pass (`2.848s`), full `internal/frontendcontract/...` passes (`6.330s`), `internal/mcp` / `internal/wsi18n` / `internal/wspackage` `-run 'Settings|Manifest'` pass, and `go test -count=1 -short ./internal/wsdashboard` passes (`257.853s`).
+- **Review (`review-scope: full`, 4 uncapped `:large` read-only lenses over `faabae2a3253..0dccf31967b7`):**
+  - `code-review-correctness:large`: clean (0 Critical/Important; receipt recorded).
+  - `code-review-fit:large`: clean with 5 minor notes (0 Critical/Important; receipt recorded).
+  - `code-review-test:large`: clean (0 Critical/Important; receipt recorded).
+  - `code-review-performance:large`: clean (0 Critical/Important; receipt recorded).

@@ -77,6 +77,8 @@ function loadExtensionsModule(fetchImpl, extra) {
       activeTimers.delete(id);
     }
   }, extra || {});
+  vm.runInNewContext(read("dashboard-settings-extensions-state.js"), ctx);
+  vm.runInNewContext(read("dashboard-settings-extensions-cards.js"), ctx);
   vm.runInNewContext(read("dashboard-settings-extensions.js"), ctx);
   const tr = (k, ...args) => args.length ? `${k}(${args.join(",")})` : k;
   const el = makeNode;
@@ -188,9 +190,11 @@ test("renders status badges (rate_limited, reauth_required), masked config_schem
 test("extensions script loads before dashboard-settings.js in script_bundles.go", () => {
   const bundles = fs.readFileSync(path.join(__dirname, "script_bundles.go"), "utf8");
   const settingsBundle = bundles.slice(bundles.indexOf("dashboardSettingsScriptFiles"));
+  const stateIdx = settingsBundle.indexOf('"dashboard-settings-extensions-state.js"');
+  const cardsIdx = settingsBundle.indexOf('"dashboard-settings-extensions-cards.js"');
   const extIdx = settingsBundle.indexOf('"dashboard-settings-extensions.js"');
   const mainIdx = settingsBundle.indexOf('"dashboard-settings.js"');
-  assert.ok(extIdx > 0 && extIdx < mainIdx);
+  assert.ok(stateIdx > 0 && stateIdx < cardsIdx && cardsIdx < extIdx && extIdx < mainIdx);
   const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
   assert.ok(pages.includes('get("dashboard-settings-extensions.css")'));
 });

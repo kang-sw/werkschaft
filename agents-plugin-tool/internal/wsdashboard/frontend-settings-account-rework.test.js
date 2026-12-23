@@ -793,11 +793,11 @@ test("split account and voice modules stay well under 1,000 lines and pages.go l
 });
 
 test("dashboard-settings.js registers voice section, groups account+voice under account_auth, hides voice without module, and normalizes legacy ?section=account&provider=voice", () => {
-  const src = readAsset("dashboard-settings.js");
+  const src = ["dashboard-settings-sections.js", "dashboard-settings-render.js", "dashboard-settings.js"].map(readAsset).join("\n;\n");
   assert.match(src, /var sections = \[[^\]]*"account",\s*"voice"/);
   assert.match(src, /voice:\s*"js\.settings\.section\.voice"/);
   assert.match(src, /voice:\s*"js\.settings\.section_note\.voice"/);
-  assert.match(src, /name === "voice" \? !!voice/);
+  assert.match(src, /name === "voice" \? !!state\.voice/);
   assert.match(readAsset("dashboard-settings-nav.js"), /id: "account-auth", label: "js\.settings\.nav\.account_auth", items: \[\["account"\], \["voice"\]\]/);
 
   // Extract startup query parsing normalization logic contract
