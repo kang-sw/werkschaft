@@ -174,6 +174,14 @@ func priorFrameInspectionSource(t *testing.T, built *dashboardAssets) []scriptPa
 		}
 		return parts
 	}
+	overviewLead := readParts(wordRead, dashboardOverviewLeadScriptFiles, "\n;\n")
+	overviewFrag := readParts(embeddedDashboardAsset, overviewScriptFiles, "")
+	overviewParts := make([]scriptPart, 0, len(overviewLead)+1+len(overviewFrag))
+	overviewParts = append(overviewParts, overviewLead...)
+	if len(overviewLead) > 0 && len(overviewFrag) > 0 {
+		overviewParts = append(overviewParts, scriptPart{content: "\n;\n"})
+	}
+	overviewParts = append(overviewParts, overviewFrag...)
 	cardsLead := readParts(wordRead, dashboardCardsLeadScriptFiles, "\n;\n")
 	cardsFrag := readParts(embeddedDashboardAsset, cardsScriptFiles, "")
 	_, formFrags, viewerFrags, err := wswhiteboard.PageAssetsAndFragmentsFor(snap)
@@ -192,7 +200,7 @@ func priorFrameInspectionSource(t *testing.T, built *dashboardAssets) []scriptPa
 		trackerParts:  readParts(wordRead, append([]string{"command-shortcut-classic.mjs"}, trackerScriptFiles...), ""),
 		mentionParts:  readParts(wordRead, dashboardMentionScriptFiles, "\n"),
 		usageParts:    readParts(embeddedDashboardAsset, usageScriptFiles, ""),
-		overviewParts: readParts(wordRead, dashboardOverviewScriptFiles, "\n;\n"),
+		overviewParts: overviewParts,
 		cardsParts:    append(append(append([]scriptPart(nil), cardsLead...), scriptPart{content: "\n;\n"}), cardsFrag...),
 		filesParts:    readParts(wordRead, append([]string{filesSortGroupModule}, filesScriptFiles...), ""),
 		data:          built.data,
@@ -249,4 +257,50 @@ func priorFrameBundle(t *testing.T, source []scriptPart) []ScriptPart {
 		frame = append(frame, ScriptPart{File: out, Body: part.content})
 	}
 	return frame
+}
+
+func TestOverviewBundleAssemblyPreservesLeadSeparator(t *testing.T) {
+	bundles, err := ScriptBundles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := bundles["overview"]
+	if len(parts) < len(overviewScriptFiles)+1 {
+		t.Fatalf("overview bundle has %d parts, want at least %d", len(parts), len(overviewScriptFiles)+1)
+	}
+	tail := parts[len(parts)-len(overviewScriptFiles):]
+	for i, name := range overviewScriptFiles {
+		wantFile := dashboardManifestPath(name)
+		if tail[i].File != wantFile {
+			t.Errorf("overview tail[%d].File = %q, want %q", i, tail[i].File, wantFile)
+		}
+	}
+	sepPart := parts[len(parts)-len(overviewScriptFiles)-1]
+	if sepPart.File != "" || sepPart.Body != "\n;\n" {
+		t.Errorf("part before overview fragments = %+v, want unnamed \\n;\\n separator", sepPart)
+	}
+	fullOverview, err := dashboardTestAsset("overview.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var joinedTail strings.Builder
+	for _, p := range tail {
+		joinedTail.WriteString(p.Body)
+	}
+	if joinedTail.String() != string(fullOverview) {
+		t.Error("overview bundle fragments do not concatenate verbatim to logical overview.js")
+	}
+
+	built, err := buildDashboardAssets(wsdevassets.Embedded(), embeddedDashboardAsset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotOverview := string(built.data.OverviewScript)
+	if !strings.HasSuffix(gotOverview, string(fullOverview)) {
+		t.Error("OverviewScript does not end with verbatim logical overview.js")
+	}
+	prefix := strings.TrimSuffix(gotOverview, string(fullOverview))
+	if prefix != "" && !strings.HasSuffix(prefix, "\n;\n") {
+		t.Errorf("OverviewScript lead prefix does not end with \\n;\\n separator: tail=%q", prefix[max(0, len(prefix)-12):])
+	}
 }

@@ -9,7 +9,7 @@ const { readAssetSource } = require('./asset-source.cjs');
 const tick = () => new Promise(setImmediate);
 
 const railWindow = {};
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/rail.js'), 'utf8'), { window: railWindow });
+vm.runInNewContext(readAssetSource('wsdashboard', 'rail.js'), { window: railWindow });
 const WsRail = railWindow.WsRail;
 
 // row is a fake rail row: rid, then busy (busy by its own work: data-busy

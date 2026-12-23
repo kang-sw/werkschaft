@@ -20,7 +20,7 @@ const deliverySource = fs.readFileSync(path.join(__dirname, '../assets/dashboard
 const captureClassifier = /  function hasWindowCapture\(.*?\n  \}/s.exec(deliverySource)[0];
 const block = fs.readFileSync(path.join(__dirname, '../assets/dashboard-bundles.js'), 'utf8') + '\n' + captureClassifier + '\n' + journal + '\n' + src.slice(start, end);
 const railWindow = {};
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/rail.js'), 'utf8'), { window: railWindow });
+vm.runInNewContext(readAssetSource('wsdashboard', 'rail.js'), { window: railWindow });
 const WsRail = railWindow.WsRail;
 
 // keyedDB is the "drafts" store, one row per session. While gate is set,

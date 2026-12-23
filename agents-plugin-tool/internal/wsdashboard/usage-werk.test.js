@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
 const { makeEnv, flush, nodes, hasClass, richWerkPayload, openRouterPayload, deepseek } = require('./testdata/usage-werk-fixture.cjs');
 
-const RAIL_SOURCE = fs.readFileSync(path.join(__dirname, 'assets/rail.js'), 'utf8');
+const RAIL_SOURCE = readAssetSource('wsdashboard', 'rail.js');
 const POP_SOURCE = readAssetSource('wsdashboard', 'dashboard-rail-popovers.js');
 
 test('unified wide layout normalizes tabbed below 1240px without redraw; single and werk-only', async () => {

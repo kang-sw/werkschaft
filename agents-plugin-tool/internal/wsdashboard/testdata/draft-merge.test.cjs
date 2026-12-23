@@ -19,7 +19,7 @@ const delivery = fs.readFileSync(path.join(__dirname, '../assets/dashboard-compo
 const captureClassifier = /  function hasWindowCapture\(.*?\n  \}/s.exec(delivery)[0];
 const block = fs.readFileSync(path.join(__dirname, '../assets/dashboard-bundles.js'), 'utf8') + '\n' + captureClassifier + '\n' + journal + '\n' + lifecycle.slice(start, end);
 const railWindow = {};
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/rail.js'), 'utf8'), { window: railWindow });
+vm.runInNewContext(readAssetSource('wsdashboard', 'rail.js'), { window: railWindow });
 const WsRail = railWindow.WsRail;
 
 // IndexedDB hands each read its own copy, with its own Blob objects.

@@ -685,7 +685,7 @@ func TestRailScript(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	data, err := dashboardFS.ReadFile("assets/rail.js")
+	data, err := dashboardTestAsset("assets/rail.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -750,7 +750,7 @@ func TestRailDraftRestore(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	rail, err := dashboardFS.ReadFile("assets/rail.js")
+	rail, err := dashboardTestAsset("assets/rail.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -885,7 +885,7 @@ func TestRailRowMenuSquadPromotionScript(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	rail, err := dashboardFS.ReadFile("assets/rail.js")
+	rail, err := dashboardTestAsset("assets/rail.js")
 	if err != nil {
 		t.Fatal(err)
 	}

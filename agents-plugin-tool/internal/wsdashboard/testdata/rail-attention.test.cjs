@@ -1,10 +1,9 @@
 // Harness-free: node internal/wsdashboard/testdata/rail-attention.test.cjs
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 const window = {};
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/rail.js'), 'utf8'), { window });
+vm.runInNewContext(readAssetSource('wsdashboard', 'rail.js'), { window });
 
 function row(id, asks) {
   const attrs = { 'data-rid': id };
@@ -310,7 +309,6 @@ assert.equal(flagged(heldRow), false, 'successful show clears a held flag');
 }
 
 // --- CSS phase variables and unchanged steady-state visibility ---
-const { readAssetSource } = require('./asset-source.cjs');
 const railCss = readAssetSource('wsdashboard', 'dashboard.css');
 assert.doesNotMatch(railCss, /@keyframes attn-(?:breathe|flash)/, 'attention has no perpetual or arrival loop');
 assert.match(railCss, /\.rail \.rs\.attn::before\s*\{[^}]*background: var\(--ring-perm\);[^}]*opacity:\s*\.16;/s, 'static amber attention wash remains visible');

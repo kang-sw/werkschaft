@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { createContext, Script } from "node:vm";
 import { mount } from "./rail-session-migrate.ts";
 import type { MigrateOpenDetail } from "./rail-session-migrate.ts";
@@ -8,8 +8,12 @@ import { PREVIEW_ROUTE } from "./rail-session-migrate-model.ts";
 import { planLabelPlacement } from "./rail-label-folders.ts";
 import type { LabelEffect, LabelSource } from "./rail-label-folders.ts";
 
+const { readAssetSource } = createRequire(import.meta.url)(
+  "../../../internal/wsdashboard/testdata/asset-source.cjs",
+) as { readAssetSource(pkg: string, name: string): string };
+
 function asset(filename: string) {
-  return new Script(readFileSync(new URL("../../../internal/wsdashboard/assets/" + filename, import.meta.url), "utf8"), { filename });
+  return new Script(readAssetSource("wsdashboard", filename), { filename });
 }
 
 const rail = asset("rail.js");
