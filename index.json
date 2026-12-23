@@ -469,6 +469,9 @@
         }
       }
     },
+    "261223-bug-v056-cutover-deadend-trap-elimination": {
+      "registered_at": "2026-12-23T02:39:09Z"
+    },
     "261223-bug-wraphold-zombie-running-deadlock": {
       "registered_at": "2026-12-22T21:58:59Z"
     },
