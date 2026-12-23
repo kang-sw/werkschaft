@@ -19,18 +19,21 @@ import (
 	"github.com/kang-sw/devenv/internal/wsrationale"
 )
 
-// recordingSource counts how often the wrapped source actually served.
+// recordingSource counts how often the wrapped source actually served and
+// captures every CommitQuery it was handed.
 type recordingSource struct {
-	inner  wsrationale.CommitSource
-	mu     sync.Mutex
-	served int
-	errs   []error
+	inner   wsrationale.CommitSource
+	mu      sync.Mutex
+	served  int
+	errs    []error
+	queries []wsrationale.CommitQuery
 }
 
 func (s *recordingSource) Commits(ctx context.Context, root string, q wsrationale.CommitQuery) (wsrationale.CommitSet, bool, error) {
 	c, ok, err := s.inner.Commits(ctx, root, q)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.queries = append(s.queries, q)
 	if ok && err == nil {
 		s.served++
 	}
@@ -44,6 +47,16 @@ func (s *recordingSource) count() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.served
+}
+
+// lastQuery returns the most recent CommitQuery handed to the source.
+func (s *recordingSource) lastQuery() (wsrationale.CommitQuery, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.queries) == 0 {
+		return wsrationale.CommitQuery{}, false
+	}
+	return s.queries[len(s.queries)-1], true
 }
 
 func runQuery(t *testing.T, root string, opts wsrationale.Options) wsrationale.Result {
@@ -233,8 +246,26 @@ func TestLiteralPathCacheParity(t *testing.T) {
 				t.Fatalf("expected one cache hit and one selection walk, errors %v calls %q", src.errs, r.calls)
 			}
 			args := r.calls[0]
-			if slices.Contains(args, "--since-as-filter=2026-02-26") != (tc.name == "since_commit") {
-				t.Fatalf("unexpected since selection for %s: %q", tc.name, args)
+			q, ok := src.lastQuery()
+			if !ok {
+				t.Fatalf("source captured no query for %s", tc.name)
+			}
+			var sinceArgs []string
+			for _, a := range args {
+				if strings.HasPrefix(a, "--since-as-filter=") {
+					sinceArgs = append(sinceArgs, a)
+				}
+			}
+			if tc.name == "since_commit" {
+				// Git selection must replay the exact boundary the source
+				// was handed, as one raw-date argument with its +0000 zone
+				// (a bare date or bare @unix is re-resolved by Git).
+				wantSince := "--since-as-filter=@" + strconv.FormatInt(q.SinceUnix, 10) + " +0000"
+				if q.Since != "2026-03-05" || q.SinceUnix < 0 || len(sinceArgs) != 1 || sinceArgs[0] != wantSince {
+					t.Fatalf("since_commit: source q=%+v git since args %q, want [%q]", q, sinceArgs, wantSince)
+				}
+			} else if len(sinceArgs) != 0 {
+				t.Fatalf("unexpected since selection for %s (q=%+v): %q", tc.name, q, sinceArgs)
 			}
 			if !slices.Contains(args, "--format=%H") || !slices.Contains(args, "--full-history") ||
 				!slices.Contains(args, "--no-patch") || slices.Contains(args, "--name-only") ||

@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kang-sw/devenv/internal/regexcache"
 	"github.com/kang-sw/devenv/internal/wsbufio"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdo"
@@ -877,7 +878,7 @@ func fsGrep(root, path, pattern, glob string, options ...fsGrepOptions) (string,
 	if pattern == "" {
 		return "", errors.New("pattern is required")
 	}
-	re, err := regexp.Compile(pattern)
+	re, err := regexcache.Compile(pattern)
 	if err != nil {
 		return "", fmt.Errorf("bad pattern: %v", err)
 	}
@@ -1540,7 +1541,7 @@ func fsGrepWithOptions(root, path, pattern, glob string, o fsGrepOptions, allowG
 	if o.insensitive {
 		pattern = "(?i)" + pattern
 	}
-	re, err := regexp.Compile(pattern)
+	re, err := regexcache.Compile(pattern)
 	if err != nil {
 		return "", fmt.Errorf("bad pattern: %w", err)
 	}

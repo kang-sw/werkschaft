@@ -153,14 +153,17 @@ func isoZoneOffset(iso string) string {
 	return tz[:3] + tz[4:]
 }
 
-// SinceFilterUnix returns the committer-timestamp boundary git applies to the
-// uncached scan's `--since-as-filter=<since minus 7 days>` argument; git
-// selects a commit when its committer timestamp is >= the boundary. Git reads
-// that bare date through approxidate, which starts from localtime(now), keeps
-// now's time of day, and converts with mktime under now's tm_isdst, so the
-// result is the cushion date at now's wall-clock time and now's UTC offset
-// (not the date's own DST offset). now's location stands in for git's local
-// zone; callers pass time.Now(). since must be YYYY-MM-DD.
+// SinceFilterUnix returns the committer-timestamp boundary git applies to
+// the uncached scan's cushion argument (`--since-as-filter` of since minus
+// 7 days; queryScan passes the resolved boundary back to git as
+// --since-as-filter=@<unix> so selection never re-resolves a date string);
+// git selects a commit when its committer timestamp is >= the boundary.
+// Git reads that bare date through approxidate, which starts from
+// localtime(now), keeps now's time of day, and converts with mktime under
+// now's tm_isdst, so the result is the cushion date at now's wall-clock
+// time and now's UTC offset (not the date's own DST offset). now's location
+// stands in for git's local zone; callers pass time.Now(). since must be
+// YYYY-MM-DD.
 func SinceFilterUnix(since string, now time.Time) (int64, error) {
 	date, err := time.Parse("2006-01-02", since)
 	if err != nil {
@@ -172,17 +175,34 @@ func SinceFilterUnix(since string, now time.Time) (int64, error) {
 	return time.Date(cushion.Year(), cushion.Month(), cushion.Day(), now.Hour(), now.Minute(), now.Second(), 0, zone).Unix(), nil
 }
 
+// commitQueryForScan resolves the one effective boundary for a queryScan:
+// the CommitQuery handed to a CommitSource, the @<unix> argument handed to
+// Git OID selection and the Git fallback, and the corpus-cache key all
+// derive from this single value, computed once per query.
+func commitQueryForScan(scanSince string) (CommitQuery, error) {
+	if scanSince == "" {
+		return CommitQuery{}, nil
+	}
+	boundary, err := SinceFilterUnix(scanSince, time.Now())
+	if err != nil {
+		return CommitQuery{}, err
+	}
+	return CommitQuery{Since: scanSince, SinceUnix: boundary}, nil
+}
+
 // sourceCommits returns a zero window on every miss so only the fallback
 // scan can report truncation in that case.
 func sourceCommits(ctx context.Context, src CommitSource, runner wsgit.Runner, root, since string, pathspecs []string) ([]rawCommit, int, bool) {
-	q := CommitQuery{Since: since}
-	if since != "" {
-		boundary, err := SinceFilterUnix(since, time.Now())
-		if err != nil {
-			return nil, 0, false
-		}
-		q.SinceUnix = boundary
+	q, err := commitQueryForScan(since)
+	if err != nil {
+		return nil, 0, false
 	}
+	return sourceCommitsQuery(ctx, src, runner, root, q, pathspecs, scanCap)
+}
+
+// sourceCommitsQuery is sourceCommits with the caller's already-resolved
+// CommitQuery boundary and scan-cap snapshot.
+func sourceCommitsQuery(ctx context.Context, src CommitSource, runner wsgit.Runner, root string, q CommitQuery, pathspecs []string, capN int) ([]rawCommit, int, bool) {
 	set, ok, err := src.Commits(ctx, root, q)
 	if err != nil || !ok {
 		return nil, 0, false
@@ -192,7 +212,7 @@ func sourceCommits(ctx context.Context, src CommitSource, runner wsgit.Runner, r
 		if set.TruncatedAt != 0 || ctx.Err() != nil {
 			return nil, 0, false
 		}
-		return selectPathCommits(ctx, runner, root, since, pathspecs, set.Commits)
+		return selectPathCommitsQuery(ctx, runner, root, q, pathspecs, set.Commits, capN)
 	}
 	out := make([]rawCommit, len(set.Commits))
 	for i, c := range set.Commits {
@@ -212,17 +232,28 @@ func (c Commit) raw() rawCommit {
 // cached first-parent diff omits the path. Keep Git's order and count the
 // extra OID before any final glob filtering.
 func selectPathCommits(ctx context.Context, runner wsgit.Runner, root, since string, pathspecs []string, commits []Commit) ([]rawCommit, int, bool) {
-	args, err := scanLogArgs([]string{"log", "--no-patch", "--format=%H"}, "", since, pathspecs)
+	q, err := commitQueryForScan(since)
 	if err != nil {
 		return nil, 0, false
 	}
-	// At most scanCap+1 fixed-width OIDs, even for large commit bodies.
+	return selectPathCommitsQuery(ctx, runner, root, q, pathspecs, commits, scanCap)
+}
+
+// selectPathCommitsQuery is selectPathCommits with the caller's resolved
+// boundary and cap snapshot; Git OID selection uses the same @<unix>
+// boundary as every other queryScan acquisition.
+func selectPathCommitsQuery(ctx context.Context, runner wsgit.Runner, root string, q CommitQuery, pathspecs []string, commits []Commit, capN int) ([]rawCommit, int, bool) {
+	args, err := scanLogArgsQuery([]string{"log", "--no-patch", "--format=%H"}, "", q, pathspecs, capN)
+	if err != nil {
+		return nil, 0, false
+	}
+	// At most capN+1 fixed-width OIDs, even for large commit bodies.
 	data, err := runner.RunGit(ctx, root, args...)
 	if err != nil || ctx.Err() != nil {
 		return nil, 0, false
 	}
 	oids := bytes.Fields(data)
-	if len(oids) > scanCap+1 {
+	if len(oids) > capN+1 {
 		return nil, 0, false
 	}
 	if len(oids) == 0 {
@@ -251,8 +282,8 @@ func selectPathCommits(ctx context.Context, runner wsgit.Runner, root, since str
 		// HEAD may have moved since the source read. Never serve a partial join.
 		return nil, 0, false
 	}
-	if len(out) > scanCap {
-		return out[:scanCap], scanCap, true
+	if len(out) > capN {
+		return out[:capN], capN, true
 	}
 	return out, 0, true
 }
