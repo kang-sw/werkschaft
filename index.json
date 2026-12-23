@@ -510,7 +510,14 @@
       }
     },
     "261223-refactor-mcp-fs-regexp-and-rationale-bm25-churn": {
-      "registered_at": "2026-12-23T08:15:02Z"
+      "registered_at": "2026-12-23T08:15:02Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-23T10:16:27Z"
+      }
     },
     "261223-refactor-wsdashboard-devassets-heap-floor": {
       "registered_at": "2026-12-23T08:14:56Z",
