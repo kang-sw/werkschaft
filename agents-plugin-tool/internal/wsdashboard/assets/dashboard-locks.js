@@ -15,7 +15,7 @@
   // while the modal is open and the page is shown. A 404/503 hides all readouts
   // silently and backs the poll off; hiding the tab stops it at once.
   //
-  // The modal (dashboard-locks-view.js) is built on first open. One 1 s timer
+  // The modal (dashboard-locks-view.js, dashboard-locks-telemetry.js, dashboard-locks-timeline.js) is built on first open. One 1 s timer
   // patches only live texts ([data-lk-*]) and runs only while the modal is
   // open and the page is shown: closing it or hiding the tab leaves no timer
   // and no animation frame. Fence is a 1.5 s WsHoldConfirm hold (a short click
