@@ -132,10 +132,13 @@ func (d *Daemon) fetchExtMailRemoteImage(ctx context.Context, rawURL string) (st
 	}
 	req.Header.Set("Accept", "image/png, image/jpeg, image/gif, image/webp, image/avif")
 	resp, err := client.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK { // err short-circuits before resp is read
+	if err != nil {
 		return "", nil, errExtMailRemoteImageFetch
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", nil, errExtMailRemoteImageFetch
+	}
 	declared := "" // exactly one Content-Type; duplicates are ambiguous
 	if contentTypes := resp.Header.Values("Content-Type"); len(contentTypes) == 1 {
 		declared = declaredMailRemoteImageMIME(contentTypes[0])
