@@ -473,6 +473,9 @@
         }
       }
     },
+    "261223-bug-tickets-tx-lock-held-across-index-piggyback": {
+      "registered_at": "2026-12-23T10:17:45Z"
+    },
     "261223-bug-v056-cutover-deadend-trap-elimination": {
       "registered_at": "2026-12-23T02:39:09Z",
       "lease": {
