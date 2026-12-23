@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e20cd5b7ed000739
 sage-review-completeness-reviewed: e20cd5b7ed000739
+completed: 2026-12-23
 ---
 
 # Daemon Idle Churn Reduction: wsmailbox Narrow Clones, Bounded SpawnTree Selection, and OwnedLive Index File I/O
@@ -116,3 +117,43 @@ A 5-minute live read-only `pprof` + `FileIOCounters` capture on the Office Windo
    - Maintain one queues map per Tx across either queue()/Reply() call order: Reply adopts staged replyQueues; queue returns the full reply Queues after Reply exists. Stage through copyQueues, retain rollback isolation, and compose with Store.updateReplyQueues; verify undelivered, session_migration, and migration_reservation mixed-call paths.
    - Wire the five-minute reap to the existing daemon mailbox sweep in cmd/ws-mcp/mailbox_sweep.go (called by dashboard.go), through an exported narrow Store reap entry point. Preserve current in-memory-until-rotation deletion semantics and revision bump, with no new idle persistence writes or background ticker. Extend phase scope to these wiring sites and test the existing sweep invoking the store method.
    - Implement OwnedLive registration reuse in Index.readLane, not registry.go, preserving authoritative ReadRegistration freshness and 261214 membership bounding. Handle memory-reused zero DirStamp explicitly; retain ownership-drop re-stat. Document that out-of-band edits to currently owned directories are deferred until live-slot Close removes ownership and schedules full Reread; unowned and handed-off sessions retain immediate external-write validation.
+
+### Result (e428d74cad) - 2026-12-23
+
+- Migrated dashboard, whiteboard and mailbox contacts to isolated entry reads with queue length or peer metadata under one store lock. The existing JSON board and daemon startup wiring pass the method values through. The five-minute sweep in `cmd/ws-mcp/mailbox_sweep.go` reuses the open store and adds no ticker or idle writes. One queue map supports either Tx access order.
+- Seed passes collect descendant metadata in one runner-lock traversal before per-conversation snapshots. Only selected rows need full states. The writer checks projected events, revision and current rows after eviction, restoration, hydration and compaction work. Watcher replacement stops the previous handle after unlocking. `ChildrenTree` and the related 261214 membership and rail work remain separate.
+- Ownership follows `cmd/ws-mcp/daemon_start.go:678` (`Runner.OwnsLive`, including parked sentinels, `internal/wsagent/runner_park.go:784`). The `d.live.hasOwner` callback mentioned in the ticket gates the snapshot source at `:655`. External edits to owned directories are deferred until handoff. Live close schedules a full reread and unowned rows retain disk validation.
+- T0 transparent. The base at `48bccb4f2d` already writes queue-only reply deltas in `internal/wsmailbox/memstore.go:344` and reads them via `:931-964,1000`. The new Tx writer uses that shape at `:807-811`, with the same delta and apply path at `:991-1024,1070`. Both binaries can reopen each other's ring. Reaping remains in-memory until rotation, bumps revisions and preserves queued entries and `replyid.go:228` (30 days). No new MCP, hello or persistent schema fields.
+
+- Matched against `2d0e2dd74779` on darwin/arm64 with Go 1.26.2 fixtures, 20 iterations with -benchmem. At 2,000 reply IDs (20 contacts on target), full read 802346 ns/1610937 B/4015 allocs before, entry 295.9 ns/2392 B/4 allocs and entry with peers 1858 ns/6064 B/11 allocs after. Queue staging 815056 ns/1611506 B/4018 allocs to 572.9 ns/784 B/5 allocs. No-expiry reap 804690 ns/1611208 B/4015 allocs to 5927 ns/0 B/0 allocs, including one scan.
+- The 2,000-child fixture kept five idle rows. One warm eligible seed fell from 5,309,558 ns, 18,259,174 B and 14,624 allocations to 680,875 ns, 512,601 B and 150 allocations.
+- Per 100 owned sessions, `FileIOCounters` recorded 100 to 0 directory stats in `RefreshKnown`. Full point reads dropped from 100 directory stats and 100 registration stats to zero of each. Registration reads were 0 to 0 on aged files and 100 to 0 with uncacheable future mtimes (same Go test overlay before and after). Total file operations fell from 300 and 400 respectively to 100 remaining project checks. These are macOS fixture results. The lead assigned the five-minute native Windows V3 pprof and file counter capture to the Office PC after all four tracks merge.
+
+#### Verification
+
+TestTestwaitRatchet 2.08s (4,641 files, 979 unchanged legacy exceptions), TestWindowsTestStaticGuards 2.11s, 2/2 pass 4.612s. go vet ./... 10.890s and GOOS=windows go vet ./... 12.161s, both clean. Focused GOMAXPROCS=2 go test -race -count=5 passed 165 top-level runs, 225 including subtests (wsagent 70/70 3.663s, wsmailbox 50/60 1.608s, wsdashboard 25/25 4.988s, mcp 15/65 4.316s, cmd/ws-mcp 5/5 3.284s), 0 skips or warnings. Five targeted wslive race tests passed in 1.714s.
+
+Full package race coverage, split by initial for the two large packages. The race test inventory assigned all 3,304 MCP and 4,104 dashboard tests to exactly one group each.
+
+| Package or group | Top-level passes | Passes including subtests | Skips including subtests | Seconds | Warnings |
+|---|---:|---:|---:|---:|---:|
+| cmd/ws-mcp | 808 | 1869 | 11 | 1216.732 | 0 |
+| mcp A-G | 1137 | 2875 | 3 | 1420.851 | 0 |
+| mcp H-R | 965 | 2125 | 1 | 581.530 | 0 |
+| mcp S-Z | 1186 | 2455 | 9 | 1067.733 | 0 |
+| wsagent | 3739 | 8931 | 6 | 976.960 | 33 |
+| wsdashboard A-C | 1091 | 2746 | 1 | 574.931 | 0 |
+| wsdashboard D-O | 1463 | 3066 | 2 | 955.089 | 0 |
+| wsdashboard P-Z | 1542 | 3280 | 5 | 875.616 | 0 |
+| wsmailbox | 128 | 164 | 0 | 37.186 | 0 |
+
+The table counts 27,511 passing checks before isolated retries with 38 skips and 33 expected compaction fixture warnings. Six additional matches were test names. Skips cover platform and rsync requirements, helper and live probes, opt-in measurements, archived sources and local tsc availability.
+
+Initial monolithic suites hit 20m or 40m limits. The agent suite exposed duplicate handoff logic, fixed in `e428d74cad` with the existing predicate. Subsequent Git subprocess crashes on macOS under concurrent race load matched `testing.md`'s TSan diagnostics. Reran with reduced parallelism and no race runtime exit sleep. Isolated race repetitions all passed, including external worker (10 checks, 26.095s), AGY approval replay (5, 4.094s), dashboard HTTP (2, 4.172s), generic merge (14, 21.120s), and MCP ticket, tracker and configuration fixtures (16, 58.657s). The retries changed no test assertions or individual test timeouts.
+
+- MCP A–G and S–Z in the table exited 1. All other rows exited 0. Both groups ran to completion and all four affected top-level tests subsequently passed in isolation. Across the full matrix, 12,063 top-level tests passed after retries and 35 skipped. No data race was reported.
+- A–G hit Git SIGSEGV at `git_merge_test.go:1237`. The extra A–G run stopped after 1,115 top-level passes in 1,154.359s. Git crashed in `dashboard_worktrees_test.go:24` and `git_merge_lease_release_test.go:89`. The untouched fixture at `ticket_index_view_test.go:602,799` reported a missing Git email and dereferenced a missing lease. All four passed serially twice (8 checks, 24.850s).
+- An earlier S–Z run had 1,185 top-level passes and four failures in 1,210.858s. Git crashed in the ticket and tracker fixtures and one configuration lookup missed the tuned model. All four passed twice in isolation. The S–Z run shown above encountered Git SIGSEGV and TSan exit 66 in `tracker_commands_test.go:456`, `review_watermark_sweep_flow_test.go:104` and `git_merge_watermark_test.go:424`. All three passed serially twice (42 checks, 77.735s). The lead accepted the isolated checks per `testing.md:542-553`.
+- The earlier agent run exposed a timing gap in the unchanged AGY fixture. `agy_bypass.go:314-316` sends the answer before removing the approval, and `agy_bypass_test.go:176-178` checks immediately after observing the send. The daemon run hit a Git subprocess crash in `external_worker_grant_test.go:1003`. The dashboard mockup fixture without live ownership hit its five-second HTTP deadline at `mockup_route_test.go:289,328`. Each passed in isolation and in the final package or group above.
+
+Full review, round 1, four independent read-only large reviews over all 36 files in `48bccb4f2d1ee21a699ad67e0865c12a28fc3eab..e428d74cad284106071e648e8e0c862c62bc6d5e`. correctness id:unvocalsurrealplywooddingbat, fit id:characterpectinbonedboots, test id:presetsurfacingexoduspossible, performance id:magnetismblahaveragepentagon. No Critical or Important findings. Clean receipts recorded. Minor notes cover guarding a future Monitors projection (unused today), duplicated closed-row field copying, a local slice membership helper, the baseline comment and the concurrent test's constant entry metadata. That test checks read isolation under queue writes, while `snapshot.go:602-607` verifies the single locked read by inspection.
