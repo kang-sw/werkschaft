@@ -477,7 +477,14 @@
       "registered_at": "2026-12-23T18:42:09Z"
     },
     "261224-refactor-split-dashboard-audit-and-jank-assets": {
-      "registered_at": "2026-12-23T19:55:41Z"
+      "registered_at": "2026-12-23T19:55:41Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-23T21:12:55Z"
+      }
     },
     "261224-refactor-split-dashboard-conv-and-stream-assets": {
       "registered_at": "2026-12-23T19:55:47Z"
@@ -498,19 +505,6 @@
         "touched_at": "2026-12-23T20:15:43Z",
         "impl": {
           "branch": "impl/develop/crate-late-blade"
-        }
-      }
-    },
-    "261224-refactor-split-dashboard-tracker-assets": {
-      "registered_at": "2026-12-23T19:55:36Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-23T20:46:32Z",
-        "impl": {
-          "branch": "impl/develop/lanky-pants-email"
         }
       }
     },
