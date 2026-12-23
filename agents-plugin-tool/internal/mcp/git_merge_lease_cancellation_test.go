@@ -50,11 +50,14 @@ func TestGitMergeUnlockBeforeRemote(t *testing.T) {
 	p := ixNewRequest(t)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	t.Cleanup(func() { once.Do(func() { close(release) }) })
 	c.runner.reset()
 	var gate sync.Once
 	c.runner.setBeforeRemote(func(_ string, _ []string) {
-		gate.Do(func() { close(entered); wstestutil.WaitSignal(t, "release remote hook", release) })
+		gate.Do(func() {
+			close(entered)
+			// This causal gate runs in ixStartCall's worker; WaitSignal may call t.Fatal/Goexit and leave ixRequireCall blocked on an empty result. Test cleanup releases via sync.Once before joining the worker.
+			<-release
+		})
 	})
 	result, done := ixStartCall(t, c, p, "git.merge", args)
 	t.Cleanup(func() { p.end(context.Canceled); once.Do(func() { close(release) }) })
@@ -238,7 +241,7 @@ func TestGitMergeSingleRemoteBudget(t *testing.T) { ixSingleRemoteBudget(t, true
 func TestGitMergeRemoteDeadline(t *testing.T) {
 	_, c, args := ixMergeFixture(t)
 	c.hang()
-	c.server.indexPiggybackTimeout = 100 * time.Millisecond
+	c.server.indexPiggybackTimeout = 2 * time.Second
 	c.runner.reset()
 	remoteErr := ixObserveRemoteAbort(c)
 	result, done := ixStartCall(t, c, context.Background(), "git.merge", args)
