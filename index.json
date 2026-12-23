@@ -480,7 +480,14 @@
       "registered_at": "2026-12-23T03:00:35Z"
     },
     "261223-feat-convo-wbupdate-continuation-polish": {
-      "registered_at": "2026-12-23T03:41:03Z"
+      "registered_at": "2026-12-23T03:41:03Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-23T06:37:13Z"
+      }
     },
     "261223-feat-hud-card-last-wakeup-timestamp": {
       "registered_at": "2026-12-23T00:50:33Z"
