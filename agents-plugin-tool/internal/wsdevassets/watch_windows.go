@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func platformWatchRoot(root *Root, changed func()) (func(), error) {
+func platformWatchRoot(root *Root, changed func()) (watcherStop, error) {
 	type watch struct {
 		handle, event windows.Handle
 		done          chan struct{}
@@ -21,41 +21,49 @@ func platformWatchRoot(root *Root, changed func()) (func(), error) {
 	}
 	var watches []*watch
 	var once sync.Once
-	stop := func() {
+	terminal := make(chan struct{})
+	// Initiation only launches async cleanup and returns promptly, even if
+	// CancelIoEx is slow; terminal closes after every worker's
+	// GetOverlappedResult was consumed and its handles were closed.
+	stop := watcherStop(func() <-chan struct{} {
 		once.Do(func() {
-			for _, w := range watches {
-				w.mu.Lock()
-				w.stopped = true
-				windows.CancelIoEx(w.handle, nil)
-				w.mu.Unlock()
-			}
-			for _, w := range watches {
-				<-w.done
-				// Keep the directory handle and OVERLAPPED event alive until
-				// cancellation completion has been consumed by the worker.
-				windows.CloseHandle(w.handle)
-				windows.CloseHandle(w.event)
-			}
+			go func() {
+				defer close(terminal)
+				for _, w := range watches {
+					w.mu.Lock()
+					w.stopped = true
+					windows.CancelIoEx(w.handle, nil)
+					w.mu.Unlock()
+				}
+				for _, w := range watches {
+					<-w.done
+					// Keep the directory handle and OVERLAPPED event alive until
+					// cancellation completion has been consumed by the worker.
+					windows.CloseHandle(w.handle)
+					windows.CloseHandle(w.event)
+				}
+			}()
 		})
-	}
+		return terminal
+	})
 	for _, dir := range AssetDirs {
 		watchDir := filepath.Join(root.real, dir)
 		path, err := windows.UTF16PtrFromString(watchDir)
 		if err != nil {
 			stop()
-			return nil, err
+			return stop, err
 		}
 		wsstate.CountFileIO("open")
 		h, err := windows.CreateFile(path, windows.FILE_LIST_DIRECTORY, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OVERLAPPED, 0)
 		if err != nil {
 			stop()
-			return nil, err
+			return stop, err
 		}
 		event, err := windows.CreateEvent(nil, 1, 0, nil)
 		if err != nil {
 			windows.CloseHandle(h)
 			stop()
-			return nil, err
+			return stop, err
 		}
 		w := &watch{handle: h, event: event, done: make(chan struct{})}
 		watches = append(watches, w)
@@ -76,7 +84,7 @@ func platformWatchRoot(root *Root, changed func()) (func(), error) {
 		if err := start(); err != nil && err != windows.ERROR_IO_PENDING {
 			close(w.done)
 			stop()
-			return nil, err
+			return stop, err
 		}
 		go func() {
 			defer close(w.done)

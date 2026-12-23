@@ -96,7 +96,6 @@ func TestModelPickerAssetWiring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.buildFrameFiles()
 	pickerCSS := mustAsset(t, "dashboard-model-picker.css")
 	frameCSS := string(a.files[a.data.FrameCSSFile].body)
 	settingsCSS := string(a.files[a.data.SettingsCSSFile].body)
@@ -136,7 +135,6 @@ func TestModelPickerShipsInMentionAndSettingsBundles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assets.buildFrameFiles()
 	mention := string(assets.data.MentionScript)
 	settings := string(assets.data.SettingsScript)
 	for name, bundle := range map[string]string{
@@ -173,7 +171,6 @@ func TestModelPickerSharedTranslationsInFrameAndInlineShell(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.buildFrameFiles()
 	for _, lang := range wsi18n.Languages() {
 		inline := string(wsi18n.ScriptExceptKeeping(lang.Code, []string{"js.settings."}, companionShellSettingsKeepPrefixes))
 		frame := a.files[a.data.FrameI18nFiles[lang.Code]].body

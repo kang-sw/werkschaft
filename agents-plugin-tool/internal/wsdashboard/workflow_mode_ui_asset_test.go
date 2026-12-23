@@ -132,8 +132,6 @@ func TestWorkflowModeUIShipsAheadOfConsumers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assets.buildFrameFiles()
-
 	inline := string(assets.data.InlineScript)
 	defInline := strings.Index(inline, "window.WsWorkflowModeUI = WsWorkflowModeUI;")
 	onboardInline := strings.Index(inline, "var CHAPTERS = [")

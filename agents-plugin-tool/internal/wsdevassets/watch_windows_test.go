@@ -105,10 +105,16 @@ func TestWindowsNativeWatcherStopPendingAndConcurrentChange(t *testing.T) {
 					close(start)
 					var wg sync.WaitGroup
 					wg.Add(2)
+					terminals := make([]<-chan struct{}, 2)
 					for j := 0; j < 2; j++ {
-						go func() { defer wg.Done(); stop() }()
+						go func(i int) { defer wg.Done(); terminals[i] = stop() }(j)
 					}
 					wg.Wait()
+					if terminals[0] == nil || terminals[0] != terminals[1] {
+						t.Errorf("concurrent stops returned different terminal channels")
+					} else {
+						<-terminals[0] // Actual cleanup: workers consumed, handles closed.
+					}
 					close(done)
 				}()
 				wstestutil.WaitSignal(t, "native stop joins pending I/O", done)
@@ -119,4 +125,28 @@ func TestWindowsNativeWatcherStopPendingAndConcurrentChange(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWindowsNativeWatcherPartialSetupFailurePropagatesCleanup(t *testing.T) {
+	root := openTree(t)
+	// The first asset directory arms a worker; removing the second makes
+	// setup fail partway, after that worker is already pending.
+	if err := os.RemoveAll(filepath.Join(root.Dir(), AssetDirs[1])); err != nil {
+		t.Fatal(err)
+	}
+	stop, err := platformWatchRoot(root, func() {})
+	if err == nil {
+		if stop != nil {
+			wstestutil.WaitSignal(t, "partial setup cleanup completes", stop())
+		}
+		t.Fatal("partial setup unexpectedly succeeded")
+	}
+	if stop == nil {
+		t.Fatal("partial setup failure lost the cleanup owner")
+	}
+	terminal := stop()
+	if again := stop(); again != terminal {
+		t.Fatal("concurrent stops returned different terminal channels")
+	}
+	wstestutil.WaitSignal(t, "partial setup cleanup completes", terminal)
 }

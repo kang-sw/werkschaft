@@ -14,6 +14,16 @@ import (
 // own whiteboard pages keep the embedded assets. Unset is off.
 const DevSourceEnv = "WS_MCP_DASHBOARD_DEV_SOURCE"
 
+// init registers every dashboard live cache for central clearing on
+// revert-to-nil, including liveGeneratedModules (declared in
+// generated_assets.go), without lazy registration on first use.
+func init() {
+	liveDashboard.RegisterRevertClear()
+	liveGeneratedModules.RegisterRevertClear()
+	previewResponders.RegisterRevertClear()
+	captureSerializers.RegisterRevertClear()
+}
+
 // EnableDevAssets turns dev assets on for this process from source, the
 // source root; an empty source leaves them off. It fails when the root or its
 // asset directories do not exist, rather than serving the embedded copy while
@@ -31,15 +41,17 @@ func EnableDevAssets(source string) (*wsdevassets.Root, error) {
 }
 
 // Serialize source changes with teardown even if HTTP Shutdown exhausts its
-// drain budget while a swap request is still validating a source path.
-func (d *Daemon) swapDevAssets(root *wsdevassets.Root) (*wsdevassets.Snapshot, bool) {
+// drain budget while a swap request is still validating a source path. The
+// returned status pairs the swapped snapshot with its epoch and retiring
+// count from the same publication instant, so callers need no second read.
+func (d *Daemon) swapDevAssets(root *wsdevassets.Root) (wsdevassets.PublicationStatus, bool) {
 	d.liveAssetsMu.Lock()
 	defer d.liveAssetsMu.Unlock()
 	select {
 	case <-d.stop:
-		return wsdevassets.Current(), false
+		return wsdevassets.CurrentStatus(), false
 	default:
-		return wsdevassets.Swap(root), true
+		return wsdevassets.SwapWithStatus(root), true
 	}
 }
 

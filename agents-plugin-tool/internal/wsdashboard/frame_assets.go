@@ -111,6 +111,10 @@ func tierRoutingI18nMergeScript(lang string, exact map[string]bool) string {
 // unlike sandboxed topic documents, the session frame has the host's cookie.
 // Shell, index and non-frame renderers continue to use the original fields.
 func (a *dashboardAssets) buildFrameFiles() {
+	// One-shot: spans are captured and parts dropped below.
+	if a.frameSpans != nil {
+		return
+	}
 	a.files = map[string]dashboardFile{}
 	add := func(body, ext string) string {
 		hash := sha256.Sum256([]byte(body))
@@ -140,6 +144,7 @@ func (a *dashboardAssets) buildFrameFiles() {
 		frameParts = append(frameParts, grp...)
 	}
 	frameBytes, frameRanges, _, _ := assembleScriptParts(frameParts)
+	a.frameSpans = captureFrameSpans(frameParts)
 	d.FrameScriptFile = add(string(frameBytes), "js")
 	d.FrameTermFile = add(string(d.TerminalScript), "js")
 	d.FrameWebFile = add(string(d.WebScript), "js")
@@ -194,6 +199,16 @@ func (a *dashboardAssets) buildFrameFiles() {
 		d.SettingsI18nFiles[lang.Code] = add(string(wsi18n.SubsetScriptKeys(lang.Code, "js.settings.", shared...)), "js")
 		d.TierRoutingI18nFiles[lang.Code] = add(tierRoutingI18nMergeScript(lang.Code, trExact), "js")
 	}
+	// Parts are consumed; retain only served bodies and spans.
+	a.wbFormParts = nil
+	a.wbViewerParts = nil
+	a.trackerParts = nil
+	a.mentionParts = nil
+	a.usageParts = nil
+	a.overviewParts = nil
+	a.cardsParts = nil
+	a.filesParts = nil
+	a.webParts = nil
 }
 
 func frameWhiteboardBlock(a *dashboardAssets) []scriptPart {

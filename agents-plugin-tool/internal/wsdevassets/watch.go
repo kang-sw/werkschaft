@@ -14,20 +14,32 @@ import (
 // may keep reading a retired root, while its watcher must stop immediately.
 var publication struct {
 	sync.Mutex
-	stop     func()
+	stop     watcherStop
 	epoch    uint64
 	owner    uint64
 	retiring int
 	drained  chan struct{}
 }
 
+// watcherStop initiates watcher teardown without waiting for it. It is
+// idempotent and always returns promptly (even when an OS cancellation call
+// is slow); every call returns the same channel, closed only when terminal
+// cleanup has completed: workers exited and handles/overlapped state closed,
+// and, for the combined watcher, the debounce loop exited.
+type watcherStop func() <-chan struct{}
+
 // Bound retained handles/goroutines even when an OS stop never completes.
 const maxRetiringWatchers = 8
 
 // retireWatcherLocked detaches teardown from publication. The worker crosses
-// the publication barrier before calling stop, so cancellation/join never runs
-// under the publication mutex. Completion closes a shared drain barrier.
-func retireWatcherLocked(stop func()) {
+// the publication barrier before initiating stop, so initiation never runs
+// under the publication mutex. The retirement slot and drained barrier are
+// released only after the returned terminal channel closes, so a bounded
+// caller timeout neither closes live handles nor frees the slot early.
+func retireWatcherLocked(stop watcherStop) {
+	if stop == nil {
+		return
+	}
 	if publication.retiring == 0 {
 		publication.drained = make(chan struct{})
 	}
@@ -35,7 +47,10 @@ func retireWatcherLocked(stop func()) {
 	go func() {
 		publication.Lock()
 		publication.Unlock()
-		stop()
+		cleanup := stop()
+		if cleanup != nil {
+			<-cleanup
+		}
 		publication.Lock()
 		defer publication.Unlock()
 		publication.retiring--
@@ -84,11 +99,11 @@ func contentChanged(root *Root, epoch uint64) {
 
 // Debounce save/rename bursts off the request path. Stopping cancels pending
 // invalidation and joins both the OS watcher and its timer loop.
-func watchRoot(root *Root, changed func()) (func(), error) {
+func watchRoot(root *Root, changed func()) (watcherStop, error) {
 	return watchRootWith(root, changed, platformWatchRoot)
 }
 
-func watchRootWith(root *Root, changed func(), native func(*Root, func()) (func(), error)) (func(), error) {
+func watchRootWith(root *Root, changed func(), native func(*Root, func()) (watcherStop, error)) (watcherStop, error) {
 	events := make(chan struct{}, 1)
 	stopNative, err := native(root, func() {
 		select {
@@ -97,8 +112,10 @@ func watchRootWith(root *Root, changed func(), native func(*Root, func()) (func(
 		}
 	})
 	// Failed/unsupported native setup uses the same background detector as
-	// confined symlink targets. No request performs this metadata scan.
-	fullScan := stopNative == nil
+	// confined symlink targets. No request performs this metadata scan. A
+	// partial setup failure may still return a stop owning async cleanup
+	// for already-armed directories; that cleanup is retained below.
+	fullScan := stopNative == nil || err != nil
 	roots := assetPaths(root)
 	stop, done := make(chan struct{}), make(chan struct{})
 	published, links := sourceStateUntil(root, roots, stop)
@@ -164,13 +181,23 @@ func watchRootWith(root *Root, changed func(), native func(*Root, func()) (func(
 		}
 	}()
 	var once sync.Once
-	return func() {
+	terminal := make(chan struct{})
+	stopWatcher := watcherStop(func() <-chan struct{} {
 		once.Do(func() {
 			close(stop)
+			var nativeDone <-chan struct{}
 			if stopNative != nil {
-				stopNative()
+				nativeDone = stopNative()
 			}
-			<-done
+			go func() {
+				<-done
+				if nativeDone != nil {
+					<-nativeDone
+				}
+				close(terminal)
+			}()
 		})
-	}, err
+		return terminal
+	})
+	return stopWatcher, err
 }
