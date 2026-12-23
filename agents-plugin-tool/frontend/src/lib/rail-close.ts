@@ -55,6 +55,8 @@ type CloseState =
   "archived" | "parked" | "handed_off" | "compacting" | "holding" |
   "permission" | "running" | "idle" | "closed";
 
+type ActiveTone = "running" | "permission" | "compacting" | "holding";
+type InactiveState = "idle" | "parked" | "archived" | "handed_off" | "closed";
 type Group = "target" | "affected" | "excluded" | "failed" | "unattempted" | "closed";
 
 const stateKeys: Readonly<Record<CloseState, string>> = {
@@ -69,6 +71,18 @@ const stateKeys: Readonly<Record<CloseState, string>> = {
   closed: "js.rail.close.state.closed",
 };
 
+const INACTIVE_ORDER: readonly InactiveState[] = ["idle", "parked", "archived", "handed_off", "closed"];
+const INACTIVE_STATES: ReadonlySet<string> = new Set(INACTIVE_ORDER);
+const ACTIVE_TONES: ReadonlySet<string> = new Set<ActiveTone>(["running", "permission", "compacting", "holding"]);
+
+const inactiveCountKeys: Readonly<Record<InactiveState, string>> = {
+  idle: "js.rail.close.count.idle",
+  parked: "js.rail.close.count.parked",
+  archived: "js.rail.close.count.archived",
+  handed_off: "js.rail.close.count.handed_off",
+  closed: "js.rail.close.count.closed",
+};
+
 const groupKeys: Readonly<Record<Group, string>> = {
   target: "js.rail.close.target",
   affected: "js.rail.close.affected",
@@ -78,9 +92,22 @@ const groupKeys: Readonly<Record<Group, string>> = {
   closed: "js.rail.close.closed",
 };
 
-// Own-property lookup keeps prototype names out of the preview validator.
+// Own-property lookup keeps prototype names out of known-state lookups.
 function stateKey(state: string): string | undefined {
   return Object.hasOwn(stateKeys, state) ? stateKeys[state as CloseState] : undefined;
+}
+
+function isInactiveState(state: string): state is InactiveState {
+  return INACTIVE_STATES.has(state);
+}
+
+function activeTone(state: string): ActiveTone | undefined {
+  return ACTIVE_TONES.has(state) ? (state as ActiveTone) : undefined;
+}
+
+function stateLabel(t: RailCloseHooks["t"], state: string): string {
+  const key = stateKey(state);
+  return key ? t(key) : state;
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -101,8 +128,9 @@ export function isClosePreview(value: unknown, id: string): value is ClosePrevie
   function unique(node: unknown, excluded: boolean): boolean {
     if (!record(node) || !validID(node.id) || seen.has(node.id) ||
         typeof node.label !== "string" || !node.label.trim() ||
-        typeof node.state !== "string" || stateKey(node.state) === undefined ||
-        (!excluded && (node.state === "closed" || node.state === "handed_off"))) return false;
+        typeof node.state !== "string") return false;
+    const trimmedState = node.state.trim();
+    if (!trimmedState || (!excluded && (trimmedState === "closed" || trimmedState === "handed_off"))) return false;
     seen.add(node.id);
     return true;
   }
@@ -127,12 +155,28 @@ export function isCloseOutcome(value: unknown, preview: ClosePreview): value is 
   return remaining.size === 0;
 }
 
+function inactiveCountsText(t: RailCloseHooks["t"], nodes: CloseNode[]): string {
+  const counts: Partial<Record<InactiveState, number>> = {};
+  for (const node of nodes) {
+    if (isInactiveState(node.state)) {
+      counts[node.state] = (counts[node.state] ?? 0) + 1;
+    }
+  }
+  const parts: string[] = [];
+  for (const state of INACTIVE_ORDER) {
+    const count = counts[state];
+    if (count) parts.push(t(inactiveCountKeys[state], count));
+  }
+  return parts.join(" · ");
+}
+
 function dialogBody(
   doc: Document, t: RailCloseHooks["t"], plan: ClosePreview,
   outcome?: CloseOutcome, error?: string,
 ): HTMLElement {
   const body = doc.createElement("div");
   body.className = "rail-close";
+  body.setAttribute("data-mode", outcome ? "outcome" : "preview");
   body.tabIndex = 0;
   body.setAttribute("role", "region");
   body.setAttribute("aria-labelledby", "ws-confirm-message");
@@ -143,37 +187,155 @@ function dialogBody(
     p.textContent = text;
   }
 
-  function group(key: Group, nodes: CloseNode[]): void {
+  function previewRow(node: CloseNode, showID: boolean): HTMLElement {
+    const inactive = isInactiveState(node.state);
+    const item = doc.createElement("li");
+    item.className = inactive ? "rail-close-row is-quiet" : "rail-close-row";
+    item.setAttribute("data-rid", node.id);
+    item.setAttribute("title", node.id);
+
+    const who = item.appendChild(doc.createElement("span"));
+    who.className = "rail-close-who";
+    who.appendChild(doc.createElement("bdi")).textContent = node.label;
+    if (showID) {
+      const rid = who.appendChild(doc.createElement("code"));
+      rid.className = "rail-close-rid";
+      rid.textContent = node.id;
+    }
+
+    const chip = item.appendChild(doc.createElement("span"));
+    const tone = activeTone(node.state);
+    chip.className = tone
+      ? "rail-close-chip is-" + tone
+      : inactive
+        ? "rail-close-chip is-quiet"
+        : "rail-close-chip";
+    chip.textContent = stateLabel(t, node.state);
+    return item;
+  }
+
+  function outcomeGroup(key: "failed" | "unattempted" | "closed", nodes: CloseNode[]): void {
     if (!nodes.length) return;
     const section = body.appendChild(doc.createElement("section"));
     section.setAttribute("data-group", key);
     section.appendChild(doc.createElement("h3")).textContent = t(groupKeys[key]);
-    const list = section.appendChild(doc.createElement(key === "affected" ? "ol" : "ul"));
+    const list = section.appendChild(doc.createElement("ul"));
     for (const node of nodes) {
       const item = list.appendChild(doc.createElement("li"));
       item.setAttribute("data-rid", node.id);
       item.appendChild(doc.createElement("bdi")).textContent = node.label;
       item.appendChild(doc.createElement("code")).textContent = node.id;
-      // The preview's live state is no longer current after a close attempt.
-      if (!outcome) {
-        item.appendChild(doc.createElement("span")).textContent =
-          t(stateKey(node.state) ?? node.state);
-      }
     }
   }
 
   if (!outcome) {
-    note(t("js.rail.close.effects"));
-    group("target", [plan.target]);
-    group("affected", plan.affected);
-    group("excluded", plan.excluded);
+    const notice = body.appendChild(doc.createElement("p"));
+    notice.className = "rail-close-notice";
+    notice.textContent = t("js.rail.close.effects");
+
+    const targetSection = body.appendChild(doc.createElement("section"));
+    targetSection.setAttribute("data-group", "target");
+    targetSection.appendChild(doc.createElement("h3")).textContent = t(groupKeys.target);
+    const targetList = targetSection.appendChild(doc.createElement("ul"));
+    targetList.className = "rail-close-list";
+    targetList.appendChild(previewRow(plan.target, false));
+
+    if (plan.affected.length) {
+      const active: CloseNode[] = [];
+      const inactive: CloseNode[] = [];
+      for (const node of plan.affected) {
+        if (isInactiveState(node.state)) inactive.push(node);
+        else active.push(node);
+      }
+
+      const section = body.appendChild(doc.createElement("section"));
+      section.setAttribute("data-group", "affected");
+      if (active.length) {
+        section.appendChild(doc.createElement("h3")).textContent = t(groupKeys.affected);
+      }
+      const list = section.appendChild(doc.createElement("ol"));
+      list.className = "rail-close-list";
+
+      if (!inactive.length) {
+        for (const node of active) list.appendChild(previewRow(node, false));
+      } else {
+        if (!active.length) list.setAttribute("aria-label", t(groupKeys.affected));
+        const summaryKey = active.length
+          ? (inactive.length === 1 ? "js.rail.close.inactive_summary.one" : "js.rail.close.inactive_summary.other")
+          : (inactive.length === 1 ? "js.rail.close.affected_summary.one" : "js.rail.close.affected_summary.other");
+
+        const button = section.appendChild(doc.createElement("button"));
+        button.type = "button";
+        button.className = "rail-close-disc";
+        const txt = button.appendChild(doc.createElement("span"));
+        txt.className = "rail-close-disc-txt";
+        txt.textContent = t(summaryKey, inactive.length, inactiveCountsText(t, inactive));
+        const act = button.appendChild(doc.createElement("span"));
+        act.className = "rail-close-disc-act";
+
+        let open = false;
+        const renderAffected = () => {
+          list.textContent = "";
+          list.className = open ? "rail-close-list is-expanded" : "rail-close-list";
+          // Expansion replaces active-only with the full backend deepest-first order.
+          const visible = open ? plan.affected : active;
+          for (const node of visible) list.appendChild(previewRow(node, open));
+          list.hidden = visible.length === 0;
+          button.setAttribute("aria-expanded", String(open));
+          act.textContent = t(open ? "js.rail.close.collapse" : "js.rail.close.expand");
+        };
+        renderAffected();
+        button.addEventListener("click", () => {
+          open = !open;
+          renderAffected();
+          if (!open) body.scrollTop = 0;
+        });
+      }
+    }
+
+    if (plan.excluded.length) {
+      const section = body.appendChild(doc.createElement("section"));
+      section.setAttribute("data-group", "excluded");
+      const list = section.appendChild(doc.createElement("ul"));
+      list.className = "rail-close-list";
+      list.setAttribute("aria-label", t(groupKeys.excluded));
+
+      const button = section.appendChild(doc.createElement("button"));
+      button.type = "button";
+      button.className = "rail-close-disc";
+      const txt = button.appendChild(doc.createElement("span"));
+      txt.className = "rail-close-disc-txt";
+      txt.textContent = t(
+        plan.excluded.length === 1 ? "js.rail.close.excluded_summary.one" : "js.rail.close.excluded_summary.other",
+        plan.excluded.length,
+      );
+      const act = button.appendChild(doc.createElement("span"));
+      act.className = "rail-close-disc-act";
+
+      let open = false;
+      const renderExcluded = () => {
+        list.textContent = "";
+        list.className = open ? "rail-close-list is-expanded" : "rail-close-list";
+        if (open) {
+          for (const node of plan.excluded) list.appendChild(previewRow(node, true));
+        }
+        list.hidden = !open;
+        button.setAttribute("aria-expanded", String(open));
+        act.textContent = t(open ? "js.rail.close.collapse" : "js.rail.close.expand");
+      };
+      renderExcluded();
+      button.addEventListener("click", () => {
+        open = !open;
+        renderExcluded();
+      });
+    }
   } else {
     if (outcome.pre_cascade_failure) note(t("js.rail.close.pre_cascade"));
     if (error) note(error);
     const nodes = new Map(plan.affected.map(node => [node.id, node]));
     nodes.set(plan.target.id, plan.target);
     for (const key of ["failed", "unattempted", "closed"] as const) {
-      group(key, outcome[key].map(id => nodes.get(id)!));
+      outcomeGroup(key, outcome[key].map(id => nodes.get(id)!));
     }
   }
   return body;
