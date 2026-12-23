@@ -2,7 +2,7 @@ import { runInitSync, runInitAsync, trackInitResources, withInitGeometry } from 
 import type { InitTasks } from './init-tasks.ts';
 import { compileProgramSteps } from './math-utils.ts';
 import type { GroundAdapter, GroundCameraDefaults, GroundLayerToggles, QualityId, SkyCameraState, SkyBaseGroundView } from './types.ts';
-import { MEADOW_EYE_HEIGHT, GRASS_COUNTS, RIBBON_COUNTS, createAlpineHeightfield, MIRROR_UNIT, buildTerrainMeshSteps, buildShoreStones, buildLakeMesh, buildMirrorTexture, buildBirdFlock, buildBladeTemplate, buildMeadowRibbonTemplate, buildSpruceTemplate, buildGroveTemplate, buildGrassInstances, buildRibbonInstances, paintMirrorTrees } from './ground-meadow-terrain.ts';
+import { MEADOW_EYE_HEIGHT, GRASS_COUNTS, RIBBON_COUNTS, createAlpineHeightfield, MIRROR_UNIT, buildTerrainMeshSteps, buildShoreStones, buildLakeMesh, buildMirrorTexture, buildBirdFlock, buildBladeTemplate, buildMeadowRibbonTemplate, buildSpruceTemplate, buildGrassInstances, buildRibbonInstances, paintMirrorTrees } from './ground-meadow-terrain.ts';
 import { TERRAIN_VS, TERRAIN_FS, GRASS_VS, GRASS_FS } from './ground-meadow-shaders.ts';
 import { RIBBON_VS, RIBBON_FS, LAKE_VS, LAKE_FS, BIRDS_VS, BIRDS_FS } from './ground-meadow-shaders-extra.ts';
 export function createMeadowGround(gl: WebGL2RenderingContext, options: { quality?: QualityId } = {}): GroundAdapter {
@@ -26,11 +26,11 @@ function* createMeadowGroundSteps(gl: WebGL2RenderingContext, options: { quality
     const lakeProg = yield* compileProgramSteps(buildGL, LAKE_VS, LAKE_FS, 'meadow-lake', tasks.parallelCompile);
     const birdProg = yield* compileProgramSteps(buildGL, BIRDS_VS, BIRDS_FS, 'meadow-birds', tasks.parallelCompile);
 
-    const { mirror, ...terrain } = yield* buildTerrainMeshSteps(buildGL, hf, staged);
+    const { mirror, crests, ...terrain } = yield* buildTerrainMeshSteps(buildGL, hf, staged);
     yield 'meadow terrain mesh';
     const stones = withInitGeometry(buildGL, staged, () => buildShoreStones(buildGL, hf));
     yield 'meadow shore stones';
-    const { lake, birds, mainTpl, accentTpl, ribbonTpl, spruceTpl, groveTpl } = withInitGeometry(buildGL, staged, () => {
+    const { lake, birds, mainTpl, accentTpl, ribbonTpl, spruceTpl, coniferTpl } = withInitGeometry(buildGL, staged, () => {
       const lake = buildLakeMesh(buildGL);
       const birds = buildBirdFlock(buildGL, 28);
       // Both meshes leave the default VAO bound. Templates upload indices
@@ -41,8 +41,8 @@ function* createMeadowGroundSteps(gl: WebGL2RenderingContext, options: { quality
         const accentTpl = buildBladeTemplate(buildGL, 1);
         const ribbonTpl = buildMeadowRibbonTemplate(buildGL);
         const spruceTpl = buildSpruceTemplate(buildGL);
-        const groveTpl = buildGroveTemplate(buildGL);
-        return { lake, birds, mainTpl, accentTpl, ribbonTpl, spruceTpl, groveTpl };
+        const coniferTpl = buildSpruceTemplate(buildGL, 6);
+        return { lake, birds, mainTpl, accentTpl, ribbonTpl, spruceTpl, coniferTpl };
       } finally {
         if (staged && !gl.isContextLost()) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, element);
       }
@@ -75,7 +75,7 @@ function* createMeadowGroundSteps(gl: WebGL2RenderingContext, options: { quality
       disposeFoliage();
       currentQuality = q;
       grass = buildGrassInstances(gl, hf, GRASS_COUNTS[q], mainTpl, accentTpl);
-      ribbons = buildRibbonInstances(gl, hf, RIBBON_COUNTS[q], ribbonTpl, spruceTpl, groveTpl);
+      ribbons = buildRibbonInstances(gl, hf, RIBBON_COUNTS[q], ribbonTpl, spruceTpl, coniferTpl, crests);
     }
 
     const quality = options.quality || 'balanced';
@@ -85,7 +85,7 @@ function* createMeadowGroundSteps(gl: WebGL2RenderingContext, options: { quality
       buildGrassInstances(buildGL, hf, GRASS_COUNTS[initialQuality], mainTpl, accentTpl));
     yield 'meadow grass instances';
     ribbons = withInitGeometry(buildGL, staged, () =>
-      buildRibbonInstances(buildGL, hf, RIBBON_COUNTS[initialQuality], ribbonTpl, spruceTpl, groveTpl));
+      buildRibbonInstances(buildGL, hf, RIBBON_COUNTS[initialQuality], ribbonTpl, spruceTpl, coniferTpl, crests));
     yield 'meadow ribbon instances';
     // Trees keep their places in every quality, so one bake serves them all.
     paintMirrorTrees(mirror, ribbons.placement);
@@ -113,23 +113,8 @@ function* createMeadowGroundSteps(gl: WebGL2RenderingContext, options: { quality
       gl.depthFunc(gl.LESS);
       gl.disable(gl.BLEND);
 
-      if (layers.terrain !== false) {
-        gl.enable(gl.CULL_FACE);
-        gl.cullFace(gl.BACK);
-        gl.useProgram(terrainProg.program);
-        skyBase.bindSamplers(gl, terrainProg.program, 0);
-        gl.uniformMatrix4fv(terrainProg.u.uViewProj ?? null, false, camera.viewProj);
-        gl.uniform3fv(terrainProg.u.uCamPos ?? null, camera.eye);
-        gl.uniform3fv(terrainProg.u.uSunColor ?? null, env.sunColor);
-        gl.uniform3fv(terrainProg.u.uAmbientColor ?? null, env.ambientColor);
-        gl.bindVertexArray(terrain.vao);
-        const range = terrain.visibleRange(camera);
-        gl.drawElements(gl.TRIANGLES, range.count, gl.UNSIGNED_INT, range.offset);
-        gl.bindVertexArray(stones.vao);
-        gl.drawElements(gl.TRIANGLES, stones.count, gl.UNSIGNED_INT, 0);
-        drawCalls += 2;
-      }
-
+      // Blades, trees and stones go first. They hide ground whose pixels cost
+      // more to shade than their own.
       if (layers.grass !== false && grass) {
         gl.disable(gl.CULL_FACE);
         gl.useProgram(grassProg.program);
@@ -166,6 +151,23 @@ function* createMeadowGroundSteps(gl: WebGL2RenderingContext, options: { quality
           drawCalls++;
         }
         ribbonDrawn = ribbons.count;
+      }
+
+      if (layers.terrain !== false) {
+        gl.enable(gl.CULL_FACE);
+        gl.cullFace(gl.BACK);
+        gl.useProgram(terrainProg.program);
+        skyBase.bindSamplers(gl, terrainProg.program, 0);
+        gl.uniformMatrix4fv(terrainProg.u.uViewProj ?? null, false, camera.viewProj);
+        gl.uniform3fv(terrainProg.u.uCamPos ?? null, camera.eye);
+        gl.uniform3fv(terrainProg.u.uSunColor ?? null, env.sunColor);
+        gl.uniform3fv(terrainProg.u.uAmbientColor ?? null, env.ambientColor);
+        gl.bindVertexArray(stones.vao);
+        gl.drawElements(gl.TRIANGLES, stones.count, gl.UNSIGNED_INT, 0);
+        gl.bindVertexArray(terrain.vao);
+        const range = terrain.visibleRange(camera);
+        gl.drawElements(gl.TRIANGLES, range.count, gl.UNSIGNED_INT, range.offset);
+        drawCalls += 2;
       }
 
       if (layers.lake !== false) {
@@ -223,7 +225,7 @@ function* createMeadowGroundSteps(gl: WebGL2RenderingContext, options: { quality
           accentTpl.vboVert, accentTpl.vboSub, accentTpl.ibo,
           ribbonTpl.vboVert, ribbonTpl.ibo,
           spruceTpl.vboVert, spruceTpl.ibo,
-          groveTpl.vboVert, groveTpl.ibo,
+          coniferTpl.vboVert, coniferTpl.ibo,
         ]) {
           gl.deleteBuffer(b);
         }

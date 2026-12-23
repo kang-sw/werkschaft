@@ -53,29 +53,76 @@ vec3 slopeSun() {
 }
 // Rock, scrub, forest and snow by altitude band. The lake calls this for the
 // baked mirror, so slopes and reflections change together with the season.
-vec3 alpineAlbedo(float band, float up, float grain, out float snow, out float wood) {
+vec3 alpineAlbedo(float band, float range, float up, float grain, out float snow, out float wood) {
   float winter = uWeatherEnv.y;
   float line = mix(625.0, 30.0, winter);
   float hold = smoothstep(0.38 + 0.14 * winter, 0.62 + 0.13 * winter, up + 0.30 * (grain - 0.5));
   float high = smoothstep(line + 120.0, line + 480.0, band);
   snow = smoothstep(line - 30.0, line + 44.0, band) * mix(hold, 1.0, (0.36 - 0.22 * winter) * high);
   // Low down, trees and shrubs hold on to all but the steepest faces.
-  float grip = up + 0.34 * (1.0 - smoothstep(60.0, 330.0, band));
-  wood = (1.0 - smoothstep(225.0, 340.0, band + 80.0 * (grain - 0.5))) * smoothstep(0.42, 0.64, grip);
-  float scrub = (1.0 - smoothstep(310.0, 540.0, band)) * smoothstep(0.46, 0.76, grip);
+  // The foothills by the lake are sheltered and stay wooded up to their crests.
+  float low = band - 110.0 * (1.0 - smoothstep(1500.0, 2100.0, range));
+  float grip = up + 0.52 * (1.0 - smoothstep(150.0, 390.0, low));
+  wood = (1.0 - smoothstep(235.0, 350.0, low + 80.0 * (grain - 0.5))) * smoothstep(0.42, 0.60, grip);
+  float scrub = (1.0 - smoothstep(310.0, 540.0, low)) * smoothstep(0.46, 0.76, grip);
   vec3 rock = mix(vec3(0.032, 0.038, 0.054), vec3(0.205, 0.194, 0.190), grain * (0.25 + 0.75 * grain));
   rock *= mix(vec3(0.58, 0.64, 0.56), vec3(1.0), smoothstep(230.0, 470.0, band));
-  vec3 c = mix(rock, vec3(0.052, 0.082, 0.036) * mix(vec3(1.0), uSeasonTint.rgb, 0.7), 0.82 * scrub);
+  vec3 c = mix(rock, vec3(0.040, 0.064, 0.027) * mix(vec3(1.0), uSeasonTint.rgb, 0.7), 0.82 * scrub);
   c = mix(c, vec3(0.013, 0.036, 0.025), wood);
   snow *= 1.0 - 0.80 * wood;
   return mix(c, SNOW_ALBEDO, snow);
 }
+// One conifer for the whole valley. The standing trees and the canopy drawn on
+// the slopes share this colour, light and haze, so they read as one forest.
+// high runs from the skirt to the tip, spray from the inner boughs outwards.
+vec3 coniferTone(float tree, float stand, float high, float spray) {
+  vec3 c = mix(vec3(0.007, 0.022, 0.019), vec3(0.036, 0.066, 0.024), 0.36 * tree + 0.64 * stand);
+  if (uSeasonTint.w < 0.5) c *= vec3(1.12, 1.18, 0.94);
+  // Stands of larch turn gold between the evergreens.
+  if (uSeasonTint.w > 1.5 && uSeasonTint.w < 2.5) c = mix(c, vec3(0.170, 0.098, 0.018), 0.80 * smoothstep(0.54, 0.66, 0.62 * stand + 0.38 * tree));
+  float powder = uWeatherEnv.y * smoothstep(0.36, 1.02, 0.50 * high + 0.42 * spray + 0.22 * tree);
+  return mix(c, SNOW_ALBEDO * 0.62, 0.56 * powder);
+}
+// The slope ng decides whether a stand sees the sun at all, the crown normal n
+// only models the tree. Against the light, just the tips catch a thin rim.
+vec3 coniferLight(vec3 alb, vec3 n, vec3 ng, vec3 p, vec3 ray, float high, float ao, float sh, vec3 sun, vec3 ambient) {
+  float lowSun = 1.0 - smoothstep(0.16, 0.45, uSunDir.y);
+  vec3 side = slopeSun();
+  float shelter = 1.0 - 0.69 * lowSun * (1.0 - smoothstep(65.0, 550.0, p.y));
+  float key = clamp((dot(n, side) + 0.22) / 1.22, 0.0, 1.0) * smoothstep(-0.30, 0.30, dot(ng, side)) * shelter;
+  float rim = max(dot(ray, uSunDir), 0.0) * high;
+  rim *= rim * rim * shelter;
+  vec3 fill = mix(ambient * vec3(0.74, 0.96, 1.16), vec3(0.20, 0.26, 0.49), lowSun * 0.52 * (1.0 - uAtmosphereExt.z));
+  vec3 c = alb * (fill * (0.20 + 0.62 * ao) + sun * ((0.66 * key * ao + 0.10 * rim) * sh) + vec3(0.55, 0.68, 0.96) * uWeatherEnv.w);
+  return c * mix(vec3(1.0), vec3(0.55, 0.75, 1.06), uAtmosphereExt.z);
+}
+// Air between the slopes scatters the deep blue overhead, not the pale rim of
+// the sky. Under a low sun the valley lies in shade up to the peaks. Its own
+// air turns blue there, while the haze above still glows with the sun.
+vec3 slopeAir(vec3 col, vec3 p, vec3 eye, float dist, float keep) {
+  float lowSun = 1.0 - smoothstep(0.16, 0.45, uSunDir.y);
+  float clear = 1.0 - uAtmosphereExt.x;
+  vec3 air = mix(applyAerialPerspective(col, p, eye), col, keep * clear);
+  clear *= (1.0 - uAtmosphereExt.z) * (1.0 - smoothstep(90.0, mix(760.0, 480.0, lowSun), p.y));
+  vec3 tint = mix(vec3(0.56, 0.86, 1.10), vec3(1.0), max(0.75 * uAtmosphereExt.y, lowSun));
+  air *= mix(vec3(1.0), tint, clear * smoothstep(40.0, 1500.0, dist));
+  vec3 shade = mix(col, vec3(0.046, 0.060, 0.112), 1.0 - exp(-0.00050 * dist));
+  return mix(air, shade, 0.84 * lowSun * clear * smoothstep(40.0, 420.0, dist));
+}
+// Thin, broken inversion layer over the valley floor, then the open air. Rock
+// facets and dark timber keep part of their own contrast through the haze.
+vec3 valleyAir(vec3 col, vec3 p, vec3 eye, float dist, float mass, float keep) {
+  float mist = smoothstep(900.0, 2600.0, dist) * exp(-max(p.y, 0.0) * 0.0075);
+  float lowSun = 1.0 - smoothstep(0.16, 0.45, uSunDir.y);
+  col = mix(col, uGroundFog.rgb, mist * (0.10 + 0.14 * uAtmosphereExt.y + 0.06 * lowSun) * (0.5 + mass));
+  return slopeAir(col, p, eye, dist, keep);
+}
 // Glacial flour scatters aqua over the shallows and teal over the basin.
 vec3 waterBody(float depth) {
   float murk = clamp(uAtmosphereExt.y * 0.62 + uWeatherEnv.y * 0.20, 0.0, 0.75);
-  vec3 shallow = mix(vec3(0.015, 0.150, 0.172), vec3(0.055, 0.126, 0.148), murk);
-  vec3 deep = mix(vec3(0.004, 0.046, 0.078), vec3(0.016, 0.042, 0.062), murk);
-  return mix(deep, shallow, exp(-0.23 * depth));
+  vec3 shallow = mix(vec3(0.010, 0.098, 0.132), vec3(0.034, 0.088, 0.112), murk);
+  vec3 deep = mix(vec3(0.0015, 0.034, 0.074), vec3(0.010, 0.034, 0.058), murk);
+  return mix(deep, shallow, exp(-0.40 * depth));
 }
 // Natural realistic alpine meadow palette (olive, emerald hollows, sunlit yellow-green, muted sage, ochre dry patches).
 vec3 meadowPatchColor(vec2 xz) {
@@ -196,19 +243,47 @@ float meadowFibres(vec2 field, float footprint, float nearGrass) {
   return 0.13 * fan + (0.24 + 0.15 * nearGrass) * medium * tuft + 0.64 * fine * fibre;
 }
 
-// Pointed crowns stacked in columns, each column at its own height, lit on the
-// left. Returns the height within the crown, or zero between the trees.
-float crownRow(vec2 q) {
-  float column = floor(q.x), across = q.x - column - 0.5;
-  q.y += 7.0 * mHash(vec2(column, 5.0));
-  float row = floor(q.y), tree = mHash(vec2(column, row));
-  float inside = smoothstep(-0.06, 0.30, 0.72 + 0.34 * tree - (q.y - row) - 1.7 * abs(across));
-  return inside * (0.50 + 0.50 * tree) * (1.0 - 0.8 * across);
+// Upright crowns planted in rows about the fixed eye. The pixel sees the slope
+// at some range, and every row in front of that point may cover it with a tree:
+// climb converts range behind a row to metres up its crowns, lean does the same
+// for the slope across the view. Rows run from near to far, so crowns overlap
+// like a real stand. Trees grow with the cube root of their range, which keeps
+// a true sense of scale and lets the farthest flanks close into plain velvet.
+// Returns height within the crown, position across it, tree tone and coverage.
+vec4 canopyRows(float azimuth, float range, float climb, float lean, float dense, float metres) {
+  float root = pow(range, 0.333333), wide = 0.52 * root, tall = 2.75 * wide;
+  float at = 1.45 * root * root, last = floor(at), open = 1.0;
+  float fit = smoothstep(1.2, 3.0, wide / metres);
+  vec4 sum = vec4(0.0);
+  // Metres climbed from one row to the next, about two crowns apart.
+  float rise = climb * 1.034 * root;
+  float notch = smoothstep(4.0, 9.0, wide / metres);
+  at -= last;
+  if (fit > 0.0) for (float i = min(floor(tall / rise) + 1.0, 6.0); i >= 0.0; --i) {
+    if (rise * (at + i - 0.9) > tall) continue;
+    float row = last - i;
+    float u = azimuth * row * 1.844 + fract(row * row * 0.3819), column = floor(u);
+    vec4 r = fract(mHash(vec2(column, row)) * vec4(1.0, 64.0, 4096.0, 262144.0));
+    // Trees dwindle to saplings before a stand ends.
+    float size = (0.32 + 0.68 * r.x) * smoothstep(0.62 * r.w, 0.62 * r.w + 0.34, dense);
+    float reach = wide * (0.13 + 0.21 * size);
+    float across = (u - column - 0.5) * wide * 0.72 - (r.y - 0.5) * (0.72 * wide - 2.0 * reach);
+    float high = (rise * (at + i - 0.9 * r.z) + lean * across) / max(tall * size, 0.01);
+    if (high < 0.0 || high > 1.0) continue;
+    reach *= (1.0 - high) * (1.0 + notch * (0.16 - 0.40 * fract(high * 6.0 + r.y)));
+    float cover = open * clamp((reach - abs(across)) / metres + 0.5, 0.0, 1.0);
+    sum += cover * vec4(high, across / max(reach, metres), r.x, 1.0);
+    open -= cover;
+    if (open < 0.08) break;
+  }
+  // Deeper boughs close the gaps between the crowns.
+  sum += open * smoothstep(0.30, 0.68, dense) * vec4(0.14, 0.0, 0.35, 1.0);
+  return mix(vec4(0.45, 0.0, 0.5, 1.0) * 0.94 * smoothstep(0.1, 0.6, dense), sum, fit);
 }
 
 // Slate, granite, ochre and a few pale quartz cobbles.
 vec3 stoneTone(float id) {
-  vec3 c = mix(vec3(0.088, 0.087, 0.085), vec3(0.340, 0.324, 0.292), id * (0.35 + 0.65 * id));
+  vec3 c = mix(vec3(0.082, 0.077, 0.070), vec3(0.345, 0.316, 0.268), id * (0.35 + 0.65 * id));
   float k = fract(id * 17.3);
   c = mix(c, c * vec3(1.26, 0.98, 0.68) + 0.008, step(0.70, k));
   return mix(c, vec3(0.36, 0.36, 0.35), step(0.955, k));
@@ -216,7 +291,7 @@ vec3 stoneTone(float id) {
 
 // Turf between the trees, from damp hollows to sunlit olive.
 vec3 pastureTone(vec2 xz, float mass, float broad, float stands) {
-  vec3 c = mix(vec3(0.018, 0.054, 0.027), vec3(0.074, 0.122, 0.042), smoothstep(0.15, 0.84, broad + 0.24 * (mass - 0.5)));
+  vec3 c = mix(vec3(0.018, 0.054, 0.027), vec3(0.062, 0.100, 0.034), smoothstep(0.15, 0.84, broad + 0.24 * (mass - 0.5)));
   return applySeasonMeadow(c * (0.86 + 0.36 * stands), xz, 0.35);
 }
 vec3 pastureTone(vec2 xz) {
@@ -263,27 +338,29 @@ void main() {
   vec2 field = vec2(2.0 * ray.x / max(1.0 - ray.z, 0.5), ray.y);
   // Screen derivatives stay ahead of every branch.
   vec2 pixel = fwidth(field);
-  float span = length(fwidth(p.xz));
+  vec3 px = dFdx(p), py = dFdy(p), facet = cross(px, py);
+  float span = length(abs(px.xz) + abs(py.xz));
   float footprint = max(pixel.x, pixel.y);
 
   float wet = uWeatherEnv.x;
   float winter = uWeatherEnv.y;
-  float storm = uAtmosphereExt.y;
   float night = uAtmosphereExt.z;
-  float sh = sampleCloudShadow(p.xz);
+  // Light and haze reach the lake bed through the point on the water above it.
+  // Judged at the bed itself, both would jump where the shelf hides the basin.
+  vec3 above = p.y < 0.0 ? uCamPos + ray * min(dist, uCamPos.y / max(-ray.y, 1e-4)) : p;
+  float sh = sampleCloudShadow(above.xz);
   float lowSun = 1.0 - smoothstep(0.16, 0.45, uSunDir.y);
   // Cool open shade below the sun line.
   vec3 fill = mix(uAmbientColor, vec3(0.20, 0.26, 0.49), lowSun * 0.52 * (1.0 - night));
   vec3 flash = vec3(0.55, 0.68, 0.96) * uWeatherEnv.w;
-  vec3 body = uSunColor * (max(uSunDir.y, 0.0) * sh * 0.30) + uAmbientColor * 0.58 + flash * 0.5;
+  vec3 body = uSunColor * (max(uSunDir.y, 0.0) * sh * 0.30) + fill * 0.58 + flash * 0.5;
   float depth = -p.y;
-  float crag = 0.0;
   vec3 col;
 
-  if (depth > 7.5) {
+  if (depth > 4.6) {
     // Nothing of the bed survives this much water.
     col = waterBody(depth) * body;
-  } else if ((dist < 66.0 && depth < 5.0) || vAO > 1.5) {
+  } else if ((dist < 66.0 && depth < 3.4) || vAO > 1.5) {
     // Pebble beach, its submerged shelf and the loose cobbles on both.
     float t = uWindVec.w;
     vec2 q = p.xz;
@@ -328,11 +405,11 @@ void main() {
     // Lapping water keeps a dark, glossy band of stones above the line.
     float lap = 0.075 + 0.05 * grit + 0.012 * sin(0.9 * t + 1.7 * p.x + 5.0 * grit);
     float damp = max(1.0 - smoothstep(lap, lap + 0.075, p.y), wet * 0.8);
-    alb *= 1.0 - (depth > 0.0 ? 0.26 : 0.40) * damp;
+    alb *= 1.0 - (depth > 0.0 ? 0.46 : 0.40) * damp;
     float snow = winter * smoothstep(0.12, 0.40, p.y) * smoothstep(0.90 - 0.62 * winter, 1.16 - 0.52 * winter, n.y * (0.62 + 0.38 * ao) + 0.42 * (grit - 0.5));
     alb = mix(alb, SNOW_ALBEDO, snow * 0.94);
     float key = max(dot(n, sun), 0.0) * smoothstep(-0.05, 0.25, dot(ng, sun)) * sh;
-    col = alb * (fill * (0.22 + 0.60 * ao) * (0.72 + 0.28 * n.y) + uSunColor * (0.50 * key * mix(ao, 1.0, 0.30)) * (0.88 + 1.5 * caustic) + flash);
+    col = alb * (fill * (0.22 + 0.60 * ao) * (0.72 + 0.28 * n.y) + uSunColor * (0.50 * key * mix(ao, 1.0, 0.30)) * (0.88 + 1.1 * caustic) + flash);
     if (depth < 0.0) {
       float gloss = pow(max(dot(n, normalize(uSunDir - ray)), 0.0), 46.0);
       float rim = pow(1.0 - max(-dot(n, ray), 0.0), 4.0);
@@ -346,19 +423,25 @@ void main() {
     // Slopes. Slanted strata and gullies share one erosion field, which sets
     // the snow boundary, the cliff normals and the shaded rock faces.
     float metres = dist * footprint;
-    float mass = mFbm2Lo(p.xz * 0.003);
+    float mass = mVnoise(p.xz * 0.0041);
     float hollow = 1.0 - vAO;
     float ero = 0.0, rib = 0.0;
     vec3 n = ng;
-    crag = smoothstep(120.0, 330.0, p.y);
-    if (p.y > 40.0) {
-      vec2 q = vec2(p.x + 0.39 * p.z + 0.46 * p.y, p.y - 0.23 * p.z) * vec2(0.0130, 0.0045);
+    float crag = smoothstep(120.0, 330.0, p.y);
+    // Forest hides the lower slopes, so the relief sets in above them.
+    float bare = smoothstep(80.0, 170.0, p.y);
+    if (bare > 0.0) {
+      // The field stretches on faces along its blind axis. The central massif
+      // and the ranges around it each turn that axis away from the fixed eye.
+      float lean = dist > 3500.0 || p.x > 1200.0 ? 0.39 : -0.12;
+      vec2 q = vec2(p.x + lean * p.z + 0.46 * p.y, p.y - 0.23 * p.z) * vec2(0.0130, 0.0045);
       mat2 turn = mat2(1.0);
       vec2 slope = vec2(0.0);
       float a = 0.5, f = 1.0, cut = 0.5;
       for (int i = 0; i < 4; ++i) {
         // Hand each octave over to its mean before it falls below a pixel.
         float w = 1.0 - smoothstep(0.22, 0.62, metres * 0.0130 * f);
+        if (w <= 0.0) { ero += a - 0.03125; rib += 0.94 * a - 0.029375; break; }
         vec3 v = mNoiseD(q);
         float s = 2.0 * v.x - 1.0, k = 1.0 - abs(s);
         ero += a * mix(0.5, v.x, w);
@@ -369,46 +452,48 @@ void main() {
         // Finer gullies cut a little shallower than the broad ones.
         a *= 0.5; f *= 2.03; cut *= 0.86;
       }
-      ero /= 0.9375;
-      rib /= 0.9375;
-      vec3 g = 29.0 * crag * (slope.x * 0.0130 * vec3(1.0, 0.46, 0.39) + slope.y * 0.0045 * vec3(0.0, 1.0, -0.23));
+      ero = mix(0.5, ero / 0.9375, bare);
+      rib = mix(0.47, rib / 0.9375, bare);
+      vec3 g = 29.0 * crag * (slope.x * 0.0130 * vec3(1.0, 0.46, lean) + slope.y * 0.0045 * vec3(0.0, 1.0, -0.23));
       n = normalize(ng - (g - ng * dot(g, ng)));
     } else { ero = 0.5; rib = 0.47; }
     // Snow and scrub both creep along the couloirs between the ribs.
-    float band = p.y + 120.0 * (ero - 0.5) + 330.0 * (0.47 - rib) + 110.0 * (mass - 0.5) + 150.0 * (hollow - 0.2);
+    float band = p.y + 120.0 * (ero - 0.5) + 330.0 * (0.47 - rib) + 110.0 * (mass - 0.5) + 150.0 * crag * (hollow - 0.2);
     float snow, wood;
-    vec3 alb = alpineAlbedo(band, mix(ng.y, n.y, 0.55), ero, snow, wood);
+    vec3 alb = alpineAlbedo(band, dist, mix(ng.y, n.y, 0.55), ero, snow, wood);
     float pasture = (1.0 - smoothstep(190.0, 330.0, band)) * smoothstep(0.5, 0.83, ng.y);
-    float canopy = 0.0, nap = 0.0;
+    float forest = 0.0, stands = 0.5, fray = 0.5, nap = 0.0;
     float nearGrass = 1.0 - smoothstep(20.0, 205.0, dist);
     if (pasture > 0.0 || wood > 0.0) {
-      // The crowns stay a few pixels wide at any range. Close to the water the
-      // spruce instances stand on a plain forest floor instead.
-      canopy = (1.0 - smoothstep(0.45, 1.05, 236.0 * footprint)) * smoothstep(320.0, 760.0, dist);
-      float crowns = 0.42;
-      if (canopy > 0.0) crowns = max(crownRow(field * vec2(206.0, 92.0)), 0.80 * crownRow(field * vec2(236.0, 113.0) + 0.5));
-      float stands = mVnoise(p.xz * 0.021);
-      float broad = mFbm2Lo(p.xz * 0.008 + 3.7);
-      // Clearings open among the trees, mostly close to the lake.
-      float open = pasture * smoothstep(0.58, 0.76, broad + 0.20 * (stands - 0.5) + 0.34 * exp(-p.y * 0.055) * (1.0 - smoothstep(240.0, 700.0, dist)));
-      vec3 needles = mix(vec3(0.008, 0.024, 0.020), vec3(0.031, 0.069, 0.033), mix(0.42, crowns, canopy) * (0.50 + 0.70 * stands));
-      if (uSeasonTint.w > 1.5 && uSeasonTint.w < 2.5) needles = mix(needles, vec3(0.150, 0.092, 0.018), 0.55 * smoothstep(0.55, 0.75, stands) * crowns);
-      float dust = winter * smoothstep(0.10, 0.95, mix(0.42, crowns, canopy) + 0.5 * (stands - 0.5));
-      needles = mix(needles, SNOW_ALBEDO * 0.50, 0.46 * dust);
-      alb = mix(alb, needles, wood * (1.0 - open));
-      snow *= 1.0 - 0.8 * wood * (1.0 - open);
-      if (dist < 900.0) nap = meadowFibres(field, footprint, nearGrass);
-      vec3 hillside = pastureTone(p.xz, mass, broad, stands);
-      // A thin shingle strip separates turf and water along the bank.
-      float bank = smoothstep(0.10, 0.95, p.y + 0.6 * (broad - 0.5));
-      hillside = mix(vec3(0.120, 0.116, 0.104), hillside, bank);
-      alb = mix(alb, hillside, open);
+      stands = mVnoise(p.xz * 0.021);
+      fray = mVnoise(p.xz * 0.063);
+      float broad = 0.72 * mVnoise(p.xz * 0.0088 + 3.7) + 0.28 * fray;
+      // Clearings open on the lake shore. The flanks above stay closed forest.
+      float flank = smoothstep(230.0, 480.0, dist);
+      float open = pasture * smoothstep(0.64, 0.80, broad - 0.34 * flank + 0.20 * (stands - 0.5) + 0.34 * exp(-p.y * 0.055) * (1.0 - smoothstep(240.0, 700.0, dist)));
+      forest = wood * (1.0 - open);
+      // Shaded litter under the trees. Close by, it shows between the trunks:
+      // patchy moss, or the thinner snow of the forest floor.
+      vec3 litter = mix(vec3(0.010, 0.022, 0.016), SNOW_ALBEDO * 0.16, 0.7 * winter);
+      if (flank < 1.0) {
+        float patchy = 0.6 * mVnoise(p.xz * 0.31) + 0.4 * mVnoise(p.xz * 1.13 + 5.0);
+        vec3 moss = mix(vec3(0.010, 0.022, 0.012), vec3(0.036, 0.055, 0.020), patchy);
+        litter = mix(mix(moss, SNOW_ALBEDO * (0.34 + 0.42 * patchy), 0.94 * winter), litter, flank);
+        forest = mix(smoothstep(0.10, 0.90, forest + 0.9 * (patchy - 0.5)) * step(0.001, forest), forest, flank);
+      }
+      alb = mix(alb, litter, forest);
+      snow *= 1.0 - 0.8 * forest;
+      if (dist < 900.0 && open > 0.0) nap = meadowFibres(field, footprint, nearGrass);
+      if (open > 0.0) {
+        // A thin shingle strip separates turf and water along the bank.
+        float bank = smoothstep(0.10, 0.95, p.y + 0.6 * (broad - 0.5));
+        alb = mix(alb, mix(vec3(0.120, 0.116, 0.104), pastureTone(p.xz, mass, broad, stands), bank), open);
+      }
       float drift = winter * smoothstep(0.52 - winter * 0.45, 0.82 - winter * 0.56, broad + 0.18 * (stands - 0.5));
       drift *= smoothstep(0.2, 0.9, p.y);
       snow = mix(snow, drift, open);
       alb = mix(alb, SNOW_ALBEDO, drift * open);
       nap *= open * (0.40 + 0.55 * nearGrass) * (1.0 - 0.42 * snow);
-      canopy *= wood * (1.0 - open) * (crowns - 0.42);
     }
     alb *= 1.0 - 0.30 * wet * (1.0 - snow);
     // Aretes between the bowls separate lit flanks from cool blue shade.
@@ -417,25 +502,51 @@ void main() {
     float ao = vAO * (0.50 + 0.50 * n.y) * mix(1.0, 1.44 - 0.94 * rib, crag);
     float valley = 1.0 - smoothstep(65.0, 550.0, p.y);
     float shelter = 1.0 - valley * lowSun * 0.69;
-    col = alb * (fill * (0.26 + 0.56 * ao) + uSunColor * (0.54 * key * shelter) + flash);
+    // Rock out of the sun still turns towards the bright half of the sky.
+    float turned = dot(n, normalize(vec3(-side.x, 0.7, -side.z)));
+    col = alb * (fill * ((0.26 + 0.56 * ao) * mix(1.0, 0.62 + 0.95 * turned, crag)) + uSunColor * (0.54 * key * shelter) + flash);
     col += uSunColor * (0.022 * snow * crag * sh * smoothstep(0.15, 0.84, n.y));
     col += uAmbientColor * (0.030 * wet * (1.0 - snow) * crag);
-    col *= 1.0 + nap + 0.5 * canopy;
-    // Thin, broken inversion layer. Leave the upper rock facets clear.
-    float mist = smoothstep(900.0, 2600.0, dist) * exp(-p.y * 0.0075);
-    col = mix(col, uGroundFog.rgb, mist * (0.10 + 0.14 * storm + 0.06 * lowSun) * (0.5 + mass));
+    col *= (1.0 + nap) * mix(vec3(1.0), vec3(0.55, 0.75, 1.06), night);
+    // Close to the water the spruce instances stand on the bare floor instead.
+    float planted = smoothstep(0.02, 0.16, forest) * smoothstep(250.0, 470.0, dist), keep = 0.05 + 0.40 * crag;
+    if (planted > 0.01) {
+      // Stands fray at the edge and leave single trees in the clearings.
+      planted *= smoothstep(0.12, 0.88, forest + 0.30 * (stands - 0.5) + 0.42 * (fray - 0.5));
+      float flatRay = length(ray.xz);
+      vec2 away = ray.xz / flatRay;
+      vec3 across = vec3(-away.y, 0.0, away.x);
+      // Facets can stand steeper than their smoothed normal. Trust the steeper
+      // one, or crowns stretch into streaks up the slope.
+      float climb = max(-dot(ng.xz, away) / ng.y, -dot(facet.xz, away) / (abs(facet.y) < 1e-6 ? 1e-6 : facet.y)) - ray.y / flatRay;
+      float range = length(toP.xz);
+      vec4 crown = canopyRows(field.x, range, clamp(climb, 0.25, 3.0), -dot(ng, across) / ng.y, planted * mix(0.78, 1.0, smoothstep(0.22, 0.62, stands)), metres);
+      if (crown.w > 0.0) {
+        crown.xyz /= crown.w;
+        // Single crowns merge with range. The ribs and gullies of the slope
+        // below then model the forest in broad planes of light and shade.
+        float merge = smoothstep(350.0, 1900.0, range);
+        vec3 lie = normalize(mix(ng, n, 0.75));
+        vec3 bough = normalize(across * (0.95 * crown.y * (1.0 - 0.6 * merge)) + vec3(-away.x * 0.45, 0.50, -away.y * 0.45) + mix(0.45, 1.6, merge) * lie);
+        float depthAO = vAO * mix(mix(0.20, 1.0, smoothstep(0.0, 0.72, crown.x)), 0.74, 0.62 * merge) * mix(1.0, 1.36 - 0.77 * rib, crag);
+        vec3 tone = coniferTone(crown.z, stands, crown.x, 0.5 + 0.5 * abs(crown.y)) * (1.0 - 0.22 * wet);
+        vec3 trees = coniferLight(tone, bough, lie, p, ray, crown.x, depthAO, sh, uSunColor, uAmbientColor);
+        col = mix(col * (1.0 - 0.55 * planted), trees, crown.w);
+        keep = mix(keep, 0.50, crown.w);
+      }
+    }
+    oFrag = vec4(galleryGrade(valleyAir(col, p, uCamPos, dist, mass, keep)), 1.0);
+    return;
   }
-  if (depth > 0.0 && depth <= 7.5) {
+  if (depth > 0.0 && depth <= 4.6) {
     // Snell bends the view down, so the shelf stays clear far from the beach.
     float down = sqrt(1.0 - 0.565 * (1.0 - ray.y * ray.y));
-    vec3 clear = exp(-depth * (0.6 + 1.0 / down) * vec3(0.50, 0.125, 0.100));
-    clear *= 1.0 - smoothstep(0.6, 7.5, depth);
+    vec3 clear = exp(-depth * (0.6 + 1.0 / down) * vec3(0.56, 0.250, 0.185));
+    clear *= 1.0 - smoothstep(0.4, 4.6, depth);
     col = col * clear + waterBody(depth) * body * (1.0 - clear);
   }
   col *= mix(vec3(1.0), vec3(0.55, 0.75, 1.06), night);
-  vec3 air = applyAerialPerspective(col, p, uCamPos);
-  col = mix(air, col, (0.05 + 0.20 * crag) * (1.0 - uAtmosphereExt.x));
-  oFrag = vec4(galleryGrade(col), 1.0);
+  oFrag = vec4(galleryGrade(slopeAir(col, above, uCamPos, length(above - uCamPos), 0.05)), 1.0);
 }`;
 
 // ---------------------------------------------------------------------------

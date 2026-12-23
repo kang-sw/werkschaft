@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  buildBladeTemplate, buildGrassInstances, buildGroveTemplate, buildMeadowRibbonTemplate, buildRibbonInstances,
+  buildBladeTemplate, buildGrassInstances, buildMeadowRibbonTemplate, buildRibbonInstances,
   buildShoreStones, buildSpruceTemplate, buildTerrainMesh, COLUMN_BEND, COLUMN_SCALE, createAlpineHeightfield,
   GRASS_COUNTS, MEADOW_EYE_HEIGHT, MIRROR_HEIGHT, MIRROR_SLOPE, MIRROR_WIDTH, paintMirrorTrees, RIBBON_COUNTS,
   sealMirror,
@@ -82,9 +82,10 @@ test('balanced blades overlap the middle meadow and share a bounded foliage budg
   }
   assert.ok(previous > 88);
 
-  const templates = [buildMeadowRibbonTemplate(gl), buildSpruceTemplate(gl), buildGroveTemplate(gl)] as const;
+  const templates = [buildMeadowRibbonTemplate(gl), buildSpruceTemplate(gl), buildSpruceTemplate(gl, 6)] as const;
+  const { crests } = buildTerrainMesh(gl, hf);
   calls.length = 0;
-  const bank = buildRibbonInstances(gl, hf, RIBBON_COUNTS.balanced, ...templates);
+  const bank = buildRibbonInstances(gl, hf, RIBBON_COUNTS.balanced, ...templates, crests);
   const [positions, , kinds] = uploads();
   assert.ok(positions instanceof Float32Array && kinds instanceof Float32Array);
   assert.ok(kinds.some((kind, i) => kind === 0 && positions[i * 4 + 2]! < -375));
@@ -103,7 +104,7 @@ test('balanced blades overlap the middle meadow and share a bounded foliage budg
 test('the baked lake mirror carries the skyline and never exposes an empty texel', () => {
   const { gl } = fakeGL();
   const hf = createAlpineHeightfield();
-  const { mirror } = buildTerrainMesh(gl, hf);
+  const { mirror, crests } = buildTerrainMesh(gl, hf);
   const bare = mirror.skyline.slice();
   sealMirror(mirror);
   for (const degrees of [-30, -11.4, 4, 18.3]) {
@@ -121,10 +122,37 @@ test('the baked lake mirror carries the skyline and never exposes an empty texel
     }
   }
 
-  const trees = buildRibbonInstances(gl, hf, RIBBON_COUNTS.balanced, buildMeadowRibbonTemplate(gl), buildSpruceTemplate(gl), buildGroveTemplate(gl));
+  const trees = buildRibbonInstances(gl, hf, RIBBON_COUNTS.balanced, buildMeadowRibbonTemplate(gl), buildSpruceTemplate(gl), buildSpruceTemplate(gl, 6), crests);
   paintMirrorTrees(mirror, trees.placement);
   assert.ok(mirror.skyline.every((rise, column) => rise >= bare[column]!));
   assert.ok(mirror.skyline.some((rise, column) => rise > bare[column]! + 0.01));
+});
+
+test('every distant conifer is a single tapering tree rooted on dry land', () => {
+  const { gl, calls } = fakeGL();
+  const hf = createAlpineHeightfield();
+  const { crests } = buildTerrainMesh(gl, hf);
+  assert.ok(crests.length > 300 && crests.length % 3 === 0);
+  for (const tiers of [6, 11]) {
+    calls.length = 0;
+    buildSpruceTemplate(gl, tiers);
+    const vertices = calls.find(call => call.name === 'bufferData')!.args[1] as Float32Array;
+    // One crown on the trunk line: the higher a bough, the closer it stays.
+    for (let i = 0; i < vertices.length; i += 4) {
+      assert.ok(Math.abs(vertices[i]!) <= 0.62 * (1.12 - vertices[i + 1]!), `bough ${vertices[i]} at ${vertices[i + 1]}`);
+    }
+  }
+  const { placement } = buildRibbonInstances(gl, hf, RIBBON_COUNTS.balanced, buildMeadowRibbonTemplate(gl), buildSpruceTemplate(gl), buildSpruceTemplate(gl, 6), crests);
+  const { posData, metaData, kindData, placed } = placement;
+  let shore = 0, high = 0;
+  for (let i = 0; i < placed; i++) {
+    if (kindData[i]! < 2) continue;
+    const x = posData[4 * i]!, y = posData[4 * i + 1]!, z = posData[4 * i + 2]!;
+    assert.ok(y > 0 && y <= hf.H(x, z) + 1e-3, `tree floats at ${x}, ${z}`);
+    assert.ok(metaData[4 * i + 3]! > 2 * metaData[4 * i + 2]!, 'trees stand taller than wide');
+    if (kindData[i] === 3) if (y > 60) high++; else shore++;
+  }
+  assert.ok(shore > 500 && high > 200, `${shore} trees along the far shore, ${high} on the crests`);
 });
 
 test('beach stones stay flagged, bounded and close to the waterline', () => {

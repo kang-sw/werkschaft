@@ -8,7 +8,7 @@ export const GRASS_COUNTS = Object.freeze({
   high: 12000,
 });
 
-// Bank tufts, reeds, single spruces and distant spruce groves share one budget.
+// Bank tufts, reeds, spruces and distant conifers share one budget.
 export const RIBBON_COUNTS = Object.freeze({
   lite: 3400,
   balanced: 6000,
@@ -237,13 +237,14 @@ function shaderNoise(x: number, y: number) {
 // broad noise push both lines up and down. This follows the first two octaves
 // of the erosion loop in TERRAIN_FS, with the finer ones at their mean.
 function bandAltitude(x: number, y: number, z: number, ao: number) {
-  const u = x * 0.003, v = z * 0.003;
-  const mass = (0.5 * shaderNoise(u, v) + 0.25 * shaderNoise((0.8 * u + 0.6 * v) * 2.05 + 11.3, (-0.6 * u + 0.8 * v) * 2.05 + 23.1)) / 0.75;
-  const s = (x + 0.39 * z + 0.46 * y) * 0.0130, t = (y - 0.23 * z) * 0.0045;
+  const mass = shaderNoise(x * 0.0041, z * 0.0041);
+  const bare = smoothstep(80, 170, y), crag = smoothstep(120, 330, y);
+  const lean = length2(x, z) > 3500 || x > 1200 ? 0.39 : -0.12;
+  const s = (x + lean * z + 0.46 * y) * 0.0130, t = (y - 0.23 * z) * 0.0045;
   const a = shaderNoise(s, t), b = shaderNoise((0.8 * s + 0.6 * t) * 2.03 + 17.1, (-0.6 * s + 0.8 * t) * 2.03 + 31.7);
   const ero = (0.5 * a + 0.25 * b + 0.09375) / 0.9375;
   const rib = (0.5 * (1 - Math.abs(2 * a - 1)) ** 2 + 0.25 * (1 - Math.abs(2 * b - 1)) ** 2 + 0.0881) / 0.9375;
-  return y + 120 * (ero - 0.5) + 330 * (0.47 - rib) + 110 * (mass - 0.5) + 150 * (0.8 - ao);
+  return y + bare * (120 * (ero - 0.5) + 330 * (0.47 - rib)) + 110 * (mass - 0.5) + 150 * crag * (0.8 - ao);
 }
 
 export interface MeadowMirror { data: Uint8Array; range: Float32Array; skyline: Float32Array; eyeY: number }
@@ -282,38 +283,33 @@ export function paintMirrorTrees(mirror: MeadowMirror, trees: { posData: Float32
   order.sort((a, b) => reach(b) - reach(a));
   for (const i of order) {
     const x = trees.posData[4 * i]!, y = trees.posData[4 * i + 1]!, z = trees.posData[4 * i + 2]!;
+    // Ripples would tear the thin trees on far crests out of their reflection.
+    if (trees.kindData[i]! > 2.5 && y > 60) continue;
     const r = length2(x, z), azimuth = Math.atan2(x, -z);
-    const grove = trees.kindData[i]! > 2.5;
     const width = trees.metaData[4 * i + 2]!, height = trees.metaData[4 * i + 3]!;
-    const crowns = grove ? 4 : 1;
-    for (let k = 0; k < crowns; k++) {
-      const seed = shaderHash(i, k);
-      const cw = grove ? width * 0.36 : width, ch = height * (grove ? 0.62 + 0.38 * seed : 1);
-      const ca = azimuth + (grove ? ((k + 0.5) / crowns - 0.5) * width / r : 0);
-      const base = (y + eyeY) / r, top = (y + ch + eyeY) / r;
-      const mid = (azimuthColumn(ca) * 0.5 + 0.5) * MIRROR_WIDTH;
-      const perCol = 2 * COLUMN_BEND * COLUMN_SCALE / MIRROR_WIDTH / Math.cos(azimuthColumn(ca) * COLUMN_BEND) ** 2;
-      const half = cw * 0.5 / r / perCol;
-      // The outline goes to the skyline at full precision, apart from the rows.
-      for (let c = Math.max(0, Math.ceil(mid - half - 0.5)); c <= Math.min(MIRROR_WIDTH - 1, mid + half - 0.5); c++) {
-        skyline[c] = Math.max(skyline[c]!, base + (top - base) * (1 - Math.abs(c + 0.5 - mid) / half));
-      }
-      const v0 = Math.max(0, Math.floor(base / MIRROR_SLOPE * MIRROR_HEIGHT)), v1 = Math.min(MIRROR_ROWS - 1, top / MIRROR_SLOPE * MIRROR_HEIGHT);
-      for (let v = v0; v <= v1; v++) {
-        const h = clamp(((v + 0.5) / MIRROR_HEIGHT * MIRROR_SLOPE - base) / (top - base), 0, 1);
-        // Drooping tiers: each widens downwards from the one above it.
-        const reachCols = half * (1 - h) * (1.1 - 0.42 * ((h * 9) % 1));
-        for (let c = Math.max(0, Math.round(mid - reachCols)); c <= Math.min(MIRROR_WIDTH - 1, Math.round(mid + reachCols)); c++) {
-          const o = v * MIRROR_WIDTH + c;
-          if (range[o]! > 0 && range[o]! < r * 0.985) continue;
-          const side = clamp((c - mid) / Math.max(half, 1), -1, 1) * 0.55;
-          const cs = Math.cos(ca), sn = Math.sin(ca);
-          data[4 * o] = 127.5 + 127.5 * (side * cs - 0.42 * sn);
-          data[4 * o + 1] = 127.5 + 127.5 * (side * sn + 0.42 * cs);
-          data[4 * o + 2] = 0;
-          data[4 * o + 3] = mirrorRange(r);
-          range[o] = r;
-        }
+    const base = (y + eyeY) / r, top = (y + height + eyeY) / r;
+    const mid = (azimuthColumn(azimuth) * 0.5 + 0.5) * MIRROR_WIDTH;
+    const perCol = 2 * COLUMN_BEND * COLUMN_SCALE / MIRROR_WIDTH / Math.cos(azimuthColumn(azimuth) * COLUMN_BEND) ** 2;
+    const half = width * 0.5 / r / perCol;
+    // The outline goes to the skyline at full precision, apart from the rows.
+    for (let c = Math.max(0, Math.ceil(mid - half - 0.5)); c <= Math.min(MIRROR_WIDTH - 1, mid + half - 0.5); c++) {
+      skyline[c] = Math.max(skyline[c]!, base + (top - base) * (1 - Math.abs(c + 0.5 - mid) / half));
+    }
+    const v0 = Math.max(0, Math.floor(base / MIRROR_SLOPE * MIRROR_HEIGHT)), v1 = Math.min(MIRROR_ROWS - 1, top / MIRROR_SLOPE * MIRROR_HEIGHT);
+    for (let v = v0; v <= v1; v++) {
+      const h = clamp(((v + 0.5) / MIRROR_HEIGHT * MIRROR_SLOPE - base) / (top - base), 0, 1);
+      // Drooping tiers: each widens downwards from the one above it.
+      const reachCols = half * (1 - h) * (1.1 - 0.42 * ((h * 9) % 1));
+      for (let c = Math.max(0, Math.round(mid - reachCols)); c <= Math.min(MIRROR_WIDTH - 1, Math.round(mid + reachCols)); c++) {
+        const o = v * MIRROR_WIDTH + c;
+        if (range[o]! > 0 && range[o]! < r * 0.985) continue;
+        const side = clamp((c - mid) / Math.max(half, 1), -1, 1) * 0.55;
+        const cs = Math.cos(azimuth), sn = Math.sin(azimuth);
+        data[4 * o] = 127.5 + 127.5 * (side * cs - 0.42 * sn);
+        data[4 * o + 1] = 127.5 + 127.5 * (side * sn + 0.42 * cs);
+        data[4 * o + 2] = 0;
+        data[4 * o + 3] = mirrorRange(r);
+        range[o] = r;
       }
     }
   }
@@ -449,6 +445,21 @@ export function* buildTerrainMeshSteps(gl: WebGL2RenderingContext, hf: Pick<Alpi
     if (i % 16 === 15 || i === NR - 1) yield 'meadow terrain normals';
   }
 
+  // Wooded crests as the eye sees them: ground that rises above everything in
+  // front of it and hides what follows. Trees rooted there break the outline.
+  const crests: number[] = [];
+  for (let j = 0; j < NC; j++) {
+    let rise = -Infinity;
+    for (let i = 1; i < NR - 1 && radii[i]! < 3600; i++) {
+      const o = i * NC + j, h = hgt[o]!, here = (h - eyeY) / radii[i]!;
+      if (here <= rise) continue;
+      rise = here;
+      if (radii[i]! < 420 || (hgt[o + NC]! - eyeY) / radii[i + 1]! >= here || nor[3 * o + 1]! < 0.5) continue;
+      const line = 285 + 110 * (1 - smoothstep(1500, 2100, radii[i]!));
+      if (bandAltitude(pos[3 * o]!, h, pos[3 * o + 2]!, ao[o]!) < line) crests.push(pos[3 * o]!, h, pos[3 * o + 2]!);
+    }
+  }
+
   // March every mirror column outwards and fill the rows each ring reveals.
   const mirror: MeadowMirror = {
     data: new Uint8Array(MIRROR_WIDTH * MIRROR_HEIGHT * 4), range: new Float32Array(MIRROR_WIDTH * MIRROR_HEIGHT),
@@ -507,6 +518,7 @@ export function* buildTerrainMeshSteps(gl: WebGL2RenderingContext, hf: Pick<Alpi
   return withInitGeometry(gl, staged, () => ({
     ...uploadSurface(gl, pos, nor, ao, idx),
     skyline: { sn, cs },
+    crests,
     mirror,
     visibleRange(camera: SkyCameraState) {
       const { pitch, yaw } = camera;
@@ -792,8 +804,7 @@ export function buildMeadowRibbonTemplate(gl: WebGL2RenderingContext) {
 // A spruce is a stack of drooping tiers, two triangles each. The lower skirts
 // stand nearer to the camera, so every tier overlaps the crown below it.
 // aVert.w carries the tier index plus 0.9 at the branch tips.
-export function buildSpruceTemplate(gl: WebGL2RenderingContext) {
-  const tiers = 11;
+export function buildSpruceTemplate(gl: WebGL2RenderingContext, tiers = 11) {
   const verts: number[] = [], indices: number[] = [];
   const rng = mulberry32(611);
   for (let i = 0; i < tiers; i++) {
@@ -813,20 +824,6 @@ export function buildSpruceTemplate(gl: WebGL2RenderingContext) {
   return uploadTemplate(gl, verts, indices);
 }
 
-// Four narrow crowns of three tiers for stands beyond a kilometre.
-export function buildGroveTemplate(gl: WebGL2RenderingContext) {
-  const verts: number[] = [], indices: number[] = [];
-  for (let k = 0; k < 4; k++) {
-    const x = (k + 0.5) / 4 - 0.5, z = (k % 2) * 0.12;
-    for (let i = 0; i < 3; i++) {
-      const b = verts.length / 4, w = 0.17 * (1 - i * 0.29);
-      verts.push(x, 0.56 + i * 0.22, z, k, x - w, i * 0.26, z + 0.04 * (2 - i), k + 0.9, x + w, i * 0.26, z + 0.04 * (2 - i), k + 0.9);
-      indices.push(b, b + 1, b + 2);
-    }
-  }
-  return uploadTemplate(gl, verts, indices);
-}
-
 function uploadTemplate(gl: WebGL2RenderingContext, verts: number[], indices: number[]) {
   const vboVert = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, vboVert);
@@ -839,10 +836,15 @@ function uploadTemplate(gl: WebGL2RenderingContext, verts: number[], indices: nu
 
 export type RibbonTemplate = ReturnType<typeof uploadTemplate>;
 
+// Mean height of a full crown at a range, the same law as canopyRows.
+const canopyHeight = (r: number) => 0.52 * Math.cbrt(r) * 2.2;
+
 // Places everything that stands along the shore. Instances are sorted into
-// tufts and reeds (kinds 0 and 1), spruces (2) and groves (3), so three draws
-// share one set of buffers.
-export function buildRibbonInstances(gl: WebGL2RenderingContext, hf: AlpineHeightfield, totalCount: number, tpl: RibbonTemplate, spruceTpl: RibbonTemplate, groveTpl: RibbonTemplate) {
+// tufts and reeds (kinds 0 and 1), spruces (2) and distant conifers (3), so
+// three draws share one set of buffers. TERRAIN_FS draws the forest on the
+// slopes, so distant trees stand only where they show an outline: along the
+// waterline and on the crests, given as x, y, z triples.
+export function buildRibbonInstances(gl: WebGL2RenderingContext, hf: AlpineHeightfield, totalCount: number, tpl: RibbonTemplate, spruceTpl: RibbonTemplate, coniferTpl: RibbonTemplate, crests: ArrayLike<number> = []) {
   const rng = mulberry32(4391);
   const patches = createNoise2D(2903);
   const posData = new Float32Array(totalCount * 4);
@@ -892,41 +894,42 @@ export function buildRibbonInstances(gl: WebGL2RenderingContext, hf: AlpineHeigh
   });
   const tufts = placed;
 
-  // Spruces crowd the west bank, thinning out in clearings.
-  const spruce = (from: number, to: number, depth: number) => () => {
-    const [x, z] = bank(from, to, () => 5 + depth * Math.pow(rng(), 1.5));
+  // Trees gather in stands of different age. Old stands reach the water, young
+  // ones keep back from it, and between them the bank lies open.
+  const conifer = (kind: number, from: number, to: number, depth: number) => () => {
+    const [x, z] = bank(from, to, () => 3 + depth * Math.pow(rng(), 1.7));
     const r = Math.hypot(x, z);
     if (r < 84) return false;
-    const grove = fbm2D(patches, x * 0.013, z * 0.013, 2);
-    const d = hf.shoreDistance(x, z);
-    if (d < 4 + 9 * smoothstep(0.1, -0.3, grove) || grove < -0.34) return false;
-    const y = hf.H(x, z), n = hf.normalAt(x, z, 1.4);
+    const far = smoothstep(260, 1100, r), scale = lerp(0.013, 0.0075, far);
+    const stand = fbm2D(patches, x * scale, z * scale, 2), clump = fbm2D(patches, x * 0.047 + 7, z * 0.047, 2);
+    const d = hf.shoreDistance(x, z), age = stand + 0.45 * clump;
+    if (age < -0.22 || d < 3 + 26 * smoothstep(0.12, -0.24, age)) return false;
+    const y = hf.H(x, z), n = hf.normalAt(x, z, lerp(1.4, 9, far));
     if (y > 150 || n[1] < 0.6) return false;
-    // Saplings line the edge; full crowns stand behind them.
-    const height = lerp(9, 25, smoothstep(0, 26, d)) * (0.66 + 0.5 * rng());
-    place(2, x, z, y, n, height * (0.27 + 0.12 * rng()), height);
+    // Saplings line the edge, full crowns stand behind them, and a few old
+    // trees rise above the rest.
+    const full = lerp(25, canopyHeight(r), far);
+    const height = full * lerp(0.42, 1, smoothstep(-0.16, 0.24, age)) * lerp(0.5, 1, smoothstep(2, 24, d))
+      * (0.60 + 0.55 * rng()) * (rng() < 0.07 ? 1.42 : 1);
+    place(kind, x, z, y, n, height * lerp(0.25, 0.43, rng()), height);
     return true;
   };
-  fill(Math.floor(totalCount * 0.14), 14, spruce(4.6, 11, 95));
-  fill(Math.floor(totalCount * 0.08), 14, spruce(11, 19, 70));
+  fill(Math.floor(totalCount * 0.21), 24, conifer(2, 4.6, 9.4, 95));
   const spruces = placed - tufts;
 
-  // Groves clothe the shoulders above the lake up to the tree line.
-  fill(totalCount - placed, 16, () => {
-    const az = (1.25 * rng() - 0.625 + (rng() - 0.5) * (rng() < 0.2 ? 1.4 : 0)) * 1.28;
-    const r = 640 + 2050 * Math.pow(rng(), 1.15);
-    const x = r * Math.sin(az), z = -r * Math.cos(az);
-    if (hf.shoreDistance(x, z) < 18) return false;
-    const grove = fbm2D(patches, x * 0.0042, z * 0.0042, 3);
-    const y = hf.H(x, z);
-    if (y > 300 + 190 * grove || grove < -0.36) return false;
+  // Every visible crest carries the forest across its outline.
+  const points = Math.floor(crests.length / 3), share = (totalCount - placed) * 0.95 / points;
+  for (let i = 0; i < points; i++) {
+    const x0 = crests[3 * i]!, z0 = crests[3 * i + 2]!, turn = (rng() - 0.5) * 0.0075;
+    const x = x0 - z0 * turn, z = z0 + x0 * turn, r = Math.hypot(x, z), y = Math.min(crests[3 * i + 1]!, hf.H(x, z));
+    const stand = fbm2D(patches, x * 0.0075, z * 0.0075, 2) + 0.6 * fbm2D(patches, x * 0.031 + 5, z * 0.031, 2);
+    if (rng() > 1.5 * share * smoothstep(-0.10, 0.36, stand) || hf.shoreDistance(x, z) < 30) continue;
     const n = hf.normalAt(x, z, 9);
-    // Slopes facing away stay hidden behind their own ridge.
-    if (n[1] < 0.62 || n[1] - (n[0] * x + n[2] * z) / r * 6 < 0.1) return false;
-    const height = (10 + 8.5 * rng()) * (1 - 0.35 * smoothstep(120, 330, y));
-    place(3, x, z, y, n, height * (1.15 + 0.45 * rng()), height);
-    return true;
-  });
+    const height = canopyHeight(r) * lerp(0.32, 1.15, rng() * smoothstep(-0.4, 0.2, stand)) * (1 - 0.55 * smoothstep(170, 330, y));
+    place(3, x, z, y, n, height * lerp(0.27, 0.42, rng()), height);
+  }
+  fill(Math.floor((totalCount - placed) * 0.62), 24, conifer(3, 9, 19.4, 46));
+  fill(totalCount - placed, 24, conifer(3, 9, 19.4, 190));
 
   const upload = (data: Float32Array) => {
     const buffer = gl.createBuffer();
@@ -954,7 +957,7 @@ export function buildRibbonInstances(gl: WebGL2RenderingContext, hf: AlpineHeigh
     return { vao, count, indexCount: template.indexCount };
   }
   return {
-    batches: [batch(tpl, 0, tufts), batch(spruceTpl, tufts, spruces), batch(groveTpl, tufts + spruces, placed - tufts - spruces)],
+    batches: [batch(tpl, 0, tufts), batch(spruceTpl, tufts, spruces), batch(coniferTpl, tufts + spruces, placed - tufts - spruces)],
     count: placed, buffers: [vboPos, vboMeta, vboKind],
     placement: { posData, metaData, kindData, placed },
   };
