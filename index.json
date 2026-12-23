@@ -502,7 +502,14 @@
       "registered_at": "2026-12-23T19:38:54Z"
     },
     "261224-refactor-split-wsagent-compaction": {
-      "registered_at": "2026-12-23T19:38:32Z"
+      "registered_at": "2026-12-23T19:38:32Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-23T19:53:23Z"
+      }
     },
     "261224-refactor-split-wsdashboard-go-expiry-and-openrouter": {
       "registered_at": "2026-12-23T19:38:43Z"
