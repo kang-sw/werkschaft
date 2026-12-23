@@ -158,7 +158,7 @@ declare namespace ws {
        */
       async?: boolean;
       /**
-       * Recovery only, default false. True drains a busy executor first (force stop at 10s; retryable failure at 15s), then fresh-spawns and retires it. Use only when the executor is stuck or poisoned.
+       * Only for a stuck or poisoned executor. Replace even an idle executor. Interrupt active work first, stop it after 10s if needed and fail with retryable: true if still busy at 15s.
        * @default false
        */
       replace_executor?: boolean;

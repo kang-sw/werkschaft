@@ -121,11 +121,11 @@ type Server struct {
 	// Inject the synchronous windows for deterministic tests.
 	whiteboardExploreTimer func(time.Duration) (<-chan time.Time, func())
 	whiteboardExecuteTimer func(time.Duration) (<-chan time.Time, func())
-	// whiteboardReplaceTimer is the replace_executor drain clock seam
-	// (whiteboard_execute_drain.go): the 10s force stop and the single
-	// 15s drain budget. Nil falls back to whiteboardExecuteTimer, then
-	// to real timers.
-	whiteboardReplaceTimer func(time.Duration) (<-chan time.Time, func())
+	// whiteboardReplaceTimer arms the replace_executor drain timers:
+	// it schedules fire after the duration and returns a stop
+	// function. Nil uses time.AfterFunc. Tests inject a fake that
+	// records each (duration, fire) pair and fires it manually.
+	whiteboardReplaceTimer func(time.Duration, func()) func()
 	// agents is the dashboard daemon's runner.
 	agents                    AgentHost
 	companion                 CompanionHost
