@@ -128,6 +128,47 @@ func BenchmarkIdleReplyLoadFull(b *testing.B) {
 	}
 }
 
+// BenchmarkIdleReplyLoadEntry is the bounded successor measured on the
+// same 2,000-entry fixture: one entry clone plus its queue length.
+func BenchmarkIdleReplyLoadEntry(b *testing.B) {
+	fx := newIdleChurnReplyFixture(b)
+	var sink ReplyEntry
+	var sinkLen int
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		out, queueLen, err := fx.store.LoadReplyEntry(fx.target)
+		if err != nil {
+			b.Fatal(err)
+		}
+		sink, sinkLen = out, queueLen
+	}
+	if len(sink.Contacts) != MaxContacts || sinkLen != 1 {
+		b.Fatalf("LoadReplyEntry contacts/queueLen = %d/%d, want %d/1", len(sink.Contacts), sinkLen, MaxContacts)
+	}
+}
+
+// BenchmarkIdleReplyLoadEntryWithPeers is the peer-bounded successor on
+// the same fixture: the target's MaxContacts id: contacts, each checked
+// against the registry without cloning unrelated entries.
+func BenchmarkIdleReplyLoadEntryWithPeers(b *testing.B) {
+	fx := newIdleChurnReplyFixture(b)
+	var sink ReplyEntry
+	var sinkPeers map[string]ContactsPeerReply
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		out, peers, err := fx.store.LoadReplyEntryWithPeers(fx.target)
+		if err != nil {
+			b.Fatal(err)
+		}
+		sink, sinkPeers = out, peers
+	}
+	if len(sink.Contacts) != MaxContacts || len(sinkPeers) != MaxContacts {
+		b.Fatalf("LoadReplyEntryWithPeers contacts/peers = %d/%d, want %d", len(sink.Contacts), len(sinkPeers), MaxContacts)
+	}
+}
+
 // BenchmarkIdleReplyTxQueueOnlyStage stages one reply-queue enqueue on a
 // fresh transaction and discards it: no ring append, no commit. Pre-change
 // this clones the full registry via Tx.queue -> Tx.Reply.
