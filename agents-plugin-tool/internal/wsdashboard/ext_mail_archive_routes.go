@@ -178,7 +178,7 @@ func (d *Daemon) handleExtMailArchiveBlob(w http.ResponseWriter, r *http.Request
 	download := q.Get("download") == "1"
 	// Mail-scoped inline allowlist (adds image/avif for CID images); the
 	// shared safeInlineBlobImageMIME used by chat blobs is unchanged.
-	contentType := safeMailInlineBlobImageMIME(meta.MIME)
+	contentType := declaredMailRemoteImageMIME(meta.MIME)
 	if contentType == "" || download {
 		contentType = "application/octet-stream"
 		w.Header().Set("Content-Disposition", "attachment")
