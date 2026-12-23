@@ -96,22 +96,16 @@ func scanLogArgs(args []string, pickaxe, since string, pathspecs []string) ([]st
 }
 
 // scanLogArgsQuery builds scan args from a CommitQuery boundary: git receives
-// the exact unix timestamp as --since-as-filter=@<unix>, so Git selection,
-// a CommitSource's SinceUnix filtering, and the corpus-cache key all share
-// the one boundary computed for this query. Only the degenerate zero
-// boundary (no SinceUnix was resolved) falls back to the cushion date.
+// the exact unix timestamp as --since-as-filter=@<unix> +0000 (one raw-date
+// argument; a bare "@<unix>" is re-resolved by approxidate, returning now
+// for small values), so Git selection, a CommitSource's SinceUnix filtering,
+// and the corpus-cache key all share the one boundary computed for this
+// query. A negative boundary predates Git's unsigned timestamps, so the
+// filter is omitted and every commit qualifies.
 func scanLogArgsQuery(args []string, pickaxe string, q CommitQuery, pathspecs []string, capN int) ([]string, error) {
 	sinceArg := ""
-	if q.Since != "" {
-		if q.SinceUnix > 0 {
-			sinceArg = "--since-as-filter=@" + strconv.FormatInt(q.SinceUnix, 10)
-		} else {
-			date, parseErr := time.Parse("2006-01-02", q.Since)
-			if parseErr != nil {
-				return nil, parseErr
-			}
-			sinceArg = "--since-as-filter=" + date.AddDate(0, 0, -7).Format("2006-01-02")
-		}
+	if q.Since != "" && q.SinceUnix >= 0 {
+		sinceArg = "--since-as-filter=@" + strconv.FormatInt(q.SinceUnix, 10) + " +0000"
 	}
 	return scanLogArgsWith(args, pickaxe, sinceArg, pathspecs, capN)
 }

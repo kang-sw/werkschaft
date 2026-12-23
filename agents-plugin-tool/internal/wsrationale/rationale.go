@@ -443,8 +443,13 @@ func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 // acquired by the caller (the cache never skips acquisition); tickets are
 // live-read here so a hit can be validated against exact current bytes
 // while skipping ticket parsing and record/BM25 construction. A miss
-// parses/builds exactly like the uncached path, then retains deep clones.
-// No lock is held across reads, validation, or assembly.
+// preflights admission from lengths alone, then parses and builds records
+// once over an owned commit snapshot (detached from caller/git backing)
+// and the owned live ticket files, so the built records are retained
+// as-is with their shared slices intact. No lock is held across reads,
+// validation, sizing, snapshot, or assembly, and assemblePage never
+// mutates its input records, so hits assemble lock-free on the retained
+// records and only the returned page's slices are detached afterwards.
 func queryScanCached(ctx context.Context, root string, opts Options, since, until string, commits []rawCommit, truncatedAt int, key corpusCacheKey, finish func(Result) Result) (Result, error) {
 	cache := opts.CorpusCache
 	candidate := cache.lookup(key)
@@ -452,35 +457,52 @@ func queryScanCached(ctx context.Context, root string, opts Options, since, unti
 	if err != nil {
 		return Result{}, err
 	}
-	if candidate != nil && validateCorpus(ctx, candidate, commits, truncatedAt, liveTickets) {
-		cache.recordHit()
-		records := detachRecords(candidate.records)
-		var preset *bm25
-		var built *bm25
-		if strings.TrimSpace(opts.Query) != "" && len(tokenize(opts.Query)) > 0 {
+	if candidate != nil {
+		if validateCorpus(ctx, candidate, commits, truncatedAt, liveTickets) {
+			cache.recordHit()
+			var preset *bm25
 			if stats, ok := cache.statsSnapshot(candidate); ok {
 				preset = stats
-			} else {
-				stats, err := newBM25(ctx, records)
-				if err != nil {
-					return Result{}, err
-				}
-				preset = &stats
-				built = &stats
 			}
+			var built *bm25
+			res, err := assemblePage(ctx, candidate.records, opts, since, until, nil, preset, func(stats bm25) {
+				cp := stats
+				built = &cp
+			})
+			if err != nil {
+				return Result{}, err
+			}
+			detachPageRecords(&res)
+			if built != nil {
+				cache.putStats(candidate, *built)
+			}
+			return finish(res), nil
 		}
-		res, err := assemblePage(ctx, records, opts, since, until, nil, preset, nil)
+		// A validation miss caused by cancellation is an error, never a
+		// fallthrough into the miss parse/build path.
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
+	}
+	cache.recordMiss()
+	admit, err := cache.preflight(ctx, key, commits, liveTickets)
+	if err != nil {
+		return Result{}, err
+	}
+	tickets, err := parseLiveTicketsCtx(ctx, liveTickets)
+	if err != nil {
+		return Result{}, err
+	}
+	srcCommits := commits
+	if admit {
+		srcCommits, err = snapshotRawCommits(ctx, commits)
 		if err != nil {
 			return Result{}, err
 		}
-		if built != nil {
-			cache.putStats(candidate, *built)
-		}
-		return finish(res), nil
+	} else {
+		cache.recordBypass()
 	}
-	cache.recordMiss()
-	tickets := parseLiveTickets(liveTickets)
-	records, err := buildRecords(ctx, commits, tickets)
+	records, err := buildRecords(ctx, srcCommits, tickets)
 	if err != nil {
 		return Result{}, err
 	}
@@ -492,16 +514,19 @@ func queryScanCached(ctx context.Context, root string, opts Options, since, unti
 	if err != nil {
 		return Result{}, err
 	}
-	entry := &corpusCacheEntry{
-		key:         key,
-		commits:     cloneRawCommits(commits),
-		truncatedAt: truncatedAt,
-		tickets:     cloneLiveTicketFiles(liveTickets),
-		records:     cloneRecordsDeep(records),
-		stats:       captured,
+	detachPageRecords(&res)
+	if admit {
+		entry := &corpusCacheEntry{
+			key:         key,
+			commits:     srcCommits,
+			truncatedAt: truncatedAt,
+			tickets:     liveTickets,
+			records:     records,
+			stats:       captured,
+		}
+		entry.size = corpusEntrySize(key, srcCommits, liveTickets, records, captured)
+		cache.put(entry)
 	}
-	entry.size = corpusEntrySize(key, entry.commits, entry.tickets, entry.records, captured)
-	cache.put(entry)
 	return finish(res), nil
 }
 

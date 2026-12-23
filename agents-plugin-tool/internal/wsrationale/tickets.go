@@ -119,8 +119,24 @@ func readTicketFiles(ctx context.Context, root string) ([]liveTicketFile, error)
 // parseLiveTickets turns live-read ticket files into rawTickets, extracting
 // the title and body paths from the already-read bytes.
 func parseLiveTickets(files []liveTicketFile) []rawTicket {
+	tickets, _ := parseLiveTicketsCtx(context.Background(), files)
+	return tickets
+}
+
+// parseLiveTicketsCtx is parseLiveTickets with cancellation checkpoints at
+// the ticket-scan stride, so a canceled query stops instead of parsing the
+// whole board.
+func parseLiveTicketsCtx(ctx context.Context, files []liveTicketFile) ([]rawTicket, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var tickets []rawTicket
-	for _, f := range files {
+	for i, f := range files {
+		if i%ticketScanCtxStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		tickets = append(tickets, rawTicket{
 			stem:   f.stem,
 			status: f.status,
@@ -129,7 +145,7 @@ func parseLiveTickets(files []liveTicketFile) []rawTicket {
 			paths:  ticketBodyPaths(f.body),
 		})
 	}
-	return tickets
+	return tickets, nil
 }
 
 // scanTickets walks every status directory under ai-docs/tickets and returns
@@ -140,7 +156,7 @@ func scanTickets(ctx context.Context, root string) ([]rawTicket, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseLiveTickets(files), nil
+	return parseLiveTicketsCtx(ctx, files)
 }
 
 // ticketTitle reads the frontmatter `title:` scalar, falling back to the empty
@@ -239,6 +255,7 @@ func stemDate(stem string) string {
 func ticketRecords(t rawTicket) []Record {
 	fallbackDate := stemDate(t.stem)
 	var records []Record
+	stems := []string{t.stem} // one slice shared by every record of this ticket
 
 	emit := func(secs []section) {
 		for _, sec := range secs {
@@ -256,7 +273,7 @@ func ticketRecords(t rawTicket) []Record {
 					Date:    date,
 					Text:    text,
 					Paths:   t.paths,
-					Stems:   []string{t.stem},
+					Stems:   stems,
 				})
 			}
 		}

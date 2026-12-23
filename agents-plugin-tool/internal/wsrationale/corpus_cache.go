@@ -3,6 +3,7 @@ package wsrationale
 import (
 	"container/list"
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,9 +129,14 @@ func encodeScanPathspecs(specs []string) string {
 	return b.String()
 }
 
-// corpusCacheEntry is one retained corpus. commits, tickets and records are
-// deep clones owned by the cache and never mutated after store; stats is
-// guarded by CorpusCache.mu and, once set, its map is read-only.
+// corpusCacheEntry is one retained corpus. commits is an owned snapshot
+// detached from caller/git backing, tickets are the owned live-read files,
+// and records are built once over those two, so slices shared by a commit's
+// or ticket's records (Paths, Stems) stay shared. Records are immutable
+// after store and never carry Provenance (the caller attaches it after
+// Query returns), so provenance is neither cloned nor charged beyond its
+// nil size. stats is guarded by CorpusCache.mu and, once set, its map is
+// read-only.
 type corpusCacheEntry struct {
 	key         corpusCacheKey
 	commits     []rawCommit
@@ -164,6 +170,62 @@ func (c *CorpusCache) recordMiss() {
 	c.mu.Lock()
 	c.misses++
 	c.mu.Unlock()
+}
+
+func (c *CorpusCache) recordBypass() {
+	c.mu.Lock()
+	c.bypasses++
+	c.mu.Unlock()
+}
+
+func (c *CorpusCache) byteLimit() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ensureInitLocked()
+	return c.maxBytes
+}
+
+// preflight reports whether a corpus acquired from commits/tickets can
+// possibly be retained within the byte bound, sizing from lengths alone
+// (no clones, no record build) with an early cutoff once the running total
+// passes the limit. The estimate charges the key, both snapshots, and a
+// body-length allowance per source for the record texts built from it;
+// shared Paths/Stems slices are charged once, as the retained records
+// share them. Admission is an estimate only: corpusEntrySize at store
+// time (enforced by put) is authoritative. Cancellation checkpoints use
+// the commit/ticket scan strides.
+func (c *CorpusCache) preflight(ctx context.Context, key corpusCacheKey, commits []rawCommit, tickets []liveTicketFile) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	limit := c.byteLimit()
+	size := corpusKeySize(key)
+	if size > limit {
+		return false, nil
+	}
+	for i, cm := range commits {
+		if i%ctxCheckStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+		}
+		size += rawCommitSize(cm) + int64(len(cm.body))
+		if size > limit {
+			return false, nil
+		}
+	}
+	for i, t := range tickets {
+		if i%ticketScanCtxStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+		}
+		size += liveTicketSize(t) + int64(len(t.body))
+		if size > limit {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // put retains entry as most-recently-used, replacing any same-key entry and
@@ -205,6 +267,7 @@ func (c *CorpusCache) statsSnapshot(entry *corpusCacheEntry) (*bm25, bool) {
 // its accounted size by the stats cost, and re-applies eviction. It is a
 // no-op when the entry was evicted/replaced or already carries stats.
 func (c *CorpusCache) putStats(entry *corpusCacheEntry, stats bm25) {
+	delta := bm25Size(stats) // walks the IDF map; measured before taking mu
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	el, ok := c.entries[entry.key]
@@ -213,7 +276,6 @@ func (c *CorpusCache) putStats(entry *corpusCacheEntry, stats bm25) {
 	}
 	s := stats
 	entry.stats = &s
-	delta := bm25Size(s)
 	entry.size += delta
 	c.accountedBytes += delta
 	c.evictLocked()
@@ -238,6 +300,9 @@ func (c *CorpusCache) evictLocked() {
 // field (including body and paths) plus the ticket listing and bytes.
 // Cancellation checkpoints mirror the scans they replace.
 func validateCorpus(ctx context.Context, entry *corpusCacheEntry, commits []rawCommit, truncatedAt int, tickets []liveTicketFile) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	if entry.truncatedAt != truncatedAt || len(entry.commits) != len(commits) || len(entry.tickets) != len(tickets) {
 		return false
 	}
@@ -292,12 +357,25 @@ func cloneStrings(in []string) []string {
 	return out
 }
 
-func cloneRawCommits(in []rawCommit) []rawCommit {
+// snapshotRawCommits returns an owned copy of the acquired commits:
+// every string detached from caller/git backing and every paths slice
+// rebuilt once per commit, so records built over the snapshot share the
+// snapshot's slices instead of aliasing the caller's. Cancellation
+// checkpoints use the commit scan stride.
+func snapshotRawCommits(ctx context.Context, in []rawCommit) ([]rawCommit, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if in == nil {
-		return nil
+		return nil, nil
 	}
 	out := make([]rawCommit, len(in))
 	for i, c := range in {
+		if i%ctxCheckStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		out[i] = rawCommit{
 			hash:          strings.Clone(c.hash),
 			date:          strings.Clone(c.date),
@@ -308,90 +386,38 @@ func cloneRawCommits(in []rawCommit) []rawCommit {
 			paths:         cloneStrings(c.paths),
 		}
 	}
-	return out
+	return out, nil
 }
 
-func cloneLiveTicketFiles(in []liveTicketFile) []liveTicketFile {
-	if in == nil {
-		return nil
+// detachPageRecords clones the mutable slices of the records actually
+// returned in res so a caller can never mutate retained cache records (or
+// caller-owned slices on a bypassed miss) through them. A slice shared by
+// several returned records is cloned once and stays shared within the
+// page. slices.Clone preserves nil. Strings and Provenance pointers are
+// left alone: strings are immutable, and provenance is attached by the
+// caller only after Query returns.
+func detachPageRecords(res *Result) {
+	seen := map[stringSlice][]string{}
+	clone := func(in []string) []string {
+		if len(in) == 0 {
+			return slices.Clone(in)
+		}
+		id := sliceID(in)
+		if cp, ok := seen[id]; ok {
+			return cp
+		}
+		cp := slices.Clone(in)
+		seen[id] = cp
+		return cp
 	}
-	out := make([]liveTicketFile, len(in))
-	for i, t := range in {
-		out[i] = liveTicketFile{stem: strings.Clone(t.stem), status: strings.Clone(t.status), body: strings.Clone(t.body)}
-	}
-	return out
-}
-
-func cloneProvenance(p *wsprovenance.Provenance) *wsprovenance.Provenance {
-	if p == nil {
-		return nil
-	}
-	out := *p
-	out.Harness = strings.Clone(p.Harness)
-	out.Model = strings.Clone(p.Model)
-	out.Provider = strings.Clone(p.Provider)
-	out.Effort = strings.Clone(p.Effort)
-	out.Tier = strings.Clone(p.Tier)
-	out.Playbook = strings.Clone(p.Playbook)
-	out.WT = strings.Clone(p.WT)
-	out.ReplyID = strings.Clone(p.ReplyID)
-	out.Branch = strings.Clone(p.Branch)
-	out.Kind = strings.Clone(p.Kind)
-	out.CreatedAt = strings.Clone(p.CreatedAt)
-	return &out
-}
-
-// cloneRecordsDeep returns cache-owned records: every string cloned so a
-// record never retains a larger backing array (a git output buffer or a
-// ticket/commit body) than its own length.
-func cloneRecordsDeep(in []Record) []Record {
-	if in == nil {
-		return nil
-	}
-	out := make([]Record, len(in))
-	for i, r := range in {
-		out[i] = Record{
-			Provenance:    cloneProvenance(r.Provenance),
-			Kind:          strings.Clone(r.Kind),
-			Hash:          strings.Clone(r.Hash),
-			ParentCount:   r.ParentCount,
-			Stem:          strings.Clone(r.Stem),
-			Section:       strings.Clone(r.Section),
-			Status:        strings.Clone(r.Status),
-			Date:          strings.Clone(r.Date),
-			committerUnix: r.committerUnix,
-			Subject:       strings.Clone(r.Subject),
-			Text:          strings.Clone(r.Text),
-			Paths:         cloneStrings(r.Paths),
-			Stems:         cloneStrings(r.Stems),
-			OtherStems:    cloneStrings(r.OtherStems),
-			Score:         r.Score,
-			seq:           r.seq,
+	for i := range res.Threads {
+		for j := range res.Threads[i].Records {
+			rec := &res.Threads[i].Records[j]
+			rec.Paths = clone(rec.Paths)
+			rec.Stems = clone(rec.Stems)
+			rec.OtherStems = clone(rec.OtherStems)
 		}
 	}
-	return out
-}
-
-// detachRecords copies records for one hit so Result slices never alias the
-// cache-owned arrays. Strings are immutable and already cache-owned at
-// exact size, so only slice arrays (and the provenance pointer) detach.
-func detachRecords(in []Record) []Record {
-	if in == nil {
-		return nil
-	}
-	out := make([]Record, len(in))
-	for i, r := range in {
-		cp := r
-		cp.Paths = append([]string(nil), r.Paths...)
-		cp.Stems = append([]string(nil), r.Stems...)
-		cp.OtherStems = append([]string(nil), r.OtherStems...)
-		if r.Provenance != nil {
-			p := *r.Provenance
-			cp.Provenance = &p
-		}
-		out[i] = cp
-	}
-	return out
 }
 
 // --- accounted sizes (computed once at store; maintained incrementally) ---
@@ -438,16 +464,39 @@ func bm25Size(b bm25) int64 {
 	return n
 }
 
+func corpusKeySize(key corpusCacheKey) int64 {
+	return int64(len(key.root)+len(key.scanSince)+len(key.pathspecs)) + int64(unsafe.Sizeof(corpusCacheKey{}))
+}
+
+// corpusEntrySize is the exact accounted cost of a retained entry. Slice
+// fields shared by several records (a commit's or ticket's Paths/Stems)
+// are charged once via sliceID, matching the shared retention; scalar
+// strings are charged per record exactly as recordSize charges them.
 func corpusEntrySize(key corpusCacheKey, commits []rawCommit, tickets []liveTicketFile, records []Record, stats *bm25) int64 {
-	size := int64(len(key.root)+len(key.scanSince)+len(key.pathspecs)) + int64(unsafe.Sizeof(corpusCacheKey{}))
+	size := corpusKeySize(key)
 	for _, c := range commits {
 		size += rawCommitSize(c)
 	}
 	for _, t := range tickets {
 		size += liveTicketSize(t)
 	}
+	seen := map[stringSlice]bool{}
+	chargeSlice := func(in []string) int64 {
+		if len(in) == 0 {
+			return 0
+		}
+		id := sliceID(in)
+		if seen[id] {
+			return 0
+		}
+		seen[id] = true
+		return stringsSize(in)
+	}
 	for _, r := range records {
-		size += recordSize(r)
+		size += int64(unsafe.Sizeof(Record{})) +
+			int64(len(r.Kind)+len(r.Hash)+len(r.Stem)+len(r.Section)+len(r.Status)+len(r.Date)+len(r.Subject)+len(r.Text)) +
+			provenanceSize(r.Provenance) +
+			chargeSlice(r.Paths) + chargeSlice(r.Stems) + chargeSlice(r.OtherStems)
 	}
 	if stats != nil {
 		size += bm25Size(*stats)
