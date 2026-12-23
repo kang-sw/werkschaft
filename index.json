@@ -501,19 +501,6 @@
           "branch": "impl/develop/move-guy-dingy"
         }
       }
-    },
-    "261223-refactor-wswhiteboard-view-diff-and-revision-churn": {
-      "registered_at": "2026-12-23T08:14:44Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-23T10:15:06Z",
-        "impl": {
-          "branch": "impl/develop/usher-mumps-quote"
-        }
-      }
     }
   }
 }
