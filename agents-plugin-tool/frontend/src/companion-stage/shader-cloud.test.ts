@@ -42,9 +42,17 @@ test("the cloud stage keeps the shared sky contract and adds no uniforms or samp
   }
 });
 
-test("the sky above the peaks never samples the shared baked cirrus sheet", () => {
+test("the shared cirrus is drawn on the sky only, never into the haze over rock and cloud", () => {
+  assert.match(shared, /vec4 cloudLayerSample\(int i, float az, float el\)/);
+  assert.match(functionBody("highCirrus"), /cloudLayerSample\(0, atan\(rd\.x, rd\.z\), asin\(min\(rd\.y, 1\.0\)\)\)/);
+  assert.match(functionBody("highCirrus"), /if \(uCloudsEnabled < 0\.5 \|\| rd\.y <= 0\.0\) return behind;/);
+  const main = functionBody("main");
+  assert.equal(main.match(/\bhighCirrus\(/g)?.length, 1);
+  assert.match(main, /vec3 bg = highCirrus\(rd, sky\);/);
+  // `sky` doubles as the haze colour, so it must come from the cirrus-free gradient.
+  assert.match(main, /vec3 sky = clearSky\(/);
+  assert.doesNotMatch(functionBody("clearSky"), /cloudLayer|highCirrus/);
   assert.doesNotMatch(body, /\bsampleStageSky\w*\b|\buCloudLayer\w*\b/);
-  assert.match(functionBody("main"), /bg \+= wisps\(rd\) \* [^;]*\* \(1\.0 - gloom\);/, "wisps leave a stormy sky clean");
 });
 
 test("every loop has a small constant bound", () => {

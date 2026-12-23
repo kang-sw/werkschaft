@@ -157,7 +157,8 @@ vec3 crag(vec2 p, int oct, float fp){
   return r;
 }
 
-// The shared sky without its baked cirrus sheet: air, sun, moon and stars only.
+// The shared sky without its cirrus: this is also the colour the haze takes, and wisps
+// must not print through onto rock and cloud.
 vec3 clearSky(vec3 rd){
   vec3 d = normalize(vec3(rd.x, rd.y, -rd.z));
   vec3 c = cloudSkyGradient(d, clamp(dot(d, uSunDir), -1.0, 1.0)) + vec3(0.49, 0.63, 0.96) * uWeatherEnv.w;
@@ -165,18 +166,11 @@ vec3 clearSky(vec3 rd){
   c = mix(c, uGroundFog.rgb, clamp(fog * exp(-max(d.y, 0.0) * (4.0 - 3.0 * fog)), 0.0, 1.0));
   return max(c, vec3(0.0)) * max(uSkyTint.w, 0.25);
 }
-// A few gossamer ice wisps high up. A broad mask leaves most of the sky empty; inside
-// it, fibres follow a slowly turning flow, so no two tails run parallel for long.
-float wisps(vec3 rd){
-  vec2 p = rd.xy / rd.z * 2.6 + vec2(uTime * 0.0011, 0.0);
-  float veil = ss(0.58, 0.92, vn(p * vec2(0.85, 1.15) + vec2(2.3, 5.1)));
-  if (veil < 0.004) return 0.0;
-  vec3 w = vnd(p * 0.75 + vec2(8.2, 3.4));
-  float turn = 0.45 + 1.5 * (w.x - 0.5);
-  vec2 u = p + w.yz * 0.42;
-  u = vec2(u.x + turn * u.y, u.y - turn * u.x) * inversesqrt(1.0 + turn * turn);
-  float tail = 1.0 - abs(2.0 * vn(u * vec2(0.8, 1.8) + 3.0) - 1.0), silk = vn(u * vec2(1.8, 9.0) + w.yz * 1.5);
-  return veil * tail * tail * tail * (0.50 + 0.50 * silk) * ss(0.30, 0.46, rd.y);
+// The shared high cirrus, drawn over whatever sky lies behind it.
+vec3 highCirrus(vec3 rd, vec3 behind){
+  if (uCloudsEnabled < 0.5 || rd.y <= 0.0) return behind;
+  vec4 ice = cloudLayerSample(0, atan(rd.x, rd.z), asin(min(rd.y, 1.0)));
+  return ice.rgb * max(uSkyTint.w, 0.25) + ice.a * behind;
 }
 
 vec3 cloudLight(vec3 key, float direct, float ao){
@@ -199,8 +193,7 @@ void main(){
   // above the haze a low sun still lights the whole vault: peach low down, mauve overhead
   float rise = max(rd.y, 0.0);
   vec3 sky = clearSky(vec3(rd.x, rise, rd.z)) + lowSun * mix(vec3(0.26, 0.130, 0.080), vec3(0.078, 0.072, 0.132), ss(0.0, 0.55, rise));
-  vec3 bg = sky;
-  if (rd.y > 0.30 && gloom < 0.9) bg += wisps(rd) * (key * 0.09 + uAmb * 0.07 + vec3(0.17, 0.090, 0.030) * lowSun) * (1.0 - gloom);
+  vec3 bg = highCirrus(rd, sky);
 
   if (lowSun > 0.01) {
     float sdot = max(dot(rd, sun), 0.0);

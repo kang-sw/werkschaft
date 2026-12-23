@@ -45,32 +45,6 @@ export function buildFlowerMesh() {
   return { verts: new Float32Array(verts), idx: new Uint16Array(idx), triCount: petals * 2 };
 }
 
-// Indexed 3D skyscraper box with flat per-face normals (CCW in +Z-forward window space): 20 verts, 10 triangles
-export function buildBoxMesh() {
-  var faces = [
-    // -Z camera-facing front
-    { n: [0, 0, -1], p: [[-0.5, 0, -0.5], [0.5, 0, -0.5], [0.5, 1, -0.5], [-0.5, 1, -0.5]] },
-    // +Z back
-    { n: [0, 0, 1], p: [[0.5, 0, 0.5], [-0.5, 0, 0.5], [-0.5, 1, 0.5], [0.5, 1, 0.5]] },
-    // -X left face (visible on right-side blocks x > 0)
-    { n: [-1, 0, 0], p: [[-0.5, 0, 0.5], [-0.5, 0, -0.5], [-0.5, 1, -0.5], [-0.5, 1, 0.5]] },
-    // +X right face (visible on left-side blocks x < 0)
-    { n: [1, 0, 0], p: [[0.5, 0, -0.5], [0.5, 0, 0.5], [0.5, 1, 0.5], [0.5, 1, -0.5]] },
-    // +Y roof
-    { n: [0, 1, 0], p: [[-0.5, 1, -0.5], [0.5, 1, -0.5], [0.5, 1, 0.5], [-0.5, 1, 0.5]] }
-  ];
-  var data: number[] = [];
-  var idx: number[] = [];
-  for (var i = 0; i < faces.length; i++) {
-    var f = faces[i]!, b = i * 4;
-    for (var k = 0; k < 4; k++) {
-      data.push(...f.p[k]!, ...f.n);
-    }
-    idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
-  }
-  return { data: new Float32Array(data), idx: new Uint16Array(idx), triCount: 10 };
-}
-
 // ==========================================================================
 // Instance Data Generators (called once at init)
 // ==========================================================================
@@ -220,99 +194,6 @@ export function generateMeadowInstances() {
   return {
     grassN: GRASS_N, gPos: gPos, gVar: gVar, flowerN: FLOWER_N, fPos: fPos, fVar: fVar, moteN: MOTE_N, mPos: mPos, mVar: mVar,
     treeN: pos.length / 4, tPos: new Float32Array(pos), tVar: new Float32Array(vari)
-  };
-}
-
-export function generateCityInstances() {
-  var rnd = mulberry32(2611302);
-  var bPos: number[] = [];
-  var bDims: number[] = [];
-  var lPos: number[] = [];
-  var lVar: number[] = [];
-
-  function addBox(x: number, baseY: number, z: number, h: number, w: number, d: number, seed: number, style: number) {
-    bPos.push(x, baseY, z, h);
-    bDims.push(w, d, seed, style);
-  }
-
-  // Sweeping panoramic metropolis along a wide river/boulevard vista (|x| >= 7.8):
-  // near blocks stay low/mid-rise so the dramatic stepped skyscraper skyline, crowns & spires frame the sky!
-  for (var row = 0; row < 26; row++) {
-    var zBase = 13.0 + row * 4.8;
-    var maxCols = row < 4 ? 3 : row < 12 ? 6 : 8;
-    for (var side = -1; side <= 1; side += 2) {
-      for (var col = 0; col < maxCols; col++) {
-        if (row < 2 && col === 0 && rnd() < 0.45) continue;
-        var x = side * (8.4 + col * 4.5 + (rnd() - 0.5) * 0.8);
-        var z = zBase + (rnd() - 0.5) * 1.2;
-        var w = 2.5 + rnd() * 1.9;
-        var d = 2.5 + rnd() * 1.9;
-        // Graded skyline amphitheater: low near foreground (4..9), soaring landmark skyscrapers mid/far (12..30)
-        var nearCap = Math.min(1.0, (row + 0.6) / 4.2);
-        var midPeak = Math.exp(-Math.pow((row - 7.5) / 6.0, 2));
-        var colPeak = Math.exp(-Math.pow((col - 1.1) / 3.0, 2));
-        var h = (3.8 + rnd() * 6.5 + (midPeak * 15.0 + colPeak * 9.0) * (0.40 + 0.78 * rnd())) * (0.45 + 0.55 * nearCap);
-        if (row <= 1) h = Math.min(h, 8.2);
-        var seed = rnd();
-        var style = h > 15.5 ? 2.2 : rnd() < 0.58 ? 0.4 : 1.4;
-        addBox(x, 0.0, z, h, w, d, seed, style);
-
-        // Stepped architectural setback + rooftop crown spire + blinking aviation beacon
-        if (h > 11.5 && rnd() < 0.75) {
-          var sh = 1.6 + rnd() * 3.8;
-          var sw = w * (0.55 + rnd() * 0.18);
-          var sd = d * (0.55 + rnd() * 0.18);
-          addBox(x, h, z, sh, sw, sd, seed + 0.17, style);
-          var topY = h + sh;
-          if (topY > 14.5 && rnd() < 0.72) {
-            var spireH = 2.4 + rnd() * 4.8;
-            addBox(x, topY, z, spireH, 0.16, 0.16, seed, 3.0);
-            lPos.push(x, topY + spireH + 0.14, z, 0.28);
-            lVar.push(0.0, 0.0, rnd(), rnd());
-          } else if (topY > 13.0 && rnd() < 0.40) {
-            lPos.push(x + sw * 0.42, topY + 0.18, z - sd * 0.42, 0.20);
-            lVar.push(0.0, 0.0, rnd(), rnd());
-          }
-        }
-      }
-    }
-  }
-
-  // Iconic distant skyline across the central river horizon (z = 78..138) so the center vista has majestic landmark towers
-  for (var k = 0; k < 28; k++) {
-    var xd = (k - 13.5) * 3.8 + (rnd() - 0.5) * 1.4;
-    var zd = 82.0 + rnd() * 46.0;
-    var centerPeak = Math.exp(-Math.pow(xd / 16.0, 2));
-    var hd = 9.0 + rnd() * 14.0 + centerPeak * (10.0 + rnd() * 14.0);
-    var wd = 2.8 + rnd() * 2.2;
-    var sd2 = rnd();
-    var st2 = hd > 20.0 ? 2.2 : rnd() < 0.5 ? 0.5 : 1.4;
-    addBox(xd, 0.0, zd, hd, wd, wd, sd2, st2);
-    if (hd > 18.0 && rnd() < 0.65) {
-      var spH = 3.0 + rnd() * 6.0;
-      addBox(xd, hd, zd, spH, 0.20, 0.20, sd2, 3.0);
-      lPos.push(xd, hd + spH + 0.16, zd, 0.32);
-      lVar.push(0.0, 0.0, rnd(), rnd());
-    }
-  }
-
-  // Moving avenue traffic light streaks along riverside avenues (headlights oncoming + taillights receding)
-  var lanes = [-6.2, -5.8, 5.8, 6.2, -10.6, 10.6];
-  for (var t = 0; t < 180; t++) {
-    var laneIdx = t % lanes.length;
-    var lx = lanes[laneIdx]! + (rnd() - 0.5) * 0.14;
-    var isHead = (laneIdx % 2 === 0);
-    lPos.push(lx, 0.28, 10.0, 0.18 + rnd() * 0.08);
-    lVar.push(isHead ? 1.0 : 2.0, 6.0 + rnd() * 7.0, rnd(), 105.0);
-  }
-
-  return {
-    bldgN: bPos.length / 4,
-    bPos: new Float32Array(bPos),
-    bDims: new Float32Array(bDims),
-    lightN: lPos.length / 4,
-    lPos: new Float32Array(lPos),
-    lVar: new Float32Array(lVar)
   };
 }
 
