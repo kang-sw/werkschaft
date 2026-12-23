@@ -479,6 +479,9 @@
     "261224-bug-macos-launchd-qos-cutover-ancestry": {
       "registered_at": "2026-12-23T18:42:09Z"
     },
+    "261224-refactor-split-dashboard-settings-assets": {
+      "registered_at": "2026-12-23T19:47:13Z"
+    },
     "261224-refactor-split-desktop-runtime-manager": {
       "registered_at": "2026-12-23T19:38:38Z"
     },
