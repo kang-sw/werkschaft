@@ -43,20 +43,71 @@ async function closeFixture(page, plans, forward = false) {
   return calls;
 }
 
+const INACTIVE_STATES = new Set(['idle', 'parked', 'archived', 'handed_off', 'closed']);
+
+async function readRows(section) {
+  return section.locator('li[data-rid]').evaluateAll(rows => rows.map(row => ({
+    id: row.dataset.rid,
+    title: row.getAttribute('title'),
+    label: row.querySelector('bdi')?.textContent ?? null,
+    rid: row.querySelector('code.rail-close-rid')?.textContent ?? null,
+    state: row.querySelector('.rail-close-chip')?.textContent ?? null,
+  })));
+}
+
+async function expectedRows(frame, nodes, showID) {
+  return frame.evaluate(({ nodes, showID }) => nodes.map(n => {
+    const key = 'js.rail.close.state.' + n.state;
+    const translated = wsT(key);
+    return {
+      id: n.id,
+      title: n.id,
+      label: n.label,
+      rid: showID ? n.id : null,
+      state: translated === key ? n.state : translated,
+    };
+  }), { nodes, showID });
+}
+
 async function preview(frame, { target, affected = [], excluded = [] }) {
   const dialog = frame.locator('dialog.ws-confirm');
   await dialog.locator('.rail-close').waitFor();
   assert.ok(await dialog.evaluate(el => el.matches(':modal')));
   assert.equal(await dialog.locator('.danger').textContent(), await frame.evaluate(() => wsT('js.rail.close.accept')));
-  assert.equal(await dialog.locator('.rdnote').textContent(), await frame.evaluate(() => wsT('js.rail.close.effects')));
-  for (const [group, nodes] of Object.entries({ target: [target], affected, excluded })) {
-    const items = dialog.locator('[data-group="' + group + '"] li[data-rid]');
-    const actual = await items.evaluateAll(rows => rows.map(row => [
-      row.dataset.rid, ...[...row.children].map(el => el.innerText),
-    ]));
-    const expected = await frame.evaluate(nodes => nodes.map(n =>
-      [n.id, n.label, n.id, wsT('js.rail.close.state.' + n.state)]), nodes);
-    assert.deepEqual(actual, expected, group + ' in cascade order');
+  assert.equal(await dialog.locator('.rail-close-notice').textContent(), await frame.evaluate(() => wsT('js.rail.close.effects')));
+
+  assert.deepEqual(
+    await readRows(dialog.locator('[data-group="target"]')),
+    await expectedRows(frame, [target], false),
+    'target row',
+  );
+
+  if (!affected.length) {
+    assert.equal(await dialog.locator('[data-group="affected"]').count(), 0);
+  } else {
+    const sec = dialog.locator('[data-group="affected"]');
+    const active = affected.filter(n => !INACTIVE_STATES.has(n.state));
+    const hasInactive = active.length < affected.length;
+    assert.deepEqual(await readRows(sec), await expectedRows(frame, active, false), 'affected collapsed rows');
+    const disc = sec.locator('.rail-close-disc');
+    assert.equal(await disc.count(), hasInactive ? 1 : 0);
+    if (hasInactive) {
+      await disc.click();
+      assert.deepEqual(await readRows(sec), await expectedRows(frame, affected, true), 'affected expanded cascade order');
+      await disc.click();
+    }
+  }
+
+  if (!excluded.length) {
+    assert.equal(await dialog.locator('[data-group="excluded"]').count(), 0);
+  } else {
+    const sec = dialog.locator('[data-group="excluded"]');
+    assert.deepEqual(await readRows(sec), [], 'excluded starts collapsed');
+    const disc = sec.locator('.rail-close-disc');
+    assert.equal(await disc.count(), 1);
+    await disc.click();
+    assert.deepEqual(await readRows(sec), await expectedRows(frame, excluded, true), 'excluded expanded rows');
+    await disc.click();
   }
   return dialog;
 }
