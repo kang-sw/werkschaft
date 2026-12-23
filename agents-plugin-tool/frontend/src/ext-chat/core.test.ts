@@ -557,7 +557,8 @@ test('detail mode follows actual drawer width and switches exactly at 1100px',as
   drawer.resize(1100);assert.equal(drawer.root.dataset.detailMode,'split');assert.equal(drawer.root.dataset.width,'1100');
   assert.equal(settles,1,'growing into split mode uncovers and re-settles the room');
   drawer.resize(1180);assert.equal(settles,1);
-  const css=await readFile(new URL('../../../internal/wsdashboard/assets/ext-chat-drawer.css',import.meta.url),'utf8');
+  const css=(await Promise.all(['ext-chat-drawer.css','ext-chat-drawer-mail.css','ext-chat-drawer-threads.css']
+    .map(name=>readFile(new URL(`../../../internal/wsdashboard/assets/${name}`,import.meta.url),'utf8')))).join('');
   assert(css.includes('.ec-sheet[data-detail-mode=split] .ec-detail'));
 });
 

@@ -188,7 +188,7 @@ test('Bundle A Item 1: live dashboard overlays remove backdrop-filter except the
 });
 
 test('Bundle A Item 2: popover open/close pauses decorative animation owners', () => {
-  const baseCss = readAsset('dashboard.css');
+  const baseCss = ['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css'].map(readAsset).join('');
   const convCss = readAsset('dashboard-composer.css');
   const railCss = readAssetSource('wsdashboard', 'dashboard-rail.css');
 

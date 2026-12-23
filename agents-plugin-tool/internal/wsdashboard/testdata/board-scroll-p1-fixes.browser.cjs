@@ -29,6 +29,8 @@ function buildFixtureHtml(opts = {}) {
     readAsset(WSW, 'page-stream.css'),
     readAsset(WSW, 'page-sticky.css'),
     readAsset(WSD, 'dashboard.css'),
+    readAsset(WSD, 'dashboard-status.css'),
+    readAsset(WSD, 'dashboard-user-alert.css'),
     readAsset(WSD, 'dashboard-layout.css'),
     readAsset(WSD, 'dashboard-board.css'),
   ].join('\n');

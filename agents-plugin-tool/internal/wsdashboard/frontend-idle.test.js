@@ -8,6 +8,11 @@ const { readAssetSource } = require('./testdata/asset-source.cjs');
 const dashboard = path.join(__dirname, 'assets');
 const whiteboard = path.join(__dirname, '../wswhiteboard/assets');
 function read(dir, file) { return fs.readFileSync(path.join(dir, file), 'utf8'); }
+function readDashboardCoreCss() {
+  return ['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css']
+    .map(file => read(dashboard, file))
+    .join('');
+}
 function readRailCss() {
   return ['dashboard-rail.css', 'dashboard-rail-overlays.css', 'dashboard-rail-popovers.css', 'dashboard-rail-leads.css', 'dashboard-gallery.css']
     .map(file => read(dashboard, file))
@@ -76,7 +81,7 @@ test('dashboard tick interval stops and restarts across visibility changes', () 
 });
 
 test('idle CSS bounds animation rates and contains without paint or size containment', () => {
-  const base = read(dashboard, 'dashboard.css');
+  const base = readDashboardCoreCss();
   const rail = readRailCss();
   const conversation = readConversationCss();
   const layout = read(dashboard, 'dashboard-layout.css');
@@ -102,7 +107,7 @@ test('idle CSS bounds animation rates and contains without paint or size contain
 
 test('SVG perimeter chase uses stepped compositor transforms and freezes descendants visibly', () => {
   const motion = read(dashboard, 'dashboard-motion.css') + read(whiteboard, 'page.css');
-  const all = read(dashboard, 'dashboard.css') + readConversationCss() + read(dashboard, 'dashboard-exec-hud.css') + readRailCss();
+  const all = readDashboardCoreCss() + readConversationCss() + read(dashboard, 'dashboard-exec-hud.css') + readRailCss();
   assert.doesNotMatch(all, /@keyframes (?:hbspin|hud-spin|xh-spin|hud-hold-breathe|hud-perm-pulse|sbn-breathe-soft)\b/);
   assert.doesNotMatch(all, /@property --d-hud-ring-(?:arc|tip)/);
   assert.match(motion, /@keyframes ws-ring-chase\s*\{\s*to\s*\{\s*transform: rotate\(360deg\);/);
@@ -139,7 +144,7 @@ test('continuous motion stays off the main thread: hidden subtrees pause and no 
 });
 
 test('HUD node animations pause when hidden and disable under reduced motion', () => {
-  const base = read(dashboard, 'dashboard.css');
+  const base = readDashboardCoreCss();
   const conversation = readConversationCss();
   const motion = read(dashboard, 'dashboard-motion.css') + read(whiteboard, 'page.css');
   assert.match(motion, /@media \(prefers-reduced-motion: reduce\)[\s\S]*animation-play-state: paused !important/);

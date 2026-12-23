@@ -19,6 +19,8 @@ func readDashboardSource(read func(string) ([]byte, error), name string) ([]byte
 		files = dashboardScriptFiles
 	case "dashboard.css":
 		files = dashboardStyleFiles
+	case "ext-chat-drawer.css":
+		files = extChatDrawerStyleFiles
 	case "tracker.css":
 		files = trackerStyleFiles
 	case "tracker.js":

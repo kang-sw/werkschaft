@@ -16,7 +16,7 @@ test('popover settings refreshes controls without layout and measures before mut
   assert.ok(open.indexOf('getBoundingClientRect()') < open.indexOf('railPopClose(false)'));
   assert.match(open, /wsReadPhase/);
   assert.doesNotMatch(fn(src, 'railPopRootState'), /root\.classList/);
-  for (const file of ['dashboard.css', 'dashboard-home-rail.css', 'dashboard-rail.css', 'dashboard-composer.css']) {
+  for (const file of ['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css', 'dashboard-home-rail.css', 'dashboard-rail.css', 'dashboard-composer.css']) {
     assert.doesNotMatch(asset(file), /rpop-open/);
   }
 });

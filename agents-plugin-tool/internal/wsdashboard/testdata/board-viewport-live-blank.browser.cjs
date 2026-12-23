@@ -50,7 +50,7 @@ function topicsMarkup(heights, prefix) {
 function fixtureHtml(heights, prefix = 'topic') {
   const css = ['page.css', 'page-items.css', 'page-panels.css', 'page-stream.css', 'page-sticky.css']
     .map(f => read(WSW, f))
-    .concat(['dashboard.css', 'dashboard-layout.css', 'dashboard-board.css'].map(f => read(WSD, f)))
+    .concat(['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css', 'dashboard-layout.css', 'dashboard-board.css'].map(f => read(WSD, f)))
     .join('\n');
   return `<!doctype html><html data-mode="live" data-theme="light"><head><meta charset="utf-8"><style>
 ${css}

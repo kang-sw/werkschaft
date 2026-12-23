@@ -62,7 +62,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   const files = { '/': html, '/voice.css': read('dashboard-voice.css'),
-    '/dashboard.css': read('dashboard.css'), '/meeting.js': read('dashboard-voice-meeting.js'), '/chunker.js': read('generated/voice-chunker-classic.mjs'), '/fixture.js': fixture,
+    '/dashboard.css': ['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css'].map(read).join(''), '/meeting.js': read('dashboard-voice-meeting.js'), '/chunker.js': read('generated/voice-chunker-classic.mjs'), '/fixture.js': fixture,
     '/page.css': fs.readFileSync(path.join(root, 'internal/wswhiteboard/assets/page.css'), 'utf8') };
   if (!(url in files)) { res.statusCode = 404; res.end(); return; }
   res.setHeader('Content-Type', url.endsWith('.css') ? 'text/css' : url.endsWith('.js') ? 'text/javascript' : 'text/html');

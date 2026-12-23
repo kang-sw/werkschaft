@@ -13,7 +13,12 @@ test("Option B mounted alert DOM, layout, interaction and OS forwarding", {
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
-    const css = ["../../../internal/wswhiteboard/assets/page.css", "../../../internal/wsdashboard/assets/dashboard.css"]
+    const css = [
+      "../../../internal/wswhiteboard/assets/page.css",
+      "../../../internal/wsdashboard/assets/dashboard.css",
+      "../../../internal/wsdashboard/assets/dashboard-status.css",
+      "../../../internal/wsdashboard/assets/dashboard-user-alert.css",
+    ]
       .map(path => readFileSync(new URL(path, import.meta.url), "utf8")).join("\n");
     const bundle = readFileSync(new URL("../../../internal/wsdashboard/assets/generated/user-alert.mjs", import.meta.url), "utf8");
     await page.setContent('<html lang="ko"><head><style>' + css + '</style></head><body></body></html>');

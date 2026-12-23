@@ -22,7 +22,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		// Active live file tracking cue on a preview card; removed when tracking stops.
 		"wsdashboard/assets/dashboard-preview-track.css|.pv-refresh-btn[data-tracking=\"true\"] .pv-refresh-dot": "ws-wave8",
 		// Owner-approved active alarm attention cue; removed on dismissal.
-		"wsdashboard/assets/dashboard.css|.d-ualert-alarm .d-ualert-badge::before":                                                                    "d-ualert-pulse",
+		"wsdashboard/assets/dashboard-user-alert.css|.d-ualert-alarm .d-ualert-badge::before":                                                        "d-ualert-pulse",
 		"wswhiteboard/assets/page-bpc.css|.bpc-voice-pill[data-state=\"transcribing\"] .bpc-vdot, .bpc-voice-pill[data-state=\"refining\"] .bpc-vdot": "ws-step-rot",
 		"wswhiteboard/assets/page-bpc.css|.bpc-mic[data-state=\"transcribing\"]::after, .bpc-mic[data-state=\"refining\"]::after":                     "ws-step-rot",
 		"wsdashboard/assets/dashboard-gitpage.css|.gp-page .wtsize.gp-wt-scan::before":                                                                "ws-step-rot",
@@ -75,7 +75,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wsdashboard/assets/dashboard-harness-selector.css|.lmenu-hero .lmenu-model-reload:disabled .i":                             "ws-step-rot",
 		"wsdashboard/assets/dashboard-workpanel.css|.wp-act-btn:disabled .wp-ic":                                                    "ws-step-rot",
 		"wsdashboard/assets/dashboard-workpanel.css|:is(#bgal, #conv-right-group) .gal-dot.sys[data-sys=\"workpanel\"].wait::after": "ws-perm-blink",
-		"wsdashboard/assets/dashboard.css|.pulse":                                                                                   "ws-step-rot",
+		"wsdashboard/assets/dashboard-status.css|.pulse":                                                                            "ws-step-rot",
 		"wsdashboard/assets/login-gate.css|.lg-spin":                                                                                "lg-spin",
 		"wsdashboard/assets/tracker.css|.tk .tk-job-spin":                                                                           "ws-step-rot",
 		"wswhiteboard/assets/page-bpc.css|.bpc-mic[data-state=\"recording\"]::after":                                                "ws-eq8",
@@ -125,6 +125,18 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		wsViewParts = append(wsViewParts, sheets[path])
 	}
 	wsViewCSS := strings.Join(wsViewParts, "\n")
+	dashboardCorePaths := []string{
+		"wsdashboard/assets/dashboard.css",
+		"wsdashboard/assets/dashboard-status.css",
+		"wsdashboard/assets/dashboard-user-alert.css",
+	}
+	dashboardCoreSet := map[string]bool{}
+	dashboardCoreParts := make([]string, 0, len(dashboardCorePaths))
+	for _, path := range dashboardCorePaths {
+		dashboardCoreSet[path] = true
+		dashboardCoreParts = append(dashboardCoreParts, sheets[path])
+	}
+	dashboardCoreCSS := strings.Join(dashboardCoreParts, "\n")
 	for path, css := range sheets {
 		if err := checkRetiredMotionCSS(css); err != nil {
 			t.Errorf("%s: %v", path, err)
@@ -148,6 +160,8 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 			guardCSS := css
 			if strings.HasPrefix(path, "wswhiteboard/assets/ws-view") {
 				guardCSS = wsViewCSS
+			} else if dashboardCoreSet[path] {
+				guardCSS = dashboardCoreCSS
 			}
 			if err := checkMotionCSSGuards(guardCSS, central, rule.selector); err != nil {
 				t.Errorf("%s: %v", key, err)
@@ -157,7 +171,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 	for key := range allowed {
 		t.Errorf("stale infinite animation allowance: %s", key)
 	}
-	for _, path := range []string{"wsdashboard/assets/dashboard.css", "wswhiteboard/assets/page-stream.css", "wsdashboard/assets/login-gate.css", "wsdashboard/assets/dashboard-companion-rig-studio.css"} {
+	for _, path := range []string{"wsdashboard/assets/dashboard-user-alert.css", "wswhiteboard/assets/page-stream.css", "wsdashboard/assets/login-gate.css", "wsdashboard/assets/dashboard-companion-rig-studio.css"} {
 		css := sheets[path]
 		for _, guard := range []string{":is([hidden], [hidden] *)", ":is([hidden], [hidden] *)::before", ":is([hidden], [hidden] *)::after { animation: none !important; }"} {
 			if !strings.Contains(css, guard) {
@@ -381,7 +395,7 @@ func TestCSSInfiniteAnimationBudgetRejectsRegressions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			allowed := map[string]string{
 				// Owner-approved active alarm attention cue; removed on dismissal.
-				"wsdashboard/assets/dashboard.css|.d-ualert-alarm .d-ualert-badge::before": "d-ualert-pulse"}
+				"wsdashboard/assets/dashboard-user-alert.css|.d-ualert-alarm .d-ualert-badge::before": "d-ualert-pulse"}
 			if tc.allowed != "" {
 				allowed[tc.selector] = tc.allowed
 			}

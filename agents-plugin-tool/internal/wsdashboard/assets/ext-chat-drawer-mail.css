@@ -1,0 +1,205 @@
+/* Mail. The view measures itself and sets data-bp and data-row-density on the shell. The shell is
+   also a container for the few rules a very narrow card needs. Nothing here reads the viewport. */
+.em-shell{--em-dock-h:40px;--em-notice-h:0px;--em-well:var(--ec-well);--em-hover:color-mix(in srgb,var(--wb-card) 50%,var(--wb-muted));--em-open:color-mix(in srgb,var(--wb-primary) 7%,var(--wb-card));--em-open-hover:color-mix(in srgb,var(--wb-primary) 11%,var(--wb-card));--em-pick:color-mix(in srgb,var(--wb-primary) 13%,var(--wb-card));--em-accent-ink:color-mix(in srgb,var(--wb-primary) 28%,var(--wb-fg));--em-warn-ink:color-mix(in srgb,var(--wb-warn) 40%,var(--wb-fg));--em-shade:rgb(0 0 0/.5);--em-cols:22px 20px 20px 18px 136px minmax(0,1fr) 104px 60px;--em-gap:6px;position:relative;isolation:isolate;display:flex;flex-direction:column;flex:1 1 0;width:100%;min-width:0;min-height:0;overflow:hidden;border-radius:10px;container:em-mail/inline-size}
+:root[data-theme="light"] .em-shell{--em-shade:rgb(0 0 0/.16)}
+.em-shell[data-row-density=medium]{--em-cols:22px 20px 18px 16px 120px minmax(0,1fr) 92px;--em-gap:5px}
+.em-shell[data-row-density=compact]{--em-cols:20px 18px 104px minmax(0,1fr) 68px}
+.em-shell[hidden],.em-shell [hidden]{display:none!important}
+.em-num,.em-shell time{font-variant-numeric:tabular-nums}
+.em-shell .ec-icon{width:15px;height:15px;stroke-width:1.75}
+:where(.em-shell) button{border:0;background:transparent;cursor:pointer}
+.em-shell button:disabled{cursor:default}
+.em-shell :is(button,summary,a):focus-visible{outline:1.5px solid color-mix(in srgb,var(--wb-primary) 65%,transparent);outline-offset:-1px}
+.em-shell input[type=checkbox]{width:14px;height:14px;margin:0;padding:0;flex-shrink:0;cursor:pointer}
+.em-shell input[type=checkbox]:disabled{cursor:default}
+
+/* Mail controls */
+.em-shell .ec-button{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:26px;padding:0 9px;border-radius:7px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.em-shell .ec-button:hover:not(:disabled){background:color-mix(in srgb,var(--wb-fg) 14%,var(--wb-muted))}
+.em-shell .ec-button.primary,.em-shell .ec-button.primary:hover:not(:disabled){background:var(--wb-primary);color:var(--wb-primary-fg);font-weight:700}
+.em-shell .ec-button.primary:hover:not(:disabled){filter:brightness(1.07)}
+.em-shell .ec-button.danger{background:transparent;color:var(--wb-fail)}
+.em-shell .ec-button.danger:hover:not(:disabled){background:color-mix(in srgb,var(--wb-fail) 16%,transparent)}
+.em-ibtn{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:26px;height:26px;padding:0;border-radius:7px;color:var(--wb-muted-fg)}
+.em-ibtn:hover{background:var(--wb-muted);color:var(--wb-fg)}
+.em-ibtn.active{background:var(--wb-now);color:var(--wb-on-now)}
+.em-ibtn:disabled{opacity:.38;pointer-events:none}
+.em-tb-btn{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 8px;border-radius:6px;color:var(--wb-fg);font-size:12px;font-weight:500;white-space:nowrap;cursor:pointer;list-style:none}
+.em-tb-btn::-webkit-details-marker{display:none}
+.em-tb-btn:hover,.em-menu[open]>.em-tb-btn{background:var(--em-hover)}
+.em-tb-btn.danger:hover{background:color-mix(in srgb,var(--wb-fail) 16%,transparent);color:var(--wb-fail)}
+.em-tb-btn:disabled,.em-tb-btn[aria-disabled=true]{opacity:.38;pointer-events:none}
+.em-tb-btn .ec-icon{width:13px;height:13px}
+.em-shell[data-bp=compact] .em-tb-btn{padding:0 6px;font-size:11.5px}
+.em-link-btn{padding:3px 7px;border-radius:6px;color:var(--wb-muted-fg);font-size:11.5px;font-weight:600;white-space:nowrap}
+.em-link-btn:hover{background:var(--em-hover);color:var(--wb-fg)}
+.em-mini-chip{display:inline-flex;align-items:center;flex-shrink:0;gap:3px;height:17px;padding:0 6px;border-radius:5px;background:var(--wb-muted);color:var(--wb-muted-fg);font-size:10px;font-weight:600;white-space:nowrap}
+.em-mini-chip .ec-icon{width:11px;height:11px}
+.em-mini-chip.em-ai-excluded{background:var(--wb-policy);color:var(--wb-on-policy)}
+.em-shell input.em-star-input{appearance:none;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:5px;background:transparent;color:var(--wb-muted-fg);font-size:14px;line-height:1}
+.em-star-input::before{content:'☆'}.em-star-input:checked::before{content:'★'}
+.em-shell input.em-star-input:hover:not(:disabled){background:var(--wb-wash)}
+.em-shell input.em-star-input:is(:checked,:hover:not(:disabled)){color:var(--wb-warn)}
+.em-star-input:disabled:not(:checked){opacity:.38}
+/* The whole pill is the checkbox. Its colour and text tell the state. */
+.em-ai-status-pill,.em-ai-perm{position:relative;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;font-weight:700;white-space:nowrap;cursor:pointer}
+.em-shell input[type=checkbox].em-ai-perm-input{appearance:none;position:absolute;inset:0;width:100%;height:100%;opacity:0}
+:is(.em-ai-status-pill,.em-ai-perm):focus-within:has(:focus-visible){outline:1.5px solid var(--wb-primary)}
+
+/* Menus open under their button. They are placed against the whole mail column, so they turn to
+   the other side, or centre, before an edge can cut them off. */
+.em-menu{position:relative}
+.em-popover{position:absolute;top:100%;left:0;z-index:30;width:max-content;min-width:min(210px,100%);max-width:320px;margin:4px 0;padding:6px;overflow:auto;border-radius:10px;background:var(--wb-card);color:var(--wb-fg);box-shadow:inset 0 0 0 1px var(--wb-line),var(--wb-shadow-hi)}
+@supports (position-area:block-end) and (anchor-scope:--em-menu){
+.em-menu{position:static;anchor-scope:--em-menu}.em-menu>summary{anchor-name:--em-menu}
+.em-popover{inset:auto;max-width:min(320px,100%);max-height:calc(100% - 12px);position-anchor:--em-menu;position-area:block-end span-inline-end;position-try-fallbacks:block-end span-inline-start,block-end span-all}
+}
+.em-pop-item{display:flex;align-items:center;width:100%;padding:7px 9px;border-radius:7px;font-size:12.5px;text-align:start;overflow-wrap:anywhere}
+.em-pop-item:hover{background:var(--wb-muted)}
+.em-popover>.ec-empty{margin:0;padding:12px 8px;font-size:12px}
+.em-pop-form{display:flex;flex-direction:column;gap:8px;padding:6px 8px}
+.em-pop-form .ec-field{flex-direction:column;align-items:stretch;gap:3px;margin:0;font-size:11.5px}
+.em-pop-form .ec-field>:is(input,select){flex:none;width:100%;height:28px;padding:0 8px;background:var(--em-well);font-size:12px}
+.em-pop-check{display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer}
+.em-pop-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;padding-top:4px}
+
+/* Mail body: the folder sidebar is a column in a wide card and a drawer in any other. */
+.em-mail-body{position:relative;display:flex;flex:1 1 0;gap:8px;min-width:0;min-height:0;overflow:hidden}
+.em-sidebar-scrim{display:none;position:absolute;inset:0;z-index:35;background:rgb(0 0 0/.45)}.em-sidebar-scrim.open{display:block}
+.em-mail-sidebar{display:flex;flex-direction:column;flex-shrink:0;width:214px;min-height:0;padding:10px 8px;overflow:hidden;border-radius:10px;background:var(--wb-card);box-shadow:var(--wb-shadow)}
+.em-shell:not([data-bp=wide]) .em-mail-sidebar{position:absolute;inset:0 auto 0 0;z-index:40;width:min(244px,100% - 36px);box-shadow:inset 0 0 0 1px var(--wb-line),var(--wb-shadow-hi)}
+.em-shell .em-mail-sidebar:is(.collapsed,.drawer-closed){display:none}
+.em-compose-cta-row{display:flex;flex-wrap:wrap;flex-shrink:0;gap:6px;margin-bottom:10px}
+.em-compose-cta-row>.ec-button{flex:1 1 auto;min-height:32px;border-radius:8px;font-size:12px}
+.em-sidebar-scroll{display:flex;flex-direction:column;flex:1;gap:2px;min-height:0;overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin}
+.em-sb-section-head{display:flex;align-items:center;justify-content:space-between;min-height:24px;padding:2px 4px 2px 8px;color:var(--wb-muted-fg);font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+.em-sb-add-btn{width:20px;height:20px;border-radius:5px}
+.em-sb-add-folder-form{display:flex;gap:4px;padding:4px 6px 6px}
+.em-sb-add-folder-form>input{flex:1;height:26px;padding:0 8px;background:var(--em-well);font-size:12px}
+.em-folder-list{display:flex;flex-direction:column;gap:2px}
+.em-folder-row{display:flex;align-items:center;gap:4px;min-height:30px;padding:2px 4px;border-radius:7px}
+.em-folder-row:hover{background:var(--em-hover)}
+.em-folder-row.active{background:var(--em-pick);box-shadow:inset 2.5px 0 0 var(--wb-primary)}
+.em-folder-btn{display:flex;align-items:center;flex:1;gap:7px;min-width:0;padding:4px 4px 4px 6px;border-radius:6px;font-size:12.5px;font-weight:500;text-align:start}
+.em-folder-row.active .em-folder-btn{color:var(--em-accent-ink);font-weight:700}
+.em-folder-btn .ec-icon{color:var(--wb-muted-fg)}.em-folder-row.active .ec-icon{color:inherit}
+.em-folder-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.em-folder-count{color:var(--wb-primary);font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}.em-folder-count.muted{color:var(--wb-muted-fg);font-weight:600}
+/* Only an icon is drawn, so the folder name keeps its room. The text stays as the button's name. */
+.em-shell .em-empty-btn{flex:none;gap:0;width:20px;min-height:20px;padding:0;border-radius:5px;font-size:0;opacity:0}
+.em-empty-btn::after{content:'';flex:none;width:13px;height:13px;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7'/%3E%3C/svg%3E") center/contain no-repeat}
+:is(.em-folder-row:hover,.em-folder-row:focus-within) .em-empty-btn,.em-empty-btn:is(.d-hold-active,.d-hold-ready){opacity:1}
+@media(hover:none){.em-shell .em-empty-btn{opacity:1}}
+.em-ai-perm{min-width:22px;height:20px;padding:0 4px;border-radius:5px;font-size:9.5px;font-weight:800}
+.em-ai-perm.allowed{background:color-mix(in srgb,var(--wb-ok) 15%,transparent);color:var(--wb-ok)}.em-ai-perm.allowed:hover{background:color-mix(in srgb,var(--wb-ok) 26%,transparent)}
+.em-ai-perm.excluded{background:var(--wb-wash);color:var(--wb-muted-fg)}.em-ai-perm.excluded:hover{background:color-mix(in srgb,var(--wb-warn) 18%,transparent);color:var(--em-warn-ink)}
+
+/* Heading, search and toolbar. The card itself is not positioned: its menus use the column. */
+.em-mail-main{position:relative;display:flex;flex-direction:column;flex:1;gap:8px;min-width:0;min-height:0;overflow:hidden}
+.em-mail-chrome-card{display:flex;flex-direction:column;flex-shrink:0;border-radius:10px;background:var(--wb-card);box-shadow:var(--wb-shadow)}
+.em-mail-header-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px 6px}
+.em-folder-heading-group{display:flex;align-items:center;gap:7px;min-width:0;max-width:100%}
+.em-folder-title{min-width:0;overflow:hidden;font-size:14px;font-weight:800;text-overflow:ellipsis;white-space:nowrap}
+.em-folder-stats{flex-shrink:0;color:var(--wb-muted-fg);font-size:11.5px;white-space:pre}.em-folder-stats strong{color:var(--wb-primary)}
+.em-ai-status-pill{height:22px;padding:0 8px;border-radius:999px;font-size:10.5px}
+.em-ai-status-pill.allowed{background:color-mix(in srgb,var(--wb-ok) 15%,var(--em-well));color:var(--wb-ok)}
+.em-ai-status-pill.excluded{background:color-mix(in srgb,var(--wb-warn) 15%,var(--em-well));color:var(--em-warn-ink)}
+.em-search-area,.em-search-cluster{display:flex;align-items:center;gap:4px;min-width:0}.em-search-area{margin-inline-start:auto}
+.em-search-well{display:flex;align-items:center;gap:6px;width:220px;min-width:0;height:28px;padding:0 4px 0 8px;border-radius:8px;background:var(--em-well)}
+.em-search-well:focus-within{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--wb-primary) 55%,transparent)}
+.em-search-well>.ec-icon{width:13px;height:13px;color:var(--wb-muted-fg)}
+.em-shell .em-search-input,.em-shell .em-search-input:focus-visible{flex:1;min-width:0;height:100%;padding:0;outline:none;background:transparent;font-size:12px}
+.em-search-input::-webkit-search-cancel-button{display:none}
+.em-search-clear{width:20px;height:20px}
+.em-shell :is(.em-search-submit,.em-adv-btn){height:28px;padding:0 8px;border-radius:7px;background:var(--wb-muted);color:var(--wb-muted-fg);font-size:11.5px;font-weight:600}
+.em-shell :is(.em-search-submit,.em-adv-btn):hover{color:var(--wb-fg)}
+.em-shell .em-adv-btn.has-filter{background:var(--wb-now);color:var(--wb-on-now)}
+.em-mail-toolbar-row{display:flex;align-items:center;flex-wrap:wrap;gap:3px;padding:4px 10px 7px;box-shadow:inset 0 1px 0 var(--wb-wash)}
+.em-tb-group,.em-tb-right{display:inline-flex;align-items:center;gap:2px}.em-tb-right{gap:6px;margin-inline-start:auto}
+.em-tb-sep{flex-shrink:0;width:1px;height:16px;margin:0 4px;background:var(--wb-line)}
+.em-tb-check-wrap{display:inline-flex;align-items:center;height:26px;padding:0 6px;border-radius:6px;cursor:pointer}.em-tb-check-wrap:hover{background:var(--em-hover)}
+.em-tb-collapse-all-pill{height:24px;padding:0 9px;border-radius:999px;background:var(--wb-now);color:var(--wb-on-now);font-size:11px;font-weight:700;white-space:nowrap}.em-tb-collapse-all-pill:hover{filter:brightness(1.1)}
+.em-view-seg{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:8px;background:var(--em-well)}
+.em-view-seg>.em-ibtn{height:22px;border-radius:6px}.em-view-seg .ec-icon{width:13px;height:13px}
+.em-active-filter-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:5px 12px;border-radius:0 0 10px 10px;background:color-mix(in srgb,var(--wb-primary) 9%,var(--em-well));font-size:11.5px}
+.em-filter-tag{max-width:100%;padding:2px 7px;overflow:hidden;border-radius:999px;background:var(--wb-now);color:var(--wb-on-now);font-size:11px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+.em-shell[data-bp=compact] :is(.em-mail-body,.em-mail-main,.em-mail-workspace){gap:6px}
+.em-shell[data-bp=compact] .em-mail-header-row{gap:6px;padding:7px 10px 6px}
+.em-shell[data-bp=compact] .em-mail-toolbar-row{gap:2px;padding:4px 8px 6px}
+.em-shell[data-bp=compact] .em-search-area{width:100%;margin-inline-start:0}
+.em-shell[data-bp=compact] .em-search-cluster{flex:1}.em-shell[data-bp=compact] .em-search-well{flex:1;width:auto}
+.em-shell[data-bp=compact] .em-tb-reply-group{display:none}
+.em-mail-notice{display:flex;align-items:center;flex-shrink:0;gap:8px;padding:5px 6px 5px 11px;border-radius:8px;background:color-mix(in srgb,var(--wb-warn) 12%,var(--wb-card));box-shadow:inset 2.5px 0 0 var(--wb-warn);color:var(--em-warn-ink);font-size:12px}
+.em-mail-notice>span{flex:1;min-width:0;max-height:72px;overflow:auto;overflow-wrap:anywhere}
+/* No box of its own, so a hidden strip leaves no gap. */
+.em-archive{display:contents}
+.em-backfill{display:flex;align-items:center;flex-shrink:0;gap:8px;padding:4px 6px 4px 11px;border-radius:8px;background:var(--wb-card);color:var(--wb-muted-fg);font-size:11.5px}
+.em-backfill-bar{flex-shrink:0;width:22px;height:3px;border-radius:999px;background:var(--wb-muted-fg)}
+.em-backfill[data-state=running] .em-backfill-bar{background:var(--wb-primary)}.em-backfill[data-state=error] .em-backfill-bar{background:var(--wb-fail)}
+.em-backfill-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* List and reader. Every layout keeps both on one screen. */
+.em-mail-workspace{display:flex;flex:1 1 0;gap:8px;min-width:0;min-height:0;overflow:hidden}
+.em-list-pane,.em-reader-pane{position:relative;display:flex;flex-direction:column;flex:1 1 0;min-width:0;min-height:0;overflow:hidden;border-radius:10px;background:var(--wb-card);box-shadow:var(--wb-shadow)}
+.em-mail-workspace[data-layout=split-right]>.em-list-pane{flex:0 0 340px}
+.em-mail-workspace[data-layout=split-bottom]{flex-direction:column}
+.em-mail-workspace[data-layout=split-bottom]>.em-list-pane{flex:0 1 max(40%,164px)}
+.em-shell[data-bp=compact] .em-mail-workspace[data-layout=split-bottom]>.em-list-pane{flex-basis:max(37%,146px)}
+/* The heading reserves the same scrollbar gutter as the rows, so their columns line up. */
+.em-list-table-head{display:grid;grid-template-columns:var(--em-cols);align-items:center;flex-shrink:0;gap:var(--em-gap);padding:6px 14px;overflow:hidden;scrollbar-gutter:stable;scrollbar-width:thin;background:var(--em-well);color:var(--wb-muted-fg);font-size:11px;font-weight:700}
+.em-list-table-head>*,.em-mail-row-table>*{min-width:0;overflow:hidden}
+.em-list-table-head>span{text-overflow:ellipsis;white-space:nowrap}
+.em-sort-btn{width:100%;padding:2px 4px;border-radius:5px;color:var(--wb-muted-fg);font-size:11px;font-weight:700;text-align:end;text-overflow:ellipsis;white-space:nowrap}
+.em-sort-btn:hover{background:var(--wb-wash);color:var(--wb-fg)}.em-sort-btn.active{color:var(--wb-primary)}
+.em-sort-btn[data-dir=desc]::after{content:' ▾'}.em-sort-btn[data-dir=asc]::after{content:' ▴'}
+/* No padding above the rows: a sticky heading would stop below it and show text in the gap. */
+.em-list-scroll{display:flex;flex-direction:column;flex:1 1 0;min-height:0;padding:0 6px;overflow:hidden auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin}
+.em-list-scroll:focus,.em-reader-scroll:focus{outline:none}
+.em-list-scroll>*{flex-shrink:0}
+.em-list-rows{display:flex;flex-direction:column;gap:2px;padding:6px 0}
+.em-tree-row-group{min-width:0}
+.em-tree-expanded-card{margin:2px 0 6px;overflow:clip;border-radius:9px;background:var(--em-well);box-shadow:var(--wb-shadow)}
+.em-mail-row-table{display:grid;grid-template-columns:var(--em-cols);align-items:center;gap:var(--em-gap);min-width:0;padding:7px 8px;border-radius:7px;cursor:pointer}
+:is(.em-mail-row-table,.em-mail-row-card):hover{background:var(--wb-wash)}
+:is(.em-mail-row-table,.em-mail-row-card):focus-visible{outline:1.5px solid var(--wb-primary);outline-offset:-2px}
+:is(.em-mail-row-table,.em-mail-row-card).selected{background:var(--em-pick);box-shadow:inset 2.5px 0 0 var(--wb-primary)}
+.em-shell[data-row-density=medium] .em-col-size,.em-shell[data-row-density=compact] :is(.em-col-size,.em-col-status,.em-col-att){display:none}
+/* An open row keeps its cells and only changes tone. The surface is opaque because the body scrolls under it. */
+.em-mail-row-table.is-expanded-head{position:sticky;top:0;z-index:12;border-radius:0;background:var(--em-open);box-shadow:inset 2.5px 0 0 var(--wb-primary),var(--wb-shadow)}
+.em-mail-row-table.is-expanded-head:hover{background:var(--em-open-hover)}
+.em-col-chk,.em-col-star,.em-col-status,.em-col-att{display:inline-flex;align-items:center;justify-content:center;color:var(--wb-muted-fg)}
+.em-mail-row-table>:is(.em-col-chk,.em-col-star){align-self:stretch;cursor:pointer}
+.unread>.em-col-status{color:var(--wb-primary)}
+.em-cell-sender{display:flex;align-items:center;gap:5px;min-width:0;color:var(--wb-muted-fg);font-size:12.5px}
+.em-cell-sender-name,.em-cell-subj-flow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.em-cell-subject{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden}
+.em-cell-subj-flow{flex:1 1 0;color:var(--wb-fg);font-size:12.5px}
+.unread :is(.em-cell-sender-name,.em-cell-subj-text){color:var(--wb-fg);font-weight:700}
+.is-expanded-head :is(.em-cell-sender-name,.em-cell-subj-text){color:var(--em-accent-ink);font-weight:700}
+.em-compact-unread-dot{display:none;flex-shrink:0;width:6px;height:6px;border-radius:50%;background:var(--wb-primary)}
+.em-shell[data-row-density=compact] .em-compact-unread-dot,.em-mail-row-card .em-compact-unread-dot{display:inline-block}
+.em-thread-cnt{display:inline-flex;align-items:center;flex-shrink:0;height:16px;padding:0 5px;border-radius:5px;background:var(--wb-muted);color:var(--wb-muted-fg);font-size:10px;font-weight:700}
+.em-cell-badges{display:flex;flex:0 1 auto;min-width:0;max-width:min(140px,40%);overflow:hidden}
+.em-shell[data-row-density=medium] .em-cell-badges{max-width:min(104px,40%)}.em-shell[data-row-density=compact] .em-cell-badges{max-width:min(80px,40%)}
+.em-cell-badges>.em-mini-chip{display:block;flex-shrink:1;min-width:0;overflow:hidden;line-height:17px;text-overflow:ellipsis}
+.em-date-cell{display:flex;align-items:center;justify-content:flex-end;gap:3px;color:var(--wb-muted-fg);font-size:11.5px;white-space:nowrap}
+.em-date-cell>time{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.em-compact-att-ico{display:none;flex-shrink:0}.em-shell[data-row-density=compact] .em-compact-att-ico{display:inline-flex}
+:is(.em-compact-att-ico,.em-col-att,.em-col-status) .ec-icon{width:13px;height:13px}
+.em-size-cell{color:var(--wb-muted-fg);font-size:11.5px;font-variant-numeric:tabular-nums;text-align:end;text-overflow:ellipsis;white-space:nowrap}
+/* Beside the reader the same cells take two lines. */
+.em-mail-row-card{display:grid;grid-template-columns:20px minmax(0,1fr) auto;align-items:center;gap:3px 8px;padding:9px 10px;border-radius:8px;cursor:pointer}
+.em-mail-row-card>.em-col-chk{grid-area:1/1}.em-mail-row-card>.em-col-star{grid-area:2/1}
+.em-mail-row-card>.em-cell-sender{grid-area:1/2}.em-mail-row-card>.em-cell-subject{grid-area:2/2}
+.em-mail-row-card>.em-date-cell{grid-area:1/3;font-size:11px}.em-mail-row-card>.em-col-att{grid-area:2/3;justify-self:end}
+.em-mail-row-card>:is(.em-col-status,.em-size-cell){display:none}
+.em-list-before,.em-list-footer{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;color:var(--wb-muted-fg);font-size:11.5px}
+.em-list-before{padding:0 8px}.em-list-before>.ec-button{margin-top:8px}
+.em-list-footer{flex-direction:column;flex-wrap:nowrap;gap:8px;padding:0 8px 18px;text-align:center}
+/* The end markers need a box to be observed, and take no visible room. */
+.em-list-sentinel{flex:none;width:100%;height:1px;margin-bottom:-1px}
+.em-empty-state{display:flex;flex-direction:column;align-items:center;gap:8px;margin:auto;padding:28px 18px;color:var(--wb-muted-fg);text-align:center}
+.em-empty-state>.ec-icon{width:24px;height:24px}.em-empty-state>strong{font-weight:600}
+.em-jump-pill{position:absolute;right:16px;bottom:14px;z-index:25;max-width:calc(100% - 32px);height:32px;padding:0 13px;overflow:hidden;border-radius:999px;background:var(--wb-card);color:var(--em-accent-ink);font-size:12px;font-weight:700;text-overflow:ellipsis;white-space:nowrap;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--wb-primary) 42%,var(--wb-line)),var(--wb-shadow-hi)}
+.em-jump-pill:hover{background:var(--wb-now);color:var(--wb-on-now)}
+
