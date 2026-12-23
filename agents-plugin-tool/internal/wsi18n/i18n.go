@@ -325,14 +325,36 @@ func ClientTable(lang string) map[string]string {
 	return out
 }
 
+// fullScripts caches Script's immutable output once per normalized
+// language. Keys are the canonical table codes Pref returns (stored
+// strings, never slices of a caller's), plus Default for every
+// unsupported code, so the entry count is bounded by the language count
+// however many distinct caller strings arrive.
+var fullScripts = struct {
+	sync.Mutex
+	entries map[string]template.JS
+}{entries: make(map[string]template.JS)}
+
 // Script is the inline script that gives a page its client lookup: the
 // language, its client table, and wsT and wsTn for the page scripts. It
-// escapes the table for a <script> element.
+// escapes the table for a <script> element. The result is immutable and
+// cached per normalized language (an unsupported code scripts as
+// English); a warm call allocates nothing.
 func Script(lang string) template.JS {
-	if !Supported(lang) {
-		lang = Default
+	code := Pref(lang)
+	if code == "" {
+		code = Default
 	}
-	return script(lang, ClientTable(lang))
+	fullScripts.Lock()
+	defer fullScripts.Unlock()
+	if cached, ok := fullScripts.entries[code]; ok {
+		return cached
+	}
+	// Build under the lock so simultaneous cold requests build only once
+	// (the ClientTable copy and marshal happen a single time per language).
+	result := script(code, ClientTable(code))
+	fullScripts.entries[code] = result
+	return result
 }
 
 const (

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"html/template"
+	"io"
 	"io/fs"
 	"regexp"
 	"strings"
@@ -482,11 +483,17 @@ func sessionRegions(mode string) []string {
 
 type dashboardAssets struct {
 	generation uint64
-	// tmpl is the default language's template set; tmpls holds one per
-	// language, each parsed with the translation funcs bound to it, since a
-	// parsed set's FuncMap is fixed (templateFor picks).
+	// tmpl is the default language's template set, parsed eagerly at build
+	// so a broken dashboard template fails startup. tmpls is a lazy memo of
+	// non-default locales, parsed on first request under tmplMu from the
+	// retained source and icons; it stays empty until a locale is asked
+	// for, so an idle daemon retains one template AST instead of eleven.
+	// Test fixtures may pre-seed tmpls (with no source) and keep using it.
 	tmpl          *template.Template
+	tmplMu        sync.Mutex
 	tmpls         map[string]*template.Template
+	tmplSource    string
+	tmplIcons     map[string]bool
 	data          pageAssetsData
 	files         map[string]dashboardFile
 	wbFormParts   []scriptPart
@@ -513,12 +520,35 @@ type dashboardFile struct {
 }
 
 // templateFor is the template set that renders in lang; an unsupported or
-// empty lang renders the default language.
+// empty lang renders the default language. The default path is lock-free.
+// A non-default locale parses lazily under tmplMu and is memoized by its
+// normalized (canonical) code: wsi18n.Pref returns the stored table code,
+// never a slice of the caller's string, so neither the memo key nor the
+// funcs captured by the parsed set pin a caller's backing buffer. A locale
+// whose source fails to parse falls back to the default set, as does a
+// fixture with no retained source and no pre-seeded set for the locale.
 func (a *dashboardAssets) templateFor(lang string) *template.Template {
-	if t, ok := a.tmpls[lang]; ok {
+	code := wsi18n.Pref(lang)
+	if code == "" || code == wsi18n.Default {
+		return a.tmpl
+	}
+	a.tmplMu.Lock()
+	defer a.tmplMu.Unlock()
+	if t, ok := a.tmpls[code]; ok && t != nil {
 		return t
 	}
-	return a.tmpl
+	if a.tmplSource == "" {
+		return a.tmpl
+	}
+	t := template.New("dashboard").Funcs(pageFuncs(code, a.tmplIcons))
+	if _, err := t.New("dashboard.tmpl").Parse(a.tmplSource); err != nil {
+		return a.tmpl
+	}
+	if a.tmpls == nil {
+		a.tmpls = make(map[string]*template.Template)
+	}
+	a.tmpls[code] = t
+	return t
 }
 
 // pageAssetsData is what a page template inlines.
@@ -1101,17 +1131,18 @@ window.WsRecoveryDump = { run: function () {
 	}
 	a.buildFrameFiles()
 	a.data.ID = assetID(a.data, source)
-	a.tmpls = map[string]*template.Template{}
-	for _, l := range wsi18n.Languages() {
-		// The file's template is "dashboard.tmpl" under the root
-		// "dashboard", as ParseFS names it.
-		t := template.New("dashboard").Funcs(pageFuncs(l.Code, icons))
-		if _, err := t.New("dashboard.tmpl").Parse(source); err != nil {
-			return nil, err
-		}
-		a.tmpls[l.Code] = t
+	// Only the default locale parses eagerly, so a broken dashboard
+	// template still fails the build; other locales parse lazily in
+	// templateFor from the retained source and icons.
+	// The file's template is "dashboard.tmpl" under the root
+	// "dashboard", as ParseFS names it.
+	tmpl := template.New("dashboard").Funcs(pageFuncs(wsi18n.Default, icons))
+	if _, err := tmpl.New("dashboard.tmpl").Parse(source); err != nil {
+		return nil, err
 	}
-	a.tmpl = a.tmpls[wsi18n.Default]
+	a.tmpl = tmpl
+	a.tmplSource = source
+	a.tmplIcons = icons
 	return a, nil
 }
 
@@ -1127,24 +1158,23 @@ func dashboardTemplateSource(get func(string) string) string {
 // agree whatever language each was rendered in. With dev assets on it follows
 // the files read for the build, so a page and the stream it opens disagree
 // only while a file changed in between, and the reload converges.
+//
+// The bytes stream straight into the hash in the order the old materializing
+// payload built them (JSON, source, then each language's script), so the
+// identity is unchanged while no combined copy is retained. Marshal, not an
+// Encoder: Encode would append a newline the payload never had.
 func assetID(data pageAssetsData, source string) string {
-	return hashDashboardAssetIDPayload(dashboardAssetIDPayload(data, source))
-}
-
-func dashboardAssetIDPayload(data pageAssetsData, source string) []byte {
 	// InlineScript is derived from Script, and ScriptSourceMap carries the
 	// hash of its exact normalized bytes. Avoid encoding that large copy twice.
 	data.InlineScript = ""
 	raw, _ := json.Marshal(data)
-	raw = append(raw, source...)
+	h := sha256.New()
+	_, _ = h.Write(raw)
+	_, _ = io.WriteString(h, source)
 	for _, l := range wsi18n.Languages() {
-		raw = append(raw, wsi18n.Script(l.Code)...)
+		_, _ = io.WriteString(h, string(wsi18n.Script(l.Code)))
 	}
-	return raw
-}
-
-func hashDashboardAssetIDPayload(payload []byte) string {
-	sum := sha256.Sum256(payload)
+	sum := h.Sum(nil)
 	return hex.EncodeToString(sum[:8])
 }
 
