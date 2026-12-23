@@ -50,6 +50,17 @@ test('elevated formations keep their own flat base and skip the air below it', (
   assert.match(HERO_FRAGMENT, /if \(start >= end \|\| visible <= 0\.0\) \{ outColor = vec4\(0,0,0,1\); return; \}/);
 });
 
+test('a broken low field ends below the upper sky while a closed deck stays whole', () => {
+  const rule = PUFF_FRAGMENT.match(/else visible \*= 1\.0-\(1\.0-smoothstep\(([\d.]+),([\d.]+),uMacroParams\.x\+([\d.]+)\*uMacroParams\.y\)\)\*smoothstep\(([\d.]+),([\d.]+),dir\.y\);/);
+  assert.ok(rule, 'the low field fades by coverage and elevation');
+  const [open, closed, , from, to] = rule.slice(1).map(Number) as [number, number, number, number, number];
+  const degrees = (y: number) => Math.asin(y)*180/Math.PI;
+  assert.ok(degrees(from) > 18, 'low cumulus keeps the lower sky');
+  assert.ok(degrees(to) < 29, 'seen from underneath the field smears into upright streaks');
+  assert.ok(degrees(to)-degrees(from) > 6, 'the field dissolves instead of ending on a line');
+  assert.ok(open < closed && closed < 0.8, 'an overcast deck covers the zenith');
+});
+
 test('a full bake averages each stride instead of baking texel jitter into the panorama', () => {
   for (const fragment of [HERO_FRAGMENT, PUFF_FRAGMENT]) {
     // Only the coarse cold-start preview may dither its rays.

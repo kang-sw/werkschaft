@@ -258,9 +258,9 @@ void main() {
   }` : ''}
   float visible = smoothstep(0.025,0.105,dir.y);
   if (tower) visible *= 1.0-smoothstep(uElRange.y-0.12,uElRange.y,asin(clamp(dir.y,0.0,1.0)));
-  // A broken low field opens up overhead, where it is seen edge-on from below;
-  // the elevated formations own that part of the sky. Closed decks stay whole.
-  else visible *= 1.0-(1.0-smoothstep(0.50,0.74,uMacroParams.x+0.17*uMacroParams.y))*smoothstep(0.50,0.76,dir.y);
+  // A broken low field ends below the upper sky, where it is seen from underneath and smears
+  // into upright streaks; formations and cirrus own that part. Closed decks stay whole.
+  else visible *= 1.0-(1.0-smoothstep(0.50,0.74,uMacroParams.x+0.17*uMacroParams.y))*smoothstep(0.34,0.47,dir.y);
   if (start >= end || visible <= 0.0) { outColor = vec4(0,0,0,1); return; }
   vec3 light = localLight(uLight);
   float mu = clamp(dot(dir,light),-1.0,1.0);
