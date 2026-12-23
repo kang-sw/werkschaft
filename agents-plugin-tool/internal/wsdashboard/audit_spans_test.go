@@ -475,6 +475,7 @@ func TestAuditQueryFirstMatchMatchesRegexp(t *testing.T) {
 		"", "a", "a*", "a*?", "a+", "a+?", "a??", "a{2,3}", "a{2,3}?",
 		"a|aa", "aa|a", "a.*z|ab|a", "a.*z|a|ab", "(a)|(b)", "((a)|(b))+",
 		".", ".*", ".+?", "^a", "a$", "^$", "^|.", "$|a", `\A`, `\z`,
+		"(?m)^a", "(?m)^a.*z", "(?m)^$", `(?m:^a|b)`,
 		`\A.*\z`, `\b\w+\b`, `\B`, `\w*`, `\s+`, `\d*`, "[a-c]+", "[^a]+",
 		"(?:ab|a)+", "(a*)*", "(a?)*b", "z|", "|z", "(?:|a)+b|a",
 		`\p{L}*`, `\p{Greek}+`, `\p{So}+`, "é+", "😀", `\x{1F600}`,
@@ -600,7 +601,7 @@ func TestAuditQueryFirstMatchSeam(t *testing.T) {
 		{`b$`, "xab", 2, 2, 3, true},
 		{`a$`, "xab", 2, 0, 0, false},
 		{`ab|a`, "ab", 1, 0, 1, true},
-		{`ab|a`, "ab", 1, 0, 1, true},
+		{`a|ab`, "ab", 1, 0, 1, true},
 		{`a.*`, "xa12y", 3, 1, 3, true},
 		{`\d.*`, "xa12y", 2, 2, 5, true},
 		{`\w?b\b`, "ab c", 1, 1, 2, true},
@@ -688,5 +689,129 @@ func TestAuditQueryFirstMatchReuse(t *testing.T) {
 	allocs := testing.AllocsPerRun(3, func() { s3.match(line) })
 	if allocs > 4 {
 		t.Fatalf("first match on a 1 MiB no-match line made %.0f allocations", allocs)
+	}
+}
+
+// TestAuditQueryAnchoredMissStopsEarly pins the anchored early rejection
+// the single-program scanner must keep: a failed ^ERROR / \AERROR attempt
+// ends the scan (or resumes only after the next newline for (?m)^) instead of
+// launching a futile attempt at every rune of a long line, while (?m)^ keeps
+// its multiline meaning, plain ^ and \A never match after a newline, greedy and
+// alternation priority are unchanged, and an absent exact literal prefix
+// settles an unanchored scan. Work is checked deterministically through
+// the Pike VM stamp generation, which advances once per visited position:
+// a scan that walked a megabyte would advance it by ~2 million, the
+// anchored misses below by a handful.
+func TestAuditQueryAnchoredMissStopsEarly(t *testing.T) {
+	longX := strings.Repeat("x", 1<<20)
+	longJSON := strings.Repeat("INFO request completed ok ", 40000)
+	multi := strings.Repeat("x", 4096) + "\n" + strings.Repeat("y", 4096) + "\nERROR boom"
+	for _, tc := range []struct {
+		name       string
+		q          string
+		cs         bool
+		line       string
+		start, end int
+		ok         bool
+	}{
+		{name: "caret miss on a long line", q: `^ERROR`, cs: true, line: longX},
+		{name: "caret hit at start", q: `^ERROR`, cs: true, line: "ERROR boom", start: 0, end: 5, ok: true},
+		{name: "caret does not match mid-line", q: `^ERROR`, cs: true, line: "xERROR"},
+		{name: "caret matches after newlines in multiline mode", q: `(?m)^ERROR`, cs: true, line: multi, start: 8194, end: 8199, ok: true},
+		{name: "caret matches only at a line start in multiline mode", q: `(?m)^ERROR`, cs: true, line: "info\nxERROR\nERROR", start: 12, end: 17, ok: true},
+		{name: "plain caret is begin text, not begin line", q: `^ERROR`, cs: true, line: "info\nERROR"},
+		{name: "begin text hit", q: `\AERROR`, cs: true, line: "ERROR", start: 0, end: 5, ok: true},
+		{name: "begin text never matches after a newline", q: `\AERROR`, cs: true, line: "info\nERROR"},
+		{name: "begin text does not match after a leading newline", q: `\AERROR`, cs: true, line: "\nERROR"},
+		{name: "begin text greedy to the last alternative", q: `\AERROR.*timeout`, cs: true, line: "ERROR a timeout b timeout", start: 0, end: 25, ok: true},
+		{name: "caret folded hit", q: `^error`, cs: false, line: "ERROR", start: 0, end: 5, ok: true},
+		{name: "caret group alternative", q: `(?m)^(?:ERROR|INFO)`, cs: true, line: "xINFO\nINFOx", start: 6, end: 10, ok: true},
+		{name: "alternation is not anchored", q: `^ERROR|INFO`, cs: true, line: strings.Repeat("x", 1000) + "INFO", start: 1000, end: 1004, ok: true},
+		{name: "begin text in one alternative is not anchored", q: `\AERROR|ERROR`, cs: true, line: "x\nERROR", start: 2, end: 7, ok: true},
+		{name: "literal prefix miss on a long line", q: `ERROR.*timeout`, cs: true, line: longJSON},
+		{name: "literal prefix hit late", q: `ERROR.*timeout`, cs: true, line: strings.Repeat("x", 1000) + "ERROR timeout", start: 1000, end: 1013, ok: true},
+		{name: "caret hit before a long tail", q: `^ERROR`, cs: true, line: "ERROR" + longX, start: 0, end: 5, ok: true},
+		{name: "begin text empty match", q: `\A`, cs: true, line: longX, start: 0, end: 0, ok: true},
+		{name: "caret empty match", q: `^`, cs: true, line: longX, start: 0, end: 0, ok: true},
+		{name: "caret dollar on a long line", q: `^$`, cs: true, line: longX},
+		{name: "caret dollar on empty", q: `^$`, cs: true, line: "", start: 0, end: 0, ok: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := newAuditSearch(tc.q, true, tc.cs, nil, "", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start, end, ok := s.match(tc.line)
+			if start != tc.start || end != tc.end || ok != tc.ok {
+				t.Fatalf("%q cs=%v: got %d,%d,%v, want %d,%d,%v", tc.q, tc.cs, start, end, ok, tc.start, tc.end, tc.ok)
+			}
+			if s.spanScan.text != "" || s.spanScan.left != -1 || s.spanScan.right != -1 {
+				t.Fatalf("scan not cleared: text=%q left=%d right=%d", s.spanScan.text, s.spanScan.left, s.spanScan.right)
+			}
+		})
+	}
+
+	// Deterministic work: stamps advance per visited position, so a bounded
+	// delta on megabyte inputs proves the scan stopped instead of timing it.
+	for _, tc := range []struct {
+		name string
+		q    string
+		line string
+		// maxDelta bounds stamp generations spent; a fresh scan starts at 0.
+		maxDelta uint32
+	}{
+		{name: "begin text exhausted", q: `\AERROR`, line: longX, maxDelta: 32},
+		{name: "caret exhausted without newline", q: `^ERROR`, line: longX, maxDelta: 32},
+		{name: "caret exhausted then found after newlines", q: `(?m)^ERROR`, line: multi, maxDelta: 32},
+		{name: "begin text hit stops after the match", q: `\AERROR`, line: "ERROR" + longX, maxDelta: 32},
+		{name: "caret hit stops after the match", q: `^ERROR`, line: "ERROR" + longX, maxDelta: 32},
+		{name: "exact literal prefix absent", q: `ERROR.*timeout`, line: longJSON, maxDelta: 0},
+	} {
+		t.Run("work: "+tc.name, func(t *testing.T) {
+			s, err := newAuditSearch(tc.q, true, true, nil, "", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.match(tc.line)
+			if s.spanScan.stampGen > tc.maxDelta {
+				t.Fatalf("%q spent %d stamp generations on %d bytes, want <= %d", tc.q, s.spanScan.stampGen, len(tc.line), tc.maxDelta)
+			}
+		})
+	}
+
+	// The span scan takes the same anchored shortcuts per line, and must
+	// not carry a ^ match across a line it does not start.
+	for _, tc := range []struct {
+		q     string
+		spans []auditSpan
+	}{
+		{`^ERROR`, []auditSpan{{1, 0, 5}, {3, 0, 5}}},
+		{`\AERROR`, []auditSpan{{1, 0, 5}, {3, 0, 5}}},
+	} {
+		s, err := newAuditSearch(tc.q, true, true, nil, "", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := "ERROR a\nxERROR\nERROR b"
+		got := s.bodySpans(body, -1, len(body))
+		if !reflect.DeepEqual(got.Spans, tc.spans) {
+			t.Errorf("%q spans = %v, want %v", tc.q, got.Spans, tc.spans)
+		}
+		called := false
+		s.eachLineMatch(longJSON, -1, func(_, _ int) bool { called = true; return false })
+		if called {
+			t.Errorf("%q matched a long miss line", tc.q)
+		}
+	}
+	// Warm anchored misses allocate nothing per line.
+	s, err := newAuditSearch(`^ERROR`, true, true, nil, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := s.match(longX); ok {
+		t.Fatal("^ERROR matched a line of x's")
+	}
+	if allocs := testing.AllocsPerRun(3, func() { s.match(longX) }); allocs > 2 {
+		t.Fatalf("anchored miss on a 1 MiB line made %.0f allocations", allocs)
 	}
 }

@@ -50,7 +50,33 @@ func (s auditSearch) eachWindowMatch(line string, lo, hi int, emit func(start, e
 			scan.right = rune(seamSentinels[sentinelKind(line, hi)][0])
 		}
 	}
+	scan.progFacts()
+	// Every match must begin with the exact literal prefix when the program
+	// has one (case-sensitive only: Prog.Prefix reports none for folded
+	// runes), so its absence from the window settles the scan.
+	if scan.prefix != "" && strings.Index(scan.text, scan.prefix) < 0 {
+		return false
+	}
 	for start := 0; start < len(scan.text); {
+		// A leading BeginText/BeginLine condition (Prog.StartCond) can only
+		// hold at the text start resp. just after a newline, so attempts at
+		// other starts are futile: skip to the next eligible start instead
+		// of launching a doomed findAt per rune. Other leading conditions
+		// are left to findAt, which checks the full context.
+		if scan.startCond&syntax.EmptyBeginText != 0 {
+			if lo+start != 0 {
+				break
+			}
+		} else if scan.startCond&syntax.EmptyBeginLine != 0 {
+			if at := lo + start; at != 0 && line[at-1] != '\n' {
+				nl := strings.IndexByte(scan.text[start:], '\n')
+				if nl < 0 {
+					break
+				}
+				start += nl + 1
+				continue
+			}
+		}
 		scan.releaseBefore(start / 64)
 		end := scan.findAt(start)
 		if end > start {
@@ -71,6 +97,13 @@ type spanScan struct {
 	prog        *syntax.Prog
 	text        string
 	left, right rune // assertion context outside text, never consumed
+
+	// Cached once from prog (see progFacts): the leading empty-width
+	// conditions every match must satisfy at its start, and the exact
+	// literal prefix every match must begin with ("" when there is none).
+	startCond  syntax.EmptyOp
+	prefix     string
+	factsReady bool
 
 	// One word per reached instruction for every 64 bytes of lookahead.
 	// Keep a spare page for the next line or the next step of a short scan.
@@ -95,6 +128,22 @@ type spanScan struct {
 type spanThread struct {
 	pc    uint32
 	start int
+}
+
+// progFacts caches prog.StartCond() and prog.Prefix() on first use: one
+// scan serves many lines, and Prefix may allocate, so neither may be
+// recomputed per line. A scan serves one request on one goroutine, like
+// seamMatcher, so no synchronization is needed.
+func (s *spanScan) progFacts() {
+	if s.factsReady {
+		return
+	}
+	s.factsReady = true
+	if s.prog == nil {
+		return
+	}
+	s.startCond = s.prog.StartCond()
+	s.prefix, _ = s.prog.Prefix()
 }
 
 func (s *spanScan) releaseBefore(page int) {
@@ -158,6 +207,18 @@ func (s *spanScan) findAt(start int) int {
 	prev := s.left
 	if start > 0 {
 		prev, _ = utf8.DecodeLastRuneInString(s.text[:start])
+	}
+	// The leading empty-width conditions are mandatory at the attempt's
+	// start (Prog.StartCond): when they fail here no thread can begin.
+	s.progFacts()
+	if s.startCond != 0 {
+		r := s.right
+		if start < len(s.text) {
+			r, _ = utf8.DecodeRuneInString(s.text[start:])
+		}
+		if syntax.EmptyOpContext(prev, r)&s.startCond != s.startCond {
+			return -1
+		}
 	}
 	end := -1
 	for pos := start; len(s.current) > 0; {
@@ -264,6 +325,14 @@ func (s *spanScan) addThread(list []spanThread, gen uint32, pc uint32, start int
 func (s *spanScan) firstMatch(text string, left, right rune) (int, int, bool) {
 	s.text, s.left, s.right = text, left, right
 	defer s.reset()
+	s.progFacts()
+	// Every match must begin with the exact literal prefix when the program
+	// has one, so its absence settles the scan without starting the VM.
+	// Prog.Prefix is case-sensitive only (folded runes report none), and
+	// strings.Index allocates nothing.
+	if s.prefix != "" && strings.Index(text, s.prefix) < 0 {
+		return 0, 0, false
+	}
 	if s.stamp == nil {
 		s.stamp = make([]uint32, len(s.prog.Inst))
 	}
@@ -271,12 +340,43 @@ func (s *spanScan) firstMatch(text string, left, right rune) (int, int, bool) {
 	gen := s.nextStamp()
 	bestStart, bestEnd, found := 0, 0, false
 	prev := left
+	// Leading conditions every attempt must satisfy (Prog.StartCond).
+	// BeginText can hold only at pos 0 with no left neighbour; BeginLine
+	// only there or after a '\n'. When one of them is required, a failed
+	// anchored attempt with no live threads left has no successor until
+	// the next eligible position, so the rest of the text need not be
+	// walked rune by rune.
+	cond := s.startCond
+	anchoredText := cond&syntax.EmptyBeginText != 0
+	anchoredLine := cond&syntax.EmptyBeginLine != 0
 	for pos := 0; ; {
 		r, width := right, 0
 		if pos < len(s.text) {
 			r, width = utf8.DecodeRuneInString(s.text[pos:])
 		}
-		if !found {
+		if !found && len(s.pikeCur) == 0 && cond != 0 && syntax.EmptyOpContext(prev, r)&cond != cond {
+			// No live thread, and no new attempt can start here.
+			if anchoredText {
+				break
+			}
+			if anchoredLine {
+				// The next start that can satisfy BeginLine is just after
+				// the next '\n'; jump there in one IndexByte instead of
+				// stepping every rune in between. A fresh generation
+				// keeps stamps from the abandoned lists out of the new
+				// attempt (the abandoned lists are empty, but their
+				// visited instructions may be reachable again).
+				nl := strings.IndexByte(s.text[pos:], '\n')
+				if nl < 0 {
+					break
+				}
+				pos += nl + 1
+				prev = '\n'
+				gen = s.nextStamp()
+				continue
+			}
+		}
+		if !found && (cond == 0 || syntax.EmptyOpContext(prev, r)&cond == cond) {
 			s.pikeCur = s.addThread(s.pikeCur, gen, uint32(s.prog.Start), pos, prev, r)
 		}
 		after := right

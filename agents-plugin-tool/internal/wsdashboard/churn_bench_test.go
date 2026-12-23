@@ -105,3 +105,27 @@ func BenchmarkChurnAuditSearchScan(b *testing.B) {
 		churnBenchSink = len(ans.Hits)
 	}
 }
+
+// BenchmarkChurnAuditSearchAnchoredMiss measures the anchored early
+// rejection: a ^ERROR search compiled once must reject a 256 KiB payload
+// line that never starts a line with ERROR without walking every rune
+// as a futile attempt. It uses only newAuditSearch and s.match, so the
+// same benchmark runs against the pre-change tree via -overlay.
+func BenchmarkChurnAuditSearchAnchoredMiss(b *testing.B) {
+	b.ReportAllocs()
+	s, err := newAuditSearch(`^ERROR`, true, true, nil, "", 20)
+	if err != nil {
+		b.Fatal(err)
+	}
+	filler := `{"level":"info","message":"request completed ok","bytes":512} `
+	line := strings.Repeat(filler, (256<<10)/len(filler)+1)[:256<<10]
+	if _, _, ok := s.match(line); ok {
+		b.Fatal("^ERROR matched the no-match fixture")
+	}
+	b.SetBytes(int64(len(line)))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, _, ok := s.match(line)
+		churnBenchSink = ok
+	}
+}
