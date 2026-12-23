@@ -21,15 +21,10 @@ type timelineQueueItem struct {
 // entries in admission order, then enforce once. No operation rescans or
 // sorts the collection to decide evictions.
 type timelineCacheSet struct {
-	entries    map[timelineTopicLocKey]*cachedTimelineView
-	usage      timelineCacheUsage
-	active     []timelineQueueItem
-	closed     []timelineQueueItem
-	activeHead int
-	closedHead int
-	// onEvict, when set, fires for each live entry enforce evicts. Only the
-	// admission tracker uses it; published sets never carry it.
-	onEvict func(key timelineTopicLocKey, v *cachedTimelineView)
+	entries map[timelineTopicLocKey]*cachedTimelineView
+	usage   timelineCacheUsage
+	active  []timelineQueueItem
+	closed  []timelineQueueItem
 }
 
 func newTimelineCacheSet() *timelineCacheSet {
@@ -84,11 +79,11 @@ func (s *timelineCacheSet) enforce(base timelineCacheUsage) {
 	total.addUsage(s.usage)
 	for total.over() {
 		evicted := false
-		if s.closedHead < len(s.closed) {
-			evicted = s.popFront(&s.closed, &s.closedHead, &total)
+		if len(s.closed) > 0 {
+			evicted = s.popFront(&s.closed, &total)
 		}
-		if !evicted && s.activeHead < len(s.active) {
-			evicted = s.popFront(&s.active, &s.activeHead, &total)
+		if !evicted && len(s.active) > 0 {
+			evicted = s.popFront(&s.active, &total)
 		}
 		if !evicted {
 			break
@@ -96,10 +91,16 @@ func (s *timelineCacheSet) enforce(base timelineCacheUsage) {
 	}
 }
 
-func (s *timelineCacheSet) popFront(queue *[]timelineQueueItem, head *int, total *timelineCacheUsage) bool {
-	for *head < len(*queue) {
-		item := (*queue)[*head]
-		*head++
+// popFront removes the oldest live entry, zeroing and reslicing past each
+// consumed slot so dead slots/keys stay unretained; a drained queue is nil.
+func (s *timelineCacheSet) popFront(queue *[]timelineQueueItem, total *timelineCacheUsage) bool {
+	for len(*queue) > 0 {
+		item := (*queue)[0]
+		(*queue)[0] = timelineQueueItem{}
+		*queue = (*queue)[1:]
+		if len(*queue) == 0 {
+			*queue = nil
+		}
 		v := s.entries[item.key]
 		if v == nil || v.admitSeq != item.seq {
 			continue // stale slot from a replaced key
@@ -107,9 +108,6 @@ func (s *timelineCacheSet) popFront(queue *[]timelineQueueItem, head *int, total
 		delete(s.entries, item.key)
 		s.usage.add(v, -1)
 		total.add(v, -1)
-		if s.onEvict != nil {
-			s.onEvict(item.key, v)
-		}
 		return true
 	}
 	return false
@@ -118,16 +116,16 @@ func (s *timelineCacheSet) popFront(queue *[]timelineQueueItem, head *int, total
 // publishQueues returns the live queue items (stale slots dropped) for a
 // snapshot being published from this set.
 func (s *timelineCacheSet) publishQueues() (active, closed []timelineQueueItem) {
-	live := func(queue []timelineQueueItem, head int) []timelineQueueItem {
+	live := func(queue []timelineQueueItem) []timelineQueueItem {
 		var out []timelineQueueItem
-		for _, item := range queue[head:] {
+		for _, item := range queue {
 			if v := s.entries[item.key]; v != nil && v.admitSeq == item.seq {
 				out = append(out, item)
 			}
 		}
 		return out
 	}
-	return live(s.active, s.activeHead), live(s.closed, s.closedHead)
+	return live(s.active), live(s.closed)
 }
 
 // forEachInAdmitOrder merges the two admission-ordered queues by admitSeq
@@ -136,7 +134,7 @@ func (s *timelineCacheSet) forEachInAdmitOrder(fn func(key timelineTopicLocKey, 
 	if s == nil {
 		return
 	}
-	i, j := s.activeHead, s.closedHead
+	i, j := 0, 0
 	for i < len(s.active) || j < len(s.closed) {
 		var item timelineQueueItem
 		switch {
@@ -197,70 +195,64 @@ type timelineAdmission struct {
 	view  *cachedTimelineView
 }
 
-// timelineAdmissionTracker bounds pre-publication clones during one
-// buildTimelines pass: each admission is cloned by the caller, then
-// admitted here against the combined base + warm counters, evicting queue
-// fronts immediately. Evicted clones are released as soon as they leave
-// the set, so resident clones never exceed the budgets plus one entry.
+// timelineAdmissionTracker buffers only this pass's new candidates
+// against the immutable published-base usage, evicting queue fronts as
+// it goes, so resident clones never exceed the budgets plus one entry.
+// It never copies the warm snapshot: survivors are merged against the
+// latest warm set under warmMu in storeWarmedTimeline, which assigns
+// their final admission sequence there.
 type timelineAdmissionTracker struct {
-	set       *timelineCacheSet
-	warm      *timelineWarmSnapshot
-	base      timelineCacheUsage
-	loc       *time.Location
-	misses    []timelineAdmission
-	slotByKey map[timelineTopicLocKey]int
+	set  *timelineCacheSet // nil until the first buffered candidate
+	base timelineCacheUsage
+	loc  *time.Location
+	seq  uint64 // local encounter order for the temporary set
 }
 
-// newTimelineAdmissionTracker does not clone the warm snapshot until the
-// first admission, so all-hit builds pay nothing.
-func newTimelineAdmissionTracker(base timelineCacheUsage, warm *timelineWarmSnapshot, loc *time.Location) *timelineAdmissionTracker {
-	return &timelineAdmissionTracker{warm: warm, base: base, loc: loc}
+// newTimelineAdmissionTracker returns nil when the base alone already
+// fills the entry or byte budget, so callers skip all cloning.
+func newTimelineAdmissionTracker(base timelineCacheUsage, loc *time.Location) *timelineAdmissionTracker {
+	if base.entries >= maxCachedTimelineEntries || base.bytes >= maxCachedTimelineBytes {
+		return nil
+	}
+	return &timelineAdmissionTracker{base: base, loc: loc}
 }
 
-func (t *timelineAdmissionTracker) ensureSet() {
-	if t.set != nil {
-		return
+// fits reports whether an entry of the given estimate could fit against
+// the immutable base alone; buffered candidates may still be evicted to
+// make room, but base entries never are.
+func (t *timelineAdmissionTracker) fits(est int, closedIdle bool) bool {
+	if t.base.entries >= maxCachedTimelineEntries || t.base.bytes+est > maxCachedTimelineBytes {
+		return false
 	}
-	if t.warm != nil {
-		t.set = timelineCacheSetFrom(t.warm.entries, t.warm.usage, t.warm.activeQ, t.warm.closedQ)
-	} else {
-		t.set = newTimelineCacheSet()
-	}
-	t.set.onEvict = func(key timelineTopicLocKey, v *cachedTimelineView) {
-		if slot, ok := t.slotByKey[key]; ok {
-			if t.misses[slot].view == v {
-				t.misses[slot].view = nil
-			}
-			delete(t.slotByKey, key)
-		}
-	}
+	return !closedIdle || t.base.closed < maxCachedClosedTimelineEntries
 }
 
 func (t *timelineAdmissionTracker) admit(topic string, v *cachedTimelineView) {
-	key := timelineTopicLocKey{topic: topic, loc: t.loc}
-	if _, dup := t.slotByKey[key]; dup {
+	if v == nil || !t.fits(v.estBytes, v.closedIdle) {
 		return
 	}
-	t.ensureSet()
-	if t.slotByKey == nil {
-		t.slotByKey = map[timelineTopicLocKey]int{}
+	if t.set == nil {
+		t.set = newTimelineCacheSet()
 	}
-	t.slotByKey[key] = len(t.misses)
-	t.misses = append(t.misses, timelineAdmission{topic: topic, view: v})
+	key := timelineTopicLocKey{topic: topic, loc: t.loc}
+	if t.set.get(key) != nil {
+		return // duplicate key in this pass
+	}
+	t.seq++
+	v.admitSeq = t.seq
 	t.set.add(key, v)
 	t.set.enforce(t.base)
 }
 
-// survivors returns the still-admitted misses in admission order.
+// survivors derives the still-buffered candidates in admission order
+// from the remaining set alone.
 func (t *timelineAdmissionTracker) survivors() []timelineAdmission {
-	if len(t.misses) == 0 {
+	if t == nil || t.set == nil || len(t.set.entries) == 0 {
 		return nil
 	}
-	out := make([]timelineAdmission, 0, len(t.misses))
-	for _, m := range t.misses {
-		if m.view != nil {
-			out = append(out, m)
-		}
-	}
+	var out []timelineAdmission
+	t.set.forEachInAdmitOrder(func(key timelineTopicLocKey, v *cachedTimelineView) {
+		out = append(out, timelineAdmission{topic: key.topic, view: v})
+	})
 	return out
 }

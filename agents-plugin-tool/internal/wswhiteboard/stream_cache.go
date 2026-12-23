@@ -26,11 +26,10 @@ type cachedStreamView struct {
 }
 
 // newCachedStreamView deep-clones a freshly computed stream result into an
-// immutable cache master. It returns nil without cloning when the result
-// alone exceeds the shared byte budget: oversized streams are simply
-// never retained.
-func newCachedStreamView(latest []EntryView, stream EntryPage, older []EntryPage, closed bool) *cachedStreamView {
-	est := estimateStreamBytes(latest, stream, older)
+// immutable cache master for the caller's precomputed estimate. It returns
+// nil without cloning when the estimate alone exceeds the shared byte
+// budget: oversized streams are simply never retained.
+func newCachedStreamView(latest []EntryView, stream EntryPage, older []EntryPage, closed bool, est int) *cachedStreamView {
 	if est > maxCachedTimelineBytes {
 		return nil
 	}

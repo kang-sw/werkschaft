@@ -908,7 +908,7 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 			locs = warm.locs
 		}
 		if slices.Contains(locs, loc) || len(locs) < maxCachedTimelineLocs {
-			tracker = newTimelineAdmissionTracker(tlCache.timelineUsage, warm, loc)
+			tracker = newTimelineAdmissionTracker(tlCache.timelineUsage, loc)
 		}
 	}
 	for _, name := range shown {
@@ -928,10 +928,15 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 				if tracker == nil {
 					continue
 				}
+				// Estimates first: entries that cannot fit the immutable
+				// base alone skip every clone.
 				tlEst := estimateTimelineBytes(parts, asks)
-				if tlEst > maxCachedTimelineBytes {
+				closedIdle := block.Closed && !block.waiting()
+				if !tracker.fits(tlEst, closedIdle) {
 					continue
 				}
+				streamEst := estimateStreamBytes(block.PanelRecaps, block.Stream, block.Older)
+				retainStream := tlEst+streamEst <= maxCachedTimelineBytes && tracker.fits(tlEst+streamEst, closedIdle)
 				v := &cachedTimelineView{
 					entryRev:   rev.entryRev,
 					itemsRev:   rev.itemsRev,
@@ -939,14 +944,12 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 					parts:      cloneTimelineParts(parts),
 					asks:       cloneAskGroups(asks),
 					estBytes:   tlEst,
-					closedIdle: block.Closed && !block.waiting(),
-					admitSeq:   timelineAdmitSeq.Add(1),
+					closedIdle: closedIdle,
 				}
-				// Retain this shown topic's stream master alongside its
-				// timeline only when both fit the shared byte budget; the
-				// tracker then bounds resident clones against base+warm.
-				if streamEst := estimateStreamBytes(block.PanelRecaps, block.Stream, block.Older); tlEst+streamEst <= maxCachedTimelineBytes {
-					if cs := newCachedStreamView(block.PanelRecaps, block.Stream, block.Older, block.Closed); cs != nil {
+				// Retain the stream master only when timeline+stream fits
+				// the base; storeWarmedTimeline re-bounds against warm.
+				if retainStream {
+					if cs := newCachedStreamView(block.PanelRecaps, block.Stream, block.Older, block.Closed, streamEst); cs != nil {
 						v.stream = cs
 						v.estBytes += cs.estBytes
 					}

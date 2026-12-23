@@ -538,6 +538,9 @@ func (p *BoardDisplayProjection) storeWarmedTimeline(loc *time.Location, missed 
 		if p.timelineCache[key] != nil || set.get(key) != nil || v.estBytes > maxCachedTimelineBytes {
 			continue
 		}
+		// Final admission sequence under warmMu: concurrent warmers then
+		// publish in queue order. The entry is still private here.
+		v.admitSeq = timelineAdmitSeq.Add(1)
 		set.add(key, v)
 		added = true
 	}
