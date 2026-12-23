@@ -196,6 +196,11 @@ func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, a
 	}
 	runner := s.rationaleGitRunner()
 	opts.CommitSource = s.rationaleCommitSource(runner)
+	// The corpus cache only serves the default/path/text scan; pickaxe and
+	// site keep their separate scans and never lazily create (or consult) it.
+	if opts.Pickaxe == "" && opts.Site == "" {
+		opts.CorpusCache = s.rationaleCorpusCache()
+	}
 	result, err := wsrationale.Query(ctx, runner, root, opts)
 	if err != nil {
 		return toolTextResponse(id, "", err)

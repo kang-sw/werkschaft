@@ -30,6 +30,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsindex"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsweb"
@@ -43,12 +44,17 @@ type Server struct {
 	// rationaleCache* is the rationale.query commit cache (rationale_cache.go):
 	// daemon-injected, or created on first use and owned by a standalone server.
 	// Hosted marks a daemon-hosted server without an injected manager (no
-	// cache); Closed stops Close's successors from creating another.
+	// cache); Closed stops Close's successors from creating another. The
+	// corpus cache (rationaleCorpus*) follows the same lifecycle/guard flags:
+	// daemon-injected, or lazily created and owned by a standalone server and
+	// cleared (only when owned) by Close.
 	rationaleCacheMu         sync.Mutex
 	rationaleCache           *wsrationalecache.Manager
 	rationaleCacheOwned      bool
 	rationaleCacheHosted     bool
 	rationaleCacheClosed     bool
+	rationaleCorpus          *wsrationale.CorpusCache
+	rationaleCorpusOwned     bool
 	doLimits                 wsdo.Limits
 	codeModeConnectionOnce   sync.Once
 	codeModeConnectionBypass bool

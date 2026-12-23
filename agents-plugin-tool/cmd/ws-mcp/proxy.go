@@ -27,6 +27,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wssplash"
 )
@@ -53,12 +54,16 @@ type proxyHost struct {
 	doStates       *wsdostate.DoStateStores
 	// rationaleCache is the daemon-owned rationale.query commit cache.
 	rationaleCache *wsrationalecache.Manager
-	dir            string
-	port           int
-	lan            bool
-	buildTime      int64
-	contentHash    string
-	logw           io.Writer
+	// rationaleCorpusCache is the daemon-owned rationale.query corpus/BM25
+	// cache shared by every hosted server (proxy and hosted CLI alike);
+	// the daemon clears it on shutdown, never a single server on Close.
+	rationaleCorpusCache *wsrationale.CorpusCache
+	dir                  string
+	port                 int
+	lan                  bool
+	buildTime            int64
+	contentHash          string
+	logw                 io.Writer
 	// configPath is the global config file this daemon's own environment
 	// resolves to; a session anchored at another one (its WS_CONFIG_HOME)
 	// reads a dashboard.lan_enabled that is not this daemon's to follow.
@@ -732,25 +737,26 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		root = hello.Cwd
 	}
 	opts := mcp.ServerOptions{
-		WebResearchMemo:    true,
-		SessionRecords:     h.sessionRecords,
-		Endpoint:           h.endpoint,
-		RegistrationLookup: h.registration,
-		BoardOwner:         true,
-		Boards:             h.boards,
-		DoStates:           h.doStates,
-		RationaleCache:     h.rationaleCache,
-		WhiteboardSeen:     h.whiteboardSeen,
-		LeadDelegationGate: h.leadDelegationGate,
-		Root:               root,
-		Notes:              h.notes,
-		Version:            version,
-		SourceCommit:       sourceCommit,
-		Env:                env,
-		OwnerPID:           hello.OwnerPID,
-		Harness:            hello.Harness,
-		Diag:               prefixedWriter{w: h.logw, prefix: fmt.Sprintf("dashboard: session pid %d: ", hello.OwnerPID)},
-		MailLabels:         h.mailLabels,
+		WebResearchMemo:      true,
+		SessionRecords:       h.sessionRecords,
+		Endpoint:             h.endpoint,
+		RegistrationLookup:   h.registration,
+		BoardOwner:           true,
+		Boards:               h.boards,
+		DoStates:             h.doStates,
+		RationaleCache:       h.rationaleCache,
+		RationaleCorpusCache: h.rationaleCorpusCache,
+		WhiteboardSeen:       h.whiteboardSeen,
+		LeadDelegationGate:   h.leadDelegationGate,
+		Root:                 root,
+		Notes:                h.notes,
+		Version:              version,
+		SourceCommit:         sourceCommit,
+		Env:                  env,
+		OwnerPID:             hello.OwnerPID,
+		Harness:              hello.Harness,
+		Diag:                 prefixedWriter{w: h.logw, prefix: fmt.Sprintf("dashboard: session pid %d: ", hello.OwnerPID)},
+		MailLabels:           h.mailLabels,
 	}
 	if h.remote != nil {
 		opts.RemotePeers, opts.RemoteClaims = h.remote, h.remote

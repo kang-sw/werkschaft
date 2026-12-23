@@ -5,11 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -160,8 +162,134 @@ func TestRationaleCacheRunnerWithoutStdinGetsNone(t *testing.T) {
 	}
 }
 
+func TestRationaleCorpusCacheStandaloneOwnsLazilyAndClearsOnClose(t *testing.T) {
+	root, _ := rationaleCacheRepo(t)
+	s := NewServer(root, "test")
+	closeServer := sync.OnceFunc(s.Close)
+	t.Cleanup(closeServer)
+	if got := currentRationaleCorpusCache(s); got != nil {
+		t.Fatal("standalone server created a corpus cache before any rationale.query")
+	}
+	if text := rationaleCacheQuery(t, s, root, map[string]any{"query": "widget"}); text == "" {
+		t.Fatal("empty rationale.query result")
+	}
+	held := currentRationaleCorpusCache(s)
+	if held == nil || !rationaleCorpusOwned(s) {
+		t.Fatalf("first rationale.query: corpus %v owned %v, want an owned corpus cache", held != nil, rationaleCorpusOwned(s))
+	}
+	if got := s.rationaleCorpusCache(); got != held {
+		t.Fatal("accessor did not return the lazily owned corpus cache")
+	}
+	closeServer()
+	if got := currentRationaleCorpusCache(s); got != nil {
+		t.Fatal("closed server retained its owned corpus cache (want cleared and dropped)")
+	}
+	if got := s.rationaleCorpusCache(); got != nil {
+		t.Fatal("a closed server created another corpus cache")
+	}
+	// Clear is a drop, not a poison: the formerly owned cache still serves a
+	// direct query (its owner simply no longer holds it).
+	result, err := wsrationale.Query(context.Background(), wsgit.ExecRunner{}, root, wsrationale.Options{Query: "widget", CorpusCache: held})
+	if err != nil {
+		t.Fatalf("cleared corpus cache query: %v", err)
+	}
+	if len(result.Threads) == 0 {
+		t.Fatal("cleared corpus cache returned no threads")
+	}
+}
+
+func TestRationaleCorpusCacheInjectedSiblingCloseDoesNotClear(t *testing.T) {
+	root, _ := rationaleCacheRepo(t)
+	corpus := wsrationale.NewCorpusCache(wsrationale.CorpusCacheLimits{})
+	first := NewServerWithOptions(ServerOptions{Root: root, Version: "test", RationaleCorpusCache: corpus})
+	closeFirst := sync.OnceFunc(first.Close)
+	t.Cleanup(closeFirst)
+	second := NewServerWithOptions(ServerOptions{Root: root, Version: "test", RationaleCorpusCache: corpus})
+	t.Cleanup(second.Close)
+	uncached := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Live: rationaleNoSlotHost{}})
+	t.Cleanup(uncached.Close)
+
+	if text := rationaleCacheQuery(t, first, root, map[string]any{"query": "widget"}); text == "" {
+		t.Fatal("empty rationale.query result")
+	}
+	if got := first.rationaleCorpusCache(); got != corpus {
+		t.Fatal("injected corpus cache was not the one resolved")
+	}
+	if rationaleCorpusOwned(first) {
+		t.Fatal("server claimed ownership of the injected corpus cache")
+	}
+	// A non-owning sibling's Close leaves the daemon-owned cache open and
+	// still resolved by the surviving sibling, with uncached parity.
+	closeFirst()
+	if got := second.rationaleCorpusCache(); got != corpus {
+		t.Fatal("sibling Close dropped the injected corpus cache")
+	}
+	want := rationaleCacheQuery(t, uncached, root, map[string]any{"query": "widget"})
+	if got := rationaleCacheQuery(t, second, root, map[string]any{"query": "widget"}); got != want {
+		t.Fatalf("after sibling Close: cached result differs\ncached:\n%s\nuncached:\n%s", got, want)
+	}
+	// The daemon owner can still Clear and reuse it.
+	corpus.Clear()
+	if got := rationaleCacheQuery(t, second, root, map[string]any{"query": "widget", "format": "json"}); got == "" {
+		t.Fatal("empty rationale.query result after owner Clear")
+	}
+}
+
+func TestRationaleCorpusCacheHostedWithoutInjectionUsesNone(t *testing.T) {
+	root, _ := rationaleCacheRepo(t)
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Live: rationaleNoSlotHost{}})
+	t.Cleanup(s.Close)
+	if text := rationaleCacheQuery(t, s, root, map[string]any{"query": "widget"}); text == "" {
+		t.Fatal("empty rationale.query result")
+	}
+	if got := currentRationaleCorpusCache(s); got != nil {
+		t.Fatal("daemon-hosted server without an injected corpus cache used one")
+	}
+	if got := s.rationaleCorpusCache(); got != nil {
+		t.Fatal("daemon-hosted server without injection resolved a corpus cache")
+	}
+}
+
+func TestRationaleCorpusCachePickaxeAndSiteStaySeparate(t *testing.T) {
+	root, _ := rationaleCacheRepo(t)
+	s := NewServer(root, "test")
+	t.Cleanup(s.Close)
+	pickaxe := rationaleCacheQuery(t, s, root, map[string]any{"pickaxe": "package svc"})
+	if !strings.Contains(pickaxe, "cached widget") {
+		t.Fatalf("pickaxe query did not map: %s", pickaxe)
+	}
+	if got := currentRationaleCorpusCache(s); got != nil {
+		t.Fatal("pickaxe query created/used the corpus cache")
+	}
+	site := rationaleCacheQuery(t, s, root, map[string]any{"site": "svc/widget.go#L1"})
+	if !strings.Contains(site, "site:") {
+		t.Fatalf("site query did not map: %s", site)
+	}
+	if got := currentRationaleCorpusCache(s); got != nil {
+		t.Fatal("site query created/used the corpus cache")
+	}
+	if text := rationaleCacheQuery(t, s, root, map[string]any{"query": "widget"}); text == "" {
+		t.Fatal("empty rationale.query result")
+	}
+	if got := currentRationaleCorpusCache(s); got == nil || !rationaleCorpusOwned(s) {
+		t.Fatal("default query did not lazily create an owned corpus cache")
+	}
+}
+
 func currentRationaleCache(s *Server) *wsrationalecache.Manager {
 	s.rationaleCacheMu.Lock()
 	defer s.rationaleCacheMu.Unlock()
 	return s.rationaleCache
+}
+
+func currentRationaleCorpusCache(s *Server) *wsrationale.CorpusCache {
+	s.rationaleCacheMu.Lock()
+	defer s.rationaleCacheMu.Unlock()
+	return s.rationaleCorpus
+}
+
+func rationaleCorpusOwned(s *Server) bool {
+	s.rationaleCacheMu.Lock()
+	defer s.rationaleCacheMu.Unlock()
+	return s.rationaleCorpusOwned
 }
