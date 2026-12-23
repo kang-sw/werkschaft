@@ -3,7 +3,6 @@ package wswhiteboard
 import (
 	"database/sql"
 	"encoding/json"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -124,43 +123,17 @@ func writeRangeFacts(tx *sql.Tx, next, prior map[string]rangeEntryFact) error {
 }
 
 func (b *BoardDB) rangeFactsLocked(summary *topicDisplaySummary, entries []Entry) (topicFacts, error) {
-	// The returned facts are handed to view builders that may retain
-	// them; deep-copy the cached summary graphs they retain so they never
-	// alias it. The per-entry range fields are rebuilt from the selected
-	// range rows below, so they start empty instead of being cloned from
-	// the summary only to be discarded.
-	src := summary.Facts
-	f := topicFacts{
-		Stream: streamFacts{
-			Panels:        maps.Clone(src.Stream.Panels),
-			Transitions:   maps.Clone(src.Stream.Transitions),
-			LatestAgent:   cloneEntryPtr(src.Stream.LatestAgent),
-			Total:         src.Stream.Total,
-			Lines:         src.Stream.Lines,
-			PanelVersions: src.Stream.PanelVersions,
-			LatestLogs:    slices.Clone(src.Stream.LatestLogs),
-			Versions:      map[string]panelVersionFact{},
-		},
-		Timeline: timelineFacts{
-			Anchors:    maps.Clone(src.Timeline.Anchors),
-			Spans:      slices.Clone(src.Timeline.Spans),
-			FirstAsk:   maps.Clone(src.Timeline.FirstAsk),
-			LastAnswer: maps.Clone(src.Timeline.LastAnswer),
-			Comments:   maps.Clone(src.Timeline.Comments),
-			CreatedAt:  map[string][]int{},
-			FirstBatch: map[int]string{},
-			Changed:    map[int]bool{},
-		},
-		State:         cloneTopicStateView(src.State),
-		Waiting:       cloneWaitingDeclaration(src.Waiting),
-		Agents:        maps.Clone(src.Agents),
-		Relations:     slices.Clone(src.Relations),
-		Head:          cloneEntryPtr(src.Head),
-		UpdatedAt:     src.UpdatedAt,
-		LegacyContent: src.LegacyContent,
-		Inputs:        map[int][]inputHeader{},
-		ImagePaths:    slices.Clone(src.ImagePaths),
-	}
+	// Per-entry fields are rebuilt from the range rows below, so they start
+	// empty; retained graphs are cloned from the cached summary.
+	f := summary.Facts
+	cloneRetainedTopicFacts(&f)
+	f.Stream.Versions = map[string]panelVersionFact{}
+	f.Stream.Replies = nil
+	f.Stream.Embeds = nil
+	f.Timeline.CreatedAt = map[string][]int{}
+	f.Timeline.FirstBatch = map[int]string{}
+	f.Timeline.Changed = map[int]bool{}
+	f.Inputs = map[int][]inputHeader{}
 	facts := summary.Range
 	if facts == nil {
 		keys := make([]any, 0, len(entries))

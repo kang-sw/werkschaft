@@ -143,59 +143,9 @@ func cloneTopicInputs(inputs map[int][]inputHeader) map[int][]inputHeader {
 	return out
 }
 
-// cloneTopicFacts deep-copies every nested graph in f (stream and timeline
-// maps and slices, state/run/diagnostic, waiting targets, entry pointers,
-// input headers) so the copy can be handed to a caller without aliasing
-// the cached or supplied source facts.
-func cloneTopicFacts(f topicFacts) topicFacts {
-	out := f
-	out.Stream.Panels = maps.Clone(f.Stream.Panels)
-	out.Stream.Versions = maps.Clone(f.Stream.Versions)
-	out.Stream.Transitions = maps.Clone(f.Stream.Transitions)
-	out.Stream.LatestAgent = cloneEntryPtr(f.Stream.LatestAgent)
-	out.Stream.LatestLogs = slices.Clone(f.Stream.LatestLogs)
-	out.Stream.Replies = maps.Clone(f.Stream.Replies)
-	out.Stream.Embeds = maps.Clone(f.Stream.Embeds)
-	out.Timeline.Anchors = maps.Clone(f.Timeline.Anchors)
-	out.Timeline.Spans = slices.Clone(f.Timeline.Spans)
-	out.Timeline.FirstBatch = maps.Clone(f.Timeline.FirstBatch)
-	out.Timeline.FirstAsk = maps.Clone(f.Timeline.FirstAsk)
-	out.Timeline.LastAnswer = maps.Clone(f.Timeline.LastAnswer)
-	out.Timeline.Comments = maps.Clone(f.Timeline.Comments)
-	if f.Timeline.CreatedAt != nil {
-		created := make(map[string][]int, len(f.Timeline.CreatedAt))
-		for id, ids := range f.Timeline.CreatedAt {
-			created[id] = slices.Clone(ids)
-		}
-		out.Timeline.CreatedAt = created
-	}
-	out.Timeline.Changed = maps.Clone(f.Timeline.Changed)
-	out.State = cloneTopicStateView(f.State)
-	out.Waiting = cloneWaitingDeclaration(f.Waiting)
-	out.Agents = maps.Clone(f.Agents)
-	out.Relations = slices.Clone(f.Relations)
-	out.Head = cloneEntryPtr(f.Head)
-	out.Inputs = cloneTopicInputs(f.Inputs)
-	out.ImagePaths = slices.Clone(f.ImagePaths)
-	return out
-}
-
-// detachSelectedTopicFacts deep-copies only the graphs a selected fact
-// retains. It must run immediately after selectTopicFacts on the same
-// value: that selection already replaced the per-entry maps (Versions,
-// Replies, Embeds, CreatedAt, FirstBatch, Changed, Inputs) with fresh
-// restricted maps holding only value-type entries plus slice-valued
-// CreatedAt/Inputs entries that still alias the source. Cloning those
-// slices and every retained (non-restricted) graph here detaches the
-// result without first copying complete-history fields the selection
-// discards. The source facts are never mutated.
-func detachSelectedTopicFacts(f topicFacts) topicFacts {
-	for id, ids := range f.Timeline.CreatedAt {
-		f.Timeline.CreatedAt[id] = slices.Clone(ids)
-	}
-	for seq, headers := range f.Inputs {
-		f.Inputs[seq] = cloneInputHeaders(headers)
-	}
+// cloneRetainedTopicFacts deep-copies the fields selectTopicFacts does not
+// reset (per-entry maps/slices below are the caller's responsibility).
+func cloneRetainedTopicFacts(f *topicFacts) {
 	f.Stream.Panels = maps.Clone(f.Stream.Panels)
 	f.Stream.Transitions = maps.Clone(f.Stream.Transitions)
 	f.Stream.LatestAgent = cloneEntryPtr(f.Stream.LatestAgent)
@@ -211,6 +161,39 @@ func detachSelectedTopicFacts(f topicFacts) topicFacts {
 	f.Relations = slices.Clone(f.Relations)
 	f.Head = cloneEntryPtr(f.Head)
 	f.ImagePaths = slices.Clone(f.ImagePaths)
+}
+
+// cloneTopicFacts deep-copies every nested graph in f.
+func cloneTopicFacts(f topicFacts) topicFacts {
+	out := f
+	cloneRetainedTopicFacts(&out)
+	out.Stream.Versions = maps.Clone(f.Stream.Versions)
+	out.Stream.Replies = maps.Clone(f.Stream.Replies)
+	out.Stream.Embeds = maps.Clone(f.Stream.Embeds)
+	if f.Timeline.CreatedAt != nil {
+		created := make(map[string][]int, len(f.Timeline.CreatedAt))
+		for id, ids := range f.Timeline.CreatedAt {
+			created[id] = slices.Clone(ids)
+		}
+		out.Timeline.CreatedAt = created
+	}
+	out.Timeline.FirstBatch = maps.Clone(f.Timeline.FirstBatch)
+	out.Timeline.Changed = maps.Clone(f.Timeline.Changed)
+	out.Inputs = cloneTopicInputs(f.Inputs)
+	return out
+}
+
+// detachSelectedTopicFacts copies the graphs a selected fact retains.
+// It must run immediately after selectTopicFacts: that selection's fresh
+// per-entry maps still alias slice values (CreatedAt, Inputs).
+func detachSelectedTopicFacts(f topicFacts) topicFacts {
+	cloneRetainedTopicFacts(&f)
+	for id, ids := range f.Timeline.CreatedAt {
+		f.Timeline.CreatedAt[id] = slices.Clone(ids)
+	}
+	for seq, headers := range f.Inputs {
+		f.Inputs[seq] = cloneInputHeaders(headers)
+	}
 	return f
 }
 func displayClock(at string, loc *time.Location) string {
@@ -333,21 +316,21 @@ func collectTopicFactsTail(state *State, tail int) map[string]topicFacts {
 	return collectTopicFactsFromFold(state, tail, fold.states, fold.waiting)
 }
 
-// topicInputsForTopic deep-copies only the board-resolved headers whose
-// Seq appears in entries. Header precedence is resolved once across the
-// whole board (boardInputs), so a header stamped only by a row in another
-// topic still reaches every topic whose entries carry that Seq, while
-// unrelated batches are never copied per topic. Each topic owns its
-// copied graph: concurrent view builds must never share a mutable header
-// map or slice.
+// topicInputsForTopic deep-copies only board-resolved headers whose Seq
+// appears in entries. Presence in the output is the dedup marker: a Seq
+// with no board header stays absent and is merely rechecked.
 func topicInputsForTopic(entries []Entry, board map[int][]inputHeader) map[int][]inputHeader {
 	out := map[int][]inputHeader{}
-	seen := map[int]bool{}
+	if len(board) == 0 {
+		return out
+	}
 	for _, e := range entries {
-		if e.Seq <= 0 || seen[e.Seq] {
+		if e.Seq <= 0 {
 			continue
 		}
-		seen[e.Seq] = true
+		if _, done := out[e.Seq]; done {
+			continue
+		}
 		if headers, ok := board[e.Seq]; ok {
 			out[e.Seq] = cloneInputHeaders(headers)
 		}

@@ -254,15 +254,10 @@ func ProjectState(s State, tail int) *BoardDisplayProjection {
 	return projectState(s, tail, collectTopicFactsTail(&s, tail))
 }
 
-// projectState is ProjectState with supplied complete-history facts for s.
-// Callers that already folded s (or a subset of it) pass those facts here
-// instead of paying a second collection; facts must be the ones derived
-// from s itself, never another state's. Each topic's facts are selected
-// first and only the retained selected graphs are deep-copied
-// (detachSelectedTopicFacts), so the published projection never aliases
-// the supplied graphs (state/run/diagnostic, waiting targets, inputs,
-// entry pointers) without first cloning complete-history fields the
-// selection discards.
+// projectState is ProjectState with pre-collected facts for s. Facts must
+// be derived from s itself, never another state. Each topic's facts are
+// selected first and only retained graphs deep-copied
+// (detachSelectedTopicFacts), so the projection never aliases them.
 func projectState(s State, tail int, facts map[string]topicFacts) *BoardDisplayProjection {
 	if tail < 1 {
 		tail = DisplayTail

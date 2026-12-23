@@ -81,7 +81,8 @@ func normalizeWaitingOn(p *problems, work *State, cmd command, topic, raw string
 }
 
 func waitingDeclarationsFromEvents(events []stateEvent) map[string]waitingDeclaration {
-	return foldTopicStateEvents(events).waiting
+	// Waiting-only: skip the hourly-epoch transitions.
+	return foldTopicStateEventsMode(events, true, false).waiting
 }
 
 // foldWaitingEvent applies one already-state-folded event to the waiting
@@ -148,7 +149,7 @@ func (s *State) openOwnerAsks() map[string]int {
 // cannot depend on whether a page is open. Ticket reads happen only for declared
 // ticket targets, once per distinct stem per evaluation.
 func (s *State) WaitingTopics(tickets TicketResolver) map[string]WaitingView {
-	fold := foldTopicStateEvents(s.stateEvents())
+	fold := foldTopicStateEventsMode(s.stateEvents(), true, false)
 	return s.waitingTopicsFrom(tickets, fold.states, fold.waiting)
 }
 

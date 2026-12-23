@@ -104,11 +104,10 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 	return buildBoardDisplayWithFacts(state, prior, changed, nil, inputs...)
 }
 
-// collectTopicFactsLocked collects facts for state. Only the full
-// committed b.state, under b.mu, may reuse the cached parsed events;
-// every other state (an uncommitted work clone, a subset, a detached
-// state) derives its facts from that actual argument. It never loads
-// history: a non-full state keeps the caller's existing lazy behaviour.
+// collectTopicFactsLocked collects facts for state. Only the full committed
+// b.state under b.mu may reuse cached parsed events; any other state (work
+// clone, subset, detached) derives facts from that argument. Never loads
+// history: a non-full state keeps the caller's lazy behaviour.
 func (b *BoardDB) collectTopicFactsLocked(state *State) map[string]topicFacts {
 	if b != nil && state != nil && state == b.state && b.full {
 		return collectTopicFactsFromParsed(state, b.stateEventsCacheLocked())
@@ -116,30 +115,18 @@ func (b *BoardDB) collectTopicFactsLocked(state *State) map[string]topicFacts {
 	return collectTopicFacts(state)
 }
 
-// buildBoardDisplayLocked is buildBoardDisplay for a caller holding b.mu.
-// When state is the full committed b.state it reuses the cached parsed
-// events (see collectTopicFactsLocked); otherwise buildBoardDisplay
-// derives facts from the actual state argument.
-func (b *BoardDB) buildBoardDisplayLocked(state *State, prior *boardDisplayCache, changed map[string]bool, inputs ...map[int][]inputHeader) *boardDisplayCache {
-	if b != nil && state != nil && state == b.state && b.full {
-		facts := collectTopicFactsFromParsed(state, b.stateEventsCacheLocked())
-		return buildBoardDisplayWithFacts(state, prior, changed, facts, inputs...)
-	}
-	return buildBoardDisplay(state, prior, changed, inputs...)
+// buildBoardDisplayLocked rebuilds the full display from committed b.state.
+// Caller holds b.mu. Uncommitted/subset builds use buildBoardDisplay, which
+// derives facts from its own state argument.
+func (b *BoardDB) buildBoardDisplayLocked() *boardDisplayCache {
+	return buildBoardDisplayWithFacts(b.state, nil, nil, b.collectTopicFactsLocked(b.state))
 }
 
-// buildBoardDisplayWithFacts is buildBoardDisplay with supplied
-// complete-history facts for state. A nil facts map collects them once
-// from the actual (possibly subset or uncommitted work) state and shares
-// that single collection between the projection fold and the range
-// facts. Supplied facts must be derived from state itself; only the
-// subset's topics are projected, and range facts read the supplied
-// per-topic values, which agree with a subset collection topic-for-topic
-// (state, waiting, stream and timeline folds are per-topic; the input
-// override below still replaces header graphs when supplied). When the
-// subset covers every topic (the full committed display), the supplied
-// map is handed to the projection directly instead of filtering it
-// into a subset copy first.
+// buildBoardDisplayWithFacts is buildBoardDisplay with pre-collected facts.
+// Supplied facts must be derived from state itself (the committed path
+// passes full-state facts and rebuilds every topic); nil derives facts
+// from the subset being built, sharing one collection between the
+// projection fold and the range facts.
 func buildBoardDisplayWithFacts(state *State, prior *boardDisplayCache, changed map[string]bool, supplied map[string]topicFacts, inputs ...map[int][]inputHeader) *boardDisplayCache {
 	meta := boardMetadata(state)
 	subset := meta
@@ -149,32 +136,11 @@ func buildBoardDisplayWithFacts(state *State, prior *boardDisplayCache, changed 
 			subset.Topics = append(subset.Topics, doc)
 		}
 	}
-	var p *BoardDisplayProjection
-	var rangeFacts map[string]topicFacts
-	if supplied != nil {
-		rangeFacts = supplied
-		if len(subset.Topics) == len(state.Topics) {
-			p = projectState(subset, DisplayTail, supplied)
-		} else {
-			subsetFacts := make(map[string]topicFacts, len(subset.Topics))
-			for _, doc := range subset.Topics {
-				if f, ok := supplied[doc.Name]; ok {
-					subsetFacts[doc.Name] = f
-				}
-			}
-			for _, item := range subset.Items {
-				if _, ok := subsetFacts[item.Topic]; !ok {
-					if f, ok := supplied[item.Topic]; ok {
-						subsetFacts[item.Topic] = f
-					}
-				}
-			}
-			p = projectState(subset, DisplayTail, subsetFacts)
-		}
-	} else {
+	rangeFacts := supplied
+	if rangeFacts == nil {
 		rangeFacts = collectTopicFacts(&subset)
-		p = projectState(subset, DisplayTail, rangeFacts)
 	}
+	p := projectState(subset, DisplayTail, rangeFacts)
 	out := &boardDisplayCache{Topics: map[string]*topicDisplaySummary{}, References: NewReferenceLookup(&meta)}
 	selected := map[string]displayTopic{}
 	for _, topic := range p.topics {
@@ -322,7 +288,7 @@ func (b *BoardDB) openDisplayLocked() error {
 	if err := b.ensureFullLocked(); err != nil {
 		return err
 	}
-	next := b.buildBoardDisplayLocked(b.state, nil, nil)
+	next := b.buildBoardDisplayLocked()
 	tx, err := b.db.Begin()
 	if err != nil {
 		return err
@@ -981,7 +947,7 @@ func (b *BoardDB) DisplayTopics(names []string) (*BoardDisplayProjection, uint64
 
 func (b *BoardDB) displayTopicsColdLocked(names []string, gen uint64, held []int) (*BoardDisplayProjection, uint64, []int, error) {
 	if b.display == nil {
-		b.display = b.buildBoardDisplayLocked(b.state, nil, nil)
+		b.display = b.buildBoardDisplayLocked()
 	}
 	meta := boardMetadata(b.state)
 	metaByName := make(map[string]TopicDoc, len(meta.Topics))
@@ -1049,7 +1015,7 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 	}
 	resetRevs := false
 	if b.display == nil {
-		b.display = b.buildBoardDisplayLocked(b.state, nil, nil)
+		b.display = b.buildBoardDisplayLocked()
 		b.dirtyDisplayFull = true
 		b.prevDisplayProjection = nil
 		b.dirtyDisplayTopics = nil
