@@ -57,14 +57,24 @@ type persistentTurn struct {
 	// prompt is the literal owned dispatch kept in memory until delivery or
 	// withdrawal. The inbox holds only an inert notice, so raw intent bodies
 	// never enter composer parsing or survive for replay.
-	prompt        string
-	inputName     string
-	inputMark     uint64
-	prepare       func(TurnResult) TurnResult
-	settled       func()
-	result        *TurnResult
-	admitted      bool
-	checkpointKey string
+	prompt    string
+	inputName string
+	inputMark uint64
+	// Board-sidecar interrupt dispatch (InterruptBoardSidecar). The flags
+	// are sticky and level-based (soft, then force) so a request made
+	// before the turn binds fires on bind, and a later force call
+	// escalates exactly once. dispatched claims each level before the
+	// stored loop action runs, so repeated calls never accumulate
+	// goroutines or repeat an interrupt.
+	boardInterruptReq   atomic.Bool
+	boardInterruptForce atomic.Bool
+	boardInterruptFn    atomic.Pointer[func()]
+	boardInterruptSent  atomic.Uint32
+	prepare             func(TurnResult) TurnResult
+	settled             func()
+	result              *TurnResult
+	admitted            bool
+	checkpointKey       string
 }
 
 // NewOwnedTurn returns a waiting turn, or one already detached when async.
@@ -109,6 +119,9 @@ func (p *persistentTurn) report(res TurnResult) TurnResult {
 
 func (t *OwnedTurn) release() {
 	t.cancel.Store(nil)
+	if t.persistent != nil {
+		t.persistent.boardInterruptFn.Store(nil)
+	}
 	t.persistent.prompt = ""
 	if f := t.persistent.settled; f != nil {
 		t.persistent.settled = nil
@@ -137,6 +150,65 @@ func (t *OwnedTurn) Cancel() {
 func (t *OwnedTurn) runCancel() {
 	if f := t.cancel.Swap(nil); f != nil {
 		(*f)()
+	}
+}
+
+// InterruptBoardSidecar asks the runner loop to interrupt this
+// persistent board-sidecar call without marking the turn cancelled, so
+// settlement still delivers its committed result to the original
+// caller. It returns promptly: before bind it only records the sticky
+// request (bindBoardInterrupt dispatches it), after bind it schedules
+// the loop action through the stored callback. force escalates a
+// still-unsettled active predecessor to a process stop. Repeated calls
+// at the same level are no-ops. Non-persistent turns ignore it;
+// ordinary Cancel is unchanged.
+func (t *OwnedTurn) InterruptBoardSidecar(force bool) {
+	if !t.isPersistent() {
+		return
+	}
+	p := t.persistent
+	if force {
+		p.boardInterruptForce.Store(true)
+	}
+	p.boardInterruptReq.CompareAndSwap(false, true)
+	p.dispatchBoardInterrupt()
+}
+
+// dispatchBoardInterrupt invokes the bound loop action at most once per
+// level (soft, then force). The loop action re-reads the force flag when
+// it runs, so a force call that lands while a soft dispatch is queued
+// still escalates on that queued action.
+func (p *persistentTurn) dispatchBoardInterrupt() {
+	f := p.boardInterruptFn.Load()
+	if f == nil {
+		return
+	}
+	desired := uint32(1)
+	if p.boardInterruptForce.Load() {
+		desired = 2
+	}
+	for {
+		cur := p.boardInterruptSent.Load()
+		if cur >= desired {
+			return
+		}
+		if p.boardInterruptSent.CompareAndSwap(cur, desired) {
+			break
+		}
+		if p.boardInterruptForce.Load() {
+			desired = 2
+		}
+	}
+	(*f)()
+}
+
+// bindBoardInterrupt publishes the loop action for
+// InterruptBoardSidecar and immediately dispatches a request recorded
+// before bind.
+func (p *persistentTurn) bindBoardInterrupt(fn func()) {
+	p.boardInterruptFn.Store(&fn)
+	if p.boardInterruptReq.Load() {
+		p.dispatchBoardInterrupt()
 	}
 }
 
