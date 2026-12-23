@@ -1398,7 +1398,7 @@
   "js.controls.history_hint": "Pesquisar e ler sessões anteriores.",
   "js.controls.import_unsupported": "Desative o Sidecar do quadro branco, o chat externo, o controle do computador e o pré-roteador antes de importar uma sessão do Claude.",
   "js.controls.pre_router": "Pré-roteador",
-  "js.controls.pre_router_hint": "Encaminhe perguntas somente leitura para um explorador; solicitações do quadro podem ir para o Sidecar quando ele estiver ativo. Pré-aquece em segundo plano ao ativar; o roteamento a frio pode levar até 5 minutos. Mensagens com anexos (imagens, arquivos, seleções da web ou logs de console) vão diretamente ao Líder.",
+  "js.controls.pre_router_hint": "Encaminha perguntas somente leitura para um explorador. Quando o Sidecar estiver ativo, solicitações do quadro podem ir para ele. Ao ativar, ele faz pré-aquecimento em segundo plano. A primeira inicialização pode levar até 5 minutos. Mensagens com imagens, arquivos, seleções da web ou logs de console vão diretamente ao Líder.",
   "js.controls.label_unsupported": "Este daemon não consegue confirmar um nome de sessão na criação. Limpe o nome ou atualize o daemon.",
   "js.controls.live": "Sessão atual · Configurações compartilhadas",
   "js.controls.modes": "Modos · Fluxo de trabalho",
