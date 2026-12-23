@@ -1,0 +1,402 @@
+/* Narrow mode (< 860px): Plane 2 Floating Frosted-Glass Card anchored over 2D canvas */
+.wsv-glass-popover {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 22;
+  width: min(320px, calc(100% - 24px));
+  max-height: calc(100% - 196px);
+  overflow: auto;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--wsv-glass-bg);
+  backdrop-filter: blur(18px) saturate(1.25);
+  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+  box-shadow: var(--wsv-glass-specular), var(--wsv-glass-shadow), inset 0 0 0 1px var(--wsv-glass-rim);
+  opacity: 0;
+  transform: translateY(6px) scale(0.98);
+  pointer-events: none;
+  transition: opacity 180ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.wsv-glass-popover[data-ws-open="true"] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.wsv-glass-popover[hidden] { display: none; }
+/* Narrow mode already shows the bottom-center < count | Fit/100% > dock directly beneath the popover */
+.wsv-glass-popover .wsv-detail-foot { display: none; }
+
+/* Docked Side Sheet (hidden on narrow, unfolds automatically at @container >= 860px) */
+.wsv-side-sheet {
+  display: none;
+  flex-direction: column;
+  min-width: 0;
+  background: color-mix(in srgb, var(--wsv-surface) 92%, var(--wsv-canvas-bg));
+  border-left: 1px solid var(--wsv-kv-sep);
+  padding: 14px 16px;
+  overflow-y: auto;
+  max-height: var(--wsv-canvas-h, 360px);
+}
+
+@container wsv (min-width: 860px) {
+  .wsv-canvas-shell.wsv-has-detail[data-detail-open="true"] {
+    grid-template-columns: minmax(0, 1fr) 336px;
+  }
+  .wsv-canvas-shell.wsv-has-detail[data-detail-open="true"] .wsv-side-sheet {
+    display: flex;
+  }
+  /* Wide mode uses the docked side sheet instead of the floating popover */
+  .wsv-canvas-shell.wsv-has-detail .wsv-glass-popover {
+    display: none !important;
+  }
+}
+
+
+.wsv-canvas-shell.wsv-has-beats {
+  grid-template-columns: minmax(0, 1fr);
+  height: var(--wsv-canvas-h, 440px);
+  grid-template-rows: minmax(260px, 58%) minmax(180px, 42%);
+}
+
+.wsv-canvas-shell.wsv-has-beats .wsv-canvas-main {
+  height: 100%;
+  min-height: 0;
+}
+
+/* Unified Bottom-Center Frosted-Glass Control Dock: < [step/dots · Fit/100%] > */
+.wsv-nav-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 18;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 34px;
+  max-width: calc(100% - 24px);
+  padding: 3px 5px;
+  border-radius: 999px;
+  background: var(--wsv-glass-bg);
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow: var(--wsv-glass-specular), 0 6px 20px rgb(0 0 0 / .22), inset 0 0 0 1px var(--wsv-glass-rim);
+  user-select: none;
+}
+
+.wsv-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--wb-fg);
+  cursor: pointer;
+  flex: none;
+  transition: background var(--wsv-dur-fast) var(--wsv-ease), color var(--wsv-dur-fast) var(--wsv-ease), opacity var(--wsv-dur-fast) var(--wsv-ease);
+}
+
+.wsv-dock-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--wb-fg) 10%, transparent);
+}
+
+.wsv-dock-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.wsv-dock-btn:focus-visible,
+.wsv-dock-fit:focus-visible,
+.wsv-story-dot:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 1px;
+}
+
+.wsv-dock-btn svg,
+.wsv-dock-fit svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.wsv-dock-fit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  color: var(--wb-fg);
+  font: 650 11.5px/1 var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+  transition: background var(--wsv-dur-fast) var(--wsv-ease), color var(--wsv-dur-fast) var(--wsv-ease), box-shadow var(--wsv-dur-fast) var(--wsv-ease);
+}
+
+.wsv-dock-fit:hover {
+  background: color-mix(in srgb, var(--wb-fg) 11%, transparent);
+}
+
+.wsv-dock-fit[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--wb-primary) 15%, var(--wsv-surface-lifted));
+  color: var(--wb-primary);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 42%, transparent);
+}
+
+.wsv-dock-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--wsv-kv-sep);
+  margin: 0 2px;
+  flex: none;
+}
+
+.wsv-dock-count {
+  padding: 0 5px;
+  font: 650 11px/1 var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-muted-fg);
+  white-space: nowrap;
+  flex: none;
+}
+
+.wsv-story-dots { display: inline-flex; align-items: center; gap: 5px; padding: 0 4px; flex: none; }
+.wsv-story-dot {
+  width: 6px; height: 6px; padding: 0; border: 0; border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-fg) 22%, transparent); cursor: pointer;
+  transition: width var(--wsv-dur) var(--wsv-ease), background var(--wsv-dur) var(--wsv-ease);
+}
+.wsv-story-dot:hover { background: color-mix(in srgb, var(--wb-primary) 65%, transparent); }
+.wsv-story-dot[data-ws-active="true"] { width: 20px; background: var(--wb-primary); }
+
+.wsv-story-arrows { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.wsv-story-arrow {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+  padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--wb-fg);
+  font: 700 12px/1 var(--wb-sans); cursor: pointer;
+}
+.wsv-story-arrow:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-fg) 10%, transparent); }
+.wsv-story-arrow:disabled { opacity: 0.3; cursor: default; }
+
+/* Beat Scroll Deck — Bottom frosted deck in Narrow mode (< 860px) */
+.wsv-beat-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  padding: 14px 14px 110px;
+  background: var(--wsv-glass-bg);
+  backdrop-filter: blur(16px) saturate(1.15);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  border-top: 1px solid var(--wsv-glass-rim);
+}
+
+.wsv-beat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 13px 15px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--wsv-tile-bg);
+  color: var(--wb-fg);
+  box-shadow: var(--wsv-tile-specular), var(--wsv-tile-shadow), inset 0 0 0 1px var(--wsv-tile-rim);
+  opacity: 0.58;
+  cursor: pointer;
+  transition: opacity var(--wsv-dur) var(--wsv-ease), background var(--wsv-dur) var(--wsv-ease), box-shadow var(--wsv-dur) var(--wsv-ease);
+}
+
+.wsv-beat:hover { opacity: 0.88; }
+.wsv-beat[data-ws-active="true"] {
+  opacity: 1;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wsv-accent) 9%, var(--wsv-surface-lifted)) 0%, var(--wsv-surface) 100%);
+  box-shadow:
+    var(--wsv-tile-specular),
+    0 4px 14px rgb(0 0 0 / .24),
+    inset 2.5px 0 0 0 color-mix(in srgb, var(--wsv-accent) 78%, transparent),
+    inset 0 0 0 1px var(--wsv-tile-rim);
+}
+.wsv-beat:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+
+.wsv-beat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wsv-beat-title { margin: 0; font-size: 13px; font-weight: 700; color: var(--wb-fg); word-break: keep-all; }
+.wsv-beat-body { display: block; font-size: 12.5px; line-height: 1.5; color: color-mix(in srgb, var(--wb-fg) 84%, transparent); }
+
+/* Wide mode (>= 860px): Sticky 2D camera canvas left (~62%) + scrolling beat rail right (~38%) */
+@container wsv (min-width: 860px) {
+  .wsv-canvas-shell.wsv-has-beats {
+    grid-template-columns: minmax(0, 1.58fr) minmax(300px, 1fr);
+    grid-template-rows: 1fr;
+    height: var(--wsv-canvas-h, 440px);
+  }
+  .wsv-beat-rail {
+    border-top: 0;
+    border-left: 1px solid var(--wsv-kv-sep);
+    background: color-mix(in srgb, var(--wsv-surface-recessed) 78%, var(--wsv-canvas-bg));
+    backdrop-filter: none;
+    padding: 28px 14px 200px;
+  }
+}
+
+
+.wsv-tip {
+  position: absolute; top: 0; left: 0; z-index: 25; max-width: 240px;
+  padding: 5px 9px; border-radius: 7px;
+  background: var(--wsv-glass-bg); backdrop-filter: blur(12px);
+  color: var(--wb-fg); box-shadow: var(--wsv-glass-shadow), inset 0 0 0 1px var(--wsv-glass-rim);
+  font-size: 11.5px; line-height: 1.4; pointer-events: none; opacity: 0;
+  transition: opacity 120ms var(--wsv-ease);
+}
+.wsv-tip[data-ws-open="true"] { opacity: 1; }
+.wsv-tip[hidden] { display: none; }
+
+.wsv-mmd-err {
+  margin: 16px; padding: 10px 12px; border-radius: 9px;
+  background: color-mix(in srgb, var(--wsv-red) 10%, var(--wsv-surface));
+  font-size: 12px; color: var(--wb-fg);
+}
+.wsv-mmd-err-title { font-weight: 700; color: var(--wsv-red); margin-bottom: 6px; }
+.wsv-mmd-err pre { margin: 0; padding: 8px; border-radius: 6px; background: var(--wsv-surface-recessed); font: 11.5px/1.45 var(--wb-mono); overflow-x: auto; }
+
+/* <v:chart>: borderless tonal card; Vega draws a transparent SVG inside the stage. */
+.wsv-chart-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 12px 14px 10px;
+  border-radius: var(--wb-radius, 12px);
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow);
+  color: var(--wb-fg);
+  font-variant-numeric: tabular-nums;
+}
+.wsv-chart-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.wsv-chart-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--wb-fg);
+}
+.wsv-chart-stage {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+.wsv-chart-stage[hidden] { display: none; }
+.wsv-chart-stage > svg, .wsv-chart-stage .marks { display: block; max-width: none; }
+.wsv-chart-tip {
+  position: fixed;
+  z-index: 60;
+  max-width: 260px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi, var(--wb-shadow)), inset 0 0 0 1px var(--wb-line, color-mix(in srgb, var(--wb-fg) 16%, transparent));
+  color: var(--wb-fg);
+  font: 11.5px/1.4 var(--wb-sans);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.wsv-chart-tip[hidden] { display: none; }
+.wsv-chart-tip-title { font-weight: 700; margin-bottom: 2px; }
+.wsv-chart-tip-row { display: flex; gap: 8px; justify-content: space-between; }
+.wsv-chart-tip-k { color: var(--wb-muted-fg); }
+.wsv-chart-tip-v { font-weight: 600; text-align: right; }
+.wsv-chart-err {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--wsv-red) 10%, var(--wsv-surface));
+  font-size: 12px;
+  color: var(--wb-fg);
+}
+.wsv-chart-err-title { font-weight: 700; color: var(--wsv-red); margin-bottom: 4px; }
+.wsv-chart-err-reason { color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.wsv-chart-err details { margin-top: 6px; }
+.wsv-chart-err summary { cursor: pointer; color: var(--wb-muted-fg); font-size: 11.5px; }
+.wsv-chart-err pre { margin: 6px 0 0; padding: 8px; max-height: 240px; border-radius: 6px; background: var(--wsv-surface-recessed); font: 11.5px/1.45 var(--wb-mono); overflow: auto; }
+
+.wsv-zoom-overlay {
+  user-select: none;
+  -webkit-user-select: none;
+  position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; padding: 16px;
+  background: color-mix(in srgb, var(--wb-bg) 82%, transparent);
+  backdrop-filter: blur(8px);
+}
+.wsv-zoom-overlay[hidden] { display: none; }
+.wsv-zoom-dialog {
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+  border-radius: 12px; background: var(--wsv-surface);
+  box-shadow: var(--wsv-glass-shadow), inset 0 0 0 1px var(--wsv-glass-rim); overflow: hidden;
+}
+.wsv-zoom-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; background: var(--wsv-surface-recessed); font-size: 12.5px; font-weight: 700; }
+.wsv-zoom-controls { display: inline-flex; align-items: center; gap: 4px; }
+.wsv-zoom-btn { display: inline-flex; align-items: center; justify-content: center; height: 26px; min-width: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--wb-fg); font: 600 12px/1 var(--wb-sans); cursor: pointer; }
+.wsv-zoom-btn:hover { background: var(--wsv-surface); }
+.wsv-zoom-canvas {
+  flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; align-items: center; justify-content: center; padding: 24px;
+  background-color: var(--wsv-canvas-bg);
+  background-image: radial-gradient(circle, var(--wsv-canvas-dot) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.wsv-zoom-scaler { position: relative; transform-origin: center center; }
+
+
+@media (prefers-reduced-motion: reduce) {
+  .wsv-mmd-svg .wsv-edge-active { animation: none !important; stroke-dasharray: none !important; }
+  .wsv-beat-rail { scroll-behavior: auto; }
+  .wsv-cam-world.wsv-cam-anim { transition: none; }
+  .wsv-view *, .wsv-view *::before, .wsv-view *::after, .wsv-zoom-overlay * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.wsv-native-target { cursor: pointer; }
+.wsv-native-target:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 3px; }
+:root[data-animation-paused] .wsv-edge-active { animation-play-state: paused !important; }
+
+.wsv-canvas-shell[data-wsv-paused] .wsv-edge-active { animation-play-state: paused !important; }
+
+/* Content-sized frames must not feed viewport height back into their own size. */
+.doc-body .wsv-canvas-shell.wsv-has-beats {
+  height: var(--wsv-canvas-h, 440px);
+}
+
+.wsv-beat-body > :is(p, ul, ol, pre) { margin: 6px 0; }
+.wsv-beat-body > :first-child { margin-top: 0; }
+.wsv-beat-body > :last-child { margin-bottom: 0; }
+
