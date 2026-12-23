@@ -228,6 +228,9 @@ function mountSettings(entries) {
   vm.runInContext(tierMatrixSource, sandbox, { filename: 'dashboard-settings-tier-matrix.js' });
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-settings-nav.js'), sandbox, { filename: 'dashboard-settings-nav.js' });
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-settings-search.js'), sandbox, { filename: 'dashboard-settings-search.js' });
+  for (const file of ['dashboard-settings-sections.js', 'dashboard-settings-render.js']) {
+    vm.runInContext(readAssetSource('wsdashboard', file), sandbox, {filename: file});
+  }
   vm.runInContext(jsSource, sandbox, { filename: 'dashboard-settings.js' });
   return { content, requests };
 }

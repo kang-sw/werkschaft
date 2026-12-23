@@ -16,6 +16,11 @@ function node(tag, cls, text) {
     setAttribute(k, v) { attrs[k] = v; }};
 }
 
+function readSettingsSource() {
+  return ["dashboard-settings-sections.js", "dashboard-settings-render.js", "dashboard-settings.js"].map(read).join("\n;\n");
+}
+
+
 function render(hidden = [], active = "workflow") {
   const clicks = [];
   const ctx = {
@@ -56,7 +61,7 @@ test("no section is ungrouped: the first node is a header and all 18 sections ar
   assert.equal(sections.length, 18);
   assert.deepEqual([...sections].sort(), [...nav.order].sort());
   assert.equal(new Set(sections).size, 18);
-  const src = read("dashboard-settings.js");
+  const src = readSettingsSource();
   const list = src.match(/var sections = \[([^\]]*)\]/)[1].match(/"[a-z_]+"/g).map(s => s.slice(1, -1));
   assert.deepEqual(list, [...nav.order], "the page's section list matches the sidebar order");
 });
@@ -74,7 +79,7 @@ test("the companion child uses the General nav label and keeps its section and g
   assert.equal(hdr.text, "js.settings.nav.companion");
   // Other children keep their section title; the right-pane title is untouched.
   assert.equal(nodes.find(n => n.dataset.settingsSection === "companion_avatars").children[1].text, "section:companion_avatars");
-  assert.match(read("dashboard-settings.js"), /el\("h2", "", sectionName\(activeSection\)\)/);
+  assert.match(readSettingsSource(), /el\("h2", "", sectionName\(state\.activeSection\)\)/);
 });
 
 test("hiding account and voice drops the whole group with no dangling header or separator", () => {
@@ -118,7 +123,7 @@ test("group headers wrap instead of overflowing, and narrow layouts show the ful
 });
 
 test("legacy profiles routes resolve to execution and dashboard counts only panel rows", () => {
-  const src = read("dashboard-settings.js");
+  const src = readSettingsSource();
   assert.match(src, /if \(requestedSection === "profiles"\) requestedSection = "execution";/);
   assert.match(src, /if \(name === "profiles"\) name = "execution";/);
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));

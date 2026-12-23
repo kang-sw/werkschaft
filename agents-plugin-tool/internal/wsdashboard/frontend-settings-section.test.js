@@ -17,6 +17,11 @@ function loadShell(location, history) {
   return win.WsShell;
 }
 
+function readSettingsSource() {
+  return ["dashboard-settings-sections.js", "dashboard-settings-render.js", "dashboard-settings.js"].map(read).join("\n;\n");
+}
+
+
 test("the Tier Routing graph row precedes every other tier_routing row in the catalog", () => {
   const keys = JSON.parse(read("dashboard-settings-catalog.json")).filter(spec => spec.section === "tier_routing").map(spec => spec.key);
   assert.equal(keys[0], "agent.tier_routing");
@@ -72,7 +77,7 @@ test("the Tier Routing page renders the sgroup tr-card graph editor first, then 
     }
   };
   vm.createContext(ctx);
-  for (const name of ["dashboard-settings-rows.js", "dashboard-settings-tier-matrix.js", "dashboard-settings-nav.js", "dashboard-settings-search.js", "dashboard-settings.js"]) {
+  for (const name of ["dashboard-settings-rows.js", "dashboard-settings-tier-matrix.js", "dashboard-settings-nav.js", "dashboard-settings-search.js", "dashboard-settings-sections.js", "dashboard-settings-render.js", "dashboard-settings.js"]) {
     vm.runInContext(read(name), ctx);
   }
   await new Promise(resolve => setImmediate(resolve));
@@ -170,7 +175,7 @@ test("the settings-section message is a known shell message with a string sectio
   assert.equal(shell.message({wsShell: "settings-section", section: 3}), null);
 });
 
-// mount runs dashboard-settings.js up to scopeName against fake DOM, with
+// mount runs the settings boot before renderer initialization against fake DOM, with
 // search the page URL and hasVoice/hasAccount deciding which tabs exist.
 function mount(search, hasAccount = false) {
   const messages = [], replaced = [];
@@ -188,8 +193,8 @@ function mount(search, hasAccount = false) {
     addEventListener() {}
   };
   vm.runInNewContext(read("shell.js"), {window: win, URL, URLSearchParams, location, history});
-  const source = read("dashboard-settings.js").split("  function scopeName(name)")[0] +
-    "function svgIcon() {} function request() {} function showTiers() {}" + read("dashboard-settings.js").match(/  function sectionVisible\(name\) \{[\s\S]*?\n  \}/)[0] + "window.testScopeHref = scopeHref; window.testSelection = selection; })();";
+  const source = readSettingsSource().split("  var renderer = window.WsSettingsRender.create(shared, sectionsUI);")[0] +
+    "window.testScopeHref = sectionsUI.scopeHref; window.testSelection = selection; })();";
   vm.runInNewContext(source, {window: win, document: doc, location, history, URLSearchParams, Map, Set, Event: class {}});
   return {win, messages, replaced};
 }
@@ -228,8 +233,8 @@ test("missing Account falls back to the first visible tab", () => {
 });
 
 test("supervisor shortcut opens Tier Routing with search and filters cleared", () => {
-  const source = read("dashboard-settings.js");
-  const action = source.match(/  function showTierRouting\(\) \{([\s\S]*?)\n  \}/);
+  const source = readSettingsSource();
+  const action = source.match(/    function showTierRouting\(\) \{([\s\S]*?)\n    \}/);
   assert.ok(action);
   const pressed = [], sections = [];
   const state = {
@@ -239,7 +244,7 @@ test("supervisor shortcut opens Tier Routing with search and filters cleared", (
     }))})},
     selectSection: section => sections.push(section)
   };
-  vm.runInNewContext(action[1], state);
+  vm.runInNewContext(action[1], Object.assign({state}, state));
   assert.equal(state.search.value, "");
   assert.equal(state.filter, "all");
   assert.deepEqual(sections, ["tier_routing"]);
@@ -275,9 +280,9 @@ test("only the tier matrix belongs to tiers and every locale names both sections
 
 for (const provider of ["openai", "openrouter", "local"]) {
   test(`Account ${provider} model link retains provider highlighting and focuses its tier row`, () => {
-    const source = read("dashboard-settings.js");
-    const select = source.match(/  function selectSection\(name, provider\) \{[\s\S]*?\n  \}/)[0];
-    const show = source.match(/  function showTiers\(provider\) \{[\s\S]*?\n  \}/)[0];
+    const source = readSettingsSource();
+    const select = source.match(/    function selectSection\(name, provider\) \{[\s\S]*?\n    \}/)[0];
+    const show = source.match(/    function showTiers\(provider\) \{[\s\S]*?\n    \}/)[0];
     const link = read("dashboard-settings-account-runtime.js").match(new RegExp('onModelLink: (\\(\\) => showTiers\\("' + provider + '"\\))'))[1];
     const sync = read("dashboard-settings-tier-matrix.js").match(/        function syncProvider\(\) \{([\s\S]*?)\n        \}/)[1];
     const {doc} = createFakeDOM();
@@ -299,6 +304,7 @@ for (const provider of ["openai", "openrouter", "local"]) {
       inputs: [{value: "werk"}, {value: "test-model"}],
       cb: {modelSelection: () => ({model: "test-model", provider: modelProvider})}
     };
+    state.state = state;
     const sandbox = vm.createContext(state);
     state.backend = () => state.inputs[0].value.trim().toLowerCase() || "werk";
     state.getFocusedTierProvider = () => state.focusedTierProvider;

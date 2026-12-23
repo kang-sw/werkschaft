@@ -10,6 +10,11 @@ function read(name) {
   return fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
 }
 
+function readSettingsSource() {
+  return ["dashboard-settings-sections.js", "dashboard-settings-render.js", "dashboard-settings.js"].map(read).join("\n;\n");
+}
+
+
 function runSettingsCore(ctx) {
   for (const name of ["rows", "tier-matrix", "nav", "search"]) vm.runInContext(read(`dashboard-settings-${name}.js`), ctx);
 }
@@ -129,9 +134,9 @@ test("moving the legacy preference copies its value before resetting its bucket"
 });
 
 test("companion director labels use key-specific translations and retain translated off", () => {
-  const source = read("dashboard-settings.js");
+  const source = readSettingsSource();
   const settingsContext = {document: {querySelector: () => null}};
-  vm.runInNewContext(source, settingsContext);
+  vm.runInNewContext(read("dashboard-settings.js"), settingsContext);
   assert.equal(JSON.stringify(settingsContext.wsSettingsChoiceLabels), JSON.stringify({
     "dashboard.companion_messenger_theme": {
       default: "js.settings.key.dashboard.companion_messenger_theme.default",
@@ -192,11 +197,11 @@ test("companion labels are present in every supported locale", () => {
 test("settings panel includes all active companion keys and skips deprecated rows", () => {
   const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, "assets", "dashboard-settings-catalog.json"), "utf8"));
   const specs = new Map(catalog.map(spec => [spec.key, spec]));
-  const method = read("dashboard-settings.js").match(/\n  function sectionEntries\(name\) \{[\s\S]*?\n  \}/)[0];
+  const method = readSettingsSource().match(/\n    function sectionEntries\(name\) \{[\s\S]*?\n    \}/)[0];
   const keys = catalog.filter(spec => spec.key.startsWith("dashboard.companion_")).map(spec => spec.key);
   const sectionEntries = vm.runInNewContext(method + "\nsectionEntries", {
     window: {},
-    snapshot: {entries: keys.map(key => ({key}))},
+    state: {snapshot: {entries: keys.map(key => ({key}))}},
     specFor: key => specs.get(key),
     adapters: ["claude", "pi", "agy", "dashboard"]
   });
@@ -281,8 +286,8 @@ test("settings distinguishes an older daemon from a missing target and never pos
     {status: 404, ok: false, json: async () => ({error: {code: "target_not_found"}})},
     {status: 400, ok: false, json: async () => ({error: {code: "invalid_context"}})}
   ];
-  const source = read("dashboard-settings.js");
-  const method = source.match(/\n  async function request\(path, body\) \{[\s\S]*?\n  \}/)[0];
+  const source = readSettingsSource();
+  const method = source.match(/\n    async function request\(path, body\) \{[\s\S]*?\n    \}/)[0];
   const load = vm.runInNewContext(method + "\nrequest", {
     fetch: async (url, options) => {
       calls.push([url, options.method]);
@@ -324,7 +329,7 @@ test("companion settings section supports ?section=companion, 3 sub-pages, agent
   const holdConfirmSource = read("hold-confirm.js");
   const rowsSource = read("dashboard-settings-rows.js");
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
-  const settingsSource = read("dashboard-settings.js");
+  const settingsSource = readSettingsSource();
   const companionSource = [
     "dashboard-companion-scenes.js", "dashboard-settings-companion.js",
     "dashboard-vrm-discovery.js",
@@ -587,7 +592,7 @@ test("companion settings uninstalling active pack with remaining VRM pack switch
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
   const rowsSource = read("dashboard-settings-rows.js");
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
-  const settingsSource = read("dashboard-settings.js");
+  const settingsSource = readSettingsSource();
   const companionSource = [
     "dashboard-companion-scenes.js", "dashboard-settings-companion.js",
     "dashboard-vrm-discovery.js",
@@ -1287,9 +1292,9 @@ test("agy subagent settings catalog, translations, enabled_when precedence, and 
     }
   }
 
-  const source = read("dashboard-settings.js");
+  const source = readSettingsSource();
   const rowsSource = read("dashboard-settings-rows.js");
-  const extract = fn => source.match(new RegExp(`\\n  function ${fn}\\([^)]*\\) \\{[\\s\\S]*?\\n  \\}`))[0];
+  const extract = fn => source.match(new RegExp(`\\n {2,4}function ${fn}\\([^)]*\\) \\{[\\s\\S]*?\\n {2,4}\\}`))[0];
   const snippet = [
     extract("isCompanionSection"),
     extract("enabledWhenMet"),
@@ -1311,7 +1316,7 @@ test("agy subagent settings catalog, translations, enabled_when precedence, and 
     const renderRow = opts.renderRow || (() => ({}));
     const matches = opts.matches || (() => true);
     const activeSection = opts.section || "agy";
-    const core = vm.runInNewContext(snippet, { scope, selection, extension, snapshot, activeSection });
+    const core = vm.runInNewContext(snippet, { state: {scope, selection, snapshot, activeSection}, extension });
     const rowsWin = { wsT: k => k };
     vm.runInNewContext(rowsSource, { window: rowsWin, document: {}, Map, Set });
     const rowsMod = rowsWin.WsSettingsRows.create({
@@ -1386,7 +1391,7 @@ test("agy subagent settings DOM lifecycle: renderRow lock badge, makeSubmit togg
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
   const rowsSource = read("dashboard-settings-rows.js");
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
-  const source = read("dashboard-settings.js");
+  const source = readSettingsSource();
   const flush = () => new Promise(r => setImmediate(r));
 
   async function mountSettings({ scope, initialPrefer = true, extension = {}, onSet }) {
@@ -1585,9 +1590,8 @@ test("modal settings iframe owns navigation, close, and Escape precedence", () =
       WsShell: shell, WsSettingsCatalog: [], addEventListener() {}
     };
     const location = new URL(origin + "/settings?frame=1" + (modal ? "&modal=1" : "") + "#project=iframe");
-    let source = read("dashboard-settings.js").split("  function scopeName(name)")[0];
-    source += read("dashboard-settings.js").match(/  function sectionVisible\(name\) \{[\s\S]*?\n  \}/)[0];
-    source += "window.testScopeHref = scopeHref; window.testNavigate = navigate; })();";
+    let source = readSettingsSource().split("  var renderer = window.WsSettingsRender.create(shared, sectionsUI);")[0];
+    source += "window.testScopeHref = sectionsUI.scopeHref; window.testNavigate = navigate; })();";
     vm.runInNewContext(source, {window: win, document: doc, location, URLSearchParams, Map, Set,
       Event: class {constructor(type) { this.type = type; }}});
     function key(fields = {}) {
@@ -1794,7 +1798,7 @@ test("tier routing is its own settings page with the graph editor above the expo
     ["agent.tier_aliases", "text", "deprecated"]
   ]);
   assert.equal(catalog.filter(spec => spec.section === "agents" && spec.key.startsWith("agent.tier_")).length, 0);
-  const source = read("dashboard-settings.js");
+  const source = readSettingsSource();
   assert.match(source, /var sections = \["account", "voice", "tiers", "tier_routing", "agents", "workflow", "execution", "compaction", "review", "prompts", "appearance", "scenery",/);
   const keys = [
     "js.settings.section.tier_routing",
@@ -1885,7 +1889,7 @@ test("tier routing page hides agent.tier_aliases and offers a clear banner only 
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
   const rowsSource = read("dashboard-settings-rows.js");
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
-  const source = read("dashboard-settings.js");
+  const source = readSettingsSource();
   const flush = () => new Promise(r => setImmediate(r));
 
   async function mount({ aliases }) {
@@ -2006,7 +2010,7 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
   const rowsSource = read("dashboard-settings-rows.js");
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
-  const settingsSource = read("dashboard-settings.js");
+  const settingsSource = readSettingsSource();
   const companionSource = [
     "dashboard-companion-scenes.js", "dashboard-settings-companion.js",
     "dashboard-vrm-discovery.js",
@@ -2421,7 +2425,7 @@ test("companion 3 sub-pages stay editable and write to global scope from repo sc
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
   const rowsSource = read("dashboard-settings-rows.js");
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
-  const settingsSource = read("dashboard-settings.js");
+  const settingsSource = readSettingsSource();
   const companionSource = [
     "dashboard-companion-scenes.js", "dashboard-settings-companion.js",
     "dashboard-vrm-discovery.js",
@@ -2703,7 +2707,7 @@ async function mountCompanionLevel(level, section = "companion", scene = "off") 
   for (const name of ["settings-rows", "settings-tier-matrix", "settings-nav", "settings-search",
     "settings-companion-agents", "companion-scenes", "settings-companion", "vrm-discovery",
     "settings-companion-packs", "settings-companion-sources", "settings-companion-soul",
-    "settings-companion-memory-queue", "settings"]) {
+    "settings-companion-memory-queue", "settings-sections", "settings-render", "settings"]) {
     vm.runInContext(read(`dashboard-${name}.js`), ctx);
   }
   for (let i = 0; i < 4; i++) await flush();
