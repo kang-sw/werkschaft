@@ -1590,6 +1590,70 @@ test('cutover Yes (absence): directly flagged once after consent, no LKG owner r
   assert.deepEqual(calls, { confirm: 1, quit: 0, notices: [], forceRetry: [] });
 });
 
+test('cutover stuck 0.56.0 cold reboot: 0.56.1 self-heals on one consent with proof=none flagging', async t => {
+  // [first unflagged refusal, first flagged refusal (null = flagged succeeds)]
+  const scenarios = [
+    ['cutover_holders_active', 'cutover_records_unresolved'],
+    ['cutover_records_unresolved', null],
+  ];
+  for (const [firstReason, flaggedReason] of scenarios) {
+    const order = [], flaggedWithoutDaemon = [];
+    const { calls, options } = cutoverCallbacks(() => { order.push('consent'); return true; });
+    const s = setup(t, { manager: options });
+    // Pre-reboot: 0.55.12 ran and was recorded as LKG; floor still below 0.56.
+    s.stage('0.55.12');
+    assert.equal((await s.manager.connect()).version, '0.55.12', firstReason);
+    assert.ok(lkg.load(s.paths.daemonStages).some(entry => entry.version === '0.55.12'),
+      'LKG 0.55.12 stage recorded');
+    fs.writeFileSync(floorFile(s), '0.55\n');
+    const runtime = s.stage('0.56.1');
+    s.offer(runtime);
+    await s.manager.checkForUpdate();
+    assert.equal(s.manager.runtimeUpdateState().pending.version, '0.56.1');
+    // Reboot: no current daemon and no endpoint record survive.
+    s.world.stop();
+    assert.equal(s.world.daemon, null);
+    const refused = reason => ({ code: 0, stdout: JSON.stringify({ outcome: 'unavailable', port: 0, pid: 0,
+      version: '0.56.1', error: 'cutover refused', reason }) + '\n' });
+    let flaggedSeen = 0;
+    s.world.onStart = ctx => {
+      const meta = cutoverMeta(ctx);
+      if (meta.version !== '0.56.1') { order.push(`launch:${meta.version}`); return { code: 1, stderr: 'LKG must not launch' }; }
+      if (!ctx.args.includes('--cutover-stop-holders')) { order.push(`unflagged:${firstReason}`); return refused(firstReason); }
+      flaggedWithoutDaemon.push(!s.world.daemon);
+      if (flaggedReason && flaggedSeen++ === 0) { order.push(`flagged:${flaggedReason}`); return refused(flaggedReason); }
+      order.push('flagged:success');
+      const result = s.world.startPackage(ctx);
+      return { ...result, stdout: JSON.stringify({ outcome: 'started', pid: s.world.daemon.pid,
+        port: s.world.daemon.port, version: s.world.daemon.version }) + '\n' };
+    };
+    // Synthetic helper seam only (setup injects daemonRecover, so the
+    // production helper spawn and process probes are never reached):
+    // a cutover call verifies zero survivors in the fake world.
+    s.recoverState.handler = async action => {
+      if (action === 'cutover') { order.push('helper:cutover'); s.world.stop(); return { ok: true, crossing: true }; }
+      return { ok: true, crossing: true, floor: '0.55' };
+    };
+    s.logs.length = 0;
+    assert.deepEqual(await s.manager.applyPending(), { ok: true }, firstReason);
+    assert.equal(s.manager.pinned().version, '0.56.1', firstReason);
+    assert.deepEqual(order, flaggedReason
+      ? [`unflagged:${firstReason}`, 'consent', `flagged:${flaggedReason}`, 'helper:cutover', 'flagged:success']
+      : [`unflagged:${firstReason}`, 'consent', 'flagged:success'], firstReason);
+    assert.deepEqual(flaggedWithoutDaemon, flaggedReason ? [true, true] : [true],
+      'every flagged launch runs daemon-free, proof=none');
+    assert.equal(s.logs.filter(line => line === 'cutover direct flagged launch requested (proof=none)').length,
+      flaggedReason ? 2 : 1, 'proof=none flagged launches only');
+    assert.equal(s.recoverState.calls.filter(call => call.action === 'cutover').length, flaggedReason ? 1 : 0,
+      'helper runs only to verify zero after the flagged records refusal');
+    assert.equal(calls.confirm, 1, 'exactly one consent, never repeated');
+    assert.deepEqual(calls.notices, [], 'no OK-only dialog');
+    assert.deepEqual(calls.forceRetry, [], 'no OS-refusal dialog or manual intervention');
+    assert.equal(calls.quit, 0);
+    assert.equal(shutdownAll(s), 0, 'no graceful RPC stop is sent to an absent daemon');
+  }
+});
+
 test('cutover Yes (absence): a daemon appearing during consent delegates to the locked helper, LKG never launched', async t => {
   let s;
   const { calls, options } = cutoverCallbacks(() => { s.world.run({ version: '0.55.9' }); return true; });
