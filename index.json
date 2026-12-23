@@ -493,7 +493,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T08:53:15Z"
+        "touched_at": "2026-12-23T08:53:49Z",
+        "impl": {
+          "branch": "impl/develop/chump-pod-wake"
+        }
       }
     },
     "261223-feat-whiteboard-execute-replace-executor": {
