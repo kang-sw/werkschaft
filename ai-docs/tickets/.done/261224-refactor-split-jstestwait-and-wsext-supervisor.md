@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: bb8f40f67b91d7a3
 sage-review-completeness-reviewed: bb8f40f67b91d7a3
+completed: 2026-12-24
 ---
 
 # Split `frontendcontract/jstestwait.go` and `wsext/supervisor.go` `<= 30 KiB`
@@ -83,3 +84,15 @@ Verification:
 1. `(cd agents-plugin-tool && go vet ./internal/frontendcontract ./internal/wsext)`
 2. `(cd agents-plugin-tool && go test -race -count=1 ./internal/frontendcontract ./internal/wsext)` (run via `ws/exec.locked`)
 3. Confirm `wc -c <= 30,720 B` on all 7 files.
+
+### Result (eb87afdcc9) - 2026-12-24
+
+- Landed verbatim behavior-preserving same-package Go splits (`T0 transparent`, comment/banner-preserving cuts per `(6933)`) and Row 64 citation refresh across `532b975912..eb87afdcc9`:
+  - `c0f1ff44a7` (`internal/frontendcontract`): split `jstestwait.go` (`74,456 B`, `2,872` lines) into `jstestwait.go` (`23,391 B`, `901` lines), `jstestwait_scope.go` (`21,728 B`, `847` lines), `jstestwait_calls.go` (`17,460 B`, `593` lines), and `jstestwait_fallback.go` (`12,187 B`, `557` lines).
+  - `eb87afdcc9` (`internal/wsext` + `ai-docs/manuals/release-compatibility.md`): split `supervisor.go` (`66,458 B`, `2,262` lines) into `supervisor.go` (`25,586 B`, `787` lines), `supervisor_runner.go` (`26,663 B`, `968` lines), and `supervisor_lifecycle.go` (`14,468 B`, `534` lines); updated Row 64 (`ai-docs/manuals/release-compatibility.md:226`) citations to `wsext/supervisor.go:568-617` and `wsext/supervisor_runner.go:529-542,690-697` / `792-849` (covering `MethodMailArchiveBlobPrepare`/`Commit`/`Abort` and `default` `-32601` fallback).
+- Verification:
+  - `wc -c` across all 7 split Go files: `12,187 B` – `26,663 B` (all `<= 30,720 B`); `gofmt -l`: empty; byte-for-byte declaration/comment parity verified against base `532b975912`.
+  - `(cd agents-plugin-tool && go vet ./internal/frontendcontract ./internal/wsext)`: pass (exit 0, 0 warnings).
+  - `(cd agents-plugin-tool && go test -race -count=1 ./internal/frontendcontract ./internal/wsext)` via non-exclusive `ws/exec.locked`: pass (`frontendcontract` 33.918s, `wsext` 42.275s, exit 0).
+- Review: `full` (4 uncapped `:large` read-only lenses — `correctness`, `fit`, `test`, `performance`) over `532b975912..eb87afdcc9` — all 4 clean with authenticated read-only `review.receipt` entries recorded (1 minor noted by `fit`: `eb87afdcc9` commit message `## AI Context` listed `supervisor_lifecycle.go` as `535 lines` vs actual `534 lines`).
+- Scope & exclusions preserved: zero edits to warm-branch overlap files (`children.go`, `proxy.go`, `server_dispatch.go`, `dashboard-composer-delivery.js`, `backend.go`, `ephemeral_pool.go`), `.gitattributes`, `holder.py`, or `internal/wslock/supervisor.go`.
