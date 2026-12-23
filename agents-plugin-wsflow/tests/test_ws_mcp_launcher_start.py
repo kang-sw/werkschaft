@@ -91,7 +91,9 @@ class LauncherStartContractTest(unittest.TestCase):
             self.assertEqual(argv[1], "daemon-start")
             self.assertFalse(any("lock-held" in arg for arg in argv))
             self.assertGreater(kwargs["timeout"], 0)
-            total = self.m.DAEMON_DEFAULT_START_WAIT + 2 * (self.m.DAEMON_SUCCESSOR_LOCK_WAIT + self.link.start_budget)
+            self.assertEqual(self.m.DAEMON_CUTOVER_PHASE_WAIT, self.m.DAEMON_SUCCESSOR_LOCK_WAIT)
+            total = self.m.DAEMON_DEFAULT_START_WAIT + 2 * (self.m.DAEMON_SUCCESSOR_LOCK_WAIT + self.m.DAEMON_CUTOVER_PHASE_WAIT + self.link.start_budget)
+            self.assertEqual(total, 915.2)
             self.assertLessEqual(kwargs["timeout"], total)
             self.assertGreater(kwargs["timeout"], total - 10)
             other = self.m.LauncherStartLock(self.link.daemon_dir)
@@ -103,7 +105,7 @@ class LauncherStartContractTest(unittest.TestCase):
             return mock.Mock(returncode=0, stdout="", stderr="")
 
         self.spawns["run"].side_effect = run
-        # At this uptime (now + 555.2) - now rounds to 555.2000000000116.
+        # At this uptime (now + 915.2) - now rounds to 915.2000000000116.
         with patch_thread_clock(self.m.time, monotonic_fn=lambda: 262144.0), \
              mock.patch.object(self.link, "probe", side_effect=lambda timeout:
                                (self.endpoint, self.health) if state[0] else (None, None)):

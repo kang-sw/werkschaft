@@ -985,6 +985,7 @@ PROXY_UPGRADE = "ws-mcp"
 PROXY_PROTOCOL = 1
 PROXY_REPLAY_ID_PREFIX = "ws-mcp-launcher-replay-"
 DAEMON_SUCCESSOR_LOCK_WAIT = 180.0  # wsdashboard.SuccessorLockWait, seconds
+DAEMON_CUTOVER_PHASE_WAIT = DAEMON_SUCCESSOR_LOCK_WAIT  # wsdashboard.CutoverPhaseWait
 DAEMON_DEFAULT_START_WAIT = 195.0  # wsdashboard.DefaultStartWait, seconds
 PROXY_LOST_REQUEST_CODE = -32000
 # One bounded wait for requests not yet sent, shared by MCP and CLI forwarding.
@@ -1956,7 +1957,9 @@ class DaemonLink:
                 note(self.start_error)
                 return False
         argv = [str(staged), *(lifecycle_argv if lifecycle_argv is not None else ["daemon-start", "--build-time", str(self.build_time)])]
-        budget = DAEMON_DEFAULT_START_WAIT + 2 * (DAEMON_SUCCESSOR_LOCK_WAIT + self.start_budget)
+        # Cover predecessor drain, cutover, and readiness in both Go spawn rounds.
+        # start_budget retains the platform readiness margin (5s Unix / 10s Windows).
+        budget = DAEMON_DEFAULT_START_WAIT + 2 * (DAEMON_SUCCESSOR_LOCK_WAIT + DAEMON_CUTOVER_PHASE_WAIT + self.start_budget)
         if deadline is not None:
             budget = min(budget, deadline - time.monotonic())
         if budget <= 0:
