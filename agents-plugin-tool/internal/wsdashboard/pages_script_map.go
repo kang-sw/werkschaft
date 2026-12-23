@@ -85,6 +85,40 @@ type scriptPart struct {
 	file      string
 	content   string
 	generated bool
+	wb        bool // whiteboard form/viewer origin, set where parts are built (pages.go)
+}
+
+// framePartSpan is a Go byte range over the frame body (not UTF-16 offsets).
+type framePartSpan struct {
+	file      string
+	start     int
+	end       int
+	generated bool
+	wb        bool
+}
+
+// captureFrameSpans records byte ranges over parts in order; it copies no bytes.
+func captureFrameSpans(parts []scriptPart) []framePartSpan {
+	spans := make([]framePartSpan, len(parts))
+	off := 0
+	for i, part := range parts {
+		spans[i] = framePartSpan{file: part.file, start: off, end: off + len(part.content), generated: part.generated, wb: part.wb}
+		off += len(part.content)
+	}
+	return spans
+}
+
+// frameInspectionParts slices the retained frame body by the immutable spans.
+func (a *dashboardAssets) frameInspectionParts() []scriptPart {
+	if len(a.frameSpans) == 0 {
+		return nil
+	}
+	body := a.files[a.data.FrameScriptFile].body
+	parts := make([]scriptPart, len(a.frameSpans))
+	for i, span := range a.frameSpans {
+		parts[i] = scriptPart{file: span.file, content: body[span.start:span.end], generated: span.generated, wb: span.wb}
+	}
+	return parts
 }
 
 func assembleScriptParts(parts []scriptPart) ([]byte, []scriptFileRange, int, int) {

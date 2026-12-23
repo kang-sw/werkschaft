@@ -13,6 +13,9 @@ func (g *TierGraph) Nodes() []TierNodeInfo {
 	out := make([]TierNodeInfo, 0, len(g.nodes))
 	for name, node := range g.nodes {
 		info := TierNodeInfo{Name: name, Kind: node.kind, Size: node.size}
+		if node.kind == TierNodeRole && len(node.modes) > 0 {
+			info.Modes = append([]string(nil), node.modes...)
+		}
 		if len(node.pointers) > 0 {
 			info.Pointers = map[string]string{}
 			for k, v := range node.pointers {

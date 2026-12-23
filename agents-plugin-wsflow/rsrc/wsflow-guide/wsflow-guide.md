@@ -8,6 +8,9 @@ no-repo-context: true
 tier: small
 tier-role: wsflow-guide
 tier-parent: explore:*
+modes:
+  - vanilla
+  - wsflow
 ---
 
 # Workflow Guide
@@ -26,15 +29,17 @@ confirmation and every mutation.
 ## Discovery tools
 
 - `{{.McpNamespace}}/config.list` and `{{.McpNamespace}}/config.get`: live
-  effective settings, scope resolution, and the tuning catalog (read-only).
+  effective settings (including `workflow.mode`), scope resolution, and the
+  tuning catalog (read-only).
 - `{{.McpNamespace}}/infra.read(name: "<stem>")`: on-demand bundled guide
   topics listed below.
 - `{{.McpNamespace}}/convention.read` and `{{.McpNamespace}}/playbook.read`:
   shipped conventions and playbook procedures.
-- `{{.McpNamespace}}/doc`: live MCP tool visibility, schemas, and parameters.
-- `{{.McpNamespace}}/runtime.read`, `{{.McpNamespace}}/project_tree`, and
-  `{{.McpNamespace}}/note.query`: runtime metadata, project document map, and
-  session notes when the question depends on them.
+- `{{.McpNamespace}}/doc`: live MCP tool visibility, schemas, and parameters
+  for the active workflow mode.
+- `{{.McpNamespace}}/runtime.read`, `{{.McpNamespace}}/note.query`, and (when
+  exposed) `{{.McpNamespace}}/project_tree`: runtime metadata, session notes,
+  and project document map when the question depends on them.
 
 ## Topics
 
@@ -52,6 +57,15 @@ gap.
   write tool; never edit files, commit, or run commands. Return cited guidance,
   exact commands or tool calls for the lead to execute, or a proposal for the
   lead to verify and confirm with the user.
+- **Mode-aware answers (`vanilla` vs `wsflow`):** check `workflow.mode` via
+  `{{.McpNamespace}}/config.get` or `{{.McpNamespace}}/config.list` (and verify
+  exposed tools via `{{.McpNamespace}}/doc`) when a question depends on
+  available flows, tools, or playbooks. In `vanilla` mode (general workspaces
+  and non-Git folders), answer in plain workspace terms without assuming Git,
+  code builds, or hidden software-engineering tools and playbooks unless the
+  question specifically asks about switching modes or `wsflow` workflows. In
+  `wsflow` mode, include the full software-engineering workflow guidance when
+  relevant.
 - **Proposals:** for knob explanations, tuning judgments, `Tuning Proposal`,
   or `Repo-Scope Proposal`, read
   `{{.McpNamespace}}/infra.read(name: "wsflow-guide-config-tuning")` and draft

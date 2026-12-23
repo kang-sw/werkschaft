@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -108,6 +109,13 @@ func (f *extChatBrowserFixture) rpc(method string, p map[string]any, out any) er
 		rec.Data["client_msg_id"] = p["client_msg_id"]
 		if meta, ok := p["mail_meta"]; ok {
 			rec.Data["mail_meta"] = meta
+			// This echo is the committed mail, so it names the files it was sent with.
+			files := []map[string]any{}
+			for _, raw := range asBrowserArray(p["attachments"]) {
+				a := raw.(map[string]any)
+				files = append(files, map[string]any{"ext_ref": "blob:" + a["blob_id"].(string), "blob_id": a["blob_id"], "filename": a["filename"], "mime": a["mime"], "size_bytes": a["size_bytes"]})
+			}
+			rec.Data["attachments"] = files
 		}
 		// An authoritative adapter echo commits before the RPC answers, exercising
 		// the real client_msg_id reconciliation and committed projector SSE path.
@@ -178,6 +186,28 @@ func (f *extChatBrowserFixture) control(w http.ResponseWriter, r *http.Request) 
 		rec := extChatBrowserRecord("workspace", "gone", "", nil)
 		rec.Tombstone = true
 		err = f.upsert("gone", rec)
+	case "/message":
+		q := r.URL.Query()
+		var ts int64
+		if ts, err = strconv.ParseInt(q.Get("ts"), 10, 64); err == nil {
+			rec := extChatBrowserMessage(q.Get("plugin"), q.Get("room"), q.Get("id"), ts, q.Get("text"))
+			if q.Has("subject") {
+				// New mail arrives unread. Without this mark nothing would be left to read.
+				rec.Data["mail_meta"] = map[string]any{"subject": q.Get("subject"), "to": []string{"team@example.dev"}, "is_unread": true}
+			}
+			err = f.upsert(q.Get("plugin"), rec)
+		}
+	case "/availability":
+		// A service that stops and returns keeps its drawers and its cache.
+		id, status := r.URL.Query().Get("plugin"), r.URL.Query().Get("status")
+		snap, ok := f.runtime.Snapshot(id)
+		if !ok || (status != "stopped" && status != "ready") {
+			http.Error(w, "unknown plugin or status", http.StatusBadRequest)
+			return
+		}
+		snap.Status, snap.Running = status, status == "ready"
+		f.runtime.set(id, snap)
+		f.d.extChatEvents.publish(id, []wsext.ProjectionEvent{{Kind: "plugin.status", Payload: snap}})
 	case "/tracker-change":
 		f.tracker.mu.Lock()
 		f.tracker.stores = append(f.tracker.stores, TrackerStore{ID: "second", Label: "Second", Member: "ada"})
@@ -194,7 +224,10 @@ func (f *extChatBrowserFixture) control(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-func TestExtChatDrawerBrowser(t *testing.T) {
+// startExtChatBrowserFixture seeds a fresh daemon, so each browser test owns
+// its state. The returned control server changes only adapter-side state.
+func startExtChatBrowserFixture(t *testing.T) (f *extChatBrowserFixture, base, cookie, controlURL string) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("live daemon and Chromium")
 	}
@@ -214,11 +247,22 @@ func TestExtChatDrawerBrowser(t *testing.T) {
 		o.bindHost = "127.0.0.1"
 		o.Config = extensionSettingsBackend(t)
 	})
-	f := &extChatBrowserFixture{d: page.d, tracker: tracker, runtime: &extChatTestRuntime{snapshots: map[string]wsext.PluginSnapshot{}}, release: make(chan struct{})}
+	f = &extChatBrowserFixture{d: page.d, tracker: tracker, runtime: &extChatTestRuntime{snapshots: map[string]wsext.PluginSnapshot{}}, release: make(chan struct{})}
 	t.Cleanup(func() { f.releaseOnce.Do(func() { close(f.release) }) })
 	// No browser/request can observe the replacement until setup finishes. The
-	// daemon retains its original held CacheStore, projector and BlobStore.
-	f.d.extChat = wschat.NewService(f.d.extCache, f.runtime, f.d.extBlobs, wschat.Options{Publish: f.d.extChatEvents.publish})
+	// daemon retains its original held CacheStore, projector, BlobStore and mail
+	// archive. The archive's ingest hook is already on that CacheStore, so the
+	// seeded mail below is archived the way an adapter's would be.
+	if f.d.extMailArchive == nil || f.d.extMailBackfill == nil || f.d.extMailStreamErr != "" {
+		t.Fatalf("daemon has no mail runtime: archive=%v backfill=%v stream=%q", f.d.extMailArchive != nil, f.d.extMailBackfill != nil, f.d.extMailStreamErr)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if err := f.d.extMailBackfill.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.d.extChat = wschat.NewService(f.d.extCache, f.runtime, f.d.extBlobs, wschat.Options{Publish: f.d.extChatEvents.publish, MailArchive: f.d.extMailArchive})
+	f.d.extMailBackfill = wschat.NewMailBackfillRunner(f.d.extChat, f.d.extMailArchive, wschat.MailBackfillOptions{})
 	f.runtime.hook = f.rpc
 	lv1 := []string{"chat", "channels", "dm", "send"}
 	lv2 := append(append([]string{}, lv1...), "user_directory", "open_dm", "member_roster", "threads", "quoted_replies", "reactions", "edit", "delete", "attachments_in", "attachments_out", "rich_ext_tags", "presence", "typing")
@@ -239,6 +283,7 @@ func TestExtChatDrawerBrowser(t *testing.T) {
 			extChatBrowserMessage(preset.id, "c", "root", 10, "Release searchable summary"),
 			extChatBrowserRecord("user", preset.id, "u1", map[string]any{"display_name": "Alice", "department": "Engineering", "org_node_ext_id": "org", "email": "alice@example.dev"}),
 			extChatBrowserRecord("org_node", preset.id, "org", map[string]any{"display_name": "Engineering", "member_count": 1}),
+			extChatBrowserRecord("org_node", preset.id, "qa", map[string]any{"parent_org_node_ext_id": "org", "display_name": "Quality", "member_count": 0}),
 		)
 	}
 	// Cached Type 5 data is resolved lazily by actual browser HTTP, never upstream.
@@ -281,14 +326,34 @@ func TestExtChatDrawerBrowser(t *testing.T) {
 		}
 	}
 	control := httptest.NewServer(http.HandlerFunc(f.control))
-	defer func() { f.releaseOnce.Do(func() { close(f.release) }); control.Close() }()
+	t.Cleanup(func() { f.releaseOnce.Do(func() { close(f.release) }); control.Close() })
 	cookie, err := f.d.localhostCookieValue()
 	if err != nil {
 		t.Fatal(err)
 	}
+	return f, page.base, cookie, control.URL
+}
+
+// TestExtChatDockingBrowser covers the docked cards, Dock/Float moves, read
+// gating, container widths and the draft leave guard in the assembled shell.
+// Set WS_EXT_CHAT_CAPTURES to a directory under the system temp directory to
+// save PNGs, with WS_TEST_WAIT_TIMEOUT raised for the extra pages.
+func TestExtChatDockingBrowser(t *testing.T) {
+	_, base, cookie, control := startExtChatBrowserFixture(t)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/ext-chat-docking.browser.cjs", base, cookie, control).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Chromium Chat/Mail docking: %v", err)
+	}
+}
+
+func TestExtChatDrawerBrowser(t *testing.T) {
+	f, base, cookie, control := startExtChatBrowserFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/ext-chat-drawer.browser.cjs", page.base, cookie, control.URL).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "node", "testdata/ext-chat-drawer.browser.cjs", base, cookie, control).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("Chromium Chat/Mail drawer: %v", err)

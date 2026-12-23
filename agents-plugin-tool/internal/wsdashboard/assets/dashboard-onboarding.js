@@ -1,16 +1,8 @@
-// --- Home tutorial hub: the permanent 7-chapter setup & reference card ------
-// Home (data-mode="index", #grid > .dlanding) always shows a local viewer
-// (data-sysopen) one viewport-fitted stage (.wob-stage) housing the 7-chapter
-// tutorial hub (.wob) plus hidden Release Notes slots owned by a follow-up
-// feature. Chapters 1-3 form the Basic setup group (Harnesses, Workflow &
-// Whiteboard, Companion & Tour) with live status marks; Chapters 4-7 form the
-// Advanced group (Playbook Tier Routing, Compaction, Worktree Management,
-// Review & Quality Gates). Any chapter opens at any time and nothing hides the
-// card; a LAN viewer keeps the plain Home. Chapter modules register on
-// window.WsOnboarding before this file runs. On every page this file also
-// keeps data-home-rail on the root while Home shows, which docks the session
-// rail open on Home at every width (dashboard-home-rail.css); in the shell
-// page it starts the tour module's shell-side runner as well.
+// --- Home tutorial hub & Page 0 workflow selector ---------------------------
+// Local Home (data-mode="index", data-sysopen) hosts .wob-stage (.wob +
+// Release Notes slots). First-run Page 0 gates via window.WsWorkflowModeUI
+// before hub mutations when global_workflow_mode.source_scope === "builtin";
+// LAN viewers keep plain Home. Also maintains data-home-rail and shell tour.
 (function () {
   "use strict";
   var NS = window.WsOnboarding = window.WsOnboarding || {};
@@ -70,42 +62,36 @@
   function postJson(url, body) {
     return api(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
   }
-  function setConfig(key, value) {
-    return postJson("/api/config/set", { scope: "global", key: key, value: value });
+  function writeConfig(act, key, val, opts) {
+    opts = opts || {};
+    var scope = opts.scope || "global", body = { scope: scope, key: key };
+    if (act === "set") body.value = val;
+    if (scope === "project") {
+      body.target = opts.target || activeProjectInfo().target;
+      if (!body.target) return Promise.resolve({ ok: false, status: 404, data: null });
+    }
+    if (opts.selectors && Object.keys(opts.selectors).length) body.selectors = opts.selectors;
+    return postJson("/api/config/" + act, body);
   }
+  function setConfig(key, value) { return writeConfig("set", key, value); }
   function activeProjectInfo() {
+    var pdoc = document, base = { target: "", name: "", worktree: "" }, W = wui();
+    try { if (window.parent && window.parent !== window && window.parent.document) pdoc = window.parent.document; } catch (_) {}
     if (window.WsShell && typeof window.WsShell.railActiveWorkspace === "function") {
-      try {
-        var parentDoc = (window.parent && window.parent !== window && window.parent.document) || document;
-        return window.WsShell.railActiveWorkspace(parentDoc);
-      } catch (_) {}
+      try { base = window.WsShell.railActiveWorkspace(pdoc) || base; } catch (_) {}
     }
-    return { target: "", name: "", worktree: "" };
+    return W && typeof W.resolveActiveProjectInfo === "function" ? W.resolveActiveProjectInfo(pdoc, base) : base;
   }
-  function setConfigWith(key, value, opts) {
-    opts = opts || {};
-    var scope = opts.scope || "global";
-    var body = { scope: scope, key: key, value: value };
-    if (scope === "project") {
-      var target = opts.target || activeProjectInfo().target;
-      if (!target) return Promise.resolve({ ok: false, status: 404, data: null });
-      body.target = target;
-    }
-    if (opts.selectors && Object.keys(opts.selectors).length) body.selectors = opts.selectors;
-    return postJson("/api/config/set", body);
+  function chapterIndex(list, id) {
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return i;
+    return -1;
   }
-  function resetConfig(key, opts) {
-    opts = opts || {};
-    var scope = opts.scope || "global";
-    var body = { scope: scope, key: key };
-    if (scope === "project") {
-      var target = opts.target || activeProjectInfo().target;
-      if (!target) return Promise.resolve({ ok: false, status: 404, data: null });
-      body.target = target;
-    }
-    if (opts.selectors && Object.keys(opts.selectors).length) body.selectors = opts.selectors;
-    return postJson("/api/config/reset", body);
+  function wui() {
+    var m = window.WsWorkflowModeUI;
+    return m && typeof m.renderPage0 === "function" ? m : null;
   }
+  function setConfigWith(key, value, opts) { return writeConfig("set", key, value, opts); }
+  function resetConfig(key, opts) { return writeConfig("reset", key, null, opts); }
   function entryOf(snapshot, key, harness) {
     var list = snapshot && Array.isArray(snapshot.entries) ? snapshot.entries : [];
     var fallback = null;
@@ -158,11 +144,13 @@
   // initialChapter picks the chapter Home opens on: the first unfinished Basic
   // step, or Chapter 3 (Companion & Tour) if all Basic items are set before
   // completion, or Chapter 1 once setup is finished.
-  function initialChapter(f) {
+  function initialChapter(f, list) {
     if (!f || f.forced || f.completed) return 0;
-    var s = status(f);
-    for (var i = 0; i < BASIC.length; i++) if (!s[BASIC[i].id]) return i;
-    return BASIC.length - 1;
+    var s = status(f), all = list || CHAPTERS;
+    var basic = all.filter(function (c) { return c.group === "basic"; });
+    if (!basic.length) return 0;
+    for (var i = 0; i < basic.length; i++) if (!s[basic[i].id]) return all.indexOf(basic[i]);
+    return all.indexOf(basic[basic.length - 1]);
   }
   function forcedQuery(search) { return /(?:^|[?&])onboarding=1(?:&|$)/.test(String(search || "")); }
   function forcedByUrl() {
@@ -215,9 +203,14 @@
     this.parts = null;
     this.list = chapters();
     this.index = -1;
+    this.view = "hub";
     this.stepApi = null;
+    this.page0Api = null;
     this.rnApi = null;
     this.token = 0;
+    this.modeGen = 0;
+    this.savingMode = false;
+    this.lastModeSig = "";
     this.state = {};
     this.facts = {};
     this.userMoved = false;
@@ -272,77 +265,94 @@
   };
   P.mount = function () {
     var token = ++this.token;
+    this.modeGen++;
+    this.savingMode = false;
     this.userMoved = false;
+    this.lastModeSig = "";
+    this.list = chapters();
     this.facts = { completed: readCache(), readyCount: 0, workflowLang: "", companionOn: false, companionLevel: "", companionPack: "" };
-    this.renderCard();
-    if (this.forceNext) { this.forceNext = false; this.userMoved = true; this.go(0, false); }
-    else if (this.facts.completed) this.go(0, false);
-    else this.waiting();
+    var deferGate = !!(wui() && !this.facts.completed && !this.forceNext);
+    this.renderCard(deferGate ? "loading" : "hub");
+    if (!deferGate) {
+      if (this.forceNext) { this.forceNext = false; this.userMoved = true; this.go(0, false); }
+      else if (this.facts.completed) this.go(0, false);
+      else this.waiting();
+    }
     this.load(token);
   };
-  P.load = function (token) {
-    var self = this, H = NS.harness;
-    this.snapPromise = null;
-    this.projSnapPromise = null;
-    var harness = H && H.load ? H.load(api) : Promise.resolve({ choices: null, status: null });
-    return Promise.all([this.snapshot(), this.projectSnapshot(), harness]).then(function (r) {
-      if (token !== self.token || self.stopped) return;
-      var globalSnap = r[0];
-      var projectSnap = r[1];
-      self.state.harnessRaw = r[2];
-      self.state.harnessAt = Date.now();
-      self.state.harness = H && H.aggregate ? H.aggregate(r[2].choices, r[2].status) : { readyCount: 0 };
-      self.apply(globalSnap, projectSnap);
-      var seedDone = Promise.resolve();
-      if (!self.autoSeedTried && globalSnap && NS.workflow && typeof NS.workflow.autoSeedLang === "function") {
-        self.autoSeedTried = true;
-        seedDone = NS.workflow.autoSeedLang({
-          globalSnap: globalSnap,
-          projectSnap: projectSnap,
-          setConfig: setConfig,
-          remember: function (key, value) {
-            rememberInSnap(self.state.snapshot, key, value, "");
-            if (self.state.projectSnapshot) rememberInSnap(self.state.projectSnapshot, key, value, "");
-            self.fact(key, value);
-          }
-        }).then(function () {
-          if (token !== self.token || self.stopped) return;
-          self.marks();
-        });
+  P.effectiveSnapshot = function () { return this.state.projectSnapshot || this.state.snapshot || null; };
+  P.runAutoSeed = function (token, gen) {
+    var self = this, globalSnap = this.state.snapshot;
+    if (this.autoSeedTried || !globalSnap || !NS.workflow || typeof NS.workflow.autoSeedLang !== "function") return Promise.resolve();
+    this.autoSeedTried = true;
+    return NS.workflow.autoSeedLang({
+      globalSnap: globalSnap, projectSnap: this.state.projectSnapshot, setConfig: setConfig,
+      remember: function (key, value) {
+        rememberInSnap(self.state.snapshot, key, value, "");
+        if (self.state.projectSnapshot) rememberInSnap(self.state.projectSnapshot, key, value, "");
+        self.fact(key, value);
       }
-      return seedDone.then(function () {
-        if (token !== self.token || self.stopped) return;
+    }).then(function () { if (token === self.token && !self.stopped && gen === self.modeGen) self.marks(); });
+  };
+  P.clearSnaps = function () { this.snapPromise = null; this.projSnapPromise = null; };
+  P.stale = function (token, gen, snapP, projP) {
+    return token !== this.token || this.stopped || this.savingMode || gen !== this.modeGen ||
+      (snapP && this.snapPromise && this.snapPromise !== snapP) ||
+      (projP && this.projSnapPromise && this.projSnapPromise !== projP);
+  };
+  P.load = function (token) {
+    var self = this, H = NS.harness, gen = this.modeGen;
+    this.clearSnaps();
+    var snapP = this.snapshot(), projP = this.projectSnapshot();
+    var harness = H && H.load ? H.load(api) : Promise.resolve({ choices: null, status: null });
+    return Promise.all([snapP, projP, harness]).then(function (r) {
+      if (self.stale(token, gen, snapP, projP)) return;
+      self.state.harnessRaw = r[2]; self.state.harnessAt = Date.now();
+      self.state.harness = H && H.aggregate ? H.aggregate(r[2].choices, r[2].status) : { readyCount: 0 };
+      self.apply(r[0], r[1]); self.syncModeUi();
+      var W = wui();
+      if (W && !self.userMoved && W.shouldShowPage0(r[0], self.facts.completed)) { self.showPage0(false); return; }
+      if (self.view !== "hub") self.showHub();
+      return self.runAutoSeed(token, gen).then(function () {
+        if (self.stale(token, gen) || self.view !== "hub") return;
         if (self.stepApi && typeof self.stepApi.sync === "function") self.stepApi.sync();
-        var want = initialChapter(self.facts);
-        if (!self.userMoved && want !== self.index) self.go(want, false);
+        var want = initialChapter(self.facts, self.list);
+        if ((!self.userMoved && want !== self.index) || self.index < 0) self.go(want, false);
       });
     });
   };
   P.snapshot = function () {
     var self = this;
     if (!this.snapPromise) {
-      this.snapPromise = api("/api/config/snapshot?scope=global").then(function (r) {
+      var token = this.token, gen = this.modeGen;
+      var p = api("/api/config/snapshot?scope=global").then(function (r) {
+        if (token !== self.token || self.stopped || gen !== self.modeGen || self.snapPromise !== p) return null;
         var snap = r.ok ? r.data : null;
-        if (snap) self.state.snapshot = snap;
-        else self.snapPromise = null;
+        if (snap) self.state.snapshot = snap; else self.snapPromise = null;
         return snap;
       });
+      this.snapPromise = p;
     }
     return this.snapPromise;
   };
   P.projectSnapshot = function () {
     var self = this;
     if (!this.projSnapPromise) {
-      var info = activeProjectInfo();
-      if (!info.target) {
-        self.state.projectSnapshot = null;
-        this.projSnapPromise = Promise.resolve(null);
-      } else {
-        this.projSnapPromise = api("/api/config/snapshot?scope=project&target=" + encodeURIComponent(info.target)).then(function (r) {
-          var snap = r.ok && r.data && Array.isArray(r.data.entries) ? r.data : null;
+      var info = activeProjectInfo(), W = wui();
+      var url = W && typeof W.projectSnapshotUrl === "function"
+        ? W.projectSnapshotUrl(info)
+        : (info.target ? "/api/config/snapshot?scope=project&target=" + encodeURIComponent(info.target) : "");
+      if (!url) { self.state.projectSnapshot = null; this.projSnapPromise = Promise.resolve(null); }
+      else {
+        var token = this.token, gen = this.modeGen;
+        var p = api(url).then(function (r) {
+          if (token !== self.token || self.stopped || gen !== self.modeGen || self.projSnapPromise !== p) return null;
+          var snap = r.ok && r.data && (Array.isArray(r.data.entries) || r.data.workspace_workflow_mode) ? r.data : null;
           self.state.projectSnapshot = snap;
+          if (snap && W && W.postWorkflowModeState) W.postWorkflowModeState(window, info, snap);
           return snap;
         });
+        this.projSnapPromise = p;
       }
     }
     return this.projSnapPromise;
@@ -369,34 +379,46 @@
     f.readyCount = this.state.harness ? this.state.harness.readyCount || 0 : 0;
     this.marks();
   };
+  P.afterRefresh = function (prevId, redrawOpen) {
+    var modeChanged = this.syncModeUi();
+    if (this.view === "page0") { if (this.page0Api) this.page0Api.update(this.state.snapshot || this.state.projectSnapshot); return; }
+    if (this.view !== "hub") return;
+    if (modeChanged) {
+      var nextIdx = prevId ? chapterIndex(this.list, prevId) : this.index;
+      this.go(nextIdx < 0 ? 0 : nextIdx, false);
+    } else if (redrawOpen) {
+      var c = this.list[this.index];
+      if (c && c.id !== "tier-routing") this.go(this.index, false);
+    }
+  };
   P.revalidate = function () {
-    if (this.stopped || this.checking || !this.landing) return Promise.resolve();
-    var self = this, token = this.token;
-    this.checking = true;
-    this.snapPromise = null;
-    this.projSnapPromise = null;
-    return Promise.all([this.snapshot(), this.projectSnapshot()]).then(function (r) {
+    if (this.stopped || this.checking || this.savingMode || !this.landing) return Promise.resolve();
+    if (this.view === "loading") return this.load(this.token);
+    var self = this, token = this.token, gen = this.modeGen;
+    this.checking = true; this.clearSnaps();
+    var snapP = this.snapshot(), projP = this.projectSnapshot();
+    return Promise.all([snapP, projP]).then(function (r) {
       self.checking = false;
-      if (token !== self.token || self.stopped || !r[0]) return;
-      self.apply(r[0], r[1]);
+      if (self.stale(token, gen, snapP, projP) || !r[0]) return;
+      var prevId = self.list[self.index] ? self.list[self.index].id : "";
+      self.apply(r[0], r[1]); self.afterRefresh(prevId, false);
     });
   };
   P.settingsClosed = function () {
-    if (this.stopped || !this.landing) return;
-    var self = this, token = this.token, H = NS.harness;
-    this.snapPromise = null;
-    this.projSnapPromise = null;
+    if (this.stopped || this.savingMode || !this.landing) return;
+    if (this.view === "loading") return this.load(this.token);
+    var self = this, token = this.token, gen = this.modeGen, H = NS.harness;
+    this.clearSnaps();
+    var snapP = this.snapshot(), projP = this.projectSnapshot();
     var harness = H && H.load ? H.load(api) : Promise.resolve(null);
-    return Promise.all([this.snapshot(), this.projectSnapshot(), harness]).then(function (r) {
-      if (token !== self.token || self.stopped) return;
+    return Promise.all([snapP, projP, harness]).then(function (r) {
+      if (self.stale(token, gen, snapP, projP)) return;
       if (r[2] && H.aggregate) {
-        self.state.harnessRaw = r[2];
-        self.state.harnessAt = Date.now();
+        self.state.harnessRaw = r[2]; self.state.harnessAt = Date.now();
         self.state.harness = H.aggregate(r[2].choices, r[2].status);
       }
-      self.apply(r[0], r[1]);
-      var c = self.list[self.index];
-      if (c && c.id !== "tier-routing") self.go(self.index, false);
+      var prevId = self.list[self.index] ? self.list[self.index].id : "";
+      self.apply(r[0], r[1]); self.afterRefresh(prevId, true);
     });
   };
   P.message = function (e) {
@@ -420,8 +442,14 @@
     this.watchers.slice().forEach(function (fn) { try { fn(seen); } catch (_) {} });
   };
 
+  P.disposePage0 = function () {
+    var api = this.page0Api;
+    this.page0Api = null;
+    if (api && typeof api.dispose === "function") { try { api.dispose(); } catch (_) {} }
+  };
   P.clear = function () {
     this.disposeStep();
+    this.disposePage0();
     if (this.rnApi) { try { this.rnApi.dispose(); } catch (_) {} this.rnApi = null; }
     if (this.stage) this.stage.remove();
     else if (this.node) this.node.remove();
@@ -429,6 +457,8 @@
     this.node = null;
     this.parts = null;
     this.index = -1;
+    this.view = "hub";
+    this.savingMode = false;
     if (this.landing) this.landing.removeAttribute("data-onboarding");
   };
   P.place = function (node) {
@@ -436,8 +466,8 @@
     if (logo && logo.parentNode === landing) landing.insertBefore(node, logo.nextSibling);
     else landing.insertBefore(node, landing.firstChild);
   };
-  P.tocItem = function (c, i) {
-    var self = this, li = el("li", "wob-toc-li");
+  P.tocItem = function (c, i, nonSW) {
+    var self = this, li = el("li", "wob-toc-li"), W = wui();
     var b = button("wob-toc-item", "", function () { self.go(i, true); });
     b.setAttribute("data-chapter", c.id);
     b.setAttribute("data-kind", c.kind);
@@ -445,20 +475,117 @@
     var n = el("span", "wob-toc-n", String(i + 1));
     n.setAttribute("aria-hidden", "true");
     b.appendChild(n);
-    b.appendChild(el("span", "wob-toc-text", t(c.label)));
+    var lbl = W && typeof W.chapterLabelKey === "function" ? W.chapterLabelKey(c, nonSW) : c.label;
+    b.appendChild(el("span", "wob-toc-text", t(lbl)));
     if (c.kind === "setup") b.appendChild(el("span", "wob-sr wob-toc-sr"));
     li.appendChild(b);
     return li;
   };
-  P.renderCard = function () {
-    var self = this, list = this.list;
+  P.rebuildToc = function () {
+    var self = this, parts = this.parts;
+    if (!parts || !parts.tocGroups) return;
+    var W = wui(), eff = this.effectiveSnapshot(), all = chapters();
+    var vis = W ? W.visibleTutorialChapters(all, eff) : all, nonSW = W ? W.isNonSWCopy(eff) : false;
+    this.list = vis;
+    parts.tocGroups.textContent = "";
+    GROUPS.forEach(function (grp) {
+      var has = vis.some(function (c) { return c.group === grp.id; });
+      var note = W && typeof W.hiddenChapterNote === "function" ? W.hiddenChapterNote(all, grp.id, eff, t) : null;
+      if (!has && !note) return;
+      parts.tocGroups.appendChild(el("p", "wob-toc-label", t(grp.label)));
+      if (has) {
+        var ol = el("ol", "wob-toc-list");
+        ol.setAttribute("data-group", grp.id);
+        vis.forEach(function (c, i) { if (c.group === grp.id) ol.appendChild(self.tocItem(c, i, nonSW)); });
+        parts.tocGroups.appendChild(ol);
+      }
+      if (note) parts.tocGroups.appendChild(note);
+    });
+    this.marks();
+  };
+  P.renderModeBar = function () {
+    var self = this, parts = this.parts, W = wui();
+    if (!parts || !parts.modeBar) return;
+    if (!W || typeof W.renderModeBar !== "function") { parts.modeBar.textContent = ""; parts.modeBar.hidden = true; return; }
+    W.renderModeBar({ container: parts.modeBar, snapshot: this.effectiveSnapshot(), t: t, onSwitch: function () { self.userMoved = true; self.showPage0(true); } });
+  };
+  P.syncModeUi = function () {
+    var W = wui(), eff = this.effectiveSnapshot();
+    var sig = W && typeof W.modeSignature === "function" ? W.modeSignature(eff) : "wsflow|false||false|false";
+    var changed = this.lastModeSig !== "" && this.lastModeSig !== sig, firstMeta = this.lastModeSig === "" && !!(W && W.hasModeMetadata(eff));
+    this.lastModeSig = sig;
+    if (changed || firstMeta) { this.rebuildToc(); this.renderModeBar(); }
+    return changed;
+  };
+  P.showPage0 = function (canReturn) {
+    var self = this, parts = this.parts, W = wui();
+    if (!parts || !W) return;
+    this.disposeStep(); this.disposePage0(); this.index = -1; this.view = "page0";
+    parts.root.setAttribute("data-view", "page0");
+    parts.root.setAttribute("aria-labelledby", "wob-p0-title");
+    parts.root.removeAttribute("data-chapter");
+    parts.gateLoading.hidden = true; parts.gateLoading.textContent = ""; parts.shell.hidden = true; parts.p0Host.hidden = false;
+    this.page0Api = W.renderPage0({
+      container: parts.p0Host, snapshot: this.state.snapshot || this.state.projectSnapshot, t: t, canReturn: !!canReturn,
+      onSelect: function (id) { return self.saveWorkflowMode(id); }, onBack: function () { self.returnToHub(); }, onOpenSettings: openSettings
+    });
+  };
+  P.showHub = function () {
+    var parts = this.parts;
+    if (!parts) return;
+    this.disposePage0(); this.view = "hub";
+    parts.root.setAttribute("data-view", "hub");
+    parts.root.setAttribute("aria-labelledby", "wob-title");
+    parts.gateLoading.hidden = true; parts.gateLoading.textContent = ""; parts.p0Host.hidden = true; parts.shell.hidden = false;
+    this.rebuildToc(); this.renderModeBar();
+  };
+  P.returnToHub = function () { if (!this.savingMode && !this.stopped) { this.modeGen++; this.showHub(); this.go(initialChapter(this.facts, this.list), false); } };
+  P.saveWorkflowMode = function (modeId) {
+    var self = this;
+    if (this.savingMode || this.stopped) return Promise.resolve({ ok: false });
+    this.savingMode = true;
+    var tok = this.token, saveGen = ++this.modeGen;
+    return setConfig("workflow.mode", modeId).then(function (r) {
+      if (!r || !r.ok) {
+        self.savingMode = false;
+        var e = r && r.data && r.data.error;
+        return { ok: false, error: typeof e === "string" ? e : (e && e.message) || "" };
+      }
+      self.clearSnaps();
+      return Promise.all([self.snapshot(), self.projectSnapshot()]).then(function (snaps) {
+        self.savingMode = false;
+        if (tok !== self.token || self.stopped || saveGen !== self.modeGen) return { ok: true };
+        self.apply(snaps[0], snaps[1]); self.syncModeUi(); self.showHub();
+        return self.runAutoSeed(tok, saveGen).then(function () {
+          if (tok === self.token && !self.stopped && self.view === "hub" && saveGen === self.modeGen) self.go(initialChapter(self.facts, self.list), false);
+          return { ok: true };
+        });
+      });
+    });
+  };
+  P.renderCard = function (initialView) {
+    var self = this, view = initialView || "hub";
+    this.view = view;
     var stage = el("div", "wob-stage");
     stage.setAttribute("data-onboarding", "stage");
 
     var w = el("section", "wob");
     w.setAttribute("data-onboarding", "card");
-    w.setAttribute("aria-labelledby", "wob-title");
+    w.setAttribute("data-view", view);
+    w.setAttribute("aria-labelledby", view === "page0" ? "wob-p0-title" : "wob-title");
+    var gateLoading = el("div", "wob-gate-loading");
+    gateLoading.hidden = view !== "loading";
+    if (view === "loading") {
+      var lm = el("p", "wob-loading", t("js.onboarding.harness.loading"));
+      lm.setAttribute("role", "status");
+      gateLoading.appendChild(lm);
+    }
+    w.appendChild(gateLoading);
+    var p0Host = el("div", "p0-host");
+    p0Host.hidden = view !== "page0";
+    w.appendChild(p0Host);
     var shell = el("div", "wob-shell");
+    shell.hidden = view !== "hub";
 
     var toc = el("nav", "wob-toc");
     toc.setAttribute("aria-label", t("js.onboarding.toc.label"));
@@ -479,20 +606,18 @@
     head.appendChild(badge);
     toc.appendChild(head);
 
-    GROUPS.forEach(function (grp) {
-      toc.appendChild(el("p", "wob-toc-label", t(grp.label)));
-      var ol = el("ol", "wob-toc-list");
-      ol.setAttribute("data-group", grp.id);
-      list.forEach(function (c, i) {
-        if (c.group === grp.id) ol.appendChild(self.tocItem(c, i));
-      });
-      toc.appendChild(ol);
-    });
+    var tocGroups = el("div", "wob-toc-groups");
+    toc.appendChild(tocGroups);
     shell.appendChild(toc);
 
     var main = el("div", "wob-main");
+    var topBar = el("div", "wob-top-bar");
     var crumb = el("p", "wob-crumb");
-    main.appendChild(crumb);
+    var modeBar = el("div", "wob-mode-bar");
+    modeBar.hidden = true;
+    topBar.appendChild(crumb);
+    topBar.appendChild(modeBar);
+    main.appendChild(topBar);
     var body = el("div", "wob-body");
     main.appendChild(body);
     var foot = el("div", "wob-foot");
@@ -519,23 +644,17 @@
     stage.appendChild(rnSlot);
 
     this.parts = {
-      stage: stage, root: w, toc: toc, badge: badge, main: main,
-      crumb: crumb, body: body, foot: foot, back: back,
-      settingsLink: settingsLink, next: next,
+      stage: stage, root: w, shell: shell, gateLoading: gateLoading, p0Host: p0Host,
+      toc: toc, tocGroups: tocGroups, badge: badge, main: main, topBar: topBar, modeBar: modeBar,
+      crumb: crumb, body: body, foot: foot, back: back, settingsLink: settingsLink, next: next,
       rnSlot: rnSlot, rnBadgeSlot: rnBadgeSlot
     };
     this.stage = stage;
     this.node = w;
     this.landing.setAttribute("data-onboarding", "card");
     this.place(stage);
-    this.marks();
-    if (NS.releaseNotes) {
-      this.rnApi = NS.releaseNotes.mount(this.ctx(), {
-        stage: stage,
-        sideSlot: rnSlot,
-        badgeSlot: rnBadgeSlot
-      });
-    }
+    this.rebuildToc();
+    if (NS.releaseNotes) this.rnApi = NS.releaseNotes.mount(this.ctx(), { stage: stage, sideSlot: rnSlot, badgeSlot: rnBadgeSlot });
   };
   P.marks = function () {
     var parts = this.parts;
@@ -549,9 +668,10 @@
       var sr = items[i].querySelector(".wob-toc-sr");
       if (sr) sr.textContent = on ? " " + t("js.onboarding.toc.done") : "";
     }
+    var basicCount = this.list.filter(function (c) { return c.group === "basic"; }).length || BASIC.length;
     var complete = !!this.facts.completed;
     parts.badge.setAttribute("data-state", complete ? "done" : "progress");
-    parts.badge.textContent = complete ? t("js.onboarding.badge.done") : t("js.onboarding.badge.progress", done, BASIC.length);
+    parts.badge.textContent = complete ? t("js.onboarding.badge.done") : t("js.onboarding.badge.progress", done, basicCount);
   };
   P.waiting = function () {
     var parts = this.parts;
@@ -682,6 +802,9 @@
         return !!(self.state.projectSnapshot && Array.isArray(self.state.projectSnapshot.entries));
       },
       projectSnapshot: function () { return self.state.projectSnapshot || null; },
+      effectiveSnapshot: function () { return self.effectiveSnapshot(); },
+      workflowMode: function () { var W = wui(); return W ? W.effectiveMode(self.effectiveSnapshot()) : "wsflow"; },
+      isNonSWCopy: function () { var W = wui(); return W ? W.isNonSWCopy(self.effectiveSnapshot()) : false; },
       level: function () { return levelOf(self.facts); },
       remember: function (key, value) {
         rememberInSnap(self.state.snapshot, key, value, "");
@@ -767,8 +890,9 @@
   NS.controller = function () { return controller; };
   NS.open = function (id) {
     if (!controller) return;
+    if (controller.view !== "hub" && controller.parts) controller.showHub();
     var target = id === "tour" ? "vrm" : (id || "harness");
-    var i = controller.list.map(function (c) { return c.id; }).indexOf(target);
+    var i = chapterIndex(controller.list, target);
     controller.go(i < 0 ? 0 : i, true);
   };
   NS.unmount = function () { if (controller) controller.stop(); controller = null; };

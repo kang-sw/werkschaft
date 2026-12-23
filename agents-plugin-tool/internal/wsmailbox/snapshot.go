@@ -548,27 +548,39 @@ func (s Store) ContactsRevisionMatches(rev ContactsRevision) (bool, error) {
 	return matched, err
 }
 
-func (in *instance) collectContactsReply(replyID string) (ContactsReplySnapshot, []ReplyIDRevision) {
-	contacts := maps.Clone(in.st.Reply.Entries[replyID].Contacts)
-	idSet := map[string]struct{}{replyID: {}}
+// contactsAndPeers is the pure contacts/peers read shared by
+// collectContactsReply and LoadReplyEntryWithPeers: a clone of
+// replyID's Contacts plus, per id: contact, that peer's metadata.
+func contactsAndPeers(entries map[string]ReplyEntry, replyID string) (map[string]Contact, map[string]ContactsPeerReply) {
+	contacts := maps.Clone(entries[replyID].Contacts)
 	var peers map[string]ContactsPeerReply
 	for addr := range contacts {
-		if peerID, ok := strings.CutPrefix(addr, ReplyIDPrefix); ok {
-			idSet[peerID] = struct{}{}
-			if peers == nil {
-				peers = map[string]ContactsPeerReply{}
-			}
-			if entry, exists := in.st.Reply.Entries[peerID]; exists {
-				peers[peerID] = ContactsPeerReply{
-					Present:  true,
-					Hidden:   entry.Hidden,
-					LastSeen: entry.LastSeen,
-					Cwd:      entry.Cwd,
-				}
-			} else {
-				peers[peerID] = ContactsPeerReply{}
-			}
+		peerID, ok := strings.CutPrefix(addr, ReplyIDPrefix)
+		if !ok {
+			continue
 		}
+		if peers == nil {
+			peers = map[string]ContactsPeerReply{}
+		}
+		if entry, exists := entries[peerID]; exists {
+			peers[peerID] = ContactsPeerReply{
+				Present:  true,
+				Hidden:   entry.Hidden,
+				LastSeen: entry.LastSeen,
+				Cwd:      entry.Cwd,
+			}
+		} else {
+			peers[peerID] = ContactsPeerReply{}
+		}
+	}
+	return contacts, peers
+}
+
+func (in *instance) collectContactsReply(replyID string) (ContactsReplySnapshot, []ReplyIDRevision) {
+	contacts, peers := contactsAndPeers(in.st.Reply.Entries, replyID)
+	idSet := map[string]struct{}{replyID: {}}
+	for peerID := range peers {
+		idSet[peerID] = struct{}{}
 	}
 	ids := slices.Sorted(maps.Keys(idSet))
 	replyRevs := make([]ReplyIDRevision, len(ids))
@@ -576,6 +588,41 @@ func (in *instance) collectContactsReply(replyID string) (ContactsReplySnapshot,
 		replyRevs[i] = ReplyIDRevision{ReplyID: id, Rev: in.st.revs.replyIDRev(id)}
 	}
 	return ContactsReplySnapshot{Contacts: contacts, Peers: peers}, replyRevs
+}
+
+// LoadReplyEntry returns a private copy of reply-id id's entry and, under
+// the same lock, its queue length. A missing id returns the zero entry.
+// The entry's Contacts map is cloned (a nil map stays nil, an empty map
+// stays empty); no other entry is copied.
+func (s Store) LoadReplyEntry(id string) (ReplyEntry, int, error) {
+	var (
+		out      ReplyEntry
+		queueLen int
+	)
+	err := s.read(func(in *instance) error {
+		out = in.st.Reply.Entries[id]
+		out.Contacts = maps.Clone(out.Contacts)
+		queueLen = len(in.st.Reply.Queues[id])
+		return nil
+	})
+	return out, queueLen, err
+}
+
+// LoadReplyEntryWithPeers returns a private copy of reply-id id's entry
+// plus peer metadata per contactsAndPeers. Unrelated entries are never
+// cloned and no revision slice is built (and discarded). A missing id
+// returns the zero entry and no peers.
+func (s Store) LoadReplyEntryWithPeers(id string) (ReplyEntry, map[string]ContactsPeerReply, error) {
+	var (
+		out   ReplyEntry
+		peers map[string]ContactsPeerReply
+	)
+	err := s.read(func(in *instance) error {
+		out = in.st.Reply.Entries[id]
+		out.Contacts, peers = contactsAndPeers(in.st.Reply.Entries, id)
+		return nil
+	})
+	return out, peers, err
 }
 
 // LoadContactsReply reads replyID's contacts and any id: peer metadata without

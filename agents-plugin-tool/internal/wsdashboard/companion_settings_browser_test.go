@@ -242,6 +242,7 @@ func companionSettingsBackend(t *testing.T, initial CompanionConfig) *ConfigBack
 	}
 	parseInt := func(s string) (any, error) { return strconv.ParseInt(s, 10, 64) }
 	catalog, err := wsconfigservice.NewCatalog([]wsconfigservice.Rule{
+		{Key: wsconfig.ItemWorkflowMode, Type: "enum", Enum: []string{"wsflow", "vanilla"}, Default: "wsflow"},
 		{Key: "workflow.lang", Type: "string", Default: "English"},
 		{Key: "dashboard.companion_level", Type: "enum", Enum: []string{"off", "messenger", "avatar"}, Default: "off", GlobalOnly: true},
 		{Key: "dashboard.companion_enabled", Type: "boolean", Default: "false", GlobalOnly: true, Decode: parseBool, Normalize: normBool},

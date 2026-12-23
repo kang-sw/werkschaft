@@ -84,12 +84,20 @@ export function diffTitle(d: GitDiffData, t: Translate): string {
   return lines.join("\n");
 }
 
+const worktreeKeyOf = (el: Element | null): string => {
+  const value = el?.getAttribute("data-worktree-key") ?? "";
+  return value.trim() ? value : "";
+};
+
 const mounted = new WeakMap<Document, () => void>();
 
 // mount installs the indicator in doc's head region and returns its
 // teardown. A document without the head and git regions (the IDE shell,
 // which mirrors a frame's head with the indicator in it; the index) gets
-// nothing.
+// nothing. While #gitdata is pending, the last displayed indicator is held
+// only for an exact nonempty match of data-worktree-key; any mismatch,
+// missing/blank identity, clean ok, failed, norepo, or missing branch/carrier
+// clears and invalidates the hold immediately.
 export function mount(doc: Document, t: Translate): () => void {
   const existing = mounted.get(doc);
   if (existing) return existing;
@@ -98,15 +106,35 @@ export function mount(doc: Document, t: Translate): () => void {
   const el = doc.createElement("span");
   el.className = "tph tph-gdiff";
   let key = "";
+  let worktreeKey = "";
+  const clear = (): void => {
+    worktreeKey = "";
+    if (el.parentNode) el.remove();
+  };
   const sync = (): void => {
     const branch = head.querySelector(":scope > .tph-branch");
-    const data = readGitData(git.querySelector("#gitdata"));
+    const carrier = git.querySelector("#gitdata");
+    if (!branch || !carrier) {
+      clear();
+      return;
+    }
+    const carrierKey = worktreeKeyOf(carrier);
+    if (carrier.getAttribute("data-state") === "pending") {
+      if (!worktreeKey || carrierKey !== worktreeKey) {
+        clear();
+        return;
+      }
+      if (branch.nextElementSibling !== el) branch.after(el);
+      return;
+    }
+    const data = readGitData(carrier);
     const parts = data ? diffParts(data) : [];
-    if (!branch || !data || !parts.length) {
-      if (el.parentNode) el.remove();
+    if (!data || !parts.length) {
+      clear();
       return;
     }
     if (branch.nextElementSibling !== el) branch.after(el);
+    worktreeKey = carrierKey;
     const title = diffTitle(data, t);
     const next = parts.map(p => p.cls + "\u0000" + p.text).join("\u0001") + "\u0002" + title;
     if (next === key) return;

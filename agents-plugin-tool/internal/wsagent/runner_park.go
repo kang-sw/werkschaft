@@ -538,6 +538,11 @@ func (r *Runner) unparkWithGen(id string, gen uint64, checkGen bool) *conv {
 		stop := r.parkStop[id]
 		delete(r.parkStop, id)
 		r.mu.Unlock()
+		slot := r.permissionSlot(id, wsdashboard.SessionDir(r.opts.Dir, id))
+		// Wait for a parked revoke that already passed its ownership check.
+		// Publishing unparking above fences later revokes through startup.
+		slot.grantRendezvous.Lock()
+		slot.grantRendezvous.Unlock()
 		if stop != nil {
 			stop()
 		}
@@ -711,6 +716,12 @@ func (r *Runner) wakeHistoricalWithGenStatus(id string, gen uint64, checkGen boo
 		stop := r.parkStop[id]
 		delete(r.parkStop, id)
 		r.mu.Unlock()
+		// Serialize historical wake startup with passive grant removal. The
+		// published unparking marker makes removals wait or reclassify; this
+		// rendezvous keeps a committed notice from arriving after startup.
+		slot := r.permissionSlot(id, wsdashboard.SessionDir(r.opts.Dir, id))
+		slot.grantRendezvous.Lock()
+		slot.grantRendezvous.Unlock()
 		if stop != nil {
 			stop()
 		}

@@ -2,7 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
-	"sort"
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -11,7 +11,9 @@ import (
 // spawnAgentID is the snapshot row identity shared by publication and reseeding.
 // Retained name check: older daemons persisted the pi: prefix for all hosted
 // children, regardless of their harness (TestAgentSpawnHostedWorkerRows).
-func spawnAgentID(replyID string) string { return "pi:" + replyID }
+const spawnAgentIDPrefix = "pi:"
+
+func spawnAgentID(replyID string) string { return spawnAgentIDPrefix + replyID }
 
 func stateBundleTier(st State) string {
 	if st.TierBundle == "" {
@@ -50,6 +52,7 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 		ContextTokens: st.ContextTokens, OutputTps: st.OutputTps,
 		ContextCompaction: cloneUsageCompaction(st.ContextCompaction),
 		ActiveMs:          st.ActiveMs,
+		LastTurnStartedAt: st.LastTurnStartedAt,
 		Holding:           holding,
 		HoldingShell:      holding && st.HoldingShell,
 		Alive:             showLiveness && (st.Process || st.LiveExec),
@@ -163,6 +166,27 @@ func SpawnTree(parent ParentRef, children func(ParentRef) []State) []State {
 	return out
 }
 
+// refreshSpawnNode re-snapshots a recheck candidate from its current
+// resident conv when one exists (an unpark may have swapped the conv since
+// collection), else refreshes parked exec liveness for a nonresident row
+// so a job that started or ended after collection is observed. Locks are
+// never nested: r.mu is released before any c.mu is taken.
+func (c *conv) refreshSpawnNode(n *spawnNode) {
+	if cur := c.r.resident(n.id); cur != nil {
+		n.conv = cur
+		cur.fillSpawnNode(n)
+		return
+	}
+	if n.conv != nil {
+		n.conv.fillSpawnNode(n)
+		return
+	}
+	c.r.mu.Lock()
+	parked := c.r.parked[n.id]
+	c.r.mu.Unlock()
+	n.liveExec = parked && c.r.observedExecLive(n.id) > 0
+}
+
 // seedSpawnRows runs only in the owning conversation's loop (or before it
 // starts). Its writer stays the sole snapshot writer; hosted intake stays off.
 func (c *conv) seedSpawnRows() {
@@ -191,153 +215,150 @@ func (c *conv) seedSpawnRows() {
 	// Only row identity and compaction counts are read, so the lean row list
 	// stands in for a whole snapshot.
 	existing := c.live.st.AgentRows()
+	// known is keyed by raw reply ID (projected prefix stripped), so the
+	// per-node membership checks below allocate no projected ID string.
 	known := make(map[string]bool, len(existing))
 	rows := make(map[string]wslive.AgentRow, len(existing))
 	for _, a := range existing {
-		known[a.ID] = true
 		rows[a.ID] = a
+		if id, ok := strings.CutPrefix(a.ID, spawnAgentIDPrefix); ok {
+			known[id] = true
+		}
 	}
-	// Walk only the indexed descendants; child events never list all
-	// conversations or read every conversation's inbox.
 	if c.r.opts.spawnListed != nil {
 		c.r.opts.spawnListed(c.rec.ReplyID)
 	}
-	// The rows go in as one batch: collecting them first changes nothing, as
-	// the loop reads no state the events change.
-	tree := SpawnTree(ParentRef{Kind: kind, ReplyID: c.rec.ReplyID}, c.r.Children)
-	// Bound inactive non-closed children before applying to wslive: with
-	// hundreds of parked waiting children (> FinishedAgentCap + evictedCap),
-	// feeding every idle row into applyQuietBatch triggers a perpetual
-	// retain/eviction treadmill on every refresh. Keep known closed rows,
-	// every protected (active/holding/alive/bg) row plus its ancestors, and
-	// at most the newest FinishedAgentCap remaining open rows.
-	byID := make(map[string]int, len(tree))
-	for i, st := range tree {
-		byID[st.ID] = i
-	}
-	keep := make([]bool, len(tree))
-	protectedKeep := make([]bool, len(tree))
-	keptCount := 0
-	markKeep := func(i int) {
-		if !keep[i] {
-			keep[i] = true
-			keptCount++
-		}
-	}
-	for i, st := range tree {
-		if st.Status == StatusClosed && known[spawnAgentID(st.ID)] {
-			markKeep(i)
-		}
-		showLiveness := st.Status != StatusClosed && (!st.WakeBlocked || st.Status == StatusRunning)
-		protected := st.Status == StatusRunning ||
-			(!st.WakeBlocked && st.Held > 0) ||
-			(showLiveness && (st.Holding || st.Process || st.LiveExec || st.BackgroundTasks > 0))
-		if protected {
-			cur := i
-			for {
-				markKeep(cur)
-				protectedKeep[cur] = true
-				p := tree[cur].Parent
-				if p == nil || p.Kind != ParentConversation {
-					break
-				}
-				pIdx, ok := byID[p.ReplyID]
-				if !ok || protectedKeep[pIdx] {
-					break
-				}
-				cur = pIdx
-			}
-		}
-	}
-	// Count known idle rows when walking the newest window too; skipping them
-	// fills another full window with older rows on each refresh. Protected
-	// children and their ancestors do not consume the idle budget.
-	extraFinished := 0
-	idleOrder := make([]int, len(tree))
-	for i := range tree {
-		idleOrder[i] = i
-	}
-	sort.Slice(idleOrder, func(i, j int) bool {
-		a, b := tree[idleOrder[i]], tree[idleOrder[j]]
-		if a.CreatedAt != b.CreatedAt {
-			return a.CreatedAt > b.CreatedAt
-		}
-		return a.ID > b.ID
-	})
-	for _, i := range idleOrder {
-		if extraFinished == wslive.FinishedAgentCap {
-			break
-		}
-		if protectedKeep[i] || tree[i].Status == StatusClosed {
+	// Metadata-first selection: one indexed BFS, then cheap snapshots; full
+	// State materialization below covers kept rows only.
+	nodes := c.r.collectSpawnNodes(ParentRef{Kind: kind, ReplyID: c.rec.ReplyID})
+	keep, protectedKeep, keptCount := selectSpawnNodes(nodes, known)
+	// Revalidate before evicting any: a known omitted row, or a selected
+	// idle-window row, that became protected since selection (or a known
+	// omitted row that settled closed) re-enters with its ancestry, so the
+	// eviction below cannot drop ancestors a kept descendant still needs.
+	// Rows neither kept nor known skip all lock work.
+	for i := range nodes {
+		if protectedKeep[i] {
 			continue
 		}
-		markKeep(i)
-		extraFinished++
+		isKnown := known[nodes[i].id]
+		wasKept := keep[i]
+		if !wasKept && !isKnown {
+			continue
+		}
+		c.refreshSpawnNode(&nodes[i])
+		if nodes[i].protected() || (!wasKept && isKnown && nodes[i].status == StatusClosed) {
+			keptCount += markSpawnAncestry(nodes, i, keep, protectedKeep)
+		}
 	}
+	order := spawnMaterializationOrder(nodes, keep)
 	// Reconcile this producer's exact selection before the shared reducer's
 	// finished-time/ID tie-break can retain a deselected older idle row.
 	var omitted []string
-	for i, st := range tree {
-		if !keep[i] && known[spawnAgentID(st.ID)] && st.Status != StatusClosed {
-			omitted = append(omitted, spawnAgentID(st.ID))
+	for i := range nodes {
+		if !keep[i] && known[nodes[i].id] && nodes[i].status != StatusClosed {
+			omitted = append(omitted, spawnAgentID(nodes[i].id))
 		}
 	}
-	if c.live.st.EvictSpawnRows(omitted) {
+	evicted := c.live.st.EvictSpawnRows(omitted)
+	if evicted {
 		c.live.stateRev++
+		c.live.invalidateSeedProjection()
 	}
 	if keptCount == 0 {
+		c.live.invalidateSeedProjection()
 		return
 	}
 	events := make([]wslive.Event, 0, keptCount)
-	// Retained name check: a Pi child row's live agent id carries the pi: prefix in
-	// snapshots older daemons wrote (TestAgentSpawnHostedWorkerRows).
-	for i, st := range tree {
-		if !keep[i] {
-			continue
+	restoreMiss := false
+	for _, i := range order {
+		node := &nodes[i]
+		var st State
+		var rec Record
+		var ok bool
+		// Resolve residency now, not at collection: an unpark since then
+		// swapped in a fresh conv, and pairing its record with the stale
+		// nonresident presentation (or vice versa) would mix two epochs.
+		cur := c.r.resident(node.id)
+		if cur == nil {
+			cur = node.conv
 		}
-		if st.Status == StatusClosed && !known[spawnAgentID(st.ID)] {
+		if cur != nil {
+			st = cur.memoryState()
+		} else {
+			// Kept closed row: materialize its presentation (and record for
+			// the WSKey) only now, never for deselected cold summaries.
+			rec, ok = c.r.memoryRecordOf(node.id)
+			if !ok {
+				if node.status == StatusClosed && known[node.id] {
+					c.r.scheduleClosedHydration(node.id)
+				}
+				continue
+			}
+			c.r.mu.Lock()
+			st = c.r.memoryClosedState(rec)
+			st.LiveExec = c.r.parked[node.id] && c.r.observedExecLive(node.id) > 0
+			c.r.mu.Unlock()
+		}
+		if st.Status == StatusClosed && !known[st.ID] {
 			continue
 		}
 		if st.Status == StatusClosed {
 			c.r.scheduleClosedHydration(st.ID)
 		}
-		rec, ok := c.r.memoryRecordOf(st.ID)
-		if ok {
-			// A restarted runner counts compactions from zero: the row this
-			// snapshot restored still holds the count, so take it back. A
-			// child with no conversation in this run (closed before the
-			// restart) has no count of its own to publish, and the zero would
-			// overwrite the row's: it republishes the row's.
-			if row, held := rows[spawnAgentID(st.ID)]; held {
-				child := c.r.resident(st.ID)
-				if row.Compactions > st.Compactions {
-					if child != nil {
-						child.seedCompactions(row.Compactions, row.CompactOrigin)
-						st.Compactions, st.CompactOrigin = child.compactionCount()
-					} else {
-						st.Compactions, st.CompactOrigin = row.Compactions, row.CompactOrigin
-					}
-				}
-				if row.CompactionWarnings > st.CompactionWarnings {
-					if child != nil {
-						child.seedCompactionWarnings(row.CompactionWarnings)
-						st.CompactionWarnings = child.memoryState().CompactionWarnings
-					} else {
-						st.CompactionWarnings = row.CompactionWarnings
-					}
+		if cur != nil {
+			rec, ok = c.r.memoryRecordOf(st.ID)
+			if !ok {
+				continue
+			}
+		}
+		// A restarted runner counts compactions from zero: the restored row's
+		// count wins; a child absent this run republishes the row's count.
+		if row, held := rows[spawnAgentID(st.ID)]; held {
+			child := c.r.resident(st.ID)
+			if row.Compactions > st.Compactions {
+				if child != nil {
+					child.seedCompactions(row.Compactions, row.CompactOrigin)
+					st.Compactions, st.CompactOrigin = child.compactionCount()
+				} else {
+					st.Compactions, st.CompactOrigin = row.Compactions, row.CompactOrigin
 				}
 			}
-			// This is an authoritative current selection, including ancestors
-			// whose own status remains idle after a descendant wakes.
-			c.live.st.RestoreSpawnRows([]string{spawnAgentID(st.ID)})
-			events = append(events, SpawnAgentEvents(st, rec.WSKey)...)
+			if row.CompactionWarnings > st.CompactionWarnings {
+				if child != nil {
+					child.seedCompactionWarnings(row.CompactionWarnings)
+					st.CompactionWarnings = child.memoryState().CompactionWarnings
+				} else {
+					st.CompactionWarnings = row.CompactionWarnings
+				}
+			}
 		}
+		// This is an authoritative current selection, including ancestors
+		// whose own status remains idle after a descendant wakes.
+		if !known[st.ID] {
+			// Restoring a row absent from this pass's snapshot can change
+			// fences the rows comparison cannot see; force a real apply.
+			restoreMiss = true
+		}
+		c.live.st.RestoreSpawnRows([]string{spawnAgentID(st.ID)})
+		events = append(events, SpawnAgentEvents(st, rec.WSKey)...)
+	}
+	// Skip only a projection identical to the last applied batch while the
+	// writer revision and current AgentRows confirm no external divergence.
+	// Evict/Restore, hydration, and compaction seeding above already ran.
+	if len(events) > 0 && c.live.seedProjectionUnchanged(events, evicted, rows, restoreMiss) {
+		return
 	}
 	// Ancestors can look finished until the protected descendant's event
 	// arrives; retain only after the complete selected tree has been folded.
 	release := c.live.st.HoldRetention()
 	c.live.applyQuietBatch(events)
 	release()
+	if len(events) > 0 {
+		c.live.storeSeedProjection(events)
+	} else {
+		c.live.invalidateSeedProjection()
+	}
 }
 
 // wakeSpawnParents never waits on another conversation's loop. A parent

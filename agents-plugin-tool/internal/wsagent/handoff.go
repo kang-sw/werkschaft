@@ -146,7 +146,7 @@ func (r *Runner) TakeOver(id string) (State, error) {
 		return State{}, boundReservationRefusal(err)
 	}
 	defer unlockBound()
-	if err := r.opts.LeadKeys.EnsureLead(ls.Root, ls.Key); err != nil {
+	if err := ensureLeadWithLaunchCwd(r.opts.LeadKeys, ls.Root, ls.Key, distinctLaunchCwd(ls.Root, ls.Cwd)); err != nil {
 		return State{}, fmt.Errorf("ws session key: %w", err)
 	}
 

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -20,11 +21,15 @@ import (
 
 // sessionEntry associates a canonical repository root and a capability scope
 // with an ephemeral session key minted by the session-bootstrap tool.
+// cwd is the launch working directory recorded at mint time
+// (sessionKeyRecord.HarnessCwd); empty means unknown, and consumers fail
+// open rather than inventing one.
 type sessionEntry struct {
 	root          string
 	scope         toolRole
 	parent        string
 	companionRole string
+	cwd           string
 }
 
 // isTopLevelLead reports whether the entry is a top-level lead: lead scope with
@@ -232,10 +237,21 @@ func (s *sessionStore) mint(root string, scope toolRole, parent string) (string,
 	return s.mintWithPolicyParent(root, scope, parent, "")
 }
 
+// mintCwd is mint recording the launch working directory cwd in the new
+// key's HarnessCwd. An empty or non-absolute cwd records nothing (unknown),
+// exactly as mint does.
+func (s *sessionStore) mintCwd(root string, scope toolRole, parent, cwd string) (string, error) {
+	return s.mintWithPolicyParentCwd(root, scope, parent, "", cwd)
+}
+
 // mintWithPolicyParent is mint for a key that also inherits session-scope
 // overrides from policyParent (session_policy_parent.go).
 func (s *sessionStore) mintWithPolicyParent(root string, scope toolRole, parent, policyParent string) (string, error) {
 	return s.mintWithCompanionRole(root, scope, parent, policyParent, "")
+}
+
+func (s *sessionStore) mintWithPolicyParentCwd(root string, scope toolRole, parent, policyParent, cwd string) (string, error) {
+	return s.mintWithCompanionRoleCwd(root, scope, parent, policyParent, "", cwd)
 }
 
 // mintWithCompanionRole mints a key carrying an optional companion capability
@@ -244,7 +260,30 @@ func (s *sessionStore) mintWithCompanionRole(root string, scope toolRole, parent
 	return s.mintSession(root, scope, parent, policyParent, companionRole, "")
 }
 
+func (s *sessionStore) mintWithCompanionRoleCwd(root string, scope toolRole, parent, policyParent, companionRole, cwd string) (string, error) {
+	return s.mintSessionCwd(root, scope, parent, policyParent, companionRole, "", cwd)
+}
+
+// storedHarnessCwd normalizes a launch working directory for recording in
+// HarnessCwd: cleaned, and empty unless absolute. An unknown, empty, or
+// relative cwd stays empty (fail-open) rather than being synthesized.
+func storedHarnessCwd(cwd string) string {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return ""
+	}
+	cwd = filepath.Clean(cwd)
+	if !filepath.IsAbs(cwd) {
+		return ""
+	}
+	return cwd
+}
+
 func (s *sessionStore) mintSession(root string, scope toolRole, parent, policyParent, companionRole, sidecarOwner string) (string, error) {
+	return s.mintSessionCwd(root, scope, parent, policyParent, companionRole, sidecarOwner, "")
+}
+
+func (s *sessionStore) mintSessionCwd(root string, scope toolRole, parent, policyParent, companionRole, sidecarOwner, cwd string) (string, error) {
 	d, err := s.dirs()
 	if err != nil {
 		return "", err
@@ -255,6 +294,7 @@ func (s *sessionStore) mintSession(root string, scope toolRole, parent, policyPa
 		Scope:         string(scope),
 		Parent:        parent,
 		CompanionRole: companionRole,
+		HarnessCwd:    storedHarnessCwd(cwd),
 	})
 	if err != nil {
 		return "", err
@@ -304,6 +344,7 @@ func (s *sessionStore) lookup(key string) (sessionEntry, bool) {
 		scope:         toolRole(record.Scope),
 		parent:        record.Parent,
 		companionRole: record.CompanionRole,
+		cwd:           record.HarnessCwd,
 	}, true
 }
 
@@ -326,7 +367,7 @@ func (s *sessionStore) inspect(key string) (entry sessionEntry, found, transient
 	if record.CompanionRole != "" {
 		s.rememberCompanionRole(key, record.CompanionRole)
 	}
-	return sessionEntry{root: record.Root, scope: toolRole(record.Scope), parent: record.Parent, companionRole: record.CompanionRole}, true, false
+	return sessionEntry{root: record.Root, scope: toolRole(record.Scope), parent: record.Parent, companionRole: record.CompanionRole, cwd: record.HarnessCwd}, true, false
 }
 
 // intakeRecheck is how long the intake cache trusts that a key still
@@ -335,7 +376,9 @@ func (s *sessionStore) inspect(key string) (entry sessionEntry, found, transient
 const intakeRecheck = 10 * time.Second
 
 // intakeCache holds, per key, the identity fields the dashboard intake path
-// reads: root, scope, and parent, which only mint writes. The adapter's
+// reads: root, scope, parent, and the mint-time cwd, which only mint writes
+// (a later top-lead login may record a harness cwd; the cached entry then
+// stays fail-open until recheck, as it already did for the other fields). The adapter's
 // intake calls (about ten a second while a reply streams) and the live
 // writer's activity check are served from it, so they skip full record
 // reads; a key's existence is re-checked in sessions.db at most once per

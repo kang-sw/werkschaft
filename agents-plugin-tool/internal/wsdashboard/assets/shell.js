@@ -158,6 +158,7 @@
     "term-attach": { term: "record" },
     onboarding: { op: "string", params: "record" },
     "onboarding-state": { state: "string", id: "string" },
+    "workflow-mode-state": { target: "string", worktree: "string", session: "string", effectiveMode: "string", configuredMode: "string", sourceScope: "string", fallback: "boolean", fallbackReason: "string" },
     "settings-closed": {},
     swap: { rid: "string", path: "string", hash: "string", anchor: "string" },
     swapped: { ok: "boolean", rid: "string" },
@@ -474,8 +475,10 @@
   function railActiveWorkspace(doc) {
     var root = railDoc(doc);
     if (!root) return {target: "", name: "", worktree: ""};
-    var activeRow = root.querySelector('.rail .rws .rs[data-active="1"]');
-    var ws = activeRow && activeRow.closest ? activeRow.closest(".rws") : root.querySelector(".rail .rws");
+    var activeRow = root.querySelector('.rail .rws .rs.cur, .rail .rws .rs[data-active="1"]');
+    var activeWt = !activeRow ? root.querySelector(".rail .rws .wthd.worktree-selected") : null;
+    var anchor = activeRow || activeWt;
+    var ws = anchor && anchor.closest ? anchor.closest(".rws") : root.querySelector(".rail .rws");
     return railWorkspaceFromSection(ws, "");
   }
 

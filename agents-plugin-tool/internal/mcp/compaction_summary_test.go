@@ -162,19 +162,19 @@ func TestCompactionSummaryAndManualPromptsDetailedContinuity(t *testing.T) {
 		}
 	}
 
-	manualBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc", "lead-workflow-manual", "lead-workflow-manual.md"))
+	manual, err := wsrsrc.Load(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"), "lead-workflow-manual", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var agendaLine string
-	for _, line := range strings.Split(string(manualBytes), "\n") {
+	for _, line := range strings.Split(manual.Body, "\n") {
 		if strings.HasPrefix(line, "- **Agenda (`agenda.set`):**") {
 			agendaLine = line
 			break
 		}
 	}
 	if agendaLine == "" {
-		t.Fatal("lead-workflow-manual.md missing Agenda bullet")
+		t.Fatal("assembled lead-workflow-manual missing Agenda bullet")
 	}
 	for _, banned := range []string{"briefly", "compact live"} {
 		if strings.Contains(strings.ToLower(agendaLine), banned) {

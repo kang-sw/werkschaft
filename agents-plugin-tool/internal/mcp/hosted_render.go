@@ -9,6 +9,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -36,11 +37,15 @@ type HostedRender struct {
 	Harness              string
 	PlaybookCommands     bool
 	PreferNativeSubagent bool
-	ResolveLeadSubagent  func(cfg wsconfig.Options, reader wsconfig.SessionReader, wsKey string) wsagent.LeadSubagentPolicy
-	ToolNameScheme       string
-	CallFallback         bool
-	DirectTools          []string
-	Conversation         string
+	// WorkflowMode is the rendered connection's trusted workflow-mode pin.
+	// Empty (unpinned) renders always use the wsflow default: a synthetic
+	// render never resolves the workspace's configured mode itself.
+	WorkflowMode        wsflowmode.ModeID
+	ResolveLeadSubagent func(cfg wsconfig.Options, reader wsconfig.SessionReader, wsKey string) wsagent.LeadSubagentPolicy
+	ToolNameScheme      string
+	CallFallback        bool
+	DirectTools         []string
+	Conversation        string
 	// Transcript is the daemon's transcript host. With Conversation it lists
 	// transcript.* in rendered catalogs as the hosted connection lists them.
 	Transcript         TranscriptHost
@@ -74,7 +79,7 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(name) {
-		case envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey:
+		case envHostedSession, envHostedSessionKey, envHostedSessionRow, envHarnessPID, wsagent.EnvPiToken, wsagent.EnvPiEndpoint, wsagent.EnvAgentSessionKey, wsagent.EnvWorkflowMode:
 			continue
 		case envAllowedTools, wsagent.EnvPermissionLevel, envNoDashboard:
 			if stripWorker {
@@ -91,7 +96,25 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	// the runner's spawning interface. Plain record readers keep builtin policy.
 	backends, _ := records.(AgentBackendRegistry)
 	callerBinding, _ := records.(CallerBindingReader)
-	s := NewServerWithOptions(ServerOptions{Endpoint: render.Endpoint, RegistrationLookup: render.RegistrationLookup, SessionRecords: render.SessionRecords, Version: render.Version, Root: root, Env: kept, Harness: render.Harness, Conversation: render.Conversation, Transcript: render.Transcript, NativeReadsRemoved: render.NativeReadsRemoved, FileWrites: render.FileWrites, ExecCutover: render.ExecCutover, Diag: io.Discard, BoardOwner: render.Boards != nil, Boards: render.Boards, RecordReader: records, AgentBackends: backends, CallerBinding: callerBinding})
+	workflowMode := render.WorkflowMode
+	if _, ok := wsflowmode.Get(workflowMode); !ok {
+		// No explicit render pin: bind to the rendered session's
+		// validated launch stamp when the record reader knows it, so
+		// restore/start-state/catalog renders follow the mode the
+		// launch actually installed. An unstamped or untrusted record
+		// reads as the wsflow baseline (AppliedWorkflowMode), exactly
+		// the legacy default this replaces. A launch-time manual
+		// render passes its captured target explicitly instead.
+		workflowMode = wsflowmode.ModeWSFlow
+		replyID := render.Conversation
+		if replyID == "" {
+			replyID = wsmailbox.ReplyID(key)
+		}
+		if rec, found := records.RecordByReplyID(replyID); found {
+			workflowMode = wsagent.AppliedWorkflowMode(rec)
+		}
+	}
+	s := NewServerWithOptions(ServerOptions{WorkflowMode: workflowMode, Endpoint: render.Endpoint, RegistrationLookup: render.RegistrationLookup, SessionRecords: render.SessionRecords, Version: render.Version, Root: root, Env: kept, Harness: render.Harness, Conversation: render.Conversation, Transcript: render.Transcript, NativeReadsRemoved: render.NativeReadsRemoved, FileWrites: render.FileWrites, ExecCutover: render.ExecCutover, Diag: io.Discard, BoardOwner: render.Boards != nil, Boards: render.Boards, RecordReader: records, AgentBackends: backends, CallerBinding: callerBinding})
 	// The harness is declared here, not detected: a name the detection list
 	// does not know (agy) still selects the manual's overlay. leadRender
 	// renders as the daemon-hosted connection, which lists the agent tools.
@@ -229,7 +252,7 @@ func RenderHostedRestoreBundle(env []string, root string, render HostedRender, k
 	if s.codeModeEnabledForKey(key) {
 		entry, found := s.lookupSession(key)
 		if !found {
-			entry = sessionEntry{root: rec.Root, scope: toolRole(rec.Scope), parent: rec.Parent}
+			entry = sessionEntry{root: rec.Root, scope: toolRole(rec.Scope), parent: rec.Parent, cwd: rec.HarnessCwd}
 		}
 		if !s.suppressRenderedToolCatalog(key, entry) {
 			s.prepareCodeModeAuthority(key, entry)

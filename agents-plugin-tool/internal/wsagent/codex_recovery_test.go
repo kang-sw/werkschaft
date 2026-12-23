@@ -47,7 +47,11 @@ func TestCodexLeadSyntheticGapDoesNotRepeatPersistedReply(t *testing.T) {
 			}
 			h.runner.Close()
 			h.holders.restart()
-			h.holders.out(holder, `{"method":"synthetic/keepalive","params":{"threadId":"codex-s1"}}`)
+			// Two post-restart records, trimmed to the last: loss through
+			// the proven idle boundary (HolderIdleSeq) is discounted as
+			// safe, so the first keepalive must also leave the ring for
+			// the replay to report loss and recover the missed turn.
+			h.holders.out(holder, `{"method":"synthetic/keepalive","params":{"threadId":"codex-s1"}}`, `{"method":"synthetic/keepalive","params":{"threadId":"codex-s1"}}`)
 			h.holders.trim(holder, h.holders.records(holder)-1)
 
 			gate, started := make(chan struct{}), make(chan struct{})

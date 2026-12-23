@@ -1,6 +1,12 @@
 package wschat
 
-import "github.com/kang-sw/devenv/internal/wsext"
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsext"
+)
 
 // RecordTypes returns fresh definitions of the five adapter-owned chat schemas.
 func RecordTypes() []wsext.RecordTypeSpec {
@@ -155,11 +161,66 @@ type Attachment struct {
 	BlobID      string `json:"blob_id,omitempty"`
 	// SHA256 is the archive storage identity for streamed/cached payloads.
 	// It is never an access credential on its own.
-	SHA256 string `json:"sha256,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
+	ContentID string `json:"content_id,omitempty"`
 	// ExternalLink marks an external large-file download link retained
 	// verbatim (never fetched by the daemon).
 	ExternalLink bool   `json:"external_link,omitempty"`
 	URL          string `json:"url,omitempty"`
+}
+
+// UnmarshalJSON tolerates adapter/legacy forms without failing the row:
+// a string external_link (the link itself, or a bool-like string) folds to
+// the typed bool, and non-string content_id/external_url values are dropped
+// rather than making pre-validation rows unreadable. URL resolution follows
+// url > external_url > string external_link; marshaling stays canonical.
+func (a *Attachment) UnmarshalJSON(data []byte) error {
+	type Alias Attachment
+	aux := struct {
+		*Alias
+		ContentID    json.RawMessage `json:"content_id,omitempty"`
+		ExternalLink json.RawMessage `json:"external_link,omitempty"`
+		ExternalURL  json.RawMessage `json:"external_url,omitempty"`
+	}{Alias: (*Alias)(a)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	rawString := func(raw json.RawMessage) string {
+		var s string
+		if len(raw) == 0 || json.Unmarshal(raw, &s) != nil {
+			return ""
+		}
+		return s
+	}
+	a.ContentID = rawString(aux.ContentID)
+	externalURL := strings.TrimSpace(rawString(aux.ExternalURL))
+	stringLink := ""
+	a.ExternalLink = false
+	if len(aux.ExternalLink) > 0 && string(aux.ExternalLink) != "null" {
+		var b bool
+		if err := json.Unmarshal(aux.ExternalLink, &b); err == nil {
+			a.ExternalLink = b
+		} else {
+			var probe string
+			if err := json.Unmarshal(aux.ExternalLink, &probe); err != nil {
+				return fmt.Errorf("external_link must be a boolean or string")
+			}
+			trimmed := strings.TrimSpace(probe)
+			a.ExternalLink = trimmed != "" && !strings.EqualFold(trimmed, "false")
+			if trimmed != "" && !strings.EqualFold(trimmed, "true") && !strings.EqualFold(trimmed, "false") {
+				stringLink = trimmed
+			}
+		}
+	}
+	if a.URL == "" {
+		switch {
+		case externalURL != "":
+			a.URL = externalURL
+		case stringLink != "" && validHTTPURL(stringLink):
+			a.URL = stringLink
+		}
+	}
+	return nil
 }
 
 type ReadReceipt struct {

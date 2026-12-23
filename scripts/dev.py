@@ -281,7 +281,10 @@ def build(launcher, scratch: Path, local: bool) -> Path:
         reason = remote_available()
         if reason is None:
             return build_remote(launcher, scratch)
-        print(f"notice: building locally; {reason}")
+        raise RuntimeError(
+            f"remote build unavailable: {reason}; "
+            "refusing silent local fallback (pass --local to build locally explicitly)"
+        )
     build_frontend()
     return build_local(launcher, scratch)
 

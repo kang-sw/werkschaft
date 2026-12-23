@@ -189,7 +189,7 @@ func (c *conv) canResumeRetiredPiCut() bool {
 	pc, req := c.rec.PendingCompaction, c.compactPending
 	return c.compactCutAttributor() != nil && !c.rec.Lead && c.rec.TurnOpen && c.rec.TurnStartedAt != 0 &&
 		pc != nil && pc.Stage == compactStageRetired && pc.Resume && !pc.ResumeInternal &&
-		req != nil && req.triggerPath == retiredSummaryTriggerPath && req.resume &&
+		req != nil && (req.triggerPath == retiredSummaryTriggerPath || req.retiredSummary) && req.resume &&
 		!c.closedMirror.Load() && !c.hiddenMirror.Load() && c.released() == "" && c.r.admitWorkerRecord(c.record()) == nil
 }
 
@@ -197,7 +197,27 @@ func (c *conv) canResumeRetiredPiCut() bool {
 // held cut result until the successor prompt commits. A reopened handoff can
 // resume work without reacquiring the original turn's interrupt authority.
 func (c *conv) recordDurableCutCheckpoint() {
-	if !c.compactCutResume || !c.compactResume || !c.r.durableProcess(c.rec.Backend) {
+	if !c.r.durableProcess(c.rec.Backend) {
+		return
+	}
+	if intent := workflowModeIntentOf(c.rec); intent != nil && !c.compactRotated && !c.replaying {
+		// A workflow apply's fresh CompactEnd checkpoint landed (the
+		// queued restart is already staged): persist the completed
+		// mirror now so the queued stage is cleared durably, instead
+		// of leaving a queued mirror behind a consumed intent for a
+		// later restore to resurrect. Resume stays false: the note
+		// rides the next genuine input.
+		pc := pendingCompactionFromState(c.compactNote, false, false, c.compactOrigin)
+		pc.Stage = compactStageCompleted
+		if err := c.commitDurableRecord(func(rec *Record) {
+			rec.PendingCompaction = pc
+			rec.rebindUnanswered()
+		}, nil); err != nil {
+			c.durableTurnError("save workflow mode checkpoint handoff", err)
+		}
+		return
+	}
+	if !c.compactCutResume || !c.compactResume {
 		return
 	}
 	pc := pendingCompactionFromState(c.compactNote, true, false, c.compactOrigin)

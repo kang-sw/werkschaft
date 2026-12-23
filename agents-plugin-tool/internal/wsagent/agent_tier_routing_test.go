@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -268,7 +269,7 @@ func TestAgentTiersRoutingSection(t *testing.T) {
 		t.Fatalf("user node route = %+v", e)
 	}
 	// The alias shadows the bundle's name, so the token spawns the alias.
-	if len(r.Bundles) != 2 || r.Bundles[0] != (AgentRouteEntry{Tier: "discussion", Trace: "discussion -> werk.small [alias discussion]", Harness: BackendWerk, Provider: "openrouter", Model: "prov/small-model", Effort: "low"}) ||
+	if len(r.Bundles) != 2 || !reflect.DeepEqual(r.Bundles[0], AgentRouteEntry{Tier: "discussion", Trace: "discussion -> werk.small [alias discussion]", Harness: BackendWerk, Provider: "openrouter", Model: "prov/small-model", Effort: "low"}) ||
 		r.Bundles[1].Error != `harness "agy" is not registered in this daemon` {
 		t.Fatalf("bundles = %+v", r.Bundles)
 	}

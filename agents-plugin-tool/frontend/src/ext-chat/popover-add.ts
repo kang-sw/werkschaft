@@ -17,7 +17,7 @@ export class AddPopover {
   }
   toggle(anchor:HTMLElement):void{
     if(!this.host.hidden){this.close();return;}
-    const box=anchor.getBoundingClientRect();this.host.style.right=Math.max(8,window.innerWidth-box.right)+'px';this.host.style.top=(box.bottom+6)+'px';this.host.hidden=false;anchor.setAttribute('aria-expanded','true');
+    const box=anchor.getBoundingClientRect();this.host.style.right=Math.max(8,document.documentElement.clientWidth-box.right)+'px';this.host.style.top=(box.bottom+6)+'px';this.host.hidden=false;anchor.setAttribute('aria-expanded','true');
     this.host.querySelector('button')?.focus();
   }
   close():void{this.host.hidden=true;document.getElementById('tkadd')?.setAttribute('aria-expanded','false');}

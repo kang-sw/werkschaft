@@ -4,6 +4,9 @@ kind: internal
 delegates: false
 tier: medium
 tier-role: worker-supervisor-alert
+modes:
+  - vanilla
+  - wsflow
 ---
 # Worker Supervisor Alert Review
 

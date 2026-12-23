@@ -15,6 +15,7 @@ var transferPortableKeys = map[string]string{
 	"review.watermark_lines":                      "workflow",
 	"workflow.lang":                               "workflow",
 	"workflow.profile":                            "workflow",
+	"workflow.mode":                               "workflow",
 	"workflow.prefer_subagent":                    "workflow",
 	"workflow.prefer_diagram":                     "workflow",
 	"workflow.whiteboard_enabled":                 "workflow",

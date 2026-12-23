@@ -295,16 +295,29 @@ func (d *Daemon) handleInboxWrite(w http.ResponseWriter, r *http.Request, replyI
 		local := localViewer(r)
 		host, page := d.agents.(AgentPageInputHost)
 		var candidate pageMessageRoute
-		if page && local && routerSession(s) && r.Header.Get("X-WS-Router") == "1" && !crossSiteFetch(r) {
-			if router, ok := d.agents.(PageRouterHost); ok && req.routeCandidate() {
-				staged, err := wsinbox.StageMessage(req.entry(local), now, hasBoardAnswer(req))
-				if err != nil {
-					status, reason := d.messageSendError(err)
-					http.Error(w, reason, status)
-					return
+		candidate.diag = local && r.Header.Get("X-WS-Router") == "1" && !crossSiteFetch(r)
+		if candidate.diag {
+			switch {
+			case !page:
+				d.recordRouterHTTPSkip(replyID, "http_page_unavailable")
+			case !routerSession(s):
+				d.recordRouterHTTPSkip(replyID, "http_session_ineligible")
+			default:
+				if router, ok := d.agents.(PageRouterHost); !ok {
+					d.recordRouterHTTPSkip(replyID, "http_router_unavailable")
+				} else if !req.routeCandidate() {
+					d.recordRouterHTTPSkip(replyID, "http_input_ineligible")
+				} else {
+					staged, err := wsinbox.StageMessage(req.entry(local), now, hasBoardAnswer(req))
+					if err != nil {
+						d.recordRouterHTTPSkip(replyID, "http_stage_failed")
+						status, reason := d.messageSendError(err)
+						http.Error(w, reason, status)
+						return
+					}
+					candidate.staged = staged
+					candidate.target = router.ClassifyPageInput(r.Context(), replyID, staged.Entry())
 				}
-				candidate.staged = staged
-				candidate.target = router.ClassifyPageInput(r.Context(), replyID, staged.Entry())
 			}
 		}
 		write := func() bool {

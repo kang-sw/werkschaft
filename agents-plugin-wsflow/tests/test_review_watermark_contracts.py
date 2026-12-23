@@ -10,9 +10,12 @@ if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
 import test_shipped_surfaces_downstream_neutral as downstream_neutral  # noqa: E402
+from lead_workflow_manual_support import assemble_lead_workflow_manual  # noqa: E402
 
 
 def playbook_source(name: str) -> str:
+    if name == "lead-workflow-manual":
+        return assemble_lead_workflow_manual(RSRC_DIR)
     if name in {"lead-ticket", "lead-delegate", "lead-run", "lead-review"}:
         return (RSRC_DIR / f"{name[5:]}-section.md").read_text(encoding="utf-8")
     root_file = RSRC_DIR / f"{name}.md"

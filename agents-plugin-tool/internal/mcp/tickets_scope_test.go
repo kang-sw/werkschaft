@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 )
 
 // scopedTicketRepo builds a committed board and hides every todo/ ticket except
@@ -363,7 +365,9 @@ func TestTicketsQueryPaginationRejectsInvalidDiscoveryArguments(t *testing.T) {
 
 func TestTicketsQueryPaginationSchemaDocumentsContract(t *testing.T) {
 	useLeadProfile(t)
-	server := NewServer(t.TempDir(), "test")
+	// Pin wsflow: tickets.query is a preexisting wsflow tool whose schema
+	// contract is under test; a plain TempDir must not fall back to Vanilla.
+	server := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", WorkflowMode: wsflowmode.ModeWSFlow})
 	ordinaryToolInventory(t, server)
 	list := callToolsList(t, server)
 	properties := toolPropertiesByName(t, list, "tickets.query")

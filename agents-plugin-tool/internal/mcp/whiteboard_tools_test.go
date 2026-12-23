@@ -14,6 +14,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -349,7 +350,9 @@ func TestWhiteboardToolsAdvertiseMinimalSchema(t *testing.T) {
 func TestToolDescriptionsNameRuntimeNamespace(t *testing.T) {
 	useLeadProfile(t)
 	t.Setenv(envNamespace, "wsflow")
-	s := NewServer(t.TempDir(), "test")
+	// Pin wsflow: this contract spans wsflow tools (tickets.sage_stamp ->
+	// git.commit); a plain TempDir must not fall back to Vanilla hiding.
+	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", WorkflowMode: wsflowmode.ModeWSFlow})
 	ordinaryToolInventory(t, s)
 	var resp struct {
 		Result struct {

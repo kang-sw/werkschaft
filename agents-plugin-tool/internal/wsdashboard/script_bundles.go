@@ -23,7 +23,7 @@ var dashboardOverviewScriptFiles = []string{overviewAgentsModule, hudExecBadgesM
 var dashboardWebScriptFiles = []string{"webcard-native.js", "webcard.js"}
 var dashboardCardsLeadScriptFiles = []string{cardScrollStoreModule, globalDockingModule, "gallery.js", "gal-rail-preview.js", "dashboard-weather-feed.js", "dashboard-shader-pack-feed.js", "gal-launch-weather.js", "gal-launch.js"}
 var dashboardTierRoutingScriptFiles = []string{bundleBadgeModule, tierPinsModule, "dashboard-settings-tiers-badges.js", "dashboard-settings-combobox.js", "dashboard-settings-tiers-model.js", "dashboard-settings-tiers-bundle-ops.js", "dashboard-settings-tiers-graph.js", "dashboard-settings-tiers-bundle-matrix.js", "dashboard-settings-tiers-bundle-modal.js", "dashboard-settings-tiers-tip.js", "dashboard-settings-tiers-drag.js", "dashboard-settings-tiers-inspector.js", "dashboard-settings-tiers.js"}
-var dashboardSettingsScriptFiles = []string{"wb/layout-phase.js", "hold-confirm.js", "dashboard-settings-extras.js", bundleBadgeModule, tierPinsModule, modelPickerModule, "dashboard-settings-tiers-badges.js", "dashboard-settings-combobox.js", "dashboard-settings-tiers-model.js", "dashboard-settings-tiers-bundle-ops.js", "dashboard-settings-tiers-graph.js", "dashboard-settings-tiers-bundle-matrix.js", "dashboard-settings-tiers-bundle-modal.js", "dashboard-settings-tiers-tip.js", "dashboard-settings-tiers-drag.js", "dashboard-settings-tiers-inspector.js", "dashboard-settings-tiers.js", "dashboard-settings-preferences.js", "dashboard-desktop-caps.js", "dashboard-voice-native.js", "dashboard-settings-account-shared.js", harnessBinaryPickerModule, "dashboard-settings-account-binary.js", "dashboard-settings-account-harness.js", "dashboard-settings-account-runtime.js", "dashboard-settings-account-pirpc-pty.js", "dashboard-settings-account-pirpc-picker.js", "dashboard-settings-account-pirpc-native.js", "dashboard-settings-account-pirpc.js", "dashboard-settings-account.js", "dashboard-settings-adapters.js", "dashboard-settings-voice-model.js", "dashboard-settings-voice.js", "dashboard-settings-companion-agents.js", "dashboard-companion-scenes.js", "dashboard-settings-companion.js", "dashboard-vrm-discovery.js", "dashboard-settings-companion-packs.js", "dashboard-settings-companion-sources.js", "dashboard-settings-companion-soul.js", "dashboard-settings-companion-memory-queue.js", "dashboard-settings-extensions.js", "dashboard-settings-appearance-messenger.js", "dashboard-settings-weather.js", "dashboard-shader-pack-feed.js", "dashboard-settings-appearance-shader-dev.js", "dashboard-settings-appearance.js", "dashboard-numeric-input.js", "dashboard-compaction-widget.js", "dashboard-settings-rows.js", "dashboard-settings-tier-matrix.js", "dashboard-settings-nav.js", "dashboard-settings-search.js", "dashboard-settings.js"}
+var dashboardSettingsScriptFiles = []string{"wb/layout-phase.js", "hold-confirm.js", "dashboard-settings-extras.js", workflowModeUIModule, bundleBadgeModule, tierPinsModule, modelPickerModule, "dashboard-settings-tiers-badges.js", "dashboard-settings-combobox.js", "dashboard-settings-tiers-model.js", "dashboard-settings-tiers-bundle-ops.js", "dashboard-settings-tiers-graph.js", "dashboard-settings-tiers-bundle-matrix.js", "dashboard-settings-tiers-bundle-modal.js", "dashboard-settings-tiers-tip.js", "dashboard-settings-tiers-drag.js", "dashboard-settings-tiers-inspector.js", "dashboard-settings-tiers.js", "dashboard-settings-preferences.js", "dashboard-desktop-caps.js", "dashboard-voice-native.js", "dashboard-settings-account-shared.js", harnessBinaryPickerModule, "dashboard-settings-account-binary.js", "dashboard-settings-account-harness.js", "dashboard-settings-account-runtime.js", "dashboard-settings-account-pirpc-pty.js", "dashboard-settings-account-pirpc-picker.js", "dashboard-settings-account-pirpc-native.js", "dashboard-settings-account-pirpc.js", "dashboard-settings-account.js", "dashboard-settings-adapters.js", "dashboard-settings-voice-model.js", "dashboard-settings-voice.js", "dashboard-settings-companion-agents.js", "dashboard-companion-scenes.js", "dashboard-settings-companion.js", "dashboard-vrm-discovery.js", "dashboard-settings-companion-packs.js", "dashboard-settings-companion-sources.js", "dashboard-settings-companion-soul.js", "dashboard-settings-companion-memory-queue.js", "dashboard-settings-extensions.js", "dashboard-settings-appearance-messenger.js", "dashboard-settings-weather.js", "dashboard-shader-pack-feed.js", "dashboard-settings-appearance-shader-dev.js", "dashboard-settings-appearance.js", "dashboard-numeric-input.js", "dashboard-compaction-widget.js", "dashboard-settings-rows.js", "dashboard-settings-tier-matrix.js", "dashboard-settings-nav.js", "dashboard-settings-search.js", "dashboard-settings.js"}
 var dashboardShellScriptFiles = []string{"command-shortcut-classic.mjs", "shell.js"}
 
 func dashboardJoinedScript(get func(string) string, generated map[string]string, names []string, sep string) string {
@@ -104,27 +104,9 @@ func ScriptBundles() (map[string][]ScriptPart, error) {
 		return nil, err
 	}
 	// Source-map aliases used by serving code are intentionally unchanged.
-	// Qualify copied whiteboard parts for the checker, and expand virtual
-	// compound assets through the same manifest bundles already assembled above.
-	frameAssets := *assets
-	qualify := func(parts []scriptPart) []scriptPart {
-		out := append([]scriptPart(nil), parts...)
-		for i := range out {
-			if out[i].file != "" {
-				out[i].file = "wb/" + strings.TrimPrefix(out[i].file, "wb/")
-			}
-		}
-		return out
-	}
-	frameAssets.wbFormParts = qualify(assets.wbFormParts)
-	frameAssets.wbViewerParts = qualify(assets.wbViewerParts)
-	var frameSource []scriptPart
-	for i, group := range frameScriptGroups(&frameAssets, frameWhiteboardBlock(&frameAssets)) {
-		if i > 0 {
-			frameSource = append(frameSource, scriptPart{content: "\n;\n"})
-		}
-		frameSource = append(frameSource, group...)
-	}
+	// Rehydrate frame fragments from spans over the retained body (parts are
+	// dropped); wb spans are re-qualified below, virtual assets expand here.
+	frameSource := assets.frameInspectionParts()
 	var frame []ScriptPart
 	replacements := map[string][]ScriptPart{
 		"answers.js": convertWhiteboardParts(whiteboardBundles["answers"]),
@@ -137,6 +119,9 @@ func ScriptBundles() (map[string][]ScriptPart, error) {
 	}
 	replacements["shell.js"] = shellParts
 	for _, part := range frameSource {
+		if part.wb && part.file != "" {
+			part.file = "wb/" + strings.TrimPrefix(part.file, "wb/")
+		}
 		if replacement, ok := replacements[part.file]; ok {
 			frame = append(frame, replacement...)
 			continue

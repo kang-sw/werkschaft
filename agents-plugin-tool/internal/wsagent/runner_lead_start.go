@@ -31,6 +31,13 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 			return err
 		}
 	}
+	// Capture the one workflow-mode launch target before any record
+	// mutation below (retireHolder, companion refresh): a genuine
+	// resume validates against the identity the previous process
+	// stamped. The same target threads the manual render, the native-
+	// auto allowlist, the MCP token, the stdio entry env, and — only
+	// after this start succeeds — the durable stamp.
+	workflowMode := c.captureWorkflowMode(rec, attach)
 	slotDir, err := c.r.launchSlotConfigDir(rec, attach, admitted)
 	if err != nil {
 		return err
@@ -73,7 +80,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	catalogHash := ""
 	var sections map[string][32]byte
 	launchManual := func() string {
-		manual := c.leadManual(rec)
+		manual := c.leadManualWithMode(rec, workflowMode)
 		guidance = permanentWhiteboardGuidance(manual)
 		catalogHash = wscompact.ExtractToolCatalogHash(manual)
 		sections = wsrsrc.LeadSectionHashes(manual)
@@ -119,7 +126,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 		holder = &holderChild{host: c.r.opts.Holders, table: &c.r.holders, session: holderSession{Kind: holderKindLead, Backend: rec.Backend, ReplyID: rec.ReplyID, Cwd: rec.workDir(), Label: rec.Profile}}
 	}
 	if attach {
-		holder.id, holder.skipTo = rec.HolderID, rec.HolderSeq
+		holder.resumeFrom(rec)
 	} else {
 		// One process per session: whatever holder the record still names
 		// (a stop that failed, a crash) ends before --resume runs again.
@@ -206,6 +213,9 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 					env[name] = ""
 				}
 				env[EnvHostedSession], env[EnvHostedSessionKey] = "1", rec.WSKey
+				if workflowMode != "" {
+					env[EnvWorkflowMode] = string(workflowMode)
+				}
 				env[EnvHostedSessionRow] = wsdashboard.RegistrationPath(c.r.opts.Dir, rec.ReplyID)
 				cmd.Env = env
 				return cmd, nil
@@ -229,7 +239,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 				spawned = true
 				c.setStatus(func() { c.launchedNativeAuto = launchedAuto })
 				c.update(func(rec *Record) {
-					rec.HolderID, rec.HostPID, rec.HolderSeq = holderID, pid, 0
+					rec.resetHolder(holderID, pid)
 					rec.ExecCutoverHolder = cutoverHolder(cutover, holderID)
 					rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, holderID)
 				})
@@ -335,6 +345,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 			c.bindMCPFileWrites(spec.MCPSession, rec, level)
 		}
 		c.r.markMCPDashboardControl(rec.ReplyID, dashboardControlEffective)
+		c.r.markMCPWorkflowMode(rec.ReplyID, workflowMode)
 	}
 	extChatEffective := leadExtChatAccess(rec, attach, durable)
 	c.setStatus(func() { c.extChatAccessEffective = slices.Clone(extChatEffective) })
@@ -384,7 +395,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	launchRec.PermissionMode = spec.Lead.PermissionMode
 	if mode := c.r.companionLaunchMode(launchRec); mode != "" {
 		spec.Lead.PermissionMode = mode
-		spec.PermissionLevel = c.r.permissionPolicy(rec.Backend).legacyLevel(mode)
+		spec.PermissionLevel = c.r.permissionPolicy(rec.Backend).legacyLevelForRole(mode, rec.CompanionRole)
 	}
 	if rec.CompanionRole == companionRoleRigStudio {
 		// Studio policy wins over explicit selections and exec-cutover preferences.
@@ -430,11 +441,16 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 			spec.Instructions, spec.instructionsBytes = instructions, instrBytes
 		}
 	}
-	if !attach && c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto && spec.Lead.PermissionMode == "auto" && c.r.opts.LeadNativeAutoAllowedTools != nil {
+	if !attach && c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto && spec.Lead.PermissionMode == "auto" && (c.r.opts.LeadNativeAutoAllowedTools != nil || c.r.opts.LeadNativeAutoAllowedToolsWithMode != nil) {
 		launchRec := rec
 		launchRec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, "launch")
 		launchRec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, "launch")
-		allowed, err := c.r.opts.LeadNativeAutoAllowedTools(rec.Backend, rec.workDir(), rec.WSKey, launchRec)
+		var allowed []string
+		if c.r.opts.LeadNativeAutoAllowedToolsWithMode != nil {
+			allowed, err = c.r.opts.LeadNativeAutoAllowedToolsWithMode(rec.Backend, rec.workDir(), rec.WSKey, launchRec, workflowMode)
+		} else {
+			allowed, err = c.r.opts.LeadNativeAutoAllowedTools(rec.Backend, rec.workDir(), rec.WSKey, launchRec)
+		}
 		if err != nil || len(allowed) == 0 {
 			c.spawning = false
 			c.writeRegistration()
@@ -548,8 +564,43 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	c.steerSeq, c.steerAnswers = 0, 0
 	c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
 	c.update(func(rec *Record) {
-		rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
+		rec.resetHolder(id, pid)
 		c.r.applyHarnessInstructionsStamp(rec, harnessParts, harnessSetup, resumedInstructions, life.ResumeReappliesInstructions, oldHarnessRecord)
+		// The durable-fresh marker has done its job once a start carrying
+		// the minted id succeeded, whatever label this launch stamps:
+		// the next launch is a genuine resume of a session that ran.
+		if rec.WorkflowModeDurableFreshSessionID != "" && rec.WorkflowModeDurableFreshSessionID == spec.SessionID {
+			rec.WorkflowModeDurableFreshSessionID = ""
+		}
+		if life.ComposedLeadInstructions && workflowMode != "" && c.workflowModeStampEligible {
+			if c.workflowModeStampDeferred {
+				// The rotation that owns this start publishes the stamp
+				// only when the whole rotation completes; until then the
+				// previous applied stamp stays authoritative, so a
+				// checkpoint failure after this start cannot leave the
+				// new mode stamped on a retired process. The binding
+				// identity comes from the launch input (spec), never
+				// from the live record, for the same stale-session
+				// reason as the direct stamp below.
+				c.workflowModeStagedStamp = &stagedWorkflowModeStamp{
+					mode:        workflowMode,
+					holderID:    id,
+					sessionID:   spec.SessionID,
+					sessionFile: spec.SessionFile,
+				}
+			} else {
+				// Publish the workflow stamp only now that the start
+				// succeeded, bound to the launch input (spec), not to
+				// whatever session identity the record carries today:
+				// a rotation clears SessionID in its fresh record while
+				// the conv record still names the old session. A legacy
+				// or untrusted resume captured the wsflow baseline without
+				// stamp eligibility (captureWorkflowMode), so its record
+				// stays unstamped / untouched until a fresh launch or an
+				// explicit rotation earns a stamp.
+				stampWorkflowMode(rec, workflowMode, id, spec.SessionID, spec.SessionFile)
+			}
+		}
 		rec.ExecCutoverHolder = cutoverHolder(cutover, id)
 		rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
 		rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0
@@ -564,6 +615,13 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 			rec.MCPToolset = companionMCPToolset(rec.CompanionRole)
 		}
 	})
+	if !c.workflowModeStampDeferred {
+		// Launch settlement: the stamp above is published, so a config
+		// edit that landed while this start was blocked now reads as a
+		// fresh mismatch instead of mutating the captured launch. A
+		// deferred (rotation-owned) stamp refreshes at its publish site.
+		c.refreshWorkflowModeState()
+	}
 	c.writeRegistration()
 	if rec.SessionID != "" || rec.SessionFile != "" {
 		c.queryRecoveryUsage()
@@ -591,7 +649,7 @@ func (c *conv) retireHolder() error {
 		return wsholder.ErrUnknownHolderIncomplete
 	}
 	c.update(func(rec *Record) {
-		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
+		rec.resetHolder("", 0)
 		if !rec.Lead {
 			rec.HandedOffAt = ""
 		}
@@ -600,13 +658,38 @@ func (c *conv) retireHolder() error {
 	return nil
 }
 
+// The remaining launch-cwd ensure helpers mirror
+// ensureLeadWithLaunchCwd (runner_create.go): prefer the store's optional
+// WithCwd form per restore and fall back to the plain ensure.
+func ensureCompanionLeadWithLaunchCwd(ks CompanionLeadKeyStore, root, key, role, cwd string) error {
+	if withCwd, ok := ks.(CompanionMintCwdKeyStore); ok {
+		return withCwd.EnsureCompanionLeadWithCwd(root, key, role, cwd)
+	}
+	return ks.EnsureCompanionLead(root, key, role)
+}
+
+func ensureKeyWithLaunchCwd(ks KeyStore, root, key, cwd string) error {
+	if withCwd, ok := ks.(MintCwdKeyStore); ok {
+		return withCwd.EnsureWithCwd(root, key, cwd)
+	}
+	return ks.Ensure(root, key)
+}
+
+func ensurePlaybookChildWithLaunchCwd(ks PlaybookChildKeyStore, root, key string, credential PlaybookCredential, cwd string) error {
+	if withCwd, ok := ks.(PlaybookMintCwdKeyStore); ok {
+		return withCwd.EnsurePlaybookChildWithCwd(root, key, credential, cwd)
+	}
+	return ks.EnsurePlaybookChild(root, key, credential)
+}
+
 func (c *conv) ensureLeadKey(rec Record) error {
+	cwd := distinctLaunchCwd(rec.Root, rec.Cwd)
 	if rec.CompanionRole != "" {
 		if cks, ok := c.r.opts.LeadKeys.(CompanionLeadKeyStore); ok {
-			return cks.EnsureCompanionLead(rec.Root, rec.WSKey, rec.CompanionRole)
+			return ensureCompanionLeadWithLaunchCwd(cks, rec.Root, rec.WSKey, rec.CompanionRole, cwd)
 		}
 	}
-	return c.r.opts.LeadKeys.EnsureLead(rec.Root, rec.WSKey)
+	return ensureLeadWithLaunchCwd(c.r.opts.LeadKeys, rec.Root, rec.WSKey, cwd)
 }
 
 // leadExtChatAccess restores discovery only for the process that owns the

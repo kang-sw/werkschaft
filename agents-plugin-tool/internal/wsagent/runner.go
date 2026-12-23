@@ -17,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexec"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -75,6 +76,45 @@ type LeadKeyStore interface {
 type CompanionLeadKeyStore interface {
 	MintCompanionLead(root, role string) (string, error)
 	EnsureCompanionLead(canonical, key, role string) error
+}
+
+// Optional per-launch cwd mint extensions. A store implementing one records
+// the launch working directory cwd on the new (or restored) key alongside
+// its root, so a later (root, cwd) projection can tell a split session
+// from a same-root one. cwd is empty when the launch shape carries none:
+// unknown stays unknown, and no binding is synthesized for a launch whose
+// working directory is its root by construction. Stores that do not
+// implement these keep the plain Mint/Ensure behavior above; the runner
+// prefers the WithCwd form only when the store offers it, per launch,
+// without mutating any shared store state.
+type MintCwdKeyStore interface {
+	MintWithCwd(root, cwd string) (string, error)
+	EnsureWithCwd(root, key, cwd string) error
+}
+
+// ChildMintCwdKeyStore is the MintCwd extension of ChildKeyStore.
+type ChildMintCwdKeyStore interface {
+	MintChildWithCwd(root, parentKey, cwd string) (string, error)
+}
+
+// PlaybookMintCwdKeyStore is the MintCwd extension of PlaybookChildKeyStore,
+// including the private whiteboard-executor sidecar mint.
+type PlaybookMintCwdKeyStore interface {
+	MintPlaybookChildWithCwd(root, parentKey, role, cwd string) (string, PlaybookCredential, error)
+	MintBoardSidecarChildWithCwd(root, parentKey, cwd string) (string, PlaybookCredential, error)
+	EnsurePlaybookChildWithCwd(root, key string, credential PlaybookCredential, cwd string) error
+}
+
+// LeadMintCwdKeyStore is the MintCwd extension of LeadKeyStore.
+type LeadMintCwdKeyStore interface {
+	MintLeadWithCwd(root, cwd string) (string, error)
+	EnsureLeadWithCwd(canonical, key, cwd string) error
+}
+
+// CompanionMintCwdKeyStore is the MintCwd extension of CompanionLeadKeyStore.
+type CompanionMintCwdKeyStore interface {
+	MintCompanionLeadWithCwd(root, role, cwd string) (string, error)
+	EnsureCompanionLeadWithCwd(canonical, key, role, cwd string) error
 }
 
 // LeadSession is a terminal lead session as its ws key record describes it.
@@ -230,6 +270,12 @@ type Options struct {
 	// daemon supplies the function; nil, or an error, leaves the prompt
 	// with the key sentence alone.
 	LeadManual func(backend, dir, key string) (string, error)
+	// LeadManualWithMode is LeadManual at a launch whose workflow mode
+	// the runner already captured: mode is that one pre-MCP target, so
+	// the manual (and its catalog hash) render for the mode the stamp
+	// will publish, never a second resolution. When set it takes
+	// precedence over LeadManual; nil keeps the legacy callback.
+	LeadManualWithMode func(backend, dir, key string, mode wsflowmode.ModeID) (string, error)
 	// WorkerNotes renders the "# Worker Notes" block appended to every
 	// non-lead agent.spawn child's instructions (composeInstructions),
 	// resolved against the child record's Root. Nil, or an empty return,
@@ -255,6 +301,11 @@ type Options struct {
 	// LeadNativeAutoAllowedTools resolves the lead connection's authorized MCP rules.
 	// A configured callback must succeed with a nonempty result before native auto launches.
 	LeadNativeAutoAllowedTools func(backend, root, wsKey string, rec Record) ([]string, error)
+	// LeadNativeAutoAllowedToolsWithMode is LeadNativeAutoAllowedTools
+	// plus the launch's captured workflow-mode target, so a native-auto
+	// allowlist renders for the pinned mode instead of resolving again.
+	// When set it takes precedence; nil keeps the legacy callback.
+	LeadNativeAutoAllowedToolsWithMode func(backend, root, wsKey string, rec Record, mode wsflowmode.ModeID) ([]string, error)
 	// LeadSessionState renders current state for the first model-bound turn
 	// after a lead process launches. A pending restore serves that turn instead.
 	LeadSessionState func(backend, dir, key string) (LeadStartState, error)
@@ -597,8 +648,14 @@ type Runner struct {
 	supervisorUntracked func(ctx context.Context, dir string) string
 	supervisorCommits   func(ctx context.Context, dir string, turnStartSec int64) string
 
-	mu                   sync.Mutex
-	convs                map[string]*conv
+	mu    sync.Mutex
+	convs map[string]*conv
+	// workflowModeGen bumps on every RefreshWorkflowModes BEFORE its convs
+	// snapshot (see workflow_mode_state.go): a conversation still
+	// registering reads a generation past its settlement capture and
+	// re-drives its own refresh after insertion. Atomic so registration
+	// can compare without holding mu.
+	workflowModeGen      atomic.Uint64
 	closed               map[string]Record
 	grantStartupRecords  map[string]Record // mu; canonical roots for pre-publication grant validation
 	worktreeDiscardOnce  sync.Once

@@ -126,7 +126,12 @@ lines for which version writes and reads what, and whether reopening the new
 version recovers it. Whole-file loss of unknown fields is not T2 without that
 recovery; preserve the fields or enforce a T3 boundary. A behavior-preserving
 alias is normally T0; a tool-list refresh alone does not make broken old calls
-compatible.
+compatible. Narrow LLM-facing MCP tool input refusals that fail pre-handler
+with zero side effects and enable deterministic 1-turn LLM self-recovery may
+qualify for same-minor patch delivery only when all eight mandatory
+guardrails and the required scenario-sheet entry in
+`ai-docs/manuals/release-compatibility.md` are satisfied, keeping T0–T4 and
+cross-minor plugin lockout intact.
 
 Scenario sheet and enforcement: `ai-docs/manuals/release-compatibility.md`.
 

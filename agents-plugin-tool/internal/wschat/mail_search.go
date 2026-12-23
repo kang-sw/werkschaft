@@ -250,6 +250,7 @@ func archiveAttachments(m wsmailarchive.Message) []Attachment {
 			SizeBytes:    ref.SizeBytes,
 			BlobID:       ref.BlobID,
 			SHA256:       ref.SHA256,
+			ContentID:    ref.ContentID,
 			ExternalLink: ref.ExternalLink,
 			URL:          ref.URL,
 		})

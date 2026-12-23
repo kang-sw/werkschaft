@@ -118,11 +118,40 @@ func (s *Store) PutBlob(ctx context.Context, owner Owner, r io.Reader, mime stri
 		}
 	}
 
+	createdAt := formatArchiveTime(s.nowUTC())
+	blob, err := stageBlobTx(ctx, shielded, tx, r, mime, expectedSize, wantSHA, createdAt)
+	if err != nil {
+		return Blob{}, err
+	}
+
+	if err := insertBlobRefTx(shielded, tx, owner, blob.SHA256); err != nil {
+		return Blob{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Blob{}, err
+	}
+	committed = true
+	return blob, nil
+}
+
+// stageBlobTx streams r exactly once in ChunkSize pieces into tx under a
+// provisional staging key, computing the authoritative SHA-256/size while
+// streaming, and publishes the chunked blob row inside tx (renaming the
+// staging row to its final SHA-256, or discarding it when identical
+// content is already committed — the first writer's MIME wins). It
+// inserts no owner reference: PutBlob adds one before committing, and the
+// draft-attachment upload replaces the draft's whole reference set in
+// the same transaction. Cancellation is checked against the caller's ctx
+// before every chunk; any error leaves the caller to roll tx back, which
+// discards the staged chunks with it. Chunk staging has no size cap:
+// the stream is bounded only by the caller's reader and the archive's
+// storage, matching PutBlob.
+func stageBlobTx(ctx context.Context, shielded context.Context, tx *sql.Tx, r io.Reader, mime string,
+	expectedSize *int64, wantSHA string, createdAt string) (Blob, error) {
 	placeholder, err := stagingKey()
 	if err != nil {
 		return Blob{}, err
 	}
-	createdAt := formatArchiveTime(s.nowUTC())
 	if _, err := tx.ExecContext(shielded,
 		`INSERT INTO mail_blobs(sha256, size_bytes, chunk_count, mime, created_at) VALUES (?, 0, 0, ?, ?)`,
 		placeholder, mime, createdAt); err != nil {
@@ -186,14 +215,6 @@ func (s *Store) PutBlob(ctx context.Context, owner Owner, r io.Reader, mime stri
 	default:
 		return Blob{}, existingErr
 	}
-
-	if err := insertBlobRefTx(shielded, tx, owner, finalSHA); err != nil {
-		return Blob{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return Blob{}, err
-	}
-	committed = true
 	return Blob{SHA256: finalSHA, SizeBytes: size, MIME: storedMIME}, nil
 }
 

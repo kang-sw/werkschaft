@@ -40,6 +40,9 @@ func (d *Daemon) registerExtMailDraftRoutes(mux *http.ServeMux) {
 	d.extMailArchiveRoute(mux, "/api/ext/chat/mail/drafts/{draft_id}", map[string]http.HandlerFunc{
 		"GET": d.handleExtMailDraftGet, "PATCH": d.handleExtMailDraftPatch, "DELETE": d.handleExtMailDraftDelete,
 	})
+	d.extMailArchiveRoute(mux, "/api/ext/chat/mail/drafts/{draft_id}/attachments", map[string]http.HandlerFunc{
+		"POST": d.handleExtMailDraftAttachmentUpload,
+	})
 	for _, action := range []string{"link", "unlink", "apply-diff", "discard-diff", "undo", "send", "tab"} {
 		d.extMailArchiveRoute(mux, "/api/ext/chat/mail/drafts/{draft_id}/"+action, map[string]http.HandlerFunc{
 			"POST": d.handleExtMailDraftAction(action),

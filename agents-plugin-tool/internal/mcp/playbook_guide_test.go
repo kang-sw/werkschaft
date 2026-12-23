@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
@@ -16,7 +17,9 @@ func TestGuideSurfacesFollowManifest(t *testing.T) {
 		"guide-render/guide-render.md":                 "---\nkind: render\n---\n{{.GuideIndex}}",
 		"lead-workflow-manual/lead-workflow-manual.md": "---\nkind: print\n---\n{{.GuideTopics}}",
 	})
-	s := newTestServerWithHarness(t, "claude")
+	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", WorkflowMode: wsflowmode.ModeWSFlow})
+	t.Cleanup(s.Close)
+	s.observeHarness("test", "claude")
 	opts := isolatedPlaybookConfigOptions(t)
 	worktree := initGitRepo(t)
 	for _, stems := range [][]string{{"alpha"}, {"alpha", "beta"}, {"beta"}, {}} {

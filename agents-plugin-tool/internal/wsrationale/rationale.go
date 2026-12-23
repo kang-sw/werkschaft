@@ -62,7 +62,9 @@ type Options struct {
 	ExcludeStem string
 	Kinds       []string
 	Order       string
-	Limit       int // distinct threads in a contiguous prefix of ranked records
+	// IncludeMerges overrides the mode default: paths exclude merges; other modes include them.
+	IncludeMerges *bool
+	Limit         int // distinct threads in a contiguous prefix of ranked records
 
 	// Before filters candidates before ranking in both orders. A date alone
 	// keeps older dates. A date|seconds|pointer cursor resumes in time order.
@@ -75,6 +77,14 @@ type Options struct {
 	// complete history with Git selecting the matching OIDs. Failure falls
 	// back to bounded Git scanning. Pickaxe and site scans ignore it.
 	CommitSource CommitSource
+
+	// CorpusCache optionally retains the built records (and BM25 statistics
+	// once a text query has built them) for the acquired corpus, keyed by
+	// (root, scanSince, effective sinceUnix, scanPathspecs, scanCap) and
+	// validated against the freshly acquired commits and exact live ticket
+	// bytes on every query. Nil means uncached (the legacy path). Pickaxe
+	// and site scans ignore it.
+	CorpusCache *CorpusCache
 }
 
 // Record is one bullet or paragraph of rationale with a pointer back to its
@@ -84,10 +94,12 @@ type Record struct {
 	Provenance *wsprovenance.Provenance `json:"provenance,omitempty"`
 	Kind       string                   `json:"kind"`
 	Hash       string                   `json:"-"`
-	Stem       string                   `json:"-"`
-	Section    string                   `json:"-"`
-	Status     string                   `json:"-"`
-	Date       string                   `json:"date"`
+	// ParentCount comes from git's parent header; tickets leave it zero.
+	ParentCount int    `json:"-"`
+	Stem        string `json:"-"`
+	Section     string `json:"-"`
+	Status      string `json:"-"`
+	Date        string `json:"date"`
 	// committerUnix is the commit's committer timestamp in seconds (%ct);
 	// zero for tickets and undated records. Same-day ordering breaks ties
 	// with it before Pointer, newest committer timestamp first.
@@ -295,6 +307,56 @@ func effectiveDetail(detail string) string {
 	return DetailCompact
 }
 
+// effectiveIncludeMerges resolves the merge policy: an explicit *bool wins;
+// otherwise paths modes (even combined with query/since/kinds) exclude merges
+// and every other mode (query-only, site, pickaxe, unscoped) includes them.
+func effectiveIncludeMerges(opts Options) bool {
+	if opts.IncludeMerges != nil {
+		return *opts.IncludeMerges
+	}
+	return len(opts.Paths) == 0
+}
+
+// isMergeRecord reports whether a record comes from a merge commit
+// (parent_count >= 2 from the git header). Ticket records carry 0.
+func isMergeRecord(rec Record) bool {
+	return rec.ParentCount >= 2
+}
+
+// partitionMergeRecords stably partitions records into non-merge records
+// first, then merge records, preserving relative order within each part.
+// It returns a copy so callers' record slices (and their seq/rank indexes)
+// are never reordered in place.
+func partitionMergeRecords(records []Record) []Record {
+	if len(records) == 0 {
+		return records
+	}
+	out := make([]Record, 0, len(records))
+	for _, rec := range records {
+		if !isMergeRecord(rec) {
+			out = append(out, rec)
+		}
+	}
+	for _, rec := range records {
+		if isMergeRecord(rec) {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+// mergeExcludedNote is the Result.Omitted hint emitted when the merge
+// policy excluded at least one distinct merge commit.
+func mergeExcludedNote(count int) string {
+	return fmt.Sprintf("%d merge commits excluded; re-query with include_merges: true", count)
+}
+
+// isMergeExcludedNote recognizes mergeExcludedNote notes so byte-budget
+// floors can preserve the count and re-query hint instead of dropping them.
+func isMergeExcludedNote(note string) bool {
+	return strings.Contains(note, "merge commits excluded")
+}
+
 // scanSince preserves historical inputs that can affect surviving records:
 // ticket path inheritance and corpus-wide BM25 statistics. Thread linking and
 // title/status come from each surviving record and need no historical commits.
@@ -308,17 +370,25 @@ func scanSince(opts Options, since string, tickets bool) string {
 const ctxCheckStride = 256
 
 // queryScan handles default, path, and text-query modes: scan all of HEAD plus
-// every ticket, filter, rank, and group.
+// every ticket, filter, rank, and group. The effective since boundary and
+// the scan cap are resolved once here and shared by CommitSource
+// acquisition, Git OID selection/fallback, and the corpus-cache key.
+// Pickaxe and site scans are separate and resolve their own.
 func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Options, since, until string) (Result, error) {
 	scanFrom := scanSince(opts, since, true)
 	pathspecs := scanPathspecs(opts)
+	capN := scanCap
+	q, err := commitQueryForScan(scanFrom)
+	if err != nil {
+		return Result{}, err
+	}
 	var (
 		commits     []rawCommit
 		truncatedAt int
 		served      bool
 	)
 	if opts.CommitSource != nil {
-		commits, truncatedAt, served = sourceCommits(ctx, opts.CommitSource, runner, root, scanFrom, pathspecs)
+		commits, truncatedAt, served = sourceCommitsQuery(ctx, opts.CommitSource, runner, root, q, pathspecs, capN)
 	}
 	if !served {
 		// A source that failed because ctx ended must not start the git
@@ -326,11 +396,10 @@ func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
-		var err error
 		var truncated bool
-		commits, truncated, err = scanCommits(ctx, runner, root, "", scanFrom, pathspecs)
+		commits, truncated, err = scanCommitsQuery(ctx, runner, root, q, pathspecs, capN)
 		if truncated {
-			truncatedAt = scanCap
+			truncatedAt = capN
 		}
 		if err != nil {
 			return Result{}, err
@@ -339,26 +408,126 @@ func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	tickets, err := scanTickets(ctx, root)
+
+	finish := func(res Result) Result {
+		res.ScannedCommits = len(commits)
+		// Truncated ORs the scan window with assemble's limit cut; NextBefore never
+		// derives from either flag.
+		res.Truncated = res.Truncated || truncatedAt > 0
+		if truncatedAt > 0 {
+			res.Omitted = append(res.Omitted, fmt.Sprintf("truncated at %d", truncatedAt))
+		}
+		return res
+	}
+
+	if opts.CorpusCache == nil {
+		tickets, err := scanTickets(ctx, root)
+		if err != nil {
+			return Result{}, err
+		}
+		records, err := buildRecords(ctx, commits, tickets)
+		if err != nil {
+			return Result{}, err
+		}
+		res, err := assemble(ctx, records, opts, since, until)
+		if err != nil {
+			return Result{}, err
+		}
+		return finish(res), nil
+	}
+	return queryScanCached(ctx, root, opts, since, until, commits, truncatedAt,
+		corpusCacheKey{root: root, scanSince: scanFrom, sinceUnix: q.SinceUnix, pathspecs: encodeScanPathspecs(pathspecs), scanCap: capN}, finish)
+}
+
+// queryScanCached is queryScan with a corpus cache. Commits were already
+// acquired by the caller (the cache never skips acquisition); tickets are
+// live-read here so a hit can be validated against exact current bytes
+// while skipping ticket parsing and record/BM25 construction. A miss
+// preflights admission from lengths alone, then parses and builds records
+// once over an owned commit snapshot (detached from caller/git backing)
+// and the owned live ticket files, so the built records are retained
+// as-is with their shared slices intact. No lock is held across reads,
+// validation, sizing, snapshot, or assembly, and assemblePage never
+// mutates its input records, so hits assemble lock-free on the retained
+// records and only the returned page's slices are detached afterwards.
+func queryScanCached(ctx context.Context, root string, opts Options, since, until string, commits []rawCommit, truncatedAt int, key corpusCacheKey, finish func(Result) Result) (Result, error) {
+	cache := opts.CorpusCache
+	candidate := cache.lookup(key)
+	liveTickets, err := readTicketFiles(ctx, root)
 	if err != nil {
 		return Result{}, err
 	}
-	records, err := buildRecords(ctx, commits, tickets)
+	if candidate != nil {
+		if validateCorpus(ctx, candidate, commits, truncatedAt, liveTickets) {
+			cache.recordHit()
+			var preset *bm25
+			if stats, ok := cache.statsSnapshot(candidate); ok {
+				preset = stats
+			}
+			var built *bm25
+			res, err := assemblePage(ctx, candidate.records, opts, since, until, nil, preset, func(stats bm25) {
+				cp := stats
+				built = &cp
+			})
+			if err != nil {
+				return Result{}, err
+			}
+			detachPageRecords(&res)
+			if built != nil {
+				cache.putStats(candidate, *built)
+			}
+			return finish(res), nil
+		}
+		// A validation miss caused by cancellation is an error, never a
+		// fallthrough into the miss parse/build path.
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
+	}
+	cache.recordMiss()
+	admit, err := cache.preflight(ctx, key, commits, liveTickets)
 	if err != nil {
 		return Result{}, err
 	}
-	res, err := assemble(ctx, records, opts, since, until)
+	tickets, err := parseLiveTicketsCtx(ctx, liveTickets)
 	if err != nil {
 		return Result{}, err
 	}
-	res.ScannedCommits = len(commits)
-	// Truncated ORs the scan window with assemble's limit cut; NextBefore never
-	// derives from either flag.
-	res.Truncated = res.Truncated || truncatedAt > 0
-	if truncatedAt > 0 {
-		res.Omitted = append(res.Omitted, fmt.Sprintf("truncated at %d", truncatedAt))
+	srcCommits := commits
+	if admit {
+		srcCommits, err = snapshotRawCommits(ctx, commits)
+		if err != nil {
+			return Result{}, err
+		}
+	} else {
+		cache.recordBypass()
 	}
-	return res, nil
+	records, err := buildRecords(ctx, srcCommits, tickets)
+	if err != nil {
+		return Result{}, err
+	}
+	var captured *bm25
+	res, err := assemblePage(ctx, records, opts, since, until, nil, nil, func(stats bm25) {
+		cp := stats
+		captured = &cp
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	detachPageRecords(&res)
+	if admit {
+		entry := &corpusCacheEntry{
+			key:         key,
+			commits:     srcCommits,
+			truncatedAt: truncatedAt,
+			tickets:     liveTickets,
+			records:     records,
+			stats:       captured,
+		}
+		entry.size = corpusEntrySize(key, srcCommits, liveTickets, records, captured)
+		cache.put(entry)
+	}
+	return finish(res), nil
 }
 
 // queryPickaxe handles pickaxe mode: a `git log -S` scan, commit records only.
@@ -429,7 +598,7 @@ func assembleProjected(ctx context.Context, runner wsgit.Runner, root string, co
 	}
 	return assemblePage(ctx, records, opts, since, until, func(candidates []Record) (map[string][]string, error) {
 		return projectedStemOrder(ctx, runner, root, commits, candidates)
-	})
+	}, nil, nil)
 }
 
 // buildRecords turns raw commits and tickets into the flat record list, wiring
@@ -449,6 +618,9 @@ func buildRecords(ctx context.Context, commits []rawCommit, tickets []rawTicket)
 			}
 		}
 		recs := commitRecords(c)
+		for j := range recs {
+			recs[j].ParentCount = c.parentCount
+		}
 		commitRecs = append(commitRecs, recs...)
 		if len(c.paths) > highFanoutPaths {
 			continue
@@ -511,10 +683,17 @@ func mergePaths(existing []string, extra map[string]bool) []string {
 // pages at limit, and groups the surviving records into ordered threads. It
 // reports limit cuts independently of scan truncation.
 func assemble(ctx context.Context, records []Record, opts Options, since, until string) (Result, error) {
-	return assemblePage(ctx, records, opts, since, until, nil)
+	return assemblePage(ctx, records, opts, since, until, nil, nil, nil)
 }
 
-func assemblePage(ctx context.Context, records []Record, opts Options, since, until string, resolveStems func([]Record) (map[string][]string, error)) (Result, error) {
+// assemblePage applies every post-scan filter, ranks, pages, and groups.
+// presetStats/captureStats are the corpus-cache BM25 plumbing: a non-nil
+// preset supplies prebuilt corpus statistics (built on demand by the
+// caller for a cache hit), and captureStats, when set, receives the
+// statistics built here so the caller can retain them. With both nil this
+// behaves exactly as assemblePage always has; the phase-deadline tests
+// identify this frame by name, so the body stays in assemblePage.
+func assemblePage(ctx context.Context, records []Record, opts Options, since, until string, resolveStems func([]Record) (map[string][]string, error), presetStats *bm25, captureStats func(bm25)) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -528,10 +707,17 @@ func assemblePage(ctx context.Context, records []Record, opts Options, since, un
 		if len(queryTokens) == 0 {
 			return Result{Threads: []Thread{}, detail: detail, order: order, pathFilter: opts.Paths}, nil
 		}
-		var err error
-		stats, err = newBM25(ctx, records)
-		if err != nil {
-			return Result{}, err
+		if presetStats != nil {
+			stats = *presetStats
+		} else {
+			var err error
+			stats, err = newBM25(ctx, records)
+			if err != nil {
+				return Result{}, err
+			}
+			if captureStats != nil {
+				captureStats(stats)
+			}
 		}
 	}
 	// Query validated Before; direct in-package callers pass valid cursors.
@@ -540,6 +726,8 @@ func assemblePage(ctx context.Context, records []Record, opts Options, since, un
 	kinds := kindSet(opts.Kinds)
 	stemFilter := stringSet(opts.Stems)
 	compiledPaths := compileGlobs(opts.Paths)
+	includeMerges := effectiveIncludeMerges(opts)
+	var excludedMerges map[string]bool
 
 	// Filter. The before cursor is a candidate filter in both orders, so it
 	// applies before ranking and limit never counts records it discards.
@@ -582,6 +770,18 @@ func assemblePage(ctx context.Context, records []Record, opts Options, since, un
 			if rec.Score == 0 {
 				continue
 			}
+		}
+		// Merge policy runs last, after every other candidate filter
+		// (kinds, dates, before cursor, stems, paths, query score) over the
+		// original BM25 corpus, so the hint counts distinct merge commits
+		// that would otherwise have survived this query. Excluding here
+		// keeps merges out of pageLen slots and the next_before cursor.
+		if !includeMerges && isMergeRecord(rec) {
+			if excludedMerges == nil {
+				excludedMerges = map[string]bool{}
+			}
+			excludedMerges[rec.Hash] = true
+			continue
 		}
 		candidates = append(candidates, rec)
 	}
@@ -632,6 +832,9 @@ func assemblePage(ctx context.Context, records []Record, opts Options, since, un
 		if order == "time" {
 			res.NextBefore = cursorOf(page[n-1])
 		}
+	}
+	if len(excludedMerges) > 0 {
+		res.Omitted = append(res.Omitted, mergeExcludedNote(len(excludedMerges)))
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
@@ -787,6 +990,9 @@ func groupThreads(records []Record, order string, primaries map[string]string, p
 	for _, key := range keysInOrder {
 		th := index[key]
 		sortRecords(th.Records, "time") // within a thread, always date descending
+		// Presentation demotes merges within the thread only; thread order
+		// and each record's seq (global page/cursor order) are unchanged.
+		th.Records = partitionMergeRecords(th.Records)
 		th.Paths = unionPaths(th.Records, pathGlobs)
 		threads = append(threads, *th)
 	}

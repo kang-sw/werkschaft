@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
@@ -41,6 +40,9 @@ func (c *conv) runCommand(cmd wsinbox.Command) error {
 func (c *conv) setPromptBoundary(rec *Record, startedAt int64, reportable bool) {
 	rec.TurnOpen = reportable
 	rec.TurnStartedAt = startedAt
+	if reportable && startedAt > 0 {
+		rec.LastTurnStartedAt = startedAt
+	}
 	rec.TurnStartSeq = max(c.seq, c.lineOpen)
 	if reportable {
 		// The union segment starts with this turn (existing segments from
@@ -67,6 +69,12 @@ func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
 	c.awakeSending = true
 	c.syncAwake()
 	defer func() { c.awakeSending = false }()
+	c.holderIdleLine = 0
+	if c.rec.HolderIdleSeq != 0 {
+		if err := c.commitRecordPublishAfterPersist((*Record).clearHolderIdle); err != nil {
+			return err
+		}
+	}
 	heldAgy := c.r.heldInternalWorker(c.record())
 	startedAt := c.r.opts.Now().UnixMilli()
 	var err error
@@ -118,6 +126,7 @@ func (c *conv) startProcessOnce() error {
 }
 
 func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
+	c.workflowModeDurableFresh = false
 	if c.degenerationFenced {
 		return errors.New("degeneration disposal unconfirmed")
 	}
@@ -224,11 +233,19 @@ func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
 	}
 	if c.r.durableProcess(rec.Backend) && rec.SessionID == "" {
 		session := newReportID()
-		if err := c.commitDurableRecord(func(rec *Record) { rec.SessionID = session; rec.NativeDiscardedAt = "" }, nil); err != nil {
+		if err := c.commitDurableRecord(func(rec *Record) {
+			rec.SessionID = session
+			rec.WorkflowModeDurableFreshSessionID = session
+			rec.NativeDiscardedAt = ""
+		}, nil); err != nil {
 			return fmt.Errorf("save the backend session identity: %w", err)
 		}
 		rec.SessionID = session
+		rec.WorkflowModeDurableFreshSessionID = session
 		rec.NativeDiscardedAt = ""
+		// This attempt minted the id: a lead capture must read it as a
+		// first launch, not a resume of a session that never ran.
+		c.workflowModeDurableFresh = true
 	}
 	if start != nil {
 		return c.startPendingRestart(rec, rp, start)
@@ -265,7 +282,7 @@ func (c *conv) rollbackHolderStart(h *holderChild) {
 		if pending {
 			return
 		}
-		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
+		rec.resetHolder("", 0)
 		if !rec.Lead {
 			rec.HandedOffAt = ""
 			rec.ExecCutoverHolder = ""
@@ -404,6 +421,25 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		}
 		def = Profile{Backend: rec.Backend, WSTools: slices.Clone(tools)}
 	}
+	// Subtractive per-launch workflow gating on the final copied
+	// definition (builtin worker, silent replacement, and custom profiles
+	// alike): every downstream surface of this launch — workerAllowedTools,
+	// the MCP allowlist env, the tool catalog, direct-tool projection,
+	// native-auto approvals, instructions, and the backend StartSpec —
+	// reads this one filtered list, so no family can re-add a hidden tool.
+	// Filtering allocates a fresh slice; the resolved/shared profile is
+	// never mutated, and a wsflow record keeps its list verbatim.
+	parentWorkflowMode := recordParentWorkflowMode(rec)
+	_, parentModeHides := parentWorkflowModeSpec(parentWorkflowMode)
+	filterEmptiedTools := false
+	if parentModeHides {
+		preFilterTools := len(def.WSTools)
+		def.WSTools = filterWSToolsForParentMode(def.WSTools, parentWorkflowMode)
+		// Only a list filtering emptied still attaches below; a profile
+		// that was already empty (web-research isolation sets WSTools nil
+		// above) keeps its no-MCP launch exactly as before.
+		filterEmptiedTools = preFilterTools > 0 && len(def.WSTools) == 0
+	}
 	c.workerAllowedTools = append([]string(nil), def.WSTools...)
 	c.workerForwards = mayHoldToken(rec, def)
 	strategy := ApprovalStrategyManual
@@ -413,22 +449,23 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	var injectedBytes int
 	var hasInjectedBytes bool
 	spec := StartSpec{
-		lookPath:         c.r.lookPathFn(),
-		binaryResolver:   c.r.harnessResolver(),
-		ApprovalStrategy: strategy,
-		WebResearchOnly:  rec.WebResearchOnly,
-		DaemonVersion:    c.r.opts.DaemonVersion,
-		Root:             rec.Root,
-		Dir:              c.dir,
-		Profile:          def,
-		Model:            rec.Model,
-		Provider:         rec.Provider,
-		Effort:           rec.Effort,
-		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
-		AccountConfigDir: slotDir,
-		SessionID:        rec.SessionID,
-		SessionFile:      rec.SessionFile,
-		Cwd:              rec.Cwd,
+		lookPath:           c.r.lookPathFn(),
+		binaryResolver:     c.r.harnessResolver(),
+		parentWorkflowMode: parentWorkflowMode,
+		ApprovalStrategy:   strategy,
+		WebResearchOnly:    rec.WebResearchOnly,
+		DaemonVersion:      c.r.opts.DaemonVersion,
+		Root:               rec.Root,
+		Dir:                c.dir,
+		Profile:            def,
+		Model:              rec.Model,
+		Provider:           rec.Provider,
+		Effort:             rec.Effort,
+		AccountSlotID:      c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
+		AccountConfigDir:   slotDir,
+		SessionID:          rec.SessionID,
+		SessionFile:        rec.SessionFile,
+		Cwd:                rec.Cwd,
 		// The child's authority, which a backend that sandboxes its worker
 		// maps itself (codexWorkerMode).
 		PermissionLevel: level,
@@ -477,7 +514,12 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	if attach && len(def.WSTools) > 0 {
 		// The mapper needs the original ws tool surface, not a new bridge.
 		spec.WSMCP = &MCPCommand{}
-	} else if len(def.WSTools) > 0 {
+	} else if !attach && (len(def.WSTools) > 0 || filterEmptiedTools) {
+		// A hiding parent restriction attaches the MCP even when filtering
+		// emptied the list (deny sentinel below), so the worker keeps an
+		// attached, honestly-empty surface with actionable vanilla refusals
+		// instead of no bridge or an unrestricted one. A rejoin attach
+		// keeps its existing holder surface untouched.
 		cmd, err := c.r.mcpCommand(durable)(rec.Root)
 		if err != nil {
 			return fmt.Errorf("ws-mcp command: %w", err)
@@ -490,7 +532,14 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		for k, v := range cmd.Env {
 			env[k] = v
 		}
-		env[EnvAllowedTools] = strings.Join(def.WSTools, ",")
+		env[EnvAllowedTools] = workerAllowedToolsEnv(def.WSTools, parentWorkflowMode)
+		// Forward the deny-only restriction itself: ws-mcp honors it only
+		// on this worker connection, and only to hide. Without a hiding
+		// restriction the variable stays absent (legacy launches).
+		delete(env, EnvWorkflowMode)
+		if parentModeHides {
+			env[EnvWorkflowMode] = string(parentWorkflowMode)
+		}
 		env[EnvNoDashboard] = "1"
 		env[EnvPermissionLevel] = string(level)
 		env[EnvAgentSessionKey] = rec.WSKey
@@ -516,9 +565,13 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		if c.silent != nil {
 			// Only the daemon's HTTP hello carries the private key. Keep the
 			// backend's MCP descriptor free of credentials and stdio fallback.
-			cmd = MCPCommand{Env: map[string]string{
+			silentEnv := map[string]string{
 				EnvAllowedTools: env[EnvAllowedTools], EnvPermissionLevel: string(level), EnvNoDashboard: "1",
-			}}
+			}
+			if parentModeHides {
+				silentEnv[EnvWorkflowMode] = string(parentWorkflowMode)
+			}
+			cmd = MCPCommand{Env: silentEnv}
 		} else {
 			cmd.Env = env
 		}
@@ -542,7 +595,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		}
 		spec.Holder = &holderChild{host: c.r.opts.Holders, table: &c.r.holders, session: session}
 		if attach {
-			spec.Holder.id, spec.Holder.skipTo = rec.HolderID, rec.HolderSeq
+			spec.Holder.resumeFrom(rec)
 			spec.Holder.attachReady = make(chan struct{})
 		}
 	}
@@ -664,7 +717,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		recorded = true
 		c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
 		c.update(func(rec *Record) {
-			rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
+			rec.resetHolder(id, pid)
 			rec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, id)
 			rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
 			rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0

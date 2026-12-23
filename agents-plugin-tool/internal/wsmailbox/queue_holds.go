@@ -21,7 +21,7 @@ type queueSlot struct {
 
 func (tx *Tx) queue(path, name string) (queueSlot, *map[string][]Envelope, error) {
 	if path == "" {
-		return queueSlot{name: name}, &tx.Reply().Queues, nil
+		return queueSlot{name: name}, tx.stagedReplyQueues(), nil
 	}
 	slot := queueSlot{tx.in.key(path), name}
 	store, err := tx.Named(slot.path)
@@ -124,17 +124,17 @@ func (tx *Tx) PrependReply(name string, returned []Envelope) {
 // backlog cap. Shift destination holds with their slots on a private copy.
 func (tx *Tx) insertReply(name string, pos int, returned []Envelope) {
 	slot := queueSlot{name: name}
-	reply := tx.Reply()
+	queues := tx.stagedReplyQueues()
 	if holds := tx.holds(slot); len(holds) > 0 {
 		next := make([]QueueHold, len(holds)+len(returned))
 		copy(next, holds[:pos])
 		copy(next[pos+len(returned):], holds[pos:])
 		tx.setHolds(slot, next)
 	}
-	if reply.Queues == nil {
-		reply.Queues = make(map[string][]Envelope)
+	if *queues == nil {
+		*queues = make(map[string][]Envelope)
 	}
-	reply.Queues[name] = slices.Insert(reply.Queues[name], pos, returned...)
+	(*queues)[name] = slices.Insert((*queues)[name], pos, returned...)
 }
 
 // ClaimQueue takes deliverable entries for automatic consumers and every

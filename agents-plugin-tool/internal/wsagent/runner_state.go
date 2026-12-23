@@ -217,10 +217,24 @@ type State struct {
 	// instruction state (current, pending with its stale levels, or unknown);
 	// nil when no process runs or the session composes none. Additive.
 	HarnessInstructions *HarnessInstructionsStatus `json:"harness_instructions,omitempty"`
+	// WorkflowModeApplied is the validated launch-pin mode this lead's
+	// instructions were installed with (the logical wsflow baseline for
+	// a legacy unstamped record); WorkflowModeEffective is the scoped
+	// config's live resolved mode at the last cold-boundary refresh;
+	// WorkflowModeStale is their mismatch; WorkflowModeFallback mirrors
+	// the resolution's plain-folder fallback exactly and never triggers
+	// stale by itself. Hosted leads with a workflow manual only; never
+	// resolved on a hot path. Additive snake_case, T0.
+	WorkflowModeApplied   string `json:"workflow_mode_applied,omitempty"`
+	WorkflowModeEffective string `json:"workflow_mode_effective,omitempty"`
+	WorkflowModeStale     bool   `json:"workflow_mode_stale,omitempty"`
+	WorkflowModeFallback  bool   `json:"workflow_mode_fallback,omitempty"`
 	// ActiveMs excludes the open segment. Only TurnStartedAt identifies a turn.
+	// LastTurnStartedAt persists the most recent genuine wakeup across settlement.
 	ActivityStartedAt int64 `json:"activity_started_at,omitempty"`
 	ActiveMs          int64 `json:"active_ms,omitempty"`
 	TurnStartedAt     int64 `json:"turn_started_at,omitempty"`
+	LastTurnStartedAt int64 `json:"last_turn_started_at,omitempty"`
 }
 
 // memoryClosedState is a presentation-only read under r.mu. Explicit Get can
@@ -313,9 +327,14 @@ func (rec Record) bundleTier() string {
 	return rec.TierBundleTier
 }
 
+// Retained name check: ended state of retained Pi records uses this compatibility predicate.
+func closedRecordHandedOff(rec Record) bool {
+	return rec.Backend != BackendPi && rec.ClosedAt == "" && rec.handedOff()
+}
+
 // Retained name check: ended state of retained Pi records (TestRetiredPiHoldersKeepRunning).
 func closedState(rec Record) State {
-	st := State{CompanionRole: rec.CompanionRole, ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, UserMessagePreRouter: rec.topLevelInteractiveLead() && rec.UserMessagePreRouter, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, TierBundleTier: rec.bundleTier(), InjectedPromptBytes: rec.InjectedPromptBytes, ActiveMs: rec.ActiveMs}
+	st := State{CompanionRole: rec.CompanionRole, ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, UserMessagePreRouter: rec.topLevelInteractiveLead() && rec.UserMessagePreRouter, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, TierBundleTier: rec.bundleTier(), InjectedPromptBytes: rec.InjectedPromptBytes, ActiveMs: rec.ActiveMs, LastTurnStartedAt: rec.LastTurnStartedAt}
 	// A true-terminal record carries no open segment: its union settled
 	// (or was force-closed) at close, so a retained start must never tick
 	// from a closed presentation. Open records keep the start alongside
@@ -341,6 +360,13 @@ func closedState(rec Record) State {
 		st.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
 		st.ExtChatAccessEffective = slices.Clone(rec.ExtChatAccess)
 	}
+	if workflowModeProjected(rec) {
+		// A non-resident presentation never resolves config (hot path):
+		// the logical applied mode stands as effective until a resident
+		// refresh at launch/rejoin/settlement replaces it.
+		st.WorkflowModeApplied = string(appliedWorkflowMode(rec))
+		st.WorkflowModeEffective = st.WorkflowModeApplied
+	}
 	if rec.Parent != nil {
 		parent := *rec.Parent
 		st.Parent = &parent
@@ -349,7 +375,7 @@ func closedState(rec Record) State {
 		// A lead's Cwd is a taken-over terminal's, not a spawn choice.
 		st.Cwd = rec.Cwd
 	}
-	if rec.Backend != BackendPi && rec.ClosedAt == "" && rec.handedOff() {
+	if closedRecordHandedOff(rec) {
 		st.Status, st.HandedOffAt = StatusHandedOff, rec.HandedOffAt
 		if rec.Lead {
 			st.Lifecycle = wsdashboard.SessionStopped

@@ -444,7 +444,7 @@ func bootstrapPlainKey(canonical string) string {
 // namespaced dismissal key. at is the badge's read time, which a cached check
 // is keyed to.
 func (d *Daemon) bootstrapTopLevel(root string) (top string, at int64, plainKey string) {
-	badge := d.git.badge(root)
+	badge := d.git.cachedBadge(root)
 	if badge == nil || badge.State == gitPending {
 		return "", 0, ""
 	}

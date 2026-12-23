@@ -16,7 +16,6 @@ class FrontendBuildTest(unittest.TestCase):
         for local, reason, target, expected in (
             (True, None, "build_local", ["frontend", "build_local"]),
             (False, None, "build_remote", ["build_remote"]),
-            (False, "remote unavailable", "build_local", ["frontend", "build_local"]),
         ):
             events = []
             with self.subTest(local=local), \
@@ -26,6 +25,17 @@ class FrontendBuildTest(unittest.TestCase):
                  mock.patch.object(dev, target, side_effect=lambda *a: events.append(target)):
                 dev.build(mock.Mock(), Path("scratch"), local)
             self.assertEqual(events, expected)
+
+    def test_build_fails_explicitly_when_remote_unavailable_without_local_fallback(self):
+        events = []
+        with mock.patch.object(dev, "prune_go_cache"), \
+             mock.patch.object(dev, "build_frontend", side_effect=lambda: events.append("frontend")), \
+             mock.patch.object(dev, "build_local", side_effect=lambda *a: events.append("build_local")), \
+             mock.patch.object(dev, "build_remote", side_effect=lambda *a: events.append("build_remote")), \
+             mock.patch.object(dev, "remote_available", return_value="remote unavailable"):
+            with self.assertRaisesRegex(RuntimeError, "remote build unavailable: remote unavailable.*--local"):
+                dev.build(mock.Mock(), Path("scratch"), False)
+        self.assertEqual(events, [])
 
     @unittest.skipUnless(shutil.which("bash"), "bash is required for the remote shell guard")
     def test_remote_frontend_guard_rejects_missing_and_empty_bundles(self):

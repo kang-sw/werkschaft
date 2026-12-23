@@ -2,13 +2,13 @@ package wsagent
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -224,11 +224,11 @@ func TestSquadLiveCapabilities(t *testing.T) {
 }
 
 func TestSquadManualUnchanged(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc", "lead-workflow-manual", "lead-workflow-manual.md"))
+	manual, err := wsrsrc.Load(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"), "lead-workflow-manual", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "ws:squad") || strings.Contains(string(data), "Squad Leader") {
+	if strings.Contains(manual.Body, "ws:squad") || strings.Contains(manual.Body, "Squad Leader") {
 		t.Fatal("squad leaked into static manual")
 	}
 }

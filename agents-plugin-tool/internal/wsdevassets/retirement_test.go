@@ -26,12 +26,14 @@ func TestRevertPublishesBeforeStalledRetirement(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
 			var once sync.Once
 			var callbacks []func()
-			replaceWatcher(t, func(_ *Root, changed func()) (func(), error) {
+			replaceWatcher(t, func(_ *Root, changed func()) (watcherStop, error) {
 				callbacks = append(callbacks, changed)
 				if len(callbacks) == 1 {
-					return func() { close(entered); <-release }, nil
+					done := make(chan struct{})
+					go func() { <-release; close(done) }()
+					return func() <-chan struct{} { close(entered); return done }, nil
 				}
-				return func() {}, nil
+				return closedStop(), nil
 			})
 			t.Cleanup(func() { once.Do(func() { close(release) }); Revert(); drainRetirements(t) })
 			root := openTree(t)
@@ -76,7 +78,11 @@ func TestRevertPublishesBeforeStalledRetirement(t *testing.T) {
 func TestWatchOwnerCloseBudgetDoesNotWaitForStalledStop(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	replaceWatcher(t, func(*Root, func()) (func(), error) { return func() { close(entered); <-release }, nil })
+	replaceWatcher(t, func(*Root, func()) (watcherStop, error) {
+		done := make(chan struct{})
+		go func() { <-release; close(done) }()
+		return func() <-chan struct{} { close(entered); return done }, nil
+	})
 	t.Cleanup(func() { once.Do(func() { close(release) }); Revert(); drainRetirements(t) })
 	Swap(openTree(t))
 	owner := OwnWatcher()
@@ -120,13 +126,15 @@ func TestSameRootRefreshRecoversAfterRetirementCap(t *testing.T) {
 	var once sync.Once
 	starts := 0
 	var callback func()
-	replaceWatcher(t, func(_ *Root, changed func()) (func(), error) {
+	replaceWatcher(t, func(_ *Root, changed func()) (watcherStop, error) {
 		starts++
 		if starts <= maxRetiringWatchers {
-			return func() { entered <- struct{}{}; <-release }, nil
+			done := make(chan struct{})
+			go func() { <-release; close(done) }()
+			return func() <-chan struct{} { entered <- struct{}{}; return done }, nil
 		}
 		callback = changed
-		return func() {}, nil
+		return closedStop(), nil
 	})
 	t.Cleanup(func() { once.Do(func() { close(release) }); Revert(); drainRetirements(t) })
 	for i := 0; i < maxRetiringWatchers; i++ {

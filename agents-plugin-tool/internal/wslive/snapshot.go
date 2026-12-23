@@ -203,6 +203,17 @@ type Snapshot struct {
 	// leaves both absent. Readers that know no such member ignore them.
 	HolderID  string  `json:"holderId,omitempty"`
 	HolderSeq *uint64 `json:"holderSeq,omitempty"`
+	// WorkflowModeApplied, WorkflowModeEffective, WorkflowModeStale and
+	// WorkflowModeFallback mirror the hosted lead's launch-pin projection
+	// (wsagent State): the mode its instructions were launched with, the
+	// mode its scoped config resolves now, whether they differ, and
+	// whether the effective mode came from the plain-folder fallback.
+	// Additive snake_case members: older readers ignore them, an older
+	// writer drops them. They are recovery state, kept on disk.
+	WorkflowModeApplied   string `json:"workflow_mode_applied,omitempty"`
+	WorkflowModeEffective string `json:"workflow_mode_effective,omitempty"`
+	WorkflowModeStale     bool   `json:"workflow_mode_stale,omitempty"`
+	WorkflowModeFallback  bool   `json:"workflow_mode_fallback,omitempty"`
 	// InProcessLive is an in-memory-only marker (never serialized to disk) set
 	// by the daemon for a snapshot owned by an active in-process hosted runner
 	// slot. While true, Stale reports false regardless of UpdatedAt age so a
@@ -417,11 +428,12 @@ type Agent struct {
 	// writing it but no reader depends on it alone.
 	EndUnknown bool `json:"endUnknown,omitempty"`
 	// ActiveMs excludes the open segment. Hosted rows carry its start
-	// independently of TurnStartedAt. Hosted events overwrite all three
+	// independently of TurnStartedAt. Hosted events overwrite all four
 	// millisecond timing fields, including zero.
 	ActivityStartedAt int64 `json:"activity_started_at,omitempty"`
 	ActiveMs          int64 `json:"activeMs,omitempty"`
 	TurnStartedAt     int64 `json:"turnStartedAt,omitempty"`
+	LastTurnStartedAt int64 `json:"lastTurnStartedAt,omitempty"`
 	// Model and Effort are what the subagent runs on and its reasoning
 	// effort, ContextTokens its current context size (the latest model
 	// request's whole input), and OutputTps its output tokens per second,

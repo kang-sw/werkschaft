@@ -2154,12 +2154,12 @@ func TestTimelineCacheBudgetEvictionOrderAndClosedTransition(t *testing.T) {
 	// Byte budget: large entries evict oldest first; a single oversized entry
 	// is never admitted.
 	p := &BoardDisplayProjection{warm: &timelineWarmCache{}}
-	p.storeWarmedTimeline(time.UTC, map[string]*cachedTimelineView{
-		"big1":  entry(1, false, 1500<<10),
-		"big2":  entry(2, false, 1500<<10),
-		"big3":  entry(3, false, 1500<<10),
-		"big4":  entry(4, false, 1500<<10),
-		"giant": entry(5, false, maxCachedTimelineBytes+1),
+	p.storeWarmedTimeline(time.UTC, []timelineAdmission{
+		{topic: "big1", view: entry(1, false, 1500<<10)},
+		{topic: "big2", view: entry(2, false, 1500<<10)},
+		{topic: "big3", view: entry(3, false, 1500<<10)},
+		{topic: "big4", view: entry(4, false, 1500<<10)},
+		{topic: "giant", view: entry(5, false, maxCachedTimelineBytes+1)},
 	})
 	all := timelineCacheResidency(p)
 	if u := timelineUsageOf(all); u.bytes > maxCachedTimelineBytes {
@@ -2170,52 +2170,54 @@ func TestTimelineCacheBudgetEvictionOrderAndClosedTransition(t *testing.T) {
 	}
 
 	// A base already at the entry cap admits nothing new.
-	base := map[timelineTopicLocKey]*cachedTimelineView{}
+	base := newTimelineCacheSet()
 	for i := 0; i < maxCachedTimelineEntries; i++ {
-		base[key(fmt.Sprintf("base%03d", i))] = entry(uint64(10+i), false, 100)
+		base.add(key(fmt.Sprintf("base%03d", i)), entry(uint64(10+i), false, 100))
 	}
-	full := &BoardDisplayProjection{warm: &timelineWarmCache{}, timelineCache: base}
-	full.storeWarmedTimeline(time.UTC, map[string]*cachedTimelineView{"late": entry(1000, false, 100)})
+	full := &BoardDisplayProjection{warm: &timelineWarmCache{}}
+	full.setTimelineBase(base)
+	full.storeWarmedTimeline(time.UTC, []timelineAdmission{{topic: "late", view: entry(1000, false, 100)}})
 	if got := len(timelineCacheResidency(full)); got != maxCachedTimelineEntries {
 		t.Fatalf("full base residency = %d, want %d", got, maxCachedTimelineEntries)
 	}
 
 	// Harvest: closed idle entries retire first (oldest first), then active.
-	prevCache := map[timelineTopicLocKey]*cachedTimelineView{}
+	prevCache := newTimelineCacheSet()
 	revs := map[string]topicRevision{}
 	meta := &State{}
 	for i := 0; i < 50; i++ {
 		name := fmt.Sprintf("closed%03d", i)
-		prevCache[key(name)] = entry(uint64(i), false, 100)
+		prevCache.add(key(name), entry(uint64(i), false, 100))
 		revs[name] = topicRevision{1, 1}
 		meta.ClosedTopics = append(meta.ClosedTopics, name)
 	}
 	for i := 0; i < 110; i++ {
 		name := fmt.Sprintf("active%03d", i)
-		prevCache[key(name)] = entry(uint64(100+i), false, 100)
+		prevCache.add(key(name), entry(uint64(100+i), false, 100))
 		revs[name] = topicRevision{1, 1}
 	}
 	// An open item keeps a closed topic waiting, so it is not closed idle.
 	meta.Items = []Item{{ID: 1, Topic: "closed049", Status: StatusOpen}}
-	prev := &BoardDisplayProjection{timelineCache: prevCache}
+	prev := &BoardDisplayProjection{}
+	prev.setTimelineBase(prevCache)
 	next, _ := harvestTimelineCache(prev, meta, revs, 0)
-	u := timelineUsageOf(next)
+	u := next.usage
 	if u.entries > maxCachedTimelineEntries || u.closed > maxCachedClosedTimelineEntries {
 		t.Fatalf("harvest residency %+v exceeds budgets", u)
 	}
-	if v := next[key("closed049")]; v == nil || v.closedIdle {
+	if v := next.entries[key("closed049")]; v == nil || v.closedIdle {
 		t.Fatalf("waiting closed topic = %v, want retained as active", v)
 	}
-	if v := next[key("closed048")]; v == nil || !v.closedIdle {
+	if v := next.entries[key("closed048")]; v == nil || !v.closedIdle {
 		t.Fatalf("newest closed idle topic = %v, want retained as closed idle", v)
 	}
-	if prevCache[key("closed048")].closedIdle {
+	if prevCache.entries[key("closed048")].closedIdle {
 		t.Fatal("harvest mutated the previous generation's entry")
 	}
-	if next[key("closed000")] != nil {
+	if next.entries[key("closed000")] != nil {
 		t.Fatal("oldest closed idle topic survived the closed cap")
 	}
-	if next[key("active000")] == nil {
+	if next.entries[key("active000")] == nil {
 		t.Fatal("active topic evicted before closed idle topics")
 	}
 }

@@ -412,7 +412,7 @@ func (c *conv) checkCompanionPermission(body settingsRequest, level PermissionLe
 		if err != nil {
 			return err
 		}
-		next := c.r.permissionPolicy(rec.Backend).legacyLevel(mode)
+		next := c.r.permissionPolicy(rec.Backend).legacyLevelForRole(mode, rec.CompanionRole)
 		if next == "" {
 			return badRequest("native permission mode has no common intent mapping")
 		}

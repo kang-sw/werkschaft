@@ -114,11 +114,12 @@ type Event struct {
 	// daemon-internal runtime input, never accepted from the wire.
 	EndUnknown bool `json:"-"`
 	// ActiveMs excludes the open segment. Hosted rows carry its start
-	// independently of TurnStartedAt. Hosted events overwrite all three
+	// independently of TurnStartedAt. Hosted events overwrite all four
 	// millisecond timing fields, including zero.
 	ActivityStartedAt int64 `json:"activity_started_at,omitempty"`
 	ActiveMs          int64 `json:"activeMs,omitempty"`
 	TurnStartedAt     int64 `json:"turnStartedAt,omitempty"`
+	LastTurnStartedAt int64 `json:"lastTurnStartedAt,omitempty"`
 	// BackgroundTasks counts running background tasks for a subagent row.
 	BackgroundTasks int `json:"backgroundTasks,omitempty"`
 	// Holding and Alive carry live hosted-worker liveness onto Pi agent rows.
@@ -241,19 +242,19 @@ type activityState struct {
 
 type agentState struct {
 	activityState
-	id, parentID, label, replyID, status       string
-	kind, harness                              string
-	tierBundle                                 string
-	tierBundleTier                             string
-	startedAt, endedAt, touched                int64
-	activityStartedAt, activeMs, turnStartedAt int64
-	model, effort                              string
-	contextTokens                              int64
-	contextWindow                              int64
-	contextCompaction                          *UsageCompaction
-	outputTps                                  float64
-	bgTasks                                    int
-	holding, holdingShell, alive               bool
+	id, parentID, label, replyID, status                          string
+	kind, harness                                                 string
+	tierBundle                                                    string
+	tierBundleTier                                                string
+	startedAt, endedAt, touched                                   int64
+	activityStartedAt, activeMs, turnStartedAt, lastTurnStartedAt int64
+	model, effort                                                 string
+	contextTokens                                                 int64
+	contextWindow                                                 int64
+	contextCompaction                                             *UsageCompaction
+	outputTps                                                     float64
+	bgTasks                                                       int
+	holding, holdingShell, alive                                  bool
 	// compacting is whether a compaction is queued or running; compactions
 	// counts the completed ones and compactOrigin names the latest's origin.
 	compacting         bool
@@ -317,6 +318,13 @@ type State struct {
 	// host is what a host that runs the harness itself reports (SetHost);
 	// an adapter's reset keeps it.
 	host *Host
+	// workflowModeApplied/Effective/Stale/Fallback mirror the hosted
+	// lead's launch-pin projection (SetWorkflowMode); Snapshot copies
+	// them verbatim. Zero for adapter-fed and non-lead sessions.
+	workflowModeApplied   string
+	workflowModeEffective string
+	workflowModeStale     bool
+	workflowModeFallback  bool
 	// batchesEnded counts the tool batches finished so far, the lead's and
 	// every subagent's (BatchesEnded).
 	batchesEnded uint64
@@ -395,6 +403,22 @@ func NewState(sessionKey string) *State {
 	st.scrub.add(sessionKey)
 	st.lead.phase = PhaseIdle
 	return st
+}
+
+// SetWorkflowMode installs the hosted lead's launch-pin projection:
+// the applied (launch) mode, the live effective mode, their mismatch,
+// and the plain-folder fallback flag. It reports whether the projection
+// changed. The caller owns the values; the runner refreshes them only
+// at cold boundaries (launch, rejoin, rotation settlement, config
+// writes), never on the streaming hot path.
+func (st *State) SetWorkflowMode(applied, effective string, stale, fallback bool) bool {
+	if st.workflowModeApplied == applied && st.workflowModeEffective == effective &&
+		st.workflowModeStale == stale && st.workflowModeFallback == fallback {
+		return false
+	}
+	st.workflowModeApplied, st.workflowModeEffective = applied, effective
+	st.workflowModeStale, st.workflowModeFallback = stale, fallback
+	return true
 }
 
 // BatchesEnded counts the tool batches finished so far, the lead's and

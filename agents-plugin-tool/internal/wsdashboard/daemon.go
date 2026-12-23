@@ -147,6 +147,9 @@ type DaemonOptions struct {
 	// LogUnderLock begins logging after acquiring the singleton lock. Its
 	// returned callback ends logging before unlock, including startup failures.
 	LogUnderLock func() func()
+	// BoardExecutionActive reports an in-flight board writer by dashboard reply ID.
+	// Nil leaves answer checks independent of board execution.
+	BoardExecutionActive func(replyID string) bool
 	// Sessions reads registered sessions' stores for the session index; nil
 	// runs the daemon without one (no polling, and /nudge answers 404).
 	Sessions SessionSource
@@ -476,13 +479,20 @@ type Daemon struct {
 	extSupervisor               *wsext.Supervisor
 	extChat                     *wschat.Service
 	extMailArchive              *wsmailarchive.Store
-	extMailArchiveErr           string
-	extMailArchiveOverride      string
-	extMailStreamErr            string
-	extMailBackfill             *wschat.MailBackfillRunner
-	extChatEvents               extChatEventBus
-	extChatNamesMu              sync.RWMutex
-	extChatNames                map[string]string
+	// extMailRemoteImageLookupIP and extMailRemoteImageDial are the
+	// per-daemon resolver/dial seam for the mail remote-image proxy. Nil
+	// selects the production resolver / guarded dialer. The dial seam
+	// receives only the guard-validated numeric IP:port, so a test dial may
+	// rewrite it to a local server after the guard judged the address.
+	extMailRemoteImageLookupIP func(ctx context.Context, host string) ([]net.IP, error)
+	extMailRemoteImageDial     func(ctx context.Context, network, address string) (net.Conn, error)
+	extMailArchiveErr          string
+	extMailArchiveOverride     string
+	extMailStreamErr           string
+	extMailBackfill            *wschat.MailBackfillRunner
+	extChatEvents              extChatEventBus
+	extChatNamesMu             sync.RWMutex
+	extChatNames               map[string]string
 
 	// auditRead, when set, replaces the audit store for the audit query
 	// routes (a test's fixture store).
@@ -743,7 +753,8 @@ type Daemon struct {
 	ackChecks     map[string]ackCheckRecord // inboxMu; SQLite-backed ack-check cache when meta != nil
 	// acks runs the answer checks (ack_check.go), nil without a session
 	// index.
-	acks *ackChecker
+	acks                 *ackChecker
+	boardExecutionActive func(replyID string) bool
 	// lan is LAN mode; tokenMu serializes minting the LAN token and the
 	// localhost secret (persistedSecret) and guards both secret caches.
 	lan              bool

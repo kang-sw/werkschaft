@@ -120,7 +120,21 @@ func (f *silentFixture) explore(t *testing.T) silentWorker {
 		t.Fatal(ctx.Err())
 	}
 	spec := f.backend.start(n)
-	want := []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "tickets.query", "git.status", "git.diff", "git.log", "transcript.read", "transcript.search"}
+	// The launch restriction decides the honest tool surface: a wsflow
+	// explorer keeps the full legacy list, a vanilla explorer (a
+	// stamped vanilla lead, or a never-started plain-folder lead whose
+	// first launch captures vanilla) loses every software-workflow
+	// tool. Both expected lists are hardcoded here, never derived from
+	// the production filter.
+	var want []string
+	switch spec.parentWorkflowMode {
+	case "wsflow", "":
+		want = []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "tickets.query", "git.status", "git.diff", "git.log", "transcript.read", "transcript.search"}
+	case "vanilla":
+		want = []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "transcript.read", "transcript.search"}
+	default:
+		t.Fatalf("explorer launch mode = %q, want wsflow or vanilla", spec.parentWorkflowMode)
+	}
 	if spec.Holder != nil || spec.audit != nil || !spec.silentReport || !spec.ExecCutover || !spec.FSCutover || !spec.RemoveSubagents || spec.CapabilityGrants != nil ||
 		spec.PermissionLevel != PermissionReadOnly || spec.ApprovalStrategy != ApprovalStrategyManual ||
 		len(spec.Profile.Tools)+len(spec.Profile.MCPServers)+len(spec.Profile.Plugins) != 0 || spec.Profile.Skills ||
@@ -195,6 +209,7 @@ func TestRouterExploreRegistration(t *testing.T) {
 		{"launch removal", &ExecCutoverSupport{}, true},
 		{"no native tools", &ExecCutoverSupport{NoNativeTools: true}, true},
 		{"prompt refusal overrides builtin", &ExecCutoverSupport{RejectTools: []string{"shell"}}, false},
+		{"prompt handler admits rejected tools", &ExecCutoverSupport{RejectTools: []string{"shell"}, SilentRouterAllow: func(string, ApprovalRequest, []string) bool { return false }}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newSilentFixtureWithCutover(t, tc.support)
@@ -213,13 +228,14 @@ func TestRouterExploreLaunchSupport(t *testing.T) {
 	for _, tc := range []struct {
 		backend           string
 		isolates, removes bool
+		silent            bool
 	}{
-		{BackendClaude, true, true},
-		{BackendCodex, true, true},
-		{BackendPiRPC, true, true},
-		{BackendWerk, true, false},
-		{BackendAgy, false, false},
-		{"unknown", false, false},
+		{BackendClaude, true, true, true},
+		{BackendCodex, true, true, true},
+		{BackendPiRPC, true, true, true},
+		{BackendWerk, true, false, true},
+		{BackendAgy, false, false, true},
+		{"unknown", false, false, false},
 	} {
 		r := &Runner{opts: Options{Backends: map[string]BackendRegistration{tc.backend: {}}}}
 		if got := r.isolatedLaunchSupport(tc.backend) != nil; got != tc.isolates {
@@ -227,6 +243,12 @@ func TestRouterExploreLaunchSupport(t *testing.T) {
 		}
 		if got := r.removesNativeToolsAtLaunch(tc.backend); got != tc.removes {
 			t.Errorf("%s removal = %v, want %v", tc.backend, got, tc.removes)
+		}
+		// The router-scoped predicate also admits a backend whose adapter
+		// answers silent permission prompts, while the strict predicates
+		// above keep their launch-time requirement unchanged.
+		if got := r.silentLaunchSupport(tc.backend) != nil; got != tc.silent {
+			t.Errorf("%s silent support = %v, want %v", tc.backend, got, tc.silent)
 		}
 	}
 }

@@ -101,56 +101,34 @@
       });
     });
   }
+  function shCamFocusComposer(pin) {
+    if (!shCamAlive(pin)) return;
+    try {
+      var field = pin.receiver && pin.receiver.getElementById("ctext");
+      if (!field || !field.isConnected || field.disabled || field.closest("[hidden]") || !field.closest("#composer")) return;
+      if (typeof pin.ent.el.focus === "function") pin.ent.el.focus({ preventScroll: true });
+      if (typeof field.focus === "function") field.focus({ preventScroll: true });
+      else if (field.wsc && field.wsc.editor && typeof field.wsc.editor.focus === "function") field.wsc.editor.focus({ preventScroll: true });
+    } catch (e) { /* frame gone or cross-origin */ }
+  }
   function shCamReview(mod, pin, frozen, onClose) {
-    var popup = null, receipt = null, receiver = pin.receiver.defaultView;
+    var receipt = null, receiver = pin.receiver.defaultView;
     function unload() { shCamBump(pin.ent); }
     function finish(reason) {
+      var steer = !!(receipt && receipt.sendAndSteer);
       try {
         receiver.removeEventListener("pagehide", unload);
-        if (popup) popup.destroy();
       } finally {
         receipt = null;
-        popup = null;
         onClose(reason);
       }
+      if (reason === "applied" && !steer) shCamFocusComposer(pin);
     }
     receiver.addEventListener("pagehide", unload, { once: true });
     try {
       return mod.openFrozenOverlay({
         doc: doc, frozen: frozen, recipient: pin.label, t: wsT, toast: shCamToast, onClose: finish,
         host: {
-          openCaptureNote: function (layer, target) {
-            if (!popup) {
-              popup = new window.BoardPopupComposer({
-                document: doc, window: window, t: wsT,
-                attachVoice: function (ta, button, cb) {
-                  if (!window.WsVoiceInput?.attachField) return null;
-                  return window.WsVoiceInput.attachField(ta, {
-                    // Keep voice actions inside the modal and outside the crop gesture surface.
-                    capsuleParent: popup.getElement(),
-                    button: button, onStateChange: cb.onStateChange, onEligibilityChange: cb.onEligibilityChange,
-                    onVoiceCommitted: function (text) { cb.onTranscript({ text: text }); }
-                  });
-                },
-                onSendAndSteer: function (applied) { applied.sendAndSteer = true; }
-              });
-              layer.appendChild(popup.getElement());
-            }
-            popup.open({
-              kind: "capture-note", key: target.key, title: target.title, content: target.content,
-              value: target.value, anchorRect: target.anchorRect, applyLabel: target.applyLabel,
-              placeholder: wsT("js.composer.capture.placeholder"),
-              // The popup invokes onSendAndSteer on this same target just
-              // after onApply returns. Read the intent once both hooks ran.
-              sendAndSteer: false,
-              onApply: function (state) {
-                Promise.resolve().then(function () { target.onApply(state.text, state.target.sendAndSteer); });
-              },
-              onClose: function (state) { target.onCancel(state.reason); },
-              onDiscard: function () { target.onCancel("discard"); }
-            });
-            return popup;
-          },
           attach: function (request, signal, sendAndSteer) {
             if (request.captureId !== frozen.id) return Promise.resolve({ ok: false, reason: "invalid" });
             // Only the current immutable Apply can be retried. Carry its
@@ -246,3 +224,56 @@
     window:window, document:doc, current:function () {return shOn;}, send:shSend, t:wsT
   }) : null;
   function shSceneryMessage(ent, m) { shScenery?.message(ent, m); }
+
+  // --- workflow.mode non-Git fallback badge integration --------
+  // Lives in the same dashboard IIFE concatenation scope right after
+  // dashboard-shell-host.js; defers init via microtask because
+  // workflow-mode-ui-classic.mjs is concatenated later in dashboardScriptFiles.
+  var shWorkflowModeEnabled = !!(shell && root && typeof root.hasAttribute === "function" && root.hasAttribute("data-sysopen"));
+  var shWorkflowModeCtrl = null;
+  function ensureWorkflowModeCtrl() {
+    if (shWorkflowModeCtrl || !shWorkflowModeEnabled) return shWorkflowModeCtrl;
+    var W = window.WsWorkflowModeUI;
+    if (!W || typeof W.createWorkspaceFallbackBadgeController !== "function") return null;
+    shWorkflowModeCtrl = W.createWorkspaceFallbackBadgeController({
+      doc: doc,
+      getRailRoot: function () { return region("rail") || (typeof railEl !== "undefined" ? railEl : null); },
+      getRoute: function () { return { pathname: location.pathname, rid: rid || "" }; },
+      getBaseWorkspace: function (d) { return window.WsShell && typeof window.WsShell.railActiveWorkspace === "function" ? window.WsShell.railActiveWorkspace(d) : null; },
+      fetchSnapshot: function (url) {
+        return fetch(url, { credentials: "same-origin", cache: "no-store" })
+          .then(function (res) { return res.ok ? res.json() : null; })
+          .catch(function () { return null; });
+      },
+      t: function () { return typeof wsT === "function" ? wsT.apply(null, arguments) : arguments[0]; },
+      isHomeManaged: function (pathname, activeRid) {
+        return pathname === "/" && !activeRid;
+      }
+    });
+    return shWorkflowModeCtrl;
+  }
+  function shWorkflowModeSync(kind, msg, fromSettings) {
+    if (!shWorkflowModeEnabled) return;
+    var ctrl = ensureWorkflowModeCtrl();
+    if (!ctrl) return;
+    if (kind === "message") ctrl.onMessage(msg, fromSettings);
+    else if (kind === "route") ctrl.onRouteChange();
+    else if (kind === "settings-closed") ctrl.onSettingsClosed();
+    else if (kind === "rail") ctrl.onRailMutated();
+    else ctrl.sync();
+  }
+  if (shWorkflowModeEnabled) {
+    window.addEventListener("message", function (e) {
+      if (e.origin !== location.origin) return;
+      var m = window.WsShell && typeof window.WsShell.message === "function" ? window.WsShell.message(e.data) : null;
+      if (!m || m.wsShell !== "workflow-mode-state") return;
+      var fromSettings = !!(shSettingsEntry && e.source === shSettingsEntry.el.contentWindow);
+      var fromActive = !!(shOn && e.source === shOn.el.contentWindow);
+      if (!fromSettings && !fromActive) return;
+      shWorkflowModeSync("message", m, fromSettings);
+    });
+    Promise.resolve().then(function () {
+      if (location.pathname.indexOf("/w/") === 0 && typeof railMarks === "function") railMarks();
+      shWorkflowModeSync("init");
+    });
+  }

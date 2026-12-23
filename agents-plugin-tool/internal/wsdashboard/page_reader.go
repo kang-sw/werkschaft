@@ -394,6 +394,10 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 			in.CredentialStale = meta.CredentialStale
 			in.AuthRefreshQueued = meta.AuthRefreshQueued
 			in.Compacting = meta.Compacting
+			in.WorkflowModeApplied = meta.WorkflowModeApplied
+			in.WorkflowModeEffective = meta.WorkflowModeEffective
+			in.WorkflowModeStale = meta.WorkflowModeStale
+			in.WorkflowModeFallback = meta.WorkflowModeFallback
 		}
 	}
 	recordHost, hasRecordHost := r.agents.(AgentMetadataHost)
@@ -599,6 +603,8 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 		view.Adapter, view.Hosted, view.CanEditSettings, view.WhiteboardCapable = false, false, false, false
 		view.PreRouterCapable, view.UserMessagePreRouter, view.UserMessagePreRouterRev = false, false, 0
 		view.Live, view.ProcessRunning, view.HandedOff, view.Compacting = false, false, false, false
+		view.WorkflowModeApplied, view.WorkflowModeEffective = "", ""
+		view.WorkflowModeStale, view.WorkflowModeFallback = false, false
 		view.CredentialStale, view.AuthRefreshQueued = false, false
 	}
 	projectHUDIdentity(view.Tree.HUD.Roots, recordHost)
@@ -695,6 +701,11 @@ func (r pageReader) sessionStampContext(ctx context.Context, replyID string, in 
 		// snapshot shows the phase.
 		if found && meta.Compacting {
 			io.WriteString(h, "cmp\x01")
+		}
+		if found && (meta.WorkflowModeApplied != "" || meta.WorkflowModeEffective != "") {
+			fmt.Fprintf(h, "wm\x00%s\x00%s\x00%t\x00%t\x01", meta.WorkflowModeApplied, meta.WorkflowModeEffective, meta.WorkflowModeStale, meta.WorkflowModeFallback)
+		} else {
+			io.WriteString(h, "wm\x00none\x01")
 		}
 	}
 	if ctx.Err() != nil {

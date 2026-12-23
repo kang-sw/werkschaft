@@ -197,7 +197,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st.Error = appendDiagnostic(st.Error, c.unrequestedCmdWarn)
 	}
 	if c.rejoinKeyPending && checkKey {
-		if err := c.r.opts.LeadKeys.EnsureLead(c.rec.Root, c.rec.WSKey); err != nil {
+		if err := ensureLeadWithLaunchCwd(c.r.opts.LeadKeys, c.rec.Root, c.rec.WSKey, distinctLaunchCwd(c.rec.Root, c.rec.Cwd)); err != nil {
 			st.Error = appendDiagnostic(st.Error, "rejoin ws session key (advisory): "+err.Error())
 		} else {
 			c.rejoinKeyPending = false
@@ -218,6 +218,13 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	}
 	st.Compacting, st.Compactions, st.CompactOrigin = c.cmpActive && !c.closed, c.cmpCount, c.cmpLast
 	st.CompactionWarnings = c.cmpWarn
+	// The resident launch-pin cache replaces the closedState base's
+	// agreed pair; it is settled only at cold boundaries
+	// (workflow_mode_state.go), never resolved here.
+	st.WorkflowModeApplied = c.workflowMode.applied
+	st.WorkflowModeEffective = c.workflowMode.effective
+	st.WorkflowModeStale = c.workflowMode.stale && !c.closed
+	st.WorkflowModeFallback = c.workflowMode.fallback
 	if c.observed != nil {
 		observed := *c.observed
 		st.Observed = &observed

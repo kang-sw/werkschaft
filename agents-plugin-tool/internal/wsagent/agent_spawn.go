@@ -234,6 +234,7 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		claimWidth:               claimWidth,
 		spawnerBackend:           caller.VerifiedBackend,
 		rootLeadHarness:          r.RootLeadHarness(caller),
+		parentWorkflowMode:       effectiveParentWorkflowMode(caller),
 		policyKey:                caller.PolicyKey,
 		inlinePlaybook:           inline,
 		webResearchAccountSlotID: webResearchAccountSlotID,
@@ -250,7 +251,11 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 			return AgentSpawnResult{}, errClosed
 		}
 	}
-	return AgentSpawnResult{Address: AgentAddress(st.ID), Status: AgentStatus(st)}, nil
+	// The warning classifies the effective root/cwd pair (a supplied
+	// worktree sets both, so it never warns); classifyCwdMismatch probes
+	// for a .git entry only for an outside-root cwd, at spawn time.
+	warnings := spawnCwdMismatchWarnings(root, cwd, webResearch)
+	return AgentSpawnResult{Address: AgentAddress(st.ID), Status: AgentStatus(st), Warnings: warnings}, nil
 }
 
 func checkSpawnTier(caller AgentCaller, tool, bare string) error {

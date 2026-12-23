@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsdoc"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 )
 
 // Instruction files a process appends to its system prompt, and the lead workflow manual.
@@ -93,6 +94,13 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 			key += " " + steer
 		}
 		parts = append(parts, key)
+	}
+	// Split-base notice: path-only classification, so it never probes for a
+	// .git entry at instruction time. Same-root sessions append nothing and
+	// keep byte-identical output; the silent/web-research return above has
+	// already bypassed this point unchanged.
+	if notice := cwdMismatchNotice(rec.Root, rec.workDir()); notice != "" {
+		parts = append(parts, notice)
 	}
 	if !rec.Lead && rec.Parent != nil && !strings.Contains(strings.Join(strings.Fields(system), " "), hostedAsyncWaitGuidance) {
 		parts = append(parts, hostedAsyncWaitGuidance)
@@ -250,16 +258,30 @@ func composeCompanionInstructionsWithBytes(dir string, rec Record) (string, int,
 // leadManual is the workflow manual rec's lead reads from its first turn
 // (Options.LeadManual), or "" when the daemon supplies no renderer or the
 // render failed, which is logged: the lead then starts with its key alone.
+// Mid-life callers (restore text) render for the record's validated
+// applied mode; a launch passes its captured target to
+// leadManualWithMode instead.
 func (c *conv) leadManual(rec Record) string {
-	if c.r.opts.LeadManual == nil {
-		return ""
-	}
-	text, err := c.r.opts.LeadManual(rec.Backend, rec.workDir(), rec.WSKey)
+	return c.leadManualWithMode(rec, appliedWorkflowMode(rec))
+}
+
+func (c *conv) leadManualWithMode(rec Record, mode wsflowmode.ModeID) string {
+	text, err := c.renderLeadManual(rec, mode)
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: workflow manual not rendered, the lead's prompt carries its key alone: %v\n", rec.ReplyID, err)
 		return ""
 	}
 	return text
+}
+
+func (c *conv) renderLeadManual(rec Record, mode wsflowmode.ModeID) (string, error) {
+	if c.r.opts.LeadManualWithMode != nil {
+		return c.r.opts.LeadManualWithMode(rec.Backend, rec.workDir(), rec.WSKey, mode)
+	}
+	if c.r.opts.LeadManual == nil {
+		return "", nil
+	}
+	return c.r.opts.LeadManual(rec.Backend, rec.workDir(), rec.WSKey)
 }
 
 // permanentWhiteboardGuidance checks the rendered content, never the harness or

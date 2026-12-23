@@ -85,6 +85,77 @@ func (c *conv) boardReplaceWriterBusyLocked(pageBefore uint64) bool {
 		c.mailDebounce.armed.Load()
 }
 
+// boardReplacementGuard is one tryBoardReplacementGuard outcome. busy
+// is the retryable refusal (Reserve maps it to the ordinary busy
+// conflict; the drain loop retries inside its budget). A non-busy
+// outcome with a release guards a live predecessor and carries the
+// check error (nil, or ErrBoardSidecarUnavailable for a live
+// predecessor whose credential recovery failed closed). A non-busy
+// outcome without a release is terminal.
+type boardReplacementGuard struct {
+	release func()
+	err     error
+	busy    bool
+}
+
+// tryBoardReplacementGuard runs on the loop. It first probes only
+// memory state (the busy predicate and a wmu TryLock) so writer
+// contention never pays check's credential-proof I/O; pageBefore is
+// captured at that probe, so any PageInput advance during check
+// counts as a raced writer. check then runs with no lock held, and
+// the locks are retaken for the original revalidation: writer-busy
+// under wmu+mu, then the guard CAS. No lock is held across check.
+func (c *conv) tryBoardReplacementGuard(check func(Record, bool) error, childKey string) boardReplacementGuard {
+	rec := c.record()
+	if c.closedMirror.Load() || rec.ClosedAt != "" || rec.RetiredNonRecoverable {
+		return boardReplacementGuard{err: check(rec, true)}
+	}
+	// Busy first, exactly as continuation: an unprocessed mail
+	// debounce or a mail signal already queued means the
+	// predecessor is about to claim work.
+	if boardSidecarBusy(c, rec) || c.mailDebounce.armed.Load() || len(c.mailC) != 0 {
+		return boardReplacementGuard{busy: true}
+	}
+	// wmu probe before check I/O: contention is busy work already in
+	// flight, and never blocks the loop. The lock is dropped again
+	// before check; the revalidation below retakes it.
+	if !c.wmu.TryLock() {
+		return boardReplacementGuard{busy: true}
+	}
+	c.mu.Lock()
+	pageBefore := c.pageInputs
+	c.mu.Unlock()
+	c.wmu.Unlock()
+	checkErr := check(rec, true)
+	if checkErr != nil && !errors.Is(checkErr, ErrBoardSidecarUnavailable) {
+		return boardReplacementGuard{err: checkErr}
+	}
+	// Never block the loop on wmu: a concurrent writer holding it
+	// is itself admission work in flight, so it counts as busy.
+	// A writer that lands before publication is visible under the
+	// locks below; one queued behind them refuses after it.
+	if !c.wmu.TryLock() {
+		return boardReplacementGuard{busy: true}
+	}
+	c.mu.Lock()
+	if c.boardReplaceWriterBusyLocked(pageBefore) {
+		c.mu.Unlock()
+		c.wmu.Unlock()
+		return boardReplacementGuard{busy: true}
+	}
+	g := &boardReplacement{childKey: childKey, done: make(chan struct{})}
+	if !c.boardReplace.CompareAndSwap(nil, g) {
+		c.mu.Unlock()
+		c.wmu.Unlock()
+		return boardReplacementGuard{busy: true}
+	}
+	c.mu.Unlock()
+	c.wmu.Unlock()
+	// nil, or ErrBoardSidecarUnavailable for a live predecessor
+	// whose credential recovery failed closed (pruned proof).
+	return boardReplacementGuard{release: c.boardReplacementRelease(g), err: checkErr}
+}
+
 // ReserveBoardSidecarReplacement guards an idle predecessor for the
 // fresh-spawn path instead of ContinueBoardSidecar. Hold the returned
 // release (when non-nil) across render, spawn, binding CAS and
@@ -100,62 +171,15 @@ func (r *Runner) ReserveBoardSidecarReplacement(caller AgentCaller, childKey, pr
 	if err != nil {
 		return nil, err
 	}
-	var release func()
-	var guardErr error
-	if !c.do(func() {
-		rec := c.record()
-		if c.closedMirror.Load() || rec.ClosedAt != "" || rec.RetiredNonRecoverable {
-			guardErr = check(rec, true)
-			return
-		}
-		// Busy first, exactly as continuation: an unprocessed mail
-		// debounce or a mail signal already queued means the
-		// predecessor is about to claim work.
-		if boardSidecarBusy(c, rec) || c.mailDebounce.armed.Load() || len(c.mailC) != 0 {
-			guardErr = conflict("whiteboard executor is busy")
-			return
-		}
-		checkErr := check(rec, true)
-		if checkErr != nil && !errors.Is(checkErr, ErrBoardSidecarUnavailable) {
-			guardErr = checkErr
-			return
-		}
-		c.mu.Lock()
-		pageBefore := c.pageInputs
-		c.mu.Unlock()
-		// Never block the loop on wmu: a concurrent writer holding it
-		// is itself admission work in flight, so it counts as busy.
-		// A writer that lands before publication is visible under the
-		// locks below; one queued behind them refuses after it.
-		if !c.wmu.TryLock() {
-			guardErr = conflict("whiteboard executor is busy")
-			return
-		}
-		c.mu.Lock()
-		if c.boardReplaceWriterBusyLocked(pageBefore) {
-			c.mu.Unlock()
-			c.wmu.Unlock()
-			guardErr = conflict("whiteboard executor is busy")
-			return
-		}
-		g := &boardReplacement{childKey: childKey, done: make(chan struct{})}
-		if !c.boardReplace.CompareAndSwap(nil, g) {
-			c.mu.Unlock()
-			c.wmu.Unlock()
-			guardErr = conflict("whiteboard executor is busy")
-			return
-		}
-		c.mu.Unlock()
-		c.wmu.Unlock()
-		release = c.boardReplacementRelease(g)
-		// nil, or ErrBoardSidecarUnavailable for a live predecessor
-		// whose credential recovery failed closed (pruned proof).
-		guardErr = checkErr
-	}) {
+	var guard boardReplacementGuard
+	if !c.do(func() { guard = c.tryBoardReplacementGuard(check, childKey) }) {
 		return nil, conflict("whiteboard executor is transitioning")
 	}
-	if release == nil {
-		return nil, awaitRotation(guardErr)
+	if guard.busy {
+		return nil, conflict("whiteboard executor is busy")
 	}
-	return release, guardErr
+	if guard.release == nil {
+		return nil, awaitRotation(guard.err)
+	}
+	return guard.release, guard.err
 }

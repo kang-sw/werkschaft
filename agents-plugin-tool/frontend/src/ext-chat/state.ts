@@ -1,5 +1,6 @@
-import type { Message } from './api.ts';
+import type { Conversation, Message } from './api.ts';
 import { byteCompare } from './capabilities.ts';
+import { localDayKey as dayKeyOf, validTimestamp } from '../conv-date-separator.ts';
 export function messageKey(m: Message): string { return m.client_msg_id || m.ext_msg_id; }
 export function mergeMessages(previous: readonly Message[], incoming: readonly Message[]): Message[] {
   const rows = new Map(previous.map(m => [messageKey(m),m]));
@@ -39,3 +40,31 @@ export function eventWork(kind:string, event:{plugin_id:string;payload:Record<st
   work.proposals=workspaceMatches && roomMatches && kind.startsWith('proposal.');
   return work;
 }
+
+export function groupedMessage(previous:Message|undefined,current:Message):boolean {
+  return !!previous && !!current.sender_ext_id && previous.sender_ext_id===current.sender_ext_id &&
+    !previous.deleted_at_ms && !current.deleted_at_ms && !previous.tombstone && !current.tombstone &&
+    previous.sender_ext_id!=='system' && !current.reply_to_ext_msg_id && !previous.reply_to_ext_msg_id &&
+    current.ts_ms>=previous.ts_ms && current.ts_ms-previous.ts_ms<=300_000 &&
+    new Date(previous.ts_ms).toDateString()===new Date(current.ts_ms).toDateString();
+}
+
+// Local calendar day of a timeline row, with groupedMessage's local-day
+// boundary. A missing or unusable timestamp yields '' so the caller neither
+// dates the row nor resets day continuity.
+export function localDayKey(tsMs:unknown):string {
+  const ms=validTimestamp(tsMs);
+  return ms===null?'':dayKeyOf(ms);
+}
+
+export type RoomFilter = 'all'|'unread'|'dm'|'channel';
+export function filterRooms(rooms:readonly Conversation[],filter:RoomFilter,text=''):Conversation[] {
+  const q=text.trim().toLocaleLowerCase();
+  return rooms.filter(c=>(filter==='all' || filter==='unread' && (c.unread_count>0 || c.unread_mention_count>0) ||
+    filter==='dm' && c.kind==='dm' || filter==='channel' && c.kind.startsWith('channel_')) &&
+    (!q || [c.display_name,c.topic,c.last_message_preview].some(v=>v?.toLocaleLowerCase().includes(q))))
+    .sort((a,b)=>(b.last_activity_ts_ms || b.last_message_ts_ms || 0)-(a.last_activity_ts_ms || a.last_message_ts_ms || 0) ||
+      byteCompare(a.conversation_ext_id,b.conversation_ext_id));
+}
+export function detailMode(width:number):'overlay'|'split' { return width<1100?'overlay':'split'; }
+export function detailOccludes(mode:string|undefined,detailOpen:boolean):boolean { return detailOpen && mode==='overlay'; }

@@ -76,7 +76,7 @@ func TestParseCommitLogRoundTrip(t *testing.T) {
 	meta := strings.Fields(gitOutput(t, root, nil, "log", "--format=%H %ct %ci"))
 	for i, c := range parsed {
 		l := legacy[i]
-		if c.Hash != l.hash || c.Date != l.date || c.CommitterUnix != l.committerUnix ||
+		if c.Hash != l.hash || c.ParentCount != l.parentCount || c.Date != l.date || c.CommitterUnix != l.committerUnix ||
 			c.Subject != l.subject || c.Body != l.body || !reflect.DeepEqual(c.Paths, l.paths) {
 			t.Fatalf("commit %d differs:\ncache  %+v\nlegacy %+v", i, c, l)
 		}
@@ -84,6 +84,13 @@ func TestParseCommitLogRoundTrip(t *testing.T) {
 		hash, ct, tz := meta[i*5], meta[i*5+1], meta[i*5+4]
 		if c.Hash != hash || strconv.FormatInt(c.CommitterUnix, 10) != ct || c.CommitterTZ != tz {
 			t.Fatalf("commit %d committer fields = %s %d %s, want %s %s %s", i, c.Hash, c.CommitterUnix, c.CommitterTZ, hash, ct, tz)
+		}
+	}
+	// Log order is newest first: empty (1 parent), merge (2), main (1),
+	// side (1), root (0).
+	for i, want := range []int{1, 2, 1, 1, 0} {
+		if parsed[i].ParentCount != want || legacy[i].parentCount != want {
+			t.Fatalf("commit %d parent count = cached %d legacy %d, want %d", i, parsed[i].ParentCount, legacy[i].parentCount, want)
 		}
 	}
 	if parsed[1].CommitterTZ != "-0700" || parsed[0].CommitterTZ != "+0000" {
@@ -98,6 +105,56 @@ func TestParseCommitLogRoundTrip(t *testing.T) {
 	n := 0
 	if err := ParseCommitLog(strings.NewReader(gitOutput(t, root, nil, args...)), func(Commit) error { n++; return stop }); err != stop || n != 1 {
 		t.Fatalf("stop: err=%v n=%d", err, n)
+	}
+}
+
+// TestParseCommitChunkParentCounts pins the widened %P field in both the
+// uncached chunk parser and the cached log parser: root (empty %P), regular
+// (one parent), merge (two), and octopus (three) commits keep every other
+// field at its widened index.
+func TestParseCommitChunkParentCounts(t *testing.T) {
+	for _, tc := range []struct {
+		parents string
+		want    int
+	}{
+		{"", 0},
+		{"parent1111", 1},
+		{"parent1111 parent2222", 2},
+		{"parent1111 parent2222 parent3333", 3},
+	} {
+		chunk := "hash1234" + fieldSep + tc.parents + fieldSep + "2026-01-02" + fieldSep + "1767312000" + fieldSep + "a subject" + fieldSep + "## AI Context\n- decision\n" + bodyEnd + "a.go\n"
+		got, ok := parseCommitChunk(chunk)
+		if !ok || got.parentCount != tc.want || got.hash != "hash1234" || got.date != "2026-01-02" ||
+			got.committerUnix != 1767312000 || got.subject != "a subject" || !strings.Contains(got.body, "decision") ||
+			!reflect.DeepEqual(got.paths, []string{"a.go"}) {
+			t.Fatalf("parents %q: got %+v ok=%v, want parentCount %d", tc.parents, got, ok, tc.want)
+		}
+
+		cached := "hash1234" + fieldSep + tc.parents + fieldSep + "2026-01-02" + fieldSep + "1767312000" + fieldSep + "2026-01-02T03:04:05+09:00" + fieldSep + "a subject" + fieldSep + "## AI Context\n- decision\n" + bodyEnd + "a.go\n"
+		gotCached, ok := parseCommitLogChunk(cached)
+		if !ok || gotCached.ParentCount != tc.want || gotCached.Hash != "hash1234" || gotCached.Date != "2026-01-02" ||
+			gotCached.CommitterUnix != 1767312000 || gotCached.CommitterTZ != "+0900" || gotCached.Subject != "a subject" ||
+			!strings.Contains(gotCached.Body, "decision") || !reflect.DeepEqual(gotCached.Paths, []string{"a.go"}) {
+			t.Fatalf("cached parents %q: got %+v ok=%v, want ParentCount %d", tc.parents, gotCached, ok, tc.want)
+		}
+	}
+}
+
+// TestBuildRecordsPropagatesParentCount checks that commit parent counts
+// reach the records assemblePage later reads, in commit order.
+func TestBuildRecordsPropagatesParentCount(t *testing.T) {
+	records := testBuildRecords([]rawCommit{
+		{hash: "merge", date: "2026-01-03", parentCount: 2, body: "## AI Context\n- merge decision\n"},
+		{hash: "regular", date: "2026-01-02", parentCount: 1, body: "## AI Context\n- regular decision\n"},
+		{hash: "root", date: "2026-01-01", parentCount: 0, body: "## AI Context\n- root decision\n"},
+	}, nil)
+	if len(records) != 3 {
+		t.Fatalf("records = %+v, want 3", records)
+	}
+	for i, want := range []int{2, 1, 0} {
+		if records[i].ParentCount != want {
+			t.Fatalf("record %d (%s) ParentCount = %d, want %d", i, records[i].Hash, records[i].ParentCount, want)
+		}
 	}
 }
 

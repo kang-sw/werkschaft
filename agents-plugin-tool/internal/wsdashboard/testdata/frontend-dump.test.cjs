@@ -206,7 +206,7 @@ test('collectAll: a cross-origin iframe throwing SecurityError is isolated, othe
   assert.equal(consoleJson.frames.length, 1);
 });
 
-test('collectAll: summary carries a bounded companion state machine snapshot and survives throwing probes', async () => {
+test('collectAll companion: strict whitelist keeps safe legacy and new sections, drops authored, secret, deep and wide data', async () => {
   const C = collectCtx().C;
   const bare = await C.collectAll(fakeWindow(), { healthMs: 0 });
   assert.equal(bare.summary.companion, null, 'no companion bundle on the page');
@@ -214,36 +214,392 @@ test('collectAll: summary carries a bounded companion state machine snapshot and
   const win = fakeWindow();
   const wide = {};
   for (let i = 0; i < 40; i++) wide['k' + i] = i;
-  win.WsCompanion = { stateMachine: {
-    status: () => ({ packId: 'pack', status: 'fallback', reason: 'x'.repeat(5000) }),
-    isUpdateActive: () => false,
-    diagnostics: () => ({ attachment: { mode: 'static', updateAuthority: false, recoveryCount: 2, packFailed: false },
-      lastFault: { kind: 'static fallback, recovery exhausted', message: 'startup timeout ?token=DUMPSECRET' },
-      spawns: { last: { deep: { deeper: { deepest: { gone: 1 } } } }, wide } }),
-  } };
+  const overlay1 = { id: 'overlay-secret-1', key: 'clip-secret-1', clip: 'clip-secret-1', duration: 2.5, time: 1.25, loop: true, weight: 0.75, speed: 1, holding: false, fadingOut: false, finished: false, slot: { secret: 'SLOTSECRET' } };
+  const baseLane = { id: 'base', key: 'base-key-secret', clip: 'base-clip-secret', duration: 4, time: 0.5, loop: true, weight: 1, speed: 1.5, holding: true, fadingOut: false, finished: false };
+  const overlay2 = { id: 'overlay-secret-2', key: 'clip-secret-2', clip: 'clip-secret-2', duration: 1, time: 1, loop: false, weight: 0, speed: 1, holding: false, fadingOut: true, finished: true };
+  const layers = [overlay1, baseLane, overlay2];
+  win.WsCompanion = {
+    debugStage: () => ({
+      pack: 'PACKSECRET', renderer: 'RENDERERSECRET',
+      stage: { frameActive: true, idleTimerActive: false, lastVrmRenderAt: -Infinity, lastVrmRenderAgeMs: NaN, leaseActive: true, hasMixerState: true, mixerSeq: 42, hasBaseClip: true, secret: 'STAGESECRET' },
+      vrm: {
+        pose: 'pose-secret', gesture: 'gesture-secret', expression: 'expression-secret',
+        activeSentinel: 'idle',
+        activeClip: { key: 'active-clip-secret', clip: 'active-clip-secret', schema: 'ws-companion-clip/v2', isSentinel: false, duration: 4, time: 0.5, loop: true, weight: 1, holding: true, fadingOut: false, suspended: false, layers },
+        layers,
+        mixerFault: { rev: 'REVSECRET', sig: 'SIGSECRET', message: 'fault ?token=DUMPSECRET', at: 321 },
+        contextLost: true, paused: false, framesRendered: 987,
+        secretExtra: 'VRMSECRET', spawns: { secret: 'SPAWNSECRET' },
+      },
+    }),
+    stateMachine: {
+      status: () => ({ packId: 'PACKIDSECRET', status: 'fallback', reason: 'reason secret ?token=DUMPSECRET', extra: 'EXTRASECRET', deep: { gone: 'DEEPSECRET' } }),
+      isUpdateActive: () => false,
+      diagnostics: () => ({
+        attachment: { mode: 'static', packId: 'PACKIDSECRET', updateAuthority: false, recoveryCount: 2, recoveryPending: true, recoveryWindowUsed: 3, recoveryWindowMax: 12, autoWakePending: true, packFailed: false, packReason: 'pack reason secret', defaultMode: false, defaultFailed: true, defaultPermanentFailure: false, failureReason: 'failure reason secret', ready: false, hostStatus: 'fallback', overtimeSecret: 'OVERTIMESECRET' },
+        lastFault: { kind: 'static fallback, recovery exhausted', message: 'startup timeout ?token=DUMPSECRET', recoverable: true, atMs: 1234 },
+        spawns: { intent: 3, mixer: 2, last: { deep: { deeper: { deepest: { gone: 'SPAWNSECRET' } } } }, wide },
+        signals: { droppedMarks: 7, secretSignal: 'SIGNALSECRET' },
+        extraDiag: 'DIAGSECRET',
+      }),
+      recoverySnapshot: () => ({
+        conductor: { generationId: 9, strikes: 2, paused: true, inflight: false, pendingUpdatesCount: 4, pendingAck: true, lastAckAgeMs: 250, startupBudgetMs: 3000, secret: 'CONDSECRET', etag: 'ETAGSECRET' },
+        history: [
+          { atMs: 100, kind: 'fault', target: 'primary', reason: 'host-strike', recoverable: true, recoveryCount: 1, action: 'fallback', hostReason: 'call-timeout' },
+          { atMs: Infinity, kind: 'kind-secret', target: 'target-secret', reason: 'reason-secret', recoverable: 'yes', recoveryCount: 2.5, action: 'action-secret', extra: 'HISTORYSECRET' },
+          { atMs: 300, kind: 'visibility', target: 'static', reason: 'none', recoverable: true, recoveryCount: 0, action: 'retry' },
+        ],
+        extra: 'RECSECRET',
+      }),
+    },
+  };
   const res = await C.collectAll(win, { healthMs: 0 });
   const summary = JSON.parse(res.files.find((f) => f.name === 'summary.json').data);
   const co = summary.companion;
-  assert.equal(co.status.status, 'fallback');
-  assert.ok(co.status.reason.length < 400, 'long strings are clipped');
+  const pretty = JSON.stringify({ companion: co }, null, 1);
+  for (const leaked of ['DUMPSECRET', 'PACKIDSECRET', 'PACKSECRET', 'EXTRASECRET', 'DEEPSECRET', 'SPAWNSECRET', 'SIGNALSECRET', 'DIAGSECRET', 'OVERTIMESECRET', 'CONDSECRET', 'ETAGSECRET', 'HISTORYSECRET', 'RECSECRET', 'STAGESECRET', 'VRMSECRET', 'SLOTSECRET', 'REVSECRET', 'SIGSECRET', 'pose-secret', 'clip-secret-1', 'base-key-secret', 'overlay-secret-1', 'pack reason secret', 'failure reason secret', 'k39', '"wide"', 'deepest']) {
+    assert.ok(!pretty.includes(leaked), leaked + ' leaked into companion');
+    assert.ok(!res.files.some((f) => String(f.data).includes(leaked)), leaked + ' leaked into dump files');
+  }
+  assert.ok(Buffer.byteLength(pretty, 'utf8') < 10000, 'companion snapshot stays below 10 KB pretty-printed');
+  assert.deepEqual(Object.keys(co), ['status', 'updateActive', 'diagnostics', 'stage', 'rig', 'conductor', 'history']);
+  // Legacy sections: safe existing keys survive, dynamic text is marked.
+  assert.deepEqual(co.status, { packId: '[redacted]', status: 'fallback', reason: '[redacted]' });
   assert.equal(co.updateActive, false);
+  assert.deepEqual(Object.keys(co.diagnostics), ['spawns', 'signals', 'attachment', 'lastFault']);
+  assert.deepEqual(co.diagnostics.spawns, { intent: 3, mixer: 2, last: '[redacted]' });
+  assert.deepEqual(co.diagnostics.signals, { droppedMarks: 7 });
+  assert.deepEqual(Object.keys(co.diagnostics.attachment), ['packId', 'mode', 'updateAuthority', 'recoveryCount', 'recoveryPending', 'recoveryWindowUsed', 'recoveryWindowMax', 'autoWakePending', 'packFailed', 'packReason', 'defaultMode', 'defaultFailed', 'defaultPermanentFailure', 'failureReason', 'ready', 'hostStatus']);
   assert.equal(co.diagnostics.attachment.mode, 'static');
+  assert.equal(co.diagnostics.attachment.packId, '[redacted]');
+  assert.equal(co.diagnostics.attachment.packReason, '[redacted]');
+  assert.equal(co.diagnostics.attachment.failureReason, '[redacted]');
   assert.equal(co.diagnostics.attachment.recoveryCount, 2);
-  assert.match(co.diagnostics.lastFault.kind, /recovery exhausted/);
-  assert.ok(!res.files.some((f) => f.data.includes('DUMPSECRET')), 'snapshot strings are scrubbed');
-  assert.equal(co.diagnostics.spawns.last.deep.deeper, '[Object]', 'depth is bounded');
-  assert.equal(Object.keys(co.diagnostics.spawns.wide).length, 25, '24 keys plus an overflow count');
+  assert.equal(co.diagnostics.attachment.recoveryPending, true);
+  assert.equal(co.diagnostics.attachment.recoveryWindowUsed, 3);
+  assert.equal(co.diagnostics.attachment.recoveryWindowMax, 12);
+  assert.equal(co.diagnostics.attachment.autoWakePending, true);
+  assert.equal(co.diagnostics.attachment.defaultFailed, true);
+  assert.equal(co.diagnostics.attachment.hostStatus, 'fallback');
+  assert.deepEqual(co.diagnostics.lastFault, { kind: 'static fallback, recovery exhausted', message: '[redacted]', recoverable: true, atMs: 1234 });
+  // Stage: the never-rendered sentinel and non-finite ages serialize as null.
+  assert.deepEqual(co.stage, { frameActive: true, idleTimerActive: false, lastVrmRenderAt: null, lastVrmRenderAgeMs: null, leaseActive: true, hasMixerState: true, mixerSeq: 42, hasBaseClip: true });
+  // Rig: authored labels are markers; base is the lane with id "base"
+  // (here the second lane), never assumed to be the first.
+  assert.deepEqual(Object.keys(co.rig), ['pose', 'gesture', 'expression', 'activeClip', 'layers', 'mixerFault', 'contextLost', 'paused', 'framesRendered', 'mixer']);
+  assert.equal(co.rig.pose, '[redacted]');
+  assert.equal(co.rig.gesture, '[redacted]');
+  assert.equal(co.rig.expression, '[redacted]');
+  assert.deepEqual(co.rig.activeClip, { duration: 4, time: 0.5, loop: true, weight: 1, holding: true, fadingOut: false, suspended: false });
+  assert.deepEqual(co.rig.mixerFault, { atMs: 321 });
+  assert.equal(co.rig.contextLost, true);
+  assert.equal(co.rig.paused, false);
+  assert.equal(co.rig.framesRendered, 987);
+  assert.deepEqual(Object.keys(co.rig.mixer), ['schema', 'isSentinel', 'base', 'overlays']);
+  assert.equal(co.rig.mixer.schema, 'clip-v2');
+  assert.equal(co.rig.mixer.isSentinel, true, 'isSentinel derives from a non-empty vrm.activeSentinel');
+  assert.equal(co.rig.layers.length, 3);
+  assert.deepEqual(Object.keys(co.rig.layers[0]), ['id', 'key', 'clip', 'duration', 'time', 'loop', 'weight', 'speed', 'holding', 'fadingOut', 'finished']);
+  assert.equal(co.rig.layers[0].id, '[redacted]');
+  assert.equal(co.rig.layers[0].key, '[redacted]');
+  assert.equal(co.rig.layers[0].duration, 2.5);
+  assert.equal(co.rig.mixer.base.id, 'base');
+  assert.equal(co.rig.mixer.base.duration, 4);
+  assert.equal(co.rig.mixer.overlays.length, 2);
+  assert.equal(co.rig.mixer.overlays[0].id, '[redacted]');
+  assert.equal(co.rig.mixer.overlays[1].finished, true);
+  // Conductor and history: exact shapes, closed internal codes only.
+  assert.deepEqual(co.conductor, { generationId: 9, strikes: 2, paused: true, inflight: false, pendingUpdatesCount: 4, pendingAck: true, lastAckAgeMs: 250, startupBudgetMs: 3000 });
+  assert.deepEqual(co.history[0], { atMs: 100, kind: 'fault', target: 'primary', reason: 'host-strike', recoverable: true, recoveryCount: 1, action: 'fallback', hostReason: 'call-timeout' });
+  assert.deepEqual(co.history[1], { atMs: null, kind: '[redacted]', target: '[redacted]', reason: '[redacted]', recoverable: false, recoveryCount: 0, action: '[redacted]' });
+  assert.deepEqual(co.history[2], { atMs: 300, kind: 'visibility', target: 'static', reason: 'none', recoverable: true, recoveryCount: 0, action: 'retry' });
+});
 
-  win.WsCompanion.stateMachine.diagnostics = () => { throw new Error('boom'); };
-  win.WsCompanion.stateMachine.isUpdateActive = () => { throw new Error('boom'); };
-  const broken = await C.collectAll(win, { healthMs: 0 });
-  assert.equal(broken.summary.companion.status.status, 'fallback');
-  assert.equal(broken.summary.companion.updateActive, null);
-  assert.match(broken.summary.companion.diagnostics.error, /threw/);
-  Object.defineProperty(win, 'WsCompanion', { get() { throw new Error('getter boom'); } });
+test('pins: clip-v2 source schema string and recovery retry bounds', () => {
+  // The dump collector maps the exact source schema string to the fixed
+  // output code 'clip-v2' (asserted in the collectAll companion test
+  // above); pin the source literal so a rename there fails here instead
+  // of silently nulling the mixer schema in dumps.
+  assert.match(read('dashboard-companion-clip-v2.js'), /const v2Schema = "ws-companion-clip\/v2";/);
+  // warnFault formats retry <count>/<RECOVERY_DELAYS_MS.length> after
+  // scheduleRecovery increments the count, so 1/4..4/4 are the only
+  // real retry forms the collector may pass through.
+  assert.match(read('dashboard-companion-state-machine.js'), /const RECOVERY_DELAYS_MS = \[1000, 4000, 15000, 60000\];/);
+});
+
+test('collectAll companion: closed lastFault retry literals, oversized/digit-secret kinds redacted, history preserved', () => {
+  const C = collectCtx().C;
+  const plain = (o) => JSON.parse(JSON.stringify(o));
+  const snapshot = (kind, historyKind) => {
+    const win = { WsCompanion: { stateMachine: {
+      status: () => ({ packId: 'p', status: 'active', reason: '' }),
+      isUpdateActive: () => false,
+      diagnostics: () => ({ attachment: { mode: 'static' }, lastFault: { kind, message: 'm', recoverable: true, atMs: 7 }, spawns: { intent: 0, mixer: 0, last: null }, signals: null }),
+      recoverySnapshot: () => ({ conductor: null, history: [{ atMs: 9, kind: historyKind, target: 'primary', reason: 'none', recoverable: true, recoveryCount: 1, action: 'retry' }] }),
+    } } };
+    return plain(C.companionOf(win));
+  };
+  for (const ok of ['static fallback', 'static fallback, retry 1/4', 'static fallback, retry 2/4', 'static fallback, retry 3/4', 'static fallback, retry 4/4', 'static fallback, recovery exhausted', 'fallback to the default conductor', 'pack script replaced by the default conductor']) {
+    const co = snapshot(ok, 'fault');
+    assert.equal(co.diagnostics.lastFault.kind, ok, ok);
+    assert.deepEqual(co.history, [{ atMs: 9, kind: 'fault', target: 'primary', reason: 'none', recoverable: true, recoveryCount: 1, action: 'retry' }]);
+  }
+  const digitSecret = '9876543210'.repeat(30);
+  const oversized = 'static fallback, retry ' + digitSecret + '/' + digitSecret;
+  for (const bad of [oversized, 'static fallback, retry 5/4', 'static fallback, retry 0/4', 'static fallback, retry 1/5', 'static fallback, retry 12/34', 'static fallback, retry 1/4' + digitSecret]) {
+    const co = snapshot(bad, 'fault');
+    assert.equal(co.diagnostics.lastFault.kind, '[redacted]', bad.slice(0, 40));
+    assert.ok(!JSON.stringify(co).includes(digitSecret), 'digit secret leaked');
+    assert.ok(!JSON.stringify(co).includes(bad), 'injected kind leaked');
+    // History is preserved even when the lastFault kind is rejected.
+    assert.deepEqual(co.history, [{ atMs: 9, kind: 'fault', target: 'primary', reason: 'none', recoverable: true, recoveryCount: 1, action: 'retry' }]);
+  }
+  // Oversized history enum strings are likewise redacted, entry preserved.
+  const co = snapshot('static fallback, retry 4/4', 'fault' + 'x'.repeat(100));
+  assert.equal(co.diagnostics.lastFault.kind, 'static fallback, retry 4/4');
+  assert.equal(co.history.length, 1);
+  assert.equal(co.history[0].kind, '[redacted]');
+});
+
+test('collectAll companion: closed hostReason codes and auto-wake pass verbatim, absent is omitted, unknown and prototype keys redact', () => {
+  const C = collectCtx().C;
+  const plain = (o) => JSON.parse(JSON.stringify(o));
+  const entry = (extra) => Object.assign({ atMs: 9, kind: 'timer', target: 'static', reason: 'recovery-window-exhausted', recoverable: true, recoveryCount: 4, action: 'auto-wake' }, extra);
+  const snapshot = (history, attachment) => {
+    const win = { WsCompanion: { stateMachine: {
+      status: () => ({ packId: 'p', status: 'active', reason: '' }),
+      isUpdateActive: () => false,
+      diagnostics: () => ({ attachment: attachment || { mode: 'static' }, lastFault: null, spawns: { intent: 0, mixer: 0, last: null }, signals: null }),
+      recoverySnapshot: () => ({ conductor: null, history }),
+    } } };
+    return plain(C.companionOf(win));
+  };
+  // All 14 closed codes (261223 (6754)) pass through verbatim.
+  const codes = ['bridge-timeout', 'worker-start-timeout', 'init-timeout', 'hard-stall', 'call-timeout', 'self-budget', 'handler-throw', 'protocol-no-duration', 'protocol-error', 'invalid-intent', 'invalid-mixer-state', 'script-oversize', 'bridge-hello-failed', 'worker-ready-failed'];
+  let co = snapshot(codes.map((hostReason, i) => entry({ atMs: i + 1, hostReason })));
+  assert.equal(co.history.length, 14);
+  assert.deepEqual(co.history.map((e) => e.hostReason), codes);
+  assert.ok(co.history.every((e) => e.action === 'auto-wake'), 'auto-wake is a closed history action');
+  assert.deepEqual(Object.keys(co.history[0]), ['atMs', 'kind', 'target', 'reason', 'recoverable', 'recoveryCount', 'action', 'hostReason']);
+  // Absent on non-host entries and older snapshots: the field is omitted,
+  // including an explicit undefined; every other field is unchanged.
+  co = snapshot([entry({}), entry({ hostReason: undefined })]);
+  assert.equal(co.history.length, 2);
+  for (const e of co.history) {
+    assert.equal('hostReason' in e, false, 'absent hostReason is omitted, not nulled');
+    assert.deepEqual(e, { atMs: 9, kind: 'timer', target: 'static', reason: 'recovery-window-exhausted', recoverable: true, recoveryCount: 4, action: 'auto-wake' });
+  }
+  // Unknown values degrade to the fixed marker and never leak, including
+  // prototype keys that a plain-object allowlist would wrongly admit via
+  // Object.prototype, and non-string shapes.
+  const badValues = ['bogus-secret', 'HOSTREASONSECRET', '', 'toString', 'constructor', '__proto__', 'hasOwnProperty', 'valueOf', 'prototype', 'x'.repeat(100), null, 42, true, {}, []];
+  for (const bad of badValues) {
+    const got = snapshot([entry({ hostReason: bad })]);
+    assert.equal(got.history.length, 1, String(bad));
+    assert.equal(got.history[0].hostReason, '[redacted]', String(bad));
+    if (typeof bad === 'string' && bad.length > 1) assert.ok(!JSON.stringify(got).includes(bad), bad + ' leaked');
+  }
+  assert.equal({}.hostReason, undefined, 'prototype keys did not pollute Object.prototype');
+  // History stays capped at 16 entries, keeping the first 16 read.
+  co = snapshot(Array.from({ length: 20 }, (_, i) => entry({ atMs: i, hostReason: codes[i % codes.length] })));
+  assert.equal(co.history.length, 16);
+  assert.deepEqual(co.history.map((e) => e.atMs), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+  assert.deepEqual(co.history.map((e) => e.hostReason), [...codes, codes[0], codes[1]]);
+});
+
+test('collectAll companion: attachment recovery-window telemetry passes through and defaults to 0/0/false on old or invalid snapshots', () => {
+  const C = collectCtx().C;
+  const plain = (o) => JSON.parse(JSON.stringify(o));
+  const snapshot = (attachment) => {
+    const win = { WsCompanion: { stateMachine: {
+      status: () => ({ packId: 'p', status: 'active', reason: '' }),
+      isUpdateActive: () => false,
+      diagnostics: () => ({ attachment, lastFault: null, spawns: { intent: 0, mixer: 0, last: null }, signals: null }),
+      recoverySnapshot: () => ({ conductor: null, history: [] }),
+    } } };
+    return plain(C.companionOf(win));
+  };
+  const telemetry = (co) => ({ recoveryWindowUsed: co.diagnostics.attachment.recoveryWindowUsed, recoveryWindowMax: co.diagnostics.attachment.recoveryWindowMax, autoWakePending: co.diagnostics.attachment.autoWakePending });
+  // Valid values pass through count/bool unchanged.
+  let co = snapshot({ mode: 'static', recoveryWindowUsed: 5, recoveryWindowMax: 12, autoWakePending: true });
+  assert.deepEqual(telemetry(co), { recoveryWindowUsed: 5, recoveryWindowMax: 12, autoWakePending: true });
+  assert.deepEqual(Object.keys(co.diagnostics.attachment), ['packId', 'mode', 'updateAuthority', 'recoveryCount', 'recoveryPending', 'recoveryWindowUsed', 'recoveryWindowMax', 'autoWakePending', 'packFailed', 'packReason', 'defaultMode', 'defaultFailed', 'defaultPermanentFailure', 'failureReason', 'ready', 'hostStatus']);
+  // Older snapshots without the fields default cleanly.
+  co = snapshot({ mode: 'static' });
+  assert.deepEqual(telemetry(co), { recoveryWindowUsed: 0, recoveryWindowMax: 0, autoWakePending: false }, 'absent telemetry defaults to 0/0/false');
+  // Invalid shapes degrade through the same count/bool helpers.
+  for (const bad of [
+    { recoveryWindowUsed: -1, recoveryWindowMax: 2.5, autoWakePending: 'yes' },
+    { recoveryWindowUsed: '5', recoveryWindowMax: null, autoWakePending: 1 },
+    { recoveryWindowUsed: NaN, recoveryWindowMax: Infinity, autoWakePending: undefined },
+    { recoveryWindowUsed: 1.5, recoveryWindowMax: -12, autoWakePending: {} },
+  ]) {
+    co = snapshot({ mode: 'static', ...bad });
+    assert.deepEqual(telemetry(co), { recoveryWindowUsed: 0, recoveryWindowMax: 0, autoWakePending: false }, JSON.stringify(bad));
+  }
+  // Legitimate zeros and the largest safe count pass through via count().
+  co = snapshot({ mode: 'static', recoveryWindowUsed: 0, recoveryWindowMax: 0, autoWakePending: false });
+  assert.deepEqual(telemetry(co), { recoveryWindowUsed: 0, recoveryWindowMax: 0, autoWakePending: false });
+  co = snapshot({ mode: 'static', recoveryWindowUsed: 9007199254740991, recoveryWindowMax: 9007199254740991, autoWakePending: true });
+  assert.deepEqual(telemetry(co), { recoveryWindowUsed: 9007199254740991, recoveryWindowMax: 9007199254740991, autoWakePending: true });
+});
+
+test('collectAll companion: worst-case hostReason snapshot stays below 10000 bytes pretty-printed', () => {
+  const C = collectCtx().C;
+  const plain = (o) => JSON.parse(JSON.stringify(o));
+  const huge = 1.7976931348623157e308;
+  const max = 9007199254740991;
+  const layers = [];
+  for (let i = 0; i < 16; i++) layers.push({ id: i === 0 ? 'base' : 'overlay-' + i, key: 'k', clip: 'c', duration: huge, time: huge, loop: true, weight: huge, speed: huge, holding: true, fadingOut: true, finished: true });
+  const history = [];
+  for (let i = 0; i < 16; i++) history.push({ atMs: max, kind: 'visibility', target: 'fallback', reason: 'conductor-requested-fallback', recoverable: true, recoveryCount: max, action: 'auto-wake', hostReason: 'worker-start-timeout' });
+  const win = fakeWindow();
+  win.WsCompanion = {
+    debugStage: () => ({
+      stage: { frameActive: true, idleTimerActive: true, lastVrmRenderAt: max, lastVrmRenderAgeMs: max, leaseActive: true, hasMixerState: true, mixerSeq: max, hasBaseClip: true },
+      vrm: { pose: 'pose-secret', gesture: 'gesture-secret', expression: 'expression-secret', activeSentinel: 'idle', activeClip: { schema: 'ws-companion-clip/v2', duration: huge, time: huge, loop: true, weight: huge, holding: true, fadingOut: true, suspended: true }, layers, mixerFault: { at: max }, contextLost: true, paused: true, framesRendered: max },
+    }),
+    stateMachine: {
+      status: () => ({ packId: 'PACKSECRET', status: 'fallback', reason: 'reason-secret' }),
+      isUpdateActive: () => true,
+      diagnostics: () => ({
+        attachment: { mode: 'fallback', packId: 'PACKSECRET', updateAuthority: true, recoveryCount: max, recoveryPending: true, recoveryWindowUsed: max, recoveryWindowMax: max, autoWakePending: true, packFailed: true, packReason: 'pack-secret', defaultMode: true, defaultFailed: true, defaultPermanentFailure: true, failureReason: 'failure-secret', ready: true, hostStatus: 'fallback' },
+        lastFault: { kind: 'pack script replaced by the default conductor', message: 'fault-secret', recoverable: true, atMs: max },
+        spawns: { intent: max, mixer: max, last: 'spawn-secret' }, signals: { droppedMarks: max },
+      }),
+      recoverySnapshot: () => ({ conductor: { generationId: max, strikes: max, paused: true, inflight: true, pendingUpdatesCount: max, pendingAck: true, lastAckAgeMs: max, startupBudgetMs: max }, history }),
+    },
+  };
+  const co = plain(C.companionOf(win));
+  const pretty = JSON.stringify({ companion: co }, null, 1);
+  assert.ok(Buffer.byteLength(pretty, 'utf8') < 10000, 'worst-case companion stays below 10 KB pretty-printed');
+  assert.ok(Array.isArray(co.history) && co.history.length > 0 && co.history.length <= 16, 'history retained within its cap');
+  assert.ok(co.history.every((e) => e.hostReason === 'worker-start-timeout' && e.action === 'auto-wake'), 'retained entries keep the longest closed code');
+  assert.equal(co.diagnostics.attachment.recoveryWindowUsed, max);
+  assert.equal(co.diagnostics.attachment.recoveryWindowMax, max);
+  assert.equal(co.diagnostics.attachment.autoWakePending, true);
+  for (const leaked of ['PACKSECRET', 'pose-secret', 'pack-secret', 'failure-secret', 'fault-secret', 'spawn-secret']) assert.ok(!pretty.includes(leaked), leaked + ' leaked');
+});
+
+test('collectAll companion: throwing probes and a throwing WsCompanion getter leak no raw error text', async () => {
+  const C = collectCtx().C;
+  const plain = (o) => JSON.parse(JSON.stringify(o));
+  // Legacy-only runtime: the new sections are unavailable, not invented.
+  const legacyWin = fakeWindow();
+  legacyWin.WsCompanion = { stateMachine: {
+    status: () => ({ packId: 'p', status: 'active', reason: '' }),
+    isUpdateActive: () => true,
+    diagnostics: () => ({ attachment: { mode: 'pack', recoveryCount: 0 }, lastFault: null, spawns: { intent: 0, mixer: 0, last: null }, signals: null }),
+  } };
+  const legacy = plain(C.companionOf(legacyWin));
+  assert.deepEqual(Object.keys(legacy), ['status', 'updateActive', 'diagnostics', 'stage', 'rig', 'conductor', 'history']);
+  assert.equal(legacy.stage, null);
+  assert.equal(legacy.rig, null);
+  assert.equal(legacy.conductor, null);
+  assert.equal(legacy.history, null);
+  assert.equal(legacy.diagnostics.attachment.mode, 'pack');
+
+  const win = fakeWindow();
+  win.WsCompanion = {
+    debugStage() { throw new Error('DEBUGSTAGEBOOMSECRET'); },
+    stateMachine: {
+      status() { throw new Error('STATUSBOOMSECRET'); },
+      isUpdateActive() { throw new Error('UPDATEBOOMSECRET'); },
+      diagnostics() { throw new Error('DIAGBOOMSECRET'); },
+      recoverySnapshot() { throw new Error('RECOVERYBOOMSECRET'); },
+    },
+  };
+  const res = await C.collectAll(win, { healthMs: 0 });
+  const co = plain(res.summary.companion);
+  assert.deepEqual(co.status, { error: 'unavailable' });
+  assert.equal(co.updateActive, null);
+  assert.deepEqual(co.diagnostics, { error: 'unavailable' });
+  assert.deepEqual(co.stage, { error: 'unavailable' });
+  assert.deepEqual(co.rig, { error: 'unavailable' });
+  assert.deepEqual(co.conductor, { error: 'unavailable' });
+  assert.deepEqual(co.history, { error: 'unavailable' });
+  const joined = res.files.map((f) => String(f.data)).join('\n');
+  for (const leaked of ['STATUSBOOMSECRET', 'UPDATEBOOMSECRET', 'DIAGBOOMSECRET', 'DEBUGSTAGEBOOMSECRET', 'RECOVERYBOOMSECRET', 'threw']) assert.ok(!joined.includes(leaked), leaked + ' leaked');
+
+  Object.defineProperty(win, 'WsCompanion', { configurable: true, get() { throw new Error('getter boom GETTERSECRET'); } });
   const hostile = await C.collectAll(win, { healthMs: 0 });
-  assert.match(hostile.summary.companion.error, /getter boom/);
-  assert.ok(hostile.summary.failedSections.some((s) => s.section === 'companion'));
+  assert.deepEqual(plain(hostile.summary.companion), { error: 'unavailable' });
+  const parsed = JSON.parse(hostile.files.find((f) => f.name === 'summary.json').data);
+  assert.deepEqual(parsed.companion, { error: 'unavailable' });
+  assert.ok(parsed.failedSections.some((s) => s.section === 'companion' && s.error === 'unavailable'), 'failedSections keeps a fixed companion diagnostic');
+  const hostileJoined = hostile.files.map((f) => String(f.data)).join('\n');
+  assert.ok(!hostileJoined.includes('GETTERSECRET') && !hostileJoined.includes('getter boom'), 'raw getter text must not appear anywhere');
+  assert.deepEqual(plain(C.companionOf(win)), { error: 'unavailable' }, 'companionOf never throws, even without a ctx');
+});
+
+test('collectAll companion: arrays are bounded before copying, cyclic and non-finite data is neutralized, and the size cap is deterministic', async () => {
+  const C = collectCtx().C;
+  const plainJson = (o) => JSON.stringify(o);
+  const huge = 1.7976931348623157e308;
+  let layerBeyond = 0, historyBeyond = 0;
+  const layers = [];
+  for (let i = 0; i < 6000; i++) layers.push({ id: 'overlay-' + i + '-LAYERSECRET', key: 'k', clip: 'LAYERSECRET', duration: huge, time: huge, loop: true, weight: huge, speed: huge, holding: false, fadingOut: false, finished: false });
+  layers[0] = { id: 'base', key: 'k', clip: 'c', duration: Infinity, time: NaN, loop: true, weight: huge, speed: huge, holding: false, fadingOut: false, finished: false };
+  layers[0].self = layers[0];
+  for (let i = 16; i < 80; i++) Object.defineProperty(layers, String(i), { configurable: true, get() { layerBeyond++; return { id: 'x', clip: 'LAYERSECRET' }; } });
+  const history = [];
+  for (let i = 0; i < 6000; i++) history.push({ atMs: huge, kind: 'fault', target: 'primary', reason: 'none', recoverable: true, recoveryCount: 9007199254740991, action: 'fallback' });
+  history[0].self = history[0];
+  for (let i = 16; i < 80; i++) Object.defineProperty(history, String(i), { configurable: true, get() { historyBeyond++; return { atMs: 1, kind: 'fault', target: 'primary', reason: 'HISTORYSECRET', recoverable: true, recoveryCount: 0, action: 'retry' }; } });
+  const attachment = { mode: 'static', recoveryCount: 1 };
+  attachment.self = attachment;
+  const vrm = { pose: 'p', gesture: '', expression: null, activeSentinel: '', activeClip: { schema: 'other-schema', duration: NaN, time: Infinity, loop: false, weight: 0, holding: false, fadingOut: false }, layers, mixerFault: null, contextLost: false, paused: true, framesRendered: Infinity, self: null };
+  vrm.self = vrm;
+  const win = fakeWindow();
+  win.WsCompanion = {
+    debugStage: () => ({ stage: { frameActive: false, idleTimerActive: true, lastVrmRenderAt: NaN, lastVrmRenderAgeMs: -Infinity, leaseActive: false, hasMixerState: true, mixerSeq: NaN, hasBaseClip: false }, vrm }),
+    stateMachine: {
+      status: () => ({ packId: 'p', status: 'toString', reason: 'r' }),
+      isUpdateActive: () => false,
+      diagnostics: () => ({ attachment, lastFault: { kind: 'static fallback, retry 2/4', message: 'm', recoverable: false, atMs: -5 }, spawns: { intent: 0, mixer: 0, last: null }, signals: null }),
+      recoverySnapshot: () => ({ conductor: { generationId: 9007199254740991, strikes: 0, paused: false, inflight: false, pendingUpdatesCount: 0, pendingAck: false, lastAckAgeMs: -5, startupBudgetMs: NaN }, history }),
+    },
+  };
+  const first = C.companionOf(win);
+  const second = C.companionOf(win);
+  assert.equal(layerBeyond, 0, 'layer elements past the cap are never read');
+  assert.equal(historyBeyond, 0, 'history elements past the cap are never read');
+  const json = plainJson({ companion: first });
+  assert.equal(json, plainJson({ companion: second }), 'snapshot is deterministic');
+  assert.ok(Buffer.byteLength(JSON.stringify({ companion: first }, null, 1), 'utf8') < 10000, 'pretty-printed companion stays below 10 KB');
+  assert.ok(!json.includes('LAYERSECRET') && !json.includes('HISTORYSECRET') && !json.includes('"toString"'), 'hostile strings are absent');
+  const co = JSON.parse(json).companion;
+  assert.ok(co.rig.layers.length <= 16, 'layers bounded');
+  assert.ok(co.rig.mixer.overlays.length <= 16, 'overlays bounded');
+  assert.ok(Array.isArray(co.history) && co.history.length <= 16, 'history bounded');
+  assert.equal(co.rig.mixer.base.id, 'base');
+  assert.equal(co.rig.mixer.base.duration, null, 'non-finite duration serializes as null');
+  assert.equal(co.rig.framesRendered, 0);
+  assert.equal(co.rig.mixer.schema, null, 'only the exact clip-v2 schema passes');
+  assert.equal(co.rig.mixer.isSentinel, false, 'empty activeSentinel is not a sentinel');
+  assert.equal(co.stage.lastVrmRenderAt, null);
+  assert.equal(co.stage.lastVrmRenderAgeMs, null);
+  assert.equal(co.stage.mixerSeq, 0);
+  assert.equal(co.conductor.lastAckAgeMs, null);
+  assert.equal(co.conductor.startupBudgetMs, null);
+  assert.equal(co.status.status, '[redacted]');
+  assert.equal(co.diagnostics.lastFault.kind, 'static fallback, retry 2/4');
+  assert.equal(co.diagnostics.lastFault.atMs, null);
+});
+
+test('collectAll: key elements use the real companion selectors', async () => {
+  const C = collectCtx().C;
+  const win = fakeWindow();
+  const seen = [];
+  win.document.querySelector = () => null;
+  win.document.querySelectorAll = (sel) => { seen.push(sel); return []; };
+  const res = await C.collectAll(win, { healthMs: 0 });
+  const frames = JSON.parse(res.files.find((f) => f.name === 'frames.json').data);
+  const keys = Object.keys(frames.shell.keyElements);
+  assert.ok(keys.includes('.ws-companion'), '.ws-companion is queried');
+  assert.ok(keys.includes('#rail-companion-slot'), '#rail-companion-slot is queried');
+  assert.ok(!keys.includes('#companion-stage'), 'stale #companion-stage selector is gone');
+  assert.ok(seen.includes('.ws-companion') && seen.includes('#rail-companion-slot'));
 });
 
 test('collectAll: every collector failing still yields a complete bundle', async () => {

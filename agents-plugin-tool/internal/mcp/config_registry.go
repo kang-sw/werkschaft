@@ -7,6 +7,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
@@ -31,6 +32,32 @@ var (
 // the rsrc loader selects (<name>.<profile>.md). No shipped file carries the
 // direct suffix, so direct reads the base playbooks.
 var profileEnum = wsrsrc.ProfileNames
+
+// workflowModeEnum lists the workflow.mode values in registry display
+// order, derived from wsflowmode.List() so the registry, validation, and
+// the production dashboard catalog always read the identical list.
+var workflowModeEnum = workflowModeEnumValues()
+
+func workflowModeEnumValues() []string {
+	specs := wsflowmode.List()
+	values := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		values = append(values, string(spec.ID))
+	}
+	return values
+}
+
+// normalizeWorkflowMode validates a workflow.mode value against the mode
+// registry exactly once, on its canonical trimmed, lower-cased form. The
+// enum derived from List() is schema/catalog metadata (and the wording of
+// the rejection below), not a second validation pass.
+func normalizeWorkflowMode(value string) (string, error) {
+	canonical := strings.ToLower(strings.TrimSpace(value))
+	if !wsflowmode.IsValid(wsflowmode.ModeID(canonical)) {
+		return "", fmt.Errorf("%s must be one of %s; got %q", wsconfig.ItemWorkflowMode, strings.Join(workflowModeEnum, ", "), value)
+	}
+	return canonical, nil
+}
 
 // configKeyEntry is the per-key config registry row: the single source of
 // truth for a config.* knob's value schema, harness/no-agent applicability,
@@ -97,8 +124,11 @@ type configKeyEntry struct {
 	// file's structured_overrides member (the worktree.profile.<name> family)
 	// rather than a string in overrides. It never has a session-scope value.
 	Structured bool
-	// Normalize, when set, checks a free-form knob's trimmed value before
-	// config.tune writes it and returns the value to store.
+	// Normalize, when set, checks a knob's trimmed value before config.tune
+	// writes it and returns the value to store. Free-form knobs run it in
+	// normalizeTuneScalar's free-form branch; workflow.mode (enum-valued)
+	// runs it through that function's scoped workflow.mode branch instead
+	// of the generic enum check.
 	Normalize func(string) (string, error)
 }
 
@@ -600,6 +630,31 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		// playbooks, so a write needs a lead session_key.
 		RequiresLeadAuthority: true,
 		ResolverBacked:        true,
+	},
+	{
+		// Live discovery: registered for resolution, direct config.tune
+		// writes, config.list discovery, and the settings panel.
+		// Non-bucketed: the exact "workflow.mode" string at every scope.
+		Key:        wsconfig.ItemWorkflowMode,
+		WriterTool: "config.tune",
+		ResetTool:  "config.tune",
+		SelectorFields: []tuningField{{
+			Name:        "scope",
+			Description: "Storage scope. When omitted the write lands in the item's declared default scope (global).",
+			Enum:        wsconfig.ScopeSchemaEnum(),
+		}},
+		ValueFields: []tuningField{{
+			Name:        "value",
+			Description: "Desired workflow mode: wsflow or vanilla. Omit when reset is true.",
+			Enum:        workflowModeEnum,
+		}},
+		NoAgentVisible: true,
+		// A lead-only knob at every scope, like workflow.profile: it
+		// shapes the lead's own workflow, so a write needs a lead
+		// session_key.
+		RequiresLeadAuthority: true,
+		ResolverBacked:        true,
+		Normalize:             normalizeWorkflowMode,
 	},
 	{
 		Key:        wsconfig.ItemBootstrapAlarm,

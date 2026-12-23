@@ -186,12 +186,27 @@
     const harnessUnsupportedContexts = new Set();
     const harnessAmbiguousRequests = new Set();
     let harnessFallbackSaved = null;
+    function wfUI() { return window.WsWorkflowModeUI || null; }
+    function workflowSnapshot() {
+      if (typeof ctx.workflowSnapshot === "function") return ctx.workflowSnapshot();
+      return typeof ctx.snapshot === "function" ? ctx.snapshot() : null;
+    }
+    const initModeFilter = (function () {
+      const w = wfUI();
+      return w && typeof w.defaultTierModeFilter === "function" ? w.defaultTierModeFilter(workflowSnapshot()) : "all";
+    })();
     const S = {
       scope: pageScope === "project" ? "project" : "global", view: null, loading: !unsupported, loadError: "",
       scopes: { global: blank(), project: blank() }, hover: null, pinDest: null, pinEdge: null, selected: null, drag: null,
+      modeFilter: initModeFilter,
       seq: 0, saving: false, flash: "", late: false, modelReload: ""
     };
     const sc = () => S.scopes[S.scope];
+    function displayView(view) {
+      const w = wfUI();
+      if (!view || !w || typeof w.filterTierRoutingView !== "function") return view;
+      return w.filterTierRoutingView(view, S.modeFilter) || view;
+    }
     // Account settings broadcasts the live disable list on ws-account-changed.
     // The editor overlays that policy on every loaded view so stale in-flight
     // loads/previews cannot restore old warnings, while drafts stay untouched.
@@ -253,8 +268,11 @@
     const head = el("div", "tr-head"), status = el("span", "status");
     status.setAttribute("role", "status");
     const titleLine = el("div", "title-line tr-slim-head");
+    const modeFilterBar = el("div", "bar tr-mode-filter-bar");
+    modeFilterBar.dataset.tierModeFilterBar = "1";
+    modeFilterBar.hidden = true;
     const legendBar = el("div", "bar legend-bar");
-    head.append(titleLine, legendBar);
+    head.append(titleLine, modeFilterBar, legendBar);
     const body = el("div", "body"), traceEl = el("div", "trace"), dock = el("div", "dock"), toastBox = el("div", "toast");
     const sentinelEl = el("div", "tr-dock-sentinel");
     sentinelEl.setAttribute("aria-hidden", "true");
@@ -499,6 +517,7 @@
       adoptViewPolicy(view);
       S.view = M.annotate(view);
       if (S.selected?.type === "node" && !M.findNode(view, S.selected.name)) S.selected = null;
+      reconcileModeSelection();
       if (S.drag) S.late = true; else renderAll();
       return true;
     }
@@ -599,6 +618,7 @@
     const host = {
       groupControls: groupControls,
       S: S, root: card, editable: editable, inspectorState: inspectorState,
+      displayView: function () { return displayView(S.view); },
       refreshInspector: function () { if (!disposed && S.selected && S.view) floating.open(); },
       edit: edit, toast: toast, select: select, setBare: setBare, setHover: setHover,
       editGlobal: function (name) {
@@ -1086,7 +1106,47 @@
     body.addEventListener("lostpointercapture", lostPanCapture);
 
     // ---- rendering
-    function renderAll() { if (disposed) return; renderHeader(); renderLegend(); renderBody(); renderDock(); }
+    function reconcileModeSelection() {
+      const w = wfUI();
+      if (!S.view || !w) return;
+      if (S.selected && S.selected.type === "node" && typeof w.isTierNodeVisibleInView === "function" && !w.isTierNodeVisibleInView(S.view, S.selected.name, S.modeFilter)) {
+        S.selected = null;
+        floating.close(true);
+      }
+      if (S.hover && typeof w.isTierFocusVisible === "function" && !w.isTierFocusVisible(S.view, S.hover, S.modeFilter)) {
+        S.hover = null;
+      }
+      if (S.pinEdge && typeof w.isTierEdgeKeyVisible === "function" && !w.isTierEdgeKeyVisible(S.view, S.pinEdge, S.modeFilter)) {
+        S.pinEdge = null;
+      }
+    }
+    function setModeFilter(next) {
+      const w = wfUI();
+      if (!w || typeof w.normalizeTierModeFilter !== "function") return;
+      const mode = w.normalizeTierModeFilter(next, S.modeFilter);
+      if (mode === S.modeFilter) return;
+      S.modeFilter = mode;
+      hideTip();
+      reconcileModeSelection();
+      renderAll();
+    }
+    function renderModeFilter() {
+      const w = wfUI();
+      if (unsupported || !S.view || !w || typeof w.renderTierModeFilterBar !== "function") {
+        modeFilterBar.replaceChildren();
+        modeFilterBar.hidden = true;
+        return;
+      }
+      w.renderTierModeFilterBar({
+        container: modeFilterBar,
+        view: S.view,
+        active: S.modeFilter,
+        t: tr,
+        onChange: setModeFilter,
+        doc: document
+      });
+    }
+    function renderAll() { if (disposed) return; renderHeader(); renderModeFilter(); renderLegend(); renderBody(); renderDock(); }
     function renderHeader() {
       const focused = head.contains(document.activeElement) ? document.activeElement : null;
       titleLine.replaceChildren();
@@ -1262,9 +1322,9 @@
       scroller.scrollLeft = scrollLeft;
       scroller.scrollTop = scrollTop;
       if (S.selected) floating.open();
-      requestAnimationFrame(function () { if (disposed) return; G.drawWires({ root: card, S: S }); applyFocus(); flash(); floating.position(); });
+      requestAnimationFrame(function () { if (disposed) return; G.drawWires({ root: card, S: S, displayView: host.displayView }); applyFocus(); flash(); floating.position(); });
       if (typeof ResizeObserver === "function") {
-        observer = new ResizeObserver(function () { requestAnimationFrame(function () { G.drawWires({ root: card, S: S }); }); });
+        observer = new ResizeObserver(function () { requestAnimationFrame(function () { G.drawWires({ root: card, S: S, displayView: host.displayView }); }); });
         observer.observe(scroller.querySelector(".graph"));
       }
     }
@@ -1277,18 +1337,19 @@
     }
     function focusOf() { return S.hover || (S.pinDest ? { type: "dest", dest: S.pinDest } : S.pinEdge ? { type: "edge", key: S.pinEdge } : (S.selected && S.selected.type !== "newgroup" ? S.selected : null)); }
     function applyFocus() {
-      if (S.view) G.applyFocus({ root: card, S: S }, focusOf());
+      if (S.view) G.applyFocus({ root: card, S: S, displayView: host.displayView }, focusOf());
       renderTrace();
     }
     function renderTrace() {
       traceEl.replaceChildren(el("span", "tlbl", tr("js.settings.tier_routing.trace_caller")));
-      const routes = S.view ? M.routesFor(S.view, focusOf()) : [];
+      const view = displayView(S.view);
+      const routes = view ? M.routesFor(view, focusOf()) : [];
       if (!routes.length) {
         traceEl.append(el("span", "hint", S.view && S.view.error ? tr("js.settings.tier_routing.trace_invalid") : tr("js.settings.tier_routing.trace_none")));
         return;
       }
       const lines = el("div", "tlines");
-      routes.forEach(function (route) { const line = el("div", "tline"); line.append(G.routeChips(route, "", S.view)); lines.append(line); });
+      routes.forEach(function (route) { const line = el("div", "tline"); line.append(G.routeChips(route, "", view)); lines.append(line); });
       traceEl.append(lines);
     }
     function renderDock() {

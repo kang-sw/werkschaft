@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
@@ -172,6 +173,13 @@ func usedKeys(t *testing.T) (keys, plural map[string]string) {
 	for _, role := range roles {
 		keys["js.tiers.playbook."+role.Role+".description"] = "tier-routing role " + role.Role
 	}
+	// Workflow-mode titles, summaries, and badges are addressed dynamically
+	// from the mode registry by ID, like the tier roles above.
+	for _, spec := range wsflowmode.List() {
+		for _, key := range []string{spec.TitleKey, spec.SummaryKey, spec.BadgeKey} {
+			keys[key] = "workflow-mode registry " + string(spec.ID)
+		}
+	}
 	// No tier-routing supplement remains here: 18 of the 20
 	// harness/single_source keys now have literal call sites in
 	// assets/dashboard-settings-tiers*.js, which the sweep above finds
@@ -290,7 +298,15 @@ func TestEveryEnglishKeyIsUsed(t *testing.T) {
 			// no-dropped-keys compatibility policy, without restoring the controls.
 			"rail.virtual.hint",
 			"rail.virtual.off",
-			"rail.virtual.on":
+			"rail.virtual.on",
+			// 261223-feat-window-camera-instant-attach removed the pre-attach
+			// capture-note popover from window-camera capture; retain its
+			// window-only note keys in all 11 locale tables under the
+			// no-dropped-keys compatibility policy (js.camera.note.title and
+			// js.camera.note.attach remain live).
+			"js.camera.note.reselect",
+			"js.camera.note.thumb",
+			"js.camera.note.to":
 			continue
 		}
 		if _, ok := keys[k]; !ok {
@@ -300,6 +316,35 @@ func TestEveryEnglishKeyIsUsed(t *testing.T) {
 	sort.Strings(unused)
 	if len(unused) > 0 {
 		t.Fatalf("keys in tables/en.json that no template, script, or Go call site uses:\n%s", strings.Join(unused, "\n"))
+	}
+}
+
+// The workflow-mode registry metadata and the workflow.mode settings
+// label/description must be present in every locale's own table. Table
+// returns that table with no English fallback, so a missing translation
+// cannot pass by borrowing the English text the way a T lookup would.
+func TestWorkflowModeKeysInEveryLocaleTable(t *testing.T) {
+	keys := []string{
+		"js.settings.key.workflow.mode.label",
+		"js.settings.key.workflow.mode.description",
+	}
+	for _, spec := range wsflowmode.List() {
+		keys = append(keys, spec.TitleKey, spec.SummaryKey, spec.BadgeKey)
+	}
+	if len(keys) != 8 {
+		t.Fatalf("workflow-mode key set = %d keys %q, want 8 (six registry keys plus the catalog label/description)", len(keys), keys)
+	}
+	langs := Languages()
+	if len(langs) != 11 {
+		t.Fatalf("Languages() = %d locales, want 11", len(langs))
+	}
+	for _, lang := range langs {
+		table := Table(lang.Code)
+		for _, k := range keys {
+			if strings.TrimSpace(table[k]) == "" {
+				t.Errorf("%s: key %q is missing or empty in its own table", lang.Code, k)
+			}
+		}
 	}
 }
 

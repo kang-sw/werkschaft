@@ -44,9 +44,10 @@ func recordLiveBuildError(snap *wsdevassets.Snapshot, err error) {
 	}
 }
 
-func lastLiveBuildError() *liveBuildError {
-	snap := wsdevassets.Current()
-	recordLiveBuildError(snap, snap.BuildError())
+// storedLastLiveBuildError reads only the historical record; it never
+// touches the current publication, so a status response stays coherent
+// with the snapshot it was captured from.
+func storedLastLiveBuildError() *liveBuildError {
 	liveBuilds.mu.Lock()
 	defer liveBuilds.mu.Unlock()
 	if liveBuilds.lastError == nil {
@@ -54,6 +55,20 @@ func lastLiveBuildError() *liveBuildError {
 	}
 	err := *liveBuilds.lastError
 	return &err
+}
+
+// lastLiveBuildErrorFor folds the captured snapshot's own build error into
+// the historical record and returns it. Request paths pass the snapshot
+// from their one coherent status capture instead of re-reading Current.
+func lastLiveBuildErrorFor(snap *wsdevassets.Snapshot) *liveBuildError {
+	if snap != nil {
+		recordLiveBuildError(snap, snap.BuildError())
+	}
+	return storedLastLiveBuildError()
+}
+
+func lastLiveBuildError() *liveBuildError {
+	return lastLiveBuildErrorFor(wsdevassets.Current())
 }
 
 func generationAssets() (*wsdevassets.Snapshot, generationAssetRecord) {
@@ -174,7 +189,8 @@ func (d *Daemon) handleDevEMS(w http.ResponseWriter, r *http.Request) {
 	if !readMethod(w, r) {
 		return
 	}
-	snap := wsdevassets.Current()
+	status := wsdevassets.CurrentStatus()
+	snap := status.Snapshot
 	state, path := "inactive", ""
 	if snap.Root != nil {
 		state, path = "active", snap.Root.Dir()
@@ -183,8 +199,8 @@ func (d *Daemon) handleDevEMS(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("reverted") == "1" {
 		body = "<p>Reverted to embedded assets.</p>"
 	}
-	body += fmt.Sprintf("<dl><dt>Live source</dt><dd>%s</dd><dt>Path</dt><dd>%s</dd><dt>Generation</dt><dd>%d</dd><dt>Build</dt><dd>%s</dd></dl>", state, html.EscapeString(path), snap.Gen, devBuildKind(d.endpoint.Version))
-	if err := lastLiveBuildError(); err != nil {
+	body += fmt.Sprintf("<dl><dt>Live source</dt><dd>%s</dd><dt>Path</dt><dd>%s</dd><dt>Generation</dt><dd>%d</dd><dt>Epoch</dt><dd>%d</dd><dt>Retiring</dt><dd>%d</dd><dt>Build</dt><dd>%s</dd></dl>", state, html.EscapeString(path), snap.Gen, status.Epoch, status.Retiring, devBuildKind(d.endpoint.Version))
+	if err := lastLiveBuildErrorFor(snap); err != nil {
 		body += fmt.Sprintf("<h2>Last live build error (generation %d)</h2><pre>%s</pre>", err.Generation, html.EscapeString(err.Message))
 	}
 	body += `<form method="POST" action="/dev/ems/revert"><button type="submit">Revert to embedded assets</button></form>`
@@ -212,12 +228,12 @@ func (d *Daemon) handleDevRevert(w http.ResponseWriter, r *http.Request) {
 	if !validDevReturnTo(returnTo) {
 		returnTo = "/dev/ems?reverted=1"
 	}
-	snap, running := d.swapDevAssets(nil)
+	status, running := d.swapDevAssets(nil)
 	if !running {
 		http.Error(w, "dashboard is stopping", http.StatusServiceUnavailable)
 		return
 	}
-	fmt.Fprintf(d.log, "dashboard: reverted live assets to embedded generation=%d\n", snap.Gen)
+	fmt.Fprintf(d.log, "dashboard: reverted live assets to embedded generation=%d\n", status.Snapshot.Gen)
 	http.Redirect(w, r, returnTo, http.StatusSeeOther)
 }
 
@@ -231,17 +247,19 @@ func (d *Daemon) handleDevLiveSource(w http.ResponseWriter, r *http.Request) {
 	}
 	allowed, refusal := d.devSwapGate()
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, d.devLiveSourceStatus(wsdevassets.Current(), allowed, refusal))
+	writeJSON(w, http.StatusOK, d.devLiveSourceStatus(wsdevassets.CurrentStatus(), allowed, refusal))
 }
 
-func (d *Daemon) devLiveSourceStatus(snap *wsdevassets.Snapshot, allowed bool, refusal string) map[string]any {
+func (d *Daemon) devLiveSourceStatus(status wsdevassets.PublicationStatus, allowed bool, refusal string) map[string]any {
+	snap := status.Snapshot
 	path := ""
 	if snap.Root != nil {
 		path = snap.Root.Dir()
 	}
 	return map[string]any{
 		"active": snap.Root != nil, "path": path, "generation": snap.Gen,
+		"epoch": status.Epoch, "retiring": status.Retiring,
 		"build": devBuildKind(d.endpoint.Version), "swap_allowed": allowed,
-		"swap_refusal": refusal, "last_error": lastLiveBuildError(), "ems_url": "/dev/ems",
+		"swap_refusal": refusal, "last_error": lastLiveBuildErrorFor(snap), "ems_url": "/dev/ems",
 	}
 }

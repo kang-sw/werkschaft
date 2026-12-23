@@ -121,7 +121,12 @@ func (c *conv) admitDurableInput(captured continuationInput, rest []QueuedInput,
 			rec.Queued = rest
 		}
 		rec.Drained, rec.TurnMark, rec.Voided = c.drained, mark, c.voided
+		prevLastTurnStartedAt := rec.LastTurnStartedAt
 		c.setPromptBoundary(rec, startedAt, true)
+		if idleNudge {
+			// An idle compaction advisory is internal, not a genuine wakeup.
+			rec.LastTurnStartedAt = prevLastTurnStartedAt
+		}
 		rec.checkpointBoardInputs(boardDeliveryIDs(c.wbInputs))
 		captured.consume(rec)
 		if reports {

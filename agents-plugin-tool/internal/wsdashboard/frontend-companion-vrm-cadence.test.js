@@ -16,6 +16,16 @@ const scheduler = "let stageLease = typeof leaseStub === 'undefined' ? null : le
   source.slice(source.indexOf("    function schedule() {"), source.indexOf("    const stopAway ="));
 const cadence = source.slice(source.indexOf("      const minInterval = 1000 / targetFps;"),
   source.indexOf("      S.lastVrmRenderAt = stamp;") + "      S.lastVrmRenderAt = stamp;".length);
+// The shipped animate() guard, frame body, and schedule() between them,
+// exercised below with fake rAF/timers (no real clock waits).
+const animateLoop = source.slice(source.indexOf("    let compositeBase, compositePatch, compositeBeat, frameSlot = -Infinity;"),
+  source.indexOf("    const stopAway ="));
+const suspendSource = source.slice(source.indexOf("      onSuspend() {"), source.indexOf("      onActive({ suspendedMs })"));
+const activeSource = source.slice(source.indexOf("      onActive({ suspendedMs })"),
+  source.indexOf("    });\n    S.stageLease = stageLease;"));
+const visibilityRegistration = 'doc.addEventListener("visibilitychange", onStageVisibilityChange, options);';
+const visibilitySource = source.slice(source.indexOf("    function onStageVisibilityChange() {"),
+  source.indexOf(visibilityRegistration) + visibilityRegistration.length);
 
 for (const hz of [60, 120]) {
   for (const fps of [6, 30, 60]) {
@@ -191,4 +201,207 @@ test("detaching resets input ordering before the next direct report", () => {
   C.stateMachine.inputState(S);
   C.stateMachine.reportInput({ typing: { active: false, source: "browser", surface: "main-composer" } });
   assert.equal(tick(90700), 6);
+});
+
+function animateHarness() {
+  let now = 1000, id = 0;
+  const frames = new Map(), timers = new Map(), delays = [], logs = [], syncCalls = [];
+  const behavior = { failPlace: false, abortDuringPlace: false, throwOnRaf: false, throwOnTimeout: false, placeAttempts: 0 };
+  const S = { frame: 0, idleTimer: 0, lastVrmRenderAt: -Infinity, lastVrmActivityAt: 1000, doc: { hidden: false },
+    vrmRailVisible: true, characterHidden: false, dirty: false, quipUntil: 0, now: 0, last: 0, viewStart: 0,
+    posture: { activity: "idle" }, nextIdle: 45000, alertUntil: -Infinity, state: {}, marks: {}, gaze: { x: 0, y: 0 },
+    home: { x: 0, y: 0 }, position: { x: 0, y: 0 }, vw: 800, vh: 600, sessionInactive: false, userAway: false,
+    wasVrmSpeaking: false, lastVrmGazeX: 0, lastVrmGazeY: 0, vrmIdleMode: false, vrmBreakoutActive: true, vrmTargetFps: 60,
+    knockFxLayer: { children: [] }, timing: { passive: { idle: { ms: 1000 } } }, runner: { tick: () => null },
+    rig: { renderer: "vrm", isContextLost: () => false, getBreakoutState: () => ({ active: true }),
+      isClipOneShotActive: () => false, isSpeaking: () => false, isClipLoopActive: () => false, getCoLeadState: () => ({}) },
+    rafErrorStreak: 0, rafErrorLogged: false };
+  const cancel = { signal: { aborted: false } };
+  const context = vm.createContext({
+    S, cancel, behavior,
+    C: { stateMachine: { syncVisibility(s) { syncCalls.push(s); }, composeBeat(s, next) { return next; }, inputState: () => null } },
+    performance: { now: () => now }, console: { warn(...args) { logs.push(args); } },
+    isVrm: () => true, isModalDimActive: () => false, markVrmActivity() { S.lastVrmActivityAt = now; }, accountFrames() {},
+    slowPhase() { return now; }, clamp: (v, a, b) => Math.min(b, Math.max(a, v)),
+    reducedMotion: { matches: true }, resetScrollMotion() {}, settleScrollMotion() {}, railVelocity: 0, railAcceleration: 0,
+    layoutCtrl: { layout() {}, measureCharacter() {},
+      placeCharacter() { behavior.placeAttempts++; if (behavior.abortDuringPlace) cancel.signal.aborted = true; if (behavior.failPlace) throw new Error("place boom"); } },
+    signals: { clearDialogue() {}, setBeat() {}, look() {}, effects() {} },
+    leaseStub: { sync() {}, isActive: () => true, setResources() {} },
+    VRM_BREAKOUT_FPS: 60, VRM_ACTIVE_FPS: 30, VRM_IDLE_FPS: 6, VRM_IDLE_AFTER_MS: 90000,
+    requestAnimationFrame(fn) { if (behavior.throwOnRaf) throw new Error("raf boom"); frames.set(++id, fn); return id; },
+    cancelAnimationFrame(frameId) { frames.delete(frameId); },
+    setTimeout(fn, delay) { if (behavior.throwOnTimeout) throw new Error("timer boom"); delays.push(delay); timers.set(++id, { at: now + delay, fn }); return id; },
+    clearTimeout(timerId) { timers.delete(timerId); },
+  });
+  assert.ok(animateLoop.includes("function noteAnimateError(err)"), "animateLoop slice anchor");
+  vm.runInContext("let stageLease = leaseStub;\n" + animateLoop + "\nglobalThis.__animate = animate; globalThis.__schedule = schedule;", context);
+  function pumpUntil(condition, maxSteps = 100) {
+    for (let step = 0; step < maxSteps && !condition(); step++) {
+      const nextTimer = [...timers.entries()].sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
+      if (nextTimer) { now = Math.max(now, nextTimer[1].at); timers.delete(nextTimer[0]); nextTimer[1].fn(); continue; }
+      if (!frames.size) break;
+      now += 20;
+      const batch = [...frames.values()]; frames.clear();
+      for (const fn of batch) fn(now);
+    }
+  }
+  return { S, cancel, behavior, delays, logs, syncCalls, timers, frames, pumpUntil, animate: context.__animate, schedule: context.__schedule };
+}
+
+test("animate failures back off 0/50/250/1000 capped, log once per streak, and reset on a clean frame", () => {
+  const h = animateHarness();
+  h.behavior.failPlace = true;
+  h.schedule();
+  h.pumpUntil(() => h.behavior.placeAttempts >= 5);
+  assert.equal(h.behavior.placeAttempts, 5);
+  assert.deepEqual(h.delays, [0, 50, 250, 1000, 1000]);
+  assert.equal(h.logs.length, 1, "one captured-console log per streak");
+  assert.match(String(h.logs[0][0]), /companion stage/);
+  assert.match(String(h.logs[0][1].message), /place boom/);
+  assert.equal(h.S.rafErrorStreak, 5);
+  h.behavior.failPlace = false;
+  h.pumpUntil(() => h.S.rafErrorStreak === 0);
+  assert.equal(h.S.rafErrorLogged, false, "clean frame resets the log latch");
+  h.behavior.failPlace = true;
+  const before = h.delays.length;
+  h.pumpUntil(() => h.behavior.placeAttempts >= 7);
+  assert.equal(h.logs.length, 2, "a new streak logs again");
+  assert.deepEqual(h.delays.slice(before), [0], "backoff restarts at zero");
+});
+
+test("schedule failures inside animate are caught and retried with backoff", () => {
+  const h = animateHarness();
+  h.behavior.throwOnRaf = true;
+  h.animate(1000);
+  assert.deepEqual(h.delays, [0]);
+  assert.equal(h.logs.length, 1);
+  assert.equal(h.S.rafErrorStreak, 1);
+  h.pumpUntil(() => h.S.rafErrorStreak >= 2);
+  assert.deepEqual(h.delays, [0, 50], "the retry timer guards its own schedule() call");
+  assert.equal(h.logs.length, 1);
+  h.behavior.throwOnRaf = false;
+  h.pumpUntil(() => h.S.rafErrorStreak === 0);
+  assert.deepEqual(h.delays, [0, 50]);
+});
+
+test("a throwing retry timer is contained in the catch path", () => {
+  const h = animateHarness();
+  h.behavior.failPlace = true;
+  h.behavior.throwOnTimeout = true;
+  h.animate(1000);
+  assert.equal(h.logs.length, 1);
+  assert.equal(h.S.rafErrorStreak, 1);
+  assert.equal(h.S.idleTimer, 0);
+  assert.deepEqual(h.delays, []);
+  h.behavior.throwOnTimeout = false;
+  h.animate(1020);
+  assert.deepEqual(h.delays, [50]);
+  assert.equal(h.logs.length, 1);
+  assert.equal(h.S.rafErrorStreak, 2);
+});
+
+test("animate failures after teardown schedule no retry", () => {
+  const h = animateHarness();
+  h.behavior.failPlace = true;
+  // Teardown lands during the throwing call itself, so animateFrame reaches
+  // placeCharacter (it would otherwise early-return on the aborted signal)
+  // and noteAnimateError must then swallow the failure silently.
+  h.behavior.abortDuringPlace = true;
+  h.animate(1000);
+  assert.equal(h.behavior.placeAttempts, 1, "the throwing placeCharacter call ran before teardown");
+  assert.equal(h.cancel.signal.aborted, true);
+  assert.deepEqual(h.logs, [], "no retry log after teardown");
+  assert.equal(h.S.rafErrorStreak, 0);
+  assert.deepEqual(h.delays, [], "no retry scheduled after teardown");
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.frames.size, 0);
+});
+
+test("schedule notifies visibility before the inactive-lease return", () => {
+  for (const active of [false, true]) {
+    const syncCalls = [];
+    let frameRequests = 0, timersSet = 0;
+    const S = { frame: 0, idleTimer: 0, lastVrmRenderAt: -Infinity, doc: { hidden: false },
+      vrmRailVisible: true, characterHidden: false, vrmBreakoutActive: true, vrmIdleMode: false,
+      rig: { isContextLost: () => false } };
+    const context = vm.createContext({ S, C: { stateMachine: { syncVisibility(s) { syncCalls.push(s); } } },
+      performance: { now: () => 0 }, cancel: { signal: { aborted: false } }, isVrm: () => true, animate() {},
+      VRM_BREAKOUT_FPS: 60, VRM_ACTIVE_FPS: 30, VRM_IDLE_FPS: 6,
+      requestAnimationFrame() { frameRequests++; return 1; },
+      setTimeout() { timersSet++; return 1; }, clearTimeout() {},
+      leaseStub: { sync() {}, isActive: () => active } });
+    vm.runInContext(scheduler + "\nschedule();", context);
+    assert.deepEqual(syncCalls, [S]);
+    assert.equal(frameRequests, active ? 1 : 0);
+    assert.equal(timersSet, 0);
+  }
+});
+
+test("stage lease suspension notifies visibility and clears pending frame work without waking the loop", () => {
+  assert.ok(suspendSource.includes("syncVisibility(S)"), "suspend slice anchor");
+  const calls = { sync: [], clearedTimers: [], cancelledFrames: [], resources: null, schedule: 0, railCancelled: 0 };
+  let paused = false;
+  const S = { frame: 7, idleTimer: 9, rig: { pause() { paused = true; } },
+    quipCtrl: { setActive() {} }, alertCtrl: { setActive() {} }, rafErrorStreak: 3, rafErrorLogged: true };
+  const context = vm.createContext({ S,
+    C: { stateMachine: { syncVisibility(s) { calls.sync.push(s); } } },
+    cancelAnimationFrame(frameId) { calls.cancelledFrames.push(frameId); },
+    clearTimeout(timerId) { calls.clearedTimers.push(timerId); },
+    bindScrollMotion() {}, signals: { setActive() {} }, layoutCtrl: { setActive() {} },
+    schedule() { calls.schedule++; },
+    railSyncStub: { cancel() { calls.railCancelled++; } },
+    stageLease: { setResources(v) { calls.resources = v; } } });
+  vm.runInContext("let railSyncFrame = railSyncStub;\nconst handlers = { " + suspendSource + " };\nglobalThis.__onSuspend = handlers.onSuspend;", context);
+  context.__onSuspend();
+  assert.deepEqual(calls.sync, [S]);
+  assert.deepEqual(calls.cancelledFrames, [7]);
+  assert.deepEqual(calls.clearedTimers, [9], "a pending backoff retry shares S.idleTimer and is cleared");
+  assert.equal(S.frame, 0);
+  assert.equal(S.idleTimer, 0);
+  assert.equal(paused, true);
+  assert.equal(calls.resources.raf, 0);
+  assert.equal(calls.resources.timers, 0);
+  assert.equal(S.rafErrorStreak, 0);
+  assert.equal(S.rafErrorLogged, false);
+  assert.equal(calls.schedule, 0, "suspension must not wake the frame loop");
+});
+
+test("stage lease resume notifies visibility before scheduling the first frame", () => {
+  assert.ok(activeSource.includes("syncVisibility(S)"), "resume slice anchor");
+  const calls = { sync: [], order: [], schedule: 0 };
+  let resumed = false;
+  const S = { quipUntil: 500, rig: { resume() { resumed = true; } }, quipCtrl: { setActive() {} }, alertCtrl: { setActive() {} } };
+  const context = vm.createContext({ S,
+    C: { stateMachine: { syncVisibility(s) { calls.sync.push(s); calls.order.push("syncVisibility"); } } },
+    bindScrollMotion() {}, rail: { querySelector: () => null }, signals: { setActive() {} }, layoutCtrl: { setActive() {} },
+    scheduleRailSync() {}, schedule() { calls.schedule++; calls.order.push("schedule"); } });
+  vm.runInContext("let railBindDirty = false, railWindowDirty = false;\nconst handlers = { " + activeSource + " };\nglobalThis.__onActive = handlers.onActive;", context);
+  context.__onActive({ suspendedMs: 120 });
+  assert.deepEqual(calls.sync, [S]);
+  assert.deepEqual(calls.order, ["syncVisibility", "schedule"]);
+  assert.equal(resumed, true);
+  assert.equal(S.quipUntil, 620, "speech deadline is preserved across suspension");
+  assert.equal(S.last, 0);
+});
+
+test("visibilitychange notifies the state machine and syncs the lease", () => {
+  assert.ok(visibilitySource.includes("onStageVisibilityChange"), "visibility slice anchor");
+  const calls = { sync: [], resets: 0, leaseSyncs: 0 };
+  const listeners = [];
+  const S = { doc: { hidden: true } };
+  const context = vm.createContext({ S,
+    C: { stateMachine: { syncVisibility(s) { calls.sync.push(s); } } },
+    resetScrollMotion() { calls.resets++; },
+    stageLease: { sync() { calls.leaseSyncs++; } },
+    doc: { addEventListener(name, fn) { listeners.push([name, fn]); } }, options: { signal: { aborted: false } } });
+  vm.runInContext(visibilitySource, context);
+  assert.equal(listeners.length, 1);
+  assert.equal(listeners[0][0], "visibilitychange");
+  listeners[0][1]();
+  S.doc.hidden = false;
+  listeners[0][1]();
+  assert.equal(calls.resets, 2);
+  assert.deepEqual(calls.sync, [S, S]);
+  assert.equal(calls.leaseSyncs, 2);
 });

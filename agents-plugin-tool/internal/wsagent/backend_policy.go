@@ -76,6 +76,11 @@ type PermissionPolicy struct {
 	// LegacyDefault is the level derived for a mode LegacyModes does not name;
 	// empty derives none.
 	LegacyDefault PermissionLevel
+	// LegacyDefaultOrdinaryOnly limits LegacyDefault derivation to ordinary
+	// leads: a hidden companion role (any non-empty CompanionRole) derives
+	// no level from LegacyDefault. Explicit LegacyModes entries still map
+	// for every role.
+	LegacyDefaultOrdinaryOnly bool
 	// LiveModeProjection marks a backend whose launch may omit a mode and keep
 	// the user's own native settings while the harness reports the mode it
 	// runs in. While its process is live that report derives the display level
@@ -95,10 +100,22 @@ func (p PermissionPolicy) nativeMode(level PermissionLevel) string {
 	return p.NativeModes[level]
 }
 
-// legacyLevel is the common level a recorded native mode derives.
+// legacyLevel is the common level a recorded native mode derives for an
+// ordinary lead.
 func (p PermissionPolicy) legacyLevel(mode string) PermissionLevel {
+	return p.legacyLevelForRole(mode, "")
+}
+
+// legacyLevelForRole is legacyLevel for a session in the given companion
+// role: "" is an ordinary lead. When LegacyDefaultOrdinaryOnly is set, a
+// hidden role derives no level from LegacyDefault; explicit LegacyModes
+// mappings are unaffected.
+func (p PermissionPolicy) legacyLevelForRole(mode, role string) PermissionLevel {
 	if level, ok := p.LegacyModes[mode]; ok {
 		return level
+	}
+	if p.LegacyDefaultOrdinaryOnly && role != "" {
+		return ""
 	}
 	return p.LegacyDefault
 }
@@ -598,7 +615,7 @@ func (r *Runner) resumeCommand(rec Record, sessionDir string) string {
 func (r *Runner) projectLiveMode(level PermissionLevel, rec Record, source, active string, process bool) PermissionLevel {
 	p := r.permissionPolicy(rec.Backend)
 	if level == "" && rec.Lead && p.LiveModeProjection && source == "legacy-derived" && process {
-		return p.legacyLevel(active)
+		return p.legacyLevelForRole(active, rec.CompanionRole)
 	}
 	return level
 }

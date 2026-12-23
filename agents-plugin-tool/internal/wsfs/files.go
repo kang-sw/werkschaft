@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -292,7 +293,28 @@ func (f *Files) classifyWrite(path string, protection FileProtection) (string, W
 	case len(f.ExtraWriteRoots) > 0:
 		outside = fmt.Errorf("%s is outside the session worktree and granted write roots", path)
 	}
-	return realTarget, WriteTargetOutside, outside
+	return realTarget, WriteTargetOutside, f.withSplitCwdDiagnostic(outside, realRoot)
+}
+
+// withSplitCwdDiagnostic appends the dual-base recovery guidance to an
+// outside-worktree refusal when the session cwd differs from its root, so a
+// caller can tell the two bases apart in one turn. Relative paths under a
+// split session are refused before this diagnostic is reached; this suffix
+// serves absolute targets that passed the gate. Same-root sessions keep the
+// single-root error unchanged.
+func (f *Files) withSplitCwdDiagnostic(err error, realRoot string) error {
+	cwd := strings.TrimSpace(f.Cwd)
+	if cwd == "" || !filepath.IsAbs(cwd) || f.Root == "" {
+		return err
+	}
+	display := filepath.Clean(cwd)
+	if display == filepath.Clean(f.Root) {
+		return err
+	}
+	if real, rerr := realPath(display); rerr == nil && (real == realRoot || (runtime.GOOS == "windows" && strings.EqualFold(real, realRoot))) {
+		return err
+	}
+	return fmt.Errorf("%w; session root: %s; cwd: %s: in a split session relative fs.write/fs.edit paths are refused before this check; retry with an explicit absolute path. Workdir-write is confined to the session root; if %s is a Git checkout root, respawn with worktree: %s (without cwd) so the session root and cwd coincide; otherwise ask the spawning session for a write ws/agent.grant for the target", err, filepath.Clean(f.Root), display, display, display)
 }
 
 // within reports whether target is root or lies under it.

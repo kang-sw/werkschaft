@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -45,6 +46,19 @@ type Record struct {
 	// RootLeadHarness preserves the session tree's root harness even after
 	// an intermediate parent expires. Additive top-level recovery state (T0).
 	RootLeadHarness string `json:"root_lead_harness,omitempty"`
+
+	// ParentWorkflowMode is the deny-only workflow restriction captured
+	// from the spawning MCP caller (its connection's workflow mode): a
+	// hiding mode (vanilla) subtracts software-workflow tools at every
+	// launch, rejoin, and nested token spawn of this record. It must ride
+	// the record because SpawnSpec exists only at creation, while a
+	// restart or rejoin re-resolves the profile and a token descendant
+	// derives its caller from this record alone (holderCaller);
+	// Record.MCPEnv is absent on launches that never reported a holder.
+	// Additive top-level member (T0): an older daemon keeps it as an
+	// unknown member across its read-modify-write, and a reader that
+	// finds it unknown simply launches the legacy unfiltered profile.
+	ParentWorkflowMode wsflowmode.ModeID `json:"parent_workflow_mode,omitempty"`
 
 	SchemaVersion int    `json:"schema_version"`
 	ReplyID       string `json:"reply_id"`
@@ -219,6 +233,11 @@ type Record struct {
 	// whole: after a daemon restart the holder replays its ring, and
 	// records up to this one rebuild state without being written again.
 	HolderSeq uint64 `json:"holder_seq,omitempty"`
+	// HolderIdleSeq is the last settled turn boundary in this holder's
+	// ring. An older writer preserves these top-level members but cannot
+	// clear them on submission, so any change in Sends invalidates them.
+	HolderIdleSeq   uint64 `json:"holder_idle_seq,omitempty"`
+	HolderIdleSends uint64 `json:"holder_idle_sends,omitempty"`
 	// Answered are the request ids of the tool permission prompts answered
 	// and not yet seen settled. The answer went to the process's input,
 	// which the holder's ring does not hold, so a replay shows such a
@@ -301,6 +320,22 @@ type Record struct {
 	// Additive top-level member on Record (T0).
 	InjectedPromptBytes int  `json:"injected_prompt_bytes,omitempty"`
 	WebResearchOnly     bool `json:"web_research_only,omitempty"`
+	// WorkflowModeApplied describes the instructions installed by a successful
+	// hosted lead launch. Trust it only with its matching launch identity.
+	// ParentWorkflowMode remains a separate, deny-only worker restriction.
+	WorkflowModeApplied string               `json:"workflow_mode_applied,omitempty"`
+	WorkflowModeBinding *workflowModeBinding `json:"workflow_mode_binding,omitempty"`
+	// WorkflowModeDurableFreshSessionID is the additive top-level marker
+	// (T0) runner_process persists beside a durable session id it mints
+	// for a first launch attempt. It distinguishes a failed-first-start
+	// retry after a daemon restart (the minted id is recorded but no
+	// process ever ran under it) from a true legacy resume, and is
+	// cleared by the first successful start that carries that id.
+	WorkflowModeDurableFreshSessionID string `json:"workflow_mode_durable_fresh_session_id,omitempty"`
+	// Keep the apply intent at the top level. Older writers preserve unknown
+	// Record members, but rewrite the fields inside PendingCompaction.
+	PendingWorkflowMode *workflowModeIntent `json:"pending_workflow_mode,omitempty"`
+
 	// HarnessInstructionsApplied is the holder-bound stamp of the harness and
 	// harness-plus-model instruction text the current process received at its
 	// latest actual setup (harness_instructions.go). Additive optional
@@ -343,6 +378,10 @@ type Record struct {
 	// An agy worker can also have a prompt outstanding with TurnOpen false:
 	// an internal compaction prompt has no result to report to its parent.
 	TurnStartedAt int64 `json:"turn_started_at,omitempty"`
+	// LastTurnStartedAt records the epoch-ms start of the most recent genuine
+	// turn wakeup. Unlike TurnStartedAt, it is never cleared on settlement or
+	// failure so idle/failed HUD cards retain recency across restarts (T0).
+	LastTurnStartedAt int64 `json:"last_turn_started_at,omitempty"`
 
 	// MCPToken is a held process's ws-mcp session token
 	// (mcp_session.go), kept so a later daemon rejoining the process
@@ -408,6 +447,15 @@ type Record struct {
 	// unknown holds newer writers' top-level members across read-modify-write.
 	// It is immutable after decoding, so value copies of Record can share it.
 	unknown map[string]json.RawMessage
+}
+
+func (rec *Record) clearHolderIdle() {
+	rec.HolderIdleSeq, rec.HolderIdleSends = 0, 0
+}
+
+func (rec *Record) resetHolder(id string, pid int) {
+	rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
+	rec.clearHolderIdle()
 }
 
 // UnmarshalJSON keeps fields this daemon does not know without treating known
@@ -500,6 +548,22 @@ func (rec Record) MarshalJSON() ([]byte, error) {
 		return journal.marshalRecord(members)
 	}
 	return json.Marshal(members)
+}
+
+// Workflow mode bindings and intents are immutable after publication so
+// snapshots can safely share them across Record copies.
+type workflowModeBinding struct {
+	ReplyID     string `json:"reply_id"`
+	Backend     string `json:"backend"`
+	HolderID    string `json:"holder_id,omitempty"`
+	SessionID   string `json:"session_id,omitempty"`
+	SessionFile string `json:"session_file,omitempty"`
+}
+
+type workflowModeIntent struct {
+	Target      wsflowmode.ModeID `json:"target"`
+	ForceRotate bool              `json:"force_rotate"`
+	TriggerPath string            `json:"trigger_path"`
 }
 
 // AccountSlotStamp records the harness and slot binding captured when
@@ -680,6 +744,14 @@ type liveWriter struct {
 	// successful disk snapshot write (or matching startup seed).
 	stateRev uint64
 	diskRev  uint64
+	// seedPrev* cache the last seedSpawnRows projection (loop-owned): the
+	// projected evidence, the sorted AgentRows and stateRev they left.
+	// Bounded by the kept selection's evidence budget; invalidated by
+	// evictions and rev/row drift.
+	seedPrevEvidence []seedEvidence
+	seedPrevRows     []wslive.AgentRow
+	seedPrevRev      uint64
+	seedPrevValid    bool
 	// lastDiskHost tracks the ForDisk-projected Host at diskRev so
 	// memory-only BgExec* host updates do not dirty disk snapshots.
 	lastDiskHost *wslive.Host

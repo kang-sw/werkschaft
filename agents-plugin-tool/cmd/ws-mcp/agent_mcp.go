@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexec"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wspackage"
@@ -228,6 +229,15 @@ func renderLeadManual(render mcp.HostedRender, dir, key string) (string, error) 
 		return "", err
 	}
 	return mcp.RenderLeadManual(env, dir, render, key)
+}
+
+// renderLeadManualWithMode renders the manual for a launch's captured
+// workflow-mode target: the pin rides the render struct, never a
+// second config resolution, so the manual and its catalog hash match
+// the mode the stamp will publish.
+func renderLeadManualWithMode(render mcp.HostedRender, dir, key string, mode wsflowmode.ModeID) (string, error) {
+	render.WorkflowMode = mode
+	return renderLeadManual(render, dir, key)
 }
 
 // renderWorkerToolCatalog uses the worker's exact allowlist, authority, and

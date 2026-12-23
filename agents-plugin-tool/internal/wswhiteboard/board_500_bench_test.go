@@ -601,3 +601,198 @@ func BenchmarkBoardDB500TopicAppend(b *testing.B) {
 		}
 	})
 }
+
+// benchChurnPanelPair returns a representative prior/current panel version
+// pair: mostly-shared markdown blocks with a few modified blocks, so
+// diffPanel does real parse + block-pairing work instead of returning nil
+// for identical text or trivially disjoint text.
+func benchChurnPanelPair(topic string) (string, string) {
+	old := "# Panel status\n\n" +
+		"Overview for " + topic + ": progress is on track and the next milestone is ready for review.\n\n" +
+		"- Milestone alpha shipped\n" +
+		"- Milestone beta pending\n" +
+		"- Risk review scheduled\n\n" +
+		"| Item | State |\n| --- | --- |\n| alpha | done |\n| beta | open |\n\n" +
+		"Closing note: the board stays focused on the current milestone.\n"
+	cur := "# Panel status\n\n" +
+		"Overview for " + topic + ": progress slipped by two days and the next milestone needs re-planning.\n\n" +
+		"- Milestone alpha shipped\n" +
+		"- Milestone beta in progress\n" +
+		"- Risk review scheduled\n\n" +
+		"| Item | State |\n| --- | --- |\n| alpha | done |\n| beta | in progress |\n\n" +
+		"Closing note: the board shifts focus to unblocking beta.\n\n" +
+		"Next update lands after the risk review.\n"
+	return old, cur
+}
+
+// benchBoard500ChurnFixture returns the 500-topic fixture with a real
+// prior/current version pair for the "main" panel of every topic: the
+// fixture's mockup entry stays the historical first version, and the two
+// following plain log slots become the prior and current non-mockup
+// versions that streamViewFacts diffs. Setup-only; nothing here runs in a
+// benchmark loop.
+func benchBoard500ChurnFixture() *State {
+	st := benchBoard500()
+	for i := range st.Topics {
+		doc := &st.Topics[i]
+		old, cur := benchChurnPanelPair(doc.Name)
+		panelID := doc.Entries[1].PanelID
+		prior := &doc.Entries[4]
+		prior.Kind = EntryPanel
+		prior.PanelID = panelID
+		prior.PanelName = "main"
+		prior.Inputs = nil
+		prior.Mockup = nil
+		prior.Text = old
+		current := &doc.Entries[5]
+		current.Kind = EntryPanel
+		current.PanelID = panelID
+		current.PanelName = "main"
+		current.Inputs = nil
+		current.Mockup = nil
+		current.Text = cur
+	}
+	return st
+}
+
+// benchChurnDiffCount counts entries carrying a panel diff across the
+// shown topics' stream and older pages.
+func benchChurnDiffCount(v View) int {
+	n := 0
+	countPage := func(p EntryPage) {
+		for _, run := range p.Runs {
+			if run.Entry.Diff != nil {
+				n++
+			}
+			for _, s := range run.Systems {
+				if s.Diff != nil {
+					n++
+				}
+			}
+		}
+	}
+	for _, topic := range v.Topics {
+		countPage(topic.Stream)
+		for _, p := range topic.Older {
+			countPage(p)
+		}
+	}
+	return n
+}
+
+// BenchmarkBoard500Churn measures the idle view/revision churn surfaces on
+// the 500-topic fixture: projected view builds over diffable panel pairs,
+// direct panel diffs, full-board revision hashing, and BoardDB apply +
+// notify peeks. All fixture and database setup stays outside the timed
+// loops; every sub-benchmark asserts its real result each iteration.
+func BenchmarkBoard500Churn(b *testing.B) {
+	resolver := bench500Resolver()
+	now := bench500BaseTime.Add(10 * time.Minute)
+
+	b.Run("BuildProjectedView", func(b *testing.B) {
+		st := benchBoard500ChurnFixture()
+		dir := b.TempDir()
+		db, err := CreateBoardDB(dir, st, BoardDBOptions{})
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.Cleanup(func() { _ = db.Close() })
+
+		in := ViewInput{ReplyID: "lead-1", Tickets: resolver, LazyHistory: true, Location: time.UTC}
+		p, _, held := db.DisplayProjection()
+		in.Held = held
+		warm := BuildProjectedView(p, in)
+		if len(warm.Topics) != 50+ClosedCap || len(warm.DeferredTopics) != 450-ClosedCap {
+			b.Fatalf("warmup view topics=%d deferred=%d, want %d/%d", len(warm.Topics), len(warm.DeferredTopics), 50+ClosedCap, 450-ClosedCap)
+		}
+		if n := benchChurnDiffCount(warm); n != len(warm.Topics) {
+			b.Fatalf("warmup diffs=%d, want one per shown topic (%d)", n, len(warm.Topics))
+		}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			p, _, held := db.DisplayProjection()
+			in.Held = held
+			v := BuildProjectedView(p, in)
+			if len(v.Topics) != 50+ClosedCap {
+				b.Fatalf("view topics=%d, want %d", len(v.Topics), 50+ClosedCap)
+			}
+		}
+	})
+
+	b.Run("DiffPanel", func(b *testing.B) {
+		// Direct calls bypass every projection cache. On the baseline
+		// diffPanel has no memoization, so each iteration re-parses both
+		// texts and re-pairs their blocks: the uncached microbenchmark.
+		old, cur := benchChurnPanelPair("topic-000")
+		if d := diffPanel(old, cur); d == nil || d.Added+d.Modified+d.Removed == 0 {
+			b.Fatalf("warmup diffPanel = %+v, want non-empty diff", d)
+		}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if d := diffPanel(old, cur); d == nil {
+				b.Fatal("diffPanel returned nil")
+			}
+		}
+	})
+
+	b.Run("BoardRevision", func(b *testing.B) {
+		st := benchBoard500()
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if rev := st.boardRevision(); len(rev) != 64 {
+				b.Fatalf("boardRevision = %q (len %d), want 64-char hex digest", rev, len(rev))
+			}
+		}
+	})
+
+	b.Run("ApplyPeekNotify", func(b *testing.B) {
+		st := benchBoard500()
+		dir := b.TempDir()
+		db, err := CreateBoardDB(dir, st, BoardDBOptions{})
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.Cleanup(func() { _ = db.Close() })
+
+		db.DisplayProjection()
+		cmd := `<wb:topic name="topic-000"><wb:log>churn benchmark update</wb:log></wb:topic>`
+		apply := func(iter int) error {
+			return db.Update(func(s *State) error {
+				beforeEntry := s.EntrySeq
+				out, problems := Apply(s, cmd, Env{Now: now})
+				if len(problems) > 0 || out.Accepted == 0 {
+					return fmt.Errorf("apply failed: accepted=%d problems=%v", out.Accepted, problems)
+				}
+				benchStampAppended(s, beforeEntry, iter, now)
+				return nil
+			})
+		}
+		peek := func() (time.Time, bool, error) {
+			return db.PeekNotify("lead-1", now, resolver)
+		}
+		if err := apply(0); err != nil {
+			b.Fatal(err)
+		}
+		if n, d, err := peek(); err != nil || d || !now.Before(n) {
+			b.Fatalf("warmup PeekNotify = (%v, %v, %v), want future non-due deadline", n, d, err)
+		}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			if err := apply(i + 1); err != nil {
+				b.Fatal(err)
+			}
+			n, d, err := peek()
+			if err != nil || d || !now.Before(n) {
+				b.Fatalf("PeekNotify = (%v, %v, %v), want future non-due deadline", n, d, err)
+			}
+		}
+	})
+}

@@ -5,6 +5,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -25,6 +26,15 @@ func setProjectTierRouting(t *testing.T, cfg wsconfig.Options, raw string) {
 func TestAgentSpawnAndTiersUseProjectTierRoutingOverGlobal(t *testing.T) {
 	t.Parallel()
 	h := routingHarness(t)
+	// The project anchor stands for a clone root: initialize it as a Git
+	// repository so workflow-mode discovery treats the workspace as
+	// Git-backed (a plain folder would filter the default-mode roles
+	// out of agent.tiers, which this routing test does not exercise).
+	cmd := exec.Command("git", "init")
+	cmd.Dir = h.root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init project root: %v\n%s", err, out)
+	}
 	h.config.Config.RepoRoot = h.root
 	setTierRouting(t, h.config.Config, `{"nodes":{"review":{"*":"codex.*"}}}`)
 	lead := h.leadCaller()

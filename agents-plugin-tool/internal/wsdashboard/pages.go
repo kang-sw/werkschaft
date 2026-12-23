@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"html/template"
+	"io"
 	"io/fs"
 	"regexp"
 	"strings"
@@ -157,6 +158,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-lead-menu.js",
 	"dashboard-approval-fold.js",
 	"auth-refresh-classic.mjs",
+	"workflow-mode-banner-classic.mjs",
 	"dashboard-leads.js",
 	"dashboard-bootstrap-prompt.js",
 	"dashboard-harness-switch.js",
@@ -188,6 +190,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-voice-meeting.js",
 	"dashboard-numeric-input.js",
 	"dashboard-compaction-widget.js",
+	"workflow-mode-ui-classic.mjs",
 	"dashboard-onboarding-tiers.js",
 	"dashboard-onboarding-harness.js",
 	"dashboard-onboarding-workflow.js",
@@ -480,22 +483,32 @@ func sessionRegions(mode string) []string {
 
 type dashboardAssets struct {
 	generation uint64
-	// tmpl is the default language's template set; tmpls holds one per
-	// language, each parsed with the translation funcs bound to it, since a
-	// parsed set's FuncMap is fixed (templateFor picks).
-	tmpl               *template.Template
-	tmpls              map[string]*template.Template
-	data               pageAssetsData
-	files              map[string]dashboardFile
-	wbFormParts        []scriptPart
-	wbViewerParts      []scriptPart
-	trackerParts       []scriptPart
-	mentionParts       []scriptPart
-	usageParts         []scriptPart
-	overviewParts      []scriptPart
-	cardsParts         []scriptPart
-	filesParts         []scriptPart
-	webParts           []scriptPart
+	// tmpl is the default language's template set, parsed eagerly at build
+	// so a broken dashboard template fails startup. tmpls is a lazy memo of
+	// non-default locales, parsed on first request under tmplMu from the
+	// retained source and icons; it stays empty until a locale is asked
+	// for, so an idle daemon retains one template AST instead of eleven.
+	// Test fixtures may pre-seed tmpls (with no source) and keep using it.
+	tmpl          *template.Template
+	tmplMu        sync.Mutex
+	tmpls         map[string]*template.Template
+	tmplSource    string
+	tmplIcons     map[string]bool
+	data          pageAssetsData
+	files         map[string]dashboardFile
+	wbFormParts   []scriptPart
+	wbViewerParts []scriptPart
+	trackerParts  []scriptPart
+	mentionParts  []scriptPart
+	usageParts    []scriptPart
+	overviewParts []scriptPart
+	cardsParts    []scriptPart
+	filesParts    []scriptPart
+	webParts      []scriptPart
+	// frameSpans are compact Go-byte spans over the retained frame script
+	// body (see framePartSpan). The nine parts slices above are build-only
+	// staging: buildFrameFiles captures these spans, then drops them.
+	frameSpans         []framePartSpan
 	tierRoutingCSS     string
 	recoveryDumpScript string
 	tierRoutingScript  string
@@ -506,13 +519,47 @@ type dashboardFile struct {
 	ctype string
 }
 
-// templateFor is the template set that renders in lang; an unsupported or
-// empty lang renders the default language.
+// templateFor is the template set that renders in lang. Only an exact
+// table code gets its own set; the default code and every unsupported
+// string (mixed-case codes included) render the default set, lock-free.
+// A non-default locale parses lazily under tmplMu and is memoized by its
+// exact code. A locale whose source fails to parse falls back to the
+// default set, as does a fixture with no retained source and no
+// pre-seeded set for the locale.
 func (a *dashboardAssets) templateFor(lang string) *template.Template {
-	if t, ok := a.tmpls[lang]; ok {
+	if lang == wsi18n.Default || !wsi18n.Supported(lang) {
+		return a.tmpl
+	}
+	a.tmplMu.Lock()
+	defer a.tmplMu.Unlock()
+	if t, ok := a.tmpls[lang]; ok && t != nil {
 		return t
 	}
-	return a.tmpl
+	if a.tmplSource == "" {
+		return a.tmpl
+	}
+	// Clone only on this cold parse: the memo key and the funcs captured
+	// by the parsed set must not pin a caller's backing buffer.
+	code := strings.Clone(lang)
+	t, err := parseDashboardTemplate(code, a.tmplSource, a.tmplIcons)
+	if err != nil {
+		return a.tmpl
+	}
+	if a.tmpls == nil {
+		a.tmpls = make(map[string]*template.Template)
+	}
+	a.tmpls[code] = t
+	return t
+}
+
+// parseDashboardTemplate parses source as "dashboard.tmpl" under the
+// root "dashboard", with lang's page funcs bound.
+func parseDashboardTemplate(lang, source string, icons map[string]bool) (*template.Template, error) {
+	t := template.New("dashboard").Funcs(pageFuncs(lang, icons))
+	if _, err := t.New("dashboard.tmpl").Parse(source); err != nil {
+		return nil, err
+	}
+	return t, nil
 }
 
 // pageAssetsData is what a page template inlines.
@@ -720,7 +767,7 @@ func embeddedDashboardAsset(name string) ([]byte, error) {
 	}
 	// Logical dashboard sources include this generated fragment as well as
 	// static files. Direct source readers must use the same embedded bytes.
-	if name == "lock-pool-classic.mjs" || name == authRefreshModule || name == convMotionCoreModule || name == convDateSeparatorModule || name == sessionControlsModule {
+	if name == "lock-pool-classic.mjs" || name == authRefreshModule || name == workflowModeBannerModule || name == workflowModeUIModule || name == convMotionCoreModule || name == convDateSeparatorModule || name == sessionControlsModule {
 		raw, err := generatedAssetFrom(nil, name)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
@@ -765,6 +812,12 @@ const companionLauncherModule = "companion-launcher-classic.mjs"
 const recoveryBannerModule = "recovery-banner-classic.mjs"
 const frontendRecoveryModule = "frontend-recovery-classic.mjs"
 
+// workflowModeUIModule exposes the shared workflow.mode snapshot helpers,
+// non-git fallback badge, and Home Page 0 selector (window.WsWorkflowModeUI)
+// ahead of onboarding in dashboardScriptFiles and ahead of settings/tier
+// consumers in dashboardSettingsScriptFiles.
+const workflowModeUIModule = "workflow-mode-ui-classic.mjs"
+
 func safeInlineScriptFragment(raw string) string {
 	script := strings.TrimSpace(normalizeInlineScript(raw))
 	if script == "" || strings.Contains(script, "]]>") ||
@@ -782,7 +835,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != globalDockingModule && name != bundleBadgeModule && name != tierPinsModule && name != modelPickerModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != routerStackModule && name != authRefreshModule && name != convMotionCoreModule && name != convDateSeparatorModule && name != sessionControlsModule && name != recoveryBannerModule && name != frontendRecoveryModule && name != "companion-remote-toggle.mjs" {
+		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != globalDockingModule && name != bundleBadgeModule && name != tierPinsModule && name != modelPickerModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != routerStackModule && name != authRefreshModule && name != workflowModeBannerModule && name != workflowModeUIModule && name != convMotionCoreModule && name != convDateSeparatorModule && name != sessionControlsModule && name != recoveryBannerModule && name != frontendRecoveryModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -922,6 +975,10 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if mpErr != nil {
 		return nil, mpErr
 	}
+	workflowModeUIJS, wmUIErr := readWithWordNavFor(snap, read)(workflowModeUIModule)
+	if wmUIErr != nil {
+		return nil, wmUIErr
+	}
 	companionLauncherJS, clErr := readWithWordNavFor(snap, read)(companionLauncherModule)
 	if clErr != nil {
 		return nil, clErr
@@ -960,11 +1017,11 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	}
 	wbFormParts := make([]scriptPart, len(wbFormFrags))
 	for i, frag := range wbFormFrags {
-		wbFormParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated}
+		wbFormParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated, wb: true}
 	}
 	wbViewerParts := make([]scriptPart, len(wbViewerFrags))
 	for i, frag := range wbViewerFrags {
-		wbViewerParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated}
+		wbViewerParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated, wb: true}
 	}
 	captureScript := get("dashboard-frontend-capture.js")
 	for _, name := range []string{recoveryBannerModule, frontendRecoveryModule} {
@@ -1049,7 +1106,7 @@ window.WsRecoveryDump = { run: function () {
 			HarnessInstructionsFile: settingsHarnessInstructionsName,
 			ExtChatFile:             extChatName,
 			SettingsCSS:             template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-harness-instructions.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-adapters.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance-shader-dev.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css")),
-			SettingsScript:          template.JS(dashboardJoinedScript(get, map[string]string{bundleBadgeModule: string(badgeJS), tierPinsModule: string(tierPinsJS), modelPickerModule: string(modelPickerJS), harnessBinaryPickerModule: harnessBinaryPickerScript, "dashboard-settings-extras.js": optional("dashboard-settings-extras.js")}, dashboardSettingsScriptFiles, "\n;\n")),
+			SettingsScript:          template.JS(dashboardJoinedScript(get, map[string]string{workflowModeUIModule: string(workflowModeUIJS), bundleBadgeModule: string(badgeJS), tierPinsModule: string(tierPinsJS), modelPickerModule: string(modelPickerJS), harnessBinaryPickerModule: harnessBinaryPickerScript, "dashboard-settings-extras.js": optional("dashboard-settings-extras.js")}, dashboardSettingsScriptFiles, "\n;\n")),
 			SettingsCatalog:         template.JS(get("dashboard-settings-catalog.json")),
 			OverviewScript:          template.JS(overviewJoined),
 			CardsScript:             template.JS(cardsJoined),
@@ -1085,17 +1142,16 @@ window.WsRecoveryDump = { run: function () {
 	}
 	a.buildFrameFiles()
 	a.data.ID = assetID(a.data, source)
-	a.tmpls = map[string]*template.Template{}
-	for _, l := range wsi18n.Languages() {
-		// The file's template is "dashboard.tmpl" under the root
-		// "dashboard", as ParseFS names it.
-		t := template.New("dashboard").Funcs(pageFuncs(l.Code, icons))
-		if _, err := t.New("dashboard.tmpl").Parse(source); err != nil {
-			return nil, err
-		}
-		a.tmpls[l.Code] = t
+	// Only the default locale parses eagerly, so a broken dashboard
+	// template still fails the build; other locales parse lazily in
+	// templateFor from the retained source and icons.
+	tmpl, err := parseDashboardTemplate(wsi18n.Default, source, icons)
+	if err != nil {
+		return nil, err
 	}
-	a.tmpl = a.tmpls[wsi18n.Default]
+	a.tmpl = tmpl
+	a.tmplSource = source
+	a.tmplIcons = icons
 	return a, nil
 }
 
@@ -1111,24 +1167,23 @@ func dashboardTemplateSource(get func(string) string) string {
 // agree whatever language each was rendered in. With dev assets on it follows
 // the files read for the build, so a page and the stream it opens disagree
 // only while a file changed in between, and the reload converges.
+//
+// The bytes stream straight into the hash in the order the old materializing
+// payload built them (JSON, source, then each language's script), so the
+// identity is unchanged while no combined copy is retained. Marshal, not an
+// Encoder: Encode would append a newline the payload never had.
 func assetID(data pageAssetsData, source string) string {
-	return hashDashboardAssetIDPayload(dashboardAssetIDPayload(data, source))
-}
-
-func dashboardAssetIDPayload(data pageAssetsData, source string) []byte {
 	// InlineScript is derived from Script, and ScriptSourceMap carries the
 	// hash of its exact normalized bytes. Avoid encoding that large copy twice.
 	data.InlineScript = ""
 	raw, _ := json.Marshal(data)
-	raw = append(raw, source...)
+	h := sha256.New()
+	_, _ = h.Write(raw)
+	_, _ = io.WriteString(h, source)
 	for _, l := range wsi18n.Languages() {
-		raw = append(raw, wsi18n.Script(l.Code)...)
+		_, _ = io.WriteString(h, string(wsi18n.Script(l.Code)))
 	}
-	return raw
-}
-
-func hashDashboardAssetIDPayload(payload []byte) string {
-	sum := sha256.Sum256(payload)
+	sum := h.Sum(nil)
 	return hex.EncodeToString(sum[:8])
 }
 

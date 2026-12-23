@@ -579,14 +579,14 @@
     "inputSchema": {
       "properties": {
         "args": {
-          "description": "Arguments after argv0, passed literally.",
+          "description": "Arguments after argv0.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "cmd": {
-          "description": "Executable argv0 to run; not a shell command line.",
+          "description": "Executable argv0; not a shell line.",
           "type": "string"
         },
         "env": {
@@ -601,11 +601,11 @@
           "type": "string"
         },
         "stdin": {
-          "description": "Text stdin for the process.",
+          "description": "Text stdin.",
           "type": "string"
         },
         "working_dir": {
-          "description": "Command working directory. Defaults to the resolved ws worktree root; relative paths resolve beneath that root.",
+          "description": "Command working directory. Defaults to the resolved ws worktree root; when cwd differs, omitted or relative values are refused (supply absolute). Must resolve inside that root; grants do not admit external directories.",
           "type": "string"
         }
       },
@@ -634,7 +634,7 @@
           "type": "string"
         },
         "cwd": {
-          "description": "Working dir; root default.",
+          "description": "Local default root. Split needs absolute. External needs read grant.",
           "type": "string"
         },
         "env": {
@@ -645,7 +645,7 @@
           "type": "object"
         },
         "lane": {
-          "description": "Remote lane; default \"default\"; profile required.",
+          "description": "Remote lane; profile required.",
           "type": "string"
         },
         "max_bytes": {
@@ -653,7 +653,7 @@
           "type": "integer"
         },
         "profile": {
-          "description": "SSH profile; local omit.",
+          "description": "SSH profile.",
           "type": "string"
         },
         "session_key": {
@@ -673,11 +673,11 @@
           "type": "boolean"
         },
         "timeout_sec": {
-          "description": "Job deadline seconds, 0 disables.",
+          "description": "Deadline; 0 disables.",
           "type": "integer"
         },
         "working_dir": {
-          "description": "Legacy working dir.",
+          "description": "Legacy alias.",
           "type": "string"
         }
       },
@@ -689,7 +689,7 @@
     "name": "exec.shell"
   },
   {
-    "description": "Run exe and args (default for light commands and thin remote waits like ssh). Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Local/offloaded heavy builds or tests: exec.locked. Async completion wakes you; end your turn without polling.",
+    "description": "Run exe and args (default for light/thin ssh waits). Optional profile: unlocked/no-sync remote inspection (relative cwd: remote workspace) with CPU breaker; write authority required. Local/offloaded heavy builds/tests: exec.locked. Async completion wakes you; end your turn without polling.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -704,7 +704,7 @@
           "type": "boolean"
         },
         "cwd": {
-          "description": "Working dir; default root.",
+          "description": "Local default root. Split needs absolute. External local cwd needs read/write grant.",
           "type": "string"
         },
         "env": {
@@ -743,7 +743,7 @@
           "type": "boolean"
         },
         "timeout_sec": {
-          "description": "Job deadline seconds, 0 disables (no inheritance).",
+          "description": "Deadline seconds; 0 disables (no inheritance).",
           "type": "integer"
         }
       },
@@ -1000,7 +1000,7 @@
           "type": "integer"
         },
         "path": {
-          "description": "The file to read. A relative path resolves beneath the session's worktree root; an absolute path is read as given.",
+          "description": "File to read. Relative path: beneath the session's worktree root, unless cwd differs (refused; retry absolute).",
           "type": "string"
         },
         "session_key": {
@@ -1017,7 +1017,7 @@
     "name": "fs.read"
   },
   {
-    "description": "Skip binaries and .git. Direct text defaults to 100 matches (max 1000) within 4 KiB. Git ignore rules apply by default. Scan caps can truncate JSON without next_offset. Narrow path/glob or use git.search when listed. See ws/doc for limits.",
+    "description": "Skip binaries and .git. Direct text defaults to 100 matches (max 1000) in 4 KiB. Git ignore rules apply. Scan caps may truncate JSON without next_offset. Narrow path/glob or use git.search if listed. See ws/doc for limits.",
     "inputSchema": {
       "properties": {
         "after": {
@@ -1042,7 +1042,7 @@
           "type": "string"
         },
         "glob": {
-          "description": "Without / match basenames, with / match from the search root. Supports **, {a,b}, commas, !exclusions.",
+          "description": "Without /: basenames; with /: from search root. Supports **, {a,b}, commas, !exclusions.",
           "type": "string"
         },
         "limit": {
@@ -1065,7 +1065,7 @@
           "type": "integer"
         },
         "path": {
-          "description": "File/directory; absolute or session-root-relative.",
+          "description": "Path; absolute or root-relative unless split (refused; retry absolute).",
           "type": "string"
         },
         "pattern": {
@@ -1110,7 +1110,7 @@
           "type": "integer"
         },
         "path": {
-          "description": "Base directory; defaults to the session root. Relative paths resolve beneath that root; absolute paths are used as given. Rig Studio confines this directory to its pack root.",
+          "description": "Base directory defaults to the session root. When cwd differs, supply an absolute path. Rig Studio confines reads to its pack root.",
           "type": "string"
         },
         "pattern": {
@@ -1151,7 +1151,7 @@
           "type": "string"
         },
         "path": {
-          "description": "The directory to list. A relative path resolves beneath the session's worktree root; an absolute path is read as given.",
+          "description": "Directory to list. Relative path: beneath the session's worktree root, unless cwd differs (refused; retry absolute).",
           "type": "string"
         },
         "session_key": {
@@ -1210,7 +1210,7 @@
           "type": "string"
         },
         "path": {
-          "description": "File to edit, absolute or relative to your working directory.",
+          "description": "Use an absolute path when cwd differs from the session root; otherwise relative paths use cwd. Outside writes need a write-path grant; a read grant never permits writes.",
           "type": "string"
         }
       },
@@ -1243,7 +1243,7 @@
           "type": "string"
         },
         "path": {
-          "description": "File to write, absolute or relative to your working directory.",
+          "description": "Use an absolute path when cwd differs from the session root; otherwise relative paths use cwd. Outside writes need a write-path grant; a read grant never permits writes.",
           "type": "string"
         }
       },
@@ -2078,6 +2078,10 @@
           "description": "\"json\" for structured output.",
           "type": "string"
         },
+        "include_merges": {
+          "description": "Include merges (false with paths).",
+          "type": "boolean"
+        },
         "kinds": {
           "description": "commit, ticket (both by default).",
           "items": {
@@ -2093,7 +2097,6 @@
           "type": "integer"
         },
         "order": {
-          "description": "Defaults to relevance with query, else time. Time is author date desc, committer sec desc, pointer asc.",
           "enum": [
             "relevance",
             "time"
@@ -2935,7 +2938,7 @@
     "name": "whiteboard.query"
   },
   {
-    "description": "Opted-in hosted leads only. Delegate board changes to a persistent executor. You own facts and topic routing; busy requests fail without queuing. Match by request_id and intent key. Optional report (max 4096 B) and board_index (max 15 topics / 4096 B) follow terminal results; check report for issues on noop. Inspect errors and committed IDs before retrying partial work.",
+    "description": "Opted-in hosted leads only. Delegate board changes to a persistent executor. You own facts and topic routing; busy requests fail without queuing unless replace_executor is used for recovery. Match by request_id and intent key. Optional report/board_index follow terminal results; check report on noop. Inspect errors and committed IDs before retrying partial work.",
     "inputSchema": {
       "properties": {
         "async": {
@@ -2950,6 +2953,11 @@
         "intents": {
           "description": "Map 1 to 32 unique [A-Za-z0-9_-]{1,48} keys to nonblank English instructions: one topic brief or one item/action per key. Maximum 24 KiB of encoded JSON.",
           "type": "object"
+        },
+        "replace_executor": {
+          "default": false,
+          "description": "Only for a stuck or poisoned executor. Replace even an idle executor. Interrupt active work first, stop it after 10s if needed and fail with retryable: true if still busy at 15s.",
+          "type": "boolean"
         },
         "session_key": {
           "description": "Your ws session key.",
@@ -6317,7 +6325,7 @@
     "inputSchema": {
       "properties": {
         "authority": {
-          "description": "Lead or forwarding worker only. At most your level.",
+          "description": "Lead or forwarding worker only; capped at yours.",
           "enum": [
             "read-only",
             "workdir-write",
@@ -6326,7 +6334,7 @@
           "type": "string"
         },
         "cwd": {
-          "description": "Absolute or relative to the session's root (default). Excludes worktree.",
+          "description": "Absolute or relative to the session's root (default); root/key unchanged. Excludes worktree.",
           "type": "string"
         },
         "format": {
@@ -6334,11 +6342,11 @@
           "type": "string"
         },
         "label": {
-          "description": "Display label in workflow.lang or prompt line.",
+          "description": "Display label (workflow.lang).",
           "type": "string"
         },
         "prompt": {
-          "description": "Child's first message.",
+          "description": "First message.",
           "type": "string"
         },
         "session_key": {
@@ -6350,15 +6358,15 @@
           "type": "string"
         },
         "system_prompt_path": {
-          "description": "Append file (absolute or relative to session root). Excludes system_prompt.",
+          "description": "Append file (absolute or relative to the session's root). Excludes system_prompt.",
           "type": "string"
         },
         "tier": {
-          "description": "See agent.tiers for role:size, bundles, \u003charness\u003e.\u003csize\u003e or @lead.\u003csize\u003e. Bare sizes may fail.",
+          "description": "agent.tiers: role:size/bundles/\u003charness\u003e.\u003csize\u003e/@lead.\u003csize\u003e. Bare may fail.",
           "type": "string"
         },
         "worktree": {
-          "description": "Acquired worktree as cwd/root with child key. Root-relative. Excludes cwd.",
+          "description": "Worktree as cwd/root with child key; relative to the session's root. Excludes cwd.",
           "type": "string"
         }
       },
@@ -6386,7 +6394,7 @@
           "type": "string"
         },
         "cwd": {
-          "description": "Working directory, absolute or relative to the session's root. Excludes worktree.",
+          "description": "Working directory, absolute or relative to the session's root (default). Native cwd only; root/key unchanged. Split cwd: relative fs.* and omitted/relative local exec.* (incl. hold) refused; retry absolute. Excludes worktree.",
           "type": "string"
         },
         "format": {
@@ -6394,7 +6402,7 @@
           "type": "string"
         },
         "label": {
-          "description": "Display label in workflow.lang or prompt line.",
+          "description": "Display label (workflow.lang).",
           "type": "string"
         },
         "playbook": {
@@ -6402,7 +6410,7 @@
           "type": "string"
         },
         "prompt": {
-          "description": "Child's first message.",
+          "description": "First message.",
           "type": "string"
         },
         "session_key": {
@@ -6410,7 +6418,7 @@
           "type": "string"
         },
         "worktree": {
-          "description": "Acquired worktree as cwd+root, absolute or relative to the session's root. Excludes cwd.",
+          "description": "Acquired worktree as cwd+root, absolute or relative to the session's root; root/key rebind to it. Excludes cwd.",
           "type": "string"
         }
       },
@@ -6577,7 +6585,7 @@
           "type": "array"
         },
         "extra_paths": {
-          "description": "Absolute existing paths with read or write access.",
+          "description": "Absolute existing paths; read admits external exec cwd, write required for fs.write/edit.",
           "items": {
             "properties": {
               "access": {

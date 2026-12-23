@@ -74,19 +74,29 @@ func (v *view) threadPaths(th Thread) []string {
 // maxQuotesPerThread: the first records in display (date desc) order, or under
 // order "relevance" the highest-scored ones, displayed date desc. Hidden
 // records still belong to the page (visited; reported via the total).
+//
+// Merge demotion is presentation-only and applies before quote selection:
+// non-merge records gain priority for the compact quote cap. Thread.Records
+// from groupThreads or a byte-bounded regroup is already partitioned, but
+// the relevance branch re-sorts its own copy, so priority is re-applied
+// there after relevance ranking and again after the display time sort.
+// Hand-built (unpartitioned) threads get the same priority. Partitioning
+// works on copies and never disturbs seq/rank indexes of the source thread.
 func (v *view) shownRecords(th Thread) ([]Record, int) {
 	total := len(th.Records)
 	if v.full || total <= maxQuotesPerThread {
-		return th.Records, total
+		return partitionMergeRecords(th.Records), total
 	}
 	if v.order != "relevance" {
-		return th.Records[:maxQuotesPerThread], total
+		partitioned := partitionMergeRecords(th.Records)
+		return partitioned[:maxQuotesPerThread], total
 	}
 	top := append([]Record(nil), th.Records...)
 	sortRecords(top, "relevance")
+	top = partitionMergeRecords(top)
 	top = top[:maxQuotesPerThread]
 	sortRecords(top, "time")
-	return top, total
+	return partitionMergeRecords(top), total
 }
 
 // FormatText renders text output in the Result's detail mode. Compact caps
@@ -554,7 +564,9 @@ func (b *unitBounder) build(keep int) Result {
 		if len(kept) == 0 {
 			continue
 		}
-		th.Records = kept
+		// Regrouping a retained byte prefix re-applies the presentation
+		// partition (records keep their seq, so cursor metadata is unchanged).
+		th.Records = partitionMergeRecords(kept)
 		out.Threads = append(out.Threads, th)
 	}
 	return out
@@ -574,7 +586,7 @@ func (b unitBounder) floorSummary(emitted int, note string) Result {
 	notes := b.res.Omitted
 	b.res.Omitted = nil
 	for _, n := range notes {
-		if strings.HasSuffix(n, pastLimitSuffix) {
+		if strings.HasSuffix(n, pastLimitSuffix) || isMergeExcludedNote(n) {
 			b.res.Omitted = append(b.res.Omitted, n)
 		}
 	}

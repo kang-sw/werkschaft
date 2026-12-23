@@ -5,7 +5,7 @@ const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [login, shots] = process.argv.slice(2);
 const origin = new URL(login).origin;
-const { stubRoutes, homeFrame, toc, settle } = require('./onboarding-browser-helpers.cjs')(origin, shots);
+const { stubRoutes, homeFrame, toc, settle, applyDefaultTimeouts } = require('./onboarding-browser-helpers.cjs')(origin, shots);
 
 (async () => {
   if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -18,6 +18,7 @@ const { stubRoutes, homeFrame, toc, settle } = require('./onboarding-browser-hel
       await context.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: origin }]);
       await stubRoutes(context);
       const page = await context.newPage();
+      applyDefaultTimeouts(page);
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
       if (!authCookies) {

@@ -33,6 +33,10 @@ func TestDashboardOutsideLinkTraversalMatchesAggregateOrder(t *testing.T) {
 		fmt.Fprintf(&commands, `<wb:topic name="closed-%d"><wb:body>[body](%s/closed-%d.md)</wb:body><wb:log>[log](%s/log-%d.md)</wb:log><wb:close result="done"/></wb:topic>`, i, away, i, away, i)
 	}
 	f.update(t, commands.String())
+	// A real waiter: the shown "live" topic waits on the oldest closed
+	// topic, which the default window defers, so the synthesized closed
+	// pass must carry the same non-empty Waiters/Anchors as the rebuild.
+	f.update(t, `<wb:topic name="live"><wb:state value="waiting" on="topic:closed-0"/></wb:topic>`)
 	got, ok := src.ReadOutsideLinks(reg)
 	if !ok {
 		t.Fatal("missing session")
@@ -47,6 +51,55 @@ func TestDashboardOutsideLinkTraversalMatchesAggregateOrder(t *testing.T) {
 	in.FileActions, in.OutsideImage = wsdashboard.RecordOutsideLinks(in.FileActions, in.OutsideImage, func(abs string) { want = append(want, abs) })
 	if _, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(record.Whiteboard, in)); err != nil {
 		t.Fatal(err)
+	}
+	// Waiting-fixture parity: the deferred closed topic carries the
+	// waiter's Anchor, and the synthesized closed view matches the
+	// rebuilt closed window on Anchor/Waiters/Dependencies and counters.
+	plainIn := in
+	plainIn.FileActions, plainIn.OutsideImage = nil, nil
+	defaultView := wswhiteboard.BuildView(record.Whiteboard, plainIn)
+	plainIn.Closed = &wswhiteboard.ClosedWindow{From: wswhiteboard.ClosedCap, N: len(record.Whiteboard.ClosedTopics)}
+	rebuiltView := wswhiteboard.BuildView(record.Whiteboard, plainIn)
+	synth := closedOutsideLinkView(defaultView)
+	if synth.ClosedNext != rebuiltView.ClosedNext || synth.ClosedMore != rebuiltView.ClosedMore {
+		t.Fatalf("closed counters differ: synth next=%d more=%d, rebuilt next=%d more=%d",
+			synth.ClosedNext, synth.ClosedMore, rebuiltView.ClosedNext, rebuiltView.ClosedMore)
+	}
+	rebuiltByName := map[string]wswhiteboard.TopicView{}
+	for _, topic := range rebuiltView.Topics {
+		rebuiltByName[topic.Name] = topic
+	}
+	waiterSeen := false
+	for _, topic := range synth.Topics {
+		rebuilt, ok := rebuiltByName[topic.Name]
+		if !ok {
+			t.Fatalf("synthesized topic %q missing from the rebuilt closed window", topic.Name)
+		}
+		if topic.Anchor != rebuilt.Anchor || !reflect.DeepEqual(topic.Waiters, rebuilt.Waiters) || !reflect.DeepEqual(topic.Dependencies, rebuilt.Dependencies) {
+			t.Fatalf("synthesized topic %q anchor/waiters differ from rebuilt:\ngot  anchor=%q waiters=%+v deps=%+v\nwant anchor=%q waiters=%+v deps=%+v",
+				topic.Name, topic.Anchor, topic.Waiters, topic.Dependencies, rebuilt.Anchor, rebuilt.Waiters, rebuilt.Dependencies)
+		}
+		for _, waiter := range topic.Waiters {
+			if waiter.Anchor != "" {
+				waiterSeen = true
+			}
+		}
+	}
+	if !waiterSeen {
+		t.Fatal("waiting fixture produced no non-empty Waiters anchor on a deferred closed topic")
+	}
+	liveDeps := false
+	for _, topic := range defaultView.Topics {
+		if topic.Name == "live" {
+			for _, dep := range topic.Dependencies {
+				if dep.Topic == "closed-0" {
+					liveDeps = true
+				}
+			}
+		}
+	}
+	if !liveDeps {
+		t.Fatal("live topicDependencies do not name the deferred closed-0")
 	}
 	in.Closed = &wswhiteboard.ClosedWindow{From: wswhiteboard.ClosedCap, N: len(record.Whiteboard.ClosedTopics)}
 	if _, err := wswhiteboard.RenderClosedTopics(wswhiteboard.BuildView(record.Whiteboard, in)); err != nil {

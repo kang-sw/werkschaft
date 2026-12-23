@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -112,6 +113,11 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 	if pc == nil {
 		return
 	}
+	// A persisted apply intent rides whichever stage the mirror
+	// reached, so a restart resurrects the accepted target instead of
+	// an ordinary compaction. The intent is the durable carrier; the
+	// mirror stage only selects how dispatch resumes.
+	intent := workflowModeIntentOf(c.rec)
 	if pc.Stage == compactStageRetired {
 		// The old holder is gone; rotate processless on the next kick.
 		c.compactPending = &compactRequest{
@@ -122,13 +128,24 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 			rotate:      true,
 			triggerPath: retiredSummaryTriggerPath,
 			hint:        pc.Hint,
+			// The retired-summary routes (loading, budgets) key off this
+			// flag, so the workflow trigger below never loses them.
+			retiredSummary: true,
+		}
+		if intent != nil {
+			c.compactPending.workflowModeTarget = intent.Target
+			// A workflow apply keeps its own trigger across the restore:
+			// the audit cut must name the accepted rotation, not the
+			// restart that happened to reclaim it.
+			c.compactPending.triggerPath = workflowModeApplyTriggerPath
+			c.compactPending.resume = false
 		}
 		if pc.Origin != "" {
 			c.compactOrigin = pc.Origin
 		}
 		return
 	}
-	if pc.Stage == compactStageQueued && (!c.rec.Lead || c.compactCutResume || !c.r.durableProcess(c.rec.Backend)) {
+	if pc.Stage == compactStageQueued && (!c.rec.Lead || c.compactCutResume || !c.r.durableProcess(c.rec.Backend) || intent != nil) {
 		triggerPath := "manual"
 		if pc.Origin == wslive.TriggerAuto {
 			triggerPath = "auto_hard_cap"
@@ -139,6 +156,16 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 			auto:        pc.Origin == wslive.TriggerAuto,
 			triggerPath: triggerPath,
 			hint:        pc.Hint,
+		}
+		if intent != nil {
+			// The durable mirror stores no rotation flags of its own;
+			// the intent supplies them so a queued apply stays a
+			// forced rotation after a restart on either backend kind.
+			c.compactPending.workflowModeTarget = intent.Target
+			c.compactPending.forceRotate = true
+			c.compactPending.rotate = true
+			c.compactPending.resume = false
+			c.compactPending.triggerPath = workflowModeApplyTriggerPath
 		}
 		if pc.Origin != "" {
 			c.compactOrigin = pc.Origin
@@ -190,6 +217,14 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 	c.compactResumeInternal = pc.Resume && pc.ResumeInternal
 	if pc.Origin != "" {
 		c.compactOrigin = pc.Origin
+	}
+	if intent != nil && pc.Stage == compactStageCompleted {
+		// The checkpoint already landed before the restart; only the
+		// rotation onto the accepted mode is still owed. Dispatch
+		// decides between reusing the note above and summarizing
+		// afresh. The note stays for the next genuine input.
+		c.compactResume, c.compactResumeInternal = false, false
+		c.compactPending = newWorkflowModeApplyRequest(intent.Target, workflowModeApplyTriggerPath)
 	}
 }
 
@@ -319,13 +354,27 @@ func (c *conv) persistPendingCompactionHint(hint string) {
 }
 
 type compactRequest struct {
-	selfQueued          bool
-	resume              bool
-	internal            bool
-	auto                bool
-	crossing            bool
-	forceRotate         bool
-	promptRefresh       bool
+	selfQueued    bool
+	resume        bool
+	internal      bool
+	auto          bool
+	crossing      bool
+	forceRotate   bool
+	promptRefresh bool
+	// workflowModeTarget is the accepted forced-rotation apply target
+	// this request carries, empty for every ordinary compaction. It
+	// rides the request (and its pooled copy) so each start or restart
+	// the rotation performs can arm the same target.
+	workflowModeTarget wsflowmode.ModeID
+	// workflowDurableRestart marks a durable apply whose checkpoint
+	// has landed: dispatching it restarts the process on its existing
+	// session instead of compacting again.
+	workflowDurableRestart bool
+	// retiredSummary marks a request reconstructed from a retired-holder
+	// handoff. It keeps the retired summary routes (summary loading and
+	// the restart budgets) available even when the request's trigger is
+	// the workflow-mode apply that now owns the rotation.
+	retiredSummary      bool
 	nativeReconcile     bool
 	reconcileOwnsResume bool
 	triggerPath         string
@@ -1316,6 +1365,67 @@ func (c *conv) compactIdle() bool {
 			}
 			c.compactPending = req
 		}
+		if req.workflowModeTarget != "" && c.r.durableProcess(c.rec.Backend) {
+			// A durable apply checkpoints first, then restarts the
+			// process on its existing session so the fresh instructions
+			// install without discarding the backend session. Both
+			// arms below run before the transition admission this
+			// dispatch would otherwise take, because the restart's own
+			// start acquires that admission itself.
+			if body, reusable := c.workflowModeReusableNote(c.record()); reusable {
+				// The completed note is the checkpoint: reuse it without
+				// invoking a summarizer again. Install it as a fresh lazy
+				// compaction restore (marker when a bundle provider
+				// exists, bare stripped prose otherwise) and repair the
+				// mirror to match, so a restart before the first send
+				// restores the same form instead of the stale manual.
+				stripped := c.workflowModeReusableNoteBody(c.record(), body)
+				c.compactNoteStatic = ""
+				c.pendingCompactionBytes, c.deliveredCompactionBytes = 0, 0
+				c.compactNote = c.compactionRestoreNote(stripped)
+				hasBundle := c.r != nil && c.r.opts.RestoreBundle != nil
+				_ = c.update(func(rec *Record) {
+					if rec.PendingCompaction != nil {
+						rec.PendingCompaction.Note = stripped
+						rec.PendingCompaction.RestoreBundle = hasBundle
+					}
+				})
+				c.compactResume, c.compactResumeInternal = false, false
+				c.compactPending = nil
+				if err := c.restartForWorkflowMode(req); err != nil {
+					req.err = err
+					c.setStatus(func() { c.lastErr = "workflow mode apply: " + err.Error() })
+				}
+				return false
+			}
+			if req.workflowDurableRestart {
+				c.compactPending = nil
+				if err := c.restartForWorkflowMode(req); err != nil {
+					req.err = err
+					c.setStatus(func() { c.lastErr = "workflow mode apply: " + err.Error() })
+				}
+				return false
+			}
+			if c.proc == nil {
+				// A recovered queued apply has no process yet: start one on
+				// the recorded session (under the still-applied mode) so the
+				// checkpoint runs on that session before the restart that
+				// installs the accepted mode. Restarting straight from here
+				// would skip the checkpoint the mirror promises.
+				if err := c.startProcess(); err != nil {
+					c.setStatus(func() { c.lastErr = "workflow mode apply: " + err.Error() })
+					return true
+				}
+				if req.retiredSummary {
+					// The start replaced the holderless state the retired
+					// route keyed on; load the summary routes explicitly.
+					c.loadCompactionSummary(compactionConfigGen.Load())
+				}
+			}
+			// Otherwise fall through: the dispatch below runs the
+			// ordinary durable compaction, and its completion queues
+			// the restart arm above.
+		}
 		if c.r.durableProcess(c.rec.Backend) {
 			release, err := c.r.admitDurableTransition()
 			if err != nil {
@@ -1332,7 +1442,7 @@ func (c *conv) compactIdle() bool {
 			c.setStatus(func() { c.lastErr = "compaction requires a running harness" })
 			return false
 		}
-		if c.proc == nil && req.triggerPath == retiredSummaryTriggerPath {
+		if c.proc == nil && (req.triggerPath == retiredSummaryTriggerPath || req.retiredSummary) {
 			// A restart-restored retired handoff rotates processless: no start
 			// loaded the summary routes, so resolve them before folding.
 			c.loadCompactionSummary(compactionConfigGen.Load())
@@ -1390,6 +1500,7 @@ func (c *conv) compactIdle() bool {
 			}
 			if checkout, ok := releasedInput(err); ok {
 				req.err = err
+				c.failWorkflowModeApply(req)
 				c.compactOrigin = ""
 				c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 				c.holdFailedCompaction()
@@ -1399,6 +1510,7 @@ func (c *conv) compactIdle() bool {
 			}
 			if err != nil {
 				req.err = err
+				c.failWorkflowModeApply(req)
 				c.compactCommand = false
 				c.stopCompactWatchdog()
 				if c.compacting {
@@ -1452,6 +1564,7 @@ func (c *conv) compactIdle() bool {
 		})
 		if checkout, ok := releasedInput(err); ok {
 			req.err = err
+			c.failWorkflowModeApply(req)
 			c.compactOrigin = ""
 			c.compactCommand, c.compactResume, c.compactResumeInternal = false, false, false
 			c.holdFailedCompaction()
@@ -1465,6 +1578,7 @@ func (c *conv) compactIdle() bool {
 			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: err.Error()})
 			req.err = err
+			c.failWorkflowModeApply(req)
 			c.clearDroppedPendingCompaction()
 			c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
 			return false
@@ -1485,6 +1599,12 @@ func (c *conv) compactIdle() bool {
 postCompact:
 	if c.compactResume && c.compactNote != "" {
 		if c.proc == nil && c.rec.PendingCompaction != nil {
+			if intent := workflowModeIntentOf(c.rec); intent != nil {
+				// The checkpoint already landed; this continuation
+				// start may stamp directly on success.
+				c.beginWorkflowModeStart(intent.Target, false)
+				defer c.endWorkflowModeStart()
+			}
 			if err := c.startProcess(); err != nil {
 				if c.deferCompactRotation(&compactRequest{resume: c.compactResume}, err) {
 					return true
@@ -1587,7 +1707,20 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 	}
 	var summary *wscompact.LeadSummary
 	var priorProseSummary *wscompact.LeadSummary
+	// reusedNote is a completed checkpoint's actual note body, stripped of
+	// the stale instructions that rode it. The rotation delivers it as-is
+	// instead of rebuilding a note from the prior summary.
+	var reusedNote string
 	autoFallback := false
+	if req.workflowModeTarget != "" {
+		if body, reusable := c.workflowModeReusableNote(rec); reusable {
+			// A completed, unconsumed checkpoint already summarizes
+			// this exact ring state; reuse its prose instead of
+			// invoking a summarizer for the rotation.
+			hasDelta = false
+			reusedNote = c.workflowModeReusableNoteBody(rec, body)
+		}
+	}
 	switch {
 	case req.lead != nil:
 		var base *wscompact.LeadDraft
@@ -1624,6 +1757,7 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		summary: summary, autoFallback: autoFallback,
 		state:                c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt),
 		carryoverUnavailable: wscompact.HasCarryoverUnavailableNote(priorSummary),
+		reusedNote:           reusedNote,
 	}
 	// Board settings and executor route changes use the local checkpoint.
 	// Executor admission runs before async return or the inline wait timer,
@@ -1636,7 +1770,20 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 	return c.finishExternalSessionRotation(req, trigger, in)
 }
 
-func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string, in externalRotationInput) (bool, error) {
+func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string, in externalRotationInput) (rotated bool, err error) {
+	defer func() {
+		if err != nil || !rotated {
+			// A rotation that did not complete is terminal here: the
+			// staged stamp rolls back for every external rotation (it must
+			// never linger as a sticky kick gate), and a workflow apply's
+			// intent clears, leaving the previous applied mode authoritative
+			// and the mismatch visible for a fresh apply.
+			c.rollbackWorkflowModeStamp()
+			if req.workflowModeTarget != "" {
+				c.failWorkflowModeApply(req)
+			}
+		}
+	}()
 	rec, rp := in.rec, in.rp
 	initialPrompt, latestInstruction := in.initialPrompt, in.latestInstruction
 	checkpoint, prose, effectivePaths := buildRotationCheckpoint(in, req.lead == nil, c.compactTurnRotations+1, c.r.opts.RestoreBundle != nil)
@@ -1714,6 +1861,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		}
 
 		noteBefore := c.compactNote
+		staticBefore := c.compactNoteStatic
 		var switchState *harnessSwitchState
 		if req.target != nil {
 			switchState = c.beginHarnessSwitch(req.target)
@@ -1751,12 +1899,23 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 				clearPendingAccountSlotIfApplied(&fresh, pendingSlot)
 			}
 		}
-		if err := c.startOnSlot(fresh, rp.Definition, admitted); err != nil {
+		// Every external rotation defers its start's workflow stamp until
+		// the audit checkpoint and the settlement write below succeed:
+		// the previous applied stamp (and its projection) stays
+		// authoritative in between, so a checkpoint or transfer failure
+		// cannot leave the new mode stamped on a retired replacement.
+		// An empty target captures the effective mode fresh for the
+		// cleared-session rotation record as before; only publication
+		// waits. The workflow-apply path passes its accepted target.
+		c.beginWorkflowModeStart(req.workflowModeTarget, true)
+		startErr := c.startOnSlot(fresh, rp.Definition, admitted)
+		c.endWorkflowModeStart()
+		if startErr != nil {
 			if req.target != nil {
 				c.r.revokeToken(rec.ReplyID)
 			}
 			c.rollbackHarnessSwitch(switchState, noteBefore)
-			return fmt.Errorf("start fresh session: %w", err)
+			return fmt.Errorf("start fresh session: %w", startErr)
 		}
 
 		if c.compactCutAttributor() != nil && c.compactCutResume && c.rec.Parent != nil && c.rec.TurnOpen {
@@ -1787,16 +1946,98 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		}
 
 		c.compactRotated = true
-		c.queueRestore(RestoreCompaction)
-		c.appendRestoreInstructions()
-		c.compactRotated = false
-		if strings.TrimSpace(c.compactNote) != "" {
-			c.compactNote += "\n\n" + checkpoint
+		if in.reusedNote != "" {
+			// A completed checkpoint is the rotation's checkpoint: deliver
+			// its actual body (stale instructions already stripped) instead
+			// of replacing it with a fresh restore marker plus a checkpoint
+			// rebuilt from the prior summary. The audit cut above still
+			// records the rebuilt checkpoint from in.summary.
+			c.compactNoteStatic = ""
+			c.pendingCompactionBytes, c.deliveredCompactionBytes = 0, 0
+			// Install a fresh lazy restore marker (when a bundle
+			// provider exists): without it the reused body would
+			// bypass renderPendingNote's fresh-bundle resolution
+			// entirely and PendingCompaction.RestoreBundle would
+			// persist false. No provider keeps the bare-body
+			// fallback.
+			c.compactNote = c.compactionRestoreNote(in.reusedNote)
 		} else {
-			c.compactNote = checkpoint
+			c.queueRestore(RestoreCompaction)
+			c.appendRestoreInstructions()
+		}
+		c.compactRotated = false
+		if in.reusedNote == "" {
+			if strings.TrimSpace(c.compactNote) != "" {
+				c.compactNote += "\n\n" + checkpoint
+			} else {
+				c.compactNote = checkpoint
+			}
 		}
 		pending := pendingCompactionFromState(c.compactNote, c.compactResume, c.compactResumeInternal, trigger)
 		pending.Stage = compactStageCompleted
+		publishedWorkflow := false
+		if req.workflowModeTarget != "" && switchState == nil {
+			// The checkpoint has committed, so the rotation may now
+			// publish: the staged stamp, the completed pending mirror
+			// and the consumed intent land in one checked record write
+			// before CompactEnd. A failed write restores the pre-
+			// rotation stamp, intent and pending note and retires the
+			// replacement process below.
+			// Publish-after-persist: c.update would expose the staged stamp
+			// (and the cleared session identity) in c.rec before the write
+			// lands, so a failed write would leave a transient applied stamp
+			// for concurrent readers even though the rollback below runs.
+			if err := c.commitRecordPublishAfterPersist(func(rec *Record) {
+				sends := rec.Sends
+				saved := clonePendingCompaction(pending)
+				saved.RotatedAfterSends = &sends
+				rec.SessionID, rec.SessionFile = "", ""
+				if pendingSlot != "" {
+					rec.AccountSlotID = storedAccountSlotID(pendingSlot)
+					clearPendingAccountSlotIfApplied(rec, pendingSlot)
+					rec.advanceAccountSlotStamp(req.slotOverrideRev)
+				} else if req.slotOverrideRev > rec.validAccountSlotRev() {
+					rec.advanceAccountSlotStamp(req.slotOverrideRev)
+				}
+				rec.PendingCompaction = saved
+				rec.rebindUnanswered()
+				c.applyStagedWorkflowModeStamp(rec)
+				rec.PendingWorkflowMode = nil
+			}); err != nil {
+				c.rollbackWorkflowModeStamp()
+				_ = c.update(func(rec *Record) {
+					rec.WorkflowModeApplied = old.WorkflowModeApplied
+					rec.WorkflowModeBinding = old.WorkflowModeBinding
+					rec.SessionID, rec.SessionFile = old.SessionID, old.SessionFile
+					rec.PendingWorkflowMode = old.PendingWorkflowMode
+					rec.PendingCompaction = clonePendingCompaction(old.PendingCompaction)
+					rec.rebindUnanswered()
+				})
+				retireErr := c.retireCompactionProcess()
+				// Retiring ended the replacement holder; restore the
+				// captured stamp (raw mode, binding, backend session)
+				// so the logical old mode survives through that
+				// still-valid session — never the retired holder
+				// identity itself.
+				c.restoreWorkflowModeStampIdentity(old)
+				// The failed rotation's note must not survive settlement:
+				// rollbackHarnessSwitch is a no-op without a harness
+				// switch (the workflow case), so restore the
+				// pre-rotation note (and its static span) explicitly.
+				c.compactNote = noteBefore
+				c.compactNoteStatic = staticBefore
+				c.rollbackHarnessSwitch(switchState, noteBefore)
+				return errors.Join(fmt.Errorf("persist workflow mode rotation: %w", err), retireErr)
+			}
+			c.rollbackWorkflowModeStamp()
+			publishedWorkflow = true
+		}
+		if publishedWorkflow {
+			// Rotation settlement: the staged stamp just published, so
+			// re-settle the projection against live config — a concurrent
+			// later edit stays a fresh mismatch.
+			c.refreshWorkflowModeState()
+		}
 		if switchState != nil {
 			// Commit the switched record before emitting CompactEnd so a WAL/disk
 			// persistence failure rolls back and emits CompactFailed instead of
@@ -1809,6 +2050,12 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 				c.rollbackHarnessSwitch(switchState, noteBefore)
 				return errors.Join(fmt.Errorf("persist switched record: %w", err), retireErr)
 			}
+			// The switch commit folds the start's staged workflow stamp
+			// into the record it persists (harness_switch.go); drop any
+			// staged remainder so it cannot linger and gate later kicks,
+			// then settle the projection against the committed stamp.
+			c.rollbackWorkflowModeStamp()
+			c.refreshWorkflowModeState()
 		}
 
 		prevPostRotationNoShrink := max(c.compactPostRotationNoShrink, c.compactNoShrink)
@@ -1838,7 +2085,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 		}
 		c.accountSlotBoundaryPending = false
 		c.slot2aVerifyPending = false
-		if switchState == nil {
+		if switchState == nil && !publishedWorkflow {
 			c.update(func(rec *Record) {
 				sends := rec.Sends
 				saved := clonePendingCompaction(pending)
@@ -1853,6 +2100,10 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 				}
 				rec.PendingCompaction = saved
 				rec.rebindUnanswered()
+				// Settlement: the audit checkpoint committed above, so the
+				// rotation start's deferred stamp folds into this same
+				// record write instead of having published at start.
+				c.applyStagedWorkflowModeStamp(rec)
 				if !rec.Lead && rec.InitialPrompt == "" && initialPrompt != "" {
 					rec.InitialPrompt = initialPrompt
 					if rec.LatestInstruction == "" && latestInstruction != "" && latestInstruction != initialPrompt {
@@ -1860,6 +2111,8 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 					}
 				}
 			})
+			c.rollbackWorkflowModeStamp()
+			c.refreshWorkflowModeState()
 			if pendingSlot != "" {
 				c.changed(false)
 				c.watched()
@@ -2126,6 +2379,15 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.compactFailHold = false
 	case wslive.CompactFailed:
 		cut := c.compactCutResume || c.frozenCut()
+		if intent := workflowModeIntentOf(c.rec); intent != nil && c.turnDaemonInternal {
+			// A daemon-dispatched compaction failed: a queued apply
+			// whose checkpoint dispatch this was terminates here
+			// instead of lingering as an orphan intent. Native
+			// auto-compaction inside an ordinary turn never carries
+			// daemon-internal provenance, so it cannot clear an intent
+			// that is merely queued behind the turn.
+			c.failWorkflowModeApply(&compactRequest{workflowModeTarget: intent.Target})
+		}
 		c.abandonStandaloneCut(ev.Text)
 		c.compacting, c.compactResume = false, false
 		c.compactResumeInternal = false
@@ -2185,6 +2447,13 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			c.queueRestore(RestoreCompaction)
 			c.appendRestoreInstructions()
 		}
+		if intent := workflowModeIntentOf(c.rec); intent != nil && !c.compactRotated && !c.replaying && c.r.durableProcess(c.rec.Backend) {
+			// The durable checkpoint landed; queue the same-session
+			// restart that installs the accepted mode. The restore
+			// note above stays pending for the next genuine input.
+			c.compactResume, c.compactResumeInternal = false, false
+			c.queueWorkflowModeDurableRestart(intent)
+		}
 		c.recordDurableCutCheckpoint()
 		if !c.compactRotated && !c.replaying && !c.r.durableProcess(c.rec.Backend) && c.authenticatedPendingAccountSlot("compact_end") != "" {
 			// Never tear down mid-turn during native auto-compaction; defer the
@@ -2198,6 +2467,14 @@ func (c *conv) compactEvent(ev wslive.Event) {
 }
 
 func (c *conv) appendRestoreInstructions() {
+	if workflowModeIntentOf(c.rec) != nil {
+		// An accepted apply installs fresh instructions at its
+		// rotation start; appending the currently applied manual here
+		// would deliver the stale mode (and its tool catalog) inside
+		// the restore note. The fresh catalog verifies against the
+		// installed hash at render time instead.
+		return
+	}
 	if static := c.restoreInstructionsText(); static != "" {
 		c.compactNoteStatic = static
 		c.compactNote += static

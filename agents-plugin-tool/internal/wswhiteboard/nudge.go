@@ -62,26 +62,16 @@ func staleReceipt(e Entry) bool {
 // neither its items, content, legacy recap, nor stream changed for
 // staleNudgeAge; the stalest are listed first.
 func (s *State) staleNudge(now time.Time) string {
-	revision := s.boardRevision()
+	return s.staleNudgeWithRevisionFunc(now, (*State).boardRevision)
+}
+
+// staleNudgeWithRevisionFunc is staleNudge with the revision computation
+// injected, so tests can prove the no-candidate path never hashes:
+// revisionOf runs on the actual (post-batch working) state only after the
+// stale-candidate gate passes, together with the legacy receipt migration.
+func (s *State) staleNudgeWithRevisionFunc(now time.Time, revisionOf func(*State) string) string {
 	lastID := 0
 	lastRevision := s.StaleNudgeRevision
-	// Migrate receipts written by the earlier entry-based implementation.
-	if lastRevision == "" {
-		for _, topic := range s.Topics {
-			for _, entry := range topic.Entries {
-				var receipt struct {
-					StaleRevision string `json:"stale_revision"`
-				}
-				id := folderNumber(entry.ID, "e")
-				if id > lastID && json.Unmarshal(entry.BoardNotice, &receipt) == nil && receipt.StaleRevision != "" {
-					lastID, lastRevision = id, receipt.StaleRevision
-				}
-			}
-		}
-	}
-	if lastRevision == revision {
-		return ""
-	}
 	var order []string
 	latest := map[string]time.Time{}
 	waiting := map[string]bool{}
@@ -126,6 +116,29 @@ func (s *State) staleNudge(now time.Time) string {
 		}
 	}
 	if open < staleNudgeTopics || len(stale) == 0 {
+		return ""
+	}
+	// Only now — with stale candidates confirmed — hash the actual working
+	// state and migrate legacy entry receipts.
+	if revisionOf == nil {
+		revisionOf = (*State).boardRevision
+	}
+	revision := revisionOf(s)
+	// Migrate receipts written by the earlier entry-based implementation.
+	if lastRevision == "" {
+		for _, topic := range s.Topics {
+			for _, entry := range topic.Entries {
+				var receipt struct {
+					StaleRevision string `json:"stale_revision"`
+				}
+				id := folderNumber(entry.ID, "e")
+				if id > lastID && json.Unmarshal(entry.BoardNotice, &receipt) == nil && receipt.StaleRevision != "" {
+					lastID, lastRevision = id, receipt.StaleRevision
+				}
+			}
+		}
+	}
+	if lastRevision == revision {
 		return ""
 	}
 	sort.SliceStable(stale, func(i, j int) bool { return latest[stale[i]].Before(latest[stale[j]]) })

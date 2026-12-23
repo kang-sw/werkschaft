@@ -25,10 +25,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsdostate"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsindex"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsweb"
@@ -42,12 +44,17 @@ type Server struct {
 	// rationaleCache* is the rationale.query commit cache (rationale_cache.go):
 	// daemon-injected, or created on first use and owned by a standalone server.
 	// Hosted marks a daemon-hosted server without an injected manager (no
-	// cache); Closed stops Close's successors from creating another.
+	// cache); Closed stops Close's successors from creating another. The
+	// corpus cache (rationaleCorpus*) follows the same lifecycle/guard flags:
+	// daemon-injected, or lazily created and owned by a standalone server and
+	// cleared (only when owned) by Close.
 	rationaleCacheMu         sync.Mutex
 	rationaleCache           *wsrationalecache.Manager
 	rationaleCacheOwned      bool
 	rationaleCacheHosted     bool
 	rationaleCacheClosed     bool
+	rationaleCorpus          *wsrationale.CorpusCache
+	rationaleCorpusOwned     bool
 	doLimits                 wsdo.Limits
 	codeModeConnectionOnce   sync.Once
 	codeModeConnectionBypass bool
@@ -66,16 +73,25 @@ type Server struct {
 	auditSink                wsaudit.Sink
 	boardOwner               bool
 
-	root           string
-	version        string
-	sourceCommit   string
-	notes          *wsnote.Cache
-	noteBindings   sync.Map // session keys already bound on this connection
-	rootMu         sync.RWMutex
-	sessionHarness string
-	piDaemonAgents bool // initialize experimental capability, protected by rootMu
-	sessions       *sessionStore
-	mailbox        mailboxRuntimeState
+	// workflowModeSpec is the connection's captured workflow mode
+	// (workflow_mode.go): a trusted pin is set by NewServerWithOptions;
+	// an unpinned server resolves it once at its first workflowMode()
+	// read (workflowModePending + workflowModeOnce) and never changes it
+	// afterwards. workflowModeLaunchRoot grounds that one resolution.
+	workflowModeSpec       wsflowmode.ModeSpec
+	workflowModeOnce       sync.Once
+	workflowModePending    bool
+	workflowModeLaunchRoot string
+	root                   string
+	version                string
+	sourceCommit           string
+	notes                  *wsnote.Cache
+	noteBindings           sync.Map // session keys already bound on this connection
+	rootMu                 sync.RWMutex
+	sessionHarness         string
+	piDaemonAgents         bool // initialize experimental capability, protected by rootMu
+	sessions               *sessionStore
+	mailbox                mailboxRuntimeState
 	// mailGroups keeps fan-out audiences (mailbox_groups.go); mailLabels
 	// resolves sender labels, nil for none.
 	mailGroups   *MailGroupStore
@@ -111,6 +127,11 @@ type Server struct {
 	// Inject the synchronous windows for deterministic tests.
 	whiteboardExploreTimer func(time.Duration) (<-chan time.Time, func())
 	whiteboardExecuteTimer func(time.Duration) (<-chan time.Time, func())
+	// whiteboardReplaceTimer arms the replace_executor drain timers:
+	// it schedules fire after the duration and returns a stop
+	// function. Nil uses time.AfterFunc. Tests inject a fake that
+	// records each (duration, fire) pair and fires it manually.
+	whiteboardReplaceTimer func(time.Duration, func()) func()
 	// agents is the dashboard daemon's runner.
 	agents                    AgentHost
 	companion                 CompanionHost
@@ -162,11 +183,15 @@ type Server struct {
 	execCutover        string
 	nativeReadsRemoved bool
 	fileWrites         *FileWriteSession
-	webFetchOpts       wsweb.Options
-	webResearch        WebResearchHost
-	rationaleRunner    wsgit.Runner
-	recordExecLaunch   func(context.Context, execjob.ModelLaunch) (bool, error)
-	approvalStrategy   func() string
+	// connectionCwd is the daemon-accepted /mcp hello cwd of this
+	// connection (ServerOptions.ConnectionCwd): a launch fact, never a
+	// tool argument. Empty means unknown (split-base guard fails open).
+	connectionCwd    string
+	webFetchOpts     wsweb.Options
+	webResearch      WebResearchHost
+	rationaleRunner  wsgit.Runner
+	recordExecLaunch func(context.Context, execjob.ModelLaunch) (bool, error)
+	approvalStrategy func() string
 	// agentBackendSource exposes the daemon's registered backend descriptors
 	// independently of the agent host, so token-forwarding workers resolve their
 	// harness descriptor without receiving a lead runner handle.
@@ -253,6 +278,12 @@ type response struct {
 	ID      json.RawMessage `json:"id,omitempty"`
 	Result  any             `json:"result,omitempty"`
 	Error   *rpcError       `json:"error,omitempty"`
+
+	// splitBaseRefusal is the exact split-base refusal text when this
+	// response is that refusal (split_base.go). Unexported, so it never
+	// reaches the wire; in-process readers (the ws/do formatting layer)
+	// use it to surface the refusal verbatim. Empty on every other reply.
+	splitBaseRefusal string
 }
 
 type rpcError struct {

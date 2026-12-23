@@ -206,7 +206,7 @@ func (c *conv) prepareHarnessTarget(ctx context.Context, spec HarnessSwitchSpec,
 		}
 	} else {
 		sourceLevel := c.r.projectLiveMode(c.r.legacyLeadPermission(rec), rec, "legacy-derived", c.activeMode, c.proc != nil)
-		targetLevel := c.r.legacyLeadPermission(Record{Lead: true, Backend: targetBackend})
+		targetLevel := c.r.legacyLeadPermission(Record{Lead: true, Backend: targetBackend, CompanionRole: rec.CompanionRole})
 		if !user && mayRaisePermission(sourceLevel, targetLevel) {
 			return nil, &requestError{status: http.StatusForbidden, msg: "only the user may raise permission_level"}
 		}
@@ -457,7 +457,14 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	if c.r.durableProcess(target.backend) {
 		// The durable loop opens its journal during startLoop, before init events
 		// can publish an ID. Stage it here without writing target authority.
+		// The fresh marker rides the same staged copy: the preassigned id is a
+		// first launch on the target, so captureWorkflowMode must resolve the
+		// effective mode fresh instead of mistaking it for a resume of the
+		// source session (whose binding can never validate under the target
+		// backend). A successful start carrying the id clears the marker;
+		// rollback restores the source marker with the rest of the record.
 		c.rec.SessionID = newReportID()
+		c.rec.WorkflowModeDurableFreshSessionID = c.rec.SessionID
 		c.rec.NativeDiscardedAt = ""
 	}
 	c.rec.SessionFile = ""
@@ -538,6 +545,14 @@ func (c *conv) restoreSwitchRecordLocked(prev Record) {
 	c.rec.PluginIsolation = prev.PluginIsolation
 	c.rec.PluginWarning = prev.PluginWarning
 	c.rec.InjectedPromptBytes = prev.InjectedPromptBytes
+	// The workflow-mode launch pin is source authority too: a target start
+	// that staged or stamped a fresh mode must not leak it (or the durable
+	// fresh marker minted for its preassigned id, or a pending apply intent)
+	// into the rolled-back source record.
+	c.rec.WorkflowModeApplied = prev.WorkflowModeApplied
+	c.rec.WorkflowModeBinding = prev.WorkflowModeBinding
+	c.rec.WorkflowModeDurableFreshSessionID = prev.WorkflowModeDurableFreshSessionID
+	c.rec.PendingWorkflowMode = prev.PendingWorkflowMode
 	c.rec.PendingCompaction = clonePendingCompaction(prev.PendingCompaction)
 }
 
@@ -547,6 +562,9 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	if s == nil {
 		return
 	}
+	// A staged workflow stamp belongs to the aborted switch's target start:
+	// drop it so it can neither publish later nor keep the kick gate held.
+	c.rollbackWorkflowModeStamp()
 	c.compactNote = noteBefore
 	c.checkedOrphanClaims = s.prevCheckedOrphanClaims
 
@@ -649,6 +667,11 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	c.harnessSlotCursor = s.targetSlotCursor
 	c.rec.QuotaContinuation = nil
 	c.rec.PendingCompaction = saved
+	// The audit checkpoint committed before this transfer, so the target
+	// start's deferred workflow stamp may now fold into the record this
+	// commit persists — atomically with the switched fields. A failed
+	// commit restores the source pin via restoreSwitchRecordLocked.
+	c.applyStagedWorkflowModeStamp(&c.rec)
 	c.syncStateLocked()
 	c.mu.Unlock()
 	err := c.persistHarnessSwitch(s.prevRec.Backend)
@@ -681,6 +704,7 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	c.mu.Lock()
 	c.pendingCompanionChoice = nil
 	c.previousBoardMode = nil
+	c.rollbackWorkflowModeStamp()
 	c.mu.Unlock()
 	c.wmu.Unlock()
 

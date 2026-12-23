@@ -228,6 +228,13 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		if daemonAgents && name == workflowManualPlaybookName {
 			target = ""
 		}
+		if name == workflowManualPlaybookName && s.vanillaManual() {
+			prefer, err := workflowPreferSubagentEnabled(configOpts)
+			if err != nil {
+				return wsrsrc.LoadedPlaybook{}, fmt.Errorf("resolve %s: %w", wsconfig.ItemWorkflowPreferSubagent, err)
+			}
+			return wsrsrc.LoadPartsFS(rsrcRoot, name, target, profile, nil, vanillaManualParts(prefer), adaptVanillaManualPart)
+		}
 		return wsrsrc.LoadFS(rsrcRoot, name, target, profile, nil)
 	}
 	var inlineSize string
@@ -319,6 +326,11 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 	if err != nil {
 		return "", "", err
 	}
+	// The native/spawn-only rewrites patch legacy manual sentences; the
+	// shared spawning-helpers part is in both manuals, so the rewrites
+	// apply in vanilla mode too (their wsflow-only targets are no-ops
+	// there). Vanilla-only parts already state their delegation and tier
+	// wording.
 	if leadPolicyActive && name == workflowManualPlaybookName {
 		if nativeFirst {
 			body = nativeFirstManual(body, s.runtimeNamespace())
@@ -368,6 +380,11 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 			body = playbookCredential(childKey, keyUse) + body
 		}
 	}
+
+	// ws:mode blocks resolve only in the alternate vanilla manual load,
+	// per verified part in adaptVanillaManualPart before substitution.
+	// No global pass runs here: unrelated and legacy playbooks keep their
+	// bytes, and caller-injected text is never re-parsed for markers.
 
 	// Override-marker pass: runs before product-mode selection so that override
 	// substitution operates on the shared body (including full-only sections)

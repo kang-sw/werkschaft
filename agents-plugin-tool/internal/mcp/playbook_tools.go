@@ -49,7 +49,10 @@ func printPlaybookForCaller(s *Server, callerKey, profile string, rsrcRoot fs.FS
 		if err != nil {
 			return "", "", fmt.Errorf("resolve %s: %w", wsconfig.ItemWorkflowPreferSubagent, err)
 		}
-		if enabled {
+		// In vanilla the alternate parts carry the delegation preference
+		// (vanilla-delegation, included only when this resolves on); the
+		// wsflow lead-delegate skill hint is never injected there.
+		if enabled && !s.vanillaManual() {
 			body = injectAtSectionEnd(body, "### Spawning helpers", "Use `"+s.skillRef("lead-delegate")+"` for bounded investigation, diagnosis, drafting, and low-impact operational work to keep the lead's context lean.")
 		}
 	}

@@ -143,8 +143,9 @@ func (f *shardFakeHolders) shardKeyFor(id string) (wsholder.ShardKey, bool) {
 }
 
 type agyShardSessionCapture struct {
-	method string
-	cwd    string
+	method   string
+	cwd      string
+	mcpNames []string
 }
 
 type agyShardACPResponder struct {
@@ -173,11 +174,18 @@ func (a *agyShardACPResponder) answer(id, method string, params json.RawMessage)
 	}
 	if method == "session/new" || method == "session/resume" {
 		var p struct {
-			Cwd string `json:"cwd"`
+			Cwd        string `json:"cwd"`
+			MCPServers []struct {
+				Name string `json:"name"`
+			} `json:"mcpServers"`
 		}
 		_ = json.Unmarshal(params, &p)
+		capture := agyShardSessionCapture{method: method, cwd: p.Cwd}
+		for _, s := range p.MCPServers {
+			capture.mcpNames = append(capture.mcpNames, s.Name)
+		}
 		a.mu.Lock()
-		a.sessions = append(a.sessions, agyShardSessionCapture{method: method, cwd: p.Cwd})
+		a.sessions = append(a.sessions, capture)
 		a.mu.Unlock()
 	}
 	if a.agyFake.h == nil || a.agyFake.h.runner == nil {
@@ -680,6 +688,93 @@ func TestAgyShardBypasses(t *testing.T) {
 		}
 		if len(shardHost.launches()) != 0 || shardHost.opCount("launch ") != 0 {
 			t.Fatalf("ephemeral start touched holder: ops=%v launches=%d", shardHost.opList(), len(shardHost.launches()))
+		}
+	})
+
+	t.Run("direct_user_mcp_alias_name_bypasses_to_dedicated", func(t *testing.T) {
+		// A user MCP server named exactly ^ws_[0-9a-f]{8}$ collides with the
+		// shared host's deterministic per-conversation alias namespace, so it
+		// takes the dedicated 1:1 launch; similar nonmatches stay shared.
+		// acp_process sends only the built-in ws entry today (user servers are
+		// not added here), and this mock performs no host wire rewriting: the
+		// child-side capture stays canonical "ws" on both paths, while the
+		// real acpshard host rewrite is covered in acpshard unit/live tests.
+		server := json.RawMessage(`{"command":"x"}`)
+		for _, tc := range []struct {
+			name      string
+			servers   map[string]json.RawMessage
+			wantShard bool
+		}{
+			{"exact_alias_name", map[string]json.RawMessage{"ws_deadbeef": server, "docs": server}, false},
+			{"uppercase_hex_not_exact", map[string]json.RawMessage{"ws_DEADBEEF": server}, true},
+			{"nine_hex_not_exact", map[string]json.RawMessage{"ws_deadbeef0": server}, true},
+			{"seven_hex_not_exact", map[string]json.RawMessage{"ws_deadbee": server}, true},
+			{"non_hex_letter_not_exact", map[string]json.RawMessage{"ws_deadbeeg": server}, true},
+			{"ordinary_user_name", map[string]json.RawMessage{"docs": server}, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				backend, shardHost, table, acp := newDirectAgyShardFixture(t)
+				workDir := wstestutil.CanonicalTempDir(t)
+				spec := directAgyStartSpec(t, shardHost, table, workDir, true)
+
+				// Launch from the stored profile, not an in-memory map: persist
+				// tc.servers at global scope, resolve it back, and pin that the
+				// loaded server names survived intact before Start consumes them.
+				serversJSON, err := json.Marshal(tc.servers)
+				if err != nil {
+					t.Fatalf("marshal stored mcp_servers: %v", err)
+				}
+				opts := testConfig(t)
+				writeStructured(t, filepath.Join(opts.ConfigHome, "config.json"), map[string]string{
+					ProfilePrefix + "agy-alias": `{"backend":"` + BackendAgy + `","mcp_servers":` + string(serversJSON) + `}`,
+				})
+				resolved, err := ResolveProfile(opts, workDir, "agy-alias")
+				if err != nil {
+					t.Fatalf("ResolveProfile(stored agy-alias): %v", err)
+				}
+				wantNames := make([]string, 0, len(tc.servers))
+				for name := range tc.servers {
+					wantNames = append(wantNames, name)
+				}
+				slices.Sort(wantNames)
+				if got := resolved.Definition.MCPServerNames(); !slices.Equal(got, wantNames) {
+					t.Fatalf("stored MCP server names = %v, want %v intact", got, wantNames)
+				}
+				spec.Profile = resolved.Definition
+
+				if got := agyShardEligible(spec, spec.Env); got != tc.wantShard {
+					t.Fatalf("agyShardEligible(servers=%v) = %v, want %v", tc.servers, got, tc.wantShard)
+				}
+				proc, err := backend.Start(context.Background(), spec)
+				if err != nil {
+					t.Fatalf("AgyBackend.Start: %v", err)
+				}
+				t.Cleanup(func() { _ = proc.Close() })
+
+				if tc.wantShard {
+					if got := len(shardHost.launches()); got != 1 {
+						t.Fatalf("LaunchShard calls = %d, want 1 on shared path", got)
+					}
+					holderID, _, held := proc.(holderProcess).HolderInfo()
+					if !held || !strings.HasPrefix(holderID, "gs-") {
+						t.Fatalf("shared holderID = %q (held=%v), want gs- shard holder", holderID, held)
+					}
+					sp := shardHost.spawned(holderID)
+					if slices.Contains(sp.Argv, "--process-per-session") {
+						t.Fatalf("shared launch kept --process-per-session: %v", sp.Argv)
+					}
+					if sp.Cwd != agyShardNeutralDir() {
+						t.Fatalf("shared SpawnSpec.Cwd = %q, want neutral dir %q", sp.Cwd, agyShardNeutralDir())
+					}
+				} else {
+					assertBypassedTo1To1(t, shardHost, proc, workDir)
+				}
+
+				captures := acp.sessionCaptures()
+				if len(captures) != 1 || len(captures[0].mcpNames) != 1 || captures[0].mcpNames[0] != ReservedMCPServer {
+					t.Fatalf("child-side session/new MCP names = %+v, want exactly [canonical %q]", captures, ReservedMCPServer)
+				}
+			})
 		}
 	})
 

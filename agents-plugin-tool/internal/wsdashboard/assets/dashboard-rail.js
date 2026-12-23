@@ -229,6 +229,7 @@
       hd.classList.toggle("worktree-selected", !!selectedPath && path === selectedPath);
     });
     railSettingsMark();
+    if (typeof shWorkflowModeSync === "function") shWorkflowModeSync("rail");
     if (memoPad) memoPad.sync(rid);
     WsRail.markRevive(q(".rs", r), revBusy);
     q(".d-rarchive-trash", r).forEach(markArchiveTrash);

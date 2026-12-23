@@ -176,16 +176,28 @@
       return on ? "on" : "off";
     }
 
-    function buildOverview() {
+    function isNonSW() {
+      if (typeof ctx.isNonSWCopy === "function") return !!ctx.isNonSWCopy();
+      var W = window.WsWorkflowModeUI;
+      return !!(W && typeof W.isNonSWCopy === "function" && W.isNonSWCopy(ctx.state.projectSnapshot || ctx.state.snapshot));
+    }
+
+    function buildOverview(nonSW) {
       var box = el("section", "wob-hub-section");
       var flow = el("div", "wob-flow-strip");
-      flow.setAttribute("aria-label", t("js.onboarding.workflow.flow_aria"));
-      [
+      flow.setAttribute("aria-label", t(nonSW ? "js.onboarding.workflow.non_sw.flow_aria" : "js.onboarding.workflow.flow_aria"));
+      var steps = nonSW ? [
+        { step: "1", label: "js.onboarding.workflow.non_sw.flow.folder" },
+        { step: "2", label: "js.onboarding.workflow.non_sw.flow.brief" },
+        { step: "3", label: "js.onboarding.workflow.non_sw.flow.delegate" },
+        { step: "4", label: "js.onboarding.workflow.non_sw.flow.notes" }
+      ] : [
         { step: "1", label: "js.onboarding.workflow.flow.discuss" },
         { step: "2", label: "js.onboarding.workflow.flow.ticket" },
         { step: "3", label: "js.onboarding.workflow.flow.run" },
         { step: "4", label: "js.onboarding.workflow.flow.review" }
-      ].forEach(function (item, idx) {
+      ];
+      steps.forEach(function (item, idx) {
         if (idx > 0) {
           var arr = el("span", "wob-flow-arr", "→");
           arr.setAttribute("aria-hidden", "true");
@@ -199,11 +211,16 @@
       box.appendChild(flow);
 
       var grid = el("div", "wob-overview-grid");
-      [
+      var cards = nonSW ? [
+        { tag: "01", title: "js.onboarding.workflow.non_sw.card.whiteboard.title", body: "js.onboarding.workflow.non_sw.card.whiteboard.body" },
+        { tag: "02", title: "js.onboarding.workflow.non_sw.card.subagent.title", body: "js.onboarding.workflow.non_sw.card.subagent.body" },
+        { tag: "03", title: "js.onboarding.workflow.non_sw.card.notes.title", body: "js.onboarding.workflow.non_sw.card.notes.body" }
+      ] : [
         { tag: "01", title: "js.onboarding.workflow.card.tickets.title", body: "js.onboarding.workflow.card.tickets.body" },
         { tag: "02", title: "js.onboarding.workflow.card.subagent.title", body: "js.onboarding.workflow.card.subagent.body" },
         { tag: "03", title: "js.onboarding.workflow.card.whiteboard.title", body: "js.onboarding.workflow.card.whiteboard.body" }
-      ].forEach(function (card) {
+      ];
+      cards.forEach(function (card) {
         var art = el("article", "wob-overview-card");
         art.appendChild(el("span", "wob-overview-tag", card.tag));
         art.appendChild(el("h4", "wob-overview-title", t(card.title)));
@@ -214,25 +231,27 @@
       return box;
     }
 
-    function buildLangRow() {
+    function buildLangRow(nonSW) {
       var catalog = resolveLangCatalog();
       var entry = ctx.entry(LANG_KEY);
       var current = entry && typeof entry.value === "string" ? entry.value.trim() : "";
       var row = el("div", "wob-ctrl-row");
       row.setAttribute("data-wob-row", LANG_KEY);
 
+      var langLabelKey = nonSW ? "js.onboarding.workflow.non_sw.lang.label" : "js.onboarding.workflow.lang.label";
+      var langDescKey = nonSW ? "js.onboarding.workflow.non_sw.lang.desc" : "js.onboarding.workflow.lang.desc";
       var meta = el("div", "wob-ctrl-meta");
       var head = el("div", "wob-ctrl-head");
-      head.appendChild(el("label", "wob-ctrl-title", t("js.onboarding.workflow.lang.label")));
+      head.appendChild(el("label", "wob-ctrl-title", t(langLabelKey)));
       head.appendChild(el("code", "wob-ctrl-key", LANG_KEY));
       meta.appendChild(head);
-      meta.appendChild(el("p", "wob-ctrl-desc", t("js.onboarding.workflow.lang.desc")));
+      meta.appendChild(el("p", "wob-ctrl-desc", t(langDescKey)));
       meta.appendChild(el("p", "wob-ctrl-hint", t("js.onboarding.workflow.lang.ui_note")));
 
       var act = el("div", "wob-ctrl-act");
       var select = el("select", "wob-select");
       select.setAttribute("data-wob-config", LANG_KEY);
-      select.setAttribute("aria-label", t("js.onboarding.workflow.lang.label"));
+      select.setAttribute("aria-label", t(langLabelKey));
 
       var autoOpt = el("option", "", t("js.onboarding.workflow.lang.unset"));
       autoOpt.value = "";
@@ -360,19 +379,20 @@
 
     function render() {
       if (disposed) return;
+      var nonSW = isNonSW();
       root.textContent = "";
-      root.appendChild(el("h3", "wob-step-title", t("js.onboarding.workflow.title")));
-      root.appendChild(el("p", "wob-step-lead", t("js.onboarding.workflow.lead")));
-      root.appendChild(buildOverview());
+      root.appendChild(el("h3", "wob-step-title", t(nonSW ? "js.onboarding.workflow.non_sw.title" : "js.onboarding.workflow.title")));
+      root.appendChild(el("p", "wob-step-lead", t(nonSW ? "js.onboarding.workflow.non_sw.lead" : "js.onboarding.workflow.lead")));
+      root.appendChild(buildOverview(nonSW));
 
       var controls = el("section", "wob-ctrl-section");
       controls.appendChild(el("p", "wob-sub", t("js.onboarding.workflow.controls_title")));
       var list = el("div", "wob-ctrl-list");
-      list.appendChild(buildLangRow());
+      list.appendChild(buildLangRow(nonSW));
       list.appendChild(buildToggleRow({
         key: SUBAGENT_KEY,
         label: "js.onboarding.workflow.subagent.label",
-        desc: "js.onboarding.workflow.subagent.desc",
+        desc: nonSW ? "js.onboarding.workflow.non_sw.subagent.desc" : "js.onboarding.workflow.subagent.desc",
         fallback: true
       }));
       controls.appendChild(list);

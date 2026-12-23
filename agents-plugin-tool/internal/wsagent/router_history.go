@@ -29,6 +29,7 @@ type routerHistory struct {
 	generation            string
 	revision              uint64
 	entries               map[string]*routerEntry
+	runtimeFailure        *wsdashboard.RouterRuntimeFailure
 	visible, visibleBytes int
 	pinnedBytes           int
 	eligible              routerEvictions
@@ -96,6 +97,10 @@ func (r *Runner) RouterHistory(replyID string) wsdashboard.RouterSnapshot {
 	r.resident(replyID).withRouter(func(p *passiveInput) bool {
 		h := &p.router
 		out.Generation, out.Revision = h.marker()
+		if h.runtimeFailure != nil {
+			failure := *h.runtimeFailure
+			out.RuntimeFailure = &failure
+		}
 		out.Cards = make([]wsdashboard.RouterCard, 0, h.visible)
 		for _, e := range h.entries {
 			card := e.card
@@ -110,6 +115,37 @@ func (r *Runner) RouterHistory(replyID string) wsdashboard.RouterSnapshot {
 		return strings.Compare(a.ID, b.ID)
 	})
 	return out
+}
+
+// recordRuntimeFailure publishes the latest genuine pre-card failure for
+// the current resident incarnation and open generation. It replaces any
+// earlier marker, bumps the revision, and notifies only after every lock
+// is released. Stale generations and everyday declines are refused.
+func (u *userRouter) recordRuntimeFailure(c *conv, gen uint64, reason string) bool {
+	return u.recordRuntimeFailureSub(c, gen, reason, "")
+}
+
+func (u *userRouter) recordRuntimeFailureSub(c *conv, gen uint64, reason, subReason string) bool {
+	if u == nil || c == nil || c.r == nil || !routerFailureReasons[reason] ||
+		c.r.resident(c.id) != c {
+		return false
+	}
+	published := c.withRouter(func(p *passiveInput) bool {
+		h := &p.router
+		if p.gen != gen {
+			return false
+		}
+		h.runtimeFailure = &wsdashboard.RouterRuntimeFailure{
+			ID: newReportID(), Reason: reason,
+			SubReason: sanitizeRouterSubReason(subReason),
+		}
+		h.revision++
+		return true
+	})
+	if published {
+		u.notify(c.id)
+	}
+	return published
 }
 
 // SetRouterDismissed changes only stack membership in the named generation.

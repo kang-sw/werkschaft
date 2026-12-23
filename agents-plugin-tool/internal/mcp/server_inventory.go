@@ -309,6 +309,32 @@ func workflowPreferenceWriterTool(name string) bool {
 // "news/", "rows:", "workflows/") are never mangled.
 var wsNamespaceRef = regexp.MustCompile(`\bws([/:])`)
 
+// namespaceTermPattern pairs a namespace term with its precompiled matcher.
+// Slice order is load-bearing: namespaceTerms applies patterns in order, so
+// the word terms must stay in their established sequence.
+type namespaceTermPattern struct {
+	term    string
+	pattern *regexp.Regexp
+}
+
+var wsNamespaceWordPatterns = []namespaceTermPattern{
+	{"MCP", regexp.MustCompile(`\bws MCP\b`)},
+	{"plugin", regexp.MustCompile(`\bws plugin\b`)},
+	{"project", regexp.MustCompile(`\bws project\b`)},
+	{"runtime", regexp.MustCompile(`\bws runtime\b`)},
+	{"tool", regexp.MustCompile(`\bws tool\b`)},
+	{"tools", regexp.MustCompile(`\bws tools\b`)},
+	{"workflow", regexp.MustCompile(`\bws workflow\b`)},
+	{"user", regexp.MustCompile(`\bws user\b`)},
+	{"agent", regexp.MustCompile(`\bws agent\b`)},
+	{"agents", regexp.MustCompile(`\bws agents\b`)},
+}
+
+var wsNamespaceDashedPatterns = []namespaceTermPattern{
+	{"managed", regexp.MustCompile(`\bws-managed\b`)},
+	{"owned", regexp.MustCompile(`\bws-owned\b`)},
+}
+
 func LeadToolNames(version string) []string { return leadToolNames(version, os.Getenv) }
 
 // LeadToolNamesFromEnv reports the runtime inventory under a connecting
@@ -356,6 +382,7 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 		return []map[string]any{}
 	}
 	s.webResearchToolsForRole(markerEntry)
+	mode := s.workflowMode()
 	namespace := s.runtimeNamespace()
 	descriptor := s.connectionDescriptor()
 	base := tools()
@@ -366,6 +393,9 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 	filtered := make([]map[string]any, 0, len(base))
 	for _, tool := range base {
 		name, _ := tool["name"].(string)
+		if mode.HidesTool(name) {
+			continue
+		}
 		if !s.toolSchemaVisible(name) || isDeprecatedHiddenTool(name) {
 			continue
 		}
@@ -526,6 +556,9 @@ func (s *Server) codeModeDiscoveryTools(key string, entry sessionEntry, found bo
 // call discovery. A successful sub-lead board access also supplies the board
 // rewrite execution needs; discovery never runs a handler or writes a board.
 func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*subleadBoard, string) {
+	if refusal := s.workflowModeRefusal(name); refusal != "" {
+		return nil, refusal
+	}
 	if s.routerExplore && s.routerBoard != nil {
 		board, ok := s.boardSidecarFor(key, entry)
 		if !ok || !s.routerTool(name) {
@@ -669,6 +702,12 @@ func publicToolDefinition(tool map[string]any, advertisedName, namespace string)
 }
 
 func (s *Server) toolAllowed(name string) bool {
+	// The workflow-mode gate precedes every allowlist: an explicit
+	// allowed-tools list (or a search hint consulting this predicate)
+	// can never re-admit a tool the captured mode hides.
+	if s.workflowMode().HidesTool(name) {
+		return false
+	}
 	if s.routerExplore && !s.routerTool(name) {
 		return false
 	}
@@ -741,13 +780,11 @@ func namespaceText(text, namespace string) string {
 
 func namespaceTerms(text, namespace string) string {
 	text = wsNamespaceRef.ReplaceAllString(text, namespace+"$1")
-	for _, term := range []string{"MCP", "plugin", "project", "runtime", "tool", "tools", "workflow", "user", "agent", "agents"} {
-		pattern := regexp.MustCompile(`\bws ` + regexp.QuoteMeta(term) + `\b`)
-		text = pattern.ReplaceAllString(text, namespace+" "+term)
+	for _, entry := range wsNamespaceWordPatterns {
+		text = entry.pattern.ReplaceAllString(text, namespace+" "+entry.term)
 	}
-	for _, term := range []string{"managed", "owned"} {
-		pattern := regexp.MustCompile(`\bws-` + regexp.QuoteMeta(term) + `\b`)
-		text = pattern.ReplaceAllString(text, namespace+"-"+term)
+	for _, entry := range wsNamespaceDashedPatterns {
+		text = entry.pattern.ReplaceAllString(text, namespace+"-"+entry.term)
 	}
 	return text
 }

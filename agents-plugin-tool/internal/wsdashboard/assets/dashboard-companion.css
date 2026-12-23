@@ -40,6 +40,9 @@
 :root[data-shell][data-fdim] .ws-companion-laptop-hit,
 :root[data-shell][data-fdim] .ws-companion-unread-pop,
 :root[data-shell][data-fdim] .ws-companion-dock,
+:root[data-shell][data-fdim] .ws-companion-recovery-slot,
+:root[data-shell][data-fdim] .ws-companion-recovery,
+:root[data-shell][data-fdim] .ws-companion-recovery-retry,
 :root[data-shell][data-fdim] .ws-companion-resize,
 :root[data-shell][data-fdim] .ws-companion-menu {
   pointer-events: none !important;
@@ -539,6 +542,123 @@
 .ws-companion-restore-btn svg { width: 18px; height: 18px; }
 .ws-companion-restore-btn:hover { background: var(--wb-card); color: var(--wb-fg); }
 .ws-companion-restore-btn:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+
+/* Stage-surface recovery pill (Variant A): shown only when auto-recovery has
+   stopped in static fallback or during manual retry. The slot wrapper matches
+   the actual rail width (S.size) when docked so the <=230px container query
+   and >=58px left clamp clear .ws-companion-dock, and tracks S.bodyBox bottom
+   center in floating roam mode. */
+.ws-companion-recovery-slot {
+  position: absolute;
+  left: var(--companion-slot-left, 0px);
+  top: var(--companion-slot-top, 0px);
+  width: var(--companion-slot-full-width, calc(var(--companion-slot-width, 0px) + 4px));
+  height: var(--companion-slot-height, 0px);
+  z-index: 5;
+  pointer-events: none;
+  container: ws-companion-slot / inline-size;
+}
+.ws-companion-recovery-slot[data-mode="roam"] {
+  left: 0;
+  top: 0;
+  container-type: normal;
+}
+.ws-companion-recovery {
+  --w: 178px;
+  position: absolute;
+  left: max(58px, calc(50% - var(--w) / 2));
+  bottom: 4px;
+  z-index: 5;
+  width: var(--w);
+  height: 26px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 3px 0 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-card) 82%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-warn) 38%, transparent), var(--wb-shadow-hi);
+  color: var(--wb-fg);
+  font: 600 12px/1 var(--wb-sans, system-ui, sans-serif);
+  white-space: nowrap;
+  pointer-events: auto;
+  transition: opacity .28s ease, transform .28s ease;
+}
+.ws-companion-recovery.leaving {
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+}
+.ws-companion-recovery-slot[data-mode="roam"] .ws-companion-recovery {
+  left: calc(50% - var(--w) / 2);
+  bottom: -8px;
+}
+.ws-companion-recovery-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--wb-warn);
+}
+.ws-companion-recovery.busy .ws-companion-recovery-dot {
+  animation: ws-recovery-pulse .6s steps(2, end) infinite;
+}
+@keyframes ws-recovery-pulse {
+  50% { opacity: .3; }
+}
+.ws-companion-recovery-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ws-companion-recovery.busy .ws-companion-recovery-label {
+  color: var(--wb-muted-fg);
+}
+.ws-companion-recovery-label-short {
+  display: none;
+}
+.ws-companion-recovery-retry {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  box-sizing: border-box;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--wb-wash);
+  color: inherit;
+  font: 800 12px/1 var(--wb-sans, system-ui, sans-serif);
+  cursor: pointer;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.ws-companion-recovery-retry:hover {
+  background: color-mix(in srgb, var(--wb-fg) 16%, transparent);
+}
+.ws-companion-recovery-retry:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: 1px;
+}
+@container ws-companion-slot (max-width: 230px) {
+  .ws-companion-recovery { --w: 140px; }
+  .ws-companion-recovery:not(.busy) .ws-companion-recovery-label-full { display: none; }
+  .ws-companion-recovery:not(.busy) .ws-companion-recovery-label-short:not([hidden]) { display: inline; }
+}
+.ws-companion-recovery-slot[hidden],
+.ws-companion-recovery[hidden],
+.ws-companion-recovery [hidden] {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-companion-recovery { transition: none; }
+  .ws-companion-recovery.busy .ws-companion-recovery-dot { animation: none !important; }
+}
 
 .ws-companion-remote[aria-pressed="true"] { opacity: 1; color: var(--wb-primary); background: var(--wb-muted); }
 .ws-companion-remote-note { position: fixed; bottom: 38px; left: 12px; max-width: min(420px, calc(100vw - 24px)); padding: 12px; border-radius: var(--wb-radius); background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); z-index: 10000; }

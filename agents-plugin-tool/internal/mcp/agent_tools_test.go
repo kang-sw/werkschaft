@@ -17,6 +17,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wswake"
 )
@@ -432,7 +433,9 @@ func TestAgentWSToolsIncludeReviewLedgerToolsUnderReadOnlyGate(t *testing.T) {
 				t.Fatalf("unmarshal %s worker profile: %v", backend, err)
 			}
 			env := append(os.Environ(), envAllowedTools+"="+strings.Join(profile.WSTools, ","))
-			s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Env: env})
+			// Pin wsflow: review.* are preexisting wsflow tools, and this
+			// plain-TempDir fixture must not fall back to Vanilla hiding.
+			s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Env: env, WorkflowMode: wsflowmode.ModeWSFlow})
 			defer s.Close()
 			listed := map[string]bool{}
 			for _, tool := range s.filteredTools() {

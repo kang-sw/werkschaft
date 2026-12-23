@@ -76,6 +76,49 @@
     }
   ];
 
+  var NON_SW_SCENARIOS = [
+    {
+      id: "explore",
+      pill: "js.onboarding.routing.sc.explore.pill",
+      req: "playbook-explore:small",
+      rule: "playbook-explore -> explore:*",
+      tier: "small",
+      note: "js.onboarding.routing.non_sw.sc.explore.note"
+    },
+    {
+      id: "edit",
+      pill: "js.onboarding.routing.non_sw.sc.edit.pill",
+      req: "file-editor:small",
+      rule: "file-editor -> implement:*",
+      tier: "small",
+      note: "js.onboarding.routing.non_sw.sc.edit.note"
+    },
+    {
+      id: "design",
+      pill: "js.onboarding.routing.non_sw.sc.design.pill",
+      req: "prose-writer:medium",
+      rule: "prose-writer -> design:*",
+      tier: "medium",
+      note: "js.onboarding.routing.non_sw.sc.design.note"
+    },
+    {
+      id: "whiteboard",
+      pill: "js.onboarding.routing.non_sw.sc.whiteboard.pill",
+      req: "whiteboard-executor:medium",
+      rule: "whiteboard-executor -> @lead.medium",
+      tier: "medium",
+      note: "js.onboarding.routing.non_sw.sc.whiteboard.note"
+    },
+    {
+      id: "ops",
+      pill: "js.onboarding.routing.non_sw.sc.ops.pill",
+      req: "ops-runner:small",
+      rule: "ops-runner -> ops:*",
+      tier: "small",
+      note: "js.onboarding.routing.non_sw.sc.ops.note"
+    }
+  ];
+
   function ensureCss(href) {
     if (!href || !document.head) return;
     var existing = document.querySelectorAll('link[rel="stylesheet"]');
@@ -138,18 +181,22 @@
     var disposed = false;
     var activeIdx = 0;
     var diagramOpen = true;
+    var nonSW = typeof ctx.isNonSWCopy === "function"
+      ? !!ctx.isNonSWCopy()
+      : !!(window.WsWorkflowModeUI && typeof window.WsWorkflowModeUI.isNonSWCopy === "function" && window.WsWorkflowModeUI.isNonSWCopy(ctx.state.projectSnapshot || ctx.state.snapshot));
+    var scenarios = nonSW ? NON_SW_SCENARIOS : SCENARIOS;
     var root = el("div", "wob-step wob-routing");
     root.setAttribute("data-onboarding-step", "tier-routing");
     host.appendChild(root);
 
-    root.appendChild(el("h3", "wob-step-title", t("js.onboarding.routing.title")));
-    root.appendChild(el("p", "wob-step-lead", t("js.onboarding.routing.lead")));
+    root.appendChild(el("h3", "wob-step-title", t(nonSW ? "js.onboarding.routing.non_sw.title" : "js.onboarding.routing.title")));
+    root.appendChild(el("p", "wob-step-lead", t(nonSW ? "js.onboarding.routing.non_sw.lead" : "js.onboarding.routing.lead")));
 
     // Interactive 3-stage architecture diagram (collapsible).
     var diagCard = el("section", "wob-rt-card");
     diagCard.setAttribute("data-wob-rt-diagram", "1");
     var diagHead = el("div", "wob-rt-head");
-    diagHead.appendChild(el("span", "wob-rt-title", t("js.onboarding.routing.diagram_title")));
+    diagHead.appendChild(el("span", "wob-rt-title", t(nonSW ? "js.onboarding.routing.non_sw.diagram_title" : "js.onboarding.routing.diagram_title")));
     var toggleBtn = button("wob-btn wob-ghost wob-rt-toggle", t("js.onboarding.routing.diagram_hide"), function () {
       diagramOpen = !diagramOpen;
       diagBody.hidden = !diagramOpen;
@@ -173,7 +220,7 @@
 
     function selectScenario(idx) {
       activeIdx = idx;
-      var sc = SCENARIOS[idx] || SCENARIOS[0];
+      var sc = scenarios[idx] || scenarios[0];
       scBtns.forEach(function (b, k) {
         b.setAttribute("aria-selected", String(k === idx));
       });
@@ -183,7 +230,7 @@
       explain.textContent = t(sc.note);
     }
 
-    SCENARIOS.forEach(function (sc, idx) {
+    scenarios.forEach(function (sc, idx) {
       var b = button("wob-rt-pill", t(sc.pill), function () { selectScenario(idx); });
       b.setAttribute("role", "tab");
       b.setAttribute("data-wob-scenario", sc.id);
@@ -213,7 +260,7 @@
     var arr2 = el("span", "wob-rt-arr", "→");
     arr2.setAttribute("aria-hidden", "true");
 
-    flow.appendChild(makeStage("1", "js.onboarding.routing.stage1", stageReq));
+    flow.appendChild(makeStage("1", nonSW ? "js.onboarding.routing.non_sw.stage1" : "js.onboarding.routing.stage1", stageReq));
     flow.appendChild(arr1);
     flow.appendChild(makeStage("2", "js.onboarding.routing.stage2", stageRule));
     flow.appendChild(arr2);
@@ -260,8 +307,13 @@
           workspaceName: wsInfo.name || "",
           globalContextWorktree: wsInfo.worktree || "",
           snapshotPath: snap.path || "",
+          snapshot: function () {
+            return typeof ctx.effectiveSnapshot === "function"
+              ? ctx.effectiveSnapshot()
+              : (ctx.state.projectSnapshot || ctx.state.snapshot || null);
+          },
           label: t("js.onboarding.routing.editor_title"),
-          description: t("js.onboarding.routing.editor_desc"),
+          description: t(nonSW ? "js.onboarding.routing.non_sw.editor_desc" : "js.onboarding.routing.editor_desc"),
           lockText: "",
           canOpenScope: function (sc) { return sc === "global" || (sc === "project" && Boolean(wsInfo.target)); },
           openScope: function (sc) {

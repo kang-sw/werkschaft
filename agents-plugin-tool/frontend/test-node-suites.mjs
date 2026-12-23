@@ -38,7 +38,7 @@ const dashboard = `
   search-palette session-load session-reentry-burst session-swap-audit-bootstrap-composer
   session-swap-cancel-fallback session-swap-gate session-swap-layout session-swap-slicing
   session-swap-voice-ticketmap-overlays session-switch-stale-hud session-view-anchors
-  settings-shader-dev settings-side-chat settings-transfer-hooks shader-pack-feed
+  settings-shader-dev settings-side-chat settings-transfer-hooks settings-workflow-mode shader-pack-feed
   shader-pack-overlay shell-camera shell-camera-shortcut shell-lifecycle shell-post-layout
   stream-reconnect-backoff stream-region-tasks subagent-close switch-hotfix
   terminal-lifecycle textfiles textrefs ticketmap-date ticketmap-graph ticketmap-hier

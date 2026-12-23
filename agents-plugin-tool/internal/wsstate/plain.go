@@ -4,32 +4,34 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 )
 
-// A plain folder is a directory Git explicitly reports as no repository. It
+// A plain folder is a directory Git explicitly reports as no repository,
+// or, when Git is unavailable altogether (the initial rev-parse reports
+// exec.ErrNotFound), a directory the bounded filesystem classifier in
+// plain_nogit.go clears of repository evidence at and above it. It
 // resolves to a main-checkout-shaped identity keyed by its own canonical path
 // (ProjectKey == WorktreeKey == shortHash(canonicalPath(folder))), which is
 // byte-identical to the key `git init` in that folder later yields, so a
 // promotion inherits every cache directory by identity and moves nothing.
 //
-// Only Git's explicit non-repository diagnostic qualifies. Every other failure
+// Except for that exec.ErrNotFound exception, every other failure
 // (unsafe ownership, an invalid gitfile, a bare repository, permissions, a
-// missing folder) stays the fail-loud error it was, and so does a folder whose
-// own .git entry Git skipped as invalid.
+// missing folder) stays an error, as does a folder whose own .git entry
+// Git skipped as invalid.
 
 // notRepositoryPrefix starts Git's C-locale diagnostic for a discovery that
 // found no repository in the folder or any parent, including the variant that
 // stopped at a filesystem boundary ("or any parent up to mount point").
 const notRepositoryPrefix = "fatal: not a git repository (or any"
 
-// plainIdentityTTL bounds how long a remembered plain answer is trusted
-// before Git is asked again, so a repository created in an ancestor folder
-// is noticed within it. A .git entry created in the folder itself is seen on
-// the next hit, through the same stat a Git entry pays.
+// plainIdentityTTL bounds a remembered plain answer; a .git entry in
+// the folder itself invalidates it sooner (see cachedPlain).
 const plainIdentityTTL = 30 * time.Second
 
 // IsNotRepositoryOutput reports whether out, the output of a git discovery
@@ -53,17 +55,17 @@ var plainIdentities sync.Map // gitIdentityKey -> plainIdentityEntry
 // plainNow is the clock plainIdentities ages entries by; tests replace it.
 var plainNow = time.Now
 
-// notPlainError marks a probe whose failure is not Git's explicit
-// non-repository result, wrapping why.
+// notPlainError marks a rejection that is not a confirmed plain folder
+// (including ErrNotFound-classifier evidence), wrapping why.
 type notPlainError struct{ err error }
 
 func (e notPlainError) Error() string { return e.err.Error() }
 func (e notPlainError) Unwrap() error { return e.err }
 
-// PlainRoot resolves path as a plain folder: its canonical path (absolute,
-// symlinks evaluated, cleaned) when Git explicitly reports it as no
-// repository, else an error (Git's own failure when it ran and failed for
-// another reason, or a description of why the folder does not qualify). A
+// PlainRoot resolves path as a plain folder: its canonical path when Git
+// explicitly reports no repository, or when Git is unavailable
+// (exec.ErrNotFound) and the bounded classifier in plain_nogit.go clears
+// it; else an error (Git's failure, or why the folder does not qualify). A
 // path inside a Git worktree is an error too: callers try Git first. env is
 // the environment git runs under (nil: this process's).
 func PlainRoot(env []string, path string) (string, error) {
@@ -76,23 +78,25 @@ func PlainRoot(env []string, path string) (string, error) {
 	}
 	abs = filepath.Clean(abs)
 	key := gitIdentityKey(env, abs)
-	_, dotGitErr := Stat(filepath.Join(abs, ".git"))
-	if root, ok := cachedPlain(key, errors.Is(dotGitErr, os.ErrNotExist)); ok {
+	if root, ok := cachedPlain(key, abs); ok {
 		return root, nil
 	}
 	return probePlain(env, key, path)
 }
 
-// cachedPlain answers from plainIdentities while the entry is fresh and the
-// folder still has no .git entry (noDotGit, the caller's stat); a stale or
-// promoted entry is dropped.
-func cachedPlain(key string, noDotGit bool) (string, bool) {
+// cachedPlain answers only from a fresh remembered entry with no .git
+// entry in the folder; anything else drops the entry and re-probes.
+func cachedPlain(key, abs string) (string, bool) {
 	cached, ok := plainIdentities.Load(key)
 	if !ok {
 		return "", false
 	}
 	entry := cached.(plainIdentityEntry)
-	if noDotGit && plainNow().Sub(entry.probedAt) < plainIdentityTTL {
+	if plainNow().Sub(entry.probedAt) >= plainIdentityTTL {
+		plainIdentities.Delete(key)
+		return "", false
+	}
+	if _, err := Lstat(filepath.Join(abs, ".git")); errors.Is(err, os.ErrNotExist) {
 		return entry.root, true
 	}
 	plainIdentities.Delete(key)
@@ -112,6 +116,9 @@ func probePlain(env []string, key, path string) (string, error) {
 	_, exit, runErr := gitWithExit(env, root, "rev-parse", "--show-toplevel")
 	if runErr == nil {
 		return "", notPlainError{fmt.Errorf("%s is inside a Git worktree", root)}
+	}
+	if errors.Is(runErr, exec.ErrNotFound) {
+		return confirmPlainRootWithoutGit(env, key, root)
 	}
 	if !isExplicitNotGitRepository(exit) {
 		return "", notPlainError{runErr}
@@ -154,9 +161,9 @@ func confirmPlainRoot(key, root string) (string, error) {
 }
 
 // IsPlainFolder reports whether path resolves as a plain folder, through the
-// same cached resolution Manager.Resolve uses (one stat on a warm hit, no Git
-// run). Any resolution error, a Git worktree included, reports false. env is
-// the environment git runs under (nil: this process's).
+// same cached resolution Manager.Resolve uses (one .git Lstat on a warm
+// plain hit, no Git run). Any resolution error, a Git worktree included,
+// reports false. env is the environment git runs under (nil: this process's).
 func IsPlainFolder(env []string, path string) bool {
 	_, _, plain, err := gitIdentity(env, path)
 	return err == nil && plain
@@ -164,7 +171,7 @@ func IsPlainFolder(env []string, path string) bool {
 
 // ForgetPlainRoot drops every remembered plain answer for the folder path
 // names, so the next resolution asks Git again (the hook a `git init` in that
-// folder calls; the .git stat on every hit would notice it too).
+// folder calls; the .git Lstat on a remembered-plain hit would notice it too).
 func ForgetPlainRoot(path string) {
 	root, err := canonicalPath(path)
 	if err != nil {

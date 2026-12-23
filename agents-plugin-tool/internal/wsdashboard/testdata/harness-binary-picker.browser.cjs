@@ -6,6 +6,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
 const [login, shotsDir, mockupHtmlPath] = process.argv.slice(2);
 const origin = new URL(login).origin;
+const { homeFrame, toc, applyDefaultTimeouts } = require("./onboarding-browser-helpers.cjs")(origin, shotsDir);
 const settingsFrameSel = "#workflow-settings[open] #workflow-settings-card > iframe";
 
 function initialState() {
@@ -117,11 +118,9 @@ async function applyTheme(page, theme) {
 }
 
 async function openHomeHarnesses(page) {
-  await page.locator("#frames iframe.sframe.on").waitFor();
-  const frameEl = await page.locator("#frames iframe.sframe.on").elementHandle();
-  const home = await frameEl.contentFrame();
-  await home.locator('.wob-toc-item[data-chapter="harness"]').waitFor();
-  await home.locator('.wob-toc-item[data-chapter="harness"]').click();
+  const home = await homeFrame(page);
+  await toc(home, "harness").waitFor();
+  await toc(home, "harness").click();
   await home.locator('.wob-card[data-harness="claude"]').waitFor();
   return home;
 }
@@ -162,7 +161,7 @@ async function captureMockup(context, dir) {
 
     const state = initialState();
     const page = await context.newPage();
-    page.setDefaultTimeout(10000);
+    applyDefaultTimeouts(page);
     page.on("pageerror", err => state.errors.push(err.message));
     page.on("console", msg => {
       if (msg.type() === "error" && !/status of 422/.test(msg.text())) {
@@ -172,6 +171,8 @@ async function captureMockup(context, dir) {
 
     await context.route(/\/tracker\/stores(?:\?|$)/, r => r.fulfill({ status: 200, json: { rev: 1, stores: [] } }));
     await context.route(/\/rail\/usage(?:\?|$)/, r => r.fulfill({ status: 200, json: { entries: [], warnPercent: 80, critPercent: 95 } }));
+    await context.route(/\/api\/locks(?:\?|$)/, r => r.fulfill({ status: 200, json: { pool: { active: 0, limit: 0 }, running: [], queued: [], history: [] } }));
+    await context.route(/\/api\/alerts\/history(?:\?|$)/, r => r.fulfill({ status: 200, json: { entries: [] } }));
     await context.route(/\/support\/choices(?:\?|$)/, r => r.fulfill({ status: 200, json: buildSupportChoices(state) }));
     await context.route(/\/api\/config\/snapshot(?:\?|$)/, async route => {
       const resp = await route.fetch();

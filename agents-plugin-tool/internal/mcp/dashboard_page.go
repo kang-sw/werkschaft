@@ -657,14 +657,34 @@ func (src *DashboardSessionSource) ReadOutsideLinks(reg wsdashboard.Registration
 	// Every link counts, including those in history the page fetches later.
 	in.LazyHistory = false
 	in.FileActions, in.OutsideImage = wsdashboard.RecordOutsideLinks(in.FileActions, in.OutsideImage, func(abs string) { links = append(links, abs) })
-	if err := wswhiteboard.VisitLinkTargets(wswhiteboard.BuildView(record.Whiteboard, in), false); err != nil {
+	view := wswhiteboard.BuildView(record.Whiteboard, in)
+	if err := wswhiteboard.VisitLinkTargets(view, false); err != nil {
 		appendDebugEvent("dashboard.page_render_failed", map[string]any{"error": err.Error()})
 	}
-	in.Closed = &wswhiteboard.ClosedWindow{From: wswhiteboard.ClosedCap, N: len(record.Whiteboard.ClosedTopics)}
-	if err := wswhiteboard.VisitLinkTargets(wswhiteboard.BuildView(record.Whiteboard, in), true); err != nil {
+	if err := wswhiteboard.VisitLinkTargets(closedOutsideLinkView(view), true); err != nil {
 		appendDebugEvent("dashboard.page_render_failed", map[string]any{"error": err.Error()})
 	}
 	return links, true
+}
+
+// closedOutsideLinkView synthesizes the closed-topics pass of
+// ReadOutsideLinks from a default-window view's DeferredTopics, instead
+// of building the board a second time with a ClosedWindow past the cap.
+// The deferred topics are exactly the capped closed topics that window
+// would show, in the same order. Deferred closed topics carry no
+// waiting Dependencies (waitingTopicsFromAsks skips closed waiters),
+// and any Waiters on them name open topics whose anchors the first pass
+// already set, so the synthesized pass discovers the same outside
+// links, in the same order and with the same duplicates, as a rebuild.
+// ClosedNext advances past the deferred topics and ClosedMore clears,
+// matching the rebuilt view's counters.
+func closedOutsideLinkView(view wswhiteboard.View) wswhiteboard.View {
+	closed := view
+	closed.Topics = view.DeferredTopics
+	closed.DeferredTopics = nil
+	closed.ClosedNext = view.ClosedNext + len(view.DeferredTopics)
+	closed.ClosedMore = 0
+	return closed
 }
 
 // servedViewInput is the served page's view input for a session record,
@@ -725,7 +745,7 @@ func docImagePath(root, path string) string {
 // dashboard. #p-tickets and #p-mailbox are retired (tickets live in the
 // always-open #bgal Ticket Map system page), leaving todo and agenda, which
 // the gallery's Workpanel system page shows as its working memory.
-func servedWhiteboardPanels(record sessionRecord, key, replyID, lang string, watch func(path string), history func() ([]mailboxHistoryRecord, error), replies func() (wsmailbox.ReplyStore, bool)) []wswhiteboard.Panel {
+func servedWhiteboardPanels(record sessionRecord, key, replyID, lang string, watch func(path string), history func() ([]mailboxHistoryRecord, error), replies func(string) (wsmailbox.ReplyEntry, int, bool)) []wswhiteboard.Panel {
 	in := whiteboardPanelInput{
 		rec:        record,
 		root:       record.Root,
@@ -786,14 +806,15 @@ func (src *DashboardSessionSource) readContacts(reg wsdashboard.Registration) []
 	return contacts
 }
 
-// loadReplies reads the machine reply-id registry from the mailbox store;
-// false when it cannot be read.
-func (src *DashboardSessionSource) loadReplies() (wsmailbox.ReplyStore, bool) {
-	replies, err := wsmailbox.Paths{}.Store().LoadReply()
+// loadReplies reads replyID's own reply-registry entry and queue length
+// under one store lock (LoadReplyEntry); false when it cannot be read. It
+// never clones the whole registry: callers need only this entry.
+func (src *DashboardSessionSource) loadReplies(replyID string) (wsmailbox.ReplyEntry, int, bool) {
+	entry, queueLen, err := wsmailbox.Paths{}.Store().LoadReplyEntry(replyID)
 	if err != nil {
-		return wsmailbox.ReplyStore{}, false
+		return wsmailbox.ReplyEntry{}, 0, false
 	}
-	return replies, true
+	return entry, queueLen, true
 }
 
 // replyPrint is what the served board and page show of session replyID's

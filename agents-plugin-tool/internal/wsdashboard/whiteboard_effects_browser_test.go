@@ -362,8 +362,8 @@ func TestWhiteboardEffectsViewPreviewBrowser(t *testing.T) {
 }
 
 // The paired reply card (Option B) and the "re:" chips on the production
-// saved-chat page, in Dark and Light: bar, band and preview geometry, the
-// aria-expanded fold, resolved/pending chips, quiet chip navigation.
+// saved-chat page, in Dark and Light: bar, band and preview geometry, static
+// header jump to the paired panel, resolved/pending chips, quiet chip navigation.
 func TestWhiteboardReplyPairBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Chromium fixture")

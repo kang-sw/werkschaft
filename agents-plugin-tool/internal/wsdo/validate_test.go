@@ -166,9 +166,9 @@ func TestValidateRawByteCap(t *testing.T) {
 
 func TestValidateCallOrderAndDiagnostics(t *testing.T) {
 	var calls []ToolCallSite
-	v, ds, err := Validate("ws.first();\nfunction helper(){ws.second(ws.third());}\nws.fourth();", func(s ToolCallSite) []string {
+	v, ds, err := Validate("ws.first();\nfunction helper(){ws.second(ws.third());}\nws.fourth();", func(s ToolCallSite) []Diagnostic {
 		calls = append(calls, s)
-		return []string{"refused " + s.Path, "schema " + s.Path}
+		return []Diagnostic{{Message: "refused " + s.Path}, {Message: "schema " + s.Path}}
 	}, Limits{})
 	if err == nil || len(ds) != 8 || len(v.Calls) != 4 {
 		t.Fatalf("expected every refusal: %v %+v", err, ds)
@@ -202,12 +202,12 @@ func TestValidateArgShape(t *testing.T) {
 		{"{}", ArgObjectLiteral, 1, false, false, nil, "null", false},
 		{`{key:"x", n:-2, yes:true, no:false, empty:null, nested:{a:[1,"x",null]}, dynamic:x}`, ArgObjectLiteral, 1, false, false, []string{"key", "n", "yes", "no", "empty", "nested", "dynamic"}, `{"empty":null,"key":"x","n":-2,"nested":{"a":[1,"x",null]},"no":false,"yes":true}`, false},
 		{`{"a": 1, 2:"two", b, c:helper()}`, ArgDynamic, 1, false, false, []string{"a", "2", "b", "c"}, `{"2":"two","a":1}`, false},
-		{`{1e6:"million", n:9007199254740993, h:-0xff}`, ArgDynamic, 1, false, false, []string{"1000000", "n", "h"}, `{"1000000":"million","h":-255,"n":9007199254740992}`, false},
+		{`{1e6:"million", n:9007199254740993, h:-0xff}`, ArgObjectLiteral, 1, false, false, []string{"1000000", "n", "h"}, `{"1000000":"million","h":-255,"n":9007199254740992}`, false},
 		{`{n:9007199254740993,h:-0xff}`, ArgObjectLiteral, 1, false, false, []string{"n", "h"}, `{"h":-255,"n":9007199254740992}`, false},
 		{`{key:1,key:x}`, ArgObjectLiteral, 1, false, false, []string{"key"}, `null`, false},
 		{`{key:x,key:2}`, ArgObjectLiteral, 1, false, false, []string{"key"}, `{"key":2}`, false},
 		{`{key:{n:x}, array:[1,x], holes:[,1], big:1n, regex:/x/, inf:1e999}`, ArgObjectLiteral, 1, false, false, []string{"key", "array", "holes", "big", "regex", "inf"}, `null`, false},
-		{`{get a(){return 1}, method(){}}`, ArgObjectLiteral, 1, false, false, []string{"a", "method"}, `null`, false},
+		{`{get a(){return 1}, method(){}}`, ArgDynamic, 1, false, false, nil, `null`, false},
 		{`{tool:42,...x}`, ArgDynamic, 1, true, false, []string{"tool"}, `null`, false},
 		{`{...x,tool:42}`, ArgDynamic, 1, true, false, []string{"tool"}, `{"tool":42}`, false},
 		{`{tool:42,[k]:v}`, ArgDynamic, 1, false, true, []string{"tool"}, `null`, false},
@@ -215,7 +215,7 @@ func TestValidateArgShape(t *testing.T) {
 		{`{key:1,...extra}`, ArgDynamic, 1, true, false, []string{"key"}, `null`, false},
 		{`{...extra,key:1}`, ArgDynamic, 1, true, false, []string{"key"}, `{"key":1}`, false},
 		{`{[key]:1,other:2}`, ArgDynamic, 1, false, true, []string{"other"}, `{"other":2}`, false},
-		{`{["known"]:1}`, ArgDynamic, 1, false, true, nil, `null`, false},
+		{`{["known"]:1}`, ArgObjectLiteral, 1, false, true, []string{"known"}, `{"known":1}`, false},
 		{`...args`, ArgDynamic, 1, true, false, nil, `null`, false},
 		{`args`, ArgDynamic, 1, false, false, nil, `null`, false},
 		{`helper()`, ArgDynamic, 1, false, false, nil, `null`, false},

@@ -7,7 +7,7 @@ function readAssetSource(pkg, name) {
   const read = name => {
     if (pkg === "wsdashboard" && (name === "wb/layout-phase.js" || name === "wb/residency-ledger.js" || name === "wb/activity-lease.js")) return fs.readFileSync(path.join(root, "../wswhiteboard/assets", name.slice(3)), "utf8").replace(/\r\n/g, "\n");
     // Match embeddedDashboardAsset's generated fragment and no-build fallback.
-    if (pkg === 'wsdashboard' && (name === 'lock-pool-classic.mjs' || name === 'auth-refresh-classic.mjs' || name === 'conv-motion-classic.mjs' || name === 'conv-date-separator-classic.mjs' || name === 'session-controls-classic.mjs')) {
+    if (pkg === 'wsdashboard' && (name === 'lock-pool-classic.mjs' || name === 'auth-refresh-classic.mjs' || name === 'workflow-mode-banner-classic.mjs' || name === 'workflow-mode-ui-classic.mjs' || name === 'conv-motion-classic.mjs' || name === 'conv-date-separator-classic.mjs' || name === 'session-controls-classic.mjs')) {
       try {
         return fs.readFileSync(path.join(root, 'assets/generated', name), 'utf8').replace(/\r\n/g, '\n');
       } catch (err) {

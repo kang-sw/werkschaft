@@ -101,6 +101,36 @@ func boardMetadata(state *State) State {
 // immutable and can be shared across generations. Cross-topic batch headers
 // come from the resident input index once history has been loaded for a write.
 func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[string]bool, inputs ...map[int][]inputHeader) *boardDisplayCache {
+	return buildBoardDisplayWithFacts(state, prior, changed, nil, inputs...)
+}
+
+// collectTopicFactsLocked collects facts for state. Only the full committed
+// b.state under b.mu may reuse cached parsed events; any other state (work
+// clone, subset, detached) derives facts from that argument. Never loads
+// history: a non-full state keeps the caller's lazy behaviour.
+func (b *BoardDB) collectTopicFactsLocked(state *State) map[string]topicFacts {
+	if state == nil {
+		return nil
+	}
+	if b != nil && state == b.state && b.full {
+		return collectTopicFactsFromParsed(state, b.stateEventsCacheLocked())
+	}
+	return collectTopicFacts(state)
+}
+
+// buildBoardDisplayLocked rebuilds the full display from committed b.state.
+// Caller holds b.mu. Uncommitted/subset builds use buildBoardDisplay, which
+// derives facts from its own state argument.
+func (b *BoardDB) buildBoardDisplayLocked() *boardDisplayCache {
+	return buildBoardDisplayWithFacts(b.state, nil, nil, b.collectTopicFactsLocked(b.state))
+}
+
+// buildBoardDisplayWithFacts is buildBoardDisplay with pre-collected facts.
+// Supplied facts must be derived from state itself (the committed path
+// passes full-state facts and rebuilds every topic); nil derives facts
+// from the subset being built, sharing one collection between the
+// projection fold and the range facts.
+func buildBoardDisplayWithFacts(state *State, prior *boardDisplayCache, changed map[string]bool, supplied map[string]topicFacts, inputs ...map[int][]inputHeader) *boardDisplayCache {
 	meta := boardMetadata(state)
 	subset := meta
 	subset.Topics = nil
@@ -109,8 +139,11 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 			subset.Topics = append(subset.Topics, doc)
 		}
 	}
-	p := ProjectState(subset, DisplayTail)
-	rangeFacts := collectTopicFacts(&subset)
+	rangeFacts := supplied
+	if rangeFacts == nil {
+		rangeFacts = collectTopicFacts(&subset)
+	}
+	p := projectState(subset, DisplayTail, rangeFacts)
 	out := &boardDisplayCache{Topics: map[string]*topicDisplaySummary{}, References: NewReferenceLookup(&meta)}
 	selected := map[string]displayTopic{}
 	for _, topic := range p.topics {
@@ -135,13 +168,19 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 			if len(inputs) > 0 {
 				f.Inputs = map[int][]inputHeader{}
 				for _, e := range topic.Entries {
+					if _, done := f.Inputs[e.Seq]; done {
+						continue
+					}
 					if h, ok := inputs[0][e.Seq]; ok {
-						f.Inputs[e.Seq] = h
+						f.Inputs[e.Seq] = cloneInputHeaders(h)
 					}
 				}
 			}
 			full := rangeFacts[name]
 			if len(inputs) > 0 {
+				// Read-only local override: buildRangeFacts clones every
+				// header it retains, and this copy is discarded after the
+				// call, so the override graph needs no clone here.
 				full.Inputs = inputs[0]
 			}
 			var entries []Entry
@@ -252,7 +291,7 @@ func (b *BoardDB) openDisplayLocked() error {
 	if err := b.ensureFullLocked(); err != nil {
 		return err
 	}
-	next := buildBoardDisplay(b.state, nil, nil)
+	next := b.buildBoardDisplayLocked()
 	tx, err := b.db.Begin()
 	if err != nil {
 		return err
@@ -345,7 +384,7 @@ func (b *BoardDB) ensureFullLocked() error {
 	b.full = true
 	b.stateEventsCache = nil
 	b.noticePlans = nil
-	b.noticeRevisionState = nil
+	b.invalidateNoticeRevisionLocked()
 	// Explicit full-load callers also warm the range facts once; subsequent
 	// resident range reads need no SQLite even if this was a cold open.
 	b.warmRangeFactsLocked()
@@ -911,7 +950,7 @@ func (b *BoardDB) DisplayTopics(names []string) (*BoardDisplayProjection, uint64
 
 func (b *BoardDB) displayTopicsColdLocked(names []string, gen uint64, held []int) (*BoardDisplayProjection, uint64, []int, error) {
 	if b.display == nil {
-		b.display = buildBoardDisplay(b.state, nil, nil)
+		b.display = b.buildBoardDisplayLocked()
 	}
 	meta := boardMetadata(b.state)
 	metaByName := make(map[string]TopicDoc, len(meta.Topics))
@@ -940,7 +979,7 @@ func (b *BoardDB) displayTopicsColdLocked(names []string, gen uint64, held []int
 		if !ok {
 			doc = TopicDoc{Name: name}
 		}
-		topics = append(topics, displayTopic{Metadata: doc, Entries: entries, Facts: summary.Facts})
+		topics = append(topics, displayTopic{Metadata: doc, Entries: entries, Facts: cloneTopicFacts(summary.Facts)})
 		topicRevs[name] = topicRevision{
 			entryRev: b.topicEntryRev[name],
 			itemsRev: b.topicItemsRev[name],
@@ -979,7 +1018,7 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 	}
 	resetRevs := false
 	if b.display == nil {
-		b.display = buildBoardDisplay(b.state, nil, nil)
+		b.display = b.buildBoardDisplayLocked()
 		b.dirtyDisplayFull = true
 		b.prevDisplayProjection = nil
 		b.dirtyDisplayTopics = nil
@@ -1024,7 +1063,7 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 		if !ok {
 			doc = TopicDoc{Name: name}
 		}
-		topics[i] = displayTopic{Metadata: doc, Entries: entries, Facts: summary.Facts}
+		topics[i] = displayTopic{Metadata: doc, Entries: entries, Facts: cloneTopicFacts(summary.Facts)}
 		b.displayTopicRebuilds++
 	}
 
@@ -1041,7 +1080,7 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 	p.topicRevs = topicRevs
 	p.holdRev = b.holdRev
 	p.epoch = projectionEpochSeq.Add(1)
-	p.timelineCache = nextTimelineCache
+	p.setTimelineBase(nextTimelineCache)
 	p.timelineLocs = nextTimelineLocs
 	p.warm = &timelineWarmCache{}
 	p.onTimelineCompute = func() { b.timelineViewComputes.Add(1) }

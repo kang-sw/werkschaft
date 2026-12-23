@@ -25,10 +25,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wspathenv"
+	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
@@ -72,6 +74,13 @@ type ServerOptions struct {
 	// closed by the daemon. nil on a daemon-hosted server (Live set) means no
 	// cache; a standalone server creates and owns one on its first query.
 	RationaleCache *wsrationalecache.Manager
+	// RationaleCorpusCache is the daemon's rationale.query corpus/BM25 cache
+	// (wsrationale.CorpusCache), owned and cleared by the daemon alongside
+	// RationaleCache. nil on a daemon-hosted server (Live set) means
+	// uncached; a standalone server creates and owns one on its first
+	// default/path/text query and clears it on Close. Pickaxe and site
+	// queries never consult it.
+	RationaleCorpusCache *wsrationale.CorpusCache
 	// AuditSink receives inner ws/do call envelopes. Append must honor the wsaudit.Sink non-blocking contract.
 	AuditSink wsaudit.Sink
 	// BoardOwner identifies daemon-owned servers even before the dashboard binds.
@@ -84,6 +93,16 @@ type ServerOptions struct {
 	// LeadDelegationGate shares the RAM-only compaction-window nudge budget.
 	LeadDelegationGate *LeadDelegationGate
 
+	// WorkflowMode is a trusted explicit pin for the connection's workflow
+	// mode: daemon token resolution (ProxyHello.WorkflowMode), a launch
+	// capture threaded through a render callback, or a test. A valid id
+	// (wsflowmode.ModeWSFlow or ModeVanilla) wins verbatim on every
+	// surface; empty leaves capture to the first workflowMode() read
+	// (see planWorkflowMode): true hosted, worker, and synthetic render
+	// connections keep the wsflow default (a hiding launch env still
+	// narrows), while standalone servers resolve the scoped
+	// workflow.mode once. Never populated from wire or tool input.
+	WorkflowMode wsflowmode.ModeID
 	// Root is the repository root the server resolves tool roots from.
 	Root string
 	// Version is the ws-mcp version reported to the client.
@@ -207,7 +226,12 @@ type ServerOptions struct {
 	RouterExplore bool
 	// FileWrites is the bound session's filesystem context and durable
 	// intent recorder. A launcher hello never supplies it.
-	FileWrites       *FileWriteSession
+	FileWrites *FileWriteSession
+	// ConnectionCwd is the daemon-accepted /mcp hello cwd of this
+	// connection (wsdashboard.ProxyHello.Cwd): the launcher's working
+	// directory when the daemon accepted it. It is a launch fact for the
+	// split-base guard only, never a tool argument; empty is unknown.
+	ConnectionCwd    string
 	RecordExecLaunch func(context.Context, execjob.ModelLaunch) (bool, error)
 	// ApprovalStrategy reads the live strategy of the token-bound process, never tool arguments.
 	ApprovalStrategy func() string
@@ -310,12 +334,17 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.drainCtx, s.drainCancel = context.WithCancel(context.Background())
 	s.sessions = newSessionStore()
 	s.sessions.records = opts.SessionRecords
+	// Plan the workflow mode now (pins only, no I/O); an unpinned server
+	// resolves hosted-vs-configured once at its first workflowMode()
+	// read, after construction has bound its conversation.
+	s.planWorkflowMode(opts)
 	s.webResearchMemoEnabled = opts.WebResearchMemo
 	s.registrationLookup = opts.RegistrationLookup
 	s.endpoint = opts.Endpoint
 	s.doStates = opts.DoStates
 	s.generatedPathTokens = opts.GeneratedPathTokens
 	s.rationaleCache = opts.RationaleCache
+	s.rationaleCorpus = opts.RationaleCorpusCache
 	s.rationaleCacheHosted = opts.Live != nil
 	s.leadDelegationGate = opts.LeadDelegationGate
 	if s.leadDelegationGate == nil {
@@ -381,6 +410,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.extChat = opts.ExtChat
 	s.computerUse = opts.ComputerUse
 	s.exec, s.conversation = opts.Exec, opts.Conversation
+	s.connectionCwd = opts.ConnectionCwd
 	s.cron = opts.Cron
 	s.userCommands, s.userCommandsDiscovery = opts.UserCommands, opts.UserCommandsDiscovery
 	s.userAlerts = opts.UserAlerts

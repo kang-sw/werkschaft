@@ -180,6 +180,73 @@ test("mount draws beside the branch pill, hides a clean tree and follows live sw
   assert.equal(observers.length, 0);
 });
 
+test("mount reattaches the same indicator across matching pending head and git swaps", (ctx) => {
+  const p = page({ "data-worktree-key": "key-a", "data-modified": "1" });
+  const destroy = mount(p.doc, t);
+  ctx.after(destroy);
+  const indicator = p.indicator()!;
+  const firstPart = indicator.children[0];
+  const branch = el("span", { className: "tph tph-branch" });
+  p.head.replaceChildren(branch, el("span", { className: "tph tph-tail" }));
+  p.git.replaceChildren(el("span", { id: "gitdata" }, { "data-state": "pending", "data-worktree-key": "key-a" }));
+
+  fire();
+  assert.equal(p.indicator(), indicator, "pending keeps the existing indicator node");
+  assert.equal(indicator.children[0], firstPart, "pending does not rebuild indicator children");
+  assert.equal(branch.nextElementSibling, indicator, "the indicator follows the replacement branch");
+});
+
+test("mount replaces counts and rebinds an unchanged ok identity", (ctx) => {
+  const p = page({ "data-worktree-key": "key-a", "data-modified": "1" });
+  const destroy = mount(p.doc, t);
+  ctx.after(destroy);
+  const indicator = p.indicator()!;
+
+  p.git.replaceChildren(el("span", { id: "gitdata" }, { "data-state": "ok", "data-worktree-key": "key-a", "data-modified": "2" }));
+  fire();
+  assert.equal(p.indicator(), indicator);
+  assert.deepEqual(texts(indicator), ["gd-edit:*2"], "updated counts replace the displayed content");
+
+  // The content stays byte-for-byte the same, but the identity must still
+  // rebind so a later pending carrier for key-b cannot clear or hold wrongly.
+  p.git.replaceChildren(el("span", { id: "gitdata" }, { "data-state": "ok", "data-worktree-key": "key-b", "data-modified": "2" }));
+  fire();
+  p.git.replaceChildren(el("span", { id: "gitdata" }, { "data-state": "pending", "data-worktree-key": "key-b" }));
+  fire();
+  assert.equal(p.indicator(), indicator, "same counts still retain the indicator for the new identity");
+});
+
+test("mount clears every invalid carrier and never resurrects stale counts", (ctx) => {
+  const p = page({ "data-worktree-key": "key-a", "data-modified": "1" });
+  const destroy = mount(p.doc, t);
+  ctx.after(destroy);
+  const show = (): void => {
+    p.git.replaceChildren(el("span", { id: "gitdata" }, { "data-state": "ok", "data-worktree-key": "key-a", "data-modified": "1" }));
+    fire();
+    assert.ok(p.indicator(), "fixture restores a displayed badge");
+  };
+  const clearAndCheckPending = (carrier: FakeEl | null): void => {
+    if (carrier) p.git.replaceChildren(carrier); else p.git.replaceChildren();
+    fire();
+    assert.equal(p.indicator(), null, "invalid carrier clears immediately");
+    p.git.replaceChildren(el("span", { id: "gitdata" }, { "data-state": "pending", "data-worktree-key": "key-a" }));
+    fire();
+    assert.equal(p.indicator(), null, "a later pending carrier cannot resurrect cleared counts");
+  };
+
+  clearAndCheckPending(el("span", { id: "gitdata" }, { "data-state": "pending", "data-worktree-key": "key-b" }));
+  show();
+  clearAndCheckPending(el("span", { id: "gitdata" }, { "data-state": "pending" }));
+  show();
+  clearAndCheckPending(el("span", { id: "gitdata" }, { "data-state": "pending", "data-worktree-key": "   " }));
+  show();
+  clearAndCheckPending(el("span", { id: "gitdata" }, { "data-state": "failed", "data-worktree-key": "key-a" }));
+  show();
+  clearAndCheckPending(el("span", { id: "gitdata" }, { "data-state": "ok", "data-worktree-key": "key-a" }));
+  show();
+  clearAndCheckPending(null);
+});
+
 test("a document without the head and git regions gets nothing", () => {
   const doc = { getElementById: () => null, createElement: () => assert.fail("no element for a shell") } as unknown as Document;
   const before = observers.length;

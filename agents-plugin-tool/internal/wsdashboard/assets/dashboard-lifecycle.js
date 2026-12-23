@@ -146,15 +146,87 @@
     window.WsCompanion?.focus?.token(window.wsCompanionFocusToken);
     window.addEventListener("pagehide", function (event) { if (!event.persisted) { shCompanionStop(); shCompanionHostStop(); } });
   }
+  // External Chat/Mail drafts are memory-only. Ext-chat modules register
+  // a live dirty predicate through wsExtDockRegister below (leave-guard.ts
+  // looks it up on the same-origin top window); the first registration
+  // creates the registration Set, the one removable beforeunload listener
+  // and the ExtDockHub.hasUnsavedDrafts() surface, and releasing the last
+  // registration removes the listener and deletes the surface. All of
+  // that lives in this top realm, so a frame's teardown drops only its
+  // own registration and retains no frame-realm function here.
+  // wsExtDraftsUnsaved() asks that single surface before persisting
+  // anything for a native close — including on the non-shell early
+  // return below — and again after the async persistence settles, since
+  // a draft can appear while it runs. A check that cannot answer counts
+  // as unsaved, so a close never proceeds on an unknown.
+  function wsExtDraftsUnsaved() {
+    var hub = window.ExtDockHub;
+    if (!hub || typeof hub.hasUnsavedDrafts !== "function") return false;
+    try { return hub.hasUnsavedDrafts() === true; }
+    catch (x) { return true; }
+  }
+  var extDockRegistrations = null;
+  var extDockListener = null;
+  var extDockHub = null;
   if (window === window.top) {
+    window.wsExtDockRegister = function (dirty) {
+      if (typeof dirty !== "function") throw new TypeError("wsExtDockRegister: dirty predicate must be a function");
+      if (!extDockRegistrations) {
+        var registrations = new Set();
+        extDockRegistrations = registrations;
+        extDockListener = function (event) {
+          if (!wsExtDraftsUnsaved()) return undefined;
+          if (typeof event.preventDefault === "function") event.preventDefault();
+          event.returnValue = "";
+          return "";
+        };
+        extDockHub = { hasUnsavedDrafts: function () {
+          for (var entry of registrations) {
+            try { if (entry()) return true; }
+            catch (x) { return true; }
+          }
+          return false;
+        } };
+        window.ExtDockHub = extDockHub;
+        try {
+          window.addEventListener("beforeunload", extDockListener);
+        } catch (x) {
+          delete window.ExtDockHub;
+          extDockHub = null;
+          extDockListener = null;
+          extDockRegistrations = null;
+          throw x;
+        }
+      }
+      var active = extDockRegistrations;
+      var registration = function () { return dirty(); };
+      active.add(registration);
+      var released = false;
+      return function () {
+        if (released) return;
+        released = true;
+        active.delete(registration);
+        if (active.size > 0 || extDockRegistrations !== active) return;
+        window.removeEventListener("beforeunload", extDockListener);
+        if (window.ExtDockHub === extDockHub) delete window.ExtDockHub;
+        extDockHub = null;
+        extDockListener = null;
+        extDockRegistrations = null;
+      };
+    };
     window.wsNativeCloseReady = async function () {
-      if (!shell) return persistForWindowClose();
+      if (wsExtDraftsUnsaved()) return false;
+      if (!shell) {
+        var persisted = await persistForWindowClose();
+        return persisted === true && !wsExtDraftsUnsaved();
+      }
       var frames = shFrames.slice();
       var results = await Promise.all(frames.map(function (entry) {
         var page = entry.el.contentWindow;
         return page && typeof page.wsPersistDraftForWindowClose === "function" &&
           page.wsPersistDraftForWindowClose();
       }));
+      if (wsExtDraftsUnsaved()) return false;
       // Settings repo proposals live in this window's memory
       // (dashboard-settings-extras.js) and outlive a dropped Settings frame.
       var settingsDrafts = window.wsSettingsRepoDrafts;

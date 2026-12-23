@@ -110,15 +110,22 @@ type ThreadQuery struct {
 }
 
 // ThreadSummary aggregates one thread's matching messages in the queried
-// folder. Subject/Sender*/LatestSentAt describe the latest matching
-// message (greatest canonical sort key, then message ID): every field
-// comes from that one representative row.
+// folder. Subject/Sender*/LatestSentAt/LatestExtMsgID describe the latest
+// matching message (greatest canonical sort key, then message ID): every
+// field comes from that one representative row. IsStarred is thread-any
+// (MAX over the matching rows, so a starred middle message stars the
+// thread even when the latest message is unstarred), and ServerState is
+// "deleted_on_server" only when every matching message is deleted on
+// the server, otherwise "live".
 type ThreadSummary struct {
 	ThreadID          string `json:"thread_id"`
 	MessageCount      int64  `json:"message_count"`
 	UnreadCount       int64  `json:"unread_count"`
 	TotalSizeBytes    int64  `json:"total_size_bytes"`
 	HasAttachments    bool   `json:"has_attachments"`
+	IsStarred         bool   `json:"is_starred"`
+	ServerState       string `json:"server_state"`
+	LatestExtMsgID    string `json:"latest_ext_msg_id"`
 	LatestSentAt      string `json:"latest_sent_at,omitempty"`
 	LatestSortKeyText string `json:"latest_sort_key_text,omitempty"`
 	Subject           string `json:"subject,omitempty"`
@@ -360,23 +367,27 @@ func (s *Store) ListThreads(ctx context.Context, q ThreadQuery) (ThreadPage, err
 			SELECT m.rowid AS rid, m.ext_msg_id AS ext_msg_id,
 				` + threadIDExprSQL + ` AS tid,
 				` + effectiveSortKeySQL + ` AS eff,
-				m.is_unread AS is_unread, m.size_bytes AS size_bytes,
+				m.is_unread AS is_unread, m.is_starred AS is_starred,
+				m.server_state AS server_state, m.size_bytes AS size_bytes,
 				m.has_attachments AS has_attachments
 			FROM ` + from + ` WHERE ` + where + `
 		), ranked AS (
-			SELECT rid, tid, eff, is_unread, size_bytes, has_attachments,
+			SELECT rid, tid, eff, is_unread, is_starred, server_state, size_bytes, has_attachments,
 				ROW_NUMBER() OVER (PARTITION BY tid ORDER BY eff DESC, ext_msg_id DESC) AS rn
 			FROM candidates WHERE tid IS NOT NULL
 		), agg AS (
 			SELECT tid, COUNT(*) AS message_count,
 				COALESCE(SUM(is_unread), 0) AS unread_count,
+				COALESCE(MAX(is_starred), 0) AS is_starred,
+				CASE WHEN SUM(CASE WHEN server_state = '` + ServerStateDeleted + `' THEN 0 ELSE 1 END) = 0
+				THEN '` + ServerStateDeleted + `' ELSE '` + ServerStateLive + `' END AS server_state,
 				COALESCE(SUM(size_bytes), 0) AS total_size,
 				COALESCE(MAX(has_attachments), 0) AS has_attachments,
 				MAX(eff) AS max_eff,
 				MAX(CASE WHEN rn = 1 THEN rid END) AS rep_rid
 			FROM ranked GROUP BY tid
 		), page AS (
-			SELECT tid, message_count, unread_count, total_size, has_attachments, max_eff, rep_rid
+			SELECT tid, message_count, unread_count, is_starred, server_state, total_size, has_attachments, max_eff, rep_rid
 			FROM agg WHERE tid IS NOT NULL`)
 		if cursor != nil {
 			valueColumn := orderColumn
@@ -396,7 +407,8 @@ func (s *Store) ListThreads(ctx context.Context, q ThreadQuery) (ThreadPage, err
 		queryArgs = append(queryArgs, n.limit+1)
 		sb.WriteString(`)
 		SELECT page.tid, page.message_count, page.unread_count, page.total_size,
-			page.has_attachments, page.max_eff, rep.sent_at, rep.subject,
+			page.has_attachments, page.is_starred, page.server_state, page.max_eff,
+			rep.ext_msg_id, rep.sent_at, rep.subject,
 			rep.sender_name, rep.sender_email, rep.sender_ext_id
 		FROM page JOIN mail_archive_messages rep ON rep.rowid = page.rep_rid
 		ORDER BY page.` + orderColumn + ` ` + dir + `, page.tid ` + dir)
@@ -408,14 +420,16 @@ func (s *Store) ListThreads(ctx context.Context, q ThreadQuery) (ThreadPage, err
 		var summaries []ThreadSummary
 		for rows.Next() {
 			var summary ThreadSummary
-			var hasAttach int64
+			var hasAttach, isStarred int64
 			if err := rows.Scan(&summary.ThreadID, &summary.MessageCount, &summary.UnreadCount,
-				&summary.TotalSizeBytes, &hasAttach, &summary.LatestSortKeyText, &summary.LatestSentAt,
+				&summary.TotalSizeBytes, &hasAttach, &isStarred, &summary.ServerState,
+				&summary.LatestSortKeyText, &summary.LatestExtMsgID, &summary.LatestSentAt,
 				&summary.Subject, &summary.SenderName, &summary.SenderEmail, &summary.SenderExtID); err != nil {
 				rows.Close()
 				return err
 			}
 			summary.HasAttachments = hasAttach != 0
+			summary.IsStarred = isStarred != 0
 			summaries = append(summaries, summary)
 		}
 		if err := rows.Err(); err != nil {

@@ -198,7 +198,38 @@ async function checkBreakout(page) {
   assert.equal(leaned.breakout.starts, initial + 2, 'error uses the same actuator');
   assert.equal(leaned.renderMetrics.mode, 'bleed');
   await page.waitForFunction(() => !window.WsCompanion.debugStage().vrm.breakout.active, null, { timeout: 10_000 });
-  await page.evaluate(() => { window.defaultPackProbe.stage.vrmRailVisible = false; });
+  // Flip rail visibility inside the real S.mixerState assignment: the Worker
+  // alarm arrives while the stage is active, and applyMixer reads
+  // vrmRailVisible only after that assignment (for rig.setMixerState's
+  // breakoutAllowed guard). Flipping beforehand pauses the Worker before it
+  // can declare the breakout, so the declaration would never arrive.
+  await page.evaluate(seq => {
+    const S = window.defaultPackProbe.stage;
+    const probe = window.defaultPackProbe;
+    let value = S.mixerState;
+    const hidden = { fired: false, seq: null, railVisible: null };
+    probe.hiddenBreakout = hidden;
+    probe.restoreHiddenBreakout = () => {
+      const desc = Object.getOwnPropertyDescriptor(S, 'mixerState');
+      if (desc?.get || desc?.set) {
+        Object.defineProperty(S, 'mixerState', { value, writable: true, enumerable: true, configurable: true });
+      }
+    };
+    Object.defineProperty(S, 'mixerState', {
+      configurable: true,
+      enumerable: true,
+      get() { return value; },
+      set(next) {
+        value = next;
+        if (!hidden.fired && Number.isInteger(next?.breakout?.seq) && next.breakout.seq > seq) {
+          hidden.fired = true;
+          hidden.seq = next.breakout.seq;
+          S.vrmRailVisible = false;
+          hidden.railVisible = S.vrmRailVisible;
+        }
+      },
+    });
+  }, leaned.breakout.seq);
   try {
     await signal(page, 'alert:fired', { urgency: 'alarm' });
     await page.waitForFunction(seq => window.WsCompanion.debugStage().vrm.breakout.seq > seq,
@@ -206,7 +237,17 @@ async function checkBreakout(page) {
     const hidden = await snapshot(page);
     assert.equal(hidden.breakout.active, false, 'hidden rail consumes declaration without lean');
     assert.equal(hidden.breakout.starts, initial + 2);
-  } finally { await page.evaluate(() => { window.defaultPackProbe.stage.vrmRailVisible = true; }); }
+    const probe = await page.evaluate(() => window.defaultPackProbe.hiddenBreakout);
+    assert.equal(probe.fired, true, 'rail flipped on the in-flight breakout declaration');
+    assert.ok(probe.seq > leaned.breakout.seq && hidden.breakout.seq >= probe.seq);
+    assert.equal(probe.railVisible, false);
+  } finally {
+    await page.evaluate(() => {
+      const probe = window.defaultPackProbe;
+      probe.restoreHiddenBreakout?.();
+      probe.stage.vrmRailVisible = true;
+    });
+  }
   await page.evaluate(() => {
     const S = window.defaultPackProbe.stage;
     S.rig.setMixerState(S.mixerState);

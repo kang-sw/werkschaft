@@ -547,6 +547,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 			fmt.Fprintf(logw, "dashboard: LAN access token unavailable: %v\n", err)
 		}
 	}
+	d.boardExecutionActive = opts.BoardExecutionActive
 	if opts.Sessions != nil {
 		d.source = agentSessions{inner: opts.Sessions, dir: opts.Dir, now: time.Now, snaps: d.snapshots, hosted: d.live.hasOwner, onNonHostedRead: d.reconcileNonHostedOnRead}
 		d.pages().bindBoardAgents()

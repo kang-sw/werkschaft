@@ -78,3 +78,47 @@ func TestMailboxSweepStartsWithoutDashboardSessionsAndWakes(t *testing.T) {
 		t.Fatalf("unexpected dashboard sessions: %v", err)
 	}
 }
+
+// The reply-entry reap rides the existing safety pass (every
+// mailboxSafetyInterval), never the changed-path tick: a changed store
+// between safety passes must not re-run ReapReply.
+func TestMailboxMaintenanceReapsReplyOnSafetyPassOnly(t *testing.T) {
+	paths := wsmailbox.Paths{Config: wsconfig.Options{ConfigHome: t.TempDir()}, State: wsstate.Options{CacheHome: t.TempDir()}}
+	pers, err := wsmailbox.OpenPersistent(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pers.Close() })
+	store := paths.Store()
+	t0 := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	if err := store.WithReplyLock(func(s *wsmailbox.ReplyStore) error {
+		s.Entries = map[string]wsmailbox.ReplyEntry{
+			"expiredone": {LastSeen: t0.Add(-40 * 24 * time.Hour).Format(time.RFC3339)},
+			"freshone":   {LastSeen: t0.Add(-time.Hour).Format(time.RFC3339)},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	maintenance, _ := deadlineMaintenance()
+	reapCalls := 0
+	maintenance.reapReply = func(now time.Time) error {
+		reapCalls++
+		return store.ReapReply(now)
+	}
+	maintenance.step(t0, nil)
+	if reapCalls != 1 {
+		t.Fatalf("safety pass reap calls = %d, want 1", reapCalls)
+	}
+	if full, err := store.LoadReply(); err != nil || full.Entries["expiredone"].LastSeen != "" || full.Entries["freshone"].LastSeen == "" {
+		t.Fatalf("after safety reap entries = %v, %v; want expired gone, fresh kept", full.Entries, err)
+	}
+	maintenance.step(t0.Add(time.Minute), []string{"reply"})
+	if reapCalls != 1 {
+		t.Fatalf("changed-path tick re-ran reap: calls = %d, want 1", reapCalls)
+	}
+	maintenance.step(t0.Add(mailboxSafetyInterval), nil)
+	if reapCalls != 2 {
+		t.Fatalf("next safety pass reap calls = %d, want 2", reapCalls)
+	}
+}

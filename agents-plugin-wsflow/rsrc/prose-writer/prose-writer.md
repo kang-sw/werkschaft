@@ -8,6 +8,9 @@ tier-parent: design:*
 delegates: false
 includes:
   - delegate-report
+modes:
+  - vanilla
+  - wsflow
 ---
 # Prose Writer
 

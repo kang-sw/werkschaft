@@ -156,6 +156,10 @@ type sessionStateRender struct {
 	// agendaSizeNote appends agendaSizeNote; set only for a caller that can
 	// call agenda.clear (agendaClearCallable).
 	agendaSizeNote bool
+	// workflowMode, when non-empty, is rendered as a `workflow_mode:` line
+	// under the heading (only the vanilla variant sets it; wsflow renders
+	// no line, preserving legacy state bytes).
+	workflowMode string
 }
 
 // renderSessionState builds the ## Session State section from a session record.
@@ -174,6 +178,9 @@ func (s *Server) renderSessionStateFor(rec sessionRecord, key string) string {
 
 func (s *Server) sessionStateOptions(key string) sessionStateRender {
 	opts := sessionStateRender{agendaSizeNote: s.agendaClearCallable(key)}
+	if s.vanillaManual() {
+		opts.workflowMode = string(s.workflowMode().ID)
+	}
 	if s.sidecarLeadPrompt(key) {
 		opts.boardReadTool = s.runtimeNamespace() + "/" + whiteboardExploreTool
 	}
@@ -183,6 +190,9 @@ func (s *Server) sessionStateOptions(key string) sessionStateRender {
 func renderSessionStateWithAgenda(rec sessionRecord, opts sessionStateRender) string {
 	var sb strings.Builder
 	sb.WriteString("## Session State\n")
+	if opts.workflowMode != "" {
+		sb.WriteString("workflow_mode: " + opts.workflowMode + "\n")
+	}
 
 	// Agenda blobs: sort keys for deterministic output.
 	if opts.agenda != "" {
@@ -442,8 +452,20 @@ const skepticalPostureBlock = `> **Evidence posture is active.**
 
 `
 
-// injectSkepticalPosture prepends the skeptical-posture block to body.
-func injectSkepticalPosture(body string) string {
+// skepticalPostureBlockVanilla is the vanilla wording of the same
+// posture: evidence over recalled facts, without repository framing.
+const skepticalPostureBlockVanilla = `> **Evidence posture is active.**
+> Verify claims about names, behavior, and facts against the available evidence.
+> Report discrepancies between the evidence and user intent before changing names, conventions, or approach.
+
+`
+
+// injectSkepticalPosture prepends the skeptical-posture block to body:
+// the legacy wording, or the vanilla wording in vanilla mode.
+func injectSkepticalPosture(body string, vanilla bool) string {
+	if vanilla {
+		return skepticalPostureBlockVanilla + body
+	}
 	return skepticalPostureBlock + body
 }
 
@@ -575,11 +597,11 @@ func (s *Server) handleWorkflowState(id json.RawMessage, args map[string]any) re
 	//    Hosted leads receive # Notes at session start and restore, so
 	//    omitting the redundant # Notes block keeps
 	//    workflow_state compact and avoids host-side tool-result truncation.
-	state := s.withCollectionState(withProjectMode(s.renderSessionStateFor(rec, key), s.rootIsPlain(rec.Root)), key)
+	state := s.withCollectionState(s.withProjectModeForMode(s.renderSessionStateFor(rec, key), s.rootIsPlain(rec.Root)), key)
 	if s.codeModeEnabledForKey(key) {
 		entry, found := s.lookupSession(key)
 		if !found {
-			entry = sessionEntry{root: rec.Root, scope: toolRole(rec.Scope), parent: rec.Parent}
+			entry = sessionEntry{root: rec.Root, scope: toolRole(rec.Scope), parent: rec.Parent, cwd: rec.HarnessCwd}
 		}
 		if !s.codeModeBypassEntry(entry) {
 			s.prepareCodeModeAuthority(key, entry)

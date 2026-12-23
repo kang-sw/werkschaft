@@ -19,6 +19,9 @@ import (
 
 type permissionSelection struct {
 	mu sync.Mutex
+	// grantRendezvous serializes a parked grant mutation with the unpark
+	// handoff after r.unparking is published. Never acquire it under r.mu.
+	grantRendezvous sync.Mutex
 	// admission orders permission changes with file and exec admission and
 	// with descendant creation/start checks that use this session as parent.
 	admission sync.RWMutex
@@ -36,6 +39,12 @@ type permissionSelection struct {
 	rawBody               []byte
 	grants                capabilityGrants
 	grantRecoveryNarrowed bool // RAM-only: recovered holder may retain removed native reach
+	// grantRemovalNotices are RAM-only staged capability-grant removal
+	// notices (capability_grant_removal.go), bounded and OpenGen-scoped;
+	// they ride the next genuine turn as passive input. grantRemovalSeq
+	// numbers them for exact acknowledgement.
+	grantRemovalNotices []grantRemovalNotice
+	grantRemovalSeq     uint64
 	// grantLaunchLevel is the immutable authority of the durable MCP binding.
 	grantLaunchLevel PermissionLevel
 	err              error
@@ -302,6 +311,22 @@ func (r *Runner) permissionSlot(id, dir string) *permissionSelection {
 		return permissionSlot(dir)
 	}
 	v, _ := r.perms.LoadOrStore(id, &permissionSelection{loaded: true})
+	return v.(*permissionSelection)
+}
+
+// permissionSlotIfPresent returns the slot only when one already exists;
+// hot render/ack paths must not create slots for sessions that never staged.
+func (r *Runner) permissionSlotIfPresent(id, dir string) *permissionSelection {
+	var v any
+	var ok bool
+	if r != nil && r.meta != nil {
+		v, ok = r.perms.Load(id)
+	} else {
+		v, ok = permissionSelections.Load(dir)
+	}
+	if !ok {
+		return nil
+	}
 	return v.(*permissionSelection)
 }
 

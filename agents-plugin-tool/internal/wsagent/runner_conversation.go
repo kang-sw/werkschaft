@@ -376,7 +376,12 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		staleDurableWorker := durable && !rec.Lead && !c.compactCutResume
 		deadHolderStage := !bound && !durable && rec.HolderID == "" &&
 			(pc.Stage == compactStageQueued || !rec.Lead && pc.Stage == compactStageRunning)
-		if (!bound && pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || staleDurableWorker || deadHolderStage {
+		// A live apply intent keeps its mirror across the restart: the
+		// rotation summarizes the current ring at dispatch, so neither
+		// an overtaken send count nor a holderless queued stage makes
+		// the accepted target stale.
+		intentLive := rec.Lead && workflowModeIntentOf(rec) != nil
+		if !intentLive && ((!bound && pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || staleDurableWorker || deadHolderStage) {
 			// An older daemon (which preserves unknown Record fields as T0)
 			// ran at least one newer turn after rotation without consuming
 			// PendingCompaction, or a holder exited before completing
@@ -402,6 +407,14 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 			// any inbox/mail signal can kick. canKick's scan/replay gates
 			// order delivery after holder reconciliation.
 			c.restorePendingCompaction(pc)
+		}
+	} else if loaded != nil && rec.PendingCompaction == nil {
+		// The durable intent survived a close/reopen whose transient
+		// queues were cleared, but its compaction mirror did not.
+		// Reconstruct the queued rotation from the intent itself;
+		// fresh clone destinations (loaded == nil) never inherit one.
+		if intent := workflowModeIntentOf(rec); intent != nil && rec.Lead {
+			c.compactPending = newWorkflowModeApplyRequest(intent.Target, workflowModeApplyTriggerPath)
 		}
 	} else if loaded == nil && rec.PendingCompaction != nil && rec.PendingCompaction.Origin == migrationCompactionOrigin {
 		// Newly created migrated leads carry a seeded checkpoint so their
@@ -508,6 +521,9 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		// mail, a message from the page) would otherwise start a second
 		// process, and end this one to do it.
 		c.reattach()
+		// Publish the replay boundary before exposing this conversation so
+		// release validation can wait without reading replaying off-loop.
+		c.syncLoopBusy()
 	}
 	if rec.historicalAssociation {
 		// Real fresh work owns this open conversation now: its loop may
@@ -586,6 +602,16 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		go c.loop()
 	}
 	r.mu.Unlock()
+	if !foreign && !rec.cloneStaged {
+		// Close the registration window: startRegistration settled the
+		// launch-pin projection before this conversation entered r.convs,
+		// so a config mutation landing between that settlement and the
+		// insertion above was absent from RefreshWorkflowModes' snapshot.
+		// The generation bump it left behind re-drives the settlement
+		// here; no bump, no goroutine. Clone-staged destinations settle
+		// at publication (startRegistration there) instead.
+		c.enqueueWorkflowModeRefreshIfGenerationChanged()
+	}
 	if staleParkStop != nil {
 		staleParkStop()
 	}
@@ -646,6 +672,11 @@ func (c *conv) startRegistration(persistRecovery bool) bool {
 		// replay folds that file's evidence (finishAgyNativeReplay): this
 		// write, and any before then, reaches the live slot alone.
 		c.live.diskHold = rec.HolderID != ""
+		// Rejoin/creation settlement: settle the launch-pin projection
+		// from the record's validated stamp against live scoped config.
+		// The snapshot flush stays with the writeSnapshot below (exactly
+		// one flush carries both), so settlement itself does not publish.
+		c.settleWorkflowModeState(false)
 		c.live.writeSnapshot()
 	}
 	return foreign

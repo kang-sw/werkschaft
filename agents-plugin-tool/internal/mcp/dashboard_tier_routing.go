@@ -83,10 +83,16 @@ type dashboardTierNode struct {
 	Name                string                `json:"name"`
 	Kind                wsconfig.TierNodeKind `json:"kind"`
 	Size                string                `json:"size,omitempty"`
-	Pointers            map[string]string     `json:"pointers"`
-	Defaults            map[string]string     `json:"defaults"`
-	Overrides           map[string]string     `json:"overrides,omitempty"`
-	Edges               []dashboardTierEdge   `json:"edges"`
+	// Modes is the node's effective workflow-mode visibility, packaged
+	// roles only (nil for groups and user nodes: unrestricted). Additive
+	// JSON: older clients ignore it, and the dashboard never mode-filters
+	// nodes — every node stays listed so mode-filter chips can be built
+	// from the full graph.
+	Modes     []string            `json:"modes,omitempty"`
+	Pointers  map[string]string   `json:"pointers"`
+	Defaults  map[string]string   `json:"defaults"`
+	Overrides map[string]string   `json:"overrides,omitempty"`
+	Edges     []dashboardTierEdge `json:"edges"`
 	// Depth is the longest edge path to a terminal: 1 for a node whose
 	// every edge ends at a harness slot, a bundle, or the caller fallthrough.
 	Depth int `json:"depth"`
@@ -364,6 +370,9 @@ func dashboardTierRoutingScopedViewForLead(rsrc fs.FS, opts wsconfig.Options, sc
 		if info.Kind == wsconfig.TierNodeRole {
 			node.NominalTier = wsconfig.SingleSlotNominalTier(info.Name)
 			node.SingleSlot = node.NominalTier != ""
+			// Effective modes come from the graph (declared modes cloned and
+			// defaulted there); groups and user nodes carry none.
+			node.Modes = info.Modes
 		}
 		// Only a stored project node drops a same-named global bundle
 		// (wsconfig.NewProjectTierGraph); a built-in group beside a legacy

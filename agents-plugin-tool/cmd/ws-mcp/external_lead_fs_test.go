@@ -54,23 +54,37 @@ func TestExternalLeadFSInitialDiscoveryAndLowering(t *testing.T) {
 			client := newExternalWorkerMCPClient(t, fx.mcpURL(), spec.MCPSession.Token)
 			client.initialize()
 			tools := client.listTools()
-			writable := backend == wsagent.BackendClaude
+			// Per (6800)=a, ordinary AGY leads derive workdir-write via
+			// LegacyDefault, so they list and can use fs.write/fs.edit
+			// initially even though AGY has no selectable PermissionLevels.
+			writable := backend == wsagent.BackendClaude || backend == wsagent.BackendAgy
+			selectable := backend == wsagent.BackendClaude
+			// AGY advertises dotted tools under its sanitize scheme
+			// (fs_write/fs_edit); spell names as advertised, as in
+			// external_do_fs_test.go.
+			reg := wsagent.BuiltinBackendRegistrations()[backend]
+			advertised := func(name string) string {
+				spelled, _ := wsagent.ApplyToolNameScheme(reg.ToolNameScheme, name)
+				return spelled
+			}
+			writeTool := advertised("fs.write")
 			for _, tool := range []string{"fs.edit", "fs.write"} {
-				if slices.Contains(tools, tool) != writable {
+				if slices.Contains(tools, advertised(tool)) != writable {
 					t.Fatalf("initial %s listing = %v", tool, tools)
 				}
 			}
 			path := filepath.Join(fx.root, "lead-write.txt")
 			args := map[string]any{"session_key": hello.Env[wsagent.EnvHostedSessionKey], "path": path, "content": "initial"}
-			if reply := client.callTool("fs.write", args); reply.IsError == writable {
+			if reply := client.callTool(writeTool, args); reply.IsError == writable {
 				t.Fatalf("initial write: %+v", reply)
 			}
 			if writable {
 				if data, err := os.ReadFile(path); err != nil || string(data) != "initial" {
 					t.Fatalf("initial target = %q, %v", data, err)
 				}
-			} else if binding.AuthorityForCall() != "" {
-				t.Fatal("AGY acquired an invented common permission level")
+				if backend == wsagent.BackendAgy && binding.AuthorityForCall() != wsfs.AuthorityWorkdirWrite {
+					t.Fatal("AGY lead did not derive workdir-write authority")
+				}
 			}
 			finish()
 			fx.waitStart()
@@ -79,7 +93,7 @@ func TestExternalLeadFSInitialDiscoveryAndLowering(t *testing.T) {
 				state, err := fx.runner.Get(lead.ID)
 				return err == nil && state.Process, fmt.Sprintf("state=%+v err=%v", state, err)
 			})
-			if writable {
+			if selectable {
 				if _, err := fx.runner.SetPermissionLevel(lead.ID, wsagent.PermissionReadOnly); err != nil {
 					t.Fatal(err)
 				}
@@ -89,11 +103,11 @@ func TestExternalLeadFSInitialDiscoveryAndLowering(t *testing.T) {
 				// A lowered lead keeps fs.write/fs.edit, confined to its own
 				// scratch child dir (its read-only scratch WriteRoot).
 				for _, tool := range []string{"fs.edit", "fs.write"} {
-					if !slices.Contains(client.listTools(), tool) {
+					if !slices.Contains(client.listTools(), advertised(tool)) {
 						t.Fatalf("lowered lead no longer lists %s", tool)
 					}
 				}
-				if reply := client.callTool("fs.write", args); !reply.IsError {
+				if reply := client.callTool(writeTool, args); !reply.IsError {
 					t.Fatalf("lowered worktree write succeeded: %+v", reply)
 				}
 				if data, err := os.ReadFile(path); err != nil || string(data) != "initial" {
@@ -104,7 +118,7 @@ func TestExternalLeadFSInitialDiscoveryAndLowering(t *testing.T) {
 					t.Fatal("lowered lead has no scratch write boundary")
 				}
 				scratchPath := filepath.Join(writeRoot, "lead-scratch.txt")
-				if reply := client.callTool("fs.write", map[string]any{
+				if reply := client.callTool(writeTool, map[string]any{
 					"session_key": hello.Env[wsagent.EnvHostedSessionKey],
 					"path":        scratchPath,
 					"content":     "scratch",
@@ -119,7 +133,7 @@ func TestExternalLeadFSInitialDiscoveryAndLowering(t *testing.T) {
 					t.Fatal("lowered lead has no session scratch dir")
 				}
 				sibling := filepath.Join(sessionDir, "x.txt")
-				if reply := client.callTool("fs.write", map[string]any{
+				if reply := client.callTool(writeTool, map[string]any{
 					"session_key": hello.Env[wsagent.EnvHostedSessionKey],
 					"path":        sibling,
 					"content":     "sibling",
@@ -129,6 +143,12 @@ func TestExternalLeadFSInitialDiscoveryAndLowering(t *testing.T) {
 				if _, err := os.Stat(sibling); !os.IsNotExist(err) {
 					t.Fatalf("refused sibling scratch write left file behind: %v", err)
 				}
+			} else if backend == wsagent.BackendAgy {
+				// AGY intentionally has no selectable PermissionLevels
+				// per (6800)=a, so lowering stays unsupported.
+				if _, err := fx.runner.SetPermissionLevel(lead.ID, wsagent.PermissionReadOnly); err == nil {
+					t.Fatal("AGY lead accepted a selectable permission lowering it does not advertise")
+				}
 			}
 			if _, err := fx.runner.Stop(lead.ID); err != nil {
 				t.Fatal(err)
@@ -137,7 +157,7 @@ func TestExternalLeadFSInitialDiscoveryAndLowering(t *testing.T) {
 			if binding.AuthorityForCall() != "" {
 				t.Fatal("void token retained file authority")
 			}
-			code, raw := client.post(fmt.Sprintf(`{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"fs.write","arguments":{"path":%q,"content":"revoked"}}}`, path))
+			code, raw := client.post(fmt.Sprintf(`{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":%q,"arguments":{"path":%q,"content":"revoked"}}}`, writeTool, path))
 			if code == http.StatusOK {
 				t.Fatalf("void token accepted a write: %s", raw)
 			}

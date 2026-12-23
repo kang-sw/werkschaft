@@ -13,21 +13,65 @@ type Card = {
   answer?: string;
   citations?: string[];
 };
-type Snapshot = { generation: string; revision: number; cards: Card[] };
+type RuntimeFailure = {
+  id: string;
+  reason: string;
+  sub_reason?: string;
+};
+type Snapshot = {
+  generation: string;
+  revision: number;
+  cards: Card[];
+  runtime_failure?: RuntimeFailure;
+};
 type Update = { generation: string; id: string; dismissed: boolean };
+type WarnAction = { label: string; run(): void };
+type WarnOptions = { onClick?: () => void; actions?: WarnAction[] };
 type Bridge = {
   rid: string;
   hidden(): boolean;
   t(key: string, ...args: (string | number)[]): string;
   pin(): void;
-  warn(message: string): void;
+  warn(message: string, options?: WarnOptions): void;
+  openSettings?(href: string): void;
   prefill(prefix: string): boolean;
 };
 
-function validSnapshot(value: unknown): value is Snapshot {
+const TIER_ROUTING_HREF = "/settings?section=tier_routing";
+const TIER_CLASSIFIER_REASONS = new Set([
+  "classifier_acquire_failed",
+  "classifier_execute_failed",
+]);
+const TIER_SPEC_REASONS = new Set([
+  "explore_spec_failed",
+  "board_spec_failed",
+]);
+const TIER_RESOLUTION_SUB_REASON = "tier_resolution";
+const ROUTER_FAILURE_ID_MAX = 256;
+const ROUTER_FAILURE_REASON_MAX = 128;
+const SEEN_FAILURE_CAP = 256;
+
+function validRuntimeFailure(value: unknown): value is RuntimeFailure {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const f = value as Record<string, unknown>;
+  const validSubReason = f.sub_reason === undefined ||
+    (typeof f.sub_reason === "string" && f.sub_reason.length > 0 && f.sub_reason.length <= ROUTER_FAILURE_REASON_MAX);
+  return typeof f.id === "string" && f.id.length > 0 && f.id.length <= ROUTER_FAILURE_ID_MAX &&
+    typeof f.reason === "string" && f.reason.length > 0 && f.reason.length <= ROUTER_FAILURE_REASON_MAX &&
+    validSubReason;
+}
+
+function isTierRoutingFailure(failure: RuntimeFailure): boolean {
+  return TIER_CLASSIFIER_REASONS.has(failure.reason) ||
+    (TIER_SPEC_REASONS.has(failure.reason) && failure.sub_reason === TIER_RESOLUTION_SUB_REASON);
+}
+
+export function validSnapshot(value: unknown): value is Snapshot {
   const s = value as Snapshot;
-  if (!s || typeof s.generation !== "string" || !s.generation ||
-      !Number.isSafeInteger(s.revision) || s.revision < 0 || !Array.isArray(s.cards)) return false;
+  if (!s || typeof s !== "object" || Array.isArray(s) ||
+      typeof s.generation !== "string" || !s.generation ||
+      !Number.isSafeInteger(s.revision) || s.revision < 0 || !Array.isArray(s.cards) ||
+      (s.runtime_failure !== undefined && !validRuntimeFailure(s.runtime_failure))) return false;
   const seen = new Set<string>();
   for (const c of s.cards) {
     if (!c || !c.id || typeof c.id !== "string" || seen.has(c.id) ||
@@ -136,14 +180,73 @@ export function mount(bridge: Bridge) {
   const slots = new Map<string, number>();
   const expanded = new Set<string>(), previews = new Set<string>();
   const pending = new Map<string, Update>();
+  const seenFailedCards = new Set<string>(), seenFailureIDs = new Set<string>();
   const tabs = Array.from(pop.querySelectorAll<HTMLButtonElement>("[data-filter]"));
   const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   let snapshot: Snapshot | undefined, filter = "all";
   let wanted = "", fetched = "", readPending = false;
-  let request: AbortController | undefined;
+  let baselined = false, rebaselineNext = false, transportErrorActive = false;
+  let streamEpoch = 0;
+  let request: AbortController | undefined, requestUpdate: Update | undefined;
   let observing = false;
   const visible = () => !life.signal.aborted && !bridge.hidden();
   const write = (key: string, fn: () => void) => scheduler.writePhase(fn, { owner, key });
+  const remember = (set: Set<string>, id: string) => {
+    if (set.has(id)) return false;
+    if (set.size >= SEEN_FAILURE_CAP) {
+      const oldest = set.values().next().value;
+      if (oldest !== undefined) set.delete(oldest);
+    }
+    set.add(id);
+    return true;
+  };
+  const openTierRouting = () => {
+    if (bridge.openSettings) {
+      bridge.openSettings(TIER_ROUTING_HREF);
+      return;
+    }
+    const win = window as Window & { wsOpenSettings?: (href: string) => void };
+    if (typeof win.wsOpenSettings === "function") {
+      win.wsOpenSettings(TIER_ROUTING_HREF);
+      return;
+    }
+    location.href = TIER_ROUTING_HREF;
+  };
+  const warnFailure = (message: string, tierRouting: boolean) => {
+    if (!tierRouting) {
+      bridge.warn(message);
+      return;
+    }
+    let opened = false;
+    const open = () => {
+      if (opened) return;
+      opened = true;
+      openTierRouting();
+    };
+    bridge.warn(message, {
+      onClick: open,
+      actions: [{ label: t("js.router.open_tier_routing"), run: open }],
+    });
+  };
+  const observeFailures = (next: Snapshot, baseline: boolean, clearRebaseline: boolean) => {
+    const silent = !baselined || baseline;
+    let newlyFailedCard = false;
+    for (const c of next.cards) {
+      if (c.status !== "failed") continue;
+      if (remember(seenFailedCards, c.id) && !silent) newlyFailedCard = true;
+    }
+    const freshMarker = next.runtime_failure && remember(seenFailureIDs, next.runtime_failure.id) && !silent
+      ? next.runtime_failure
+      : undefined;
+    baselined = true;
+    if (clearRebaseline) rebaselineNext = false;
+    if (!freshMarker && !newlyFailedCard) return;
+    if (freshMarker && isTierRoutingFailure(freshMarker)) {
+      warnFailure(t("js.router.failure_toast"), true);
+    } else {
+      warnFailure(t("js.router.runtime_failure_toast"), false);
+    }
+  };
 
   const setOffset = (height: number) => {
     const offset = height ? Math.ceil(height + 34) + "px" : "";
@@ -353,6 +456,10 @@ export function mount(bridge: Bridge) {
   };
   const clear = () => {
     snapshot = undefined;
+    baselined = false;
+    rebaselineNext = false;
+    seenFailedCards.clear();
+    seenFailureIDs.clear();
     pending.clear();
     rows.clear();
     slots.clear();
@@ -377,7 +484,7 @@ export function mount(bridge: Bridge) {
     row.node.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
 
-  const apply = (next: Snapshot, update?: Update) => {
+  const apply = (next: Snapshot, update?: Update, baseline = false, clearRebaseline = true) => {
     if (snapshot && snapshot.generation !== next.generation) clear();
     if (snapshot && next.revision < snapshot.revision) return false;
     if (snapshot?.revision !== next.revision) {
@@ -413,6 +520,7 @@ export function mount(bridge: Bridge) {
       render();
       if (lostFocus && document.activeElement === document.body) badge.focus();
     }
+    observeFailures(next, baseline, clearRebaseline);
     if (update?.generation === next.generation) {
       if (!update.dismissed && !pop.hidden) focusCard(update.id);
       if (update.dismissed) badge.classList.add("is-bumped");
@@ -430,33 +538,42 @@ export function mount(bridge: Bridge) {
     const update = pending.values().next().value;
     if (!update && !readPending) return;
     const rev = wanted;
+    const epoch = streamEpoch;
+    const baseline = !baselined || rebaselineNext;
     if (!update) readPending = false;
     const ctl = request = new AbortController();
+    requestUpdate = update;
     try {
       const response = await fetch(path, {
         credentials: "same-origin", cache: "no-store", signal: ctl.signal,
         ...(update ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(update) } : {}),
       });
-      if (ctl.signal.aborted) return;
+      if (ctl.signal.aborted || (!update && epoch !== streamEpoch)) return;
       if (response.status === 404 || response.status === 409) {
         fetched = "";
+        transportErrorActive = false;
         if (response.status === 404) clear();
         else readPending = true;
         return;
       }
       if (!response.ok) throw new Error();
       const result: unknown = await response.json();
-      if (ctl.signal.aborted || (!update && rev !== wanted)) return;
-      if (!validSnapshot(result) || !apply(result, update)) throw new Error();
+      if (ctl.signal.aborted || (!update && (rev !== wanted || epoch !== streamEpoch))) return;
+      if (!validSnapshot(result) || !apply(result, update, baseline, epoch === streamEpoch)) throw new Error();
+      transportErrorActive = false;
       if (!update) fetched = rev;
     } catch {
-      if (!ctl.signal.aborted) {
+      if (!ctl.signal.aborted && (update || epoch === streamEpoch)) {
         if (update) readPending = true;
-        bridge.warn(t("js.router.error"));
+        if (!transportErrorActive) {
+          transportErrorActive = true;
+          warnFailure(t("js.router.error"), false);
+        }
       }
     } finally {
       if (request === ctl) {
         request = undefined;
+        requestUpdate = undefined;
         if (update) pending.delete(update.id);
         schedule();
       }
@@ -473,6 +590,7 @@ export function mount(bridge: Bridge) {
     if (request || pending.size) {
       request?.abort();
       request = undefined;
+      requestUpdate = undefined;
       pending.clear();
       fetched = "";
       readPending = true;
@@ -480,9 +598,21 @@ export function mount(bridge: Bridge) {
   };
   const reset = () => {
     suspend();
+    streamEpoch++;
     wanted = fetched = "";
     readPending = false;
+    transportErrorActive = false;
     clear();
+  };
+  const reconnect = () => {
+    if (life.signal.aborted) return;
+    streamEpoch++;
+    rebaselineNext = true;
+    if (request && !requestUpdate) {
+      request.abort();
+      request = undefined;
+      requestUpdate = undefined;
+    }
   };
   const visibility = () => {
     if (!visible()) suspend();
@@ -565,11 +695,21 @@ export function mount(bridge: Bridge) {
       badge.isConnected && pop.isConnected && composer.isConnected,
     wake(rev: unknown) {
       if (typeof rev !== "string" || !rev || life.signal.aborted) return;
-      if (request && rev === wanted) return;
+      if (request && !requestUpdate && rev === wanted) return;
       wanted = rev;
-      readPending = wanted !== fetched;
+      if (wanted === fetched) {
+        readPending = false;
+        if (request && !requestUpdate) {
+          request.abort();
+          request = undefined;
+        }
+        rebaselineNext = false;
+        return;
+      }
+      readPending = true;
       schedule();
     },
+    reconnect,
     reset,
     dispose() {
       life.abort();

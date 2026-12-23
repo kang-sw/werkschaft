@@ -7,6 +7,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
 	"github.com/kang-sw/devenv/internal/wsdoc"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"maps"
 	"slices"
 	"sort"
@@ -35,6 +36,7 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemAgentUserMessagePreRouter:            userMessagePreRouterKey.Default,
 		wsconfig.ItemAgentTierRoutingDynamic:              tierRoutingDynamicKey.Default,
 		wsconfig.ItemWorkflowProfile:                      "direct",
+		wsconfig.ItemWorkflowMode:                         string(wsflowmode.DefaultID()),
 		wsconfig.ItemSageReview:                           "auto",
 		wsconfig.ItemSageReviewDesign:                     "off",
 		wsconfig.ItemTicketReviewAutoAck:                  "on",

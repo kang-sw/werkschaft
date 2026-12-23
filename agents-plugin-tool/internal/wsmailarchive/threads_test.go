@@ -727,6 +727,91 @@ func TestThreadListRepresentativeIsRankedLatest(t *testing.T) {
 	}
 }
 
+// TestThreadSummaryLatestStarredAndServerState pins the thread-any
+// summary derivation: LatestExtMsgID names the ranked-latest
+// (representative) message, IsStarred is MAX over the matching rows so
+// a starred middle message stars the thread even when the latest is
+// unstarred, and ServerState is deleted_on_server only when every
+// matching message is deleted on the server.
+func TestThreadSummaryLatestStarredAndServerState(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	deletedAt := "2024-01-01T00:00:00.000000000Z"
+
+	// a2 is the starred middle message; a3 is latest and unstarred.
+	a1 := threadTestMessage("a1", "inbox", 1000)
+	a1.ThreadRootID = "star-thread"
+	putThreadMessage(t, s, a1)
+	a2 := threadTestMessage("a2", "inbox", 2000)
+	a2.ThreadRootID = "star-thread"
+	a2.IsStarred = true
+	putThreadMessage(t, s, a2)
+	a3 := threadTestMessage("a3", "inbox", 3000)
+	a3.ThreadRootID = "star-thread"
+	putThreadMessage(t, s, a3)
+
+	// Every matching message deleted on the server.
+	d1 := threadTestMessage("d1", "inbox", 4000)
+	d1.ThreadRootID = "gone-thread"
+	d1.ServerDeletedAt = deletedAt
+	putThreadMessage(t, s, d1)
+	d2 := threadTestMessage("d2", "inbox", 5000)
+	d2.ThreadRootID = "gone-thread"
+	d2.IsStarred = true
+	d2.ServerDeletedAt = deletedAt
+	putThreadMessage(t, s, d2)
+
+	// Mixed: oldest deleted, latest live.
+	m1 := threadTestMessage("m1", "inbox", 6000)
+	m1.ThreadRootID = "mixed-thread"
+	m1.ServerDeletedAt = deletedAt
+	putThreadMessage(t, s, m1)
+	m2 := threadTestMessage("m2", "inbox", 7000)
+	m2.ThreadRootID = "mixed-thread"
+	putThreadMessage(t, s, m2)
+
+	page, err := s.ListThreads(ctx, ThreadQuery{PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: "inbox", Limit: 100})
+	if err != nil {
+		t.Fatalf("ListThreads: %v", err)
+	}
+	byID := map[string]ThreadSummary{}
+	for _, summary := range page.Threads {
+		byID[summary.ThreadID] = summary
+	}
+	if len(byID) != 3 {
+		t.Fatalf("threads = %+v, want star/gone/mixed", page.Threads)
+	}
+	star := byID["star-thread"]
+	if star.LatestExtMsgID != "a3" || !star.IsStarred || star.ServerState != ServerStateLive {
+		t.Fatalf("star summary = %+v, want latest a3, thread-any starred, live", star)
+	}
+	gone := byID["gone-thread"]
+	if gone.LatestExtMsgID != "d2" || !gone.IsStarred || gone.ServerState != ServerStateDeleted {
+		t.Fatalf("gone summary = %+v, want latest d2, starred, deleted_on_server", gone)
+	}
+	mixed := byID["mixed-thread"]
+	if mixed.LatestExtMsgID != "m2" || mixed.IsStarred || mixed.ServerState != ServerStateLive {
+		t.Fatalf("mixed summary = %+v, want latest m2, unstarred, live (not all deleted)", mixed)
+	}
+
+	// With a deleted-only filter the matching set of the mixed thread
+	// is its single deleted message, so it reads deleted_on_server.
+	page, err = s.ListThreads(ctx, ThreadQuery{PluginID: "p1", WorkspaceExtID: "w1", FolderExtID: "inbox", ServerState: ServerStateDeleted})
+	if err != nil {
+		t.Fatalf("ListThreads deleted-only: %v", err)
+	}
+	byID = map[string]ThreadSummary{}
+	for _, summary := range page.Threads {
+		byID[summary.ThreadID] = summary
+	}
+	if got := byID["mixed-thread"]; got.MessageCount != 1 || got.LatestExtMsgID != "m1" || got.ServerState != ServerStateDeleted {
+		t.Fatalf("deleted-filtered mixed summary = %+v, want m1-only deleted_on_server", got)
+	}
+	if _, present := byID["star-thread"]; present {
+		t.Fatalf("deleted filter leaked the all-live star thread: %+v", page.Threads)
+	}
+}
+
 // TestThreadFallbackTempMapPreservesDurableNamesake proves every
 // fallback-map reference is temp.-qualified: a durable table named
 // mail_thread_fallback_map in the archive file survives ListThreads,

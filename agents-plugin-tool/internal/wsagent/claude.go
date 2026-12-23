@@ -547,7 +547,7 @@ func claudeAllowedRules(spec StartSpec) []string {
 	} else if spec.WSMCP != nil {
 		wsTools := spec.Profile.WSTools
 		if spec.PermissionLevel == PermissionReadOnly {
-			wsTools = childSafeWSToolsFor(spec.Profile)
+			wsTools = childSafeWSToolsForMode(spec.Profile, spec.parentWorkflowMode)
 			if spec.ScratchWrites {
 				wsTools = append(wsTools, cutoverToolsFor(spec.Profile, []string{"fs.write", "fs.edit"})...)
 			}

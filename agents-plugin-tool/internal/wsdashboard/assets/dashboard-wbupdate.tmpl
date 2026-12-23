@@ -1,10 +1,10 @@
-{{/* Option B pair: a panel row that absorbed the reply answering it. The bar
-(a button while a preview exists, so the reply band outside the collapsible
-preview stays visible) tops the card, then the dimmed reply band, then the
-faded 4-line preview, open as the unpaired preview always was. The reply's
-own footer keeps the #eN jump and shows no re: chip, the card is the pairing. */}}
-{{define "wbupdatepairbar"}}<span class="wbupdate-panel-label">{{icon "board"}}{{t "entry.whiteboard.panel"}}</span><span class="wbupdate-text">{{if .Text}}{{.TextHTML}}{{else}}{{t "entry.whiteboard.norecap"}}{{end}}</span>{{if .Target}}<span class="wbupdate-pair-pid">#{{.Target}}</span>{{end}}{{if .PreviewHTML}}<span class="wbupdate-pair-chev" aria-hidden="true">{{icon "chev"}}</span>{{end}}{{end}}
-{{define "wbupdatepair"}}<div class="wbupdate-pair"{{if and .Target .Pair.TopicTarget}} data-wb-element="{{.Target}}"{{end}}{{if .PreviewHTML}} data-open{{end}}>{{if .PreviewHTML}}<button type="button" class="wbupdate-row wbupdate-panel wbupdate-pair-bar" aria-expanded="true">{{template "wbupdatepairbar" .}}</button>{{else}}<div class="wbupdate-row wbupdate-panel wbupdate-pair-bar">{{template "wbupdatepairbar" .}}</div>{{end}}<div class="wbupdate-pair-band">{{template "wbupdatereply" .Pair}}</div>{{with .PreviewHTML}}<div class="wbupdate-pair-body"><div class="wbupdate-panel-body md">{{.}}</div></div>{{end}}</div>{{end}}
+{{/* Option B pair: a panel row that absorbed the reply answering it. The static
+header bar (clicking jumps to the panel on the board) tops the card, then the
+dimmed reply band, then the permanently expanded faded 4-line preview. The
+reply's own footer keeps the #eN jump and shows no re: chip, the card is the
+pairing. */}}
+{{define "wbupdatepairbar"}}<span class="wbupdate-panel-label">{{icon "board"}}{{t "entry.whiteboard.panel"}}</span><span class="wbupdate-text">{{if .Text}}{{.TextHTML}}{{else}}{{t "entry.whiteboard.norecap"}}{{end}}</span>{{if .Target}}<span class="wbupdate-pair-pid">#{{.Target}}</span>{{end}}{{end}}
+{{define "wbupdatepair"}}<div class="wbupdate-pair"{{if and .Target .Pair.TopicTarget}} data-wb-element="{{.Target}}"{{end}}><div class="wbupdate-row wbupdate-panel wbupdate-pair-bar">{{template "wbupdatepairbar" .}}</div><div class="wbupdate-pair-band">{{template "wbupdatereply" .Pair}}</div>{{with .PreviewHTML}}<div class="wbupdate-pair-body"><div class="wbupdate-panel-body md">{{.}}</div></div>{{end}}</div>{{end}}
 {{/* Chat projection of one committed wb:reply (R1-a): a tonal block inside
 .wbupdate-rows, never inside a log well and without the L badge. The
 optional owner inquiry is a one-line ellipsized strip; prose and footer share

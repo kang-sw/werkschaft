@@ -526,7 +526,7 @@ func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[s
 }
 
 func codexChildSafeTools(spec StartSpec) map[string]any {
-	safe := childSafeWSToolsFor(spec.Profile)
+	safe := childSafeWSToolsForMode(spec.Profile, spec.parentWorkflowMode)
 	tools := make(map[string]any, len(safe))
 	for _, name := range safe {
 		tools[name] = map[string]any{"approval_mode": "approve"}
@@ -857,12 +857,27 @@ func (p *codexProcess) RunCommand(command wsinbox.Command) error {
 }
 
 // TurnRunning reconciles a ring gap in stream order. The mapper emits the
-// recovered final answer before TurnEnd. Returning true prevents the runner's
-// separate probe callback from settling the turn ahead of those events.
+// recovered final answer before TurnEnd, and the probe result is coordinated
+// with that mapped settlement by the runner.
 func (p *codexProcess) TurnRunning() (bool, error) {
-	_, err := p.call("recover", "thread/read", map[string]any{"threadId": p.m.session(), "includeTurns": true})
-	return true, err
+	session := p.m.session()
+	raw, err := p.call("recover", "thread/read", map[string]any{"threadId": session, "includeTurns": true})
+	if err != nil {
+		return true, err
+	}
+	var response struct {
+		Thread codexThread `json:"thread"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return true, fmt.Errorf("parse thread/read: %w", err)
+	}
+	return codexTurnRunning(response.Thread, session)
 }
+
+// recoveryStreamOwnsSettlement marks Codex's FIFO mapped thread/read stream
+// as the sole owner of an idle recovery settlement. The RPC callback must not
+// independently race the mapped recovered reply and TurnEnd.
+func (*codexProcess) recoveryStreamOwnsSettlement() bool { return true }
 
 func codexEscalationAdapter() EscalationAdapterDescriptor {
 	return EscalationAdapterDescriptor{Name: "codex", Wired: false, Kinds: []EscalationKind{EscalationPendingOperation}}

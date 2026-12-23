@@ -1085,7 +1085,7 @@ func TestSwitchHarnessPermission1838(t *testing.T) {
 	t.Run("builtin_unresolved_levels_fail_closed_for_companion_allowed_for_user", func(t *testing.T) {
 		env := newSwitchTestEnv(t, nil)
 
-		// 1. Builtin claude (plan -> read-only) -> codex/agy ("" unresolved): companion refused 403 before retirement; HTTP allowed.
+		// 1. Builtin claude (plan -> read-only) -> codex ("" unresolved) and -> agy (derived workdir-write): both raise above read-only, companion refused 403 before retirement; HTTP allowed.
 		stPlan := env.createLead(BackendClaude, LeadOptions{PermissionMode: "plan"})
 		oldPlanProc := env.sendAndSettle(stPlan.ID, "plan mode", env.claude, "claude-plan-1")
 		wsPlan := env.diskRecord(stPlan.ID).WSKey
@@ -1140,15 +1140,35 @@ func TestSwitchHarnessPermission1838(t *testing.T) {
 			t.Fatalf("companion live codex(workspace-write)->claude failed: %v", err)
 		}
 
-		// 5. Builtin agy ("" unresolved) -> claude (workdir-write): companion refused 403; HTTP allowed.
+		// 5. Builtin agy with no explicit selection derives workdir-write from
+		// LegacyDefault for every unmapped mode ("default" here) — it is
+		// never unresolved. -> claude (its "" mode also derives workdir-write)
+		// is an equal derived level, so the companion seam allows it and
+		// writes NO selection. -> codex (derived "") stays fail-closed:
+		// companion refused 403 before retirement, HTTP user allowed. The
+		// HTTP half uses its own independent agy lead so the companion
+		// success above cannot mask it.
 		stAgy := env.createLead(BackendAgy, LeadOptions{PermissionMode: "default"})
 		wsAgy := env.diskRecord(stAgy.ID).WSKey
-		err = env.runner.SwitchCompanionHarness(context.Background(), wsAgy, HarnessSwitchSpec{Backend: BackendClaude})
-		if !errors.As(err, &re) || re.status != http.StatusForbidden {
-			t.Fatalf("companion agy->claude err = %v, want 403", err)
+		if err := env.runner.SwitchCompanionHarness(context.Background(), wsAgy, HarnessSwitchSpec{Backend: BackendClaude}); err != nil {
+			t.Fatalf("companion agy(derived workdir-write)->claude(derived workdir-write) failed: %v", err)
 		}
-		if w := env.httpSwitch(stAgy.ID, HarnessSwitchSpec{Backend: BackendClaude}, true, true); w.Code != http.StatusOK {
-			t.Fatalf("HTTP agy->claude status = %d body=%s", w.Code, w.Body.String())
+		if _, explicit, err := env.runner.refreshPermissionSelection(stAgy.ID, wsdashboard.SessionDir(env.dir, stAgy.ID)); err != nil || explicit {
+			t.Fatalf("agy->claude switch wrote an explicit permission selection: explicit=%v err=%v", explicit, err)
+		}
+
+		stAgyCodex := env.createLead(BackendAgy, LeadOptions{PermissionMode: "default"})
+		oldAgyProc := env.sendAndSettle(stAgyCodex.ID, "agy default mode", env.agy, "agy-default-1")
+		wsAgyCodex := env.diskRecord(stAgyCodex.ID).WSKey
+		err = env.runner.SwitchCompanionHarness(context.Background(), wsAgyCodex, HarnessSwitchSpec{Backend: BackendCodex})
+		if !errors.As(err, &re) || re.status != http.StatusForbidden {
+			t.Fatalf("companion agy->codex err = %v, want 403", err)
+		}
+		if oldAgyProc.closed {
+			t.Fatal("old process retired despite 403 for agy->codex")
+		}
+		if w := env.httpSwitch(stAgyCodex.ID, HarnessSwitchSpec{Backend: BackendCodex}, true, true); w.Code != http.StatusOK {
+			t.Fatalf("HTTP agy->codex status = %d body=%s", w.Code, w.Body.String())
 		}
 	})
 }

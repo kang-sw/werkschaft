@@ -412,7 +412,7 @@ func (d *Daemon) enrichUserAlert(alert UserAlert) UserAlert {
 	if alert.Branch == "" {
 		alert.Branch = session.Branch
 		if d.git != nil && session.Project != "" {
-			if badge := d.git.badge(session.Project); badge.State == gitOK {
+			if badge := d.git.cachedBadge(session.Project); badge.State == gitOK {
 				alert.Branch = badge.Branch
 			}
 		}

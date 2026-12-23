@@ -32,6 +32,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wsprovenance"
+	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wssplash"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstrackerhook"
@@ -172,6 +173,11 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	defer closeDoStates()
 	rationaleCache, closeRationaleCache := newDaemonRationaleCache(logw)
 	defer closeRationaleCache()
+	// One daemon-owned corpus cache shared by every hosted server (proxy
+	// and hosted CLI), alongside the commit manager above; cleared when the
+	// daemon command returns. No single server owns or clears it.
+	rationaleCorpusCache := wsrationale.NewCorpusCache(wsrationale.CorpusCacheLimits{})
+	defer rationaleCorpusCache.Clear()
 	boards := mcp.NewWhiteboardStores(dir, logw)
 	// Keep records unbound pre-lock; StartDaemon owns BindSessions, background
 	// legacy import, and Close under dashboard.lock via DaemonOptions.SessionKeys.
@@ -373,7 +379,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	readers.bindNudges(nudges, records, dir)
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
-	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), leadDelegationGate: mcp.NewLeadDelegationGate(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, rationaleCache: rationaleCache, mailLabels: labels.label, remote: remoteMail}
+	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), leadDelegationGate: mcp.NewLeadDelegationGate(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, rationaleCache: rationaleCache, rationaleCorpusCache: rationaleCorpusCache, mailLabels: labels.label, remote: remoteMail}
 	// The worker supervisor uses the pool only for opted-in worker harnesses.
 	agents.SetSupervisor(wsagent.SupervisorWiring{
 		Pool:          ephemeralPool,
@@ -383,6 +389,11 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	})
 	companion := newCompanionRuntime(dir, "", agents, host.live.Load, logw)
 	companionRT.Store(companion)
+	boards.SetExecutionReleased(func(replyID string) {
+		if d := host.live.Load(); d != nil {
+			d.PokeAnswerCheck(replyID)
+		}
+	})
 	boards.SetChanged(func(root, key string) {
 		if d := host.live.Load(); d != nil {
 			d.InvalidateBoardAudit(wsmailbox.ReplyID(key))
@@ -409,6 +420,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	}
 	if settings != nil {
 		settings.HarnessInstructionsChanged = agents.HarnessInstructionsChanged
+		settings.WorkflowModeChanged = agents.RefreshWorkflowModes
 		settings.HarnessInstructionHarnesses = func() []string {
 			var names []string
 			for name := range agents.BackendRegistrations() {
@@ -467,10 +479,11 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		Proxy:             host,
 		Pprof:             wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv)),
 		// User-curated, so beside the config file rather than in the cache.
-		WorkspacesFile: wsdashboard.WorkspacesFilePath(configPath),
-		Sessions:       sessions,
-		SessionKeys:    records,
-		Config:         settings,
+		WorkspacesFile:       wsdashboard.WorkspacesFilePath(configPath),
+		BoardExecutionActive: boards.ExecutionActiveForReplyID,
+		Sessions:             sessions,
+		SessionKeys:          records,
+		Config:               settings,
 		// Warmed after a post-boot delay, then closed by the daemon.
 		RationaleCache: rationaleCache,
 		Worktrees:      sessions,
@@ -531,7 +544,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		// daemon's registered harness backends.
 		BoardAudit:           boardAuditAdapter{boards: boards, agents: agents, pool: ephemeralPool},
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
-		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
+		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog(), runner: agents},
 		ClaudeImport:         claudeImportAdapter{agents: agents, pool: ephemeralPool},
 		SessionMigration:     agents,
 		AccountChanged:       func() { ephemeralPool.InvalidateHarness("") },
@@ -892,6 +905,9 @@ func (a companionPoolAdapter) Execute(ctx context.Context, req wsdashboard.Compa
 // EphemeralCallLogSource interface (wsdashboard cannot import wsagent).
 type ephemeralCallLogAdapter struct {
 	log *wsagent.EphemeralCallLog
+	// runner is nil-safe: companion-only constructions leave it nil and
+	// List then omits the optional router_pre_execute field.
+	runner *wsagent.Runner
 }
 
 func (a ephemeralCallLogAdapter) List(session string) wsdashboard.EphemeralCallList {
@@ -901,13 +917,14 @@ func (a ephemeralCallLogAdapter) List(session string) wsdashboard.EphemeralCallL
 		calls[i] = adaptEphemeralSummary(c)
 	}
 	return wsdashboard.EphemeralCallList{
-		Rev:           src.Rev,
-		Capacity:      src.Capacity,
-		OnCount:       src.OnCount,
-		ErrCount:      src.ErrCount,
-		TotalRecorded: src.TotalRecorded,
-		EvictedCount:  src.EvictedCount,
-		Calls:         calls,
+		Rev:              src.Rev,
+		Capacity:         src.Capacity,
+		OnCount:          src.OnCount,
+		ErrCount:         src.ErrCount,
+		TotalRecorded:    src.TotalRecorded,
+		EvictedCount:     src.EvictedCount,
+		Calls:            calls,
+		RouterPreExecute: a.runner.RouterPreExecute(session),
 	}
 }
 

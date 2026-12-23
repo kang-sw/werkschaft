@@ -195,6 +195,22 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		Current:        currentHarnessBucketedValue(resolver, sessionKey, workflowProfileEntry.Key, harness),
 	})
 
+	workflowModeEntry := registryEntryByKey(wsconfig.ItemWorkflowMode)
+	workflowModeKnob := tuningKnob{
+		ID:          workflowModeEntry.Key,
+		Kind:        "workflow_preference",
+		Description: "Choose wsflow for software development or vanilla for general tasks. Writes default to global scope. Session, project, and repo overrides are supported.",
+		Writer:      tuningWriter{Tool: workflowModeEntry.WriterTool, FixedArguments: map[string]string{"key": workflowModeEntry.Key}},
+		Reset: &tuningWriter{
+			Tool:           workflowModeEntry.ResetTool,
+			FixedArguments: map[string]string{"key": workflowModeEntry.Key, "reset": "true"},
+		},
+		SelectorFields: workflowModeEntry.SelectorFields,
+		ValueFields:    workflowModeEntry.ValueFields,
+		Current:        currentWorkflowPreference(resolver, sessionKey, workflowModeEntry.Key),
+	}
+	appendKnob(workflowModeEntry, workflowModeKnob)
+
 	bootstrapEntry := registryEntryByKey(wsconfig.ItemBootstrapAlarm)
 	appendKnob(bootstrapEntry, tuningKnob{
 		ID:          "bootstrap_alarm",

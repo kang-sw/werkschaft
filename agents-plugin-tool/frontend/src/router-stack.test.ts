@@ -1,0 +1,963 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+
+import { mount, validSnapshot } from "./router-stack.ts";
+
+class FakeClassList {
+  private readonly set = new Set<string>();
+  add(...names: string[]) { for (const n of names) if (n) this.set.add(n); }
+  remove(...names: string[]) { for (const n of names) this.set.delete(n); }
+  toggle(name: string, force?: boolean) {
+    const on = force === undefined ? !this.set.has(name) : !!force;
+    if (on) this.set.add(name);
+    else this.set.delete(name);
+    return on;
+  }
+  contains(name: string) { return this.set.has(name); }
+}
+
+class FakeStyle {
+  private readonly props = new Map<string, string>();
+  paddingBottom = "";
+  setProperty(name: string, value: string) { this.props.set(name, value); }
+  removeProperty(name: string) { this.props.delete(name); }
+  getPropertyValue(name: string) { return this.props.get(name) ?? ""; }
+}
+
+class FakeElement {
+  readonly tagName: string;
+  id = "";
+  className = "";
+  textContent = "";
+  title = "";
+  type = "";
+  hidden = false;
+  scrollTop = 0;
+  readonly dataset: Record<string, string> = {};
+  readonly classList = new FakeClassList();
+  readonly style = new FakeStyle();
+  readonly attributes = new Map<string, string>();
+  readonly children: FakeElement[] = [];
+  parentNode: FakeElement | null = null;
+  private readonly listeners = new Map<string, Array<(e: unknown) => void>>();
+
+  constructor(tag: string) {
+    this.tagName = tag.toUpperCase();
+  }
+
+  get isConnected() { return true; }
+  get firstElementChild(): FakeElement | null { return this.children[0] ?? null; }
+  get nextElementSibling(): FakeElement | null {
+    if (!this.parentNode) return null;
+    const idx = this.parentNode.children.indexOf(this);
+    return idx >= 0 ? this.parentNode.children[idx + 1] ?? null : null;
+  }
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value);
+    if (name === "class") this.className = value;
+  }
+  getAttribute(name: string) { return this.attributes.get(name) ?? null; }
+  hasAttribute(name: string) { return this.attributes.has(name); }
+  append(...nodes: FakeElement[]) {
+    for (const node of nodes) {
+      if (node.parentNode) node.remove();
+      node.parentNode = this;
+      this.children.push(node);
+    }
+  }
+  insertBefore(node: FakeElement, ref: FakeElement | null) {
+    if (node.parentNode) node.remove();
+    node.parentNode = this;
+    const idx = ref ? this.children.indexOf(ref) : -1;
+    if (idx < 0) this.children.push(node);
+    else this.children.splice(idx, 0, node);
+    return node;
+  }
+  remove() {
+    if (!this.parentNode) return;
+    const idx = this.parentNode.children.indexOf(this);
+    if (idx >= 0) this.parentNode.children.splice(idx, 1);
+    this.parentNode = null;
+  }
+  replaceChildren(...nodes: FakeElement[]) {
+    for (const c of this.children.splice(0)) c.parentNode = null;
+    this.append(...nodes);
+  }
+  replaceWith(node: FakeElement) {
+    if (!this.parentNode) return;
+    const parent = this.parentNode;
+    const idx = parent.children.indexOf(this);
+    if (idx >= 0) {
+      if (node.parentNode) node.remove();
+      node.parentNode = parent;
+      parent.children[idx] = node;
+      this.parentNode = null;
+    }
+  }
+  contains(node: unknown): boolean {
+    if (node === this) return true;
+    return this.children.some(c => c.contains(node));
+  }
+  focus() {}
+  scrollIntoView() {}
+  addEventListener(type: string, fn: (e: unknown) => void, opts?: { signal?: AbortSignal }) {
+    if (opts?.signal?.aborted) return;
+    const list = this.listeners.get(type) ?? [];
+    list.push(fn);
+    this.listeners.set(type, list);
+    opts?.signal?.addEventListener("abort", () => {
+      const i = list.indexOf(fn);
+      if (i >= 0) list.splice(i, 1);
+    });
+  }
+  dispatch(type: string, event: Record<string, unknown>) {
+    for (const fn of [...(this.listeners.get(type) ?? [])]) fn(event);
+  }
+  matchesSelector(sel: string): boolean {
+    if (sel.includes(",")) return sel.split(",").some(s => this.matchesSelector(s.trim()));
+    if (sel === "button") return this.tagName === "BUTTON";
+    if (sel === "[data-filter]") return "filter" in this.dataset;
+    if (sel === "[data-act]") return "act" in this.dataset;
+    if (sel === "[data-hact=focus]") return this.dataset.hact === "focus";
+    if (sel === "[data-hact=restore]") return this.dataset.hact === "restore";
+    if (sel.startsWith(".")) {
+      const cls = sel.slice(1);
+      return this.className.split(/\s+/).includes(cls) || this.classList.contains(cls);
+    }
+    return false;
+  }
+  closest(sel: string): FakeElement | null {
+    let cur: FakeElement | null = this;
+    while (cur) {
+      if (cur.matchesSelector(sel)) return cur;
+      cur = cur.parentNode;
+    }
+    return null;
+  }
+  querySelector(sel: string): FakeElement | null {
+    for (const child of this.children) {
+      if (child.matchesSelector(sel)) return child;
+      const found = child.querySelector(sel);
+      if (found) return found;
+    }
+    return null;
+  }
+  querySelectorAll(sel: string): FakeElement[] {
+    const out: FakeElement[] = [];
+    for (const child of this.children) {
+      if (child.matchesSelector(sel)) out.push(child);
+      out.push(...child.querySelectorAll(sel));
+    }
+    return out;
+  }
+}
+
+type WarnRecord = {
+  message: string;
+  options?: { onClick?: () => void; actions?: Array<{ label: string; run(): void }> };
+};
+
+function setupRouterHarness(fetchImpl: (url: string, init?: RequestInit) => Promise<Response>) {
+  const prev = {
+    window: globalThis.window,
+    document: globalThis.document,
+    Element: globalThis.Element,
+    ResizeObserver: globalThis.ResizeObserver,
+    fetch: globalThis.fetch,
+    location: globalThis.location,
+  };
+  const ids = new Map<string, FakeElement>();
+  const makeEl = (id: string, tag = "div") => {
+    const node = new FakeElement(tag);
+    node.id = id;
+    ids.set(id, node);
+    return node;
+  };
+  const dock = makeEl("erouter-dock");
+  const scroll = makeEl("erouter-scroll");
+  dock.append(scroll);
+  makeEl("scbadge", "button");
+  const pop = makeEl("sidecar-hist-pop");
+  for (const f of ["all", "explore", "sidecar"]) {
+    const tab = new FakeElement("button");
+    tab.dataset.filter = f;
+    const cnt = new FakeElement("span");
+    cnt.className = "cnt";
+    tab.append(cnt);
+    pop.append(tab);
+  }
+  makeEl("spop-list");
+  makeEl("spop-close", "button");
+  makeEl("scbadge-cnt");
+  makeEl("stack-active-cnt");
+  makeEl("spop-stats");
+  makeEl("convo");
+  makeEl("convo-shell");
+  makeEl("composer");
+  makeEl("ctext", "textarea");
+
+  const docListeners = new Map<string, Array<(e: unknown) => void>>();
+  const winListeners = new Map<string, Array<(e: unknown) => void>>();
+  const addListener = (map: Map<string, Array<(e: unknown) => void>>, type: string, fn: (e: unknown) => void, opts?: { signal?: AbortSignal }) => {
+    if (opts?.signal?.aborted) return;
+    const list = map.get(type) ?? [];
+    list.push(fn);
+    map.set(type, list);
+    opts?.signal?.addEventListener("abort", () => {
+      const i = list.indexOf(fn);
+      if (i >= 0) list.splice(i, 1);
+    });
+  };
+  const pendingWrites: Array<{ owner: string; key: string; fn: () => void }> = [];
+  const scheduler = {
+    readPhase() {},
+    writePhase(fn: () => void, meta?: { owner?: string; key?: string }) {
+      const owner = meta?.owner ?? "";
+      const key = meta?.key ?? "";
+      const existing = pendingWrites.findIndex(w => w.owner === owner && w.key === key);
+      if (existing >= 0) pendingWrites[existing] = { owner, key, fn };
+      else pendingWrites.push({ owner, key, fn });
+    },
+    cancelOwner(owner: string) {
+      for (let i = pendingWrites.length - 1; i >= 0; i--) {
+        if (pendingWrites[i]!.owner === owner) pendingWrites.splice(i, 1);
+      }
+    },
+  };
+  class FakeResizeObserver {
+    observe() {}
+    disconnect() {}
+  }
+  const fakeDoc = {
+    body: new FakeElement("body"),
+    activeElement: null as FakeElement | null,
+    getElementById: (id: string) => ids.get(id) ?? null,
+    createElement: (tag: string) => new FakeElement(tag),
+    createElementNS: (_ns: string, tag: string) => new FakeElement(tag),
+    addEventListener: (type: string, fn: (e: unknown) => void, opts?: { signal?: AbortSignal }) => addListener(docListeners, type, fn, opts),
+  };
+  const fakeLocation = { href: "http://localhost:8080/s/lead1", origin: "http://localhost:8080" };
+  const fakeWin = {
+    wsLayoutScheduler: scheduler,
+    ResizeObserver: FakeResizeObserver,
+    AbortController,
+    WebSocket: function WebSocketStub() {},
+    fetch: fetchImpl,
+    location: fakeLocation,
+    addEventListener: (type: string, fn: (e: unknown) => void, opts?: { signal?: AbortSignal }) => addListener(winListeners, type, fn, opts),
+  };
+
+  Object.assign(globalThis, {
+    window: fakeWin,
+    document: fakeDoc,
+    Element: FakeElement,
+    ResizeObserver: FakeResizeObserver,
+    fetch: fetchImpl,
+    location: fakeLocation,
+  });
+
+  const warns: WarnRecord[] = [];
+  const openedSettings: string[] = [];
+  let prefillOk = true;
+  const ctl = mount({
+    rid: "lead1",
+    hidden: () => false,
+    t: (key, ...args) => (args.length ? `${key}:${args.join(",")}` : key),
+    pin: () => {},
+    warn: (message, options) => { warns.push({ message, options }); },
+    openSettings: href => { openedSettings.push(href); },
+    prefill: () => prefillOk,
+  });
+  assert.ok(ctl, "mount should succeed with required DOM elements");
+
+  const flush = async () => {
+    for (let i = 0; i < 8; i++) {
+      while (pendingWrites.length) {
+        const next = pendingWrites.shift()!;
+        next.fn();
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+  };
+
+  const cleanup = () => {
+    ctl.dispose();
+    Object.assign(globalThis, prev);
+  };
+
+  return {
+    ctl,
+    scroll,
+    warns,
+    openedSettings,
+    setPrefillOk: (ok: boolean) => { prefillOk = ok; },
+    flush,
+    cleanup,
+  };
+}
+
+function card(id: string, status: "running" | "done" | "failed" | "interrupted", extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    route: "explore_new",
+    agent: "explore-a",
+    query: "q-" + id,
+    sent_at: 1700000000000,
+    status,
+    ...extra,
+  };
+}
+
+test("validSnapshot accepts absent, legacy, and valid bounded runtime_failure sub_reason and rejects malformed shapes", () => {
+  assert.equal(validSnapshot({ generation: "g1", revision: 0, cards: [] }), true);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "rf-1", reason: "classifier_execute_failed" },
+  }), true);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "rf-1", reason: "explore_spec_failed", sub_reason: undefined },
+  }), true);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "rf-1", reason: "explore_spec_failed", sub_reason: "tier_resolution" },
+  }), true);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "rf-1", reason: "board_spec_failed", sub_reason: "parent_permission_ceiling" },
+  }), true);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "a".repeat(256), reason: "r".repeat(128), sub_reason: "s".repeat(128) },
+  }), true);
+  assert.equal(validSnapshot({ generation: "g1", revision: 1, cards: [], runtime_failure: null }), false);
+  assert.equal(validSnapshot({ generation: "g1", revision: 1, cards: [], runtime_failure: [] }), false);
+  assert.equal(validSnapshot({ generation: "g1", revision: 1, cards: [], runtime_failure: { id: "", reason: "x" } }), false);
+  assert.equal(validSnapshot({ generation: "g1", revision: 1, cards: [], runtime_failure: { id: "x", reason: "" } }), false);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "a".repeat(257), reason: "x" },
+  }), false);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "x", reason: "r".repeat(129) },
+  }), false);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "x", reason: "explore_spec_failed", sub_reason: "" },
+  }), false);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "x", reason: "explore_spec_failed", sub_reason: "s".repeat(129) },
+  }), false);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "x", reason: "explore_spec_failed", sub_reason: null },
+  }), false);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "x", reason: "explore_spec_failed", sub_reason: 42 },
+  }), false);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "x", reason: "explore_spec_failed", sub_reason: ["tier_resolution"] },
+  }), false);
+});
+
+test("router-stack classifies tier-attributable vs non-tier/absent/card-only failures, partial-target markers, and seen-marker isolation", async () => {
+  let nextResponse: () => Promise<Response> = async () => Response.json({ generation: "g1", revision: 0, cards: [] });
+  const h = setupRouterHarness(async () => nextResponse());
+  try {
+    let rev = 1;
+    const publish = async (snap: Record<string, unknown>) => {
+      nextResponse = async () => Response.json(snap);
+      h.ctl.wake("rev-" + rev);
+      await h.flush();
+      rev++;
+    };
+
+    // Baseline cleanly with no failures.
+    await publish({ generation: "g1", revision: 1, cards: [] });
+    assert.equal(h.warns.length, 0);
+
+    // 1. Actionable Tier routing matrix: classifier acquire/execute and tier_resolution ONLY for explore/board spec.
+    const tierCases: Array<{ id: string; reason: string; sub_reason?: string; order: "action-first" | "click-first" }> = [
+      { id: "tier-acq", reason: "classifier_acquire_failed", order: "action-first" },
+      { id: "tier-exec", reason: "classifier_execute_failed", order: "click-first" },
+      { id: "tier-acq-sub", reason: "classifier_acquire_failed", sub_reason: "backend_unavailable", order: "action-first" },
+      { id: "tier-explore", reason: "explore_spec_failed", sub_reason: "tier_resolution", order: "action-first" },
+      { id: "tier-board", reason: "board_spec_failed", sub_reason: "tier_resolution", order: "click-first" },
+    ];
+    for (const tc of tierCases) {
+      const beforeWarns: number = h.warns.length;
+      const beforeOpens: number = h.openedSettings.length;
+      const marker = tc.sub_reason ? { id: tc.id, reason: tc.reason, sub_reason: tc.sub_reason } : { id: tc.id, reason: tc.reason };
+      await publish({ generation: "g1", revision: rev, cards: [], runtime_failure: marker });
+      assert.equal(h.warns.length, beforeWarns + 1, tc.id);
+      const w = h.warns.at(-1)!;
+      assert.equal(w.message, "js.router.failure_toast", tc.id);
+      assert.equal(w.options?.actions?.length, 1, tc.id);
+      assert.equal(w.options?.actions?.[0]?.label, "js.router.open_tier_routing", tc.id);
+      assert.equal(typeof w.options?.onClick, "function", tc.id);
+
+      // Clicking both action and bubbled onClick opens Tier routing only once per toast.
+      if (tc.order === "action-first") {
+        w.options!.actions![0]!.run();
+        w.options!.onClick!();
+      } else {
+        w.options!.onClick!();
+        w.options!.actions![0]!.run();
+      }
+      assert.equal(h.openedSettings.length, beforeOpens + 1, tc.id + " click-once");
+      assert.equal(h.openedSettings.at(-1), "/settings?section=tier_routing", tc.id + " href");
+
+      // Same-marker dedup across subsequent revision.
+      await publish({ generation: "g1", revision: rev, cards: [], runtime_failure: marker });
+      assert.equal(h.warns.length, beforeWarns + 1, tc.id + " same-marker dedup");
+    }
+
+    // 2. Non-tier / absent sub_reason / non-spec with tier_resolution -> general failure toast without action or onClick.
+    const nonTierCases: Array<{ id: string; reason: string; sub_reason?: string }> = [
+      { id: "nt-exp-legacy", reason: "explore_spec_failed" },
+      { id: "nt-brd-legacy", reason: "board_spec_failed" },
+      { id: "nt-exp-ceil", reason: "explore_spec_failed", sub_reason: "parent_permission_ceiling" },
+      { id: "nt-exp-silent", reason: "explore_spec_failed", sub_reason: "silent_launch_unsupported" },
+      { id: "nt-exp-worker", reason: "explore_spec_failed", sub_reason: "worker_unavailable" },
+      { id: "nt-exp-backend", reason: "explore_spec_failed", sub_reason: "backend_unavailable" },
+      { id: "nt-exp-cross", reason: "explore_spec_failed", sub_reason: "cross_harness_refused" },
+      { id: "nt-brd-ceil", reason: "board_spec_failed", sub_reason: "parent_permission_ceiling" },
+      { id: "nt-brd-cross", reason: "board_spec_failed", sub_reason: "cross_harness_refused" },
+      { id: "nt-admit-plain", reason: "board_admission_failed" },
+      { id: "nt-reserve-plain", reason: "board_reserve_failed" },
+      { id: "nt-admit-tr", reason: "board_admission_failed", sub_reason: "tier_resolution" },
+      { id: "nt-reserve-tr", reason: "board_reserve_failed", sub_reason: "tier_resolution" },
+      { id: "nt-unknown-tr", reason: "unknown_future_reason", sub_reason: "tier_resolution" },
+    ];
+    for (const tc of nonTierCases) {
+      const beforeWarns: number = h.warns.length;
+      const marker = tc.sub_reason ? { id: tc.id, reason: tc.reason, sub_reason: tc.sub_reason } : { id: tc.id, reason: tc.reason };
+      await publish({ generation: "g1", revision: rev, cards: [], runtime_failure: marker });
+      assert.equal(h.warns.length, beforeWarns + 1, tc.id);
+      const w = h.warns.at(-1)!;
+      assert.equal(w.message, "js.router.runtime_failure_toast", tc.id);
+      assert.equal(w.options, undefined, tc.id + " must have no action or onClick");
+
+      // Same-marker dedup across subsequent revision.
+      await publish({ generation: "g1", revision: rev, cards: [], runtime_failure: marker });
+      assert.equal(h.warns.length, beforeWarns + 1, tc.id + " same-marker dedup");
+    }
+
+    // 3. Card-only failures (no runtime_failure marker) emit general toast with no action/onClick.
+    const cards: Array<Record<string, unknown>> = [card("card-only-run", "running")];
+    const warnsBeforeCardOnly = h.warns.length;
+    await publish({ generation: "g1", revision: rev, cards: [...cards] });
+    assert.equal(h.warns.length, warnsBeforeCardOnly);
+
+    cards[0] = card("card-only-run", "failed", { answer: "launch error" });
+    await publish({ generation: "g1", revision: rev, cards: [...cards] });
+    assert.equal(h.warns.length, warnsBeforeCardOnly + 1);
+    assert.equal(h.warns.at(-1)!.message, "js.router.runtime_failure_toast");
+    assert.equal(h.warns.at(-1)!.options, undefined);
+
+    cards.push(card("card-only-first-seen", "failed", { answer: "immediate failure" }));
+    await publish({ generation: "g1", revision: rev, cards: [...cards] });
+    assert.equal(h.warns.length, warnsBeforeCardOnly + 2);
+    assert.equal(h.warns.at(-1)!.message, "js.router.runtime_failure_toast");
+    assert.equal(h.warns.at(-1)!.options, undefined);
+
+    // 4. Previously seen tier marker cannot misclassify a subsequent failed card.
+    const seenTierMarker = { id: "seen-tier-marker", reason: "explore_spec_failed", sub_reason: "tier_resolution" };
+    await publish({ generation: "g1", revision: rev, cards: [...cards], runtime_failure: seenTierMarker });
+    assert.equal(h.warns.length, warnsBeforeCardOnly + 3);
+    assert.equal(h.warns.at(-1)!.message, "js.router.failure_toast");
+    assert.equal(h.warns.at(-1)!.options?.actions?.[0]?.label, "js.router.open_tier_routing");
+
+    cards.push(card("card-after-seen-tier", "failed", { answer: "unrelated card fail" }));
+    await publish({ generation: "g1", revision: rev, cards: [...cards], runtime_failure: seenTierMarker });
+    assert.equal(h.warns.length, warnsBeforeCardOnly + 4);
+    assert.equal(h.warns.at(-1)!.message, "js.router.runtime_failure_toast");
+    assert.equal(h.warns.at(-1)!.options, undefined);
+
+    // 5. Partial-target marker with a surviving target card (both non-tier and tier variants), plus same-marker dedup on settlement.
+    const survivingBoardNonTier = card("survive-board-1", "running", {
+      route: "sidecar-direct",
+      agent: "whiteboard-executor",
+    });
+    cards.push(survivingBoardNonTier);
+    const partialNonTierMarker = { id: "partial-nt", reason: "explore_spec_failed", sub_reason: "parent_permission_ceiling" };
+    const warnsBeforePartial = h.warns.length;
+    await publish({ generation: "g1", revision: rev, cards: [...cards], runtime_failure: partialNonTierMarker });
+    assert.equal(h.warns.length, warnsBeforePartial + 1);
+    assert.equal(h.warns.at(-1)!.message, "js.router.runtime_failure_toast");
+    assert.equal(h.warns.at(-1)!.options, undefined);
+
+    cards[cards.length - 1] = card("survive-board-1", "done", {
+      route: "sidecar-direct",
+      agent: "whiteboard-executor",
+      answer: "board succeeded",
+    });
+    await publish({ generation: "g1", revision: rev, cards: [...cards], runtime_failure: partialNonTierMarker });
+    assert.equal(h.warns.length, warnsBeforePartial + 1, "same partial non-tier marker dedups as surviving target settles");
+
+    const survivingBoardTier = card("survive-board-2", "running", {
+      route: "sidecar-direct",
+      agent: "whiteboard-executor",
+    });
+    cards.push(survivingBoardTier);
+    const partialTierMarker = { id: "partial-tier", reason: "explore_spec_failed", sub_reason: "tier_resolution" };
+    const opensBeforePartialTier = h.openedSettings.length;
+    await publish({ generation: "g1", revision: rev, cards: [...cards], runtime_failure: partialTierMarker });
+    assert.equal(h.warns.length, warnsBeforePartial + 2);
+    assert.equal(h.warns.at(-1)!.message, "js.router.failure_toast");
+    assert.equal(h.warns.at(-1)!.options?.actions?.[0]?.label, "js.router.open_tier_routing");
+    h.warns.at(-1)!.options!.actions![0]!.run();
+    h.warns.at(-1)!.options!.onClick!();
+    assert.equal(h.openedSettings.length, opensBeforePartialTier + 1);
+
+    cards[cards.length - 1] = card("survive-board-2", "done", {
+      route: "sidecar-direct",
+      agent: "whiteboard-executor",
+      answer: "board succeeded too",
+    });
+    await publish({ generation: "g1", revision: rev, cards: [...cards], runtime_failure: partialTierMarker });
+    assert.equal(h.warns.length, warnsBeforePartial + 2, "same partial tier marker dedups as surviving target settles");
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("router-stack baselines silently on mount, generation change, and same-gen reconnect; dedups card and marker failures", async () => {
+  let nextResponse: () => Promise<Response> = async () => Response.json({ generation: "g1", revision: 0, cards: [] });
+  let reads = 0;
+  const h = setupRouterHarness(async () => {
+    reads++;
+    return nextResponse();
+  });
+  try {
+    // Initial mount baseline with pre-existing failed card + runtime_failure stays silent.
+    nextResponse = async () => Response.json({
+      generation: "g1", revision: 1,
+      cards: [card("c0", "failed")],
+      runtime_failure: { id: "rf0", reason: "classifier_acquire_failed" },
+    });
+    h.ctl.wake("rev-1");
+    await h.flush();
+    assert.equal(reads, 1);
+    assert.equal(h.warns.length, 0);
+
+    // Card running -> failed after baseline with a stale marker emits one plain general toast, deduped on refresh.
+    nextResponse = async () => Response.json({
+      generation: "g1", revision: 2,
+      cards: [card("c0", "failed"), card("c1", "running")],
+      runtime_failure: { id: "rf0", reason: "classifier_acquire_failed" },
+    });
+    h.ctl.wake("rev-2");
+    await h.flush();
+    assert.equal(h.warns.length, 0);
+
+    nextResponse = async () => Response.json({
+      generation: "g1", revision: 3,
+      cards: [card("c0", "failed"), card("c1", "failed", { answer: "boom" })],
+      runtime_failure: { id: "rf0", reason: "classifier_acquire_failed" },
+    });
+    h.ctl.wake("rev-3");
+    await h.flush();
+    assert.equal(h.warns.length, 1);
+    assert.equal(h.warns[0]!.message, "js.router.runtime_failure_toast");
+    assert.equal(h.warns[0]!.options, undefined);
+
+    // Failed-first-seen card after baseline toasts once and dedups on dismiss/refresh.
+    nextResponse = async () => Response.json({
+      generation: "g1", revision: 4,
+      cards: [card("c0", "failed"), card("c1", "failed"), card("c2", "failed")],
+      runtime_failure: { id: "rf0", reason: "classifier_acquire_failed" },
+    });
+    h.ctl.wake("rev-4");
+    await h.flush();
+    assert.equal(h.warns.length, 2);
+
+    nextResponse = async () => Response.json({
+      generation: "g1", revision: 5,
+      cards: [card("c0", "failed"), card("c1", "failed"), card("c2", "failed", { dismissed: true })],
+      runtime_failure: { id: "rf0", reason: "classifier_acquire_failed" },
+    });
+    h.ctl.wake("rev-5");
+    await h.flush();
+    assert.equal(h.warns.length, 2);
+
+    // New tier runtime_failure marker emits one actionable toast with click-once navigation; unchanged marker stays silent.
+    nextResponse = async () => Response.json({
+      generation: "g1", revision: 6,
+      cards: [card("c0", "failed"), card("c1", "failed"), card("c2", "failed", { dismissed: true })],
+      runtime_failure: { id: "rf1", reason: "explore_spec_failed", sub_reason: "tier_resolution" },
+    });
+    h.ctl.wake("rev-6");
+    await h.flush();
+    assert.equal(h.warns.length, 3);
+    assert.equal(h.warns[2]!.message, "js.router.failure_toast");
+    assert.equal(h.warns[2]!.options?.actions?.[0]?.label, "js.router.open_tier_routing");
+
+    // Clicking both action and bubbled onClick opens Tier routing only once.
+    h.warns[2]!.options?.actions?.[0]?.run();
+    h.warns[2]!.options?.onClick?.();
+    assert.deepEqual(h.openedSettings, ["/settings?section=tier_routing"]);
+
+    nextResponse = async () => Response.json({
+      generation: "g1", revision: 7,
+      cards: [card("c0", "failed"), card("c1", "failed"), card("c2", "failed", { dismissed: true }), card("c3", "done")],
+      runtime_failure: { id: "rf1", reason: "explore_spec_failed", sub_reason: "tier_resolution" },
+    });
+    h.ctl.wake("rev-7");
+    await h.flush();
+    assert.equal(h.warns.length, 3);
+
+    // Stream reconnect with unchanged rev does not fetch and still toasts later failures.
+    const readsBefore = reads;
+    h.ctl.reconnect();
+    h.ctl.wake("rev-7");
+    await h.flush();
+    assert.equal(reads, readsBefore);
+
+    nextResponse = async () => Response.json({
+      generation: "g1", revision: 8,
+      cards: [card("c0", "failed"), card("c1", "failed"), card("c2", "failed", { dismissed: true }), card("c3", "done")],
+      runtime_failure: { id: "rf2", reason: "board_spec_failed" },
+    });
+    h.ctl.wake("rev-8");
+    await h.flush();
+    assert.equal(h.warns.length, 4);
+    assert.equal(h.warns[3]!.message, "js.router.runtime_failure_toast");
+    assert.equal(h.warns[3]!.options, undefined);
+
+    // Stream reconnect with CHANGED rev in the SAME generation baselines silently.
+    h.ctl.reconnect();
+    nextResponse = async () => Response.json({
+      generation: "g1", revision: 9,
+      cards: [card("c0", "failed"), card("c1", "failed"), card("c2", "failed", { dismissed: true }), card("c3", "done"), card("c4", "failed")],
+      runtime_failure: { id: "rf3", reason: "classifier_execute_failed" },
+    });
+    h.ctl.wake("rev-9");
+    await h.flush();
+    assert.equal(h.warns.length, 4, "same-generation reconnect baseline must not toast");
+
+    // New failure after reconnect baseline DOES toast.
+    nextResponse = async () => Response.json({
+      generation: "g1", revision: 10,
+      cards: [card("c0", "failed"), card("c1", "failed"), card("c2", "failed", { dismissed: true }), card("c3", "done"), card("c4", "failed")],
+      runtime_failure: { id: "rf4", reason: "board_admission_failed" },
+    });
+    h.ctl.wake("rev-10");
+    await h.flush();
+    assert.equal(h.warns.length, 5);
+    assert.equal(h.warns[4]!.message, "js.router.runtime_failure_toast");
+    assert.equal(h.warns[4]!.options, undefined);
+
+    // Generation change baselines silently.
+    nextResponse = async () => Response.json({
+      generation: "g2", revision: 1,
+      cards: [card("g2-c1", "failed")],
+      runtime_failure: { id: "g2-rf1", reason: "classifier_acquire_failed" },
+    });
+    h.ctl.wake("rev-g2-1");
+    await h.flush();
+    assert.equal(h.warns.length, 5, "generation change baseline must not toast");
+
+    // Draft warning remains plain without action/click options.
+    nextResponse = async () => Response.json({
+      generation: "g2", revision: 2,
+      cards: [card("g2-c1", "failed"), card("g2-c2", "done", { answer: "ok" })],
+    });
+    h.ctl.wake("rev-g2-2");
+    await h.flush();
+    h.setPrefillOk(false);
+    const handoffBtn = h.scroll.querySelector("[data-act]")?.closest(".ecard")?.querySelector(".lead-handoff-btn");
+    assert.ok(handoffBtn, "newest active card should render handoff button");
+    h.scroll.dispatch("click", { target: handoffBtn });
+    assert.equal(h.warns.length, 6);
+    assert.equal(h.warns[5]!.message, "js.router.draft");
+    assert.equal(h.warns[5]!.options, undefined);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("router-stack dedups transport status failures across error windows and reconnects, and ignores stale races", async () => {
+  const queue: Array<(url: string, init?: RequestInit) => Promise<Response>> = [];
+  const h = setupRouterHarness(async (url, init) => {
+    const fn = queue.shift();
+    if (!fn) throw new Error("unexpected fetch");
+    return fn(url, init);
+  });
+  try {
+    // 1. Transport failure -> 1 plain warning toast without Tier routing action.
+    queue.push(async () => new Response(null, { status: 500 }));
+    h.ctl.wake("r1");
+    await h.flush();
+    assert.equal(h.warns.length, 1);
+    assert.equal(h.warns[0]!.message, "js.router.error");
+    assert.equal(h.warns[0]!.options, undefined);
+
+    // 2. Repeated status failure in same error window -> no duplicate toast.
+    queue.push(async () => new Response(null, { status: 503 }));
+    h.ctl.wake("r2");
+    await h.flush();
+    assert.equal(h.warns.length, 1);
+
+    // 3. Stream reconnect + status failure -> still no duplicate toast.
+    h.ctl.reconnect();
+    queue.push(async () => new Response(null, { status: 502 }));
+    h.ctl.wake("r3");
+    await h.flush();
+    assert.equal(h.warns.length, 1, "status failures during reconnect must not repeat");
+
+    // 4. Stale in-flight GET aborted by reconnect does not toast or clear rebaselineNext.
+    let resolveStale!: (r: Response) => void;
+    let staleSignal: AbortSignal | undefined;
+    queue.push((_url, init) => new Promise(resolve => {
+      staleSignal = init?.signal ?? undefined;
+      resolveStale = resolve;
+    }));
+    h.ctl.wake("r4");
+    await h.flush();
+    assert.ok(staleSignal && !staleSignal.aborted);
+
+    h.ctl.reconnect();
+    assert.equal(staleSignal.aborted, true);
+    resolveStale(Response.json({
+      generation: "g1", revision: 1,
+      cards: [card("stale", "failed")],
+      runtime_failure: { id: "rf-stale", reason: "classifier_execute_failed" },
+    }));
+    await h.flush();
+    assert.equal(h.warns.length, 1);
+
+    // 5. Recovery after reconnect baselines silently and closes the transport error window.
+    queue.push(async () => Response.json({
+      generation: "g1", revision: 2,
+      cards: [card("c-during-outage", "failed")],
+      runtime_failure: { id: "rf-outage", reason: "classifier_acquire_failed" },
+    }));
+    h.ctl.wake("r5");
+    await h.flush();
+    assert.equal(h.warns.length, 1);
+
+    // 6. New transport failure after recovery opens a fresh error window and toasts once without action.
+    queue.push(async () => new Response(null, { status: 500 }));
+    h.ctl.wake("r6");
+    await h.flush();
+    assert.equal(h.warns.length, 2);
+    assert.equal(h.warns[1]!.message, "js.router.error");
+    assert.equal(h.warns[1]!.options, undefined);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preserves header guards, and resets on session reset and pagehide", () => {
+  const source = readFileSync(new URL("../../internal/wsdashboard/assets/dashboard-composer-input.js", import.meta.url), "utf8");
+  const resetHooks: Array<() => void> = [];
+  const winListeners = new Map<string, Array<() => void>>();
+  const fetches: Array<{ url: string; headers: Record<string, string> }> = [];
+  let hasDock = true;
+  let compactAttr = false;
+
+  const sandbox: Record<string, unknown> = {
+    ctext: null,
+    chl: null,
+    doc: {
+      documentElement: { hasAttribute: (name: string) => name === "data-compact" && compactAttr },
+      getElementById: (id: string) => (id === "erouter-dock" && hasDock ? {} : null),
+    },
+    root: { hasAttribute: (name: string) => name === "data-compact" && compactAttr },
+    rid: "lead1",
+    compact: false,
+    liveMode: true,
+    assetsSkewed: false,
+    routerStack: { available: (id: string) => id === "lead1" },
+    wsT: (k: string) => k,
+    onSessionReset: (fn: () => void) => { resetHooks.push(fn); },
+    fetch: (url: string, init: { headers: Record<string, string> }) => {
+      fetches.push({ url, headers: init.headers });
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve("{}") });
+    },
+    window: {
+      CSS: null,
+      fetch: true,
+      addEventListener: (type: string, fn: () => void) => {
+        const list = winListeners.get(type) ?? [];
+        list.push(fn);
+        winListeners.set(type, list);
+      },
+    },
+  };
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext(source + "\nthis.__post = post;", ctx);
+  const post = sandbox.__post as (route: string, body: Record<string, unknown>, done: () => void, fromOutbox?: boolean) => void;
+  const diag = (sandbox.window as { WsRouterDiagnostics: { snapshot(): { sent: number; skips: Record<string, number> } } }).WsRouterDiagnostics;
+  assert.ok(diag && typeof diag.snapshot === "function");
+
+  // Eligible outbox send attaches X-WS-Router: 1 and counts sent.
+  post("message", { text: "hello" }, () => {}, true);
+  assert.equal(fetches.at(-1)!.headers["X-WS-Router"], "1");
+
+  // Non-message route attaches no header and increments no counter.
+  post("steer", { text: "steer" }, () => {}, true);
+  assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
+
+  // File-bearing outbox send (fromOutbox = false from !body.files && !body.fileRefs).
+  post("message", { text: "img", files: [{ name: "a.png" }] }, () => {}, false);
+  assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
+  post("message", { text: "ref", fileRefs: ["id1"] }, () => {}, false);
+  assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
+
+  // Direct command send (fromOutbox = false, no files/fileRefs).
+  post("message", { text: "/cmd" }, () => {}, false);
+  assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
+
+  // assetsSkewed skip.
+  sandbox.assetsSkewed = true;
+  post("message", { text: "skew" }, () => {}, true);
+  assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
+  sandbox.assetsSkewed = false;
+
+  // not_live skip.
+  sandbox.liveMode = false;
+  post("message", { text: "hist" }, () => {}, true);
+  assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
+  sandbox.liveMode = true;
+
+  // Non-compact frame with NO dock counts router_unavailable, NOT compact_no_dock.
+  hasDock = false;
+  sandbox.routerStack = null;
+  post("message", { text: "child-or-no-dock" }, () => {}, true);
+  assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
+
+  // Actual compact frame with no dock counts compact_no_dock.
+  sandbox.compact = true;
+  compactAttr = true;
+  post("message", { text: "compact-frame" }, () => {}, true);
+  assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
+
+  // Non-compact frame with routerStack.available(rid) === false counts router_unavailable.
+  sandbox.compact = false;
+  compactAttr = false;
+  hasDock = true;
+  sandbox.routerStack = { available: () => false };
+  post("message", { text: "unavail" }, () => {}, true);
+
+  const snap = diag.snapshot();
+  assert.deepEqual(JSON.parse(JSON.stringify(snap)), {
+    sent: 1,
+    skips: {
+      compact_no_dock: 1,
+      assets_skewed: 1,
+      not_live: 1,
+      router_unavailable: 2,
+      file_send: 2,
+      direct_send: 1,
+    },
+  });
+
+  // Returned snapshot is detached (mutating it does not alter internal counters).
+  snap.skips.compact_no_dock = 999;
+  assert.equal(diag.snapshot().skips.compact_no_dock, 1);
+
+  // onSessionReset clears all counters even when no dock is mounted.
+  hasDock = false;
+  sandbox.routerStack = null;
+  for (const fn of resetHooks) fn();
+  assert.deepEqual(JSON.parse(JSON.stringify(diag.snapshot())), {
+    sent: 0,
+    skips: {
+      compact_no_dock: 0,
+      assets_skewed: 0,
+      not_live: 0,
+      router_unavailable: 0,
+      file_send: 0,
+      direct_send: 0,
+    },
+  });
+
+  // pagehide teardown clears all counters even when no dock is mounted.
+  sandbox.compact = true;
+  compactAttr = true;
+  post("message", { text: "compact-again" }, () => {}, true);
+  assert.equal(diag.snapshot().skips.compact_no_dock, 1);
+  for (const fn of winListeners.get("pagehide") ?? []) fn();
+  assert.equal(diag.snapshot().skips.compact_no_dock, 0);
+});
+
+test("dashboard-stream routerOpenSettings and routerWarn bridge framed, top-level, and plain draft warnings", () => {
+  const source = readFileSync(new URL("../../internal/wsdashboard/assets/dashboard-stream.js", import.meta.url), "utf8");
+  const start = source.indexOf("  function routerOpenSettings(");
+  const end = source.indexOf("  if (window.WsRouterStack && $(\"erouter-dock\"))", start);
+  assert.ok(start >= 0 && end > start, "routerOpenSettings/routerWarn helpers must exist in dashboard-stream.js");
+  const snippet = source.slice(start, end);
+
+  const runBridge = (opts: { framed: boolean; hasWsOpenSettings: boolean }) => {
+    const calls: string[] = [];
+    const toasts: Array<{ text: string; opts: unknown }> = [];
+    const noteWarns: string[] = [];
+    const loc = { origin: "http://localhost:8080", href: "http://localhost:8080/s/lead1" };
+    const sandbox: Record<string, unknown> = {
+      framed: opts.framed,
+      shPost: (kind: string, m: Record<string, unknown>) => calls.push(`shPost:${kind}:${m.href}`),
+      noteWarn: (text: string) => noteWarns.push(text),
+      window: {
+        location: loc,
+        WsToast: { show: (text: string, o: unknown) => toasts.push({ text, opts: o }) },
+        ...(opts.hasWsOpenSettings ? { wsOpenSettings: (href: string) => calls.push(`wsOpenSettings:${href}`) } : {}),
+      },
+    };
+    const ctx = vm.createContext(sandbox);
+    vm.runInContext(snippet + "\nthis.__open = routerOpenSettings; this.__warn = routerWarn;", ctx);
+    return {
+      open: sandbox.__open as (href: string) => void,
+      warn: sandbox.__warn as (text: string, o?: Record<string, unknown>) => void,
+      calls,
+      toasts,
+      noteWarns,
+      loc,
+    };
+  };
+
+  // Framed with window.wsOpenSettings routes through shell settings bridge.
+  const framedShell = runBridge({ framed: true, hasWsOpenSettings: true });
+  framedShell.open("/settings?section=tier_routing");
+  assert.deepEqual(framedShell.calls, ["wsOpenSettings:/settings?section=tier_routing"]);
+
+  // Framed fallback without wsOpenSettings relays nav via shPost.
+  const framedPost = runBridge({ framed: true, hasWsOpenSettings: false });
+  framedPost.open("/settings?section=tier_routing");
+  assert.deepEqual(framedPost.calls, ["shPost:nav:http://localhost:8080/settings?section=tier_routing"]);
+
+  // Top-level with window.wsOpenSettings routes through shell settings bridge.
+  const topShell = runBridge({ framed: false, hasWsOpenSettings: true });
+  topShell.open("/settings?section=tier_routing");
+  assert.deepEqual(topShell.calls, ["wsOpenSettings:/settings?section=tier_routing"]);
+
+  // Top-level fallback sets location.href.
+  const topFallback = runBridge({ framed: false, hasWsOpenSettings: false });
+  topFallback.open("/settings?section=tier_routing");
+  assert.equal(topFallback.loc.href, "/settings?section=tier_routing");
+
+  // Plain draft warning calls noteWarn; failure warning forwards kind/onClick/actions to WsToast.show.
+  topShell.warn("draft msg");
+  assert.deepEqual(topShell.noteWarns, ["draft msg"]);
+  assert.equal(topShell.toasts.length, 0);
+
+  const click = () => {};
+  const run = () => {};
+  topShell.warn("fail msg", { onClick: click, actions: [{ label: "Tier routing", run }] });
+  assert.equal(topShell.toasts.length, 1);
+  const shown = topShell.toasts[0] as { text: string; opts: { kind: string; onClick: unknown; actions: Array<{ label: string; run: unknown }> } };
+  assert.equal(shown.text, "fail msg");
+  assert.equal(shown.opts.kind, "warn");
+  assert.equal(shown.opts.onClick, click);
+  assert.equal(shown.opts.actions.length, 1);
+  assert.equal(shown.opts.actions[0]!.label, "Tier routing");
+  assert.equal(shown.opts.actions[0]!.run, run);
+});

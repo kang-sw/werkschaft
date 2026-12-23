@@ -120,7 +120,7 @@ func (c *conv) handleACPDeadSession(err error) bool {
 		// original reportable turn and mark through both success and failure. The
 		// sequence belongs to the new holder, so its prompt boundary stays fresh.
 		c.update(func(rec *Record) {
-			rec.TurnOpen, rec.TurnStartedAt = boundary.TurnOpen, boundary.TurnStartedAt
+			rec.TurnOpen, rec.TurnStartedAt, rec.LastTurnStartedAt = boundary.TurnOpen, boundary.TurnStartedAt, boundary.LastTurnStartedAt
 			rec.ActivityStartedAt = boundary.ActivityStartedAt
 			if rec.TurnOpen {
 				openActivitySegment(rec, rec.TurnStartedAt)

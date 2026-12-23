@@ -123,6 +123,17 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .wsbar .nm { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
 .rail .wsbar .pp { font-family: var(--wb-mono); font-size: 11px; opacity: .65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1e6 auto; }
 .rail .wsbar .ct { font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; background: rgb(127 127 127 / .28); flex: none; }
+.rail .wsbar:has(> .workflow-mode-fallback) { position: relative; padding-block-end: 27px; }
+.rail .wsbar .workflow-mode-fallback {
+  position: absolute; inset-inline-start: 12px; inset-block-end: 5px;
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: calc(100% - 24px);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 18px; padding: 0 8px;
+  box-sizing: border-box; border-radius: 999px; background: color-mix(in srgb, var(--wb-warn) 22%, transparent);
+  color: var(--wb-on-topic); font: 700 10.5px/1.2 var(--wb-sans, system-ui, sans-serif);
+}
+.rail .wsbar .workflow-mode-fallback::before {
+  content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--wb-warn); flex: none;
+}
 .rail .rws.col .wsbody { display: none; }
 /* the + buttons (a worktree row's new session among them) and forget:
    quiet until their line is hovered or they are
@@ -262,15 +273,76 @@ dialog.rdeldlg.ws-confirm > .rail-close {
 .rdeldlg .rail-close + .rdrow .pbtn { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
 .rail-close > * + * { margin-top: 10px; }
 .rail-close h3 { margin: 0 0 4px; font-size: 12px; font-weight: 700; }
-.rail-close [data-group="failed"] h3 { color: var(--wb-fail); }
-.rail-close [data-group="excluded"] h3 { color: var(--wb-muted-fg); }
-.rail-close :is(ol, ul) { margin: 0; padding: 4px 10px; border-radius: 8px; background: var(--wb-wash); }
-.rail-close ul { list-style: none; }
-.rail-close ol { padding-inline-start: 3.5em; }
-.rail-close li { padding: 4px 0; }
-.rail-close bdi { font-weight: 700; }
-.rail-close code { font: 12px var(--wb-mono); color: var(--wb-muted-fg); unicode-bidi: isolate; margin-inline-start: 6px; }
-.rail-close li span { display: inline-block; max-width: 100%; background: var(--wb-muted); border-radius: 7px; padding: 1px 6px; margin-inline-start: 6px; font-size: 11.5px; box-sizing: border-box; }
+
+/* Preview confirmation modal: calm summary notice, borderless tonal rows,
+   tonal state chips, and sticky disclosure rows scoped strictly to preview. */
+.rail-close[data-mode="preview"] .rail-close-notice {
+  margin: 0; color: var(--wb-muted-fg); font-size: 12px; word-break: keep-all;
+}
+.rail-close[data-mode="preview"] h3 { color: var(--wb-muted-fg); }
+.rail-close[data-mode="preview"] .rail-close-list {
+  list-style: none; margin: 0; padding: 3px; border-radius: 8px; background: var(--wb-wash);
+}
+.rail-close[data-mode="preview"] .rail-close-row {
+  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 3px 7px; border-radius: 6px;
+}
+.rail-close[data-mode="preview"] .rail-close-row:hover { background: var(--wb-muted); }
+.rail-close[data-mode="preview"] .rail-close-who { flex: 1 1 auto; min-width: 0; }
+.rail-close[data-mode="preview"] .rail-close-who bdi {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600;
+}
+.rail-close[data-mode="preview"] .rail-close-row.is-quiet .rail-close-who bdi {
+  font-weight: 400; color: var(--wb-muted-fg);
+}
+.rail-close[data-mode="preview"] .rail-close-rid {
+  display: block; margin: 0; font: 11px/1.35 var(--wb-mono); color: var(--wb-muted-fg);
+  unicode-bidi: isolate; overflow-wrap: anywhere;
+}
+.rail-close[data-mode="preview"] .rail-close-chip {
+  flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 18px;
+  background: var(--wb-muted); color: var(--wb-muted-fg);
+}
+.rail-close[data-mode="preview"] .rail-close-row:hover .rail-close-chip.is-quiet { background: var(--wb-card); }
+.rail-close[data-mode="preview"] .rail-close-chip.is-running {
+  background: color-mix(in srgb, var(--wb-ok) 15%, var(--wb-card)); color: var(--wb-ok);
+}
+.rail-close[data-mode="preview"] .rail-close-chip.is-permission {
+  background: color-mix(in srgb, var(--wb-warn) 16%, var(--wb-card)); color: var(--wb-warn-ink);
+}
+.rail-close[data-mode="preview"] .rail-close-chip.is-holding {
+  background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary);
+}
+.rail-close[data-mode="preview"] .rail-close-chip.is-compacting {
+  background: var(--wb-ph-compact); color: var(--wb-on-ph-compact);
+}
+/* Sticky so Collapse stays reachable at the bottom of a long expanded cascade. */
+.rail-close[data-mode="preview"] .rail-close-disc {
+  position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center;
+  justify-content: space-between; gap: 10px; width: 100%; padding: 6px 10px; border: 0;
+  border-radius: 8px; cursor: pointer; text-align: start; font: inherit; font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--wb-fg) 6%, var(--wb-card)); color: var(--wb-muted-fg);
+}
+.rail-close[data-mode="preview"] .rail-close-list:not([hidden]) + .rail-close-disc { margin-top: 4px; }
+.rail-close[data-mode="preview"] .rail-close-disc:hover { background: var(--wb-muted); color: var(--wb-fg); }
+.rail-close[data-mode="preview"] .rail-close-disc:focus-visible {
+  outline: 1.5px solid var(--wb-primary); outline-offset: -1.5px; color: var(--wb-fg);
+}
+.rail-close[data-mode="preview"] .rail-close-disc-txt { word-break: keep-all; }
+.rail-close[data-mode="preview"] .rail-close-disc-act { flex: none; font-weight: 700; white-space: nowrap; }
+
+/* Close-incomplete outcome report: no state chips, failed group tinted,
+   pre_cascade/error notes keep shared .rdnote.bad styling untouched. */
+.rail-close[data-mode="outcome"] [data-group="failed"] h3 { color: var(--wb-fail); }
+.rail-close[data-mode="outcome"] [data-group="failed"] ul {
+  background: color-mix(in srgb, var(--wb-fail) 8%, var(--wb-card));
+}
+.rail-close[data-mode="outcome"] [data-group="closed"] bdi { font-weight: 400; color: var(--wb-muted-fg); }
+.rail-close[data-mode="outcome"] ul { list-style: none; margin: 0; padding: 4px 10px; border-radius: 8px; background: var(--wb-wash); }
+.rail-close[data-mode="outcome"] li { padding: 4px 0; }
+.rail-close[data-mode="outcome"] bdi { font-weight: 700; }
+.rail-close[data-mode="outcome"] code { font: 12px var(--wb-mono); color: var(--wb-muted-fg); unicode-bidi: isolate; margin-inline-start: 6px; }
 /* the tree: a parent's children box (.rkids) indents its rows one step
    from the harness column (16px; 12px in the overlay rail) under a guide
    line. The parent's toggle (chevron, person, child count) opens its

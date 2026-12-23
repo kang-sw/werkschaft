@@ -82,3 +82,50 @@ func TestOwnedLiveSessionSkipsListedPeriodicRevalidation(t *testing.T) {
 		t.Fatalf("owned session re-read %d times on listed periodic revalidation", got-reads)
 	}
 }
+
+// readLane checks ownership twice around the raw clone: gate, clone, then
+// recheck. A handoff landing while the clone is taken must discard the
+// pre-drop snapshot and take the authoritative disk read, never serve the
+// stale clone.
+func TestOwnedLiveHandoffDuringCloneRechecksDiskRead(t *testing.T) {
+	dir := t.TempDir()
+	project := t.TempDir()
+	reg := register(t, dir, "clonehandoff", project, testNow)
+	x := registrationIndex(t, dir)
+	owned := true
+	x.opts.OwnedLive = func(string) bool { return owned }
+	x.Refresh()
+	x.Settle()
+
+	// Out-of-band replacement while owned: disk content differs from raw.
+	external := reg
+	external.HostExitReason = "external-replacement"
+	external.HostStopped = true
+	writeRegistrationOutOfBand(t, dir, external, time.Now().Add(-2*time.Hour))
+
+	reads := 0
+	x.registrationRead = func(dir, id string) (Registration, error) {
+		reads++
+		return ReadRegistrationFresh(dir, id)
+	}
+	var returns []bool
+	x.opts.OwnedLive = func(string) bool {
+		if len(returns) == 0 {
+			returns = append(returns, true) // gate check, before the clone
+			return true
+		}
+		owned = false                    // handoff lands while the raw row is cloned
+		returns = append(returns, false) // recheck, after the clone
+		return false
+	}
+	x.RefreshSession("clonehandoff")
+	if len(returns) < 2 || !returns[0] || returns[1] {
+		t.Fatalf("clone-window ownership returns=%v, want recheck [true false ...]", returns)
+	}
+	if reads != 1 {
+		t.Fatalf("disk reads=%d, want 1 authoritative read after recheck discard", reads)
+	}
+	if raw, ok := x.Registration("clonehandoff"); !ok || raw.HostExitReason != "external-replacement" || !raw.HostStopped {
+		t.Fatalf("stale pre-handoff clone served instead of disk row: %+v, %v", raw, ok)
+	}
+}

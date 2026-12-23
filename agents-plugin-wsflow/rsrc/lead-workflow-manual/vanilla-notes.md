@@ -1,0 +1,1 @@
+- **Notes (`{{.McpNamespace}}/note.write`).** Store non-obvious facts future sessions would re-derive in the narrowest layer (`{{.McpNamespace}}/doc`). Set `expose_to_workers: true` for binding rules, since omission resets it to `false`. Helpers report facts to the lead.

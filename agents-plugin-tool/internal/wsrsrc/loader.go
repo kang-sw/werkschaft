@@ -7,6 +7,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 )
 
 // EnvRsrcRoot and EnvSkillsRoot name the resource and skills tree overrides.
@@ -124,6 +126,24 @@ func Load(root, name, harness, profile string, vars map[string]string) (LoadedPl
 // LoadFS loads and verifies a playbook from a resource filesystem. Load is the
 // on-disk authoring/inspection adapter; daemon callers use LoadFS.
 func LoadFS(root fs.FS, name, harness, profile string, vars map[string]string) (LoadedPlaybook, error) {
+	return loadFS(root, name, harness, profile, vars, nil, nil)
+}
+
+// PartTransform adapts one include body before the parts are joined. It is
+// nil-safe in LoadPartsFS: a nil transform joins the verified bodies as-is.
+type PartTransform func(part, body string) (string, error)
+
+// LoadPartsFS is LoadFS with an explicit ordered include list replacing the
+// playbook frontmatter's includes. The main body, manifest verification,
+// variant resolution, and variable substitution are LoadFS's; a non-nil
+// parts list is used even when empty. transform, when set, adapts each
+// part body before the join, so a mode-specific load can adjust shared
+// parts without changing the legacy assembled bytes.
+func LoadPartsFS(root fs.FS, name, harness, profile string, vars map[string]string, parts []string, transform PartTransform) (LoadedPlaybook, error) {
+	return loadFS(root, name, harness, profile, vars, parts, transform)
+}
+
+func loadFS(root fs.FS, name, harness, profile string, vars map[string]string, partsOverride []string, transform PartTransform) (LoadedPlaybook, error) {
 	if !isBareStem(name) {
 		return LoadedPlaybook{}, fmt.Errorf("invalid playbook name %q: must be a bare stem", name)
 	}
@@ -155,9 +175,16 @@ func LoadFS(root fs.FS, name, harness, profile string, vars map[string]string) (
 	// Parse frontmatter.
 	fm, body := parseFrontmatter(string(data))
 	meta := metaFromFrontmatter(fm)
+	if err := validateFrontmatterModes(fm); err != nil {
+		return LoadedPlaybook{}, fmt.Errorf("playbook %q: %w", name, err)
+	}
 
 	// Resolve includes.
-	includeText, err := resolveIncludes(root, name, harness, profile, meta.Includes, manifest)
+	includes := meta.Includes
+	if partsOverride != nil {
+		includes = partsOverride
+	}
+	includeText, err := resolveIncludes(root, name, harness, profile, includes, manifest, transform)
 	if err != nil {
 		return LoadedPlaybook{}, err
 	}
@@ -355,6 +382,18 @@ func metaFromFrontmatter(fm map[string]any) PlaybookMeta {
 			if list, ok := v.([]string); ok {
 				meta.Includes = list
 			}
+		case "modes":
+			// Only a YAML block list populates the typed field; scalar,
+			// flow, and sub-map shapes are rejected by
+			// validateFrontmatterModes at load/validate boundaries.
+			// The raw value stays in Extra either way: legacy readers
+			// that predate the typed field read it from there (T0).
+			if list, ok := v.([]string); ok {
+				meta.Extra[k] = append([]string(nil), list...)
+				meta.Modes = append([]string(nil), list...)
+			} else {
+				meta.Extra[k] = v
+			}
 		case "variables":
 			if list, ok := v.([]string); ok {
 				meta.Variables = list
@@ -364,6 +403,30 @@ func metaFromFrontmatter(fm map[string]any) PlaybookMeta {
 		}
 	}
 	return meta
+}
+
+// validateFrontmatterModes rejects a declared `modes:` field that is not a
+// non-empty YAML block list of known workflow-mode IDs. Absent is valid
+// (EffectiveModes defaults it); a present-but-empty, scalar, flow-sequence,
+// or sub-map value is malformed and never silently defaults.
+func validateFrontmatterModes(fm map[string]any) error {
+	raw, present := fm["modes"]
+	if !present {
+		return nil
+	}
+	list, ok := raw.([]string)
+	if !ok {
+		return fmt.Errorf("modes must be a YAML block list (- <mode> per line), got %T", raw)
+	}
+	if len(list) == 0 {
+		return fmt.Errorf("modes must declare at least one mode")
+	}
+	for _, mode := range list {
+		if trimmed := strings.TrimSpace(mode); trimmed == "" || !wsflowmode.IsValid(wsflowmode.ModeID(trimmed)) {
+			return fmt.Errorf("unknown playbook mode %q in modes", mode)
+		}
+	}
+	return nil
 }
 
 // resolveIncludes reads each named include, verifies its manifest hash, strips
@@ -376,7 +439,7 @@ func metaFromFrontmatter(fm map[string]any) PlaybookMeta {
 //   - <root>/<include>.md
 //
 // Includes are NOT recursively resolved. This avoids include cycles by design.
-func resolveIncludes(root fs.FS, playbookName, harness, profile string, names []string, manifest Manifest) (string, error) {
+func resolveIncludes(root fs.FS, playbookName, harness, profile string, names []string, manifest Manifest, transform PartTransform) (string, error) {
 	if len(names) == 0 {
 		return "", nil
 	}
@@ -393,7 +456,15 @@ func resolveIncludes(root fs.FS, playbookName, harness, profile string, names []
 		}
 
 		_, body := parseFrontmatter(string(data))
-		parts = append(parts, strings.TrimSpace(body))
+		text := strings.TrimSpace(body)
+		if transform != nil {
+			text, err = transform(name, text)
+			if err != nil {
+				return "", fmt.Errorf("include %q (%s): %w", name, relPath, err)
+			}
+			text = strings.TrimSpace(text)
+		}
+		parts = append(parts, text)
 	}
 	return strings.Join(parts, "\n\n"), nil
 }

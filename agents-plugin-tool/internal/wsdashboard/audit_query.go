@@ -580,33 +580,34 @@ func newAuditSearch(q string, regex, caseSensitive bool, kinds map[wsaudit.Kind]
 	if !caseSensitive {
 		pattern = "(?i)" + pattern
 	}
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return s, err
-	}
 	tree, err := syntax.Parse(pattern, syntax.Perl)
 	if err != nil {
 		return s, err
 	}
-	if hasAssertion(tree) {
-		// The parsed expression's own spelling, not the source: a source can
-		// end inside a construct that runs to the end of the pattern (\Q
-		// with no \E), which would swallow the wrapping.
-		if s.seamed, err = newSeamMatcher(tree.String()); err != nil {
-			return s, err
-		}
+	// The parsed expression's own spelling, not the source: a source can
+	// end inside a construct that runs to the end of the pattern (\Q
+	// with no \E), which would swallow the wrapping. Capture it before
+	// Simplify, but compile the single syntax.Prog before building the
+	// seamed matcher, so a malformed pattern fails here exactly as
+	// regexp.Compile would have failed it before any seam compilation.
+	assertions := hasAssertion(tree)
+	seamPattern := ""
+	if assertions {
+		seamPattern = tree.String()
 	}
 	prog, err := syntax.Compile(tree.Simplify())
 	if err != nil {
 		return s, err
 	}
-	s.spanScan = &spanScan{prog: prog}
-	s.match = func(line string) (int, int, bool) {
-		loc := re.FindStringIndex(line)
-		if loc == nil {
-			return 0, 0, false
+	if assertions {
+		if s.seamed, err = newSeamMatcher(seamPattern); err != nil {
+			return s, err
 		}
-		return loc[0], loc[1], true
+	}
+	s.spanScan = &spanScan{prog: prog}
+	scan := s.spanScan
+	s.match = func(line string) (int, int, bool) {
+		return scan.firstMatch(line, -1, -1)
 	}
 	return s, nil
 }

@@ -45,7 +45,7 @@ func (b *BoardDB) NotifyTicketStems() ([]string, error) {
 		if err := b.ensureFullLocked(); err != nil {
 			return nil, err
 		}
-		b.display = buildBoardDisplay(b.state, nil, nil)
+		b.display = b.buildBoardDisplayLocked()
 	}
 	seen := map[string]bool{}
 	for name, summary := range b.display.Topics {

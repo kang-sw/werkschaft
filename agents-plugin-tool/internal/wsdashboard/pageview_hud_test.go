@@ -728,3 +728,76 @@ func TestCompactingChildActiveDisplay(t *testing.T) {
 		}
 	}
 }
+
+func TestHUDProjectionLastTurnStartedAt(t *testing.T) {
+	now := testNow
+	ms := now.UnixMilli()
+	lead := liveSession("self", "/p", now)
+	lead.Harness = "codex"
+	snap := liveSnap(now, wslive.Lead{},
+		// Hosted running row with explicit LastTurnStartedAt.
+		wslive.Agent{ID: "pi:run", AgentKind: wslive.AgentKindPi, Status: wslive.StatusRunning, TurnStartedAt: ms - 10_000, LastTurnStartedAt: ms - 10_000, StartedAt: ms - 60_000},
+		// Hosted failed row retains LastTurnStartedAt even with TurnStartedAt == 0.
+		wslive.Agent{ID: "pi:fail", AgentKind: wslive.AgentKindPi, Status: wslive.StatusFailed, LastTurnStartedAt: ms - 120_000, StartedAt: ms - 300_000, EndedAt: ms - 90_000},
+		// Hosted holding row retains LastTurnStartedAt with TurnStartedAt == 0.
+		wslive.Agent{ID: "pi:hold", AgentKind: wslive.AgentKindPi, Status: wslive.StatusDone, Holding: true, Alive: true, LastTurnStartedAt: ms - 45_000, StartedAt: ms - 200_000},
+		// Hosted idle deeper row (depth 2 stays visible) retains LastTurnStartedAt.
+		wslive.Agent{ID: "pi:idle-deep", ParentID: "pi:hold", AgentKind: wslive.AgentKindPi, Status: wslive.StatusDone, Alive: true, LastTurnStartedAt: ms - 180_000},
+		// Pre-upgrade active hosted row: LastTurnStartedAt == 0 falls back to positive TurnStartedAt.
+		wslive.Agent{ID: "pi:legacy-run", AgentKind: wslive.AgentKindPi, Status: wslive.StatusRunning, TurnStartedAt: ms - 25_000, StartedAt: ms - 90_000},
+		// Legacy settled hosted row: LastTurnStartedAt == 0 and TurnStartedAt == 0 omits caption even with StartedAt/EndedAt/ActivityStartedAt.
+		wslive.Agent{ID: "pi:legacy-fail", AgentKind: wslive.AgentKindPi, Status: wslive.StatusFailed, StartedAt: ms - 500_000, EndedAt: ms - 400_000, ActivityStartedAt: ms - 450_000},
+		// Native row always omits LastTurnStartedAtMs even when TurnStartedAt / LastTurnStartedAt are populated.
+		wslive.Agent{ID: wslive.NativeAgyPrefix + "call_1", Status: wslive.StatusRunning, StartedAt: ms - 30_000, TurnStartedAt: ms - 30_000, LastTurnStartedAt: ms - 30_000},
+	)
+	v := buildSessionView(pageInputs{Session: lead, Snapshot: snap, Now: now, Lookup: lookupOf(nil, nil)})
+	byID := map[string]HUDNode{}
+	var collect func([]HUDNode)
+	collect = func(nodes []HUDNode) {
+		for _, n := range nodes {
+			byID[n.ID] = n
+			collect(n.Children)
+		}
+	}
+	collect(v.Tree.HUD.Roots)
+
+	want := map[string]int64{
+		"pi:run":                          ms - 10_000,
+		"pi:fail":                         ms - 120_000,
+		"pi:hold":                         ms - 45_000,
+		"pi:idle-deep":                    ms - 180_000,
+		"pi:legacy-run":                   ms - 25_000,
+		"pi:legacy-fail":                  0,
+		wslive.NativeAgyPrefix + "call_1": 0,
+	}
+	for id, wantMs := range want {
+		n, ok := byID[id]
+		if !ok {
+			t.Fatalf("missing HUD node %q", id)
+		}
+		if n.LastTurnStartedAtMs != wantMs {
+			t.Errorf("node %q LastTurnStartedAtMs = %d, want %d", id, n.LastTurnStartedAtMs, wantMs)
+		}
+	}
+
+	// Verify .ag-hud-data JSON omits lastTurnStartedAtMs when zero and emits it when positive.
+	raw, err := json.Marshal(v.Tree.HUD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded HUDView
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"lastTurnStartedAtMs":`+strconv.FormatInt(ms-120_000, 10)) {
+		t.Fatalf("HUD JSON missing failed node lastTurnStartedAtMs: %s", raw)
+	}
+	// Verify zero-valued legacy-fail node omits the key completely.
+	legacyRaw, err := json.Marshal(byID["pi:legacy-fail"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(legacyRaw), "lastTurnStartedAtMs") {
+		t.Fatalf("legacy settled node leaked zero lastTurnStartedAtMs: %s", legacyRaw)
+	}
+}

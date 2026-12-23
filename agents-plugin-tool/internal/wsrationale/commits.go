@@ -41,13 +41,20 @@ const (
 )
 
 func logFormat() string {
-	return "--pretty=format:" + recSep + "%H" + fieldSep + "%ad" + fieldSep + "%ct" + fieldSep + "%s" + fieldSep + "%b" + bodyEnd
+	return "--pretty=format:" + recSep + "%H" + fieldSep + "%P" + fieldSep + "%ad" + fieldSep + "%ct" + fieldSep + "%s" + fieldSep + "%b" + bodyEnd
+}
+
+// countParentOIDs converts git's %P parent list (space-separated OIDs,
+// empty for a root commit) into a parent count.
+func countParentOIDs(parents string) int {
+	return len(strings.Fields(parents))
 }
 
 type rawCommit struct {
 	hash          string
 	date          string
 	committerUnix int64
+	parentCount   int
 	subject       string
 	body          string
 	paths         []string
@@ -64,21 +71,57 @@ func scanCommits(ctx context.Context, runner wsgit.Runner, root, pickaxe, since 
 	return runCommitStream(ctx, runner, root, scanCap, args...)
 }
 
+// scanCommitsQuery is scanCommits for the queryScan path: selection uses the
+// one CommitQuery boundary's exact unix timestamp (never a date string git
+// would re-resolve against a later wall clock) and the caller's cap snapshot.
+func scanCommitsQuery(ctx context.Context, runner wsgit.Runner, root string, q CommitQuery, pathspecs []string, capN int) (commits []rawCommit, truncated bool, err error) {
+	args, err := scanLogArgsQuery([]string{"log", "--date=short", "--diff-merges=first-parent", "--name-only", logFormat()}, "", q, pathspecs, capN)
+	if err != nil {
+		return nil, false, err
+	}
+	return runCommitStream(ctx, runner, root, capN, args...)
+}
+
 // scanLogArgs keeps selection identical for full payloads and OIDs alone.
 func scanLogArgs(args []string, pickaxe, since string, pathspecs []string) ([]string, error) {
-	args = append(args, "-n", strconv.Itoa(scanCap+1))
-	// Both normal and pickaxe scans use the same seven-day cushion: git filters
-	// committer timestamps, while records expose author-local dates. This covers
-	// timezone offsets and minor date skew, not arbitrarily backdated commits.
-	// since-as-filter keeps walking past old intermediaries on non-monotonic history.
-	// Keep exact inclusive author-date filtering in assemble. Do not infer scan
-	// completeness from the oldest author date: git dates need not be monotonic.
+	sinceArg := ""
 	if since != "" {
 		date, parseErr := time.Parse("2006-01-02", since)
 		if parseErr != nil {
 			return nil, parseErr
 		}
-		args = append(args, "--since-as-filter="+date.AddDate(0, 0, -7).Format("2006-01-02"))
+		sinceArg = "--since-as-filter=" + date.AddDate(0, 0, -7).Format("2006-01-02")
+	}
+	return scanLogArgsWith(args, pickaxe, sinceArg, pathspecs, scanCap)
+}
+
+// scanLogArgsQuery builds scan args from a CommitQuery boundary: git receives
+// the exact unix timestamp as --since-as-filter=@<unix> +0000 (one raw-date
+// argument; a bare "@<unix>" is re-resolved by approxidate, returning now
+// for small values), so Git selection, a CommitSource's SinceUnix filtering,
+// and the corpus-cache key all share the one boundary computed for this
+// query. A negative boundary predates Git's unsigned timestamps, so the
+// filter is omitted and every commit qualifies.
+func scanLogArgsQuery(args []string, pickaxe string, q CommitQuery, pathspecs []string, capN int) ([]string, error) {
+	sinceArg := ""
+	if q.Since != "" && q.SinceUnix >= 0 {
+		sinceArg = "--since-as-filter=@" + strconv.FormatInt(q.SinceUnix, 10) + " +0000"
+	}
+	return scanLogArgsWith(args, pickaxe, sinceArg, pathspecs, capN)
+}
+
+// scanLogArgsWith assembles the bounded log arguments. Both normal and
+// pickaxe scans use the same seven-day cushion: git filters committer
+// timestamps, while records expose author-local dates. This covers timezone
+// offsets and minor date skew, not arbitrarily backdated commits.
+// since-as-filter keeps walking past old intermediaries on non-monotonic
+// history. Keep exact inclusive author-date filtering in assemble. Do not
+// infer scan completeness from the oldest author date: git dates need not
+// be monotonic.
+func scanLogArgsWith(args []string, pickaxe, sinceArg string, pathspecs []string, capN int) ([]string, error) {
+	args = append(args, "-n", strconv.Itoa(capN+1))
+	if sinceArg != "" {
+		args = append(args, sinceArg)
 	}
 	if pickaxe != "" {
 		args = append(args, "-S"+pickaxe)
@@ -168,17 +211,18 @@ func parseCommitChunk(chunk string) (rawCommit, bool) {
 		return rawCommit{}, false
 	}
 	header, rest, hasBodyEnd := strings.Cut(chunk, bodyEnd)
-	fields := strings.SplitN(header, fieldSep, 5)
-	if len(fields) < 5 {
+	fields := strings.SplitN(header, fieldSep, 6)
+	if len(fields) < 6 {
 		return rawCommit{}, false
 	}
 	c := rawCommit{
-		hash:    strings.TrimSpace(fields[0]),
-		date:    strings.TrimSpace(fields[1]),
-		subject: strings.TrimSpace(fields[3]),
-		body:    fields[4],
+		hash:        strings.TrimSpace(fields[0]),
+		parentCount: countParentOIDs(fields[1]),
+		date:        strings.TrimSpace(fields[2]),
+		subject:     strings.TrimSpace(fields[4]),
+		body:        fields[5],
 	}
-	c.committerUnix, _ = strconv.ParseInt(strings.TrimSpace(fields[2]), 10, 64)
+	c.committerUnix, _ = strconv.ParseInt(strings.TrimSpace(fields[3]), 10, 64)
 	if c.hash == "" {
 		return rawCommit{}, false
 	}
@@ -219,6 +263,7 @@ func commitRecords(c rawCommit) []Record {
 				records = append(records, Record{
 					Kind:          "commit",
 					Hash:          c.hash,
+					ParentCount:   c.parentCount,
 					Date:          date,
 					committerUnix: c.committerUnix,
 					Subject:       c.subject,

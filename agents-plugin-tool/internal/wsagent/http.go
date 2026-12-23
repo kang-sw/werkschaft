@@ -219,6 +219,10 @@ type approvalRequest struct {
 	Message  string `json:"message"`
 }
 
+type workflowModeApplyRequest struct {
+	ExpectedMode *string `json:"expected_mode"`
+}
+
 type interruptAnswer struct {
 	State
 	// Returned is the text of each held message the interrupt took back.
@@ -261,7 +265,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		return st
 	}
-	if req.Method == http.MethodPost && (id == leadsRoute || id == sleepIdleRoute || action == "settings" || action == "settings/permission" || action == "settings/dashboard-control" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || action == "companion-choice" || action == "auth-refresh" || leadMove(action) || (r.IsLead(id) && leadControl(action))) {
+	if req.Method == http.MethodPost && (id == leadsRoute || id == sleepIdleRoute || action == "settings" || action == "settings/permission" || action == "settings/dashboard-control" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || action == "companion-choice" || action == "auth-refresh" || action == "apply-workflow-mode" || leadMove(action) || (r.IsLead(id) && leadControl(action))) {
 		if !local {
 			http.Error(w, "unknown agent route", http.StatusNotFound)
 			return
@@ -421,6 +425,17 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		st, err := r.AuthRefresh(id, body.Mode, confirmed)
 		writeAnswer(w, http.StatusOK, view(st), err)
+	case action == "apply-workflow-mode":
+		var body workflowModeApplyRequest
+		if !decodeStrictFields(w, req, &body, "expected_mode") {
+			return
+		}
+		expected, hasExpected := "", body.ExpectedMode != nil
+		if hasExpected {
+			expected = *body.ExpectedMode
+		}
+		result, err := r.ApplyWorkflowMode(id, expected, hasExpected)
+		writeAnswer(w, http.StatusOK, result, err)
 	case action == "close-preview":
 		var body struct{}
 		if !decode(w, req, &body) {
@@ -715,7 +730,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 // leadControl reports whether action is one of a lead session's control
 // writes, which take the trusted gate; send and interrupt do not.
 func leadControl(action string) bool {
-	return action == "stop" || action == "restart" || action == "auth-refresh" || action == "close" || action == "close-preview" || action == "close-outcome" || action == "settings" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || strings.HasPrefix(action, "approvals/")
+	return action == "stop" || action == "restart" || action == "auth-refresh" || action == "apply-workflow-mode" || action == "close" || action == "close-preview" || action == "close-outcome" || action == "settings" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || strings.HasPrefix(action, "approvals/")
 }
 
 // leadMove reports whether action moves a lead session between the daemon
