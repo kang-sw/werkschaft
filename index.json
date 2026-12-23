@@ -503,19 +503,13 @@
       }
     },
     "261223-feat-whiteboard-execute-replace-executor": {
-      "registered_at": "2026-12-23T06:41:46Z"
-    },
-    "261223-feat-window-camera-instant-attach": {
-      "registered_at": "2026-12-23T02:03:52Z",
+      "registered_at": "2026-12-23T06:41:46Z",
       "lease": {
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-23T06:38:39Z",
-        "impl": {
-          "branch": "impl/develop/dust-flick-nail"
-        }
+        "phase": "active",
+        "touched_at": "2026-12-23T07:36:15Z"
       }
     }
   }
