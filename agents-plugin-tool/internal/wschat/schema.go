@@ -526,8 +526,15 @@ func validateAttachmentObject(m map[string]any) error {
 			return fmt.Errorf("content_id must be a string")
 		}
 	}
+	for _, k := range []string{"thumb_ext_ref", "blob_id"} {
+		if v, ok := m[k]; ok && v != nil {
+			if _, ok := v.(string); !ok {
+				return fmt.Errorf("%s must be a string", k)
+			}
+		}
+	}
 	if externalLinkRelaxes(m) {
-		for _, k := range []string{"ext_ref", "filename", "mime", "url", "external_url", "thumb_ext_ref", "blob_id"} {
+		for _, k := range []string{"ext_ref", "filename", "mime", "url", "external_url"} {
 			if v, present := m[k]; present {
 				if s, ok := v.(string); !ok || !utf8.ValidString(s) {
 					return fmt.Errorf("%s must be a string", k)
