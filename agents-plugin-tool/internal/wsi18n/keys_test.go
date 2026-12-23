@@ -503,6 +503,29 @@ func TestRelatedAgentLabelsAcrossAllLocales(t *testing.T) {
 	}
 }
 
+// The pre-router hint must be present and non-empty in every locale's own
+// table (no English fallback), carry the 5-minute cold-start budget digit,
+// and drop the stale 3-second fail-open wording. Exact localized prose is
+// intentionally not snapshotted: copyedits must not break this parity gate.
+func TestPreRouterHintInEveryLocale(t *testing.T) {
+	if got := len(Languages()); got != 11 {
+		t.Fatalf("locale count = %d, want 11", got)
+	}
+	for _, lang := range Languages() {
+		value, ok := Table(lang.Code)["js.controls.pre_router_hint"]
+		if !ok || strings.TrimSpace(value) == "" {
+			t.Errorf("%s: missing js.controls.pre_router_hint in its own table", lang.Code)
+			continue
+		}
+		if !strings.Contains(value, "5") {
+			t.Errorf("%s: pre_router_hint %q does not carry the 5-minute budget", lang.Code, value)
+		}
+	}
+	if en := Table(Default)["js.controls.pre_router_hint"]; strings.Contains(en, "3 second") || strings.Contains(en, "3-second") {
+		t.Errorf("English pre_router_hint keeps stale 3-second wording: %q", en)
+	}
+}
+
 func TestHeldSystemOriginLocaleParity(t *testing.T) {
 	paths, err := filepath.Glob("tables/*.json")
 	if err != nil {

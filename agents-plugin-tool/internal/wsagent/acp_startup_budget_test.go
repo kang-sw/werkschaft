@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestAgyEphemeralStartupRemainingBudget pins the deterministic core of
@@ -130,13 +132,15 @@ func TestAgyEphemeralStartupDeadlineHandshakeAndReset(t *testing.T) {
 	logPath := filepath.Join(dir, "requests.log")
 	script := writeAgyStartupBudgetScript(t, logPath)
 
-	proc, err := (AgyBackend{Command: script}).Start(context.Background(), StartSpec{
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	proc, err := (AgyBackend{Command: script}).Start(ctx, StartSpec{
 		Cwd:                      dir,
 		Ephemeral:                true,
 		ephemeralStateDir:        filepath.Join(dir, "state"),
 		Model:                    "flash",
 		Effort:                   "low",
-		ephemeralStartupDeadline: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC),
+		ephemeralStartupDeadline: wstestutil.WaitDeadline(t),
 	})
 	if err != nil {
 		t.Fatalf("AgyBackend.Start under launch deadline: %v", err)
@@ -151,7 +155,9 @@ func TestAgyEphemeralStartupDeadlineHandshakeAndReset(t *testing.T) {
 		t.Fatalf("retained ephemeralSpec deadline = %v, want zero (Reset must not reuse the start budget)",
 			acp.ephemeralSpec.ephemeralStartupDeadline)
 	}
-	if err := acp.Reset(context.Background()); err != nil {
+	resetCtx, cancelReset := wstestutil.WaitContext(t)
+	defer cancelReset()
+	if err := acp.Reset(resetCtx); err != nil {
 		t.Fatalf("Reset after deadline-bounded start: %v", err)
 	}
 
@@ -204,7 +210,9 @@ func TestAgyStartupDeadlineIgnoredWhenNotEphemeral(t *testing.T) {
 	dir := t.TempDir()
 	script := writeAgyStartupBudgetScript(t, filepath.Join(dir, "requests.log"))
 
-	proc, err := (AgyBackend{Command: script}).Start(context.Background(), StartSpec{
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	proc, err := (AgyBackend{Command: script}).Start(ctx, StartSpec{
 		Cwd:                      dir,
 		WebResearchOnly:          true,
 		ephemeralStartupDeadline: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC),

@@ -50,7 +50,17 @@ func TestRouterBypass(t *testing.T) {
 		},
 		func(e *wsinbox.Entry) { e.WhiteboardFirst = true; e.Chips = []wsinbox.Chip{{ID: "1", Answer: "a"}} },
 		func(e *wsinbox.Entry) { e.Parts = []string{"first", "second"} },
+		// Attachment-bearing input routes directly to the Lead and is
+		// never classified: images, picks, consoles and file context.
 		func(e *wsinbox.Entry) { e.Images = []string{"attachment"} },
+		func(e *wsinbox.Entry) { e.ImageNums = []int{1} },
+		func(e *wsinbox.Entry) {
+			e.Picks = []wsinbox.Pick{{URL: "https://example.test", Selector: "#save", Text: "Save"}}
+		},
+		func(e *wsinbox.Entry) {
+			e.Consoles = []wsinbox.Console{{URL: "https://example.test", Lines: []string{"boom"}}}
+		},
+		func(e *wsinbox.Entry) { e.Parts = []string{"<textfile name='a.txt'/>"} },
 	} {
 		e := query
 		alter(&e)

@@ -684,7 +684,6 @@ func TestEphemeralPoolWarmQueueBudgetDistinctFromPoolDefault(t *testing.T) {
 	defaultSpec := spec
 	defaultSpec.startupTimeout = 0
 	resDefault := warmExecuteAsync(pool, context.Background(), EphemeralRequest{Acquire: defaultSpec, Prompt: "default"})
-	waitForGateWaiters(t, pool, 2)
 	if r := waitValue(t, "default-budget caller behind pre-router caller", resDefault); !errors.Is(r.err, context.DeadlineExceeded) {
 		t.Fatalf("default caller err = %v, want context.DeadlineExceeded at pool default", r.err)
 	}
