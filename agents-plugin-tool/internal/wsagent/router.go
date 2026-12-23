@@ -70,6 +70,15 @@ func (r *Runner) SetUserRouter(pool SupervisorPool, changed func(replyID string)
 	}
 	r.mu.Unlock()
 	for _, c := range convs {
+		// Cheap pre-admission filter outside r.mu: only a currently live,
+		// enabled lead may compete for a warming slot, so disabled or
+		// child sessions recovered ahead of it cannot crowd it out, and
+		// off registrations pay no goroutine or lock beyond this snapshot
+		// read. The spawned goroutine still revalidates the incarnation.
+		lead, _, live := r.routerLead(c.id)
+		if !live || !r.userMessagePreRouterActive(lead) {
+			continue
+		}
 		r.arrangeRouterWarm(c)
 	}
 }
@@ -149,7 +158,11 @@ func (r *Runner) arrangeRouterWarm(c *conv) {
 		if err != nil {
 			return
 		}
-		if _, ok := liveLead(); !ok {
+		// Revalidate after resolution: the spec was derived from lead, so
+		// a generation/root/backend change since means it names a stale
+		// incarnation. Skip silently; the new incarnation's own
+		// registration or toggle arrange warms it.
+		if now, ok := liveLead(); !ok || now.OpenGen != lead.OpenGen || now.Root != lead.Root || now.Backend != lead.Backend {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), preRouterBudget)
