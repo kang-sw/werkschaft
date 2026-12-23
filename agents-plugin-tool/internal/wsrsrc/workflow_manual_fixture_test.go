@@ -15,9 +15,11 @@ import (
 // the included run/ticket sections: populate-facts is now owned by
 // ticket-handler, confirmation is conditional/auto-confirmable, and source
 // provenance guidance changed. Those edits reduce every harness assembly by
-// 37 bytes; the pins below cover that approved change plus Child 3's shared
+// 37 bytes; the pins below cover that approved change, Child 3's shared
 // spawning-helpers clause naming `file-editor` (261218-feat-playbook-modes-
-// metadata-shared-playbooks-and-edit-worker).
+// metadata-shared-playbooks-and-edit-worker), and the +157-byte repair
+// restoring the required close-gate and sidecar-rewritable whiteboard ask
+// clauses in ticket-section.md.
 func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 	root := os.DirFS(shippedRsrcRoot())
 	cases := []struct {
@@ -25,9 +27,9 @@ func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 		length  int
 		digest  string
 	}{
-		{"", 47081, "ed3fd58c336aaed5d7a408e11ecaf25aa78f782eecc71aa5c2b05c40c64968d2"},
-		{"codex", 47408, "82fef1866406f0d1316c4b7243e8723ee4c6caf0718dcb33fc7e42347f27a6d9"},
-		{"claude", 47274, "c96c11c783153a95883699b2246bb6ba1c122ae73e803998b50933c3831c2588"},
+		{"", 47238, "ba98255f3fbb11f6b7d235ab3a8fb185b5888b650d690440e8a89e5d25b2e699"},
+		{"codex", 47565, "b54d4141dc7927f4bc1958c3e34646f090f0c49215b5fccb29c49124f1497b29"},
+		{"claude", 47431, "ecf2a2effb573687499a621b084ab99b0cdbaa1fb183b3a534a07ca77f512c2b"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.harness, func(t *testing.T) {
