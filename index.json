@@ -406,7 +406,14 @@
       "registered_at": "2026-12-17T02:53:08Z"
     },
     "261218-refactor-split-dashboard-locks-view-asset": {
-      "registered_at": "2026-12-17T22:13:30Z"
+      "registered_at": "2026-12-17T22:13:30Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-23T19:53:15Z"
+      }
     },
     "261219-feat-tier-routing-single-source-roles-and-harness-modal": {
       "registered_at": "2026-12-19T06:35:31Z"
