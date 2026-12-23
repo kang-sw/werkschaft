@@ -2970,7 +2970,7 @@ test("bundle effort options refresh after model and provider changes without dro
   vm.runInContext(read("dashboard-settings-combobox.js"), ctx);
   await win.WsSettingsCombobox.loadChoices();
   win.wsT = k => k;
-  for (const name of ["model", "graph", "bundle-ops", "bundle-modal"]) {
+  for (const name of ["model", "graph", "bundle-ops", "bundle-modal-controls", "bundle-modal-render", "bundle-modal"]) {
     vm.runInContext(read("dashboard-settings-tiers-" + name + ".js"), ctx);
   }
   const slot = {harness: "werk", model: "a", provider: "openai", effort: "max"};
