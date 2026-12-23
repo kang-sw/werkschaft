@@ -897,11 +897,18 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 		loc = time.Local
 	}
 	var warm *timelineWarmSnapshot
-	var missed map[string]*cachedTimelineView
+	var tracker *timelineAdmissionTracker
 	if tlCache != nil {
 		warm = tlCache.loadWarmSnapshot()
 		if in.Closed == nil && tlCache.warm != nil {
 			tlCache.warm.rendered.Store(true)
+		}
+		locs := tlCache.timelineLocs
+		if warm != nil {
+			locs = warm.locs
+		}
+		if slices.Contains(locs, loc) || len(locs) < maxCachedTimelineLocs {
+			tracker = newTimelineAdmissionTracker(tlCache.timelineUsage, warm, loc)
 		}
 	}
 	for _, name := range shown {
@@ -918,10 +925,13 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 					tlCache.onTimelineCompute()
 				}
 				block.Timeline, block.Asks = parts, asks
-				if missed == nil {
-					missed = make(map[string]*cachedTimelineView)
+				if tracker == nil {
+					continue
 				}
 				tlEst := estimateTimelineBytes(parts, asks)
+				if tlEst > maxCachedTimelineBytes {
+					continue
+				}
 				v := &cachedTimelineView{
 					entryRev:   rev.entryRev,
 					itemsRev:   rev.itemsRev,
@@ -933,26 +943,16 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 					admitSeq:   timelineAdmitSeq.Add(1),
 				}
 				// Retain this shown topic's stream master alongside its
-				// timeline (stream_cache.go). Admission is this build's
-				// shown loop only, so deferred topics are never cloned
-				// for the cache. The fit check is O(1) counter
-				// arithmetic on the two estimates: when timeline plus
-				// stream would exceed the shared byte budget the
-				// stream is skipped (not cloned) and the timeline
-				// keeps its previous admission behaviour; no new
-				// budget sweep is introduced here.
+				// timeline only when both fit the shared byte budget; the
+				// tracker then bounds resident clones against base+warm.
 				if streamEst := estimateStreamBytes(block.PanelRecaps, block.Stream, block.Older); tlEst+streamEst <= maxCachedTimelineBytes {
-					v.stream = &cachedStreamView{
-						latest:   cloneEntryViews(block.PanelRecaps),
-						stream:   cloneEntryPage(block.Stream),
-						older:    cloneEntryPages(block.Older),
-						closed:   block.Closed,
-						estBytes: streamEst,
+					if cs := newCachedStreamView(block.PanelRecaps, block.Stream, block.Older, block.Closed); cs != nil {
+						v.stream = cs
+						v.estBytes += cs.estBytes
 					}
-					v.estBytes += streamEst
 				}
 				v.lastUse.Store(tlCache.epoch)
-				missed[name] = v
+				tracker.admit(name, v)
 				continue
 			}
 		}
@@ -964,8 +964,10 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 		block := blocks[name]
 		block.Timeline, block.Asks = timelineViewFacts(*block, items, inputs, in.Location, heldSet, facts[name].Timeline)
 	}
-	if len(missed) > 0 {
-		tlCache.storeWarmedTimeline(loc, missed)
+	if tracker != nil {
+		if missed := tracker.survivors(); len(missed) > 0 {
+			tlCache.storeWarmedTimeline(loc, missed)
+		}
 	}
 }
 

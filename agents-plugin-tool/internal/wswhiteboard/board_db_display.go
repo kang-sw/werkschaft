@@ -1111,7 +1111,7 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 	p.topicRevs = topicRevs
 	p.holdRev = b.holdRev
 	p.epoch = projectionEpochSeq.Add(1)
-	p.timelineCache = nextTimelineCache
+	p.setTimelineBase(nextTimelineCache)
 	p.timelineLocs = nextTimelineLocs
 	p.warm = &timelineWarmCache{}
 	p.onTimelineCompute = func() { b.timelineViewComputes.Add(1) }

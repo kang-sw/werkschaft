@@ -255,14 +255,24 @@ func estimateRowsBytes(rows []timelineRow) int {
 
 func estimateEntryViewBytes(v *EntryView) int {
 	e := &v.Entry
-	n := 384 + len(e.ID) + len(e.Text) + len(e.TopicState) + len(e.BoardNotice) + len(e.AgentEvent) +
+	// 1024B fixed covers the Entry and EntryView structs (VersionRefs
+	// included) conservatively; every retained string below counts too.
+	n := 1024 + len(e.ID) + len(e.Kind) + len(e.PanelID) + len(e.PanelName) + len(e.Recap) +
+		len(e.Text) + len(e.Role) + len(e.About) + len(e.ForPanel) + len(e.ForEntry) +
+		len(e.At) + len(e.InputsFloor) + len(e.TopicState) + len(e.BoardNotice) + len(e.AgentEvent) +
 		len(e.TopicRelation) + len(e.WaitingOn) + len(e.UnblockedReceipt) + len(e.Inputs)
-	for key, raw := range e.unknown {
-		n += len(key) + len(raw)
+	if e.Mockup != nil {
+		n += 64 + len(e.Mockup.Root) + len(e.Mockup.SHA256)
 	}
+	for key, raw := range e.unknown {
+		n += 48 + len(key) + len(raw)
+	}
+	n += len(v.Clock) + len(v.Stamp) + len(v.Newest.ID) + len(v.Newest.Clock) + len(v.Newest.At) +
+		len(v.Newest.Stamp) + len(v.Prior.ID) + len(v.Prior.Clock) + len(v.Prior.At) + len(v.Prior.Stamp) +
+		len(v.BoundName) + len(v.ReplyPanel) + len(v.ReplyEntry)
 	if v.Diff != nil {
 		// Retained old text and the edits backing array both count.
-		n += 64 + len(v.Diff.old) + 64*len(v.Diff.edits)
+		n += 96 + len(v.Diff.old) + 96*len(v.Diff.edits)
 	}
 	if v.PairedReply != nil {
 		n += estimateEntryViewBytes(v.PairedReply)
@@ -274,12 +284,19 @@ func estimateItemBytes(iv *ItemView) int {
 	if iv == nil {
 		return 0
 	}
-	n := 256 + len(iv.Title) + len(iv.Rationale) + len(iv.Answer) + len(iv.AnswerQuote) + len(iv.RecText) + len(iv.AnswerText)
+	n := 384 + len(iv.Label) + len(iv.Class) + len(iv.Status) + len(iv.Title) + len(iv.RecLetter) +
+		len(iv.Rationale) + len(iv.Answer) + len(iv.AnswerLetter) + len(iv.AnswerQuote) + len(iv.RecText) +
+		len(iv.AnswerText) + len(iv.AnsweredAt) + len(iv.CommentReasked)
 	for _, o := range iv.Options {
-		n += 48 + len(o.Text)
+		n += 48 + len(o.Letter) + len(o.Text)
 	}
 	for _, l := range iv.Links {
 		n += 16 + len(l)
+	}
+	for _, c := range [2]*clockView{iv.AnswerClock, iv.ReaskClock} {
+		if c != nil {
+			n += 64 + len(c.At) + len(c.Stamp) + len(c.Clock) + len(c.Class)
+		}
 	}
 	return n
 }
