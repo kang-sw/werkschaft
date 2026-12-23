@@ -10,7 +10,7 @@ import (
 )
 
 // BlockedImageURL resolves one blocked remote image of an exact owned
-// message to the URL recorded at ingest in blocked_images_json.
+// message to the URL recorded in blocked_images_json by the sanitizer.
 //
 // The query selects only that column for the exact
 // (plugin_id, workspace_ext_id, ext_msg_id) row, so repeated remote-image

@@ -293,11 +293,8 @@ func rawBodyHTMLFromMetaJSON(raw string) string {
 // projection, so persisting never re-runs the sanitizer.
 func mailThreadMessageFromArchive(m wsmailarchive.Message, threadID string) (MailThreadMessage, wsmailarchive.SanitizedPairMaterialization, bool) {
 	meta := archiveMailMeta(m)
-	// The sanitized column is written only by the ingest sanitizer
-	// (pre-sanitizer rows left it empty and kept raw HTML solely in
-	// mail_meta_json), so a non-empty column is safe verbatim; an empty
-	// column with retained raw HTML is sanitized here, on read, exactly
-	// once — the raw value itself is never projected.
+	// Both ingest and legacy thread reads store only sanitizer output.
+	// Raw HTML retained in older mail_meta_json is never projected.
 	sanitized := m.BodyHTMLSanitized
 	blocked := parseBlockedImages(m.BlockedImagesJSON)
 	var pair wsmailarchive.SanitizedPairMaterialization
