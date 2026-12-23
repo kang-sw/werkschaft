@@ -1,9 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 const window = {};
-vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname, '../assets/rail.js'), 'utf8'), { window });
+vm.runInNewContext(readAssetSource('wsdashboard', 'rail.js'), { window });
 const rail = window.WsRail;
 // Minimal tree DOM: selectors used by the helper, including direct-child scope.
 class El {

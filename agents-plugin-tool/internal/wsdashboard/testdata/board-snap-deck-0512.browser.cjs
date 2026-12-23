@@ -220,7 +220,7 @@ function buildBootstrapScript(savedCards) {
   const galleryJs = require('./scheduler-source.cjs')() + String.fromCharCode(10) + readAsset(WSD, 'gallery.js');
   const previewJs = readAsset(WSD, 'gal-rail-preview.js');
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
-  const overviewJs = readAsset(WSD, 'overview.js');
+  const overviewJs = readAssetSource('wsdashboard', 'overview.js');
   const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAsset(WSD, 'dashboard-board-' + f + '.js')).join(''); // pages.go order
   const dialJs = readAsset(WSD, 'dashboard-board-dial.js');
   const framesJs = 'function onSessionBoot(fn) { window.addEventListener("load", fn); }\n' + readAsset(WSD, 'dashboard-frame-cap.js') + readAsset(WSD, 'dashboard-frames.js');

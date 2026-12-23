@@ -50,7 +50,7 @@ document.body = new El("body");
 document.addEventListener = window.addEventListener = window.removeEventListener = function () {};
 window.MutationObserver = function () {};
 window.MutationObserver.prototype.observe = window.MutationObserver.prototype.disconnect = function () {};
-eval(require("node:fs").readFileSync("assets/rail.js", "utf8"));
+eval(require(require("node:path").resolve("testdata/asset-source.cjs")).readAssetSource("wsdashboard", "rail.js"));
 var WsRail = window.WsRail;
 eval(require("node:fs").readFileSync("assets/capsules.js", "utf8"));
 var URL = { createObjectURL: function (f) { return "blob:" + f.name; }, revokeObjectURL: function () {} };

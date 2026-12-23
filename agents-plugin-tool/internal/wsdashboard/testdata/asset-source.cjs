@@ -25,6 +25,7 @@ function readAssetSource(pkg, name) {
     'wsdashboard/tracker.js': ['pages.go', 'trackerScriptFiles'],
     'wsdashboard/usage.css': ['pages.go', 'usageStyleFiles'],
     'wsdashboard/usage.js': ['pages.go', 'usageScriptFiles'],
+    'wsdashboard/overview.js': ['pages.go', 'overviewScriptFiles'],
     'wsdashboard/cards.js': ['pages.go', 'cardsScriptFiles'],
     'wsdashboard/preview.js': ['pages.go', 'previewScriptFiles'],
     'wsdashboard/files.js': ['pages.go', 'filesScriptFiles'],

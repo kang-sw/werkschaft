@@ -420,7 +420,7 @@ function buildComposerFixture() {
 
   // Load capsules.js + rail.js
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'capsules.js'), 'utf8'), ctx);
-  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'rail.js'), 'utf8'), ctx);
+  vm.runInContext(readAssetSource('wsdashboard', 'rail.js'), ctx);
 
   // Load inline capsule detail popover
   const popSrc = readAssetSource('wsdashboard', 'dashboard-icapsule-pop.js');

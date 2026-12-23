@@ -26,7 +26,7 @@ import (
 // (wswhiteboard.RenderRegions); the rest render from the view model
 // (pageview.go).
 
-//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-permission.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/rail-sources.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-weather.js assets/cards.js assets/cards-*.js assets/preview.js assets/preview-*.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
+//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-permission.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail-layout.js assets/rail-attention.js assets/rail.js assets/rail-sources.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-weather.js assets/cards.js assets/cards-*.js assets/preview.js assets/preview-*.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview-cards.js assets/overview-refresh.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
 
 var dashboardFS embed.FS
 
@@ -34,6 +34,8 @@ var dashboardFS embed.FS
 // stylesheets. Joining without separators preserves the original single IIFE,
 // declaration hoisting, initialization order, CSS cascade and asset identity.
 var railScriptFiles = []string{
+	"rail-layout.js",
+	"rail-attention.js",
 	"rail.js",
 	"rail-sources.js",
 }
@@ -434,12 +436,20 @@ var usageScriptFiles = []string{
 	"usage.js",
 	"usage-charts.js",
 	"usage-werk.js",
+	"usage-werk-details.js",
+	"usage-werk-table.js",
 	"usage-popover-slots.js",
 	"usage-token-matrix.js",
 	"usage-token-view-a.js",
 	"usage-token-view-c.js",
 	"usage-token-view-d.js",
 	"usage-popover.js",
+}
+
+var overviewScriptFiles = []string{
+	"overview-cards.js",
+	"overview-refresh.js",
+	"overview.js",
 }
 
 var cardsScriptFiles = []string{
@@ -983,10 +993,24 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if mErr != nil {
 		return nil, mErr
 	}
-	overviewParts, overviewJoined, ovErr := readNamedScriptParts(readWithWordNavFor(snap, read), dashboardOverviewScriptFiles, "\n;\n")
-	if ovErr != nil {
-		return nil, ovErr
+	overviewLeadParts, overviewLeadJoined, ovLeadErr := readNamedScriptParts(readWithWordNavFor(snap, read), dashboardOverviewLeadScriptFiles, "\n;\n")
+	if ovLeadErr != nil {
+		return nil, ovLeadErr
 	}
+	overviewFragParts, overviewFragJoined, ovFragErr := readNamedScriptParts(read, overviewScriptFiles, "")
+	if ovFragErr != nil {
+		return nil, ovFragErr
+	}
+	overviewParts := make([]scriptPart, 0, len(overviewLeadParts)+1+len(overviewFragParts))
+	overviewParts = append(overviewParts, overviewLeadParts...)
+	overviewJoined := overviewFragJoined
+	if len(overviewLeadParts) > 0 && len(overviewFragParts) > 0 {
+		overviewParts = append(overviewParts, scriptPart{content: "\n;\n"})
+		overviewJoined = overviewLeadJoined + "\n;\n" + overviewFragJoined
+	} else if len(overviewLeadParts) > 0 {
+		overviewJoined = overviewLeadJoined
+	}
+	overviewParts = append(overviewParts, overviewFragParts...)
 	harnessBinaryPickerRaw, hbErr := readWithWordNavFor(snap, read)(harnessBinaryPickerModule)
 	if hbErr != nil {
 		return nil, hbErr

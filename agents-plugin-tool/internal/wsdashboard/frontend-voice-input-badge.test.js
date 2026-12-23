@@ -497,7 +497,7 @@ test('draft save and restore preserve voiceInput; a bare marker is not sendable 
   env.ctext.value = 'x';
   assert.equal(ctx.composerHasDraft(), true);
   assert.ok(badgeChip(cchips));
-  const rail = fs.readFileSync(path.join(assetsDir, 'rail.js'), 'utf8').match(/function emptyDraft\(d\) \{[^]*?\n  \}/);
+  const rail = readAssetSource('wsdashboard', 'rail.js').match(/function emptyDraft\(d\) \{[^]*?\n  \}/);
   assert.ok(rail && !/voiceInput/.test(rail[0]), 'a bare marker stays an empty (ghost-free) draft');
 });
 
