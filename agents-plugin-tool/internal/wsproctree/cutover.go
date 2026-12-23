@@ -80,6 +80,18 @@ type ProcInfo struct {
 	// into a named incomplete-proof gap, so a zero-survivor claim is
 	// never reported over a candidate that could not be excluded.
 	CmdlineAccessDenied bool
+	// ImageTruncatedUnverified is a strictly non-authorizing flag from
+	// a production backend: the OS-reported image may be a truncated
+	// comm (for example a Darwin P_comm that fills all 16 bytes) and no
+	// trustworthy non-truncated executable path was obtained to
+	// replace it. It never makes a process a root or killable; the
+	// core reports a family-shaped candidate carrying it as blocked
+	// (incomplete proof) instead of authorizing a possible longer
+	// lookalike name such as ws-mcp-dashboard-extra, and a kill-time
+	// recheck fails closed on it. It is cleared only when a verified
+	// executable path replaces the truncated image; argv[0] claim
+	// never clears it.
+	ImageTruncatedUnverified bool
 }
 
 // CutoverBackend is the process-table seam. Production uses the platform
@@ -483,6 +495,7 @@ func computeCutoverScope(procs []ProcInfo, bases []string, ownUser string, selfP
 		seen[p.PID] = true
 		kind, isRoot := osRootKind(p, bases)
 		truncated := !isRoot && isTruncatedCutoverImageName(p.Image)
+		ambiguous := !isRoot && isUnverifiedTruncatedCandidate(p)
 		// A Python image whose command line could not be read is a
 		// plausible legacy-holder candidate that cannot be proven
 		// excluded: report it blocked (never killable) instead of
@@ -490,7 +503,7 @@ func computeCutoverScope(procs []ProcInfo, bases []string, ownUser string, selfP
 		// set only by production backends; a merely unknown command
 		// line on an otherwise readable row stays an exclusion.
 		deniedHint := !isRoot && p.CmdlineAccessDenied && osPythonImage(p)
-		if !isRoot && !truncated && !deniedHint {
+		if !isRoot && !truncated && !ambiguous && !deniedHint {
 			continue
 		}
 		if foreign(p) {
@@ -508,6 +521,8 @@ func computeCutoverScope(procs []ProcInfo, bases []string, ownUser string, selfP
 			addBlocked(p, "candidate birth is unverifiable")
 		case truncated:
 			addBlocked(p, "truncated image name without a canonical executable basename")
+		case ambiguous:
+			addBlocked(p, "truncated image name without a verified executable path")
 		case deniedHint:
 			addBlocked(p, "python candidate command line is unverifiable (access denied)")
 		default:
@@ -845,10 +860,29 @@ func matchCutoverImageName(name string) bool {
 // truncated "ws-mcp-dashboard" prefix must not kill a
 // "ws-mcp-dashboard-extra" executable whose real path is known.
 func canonicalFamilyImage(p ProcInfo) bool {
+	if p.ImageTruncatedUnverified && p.ImagePath == "" {
+		return false
+	}
 	if p.ImagePath != "" {
 		return matchCutoverImageName(filepath.Base(p.ImagePath))
 	}
 	return matchCutoverImageName(p.Image)
+}
+
+// isUnverifiedTruncatedCandidate reports whether p carries the
+// non-authorizing ImageTruncatedUnverified flag with no verified
+// executable path, on a ws-mcp-family-shaped image. Such a row can
+// never be proven to be the canonical name (a Darwin 16-byte comm
+// reading "ws-mcp-dashboard" may be a truncation of a longer
+// lookalike), so the core blocks it rather than killing or silently
+// excluding it. Rows without the flag are unaffected.
+func isUnverifiedTruncatedCandidate(p ProcInfo) bool {
+	if !p.ImageTruncatedUnverified || p.ImagePath != "" {
+		return false
+	}
+	name := strings.ToLower(strings.TrimSpace(filepath.Base(p.Image)))
+	name = strings.TrimSuffix(name, ".exe")
+	return strings.HasPrefix(name, "ws-mcp")
 }
 
 // osPythonImage reports whether the OS-reported executable identity

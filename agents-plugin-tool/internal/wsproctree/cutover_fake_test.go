@@ -1517,3 +1517,146 @@ func TestCutoverWindowsCommandLineInformationDecode(t *testing.T) {
 		t.Fatal("retLen beyond buffer decoded without error")
 	}
 }
+
+// TestCutoverAdapterDeniedWindowsPythonBlocksCore pins the core
+// half of the Windows denied-open repair on synthetic rows: a
+// Python row carrying the denied hint (as applyWindowsOpenProcess-
+// Failure sets on a denied OpenProcess) is blocked, never a false
+// zero and never signalled; a foreign hinted row stays excluded;
+// a Python row with no hint (the exited ERROR_INVALID_PARAMETER
+// path) stays excluded; descendants of a proven root are still
+// killed children-first.
+func TestCutoverAdapterDeniedWindowsPythonBlocksCore(t *testing.T) {
+	t.Run("same-user denied python and child blocked", func(t *testing.T) {
+		stateDir := t.TempDir()
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		p := cutoverFakeProc(830, 1, "python3", cutoverTestOwnUser)
+		p.CmdlineKnown = false
+		p.Cmdline = nil
+		p.CmdlineAccessDenied = true
+		fake.add(p)
+		fake.add(cutoverFakeProc(831, 830, "holder-child", cutoverTestOwnUser))
+		got, err := Census(context.Background(), stateDir)
+		cutoverAssertErrIs(t, err, ErrIncompleteProof)
+		cutoverAssertSurvivorPIDs(t, got, 830, 831)
+		if _, err := ForceStop(context.Background(), stateDir); err == nil {
+			t.Fatal("ForceStop over a denied python candidate returned nil")
+		}
+		if n := len(fake.kills()); n != 0 {
+			t.Fatalf("ForceStop signalled %d processes over a proof gap", n)
+		}
+	})
+	t.Run("foreign denied python stays excluded", func(t *testing.T) {
+		stateDir := t.TempDir()
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		p := cutoverFakeProc(832, 1, "python3", cutoverTestOtherUser)
+		p.CmdlineKnown = false
+		p.CmdlineAccessDenied = true
+		fake.add(p)
+		got, err := Census(context.Background(), stateDir)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("Census over foreign denied python = %v, %v; want empty nil", got, err)
+		}
+	})
+	t.Run("exited python without hint stays excluded", func(t *testing.T) {
+		stateDir := t.TempDir()
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		p := cutoverFakeProc(833, 1, "python3", cutoverTestOwnUser)
+		p.CmdlineKnown = false
+		p.Cmdline = nil
+		fake.add(p)
+		got, err := Census(context.Background(), stateDir)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("Census over hintless python = %v, %v; want empty nil", got, err)
+		}
+	})
+	t.Run("descendants of a proven root still killed", func(t *testing.T) {
+		stateDir := t.TempDir()
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		fake.add(cutoverFakeProc(834, 1, "ws-mcp-dashboard", cutoverTestOwnUser))
+		fake.add(cutoverFakeProc(835, 834, "dashboard-child", cutoverTestOwnUser))
+		got, err := ForceStop(context.Background(), stateDir)
+		if err != nil || got != nil {
+			t.Fatalf("ForceStop over proven tree = %v, %v; want nil nil", got, err)
+		}
+		if kills := fake.killPIDs(); !reflect.DeepEqual(kills, []int{835, 834}) {
+			t.Fatalf("kills = %v, want children-first [835 834]", kills)
+		}
+	})
+}
+
+// TestCutoverAdapterDeniedDarwinAmbiguousBlocksCore pins the core
+// half of the Darwin truncation repair on synthetic rows: a
+// family-shaped row flagged ImageTruncatedUnverified with no
+// verified executable path is blocked (argv[0] claiming the
+// canonical path does not authorize it), never signalled, and its
+// child is blocked with it; a foreign ambiguous row stays
+// excluded; a verified canonical path is killable; a verified
+// lookalike path is excluded outright.
+func TestCutoverAdapterDeniedDarwinAmbiguousBlocksCore(t *testing.T) {
+	t.Run("same-user ambiguous blocked despite argv0 claim", func(t *testing.T) {
+		stateDir := t.TempDir()
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		p := cutoverFakeProc(840, 1, "ws-mcp-dashboard", cutoverTestOwnUser)
+		p.ImageTruncatedUnverified = true
+		p.Cmdline = []string{filepath.Join(stateDir, "bin", "ws-mcp-dashboard")}
+		p.CmdlineKnown = true
+		fake.add(p)
+		fake.add(cutoverFakeProc(841, 840, "dashboard-child", cutoverTestOwnUser))
+		got, err := Census(context.Background(), stateDir)
+		cutoverAssertErrIs(t, err, ErrIncompleteProof)
+		cutoverAssertSurvivorPIDs(t, got, 840, 841)
+		if _, err := ForceStop(context.Background(), stateDir); err == nil {
+			t.Fatal("ForceStop over an ambiguous truncated candidate returned nil")
+		}
+		if n := len(fake.kills()); n != 0 {
+			t.Fatalf("ForceStop signalled %d processes over a proof gap", n)
+		}
+	})
+	t.Run("foreign ambiguous stays excluded", func(t *testing.T) {
+		stateDir := t.TempDir()
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		p := cutoverFakeProc(842, 1, "ws-mcp-dashboard", cutoverTestOtherUser)
+		p.ImageTruncatedUnverified = true
+		fake.add(p)
+		got, err := Census(context.Background(), stateDir)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("Census over foreign ambiguous row = %v, %v; want empty nil", got, err)
+		}
+	})
+	t.Run("verified canonical path is killable", func(t *testing.T) {
+		stateDir := t.TempDir()
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		p := cutoverFakeProc(843, 1, "ws-mcp-dashboard", cutoverTestOwnUser)
+		p.ImagePath = filepath.Join(stateDir, "bin", "ws-mcp-dashboard")
+		fake.add(p)
+		got, err := ForceStop(context.Background(), stateDir)
+		if err != nil || got != nil {
+			t.Fatalf("ForceStop over verified canonical row = %v, %v; want nil nil", got, err)
+		}
+		if kills := fake.killPIDs(); !reflect.DeepEqual(kills, []int{843}) {
+			t.Fatalf("kills = %v, want [843]", kills)
+		}
+	})
+	t.Run("verified lookalike path is excluded", func(t *testing.T) {
+		stateDir := t.TempDir()
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		p := cutoverFakeProc(844, 1, "ws-mcp-dashboard", cutoverTestOwnUser)
+		p.ImagePath = filepath.Join(stateDir, "bin", "ws-mcp-dashboard-extra")
+		p.Image = "ws-mcp-dashboard-extra"
+		p.Cmdline = []string{p.ImagePath}
+		fake.add(p)
+		got, err := Census(context.Background(), stateDir)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("Census over verified lookalike = %v, %v; want empty nil", got, err)
+		}
+	})
+}

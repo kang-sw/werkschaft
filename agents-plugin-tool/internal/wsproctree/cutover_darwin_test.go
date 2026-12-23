@@ -102,3 +102,81 @@ func TestCutoverDarwinApplyProcArgsPrefersExecPath(t *testing.T) {
 		t.Fatalf("cmdline = %q known=%v, want recorded argv", p.Cmdline, p.CmdlineKnown)
 	}
 }
+
+// TestCutoverDarwinAmbiguousCommAndFailurePaths pins the pure
+// Darwin adapter failure paths: a buffer-filling 16-byte comm is
+// truncation-ambiguous, a procargs failure leaves it unverified
+// (never a canonical root), argv[0] never clears that ambiguity,
+// and only a kernel executable path replaces the identity. No
+// sysctl is issued for a real process.
+func TestCutoverDarwinAmbiguousCommAndFailurePaths(t *testing.T) {
+	// Comm decoding: no NUL means the name filled the 16-byte field.
+	full := make([]byte, 16)
+	copy(full, "ws-mcp-dashboard")
+	if name, trunc := darwinCommImage(full); name != "ws-mcp-dashboard" || !trunc {
+		t.Fatalf("full comm = %q trunc=%v, want ws-mcp-dashboard true", name, trunc)
+	}
+	short := make([]byte, 16)
+	copy(short, "ws-mcp")
+	if name, trunc := darwinCommImage(short); name != "ws-mcp" || trunc {
+		t.Fatalf("nul-terminated comm = %q trunc=%v, want ws-mcp false", name, trunc)
+	}
+
+	// Procargs failure on the ambiguous comm: unverified, not a root.
+	p := ProcInfo{PID: 810, Image: "ws-mcp-dashboard"}
+	applyDarwinProcArgsFailure(&p)
+	if !p.ImageTruncatedUnverified {
+		t.Fatal("procargs failure on a 16-byte comm did not mark it unverified")
+	}
+	if p.CmdlineAccessDenied {
+		t.Fatal("non-python procargs failure set the python denied hint")
+	}
+	if canonicalFamilyImage(p) {
+		t.Fatal("ambiguous truncated comm matched the canonical family")
+	}
+	if _, isRoot := osRootKind(p, nil); isRoot {
+		t.Fatal("ambiguous truncated comm became a cutover root")
+	}
+	// Procargs failure on a Python image keeps the denied hint.
+	py := ProcInfo{PID: 811, Image: "python3"}
+	applyDarwinProcArgsFailure(&py)
+	if !py.CmdlineAccessDenied || py.ImageTruncatedUnverified {
+		t.Fatalf("python failure = denied %v unverified %v, want true false", py.CmdlineAccessDenied, py.ImageTruncatedUnverified)
+	}
+
+	// Empty execPath: argv[0] claims never establish identity.
+	for _, argv0 := range []string{"/opt/bin/ws-mcp-dashboard", "/opt/bin/ws-mcp-dashboard-extra"} {
+		q := ProcInfo{PID: 812, Image: "ws-mcp-dashboard", ImageTruncatedUnverified: true}
+		applyDarwinProcArgs(&q, "", []string{argv0})
+		if !q.ImageTruncatedUnverified || q.ImagePath != "" || q.Image != "ws-mcp-dashboard" {
+			t.Fatalf("argv0 %q: image=%q path=%q unverified=%v, want unchanged truncated comm", argv0, q.Image, q.ImagePath, q.ImageTruncatedUnverified)
+		}
+		if canonicalFamilyImage(q) {
+			t.Fatalf("argv0 %q authorized an unverified truncated comm", argv0)
+		}
+		if _, isRoot := osRootKind(q, nil); isRoot {
+			t.Fatalf("argv0 %q made an unverified truncated comm a root", argv0)
+		}
+	}
+
+	// Verified exec path for a lookalike: identity replaced, flag
+	// cleared, still not canonical (excluded, not blocked).
+	r := ProcInfo{PID: 813, Image: "ws-mcp-dashboard", ImageTruncatedUnverified: true}
+	applyDarwinProcArgs(&r, "/opt/bin/ws-mcp-dashboard-extra", []string{"/opt/bin/ws-mcp-dashboard-extra"})
+	if r.ImageTruncatedUnverified || r.Image != "ws-mcp-dashboard-extra" {
+		t.Fatalf("lookalike exec path: image=%q unverified=%v, want extra false", r.Image, r.ImageTruncatedUnverified)
+	}
+	if canonicalFamilyImage(r) {
+		t.Fatal("verified lookalike exec path matched the canonical family")
+	}
+
+	// Verified exec path for the canonical name clears and roots.
+	s := ProcInfo{PID: 814, Image: "ws-mcp-dashboard", ImageTruncatedUnverified: true}
+	applyDarwinProcArgs(&s, "/opt/bin/ws-mcp-dashboard", []string{"/opt/bin/ws-mcp-dashboard"})
+	if s.ImageTruncatedUnverified || !canonicalFamilyImage(s) {
+		t.Fatalf("canonical exec path: unverified=%v canonical=%v, want false true", s.ImageTruncatedUnverified, canonicalFamilyImage(s))
+	}
+	if kind, isRoot := osRootKind(s, nil); !isRoot || kind != rootImage {
+		t.Fatalf("canonical verified row root = %v kind %v, want rootImage", isRoot, kind)
+	}
+}

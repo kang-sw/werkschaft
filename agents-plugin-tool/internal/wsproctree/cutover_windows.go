@@ -126,11 +126,13 @@ func (windowsCutoverBackend) Inspect(ctx context.Context, pid int) (ProcInfo, bo
 // python-like images, image path and — Python only — command line)
 // from a fresh limited-query handle. Failures leave fields empty:
 // the caller treats an empty owner or birth on a candidate as a
-// proof gap, never as proof. A failed Python command-line read sets
-// the non-authorizing CmdlineAccessDenied hint.
+// proof gap, never as proof. A failed OpenProcess on a Python row
+// (other than a genuinely exited PID) or a failed Python
+// command-line read sets the non-authorizing CmdlineAccessDenied hint.
 func enrichWindowsProc(p *ProcInfo, full bool) {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(p.PID))
 	if err != nil {
+		applyWindowsOpenProcessFailure(p, err)
 		return
 	}
 	defer windows.CloseHandle(h)
@@ -165,6 +167,25 @@ func enrichWindowsProc(p *ProcInfo, full bool) {
 		} else {
 			p.CmdlineAccessDenied = true
 		}
+	}
+}
+
+// applyWindowsOpenProcessFailure records a failed OpenProcess in
+// enrichWindowsProc. Except for ERROR_INVALID_PARAMETER (the PID
+// no longer names a live process: genuinely exited, so no hint),
+// a failure to open a Python Toolhelp row sets the strictly
+// non-authorizing CmdlineAccessDenied hint, exactly like a failed
+// Python command-line read on an opened handle: the core reports
+// the row as a blocked incomplete-proof gap instead of silently
+// dropping it to a false zero-survivor claim. It never authorizes
+// anything and never applies to non-Python images (their missing
+// owner/birth already blocks them in the core).
+func applyWindowsOpenProcessFailure(p *ProcInfo, err error) {
+	if err == nil || errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return
+	}
+	if osPythonImage(*p) {
+		p.CmdlineAccessDenied = true
 	}
 }
 

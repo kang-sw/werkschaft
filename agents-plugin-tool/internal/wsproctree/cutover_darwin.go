@@ -78,27 +78,39 @@ func (darwinCutoverBackend) Inspect(ctx context.Context, pid int) (ProcInfo, boo
 
 // darwinProcInfo converts one kinfo_proc. P_comm is truncated at 16
 // bytes, which is exactly "ws-mcp-dashboard"; staged builds truncate
-// to the same base and still match. PPID is e_ppid (current parent),
-// so a reparented process reports its new parent here.
+// to the same base and still match. A comm filling all 16 bytes
+// could equally be the truncation of a longer lookalike name (for
+// example ws-mcp-dashboard-extra), so it is flagged
+// ImageTruncatedUnverified until a verified executable path
+// replaces it. PPID is e_ppid (current parent), so a reparented
+// process reports its new parent here.
 func darwinProcInfo(kp *unix.KinfoProc) ProcInfo {
 	comm := kp.Proc.P_comm
-	name := ""
-	if idx := bytes.IndexByte(comm[:], 0); idx >= 0 {
-		name = string(comm[:idx])
-	} else {
-		name = string(comm[:])
-	}
+	name, truncated := darwinCommImage(comm[:])
 	t := kp.Proc.P_starttime
 	birthTime := time.Unix(int64(t.Sec), int64(t.Usec)*1000).UTC()
 	return ProcInfo{
-		PID:       int(kp.Proc.P_pid),
-		PPID:      int(kp.Eproc.Ppid),
-		Image:     name,
-		UID:       fmt.Sprintf("uid:%d", kp.Eproc.Ucred.Uid),
-		Birth:     fmt.Sprintf("%d.%06d", t.Sec, t.Usec),
-		BirthTime: birthTime,
-		Zombie:    kp.Proc.P_stat == 5, // SZOMB
+		PID:                      int(kp.Proc.P_pid),
+		PPID:                     int(kp.Eproc.Ppid),
+		Image:                    name,
+		UID:                      fmt.Sprintf("uid:%d", kp.Eproc.Ucred.Uid),
+		Birth:                    fmt.Sprintf("%d.%06d", t.Sec, t.Usec),
+		BirthTime:                birthTime,
+		Zombie:                   kp.Proc.P_stat == 5, // SZOMB
+		ImageTruncatedUnverified: truncated,
 	}
+}
+
+// darwinCommImage decodes a fixed-size P_comm field. The second
+// result reports whether the field held no NUL terminator, meaning
+// the name filled the buffer and may be a truncation of a longer
+// actual name; such an image is unverified until a trustworthy
+// executable path replaces it.
+func darwinCommImage(comm []byte) (string, bool) {
+	if idx := bytes.IndexByte(comm, 0); idx >= 0 {
+		return string(comm[:idx]), false
+	}
+	return string(comm), true
 }
 
 // fillDarwinArgv reads KERN_PROCARGS2 for one process. On success it
@@ -108,31 +120,50 @@ func darwinProcInfo(kp *unix.KinfoProc) ProcInfo {
 // lookalike name sharing the truncated comm prefix (for example
 // ws-mcp-dashboard-extra) is never mistaken for the canonical
 // truncated name. A read failure on a Python image leaves a
-// strictly non-authorizing denied hint instead of silent exclusion.
+// strictly non-authorizing denied hint instead of silent exclusion,
+// and any failure on a buffer-filling comm leaves the truncated
+// image unverified (blocked in the core, never authorized).
 func fillDarwinArgv(p *ProcInfo) {
 	execPath, argv, err := darwinProcArgs(p.PID)
 	if err != nil {
-		if osPythonImage(*p) {
-			p.CmdlineAccessDenied = true
-		}
+		applyDarwinProcArgsFailure(p)
 		return
 	}
 	applyDarwinProcArgs(p, execPath, argv)
 }
 
+// applyDarwinProcArgsFailure records a failed KERN_PROCARGS2 read.
+// A Python image gets the non-authorizing denied hint; a
+// buffer-filling (16-byte) image is marked truncated-unverified so
+// the core blocks it instead of authorizing the possible longer
+// lookalike name. Without a verified executable path this never
+// clears on listing, targeted recheck, or signal paths.
+func applyDarwinProcArgsFailure(p *ProcInfo) {
+	if osPythonImage(*p) {
+		p.CmdlineAccessDenied = true
+	}
+	if len(p.Image) >= 16 {
+		p.ImageTruncatedUnverified = true
+	}
+}
+
 // applyDarwinProcArgs records a parsed KERN_PROCARGS2 result on p,
 // preferring the actual executable path over the truncated comm.
+// Only the kernel-reported executable path establishes identity:
+// argv[0] never substitutes for it, so an empty execPath leaves a
+// truncated comm unverified (the core blocks it) even when argv[0]
+// claims a canonical or lookalike path. A nonempty execPath with a
+// basename replaces the image and clears the unverified flag.
 func applyDarwinProcArgs(p *ProcInfo, execPath string, argv []string) {
 	p.Cmdline = argv
 	p.CmdlineKnown = true
-	if execPath == "" && len(argv) > 0 && len(argv[0]) > 0 && argv[0][0] == '/' {
-		execPath = argv[0]
+	if execPath == "" {
+		return
 	}
-	if execPath != "" {
-		p.ImagePath = execPath
-		if base := baseName(execPath); base != "" {
-			p.Image = base
-		}
+	p.ImagePath = execPath
+	if base := baseName(execPath); base != "" {
+		p.Image = base
+		p.ImageTruncatedUnverified = false
 	}
 }
 
