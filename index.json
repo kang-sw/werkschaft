@@ -512,7 +512,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T10:14:43Z"
+        "touched_at": "2026-12-23T10:15:14Z",
+        "impl": {
+          "branch": "impl/develop/ditch-broom-posh"
+        }
       }
     },
     "261223-refactor-wswhiteboard-view-diff-and-revision-churn": {
