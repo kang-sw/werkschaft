@@ -517,7 +517,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T19:54:35Z"
+        "touched_at": "2026-12-23T19:56:21Z",
+        "impl": {
+          "branch": "impl/develop/fit-bagel-mutt"
+        }
       }
     },
     "261224-refactor-split-wsagent-compaction": {
