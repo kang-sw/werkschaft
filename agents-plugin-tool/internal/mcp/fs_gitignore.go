@@ -260,23 +260,57 @@ func fsIgnoreParse(scope, text string) []fsIgnoreRule {
 	return rules
 }
 
+// fsIgnored reports whether rules ignore path. Callers pass rules grouped
+// in contiguous runs by scope (initialIgnore appends ancestor scopes in
+// order, the walk appends each directory's rules last), so matching groups
+// by run preserves last-match-wins order across nested scopes while
+// computing filepath.Rel at most once per scope, lazily: directory-only
+// rules on a non-directory never pay for Rel, slash conversion happens
+// only for path (non-basename) rules, and filepath.Base is computed at
+// most once. The Rel containment check still runs for basename groups, so
+// a nested scope never leaks into a sibling. A run whose scope does not
+// contain path is skipped entirely.
 func fsIgnored(rules []fsIgnoreRule, path string, isDir bool) bool {
 	ignored := false
-	for _, r := range rules {
-		rel, err := filepath.Rel(r.scope, path)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			continue
+	var base string
+	baseDone := false
+	for i := 0; i < len(rules); {
+		j := i + 1
+		for j < len(rules) && rules[j].scope == rules[i].scope {
+			j++
 		}
-		rel = filepath.ToSlash(rel)
-		if r.directory && !isDir {
-			continue
+		relDone := false
+		rel, slash := "", ""
+		slashDone := false
+		for _, r := range rules[i:j] {
+			if r.directory && !isDir {
+				continue
+			}
+			if !relDone {
+				relDone = true
+				var err error
+				rel, err = filepath.Rel(r.scope, path)
+				if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					break
+				}
+			}
+			var subject string
+			if r.basename {
+				if !baseDone {
+					base, baseDone = filepath.Base(path), true
+				}
+				subject = base
+			} else {
+				if !slashDone {
+					slash, slashDone = filepath.ToSlash(rel), true
+				}
+				subject = slash
+			}
+			if r.pattern.MatchString(subject) {
+				ignored = !r.negate
+			}
 		}
-		if r.basename {
-			rel = filepath.Base(path)
-		}
-		if r.pattern.MatchString(rel) {
-			ignored = !r.negate
-		}
+		i = j
 	}
 	return ignored
 }
@@ -297,47 +331,68 @@ type fsWalkOptions struct {
 	stop                       string
 	reason, frontier           string
 	protection                 *fsProtection
+	// ignoreCache, when non-nil, replaces the process-wide ignore-rule
+	// cache for this action's reads; tests inject an isolated cache.
+	ignoreCache *fsIgnoreCache
 }
 
 func (o *fsWalkOptions) readIgnore(path string) []fsIgnoreRule {
-	data := o.readIgnoreInput(path, 1<<20)
-	return fsIgnoreParse(filepath.Dir(path), string(data))
+	return o.readIgnoreRules(path, filepath.Dir(path))
 }
 
+// readIgnoreInput reads one ignore input under the action's protection and
+// budgets. Uncached callers (the .git gitdir pointer and commondir files)
+// keep using it directly; cacheable inputs go through readIgnoreRules.
 func (o *fsWalkOptions) readIgnoreInput(path string, maxBytes int64) []byte {
+	data, _, _ := o.readIgnoreInputMeta(path, maxBytes)
+	return data
+}
+
+// readIgnoreInputMeta is readIgnoreInput plus the opened file's FileInfo
+// and whether the read fully succeeded. Every guard and counter is charged
+// exactly as before, on every call: deadline and name-denial checks first,
+// then the files/bytes caps, the initial regular-file check, the open
+// charge, fsCheckOpened on the opened handle, the per-file size cap, and
+// the bounded read with its truncation check. full is true only when the
+// returned bytes are the file's complete contents as read through those
+// guards; denied, failed, oversized and truncated reads report false and
+// no bytes, so callers must never serve or admit cached rules for them.
+// The returned FileInfo comes from the opened handle (fsCheckOpened), not
+// a path-based Stat.
+func (o *fsWalkOptions) readIgnoreInputMeta(path string, maxBytes int64) ([]byte, os.FileInfo, bool) {
 	if o.checkTime(path) || o.protection.DeniesName(path) {
-		return nil
+		return nil, nil, false
 	}
 	if o.files >= fsGrepMaxFiles {
 		o.halt("files", path)
-		return nil
+		return nil, nil, false
 	}
 	if o.bytes >= fsGrepScanBytes {
 		o.halt("bytes", path)
-		return nil
+		return nil, nil, false
 	}
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return nil
+		return nil, nil, false
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, nil, false
 	}
 	defer f.Close()
 	o.files++
 	o.entries++
 	if o.entries > fsGrepScanEntries {
 		o.halt("entries", path)
-		return nil
+		return nil, nil, false
 	}
 	info, err = fsCheckOpened(f, o.protection)
 	if errors.Is(err, wsdashboard.ErrProviderCredentialScanBudget) {
 		o.protectionErr = err
-		return nil
+		return nil, nil, false
 	}
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBytes {
-		return nil
+		return nil, nil, false
 	}
 	remaining := fsGrepScanBytes - o.bytes
 	data, readErr := io.ReadAll(io.LimitReader(f, min(maxBytes+1, remaining)))
@@ -346,9 +401,9 @@ func (o *fsWalkOptions) readIgnoreInput(path string, maxBytes int64) []byte {
 		o.halt("bytes", path)
 	}
 	if readErr != nil || int64(len(data)) > maxBytes || info.Size() > int64(len(data)) {
-		return nil
+		return nil, nil, false
 	}
-	return data
+	return data, info, true
 }
 
 func (o *fsWalkOptions) initialIgnore(base string) ([]fsIgnoreRule, bool) {
@@ -385,7 +440,7 @@ func (o *fsWalkOptions) initialIgnore(base string) ([]fsIgnoreRule, bool) {
 	}
 	var rules []fsIgnoreRule
 	if exclude != "" {
-		rules = fsIgnoreParse(repo, string(o.readIgnoreInput(exclude, 1<<20)))
+		rules = o.readIgnoreRules(exclude, repo)
 	}
 	rel, _ := filepath.Rel(repo, base)
 	dir := repo
