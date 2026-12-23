@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 66d8f9fc237ec05b
 sage-review-completeness-reviewed: 66d8f9fc237ec05b
+completed: 2026-12-24
 ---
 
 # Split Dashboard Rail, Overview, and Usage Werk Assets
@@ -150,3 +151,19 @@ Require all comparisons to exit 0. Also compare full rail/usage/overview logical
 - Heavy builds, multi-package/race tests, and browser suites use `ws/exec.locked`; narrow checks use unlocked exec. A missing browser environment is a reported verification omission, never a claimed pass.
 
 Ticket preparation checked content and intent against both refactor checklists. Evidence gathering and dry-run `cmp` passed; implementation suites above remain to be run by the implementer. No visual mockup or unresolved design decision exists.
+
+### Result (e57f606b) - 2026-12-24
+
+- **Landed (`e57f606b`):**
+  - Split `agents-plugin-tool/internal/wsdashboard/assets/rail.js` (80,803 B), `overview.js` (77,164 B), and `usage-werk.js` (77,058 B) verbatim into nine LF-only classic-JS fragments strictly `< 35,840 B` each: `rail-layout.js` (29,292 B), `rail-attention.js` (23,948 B), `rail.js` (27,563 B); `overview-cards.js` (31,173 B), `overview-refresh.js` (24,939 B), `overview.js` (21,052 B); `usage-werk.js` (24,576 B), `usage-werk-details.js` (25,756 B), `usage-werk-table.js` (26,726 B).
+  - Updated `pages.go`, `pages_script_map.go`, `script_bundles.go`, `asset_source_test.go`, `script_bundles_test.go`, and `testdata/asset-source.cjs`: `overviewScriptFiles` is joined with `""` and appended after `dashboardOverviewLeadScriptFiles` using `"\n;\n"` in both `pages.go` rendering and `ScriptBundles` (mirroring `cards`); `rail-sources.js` remains after the rail fragments and usage fragments stay before `usage-popover-slots.js` / `usage-popover.js`.
+  - Updated direct and bare-stem readers across `internal/wsdashboard` (including `testdata/session-swap-cancel-fallback.test.cjs`), `frontend/src/lib/`, and `internal/wswhiteboard/testdata/pill-hold.test.cjs` to consume assembled sources while preserving `classify` in `overview.js` and `popPlace` in `rail.js`. Zero edits to `.gitattributes`, `allowlist.tsv`, or locked warm-branch overlap files.
+- **Verification:**
+  - `cmp` vs `git show 274dde68` (all 3 assets byte-identical), `< 35,840 B` fragment cap, LF-only check, and `git diff --exit-code` on `.gitattributes` and `allowlist.tsv`: pass.
+  - `go test -count=1 ./internal/wsdashboard` (targeted assembly, bundle, overview, rail, ticketmap, and HUD tests) + `go test -tags heavy -count=1 -run 'TestAssetIDFollowsAssetContent|TestDevAssetsIDFollowsEverySourceFragment' ./internal/wsdashboard`: pass.
+  - `npm run --prefix agents-plugin-tool/frontend build && verify` (`typecheck`, `test`, `test:node`, `contract` including `TestFrontendSourceContract` and `TestJSTestwaitRatchet`): pass.
+  - Targeted Node (`15` `wsdashboard` suites + `usage-slots` ordering) and TS (`rail-label-feedback.test.ts`, `rail-session-migrate-handlers.test.ts`, 29/29): pass.
+  - `go test -tags browser` (`10/11` targeted Playwright suites: `Overview*`, `RailMarks`, `BoardNoteImages`, `RestoreHeld`, `SelectionComposerPopup*`): pass.
+  - Pre-existing base-HEAD (`274dde68`) failures (unrelated, reproduced/verified disjoint): `usage-slots.test.js:565` (`:has()` in untouched `usage-*.css`), `wswhiteboard/testdata/pill-hold.test.cjs` (2/16 cases), `TestSelectionComposerSendSnapshotsAndCancel` (`assetsSkewed` ReferenceError in `dashboard-composer-input.js:110` from `33911218b3`), `testdata/board-snap-deck-{0512,p3,p4}.browser.cjs` (`boardJsonActive`/`boardChoiceResets` ReferenceError), and `testdata/composite-budget.browser.cjs` (requires Go harness URL).
+- **Review:** Full four-lens `:large` read-only review (`correctness`, `fit`, `test`, `performance`) over `274dde680046a3545df90742a4d895c0e1e6da5e..e57f606b7a4abe140e06f5006a26ec6fe219761e` returned clean across all four lenses with authenticated `review.receipt` records and no findings or escalations.
+
