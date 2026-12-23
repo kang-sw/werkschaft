@@ -18,10 +18,11 @@ type RouterSnapshot struct {
 }
 
 // RouterRuntimeFailure identifies the latest failure before a card existed
-// in this generation. Reason is a short diagnostic code, never raw output.
+// in this generation. Reason and SubReason are fixed codes, never raw output.
 type RouterRuntimeFailure struct {
-	ID     string `json:"id"`
-	Reason string `json:"reason"`
+	ID        string `json:"id"`
+	Reason    string `json:"reason"`
+	SubReason string `json:"sub_reason,omitempty"`
 }
 
 type routerDiagnosticsHost interface {

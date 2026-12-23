@@ -104,10 +104,11 @@ type RouterPreExecuteSummary struct {
 // RouterSkip contains only a timestamp in milliseconds, a reply ID and
 // fixed diagnostic codes. Message contents and backend errors stay private.
 type RouterSkip struct {
-	At      int64  `json:"at"`
-	Session string `json:"session"`
-	Stage   string `json:"stage"`
-	Reason  string `json:"reason"`
+	At        int64  `json:"at"`
+	Session   string `json:"session"`
+	Stage     string `json:"stage"`
+	Reason    string `json:"reason"`
+	SubReason string `json:"sub_reason,omitempty"`
 }
 
 // EphemeralCallList is the JSON payload of GET /api/ephemeral/calls.
