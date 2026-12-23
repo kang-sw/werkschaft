@@ -38,8 +38,6 @@ agents-plugin-tool/internal/wsdashboard/assets/xterm/xterm.js linguist-vendored
 /agents-plugin-tool/internal/wsdashboard/assets/dashboard-ticketmap-graph.js ws-size-guard=1300
 # Owner (2073)=a 2026-11-21: gallery cards script (2376) and agy watchdog tests (1032) passed their limits; raise their own soft limits.
 /agents-plugin-tool/internal/wsdashboard/assets/cards.js ws-size-guard=2900
-# Owner (2101)=b 2026-11-22: tracker picker modal script (1539) and its test (1511) stay whole; raise their own soft limits.
-/agents-plugin-tool/internal/wsdashboard/assets/tracker-picker.js ws-size-guard=1900
 # Owner (2114)=b, (2115)=b 2026-11-22: lead runner tests (1007) and the settings script (1046) stay whole; the settings v3 mockup is a one-off reference.
 /agents-plugin-tool/internal/wsdashboard/assets/dashboard-settings.js ws-size-guard=1300
 /ai-docs/assets/mockups/261122/config-settings-ui-v3/mockup.html -ws-size-guard
