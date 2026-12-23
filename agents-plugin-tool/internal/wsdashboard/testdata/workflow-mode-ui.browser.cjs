@@ -137,6 +137,111 @@ async function captureThemes(page, baseName, frames, captureFn) {
   return paths;
 }
 
+async function verifyRailFallbackBadgeGeometry(page, section, label) {
+  const badge = section.locator('.wsbar [data-workflow-mode-fallback="non_git_workspace"]');
+  await badge.waitFor({ state: 'visible' });
+  const metrics = await section.locator('.wsbar').evaluate(bar => {
+    const b = bar.querySelector('[data-workflow-mode-fallback="non_git_workspace"]');
+    const rail = document.getElementById('rail');
+    const rlist = document.getElementById('rlist');
+    const rect = el => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+    };
+    const bcs = getComputedStyle(b);
+    const padLeft = parseFloat(bcs.paddingLeft) || 0;
+    const padRight = parseFloat(bcs.paddingRight) || 0;
+    const range = document.createRange();
+    const textRects = [];
+    const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if ((node.nodeValue || '').trim()) {
+        range.selectNodeContents(node);
+        const rr = range.getBoundingClientRect();
+        textRects.push({ text: node.nodeValue, left: rr.left, right: rr.right, top: rr.top, bottom: rr.bottom, width: rr.width });
+      }
+    }
+    const barR = rect(bar);
+    const badgeR = rect(b);
+    const nm = bar.querySelector('.wstog .nm');
+    const controls = Array.from(bar.querySelectorAll('.wstog, .rfh, .rgit, .rnew, .radd, .rforget, .r-config-gear, .ct, .chip.perm'))
+      .filter(el => {
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      })
+      .map(el => ({ cls: el.className, rect: rect(el) }));
+    return {
+      text: (b.textContent || '').trim(),
+      title: (b.getAttribute('title') || '').trim(),
+      ariaLabel: (b.getAttribute('aria-label') || '').trim(),
+      badgePos: bcs.position,
+      badgeScrollWidth: b.scrollWidth,
+      badgeClientWidth: b.clientWidth,
+      badgeRect: badgeR,
+      padLeft,
+      padRight,
+      textRects,
+      barRect: barR,
+      barOverflowX: bar.scrollWidth > bar.clientWidth + 1,
+      railOverflowX: rail ? rail.scrollWidth > rail.clientWidth + 1 : false,
+      rlistOverflowX: rlist ? rlist.scrollWidth > rlist.clientWidth + 1 : false,
+      docOverflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+      nmText: nm ? (nm.textContent || '').trim() : '',
+      nmScrollWidth: nm ? nm.scrollWidth : 0,
+      nmClientWidth: nm ? nm.clientWidth : 0,
+      nmRect: nm ? rect(nm) : null,
+      hasCount: !!bar.querySelector('.ct'),
+      hasGear: !!bar.querySelector('.r-config-gear'),
+      controls
+    };
+  });
+
+  assert.ok(metrics.text.length > 0 && !/\bjs\.[a-z0-9_.-]+/i.test(metrics.text),
+    `${label}: fallback badge renders localized text, got ${JSON.stringify(metrics.text)}`);
+  assert.ok(metrics.title.length > 0 && !/\bjs\.[a-z0-9_.-]+/i.test(metrics.title),
+    `${label}: fallback badge retains localized tooltip title, got ${JSON.stringify(metrics.title)}`);
+  assert.equal(metrics.ariaLabel, metrics.title, `${label}: fallback badge keeps aria-label aligned with tooltip`);
+  assert.equal(metrics.badgePos, 'absolute', `${label}: fallback badge occupies dedicated second line out of first-line flow`);
+  assert.ok(metrics.textRects.length > 0, `${label}: fallback badge has measurable text node`);
+  assert.ok(metrics.badgeScrollWidth <= metrics.badgeClientWidth + 1,
+    `${label}: fallback badge must not horizontally clip (${metrics.badgeScrollWidth} > ${metrics.badgeClientWidth})`);
+  for (const tr of metrics.textRects) {
+    assert.ok(
+      tr.width > 0 &&
+      tr.left >= metrics.badgeRect.left + metrics.padLeft - 1 &&
+      tr.right <= metrics.badgeRect.right - metrics.padRight + 1 &&
+      tr.top >= metrics.badgeRect.top - 1 &&
+      tr.bottom <= metrics.badgeRect.bottom + 1,
+      `${label}: full label ${JSON.stringify(tr.text)} must fit within visible badge: ${JSON.stringify({ tr, badge: metrics.badgeRect, padLeft: metrics.padLeft, padRight: metrics.padRight })}`
+    );
+  }
+  assert.ok(
+    metrics.badgeRect.left >= metrics.barRect.left - 1 &&
+    metrics.badgeRect.right <= metrics.barRect.right + 1 &&
+    metrics.badgeRect.top >= metrics.barRect.top - 1 &&
+    metrics.badgeRect.bottom <= metrics.barRect.bottom + 1,
+    `${label}: fallback badge must stay inside .wsbar bounds: ${JSON.stringify({ badge: metrics.badgeRect, bar: metrics.barRect })}`
+  );
+  assert.equal(metrics.barOverflowX, false, `${label}: .wsbar must not overflow horizontally`);
+  assert.equal(metrics.railOverflowX, false, `${label}: #rail must not overflow horizontally`);
+  assert.equal(metrics.rlistOverflowX, false, `${label}: #rlist must not overflow horizontally`);
+  assert.equal(metrics.docOverflowX, false, `${label}: document must not overflow horizontally`);
+  assert.equal(metrics.hasCount, true, `${label}: session count badge retained`);
+  assert.equal(metrics.hasGear, true, `${label}: project settings gear retained`);
+  assert.ok(metrics.nmText.length > 0 && metrics.nmRect && metrics.nmRect.width > 20,
+    `${label}: workspace name remains readable on first line: ${JSON.stringify({ nmText: metrics.nmText, nmRect: metrics.nmRect })}`);
+  assert.ok(metrics.controls.length > 0, `${label}: first-line controls present`);
+  for (const c of metrics.controls) {
+    assert.ok(c.rect.bottom <= metrics.badgeRect.top + 1,
+      `${label}: first-line control ${c.cls} must sit strictly above second-line badge (${JSON.stringify({ ctrl: c.rect, badge: metrics.badgeRect })})`);
+  }
+  // Ensure badge aligns near the workspace bar's inline-start edge (below controls).
+  assert.ok(Math.abs(metrics.badgeRect.left - (metrics.barRect.left + 12)) <= 2,
+    `${label}: fallback badge aligns at inline-start below controls (${metrics.badgeRect.left} vs ${metrics.barRect.left + 12})`);
+}
+
 async function waitHomeFrame(page) {
   await page.locator('#frames iframe.sframe.on').waitFor();
   let frame = null;
@@ -582,8 +687,18 @@ async function runPrimarySuite(browser, captured) {
     const plainRailSection = page.locator(`.rail .rws:has([data-scope-entry="project"][data-settings-target="${cfg.plainWsID}"])`);
     const gitRailSection = page.locator(`.rail .rws:has([data-scope-entry="project"][data-settings-target="${cfg.gitWsID}"])`);
     await plainRailSection.locator('.wsbar [data-workflow-mode-fallback="non_git_workspace"]').waitFor({ state: 'visible' });
+    await verifyRailFallbackBadgeGeometry(page, plainRailSection, 'primary plain-folder rail');
     assert.equal(await gitRailSection.locator('.wsbar [data-workflow-mode-fallback]').count(), 0,
       'Git workspace rail bar never displays plain-folder fallback badge');
+    const barHeights = await page.evaluate(({ plainWs, gitWs }) => {
+      const p = document.querySelector(`.rail .rws:has([data-scope-entry="project"][data-settings-target="${plainWs}"]) .wsbar`);
+      const g = document.querySelector(`.rail .rws:has([data-scope-entry="project"][data-settings-target="${gitWs}"]) .wsbar`);
+      return { plain: p ? p.getBoundingClientRect().height : 0, git: g ? g.getBoundingClientRect().height : 0 };
+    }, { plainWs: cfg.plainWsID, gitWs: cfg.gitWsID });
+    assert.ok(barHeights.git > 0 && barHeights.git <= 36,
+      `Git workspace .wsbar stays compact single-line height: ${JSON.stringify(barHeights)}`);
+    assert.ok(barHeights.plain > barHeights.git + 12,
+      `plain-folder .wsbar reserves dedicated second line for fallback badge: ${JSON.stringify(barHeights)}`);
 
     // Open Settings on plain-folder project scope directly via rail project gear.
     await plainRailSection.locator('.wsbar [data-scope-entry="project"]').click();
@@ -913,6 +1028,7 @@ async function runPlainHomeFallbackSuite(browser, captured) {
     await ensureRailVisible(page);
     const plainRailSection = page.locator(`.rail .rws:has([data-scope-entry="project"][data-settings-target="${cfg.plainOnlyWsID}"])`);
     await plainRailSection.locator('.wsbar [data-workflow-mode-fallback="non_git_workspace"]').waitFor({ state: 'visible' });
+    await verifyRailFallbackBadgeGeometry(page, plainRailSection, 'plain-only home rail (dark)');
 
     const chapters = await home.locator('.wob-toc-item').evaluateAll(els => els.map(el => el.dataset.chapter));
     assert.deepEqual(chapters, VANILLA_CHAPTERS, 'plain-folder fallback adapts Home Hub to 5 Vanilla chapters');
@@ -921,7 +1037,10 @@ async function runPlainHomeFallbackSuite(browser, captured) {
     assert.equal(globalSnap.global_workflow_mode.source_scope, 'builtin');
     assert.equal(globalSnap.global_workflow_mode.configured_mode, 'wsflow');
 
-    captured.fallback = await captureThemes(page, 'fallback', [home]);
+    captured.fallback = await captureThemes(page, 'fallback', [home], async (outPath, theme) => {
+      await verifyRailFallbackBadgeGeometry(page, plainRailSection, `plain-only home rail (${theme})`);
+      await page.screenshot({ path: outPath });
+    });
 
     assert.deepEqual(problems, [], 'plain-folder fallback suite had zero page/console/http errors');
   } catch (err) {
