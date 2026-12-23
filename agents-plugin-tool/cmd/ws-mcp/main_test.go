@@ -1209,7 +1209,11 @@ func wsMCPTestBinName() string {
 	return name
 }
 
-// sharedWsMCPTestBin builds a single plain ws-mcp test binary once per test
+// Ordinary subprocess binaries have neither TestMain nor the .test
+// process guard. Keep their cutover checks off the host process table.
+const testCutoverLDFlags = "-X main.cutoverBackendStubForTest=empty"
+
+// sharedWsMCPTestBin builds a single ws-mcp fixture binary once per test
 // process into a package-level temp dir cleaned up by runTestMain. Callers
 // must treat the returned path as read-only.
 func sharedWsMCPTestBin(t *testing.T) string {
@@ -1222,7 +1226,7 @@ func sharedWsMCPTestBin(t *testing.T) string {
 		}
 		sharedWsMCPBinDir = dir
 		bin := filepath.Join(dir, wsMCPTestBinName())
-		build := exec.Command("go", "build", "-o", bin, ".")
+		build := exec.Command("go", "build", "-o", bin, "-ldflags", testCutoverLDFlags, ".")
 		if out, err := build.CombinedOutput(); err != nil {
 			sharedWsMCPBinErr = fmt.Errorf("go build failed: %v\n%s", err, string(out))
 			return

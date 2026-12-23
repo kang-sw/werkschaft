@@ -164,8 +164,10 @@ func TestDaemonStartReplacesAnOlderDaemonThatThenOutlivesStarter(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	oldBin := buildDashboardTestBin(t, "0.0.1")
-	newBin := buildDashboardTestBin(t, "")
+	// Exercise an ordinary patch replacement without crossing a minor.
+	const oldVersion, newVersion = "0.56.0", "0.56.2-dev"
+	oldBin := buildDashboardTestBin(t, oldVersion)
+	newBin := buildDashboardTestBin(t, newVersion)
 	env, dir := dashboardTestEnv(t)
 
 	old := exec.Command(oldBin, "dashboard", "--port", "0")
@@ -174,7 +176,7 @@ func TestDaemonStartReplacesAnOlderDaemonThatThenOutlivesStarter(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldChild := trackStartedChild(t, old)
-	oldEp := waitForEndpoint(t, dir, "0.0.1", 0)
+	oldEp := waitForEndpoint(t, dir, oldVersion, 0)
 
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
@@ -196,21 +198,21 @@ func TestDaemonStartReplacesAnOlderDaemonThatThenOutlivesStarter(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &outcome); err != nil {
 		t.Fatalf("decode daemon-start output %q: %v", stdout.String(), err)
 	}
-	if outcome.Outcome != wsdashboard.OutcomeReplaced || outcome.Version != version {
-		t.Fatalf("daemon-start outcome = %+v, want outcome %q version %q", outcome, wsdashboard.OutcomeReplaced, version)
+	if outcome.Outcome != wsdashboard.OutcomeReplaced || outcome.Version != newVersion {
+		t.Fatalf("daemon-start outcome = %+v, want outcome %q version %q", outcome, wsdashboard.OutcomeReplaced, newVersion)
 	}
 
-	newEp := waitForEndpoint(t, dir, version, 0)
+	newEp := waitForEndpoint(t, dir, newVersion, 0)
 	if newEp.Token == oldEp.Token || newEp.PID == oldEp.PID {
 		t.Fatalf("endpoint not replaced: %+v", newEp)
 	}
 	if err := oldChild.waitExit(t); err != nil {
 		t.Fatalf("older daemon exit: %v", err)
 	}
-	if !strings.Contains(diagnostics.String(), "preflight admitted; requesting shutdown of daemon 0.0.1") {
+	if !strings.Contains(diagnostics.String(), "preflight admitted; requesting shutdown of daemon "+oldVersion) {
 		t.Fatal("daemon-start did not report successor readiness before requesting drain")
 	}
-	if info, err := wsdashboard.Health(context.Background(), dashboardTestClient, newEp); err != nil || info.Version != version {
+	if info, err := wsdashboard.Health(context.Background(), dashboardTestClient, newEp); err != nil || info.Version != newVersion {
 		t.Fatalf("daemon after daemon-start exited: %+v, %v", info, err)
 	}
 }
