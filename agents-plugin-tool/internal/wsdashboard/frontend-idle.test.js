@@ -406,7 +406,7 @@ test('explicit state attributes sync across consent banner, settings popover, au
   assert.equal(root.hasAttribute('data-settings-open'), false);
 
   // 3. Audit boundary badge -> .boundary-badge[data-has-audit]
-  const auditJs = read(dashboard, 'dashboard-audit-rows.js');
+  const auditJs = readAssetSource('wsdashboard', 'dashboard-audit-rows.js');
   assert.match(auditJs, /badge\.setAttribute\("data-has-audit", ""\)/);
   assert.match(auditJs, /badge\.removeAttribute\("data-has-audit"\)/);
 

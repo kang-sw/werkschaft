@@ -3,9 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
-const jankSource = fs.readFileSync(path.join(ASSETS_DIR, 'dashboard-jank.js'), 'utf8');
+const jankSource = readAssetSource('wsdashboard', 'dashboard-jank.js');
 const shellSource = fs.readFileSync(path.join(ASSETS_DIR, 'shell.js'), 'utf8');
 
 function createFakeDOM(opts = {}) {

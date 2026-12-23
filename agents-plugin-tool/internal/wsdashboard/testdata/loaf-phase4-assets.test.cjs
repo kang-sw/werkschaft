@@ -4,10 +4,10 @@ test('phase4 classic assets keep valid syntax, LF bytes and ticket size budgets'
   const assets={
     wsdashboard:['dashboard-conv-navigation.js','dashboard-conv-rich-render.js','dashboard-conv-closed.js','dashboard-board.js','dashboard-session-reset.js',
       'dashboard-lifecycle.js','cards-mount.js','md-editor.js','ws-input.js','dashboard-composer-keyboard.js',
-      'dashboard-jank.js','capsules.js','dashboard-composer-exec.js'],
+      'dashboard-jank-core.js','dashboard-jank-ingest.js','dashboard-jank.js','capsules.js','dashboard-composer-exec.js'],
     wswhiteboard:['stream.js','stream-lazy.js','stream-hydrate.js','stream-navigation.js','board-popup-composer.js','board-popup-composer-ui.js','board-popup-composer-lifecycle.js','board-popup-composer-position.js']
   };
-  const grandfathered=new Set(['dashboard-jank.js','capsules.js','dashboard-composer-exec.js']);
+  const grandfathered=new Set(['capsules.js','dashboard-composer-exec.js']);
   // Retain the raised stream.js cap after splitting its lazy-history tail;
   // stream-lazy.js uses the default 40960 B cap. stream-navigation.js keeps
   // its raised cap pending a separate follow-up split.
@@ -16,7 +16,7 @@ test('phase4 classic assets keep valid syntax, LF bytes and ticket size budgets'
     const bytes=fs.readFileSync(path.join(__dirname,'../..',pkg,'assets',file));
     assert.ok(!bytes.includes(13),file+' has CR bytes');
     if(!grandfathered.has(file)){const max=budget[file]||40960;assert.ok(bytes.length<max,file+' exceeds'+max+': '+bytes.length);}
-    if(!['stream.js','dashboard-lifecycle.js','cards-mount.js','board-popup-composer.js','board-popup-composer-ui.js','board-popup-composer-lifecycle.js','board-popup-composer-position.js'].includes(file))new vm.Script(bytes.toString(),{filename:file});
+    if(!['stream.js','dashboard-lifecycle.js','cards-mount.js','dashboard-jank-core.js','dashboard-jank-ingest.js','dashboard-jank.js','board-popup-composer.js','board-popup-composer-ui.js','board-popup-composer-lifecycle.js','board-popup-composer-position.js'].includes(file))new vm.Script(bytes.toString(),{filename:file});
   }
   new vm.Script(readAssetSource('wswhiteboard','board-popup-composer.js'),{filename:'board-popup-composer assembled'});
   new vm.Script(readAssetSource('wsdashboard','cards.js'),{filename:'cards assembled'});

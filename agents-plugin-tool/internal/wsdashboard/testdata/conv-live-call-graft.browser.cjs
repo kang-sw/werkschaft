@@ -9,10 +9,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { readAssetSource } = require("./asset-source.cjs");
 
 const assets = path.join(__dirname, "..", "assets");
 let conv = fs.readFileSync(path.join(assets, "dashboard-conversation.js"), "utf8");
-const audit = fs.readFileSync(path.join(assets, "dashboard-audit-rows.js"), "utf8");
+const audit = readAssetSource("wsdashboard", "dashboard-audit-rows.js");
 const shell = fs.readFileSync(path.join(assets, "dashboard.js"), "utf8");
 function between(src, a, b) {
   const s = src.indexOf(a), e = src.indexOf(b, s);

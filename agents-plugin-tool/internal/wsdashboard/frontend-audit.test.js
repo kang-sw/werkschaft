@@ -3,8 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const winSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit-window.js', 'utf8');
-const ctrlSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
+
+const winSrc = readAssetSource('wsdashboard', 'dashboard-audit-window.js');
+const ctrlSrc = readAssetSource('wsdashboard', 'dashboard-audit.js');
 
 function loadAuditWindowHelpers() {
   const ctx = {

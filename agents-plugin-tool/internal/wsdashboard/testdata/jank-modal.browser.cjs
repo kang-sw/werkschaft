@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { readAssetSource } = require('./asset-source.cjs');
 const read = f => fs.readFileSync(path.join(__dirname, '../assets', f), 'utf8');
 (async () => {
  const browser = await chromium.launch({headless:true});
@@ -21,7 +22,7 @@ const read = f => fs.readFileSync(path.join(__dirname, '../assets', f), 'utf8');
     function wsT(k,n){return k==='js.relago.now'?'just now':n+' minutes ago'}
     function wsDtf(){return new Intl.DateTimeFormat('en',{timeStyle:'medium'})}
     ` + dashboard.slice(dashboard.indexOf('  function dur('), dashboard.indexOf("  // A usage limit's pace:")) + read('dashboard-ticks.js')});
-   await page.addScriptTag({content:read('dashboard-jank.js')});
+   await page.addScriptTag({content:readAssetSource('wsdashboard', 'dashboard-jank.js')});
    await page.evaluate(() => {WsJank.stop(); WsJank.clear(); WsJank.openModal()});
    assert.deepEqual(await page.evaluate(() => ['.d-jank-empty','.d-jank-body'].map(s=>getComputedStyle(document.querySelector(s)).display)), ['grid','none']);
    for (const count of [1,10]) {
