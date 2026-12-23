@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: c7a8a736af1a5af5
 sage-review-design-reviewed: c7a8a736af1a5af5
+completed: 2026-12-24
 ---
 
 # Split Desktop Electron runtime-manager.cjs Into 5 Modules Under 30 KiB
@@ -83,3 +84,18 @@ Verification:
   - `runtime-manager-recovery.cjs`
   - `runtime-manager-updates.cjs`
   - `runtime-manager.cjs`
+
+### Result (02dd323130) - 2026-12-24
+
+Split `agents-plugin-tool/desktop/electron/runtime-manager.cjs` (`85,529 B`) mechanically into 5 sibling CommonJS modules (`T0 transparent`, zero behavior change, zero test or packaging manifest edits):
+- `ec0f16fecb` (`refactor(desktop): extract runtime-manager helpers and cutover modules`): extracted `runtime-manager-helpers.cjs` (`11,582 B`) and `runtime-manager-cutover.cjs` (`24,795 B`) with `createHelpers(deps)` / `createCutover(deps)` factories and wired `runtime-manager.cjs`.
+- `02dd323130` (`refactor(desktop): extract runtime-manager recovery and updates modules`): extracted `runtime-manager-recovery.cjs` (`26,237 B`, 15 methods in `createRecovery(deps)`) and `runtime-manager-updates.cjs` (`16,934 B`, 16 methods in `createUpdates(deps)`), leaving `runtime-manager.cjs` (`16,464 B`) as a delegating `RuntimeManager` class shell preserving all 49 prototype methods/order, lazy default parameters, entry-module `require.cache` mock propagation, and exact `module.exports` keys/order.
+
+Verification:
+- `wc -c agents-plugin-tool/desktop/electron/runtime-manager*.cjs`: `runtime-manager-helpers.cjs` `11,582 B`, `runtime-manager-cutover.cjs` `24,795 B`, `runtime-manager-recovery.cjs` `26,237 B`, `runtime-manager-updates.cjs` `16,934 B`, `runtime-manager.cjs` `16,464 B` (all `<= 30,720 B`).
+- `node --check` on all 5 files, exact `module.exports` + 49/49 `RuntimeManager.prototype` parity check vs base `5dfc12d71e`, and `scripts/package-app.cjs` `appSourceFiles()` closure check (all 5 files included): pass.
+- `NODE_PATH=/Users/kang-sw/devenv/agents-plugin-tool/desktop/node_modules npm --prefix agents-plugin-tool/desktop test`: `1154` tests, `1148` pass, `0` fail, `6` skipped (native Windows-only skips on macOS).
+- Full 4-lens uncapped `:large` code review (`correctness`, `fit`, `test`, `performance`) over `5dfc12d71efe996dcd7044ca9c1f43b16715e935..02dd323130aa1e20a0372d77ea3c758a923a2c84`: all 4 `clean` with independent `ws/review.receipt` records (2 non-blocking Minor style notes in `fit`: eager default spread on factory exports and `cutoverFlow` vs `_cutoverFlow` internal naming).
+
+Decisions:
+- Used `create*(deps)` factories in each extracted sibling module fed from `runtime-manager.cjs`'s top-level `require(...)` namespaces (with lazy relative `require(...)` fallbacks) so entry-module `require.cache` mock/reset and mutable namespace overrides propagate cleanly across all 5 files without changing cache seams.
