@@ -136,7 +136,10 @@ func (b *BoardDB) buildBoardDisplayLocked(state *State, prior *boardDisplayCache
 // subset's topics are projected, and range facts read the supplied
 // per-topic values, which agree with a subset collection topic-for-topic
 // (state, waiting, stream and timeline folds are per-topic; the input
-// override below still replaces header graphs when supplied).
+// override below still replaces header graphs when supplied). When the
+// subset covers every topic (the full committed display), the supplied
+// map is handed to the projection directly instead of filtering it
+// into a subset copy first.
 func buildBoardDisplayWithFacts(state *State, prior *boardDisplayCache, changed map[string]bool, supplied map[string]topicFacts, inputs ...map[int][]inputHeader) *boardDisplayCache {
 	meta := boardMetadata(state)
 	subset := meta
@@ -150,20 +153,24 @@ func buildBoardDisplayWithFacts(state *State, prior *boardDisplayCache, changed 
 	var rangeFacts map[string]topicFacts
 	if supplied != nil {
 		rangeFacts = supplied
-		subsetFacts := make(map[string]topicFacts, len(subset.Topics))
-		for _, doc := range subset.Topics {
-			if f, ok := supplied[doc.Name]; ok {
-				subsetFacts[doc.Name] = f
-			}
-		}
-		for _, item := range subset.Items {
-			if _, ok := subsetFacts[item.Topic]; !ok {
-				if f, ok := supplied[item.Topic]; ok {
-					subsetFacts[item.Topic] = f
+		if len(subset.Topics) == len(state.Topics) {
+			p = projectState(subset, DisplayTail, supplied)
+		} else {
+			subsetFacts := make(map[string]topicFacts, len(subset.Topics))
+			for _, doc := range subset.Topics {
+				if f, ok := supplied[doc.Name]; ok {
+					subsetFacts[doc.Name] = f
 				}
 			}
+			for _, item := range subset.Items {
+				if _, ok := subsetFacts[item.Topic]; !ok {
+					if f, ok := supplied[item.Topic]; ok {
+						subsetFacts[item.Topic] = f
+					}
+				}
+			}
+			p = projectState(subset, DisplayTail, subsetFacts)
 		}
-		p = projectState(subset, DisplayTail, subsetFacts)
 	} else {
 		rangeFacts = collectTopicFacts(&subset)
 		p = projectState(subset, DisplayTail, rangeFacts)
@@ -192,6 +199,9 @@ func buildBoardDisplayWithFacts(state *State, prior *boardDisplayCache, changed 
 			if len(inputs) > 0 {
 				f.Inputs = map[int][]inputHeader{}
 				for _, e := range topic.Entries {
+					if _, done := f.Inputs[e.Seq]; done {
+						continue
+					}
 					if h, ok := inputs[0][e.Seq]; ok {
 						f.Inputs[e.Seq] = cloneInputHeaders(h)
 					}
@@ -199,7 +209,10 @@ func buildBoardDisplayWithFacts(state *State, prior *boardDisplayCache, changed 
 			}
 			full := rangeFacts[name]
 			if len(inputs) > 0 {
-				full.Inputs = cloneTopicInputs(inputs[0])
+				// Read-only local override: buildRangeFacts clones every
+				// header it retains, and this copy is discarded after the
+				// call, so the override graph needs no clone here.
+				full.Inputs = inputs[0]
 			}
 			var entries []Entry
 			doc := docsByName[name]

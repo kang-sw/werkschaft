@@ -283,9 +283,12 @@ func ProjectState(s State, tail int) *BoardDisplayProjection {
 // projectState is ProjectState with supplied complete-history facts for s.
 // Callers that already folded s (or a subset of it) pass those facts here
 // instead of paying a second collection; facts must be the ones derived
-// from s itself, never another state's. Each topic's facts are deep-copied
-// before selection, so the published projection never aliases the supplied
-// graphs (state/run/diagnostic, waiting targets, inputs, entry pointers).
+// from s itself, never another state's. Each topic's facts are selected
+// first and only the retained selected graphs are deep-copied
+// (detachSelectedTopicFacts), so the published projection never aliases
+// the supplied graphs (state/run/diagnostic, waiting targets, inputs,
+// entry pointers) without first cloning complete-history fields the
+// selection discards.
 func projectState(s State, tail int, facts map[string]topicFacts) *BoardDisplayProjection {
 	if tail < 1 {
 		tail = DisplayTail
@@ -312,7 +315,7 @@ func projectState(s State, tail int, facts map[string]topicFacts) *BoardDisplayP
 	index := map[string]location{}
 	var topics []displayTopic
 	for _, doc := range s.Topics {
-		f := cloneTopicFacts(facts[doc.Name])
+		src := facts[doc.Name]
 		keep := map[string]bool{}
 		lastRenderable := ""
 		ids := make([]int, 0, len(doc.Entries))
@@ -337,35 +340,35 @@ func projectState(s State, tail int, facts map[string]topicFacts) *BoardDisplayP
 		if lastRenderable != "" {
 			keep[lastRenderable] = true
 		}
-		if f.Stream.LatestAgent != nil {
-			keep[f.Stream.LatestAgent.ID] = true
+		if src.Stream.LatestAgent != nil {
+			keep[src.Stream.LatestAgent.ID] = true
 		}
-		if f.Head != nil {
-			keep[f.Head.ID] = true
+		if src.Head != nil {
+			keep[src.Head.ID] = true
 		}
-		for _, panel := range f.Stream.Panels {
+		for _, panel := range src.Stream.Panels {
 			keep[panel.Latest.ID] = true
 			keep[panel.Prior.ID] = true
 		}
 		for _, item := range s.Items {
 			if item.Topic == doc.Name && item.Status == StatusOpen {
-				keep[f.Timeline.FirstAsk[item.ID]] = true
-				if e, ok := f.Timeline.Comments[item.ID]; ok {
+				keep[src.Timeline.FirstAsk[item.ID]] = true
+				if e, ok := src.Timeline.Comments[item.ID]; ok {
 					keep[e.ID] = true
 				}
 			}
 		}
-		for id := range f.Timeline.Anchors {
+		for id := range src.Timeline.Anchors {
 			keep[id] = true
 		}
-		extendPairSelection(keep, f.Stream)
+		extendPairSelection(keep, src.Stream)
 		var entries []Entry
 		for _, e := range doc.Entries {
 			if keep[e.ID] {
 				entries = append(entries, e)
 			}
 		}
-		f = selectTopicFacts(f, entries)
+		f := detachSelectedTopicFacts(selectTopicFacts(src, entries))
 		meta := metadata.Topics[len(topics)]
 		topics = append(topics, displayTopic{Metadata: meta, Entries: entries, Facts: f})
 	}

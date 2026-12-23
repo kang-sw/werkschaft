@@ -3,7 +3,9 @@ package wswhiteboard
 import (
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -28,7 +30,7 @@ type rangeEntryFact struct {
 func buildRangeFacts(f topicFacts, entries []Entry) map[string]rangeEntryFact {
 	out := map[string]rangeEntryFact{}
 	for _, e := range entries {
-		fact := rangeEntryFact{Seq: e.Seq, Created: cloneSlicePreserve(f.Timeline.CreatedAt[e.ID])}
+		fact := rangeEntryFact{Seq: e.Seq, Created: slices.Clone(f.Timeline.CreatedAt[e.ID])}
 		fact.Embed = f.Stream.Embeds[e.ID]
 		if reply, ok := f.Stream.Replies[e.ID]; ok {
 			fact.Reply = &reply
@@ -50,7 +52,7 @@ func buildRangeFacts(f topicFacts, entries []Entry) map[string]rangeEntryFact {
 
 // cloneRangeEntryFact deep-copies one range fact's slices and pointers.
 func cloneRangeEntryFact(fact rangeEntryFact) rangeEntryFact {
-	fact.Created = cloneSlicePreserve(fact.Created)
+	fact.Created = slices.Clone(fact.Created)
 	fact.Inputs = cloneInputHeaders(fact.Inputs)
 	if fact.Reply != nil {
 		reply := *fact.Reply
@@ -123,14 +125,42 @@ func writeRangeFacts(tx *sql.Tx, next, prior map[string]rangeEntryFact) error {
 
 func (b *BoardDB) rangeFactsLocked(summary *topicDisplaySummary, entries []Entry) (topicFacts, error) {
 	// The returned facts are handed to view builders that may retain
-	// them; deep-copy the cached summary graph so they never alias it.
-	f := cloneTopicFacts(summary.Facts)
-	f.Stream.Replies, f.Stream.Embeds = nil, nil
-	f.Stream.Versions = map[string]panelVersionFact{}
-	f.Timeline.CreatedAt = map[string][]int{}
-	f.Timeline.FirstBatch = map[int]string{}
-	f.Timeline.Changed = map[int]bool{}
-	f.Inputs = map[int][]inputHeader{}
+	// them; deep-copy the cached summary graphs they retain so they never
+	// alias it. The per-entry range fields are rebuilt from the selected
+	// range rows below, so they start empty instead of being cloned from
+	// the summary only to be discarded.
+	src := summary.Facts
+	f := topicFacts{
+		Stream: streamFacts{
+			Panels:        maps.Clone(src.Stream.Panels),
+			Transitions:   maps.Clone(src.Stream.Transitions),
+			LatestAgent:   cloneEntryPtr(src.Stream.LatestAgent),
+			Total:         src.Stream.Total,
+			Lines:         src.Stream.Lines,
+			PanelVersions: src.Stream.PanelVersions,
+			LatestLogs:    slices.Clone(src.Stream.LatestLogs),
+			Versions:      map[string]panelVersionFact{},
+		},
+		Timeline: timelineFacts{
+			Anchors:    maps.Clone(src.Timeline.Anchors),
+			Spans:      slices.Clone(src.Timeline.Spans),
+			FirstAsk:   maps.Clone(src.Timeline.FirstAsk),
+			LastAnswer: maps.Clone(src.Timeline.LastAnswer),
+			Comments:   maps.Clone(src.Timeline.Comments),
+			CreatedAt:  map[string][]int{},
+			FirstBatch: map[int]string{},
+			Changed:    map[int]bool{},
+		},
+		State:         cloneTopicStateView(src.State),
+		Waiting:       cloneWaitingDeclaration(src.Waiting),
+		Agents:        maps.Clone(src.Agents),
+		Relations:     slices.Clone(src.Relations),
+		Head:          cloneEntryPtr(src.Head),
+		UpdatedAt:     src.UpdatedAt,
+		LegacyContent: src.LegacyContent,
+		Inputs:        map[int][]inputHeader{},
+		ImagePaths:    slices.Clone(src.ImagePaths),
+	}
 	facts := summary.Range
 	if facts == nil {
 		keys := make([]any, 0, len(entries))
@@ -182,7 +212,7 @@ func (b *BoardDB) rangeFactsLocked(summary *topicDisplaySummary, entries []Entry
 			f.Stream.Versions[e.ID] = *fact.Version
 		}
 		if len(fact.Created) > 0 {
-			f.Timeline.CreatedAt[e.ID] = cloneSlicePreserve(fact.Created)
+			f.Timeline.CreatedAt[e.ID] = slices.Clone(fact.Created)
 		}
 		if fact.First {
 			f.Timeline.FirstBatch[e.Seq] = e.ID

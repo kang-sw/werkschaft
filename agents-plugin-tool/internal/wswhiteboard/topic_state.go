@@ -109,35 +109,53 @@ type topicStateFold struct {
 // same intermediate topic states the state fold produces, so sharing one
 // pass preserves the results of the three separate folds exactly.
 func foldTopicStateEvents(events []stateEvent) topicStateFold {
+	return foldTopicStateEventsMode(events, true, true)
+}
+
+// foldTopicStateEventsMode is the single-pass fold with caller-selected
+// outputs. State-only callers neither parse WaitingOn declarations nor
+// track the hourly epoch; epoch-only callers skip the waiting fold;
+// facts callers fold waiting without the epoch. The states map is always
+// built (the waiting and epoch folds read its intermediate values); the
+// waiting map stays nil when foldWaiting is false.
+func foldTopicStateEventsMode(events []stateEvent, foldWaiting, trackHourly bool) topicStateFold {
 	fold := topicStateFold{
-		states:  map[string]TopicStateView{},
-		waiting: map[string]waitingDeclaration{},
+		states: map[string]TopicStateView{},
+	}
+	if foldWaiting {
+		fold.waiting = map[string]waitingDeclaration{}
 	}
 	eligible := 0
 	for _, event := range events {
-		was := eligibleState(fold.states[event.topic])
-		foldStateEvent(fold.states, event)
-		is := eligibleState(fold.states[event.topic])
-		if was && !is {
-			eligible--
-		}
-		if !was && is {
-			eligible++
-			if eligible == 1 {
-				fold.hourlyEpoch = event.entry.ID
-				fold.hourlyAt, _ = time.Parse(time.RFC3339Nano, event.entry.At)
+		if trackHourly {
+			was := eligibleState(fold.states[event.topic])
+			foldStateEvent(fold.states, event)
+			is := eligibleState(fold.states[event.topic])
+			if was && !is {
+				eligible--
 			}
+			if !was && is {
+				eligible++
+				if eligible == 1 {
+					fold.hourlyEpoch = event.entry.ID
+					fold.hourlyAt, _ = time.Parse(time.RFC3339Nano, event.entry.At)
+				}
+			}
+			if eligible == 0 {
+				fold.hourlyEpoch, fold.hourlyAt = "", time.Time{}
+			}
+		} else {
+			foldStateEvent(fold.states, event)
 		}
-		if eligible == 0 {
-			fold.hourlyEpoch, fold.hourlyAt = "", time.Time{}
+		if foldWaiting {
+			foldWaitingEvent(fold.waiting, fold.states, event)
 		}
-		foldWaitingEvent(fold.waiting, fold.states, event)
 	}
 	return fold
 }
 
 func topicStatesFromEvents(events []stateEvent) map[string]TopicStateView {
-	return foldTopicStateEvents(events).states
+	return foldTopicStateEventsMode(events, false, false).states
 }
 
 // TopicStates folds immutable producer records. Imported is a convention, not
@@ -150,7 +168,7 @@ func (s *State) TopicStates() map[string]TopicStateView {
 // Epochs follow numeric global history, including closed topics. Neither topic
 // order, equal timestamps nor late imported recaps can establish an epoch.
 func hourlyEpochFromEvents(events []stateEvent) (string, time.Time) {
-	fold := foldTopicStateEvents(events)
+	fold := foldTopicStateEventsMode(events, false, true)
 	return fold.hourlyEpoch, fold.hourlyAt
 }
 
