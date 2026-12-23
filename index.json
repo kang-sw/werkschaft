@@ -486,7 +486,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T15:09:25Z"
+        "touched_at": "2026-12-23T15:10:08Z",
+        "impl": {
+          "branch": "impl/develop/goal-golf-hull"
+        }
       }
     }
   }
