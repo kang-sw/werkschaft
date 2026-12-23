@@ -201,6 +201,14 @@ type IndexOptions struct {
 	// open conversation. Such a session's liveness is memory: its
 	// registration.json heartbeat is never rewritten, so the index treats it
 	// as beating now (effective). Nil keeps every session heartbeat-read.
+	// Daemon start binds this to the runner's OwnsLive, including its parked
+	// sentinel; it is never persisted Registration.Hosted nor snapshot-owner
+	// bookkeeping. While it reports ownership, in-process registration writes
+	// keep entry.raw current synchronously (registrationChanged), point reads
+	// including full ones may reuse that raw row, and RefreshKnown skips its
+	// directory stat. Out-of-band edits or deletion are deferred until
+	// ownership drops; memory reads preserve the last observed directory
+	// stamp so the first unowned backstop or sweep still detects them.
 	OwnedLive func(replyID string) bool
 	// OwnedParked is the subset of OwnedLive consisting of processless, turnless
 	// parked children whose liveness must use their raw registration rather than
@@ -605,6 +613,18 @@ func (x *Index) RefreshKnown() {
 	}
 	x.mu.Unlock()
 	for _, row := range rows {
+		// Recheck ownership at decision time, outside x.mu: the snapshot
+		// above may predate a handoff. While owned, in-process writes
+		// already notify the index, so the stat is skipped; an out-of-band
+		// edit or deletion is deferred until ownership drops, at most one
+		// backstop interval, and the preserved observed stamp (memory reads
+		// never zero it) then makes the change visible here. A handoff's
+		// full Reread finds the same change sooner when ownership has
+		// already dropped. Hosted persisted rows without ownership are
+		// always statted.
+		if x.opts.OwnedLive != nil && x.opts.OwnedLive(row.id) {
+			continue
+		}
 		if stamp := x.readIndexStamp(row.id); stamp != row.stamp {
 			x.scheduleRegistrationRead(row.id)
 		}
@@ -935,8 +955,40 @@ func (x *Index) readAndApplyLaneLocked(replyID string, full bool, stores LiveSto
 	var err error
 	var stamp wsstate.DirStamp
 	fromMemory := false
-	if !full && x.opts.OwnedLive != nil && x.opts.OwnedLive(replyID) {
-		reg, fromMemory = x.Registration(replyID)
+	// Owned point reads, full ones included, reuse the raw registration
+	// held in memory: the runner is the only writer, and every in-process
+	// registration write updates entry.raw synchronously
+	// (registrationChanged sets retry with the new raw row; that is not a
+	// read error). Sweep-driven reads are exempt: refreshListed passes a
+	// nil listed row exactly when the listing detected a change, refresh
+	// calls this for gone rows to confirm absence, and hydration/fragment
+	// demand needs an authoritative read, so those keep the disk path.
+	// The loaded and pendingHydration guards keep stale hydrated snapshot
+	// rows on the disk reconciliation path until the first sweep has
+	// verified them; readErrors keeps a failed sweep/source read from
+	// being masked by the last raw row. Stamp stays zero for a memory
+	// read and persistIndex preserves the previously observed stamp then.
+	// A live slot's Close schedules a full Reread for the file snapshot;
+	// while the parked sentinel still reports ownership that reread
+	// reuses this raw row for registration identity but still re-reads
+	// the stores in full, and disk revalidation resumes on the first
+	// backstop or sweep after ownership drops.
+	if sweep == nil && target == nil && x.opts.OwnedLive != nil && x.opts.OwnedLive(replyID) {
+		x.mu.Lock()
+		if entry := x.sessions[replyID]; entry != nil && entry.raw.EndedAt == "" && !entry.pendingHydration && !x.readErrors[replyID] && x.loaded.Load() {
+			reg, fromMemory = entry.raw.clone(), true
+			seq = x.registrationSequenceLocked(replyID)
+		}
+		x.mu.Unlock()
+		if fromMemory && !x.opts.OwnedLive(replyID) {
+			// Ownership dropped while the raw row was cloned: discard the
+			// pre-drop snapshot and take the authoritative disk path. A
+			// drop after this recheck is bounded by the sequence fence on
+			// writer notifications, the handoff Reread, and the preserved
+			// observed stamp waking RefreshKnown or the next sweep.
+			fromMemory = false
+			reg = Registration{}
+		}
 	}
 	if !fromMemory {
 		stamp = x.readIndexStamp(replyID)

@@ -418,8 +418,8 @@ func TestIndexRegistrationOwnedLivePassUsesRawRAM(t *testing.T) {
 	x := registrationIndex(t, dir)
 	x.opts.OwnedLive = func(string) bool { return true }
 	x.Refresh()
-	// With a counted file seam, owned live-only reads must still use raw RAM;
-	// full reads and external live-only reads must reach the seam.
+	// With a counted file seam, owned live-only and full reads must use raw
+	// RAM; an unowned live-only read must reach the seam.
 	reads := 0
 	x.registrationRead = func(dir, id string) (Registration, error) {
 		reads++
@@ -435,11 +435,14 @@ func TestIndexRegistrationOwnedLivePassUsesRawRAM(t *testing.T) {
 		t.Fatal("owned live-only pass read a registration")
 	}
 	x.RefreshSession(reg.ReplyID)
+	if reads != 0 {
+		t.Fatalf("owned full pass read a registration: reads=%d", reads)
+	}
 	x.opts.OwnedLive = nil
 	x.RereadLive(reg.ReplyID)
 	x.Close() // Flush the normal reread cooldown without a wall-clock wait.
-	if reads != 2 {
-		t.Fatalf("full/external pass reads=%d", reads)
+	if reads != 1 {
+		t.Fatalf("unowned live pass reads=%d, want 1", reads)
 	}
 }
 
