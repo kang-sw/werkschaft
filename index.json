@@ -521,7 +521,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T20:18:14Z"
+        "touched_at": "2026-12-23T20:18:56Z",
+        "impl": {
+          "branch": "impl/develop/stage-oboe-yard"
+        }
       }
     },
     "261224-refactor-split-wsagent-compaction": {
