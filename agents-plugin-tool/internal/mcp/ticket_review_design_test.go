@@ -106,6 +106,21 @@ func TestTicketReviewDocumentsLoad(t *testing.T) {
 				if !strings.Contains(body, product.namespace+"/") || strings.Contains(body, "{{") {
 					t.Fatal("unresolved namespace binding")
 				}
+				if name == "ticket-fact-populator" {
+					// Legacy alias still resolves to the handler's populate-facts
+					// leaf path; its delegates:false identity is pinned by the
+					// shipped frontmatter/tier-role tests.
+					for _, want := range []string{
+						product.namespace + "/playbook.read(name: \"ticket-handler\"",
+						"populate-facts",
+						"Zero child spawns",
+						"exact `populate-facts` report",
+					} {
+						if !strings.Contains(body, want) {
+							t.Errorf("ticket-fact-populator alias missing %q", want)
+						}
+					}
+				}
 			})
 		}
 	}
