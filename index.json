@@ -502,7 +502,14 @@
       "registered_at": "2026-12-23T19:38:33Z"
     },
     "261224-refactor-split-jstestwait-and-wsext-supervisor": {
-      "registered_at": "2026-12-23T19:38:54Z"
+      "registered_at": "2026-12-23T19:38:54Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-23T19:54:35Z"
+      }
     },
     "261224-refactor-split-wsagent-compaction": {
       "registered_at": "2026-12-23T19:38:32Z",
