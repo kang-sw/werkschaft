@@ -189,6 +189,11 @@ func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 			c.do(func() { c.cancelPersistent(owner) })
 		})
 	})
+	owner.persistent.bindBoardInterrupt(func(level uint32) {
+		c.r.grantWorkLater(func() {
+			c.do(func() { c.interruptPersistent(owner, level) })
+		})
+	})
 	return nil
 }
 
@@ -208,6 +213,35 @@ func (c *conv) cancelPersistent(owner *OwnedTurn) {
 		c.r.logf("whiteboard executor interrupt: %v", err)
 		c.stopProcess("")
 	}
+}
+
+// interruptPersistent is the loop action behind
+// OwnedTurn.InterruptBoardSidecar. Level is the claimed dispatch
+// level: a queued soft action stays soft, a force action stops a
+// still-unsettled active predecessor.
+func (c *conv) interruptPersistent(owner *OwnedTurn, level uint32) {
+	if level >= boardInterruptLevelForce {
+		c.forceInterruptPersistent(owner)
+		return
+	}
+	c.cancelPersistent(owner)
+}
+
+// forceInterruptPersistent stops a still-unsettled active predecessor
+// process. The same owner, closed-mirror and pending-settlement fences
+// as cancelPersistent apply on the loop, so a delayed action after
+// settlement (or against a later owner) is a no-op and an in-flight
+// settlement always runs to its own result. A predecessor that has not
+// started its turn yet takes the ordinary withdraw path.
+func (c *conv) forceInterruptPersistent(owner *OwnedTurn) {
+	if c.owned != owner || c.closedMirror.Load() || c.pendingSettlement != nil {
+		return
+	}
+	if !c.turn {
+		c.cancelPersistent(owner)
+		return
+	}
+	c.stopProcess("")
 }
 
 func (p *persistentTurn) ownsInput(q QueuedInput) bool {

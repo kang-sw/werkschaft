@@ -20,19 +20,21 @@ const whiteboardBoardIdle = 30 * time.Minute
 // WhiteboardStores shares held boards across the daemon's MCP connections,
 // dashboard and nudge scheduler. Each board has its own admission lock.
 type WhiteboardStores struct {
-	dashboardDir      string
-	mu                sync.Mutex
-	slots             map[string]*whiteboardSlot
-	executions        map[string]*boardExecution // keyed by owner session, under mu
-	executionReplies  map[string]int             // active reservations by reply ID, under mu
-	executionReleased func(replyID string)       // copied under mu, invoked after unlock
-	routerWorkers     map[string]*boardExecution // private keys, only while bound and unsealed
-	modeChanges       map[string]bool            // reservations only, never pending applies
-	agentRelations    map[string]map[string]bool
-	agentBoards       map[string]map[string]whiteboardAgentDestination
-	closed            bool
-	once              sync.Once
-	err               error
+	dashboardDir        string
+	mu                  sync.Mutex
+	slots               map[string]*whiteboardSlot
+	executions          map[string]*boardExecution         // keyed by owner session, under mu
+	pendingReplacements map[string]*boardReplacementWaiter // replace_executor successors awaiting takeover, under mu
+	pendingModeSlots    int                                // pending successors waiting on a mode slot, counted toward the executions cap, under mu
+	executionReplies    map[string]int                     // active reservations by reply ID, under mu
+	executionReleased   func(replyID string)               // copied under mu, invoked after unlock
+	routerWorkers       map[string]*boardExecution         // private keys, only while bound and unsealed
+	modeChanges         map[string]bool                    // reservations only, never pending applies
+	agentRelations      map[string]map[string]bool
+	agentBoards         map[string]map[string]whiteboardAgentDestination
+	closed              bool
+	once                sync.Once
+	err                 error
 
 	search        boardSearchCache
 	idle          time.Duration

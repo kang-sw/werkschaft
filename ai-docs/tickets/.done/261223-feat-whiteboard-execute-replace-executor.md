@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1c64296e83aa8482
 sage-review-completeness-reviewed: 1c64296e83aa8482
+completed: 2026-12-23
 ---
 
 # Add the replace_executor option for whiteboard.execute error recovery
@@ -124,6 +125,23 @@ Every Go test uses the unified wait criteria stated in ## Constraints, with no r
 - After the shipped resource edit, run python3 agents-plugin-tool/scripts/generate-package-assets.py --check from the repository root and the applicable wsflow resource/mirroring checks.
 - At merge time, manually check that the appended release-compatibility scenario row uses the next free number and cites the source for the legacy-call, old-server refusal and schema-gating behavior.
 - Confirm that omission/false retains existing behavior, old sessions can continue ordinary calls, and no busy failure path starts a replacement executor.
+
+### Result (d04431cd2e) - 2026-12-23
+
+Added optional `replace_executor` to the generated MCP schema and both lead guides. Omission and `false` preserve ordinary execution, including the busy refusal. Recovery atomically transfers the board reservation, retains committed IDs for the interrupted caller, and guards the old writer through fresh spawn, binding CAS and retirement. If the interrupt remains unsettled at 10 seconds, the runner stops the predecessor process. Request cancellation during drain or expiry of the 15-second budget returns a retryable failure before dispatch. Private routing and mode changes finish without interruption.
+
+After a public predecessor releases the reservation, guard retries only wait for the sidecar to become idle. This closes the Round 1 identity gap where unrelated input could start before the first guard attempt. A busy sidecar without a public predecessor still supports interruption and escalation.
+
+- `go generate ./internal/mcp` reproduced the committed output. Focused `go test -race -short -count=1 -timeout 40m` across MCP and wsagent passed 211 top-level tests, including the new takeover cases, legacy wire bytes, delivery, guard ordering, schema freshness, parity and TypeScript syntax. No skips or warnings.
+- `go vet ./internal/mcp ./internal/wsagent`, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, and short wsrsrc and wspackage tests passed. The drain tests passed five consecutive runs.
+- Regenerated the resource manifest. Package asset `--check` and `--inventory` passed. Both lead guides retained their bullet counts and exact citation lines. The wsflow Python suite ran 272 tests with 5 platform or opt-in skips and no failures.
+- Full independent review covered `1f4c4bdb8a..8e254d8d1c` and the repair `8e254d8d1c..d04431cd2e`. All four large reviewers recorded clean cumulative receipts for `1f4c4bdb8a..d04431cd2e`. The repair closed the handoff finding and strengthened the timer and stale-process tests. The fit review left advisory cleanup for the busy error, mode-slot predicates and duplicate test helpers.
+
+**Proposed compatibility scenario for merge.** Replace `<next>` with the next free row number when adding this row to `ai-docs/manuals/release-compatibility.md`.
+
+```markdown
+| <next> | `whiteboard.execute` executor recovery (`261223-feat-whiteboard-execute-replace-executor`, same-minor `0.56.x`, both directions vs `1f4c4bdb8a`). No hello or stored format change. | Old callers omit `replace_executor`. On the new server both omission and `false` retain ordinary admission and results (`agents-plugin-tool/internal/mcp/toolsot/08_board_tracker.d.ts:150-167`, `whiteboard_execute.go:240-242,260,329-345,499-540`). On recovery only, a failed drain can add `retryable: true` without dispatching new intents (`whiteboard_execute.go:305-309`, `whiteboard_execute_result.go:29,347`). Both versions reuse the same binding and checkpoint formats on reopen (`internal/wsagent/board_sidecar_binding.go:45`, `board_sidecar_recovery.go:22`). | **T0 transparent.** Leads send `true` only when the schema advertises it and otherwise omit the field (`agents-plugin-wsflow/rsrc/lead-workflow-manual/whiteboard-execute.md:6`, `vanilla-whiteboard-execute.md:5`). At `1f4c4bdb8a`, the field is absent (`agents-plugin-tool/internal/mcp/toolsot/08_board_tracker.d.ts:150-162`). Either boolean is refused before the handler or any board write (`server_dispatch.go:141` envelope, `:467` target precheck, `:751-755` handler, `tool_arguments.go:129-187`). |
+```
 
 ## Rejected Alternatives
 

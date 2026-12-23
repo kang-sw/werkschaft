@@ -26,6 +26,7 @@ type boardExecuteResult struct {
 	AgentID    string                       `json:"agent_id,omitempty"`
 	Results    map[string]boardIntentResult `json:"results,omitempty"`
 	Error      string                       `json:"error,omitempty"`
+	Retryable  bool                         `json:"retryable,omitempty"`
 	Report     string                       `json:"report,omitempty"`
 	BoardIndex *boardIndexSnapshot          `json:"board_index,omitempty"`
 }
@@ -341,6 +342,9 @@ func (r boardExecuteResult) format(asJSON bool) string {
 	}
 	if r.Error != "" {
 		fmt.Fprintf(&b, "\nerror: %s", r.Error)
+	}
+	if r.Retryable {
+		fmt.Fprintf(&b, "\nretryable: true")
 	}
 	for _, k := range slices.Sorted(maps.Keys(r.Results)) {
 		item := r.Results[k]
