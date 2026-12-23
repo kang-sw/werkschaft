@@ -8,8 +8,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 
-const lifecycle = fs.readFileSync(path.join(__dirname, '../assets/dashboard-drafts.js'), 'utf8');
+const lifecycle = readAssetSource('wsdashboard', 'dashboard-drafts.js');
 const start = lifecycle.indexOf('  // --- per-session drafts ---');
 const end = lifecycle.indexOf('  if (draftStore) {\n    ["input"');
 assert.ok(start >= 0 && end > start, 'the draft block is found');

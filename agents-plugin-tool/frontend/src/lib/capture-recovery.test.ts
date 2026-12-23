@@ -152,7 +152,13 @@ test("long ordinary paste around one stable capture merges a bounded splice with
 // all mutations and rolls them back on abort, including admission failures.
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-const draftSource = readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-drafts.js", import.meta.url), "utf8");
+const draftSource = [
+  "dashboard-drafts.js",
+  "dashboard-drafts-store.js",
+  "dashboard-drafts-commit-prep.js",
+  "dashboard-drafts-commit.js",
+  "dashboard-drafts-recovery.js",
+].map(name => readFileSync(new URL("../../../internal/wsdashboard/assets/" + name, import.meta.url), "utf8")).join("");
 const journalSource = readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-cancel-journal.js", import.meta.url), "utf8");
 function productionFunction(source: string, name: string): string {
   const start = source.indexOf("  function " + name + "(");
