@@ -82,7 +82,6 @@ func (b *warmFakeBackend) call(idx int) *warmStartCall {
 	return b.calls[idx-1]
 }
 
-
 func warmCall(t *testing.T, b *warmFakeBackend, idx int) *warmStartCall {
 	t.Helper()
 	wstestutil.Wait(t, "backend start call exists", func() (bool, string) {
@@ -420,6 +419,54 @@ func TestEphemeralPoolWarmEnsureWarmFailureCleanupAndRetry(t *testing.T) {
 	}
 }
 
+// Late failure after caller cancellation: the canceled Execute has already
+// returned when the gated backend finally returns a process together with
+// an error. The pool-owned finisher must clean up both (process closed,
+// state dir removed), install nothing, and leave the slot usable for a
+// successful fresh retry.
+func TestEphemeralPoolWarmLateFailureAfterCallerCancelCleanupAndRetry(t *testing.T) {
+	releaseCh, release := warmGate(t)
+	backend := &warmFakeBackend{handler: func(call *warmStartCall) (Process, error) {
+		if call.idx != 1 {
+			return call.newProc(), nil
+		}
+		<-releaseCh
+		return call.newProc(), errWarmStartFailed
+	}}
+	pool := warmPool(t, backend, nil)
+	spec := warmPreRouterSpec()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	res := warmExecuteAsync(pool, ctx, EphemeralRequest{Acquire: spec, Prompt: "first"})
+	wstestutil.WaitSignal(t, "Start entered", warmCall(t, backend, 1).entered)
+	call1 := warmCall(t, backend, 1)
+	dir1 := warmWritePayload(t, call1)
+
+	cancel()
+	if r := waitValue(t, "canceled caller", res); !errors.Is(r.err, context.Canceled) {
+		t.Fatalf("caller err = %v, want context.Canceled", r.err)
+	}
+
+	// The caller is gone; only now release the backend's late (proc, err).
+	release()
+	warmAssertClosed(t, call1)
+	warmWaitDirGone(t, dir1)
+	if sends := warmSends(t, call1); len(sends) != 0 {
+		t.Fatalf("late-failure proc sends = %v, want none", sends)
+	}
+	if got := backend.count(); got != 1 {
+		t.Fatalf("starts = %d, want 1", got)
+	}
+
+	text, err := pool.Execute(context.Background(), EphemeralRequest{Acquire: spec, Prompt: "retry"})
+	if err != nil || text != "p2:retry" {
+		t.Fatalf("fresh retry = (%q, %v), want p2:retry", text, err)
+	}
+	if got := backend.count(); got != 2 {
+		t.Fatalf("starts after retry = %d, want 2", got)
+	}
+}
+
 // Close after the caller has canceled: the pool-owned attempt is cancelled
 // by pool shutdown, the gate is released, and the backend's late success is
 // cleaned up off-slot (process closed, state dir removed), never installed.
@@ -618,65 +665,45 @@ func TestEphemeralPoolWarmAttemptIndependentOfCallerDeadlineAndDefaults(t *testi
 // startupBudgetFor value assertions in the deadline test.
 func TestEphemeralPoolWarmQueueBudgetDistinctFromPoolDefault(t *testing.T) {
 	const shortPoolDefault = 150 * time.Millisecond
+	releaseCh, release := warmGate(t)
+	backend := &warmFakeBackend{handler: warmBlockHandler(releaseCh, false)}
+	pool := warmPool(t, backend, func(o *EphemeralPoolOptions) { o.StartupTimeout = shortPoolDefault })
+	spec := warmPreRouterSpec()
 
-	t.Run("specBudgetQueueSurvivesPoolDefault", func(t *testing.T) {
-		releaseCh, release := warmGate(t)
-		backend := &warmFakeBackend{handler: warmBlockHandler(releaseCh, false)}
-		pool := warmPool(t, backend, func(o *EphemeralPoolOptions) { o.StartupTimeout = shortPoolDefault })
-		spec := warmPreRouterSpec()
+	res1 := warmExecuteAsync(pool, context.Background(), EphemeralRequest{Acquire: spec, Prompt: "holder"})
+	wstestutil.WaitSignal(t, "holder Start entered", warmCall(t, backend, 1).entered)
 
-		res1 := warmExecuteAsync(pool, context.Background(), EphemeralRequest{Acquire: spec, Prompt: "holder"})
-		wstestutil.WaitSignal(t, "holder Start entered", warmCall(t, backend, 1).entered)
+	// Queue the 300s-budget caller first, then an ordinary default-budget
+	// caller on the same key behind it. The default caller's own pool-default
+	// DeadlineExceeded is the causal barrier proving the short default has
+	// lapsed while the pre-router caller ahead of it must still be queued:
+	// if the pre-router queue were clipped to the pool default it would have
+	// timed out first (FIFO), ahead of the default caller.
+	res2 := warmExecuteAsync(pool, context.Background(), EphemeralRequest{Acquire: spec, Prompt: "second"})
+	waitForGateWaiters(t, pool, 1)
+	defaultSpec := spec
+	defaultSpec.startupTimeout = 0
+	resDefault := warmExecuteAsync(pool, context.Background(), EphemeralRequest{Acquire: defaultSpec, Prompt: "default"})
+	waitForGateWaiters(t, pool, 2)
+	if r := waitValue(t, "default-budget caller behind pre-router caller", resDefault); !errors.Is(r.err, context.DeadlineExceeded) {
+		t.Fatalf("default caller err = %v, want context.DeadlineExceeded at pool default", r.err)
+	}
+	select {
+	case r := <-res2:
+		t.Fatalf("queued pre-router caller finished early: (%q, %v)", r.text, r.err)
+	default:
+	}
 
-		res2 := warmExecuteAsync(pool, context.Background(), EphemeralRequest{Acquire: spec, Prompt: "second"})
-		waitForGateWaiters(t, pool, 1)
-
-		// Let the short pool default lapse while the holder is still blocked;
-		// the 300s-spec caller must still be queued, not timed out.
-		timer := wstestutil.ShortTimeoutTimer(t, 500*time.Millisecond)
-		<-timer.C
-		waitForGateWaiters(t, pool, 1)
-		select {
-		case r := <-res2:
-			t.Fatalf("queued spec-budget caller finished early: (%q, %v)", r.text, r.err)
-		default:
-		}
-
-		release()
-		if r := waitValue(t, "holder", res1); r.err != nil || r.text != "p1:holder" {
-			t.Fatalf("holder = (%q, %v), want p1:holder", r.text, r.err)
-		}
-		if r := waitValue(t, "queued caller", res2); r.err != nil || r.text != "p1:second" {
-			t.Fatalf("queued caller = (%q, %v), want p1:second", r.text, r.err)
-		}
-		if got := backend.count(); got != 1 {
-			t.Fatalf("starts = %d, want 1", got)
-		}
-	})
-
-	t.Run("defaultQueueTimesOutAtPoolDefault", func(t *testing.T) {
-		releaseCh, release := warmGate(t)
-		backend := &warmFakeBackend{handler: warmBlockHandler(releaseCh, false)}
-		pool := warmPool(t, backend, func(o *EphemeralPoolOptions) { o.StartupTimeout = shortPoolDefault })
-
-		res1 := warmExecuteAsync(pool, context.Background(), EphemeralRequest{Acquire: warmPreRouterSpec(), Prompt: "holder"})
-		wstestutil.WaitSignal(t, "holder Start entered", warmCall(t, backend, 1).entered)
-
-		defaultSpec := AcquireSpec{Harness: BackendAgy, Model: "flash", Effort: "low", Mode: PureOneShot, SystemPrompt: "warm"}
-		res2 := warmExecuteAsync(pool, context.Background(), EphemeralRequest{Acquire: defaultSpec, Prompt: "second"})
-		waitForGateWaiters(t, pool, 1)
-		if r := waitValue(t, "default-budget queued caller", res2); !errors.Is(r.err, context.DeadlineExceeded) {
-			t.Fatalf("queued caller err = %v, want context.DeadlineExceeded at pool default", r.err)
-		}
-
-		release()
-		if r := waitValue(t, "holder", res1); r.err != nil || r.text != "p1:holder" {
-			t.Fatalf("holder = (%q, %v), want p1:holder", r.text, r.err)
-		}
-		if got := backend.count(); got != 1 {
-			t.Fatalf("starts = %d, want 1", got)
-		}
-	})
+	release()
+	if r := waitValue(t, "holder", res1); r.err != nil || r.text != "p1:holder" {
+		t.Fatalf("holder = (%q, %v), want p1:holder", r.text, r.err)
+	}
+	if r := waitValue(t, "queued pre-router caller", res2); r.err != nil || r.text != "p1:second" {
+		t.Fatalf("queued pre-router caller = (%q, %v), want p1:second", r.text, r.err)
+	}
+	if got := backend.count(); got != 1 {
+		t.Fatalf("starts = %d, want 1", got)
+	}
 }
 
 // Attempt expiry (scaled short budget): the attempt's procCtx is cancelled,
