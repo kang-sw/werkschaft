@@ -38,7 +38,12 @@ export class MessageCard {
   constructor(view: ReaderHost, thread: string, message: MailMessage, open: boolean, depth: number) {
     this.view = view; this.thread = thread; this.message = message; this.open = open; this.card = el('article', 'em-msg-card ' + (open ? 'expanded' : 'collapsed'));
     this.host.dataset.message = message.ext_msg_id; this.host.dataset.depth = String(depth); this.host.append(this.card); this.star = check(tr("js.extchat.mail_star"), on => this.view.star(this.message, on), 'em-star-input');
-    if (open) { this.frame = message.body_html_sanitized ? new MailHTMLFrame(message.body_html_sanitized, message.blocked_images || []) : null; this.buildOpen(); this.view.watch(this); } else this.buildClosed();
+    if (open) {
+      this.frame = message.body_html_sanitized
+        ? new MailHTMLFrame(message.body_html_sanitized, message.blocked_images || [], { plugin: this.view.plugin, workspace: this.view.workspace, ext_msg_id: message.ext_msg_id, attachments: message.attachments })
+        : null;
+      this.buildOpen(); this.view.watch(this);
+    } else this.buildClosed();
     this.sync(message);
   }
 

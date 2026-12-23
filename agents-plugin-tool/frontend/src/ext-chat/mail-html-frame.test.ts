@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { waitUntil } from '../../../internal/wstestutil/js/testwait.mjs';
-import { MailHTMLFrame, authoredColors, declaredRasterMime, imageBudget, mailFrameDocument, mailSizer, rasterInfo, remoteImageLimits, remoteImageURL } from './mail-html-frame.ts';
+import { MailHTMLFrame, authoredColors, declaredRasterMime, imageBudget, mailFrameDocument, mailSizer, rasterInfo, remoteImageLimits, remoteImageProxyURL } from './mail-html-frame.ts';
 import type { BlockedImage } from './mail-html-frame.ts';
 
 class Style {
@@ -57,6 +57,7 @@ const avif = (width: number, height: number, brand = 'avif'): Uint8Array<ArrayBu
   const meta = box('meta', new Uint8Array([...u32(0), ...box('iprp', box('ipco', ispe))]));
   const all = new Uint8Array(ftyp.length + meta.length); all.set(ftyp); all.set(meta, ftyp.length); return all;
 };
+const owner = { plugin: 'p', workspace: 'w', ext_msg_id: 'm1' };
 const blocked = (n: number): BlockedImage[] => Array.from({ length: n }, (_, i) => ({ id: 'img-' + (i + 1), original_url: 'https://cdn.example/' + (i + 1) + '.png' }));
 const markup = (n: number): string => blocked(n).map(b => '<img data-blocked-src="' + b.original_url + '" data-blocked-image-id="' + b.id + '">').join('');
 interface Held { url: string; init: RequestInit; answer(body?: BodyInit, status?: number, contentType?: string | null, contentLength?: string): void; fail(): void }
@@ -80,12 +81,16 @@ const mounted = (view: MailHTMLFrame): Node | undefined => named(node(view.host)
 const press = (view: MailHTMLFrame, name: string): void => named(node(view.host), name)!.onclick!();
 const state = (view: MailHTMLFrame): string | undefined => named(node(view.host), 'em-html-banner')!.dataset.state;
 
-test('remote image URLs accept only external http(s) hosts', () => {
-  const origin = 'https://desk.example';
-  assert.equal(remoteImageURL('https://cdn.example/a.png#x', origin), 'https://cdn.example/a.png');
-  assert.equal(remoteImageURL('//cdn.example/a.png', origin), 'https://cdn.example/a.png');
-  for (const raw of ['', 'a.png', '/a.png', 'javascript:alert(1)', 'data:image/png;base64,AA', 'file:///etc/passwd', 'blob:https://x/1', 'https://u:p@cdn.example/a', 'https://desk.example/api', 'http://localhost:7000/', 'http://a.localhost/', 'http://127.0.0.1/', 'http://127.1/', 'http://2130706433/', 'http://0.0.0.0/', 'http://[::1]/', 'http://[::ffff:127.0.0.1]/', 'http://localhost./'])
-    assert.equal(remoteImageURL(raw, origin), '', raw);
+test('remote image proxy URLs stay relative same-origin and require owner plus safe id', () => {
+  const url = remoteImageProxyURL(owner, 'img-1');
+  assert.equal(url, '/api/ext/chat/mail/archive/remote-images/img-1?plugin_id=p&workspace_ext_id=w&ext_msg_id=m1');
+  const parsed = new URL(url, 'http://127.0.0.1:7000');
+  assert.equal(parsed.pathname, '/api/ext/chat/mail/archive/remote-images/img-1');
+  assert.deepEqual([...parsed.searchParams.entries()], [['plugin_id', 'p'], ['workspace_ext_id', 'w'], ['ext_msg_id', 'm1']]);
+  for (const badOwner of [undefined, { plugin: '', workspace: 'w', ext_msg_id: 'm1' }, { plugin: 'p', workspace: ' ', ext_msg_id: 'm1' }, { plugin: 'p', workspace: 'w', ext_msg_id: '' }])
+    assert.equal(remoteImageProxyURL(badOwner, 'img-1'), '');
+  for (const badId of ['', '.', '..', '../blobs/abc', 'a/b', 'https://cdn.example/a.png', '//cdn.example/a.png', 'img-1?url=https://x'])
+    assert.equal(remoteImageProxyURL(owner, badId), '', badId);
 });
 
 test('raster headers give type and size and refuse everything else', () => {
@@ -132,17 +137,22 @@ test('the sizer copies text and layout but never URLs, classes, handlers or visi
 });
 
 test('no frame or request exists before activation and opt-in', async () => {
-  const calls = network(), view = new MailHTMLFrame(markup(2), blocked(2));
+  const calls = network(), view = new MailHTMLFrame(markup(2), blocked(2), owner);
   press(view, 'em-html-images'); assert.equal(calls.length, 0); assert.equal(mounted(view), undefined);
   view.setActive(true); await tick(); assert.equal(calls.length, 0);
   const frame = mounted(view)!; assert.equal(frame.getAttribute('sandbox'), 'allow-popups allow-popups-to-escape-sandbox'); assert(!frame.srcdoc.includes(' src="'));
   assert.equal(named(node(new MailHTMLFrame('<p>x</p>', []).host), 'em-html-banner')!.hidden, true); view.dispose();
 });
 
-test('opt-in loads without credentials, bounds concurrency and keeps failures inert', async () => {
-  const calls = network(), view = new MailHTMLFrame(markup(6), blocked(6)); view.setActive(true); const first = mounted(view);
+test('opt-in loads through the same-origin proxy, bounds concurrency and keeps failures inert', async () => {
+  const calls = network(), view = new MailHTMLFrame(markup(6), blocked(6), owner); view.setActive(true); const first = mounted(view);
   press(view, 'em-html-images'); await tick(); assert.equal(calls.length, remoteImageLimits.loads); assert.equal(state(view), 'loading');
-  for (const { init } of calls) { assert.equal(init.credentials, 'omit'); assert.equal(init.mode, 'cors'); assert.equal(init.redirect, 'error'); assert.equal(init.referrerPolicy, 'no-referrer'); }
+  for (const { url, init } of calls) {
+    assert(url.startsWith('/api/ext/chat/mail/archive/remote-images/img-')); assert(!url.includes('cdn.example'));
+    const params = new URL(url, 'http://127.0.0.1:7000').searchParams;
+    assert.deepEqual([...params.entries()], [['plugin_id', 'p'], ['workspace_ext_id', 'w'], ['ext_msg_id', 'm1']]);
+    assert.equal(init.credentials, 'same-origin'); assert.equal(init.mode, 'same-origin'); assert.equal(init.redirect, 'error'); assert.equal(init.referrerPolicy, 'no-referrer');
+  }
   calls[0]!.fail(); calls[1]!.answer(Buffer.from('<svg/>') as Uint8Array<ArrayBuffer>); calls[2]!.answer(png(20_000, 20_000)); calls[3]!.answer(png(1, 1, remoteImageLimits.imageBytes));
   while (calls.length < 6) await tick();
   calls[4]!.answer(); calls[5]!.answer(png(1, 1), 404); while (state(view) === 'loading') await tick();
@@ -152,14 +162,14 @@ test('opt-in loads without credentials, bounds concurrency and keeps failures in
 });
 
 test('hiding aborts loads and releases images, and showing again restores the choice', async () => {
-  const calls = network(), view = new MailHTMLFrame(markup(6), blocked(6)); view.setActive(true); press(view, 'em-html-images'); await tick();
+  const calls = network(), view = new MailHTMLFrame(markup(6), blocked(6), owner); view.setActive(true); press(view, 'em-html-images'); await tick();
   view.setActive(false); assert(calls.every(c => c.init.signal!.aborted)); await tick(); await tick(); idle(); assert.equal(calls.length, 4); assert.equal(mounted(view), undefined);
   view.setActive(true); await tick(); assert.equal(calls.length, 8); view.dispose(); await tick(); await tick(); idle();
   view.setActive(true); assert.equal(node(view.host).children.length, 0); assert.equal(calls.length, 8);
 });
 
 test('declared type must match the bytes and undecodable bytes stay inert', async () => {
-  const calls = network(), view = new MailHTMLFrame(markup(5), blocked(5)); view.setActive(true); press(view, 'em-html-images'); await tick();
+  const calls = network(), view = new MailHTMLFrame(markup(5), blocked(5), owner); view.setActive(true); press(view, 'em-html-images'); await tick();
   assert.equal(calls.length, remoteImageLimits.loads);
   calls[0]!.answer(png(20, 10), 200, 'image/gif');
   calls[1]!.answer(png(20, 10), 200, null);
@@ -179,7 +189,7 @@ test('declared type must match the bytes and undecodable bytes stay inert', asyn
 });
 
 test('oversized AVIF dimensions and claimed length are refused before decode', async () => {
-  const calls = network(), view = new MailHTMLFrame(markup(2), blocked(2)); view.setActive(true); press(view, 'em-html-images'); await tick();
+  const calls = network(), view = new MailHTMLFrame(markup(2), blocked(2), owner); view.setActive(true); press(view, 'em-html-images'); await tick();
   const before = decodeCalls;
   calls[0]!.answer(avif(20_000, 20_000), 200, 'image/avif');
   calls[1]!.answer(png(20, 10), 200, 'image/png', String(remoteImageLimits.imageBytes + 1));
@@ -199,7 +209,7 @@ test('markup is parsed through an inert template without a parent DOMParser', as
 
 const MiB = 1 << 20;
 const opened = (images: BlockedImage[]): MailHTMLFrame => {
-  const view = new MailHTMLFrame(images.map(b => '<img data-blocked-image-id="' + b.id + '">').join(''), images);
+  const view = new MailHTMLFrame(images.map(b => '<img data-blocked-image-id="' + b.id + '">').join(''), images, owner);
   view.setActive(true); press(view, 'em-html-images'); return view;
 };
 const repeated = (n: number): BlockedImage[] => blocked(n).map(b => ({ ...b, original_url: 'https://cdn.example/same.png' }));
