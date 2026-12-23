@@ -387,9 +387,12 @@ test("static fallback after exhausted recovery yields the stage, warns into the 
   await f.advance(15000);
   await f.advance(60000);
   assert.equal(f.hosts.length, 5);
-  assert.equal(f.timerCount(), 0, "recovery budget exhausted");
+  assert.equal(f.timerCount(), 1, "recovery budget exhausted; the auto-wake timer alone remains");
   assertStaticStage(f);
   assert.equal(sm.recoveryState(), "locked");
+  assert.equal(sm.diagnostics().attachment.autoWakePending, true, "locked pill stays while the wake is pending");
+  assert.equal(sm.diagnostics().attachment.recoveryWindowUsed, 4, "one charge per actual restart attempt");
+  assert.equal(sm.diagnostics().attachment.recoveryWindowMax, 12);
   const diag = sm.diagnostics();
   assert.equal(diag.attachment.recoveryCount, 4);
   assert.equal(diag.attachment.recoveryPending, false);
@@ -508,8 +511,18 @@ test("recoverable default-conductor failures run bounded 1s/4s/15s/60s four reco
   assert.equal(f.hosts.length, 5, "fourth recovery retry runs at +60s");
   await f.advance(60_000);
   assert.equal(f.hosts.length, 5, "bounded to four recovery retries");
-  assert.equal(f.timerCount(), 0);
+  assert.equal(f.timerCount(), 1, "only the auto-wake timer remains");
   assert.equal(f.C.stateMachine.recoveryState(), "locked");
+  assert.equal(f.C.stateMachine.diagnostics().attachment.autoWakePending, true);
+  // The wake fires at lastAttempt + 120s, resets the backoff index, and
+  // makes exactly one fresh attempt (which re-arms the 1s retry).
+  await f.advance(59_999);
+  assert.equal(f.hosts.length, 5, "wake has not fired before its cooldown");
+  await f.advance(1);
+  assert.equal(f.hosts.length, 6, "auto-wake made one fresh attempt");
+  assert.equal(f.C.stateMachine.diagnostics().attachment.autoWakePending, false);
+  assert.equal(f.C.stateMachine.diagnostics().attachment.recoveryPending, true, "the failed wake attempt armed the 1s retry");
+  assert.equal(f.C.stateMachine.diagnostics().attachment.recoveryCount, 1);
 
   // Runtime diagnostic fallback with recoverable: true recovers on 2nd retry (+4s after 1s failure).
   let defaultAttempt = 0;
@@ -697,7 +710,8 @@ test("manual retry recovers transient default failures (pending timer or exhaust
   assert.equal(fExhausted.hosts.length, 4);
   await fExhausted.advance(60000);
   assert.equal(fExhausted.hosts.length, 5);
-  assert.equal(fExhausted.timerCount(), 0, "4 auto retries exhausted");
+  assert.equal(fExhausted.timerCount(), 1, "4 auto retries exhausted; wake pending");
+  assert.equal(fExhausted.C.stateMachine.diagnostics().attachment.autoWakePending, true);
   assert.equal(fExhausted.C.stateMachine.recoveryState(), "locked");
   fExhausted.C.stateMachine.retry("pack");
   await fExhausted.settled();
@@ -718,7 +732,7 @@ test("manual retry recovers transient default failures (pending timer or exhaust
   await fPreserve.advance(15000);
   await fPreserve.advance(60000);
   assert.equal(fPreserve.hosts.length, 5);
-  assert.equal(fPreserve.timerCount(), 0);
+  assert.equal(fPreserve.timerCount(), 1, "wake pending after exhaustion");
   fPreserve.C.stateMachine.retry("pack");
   await fPreserve.settled();
   assert.equal(fPreserve.hosts.length, 6, "manual retry made exactly 1 fresh attempt");
@@ -1036,8 +1050,9 @@ test("visibility retry fires exactly at the 15s cooldown edge when locked, and n
   await f.advance(15_000);
   await f.advance(60_000);
   assert.equal(f.hosts.length, 5, "initial attempt plus four automatic retries");
-  assert.equal(f.timerCount(), 0);
+  assert.equal(f.timerCount(), 1, "auto-wake pending behind the locked pill");
   assert.equal(sm.recoveryState(), "locked");
+  assert.equal(sm.diagnostics().attachment.autoWakePending, true);
   show();
   await f.settled();
   assert.equal(f.hosts.length, 5, "visibility inside the 15s cooldown does not retry");
@@ -1068,9 +1083,9 @@ test("visibility retry fires exactly at the 15s cooldown edge when locked, and n
   assert.equal(f2.timerCount(), 0);
 });
 
-test("the 6-per-10-minute rolling cap survives repeated 30s healthy resets and visibility retries, then slides open", async t => {
+test("the 12-per-10-minute rolling cap survives repeated 30s healthy resets, locks with a wake, and slides open at window expiry", async t => {
   let loads = 0;
-  const failing = new Set([1, 2, 4, 6]);
+  const failing = new Set([1, 2, 4, 6, 8, 10, 12]);
   const f = await fixture(t, { missing: true, manualTimers: true,
     defaultLoadFail: () => failing.has(++loads) ? { status: "fallback", reason: "startup timeout", recoverable: true } : false });
   const sm = f.C.stateMachine;
@@ -1083,40 +1098,42 @@ test("the 6-per-10-minute rolling cap survives repeated 30s healthy resets and v
   f.hosts.at(-1).emit({ base: null, expression: "happy" });
   await f.advance(30_000);
   assert.equal(count(), 0, "healthy reset clears the backoff index");
+  // Five more fault/healthy cycles, two charged restarts each: the
+  // 30s resets never erase the rolling window, so after six cycles
+  // exactly twelve charges fill it (loads 3,5,7,9,11,13 succeed).
+  for (let cycle = 0; cycle < 5; cycle++) {
+    fault();
+    await f.settled();
+    await f.advance(1000);
+    await f.advance(4000);
+    f.hosts.at(-1).emit({ base: null, expression: "happy" });
+    await f.advance(30_000);
+    assert.equal(count(), 0, "healthy reset " + (cycle + 2) + " still clears only the backoff index");
+  }
+  assert.equal(f.hosts.length, 13, "six healthy cycles consumed twelve window charges");
   fault();
   await f.settled();
-  await f.advance(1000);
-  await f.advance(4000);
-  assert.equal(f.hosts.length, 5, "automatic attempts 3-4 consumed");
-  f.hosts.at(-1).emit({ base: null, expression: "happy" });
-  await f.advance(30_000);
-  assert.equal(count(), 0);
-  fault();
-  await f.settled();
-  await f.advance(1000);
-  await f.advance(4000);
-  assert.equal(f.hosts.length, 7, "automatic attempts 5-6 consumed");
-  f.hosts.at(-1).emit({ base: null, expression: "happy" });
-  await f.advance(30_000);
-  assert.equal(count(), 0, "a third healthy reset still leaves the rolling window full");
-  fault();
-  await f.settled();
-  assert.equal(f.hosts.length, 7);
-  assert.equal(f.timerCount(), 0, "the seventh automatic generation is refused by the rolling cap");
+  assert.equal(f.hosts.length, 13);
+  assert.equal(f.timerCount(), 1, "the thirteenth charged generation is refused; only the wake remains");
   assert.equal(sm.recoveryState(), "locked");
-  await f.advance(60_000);
+  assert.equal(sm.diagnostics().attachment.autoWakePending, true);
+  assert.equal(sm.diagnostics().attachment.recoveryPending, false);
+  assert.equal(sm.diagnostics().attachment.recoveryWindowUsed, 12);
+  assert.equal(sm.diagnostics().attachment.recoveryWindowMax, 12);
   show();
   await f.settled();
-  assert.equal(f.hosts.length, 7, "visibility cannot bypass the rolling cap");
-  await f.advance(435_999);
+  assert.equal(f.hosts.length, 13, "visibility cannot bypass the rolling cap");
+  assert.equal(sm.diagnostics().attachment.autoWakePending, true, "a refused visibility retry preserves the wake");
+  await f.advance(390_999);
   show();
   await f.settled();
-  assert.equal(f.hosts.length, 7, "oldest attempt is still inside the 10-minute window");
+  assert.equal(f.hosts.length, 13, "oldest attempt is still inside the 10-minute window");
   await f.advance(1);
-  show();
   await f.settled();
-  assert.equal(f.hosts.length, 8, "once the oldest attempt ages out, exactly one visibility retry is allowed");
+  assert.equal(f.hosts.length, 14, "the wake fires the moment the oldest charge ages out");
   assert.equal(sm.isUpdateActive(), true);
+  assert.equal(sm.diagnostics().attachment.autoWakePending, false);
+  assert.equal(sm.diagnostics().attachment.recoveryWindowUsed, 12, "the aged-out charge was pruned and the wake charged exactly one");
 });
 
 test("startup budgets step 2000/4000/5000 on fresh default hosts, cap, and reset on booted", async t => {
@@ -1520,8 +1537,14 @@ test("only a true document visibility return spends the exhausted visibility ret
 test("eligible visibility return clears a transient pack latch but never a deterministic one", async t => {
   let packLoads = 0;
   const f = await fixture(t, { manualTimers: true,
-    packLoadFail: next => next.scriptText === PACK && ++packLoads <= 4 ? { status: "fallback", reason: "bridge timeout", recoverable: true } : false });
+    packLoadFail: next => {
+      if (next.scriptText !== PACK) return false;
+      return ++packLoads <= 5 ? { status: "fallback", reason: "bridge timeout", recoverable: true } : false;
+    } });
   const sm = f.C.stateMachine;
+  // Five failing pack generations: four charged timer restarts move
+  // the backoff index to exhaustion, the fifth failure latches the
+  // pack transiently behind the healthy default and arms the wake.
   await f.advance(300);
   await f.advance(1000);
   await f.advance(300);
@@ -1531,10 +1554,15 @@ test("eligible visibility return clears a transient pack latch but never a deter
   await f.advance(300);
   await f.advance(60_000);
   await f.advance(300);
-  assert.equal(f.timerCount(), 0, "pack recovery budget exhausted");
+  assert.equal(packLoads, 5);
+  assert.equal(f.timerCount(), 1, "pack recovery budget exhausted; wake pending");
   assert.equal(sm.diagnostics().attachment.packFailed, true, "transient pack failure latched at exhaustion");
   assert.equal(sm.diagnostics().attachment.defaultPermanentFailure, false, "the exhausted latch is transient, not permanent");
-  await f.advance(600_000);
+  assert.equal(sm.diagnostics().attachment.autoWakePending, true);
+  assert.equal(sm.diagnostics().attachment.recoveryWindowUsed, 4, "safety handoffs to the default were never charged");
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, DEFAULT, "the healthy default keeps serving");
+  assert.equal(sm.recoveryState(), "", "no pill while the default serves");
+  await f.advance(15_000);
   f.S.doc.hidden = true;
   sm.syncVisibility(f.S);
   f.S.doc.hidden = false;
@@ -1543,6 +1571,14 @@ test("eligible visibility return clears a transient pack latch but never a deter
   assert.equal(sm.diagnostics().attachment.packFailed, false, "visibility return clears the transient latch");
   assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, PACK, "the pack is retried on the visibility attempt");
   assert.equal(sm.status().status, "active");
+  assert.equal(sm.diagnostics().attachment.autoWakePending, false, "the accepted visibility retry spent the wake");
+  assert.equal(sm.diagnostics().attachment.recoveryWindowUsed, 5);
+  // Pruned-on-read budget: once every charge ages past the window the
+  // attachment reports zero used without any restart having run.
+  const hostsAfterRetry = f.hosts.length;
+  await f.advance(600_000);
+  assert.equal(f.hosts.length, hostsAfterRetry, "no timer fires while the pack serves cleanly");
+  assert.equal(sm.diagnostics().attachment.recoveryWindowUsed, 0, "aged-out charges read as pruned");
 
   const f2 = await fixture(t, { manualTimers: true,
     packLoadFail: { status: "fallback", reason: "syntax error", recoverable: false } });
@@ -1716,16 +1752,27 @@ const HISTORY_CODE_SETS = {
   target: new Set(["primary", "default", "fallback", "static", "none"]),
   reason: new Set(["none", "unknown", "host-fallback", "host-strike", "load-failure", "fetch-failure",
     "execution-failure", "script-requested-fallback", "conductor-requested-fallback", "recovery-window-exhausted"]),
-  action: new Set(["static", "fallback", "handoff", "arm", "fire", "cancel", "retry", "reset", "interrupt"])
+  action: new Set(["static", "fallback", "handoff", "arm", "fire", "cancel", "retry", "reset", "interrupt", "auto-wake"])
 };
+const HOST_REASON_CODES = new Set(["bridge-timeout", "worker-start-timeout", "init-timeout", "hard-stall",
+  "call-timeout", "self-budget", "handler-throw", "protocol-no-duration", "protocol-error", "invalid-intent",
+  "invalid-mixer-state", "script-oversize", "bridge-hello-failed", "worker-ready-failed"]);
 const HISTORY_KEYS = ["atMs", "kind", "target", "reason", "recoverable", "recoveryCount", "action"];
+const HISTORY_KEYS_WITH_HOST = [...HISTORY_KEYS, "hostReason"];
 const CONDUCTOR_KEYS = ["generationId", "strikes", "paused", "inflight", "pendingUpdatesCount", "pendingAck", "lastAckAgeMs", "startupBudgetMs"];
 function assertHistoryShape(history) {
   assert.ok(Array.isArray(history));
   assert.ok(history.length <= 16, "history ring is bounded at 16");
   let previousAt = -Infinity;
   for (const entry of history) {
-    assert.deepEqual(Object.keys(entry), HISTORY_KEYS, "exactly the seven history fields");
+    const keys = Object.keys(entry);
+    assert.ok(keys.length === HISTORY_KEYS.length || keys.length === HISTORY_KEYS_WITH_HOST.length,
+      "seven history fields plus at most hostReason");
+    assert.deepEqual(keys.slice(0, HISTORY_KEYS.length), HISTORY_KEYS, "the seven base history fields");
+    if (keys.length > HISTORY_KEYS.length) {
+      assert.equal(keys.at(-1), "hostReason", "hostReason is the only optional field");
+      assert.ok(HOST_REASON_CODES.has(entry.hostReason), "hostReason is a closed code: " + entry.hostReason);
+    }
     assert.ok(entry.atMs === null || Number.isFinite(entry.atMs));
     assert.ok(HISTORY_CODE_SETS.kind.has(entry.kind), "kind is a closed code: " + entry.kind);
     assert.ok(HISTORY_CODE_SETS.target.has(entry.target), "target is a closed code: " + entry.target);
@@ -1929,4 +1976,156 @@ test("recoverySnapshot falls back to a cold conductor for null/throwing host sna
   const detached = plain(sm.recoverySnapshot());
   assert.deepEqual(detached.history, [], "no attachment, no history");
   assert.deepEqual(detached.conductor, cold, "no attachment still reports a cold primary conductor");
+});
+
+// --- 261223 phase 1: single charge, healthy-default wake, hostReason ---
+
+// Drive a permanently failing pack through its four charged retries to
+// the transient latch behind a healthy default, with a wake pending.
+async function drivePackToLatchedWake(f) {
+  await f.advance(300);
+  await f.advance(1000);
+  await f.advance(300);
+  await f.advance(4000);
+  await f.advance(300);
+  await f.advance(15_000);
+  await f.advance(300);
+  await f.advance(60_000);
+  await f.advance(300);
+}
+const alwaysFailPack = counter => next => {
+  if (next.scriptText !== PACK) return false;
+  counter.loads++;
+  return { status: "fallback", reason: "bridge timeout", recoverable: true };
+};
+
+test("healthy default protection: exhausted pack stays latched behind the serving default and the wake retries it once", async t => {
+  const counter = { loads: 0 };
+  const f = await fixture(t, { manualTimers: true, packLoadFail: alwaysFailPack(counter) });
+  const sm = f.C.stateMachine;
+  await drivePackToLatchedWake(f);
+  assert.equal(counter.loads, 5, "initial generation plus four charged restarts");
+  assert.equal(sm.diagnostics().attachment.packFailed, true, "primary pack latched transiently");
+  assert.equal(sm.diagnostics().attachment.defaultFailed, false, "the default conductor never failed");
+  assert.equal(sm.isUpdateActive(), true, "the healthy default keeps animating the stage");
+  assert.equal(sm.recoveryState(), "", "pill hidden while the default serves");
+  assert.equal(sm.diagnostics().attachment.autoWakePending, true);
+  assert.equal(sm.diagnostics().attachment.recoveryPending, false);
+  assert.equal(sm.diagnostics().attachment.recoveryWindowUsed, 4, "five handoffs, four charges: handoffs are free");
+  assert.equal(sm.diagnostics().attachment.recoveryWindowMax, 12);
+  assert.equal(f.timerCount(), 1, "only the wake timer is pending");
+  // Wake fires at lastCharge + 120s: backoff resets, the transient latch
+  // clears, exactly one charge is spent, and the pack is attempted again.
+  await f.advance(119_699);
+  assert.equal(counter.loads, 5, "wake has not fired before its cooldown");
+  await f.advance(1);
+  await f.advance(300);
+  assert.equal(counter.loads, 6, "the wake made one fresh pack attempt");
+  assert.equal(sm.diagnostics().attachment.autoWakePending, false);
+  assert.equal(sm.diagnostics().attachment.recoveryPending, true, "the failed wake attempt armed the 1s retry");
+  assert.equal(sm.diagnostics().attachment.recoveryWindowUsed, 5, "the wake charged exactly once");
+  assert.equal(sm.diagnostics().attachment.packFailed, false, "the cleared latch did not strand the retry");
+  const wakeEntry = plain(sm.recoverySnapshot()).history.find(e => e.action === "auto-wake");
+  assert.ok(wakeEntry, "the wake fire is recorded");
+  assert.equal(wakeEntry.kind, "timer");
+  assert.equal(wakeEntry.target, "primary");
+  assert.equal(wakeEntry.recoveryCount, 0, "the wake reset the backoff index before charging");
+});
+
+test("(6760) default fault after its healthy reset during a pending pack wake: ordinary recovery owns the restart", async t => {
+  const counter = { loads: 0 };
+  const f = await fixture(t, { manualTimers: true, packLoadFail: alwaysFailPack(counter) });
+  const sm = f.C.stateMachine;
+  await drivePackToLatchedWake(f);
+  assert.equal(sm.diagnostics().attachment.autoWakePending, true);
+  const defaultHost = f.hosts.at(-1);
+  assert.equal(defaultHost.loads.at(-1).scriptText, DEFAULT);
+  // The healthy default completes a clean 30s streak: the backoff index
+  // resets, but the pack latch and its wake survive untouched.
+  const staleCallbacks = f.pendingTimerCallbacks();
+  defaultHost.emit({ base: null, expression: "happy" });
+  await f.advance(30_000);
+  assert.equal(sm.diagnostics().attachment.recoveryCount, 0, "healthy reset cleared the backoff index");
+  assert.equal(sm.diagnostics().attachment.packFailed, true, "the pack latch survives the default healthy reset");
+  assert.equal(sm.diagnostics().attachment.autoWakePending, true, "the pack wake is still pending");
+  // The default now faults: ordinary recovery (not the wake) must own
+  // the restart, with no stale wake callback and no second charge.
+  defaultHost.diagnostic({ kind: "fallback", message: "stalled SECRET", recoverable: true, hostReason: "hard-stall" });
+  await f.settled();
+  assertStaticStage(f);
+  assert.equal(sm.diagnostics().attachment.autoWakePending, false, "ordinary recovery cancelled the wake");
+  assert.equal(sm.diagnostics().attachment.recoveryPending, true, "the 1s ordinary retry is pending");
+  const staticEntry = plain(sm.recoverySnapshot()).history.find(e => e.action === "static" && e.hostReason === "hard-stall");
+  assert.ok(staticEntry, "the default fault lands in static with its closed code");
+  assert.equal(staticEntry.reason, "host-fallback");
+  await f.advance(1000);
+  assert.equal(counter.loads, 6, "ordinary recovery attempted the pack exactly once");
+  assert.equal(sm.diagnostics().attachment.recoveryWindowUsed, 5, "one charge for the ordinary restart, none for the dead wake");
+  assert.equal(sm.diagnostics().attachment.packFailed, false,
+    "the transient latch was cleared for the restart instead of stranding it on the default");
+  for (const stale of staleCallbacks) stale();
+  await f.settled();
+  assert.equal(counter.loads, 6, "forced stale wake/healthy callbacks spawn nothing");
+  await f.advance(300);
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, DEFAULT, "the next generation serves the default again");
+  assert.equal(sm.diagnostics().attachment.autoWakePending, false, "no stale wake re-armed behind ordinary recovery");
+});
+
+test("hostReason rides runtime strike/fallback entries for every target and startup load() results, never non-host entries or unknown codes", async t => {
+  const f = await fixture(t, { manualTimers: true });
+  const sm = f.C.stateMachine;
+  const primary = f.hosts[0];
+  primary.diagnostic({ kind: "strike", message: "self time", recoverable: true, hostReason: "self-budget" });
+  await f.settled();
+  primary.diagnostic({ kind: "fallback", message: "stalled", recoverable: true, hostReason: "hard-stall" });
+  await f.settled();
+  await f.advance(300);
+  const fallback = f.hosts.at(-1);
+  assert.equal(fallback.loads.at(-1).scriptText, DEFAULT);
+  let history = plain(sm.recoverySnapshot()).history;
+  assertHistoryShape(history);
+  const strike = history.find(e => e.reason === "host-strike");
+  assert.equal(strike.hostReason, "self-budget", "primary strike carries its triggering code");
+  const faultEntries = history.filter(e => e.reason === "host-fallback");
+  assert.deepEqual(faultEntries.map(e => [e.target, e.hostReason]),
+    [["primary", "hard-stall"], ["fallback", "hard-stall"]],
+    "primary fault and fallback activation both carry the runtime code");
+  const arm = history.find(e => e.action === "arm");
+  assert.equal(Object.hasOwn(arm, "hostReason"), false, "non-host timer entries carry no hostReason");
+  // The fallback conductor strikes with an unknown code and then faults
+  // with a known one: unknown degrades to omission, known passes through.
+  fallback.diagnostic({ kind: "strike", message: "x TOPSECRET-code", recoverable: true, hostReason: "bogus-secret" });
+  await f.settled();
+  fallback.diagnostic({ kind: "fallback", message: "stalled", recoverable: true, hostReason: "call-timeout" });
+  await f.settled();
+  history = plain(sm.recoverySnapshot()).history;
+  assertHistoryShape(history);
+  const fallbackStrike = history.filter(e => e.reason === "host-strike" && e.target === "fallback").at(-1);
+  assert.equal(Object.hasOwn(fallbackStrike, "hostReason"), false, "an unknown host code is omitted, not stored");
+  assert.ok(!JSON.stringify(history).includes("TOPSECRET"), "no raw code or message reaches history");
+  const fallbackFault = history.filter(e => e.reason === "host-fallback" && e.target === "fallback").at(-1);
+  assert.equal(fallbackFault.hostReason, "call-timeout", "fallback-target runtime fault carries its code");
+
+  // Startup: the load() fallback result transports the code (6759) for a
+  // primary pack failure, landing on both handoff entries.
+  let packLoads = 0;
+  const f2 = await fixture(t, { manualTimers: true,
+    packLoadFail: next => next.scriptText === PACK && ++packLoads === 1
+      ? { status: "fallback", reason: "booted never ready SECRET", recoverable: true, hostReason: "init-timeout" } : false });
+  await f2.advance(300);
+  const startup = plain(f2.C.stateMachine.recoverySnapshot()).history;
+  assertHistoryShape(startup);
+  assert.deepEqual(startup.filter(e => e.hostReason).map(e => [e.target, e.reason, e.hostReason]),
+    [["primary", "load-failure", "init-timeout"], ["default", "load-failure", "init-timeout"]],
+    "startup primary failure carries its code on the fault and handoff entries");
+  assert.ok(!JSON.stringify(startup).includes("SECRET"), "the raw startup reason never reaches history");
+
+  // Startup default failure: the static entry carries the load() code.
+  const f3 = await fixture(t, { missing: true, manualTimers: true,
+    defaultLoadFail: { status: "fallback", reason: "bridge never hello SECRET", recoverable: true, hostReason: "bridge-timeout" } });
+  const defaultStartup = plain(f3.C.stateMachine.recoverySnapshot()).history;
+  assertHistoryShape(defaultStartup);
+  const staticEntry = defaultStartup.find(e => e.action === "static");
+  assert.equal(staticEntry.hostReason, "bridge-timeout");
+  assert.ok(!JSON.stringify(defaultStartup).includes("SECRET"));
 });
