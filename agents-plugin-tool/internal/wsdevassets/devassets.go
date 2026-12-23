@@ -66,17 +66,42 @@ func Embedded() *Snapshot { return embedded }
 // already active still publishes a new generation (a forced refresh). A nil
 // root is Revert.
 func Swap(root *Root) *Snapshot {
-	if root == nil {
-		return Revert()
-	}
-	return publish(func(*Snapshot) (*Root, bool) { return root, true })
+	return SwapWithStatus(root).Snapshot
+}
+
+// PublicationStatus describes one instant of the live-source publication.
+// Epoch fences watcher callbacks across mounts and reverts. Gen also advances on edits.
+type PublicationStatus struct {
+	Snapshot *Snapshot
+	Epoch    uint64
+	Retiring int
+}
+
+// CurrentStatus pairs the active or embedded generation with watcher state.
+func CurrentStatus() PublicationStatus {
+	publication.Lock()
+	defer publication.Unlock()
+	return statusLocked()
+}
+
+// SwapWithStatus captures the result of Swap before a subsequent publication
+// can change the generation or its watcher diagnostics.
+func SwapWithStatus(root *Root) PublicationStatus {
+	publication.Lock()
+	defer publication.Unlock()
+	publishLocked(root)
+	return statusLocked()
+}
+
+func statusLocked() PublicationStatus {
+	return PublicationStatus{Snapshot: current.Load(), Epoch: publication.epoch, Retiring: publication.retiring}
 }
 
 // Revert publishes {nil, prev.Gen+1} when a root is active and returns it.
 // While inactive it publishes nothing and returns the current snapshot
 // unchanged, so a needless generation never wakes a stream.
 func Revert() *Snapshot {
-	return publish(func(prev *Snapshot) (*Root, bool) { return nil, prev.Root != nil })
+	return Swap(nil)
 }
 
 // RecordError retains a live build or watcher error for recovery/status readers.
@@ -94,17 +119,10 @@ func (s *Snapshot) BuildError() error {
 	return nil
 }
 
-func publish(next func(prev *Snapshot) (*Root, bool)) *Snapshot {
-	publication.Lock()
-	defer publication.Unlock()
-	return publishLocked(next)
-}
-
-func publishLocked(next func(prev *Snapshot) (*Root, bool)) *Snapshot {
+func publishLocked(root *Root) {
 	prev := current.Load()
-	root, change := next(prev)
-	if !change {
-		return prev
+	if root == nil && prev.Root == nil {
+		return
 	}
 	snap := &Snapshot{Root: root, Gen: prev.Gen + 1, changed: make(chan struct{})}
 	if root == prev.Root {
@@ -129,7 +147,6 @@ func publishLocked(next func(prev *Snapshot) (*Root, bool)) *Snapshot {
 	}
 	current.Store(snap)
 	close(prev.changed)
-	return snap
 }
 
 // WatchOwner owns the process-wide live mount until a newer owner takes over.
@@ -162,7 +179,7 @@ func (o WatchOwner) closeUntil(deadline <-chan time.Time) {
 		return
 	}
 	publication.owner++
-	publishLocked(func(prev *Snapshot) (*Root, bool) { return nil, prev.Root != nil })
+	publishLocked(nil)
 	drained := publication.drained
 	publication.Unlock()
 	if drained != nil {
