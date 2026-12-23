@@ -6,138 +6,80 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
 )
 
-// ephemeralStartContext is the context passed to Backend.Start for a
-// pool-owned launch attempt. It delegates values and (after detach) lifetime
-// to the pool context, but its Done channel closes when the attempt expires
-// or is cancelled while Start is still running. detach is called once Start
-// has returned successfully: from then on attempt expiry can no longer close
-// Done, because in-process backends bind their event loop to the context
-// passed to Start and that process must outlive the attempt.
-type ephemeralStartContext struct {
-	parent     context.Context
-	deadline   time.Time
-	done       chan struct{}
-	detachedCh chan struct{}
-
-	mu       sync.Mutex
-	detached bool
-	expired  bool
-	err      error
+// ephemeralPendingStart indexes one in-flight pool-owned launch so
+// InvalidateHarness can cancel it promptly without scanning hot slots.
+type ephemeralPendingStart struct {
+	harness       string
+	attemptCancel context.CancelFunc
+	procCancel    context.CancelFunc
 }
 
-func newEphemeralStartContext(parent context.Context, timeout time.Duration) *ephemeralStartContext {
-	c := &ephemeralStartContext{
-		parent:     parent,
-		deadline:   time.Now().Add(timeout),
-		done:       make(chan struct{}),
-		detachedCh: make(chan struct{}),
-	}
-	go func() {
-		timer := time.NewTimer(timeout)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-			if c.expire(context.DeadlineExceeded) {
-				return
-			}
-			// detach won the race: pool lifetime governs from here.
-			<-parent.Done()
-			c.expireFromParent()
-		case <-parent.Done():
-			c.expireFromParent()
-		case <-c.detachedCh:
-			<-parent.Done()
-			c.expireFromParent()
-		}
-	}()
-	return c
+func (s *ephemeralPendingStart) cancel() {
+	s.attemptCancel()
+	s.procCancel()
 }
 
-// expire closes Done unless the context already detached or expired. It
-// reports whether it took effect.
-func (c *ephemeralStartContext) expire(err error) bool {
-	if err == nil {
-		err = context.Canceled
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.detached || c.expired {
-		return false
-	}
-	c.expired = true
-	c.err = err
-	close(c.done)
-	return true
+// ephemeralStartAttempt is one bounded launch. attempt is the standard
+// timeout context bounding the launch itself; procCtx is the separate
+// context handed to Backend.Start. The attempt is bound to the process
+// context only until successful publication (stopBind), after which the
+// process is governed by the pool context and the cancel func stored in
+// its generation (called at retirement). No goroutine lingers per start:
+// expiry, pool shutdown, and invalidation all act through context
+// cancellation, and every waiter also selects on the attempt so a backend
+// that ignores cancellation cannot hold the slot gate.
+type ephemeralStartAttempt struct {
+	slot          *ephemeralSlot
+	epoch         uint64
+	stateDir      string
+	attempt       context.Context
+	attemptCancel context.CancelFunc
+	procCancel    context.CancelFunc
+	stopBind      func() bool
+	poolOwned     bool
+	pending       *ephemeralPendingStart
 }
 
-// expireFromParent closes Done on pool shutdown whether or not the context
-// detached: a successful process still ends with the pool.
-func (c *ephemeralStartContext) expireFromParent() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.expired {
+func (a *ephemeralStartAttempt) cancel() {
+	a.attemptCancel()
+	a.procCancel()
+}
+
+func (a *ephemeralStartAttempt) generation(res ephemeralStartResult) ephemeralGeneration {
+	return ephemeralGeneration{
+		proc:       res.proc,
+		childExits: res.childExits,
+		stateDir:   a.stateDir,
+		procCancel: a.procCancel,
+	}
+}
+
+// registerPendingStartLocked indexes a pool-owned launch. p.mu must be held;
+// capturing the epoch and registering under the same lock makes the pair
+// atomic against InvalidateHarness, which bumps the epoch and collects
+// pending launches under p.mu.
+func (p *EphemeralPool) registerPendingStartLocked(harness string, attemptCancel, procCancel context.CancelFunc) *ephemeralPendingStart {
+	if p.pendingStarts == nil {
+		p.pendingStarts = map[*ephemeralPendingStart]struct{}{}
+	}
+	pending := &ephemeralPendingStart{harness: harness, attemptCancel: attemptCancel, procCancel: procCancel}
+	p.pendingStarts[pending] = struct{}{}
+	return pending
+}
+
+func (p *EphemeralPool) unregisterPendingStart(a *ephemeralStartAttempt) {
+	if a == nil || a.pending == nil {
 		return
 	}
-	c.expired = true
-	c.err = c.parent.Err()
-	if c.err == nil {
-		c.err = context.Canceled
-	}
-	close(c.done)
+	p.mu.Lock()
+	delete(p.pendingStarts, a.pending)
+	p.mu.Unlock()
 }
-
-// detach reports whether this context may now govern a successful process:
-// false when the attempt already expired, in which case the caller must
-// treat the late success as a failed attempt and clean it up.
-func (c *ephemeralStartContext) detach() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.expired {
-		return false
-	}
-	if !c.detached {
-		c.detached = true
-		close(c.detachedCh)
-	}
-	return true
-}
-
-func (c *ephemeralStartContext) Deadline() (time.Time, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.detached {
-		return c.parent.Deadline()
-	}
-	return c.deadline, true
-}
-
-func (c *ephemeralStartContext) Done() <-chan struct{} { return c.done }
-
-func (c *ephemeralStartContext) Err() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.detached {
-		return c.parent.Err()
-	}
-	if c.expired {
-		return c.err
-	}
-	if err := c.parent.Err(); err != nil {
-		c.expired = true
-		c.err = err
-		close(c.done)
-		return err
-	}
-	return nil
-}
-
-func (c *ephemeralStartContext) Value(key any) any { return c.parent.Value(key) }
 
 type ephemeralStartResult struct {
 	proc       Process
@@ -145,25 +87,121 @@ type ephemeralStartResult struct {
 	err        error
 }
 
+// publishStart is the single publication path for a finished start, used
+// identically whether the caller is still present or a background finisher
+// owns the launch. It installs the process as the slot generation only
+// after revalidating the pool-owned conditions (pool open, slot identity,
+// harness epoch current, attempt unexpired, harness enabled) under p.mu,
+// and never pre-assigns slot fields. Ordinary launches keep their legacy
+// scope: an epoch changed during Start still publishes under the captured
+// epoch and is retired as stale by its first release. The attempt is
+// unbound from the process context only here, on success.
+func (p *EphemeralPool) publishStart(a *ephemeralStartAttempt, res ephemeralStartResult) bool {
+	if res.err != nil || res.proc == nil {
+		p.unregisterPendingStart(a)
+		a.cancel()
+		return false
+	}
+	if a.poolOwned {
+		if err := disabledHarnessError(p.config, a.slot.key.harness); err != nil {
+			p.unregisterPendingStart(a)
+			a.cancel()
+			return false
+		}
+	}
+	p.mu.Lock()
+	ok := a.attempt.Err() == nil && !p.closed && p.ctx.Err() == nil
+	if ok && a.poolOwned {
+		ok = p.slots[a.slot.key] == a.slot && a.epoch == p.currentEpochLocked(a.slot.key.harness)
+	}
+	if ok {
+		// Unbind attempt expiry from the process context. If the attempt
+		// already fired, the binding cannot be stopped and the process
+		// (bound to the cancelled context) must not be trusted warm.
+		ok = a.stopBind()
+	}
+	if ok {
+		a.slot.proc = res.proc
+		a.slot.childExits = res.childExits
+		a.slot.stateDir = a.stateDir
+		a.slot.epoch = a.epoch
+		a.slot.controls = controlsFor(res.proc)
+		a.slot.procCancel = a.procCancel
+	}
+	if a.pending != nil {
+		delete(p.pendingStarts, a.pending)
+	}
+	p.mu.Unlock()
+	if !ok {
+		a.cancel()
+		return false
+	}
+	a.attemptCancel()
+	return true
+}
+
+// startFailure maps an unpublished result to the error its caller observes.
+func (p *EphemeralPool) startFailure(a *ephemeralStartAttempt, res ephemeralStartResult) error {
+	if res.err != nil {
+		return res.err
+	}
+	if err := a.attempt.Err(); err != nil {
+		return err
+	}
+	if err := disabledHarnessError(p.config, a.slot.key.harness); err != nil {
+		return err
+	}
+	return context.Canceled
+}
+
+// detachStartCleanup cleans an already-received result off-slot. The extra
+// wg reference (taken while the caller or finisher still holds its own)
+// retains the pool scratch lease until the child-exit barrier and state
+// removal finish, without holding the gate.
+func (p *EphemeralPool) detachStartCleanup(a *ephemeralStartAttempt, res ephemeralStartResult) <-chan struct{} {
+	done := make(chan struct{})
+	p.wg.Add(1)
+	gen := a.generation(res)
+	go func() {
+		defer p.wg.Done()
+		defer close(done)
+		a.cancel()
+		gen.cleanup()
+	}()
+	return done
+}
+
+// detachLateStartCleanup retains a wg reference for a launch whose result
+// has not arrived yet (the backend ignored cancellation); the cleanup runs
+// whenever Start eventually returns, however late.
+func (p *EphemeralPool) detachLateStartCleanup(a *ephemeralStartAttempt, started <-chan ephemeralStartResult) {
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		res := <-started
+		a.cancel()
+		a.generation(res).cleanup()
+	}()
+}
+
 // startSlot launches the backend for slot. startupTimeout is the effective
 // budget for this attempt, counted from launch (not from queueing).
 //
 // Ordinary callers keep the legacy scope: caller cancellation cancels the
 // attempt and the late result is cleaned up off-slot. Pool-owned callers
-// (AcquireSpec.startupTimeout > 0, i.e. the pre-router, and EnsureWarm)
-// instead transfer gate, slot reference and the caller's wg reference to a
-// background finisher on caller cancellation, so the caller returns at once
-// while the single-flight attempt finishes. The finisher publishes a valid
-// late success as the warm slot, or cleans it up when the pool closed, the
-// slot identity changed, the harness was invalidated, or the attempt
-// expired. handedOff reports that transfer.
+// (AcquireSpec.startupTimeout > 0, i.e. the pre-router, and EnsureWarm) are
+// independent of caller presence: the caller may leave at any point and a
+// background finisher completes the launch through the same publishStart
+// path, publishing a still-valid success as the warm slot or cleaning up
+// otherwise. The attempt deadline (launch + budget), pool Close, and
+// InvalidateHarness all cancel the attempt and release the gate promptly
+// even if the backend ignores cancellation; a detached cleanup retains
+// the late result. handedOff reports that gate, slot reference and the
+// caller's wg reference moved to the finisher.
 func (p *EphemeralPool) startSlot(ctx context.Context, slot *ephemeralSlot, backend Backend, startupTimeout time.Duration, poolOwned bool) (bool, error) {
 	if err := disabledHarnessError(p.config, slot.key.harness); err != nil {
 		return false, err
 	}
-	// Captured before Start binds anything: an InvalidateHarness that lands
-	// while the process starts leaves it stale rather than silently current.
-	epoch := p.currentEpoch(slot.key.harness)
 	reg := builtinRegistration(slot.key.harness)
 	lifecycle := reg.Lifecycle
 	slot.lifecycle = lifecycle
@@ -210,11 +248,35 @@ func (p *EphemeralPool) startSlot(ctx context.Context, slot *ephemeralSlot, back
 	if effective <= 0 {
 		effective = p.startupTimeout
 	}
-	attempt := newEphemeralStartContext(p.ctx, effective)
+	attempt, attemptCancel := context.WithTimeout(p.ctx, effective)
+	// No deferred attemptCancel here: a handed-off (pool-owned) attempt
+	// outlives this call, and publishStart / the finisher cancel it at
+	// their decision point. Every select path below reaches exactly one
+	// of those owners before returning.
+	procCtx, procCancel := context.WithCancel(p.ctx)
+	stopBind := context.AfterFunc(attempt, procCancel)
 	// Absolute launch deadline for ephemeral handshake steps. Non-ephemeral
 	// launches leave this zero and keep their fixed step limits.
-	spec.ephemeralStartupDeadline = attempt.deadline
-	stateDir := spec.ephemeralStateDir
+	spec.ephemeralStartupDeadline, _ = attempt.Deadline()
+	at := &ephemeralStartAttempt{
+		slot:          slot,
+		stateDir:      spec.ephemeralStateDir,
+		attempt:       attempt,
+		attemptCancel: attemptCancel,
+		procCancel:    procCancel,
+		stopBind:      stopBind,
+		poolOwned:     poolOwned,
+	}
+	// Captured before Start binds anything, atomically with pending-start
+	// registration: an InvalidateHarness landing while the process starts
+	// either is reflected in this epoch or cancels this pending launch.
+	p.mu.Lock()
+	at.epoch = p.currentEpochLocked(slot.key.harness)
+	if poolOwned {
+		at.pending = p.registerPendingStartLocked(slot.key.harness, attemptCancel, procCancel)
+	}
+	p.mu.Unlock()
+
 	key := slot.key
 	started := make(chan ephemeralStartResult, 1)
 	go func() {
@@ -251,113 +313,83 @@ func (p *EphemeralPool) startSlot(ctx context.Context, slot *ephemeralSlot, back
 		spec.ephemeralChildStarted = func(exited <-chan struct{}) {
 			exits = append(exits, exited)
 		}
-		proc, err := backend.Start(attempt, spec)
+		proc, err := backend.Start(procCtx, spec)
 		started <- ephemeralStartResult{proc: proc, childExits: exits, err: err}
 	}()
+
 	select {
 	case res := <-started:
-		if res.err == nil && !attempt.detach() {
-			// The attempt expired as Start returned: the process binds to
-			// the cancelled attempt context, so it cannot be trusted warm.
-			slot.proc = res.proc
-			slot.childExits = res.childExits
-			slot.stateDir = stateDir
-			p.retire(slot)
-			err := attempt.Err()
-			if err == nil {
-				err = context.DeadlineExceeded
+		callerErr := ctx.Err()
+		if poolOwned {
+			// Publication is decided here even if the caller has just
+			// left; a published process stays warm for the next caller.
+			if p.publishStart(at, res) {
+				return false, callerErr
 			}
-			return false, err
-		}
-		attempt.detach()
-		slot.proc = res.proc
-		slot.childExits = res.childExits
-		slot.stateDir = stateDir
-		if res.err != nil {
-			// A handshake failure may return no Process while a launched
-			// child still has the state directory open.
-			p.retire(slot)
-			return false, res.err
-		}
-		if err := ctx.Err(); err != nil {
-			if poolOwned {
-				// The caller is gone; the detached success is published
-				// or cleaned up by the background finisher, which now
-				// owns the gate, slot reference and wg reference.
-				go p.completePoolOwnedStart(slot, res, attempt, epoch, stateDir)
-				return true, err
+			p.detachStartCleanup(at, res)
+			if callerErr != nil {
+				return false, callerErr
 			}
-			p.retire(slot)
-			return false, err
+			return false, p.startFailure(at, res)
 		}
-		slot.epoch = epoch
-		slot.controls = controlsFor(res.proc)
-		return false, nil
+		if callerErr == nil && p.publishStart(at, res) {
+			return false, nil
+		}
+		if callerErr != nil {
+			at.cancel()
+		}
+		done := p.detachStartCleanup(at, res)
+		waitEphemeralCleanup(done, 1, p.recoveryTimeout)
+		if callerErr != nil {
+			return false, callerErr
+		}
+		return false, p.startFailure(at, res)
 	case <-ctx.Done():
 		callerErr := ctx.Err()
 		if poolOwned {
 			// Transfer ownership instead of cancelling the attempt: it
 			// stays bounded by its own launch deadline.
-			go func() {
-				res := <-started
-				p.completePoolOwnedStart(slot, res, attempt, epoch, stateDir)
-			}()
+			go p.completePoolOwnedStart(at, started)
 			return true, callerErr
 		}
-		// Ordinary scope (legacy): cancel the attempt and clean up the
-		// late result off-slot on a fresh wg reference.
-		attempt.expire(callerErr)
-		p.wg.Add(1)
-		go func() {
-			defer p.wg.Done()
-			res := <-started
-			gen := ephemeralGeneration{proc: res.proc, childExits: res.childExits, stateDir: stateDir}
-			gen.cleanup()
-		}()
+		at.cancel()
+		p.detachLateStartCleanup(at, started)
 		return false, callerErr
+	case <-attempt.Done():
+		err := attempt.Err()
+		if err == nil {
+			err = context.Canceled
+		}
+		if poolOwned {
+			go p.completePoolOwnedStart(at, started)
+			return true, err
+		}
+		at.cancel()
+		p.detachLateStartCleanup(at, started)
+		return false, err
 	}
 }
 
-// completePoolOwnedStart finishes a pool-owned attempt whose caller has left.
-// It owns the slot gate, the slot reference and one wg reference, each
-// released here exactly once. A successful, still-current start is published
-// as the warm slot; anything else (start failure, attempt expiry, pool
-// closed, slot no longer registered for its key, harness invalidated or
-// disabled) is cleaned up without installing.
-func (p *EphemeralPool) completePoolOwnedStart(slot *ephemeralSlot, res ephemeralStartResult, attempt *ephemeralStartContext, epoch uint64, stateDir string) {
+// completePoolOwnedStart finishes a pool-owned attempt whose caller has
+// left. It owns the slot gate, the slot reference and one wg reference,
+// each released here exactly once. It never blocks past the attempt: on
+// expiry, pool Close, or invalidation it cancels the launch, detaches the
+// late cleanup, and releases the gate even if the backend ignores
+// cancellation and never returns.
+func (p *EphemeralPool) completePoolOwnedStart(at *ephemeralStartAttempt, started <-chan ephemeralStartResult) {
 	defer p.wg.Done()
-	published := false
-	alive := attempt.detach()
-	if res.err == nil && alive && disabledHarnessError(p.config, slot.key.harness) == nil {
-		p.mu.Lock()
-		// Publication is checked under p.mu against the captured epoch,
-		// so an invalidation landing during Start cannot leave this
-		// process current. slot.epoch is still unset here, so compare
-		// the captured epoch with the current one directly.
-		if !p.closed && p.slots[slot.key] == slot && epoch == p.currentEpochLocked(slot.key.harness) {
-			slot.proc = res.proc
-			slot.childExits = res.childExits
-			slot.stateDir = stateDir
-			slot.epoch = epoch
-			slot.controls = controlsFor(res.proc)
-			published = true
+	select {
+	case res := <-started:
+		if !p.publishStart(at, res) {
+			p.detachStartCleanup(at, res)
 		}
-		p.mu.Unlock()
+	case <-at.attempt.Done():
+		at.cancel()
+		p.unregisterPendingStart(at)
+		p.detachLateStartCleanup(at, started)
 	}
-	if !published {
-		// Detach the cleanup so a hung Close cannot hold the gate; the
-		// extra wg reference (taken while this finisher still holds its
-		// transferred one) retains the pool scratch lease until the
-		// child exit barrier and state removal finish.
-		p.wg.Add(1)
-		gen := ephemeralGeneration{proc: res.proc, childExits: res.childExits, stateDir: stateDir}
-		go func() {
-			defer p.wg.Done()
-			gen.cleanup()
-		}()
-	}
-	slot.gate.release()
-	p.releaseSlotRef(slot)
+	at.slot.gate.release()
+	p.releaseSlotRef(at.slot)
 }
 
 func (p *EphemeralPool) backendFor(harness string) (Backend, error) {

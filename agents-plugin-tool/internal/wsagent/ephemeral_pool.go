@@ -320,9 +320,13 @@ type EphemeralPool struct {
 	callLog *EphemeralCallLog
 	windows wscompact.WindowCache
 
-	mu               sync.Mutex
-	closed           bool
-	slots            map[ephemeralSlotKey]*ephemeralSlot
+	mu     sync.Mutex
+	closed bool
+	slots  map[ephemeralSlotKey]*ephemeralSlot
+	// pendingStarts indexes in-flight pool-owned launches by handle so
+	// InvalidateHarness can promptly cancel them without scanning slots.
+	// Bounded by the number of launches actually in flight.
+	pendingStarts    map[*ephemeralPendingStart]struct{}
 	idleIndex        ephemeralIdleIndex
 	epochs           map[string]uint64 // per-harness invalidation epochs
 	epochAll         uint64            // bumped by InvalidateHarness("")

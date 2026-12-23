@@ -28,13 +28,18 @@ func (p *EphemeralPool) slotStaleLocked(slot *ephemeralSlot) bool {
 // account slot, a credential home, the runtime binary) changed. Idle slots are
 // evicted and closed now and the count is returned. A busy slot finishes its
 // in-flight call but is never reused afterward: the next call on it, queued or
-// new, closes the stale process and starts a fresh one.
+// new, closes the stale process and starts a fresh one. Pool-owned
+// (pre-router) launches still in flight are cancelled promptly through the
+// pending-start index instead: their gated owners wake on the attempt
+// deadline, release the gate, and clean up any late result off-slot.
+// Ordinary launches keep the busy-slot behavior above.
 func (p *EphemeralPool) InvalidateHarness(harness string) int {
 	if p == nil {
 		return 0
 	}
 	harness = strings.TrimSpace(harness)
 	var evicted []*ephemeralSlot
+	var cancelled []*ephemeralPendingStart
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -57,9 +62,17 @@ func (p *EphemeralPool) InvalidateHarness(harness string) int {
 		}
 		slot = next
 	}
+	for pending := range p.pendingStarts {
+		if harness == "" || pending.harness == harness {
+			cancelled = append(cancelled, pending)
+		}
+	}
 	p.wg.Add(len(evicted))
 	p.mu.Unlock()
 
+	for _, pending := range cancelled {
+		pending.cancel()
+	}
 	waitEphemeralCleanup(p.closeEvicted(evicted), len(evicted), p.recoveryTimeout)
 	return len(evicted)
 }
