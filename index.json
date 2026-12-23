@@ -530,19 +530,6 @@
         }
       }
     },
-    "261224-refactor-split-frontend-ts-wave1": {
-      "registered_at": "2026-12-23T19:38:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-23T20:18:56Z",
-        "impl": {
-          "branch": "impl/develop/stage-oboe-yard"
-        }
-      }
-    },
     "261224-refactor-split-wsagent-compaction": {
       "registered_at": "2026-12-23T19:38:32Z",
       "lease": {
@@ -563,7 +550,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T20:48:17Z"
+        "touched_at": "2026-12-23T20:50:23Z",
+        "impl": {
+          "branch": "impl/develop/why-traps-stir"
+        }
       }
     }
   }
