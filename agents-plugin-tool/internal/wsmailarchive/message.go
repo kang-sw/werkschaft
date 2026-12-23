@@ -156,7 +156,13 @@ func normalizeMessage(m Message) (Message, error) {
 			names = append(names, ref.Filename)
 		}
 	}
+	// ContentID tokens are normalized and settled first-wins across the
+	// whole attachment list (exact duplicates keep only the first ref's
+	// token), then the trusted inline_cids mirror is regenerated from
+	// the settled refs, discarding any caller-supplied mirror.
+	settleInlineCIDTokens(refs, map[string]struct{}{})
 	m.Attachments = refs
+	m.MailMetaJSON = stampInlineCIDMirror(m.MailMetaJSON, refs)
 	m.HasAttachments = len(refs) > 0
 	if m.SizeBytes == 0 && totalSize > 0 {
 		m.SizeBytes = totalSize
@@ -225,6 +231,13 @@ func (s *Store) PutMessage(ctx context.Context, m Message) error {
 		if sentAt == "" {
 			sentAt = now
 		}
+		// A deleted-on-server merge may have retained existing attachments
+		// and/or mail_meta (and scanMessageRow already recovered their
+		// ContentIDs from the existing mirror), or supplied new
+		// attachments under retained metadata. Regenerate the trusted
+		// mirror from the final attachment list so it can never carry a
+		// stale or untrusted inline_cids entry into the merged row.
+		m.MailMetaJSON = stampInlineCIDMirror(m.MailMetaJSON, m.Attachments)
 		attachmentsJSON, err := json.Marshal(m.Attachments)
 		if err != nil {
 			return fmt.Errorf("%w: marshal attachments: %v", ErrInvalidMessage, err)
@@ -636,6 +649,11 @@ func scanMessageRow(row interface{ Scan(dest ...any) error }) (Message, error) {
 		if m.Attachments == nil {
 			m.Attachments = []AttachmentRef{}
 		}
+		// Recover ContentIDs dropped from attachments_json by an older
+		// binary's trim from the untouched inline_cids mirror. This is
+		// the single scan path behind Get/List/Search/thread reads, so
+		// every projection observes the same recovered tokens.
+		m.Attachments = recoverInlineCIDs(m.MailMetaJSON, m.Attachments)
 	}
 	return m, nil
 }

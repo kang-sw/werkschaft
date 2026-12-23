@@ -308,8 +308,10 @@ func projectionValue(field string, value any) any {
 	case "is_archived", "is_muted", "is_pinned", "thread_broadcast", "is_bot", "is_self":
 		b, _ := value.(bool)
 		return b
-	case "mentions", "reactions", "attachments":
+	case "mentions", "reactions":
 		return jsonData(value, "[]")
+	case "attachments":
+		return normalizedAttachmentsJSON(value)
 	case "reply_preview", "read_receipt", "mail_meta":
 		return jsonData(value, "")
 	case "msg_kind":
@@ -318,6 +320,57 @@ func projectionValue(field string, value any) any {
 		}
 	}
 	return stringData(value)
+}
+
+// normalizedAttachmentsJSON marshals attachments for the chat projection
+// with external_link canonicalized to the typed bool the Attachment
+// record decodes (queries.go): adapters may send the link itself as a
+// string external_link, which must never reach storage verbatim or the
+// typed decode fails. A string link also fills url when neither url nor
+// external_url carries a valid HTTP(S) target, and a complete legacy
+// entry's HTTP(S) ext_ref rescues an otherwise target-less external
+// entry the same way archive import resolves it. All other fields
+// (content_id included) pass through verbatim.
+func normalizedAttachmentsJSON(value any) string {
+	arr, ok := value.([]any)
+	if !ok {
+		return jsonData(value, "[]")
+	}
+	out := make([]any, len(arr))
+	for i, item := range arr {
+		obj, ok := item.(map[string]any)
+		if !ok {
+			out[i] = item
+			continue
+		}
+		clean := make(map[string]any, len(obj))
+		for k, v := range obj {
+			clean[k] = v
+		}
+		isExternal := false
+		switch v := clean["external_link"].(type) {
+		case bool:
+			isExternal = v
+		case string:
+			trimmed := strings.TrimSpace(v)
+			isExternal = trimmed != "" && !strings.EqualFold(trimmed, "false")
+			clean["external_link"] = isExternal
+			if isExternal && validHTTPURL(trimmed) && strings.TrimSpace(stringData(clean["url"])) == "" && strings.TrimSpace(stringData(clean["external_url"])) == "" {
+				clean["url"] = trimmed
+			}
+		}
+		if isExternal && strings.TrimSpace(stringData(clean["url"])) == "" {
+			if eu := strings.TrimSpace(stringData(clean["external_url"])); validHTTPURL(eu) {
+				clean["url"] = eu
+			} else if legacyAttachmentComplete(clean) {
+				if er := strings.TrimSpace(stringData(clean["ext_ref"])); validHTTPURL(er) {
+					clean["url"] = er
+				}
+			}
+		}
+		out[i] = clean
+	}
+	return jsonData(out, "[]")
 }
 
 func clearSearchText(values map[string]any) {

@@ -1,6 +1,12 @@
 package wschat
 
-import "github.com/kang-sw/devenv/internal/wsext"
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsext"
+)
 
 // RecordTypes returns fresh definitions of the five adapter-owned chat schemas.
 func RecordTypes() []wsext.RecordTypeSpec {
@@ -161,6 +167,47 @@ type Attachment struct {
 	// verbatim (never fetched by the daemon).
 	ExternalLink bool   `json:"external_link,omitempty"`
 	URL          string `json:"url,omitempty"`
+}
+
+// UnmarshalJSON tolerates the adapter form where external_link carries
+// the link itself as a string ("https://...") instead of a boolean flag
+// plus a url field: the string is folded into the typed bool (any
+// non-empty value except "false"), and a valid HTTP(S) string link (or
+// an external_url source) fills URL when url is absent. Rows projected
+// before external_link canonicalization therefore still decode into
+// the typed Attachment instead of failing the query decode. Marshaling
+// remains the canonical bool form.
+func (a *Attachment) UnmarshalJSON(data []byte) error {
+	type Alias Attachment
+	aux := struct {
+		*Alias
+		ExternalLink json.RawMessage `json:"external_link,omitempty"`
+		ExternalURL  string          `json:"external_url,omitempty"`
+	}{Alias: (*Alias)(a)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	a.ExternalLink = false
+	if len(aux.ExternalLink) > 0 && string(aux.ExternalLink) != "null" {
+		var b bool
+		if err := json.Unmarshal(aux.ExternalLink, &b); err == nil {
+			a.ExternalLink = b
+		} else {
+			var s string
+			if err := json.Unmarshal(aux.ExternalLink, &s); err != nil {
+				return fmt.Errorf("external_link must be a boolean or string")
+			}
+			trimmed := strings.TrimSpace(s)
+			a.ExternalLink = trimmed != "" && !strings.EqualFold(trimmed, "false")
+			if a.ExternalLink && validHTTPURL(trimmed) && a.URL == "" {
+				a.URL = trimmed
+			}
+		}
+	}
+	if a.URL == "" && strings.TrimSpace(aux.ExternalURL) != "" {
+		a.URL = strings.TrimSpace(aux.ExternalURL)
+	}
+	return nil
 }
 
 type ReadReceipt struct {
