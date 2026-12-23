@@ -49,6 +49,7 @@ Object.assign(context, {
   syncUnheldAsks: noop, countTopics: noop, viewFlush: noop, wrapTopic: noop, unwrapTopic: noop, chipList: () => [], topicNotes: () => [], topicNoteEntries: () => [], wireTopicNotes: xs => xs || [], inlineEditor: () => null, queueDraft: () => context.draftSaves++,
   sendText: () => ctext.value, followConvo: noop, boardFlushViewed: noop, clearTrash: noop, clearMentions: noop,
   commitOpenMention: noop, syncVoicePin: () => false, recomputeVoiceInput: noop, noteVoiceInputCommitted: noop, grow: noop, renderImgs: noop, closeTopicNotes: noop, clearDraft: noop, saveDraft: noop,
+  preRouterEligible: () => false,
   noteWarn: s => context.warns.push(s), post: (route, body, done) => { context.posted.push({ route, body }); context.done = done; },
   inBoard: n => { for (; n; n = n.parentNode) if (n === board || n === pins) return true; return false; },
   syncChips: () => context.renderChips(),
