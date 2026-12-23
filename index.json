@@ -508,7 +508,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T19:58:25Z"
+        "touched_at": "2026-12-23T19:59:00Z",
+        "impl": {
+          "branch": "impl/develop/voice-finer-john"
+        }
       }
     },
     "261224-refactor-split-dev-and-headless-scripts": {
