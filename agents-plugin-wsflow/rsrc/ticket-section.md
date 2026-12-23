@@ -17,11 +17,11 @@ Read `{{.McpNamespace}}/convention.read(name: "ticket-conventions")` once/sessio
 ### Open Decision Queue
 
 - Queue **every** unconfirmed ticket-changing item. Placement choices (stem, initial status, epic child vs. standalone, commit) are `announced` or `technical`, never `policy`; both require **explicit user acknowledgement before `## Decisions`** (even if skipped in chat). On unclear reach, state your reading and keep `[open]`.
-- One ack confirms both groups; policy answers alone leave them `[open]`; new items need their own ack. Objections/undercutting answers reclassify an item as `policy` under its ID; hold open-policy consequences for next round.
-- Create the ticket first with `## Open Decision Queue`, `Last ID: (nn)`, and `(nn) [open] [policy|technical|announced] <decision>` (`open`/`confirmed`/`rejected`/`deferred`); shared items keep one ID across tickets. Body: policy context/options/rec, announced citation, or technical `<X> over <Y> - <reason>`.
-- Settle: `confirmed` → `## Decisions` (technical `<Y>` → `Rejected:`); meaningful rejections → `Rejected:` (else drop); `deferred` → `## Constraints` (out of scope). Corrections reopen and drop from `## Decisions`.
-- Delete the **entire queue section** once both groups are acknowledged and no policy item remains, without re-showing confirmed items.
-- Research tickets use `## Outcome Ledger`, never `## Open Decision Queue`. For research-derived children, only the Outcome Ledger is authoritative (`Verified Findings` = evidence, `Confirmed Decisions` = contract); if absent, ask to add one or settle via queue.
+- One explicit ack confirms presented `announced` and `technical` items (not unanswered `policy`); policy answers alone leave them `[open]`; new items need their own ack. Objections/undercutting answers reclassify an item as `policy` under its ID; hold open-policy consequences for next round.
+- For non-research tickets, create the ticket first with `## Open Decision Queue`, `Last ID: (nn)` (minting new IDs above the highest across task, replies, and members), and `(nn) [open] [policy|technical|announced] <decision>` (`open`/`confirmed`/`rejected`/`deferred`); shared items keep one ID across tickets. Body: policy context/options/rec, announced citation, or technical `<X> over <Y> - <reason>`.
+- Settle each item then remove it from the queue: `confirmed` → `## Decisions` (technical `<Y>` → `Rejected:`); meaningful rejections → `Rejected:` (else drop); `deferred` → `## Constraints` (out of scope). Corrections reopen and drop from `## Decisions`.
+- Delete the **entire queue section** once no `[open]` items remain (both groups acknowledged and no policy item left), without re-showing confirmed items.
+- Research tickets use `## Outcome Ledger`, never `## Open Decision Queue`. For research-derived children, only the Outcome Ledger is authoritative (`Verified Findings` = evidence, `Confirmed Decisions` = contract); if absent, ask to add one or settle via the derived child's queue (never on the research ticket).
 <!-- ws:override:TicketQueueWhiteboard -->
 #### Response format
 
@@ -46,7 +46,7 @@ Ask unanswered items in order, omitting empty groups. Show each policy question 
 
 - Promote actionable tickets prerequisites-first; run `epic-review` after material epic drift before dependent children; run `revise` for broken contracts (facts first if Route Facts are missing); run `populate-facts` to ground facts, `## Prior Decisions`, `## Route Facts`, and `- Convention:` sync without Sage review or moves (commits only with a commit branch). Ordinary `todo/` writes need no handler; epics and research never enter `ready/`.
 - Delete settled queues, then run **Bundled launch** `ticket-handler`, authority: "workdir-write", naming operation, stems/paths, and branch (optional commit branch for `populate-facts`).
-- **`revise`:** worker's worktree, `impl` branch, tier +1 (clamped `xlarge`) via `ticket-handler:<size>` with `worktree: <path>`, worker's tier, **`proposed_resolution:` verbatim** (same tier for reviewer).
+- **`revise`:** worker's worktree, `impl` branch; launch `ticket-handler:<size>` with `<size>` = worker tier +1 (capped `xlarge`), `worktree: <path>`, the original worker tier input, and **`proposed_resolution:` verbatim** (the reviewer runs at that elevated selected `<size>`).
 - Subagents lack tools/tier → render and run handler yourself, routing asks to user.
 - Continue the **same handler** across rounds:
   - `decisions`: ask per ODQ rules; send per-ID digest (`confirmed`|`rejected`|`deferred`|`corrected`, which reopens) with reasons and ack.
@@ -60,4 +60,4 @@ Ask unanswered items in order, omitting empty groups. Show each policy question 
 - Stop on unsettled queue items (except `auto_confirmed:`), blocked handler, or unagreed persistence.
 - Occupied `impl/*` root → `housekeeping` worktree (launch handler there); **`revise` writes on the worker's `impl` branch**.
 - Commit lead writes via `{{.McpNamespace}}/git.commit` with `expected_branch`; handler commits its own edits.
-- Next: start Run for `ready/`, or ask user (`wb:add` ask on whiteboard) for epic children, `todo/`, or `ready/` needing confirmation. Standalone Ticket runs end with `Ticket: ai-docs/tickets/<status>/<stem>.md` per written ticket, last on its own final line.
+- Next: start Run for `ready/`, or ask user (`wb:add` ask on whiteboard) for epic children, `todo/`, or `ready/` needing confirmation. Standalone Ticket runs end with one `Ticket: ai-docs/tickets/<status>/<stem>.md` line per written ticket, grouped last at the end.
