@@ -499,7 +499,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T22:47:35Z"
+        "touched_at": "2026-12-23T22:48:03Z",
+        "impl": {
+          "branch": "impl/develop/knelt-rise-knee"
+        }
       }
     }
   }
