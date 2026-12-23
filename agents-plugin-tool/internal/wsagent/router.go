@@ -12,6 +12,13 @@ import (
 
 var _ wsdashboard.PageRouterHost = (*Runner)(nil)
 
+const preRouterBudget = 5 * time.Minute
+
+// Warming is optional. It never submits a turn or resets a warm conversation.
+type routerWarmer interface {
+	EnsureWarm(context.Context, AcquireSpec) error
+}
+
 type userRouter struct {
 	pool        SupervisorPool
 	changed     func(string)

@@ -81,6 +81,9 @@ func (e ephemeralStartError) Is(target error) bool { return target == ErrEphemer
 
 // AcquireSpec identifies an exact warm slot and its rotation/idle policy.
 type AcquireSpec struct {
+	// A positive override gives the pre-router a queue budget and a separate
+	// pool-owned launch budget of the same duration. Neither changes slot identity.
+	startupTimeout time.Duration
 	// summaryConsumer delegates output normalization to the compaction consumer only.
 	summaryConsumer bool
 	// A summary may already have pinned the inherited default before acquisition.
