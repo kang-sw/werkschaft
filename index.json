@@ -499,19 +499,6 @@
         }
       }
     },
-    "261223-feat-whiteboard-execute-replace-executor": {
-      "registered_at": "2026-12-23T06:41:46Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-23T07:36:44Z",
-        "impl": {
-          "branch": "impl/develop/chess-sepia-wish"
-        }
-      }
-    },
     "261223-refactor-daemon-mailbox-spawn-and-index-idle-churn": {
       "registered_at": "2026-12-23T08:14:50Z"
     },
