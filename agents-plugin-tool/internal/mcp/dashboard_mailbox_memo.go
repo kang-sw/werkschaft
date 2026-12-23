@@ -343,12 +343,6 @@ func (src *DashboardSessionSource) readMailBodiesMemo(sessionKey string) (map[st
 	return bodies, "miss"
 }
 
-// contactsFrom keeps dashboard_sessions_sweep.go compatible while routing
-// through the revision-validated contacts memo (skipping Ensure on warm hits).
-func (src *DashboardSessionSource) contactsFrom(reg wsdashboard.Registration, _ wsmailbox.ReplyStore) []wsdashboard.Contact {
-	return src.readContacts(reg)
-}
-
 func (src *DashboardSessionSource) sessionMailStateMemo(replyID, key string) (string, wsmailbox.ListeningMarker, bool, string) {
 	var keys []string
 	if key != "" {

@@ -145,14 +145,14 @@ func mailboxPanel(in whiteboardPanelInput) (wswhiteboard.Panel, bool) {
 	var entry wsmailbox.ReplyEntry
 	readReplies := in.replies
 	if readReplies == nil {
-		readReplies = func() (wsmailbox.ReplyStore, bool) {
-			store, err := (wsmailbox.Paths{}).Store().LoadReply()
-			return store, err == nil
+		readReplies = func(id string) (wsmailbox.ReplyEntry, int, bool) {
+			e, queueLen, err := (wsmailbox.Paths{}).Store().LoadReplyEntry(id)
+			return e, queueLen, err == nil
 		}
 	}
-	if store, ok := readReplies(); ok {
-		unread += len(store.Queues[in.replyID])
-		entry = store.Entries[in.replyID]
+	if e, queueLen, ok := readReplies(in.replyID); ok {
+		entry = e
+		unread += queueLen
 	}
 	panel := wswhiteboard.Panel{ID: "mailbox", Title: wsi18n.T(in.lang, "panel.mailbox"), Icon: "mail", Count: wsi18n.T(in.lang, "panel.mail.unread", unread)}
 	status := wsi18n.T(in.lang, "panel.mail.unread", unread)

@@ -647,10 +647,10 @@ func (s *Server) handleMailboxLookupPeers(id json.RawMessage, args map[string]an
 	// (delivery, not enumeration): other sessions' reply-ids stay
 	// undiscoverable.
 	correspondents := []mailboxCorrespondentOut{}
-	if registry, lerr := s.mailboxPaths().Store().LoadReply(); lerr == nil {
-		for _, c := range wsmailbox.SortedContacts(registry.Entries[s.mailboxReplyID(sessionKey)].Contacts) {
+	if entry, peers, lerr := s.mailboxPaths().Store().LoadReplyEntryWithPeers(s.mailboxReplyID(sessionKey)); lerr == nil {
+		for _, c := range wsmailbox.SortedContacts(entry.Contacts) {
 			if peerID, ok := strings.CutPrefix(c.Address, wsmailbox.ReplyIDPrefix); ok {
-				if registry.Entries[peerID].Hidden || s.sessions.isCompanionReplyID(peerID) {
+				if peers[peerID].Hidden || s.sessions.isCompanionReplyID(peerID) {
 					continue
 				}
 			}

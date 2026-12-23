@@ -327,6 +327,11 @@ func (rec Record) bundleTier() string {
 	return rec.TierBundleTier
 }
 
+// Retained name check: ended state of retained Pi records uses this compatibility predicate.
+func closedRecordHandedOff(rec Record) bool {
+	return rec.Backend != BackendPi && rec.ClosedAt == "" && rec.handedOff()
+}
+
 // Retained name check: ended state of retained Pi records (TestRetiredPiHoldersKeepRunning).
 func closedState(rec Record) State {
 	st := State{CompanionRole: rec.CompanionRole, ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, UserMessagePreRouter: rec.topLevelInteractiveLead() && rec.UserMessagePreRouter, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, TierBundleTier: rec.bundleTier(), InjectedPromptBytes: rec.InjectedPromptBytes, ActiveMs: rec.ActiveMs, LastTurnStartedAt: rec.LastTurnStartedAt}
@@ -370,7 +375,7 @@ func closedState(rec Record) State {
 		// A lead's Cwd is a taken-over terminal's, not a spawn choice.
 		st.Cwd = rec.Cwd
 	}
-	if rec.Backend != BackendPi && rec.ClosedAt == "" && rec.handedOff() {
+	if closedRecordHandedOff(rec) {
 		st.Status, st.HandedOffAt = StatusHandedOff, rec.HandedOffAt
 		if rec.Lead {
 			st.Lifecycle = wsdashboard.SessionStopped

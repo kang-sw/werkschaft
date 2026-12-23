@@ -1423,8 +1423,12 @@ func (c *conv) installMailStop(stop func()) bool {
 		stop()
 		return false
 	}
+	prev := c.stopMail
 	c.stopMail = stop
 	c.mu.Unlock()
+	if prev != nil {
+		prev()
+	}
 	return true
 }
 
