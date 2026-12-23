@@ -147,4 +147,4 @@ async function launchCandidate({ candidate, cache, identity = null, replace = fa
   return first;
 }
 
-module.exports = { STARTER_TIMEOUT_MS, GO_OBSERVER_BUDGET_MS, SUCCESSOR_LOCK_WAIT_MS, CUTOVER_PHASE_WAIT_MS, START_WAIT_MS, DEFAULT_START_WAIT_MS, SCRUBBED_ENV, breakawayDenied, tailCollector, runStarter, launchCandidate, emptyLaunch };
+module.exports = { STARTER_TIMEOUT_MS, GO_OBSERVER_BUDGET_MS, SUCCESSOR_LOCK_WAIT_MS, CUTOVER_PHASE_WAIT_MS, START_WAIT_MS, DEFAULT_START_WAIT_MS, SCRUBBED_ENV, scrubbedEnv, breakawayDenied, tailCollector, runStarter, launchCandidate, emptyLaunch };

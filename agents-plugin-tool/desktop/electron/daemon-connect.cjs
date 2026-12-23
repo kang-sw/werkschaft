@@ -6,6 +6,7 @@ const { versionCore, versionText, sameCore, comparePrecedence } = require('./dae
 const { LkgState, starter } = require('./diagnostics.cjs');
 const { Floor, eligible } = require('./lkg.cjs');
 const { normalizeCutoverOwnerProof } = require('./remote-lock-rescue.cjs');
+const { sanitizeDiagnostics } = require('./daemon-recover.cjs');
 
 const PYTHON_REQUIRED = 'Python 3 is required';
 const STAGING_FAILED = 'Could not prepare the replacement daemon. Retry later.';
@@ -26,6 +27,7 @@ const CUTOVER_HOLDERS_ACTIVE = 'Active 0.55.x sessions or holders must stop befo
 const CUTOVER_RECORDS_UNRESOLVED = 'Some 0.55.x session records could not be resolved. Finish or close the original 0.55.x owner, then retry.';
 const BELOW_FLOOR = 'The selected daemon is below the daemon-minor floor and will not be started.';
 const FORWARD_RETRY = 'The daemon did not finish starting, and the daemon-minor floor has already advanced, so no older version can be started instead. Retry to finish starting the staged update.';
+const FLOOR_UNKNOWN = 'The daemon version history could not be verified, so nothing was stopped and no older version was started. Install a current Werkschaft release, then retry.';
 const CUTOVER_OWNER_CORE = [0, 55];
 
 // Stable codes for callers (recovery page, dashboard bridge).
@@ -34,7 +36,7 @@ const REFUSAL_CODES = new Map([
   [REPLACEMENT_FAILED, 'replacement-failed'], [HEALTH_UNCERTAIN, 'unhealthy'], [CANNOT_SELECT, 'no-package'],
   [CANNOT_AUTHENTICATE, 'unauthenticated'], [PYTHON_FOR_REPLACE, 'python-missing'], [OLDER_ATTACHED, 'older-attached'],
   [CUTOVER_HOLDERS_ACTIVE, 'cutover-holders-active'], [CUTOVER_RECORDS_UNRESOLVED, 'cutover-records-unresolved'],
-  [BELOW_FLOOR, 'below-floor'], [FORWARD_RETRY, 'below-floor-forward'],
+  [BELOW_FLOOR, 'below-floor'], [FORWARD_RETRY, 'below-floor-forward'], [FLOOR_UNKNOWN, 'floor-unknown'],
 ]);
 
 // Go's optional `reason` on an unavailable starter result, mapped to Electron's
@@ -111,8 +113,28 @@ const refuse = (daemon, reason, extra = {}) => answer(daemon, { refusal: reason,
 // The floor is re-read at every decision point: a first-crossing
 // candidate commits it during its own launch, so any value read before
 // that launch is stale for quarantine/rollback decisions afterwards.
-async function readFloor(lc) {
-  try { return await lc.floor(); } catch { return Floor.UNREADABLE; }
+// An unreadable local floor may be upgraded by trusted read-only
+// evidence only (NativeLifecycle.floorWithEvidence via the Go helper
+// inspect): a known effective floor admits on its merits, while
+// floor_unknown keeps the fail-closed unreadable verdict — never an
+// LKG downgrade under an unknown fence.
+async function readFloor(lc, candidateVersionHint = null) {
+  let floor;
+  try { floor = await lc.floor(); } catch { floor = Floor.UNREADABLE; }
+  if (floor && floor.kind === 'unreadable' && typeof lc.floorWithEvidence === 'function') {
+    try {
+      const evidence = await lc.floorWithEvidence(candidateVersionHint);
+      if (evidence && evidence.kind === 'at') return evidence;
+    } catch {}
+  }
+  return floor || Floor.UNREADABLE;
+}
+
+// Closed-set T0 diagnostics from one starter launch (sub_reason,
+// survivors, quarantine_path, floor), already sanitized at the starter
+// seam and re-sanitized here for direct fixture launches.
+function launchDiagnostics(launch) {
+  return sanitizeDiagnostics(launch || {});
 }
 
 // Digests that must never be offered as fallback: an explicit exclude
@@ -195,8 +217,18 @@ async function connectWith(lc, intent, options = {}) {
   // With a daemon running, keep that connection; with none, fall back
   // to an eligible LKG at/above the floor instead of launching below it.
   {
-    const floorNow = await readFloor(lc);
+    const floorNow = await readFloor(lc, candidateVersion(selected));
     if (!Floor.admits(floorNow, candidateVersion(selected))) {
+      if (floorNow.kind === 'unreadable') {
+        // Unrecoverable provenance: actionable forward guidance through
+        // the normal startup failure, never a kill and never an LKG
+        // downgrade under an unknown fence.
+        if (running) return refuse(running, FLOOR_UNKNOWN, { candidate: selected });
+        log('The daemon-minor floor could not be verified; not launching');
+        const d = lc.diagnostics(FLOOR_UNKNOWN);
+        d.bundledVersion = versionText(core);
+        return fallBack(lc, FLOOR_UNKNOWN, d, null, 'floor-unknown', { candidate: selected });
+      }
       if (running) return refuse(running, BELOW_FLOOR, { candidate: selected });
       log(`The selected daemon v${versionText(core)} is below the daemon-minor floor; not launching it`);
       const d = lc.diagnostics(BELOW_FLOOR);
@@ -246,7 +278,8 @@ async function connectWith(lc, intent, options = {}) {
   const cutover = cutoverReason(launch && launch.reason);
   if (cutover) {
     const launchedStage = stage ? stage.name : null;
-    const extra = { launched: launchedStage, attempted: true, candidate: selected, became: false, launch };
+    const extra = { launched: launchedStage, attempted: true, candidate: selected, became: false, launch,
+      ...launchDiagnostics(launch) };
     // Same-daemon refusal keeps the running daemon; absence is a typed error.
     if (running && (!settled || sameDaemon(settled, running))) {
       const daemon = settled && sameDaemon(settled, running) ? settled : running;
@@ -256,7 +289,8 @@ async function connectWith(lc, intent, options = {}) {
     }
     await lc.collect(launchedStage, settled || null);
     const error = new ConnectionError(cutover.refusal, { code: cutover.code });
-    Object.assign(error, { attempted: true, candidate: selected, launched: launchedStage, launch });
+    Object.assign(error, { attempted: true, candidate: selected, launched: launchedStage, launch,
+      ...launchDiagnostics(launch) });
     throw error;
   }
   if (settled && !sameDaemon(settled, running) && !options.replacementRetried && !options.cutoverRetry &&
@@ -304,7 +338,8 @@ async function connectWith(lc, intent, options = {}) {
 // that never becomes healthy moves on to the next eligible LKG.
 async function fallBack(lc, reason, diagnostics, launched, code, extra = {}) {
   const log = lc.log ? (msg) => lc.log(msg) : () => {};
-  let floor = await readFloor(lc);
+  const hint = candidateVersion(extra.candidate);
+  let floor = await readFloor(lc, hint);
   diagnostics.minorFloor = Floor.label(floor);
   const excluded = excludedShas(lc, extra);
   const launchedStage = typeof launched === 'string' ? launched : (extra.launched || null);
@@ -333,7 +368,7 @@ async function fallBack(lc, reason, diagnostics, launched, code, extra = {}) {
     diagnostics.lkg = LkgState.INVALID;
     for (const entry of usable) {
       diagnostics.lkgVersion = entry.version;
-      floor = await readFloor(lc);
+      floor = await readFloor(lc, entry.version);
       diagnostics.minorFloor = Floor.label(floor);
       if (!Floor.admits(floor, entry.version)) {
         diagnostics.lkg = LkgState.BLOCKED;
@@ -355,7 +390,7 @@ async function fallBack(lc, reason, diagnostics, launched, code, extra = {}) {
         log(`Last known good stage ${entry.stage} (v${entry.version}) is the failed candidate itself; not relaunching it`);
         continue;
       }
-      floor = await readFloor(lc);
+      floor = await readFloor(lc, actual && versionCore(actual) ? actual : entry.version);
       diagnostics.minorFloor = Floor.label(floor);
       if (!Floor.admits(floor, actual && versionCore(actual) ? actual : entry.version)) {
         diagnostics.lkg = LkgState.BLOCKED;
@@ -383,7 +418,13 @@ async function fallBack(lc, reason, diagnostics, launched, code, extra = {}) {
   // After a floor commitment with no eligible fallback, the actionable
   // recovery is retrying forward — never a below-floor rollback.
   let finalReason = reason;
-  if (diagnostics.floorBlocked && floor && floor.kind === 'at') {
+  if (floor && floor.kind === 'unreadable') {
+    // Unrecoverable provenance: the normal startup failure carries the
+    // forward guidance; no older stage was launched under the unknown
+    // fence (eligible() admits nothing) and nothing was killed.
+    diagnostics.floorUnknown = true;
+    finalReason = FLOOR_UNKNOWN;
+  } else if (diagnostics.floorBlocked && floor && floor.kind === 'at') {
     const candidateCore = versionCore(candidateVersion(extra.candidate));
     const atOrAboveFloor = !candidateCore || candidateCore[0] > floor.at[0] ||
       (candidateCore[0] === floor.at[0] && candidateCore[1] >= floor.at[1]);
@@ -397,7 +438,7 @@ async function fallBack(lc, reason, diagnostics, launched, code, extra = {}) {
 // stage with lc.reopen, and launches it with lc.launchKept; never reselects a
 // candidate and never starts a 0.56 candidate, so it cannot create a refusal loop.
 async function cutoverOwnerEntries(lc) {
-  const floor = await lc.floor();
+  const floor = await readFloor(lc);
   const recorded = await lc.recorded();
   return eligible(recorded, floor).filter(entry => isCutoverOwner(entry.version));
 }
@@ -431,7 +472,7 @@ async function reopenCutoverOwner(lc) {
       continue;
     }
     let floorNow;
-    try { floorNow = await lc.floor(); } catch { floorNow = Floor.UNREADABLE; }
+    try { floorNow = await readFloor(lc, entry.version); } catch { floorNow = Floor.UNREADABLE; }
     if (!floorNow || !Floor.admits(floorNow, entry.version)) {
       log(`The upgrade floor no longer admits the last known good v${entry.version}; not launching it as the 0.55.x owner`);
       continue;
@@ -462,7 +503,7 @@ async function reopenCutoverOwner(lc) {
 module.exports = {
   PYTHON_REQUIRED, STAGING_FAILED, VERSION_UNKNOWN, NEWER_RUNNING, REPLACEMENT_FAILED, HEALTH_UNCERTAIN, PACKAGE_REJECTED,
   NOT_HEALTHY, START_FAILED, CANNOT_SELECT, CANNOT_AUTHENTICATE, PYTHON_FOR_REPLACE, NONE_AFTER_REPLACEMENT, OLDER_ATTACHED, OLDER_WON,
-  CUTOVER_HOLDERS_ACTIVE, CUTOVER_RECORDS_UNRESOLVED, BELOW_FLOOR, FORWARD_RETRY, REFUSAL_CODES,
+  CUTOVER_HOLDERS_ACTIVE, CUTOVER_RECORDS_UNRESOLVED, BELOW_FLOOR, FORWARD_RETRY, FLOOR_UNKNOWN, REFUSAL_CODES,
   ConnectionError, sameDaemon, replacement, attachWinner, connectWith, fallBack,
   cutoverReason, isCutoverOwner, cutoverOwnerEntries, reopenCutoverOwner, starterEvidenceMatches,
 };

@@ -811,14 +811,36 @@ async function confirmRemoteLockRescue(prompt) {
   }
 }
 
-async function cutoverNotice(type, title, message) {
-  const parent = revealForDialog();
-  try {
-    const options = { type: type === 'warning' ? 'warning' : 'info', title, message,
-      buttons: [t('common.ok')], defaultId: 0, cancelId: 0, noLink: true };
-    if (parent) await dialog.showMessageBox(parent, options);
-    else await dialog.showMessageBox(options);
-  } catch {}
+// The extreme-exception dialog: shown only after the consented
+// automatic ladder is OS-refused. Sanitized sub-reason and survivor
+// PID/image lines only (built by RuntimeManager from the closed-set
+// helper diagnostics); the explicit force-stop action is never OK-only
+// and Cancel keeps the current state without quitting silently.
+let cutoverForceDialog = null;
+function confirmCutoverForceStop(context = {}) {
+  const attempt = state.connecting || null;
+  if (attempt && cutoverForceDialog && cutoverForceDialog.attempt === attempt) return cutoverForceDialog.promise;
+  const promise = (async () => {
+    const parent = revealForDialog();
+    const survivors = context && Array.isArray(context.survivors) ? context.survivors : [];
+    const survivorText = survivors.length
+      ? survivors.map(s => t('cutover.forceRetry.survivorLine', { image: s.image, pid: s.pid })).join('\n')
+      : t('cutover.forceRetry.survivorsNone');
+    const options = { type: 'warning', title: t('cutover.forceRetry.title'),
+      message: t('cutover.forceRetry.message', {
+        reason: (context && typeof context.subReason === 'string' && context.subReason) || 'termination_failed',
+        survivors: survivorText,
+      }),
+      buttons: [t('common.cancel'), t('common.forceStopAllWerkschaftRetry')], defaultId: 0, cancelId: 0, noLink: true };
+    try {
+      const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+      return !!answer && answer.response === 1;
+    } catch {
+      return false;
+    }
+  })();
+  if (attempt) cutoverForceDialog = { attempt, promise };
+  return promise;
 }
 
 // ---- startup ---------------------------------------------------------------
@@ -902,9 +924,8 @@ async function start() {
       setCookie: async (cookie) => { await ses.cookies.set(policy.cookieDetails(cookie)); return true; },
       locale,
       confirmCutoverStopHolders,
+      confirmCutoverForceStop,
       confirmRemoteLockRescue,
-      quitNow,
-      cutoverNotice,
     });
   }
   const closeModule = optional('close');

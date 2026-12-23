@@ -20,6 +20,7 @@ const { ACTIONS, GITHUB, assetUrl, releaseVersion, matches, parseSemver } = requ
 const { FAILURE_CATEGORIES, isFailureCategory, remainingDetails, logFullStopOutcome, isValidProfileName } = require('./full-stop-diagnostics.cjs');
 const { classifyDaemonVersion, normalizeCutoverOwnerProof, buildRescuePromptMessage } = require('./remote-lock-rescue.cjs');
 const { stopPriorDaemonDirect, createCutoverProcessTools } = require('./cutover-process.cjs');
+const { createDaemonRecover, sanitizeDiagnostics, sanitizeResult, sanitizeSurvivors } = require('./daemon-recover.cjs');
 const pruner = require('./runtime-prune.cjs');
 const { resolveLocale, translate, localizeDaemonReason } = require('./i18n.cjs');
 
@@ -31,21 +32,6 @@ const WAIT_STOPPED_MS = 20 * 1000;
 const SUCCESSOR_GRACE_MS = 1500;
 const STOPPED_BUT_RUNNING = 'Every session was stopped, but the background service did not exit. Werkschaft stays open.';
 const CUTOVER_MINOR = 56;
-const CUTOVER_TARGET_FALLBACK = '';
-function cutoverTitle(locale, kind, target) {
-  const version = typeof target === 'string' && target ? target : CUTOVER_TARGET_FALLBACK;
-  if (kind === 'blocked') {
-    return version
-      ? translate(locale, 'cutover.abort.titleBlocked', { target: version })
-      : translate(locale, 'cutover.abort.titleBlockedNoVersion');
-  }
-  return version
-    ? translate(locale, 'cutover.abort.titleStopped', { target: version })
-    : translate(locale, 'cutover.abort.titleStoppedNoVersion');
-}
-function localizeCutoverRefusal(reason, locale) {
-  return localizeDaemonReason(reason, locale);
-}
 const POST_FLOOR_RETAIN_MESSAGE = translate('en', 'cutover.abort.postFloor');
 const CUTOVER_REFUSAL_CODES = new Set(['cutover-holders-active', 'cutover-records-unresolved']);
 const isCutoverCode = code => CUTOVER_REFUSAL_CODES.has(code);
@@ -277,10 +263,12 @@ class RuntimeManager extends EventEmitter {
     this._watch = null;
     this.locale = options.locale ?? 'en';
     this.confirmCutoverStopHolders = typeof options.confirmCutoverStopHolders === 'function' ? options.confirmCutoverStopHolders : null;
+    this.confirmCutoverForceStop = typeof options.confirmCutoverForceStop === 'function' ? options.confirmCutoverForceStop : null;
+    this._injectedRecover = options.daemonRecover || null;
+    this._recoverRunner = null;
+    this._recoverCache = null;
     this.confirmRemoteLockRescue = typeof options.confirmRemoteLockRescue === 'function' ? options.confirmRemoteLockRescue : null;
     this.cutoverProcessTools = options.cutoverProcessTools || null;
-    this.quitNow = typeof options.quitNow === 'function' ? options.quitNow : null;
-    this.cutoverNotice = typeof options.cutoverNotice === 'function' ? options.cutoverNotice : null;
     this._scheduler = new fetcher.FetchScheduler({ timers: this.timers, random: this.random, log: this.log, task: () => this.checkForUpdate() });
   }
 
@@ -341,6 +329,7 @@ class RuntimeManager extends EventEmitter {
       cache, resourcesDir: this.resourcesDir, development: this.development, userData: this.paths.userData, stages: this.lkg,
       selectFn, python: this.python, platform: this.platform, env: this.env, spawn: this.spawn, fetch: this.fetch,
       timers: this.timers, now: this.now, log: this.log, logPath: this.logPath, excludeSha,
+      daemonRecover: this._daemonRecoverRunner(cache),
       onProgress: (progress) => this._setStartupProgress(progress),
     });
   }
@@ -364,19 +353,69 @@ class RuntimeManager extends EventEmitter {
     return attempt;
   }
 
-  async _notifyCutover(type, title, message) {
-    if (typeof this.cutoverNotice !== 'function') return;
-    try { await this.cutoverNotice(type, title, message); } catch {
-      // Fixed text only: the thrown error may carry endpoint or session data.
-      this.log('Could not show the upgrade notice');
+  // The vetted-helper runner for this cache root. An injected
+  // options.daemonRecover (function or runner object) is the test seam:
+  // every action then goes through it and the production spawn is never
+  // reached. The runner logs only closed tokens itself.
+  _daemonRecoverRunner(cache = null) {
+    let resolved = cache;
+    if (!resolved) {
+      try { resolved = activeCacheRoot({ env: this.env, platform: this.platform, cwd: this.cwd }); } catch { resolved = null; }
+    }
+    const injected = this._injectedRecover;
+    if (injected) {
+      const adapter = {
+        run: (action, opts = {}) => this._runDaemonRecover(action, { ...opts, cache: opts.cache || resolved }),
+        inspect: opts => this._runDaemonRecover('inspect', { ...(opts || {}), cache: (opts && opts.cache) || resolved }),
+        cutover: opts => this._runDaemonRecover('cutover', { ...(opts || {}), cache: (opts && opts.cache) || resolved }),
+        fullQuit: opts => this._runDaemonRecover('full-quit', { ...(opts || {}), cache: (opts && opts.cache) || resolved }),
+      };
+      return adapter;
+    }
+    if (this._recoverRunner && this._recoverCache === resolved) return this._recoverRunner;
+    const runner = createDaemonRecover({
+      spawn: this.spawn, env: this.env, platform: this.platform, timers: this.timers, log: this.log,
+      resourcesDir: this.resourcesDir, development: this.development,
+    });
+    this._recoverRunner = runner;
+    this._recoverCache = resolved;
+    return runner;
+  }
+
+  async _runDaemonRecover(action, { candidate = null, cache = null } = {}) {
+    const failure = subReason => ({ ok: false, crossing: false, sub_reason: subReason });
+    try {
+      const injected = this._injectedRecover;
+      if (injected) {
+        const opts = { candidate, cache };
+        const raw = typeof injected === 'function' ? await injected(action, opts)
+          : typeof injected.run === 'function' ? await injected.run(action, opts)
+          : null;
+        const result = sanitizeResult(raw);
+        this.log(`daemon-recover action=${action} ok=${result.ok} sub_reason=${result.sub_reason || ''}`);
+        return result;
+      }
+      let resolved = cache;
+      if (!resolved) resolved = activeCacheRoot({ env: this.env, platform: this.platform, cwd: this.cwd });
+      const runner = this._daemonRecoverRunner(resolved);
+      return sanitizeResult(await runner.run(action, { candidate, cache: resolved }));
+    } catch {
+      this.log(`daemon-recover action=${action} ok=false sub_reason=helper_failed`);
+      return failure('helper_failed');
     }
   }
 
-  async _quitCutover() {
-    if (typeof this.quitNow !== 'function') return;
-    try { await this.quitNow(); } catch {
-      this.log('Could not quit after declining the upgrade');
-    }
+  // Explicit user-confirmed hung-Full-Quit recovery for the close flow:
+  // the same vetted helper, action full-quit, no floor gate. Returns
+  // only { ok, sub_reason?, survivors? } (closed-set sanitized).
+  async forceQuitAll(options = {}) {
+    const candidate = options && typeof options === 'object' ? (options.candidate || null) : null;
+    const cache = options && typeof options === 'object' ? (options.cache || null) : null;
+    const result = await this._runDaemonRecover('full-quit', { candidate, cache });
+    const out = { ok: result.ok === true };
+    if (result.sub_reason) out.sub_reason = result.sub_reason;
+    if (result.survivors) out.survivors = result.survivors;
+    return out;
   }
 
   async _cutoverState(lc) {
@@ -468,31 +507,96 @@ class RuntimeManager extends EventEmitter {
       }, useLc);
     };
 
-    const first = await raw({ ...options }, false);
-    const firstCutover = cutoverOf(first);
+    // Hung-predecessor preflight: a prior daemon wedged on the starter
+    // lock may never produce a typed refusal. Only when discovery
+    // finds no healthy daemon but a prior endpoint record exists do we
+    // consult the read-only helper inspect; a proven crossing enters
+    // the same single-consent flow below. No endpoint / no crossing /
+    // any unrelated failure changes nothing — ordinary startup errors
+    // never become force-stop triggers.
+    const firstEntry = await (async () => {
+      let hung = null;
+      try {
+        const probeLc = this._lifecycle({ ...options });
+        lc = probeLc;
+        const discovered = await probeLc.discover().catch(() => null);
+        if (!discovered && probeLc.dashboard &&
+            fs.existsSync(path.join(probeLc.dashboard, 'endpoint.json'))) {
+          const insp = await this._runDaemonRecover('inspect', {
+            candidate: options.candidate || null, cache: probeLc.cache,
+          });
+          if (insp.crossing) hung = insp;
+        }
+      } catch {}
+      try {
+        return { entry: await raw({ ...options }, false), hung };
+      } catch (error) {
+        if (hung && error && typeof error === 'object') return { entry: { lc, error }, hung };
+        throw error;
+      }
+    })();
+    const first = firstEntry.entry;
+    const firstCutover = cutoverOf(first) || (firstEntry.hung && first.error ? {
+      code: 'cutover-holders-active', alive: false, result: null, error: first.error,
+      lc: first.lc, candidate: first.error.candidate || activeCandidate,
+    } : null);
     if (!firstCutover) return finish(first.result, first.lc);
     activeCandidate = firstCutover.candidate || activeCandidate;
     const retryOptions = activeCandidate ? { ...options, candidate: activeCandidate } : { ...options };
     lc = firstCutover.lc;
 
-    const handleUnresolved = async (entry) => {
-      const reason = entry.result ? entry.result.refusal : entry.error.reason;
-      this.log(`cutover records unresolved (alive=${!!entry.result})`);
-      await this._notifyCutover('info',
-        cutoverTitle(this.resolvedLocale(), 'blocked', candidateVersionText(activeCandidate) || this.shellVersion || ''),
-        localizeCutoverRefusal(reason, this.resolvedLocale()));
-      if (entry.result) return finish(entry.result, entry.lc);
-      throw entry.error;
+    // Both pre-consent blockers (holders active and records unresolved)
+    // enter this same single-consent flow; neither is an OK-only stop.
+    // Dynamic candidate check: the candidate's major.minor decides
+    // prior/same-minor, never a hardcoded pair, and the Go helper
+    // re-proves the crossing under launcher-start.lock before any kill.
+    const candidateCore = versionCore(candidateVersionText(activeCandidate) || this.shellVersion || '');
+    const daemonMinorCompare = version => {
+      const core = versionCore(version);
+      if (!core || !candidateCore) return null;
+      if (core[0] !== candidateCore[0]) return core[0] < candidateCore[0] ? -1 : 1;
+      if (core[1] !== candidateCore[1]) return core[1] < candidateCore[1] ? -1 : 1;
+      return 0;
     };
-    if (firstCutover.code === 'cutover-records-unresolved') return handleUnresolved(firstCutover);
+    const isSameOrNewerDaemon = daemon => {
+      const cmp = daemonMinorCompare(daemon && daemon.version);
+      if (cmp !== null) return cmp >= 0;
+      return atLeastCutover(daemon && daemon.version) && !isCutoverOwner(daemon && daemon.version);
+    };
+    const withDiag = (target, source) => ({ ...target, ...sanitizeDiagnostics(source || {}) });
+    const recover = action => this._runDaemonRecover(action, {
+      candidate: activeCandidate, cache: (lc && lc.cache) || null,
+    });
 
-    const abortCutover = async (message, { lc: context = null, aliveResult = null, lkg: lkgContext = null, reason = 'unknown' } = {}) => {
-      // The message goes to the dialog only; the log carries solely the
-      // caller-supplied fixed classification token.
+    // Preflight inspect: strictly read-only admission evidence. It also
+    // covers a hung predecessor that blocks the starter lock before any
+    // typed refusal could arrive. floor_unknown never kills: pin a live
+    // daemon if there is one, otherwise fail forward through the normal
+    // startup-failure surface.
+    const preflight = await recover('inspect');
+    if (preflight.sub_reason === 'floor_unknown') {
+      this.log('cutover floor unknown; nothing will be stopped');
+      const guidance = this.t('cutover.floorUnknown');
+      if (firstCutover.result) {
+        return finish(withDiag({ ...firstCutover.result, refusal: guidance }, preflight), firstCutover.lc);
+      }
+      throw Object.assign(new ConnectionError(guidance, { code: firstCutover.code }),
+        withDiag({ candidate: activeCandidate, attempted: true }, preflight));
+    }
+    const floorBelowDynamic = state => {
+      if (state && state.floorBelow) return true;
+      const floorCore = preflight && preflight.floor ? lkg.Floor.parse(preflight.floor) : null;
+      return !!(candidateCore && floorCore &&
+        (floorCore[0] < candidateCore[0] || (floorCore[0] === candidateCore[0] && floorCore[1] < candidateCore[1])));
+    };
+
+    const abortCutover = async (message, { lc: context = null, aliveResult = null, lkg: lkgContext = null, reason = 'unknown', diagnostics = null } = {}) => {
+      // No OK-only modal: log the closed classification (plus sanitized
+      // sub_reason), pin a still-running daemon when possible, and
+      // otherwise throw the normal typed failure carrying diagnostics.
       const classification = CUTOVER_ABORT_REASONS.has(reason) ? reason : 'unknown';
-      this.log(`cutover aborted (reason=${classification})`);
-      await this._notifyCutover('warning',
-        cutoverTitle(this.resolvedLocale(), 'stopped', candidateVersionText(activeCandidate) || this.shellVersion || ''), message);
+      const diag = sanitizeDiagnostics(diagnostics || aliveResult || {});
+      this.log(`cutover aborted (reason=${classification}${diag.sub_reason ? ` sub_reason=${diag.sub_reason}` : ''})`);
       const useLc = context || lc || firstCutover.lc;
       let current = null;
       try { current = await useLc.discover(); } catch { current = null; }
@@ -500,50 +604,125 @@ class RuntimeManager extends EventEmitter {
       this.log(`cutover abort rediscovery (current=${!!current} fallback=${fallback})`);
       if (current) {
         if (lkgContext) {
-          return finish({ daemon: current, refusal: message, refusalCode: 'cutover-holders-active', fallback: null,
+          return finish(withDiag({ daemon: current, refusal: message, refusalCode: firstCutover.code, fallback: null,
             attempted: true, launched: null, lkgEntry: lkgContext.lkgEntry, lkgPackage: lkgContext.lkgPackage,
-            candidate: activeCandidate }, useLc);
+            candidate: activeCandidate }, diag), useLc);
         }
         const base = aliveResult ? { ...aliveResult } : {};
-        return finish({ ...base, daemon: current, refusal: message, refusalCode: 'cutover-holders-active',
-          attempted: base.attempted !== undefined ? base.attempted : true, candidate: base.candidate || activeCandidate }, useLc);
+        return finish(withDiag({ ...base, daemon: current, refusal: message,
+          refusalCode: (aliveResult && aliveResult.refusalCode) || firstCutover.code,
+          attempted: base.attempted !== undefined ? base.attempted : true, candidate: base.candidate || activeCandidate }, diag), useLc);
       }
-      throw Object.assign(new ConnectionError(message, { code: 'cutover-holders-active' }), {
-        attempted: true, candidate: activeCandidate,
-      });
+      throw Object.assign(new ConnectionError(message, { code: firstCutover.code || 'cutover-holders-active' }),
+        withDiag({ attempted: true, candidate: activeCandidate }, diag));
     };
 
-    const launchFlagged = async (cutoverOwnerProof = null) => {
+    const askForceRetry = async result => {
+      if (typeof this.confirmCutoverForceStop !== 'function') {
+        this.log('cutover force-stop retry unavailable');
+        return false;
+      }
+      try {
+        const answer = await this.confirmCutoverForceStop({
+          target: candidateVersionText(activeCandidate) || this.shellVersion || '',
+          subReason: (result && result.sub_reason) || 'termination_failed',
+          survivors: sanitizeSurvivors(result && result.survivors) || [],
+        });
+        this.log(answer === true ? 'cutover force-stop retry confirmed' : 'cutover force-stop retry cancelled');
+        return answer === true;
+      } catch {
+        this.log('cutover force-stop retry cancelled');
+        return false;
+      }
+    };
+
+    // One flagged launch attempt. A same-or-newer-minor daemon is
+    // attached, never force-stopped; a prior-minor daemon still present
+    // is reported blocked for the escalation step; with no daemon the
+    // flagged launch runs and Go's locked startup handles dead-record
+    // remediation itself.
+    const launchFlaggedOnce = async (cutoverOwnerProof = null) => {
       const state = await this._cutoverState(lc);
-      if (state.current && atLeastCutover(state.current.version) && !isCutoverOwner(state.current.version)) {
-        return attachCurrent(state.current, lc);
+      if (state.current && isSameOrNewerDaemon(state.current)) {
+        return { done: true, value: await attachCurrent(state.current, lc) };
       }
-      if (state.discoverFailed || state.floorUnreadable || !state.floorBelow) {
-        return abortCutover(this.t('cutover.abort.stateUnreadableBeforeHolderStop'), { lc, reason: 'state-unreadable-before-holder-stop' });
-      }
-      if (state.current) return abortCutover(this.t('cutover.abort.noHandoff'), { lc, reason: 'no-handoff' });
+      if (state.current) return { blockedCurrent: true, state };
       this.log(`cutover direct flagged launch requested (proof=${cutoverOwnerProof ? 'captured' : 'none'})`);
       const flagged = await raw(retryOptions, true, true, cutoverOwnerProof);
       const flaggedCutover = cutoverOf(flagged);
-      if (!flaggedCutover) return finish(flagged.result, flagged.lc);
-      if (flaggedCutover.code === 'cutover-records-unresolved') return handleUnresolved(flaggedCutover);
-      return abortCutover(this.t('cutover.abort.stillActive'), { lc: flagged.lc, aliveResult: flagged.result || null, reason: 'holders-still-active' });
+      if (!flaggedCutover) return { done: true, value: await finish(flagged.result, flagged.lc) };
+      return { cutover: flaggedCutover, flagged };
     };
 
-    // Recheck before prompting: a late 0.56+ winner is attached as-is with
-    // no modal, and an unreadable or already-committed floor must not
-    // trigger the old (pre-floor stop) flow at all.
+    // Post-consent automatic escalation: the vetted helper re-proves
+    // the dynamic crossing under the launcher lock and force-stops to
+    // verified zero survivors; bounded retries, then the single OS
+    // refusal dialog (Force-Stop All ws-mcp and Retry / Cancel). Only a
+    // verified-zero helper result reaches the flagged launch.
+    const escalateAndLaunch = async (cutoverOwnerProof = null) => {
+      let last = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        last = await recover('cutover');
+        if (last.ok) {
+          const launched = await launchFlaggedOnce(cutoverOwnerProof);
+          if (launched.done) return launched.value;
+          if (launched.cutover) {
+            last = sanitizeResult({ ok: false, crossing: true,
+              ...sanitizeDiagnostics(launched.cutover.result || launched.cutover.error || {}) });
+            break;
+          }
+          continue;
+        }
+        if (last.sub_reason === 'floor_unknown') {
+          return abortCutover(this.t('cutover.floorUnknown'),
+            { lc, reason: 'state-unreadable-before-stop', diagnostics: last });
+        }
+        if (last.sub_reason === 'not_crossing' || last.sub_reason === 'below_floor') {
+          const state = await this._cutoverState(lc);
+          if (state.current && isSameOrNewerDaemon(state.current)) return attachCurrent(state.current, lc);
+          return abortCutover(this.t('cutover.abort.stillActive'),
+            { lc, aliveResult: firstCutover.result, reason: 'holders-still-active', diagnostics: last });
+        }
+      }
+      if (await askForceRetry(last)) {
+        const again = await recover('cutover');
+        if (again.ok) {
+          const launched = await launchFlaggedOnce(cutoverOwnerProof);
+          if (launched.done) return launched.value;
+          if (launched.cutover) {
+            last = sanitizeResult({ ok: false, crossing: true,
+              ...sanitizeDiagnostics(launched.cutover.result || launched.cutover.error || {}) });
+          } else last = again;
+        } else last = again;
+      }
+      return abortCutover(this.t('cutover.abort.stillActive'),
+        { lc, aliveResult: firstCutover.result, reason: 'holders-still-active', diagnostics: last });
+    };
+
+    const launchFlagged = async (cutoverOwnerProof = null) => {
+      const firstTry = await launchFlaggedOnce(cutoverOwnerProof);
+      if (firstTry.done) return firstTry.value;
+      return escalateAndLaunch(cutoverOwnerProof);
+    };
+
+    // Recheck before prompting: a late same-or-newer-minor winner is
+    // attached as-is with no modal. With neither a below-candidate
+    // floor nor a helper-proven crossing there is nothing a consent
+    // could safely stop, so fail without prompting (pin/throw, no OK
+    // modal). A proven crossing with a hung/inaccessible predecessor
+    // still prompts: the helper decides under the lock after consent.
     const beforeModal = await this._cutoverState(lc);
-    if (beforeModal.current && atLeastCutover(beforeModal.current.version) && !isCutoverOwner(beforeModal.current.version)) {
+    if (beforeModal.current && isSameOrNewerDaemon(beforeModal.current)) {
       return attachCurrent(beforeModal.current, lc);
     }
-    if (beforeModal.discoverFailed || beforeModal.floorUnreadable || !beforeModal.floorBelow) {
+    if (!floorBelowDynamic(beforeModal) && !(preflight && preflight.crossing)) {
       return abortCutover(this.t('cutover.abort.stateUnreadableBeforeStop'),
-        { lc, aliveResult: firstCutover.result, reason: 'state-unreadable-before-stop' });
+        { lc, aliveResult: firstCutover.result, reason: 'state-unreadable-before-stop', diagnostics: preflight });
     }
 
     const yes = await askConsent({
       target: candidateVersionText(activeCandidate) || this.shellVersion || '',
+      subReason: (preflight && preflight.sub_reason) || '',
       prev: (beforeModal.current && beforeModal.current.version) ||
         (firstCutover.result && firstCutover.result.daemon && firstCutover.result.daemon.version) ||
         (firstCutover.error && firstCutover.error.daemon && firstCutover.error.daemon.version) || '',
@@ -585,10 +764,13 @@ class RuntimeManager extends EventEmitter {
           refusalCode: firstCutover.result ? firstCutover.code : null, fallback: null,
           attempted: true, launched: null, candidate: activeCandidate, cutoverDeclined: true }, lc);
       }
-      await this._quitCutover();
-      throw firstCutover.error || Object.assign(
-        new ConnectionError(firstCutover.result ? firstCutover.result.refusal : this.t('cutover.abort.stillActive'), { code: firstCutover.code }),
-        { candidate: activeCandidate, attempted: true });
+      // Declined with nothing safe to stay on: do not quit silently and
+      // do not loop an OK modal. The normal typed failure surfaces with
+      // recovery options; the staged update is kept for a later retry.
+      throw Object.assign(firstCutover.error || new ConnectionError(
+        firstCutover.result ? firstCutover.result.refusal : this.t('cutover.abort.declined'),
+        { code: firstCutover.code }),
+        withDiag({ candidate: activeCandidate, attempted: true }, preflight));
     }
 
     // Yes: revalidate floor/endpoint after consent. Consent binds only to
@@ -596,23 +778,20 @@ class RuntimeManager extends EventEmitter {
     // reopened 0.55.x LKG owner — never to a replacement 0.55.x process
     // that appeared in between.
     const afterConsent = await this._cutoverState(lc);
-    if (afterConsent.current && atLeastCutover(afterConsent.current.version) && !isCutoverOwner(afterConsent.current.version)) {
+    if (afterConsent.current && isSameOrNewerDaemon(afterConsent.current)) {
       return attachCurrent(afterConsent.current, lc);
-    }
-    if (afterConsent.discoverFailed || afterConsent.floorUnreadable || !afterConsent.floorBelow) {
-      return abortCutover(this.t('cutover.abort.stateUnreadableBeforeStop'),
-        { lc, aliveResult: firstCutover.result, reason: 'state-unreadable-before-stop' });
     }
     let expectedDaemon = null;
     if (firstCutover.result) {
       expectedDaemon = firstCutover.result.daemon;
       if (!afterConsent.current || !sameDaemon(afterConsent.current, expectedDaemon)) {
-        return abortCutover(this.t('cutover.abort.ownerChangedBeforeStop'),
-          { lc, aliveResult: firstCutover.result, reason: 'owner-changed-before-stop' });
+        this.log('cutover owner changed after consent; delegating to the locked helper check');
+        if (afterConsent.current) return escalateAndLaunch(null);
+        return launchFlagged(null);
       }
       this.log('cutover owner revalidated (same=true)');
     } else {
-      if (afterConsent.current) return abortCutover(this.t('cutover.abort.noHandoff'), { lc, reason: 'no-handoff' });
+      if (afterConsent.current) return escalateAndLaunch(null);
       // No active daemon (force-crashed/stopped predecessor): the one
       // consent already given is the whole gate — launch the staged
       // candidate flagged exactly once, with no LKG-reopen prerequisite
@@ -622,32 +801,25 @@ class RuntimeManager extends EventEmitter {
     }
 
     const outcome = await this.fullStop({ daemon: expectedDaemon, lifecycle: lc, callerVersion: candidateVersionText(activeCandidate) });
-    const ownerContext = { lc, aliveResult: firstCutover.result, reason: 'full-stop-not-stopped' };
     if (!outcome || outcome.kind !== 'stopped' || outcome.exited !== true) {
-      const message = (outcome && outcome.message) || fullStopMessage(outcome || {}, this.resolvedLocale());
-      return abortCutover(message, ownerContext);
+      // Graceful HTTP and the verified targeted stop did not finish
+      // (hung, failed, or missing proof — the legacy PowerShell/hash
+      // proof is never the sole gate): automatically fall back to the
+      // vetted helper under the same single consent, then launch.
+      this.log(`cutover graceful stop incomplete (kind=${safeFullStopKind(outcome)})`);
+      return escalateAndLaunch(outcome && outcome.cutoverOwnerProof ? outcome.cutoverOwnerProof : null);
     }
 
-    // Confirmed stopped + exited: revalidate successor floor and endpoint
-    // before acting. Any other successor — a replacement 0.55.x included —
-    // is an uncertain handoff: attach only a 0.56+ winner, flag nothing.
+    // Confirmed stopped + exited: attach only a same-or-newer winner.
+    // Any other successor delegates to the locked helper check (it
+    // re-proves the crossing under the lock and refuses same-minor);
+    // with no successor the flagged launch runs and Go's locked
+    // startup handles dead records and quarantine remediation.
     const afterStop = await this._cutoverState(lc);
-    if (afterStop.discoverFailed || afterStop.floorUnreadable) {
-      return abortCutover(this.t('cutover.abort.stateUnreadableAfterStop'), { lc, reason: 'state-unreadable-after-stop' });
-    }
-    if (afterStop.current && atLeastCutover(afterStop.current.version) && !isCutoverOwner(afterStop.current.version)) {
+    if (afterStop.current && isSameOrNewerDaemon(afterStop.current)) {
       return attachCurrent(afterStop.current, lc);
     }
-    if (!afterStop.floorBelow) {
-      return abortCutover(this.t('cutover.abort.stateChangedAfterStop'), { lc, reason: 'state-changed-after-stop' });
-    }
-    if (afterStop.current) return abortCutover(this.t('cutover.abort.noHandoff'), { lc, reason: 'no-handoff' });
-
-    // The verified direct stop already drained or terminated the
-    // 0.55.x owner: launch the staged candidate flagged exactly once,
-    // passing the owner proof captured from authenticated health
-    // before any destructive step (none when health carried no proof).
-    // No unflagged retry and no rescue authority is ever inferred here.
+    if (afterStop.current) return escalateAndLaunch(outcome.cutoverOwnerProof || null);
     return launchFlagged(outcome.cutoverOwnerProof || null);
   }
 
@@ -684,6 +856,7 @@ class RuntimeManager extends EventEmitter {
       fallback: result.fallback, attempted: !!result.attempted, launched: result.launched || null,
       keepDocument, cookie, cookieSet };
     if (result.cutoverDeclined) out.cutoverDeclined = true;
+    Object.assign(out, sanitizeDiagnostics(result));
     return out;
   }
 
@@ -713,6 +886,9 @@ class RuntimeManager extends EventEmitter {
     Object.assign(out, { code: failure.code, reason: payload.reason, pythonRequired: failure.pythonRequired,
       payload, diagnostics: report(payload),
       attempted: !!failure.attempted, launched: failure.launched || null });
+    // Closed-set T0 diagnostics ride the failure object only; the
+    // report/payload text stays exactly as before.
+    Object.assign(out, sanitizeDiagnostics(failure));
     return out;
   }
 
