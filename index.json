@@ -499,6 +499,9 @@
         }
       }
     },
+    "261223-refactor-daemon-mailbox-spawn-and-index-idle-churn": {
+      "registered_at": "2026-12-23T08:14:50Z"
+    },
     "261223-refactor-wswhiteboard-view-diff-and-revision-churn": {
       "registered_at": "2026-12-23T08:14:44Z"
     }
