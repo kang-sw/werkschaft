@@ -515,7 +515,14 @@
       }
     },
     "261224-refactor-split-dashboard-tracker-assets": {
-      "registered_at": "2026-12-23T19:55:36Z"
+      "registered_at": "2026-12-23T19:55:36Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-23T20:43:41Z"
+      }
     },
     "261224-refactor-split-dashboard-virtual-and-companion-assets": {
       "registered_at": "2026-12-23T20:30:39Z"
