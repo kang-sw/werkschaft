@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 80943166928876c1
 sage-review-completeness-reviewed: 80943166928876c1
+completed: 2026-12-24
 ---
 
 # Split the Three Large Dashboard CSS Assets
@@ -155,3 +156,27 @@ All comparisons must exit 0. Also verify assembled logical `dashboard.css`, `Tra
 - Use `ws/exec.locked` for heavy builds, browser suites, race/multi-package tests; unlocked exec for narrow checks. Browser prerequisites missing means a recorded omission, not a pass. No new visual mockup is required for byte-identical CSS; verify existing rendered fixtures.
 
 Both content and intent refactor checklists were applied while drafting. HEAD sizes, section boundaries, readers, attributes, zero allowlist rows, and temporary `cmp` passed; implementation suites are specified for the implementer and have not been claimed as executed.
+
+### Result (4811751c7d40) - 2026-12-24
+
+- **Landed (`4811751c7d405808990fe4d3e8fae30398471d05` on `impl/develop/trio-zesty-ajar`, base `71d846e8999f6eb66927f81ce6f61c031ef17558`):**
+  - Verbatim byte-exact T0 split of 3 large CSS assets under `agents-plugin-tool/internal/wsdashboard/assets/` into 9 LF-only fragments strictly `< 35,840 B` (and `<= 30,720 B`):
+    - `ext-chat-drawer.css` (24,876 B / 214 L) + `ext-chat-drawer-mail.css` (22,574 B / 205 L) + `ext-chat-drawer-threads.css` (23,060 B / 177 L) = **70,510 B** (SHA-256 `7e3d822fb04ceb70391ae3ad98bf15f827fd43aa4be51bcc79cf1d736b1ae820`).
+    - `dashboard-locks-timeline.css` (20,704 B / 791 L) + `dashboard-locks-detail.css` (23,522 B / 775 L) + `dashboard-locks.css` (23,260 B / 673 L) = **67,486 B** (SHA-256 `2c1904abe1c4afec309c48404496c0a610156365176b59a98ba0cc17b942cb56`; `.lk-m-pulse` retained in Part 3).
+    - `dashboard.css` (29,381 B / 444 L) + `dashboard-status.css` (22,022 B / 234 L) + `dashboard-user-alert.css` (13,232 B / 318 L) = **64,635 B** (SHA-256 `e9c98cf9b68875003ac6aa3611f023acef368b54e9470c5b125fbc5b2aa3d6c8`; all `:root` token blocks and `.top {` retained in Part 1).
+  - Updated `pages.go` (`//go:embed` + `extChatDrawerStyleFiles` + `dashboardStyleFiles`), `pages_script_map.go` (`case "ext-chat-drawer.css"`), `asset_source_test.go` (+ `TestDashboardAssetSourceAssemblyIncludesExtChatAndFrameCSS`), `css_animation_invariant_test.go` (`dashboardCoreCSS` 3-fragment `checkMotionCSSGuards` per `(6951)`, exact allowance keys moved to `dashboard-status.css|.pulse` and `dashboard-user-alert.css|.d-ualert-alarm .d-ualert-badge::before`, hidden-subtree guard on `dashboard-user-alert.css`, regression fixture key updated), `testdata/asset-source.cjs` (`ext-chat-drawer.css` Go-list decl + `dashboard-locks.css` 3-fragment lookup), 2 direct ext-chat readers (`frontend/src/ext-chat/core.test.ts`, `testdata/tracker-registration.browser.cjs`), 1 direct locks reader (`testdata/locks-helpers.test.cjs`), and 15 raw `dashboard.css` JS/TS/CJS readers using ordered 3-fragment concat per `(6950)`.
+  - Zero edits to `.gitattributes`, `internal/frontendcontract/testdata/allowlist.tsv`, `frame_assets.go`, `page_routes.go`, `insights_page.go`, or locked warm-branch overlap files.
+- **Verification:**
+  - Byte parity (`cmp` / Node Buffer equality + SHA-256), sizes `< 35,840 B`, LF-only (CR=0), and `git diff --exit-code` clean on `.gitattributes`, `allowlist.tsv`, and locked overlap files.
+  - Go: `TestDashboardAssetSourceAssembly|TestCSSInfiniteAnimationBudget|TestCSSInfiniteAnimationBudgetRejectsRegressions|TestCSSClassesDoNotCollideAcrossModules|TestWhiteboardPillEdgesCannotMatchHeaderTop|TestInsightsShellCarriesTheTokensItUses|TestCSSRootRulesKeepOnlyTokenBlocks|TestDevAssets|TestDevGenerationStreamWake|TestLiveAssetCacheWarmRequestsAndRecovery` PASS (19.303s); `TestTestwaitRatchet|TestWindowsTestStaticGuards` PASS (4.241s).
+  - Frontend: `typecheck` PASS (exit 0), `contract` PASS (`TestFrontendSourceContract|TestJSTestwaitRatchet`, exit 0), `test:node` PASS (exit 0: 2500/2503 pass, 0 fail, 3 skipped; 57/57; 1/1).
+  - TS: `appearance-bootstrap.test.ts`, `ext-chat/core.test.ts` (49 pass, 0 fail; 1 skipped without Playwright), `user-alert-render.test.ts` re-run with Playwright enabled (1/1 pass, 0 skipped).
+  - Root split test: `scripts/board-headless/split.test.mjs` PASS (4 pass, 0 fail, 1 skipped).
+  - Node targeted: `frontend-audit.test.js`, `locks-helpers.test.cjs`, `convo-scroll-lock.test.cjs`, `loaf-hotfix.test.cjs`, `composer-usercmd-compact.test.cjs` PASS. Pre-existing unrelated failures (source-disjoint on untouched files / verbatim base CSS): `frontend-idle.test.js` (3 fail: `drop-shadow()` in untouched CSS, missing shared stepped voice LED, 8 `:has()` hits in untouched CSS files), `usage-render-perf.test.js` (2 fail: `backdrop-filter` in untouched CSS files, `ReferenceError: railVirtualRow is not defined` in untouched `dashboard-rail-popovers.js`).
+  - Playwright browser tests (7): `tracker-registration` PASS, `indicator-compositing` PASS (66 cases), `board-scroll-stability` PASS (6/6), `board-viewport-live-blank` PASS (2/2), `voice-meeting` PASS. Pre-existing unrelated failures reproduced identically against byte-identical `71d846e899` `dashboard.css`: `board-snap-deck-0512.browser.cjs` (10/11 fail, incl. `ReferenceError: boardJsonActive is not defined`) and `board-scroll-p1-fixes.browser.cjs` (1/2 fail, `{ outerReads: 1, otherReads: 0 }`).
+- **Review (`full` 4-lens, clamped `:large` -> `:medium` to match worker tier):**
+  - `code-review-correctness:medium` (`8ba92216-01-findings.md`), `code-review-fit:medium` (`2952dbdc-01-findings.md`), `code-review-test:medium` (`eb9f6b79-01-findings.md`), `code-review-performance:medium` (`d3e5aee4-01-findings.md`) all returned **clean** over `71d846e8999f6eb66927f81ce6f61c031ef17558..4811751c7d405808990fe4d3e8fae30398471d05` with 4 independent `read-only` receipts recorded and **0 escalations**.
+  - Minor notes left untouched (`fit`): `pages.go:29` uses explicit ext-chat embeds per ticket text rather than `assets/ext-chat-drawer-*.css`; `frontend-companion-messenger-host.test.js:458` slices `dashboardStyleFiles..trackerStyleFiles` across newly inserted `extChatDrawerStyleFiles` (still passes); baseline follow-up `assets_id_heavy_test.go:53-54,91` omits `extChatDrawerStyleFiles` (same as pre-split `ext-chat-drawer.css`).
+- **Decisions:**
+  - Followed `(6950)` (3-fragment core-sheet concat at all 15 raw `dashboard.css` readers) and `(6951)` (assembled `dashboardCoreCSS` guard scope in `TestCSSInfiniteAnimationBudget`).
+  - Left 2 pre-existing unrelated browser test failures and 5 pre-existing unrelated Node test failures untouched (reproduced/proven disjoint from the verbatim split).
