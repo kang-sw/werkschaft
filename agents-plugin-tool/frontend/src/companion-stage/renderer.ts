@@ -3,6 +3,7 @@ import { createStagePrecip } from "./sky-precip.ts";
 import type { SkyEnvironmentFrame } from "../scenery/types.ts";
 import type { palette } from "./palette.ts";
 import * as geometry from "./geometry.ts";
+import * as woods from "./geometry-forest.ts";
 import { FS_QUAD_VERT } from "./shader-common.ts";
 import { FRAG_CLOUD, FRAG_OCEAN } from "./shader-sky.ts";
 import * as meadow from "./shader-meadow.ts";
@@ -41,21 +42,6 @@ function compile(gl: WebGL2RenderingContext, type: number, source: string) {
   return shader;
 }
 
-function noise(x: number, y: number) {
-  const fract = (n: number) => n - Math.floor(n);
-  const smooth = (n: number) => n * n * (3 - 2 * n);
-  const hash = (x: number, y: number) => {
-    const px = fract(x * 234.34), py = fract(y * 435.345);
-    const d = px * (px + 34.23) + py * (py + 34.23);
-    return fract((px + d) * (py + d));
-  };
-  const ix = Math.floor(x), iy = Math.floor(y);
-  const fx = smooth(fract(x)), fy = smooth(fract(y));
-  const a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
-  return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
-}
-
-const forestHeight = 1.45 * noise(2.3, 2.3) + 0.55 * noise(5.1, 5.1) + 0.15 * noise(1.2, 1.2) - 1.05;
 const triangle = new Float32Array([-1, -1, 3, -1, -1, 3]);
 const quad = new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]);
 
@@ -226,13 +212,37 @@ export function createRenderer(gl: WebGL2RenderingContext) {
         ], billboard(city.CITY_LIGHT_VERT, city.CITY_LIGHT_FRAG, d.lPos, d.lVar, d.lightN), true);
       }
       case "forest": {
-        const d = geometry.generateForestInstances();
-        const trunk = geometry.buildTrunkMesh(), bough = geometry.buildPineBoughMesh(), fern = geometry.buildGrassBladeMesh();
-        return layered(base(forest.FOREST_BASE_FRAG), [
-          mesh(forest.FOREST_TRUNK_VERT, forest.FOREST_TRUNK_FRAG, trunk.data, [3, 3], trunk.idx, d.trunkN, d.tPos, d.tVar),
-          mesh(forest.FOREST_BOUGH_VERT, forest.FOREST_BOUGH_FRAG, bough.data, [3, 3, 1], bough.idx, d.boughN, d.bPos, d.bVar),
-          mesh(forest.FOREST_FERN_VERT, forest.FOREST_FERN_FRAG, fern.verts, [3], fern.idx, d.fernN, d.fPos, d.fVar),
-        ], billboard(meadow.MOTE_VERT, meadow.MOTE_FRAG, d.mPos, d.mVar, d.moteN, [0, forestHeight + 1.2, 4.6, 0.20, 95]));
+        const d = woods.generateForestInstances(), ground = woods.buildFloorMesh(), bark = woods.buildBarkMesh(), frond = woods.buildFrondMesh();
+        const screen = (vs: string, fs: string) => pass(vs, fs, [[triangle, [2]]], 3);
+        const trunks = mesh(forest.FOREST_TRUNK_VERT, forest.FOREST_TRUNK_FRAG, bark.verts, [2], bark.idx, d.trunkN, d.tPos, d.tVar);
+        const floor = mesh(forest.FOREST_FLOOR_VERT, forest.FOREST_FLOOR_FRAG, ground.verts, [2], ground.idx, 1);
+        const shade = billboard(forest.FOREST_SHADE_VERT, forest.FOREST_SHADE_FRAG, d.tPos, d.tVar, d.trunkN);
+        const beyond = screen(forest.FOREST_BASE_VERT, forest.FOREST_BASE_FRAG);
+        const foliage = mesh(forest.FOREST_FROND_VERT, forest.FOREST_FROND_FRAG, frond.verts, [2], frond.idx, d.frondN, d.fPos, d.fShape, d.fLook);
+        const shafts = screen(forest.FOREST_SHAFT_VERT, forest.FOREST_SHAFT_FRAG);
+        const motes = billboard(forest.FOREST_MOTE_VERT, forest.FOREST_MOTE_FRAG, d.mPos, d.mVar, d.moteN);
+        // Solids first, so the background is only shaded where nothing stands in front of it;
+        // the floor takes its contact shade while it is alone, untested, so its curve cannot cut into it.
+        return (frame) => {
+          floor(frame);
+          gl.depthMask(false);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ZERO, gl.SRC_COLOR);
+          shade(frame);
+          gl.disable(gl.BLEND);
+          gl.depthMask(true);
+          gl.depthFunc(gl.LEQUAL);
+          trunks(frame);
+          gl.depthMask(false);
+          beyond(frame);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          foliage(frame);
+          gl.blendFunc(gl.ONE, gl.ONE);
+          shafts(frame);
+          motes(frame);
+          gl.disable(gl.BLEND);
+        };
       }
       case "earth": {
         const d = geometry.generateEarthOrbitInstances();
@@ -284,8 +294,9 @@ export function createRenderer(gl: WebGL2RenderingContext) {
         } else if (preset === "city") {
           ({ camera, lens } = city.cityPrecipView(frame));
         } else if (preset === "forest") {
-          camera = [0, forestHeight + 1.2 + 4.6 * elev, 0];
-          lens = [0.02 + 0.20 * elev, 0.18, 95];
+          const view = woods.FOREST_CAMERA;
+          camera = [0, view.eye + view.climb * elev, 0];
+          lens = [view.tilt + view.pitch * elev, view.near, view.far];
         }
         precip.render(frame, environment!, sky.getPrecipCount(), preset !== "ocean", camera, lens);
       }

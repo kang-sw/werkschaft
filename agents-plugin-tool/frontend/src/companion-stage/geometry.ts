@@ -1,4 +1,4 @@
-function mulberry32(seed: number) {
+export function mulberry32(seed: number) {
   var a = seed >>> 0;
   return function () {
     a = (a + 0x6D2B79F5) >>> 0;
@@ -69,58 +69,6 @@ export function buildBoxMesh() {
     idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
   }
   return { data: new Float32Array(data), idx: new Uint16Array(idx), triCount: 10 };
-}
-
-// Tapered 6-sided 3D tree trunk cylinder: 12 triangles
-export function buildTrunkMesh() {
-  var segs = 6;
-  var data: number[] = [];
-  var idx: number[] = [];
-  for (var i = 0; i < segs; i++) {
-    var a0 = (i / segs) * Math.PI * 2;
-    var a1 = ((i + 1) / segs) * Math.PI * 2;
-    var c0 = Math.cos(a0), s0 = Math.sin(a0);
-    var c1 = Math.cos(a1), s1 = Math.sin(a1);
-    var b = i * 4;
-    // bottom radius 1.0, top radius 0.28
-    data.push(c0 * 1.0, 0.0, s0 * 1.0, c0, 0.1, s0);
-    data.push(c1 * 1.0, 0.0, s1 * 1.0, c1, 0.1, s1);
-    data.push(c1 * 0.28, 1.0, s1 * 0.28, c1, 0.1, s1);
-    data.push(c0 * 0.28, 1.0, s0 * 0.28, c0, 0.1, s0);
-    idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
-  }
-  return { data: new Float32Array(data), idx: new Uint16Array(idx), triCount: segs * 2 };
-}
-
-// Layered pointy-triangle pine bough whorl: 9 folded 3D pointy bough fronds = 18 triangles
-export function buildPineBoughMesh() {
-  var fronds = 9;
-  var data: number[] = []; // [px, py, pz, nx, ny, nz, tip]
-  var idx: number[] = [];
-  for (var i = 0; i < fronds; i++) {
-    var ang = (i / fronds) * Math.PI * 2;
-    var ca = Math.cos(ang), sa = Math.sin(ang);
-    var rx = -sa, rz = ca;
-    var droop = (i % 2 === 0 ? -0.22 : -0.10);
-    var rOut = (i % 2 === 0 ? 1.05 : 0.88);
-    var halfW = 0.42;
-    var b = i * 4;
-    // 0: inner crown hub (high), 1: left shoulder, 2: right shoulder, 3: sharp outer pointy tip
-    var p0: [number, number, number] = [0, 1.0, 0];
-    var p1: [number, number, number] = [ca * 0.36 + rx * halfW, 0.24, sa * 0.36 + rz * halfW];
-    var p2: [number, number, number] = [ca * 0.36 - rx * halfW, 0.24, sa * 0.36 - rz * halfW];
-    var p3: [number, number, number] = [ca * rOut, droop, sa * rOut];
-    // left face normal & right face normal for faceted crispness
-    var nL: [number, number, number] = [ca * 0.45 + rx * 0.55, 0.68, sa * 0.45 + rz * 0.55];
-    var nR: [number, number, number] = [ca * 0.45 - rx * 0.55, 0.68, sa * 0.45 - rz * 0.55];
-    var nT: [number, number, number] = [ca * 0.65, 0.76, sa * 0.65];
-    data.push(p0[0], p0[1], p0[2], nT[0], nT[1], nT[2], 0.05);
-    data.push(p1[0], p1[1], p1[2], nL[0], nL[1], nL[2], 0.55);
-    data.push(p2[0], p2[1], p2[2], nR[0], nR[1], nR[2], 0.55);
-    data.push(p3[0], p3[1], p3[2], nT[0], nT[1], nT[2], 1.00);
-    idx.push(b, b + 1, b + 3, b, b + 3, b + 2);
-  }
-  return { data: new Float32Array(data), idx: new Uint16Array(idx), triCount: fronds * 2 };
 }
 
 // ==========================================================================
@@ -365,99 +313,6 @@ export function generateCityInstances() {
     lightN: lPos.length / 4,
     lPos: new Float32Array(lPos),
     lVar: new Float32Array(lVar)
-  };
-}
-
-export function generateForestInstances() {
-  var rnd = mulberry32(2611304);
-  var tPos: number[] = [];
-  var tVar: number[] = [];
-  var bPos: number[] = [];
-  var bVar: number[] = [];
-
-  function addTree(x: number, z: number, h: number, trunkR: number, tiers: number) {
-    var seed = rnd();
-    var phase = rnd();
-    tPos.push(x, z, h * 0.88, trunkR);
-    tVar.push((rnd() - 0.5) * 0.18, (rnd() - 0.5) * 0.18, seed, phase);
-    for (var i = 0; i < tiers; i++) {
-      var frac = i / Math.max(1, tiers - 1); // 0 bottom, 1 crown apex
-      var yOff = h * (0.20 + frac * 0.72);
-      var rad = h * (0.29 * (1.0 - frac * 0.72)) * (0.88 + 0.24 * rnd());
-      var tierH = h * (0.26 * (1.0 - frac * 0.42));
-      bPos.push(x, z, yOff, rad);
-      bVar.push(tierH, rnd() * Math.PI * 2, frac, seed);
-    }
-  }
-
-  // 1. Near framing pine giants flanking the central glade (keep |x| > 2.2 so vista stays open)
-  for (var i = 0; i < 24; i++) {
-    var side = (i % 2 === 0) ? -1 : 1;
-    var z = 3.6 + (i / 24) * 11.5 + rnd() * 0.9;
-    var x = side * (2.3 + Math.pow(rnd(), 0.7) * 6.5);
-    var h = 5.4 + rnd() * 4.4;
-    addTree(x, z, h, 0.15 + rnd() * 0.09, 6);
-  }
-
-  // 2. Mid-ground layered woodland grove (z = 13..38)
-  for (var j = 0; j < 76; j++) {
-    var zm = 13.0 + Math.pow(rnd(), 0.95) * 26.0;
-    var spread = zm * 0.65 + 4.0;
-    var xm = (rnd() * 2 - 1) * spread;
-    // keep a winding narrow glade opening right down the center for visual depth
-    if (Math.abs(xm - Math.sin(zm * 0.14) * 1.4) < 1.35 && zm < 26.0) {
-      xm += (xm >= 0 ? 1.9 : -1.9);
-    }
-    var hm = 4.6 + rnd() * 4.8;
-    addTree(xm, zm, hm, 0.13 + rnd() * 0.08, 6);
-  }
-
-  // 3. Distant misty treeline ridges (z = 38..68)
-  for (var k = 0; k < 76; k++) {
-    var zd = 38.0 + rnd() * 30.0;
-    var xd = (rnd() * 2 - 1) * (zd * 0.68 + 6.0);
-    var hd = 5.5 + rnd() * 6.0;
-    addTree(xd, zd, hd, 0.16 + rnd() * 0.08, 5);
-  }
-
-  // Forest-floor fern blades & grass tufts anchored on forestH
-  var FERN_N = 3200;
-  var fPos = new Float32Array(FERN_N * 4);
-  var fVar = new Float32Array(FERN_N * 4);
-  for (var f = 0; f < FERN_N; f++) {
-    var zf = 0.95 + 19.5 * Math.pow(rnd(), 1.45);
-    var xf = (rnd() * 2 - 1) * (zf * 0.72 + 1.0);
-    fPos[f * 4 + 0] = xf;
-    fPos[f * 4 + 1] = zf;
-    fPos[f * 4 + 2] = 0.24 + 0.34 * rnd();
-    fPos[f * 4 + 3] = 0.026 + 0.024 * rnd();
-    fVar[f * 4 + 0] = rnd() * Math.PI * 2;
-    fVar[f * 4 + 1] = 0.26 + 0.48 * rnd();
-    fVar[f * 4 + 2] = rnd();
-    fVar[f * 4 + 3] = rnd();
-  }
-
-  // Drifting woodland dust motes / nocturnal fireflies
-  var MOTE_N = 80;
-  var mPos = new Float32Array(MOTE_N * 4);
-  var mVar = new Float32Array(MOTE_N * 4);
-  for (var m = 0; m < MOTE_N; m++) {
-    var zm2 = 2.6 + 18.0 * rnd();
-    mPos[m * 4 + 0] = (rnd() * 2 - 1) * (zm2 * 0.45 + 0.8);
-    mPos[m * 4 + 1] = 0.45 + 4.0 * rnd();
-    mPos[m * 4 + 2] = zm2;
-    mPos[m * 4 + 3] = 0.022 + 0.024 * rnd();
-    mVar[m * 4 + 0] = rnd();
-    mVar[m * 4 + 1] = 0.35 + 0.75 * rnd();
-    mVar[m * 4 + 2] = 0.30 + 0.50 * rnd();
-    mVar[m * 4 + 3] = rnd();
-  }
-
-  return {
-    trunkN: tPos.length / 4, tPos: new Float32Array(tPos), tVar: new Float32Array(tVar),
-    boughN: bPos.length / 4, bPos: new Float32Array(bPos), bVar: new Float32Array(bVar),
-    fernN: FERN_N, fPos: fPos, fVar: fVar,
-    moteN: MOTE_N, mPos: mPos, mVar: mVar
   };
 }
 
