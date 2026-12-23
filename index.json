@@ -474,7 +474,14 @@
       }
     },
     "261223-bug-tickets-tx-lock-held-across-index-piggyback": {
-      "registered_at": "2026-12-23T10:17:45Z"
+      "registered_at": "2026-12-23T10:17:45Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-23T13:47:07Z"
+      }
     },
     "261223-bug-v056-cutover-deadend-trap-elimination": {
       "registered_at": "2026-12-23T02:39:09Z",
