@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { buildSync } from "esbuild";
 import { buildContext } from "./dto.ts";
 import { MEMORY_INVALID_WARNING } from "./memory.ts";
+import { SELF_BUDGET_MS } from "./types.ts";
 
 const directory = fileURLToPath(new URL(".", import.meta.url));
 const source = readFileSync(new URL("./worker-main.ts", import.meta.url), "utf8")
@@ -82,13 +83,23 @@ test("Worker echoes clean swap epoch even on hold; throws and clone errors disca
 test("Worker reports over-budget holds and longest duration since ack", async () => {
   let elapsed = 0;
   const w = await worker({ update: () => { w.advance(elapsed); } });
-  elapsed = 7; w.update();
-  assert.equal(w.replies.at(-1)!["durationMs"], 7);
-  assert.equal("state" in w.replies.at(-1)!, false);
+  // Boundary: exactly SELF_BUDGET_MS is within budget, so a non-ack hold
+  // stays silent (no reply) but still feeds the since-ack aggregate.
+  const beforeBoundary = w.replies.length;
+  elapsed = SELF_BUDGET_MS; w.update({ seq: 1 });
+  assert.equal(w.replies.length, beforeBoundary, "at-budget hold emits no reply");
   elapsed = 2; w.update({ seq: 2, ack: true });
   assert.equal(w.replies.at(-1)!["type"], "alive");
-  assert.equal(w.replies.at(-1)!["durationMs"], 7);
-  w.update({ seq: 3, ack: true });
+  assert.equal(w.replies.at(-1)!["durationMs"], SELF_BUDGET_MS, "ack aggregates the at-budget hold");
+  // Over budget: the hold is reported as an update-result with no state.
+  elapsed = SELF_BUDGET_MS + 1; w.update({ seq: 3 });
+  assert.equal(w.replies.at(-1)!["type"], "update-result");
+  assert.equal(w.replies.at(-1)!["durationMs"], SELF_BUDGET_MS + 1);
+  assert.equal("state" in w.replies.at(-1)!, false);
+  elapsed = 2; w.update({ seq: 4, ack: true });
+  assert.equal(w.replies.at(-1)!["type"], "alive");
+  assert.equal(w.replies.at(-1)!["durationMs"], SELF_BUDGET_MS + 1, "ack aggregates the longest duration since ack");
+  w.update({ seq: 5, ack: true });
   assert.equal(w.replies.at(-1)!["durationMs"], 2);
 });
 
@@ -107,14 +118,14 @@ test("Worker resets ack max duration when ack coincides with state or swap reply
   const w = await worker({
     update: (_dt: number, _ev: unknown, ctx: { swapLaptop(): void }) => {
       step++;
-      if (step === 1) { w.advance(8); return undefined; }
+      if (step === 1) { w.advance(SELF_BUDGET_MS + 1); return undefined; }
       if (step === 2) { w.advance(1); ctx.swapLaptop(); return undefined; }
       w.advance(2);
       return undefined;
     },
   });
   w.update({ seq: 1, ack: false });
-  assert.equal(w.replies.at(-1)!["durationMs"], 8);
+  assert.equal(w.replies.at(-1)!["durationMs"], SELF_BUDGET_MS + 1);
   w.update({ seq: 2, ack: true });
   assert.equal(w.replies.at(-1)!["type"], "update-result");
   assert.equal(w.replies.at(-1)!["swapLaptop"], true);
@@ -222,8 +233,10 @@ test("Worker never commits memory on error, protocol-error or over-budget return
     ctx.setMemory(WRITE);
     if (mode === "error") throw new Error("boom");
     if (mode === "protocol") return () => {};
-    if (mode === "budget-state") { w.advance(7); return { base: null }; }
-    w.advance(7); return undefined;
+    if (mode === "boundary-state") { w.advance(SELF_BUDGET_MS); return { base: null }; }
+    if (mode === "boundary-hold") { w.advance(SELF_BUDGET_MS); return undefined; }
+    if (mode === "budget-state") { w.advance(SELF_BUDGET_MS + 1); return { base: null }; }
+    w.advance(SELF_BUDGET_MS + 1); return undefined;
   } });
   w.update({ seq: 1 });
   assert.ok(w.replies.at(-1)!["error"]);
@@ -232,12 +245,23 @@ test("Worker never commits memory on error, protocol-error or over-budget return
   w.update({ seq: 2 });
   assert.ok(w.replies.at(-1)!["protocolError"]);
   assert.equal("memory" in w.replies.at(-1)!, false);
-  mode = "budget-state";
+  // Boundary: exactly SELF_BUDGET_MS still commits memory on state and hold.
+  mode = "boundary-state";
   w.update({ seq: 3 });
+  assert.deepEqual(w.replies.at(-1)!["state"], { base: null });
+  assert.deepEqual(w.replies.at(-1)!["memory"], WRITE, "at-budget state commits the write");
+  mode = "boundary-hold";
+  w.update({ seq: 4, ack: true });
+  assert.equal(w.replies.at(-1)!["type"], "update-result", "at-budget memory hold replies");
+  assert.deepEqual(w.replies.at(-1)!["memory"], WRITE, "at-budget hold commits the write");
+  assert.equal("state" in w.replies.at(-1)!, false);
+  // Over budget drops the write on both state and hold replies.
+  mode = "budget-state";
+  w.update({ seq: 5 });
   assert.deepEqual(w.replies.at(-1)!["state"], { base: null });
   assert.equal("memory" in w.replies.at(-1)!, false, "over-budget state drops the write");
   mode = "budget-hold";
-  w.update({ seq: 4 });
+  w.update({ seq: 6 });
   assert.equal(w.replies.at(-1)!["type"], "update-result");
   assert.equal("memory" in w.replies.at(-1)!, false, "over-budget hold drops the write");
 });

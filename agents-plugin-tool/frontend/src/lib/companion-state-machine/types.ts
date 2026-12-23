@@ -338,12 +338,12 @@ export const SCRIPT_PRIORITY_MAX = 55;
 /** dashboard-companion-scenarios.js directedPriority; scripts stay strictly below. */
 export const DIRECTED_PRIORITY = 62;
 export const QUIP_LIMIT = 140;
-export const SELF_BUDGET_MS = 5;
+export const SELF_BUDGET_MS = 15;
 /**
  * The pack script's own init window: from the Worker's "booted" report (its
  * bootstrap ran and the script import is next) to its "ready".
  */
-export const INIT_TIMEOUT_MS = 200;
+export const INIT_TIMEOUT_MS = 1500;
 /**
  * Sandbox startup before that window opens: the bridge frame's load and hello
  * plus the Worker spawn and bootstrap, which is host and browser work the
@@ -353,9 +353,9 @@ export const INIT_TIMEOUT_MS = 200;
 export const BRIDGE_STARTUP_TIMEOUT_MS = 2000;
 /** Ceiling for the adaptive cold-start budget a live host may request (ticket 261222 (6549)). */
 export const BRIDGE_STARTUP_TIMEOUT_MAX_MS = 5000;
-export const CALL_TIMEOUT_MS = 50;
-export const HARD_STALL_MS = 250;
-export const STRIKE_LIMIT = 3;
+export const CALL_TIMEOUT_MS = 150;
+export const HARD_STALL_MS = 1000;
+export const STRIKE_LIMIT = 5;
 export const TICK_INTERVAL_MS = 250;
 export const UPDATE_INTERVAL_MS = 50;
 export const UPDATE_EVENTS_MAX = 32;
