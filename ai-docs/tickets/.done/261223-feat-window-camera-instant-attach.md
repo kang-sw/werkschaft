@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: bb508ed9b9c16525
 sage-review-design-reviewed: bb508ed9b9c16525
+completed: 2026-12-23
 ---
 
 # Window-Camera Instant Attach Without Capture-Note Popover
@@ -115,3 +116,14 @@ That extra note-attachment phase feels confusing for fast window screenshots, wh
 - `go test ./internal/wsi18n ./internal/frontendcontract ./internal/wspackage` (under `agents-plugin-tool`)
 - Targeted window-camera & preview-region JS/browser tests (`window-camera.test.ts`, `window-camera-shell.test.ts`, `shell-camera*.test.cjs`, `window_camera_browser_test.go`, `preview_region_browser_test.go` under `agents-plugin-tool/internal/wsdashboard/`)
 - Visual/interactive check of the relabeled Step-2 annotation toolbar button ("Attach") and immediate composer attachment + focus, including recoverable-error notification visibility inside the open modal and on retry (light/dark, confirming no note popover opens on window capture while HTML card capture keeps its note popover).
+
+### Result (0dbf0703) - 2026-12-23
+
+Implemented instant-attach for all window-camera captures (shortcut `Ctrl+Shift+A`/`Cmd+Shift+A` and status-bar camera picker) across commits `4f8c9b6b` and `0dbf0703` (`2e42bd83..0dbf0703`):
+
+- **Annotation completion customization (`agents-plugin-tool/frontend/src/lib/capture-annotation-ui.ts`):** Added optional `nextLabel` / `nextTitle` overrides to `AnnotationOverlayOptions` (defaulting to `js.capture.annotate.next` / `js.capture.annotate.next.title` so `preview-region.js` stays unchanged) and extended `setProducing(true)` to disable all toolbar buttons, guard pointer drawing, and consume `Ctrl/Cmd+Z/Y` without mutating strokes while keeping `Escape` active.
+- **Window-camera instant attach, retry identity, and top-layer modal alerts (`agents-plugin-tool/frontend/src/lib/window-camera.ts`, `agents-plugin-tool/internal/wsdashboard/assets/dashboard-ide-shell.css`):** Passed `js.camera.note.attach` and `js.camera.annotate.attach.title` to `createAnnotationOverlay`, removed the pre-attach capture-note popover from window capture, preserved unchanged crop result and `requestId` across recoverable timeout retries for both Step-2 and Full window (Decision 6720), rendered recoverable failures (`toolarge`, `action_timeout`, `unsupported`/8-image cap) inside the open top-layer `dialog.wcam-layer` via a styled `.wcam-feedback[role="alert"]` pill with modal focus restoration for keyboard retry (Decision 6721), and skipped opener focus restoration on `reason === "applied"`.
+- **Shell composer focus & cleanup (`agents-plugin-tool/internal/wsdashboard/assets/dashboard-shell-controls.js`):** Removed unused window-camera pre-attach `BoardPopupComposer` wiring from `shCamReview` while leaving `WsComposer.openCaptureNote`, `BoardPopupComposer`, and `preview-region.js` untouched, and focused the pinned session iframe and `#ctext` composer after `dialog.wcam-layer` closes on `reason === "applied"` (when `sendAndSteer` is false).
+- **11-locale i18n (`agents-plugin-tool/internal/wsi18n/tables/*.json`, `agents-plugin-tool/internal/wsi18n/keys_test.go`):** Added `js.camera.annotate.attach.title` across all 11 locale tables and retained retired keys `js.camera.note.{reselect,thumb,to}` in the T0 compatibility switch.
+- **Tests & verification:** Updated `capture-annotation.test.ts`, `window-camera.test.ts`, `shell-camera-shortcut.test.cjs`, `window-camera.browser.cjs`, and `desktop/test/acceptance/window-camera.electron.cjs`. Passed `node agents-plugin-tool/frontend/build.mjs --install` (99 bundles), `npm run --prefix agents-plugin-tool/frontend verify` (exit 0), `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`, `go test ./internal/wsi18n ./internal/frontendcontract ./internal/wspackage`, full 19/19 `TestWindowCameraBrowser` (plus 6 affected scenarios re-verified after Round 1 repair), and light/dark Chromium visual screenshot inspection. Pre-existing `TestPreviewRegionBrowser` `/api/config/snapshot` HTTP 500 in `startGalleryFixture` (disjoint from this diff; all capture/annotation/note-popover assertions before end-of-test console-error check passed) was left untouched per lead guidance.
+- **Review:** Full 4-lens independent `read-only` `:large` review (`code-review-fit`, `code-review-performance`, `code-review-test`, `code-review-correctness` R1 + R2) cleared cleanly over `2e42bd83..0dbf0703`.
