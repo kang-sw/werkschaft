@@ -97,6 +97,30 @@ test("only lights, steam and water move; a frozen clock draws the same city", ()
   for (const [name, glsl] of Object.entries(shaders)) assert.doesNotMatch(strip(glsl), /\bfor\s*\(|\bwhile\b|\bdo\s*\{/, `${name} has no loops`);
 });
 
+test("snow lies in drifts instead of covering every upward surface", () => {
+  for (const [name, glsl] of Object.entries({ CITY_BASE_FRAG, CITY_BLDG_FRAG, CITY_DOME_FRAG })) {
+    const code = strip(glsl).replace(/vec3 stageSurface\([^)]*\)\s*\{[^}]*\}/, "");
+    const calls = [...code.matchAll(/\bstageSurface\(/g)].map(m => {
+      let depth = 1, end = m.index + m[0].length;
+      while (depth) { const c = code[end++]; depth += c === "(" ? 1 : c === ")" ? -1 : 0; }
+      return code.slice(m.index, end);
+    });
+    assert.ok(calls.length > 0, name);
+    for (const call of calls) assert.match(call, /, 0\.0\)$/, `${name}: ${call} would whitewash its surface`);
+    assert.match(code, /\blying\(/, `${name} lays its own drifts`);
+  }
+  // The shader's own rule for how much of a spot is white, run as script.
+  const body = CITY_BASE_FRAG.match(/float lying\(float hold, float px\)\{([^}]*)\}/)![1]!.replace(/\bfloat /g, "let ").replaceAll("uWeatherEnv.y", "snow");
+  const ss = (a: number, b: number, x: number) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
+  const lying = new Function("ss", "mix", "min", "snow", "hold", "px", body).bind(null, ss, (a: number, b: number, t: number) => a + (b - a) * t, Math.min) as (snow: number, hold: number, px: number) => number;
+  assert.equal(lying(0, 1, 0), 0, "a snowless day has none");
+  for (const snow of [0.58, 0.94]) {
+    assert.ok(lying(snow, 0.15, 0) < 0.2, `blown ground keeps no more than a dusting at ${snow}`);
+    assert.ok(lying(snow, 0.95, 0) > 0.85, `sheltered corners fill at ${snow}`);
+  }
+  assert.ok(lying(0.94, 0.5, 0) > lying(0.58, 0.5, 0), "more snow reaches further out");
+});
+
 test("the layout is deterministic, finite and bounded", () => {
   const again = generateCityInstances();
   for (const key of ["pos", "dims", "form", "plant", "shade", "lPos", "lVar"] as const) {

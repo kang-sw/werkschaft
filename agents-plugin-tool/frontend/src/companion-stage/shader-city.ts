@@ -73,8 +73,29 @@ float stripeSum(float x, float gap){ return floor(x) * (1.0 - gap) + clamp(fract
 float stripe(float x, float w, float gap){ return clamp((stripeSum(x + 0.5 * w, gap) - stripeSum(x - 0.5 * w, gap)) / w, 0.0, 1.0); }
 `;
 
+// Snow in a working city is never a whitewash: ploughs and feet clear the ways, wind strips open
+// surfaces and banks what is left against anything that stands up. `stageSurface` can only cover evenly,
+// so every city pass asks it for bare material and lays its own drifts on top.
+const SNOW_GLSL = `
+const vec3 SNOW = vec3(0.52, 0.60, 0.645);
+// Lit snow: fuller where the drift is deep, and it carries the glow of a low sun that dark roofs swallow.
+vec3 snowTone(float deep){ return SNOW * (0.76 + 0.40 * deep) * (1.0 + 0.22 * cityLow()); }
+// Drifts combed by one wind, 0..1 around a half, in ground coordinates. Detail finer than a pixel fades to its mean.
+float drift(vec2 p, float px){
+  if (uWeatherEnv.y < 0.01) return 0.0;
+  vec2 q = vec2(0.82 * p.x + 0.57 * p.y, 0.82 * p.y - 0.57 * p.x);
+  float broad = vn(q * vec2(0.55, 1.8)), comb = mix(0.5, vn(q * vec2(1.7, 5.4) + 7.3), ss(0.22, 0.06, px)), grain = mix(0.5, vn(q * vec2(7.0, 15.0) + 3.1), ss(0.08, 0.02, px));
+  return 0.5 + 1.30 * (0.50 * broad + 0.32 * comb + 0.18 * grain - 0.5);
+}
+// Share of a spot lying white. hold: 0 blown bare, 1 sheltered. Deeper snow lowers the bar, and edges thin out to a dusting.
+float lying(float hold, float px){
+  float bar = mix(0.86, 0.44, uWeatherEnv.y), soft = 0.17 + 0.5 * min(px, 0.4);
+  return ss(0.01, 0.15, uWeatherEnv.y) * mix(0.16 * uWeatherEnv.y, 0.92, ss(bar - soft, bar + soft, hold));
+}
+`;
+
 /** Sky, harbour and streets. Drawn last at the far depth, so only pixels no tower covers are shaded. */
-export const CITY_BASE_FRAG = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + CITY_CAM_GLSL + CITY_LIGHT_GLSL + STRIPE_GLSL + `
+export const CITY_BASE_FRAG = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + CITY_CAM_GLSL + CITY_LIGHT_GLSL + STRIPE_GLSL + SNOW_GLSL + `
 out vec4 outColor;
 const float SHORE = ${float(CITY_SHORE)};
 const vec3 LAMP = vec3(1.0, 0.56, 0.20);
@@ -125,16 +146,31 @@ void main(){
     } else {
       float a = p.x - avenueX(p.z), b = p.z + ${float(CITY_AVENUE.lean)} * a;
       a = p.x - avenueX(b);
-      float way = abs(a), cross = crossStreet(b), wet = uWeatherEnv.x * (1.0 - uWeatherEnv.y);
+      float way = abs(a), cross = crossStreet(b), snow = uWeatherEnv.y, wet = uWeatherEnv.x * (1.0 - snow), bank = 0.0;
       float inAvenue = 1.0 - ss(${float(CITY_AVENUE.half - 0.1)}, ${float(CITY_AVENUE.half + 0.3)}, way);
       float grime = fbm3(p.xz * 0.9);
-      vec3 road = stageSurface(vec3(0.088, 0.098, 0.100) * (0.7 + 0.6 * grime), 0.55);
+      vec3 road = stageSurface(vec3(0.088, 0.098, 0.100) * (0.7 + 0.6 * grime), 0.0);
       // Dashed lanes, a double centre line and zebra crossings, each filtered to its own pixels.
       float lane = 1.0 - stripe(a / 0.58 + 0.5, px / 0.58, 0.10);
       float dash = stripe(b / 0.9, px / 0.9 * 1.6, 0.55);
       float paint = lane * mix(dash, 1.0, step(way, 0.2)) * inAvenue * step(way, 1.5) * ss(0.9, 1.1, cross);
       float zebra = stripe(a / 0.24, px / 0.24, 0.5) * inAvenue * ss(0.98, 1.06, cross) * ss(1.36, 1.28, cross);
-      road = mix(road, vec3(0.42, 0.46, 0.45), (0.32 * paint + 0.40 * zebra) * (1.0 - uWeatherEnv.y));
+      road = mix(road, vec3(0.42, 0.46, 0.45), (0.32 * paint + 0.40 * zebra) * (1.0 - 0.30 * snow));
+      if (snow > 0.01) {
+        // Ploughed: wheels keep two dark wet strips in every lane, slush greys the rest, and the blade leaves banks at the kerbs.
+        bool avenue = way < ${float(CITY_AVENUE.half + 0.1)};
+        // Seen this flat, a pixel covers more street away from the eye than across it.
+        float pxDeep = px / max(-rd.y, 0.10), u = avenue ? a : cross, v = avenue ? b : a, pxU = avenue ? px : pxDeep;
+        float wheel = stripe(u / 0.29, pxU / 0.29, 0.44) * (avenue ? 1.0 : ss(1.0, 0.9, cross));
+        float slush = ss(0.28, 0.80, mix(0.5, vn(vec2(u * 3.4, v * 0.55)), ss(0.30, 0.10, pxU)) + 0.35 * (grime - 0.4)) * (1.0 - 0.82 * wheel);
+        road = mix(road, vec3(0.20, 0.225, 0.235), 0.62 * snow * slush * (1.0 - 0.6 * zebra));
+        float ragged = mix(0.5, vn(vec2(v * 1.9, 5.0)), ss(0.50, 0.18, avenue ? pxDeep : px)), size = 0.07 + 0.17 * ragged * snow, width = size + 0.7 * pxU;
+        float kerbside = avenue ? (way - ${float(CITY_AVENUE.half + 0.02)}) / width : (cross - 0.96) / width;
+        bank = exp(-kerbside * kerbside) * size / width * (avenue ? ss(0.95, 1.25, cross) : ss(${float(CITY_AVENUE.half + 0.1)}, ${float(CITY_AVENUE.half + 0.5)}, way)) * ss(0.12, 0.35, ragged + 0.3 * snow) * ss(0.01, 0.3, snow);
+        if (!avenue && cross > 1.0) bank = max(bank, 0.55 * lying(drift(p.xz, pxDeep), pxDeep));
+        road = mix(road, SNOW * (0.56 + 0.70 * grime), 0.90 * bank);
+        wet = max(wet, 0.50 * snow * (0.35 + 0.65 * wheel) * (1.0 - bank));
+      }
       float open = mix(0.42, 0.62, inAvenue) + 0.4 * ss(100.0, SHORE, p.z);
       col = road * (cityAmbient() * open + cityKey() * 0.10 * (1.0 - low));
       // Shop fronts and street lamps: warm spill that beads along the kerbs and pools at the junctions.
@@ -142,7 +178,7 @@ void main(){
       float kerb = exp(-2.2 * abs(way - ${float(CITY_AVENUE.half)})) * mix(0.35 + 0.9 * bead * bead, 0.65, ss(0.35, 1.2, px * 2.4));
       float pool = vn(vec2(b * 0.55, 4.0 + 0.3 * a));
       float spill = inAvenue * (0.10 + 0.26 * pool) + 0.44 * kerb + 0.40 * exp(-1.1 * cross) * (0.3 + 1.1 * vn(vec2(a * 0.5, 7.0)));
-      col += LAMP * spill * lamps * lamps * (0.08 + 0.24 * lamps) * (0.65 + 0.7 * grime);
+      col += LAMP * spill * lamps * lamps * (0.08 + 0.24 * lamps) * (0.65 + 0.7 * grime + 0.8 * bank);
       // Wet asphalt mirrors the strip of sky and smears every lamp towards the eye.
       float sheen = wet * (0.30 + 0.70 * ss(0.25, 0.75, grime));
       col = mix(col, haze * 0.80, sheen * (0.14 + 0.6 * pow(1.0 + rd.y, 3.0)));
@@ -207,7 +243,7 @@ void main(){
   if (style > 3.5) wall = vec4(mix(vec3(0.13, 0.15, 0.155), vec3(0.32, 0.34, 0.335), tint), 0.0);
   if (style > 4.5) wall = vec4(0.13, 0.145, 0.145, 0.0);
   if (style > 5.5) wall = vec4(0.30, 0.32, 0.33, 0.0);
-  if (style > 6.5) wall = vec4(mix(vec3(0.26, 0.29, 0.29), vec3(0.62, 0.65, 0.64), tint), 0.0);
+  if (style > 6.5) wall = vec4(mix(vec3(0.15, 0.174, 0.178), vec3(0.34, 0.37, 0.37), tint), 0.0);
   if (style > 7.5) { grid = vec4(0.62, 0.60, 0.12, 0.30); wall = vec4(0.10, 0.115, 0.118, 0.3); }
   grid.xy *= 0.88 + 0.26 * kind;
   grid.x = 2.0 * reach / max(1.0, floor(2.0 * reach / grid.x + 0.5));
@@ -229,7 +265,7 @@ void main(){
 }
 `;
 
-export const CITY_BLDG_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + CITY_CAM_GLSL + CITY_LIGHT_GLSL + STRIPE_GLSL + `
+export const CITY_BLDG_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + CITY_CAM_GLSL + CITY_LIGHT_GLSL + STRIPE_GLSL + SNOW_GLSL + `
 in vec3 vWorld;
 in vec4 vFace;
 flat in vec3 vN;
@@ -334,19 +370,30 @@ vec3 roofColour(vec3 rd, float dist, float sun, float open){
   float style = vInfo.y, seed = vInfo.x;
   vec2 p = vFace.zw;
   float px = dist / (F * uWin.y * uDpr) / max(-rd.y, 0.12);
-  vec3 light = ambient * open + cityKey() * uKeyDir.y * sun;
+  // Tar, gravel and grimy coping scatter a high sun rather than glare like a clean slab.
+  vec3 direct = cityKey() * uKeyDir.y * sun * 0.70, light = ambient * open + direct;
   float wet = uWeatherEnv.x * (1.0 - uWeatherEnv.y);
   if (style > 5.5 && style < 7.5) {
     // Coolers: a dark fan behind a pale shroud.
     float reach = min(vBox.x, vBox.y), away = length(p) / reach, soft = px / reach;
     float fan = ss(0.78 + soft, 0.78 - soft, away) * step(6.5, style) * ss(1.2, 0.5, soft);
     float hub = ss(0.24 + soft, 0.24 - soft, away);
-    return stageSurface(vWall.rgb * mix(1.15, mix(0.22, 0.75, hub), fan), 1.0 - 0.6 * fan) * light;
+    // Running fans blow themselves clear; the shroud keeps a cap of snow on its sheltered side.
+    float capped = lying(drift(vWorld.xz * 1.6, px) + 0.5 * (fract(seed * 9.7) - 0.45), px) * (1.0 - 0.94 * ss(1.0 + soft, 0.80, away) * step(6.5, style));
+    return mix(stageSurface(vWall.rgb * mix(1.08, mix(0.22, 0.75, hub), fan), 0.0), snowTone(0.6), 0.85 * capped) * light;
   }
   if (style > 4.5 && style < 5.5) {
     // Pavement: slabs, a planted strip, and light from the shop fronts it surrounds.
     float edge = edgeDistance(p), joint = stripe(p.x / 0.3, px / 0.3, 0.14) * stripe(p.y / 0.3, px / 0.3, 0.14);
-    vec3 slab = stageSurface(vWall.rgb * (0.88 + 0.2 * joint) * (0.7 + 0.6 * vn(p * 0.6 + seed * 31.0)), 0.8);
+    vec3 slab = stageSurface(vWall.rgb * (0.70 + 0.2 * joint) * (0.7 + 0.6 * vn(p * 0.6 + seed * 31.0)), 0.0);
+    if (uWeatherEnv.y > 0.01) {
+      // Feet keep a path along the kerb and around the rotunda; drifts lie between, thin enough for the joints to show.
+      float ring = distance(vWorld.xz, vec2(${float(CITY_DOME.x)}, ${float(CITY_DOME.z)})) - ${float(+(CITY_DOME.base * 1.16).toFixed(3))};
+      float path = max(ss(0.26, 0.36, edge) * ss(0.86, 0.70, edge), ss(0.80, 0.62, ring)), blown = drift(vWorld.xz, px);
+      float heap = exp(-7.0 * edge) + 0.8 * exp(-abs(ring - 0.95) * 4.0) * step(0.0, ring);
+      float lie = lying(blown + 0.38 * heap - 0.34 * path, px);
+      slab = mix(slab, snowTone(blown) * mix(0.70, 1.0, joint), 0.90 * lie);
+    }
     float bead = vn(p * 0.75 + seed * 60.0);
     vec3 col = slab * light * 0.70;
     col = mix(col, air * 0.5, wet * 0.16);
@@ -358,8 +405,9 @@ vec3 roofColour(vec3 rd, float dist, float sun, float open){
     float pane = stripe(p.x / 0.44, clamp(px / 0.44, 1e-3, 24.0), 0.14) * stripe(p.y / 0.60, clamp(px / 0.60, 1e-3, 24.0), 0.12);
     float cell = hash21(floor(p / vec2(0.44, 0.60)) + seed * 7.0);
     vec3 glass = vec3(0.020, 0.036, 0.040) * light + mix(air, cityTone(uZen) * 1.5 + air * 0.3, 0.55) * (0.13 + 0.05 * cell);
-    vec3 frame = stageSurface(vec3(0.24, 0.275, 0.28), 0.9) * light;
-    glass = mix(glass, frame, 0.85 * uWeatherEnv.y);
+    // Raked glass sheds its snow: a dusting on the bars, a trace of frost on the panes.
+    vec3 frame = mix(stageSurface(vec3(0.17, 0.198, 0.203), 0.0), SNOW, 0.34 * uWeatherEnv.y) * light;
+    glass = mix(glass, SNOW * light, 0.10 * uWeatherEnv.y);
     return mix(mix(frame * 0.6, glass, pane), frame * 1.1, rim);
   }
   // The deck lies below its parapet: follow the ray down and see whether the rim or its inner face is in the way.
@@ -377,20 +425,32 @@ vec3 roofColour(vec3 rd, float dist, float sun, float open){
 
   // Weathered membrane: broad stains, welded seams, a few skylights.
   float stain = vn(deck * 0.75 + seed * 40.0), fine = vn(deck * 4.3 + seed * 17.0);
-  vec3 base = mix(vec3(0.150, 0.172, 0.174), vec3(0.34, 0.37, 0.365), sqrt(fract(seed * 23.1)));
-  base *= (0.48 + 0.86 * stain) * (0.84 + 0.32 * fine);
+    // Tar and gravel, darkest where water stands; every membrane sheet has aged a little differently.
+  vec3 base = mix(vec3(0.062, 0.077, 0.081), vec3(0.150, 0.171, 0.172), sqrt(fract(seed * 23.1)));
+  float sheet = hash21(floor(vec2(deck.x / 0.9 + seed * 5.0, deck.y / 2.3 + seed * 9.0)) + seed * 13.0);
+  float gravel = vn(deck * 15.0) - 0.5, bleached = ss(0.55, 0.80, vn(deck * vec2(1.5, 0.45) + seed * 71.0));
+  base *= (0.46 + 0.92 * stain) * (0.80 + 0.40 * fine) * (0.86 + 0.26 * sheet) * (1.0 + 0.55 * gravel * ss(0.06, 0.02, px)) * (1.0 + 0.40 * bleached);
   float seam = stripe(deck.x / 0.9 + seed * 5.0, px / 0.9, 0.05);
-  base *= mix(0.80, 1.0, seam);
+  base *= mix(0.72, 1.0, seam);
+  float swept = 0.0;
   if (vGrid.z > 0.01 && style < 3.5) {
     // Paler walkway pads around the plant room and a duct run to the edge.
     float walk = length(max(off, 0.0));
-    base = mix(base, base * 1.35 + 0.03, ss(0.30 - px, 0.30 + px, walk) * ss(0.62 + px, 0.62 - px, walk) * 0.7);
+    float pads = ss(0.30 - px, 0.30 + px, walk) * ss(0.62 + px, 0.62 - px, walk);
+    base = mix(base, base * 1.30 + 0.012, pads * 0.7);
     float line = deck.y - vGrid.y - 0.45 * vGrid.w, side = step(0.0, off.x);
     base = mix(base, base * 0.55, side * ss(0.19 + px, 0.19 - px, abs(line + 0.10)));
-    base = mix(base, vec3(0.42, 0.46, 0.46), side * ss(0.10 + px, 0.10 - px, abs(line)));
+    float duct = side * ss(0.10 + px, 0.10 - px, abs(line));
+    base = mix(base, vec3(0.21, 0.238, 0.243), duct);
+    swept = 0.20 * pads + 0.30 * duct;
   }
   float ponding = wet * ss(0.42, 0.60, stain + 0.15 * fine);
-  vec3 floorCol = stageSurface(base, 1.0) * (ambient * open * mix(0.50, 1.0, crease) + cityKey() * uKeyDir.y * sun * (1.0 - 0.9 * shaded));
+  // Drifts gather in the corners, along the parapet and against the plant room; open gravel is blown bare.
+  float blown = drift(vWorld.xz + rd.xz * (DEEP / max(-rd.y, 0.10)), px);
+  vec2 nook = max(vBox.xy - abs(deck) - RIM, 0.0);
+  float hold = blown + 0.30 * exp(-1.9 * (nook.x + nook.y)) + 0.20 * exp(-3.2 * max(inner - RIM, 0.0)) + 0.16 * (1.0 - crease) + 0.16 * (fine - 0.5) - swept;
+  float lie = lying(hold - 0.04, px) * (style > 3.5 && style < 4.5 ? 0.14 : 1.0);
+  vec3 floorCol = mix(stageSurface(base, 0.0), snowTone(blown), lie) * (ambient * open * mix(0.50, 1.0, crease) + direct * (1.0 - 0.9 * shaded));
   floorCol = mix(floorCol, air * 0.75, ponding * (0.25 + 0.6 * pow(1.0 + rd.y, 2.0)));
   if (style > 3.5 && style < 4.5) {
     // The plant room is open to the sky: a louvred deck with a row of large extract fans along it.
@@ -401,11 +461,15 @@ vec3 roofColour(vec3 rd, float dist, float sun, float open){
   } else if (fract(seed * 61.7) > 0.62) {
     vec2 g = (deck - vGrid.xy * -0.8) / vec2(0.62, 0.40);
     vec2 c = floor(g);
-    float light2 = stripe(g.x, px / 0.62, 0.42) * stripe(g.y, px / 0.40, 0.42) * step(abs(c.x + 0.5), 2.0) * step(abs(c.y + 0.5), 1.0) * ss(0.2, 0.3, inner - RIM);
-    floorCol = mix(floorCol, air * 0.22 + vec3(1.0, 0.62, 0.28) * lamps * lamps * 1.1, light2 * 0.9 * (1.0 - 0.8 * uWeatherEnv.y));
+    float grid = step(abs(c.x + 0.5), 2.0) * step(abs(c.y + 0.5), 1.0) * ss(0.2, 0.3, inner - RIM);
+    float light2 = stripe(g.x, px / 0.62, 0.42) * stripe(g.y, px / 0.40, 0.42) * grid;
+    // A dark upstand frames each skylight, and the warm glass keeps itself clear of snow.
+    floorCol = mix(floorCol, vec3(0.035, 0.042, 0.045) * light, 0.85 * stripe(g.x, px / 0.62, 0.24) * stripe(g.y, px / 0.40, 0.16) * grid);
+    floorCol = mix(floorCol, air * 0.22 + vec3(1.0, 0.62, 0.28) * lamps * lamps * 1.1, light2 * 0.9);
   }
-  vec3 cap = stageSurface(mix(vWall.rgb, vec3(0.44, 0.48, 0.47), 0.62), 1.0) * light;
-  vec3 liner = stageSurface(vWall.rgb * 0.8 + 0.10, 0.2) * (ambient * open * 0.75 + cityKey() * sun * 0.18);
+  // Wind scours the coping: it stays dark, with a broken line of snow where a drift runs over it.
+  vec3 cap = mix(stageSurface(mix(vWall.rgb, vec3(0.170, 0.196, 0.200), 0.76), 0.0), snowTone(blown), 0.62 * lying(blown - 0.06, px)) * light;
+  vec3 liner = stageSurface(vWall.rgb * 0.7 + 0.06, 0.0) * (ambient * open * 0.75 + cityKey() * sun * 0.18);
   vec3 col = mix(floorCol, liner, face);
   // A few towers wash their parapet with light.
   col += vec3(1.0, 0.58, 0.24) * step(0.70, fract(seed * 47.3)) * lamps * lamps * 0.42 * exp(-4.5 * max(inner - RIM, 0.0)) * (1.0 - rim);
@@ -450,7 +514,7 @@ void main(){
   gl_Position = cityProject(aInstPos.xyz + aRing.xyz * aInstPos.w);
 }
 `;
-export const CITY_DOME_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + CITY_CAM_GLSL + CITY_LIGHT_GLSL + STRIPE_GLSL + `
+export const CITY_DOME_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + CITY_CAM_GLSL + CITY_LIGHT_GLSL + STRIPE_GLSL + SNOW_GLSL + `
 in vec3 vLocal;
 in vec3 vNorm;
 in float vTurn;
@@ -472,6 +536,7 @@ void main(){
   float fres = 0.10 + 0.80 * pow(1.0 - max(-dot(rd, n), 0.0), 4.0);
   float sun = 0.55 * (1.0 - cityLow()), ndl = max(dot(n, uKeyDir), 0.0);
   vec3 light = vAmb.rgb * 0.80 + cityKey() * ndl * sun, col;
+  float blown = drift(vLocal.xz * 1.3 + 11.0, dist / (F * uWin.y * uDpr));
   if (vPart < 0.5) {
     // Diagrid: two families of leaning struts over dark glass, lobby light behind the lowest panes.
     float up = vLocal.y / ${float(CITY_DOME.height)};
@@ -480,9 +545,9 @@ void main(){
     float cell = hash21(floor(g) + 0.5);
     vec3 pane = vec3(0.016, 0.030, 0.034) * light + mirror(reflect(rd, normalize(n + 0.10 * (vec3(cell, fract(cell * 31.0), fract(cell * 77.0)) - 0.5)))) * (fres + 0.10);
     pane += LAMP * vAmb.a * (0.20 + 0.7 * vAmb.a) * (exp(-4.5 * up) * (0.35 + 0.75 * cell) + 0.10 * step(0.66, cell));
-    col = mix(stageSurface(vec3(0.150, 0.180, 0.185), 0.3) * light, pane, glass);
+    col = mix(stageSurface(vec3(0.150, 0.180, 0.185), 0.0) * light, pane, glass);
   } else if (vPart < 1.5) {
-    col = stageSurface(vLocal.y < 0.5 ? vec3(0.17, 0.19, 0.19) : vec3(0.44, 0.48, 0.475), 1.0) * light;
+    col = mix(stageSurface(vLocal.y < 0.5 ? vec3(0.17, 0.19, 0.19) : vec3(0.25, 0.28, 0.283), 0.0), snowTone(blown), 0.75 * lying(blown + (vLocal.y < 0.5 ? 0.08 : -0.06), 0.02)) * light;
     if (vLocal.y < 0.5) col += LAMP * vAmb.a * vAmb.a * 0.15;
   } else if (vPart < 2.5) {
     col = vec3(0.10, 0.115, 0.12) * light + LAMP * vAmb.a * vAmb.a * 0.20;
@@ -492,8 +557,13 @@ void main(){
     float groove = stripe(ring, px / 0.36, 0.16);
     float rib = stripe(vTurn * 24.0, clamp(fwidth(vTurn) * 24.0, 1e-3, 24.0), 0.07);
     vec3 step2 = normalize(n + vec3(vLocal.x, 0.0, vLocal.z) / max(radius, 0.05) * 0.20 * (fract(ring) - 0.5));
-    vec3 pane = stageSurface(vec3(0.030, 0.044, 0.048), 1.0) * light + mirror(reflect(rd, step2)) * (0.10 + 0.85 * fres);
-    col = mix(stageSurface(vec3(0.17, 0.20, 0.205), 1.0) * light, pane, groove * mix(1.0, rib, ss(0.35, 0.7, radius)));
+    vec3 pane = stageSurface(vec3(0.030, 0.044, 0.048), 0.0) * light + mirror(reflect(rd, step2)) * (0.10 + 0.85 * fres);
+    float bars = 1.0 - groove * mix(1.0, rib, ss(0.35, 0.7, radius));
+    col = mix(pane, stageSurface(vec3(0.17, 0.20, 0.205), 0.0) * light, bars);
+    // Smooth warm glass sheds; a crescent stays in the lee of the rim and thin lines along the steps.
+    float lee = dot(vLocal.xz, vec2(-0.57, 0.82)) / ${float(CITY_DOME.rim)};
+    float lie = lying(blown + 0.34 * lee + 0.18 * bars + 0.30 * exp(-3.5 * (${float(+(CITY_DOME.rim * 0.88).toFixed(3))} - radius)) - 0.20, px) * ss(0.40, 1.0, radius);
+    col = mix(col, snowTone(blown) * light, 0.88 * lie);
     col += LAMP * vAmb.a * vAmb.a * (0.75 * ss(0.30 + px, 0.30 - px, radius) + 0.22 * exp(-3.0 * radius));
     col *= 0.62 + 0.38 * ss(0.0, 0.5, ${float(CITY_DOME.rim * 0.88)} - radius);
   }
