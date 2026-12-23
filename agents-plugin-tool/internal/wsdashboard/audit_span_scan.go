@@ -80,6 +80,21 @@ type spanScan struct {
 	atStart  []uint64
 	current  []uint32
 	next     []uint32
+
+	// Bounded Pike VM scratch for firstMatch: thread lists hold at most
+	// one entry per instruction, and stamps mark visited instructions
+	// for one list generation without clearing or allocating per
+	// position.
+	pikeCur, pikeNext []spanThread
+	stamp             []uint32
+	stampGen          uint32
+}
+
+// spanThread is one live Pike VM thread: a rune or match instruction and
+// the start of the match attempt that spawned it.
+type spanThread struct {
+	pc    uint32
+	start int
 }
 
 func (s *spanScan) releaseBefore(page int) {
@@ -97,6 +112,8 @@ func (s *spanScan) reset() {
 	s.pages = s.pages[:0]
 	s.released = 0
 	s.text = ""
+	s.left, s.right = -1, -1
+	s.pikeCur, s.pikeNext = s.pikeCur[:0], s.pikeNext[:0]
 }
 
 func (s *spanScan) seen(pc uint32, pos, start int) bool {
@@ -185,6 +202,113 @@ func (s *spanScan) findAt(start int) int {
 		prev, pos = r, pos+width
 	}
 	return end
+}
+
+// nextStamp starts a new thread-list generation. Stamps are never cleared
+// per position; on the (practically unreachable) wrap the whole stamp
+// slice is cleared once.
+func (s *spanScan) nextStamp() uint32 {
+	if s.stamp == nil {
+		s.stamp = make([]uint32, len(s.prog.Inst))
+	}
+	s.stampGen++
+	if s.stampGen == 0 {
+		clear(s.stamp)
+		s.stampGen = 1
+	}
+	return s.stampGen
+}
+
+// addThread appends the rune and match threads reachable from pc by
+// epsilon steps to list, in priority order, skipping instructions already
+// in this generation's list. prev and next are the runes neighbouring the
+// position the list describes (-1 for no rune), used only to decide
+// zero-width assertions. Each instruction is visited at most once per
+// list, so list stays bounded by the program size.
+func (s *spanScan) addThread(list []spanThread, gen uint32, pc uint32, start int, prev, next rune) []spanThread {
+	if s.stamp[pc] == gen {
+		return list
+	}
+	s.stamp[pc] = gen
+	inst := &s.prog.Inst[pc]
+	switch inst.Op {
+	case syntax.InstFail:
+		return list
+	case syntax.InstAlt, syntax.InstAltMatch:
+		list = s.addThread(list, gen, inst.Out, start, prev, next)
+		return s.addThread(list, gen, inst.Arg, start, prev, next)
+	case syntax.InstEmptyWidth:
+		want := syntax.EmptyOp(inst.Arg)
+		if syntax.EmptyOpContext(prev, next)&want == want {
+			return s.addThread(list, gen, inst.Out, start, prev, next)
+		}
+		return list
+	case syntax.InstMatch, syntax.InstRune, syntax.InstRune1, syntax.InstRuneAny, syntax.InstRuneAnyNotNL:
+		return append(list, spanThread{pc: pc, start: start})
+	default: // InstNop, InstCapture
+		return s.addThread(list, gen, inst.Out, start, prev, next)
+	}
+}
+
+// firstMatch is the leftmost-first match of the program in text, exactly
+// as regexp's FindStringIndex reports it: attempts start at every rune
+// boundary including len(text), empty matches win at their position, and
+// alternation, greedy and lazy choices keep the program's priority order.
+// left and right are the assertion context outside text (-1 for none) and
+// are never consumed. A Pike VM carries every attempt's threads in
+// priority order through one pass, so a long line with no match costs
+// linear time and no per-position allocation; when a match thread is
+// reached, lower-priority threads are cut while higher-priority ones may
+// still overwrite it with a preferred match. text and the sentinel
+// context are cleared on every return.
+func (s *spanScan) firstMatch(text string, left, right rune) (int, int, bool) {
+	s.text, s.left, s.right = text, left, right
+	defer s.reset()
+	if s.stamp == nil {
+		s.stamp = make([]uint32, len(s.prog.Inst))
+	}
+	s.pikeCur = s.pikeCur[:0]
+	gen := s.nextStamp()
+	bestStart, bestEnd, found := 0, 0, false
+	prev := left
+	for pos := 0; ; {
+		r, width := right, 0
+		if pos < len(s.text) {
+			r, width = utf8.DecodeRuneInString(s.text[pos:])
+		}
+		if !found {
+			s.pikeCur = s.addThread(s.pikeCur, gen, uint32(s.prog.Start), pos, prev, r)
+		}
+		after := right
+		if width > 0 && pos+width < len(s.text) {
+			after, _ = utf8.DecodeRuneInString(s.text[pos+width:])
+		}
+		nextGen := s.nextStamp()
+		s.pikeNext = s.pikeNext[:0]
+	step:
+		for _, th := range s.pikeCur {
+			inst := &s.prog.Inst[th.pc]
+			switch inst.Op {
+			case syntax.InstMatch:
+				bestStart, bestEnd, found = th.start, pos, true
+				break step
+			case syntax.InstRune, syntax.InstRune1, syntax.InstRuneAny, syntax.InstRuneAnyNotNL:
+				if width > 0 && spanRuneMatches(inst, r) {
+					s.pikeNext = s.addThread(s.pikeNext, nextGen, inst.Out, th.start, r, after)
+				}
+			}
+		}
+		if pos >= len(s.text) {
+			break
+		}
+		s.pikeCur, s.pikeNext = s.pikeNext, s.pikeCur
+		gen = nextGen
+		prev, pos = r, pos+width
+		if found && len(s.pikeCur) == 0 {
+			break
+		}
+	}
+	return bestStart, bestEnd, found
 }
 
 func spanRuneMatches(inst *syntax.Inst, r rune) bool {

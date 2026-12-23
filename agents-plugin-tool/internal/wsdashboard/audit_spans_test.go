@@ -464,3 +464,229 @@ func referenceAuditSpanScan(m *seamMatcher, re *regexp.Regexp, line string, seam
 	}
 	return spans
 }
+
+// TestAuditQueryFirstMatchMatchesRegexp pins the first-match path (the
+// search matcher's match) to regexp.Compile(...).FindStringIndex exactly:
+// empty matches, terminal anchors, ordered alternatives, greedy and lazy
+// quantifiers, captures (which steer priority), Unicode and invalid
+// UTF-8, in both case-sensitive and folded modes, plus literal queries.
+func TestAuditQueryFirstMatchMatchesRegexp(t *testing.T) {
+	patterns := []string{
+		"", "a", "a*", "a*?", "a+", "a+?", "a??", "a{2,3}", "a{2,3}?",
+		"a|aa", "aa|a", "a.*z|ab|a", "a.*z|a|ab", "(a)|(b)", "((a)|(b))+",
+		".", ".*", ".+?", "^a", "a$", "^$", "^|.", "$|a", `\A`, `\z`,
+		`\A.*\z`, `\b\w+\b`, `\B`, `\w*`, `\s+`, `\d*`, "[a-c]+", "[^a]+",
+		"(?:ab|a)+", "(a*)*", "(a?)*b", "z|", "|z", "(?:|a)+b|a",
+		`\p{L}*`, `\p{Greek}+`, `\p{So}+`, "é+", "😀", `\x{1F600}`,
+		"\x00", "a\x00*b", `(?:\xFF)`, "(?i:foo)", "foo(?-i:bar)", "(?:a|b?)*",
+		"(?:a|b?)+z", "a+z|.", `\ba\w?|a\B`, "$_",
+	}
+	lines := []string{
+		"", "a", "aa", "aab", "baaa", "abac", "aaaa", "FOO foo", "a b_c",
+		"x αβγ y", "😀aé", "é", "ÿ", "\xffa", "a\xffb", "\xff", "\x00a",
+		"a\x00b", "ababz", "a\nb", "\n", "a\n", "\na", "ab\ncd",
+		strings.Repeat("ab", 40) + "a", strings.Repeat("a", 70) + "z",
+	}
+	check := func(q string, regex, cs bool, line string) {
+		t.Helper()
+		s, err := newAuditSearch(q, regex, cs, nil, "", 1)
+		if err != nil {
+			t.Fatalf("newAuditSearch(%q, regex=%v, cs=%v): %v", q, regex, cs, err)
+		}
+		oraclePattern := q
+		if !regex {
+			oraclePattern = regexp.QuoteMeta(q)
+		}
+		if !cs {
+			oraclePattern = "(?i)" + oraclePattern
+		}
+		want := regexp.MustCompile(oraclePattern).FindStringIndex(line)
+		for call := 0; call < 2; call++ { // the second call reuses the scan
+			start, end, ok := s.match(line)
+			if want == nil {
+				if ok {
+					t.Fatalf("%q (regex=%v cs=%v) on %q: got %d,%d, want no match", q, regex, cs, line, start, end)
+				}
+			} else if !ok || start != want[0] || end != want[1] {
+				t.Fatalf("%q (regex=%v cs=%v) on %q: got %d,%d,%v, want %v", q, regex, cs, line, start, end, ok, want)
+			}
+		}
+		if s.spanScan != nil && (s.spanScan.text != "" || s.spanScan.left != -1 || s.spanScan.right != -1) {
+			t.Fatalf("%q: scan not cleared after match: text=%q left=%d right=%d", q, s.spanScan.text, s.spanScan.left, s.spanScan.right)
+		}
+	}
+	for _, pattern := range patterns {
+		for _, cs := range []bool{true, false} {
+			for _, line := range lines {
+				check(pattern, true, cs, line)
+			}
+		}
+	}
+	for _, lit := range []string{"Foo", "a+b", "", "é", "a.c"} {
+		for _, cs := range []bool{true, false} {
+			for _, line := range lines {
+				check(lit, false, cs, line)
+			}
+		}
+	}
+	// Deterministic generated combinations over a mixed alphabet.
+	rng := rand.New(rand.NewSource(7))
+	alphabet := []string{"a", "b", "_", " ", "\x00", "\xff", "é", "😀"}
+	generated := append([]string{}, patterns...)
+	for range 24 {
+		a, b := patterns[rng.Intn(len(patterns))], patterns[rng.Intn(len(patterns))]
+		generated = append(generated, "(?:"+a+"|"+b+")"+[]string{"", "?", "*", "+?"}[rng.Intn(4)])
+	}
+	for _, pattern := range generated {
+		s, err := newAuditSearch(pattern, true, true, nil, "", 1)
+		if err != nil {
+			continue // generated wrappers can be malformed; errors are pinned below
+		}
+		re := regexp.MustCompile(pattern)
+		for range 16 {
+			var line strings.Builder
+			for range rng.Intn(20) {
+				line.WriteString(alphabet[rng.Intn(len(alphabet))])
+			}
+			want := re.FindStringIndex(line.String())
+			start, end, ok := s.match(line.String())
+			if want == nil && ok || want != nil && (!ok || start != want[0] || end != want[1]) {
+				t.Fatalf("%q on %q: got %d,%d,%v, want %v", pattern, line.String(), start, end, ok, want)
+			}
+		}
+	}
+}
+
+// TestAuditQueryMalformedPatternErrorsMatchRegexp pins that dropping the
+// second compile preserves regexp.Compile's malformed-pattern errors
+// exactly, in both case modes, and that no matcher is built for them.
+func TestAuditQueryMalformedPatternErrorsMatchRegexp(t *testing.T) {
+	for _, pattern := range []string{"[", "(", "a{2,1}", `\p{Foo}`, "*", "\\", "[z-a]", "(?i", "(?P<>a)", "a**", "(?<name>", "\xff"} {
+		for _, cs := range []bool{true, false} {
+			oracle := pattern
+			if !cs {
+				oracle = "(?i)" + pattern
+			}
+			_, wantErr := regexp.Compile(oracle)
+			s, err := newAuditSearch(pattern, true, cs, nil, "", 1)
+			if wantErr == nil || err == nil {
+				t.Fatalf("%q cs=%v: got err %v, want %v", pattern, cs, err, wantErr)
+			}
+			if err.Error() != wantErr.Error() {
+				t.Fatalf("%q cs=%v: err = %q, want %q", pattern, cs, err, wantErr)
+			}
+			if s.spanScan != nil {
+				t.Fatalf("%q cs=%v: spanScan built despite error", pattern, cs)
+			}
+		}
+	}
+}
+
+// TestAuditQueryFirstMatchSeam pins matchLine on a stored_trunc seam for
+// the first match: assertions read across the seam, alternatives cannot
+// consume across it, a pattern ending in an unterminated \Q still builds
+// its seamed matcher from the parsed spelling, and the unseamed match on
+// the same search still works afterwards.
+func TestAuditQueryFirstMatchSeam(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, line string
+		seam          int
+		start, end    int
+		ok            bool
+	}{
+		{`a\b`, "xab", 2, 0, 0, false},
+		{`a\B`, "xab", 2, 1, 2, true},
+		{`^b`, "xab", 2, 0, 0, false},
+		{`b$`, "xab", 2, 2, 3, true},
+		{`a$`, "xab", 2, 0, 0, false},
+		{`ab|a`, "ab", 1, 0, 1, true},
+		{`ab|a`, "ab", 1, 0, 1, true},
+		{`a.*`, "xa12y", 3, 1, 3, true},
+		{`\d.*`, "xa12y", 2, 2, 5, true},
+		{`\w?b\b`, "ab c", 1, 1, 2, true},
+		{`^|.`, "ab", 1, 0, 0, true},
+		{`^a\Qb`, "ab", 1, 0, 0, false},
+		{`alpha|beta`, "head ends alphabeta tail", 15, 10, 15, true},
+	} {
+		s, err := newAuditSearch(tc.pattern, true, true, nil, "", 1)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.pattern, err)
+		}
+		start, end, ok := s.matchLine(tc.line, tc.seam)
+		if start != tc.start || end != tc.end || ok != tc.ok {
+			t.Errorf("%q on %q seam %d: got %d,%d,%v, want %d,%d,%v", tc.pattern, tc.line, tc.seam, start, end, ok, tc.start, tc.end, tc.ok)
+		}
+	}
+	// The parsed-spelling seam pattern must not leak into the plain match.
+	s, err := newAuditSearch(`^a\Qb`, true, true, nil, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if start, end, ok := s.match("ab"); !ok || start != 0 || end != 2 {
+		t.Fatalf(`^a\Qb on "ab": got %d,%d,%v, want 0,2,true`, start, end, ok)
+	}
+}
+
+// TestAuditQueryFirstMatchReuse pins scratch reuse on the first-match
+// path: one compiled program serves repeated matches and span scans,
+// sentinel context never leaks into the next match, scratch stays
+// bounded by the program, and a long no-match line allocates nothing
+// per position.
+func TestAuditQueryFirstMatchReuse(t *testing.T) {
+	s, err := newAuditSearch(`\bb`, true, true, nil, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog := s.spanScan.prog
+	if _, _, ok := s.spanScan.firstMatch("b", 'a', -1); ok {
+		t.Fatal(`\bb on "b" with a word left neighbour matched`)
+	}
+	if s.spanScan.text != "" || s.spanScan.left != -1 || s.spanScan.right != -1 {
+		t.Fatalf("scan not cleared: text=%q left=%d right=%d", s.spanScan.text, s.spanScan.left, s.spanScan.right)
+	}
+	if start, end, ok := s.match("b"); !ok || start != 0 || end != 1 {
+		t.Fatalf(`\bb on "b" after sentinel call: got %d,%d,%v`, start, end, ok)
+	}
+	s2, err := newAuditSearch(`a\b`, true, true, nil, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := s2.spanScan.firstMatch("a", -1, 'a'); ok {
+		t.Fatal(`a\b on "a" with a word right neighbour matched`)
+	}
+	if start, end, ok := s2.match("a"); !ok || start != 0 || end != 1 {
+		t.Fatalf(`a\b on "a" after sentinel call: got %d,%d,%v`, start, end, ok)
+	}
+	// Interleaving the span scan reuses (and does not replace) the program.
+	var spans [][2]int
+	s.eachLineMatch("ab b", -1, func(start, end int) bool { spans = append(spans, [2]int{start, end}); return false })
+	if s.spanScan.prog != prog {
+		t.Fatal("span scan replaced the compiled program")
+	}
+	if len(spans) == 0 {
+		t.Fatal("span scan found no matches")
+	}
+	if start, end, ok := s.match("b"); !ok || start != 0 || end != 1 {
+		t.Fatalf(`\bb on "b" after span scan: got %d,%d,%v`, start, end, ok)
+	}
+	if len(s.spanScan.stamp) != len(prog.Inst) {
+		t.Fatalf("stamp scratch = %d, want program size %d", len(s.spanScan.stamp), len(prog.Inst))
+	}
+	if cap(s.spanScan.pikeCur) > 2*len(prog.Inst)+4 || cap(s.spanScan.pikeNext) > 2*len(prog.Inst)+4 {
+		t.Fatalf("thread scratch caps %d/%d exceed program size %d", cap(s.spanScan.pikeCur), cap(s.spanScan.pikeNext), len(prog.Inst))
+	}
+	// A long no-match line costs a bounded, position-independent number
+	// of allocations after warm-up.
+	s3, err := newAuditSearch("a+z", true, true, nil, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.Repeat("a", 1<<20)
+	if _, _, ok := s3.match(line); ok {
+		t.Fatal("a+z matched a line of a's")
+	}
+	allocs := testing.AllocsPerRun(3, func() { s3.match(line) })
+	if allocs > 4 {
+		t.Fatalf("first match on a 1 MiB no-match line made %.0f allocations", allocs)
+	}
+}
