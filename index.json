@@ -405,16 +405,6 @@
     "261217-feat-isolated-web-research-reporting-channel": {
       "registered_at": "2026-12-17T02:53:08Z"
     },
-    "261218-epic-workflow-mode-vanilla-and-registry": {
-      "registered_at": "2026-12-18T06:30:27Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-23T05:04:24Z"
-      }
-    },
     "261218-refactor-split-dashboard-locks-view-asset": {
       "registered_at": "2026-12-17T22:13:30Z"
     },
@@ -494,6 +484,9 @@
     },
     "261223-feat-hud-card-last-wakeup-timestamp": {
       "registered_at": "2026-12-23T00:50:33Z"
+    },
+    "261223-feat-rail-close-modal-noise": {
+      "registered_at": "2026-12-23T06:33:19Z"
     },
     "261223-feat-window-camera-instant-attach": {
       "registered_at": "2026-12-23T02:03:52Z"
