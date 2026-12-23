@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"hash"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -38,7 +39,7 @@ func (s *State) boardRevision() string {
 			proj = s.Items[i]
 			// Legacy age backfills and display-only times do not change authority.
 			proj.ChangedAt = ""
-			h.writeValue(proj)
+			h.writeValue(&proj)
 		}
 		h.writeBytes(revCloseArray)
 	}
@@ -73,17 +74,17 @@ func (s *State) boardRevision() string {
 		}
 		includedAny = true
 		h.writeBytes(revTopicNameKey)
-		h.writeValue(d.Name)
+		h.writeValue(&d.Name)
 		h.writeBytes(revTopicBodyKey)
-		h.writeValue(d.Body)
+		h.writeValue(&d.Body)
 		h.writeBytes(revTopicRecapKey)
-		h.writeValue(d.Recap)
+		h.writeValue(&d.Recap)
 		h.writeBytes(revTopicChangedKey)
-		h.writeValue(d.Changed)
+		h.writeValue(&d.Changed)
 		h.writeBytes(revTopicRecapChangedKey)
-		h.writeValue(d.RecapChanged)
+		h.writeValue(&d.RecapChanged)
 		h.writeBytes(revTopicTicketsKey)
-		h.writeValue(d.Tickets)
+		h.writeValue(&d.Tickets)
 		h.writeBytes(revTopicEntriesKey)
 		if !hasAuthority {
 			h.writeBytes(revNull)
@@ -103,7 +104,7 @@ func (s *State) boardRevision() string {
 				// Display provenance can be populated independently of the entry.
 				projEntry.Inputs, projEntry.InputsFloor, projEntry.Seq, projEntry.AnswerSentAt = nil, "", 0, 0
 				projEntry.BoardNotice, projEntry.UnblockedReceipt = nil, nil
-				h.writeValue(projEntry)
+				h.writeValue(&projEntry)
 			}
 			h.writeBytes(revCloseArray)
 		}
@@ -111,7 +112,7 @@ func (s *State) boardRevision() string {
 		if len(markers) == 0 {
 			h.writeBytes(revNull)
 		} else {
-			h.writeValue(markers)
+			h.writeValue(&markers)
 		}
 		h.writeBytes(revCloseObject)
 	}
@@ -262,7 +263,8 @@ func boardRevisionFieldsUnchanged(before, after *State) bool {
 	if (before.ClosedTopics == nil) != (after.ClosedTopics == nil) || !slices.Equal(before.ClosedTopics, after.ClosedTopics) {
 		return false
 	}
-	if !boardStringMapUnchanged(before.CloseResults, after.CloseResults) || !boardStringMapUnchanged(before.Labels, after.Labels) {
+	if ((before.CloseResults == nil) != (after.CloseResults == nil) || !maps.Equal(before.CloseResults, after.CloseResults)) ||
+		((before.Labels == nil) != (after.Labels == nil) || !maps.Equal(before.Labels, after.Labels)) {
 		return false
 	}
 	if !boardItemsUnchanged(before.Items, after.Items) {
@@ -281,18 +283,6 @@ func boardRevisionFieldsUnchanged(before, after *State) bool {
 		if bd.Name != ad.Name || bd.Body != ad.Body || bd.Recap != ad.Recap ||
 			bd.Changed != ad.Changed || bd.RecapChanged != ad.RecapChanged ||
 			(bd.Tickets == nil) != (ad.Tickets == nil) || !slices.Equal(bd.Tickets, ad.Tickets) {
-			return false
-		}
-	}
-	return true
-}
-
-func boardStringMapUnchanged(before, after map[string]string) bool {
-	if (before == nil) != (after == nil) || len(before) != len(after) {
-		return false
-	}
-	for k, v := range before {
-		if av, ok := after[k]; !ok || av != v {
 			return false
 		}
 	}
