@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ed5a394f484a1ff8
 sage-review-completeness-reviewed: ed5a394f484a1ff8
+completed: 2026-12-23
 ---
 
 # MCP FS Ignore Hoisting, Compiled Regexp LRU Cache, audit_query Compile Dedup, and wsrationale BM25 Caching
@@ -106,3 +107,55 @@ A 5-minute live read-only `pprof` capture plus 2-hour audit census on the Office
    - Preserve outside-scope containment before basename rules, first-appearance scope ordering for cross-scope negation, and copy-on-return of cached rule slices before initialIgnore appends. Skip ToSlash or use equivalent containment without dropping the nested-scope boundary; failed protected reads never return cached rules.
    - Compile the single syntax.Prog before newSeamMatcher so malformed-pattern errors preserve original order; first-match scanning resets text and sentinel context on every return. Actual audit tests are audit_spans_test.go and audit_routes_test.go, not audit_query_test.go.
    - The shared regex cache covers final post-transform regexp compilation at fsPathPattern; keep glob translation and fsPathPatternMaxDepth unchanged in this ticket. Preserve equivalent ctx.Err checkpoints on corpus-cache hits, including synthetic countdown-context tests in deadline_test.go.
+
+### Result (26f45b69f6) - 2026-12-23
+
+The shared regexp LRU serves the final transformed expressions in MCP, textreader and execjob. Namespace patterns compile once. Ignore matching reuses relative paths by scope, and the parser cache requires protected reads, opened-file metadata and identical bytes before reuse. The audit matcher uses a single syntax program for ordinary first-match and highlight scans, retaining the separate seam memo.
+
+The corpus LRU validates acquired commits, truncation and current ticket bytes before reusing built records and optional BM25 statistics. Default limits are 4 entries and 256 MiB of accounted data, with oversize bypass and no startup preload. Each returned page gets its own mutable slices. Git receives the resolved boundary as one raw date with an explicit +0000 offset because bare timestamps can be misinterpreted for early or future dates. The proxy and hosted CLI both receive the daemon-owned cache. Standalone servers clear their own lazy cache on Close.
+
+T0 in both directions against 48bccb4f2d. The same MCP handler reads the same arguments (`internal/mcp/server_dispatch_git_worktree.go:144-199` on base, 144-204 here). Base `internal/mcp/fs_gitignore.go:306-351` and `internal/wsrationale/tickets.go:71-109` read files directly. The new protected read and live ticket enumeration still run before reuse (`fs_gitignore.go:362-407`, `tickets.go:82-116`, `rationale.go:377-410,453-465`). Neither version writes derived cache data to disk. Reopening rebuilds from the same files and commit sources. No wire, hello, schema or persistent store changes.
+
+#### Verification
+
+Native `go vet ./...` (18.816s) and `GOOS=windows go vet ./...` (27.982s) passed. TestTestwaitRatchet (1.83s, 4639 files, 979 existing exceptions) and TestWindowsTestStaticGuards (2.10s) passed. Zero new wait exceptions and zero warnings.
+
+Race runs passed with 2520 tests and subtests across 976 top-level tests, plus 6 subtest skips. Unchanged inputs retained prior passing results.
+
+| Package and scope | Passed | Skipped | Seconds |
+|---|---:|---:|---:|
+| regexcache | 12 | 0 | 1.689 |
+| textreader | 4 | 0 | 1.405 |
+| execjob | 1178 | 5 | 175.653 |
+| wsrationale | 352 | 0 | 28.296 |
+| mcp FS, Gitignore, Rationale, HostedExecTail, Inventory and NamespaceTermsSubstitution | 498 | 1 | 163.658 |
+| wsdashboard AuditQuery, Search, ArchiveSearch, Seam, Span, StoredTrunc, EventSpan and EventMatch | 433 | 0 | 145.205 |
+| cmd/ws-mcp proxy and hosted CLI lifecycle | 19 | 0 | 4.539 |
+| wsrationalecache path and merge parity, fallback and timestamp coverage | 24 | 0 | 9.854 |
+
+The parallel MCP rerun failed once at `rationale_query_test.go:778` before the mock runner observed the 80 ms deadline (1.14s elapsed in the test). The same candidate passed three isolated repetitions (4.196s) and the complete selector with `-parallel=1` at the unchanged budget. Skips were the Windows-only path case, missing tree and b2sum executables (four cases), and one shell-only pipeline.
+
+Matched allocations on darwin/arm64 (M3 Max), medians of three 30-iteration runs of `go test -vet=off -run '^$' -bench '^BenchmarkChurn' -benchmem -benchtime=30x -count=3 ./internal/mcp ./internal/wsdashboard ./internal/wsrationale`. A Go overlay restored 48bccb4f2d sources and used a no-op cache option for the base, with the same fixtures on both sides. All 12 passed on both sides, including the separate audit rerun after the repair. Values are fixture evidence only. No Windows live-daemon heap, latency or file-activity trace was collected.
+
+| Case | ns/op before → after | B/op before → after | allocs/op before → after |
+|---|---|---|---|
+| FS ignore matching | 1068365 → 93701 | 31360 → 560 | 1176 → 21 |
+| Protected ignore reads | 1170981 → 41604 | 1496211 → 24115 | 15476 → 95 |
+| FS path pattern | 19231 → 1421 | 47960 → 840 | 445 → 30 |
+| FS basename pattern | 9569 → 1403 | 19512 → 736 | 239 → 37 |
+| Grep glob matcher | 25401 → 1512 | 29808 → 624 | 321 → 29 |
+| Grep transforms with walk | 901758 → 816501 | 201081 → 193417 | 2427 → 2367 |
+| Audit regex compile | 4760 → 2238 | 9056 → 4680 | 74 → 39 |
+| Audit folded literal compile | 3811 → 1833 | 7504 → 3944 | 44 → 25 |
+| Audit scan | 1879697 → 2030293 | 2640 → 2496 | 18 → 9 |
+| Audit anchored miss, 256 KiB | 29.17 → 40.27 | 0 → 0 | 0 → 0 |
+| Rationale uncached | 9313022 → 8680057 | 7251376 → 7250420 | 59161 → 59023 |
+| Rationale warm | 8961221 → 3628690 | 7255374 → 3915162 | 59161 → 24967 |
+
+The anchored miss took 2024669 ns/op at 26f45b69f6. Repair d458c6de32 restored early rejection. The unanchored scan used half the allocations and took 8% longer in the final sample.
+
+#### Review
+
+Full four-lens large review covered `48bccb4f2d1ee21a699ad67e0865c12a28fc3eab..d458c6de32be8399b98f62174b93fd1e1d92dd01`. Round 1 covered the complete diff through 26f45b69f6. Round 2 reviewed repairs 2bc9e7b6c1 and d458c6de32 through the final candidate and cleared the anchored-search finding. Independent read-only receipts were recorded. No Critical or Important findings remain.
+
+Reviewers in correctness, fit, test and performance order were id:unsafeantiquelyskimmedparmesan, id:fridaysubstancebladekitten, id:rebirthunjustlymaternitysly, id:electablemossydaintyequivocal (Round 1) and id:judomustardembargoepidural, id:throwawaysteedcorralsecluding, id:borrowinghandfulswizzletwine, id:repaintcharmmakersaddling (Round 2). The two cache assertions now check the actual substring pointer and independently warmed source variants. Minor cleanup remains in wsrationale for unused helpers, a slice equality helper and shorthand raw-date comments.
