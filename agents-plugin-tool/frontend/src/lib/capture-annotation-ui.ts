@@ -47,6 +47,8 @@ export type AnnotationOverlayOptions = {
   onMutate?(): void;
   onModeChange?(mode: AnnotationMode): void;
   exemptSelector?: string;
+  nextLabel?: string;
+  nextTitle?: string;
 };
 
 export type AnnotationOverlayController = {
@@ -225,9 +227,9 @@ export function createAnnotationOverlay(opts: AnnotationOverlayOptions): Annotat
   const nextBtn = mkBtn(
     "is-primary",
     "next",
-    t("js.capture.annotate.next.title"),
+    opts.nextTitle || t("js.capture.annotate.next.title"),
     "",
-    t("js.capture.annotate.next"),
+    opts.nextLabel || t("js.capture.annotate.next"),
   );
   const nextIcon = mk("span", "pv-rc-abtn-ic");
   nextIcon.innerHTML = ICONS.next;

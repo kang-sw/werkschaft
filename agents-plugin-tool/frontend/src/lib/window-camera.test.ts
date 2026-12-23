@@ -293,13 +293,6 @@ function clickEl(el: ElementStub): void {
   el.dispatchEvent(new Event("click", { cancelable: true, bubbles: true }));
 }
 
-type NoteOpenEvent = {
-  content: ElementStub;
-  value: string;
-  onApply: (text: string, sendAndSteer?: boolean) => void;
-  onCancel: (reason?: string) => void;
-};
-
 function createHarness(opts?: {
   view?: { innerWidth: number; innerHeight: number; devicePixelRatio?: number };
   viewport?: { width: number; height: number };
@@ -323,7 +316,6 @@ function createHarness(opts?: {
   const drawCalls: unknown[][] = [];
   const toasts: string[] = [];
   const closedReasons: string[] = [];
-  const noteCloses: string[] = [];
   const attachedSpecs: CaptureSpec[] = [];
   const viewListeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
   const attempts: { request: CameraApply; signal: AbortSignal; sendAndSteer: boolean; reply: (ack: CameraReply) => void }[] = [];
@@ -385,48 +377,7 @@ function createHarness(opts?: {
   body.ownerDocument = doc;
   documentElement.ownerDocument = doc;
   opts?.setup?.({ doc, body });
-  let currentNote: NoteOpenEvent | null = null;
-  const noteWaiters: Array<(ev: NoteOpenEvent) => void> = [];
-  const waitNote = (): Promise<NoteOpenEvent> => new Promise((resolve) => { noteWaiters.push(resolve); });
-  const popup = new ElementStub();
-  popup.className = "bpc-pop";
-  popup.setAttribute("data-kind", "capture-note");
-  const input = new ElementStub("textarea");
-  input.className = "bpc-input";
   const host: CameraReviewHost = {
-    openCaptureNote(dialog, target) {
-      const layer = dialog as unknown as ElementStub;
-      assert.equal(layer.open, true);
-      assert.equal(layer.parent, body);
-      input.value = target.value;
-      const content = target.content as unknown as ElementStub;
-      popup.append(content, input);
-      layer.appendChild(popup);
-      currentNote = {
-        content,
-        value: target.value,
-        onApply(text, sendAndSteer = false) {
-          input.value = text;
-          currentNote = null;
-          popup.remove();
-          target.onApply(input.value, sendAndSteer);
-        },
-        onCancel: target.onCancel,
-      };
-      noteWaiters.shift()?.(currentNote);
-      return {
-        getElement: () => popup as unknown as HTMLElement,
-        cancelVoice(options) {
-          assert.deepEqual(options, { discardLast: true });
-          popup.setAttribute("data-voice", "idle");
-        },
-        close(reason?: string) {
-          currentNote = null;
-          popup.remove();
-          noteCloses.push(reason || "");
-        },
-      };
-    },
     attach(request, signal, sendAndSteer) {
       attachedSpecs.push(request.spec);
       return new Promise<CameraReply>((reply) => {
@@ -459,9 +410,8 @@ function createHarness(opts?: {
   const closeBtn = findByClass(layer, "wcam-x")!;
   const box = findByClass(layer, "pv-rc-box")!;
   return {
-    overlay, doc, view, body, layer, img, bar, full, closeBtn, box, drawCalls, toasts, closedReasons, noteCloses, attachedSpecs,
-    waitNote, getNote: () => currentNote,
-    input, attempts, timers,
+    overlay, doc, view, body, layer, img, bar, full, closeBtn, box, drawCalls, toasts, closedReasons, attachedSpecs,
+    attempts, timers,
     expireAck() {
       assert.equal(timers.size, 1);
       const [timer] = timers.values();
@@ -479,15 +429,17 @@ function createHarness(opts?: {
 function assertFeedback(layer: ElementStub, message: string): void {
   const feedback = findByClass(layer, "wcam-feedback");
   assert.ok(layer.open && feedback);
+  assert.equal(feedback.parent, layer, "feedback mounts directly inside the top-layer modal dialog");
   assert.equal(feedback.getAttribute("role"), "alert");
   assert.equal(feedback.textContent, message);
+  assert.equal(findByClass(layer, "bpc-pop"), null, "no capture-note popover opens for window camera");
   for (let el: ElementStub | null = feedback; el; el = el.parent) assert.equal(el.hidden, false);
 }
 
 const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 for (const scenario of ["hit", "partial-hit", "empty", "partial-empty", "missing"] as const) {
-  test("camera Apply stores projection and conservative outcome: " + scenario, async () => {
+  test("camera instant attach stores projection and conservative outcome without note popover: " + scenario, async () => {
     const hit = scenario === "hit" || scenario === "partial-hit";
     const snapshot: FrozenDOM | null = scenario === "missing" ? null : {
       viewport: { width: 100, height: 100 }, partial: scenario.startsWith("partial"), truncated: false,
@@ -501,28 +453,32 @@ for (const scenario of ["hit", "partial-hit", "empty", "partial-empty", "missing
       pointer(h.layer, "pointermove", 50, 50);
       pointer(h.layer, "pointerup", 50, 50);
       assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
-      assert.equal(h.getNote(), null, "Step 2 keeps note closed until Next");
+      assert.equal(findByClass(h.layer, "bpc-pop"), null);
 
-      const noteReady = h.waitNote();
+      const attachBtn = h.actionBtn("next");
+      assert.equal(attachBtn.title, "js.camera.annotate.attach.title");
+      assert.equal(attachBtn.getAttribute("aria-label"), "js.camera.annotate.attach.title");
+      assert.equal(findByClass(attachBtn, "pv-rc-abtn-lbl")?.textContent, "js.camera.note.attach");
+
       if (scenario === "hit") keydown(h.view, "Enter");
-      else clickEl(h.actionBtn("next"));
-      const note = await noteReady;
-      note.onApply("A note");
+      else clickEl(attachBtn);
       await flush();
       assert.equal(h.toasts.length, 0);
       assert.equal(h.attachedSpecs.length, 1);
+      assert.equal(h.attempts[0]?.sendAndSteer, false);
       const spec = h.attachedSpecs[0]!;
-      assert.equal(spec.note, "A note");
+      assert.equal(spec.note, "");
       assert.equal(spec.lineage, null);
       assert.equal(spec.context.source, "main");
       assert.equal(spec.lineageState, hit ? "ok" : scenario === "empty" ? "empty" : "unavailable");
       if (hit) assert.deepEqual(spec.projection!.items, [{ selector: "button#save", text: "Save" }]);
       else assert.equal(spec.projection, null);
+      assert.deepEqual(h.closedReasons, ["applied"]);
     } finally { h.overlay.close("test-cleanup"); }
   });
 }
 
-test("full-window button is placed before close, disabled until load, and attaches full viewport bypassing Step 2", async () => {
+test("full-window button is placed before close, disabled until load, and attaches immediately bypassing Step 2", async () => {
   const snapshot: FrozenDOM = {
     viewport: { width: 640, height: 400 },
     partial: false,
@@ -552,100 +508,86 @@ test("full-window button is placed before close, disabled until load, and attach
     clickEl(h.full);
     await flush();
     assert.equal(h.drawCalls.length, 0);
-    assert.equal(h.getNote(), null);
+    assert.equal(h.attachedSpecs.length, 0);
 
     h.loadImage();
     assert.equal(h.full.disabled, false, "enabled after image loads");
 
-    const noteReady = h.waitNote();
     clickEl(h.full);
-    const note = await noteReady;
+    await flush();
 
     assert.equal(h.layer.getAttribute("data-annotate-mode"), null, "full-window attach bypasses Step 2");
-    const reselectBtn = findByClass(note.content, "pv-rc-reselect");
-    assert.equal(reselectBtn?.textContent, "js.camera.note.reselect");
     assert.equal(h.drawCalls.length, 1);
     assert.deepEqual(h.drawCalls[0]!.slice(1), [0, 0, 1280, 800, 0, 0, 1280, 800]);
-    const rectChip = findByClass(note.content, "pv-rc-rect");
-    assert.ok(rectChip);
-    assert.equal(rectChip.textContent, "0, 0 · 640×400 css px");
-
-    note.onApply("Full window note");
-    await flush();
     assert.equal(h.toasts.length, 0);
     assert.equal(h.attachedSpecs.length, 1);
+    assert.equal(h.attempts[0]?.sendAndSteer, false);
     const spec = h.attachedSpecs[0]!;
     const fullViewport = { x: 0, y: 0, width: 640, height: 400 };
     assert.deepEqual(spec.rect, fullViewport);
     assert.deepEqual(spec.context, regionContext(snapshot, fullViewport, "main"));
-    assert.equal(spec.note, "Full window note");
+    assert.equal(spec.note, "");
     assert.deepEqual(h.closedReasons, ["applied"]);
   } finally { h.overlay.close("test-cleanup"); }
 });
 
 for (const mode of ["crop", "full-window"] as const) {
-  test("oversized " + mode + " refuses Apply with a local size alert, reopens note, and accepts smaller resize/reselect", async () => {
+  test("oversized " + mode + " shows modal size alert preserving overlay/annotations and accepts smaller resize/redraw", async () => {
     let nextSize = CAPTURE_IMAGE_MAX_BYTES + 1;
     const h = createHarness({ blobSize: () => nextSize });
     try {
       h.loadImage();
-      const firstOpen = h.waitNote();
       if (mode === "crop") {
         pointer(h.layer, "pointerdown", 0, 0);
         pointer(h.layer, "pointermove", 80, 80);
         pointer(h.layer, "pointerup", 80, 80);
         assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
+        // Draw a stroke to verify annotations survive oversize refusal.
+        pointer(h.layer, "pointerdown", 20, 20);
+        pointer(h.layer, "pointermove", 50, 50);
+        pointer(h.layer, "pointerup", 50, 50);
+        assert.equal(h.actionBtn("undo").disabled, false);
         clickEl(h.actionBtn("next"));
       } else {
         clickEl(h.full);
       }
-      const note1 = await firstOpen;
+      await flush();
 
-      const reopened = h.waitNote();
-      note1.onApply("Keep this note");
-      const note2 = await reopened;
       assertFeedback(h.layer, "js.camera.apply.toolarge");
       assert.equal(h.attachedSpecs.length, 0, "addPreviewRegionCapture not called for oversized PNG");
       assert.equal(h.closedReasons.length, 0, "overlay remains open");
-      assert.equal(note2.value, "Keep this note", "note text preserved on reopen");
+      assert.equal(h.full.disabled, false);
+      assert.equal(h.actionBtn("next").disabled, false);
 
-      const reselectBtn = findByClass(note2.content, "pv-rc-reselect");
-      assert.ok(reselectBtn);
       nextSize = 2048;
 
       if (mode === "crop") {
-        assert.equal(reselectBtn.textContent, "js.capture.annotate.back");
-        clickEl(reselectBtn);
-        assert.equal(h.box.hidden, false, "Back to edit preserves selection box");
+        assert.equal(h.box.hidden, false, "selection box preserved after oversize refusal");
         assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
-        // Toggle Adjust region, shrink via SE handle, then click Next
+        assert.equal(h.actionBtn("undo").disabled, false, "drawn annotation preserved");
+        // Toggle Adjust region, shrink via SE handle (clears alert), then click Attach
         clickEl(h.actionBtn("adjust"));
         assert.equal(h.layer.getAttribute("data-annotate-mode"), "adjust");
         const se = findByAttr(h.box, "data-handle", "se")!;
         pointer(se, "pointerdown", 80, 80);
         pointer(h.layer, "pointermove", 40, 40);
         pointer(h.layer, "pointerup", 40, 40);
-        const smallOpen = h.waitNote();
+        assert.equal(findByClass(h.layer, "wcam-feedback")?.textContent, "", "mutation clears prior alert");
         clickEl(h.actionBtn("next"));
-        const note3 = await smallOpen;
-        note3.onApply("Smaller region");
       } else {
-        assert.equal(reselectBtn.textContent, "js.camera.note.reselect");
-        clickEl(reselectBtn);
-        assert.equal(h.box.hidden, true);
+        // After full-window oversize refusal, dragging directly on the overlay draws a smaller region.
         pointer(h.layer, "pointerdown", 10, 10);
         pointer(h.layer, "pointermove", 40, 40);
         pointer(h.layer, "pointerup", 40, 40);
-        const smallOpen = h.waitNote();
+        assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
+        assert.equal(findByClass(h.layer, "wcam-feedback")?.textContent, "", "redraw clears prior alert");
         clickEl(h.actionBtn("next"));
-        const note3 = await smallOpen;
-        note3.onApply("Smaller region");
       }
       await flush();
 
       assert.equal(h.attachedSpecs.length, 1);
       assert.equal(h.attachedSpecs[0]!.image.size, 2048);
-      assert.equal(h.attachedSpecs[0]!.note, "Smaller region");
+      assert.equal(h.attachedSpecs[0]!.note, "");
       assert.deepEqual(h.closedReasons, ["applied"]);
     } finally { h.overlay.close("test-cleanup"); }
   });
@@ -656,10 +598,7 @@ test("PNG at exact CAPTURE_IMAGE_MAX_BYTES limit is accepted", async () => {
   const h = createHarness({ blobSize: () => CAPTURE_IMAGE_MAX_BYTES });
   try {
     h.loadImage();
-    const noteReady = h.waitNote();
     clickEl(h.full);
-    const note = await noteReady;
-    note.onApply("Exact limit");
     await flush();
     assert.deepEqual(h.toasts, []);
     assert.equal(h.attachedSpecs.length, 1);
@@ -668,7 +607,7 @@ test("PNG at exact CAPTURE_IMAGE_MAX_BYTES limit is accepted", async () => {
   } finally { h.overlay.close("test-cleanup"); }
 });
 
-test("bar pointerdown does not start a drag, Back to edit returns to Step 2, and Escape cancels", async () => {
+test("bar pointerdown does not start a drag, full-window ignored mid-drag, and Escape cancels Step 2", async () => {
   const h = createHarness();
   try {
     h.loadImage();
@@ -679,7 +618,7 @@ test("bar pointerdown does not start a drag, Back to edit returns to Step 2, and
     pointer(h.layer, "pointermove", 40, 60);
     pointer(h.layer, "pointerup", 40, 60);
     assert.equal(h.box.hidden, true);
-    assert.equal(h.getNote(), null);
+    assert.equal(h.attachedSpecs.length, 0);
 
     // Drag-to-crop still works, and clicking .wcam-full mid-drag is a no-op.
     pointer(h.layer, "pointerdown", 10, 10);
@@ -693,25 +632,14 @@ test("bar pointerdown does not start a drag, Back to edit returns to Step 2, and
     assert.equal(h.box.hidden, false);
     assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
 
-    const noteReady = h.waitNote();
-    clickEl(h.actionBtn("next"));
-    const note = await noteReady;
-
-    // Back to edit closes the note and returns to Step 2 Draw mode preserving selection.
-    const backBtn = findByClass(note.content, "pv-rc-reselect");
-    assert.equal(backBtn?.textContent, "js.capture.annotate.back");
-    clickEl(backBtn!);
-    assert.equal(h.box.hidden, false);
-    assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
-    assert.deepEqual(h.noteCloses, ["reselect"]);
-
-    // Escape in Step 2 Draw mode closes with cancel.
+    // Escape in Step 2 Draw mode closes with cancel without attaching.
     keydown(h.view, "Escape");
     assert.deepEqual(h.closedReasons, ["cancel"]);
+    assert.equal(h.attachedSpecs.length, 0);
   } finally { h.overlay.close("test-cleanup"); }
 });
 
-test("Step 2 Draw mode draws strokes without moving selection and composites at natural/DPR scale at Next", async () => {
+test("Step 2 Draw mode draws strokes without moving selection and composites at natural/DPR scale on Attach", async () => {
   const h = createHarness({
     view: { innerWidth: 100, innerHeight: 100, devicePixelRatio: 2 },
     viewport: { width: 100, height: 100 },
@@ -738,12 +666,8 @@ test("Step 2 Draw mode draws strokes without moving selection and composites at 
       "selection box must not move in Draw mode",
     );
 
-    const noteReady = h.waitNote();
     clickEl(h.actionBtn("next"));
-    const note = await noteReady;
-
-    const backBtn = findByClass(note.content, "pv-rc-reselect");
-    assert.equal(backBtn?.textContent, "js.capture.annotate.back");
+    await flush();
 
     const exportCanvas = h.exportCanvases().at(-1)!;
     assert.equal(exportCanvas.width, 100);
@@ -758,53 +682,7 @@ test("Step 2 Draw mode draws strokes without moving selection and composites at 
     assert.ok(ops.some((o) => o.op === "stroke" && o.lineWidth === 8 && o.strokeStyle === "#FF3B30"));
     assert.ok(ops.some((o) => o.op === "quadraticCurveTo"));
     assert.equal(ops.at(-1)?.op, "restore");
-  } finally { h.overlay.close("test-cleanup"); }
-});
-
-test("Back to edit preserves selection box, drawn strokes, and note text (Decision (3935)=b)", async () => {
-  const h = createHarness({
-    view: { innerWidth: 100, innerHeight: 100 },
-    viewport: { width: 100, height: 100 },
-    natural: { width: 200, height: 200 },
-  });
-  try {
-    h.loadImage();
-    pointer(h.layer, "pointerdown", 10, 10);
-    pointer(h.layer, "pointermove", 60, 60);
-    pointer(h.layer, "pointerup", 60, 60);
-
-    // Draw first stroke
-    pointer(h.layer, "pointerdown", 20, 20);
-    pointer(h.layer, "pointermove", 50, 50);
-    pointer(h.layer, "pointerup", 50, 50);
-
-    const open1 = h.waitNote();
-    clickEl(h.actionBtn("next"));
-    const note1 = await open1;
-    h.input.value = "Preserved memo";
-
-    // Click Back to edit
-    clickEl(findByClass(note1.content, "pv-rc-reselect")!);
-    assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
-    assert.equal(h.box.hidden, false);
-    assert.equal(h.box.style.left, "10px");
-    assert.equal(h.box.style.width, "50px");
-
-    // Next again reopens note with preserved note text AND preserved stroke composited
-    const open2 = h.waitNote();
-    clickEl(h.actionBtn("next"));
-    const note2 = await open2;
-    assert.equal(note2.value, "Preserved memo");
-    const exportCanvas = h.exportCanvases().at(-1)!;
-    assert.equal(exportCanvas.canvasOps.filter((o) => o.op === "stroke").length, 1);
-    assert.ok(h.layer.contains(h.input));
-    pointer(h.input, "pointerdown", 20, 20);
-    assert.equal(h.layer.getAttribute("data-drag"), null);
-    h.input.value = "";
-    clickEl(findByClass(note2.content, "pv-rc-reselect")!);
-    const open3 = h.waitNote();
-    clickEl(h.actionBtn("next"));
-    assert.equal((await open3).value, "", "a deliberate clear must survive Back and Next");
+    assert.deepEqual(h.closedReasons, ["applied"]);
   } finally { h.overlay.close("test-cleanup"); }
 });
 
@@ -813,6 +691,7 @@ test("Adjust region restores move/resize keeping strokes anchored and follows De
     view: { innerWidth: 100, innerHeight: 100 },
     viewport: { width: 100, height: 100 },
     natural: { width: 200, height: 200 },
+    deferAck: true,
   });
   try {
     h.loadImage();
@@ -861,22 +740,19 @@ test("Adjust region restores move/resize keeping strokes anchored and follows De
     assert.equal(h.box.style.width, "50px");
     assert.equal(h.box.style.height, "50px");
 
-    // Export still renders strokes anchored in source coordinates while crop shifted to (40, 40) natural
-    const noteReady = h.waitNote();
-    clickEl(h.actionBtn("next"));
-    const note = await noteReady;
-    const exportCanvas = h.exportCanvases().at(-1)!;
-    assert.deepEqual(exportCanvas.canvasOps.find((o) => o.op === "translate")?.args, [-40, -40]);
-    assert.deepEqual(exportCanvas.canvasOps.find((o) => o.op === "moveTo")?.args, [40, 40]);
-
-    // Return to Step 2, enter Adjust, then Escape -> Draw -> Escape -> close("cancel")
-    clickEl(findByClass(note.content, "pv-rc-reselect")!);
-    clickEl(h.actionBtn("adjust"));
-    assert.equal(h.layer.getAttribute("data-annotate-mode"), "adjust");
+    // Escape from Adjust -> Draw, then re-enter Adjust and verify Escape -> Draw -> Escape -> cancel
     keydown(h.view, "Escape");
     assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
     assert.equal(h.closedReasons.length, 0);
 
+    // Export renders strokes anchored in source coordinates while crop shifted to (40, 40) natural
+    clickEl(h.actionBtn("next"));
+    await flush();
+    const exportCanvas = h.exportCanvases().at(-1)!;
+    assert.deepEqual(exportCanvas.canvasOps.find((o) => o.op === "translate")?.args, [-40, -40]);
+    assert.deepEqual(exportCanvas.canvasOps.find((o) => o.op === "moveTo")?.args, [40, 40]);
+
+    // Escape while attach is in-flight closes with cancel.
     keydown(h.view, "Escape");
     assert.deepEqual(h.closedReasons, ["cancel"]);
   } finally { h.overlay.close("test-cleanup"); }
@@ -909,35 +785,50 @@ test("close() removes .pv-rc-draw-canvas, .pv-rc-atoolbar, and all listeners", (
   assert.equal(h.closeBtn.listenerCount("click"), 0);
 });
 
-async function startApply(h: ReturnType<typeof createHarness>, sendAndSteer = false) {
+async function startApply(h: ReturnType<typeof createHarness>, mode: "full" | "step2" = "full") {
   h.loadImage();
-  const ready = h.waitNote();
-  clickEl(h.full);
-  const note = await ready;
-  assert.equal(h.layer.tagName, "DIALOG");
-  assert.ok(h.layer.open && h.layer.contains(note.content));
-  const urls = [h.img.src, findByClass(note.content, "pv-rc-thumb-img")!.src];
-  for (const url of urls) assert.ok(resolveObjectURL(url));
-  note.onApply("Typed note", sendAndSteer);
+  const urls = [h.img.src];
+  assert.ok(resolveObjectURL(h.img.src));
+  if (mode === "step2") {
+    pointer(h.layer, "pointerdown", 10, 10);
+    pointer(h.layer, "pointermove", 60, 60);
+    pointer(h.layer, "pointerup", 60, 60);
+    pointer(h.layer, "pointerdown", 20, 20);
+    pointer(h.layer, "pointermove", 45, 45);
+    pointer(h.layer, "pointerup", 45, 45);
+    clickEl(h.actionBtn("next"));
+  } else {
+    clickEl(h.full);
+  }
   await flush();
+  assert.equal(h.layer.tagName, "DIALOG");
+  assert.ok(h.layer.open);
   assert.equal(h.attempts.length, 1);
+  assert.equal(h.attempts[0]!.sendAndSteer, false);
+  assert.equal(h.attempts[0]!.request.spec.note, "");
   assert.equal(h.layer.getAttribute("aria-busy"), "true");
   assert.equal(h.full.disabled, true);
   assert.deepEqual(h.closedReasons, []);
   return { ...h.attempts[0]!, urls };
 }
 
-test("Apply waits for success and releases both object URLs and its timer on close", async () => {
+test("Apply waits for success, guards re-entrant triggers, and releases object URL and timer on close", async () => {
   const h = createHarness({ deferAck: true });
   try {
-    const first = await startApply(h);
+    const first = await startApply(h, "step2");
     assert.equal(first.request.captureId, "capture");
     assert.ok(first.request.requestId);
     assert.equal(first.signal.aborted, false);
     assert.equal(h.timers.size, 1);
+    assert.equal(h.actionBtn("next").disabled, true);
+    // Re-entrant clicks, Enter, and drags while sending are ignored.
+    clickEl(h.actionBtn("next"));
+    keydown(h.view, "Enter");
     clickEl(h.full);
     pointer(h.layer, "pointerdown", 10, 10);
     assert.equal(h.layer.getAttribute("data-drag"), null);
+    assert.equal(h.attempts.length, 1);
+
     first.reply({ ok: true, reason: "" });
     await flush();
     assert.equal(h.drawCalls.length, 1);
@@ -951,186 +842,191 @@ test("Apply waits for success and releases both object URLs and its timer on clo
   } finally { h.overlay.close("test-cleanup"); }
 });
 
-test("an oversized UTF-8 note stays editable without dispatch or a sticky send intent", async () => {
-  const h = createHarness();
-  try {
-    h.loadImage();
-    const ready = h.waitNote();
-    clickEl(h.full);
-    let note = await ready;
-    const limit = "é".repeat(32768);
-    for (const tooLong of ["a".repeat(65537), limit + "a"]) {
-      const reopened = h.waitNote();
-      note.onApply(tooLong, true);
-      note = await reopened;
-      assertFeedback(h.layer, "js.memo.toolong");
-      assert.equal(note.value, tooLong);
-      assert.equal(h.timers.size, 0);
-      assert.deepEqual(h.attempts, []);
-    }
-    note.onApply(limit);
-    await flush();
-    assert.equal(h.attempts[0]?.sendAndSteer, false);
-    assert.equal(h.attempts[0]?.request.spec.note, limit);
-    assert.deepEqual(h.closedReasons, ["applied"]);
-  } finally { h.overlay.close("test-cleanup"); }
-});
-
-test("a definitive refusal restores editable text and gives the next Apply a fresh ID", async () => {
-  const h = createHarness({ deferAck: true });
-  try {
-    const first = await startApply(h);
-    const reopened = h.waitNote();
-    first.reply({ ok: false, reason: "unsupported" });
-    const note = await reopened;
-    assertFeedback(h.layer, "js.camera.apply.unsupported");
-    assert.equal(h.timers.size, 0);
-    assert.equal(h.input.value, "Typed note");
-    assert.equal(h.full.disabled, false);
-    assert.equal(h.layer.getAttribute("aria-busy"), null);
-    assert.deepEqual(h.closedReasons, []);
-    note.onApply(h.input.value);
-    await flush();
-    const second = h.attempts[1]!;
-    assert.notEqual(second.request.requestId, first.request.requestId);
-    second.reply({ ok: false, reason: "no-session" });
-    await flush();
-    assert.deepEqual(h.closedReasons, ["no-session"]);
-    assert.deepEqual(h.toasts, ["js.camera.apply.nosession"]);
-  } finally { h.overlay.close("test-cleanup"); }
-});
-
-for (const change of ["none", "text", "crop"] as const) {
-  const scenario = change === "none" ? "identical retry" : "changed " + change;
-  test("timeout restores Apply and ignores late completion during " + scenario, async () => {
+for (const reason of ["unsupported", "invalid"] as const) {
+  test("definitive refusal (" + reason + ") shows modal alert, preserves overlay/annotations, and gives next retry a fresh ID", async () => {
     const h = createHarness({ deferAck: true });
     try {
-      const first = await startApply(h);
-      const reopened = h.waitNote();
-      h.expireAck();
-      let note = await reopened;
-      assert.equal(first.signal.aborted, true);
+      const first = await startApply(h, "step2");
+      first.reply({ ok: false, reason });
+      await flush();
+      assertFeedback(h.layer, "js.camera.apply.unsupported");
       assert.equal(h.timers.size, 0);
-      assert.equal(h.layer.getAttribute("aria-busy"), null);
       assert.equal(h.full.disabled, false);
-      assertFeedback(h.layer, "js.companion.messenger.action_timeout");
-      assert.equal(note.value, "Typed note");
-      if (change === "crop") {
-        const oldURL = findByClass(note.content, "pv-rc-thumb-img")!.src;
-        assert.ok(resolveObjectURL(oldURL));
-        clickEl(findByClass(note.content, "pv-rc-reselect")!);
-        pointer(h.layer, "pointerdown", 10, 10);
-        pointer(h.layer, "pointermove", 60, 60);
-        pointer(h.layer, "pointerup", 60, 60);
-        const ready = h.waitNote();
-        clickEl(h.actionBtn("next"));
-        note = await ready;
-        assert.equal(resolveObjectURL(oldURL), undefined);
-      }
-      note.onApply(change === "text" ? "Edited" : note.value);
+      assert.equal(h.actionBtn("next").disabled, false);
+      assert.equal(h.actionBtn("undo").disabled, false, "drawn annotation preserved");
+      assert.equal(h.layer.getAttribute("aria-busy"), null);
+      assert.deepEqual(h.closedReasons, []);
+
+      clickEl(h.actionBtn("next"));
       await flush();
       const second = h.attempts[1]!;
-      assert.equal(second.request.captureId, "capture");
-      assert.notEqual(first.signal, second.signal);
-      assert.equal(second.signal.aborted, false);
-      if (change === "none") {
-        assert.equal(second.request.requestId, first.request.requestId);
-        assert.equal(second.request.spec, first.request.spec);
-        assert.equal(second.request.spec.note, "Typed note");
-        assert.equal(h.drawCalls.length, 1);
-      } else {
-        assert.notEqual(second.request.requestId, first.request.requestId);
-        if (change === "text") assert.equal(second.request.spec.note, "Edited");
-        else assert.deepEqual(second.request.spec.rect, { x: 10, y: 10, width: 50, height: 50 });
-      }
-      first.reply({ ok: true, reason: "" });
+      assert.notEqual(second.request.requestId, first.request.requestId);
+      assert.equal(h.drawCalls.length, 1, "reuses unchanged PNG crop on definitive refusal retry");
+
+      second.reply({ ok: false, reason: "no-session" });
       await flush();
-      assert.deepEqual(h.closedReasons, []);
-      assert.equal(h.layer.getAttribute("aria-busy"), "true");
-      second.reply({ ok: true, reason: "" });
-      await flush();
-      assert.deepEqual(h.closedReasons, ["applied"]);
-      assert.equal(h.timers.size, 0);
+      assert.deepEqual(h.closedReasons, ["no-session"]);
+      assert.deepEqual(h.toasts, ["js.camera.apply.nosession"]);
     } finally { h.overlay.close("test-cleanup"); }
   });
 }
 
-test("a retry keeps the attachment identity and takes its send intent only from the latest popup", async () => {
+for (const mode of ["step2", "full"] as const) {
+  for (const change of ["none", "mutate"] as const) {
+    test("timeout in " + mode + " shows modal alert and handles " + change + " retry per Decision 6720", async () => {
+      const h = createHarness({ deferAck: true });
+      try {
+        const first = await startApply(h, mode);
+        const focusBefore = h.layer.focusCalls.length;
+        h.expireAck();
+        await flush();
+        assert.equal(first.signal.aborted, true);
+        assert.equal(h.timers.size, 0);
+        assert.equal(h.layer.getAttribute("aria-busy"), null);
+        assert.equal(h.full.disabled, false);
+        assert.equal(h.layer.focusCalls.length, focusBefore + 1, "recoverable refusal refocuses modal layer for keyboard retry");
+        assert.deepEqual(h.layer.focusCalls.at(-1), { preventScroll: true });
+        assertFeedback(h.layer, "js.companion.messenger.action_timeout");
+
+        if (change === "mutate") {
+          if (mode === "step2") {
+            // Drawing another stroke mutates annotations and invalidates retry identity.
+            pointer(h.layer, "pointerdown", 25, 25);
+            pointer(h.layer, "pointermove", 50, 35);
+            pointer(h.layer, "pointerup", 50, 35);
+            assert.equal(findByClass(h.layer, "wcam-feedback")?.textContent, "");
+            clickEl(h.actionBtn("next"));
+          } else {
+            // Dragging a new crop after full-window timeout invalidates retry identity.
+            pointer(h.layer, "pointerdown", 10, 10);
+            pointer(h.layer, "pointermove", 60, 60);
+            pointer(h.layer, "pointerup", 60, 60);
+            assert.equal(findByClass(h.layer, "wcam-feedback")?.textContent, "");
+            clickEl(h.actionBtn("next"));
+          }
+        } else {
+          if (mode === "step2") keydown(h.view, "Enter");
+          else clickEl(h.full);
+        }
+        await flush();
+
+        const second = h.attempts[1]!;
+        assert.equal(second.request.captureId, "capture");
+        assert.notEqual(first.signal, second.signal);
+        assert.equal(second.signal.aborted, false);
+        if (change === "none") {
+          assert.equal(second.request, first.request);
+          assert.equal(second.request.requestId, first.request.requestId);
+          assert.equal(second.request.spec, first.request.spec);
+          assert.equal(h.drawCalls.length, 1, "unchanged retry does not re-run produce()/crop()");
+        } else {
+          assert.notEqual(second.request.requestId, first.request.requestId);
+          assert.equal(h.drawCalls.length, 2, "mutated retry re-runs produce()/crop()");
+          assert.deepEqual(second.request.spec.rect, { x: 10, y: 10, width: 50, height: 50 });
+        }
+
+        // Late completion of first attempt is ignored while second is pending.
+        first.reply({ ok: true, reason: "" });
+        await flush();
+        assert.deepEqual(h.closedReasons, []);
+        assert.equal(h.layer.getAttribute("aria-busy"), "true");
+
+        second.reply({ ok: true, reason: "" });
+        await flush();
+        assert.deepEqual(h.closedReasons, ["applied"]);
+        assert.equal(h.timers.size, 0);
+      } finally { h.overlay.close("test-cleanup"); }
+    });
+  }
+}
+
+test("switching from Step 2 timeout to Full window invalidates retry and produces a fresh full-window request", async () => {
   const h = createHarness({ deferAck: true });
   try {
-    const first = await startApply(h, true);
-    assert.equal(first.sendAndSteer, true);
-    for (const sendAndSteer of [false, true]) {
-      const reopened = h.waitNote();
-      h.expireAck();
-      const note = await reopened;
-      note.onApply(note.value, sendAndSteer);
-      await flush();
-      const attempt = h.attempts.at(-1)!;
-      assert.equal(attempt.request, first.request);
-      assert.equal(attempt.sendAndSteer, sendAndSteer);
-    }
-    assert.equal(h.attempts.length, 3);
-    h.attempts.at(-1)!.reply({ ok: true });
+    const first = await startApply(h, "step2");
+    h.expireAck();
+    await flush();
+    assertFeedback(h.layer, "js.companion.messenger.action_timeout");
+
+    clickEl(h.full);
+    await flush();
+    const second = h.attempts[1]!;
+    assert.notEqual(second.request.requestId, first.request.requestId);
+    assert.deepEqual(second.request.spec.rect, { x: 0, y: 0, width: 100, height: 100 });
+    assert.equal(h.drawCalls.length, 2);
+
+    second.reply({ ok: true, reason: "" });
     await flush();
     assert.deepEqual(h.closedReasons, ["applied"]);
   } finally { h.overlay.close("test-cleanup"); }
 });
 
-test("native dialog cancel aborts a pending Apply and ignores its late success", async () => {
-  const h = createHarness({ deferAck: true });
-  try {
-    const first = await startApply(h);
-    const cancel = new Event("cancel", { cancelable: true });
-    h.layer.dispatchEvent(cancel);
-    assert.ok(cancel.defaultPrevented);
-    assert.equal(first.signal.aborted, true);
-    first.reply({ ok: true, reason: "" });
-    await flush();
-    assert.deepEqual(h.closedReasons, ["cancel"]);
-    assert.equal(h.timers.size, 0);
-    assert.equal(h.layer.open, false);
-    assert.equal(h.view.listenerCount(), 0);
-  } finally { h.overlay.close("test-cleanup"); }
+test("native dialog cancel and Escape in Adjust during in-flight attach abort cleanly", async () => {
+  for (const trigger of ["dialog-cancel", "escape-from-adjust"] as const) {
+    const h = createHarness({ deferAck: true });
+    try {
+      h.loadImage();
+      pointer(h.layer, "pointerdown", 10, 10);
+      pointer(h.layer, "pointermove", 60, 60);
+      pointer(h.layer, "pointerup", 60, 60);
+      if (trigger === "escape-from-adjust") clickEl(h.actionBtn("adjust"));
+      clickEl(h.actionBtn("next"));
+      await flush();
+      const first = h.attempts[0]!;
+      assert.equal(h.layer.getAttribute("aria-busy"), "true");
+
+      if (trigger === "dialog-cancel") {
+        const cancel = new Event("cancel", { cancelable: true });
+        h.layer.dispatchEvent(cancel);
+        assert.ok(cancel.defaultPrevented);
+      } else {
+        assert.equal(keydown(h.view, "Escape"), true);
+      }
+      assert.equal(first.signal.aborted, true);
+      first.reply({ ok: true, reason: "" });
+      await flush();
+      assert.deepEqual(h.closedReasons, ["cancel"]);
+      assert.equal(h.timers.size, 0);
+      assert.equal(h.layer.open, false);
+      assert.equal(h.view.listenerCount(), 0);
+    } finally { h.overlay.close("test-cleanup"); }
+  }
 });
 
-test("Escape cancels active dictation before dismissing a capture note", async () => {
-  const h = createHarness();
-  try {
-    h.loadImage();
-    const ready = h.waitNote();
-    clickEl(h.full);
-    const note = await ready;
-    const popup = findByClass(h.layer, "bpc-pop")!;
-    h.input.value = "Keep this";
-    for (const state of ["recording", "transcribing", "refining"]) {
-      popup.setAttribute("data-voice", state);
-      assert.equal(keydown(h.view, "Escape"), true);
-      assert.equal(popup.getAttribute("data-voice"), "idle");
-      assert.equal(h.getNote(), note);
-      assert.equal(h.input.value, "Keep this");
-      assert.deepEqual(h.closedReasons, []);
-    }
-    assert.equal(keydown(h.view, "Escape"), true);
-    assert.deepEqual(h.closedReasons, ["cancel"]);
-    assert.deepEqual(h.attempts, []);
-  } finally { h.overlay.close("test-cleanup"); }
-});
-
-test("note editing keeps Ctrl+Enter and IME keys local, Escape cancels after a timeout", async () => {
+test("IME Escape stays ignored while normal Escape cancels after timeout", async () => {
   const h = createHarness({ deferAck: true });
   try {
-    await startApply(h);
-    const reopened = h.waitNote();
+    await startApply(h, "full");
     h.expireAck();
-    await reopened;
-    assert.equal(keydown(h.view, "Enter", { ctrlKey: true }), false);
+    await flush();
     keydown(h.view, "Escape", { isComposing: true });
     assert.deepEqual(h.closedReasons, []);
     assert.equal(keydown(h.view, "Escape"), true);
     assert.deepEqual(h.closedReasons, ["cancel"]);
-    assert.deepEqual(h.noteCloses, ["close"]);
     assert.equal(h.view.wsCameraKey, undefined);
+  } finally { h.overlay.close("test-cleanup"); }
+});
+
+test("close('applied') skips opener focus restoration so shell can focus pinned composer", async () => {
+  let btn!: ElementStub;
+  const h = createHarness({
+    setup: ({ doc, body }) => {
+      btn = new ElementStub("button");
+      btn.ownerDocument = doc;
+      btn.onFocus = () => { doc.activeElement = btn; };
+      body.appendChild(btn);
+      doc.activeElement = btn;
+    },
+    onDialogClose: ({ doc, body }) => {
+      doc.activeElement = body;
+    },
+  });
+  try {
+    h.loadImage();
+    clickEl(h.full);
+    await flush();
+    assert.deepEqual(h.closedReasons, ["applied"]);
+    assert.deepEqual(btn.focusCalls, [], "applied close must not restore focus back to shell opener");
   } finally { h.overlay.close("test-cleanup"); }
 });
 
@@ -1460,11 +1356,7 @@ test("focus restoration failure does not strand onClose release or Blob URL clea
     });
     try {
       h.loadImage();
-      const noteReady = h.waitNote();
-      clickEl(h.full);
-      const note = await noteReady;
-      const thumbURL = findByClass(note.content, "pv-rc-thumb-img")!.src;
-      const urls = [h.img.src, thumbURL];
+      const urls = [h.img.src];
       for (const url of urls) assert.ok(resolveObjectURL(url));
 
       if (mode === "frame-getter-throws") throwFrameAccess = true;

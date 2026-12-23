@@ -8392,6 +8392,7 @@
   "js.camera.note.to": "À {0}",
   "js.camera.note.reselect": "Resélectionner",
   "js.camera.note.attach": "Joindre",
+  "js.camera.annotate.attach.title": "Joindre au message (Enter)",
   "js.camera.note.thumb": "Zone capturée",
   "js.camera.apply.unsupported": "Les captures de fenêtre ne peuvent pas encore être jointes",
   "js.camera.apply.toolarge": "Cette capture dépasse 10 Mo · sélectionnez une zone plus petite",

@@ -8392,6 +8392,7 @@
   "js.camera.note.to": "Для {0}",
   "js.camera.note.reselect": "Выбрать заново",
   "js.camera.note.attach": "Прикрепить",
+  "js.camera.annotate.attach.title": "Прикрепить к сообщению (Enter)",
   "js.camera.note.thumb": "Снятая область",
   "js.camera.apply.unsupported": "Снимки окон пока нельзя прикреплять",
   "js.camera.apply.toolarge": "Снимок больше 10 МБ · выделите область поменьше",

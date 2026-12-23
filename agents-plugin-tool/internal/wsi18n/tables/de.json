@@ -8392,6 +8392,7 @@
   "js.camera.note.to": "An {0}",
   "js.camera.note.reselect": "Neu auswählen",
   "js.camera.note.attach": "Anhängen",
+  "js.camera.annotate.attach.title": "An Nachricht anhängen (Enter)",
   "js.camera.note.thumb": "Aufgenommener Bereich",
   "js.camera.apply.unsupported": "Fensteraufnahmen können noch nicht angehängt werden",
   "js.camera.apply.toolarge": "Diese Aufnahme ist größer als 10 MB · wähle einen kleineren Bereich",

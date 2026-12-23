@@ -1009,3 +1009,61 @@ test("createAnnotationOverlay clamps toolbar position and maxWidth inside visibl
   assert.equal(ctrl.toolbar.style.maxWidth, "");
   ctrl.dispose();
 });
+
+test("createAnnotationOverlay supports optional nextLabel and nextTitle overrides while preserving defaults and Enter", () => {
+  const doc = new DocStub({ devicePixelRatio: 1 });
+  const layer = doc.createElement("div");
+  const layout: AnnotationLayoutSnapshot = {
+    layerSize: { width: 800, height: 600 },
+    layerOrigin: { x: 0, y: 0 },
+    layerScale: 1,
+    selectionClient: { x: 100, y: 100, width: 300, height: 200 },
+    contentClient: { x: 0, y: 0, width: 800, height: 600 },
+    sourceSize: { width: 800, height: 600 },
+    dpr: 1,
+  };
+
+  // Default behavior (preview-region.js card capture) keeps Next label and title.
+  const defCtrl = createAnnotationOverlay({
+    doc: doc as unknown as Document,
+    layer: layer as unknown as HTMLElement,
+    t: (k) => k,
+    readLayout: () => layout,
+    isNoteOpen: () => false,
+    isHostDragging: () => false,
+    onNext: () => {},
+    onCancel: () => {},
+  });
+  const defNext = findByAttr(defCtrl.toolbar as unknown as DomStub, "data-annotate-action", "next")[0]!;
+  assert.equal(defNext.title, "js.capture.annotate.next.title");
+  assert.equal(defNext.getAttribute("aria-label"), "js.capture.annotate.next.title");
+  assert.equal(defNext.children[0]?.textContent, "js.capture.annotate.next");
+  defCtrl.dispose();
+
+  // Custom override (window-camera instant attach) uses Attach label and tooltip and keeps Enter -> onNext.
+  let nextCount = 0;
+  const customCtrl = createAnnotationOverlay({
+    doc: doc as unknown as Document,
+    layer: layer as unknown as HTMLElement,
+    t: (k) => k,
+    readLayout: () => layout,
+    isNoteOpen: () => false,
+    isHostDragging: () => false,
+    nextLabel: "Attach",
+    nextTitle: "Attach to message (Enter)",
+    onNext: () => { nextCount++; },
+    onCancel: () => {},
+  });
+  customCtrl.enter("draw");
+  customCtrl.sync(layout);
+  const customNext = findByAttr(customCtrl.toolbar as unknown as DomStub, "data-annotate-action", "next")[0]!;
+  assert.equal(customNext.title, "Attach to message (Enter)");
+  assert.equal(customNext.getAttribute("aria-label"), "Attach to message (Enter)");
+  assert.equal(customNext.children[0]?.textContent, "Attach");
+
+  customNext.dispatchEvent(new Event("click", { cancelable: true, bubbles: true }));
+  assert.equal(nextCount, 1);
+  assert.equal(customCtrl.handleKeyDown(makeKeyEvent("Enter")), true);
+  assert.equal(nextCount, 2);
+  customCtrl.dispose();
+});

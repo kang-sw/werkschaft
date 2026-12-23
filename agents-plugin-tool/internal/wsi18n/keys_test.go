@@ -298,7 +298,15 @@ func TestEveryEnglishKeyIsUsed(t *testing.T) {
 			// no-dropped-keys compatibility policy, without restoring the controls.
 			"rail.virtual.hint",
 			"rail.virtual.off",
-			"rail.virtual.on":
+			"rail.virtual.on",
+			// 261223-feat-window-camera-instant-attach removed the pre-attach
+			// capture-note popover from window-camera capture; retain its
+			// window-only note keys in all 11 locale tables under the
+			// no-dropped-keys compatibility policy (js.camera.note.title and
+			// js.camera.note.attach remain live).
+			"js.camera.note.reselect",
+			"js.camera.note.thumb",
+			"js.camera.note.to":
 			continue
 		}
 		if _, ok := keys[k]; !ok {

@@ -8392,6 +8392,7 @@
   "js.camera.note.to": "发送至 {0}",
   "js.camera.note.reselect": "重新选择",
   "js.camera.note.attach": "附加",
+  "js.camera.annotate.attach.title": "附加到消息 (Enter)",
   "js.camera.note.thumb": "捕获的区域",
   "js.camera.apply.unsupported": "暂时无法附加窗口捕获",
   "js.camera.apply.toolarge": "此捕获超过 10 MB · 请选择更小的区域",

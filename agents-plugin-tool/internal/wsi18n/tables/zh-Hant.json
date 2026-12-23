@@ -8392,6 +8392,7 @@
   "js.camera.note.to": "傳送至 {0}",
   "js.camera.note.reselect": "重新選取",
   "js.camera.note.attach": "附加",
+  "js.camera.annotate.attach.title": "附加到訊息 (Enter)",
   "js.camera.note.thumb": "擷取的區域",
   "js.camera.apply.unsupported": "暫時無法附加視窗擷取",
   "js.camera.apply.toolarge": "此擷取超過 10 MB · 請選取較小的區域",
