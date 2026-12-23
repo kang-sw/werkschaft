@@ -8,6 +8,8 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [login, shots] = process.argv.slice(2);
 const origin = new URL(login).origin;
 if (shots) fs.mkdirSync(shots, { recursive: true });
+const { settle, shot, stubRoutes, homeFrame, applyDefaultTimeouts } =
+  require('./onboarding-browser-helpers.cjs')(origin, shots);
 
 function parseSemver(v) {
   const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(v || '').trim());
@@ -31,46 +33,14 @@ function loadReleaseNoteFixtures() {
   return records;
 }
 
-async function settle(...docs) {
-  for (const d of docs) {
-    await d.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-    await d.waitForFunction(() => document.getAnimations().every(a =>
-      a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity));
-  }
-}
-
-const shot = async (page, name, ...docs) => {
-  if (!shots) return;
-  await settle(page, ...docs);
-  await page.screenshot({ path: path.join(shots, name) });
-};
-
-async function stubRoutes(context) {
-  await context.route(url => url.origin === origin && url.pathname === '/rail/usage', route =>
-    route.fulfill({ json: { entries: [], warnPercent: 80, critPercent: 95 } }));
-  await context.route(url => url.origin === origin && url.pathname === '/tracker/stores', route =>
-    route.fulfill({ json: { rev: 1, stores: [] } }));
-  await context.route(url => url.origin === origin && url.pathname === '/api/account/status', route =>
-    route.fulfill({ json: { harness_auth: [], pi_runtime: { installed: false, installing: false } } }));
-  await context.route(url => url.origin === origin && url.pathname === '/api/companion/brain', route =>
-    route.fulfill({ json: { replyId: '', ready: false } }));
-}
-
-async function homeFrame(page) {
-  const handle = await page.locator('#frames iframe.sframe.on').elementHandle();
-  const frame = await handle.contentFrame();
-  await frame.locator('#grid .dlanding .wob[data-onboarding="card"]').waitFor();
-  return frame;
-}
-
 (async () => {
   const browser = await chromium.launch({ headless: true });
   const problems = [];
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark', locale: 'en-US', serviceWorkers: 'block' });
-    await stubRoutes(context);
+    await stubRoutes(context, { accountStatus: { harness_auth: [], pi_runtime: { installed: false, installing: false } } });
     const page = await context.newPage();
-    page.setDefaultTimeout(10000);
+    applyDefaultTimeouts(page);
     page.on('pageerror', e => problems.push('pageerror: ' + (e.stack || e.message)));
     page.on('console', m => { if (m.type() === 'error') problems.push('console.error: ' + m.text()); });
     page.on('response', r => { if (r.status() >= 400) problems.push('http ' + r.status() + ' ' + r.url()); });

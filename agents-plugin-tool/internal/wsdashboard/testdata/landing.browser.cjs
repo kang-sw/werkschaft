@@ -39,7 +39,7 @@ async function fullShot(page, name) {
 // behind them.
 async function landing(page) {
   const frame = page.frameLocator(on);
-  await frame.locator('.dlanding[data-onboarding="card"] .wob').waitFor();
+  await frame.locator('.dlanding[data-onboarding="card"] .wob[data-view="hub"]').waitFor();
   await settle(page);
   return frame.locator('body').evaluate(() => {
     const vis = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none';
@@ -65,18 +65,19 @@ async function landing(page) {
 
 // root: the lockup over the setup card with nothing behind them, both
 // centred across the scroll box's visible area; the card in place of the
-// landing's own guide, holding the three Setup chapters only; and, from tablet width up, a landing that never scrolls
-// (the card fits it and scrolls its own chapter body), never across.
+// landing's own guide, holding the seven Tutorial Hub chapters; and, from
+// tablet width up, a landing that never scrolls (the card fits it and scrolls
+// its own chapter body), never across.
 function root(r, what, wide = true) {
   assert.equal(r.card, true, what + ': no setup card');
   assert.equal(r.noGuide, true, what + ': deprecated landing guide is absent');
-  assert.deepEqual(r.chapters, ['harness', 'vrm', 'tour'], what + ': chapters');
+  assert.deepEqual(r.chapters, ['harness', 'workflow', 'vrm', 'tier-routing', 'compaction', 'worktree', 'review-gates'], what + ': chapters');
   assert.ok(r.dx < 2, what + ': lockup off centre horizontally by ' + r.dx);
   assert.ok(r.gx < 2, what + ': card off centre horizontally by ' + r.gx);
   assert.ok(r.order, what + ': the lockup is not above the card');
   if (wide) { assert.ok(!r.scrolls, what + ': the landing scrolls as a page'); assert.ok(r.inside, what + ': the card leaves the landing'); }
   assert.ok(!r.across, what + ': the landing scrolls across');
-  assert.ok(r.cardWidth <= 1040.5, what + ': card width ' + r.cardWidth);
+  assert.ok(r.cardWidth <= 1600.5, what + ': card width ' + r.cardWidth);
   assert.deepEqual(r.bg, [clear, clear], what + ': a background behind the landing');
   assert.ok(r.width <= 420.5 && r.width >= Math.min(220, r.gridWidth) - 0.5, what + ': lockup width ' + r.width);
 }
@@ -132,11 +133,12 @@ async function barShot(scheme, width, name) {
   const b = await chromium.launch({ headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] });
   try {
     const c = await b.newContext({ viewport: { width, height: 900 }, colorScheme: scheme, locale: 'ko-KR' });
+    if (scheme === 'light') await c.addCookies([{ name: 'ws_dashboard_theme', value: 'light', domain: host, path: '/' }]);
     const page = await c.newPage();
     applyDefaultTimeouts(page);
     await page.goto(base + '/');
     const frame = page.frameLocator(on);
-    await frame.locator('.dlanding[data-onboarding="card"] .wob').waitFor();
+    await frame.locator('.dlanding[data-onboarding="card"] .wob[data-view="hub"]').waitFor();
     await span(page);
     await settle(page);
     await page.screenshot({ path: path.join(shots, name) });
@@ -236,8 +238,9 @@ const marked = (page, id, want) => page.waitForFunction(([id, want]) => {
     root(await landing(page), 'back to the landing');
     await c.close();
 
-    // Light: the dark-ink lockup, at the root and after Home.
-    ({ c, page } = await ctx('light', 1440));
+    // Light: the dark-ink lockup, at the root and after Home (theme is pinned
+    // by ws_dashboard_theme cookie; missing cookie defaults to dark).
+    ({ c, page } = await ctx('light', 1440, [['ws_dashboard_theme', 'light']]));
     await page.goto(base + '/');
     r = await landing(page);
     assert.deepEqual([r.dark, r.light], [false, true], 'light theme shows the dark-ink lockup');
@@ -285,7 +288,7 @@ const marked = (page, id, want) => page.waitForFunction(([id, want]) => {
     // card too, and the card keeps its width and centres in that whole
     // area, not in the 1680px page (root's checks).
     for (const theme of ['dark', 'light']) {
-      ({ c, page } = await ctx(theme, 2560));
+      ({ c, page } = await ctx(theme, 2560, [['ws_dashboard_theme', theme]]));
       await page.goto(base + '/');
       r = await landing(page);
       s = await span(page);
