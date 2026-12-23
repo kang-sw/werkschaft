@@ -12,6 +12,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: accecef4cab6d280
 sage-review-design-reviewed: accecef4cab6d280
+completed: 2026-12-23
 ---
 
 # Home Page 0 Mode Selector, Vanilla Tutorial Hub, Non-Git Fallback Badge, Settings `workflow.mode` UI, and Tier Routing Mode Filter Chips
@@ -127,3 +128,14 @@ An interactive mockup covering Home Page 0, big-card global mode selection, adap
      - From the repository root, run `cd agents-plugin-tool && go test ./internal/frontendcontract ./internal/wsi18n ./internal/wsdashboard ./internal/mcp ./internal/wstestutil` (including catalog drift, i18n key parity, `TestTestwaitRatchet`, and `TestWindowsTestStaticGuards`).
    - Visual acceptance: capture live rendered Page 0, Vanilla Tutorial Hub (with SW chapters hidden — assert the 5 visible vanilla chapters per (5568)), non-git fallback badge, and Tier Routing `vanilla` vs `wsflow` filter chips (light & dark themes), and perform a **side-by-side visual comparison** against `ai-docs/assets/mockups/261217/workflow-mode-page0/index.html`, noting any intentional deltas in `### Result`.
    - Fast-verification-first policy: do NOT run unfiltered `go test -tags browser ./internal/wsdashboard`; use targeted `-tags browser -run` only for specific UI verification and record omitted broad browser suites in `### Result`.
+
+### Result (89446bcd15) - 2026-12-23
+
+- Enabled `workflow.mode` in discovery, lead-tune and the Workflow panel. Preserved lead authority and `NoAgentVisible` for agentless sessions. Row 70 records the T0 change. No new persisted keys or cross-version schema changes.
+- Home uses the global source and completion flag for first-run entry, then uses the effective workspace registry entry for chapter visibility and copy. Settings reuses the four scope writers including repo proposals. Both Tier Routing mounts filter the display graph and keep custom groups and hidden overrides in the full draft. All 11 locales carry all 76 new keys.
+- Visual comparison of `pair-{page0,vanilla-hub,fallback,settings}-{dark,light}.png` in the shared `workflow-mode-ui` capture directory against `ai-docs/assets/mockups/261217/workflow-mode-page0/index.html` matched the controls and hierarchy after fixing the clipped rail badge. The approved mockup is dark and Korean. Live captures use English, the existing Home logo and Settings scope strip, registry display order (wsflow first), and the first unfinished chapter. Compared Vanilla and wsflow side by side in both live themes for the filter chips, which have no mockup counterpart.
+- Verified the 99-bundle build, package asset generation and drift check, embedded package tests and `npm run --prefix agents-plugin-tool/frontend verify` (7,646 passed, six unrelated optional or skipped checks). The build emitted one size warning for unchanged `remote-chat.mjs`. The Go and JavaScript wait guards and Windows static guards passed. Removed ten migrated JS timeout exemptions.
+- Targeted Chromium runs covered first-run and returning users, five and seven chapters, scope save/reset and proposal discard, plain-folder fallback, Tier Routing drag and scope behavior, hidden overrides after save, rail geometry, onboarding, landing and dependent settings and picker views. Unfiltered browser and race suites omitted per the focused UI policy.
+- Two extra browser diagnostics failed identically on base `08693e931a` (`exec_panther-ungraded-sloppily`) and the implementation branch (`exec_product-refried-spoken`). `TestSettingsGearScopeBrowser` fabricates a hosted registration with no agent record at `settings_gear_scope_browser_test.go:101-112`, rejected before UI startup. `TestSettingsProductionBrowser` expects six AGY entries at `testdata/settings-production.browser.cjs:25-26` where base already has seven. Both are outside the mode change.
+- Both changed Go modules built. All five planned packages passed with `go test -timeout 35m` after the default ten-minute package limit expired. The integrated run (`exec_boxy-entree-dazzling`) and final frontend and guard rerun (`exec_crafty-decline-educated`) emitted zero warnings. The four final rail, workflow-mode and Tier Routing Chromium tests passed without skips at `89446bcd15` (`exec_ruckus-brownnose-reflector`).
+- Full independent correctness, fit, test and performance reviews at large tier recorded clean receipts over `08693e931a..89446bcd15`. Minor observations concerned duplicated test setup, repeated copy selection and localized chip casing. No escalation requested.
