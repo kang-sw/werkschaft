@@ -48,6 +48,28 @@ type AttachmentRef struct {
 	BlobID       string `json:"blob_id,omitempty"`
 }
 
+// UnmarshalJSON drops a non-string content_id instead of failing the whole
+// row: pre-validation rows may carry one, and the new typed field must not
+// make them unreadable.
+func (r *AttachmentRef) UnmarshalJSON(data []byte) error {
+	type Alias AttachmentRef
+	aux := struct {
+		*Alias
+		ContentID json.RawMessage `json:"content_id,omitempty"`
+	}{Alias: (*Alias)(r)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	r.ContentID = ""
+	if len(aux.ContentID) > 0 {
+		var s string
+		if err := json.Unmarshal(aux.ContentID, &s); err == nil {
+			r.ContentID = s
+		}
+	}
+	return nil
+}
+
 // Message is one mail_archive_messages row (a copy-on-upsert envelope).
 //
 // BodyHTMLSanitized holds sanitized HTML only; callers must never place raw
@@ -156,13 +178,12 @@ func normalizeMessage(m Message) (Message, error) {
 			names = append(names, ref.Filename)
 		}
 	}
-	// ContentID tokens are normalized and settled first-wins across the
-	// whole attachment list (exact duplicates keep only the first ref's
-	// token), then the trusted inline_cids mirror is regenerated from
-	// the settled refs, discarding any caller-supplied mirror.
+	// The single normalize+dedup pass for ContentID tokens (first-wins).
+	// The inline_cids mirror is stamped later, in PutMessage after the
+	// deleted-content merge, so a "{}" placeholder stays a placeholder
+	// until retained metadata has been restored.
 	settleInlineCIDTokens(refs, map[string]struct{}{})
 	m.Attachments = refs
-	m.MailMetaJSON = stampInlineCIDMirror(m.MailMetaJSON, refs)
 	m.HasAttachments = len(refs) > 0
 	if m.SizeBytes == 0 && totalSize > 0 {
 		m.SizeBytes = totalSize
@@ -231,12 +252,7 @@ func (s *Store) PutMessage(ctx context.Context, m Message) error {
 		if sentAt == "" {
 			sentAt = now
 		}
-		// A deleted-on-server merge may have retained existing attachments
-		// and/or mail_meta (and scanMessageRow already recovered their
-		// ContentIDs from the existing mirror), or supplied new
-		// attachments under retained metadata. Regenerate the trusted
-		// mirror from the final attachment list so it can never carry a
-		// stale or untrusted inline_cids entry into the merged row.
+		// Stamp the mirror once, from the final (possibly retained) refs.
 		m.MailMetaJSON = stampInlineCIDMirror(m.MailMetaJSON, m.Attachments)
 		attachmentsJSON, err := json.Marshal(m.Attachments)
 		if err != nil {
@@ -649,10 +665,7 @@ func scanMessageRow(row interface{ Scan(dest ...any) error }) (Message, error) {
 		if m.Attachments == nil {
 			m.Attachments = []AttachmentRef{}
 		}
-		// Recover ContentIDs dropped from attachments_json by an older
-		// binary's trim from the untouched inline_cids mirror. This is
-		// the single scan path behind Get/List/Search/thread reads, so
-		// every projection observes the same recovered tokens.
+		// Recover ContentIDs an older binary's trim dropped, from the mirror.
 		m.Attachments = recoverInlineCIDs(m.MailMetaJSON, m.Attachments)
 	}
 	return m, nil

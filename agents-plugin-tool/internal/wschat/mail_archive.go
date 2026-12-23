@@ -764,10 +764,8 @@ func isHTTPURL(value string) bool {
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }
 
-// validHTTPURL reports whether value is an actual http:// or https:// URL
-// with a host. Unlike isHTTPURL (a bare scheme-prefix sniff), it rejects
-// scheme-only strings ("https://"), whitespace/control tricks, and every
-// non-HTTP(S) scheme (javascript:, file:, protocol-relative, ...).
+// validHTTPURL reports whether value is an http(s) URL with a nonempty
+// hostname (rejecting e.g. "https://" and "https://:443").
 func validHTTPURL(value string) bool {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
@@ -785,17 +783,12 @@ func validHTTPURL(value string) bool {
 	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
 		return false
 	}
-	return u.Host != ""
+	return u.Hostname() != ""
 }
 
-// externalExplicitURL resolves the explicit external-link target from the
-// stated sources, in order: url, external_url, then a string
-// external_link carrying the link itself. A bool-like string
-// external_link ("true"/"false") is a flag, not a URL source, and is
-// skipped. ext_ref is deliberately NOT a source here: it is only a
-// legacy rescue (see importAttachment) when the full legacy fields are
-// present. The first non-empty source wins, so schema validation and
-// archive import always judge the same resolved target.
+// externalExplicitURL is the first nonempty explicit target, in order:
+// url, external_url, then a string external_link carrying the link itself
+// (bool-like "true"/"false" strings are flags, not sources).
 func externalExplicitURL(obj map[string]any) string {
 	for _, field := range []string{"url", "external_url"} {
 		if trimmed := strings.TrimSpace(stringData(obj[field])); trimmed != "" {
@@ -811,39 +804,35 @@ func externalExplicitURL(obj map[string]any) string {
 	return ""
 }
 
-// normalizeMailContentID defensively normalizes one adapter-supplied
-// content_id: trim outer whitespace, strip an optional leading "cid:"
-// (case-insensitive) and enclosing "<...>" in any order, then keep only
-// 1..256-byte tokens over [A-Za-z0-9._%+\-@=]. Anything else yields ""
-// and is silently dropped rather than failing ingest. This mirrors the
-// cid: alphabet normalized by normalizeMailInlineRef in mail_html.go.
-func normalizeMailContentID(raw string) string {
-	s := strings.TrimSpace(raw)
-	for range 2 {
-		if len(s) >= 2 && s[0] == '<' && s[len(s)-1] == '>' {
-			s = strings.TrimSpace(s[1 : len(s)-1])
-			continue
-		}
-		if len(s) >= len("cid:") && strings.EqualFold(s[:len("cid:")], "cid:") {
-			s = strings.TrimSpace(s[len("cid:"):])
-			continue
-		}
-		break
+// resolvedExternalURL falls back to ext_ref only for a complete legacy entry
+// (ext_ref/filename/mime non-empty strings and size_bytes present), matching
+// the pre-existing full-legacy payload shape. Callers gate on validHTTPURL
+// where a valid target is required.
+func resolvedExternalURL(obj map[string]any) string {
+	if u := externalExplicitURL(obj); u != "" {
+		return u
 	}
-	if len(s) == 0 || len(s) > 256 {
-		return ""
+	if legacyAttachmentComplete(obj) {
+		return strings.TrimSpace(stringData(obj["ext_ref"]))
 	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
-			c == '.' || c == '_' || c == '%' || c == '+' || c == '-' || c == '@' || c == '='
-		if !ok {
-			return ""
-		}
-	}
-	return s
+	return ""
 }
 
+// externalLinkRelaxes reports whether external_link relaxes schema
+// validation: bool true, or a string carrying a valid HTTP(S) URL. The
+// string "true" never relaxes.
+func externalLinkRelaxes(obj map[string]any) bool {
+	switch v := obj["external_link"].(type) {
+	case bool:
+		return v
+	case string:
+		return validHTTPURL(v)
+	}
+	return false
+}
+
+// externalLinkOf is the archive-import routing flag (bool, or a nonempty
+// string other than "false"); it does not imply schema relaxation.
 func externalLinkOf(obj map[string]any) bool {
 	switch v := obj["external_link"].(type) {
 	case bool:
@@ -914,7 +903,6 @@ func (s *mailArchiveSink) importAttachments(ctx context.Context, pluginID string
 		return nil, fmt.Errorf("%w: attachments must be an array", ErrMailAttachmentUnavailable)
 	}
 	refs := make([]wsmailarchive.AttachmentRef, 0, len(arr))
-	objs := make([]map[string]any, 0, len(arr))
 	for _, item := range arr {
 		obj, ok := item.(map[string]any)
 		if !ok {
@@ -924,31 +912,11 @@ func (s *mailArchiveSink) importAttachments(ctx context.Context, pluginID string
 		if err != nil {
 			return nil, err
 		}
+		// Take content_id from the current object immediately (overriding
+		// any token a reused archived ref carried in); normalization and
+		// first-wins dedup happen once, at archive write.
+		ref.ContentID = stringData(obj["content_id"])
 		refs = append(refs, ref)
-		objs = append(objs, obj)
-	}
-	// Derive ContentIDs only after every ref is imported, from the
-	// adapter object that produced it. This deliberately overrides any
-	// token a reused archived ref carried in: a legacy reuse whose new
-	// object omits (or invalidates) content_id stores no token, never a
-	// stale one. Exact duplicates settle first-wins in attachments[]
-	// order; refs without an owned SHA-256 (external links) never carry
-	// a token. Invalid strings are silently dropped, not an error.
-	seenContentIDs := map[string]struct{}{}
-	for i := range refs {
-		refs[i].ContentID = ""
-		if refs[i].SHA256 == "" {
-			continue
-		}
-		token := normalizeMailContentID(stringData(objs[i]["content_id"]))
-		if token == "" {
-			continue
-		}
-		if _, dup := seenContentIDs[token]; dup {
-			continue
-		}
-		seenContentIDs[token] = struct{}{}
-		refs[i].ContentID = token
 	}
 	return refs, nil
 }
@@ -966,26 +934,26 @@ func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string,
 		declaredSHA = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(extRef, "mailarchive:")))
 	}
 	// External large-file links: retained verbatim, never crawled/downloaded.
-	// The target must be an actual valid HTTP(S) URL resolved from the
-	// stated sources (url, external_url, string external_link). The one
-	// legacy rescue: a full legacy entry (ext_ref, filename, mime and
-	// size_bytes all present, as pre-relaxation adapters sent) whose
-	// ext_ref itself is the HTTP(S) URL and which carries no explicit
-	// URL. Link-only entries get no ext_ref rescue.
+	// A relaxing flag (bool true / valid-URL string) requires a valid resolved
+	// target. Unflagged entries keep the previous routing: any explicit
+	// url/external_url, a routing string flag, or an HTTP(S)-prefixed ext_ref
+	// imports as an external ref with the target verbatim (ext_ref fallback).
 	explicitURL := externalExplicitURL(obj)
-	_, sizePresent := obj["size_bytes"]
-	legacyComplete := extRef != "" && filename != "" && mime != "" && sizePresent && obj["size_bytes"] != nil
-	if externalLinkOf(obj) || explicitURL != "" || isHTTPURL(extRef) {
-		resolvedURL := explicitURL
-		if resolvedURL == "" && legacyComplete && validHTTPURL(extRef) {
-			resolvedURL = strings.TrimSpace(extRef)
-		}
+	if externalLinkRelaxes(obj) {
+		resolvedURL := resolvedExternalURL(obj)
 		if !validHTTPURL(resolvedURL) {
 			return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q external_link requires a valid http(s) URL", ErrMailAttachmentUnavailable, filename)
 		}
 		return wsmailarchive.AttachmentRef{
 			Filename: filename, MIME: mime, SizeBytes: declaredSize,
 			ExtRef: extRef, URL: resolvedURL,
+			ExternalLink: true, BlobID: blobID,
+		}, nil
+	}
+	if externalLinkOf(obj) || explicitURL != "" || isHTTPURL(extRef) {
+		return wsmailarchive.AttachmentRef{
+			Filename: filename, MIME: mime, SizeBytes: declaredSize,
+			ExtRef: extRef, URL: firstNonEmpty(explicitURL, extRef),
 			ExternalLink: true, BlobID: blobID,
 		}, nil
 	}

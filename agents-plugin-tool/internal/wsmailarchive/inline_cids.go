@@ -6,31 +6,25 @@ import (
 	"strings"
 )
 
-// inlineCIDsMetaKey is the additive mail_meta_json mirror of normalized
-// content_id -> sha256 mappings. It exists purely so a later read can
-// deterministically recover ContentID values that an older binary's trim
-// dropped when it re-marshaled attachments_json through a typed
-// []AttachmentRef without the field, while leaving mail_meta_json
-// untouched. It is never authoritative on its own: the mirror is always
-// regenerated from the message's actual attachment refs (see
-// stampInlineCIDMirror) and only fills refs that lack ContentID on read
-// (see recoverInlineCIDs), matching by sha256.
+// inlineCIDsMetaKey mirrors settled content_id -> sha256 in mail_meta_json
+// so reads can recover ContentIDs an older binary's trim dropped from
+// attachments_json. Regenerated at write from the actual refs; on read it
+// only fills refs lacking ContentID, matched by sha256.
 const inlineCIDsMetaKey = "inline_cids"
 
-// normalizeInlineCIDToken defensively normalizes one adapter-supplied
-// content_id: trim outer whitespace, strip an optional leading "cid:"
-// (case-insensitive) and enclosing "<...>" in any order, then keep only
-// 1..256-byte tokens over [A-Za-z0-9._%+\-@=]. Anything else yields ""
-// (silently dropped), mirroring the cid: alphabet of mail_html.go.
+// normalizeInlineCIDToken trims, strips at most one "cid:" prefix and one
+// enclosing "<...>" (either order), and keeps only 1..256-byte tokens over
+// [A-Za-z0-9._%+\-@=]; anything else yields "" (silently dropped).
 func normalizeInlineCIDToken(raw string) string {
 	s := strings.TrimSpace(raw)
-	for range 2 {
-		if len(s) >= 2 && s[0] == '<' && s[len(s)-1] == '>' {
-			s = strings.TrimSpace(s[1 : len(s)-1])
+	strippedPrefix, strippedBrackets := false, false
+	for {
+		if !strippedBrackets && len(s) >= 2 && s[0] == '<' && s[len(s)-1] == '>' {
+			s, strippedBrackets = strings.TrimSpace(s[1:len(s)-1]), true
 			continue
 		}
-		if len(s) >= len("cid:") && strings.EqualFold(s[:len("cid:")], "cid:") {
-			s = strings.TrimSpace(s[len("cid:"):])
+		if !strippedPrefix && len(s) >= len("cid:") && strings.EqualFold(s[:len("cid:")], "cid:") {
+			s, strippedPrefix = strings.TrimSpace(s[len("cid:"):]), true
 			continue
 		}
 		break
@@ -49,11 +43,9 @@ func normalizeInlineCIDToken(raw string) string {
 	return s
 }
 
-// settleInlineCIDTokens normalizes ref.ContentID in place and applies
-// first-wins for exact duplicates: the first attachment (in order) keeps
-// a normalized token, later repeats are cleared. Refs without a SHA-256
-// (external links) never carry a token — the mirror maps tokens to owned
-// blob hashes only. seen must be shared across one message's refs.
+// settleInlineCIDTokens normalizes ContentID in place, first-wins for exact
+// duplicates; refs without a SHA-256 never carry a token. seen is shared
+// across one message's refs.
 func settleInlineCIDTokens(refs []AttachmentRef, seen map[string]struct{}) {
 	for i := range refs {
 		token := ""
@@ -71,9 +63,6 @@ func settleInlineCIDTokens(refs []AttachmentRef, seen map[string]struct{}) {
 	}
 }
 
-// inlineCIDMirror builds the trusted content_id -> sha256 mirror from the
-// message's actual (already settled) attachment refs. Refs without a
-// token or a SHA-256 contribute nothing.
 func inlineCIDMirror(refs []AttachmentRef) map[string]string {
 	var mirror map[string]string
 	for _, ref := range refs {
@@ -88,14 +77,10 @@ func inlineCIDMirror(refs []AttachmentRef) map[string]string {
 	return mirror
 }
 
-// stampInlineCIDMirror rewrites the inline_cids mirror inside
-// mail_meta_json from refs, discarding any pre-existing (adapter- or
-// caller-supplied, therefore untrusted) inline_cids value. When no ref
-// carries a token the key is removed; when mail_meta_json holds no such
-// key and there is nothing to stamp it is returned byte-identical, so
-// ordinary messages pay no rewrite. Raw per-key JSON values are preserved
-// verbatim (map[string]json.RawMessage) so unrelated metadata — numbers
-// included — is never mangled by a float round-trip.
+// stampInlineCIDMirror rewrites the inline_cids mirror from refs, discarding
+// any supplied (untrusted) value. With nothing to stamp and no exact key
+// present it returns the input byte-identical; raw per-key JSON values are
+// preserved verbatim so unrelated metadata is never mangled.
 func stampInlineCIDMirror(mailMetaJSON string, refs []AttachmentRef) string {
 	mirror := inlineCIDMirror(refs)
 	if len(mirror) == 0 && !strings.Contains(mailMetaJSON, `"`+inlineCIDsMetaKey+`"`) {
@@ -103,8 +88,6 @@ func stampInlineCIDMirror(mailMetaJSON string, refs []AttachmentRef) string {
 	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(mailMetaJSON), &obj); err != nil || obj == nil {
-		// Not a JSON object: an inline_cids key cannot exist inside it,
-		// and a mirror cannot be stamped into it. Leave it untouched.
 		return mailMetaJSON
 	}
 	if len(mirror) == 0 {
@@ -126,18 +109,12 @@ func stampInlineCIDMirror(mailMetaJSON string, refs []AttachmentRef) string {
 	return string(encoded)
 }
 
-// recoverInlineCIDs fills ContentID on refs that lack one from the
-// mail_meta_json inline_cids mirror, matching by sha256. For each
-// sha256 the mirrored tokens that no ref already carries are assigned in
-// lexicographic order, one per ref of that sha256 lacking ContentID, in
-// attachment order; a ref with no unassigned token stays empty, so a
-// later exact duplicate settled at ingest is never revived. With the
-// same surviving attachments every cid: reference therefore resolves the
-// same before and after an old-binary trim rewrite.
-//
-// It is a no-op (and does not even parse mail_meta_json) when there are
-// no refs, when every sha-bearing ref already carries a token, or when
-// the mirror is absent/malformed.
+// recoverInlineCIDs fills ContentID on refs lacking one from the exact
+// "inline_cids" mirror key (case-variant keys never supply a mirror: Go
+// struct decoding matches keys case-insensitively, so read the raw object).
+// Per sha256, mirrored tokens no ref carries are assigned in lexicographic
+// order, one per lacking ref in attachment order. It does not parse
+// mail_meta_json at all when no ref needs recovery or no exact key appears.
 func recoverInlineCIDs(mailMetaJSON string, refs []AttachmentRef) []AttachmentRef {
 	if len(refs) == 0 {
 		return refs
@@ -149,13 +126,19 @@ func recoverInlineCIDs(mailMetaJSON string, refs []AttachmentRef) []AttachmentRe
 			break
 		}
 	}
-	if !needs {
+	if !needs || !strings.Contains(mailMetaJSON, `"`+inlineCIDsMetaKey+`"`) {
 		return refs
 	}
-	var parsed struct {
-		InlineCIDs map[string]string `json:"inline_cids"`
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(mailMetaJSON), &obj); err != nil {
+		return refs
 	}
-	if err := json.Unmarshal([]byte(mailMetaJSON), &parsed); err != nil || len(parsed.InlineCIDs) == 0 {
+	rawMirror, ok := obj[inlineCIDsMetaKey]
+	if !ok {
+		return refs
+	}
+	var mirror map[string]string
+	if err := json.Unmarshal(rawMirror, &mirror); err != nil || len(mirror) == 0 {
 		return refs
 	}
 	carried := make(map[string]struct{}, len(refs))
@@ -165,7 +148,7 @@ func recoverInlineCIDs(mailMetaJSON string, refs []AttachmentRef) []AttachmentRe
 		}
 	}
 	bySHA := map[string][]string{}
-	for rawToken, rawSHA := range parsed.InlineCIDs {
+	for rawToken, rawSHA := range mirror {
 		token := normalizeInlineCIDToken(rawToken)
 		sha := strings.ToLower(strings.TrimSpace(rawSHA))
 		if token == "" || !isSHA256Hex(sha) {

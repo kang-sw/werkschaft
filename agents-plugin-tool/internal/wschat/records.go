@@ -169,43 +169,56 @@ type Attachment struct {
 	URL          string `json:"url,omitempty"`
 }
 
-// UnmarshalJSON tolerates the adapter form where external_link carries
-// the link itself as a string ("https://...") instead of a boolean flag
-// plus a url field: the string is folded into the typed bool (any
-// non-empty value except "false"), and a valid HTTP(S) string link (or
-// an external_url source) fills URL when url is absent. Rows projected
-// before external_link canonicalization therefore still decode into
-// the typed Attachment instead of failing the query decode. Marshaling
-// remains the canonical bool form.
+// UnmarshalJSON tolerates adapter/legacy forms without failing the row:
+// a string external_link (the link itself, or a bool-like string) folds to
+// the typed bool, and non-string content_id/external_url values are dropped
+// rather than making pre-validation rows unreadable. URL resolution follows
+// url > external_url > string external_link; marshaling stays canonical.
 func (a *Attachment) UnmarshalJSON(data []byte) error {
 	type Alias Attachment
 	aux := struct {
 		*Alias
+		ContentID    json.RawMessage `json:"content_id,omitempty"`
 		ExternalLink json.RawMessage `json:"external_link,omitempty"`
-		ExternalURL  string          `json:"external_url,omitempty"`
+		ExternalURL  json.RawMessage `json:"external_url,omitempty"`
 	}{Alias: (*Alias)(a)}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
+	rawString := func(raw json.RawMessage) string {
+		var s string
+		if len(raw) == 0 || json.Unmarshal(raw, &s) != nil {
+			return ""
+		}
+		return s
+	}
+	a.ContentID = rawString(aux.ContentID)
+	externalURL := strings.TrimSpace(rawString(aux.ExternalURL))
+	stringLink := ""
 	a.ExternalLink = false
 	if len(aux.ExternalLink) > 0 && string(aux.ExternalLink) != "null" {
 		var b bool
 		if err := json.Unmarshal(aux.ExternalLink, &b); err == nil {
 			a.ExternalLink = b
 		} else {
-			var s string
-			if err := json.Unmarshal(aux.ExternalLink, &s); err != nil {
+			var probe string
+			if err := json.Unmarshal(aux.ExternalLink, &probe); err != nil {
 				return fmt.Errorf("external_link must be a boolean or string")
 			}
-			trimmed := strings.TrimSpace(s)
+			trimmed := strings.TrimSpace(probe)
 			a.ExternalLink = trimmed != "" && !strings.EqualFold(trimmed, "false")
-			if a.ExternalLink && validHTTPURL(trimmed) && a.URL == "" {
-				a.URL = trimmed
+			if trimmed != "" && !strings.EqualFold(trimmed, "true") && !strings.EqualFold(trimmed, "false") {
+				stringLink = trimmed
 			}
 		}
 	}
-	if a.URL == "" && strings.TrimSpace(aux.ExternalURL) != "" {
-		a.URL = strings.TrimSpace(aux.ExternalURL)
+	if a.URL == "" {
+		switch {
+		case externalURL != "":
+			a.URL = externalURL
+		case stringLink != "" && validHTTPURL(stringLink):
+			a.URL = stringLink
+		}
 	}
 	return nil
 }

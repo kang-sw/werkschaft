@@ -322,15 +322,11 @@ func projectionValue(field string, value any) any {
 	return stringData(value)
 }
 
-// normalizedAttachmentsJSON marshals attachments for the chat projection
-// with external_link canonicalized to the typed bool the Attachment
-// record decodes (queries.go): adapters may send the link itself as a
-// string external_link, which must never reach storage verbatim or the
-// typed decode fails. A string link also fills url when neither url nor
-// external_url carries a valid HTTP(S) target, and a complete legacy
-// entry's HTTP(S) ext_ref rescues an otherwise target-less external
-// entry the same way archive import resolves it. All other fields
-// (content_id included) pass through verbatim.
+// normalizedAttachmentsJSON marshals attachments for the chat projection,
+// canonicalizing a string external_link to the bool form older readers
+// decode and filling url from the shared resolution for external entries,
+// so newly projected links are readable by old binaries. Maps are copied
+// only when a field actually changes.
 func normalizedAttachmentsJSON(value any) string {
 	arr, ok := value.([]any)
 	if !ok {
@@ -343,29 +339,36 @@ func normalizedAttachmentsJSON(value any) string {
 			out[i] = item
 			continue
 		}
-		clean := make(map[string]any, len(obj))
-		for k, v := range obj {
-			clean[k] = v
-		}
-		isExternal := false
-		switch v := clean["external_link"].(type) {
-		case bool:
-			isExternal = v
-		case string:
-			trimmed := strings.TrimSpace(v)
-			isExternal = trimmed != "" && !strings.EqualFold(trimmed, "false")
-			clean["external_link"] = isExternal
-			if isExternal && validHTTPURL(trimmed) && strings.TrimSpace(stringData(clean["url"])) == "" && strings.TrimSpace(stringData(clean["external_url"])) == "" {
-				clean["url"] = trimmed
+		clean, copied := obj, false
+		ensureCopy := func() {
+			if !copied {
+				clean = make(map[string]any, len(obj))
+				for k, v := range obj {
+					clean[k] = v
+				}
+				copied = true
 			}
 		}
-		if isExternal && strings.TrimSpace(stringData(clean["url"])) == "" {
-			if eu := strings.TrimSpace(stringData(clean["external_url"])); validHTTPURL(eu) {
-				clean["url"] = eu
-			} else if legacyAttachmentComplete(clean) {
-				if er := strings.TrimSpace(stringData(clean["ext_ref"])); validHTTPURL(er) {
-					clean["url"] = er
+		fillURL := func() {
+			if strings.TrimSpace(stringData(obj["url"])) == "" {
+				if resolved := resolvedExternalURL(obj); validHTTPURL(resolved) {
+					ensureCopy()
+					clean["url"] = resolved
 				}
+			}
+		}
+		switch v := obj["external_link"].(type) {
+		case string:
+			trimmed := strings.TrimSpace(v)
+			flag := trimmed != "" && !strings.EqualFold(trimmed, "false")
+			ensureCopy()
+			clean["external_link"] = flag
+			if flag {
+				fillURL()
+			}
+		case bool:
+			if v {
+				fillURL()
 			}
 		}
 		out[i] = clean
