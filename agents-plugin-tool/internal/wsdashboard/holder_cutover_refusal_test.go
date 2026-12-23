@@ -134,6 +134,9 @@ func TestHolderCutoverFirstCrossingBoundaries(t *testing.T) {
 	}{
 		{"first 0.56 over 0.55", "0.56.0", MinorVersion{Major: 0, Minor: 55}, true, true},
 		{"later minor over old floor", "0.57.2", MinorVersion{Major: 0, Minor: 55}, true, true},
+		{"dynamic 0.57 over committed 0.56", "0.57.0", MinorVersion{Major: 0, Minor: 56}, true, true},
+		{"0.57 patch restart skips", "0.57.1", MinorVersion{Major: 0, Minor: 57}, true, false},
+		{"0.56 below committed 0.57", "0.56.9", MinorVersion{Major: 0, Minor: 57}, true, false},
 		{"next major over old floor", "1.0.0", MinorVersion{Major: 0, Minor: 55}, true, true},
 		{"committed floor skips", "0.56.0", MinorVersion{Major: 0, Minor: 56}, true, false},
 		{"post-crossing restart skips", "0.56.1", MinorVersion{Major: 0, Minor: 56}, true, false},

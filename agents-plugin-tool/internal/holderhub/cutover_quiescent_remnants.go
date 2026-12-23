@@ -50,6 +50,21 @@ type CutoverHolderRemnant struct {
 // rerunning it after a partial quarantine converges: moved records are
 // simply absent.
 func PlanCutoverHolderRemnants(ctx context.Context, dir string) ([]CutoverHolderRemnant, error) {
+	return planCutoverHolderRemnants(ctx, dir, core.Discover)
+}
+
+// cutoverDiscoverFunc is the per-call discovery seam used by the remnant
+// planner. Production passes core.Discover; holderhub tests pass a
+// synthetic function returning canned Discovered rows, so dead-pending,
+// live and indeterminate classification is exercised without any real
+// PID/socket probe. It is threaded explicitly per call — no package-level
+// state is ever mutated.
+type cutoverDiscoverFunc func(context.Context, core.DiscoveryOptions) ([]core.Discovered, error)
+
+func planCutoverHolderRemnants(ctx context.Context, dir string, discover cutoverDiscoverFunc) ([]CutoverHolderRemnant, error) {
+	if discover == nil {
+		return nil, fmt.Errorf("holderhub: holder remnant plan requires a discovery function")
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -66,7 +81,7 @@ func PlanCutoverHolderRemnants(ctx context.Context, dir string) ([]CutoverHolder
 	var remnants []CutoverHolderRemnant
 	for _, root := range holderPreflightRoots(abs) {
 		for _, kind := range []string{"core", "pty", "shard"} {
-			planned, err := planCutoverNamespaceRemnants(ctx, root.name, root.cacheDir, kind)
+			planned, err := planCutoverNamespaceRemnants(ctx, root.name, root.cacheDir, kind, discover)
 			if err != nil {
 				return nil, fmt.Errorf("holderhub: %s %s namespace: %w", root.name, kind, err)
 			}
@@ -77,7 +92,7 @@ func PlanCutoverHolderRemnants(ctx context.Context, dir string) ([]CutoverHolder
 	return remnants, nil
 }
 
-func planCutoverNamespaceRemnants(ctx context.Context, rootName, cacheDir, kind string) ([]CutoverHolderRemnant, error) {
+func planCutoverNamespaceRemnants(ctx context.Context, rootName, cacheDir, kind string, discover cutoverDiscoverFunc) ([]CutoverHolderRemnant, error) {
 	dir, err := holderPreflightNamespaceDir(cacheDir, kind)
 	if err != nil {
 		return nil, err
@@ -111,7 +126,7 @@ func planCutoverNamespaceRemnants(ctx context.Context, rootName, cacheDir, kind 
 	}
 
 	discoverCtx, cancel := context.WithTimeout(ctx, holderPreflightRPCTimeout)
-	discovered, err := core.Discover(discoverCtx, core.DiscoveryOptions{Kind: kind, CacheDir: cacheDir})
+	discovered, err := discover(discoverCtx, core.DiscoveryOptions{Kind: kind, CacheDir: cacheDir})
 	cancel()
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
