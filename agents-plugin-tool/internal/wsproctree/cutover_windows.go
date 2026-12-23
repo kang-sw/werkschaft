@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -149,13 +148,8 @@ func enrichWindowsProc(p *ProcInfo, full bool) {
 	if sid, err := windowsCurrentUserSID(h); err == nil {
 		p.UID = sid
 	}
-	if full || matchCutoverImageName(p.Image) || isPythonImageName(p.Image) {
-		if path, err := processImagePathOnHandle(h); err == nil {
-			p.ImagePath = path
-			if base := pathBaseWin(path); base != "" {
-				p.Image = base
-			}
-		}
+	if full || matchCutoverImageName(p.Image) || isPythonImageName(p.Image) || isCutoverRotatedDashboardAsideName(p.Image) {
+		applyWindowsProcessImagePath(p, h)
 	}
 	// Command lines are read for Python images only: they are the
 	// sole Windows family whose root proof lives in argv. A denied
@@ -204,10 +198,7 @@ func windowsProcFromHandle(pid int, h windows.Handle) (ProcInfo, bool) {
 	if sid, err := windowsCurrentUserSID(h); err == nil {
 		p.UID = sid
 	}
-	if path, err := processImagePathOnHandle(h); err == nil {
-		p.ImagePath = path
-		p.Image = pathBaseWin(path)
-	}
+	applyWindowsProcessImagePath(&p, h)
 	// Command lines are re-read at kill time for Python images (the
 	// legacy-holder root proof) and for canonical ws-mcp family
 	// images (the stalled-starter daemon-start proof, whose argv
@@ -234,20 +225,84 @@ func windowsShouldReadCommandLine(p ProcInfo) bool {
 	return osPythonImage(p) || canonicalFamilyImage(p)
 }
 
-func pathBaseWin(p string) string {
-	p = strings.TrimRight(p, `\`)
-	if i := strings.LastIndexAny(p, `\`); i >= 0 {
-		return p[i+1:]
+// applyWindowsProcessImagePath resolves a process's image identity
+// on the already-open limited-query handle h, shared by the List
+// enrichment and the kill-time Inspect so both paths report the
+// same identity for one incarnation. Ordinary images keep the
+// prior behavior (the DOS QueryFullProcessImageNameW(0) path wins).
+// A strictly recognized rotated dashboard aside (see
+// cutover_windows_image.go) is never reported under its aside name
+// and never authorized from the Toolhelp basename alone: the native
+// name (QueryFullProcessImageNameW PROCESS_NAME_NATIVE) is read on
+// this same handle and the DOS drive is mapped through
+// QueryDosDevice, and only an exact same-directory, same-volume
+// match reconstructs the canonical DOS path. Unavailable or
+// mismatched corroboration leaves the non-authorizing hint instead
+// of a false zero. A failed DOS query leaves the row untouched,
+// exactly as before. Owner and birth proof are the caller's and are
+// untouched here, so termination reproof is unchanged.
+func applyWindowsProcessImagePath(p *ProcInfo, h windows.Handle) {
+	dosPath, err := processImagePathOnHandleFlags(h, 0)
+	if err != nil {
+		return
 	}
-	return p
+	var nativePath string
+	var dosDevices []string
+	if isCutoverRotatedDashboardAsideName(dosPath) {
+		nativePath, _ = processImagePathOnHandleFlags(h, windows.PROCESS_NAME_NATIVE)
+		if nativePath != "" {
+			dosDevices = windowsDosDevicesForPath(dosPath)
+		}
+	}
+	canonical, verdict := resolveCutoverRotatedDashboardImage(dosPath, nativePath, dosDevices)
+	applyCutoverRotatedImageVerdict(p, dosPath, canonical, verdict)
 }
 
-func processImagePathOnHandle(handle windows.Handle) (string, error) {
+// windowsDosDevicesForPath returns the QueryDosDeviceW target(s) for
+// the drive letter of a DOS path (e.g. \Device\HarddiskVolume3),
+// decoding the API's multi-string result. Any failure returns nil,
+// which the resolver treats as unavailable corroboration.
+func windowsDosDevicesForPath(dosPath string) []string {
+	if len(dosPath) < 2 || dosPath[1] != ':' {
+		return nil
+	}
+	name, err := windows.UTF16PtrFromString(dosPath[:2])
+	if err != nil {
+		return nil
+	}
+	for size := uint32(1024); size <= 32*1024; size *= 2 {
+		buf := make([]uint16, size)
+		n, err := windows.QueryDosDevice(name, &buf[0], size)
+		if err != nil {
+			if errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
+				continue
+			}
+			return nil
+		}
+		if int(n) > len(buf) {
+			return nil
+		}
+		var out []string
+		start := 0
+		for i := 0; i <= int(n); i++ {
+			if i == int(n) || buf[i] == 0 {
+				if segment := windows.UTF16ToString(buf[start:i]); segment != "" {
+					out = append(out, segment)
+				}
+				start = i + 1
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func processImagePathOnHandleFlags(handle windows.Handle, flags uint32) (string, error) {
 	var size uint32 = 1024
 	for {
 		buf := make([]uint16, size)
 		n := size
-		if err := windows.QueryFullProcessImageName(handle, 0, &buf[0], &n); err != nil {
+		if err := windows.QueryFullProcessImageName(handle, flags, &buf[0], &n); err != nil {
 			if errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) && n > size {
 				size = n
 				continue
