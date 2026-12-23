@@ -52,6 +52,7 @@ test("mounted companion observes rail deltas as structured rows with zero full-r
   let hidden = false, fragCalls = 0;
   Object.assign(c, {
     WsRail: R, shell: true, framed: false, rid: "p", assetsSkewed: false,
+    migrationPlaceholder: false, migrationRailUpdate() {},
     railInput: null, railFirst: true, railBaselined: false, railDisconnectedAt: null, RAIL_RECONNECT_GRACE_MS: 60000,
     pageHidden: () => hidden, hiddenRegions: {}, current: () => true,
     railAttention: { observe(rows, id, baseline) { attention.push({rows, baseline}); } },

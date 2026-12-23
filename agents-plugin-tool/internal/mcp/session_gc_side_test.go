@@ -303,7 +303,7 @@ func TestSessionGCSideCancellationAndShutdown(t *testing.T) {
 				}
 			}
 			for _, f := range []*os.File{projects, hist} {
-				if _, err := f.Stat(); !errors.Is(err, os.ErrClosed) {
+				if err := f.Close(); !errors.Is(err, os.ErrClosed) {
 					t.Fatalf("cursor not closed: %v", err)
 				}
 			}
