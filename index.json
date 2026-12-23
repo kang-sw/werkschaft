@@ -483,7 +483,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T06:38:10Z"
+        "touched_at": "2026-12-23T06:38:54Z",
+        "impl": {
+          "branch": "impl/develop/pupil-pond-paver"
+        }
       }
     },
     "261223-feat-convo-wbupdate-continuation-polish": {
