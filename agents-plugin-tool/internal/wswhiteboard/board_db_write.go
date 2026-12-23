@@ -314,7 +314,17 @@ func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool)
 	if b.entryLookup != nil && b.entryLookup.state == nil {
 		b.entryLookup.state = b.state
 	}
+	// A commit is authority-neutral only when the delta appended nothing but
+	// revision-excluded, marker-free entries and every non-entry revision
+	// component is unchanged; anything else bumps the authority generation.
+	priorState := b.state
+	neutralCommit := delta.neutralAppends && boardRevisionFieldsUnchanged(priorState, work)
 	b.state = work
+	if neutralCommit {
+		b.advanceNoticeRevisionOnNeutralCommitLocked(priorState, work)
+	} else {
+		b.invalidateNoticeRevisionLocked()
+	}
 	// Indexes change only after a successful commit.
 	if prepared.resetIndexes {
 		b.resetInputIndexesLocked()
@@ -473,6 +483,11 @@ type boardDeltaChanges struct {
 	// appendOnly marks a structural change that only appends new topics after
 	// an unchanged ordered key and topic-name prefix.
 	appendOnly bool
+	// neutralAppends is true while every entry appended by this delta is
+	// excluded from boardRevision and is not a revision marker. The delta's
+	// append-only validation has already proven pre-existing entries
+	// unchanged when commitLocked consults it.
+	neutralAppends bool
 	// afterKeys is folderKeys(after), computed once per write.
 	afterKeys []string
 }
@@ -599,6 +614,7 @@ func boardRowsDelta(before, after *State, known map[string]string, nextTopic int
 		summaryTopics:            map[string]bool{},
 		structural:               after.LoadedAt != before.LoadedAt || !slices.Equal(beforeKeys, keys) || len(before.Topics) != len(after.Topics),
 		afterKeys:                keys,
+		neutralAppends:           true,
 	}
 	if !delta.structural {
 		for i := range before.Topics {
@@ -692,6 +708,9 @@ func boardRowsDelta(before, after *State, known map[string]string, nextTopic int
 			}
 			if seq <= before.EntrySeq {
 				return beforeRows, afterRows, emptyDelta, fmt.Errorf("whiteboard: new entry reuses sequence %q", entry.ID)
+			}
+			if boardRevisionAuthorityEntry(entry) || boardRevisionMarker(entry) {
+				delta.neutralAppends = false
 			}
 			er := boardDBEntryRow{Seq: seq, ID: entry.ID, TopicDir: dir}
 			if entry.Kind == EntryPanel {

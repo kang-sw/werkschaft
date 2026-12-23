@@ -675,14 +675,19 @@ func (b *BoardDB) Notify(reply string, now time.Time, eligible func() bool, enqu
 		return next, err
 	}
 	revision := b.noticeRevisionLocked()
+	sent := false
 	err = b.updateLockedCoW(func(work *State) error {
-		var changed bool
-		next, changed, err = mutateBoardNoticeRevision(work, b.topicDirs, reply, now, eligible, enqueue, wake, b.hit, revision, tickets...)
-		if err == nil && changed {
-			next = work.planNotice(reply, b.topicDirs, now).next
-		}
+		next, sent, err = mutateBoardNoticeRevision(work, b.topicDirs, reply, now, eligible, enqueue, wake, b.hit, revision, tickets...)
 		return err
 	})
+	if err == nil && sent && b.state != nil {
+		// Plan from the committed state: the receipts appended above are
+		// authority-neutral, so the commit advanced the memo pointer and
+		// noticeRevisionLocked returns the cached hash without rehashing.
+		// planNotice builds parsed events directly (no BoardDB event cache),
+		// preserving the PeekNotify compute counters.
+		next = b.state.planNotice(reply, b.topicDirs, now, b.noticeRevisionLocked()).next
+	}
 	return next, err
 }
 

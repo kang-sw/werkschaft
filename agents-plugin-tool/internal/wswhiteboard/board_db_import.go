@@ -86,6 +86,7 @@ func (b *BoardDB) importState(state *State, meta *folderSession, legacy FolderSt
 	b.topicDirsRev++
 	b.stateEventsCache = nil
 	b.noticePlans = nil
+	b.invalidateNoticeRevisionLocked()
 	b.resetDisplayCachesLocked()
 	b.setMockupIndexLocked(rows, bundles)
 	return nil
@@ -289,6 +290,7 @@ func (b *BoardDB) loadMode(full bool) error {
 	b.full = full
 	b.stateEventsCache = nil
 	b.noticePlans = nil
+	b.invalidateNoticeRevisionLocked()
 	b.resetDisplayCachesLocked()
 	return b.loadHoldsLocked()
 }
