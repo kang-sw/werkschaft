@@ -18,6 +18,11 @@ func (p *EphemeralPool) slotStale(slot *ephemeralSlot) bool {
 	return slot.epoch != p.currentEpoch(slot.key.harness)
 }
 
+// slotStaleLocked is slotStale for callers already holding p.mu.
+func (p *EphemeralPool) slotStaleLocked(slot *ephemeralSlot) bool {
+	return slot.epoch != p.currentEpochLocked(slot.key.harness)
+}
+
 // InvalidateHarness drops every warm process of harness, or of all harnesses
 // when harness is empty, because something its processes bound at start (an
 // account slot, a credential home, the runtime binary) changed. Idle slots are
