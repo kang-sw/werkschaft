@@ -225,7 +225,6 @@
   "entry.whiteboard.reply.cut": "回复在此处被截断 — 完整内容请查看白板条目",
   "entry.whiteboard.topic": "主题",
   "entry.whiteboard.topic.mention": "在消息中提及此主题",
-  "entry.whiteboard.truncated": "此已保存的投影中省略了部分更改或值。",
   "entry.whiteboard.unavailable": "详情不可用或不受支持。已保存的文本：",
   "file.copied": "已复制。",
   "file.copyabs": "复制绝对路径",
