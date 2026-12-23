@@ -5,13 +5,13 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const anchorSrc = [
-  '../../wswhiteboard/assets/layout-phase.js',
+  'wb/layout-phase.js',
   'dashboard-board-virtual.js',
   'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
   'dashboard-board-scroll.js',
   'dashboard-board-anchor.js',
-].map(f => fs.readFileSync(path.join(__dirname, '..', 'assets', f), 'utf8')).join('');
+].map(f => readAssetSource('wsdashboard', f)).join('');
 
 function makeEl(tag, attrs = {}, children = []) {
   const map = new Map(Object.entries(attrs));

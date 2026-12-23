@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const DEFAULT_PW = 'C:\\Users\\user\\AppData\\Local\\npm-cache\\_npx\\e41f203b7505f1fb\\node_modules\\playwright';
 const pwPath = process.env.WS_PLAYWRIGHT_MODULE || (fs.existsSync(DEFAULT_PW) ? DEFAULT_PW : 'playwright');
@@ -76,7 +77,7 @@ function bootstrap() {
     'dashboard-board-scroll.js',
     'dashboard-board-anchor.js',
     'dashboard-board-reveal.js'
-  ].map(f => read(WSD, f)).join('\n');
+  ].map(f => readAssetSource('wsdashboard', f)).join('\n');
   return `(function () {
     var doc = document;
     function $(id) { return doc.getElementById(id); }

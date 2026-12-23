@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 24c825fc2c56e6ff
 sage-review-completeness-reviewed: 24c825fc2c56e6ff
+completed: 2026-12-24
 ---
 
 # Split Dashboard Board Virtualization and Companion State Machine Assets
@@ -147,3 +148,21 @@ Require both `cmp` exits 0 and unchanged full dashboard/companion assembled byte
 - Use `ws/exec.locked` for heavy builds, browser, race, and multi-package suites; unlocked exec for narrow checks. Report missing browser prerequisites as omissions rather than passes.
 
 Both refactor content and intent checklists were applied during drafting. Source sizes, attached boundaries, allowlist path, reader classification, and temporary `cmp` were verified; implementation suites remain the implementer's responsibility. No visual design or open Owner decision is introduced.
+
+### Result (35ba0ded44be) - 2026-12-24
+
+- **Landed (`35ba0ded44be`):**
+  - Split `agents-plugin-tool/internal/wsdashboard/assets/dashboard-board-virtual.js` (1,432 L / 79,363 B) verbatim into 3 LF-only fragments strictly `< 35,840 B`: `dashboard-board-virtual-state.js` (22,580 B), `dashboard-board-virtual.js` (28,442 B, retaining `virtualMarkExemptDirty` at line 46 for `allowlist.tsv:152` and the selection block at line 1), and `dashboard-board-virtual-reconcile.js` (28,341 B).
+  - Split `agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-state-machine.js` (1,833 L / 81,709 B) verbatim into 4 LF-only fragments strictly `< 35,840 B`: `dashboard-companion-state-machine.js` (21,430 B, IIFE open), `dashboard-companion-state-machine-recovery.js` (22,423 B), `dashboard-companion-state-machine-lifecycle.js` (20,314 B, auto-wake banner), and `dashboard-companion-state-machine-host.js` (17,542 B, IIFE close).
+  - Updated `internal/wsdashboard/pages.go`, `internal/wsdashboard/asset_source_test.go`, `internal/wsdashboard/testdata/asset-source.cjs`, cross-package `internal/wswhiteboard/panel_header_rows_browser_test.go`, all ticket-listed virtualization and companion raw JS/TS/browser readers (preserving `vm.Script` `importModuleDynamically` in `frontend-companion-brain-phase.test.js`, source-overlay handling in `board-scroll-update-boundary-fixture.cjs`, older-tree `existsSync` filtering in `board-scroll-stability.browser.cjs`, and raw `RECOVERY_DELAYS_MS` assertion in `testdata/frontend-dump.test.cjs`), plus 10 additional dynamic-stem raw readers discovered during repo-wide audit (`stage-spawn-integration.test.ts`, `stage-cue-integration.test.ts`, `frontend-companion-default-conductor.test.js`, `frontend-companion-host-authority.test.js`, `frontend-companion-vrm-cadence.test.js`, `board-snap-deck-{p2,p3,p4,0512}.browser.cjs`, `board-scroll-p1-fixes.browser.cjs`).
+  - Zero edits to `.gitattributes`, `internal/frontendcontract/testdata/allowlist.tsv`, or locked warm-branch overlap files.
+- **Verification:**
+  - Byte parity `cmp` against base `4171b6fdebec` exited 0 for both assets (79,363 B / SHA-256 `7fa00d8c...`; 81,709 B / SHA-256 `464a56b2...`), all 7 fragments `< 35,840 B` and LF-only, `git diff --exit-code` clean on `.gitattributes` and `allowlist.tsv`, `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` PASS.
+  - Go: `go test -count=1 -run 'TestDashboardAssetSourceAssembly|TestScriptBundlesFrameMatchesPriorAssembly|TestFrameScriptSourceMapSubFiles|TestScriptBundlesExposeServingParts' ./internal/wsdashboard` PASS; `go test -count=1 -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil` PASS.
+  - Frontend/TS: `npm run --prefix agents-plugin-tool/frontend build && npm run --prefix agents-plugin-tool/frontend verify` (typecheck, `npm test`, `test:node`, `TestFrontendSourceContract`, `TestJSTestwaitRatchet`) PASS; all 4 `companion-state-machine/stage-*-integration.test.ts` suites 19/19 PASS.
+  - Node: 22 targeted `internal/wsdashboard` suites 483/484 PASS (sole failure is source-disjoint pre-existing drift at `frontend-perf-switch-scroll.test.js:1055` against untouched `dashboard-rail.js:72` `railRootKey = null`).
+  - Playwright browser lanes: `go test -tags browser -count=1 -run '^TestPanelHeaderRowsBrowser$' ./internal/wswhiteboard` PASS (10/10 viewports); `board-scroll-stability.browser.cjs`, `board-viewport-live-blank.browser.cjs`, and `board-scroll-update-boundary.browser.cjs` (29/29) PASS; `board-snap-deck-feel.browser.cjs` 4/6 PASS (2 source-disjoint failures at `:333` and `:452` verified receiving byte-identical 79,363 B `readAssetSource` output on an untouched fixture).
+  - Full four-lens `:large` review (`code-review-correctness`, `code-review-fit`, `code-review-test`, `code-review-performance`) over `4171b6fdebec..35ba0ded44be`: all 4 clean (2 Minor items in `fit` noted only; zero escalations; 4 independent clean receipts recorded).
+- **Decisions:**
+  - Migrated 10 additional dynamic-stem raw readers discovered beyond the ticket's literal list so no executable JS/TS/browser test loads a truncated fragment.
+  - Retained `testdata/frontend-dump.test.cjs:327` on the raw Part 1 file because it intentionally checks only `RECOVERY_DELAYS_MS`, which remains at line 11 of `dashboard-companion-state-machine.js`.

@@ -623,7 +623,7 @@ test('BoardViewport flush writes scrollTop once in APPLY with zero post-write ge
     Map, Set, WeakMap, boardDialScroll: at => dial.push(at),
   });
   for (const f of ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js']) {
-    vm.runInContext(asset(f), c);
+    vm.runInContext(readAssetSource('wsdashboard', f), c);
   }
   c.BoardViewport.bind(col);
   c.BoardViewport.select(topics[3], { smooth: false });
