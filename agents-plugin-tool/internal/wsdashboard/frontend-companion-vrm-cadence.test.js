@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 const source = fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-stage.js"), "utf8");
 // Exercise the shipped scheduler and render gate, with the expensive pose/render
@@ -146,7 +147,7 @@ function resolvedInputCadence() {
     markVrmActivity() { S.lastVrmActivityAt = now; },
     VRM_IDLE_AFTER_MS: 90000, VRM_BREAKOUT_FPS: 60, VRM_ACTIVE_FPS: 30, VRM_IDLE_FPS: 6 });
   for (const name of ["state-machine-input", "state-machine", "stage-signals"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-" + name + ".js"), "utf8"), context);
+    vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-" + name + ".js"), context);
   }
   vm.runInContext("S.rig = { " + loopMethod + " };", context);
   const signals = C.stageSignals.create(S, { isVrm: () => true,

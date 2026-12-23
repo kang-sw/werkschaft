@@ -17,7 +17,12 @@ import type { BuiltinScenarioTable, StateMachineModule } from "./types.ts";
 const ASSETS = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
 const BUILTINS_SRC = readFileSync(new URL("dashboard-companion-builtins.js", ASSETS), "utf8");
 const SCENARIOS_SRC = readFileSync(new URL("dashboard-companion-scenarios.js", ASSETS), "utf8");
-const STATE_MACHINE_SRC = readFileSync(new URL("dashboard-companion-state-machine.js", ASSETS), "utf8");
+const STATE_MACHINE_SRC = [
+  "dashboard-companion-state-machine.js",
+  "dashboard-companion-state-machine-recovery.js",
+  "dashboard-companion-state-machine-lifecycle.js",
+  "dashboard-companion-state-machine-host.js",
+].map(name => readFileSync(new URL(name, ASSETS), "utf8")).join("");
 const REFERENCE_URL = new URL("companion/state-machine/reference.js", ASSETS);
 
 // The vm realm's objects are loosely typed on purpose.

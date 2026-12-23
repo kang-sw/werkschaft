@@ -39,7 +39,7 @@ function buildFixtureHtml(opts = {}) {
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const pillJs = readAsset(WSW, 'pill.js');
   const railJs = readAsset(WSW, 'rail.js');
-  const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAsset(WSD, 'dashboard-board-' + f + '.js')).join(''); // pages.go order
+  const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAssetSource('wsdashboard', 'dashboard-board-' + f + '.js')).join(''); // pages.go order
 
   const makeLines = (prefix, count, lastText) => {
     const out = [];
@@ -154,7 +154,7 @@ function buildBootstrapScript() {
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const pillJs = readAsset(WSW, 'pill.js');
   const railJs = readAsset(WSW, 'rail.js');
-  const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAsset(WSD, 'dashboard-board-' + f + '.js')).join(''); // pages.go order
+  const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAssetSource('wsdashboard', 'dashboard-board-' + f + '.js')).join(''); // pages.go order
   return [
     galleryJs,
     cardsJs,

@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 const ASSETS = path.join(__dirname, "assets");
 
@@ -248,7 +249,7 @@ function createStateMachineFixture(opts = {}) {
   const ctx = vm.createContext(ctxGlobals);
   vm.runInContext(readAsset("dashboard-companion-state-machine-input.js"), ctx);
   ctx.window.WsCompanion.disabledNotificationCues = () => [];
-  vm.runInContext(readAsset("dashboard-companion-state-machine.js"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-state-machine.js"), ctx);
   const firedOriginal = [];
   const injected = [];
   const onEventCalls = [];

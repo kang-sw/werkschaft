@@ -5,8 +5,9 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
 const { loadCompanion } = require("./testdata/companion-vrm-test-support.cjs");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
-const source = name => fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-" + name + ".js"), "utf8");
+const source = name => readAssetSource("wsdashboard", "dashboard-companion-" + name + ".js");
 const moduleUrl = name => pathToFileURL(path.join(__dirname, "../../frontend/src", name + ".ts")).href;
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const plain = value => JSON.parse(JSON.stringify(value));

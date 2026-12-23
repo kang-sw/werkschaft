@@ -15,9 +15,25 @@ const { chromium } = require(pwPath);
 
 const WSD = path.join(__dirname, '../assets');
 const WSW = path.join(__dirname, '../../wswhiteboard/assets');
+const VIRTUAL_PARTS = [
+  'dashboard-board-virtual-state.js',
+  'dashboard-board-virtual.js',
+  'dashboard-board-virtual-reconcile.js',
+];
 const read = (dir, name) => {
   // Optional baseline overlay is test-only; ordinary suites always use WSD.
-  const overlay = dir === WSD && process.env.WS_BOARD_NAV_ASSETS && path.join(process.env.WS_BOARD_NAV_ASSETS, name);
+  const overlayDir = dir === WSD && process.env.WS_BOARD_NAV_ASSETS;
+  if (dir === WSD && name === 'dashboard-board-virtual.js') {
+    if (overlayDir) {
+      if (VIRTUAL_PARTS.every(p => fs.existsSync(path.join(overlayDir, p)))) {
+        return VIRTUAL_PARTS.map(p => fs.readFileSync(path.join(overlayDir, p), 'utf8')).join('');
+      }
+      const single = path.join(overlayDir, name);
+      if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');
+    }
+    return readAssetSource('wsdashboard', name);
+  }
+  const overlay = overlayDir && path.join(overlayDir, name);
   return fs.readFileSync(overlay && fs.existsSync(overlay) ? overlay : path.join(dir, name), 'utf8');
 };
 function shipped(dir, file, name) {

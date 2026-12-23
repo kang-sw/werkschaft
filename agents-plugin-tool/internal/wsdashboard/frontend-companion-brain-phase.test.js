@@ -89,7 +89,7 @@ function loadBrainRuntime() {
   vm.runInContext(readAsset("dashboard-companion-stage-signals.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-state-machine-input.js"), ctx);
   ctx.window.WsCompanion.disabledNotificationCues = () => [];
-  vm.runInContext(readAsset("dashboard-companion-state-machine.js"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-state-machine.js"), ctx);
 
   const cancel = makeAbortController();
   const S = {
@@ -452,7 +452,7 @@ test("pre-SM initial SSE hydration survives initial boot signals.reset(rid, fals
   vm.runInContext(readAsset("dashboard-companion-stage-signals.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-state-machine-input.js"), ctx);
   ctx.window.WsCompanion.disabledNotificationCues = () => [];
-  vm.runInContext(readAsset("dashboard-companion-state-machine.js"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-state-machine.js"), ctx);
 
   const classicRunner = { hooks: {}, fire() {}, reset() {}, clear() {}, inject() { return true; } };
   const S = {
@@ -654,7 +654,7 @@ test("attach() preserves pre-attach hydrated liveBrain across internal cleanup a
   vm.runInContext(readAsset("dashboard-companion-stage-signals.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-state-machine-input.js"), ctx);
   ctx.window.WsCompanion.disabledNotificationCues = () => [];
-  const smScript = new vm.Script(readAsset("dashboard-companion-state-machine.js"), { importModuleDynamically });
+  const smScript = new vm.Script(readAssetSource("wsdashboard", "dashboard-companion-state-machine.js"), { importModuleDynamically });
   smScript.runInContext(ctx);
 
   const origRunner = { hooks: {}, cue() {}, fire() {}, reset() {}, clear() {}, tick() { return null; } };
@@ -939,7 +939,7 @@ test("dashboard-lifecycle installs listener before stream connects, caches pre-m
   vm.runInContext(readAsset("dashboard-companion-reflex.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-state-machine-input.js"), ctx);
   ctx.window.WsCompanion.disabledNotificationCues = () => [];
-  vm.runInContext(readAsset("dashboard-companion-state-machine.js"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-state-machine.js"), ctx);
   // dashboard-stream.js + dashboard-lifecycle.js live inside one IIFE in dashboard.js.
   vm.runInContext("(function () {\n" + readAsset("dashboard-stream-input.js") + "\n" + readAssetSource("wsdashboard", "dashboard-stream.js") + "\n" + readAsset("dashboard-lifecycle.js"), ctx);
 

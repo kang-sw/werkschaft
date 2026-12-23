@@ -9,7 +9,9 @@ import * as engine from "../../companion-clip-v2.ts";
 
 type Any = any;
 const assets = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
-const source = (name: string) => readFileSync(new URL("dashboard-companion-" + name + ".js", assets), "utf8");
+const STATE_MACHINE_PARTS = ["state-machine", "state-machine-recovery", "state-machine-lifecycle", "state-machine-host"];
+const source = (name: string) => (name === "state-machine" ? STATE_MACHINE_PARTS : [name])
+  .map(part => readFileSync(new URL("dashboard-companion-" + part + ".js", assets), "utf8")).join("");
 const plain = (value: Any) => JSON.parse(JSON.stringify(value));
 const rawSpawn = { id: "palm", kind: "particle", assetId: "sparkle", anchor: ["midpoint", "palm_l", "palm_r"], offset: [.1, .2, .3], scale: 2, ttlMs: 1234 };
 const catalog = lib.scriptCatalog({ stickers: { heart: {} }, gestures: ["wave"] }, {});
