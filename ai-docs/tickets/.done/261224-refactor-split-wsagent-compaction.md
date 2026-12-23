@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 590c3ad24b22a34a
 sage-review-completeness-reviewed: 590c3ad24b22a34a
+completed: 2026-12-24
 ---
 
 # Split `wsagent/compaction.go` Into 5 Cohesive Files `<= 30 KiB`
@@ -82,3 +83,21 @@ Verification:
 2. `(cd agents-plugin-tool && go test -count=1 ./internal/wsagent -run 'Compact|Compaction|WorkflowMode')`
 3. `(cd agents-plugin-tool && go test -race -count=1 ./internal/wsagent)` (run via `ws/exec.locked`)
 4. Confirm `wc -c <= 30,720 B` on all 5 `agents-plugin-tool/internal/wsagent/compaction*.go` files.
+
+### Result (0017765561b8) - 2026-12-24
+
+- **Landed (`0017765561b8a2e561024ee1353e02c1dd3435c0`):** Mechanically split `agents-plugin-tool/internal/wsagent/compaction.go` (`95,247 B`, `2,594` lines) verbatim into 5 same-package Go files (`T0 transparent`, zero behavior/signature/JSON-tag/comment/test/`.gitattributes` changes):
+  - `agents-plugin-tool/internal/wsagent/compaction.go`: `27,193 B` (`26.56 KiB`)
+  - `agents-plugin-tool/internal/wsagent/compaction_policy.go`: `16,590 B` (`16.20 KiB`)
+  - `agents-plugin-tool/internal/wsagent/compaction_idle.go`: `15,178 B` (`14.82 KiB`)
+  - `agents-plugin-tool/internal/wsagent/compaction_rotate.go`: `20,942 B` (`20.45 KiB`)
+  - `agents-plugin-tool/internal/wsagent/compaction_events.go`: `15,968 B` (`15.59 KiB`)
+- **Verification:**
+  - `wc -c`: all 5 files `<= 30,720 B` (max `27,193 B`).
+  - `gofmt -l`: clean; programmatic body reconstruction vs `532b975912a7467aebe7aca2d8394f93c22d54c5:agents-plugin-tool/internal/wsagent/compaction.go` lines `23..2594`: exact byte-for-byte match.
+  - `(cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go vet ./internal/wsagent)` and `GOOS=windows go vet ./internal/wsagent`: PASS.
+  - `(cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wsagent -run 'Compact|Compaction|WorkflowMode')`: PASS (`49.498s`).
+  - `(cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsagent -run 'Compact|Compaction|WorkflowMode')`: PASS (`69.861s`).
+  - `(cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -count=1 -timeout 15m ./internal/wsagent)` (`ws/exec.locked`): PASS (`663.667s`).
+  - Unfiltered full-package `-race` (`ws/exec.locked`): ran twice (`-timeout 25m` completed in `16m05s` with 0 data races and 3 pre-existing macOS Go 1.26.2 TSan-fork/load flakes—`TestQuotaContinuationDefaultOffAndWerkPlanPauseRules` TSan exit 66, `TestWorkflowModeProjectionResolve`, `TestEphemeralCallLogT12ContextClassificationAndImmediateHandoff`—all passing 2/2 in isolation under `-race -count=2`, `5.710s`; `-parallel 8` hit documented macOS Go 1.26.2 TSan `syscall.forkExec` pre-exec hang on `TestCutoverDurableTurnPreservedAndResumedAfterServing` plus one pre-existing `c.rec` data race in `TestCompactionTimingCommitsPendingAccountSlotAllHarnesses/agy_dashboard_compact_commits_pending_slot`, `appendRestoreInstructions` vs `enqueueInputLocked`, untouched verbatim lines—left unmodified per verbatim-split scope and reported to lead for separate tracking).
+- **Review (`full`, 4 `:large` read-only lenses on `532b975912a7..0017765561b8`):** `correctness` clean (`c6b49b08-01-findings.md`), `fit` clean with 1 Minor import-group blank-line style note (`066a2077-01-findings.md`), `test` clean (`4702503a-01-findings.md`), `performance` clean (`9e382171-01-findings.md`). Authenticated clean `:large` `ws/review.receipt` entries recorded for `0017765561b8a2e561024ee1353e02c1dd3435c0`.
