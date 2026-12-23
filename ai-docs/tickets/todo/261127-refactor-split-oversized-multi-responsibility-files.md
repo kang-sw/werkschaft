@@ -11,6 +11,13 @@ related:
   261224-refactor-split-desktop-runtime-manager: "Wave 1 parallel lane 5a (desktop/electron CJS)"
   261224-refactor-split-dev-and-headless-scripts: "Wave 1 parallel lane 5b (scripts)"
   261224-refactor-split-wswhiteboard-view-css-and-popup-composer: "Wave 1 parallel lane 6 (wswhiteboard assets)"
+  261224-refactor-split-dashboard-settings-assets: "Wave 1 Batch 2 Settings (settings loader axis)"
+  261224-refactor-split-dashboard-tracker-assets: "Wave 1 Batch 2A pages.go Part 1 slot 2"
+  261224-refactor-split-dashboard-audit-and-jank-assets: "Wave 1 Batch 2A pages.go Part 1 slot 3"
+  261224-refactor-split-dashboard-conv-and-stream-assets: "Wave 1 Batch 2A pages.go Part 1 slot 4"
+  261224-refactor-split-dashboard-rail-overview-usage-assets: "Wave 1 Batch 2B pages.go Part 2 slot 5"
+  261224-refactor-split-dashboard-virtual-and-companion-assets: "Wave 1 Batch 2B pages.go Part 2 slot 6"
+  261224-refactor-split-dashboard-css-wave1: "Wave 1 Batch 2B pages.go Part 2 slot 7"
 ---
 
 # Split Oversized Multi-Responsibility Source Files
@@ -105,6 +112,30 @@ Execute the 8 linked child tickets in parallel across disjoint package/conflict 
 ### Phase 2: Wave 1 Batch 2 — Remaining `internal/wsdashboard/assets/` `>= 60 KiB` Files
 
 After Wave 1 serial assets slot 1 (`261218-refactor-split-dashboard-locks-view-asset`) lands cleanly, decompose the remaining **23 `internal/wsdashboard/assets/` `>= 60 KiB` files** in serialized `pages.go` / `asset_source_test.go`-safe batches (each batch updating `pages.go`, `asset_source_test.go`, and direct source-loading tests cleanly without overlapping edits). Warm-branch overlap files (`dashboard-composer-delivery.js`, etc.) enter only after their active branches land or rebase.
+
+#### Wave 1 Child Inventory (15 Tickets; HEAD `816616f0c416`)
+
+Statuses below are the live directory status at this HEAD, not inferred completion from a batch label. The three Batch 2B drafts remain in `todo/` for ticket-handler promotion; this umbrella also stays in `todo/`.
+
+| Batch / conflict axis | Ticket | Targets | Status at baseline | Landing prerequisite |
+|---|---|---|---|---|
+| 1A / pages.go serial slot 1 | `261218-refactor-split-dashboard-locks-view-asset` | dashboard-locks-view.js | ready | none |
+| 1A / wsagent Go | `261224-refactor-split-wsagent-compaction` | compaction.go | ready | none |
+| 1A / wsdashboard Go | `261224-refactor-split-wsdashboard-go-expiry-and-openrouter` | session_archive_child_expiry.go, openrouter_probe.go | ready | none |
+| 1A / frontendcontract + wsext Go | `261224-refactor-split-jstestwait-and-wsext-supervisor` | jstestwait.go, supervisor.go | .done | none |
+| 1B / frontend TS | `261224-refactor-split-frontend-ts-wave1` | frontend/src Wave 1 TS | ready | none |
+| 1B / desktop CJS | `261224-refactor-split-desktop-runtime-manager` | electron/runtime-manager.cjs | .done | none |
+| 1B / scripts | `261224-refactor-split-dev-and-headless-scripts` | dev/headless scripts | ready | none |
+| 1B / whiteboard assets | `261224-refactor-split-wswhiteboard-view-css-and-popup-composer` | view CSS and popup composer | ready | none |
+| 2 Settings / settings loader axis | `261224-refactor-split-dashboard-settings-assets` | dashboard settings assets | ready | none; coordinate shared asset manifests |
+| 2A / pages.go Part 1 slot 2 | `261224-refactor-split-dashboard-tracker-assets` | tracker-mount.js, tracker-picker.js, tracker-menu.js | ready | `261218-refactor-split-dashboard-locks-view-asset` |
+| 2A / pages.go Part 1 slot 3 | `261224-refactor-split-dashboard-audit-and-jank-assets` | audit and jank assets | ready | `261224-refactor-split-dashboard-tracker-assets` |
+| 2A / pages.go Part 1 slot 4 | `261224-refactor-split-dashboard-conv-and-stream-assets` | drafts, conversation, stream, conv-motion assets | ready | `261224-refactor-split-dashboard-audit-and-jank-assets` |
+| 2B / pages.go Part 2 slot 5 | `261224-refactor-split-dashboard-rail-overview-usage-assets` | rail.js, overview.js, usage-werk.js | todo | `261224-refactor-split-dashboard-conv-and-stream-assets` |
+| 2B / pages.go Part 2 slot 6 | `261224-refactor-split-dashboard-virtual-and-companion-assets` | dashboard-board-virtual.js, dashboard-companion-state-machine.js | todo | `261224-refactor-split-dashboard-rail-overview-usage-assets` |
+| 2B / pages.go Part 2 slot 7 | `261224-refactor-split-dashboard-css-wave1` | ext-chat-drawer.css, dashboard-locks.css, dashboard.css | todo | `261224-refactor-split-dashboard-virtual-and-companion-assets` |
+
+The Settings ticket uses its own settings-script conflict axis; coordinate any common embed/source-manifest edits while preserving the seven-ticket `pages.go` chain above. Each successor rebases only after its predecessor lands. Batch 2B covers the final eight baseline targets in 25 fragments, all strictly `< 35,840 B`, with zero `allowlist.tsv` edits. The `<= 30 KiB` goal above remains the preferred target; these Wave 1 dashboard asset children use the strict `< 35 KiB` ceiling, including the cohesive 31,173 B overview first fragment. Their HEAD audit found no path-specific `.gitattributes` exception for these eight targets; retain global LF normalization. Locked warm-branch exclusions and Wave 2 deferrals above remain in force.
 
 ### Phase 3: Wave 2 — Remaining `35–60 KiB` Bucket A Production Files
 
