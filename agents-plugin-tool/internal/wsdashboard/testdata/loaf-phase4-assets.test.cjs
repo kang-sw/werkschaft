@@ -7,7 +7,7 @@ test('phase4 classic assets keep valid syntax, LF bytes and ticket size budgets'
       'dashboard-jank-core.js','dashboard-jank-ingest.js','dashboard-jank.js','capsules.js','dashboard-composer-exec.js'],
     wswhiteboard:['stream.js','stream-lazy.js','stream-hydrate.js','stream-navigation.js','board-popup-composer.js','board-popup-composer-ui.js','board-popup-composer-lifecycle.js','board-popup-composer-position.js']
   };
-  const grandfathered=new Set(['dashboard-jank.js','capsules.js','dashboard-composer-exec.js','board-popup-composer.js']);
+  const grandfathered=new Set(['capsules.js','dashboard-composer-exec.js']);
   // Retain the raised stream.js cap after splitting its lazy-history tail;
   // stream-lazy.js uses the default 40960 B cap. stream-navigation.js keeps
   // its raised cap pending a separate follow-up split.
