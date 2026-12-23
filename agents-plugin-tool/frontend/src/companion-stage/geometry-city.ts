@@ -5,6 +5,9 @@ export const CITY_CAMERA = {
   focal: 0.86, maxZoom: 1.75, convergence: 0.17, near: 0.08, far: 90,
 };
 export const CITY_AVENUE = { x: -0.14, lean: 0.021, sway: 0.23, rate: 0.61, phase: -1.45, half: 0.68 };
+// The ground shader uses the same street furniture positions for shadow and spill.
+export const CITY_LAMPS = [3.9, 6.7, 10.5, 13.75, 16.9] as const;
+export const CITY_TREES = [5.3, 8.7, 12.1, 15.1, 17.65] as const;
 export const CITY_BRIDGE = { y: 15.7, z: 25, half: 7.1, radius: 1.06 };
 
 export const CITY_STYLE = {
@@ -168,14 +171,14 @@ export function generateCityInstances() {
     light(x + 0.058 - 0.24 * Math.sin(yaw), 0.069, z - 0.24, 0.046);
   }
   for (const side of [-1, 1]) {
-    for (const z of [3.9, 6.7, 10.5, 13.75, 16.9]) {
+    for (const z of CITY_LAMPS) {
       const x = avenueX(z) + side * 0.79;
       part(S.metal, x, 0, z, 0.022, 0.58, 0.022);
       part(S.metal, x - side * 0.11, 0.57, z, 0.24, 0.014, 0.022);
       part(S.lamp, x - side * 0.21, 0.55, z, 0.092, 0.022, 0.042);
       light(x - side * 0.21, 0.55, z, 0.24);
     }
-    for (const z of [5.3, 8.7, 12.1, 15.1, 17.65]) {
+    for (const z of CITY_TREES) {
       const x = avenueX(z) + side * 0.96 + (rnd() - 0.5) * 0.14;
       part(S.metal, x, 0, z, 0.032, 0.58, 0.045);
       for (let j = -1; j <= 1; j++) {

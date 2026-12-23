@@ -6732,6 +6732,8 @@ var CITY_CAMERA = {
   far: 90
 };
 var CITY_AVENUE = { x: -0.14, lean: 0.021, sway: 0.23, rate: 0.61, phase: -1.45, half: 0.68 };
+var CITY_LAMPS = [3.9, 6.7, 10.5, 13.75, 16.9];
+var CITY_TREES = [5.3, 8.7, 12.1, 15.1, 17.65];
 var CITY_BRIDGE = { y: 15.7, z: 25, half: 7.1, radius: 1.06 };
 var CITY_STYLE = {
   glass: 0,
@@ -6886,14 +6888,14 @@ function generateCityInstances() {
     light(x + 0.058 - 0.24 * Math.sin(yaw), 0.069, z - 0.24, 0.046);
   }
   for (const side of [-1, 1]) {
-    for (const z of [3.9, 6.7, 10.5, 13.75, 16.9]) {
+    for (const z of CITY_LAMPS) {
       const x = avenueX(z) + side * 0.79;
       part(S.metal, x, 0, z, 0.022, 0.58, 0.022);
       part(S.metal, x - side * 0.11, 0.57, z, 0.24, 0.014, 0.022);
       part(S.lamp, x - side * 0.21, 0.55, z, 0.092, 0.022, 0.042);
       light(x - side * 0.21, 0.55, z, 0.24);
     }
-    for (const z of [5.3, 8.7, 12.1, 15.1, 17.65]) {
+    for (const z of CITY_TREES) {
       const x = avenueX(z) + side * 0.96 + (rnd() - 0.5) * 0.14;
       part(S.metal, x, 0, z, 0.032, 0.58, 0.045);
       for (let j = -1; j <= 1; j++) {
@@ -6994,6 +6996,7 @@ float lying(float hold, float px){
   return ss(0.01, 0.15, uWeatherEnv.y) * mix(0.16 * uWeatherEnv.y, 0.92, ss(bar - soft, bar + soft, hold));
 }
 `;
+var nearestRow = (rows) => rows.map((z) => `abs(z - ${float(z)})`).reduce((a, b) => `min(${a}, ${b})`);
 var CITY_BASE_FRAG = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + CITY_CAM_GLSL + CITY_LIGHT_GLSL + STRIPE_GLSL + SNOW_GLSL + `
 out vec4 outColor;
 const float KERB = ${float(CITY_AVENUE.half)};
@@ -7031,9 +7034,11 @@ void main(){
   road = mix(road, mix(vec3(0.68, 0.68, 0.63), vec3(0.82, 0.52, 0.14), kerb), paint * (1.0 - sidewalk));
   road = stageSurface(road * (0.72 + 0.42 * stain), 0.0);
   if (snow > 0.01) {
-    float wheel = stripe(x / 0.30, px.x / 0.30, 0.32);
-    float hold = drift(p * 3.0, px.y) + 0.31 * sidewalk + 0.35 * kerb - 0.38 * wheel * (1.0 - sidewalk);
-    road = mix(road, snowTone(hold), lying(hold, px.y));
+    float wheel = stripe((x + 0.032 * (stain - 0.7)) / 0.30, px.x / 0.30, 0.39);
+    float path = ss(0.2, 0.065, abs(way - 0.99));
+    float hold = drift(p * 3.0, px.y) + 0.18 * (stain - 0.72) + 0.23 * sidewalk + 0.35 * kerb
+      - 0.33 * wheel * (1.0 - sidewalk) - 0.29 * path;
+    road = mix(road, snowTone(hold) * (0.76 + 0.3 * stain), lying(hold, px.y));
   }
   vec3 light = cityAmbient() * (0.82 - 0.22 * sidewalk) + cityKey() * 0.065 + vec3(0.15, 0.25, 0.36) * lamps;
   vec3 col = road * light;
@@ -7047,13 +7052,25 @@ void main(){
   col += colour * lamps * lamps * (0.044 + 0.68 * (0.12 + reflectance) * streak) * exp(-4.5 * abs(way - 0.53)) * (0.41 + pools);
   // Soft contact shadows under the parked cars and pools beneath the street lights.
   col *= 1.0 - 0.48 * ss(0.21, 0.08, abs(x + 0.54)) * ss(2.4, 2.88, z) * ss(10.7, 9.6, z);
-  float along = min(min(abs(z - 3.9), abs(z - 6.7)), abs(z - 10.5));
+  float along = ${nearestRow(CITY_LAMPS)};
   vec2 lamp = vec2(way - 0.58, along * 0.68);
-  col += LAMP * lamps * lamps * exp(-10.0 * dot(lamp, lamp)) * (0.09 + 0.12 * stain);
+  col += LAMP * lamps * lamps * exp(-8.0 * dot(lamp, lamp)) * (0.12 + 0.21 * stain);
+  // Soft shadow under the crowns, a tight contact patch around each post.
+  if (way > KERB - 0.24) {
+    float tree = ${nearestRow(CITY_TREES)};
+    vec2 root = vec2(way - 0.96, tree);
+    vec2 post = vec2(way - 0.79, along);
+    float ground = min(dot(root, root), dot(post, post));
+    float shade = exp(-5.2 * dot(root, root)) * (0.74 + 0.35 * stain) * ss(0.44, 0.69, way);
+    float edge = ss(0.014 + px.x, 0.001, abs(way - KERB));
+    col += LAMP * lamps * lamps * sidewalk * (0.012 + 0.14 * streak) * pools;
+    col *= (1.0 - 0.46 * shade - 0.32 * edge) * (1.0 - 0.86 * exp(-112.0 * ground));
+    col *= 1.0 - sidewalk * (0.29 * (1.0 - joint) + 0.48 * ss(0.96, 1.42, way));
+  }
   outColor = finish(cityAir(col, haze, t, 0.0));
 }
 `;
-var CITY_BLDG_VERT = GL3_COMMON_HEADER + CITY_CAM_GLSL + `
+var CITY_BLDG_VERT = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + CITY_CAM_GLSL + CITY_LIGHT_GLSL + `
 layout(location = 0) in vec4 aCorner;
 layout(location = 1) in vec3 aNorm;
 layout(location = 2) in vec4 aInstPos;  // x, base y, z, height
@@ -7061,6 +7078,11 @@ layout(location = 3) in vec4 aInstDims; // width, depth, seed, style
 layout(location = 4) in vec4 aInstForm; // yaw, chamfer
 out vec3 vWorld;
 out vec2 vFace;
+flat out vec4 vFill;
+flat out vec3 vAir;
+flat out vec3 vSun;
+flat out vec4 vGrid;  // bay and floor counts, frame widths
+flat out vec3 vWall;
 flat out vec3 vN;
 flat out vec4 vBox;  // face length, height, seed, style
 void main(){
@@ -7076,25 +7098,20 @@ void main(){
   float reach = abs(aNorm.x * aNorm.z) > 0.1 ? 0.7071 * cut : abs(dot(halfSize, right)) - cut;
   vFace = vec2(dot(local - centre, right) + reach, y);
   vBox = vec4(max(0.001, 2.0 * reach), aInstPos.w, aInstDims.zw);
-  gl_Position = cityProject(vWorld);
-}
-`;
-var CITY_BLDG_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + CITY_CAM_GLSL + CITY_LIGHT_GLSL + STRIPE_GLSL + SNOW_GLSL + `
-in vec3 vWorld;
-in vec2 vFace;
-flat in vec3 vN;
-flat in vec4 vBox;
-out vec4 outColor;
-const vec3 AMBER = vec3(1.0, 0.54, 0.21);
-const vec3 ICE = vec3(0.19, 0.74, 1.0);
-
-vec3 signColour(float seed){
-  return seed < 0.34 ? vec3(0.96, 0.13, 0.046) : seed < 0.67 ? ICE : vec3(1.0, 0.59, 0.13);
-}
-
-// Closely spaced bays merge into ribbons at a distance. Solid banding lands
-// on the same floor grid as the lit rooms, including around the cut corners.
-vec3 facade(vec3 rd, vec3 light, vec3 air, float lamps){
+  // Keep foliage continuous across the cut corners. Give soffits a coordinate
+  // from the wall to the lip, so the overhang can shade its own underside.
+  if (aInstDims.w == ${float(CITY_STYLE.foliage)}) {
+    float slope = aInstPos.x / aInstPos.z;
+    vFace.x = dot(local, vec2(1.0, -slope)) / (halfSize.x + abs(slope) * halfSize.y);
+  } else if (abs(aNorm.y) > 0.5) {
+    vFace = local / halfSize;
+  }
+  // Sky irradiance and the direction of the haze barely vary across a lot.
+  float lamps = cityLamps();
+  vFill = vec4(cityAmbient(), lamps);
+  vAir = cityHaze(aInstPos.xz, uSunDir.xz);
+  vSun = cityKey() * max(dot(uKeyDir, vN), 0.0);
+  // Fit whole bays to each face once, including the narrow corner faces.
   float seed = vBox.z, style = vBox.w;
   bool spire = style == ${float(CITY_STYLE.spire)}, pier = style == ${float(CITY_STYLE.pier)};
   bool office = spire || pier;
@@ -7114,6 +7131,36 @@ vec3 facade(vec3 rd, vec3 light, vec3 air, float lamps){
     wall = vec3(0.66, 0.78, 0.82);
   }
   vec2 count = max(vec2(1.0), floor(vBox.xy / grid + 0.5));
+  vGrid = vec4(count, gap);
+  vWall = wall;
+  gl_Position = cityProject(vWorld);
+}
+`;
+var CITY_BLDG_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + CITY_CAM_GLSL + CITY_LIGHT_GLSL + STRIPE_GLSL + SNOW_GLSL + `
+in vec3 vWorld;
+in vec2 vFace;
+flat in vec4 vFill;
+flat in vec3 vAir;
+flat in vec3 vSun;
+flat in vec4 vGrid;
+flat in vec3 vWall;
+flat in vec3 vN;
+flat in vec4 vBox;
+out vec4 outColor;
+const vec3 AMBER = vec3(1.0, 0.54, 0.21);
+const vec3 ICE = vec3(0.19, 0.74, 1.0);
+
+vec3 signColour(float seed){
+  return seed < 0.34 ? vec3(0.96, 0.13, 0.046) : seed < 0.67 ? ICE : vec3(1.0, 0.59, 0.13);
+}
+
+// Closely spaced bays merge into ribbons at a distance. Solid banding lands
+// on the same floor grid as the lit rooms, including around the cut corners.
+vec3 facade(vec3 rd, vec3 light, vec3 air, float lamps){
+  float seed = vBox.z, style = vBox.w;
+  bool office = style == ${float(CITY_STYLE.spire)} || style == ${float(CITY_STYLE.pier)};
+  bool apartment = style == ${float(CITY_STYLE.apartment)};
+  vec2 count = vGrid.xy, gap = vGrid.zw;
   vec2 st = vFace * count / vBox.xy;
   vec2 w = clamp(fwidth(st), 1e-3, 24.0);
   float glassX = stripe(st.x, w.x, gap.x), glassY = stripe(st.y, w.y, gap.y);
@@ -7125,18 +7172,20 @@ vec3 facade(vec3 rd, vec3 light, vec3 air, float lamps){
   float ndv = max(-dot(rd, vN), 0.0);
   float fres = 0.12 + 0.65 * pow(1.0 - ndv, 3.0);
   // Reflections of the opposite skyline, slightly skewed in each pane.
-  float ridge = 0.39 + 0.34 * vn(vec2(vFace.x * 1.24, seed * 19.0));
+  float ridge = 0.36 + 0.32 * hash21(vec2(floor(vFace.x * 1.24), seed * 19.0));
   float sky = ss(ridge - 0.04, ridge + 0.05, rd.y + 0.13 * (room - 0.5));
   vec3 mirror = mix(light * 0.21, air * 0.45 + cityTone(uZen) * 0.82, sky);
   vec3 glass = vec3(0.025, 0.058, 0.078) * light + mirror * fres * vec3(0.54, 0.89, 1.12);
-  glass *= 0.68 + 0.53 * room;
-  vec3 body = stageSurface(wall, 0.0) * light;
+  glass *= 0.67 + 0.6 * room;
+  vec3 body = stageSurface(vWall, 0.0) * light;
   if (office) {
     float edge = min(vFace.x, vBox.x - vFace.x);
     float rim = 1.0 - ss(0.045, 0.095, edge);
     float belt = 1.0 - stripe(st.y / 13.0, w.y / 13.0, 0.075);
     glass = mix(glass, air * vec3(0.10, 0.44, 0.78) * (0.65 + 0.3 * room), 0.58);
-    glass *= (0.79 + 0.21 * abs(vN.z)) * (0.83 + 0.24 * floorSeed);
+    // A dark neighbour is reflected as one silhouette across several bays.
+    float reflection = sky * stripe(st.x * 0.25 - 0.035 * st.y, w.x * 0.25 + w.y * 0.035, 0.80);
+    glass *= (0.74 + 0.26 * abs(vN.z)) * (0.82 + 0.31 * floorSeed - 0.25 * reflection);
     body *= 0.65 + 0.45 * abs(vN.z);
     glass += ICE * lamps * (0.024 + 0.26 * belt + 0.44 * rim);
     body += ICE * lamps * (0.045 + 0.32 * rim);
@@ -7163,8 +7212,20 @@ vec3 facade(vec3 rd, vec3 light, vec3 air, float lamps){
     }
   }
   vec3 glow = mix(AMBER, vec3(0.72, 0.91, 1.0), ss(0.54, 0.95, floorSeed) * (office ? 0.88 : 0.56));
+  // Diffuse light on the lintel and a glancing highlight on the lower sill.
+  vec2 sub = fract(st);
+  float sill = ss(0.085 + w.y, 0.0, abs(sub.y - gap.y * 0.5)) * sharp;
+  float shade = ss(0.0, 0.32, 1.0 - sub.y) * ss(0.0, 0.19, sub.x);
   float blinds = stripe(st.y + 0.14, w.y, 0.51);
-  glass += glow * lamps * lamps * lit * (0.22 + 1.2 * room) * (0.34 + blinds * 0.5);
+  vec3 roomLight = glow * lamps * lamps * lit * (0.22 + 1.20 * room);
+  glass += roomLight * (0.26 + blinds * 0.57 + sub.y * 0.30);
+  glass *= mix(1.0, 0.38 + 0.62 * shade, sharp);
+  body += (light * 0.16 + roomLight * 0.42) * sill;
+  if (apartment) {
+    float occlusion = 1.0 - ss(0.65, 1.05, sub.y);
+    body *= 0.46 + 0.54 * occlusion;
+    glass *= 0.58 + 0.42 * occlusion;
+  }
   return mix(body, glass, glassX * glassY);
 }
 
@@ -7173,72 +7234,125 @@ vec3 material(vec3 rd, vec3 light, vec3 air, float lamps){
   vec2 uv = vFace / vBox.xy;
   if (abs(vN.y) > 0.5) {
     if (style == ${float(CITY_STYLE.foliage)}) discard;
-    if (style == ${float(CITY_STYLE.car)} || style == ${float(CITY_STYLE.windscreen)}) return light * mix(vec3(0.072, 0.12, 0.15), vec3(0.62, 0.64, 0.69), seed);
-    if (vN.y < 0.0) return light * 0.154 + AMBER * lamps * 0.026;
+    if (style == ${float(CITY_STYLE.car)} || style == ${float(CITY_STYLE.windscreen)}) {
+      vec3 enamel = mix(vec3(0.072, 0.12, 0.15), vec3(0.59, 0.62, 0.69), seed);
+      float edge = ss(0.54, 0.92, abs(vFace.x));
+      return light * mix(enamel, SNOW, 0.5 * uWeatherEnv.y) * (1.05 - 0.52 * edge) + air * 0.16;
+    }
+    if (vN.y < 0.0) {
+      if (style == ${float(CITY_STYLE.lamp)}) return AMBER * (0.35 + 3.5 * lamps);
+      float lip = abs(vFace.x);
+      float lightStrip = ss(0.14, 0.025, abs(lip - 0.87));
+      float warm = mix(0.035, 0.22, ss(1.6, 0.9, vWorld.y));
+      return (light * 0.17 + AMBER * lamps * warm) * (0.33 + 0.8 * lip + lightStrip * 0.7);
+    }
     float hold = drift(vWorld.xz * 4.0, 0.02);
     return mix(stageSurface(vec3(0.16, 0.17, 0.17), 0.0), snowTone(hold), lying(hold, 0.02)) * light;
   }
   if (style == ${float(CITY_STYLE.foliage)}) {
-    vec2 q = vWorld.xy + vec2(0.6, 0.2) * vWorld.z;
-    float leaf = 0.62 * vn(q * 22.0) + 0.38 * vn(q * 72.0);
-    float edge = abs(uv.y - 0.5) * 2.0;
-    if (edge > 0.52 + 0.76 * leaf || leaf < 0.23) discard;
-    vec3 green = mix(vec3(0.035, 0.097, 0.072), vec3(0.24, 0.40, 0.12), leaf * uv.y);
-    return mix(stageSurface(green, 0.0), SNOW, lying(leaf * uv.y, 0.03)) * light * (0.38 + 1.1 * leaf);
+    // A rounded crown, broken up by clumps of leaves. Vary the snow on
+    // individual tips and catch the light from the pavement along the rim.
+    vec2 q = vec2(vFace.x, 2.0 * uv.y - 1.0);
+    vec2 p = q + seed * vec2(47.0, 23.0);
+    float clump = vn(p * vec2(3.6, 4.5));
+    float leaf = vn(p * vec2(12.0, 16.0));
+    float tip = mix(0.5, hash21(floor(p * 35.0)), ss(0.9, 0.15, fwidth(q.y) * 12.0));
+    float mass = 1.0 - dot(q, q) + 0.85 * (clump - 0.59) + 0.45 * (leaf - 0.57);
+    if (mass + 0.21 * (tip - 0.5) < 0.0) discard;
+    float rim = ss(0.65, 0.03, mass);
+    float sunward = clamp(0.5 + dot(q, vec2(0.23, 0.42)) + (clump - 0.5) * 0.54, 0.0, 1.0);
+    vec3 green = mix(vec3(0.025, 0.070, 0.054), vec3(0.16, 0.38, 0.18), sunward * sunward);
+    float dust = lying(0.67 * sunward + 0.42 * leaf + 0.09 * tip - 0.26, 0.06);
+    vec3 colour = mix(stageSurface(green, 0.0), SNOW, dust);
+    colour *= light * (0.32 + 0.69 * leaf + 0.29 * tip);
+    return colour + vec3(1.0, 0.65, 0.22) * lamps * rim * (0.012 + 0.12 * tip * leaf);
   }
   if (style == ${float(CITY_STYLE.shop)}) {
     vec2 st = vFace * vec2(2.3 + seed * 1.6, 2.18), w = max(fwidth(st), vec2(0.001));
-    float pane = stripe(st.x, w.x, 0.13) * stripe(st.y, w.y, 0.09);
-    float shade = vn(vec2(floor(st.x), seed * 14.0));
-    float band = ss(0.47, 0.48, uv.y) * ss(0.63, 0.62, uv.y);
-    float edge = stripe(st.x / 3.0, w.x / 3.0, 0.19);
-    float display = hash21(floor(st * vec2(3.0, 4.0)) + seed) * stripe(st.y * 4.0, w.y * 4.0, 0.15);
-    float open = ss(0.34, 0.59, hash21(vec2(floor(st.x * 0.5), seed * 11.2)));
-    vec3 inside = mix(air * 0.14, AMBER * (0.21 + 0.79 * lamps) * (0.14 + 1.15 * display), 0.24 + 0.66 * shade);
-    vec3 col = mix(light * 0.23, inside * edge * (0.17 + 0.83 * open), pane);
-    col += (air * 0.16 + 0.12 * light) * ss(0.78, 0.90, fract(st.y)) * open;
-    float panels = stripe(st.x / 3.0, w.x / 3.0, 0.06);
-    vec3 fascia = signColour(shade) * (0.21 + 0.66 * lamps) * (0.29 + 0.71 * open);
-    return mix(col, fascia, panels * band) * (0.55 + 0.45 * ss(0.01, 0.21, uv.y));
+    float bay = floor(st.x / 2.0);
+    float open = hash21(vec2(bay, seed * 17.0));
+    float tint = hash21(vec2(bay + 0.31, seed * 51.0));
+    float pane = stripe(st.x, w.x, 0.09);
+    float edge = stripe(st.x / 2.0, w.x * 0.5, 0.12);
+    // Recessed display behind sash and stone piers. Cool reflections share
+    // the glass with warm shelving and narrow lights under the transom.
+    vec2 back = st + vec2(rd.z * sign(vN.x) * 0.38, 0.085);
+    float goods = hash21(floor(back * vec2(5.0, 4.0)) + seed);
+    float shelf = stripe(back.y * 4.0, w.y * 4.0, 0.14);
+    float reveal = ss(0.03, 0.21, 0.5 - abs(fract(st.x / 2.0) - 0.5));
+    vec3 inside = mix(AMBER, vec3(0.69, 0.88, 1.0), tint * tint * tint);
+    inside *= (0.2 + 0.75 * lamps) * (0.14 + goods * goods * shelf) * (0.23 + 0.77 * reveal);
+    inside *= ss(0.02, 0.27, uv.y) * (0.12 + 0.88 * ss(0.31, 0.74, open));
+    inside += air * (0.06 + 0.33 * uv.y) + ICE * lamps * goods * 0.04;
+    float trim = stripe(st.y * 2.0, w.y * 2.0, 0.065);
+    vec3 stone = light * (0.22 + 0.1 * tint) * (0.34 + 0.66 * trim);
+    vec3 col = mix(stone, mix(air * 0.12, inside, pane * trim), edge);
+    float glow = lamps * (0.31 + 0.69 * open);
+    float band = ss(0.44, 0.47, uv.y) * ss(0.62, 0.60, uv.y);
+    vec3 neon = signColour(tint);
+    float stripeLight = ss(0.018, 0.003, abs(uv.y - 0.448));
+    float slats = stripe(st.x * 9.0, w.x * 9.0, 0.57);
+    vec3 fascia = neon * (0.16 + glow) * (0.34 + 0.41 * slats * ss(0.08, 0.04, abs(uv.y - 0.54)));
+    col = mix(col, fascia, edge * band);
+    col += edge * glow * (neon * (0.15 * exp(-14.0 * abs(uv.y - 0.51))) + AMBER * stripeLight);
+    return col * (0.3 + 0.7 * ss(0.0, 0.095, uv.y)) * ss(1.04, 0.72, uv.y);
   }
   if (style == ${float(CITY_STYLE.balcony)}) {
     float rail = stripe(vFace.x * 64.0, max(0.001, fwidth(vFace.x) * 64.0), 0.21);
     float slit = ss(0.34, 0.41, uv.y) * ss(0.98, 0.90, uv.y);
     vec3 ceramic = stageSurface(vec3(0.53, 0.55, 0.53), 0.0) * light + vec3(0.025, 0.046, 0.068) * lamps;
-    return mix(ceramic, light * 0.05 + air * 0.04, slit * (0.5 + 0.5 * rail));
+    ceramic *= 0.5 + 0.43 * ss(0.0, 0.41, uv.y) + 0.32 * ss(0.90, 1.0, uv.y);
+    ceramic += light * uWeatherEnv.y * ss(0.91, 0.98, uv.y) * 0.36;
+    return mix(ceramic, light * 0.05 + air * 0.04, slit * (0.53 + 0.47 * rail));
   }
   if (style == ${float(CITY_STYLE.sign)}) {
-    float glyph = stripe(uv.x * 4.0, max(0.001, fwidth(uv.x) * 4.0), 0.6) * stripe(uv.y * 9.0, max(0.001, fwidth(uv.y) * 9.0), 0.43);
-    float border = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
-    glyph = mix(glyph, 0.17 + 0.52 * glyph, ss(0.39, 0.44, border));
-    return mix(signColour(seed), vec3(1.0, 0.95, 0.81), glyph) * (0.46 + 1.14 * lamps) * ss(0.52, 0.45, border);
+    vec2 q = abs(uv - 0.5), w = max(fwidth(uv), vec2(0.001));
+    float rim = max(q.x * 0.89, q.y);
+    float bars = stripe(uv.y * 6.0, w.y * 6.0, 0.44);
+    float lines = stripe((uv.x + uv.y * 2.0) * 2.0, (w.x + w.y * 2.0) * 2.0, 0.39);
+    float emblem = ss(0.31, 0.23, q.x) * ss(0.4, 0.34, q.y) * bars * lines;
+    vec3 ink = mix(signColour(seed), vec3(1.0, 0.95, 0.81), emblem);
+    ink *= (0.61 + 1.59 * lamps) * (1.12 - rim);
+    return mix(light * 0.11, ink, ss(0.46, 0.39, rim));
   }
-  if (style == ${float(CITY_STYLE.metal)}) return light * 0.054;
+  if (style == ${float(CITY_STYLE.metal)}) {
+    float glint = ss(0.23, 0.04, abs(uv.x - 0.32));
+    return light * (0.041 + 0.095 * glint) + AMBER * glint * lamps * 0.064 * ss(0.37, 0.59, vWorld.y);
+  }
   if (style == ${float(CITY_STYLE.windscreen)}) {
     float pillar = stripe(uv.x * 2.0, max(fwidth(uv.x) * 2.0, 0.001), 0.09);
     float glass = mix(pillar, 1.0, abs(vN.z)) * ss(0.92, 0.76, uv.y);
-    return mix(light * seed * 0.64, air * (0.08 + uv.y * 0.26), glass);
+    vec3 mirror = air * (0.06 + uv.y * 0.27 + 0.14 * ss(0.54, 0.61, uv.x - uv.y * 0.11));
+    return mix(light * seed * 0.64, mirror, glass);
   }
   if (style == ${float(CITY_STYLE.car)}) {
     float edge = abs(uv.x - 0.5);
     float grille = ss(0.28, 0.23, edge) * ss(0.25, 0.18, abs(uv.y - 0.46)) * abs(vN.z);
     float beam = ss(0.24, 0.30, edge) * ss(0.15, 0.08, abs(uv.y - 0.68));
     vec3 body = light * mix(vec3(0.056, 0.10, 0.13), vec3(0.6, 0.64, 0.68), seed) * ss(0.0, 0.6, uv.y);
-    return mix(body, air * 0.08, grille) + beam * (air + AMBER * lamps) * abs(vN.z);
+    vec3 trim = air * 0.11 + light * ss(0.09, 0.02, abs(uv.y - 0.3)) * 0.28;
+    body *= 0.7 + 0.38 * ss(0.50, 0.84, uv.y);
+    return mix(body, trim, grille) + beam * (air + AMBER * lamps) * abs(vN.z);
   }
-  if (style == ${float(CITY_STYLE.lamp)}) return AMBER * (0.4 + 2.0 * lamps);
+  if (style == ${float(CITY_STYLE.lamp)}) {
+    float strip = ss(0.55, 0.21, uv.y) * ss(0.51, 0.36, abs(uv.x - 0.5));
+    return mix(light * 0.085, vec3(1.0, 0.81, 0.52) * (0.5 + 2.7 * lamps), strip);
+  }
   return facade(rd, light, air, lamps);
 }
 void main(){
   vec3 rel = vWorld - cityEye();
-  float dist = length(rel), lamps = cityLamps();
-  vec3 rd = rel / dist, air = cityHaze(rel.xz, uSunDir.xz);
+  float dist = length(rel), lamps = vFill.a;
+  vec3 rd = rel / dist, air = vAir;
   float open = ss(-0.8, 8.5, vWorld.y);
-  float sun = ss(2.2, 6.2, vWorld.y) * max(dot(uKeyDir, vN), 0.0);
-  vec3 light = cityAmbient() * (0.79 + 0.59 * open) + cityKey() * sun;
-  light += vec3(0.086, 0.15, 0.24) * lamps + AMBER * lamps * lamps * 0.28 * exp(-1.8 * vWorld.y);
+  vec3 light = vFill.rgb * (0.68 + 0.71 * open) + vSun * ss(2.2, 6.2, vWorld.y);
+  light += vec3(0.087, 0.16, 0.27) * lamps;
   light += air * (0.18 + 0.19 * open) * (0.65 + 0.35 * vN.x);
+  // Cool shade at street level and a warm wash from the shop windows.
+  float bounce = lamps * lamps * ss(1.45, 0.0, vWorld.y);
+  light += AMBER * bounce * (0.29 + 0.17 * abs(vN.x));
   vec3 col = material(rd, light, air, lamps);
+  air += vec3(0.16, 0.105, 0.073) * bounce;
   outColor = finish(cityAir(col, air, dist, vWorld.y));
 }
 `;
@@ -7301,7 +7415,7 @@ flat in vec3 vCol;
 out vec4 outColor;
 void main(){
   float r2 = dot(vUv, vUv);
-  float shape = exp(-r2 * 90.0) + 0.23 * exp(-r2 * 4.0) * max(0.0, 1.0 - r2);
+  float shape = exp(-r2 * 72.0) + 0.27 * exp(-r2 * 4.0) * max(0.0, 1.0 - r2);
   outColor = vec4(vCol * shape, 1.0);
 }
 `;
