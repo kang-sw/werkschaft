@@ -515,8 +515,11 @@ func TestHolderCutoverRecoverySettlementFailureRetainsIntent(t *testing.T) {
 
 // TestHolderCutoverPreFloorIntentCleanedNotHonored proves a marker left by
 // a crash between intent write and floor advance never authorizes a later
-// crossing: the unconsented start cleans it, refuses strictly, and only a
-// fresh opt-in proceeds.
+// crossing as pending recovery: the unconsented start keeps the marker
+// (carrying its IDs toward a forward crossing instead of discarding the
+// only settlement evidence), refuses strictly with no repair, settlement,
+// metadata open, or floor advance, and only a fresh opt-in proceeds,
+// carrying the preserved IDs into its settlement union.
 func TestHolderCutoverPreFloorIntentCleanedNotHonored(t *testing.T) {
 	dir := t.TempDir()
 	writeTestMinorFloor(t, dir, "0.55\n")
@@ -542,7 +545,13 @@ func TestHolderCutoverPreFloorIntentCleanedNotHonored(t *testing.T) {
 	if got := CutoverReason(err); got != "cutover_holders_active" {
 		t.Fatalf("reason = %q, want cutover_holders_active", got)
 	}
-	requireIntentAbsent(t, dir)
+	// The pre-floor remnant is kept intact, never honored as consent or
+	// pending recovery: a later forward crossing carries these IDs into
+	// its own union instead of losing them.
+	kept := requireIntentPresent(t, dir)
+	if kept.SchemaVersion != holderCutoverIntentSchemaVersion || kept.Floor != "0.56" || !reflect.DeepEqual(kept.AgentIDs, []string{"alpha"}) {
+		t.Fatalf("kept pre-floor intent = %+v, want v1 floor 0.56 ids [alpha]", kept)
+	}
 	if got := readTestMinorFloor(t, dir); got != "0.55\n" {
 		t.Fatalf("floor = %q, want untouched 0.55", got)
 	}
@@ -657,8 +666,12 @@ func TestHolderCutoverPendingQuiescenceRefusalRetainsIntent(t *testing.T) {
 }
 
 // TestHolderCutoverIntentCorruptionGuards proves malformed, truncated,
-// future-schema, mismatched and duplicate markers fail closed with the
-// marker retained and no cutover hook compensation running.
+// future-schema, mismatched and duplicate markers after a committed floor
+// fail closed with the marker retained intact: the recovery flow may
+// restage read-only (stage twice: initial + post-remediation retry after
+// census zero proof, with no kill) but never stops holders, never runs
+// the crossing preflight, and never quarantines the marker until a
+// restage actually verifies recovery.
 func TestHolderCutoverIntentCorruptionGuards(t *testing.T) {
 	valid := "ws-cutover-intent 1 0.56\nalpha\n#end 1\n"
 	for _, tc := range []struct {
@@ -731,14 +744,18 @@ func TestHolderCutoverIntentCorruptionGuards(t *testing.T) {
 			dir := t.TempDir()
 			writeTestMinorFloor(t, dir, "0.56\n")
 			tc.setup(t, dir)
-			var hookCalls int
+			var stopCalls, stageCalls, preflightCalls int
 			hooks := holderCutoverStartHooks{
-				stopPriorMinorHolders: func(context.Context, string) error { hookCalls++; return nil },
+				stopPriorMinorHolders: func(context.Context, string) error { stopCalls++; return nil },
 				stage: func(context.Context, string) (holderCutoverStage, error) {
-					hookCalls++
+					stageCalls++
 					return holderCutoverStage{}, errors.New("stage must be skipped")
 				},
-				preflight: func(context.Context, string) error { hookCalls++; return nil },
+				preflight: func(context.Context, string) error { preflightCalls++; return nil },
+			}
+			markerBefore, markerErr := os.ReadFile(filepath.Join(dir, holderCutoverIntentFile))
+			if markerErr != nil {
+				t.Fatal(markerErr)
 			}
 			d, err := startDaemonWithHooks(DaemonOptions{
 				Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.56.0-dev", LockWait: 200 * time.Millisecond,
@@ -750,8 +767,21 @@ func TestHolderCutoverIntentCorruptionGuards(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "intent") {
 				t.Fatalf("corrupt marker err = %v, want intent refusal", err)
 			}
-			if hookCalls != 0 {
-				t.Fatalf("corrupt marker ran %d cutover hooks, want 0", hookCalls)
+			if !errors.Is(err, ErrCutoverRecordsUnresolved) || errors.Is(err, ErrCutoverHoldersActive) {
+				t.Fatalf("corrupt marker err = %v, want records-unresolved only", err)
+			}
+			// Read-only restage only: initial stage plus the post-remediation
+			// retry after census zero proof. No targeted stop, no kill, and
+			// no crossing preflight may run on an unverified corrupt marker.
+			if stageCalls != 2 || stopCalls != 0 || preflightCalls != 0 {
+				t.Fatalf("corrupt marker hooks stop/stage/preflight = %d/%d/%d, want 0/2/0", stopCalls, stageCalls, preflightCalls)
+			}
+			if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+				t.Fatalf("floor = %q, want untouched committed 0.56", got)
+			}
+			markerAfter, markerErr := os.ReadFile(filepath.Join(dir, holderCutoverIntentFile))
+			if markerErr != nil || string(markerAfter) != string(markerBefore) {
+				t.Fatalf("corrupt marker changed in place: after=%q err=%v, want byte-identical %q", markerAfter, markerErr, markerBefore)
 			}
 			if _, statErr := os.Lstat(filepath.Join(dir, holderCutoverIntentFile)); statErr != nil {
 				t.Fatalf("corrupt marker was deleted: %v", statErr)
