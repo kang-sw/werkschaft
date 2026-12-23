@@ -25,6 +25,7 @@ type WhiteboardStores struct {
 	slots               map[string]*whiteboardSlot
 	executions          map[string]*boardExecution         // keyed by owner session, under mu
 	pendingReplacements map[string]*boardReplacementWaiter // replace_executor successors awaiting takeover, under mu
+	pendingModeSlots    int                                // pending successors waiting on a mode slot, counted toward the executions cap, under mu
 	executionReplies    map[string]int                     // active reservations by reply ID, under mu
 	executionReleased   func(replyID string)               // copied under mu, invoked after unlock
 	routerWorkers       map[string]*boardExecution         // private keys, only while bound and unsealed

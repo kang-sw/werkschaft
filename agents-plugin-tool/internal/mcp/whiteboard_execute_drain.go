@@ -31,6 +31,11 @@ func boardExecutorBusyError() error {
 type boardReplacementWaiter struct {
 	successor *boardExecution
 	done      chan struct{}
+	// modeSlot reports this successor was counted in
+	// WhiteboardStores.pendingModeSlots while waiting on a mode
+	// holder. A successor behind an execution shares that
+	// execution's slot and is never counted.
+	modeSlot bool
 }
 
 // boardReplaceDrain owns the single 15s budget from the initial
@@ -133,14 +138,28 @@ func (b *WhiteboardStores) reserveBoardReplacement(p *boardExecution, drain *boa
 		b.mu.Unlock()
 		return err
 	}
-	waiter := &boardReplacementWaiter{successor: p, done: make(chan struct{})}
+	// A successor behind a mode holder has no execution slot to
+	// share: count it against the executions cap while it waits,
+	// and refuse busy (without registering) when that cap is full.
+	onMode := pred == nil && mode
+	if onMode && len(b.executions)+b.pendingModeSlots >= maxBoardExecutions {
+		b.mu.Unlock()
+		return boardExecutorBusyError()
+	}
+	waiter := &boardReplacementWaiter{successor: p, done: make(chan struct{}), modeSlot: onMode}
 	if b.pendingReplacements == nil {
 		b.pendingReplacements = make(map[string]*boardReplacementWaiter)
 	}
 	b.pendingReplacements[key] = waiter
+	if onMode {
+		b.pendingModeSlots++
+	}
+	// If the drain already expired by the time the store lock was
+	// acquired, never initiate the interrupt below.
+	expired := drain.ctx.Err() != nil
 	b.mu.Unlock()
 
-	if pred != nil && pred.route == nil && pred.turn != nil {
+	if pred != nil && pred.route == nil && pred.turn != nil && !expired && drain.ctx.Err() == nil {
 		pred.turn.InterruptBoardSidecar(false)
 	}
 	force := drain.force
@@ -156,9 +175,9 @@ func (b *WhiteboardStores) reserveBoardReplacement(p *boardExecution, drain *boa
 			force = nil
 			if pred != nil && pred.route == nil && pred.turn != nil {
 				b.mu.Lock()
-				still := b.pendingReplacements[key] == waiter && b.executions[key] == pred
+				still := b.pendingReplacements[key] == waiter && b.executions[key] == pred && drain.ctx.Err() == nil
 				b.mu.Unlock()
-				if still {
+				if still && drain.ctx.Err() == nil {
 					pred.turn.InterruptBoardSidecar(true)
 				}
 			}

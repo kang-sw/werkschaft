@@ -131,7 +131,7 @@ func (r *Runner) DrainBoardSidecarReplacement(ctx context.Context, force <-chan 
 		}
 		if !pin.set {
 			if c.turnGen.Load() != preGen {
-				return // turn changed while blocked; retry fresh
+				return // turn changed while blocked; never target another turn
 			}
 			pin = boardDrainPin{owner: owner, gen: preGen, proc: procOf(), set: true}
 		} else if !pinMatches() {
@@ -161,6 +161,14 @@ func (r *Runner) DrainBoardSidecarReplacement(ctx context.Context, force <-chan 
 			if !pinMatches() || c.pendingSettlement != nil {
 				return boardDrainOutcome{}
 			}
+			// Recheck lineage and closed state before force, as on
+			// the soft path (guard closed probe plus memory-only
+			// lineage), so a delayed force never acts on a conv
+			// that closed or stopped matching this lead.
+			rec := c.record()
+			if c.closedMirror.Load() || rec.ClosedAt != "" || rec.RetiredNonRecoverable || !lineage(rec) {
+				return boardDrainOutcome{}
+			}
 			if pin.owner.isPersistent() {
 				c.forceInterruptPersistent(pin.owner)
 			} else if c.turn {
@@ -186,12 +194,18 @@ func (r *Runner) DrainBoardSidecarReplacement(ctx context.Context, force <-chan 
 		return boardDrainOutcome{settleCh: settle}
 	}
 
+	// Snapshot the generation once before the retry loop and reuse
+	// it on every attempt: resampling after a blocked admission
+	// could pin and interrupt a different turn that started while
+	// the first attempt waited. If the generation changed, soft
+	// attempts never pin or interrupt the new turn, but still try
+	// the guard each round so it can be acquired once idle.
+	preGen := c.turnGen.Load()
 	forceCh := force
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		preGen := c.turnGen.Load() // before admission; fences pins
 		out, ok := c.doBoardDrain(ctx, func() boardDrainOutcome { return onLoop(false, preGen) })
 		if !ok {
 			if err := ctx.Err(); err != nil {
@@ -222,8 +236,7 @@ func (r *Runner) DrainBoardSidecarReplacement(ctx context.Context, force <-chan 
 		case <-forceCh:
 			forceCh = nil // a closed channel must not spin
 			timer.Stop()
-			gen := c.turnGen.Load()
-			if _, ok := c.doBoardDrain(ctx, func() boardDrainOutcome { return onLoop(true, gen) }); !ok {
+			if _, ok := c.doBoardDrain(ctx, func() boardDrainOutcome { return onLoop(true, preGen) }); !ok {
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}

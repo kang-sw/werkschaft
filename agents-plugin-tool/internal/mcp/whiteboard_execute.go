@@ -71,7 +71,7 @@ func (b *WhiteboardStores) ReserveWhiteboardSidecarChange(key string) (func(), e
 	if b.closed {
 		return nil, errWhiteboardDraining
 	}
-	if b.pendingReplacements[key] != nil || b.executions[key] != nil || b.modeChanges[key] || b.boardExecutionCountLocked() >= maxBoardExecutions {
+	if b.pendingReplacements[key] != nil || b.executions[key] != nil || b.modeChanges[key] || len(b.modeChanges) >= maxBoardExecutions {
 		return nil, errors.New("whiteboard executor busy")
 	}
 	if b.modeChanges == nil {
@@ -106,35 +106,12 @@ func (b *WhiteboardStores) SetExecutionReleased(fn func(replyID string)) {
 	b.mu.Unlock()
 }
 
-// boardExecutionCountLocked counts distinct occupied board keys
-// under mu. A pending successor shares its predecessor's (or mode
-// holder's) key, so it never adds a slot of its own.
-func (b *WhiteboardStores) boardExecutionCountLocked() int {
-	count := 0
-	for _, p := range b.executions {
-		if p != nil {
-			count++
-		}
-	}
-	for key := range b.pendingReplacements {
-		if b.executions[key] == nil {
-			count++
-		}
-	}
-	for key := range b.modeChanges {
-		if b.executions[key] == nil && b.pendingReplacements[key] == nil {
-			count++
-		}
-	}
-	return count
-}
-
 // reserveLocked admits p into a free slot. The caller holds b.mu.
 func (b *WhiteboardStores) reserveLocked(p *boardExecution) error {
 	if b.closed {
 		return errWhiteboardDraining
 	}
-	if b.modeChanges[p.boardKey] || b.pendingReplacements[p.boardKey] != nil || b.executions[p.boardKey] != nil || b.boardExecutionCountLocked() >= maxBoardExecutions {
+	if b.modeChanges[p.boardKey] || b.pendingReplacements[p.boardKey] != nil || b.executions[p.boardKey] != nil || len(b.executions)+b.pendingModeSlots >= maxBoardExecutions {
 		return boardExecutorBusyError()
 	}
 	if b.executions == nil {
@@ -164,6 +141,10 @@ func (b *WhiteboardStores) takePendingLocked(key string, countReply bool) bool {
 		return false
 	}
 	delete(b.pendingReplacements, key)
+	if waiter.modeSlot || countReply {
+		// The counted mode slot converts to this execution slot.
+		b.pendingModeSlots--
+	}
 	if b.executions == nil {
 		b.executions = make(map[string]*boardExecution)
 	}
@@ -215,6 +196,9 @@ func (b *WhiteboardStores) releaseExecution(p *boardExecution) {
 		}
 	} else if waiter := b.pendingReplacements[p.boardKey]; waiter != nil && waiter.successor == p {
 		delete(b.pendingReplacements, p.boardKey)
+		if waiter.modeSlot || b.executions[p.boardKey] == nil {
+			b.pendingModeSlots--
+		}
 	}
 	b.mu.Unlock()
 	if released != nil {
@@ -321,17 +305,12 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 	rejected := func(err error) response {
 		result := p.result("failed")
 		result.Error = p.clean(err.Error())
-		return toolErrorTextResponse(id, result.format(p.json))
-	}
-	rejectedRetryable := func(err error) response {
-		result := p.result("failed")
-		result.Error = p.clean(err.Error())
-		result.Retryable = true
+		result.Retryable = isBoardReplaceDrainFailure(err)
 		return toolErrorTextResponse(id, result.format(p.json))
 	}
 	if err := wait.Err(); err != nil {
 		if p.replaceExecutor {
-			return rejectedRetryable(errBoardReplaceCancelled)
+			return rejected(errBoardReplaceCancelled)
 		}
 		return fail(err)
 	}
@@ -353,14 +332,11 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 		drain = s.newBoardReplaceDrain(wait)
 		defer drain.stop()
 		if err := boards.reserveBoardReplacement(p, drain); err != nil {
-			if isBoardReplaceDrainFailure(err) {
-				return rejectedRetryable(err)
-			}
 			return rejected(err)
 		}
 		if err := drain.failure(); err != nil {
 			boards.releaseExecution(p)
-			return rejectedRetryable(err)
+			return rejected(err)
 		}
 	} else if err := boards.reserveExecution(p); err != nil {
 		return rejected(err)
@@ -389,9 +365,6 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 		// No child loop owns the reservation on failed admission.
 		turn.Cancel()
 		release()
-		if p.replaceExecutor && isBoardReplaceDrainFailure(err) {
-			return rejectedRetryable(err)
-		}
 		return rejected(err)
 	}
 	p.dispatched.Store(true)
@@ -449,7 +422,10 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 // here: a timeout or parent cancellation that wins against finish
 // is a retryable failure with no spawn, a guard success or a
 // closed-credential predecessor (ErrBoardSidecarUnavailable)
-// proceeds, and any other guard error stays distinct.
+// proceeds, and any other guard error stays distinct. A guard
+// returning context.Canceled or context.DeadlineExceeded is also a
+// retryable failure, even when this drain's own context is still
+// live: it must never fall through finish to spawn.
 func (s *Server) drainReplaceGuard(drain *boardReplaceDrain, caller wsagent.AgentCaller, child, prompt string, turn *wsagent.OwnedTurn) (func(), error) {
 	if err := drain.failure(); err != nil {
 		return nil, err
@@ -467,6 +443,12 @@ func (s *Server) drainReplaceGuard(drain *boardReplaceDrain, caller wsagent.Agen
 	}
 	if ferr := drain.finish(); ferr != nil {
 		return release, ferr
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return release, errBoardReplaceTimeout
+	}
+	if errors.Is(err, context.Canceled) {
+		return release, errBoardReplaceCancelled
 	}
 	return release, nil
 }
