@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -137,13 +138,16 @@ func mailMetaStringList(meta map[string]any, field string) []string {
 // body_html: the sanitized body lives in its own column, and raw adapter
 // HTML must never be retained inside archived metadata (Decision 3).
 // references and is_unread are retained verbatim for thread grouping.
+// A caller-supplied inline_cids mirror is untrusted and stripped here;
+// the archive regenerates a trusted mirror from the actually imported
+// attachment refs when the envelope is written.
 func strippedMailMetaJSON(meta map[string]any) string {
 	if meta == nil {
 		return "{}"
 	}
 	clean := make(map[string]any, len(meta))
 	for k, v := range meta {
-		if k == "body_html" {
+		if k == "body_html" || k == "inline_cids" {
 			continue
 		}
 		clean[k] = v
@@ -760,22 +764,82 @@ func isHTTPURL(value string) bool {
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }
 
-// externalLinkURL returns the actual URL when external_link carries it as
-// a string (some adapters send the link itself instead of a boolean flag
-// plus a separate url field). Non-URL strings (e.g. "true") yield "".
-func externalLinkURL(obj map[string]any) string {
-	if v, ok := obj["external_link"].(string); ok && isHTTPURL(v) {
-		return strings.TrimSpace(v)
+// validHTTPURL reports whether value is an http(s) URL with a nonempty
+// hostname (rejecting e.g. "https://" and "https://:443").
+func validHTTPURL(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return false
+	}
+	for _, r := range trimmed {
+		if r <= ' ' || r == 0x7f {
+			return false
+		}
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return false
+	}
+	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
+	return u.Hostname() != ""
+}
+
+// externalExplicitURL is the first nonempty explicit target, in order:
+// url, external_url, then a string external_link carrying the link itself
+// (bool-like "true"/"false" strings are flags, not sources).
+func externalExplicitURL(obj map[string]any) string {
+	for _, field := range []string{"url", "external_url"} {
+		if trimmed := strings.TrimSpace(stringData(obj[field])); trimmed != "" {
+			return trimmed
+		}
+	}
+	if s, ok := obj["external_link"].(string); ok {
+		trimmed := strings.TrimSpace(s)
+		if trimmed != "" && !strings.EqualFold(trimmed, "true") && !strings.EqualFold(trimmed, "false") {
+			return trimmed
+		}
 	}
 	return ""
 }
 
+// resolvedExternalURL falls back to ext_ref only for a complete legacy entry
+// (ext_ref/filename/mime non-empty strings and size_bytes present), matching
+// the pre-existing full-legacy payload shape. Callers gate on validHTTPURL
+// where a valid target is required.
+func resolvedExternalURL(obj map[string]any) string {
+	if u := externalExplicitURL(obj); u != "" {
+		return u
+	}
+	if legacyAttachmentComplete(obj) {
+		return strings.TrimSpace(stringData(obj["ext_ref"]))
+	}
+	return ""
+}
+
+// externalLinkRelaxes reports whether external_link relaxes schema
+// validation: bool true, or a string carrying a valid HTTP(S) URL. The
+// string "true" never relaxes.
+func externalLinkRelaxes(obj map[string]any) bool {
+	switch v := obj["external_link"].(type) {
+	case bool:
+		return v
+	case string:
+		return validHTTPURL(v)
+	}
+	return false
+}
+
+// externalLinkOf is the archive-import routing flag (bool, or a nonempty
+// string other than "false"); it does not imply schema relaxation.
 func externalLinkOf(obj map[string]any) bool {
 	switch v := obj["external_link"].(type) {
 	case bool:
 		return v
 	case string:
-		return strings.TrimSpace(v) != ""
+		trimmed := strings.TrimSpace(v)
+		return trimmed != "" && !strings.EqualFold(trimmed, "false")
 	}
 	return false
 }
@@ -848,6 +912,10 @@ func (s *mailArchiveSink) importAttachments(ctx context.Context, pluginID string
 		if err != nil {
 			return nil, err
 		}
+		// Take content_id from the current object immediately (overriding
+		// any token a reused archived ref carried in); normalization and
+		// first-wins dedup happen once, at archive write.
+		ref.ContentID = stringData(obj["content_id"])
 		refs = append(refs, ref)
 	}
 	return refs, nil
@@ -865,13 +933,27 @@ func (s *mailArchiveSink) importAttachment(ctx context.Context, pluginID string,
 		// name the canonical archive blob by ext_ref alone.
 		declaredSHA = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(extRef, "mailarchive:")))
 	}
-	url := firstNonEmpty(stringData(obj["url"]), stringData(obj["external_url"]), externalLinkURL(obj))
-
 	// External large-file links: retained verbatim, never crawled/downloaded.
-	if externalLinkOf(obj) || url != "" || isHTTPURL(extRef) {
+	// A relaxing flag (bool true / valid-URL string) requires a valid resolved
+	// target. Unflagged entries keep the previous routing: any explicit
+	// url/external_url, a routing string flag, or an HTTP(S)-prefixed ext_ref
+	// imports as an external ref with the target verbatim (ext_ref fallback).
+	explicitURL := externalExplicitURL(obj)
+	if externalLinkRelaxes(obj) {
+		resolvedURL := resolvedExternalURL(obj)
+		if !validHTTPURL(resolvedURL) {
+			return wsmailarchive.AttachmentRef{}, fmt.Errorf("%w: attachment %q external_link requires a valid http(s) URL", ErrMailAttachmentUnavailable, filename)
+		}
 		return wsmailarchive.AttachmentRef{
 			Filename: filename, MIME: mime, SizeBytes: declaredSize,
-			ExtRef: extRef, URL: firstNonEmpty(url, extRef),
+			ExtRef: extRef, URL: resolvedURL,
+			ExternalLink: true, BlobID: blobID,
+		}, nil
+	}
+	if externalLinkOf(obj) || explicitURL != "" || isHTTPURL(extRef) {
+		return wsmailarchive.AttachmentRef{
+			Filename: filename, MIME: mime, SizeBytes: declaredSize,
+			ExtRef: extRef, URL: firstNonEmpty(explicitURL, extRef),
 			ExternalLink: true, BlobID: blobID,
 		}, nil
 	}

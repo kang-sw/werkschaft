@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { waitUntil } from '../../../internal/wstestutil/js/testwait.mjs';
+import { rasterInfo } from './mail-html-frame.ts';
 import { ApiError } from './api.ts';
 import type { ChatAPI } from './api.ts';
 import { detailPanel } from './detail-panel.ts';
@@ -11,21 +13,26 @@ import type { MailView as View } from './mail-view.ts';
 // Small DOM with connection, focus loss, scroll loss on detach and layout
 // boxes. Timers and observers report only when a test asks.
 type Handler = (event: Event) => void;
+type StyleLike = Record<string, string> & { setProperty(name: string, value: string): void; getPropertyValue(name: string): string };
+const makeStyle = (): StyleLike => { const values = new Map<string, string>(), style = {} as StyleLike; style.setProperty = (name, value) => { values.set(name, value); style[name] = value; }; style.getPropertyValue = name => values.get(name) || style[name] || ''; return style; };
 class Node {
-  children: Node[] = []; parent: Node | null = null; dataset: Record<string, string> = {}; attributes = new Map<string, string>(); style: Record<string, string> = {};
-  className = ''; text = ''; value = ''; title = ''; type = ''; href = ''; download = ''; target = ''; dateTime = ''; hidden = false; disabled = false; checked = false; indeterminate = false; open = false; tabIndex = -1; top = 0; box = { top: 0, bottom: 100, left: 0, right: 100 };
+  children: Node[] = []; parent: Node | null = null; dataset: Record<string, string> = {}; attributes = new Map<string, string>(); style: StyleLike = makeStyle();
+  className = ''; text = ''; value = ''; title = ''; type = ''; href = ''; download = ''; target = ''; dateTime = ''; hidden = false; disabled = false; checked = false; indeterminate = false; open = false; tabIndex = -1; top = 0; box = { top: 0, bottom: 100, left: 0, right: 100 }; content: Node | null = null; shadow: Node | null = null; markup = ''; srcdoc = ''; nodeType: number;
   onclick: ((event: object) => void) | null = null; onchange: (() => void) | null = null; onsubmit: ((event: object) => void) | null = null; revealed = 0; moves = 0;
   listeners = new Map<string, Handler[]>(); readonly tag: string;
   readonly classList = {
     add: (...names: string[]): void => { for (const name of names) this.classList.toggle(name, true); }, remove: (...names: string[]): void => { for (const name of names) this.classList.toggle(name, false); },
     toggle: (name: string, on: boolean): void => { const names = this.className.split(' ').filter(n => n && n !== name); if (on) names.push(name); this.className = names.join(' '); },
   };
-  constructor(tag: string, text = '') { this.tag = tag; this.text = text; }
+  constructor(tag: string, text = '') { this.tag = tag; this.text = text; this.nodeType = tag === '#text' ? 3 : 1; if (tag === 'template') this.content = new Node('#fragment'); }
   get isConnected(): boolean { let n: Node = this; while (n.parent) n = n.parent; return n === body; }
   get parentElement(): Node | null { return this.parent; }
   get firstElementChild(): Node | null { return this.children[0] || null; }
   get lastElementChild(): Node | null { return this.children.at(-1) || null; }
   get childElementCount(): number { return this.children.length; }
+  get localName(): string { return this.tag; }
+  get lastChild(): Node | null { return this.children.at(-1) || null; }
+  get previousSibling(): Node | null { return this.parent?.children[this.parent.children.indexOf(this) - 1] || null; }
   get nextElementSibling(): Node | null { return this.parent?.children[this.parent.children.indexOf(this) + 1] || null; }
   get textContent(): string { return this.text + this.children.map(n => n.textContent).join(''); }
   set textContent(text: string) { this.replaceChildren(); this.text = text; }
@@ -40,6 +47,23 @@ class Node {
   replaceChildren(...nodes: Node[]): void { for (const n of [...this.children]) n.detach(); this.text = ''; this.append(...nodes); }
   replaceWith(n: Node): void { const next = this.nextElementSibling, p = this.parent!; this.detach(); p.insertBefore(n, next === n ? null : next); }
   remove(): void { this.detach(); }
+  get innerHTML(): string { return this.markup; }
+  set innerHTML(value: string) {
+    this.markup = value;
+    if (this.tag !== 'template' || !this.content) return;
+    const root = this.content; root.replaceChildren(); const stack = [root];
+    const re = /<(\/?)([a-zA-Z0-9-]+)((?:\s+[\w-]+="[^"]*")*)\s*(\/)>|([^<]+)/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(value)) !== null) {
+      if (m[5] !== undefined) { if (m[5]) stack.at(-1)!.append(new Node('#text', m[5])); continue; }
+      const name = m[2]!.toLowerCase(), node = new Node(name);
+      for (const a of m[3]!.matchAll(/([\w-]+)="([^"]*)"/g)) node.setAttribute(a[1]!, a[2]!);
+      stack.at(-1)!.append(node);
+      if (m[1] === '/') { for (let i = stack.length - 1; i > 0; i--) if (stack[i]!.tag === name) { stack.length = i; break; } }
+      else if (m[4] !== '/' && name !== 'img' && name !== 'br') stack.push(node);
+    }
+  }
+  attachShadow(): Node { return (this.shadow ??= new Node('#shadow')); }
   setAttribute(k: string, v: string): void { this.attributes.set(k, v); }
   getAttribute(k: string): string | null { return this.attributes.get(k) ?? null; }
   removeAttribute(k: string): void { this.attributes.delete(k); }
@@ -416,4 +440,33 @@ test('a search hit opens its message even when its row was never loaded', async 
 test('a hit shown before the first load finished leaves a complete list', async () => {
   const f = fixture({ a: [mail('a1')], b: [mail('b1')] }); f.net.hold = '/mail/folders'; const view = await f.open(), found = view.reveal('inbox', 'b', 'b1'); f.net.hold = ''; for (const go of f.net.held.splice(0)) go(); await drain();
   assert.equal(await found, true); assert.deepEqual([...view.list.rows.keys()].sort(), ['a', 'b']); assert.equal(view.reader.body!.thread, 'b');
+});
+
+test('the mail reader resolves an escaped inline CID through its own archived blob', async t => {
+  const sha = 'a'.repeat(64), msgId = 'a1&injected=1';
+  const pngBytes = (() => { const b = new Uint8Array(24), v = new DataView(b.buffer); v.setUint32(0, 0x89504e47); v.setUint32(4, 0x0d0a1a0a); b.set([73, 72, 68, 82], 12); v.setUint32(16, 20); v.setUint32(20, 10); return b; })();
+  const urls: string[] = [], origFetch = globalThis.fetch, origBitmap = globalThis.createImageBitmap;
+  t.after(() => install({ fetch: origFetch, createImageBitmap: origBitmap }));
+  install({
+    fetch: async (url: string) => { urls.push(String(url)); return new Response(pngBytes, { headers: { 'content-type': 'image/png' } }); },
+    createImageBitmap: async (blob: Blob) => { const info = rasterInfo(new Uint8Array(await blob.arrayBuffer()))!; return { width: info.width, height: info.height, close: () => {} }; },
+  });
+  const message = mail(msgId, {
+    body_html_sanitized: '<p>Hi</p><img src="cid:logo%40example.com" alt="Logo">', blocked_images: [], has_attachments: true,
+    attachments: [{ ext_ref: '', filename: 'logo.png', mime: 'image/png', size_bytes: 24, sha256: sha.toUpperCase(), content_id: 'logo@example.com' }],
+  });
+  const f = fixture({ a: [message] }), view = await f.open();
+  assert.deepEqual(urls, [], 'nothing loads before the reader shows the message');
+  view.pick('a');
+  const frame = (): Node | undefined => node(view.host).all().find(n => n.dataset.message === msgId)?.querySelector('.em-html-frame') ?? undefined;
+  await waitUntil('reader cid blob request', () => urls.length === 1);
+  const parsed = new URL(String(urls[0]), 'http://t');
+  assert.equal(parsed.pathname, '/api/ext/chat/mail/archive/blobs/' + sha);
+  assert.deepEqual([...parsed.searchParams.entries()], [['plugin_id', 'p'], ['workspace_ext_id', 'w'], ['ext_msg_id', msgId]]);
+  assert(!String(urls[0]).includes('logo') && !String(urls[0]).includes('cid:'));
+  await waitUntil('reader cid placed', () => frame()?.srcdoc.includes('data:image/png;base64,') ?? false);
+  const doc = frame()!.srcdoc;
+  assert(doc.includes('<p>Hi</p>')); assert(!doc.includes('cid:logo')); assert(!doc.includes('/api/ext/chat/mail/archive/blobs/'));
+  assert.equal(frame()!.getAttribute('sandbox'), 'allow-popups allow-popups-to-escape-sandbox');
+  view.dispose();
 });

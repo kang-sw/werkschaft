@@ -472,13 +472,20 @@ type Daemon struct {
 	extSupervisor               *wsext.Supervisor
 	extChat                     *wschat.Service
 	extMailArchive              *wsmailarchive.Store
-	extMailArchiveErr           string
-	extMailArchiveOverride      string
-	extMailStreamErr            string
-	extMailBackfill             *wschat.MailBackfillRunner
-	extChatEvents               extChatEventBus
-	extChatNamesMu              sync.RWMutex
-	extChatNames                map[string]string
+	// extMailRemoteImageLookupIP and extMailRemoteImageDial are the
+	// per-daemon resolver/dial seam for the mail remote-image proxy. Nil
+	// selects the production resolver / guarded dialer. The dial seam
+	// receives only the guard-validated numeric IP:port, so a test dial may
+	// rewrite it to a local server after the guard judged the address.
+	extMailRemoteImageLookupIP func(ctx context.Context, host string) ([]net.IP, error)
+	extMailRemoteImageDial     func(ctx context.Context, network, address string) (net.Conn, error)
+	extMailArchiveErr          string
+	extMailArchiveOverride     string
+	extMailStreamErr           string
+	extMailBackfill            *wschat.MailBackfillRunner
+	extChatEvents              extChatEventBus
+	extChatNamesMu             sync.RWMutex
+	extChatNames               map[string]string
 
 	// auditRead, when set, replaces the audit store for the audit query
 	// routes (a test's fixture store).
