@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 64bdf36078e1ca13
 sage-review-design-reviewed: 64bdf36078e1ca13
+completed: 2026-12-23
 ---
 
 # wsdashboard and wsdevassets Steady-State Heap Floor Reduction and Revert Cache Cleanup
@@ -108,3 +109,26 @@ A forced-GC live `pprof` capture on the Office Windows daemon (`PID 22672`, comm
    - Split stop initiation from cleanupDone across platformWatchRoot and watchRootWith, including partial setup failure and debounce-loop completion. Initiation never waits under publication.mu; retirement/drained follows actual terminal cleanup. Update Windows watcher tests for nonblocking initiation and preserve all (6879) handle-lifetime, cap, and caller-budget obligations.
    - Capture snapshot, epoch, and retiring coherently under publication.mu. Status tests expect the two added fields and compare stable fields across POST/GET while allowing retiring to drain. Retain local-viewer and write gates and zero-dependency EMS rendering.
    - Remove the dashboardAssets value copy before adding tmplMu. templateFor falls back to eager a.tmpl for fixtures with empty source and existing parse-failure fallback; stream assetID with json.Marshal plus hash.Write, never json.Encoder's added newline. Key immutable locale-script caches by normalized locale and preserve ScriptBundles virtual replacements from (6878).
+
+### Result (7c7d3f443c) - 2026-12-23
+
+- Kept English startup validation and lazily compiled other supported languages under a mutex. Cached the exact locale scripts and fed the original JSON, template source and scripts into SHA-256 in order. Retained frame byte ranges for source inspection and released the nine assembly slices.
+- Registered all five live caches with the active-to-inactive publication hook. Each registered cache retains the last successful build globally. An immutable snapshot owns its own memo so outstanding requests keep their previously captured bytes. Revert fences stale completions and releases global references. A direct Clear also invalidates caller-held memos for subsequent loads.
+- Added epoch and retiring to the local status JSON and EMS HTML from one publication lock acquisition. Watcher stop initiates cancellation promptly. Terminal cleanup covers the debounce loop and native resources, including partial setup, and releases retirement capacity only after completion. Preserved the owner close budget, native invalidation and generated-module copy boundary.
+- Compatibility remains T0. No persisted data changed. Existing readers can ignore the additive diagnostics. The asset ID and served byte contracts are unchanged.
+
+Ran `env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT go test -v -run '^$' -bench '^BenchmarkDashboardAssetsHeap$' -benchtime=1x -count=1 ./internal/wsdashboard` from `agents-plugin-tool` on darwin/arm64 with identical source assets. Whole-process HeapAlloc in bytes after double GC was as follows.
+
+| Checkpoint | Baseline 68dfea23ce | Candidate 7c7d3f443c |
+| --- | ---: | ---: |
+| Start | 8,082,984 | 8,078,216 |
+| Embedded | 87,553,264 | 74,236,888 |
+| Five same-root live generations | 351,260,928 | 120,633,912 |
+| Reverted | 350,916,384 | 74,246,200 |
+
+Both runs recorded 2,885 live reads, zero additional warm reads and ID `68ef5baa4d1544a4` for embedded and live builds. The post-revert heap finished 9,312 bytes above embedded. The embedded increase over process start was 66,158,672 bytes. This run does not establish the speculative 10–15 MB figure or reproduce the Office Windows profile.
+
+- Passed `go vet ./...`, Windows amd64 `go build ./...` and `go vet ./...`, and Windows wsdevassets test compilation. Native Windows execution was unavailable on this Mac.
+- Passed `go test -race` for all wsdevassets and wsi18n tests and targeted wsdashboard (65) and wswhiteboard (14) tests, including locale parity, concurrent first use, full frame order, generation fences and status gates. Darwin skipped the native preserved-metadata case. All 33 wsdevassets tests passed in isolated Linux arm64 including that case.
+- Passed six heavy asset probes including 259 embedded assets and 260 live fragments, TestTestwaitRatchet, TestWindowsTestStaticGuards, TestFrontendSourceContract and related fixtures. Zero warnings.
+- Full independent large reviews for correctness, fit, tests and performance covered all 29 implementation files in `48bccb4f2d1ee21a699ad67e0865c12a28fc3eab..7c7d3f443cfb78d4f3a4b41d6b1e5f4dc3888e85`. All four receipts were clean. Fit noted three minor improvements for failure-path test goroutine cleanup, callback parameter naming and a duplicated template test helper.
