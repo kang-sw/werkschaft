@@ -29,6 +29,7 @@ class FakeLc {
     this.becomes = options.became ?? true;
     this.entries = options.recorded || [];
     this.floorValue = options.floor || Floor.ABSENT;
+    this.floorEvidenceValue = options.floorEvidence || null;
     this.reopenFails = new Set(options.reopenFails || []);
     this.events = [];
     this.launchFlags = [];
@@ -62,6 +63,7 @@ class FakeLc {
   became() { return this.becomes; }
   record(stage, d) { this.events.push(['record', stage.name, d.version]); }
   floor() { return this.floorValue; }
+  async floorWithEvidence() { return this.floorEvidenceValue || this.floorValue; }
   recorded() { return this.entries; }
   reopen(entry) {
     this.events.push(['reopen', entry.stage]);
@@ -282,10 +284,43 @@ test('broken (unreadable) floor admits no launch and no LKG fallback', async () 
   await assert.rejects(c.connectWith(lc, 'connect', opts), error => {
     assert.equal(error.diagnostics.floorBlocked, true);
     assert.equal(error.diagnostics.minorFloor, 'unreadable');
+    assert.equal(error.diagnostics.floorUnknown, true, 'unknowable provenance is classified, not a silent below-floor');
+    assert.equal(error.reason, c.FLOOR_UNKNOWN);
+    assert.equal(error.code, 'floor-unknown');
+    assert.match(error.reason, /Install a current Werkschaft release, then retry\./);
     return true;
   });
   assert.equal(has(lc, 'launch'), false);
   assert.equal(has(lc, 'launchKept'), false);
+});
+
+test('unknowable floor with a running daemon refuses forward guidance and launches nothing', async () => {
+  const running = daemon('0.50.0');
+  const lc = new FakeLc({ running, floor: Floor.UNREADABLE,
+    recorded: [{ stage: 'daemon-A', version: '0.56.0', binary_sha256: SHA, verified_at: 1 }] });
+  const result = await c.connectWith(lc, 'connect', opts);
+  assert.equal(result.daemon, running);
+  assert.equal(result.refusal, c.FLOOR_UNKNOWN);
+  assert.equal(result.refusalCode, 'floor-unknown');
+  assert.equal(has(lc, 'launch'), false);
+  assert.equal(has(lc, 'launchKept'), false);
+});
+
+test('trusted floor evidence upgrades an unreadable local floor on its merits (held fence still blocks)', async () => {
+  // Evidence establishes 0.50: the 0.50.1 candidate admits and launches.
+  const started = daemon('0.50.1-dev');
+  const upgraded = new FakeLc({ settles: [started], floor: Floor.UNREADABLE, floorEvidence: Floor.at(0, 50) });
+  const result = await c.connectWith(upgraded, 'connect', opts);
+  assert.equal(result.daemon, started);
+  assert.equal(has(upgraded, 'launch'), true);
+  // Evidence establishes a held 0.56 fence: the 0.50.1 candidate stays blocked.
+  const held = new FakeLc({ settles: [started], floor: Floor.UNREADABLE, floorEvidence: Floor.at(0, 56) });
+  await assert.rejects(c.connectWith(held, 'connect', opts), error => {
+    assert.equal(error.diagnostics.minorFloor, '0.56');
+    assert.equal(error.diagnostics.floorUnknown, undefined, 'a known held fence is below-floor, not floor-unknown');
+    return true;
+  });
+  assert.equal(has(held, 'launch'), false);
 });
 
 test('post-floor generic failure: same-minor LKG rolls back, below-floor-only forwards', async () => {

@@ -149,6 +149,39 @@ test('NativeLifecycle never spawns below the floor, including a floor committed 
   assert.equal(world.starts.length, 1);
 });
 
+test('NativeLifecycle floor gates: trusted evidence admits, a held fence blocks, floor_unknown never launches', async t => {
+  const world = new World(t), clock = autoClock();
+  const root = path.join(world.base, 'package');
+  fs.mkdirSync(root);
+  const binary = path.join(root, 'ws-mcp');
+  fs.writeFileSync(binary, 'fake starter');
+  world.onStart = () => ({ code: 0, stdout: JSON.stringify({ outcome: 'running' }) + '\n' });
+  const candidate055 = { root, binary, configManifests: [], version: [0, 55, 6], versionText: '0.55.6' };
+  const makeLc = inspect => new NativeLifecycle({ cache: world.cache, platform: 'darwin', env: {}, resourcesDir: world.base,
+    spawn: world.spawn, fetch: world.fetch, timers: clock.timers, now: clock.now,
+    python: async () => true, selectFn: () => candidate055, stages: { collect() {} }, log() {},
+    daemonRecover: { inspect } });
+  // Unreadable local floor + trusted evidence 0.55: candidate admits, spawn runs.
+  fs.writeFileSync(path.join(world.dashboard, 'daemon-minor-floor'), 'not-a-floor\n');
+  const admitted = await makeLc(async () => ({ ok: true, crossing: false, floor: '0.55' })).launchKept(candidate055);
+  assert.equal(admitted.spawned, true, 'evidence-established fence admits on its merits');
+  assert.equal(world.starts.length, 1);
+  // Held fence from evidence (0.56): candidate 0.55.6 stays blocked, no spawn.
+  const held = await makeLc(async () => ({ ok: true, crossing: false, floor: '0.56' })).launchKept(candidate055);
+  assert.equal(held.spawned, false);
+  assert.match(held.stderr.toString(), /below the daemon-minor floor \(0\.56\)/);
+  assert.equal(world.starts.length, 1, 'a held fence never spawns');
+  // Genuinely unknowable (floor_unknown, ok:false): never launches, never downgrades.
+  const unknown = await makeLc(async () => ({ ok: false, crossing: false, sub_reason: 'floor_unknown' })).launchKept(candidate055);
+  assert.equal(unknown.spawned, false);
+  assert.match(unknown.stderr.toString(), /below the daemon-minor floor \(unreadable\)/);
+  assert.equal(world.starts.length, 1, 'floor_unknown never spawns');
+  // A throwing inspect seam keeps the local unreadable verdict.
+  const threw = await makeLc(async () => { throw new Error('helper down'); }).launchKept(candidate055);
+  assert.equal(threw.spawned, false);
+  assert.equal(world.starts.length, 1);
+});
+
 test('NativeLifecycle.launch forwards a cutover owner proof only on a flagged start; launchKept never carries one', async t => {
   const world = new World(t), clock = autoClock();
   const root = path.join(world.base, 'package');

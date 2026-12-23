@@ -189,7 +189,7 @@ function setupWorld(t, options = {}) {
     events, onLocks: null, onDrain: null,
   };
   state.holders = () => [liveHolder('term1')].filter(holder => !state.stoppedHolders.has(holder.id));
-  const s = { fx, world, clock, paths, env, logs, prompts, notices, starts, state, cutoverAsks: 0 };
+  const s = { fx, world, clock, paths, env, logs, prompts, notices, starts, state, cutoverAsks: 0, forceRetries: [], recoverCalls: [] };
   wrapWorld(world, state, s);
   // Fake OS process seams for the direct stop: the recorded port is
   // owned by the world daemon while it runs, and the captured
@@ -220,8 +220,29 @@ function setupWorld(t, options = {}) {
       if (options.confirmRescue) return options.confirmRescue(prompt);
       return true;
     },
-    quitNow: async () => {},
-    cutoverNotice: async (type, title, message) => { notices.push([type, title, message]); },
+    confirmCutoverForceStop: async context => {
+      s.forceRetries.push(context);
+      return options.forceRetry ? options.forceRetry(context) : false;
+    },
+    daemonRecover: async (action, opts) => {
+      s.recoverCalls.push({ action, candidate: opts && opts.candidate ? (opts.candidate.versionText || null) : null });
+      if (options.daemonRecover) return options.daemonRecover(action, opts);
+      let floorText = null;
+      try { floorText = fs.readFileSync(path.join(world.dashboard, 'daemon-minor-floor'), 'utf8').trim(); } catch {}
+      if (floorText !== null && floorText !== '' && !/^\d+\.\d+$/.test(floorText)) {
+        return { ok: false, crossing: false, sub_reason: 'floor_unknown' };
+      }
+      if (action === 'inspect') {
+        return floorText && floorText !== '0.55'
+          ? { ok: true, crossing: false, floor: floorText, sub_reason: 'below_floor' }
+          : { ok: true, crossing: true, floor: '0.55' };
+      }
+      if (action === 'cutover') {
+        if (floorText && floorText !== '0.55') return { ok: false, crossing: false, sub_reason: 'below_floor', floor: floorText };
+        return { ok: false, crossing: true, sub_reason: 'termination_failed', survivors: [{ pid: 4242, image: 'ws-mcp.exe' }] };
+      }
+      return { ok: false, crossing: false, sub_reason: 'helper_failed' };
+    },
   });
   world.onStart = ctx => {
     const meta = JSON.parse(fs.readFileSync(path.join(ctx.env.WS_MCP_RUNTIME_DIR, `${BINARY}.metadata.json`), 'utf8'));
@@ -439,7 +460,8 @@ test('mixed/unknown 409 blockers no longer gate cutover; a floor committed durin
     await connectRunning(s, '0.55.12');
     const { answer } = await offerAndApply(s, '0.56.0');
     assert.equal(answer.ok, false);
-    assert.match(answer.error, /Nothing was stopped; retry the connection/);
+    assert.match(answer.error, /could not be stopped automatically/);
+    assert.equal(s.forceRetries.length, 0, 'below_floor from the helper never reaches the OS-refusal dialog');
     assert.equal(s.prompts.length, 0);
     assert.equal(s.state.lockReads, 0);
     assert.deepEqual(s.state.stopIds, []);
@@ -450,36 +472,37 @@ test('mixed/unknown 409 blockers no longer gate cutover; a floor committed durin
   }
 });
 
-test('direct stop drain: a 0.55 successor or a floor committed during the drain aborts without any flagged launch', async t => {
-  { // Replacement 0.55.9 successor after the drain: uncertain handoff, no flag.
+test('direct stop drain: a 0.55 successor delegates to the helper without flagging; a floor committed during the drain revalidates under the Go floor', async t => {
+  { // Replacement 0.55.9 successor after the drain: helper refuses (synthetic OS failure), abort without touching it.
     let s;
     s = setupWorld(t, { mode: 'rescueLegacy' });
     s.state.onDrain = () => { s.world.run({ version: '0.55.9' }); };
     await connectRunning(s, '0.55.12');
     const { runtime, answer } = await offerAndApply(s, '0.56.0');
     assert.equal(answer.ok, false);
-    assert.match(answer.error, /Another background service started while preparing the upgrade/);
+    assert.match(answer.error, /could not be stopped automatically/);
     assert.equal(s.state.lockReads, 0, 'no locks reads on the direct path');
     assert.equal(s.state.drains.length, 1);
     assert.deepEqual(s.starts.map(start => [start.version, start.flagged]),
       [['0.55.12', false], ['0.56.0', false]]);
     assert.equal(s.logs.some(line => line.startsWith('cutover direct flagged launch requested')), false);
+    assert.equal(s.forceRetries.length, 1, 'only the OS-refusal action dialog is offered');
+    assert.equal(s.forceRetries[0].subReason, 'termination_failed');
     assert.equal(fs.existsSync(runtime.dir), true);
   }
-  { // Floor committed during the drain: state changed after stop, no flag.
+  { // Floor committed during the drain, no successor: the flagged launch
+    // revalidates under the Go floor (candidate at the floor admits).
     let s;
     s = setupWorld(t, { mode: 'rescueLegacy' });
     s.state.onDrain = () => { fs.writeFileSync(s.floorFile, '0.56\n'); };
     await connectRunning(s, '0.55.12');
-    const { runtime, answer } = await offerAndApply(s, '0.56.0');
-    assert.equal(answer.ok, false);
-    assert.match(answer.error, /changed after stopping the background/);
+    const { answer } = await offerAndApply(s, '0.56.0');
+    assert.deepEqual(answer, { ok: true });
     assert.equal(s.state.lockReads, 0, 'no locks reads on the direct path');
     assert.equal(s.state.drains.length, 1);
     assert.deepEqual(s.starts.map(start => [start.version, start.flagged]),
-      [['0.55.12', false], ['0.56.0', false]]);
-    assert.equal(s.logs.some(line => line.startsWith('cutover direct flagged launch requested')), false);
-    assert.equal(fs.existsSync(runtime.dir), true);
+      [['0.55.12', false], ['0.56.0', false], ['0.56.0', true]]);
+    assert.equal(s.forceRetries.length, 0);
   }
 });
 
