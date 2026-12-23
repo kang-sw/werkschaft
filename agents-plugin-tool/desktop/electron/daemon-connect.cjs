@@ -307,7 +307,11 @@ async function connectWith(lc, intent, options = {}) {
     await lc.record(stage, settled);
   }
   const launched = stage ? stage.name : null;
-  const extra = { launched, attempted: true, candidate: selected, became, launch };
+  // Sanitized launch diagnostics ride the success result too (not only
+  // cutover refusals): a started candidate that remediated quarantine
+  // keeps its quarantine_path for the caller's diagnostics, re-sanitized
+  // here so direct fixture launches cannot smuggle raw fields through.
+  const extra = { launched, attempted: true, candidate: selected, became, launch, ...launchDiagnostics(launch) };
   let result, failure = null;
   if (settled && sameDaemon(settled, running)) result = refuse(settled, REPLACEMENT_FAILED, extra);
   else if (settled) {

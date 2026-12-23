@@ -1638,7 +1638,7 @@ test('cutover Yes (absence): a refused direct flagged launch escalates once and 
   assert.deepEqual(s.cutoverStarts, [['0.56.0', false], ['0.56.0', true], ['0.56.0', true]], 'no LKG relaunch is attempted');
   assert.equal(shutdownAll(s), 0);
   assert.deepEqual(calls.notices, [], 'no OK-only modal');
-  assert.equal(calls.forceRetry.length, 1, 'the only remaining prompt is the OS-refusal action dialog');
+  assert.deepEqual(calls.forceRetry, [], 'no OS-refusal dialog: a holders_active refusal is not a demonstrated OS-level termination failure');
   assertPendingKept(s, runtime);
 });
 
@@ -1979,7 +1979,7 @@ function script57(s, actions) {
   };
 }
 
-test('cutover dynamic minor: 0.56 -> 0.57 crosses through the same single-consent helper ladder', async t => {
+test('cutover dynamic minor: 0.56 -> 0.57 stops gracefully then launches flagged through the same single consent', async t => {
   const { calls, options } = cutoverCallbacks(true);
   const s = setup(t, { manager: options });
   s.stage('0.56.1');
@@ -1995,9 +1995,11 @@ test('cutover dynamic minor: 0.56 -> 0.57 crosses through the same single-consen
   assert.deepEqual(calls.notices, []);
   assert.deepEqual(calls.forceRetry, []);
   assert.deepEqual(s.cutoverStarts, [['0.57.0', false], ['0.57.0', true]]);
-  assert.ok(s.recoverState.calls.some(call => call.action === 'cutover' && call.candidate === '0.57.0'),
-    'the helper inspected/acted for the 0.57 candidate, never a hardcoded 0.56 pair');
-  assert.equal(shutdownAll(s), 0, 'the legacy 0.55-owner graceful step refuses a 0.56 predecessor before any POST; the helper owns the stop');
+  assert.ok(s.recoverState.calls.some(call => call.action === 'inspect' && call.candidate === '0.57.0'),
+    'the helper inspected for the 0.57 candidate, never a hardcoded 0.56 pair');
+  assert.equal(s.recoverState.calls.some(call => call.action === 'cutover'), false,
+    'the verified 0.56 predecessor stopped gracefully, so no helper force-stop was needed');
+  assert.equal(shutdownAll(s), 1, 'dynamic _cutoverFullStop sends the graceful POST /shutdown/all to the 0.56 predecessor before any force');
 });
 
 test('cutover dynamic winner: a late 0.57 winner during consent attaches with no kill and no helper cutover', async t => {
@@ -2015,6 +2017,165 @@ test('cutover dynamic winner: a late 0.57 winner during consent attaches with no
   assert.equal(shutdownAll(s), 0);
   assert.equal(s.recoverState.calls.some(call => call.action === 'cutover'), false, 'a same-or-newer winner is never force-stopped');
   assert.deepEqual(calls.forceRetry, []);
+});
+
+test('cutover fullStop dynamic: callerVersion decides the prior minor and the effective floor', async t => {
+  const s = setup(t);
+  const fakeDaemon = version => ({ version, calls: 0,
+    async fullStop() { this.calls++; return { kind: 'stopped' }; },
+    async shutdown() {},
+    async waitStopped() { return true; },
+    async successor() { return null; },
+    equals(other) { return other === this; } });
+  const lifecycleFor = (floor, daemon, floorWithEvidence = null) => ({
+    floor: async () => (typeof floor === 'function' ? floor() : floor),
+    ...(floorWithEvidence ? { floorWithEvidence } : {}),
+    discover: async () => daemon,
+  });
+  // 0.56 predecessor, floor at 0.56, caller 0.57: the graceful stop runs.
+  const prior = fakeDaemon('0.56.1');
+  const stopped = await s.manager.fullStop({
+    daemon: prior, lifecycle: lifecycleFor(lkg.Floor.at(0, 56), prior), callerVersion: '0.57.0' });
+  assert.equal(stopped.kind, 'stopped');
+  assert.equal(stopped.exited, true);
+  assert.equal(prior.calls, 1, 'graceful POST reached the 0.56 predecessor');
+  // A same-minor daemon is never the expected prior.
+  const same = fakeDaemon('0.57.0');
+  const refusedSame = await s.manager.fullStop({
+    daemon: same, lifecycle: lifecycleFor(lkg.Floor.ABSENT, same), callerVersion: '0.57.0' });
+  assert.equal(refusedSame.kind, 'changed');
+  assert.match(refusedSame.message, /not the expected previous version/);
+  assert.equal(same.calls, 0);
+  // Floor already at the caller: no fresh crossing, nothing stopped.
+  const prior2 = fakeDaemon('0.56.1');
+  const refusedFloor = await s.manager.fullStop({
+    daemon: prior2, lifecycle: lifecycleFor(lkg.Floor.at(0, 57), prior2), callerVersion: '0.57.0' });
+  assert.equal(refusedFloor.kind, 'changed');
+  assert.equal(prior2.calls, 0);
+  // An unreadable local floor upgrades only on trusted evidence.
+  const prior3 = fakeDaemon('0.56.1');
+  const upgraded = await s.manager.fullStop({ daemon: prior3, callerVersion: '0.57.0',
+    lifecycle: lifecycleFor(lkg.Floor.UNREADABLE, prior3, async () => lkg.Floor.at(0, 56)) });
+  assert.equal(upgraded.kind, 'stopped');
+  assert.equal(prior3.calls, 1);
+  const prior4 = fakeDaemon('0.56.1');
+  const unknown = await s.manager.fullStop({ daemon: prior4, callerVersion: '0.57.0',
+    lifecycle: lifecycleFor(lkg.Floor.UNREADABLE, prior4, async () => lkg.Floor.UNREADABLE) });
+  assert.equal(unknown.kind, 'changed');
+  assert.equal(prior4.calls, 0);
+});
+
+test('cutover force dialog: only termination_failed qualifies; other helper failures abort typed with no dialog', async t => {
+  for (const subReason of ['helper_failed', 'stage_failed', 'lock_unavailable', 'survivors_present']) {
+    const { calls, options } = cutoverCallbacks(true, true);
+    const s = await running055(t, options);
+    script56(s, ['cutover_holders_active', 'success']);
+    await offer56(s);
+    s.recoverState.handler = async action => (action === 'cutover'
+      ? { ok: false, crossing: true, sub_reason: subReason, survivors: [{ pid: 4242, image: 'ws-mcp.exe' }] }
+      : { ok: true, crossing: true });
+    s.world.shutdown = () => ({ status: 409, body: { remaining: [{ id: 'holder-a', pid: 4242, error: 'still running' }] } });
+    const answer = await s.manager.applyPending();
+    assert.equal(answer.ok, false, subReason);
+    assert.match(answer.error, /could not be stopped automatically/, subReason);
+    assert.deepEqual(calls.forceRetry, [], `${subReason}: no OS-refusal dialog`);
+    assert.deepEqual(starts56(s), [false], subReason);
+    assert.equal(s.manager.pinned().version, '0.55.1', subReason);
+    assert.equal(s.recoverState.calls.filter(call => call.action === 'cutover').length, 2,
+      `${subReason}: exactly the two bounded automatic attempts, no post-dialog third`);
+  }
+});
+
+test('cutover force dialog: a floor advanced during the prompt is never re-forced', async t => {
+  let s;
+  const { calls, options } = cutoverCallbacks(true, () => {
+    fs.writeFileSync(floorFile(s), '0.56\n');
+    return true;
+  });
+  s = await running055(t, options);
+  script56(s, ['cutover_holders_active', 'success']);
+  await offer56(s);
+  s.recoverState.handler = async action => (action === 'cutover'
+    ? { ok: false, crossing: true, sub_reason: 'termination_failed', survivors: [{ pid: 501, image: 'ws-mcp.exe' }] }
+    : { ok: true, crossing: true });
+  s.world.shutdown = () => ({ status: 409, body: { remaining: [{ id: 'holder-a', pid: 501, error: 'unknown holder' }] } });
+  const answer = await s.manager.applyPending();
+  assert.equal(answer.ok, false);
+  assert.equal(calls.forceRetry.length, 1, 'termination_failed qualifies for the dialog');
+  assert.equal(s.recoverState.calls.filter(call => call.action === 'cutover').length, 2,
+    'no post-dialog helper attempt after the floor advanced');
+  assert.deepEqual(starts56(s), [false], 'never launches flagged on stale consent');
+  assert.ok(s.logs.includes('cutover aborted (reason=state-changed-after-stop sub_reason=termination_failed)'));
+});
+
+test('cutover hung predecessor: confirmed crossing + unavailable start routes promptly to the helper on consent', async t => {
+  const { calls, options } = cutoverCallbacks(true);
+  const s = await running055(t, options);
+  await offer56(s);
+  const events = [];
+  s.cutoverStarts = [];
+  s.world.onStart = ctx => {
+    const meta = cutoverMeta(ctx);
+    s.cutoverStarts.push([meta.version, ctx.args.includes('--cutover-stop-holders')]);
+    if (meta.version === '0.56.0') {
+      if (ctx.args.includes('--cutover-stop-holders')) {
+        events.push('flagged-launch');
+        const result = s.world.startPackage(ctx);
+        return { ...result, stdout: JSON.stringify({ outcome: 'started', pid: s.world.daemon.pid, port: s.world.daemon.port, version: s.world.daemon.version }) + '\n' };
+      }
+      events.push('unflagged-launch');
+      return { code: 0, stdout: JSON.stringify({ outcome: 'unavailable', port: 0, pid: 0, version: '0.56.0', error: 'starter lock unavailable' }) + '\n' };
+    }
+    events.push('lkg-launch');
+    return { code: 1, stderr: 'LKG cannot start' };
+  };
+  s.recoverState.handler = async action => {
+    if (action === 'cutover') { events.push('helper-cutover'); s.world.stop(); return { ok: true, crossing: true }; }
+    return { ok: true, crossing: true };
+  };
+  // Hung predecessor: the endpoint record remains, health no longer answers.
+  s.world.daemon = null;
+  const answer = await s.manager.applyPending();
+  assert.deepEqual(answer, { ok: true });
+  assert.equal(s.manager.pinned().version, '0.56.0');
+  assert.equal(calls.confirm, 1, 'single consent');
+  assert.deepEqual(calls.forceRetry, []);
+  assert.deepEqual(starts56(s), [false, true]);
+  assert.ok(events.indexOf('helper-cutover') > events.indexOf('unflagged-launch'));
+  assert.ok(events.indexOf('helper-cutover') < events.indexOf('flagged-launch'),
+    'the helper runs before the flagged launch; no doomed flagged attempt first');
+  assert.equal(events.filter(event => event === 'flagged-launch').length, 1);
+});
+
+test('cutover hung predecessor: an unrelated launch failure never triggers consent or the helper', async t => {
+  const { calls, options } = cutoverCallbacks(true, true);
+  const s = await running055(t, options);
+  await offer56(s);
+  s.world.daemon = null;
+  s.recoverState.handler = async () => ({ ok: true, crossing: true });
+  s.manager.python = async () => false;
+  const answer = await s.manager.applyPending();
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /Python 3 is required/);
+  assert.equal(calls.confirm, 0, 'no consent prompt for an unrelated failure');
+  assert.deepEqual(calls.forceRetry, []);
+  assert.equal(s.recoverState.calls.some(call => call.action === 'cutover'), false,
+    'the helper never acts on an unrelated failure');
+});
+
+test('a started candidate quarantine_path reaches connect diagnostics without logging the path', async t => {
+  const s = setup(t);
+  s.world.onStart = ctx => {
+    const result = s.world.startPackage(ctx);
+    const daemon = s.world.daemon;
+    return { ...result, stdout: JSON.stringify({ outcome: 'started', pid: daemon.pid, port: daemon.port,
+      version: daemon.version, quarantine_path: '/state/quarantine/y', evil: 'SECRET' }) + '\n' };
+  };
+  const result = await s.manager.connect();
+  assert.equal(result.quarantine_path, '/state/quarantine/y');
+  assert.ok(s.logs.includes('daemon starter quarantine_path present'));
+  assert.equal(s.logs.join('\n').includes('/state/quarantine/y'), false, 'path text is never logged');
+  assert.equal(s.logs.join('\n').includes('SECRET'), false);
 });
 
 test('same-minor runtime update (0.56.0 -> 0.56.1) is ordinary replacement: no consent, no helper kill, no shutdown', async t => {

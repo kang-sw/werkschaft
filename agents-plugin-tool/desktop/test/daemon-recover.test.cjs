@@ -50,9 +50,22 @@ test('binary resolution accepts only the vetted candidate or the bundled package
     path.join('/res', 'daemon', 'ws-mcp'));
   // A foreign basename is never executed, on either platform shape.
   assert.equal(recover.resolveDaemonRecoverBinary({ candidateBinary: '/tmp/evil.exe', platform: 'darwin' }), null);
+  // The arbitrary candidateBinary bypass is gone: a bare path string is
+  // not vetting evidence, with or without a bundled fallback root.
   assert.equal(
     recover.resolveDaemonRecoverBinary({ candidateBinary: path.join('/stage', 'ws-mcp.exe'), platform: 'win32' }),
-    path.join('/stage', 'ws-mcp.exe'));
+    null);
+  assert.equal(
+    recover.resolveDaemonRecoverBinary({ candidateBinary: path.join('/stage', 'ws-mcp.exe'), resourcesDir: '/res', platform: 'win32' }),
+    path.join('/res', 'daemon', 'ws-mcp.exe'));
+  // Even beside a vetted candidate, candidateBinary cannot redirect the
+  // spawn away from the digest-bound candidate binary.
+  assert.equal(
+    recover.resolveDaemonRecoverBinary({ candidate: CANDIDATE, candidateBinary: '/tmp/ws-mcp', platform: 'darwin' }),
+    CANDIDATE.binary);
+  // Windows paths basename-normalize on any host platform.
+  const winCandidate = { binary: 'C:\\stage\\ws-mcp.exe', binarySha256: 'b'.repeat(64), versionText: '0.57.0' };
+  assert.equal(recover.resolveDaemonRecoverBinary({ candidate: winCandidate, platform: 'win32' }), winCandidate.binary);
   assert.equal(
     recover.resolveDaemonRecoverBinary({ resourcesDir: '/res', platform: 'win32' }),
     path.join('/res', 'daemon', 'ws-mcp.exe'));
@@ -98,6 +111,8 @@ test('cutover success sanitizes hostile diagnostics to the closed set', async ()
         { pid: -1, image: 'ws-mcp.exe' },
         { pid: 7, image: 'has spaces.exe' },
         { pid: 8, image: '/usr/bin/ws-mcp' },
+        { pid: 9, image: 'C:\\Users\\x\\ws-mcp.exe' },
+        { pid: 10, image: 'C:/Users/x/ws-mcp' },
       ],
       quarantine_path: '/state/quarantine/2026-01-01T00:00:00Z',
       extra: 'SECRET',
@@ -108,7 +123,8 @@ test('cutover success sanitizes hostile diagnostics to the closed set', async ()
   });
   assert.deepEqual(result, {
     ok: true, crossing: true,
-    survivors: [{ pid: 4242, image: 'ws-mcp.exe' }, { pid: 8, image: 'ws-mcp' }],
+    survivors: [{ pid: 4242, image: 'ws-mcp.exe' }, { pid: 8, image: 'ws-mcp' },
+      { pid: 9, image: 'ws-mcp.exe' }, { pid: 10, image: 'ws-mcp' }],
     quarantine_path: '/state/quarantine/2026-01-01T00:00:00Z',
   });
   assert.deepEqual(calls[0].args, ['daemon-recover', '--action=cutover']);
@@ -177,6 +193,8 @@ test('forceQuitAll runs full-quit and returns only the contracted subset', async
     ok: false, sub_reason: 'termination_failed', survivors: [{ pid: 99, image: 'ws-mcp.exe' }],
   });
   assert.deepEqual(calls[0].args, ['daemon-recover', '--action=full-quit']);
+  // candidateBinary was ignored: the bundled binary under resources ran.
+  assert.equal(calls[0].binary, path.join('/res', 'daemon', 'ws-mcp.exe'));
 });
 
 test('RuntimeManager.forceQuitAll uses the injected seam and never the production spawn', async () => {
@@ -226,4 +244,38 @@ test('starter carries sanitized cutover diagnostics on an unavailable outcome on
   assert.deepEqual(result.survivors, [{ pid: 12, image: 'ws-mcp.exe' }]);
   assert.equal(result.quarantine_path, '/state/quarantine/x');
   assert.equal(result.evil, undefined);
+});
+
+test('starter preserves a sanitized quarantine_path on a started outcome', async () => {
+  const run = async line => {
+    const child = new EventEmitter();
+    child.pid = 4242;
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = new PassThrough();
+    child.kill = () => {};
+    child.unref = () => {};
+    const pending = starter.runStarter({
+      spawn: () => child, binary: 'ws-mcp', args: [], cwd: '.', env: {},
+      timers: { setTimeout, clearTimeout }, timeoutMs: 5000,
+      emptyLaunch: launch.emptyLaunch, tailCollector: launch.tailCollector,
+    });
+    child.stdout.write(line + '\n');
+    return pending;
+  };
+  const started = await run(JSON.stringify({
+    outcome: 'started', pid: 4242, port: 4200, version: '0.56.0',
+    quarantine_path: '/state/quarantine/y', sub_reason: 'bogus SECRET', evil: 'SECRET',
+  }));
+  assert.equal(started.started, true);
+  assert.equal(started.starterEvidence.quarantine_path, '/state/quarantine/y');
+  assert.equal(started.quarantine_path, '/state/quarantine/y');
+  assert.equal(started.sub_reason, undefined, 'hostile success diagnostics drop');
+  assert.equal(JSON.stringify(started).includes('SECRET'), false);
+  // An invalid quarantine source (non-string / control-bearing) drops.
+  const invalid = await run(JSON.stringify({
+    outcome: 'started', pid: 4242, port: 4200, version: '0.56.0', quarantine_path: 42,
+  }));
+  assert.equal(invalid.starterEvidence.quarantine_path, undefined);
+  assert.equal(invalid.quarantine_path, undefined);
 });

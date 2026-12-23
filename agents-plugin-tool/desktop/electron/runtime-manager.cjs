@@ -163,6 +163,25 @@ function floorBelowCutover(floor) {
   return major < 0 || (major === 0 && minor < CUTOVER_MINOR);
 }
 
+// Dynamic minor crossing helpers: the caller (candidate) core decides,
+// never a hardcoded pair. `floor` is the effective minor floor (absent,
+// at [major, minor], or unreadable); a crossing is fresh only when the
+// floor admits the caller and the expected daemon is a prior minor.
+function floorBelowMinor(floor, core) {
+  if (!core || !floor || floor.kind === 'unreadable') return false;
+  if (floor.kind === 'absent') return true;
+  if (floor.kind !== 'at' || !Array.isArray(floor.at)) return false;
+  const [major, minor] = floor.at;
+  return Number.isSafeInteger(major) && Number.isSafeInteger(minor) &&
+    (major < core[0] || (major === core[0] && minor < core[1]));
+}
+
+function versionBelowMinor(version, core) {
+  const actual = versionCore(version);
+  if (!actual || !core) return false;
+  return actual[0] < core[0] || (actual[0] === core[0] && actual[1] < core[1]);
+}
+
 const floorUnreadable = floor => !floor || (floor.kind !== 'absent' && floor.kind !== 'at');
 
 function atLeastCutover(version) {
@@ -392,7 +411,7 @@ class RuntimeManager extends EventEmitter {
           : typeof injected.run === 'function' ? await injected.run(action, opts)
           : null;
         const result = sanitizeResult(raw);
-        this.log(`daemon-recover action=${action} ok=${result.ok} sub_reason=${result.sub_reason || ''}`);
+        this.log(`daemon-recover action=${action} ok=${result.ok} sub_reason=${result.sub_reason || ''}${result.quarantine_path ? ' quarantine=present' : ''}`);
         return result;
       }
       let resolved = cache;
@@ -510,10 +529,13 @@ class RuntimeManager extends EventEmitter {
     // Hung-predecessor preflight: a prior daemon wedged on the starter
     // lock may never produce a typed refusal. Only when discovery
     // finds no healthy daemon but a prior endpoint record exists do we
-    // consult the read-only helper inspect; a proven crossing enters
-    // the same single-consent flow below. No endpoint / no crossing /
-    // any unrelated failure changes nothing — ordinary startup errors
-    // never become force-stop triggers.
+    // consult the read-only helper inspect; a proven crossing marks a
+    // *candidate* hung predecessor. It qualifies for the consent flow
+    // only together with an unavailable start (a typed launch failure
+    // from the unflagged attempt below) — never on a generic catch, so
+    // unrelated failures (python missing, staging, selection) can
+    // never become force-stop triggers. No endpoint / no crossing /
+    // any other failure changes nothing.
     const firstEntry = await (async () => {
       let hung = null;
       try {
@@ -522,8 +544,16 @@ class RuntimeManager extends EventEmitter {
         const discovered = await probeLc.discover().catch(() => null);
         if (!discovered && probeLc.dashboard &&
             fs.existsSync(path.join(probeLc.dashboard, 'endpoint.json'))) {
+          // The helper must run the binary whose version decides the
+          // crossing: the explicitly-threaded candidate when there is
+          // one, otherwise this lifecycle's own selection (staged
+          // runtime or bundled) — never a hardcoded bundled fallback.
+          let probeCandidate = options.candidate || null;
+          if (!probeCandidate) {
+            try { probeCandidate = (await probeLc.select()) || null; } catch {}
+          }
           const insp = await this._runDaemonRecover('inspect', {
-            candidate: options.candidate || null, cache: probeLc.cache,
+            candidate: probeCandidate, cache: probeLc.cache,
           });
           if (insp.crossing) hung = insp;
         }
@@ -531,14 +561,24 @@ class RuntimeManager extends EventEmitter {
       try {
         return { entry: await raw({ ...options }, false), hung };
       } catch (error) {
-        if (hung && error && typeof error === 'object') return { entry: { lc, error }, hung };
+        // Confirmed hung predecessor + unavailable start qualifies:
+        // only a typed ConnectionError from the launch/fallback path
+        // (launch-failed / unhealthy / connect-failed) counts as the
+        // unavailable start. Every other throw keeps its ordinary
+        // startup-failure surface and never enters this flow.
+        const unavailableStart = error instanceof ConnectionError &&
+          (error.code === 'launch-failed' || error.code === 'unhealthy' ||
+            error.code === 'connect-failed');
+        if (hung && unavailableStart && error && typeof error === 'object') {
+          return { entry: { lc, error }, hung };
+        }
         throw error;
       }
     })();
     const first = firstEntry.entry;
     const firstCutover = cutoverOf(first) || (firstEntry.hung && first.error ? {
       code: 'cutover-holders-active', alive: false, result: null, error: first.error,
-      lc: first.lc, candidate: first.error.candidate || activeCandidate,
+      lc: first.lc, candidate: first.error.candidate || activeCandidate, hung: true,
     } : null);
     if (!firstCutover) return finish(first.result, first.lc);
     activeCandidate = firstCutover.candidate || activeCandidate;
@@ -563,6 +603,12 @@ class RuntimeManager extends EventEmitter {
       if (cmp !== null) return cmp >= 0;
       return atLeastCutover(daemon && daemon.version) && !isCutoverOwner(daemon && daemon.version);
     };
+    // Prior-minor predicate for the decline paths: dynamic against the
+    // candidate core when known, legacy 0.55.x owner otherwise.
+    const isPriorDaemon = version =>
+      candidateCore ? versionBelowMinor(version, candidateCore) : isCutoverOwner(version);
+    const floorBelowCandidate = floor =>
+      candidateCore ? floorBelowMinor(floor, candidateCore) : floorBelowCutover(floor);
     const withDiag = (target, source) => ({ ...target, ...sanitizeDiagnostics(source || {}) });
     const recover = action => this._runDaemonRecover(action, {
       candidate: activeCandidate, cache: (lc && lc.cache) || null,
@@ -584,7 +630,7 @@ class RuntimeManager extends EventEmitter {
         withDiag({ candidate: activeCandidate, attempted: true }, preflight));
     }
     const floorBelowDynamic = state => {
-      if (state && state.floorBelow) return true;
+      if (state && floorBelowCandidate(state.floor)) return true;
       const floorCore = preflight && preflight.floor ? lkg.Floor.parse(preflight.floor) : null;
       return !!(candidateCore && floorCore &&
         (floorCore[0] < candidateCore[0] || (floorCore[0] === candidateCore[0] && floorCore[1] < candidateCore[1])));
@@ -656,9 +702,14 @@ class RuntimeManager extends EventEmitter {
 
     // Post-consent automatic escalation: the vetted helper re-proves
     // the dynamic crossing under the launcher lock and force-stops to
-    // verified zero survivors; bounded retries, then the single OS
-    // refusal dialog (Force-Stop All ws-mcp and Retry / Cancel). Only a
-    // verified-zero helper result reaches the flagged launch.
+    // verified zero survivors; bounded retries (two automatic helper
+    // attempts, then at most one post-dialog attempt), then the single
+    // OS refusal dialog (Force-Stop All ws-mcp and Retry / Cancel).
+    // Only a verified-zero helper result reaches the flagged launch.
+    // The OS dialog is reserved for a demonstrated OS-level failure
+    // (`termination_failed`, the helper's own verified-survivors
+    // refusal): arbitrary helper/stage/lock failures keep the ordinary
+    // typed-failure surface (a forward retry) and never re-force.
     const escalateAndLaunch = async (cutoverOwnerProof = null) => {
       let last = null;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -684,7 +735,19 @@ class RuntimeManager extends EventEmitter {
             { lc, aliveResult: firstCutover.result, reason: 'holders-still-active', diagnostics: last });
         }
       }
-      if (await askForceRetry(last)) {
+      if (last && last.sub_reason === 'termination_failed' && await askForceRetry(last)) {
+        // The floor may have advanced (or a same/newer winner arrived)
+        // while the dialog was up: never re-force on stale consent.
+        // Re-read fresh state and require the crossing to still hold
+        // before the one bounded post-dialog helper attempt.
+        const fresh = await this._cutoverState(lc);
+        if (fresh.current && isSameOrNewerDaemon(fresh.current)) {
+          return attachCurrent(fresh.current, lc);
+        }
+        if (!floorBelowCandidate(fresh.floor)) {
+          return abortCutover(this.t('cutover.abort.stateChangedBeforeStop'),
+            { lc, reason: 'state-changed-after-stop', diagnostics: last });
+        }
         const again = await recover('cutover');
         if (again.ok) {
           const launched = await launchFlaggedOnce(cutoverOwnerProof);
@@ -737,10 +800,10 @@ class RuntimeManager extends EventEmitter {
           this.log('cutover owner revalidated (same=true)');
           return finish({ ...firstCutover.result, daemon: state.current }, lc);
         }
-        if (state.current && atLeastCutover(state.current.version) && !isCutoverOwner(state.current.version)) {
+        if (state.current && isSameOrNewerDaemon(state.current)) {
           return attachCurrent(state.current, lc);
         }
-        if (state.current && isCutoverOwner(state.current.version)) {
+        if (state.current && isPriorDaemon(state.current.version)) {
           return finish({ ...firstCutover.result, daemon: state.current, cutoverDeclined: true }, lc);
         }
         // Original gone: fall through to the eligible LKG fallback below.
@@ -755,10 +818,10 @@ class RuntimeManager extends EventEmitter {
       // A background that appeared while the LKG launch failed is still a
       // safe place to stay when declining; it is never stopped here.
       const settledState = await this._cutoverState(lc);
-      if (settledState.current && atLeastCutover(settledState.current.version) && !isCutoverOwner(settledState.current.version)) {
+      if (settledState.current && isSameOrNewerDaemon(settledState.current)) {
         return attachCurrent(settledState.current, lc);
       }
-      if (settledState.current && isCutoverOwner(settledState.current.version)) {
+      if (settledState.current && isPriorDaemon(settledState.current.version)) {
         return finish({ daemon: settledState.current,
           refusal: firstCutover.result ? firstCutover.result.refusal : null,
           refusalCode: firstCutover.result ? firstCutover.code : null, fallback: null,
@@ -792,6 +855,12 @@ class RuntimeManager extends EventEmitter {
       this.log('cutover owner revalidated (same=true)');
     } else {
       if (afterConsent.current) return escalateAndLaunch(null);
+      // Hung predecessor with no active response: it still holds the
+      // starter lock, so a direct flagged launch would be doomed like
+      // the unflagged one. Route promptly to the vetted helper (which
+      // re-proves under the lock, force-stops to verified zero, and
+      // only then launches flagged) on this one consent.
+      if (firstCutover.hung) return escalateAndLaunch(null);
       // No active daemon (force-crashed/stopped predecessor): the one
       // consent already given is the whole gate — launch the staged
       // candidate flagged exactly once, with no LKG-reopen prerequisite
@@ -961,9 +1030,11 @@ class RuntimeManager extends EventEmitter {
   // endpoint.rs full_stop + wait_stopped + successor, with close.rs's report.
   // -> { kind, remaining?, remainingItems?, failureCategory?, exited, successor: { version } | null, message }
   // Ordinary Full Quit (no argument) stops the pinned daemon. Cutover
-  // passes { daemon, lifecycle } explicitly: only that verified 0.55.x
-  // owner may be stopped, after rechecking floor and endpoint identity.
-  // No shared mutable context routes ordinary callers into cutover mode.
+  // passes { daemon, lifecycle } explicitly: only that verified prior-
+  // minor owner (dynamic against callerVersion, legacy 0.55.x when
+  // version-less) may be stopped, after rechecking floor and endpoint
+  // identity. No shared mutable context routes ordinary callers into
+  // cutover mode.
   async fullStop(options = null) {
     this.log('full-stop requested');
     const optionKeys = options && typeof options === 'object' && !Array.isArray(options) ? Object.keys(options) : [];
@@ -1173,13 +1244,15 @@ class RuntimeManager extends EventEmitter {
     return result;
   }
 
-  // One-step direct stop of the verified 0.55.x owner for cutover (no
-  // remote-lock rescue modal or snapshot dance on this path — that
+  // One-step direct stop of the verified prior-minor owner for cutover
+  // (no remote-lock rescue modal or snapshot dance on this path — that
   // second consent exists only for ordinary Full Quit): floor and
   // endpoint identity are rechecked before capture and again inside
   // the sequence before every later destructive step, the owner proof
   // is captured from authenticated health first (bound to OS listener
-  // ownership and the process image hash), then /shutdown/all
+  // ownership and the process image hash; the strict legacy 0.55.x
+  // proof grammar stays optional — a newer prior minor simply carries
+  // no proof and relies on the graceful steps), then /shutdown/all
   // best-effort, /shutdown upgrade fallback, bounded exit waits
   // (endpoint wait plus positive OS death verification in direct
   // cutover only — a stale endpoint record cannot resurrect a killed
@@ -1189,16 +1262,42 @@ class RuntimeManager extends EventEmitter {
   // stall reproof above) run in cutover-process.cjs. Returns the
   // standard full-stop outcome shape plus cutoverOwnerProof on a
   // verified stop.
+  //
+  // Crossing proof is dynamic against `callerVersion` when supplied:
+  // the expected daemon must be a prior minor of the caller and the
+  // effective floor (local read, upgraded only by trusted helper
+  // evidence via floorWithEvidence when unreadable) must still admit
+  // the caller — re-read fresh at every gate, so no force ever runs
+  // without a freshly confirmed crossing (e.g. graceful 0.56 -> 0.57
+  // instead of skipping straight to the helper). A version-less call
+  // keeps the legacy isolated contract exactly: floor below 0.56 and
+  // a 0.55.x owner.
   async _cutoverFullStop(expectedDaemon, lc, callerVersion = null) {
-    const verify = async () => {
+    const callerCore = typeof callerVersion === 'string' ? versionCore(callerVersion) : null;
+    const readEffectiveFloor = async () => {
       let floor;
       try { floor = await lc.floor(); } catch { floor = lkg.Floor.UNREADABLE; }
-      if (!floorBelowCutover(floor)) return { ok: false };
+      if ((!floor || floor.kind === 'unreadable') && lc &&
+          typeof lc.floorWithEvidence === 'function') {
+        try {
+          const evidence = await lc.floorWithEvidence(callerVersion);
+          if (evidence && evidence.kind !== 'unreadable') floor = evidence;
+        } catch {}
+      }
+      return floor || lkg.Floor.UNREADABLE;
+    };
+    const floorAdmitsCaller = floor => callerCore
+      ? floorBelowMinor(floor, callerCore) : floorBelowCutover(floor);
+    const isExpectedPrior = version => callerCore
+      ? versionBelowMinor(version, callerCore) : isCutoverOwner(version);
+    const verify = async () => {
+      const floor = await readEffectiveFloor();
+      if (!floorAdmitsCaller(floor)) return { ok: false };
       let daemon = null;
       try { daemon = await lc.discover(); } catch { return { ok: false }; }
       if (!daemon) return { ok: false, missing: true };
       if (!sameDaemon(daemon, expectedDaemon)) return { ok: false };
-      if (!isCutoverOwner(daemon.version)) return { ok: false, notOwner: true };
+      if (!isExpectedPrior(daemon.version)) return { ok: false, notOwner: true };
       return { ok: true, daemon };
     };
     const fail = verified => {
@@ -1232,17 +1331,17 @@ class RuntimeManager extends EventEmitter {
       // Stall reproof for the PID-termination gate: fresh health may
       // be unavailable exactly when graceful stop has stalled, which
       // must not by itself disable the verified termination — but
-      // only the floor still below the cutover plus the endpoint
-      // record still naming the expected owner (compared privately
-      // inside the Daemon; the token never leaves daemon-endpoint)
-      // may substitute, and the direct sequence re-proves the OS
+      // only the effective floor still below the caller (dynamic) or
+      // the cutover (legacy version-less) plus the endpoint record
+      // still naming the expected owner (compared privately inside
+      // the Daemon; the token never leaves daemon-endpoint) may
+      // substitute, and the direct sequence re-proves the OS
       // process instance and listener ownership on top of this,
       // again before any escalation retry. An endpoint owner change
       // or a committed/unreadable floor fails closed.
       reproveOwner: async () => {
-        let floor;
-        try { floor = await lc.floor(); } catch { floor = lkg.Floor.UNREADABLE; }
-        if (!floorBelowCutover(floor)) return false;
+        const floor = await readEffectiveFloor();
+        if (!floorAdmitsCaller(floor)) return false;
         try {
           return typeof expectedDaemon.endpointUnchanged === 'function' &&
             expectedDaemon.endpointUnchanged() === true;

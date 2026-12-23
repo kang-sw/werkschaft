@@ -35,6 +35,15 @@ const MAX_SURVIVORS = 20;
 
 const expectedBinaryName = platform => (platform === 'win32' ? 'ws-mcp.exe' : 'ws-mcp');
 
+// Basename across both separator styles, on every host platform: a
+// Windows survivor image (`C:\\…\\ws-mcp.exe`) must sanitize to
+// `ws-mcp.exe` even when this code runs on POSIX (and vice versa).
+function crossPlatformBasename(value) {
+  if (typeof value !== 'string' || !value) return '';
+  const parts = value.split(/[\\/]+/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : '';
+}
+
 function sanitizeSubReason(value) {
   return typeof value === 'string' && SUB_REASONS.has(value) ? value : undefined;
 }
@@ -49,7 +58,7 @@ function sanitizeSurvivors(value) {
   for (const row of value.slice(0, MAX_SURVIVORS)) {
     if (!row || typeof row !== 'object') continue;
     const pid = row.pid;
-    const image = typeof row.image === 'string' ? path.basename(row.image) : '';
+    const image = typeof row.image === 'string' ? crossPlatformBasename(row.image) : '';
     if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0xffffffff) continue;
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(image)) continue;
     out.push({ pid, image });
@@ -104,14 +113,18 @@ function candidateVersionText(candidate) {
 // (basename-scoped, carrying its recorded digest and declared version) or
 // the bundled package binary under resources/daemon. Anything else is
 // refused before spawn; stage/publish validation happened upstream.
+// `candidateBinary` is accepted for call-shape compatibility but NEVER
+// honored on its own: an arbitrary path string is not vetting evidence,
+// and pairing it with a vetted candidate's digest would execute bytes
+// the digest never named. The vetted candidate's own binary path (for a
+// staged runtime) or the bundled binary (resources/daemon) always wins.
 function resolveDaemonRecoverBinary({ candidate = null, candidateBinary = null,
   resourcesDir = null, development = null, platform = process.platform } = {}) {
+  void candidateBinary;
   const expected = expectedBinaryName(platform);
   const vetted = candidate && typeof candidate === 'object' && !Array.isArray(candidate);
-  const bin = typeof candidateBinary === 'string' && candidateBinary ? candidateBinary
-    : (vetted ? candidate.binary : null);
-  if (typeof bin === 'string' && bin && path.basename(bin) === expected) {
-    if (!vetted) return bin;
+  const bin = vetted ? candidate.binary : null;
+  if (typeof bin === 'string' && bin && crossPlatformBasename(bin) === expected) {
     if (/^[0-9a-fA-F]{64}$/.test(candidate.binarySha256 || '') && candidateVersionText(candidate)) return bin;
   }
   const root = development || (resourcesDir ? path.join(resourcesDir, 'daemon') : null);
@@ -168,7 +181,10 @@ function runDaemonRecoverAction({ action, candidate = null, candidateBinary = nu
       settled = true;
       clock.clearTimeout(timer);
       say(`daemon-recover action=${action} ok=${result.ok === true} sub_reason=${result.sub_reason || ''}` +
-        (result.survivors ? ` survivors=${result.survivors.length}` : ''));
+        (result.survivors ? ` survivors=${result.survivors.length}` : '') +
+        // Sanitized logging only: presence of a quarantine path, never
+        // the path text itself (it can name secret-bearing locations).
+        (result.quarantine_path ? ' quarantine=present' : ''));
       resolve(result);
     };
     const timer = clock.setTimeout(() => {
@@ -236,7 +252,7 @@ function createDaemonRecover(options = {}) {
 
 module.exports = {
   ACTIONS, SUB_REASONS, INSPECT_TIMEOUT_MS, ACTION_TIMEOUT_MS, MAX_TIMEOUT_MS,
-  expectedBinaryName, sanitizeSubReason, sanitizeFloor, sanitizeSurvivors,
+  expectedBinaryName, crossPlatformBasename, sanitizeSubReason, sanitizeFloor, sanitizeSurvivors,
   sanitizeQuarantinePath, sanitizeDiagnostics, sanitizeResult,
   resolveDaemonRecoverBinary, runDaemonRecoverAction, createDaemonRecover,
 };

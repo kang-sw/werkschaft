@@ -112,6 +112,19 @@ test('no daemon: stage, plain start, record the verified stage', async () => {
     ['record', 'daemon-New001', '0.50.1-dev'], ['collect', 'daemon-New001', '0.50.1-dev']]);
 });
 
+test('a started launch preserves its sanitized quarantine_path on the connect result', async () => {
+  const started = daemon('0.50.1-dev');
+  const launch = { spawned: true, started: true, exitCode: 0, stderr: Buffer.alloc(0),
+    quarantine_path: '/state/quarantine/y', evil: 'SECRET' };
+  const result = await c.connectWith(new FakeLc({ settles: [started], launch }), 'connect', opts);
+  assert.equal(result.quarantine_path, '/state/quarantine/y');
+  assert.equal(result.evil, undefined, 'hostile launch fields never ride the result');
+  const hostile = { ...launch, quarantine_path: ' /state/quarantine/z\nSECRET' };
+  const dropped = await c.connectWith(
+    new FakeLc({ settles: [daemon('0.50.1-dev')], launch: hostile }), 'connect', opts);
+  assert.equal(dropped.quarantine_path, undefined, 'an invalid quarantine source drops');
+});
+
 test('an older daemon is replaced on connect with its identity', async () => {
   const old = daemon('0.49.0');
   const fresh = daemon('0.50.1');

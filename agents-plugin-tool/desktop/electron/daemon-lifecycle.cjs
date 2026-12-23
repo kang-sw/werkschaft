@@ -64,6 +64,16 @@ class NativeLifecycle {
     if (typeof this.onProgress === 'function') this.onProgress(null);
   }
 
+  // A started daemon that remediated quarantine reports a sanitized
+  // quarantine_path on its launch result. Log presence only — never the
+  // path text, which can name secret-bearing locations.
+  _noteQuarantine(launch) {
+    if (launch && typeof launch.quarantine_path === 'string' && launch.quarantine_path &&
+        typeof this.log === 'function') {
+      this.log('daemon starter quarantine_path present');
+    }
+  }
+
   // The candidate's [major, minor, patch] core from its package shapes
   // (version array, versionText, metadata version, or version string).
   _candidateCore(candidate) {
@@ -151,6 +161,7 @@ class NativeLifecycle {
         spawn: this.spawn, timers: this.timers, now: this.now, onSpawned: () => staged.keep(), onProgress: this.onProgress, log: this.log,
       });
     } catch { launch = emptyLaunch(); }
+    this._noteQuarantine(launch);
     if (!staged.kept) staged.discard();
     else this.lastLaunched = staged.candidate;
     if (!launch.started) this._clearProgress();
@@ -206,6 +217,7 @@ class NativeLifecycle {
         spawn: this.spawn, timers: this.timers, now: this.now, onProgress: this.onProgress, log: this.log,
       });
     } catch { launch = emptyLaunch(); }
+    this._noteQuarantine(launch);
     if (launch.spawned) this.lastLaunched = candidate;
     if (!launch.started) this._clearProgress();
     return launch;
