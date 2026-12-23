@@ -446,6 +446,85 @@ func TestIndexRegistrationOwnedLivePassUsesRawRAM(t *testing.T) {
 	}
 }
 
+// An owned FULL point read (RefreshSession) reuses the raw registration
+// exactly like the live-only pass: no registration stat/read reaches disk,
+// while the separate project-root existence stat stays. An unowned full
+// read revalidates both from disk. The current in-process writer change
+// is already visible in raw RAM before either read.
+func TestOwnedLiveFullReadLaneReusesRawWithoutRegistrationIO(t *testing.T) {
+	dir := t.TempDir()
+	project := t.TempDir()
+	reg := register(t, dir, "fullowned", project, testNow)
+	x := registrationIndex(t, dir)
+	owned := true
+	var returns []bool
+	x.opts.OwnedLive = func(string) bool { returns = append(returns, owned); return owned }
+	x.Refresh()
+	x.Settle()
+
+	writer := reg
+	writer.HostStopped = true
+	if err := WriteRegistration(dir, writer); err != nil {
+		t.Fatal(err)
+	}
+	before := wsstate.FileIOCounters()
+	if raw, ok := x.Registration("fullowned"); !ok || !raw.HostStopped {
+		t.Fatalf("in-process writer change not visible synchronously: %+v, %v", raw, ok)
+	}
+	if n := registrationIO(before, wsstate.FileIOCounters(), "", ""); n != 0 {
+		t.Fatalf("raw RAM lookup touched files: %d", n)
+	}
+
+	reads := 0
+	x.registrationRead = func(dir, id string) (Registration, error) {
+		reads++
+		return ReadRegistrationFresh(dir, id)
+	}
+	returns = nil
+	before = wsstate.FileIOCounters()
+	x.RefreshSession("fullowned")
+	after := wsstate.FileIOCounters()
+	if len(returns) < 2 || !returns[0] || !returns[1] {
+		t.Fatalf("full read ownership returns=%v, want gate+recheck [true true ...]", returns)
+	}
+	if reads != 0 {
+		t.Fatalf("owned full pass read a registration: reads=%d", reads)
+	}
+	// Exactly one stat remains: the separate project-root existence check.
+	// The registration file's own stat (registry.go) and read are gone.
+	if n := registrationIO(before, after, "", "stat"); n != 1 {
+		t.Fatalf("owned full pass total stats=%d, want 1 (project root only)", n)
+	}
+	if n := registrationIO(before, after, "registry.go", "stat"); n != 0 {
+		t.Fatalf("owned full pass registration stats=%d, want 0", n)
+	}
+	if n := registrationIO(before, after, "", "read_file"); n != 0 {
+		t.Fatalf("owned full pass file reads=%d, want 0", n)
+	}
+	if raw, ok := x.Registration("fullowned"); !ok || !raw.HostStopped {
+		t.Fatalf("owned full pass lost writer change: %+v, %v", raw, ok)
+	}
+
+	// Unowned, the same full pass must re-stat and re-read the registration.
+	owned = false
+	reads = 0
+	before = wsstate.FileIOCounters()
+	x.RefreshSession("fullowned")
+	after = wsstate.FileIOCounters()
+	if reads != 1 {
+		t.Fatalf("unowned full pass reads=%d, want 1", reads)
+	}
+	if n := registrationIO(before, after, "registry.go", "stat"); n == 0 {
+		t.Fatal("unowned full pass skipped the registration stat")
+	}
+	if n := registrationIO(before, after, "", "read_file"); n == 0 {
+		t.Fatal("unowned full pass skipped the registration read")
+	}
+	if raw, ok := x.Registration("fullowned"); !ok || !raw.HostStopped {
+		t.Fatalf("unowned full pass lost disk row: %+v, %v", raw, ok)
+	}
+}
+
 func TestIndexRegistrationReadErrorBeforeLoadStaysFresh(t *testing.T) {
 	dir := t.TempDir()
 	reg := register(t, dir, "unreadablerow", t.TempDir(), testNow)
