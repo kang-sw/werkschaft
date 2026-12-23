@@ -208,19 +208,30 @@ func windowsProcFromHandle(pid int, h windows.Handle) (ProcInfo, bool) {
 		p.ImagePath = path
 		p.Image = pathBaseWin(path)
 	}
-	// Command lines are re-read at kill time for Python images only
-	// (the legacy-holder root proof); a denied read sets the
-	// non-authorizing hint and leaves CmdlineKnown false, which
-	// makes the kill-time recheck fail closed.
-	if osPythonImage(p) {
+	// Command lines are re-read at kill time for Python images (the
+	// legacy-holder root proof) and for canonical ws-mcp family
+	// images (the stalled-starter daemon-start proof, whose argv
+	// lives only in this targeted Inspect; Toolhelp rows never carry
+	// it). A denied Python read sets the non-authorizing hint and
+	// leaves CmdlineKnown false, which makes the kill-time recheck
+	// fail closed.
+	if windowsShouldReadCommandLine(p) {
 		if argv, err := windowsCommandLine(h); err == nil {
 			p.Cmdline = argv
 			p.CmdlineKnown = true
-		} else {
+		} else if osPythonImage(p) {
 			p.CmdlineAccessDenied = true
 		}
 	}
 	return p, false
+}
+
+// windowsShouldReadCommandLine gates the targeted Inspect command-
+// line read: Python images (legacy-holder argv proof) and canonical
+// ws-mcp family executable images (stalled-starter argv[1] proof).
+// An argv0 claim alone never qualifies a non-family image.
+func windowsShouldReadCommandLine(p ProcInfo) bool {
+	return osPythonImage(p) || canonicalFamilyImage(p)
 }
 
 func pathBaseWin(p string) string {

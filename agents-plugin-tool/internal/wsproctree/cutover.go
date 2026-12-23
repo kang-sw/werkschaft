@@ -216,6 +216,21 @@ func Census(ctx context.Context, stateDir string) ([]Survivor, error) {
 // returns the survivors still believed alive together with the error;
 // it never reports success over a gap.
 func ForceStop(ctx context.Context, stateDir string) ([]Survivor, error) {
+	return forceStop(ctx, stateDir, nil)
+}
+
+// ForceStopWithKnown is ForceStop that additionally carries
+// incarnations proven before this call (see CaptureStalledStarters):
+// a descendant seen under a since-discharged stalled starter stays
+// in scope by PID+birth even after reparenting, while every carried
+// identity is still re-proven (owner, birth, ancestry) against each
+// fresh census inside the rounds. Carrying never widens scope beyond
+// those exact incarnations.
+func ForceStopWithKnown(ctx context.Context, stateDir string, carry []KnownIncarnation) ([]Survivor, error) {
+	return forceStop(ctx, stateDir, knownFromCarry(carry))
+}
+
+func forceStop(ctx context.Context, stateDir string, known map[int]cutoverKnown) ([]Survivor, error) {
 	backend, err := resolveCutoverBackend()
 	if err != nil {
 		return nil, err
@@ -226,7 +241,9 @@ func ForceStop(ctx context.Context, stateDir string) ([]Survivor, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	known := map[int]cutoverKnown{}
+	if known == nil {
+		known = map[int]cutoverKnown{}
+	}
 	var denials []error
 	for round := 0; round < cutoverMaxRounds; round++ {
 		if err := ctx.Err(); err != nil {

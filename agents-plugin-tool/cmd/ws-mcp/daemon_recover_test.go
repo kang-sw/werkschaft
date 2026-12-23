@@ -28,6 +28,17 @@ type daemonRecoverRecorder struct {
 	heldAtForce    bool
 	forceSurvivors []wsproctree.Survivor
 	forceErr       error
+	// Stalled-starter discharge fakes.
+	recoveryLockCalls  int
+	captureCalls       int
+	terminateCalls     int
+	recoveryErr        error
+	captureErr         error
+	starters           []wsproctree.StalledStarter
+	carry              []wsproctree.KnownIncarnation
+	forceCarry         []wsproctree.KnownIncarnation
+	terminateSurvivors []wsproctree.Survivor
+	terminateErr       error
 }
 
 func daemonRecoverFakeDeps(rec *daemonRecoverRecorder) daemonRecoverDeps {
@@ -43,8 +54,9 @@ func daemonRecoverFakeDeps(rec *daemonRecoverRecorder) daemonRecoverDeps {
 		readEndpoint: func(string) (wsdashboard.Endpoint, error) {
 			return wsdashboard.Endpoint{}, errors.New("synthetic absent endpoint")
 		},
-		forceStop: func(context.Context, string) ([]wsproctree.Survivor, error) {
+		forceStop: func(_ context.Context, _ string, carry []wsproctree.KnownIncarnation) ([]wsproctree.Survivor, error) {
 			rec.forceCalls++
+			rec.forceCarry = carry
 			rec.heldAtForce = rec.held
 			return rec.forceSurvivors, rec.forceErr
 		},
@@ -53,6 +65,21 @@ func daemonRecoverFakeDeps(rec *daemonRecoverRecorder) daemonRecoverDeps {
 			rec.held = true
 			defer func() { rec.held = false }()
 			return fn()
+		},
+		withRecoveryLock: func(_ context.Context, _ string, fn func() error) error {
+			rec.recoveryLockCalls++
+			if rec.recoveryErr != nil {
+				return rec.recoveryErr
+			}
+			return fn()
+		},
+		captureStarters: func(context.Context, string) ([]wsproctree.StalledStarter, []wsproctree.KnownIncarnation, error) {
+			rec.captureCalls++
+			return rec.starters, rec.carry, rec.captureErr
+		},
+		terminateStarters: func(context.Context, string, []wsproctree.StalledStarter) ([]wsproctree.Survivor, error) {
+			rec.terminateCalls++
+			return rec.terminateSurvivors, rec.terminateErr
 		},
 	}
 }
@@ -333,8 +360,9 @@ func TestDaemonRecoverRealFloorAdmissionGates(t *testing.T) {
 	newDeps := func(rec *daemonRecoverRecorder) daemonRecoverDeps {
 		return daemonRecoverDeps{
 			candidateVersion: "0.56.0",
-			forceStop: func(context.Context, string) ([]wsproctree.Survivor, error) {
+			forceStop: func(_ context.Context, _ string, carry []wsproctree.KnownIncarnation) ([]wsproctree.Survivor, error) {
 				rec.forceCalls++
+				rec.forceCarry = carry
 				rec.heldAtForce = rec.held
 				return nil, nil
 			},
@@ -592,6 +620,199 @@ func TestDaemonRecoverDiagnosticLogLine(t *testing.T) {
 	}
 	if got := formatCutoverDiagnosticForLog(wsdashboard.CutoverDiagnostic{}); got != "" {
 		t.Fatalf("empty diagnostic line = %q, want empty", got)
+	}
+}
+
+// sequencedLock installs a withLock fake consuming errs in order:
+// a nil entry acquires (held=true during fn), any other entry fails
+// without ever running fn. The last entry repeats.
+func sequencedLock(rec *daemonRecoverRecorder, errs ...error) func(context.Context, string, func() error) error {
+	seq := append([]error(nil), errs...)
+	return func(_ context.Context, _ string, fn func() error) error {
+		rec.lockCalls++
+		var err error
+		if len(seq) > 0 {
+			err = seq[0]
+			if len(seq) > 1 {
+				seq = seq[1:]
+			}
+		}
+		if err != nil {
+			return err
+		}
+		rec.held = true
+		defer func() { rec.held = false }()
+		return fn()
+	}
+}
+
+func daemonRecoverStalledRecorder() *daemonRecoverRecorder {
+	return &daemonRecoverRecorder{
+		starters: []wsproctree.StalledStarter{{PID: 800, Image: "ws-mcp-dashboard.exe", Birth: "birth-800", UID: "synthetic-user"}},
+		carry: []wsproctree.KnownIncarnation{
+			{PID: 800, Birth: "birth-800", Depth: 0},
+			{PID: 801, Birth: "birth-801", Depth: 1},
+		},
+	}
+}
+
+// Positive discharge: the launcher lock stays positively busy across
+// two bounded waits, the crossing still re-proves, the captured
+// starter is discharged, the lock is reacquired, admission re-proves
+// under it, and the regular ForceStop runs carrying the captured
+// descendant incarnations.
+func TestDaemonRecoverCutoverStalledStarterDischargedThenLockedForce(t *testing.T) {
+	rec := daemonRecoverStalledRecorder()
+	deps := daemonRecoverFakeDeps(rec)
+	deps.withLock = sequencedLock(rec, errDaemonRecoverLockBusy, errDaemonRecoverLockBusy, nil)
+	res, code := runDaemonRecover(context.Background(), daemonRecoverActionCutover, t.TempDir(), deps)
+	if code != 0 || !res.OK || !res.Crossing || res.SubReason != "" {
+		t.Fatalf("cutover = %+v code %d; want ok after starter discharge", res, code)
+	}
+	if rec.lockCalls != 3 || rec.recoveryLockCalls != 1 || rec.captureCalls != 1 ||
+		rec.terminateCalls != 1 || rec.forceCalls != 1 {
+		t.Fatalf("lock=%d recovery=%d capture=%d terminate=%d force=%d; want 3/1/1/1/1",
+			rec.lockCalls, rec.recoveryLockCalls, rec.captureCalls, rec.terminateCalls, rec.forceCalls)
+	}
+	if rec.inspectCalls != 3 {
+		t.Fatalf("inspect=%d; want 3 (pre + adjacent discharge recheck + under-lock recheck)", rec.inspectCalls)
+	}
+	if !rec.heldAtForce {
+		t.Fatal("ForceStop ran without launcher-start lock held")
+	}
+	if len(rec.forceCarry) != 2 || rec.forceCarry[0].PID != 800 || rec.forceCarry[1].PID != 801 || rec.forceCarry[1].Birth != "birth-801" {
+		t.Fatalf("force carry = %+v; want captured starter+descendant incarnations", rec.forceCarry)
+	}
+}
+
+// An OS-level refusal discharging the starter reports the starter's
+// PID/image with termination_failed and never reaches ForceStop.
+func TestDaemonRecoverCutoverStalledStarterOSRefusalReported(t *testing.T) {
+	rec := daemonRecoverStalledRecorder()
+	rec.terminateErr = errors.New("synthetic OS denial")
+	rec.terminateSurvivors = []wsproctree.Survivor{{PID: 800, Image: "ws-mcp-dashboard.exe"}}
+	deps := daemonRecoverFakeDeps(rec)
+	deps.withLock = sequencedLock(rec, errDaemonRecoverLockBusy, errDaemonRecoverLockBusy, nil)
+	res, code := runDaemonRecover(context.Background(), daemonRecoverActionCutover, t.TempDir(), deps)
+	if code != 1 || res.OK || res.SubReason != "termination_failed" {
+		t.Fatalf("cutover = %+v code %d; want termination_failed", res, code)
+	}
+	if len(res.Survivors) != 1 || res.Survivors[0].PID != 800 || res.Survivors[0].Image != "ws-mcp-dashboard.exe" {
+		t.Fatalf("survivors = %+v; want the denied starter PID/image", res.Survivors)
+	}
+	if rec.terminateCalls != 1 || rec.forceCalls != 0 {
+		t.Fatalf("terminate=%d force=%d; want 1/0 (no ForceStop after denial)", rec.terminateCalls, rec.forceCalls)
+	}
+}
+
+// Every negative gate refuses without discharging or force-stopping:
+// ordinary/cancelled lock errors, recovery-lock failure, no captured
+// starters, a crossing lost before discharge or after reacquisition.
+// The unstalled case (lock frees during the bounded wait) runs the
+// regular locked path with no discharge.
+func TestDaemonRecoverCutoverStalledStarterRefusalsNeverKill(t *testing.T) {
+	crossing := wsdashboard.CutoverAdmission{Candidate: "0.56.0", Crossing: true, Floor: "0.55"}
+	notCrossing := wsdashboard.CutoverAdmission{Candidate: "0.56.0", Crossing: false, Floor: "0.55", SubReason: "not_crossing"}
+	seqInspect := func(rec *daemonRecoverRecorder, seq ...wsdashboard.CutoverAdmission) func(string, string) wsdashboard.CutoverAdmission {
+		return func(dir, candidate string) wsdashboard.CutoverAdmission {
+			rec.inspectCalls++
+			adm := seq[0]
+			if len(seq) > 1 {
+				seq = seq[1:]
+			}
+			return adm
+		}
+	}
+	cases := []struct {
+		name         string
+		setup        func(rec *daemonRecoverRecorder, deps *daemonRecoverDeps)
+		wantCode     int
+		wantOK       bool
+		wantSub      string
+		wantTerm     int
+		wantForce    int
+		wantCapture  int
+		wantRecovery int
+	}{
+		{
+			name: "unstalled lock frees during wait",
+			setup: func(rec *daemonRecoverRecorder, deps *daemonRecoverDeps) {
+				deps.withLock = sequencedLock(rec, errDaemonRecoverLockBusy, nil)
+			},
+			wantCode: 0, wantOK: true, wantSub: "", wantTerm: 0, wantForce: 1, wantCapture: 1, wantRecovery: 1,
+		},
+		{
+			name: "ordinary lock error never discharges",
+			setup: func(rec *daemonRecoverRecorder, deps *daemonRecoverDeps) {
+				deps.withLock = sequencedLock(rec, errors.New("synthetic permission failure"))
+			},
+			wantCode: 1, wantSub: daemonRecoverSubLockUnavailable, wantCapture: 0, wantRecovery: 0,
+		},
+		{
+			name: "cancelled lock wait never discharges",
+			setup: func(rec *daemonRecoverRecorder, deps *daemonRecoverDeps) {
+				deps.withLock = sequencedLock(rec, context.Canceled)
+			},
+			wantCode: 1, wantSub: daemonRecoverSubLockUnavailable, wantCapture: 0, wantRecovery: 0,
+		},
+		{
+			name: "recovery lock failure refuses",
+			setup: func(rec *daemonRecoverRecorder, deps *daemonRecoverDeps) {
+				rec.recoveryErr = errors.New("synthetic recovery lock failure")
+				deps.withLock = sequencedLock(rec, errDaemonRecoverLockBusy)
+			},
+			wantCode: 1, wantSub: daemonRecoverSubLockUnavailable, wantCapture: 0, wantRecovery: 1,
+		},
+		{
+			name: "no verified starters captured",
+			setup: func(rec *daemonRecoverRecorder, deps *daemonRecoverDeps) {
+				rec.starters = nil
+				deps.withLock = sequencedLock(rec, errDaemonRecoverLockBusy)
+			},
+			wantCode: 1, wantSub: daemonRecoverSubLockUnavailable, wantCapture: 1, wantRecovery: 1,
+		},
+		{
+			name: "crossing lost before discharge",
+			setup: func(rec *daemonRecoverRecorder, deps *daemonRecoverDeps) {
+				deps.withLock = sequencedLock(rec, errDaemonRecoverLockBusy, errDaemonRecoverLockBusy, nil)
+				deps.inspect = seqInspect(rec, crossing, notCrossing)
+			},
+			wantCode: 1, wantSub: "not_crossing", wantCapture: 1, wantRecovery: 1,
+		},
+		{
+			name: "crossing lost after reacquisition",
+			setup: func(rec *daemonRecoverRecorder, deps *daemonRecoverDeps) {
+				deps.withLock = sequencedLock(rec, errDaemonRecoverLockBusy, errDaemonRecoverLockBusy, nil)
+				deps.inspect = seqInspect(rec, crossing, crossing, notCrossing)
+			},
+			wantCode: 1, wantSub: "not_crossing", wantTerm: 1, wantCapture: 1, wantRecovery: 1,
+		},
+		{
+			name: "unverified discharge refuses without force",
+			setup: func(rec *daemonRecoverRecorder, deps *daemonRecoverDeps) {
+				rec.terminateErr = wsproctree.ErrStalledStarterUnverified
+				rec.terminateSurvivors = []wsproctree.Survivor{{PID: 800, Image: "ws-mcp-dashboard.exe"}}
+				deps.withLock = sequencedLock(rec, errDaemonRecoverLockBusy, errDaemonRecoverLockBusy, nil)
+			},
+			wantCode: 1, wantSub: daemonRecoverSubLockUnavailable, wantTerm: 1, wantCapture: 1, wantRecovery: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := daemonRecoverStalledRecorder()
+			deps := daemonRecoverFakeDeps(rec)
+			tc.setup(rec, &deps)
+			res, code := runDaemonRecover(context.Background(), daemonRecoverActionCutover, t.TempDir(), deps)
+			if code != tc.wantCode || res.OK != tc.wantOK || res.SubReason != tc.wantSub {
+				t.Fatalf("cutover = %+v code %d; want ok=%v sub=%q code=%d", res, code, tc.wantOK, tc.wantSub, tc.wantCode)
+			}
+			if rec.terminateCalls != tc.wantTerm || rec.forceCalls != tc.wantForce ||
+				rec.captureCalls != tc.wantCapture || rec.recoveryLockCalls != tc.wantRecovery {
+				t.Fatalf("terminate=%d force=%d capture=%d recovery=%d; want %d/%d/%d/%d",
+					rec.terminateCalls, rec.forceCalls, rec.captureCalls, rec.recoveryLockCalls,
+					tc.wantTerm, tc.wantForce, tc.wantCapture, tc.wantRecovery)
+			}
+		})
 	}
 }
 

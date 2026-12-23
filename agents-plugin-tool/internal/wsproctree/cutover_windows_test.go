@@ -52,6 +52,30 @@ func TestCutoverWindowsBackslashImagePath(t *testing.T) {
 	}
 }
 
+// The targeted Inspect reads a command line for Python images and
+// canonical ws-mcp family images only (stalled-starter argv
+// proof); an argv0 claim on a non-family image never qualifies.
+func TestCutoverStarterWindowsCommandLineGate(t *testing.T) {
+	cases := []struct {
+		name string
+		p    ProcInfo
+		want bool
+	}{
+		{"python", ProcInfo{Image: "python.exe"}, true},
+		{"python3.11 path", ProcInfo{ImagePath: `C:\Python311\python3.11.exe`}, true},
+		{"ws-mcp", ProcInfo{Image: "ws-mcp.exe"}, true},
+		{"staged dashboard", ProcInfo{ImagePath: `C:\stage\ws-mcp-dashboard-0123456789abcdef.exe`}, true},
+		{"argv0 claim only", ProcInfo{Image: "unrelated.exe", Cmdline: []string{"ws-mcp.exe", "daemon-start"}}, false},
+		{"lookalike", ProcInfo{Image: "ws-mcp-dashboard-extra.exe"}, false},
+		{"other", ProcInfo{Image: "notepad.exe"}, false},
+	}
+	for _, tc := range cases {
+		if got := windowsShouldReadCommandLine(tc.p); got != tc.want {
+			t.Errorf("%s: windowsShouldReadCommandLine = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 // TestCutoverWindowsDeniedOpenProcessFailure pins the pure
 // OpenProcess-failure recording used by enrichWindowsProc: a denied
 // open of a Python Toolhelp row sets the non-authorizing hint (the

@@ -53,6 +53,15 @@ import (
 //     minor or a newer one. The admission is re-read while
 //     launcher-start.lock is held, immediately before the bounded
 //     wsproctree.ForceStop call; any recheck refusal never acts.
+//     One narrow exception discharges a proven stalled starter
+//     (review C1): when the launcher lock is positively busy across
+//     a bounded wait, helpers serialize on a separate bounded
+//     recovery lock, capture same-user canonical daemon-start
+//     contenders, wait bounded again, and only if the lock is still
+//     busy and the crossing still re-proves may they terminate those
+//     stable starters alone (never a broad unlocked ForceStop, never
+//     unlinking the launcher lock) before reacquiring it and
+//     rechecking admission again ahead of the regular ForceStop.
 //   - full-quit, uninstall and locked-install are explicit
 //     user-confirmed actions (hung Full Quit, NSIS uninstall, NSIS
 //     locked-install fallback): they invoke the same
@@ -78,6 +87,13 @@ const (
 	daemonRecoverForceStopTimeout = 45 * time.Second
 	daemonRecoverLockWait         = 10 * time.Second
 )
+
+// errDaemonRecoverLockBusy positively identifies launcher-start.lock
+// contention: the bounded wait expired with the parent context alive
+// and no lock error. Ordinary lock errors (permission, I/O,
+// cancelled parent context) never wrap it and never authorize a
+// stalled-starter discharge.
+var errDaemonRecoverLockBusy = errors.New("dashboard: launcher start lock: busy")
 
 // daemonRecoverResult is the single-line stdout contract. Optional
 // members are omitted when unknown, mirroring the T0 starter JSON
@@ -121,8 +137,14 @@ type daemonRecoverDeps struct {
 	inspect          func(dir, candidateVersion string) wsdashboard.CutoverAdmission
 	readFloorState   func(dir string) wsdashboard.MinorFloorState
 	readEndpoint     func(dir string) (wsdashboard.Endpoint, error)
-	forceStop        func(ctx context.Context, dir string) ([]wsproctree.Survivor, error)
+	forceStop        func(ctx context.Context, dir string, carry []wsproctree.KnownIncarnation) ([]wsproctree.Survivor, error)
 	withLock         func(ctx context.Context, dir string, fn func() error) error
+	// Stalled-starter discharge seams (cutover action only). The
+	// recovery lock serializes competing helpers; capture and
+	// terminate are exercised only after positively busy lock waits.
+	withRecoveryLock  func(ctx context.Context, dir string, fn func() error) error
+	captureStarters   func(ctx context.Context, dir string) ([]wsproctree.StalledStarter, []wsproctree.KnownIncarnation, error)
+	terminateStarters func(ctx context.Context, dir string, starters []wsproctree.StalledStarter) ([]wsproctree.Survivor, error)
 }
 
 func (d daemonRecoverDeps) normalize() daemonRecoverDeps {
@@ -139,30 +161,70 @@ func (d daemonRecoverDeps) normalize() daemonRecoverDeps {
 		d.readEndpoint = wsdashboard.ReadEndpoint
 	}
 	if d.forceStop == nil {
-		d.forceStop = wsproctree.ForceStop
+		d.forceStop = func(ctx context.Context, dir string, carry []wsproctree.KnownIncarnation) ([]wsproctree.Survivor, error) {
+			return wsproctree.ForceStopWithKnown(ctx, dir, carry)
+		}
 	}
 	if d.withLock == nil {
 		d.withLock = daemonRecoverWithLauncherLock
+	}
+	if d.withRecoveryLock == nil {
+		d.withRecoveryLock = daemonRecoverWithRecoveryLock
+	}
+	if d.captureStarters == nil {
+		d.captureStarters = wsproctree.CaptureStalledStarters
+	}
+	if d.terminateStarters == nil {
+		d.terminateStarters = wsproctree.TerminateStalledStarters
 	}
 	return d
 }
 
 // daemonRecoverWithLauncherLock serializes the cutover recheck and
 // force-stop under launcher-start.lock, the same starter lock Ensure
-// joins when it does not already hold it.
+// joins when it does not already hold it. A bounded wait that expires
+// against a live parent context returns errDaemonRecoverLockBusy
+// (positive contention); ordinary lock errors and parent
+// cancellation return unwrapped.
 func daemonRecoverWithLauncherLock(ctx context.Context, dir string, fn func() error) error {
+	return daemonRecoverWithFlock(ctx, dir, "launcher-start.lock", true, fn)
+}
+
+// daemonRecoverWithRecoveryLock is the separate bounded flock that
+// serializes competing cutover helpers during a stalled-starter
+// discharge, so two helpers cannot discharge the same contender or
+// race the reacquire. It never substitutes for launcher-start.lock:
+// the regular ForceStop still runs only under that lock.
+func daemonRecoverWithRecoveryLock(ctx context.Context, dir string, fn func() error) error {
+	return daemonRecoverWithFlock(ctx, dir, "daemon-recover-cutover.lock", false, fn)
+}
+
+func daemonRecoverWithFlock(ctx context.Context, dir, name string, busyOnTimeout bool, fn func() error) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	lockCtx, cancel := context.WithTimeout(ctx, daemonRecoverLockWait)
 	defer cancel()
-	lock := flock.New(filepath.Join(dir, "launcher-start.lock"))
+	lock := flock.New(filepath.Join(dir, name))
 	ok, err := lock.TryLockContext(lockCtx, 50*time.Millisecond)
 	if err != nil {
+		if ctx.Err() != nil {
+			return err // parent cancelled/deadline: not positive contention
+		}
+		if busyOnTimeout && errors.Is(err, context.DeadlineExceeded) {
+			// Our own bounded wait expired while the parent context
+			// stayed alive: the lock is positively held by another
+			// process. flock surfaces TryLock errors directly, so a
+			// DeadlineExceeded here can only be that expiry.
+			return fmt.Errorf("%w: %v", errDaemonRecoverLockBusy, err)
+		}
 		return err
 	}
 	if !ok {
-		return errors.New("dashboard: launcher start lock: not acquired")
+		if busyOnTimeout && ctx.Err() == nil {
+			return errDaemonRecoverLockBusy
+		}
+		return errors.New("dashboard: lock: not acquired")
 	}
 	defer lock.Unlock() // Never unlink: concurrent waiters may already hold the inode.
 	return fn()
@@ -301,44 +363,122 @@ func runDaemonRecover(ctx context.Context, action, dir string, deps daemonRecove
 			pre.OK = false
 			return pre, 1
 		}
-		var locked daemonRecoverResult
-		settled := false
-		err := deps.withLock(ctx, dir, func() error {
-			// Re-read the admission while the starter lock is held;
-			// a crossing that vanished (floor advanced, same-minor
-			// endpoint appeared) must never reach ForceStop.
-			again := daemonRecoverAdmission(dir, deps)
-			locked = again
-			settled = true
-			if !again.Crossing {
-				locked.OK = false
-				return nil
-			}
-			survivors, ferr := deps.forceStop(ctx, dir)
-			if ferr != nil || len(survivors) > 0 {
-				locked.OK = false
-				locked.SubReason = wsdashboard.CutoverSubReasonTerminationFailed
-				locked.Survivors = daemonRecoverSurvivors(survivors)
-				return nil
-			}
-			locked.OK = true
-			locked.SubReason = ""
-			return nil
-		})
-		if err != nil || !settled {
+		lockFailed := func() (daemonRecoverResult, int) {
 			pre.OK = false
 			pre.SubReason = daemonRecoverSubLockUnavailable
 			return pre, 1
 		}
-		if locked.OK {
-			return locked, 0
+		// runLocked is the regular locked path: acquire
+		// launcher-start.lock (bounded), re-read admission under it,
+		// and only then ForceStop. settled reports that the callback
+		// ran (lock held and admission read), whatever its verdict.
+		runLocked := func(carry []wsproctree.KnownIncarnation) (daemonRecoverResult, bool, error) {
+			var locked daemonRecoverResult
+			settled := false
+			err := deps.withLock(ctx, dir, func() error {
+				// Re-read the admission while the starter lock is held;
+				// a crossing that vanished (floor advanced, same-minor
+				// endpoint appeared) must never reach ForceStop.
+				again := daemonRecoverAdmission(dir, deps)
+				locked = again
+				settled = true
+				if !again.Crossing {
+					locked.OK = false
+					return nil
+				}
+				survivors, ferr := deps.forceStop(ctx, dir, carry)
+				if ferr != nil || len(survivors) > 0 {
+					locked.OK = false
+					locked.SubReason = wsdashboard.CutoverSubReasonTerminationFailed
+					locked.Survivors = daemonRecoverSurvivors(survivors)
+					return nil
+				}
+				locked.OK = true
+				locked.SubReason = ""
+				return nil
+			})
+			return locked, settled, err
 		}
-		return locked, 1
+		locked, settled, err := runLocked(nil)
+		if err == nil && settled {
+			if locked.OK {
+				return locked, 0
+			}
+			return locked, 1
+		}
+		if err == nil || !errors.Is(err, errDaemonRecoverLockBusy) {
+			// Ordinary lock error / cancelled context: never a
+			// discharge trigger.
+			return lockFailed()
+		}
+		// Positive contention only from here: a separate bounded
+		// recovery lock serializes competing helpers while the
+		// stalled-starter discharge is considered. The launcher lock
+		// itself is never unlinked or bypassed for ForceStop.
+		var done daemonRecoverResult
+		handled := false
+		rerr := deps.withRecoveryLock(ctx, dir, func() error {
+			starters, carry, cerr := deps.captureStarters(ctx, dir)
+			if cerr != nil || len(starters) == 0 {
+				return nil // insufficient evidence: refuse below
+			}
+			// Bounded second wait, with the capture taken at its
+			// beginning: if the lock frees naturally (the starter
+			// finished), the regular locked path runs and nothing is
+			// discharged.
+			again, settled2, err2 := runLocked(carry)
+			if settled2 {
+				done, handled = again, true
+				return nil
+			}
+			if err2 == nil || !errors.Is(err2, errDaemonRecoverLockBusy) {
+				return nil // no longer positively busy, or ordinary error
+			}
+			// Still positively busy after the bounded wait. Recheck
+			// the dynamic crossing immediately before discharge; a
+			// floor/pin that advanced in the meantime never acts.
+			admission := daemonRecoverAdmission(dir, deps)
+			if !admission.Crossing {
+				done, handled = admission, true
+				return nil
+			}
+			survivors, terr := deps.terminateStarters(ctx, dir, starters)
+			if terr != nil {
+				done = admission
+				done.OK = false
+				done.Survivors = daemonRecoverSurvivors(survivors)
+				if errors.Is(terr, wsproctree.ErrStalledStarterUnverified) {
+					done.SubReason = daemonRecoverSubLockUnavailable
+				} else {
+					done.SubReason = wsdashboard.CutoverSubReasonTerminationFailed
+				}
+				handled = true
+				return nil
+			}
+			// Starters discharged: reacquire the launcher lock and
+			// recheck admission again before the regular ForceStop,
+			// carrying the captured descendant incarnations so
+			// reparented children stay in scope.
+			again, settled3, err3 := runLocked(carry)
+			if settled3 {
+				done, handled = again, true
+				return nil
+			}
+			_ = err3 // any reacquire failure is a plain lock refusal
+			return nil
+		})
+		if rerr != nil || !handled {
+			return lockFailed()
+		}
+		if done.OK {
+			return done, 0
+		}
+		return done, 1
 	case daemonRecoverActionFullQuit, daemonRecoverActionUninstall, daemonRecoverActionLockedInstall:
 		// Explicit user-confirmed actions: admission is reported as
 		// evidence only and never gates the force-stop.
 		res := daemonRecoverAdmission(dir, deps)
-		survivors, ferr := deps.forceStop(ctx, dir)
+		survivors, ferr := deps.forceStop(ctx, dir, nil)
 		if ferr != nil || len(survivors) > 0 {
 			res.OK = false
 			res.SubReason = wsdashboard.CutoverSubReasonTerminationFailed

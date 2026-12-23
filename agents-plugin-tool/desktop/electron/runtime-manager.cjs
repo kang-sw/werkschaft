@@ -865,11 +865,15 @@ class RuntimeManager extends EventEmitter {
       this.log('cutover owner revalidated (same=true)');
     } else {
       if (afterConsent.current) return escalateAndLaunch(null);
-      // Hung predecessor with no active response: it still holds the
+      // Hung predecessor with no active response: it may still hold the
       // starter lock, so a direct flagged launch would be doomed like
-      // the unflagged one. Route promptly to the vetted helper (which
-      // re-proves under the lock, force-stops to verified zero, and
-      // only then launches flagged) on this one consent.
+      // the unflagged one. Route promptly to the vetted helper, which
+      // serializes on a separate recovery lock and, only after bounded
+      // waits prove the lock still busy and the crossing still holds,
+      // discharges the stable verified daemon-start holder(s) before
+      // reacquiring the starter lock, rechecking, force-stopping to
+      // verified zero, and only then launching flagged — all on this
+      // one consent.
       if (firstCutover.hung) return escalateAndLaunch(null);
       // No active daemon (force-crashed/stopped predecessor): the one
       // consent already given is the whole gate — launch the staged
