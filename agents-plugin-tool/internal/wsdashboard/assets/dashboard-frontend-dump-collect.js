@@ -287,20 +287,14 @@ var WsDumpCollect = (function () {
     var log = win.WsFrontendLog;
     return log && typeof log.snapshot === "function" ? log.snapshot() : { missing: true, note: "capture script not installed in this window" };
   }
-  // Companion dump snapshot: a strict whitelist built field by field from the
-  // legacy status/diagnostics probes plus the stage, rig (vrm debugState),
-  // conductor and history sections. Nothing is traversed generically:
-  // authored or dynamic strings (pack ids, poses, clip keys and layer ids,
-  // reasons, fault messages, spawn entries, mixer fault signatures) keep
-  // only a fixed "[redacted]" presence marker, enum fields keep only closed
-  // internal codes, and numbers keep only finite values (counts must be
-  // safe non-negative integers; unavailable or non-finite times and ages
-  // serialize as null). Arrays are length-checked and capped before any
-  // element is read, and every probe is isolated so a throwing getter
-  // yields the fixed {error: "unavailable"} marker with no raw error text.
-  // The finished companion snapshot is held strictly below 10000 bytes as
-  // pretty-printed by toJson at the summary nesting level, by deterministic
-  // reduction (shorten history, then layers, then drop the new sections).
+  // Companion dump snapshot: a strict field-by-field whitelist (status,
+  // diagnostics, stage, rig, conductor, history); nothing is traversed
+  // generically. Authored/dynamic strings keep only "[redacted]", enums
+  // only closed codes, counts safe non-negative integers, and unavailable
+  // or non-finite times null. Arrays are capped before any element is
+  // read; a throwing probe yields {error: "unavailable"} with no raw text.
+  // The snapshot stays strictly below 10000 bytes pretty-printed, by
+  // deterministic reduction (shorten history, then layers, drop sections).
   var REDACTED = "[redacted]";
   var COMPANION_BUDGET_BYTES = 10000;
   var HISTORY_MAX = 16;
@@ -311,16 +305,13 @@ var WsDumpCollect = (function () {
   var HISTORY_KINDS = { fault: 1, fallback: 1, timer: 1, visibility: 1, reset: 1 };
   var HISTORY_TARGETS = { primary: 1, default: 1, fallback: 1, static: 1, none: 1 };
   var HISTORY_REASONS = { none: 1, unknown: 1, "host-fallback": 1, "host-strike": 1, "load-failure": 1, "fetch-failure": 1, "execution-failure": 1, "script-requested-fallback": 1, "conductor-requested-fallback": 1, "recovery-window-exhausted": 1 };
-  var HISTORY_ACTIONS = { static: 1, fallback: 1, handoff: 1, arm: 1, fire: 1, cancel: 1, retry: 1, reset: 1, interrupt: 1 };
-  // Legacy lastFault kinds are fixed internal strings emitted by the state
-  // machine; anything else is treated as dynamic text and marked. The
-  // retry form is a closed set of literals, not a pattern: scheduleRecovery
-  // increments the count from 1 through RECOVERY_DELAYS_MS.length (4)
-  // before warnFault formats "retry <count>/<length>".
+  var HISTORY_ACTIONS = { static: 1, fallback: 1, handoff: 1, arm: 1, fire: 1, cancel: 1, retry: 1, reset: 1, interrupt: 1, "auto-wake": 1 };
+  // Closed hostReason codes (6754): absent omits the field; else [redacted].
+  var HISTORY_HOST_REASONS = { "bridge-timeout": 1, "worker-start-timeout": 1, "init-timeout": 1, "hard-stall": 1, "call-timeout": 1, "self-budget": 1, "handler-throw": 1, "protocol-no-duration": 1, "protocol-error": 1, "invalid-intent": 1, "invalid-mixer-state": 1, "script-oversize": 1, "bridge-hello-failed": 1, "worker-ready-failed": 1 };
+  // Legacy lastFault kinds are fixed state-machine strings; anything else
+  // is dynamic text and marked. Retry forms are the 1/4..4/4 literals below.
   var LASTFAULT_KINDS = { "static fallback": 1, "static fallback, retry 1/4": 1, "static fallback, retry 2/4": 1, "static fallback, retry 3/4": 1, "static fallback, retry 4/4": 1, "static fallback, recovery exhausted": 1, "fallback to the default conductor": 1, "pack script replaced by the default conductor": 1 };
-  // Length guard for untrusted enum strings: the longest closed code above
-  // is 45 chars, so anything longer is rejected before enum lookup or copy
-  // and never reaches hasOwnProperty as an oversized/injected key.
+  // Enum length guard: anything over 64 chars is rejected before lookup/copy.
   var ENUM_STRING_MAX = 64;
 
   function unavailable() { return { error: "unavailable" }; }
@@ -445,6 +436,9 @@ var WsDumpCollect = (function () {
       updateAuthority: bool(raw.updateAuthority),
       recoveryCount: count(raw.recoveryCount),
       recoveryPending: bool(raw.recoveryPending),
+      recoveryWindowUsed: count(raw.recoveryWindowUsed),
+      recoveryWindowMax: count(raw.recoveryWindowMax),
+      autoWakePending: bool(raw.autoWakePending),
       packFailed: bool(raw.packFailed),
       packReason: authored(raw.packReason),
       defaultMode: bool(raw.defaultMode),
@@ -487,7 +481,8 @@ var WsDumpCollect = (function () {
     for (i = 0; i < n; i++) {
       var entry = attempt(function () {
         var e = rawHistory[i];
-        return isObj(e) ? {
+        if (!isObj(e)) return null;
+        var cleaned = {
           atMs: ageOrNull(e.atMs),
           kind: enumOrMarker(e.kind, HISTORY_KINDS),
           target: enumOrMarker(e.target, HISTORY_TARGETS),
@@ -495,7 +490,9 @@ var WsDumpCollect = (function () {
           recoverable: bool(e.recoverable),
           recoveryCount: count(e.recoveryCount),
           action: enumOrMarker(e.action, HISTORY_ACTIONS)
-        } : null;
+        };
+        if (e.hostReason !== undefined) cleaned.hostReason = enumOrMarker(e.hostReason, HISTORY_HOST_REASONS);
+        return cleaned;
       }, null);
       if (entry) out.push(entry);
     }
