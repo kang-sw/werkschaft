@@ -9,6 +9,11 @@ import (
 	"syscall"
 )
 
+// POSIX snapshots reparent orphans to a live init, so a missing or
+// recycled ancestor link is a genuine proof gap there, unlike the
+// Windows Toolhelp exited-creator case.
+const cutoverExitedParentOK = false
+
 // terminateCutoverPosix re-verifies the exact incarnation immediately
 // before signalling a single PID. Process groups are never signalled:
 // every group member in scope is enumerated and proven individually.

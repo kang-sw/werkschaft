@@ -117,6 +117,8 @@ func readLinuxProc(pid int, boot int64, full bool) (ProcInfo, bool) {
 		if b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline"); err == nil {
 			p.Cmdline = parseProcCmdlineBytes(b)
 			p.CmdlineKnown = true
+		} else if isPythonImageName(p.Image) {
+			p.CmdlineAccessDenied = true // non-authorizing hint: block, never authorize
 		}
 	}
 	return p, true

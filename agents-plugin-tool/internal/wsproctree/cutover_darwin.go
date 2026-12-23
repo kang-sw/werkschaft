@@ -40,7 +40,10 @@ func (darwinCutoverBackend) List(ctx context.Context) ([]ProcInfo, error) {
 	out := make([]ProcInfo, 0, len(kps))
 	for i := range kps {
 		p := darwinProcInfo(&kps[i])
-		if isPythonImageName(p.Image) || matchCutoverImageName(p.Image) {
+		// Fetch procargs for Python and family-shaped comm values,
+		// including the truncated form, so the actual executable
+		// path can replace the truncated comm before classification.
+		if isPythonImageName(p.Image) || matchCutoverImageName(p.Image) || isTruncatedCutoverImageName(p.Image) {
 			fillDarwinArgv(&p)
 		}
 		out = append(out, p)
@@ -98,17 +101,38 @@ func darwinProcInfo(kp *unix.KinfoProc) ProcInfo {
 	}
 }
 
-// fillDarwinArgv reads KERN_PROCARGS2 for one process (argc followed by
-// NUL-separated argv strings). Failure leaves CmdlineKnown false.
+// fillDarwinArgv reads KERN_PROCARGS2 for one process. On success it
+// records argv and prefers the kernel-reported actual executable
+// path over the 16-byte truncated comm: the executable identity
+// (ImagePath and its basename) comes from that path, so a longer
+// lookalike name sharing the truncated comm prefix (for example
+// ws-mcp-dashboard-extra) is never mistaken for the canonical
+// truncated name. A read failure on a Python image leaves a
+// strictly non-authorizing denied hint instead of silent exclusion.
 func fillDarwinArgv(p *ProcInfo) {
-	argv, err := darwinProcArgs(p.PID)
+	execPath, argv, err := darwinProcArgs(p.PID)
 	if err != nil {
+		if osPythonImage(*p) {
+			p.CmdlineAccessDenied = true
+		}
 		return
 	}
+	applyDarwinProcArgs(p, execPath, argv)
+}
+
+// applyDarwinProcArgs records a parsed KERN_PROCARGS2 result on p,
+// preferring the actual executable path over the truncated comm.
+func applyDarwinProcArgs(p *ProcInfo, execPath string, argv []string) {
 	p.Cmdline = argv
 	p.CmdlineKnown = true
-	if len(argv) > 0 && len(argv[0]) > 0 && argv[0][0] == '/' {
-		p.ImagePath = argv[0]
+	if execPath == "" && len(argv) > 0 && len(argv[0]) > 0 && argv[0][0] == '/' {
+		execPath = argv[0]
+	}
+	if execPath != "" {
+		p.ImagePath = execPath
+		if base := baseName(execPath); base != "" {
+			p.Image = base
+		}
 	}
 }
 
@@ -118,41 +142,58 @@ const (
 	procArgsMaxLen = 64 << 10
 )
 
-func darwinProcArgs(pid int) ([]string, error) {
+func darwinProcArgs(pid int) (string, []string, error) {
 	mib := []int32{ctlKernDarwin, kernProcArgs2, int32(pid)}
 	buf := make([]byte, procArgsMaxLen)
 	size := uintptr(len(buf))
 	_, _, errno := syscall.RawSyscall6(unix.SYS_SYSCTL, uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)), uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, 0)
 	if errno != 0 {
-		return nil, fmt.Errorf("kern.procargs2 for pid %d: %w", pid, errno)
+		return "", nil, fmt.Errorf("kern.procargs2 for pid %d: %w", pid, errno)
 	}
 	return parseKernProcArgs2(buf[:size])
 }
 
-// parseKernProcArgs2 decodes a KERN_PROCARGS2 buffer: a native-int argc
-// followed by argc+1 NUL-terminated strings (argv plus padding).
-func parseKernProcArgs2(buf []byte) ([]string, error) {
+// parseKernProcArgs2 decodes a KERN_PROCARGS2 buffer exactly:
+// a native-int argc, then the executable path as a NUL-terminated
+// string, then a run of NUL padding bytes, then exactly argc
+// NUL-terminated argv strings. The padding run is skipped whole
+// (never counted as empty argv elements), and a buffer that ends
+// before argc complete strings is an error, never a partial argv.
+func parseKernProcArgs2(buf []byte) (string, []string, error) {
 	if len(buf) < 4 {
-		return nil, errors.New("kern.procargs2 returned no argv")
+		return "", nil, errors.New("kern.procargs2 returned no argv")
 	}
 	argc := binary.LittleEndian.Uint32(buf[:4])
 	if argc == 0 {
-		return nil, errors.New("kern.procargs2 returned argc 0")
+		return "", nil, errors.New("kern.procargs2 returned argc 0")
 	}
 	rest := buf[4:]
-	var out []string
-	for i := uint32(0); i < argc && len(rest) > 0; i++ {
+	end := bytes.IndexByte(rest, 0)
+	if end < 0 {
+		return "", nil, errors.New("kern.procargs2 executable path is unterminated")
+	}
+	execPath := string(rest[:end])
+	rest = rest[end+1:]
+	// Skip the alignment padding run after the executable path.
+	for len(rest) > 0 && rest[0] == 0 {
+		rest = rest[1:]
+	}
+	if uint64(argc) > uint64(len(rest)) {
+		return "", nil, errors.New("kern.procargs2 argv is truncated")
+	}
+	out := make([]string, 0, argc)
+	for i := uint32(0); i < argc; i++ {
 		end := bytes.IndexByte(rest, 0)
 		if end < 0 {
-			break
+			return "", nil, errors.New("kern.procargs2 argv is truncated")
 		}
 		out = append(out, string(rest[:end]))
 		rest = rest[end+1:]
 	}
 	if len(out) == 0 {
-		return nil, errors.New("kern.procargs2 returned an empty argv")
+		return "", nil, errors.New("kern.procargs2 returned an empty argv")
 	}
-	return out, nil
+	return execPath, out, nil
 }
 
 func (darwinCutoverBackend) Terminate(ctx context.Context, p ProcInfo, force bool) error {

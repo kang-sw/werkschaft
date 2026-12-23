@@ -9,6 +9,7 @@ package wsproctree
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -20,6 +21,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
+	"unsafe"
 )
 
 // --- fake backend -----------------------------------------------------
@@ -1303,5 +1306,214 @@ func cutoverPlatformScenario(t *testing.T, ownUser, otherUser, exeSuffix string)
 		if _, ok := fake.get(pid); !ok {
 			t.Fatalf("foreign pid %d vanished; must be left running", pid)
 		}
+	}
+}
+
+// --- platform-adapter regressions (synthetic tables/buffers only) -------
+
+// TestCutoverAncestryExitedCreatorModes pins the Windows Toolhelp
+// rule in pure mode form: reachable live ancestors are excluded,
+// a missing ancestor (proven-exited creator) or a proven-recycled
+// parent link completes the chain, and self-absent/cycle still fail.
+// The strict mode keeps the historical fail-closed behavior.
+func TestCutoverAncestryExitedCreatorModes(t *testing.T) {
+	birth := func(pid int, delta time.Duration) ProcInfo {
+		return ProcInfo{PID: pid, Birth: fmt.Sprintf("birth-%d", pid), BirthTime: cutoverTestBirthTime.Add(delta)}
+	}
+	// self(10) -> launcher(11) -> exited creator(99, absent).
+	chain := map[int]ProcInfo{}
+	p10 := birth(10, 0)
+	p10.PPID = 11
+	p11 := birth(11, 0)
+	p11.PPID = 99
+	chain[10], chain[11] = p10, p11
+
+	got, complete := cutoverAncestryMode(chain, 10, true)
+	if !complete || !got[10] || !got[11] {
+		t.Fatalf("exited-creator ancestry = %v complete=%v, want {10,11} complete", got, complete)
+	}
+	if _, complete := cutoverAncestryMode(chain, 10, false); complete {
+		t.Fatal("strict ancestry over a missing ancestor reported complete")
+	}
+	// Recycled parent: parent(11) was born after self(10), so the
+	// link names an unrelated later process — normalized away, not
+	// excluded as ancestry and not a proof gap.
+	recycled := map[int]ProcInfo{}
+	p11late := birth(11, time.Hour)
+	p11late.PPID = 0
+	recycled[10] = p10
+	recycled[11] = p11late
+	got, complete = cutoverAncestryMode(recycled, 10, true)
+	if !complete || got[11] {
+		t.Fatalf("recycled-parent ancestry = %v complete=%v, want {10} complete without 11", got, complete)
+	}
+	// Self absent and cycles fail in both modes.
+	if _, complete := cutoverAncestryMode(chain, 4242, true); complete {
+		t.Fatal("absent self reported complete in exited-parent mode")
+	}
+	cyclic := map[int]ProcInfo{10: {PID: 10, PPID: 11}, 11: {PID: 11, PPID: 10}}
+	if _, complete := cutoverAncestryMode(cyclic, 10, true); complete {
+		t.Fatal("cyclic ancestry reported complete in exited-parent mode")
+	}
+}
+
+// TestCensusPythonCmdlineDeniedHintBlocksNotAuthorizes pins the
+// non-authorizing hint: a Python image whose command line was
+// denied is a named incomplete-proof survivor (never a silent
+// zero, never killable), while foreign or non-Python hinted rows
+// stay excluded.
+func TestCensusPythonCmdlineDeniedHintBlocksNotAuthorizes(t *testing.T) {
+	t.Run("same-user python denied is blocked", func(t *testing.T) {
+		stateDir := t.TempDir()
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		p := cutoverFakeProc(700, 1, "python3", cutoverTestOwnUser)
+		p.CmdlineKnown = false
+		p.Cmdline = nil
+		p.CmdlineAccessDenied = true
+		fake.add(p)
+		got, err := Census(context.Background(), stateDir)
+		cutoverAssertErrIs(t, err, ErrIncompleteProof)
+		cutoverAssertSurvivorPIDs(t, got, 700)
+		if _, err := ForceStop(context.Background(), stateDir); err == nil {
+			t.Fatal("ForceStop over a denied-hint candidate returned nil")
+		}
+		if n := len(fake.kills()); n != 0 {
+			t.Fatalf("ForceStop signalled %d processes over a proof gap", n)
+		}
+	})
+	t.Run("foreign python denied stays excluded", func(t *testing.T) {
+		stateDir := t.TempDir()
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		p := cutoverFakeProc(701, 1, "python3", cutoverTestOtherUser)
+		p.CmdlineKnown = false
+		p.CmdlineAccessDenied = true
+		fake.add(p)
+		got, err := Census(context.Background(), stateDir)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("Census over foreign denied python = %v, %v; want empty nil", got, err)
+		}
+	})
+	t.Run("non-python hint never authorizes", func(t *testing.T) {
+		stateDir := t.TempDir()
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		p := cutoverFakeProc(702, 1, "evilproc", cutoverTestOwnUser)
+		p.CmdlineKnown = false
+		p.CmdlineAccessDenied = true
+		fake.add(p)
+		got, err := Census(context.Background(), stateDir)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("Census over non-python hint = %v, %v; want empty nil", got, err)
+		}
+	})
+}
+
+// TestCensusExecPathAndCmdlineSubstituteRules pins two identity
+// rules: a readable actual executable path beats a truncated comm,
+// and a command line alone never nominates a root.
+func TestCensusExecPathAndCmdlineSubstituteRules(t *testing.T) {
+	t.Run("truncated comm with lookalike exec path is excluded", func(t *testing.T) {
+		stateDir := t.TempDir()
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		p := cutoverFakeProc(710, 1, "ws-mcp-dashboard", cutoverTestOwnUser)
+		p.ImagePath = filepath.Join(stateDir, "bin", "ws-mcp-dashboard-extra")
+		p.Cmdline = []string{p.ImagePath}
+		fake.add(p)
+		got, err := Census(context.Background(), stateDir)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("Census over lookalike exec path = %v, %v; want empty nil", got, err)
+		}
+	})
+	t.Run("argv0 family claim on a foreign image is excluded", func(t *testing.T) {
+		stateDir := t.TempDir()
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		p := cutoverFakeProc(711, 1, "evilproc", cutoverTestOwnUser)
+		p.ImagePath = filepath.Join(stateDir, "bin", "evilproc")
+		p.Cmdline = []string{filepath.Join(stateDir, "bin", "ws-mcp-dashboard"), "holder", "serve", "--kind=core", "--cache-dir=" + stateDir}
+		fake.add(p)
+		got, err := Census(context.Background(), stateDir)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("Census over argv0-substituted holder = %v, %v; want empty nil", got, err)
+		}
+	})
+	t.Run("python argv0 claim on a non-python image is excluded", func(t *testing.T) {
+		stateDir := t.TempDir()
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		script, holderDir := writeCutoverLegacySeed(t, stateDir, "leg1", 712, cutoverTestBirthTime, "abc123def4567890")
+		p := cutoverFakeProc(712, 1, "evilproc", cutoverTestOwnUser)
+		p.Cmdline = cutoverLegacyArgv("python3", script, holderDir, "leg1")
+		fake.add(p)
+		got, err := Census(context.Background(), stateDir)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("Census over argv0-substituted python = %v, %v; want empty nil", got, err)
+		}
+	})
+}
+
+func utf16LEBytes(s string) []byte {
+	u16 := utf16.Encode([]rune(s))
+	buf := make([]byte, 2*len(u16))
+	for i, v := range u16 {
+		binary.LittleEndian.PutUint16(buf[2*i:], v)
+	}
+	return buf
+}
+
+// TestCutoverWindowsCommandLineInformationDecode exercises the pure
+// ProcessCommandLineInformation decoder on synthetic buffers for
+// every accepted inline layout plus invalid lengths. No process is
+// queried.
+func TestCutoverWindowsCommandLineInformationDecode(t *testing.T) {
+	line := `python.exe C:\state\holder.py --dir C:\state\holders\id1`
+	raw := utf16LEBytes(line)
+
+	// UNICODE_STRING header with Buffer naming the inline string at 16.
+	buf := make([]byte, 16+len(raw))
+	binary.LittleEndian.PutUint16(buf[0:2], uint16(len(raw)))
+	binary.LittleEndian.PutUint16(buf[2:4], uint16(len(raw)+2))
+	binary.LittleEndian.PutUint64(buf[8:16], uint64(uintptr(unsafe.Pointer(&buf[0]))+16))
+	copy(buf[16:], raw)
+	got, err := decodeWindowsCommandLineInformation(buf, uint32(len(buf)), uintptr(unsafe.Pointer(&buf[0])))
+	if err != nil || got != line {
+		t.Fatalf("unicode-string form = %q, %v; want %q", got, err, line)
+	}
+
+	// UNICODE_STRING header with the string overwriting Buffer at 8:
+	// the returned length fits the header prefix exactly.
+	buf = make([]byte, 8+len(raw))
+	binary.LittleEndian.PutUint16(buf[0:2], uint16(len(raw)))
+	binary.LittleEndian.PutUint16(buf[2:4], uint16(len(raw)+2))
+	copy(buf[8:], raw)
+	got, err = decodeWindowsCommandLineInformation(buf, uint32(len(buf)), uintptr(unsafe.Pointer(&buf[0])))
+	if err != nil || got != line {
+		t.Fatalf("inline-overwrite form = %q, %v; want %q", got, err, line)
+	}
+
+	// MaximumLength/Length u32 pair with the string at offset 8.
+	buf = make([]byte, 8+len(raw))
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(len(raw)+2))
+	binary.LittleEndian.PutUint32(buf[4:8], uint32(len(raw)))
+	copy(buf[8:], raw)
+	got, err = decodeWindowsCommandLineInformation(buf, uint32(len(buf)), 0)
+	if err != nil || got != line {
+		t.Fatalf("u32-pair form = %q, %v; want %q", got, err, line)
+	}
+
+	// Invalid shapes are errors, never partial strings.
+	bad := make([]byte, 16+len(raw))
+	binary.LittleEndian.PutUint16(bad[0:2], 0xffff)
+	binary.LittleEndian.PutUint16(bad[2:4], 0xffff)
+	binary.LittleEndian.PutUint64(bad[8:16], 0xdeadbeef)
+	copy(bad[16:], raw)
+	if _, err := decodeWindowsCommandLineInformation(bad, uint32(len(bad)), uintptr(unsafe.Pointer(&bad[0]))); err == nil {
+		t.Fatal("oversized length decoded without error")
+	}
+	if _, err := decodeWindowsCommandLineInformation(raw[:4], uint32(len(raw)), 0); err == nil {
+		t.Fatal("retLen beyond buffer decoded without error")
 	}
 }

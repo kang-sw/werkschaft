@@ -23,6 +23,7 @@ package wsproctree
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -33,6 +34,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 )
 
 // Survivor is one in-scope process that is still alive. It is the only
@@ -70,6 +72,14 @@ type ProcInfo struct {
 	Cmdline      []string
 	CmdlineKnown bool
 	Zombie       bool
+	// CmdlineAccessDenied is a strictly non-authorizing hint from a
+	// production backend: the OS-reported image is a Python interpreter
+	// (a plausible legacy-holder candidate shape) but reading its
+	// command line was denied or failed. It never makes a process a
+	// root or killable; it only turns what would be a silent exclusion
+	// into a named incomplete-proof gap, so a zero-survivor claim is
+	// never reported over a candidate that could not be excluded.
+	CmdlineAccessDenied bool
 }
 
 // CutoverBackend is the process-table seam. Production uses the platform
@@ -473,7 +483,14 @@ func computeCutoverScope(procs []ProcInfo, bases []string, ownUser string, selfP
 		seen[p.PID] = true
 		kind, isRoot := osRootKind(p, bases)
 		truncated := !isRoot && isTruncatedCutoverImageName(p.Image)
-		if !isRoot && !truncated {
+		// A Python image whose command line could not be read is a
+		// plausible legacy-holder candidate that cannot be proven
+		// excluded: report it blocked (never killable) instead of
+		// silently dropping it to a zero-survivor claim. The hint is
+		// set only by production backends; a merely unknown command
+		// line on an otherwise readable row stays an exclusion.
+		deniedHint := !isRoot && p.CmdlineAccessDenied && osPythonImage(p)
+		if !isRoot && !truncated && !deniedHint {
 			continue
 		}
 		if foreign(p) {
@@ -491,6 +508,8 @@ func computeCutoverScope(procs []ProcInfo, bases []string, ownUser string, selfP
 			addBlocked(p, "candidate birth is unverifiable")
 		case truncated:
 			addBlocked(p, "truncated image name without a canonical executable basename")
+		case deniedHint:
+			addBlocked(p, "python candidate command line is unverifiable (access denied)")
 		default:
 			inScope[p.PID] = true
 			kinds[p.PID] = kind
@@ -683,9 +702,11 @@ func osRootKind(p ProcInfo, bases []string) (rootKind, bool) {
 		}
 		return rootImage, true
 	}
-	if p.CmdlineKnown && len(p.Cmdline) > 0 && matchCutoverImageName(p.Cmdline[0]) && goHolderArgvMatches(p.Cmdline, bases) {
-		return rootGoHolder, true
-	}
+	// A command line alone never nominates a root: argv0 claiming a
+	// family or holder shape is not a substitute for the OS-reported
+	// executable identity. Only the strict legacy Python grammar
+	// below may nominate a non-family image, and it additionally
+	// requires a Python OS image (see legacyHolderMatches).
 	if legacyHolderMatches(p, bases) {
 		return rootLegacy, true
 	}
@@ -710,7 +731,21 @@ func survivorImage(p ProcInfo) string {
 // absent self, a missing link, or a cycle is incomplete, and callers
 // must not kill anything on incomplete ancestry (a stale or recycled
 // PID in a broken chain could silently mislabel launcher ancestry).
+//
+// On Windows (cutoverExitedParentOK) a complete Toolhelp snapshot
+// additionally proves a missing ancestor exited and a parent born
+// after its child is a recycled, unrelated PID: Toolhelp parent IDs
+// routinely name already-exited creators (explorer.exe, userinit,
+// ...) that will never reappear, so requiring the chain to reach
+// PID 0 there would block every kill. In that mode the walk excludes
+// every reachable live ancestor and stops, complete, at the first
+// proven-exited or proven-recycled link. Self absent and cycles stay
+// incomplete in both modes.
 func cutoverAncestry(byPID map[int]ProcInfo, selfPID int) (map[int]bool, bool) {
+	return cutoverAncestryMode(byPID, selfPID, cutoverExitedParentOK)
+}
+
+func cutoverAncestryMode(byPID map[int]ProcInfo, selfPID int, exitedParentOK bool) (map[int]bool, bool) {
 	out := map[int]bool{}
 	if selfPID <= 0 {
 		return out, false
@@ -723,13 +758,39 @@ func cutoverAncestry(byPID map[int]ProcInfo, selfPID int) (map[int]bool, bool) {
 		p, ok := byPID[pid]
 		out[pid] = true
 		if !ok {
+			if exitedParentOK && pid != selfPID {
+				return out, true // proven-exited creator on a complete snapshot
+			}
 			return out, false // self or an ancestor absent from the table
 		}
 		if p.PPID <= 0 || p.PPID == pid {
 			return out, true
 		}
+		if exitedParentOK {
+			if par, pok := byPID[p.PPID]; pok && parentProvenAfterChild(par, p) {
+				// Recycled parent PID: the link names an unrelated
+				// later process, not an ancestor. Normalize it away
+				// (neither excluded as ancestry nor a proof gap).
+				return out, true
+			}
+		}
 		pid = p.PPID
 	}
+}
+
+// parentProvenAfterChild reports whether both birth proofs are
+// comparable and prove the parent incarnation was born strictly
+// after the child, so the parent link cannot be the child's creator.
+func parentProvenAfterChild(parent, child ProcInfo) bool {
+	if !parent.BirthTime.IsZero() && !child.BirthTime.IsZero() {
+		return parent.BirthTime.After(child.BirthTime)
+	}
+	pt, perr := strconv.ParseInt(parent.Birth, 10, 64)
+	ct, cerr := strconv.ParseInt(child.Birth, 10, 64)
+	if perr == nil && cerr == nil {
+		return pt > ct
+	}
+	return false
 }
 
 // parentBornBeforeChild proves a snapshot parent link cannot be a
@@ -778,10 +839,23 @@ func matchCutoverImageName(name string) bool {
 }
 
 // canonicalFamilyImage reports whether p's OS-reported executable
-// identity (image name or full image path basename) is a canonical
-// cutover family name.
+// identity is a canonical cutover family name. A full image path,
+// when the backend could read one, is the actual executable identity
+// and wins over a possibly truncated comm-style image name: a
+// truncated "ws-mcp-dashboard" prefix must not kill a
+// "ws-mcp-dashboard-extra" executable whose real path is known.
 func canonicalFamilyImage(p ProcInfo) bool {
-	return matchCutoverImageName(p.Image) || matchCutoverImageName(filepath.Base(p.ImagePath))
+	if p.ImagePath != "" {
+		return matchCutoverImageName(filepath.Base(p.ImagePath))
+	}
+	return matchCutoverImageName(p.Image)
+}
+
+// osPythonImage reports whether the OS-reported executable identity
+// (image name or full image path basename) is a Python interpreter.
+// Identity claimed only inside a command line never counts here.
+func osPythonImage(p ProcInfo) bool {
+	return isPythonImageName(p.Image) || isPythonImageName(filepath.Base(p.ImagePath))
 }
 
 // isTruncatedCutoverImageName reports the 15-byte Linux comm truncation
@@ -870,6 +944,74 @@ func parseWindowsCommandLine(s string) []string {
 		out = append(out, cur.String())
 	}
 	return out
+}
+
+// decodeWindowsCommandLineInformation extracts the command-line
+// string from a ProcessCommandLineInformation result buffer. The
+// kernel returns an inline copy (never a pointer into the target
+// process): either a UNICODE_STRING header (Length/MaximumLength as
+// u16, Buffer pointer at offset 8 naming the inline string inside
+// this very allocation, string at offset 16 on 64-bit), the same
+// header with the string overwriting the Buffer field at offset 8,
+// or a MaximumLength/Length pair of u32 with the string at offset 8.
+// Only forms that validate against the returned length are accepted;
+// a Buffer value is trusted only when it points inside this
+// allocation (base is its address), never into another process.
+func decodeWindowsCommandLineInformation(buf []byte, retLen uint32, base uintptr) (string, error) {
+	n := len(buf)
+	if retLen != 0 {
+		if int(retLen) > n {
+			return "", errors.New("windows command line information length exceeds buffer")
+		}
+		n = int(retLen)
+	}
+	if n < 8 {
+		return "", errors.New("windows command line information is truncated")
+	}
+	buf = buf[:n]
+	const maxCommandLineBytes = 1 << 20
+	decodeAt := func(off int, length int) (string, error) {
+		if length <= 0 || length > maxCommandLineBytes || length%2 != 0 || off < 0 || off+length > n {
+			return "", errors.New("windows command line information has an invalid length")
+		}
+		u16 := make([]uint16, length/2)
+		for i := range u16 {
+			u16[i] = binary.LittleEndian.Uint16(buf[off+2*i:])
+		}
+		return string(utf16.Decode(u16)), nil
+	}
+	// UNICODE_STRING form, Buffer pointing at the inline string.
+	length16 := int(binary.LittleEndian.Uint16(buf[0:2]))
+	max16 := int(binary.LittleEndian.Uint16(buf[2:4]))
+	if length16 > 0 && length16 <= max16 && n >= 16 {
+		bufferPtr := uintptr(binary.LittleEndian.Uint64(buf[8:16]))
+		if base != 0 && bufferPtr >= base && bufferPtr < base+uintptr(n) {
+			off := int(bufferPtr - base)
+			if off == 8 || off == 16 {
+				if s, err := decodeAt(off, length16); err == nil {
+					return s, nil
+				}
+			}
+		}
+	}
+	// UNICODE_STRING form with the inline string overwriting the
+	// Buffer field: Length must account for every returned byte past
+	// the 8-byte header prefix it shares with the u32-pair form.
+	// Checked before the u32-pair form: a u32 MaximumLength below
+	// 64 KiB would read back as a zero u16 MaximumLength here, so the
+	// exact-fit test cannot steal a genuine u32-pair buffer.
+	if length16 > 0 && length16 <= max16 && 8+length16 == n {
+		if s, err := decodeAt(8, length16); err == nil {
+			return s, nil
+		}
+	}
+	// MaximumLength/Length u32 pair form, string at offset 8.
+	if max32, len32 := binary.LittleEndian.Uint32(buf[0:4]), binary.LittleEndian.Uint32(buf[4:8]); len32 > 0 && len32 <= max32 && len32 <= maxCommandLineBytes {
+		if s, err := decodeAt(8, int(len32)); err == nil {
+			return s, nil
+		}
+	}
+	return "", errors.New("windows command line information layout is unrecognized")
 }
 
 // parseProcCmdlineBytes splits a NUL-separated /proc cmdline.

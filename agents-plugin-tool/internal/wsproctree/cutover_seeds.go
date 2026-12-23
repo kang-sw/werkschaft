@@ -49,13 +49,20 @@ var legacyHolderIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$
 // its shebang; the OS image is then the interpreter). The script must
 // be the first non-flag argument: a script name embedded in a
 // `python -c` payload, a `python -m` module, or any non-Python
-// executable's argv never matches.
+// executable's argv never matches. Python identity must come from
+// the OS-reported image, never from argv alone: a non-Python
+// executable can set argv0 to a Python-looking string (or embed the
+// whole holder grammar) without being a Python holder process.
 func legacyHolderMatches(p ProcInfo, bases []string) bool {
 	argv := p.Cmdline
 	if !p.CmdlineKnown || len(argv) == 0 {
 		return false
 	}
-	pythonImage := isPythonImageName(p.Image) || isPythonImageName(filepath.Base(p.ImagePath))
+	// The OS image decides Python identity; argv is only the grammar
+	// being checked against it, never a substitute executable.
+	if !osPythonImage(p) {
+		return false
+	}
 	idx := -1
 	switch {
 	case isPythonImageName(argv[0]):
@@ -66,11 +73,6 @@ func legacyHolderMatches(p ProcInfo, bases []string) bool {
 	case stagedHolderScriptName.MatchString(filepath.Base(argv[0])):
 		idx = 0 // direct shebang execution
 	default:
-		return false
-	}
-	// A Python identity must come from argv0 or from the OS image; a
-	// non-Python executable merely mentioning the script is not a root.
-	if !pythonImage && !isPythonImageName(argv[0]) {
 		return false
 	}
 	if idx+4 >= len(argv) {

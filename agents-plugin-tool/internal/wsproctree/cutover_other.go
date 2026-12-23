@@ -9,6 +9,8 @@ import (
 
 type unsupportedCutoverBackend struct{}
 
+const cutoverExitedParentOK = false
+
 func newProductionCutoverBackend() CutoverBackend { return unsupportedCutoverBackend{} }
 
 func (unsupportedCutoverBackend) SelfPID() int { return os.Getpid() }

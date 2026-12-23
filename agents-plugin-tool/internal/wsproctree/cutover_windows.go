@@ -4,7 +4,6 @@ package wsproctree
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +15,13 @@ import (
 )
 
 const supportedCutover = true
+
+// A complete Toolhelp32 snapshot proves a parent PID that names an
+// already-exited creator (or a recycled PID born after the child):
+// such links are normalized in cutoverAncestryMode instead of
+// blocking every kill on an ancestry chain that can never reach
+// a parentless process.
+const cutoverExitedParentOK = true
 
 type windowsCutoverBackend struct{}
 
@@ -52,8 +58,9 @@ func windowsCurrentUserSID(process windows.Handle) (string, error) {
 
 // List snapshots the process table with Toolhelp32 (native, in process;
 // no PowerShell), then enriches candidates and python-named processes
-// with birth time, owner SID, full image path, and — for python images —
-// the command line read from the process PEB.
+// with birth time, owner SID, full image path, and — for python images
+// only — the command line from ProcessCommandLineInformation on a
+// limited-query handle. No process memory is ever read.
 func (windowsCutoverBackend) List(ctx context.Context) ([]ProcInfo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -97,46 +104,32 @@ func (windowsCutoverBackend) Inspect(ctx context.Context, pid int) (ProcInfo, bo
 	if pid <= 0 {
 		return ProcInfo{}, false, nil
 	}
-	// One handle across identity and image reads, so the caller proofs
-	// bind to one incarnation.
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ, false, uint32(pid))
+	// One limited-query handle across identity, image, and (Python
+	// only) command-line reads, so the caller proofs bind to one
+	// incarnation. No VM-read or full-query right is ever requested.
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 			return ProcInfo{}, false, nil
 		}
-		// Access can be refused for the richer rights while the limited
-		// query still works; identity without command line is the
-		// honest fallback (CmdlineKnown stays false).
-		h, err = windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
-		if err != nil {
-			if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
-				return ProcInfo{}, false, nil
-			}
-			return ProcInfo{}, false, err
-		}
+		return ProcInfo{}, false, err
 	}
 	defer windows.CloseHandle(h)
-	p, gone := windowsProcFromHandle(pid, h, true)
+	p, gone := windowsProcFromHandle(pid, h)
 	if gone {
 		return ProcInfo{}, false, nil
 	}
 	return p, true, nil
 }
 
-// enrichWindowsProc fills birth/owner (and, when full is set or the
-// image is python-like, image path and command line) from a fresh
-// limited handle. Failures leave fields empty: the caller treats an
-// empty owner or birth on a candidate as a proof gap, never as proof.
+// enrichWindowsProc fills birth/owner (and, for candidate or
+// python-like images, image path and — Python only — command line)
+// from a fresh limited-query handle. Failures leave fields empty:
+// the caller treats an empty owner or birth on a candidate as a
+// proof gap, never as proof. A failed Python command-line read sets
+// the non-authorizing CmdlineAccessDenied hint.
 func enrichWindowsProc(p *ProcInfo, full bool) {
-	wantCmdline := full || isPythonImageName(p.Image) || isPythonImageName(p.ImagePath)
-	access := uint32(windows.PROCESS_QUERY_LIMITED_INFORMATION)
-	if wantCmdline {
-		access |= windows.PROCESS_QUERY_INFORMATION | windows.PROCESS_VM_READ
-	}
-	h, err := windows.OpenProcess(access, false, uint32(p.PID))
-	if err != nil && wantCmdline {
-		h, err = windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(p.PID))
-	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(p.PID))
 	if err != nil {
 		return
 	}
@@ -154,7 +147,7 @@ func enrichWindowsProc(p *ProcInfo, full bool) {
 	if sid, err := windowsCurrentUserSID(h); err == nil {
 		p.UID = sid
 	}
-	if full || matchCutoverImageName(p.Image) || wantCmdline {
+	if full || matchCutoverImageName(p.Image) || isPythonImageName(p.Image) {
 		if path, err := processImagePathOnHandle(h); err == nil {
 			p.ImagePath = path
 			if base := pathBaseWin(path); base != "" {
@@ -162,15 +155,20 @@ func enrichWindowsProc(p *ProcInfo, full bool) {
 			}
 		}
 	}
-	if wantCmdline {
+	// Command lines are read for Python images only: they are the
+	// sole Windows family whose root proof lives in argv. A denied
+	// read becomes a blocking hint, never a silent exclusion.
+	if osPythonImage(*p) {
 		if argv, err := windowsCommandLine(h); err == nil {
 			p.Cmdline = argv
 			p.CmdlineKnown = true
+		} else {
+			p.CmdlineAccessDenied = true
 		}
 	}
 }
 
-func windowsProcFromHandle(pid int, h windows.Handle, full bool) (ProcInfo, bool) {
+func windowsProcFromHandle(pid int, h windows.Handle) (ProcInfo, bool) {
 	p := ProcInfo{PID: pid}
 	var creation, exit, kernel, user windows.Filetime
 	if err := windows.GetProcessTimes(h, &creation, &exit, &kernel, &user); err != nil {
@@ -189,10 +187,16 @@ func windowsProcFromHandle(pid int, h windows.Handle, full bool) (ProcInfo, bool
 		p.ImagePath = path
 		p.Image = pathBaseWin(path)
 	}
-	if full {
+	// Command lines are re-read at kill time for Python images only
+	// (the legacy-holder root proof); a denied read sets the
+	// non-authorizing hint and leaves CmdlineKnown false, which
+	// makes the kill-time recheck fail closed.
+	if osPythonImage(p) {
 		if argv, err := windowsCommandLine(h); err == nil {
 			p.Cmdline = argv
 			p.CmdlineKnown = true
+		} else {
+			p.CmdlineAccessDenied = true
 		}
 	}
 	return p, false
@@ -222,83 +226,33 @@ func processImagePathOnHandle(handle windows.Handle) (string, error) {
 	}
 }
 
-// processBasicInformation is PROCESS_BASIC_INFORMATION (64-bit layout).
-type processBasicInformation struct {
-	ExitStatus                   int32
-	_                            uint32
-	PebBaseAddress               uintptr
-	AffinityMask                 uintptr
-	BasePriority                 int32
-	_                            uint32
-	UniqueProcessID              uintptr
-	InheritedFromUniqueProcessID uintptr
-}
-
-// windowsCommandLine reads the target's command line through its PEB:
-// ProcessBasicInformation gives the PEB, whose ProcessParameters field
-// (offset 0x20) points at RTL_USER_PROCESS_PARAMETERS, whose CommandLine
-// UNICODE_STRING sits at offset 0x28 on 64-bit Windows. WOW64 (32-bit)
-// targets have a different PEB layout and report unknown instead of
-// guessing.
+// windowsCommandLine reads a Python target's command line through
+// the OS ProcessCommandLineInformation query on a limited-query
+// handle: the kernel returns an inline copy of the string, so no
+// manual process-memory walking is ever involved.
+// The returned string is split with CommandLineToArgvW quoting
+// rules (parseWindowsCommandLine). Callers invoke this for Python
+// images only.
 func windowsCommandLine(h windows.Handle) ([]string, error) {
-	var wow bool
-	if err := windows.IsWow64Process(h, &wow); err == nil && wow {
-		return nil, errors.New("32-bit process command line is not readable")
+	const maxCommandLineInformationBytes = 1 << 20
+	size := uint32(8192)
+	for {
+		buf := make([]byte, size)
+		var retLen uint32
+		err := windows.NtQueryInformationProcess(h, windows.ProcessCommandLineInformation, unsafe.Pointer(&buf[0]), size, &retLen)
+		if err != nil {
+			if errors.Is(err, windows.STATUS_INFO_LENGTH_MISMATCH) && retLen > size && retLen <= maxCommandLineInformationBytes {
+				size = retLen
+				continue
+			}
+			return nil, err
+		}
+		s, err := decodeWindowsCommandLineInformation(buf, retLen, uintptr(unsafe.Pointer(&buf[0])))
+		if err != nil {
+			return nil, err
+		}
+		return parseWindowsCommandLine(s), nil
 	}
-	var pbi processBasicInformation
-	var retLen uint32
-	if err := windows.NtQueryInformationProcess(h, windows.ProcessBasicInformation, unsafe.Pointer(&pbi), uint32(unsafe.Sizeof(pbi)), &retLen); err != nil {
-		return nil, err
-	}
-	if pbi.PebBaseAddress == 0 {
-		return nil, errors.New("process has no PEB")
-	}
-	paramsPtr, err := readWindowsPointer(h, pbi.PebBaseAddress+0x20)
-	if err != nil {
-		return nil, err
-	}
-	if paramsPtr == 0 {
-		return nil, errors.New("process parameters are missing")
-	}
-	// UNICODE_STRING at params+0x28: Length u16, MaxLength u16, pad, Buffer ptr.
-	rawStr, err := readWindowsBytes(h, paramsPtr+0x28, 16)
-	if err != nil {
-		return nil, err
-	}
-	length := binary.LittleEndian.Uint16(rawStr[0:2])
-	buffer := uintptr(binary.LittleEndian.Uint64(rawStr[8:16]))
-	if length == 0 || buffer == 0 || length > 32*1024 {
-		return nil, errors.New("process command line is unavailable")
-	}
-	b, err := readWindowsBytes(h, buffer, uintptr(length))
-	if err != nil {
-		return nil, err
-	}
-	u16 := make([]uint16, len(b)/2)
-	for i := range u16 {
-		u16[i] = binary.LittleEndian.Uint16(b[2*i:])
-	}
-	return parseWindowsCommandLine(windows.UTF16ToString(u16)), nil
-}
-
-func readWindowsPointer(h windows.Handle, addr uintptr) (uintptr, error) {
-	b, err := readWindowsBytes(h, addr, 8)
-	if err != nil {
-		return 0, err
-	}
-	return uintptr(binary.LittleEndian.Uint64(b)), nil
-}
-
-func readWindowsBytes(h windows.Handle, addr uintptr, n uintptr) ([]byte, error) {
-	buf := make([]byte, n)
-	var read uintptr
-	if err := windows.ReadProcessMemory(h, addr, &buf[0], n, &read); err != nil {
-		return nil, err
-	}
-	if read != n {
-		return nil, fmt.Errorf("short process memory read: %d of %d bytes", read, n)
-	}
-	return buf, nil
 }
 
 // Terminate re-verifies birth and owner on the same handle it holds
