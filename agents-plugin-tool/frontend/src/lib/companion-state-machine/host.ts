@@ -9,7 +9,7 @@
 // - Replies: a message counts only when event.source is the current frame's
 //   window, its generationId is the active generation and its seq is the
 //   call in flight; everything else is dropped.
-// - Calls run one at a time (a queued tick is coalesced), so a call's 50 ms
+// - Calls run one at a time (a queued tick is coalesced), so a call's 150 ms
 //   window never includes time spent behind another call.
 // - Startup is two clocks. The startup budget (BRIDGE_STARTUP_TIMEOUT_MS by
 //   default, bounded to [2000, 5000] via options.startupBudgetMs for live
@@ -18,26 +18,26 @@
 //   It counts responsive time only (100 ms slices; a late slice counts its
 //   scheduled length), since the same-origin bridge frame shares the main
 //   thread with whatever else the page is doing, such as a VRM parse.
-//   The 200 ms init window starts only when the Worker reports "booted" (just
+//   The 1500 ms init window starts only when the Worker reports "booted" (just
 //   before it imports the pack script), so a loaded host does not charge
 //   frame and Worker startup to the script, while a script whose top level
-//   hangs still falls back at 200 ms.
-// - Watchdog: 200 ms for init, 50 ms per call, 250 ms hard stall. Before any
+//   hangs still falls back at 1500 ms.
+// - Watchdog: 1500 ms for init, 150 ms per call, 1000 ms hard stall. Before any
 //   deadline counts, the host yields one macrotask so a reply that was
 //   already queued behind the timer (a main-thread stall delays both) is
 //   delivered first; a call timer that fires over 10 ms late (a busy main
 //   thread) re-arms the window instead of charging it. Init and hard-stall
 //   watchdogs measure responsive time in 100 ms slices and invalidate their
 //   window across document visibility changes so main-thread stalls and
-//   background throttling are never charged to the script. A 50 ms miss
+//   background throttling are never charged to the script. A 150 ms miss
 //   resolves the caller with no intent and is a strike; a self-measured
-//   duration over 5 ms or a thrown handler is a strike; a clean reply resets
-//   the count. Three consecutive strikes are timing pressure, not a dead
+//   duration over 15 ms or a thrown handler is a strike; a clean reply resets
+//   the count. Five consecutive strikes are timing pressure, not a dead
 //   script, so the strike limit falls back recoverable (ticket 261222
-//   (6546)); a hard stall, an init timeout or failure, or a protocol
+//   (6546)); a hard stall, an init timeout, or a protocol
 //   violation (an intent validateIntent rejects, or one the Worker could not
 //   clone) end the generation with their established classifications
-//   (startup/hard-stall/strike recoverable, script/protocol/oversize not).
+//   (startup/init/hard-stall/strike recoverable, script/protocol/oversize not).
 //   Ending a generation posts "dispose" so the bridge terminates the old
 //   Worker. Without an external bridgeSlot the frame is then removed (the
 //   standalone Studio cleanup); with one, a bridge that proved responsive
@@ -61,7 +61,7 @@ import {
   STRIKE_LIMIT, TICK_INTERVAL_MS,
 } from "./types.ts";
 import type {
-  BridgeToHost, BuiltinScenarioTable, CompanionIntent, HostToBridge, MemoryCommit, MixerUpdate, StateMachineContext,
+  BridgeToHost, BuiltinScenarioTable, CompanionIntent, HostFallbackReason, HostToBridge, MemoryCommit, MixerUpdate, StateMachineContext,
   StateMachineContract, WorkerProbe,
 } from "./types.ts";
 
@@ -117,7 +117,7 @@ export type SandboxResult = {
 export type SandboxState =
   | { status: "idle" }
   | { status: "loading" | "active"; packId: string; etag: string; generationId: number }
-  | { status: "fallback"; packId: string; etag: string; reason: string; recoverable?: boolean };
+  | { status: "fallback"; packId: string; etag: string; reason: string; recoverable?: boolean; hostReason?: HostFallbackReason };
 
 export type SandboxDiagnostic = {
   kind: "ready" | "strike" | "fallback" | "warning";
@@ -128,6 +128,7 @@ export type SandboxDiagnostic = {
   strikes: number;
   durationMs?: number;
   recoverable?: boolean;
+  hostReason?: HostFallbackReason;
 };
 
 /**
@@ -264,7 +265,7 @@ type Call = {
   build(generationId: number, seq: number): HostToBridge;
   catalog: StateMachineContext["catalog"];
   resolve(result: SandboxResult, probe?: WorkerProbe | null): void;
-  /** The caller has its answer (a 50 ms miss); the reply is still awaited for liveness. */
+  /** The caller has its answer (a call-window miss); the reply is still awaited for liveness. */
   answered: boolean;
   timers: TimerHandle[];
 };
@@ -307,6 +308,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
   let current: Current | null = null;
   let reason = "";
   let recoverableFallback = false;
+  let fallbackHostReason: HostFallbackReason | undefined;
   let lastGeneration = 0;
   let generationId = 0;
   let frame: FrameHandle | null = null;
@@ -322,8 +324,8 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
   let nextSeq = 1;
   let inflight: Call | null = null;
   const queue: Call[] = [];
-  /** packId -> the revision whose generation fell back, why, and whether it is recoverable. */
-  const failed = new Map<string, { etag: string; reason: string; recoverable: boolean }>();
+  /** packId -> the revision whose generation fell back, why, its closed code, and whether it is recoverable. */
+  const failed = new Map<string, { etag: string; reason: string; recoverable: boolean; hostReason?: HostFallbackReason }>();
   let waiters: Array<(state: SandboxState) => void> = [];
   const listeners = new Set<(diagnostic: SandboxDiagnostic) => void>();
   let disposed = false;
@@ -356,16 +358,17 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
 
   function state(): SandboxState {
     if (status === "idle" || !current) return { status: "idle" };
-    if (status === "fallback") return { status, packId: current.packId, etag: current.etag, reason, recoverable: recoverableFallback };
+    if (status === "fallback") return { status, packId: current.packId, etag: current.etag, reason, recoverable: recoverableFallback, ...(fallbackHostReason ? { hostReason: fallbackHostReason } : {}) };
     return { status, packId: current.packId, etag: current.etag, generationId };
   }
 
-  function emit(kind: SandboxDiagnostic["kind"], message: string, durationMs?: number, recoverable?: boolean): void {
+  function emit(kind: SandboxDiagnostic["kind"], message: string, durationMs?: number, recoverable?: boolean, hostReason?: HostFallbackReason): void {
     const diagnostic: SandboxDiagnostic = {
       kind, packId: current?.packId ?? "", etag: current?.etag ?? "", generationId, message, strikes,
     };
     if (durationMs !== undefined) diagnostic.durationMs = durationMs;
     if (recoverable !== undefined) diagnostic.recoverable = recoverable;
+    if (hostReason !== undefined) diagnostic.hostReason = hostReason;
     for (const listener of [...listeners]) {
       try {
         listener(diagnostic);
@@ -601,14 +604,15 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
   }
 
   /** Ends the generation and falls back for the current revision. */
-  function fallBack(why: string, recoverable = false): void {
+  function fallBack(why: string, recoverable: boolean, hostReason: HostFallbackReason): void {
     if (!current || status === "fallback") return;
     dropFrame();
     status = "fallback";
     reason = why;
     recoverableFallback = recoverable;
-    failed.set(current.packId, { etag: current.etag, reason: why, recoverable });
-    emit("fallback", why, undefined, recoverable);
+    fallbackHostReason = hostReason;
+    failed.set(current.packId, { etag: current.etag, reason: why, recoverable, hostReason });
+    emit("fallback", why, undefined, recoverable, hostReason);
     drain(true, "");
     settle();
   }
@@ -620,6 +624,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     status = "loading";
     reason = "";
     recoverableFallback = false;
+    fallbackHostReason = undefined;
     strikes = 0;
     if (bridgeSlot) lastGeneration = Math.max(lastGeneration, bridgeSlot.lastGeneration ?? 0);
     generationId = ++lastGeneration;
@@ -643,9 +648,10 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
       () => {
         frameDoomed = true;
         callHook(options.onStartupTimeout);
+        const hostReason: HostFallbackReason = initPosted ? "worker-start-timeout" : "bridge-timeout";
         fallBack(initPosted
           ? "the sandbox Worker did not start within " + startupBudgetMs + " ms"
-          : "the sandbox bridge did not load within " + startupBudgetMs + " ms", true);
+          : "the sandbox bridge did not load within " + startupBudgetMs + " ms", true, hostReason);
       });
   }
 
@@ -668,13 +674,13 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     const generation = generationId;
     responsiveDeadline(lifecycleTimers, INIT_TIMEOUT_MS,
       () => generationId === generation && status === "loading",
-      () => fallBack("the state machine did not initialize within " + INIT_TIMEOUT_MS + " ms", false));
+      () => fallBack("the state machine did not initialize within " + INIT_TIMEOUT_MS + " ms", true, "init-timeout"));
   }
 
-  function strike(why: string, durationMs?: number): void {
+  function strike(why: string, hostReason: HostFallbackReason, durationMs?: number): void {
     strikes++;
-    emit("strike", why, durationMs);
-    if (strikes >= STRIKE_LIMIT) fallBack(STRIKE_LIMIT + " consecutive strikes; last: " + why, true);
+    emit("strike", why, durationMs, undefined, hostReason);
+    if (strikes >= STRIKE_LIMIT) fallBack(STRIKE_LIMIT + " consecutive strikes; last: " + why, true, hostReason);
   }
 
   function pump(): void {
@@ -689,10 +695,10 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     stallTolerantDeadline(call.timers, CALL_TIMEOUT_MS, () => missing() && !call.answered, () => {
       call.answered = true;
       call.resolve(none(false, ["the state machine missed its " + CALL_TIMEOUT_MS + " ms reply window"]), null);
-      strike("no reply within " + CALL_TIMEOUT_MS + " ms");
+      strike("no reply within " + CALL_TIMEOUT_MS + " ms", "call-timeout");
     });
     responsiveDeadline(call.timers, HARD_STALL_MS, missing,
-      () => fallBack("the state machine stalled for " + HARD_STALL_MS + " ms", true));
+      () => fallBack("the state machine stalled for " + HARD_STALL_MS + " ms", true, "hard-stall"));
   }
 
   function finish(call: Call, result: SandboxResult, probe?: WorkerProbe | null): void {
@@ -708,37 +714,37 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     const durationMs = msg["durationMs"];
     if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0) {
       finish(call, none(true));
-      fallBack("protocol violation: the reply carries no duration");
+      fallBack("protocol violation: the reply carries no duration", false, "protocol-no-duration");
       return;
     }
     const protocolError = msg["protocolError"];
     if (protocolError !== undefined) {
       finish(call, none(true));
-      fallBack("protocol violation: " + String(protocolError));
+      fallBack("protocol violation: " + String(protocolError), false, "protocol-error");
       return;
     }
     const late = call.answered;
     const error = msg["error"];
     if (error !== undefined) {
       finish(call, { intent: null, durationMs, warnings: ["the state machine threw: " + String(error)], fallback: false });
-      if (!late) strike("handler threw: " + String(error), durationMs);
+      if (!late) strike("handler threw: " + String(error), "handler-throw", durationMs);
       pump();
       return;
     }
     const checked = validateIntent(msg["intent"], call.catalog);
     if (!checked.ok) {
       finish(call, none(true));
-      fallBack("protocol violation: " + checked.error);
+      fallBack("protocol violation: " + checked.error, false, "invalid-intent");
       return;
     }
     for (const warning of checked.warnings) emit("warning", warning, durationMs);
     const result: SandboxResult = { intent: checked.intent, durationMs, warnings: checked.warnings, fallback: false };
     if (late) {
-      // Already counted as a 50 ms miss; the reply only proves liveness.
+      // Already counted as a call-window miss; the reply only proves liveness.
       finish(call, result);
     } else if (durationMs > SELF_BUDGET_MS) {
       finish(call, result);
-      strike("handler ran " + durationMs.toFixed(1) + " ms (budget " + SELF_BUDGET_MS + " ms)", durationMs);
+      strike("handler ran " + durationMs.toFixed(1) + " ms (budget " + SELF_BUDGET_MS + " ms)", "self-budget", durationMs);
       if (status !== "active") {
         // The strike ended the generation; the caller already has the intent.
         return;
@@ -762,7 +768,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
         postInit();
       } else {
         frameDoomed = true;
-        fallBack("the sandbox bridge is unavailable");
+        fallBack("the sandbox bridge is unavailable", false, "bridge-hello-failed");
       }
       return;
     }
@@ -784,7 +790,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
         settle();
         pump();
       } else {
-        fallBack("the state machine failed to load: " + String(data["error"] ?? "unknown error"));
+        fallBack("the state machine failed to load: " + String(data["error"] ?? "unknown error"), false, "worker-ready-failed");
       }
       return;
     }
@@ -842,7 +848,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     dropFrame();
     drain(true, "");
     status = "loading";
-    fallBack("the script exceeds " + SCRIPT_MAX_BYTES + " bytes");
+    fallBack("the script exceeds " + SCRIPT_MAX_BYTES + " bytes", false, "script-oversize");
     return true;
   }
 
@@ -872,6 +878,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
         status = "fallback";
         reason = remembered.reason;
         recoverableFallback = remembered.recoverable;
+        fallbackHostReason = remembered.hostReason;
         settle();
         return Promise.resolve(state());
       }
@@ -920,6 +927,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
       current = null;
       reason = "";
       recoverableFallback = false;
+      fallbackHostReason = undefined;
       settle();
       disposed = true;
       unlisten();

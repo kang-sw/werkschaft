@@ -168,7 +168,8 @@ async function readRecoveryDom(page) {
 const DUMP_HISTORY_KINDS = new Set(['fault', 'fallback', 'timer', 'visibility', 'reset', '[redacted]']);
 const DUMP_HISTORY_TARGETS = new Set(['primary', 'default', 'fallback', 'static', 'none', '[redacted]']);
 const DUMP_HISTORY_REASONS = new Set(['none', 'unknown', 'host-fallback', 'host-strike', 'load-failure', 'fetch-failure', 'execution-failure', 'script-requested-fallback', 'conductor-requested-fallback', 'recovery-window-exhausted', '[redacted]']);
-const DUMP_HISTORY_ACTIONS = new Set(['static', 'fallback', 'handoff', 'arm', 'fire', 'cancel', 'retry', 'reset', 'interrupt', '[redacted]']);
+const DUMP_HISTORY_ACTIONS = new Set(['static', 'fallback', 'handoff', 'arm', 'fire', 'cancel', 'retry', 'reset', 'interrupt', 'auto-wake', '[redacted]']);
+const DUMP_HISTORY_HOST_REASONS = new Set(['bridge-timeout', 'worker-start-timeout', 'init-timeout', 'hard-stall', 'call-timeout', 'self-budget', 'handler-throw', 'protocol-no-duration', 'protocol-error', 'invalid-intent', 'invalid-mixer-state', 'script-oversize', 'bridge-hello-failed', 'worker-ready-failed', '[redacted]']);
 
 async function collectCompanionDump(page) {
   return page.evaluate(async () => {
@@ -220,6 +221,9 @@ function assertCompanionDump(collected, label, expect = {}) {
   assert.ok(!embeddedJson.includes('ws-companion-clip/v2'), label + ': raw v2 schema string is mapped, never dumped verbatim');
   assert.equal(companion.status.packId, '[redacted]', label + ': status pack id is redacted');
   assert.equal(companion.diagnostics.attachment.packId, '[redacted]', label + ': attachment pack id is redacted');
+  assert.equal(companion.diagnostics.attachment.recoveryWindowMax, 12, label + ': attachment recoveryWindowMax is the raised rolling cap');
+  assert.ok(Number.isSafeInteger(companion.diagnostics.attachment.recoveryWindowUsed) && companion.diagnostics.attachment.recoveryWindowUsed >= 0, label + ': attachment recoveryWindowUsed is a safe count');
+  assert.equal(typeof companion.diagnostics.attachment.autoWakePending, 'boolean', label + ': attachment autoWakePending is boolean');
 
   const stageSection = companion.stage;
   assert.ok(stageSection && typeof stageSection === 'object', label + ': stage section present');
@@ -277,8 +281,16 @@ function assertCompanionDump(collected, label, expect = {}) {
   assert.ok(Array.isArray(live.history), label + ': live history exists');
   assert.ok(Array.isArray(companion.history) && companion.history.length <= 16, label + ': history bounded at 16 entries');
   assert.equal(companion.history.length, live.history.length, label + ': history length matches the live recovery ring');
-  for (const entry of companion.history) {
-    assert.deepEqual(Object.keys(entry).sort(), ['action', 'atMs', 'kind', 'reason', 'recoverable', 'recoveryCount', 'target'], label + ': history entry is the whitelisted shape');
+  for (const [idx, entry] of companion.history.entries()) {
+    const keys = Object.keys(entry).sort();
+    const baseKeys = ['action', 'atMs', 'kind', 'reason', 'recoverable', 'recoveryCount', 'target'];
+    assert.deepEqual(keys, 'hostReason' in entry ? [...baseKeys, 'hostReason'].sort() : baseKeys, label + ': history entry is the whitelisted shape (hostReason optional, host-origin only)');
+    if ('hostReason' in entry) {
+      assert.ok(DUMP_HISTORY_HOST_REASONS.has(entry.hostReason), label + ': history.hostReason is a closed code');
+      assert.equal(entry.hostReason, live.history[idx]?.hostReason, label + ': history.hostReason matches the live closed code');
+    } else {
+      assert.equal(live.history[idx]?.hostReason, undefined, label + ': absent hostReason stays absent in the dump');
+    }
     assert.ok(entry.atMs === null || (Number.isFinite(entry.atMs) && entry.atMs >= 0), label + ': history.atMs bounded or null');
     assert.ok(DUMP_HISTORY_KINDS.has(entry.kind), label + ': history.kind is a closed code');
     assert.ok(DUMP_HISTORY_TARGETS.has(entry.target), label + ': history.target is a closed code');
@@ -298,9 +310,19 @@ function rectsOverlap(a, b, margin = 0) {
 }
 
 // Drive a page into real transient rolling-cap exhaustion (locked state) using
-// HTTP 503 on both script endpoints and sequential script reload broadcasts.
+// HTTP 503 on both script endpoints. Under the single-charge policy a script
+// broadcast alone never charges the rolling window: only a scheduled recovery
+// timer fire does (once per actual restart attempt), and the primary->default
+// safety handoff charges nothing. So this walks 12 real timer fires: after
+// each completed charge (observed causally via recoveryWindowUsed) a fresh
+// script revision resets only the backoff index (scriptChanged sets
+// recoveryCount = 0), which keeps every following backoff at the first 1s
+// step instead of waiting out the 1s/4s/15s/60s ladder. The 12th charge fills
+// the 12-per-10m window; the restart then cannot schedule, locks, and arms
+// the dedicated auto-wake timer.
 // Returns the snapshot observed during the first silent auto-recovery window.
 async function driveToExhaustedTransient(page, prefix, allowState) {
+  const RECOVERY_WINDOW_MAX = 12;
   const packUrlPattern = `**/api/companion/packs/${packID}/state-machine*`;
   const defaultUrlPattern = '**/api/companion/default-pack/state-machine*';
   allowState.allow503 = true;
@@ -308,29 +330,30 @@ async function driveToExhaustedTransient(page, prefix, allowState) {
   await page.route(defaultUrlPattern, route => route.fulfill({ status: 503, contentType: 'text/plain', body: 'transient default fetch failure' }));
 
   // Step 1: enter silent auto-recovery (static fallback with pending retry timer).
+  // No charge has been spent yet: the timer fire is what charges.
   await sendScriptBroadcast(page, `${prefix}-1`);
   await page.waitForFunction(() => {
     const att = window.WsCompanion?.stateMachine?.diagnostics?.()?.attachment;
-    return !!(att && att.mode === 'static' && att.defaultFailed && att.recoveryPending);
+    return !!(att && att.mode === 'static' && att.defaultFailed && att.recoveryPending && att.autoWakePending !== true);
   });
   const silentSnap = await readRecoveryDom(page);
 
-  // Steps 2..N: exhaust the real 6/10m rolling recovery cap cleanly (~300ms quiet spacing each).
-  for (let i = 2; i <= 9; i++) {
-    const stateNow = await page.evaluate(() => window.WsCompanion?.stateMachine?.recoveryState?.() || '');
-    if (stateNow === 'locked') break;
-    const prevAt = await page.evaluate(() => window.WsCompanion?.stateMachine?.diagnostics?.()?.lastFault?.atMs || 0);
-    await sendScriptBroadcast(page, `${prefix}-${i}`);
-    await page.waitForFunction(prev => {
-      const sm = window.WsCompanion?.stateMachine;
-      const diag = sm?.diagnostics?.();
-      const att = diag?.attachment;
-      if (!att || att.mode !== 'static' || !att.defaultFailed) return false;
-      if (sm.recoveryState() === 'locked') return true;
-      return att.recoveryPending && (diag.lastFault?.atMs || 0) > prev;
-    }, prevAt);
+  // Steps 2..12: wait for each real 1s-backoff timer fire to complete its
+  // charge, then reset the backoff index with a script revision (never the
+  // rolling window) so the next backoff is again the first 1s step.
+  for (let charge = 1; charge < RECOVERY_WINDOW_MAX; charge++) {
+    await page.waitForFunction(want => {
+      const att = window.WsCompanion?.stateMachine?.diagnostics?.()?.attachment;
+      return !!att && att.recoveryWindowUsed >= want;
+    }, charge);
+    await sendScriptBroadcast(page, `${prefix}-reset-${charge}`);
   }
-  await page.waitForFunction(() => window.WsCompanion?.stateMachine?.recoveryState?.() === 'locked');
+  await page.waitForFunction(max => {
+    const sm = window.WsCompanion?.stateMachine;
+    const att = sm?.diagnostics?.()?.attachment;
+    return sm?.recoveryState?.() === 'locked'
+      && !!att && att.recoveryWindowUsed >= max && att.autoWakePending === true;
+  }, RECOVERY_WINDOW_MAX);
   return { packUrlPattern, defaultUrlPattern, silentSnap };
 }
 
@@ -565,6 +588,9 @@ async function buildContactSheet(browser, scenes, mockupShots) {
     assert.equal(silent.attachment.defaultFailed, true, 'silent recovery marks defaultFailed');
     assert.equal(silent.attachment.defaultPermanentFailure, false, 'silent recovery is transient');
     assert.equal(silent.attachment.recoveryPending, true, 'silent recovery has pending timer');
+    assert.equal(silent.attachment.recoveryWindowUsed, 0, 'silent recovery has spent no rolling-window charge yet (the pending fire charges)');
+    assert.equal(silent.attachment.recoveryWindowMax, 12, 'silent recovery reports the raised rolling cap');
+    assert.equal(silent.attachment.autoWakePending, false, 'silent recovery arms no wake while a backoff is pending');
     assert.equal(silent.recoveryState, '', 'silent recovery keeps recoveryState empty');
     assert.equal(silent.slot.hidden, true, 'silent recovery keeps slot hidden');
     assert.equal(silent.pill.hidden, true, 'silent recovery keeps pill hidden');
@@ -576,20 +602,27 @@ async function buildContactSheet(browser, scenes, mockupShots) {
     assert.equal(locked.attachment.defaultFailed, true, 'locked marks defaultFailed');
     assert.equal(locked.attachment.defaultPermanentFailure, false, 'locked is not permanent');
     assert.equal(locked.attachment.recoveryPending, false, 'locked has no pending timer');
+    assert.equal(locked.attachment.recoveryWindowUsed, 12, 'locked has spent the full 12-charge rolling window on real timer fires');
+    assert.equal(locked.attachment.recoveryWindowMax, 12, 'locked reports the raised rolling cap');
+    assert.equal(locked.attachment.autoWakePending, true, 'locked arms the dedicated auto-wake timer');
     assert.equal(locked.slot.hidden, false, 'locked shows recovery slot');
     assert.equal(locked.pill.hidden, false, 'locked shows recovery pill');
     assert.equal(locked.pill.state, 'locked', 'pill data-state is locked');
     assert.equal(locked.pill.title, KO.transientTitle, 'locked carries transient KO tooltip');
     assert.equal(locked.pill.busy, false, 'locked pill is not busy');
     assert.equal(locked.pill.leaving, false, 'locked pill is not leaving');
-    assert.equal(locked.retry.hidden, false, 'locked retry button visible');
+    assert.equal(locked.retry.hidden, false, 'locked retry button visible (auto-wake pending never hides manual retry)');
     assert.equal(locked.retry.disabled, false, 'locked retry button enabled');
     console.log('3. exhausted transient locked state verified');
     const lockedDump = assertCompanionDump(await collectCompanionDump(pageA), 'locked transient dump');
     assert.equal(lockedDump.diagnostics.attachment.mode, 'static', 'locked dump diagnostic attachment is static');
+    assert.equal(lockedDump.diagnostics.attachment.recoveryWindowUsed, 12, 'locked dump telemetry reports the spent rolling window');
+    assert.equal(lockedDump.diagnostics.attachment.recoveryWindowMax, 12, 'locked dump telemetry reports the raised cap');
+    assert.equal(lockedDump.diagnostics.attachment.autoWakePending, true, 'locked dump telemetry reports the pending auto-wake');
     assert.ok(lockedDump.history.length > 0, 'locked dump carries fault history');
     assert.ok(lockedDump.history.some(e => e.kind === 'fault' || e.kind === 'fallback'), 'locked dump history records the fault/fallback entries');
     assert.ok(lockedDump.history.some(e => e.recoveryCount >= 1), 'locked dump history records recovery attempts');
+    assert.ok(lockedDump.history.some(e => e.kind === 'timer' && e.action === 'fire'), 'locked dump history records real timer-fire charges');
     console.log('3b. locked transient real-collector dump (fault history) verified');
 
     // --- 4. Literal actual slot widths 220 / 230 / 231 / 240 px ---
@@ -920,6 +953,7 @@ async function buildContactSheet(browser, scenes, mockupShots) {
     assert.equal(permSnap.attachment.defaultFailed, true, 'deterministic fault sets defaultFailed');
     assert.equal(permSnap.attachment.defaultPermanentFailure, true, 'deterministic fault sets defaultPermanentFailure');
     assert.equal(permSnap.attachment.recoveryPending, false, 'deterministic fault schedules no auto retry');
+    assert.equal(permSnap.attachment.autoWakePending, false, 'permanent fault arms no auto-wake');
     assert.equal(permSnap.slot.hidden, false, 'deterministic fault shows recovery slot');
     assert.equal(permSnap.pill.hidden, false, 'deterministic fault shows recovery pill');
     assert.equal(permSnap.pill.state, 'permanent', 'deterministic pill data-state is permanent');
@@ -928,7 +962,9 @@ async function buildContactSheet(browser, scenes, mockupShots) {
     const permanentDump = assertCompanionDump(await collectCompanionDump(pageB), 'permanent fault dump');
     assert.equal(permanentDump.diagnostics.attachment.defaultPermanentFailure, true, 'permanent dump diagnostic latches the permanent failure');
     assert.equal(permanentDump.diagnostics.attachment.recoveryPending, false, 'permanent dump schedules no auto retry');
+    assert.equal(permanentDump.diagnostics.attachment.autoWakePending, false, 'permanent dump arms no auto-wake');
     assert.ok(permanentDump.history.some(e => e.kind === 'fault' || e.kind === 'fallback'), 'permanent dump history records the deterministic fault');
+    assert.ok(permanentDump.history.some(e => e.hostReason === 'invalid-mixer-state'), 'permanent dump history carries the closed invalid-mixer-state hostReason');
     console.log('9c. permanent real-collector dump (fault history) verified');
 
     // Restore valid pack script on pageB and revive via existing Settings Retry

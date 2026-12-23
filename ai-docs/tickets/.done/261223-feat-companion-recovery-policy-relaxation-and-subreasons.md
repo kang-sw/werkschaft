@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 427fcd3c7b143103
 sage-review-design-reviewed: 427fcd3c7b143103
+completed: 2026-12-23
 ---
 
 # Companion Recovery Policy Relaxation, Auto-Wake, and Host Fallback Sub-Reason Codes
@@ -170,3 +171,16 @@ Implement all four settled axes across the companion sandbox host, dashboard sta
      - Targeted browser tests (`go test -tags browser -run 'TestCompanionRecovery|TestFrontendDump' ./internal/wsdashboard`) — no unfiltered `-tags browser` suite.
 
    - If any UI/stage file is touched, run the approved Variant A visual/no-regression side-by-side capture check specified in Constraints (docked 220/230/231/240 px and floating mode).
+
+### Result (d5c8839e99) - 2026-12-23
+
+The host now allows 1500 ms for initialization, 1000 ms for hard stalls, 150 ms for calls and 15 ms for self-time, with five consecutive strikes. Initialization timeout is transient. Both startup results and runtime diagnostics carry closed host codes.
+
+Safety handoffs to the default conductor are free. Each automatic restart spends one of 12 attempts per ten minutes. A 30-second healthy period resets backoff while retaining charges. A dedicated wake timer waits for the applicable window or cooldown, freezes while paused, and keeps manual Retry available during a static lock. A permanent primary failure cancels the wake even during a reversible handoff. Settings and pill styling stayed unchanged.
+
+The v1 collector preserves the 14 allowed host codes, auto-wake history and attachment budget telemetry. Scenario 69a records T1 compatibility, including old collectors redacting the new action. The companion section stays below 10,000 bytes and the whole dump keeps its 48 MiB cap.
+
+- The frontend build produced 99 bundles including the worker bridge. Package generation and `--check` passed. `npm run --prefix frontend verify` passed with 7,651 tests passing and six unrelated browser cases skipped.
+- `go test ./internal/frontendcontract/...`, six untagged dashboard checks and 16 targeted `-tags browser` checks passed. Both frontend contract entrypoints require the browser tag. The run included 64 conductor and 35 dump cases. No warnings.
+- Compared `/private/tmp/companion-recovery-pupil-pond-paver/variant-a.png` with `ai-docs/assets/mockups/261222/companion-recovery-pill/index.html`. The recovery pill matched at docked 220, 230, 231 and 240 px and in floating mode. The browser test confirmed hidden-stage suppression and enabled Retry while a wake was pending.
+- Full independent correctness, fit, test and performance reviews cleared `2e42bd8351..d5c8839e99`. Fit noted two optional cleanups in the visibility predicates and defensive timer clearing. All existing restart paths already cancel wake through `stop`.

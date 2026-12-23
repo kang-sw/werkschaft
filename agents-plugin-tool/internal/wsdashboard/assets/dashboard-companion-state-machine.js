@@ -10,7 +10,8 @@
   const PREF = "ws.companion.stateMachine.builtin.";
   const RECOVERY_DELAYS_MS = [1000, 4000, 15000, 60000];
   const RECOVERY_WINDOW_MS = 600000;
-  const RECOVERY_WINDOW_MAX = 6;
+  const RECOVERY_WINDOW_MAX = 12;
+  const LOCK_WAKE_COOLDOWN_MS = 120000;
   const VISIBILITY_COOLDOWN_MS = 15000;
   const HEALTHY_RESET_MS = 30000;
   const QUIET_MS = 300;
@@ -20,8 +21,9 @@
   const BRAIN_PHASES = new Set(["working", "waiting_subagent", "bg_job", "idle"]);
   const BRAIN_COUNT_MAX = 9999;
   // Recovery history (ticket 261222 (6550)/(6558)): an attachment-local
-  // ring of at most 16 entries, each exactly seven primitive fields built
-  // only from the closed code sets below. Raw fault reasons, script text,
+  // ring of at most 16 entries, each seven primitive fields plus an
+  // optional closed hostReason, built only from the closed code sets
+  // below. Raw fault reasons, script text,
   // and pack/session identifiers are never passed into recordHistory:
   // callers pass one of these stable internal codes instead.
   const RECOVERY_HISTORY_MAX = 16;
@@ -30,7 +32,12 @@
   const HISTORY_REASONS = new Set(["none", "unknown", "host-fallback", "host-strike", "load-failure",
     "fetch-failure", "execution-failure", "script-requested-fallback", "conductor-requested-fallback",
     "recovery-window-exhausted"]);
-  const HISTORY_ACTIONS = new Set(["static", "fallback", "handoff", "arm", "fire", "cancel", "retry", "reset", "interrupt"]);
+  const HISTORY_ACTIONS = new Set(["static", "fallback", "handoff", "arm", "fire", "cancel", "retry", "reset", "interrupt", "auto-wake"]);
+  // Closed host sub-reason codes (ticket 261223 (6754)); only these exact
+  // values may ride on a history entry, and only on host-origin entries.
+  const HOST_HISTORY_REASONS = new Set(["bridge-timeout", "worker-start-timeout", "init-timeout", "hard-stall",
+    "call-timeout", "self-budget", "handler-throw", "protocol-no-duration", "protocol-error", "invalid-intent",
+    "invalid-mixer-state", "script-oversize", "bridge-hello-failed", "worker-ready-failed"]);
 
   let liveBrain = { phase: "idle", runningSubagents: 0, runningExecJobs: 0 };
   let brainIdentity = "";
@@ -240,9 +247,12 @@
         // recovery backoff and the fault quiet wait freeze with their
         // remaining time and resume when the stage is active again.
         suspendRecovery(att);
+        suspendAutoWake(att);
         suspendQuiet(att);
       } else {
         const resumedRecovery = resumeRecovery(att);
+        // Wake resumes independently: it must never suppress a visibility retry.
+        resumeAutoWake(att);
         resumeQuiet(att);
         if (docReturned && !resumedRecovery) maybeVisibilityRetry(att);
       }
@@ -518,12 +528,12 @@
   // field is validated against the closed code sets above, so no caller
   // can smuggle freeform text into a snapshot. Runs only on recovery
   // transitions, never on a hot path.
-  function recordHistory(att, kind, target, reason, recoverable, action) {
+  function recordHistory(att, kind, target, reason, recoverable, action, hostReason) {
     if (!att) return;
     if (!Array.isArray(att.history)) att.history = [];
     const at = nowMs();
     const count = Number(att.recoveryCount);
-    att.history.push({
+    const entry = {
       atMs: Number.isFinite(at) ? at : null,
       kind: HISTORY_KINDS.has(kind) ? kind : "fault",
       target: HISTORY_TARGETS.has(target) ? target : "none",
@@ -531,7 +541,9 @@
       recoverable: recoverable === true,
       recoveryCount: Number.isFinite(count) && count > 0 ? Math.floor(count) : 0,
       action: HISTORY_ACTIONS.has(action) ? action : "fallback"
-    });
+    };
+    if (HOST_HISTORY_REASONS.has(hostReason)) entry.hostReason = hostReason;
+    att.history.push(entry);
     if (att.history.length > RECOVERY_HISTORY_MAX) {
       att.history.splice(0, att.history.length - RECOVERY_HISTORY_MAX);
     }
@@ -584,10 +596,14 @@
   // snapshot for the current target. History entries are fresh copies.
   function recoverySnapshot() {
     const att = current;
-    const history = att && Array.isArray(att.history) ? att.history.map(entry => ({
-      atMs: entry.atMs, kind: entry.kind, target: entry.target, reason: entry.reason,
-      recoverable: entry.recoverable, recoveryCount: entry.recoveryCount, action: entry.action
-    })) : [];
+    const history = att && Array.isArray(att.history) ? att.history.map(entry => {
+      const copy = {
+        atMs: entry.atMs, kind: entry.kind, target: entry.target, reason: entry.reason,
+        recoverable: entry.recoverable, recoveryCount: entry.recoveryCount, action: entry.action
+      };
+      if (HOST_HISTORY_REASONS.has(entry.hostReason)) copy.hostReason = entry.hostReason;
+      return copy;
+    }) : [];
     let conductor = null;
     const authority = att?.authority;
     if (authority && typeof authority === "object") {
@@ -774,6 +790,7 @@
       att.packFailed = true;
       att.packPermanentFailure = true;
       att.packReason = reason || "";
+      clearAutoWake(att);
     } else if (att.recoveryCount >= RECOVERY_DELAYS_MS.length || !autoAttemptAllowed(att)) {
       att.packFailed = true;
       att.packReason = reason || "";
@@ -796,6 +813,9 @@
     if (att.lastAutoAttemptAt !== null && att.lastAutoAttemptAt !== undefined && now - att.lastAutoAttemptAt < VISIBILITY_COOLDOWN_MS) return;
     interruptHealthy(att);
     if (!recordAutoAttempt(att, now)) return;
+    // Accepted retry only: the wake is spent with this charge, so it can
+    // never charge or restart a second time behind the visibility retry.
+    clearAutoWake(att);
     // Eligible return: clear only the transient pack latch (a deterministic
     // latch returned above). Clearing before the restart keeps start()
     // from treating the fresh pack attempt as a forced fallback.
@@ -807,7 +827,7 @@
       run.defaultPermanentFailure = false;
       run.failureReason = "";
       run.fallback = null;
-      fallbackSandbox(att, run, run.fallbackReason || "", { fault: true, claimed: true, reasonCode: "none", recoverable: true });
+      fallbackSandbox(att, run, run.fallbackReason || "", { fault: true, reasonCode: "none", recoverable: true });
     } else {
       stop(att);
       start(att);
@@ -857,11 +877,14 @@
     report(att.S, att.pack.id, "fallback", reason);
   }
 
-  function staticFallback(att, run, reason, recoverable, reasonCode) {
+  function staticFallback(att, run, reason, recoverable, reasonCode, hostReason) {
     if (!alive(att, run) || run.defaultFailed) return;
     const isFallbackTarget = !!run.fallback;
-    recordHistory(att, "fault", isFallbackTarget ? "fallback" : run.defaultMode ? "default" : "primary", reasonCode, recoverable === true, "static");
+    recordHistory(att, "fault", isFallbackTarget ? "fallback" : run.defaultMode ? "default" : "primary", reasonCode, recoverable === true, "static", hostReason);
     clearRecoveryTimer(att);
+    // A permanent landing never wakes on its own; any wake armed for an
+    // earlier transient latch is spent with the manual-only lock.
+    if (!recoverable || att.packPermanentFailure === true) clearAutoWake(att);
     run.defaultFailed = true;
     run.defaultPermanentFailure = !recoverable;
     run.failureReason = reason;
@@ -877,6 +900,9 @@
     switchAuthority(att, "static");
     reportFallback(att, run, reason);
     const retrying = recoverable && scheduleRecovery(att, run, isFallbackTarget && !run.hostDisposed ? "fallback" : "primary");
+    // Transient lock with no immediate backoff slot: arm the dedicated
+    // wake instead of stranding the pill until a tab cycle or manual retry.
+    if (!retrying && recoverable) maybeArmAutoWake(att, run);
     settleManual(att, run);
     warnFault(retrying ? "static fallback, retry " + att.recoveryCount + "/" + RECOVERY_DELAYS_MS.length
       : recoverable ? "static fallback, recovery exhausted" : "static fallback", reason, recoverable);
@@ -920,16 +946,20 @@
       att.recoveryPending = null;
       recordHistory(att, "timer", kind, "none", true, "fire");
       interruptHealthy(att);
-      if (!recordAutoAttempt(att)) { notifyRecovery(att); return; }
+      if (!recordAutoAttempt(att)) { maybeArmAutoWake(att, run); notifyRecovery(att); return; }
       if (kind === "fallback" && att.run === run && run.host && !run.hostDisposed && !run.defaultMode) {
         run.defaultFailed = false;
         run.defaultPermanentFailure = false;
         run.failureReason = "";
         run.fallback = null;
-        fallbackSandbox(att, run, run.fallbackReason || "", { fault: true, claimed: true, reasonCode: "none", recoverable: true });
+        fallbackSandbox(att, run, run.fallbackReason || "", { fault: true, reasonCode: "none", recoverable: true });
         notifyRecovery(att);
         return;
       }
+      // A scheduled primary restart must not strand a transient pack
+      // latch: start() would read packFailed as a forced fallback and
+      // never retry the pack. Deterministic latches are preserved.
+      if (att.packPermanentFailure !== true) { att.packFailed = false; att.packReason = ""; }
       stop(att);
       start(att);
       notifyRecovery(att);
@@ -974,7 +1004,130 @@
       armRecoveryTimer(att, pending, delayMs);
     }
     recordHistory(att, "timer", kind, "none", true, "arm");
+    // Ordinary recovery took ownership (e.g. the default faulted while a
+    // pack wake was pending): the stale wake must never charge again.
+    clearAutoWake(att);
     notifyRecovery(att);
+    return true;
+  }
+
+  // --- Dedicated auto-wake timer (ticket 261223 (6752)/(6753)/(6760)) ---
+  // Separate from recoveryTimer: hasPendingRecovery stays false while a
+  // wake is pending, so recoveryStateFor keeps returning "locked" in
+  // static fallback and maybeVisibilityRetry stays unblocked.
+  function hasPendingWake(att) {
+    return !!att?.wakePending || (att?.autoWakeTimer !== null && att?.autoWakeTimer !== undefined);
+  }
+  function isStaticLockedTransient(att, run) {
+    return !!run && att.authority === "static" && run.defaultFailed === true && !run.defaultPermanentFailure;
+  }
+  function isPackLatchedTransient(att) {
+    return att?.packFailed === true && att.packPermanentFailure !== true;
+  }
+  function clearAutoWake(att) {
+    if (!att) return;
+    const hadPending = !!att.wakePending;
+    const hadTimer = att.autoWakeTimer !== null && att.autoWakeTimer !== undefined;
+    if (!hadPending && !hadTimer) return;
+    att.autoWakeGen = (att.autoWakeGen || 0) + 1;
+    att.wakePending = null;
+    if (hadTimer) clearTimeout(att.autoWakeTimer);
+    att.autoWakeTimer = null;
+  }
+  function autoWakeDelayMs(att, now) {
+    pruneRecoveryWindow(att, now);
+    // Conditional terms (6752): each clock contributes only when it is
+    // the binding exhaustion; both together wait for the later term.
+    const windowReadyAt = att.recoveryTimes.length >= RECOVERY_WINDOW_MAX ? att.recoveryTimes[0] + RECOVERY_WINDOW_MS : 0;
+    const cooldownReadyAt = att.recoveryCount >= RECOVERY_DELAYS_MS.length && att.lastAutoAttemptAt !== null && att.lastAutoAttemptAt !== undefined
+      ? att.lastAutoAttemptAt + LOCK_WAKE_COOLDOWN_MS : 0;
+    return Math.max(1000, Math.max(windowReadyAt, cooldownReadyAt) - now);
+  }
+  function maybeArmAutoWake(att, run) {
+    if (!alive(att, run) || att.S.cancel?.signal?.aborted) return false;
+    if (run.defaultPermanentFailure || att.packPermanentFailure === true) return false;
+    if (hasPendingRecovery(att)) return false;
+    if (!isStaticLockedTransient(att, run) && !isPackLatchedTransient(att)) return false;
+    if (typeof setTimeout !== "function") return false;
+    // Refresh: quiet/fetch waits and healthy resets may have slid a term
+    // open (or closed the backoff term) since the earlier arming.
+    if (hasPendingWake(att)) clearAutoWake(att);
+    const delayMs = autoWakeDelayMs(att, nowMs());
+    const pending = att.wakePending = { run, gen: 0, dueAt: 0, remainingMs: delayMs, suspended: false };
+    if (stagePaused(att.S)) {
+      pending.suspended = true;
+      att.autoWakeGen = (att.autoWakeGen || 0) + 1;
+      pending.gen = att.autoWakeGen;
+    } else {
+      armAutoWakeTimer(att, pending, delayMs);
+    }
+    notifyRecovery(att);
+    return true;
+  }
+  function armAutoWakeTimer(att, pending, delayMs) {
+    const gen = att.autoWakeGen = (att.autoWakeGen || 0) + 1;
+    pending.gen = gen;
+    pending.dueAt = nowMs() + delayMs;
+    pending.suspended = false;
+    const run = pending.run;
+    const handle = setTimeout(() => {
+      if (gen !== att.autoWakeGen || att.wakePending !== pending) return;
+      if (att.autoWakeTimer === handle) att.autoWakeTimer = null;
+      if (current !== att || att.run !== run || att.S.cancel?.signal?.aborted) return;
+      if (stagePaused(att.S)) {
+        pending.remainingMs = 0;
+        pending.suspended = true;
+        att.autoWakeGen = (att.autoWakeGen || 0) + 1;
+        pending.gen = att.autoWakeGen;
+        notifyRecovery(att);
+        return;
+      }
+      att.wakePending = null;
+      // Ordinary recovery owns the restart exclusively: never charge or
+      // restart behind a pending recovery timer (6760).
+      if (hasPendingRecovery(att)) { notifyRecovery(att); return; }
+      if (run.defaultPermanentFailure || att.packPermanentFailure === true) { notifyRecovery(att); return; }
+      const staticLocked = isStaticLockedTransient(att, run);
+      if (!staticLocked && !isPackLatchedTransient(att)) { notifyRecovery(att); return; }
+      pruneRecoveryWindow(att, nowMs());
+      if (att.recoveryTimes.length >= RECOVERY_WINDOW_MAX) { maybeArmAutoWake(att, run); notifyRecovery(att); return; }
+      interruptHealthy(att);
+      att.recoveryCount = 0;
+      if (att.packPermanentFailure !== true) { att.packFailed = false; att.packReason = ""; }
+      if (!recordAutoAttempt(att)) { maybeArmAutoWake(att, run); notifyRecovery(att); return; }
+      const fallbackRetry = staticLocked && run.fallback && run.host && !run.hostDisposed && !run.defaultMode;
+      recordHistory(att, "timer", fallbackRetry ? "fallback" : "primary", "none", true, "auto-wake");
+      if (fallbackRetry) {
+        run.defaultFailed = false;
+        run.defaultPermanentFailure = false;
+        run.failureReason = "";
+        run.fallback = null;
+        fallbackSandbox(att, run, run.fallbackReason || "", { fault: true, reasonCode: "none", recoverable: true });
+      } else {
+        stop(att);
+        start(att);
+      }
+      notifyRecovery(att);
+    }, delayMs);
+    att.autoWakeTimer = handle;
+  }
+  function suspendAutoWake(att) {
+    const pending = att?.wakePending;
+    if (!pending || pending.suspended) return;
+    pending.remainingMs = Math.max(0, (pending.dueAt || nowMs()) - nowMs());
+    pending.suspended = true;
+    att.autoWakeGen = (att.autoWakeGen || 0) + 1;
+    pending.gen = att.autoWakeGen;
+    if (att.autoWakeTimer !== null && att.autoWakeTimer !== undefined) {
+      clearTimeout(att.autoWakeTimer);
+      att.autoWakeTimer = null;
+    }
+  }
+  function resumeAutoWake(att) {
+    const pending = att?.wakePending;
+    if (!pending || !pending.suspended) return false;
+    if (!alive(att, pending.run) || att.S.cancel?.signal?.aborted) { clearAutoWake(att); return false; }
+    armAutoWakeTimer(att, pending, pending.remainingMs);
     return true;
   }
 
@@ -992,6 +1145,7 @@
   function stop(att) {
     liveMemory?.setHidden(true);
     clearRecoveryTimer(att);
+    clearAutoWake(att);
     interruptHealthy(att);
     cancelQuiet(att);
     const run = att.run;
@@ -1124,14 +1278,14 @@
     warnFault("fallback to the default conductor", reason, true);
     let fbHost = null;
     const target = run.fallback = { host: null, events: run.recent.splice(0), ready: false };
-    recordHistory(att, "fallback", "fallback", opts.reasonCode, opts.recoverable === true, opts.fault ? "fallback" : "handoff");
+    recordHistory(att, "fallback", "fallback", opts.reasonCode, opts.recoverable === true, opts.fault ? "fallback" : "handoff", opts.hostReason);
     if (opts.fault) {
+      // Single-charge accounting (6752): the safety handoff to the healthy
+      // default conductor is never charged; only an actual recovery
+      // restart attempt (timer fire, visibility retry, wake) spends the
+      // rolling window, exactly once.
       const quiet = await waitQuiet(att, run);
       if (!quiet || !alive(att, run) || run.fallback !== target || run.defaultFailed) return;
-      if (!opts.claimed && !recordAutoAttempt(att)) {
-        staticFallback(att, run, "automatic recovery window exhausted", true, "recovery-window-exhausted");
-        return;
-      }
     }
     fbHost = run.lib.createSandboxHost({
       bridgeSlot: att.defaultSlot,
@@ -1155,10 +1309,10 @@
     target.host.onDiagnostic(d => {
       if (alive(att, run) && run.fallback === target && d.kind === "strike") {
         interruptHealthy(att);
-        recordHistory(att, "fault", "fallback", "host-strike", true, "interrupt");
+        recordHistory(att, "fault", "fallback", "host-strike", true, "interrupt", d.hostReason);
       }
       if (alive(att, run) && run.fallback === target && target.ready && d.kind === "fallback") {
-        staticFallback(att, run, d.message, d.recoverable === true, "host-fallback");
+        staticFallback(att, run, d.message, d.recoverable === true, "host-fallback", d.hostReason);
       } else if (d.kind !== "ready" && d.kind !== "fallback" && d.message) warnOnce("default conductor " + d.kind + ": " + d.message);
     });
     target.host.onMixerState(state => {
@@ -1187,7 +1341,7 @@
       if (!fallbackLive()) return;
       if (result.status !== "active" || target.host.contract() !== "update") {
         const recoverable = result.status === "fallback" && result.recoverable === true;
-        staticFallback(att, run, result.reason || "the default conductor did not load", recoverable, "load-failure");
+        staticFallback(att, run, result.reason || "the default conductor did not load", recoverable, "load-failure", result.hostReason);
         return;
       }
       target.ready = true;
@@ -1233,14 +1387,14 @@
       interruptHealthy(att);
       if (useDefault) {
         const recoverable = result.status === "fallback" && result.recoverable === true;
-        staticFallback(att, run, result.reason || "the default conductor did not load", recoverable, reasonCode);
+        staticFallback(att, run, result.reason || "the default conductor did not load", recoverable, reasonCode, result.hostReason);
       } else {
         const recoverable = result.status === "fallback" && result.recoverable === true;
         const why = result.status === "active" ? "" : (result.reason || "the script did not load");
         latchPackFailure(att, recoverable, why);
-        await replaceWithDefault(att, run, why, { reasonCode, recoverable });
+        await replaceWithDefault(att, run, why, { reasonCode, recoverable, hostReason: result.hostReason });
         if (recoverable && alive(att, run) && !run.defaultFailed) {
-          scheduleRecovery(att, run, "primary");
+          if (!scheduleRecovery(att, run, "primary")) maybeArmAutoWake(att, run);
         }
       }
       return;
@@ -1257,9 +1411,9 @@
   async function replaceWithDefault(att, run, reason, opts = {}) {
     if (!alive(att, run)) return;
     if (!opts.normalHandoff) {
-      recordHistory(att, "fault", "primary", opts.reasonCode, opts.recoverable === true, "fallback");
+      recordHistory(att, "fault", "primary", opts.reasonCode, opts.recoverable === true, "fallback", opts.hostReason);
     }
-    recordHistory(att, "fallback", "default", opts.reasonCode, opts.recoverable === true, opts.normalHandoff ? "handoff" : "fallback");
+    recordHistory(att, "fallback", "default", opts.reasonCode, opts.recoverable === true, opts.normalHandoff ? "handoff" : "fallback", opts.normalHandoff ? undefined : opts.hostReason);
     if (reason) { run.status = "fallback"; run.reason = reason; warnFault("pack script replaced by the default conductor", reason, !att.packFailed); }
     run.stopTicker?.();
     run.stopTicker = null;
@@ -1269,16 +1423,16 @@
     run.host = null;
     run.hostDisposed = true;
     markTeardown(att);
-    // A normal handoff (legacy contract) skips both the inter-generation
-    // quiet and the automatic-recovery charge: nothing failed. Fault
-    // replacements keep the quiet spacing and the rolling-window charge.
+    // A normal handoff (legacy contract) skips the inter-generation
+    // quiet: nothing failed. Fault replacements keep the quiet spacing
+    // but are never charged (6752): the healthy default always spawns,
+    // and only the scheduled restart attempt spends the window once.
+    // Eligibility is rechecked after this quiet/fetch wait by the
+    // caller's scheduleRecovery, so a cap that slid open meanwhile is
+    // honored instead of the stale fault-time reading.
     if (!opts.normalHandoff) {
       const quiet = await waitQuiet(att, run);
       if (!quiet || !alive(att, run)) return;
-      if (!recordAutoAttempt(att)) {
-        staticFallback(att, run, "automatic recovery window exhausted", true, "recovery-window-exhausted");
-        return;
-      }
     }
     run.host = host = createPrimary(att, run, "default");
     switchAuthority(att, run.host);
@@ -1337,13 +1491,13 @@
       if (!alive(att, run) || run.host !== primary) return;
       if (d.kind === "strike") {
         interruptHealthy(att);
-        recordHistory(att, "fault", run.defaultMode ? "default" : "primary", "host-strike", true, "interrupt");
+        recordHistory(att, "fault", run.defaultMode ? "default" : "primary", "host-strike", true, "interrupt", d.hostReason);
       }
       if (d.kind === "fallback" && run.ready) {
         if (hostGone) return;
         interruptHealthy(att);
         if (run.defaultMode) {
-          staticFallback(att, run, d.message, d.recoverable === true, "host-fallback");
+          staticFallback(att, run, d.message, d.recoverable === true, "host-fallback", d.hostReason);
         } else {
           hostGone = true;
           run.hostDisposed = true;
@@ -1354,10 +1508,10 @@
           markTeardown(att);
           const recoverable = d.recoverable === true;
           latchPackFailure(att, recoverable, d.message || "");
-          recordHistory(att, "fault", "primary", "host-fallback", recoverable, "fallback");
-          await fallbackSandbox(att, run, d.message, { fault: true, reasonCode: "host-fallback", recoverable });
+          recordHistory(att, "fault", "primary", "host-fallback", recoverable, "fallback", d.hostReason);
+          await fallbackSandbox(att, run, d.message, { fault: true, reasonCode: "host-fallback", recoverable, hostReason: d.hostReason });
           if (recoverable && alive(att, run) && !run.defaultFailed) {
-            scheduleRecovery(att, run, "primary");
+            if (!scheduleRecovery(att, run, "primary")) maybeArmAutoWake(att, run);
           }
         }
       } else if (d.kind !== "ready" && d.message) warnOnce(d.kind + ": " + d.message);
@@ -1376,7 +1530,7 @@
       if (run.defaultMode && run.defaultFailed) return;
       const wasDefaultFailed = run.defaultFailed === true;
       const wasPermanent = run.defaultPermanentFailure === true;
-      if (!run.defaultMode && !run.hostDisposed) clearRecoveryTimer(att);
+      if (!run.defaultMode && !run.hostDisposed) { clearRecoveryTimer(att); clearAutoWake(att); }
       releaseFallback(att, run);
       if (wasDefaultFailed && !run.defaultMode) {
         // Clean primary reclaim after the default conductor faulted
@@ -1460,7 +1614,7 @@
             const why = String(error?.message || error);
             latchPackFailure(att, true, why);
             await replaceWithDefault(att, run, why, { reasonCode: "fetch-failure", recoverable: true });
-            if (alive(att, run) && !run.defaultFailed) scheduleRecovery(att, run, "primary");
+            if (alive(att, run) && !run.defaultFailed) { if (!scheduleRecovery(att, run, "primary")) maybeArmAutoWake(att, run); }
           }
           return;
         }
@@ -1546,6 +1700,7 @@
     dormant = null;
     const att = current = { S, pack, runner: S.runner, wrap: null, stopTicker: null, etag,
       recoveryCount: 0, recoveryTimer: null, recoveryGen: 0, recoveryPending: null, recoveryTimes: [], lastAutoAttemptAt: null,
+      autoWakeTimer: null, autoWakeGen: 0, wakePending: null,
       history: [],
       packFailed: false, packReason: "", packPermanentFailure: false,
       primarySlot: {}, defaultSlot: {}, startupTimeouts: { primary: 0, default: 0 },
@@ -1592,6 +1747,7 @@
       : "none";
     att.S.rig?.retryClipMixer?.();
     clearRecoveryTimer(att);
+    clearAutoWake(att);
     interruptHealthy(att);
     cancelQuiet(att);
     att.recoveryCount = 0;
@@ -1644,9 +1800,18 @@
       : run && authority === run.host ? (run.defaultMode ? "default" : "pack") : "loading";
     let hostStatus = null;
     try { hostStatus = run?.host?.state?.()?.status || null; } catch (_) { hostStatus = "error"; }
+    // Budget telemetry rides the attachment snapshot (6758): the used
+    // count is pruned on read by arithmetic only, never by mutating
+    // att.recoveryTimes from a diagnostics read.
+    const diagNow = nowMs();
+    let recoveryWindowUsed = 0;
+    if (Array.isArray(att.recoveryTimes)) {
+      for (const t of att.recoveryTimes) if (diagNow - t < RECOVERY_WINDOW_MS) recoveryWindowUsed++;
+    }
     return {
       packId: clipText(att.pack?.id, 120), mode, updateAuthority: att.updateAuthority === true,
       recoveryCount: att.recoveryCount, recoveryPending: hasPendingRecovery(att),
+      recoveryWindowUsed, recoveryWindowMax: RECOVERY_WINDOW_MAX, autoWakePending: hasPendingWake(att),
       packFailed: att.packFailed === true, packReason: clipText(att.packReason, 300),
       defaultMode: run?.defaultMode === true, defaultFailed: run?.defaultFailed === true,
       defaultPermanentFailure: run?.defaultPermanentFailure === true, failureReason: clipText(run?.failureReason, 300),
