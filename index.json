@@ -487,6 +487,9 @@
     },
     "261224-refactor-split-wsagent-compaction": {
       "registered_at": "2026-12-23T19:38:32Z"
+    },
+    "261224-refactor-split-wsdashboard-go-expiry-and-openrouter": {
+      "registered_at": "2026-12-23T19:38:43Z"
     }
   }
 }
