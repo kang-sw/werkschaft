@@ -524,7 +524,10 @@ async function failures(f) {
   async function failFetch(status) {
     const before = await f.reads();
     await frame.evaluate(code => { window.routerFixture.failStatus = code; }, status);
-    await f.emit('router', { rev: 'err/' + ++errSerial }, 3);
+    // Emit a single event: independent WebSocket frames can straddle animation
+    // frames, and router-stack.ts only remembers `fetched = rev` after a
+    // successful GET, so a trailing copy can legitimately trigger a retry read.
+    await f.emit('router', { rev: 'err/' + ++errSerial });
     await f.flush();
     assert.deepEqual(await f.reads(), [...before, 'livesession']);
   }
