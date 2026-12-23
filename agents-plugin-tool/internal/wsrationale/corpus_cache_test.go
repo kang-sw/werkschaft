@@ -189,11 +189,6 @@ func TestCorpusCacheParityPostFiltersLazyStats(t *testing.T) {
 func TestCorpusCacheSourceChangesInvalidate(t *testing.T) {
 	root := t.TempDir()
 	corpusWriteTicket(t, root, "ready", "260101-feat-alpha", "alpha ticket decision about caching layers")
-	src := &corpusFakeSource{set: CommitSet{Commits: corpusCommits()}}
-	cache := NewCorpusCache(CorpusCacheLimits{})
-	opts := Options{CommitSource: src, CorpusCache: cache}
-	corpusParity(t, root, opts)
-	corpusParity(t, root, opts) // hit
 
 	steps := []struct {
 		name        string
@@ -221,6 +216,12 @@ func TestCorpusCacheSourceChangesInvalidate(t *testing.T) {
 	}
 	for _, step := range steps {
 		t.Run(step.name, func(t *testing.T) {
+			src := &corpusFakeSource{set: CommitSet{Commits: corpusCommits()}}
+			cache := NewCorpusCache(CorpusCacheLimits{})
+			opts := Options{CommitSource: src, CorpusCache: cache}
+			corpusParity(t, root, opts)
+			corpusParity(t, root, opts) // hit
+
 			before := corpusStatsOf(cache)
 			src.replace(CommitSet{Commits: step.mutate(corpusCommits()), TruncatedAt: step.truncatedAt})
 			res := corpusParity(t, root, opts)

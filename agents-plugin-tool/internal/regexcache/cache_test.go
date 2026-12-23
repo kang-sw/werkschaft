@@ -192,7 +192,7 @@ func TestAdmittedPatternDoesNotRetainCallerBacking(t *testing.T) {
 	if re.String() != "abc" {
 		t.Fatalf("compiled %q, want %q", re.String(), "abc")
 	}
-	if unsafe.StringData(re.String()) == unsafe.StringData(big) {
+	if unsafe.StringData(re.String()) == unsafe.StringData(pattern) {
 		t.Fatal("compiled expression retains the caller's large backing array")
 	}
 	c.mu.Lock()
@@ -202,7 +202,7 @@ func TestAdmittedPatternDoesNotRetainCallerBacking(t *testing.T) {
 		t.Fatal("admitted pattern missing from cache")
 	}
 	key := front.Value.(*entry).key
-	if unsafe.StringData(key) == unsafe.StringData(big) {
+	if unsafe.StringData(key) == unsafe.StringData(pattern) {
 		t.Fatal("cache key retains the caller's large backing array")
 	}
 }
