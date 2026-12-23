@@ -8391,6 +8391,7 @@
   "js.camera.note.to": "宛先: {0}",
   "js.camera.note.reselect": "選び直す",
   "js.camera.note.attach": "添付",
+  "js.camera.annotate.attach.title": "メッセージに添付 (Enter)",
   "js.camera.note.thumb": "キャプチャした領域",
   "js.camera.apply.unsupported": "ウィンドウキャプチャはまだ添付できません",
   "js.camera.apply.toolarge": "このキャプチャは 10 MB を超えています · より小さな領域を選択してください",

@@ -8391,6 +8391,7 @@
   "js.camera.note.to": "A {0}",
   "js.camera.note.reselect": "Riseleziona",
   "js.camera.note.attach": "Allega",
+  "js.camera.annotate.attach.title": "Allega al messaggio (Enter)",
   "js.camera.note.thumb": "Area catturata",
   "js.camera.apply.unsupported": "Le catture di finestra non possono ancora essere allegate",
   "js.camera.apply.toolarge": "Questa cattura supera i 10 MB · seleziona un’area più piccola",

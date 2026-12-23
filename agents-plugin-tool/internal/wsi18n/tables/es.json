@@ -8391,6 +8391,7 @@
   "js.camera.note.to": "Para {0}",
   "js.camera.note.reselect": "Volver a seleccionar",
   "js.camera.note.attach": "Adjuntar",
+  "js.camera.annotate.attach.title": "Adjuntar al mensaje (Enter)",
   "js.camera.note.thumb": "Región capturada",
   "js.camera.apply.unsupported": "Aún no se pueden adjuntar capturas de ventana",
   "js.camera.apply.toolarge": "Esta captura supera los 10 MB · selecciona una región más pequeña",

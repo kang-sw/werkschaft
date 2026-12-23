@@ -101,56 +101,34 @@
       });
     });
   }
+  function shCamFocusComposer(pin) {
+    if (!shCamAlive(pin)) return;
+    try {
+      var field = pin.receiver && pin.receiver.getElementById("ctext");
+      if (!field || !field.isConnected || field.disabled || field.closest("[hidden]") || !field.closest("#composer")) return;
+      if (typeof pin.ent.el.focus === "function") pin.ent.el.focus({ preventScroll: true });
+      if (typeof field.focus === "function") field.focus({ preventScroll: true });
+      else if (field.wsc && field.wsc.editor && typeof field.wsc.editor.focus === "function") field.wsc.editor.focus({ preventScroll: true });
+    } catch (e) { /* frame gone or cross-origin */ }
+  }
   function shCamReview(mod, pin, frozen, onClose) {
-    var popup = null, receipt = null, receiver = pin.receiver.defaultView;
+    var receipt = null, receiver = pin.receiver.defaultView;
     function unload() { shCamBump(pin.ent); }
     function finish(reason) {
+      var steer = !!(receipt && receipt.sendAndSteer);
       try {
         receiver.removeEventListener("pagehide", unload);
-        if (popup) popup.destroy();
       } finally {
         receipt = null;
-        popup = null;
         onClose(reason);
       }
+      if (reason === "applied" && !steer) shCamFocusComposer(pin);
     }
     receiver.addEventListener("pagehide", unload, { once: true });
     try {
       return mod.openFrozenOverlay({
         doc: doc, frozen: frozen, recipient: pin.label, t: wsT, toast: shCamToast, onClose: finish,
         host: {
-          openCaptureNote: function (layer, target) {
-            if (!popup) {
-              popup = new window.BoardPopupComposer({
-                document: doc, window: window, t: wsT,
-                attachVoice: function (ta, button, cb) {
-                  if (!window.WsVoiceInput?.attachField) return null;
-                  return window.WsVoiceInput.attachField(ta, {
-                    // Keep voice actions inside the modal and outside the crop gesture surface.
-                    capsuleParent: popup.getElement(),
-                    button: button, onStateChange: cb.onStateChange, onEligibilityChange: cb.onEligibilityChange,
-                    onVoiceCommitted: function (text) { cb.onTranscript({ text: text }); }
-                  });
-                },
-                onSendAndSteer: function (applied) { applied.sendAndSteer = true; }
-              });
-              layer.appendChild(popup.getElement());
-            }
-            popup.open({
-              kind: "capture-note", key: target.key, title: target.title, content: target.content,
-              value: target.value, anchorRect: target.anchorRect, applyLabel: target.applyLabel,
-              placeholder: wsT("js.composer.capture.placeholder"),
-              // The popup invokes onSendAndSteer on this same target just
-              // after onApply returns. Read the intent once both hooks ran.
-              sendAndSteer: false,
-              onApply: function (state) {
-                Promise.resolve().then(function () { target.onApply(state.text, state.target.sendAndSteer); });
-              },
-              onClose: function (state) { target.onCancel(state.reason); },
-              onDiscard: function () { target.onCancel("discard"); }
-            });
-            return popup;
-          },
           attach: function (request, signal, sendAndSteer) {
             if (request.captureId !== frozen.id) return Promise.resolve({ ok: false, reason: "invalid" });
             // Only the current immutable Apply can be retried. Carry its
