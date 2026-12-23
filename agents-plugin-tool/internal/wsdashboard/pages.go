@@ -151,6 +151,8 @@ var dashboardScriptFiles = []string{
 	"lock-pool-classic.mjs",
 	"dashboard-locks.js",
 	"dashboard-locks-view.js",
+	"dashboard-locks-telemetry.js",
+	"dashboard-locks-timeline.js",
 	"dashboard-ephemeral.js",
 	"dashboard-lead-permissions.js",
 	"dashboard-lead-hero.js",
