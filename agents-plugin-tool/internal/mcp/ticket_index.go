@@ -130,6 +130,16 @@ func (s *Server) captureIndexCaller(ctx context.Context, root string) indexCalle
 
 // ---- piggyback registration --------------------------------------------------
 
+// indexRemoteContext sets one deadline across all attempts of a post-mutation
+// write, including lease release. Explicit lease operations use their own policy.
+func (s *Server) indexRemoteContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := s.indexPiggybackTimeout
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
 // indexPiggyback submits one index write alongside a successful host
 // operation (registration, or close's closed lease) and returns the extra
 // output lines. It never fails the host operation: an index failure becomes
@@ -156,11 +166,7 @@ func (s *Server) indexPiggyback(ctx context.Context, root, op, stem string, over
 	sub.Prepare = func(ctx context.Context, online bool) error {
 		return cl.LoadContext(ctx, sub, online, false)
 	}
-	timeout := s.indexPiggybackTimeout
-	if timeout <= 0 {
-		timeout = 15 * time.Second
-	}
-	remoteCtx, cancel := context.WithTimeout(ctx, timeout)
+	remoteCtx, cancel := s.indexRemoteContext(ctx)
 	defer cancel()
 	res, outcome, err := cl.Submit(remoteCtx, sub)
 	var b strings.Builder

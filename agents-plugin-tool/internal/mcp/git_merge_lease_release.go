@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsindex"
 )
@@ -79,11 +78,7 @@ func (s *Server) releaseMergedImplLeases(ctx context.Context, root string, resul
 	var released []string
 	type retainedLease struct{ stem, holder string }
 	var retained []retainedLease
-	timeout := s.indexPiggybackTimeout
-	if timeout <= 0 {
-		timeout = 15 * time.Second
-	}
-	remoteCtx, cancel := context.WithTimeout(ctx, timeout)
+	remoteCtx, cancel := s.indexRemoteContext(ctx)
 	defer cancel()
 	res, err := cl.Write(remoteCtx, wsindex.WriteOp{
 		Subject:  "ticket-index: release leases of merged " + result.Branch,

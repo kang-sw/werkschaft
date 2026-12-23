@@ -347,12 +347,13 @@ func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, m
 		Trailers: trailers,
 	}, implMergeAcknowledgement{Strategy: strategy, ReleaseTargetOverride: releaseOverride, WatermarkOverride: watermarkOverride, Reason: reason, ExpectedSourceOID: expectedSource, ExpectedTargetOID: expectedTarget}, mergePoolRoots, mergeSizeGuard, watermarkLookup)
 	caller := s.captureMergedImplLeaseCaller(ctx, root, result, err)
-	unlock()
 	if err == nil && result.Status == "merged" && result.Commit != "" {
 		p.Branch = result.Target
 		p.Kind = wsprovenance.KindMerge
 		s.recordCommitProvenance(root, result.Commit, p)
 	}
+	// The next locked tickets.close can inspect the landed HEAD's provenance.
+	unlock()
 	result.Diagnostics = append(result.Diagnostics, s.releaseMergedImplLeases(ctx, root, result, caller)...)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
