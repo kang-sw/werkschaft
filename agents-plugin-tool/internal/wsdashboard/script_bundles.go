@@ -104,27 +104,14 @@ func ScriptBundles() (map[string][]ScriptPart, error) {
 		return nil, err
 	}
 	// Source-map aliases used by serving code are intentionally unchanged.
-	// Qualify copied whiteboard parts for the checker, and expand virtual
-	// compound assets through the same manifest bundles already assembled above.
-	frameAssets := *assets
-	qualify := func(parts []scriptPart) []scriptPart {
-		out := append([]scriptPart(nil), parts...)
-		for i := range out {
-			if out[i].file != "" {
-				out[i].file = "wb/" + strings.TrimPrefix(out[i].file, "wb/")
-			}
-		}
-		return out
-	}
-	frameAssets.wbFormParts = qualify(assets.wbFormParts)
-	frameAssets.wbViewerParts = qualify(assets.wbViewerParts)
-	var frameSource []scriptPart
-	for i, group := range frameScriptGroups(&frameAssets, frameWhiteboardBlock(&frameAssets)) {
-		if i > 0 {
-			frameSource = append(frameSource, scriptPart{content: "\n;\n"})
-		}
-		frameSource = append(frameSource, group...)
-	}
+	// Rehydrate the ordered frame fragments from the compact spans over
+	// the retained frame body: the build-only parts slices are already
+	// dropped, and dashboardAssets is never copied here. Fragments that
+	// originated in the whiteboard form/viewer sets carry their wb flag in
+	// the span, so they are re-qualified below without group positions.
+	// Virtual compound assets expand through the same manifest bundles
+	// already assembled above.
+	frameSource := assets.frameInspectionParts()
 	var frame []ScriptPart
 	replacements := map[string][]ScriptPart{
 		"answers.js": convertWhiteboardParts(whiteboardBundles["answers"]),
@@ -137,6 +124,9 @@ func ScriptBundles() (map[string][]ScriptPart, error) {
 	}
 	replacements["shell.js"] = shellParts
 	for _, part := range frameSource {
+		if part.wb && part.file != "" {
+			part.file = "wb/" + strings.TrimPrefix(part.file, "wb/")
+		}
 		if replacement, ok := replacements[part.file]; ok {
 			frame = append(frame, replacement...)
 			continue

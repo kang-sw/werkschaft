@@ -485,19 +485,23 @@ type dashboardAssets struct {
 	// tmpl is the default language's template set; tmpls holds one per
 	// language, each parsed with the translation funcs bound to it, since a
 	// parsed set's FuncMap is fixed (templateFor picks).
-	tmpl               *template.Template
-	tmpls              map[string]*template.Template
-	data               pageAssetsData
-	files              map[string]dashboardFile
-	wbFormParts        []scriptPart
-	wbViewerParts      []scriptPart
-	trackerParts       []scriptPart
-	mentionParts       []scriptPart
-	usageParts         []scriptPart
-	overviewParts      []scriptPart
-	cardsParts         []scriptPart
-	filesParts         []scriptPart
-	webParts           []scriptPart
+	tmpl          *template.Template
+	tmpls         map[string]*template.Template
+	data          pageAssetsData
+	files         map[string]dashboardFile
+	wbFormParts   []scriptPart
+	wbViewerParts []scriptPart
+	trackerParts  []scriptPart
+	mentionParts  []scriptPart
+	usageParts    []scriptPart
+	overviewParts []scriptPart
+	cardsParts    []scriptPart
+	filesParts    []scriptPart
+	webParts      []scriptPart
+	// frameSpans are compact Go-byte spans over the retained frame script
+	// body (see framePartSpan). The nine parts slices above are build-only
+	// staging: buildFrameFiles captures these spans, then drops them.
+	frameSpans         []framePartSpan
 	tierRoutingCSS     string
 	recoveryDumpScript string
 	tierRoutingScript  string
@@ -972,11 +976,11 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	}
 	wbFormParts := make([]scriptPart, len(wbFormFrags))
 	for i, frag := range wbFormFrags {
-		wbFormParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated}
+		wbFormParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated, wb: true}
 	}
 	wbViewerParts := make([]scriptPart, len(wbViewerFrags))
 	for i, frag := range wbViewerFrags {
-		wbViewerParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated}
+		wbViewerParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated, wb: true}
 	}
 	captureScript := get("dashboard-frontend-capture.js")
 	for _, name := range []string{recoveryBannerModule, frontendRecoveryModule} {
