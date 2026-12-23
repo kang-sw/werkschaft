@@ -108,6 +108,46 @@ test('no trunk stands on the trail or inside another', () => {
   }
 });
 
+test('boulders end in a crown, never in a table top', () => {
+  const source = forest.FOREST_TRUNK_VERT;
+  // Height and girth come from one angle; pairing sin with another girth curve is what flattened them.
+  assert.ok(main(source).includes('boulder(vec3(out_.x * cos(up), sin(up), out_.y * cos(up)), aVar.x, n)'));
+  const [low, high] = source.match(/up = mix\((-?[\d.]+), ([\d.]+), b\)/)!.slice(1).map(Number) as [number, number];
+  const [near, far] = source.match(/\/ mix\(([\d.]+), ([\d.]+), fract\(a \* 23\.71\)\)/)!.slice(1).map(Number) as [number, number];
+  assert.ok(high < 1.05, 'a plane close to level would cut the crown flat');
+  const fract = (v: number) => v - Math.floor(v);
+  for (let shape = 0; shape < 40; shape++) {
+    const planes = Array.from({ length: 7 }, (_, i) => {
+      const a = fract(Math.sin(shape * 12.99 + i * 78.23) * 43758.55), az = 2.4 * i + 1.6 * a, up = low + (high - low) * fract(a * 57.31), c = near + (far - near) * fract(a * 23.71);
+      return [Math.cos(az) * Math.cos(up) / c, Math.sin(up) / c, Math.sin(az) * Math.cos(up) / c];
+    });
+    const reach = (d: number[]) => (1 + planes.reduce((sum, m) => sum + Math.max(d[0]! * m[0]! + d[1]! * m[1]! + d[2]! * m[2]!, 0) ** 8, 0)) ** -0.125;
+    const top = reach([0, 1, 0]);
+    let shoulder = 0;
+    for (let k = 0; k < 16; k++) shoulder += Math.SQRT1_2 * reach([Math.SQRT1_2 * Math.cos(k * Math.PI / 8), Math.SQRT1_2, Math.SQRT1_2 * Math.sin(k * Math.PI / 8)]) / 16;
+    assert.ok(shoulder < 0.86 * top, `shape ${shape}: shoulder ${shoulder.toFixed(2)} under a crown of ${top.toFixed(2)}`);
+  }
+});
+
+test('boulders differ in height and build and leave the trail open', () => {
+  const d = generateForestInstances();
+  const rocks = Array.from({ length: d.trunkN }, (_, i) => i).filter(i => d.tVar[i * 4 + 2]).map(i => [...d.tPos.slice(i * 4, i * 4 + 4), d.tVar[i * 4]!]);
+  assert.ok(rocks.length >= 16);
+  assert.equal(new Set(rocks.map(rock => rock[4]!.toFixed(3))).size, rocks.length, 'every boulder has its own shape');
+  const heights = rocks.map(rock => rock[2]!), build = rocks.map(rock => rock[2]! / rock[3]!);
+  assert.ok(Math.max(...heights) > 5 * Math.min(...heights));
+  assert.ok(Math.max(...build) - Math.min(...build) > 0.3);
+  for (const [x, z] of rocks) assert.ok(Math.abs(x! - trailX(z!)) > 0.6, `boulder at ${x!.toFixed(1)}, ${z!.toFixed(1)} blocks the trail`);
+});
+
+test('snow and shade never step where two twigs touch', () => {
+  const source = main(forest.FOREST_FROND_FRAG), colour = source.slice(source.indexOf('float apart'));
+  assert.match(colour, /apart = clamp\(\(1\.0 - t\) \* [\d.]+ \* pxTwig, 0\.0, 1\.0\), tint = \(own - 0\.5\) \* apart;/);
+  const after = colour.slice(colour.indexOf(';') + 1);
+  assert.doesNotMatch(after, /\bown\b/, 'a raw twig hash steps from pixel to pixel');
+  assert.match(after, /mix\(a, k, apart\)/);
+});
+
 test('the wood keeps to its triangle budget', () => {
   const d = generateForestInstances();
   const foliage = d.frondN * buildFrondMesh().triCount, stems = d.trunkN * buildBarkMesh().triCount, floor = buildFloorMesh().triCount;

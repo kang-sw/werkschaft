@@ -69,8 +69,8 @@ export function generateForestInstances() {
     }
   }
 
-  function rock(x: number, z: number, height: number, radius: number) {
-    solids.push({ at: [x, z, height, radius], look: [rnd(), 0, 1, 1] });
+  function rock(x: number, z: number, height: number, radius: number, seed: number) {
+    solids.push({ at: [x, z, height, radius], look: [seed, 0, 1, 1] });
   }
 
   // Giants framing the clearing.
@@ -94,9 +94,13 @@ export function generateForestInstances() {
   for (const [x, z, h] of young) tree(x!, z!, h!, 0.07, 1.5, 0.5, 0.05);
 
   // Mossy boulders beside the trail and against the roots.
-  const rocks = [[-1.75, 5.6, 0.42, 0.62], [2.35, 6.0, 0.60, 0.85], [-1.15, 8.9, 0.30, 0.50], [2.9, 10.4, 0.55, 0.90], [-2.3, 11.0, 0.62, 0.80],
-    [2.05, 17.0, 0.7, 1.1], [-4.7, 8.2, 0.7, 1.0], [6.3, 9.0, 0.8, 1.2], [-1.6, 16.0, 0.5, 0.9], [-8.2, 13.5, 0.9, 1.4], [8.8, 14.0, 0.8, 1.3], [-0.9, 23.5, 0.8, 1.3]];
-  for (const [x, z, h, r] of rocks) rock(x!, z!, h!, r!);
+  const rocks = [[-1.75, 5.6, 0.80, 0.72], [2.35, 6.0, 1.15, 0.96], [-1.15, 8.9, 0.42, 0.50], [2.9, 10.4, 0.92, 1.02], [-2.3, 11.0, 0.90, 0.98],
+    [2.05, 17.0, 1.05, 1.15], [-4.7, 8.2, 1.05, 0.95], [6.3, 9.0, 0.90, 1.25], [-1.6, 16.0, 0.62, 0.90], [-8.2, 13.5, 1.30, 1.30], [8.8, 14.0, 0.95, 1.40], [-1.9, 23.5, 1.15, 1.20]];
+  for (const [x, z, h, r] of rocks) rock(x!, z!, h!, r!, rnd());
+  // Broken pieces lie at their feet, so no boulder sits alone on the moss.
+  const stones = [[-1.08, 6.2, 0.17, 0.23], [1.60, 5.5, 0.22, 0.29], [2.05, 9.6, 0.26, 0.34], [-1.50, 10.1, 0.34, 0.38], [-3.35, 10.4, 0.28, 0.42],
+    [-0.05, 16.8, 0.36, 0.42], [-2.75, 15.3, 0.40, 0.50], [3.30, 17.4, 0.44, 0.55]];
+  stones.forEach(([x, z, h, r], i) => rock(x!, z!, h!, r!, (0.41 + 0.618 * i) % 1));
 
   // Sword ferns: arching rosettes, thickest in the corners and around the roots.
   function fern(x: number, z: number, size: number) {

@@ -45,7 +45,7 @@ void forestPalette(){
   float low = 1.0 - ss(0.14, 0.50, uKeyDir.y), lum = dot(uAmb, LUMA);
   pKey = mix(uKeyCol, vec3(dot(uKeyCol, LUMA)), 0.15) * mix(0.34, 1.15, night);
   pSky = lum * mix(mix(vec3(0.62, 1.04, 0.92), vec3(0.72, 0.98, 1.02), dull), vec3(0.44, 0.96, 1.30), night) * (1.0 + 0.25 * dull + 0.9 * night);
-  pMist = mix(lum * mix(vec3(0.42, 0.90, 0.84), vec3(0.62, 0.98, 1.00), dull), uStageFog.rgb, mix(0.20 + 0.12 * low, 0.35, night)) * (1.0 + 0.10 * dull + 0.35 * night);
+  pMist = mix(lum * mix(vec3(0.42, 0.90, 0.84), vec3(0.62, 0.98, 1.00), dull), uStageFog.rgb, mix(0.20 + 0.12 * low, 0.35, night)) * (1.0 + 0.10 * dull + 0.35 * night + 0.35 * uWeatherEnv.x * dull);
   pGlow = mix(pKey * mix(vec3(0.62, 0.70, 0.56), vec3(0.62, 0.62, 0.62), low), uStageFog.rgb * 1.05, dull);
   pMoss = mix(mix(vec3(0.128, 0.200, 0.046), vec3(0.138, 0.245, 0.050), fresh), vec3(0.190, 0.190, 0.045), fall);
   pLeaf = mix(mix(vec3(0.070, 0.190, 0.070), vec3(0.090, 0.250, 0.070), fresh), vec3(0.120, 0.165, 0.055), fall);
@@ -54,7 +54,7 @@ void forestPalette(){
   pMoss *= wet; pLeaf *= wet;
   float ahead = max(uKeyDir.z, 0.25);
   pSun = vec4(uKeyDir.xy / ahead, (1.0 - 0.80 * dull) * (1.0 - 0.45 * night), low);
-  pAir = vec4(0.021 + 0.006 * low + 0.011 * dull + 0.010 * uWeatherEnv.x * dull + 0.030 * max(uAtmosphereExt.x, 0.0) + 0.010 * uMisc.w * (1.0 - dull) + 0.006 * night, uWeatherEnv.y, uWeatherEnv.x, dull);
+  pAir = vec4(0.021 + 0.006 * low + 0.011 * dull + 0.022 * uWeatherEnv.x * dull + 0.030 * max(uAtmosphereExt.x, 0.0) + 0.010 * uMisc.w * (1.0 - dull) + 0.006 * night, uWeatherEnv.y, uWeatherEnv.x, dull);
 }
 `;
 
@@ -223,34 +223,52 @@ out vec3 vPos;
 out vec3 vNormal;
 out vec4 vBark;                          // around (m), height above the floor (m), seed, moss
 flat out float vRock;
+// A boulder is a ball cut by leaning planes, |x|^8 + sum (x.m)^8 = 1: ridges, faces and normals are all
+// closed-form. No plane comes near level, so no boulder ends in a table top.
+vec3 boulder(vec3 d, float seed, out vec3 n){
+  float sum = 1.0;
+  n = d;
+  for (int i = 0; i < 7; i++) {
+    float a = hash21(vec2(float(i) + 0.5, 61.0 * seed)), b = fract(a * 57.31), az = 2.4 * float(i) + 1.6 * a, up = mix(-0.10, 0.88, b);
+    vec3 m = vec3(cos(az) * cos(up), sin(up), sin(az) * cos(up)) / mix(0.54, 0.82, fract(a * 23.71));
+    float t = max(dot(d, m), 0.0), t2 = t * t, t4 = t2 * t2;
+    sum += t4 * t4;
+    n += t4 * t2 * t * m;
+  }
+  return d * pow(sum, -0.125);
+}
 void main(){
   forestPalette();
   vec2 face = -normalize(aInst.xy), side = vec2(face.y, -face.x);
   float rock = aVar.z, tall = min(aInst.z, 1.35 * length(aInst.xy) + 4.5);
   float phi = aVert.x * mix(1.80, 3.1416, rock), w = phi + 40.0 * aVar.x, R = aInst.w;
   float h = aVert.y * aVert.y * mix(tall, aInst.z, rock);
-  if (rock > 0.5) h = aInst.z * sin(1.5708 * aVert.y);
   // buttressed roots spread into the floor and die away into shallow flutes
   float lobe = 0.5 + 0.5 * sin(5.0 * w), fine = sin(9.0 * w + 30.0 * aVar.x);
   float foot = exp(-h / (0.62 * R + 0.15)), root = 0.22 + 0.95 * lobe * lobe;
   float r = R * (1.0 - 0.7 * h / aInst.z + foot * root + 0.055 * (2.0 * lobe - 1.0) + 0.025 * fine);
   float dr = R * (foot * 0.95 * 2.0 * lobe * 2.5 * cos(5.0 * w) + 0.275 * cos(5.0 * w) + 0.225 * cos(9.0 * w + 30.0 * aVar.x));
   float dh = -R * foot * root / (0.62 * R + 0.15) - 0.7 * R / aInst.z;
-  if (rock > 0.5) {
-    // a boulder's moss runs out over the floor, so it never ends in a hard line
-    float k = sqrt(max(1.0 - aVert.y * aVert.y, 0.0)), skirt = 0.36 * exp(-h / (0.20 * aInst.z));
-    r = R * k * (1.0 + 0.10 * sin(2.0 * w) + 0.06 * sin(3.0 * w + 2.0) + skirt);
-    dr = R * k * (0.20 * cos(2.0 * w) + 0.18 * cos(3.0 * w + 2.0));
-    dh = -(1.2 * aVert.y / max(k, 0.2) + 5.0 * skirt) * R / aInst.z;
-  }
   vec2 out_ = face * cos(phi) + side * sin(phi), tang = -face * sin(phi) + side * cos(phi);
   vec2 xz = aInst.xy + out_ * r;
+  vec3 n = vec3(out_ - tang * dr / max(r, 0.05), -dh).xzy;
+  if (rock > 0.5) {
+    float up = 1.5708 * aVert.y, H = aInst.z;
+    vec3 p = boulder(vec3(out_.x * cos(up), sin(up), out_.y * cos(up)), aVar.x, n);
+    // each is longer one way and leans; its moss runs out over the floor, so it never ends in a hard line
+    vec2 span = R * vec2(1.28 - 0.40 * aVar.x, 0.88 + 0.40 * aVar.x), lean = 0.34 * R * vec2(cos(40.0 * aVar.x), sin(40.0 * aVar.x));
+    float skirt = exp(-p.y / 0.16);
+    h = p.y * H;
+    xz = aInst.xy + p.xz * span * (1.18 - 0.34 * p.y + 0.24 * skirt) + lean * p.y;
+    n.xz /= span;
+    n = normalize(vec3(n.x, (n.y - dot(lean, n.xz)) / H, n.z));
+    n.y += 0.9 * skirt;
+  }
   float t = h / aInst.z;
   xz += WIND * (0.10 * t * t * aInst.z * 0.05 * breezeAt(aInst.xy)) * (1.0 - rock);
   xz.x += aVar.y * t * t;
   vPos = vec3(xz.x, mix(forestH(xz), forestH(aInst.xy), ss(0.0, 2.0, h)) - mix(0.10, 0.03 + 0.05 * aInst.z, rock) + h, xz.y);
-  vec2 n = out_ - tang * dr / max(r, 0.05);
-  vNormal = normalize(vec3(n.x, -dh, n.y));
+  vNormal = normalize(n);
   vBark = vec4(mix(w * R, xz.x + 0.7 * xz.y, rock), h, aVar.x, aVar.w);
   vRock = rock;
   gl_Position = projectWin(vPos, forestCam(uWin.w), forestTilt(uWin.w), ZNEAR, ZFAR);
@@ -276,15 +294,30 @@ void main(){
   float groove = mix(0.55, ss(0.16, 0.62, abs(2.0 * strip - 1.0)), coarse), thread = mix(0.5, fibre, fineK);
   float bark = groove * (0.70 + 0.60 * thread);
   vec3 alb = mix(vec3(0.072, 0.053, 0.042), mix(vec3(0.245, 0.176, 0.128), vec3(0.212, 0.200, 0.176), warp), bark);
-  alb = mix(alb, vec3(0.120, 0.125, 0.120) * (0.55 + 0.9 * thread), vRock);
   // moss climbs from the roots, thickest in the flutes and on the weather side
   float patchy = vn(b * vec2(0.9, 0.42) + 21.0);
   float creep = vBark.w * (1.20 * exp(-0.50 * h) + 0.16) + 0.55 * (patchy - 0.45) + 0.25 * (warp - 0.5) + 0.24 * (1.0 - groove) + 0.30 * n.y + 0.14 * n.x;
-  float moss = mix(ss(0.34, 0.72, creep), ss(-0.05, 0.50, n.y + 0.6 * (warp - 0.4)), vRock);
-  float cushion = mix(0.55, 0.55 * vn(ROT * b * 4.3) + 0.45 * vn(ROT * ROT * b * 3.7 + 5.0), fineK);
-  alb = mix(alb, pMoss * (0.34 + 0.92 * cushion) * mix(0.72 + 0.40 * groove, 1.0, vRock), 0.90 * moss);
+  float moss = ss(0.34, 0.72, creep);
+  float cushion = fineK > 0.0 ? mix(0.55, 0.55 * vn(ROT * b * 4.3) + 0.45 * vn(ROT * ROT * b * 3.7 + 5.0), fineK) : 0.55;
+  float snow = ss(0.25, 0.70, n.y + 0.35 * (cushion - 0.5) - 0.28 + 0.35 * pAir.y);
+  vec3 green = pMoss * (0.34 + 0.92 * cushion) * (0.72 + 0.40 * groove);
+  if (vRock > 0.5) {
+    // weathered stone: lumps bend the faces, clefts split them, moss fills both and leaves the steep sides bare
+    vec2 c = vec2(b.x, 1.5 * b.y + 0.5 * vPos.z);
+    float lump = vn(c * 3.1), rift = abs(2.0 * vn(ROT * c * vec2(1.5, 2.1) + 1.3 * warp) - 1.0);
+    patchy = 0.4 * patchy + 0.6 * vn(c * 2.3 + 21.0);
+    float whole = mix(0.80, ss(-0.02 - 5.0 * px, 0.24 + 9.0 * px, rift), coarse), frost = ss(0.1, 0.6, pAir.y);
+    n = normalize(n + 1.5 * coarse * vec3(lump - vn(c * 3.1 + vec2(0.45, 0.0)), 0.6 * (lump - vn(c * 3.1 + vec2(0.0, 0.45))), 0.0));
+    alb = mix(vec3(0.070, 0.078, 0.080), vec3(0.200, 0.205, 0.190), 0.55 * lump + 0.45 * thread) * mix(0.50, 1.0, whole) * (1.0 - 0.22 * frost);
+    groove = lump;
+    moss = ss(0.36, 0.74, n.y + 0.75 * (patchy - 0.5) + 0.35 * (lump - 0.5) + 0.30 * (1.0 - whole) + 0.35 * exp(-5.0 * max(h, 0.0)));
+    green = mix(pMoss, vec3(0.045, 0.135, 0.050), 0.6 * frost) * (0.40 + 0.95 * cushion) * mix(0.62, 1.0, whole);
+    // snow holds only on the crowns and ledges, in patches that end in the clefts
+    snow = 0.94 * ss(0.62, 1.02, n.y + 0.85 * (patchy - 0.5) + 0.30 * (cushion - 0.5) + 0.25 * (whole - 0.8) + 0.12 * (pAir.y - 0.5));
+  }
+  alb = mix(alb, green, 0.90 * moss);
   alb *= 1.0 - 0.30 * pAir.z * (1.0 - moss);
-  float snow = ss(0.25, 0.70, n.y + 0.35 * (cushion - 0.5) + 0.25 * vRock - 0.28 + 0.35 * pAir.y) * ss(0.3, 0.7, pAir.y);
+  snow *= ss(0.3, 0.7, pAir.y);
   alb = mix(alb, vec3(0.74, 0.80, 0.88), 0.9 * snow);
   float side = dot(n, uKeyDir), sun = dapple(vPos) * mix(1.0, 0.75, ss(2.0, 14.0, h));
   float relief = 0.78 + 0.42 * groove * (1.0 - moss);
@@ -327,7 +360,8 @@ void main(){
   float w = aLook.y * L;
   vec3 wp = vec3(aRoot.x, aRoot.y + forestH(aRoot.xz) - 0.03 * fern, aRoot.z);
   wp += vec3(dir.x * run, y, dir.y * run) * L;
-  wp.xz += across * (v * w * cos(hang)) + WIND * (L * u * u * (mix(0.022, 0.085, fern) * (breeze - 0.5) + 0.006 * bob));
+  // no fern rib grows straight: each sweeps to one side, most toward its tip
+  wp.xz += across * (v * w * cos(hang) + fern * (sin(29.0 * seed) * 0.24) * L * u * u) + WIND * (L * u * u * (mix(0.022, 0.085, fern) * (breeze - 0.5) + 0.006 * bob));
   wp.y -= a * w * sin(hang);
   vec3 T = normalize(vec3(dir.x, dy, dir.y)), S = vec3(across.x * cos(hang), -sin(hang), across.y * cos(hang));
   if (v < 0.0) S = vec3(-across.x * cos(hang), -sin(hang), -across.y * cos(hang));
@@ -352,7 +386,7 @@ void main(){
   float haze = mistBy(rel.z, h);
   vDeep = mix(vDeep, air, haze) + flashLight();
   vTip = mix(vTip, air, haze) + flashLight();
-  vSnow = vec4(mix(vec3(0.74, 0.80, 0.88) * (pKey * sun * (0.35 + 0.4 * lit) + pSky * 0.85), air, haze) + flashLight(), ss(0.3, 0.85, pAir.y) * (0.35 + 0.65 * n.y) * mix(0.62 + 0.30 * open, 0.60, fern));
+  vSnow = vec4(mix(vec3(0.74, 0.80, 0.88) * (pKey * sun * (0.35 + 0.4 * lit) + pSky * 0.85), air, haze) + flashLight(), ss(0.3, 0.85, pAir.y) * (0.35 + 0.65 * n.y) * mix(0.62 + 0.30 * open, 0.42, fern));
   vUv = vec2(u, v);
   vKind = vec2(seed, fern);
   gl_Position = projectWin(wp, ro, forestTilt(uWin.w), ZNEAR, ZFAR);
@@ -370,29 +404,38 @@ void main(){
   float u = vUv.x, a = abs(vUv.y), fern = vKind.y, left = vUv.y < 0.0 ? 0.5 : 0.0;
   float du = max(fwidth(u), 1e-4), dv = max(fwidth(vUv.y), 1e-4);
   // conifer twigs sweep well forward and differ in length; fern leaflets stand close, straight and even
-  float count = mix(12.0, 25.0, fern), sweep = mix(0.52, 0.14, fern);
+  float count = mix(14.0, 25.0, fern), sweep = mix(0.52, 0.14, fern);
   float bent = u - sweep * a * (1.0 - 0.25 * a);
   bent += (1.0 - fern) * 0.030 * sin(17.0 * bent + 40.0 * vKind.x);
   float s = bent * count + left + 7.0 * vKind.x, id = floor(s), t = 2.0 * abs(s - id - 0.5);
   float own = hash21(vec2(id + 0.5, 61.0 * vKind.x + left));
-  float outline = mix(ss(-0.12, 0.34, u) * pow(max(1.0 - u, 0.0), 0.62) * 1.22, ss(-0.05, 0.22, u) * pow(max(1.0 - u, 0.0), 0.80) * 1.22, fern);
+  float outline = mix(ss(-0.12, 0.34, u) * pow(max(1.0 - u, 0.0), 0.62) * 1.22, ss(-0.05, 0.22, u) * pow(max(1.0 - u, 0.0), 0.80) * (1.16 + 0.12 * sin(19.0 * u + 50.0 * vKind.x)), fern);
   float reach = min(outline, 1.0) * mix(0.42 + 0.58 * own, 0.78 + 0.22 * own, fern);
   float k = a / max(reach, 0.02);
   // each twig is feathered in turn while there are pixels to show it, and melts into its neighbours when there are not
-  float pxTwig = 1.0 / (count * (du + sweep * dv)), clear = ss(2.0, 5.5, pxTwig), feather = ss(5.0, 11.0, pxTwig) * (1.0 - fern);
-  float barb = abs(2.0 * fract(a * 11.0 - 0.9 * t + own) - 1.0);
-  float width = mix(1.24, 1.05, fern) * pow(max(1.0 - k, 0.0), mix(0.62, 0.45, fern)) - 0.50 * barb * feather;
-  float twig = mix(0.86 - 0.40 * k * k, clamp((width - t) * 0.5 * pxTwig + 0.5, 0.0, 1.0), clear);
+  float run = count * (du + sweep * dv), pxTwig = 1.0 / run, clear = ss(2.0, 5.5, pxTwig), feather = ss(4.0, 9.0, pxTwig) * (1.0 - fern);
+  float barb = abs(2.0 * fract(a * 15.0 - 1.2 * t + own) - 1.0);
+  float width = mix(1.24 - 0.10 * feather, 1.05, fern) * pow(max(1.0 - k, 0.0), mix(0.62, 0.45, fern)) - 0.62 * barb * feather;
+  // every cut is as soft as it is steep on screen, needles included
+  float twig = mix(0.86 - 0.40 * k * k, clamp((width - t) / (2.0 * run + 18.6 * dv * feather) + 0.5, 0.0, 1.0), clear);
   float body = clamp((reach - a) / dv + 0.5, 0.0, 1.0);
-  float rib = clamp((mix(0.018, 0.022, fern) * (1.2 - u) - a) / dv + 0.5, 0.0, 1.0);
+  // needles also comb the back of the bough, or its fold would stand against the light as a ruled edge
+  float comb = (0.10 + 0.07 * sin(23.0 * u + 40.0 * vKind.x)) * abs(2.0 * fract(2.5 * count * u + 9.0 * vKind.x + left) - 1.0);
+  body *= mix(1.0, clamp((a - comb) / (dv + 0.85 * count * du) + 0.5, 0.0, 1.0), feather);
+  float rib = clamp((mix(0.018, 0.022, fern) * (1.2 - u) - a) / dv + 0.5, 0.0, 1.0) * (1.0 - 0.6 * feather * ss(0.1, 0.5, u));
   float cover = max(body * twig, rib) * ss(0.0, 1.5 * du, 1.0 - u);
   if (cover < 0.004) discard;
-  float shade = clamp(0.10 + 0.62 * k + 0.34 * (1.0 - t) * clear - 0.22 * barb * feather + 0.30 * (own - 0.5), 0.0, 1.0);
+  // what differs from twig to twig fades out where two of them touch, so no colour steps from pixel to pixel
+  float apart = clamp((1.0 - t) * 0.4 * pxTwig, 0.0, 1.0), tint = (own - 0.5) * apart;
+  barb = mix(0.5, barb, apart) * feather;
+  float shade = clamp(0.10 + 0.62 * mix(a, k, apart) + 0.34 * (1.0 - t) * clear - 0.22 * barb + 0.30 * tint, 0.0, 1.0);
   vec3 col = mix(vDeep, vTip, shade);
   col = mix(col, vDeep * 0.8 + vTip * 0.2, rib * 0.6);
   // snow lies in clumps along the twigs and leaves the green showing between and below them
-  float clump = vn(vec2(u * 9.0, vUv.y * 5.0) + 40.0 * vKind.x);
-  col = mix(col, vSnow.rgb * (0.80 + 0.35 * clump), vSnow.a * ss(0.36, 0.74, 0.30 + 0.62 * clump + 0.45 * (own - 0.5) - 0.42 * t * clear - 0.25 * barb * feather));
+  if (vSnow.a > 0.0) {
+    float clump = vn(vec2(u * 9.0, vUv.y * 5.0) + 40.0 * vKind.x);
+    col = mix(col, vSnow.rgb * (0.80 + 0.35 * clump), vSnow.a * ss(0.28, 0.82, 0.27 + 0.62 * clump + 0.40 * tint - 0.40 * t * clear - 0.22 * barb));
+  }
   outColor = vec4(finish(col).rgb * cover, cover);
 }
 `;
