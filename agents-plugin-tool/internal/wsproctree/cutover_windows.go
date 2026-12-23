@@ -10,7 +10,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -150,7 +149,7 @@ func enrichWindowsProc(p *ProcInfo, full bool) {
 		}
 		ticks := filetimeTicks(creation)
 		p.Birth = strconv.FormatInt(ticks, 10)
-		p.BirthTime = time.Unix(0, ticks*100).UTC()
+		p.BirthTime = windowsFiletimeBirthTime(ticks)
 	}
 	if sid, err := windowsCurrentUserSID(h); err == nil {
 		p.UID = sid
@@ -182,7 +181,7 @@ func windowsProcFromHandle(pid int, h windows.Handle, full bool) (ProcInfo, bool
 	}
 	ticks := filetimeTicks(creation)
 	p.Birth = strconv.FormatInt(ticks, 10)
-	p.BirthTime = time.Unix(0, ticks*100).UTC()
+	p.BirthTime = windowsFiletimeBirthTime(ticks)
 	if sid, err := windowsCurrentUserSID(h); err == nil {
 		p.UID = sid
 	}
@@ -325,11 +324,12 @@ func (windowsCutoverBackend) Terminate(ctx context.Context, p ProcInfo, force bo
 	if exit.HighDateTime != 0 || exit.LowDateTime != 0 {
 		return nil
 	}
-	if p.Birth != "" {
-		want, err := strconv.ParseInt(p.Birth, 10, 64)
-		if err != nil || filetimeTicks(creation) != want {
-			return errors.New("process incarnation changed before termination")
-		}
+	if p.Birth == "" || p.UID == "" {
+		return errors.New("process birth/owner proof is missing before termination")
+	}
+	want, err := strconv.ParseInt(p.Birth, 10, 64)
+	if err != nil || filetimeTicks(creation) != want {
+		return errors.New("process incarnation changed before termination")
 	}
 	ownH, err := windows.GetCurrentProcess()
 	if err != nil {
@@ -343,7 +343,7 @@ func (windowsCutoverBackend) Terminate(ctx context.Context, p ProcInfo, force bo
 	if err != nil || sid == "" || sid != own {
 		return errors.New("process owner is not proven same-user")
 	}
-	if p.UID != "" && p.UID != sid {
+	if p.UID != sid {
 		return errors.New("process owner changed before termination")
 	}
 	if err := windows.TerminateProcess(h, 1); err != nil {

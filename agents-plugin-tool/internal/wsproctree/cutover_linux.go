@@ -196,7 +196,10 @@ func verifyLinuxProcess(pid int, expectBirth, expectUID string) (gone bool, err 
 	if state == 'Z' || state == 'X' {
 		return true, nil
 	}
-	if expectBirth != "" && strconv.FormatUint(ticks, 10) != expectBirth {
+	if expectBirth == "" {
+		return false, fmt.Errorf("pid %d birth proof is missing", pid)
+	}
+	if strconv.FormatUint(ticks, 10) != expectBirth {
 		return true, nil // reused: expected incarnation is gone
 	}
 	status, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")

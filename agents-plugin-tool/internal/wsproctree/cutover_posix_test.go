@@ -10,6 +10,7 @@ package wsproctree
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -19,31 +20,33 @@ func TestCutoverPOSIXPlatformCensusScenario(t *testing.T) {
 	cutoverPlatformScenario(t, "uid:501", "uid:502", "")
 }
 
-func TestCutoverPOSIXNumericTicksHolderSeed(t *testing.T) {
+func TestCutoverPOSIXGoHolderArgvRootAndRecycledParent(t *testing.T) {
 	stateDir := t.TempDir()
 	fake := newCutoverFakeBackend(9999, "uid:501")
 	installCutoverFake(t, fake)
-	// Linux-flavoured identity: start-ticks only, no wall clock.
-	writeCutoverGoHolderSeed(t, stateDir, "", "h.json", 640, time.Time{}, 848484)
-	p := cutoverFakeProc(640, 1, "ws-holder", "uid:501")
-	p.Birth = "848484"
-	p.BirthTime = time.Time{}
-	fake.add(p)
+	// Linux-flavoured identity: start-ticks only, no wall clock. The
+	// Go holder root is proven by OS image+argv, needs no record.
+	root := cutoverFakeProc(640, 1, "ws-mcp-dashboard", "uid:501")
+	root.Birth = "848484"
+	root.BirthTime = time.Time{}
+	root.Cmdline = []string{filepath.Join(stateDir, "bin", "ws-mcp-dashboard"), "holder", "serve", "--kind=core", "--cache-dir=" + stateDir}
+	fake.add(root)
+	// Born before the root's ticks: the parent PID was recycled, so
+	// this elder process is not the root's child.
+	elder := cutoverFakeProc(641, 640, "helper", "uid:501")
+	elder.Birth = "700000"
+	elder.BirthTime = time.Time{}
+	fake.add(elder)
+	younger := cutoverFakeProc(642, 640, "helper", "uid:501")
+	younger.Birth = "900000"
+	younger.BirthTime = time.Time{}
+	fake.add(younger)
 
 	got, err := Census(context.Background(), stateDir)
 	if err != nil {
 		t.Fatalf("Census: %v", err)
 	}
-	cutoverAssertSurvivorPIDs(t, got, 640)
-
-	// Same seed, recycled ticks: no longer the recorded incarnation.
-	p.Birth = "848485"
-	fake.add(p)
-	got, err = Census(context.Background(), stateDir)
-	if err != nil {
-		t.Fatalf("Census after recycle: %v", err)
-	}
-	cutoverAssertSurvivorPIDs(t, got)
+	cutoverAssertSurvivorPIDs(t, got, 640, 642)
 }
 
 func TestCutoverPOSIXProcCmdlineBytes(t *testing.T) {

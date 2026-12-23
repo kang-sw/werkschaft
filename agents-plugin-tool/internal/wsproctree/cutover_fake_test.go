@@ -49,7 +49,7 @@ type cutoverFakeBackend struct {
 }
 
 func newCutoverFakeBackend(selfPID int, ownUser string) *cutoverFakeBackend {
-	return &cutoverFakeBackend{
+	f := &cutoverFakeBackend{
 		selfPID:  selfPID,
 		ownUser:  ownUser,
 		procs:    map[int]ProcInfo{},
@@ -58,6 +58,12 @@ func newCutoverFakeBackend(selfPID int, ownUser string) *cutoverFakeBackend {
 		inspErrs: map[int]error{},
 		inspOver: map[int]ProcInfo{},
 	}
+	// A complete self-ancestry chain (self -> init -> parentless), as a
+	// real process table always contains; tests needing a broken chain
+	// remove rows explicitly.
+	f.procs[selfPID] = ProcInfo{PID: selfPID, PPID: 1, Image: "cutover-self", UID: ownUser, Birth: "birth-self", BirthTime: cutoverTestBirthTime, CmdlineKnown: true}
+	f.procs[1] = ProcInfo{PID: 1, PPID: 0, Image: "init", UID: "uid:0", Birth: "birth-1", BirthTime: cutoverTestBirthTime, CmdlineKnown: true}
+	return f
 }
 
 func (f *cutoverFakeBackend) add(p ProcInfo) {
@@ -218,8 +224,8 @@ func writeCutoverLegacySeed(t *testing.T, base, holderID string, pid int, starte
 		t.Fatal(err)
 	}
 	frag := scriptHash
-	if len(frag) > 6 {
-		frag = frag[:6]
+	if len(frag) > 16 {
+		frag = frag[:16]
 	}
 	scriptPath = filepath.Join(base, cutoverLegacyDir, cutoverLegacyBin, "holder-"+frag+".py")
 	return scriptPath, holderDir
@@ -271,18 +277,26 @@ func TestCensusOwnedProcessTrees(t *testing.T) {
 	fake.add(cutoverFakeProc(120, 1, "ws-mcp-dashboard-0123456789abcdef", own))
 	fake.add(cutoverFakeProc(121, 1, "ws-mcp-dashboard-fedcba9876543210.v2-0123456789ab.exe", own))
 	fake.add(cutoverFakeProc(122, 1, "ws-mcp-aaaabbbbccccdddd", own))
+	// Truncated comm alone is only a candidate; with a canonical
+	// image path it is a killable root.
 	fake.add(cutoverFakeProc(123, 1, "ws-mcp-dashboar", own))
-	// Record-verified Go holders in all three namespaces.
-	writeCutoverGoHolderSeed(t, stateDir, "", "holder-a.json", 130, cutoverTestBirthTime, 0)
-	fake.add(cutoverFakeProc(130, 1, "ws-holder", own))
+	trunc := cutoverFakeProc(124, 1, "ws-mcp-dashboar", own)
+	trunc.ImagePath = filepath.Join(stateDir, "bin", "ws-mcp-dashboard")
+	fake.add(trunc)
+	// Go holders proven by OS image+argv (holder serve --cache-dir),
+	// in the root, live, and shard namespaces alike.
+	goHolder := func(pid int, cacheDir string) ProcInfo {
+		p := cutoverFakeProc(pid, 1, "ws-mcp-dashboard", own)
+		p.Cmdline = []string{filepath.Join(stateDir, "bin", "ws-mcp-dashboard"), "holder", "serve", "--kind=core", "--cache-dir=" + cacheDir}
+		return p
+	}
+	fake.add(goHolder(130, stateDir))
 	fake.add(cutoverFakeProc(131, 130, "holder-child", own))
-	writeCutoverGoHolderSeed(t, stateDir, "pty", "holder-b.json", 132, cutoverTestBirthTime, 0)
-	fake.add(cutoverFakeProc(132, 1, "ws-holder", own))
-	writeCutoverGoHolderSeed(t, stateDir, "shards", "holder-c.json", 133, cutoverTestBirthTime, 0)
-	fake.add(cutoverFakeProc(133, 1, "ws-holder", own))
-	// Verified legacy Python holder under the dashboard base.
-	dashBase := filepath.Join(stateDir, cutoverDashboardDir)
-	script, holderDir := writeCutoverLegacySeed(t, dashBase, "legacy1", 140, cutoverTestBirthTime, "abc123def4567890")
+	fake.add(goHolder(132, filepath.Join(stateDir, cutoverLiveDir)))
+	fake.add(goHolder(133, stateDir))
+	// Verified legacy Python holder under the live base.
+	liveBase := filepath.Join(stateDir, cutoverLiveDir)
+	script, holderDir := writeCutoverLegacySeed(t, liveBase, "legacy1", 140, cutoverTestBirthTime, "abc123def4567890")
 	legacy := cutoverFakeProc(140, 1, "python3", own)
 	legacy.Cmdline = cutoverLegacyArgv("python3", script, holderDir, "legacy1")
 	fake.add(legacy)
@@ -310,10 +324,9 @@ func TestCensusOwnedProcessTrees(t *testing.T) {
 	fake.add(ghost)
 
 	got, err := Census(context.Background(), stateDir)
-	if err != nil {
-		t.Fatalf("Census: %v", err)
-	}
-	cutoverAssertSurvivorPIDs(t, got, 100, 101, 102, 110, 111, 120, 121, 122, 123, 130, 131, 132, 133, 140, 141)
+	// 123 stays named as a blocked truncated-only candidate.
+	cutoverAssertErrIs(t, err, ErrIncompleteProof)
+	cutoverAssertSurvivorPIDs(t, got, 100, 101, 102, 110, 111, 120, 121, 122, 123, 124, 130, 131, 132, 133, 140, 141)
 	// Census is read-only.
 	if n := len(fake.kills()); n != 0 {
 		t.Fatalf("Census terminated %d processes, want 0", n)
@@ -323,15 +336,17 @@ func TestCensusOwnedProcessTrees(t *testing.T) {
 // --- Census/ForceStop: user proof ---------------------------------------
 
 func TestCensusForeignUnknownAndIntermediateUsers(t *testing.T) {
-	t.Run("foreign root is blocked and named", func(t *testing.T) {
+	t.Run("foreign root is excluded, not blocking", func(t *testing.T) {
 		stateDir := t.TempDir()
 		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
 		installCutoverFake(t, fake)
 		fake.add(cutoverFakeProc(200, 1, "ws-mcp", cutoverTestOtherUser))
 		fake.add(cutoverFakeProc(201, 200, "child", cutoverTestOwnUser))
 		got, err := Census(context.Background(), stateDir)
-		cutoverAssertErrIs(t, err, ErrIncompleteProof)
-		cutoverAssertSurvivorPIDs(t, got, 200, 201)
+		if err != nil {
+			t.Fatalf("Census over foreign-only tree: %v, want nil (foreign never blocks owned zero)", err)
+		}
+		cutoverAssertSurvivorPIDs(t, got)
 	})
 	t.Run("unknown owner candidate is blocked", func(t *testing.T) {
 		stateDir := t.TempDir()
@@ -371,7 +386,7 @@ func TestCensusForeignUnknownAndIntermediateUsers(t *testing.T) {
 			t.Fatalf("ForceStop signalled %d processes over a proof gap", n)
 		}
 	})
-	t.Run("foreign intermediate breaks the tree", func(t *testing.T) {
+	t.Run("foreign intermediate is passed through, not blocking", func(t *testing.T) {
 		stateDir := t.TempDir()
 		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
 		installCutoverFake(t, fake)
@@ -379,8 +394,10 @@ func TestCensusForeignUnknownAndIntermediateUsers(t *testing.T) {
 		fake.add(cutoverFakeProc(241, 240, "foreign-intermediate", cutoverTestOtherUser))
 		fake.add(cutoverFakeProc(242, 241, "grandchild", cutoverTestOwnUser))
 		got, err := Census(context.Background(), stateDir)
-		cutoverAssertErrIs(t, err, ErrIncompleteProof)
-		cutoverAssertSurvivorPIDs(t, got, 240, 241, 242)
+		if err != nil {
+			t.Fatalf("Census over foreign intermediate: %v, want nil", err)
+		}
+		cutoverAssertSurvivorPIDs(t, got, 240, 242)
 	})
 }
 
@@ -393,22 +410,22 @@ func TestForceStopForeignNeverTerminated(t *testing.T) {
 	fake.add(cutoverFakeProc(510, 1, "ws-mcp", cutoverTestOtherUser))
 	fake.add(cutoverFakeProc(511, 510, "child", cutoverTestOwnUser))
 
-	// Current engine semantics: a blocked foreign candidate makes the
-	// census proof incomplete and ForceStop refuses to signal anything
-	// at all over that gap, even the proven owned tree. Foreign
-	// processes are therefore never terminated here; whether partial
-	// progress on killable trees should proceed alongside is tracked
-	// as a production-defect candidate in the handoff, not fixed by
-	// this test-only leaf.
+	// Foreign-owned processes are excluded outright: never signalled,
+	// and they never block cleanup of the owned tree (nor an owned
+	// zero when only foreign processes remain).
 	got, err := ForceStop(context.Background(), stateDir)
-	cutoverAssertErrIs(t, err, ErrIncompleteProof)
-	cutoverAssertSurvivorPIDs(t, got, 500, 501, 510, 511)
-	if kills := fake.killPIDs(); len(kills) != 0 {
-		t.Fatalf("terminated PIDs = %v, want none over an incomplete-proof gap", kills)
+	if err != nil {
+		t.Fatalf("ForceStop: %v", err)
 	}
-	for _, pid := range []int{500, 510} {
+	if got != nil {
+		t.Fatalf("ForceStop survivors = %v, want nil on verified owned zero", got)
+	}
+	if kills := fake.killPIDs(); !reflect.DeepEqual(kills, []int{501, 500}) {
+		t.Fatalf("terminated PIDs = %v, want owned tree children-first [501 500]", kills)
+	}
+	for _, pid := range []int{510, 511} {
 		if _, ok := fake.get(pid); !ok {
-			t.Fatalf("pid %d row vanished; nothing may be signalled over a proof gap", pid)
+			t.Fatalf("pid %d row vanished; foreign processes must be left running", pid)
 		}
 	}
 }
@@ -443,69 +460,98 @@ func TestCensusSelfAndLauncherAncestryExcluded(t *testing.T) {
 func TestCutoverAncestryBrokenChainAndCycle(t *testing.T) {
 	byPID := map[int]ProcInfo{
 		10: {PID: 10, PPID: 11},
-		11: {PID: 11, PPID: 10}, // cycle must terminate
+		11: {PID: 11, PPID: 10}, // cycle must terminate, incomplete
 	}
-	got := cutoverAncestry(byPID, 10)
-	if !got[10] || !got[11] || len(got) != 2 {
-		t.Fatalf("cyclic ancestry = %v, want {10,11}", got)
+	got, complete := cutoverAncestry(byPID, 10)
+	if complete || !got[10] || !got[11] || len(got) != 2 {
+		t.Fatalf("cyclic ancestry = %v complete=%v, want {10,11} incomplete", got, complete)
 	}
-	got = cutoverAncestry(byPID, 4242) // self absent from the table
-	if !got[4242] || len(got) != 1 {
-		t.Fatalf("broken-chain ancestry = %v, want {4242}", got)
+	got, complete = cutoverAncestry(byPID, 4242) // self absent from the table
+	if complete || !got[4242] || len(got) != 1 {
+		t.Fatalf("broken-chain ancestry = %v complete=%v, want {4242} incomplete", got, complete)
 	}
-	if got := cutoverAncestry(byPID, 0); len(got) != 0 {
-		t.Fatalf("zero self ancestry = %v, want empty", got)
+	if got, complete := cutoverAncestry(byPID, 0); complete || len(got) != 0 {
+		t.Fatalf("zero self ancestry = %v complete=%v, want empty incomplete", got, complete)
+	}
+	chained := map[int]ProcInfo{
+		10: {PID: 10, PPID: 11},
+		11: {PID: 11, PPID: 0},
+	}
+	if got, complete := cutoverAncestry(chained, 10); !complete || len(got) != 2 {
+		t.Fatalf("complete ancestry = %v complete=%v, want {10,11} complete", got, complete)
 	}
 }
 
-// --- stale / recycled seed PIDs ------------------------------------------
+// --- holder records are not authority --------------------------------------
 
-func TestCensusStaleAndRecycledSeedPIDsIgnored(t *testing.T) {
-	t.Run("go holder birth mismatch", func(t *testing.T) {
+func TestCensusRecordsAreNotAuthority(t *testing.T) {
+	t.Run("planted go record with matching birth does not authorize arbitrary pid", func(t *testing.T) {
 		stateDir := t.TempDir()
 		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
 		installCutoverFake(t, fake)
 		writeCutoverGoHolderSeed(t, stateDir, "", "h.json", 400, cutoverTestBirthTime, 0)
-		p := cutoverFakeProc(400, 1, "ws-holder", cutoverTestOwnUser)
-		p.Birth = "birth-recycled"
-		p.BirthTime = cutoverTestBirthTime.Add(time.Hour)
-		fake.add(p)
+		// Birth matches the record exactly, but the live image is an
+		// arbitrary executable: descriptor-as-authority is removed.
+		fake.add(cutoverFakeProc(400, 1, "ws-holder", cutoverTestOwnUser))
 		got, err := Census(context.Background(), stateDir)
 		if err != nil {
 			t.Fatalf("Census: %v", err)
 		}
 		cutoverAssertSurvivorPIDs(t, got)
 	})
-	t.Run("numeric ticks mismatch overrides wall clock", func(t *testing.T) {
+	t.Run("go holder argv root needs no record", func(t *testing.T) {
 		stateDir := t.TempDir()
 		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
 		installCutoverFake(t, fake)
-		writeCutoverGoHolderSeed(t, stateDir, "", "h.json", 401, cutoverTestBirthTime, 777000)
-		p := cutoverFakeProc(401, 1, "ws-holder", cutoverTestOwnUser)
-		p.Birth = "777001" // reused PID, wall time still agrees
+		p := cutoverFakeProc(401, 1, "ws-mcp-dashboard", cutoverTestOwnUser)
+		p.Cmdline = []string{filepath.Join(stateDir, "bin", "ws-mcp-dashboard"), "holder", "serve", "--kind=pty", "--cache-dir=" + filepath.Join(stateDir, cutoverLiveDir)}
 		fake.add(p)
 		got, err := Census(context.Background(), stateDir)
 		if err != nil {
 			t.Fatalf("Census: %v", err)
 		}
-		cutoverAssertSurvivorPIDs(t, got)
+		cutoverAssertSurvivorPIDs(t, got, 401)
 	})
-	t.Run("legacy birth mismatch is not a gap", func(t *testing.T) {
+	t.Run("legacy argv root ignores descriptor birth", func(t *testing.T) {
 		stateDir := t.TempDir()
 		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
 		installCutoverFake(t, fake)
 		script, holderDir := writeCutoverLegacySeed(t, stateDir, "leg1", 402, cutoverTestBirthTime, "abc123def4567890")
 		p := cutoverFakeProc(402, 1, "python3", cutoverTestOwnUser)
-		p.BirthTime = cutoverTestBirthTime.Add(time.Hour)
+		p.BirthTime = cutoverTestBirthTime.Add(time.Hour) // descriptor disagrees; it is not consulted
 		p.Cmdline = cutoverLegacyArgv("python3", script, holderDir, "leg1")
 		fake.add(p)
 		got, err := Census(context.Background(), stateDir)
 		if err != nil {
 			t.Fatalf("Census: %v", err)
 		}
+		cutoverAssertSurvivorPIDs(t, got, 402)
+	})
+	t.Run("malformed records never block the census", func(t *testing.T) {
+		stateDir := t.TempDir()
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		goDir := filepath.Join(stateDir, cutoverGoHoldersDir)
+		if err := os.MkdirAll(goDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(goDir, "bad.json"), []byte("{nope"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		legDir := filepath.Join(stateDir, "holders", "leg1")
+		if err := os.MkdirAll(legDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(legDir, "descriptor.json"), []byte("{nope"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Census(context.Background(), stateDir)
+		if err != nil {
+			t.Fatalf("Census over malformed records: %v, want nil (quarantine is the caller's concern)", err)
+		}
 		cutoverAssertSurvivorPIDs(t, got)
 	})
-	t.Run("seed pid dead entirely", func(t *testing.T) {
+	t.Run("record for a dead pid is simply nothing", func(t *testing.T) {
 		stateDir := t.TempDir()
 		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
 		installCutoverFake(t, fake)
@@ -518,95 +564,110 @@ func TestCensusStaleAndRecycledSeedPIDsIgnored(t *testing.T) {
 	})
 }
 
-// --- incomplete legacy / record proof ------------------------------------
-
-func TestCensusLegacyHolderVerificationGaps(t *testing.T) {
-	setup := func(t *testing.T, pid int, mutate func(p *ProcInfo, script, holderDir, base string)) (*cutoverFakeBackend, string) {
-		t.Helper()
-		stateDir := t.TempDir()
-		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
-		installCutoverFake(t, fake)
-		script, holderDir := writeCutoverLegacySeed(t, stateDir, "leg1", pid, cutoverTestBirthTime, "abc123def4567890")
-		p := cutoverFakeProc(pid, 1, "python3", cutoverTestOwnUser)
-		p.Cmdline = cutoverLegacyArgv("python3", script, holderDir, "leg1")
-		if mutate != nil {
-			mutate(&p, script, holderDir, stateDir)
-		}
-		fake.add(p)
-		return fake, stateDir
+func TestCensusLegacyArgvStrictness(t *testing.T) {
+	stateDir := t.TempDir()
+	script, holderDir := writeCutoverLegacySeed(t, stateDir, "leg1", 410, cutoverTestBirthTime, "abc123def4567890")
+	shortScript := filepath.Join(stateDir, "holders", "bin", "holder-abc123.py")
+	cases := []struct {
+		name string
+		argv []string
+		root bool
+	}{
+		{"strict grammar", cutoverLegacyArgv("python3", script, holderDir, "leg1"), true},
+		{"no-arg flag before script", []string{"python3", "-u", script, "--dir", holderDir, "--id", "leg1", "--session", "{}"}, true},
+		{"direct shebang exec", []string{script, "--dir", holderDir, "--id", "leg1"}, true},
+		{"script embedded in -c payload", []string{"python3", "-c", "exec(open(" + script + ").read())"}, false},
+		{"script after -m", []string{"python3", "-m", "holder", script, "--dir", holderDir, "--id", "leg1"}, false},
+		{"script not first positional", []string{"python3", "other.py", script, "--dir", holderDir, "--id", "leg1"}, false},
+		{"short script hash fragment", []string{"python3", shortScript, "--dir", holderDir, "--id", "leg1"}, false},
+		{"wrong holder dir", []string{"python3", script, "--dir", filepath.Join(stateDir, "holders", "other"), "--id", "leg1"}, false},
+		{"id disagrees with dir", []string{"python3", script, "--dir", holderDir, "--id", "other"}, false},
+		{"missing id pair", []string{"python3", script, "--dir", holderDir}, false},
 	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+			installCutoverFake(t, fake)
+			p := cutoverFakeProc(410, 1, "python3", cutoverTestOwnUser)
+			p.Cmdline = tc.argv
+			fake.add(p)
+			got, err := Census(context.Background(), stateDir)
+			if err != nil {
+				t.Fatalf("Census: %v, want exclusion without a proof gap", err)
+			}
+			if tc.root {
+				cutoverAssertSurvivorPIDs(t, got, 410)
+			} else {
+				cutoverAssertSurvivorPIDs(t, got)
+			}
+		})
+	}
+	t.Run("unverifiable command line is not a holder root", func(t *testing.T) {
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		p := cutoverFakeProc(410, 1, "python3", cutoverTestOwnUser)
+		p.CmdlineKnown = false
+		p.Cmdline = nil
+		fake.add(p)
+		got, err := Census(context.Background(), stateDir)
+		if err != nil {
+			t.Fatalf("Census: %v, want nil", err)
+		}
+		cutoverAssertSurvivorPIDs(t, got)
+	})
+	t.Run("non-python executable mentioning the script is not a root", func(t *testing.T) {
+		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+		installCutoverFake(t, fake)
+		p := cutoverFakeProc(410, 1, "evilproc", cutoverTestOwnUser)
+		p.Cmdline = []string{"evilproc", script, "--dir", holderDir, "--id", "leg1"}
+		fake.add(p)
+		got, err := Census(context.Background(), stateDir)
+		if err != nil {
+			t.Fatalf("Census: %v, want nil", err)
+		}
+		cutoverAssertSurvivorPIDs(t, got)
+	})
+}
 
-	t.Run("command line unverifiable", func(t *testing.T) {
-		_, stateDir := setup(t, 410, func(p *ProcInfo, _, _, _ string) {
-			p.CmdlineKnown = false
-			p.Cmdline = nil
-		})
-		got, err := Census(context.Background(), stateDir)
-		cutoverAssertErrIs(t, err, ErrIncompleteProof)
-		cutoverAssertSurvivorPIDs(t, got, 410)
-	})
-	t.Run("wrong holder dir in argv", func(t *testing.T) {
-		_, stateDir := setup(t, 411, func(p *ProcInfo, script, _, base string) {
-			p.Cmdline = []string{"python3", script, "--dir", filepath.Join(base, "holders", "other"), "--id", "leg1"}
-		})
-		got, err := Census(context.Background(), stateDir)
-		cutoverAssertErrIs(t, err, ErrIncompleteProof)
-		cutoverAssertSurvivorPIDs(t, got, 411)
-	})
-	t.Run("non-python argv0", func(t *testing.T) {
-		_, stateDir := setup(t, 412, func(p *ProcInfo, script, holderDir, _ string) {
-			p.Cmdline = []string{"evilproc", script, "--dir", holderDir, "--id", "leg1"}
-		})
-		got, err := Census(context.Background(), stateDir)
-		cutoverAssertErrIs(t, err, ErrIncompleteProof)
-		cutoverAssertSurvivorPIDs(t, got, 412)
-	})
-	t.Run("malformed go holder record", func(t *testing.T) {
-		stateDir := t.TempDir()
-		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
-		installCutoverFake(t, fake)
-		dir := filepath.Join(stateDir, cutoverGoHoldersDir)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "bad.json"), []byte("{nope"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		got, err := Census(context.Background(), stateDir)
-		cutoverAssertErrIs(t, err, ErrIncompleteProof)
-		cutoverAssertSurvivorPIDs(t, got)
-	})
-	t.Run("malformed legacy descriptor", func(t *testing.T) {
-		stateDir := t.TempDir()
-		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
-		installCutoverFake(t, fake)
-		dir := filepath.Join(stateDir, "holders", "leg1")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "descriptor.json"), []byte("{nope"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		got, err := Census(context.Background(), stateDir)
-		cutoverAssertErrIs(t, err, ErrIncompleteProof)
-		cutoverAssertSurvivorPIDs(t, got)
-	})
-	t.Run("descriptor id mismatch", func(t *testing.T) {
-		stateDir := t.TempDir()
-		fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
-		installCutoverFake(t, fake)
-		dir := filepath.Join(stateDir, "holders", "leg1")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		body := fmt.Sprintf("{\"id\":\"other\",\"pid\":413,\"started_at\":%d,\"script_hash\":\"abc123def4567890\"}\n", cutoverTestBirthTime.Unix())
-		if err := os.WriteFile(filepath.Join(dir, "descriptor.json"), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		got, err := Census(context.Background(), stateDir)
-		cutoverAssertErrIs(t, err, ErrIncompleteProof)
-		cutoverAssertSurvivorPIDs(t, got)
-	})
+func TestCensusIncompleteAncestryBlocksKills(t *testing.T) {
+	stateDir := t.TempDir()
+	fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+	installCutoverFake(t, fake)
+	fake.mu.Lock()
+	delete(fake.procs, 9999) // self absent from the snapshot
+	fake.mu.Unlock()
+	fake.add(cutoverFakeProc(420, 1, "ws-mcp", cutoverTestOwnUser))
+
+	got, err := Census(context.Background(), stateDir)
+	cutoverAssertErrIs(t, err, ErrIncompleteProof)
+	cutoverAssertSurvivorPIDs(t, got, 420)
+	if _, err := ForceStop(context.Background(), stateDir); err == nil {
+		t.Fatal("ForceStop over incomplete ancestry returned nil error")
+	}
+	if n := len(fake.kills()); n != 0 {
+		t.Fatalf("ForceStop signalled %d processes over incomplete ancestry", n)
+	}
+}
+
+func TestCensusChildBornBeforeParentIsNotDescendant(t *testing.T) {
+	stateDir := t.TempDir()
+	fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+	installCutoverFake(t, fake)
+	fake.add(cutoverFakeProc(430, 1, "ws-mcp", cutoverTestOwnUser))
+	// Born an hour before its supposed parent: the parent PID was
+	// recycled, so this is not the root's child.
+	stale := cutoverFakeProc(431, 430, "helper", cutoverTestOwnUser)
+	stale.BirthTime = cutoverTestBirthTime.Add(-time.Hour)
+	fake.add(stale)
+	real := cutoverFakeProc(432, 430, "helper", cutoverTestOwnUser)
+	real.BirthTime = cutoverTestBirthTime.Add(time.Minute)
+	fake.add(real)
+
+	got, err := Census(context.Background(), stateDir)
+	if err != nil {
+		t.Fatalf("Census: %v", err)
+	}
+	cutoverAssertSurvivorPIDs(t, got, 430, 432)
 }
 
 // --- ForceStop behaviour ---------------------------------------------------
@@ -662,14 +723,8 @@ func TestForceStopBoundedRetrySucceedsOnForce(t *testing.T) {
 		t.Fatalf("survivors = %v, want nil", got)
 	}
 	kills := fake.kills()
-	// Round 0 is children-first and polite. In later rounds a
-	// still-attached descendant is re-rooted via its known
-	// incarnation at depth 0, so the force round is not guaranteed
-	// children-first; only the forced escalation and completion are
-	// pinned here (ordering deviation reported in the handoff).
-	if len(kills) != 4 {
-		t.Fatalf("total kills = %+v, want 2 polite + 2 forced", kills)
-	}
+	// Round 0 is children-first and polite; the forced round keeps
+	// the same children-first order via remembered incarnations.
 	wantRound0 := []cutoverFakeKill{
 		{PID: 201, Birth: "birth-201", Force: false},
 		{PID: 200, Birth: "birth-200", Force: false},
@@ -677,15 +732,33 @@ func TestForceStopBoundedRetrySucceedsOnForce(t *testing.T) {
 	if !reflect.DeepEqual(kills[:2], wantRound0) {
 		t.Fatalf("round-0 kills = %+v, want %+v", kills[:2], wantRound0)
 	}
-	forced := map[int]bool{}
-	for _, k := range kills[2:] {
-		if !k.Force {
-			t.Fatalf("retry kill was not forced: %+v", k)
-		}
-		forced[k.PID] = true
+	wantForced := []cutoverFakeKill{
+		{PID: 201, Birth: "birth-201", Force: true},
+		{PID: 200, Birth: "birth-200", Force: true},
 	}
-	if !forced[200] || !forced[201] {
-		t.Fatalf("forced round PIDs = %v, want both 200 and 201", forced)
+	if !reflect.DeepEqual(kills[2:], wantForced) {
+		t.Fatalf("forced kills = %+v, want children-first %+v", kills[2:], wantForced)
+	}
+}
+
+func TestForceStopNestedNamedChildrenFirst(t *testing.T) {
+	stateDir := t.TempDir()
+	fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+	installCutoverFake(t, fake)
+	own := cutoverTestOwnUser
+	fake.add(cutoverFakeProc(600, 1, "ws-mcp", own))
+	fake.add(cutoverFakeProc(601, 600, "ws-mcp-dashboard", own)) // nested named root
+	fake.add(cutoverFakeProc(602, 601, "helper", own))
+
+	got, err := ForceStop(context.Background(), stateDir)
+	if err != nil {
+		t.Fatalf("ForceStop: %v", err)
+	}
+	if got != nil {
+		t.Fatalf("survivors = %v, want nil", got)
+	}
+	if kills := fake.killPIDs(); !reflect.DeepEqual(kills, []int{602, 601, 600}) {
+		t.Fatalf("kill order = %v, want children-first [602 601 600]", kills)
 	}
 }
 
@@ -831,14 +904,15 @@ func TestForceStopListErrorPropagates(t *testing.T) {
 func TestForceStopTerminateOneReproof(t *testing.T) {
 	const pid = 900
 	base := cutoverFakeProc(pid, 1, "ws-mcp", cutoverTestOwnUser)
-	scope := cutoverScopeResult{ownUser: cutoverTestOwnUser, ancestry: map[int]bool{}}
+	scope := cutoverScopeResult{ownUser: cutoverTestOwnUser, ancestry: map[int]bool{}, rootKinds: map[int]rootKind{pid: rootImage}, known: map[int]cutoverKnown{pid: {birth: base.Birth}}}
 	inspSentinel := errors.New("inspect denied")
 
 	cases := []struct {
 		name       string
 		arrange    func(f *cutoverFakeBackend)
 		scope      cutoverScopeResult
-		wantErr    error // nil means err must be nil
+		proc       *ProcInfo // nil: use base
+		wantErr    error     // nil means err must be nil
 		wantKilled bool
 	}{
 		{
@@ -906,11 +980,43 @@ func TestForceStopTerminateOneReproof(t *testing.T) {
 			scope:   scope,
 		},
 		{
+			name: "empty fresh birth denies",
+			arrange: func(f *cutoverFakeBackend) {
+				f.add(base)
+				other := base
+				other.Birth = ""
+				f.inspOver[pid] = other
+			},
+			scope:   scope,
+			wantErr: errCutoverFakeAny,
+		},
+		{
+			name: "empty snapshot birth denies",
+			arrange: func(f *cutoverFakeBackend) {
+				f.add(base)
+			},
+			scope:   scope,
+			proc:    &ProcInfo{PID: pid, PPID: 1, Image: "ws-mcp", UID: cutoverTestOwnUser},
+			wantErr: errCutoverFakeAny,
+		},
+		{
+			name: "truncated-only fresh image denies named root",
+			arrange: func(f *cutoverFakeBackend) {
+				f.add(base)
+				other := base
+				other.Image = "ws-mcp-dashboar"
+				other.ImagePath = ""
+				f.inspOver[pid] = other
+			},
+			scope:   scope,
+			wantErr: errCutoverFakeAny,
+		},
+		{
 			name: "ancestry is a no-op",
 			arrange: func(f *cutoverFakeBackend) {
 				f.add(base)
 			},
-			scope: cutoverScopeResult{ownUser: cutoverTestOwnUser, ancestry: map[int]bool{pid: true}},
+			scope: cutoverScopeResult{ownUser: cutoverTestOwnUser, ancestry: map[int]bool{pid: true}, rootKinds: map[int]rootKind{pid: rootImage}, known: map[int]cutoverKnown{}},
 		},
 	}
 
@@ -918,7 +1024,11 @@ func TestForceStopTerminateOneReproof(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
 			tc.arrange(fake)
-			err := terminateOne(context.Background(), fake, tc.scope, base, true)
+			p := base
+			if tc.proc != nil {
+				p = *tc.proc
+			}
+			err := terminateOne(context.Background(), fake, tc.scope, p, true)
 			switch {
 			case tc.wantErr == errCutoverFakeAny:
 				if err == nil {
@@ -939,6 +1049,31 @@ func TestForceStopTerminateOneReproof(t *testing.T) {
 	}
 }
 
+func TestForceStopTerminateOneDropsMismatchedKnown(t *testing.T) {
+	const pid = 900
+	base := cutoverFakeProc(pid, 1, "ws-mcp", cutoverTestOwnUser)
+	for name, mutate := range map[string]func(p *ProcInfo){
+		"fresh foreign owner":  func(p *ProcInfo) { p.UID = cutoverTestOtherUser },
+		"fresh recycled birth": func(p *ProcInfo) { p.Birth = "birth-recycled" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+			fresh := base
+			mutate(&fresh)
+			fake.inspOver[pid] = fresh
+			known := map[int]cutoverKnown{pid: {birth: base.Birth}}
+			scope := cutoverScopeResult{ownUser: cutoverTestOwnUser, ancestry: map[int]bool{}, rootKinds: map[int]rootKind{pid: rootImage}, known: known}
+			_ = terminateOne(context.Background(), fake, scope, base, true)
+			if _, tracked := known[pid]; tracked {
+				t.Fatal("mismatched fresh identity is still tracked in known")
+			}
+			if n := len(fake.kills()); n != 0 {
+				t.Fatalf("signalled %d processes on mismatched fresh identity", n)
+			}
+		})
+	}
+}
+
 var errCutoverFakeAny = errors.New("wsproctree test: any denial")
 
 // --- pure scope core: known reparented incarnations -------------------------
@@ -946,10 +1081,13 @@ var errCutoverFakeAny = errors.New("wsproctree test: any denial")
 func TestCutoverKnownReparentedPureScope(t *testing.T) {
 	own := cutoverTestOwnUser
 	child := cutoverFakeProc(602, 1, "helper", own) // reparented to init
-	procs := []ProcInfo{child}
+	chain := []ProcInfo{
+		{PID: 9999, PPID: 1, Image: "cutover-self", UID: own, Birth: "birth-self", BirthTime: cutoverTestBirthTime},
+		{PID: 1, PPID: 0, Image: "init", UID: "uid:0", Birth: "birth-1", BirthTime: cutoverTestBirthTime},
+	}
 	known := map[int]cutoverKnown{602: {birth: child.Birth, depth: 2}}
 
-	res := computeCutoverScope(procs, nil, own, 9999, known)
+	res := computeCutoverScope(append(chain, child), nil, own, 9999, known)
 	cutoverAssertSurvivorPIDs(t, res.survivors, 602)
 	if len(res.killable) != 1 || len(res.gaps) != 0 {
 		t.Fatalf("killable=%d gaps=%v, want 1 killable and no gaps", len(res.killable), res.gaps)
@@ -957,18 +1095,25 @@ func TestCutoverKnownReparentedPureScope(t *testing.T) {
 
 	recycled := child
 	recycled.Birth = "birth-recycled"
-	res = computeCutoverScope([]ProcInfo{recycled}, nil, own, 9999, known)
+	res = computeCutoverScope(append(chain, recycled), nil, own, 9999, known)
 	cutoverAssertSurvivorPIDs(t, res.survivors)
 	if len(res.gaps) != 0 {
 		t.Fatalf("recycled known PID produced gaps %v, want none", res.gaps)
 	}
+	if _, tracked := known[602]; tracked {
+		t.Fatal("recycled known PID is still tracked")
+	}
 
+	known[602] = cutoverKnown{birth: child.Birth, depth: 2}
 	foreign := child
 	foreign.UID = cutoverTestOtherUser
-	res = computeCutoverScope([]ProcInfo{foreign}, nil, own, 9999, known)
-	cutoverAssertSurvivorPIDs(t, res.survivors, 602)
-	if len(res.killable) != 0 || len(res.gaps) == 0 {
-		t.Fatalf("foreign known PID killable=%d gaps=%v, want blocked with gaps", len(res.killable), res.gaps)
+	res = computeCutoverScope(append(chain, foreign), nil, own, 9999, known)
+	cutoverAssertSurvivorPIDs(t, res.survivors)
+	if len(res.killable) != 0 || len(res.gaps) != 0 {
+		t.Fatalf("foreign known PID killable=%d gaps=%v, want excluded with no gaps", len(res.killable), res.gaps)
+	}
+	if _, tracked := known[602]; tracked {
+		t.Fatal("foreign known PID is still tracked")
 	}
 }
 
@@ -976,7 +1121,7 @@ func TestCutoverKnownReparentedPureScope(t *testing.T) {
 
 func TestCutoverImageNameMatching(t *testing.T) {
 	matches := []string{
-		"ws-mcp", "WS-MCP.EXE", "ws-mcp-dashboard", "ws-mcp-dashboar",
+		"ws-mcp", "WS-MCP.EXE", "ws-mcp-dashboard",
 		"ws-mcp-dashboard-0123456789abcdef",
 		"ws-mcp-dashboard-0123456789abcdef.exe",
 		"ws-mcp-dashboard-0123456789abcdef.v2-0123456789ab",
@@ -990,6 +1135,7 @@ func TestCutoverImageNameMatching(t *testing.T) {
 	}
 	rejects := []string{
 		"", ".", "python3", "ws-mcp-evil", "ws-mcpd", "my-ws-mcp",
+		"ws-mcp-dashboar", // truncated comm is uncertainty, not a canonical basename
 		"ws-mcp-dashboard-extra", "ws-mcp-dashboarx",
 		"ws-mcp-dashboard-0123",
 		"ws-mcp-dashboard-0123456789abcdeg",
@@ -1004,79 +1150,84 @@ func TestCutoverImageNameMatching(t *testing.T) {
 	}
 }
 
-func TestCutoverBirthMatchesSeed(t *testing.T) {
-	base := cutoverFakeProc(1, 0, "ws-holder", cutoverTestOwnUser)
-	wallSeed := cutoverSeed{startedAt: cutoverTestBirthTime, hasStartedAt: true}
+func TestCutoverParentBirthAndFiletimeConversion(t *testing.T) {
+	parent := cutoverFakeProc(1, 0, "ws-mcp", cutoverTestOwnUser)
+	child := cutoverFakeProc(2, 1, "helper", cutoverTestOwnUser)
+	if !parentBornBeforeChild(parent, child) {
+		t.Error("equal birth times must validate a parent link")
+	}
+	child.BirthTime = parent.BirthTime.Add(-time.Second)
+	if parentBornBeforeChild(parent, child) {
+		t.Error("parent born after child validated a recycled-parent link")
+	}
+	// Numeric tick fallback when no wall-clock birth is available.
+	parent.BirthTime, child.BirthTime = time.Time{}, time.Time{}
+	parent.Birth, child.Birth = "100", "200"
+	if !parentBornBeforeChild(parent, child) {
+		t.Error("tick-ordered parent/child did not validate")
+	}
+	child.Birth = "50"
+	if parentBornBeforeChild(parent, child) {
+		t.Error("child ticks before parent ticks validated")
+	}
+	parent.Birth, child.Birth = "birth-a", "birth-b"
+	if parentBornBeforeChild(parent, child) {
+		t.Error("opaque incomparable births validated a link")
+	}
 
-	p := base
-	if !birthMatchesSeed(p, wallSeed) {
-		t.Error("exact wall birth did not match")
-	}
-	p.BirthTime = cutoverTestBirthTime.Add(cutoverBirthTolerance)
-	if !birthMatchesSeed(p, wallSeed) {
-		t.Error("wall birth at the tolerance boundary did not match")
-	}
-	p.BirthTime = cutoverTestBirthTime.Add(cutoverBirthTolerance + time.Nanosecond)
-	if birthMatchesSeed(p, wallSeed) {
-		t.Error("wall birth beyond tolerance matched")
-	}
-
-	ticksSeed := cutoverSeed{startedAt: cutoverTestBirthTime, hasStartedAt: true, startTicks: 777000}
-	p = base
-	p.Birth = "777000"
-	p.BirthTime = cutoverTestBirthTime.Add(time.Hour) // ticks decide
-	if !birthMatchesSeed(p, ticksSeed) {
-		t.Error("exact tick birth did not match despite wall drift")
-	}
-	p.Birth = "777001"
-	p.BirthTime = cutoverTestBirthTime // wall agrees, ticks refuse
-	if birthMatchesSeed(p, ticksSeed) {
-		t.Error("mismatched tick birth matched via wall-clock fallback")
-	}
-	p.Birth = "birth-opaque" // non-numeric: falls through to wall clock
-	if !birthMatchesSeed(p, ticksSeed) {
-		t.Error("opaque birth token with agreeing wall time did not match")
-	}
-	if birthMatchesSeed(base, cutoverSeed{}) {
-		t.Error("seed without any birth identity matched")
+	// FILETIME ticks are 100ns units since 1601; converting the Unix
+	// epoch offset must land on the exact Unix time.
+	ticks := cutoverTestBirthTime.Unix()*10_000_000 + 116444736000000000
+	if got := windowsFiletimeBirthTime(ticks); !got.Equal(cutoverTestBirthTime) {
+		t.Fatalf("windowsFiletimeBirthTime = %v, want %v", got, cutoverTestBirthTime)
 	}
 }
 
 func TestCutoverLegacyHolderArgvMatching(t *testing.T) {
 	base := filepath.Join("state")
-	script := filepath.Join(base, "holders", "bin", "holder-abc123.py")
+	script := filepath.Join(base, "holders", "bin", "holder-abc123def4567890.py")
 	holderDir := filepath.Join(base, "holders", "id1")
-	seed := cutoverSeed{legacy: true, holderID: "id1", bases: []string{base}, scriptHash: "abc123def4567890"}
+	bases := []string{base}
+	mk := func(image string, argv []string) ProcInfo {
+		return ProcInfo{Image: image, Cmdline: argv, CmdlineKnown: true}
+	}
 
-	accept := [][]string{
-		{"python3", script, "--dir", holderDir, "--id", "id1"},
-		{"python3", "-u", script, "--dir", holderDir, "--id", "id1", "--session", "s1"},
-		{script, "--dir", holderDir, "--id", "id1"}, // direct shebang exec
-		{filepath.Join("bin", "python.exe"), script, "--dir", holderDir},
+	accept := []ProcInfo{
+		mk("python3", []string{"python3", script, "--dir", holderDir, "--id", "id1"}),
+		mk("python3", []string{"python3", "-u", script, "--dir", holderDir, "--id", "id1", "--session", "s1"}),
+		mk("python3", []string{script, "--dir", holderDir, "--id", "id1"}), // direct shebang exec
+		mk("python.exe", []string{filepath.Join("bin", "python.exe"), script, "--dir", holderDir, "--id", "id1"}),
 	}
-	for _, argv := range accept {
-		if !legacyHolderArgvMatches(argv, seed) {
-			t.Errorf("legacyHolderArgvMatches(%v) = false, want true", argv)
+	for _, p := range accept {
+		if !legacyHolderMatches(p, bases) {
+			t.Errorf("legacyHolderMatches(%v, image %q) = false, want true", p.Cmdline, p.Image)
 		}
 	}
-	reject := [][]string{
-		{},
-		{"python3", script, "--id", "id1"},
-		{"python3", script, "--dir", filepath.Join(base, "holders", "other"), "--id", "id1"},
-		{"python3", filepath.Join(base, "holders", "bin", "holder-999999.py"), "--dir", holderDir},
-		{"python3", filepath.Join(base, "elsewhere", "holder-abc123.py"), "--dir", holderDir},
-		{"evilproc", script, "--dir", holderDir},
-		{"python3", "--dir", holderDir},
+	reject := []ProcInfo{
+		mk("python3", nil),
+		mk("python3", []string{"python3", script, "--id", "id1"}),
+		mk("python3", []string{"python3", script, "--dir", filepath.Join(base, "holders", "other"), "--id", "id1"}),
+		mk("python3", []string{"python3", script, "--dir", holderDir, "--id", "other"}),
+		mk("python3", []string{"python3", filepath.Join(base, "holders", "bin", "holder-abc123.py"), "--dir", holderDir, "--id", "id1"}),
+		mk("python3", []string{"python3", filepath.Join(base, "elsewhere", "holder-abc123def4567890.py"), "--dir", holderDir, "--id", "id1"}),
+		mk("evilproc", []string{"evilproc", script, "--dir", holderDir, "--id", "id1"}),
+		mk("python3", []string{"python3", "--dir", holderDir}),
+		mk("python3", []string{"python3", "-c", script + " --dir " + holderDir}),
+		mk("python3", []string{"python3", "-m", "holder-abc123def4567890", "--dir", holderDir, "--id", "id1"}),
+		mk("python3", []string{"python3", "other.py", script, "--dir", holderDir, "--id", "id1"}),
+		// The dashboard-nested base is not a cache root: only <dir> and
+		// <dir>/live are.
+		mk("python3", []string{"python3",
+			filepath.Join(base, "dashboard", "holders", "bin", "holder-abc123def4567890.py"),
+			"--dir", filepath.Join(base, "dashboard", "holders", "id1"), "--id", "id1"}),
 	}
-	for _, argv := range reject {
-		if legacyHolderArgvMatches(argv, seed) {
-			t.Errorf("legacyHolderArgvMatches(%v) = true, want false", argv)
+	for _, p := range reject {
+		if legacyHolderMatches(p, bases) {
+			t.Errorf("legacyHolderMatches(%v, image %q) = true, want false", p.Cmdline, p.Image)
 		}
 	}
-	noID := seed
-	noID.holderID = ""
-	if legacyHolderArgvMatches(accept[0], noID) {
-		t.Error("seed without holderID matched an argv")
+	if legacyHolderMatches(accept[0], nil) {
+		t.Error("no bases matched a legacy argv")
 	}
 }
 
@@ -1100,11 +1251,10 @@ func TestCutoverWindowsCommandLineParsingShared(t *testing.T) {
 // --- platform scenario reused by the tagged files ----------------------------
 
 // cutoverPlatformScenario exercises one compact owned/foreign/
-// lookalike census plus the fail-fast ForceStop behaviour over the
-// foreign candidate's proof gap, under a caller-supplied platform
-// identity format (POSIX "uid:<euid>" or a Windows SID) and
-// executable suffix. Owned-tree verified-zero termination is covered
-// by the shared ForceStop suites.
+// lookalike census plus ForceStop, under a caller-supplied platform
+// identity format (POSIX "uid:<euid>" or a Windows SID) and executable
+// suffix. Foreign-owned processes are excluded: never signalled and
+// never blocking the owned tree's verified zero.
 func cutoverPlatformScenario(t *testing.T, ownUser, otherUser, exeSuffix string) {
 	t.Helper()
 	stateDir := t.TempDir()
@@ -1133,15 +1283,25 @@ func cutoverPlatformScenario(t *testing.T, ownUser, otherUser, exeSuffix string)
 	fake.add(cutoverFakeProc(140, 1, "ws-mcp-evil"+exeSuffix, ownUser))
 
 	got, err := Census(context.Background(), stateDir)
-	cutoverAssertErrIs(t, err, ErrIncompleteProof)
-	cutoverAssertSurvivorPIDs(t, got, 100, 101, 110, 111, 120, 121, 130, 131)
+	if err != nil {
+		t.Fatalf("Census: %v, want nil (foreign excluded)", err)
+	}
+	cutoverAssertSurvivorPIDs(t, got, 100, 101, 110, 111, 120, 121)
 
 	got, err = ForceStop(context.Background(), stateDir)
-	cutoverAssertErrIs(t, err, ErrIncompleteProof)
-	// Same fail-fast semantics as TestForceStopForeignNeverTerminated:
-	// over the foreign candidate's proof gap nothing is signalled.
-	cutoverAssertSurvivorPIDs(t, got, 100, 101, 110, 111, 120, 121, 130, 131)
-	if kills := fake.killPIDs(); len(kills) != 0 {
-		t.Fatalf("platform scenario kills = %v, want none over an incomplete-proof gap", kills)
+	if err != nil {
+		t.Fatalf("ForceStop: %v", err)
+	}
+	if got != nil {
+		t.Fatalf("ForceStop survivors = %v, want nil on verified owned zero", got)
+	}
+	wantKills := []int{101, 111, 121, 100, 110, 120}
+	if kills := fake.killPIDs(); !reflect.DeepEqual(kills, wantKills) {
+		t.Fatalf("platform scenario kills = %v, want children-first %v", kills, wantKills)
+	}
+	for _, pid := range []int{130, 131} {
+		if _, ok := fake.get(pid); !ok {
+			t.Fatalf("foreign pid %d vanished; must be left running", pid)
+		}
 	}
 }

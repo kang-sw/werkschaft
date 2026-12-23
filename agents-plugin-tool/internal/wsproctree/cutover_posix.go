@@ -20,6 +20,9 @@ func terminateCutoverPosix(ctx context.Context, p ProcInfo, force bool, verify f
 	if p.PID <= 1 {
 		return fmt.Errorf("refusing to signal pid %d", p.PID)
 	}
+	if p.Birth == "" || p.UID == "" {
+		return fmt.Errorf("refusing to signal pid %d without nonempty birth/owner proof", p.PID)
+	}
 	gone, err := verify(p.PID, p.Birth, p.UID)
 	if err != nil {
 		return err

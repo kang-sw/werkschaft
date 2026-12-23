@@ -174,7 +174,10 @@ func verifyDarwinProcess(pid int, expectBirth, expectUID string) (gone bool, err
 	if p.Zombie {
 		return true, nil
 	}
-	if expectBirth != "" && p.Birth != expectBirth {
+	if expectBirth == "" {
+		return false, fmt.Errorf("pid %d birth proof is missing", pid)
+	}
+	if p.Birth != expectBirth {
 		return true, nil // reused: the expected incarnation is gone
 	}
 	if expectUID == "" || p.UID != expectUID {
