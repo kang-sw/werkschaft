@@ -64,7 +64,7 @@ func (s closedSummary) record() Record {
 		OpenGen: s.openGen, LastActiveAt: s.lastActiveAt, WhiteboardOnly: st.WhiteboardOnly, UserMessagePreRouter: st.UserMessagePreRouter, BoardSidecarEnabled: st.WhiteboardSidecar,
 		ComputerUseAccess: st.ComputerUseAccess, ConvHistoryAccess: st.ConvHistoryAccess, ExtChatAccess: slices.Clone(st.ExtChatAccess),
 		DashboardControlAccess: st.DashboardControlAccess, PluginIsolation: st.PluginIsolation,
-		PluginWarning: st.PluginWarning, PermissionMode: st.PermissionMode, ActivityStartedAt: activityStartedAt, ActiveMs: st.ActiveMs,
+		PluginWarning: st.PluginWarning, PermissionMode: st.PermissionMode, ActivityStartedAt: activityStartedAt, ActiveMs: st.ActiveMs, LastTurnStartedAt: st.LastTurnStartedAt,
 		InjectedPromptBytes: st.InjectedPromptBytes,
 		AccountSlotID:       st.AccountSlotID, PendingAccountSlotID: st.PendingAccountSlotID, RootLeadHarness: s.rootLeadHarness,
 		RetiredNonRecoverable: s.retiredNonRecoverable, RedirectTo: s.redirectTo, historicalAssociation: s.historical, retiredHistory: s.retiredHistory}

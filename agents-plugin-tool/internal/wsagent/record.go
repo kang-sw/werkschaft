@@ -378,6 +378,10 @@ type Record struct {
 	// An agy worker can also have a prompt outstanding with TurnOpen false:
 	// an internal compaction prompt has no result to report to its parent.
 	TurnStartedAt int64 `json:"turn_started_at,omitempty"`
+	// LastTurnStartedAt records the epoch-ms start of the most recent genuine
+	// turn wakeup. Unlike TurnStartedAt, it is never cleared on settlement or
+	// failure so idle/failed HUD cards retain recency across restarts (T0).
+	LastTurnStartedAt int64 `json:"last_turn_started_at,omitempty"`
 
 	// MCPToken is a held process's ws-mcp session token
 	// (mcp_session.go), kept so a later daemon rejoining the process

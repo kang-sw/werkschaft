@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: cd0309a76644cd93
 sage-review-completeness-reviewed: cd0309a76644cd93
+completed: 2026-12-23
 ---
 
 # Top-right subagent badge hover card last-wakeup relative timestamp
@@ -113,3 +114,20 @@ The owner requested adding a live relative last-wakeup / "started N min ago" tim
   - `node frontend/build.mjs --install`, `npm run --prefix frontend verify`, package-asset generation check, `internal/frontendcontract`.
   - `frontend/src/hud-card.test.ts`: renders right-aligned wakeup caption for running/idle/failed hosted rows, omits for native or missing timestamp, preserves existing chips and cumulative duration.
   - Targeted browser test (`internal/wsdashboard/testdata/hud-card.browser.cjs` / `go test -tags browser -run TestHUDCard ./internal/wsdashboard`): verify right-aligned placement in `div.v-ident`, localized relative caption, native exact-time tooltip, and non-overlapping wrap with long playbook names.
+
+### Result (bc45a403) - 2026-12-23
+
+- **Landed (`7ee914ba`, `bc45a403`):**
+  - Added additive T0 `LastTurnStartedAt int64` (`json:"last_turn_started_at,omitempty"`) on `wsagent.Record`, stamped on every genuine turn start (`setPromptBoundary`, ordinary `runner_conv_input.go`, `durable_turn.go`, `unanswered_continuation.go`, `beginTurn` opening a task, and `noteGenuineSteer` turn promotion), untouched by `clearActiveTurn` and `clearAgyInternalPrompt`, and preserved across boundary-restoring recoveries (`account_slots.go`, `runner_acp_recovery.go`, `native_session_recovery.go`).
+  - Propagated `LastTurnStartedAt` ungated by active/running status through `closedSummary.record()`, `durableHistoryProjection()`, `wsagent.State` (`closedState` and `runner_conv_state.go`), `SpawnAgentEvent`, `wslive.Event` / `wslive.Agent` / `wslive.SeedFinished`, and `HUDNode.LastTurnStartedAtMs` (`json:"lastTurnStartedAtMs,omitempty"`) with truthful pre-upgrade fallback (`LastTurnStartedAt`, else positive `TurnStartedAt`, never `LastActiveAt`/`CreatedAt`, omitted on native rows).
+  - Recorded T0 compatibility verdict as Scenario Sheet Row 74 in `ai-docs/manuals/release-compatibility.md` (Row 73 was already occupied by `261223-bug-agy-lead-prerouter-ceiling-and-diagnostics`).
+  - Added `js.hud.card.wakeup` across all 11 locale tables (`de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `pt-BR`, `ru`, `zh-Hans`, `zh-Hant`), bridged `lastTurnStartedAtMs` in `dashboard-hud.js`, rendered right-aligned muted `.v-wakeup` in `div.v-ident` (including timestamp-only hosted rows and clean wrap at `410px`) wired to `fmtTime` (`relago`) / `dashboard-ticks.js`, and enabled `pointer-events: auto` + a 160ms hover-bridge scoped to `.hud-tooltip[data-card="agent"]` (with in-place SSE refresh preserving pending hide timers) so the exact local clock `title` tooltip is pointer-reachable.
+- **Verification:**
+  - `go test -race -count=1 ./internal/wslive` and `go test -race -count=1 -run 'TestLastTurnStartedAt|TestChildActiveTime|TestSpawnAgentEvent|TestActivityUnion|TestPhase3ClaudeSlot|TestMissingNativeSessionAsyncClaudeReplaysInput' ./internal/wsagent`: pass
+  - `go test -count=1 ./internal/wsi18n ./internal/frontendcontract ./internal/wstestutil` and focused `./internal/wsdashboard` (`TestHUD|TestHolding`): pass
+  - `node frontend/build.mjs --install && npm run --prefix frontend verify` (5096 tests + typecheck + node suites + contract): pass
+  - `node agents-plugin-tool/internal/wsdashboard/testdata/agents-island.test.cjs`: pass
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: pass
+  - `go test -v -count=1 -tags browser -run '^TestHUDCardBrowser$' ./internal/wsdashboard`: pass (dark + light WCAG AA contrast, placement, wrap, native omission, real pointer transit + `elementFromPoint` hit-testing, 60s `relago` live ticker progression, and hide/reopen re-registration)
+- **Review:** Full 4-lens `:large` review (`correctness`, `fit`, `test`, `performance`) over `2e42bd8351b065d21d87393058563ba71530a365..7ee914ba9803e6c823845db84273705e9209d06b` + fresh Round 2 `code-review-correctness:large` over `7ee914ba9803e6c823845db84273705e9209d06b..bc45a403d8227d903065e9304b083c414803a73e` -> clean.
+

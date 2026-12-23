@@ -1987,6 +1987,7 @@
   "js.hud.card.open": "點擊開啟",
   "js.hud.card.parent": "上層",
   "js.hud.card.tier": "層級",
+  "js.hud.card.wakeup": "{0}啟動",
   "js.hud.compacting": "壓縮中",
   "js.hud.compactions": "壓縮 {0} 次",
   "js.hud.compactorigin.auto": "最近: ws 自動",

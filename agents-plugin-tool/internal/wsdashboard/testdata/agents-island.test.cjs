@@ -705,6 +705,50 @@ assert.equal(island.style.transition, 'none');
 ctx.agReset();
 assert.equal(island.style.transition, 'width .2s, height .2s', 'cancelled boot restores transitions');
 ctx.swapBoot = false;
+// Agent-card hover bridge: delayed hide across badge->card gap, SSE refresh
+// preserves pending hide, mouseenter on card cancels hide, mouseleave hides.
+{
+  const timers = new Map();
+  let nextTimerId = 1;
+  const origSet = ctx.setTimeout, origClear = ctx.clearTimeout, origCard = win.WsHudCard;
+  ctx.setTimeout = (fn) => { const id = nextTimerId++; timers.set(id, fn); return id; };
+  ctx.clearTimeout = (id) => { timers.delete(id); };
+  win.WsHudCard = {
+    fill(d, tt) { tt.setAttribute('data-card', 'agent'); }
+  };
+  try {
+    hudPayload = { lead: 'coordinator', completed: 0, peers: 0, roots: [
+      { id: 'hb1', label: 'hover-bridge', harness: 'codex', state: 'idle', elapsedMs: 1000, lastTurnStartedAtMs: 1700000000000 }
+    ] };
+    ctx.agSwapped();
+    const btn = hudRoots.querySelector('.hud-node');
+    hudRoots.listeners.mouseover[0]({ target: btn });
+    assert.equal(tooltip.hidden, false, 'agent card opens on badge hover');
+    assert.equal(tooltip.getAttribute('data-card'), 'agent');
+    // Leaving badge schedules grace hide instead of closing immediately.
+    hudRoots.listeners.mouseout[0]({ target: btn, relatedTarget: null });
+    assert.equal(tooltip.hidden, false, 'agent card stays open during hover-bridge grace window');
+    assert.equal(timers.size, 1, 'hide timer scheduled on badge mouseout');
+    // Live SSE re-projection while hide is pending must NOT cancel the hide timer.
+    ctx.agSwapped();
+    assert.equal(timers.size, 1, 'in-place SSE refresh preserves pending hide timer');
+    // Entering the card cancels the pending hide timer.
+    tooltip.listeners.mouseenter[0]({});
+    assert.equal(timers.size, 0, 'mouseenter on agent card cancels pending hide');
+    assert.equal(tooltip.hidden, false);
+    // Leaving the card schedules hide and closes when the grace timer fires.
+    tooltip.listeners.mouseleave[0]({ relatedTarget: null });
+    assert.equal(timers.size, 1, 'mouseleave on agent card schedules hide');
+    const [pendingFn] = timers.values();
+    timers.clear();
+    pendingFn();
+    assert.equal(tooltip.hidden, true, 'agent card hides once grace timer elapses');
+  } finally {
+    ctx.setTimeout = origSet;
+    ctx.clearTimeout = origClear;
+    win.WsHudCard = origCard;
+  }
+}
 }
 suite(false);
 suite(true);

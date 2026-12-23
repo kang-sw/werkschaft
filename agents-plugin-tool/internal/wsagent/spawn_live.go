@@ -50,6 +50,7 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 		ContextTokens: st.ContextTokens, OutputTps: st.OutputTps,
 		ContextCompaction: cloneUsageCompaction(st.ContextCompaction),
 		ActiveMs:          st.ActiveMs,
+		LastTurnStartedAt: st.LastTurnStartedAt,
 		Holding:           holding,
 		HoldingShell:      holding && st.HoldingShell,
 		Alive:             showLiveness && (st.Process || st.LiveExec),

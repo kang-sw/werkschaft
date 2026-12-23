@@ -1987,6 +1987,7 @@
   "js.hud.card.open": "Zum Öffnen klicken",
   "js.hud.card.parent": "Übergeordnet",
   "js.hud.card.tier": "Stufe",
+  "js.hud.card.wakeup": "Gestartet {0}",
   "js.hud.compacting": "Komprimiert",
   "js.hud.compactions": "{0} Kompaktierungen",
   "js.hud.compactorigin.auto": "zuletzt: ws automatisch",

@@ -1987,6 +1987,7 @@
   "js.hud.card.open": "클릭해 열기",
   "js.hud.card.parent": "상위",
   "js.hud.card.tier": "티어",
+  "js.hud.card.wakeup": "{0} 착수",
   "js.hud.compacting": "압축 중",
   "js.hud.compactions": "압축 {0}회",
   "js.hud.compactorigin.auto": "마지막 ws 자동",

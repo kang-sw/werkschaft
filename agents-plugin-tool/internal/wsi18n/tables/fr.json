@@ -1987,6 +1987,7 @@
   "js.hud.card.open": "Cliquer pour ouvrir",
   "js.hud.card.parent": "Parent",
   "js.hud.card.tier": "Niveau",
+  "js.hud.card.wakeup": "Démarré {0}",
   "js.hud.compacting": "Compactage",
   "js.hud.compactions": "{0} compactages",
   "js.hud.compactorigin.auto": "dernier : ws auto",

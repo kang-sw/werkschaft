@@ -1987,6 +1987,7 @@
   "js.hud.card.open": "点击打开",
   "js.hud.card.parent": "上级",
   "js.hud.card.tier": "层级",
+  "js.hud.card.wakeup": "{0}启动",
   "js.hud.compacting": "压缩中",
   "js.hud.compactions": "压缩 {0} 次",
   "js.hud.compactorigin.auto": "最近: ws 自动",

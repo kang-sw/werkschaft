@@ -20,7 +20,7 @@ func (st *State) applyAgent(ev Event, at int64) error {
 		batches = st.normalizeBatches(ev.Batches)
 	}
 	if ev.AgentID == "" {
-		if ev.Status != "" || ev.ParentID != "" || ev.Label != "" || ev.SessionKey != "" || ev.AgentKind != "" || ev.Harness != "" || ev.TierBundle != "" || ev.TierBundleTier != "" || ev.ActiveMs != 0 || ev.ActivityStartedAt != 0 || ev.TurnStartedAt != 0 || ev.BackgroundTasks != 0 || ev.Holding || ev.HoldingShell || ev.Alive || ev.Compacting || ev.Compactions != 0 || ev.CompactionWarnings != 0 || ev.CompactOrigin != "" || hasTelemetry(ev) || ev.Observed != nil || ev.OutputRate != nil {
+		if ev.Status != "" || ev.ParentID != "" || ev.Label != "" || ev.SessionKey != "" || ev.AgentKind != "" || ev.Harness != "" || ev.TierBundle != "" || ev.TierBundleTier != "" || ev.ActiveMs != 0 || ev.ActivityStartedAt != 0 || ev.TurnStartedAt != 0 || ev.LastTurnStartedAt != 0 || ev.BackgroundTasks != 0 || ev.Holding || ev.HoldingShell || ev.Alive || ev.Compacting || ev.Compactions != 0 || ev.CompactionWarnings != 0 || ev.CompactOrigin != "" || hasTelemetry(ev) || ev.Observed != nil || ev.OutputRate != nil {
 			return fmt.Errorf("the lead takes only batches and caption; set agentId for a subagent")
 		}
 		st.setActivity(&st.lead, ev, batches)
@@ -101,6 +101,7 @@ func (st *State) applyAgent(ev Event, at int64) error {
 		a.activityStartedAt = max(ev.ActivityStartedAt, 0)
 		a.activeMs = max(ev.ActiveMs, 0)
 		a.turnStartedAt = max(ev.TurnStartedAt, 0)
+		a.lastTurnStartedAt = max(ev.LastTurnStartedAt, 0)
 		a.bgTasks = max(ev.BackgroundTasks, 0)
 		a.holding = ev.Holding
 		a.holdingShell = ev.Holding && ev.HoldingShell
@@ -508,24 +509,27 @@ func (st *State) SeedFinished(prev Snapshot) {
 			tierBundleTier = cleanLine(p.TierBundleTier, 128)
 		}
 		a := &agentState{
-			id:             p.ID,
-			label:          cleanLine(st.scrub.scrub(p.Label), LabelRunes),
-			replyID:        p.ReplyID,
-			kind:           knownAgentKind(p.AgentKind),
-			harness:        cleanLine(p.Harness, 32),
-			tierBundle:     tierBundle,
-			tierBundleTier: tierBundleTier,
-			status:         p.Status,
-			startedAt:      p.StartedAt,
-			endedAt:        p.EndedAt,
-			endUnknown:     p.EndUnknown || AgyObservationEnded(p.ID, p.Status),
-			activeMs:       p.ActiveMs,
-			touched:        p.EndedAt,
+			id:                p.ID,
+			label:             cleanLine(st.scrub.scrub(p.Label), LabelRunes),
+			replyID:           p.ReplyID,
+			kind:              knownAgentKind(p.AgentKind),
+			harness:           cleanLine(p.Harness, 32),
+			tierBundle:        tierBundle,
+			tierBundleTier:    tierBundleTier,
+			status:            p.Status,
+			startedAt:         p.StartedAt,
+			endedAt:           p.EndedAt,
+			endUnknown:        p.EndUnknown || AgyObservationEnded(p.ID, p.Status),
+			activeMs:          p.ActiveMs,
+			lastTurnStartedAt: max(p.LastTurnStartedAt, 0),
+			touched:           p.EndedAt,
 			// The runner republishes Holding, HoldingShell, Alive, and
 			// Compacting from RAM after it restores the conversation.
 			// TurnStartedAt and ActivityStartedAt likewise stay zero
 			// here: live timing returns only with the authoritative
 			// Pi reprojection, never from the seeded snapshot.
+			// LastTurnStartedAt is retained on settled rows so HUD cards
+			// keep wakeup recency across restart seeding.
 			model:              cleanLine(st.scrub.scrub(p.Model), ModelRunes),
 			effort:             cleanLine(st.scrub.scrub(p.Effort), EffortRunes),
 			contextTokens:      p.ContextTokens,
@@ -612,6 +616,7 @@ func (st *State) Snapshot(now int64) Snapshot {
 			ActivityStartedAt: a.activityStartedAt,
 			ActiveMs:          a.activeMs,
 			TurnStartedAt:     a.turnStartedAt,
+			LastTurnStartedAt: a.lastTurnStartedAt,
 			AgentKind:         a.kind,
 			Harness:           a.harness,
 			TierBundle:        a.tierBundle,

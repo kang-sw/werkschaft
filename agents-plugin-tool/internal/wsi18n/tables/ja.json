@@ -1987,6 +1987,7 @@
   "js.hud.card.open": "クリックで開く",
   "js.hud.card.parent": "上位",
   "js.hud.card.tier": "ティア",
+  "js.hud.card.wakeup": "{0} 開始",
   "js.hud.compacting": "圧縮中",
   "js.hud.compactions": "圧縮 {0}回",
   "js.hud.compactorigin.auto": "直近: ws 自動",

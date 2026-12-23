@@ -40,6 +40,9 @@ func (c *conv) runCommand(cmd wsinbox.Command) error {
 func (c *conv) setPromptBoundary(rec *Record, startedAt int64, reportable bool) {
 	rec.TurnOpen = reportable
 	rec.TurnStartedAt = startedAt
+	if reportable && startedAt > 0 {
+		rec.LastTurnStartedAt = startedAt
+	}
 	rec.TurnStartSeq = max(c.seq, c.lineOpen)
 	if reportable {
 		// The union segment starts with this turn (existing segments from

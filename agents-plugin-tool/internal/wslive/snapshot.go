@@ -428,11 +428,12 @@ type Agent struct {
 	// writing it but no reader depends on it alone.
 	EndUnknown bool `json:"endUnknown,omitempty"`
 	// ActiveMs excludes the open segment. Hosted rows carry its start
-	// independently of TurnStartedAt. Hosted events overwrite all three
+	// independently of TurnStartedAt. Hosted events overwrite all four
 	// millisecond timing fields, including zero.
 	ActivityStartedAt int64 `json:"activity_started_at,omitempty"`
 	ActiveMs          int64 `json:"activeMs,omitempty"`
 	TurnStartedAt     int64 `json:"turnStartedAt,omitempty"`
+	LastTurnStartedAt int64 `json:"lastTurnStartedAt,omitempty"`
 	// Model and Effort are what the subagent runs on and its reasoning
 	// effort, ContextTokens its current context size (the latest model
 	// request's whole input), and OutputTps its output tokens per second,
