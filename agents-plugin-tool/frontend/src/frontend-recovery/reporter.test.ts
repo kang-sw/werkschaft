@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import test, { type TestContext } from "node:test";
 import { runInNewContext } from "node:vm";
 import type { RecoveryWindow } from "./capture.ts";
@@ -9,8 +9,10 @@ import { validBatch, type Batch, type Breadcrumb } from "./wire.ts";
 
 const origin = "http://127.0.0.1:8031";
 const channel = "ws:frontend:breadcrumbs";
-const asset = (name: string) => readFileSync(new URL(
-  "../../../internal/wsdashboard/assets/dashboard-" + name + ".js", import.meta.url), "utf8");
+const { readAssetSource } = createRequire(import.meta.url)(
+  "../../../internal/wsdashboard/testdata/asset-source.cjs",
+) as { readAssetSource(pkg: string, name: string): string };
+const asset = (name: string) => readAssetSource("wsdashboard", "dashboard-" + name + ".js");
 
 function emit(target: EventTarget, type: string, fields: Record<string, unknown> = {}) {
   const event = new Event(type);
