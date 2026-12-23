@@ -507,7 +507,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-23T20:46:32Z",
         "impl": {
           "branch": "impl/develop/lanky-pants-email"
@@ -516,19 +516,6 @@
     },
     "261224-refactor-split-dashboard-virtual-and-companion-assets": {
       "registered_at": "2026-12-23T20:30:39Z"
-    },
-    "261224-refactor-split-dev-and-headless-scripts": {
-      "registered_at": "2026-12-23T19:38:49Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-23T20:35:12Z",
-        "impl": {
-          "branch": "impl/develop/groom-rare-guide"
-        }
-      }
     },
     "261224-refactor-split-wsagent-compaction": {
       "registered_at": "2026-12-23T19:38:32Z",
