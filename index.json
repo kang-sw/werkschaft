@@ -486,7 +486,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T06:37:13Z"
+        "touched_at": "2026-12-23T06:37:40Z",
+        "impl": {
+          "branch": "impl/develop/giver-move-tray"
+        }
       }
     },
     "261223-feat-hud-card-last-wakeup-timestamp": {
