@@ -277,7 +277,19 @@ func ProjectState(s State, tail int) *BoardDisplayProjection {
 	if tail < 1 {
 		tail = DisplayTail
 	}
-	facts := collectTopicFactsTail(&s, tail)
+	return projectState(s, tail, collectTopicFactsTail(&s, tail))
+}
+
+// projectState is ProjectState with supplied complete-history facts for s.
+// Callers that already folded s (or a subset of it) pass those facts here
+// instead of paying a second collection; facts must be the ones derived
+// from s itself, never another state's. Each topic's facts are deep-copied
+// before selection, so the published projection never aliases the supplied
+// graphs (state/run/diagnostic, waiting targets, inputs, entry pointers).
+func projectState(s State, tail int, facts map[string]topicFacts) *BoardDisplayProjection {
+	if tail < 1 {
+		tail = DisplayTail
+	}
 	metadata := s
 	metadata.Topics = make([]TopicDoc, len(s.Topics))
 	for i, doc := range s.Topics {
@@ -300,7 +312,7 @@ func ProjectState(s State, tail int) *BoardDisplayProjection {
 	index := map[string]location{}
 	var topics []displayTopic
 	for _, doc := range s.Topics {
-		f := facts[doc.Name]
+		f := cloneTopicFacts(facts[doc.Name])
 		keep := map[string]bool{}
 		lastRenderable := ""
 		ids := make([]int, 0, len(doc.Entries))
@@ -360,7 +372,7 @@ func ProjectState(s State, tail int) *BoardDisplayProjection {
 	// Keep facts for legacy item-only topics too.
 	for name, f := range facts {
 		if !slices.ContainsFunc(s.Topics, func(d TopicDoc) bool { return d.Name == name }) {
-			topics = append(topics, displayTopic{Metadata: TopicDoc{Name: name}, Facts: f})
+			topics = append(topics, displayTopic{Metadata: TopicDoc{Name: name}, Facts: cloneTopicFacts(f)})
 		}
 	}
 	lookup := func(ids []string) map[string]EntryTarget {

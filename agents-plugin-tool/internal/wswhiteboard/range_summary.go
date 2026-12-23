@@ -28,7 +28,7 @@ type rangeEntryFact struct {
 func buildRangeFacts(f topicFacts, entries []Entry) map[string]rangeEntryFact {
 	out := map[string]rangeEntryFact{}
 	for _, e := range entries {
-		fact := rangeEntryFact{Seq: e.Seq, Created: f.Timeline.CreatedAt[e.ID]}
+		fact := rangeEntryFact{Seq: e.Seq, Created: cloneSlicePreserve(f.Timeline.CreatedAt[e.ID])}
 		fact.Embed = f.Stream.Embeds[e.ID]
 		if reply, ok := f.Stream.Replies[e.ID]; ok {
 			fact.Reply = &reply
@@ -39,13 +39,28 @@ func buildRangeFacts(f topicFacts, entries []Entry) map[string]rangeEntryFact {
 		if f.Timeline.FirstBatch[e.Seq] == e.ID {
 			fact.First = true
 			fact.Changed = f.Timeline.Changed[e.Seq]
-			fact.Inputs = f.Inputs[e.Seq]
+			fact.Inputs = cloneInputHeaders(f.Inputs[e.Seq])
 		}
 		if fact.Version != nil || fact.Reply != nil || fact.Embed != "" || fact.First || len(fact.Created) > 0 {
 			out[e.ID] = fact
 		}
 	}
 	return out
+}
+
+// cloneRangeEntryFact deep-copies one range fact's slices and pointers.
+func cloneRangeEntryFact(fact rangeEntryFact) rangeEntryFact {
+	fact.Created = cloneSlicePreserve(fact.Created)
+	fact.Inputs = cloneInputHeaders(fact.Inputs)
+	if fact.Reply != nil {
+		reply := *fact.Reply
+		fact.Reply = &reply
+	}
+	if fact.Version != nil {
+		version := *fact.Version
+		fact.Version = &version
+	}
+	return fact
 }
 
 // Only the batch's first entry can show its input header. Copy on change;
@@ -70,10 +85,11 @@ func refreshRangeInputsLookup(facts map[string]rangeEntryFact, lookup func(int) 
 		if out == nil {
 			out = make(map[string]rangeEntryFact, len(facts))
 			for key, v := range facts {
-				out[key] = v
+				out[key] = cloneRangeEntryFact(v)
 			}
 		}
-		fact.Inputs = next
+		fact = cloneRangeEntryFact(fact)
+		fact.Inputs = cloneInputHeaders(next)
 		out[id] = fact
 	}
 	if out == nil {
@@ -106,7 +122,9 @@ func writeRangeFacts(tx *sql.Tx, next, prior map[string]rangeEntryFact) error {
 }
 
 func (b *BoardDB) rangeFactsLocked(summary *topicDisplaySummary, entries []Entry) (topicFacts, error) {
-	f := summary.Facts
+	// The returned facts are handed to view builders that may retain
+	// them; deep-copy the cached summary graph so they never alias it.
+	f := cloneTopicFacts(summary.Facts)
 	f.Stream.Replies, f.Stream.Embeds = nil, nil
 	f.Stream.Versions = map[string]panelVersionFact{}
 	f.Timeline.CreatedAt = map[string][]int{}
@@ -164,12 +182,12 @@ func (b *BoardDB) rangeFactsLocked(summary *topicDisplaySummary, entries []Entry
 			f.Stream.Versions[e.ID] = *fact.Version
 		}
 		if len(fact.Created) > 0 {
-			f.Timeline.CreatedAt[e.ID] = fact.Created
+			f.Timeline.CreatedAt[e.ID] = cloneSlicePreserve(fact.Created)
 		}
 		if fact.First {
 			f.Timeline.FirstBatch[e.Seq] = e.ID
 			f.Timeline.Changed[e.Seq] = fact.Changed
-			f.Inputs[e.Seq] = fact.Inputs
+			f.Inputs[e.Seq] = cloneInputHeaders(fact.Inputs)
 		}
 	}
 	return f, nil
@@ -182,7 +200,7 @@ func (b *BoardDB) warmRangeFactsLocked() {
 	if b.display == nil {
 		return
 	}
-	facts := collectTopicFacts(b.state)
+	facts := b.collectTopicFactsLocked(b.state)
 	for _, doc := range b.state.Topics {
 		if summary := b.display.Topics[doc.Name]; summary != nil {
 			if summary.Range == nil {

@@ -101,6 +101,43 @@ func boardMetadata(state *State) State {
 // immutable and can be shared across generations. Cross-topic batch headers
 // come from the resident input index once history has been loaded for a write.
 func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[string]bool, inputs ...map[int][]inputHeader) *boardDisplayCache {
+	return buildBoardDisplayWithFacts(state, prior, changed, nil, inputs...)
+}
+
+// collectTopicFactsLocked collects facts for state. Only the full
+// committed b.state, under b.mu, may reuse the cached parsed events;
+// every other state (an uncommitted work clone, a subset, a detached
+// state) derives its facts from that actual argument. It never loads
+// history: a non-full state keeps the caller's existing lazy behaviour.
+func (b *BoardDB) collectTopicFactsLocked(state *State) map[string]topicFacts {
+	if b != nil && state != nil && state == b.state && b.full {
+		return collectTopicFactsFromParsed(state, b.stateEventsCacheLocked())
+	}
+	return collectTopicFacts(state)
+}
+
+// buildBoardDisplayLocked is buildBoardDisplay for a caller holding b.mu.
+// When state is the full committed b.state it reuses the cached parsed
+// events (see collectTopicFactsLocked); otherwise buildBoardDisplay
+// derives facts from the actual state argument.
+func (b *BoardDB) buildBoardDisplayLocked(state *State, prior *boardDisplayCache, changed map[string]bool, inputs ...map[int][]inputHeader) *boardDisplayCache {
+	if b != nil && state != nil && state == b.state && b.full {
+		facts := collectTopicFactsFromParsed(state, b.stateEventsCacheLocked())
+		return buildBoardDisplayWithFacts(state, prior, changed, facts, inputs...)
+	}
+	return buildBoardDisplay(state, prior, changed, inputs...)
+}
+
+// buildBoardDisplayWithFacts is buildBoardDisplay with supplied
+// complete-history facts for state. A nil facts map collects them once
+// from the actual (possibly subset or uncommitted work) state and shares
+// that single collection between the projection fold and the range
+// facts. Supplied facts must be derived from state itself; only the
+// subset's topics are projected, and range facts read the supplied
+// per-topic values, which agree with a subset collection topic-for-topic
+// (state, waiting, stream and timeline folds are per-topic; the input
+// override below still replaces header graphs when supplied).
+func buildBoardDisplayWithFacts(state *State, prior *boardDisplayCache, changed map[string]bool, supplied map[string]topicFacts, inputs ...map[int][]inputHeader) *boardDisplayCache {
 	meta := boardMetadata(state)
 	subset := meta
 	subset.Topics = nil
@@ -109,8 +146,28 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 			subset.Topics = append(subset.Topics, doc)
 		}
 	}
-	p := ProjectState(subset, DisplayTail)
-	rangeFacts := collectTopicFacts(&subset)
+	var p *BoardDisplayProjection
+	var rangeFacts map[string]topicFacts
+	if supplied != nil {
+		rangeFacts = supplied
+		subsetFacts := make(map[string]topicFacts, len(subset.Topics))
+		for _, doc := range subset.Topics {
+			if f, ok := supplied[doc.Name]; ok {
+				subsetFacts[doc.Name] = f
+			}
+		}
+		for _, item := range subset.Items {
+			if _, ok := subsetFacts[item.Topic]; !ok {
+				if f, ok := supplied[item.Topic]; ok {
+					subsetFacts[item.Topic] = f
+				}
+			}
+		}
+		p = projectState(subset, DisplayTail, subsetFacts)
+	} else {
+		rangeFacts = collectTopicFacts(&subset)
+		p = projectState(subset, DisplayTail, rangeFacts)
+	}
 	out := &boardDisplayCache{Topics: map[string]*topicDisplaySummary{}, References: NewReferenceLookup(&meta)}
 	selected := map[string]displayTopic{}
 	for _, topic := range p.topics {
@@ -136,13 +193,13 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 				f.Inputs = map[int][]inputHeader{}
 				for _, e := range topic.Entries {
 					if h, ok := inputs[0][e.Seq]; ok {
-						f.Inputs[e.Seq] = h
+						f.Inputs[e.Seq] = cloneInputHeaders(h)
 					}
 				}
 			}
 			full := rangeFacts[name]
 			if len(inputs) > 0 {
-				full.Inputs = inputs[0]
+				full.Inputs = cloneTopicInputs(inputs[0])
 			}
 			var entries []Entry
 			doc := docsByName[name]
@@ -252,7 +309,7 @@ func (b *BoardDB) openDisplayLocked() error {
 	if err := b.ensureFullLocked(); err != nil {
 		return err
 	}
-	next := buildBoardDisplay(b.state, nil, nil)
+	next := b.buildBoardDisplayLocked(b.state, nil, nil)
 	tx, err := b.db.Begin()
 	if err != nil {
 		return err
@@ -911,7 +968,7 @@ func (b *BoardDB) DisplayTopics(names []string) (*BoardDisplayProjection, uint64
 
 func (b *BoardDB) displayTopicsColdLocked(names []string, gen uint64, held []int) (*BoardDisplayProjection, uint64, []int, error) {
 	if b.display == nil {
-		b.display = buildBoardDisplay(b.state, nil, nil)
+		b.display = b.buildBoardDisplayLocked(b.state, nil, nil)
 	}
 	meta := boardMetadata(b.state)
 	metaByName := make(map[string]TopicDoc, len(meta.Topics))
@@ -940,7 +997,7 @@ func (b *BoardDB) displayTopicsColdLocked(names []string, gen uint64, held []int
 		if !ok {
 			doc = TopicDoc{Name: name}
 		}
-		topics = append(topics, displayTopic{Metadata: doc, Entries: entries, Facts: summary.Facts})
+		topics = append(topics, displayTopic{Metadata: doc, Entries: entries, Facts: cloneTopicFacts(summary.Facts)})
 		topicRevs[name] = topicRevision{
 			entryRev: b.topicEntryRev[name],
 			itemsRev: b.topicItemsRev[name],
@@ -979,7 +1036,7 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 	}
 	resetRevs := false
 	if b.display == nil {
-		b.display = buildBoardDisplay(b.state, nil, nil)
+		b.display = b.buildBoardDisplayLocked(b.state, nil, nil)
 		b.dirtyDisplayFull = true
 		b.prevDisplayProjection = nil
 		b.dirtyDisplayTopics = nil
@@ -1024,7 +1081,7 @@ func (b *BoardDB) displayProjectionLocked(names []string) (*BoardDisplayProjecti
 		if !ok {
 			doc = TopicDoc{Name: name}
 		}
-		topics[i] = displayTopic{Metadata: doc, Entries: entries, Facts: summary.Facts}
+		topics[i] = displayTopic{Metadata: doc, Entries: entries, Facts: cloneTopicFacts(summary.Facts)}
 		b.displayTopicRebuilds++
 	}
 

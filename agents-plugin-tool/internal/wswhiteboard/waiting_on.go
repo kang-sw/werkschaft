@@ -81,39 +81,39 @@ func normalizeWaitingOn(p *problems, work *State, cmd command, topic, raw string
 }
 
 func waitingDeclarationsFromEvents(events []stateEvent) map[string]waitingDeclaration {
-	out := map[string]waitingDeclaration{}
-	states := map[string]TopicStateView{}
-	for _, event := range events {
-		e := event.entry
-		foldStateEvent(states, event)
-		st := states[event.topic].State
-		if st == nil || st.Value != StateWaiting {
-			delete(out, event.topic)
-			continue
-		}
-		if len(e.TopicState) > 0 {
-			delete(out, event.topic)
-		}
-		if len(e.WaitingOn) == 0 {
-			continue
-		}
-		delete(out, event.topic) // malformed newest authority must not revive an old list
-		var r waitingOnRecord
-		if json.Unmarshal(e.WaitingOn, &r) != nil || r.V != 1 || r.Targets == nil || len(r.Targets) > 8 {
-			continue
-		}
-		valid := true
-		for i, token := range r.Targets {
-			if !waitingToken(token) || slices.Contains(r.Targets[:i], token) {
-				valid = false
-				break
-			}
-		}
-		if valid {
-			out[event.topic] = waitingDeclaration{e.ID, r.Targets}
+	return foldTopicStateEvents(events).waiting
+}
+
+// foldWaitingEvent applies one already-state-folded event to the waiting
+// declarations. states must hold the topic state after this event folded.
+func foldWaitingEvent(out map[string]waitingDeclaration, states map[string]TopicStateView, event stateEvent) {
+	e := event.entry
+	st := states[event.topic].State
+	if st == nil || st.Value != StateWaiting {
+		delete(out, event.topic)
+		return
+	}
+	if len(e.TopicState) > 0 {
+		delete(out, event.topic)
+	}
+	if len(e.WaitingOn) == 0 {
+		return
+	}
+	delete(out, event.topic) // malformed newest authority must not revive an old list
+	var r waitingOnRecord
+	if json.Unmarshal(e.WaitingOn, &r) != nil || r.V != 1 || r.Targets == nil || len(r.Targets) > 8 {
+		return
+	}
+	valid := true
+	for i, token := range r.Targets {
+		if !waitingToken(token) || slices.Contains(r.Targets[:i], token) {
+			valid = false
+			break
 		}
 	}
-	return out
+	if valid {
+		out[event.topic] = waitingDeclaration{e.ID, r.Targets}
+	}
 }
 
 // Fold alongside lifecycle authority, not by text or timestamps. Old closes,
@@ -148,7 +148,8 @@ func (s *State) openOwnerAsks() map[string]int {
 // cannot depend on whether a page is open. Ticket reads happen only for declared
 // ticket targets, once per distinct stem per evaluation.
 func (s *State) WaitingTopics(tickets TicketResolver) map[string]WaitingView {
-	return s.waitingTopicsFrom(tickets, s.TopicStates(), s.waitingDeclarations())
+	fold := foldTopicStateEvents(s.stateEvents())
+	return s.waitingTopicsFrom(tickets, fold.states, fold.waiting)
 }
 
 func (s *State) waitingTopicsFrom(tickets TicketResolver, states map[string]TopicStateView, declarations map[string]waitingDeclaration) map[string]WaitingView {

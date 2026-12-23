@@ -675,8 +675,10 @@ func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[strin
 	topicStates := map[string]TopicStateView{}
 	declarations := map[string]waitingDeclaration{}
 	for name, f := range facts {
-		topicStates[name] = f.State
-		declarations[name] = f.Waiting
+		// Returned blocks must never alias cached fact graphs: clone the
+		// nested state/run/diagnostic and waiting targets for this build.
+		topicStates[name] = cloneTopicStateView(f.State)
+		declarations[name] = cloneWaitingDeclaration(f.Waiting)
 	}
 	var order []string
 	blocks := map[string]*TopicView{}
@@ -746,8 +748,8 @@ func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[strin
 		block.BodyUpdatedAt = doc.validatedBodyTime()
 		block.DocStale = itemsChanged[doc.Name] > doc.Changed
 		block.Recap = doc.Recap
-		block.Head = f.Head
-		block.LatestAgent = f.Stream.LatestAgent
+		block.Head = cloneEntryPtr(f.Head)
+		block.LatestAgent = cloneEntryPtr(f.Stream.LatestAgent)
 		block.counts = &streamCounts{f.Stream.Total, f.Stream.Lines, f.Stream.PanelVersions}
 		block.PanelRecaps, block.Stream, block.Older = streamViewFacts(doc, block.Closed, in.Location, historyItems[doc.Name], f.Stream)
 	}
@@ -763,7 +765,7 @@ func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[strin
 	// Preserve topic order when two records stamp the same batch.
 	for _, doc := range state.Topics {
 		for seq, headers := range facts[doc.Name].Inputs {
-			inputs[seq] = headers
+			inputs[seq] = cloneInputHeaders(headers)
 		}
 	}
 	stampUpdatedFacts(state, blocks, in.Location, facts)

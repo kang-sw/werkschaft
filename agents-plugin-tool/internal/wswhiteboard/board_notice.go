@@ -273,9 +273,10 @@ func (p *parsedStateEvents) replyState(s *State, reply string) replyNoticeState 
 
 func buildParsedStateEvents(s *State) *parsedStateEvents {
 	events := s.stateEvents()
-	epoch, at := hourlyEpochFromEvents(events)
-	topicStates := topicStatesFromEvents(events)
-	waitingDecls := waitingDeclarationsFromEvents(events)
+	fold := foldTopicStateEvents(events)
+	epoch, at := fold.hourlyEpoch, fold.hourlyAt
+	topicStates := fold.states
+	waitingDecls := fold.waiting
 	openOwnerAsks := s.openOwnerAsks()
 
 	var activeRuns map[activeRunKey]struct{}

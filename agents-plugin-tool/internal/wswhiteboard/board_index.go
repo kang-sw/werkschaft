@@ -84,7 +84,7 @@ func (b *BoardDB) BoardIndex(touched map[string]bool) BoardIndex {
 	if b.display == nil {
 		// Same lazy cold initialization as the display projection, but
 		// in-memory only: BoardIndex never writes persistent state.
-		b.display = buildBoardDisplay(b.state, nil, nil)
+		b.display = b.buildBoardDisplayLocked(b.state, nil, nil)
 	}
 	display := b.display
 
