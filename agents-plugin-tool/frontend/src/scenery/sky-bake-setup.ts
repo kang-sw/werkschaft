@@ -1,7 +1,7 @@
 import {clamp, mod} from './math-utils.ts';
 import {updateAtmosphere} from './sky-atmosphere.ts';
 import {saveGL, saveDrawGL, restoreGL, SAVE_CAPS} from './sky-gl.ts';
-import {PRESET_DATA, seedOffsetsFor, archetypeTraits, RISE_SPEED, TILE_W, TILE_H} from './sky-presets.ts';
+import {PRESET_DATA, seedOffsetsFor, archetypeTraits, RISE_SPEED, TILE_W, TILE_H, WINDOW_LEAD_SEC} from './sky-presets.ts';
 import type {SkyParams, SkyResources, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
 import type {BakeSize} from './sky-tier.ts';
 import {buildSeededComposition} from './sky-composition.ts';
@@ -15,6 +15,8 @@ interface SnapshotContext {
   readonly sunW: number[];
   readonly evo: number;
   theta: number[];
+  /** Drift per layer in radians per second; only forward windows need it. */
+  readonly omega?: readonly number[];
   readonly timestamp: number;
   readonly light: Vec3;
   effectiveCloudBase(): number;
@@ -43,7 +45,7 @@ export function createSkySnapshots(ctx: SnapshotContext) {
     const base = ctx.effectiveCloudBase(), archetype = ctx.resolvedArchetype();
     const params = {...ctx.params};
     const makeSnap = snapshotMaker({
-      profile, params, theta: ctx.theta.slice(), sunW: ctx.sunW.slice(),
+      profile, params, theta: ctx.theta.slice(), omega: ctx.omega?.slice(), sunW: ctx.sunW.slice(),
       evo: ctx.evo, timestamp: ctx.timestamp, light: ctx.light,
       effectiveCloudBase: () => base, resolvedArchetype: () => archetype,
     });
@@ -58,10 +60,12 @@ function snapshotMaker(ctx: SnapshotContext) {
   return function makeSnap(index: number, quality: string, lead: number) {
     // Snap the atlas origin to an integer column. Only morphology is
     // extrapolated. Both banks then interpolate identical adjacent rays.
-    function phase(i: number) {
+    function phase(i: number, ahead = 0) {
       const layer = ctx.profile.layers[i]!;
-      return Math.round(-theta[i]! * layer.w / layer.period) / layer.w;
+      return Math.round(-(theta[i]! + ahead) * layer.w / layer.period) / layer.w;
     }
+    // The phase only picks which azimuths the atlas holds, so a window may lead the wind.
+    const ahead = index < 4 && ctx.profile.layers[index]!.period < 6.28 ? (ctx.omega?.[index] ?? 0) * (lead + WINDOW_LEAD_SEC) : 0;
     const rArch = resolvedArchetype();
     return {
       preset: params.preset,
@@ -76,8 +80,9 @@ function snapshotMaker(ctx: SnapshotContext) {
       base: effectiveCloudBase(),
       quality,
       scroll: mod((ctx.evo + lead) * RISE_SPEED, 8000),
-      bakedPhase: index < 4 ? phase(index) : 0,
-      shadowPhases: [phase(1), phase(3)] as [number, number],
+      bakedPhase: index < 4 ? phase(index, ahead) : 0,
+      // Turns of the full circle, whatever span the layer atlas covers.
+      shadowPhases: [1, 3].map(i => phase(i) * ctx.profile.layers[i]!.period / (2 * Math.PI)) as [number, number],
       timestamp: ctx.timestamp,
       light: ctx.light,
       atmosphere: [params.haze + 2 * params.fogBoost, params.overcast, params.nightFactor] as Vec3,

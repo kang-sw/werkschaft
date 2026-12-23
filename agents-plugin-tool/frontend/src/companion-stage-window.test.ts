@@ -559,7 +559,9 @@ test("scene switches release four atmospheric targets plus cirrus or all four ba
   }
   sky.applyWeatherState(null);
   sky.setRuntimeBlend(evaluateRuntimeBlend(new Date(2024, 6, 15, 12), 0, null));
-  const fallback = sky.update(2)!;
+  assert.equal(sky.update(2)!.precipType, 2, "the old weather stays until the new sky is completely baked");
+  for (let i = 0; i < 1000 && sky.isTransitioning(); i++) sky.update(2 + i / 30);
+  const fallback = sky.update(40)!;
   assert.equal(fallback.weather, "partly_cloudy");
   assert.equal(fallback.precipType, 0);
   assert.deepEqual(fallback.seasonTint, evaluateRuntimeBlend(new Date(2024, 6, 15, 12), 0, null).seasonTintRgb);
@@ -634,8 +636,9 @@ test("mounted terrestrial stage blends calendar seasons with null weather and ke
     assert.equal(h.stats().fpsMode, 30);
     assert.equal(h.stats().weatherActive, true);
     h.stage.applyWeatherState(null);
-    assert.deepEqual(tint(), expected.seasonTintRgb);
     assert.equal(h.stats().weatherActive, false);
+    h.advance(10000);
+    assert.deepEqual(tint(), expected.seasonTintRgb, "the season returns with the crossfaded sky");
     h.stage.setPreset("earth");
     assert.equal(h.stats().profileKey, null);
     assert.equal(h.stats().fpsMode, 6);
@@ -646,6 +649,26 @@ test("mounted terrestrial stage blends calendar seasons with null weather and ke
     assert.equal(h.stats().profileKey, "cirrus");
     h.stage.setPreset("earth");
     assert.equal(h.stats().profileKey, null);
+  } finally { h.dispose(); Date.now = originalNow; }
+});
+
+test("reduced motion finishes a requested sky at active cadence, then holds a still frame", () => {
+  const originalNow = Date.now;
+  Date.now = () => new Date(2024, 0, 15, 12).getTime();
+  const h = harness(true, 60, "meadow", { reduced: true });
+  try {
+    const weather = () => h.fake.calls.filter(c => c.name === "uniform4f" && c.args[0] === "uAtmosphereExt").at(-1)!.args;
+    h.advance(10000);
+    const settled = h.draws();
+    h.advance(20000);
+    assert.equal(h.draws(), settled, "a settled sky draws nothing before the minute boundary");
+    h.stage.applyWeatherState({ weather: "rain" });
+    assert.equal(weather()[4], 0, "the request is not shown before it is baked");
+    h.advance(10000);
+    assert.equal(weather()[4], 1, "the baked rain sky replaces it without waiting for minute ticks");
+    const done = h.draws();
+    h.advance(20000);
+    assert.equal(h.draws(), done, "visible precipitation alone does not animate under reduced motion");
   } finally { h.dispose(); Date.now = originalNow; }
 });
 
@@ -1000,8 +1023,10 @@ test("overlay yield resume absorbs synchronous null and cached weather into one 
     h.stage.applyWeatherState({ weather: "snow", season: "winter", seed: 817 });
     assert.equal(h.stats().frames, updateFrames + 1, "ordinary weather updates still render once");
     assert.equal(h.stats().profileKey, "cirrus", "the scene survives weather restoration");
-    const snow = h.fake.calls.filter(c => c.name === "uniform4f" && c.args[0] === "uWeatherEnv").at(-1)!;
-    assert.ok(Number(snow.args[2]) > 0, "ordinary snow update reaches the scene");
+    const snowCover = () => Number(h.fake.calls.filter(c => c.name === "uniform4f" && c.args[0] === "uWeatherEnv").at(-1)!.args[2]);
+    assert.equal(snowCover(), 0, "the scene holds its weather while the next sky bakes off-screen");
+    h.advance(6000);
+    assert.ok(snowCover() > 0, "ordinary snow update reaches the scene");
   } finally { h.dispose(); Date.now = originalNow; }
 });
 

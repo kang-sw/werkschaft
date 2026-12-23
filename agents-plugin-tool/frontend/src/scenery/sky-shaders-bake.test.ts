@@ -44,6 +44,12 @@ test('curl-warped Perlin-Worley shapes cast their own two-channel shadows', () =
   assert.ok(SHADOW_FRAGMENT.includes('max(uLight.y,0.035)'));
 });
 
+test('elevated formations keep their own flat base and skip the air below it', () => {
+  assert.match(HERO_FRAGMENT, /float bottom = p\.y-shape\.w;\s+if \(bottom < -190\.0\) continue;/);
+  assert.match(HERO_FRAGMENT, /float near = max\(mid-halfSpan,\(uHeroB\[j\]\.w-190\.0-uRefAltitude\)\/y\);/);
+  assert.match(HERO_FRAGMENT, /if \(start >= end \|\| visible <= 0\.0\) \{ outColor = vec4\(0,0,0,1\); return; \}/);
+});
+
 test('all cached sky layers close a full turn and decode aligned banks before compositing', () => {
   for (const layer of LAYERS) assert.equal(layer.period, 2*Math.PI);
   for (const source of [CIRRUS_FRAGMENT, HERO_FRAGMENT, PUFF_FRAGMENT]) {

@@ -52,6 +52,10 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
     const c = pack.cadence();
     return c?.active ? c.fps : isIdle() ? (c ? c.fps : 6) : 30;
   };
+  // Reduced motion holds a still frame, but a requested sky is only shown once it
+  // is completely baked, so keep drawing until that bounded work has settled.
+  const holdsStill = () => motion.matches && !pack?.stats()?.pending
+    && !(pack ? pack.usesWeather() && pack.sky()?.busy() : renderer?.isTransitioning?.());
   Object.defineProperty(canvas, "__wsCompanionStageStats", {
     configurable: true,
     get: () => ({ frames, fpsMode: !lifetime.signal.aborted && visible && !overlayYielded && !lost && !unavailable && !pack?.quarantined() && !motion.matches ? activeFPS() : 0,
@@ -302,7 +306,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
     if (lifetime.signal.aborted || !visible || overlayYielded || lost || unavailable || pack?.quarantined() || frame || timer) return;
     // Parallel compilation only advances when the engine renders. Poll it at
     // the active cadence even when reduced motion otherwise holds a still frame.
-    if (motion.matches && !pack?.stats()?.pending) {
+    if (holdsStill()) {
       timer = window.setTimeout(() => {
         timer = 0;
         accountFrames();

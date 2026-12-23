@@ -32,7 +32,6 @@ export interface SkyQualityProfile {
   readonly noiseSize: number;
   readonly burstTiles: number;
   readonly maxFadesPerFrame: number;
-  readonly amortizePreview: boolean;
   readonly precipCount: number;
   readonly maxDpr: number;
   readonly maxBackingPixels: number;
@@ -70,6 +69,16 @@ function cloneLayer(layer: SkyLayer, scale = 1): SkyLayer {
   };
 }
 
+/** The rail looks one way, about 55 degrees wide, so its atlases cover only a forward
+ *  window that follows the cloud drift. Fewer texels then land about 1.4x denser per axis,
+ *  shaped per layer so they stay square on screen. */
+const RAIL_WINDOW_DEG = 150;
+const RAIL_ATLAS: Record<string, [number, number]> = {cirrus: [256, 192], hero: [640, 320], bank: [640, 320], near: [640, 320]};
+function railLayer(layer: SkyLayer): SkyLayer {
+  const [w, h] = RAIL_ATLAS[layer.name]!, period = RAIL_WINDOW_DEG * DEG;
+  return {...cloneLayer(layer), w, h, periodDeg: RAIL_WINDOW_DEG, period, texelRad: Number((period / w).toFixed(7))};
+}
+
 export const FULL_SKY_PROFILE: SkyQualityProfile = {
   id: 'full',
   tier: 1,
@@ -80,7 +89,6 @@ export const FULL_SKY_PROFILE: SkyQualityProfile = {
   noiseSize: NOISE_SIZE,
   burstTiles: 4,
   maxFadesPerFrame: 5,
-  amortizePreview: false,
   precipCount: 2800,
   maxDpr: 1.25,
   maxBackingPixels: 2_100_000,
@@ -102,13 +110,12 @@ export const RAIL_COMPACT_SKY_PROFILE: SkyQualityProfile = {
   // Slower wind/phase-driven ambient morph: 6-7 tiles/s cap, batched into
   // coalesced strips instead of the old continuous 25/30 tiles/s treadmill.
   ambientTilesPerSec: {slow: 6, normal: 7},
-  layers: LAYERS.map(layer => cloneLayer(layer, 0.5)),
+  layers: LAYERS.map(railLayer),
   shadowSize: Math.max(64, Math.round(SHADOW_TEX_SIZE * 0.5)),
   shadowExtentM: SHADOW_EXTENT_M,
   noiseSize: Math.max(16, Math.round(NOISE_SIZE * 0.5)),
   burstTiles: 2,
   maxFadesPerFrame: 5,
-  amortizePreview: true,
   precipCount: 900,
   maxDpr: 1.25,
   maxBackingPixels: 450_000,
@@ -209,7 +216,6 @@ export function resolveSkyProfile(
     noiseSize: Math.max(16, Math.floor(overrides?.noiseSize ?? base.noiseSize)),
     burstTiles: Math.max(1, Math.floor(overrides?.burstTiles ?? base.burstTiles)),
     maxFadesPerFrame: Math.max(1, Math.floor(overrides?.maxFadesPerFrame ?? base.maxFadesPerFrame)),
-    amortizePreview: overrides?.amortizePreview ?? base.amortizePreview,
     precipCount: Math.max(0, Math.floor(overrides?.precipCount ?? base.precipCount)),
     maxDpr: Math.max(0.5, Number(overrides?.maxDpr ?? base.maxDpr)),
     maxBackingPixels: Math.max(64_000, Math.floor(overrides?.maxBackingPixels ?? base.maxBackingPixels)),

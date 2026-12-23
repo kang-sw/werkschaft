@@ -3,17 +3,18 @@ import type { InitTasks } from './init-tasks.ts';
 import {buildSkyResources, destroySkyResources} from './sky-resources.ts';
 import {createSkyBakeSetup, createSkySnapshots, withSkyBake} from './sky-bake-setup.ts';
 import {clamp, lerp, mod, smoothstep, DEG} from './math-utils.ts';
-import {matchesAtmosphere, updateAtmosphere} from './sky-atmosphere.ts';
+import {createSkyDisplayEase, matchesAtmosphere, updateAtmosphere} from './sky-atmosphere.ts';
+import type {SkyDisplay} from './sky-atmosphere.ts';
 import {LAYER_COUNT} from './sky-shaders.ts';
 
-import {SKY_STYLES, SKY_ARCHETYPES, defaultDailySeed, normalizeSeed, hashSeed, resolveArchetype, WEATHER_MODES, SEASONS, TOD_MODES, wmoToWeatherState, PRESET_DATA, QUALITY, MORPH_MODES, SHADOW_UNIT, RISE_SPEED, SWEEP_REF_M, SUN_REBAKE_RAD, STATS_WINDOW, computeSunDirection, computeMoonLighting, gradePalette} from './sky-presets.ts';
+import {SKY_STYLES, SKY_ARCHETYPES, defaultDailySeed, normalizeSeed, hashSeed, resolveArchetype, WEATHER_MODES, SEASONS, TOD_MODES, wmoToWeatherState, PRESET_DATA, QUALITY, MORPH_MODES, SHADOW_UNIT, RISE_SPEED, SWEEP_REF_M, SUN_REBAKE_RAD, WINDOW_DRIFT_RAD, STATS_WINDOW, TRANSITION_FADE, archetypeTraits, computeSunDirection, computeMoonLighting, gradePalette} from './sky-presets.ts';
 import type {RuntimeBlendFrame, WeatherStatePayload, SkyPalette, Vec3, EnvironmentState, SkyEnvironmentFrame, ConcreteSkyArchetypeId, WeatherModeId, SeasonId, TodId, SkyStyleId, SkyArchetypeId, PrecipType} from './types.ts';
 import {saveGL, restoreGL, dropDeletedTextureBindings} from './sky-gl.ts';
-import {createSkyDraw} from './sky-draw.ts';
+import {createSkyDraw, phaseDelta} from './sky-draw.ts';
 import type {SkyOptions, SkyParams, SkyResources, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
 import {resolveSkyProfile} from './sky-profile.ts';
 import type {SkyTier} from './sky-profile.ts';
-import {allocatedProfile, createTierBank, deleteUnitTargets, reallocateUnitTargets, warmUpUnit, warmUpUpscales} from './sky-tier.ts';
+import {allocatedProfile, carryUnit, createTierBank, deleteUnitTargets, reallocateUnitTargets, warmUpUnit, warmUpUpscales} from './sky-tier.ts';
 import {createSkyFade, createSkyFrameClock} from './sky-fade.ts';
 import type {SkyStageContext} from './sky-fade.ts';
 const nowMs = () => performance.now();
@@ -31,7 +32,6 @@ export async function createSkyBaseAsync(gl: WebGL2RenderingContext, options: Sk
 }
 
 function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profile: ReturnType<typeof resolveSkyProfile>, initialResources: SkyResources) {
-  let pendingPreviews: number[] = [];
   let pendingTier: SkyResources | null = null;
   let res: SkyResources | null = initialResources;
   let contextDirty = false;
@@ -101,8 +101,6 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     palette = null;
     updateWind();
   }
-  let presetChanged = true;
-  let compositionDirty = true;
   let sunW = computeSunDirection(params.sunElevationDeg, params.sunAzimuthDeg);
   let palette: SkyPalette | null = null;
 
@@ -159,8 +157,8 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     contextDirty = false;
     cold = true;
     ready = false;
-    pendingPreviews = [];
     fades.reset();
+    ease.reset();
   }
 
   const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
@@ -188,10 +186,7 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
   function setSeed(nextSeed: unknown) {
     const s = normalizeSeed(nextSeed);
     userSeed = s;
-    if (s !== params.seed) {
-      params.seed = s;
-      compositionDirty = true;
-    }
+    params.seed = s;
     return params.seed;
   }
 
@@ -209,14 +204,10 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     }
     params.seed = next;
     userSeed = next;
-    compositionDirty = true;
     return params.seed;
   }
 
   function applyWeatherState(payload: WeatherStatePayload | null) {
-    const previousPreset = params.preset, previousWeather = params.weather, previousCoverage = params.coverage;
-    const previousSeed = params.seed, previousArchetype = resolvedArchetype();
-    const wasCompositionDirty = compositionDirty, wasPresetChanged = presetChanged;
     const {quality,morphTickMode,cloudsEnabled,precipEnabled,refAltitudeM} = params;
     Object.assign(params, defaults, {seed:userSeed,quality,morphTickMode,cloudsEnabled,precipEnabled,refAltitudeM});
     palette = null;
@@ -302,11 +293,7 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     if (src.precipType !== undefined) params.precipType = src.precipType;
     setParams(patch);
     setRuntimeBlend(runtimeFrame);
-    const compositionChanged = params.seed !== previousSeed || resolvedArchetype() !== previousArchetype;
-    compositionDirty = wasCompositionDirty || compositionChanged;
-    presetChanged = wasPresetChanged || compositionChanged || params.preset !== previousPreset
-      || (params.weather !== previousWeather && Math.abs(params.coverage - previousCoverage) > 0.15);
-    return getEnvironmentState();
+    return targetEnvironment();
   }
 
   function setParams(partial: SkyOptions) {
@@ -347,7 +334,6 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
           params.precipType = 0;
           params.precipIntensity = 0;
         }
-        presetChanged = true;
       }
     }
     if (typeof p.style === 'string') {
@@ -363,18 +349,11 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
       }
     }
     if (p.seed !== undefined && p.seed !== null && p.seed !== '') {
-      const nextSeed = normalizeSeed(p.seed);
-      if (nextSeed !== params.seed) {
-        params.seed = nextSeed;
-        compositionDirty = true;
-      }
+      params.seed = normalizeSeed(p.seed);
     }
     if (typeof p.archetype === 'string') {
       const aid = p.archetype.trim().toLowerCase();
-      if (SKY_ARCHETYPES[aid]! && aid !== params.archetype) {
-        params.archetype = aid;
-        compositionDirty = true;
-      }
+      if (SKY_ARCHETYPES[aid]!) params.archetype = aid;
     }
     const el = num(p.sunElevationDeg);
     const az = num(p.sunAzimuthDeg);
@@ -451,7 +430,7 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     }
 
     for (let i = 0; i < LAYER_COUNT; i++) {
-      theta[i]! = mod(theta[i]! + omega[i]! * dt, profile.layers[i]!.period);
+      theta[i]! = mod(theta[i]! + omega[i]! * dt, 2 * Math.PI);
     }
     // Wrap on a common period of all vertical erosion and cirrus octaves.
     evo = mod(evo + dt * (runtimeFrame?.evolutionRateScale ?? 1), 8000 / RISE_SPEED);
@@ -476,10 +455,10 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     }
   }
 
-  const layerShift = (i: number) => mod(-theta[i]! / profile.layers[i]!.period, 1);
+  const layerShift = (i: number) => mod(-theta[i]!, 2 * Math.PI) / profile.layers[i]!.period;
 
   const {compFor, makeSnap, capture} = createSkySnapshots({
-    params, theta,
+    params, theta, omega,
     get timestamp() { return simTime; },
     get light() { return moonLighting().keyDir; },
     get profile() { return profile; },
@@ -502,7 +481,7 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     get frameDt() { return frameClock.frameDt; },
     get ambientMotionScale() { return ambientMotionScale(); },
     get units() { return res?.units ?? []; },
-    params, makeSnap, differs, bakeStage,
+    params, makeSnap, differs, supersedes, bakeStage,
   };
 
   function warmPreview(unit: SkyUnit, source: SkyStageContext = liveFrame, setup = setupUnit) {
@@ -520,37 +499,64 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     activeBakeLayer = unit.index;
   }
 
+  // Cold start only: there is no completed sky to protect yet. Every later
+  // change bakes at full quality into S while the visible pair stays put.
   function previewAll() {
-    pendingPreviews = res!.units.flatMap(unit => unit ? [unit.index] : []);
-    // Populate every enabled layer on the cold frame; later compact refreshes retain the old sky.
-    if (cold || !profile.amortizePreview) {
-      for (const index of pendingPreviews) previewUnit(res!.units[index]!);
-      pendingPreviews = [];
-    } else if (pendingPreviews.length) {
-      previewUnit(res!.units[pendingPreviews.shift()!]!);
-    }
+    for (const unit of res!.units) if (unit) previewUnit(unit);
     markPreviewReady();
   }
 
   function markPreviewReady() {
     ready = true;
     cold = false;
-    presetChanged = false;
-    compositionDirty = false;
+  }
+
+  /** The drift goes on while ambient bakes are paused, so a forward window can fall behind. */
+  function outran(i: number, snap: SkySnapshot) {
+    const period = profile.layers[i]?.period ?? 2 * Math.PI;
+    if (period >= 6.28) return false;
+    const behind = -phaseDelta(layerShift(i), snap.bakedPhase, 2 * Math.PI / period) * period * Math.sign(omega[i]!);
+    return behind > WINDOW_DRIFT_RAD;
   }
 
   function differs(unit: SkyUnit, snap: SkySnapshot) {
+    if (outran(unit.index, snap)) return true;
     if (snap.preset !== params.preset || snap.quality !== params.quality || snap.weather !== params.weather) return true;
     if (snap.seed !== params.seed || snap.resolvedArchetype !== resolvedArchetype()) return true;
     if (Math.abs(snap.coverage - params.coverage) > 0.02) return true;
-    if (Math.abs(snap.base - effectiveCloudBase()) > 25) return true;
+    // The runtime blend drifts the base through a 36 m range by design.
+    if (Math.abs(snap.base - effectiveCloudBase()) > 45) return true;
     return angleBetween(snap.sunW, sunW) > SUN_REBAKE_RAD || snap.refAltitude !== params.refAltitudeM
       || Math.abs(snap.atmosphere[2] - params.nightFactor) > 0.03
       || Math.abs(snap.atmosphere[1] - params.overcast) > 0.02
       || Math.abs(snap.atmosphere[0] - (params.haze + 2 * params.fogBoost)) > 0.02;
   }
 
+  /** A bake this far from the request would only show a scene nobody asked for. */
+  function supersedes(snap: SkySnapshot) {
+    return snap.preset !== params.preset || snap.weather !== params.weather || snap.seed !== params.seed
+      || snap.resolvedArchetype !== resolvedArchetype() || Math.abs(snap.coverage - params.coverage) > 0.05
+      || Math.abs(snap.base - effectiveCloudBase()) > 90 || angleBetween(snap.sunW, sunW) > 1.5 * SUN_REBAKE_RAD
+      || Math.abs(snap.atmosphere[2] - params.nightFactor) > 0.06
+      || Math.abs(snap.atmosphere[1] - params.overcast) > 0.04
+      || Math.abs(snap.atmosphere[0] - (params.haze + 2 * params.fogBoost)) > 0.06;
+  }
+
   const fades = createSkyFade(liveFrame);
+  const ease = createSkyDisplayEase(TRANSITION_FADE);
+
+  function targetDisplay(): SkyDisplay {
+    const season = resolvedSeason();
+    return {
+      sunW: sunW.slice() as Vec3, palette: currentPalette(), tint: season.tint, seasonNumId: season.numId,
+      haze: params.haze, overcast: params.overcast, fogBoost: params.fogBoost, nightFactor: params.nightFactor,
+      wetness: params.wetness, snowCover: effectiveSnowCover(), precipType: params.precipType,
+      precipIntensity: params.precipIntensity, coverage: params.coverage,
+      deckBoost: archetypeTraits(resolvedArchetype(), params.coverage, params.weather).deckBoost,
+      visibilityKm: params.visibilityKm, starAmt: runtimeFrame && !todOverride ? runtimeFrame.starAmt : params.nightFactor,
+    };
+  }
+  const shownDisplay = () => ease.shown ?? targetDisplay();
 
   function checkBank(bank: SkyResources) {
     if (disposed || contextDirty || (bank !== res && bank !== pendingTier) || gl.isContextLost()) {
@@ -587,8 +593,9 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
   }
 
   function finishPreview(stats: {pixels: number; lastLayer: number; ms: number}) {
-    pendingPreviews = [];
     fades.reset();
+    ease.reset();
+    ease.step(targetDisplay(), 0, false, fades.sceneCount, true);
     markPreviewReady();
     activeBakeLayer = stats.lastLayer;
     bakePxThisFrame = stats.pixels;
@@ -623,17 +630,31 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
         yield 'sky tier targets ' + unit.index;
       }
       bank.profile = allocatedProfile(next, bank);
-      const stats = yield* previewBank(bank);
+      checkBank(live);
+      const first = cold;
+      if (first) finishPreview(yield* previewBank(bank));
+      // Live frames kept promoting banks between tasks, so copy and publish in one task.
+      else withSkyBake(gl, bank, () => carryBank(live, bank), {readFb: true});
       res = bank;
       profile = bank.profile;
       pendingTier = null;
       updateWind();
-      advanceClocks(frameClock.frameDelta(0, Number.NaN));
-      finishPreview(stats);
+      if (!first) fades.rebakeAll();
       // No saved bindings cross publication. Deleting a bound target unbinds it.
       deleteUnitTargets(gl, live.targets);
     } finally {
       if (pendingTier === bank) discardTier();
+    }
+  }
+
+  /** Keep showing the same sky at the new resolution; the sharper bake follows off-screen. */
+  function carryBank(live: SkyResources, bank: SkyResources) {
+    for (const unit of live.units) {
+      const next = unit && bank.units[unit.index];
+      if (!next || carryUnit(gl, unit, next)) continue;
+      // Half-float allocation failed, so the old texels cannot be copied verbatim.
+      const setup = createSkyBakeSetup(gl, {res: bank, compFor});
+      warmPreview(next, {...capture(bank.profile), frameDt: frameClock.frameDt}, setup.setupUnit);
     }
   }
 
@@ -648,7 +669,8 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
       const retired = res.targets;
       try {
         gl.activeTexture(gl.TEXTURE0);
-        reallocateUnitTargets(gl, res, next);
+        const live = res;
+        reallocateUnitTargets(gl, res, next, bank => { if (!cold) carryBank(live, bank); });
         dropDeletedTextureBindings(saved, new Set(retired.map(t => t.tex)));
         for (const target of retired) {
           if (saved.drawFb === target.fbo) saved.drawFb = null;
@@ -657,12 +679,9 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
       } finally { restoreGL(gl, saved); }
     }
     profile = next;
-    cold = true;
-    ready = false;
-    pendingPreviews = [];
-    fades.reset();
     updateWind();
-    stepBake(0, Number.NaN);
+    if (cold) stepBake(0, Number.NaN);
+    else fades.rebakeAll();
   }
 
   function recordStats() {
@@ -695,29 +714,29 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     const dt = frameClock.frameDelta(dtSec, nowSec);
     advanceClocks(dt);
 
-    const previewing = cold || presetChanged || compositionDirty || pendingPreviews.length > 0;
+    const previewing = cold;
     if (!previewing) {
       // CPU-only fade progression and change scheduling stay outside the GL gate.
       fades.updateFades(dt);
       fades.scheduleChanges();
     }
-    const atmosphereDirty = !matchesAtmosphere(res!.air.view, sunW[1]!, params.haze + 2 * params.fogBoost, params.overcast, params.nightFactor);
+    // Light follows the clouds: it holds until they are baked, then eases with their crossfade.
+    ease.step(targetDisplay(), dt, !previewing && fades.isBaking(), fades.sceneCount,
+      previewing || fades.reducedMotion || !res!.units.some(Boolean));
+    const lit = ease.lut!, litHaze = lit.haze + 2 * lit.fogBoost;
+    const atmosphereDirty = !matchesAtmosphere(res!.air.view, lit.sunW[1], litHaze, lit.overcast, lit.nightFactor);
     const burstWork = !previewing && fades.hasBurstWork();
     const ambientWork = !previewing && fades.hasAmbientWork(dt);
     const hasWork = previewing || atmosphereDirty || burstWork || ambientWork;
     if (hasWork) {
-      const readFb = previewing && previewNeedsReadFb();
+      const readFb = previewing && res!.units.some(unit => !!unit && warmUpUpscales(unit));
       withSkyBake(gl, res!, () => {
         if (atmosphereDirty) {
-          updateAtmosphere(gl, res!, makeSnap(0, params.quality, 0), false);
+          updateAtmosphere(gl, res!, {...makeSnap(0, params.quality, 0), sunW: lit.sunW,
+            atmosphere: [litHaze, lit.overcast, lit.nightFactor]}, false);
         }
-        if (cold || presetChanged || compositionDirty) {
-          previewAll();
-        } else if (pendingPreviews.length) {
-          previewUnit(res!.units[pendingPreviews.shift()!]!);
-        } else if (!previewing) {
-          fades.runBakes(dt);
-        }
+        if (previewing) previewAll();
+        else fades.runBakes(dt);
       }, {readFb});
     } else if (!previewing) {
       // Zero-GL tick: still advance ambient debt/stage exactly once so future work
@@ -728,43 +747,24 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     bakeMs = nowMs() - started;
   }
 
-  function previewNeedsReadFb() {
-    if (!res) return false;
-    let indices: number[] = [];
-    if (cold || presetChanged || compositionDirty) {
-      indices = res.units.flatMap(unit => unit ? [unit.index] : []);
-      if (cold || !profile.amortizePreview) {
-        // previewAll warms every enabled layer.
-      } else if (indices.length) {
-        indices = [indices[0]!];
-      }
-    } else if (pendingPreviews.length) {
-      indices = [pendingPreviews[0]!];
-    }
-    return indices.some(index => {
-      const unit = res!.units[index];
-      return !!unit && warmUpUpscales(unit);
-    });
-  }
 
   const {displayTexture, bindSamplers, drawSkyBackdrop, drawPrecipitation, drawLayerMapsDebug} = createSkyDraw(gl, {
 get res() { return res; },
 get profile() { return profile; },
-get moonDir() { return moonLighting().moonDir; },
-get moonColor() { return moonLighting().moonColor; },
+get moonDir() { return moonLighting(shownDisplay()).moonDir; },
+get moonColor() { return moonLighting(shownDisplay()).moonColor; },
+get shown() { return shownDisplay(); },
 precipCount: profile.precipCount,
 get disposed() { return disposed; },
 get params() { return params; },
 get styleWeights() { return styleWeights; },
-get sunW() { return sunW; },
 get simTime() { return simTime; },
 get windVec() { return windVec; },
 get lightning() { return lightning; },
 get locCache() { return locCache; },
-get currentPalette() { return currentPalette; },
-get effectiveSnowCover() { return effectiveSnowCover; },
+
 get resolvedArchetype() { return resolvedArchetype; },
-get ready() {return ready;}, get contextDirty() {return contextDirty;}, get layerShift() { return layerShift; }, getDebugInfo, resolvedSeason, effectiveWindSpeed
+get ready() {return ready;}, get contextDirty() {return contextDirty;}, get layerShift() { return layerShift; }, getDebugInfo, effectiveWindSpeed
 });
   function getSunDirection() {
     return sunW.slice();
@@ -785,21 +785,32 @@ get ready() {return ready;}, get contextDirty() {return contextDirty;}, get laye
     };
   }
 
-  function moonLighting() {
-    return computeMoonLighting(sunW, currentPalette().sunColor, params.nightFactor, params.overcast, params.fogBoost);
+  function moonLighting(d?: SkyDisplay) {
+    return computeMoonLighting(d?.sunW ?? sunW, (d?.palette ?? currentPalette()).sunColor, d?.nightFactor ?? params.nightFactor,
+      d?.overcast ?? params.overcast, d?.fogBoost ?? params.fogBoost);
   }
 
-  function getEnvironmentFrame(): SkyEnvironmentFrame {
-    return getEnvironmentState();
+  /** The environment on screen: requested labels, with light and weather eased in alongside the clouds. */
+  function getEnvironmentState(): EnvironmentState {
+    const state = targetEnvironment();
+    if (!ease.active) return state;
+    const d = ease.shown!, pal = d.palette;
+    return {...state, ...moonLighting(d),
+      sunDir: d.sunW.slice() as Vec3, sunColor: pal.sunColor.slice() as Vec3, mid: pal.mid.slice() as Vec3,
+      sunGlow: pal.sunGlow.slice() as Vec3, starAmt: d.starAmt, ambientColor: pal.ambientSky.slice() as Vec3,
+      fogColor: pal.hazeColor.slice() as Vec3, fogDensity: pal.fogDensity, zenith: pal.zenith.slice() as Vec3,
+      horizon: pal.horizon.slice() as Vec3, haze: d.haze, exposure: pal.exposure, coverage: d.coverage,
+      wetness: d.wetness, snowCover: d.snowCover, rainIntensity: d.precipType === 1 ? d.precipIntensity : 0,
+      precipType: d.precipType as PrecipType, precipIntensity: d.precipIntensity, overcast: d.overcast,
+      fogBoost: d.fogBoost, nightFactor: d.nightFactor, visibilityKm: d.visibilityKm, seasonTint: d.tint.slice() as Vec3};
   }
 
   function isTransitioning() {
-    return !disposed && (cold || presetChanged || compositionDirty || pendingPreviews.length > 0
-      || fades.isTransitioning()
+    return !disposed && (cold || fades.isTransitioning() || ease.active
       || styleWeights.some((weight, i) => Math.abs(weight - targetStyleWeights[i]!) > 1e-4));
   }
 
-  function getEnvironmentState(): EnvironmentState {
+  function targetEnvironment(): EnvironmentState {
     const pal = currentPalette();
     const seasonObj = resolvedSeason();
     return {
@@ -852,7 +863,7 @@ get ready() {return ready;}, get contextDirty() {return contextDirty;}, get laye
 
   function getDebugInfo() {
     const unit = res ? res!.units[activeBakeLayer >= 0 ? activeBakeLayer : fades.currentMorphUnit] : null;
-    const warming = cold || presetChanged || compositionDirty || (!!res && res!.units.some(u => u?.stage?.burst));
+    const warming = cold || (!!res && res!.units.some(u => u?.stage?.burst));
     return {
       layerTextures: [0, 1, 2, 3].map(i => displayTexture(i)),
       shadowTexture: displayTexture(SHADOW_UNIT),
@@ -908,7 +919,7 @@ get ready() {return ready;}, get contextDirty() {return contextDirty;}, get laye
     drawPrecipitation,
     drawLayerMapsDebug,
     getEnvironmentState,
-    getEnvironmentFrame,
+    getEnvironmentFrame: getEnvironmentState as () => SkyEnvironmentFrame,
     getProfile: () => res?.profile ?? profile,
     isTransitioning,
     getSunDirection,

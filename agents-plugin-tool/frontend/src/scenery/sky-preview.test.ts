@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSkyBase, createSkyBaseAsync } from './sky-base.ts';
 import { evaluateRuntimeBlend } from './runtime-blend.ts';
-import { BURST_FADE, RISE_SPEED } from './sky-presets.ts';
+import { BURST_FADE, RISE_SPEED, TRANSITION_FADE } from './sky-presets.ts';
 import { fakeGL, type GLCall } from './testing/sky-fixture.ts';
 
 const units = [0, 1, 3, 4];
@@ -62,7 +62,7 @@ test('each staged upload, noise batch and preview returns the current caller bin
   }
 });
 
-test('staged previews publish complete banks and freeze replacement geometry while live frames advance', t => {
+test('staged cold previews publish a complete bank; tier targets carry the visible sky while live frames advance', t => {
   const { gl, calls, live } = fakeGL({ trackTextures: true });
   const sky = createSkyBase(gl, { windSpeed: 20, windAngleDeg: 90, morphTickMode: 'off' });
   t.after(() => sky.dispose());
@@ -82,44 +82,46 @@ test('staged previews publish complete banks and freeze replacement geometry whi
   assert.notEqual(hero, fallback[1]);
   const oldFbo = calls.find(c => c.name === 'framebufferTexture2D' && c.args[3] === hero)!.framebuffer!;
   const steps = sky.tierSteps(2);
-  for (const stage of [...units.map(i => 'sky tier targets ' + i), ...preview]) {
+  for (const stage of units.map(i => 'sky tier targets ' + i)) {
     calls.length = 0;
     assert.equal(steps.next().value, stage);
-    assert.equal(calls.filter(c => c.name === 'texStorage2D').length, stage.includes('targets') ? 3 : 0);
-    const blits = calls.filter(c => c.name === 'blitFramebuffer');
-    assert.equal(blits.length, stage.includes('unit') ? 1 : 0, stage);
-    if (stage === 'sky preview unit 0') sky.stepBake(.25, .5);
-    if (stage === 'sky preview unit 1') {
-      assert.deepEqual(blits[0]!.args, [0, 0, 512, 128, 0, 0, 4096, 1024, gl.COLOR_BUFFER_BIT, gl.LINEAR]);
-      // The nearest tier-2 column at .25 s is between two tier-1 columns.
-      assert.equal(uploads(calls, 'uBakedPhase')[0]!.args[1], -1 / 4096);
-    }
-    if (stage === 'sky preview unit 4') {
-      assert.equal((uploads(calls, 'uShadowPhase')[0]!.args[1] as number[])[0], -1 / 4096);
-    }
+    assert.equal(calls.filter(c => c.name === 'texStorage2D').length, 3);
+    assert.equal(calls.filter(c => c.name === 'blitFramebuffer' || c.name === 'drawArrays').length, 0, stage);
+    if (stage === 'sky tier targets 1') sky.stepBake(.25, .5);
     assert.equal(sky.getProfile().tier, 1);
     displayed().forEach((tex, i) => assert.equal(tex, old[i], stage));
     assert.ok(live.has(hero) && live.has(oldFbo));
   }
+  const carried = sky.getDebugInfo().banks!;
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, oldFbo);
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, hero);
+  calls.length = 0;
   assert.equal(steps.next().done, true);
+  assert.deepEqual(calls.filter(c => c.name === 'blitFramebuffer').map(c => c.args), [
+    [0, 0, 1024, 256, 0, 0, 1024, 256, gl.COLOR_BUFFER_BIT, gl.LINEAR],
+    [0, 0, 2048, 512, 0, 0, 4096, 1024, gl.COLOR_BUFFER_BIT, gl.LINEAR],
+    [0, 0, 2048, 512, 0, 0, 2048, 512, gl.COLOR_BUFFER_BIT, gl.LINEAR],
+    [0, 0, 256, 256, 0, 0, 256, 256, gl.COLOR_BUFFER_BIT, gl.LINEAR],
+  ]);
+  assert.equal(calls.filter(c => c.name === 'drawArrays').length, 0, 'publication draws no replacement preview');
   assert.equal(gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), null);
   assert.equal(gl.getParameter(gl.TEXTURE_BINDING_2D), null);
   assert.equal(sky.getProfile().tier, 2);
   const info = sky.getDebugInfo();
   for (const i of units) {
     assert.notEqual(displayed()[i], old[i]);
-    assert.equal(info.banks![i]!.timestamp, .25);
+    assert.deepEqual(info.banks![i], carried[i], 'the same baked sky, phase and fade stay on screen');
     assert.equal(info.banks![i]!.fade, 1);
   }
-  assert.equal(info.bakePxThisFrame, 163840);
   calls.length = 0;
   sky.stepBake(0, .5);
-  // Near layer, 256 tiles at nine per frame. The preview captured the first frame's EMA.
-  const dt = 1 / 60 + (.25 - 1 / 60) * .08;
-  const scroll = (.25 + Math.ceil(256 / 9) * dt + BURST_FADE / 2) * RISE_SPEED;
+  // The cold preview was still showing, so its first complete bake refines it quickly.
+  // Near bakes first, but every layer predicts the end of the whole nine-tile-per-frame burst.
+  let dt = 1 / 60;
+  for (let i = 0; i < 2; i++) dt += (.25 - dt) * .08;
+  const tiles = 64 + 1024 + 256 + 16;
+  const scroll = (.5 + Math.ceil(tiles / 9) * dt + BURST_FADE / 2) * RISE_SPEED;
   assert.ok(Math.abs(Number(uploads(calls, 'uScroll')[0]!.args[1]) - scroll) < 1e-8);
   for (let i = 1; i < Math.ceil(256 / 9); i++) sky.stepBake(0, .5);
   assert.equal(sky.getDebugInfo().banks![3]!.fade, 0);
@@ -130,48 +132,46 @@ test('staged previews publish complete banks and freeze replacement geometry whi
   assert.equal(gl.getError(), gl.NO_ERROR);
 });
 
-test('tier previews make bounded progress and publish atomically when live dawn frames evict both LUTs', t => {
+test('a tier change during a running crossfade carries both banks and publishes atomically under live dawn frames', t => {
   const { gl, calls, live } = fakeGL({ trackTextures: true });
-  const sky = createSkyBase(gl, {});
+  const sky = createSkyBase(gl, { seed: 42, morphTickMode: 'off' });
   t.after(() => sky.dispose());
   const displayed = () => {
     const info = sky.getDebugInfo();
     return [...info.layerTextures, info.shadowTexture];
   };
-  const frame = (n: number) => evaluateRuntimeBlend(new Date(2026, 6, 15, 6, 0, 0, 33 * n), 0.033 * n);
-  sky.setRuntimeBlend(frame(0));
-  sky.stepBake(0, 0);
-  const old = displayed();
-  const oldAirViewFbo = calls.find(c => c.name === 'framebufferTexture2D' && c.args[3] === old[2])!.framebuffer!;
-  const steps = sky.tierSteps(2);
-  const marks: string[] = [];
-  let frozenSunY = 0;
-  let unitRefreshes = 0;
-  for (let n = 1; n <= 20; n++) {
-    sky.setRuntimeBlend(frame(n));
-    sky.stepBake(0.033, 0.033 * n);
-    const stepSunY = sky.getSunDirection()[1]!;
-    calls.length = 0;
-    const stage = steps.next();
-    if (stage.done) break;
-    marks.push(stage.value);
-    if (stage.value === 'sky preview atmosphere') frozenSunY = stepSunY;
-    assert.equal(sky.getProfile().tier, 1, stage.value);
-    assert.deepEqual(displayed(), old, stage.value);
-    if (stage.value.startsWith('sky preview unit ') && stage.value !== 'sky preview unit 4') {
-      assert.equal(calls.some(c => c.name === 'drawArrays' && c.framebuffer === oldAirViewFbo), false, stage.value);
-      assert.equal((uploads(calls, 'uSunW')[0]!.args[1] as number[])[1], frozenSunY, stage.value);
-      const sunY = uploads(calls, 'uSunY');
-      if (sunY.length) {
-        unitRefreshes++;
-        assert.equal(sunY[0]!.args[1], frozenSunY, stage.value);
-      }
-    }
+  let n = 0;
+  const frame = (dt = 0.033) => {
+    n++;
+    sky.setRuntimeBlend(evaluateRuntimeBlend(new Date(2026, 6, 15, 6, 0, 0, 33 * n), 0.033 * n));
+    sky.stepBake(dt, 0.033 * n);
+    return sky.getDebugInfo().banks!;
+  };
+  frame(0);
+  for (let i = 0; i < 2000 && sky.isTransitioning(); i++) frame();
+  sky.setSeed(43);
+  for (let i = 0; i < 400 && frame()[1]!.fade === 1; i++);
+  for (let i = 0; i < 20; i++) frame();
+  const old = displayed(), steps = sky.tierSteps(2);
+  let fade = sky.getDebugInfo().banks![1]!.fade;
+  assert.ok(fade > 0 && fade < 1);
+  for (const mark of units.map(i => 'sky tier targets ' + i)) {
+    const next = frame()[1]!.fade;
+    assert.ok(next > fade, 'live crossfades keep running between allocation steps');
+    fade = next;
+    assert.equal(steps.next().value, mark);
+    assert.equal(sky.getProfile().tier, 1, mark);
+    assert.deepEqual(displayed(), old, mark);
   }
-  assert.deepEqual(marks, [...units.map(i => 'sky tier targets ' + i), ...preview]);
-  assert.ok(unitRefreshes > 0);
+  calls.length = 0;
+  const before = sky.getDebugInfo().banks;
+  assert.equal(steps.next().done, true);
+  assert.equal(calls.filter(c => c.name === 'blitFramebuffer').length, 8, 'both banks of all four layers');
   assert.equal(sky.getProfile().tier, 2);
+  assert.deepEqual(sky.getDebugInfo().banks, before);
   for (const i of units) assert.notEqual(displayed()[i], old[i]);
+  const step = frame()[1]!.fade - fade;
+  assert.ok(step > 0 && step <= 0.033 / TRANSITION_FADE + 1e-9, 'the crossfade continues without a jump');
   sky.dispose();
   assert.equal(live.size, 0);
   assert.equal(gl.getError(), gl.NO_ERROR);

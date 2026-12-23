@@ -40,7 +40,7 @@ precision highp float;
 precision highp sampler2D;
 
 uniform sampler2D uCloudLayer0;   // far cirrus
-uniform sampler2D uCloudLayer1;   // hero cumulonimbus
+uniform sampler2D uCloudLayer1;   // hero cloud formations
 uniform sampler2D uCloudLayer2;   // sky view and aerial perspective atlas
 uniform sampler2D uCloudLayer3;   // unified volumetric clouds
 uniform sampler2D uCloudShadowMap;
@@ -51,6 +51,7 @@ uniform sampler2D uCloudShadowPrev;
 uniform vec4 uCloudFade;
 
 uniform vec4 uLayerShift;         // per-layer u offset (frame-rate UV sweep)
+uniform vec4 uLayerPeriod;        // per-layer azimuth span of the atlas, a full turn or a forward window
 uniform vec3 uMoonDir;
 uniform vec3 uMoonColor;
 uniform vec3 uSunDir;             // normalized sun direction (+Y up, -Z forward)
@@ -77,7 +78,6 @@ uniform vec4 uAtmosphereExt;      // x: fogBoost, y: overcast, z: nightFactor, w
 uniform vec4 uSeasonTint;         // rgb: seasonal meadow tint, w: seasonId (0 spring, 1 summer, 2 autumn, 3 winter)
 uniform vec4 uCloudMacro;         // x: coverage (0..1), y: archetype deckBoost (0..1), z: seedPhaseX, w: seedPhaseZ
 
-const vec4 CLOUD_LAYER_PERIOD = ${vec4Of(L => L.period)};
 const vec4 CLOUD_LAYER_EL0 = ${vec4Of(L => L.el[0])};
 const vec4 CLOUD_LAYER_EL1 = ${vec4Of(L => L.el[1])};
 const vec4 CLOUD_LAYER_PHASE = ${vec4Of(L => L.phaseGain)};
@@ -167,7 +167,7 @@ vec4 cloudLayerFetch(int i, vec2 uv) {
 vec4 cloudLayerSample(int i, float az, float el) {
   float v = (el-CLOUD_LAYER_EL0[i])/(CLOUD_LAYER_EL1[i]-CLOUD_LAYER_EL0[i]);
   if (v <= 0.0 || v > 1.0) return vec4(0,0,0,1);
-  return cloudLayerFetch(i,vec2(az/CLOUD_LAYER_PERIOD[i]+0.5,v));
+  return cloudLayerFetch(i,vec2(az/uLayerPeriod[i]+0.5,v));
 }
 
 // The public sample returns opacity. Internally A is transmittance.
@@ -299,7 +299,7 @@ vec3 skyGrade(vec3 hdr) {
 export const SNIPPET_UNIFORMS = [
   'uCloudLayer0', 'uCloudLayer1', 'uCloudLayer2', 'uCloudLayer3', 'uCloudShadowMap',
   'uCloudPrev0', 'uCloudPrev1', 'uCloudPrev3', 'uCloudShadowPrev', 'uCloudFade',
-  'uLayerShift', 'uSunDir', 'uMoonDir', 'uMoonColor', 'uWindVec', 'uGroundFog', 'uSkyTint', 'uHaze',
+  'uLayerShift', 'uLayerPeriod', 'uSunDir', 'uMoonDir', 'uMoonColor', 'uWindVec', 'uGroundFog', 'uSkyTint', 'uHaze',
   'uStyleWeights', 'uCloudsEnabled', 'uCloudDeckEnabled',
   'uCloudZenith', 'uCloudMid', 'uCloudHorizon', 'uCloudHaze', 'uCloudSunColor',
   'uCloudAmbTop', 'uCloudAmbBottom', 'uCloudBounce', 'uCloudSunGlow', 'uCloudLook',

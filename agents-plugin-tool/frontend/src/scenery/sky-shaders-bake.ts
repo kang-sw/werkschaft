@@ -114,19 +114,21 @@ float mergeD(float a, float b, float radius) {
 const towers = `
 uniform int uHeroCount;
 uniform vec4 uHeroA[${MAX_HEROES}]; // world xz, ceiling, bounding radius
-uniform vec4 uHeroB[${MAX_HEROES}]; // first lobe, count, turbulence, density
-uniform vec4 uHeroC[${MAX_HEROES}]; // anvil altitude, radius, half-thickness, enabled
+uniform vec4 uHeroB[${MAX_HEROES}]; // first lobe, count, turbulence, flat base altitude
+uniform vec4 uHeroC[${MAX_HEROES}]; // sheet altitude, radius, half-thickness, enabled
 uniform vec4 uLobes[${MAX_LOBES}];
 
 float towerDensity(vec3 p, float lod) {
-  float bottom = p.y-uBase;
-  if (bottom < -190.0) return 0.0;
+  if (p.y < uBase-190.0) return 0.0;
   float best = -1.0;
   for (int j=0; j<uHeroCount; ++j) {
     vec4 bounds = uHeroA[j];
     vec3 q = p - vec3(bounds.x,0.0,bounds.y);
     if (p.y > bounds.z || dot(q.xz,q.xz) > bounds.w*bounds.w) continue;
+    // Each cloud condenses at its own altitude: flat below, open sky beneath.
     vec4 shape = uHeroB[j];
+    float bottom = p.y-shape.w;
+    if (bottom < -190.0) continue;
     float d = 1e6;
     for (int k=int(shape.x); k<int(shape.x+shape.y); ++k) {
       vec4 l = uLobes[k];
@@ -141,15 +143,17 @@ float towerDensity(vec3 p, float lod) {
     if (d > amp*0.45+150.0) continue;
     float noise = erosion(p,lod);
     float edge = max(d + amp*(0.56-noise)*1.54, -bottom + (0.50-noise)*380.0);
-    best = max(best,shape.w*smoothstep(-110.0,215.0,-edge)*(0.44+noise));
+    best = max(best,smoothstep(-110.0,215.0,-edge)*(0.44+noise));
   }
   return max(best,0.0)*smoothstep(0.14,0.34,uMacroParams.x);
 }
 `;
 
+/** Depth of the low cloud field. Deeper slabs extrude into columns that streak radially overhead. */
+const LOW_DEPTH = '1400.0';
 const billows = `
 float lowDensity(vec3 p, float lod) {
-  float h = (p.y-uBase)/2100.0;
+  float h = (p.y-uBase)/${LOW_DEPTH};
   if (h < -0.1 || h > 1.0) return 0.0;
   vec4 cell = weatherNoise(vec3(p.x,0.0,p.z),1.0/16000.0,0.0);
   vec3 q = p;
@@ -163,7 +167,10 @@ float lowDensity(vec3 p, float lod) {
   float profile = smoothstep(floorH,floorH+0.14,h)*(1.0-smoothstep(top*0.35,top,h));
   float core = shape - 0.615 - 0.34*(1.0-profile);
   if (core < -0.22 || profile <= 0.0) return 0.0;
-  float edge = core + 0.58*(erosion(q,lod)-0.47);
+  float relief = erosion(q,lod);
+  float edge = core + 0.58*(relief-0.47);
+  // Scalloped underside: a layered deck rolls instead of ending in a flat ceiling.
+  profile *= smoothstep(floorH,floorH+0.20,h-0.62*(0.60-relief));
   float deck = smoothstep(0.72,1.0,cover)*smoothstep(-0.10,0.43,h)*profile;
   return max(0.12*deck,smoothstep(-0.045,0.20,edge)*profile);
 }
@@ -184,9 +191,9 @@ ${AIR_LOOKUP}
 vec3 direction(out vec2 pixel) {
   pixel = gl_FragCoord.xy;
   pixel.x = mod(pixel.x + uBakedPhase*uRes.x,uRes.x);
-  vec2 uv = pixel/uRes;
-  float az = (uv.x-0.5)*uPeriod;
-  float el = mix(uElRange.x,uElRange.y,uv.y);
+  // Unwrapped: a forward window keeps following the drift past its own span.
+  float az = (gl_FragCoord.x/uRes.x-0.5+uBakedPhase)*uPeriod;
+  float el = mix(uElRange.x,uElRange.y,pixel.y/uRes.y);
   return vec3(sin(az)*cos(el),sin(el),-cos(az)*cos(el));
 }
 vec3 localLight(vec3 v) {
@@ -227,7 +234,7 @@ void main() {
   vec3 dir = direction(pixel);
   float y = max(0.001,dir.y);
   float start = max(0.0,(uBase-210.0-uRefAltitude)/y);
-  float end = min(tower ? 39000.0 : 27000.0,(uBase+(tower ? 12500.0 : 2100.0)-uRefAltitude)/y);
+  float end = min(tower ? 39000.0 : 27000.0,(uBase+(tower ? 12500.0 : ${LOW_DEPTH})-uRefAltitude)/y);
   ${hero ? `{
     // Restrict to the union of the projected bounds. The fixed number of
     // strata always covers the entire interval, even at grazing angles.
@@ -239,13 +246,21 @@ void main() {
       float delta = mid*mid+(b.w*b.w-dot(b.xy,b.xy))/a;
       if (delta < 0.0) continue;
       float halfSpan = sqrt(delta);
-      first = min(first,mid-halfSpan);
-      last = max(last,min(mid+halfSpan,(b.z-uRefAltitude)/y));
+      float near = max(mid-halfSpan,(uHeroB[j].w-190.0-uRefAltitude)/y);
+      float far = min(mid+halfSpan,(b.z-uRefAltitude)/y);
+      if (near >= far) continue;
+      first = min(first,near);
+      last = max(last,far);
     }
     start = max(start,first);
     end = min(end,last);
   }` : ''}
-  if (start >= end || dir.y <= 0.0) { outColor = vec4(0,0,0,1); return; }
+  float visible = smoothstep(0.025,0.105,dir.y);
+  if (tower) visible *= 1.0-smoothstep(uElRange.y-0.12,uElRange.y,asin(clamp(dir.y,0.0,1.0)));
+  // A broken low field opens up overhead, where it is seen edge-on from below;
+  // the elevated formations own that part of the sky. Closed decks stay whole.
+  else visible *= 1.0-(1.0-smoothstep(0.50,0.74,uMacroParams.x+0.17*uMacroParams.y))*smoothstep(0.50,0.76,dir.y);
+  if (start >= end || visible <= 0.0) { outColor = vec4(0,0,0,1); return; }
   vec3 light = localLight(uLight);
   float mu = clamp(dot(dir,light),-1.0,1.0);
   float phase = 0.77*hgLobe(mu,0.72)+0.23*hgLobe(mu,-0.29);
@@ -269,20 +284,20 @@ void main() {
     float lod = max(0.0,log2(max(1.0,t*uTexelRad*0.032)));
     float rho = density(p,lod);
     if (rho <= 0.0001) continue;
-    float height = clamp((p.y-uBase)/(tower ? 5200.0 : 1350.0),0.0,1.0);
+    float height = clamp((p.y-uBase)/(tower ? 5200.0 : 1000.0),0.0,1.0);
     float tau = opticalDepth(p,light);
     float beer = exp(-tau);
     float powder = 1.0-exp(-rho*3.2);
     float sun = beer*(0.74+0.41*phase+0.038*rim)*(1.0+0.55*powder)
               + 0.58*exp(-0.28*tau)*(1.0+0.15*phase) + 0.22*exp(-0.08*tau);
-    vec3 ambient = diffuse*(0.46+1.25*height)*(0.63+0.37*beer) + bounce*(1.0-height);
+    vec3 ambient = diffuse*(0.68+0.98*height)*(0.74+0.26*beer) + bounce*(1.0-height);
     // Thickness-dependent skylight keeps a storm ceiling sculpted even
     // when the directional source is almost fully obscured.
     float shelter = density(p + vec3(0,340,0),max(0.65,lod));
-    float ambientOcclusion = (0.68+0.64*exp(-2.4*shelter))
-      * mix(1.0,0.36+0.94*exp(-0.45*tau),uAir.y);
+    float ambientOcclusion = (0.75+0.58*exp(-2.4*shelter))
+      * mix(1.0,0.62+0.72*exp(-0.14*tau),uAir.y);
     vec3 scatter = ambient*ambientOcclusion + direct*sun*(1.0-0.78*uAir.y);
-    scatter = mix(scatter,dot(scatter,vec3(0.21,0.72,0.07))*vec3(0.76,0.89,1.05),uAir.y*0.76);
+    scatter = mix(scatter,dot(scatter,vec3(0.21,0.72,0.07))*vec3(0.84,0.93,1.06),uAir.y*0.52);
     vec2 coord = vec2(0.5+191.0*min(t/48000.0,1.0),96.5+30.0*sqrt(y));
     vec3 tr = textureLod(uSkyView,coord/vec2(192,128),0.0).rgb;
     float extinction = rho*(tower ? 0.0054 : 0.0075)*ds;
@@ -291,8 +306,6 @@ void main() {
     T *= 1.0-a;
     if (T < 0.001) break;
   }
-  float visible = smoothstep(0.025,0.105,dir.y);
-  if (tower) visible *= 1.0-smoothstep(uElRange.y-0.12,uElRange.y,asin(clamp(dir.y,0.0,1.0)));
   outColor = storeCloud(L*visible,mix(1.0,T,visible),pixel);
 }`;
 }
@@ -333,11 +346,11 @@ void main() {
   for (int i=0; i<count; ++i) {
     float f = (float(i)+0.5)/float(count);
     float high = uBase-200.0+11500.0*f;
-    float low = uBase-210.0+2310.0*f;
+    float low = uBase-210.0+(${LOW_DEPTH}+210.0)*f;
     vec2 h = rotateXZ(origin+uLight.xz*(high/y),6.2831853*uShadowPhase.x);
     vec2 l = rotateXZ(origin+uLight.xz*(low/y),6.2831853*uShadowPhase.y);
     tau.x += towerDensity(vec3(h.x,high,h.y),1.1)*11500.0*0.0054;
-    tau.y += lowDensity(vec3(l.x,low,l.y),1.1)*2310.0*0.0075;
+    tau.y += lowDensity(vec3(l.x,low,l.y),1.1)*(${LOW_DEPTH}+210.0)*0.0075;
   }
   outColor = vec4(exp(-tau/(float(count)*y)),1.0,1.0);
 }`;
