@@ -543,7 +543,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T19:54:28Z"
+        "touched_at": "2026-12-23T19:56:22Z",
+        "impl": {
+          "branch": "impl/develop/glare-decal-boxy"
+        }
       }
     },
     "261224-refactor-split-wswhiteboard-view-css-and-popup-composer": {
