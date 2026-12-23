@@ -467,7 +467,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T07:57:11Z"
+        "touched_at": "2026-12-23T07:57:43Z",
+        "impl": {
+          "branch": "impl/develop/woozy-voice-acre"
+        }
       }
     },
     "261223-bug-v056-cutover-deadend-trap-elimination": {
