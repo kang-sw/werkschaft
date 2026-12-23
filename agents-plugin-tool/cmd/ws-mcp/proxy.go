@@ -523,6 +523,59 @@ func desktopPredecessor(input io.Reader) (*wsdashboard.DaemonIdentity, error) {
 	return expected, nil
 }
 
+// daemonStartResultMap builds the daemon-start starter JSON (T0:
+// additive optional fields only; older readers switch on
+// outcome/port/pid/version/error/reason and ignore the rest).
+//
+// Baseline behavior is preserved exactly: a classified cutover
+// refusal (cutover_holders_active / cutover_records_unresolved,
+// including the typed-diagnostic fallback when the sentinel chain
+// was severed) normalizes to unavailable with zero identity and the
+// candidate version, and gains sub_reason, survivors,
+// quarantine_path and floor from wsdashboard diagnostics when
+// known. On success, quarantine_path is included when a diagnostic
+// is known. Unclassified failures keep no reason field here, so
+// the caller's Windows breakaway contract (stderr fatal before any
+// stdout JSON) is unchanged and no unknown error ever becomes a
+// kill trigger downstream.
+func daemonStartResultMap(outcome wsdashboard.Outcome, ep wsdashboard.Endpoint, candidateVersion string, err error) (map[string]any, string) {
+	return daemonStartResultMapDiagnostic(outcome, ep, candidateVersion, err, wsdashboard.ExtractCutoverDiagnostic(err))
+}
+
+func daemonStartResultMapDiagnostic(outcome wsdashboard.Outcome, ep wsdashboard.Endpoint, candidateVersion string, err error, diag wsdashboard.CutoverDiagnostic) (map[string]any, string) {
+	result := map[string]any{"outcome": outcome, "port": ep.Port, "pid": ep.PID, "version": ep.Version}
+	reason := ""
+	if err != nil {
+		result["error"] = err.Error()
+		reason = wsdashboard.CutoverReason(err)
+		if reason == "" {
+			reason = diag.Reason
+		}
+		if reason != "" {
+			result["outcome"] = wsdashboard.OutcomeUnavailable
+			result["port"] = 0
+			result["pid"] = 0
+			result["version"] = candidateVersion
+			result["reason"] = reason
+		}
+		if diag.SubReason != "" {
+			result["sub_reason"] = diag.SubReason
+		}
+		if len(diag.Survivors) > 0 {
+			result["survivors"] = diag.Survivors
+		}
+		if diag.QuarantinePath != "" {
+			result["quarantine_path"] = diag.QuarantinePath
+		}
+		if diag.Floor != "" {
+			result["floor"] = diag.Floor
+		}
+	} else if diag.QuarantinePath != "" {
+		result["quarantine_path"] = diag.QuarantinePath
+	}
+	return result, reason
+}
+
 func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboard.EnsureOptions) (wsdashboard.Outcome, error)) {
 	serveRequested := consumeDaemonServeEnvironment()
 	progressRequested := consumeDaemonStartProgressEnvironment()
@@ -656,25 +709,7 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		outcome = wsdashboard.OutcomeUnavailable
 	}
 	ep, _ := wsdashboard.ReadEndpoint(dir)
-	result := map[string]any{"outcome": outcome, "port": ep.Port, "pid": ep.PID, "version": ep.Version}
-	reason := ""
-	if err != nil {
-		result["error"] = err.Error()
-		reason = wsdashboard.CutoverReason(err)
-		if reason != "" {
-			// A classified cutover refusal must never report a stale
-			// predecessor identity read from the endpoint file: zero
-			// port/PID and the candidate version. Only the classified
-			// cutover classes normalize identity (below, on both the
-			// serving and nonserving paths); every other failure keeps
-			// the baseline result/fatal behavior.
-			result["outcome"] = wsdashboard.OutcomeUnavailable
-			result["port"] = 0
-			result["pid"] = 0
-			result["version"] = version
-			result["reason"] = reason
-		}
-	}
+	result, reason := daemonStartResultMap(outcome, ep, version, err)
 	if serving != nil && serving.hasOutput() {
 		// Only this duplicated pipe receives the outcome. Daemon writers
 		// already use the normal detached destinations.

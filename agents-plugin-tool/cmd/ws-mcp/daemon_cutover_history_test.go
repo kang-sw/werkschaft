@@ -17,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsproctree"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -278,6 +279,14 @@ func TestDaemonCutoverTenantHistorySettledForwardHistory(t *testing.T) {
 	}
 	for _, baseline := range tenantHistoryBaselines {
 		t.Run(baseline.name, func(t *testing.T) {
+			// The first 0.56 start below crosses the seeded 0.55
+			// floor, so StartDaemon's locked ladder censuses
+			// processes. In this .test binary that must be the
+			// synthetic empty backend (zero survivors over an
+			// empty table): never the guard's refusal, and never
+			// the real host process table.
+			restore := wsproctree.InstallCutoverBackend(emptyCutoverBackend{})
+			defer restore()
 			fixture := readTenantHistoryFixture(t, baseline)
 			sourceRoot := extractTenantHistory(t, baseline, fixture)
 			root, sourceRaw := projectSettledTenantHistory(t, baseline, fixture, sourceRoot)

@@ -63,6 +63,14 @@ func dashboardCommand(args []string) {
 func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	totalPhase := wsstate.BeginStartupPhase()
 	fail := func(err error) int {
+		// Preserve the actionable cutover classification in the
+		// detached successor's log: the typed diagnostic's
+		// reason/sub_reason/survivors/quarantine_path would
+		// otherwise be lost to the cause message text alone.
+		// The line is token-free by construction.
+		if line := formatCutoverDiagnosticForLog(wsdashboard.ExtractCutoverDiagnostic(err)); line != "" {
+			fmt.Fprintf(os.Stderr, "ws-mcp dashboard: %s\n", line)
+		}
 		if hooks.onFailure != nil {
 			fmt.Fprintf(os.Stderr, "ws-mcp dashboard: %v\n", err)
 			hooks.onFailure(err)
