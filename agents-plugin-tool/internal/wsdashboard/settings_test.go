@@ -187,7 +187,7 @@ func TestTierRoutingBundleAssetAssembly(t *testing.T) {
 		t.Fatal(err)
 	}
 	css := []string{"dashboard-settings-tiers.css", "dashboard-settings-tiers-graph.css", "dashboard-settings-tiers-bundle.css"}
-	script := []string{"dashboard-settings-combobox.js", "dashboard-settings-tiers-model.js", "dashboard-settings-tiers-bundle-ops.js", "dashboard-settings-tiers-graph.js", "dashboard-settings-tiers-bundle-matrix.js", "dashboard-settings-tiers-bundle-modal-controls.js", "dashboard-settings-tiers-bundle-modal-render.js", "dashboard-settings-tiers-bundle-modal.js", "dashboard-settings-tiers-tip.js", "dashboard-settings-tiers-drag.js", "dashboard-settings-tiers-inspector.js", "dashboard-settings-tiers.js"}
+	script := []string{"dashboard-settings-combobox.js", "dashboard-settings-tiers-model.js", "dashboard-settings-tiers-bundle-ops.js", "dashboard-settings-tiers-graph.js", "dashboard-settings-tiers-bundle-matrix.js", "dashboard-settings-tiers-bundle-modal-controls.js", "dashboard-settings-tiers-bundle-modal-render.js", "dashboard-settings-tiers-bundle-modal.js", "dashboard-settings-tiers-tip.js", "dashboard-settings-tiers-drag.js", "dashboard-settings-tiers-inspector.js", "dashboard-settings-tiers-state.js", "dashboard-settings-tiers-actions.js", "dashboard-settings-tiers.js"}
 	for _, assembly := range []struct {
 		name   string
 		source string

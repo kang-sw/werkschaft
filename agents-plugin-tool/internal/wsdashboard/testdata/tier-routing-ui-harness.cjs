@@ -855,6 +855,8 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
     'dashboard-settings-tiers-tip.js',
     'dashboard-settings-tiers-drag.js',
     'dashboard-settings-tiers-inspector.js',
+    'dashboard-settings-tiers-state.js',
+    'dashboard-settings-tiers-actions.js',
     'dashboard-settings-tiers.js'
   ]) {
     vm.runInContext(fs.readFileSync(path.join(assetsDir, name), 'utf8'), sandbox, { filename: name });
