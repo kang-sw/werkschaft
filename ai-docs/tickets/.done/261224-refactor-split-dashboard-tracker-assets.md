@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 03777f97c1b92099
 sage-review-completeness-reviewed: 03777f97c1b92099
+completed: 2026-12-24
 ---
 
 # Split Oversized Tracker Assets (`tracker-mount.js`, `tracker-picker.js`, `tracker-menu.js`)
@@ -129,3 +130,27 @@ Decompose the 3 tracker assets verbatim into 9 ordered fragments inside `tracker
 5. `npm run --prefix agents-plugin-tool/frontend test:node`
 6. Optional browser lane when Playwright env is set: `(cd agents-plugin-tool && go test -tags browser -count=1 -run 'TestDrawersUseFixedMaximum|TestTrackerScrollSchedulerVM|TestTrackerScrollSchedulerBrowser|TestTrackerPickerPressKeepsFocus' ./internal/wsdashboard)`
 7. Confirm `git diff -- agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv` is empty and `.gitattributes:41-42` is removed.
+
+### Result (0eca324bd6a6) - 2026-12-24
+
+- **What landed (`0eca324bd6a6`):**
+  - Verbatim 9-fragment classic-JS split inside the shared `tracker.js` IIFE (`219,893 B` total; zero standalone IIFE wrappers, zero whitespace/code/comment changes, every fragment strictly `< 35,840 B`):
+    - `tracker-mount.js` (`30,365 B`, `L1–404`; preserves `installTrackerLeases` at `L137` and filename for `jank_sourcemap_test.go:183`), `tracker-mount-listeners.js` (`20,576 B`, `L405–711`), `tracker-mount-org.js` (`27,114 B`, `L712–1299`; final entry in `trackerScriptFiles`, ends with `})();`).
+    - `tracker-picker.js` (`27,395 B`, `L1–567`), `tracker-picker-shell.js` (`25,348 B`, `L568–1082`; retains `L568–569` `pmFilter` docblock), `tracker-picker-render.js` (`25,042 B`, `L1083–1539`).
+    - `tracker-menu.js` (`25,985 B`, `L1–351`), `tracker-menu-assign.js` (`21,193 B`, `L352–694`; retains `L352–364` docblock), `tracker-menu-range.js` (`16,875 B`, `L695–972`).
+  - Updated `trackerScriptFiles` in `agents-plugin-tool/internal/wsdashboard/pages.go` (`L391–403`) and the matching `"tracker.js"` entry in `agents-plugin-tool/internal/wsdashboard/asset_source_test.go` (`L49`).
+  - Added `"tracker-mount.js"`, `"tracker-picker.js"`, and `"tracker-menu.js"` entries to `fragments` in `agents-plugin-tool/internal/wsdashboard/testdata/asset-source.cjs` (`L34`) and switched `agents-plugin-tool/internal/wsdashboard/testdata/tkdrawer-overlay.test.cjs` (`L11`) from raw `fs.readFileSync` to `readAssetSource('wsdashboard', 'tracker-mount.js')`.
+  - Synced `var files` in `ai-docs/ref/tracker-mockup/index.html` (`L88`) to match `trackerScriptFiles` so the reference mockup stays loadable (following prior tracker split `f148323601`).
+  - Removed `.gitattributes:41-42` (`# Owner (2101)=b` comment and `tracker-picker.js ws-size-guard=1900`, superseding `104d99a540db` and `b1455f82baa2`).
+  - Preserved `agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv:223` and `agents-plugin-tool/internal/wsdashboard/jank_sourcemap_test.go:183` untouched.
+- **Verification:**
+  - `wc -c` across all 9 fragments: `30365` / `20576` / `27114` / `27395` / `25348` / `25042` / `25985` / `21193` / `16875` (`219893` total; all strictly `< 35,840 B`).
+  - `cmp` of each 3-fragment concatenation against `7083498d020e`: PASS (`tracker-mount.js`, `tracker-picker.js`, `tracker-menu.js` byte-for-byte identical).
+  - `(cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -count=1 -v -run 'TestDashboardAssetSourceAssembly|TestFrameScriptSourceMapSubFiles|TestTrackerMockupI18nIsCurrent' ./internal/wsdashboard)`: PASS.
+  - `(cd agents-plugin-tool/internal/wsdashboard && node --test tracker_org_entity.test.js tracker_picker.test.js testdata/tracker-scroll.test.cjs testdata/tkdrawer-overlay.test.cjs testdata/confirmation.test.cjs)`: PASS (`55/55`, `0 fail`, `0 skipped`).
+  - `npm run --prefix agents-plugin-tool/frontend contract`: PASS (`ok github.com/kang-sw/devenv/internal/frontendcontract 6.060s`, 0 warnings).
+  - `npm run --prefix agents-plugin-tool/frontend test:node`: PASS (`176` wsdashboard suites: `2500/2503` pass, `0 fail`, `3 skipped`; `5` wswhiteboard suites: `57/57` pass; `1` filtered wswhiteboard suite: `1/1` pass).
+  - Targeted `-tags browser` lane (`TestDrawersUseFixedMaximum|TestTrackerScrollSchedulerVM|TestTrackerScrollSchedulerBrowser|TestTrackerPickerPressKeepsFocus` with local Playwright env): PASS (`4/4` incl. `13/13` VM + Playwright browser).
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: exit 0.
+  - Protected files diff (`allowlist.tsv`, `jank_sourcemap_test.go`): empty; `.gitattributes` diff removes only `L41–42`.
+- **Review:** Full 4-lens uncapped `:large` read-only review over `7083498d020e4a0bb64c30524e9345a8a252d653..0eca324bd6a607ef710c6cc1199c83db321d111e` (`correctness`, `fit`, `test`, `performance`) unanimously returned `clean` with authenticated receipts recorded and zero escalations.
