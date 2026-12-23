@@ -122,6 +122,11 @@ func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (client *Clien
 		}
 		return nil, refusal("authentication", "invalid authentication reply")
 	}
+	// Disarm the cancellation callback before clearing the deadline, so it
+	// cannot race a successful return by reapplying an immediate deadline.
+	if !stopCancel() && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
