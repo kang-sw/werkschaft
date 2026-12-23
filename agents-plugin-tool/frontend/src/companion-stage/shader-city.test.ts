@@ -9,6 +9,7 @@ import {
 import {
   CITY_BASE_FRAG, CITY_BLDG_FRAG, CITY_BLDG_VERT, CITY_DOME_FRAG, CITY_DOME_VERT, CITY_LIGHT_FRAG, CITY_LIGHT_VERT, cityPrecipView,
 } from "./shader-city.ts";
+import { focalLength, frameHeight } from "./window-geometry.ts";
 import type { Frame } from "./renderer.ts";
 
 const shaders = { CITY_BASE_FRAG, CITY_BLDG_FRAG, CITY_BLDG_VERT, CITY_DOME_FRAG, CITY_DOME_VERT, CITY_LIGHT_FRAG, CITY_LIGHT_VERT };
@@ -133,7 +134,30 @@ test("the layout is deterministic, finite and bounded", () => {
     assert.ok(b.w > 0 && b.d > 0 && b.h > 0);
     assert.ok(2 * b.chamfer < Math.min(b.w, b.d), "corner cuts never meet");
     assert.ok(Math.abs(b.slant) < b.h, "a raked crown stays above its own base");
-    assert.ok(b.z > 0 && Math.hypot(b.x, b.z) < CITY_CAMERA.far);
+    assert.ok(Math.hypot(b.x, b.z) < CITY_CAMERA.far);
+  }
+});
+
+test("a tall pinned rail sees blocks and traffic through the bottom of the frame", () => {
+  // Intersect the lowest cityRay with the ground at both ends of the scroll.
+  const tall = 1150 / frameHeight(240, 1150, true);
+  for (const elevation of [0, 1]) {
+    const eye = CITY_CAMERA.eye + elevation * CITY_CAMERA.climb;
+    const pitch = (CITY_CAMERA.gaze + elevation * CITY_CAMERA.lift) * tall / focalLength;
+    const down = 0.5 * tall / focalLength;
+    const bottom = eye * (1 - pitch * down) / (pitch + down);
+    assert.ok(bottom < 0, "this view reaches behind the eye");
+    // Include both sides of the junction with the original downtown. Allow
+    // a cross street with pavements and setbacks between the footprints.
+    const lots = onGround.filter(b => Math.abs(b.x) < 6);
+    for (let z = bottom; z < CITY_ROWS[0]![0]; z += 1) {
+      assert.ok(lots.some(b => Math.abs(b.z - z) <= b.d / 2 + 2.5), `no long gap near z=${z}`);
+    }
+    const lights = new Set<number>();
+    for (let i = 0; i < city.lightN; i++) {
+      if (city.lPos[4 * i + 2]! <= bottom) lights.add(city.lVar[4 * i]!);
+    }
+    assert.ok(lights.has(1) && lights.has(2), "both directions of traffic extend below the eye");
   }
 });
 

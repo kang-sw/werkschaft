@@ -6833,6 +6833,14 @@ var CITY_ROWS = [
   [97.2, 107],
   [108.8, 119.6]
 ];
+var foregroundRows = 6;
+var blockPitch = 9;
+var firstStreet = CITY_ROWS[0][0] - 1;
+var approach = Array.from({ length: foregroundRows }, (_, i) => firstStreet - i * blockPitch);
+var CITY_STREETS = [
+  ...CITY_ROWS.slice(0, -1).map(([, end], i) => (end + CITY_ROWS[i + 1][0]) / 2),
+  ...approach
+];
 function generateCityLayout() {
   const rnd = mulberry323(2612231);
   const parts = [], volumes = [];
@@ -6966,6 +6974,32 @@ function generateCityLayout() {
     [-33, 100, 3.6, 25.5, S.glass],
     [41, 98, 3.8, 28.5, S.glass]
   ]) tower(x, z, 0.12 + (rnd() - 0.5) * 0.3, { w, d: w * (0.9 + 0.3 * rnd()), h, style, slant: rnd() < 0.4 ? 0.9 : 0, mast: rnd() < 0.35 ? 2.4 : 0 }, 0);
+  for (const [row, street] of approach.entries()) {
+    const b = street - blockPitch / 2, yaw = Math.atan(CITY_AVENUE.lean);
+    for (const side of [-1, 1]) {
+      const width = side < 0 ? 8 : 16;
+      const edge = CITY_AVENUE.half + 0.12;
+      const [x, z] = toWorld(side * (edge + width / 2), b);
+      owner++;
+      part(x, 0, z, width, 0.09, blockPitch - 2, yaw, S.pavement, rnd(), 0.42);
+      for (let lot = 0; lot < width / 4; lot++) {
+        const split = (lot + row) % 3 === 1;
+        const across = side * (edge + 2 + lot * 4);
+        for (const offset of split ? [-1.65, 1.65] : [0]) {
+          const [tx, tz] = toWorld(across, b + offset + (rnd() - 0.5) * 0.28);
+          const style = rnd() < 0.35 ? S.retail : rnd() < 0.5 ? S.glass : S.ribbon;
+          tower(tx, tz, yaw, {
+            w: 2.7 + 0.65 * rnd(),
+            d: split ? 2.7 : 4.6 + 1.4 * rnd(),
+            h: 1.6 + 5.4 * rnd(),
+            style,
+            chamfer: 0.13 + 0.35 * rnd(),
+            steps: rnd() < 0.45 ? [[0.75, 0.58]] : []
+          }, 1);
+        }
+      }
+    }
+  }
   return { parts, volumes, vents, beacons, owner };
 }
 var SUN_HEADINGS = [[-0.744, 0.669], [-0.375, 0.927]];
@@ -7012,12 +7046,13 @@ function generateCityInstances() {
     lVar.push(...v);
   };
   for (const b of beacons) light(b, 0, 0, rnd(), rnd());
-  for (let i = 0; i < 132; i++) {
+  const start = firstStreet - foregroundRows * blockPitch, run = 121 - start;
+  for (let i = 0; i < Math.ceil(run * 1.12); i++) {
     const away = i % 2, lane = (away ? 1 : -1) * (0.38 + 0.52 * (i % 3) + 0.08 * (rnd() - 0.5));
-    light([lane, 0.1, 3, 0.085 + 0.03 * rnd()], away ? 2 : 1, 1.1 + 1.1 * rnd(), rnd(), 118);
+    light([lane, 0.1, start, 0.085 + 0.03 * rnd()], away ? 2 : 1, 1.1 + 1.1 * rnd(), rnd(), run);
   }
-  CITY_ROWS.slice(0, -1).forEach(([, b1], row) => {
-    const street = (b1 + CITY_ROWS[row + 1][0]) / 2, span = 40 + row * 14, cars = Math.round(9 + 4 * rnd());
+  CITY_STREETS.forEach((street, row) => {
+    const span = street <= firstStreet ? 32 : 40 + row * 14, cars = Math.round(9 + 4 * rnd());
     for (let i = 0; i < cars; i++) {
       const away = i % 2;
       light([street + (away ? 0.36 : -0.36), 0.1, -span / 2, 0.08 + 0.02 * rnd()], away ? 4 : 3, 0.8 + 0.9 * rnd(), rnd(), span);
@@ -7131,7 +7166,7 @@ vec3 citySky(vec3 rd, vec3 haze){
 }
 float crossStreet(float b){
   float d = 1e3;
-${CITY_ROWS.slice(0, -1).map(([, end], i) => `  d = min(d, abs(b - ${float(+((end + CITY_ROWS[i + 1][0]) / 2).toFixed(2))}));`).join("\n")}
+${CITY_STREETS.map((b) => `  d = min(d, abs(b - ${float(+b.toFixed(2))}));`).join("\n")}
   return d;
 }
 void main(){
@@ -7201,6 +7236,13 @@ void main(){
       float pool = vn(vec2(b * 0.55, 4.0 + 0.3 * a));
       float spill = inAvenue * (0.10 + 0.26 * pool) + 0.44 * kerb + 0.40 * exp(-1.1 * cross) * (0.3 + 1.1 * vn(vec2(a * 0.5, 7.0)));
       col += LAMP * spill * lamps * lamps * (0.08 + 0.24 * lamps) * (0.65 + 0.7 * grime + 0.8 * bank);
+      // Pools from paired street lights bring the markings out below the eye.
+      float near = ss(33.0, 10.0, b) * lamps * lamps;
+      col += near * vec3(0.12, 0.14, 0.15) * (0.14 + 0.45 * paint + 0.52 * zebra) * (0.55 + pool);
+      float along = mod(b + 0.8 * sign(a) + 1.5, 3.0) - 1.5;
+      vec2 toLamp = vec2(way - ${float(CITY_AVENUE.half - 0.05)}, along);
+      float radius = dot(toLamp, toLamp);
+      col += near * LAMP * ss(0.78, 1.12, cross) * (0.10 / (0.13 + radius * 5.0) + 1.3 * exp(-240.0 * radius));
       // Wet asphalt mirrors the strip of sky and smears every lamp towards the eye.
       float sheen = wet * (0.30 + 0.70 * ss(0.25, 0.75, grime));
       col = mix(col, haze * 0.80, sheen * (0.14 + 0.6 * pow(1.0 + rd.y, 3.0)));
@@ -7391,7 +7433,11 @@ vec3 roofColour(vec3 rd, float dist, float sun, float open){
   vec2 p = vFace.zw;
   float px = dist / (F * uWin.y * uDpr) / max(-rd.y, 0.12);
   // Tar, gravel and grimy coping scatter a high sun rather than glare like a clean slab.
-  vec3 direct = cityKey() * uKeyDir.y * sun * 0.70, light = ambient * open + direct;
+  vec3 direct = cityKey() * uKeyDir.y * sun * 0.70;
+  // Nearer roofs pick up the cool sky and the amber light of neighbouring windows.
+  float near = ss(36.0, 12.0, vWorld.z) * uMisc.y;
+  vec3 skyFill = ambient * open + near * vec3(0.082, 0.185, 0.215);
+  vec3 light = skyFill + direct;
   float wet = uWeatherEnv.x * (1.0 - uWeatherEnv.y);
   if (style > 5.5 && style < 7.5) {
     // Coolers: a dark fan behind a pale shroud.
@@ -7470,7 +7516,7 @@ vec3 roofColour(vec3 rd, float dist, float sun, float open){
   vec2 nook = max(vBox.xy - abs(deck) - RIM, 0.0);
   float hold = blown + 0.30 * exp(-1.9 * (nook.x + nook.y)) + 0.20 * exp(-3.2 * max(inner - RIM, 0.0)) + 0.16 * (1.0 - crease) + 0.16 * (fine - 0.5) - swept;
   float lie = lying(hold - 0.04, px) * (style > 3.5 && style < 4.5 ? 0.14 : 1.0);
-  vec3 floorCol = mix(stageSurface(base, 0.0), snowTone(blown), lie) * (ambient * open * mix(0.50, 1.0, crease) + direct * (1.0 - 0.9 * shaded));
+  vec3 floorCol = mix(stageSurface(base, 0.0), snowTone(blown), lie) * (skyFill * mix(0.50, 1.0, crease) + direct * (1.0 - 0.9 * shaded));
   floorCol = mix(floorCol, air * 0.75, ponding * (0.25 + 0.6 * pow(1.0 + rd.y, 2.0)));
   if (style > 3.5 && style < 4.5) {
     // The plant room is open to the sky: a louvred deck with a row of large extract fans along it.
@@ -7487,9 +7533,14 @@ vec3 roofColour(vec3 rd, float dist, float sun, float open){
     floorCol = mix(floorCol, vec3(0.035, 0.042, 0.045) * light, 0.85 * stripe(g.x, px / 0.62, 0.24) * stripe(g.y, px / 0.40, 0.16) * grid);
     floorCol = mix(floorCol, air * 0.22 + vec3(1.0, 0.62, 0.28) * lamps * lamps * 1.1, light2 * 0.9);
   }
+  // Recessed service lights cast a short wash across the gravel.
+  vec2 fixture = abs(deck) - vec2(vBox.x - 0.29, vBox.y * 0.55);
+  float pool = dot(fixture, fixture);
+  floorCol += near * mix(vec3(1.0, 0.53, 0.20), vec3(0.34, 0.75, 0.85), step(0.57, fract(seed * 17.3)))
+    * step(0.44, fract(seed * 11.6)) * (0.15 * exp(-6.0 * pool) + 0.62 * exp(-185.0 * pool));
   // Wind scours the coping: it stays dark, with a broken line of snow where a drift runs over it.
   vec3 cap = mix(stageSurface(mix(vWall.rgb, vec3(0.170, 0.196, 0.200), 0.76), 0.0), snowTone(blown), 0.62 * lying(blown - 0.06, px)) * light;
-  vec3 liner = stageSurface(vWall.rgb * 0.7 + 0.06, 0.0) * (ambient * open * 0.75 + cityKey() * sun * 0.18);
+  vec3 liner = stageSurface(vWall.rgb * 0.7 + 0.06, 0.0) * (skyFill * 0.75 + cityKey() * sun * 0.18);
   vec3 col = mix(floorCol, liner, face);
   // A few towers wash their parapet with light.
   col += vec3(1.0, 0.58, 0.24) * step(0.70, fract(seed * 47.3)) * lamps * lamps * 0.42 * exp(-4.5 * max(inner - RIM, 0.0)) * (1.0 - rim);

@@ -1,7 +1,7 @@
 import { TERRESTRIAL_SKY_HEADER, TERRESTRIAL_SKY_HELPERS, STAGE_WEATHER_UNIFORMS, STAGE_WEATHER_HELPERS } from "./sky-adapter.ts";
 import { GL3_COMMON_HEADER, GL3_FRAG_HELPERS } from "./shader-common.ts";
 import { focalLength, horizon } from "./window-geometry.ts";
-import { CITY_AVENUE, CITY_CAMERA, CITY_DOME, CITY_ROWS, CITY_SHORE } from "./geometry-city.ts";
+import { CITY_AVENUE, CITY_CAMERA, CITY_DOME, CITY_SHORE, CITY_STREETS } from "./geometry-city.ts";
 import type { Frame } from "./renderer.ts";
 
 const float = (n: number) => Number.isInteger(n) ? `${n}.0` : String(n);
@@ -109,7 +109,7 @@ vec3 citySky(vec3 rd, vec3 haze){
 }
 float crossStreet(float b){
   float d = 1e3;
-${CITY_ROWS.slice(0, -1).map(([, end], i) => `  d = min(d, abs(b - ${float(+((end + CITY_ROWS[i + 1]![0]) / 2).toFixed(2))}));`).join("\n")}
+${CITY_STREETS.map(b => `  d = min(d, abs(b - ${float(+b.toFixed(2))}));`).join("\n")}
   return d;
 }
 void main(){
@@ -179,6 +179,13 @@ void main(){
       float pool = vn(vec2(b * 0.55, 4.0 + 0.3 * a));
       float spill = inAvenue * (0.10 + 0.26 * pool) + 0.44 * kerb + 0.40 * exp(-1.1 * cross) * (0.3 + 1.1 * vn(vec2(a * 0.5, 7.0)));
       col += LAMP * spill * lamps * lamps * (0.08 + 0.24 * lamps) * (0.65 + 0.7 * grime + 0.8 * bank);
+      // Pools from paired street lights bring the markings out below the eye.
+      float near = ss(33.0, 10.0, b) * lamps * lamps;
+      col += near * vec3(0.12, 0.14, 0.15) * (0.14 + 0.45 * paint + 0.52 * zebra) * (0.55 + pool);
+      float along = mod(b + 0.8 * sign(a) + 1.5, 3.0) - 1.5;
+      vec2 toLamp = vec2(way - ${float(CITY_AVENUE.half - 0.05)}, along);
+      float radius = dot(toLamp, toLamp);
+      col += near * LAMP * ss(0.78, 1.12, cross) * (0.10 / (0.13 + radius * 5.0) + 1.3 * exp(-240.0 * radius));
       // Wet asphalt mirrors the strip of sky and smears every lamp towards the eye.
       float sheen = wet * (0.30 + 0.70 * ss(0.25, 0.75, grime));
       col = mix(col, haze * 0.80, sheen * (0.14 + 0.6 * pow(1.0 + rd.y, 3.0)));
@@ -371,7 +378,11 @@ vec3 roofColour(vec3 rd, float dist, float sun, float open){
   vec2 p = vFace.zw;
   float px = dist / (F * uWin.y * uDpr) / max(-rd.y, 0.12);
   // Tar, gravel and grimy coping scatter a high sun rather than glare like a clean slab.
-  vec3 direct = cityKey() * uKeyDir.y * sun * 0.70, light = ambient * open + direct;
+  vec3 direct = cityKey() * uKeyDir.y * sun * 0.70;
+  // Nearer roofs pick up the cool sky and the amber light of neighbouring windows.
+  float near = ss(36.0, 12.0, vWorld.z) * uMisc.y;
+  vec3 skyFill = ambient * open + near * vec3(0.082, 0.185, 0.215);
+  vec3 light = skyFill + direct;
   float wet = uWeatherEnv.x * (1.0 - uWeatherEnv.y);
   if (style > 5.5 && style < 7.5) {
     // Coolers: a dark fan behind a pale shroud.
@@ -450,7 +461,7 @@ vec3 roofColour(vec3 rd, float dist, float sun, float open){
   vec2 nook = max(vBox.xy - abs(deck) - RIM, 0.0);
   float hold = blown + 0.30 * exp(-1.9 * (nook.x + nook.y)) + 0.20 * exp(-3.2 * max(inner - RIM, 0.0)) + 0.16 * (1.0 - crease) + 0.16 * (fine - 0.5) - swept;
   float lie = lying(hold - 0.04, px) * (style > 3.5 && style < 4.5 ? 0.14 : 1.0);
-  vec3 floorCol = mix(stageSurface(base, 0.0), snowTone(blown), lie) * (ambient * open * mix(0.50, 1.0, crease) + direct * (1.0 - 0.9 * shaded));
+  vec3 floorCol = mix(stageSurface(base, 0.0), snowTone(blown), lie) * (skyFill * mix(0.50, 1.0, crease) + direct * (1.0 - 0.9 * shaded));
   floorCol = mix(floorCol, air * 0.75, ponding * (0.25 + 0.6 * pow(1.0 + rd.y, 2.0)));
   if (style > 3.5 && style < 4.5) {
     // The plant room is open to the sky: a louvred deck with a row of large extract fans along it.
@@ -467,9 +478,14 @@ vec3 roofColour(vec3 rd, float dist, float sun, float open){
     floorCol = mix(floorCol, vec3(0.035, 0.042, 0.045) * light, 0.85 * stripe(g.x, px / 0.62, 0.24) * stripe(g.y, px / 0.40, 0.16) * grid);
     floorCol = mix(floorCol, air * 0.22 + vec3(1.0, 0.62, 0.28) * lamps * lamps * 1.1, light2 * 0.9);
   }
+  // Recessed service lights cast a short wash across the gravel.
+  vec2 fixture = abs(deck) - vec2(vBox.x - 0.29, vBox.y * 0.55);
+  float pool = dot(fixture, fixture);
+  floorCol += near * mix(vec3(1.0, 0.53, 0.20), vec3(0.34, 0.75, 0.85), step(0.57, fract(seed * 17.3)))
+    * step(0.44, fract(seed * 11.6)) * (0.15 * exp(-6.0 * pool) + 0.62 * exp(-185.0 * pool));
   // Wind scours the coping: it stays dark, with a broken line of snow where a drift runs over it.
   vec3 cap = mix(stageSurface(mix(vWall.rgb, vec3(0.170, 0.196, 0.200), 0.76), 0.0), snowTone(blown), 0.62 * lying(blown - 0.06, px)) * light;
-  vec3 liner = stageSurface(vWall.rgb * 0.7 + 0.06, 0.0) * (ambient * open * 0.75 + cityKey() * sun * 0.18);
+  vec3 liner = stageSurface(vWall.rgb * 0.7 + 0.06, 0.0) * (skyFill * 0.75 + cityKey() * sun * 0.18);
   vec3 col = mix(floorCol, liner, face);
   // A few towers wash their parapet with light.
   col += vec3(1.0, 0.58, 0.24) * step(0.70, fract(seed * 47.3)) * lamps * lamps * 0.42 * exp(-4.5 * max(inner - RIM, 0.0)) * (1.0 - rim);

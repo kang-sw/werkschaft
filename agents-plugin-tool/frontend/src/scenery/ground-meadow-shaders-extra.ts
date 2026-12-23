@@ -272,32 +272,35 @@ void main() {
   vec3 toP = p - uCamPos;
   float dist = length(toP);
   vec3 ray = toP / dist;
-  float pixel = length(fwidth(p.xz)), soft = 0.0004 + 0.9 * fwidth(ray.y);
-  float winter = uWeatherEnv.y;
+  float pixel = length(fwidth(p.xz));
   float rainInt = uWeatherEnv.z;
   float lightning = uWeatherEnv.w;
   float night = uAtmosphereExt.z;
   float t = uWindVec.w;
-  vec2 drift = uWindVec.xy * t;
 
-  // Cat's paws roughen drifting lanes and leave glassy water between them.
-  // Every scale of ripple retires before it shrinks below a pixel.
-  float lane = smoothstep(0.38, 0.78, mVnoise(p.xz * vec2(0.007, 0.019) - drift * 0.0035));
-  float breeze = (0.45 + 0.055 * uWindVec.z) * (0.40 + 0.95 * lane) + 0.5 * rainInt;
-  float swellFit = 1.0 - smoothstep(0.28, 0.85, 0.62 * pixel), chopFit = 1.0 - smoothstep(0.28, 0.85, 2.35 * pixel);
-  vec3 swell = vec3(0.5, 0.0, 0.0), chop = swell;
-  if (swellFit > 0.0) swell = mix(swell, mNoiseD(p.xz * vec2(0.30, 0.62) - drift * 0.036), swellFit);
-  if (chopFit > 0.0) chop = mix(chop, mNoiseD(p.xz * vec2(1.10, 2.35) + vec2(0.23, 0.31) * t - drift * 0.10), chopFit);
-  // Beyond them, wavelets merge into streaks. Rows follow the root of the
-  // view's depression, so they thin towards the horizon but span a few pixels.
-  float dip = sqrt(-ray.y / length(ray.xz));
-  vec2 lanes = vec2(1.7 * ray.x / dip + 0.03 * t, 74.0 * dip + 0.07 * t);
-  float streak = mVnoise(lanes) * 0.6 + mVnoise(lanes * vec2(2.7, 1.7) + vec2(0.35 * lanes.y, 7.3)) * 0.4 - 0.5;
-  vec2 grad = swell.yz * 0.0060 + chop.yz * 0.0046;
-  grad.y += streak * mix(0.0058, 0.0040, chopFit);
-  grad *= breeze;
-  // Wavelets below a pixel spread the reflection instead of displacing it.
-  soft += 0.0011 + 0.0021 * breeze * (1.0 - 0.6 * chopFit);
+  // Wave trains in perspective about the fixed gallery eye. Along the line
+  // of sight the spacing contracts faster than it does across the water.
+  vec2 view = ray.xy / max(-ray.z, 0.12);
+  float dip = sqrt(-view.y);
+  vec2 q = vec2(view.x / (0.52 + dip), dip);
+  float lane = mVnoise(q * vec2(2.7, 12.0) - uWindVec.xy * (0.006 * t));
+  float breeze = (0.54 + 0.04 * min(uWindVec.z, 16.0)) * (0.50 + 0.95 * lane) + 0.25 * rainInt;
+
+  // Bend each shorter train around the last. Let unresolved slopes spread
+  // the skyline instead of displacing it a different way at every pixel.
+  float width = fwidth(dip);
+  float swell = mVnoise(q * vec2(15.0, 112.0) + vec2(0.08, -0.35) * t) - 0.5;
+  vec2 wave = vec2(q.x, q.y + swell * 0.003);
+  float chop = mVnoise(wave * vec2(57.0, 365.0) + vec2(0.17, 0.85) * t) - 0.5;
+  float fine = mVnoise(wave * vec2(109.0, 728.0) + vec2(-0.26, 1.30) * t + vec2(0.3, 0.001) * chop) - 0.5;
+  float resolved = 1.0 - smoothstep(0.46, 1.22, width * 728.0);
+  fine *= resolved;
+  chop *= 1.0 - smoothstep(0.44, 1.18, width * 365.0);
+  swell *= 1.0 - smoothstep(0.45, 1.15, width * 112.0);
+  float ripple = 0.40 * swell + 0.82 * chop + 0.80 * fine;
+  float rough = breeze * smoothstep(0.00, 0.24, dip);
+  vec2 grad = vec2(0.012 * (chop - swell), 0.030 * ripple) * rough;
+  float soft = 0.004 + fwidth(ray.y) + breeze * (0.017 - 0.008 * resolved);
   if (rainInt > 0.01) {
     float rings = 1.0 - smoothstep(0.08, 0.30, pixel);
     if (rings > 0.0) grad += rainRipple(p.xz * 2.7, t) * (0.075 * rainInt * rings);
@@ -306,10 +309,10 @@ void main() {
   vec3 R = reflect(ray, n);
   R.y = max(R.y, 0.0015);
   float cosine = max(-dot(n, ray), 0.0);
-  // Glacial water lies darker and glossier than a plain surface would.
-  float gloss = (1.0 - cosine) * (1.0 - cosine);
-  float F = 0.02 + 0.93 * gloss * gloss;
-  F *= 1.0 - 0.13 * lane;
+  // The shallow shelf shows through as the view steepens.
+  float gloss = 1.0 - cosine;
+  float F = 0.04 + 0.91 * gloss * gloss * gloss;
+  F *= 1.0 - 0.10 * lane;
 
   // The baked panorama gives the slope, its altitude band and its range.
   float flatR = length(R.xz);
@@ -339,6 +342,9 @@ void main() {
     rock *= mix(vec3(1.0), vec3(0.55, 0.75, 1.06), night);
     float crag = smoothstep(120.0, 330.0, far.y);
     rock = slopeAir(rock, far, uCamPos, range, max(0.05 + 0.40 * crag, 0.50 * wood));
+    // Carry the vertical texture of the pines into the still water at the bank.
+    float trees = mVnoise(vec2(column * 2080.0 + ripple * 3.0, slope * 87.0));
+    rock *= 1.0 + (trees - 0.5) * 0.28 * wood * (1.0 - smoothstep(0.01, 0.085, slope));
     refl = mix(refl, rock, cover);
   }
   refl *= mix(vec3(0.40, 0.75, 0.96), mix(vec3(0.70, 0.82, 0.95), vec3(0.98, 0.88, 0.98), lowSun), max(lowSun, uAtmosphereExt.y));
@@ -350,7 +356,10 @@ void main() {
   float rs = max(dot(R, key), 0.0);
   float alignment = dot(R.xz, key.xz) * inversesqrt(max(1e-6, flatR * flatR * dot(key.xz, key.xz)));
   float path = exp(-145.0 * max(0.0, 1.0 - alignment));
-  float glints = smoothstep(0.52, 0.86, 0.5 * (chop.x + streak + 0.5)) / (1.0 + 0.10 * pixel);
+  // Fine ridges catch the sky even away from the direct sun.
+  float glints = smoothstep(0.23, 0.63, ripple) * rough;
+  refl *= 1.0 + 0.74 * rough * ripple;
+  refl += uAmbientColor * vec3(0.18, 0.32, 0.39) * (0.46 * glints + 0.055 * rough);
   float low = 1.0 - smoothstep(0.16, 0.48, key.y);
   vec3 sparkle = uSunColor * (sh * (1.0 - 0.88 * uAtmosphereExt.y)
        * (pow(rs, 680.0) * (0.18 + glints) + path * (0.05 + glints) * (0.24 * low + 0.34 * night)));

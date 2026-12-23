@@ -136,6 +136,17 @@ export const CITY_ROWS: [number, number][] = [
   [4.0, 12.6], [14.6, 24.8], [26.6, 36.6], [38.6, 48.6], [50.2, 60.6], [62.4, 72.0], [74.2, 84.0], [85.8, 95.2], [97.2, 107.0], [108.8, 119.6],
 ];
 
+// Tall pinned rails look down past the point directly below the camera.
+// Build these short blocks last to preserve the seeded downtown skyline.
+const foregroundRows = 6;
+const blockPitch = 9;
+const firstStreet = CITY_ROWS[0]![0] - 1;
+const approach = Array.from({ length: foregroundRows }, (_, i) => firstStreet - i * blockPitch);
+export const CITY_STREETS = [
+  ...CITY_ROWS.slice(0, -1).map(([, end], i) => (end + CITY_ROWS[i + 1]![0]) / 2),
+  ...approach,
+];
+
 export function generateCityLayout() {
   const rnd = mulberry32(2612231);
   const parts: Part[] = [], volumes: Volume[] = [];
@@ -275,6 +286,31 @@ export function generateCityLayout() {
     [-33.0, 100, 3.6, 25.5, S.glass], [41.0, 98, 3.8, 28.5, S.glass],
   ] as const) tower(x, z, 0.12 + (rnd() - 0.5) * 0.3, { w, d: w * (0.9 + 0.3 * rnd()), h, style, slant: rnd() < 0.4 ? 0.9 : 0, mast: rnd() < 0.35 ? 2.4 : 0 }, 0);
 
+  // Only a few rooftops across are visible under the eye. Small plots and
+  // stepped retail blocks leave alleys for light between the taller offices.
+  for (const [row, street] of approach.entries()) {
+    const b = street - blockPitch / 2, yaw = Math.atan(CITY_AVENUE.lean);
+    for (const side of [-1, 1]) {
+      const width = side < 0 ? 8 : 16;
+      const edge = CITY_AVENUE.half + 0.12;
+      const [x, z] = toWorld(side * (edge + width / 2), b);
+      owner++;
+      part(x, 0, z, width, 0.09, blockPitch - 2, yaw, S.pavement, rnd(), 0.42);
+      for (let lot = 0; lot < width / 4; lot++) {
+        const split = (lot + row) % 3 === 1;
+        const across = side * (edge + 2 + lot * 4);
+        for (const offset of split ? [-1.65, 1.65] : [0]) {
+          const [tx, tz] = toWorld(across, b + offset + (rnd() - 0.5) * 0.28);
+          const style = rnd() < 0.35 ? S.retail : rnd() < 0.5 ? S.glass : S.ribbon;
+          tower(tx, tz, yaw, {
+            w: 2.7 + 0.65 * rnd(), d: split ? 2.7 : 4.6 + 1.4 * rnd(), h: 1.6 + 5.4 * rnd(), style,
+            chamfer: 0.13 + 0.35 * rnd(), steps: rnd() < 0.45 ? [[0.75, 0.58]] : [],
+          }, 1);
+        }
+      }
+    }
+  }
+
   return { parts, volumes, vents, beacons, owner };
 }
 
@@ -323,12 +359,13 @@ export function generateCityInstances() {
   const light = (pos: number[], ...v: number[]) => { lPos.push(...pos); lVar.push(...v); };
   for (const b of beacons) light(b, 0, 0, rnd(), rnd());
   // Traffic: x = lane offset, z = street start. Oncoming white on the left, departing red on the right.
-  for (let i = 0; i < 132; i++) {
+  const start = firstStreet - foregroundRows * blockPitch, run = 121 - start;
+  for (let i = 0; i < Math.ceil(run * 1.12); i++) {
     const away = i % 2, lane = (away ? 1 : -1) * (0.38 + 0.52 * (i % 3) + 0.08 * (rnd() - 0.5));
-    light([lane, 0.10, 3, 0.085 + 0.03 * rnd()], away ? 2 : 1, 1.1 + 1.1 * rnd(), rnd(), 118);
+    light([lane, 0.10, start, 0.085 + 0.03 * rnd()], away ? 2 : 1, 1.1 + 1.1 * rnd(), rnd(), run);
   }
-  CITY_ROWS.slice(0, -1).forEach(([, b1], row) => {
-    const street = (b1 + CITY_ROWS[row + 1]![0]) / 2, span = 40 + row * 14, cars = Math.round(9 + 4 * rnd());
+  CITY_STREETS.forEach((street, row) => {
+    const span = street <= firstStreet ? 32 : 40 + row * 14, cars = Math.round(9 + 4 * rnd());
     for (let i = 0; i < cars; i++) {
       const away = i % 2;
       light([street + (away ? 0.36 : -0.36), 0.10, -span / 2, 0.08 + 0.02 * rnd()], away ? 4 : 3, 0.8 + 0.9 * rnd(), rnd(), span);
