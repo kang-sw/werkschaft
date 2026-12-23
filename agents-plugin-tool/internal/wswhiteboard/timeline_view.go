@@ -140,11 +140,7 @@ func cloneEntryPage(p EntryPage) EntryPage {
 
 func cloneEntryView(v EntryView) EntryView {
 	v.Entry = cloneEntryExact(v.Entry)
-	if v.Diff != nil {
-		d := *v.Diff
-		d.edits = slices.Clone(d.edits)
-		v.Diff = &d
-	}
+	v.Diff = clonePanelDiff(v.Diff)
 	if v.PairedReply != nil {
 		pr := cloneEntryView(*v.PairedReply)
 		v.PairedReply = &pr
@@ -265,7 +261,8 @@ func estimateEntryViewBytes(v *EntryView) int {
 		n += len(key) + len(raw)
 	}
 	if v.Diff != nil {
-		n += 64 + len(v.Diff.old) + 48*len(v.Diff.edits)
+		// Retained old text and the edits backing array both count.
+		n += 64 + len(v.Diff.old) + 64*len(v.Diff.edits)
 	}
 	if v.PairedReply != nil {
 		n += estimateEntryViewBytes(v.PairedReply)

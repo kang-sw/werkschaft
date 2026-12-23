@@ -751,7 +751,7 @@ func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[strin
 		block.Head = cloneEntryPtr(f.Head)
 		block.LatestAgent = cloneEntryPtr(f.Stream.LatestAgent)
 		block.counts = &streamCounts{f.Stream.Total, f.Stream.Lines, f.Stream.PanelVersions}
-		block.PanelRecaps, block.Stream, block.Older = streamViewFacts(doc, block.Closed, in.Location, historyItems[doc.Name], f.Stream)
+		block.PanelRecaps, block.Stream, block.Older = streamViewFactsCached(tlCache, doc, block.Closed, in.Location, historyItems[doc.Name], f.Stream)
 	}
 	// Legacy item-only topics have no TopicDoc/event ledger. They still get
 	// the same history component, with explicitly unknown event times.
@@ -921,15 +921,35 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 				if missed == nil {
 					missed = make(map[string]*cachedTimelineView)
 				}
+				tlEst := estimateTimelineBytes(parts, asks)
 				v := &cachedTimelineView{
 					entryRev:   rev.entryRev,
 					itemsRev:   rev.itemsRev,
 					holdRev:    tlCache.holdRev,
 					parts:      cloneTimelineParts(parts),
 					asks:       cloneAskGroups(asks),
-					estBytes:   estimateTimelineBytes(parts, asks),
+					estBytes:   tlEst,
 					closedIdle: block.Closed && !block.waiting(),
 					admitSeq:   timelineAdmitSeq.Add(1),
+				}
+				// Retain this shown topic's stream master alongside its
+				// timeline (stream_cache.go). Admission is this build's
+				// shown loop only, so deferred topics are never cloned
+				// for the cache. The fit check is O(1) counter
+				// arithmetic on the two estimates: when timeline plus
+				// stream would exceed the shared byte budget the
+				// stream is skipped (not cloned) and the timeline
+				// keeps its previous admission behaviour; no new
+				// budget sweep is introduced here.
+				if streamEst := estimateStreamBytes(block.PanelRecaps, block.Stream, block.Older); tlEst+streamEst <= maxCachedTimelineBytes {
+					v.stream = &cachedStreamView{
+						latest:   cloneEntryViews(block.PanelRecaps),
+						stream:   cloneEntryPage(block.Stream),
+						older:    cloneEntryPages(block.Older),
+						closed:   block.Closed,
+						estBytes: streamEst,
+					}
+					v.estBytes += streamEst
 				}
 				v.lastUse.Store(tlCache.epoch)
 				missed[name] = v

@@ -102,12 +102,17 @@ type timelineTopicLocKey struct {
 
 // cachedTimelineView is immutable once admitted except lastUse. parts and
 // asks are private deep clones; readers always receive a fresh deep clone.
+// stream, when retained, is the per-topic streamViewFacts master sharing
+// this entry's revisions, budgets and retirement (see stream_cache.go);
+// its bytes are included in estBytes. Entries admitted without a stream
+// (oversized, or hand-built) keep serving timelines exactly as before.
 type cachedTimelineView struct {
 	entryRev   uint64
 	itemsRev   uint64
 	holdRev    uint64
 	parts      []timelinePart
 	asks       []askGroup
+	stream     *cachedStreamView
 	estBytes   int
 	closedIdle bool
 	admitSeq   uint64
@@ -127,7 +132,7 @@ func (v *cachedTimelineView) touch(epoch uint64) {
 func (v *cachedTimelineView) withClosedIdle(idle bool) *cachedTimelineView {
 	cp := &cachedTimelineView{
 		entryRev: v.entryRev, itemsRev: v.itemsRev, holdRev: v.holdRev,
-		parts: v.parts, asks: v.asks, estBytes: v.estBytes,
+		parts: v.parts, asks: v.asks, stream: v.stream, estBytes: v.estBytes,
 		closedIdle: idle, admitSeq: v.admitSeq,
 	}
 	cp.lastUse.Store(v.lastUse.Load())
