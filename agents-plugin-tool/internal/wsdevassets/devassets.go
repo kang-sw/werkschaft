@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -35,6 +36,13 @@ type Snapshot struct {
 	// changed is closed when a newer snapshot replaces this one. The pinned
 	// Embedded snapshot has none, so its Changed channel never fires.
 	changed chan struct{}
+	// memo holds completed and in-flight builds of registered caches keyed
+	// by cache identity, so a caller-held snapshot keeps serving its own
+	// prior results after the caches are cleared or superseded. Ordinary
+	// zero-value caches never touch it, so a long-lived snapshot cannot
+	// accumulate reverse references to every cache ever loaded against it.
+	memoMu sync.Mutex
+	memo   map[any]any
 }
 
 // Active reports whether s serves a live source root.
@@ -50,6 +58,10 @@ var (
 	// embedded is the pinned inactive snapshot {nil, 0} for consumers that
 	// must stay on the embedded assets whatever Current is.
 	embedded = &Snapshot{}
+	// revertClears are the bounded, init-only registrations invoked by
+	// publishLocked on an active-to-nil transition, with the revert
+	// snapshot's generation as their fence. Guarded by publication.
+	revertClears []func(fenceGen uint64)
 )
 
 func init() { current.Store(&Snapshot{changed: make(chan struct{})}) }
@@ -143,6 +155,16 @@ func publishLocked(root *Root) {
 			publication.stop = stop
 		} else if root != nil {
 			snap.RecordError(errors.New("dev assets: watcher retirement backlog; remount after cleanup completes"))
+		}
+	}
+	if prev.Root != nil && root == nil {
+		// Revert-to-nil (Swap(nil) while active, Revert, owner Close via
+		// publishLocked): drop live builds centrally. Clear is a
+		// nonblocking leaf under publication.mu -> Cache.mu ordering;
+		// snapshots at or before the revert generation stay fenced in
+		// registered caches, newer generations (remounts, edits) do not.
+		for _, clear := range revertClears {
+			clear(snap.Gen)
 		}
 	}
 	current.Store(snap)

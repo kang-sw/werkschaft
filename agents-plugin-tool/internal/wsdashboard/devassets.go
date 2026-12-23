@@ -14,6 +14,16 @@ import (
 // own whiteboard pages keep the embedded assets. Unset is off.
 const DevSourceEnv = "WS_MCP_DASHBOARD_DEV_SOURCE"
 
+// init registers every dashboard live cache for central clearing on
+// revert-to-nil, including liveGeneratedModules (declared in
+// generated_assets.go), without lazy registration on first use.
+func init() {
+	liveDashboard.RegisterRevertClear()
+	liveGeneratedModules.RegisterRevertClear()
+	previewResponders.RegisterRevertClear()
+	captureSerializers.RegisterRevertClear()
+}
+
 // EnableDevAssets turns dev assets on for this process from source, the
 // source root; an empty source leaves them off. It fails when the root or its
 // asset directories do not exist, rather than serving the embedded copy while

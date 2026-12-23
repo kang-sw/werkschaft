@@ -138,6 +138,8 @@ var (
 	spriteSymbolPattern = regexp.MustCompile(`<symbol id="i-([a-z0-9-]+)"`)
 )
 
+func init() { liveAssets.RegisterRevertClear() }
+
 // fallbackIcon is the sprite symbol a panel gets when it names an unknown one.
 const fallbackIcon = "list"
 
