@@ -70,27 +70,59 @@ module.exports = async function capture(browser, { page, frame, publish }, viewp
     await view.locator('#spop-close').click();
   }
   await reference.close();
-  // Capture the intended actionable warning-toast delta over the settled dock
-  // without altering the baseline dock or history comparison images.
+  // Capture BOTH localized failure-toast deltas over the settled dock without
+  // altering the baseline dock or history comparison images.
+  const clearToasts = () => frame.evaluate(() => {
+    document.querySelectorAll('#wstoasts .wstoast').forEach(n => n.remove());
+  });
+  const toast = frame.locator('#wstoasts .wstoast.warn');
+
+  // 1. Actionable Tier routing failure toast (explore_spec_failed + tier_resolution).
+  await clearToasts();
   await publish({
     generation: 'capture',
     revision: 3,
     cards,
-    runtime_failure: { id: 'capture-rf-1', reason: 'explore_spec_failed' },
+    runtime_failure: { id: 'capture-rf-tier', reason: 'explore_spec_failed', sub_reason: 'tier_resolution' },
   });
-  const toast = frame.locator('#wstoasts .wstoast.warn');
   await toast.locator('.wst-act').waitFor({ state: 'visible' });
+  assert.equal(await toast.count(), 1);
   assert.equal(await toast.locator('.wst-body').textContent(), '사전 라우터가 실패했습니다. 티어 라우팅 설정을 확인해 주세요.');
+  assert.equal(await toast.locator('.wst-act').count(), 1);
   assert.equal(await toast.locator('.wst-act').textContent(), '티어 라우팅');
+  assert.equal(await toast.getAttribute('role'), 'button');
+  assert.equal(await toast.evaluate(el => el.classList.contains('click')), true);
   await page.mouse.move(0, 0);
   await page.screenshot({ path: path.join(dir, 'actual-failure-toast.png'), animations: 'disabled' });
-  await frame.evaluate(() => { document.querySelectorAll('#wstoasts .wstoast').forEach(n => n.remove()); });
+  await clearToasts();
+
+  // 2. General pre-router failure toast without Tier routing action (explore_spec_failed + parent_permission_ceiling).
+  await publish({
+    generation: 'capture',
+    revision: 4,
+    cards,
+    runtime_failure: { id: 'capture-rf-runtime', reason: 'explore_spec_failed', sub_reason: 'parent_permission_ceiling' },
+  });
+  await toast.waitFor({ state: 'visible' });
+  assert.equal(await toast.count(), 1);
+  assert.equal(await toast.locator('.wst-body').textContent(), '사전 라우터가 실패했습니다.');
+  assert.equal(await toast.locator('.wst-acts').count(), 0);
+  assert.equal(await toast.locator('.wst-act').count(), 0);
+  assert.equal(await toast.getAttribute('role'), null);
+  assert.equal(await toast.evaluate(el => el.classList.contains('click')), false);
+  await page.mouse.move(0, 0);
+  await page.screenshot({ path: path.join(dir, 'actual-runtime-failure-toast.png'), animations: 'disabled' });
+  await clearToasts();
+
   await fs.writeFile(path.join(dir, 'index.html'), [
     '<!doctype html><meta charset="utf-8"><title>Router stack comparison</title>',
     '<style>body{background:#141518;color:#e7e7e4;font:16px system-ui}main{display:grid;grid-template-columns:1fr 1fr;gap:8px}img{width:100%}</style>',
-    '<p>Both history menus show 4 total and 2 dismissed. Bottom right records the actionable failure toast delta. Select an image for full size.</p><main>',
+    '<p>Both history menus show 4 total and 2 dismissed. Bottom row compares the actionable Tier-routing failure toast and the general non-tier failure toast side by side over the unchanged dock. Select an image for full size.</p><main>',
     '<b>Approved mockup · badge shows 2 dismissed</b><b>Dashboard · badge shows 2 active / 4 total</b>',
-    ...['reference-dock', 'actual-dock', 'reference-history', 'actual-history', 'reference-dock', 'actual-failure-toast'].map(name =>
+    ...['reference-dock', 'actual-dock', 'reference-history', 'actual-history'].map(name =>
+      '<a href="' + name + '.png"><img src="' + name + '.png" alt="' + name + '"></a>'),
+    '<b>Tier-routing failure toast · actionable</b><b>General pre-router failure toast · no Tier routing action</b>',
+    ...['actual-failure-toast', 'actual-runtime-failure-toast'].map(name =>
       '<a href="' + name + '.png"><img src="' + name + '.png" alt="' + name + '"></a>'),
     '</main>',
   ].join('\n'));

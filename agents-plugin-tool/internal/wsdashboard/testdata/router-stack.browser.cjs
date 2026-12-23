@@ -488,6 +488,34 @@ function makeCard(id, status, extra = {}) {
   };
 }
 
+const KO_TIER_TOAST = '사전 라우터가 실패했습니다. 티어 라우팅 설정을 확인해 주세요.';
+const KO_GENERAL_TOAST = '사전 라우터가 실패했습니다.';
+const KO_TRANSPORT_TOAST = '사이드카 이력을 업데이트할 수 없습니다.';
+const KO_TIER_ACTION = '티어 라우팅';
+
+const clearToasts = frame => frame.evaluate(() => {
+  document.querySelectorAll('#wstoasts .wstoast').forEach(n => n.remove());
+});
+
+async function assertWarnToastDOM(frame, { body, action }) {
+  const toast = frame.locator('#wstoasts .wstoast.warn');
+  await toast.first().waitFor({ state: 'visible' });
+  assert.equal(await toast.count(), 1);
+  assert.equal(await toast.locator('.wst-body').textContent(), body);
+  if (action) {
+    assert.equal(await toast.locator('.wst-act').count(), 1);
+    assert.equal(await toast.locator('.wst-act').textContent(), action);
+    assert.equal(await toast.getAttribute('role'), 'button');
+    assert.equal(await toast.evaluate(el => el.classList.contains('click')), true);
+  } else {
+    assert.equal(await toast.locator('.wst-acts').count(), 0);
+    assert.equal(await toast.locator('.wst-act').count(), 0);
+    assert.equal(await toast.getAttribute('role'), null);
+    assert.equal(await toast.evaluate(el => el.classList.contains('click')), false);
+  }
+  return toast;
+}
+
 async function failures(f) {
   const { frame } = f;
   await installToastSpy(frame);
@@ -511,25 +539,24 @@ async function failures(f) {
   await f.publish(snap);
   assert.deepEqual(await warns(), []);
 
-  // 2. Failed card transition emits one actionable toast and dedups across refreshes/dismissal.
+  // 2. Failed card transition with an already-seen tier marker emits one plain general toast,
+  // proving a seen marker cannot misclassify a card failure, and dedups across refreshes/dismissal.
   snap.cards.push(makeCard('f-run', 'running'));
   snap.revision++;
   await f.publish(snap);
   assert.equal((await warns()).length, 0);
 
+  await clearToasts(frame);
   snap.cards[1] = makeCard('f-run', 'failed', { answer: 'worker failed' });
   snap.revision++;
   await f.publish(snap);
-  const toast = frame.locator('#wstoasts .wstoast.warn').first();
-  await toast.waitFor({ state: 'visible' });
-  assert.equal(await toast.locator('.wst-body').textContent(), '사전 라우터가 실패했습니다. 티어 라우팅 설정을 확인해 주세요.');
-  assert.equal(await toast.locator('.wst-act').textContent(), '티어 라우팅');
+  await assertWarnToastDOM(frame, { body: KO_GENERAL_TOAST, action: null });
   assert.equal((await warns()).length, 1);
   assert.deepEqual((await warns())[0], {
-    content: '사전 라우터가 실패했습니다. 티어 라우팅 설정을 확인해 주세요.',
+    content: KO_GENERAL_TOAST,
     kind: 'warn',
-    hasOnClick: true,
-    actions: ['티어 라우팅'],
+    hasOnClick: false,
+    actions: [],
   });
 
   // Polling refresh with another done card and dismissing the failed card must not re-toast.
@@ -541,37 +568,100 @@ async function failures(f) {
   await f.publish(snap);
   assert.equal((await warns()).length, 1);
 
-  // 3. Pre-card markers: classifier acquire, classifier execute, and pre-card spec failure.
-  for (const [id, reason] of [
-    ['rf-acq', 'classifier_acquire_failed'],
-    ['rf-exec', 'classifier_execute_failed'],
-    ['rf-spec', 'explore_spec_failed'],
-  ]) {
+  // 3. Pre-card markers: verify actual DOM body/actions for BOTH localized variants and same-marker dedup.
+  const markerCases = [
+    { marker: { id: 'rf-acq', reason: 'classifier_acquire_failed' }, tier: true },
+    { marker: { id: 'rf-exec', reason: 'classifier_execute_failed' }, tier: true },
+    { marker: { id: 'rf-exp-tier', reason: 'explore_spec_failed', sub_reason: 'tier_resolution' }, tier: true },
+    { marker: { id: 'rf-brd-tier', reason: 'board_spec_failed', sub_reason: 'tier_resolution' }, tier: true },
+    { marker: { id: 'rf-exp-ceil', reason: 'explore_spec_failed', sub_reason: 'parent_permission_ceiling' }, tier: false },
+    { marker: { id: 'rf-exp-legacy', reason: 'explore_spec_failed' }, tier: false },
+    { marker: { id: 'rf-brd-legacy', reason: 'board_spec_failed' }, tier: false },
+    { marker: { id: 'rf-admit-tr', reason: 'board_admission_failed', sub_reason: 'tier_resolution' }, tier: false },
+  ];
+  for (const tc of markerCases) {
     const beforeCount = (await warns()).length;
-    snap.runtime_failure = { id, reason };
+    await clearToasts(frame);
+    snap.runtime_failure = tc.marker;
     snap.revision++;
     await f.publish(snap);
-    assert.equal((await warns()).length, beforeCount + 1, reason);
+    await assertWarnToastDOM(frame, {
+      body: tc.tier ? KO_TIER_TOAST : KO_GENERAL_TOAST,
+      action: tc.tier ? KO_TIER_ACTION : null,
+    });
+    const list = await warns();
+    assert.equal(list.length, beforeCount + 1, tc.marker.id);
+    assert.deepEqual(list.at(-1), {
+      content: tc.tier ? KO_TIER_TOAST : KO_GENERAL_TOAST,
+      kind: 'warn',
+      hasOnClick: tc.tier,
+      actions: tc.tier ? [KO_TIER_ACTION] : [],
+    });
     // Unchanged marker on next refresh must not re-toast.
     snap.revision++;
     await f.publish(snap);
-    assert.equal((await warns()).length, beforeCount + 1, reason + ' refresh dedup');
+    assert.equal((await warns()).length, beforeCount + 1, tc.marker.id + ' refresh dedup');
   }
+
+  // 3b. Partial-target markers with a surviving target card (non-tier and tier variants) + same-marker dedup on settlement.
+  for (const tc of [
+    {
+      cardId: 'f-survive-nt',
+      marker: { id: 'rf-partial-nt', reason: 'explore_spec_failed', sub_reason: 'parent_permission_ceiling' },
+      tier: false,
+    },
+    {
+      cardId: 'f-survive-tier',
+      marker: { id: 'rf-partial-tier', reason: 'explore_spec_failed', sub_reason: 'tier_resolution' },
+      tier: true,
+    },
+  ]) {
+    const beforeCount = (await warns()).length;
+    await clearToasts(frame);
+    snap.cards.push(makeCard(tc.cardId, 'running', { route: 'sidecar-direct', agent: 'whiteboard-executor' }));
+    snap.runtime_failure = tc.marker;
+    snap.revision++;
+    await f.publish(snap);
+    await card(frame, tc.cardId).waitFor({ state: 'visible' });
+    await assertWarnToastDOM(frame, {
+      body: tc.tier ? KO_TIER_TOAST : KO_GENERAL_TOAST,
+      action: tc.tier ? KO_TIER_ACTION : null,
+    });
+    assert.equal((await warns()).length, beforeCount + 1, tc.marker.id);
+    // Settling the surviving target with the same marker must not re-toast.
+    snap.cards[snap.cards.length - 1] = makeCard(tc.cardId, 'done', {
+      route: 'sidecar-direct',
+      agent: 'whiteboard-executor',
+      answer: 'surviving target done',
+    });
+    snap.revision++;
+    await f.publish(snap);
+    assert.equal((await warns()).length, beforeCount + 1, tc.marker.id + ' settlement dedup');
+  }
+
   // Pre-admission failure still permits normal Lead delivery without extra failure toasts.
   const countBeforeLead = (await warns()).length;
   await send(f, '사전 분류 실패 후 리드 전달', false);
   assert.equal((await warns()).length, countBeforeLead);
 
-  // 4. Post-card worker launch failure publishes failed card only (no runtime_failure marker).
+  // 4. Post-card worker launch failure publishes failed card only (no runtime_failure marker) -> plain general toast.
   delete snap.runtime_failure;
   snap.cards.push(makeCard('f-post', 'running'));
   snap.revision++;
   await f.publish(snap);
   assert.equal((await warns()).length, countBeforeLead);
+  await clearToasts(frame);
   snap.cards[snap.cards.length - 1] = makeCard('f-post', 'failed', { answer: 'post-card launch failed' });
   snap.revision++;
   await f.publish(snap);
+  await assertWarnToastDOM(frame, { body: KO_GENERAL_TOAST, action: null });
   assert.equal((await warns()).length, countBeforeLead + 1);
+  assert.deepEqual((await warns()).at(-1), {
+    content: KO_GENERAL_TOAST,
+    kind: 'warn',
+    hasOnClick: false,
+    actions: [],
+  });
 
   // 5. Normal skips / cancelled (interrupted) / done cards emit no warning toast.
   snap.cards.push(
@@ -582,17 +672,19 @@ async function failures(f) {
   await f.publish(snap);
   assert.equal((await warns()).length, countBeforeLead + 1);
 
-  // 6. Reconnect with changed rev in same generation rebaselines silently; next new failure toasts.
+  // 6. Reconnect with changed rev in same generation rebaselines silently; next new tier failure toasts.
   await f.reconnect();
   snap.cards.push(makeCard('f-reconn', 'failed', { answer: 'during disconnect' }));
-  snap.runtime_failure = { id: 'rf-reconn', reason: 'board_spec_failed' };
+  snap.runtime_failure = { id: 'rf-reconn', reason: 'board_spec_failed', sub_reason: 'tier_resolution' };
   snap.revision++;
   await f.publish(snap);
   assert.equal((await warns()).length, countBeforeLead + 1, 'reconnect must baseline silently');
 
+  await clearToasts(frame);
   snap.runtime_failure = { id: 'rf-after-reconn', reason: 'classifier_execute_failed' };
   snap.revision++;
   await f.publish(snap);
+  await assertWarnToastDOM(frame, { body: KO_TIER_TOAST, action: KO_TIER_ACTION });
   assert.equal((await warns()).length, countBeforeLead + 2);
 
   // Generation change rebaselines silently.
@@ -605,15 +697,17 @@ async function failures(f) {
   await f.publish(g2);
   assert.equal((await warns()).length, countBeforeLead + 2);
 
-  // 7. Transport status error window: single toast across retries/reconnects, resets after recovery.
+  // 7. Transport status error window: single plain toast (no Tier routing action) across retries/reconnects, resets after recovery.
+  await clearToasts(frame);
   await failFetch(500);
+  await assertWarnToastDOM(frame, { body: KO_TRANSPORT_TOAST, action: null });
   const afterErr = await warns();
   assert.equal(afterErr.length, countBeforeLead + 3);
   assert.deepEqual(afterErr.at(-1), {
-    content: '사이드카 이력을 업데이트할 수 없습니다.',
+    content: KO_TRANSPORT_TOAST,
     kind: 'warn',
-    hasOnClick: true,
-    actions: ['티어 라우팅'],
+    hasOnClick: false,
+    actions: [],
   });
   await failFetch(503);
   assert.equal((await warns()).length, countBeforeLead + 3, 'repeat error in window must dedup');
@@ -628,12 +722,20 @@ async function failures(f) {
   await f.publish(g2);
   assert.equal((await warns()).length, countBeforeLead + 3, 'recovery after reconnect baselines silently');
 
+  await clearToasts(frame);
   await failFetch(500);
+  await assertWarnToastDOM(frame, { body: KO_TRANSPORT_TOAST, action: null });
   assert.equal((await warns()).length, countBeforeLead + 4, 'fresh error window after recovery toasts once');
+  assert.deepEqual((await warns()).at(-1), {
+    content: KO_TRANSPORT_TOAST,
+    kind: 'warn',
+    hasOnClick: false,
+    actions: [],
+  });
 
   await frame.evaluate(() => { window.routerFixture.failStatus = 0; });
   await f.publish({ generation: 'fail-clean', revision: 0, cards: [] });
-  await frame.evaluate(() => { document.querySelectorAll('#wstoasts .wstoast').forEach(n => n.remove()); });
+  await clearToasts(frame);
 }
 
 async function shellNavigationAndReload(browser) {
@@ -672,7 +774,7 @@ async function shellNavigationAndReload(browser) {
       await frame.waitForFunction(n => window.routerFixture.reads.length > n, before);
       await flush();
     }
-    return { frame, publish };
+    return { frame, flush, publish };
   }
 
   async function assertTierRoutingModalOpened() {
@@ -695,34 +797,56 @@ async function shellNavigationAndReload(browser) {
     const first = await waitSessionReady(1);
     await installToastSpy(first.frame);
 
-    // Baseline clean snapshot, then emit pre-card runtime failure and click action button.
+    // Baseline clean snapshot, then emit fresh tier spec failure and click action button to open settings modal.
     await first.publish({ generation: 'shell-g1', revision: 1, cards: [] });
     await first.publish({
       generation: 'shell-g1',
       revision: 2,
       cards: [],
-      runtime_failure: { id: 'shell-rf-1', reason: 'explore_spec_failed' },
+      runtime_failure: { id: 'shell-rf-1', reason: 'explore_spec_failed', sub_reason: 'tier_resolution' },
     });
-    const actBtn = first.frame.locator('#wstoasts .wstoast.warn .wst-act');
-    await actBtn.waitFor({ state: 'visible' });
-    await actBtn.click();
+    const tierActToast = await assertWarnToastDOM(first.frame, { body: KO_TIER_TOAST, action: KO_TIER_ACTION });
+    await tierActToast.locator('.wst-act').click();
     await assertTierRoutingModalOpened();
 
-    // Emit failed card transition and click toast body to navigate through real shell.
-    await first.publish({ generation: 'shell-g1', revision: 3, cards: [makeCard('shell-c1', 'running')] });
-    const failedSnap = {
+    // Emit failed card transition with already-seen tier marker: must render general toast with no action/click.
+    await first.publish({
+      generation: 'shell-g1',
+      revision: 3,
+      cards: [makeCard('shell-c1', 'running')],
+      runtime_failure: { id: 'shell-rf-1', reason: 'explore_spec_failed', sub_reason: 'tier_resolution' },
+    });
+    const cardOnlySnap = {
       generation: 'shell-g1',
       revision: 4,
       cards: [makeCard('shell-c1', 'failed', { answer: 'shell launch fail' })],
-      runtime_failure: { id: 'shell-rf-1', reason: 'explore_spec_failed' },
+      runtime_failure: { id: 'shell-rf-1', reason: 'explore_spec_failed', sub_reason: 'tier_resolution' },
+    };
+    await clearToasts(first.frame);
+    await first.publish(cardOnlySnap);
+    const generalToast = await assertWarnToastDOM(first.frame, { body: KO_GENERAL_TOAST, action: null });
+    await generalToast.locator('.wst-body').click();
+    await first.flush();
+    await page.evaluate(() => new Promise(resolve => {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = () => resolve();
+      ch.port2.postMessage(null);
+    }));
+    assert.equal(await page.locator('#workflow-settings[open]').count(), 0, 'non-tier toast click must not open settings');
+    await clearToasts(first.frame);
+
+    // Emit fresh classifier failure and click toast body to navigate through real shell.
+    const failedSnap = {
+      ...cardOnlySnap,
+      revision: 5,
+      runtime_failure: { id: 'shell-rf-2', reason: 'classifier_execute_failed' },
     };
     await first.publish(failedSnap);
-    const toastBody = first.frame.locator('#wstoasts .wstoast.warn .wst-body');
-    await toastBody.waitFor({ state: 'visible' });
-    await toastBody.click();
+    const bodyClickToast = await assertWarnToastDOM(first.frame, { body: KO_TIER_TOAST, action: KO_TIER_ACTION });
+    await bodyClickToast.locator('.wst-body').click();
     await assertTierRoutingModalOpened();
 
-    // Real page reload silences stale failed card and runtime_failure marker.
+    // Real page reload silences stale failed card and stale tier runtime_failure marker.
     const countBeforeReload = sockets.length;
     await page.reload();
     const reloaded = await waitSessionReady(countBeforeReload + 1);
@@ -731,14 +855,16 @@ async function shellNavigationAndReload(browser) {
     await counts(reloaded.frame, 1, 1);
     assert.deepEqual(await reloaded.frame.evaluate(() => window.__routerToasts.filter(t => t.kind === 'warn')), []);
 
-    // A genuinely new failure after reload still toasts.
+    // A genuinely new tier failure after reload still renders actionable toast and navigates on click.
     await reloaded.publish({
       ...failedSnap,
-      revision: 5,
-      runtime_failure: { id: 'shell-rf-2', reason: 'classifier_acquire_failed' },
+      revision: 6,
+      runtime_failure: { id: 'shell-rf-3', reason: 'classifier_acquire_failed' },
     });
-    await reloaded.frame.locator('#wstoasts .wstoast.warn').waitFor({ state: 'visible' });
+    const postReloadToast = await assertWarnToastDOM(reloaded.frame, { body: KO_TIER_TOAST, action: KO_TIER_ACTION });
     assert.equal(await reloaded.frame.evaluate(() => window.__routerToasts.filter(t => t.kind === 'warn').length), 1);
+    await postReloadToast.locator('.wst-act').click();
+    await assertTierRoutingModalOpened();
     assert.deepEqual(errors, []);
   } finally {
     await page.close();
