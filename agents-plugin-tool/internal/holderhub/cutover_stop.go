@@ -162,7 +162,10 @@ func validCutoverDeadOwnerVersion(version string) bool {
 // below the candidate's major.minor (same major, candidate minor minus
 // one, canonical patch), so a 0.57 candidate accepts a 0.56.x drained
 // owner while a 0.56 candidate accepts exactly the historical 0.55.x
-// shape. The standalone ValidateDeadOwnerProof keeps its strict 0.55.x
+// shape. The candidate version may itself carry a valid prerelease
+// and/or build suffix (see candidatePriorMinor); the proof version
+// stays strict and bare — no prefix or suffix is ever accepted there.
+// The standalone ValidateDeadOwnerProof keeps its strict 0.55.x
 // contract unchanged for direct callers and tests. PID range and the
 // 64-lowercase-hex content hash rules are identical.
 func ValidateDeadOwnerProofForCandidate(proof DeadOwnerProof, candidateVersion string) error {
@@ -182,10 +185,33 @@ func ValidateDeadOwnerProofForCandidate(proof DeadOwnerProof, candidateVersion s
 	return nil
 }
 
-// candidatePriorMinor parses a strict canonical major.minor.patch
-// candidate version and returns the major.minor immediately below it.
+// candidatePriorMinor parses a canonical major.minor.patch candidate
+// version and returns the major.minor immediately below it. The numeric
+// core must stay canonical (digits only, no leading zeros, minor > 0),
+// and the candidate may carry an optional "-<prerelease>" and/or
+// "+<build>" suffix. Suffix identifiers are validated exactly like
+// wsdashboard's parseVersion (internal/wsdashboard/version.go): each
+// dot-separated identifier is non-empty and drawn from [0-9A-Za-z-];
+// build metadata is cut before the prerelease so combined suffixes
+// such as "0.56.1-canary.1+build.42" parse. A malformed or empty
+// suffix fails closed. This package cannot import wsdashboard (it
+// imports holderhub), so the identifier rule is mirrored locally in
+// validCutoverCandidateDotIdentifiers.
 func candidatePriorMinor(candidateVersion string) (int, int, error) {
-	parts := strings.Split(candidateVersion, ".")
+	core := candidateVersion
+	if base, build, hasBuild := strings.Cut(core, "+"); hasBuild {
+		if !validCutoverCandidateDotIdentifiers(build) {
+			return 0, 0, fmt.Errorf("candidate version %q is not a canonical major.minor.patch release", candidateVersion)
+		}
+		core = base
+	}
+	if base, suffix, hasPre := strings.Cut(core, "-"); hasPre {
+		if !validCutoverCandidateDotIdentifiers(suffix) {
+			return 0, 0, fmt.Errorf("candidate version %q is not a canonical major.minor.patch release", candidateVersion)
+		}
+		core = base
+	}
+	parts := strings.Split(core, ".")
 	if len(parts) != 3 {
 		return 0, 0, fmt.Errorf("candidate version %q is not a major.minor.patch release", candidateVersion)
 	}
@@ -235,6 +261,27 @@ func validCutoverDeadOwnerVersionFor(version string, wantMajor, wantMinor int) b
 	}
 	_, err := strconv.Atoi(patch)
 	return err == nil
+}
+
+// validCutoverCandidateDotIdentifiers mirrors wsdashboard's
+// validDotIdentifiers (internal/wsdashboard/version.go): s is a
+// non-empty dot-separated list of non-empty [0-9A-Za-z-] identifiers.
+func validCutoverCandidateDotIdentifiers(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, part := range strings.Split(s, ".") {
+		if part == "" {
+			return false
+		}
+		for i := 0; i < len(part); i++ {
+			c := part[i]
+			if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func validCutoverContentHash(hash string) bool {
