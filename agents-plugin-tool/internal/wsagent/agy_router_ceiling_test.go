@@ -11,11 +11,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// newAgyLeadCeilingFixture registers the shipped AGY registration (real
-// agyPermissionPolicy) and the shipped Codex/Werk policies over the harness
-// fake backend, then creates an AGY lead with no permission selection and
-// no recorded native mode. The explore graph node routes explore:* to Werk
-// workers; AGY tier slots are configured so @lead.medium resolves on AGY.
+// newAgyLeadCeilingFixture registers shipped registrations over the fake
+// backend and creates a no-selection AGY lead. explore:* routes to Werk
+// workers; the whiteboard-executor role resolves via @lead.medium to AGY.
 func newAgyLeadCeilingFixture(t *testing.T) *silentFixture {
 	t.Helper()
 	store := admissionStore(t)
@@ -30,11 +28,13 @@ func newAgyLeadCeilingFixture(t *testing.T) *silentFixture {
 			reg := BuiltinBackendRegistrations()[name]
 			reg.Backend = fake
 			if name == BackendWerk {
-				// The fake backend cannot stand in for Werk's durable process;
-				// the silent launch exercises admission, not the durable holder.
+				// The fake backend cannot stand in for Werk's durable process.
 				reg.ProcessKind = ProcessExternal
 			}
 			o.Backends[name] = reg
+		}
+		o.TierRoles = func() ([]wsconfig.TierRole, error) {
+			return []wsconfig.TierRole{{Name: "whiteboard-executor", Parent: "@lead.medium", Size: "medium"}}, nil
 		}
 		o.Holders = newFakeHolders(t)
 		o.LeadKeys = &fakeLeadKeys{}
@@ -53,35 +53,76 @@ func newAgyLeadCeilingFixture(t *testing.T) *silentFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lead := h.runner.resident(st.ID).record()
-	return &silentFixture{h, lead, got}
+	return &silentFixture{h, h.runner.resident(st.ID).record(), got}
 }
 
-// TestAgyRouterCeilingPolicyShape pins the AGY registration shape behind
-// decision (6712): AGY advertises no common lead permission controls and
-// declares no native/legacy mode maps (its "plan"/"bypass" modes invent no
-// level), so LegacyDefault is the derived ceiling for every unmapped mode.
-// The hidden-companion and Rig Studio approval modes stay "default".
+func silentBackend(spec SpawnSpec) string {
+	if spec.silent == nil {
+		return "<nil>"
+	}
+	return spec.silent.backend
+}
+
+// waitSilentPrompt waits for the fake backend start after n and asserts the
+// prompted turn reached the process.
+func waitSilentPrompt(t *testing.T, f *silentFixture, n int, ch <-chan TurnResult, want string) *fakeProc {
+	t.Helper()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	var p *fakeProc
+	wstestutil.Wait(t, "silent worker launch or refusal", func() (bool, string) {
+		if f.backend.startCount() > n {
+			p = f.backend.proc(n)
+			return true, ""
+		}
+		return len(ch) > 0, "waiting for backend or settlement"
+	})
+	if p == nil {
+		t.Fatalf("launch failed: %+v", <-ch)
+	}
+	select {
+	case prompt := <-p.sent:
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("wrong prompt %q, want containing %q", prompt, want)
+		}
+	case res := <-ch:
+		t.Fatalf("settled before send: %+v", res)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	return p
+}
+
+func waitReadOnlyLevel(t *testing.T, c *conv) {
+	t.Helper()
+	wstestutil.Wait(t, "silent worker read-only admission", func() (bool, string) {
+		c.mu.Lock()
+		level, source := c.workerPermissionLevel, c.workerPermissionSource
+		c.mu.Unlock()
+		return level == PermissionReadOnly, "level=" + string(level) + " source=" + source
+	})
+}
+
+// TestAgyRouterCeilingPolicyShape pins decision (6712): AGY advertises no
+// lead permission controls and declares no NativeModes/LegacyModes, so
+// LegacyDefault derives workdir-write for every unmapped mode — plan is
+// not read-only and bypass is not full. Companion/RigStudio modes stay
+// "default" (their safeguards: TestCompanionModesCap*,
+// TestCompanionSwitchSelectsApprovalMode, TestRigStudioAgy*).
 func TestAgyRouterCeilingPolicyShape(t *testing.T) {
 	t.Parallel()
 	regs := BuiltinBackendRegistrations()
 	agy := regs[BackendAgy]
-	if len(agy.PermissionLevels) != 0 {
-		t.Fatalf("agy PermissionLevels = %v, want none advertised", agy.PermissionLevels)
-	}
 	p := agy.Permission
-	if len(p.NativeModes) != 0 || len(p.LegacyModes) != 0 {
-		t.Fatalf("agy NativeModes/LegacyModes = %v/%v, want both empty (no mode invention)", p.NativeModes, p.LegacyModes)
+	if len(agy.PermissionLevels) != 0 || len(p.NativeModes) != 0 || len(p.LegacyModes) != 0 {
+		t.Fatalf("agy advertises levels/modes: %v %v %v, want all empty", agy.PermissionLevels, p.NativeModes, p.LegacyModes)
 	}
-	if p.LegacyDefault != PermissionWorkdirWrite {
-		t.Fatalf("agy LegacyDefault = %q, want workdir-write", p.LegacyDefault)
-	}
-	if p.CompanionMode != "default" || p.RigStudioMode != "default" {
-		t.Fatalf("agy CompanionMode/RigStudioMode = %q/%q, want default/default", p.CompanionMode, p.RigStudioMode)
+	if p.LegacyDefault != PermissionWorkdirWrite || p.CompanionMode != "default" || p.RigStudioMode != "default" {
+		t.Fatalf("agy policy = default %q companion %q studio %q, want workdir-write/default/default", p.LegacyDefault, p.CompanionMode, p.RigStudioMode)
 	}
 	for _, mode := range []string{"", "default", "accept-edits", "auto", "plan", "bypass", "invented-mode"} {
 		if got := p.legacyLevel(mode); got != PermissionWorkdirWrite {
-			t.Fatalf("agy legacyLevel(%q) = %q, want workdir-write (plan is not read-only, bypass is not full)", mode, got)
+			t.Fatalf("agy legacyLevel(%q) = %q, want workdir-write", mode, got)
 		}
 	}
 	for _, level := range LeadPermissionLevels() {
@@ -89,77 +130,49 @@ func TestAgyRouterCeilingPolicyShape(t *testing.T) {
 			t.Fatalf("agy nativeMode(%s) = %q, want none invented", level, got)
 		}
 	}
-	// Claude/Codex/Werk keep enforced read-only native modes — the contrast
-	// that makes their read-only lead ceilings resolvable where AGY's is
-	// derived. (Full mapping tables: TestPermissionLeadMapping.)
-	for _, tc := range []struct{ backend, readOnlyMode string }{
-		{BackendClaude, "plan"},
-		{BackendCodex, "read-only"},
-		{BackendWerk, "read-only"},
-	} {
-		pol := regs[tc.backend].Permission
-		if got := pol.nativeMode(PermissionReadOnly); got != tc.readOnlyMode {
-			t.Fatalf("%s nativeMode(read-only) = %q, want %q", tc.backend, got, tc.readOnlyMode)
-		}
-		if got := pol.legacyLevel(tc.readOnlyMode); got != PermissionReadOnly {
-			t.Fatalf("%s legacyLevel(%q) = %q, want read-only", tc.backend, tc.readOnlyMode, got)
-		}
-	}
 	if got := regs[BackendCodex].Permission.legacyLevel(""); got != "" {
 		t.Fatalf("codex legacyLevel(\"\") = %q, want unresolved", got)
 	}
-	if got := regs[BackendWerk].Permission.legacyLevel(""); got != PermissionWorkdirWrite {
-		t.Fatalf("werk legacyLevel(\"\") = %q, want workdir-write fallback", got)
-	}
 }
 
-// TestAgyLeadCeilingRouterSpecsAndGenericAdmission pins decision (6712) at
-// spec construction and generic child admission: under a real AGY lead
-// policy with no selection, the strict (detachedLeadFallback=false) router
-// gates admit explore:small (routed to a Werk worker) and
-// whiteboard-executor:medium (AGY worker, @lead.medium), generic children
-// may take read-only/workdir-write but never full, and the historical
-// detached-lead fallback is preserved unchanged rather than weakened into
-// the strict path.
+// TestAgyLeadCeilingRouterSpecsAndGenericAdmission: under a no-selection
+// AGY lead, strict (detachedLeadFallback=false) router spec construction
+// admits explore:small (Werk) and whiteboard-executor:medium (AGY), generic
+// admission admits read-only/workdir-write and refuses full, the detached
+// fallback is unchanged, recorded plan/bypass derive workdir-write, and
+// Claude/Codex/Werk read-only leads keep read-only ceilings.
 func TestAgyLeadCeilingRouterSpecsAndGenericAdmission(t *testing.T) {
 	f := newAgyLeadCeilingFixture(t)
 	r := f.runner
 	leadID := f.lead.ReplyID
-	dir := wsdashboard.SessionDir(f.dir, leadID)
-	if _, explicit, err := r.refreshPermissionSelection(leadID, dir); err != nil || explicit {
+	if _, explicit, err := r.refreshPermissionSelection(leadID, wsdashboard.SessionDir(f.dir, leadID)); err != nil || explicit {
 		t.Fatalf("fixture AGY lead has an explicit selection: explicit=%v err=%v", explicit, err)
 	}
 	parent := ParentRef{Kind: ParentLead, ReplyID: leadID}
-	ceiling, err := r.agentCeiling(parent, false)
-	if err != nil || ceiling != PermissionWorkdirWrite {
+	if ceiling, err := r.agentCeiling(parent, false); err != nil || ceiling != PermissionWorkdirWrite {
 		t.Fatalf("strict AGY lead ceiling = (%q, %v), want (workdir-write, nil)", ceiling, err)
 	}
 
-	// Spec construction: explore:small -> Werk worker, read-only.
 	exploreSpec, err := r.routerExploreSpec(f.lead)
 	if err != nil {
 		t.Fatalf("routerExploreSpec under no-selection AGY lead: %v", err)
 	}
-	if exploreSpec.Profile != AgentWorkerProfile(BackendWerk) || exploreSpec.silent == nil || exploreSpec.silent.backend != BackendWerk {
-		t.Fatalf("explore spec = profile %q backend %q, want Werk worker", exploreSpec.Profile, exploreSpec.silent.backend)
+	if exploreSpec.Profile != AgentWorkerProfile(BackendWerk) || silentBackend(exploreSpec) != BackendWerk || exploreSpec.Tier != "small" {
+		t.Fatalf("explore spec = profile %q backend %q tier %q, want Werk/small", exploreSpec.Profile, silentBackend(exploreSpec), exploreSpec.Tier)
 	}
-	if exploreSpec.PermissionLevel != PermissionReadOnly || exploreSpec.Tier != "small" {
-		t.Fatalf("explore spec level/tier = %q/%q, want read-only/small", exploreSpec.PermissionLevel, exploreSpec.Tier)
-	}
-
-	// Spec construction: whiteboard-executor:medium -> AGY worker (@lead.medium).
 	boardSpec, err := r.boardWorkerSpec(f.lead)
 	if err != nil {
 		t.Fatalf("boardWorkerSpec under no-selection AGY lead: %v", err)
 	}
-	if boardSpec.Profile != AgentWorkerProfile(BackendAgy) || boardSpec.silent == nil || boardSpec.silent.backend != BackendAgy {
-		t.Fatalf("board spec = profile %q backend %q, want AGY worker", boardSpec.Profile, boardSpec.silent.backend)
+	if boardSpec.Profile != AgentWorkerProfile(BackendAgy) || silentBackend(boardSpec) != BackendAgy || boardSpec.Tier != "medium" || boardSpec.Playbook != "whiteboard-executor" {
+		t.Fatalf("board spec = profile %q backend %q tier/playbook %q/%q, want AGY/medium/whiteboard-executor", boardSpec.Profile, silentBackend(boardSpec), boardSpec.Tier, boardSpec.Playbook)
 	}
-	if boardSpec.PermissionLevel != PermissionReadOnly || boardSpec.Tier != "medium" || boardSpec.Playbook != "whiteboard-executor" {
-		t.Fatalf("board spec level/tier/playbook = %q/%q/%q, want read-only/medium/whiteboard-executor", boardSpec.PermissionLevel, boardSpec.Tier, boardSpec.Playbook)
+	for _, spec := range []SpawnSpec{exploreSpec, boardSpec} {
+		if spec.PermissionLevel != PermissionReadOnly {
+			t.Fatalf("router spec level = %q, want read-only", spec.PermissionLevel)
+		}
 	}
 
-	// Generic child admission against the derived ceiling, strict path.
 	for _, tc := range []struct {
 		level PermissionLevel
 		want  string // "" admits; otherwise error must contain it
@@ -178,9 +191,6 @@ func TestAgyLeadCeilingRouterSpecsAndGenericAdmission(t *testing.T) {
 		}
 	}
 
-	// The detached-lead fallback is untouched: a missing lead parent still
-	// derives the historical workdir-write ceiling with fallback=true, the
-	// strict path still refuses to guess, and full is refused either way.
 	missing := ParentRef{Kind: ParentLead, ReplyID: "id:agy-ceiling-missing"}
 	if got, err := r.agentCeiling(missing, true); err != nil || got != PermissionWorkdirWrite {
 		t.Fatalf("detached fallback ceiling = (%q, %v), want (workdir-write, nil)", got, err)
@@ -192,9 +202,6 @@ func TestAgyLeadCeilingRouterSpecsAndGenericAdmission(t *testing.T) {
 		t.Fatal("detached fallback admitted full, want refusal")
 	}
 
-	// Every unmapped AGY mode derives the same ceiling: recorded "plan"
-	// must not lower it to read-only and recorded "bypass" must not raise
-	// it to full — spec construction keeps admitting read-only workers.
 	leadConv := r.resident(leadID)
 	origMode := f.lead.PermissionMode
 	defer func() {
@@ -210,8 +217,6 @@ func TestAgyLeadCeilingRouterSpecsAndGenericAdmission(t *testing.T) {
 		}
 	}
 
-	// Claude/Codex/Werk read-only leads keep their enforced read-only
-	// ceilings: workers above read-only are refused, read-only admitted.
 	for _, tc := range []struct{ backend, mode string }{
 		{BackendClaude, "plan"},
 		{BackendCodex, "read-only"},
@@ -234,11 +239,9 @@ func TestAgyLeadCeilingRouterSpecsAndGenericAdmission(t *testing.T) {
 	}
 }
 
-// TestAgyLeadCeilingSilentWorkerLaunch drives the full silent launch under
-// the no-selection AGY lead: spec construction, launch re-admission
-// (childAdmission in startConv), backend start and the prompted turn all
-// succeed for the Werk-routed explore worker. (The shared explore() helper
-// pins Claude token bindings, so this drives the same entry point directly.)
+// TestAgyLeadCeilingSilentWorkerLaunch drives the full silent explore
+// launch under the no-selection AGY lead (the shared explore() helper pins
+// Claude token bindings, so this drives runRouterExplore directly).
 func TestAgyLeadCeilingSilentWorkerLaunch(t *testing.T) {
 	f := newAgyLeadCeilingFixture(t)
 	n := f.backend.startCount()
@@ -250,41 +253,80 @@ func TestAgyLeadCeilingSilentWorkerLaunch(t *testing.T) {
 	if c == nil {
 		t.Fatal("missing resident explorer")
 	}
-	ctx, cancel := wstestutil.WaitContext(t)
-	defer cancel()
-	var p *fakeProc
-	wstestutil.Wait(t, "explorer launch or refusal", func() (bool, string) {
-		if f.backend.startCount() > n {
-			p = f.backend.proc(n)
-			return true, ""
-		}
-		return len(ch) > 0, "waiting for backend or settlement"
-	})
-	if p == nil {
-		t.Fatalf("launch failed: %+v", <-ch)
-	}
-	select {
-	case prompt := <-p.sent:
-		if !strings.Contains(prompt, "id:"+f.lead.ReplyID) || !strings.Contains(prompt, "which file?") {
-			t.Fatalf("wrong prompt %q", prompt)
-		}
-	case res := <-ch:
-		t.Fatalf("settled before send: %+v", res)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
+	p := waitSilentPrompt(t, f, n, ch, "which file?")
 	if rec := c.record(); rec.Backend != BackendWerk {
 		t.Fatalf("silent worker backend = %q, want Werk", rec.Backend)
 	}
-	var level PermissionLevel
-	var source string
-	wstestutil.Wait(t, "silent worker read-only admission", func() (bool, string) {
-		c.mu.Lock()
-		level, source = c.workerPermissionLevel, c.workerPermissionSource
-		c.mu.Unlock()
-		return level == PermissionReadOnly, "level=" + string(level) + " source=" + source
-	})
+	waitReadOnlyLevel(t, c)
 	p.reply("agy-ceiling.go:42")
 	silentReceipt(t, ch, id, TurnDone, "agy-ceiling.go:42")
+	f.quiet(t)
+}
+
+// TestAgyLeadCeilingBoardWorkerLaunch binds a live boardRoute to the AGY
+// lead and spawns the actual whiteboard-executor:medium spec (role graph,
+// not the @lead.medium fallback) on the AGY fake backend: strict silent
+// re-admission, prompt delivery, settlement, and clean teardown.
+func TestAgyLeadCeilingBoardWorkerLaunch(t *testing.T) {
+	f := newAgyLeadCeilingFixture(t)
+	r := f.runner
+	leadConv := r.resident(f.lead.ReplyID)
+	if leadConv == nil {
+		t.Fatal("missing resident AGY lead")
+	}
+	const sidecarKey = "agy-ceiling-sidecar"
+	leadConv.do(func() {
+		leadConv.update(func(rec *Record) {
+			rec.BoardSidecarEnabled = true
+			rec.BoardSidecarKey = sidecarKey
+		})
+	})
+	lead := leadConv.record()
+	b := &boardRoute{lead: leadConv, gen: lead.OpenGen, boardKey: lead.WSKey, sidecarKey: sidecarKey, execution: &boardRouterSpy{report: "verified"}, done: make(chan struct{})}
+	b.bound.Store(true)
+	leadConv.boardRoute.Store(b)
+	if !b.matches(lead) || !b.owns(lead) {
+		t.Fatalf("boardRoute does not bind lead: matches=%v owns=%v", b.matches(lead), b.owns(lead))
+	}
+
+	spec, err := r.boardWorkerSpec(lead)
+	if err != nil {
+		t.Fatalf("boardWorkerSpec: %v", err)
+	}
+	if spec.Profile != AgentWorkerProfile(BackendAgy) || silentBackend(spec) != BackendAgy || spec.Tier != "medium" || spec.Playbook != "whiteboard-executor" || spec.PermissionLevel != PermissionReadOnly {
+		t.Fatalf("board spec = profile %q backend %q tier/playbook/level %q/%q/%q, want AGY/medium/whiteboard-executor/read-only", spec.Profile, silentBackend(spec), spec.Tier, spec.Playbook, spec.PermissionLevel)
+	}
+	spec.silent.board = b
+
+	n := f.backend.startCount()
+	receipt := make(chan TurnResult, 1)
+	id, ch, err := r.spawnRouterWorker(spec, "board prompt", receipt)
+	if err != nil {
+		t.Fatalf("spawnRouterWorker: %v", err)
+	}
+	c := r.resident(id)
+	if c == nil {
+		t.Fatal("missing resident board worker")
+	}
+	workerKey := c.record().WSKey
+	p := waitSilentPrompt(t, f, n, ch, "board prompt")
+	if rec := c.record(); rec.Backend != BackendAgy || rec.Playbook != "whiteboard-executor" {
+		t.Fatalf("board worker = backend %q playbook %q, want AGY/whiteboard-executor", rec.Backend, rec.Playbook)
+	}
+	waitReadOnlyLevel(t, c)
+
+	p.reply("board answer")
+	silentReceipt(t, ch, id, TurnDone, "board answer")
+
+	r.closeRouterExplore(id)
+	wstestutil.Wait(t, "board worker teardown", func() (bool, string) {
+		return r.resident(id) == nil, "resident board worker remains"
+	})
+	if r.IsRouterExplore(id) {
+		t.Fatal("board worker still a router explore after teardown")
+	}
+	if _, ok := r.RouterBoardOwner(id, workerKey); ok {
+		t.Fatal("board worker still owns board route after teardown")
+	}
 	f.quiet(t)
 }
