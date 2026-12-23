@@ -1,7 +1,7 @@
 import {clamp, mod} from './math-utils.ts';
 import {updateAtmosphere} from './sky-atmosphere.ts';
 import {saveGL, saveDrawGL, restoreGL, SAVE_CAPS} from './sky-gl.ts';
-import {PRESET_DATA, seedOffsetsFor, archetypeTraits, RISE_SPEED, TILE_W, TILE_H, WINDOW_LEAD_SEC} from './sky-presets.ts';
+import {PRESET_DATA, seedOffsetsFor, archetypeTraits, RISE_SPEED, TILE_W, TILE_H, WINDOW_LEAD_SEC, isForwardWindow} from './sky-presets.ts';
 import type {SkyParams, SkyResources, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
 import type {BakeSize} from './sky-tier.ts';
 import {buildSeededComposition} from './sky-composition.ts';
@@ -65,7 +65,7 @@ function snapshotMaker(ctx: SnapshotContext) {
       return Math.round(-(theta[i]! + ahead) * layer.w / layer.period) / layer.w;
     }
     // The phase only picks which azimuths the atlas holds, so a window may lead the wind.
-    const ahead = index < 4 && ctx.profile.layers[index]!.period < 6.28 ? (ctx.omega?.[index] ?? 0) * (lead + WINDOW_LEAD_SEC) : 0;
+    const ahead = index < 4 && isForwardWindow(ctx.profile.layers[index]!) ? (ctx.omega?.[index] ?? 0) * (lead + WINDOW_LEAD_SEC) : 0;
     const rArch = resolvedArchetype();
     return {
       preset: params.preset,

@@ -17,11 +17,13 @@ const DEG = Math.PI / 180;
 
 export interface SkyLayer { name: string; w: number; h: number; periodDeg: number; el: [number, number]; sweep: number; phaseGain: number; texelRad: number; period: number }
 
+/** Atlases span the half turn ahead and mirror behind it: the join is seamless and nothing in
+ *  front spends texels on the far side. Rows are warped toward the horizon, see cloudLayerSample. */
 export const LAYERS = [
-  { name: 'cirrus', w: 1024, h: 256, periodDeg: 360, el: [0.0, Math.PI / 2], sweep: 0.14, phaseGain: 0.45, texelRad: 0.0061 },
-  { name: 'hero', w: 2048, h: 512, periodDeg: 360, el: [-0.035, 1.14], sweep: 0.32, phaseGain: 1.0, texelRad: 0.0031 },
-  { name: 'bank', w: 2048, h: 512, periodDeg: 360, el: [-0.03, 0.82], sweep: 0.72, phaseGain: 1.0, texelRad: 0.0031 },
-  { name: 'near', w: 2048, h: 512, periodDeg: 360, el: [-0.03, Math.PI / 2], sweep: 1.22, phaseGain: 0.5, texelRad: 0.0031 },
+  { name: 'cirrus', w: 1024, h: 256, periodDeg: 180, el: [0.0, Math.PI / 2], sweep: 0.14, phaseGain: 0.45, texelRad: 0.0031 },
+  { name: 'hero', w: 2048, h: 512, periodDeg: 180, el: [-0.035, 1.14], sweep: 0.32, phaseGain: 1.0, texelRad: 0.0015 },
+  { name: 'bank', w: 2048, h: 512, periodDeg: 180, el: [-0.03, 0.82], sweep: 0.72, phaseGain: 1.0, texelRad: 0.0015 },
+  { name: 'near', w: 2048, h: 512, periodDeg: 180, el: [-0.03, Math.PI / 2], sweep: 1.22, phaseGain: 0.5, texelRad: 0.0015 },
 ] as SkyLayer[];
 for (const L of LAYERS) L.period = L.periodDeg * DEG;
 
@@ -51,7 +53,7 @@ uniform sampler2D uCloudShadowPrev;
 uniform vec4 uCloudFade;
 
 uniform vec4 uLayerShift;         // per-layer u offset (frame-rate UV sweep)
-uniform vec4 uLayerPeriod;        // per-layer azimuth span of the atlas, a full turn or a forward window
+uniform vec4 uLayerPeriod;        // per-layer azimuth span of the atlas, mirrored past its edges
 uniform vec3 uMoonDir;
 uniform vec3 uMoonColor;
 uniform vec3 uSunDir;             // normalized sun direction (+Y up, -Z forward)
@@ -167,7 +169,8 @@ vec4 cloudLayerFetch(int i, vec2 uv) {
 vec4 cloudLayerSample(int i, float az, float el) {
   float v = (el-CLOUD_LAYER_EL0[i])/(CLOUD_LAYER_EL1[i]-CLOUD_LAYER_EL0[i]);
   if (v <= 0.0 || v > 1.0) return vec4(0,0,0,1);
-  return cloudLayerFetch(i,vec2(az/uLayerPeriod[i]+0.5,v));
+  // Inverse of the bake's row warp: twice the rows at the horizon, half at the top.
+  return cloudLayerFetch(i,vec2(az/uLayerPeriod[i]+0.5,2.0*v/(1.0+v)));
 }
 
 // The public sample returns opacity. Internally A is transmittance.

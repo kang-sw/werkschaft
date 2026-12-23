@@ -250,7 +250,7 @@ test('burst and fade budgets settle fairly, style transitions converge and runti
   sky.setRuntimeBlend(evaluateRuntimeBlend(new Date(2024, 0, 15, 12), 42));
   assert.equal(sky.isTransitioning(), true);
   sky.stepBake(0, 0);
-  assert.equal(sky.getDebugInfo().bakePxThisFrame, 3 * 64 * 32 + 32 * 32);
+  assert.equal(sky.getDebugInfo().bakePxThisFrame, 3 * 32 * 16 + 32 * 32, 'cloud atlases preview at half size');
   assert.equal(sky.isTransitioning(), true);
   calls.length = 0;
   sky.stepBake(0.1, 0.1);

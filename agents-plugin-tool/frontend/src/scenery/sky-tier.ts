@@ -38,7 +38,7 @@ export function createUnitTargets(gl: WebGL2RenderingContext, profile: ResolvedS
   const targets: SkyTarget[] = [];
   try {
     const allocate = (halfFloat: boolean) => {
-      // A forward window has no opposite edge to join, so it mirrors instead of showing a seam.
+      // Less than a full turn has no opposite edge to join, so it mirrors instead of showing a seam.
       const wrap = spec && spec.period < 6.28 ? gl.MIRRORED_REPEAT : gl.REPEAT;
       for (let i = 0; i < 3; i++) targets.push(makeTarget(gl, w, h, wrap, shadow ? gl.REPEAT : gl.CLAMP_TO_EDGE, halfFloat));
     };
@@ -142,9 +142,9 @@ export interface BakeSize { w: number; h: number; texelRad: number }
 type SetupUnit = (unit: SkyUnit, snap: SkySnapshot, q: number[], size?: BakeSize) => void;
 
 export function warmUpDimensions(unit: SkyUnit) {
-  const window = !!unit.spec && unit.spec.period < 6.28; // already dense, half of it previews as sharply
-  const maxWidth = unit.index === SHADOW_UNIT ? 128 : window ? unit.w / 2 : unit.index === 0 ? 256 : 512;
-  const w = Math.min(unit.w, maxWidth);
+  const maxWidth = unit.index === SHADOW_UNIT ? 128 : unit.index === 0 ? 256 : 512;
+  // Half of a small atlas still previews sharply; wide ones stop at the cap.
+  const w = unit.spec ? Math.min(unit.w / 2, maxWidth) : Math.min(unit.w, maxWidth);
   const h = Math.max(1, Math.round(unit.h * w / unit.w));
   return {w, h, texelRad: unit.texelRad * unit.w / w, upscale: w !== unit.w || h !== unit.h};
 }

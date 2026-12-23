@@ -25,7 +25,7 @@ test('complete strata cover the ray with HDR scattering and Beer transmittance',
     assert.ok(fragment.includes('float beer = exp(-tau)'));
     assert.ok(fragment.includes('L += T*a*mix(air,scatter,tr)'));
     assert.ok(fragment.includes('T *= 1.0-a'));
-    assert.ok(fragment.includes('if (T < 0.001) break'));
+    assert.ok(fragment.includes('if (T < 0.01) { L /= 1.0-T; T = 0.0; break; }'), 'an opaque cloud leaks no sun');
     assert.ok(fragment.includes('return vec4(L,T)'));
     assert.ok(fragment.includes('sqrt(max(L,vec3(0.0))/16.0)+dither'));
   }
@@ -50,8 +50,31 @@ test('elevated formations keep their own flat base and skip the air below it', (
   assert.match(HERO_FRAGMENT, /if \(start >= end \|\| visible <= 0\.0\) \{ outColor = vec4\(0,0,0,1\); return; \}/);
 });
 
-test('all cached sky layers close a full turn and decode aligned banks before compositing', () => {
-  for (const layer of LAYERS) assert.equal(layer.period, 2*Math.PI);
+test('a full bake averages each stride instead of baking texel jitter into the panorama', () => {
+  for (const fragment of [HERO_FRAGMENT, PUFF_FRAGMENT]) {
+    // Only the coarse cold-start preview may dither its rays.
+    assert.match(fragment, /float jitter = taps > 1 \? 0\.0 : \(grain\(pixel\)-0\.5\)/);
+    assert.match(fragment, /int taps = uQuality\.z > 0 \? \(tower \? 2 : 4\) : 1;/);
+    assert.match(fragment, /for \(int k=0; k<taps; \+\+k\)[\s\S]+rho \+= r;\s+mass \+= r\*at;/);
+    assert.match(fragment, /t = mass\/rho;\s+rho \/= float\(taps\);/);
+    assert.match(fragment, /unlit \+= T\*a;\s+if \(unlit > \(tower \? 0\.10 : 0\.05\)\)/, 'light follows gathered opacity, not the sample count');
+    assert.equal(fragment.split('grain(pixel)').length, 3, 'one use for the preview, one for 8-bit storage');
+  }
+});
+
+test('the atlas row warp spends rows near the horizon and the lookup inverts it', () => {
+  for (const source of [CIRRUS_FRAGMENT, HERO_FRAGMENT, PUFF_FRAGMENT]) {
+    assert.ok(source.includes('mix(uElRange.x,uElRange.y,row/(2.0-row))'));
+  }
+  assert.ok(SKY_BASE_GLSL.includes('2.0*v/(1.0+v)'));
+  const bake = (row: number) => row/(2-row), sample = (v: number) => 2*v/(1+v);
+  for (let row = 0; row <= 1; row += 1/16) assert.ok(Math.abs(sample(bake(row))-row) < 1e-12);
+  assert.ok(sample(0.01)/0.01 > 1.9, 'twice the rows at the horizon');
+});
+
+test('all cached sky layers mirror into a closed turn and decode aligned banks before compositing', () => {
+  // Two mirrored half turns meet edge to edge, so views behind the camera show no seam.
+  for (const layer of LAYERS) assert.equal(layer.period, Math.PI);
   for (const source of [CIRRUS_FRAGMENT, HERO_FRAGMENT, PUFF_FRAGMENT]) {
     assert.ok(source.includes('mod(pixel.x + uBakedPhase*uRes.x,uRes.x)'));
     assert.ok(source.includes('storeCloud('));

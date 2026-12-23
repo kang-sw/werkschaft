@@ -143,7 +143,7 @@ float towerDensity(vec3 p, float lod) {
     if (d > amp*0.45+150.0) continue;
     float noise = erosion(p,lod);
     float edge = max(d + amp*(0.56-noise)*1.54, -bottom + (0.50-noise)*380.0);
-    best = max(best,smoothstep(-110.0,215.0,-edge)*(0.44+noise));
+    best = max(best,smoothstep(-40.0,90.0,-edge)*(0.44+noise));
   }
   return max(best,0.0)*smoothstep(0.14,0.34,uMacroParams.x);
 }
@@ -172,7 +172,7 @@ float lowDensity(vec3 p, float lod) {
   // Scalloped underside: a layered deck rolls instead of ending in a flat ceiling.
   profile *= smoothstep(floorH,floorH+0.20,h-0.62*(0.60-relief));
   float deck = smoothstep(0.72,1.0,cover)*smoothstep(-0.10,0.43,h)*profile;
-  return max(0.12*deck,smoothstep(-0.045,0.20,edge)*profile);
+  return max(0.12*deck,smoothstep(0.0,0.10,edge)*profile);
 }
 `;
 
@@ -193,7 +193,8 @@ vec3 direction(out vec2 pixel) {
   pixel.x = mod(pixel.x + uBakedPhase*uRes.x,uRes.x);
   // Unwrapped: a forward window keeps following the drift past its own span.
   float az = (gl_FragCoord.x/uRes.x-0.5+uBakedPhase)*uPeriod;
-  float el = mix(uElRange.x,uElRange.y,pixel.y/uRes.y);
+  float row = pixel.y/uRes.y;
+  float el = mix(uElRange.x,uElRange.y,row/(2.0-row));
   return vec3(sin(az)*cos(el),sin(el),-cos(az)*cos(el));
 }
 vec3 localLight(vec3 v) {
@@ -222,7 +223,7 @@ float opticalDepth(vec3 p, vec3 light) {
   float width = tower ? 85.0 : 52.0;
   float t = 0.0;
   for (int j=0; j<uQuality.y; ++j) {
-    tau += width*density(p+(t+0.5*width)*light,0.45+float(j)*0.25);
+    tau += width*density(p+(t+0.5*width)*light,0.45+float(j)*0.6);
     t += width;
     width *= 1.58;
     if (tau > 2850.0) break;
@@ -271,40 +272,57 @@ void main() {
   vec3 direct = directLight(uSkyView,uBase*0.001+1.2);
   vec3 bounce = direct*vec3(0.13,0.092,0.056);
   vec3 diffuse = (zenith*0.51 + vec3(0.12,0.17,0.24)*(1.0-0.93*night));
-  float jitter = (grain(pixel)-0.5)*0.29;
-  vec3 L = vec3(0.0);
-  float T = 1.0;
+  // Texel jitter is baked in and magnified on a large display, so only the coarse preview uses it.
+  int taps = uQuality.z > 0 ? (tower ? 2 : 4) : 1;
+  float jitter = taps > 1 ? 0.0 : (grain(pixel)-0.5)*0.29;
+  vec3 L = vec3(0.0), scatter = vec3(0.0);
+  float T = 1.0, unlit = 1.0;
   float count = float(uQuality.x);
   for (int i=0; i<uQuality.x; ++i) {
     float f = float(i)/count;
     float s = tower ? f : f*(0.42+0.58*f);
     float ds = (end-start)/count * (tower ? 1.0 : 0.42+1.16*f+0.58/count);
-    float t = mix(start,end,s) + (0.5+jitter)*ds;
-    vec3 p = dir*t + vec3(0,uRefAltitude,0);
-    float lod = max(0.0,log2(max(1.0,t*uTexelRad*0.032)));
-    float rho = density(p,lod);
+    float t = mix(start,end,s), fine = ds/float(taps);
+    // Average the stride and light it at its centre of mass. A single sample skips whole
+    // billows on long rays and combs the thin edges into horizontal strata.
+    float lod = max(0.0,log2(max(t*uTexelRad*0.032,fine*0.012)));
+    float rho = 0.0, mass = 0.0;
+    for (int k=0; k<taps; ++k) {
+      float at = t + (float(k)+0.5+jitter)*fine;
+      float r = density(dir*at + vec3(0,uRefAltitude,0),lod);
+      rho += r;
+      mass += r*at;
+    }
     if (rho <= 0.0001) continue;
-    float height = clamp((p.y-uBase)/(tower ? 5200.0 : 1000.0),0.0,1.0);
-    float tau = opticalDepth(p,light);
-    float beer = exp(-tau);
-    float powder = 1.0-exp(-rho*3.2);
-    float sun = beer*(0.74+0.41*phase+0.038*rim)*(1.0+0.55*powder)
-              + 0.58*exp(-0.28*tau)*(1.0+0.15*phase) + 0.22*exp(-0.08*tau);
-    vec3 ambient = diffuse*(0.68+0.98*height)*(0.74+0.26*beer) + bounce*(1.0-height);
-    // Thickness-dependent skylight keeps a storm ceiling sculpted even
-    // when the directional source is almost fully obscured.
-    float shelter = density(p + vec3(0,340,0),max(0.65,lod));
-    float ambientOcclusion = (0.75+0.58*exp(-2.4*shelter))
-      * mix(1.0,0.62+0.72*exp(-0.14*tau),uAir.y);
-    vec3 scatter = ambient*ambientOcclusion + direct*sun*(1.0-0.78*uAir.y);
-    scatter = mix(scatter,dot(scatter,vec3(0.21,0.72,0.07))*vec3(0.84,0.93,1.06),uAir.y*0.52);
+    t = mass/rho;
+    rho /= float(taps);
+    vec3 p = dir*t + vec3(0,uRefAltitude,0);
+    float a = 1.0-exp(-rho*(tower ? 0.0054 : 0.0075)*ds);
+    // Relight once enough new opacity has gathered to show. Thin strides share the last light.
+    unlit += T*a;
+    if (unlit > (tower ? 0.10 : 0.05)) {
+      unlit = 0.0;
+      float height = clamp((p.y-uBase)/(tower ? 5200.0 : 1000.0),0.0,1.0);
+      float tau = opticalDepth(p,light);
+      float beer = exp(-tau);
+      float powder = 1.0-exp(-rho*3.2);
+      float sun = beer*(0.74+0.41*phase+0.038*rim)*(1.0+0.55*powder)
+                + 0.58*exp(-0.28*tau)*(1.0+0.15*phase) + 0.22*exp(-0.08*tau);
+      vec3 ambient = diffuse*(0.68+0.98*height)*(0.74+0.26*beer) + bounce*(1.0-height);
+      // Thickness-dependent skylight keeps a storm ceiling sculpted even
+      // when the directional source is almost fully obscured.
+      float shelter = density(p + vec3(0,340,0),max(1.5,lod));
+      float ambientOcclusion = (0.75+0.58*exp(-2.4*shelter))
+        * mix(1.0,0.62+0.72*exp(-0.14*tau),uAir.y);
+      scatter = ambient*ambientOcclusion + direct*sun*(1.0-0.78*uAir.y);
+      scatter = mix(scatter,dot(scatter,vec3(0.21,0.72,0.07))*vec3(0.84,0.93,1.06),uAir.y*0.52);
+    }
     vec2 coord = vec2(0.5+191.0*min(t/48000.0,1.0),96.5+30.0*sqrt(y));
     vec3 tr = textureLod(uSkyView,coord/vec2(192,128),0.0).rgb;
-    float extinction = rho*(tower ? 0.0054 : 0.0075)*ds;
-    float a = 1.0-exp(-extinction);
     L += T*a*mix(air,scatter,tr);
     T *= 1.0-a;
-    if (T < 0.001) break;
+    // The last percent is spread over what is already there, not left as a window to the sun.
+    if (T < 0.01) { L /= 1.0-T; T = 0.0; break; }
   }
   outColor = storeCloud(L*visible,mix(1.0,T,visible),pixel);
 }`;

@@ -368,10 +368,11 @@ for (const [index, cfg] of Object.entries(PUFF_LAYERS)) {
   });
 }
 
-// [strata, sun-ray steps, fine octave]. The low field is 1.4 km deep and hero rays start at each
-// cloud's own base, so 44 strata keep the ~31 m spacing that 68 had across a 2.1 km slab, and six
-// sun steps (2.1 km) reach through every formation.
-export const QUALITY = { lite: [34, 5, 1], balanced: [44, 6, 1], high: [56, 7, 1] };
+// [strides, sun-ray steps, fine octave]. A full bake averages two or four density samples per
+// stride and relights only as opacity gathers, so 29 strides resolve finer billows than 44 lone
+// samples did for about the same GPU time. Fewer comb the long rays near the horizon into strata.
+// Six sun steps (2.1 km) reach through every formation. The preview takes one jittered sample.
+export const QUALITY = { lite: [23, 5, 1], balanced: [29, 6, 1], high: [37, 7, 1] };
 export const PREVIEW_QUALITY = [28, 3, 0];
 export const MORPH_MODES = ['slow', 'normal', 'off'];
 export const TILE_W = 64;
@@ -388,7 +389,10 @@ export const TRANSITION_FADE = 3.0;
 export const SWEEP_REF_M = 1000;
 export const RISE_SPEED = 0.85;
 export const SUN_REBAKE_RAD = 4 * DEG;
-/** A forward atlas window is baked this far ahead of the drift, about half its time on screen... */
+/** Two mirrored half turns close the circle, so a drifting atlas never shows its edge. A narrower
+ *  window does not close and has to follow the drift. */
+export const isForwardWindow = (layer: {period: number}) => layer.period < 3.14;
+/** A forward window is baked this far ahead of the drift, about half its time on screen... */
 export const WINDOW_LEAD_SEC = 9;
 /** ...and rebaked off-screen once the drift has carried it this far off centre. */
 export const WINDOW_DRIFT_RAD = 0.5;

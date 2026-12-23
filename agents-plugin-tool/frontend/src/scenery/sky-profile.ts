@@ -70,8 +70,7 @@ function cloneLayer(layer: SkyLayer, scale = 1): SkyLayer {
 }
 
 /** The rail looks one way, about 55 degrees wide, so its atlases cover only a forward
- *  window that follows the cloud drift. Fewer texels then land about 1.4x denser per axis,
- *  shaped per layer so they stay square on screen. */
+ *  window that follows the cloud drift, shaped per layer so texels stay square on screen. */
 const RAIL_WINDOW_DEG = 150;
 const RAIL_ATLAS: Record<string, [number, number]> = {cirrus: [256, 192], hero: [640, 320], bank: [640, 320], near: [640, 320]};
 function railLayer(layer: SkyLayer): SkyLayer {

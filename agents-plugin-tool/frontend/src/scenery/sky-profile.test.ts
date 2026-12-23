@@ -8,13 +8,14 @@ test('quality profiles preserve full dimensions; the rail spends fewer texels on
   assert.deepEqual(rail.layers.map(l => [l.w, l.h]), [[256, 192], [640, 320], [640, 320], [640, 320]]);
   rail.layers.forEach((layer, i) => {
     const original = full.layers[i]!, halfW = original.w / 2, halfH = original.h / 2;
-    assert.equal(original.period, 2 * Math.PI, 'full atlases close the circle');
+    assert.equal(original.period, Math.PI, 'a mirrored half turn closes the circle');
+    assert.ok(Math.abs(original.texelRad - original.period / original.w) < 6e-5);
     assert.equal(layer.periodDeg, 150);
     assert.ok(Math.abs(layer.period - 150 * Math.PI / 180) < 1e-12);
     assert.ok(Math.abs(layer.texelRad - layer.period / layer.w) < 1e-6);
     assert.deepEqual(layer.el, original.el);
-    assert.ok(layer.w * layer.h < halfW * halfH, 'fewer texels than a half-size full circle');
-    assert.ok(layer.w / layer.period > 1.19 * halfW / original.period && layer.h >= 1.25 * halfH, 'denser on both axes');
+    assert.ok(layer.w * layer.h < halfW * halfH, 'fewer texels than a half-size full atlas');
+    assert.ok(layer.w / layer.period > 0.59 * halfW / original.period && layer.h >= 1.25 * halfH, 'about the density of the full atlas at the size it is shown');
     assert.equal(layer.h % 64, 0);
     assert.equal(layer.w / 64 % rail.burstTiles, 0, 'every burst stays on one strip');
   });
@@ -65,7 +66,7 @@ test('full tiers keep cirrus fixed, reserve three targets, and leave compact pin
   assert.equal(full.tier, 1);
   assert.equal(high.tier, 2);
   assert.deepEqual(high.layers.map(l => [l.w, l.h]), [[1024, 256], [4096, 1024], [4096, 1024], [2048, 512]]);
-  assert.deepEqual(high.layers.map(l => l.texelRad), [0.0061, 0.00155, 0.00155, 0.0031]);
+  assert.deepEqual(high.layers.map(l => l.texelRad), [0.0031, 0.00075, 0.00075, 0.0015]);
   assert.deepEqual([high.maxDpr, high.maxBackingPixels], [1.5, 4_000_000]);
   assert.deepEqual([full.burstTiles, high.burstTiles], [4, 9]);
   assert.deepEqual(full.ambientTilesPerSec, {slow: 100, normal: 120});

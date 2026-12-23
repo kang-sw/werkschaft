@@ -6,7 +6,7 @@ import {seedOffsetsFor, PRESET_DATA, SHADOW_UNIT, LAYER_TINTS} from './sky-prese
 import type {SkyCameraState} from './types.ts';
 import type {SkyDrawContext} from './sky-engine-types.ts';
 // Keep the residual small across a 360-degree wrap. `turn` is a full turn in
-// atlas widths: 1 when the atlas closes the circle, more for a forward window.
+// atlas widths: 2 for the mirrored half turns, more for a narrower forward window.
 export function phaseDelta(display: number, baked: number, turn = 1) {
   const delta = display - baked;
   return delta - turn * Math.round(delta / turn);

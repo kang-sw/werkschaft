@@ -7,7 +7,7 @@ import {createSkyDisplayEase, matchesAtmosphere, updateAtmosphere} from './sky-a
 import type {SkyDisplay} from './sky-atmosphere.ts';
 import {LAYER_COUNT} from './sky-shaders.ts';
 
-import {SKY_STYLES, SKY_ARCHETYPES, defaultDailySeed, normalizeSeed, hashSeed, resolveArchetype, WEATHER_MODES, SEASONS, TOD_MODES, wmoToWeatherState, PRESET_DATA, QUALITY, MORPH_MODES, SHADOW_UNIT, RISE_SPEED, SWEEP_REF_M, SUN_REBAKE_RAD, WINDOW_DRIFT_RAD, STATS_WINDOW, TRANSITION_FADE, archetypeTraits, computeSunDirection, computeMoonLighting, gradePalette} from './sky-presets.ts';
+import {SKY_STYLES, SKY_ARCHETYPES, defaultDailySeed, normalizeSeed, hashSeed, resolveArchetype, WEATHER_MODES, SEASONS, TOD_MODES, wmoToWeatherState, PRESET_DATA, QUALITY, MORPH_MODES, SHADOW_UNIT, RISE_SPEED, SWEEP_REF_M, SUN_REBAKE_RAD, WINDOW_DRIFT_RAD, isForwardWindow, STATS_WINDOW, TRANSITION_FADE, archetypeTraits, computeSunDirection, computeMoonLighting, gradePalette} from './sky-presets.ts';
 import type {RuntimeBlendFrame, WeatherStatePayload, SkyPalette, Vec3, EnvironmentState, SkyEnvironmentFrame, ConcreteSkyArchetypeId, WeatherModeId, SeasonId, TodId, SkyStyleId, SkyArchetypeId, PrecipType} from './types.ts';
 import {saveGL, restoreGL, dropDeletedTextureBindings} from './sky-gl.ts';
 import {createSkyDraw, phaseDelta} from './sky-draw.ts';
@@ -513,8 +513,9 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
 
   /** The drift goes on while ambient bakes are paused, so a forward window can fall behind. */
   function outran(i: number, snap: SkySnapshot) {
-    const period = profile.layers[i]?.period ?? 2 * Math.PI;
-    if (period >= 6.28) return false;
+    const layer = profile.layers[i];
+    if (!layer || !isForwardWindow(layer)) return false;
+    const period = layer.period;
     const behind = -phaseDelta(layerShift(i), snap.bakedPhase, 2 * Math.PI / period) * period * Math.sign(omega[i]!);
     return behind > WINDOW_DRIFT_RAD;
   }

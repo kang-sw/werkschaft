@@ -8,7 +8,7 @@ import {resolveSkyProfile, ABOVE_CLOUD_SEA_ENABLED_LAYERS} from './sky-profile.t
 import type {ConcreteSkyArchetypeId} from './types.ts';
 import {SKY_BASE_GLSL, SNIPPET_UNIFORMS} from './sky-shaders-contract.ts';
 import type {SkyLayerName} from './sky-profile.ts';
-import {MORPH_FADE, TRANSITION_FADE, seedOffsetsFor, archetypeTraits, resolveArchetype, SWEEP_REF_M, RISE_SPEED} from './sky-presets.ts';
+import {MORPH_FADE, QUALITY, TRANSITION_FADE, seedOffsetsFor, archetypeTraits, resolveArchetype, SWEEP_REF_M, RISE_SPEED} from './sky-presets.ts';
 import type {SkyParams, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
 import {createSkySnapshots} from './sky-bake-setup.ts';
 import {phaseDelta} from './sky-draw.ts';
@@ -151,7 +151,7 @@ test('sync and async tier-2 cold starts allocate once and warm up with baseline 
     assert.equal(calls.filter(c => c.name === 'texStorage2D').length, 0);
     assert.deepEqual(uploads(calls, 'uRes').map(c => c.args.slice(1)),
       [[256, 64], [512, 128], [512, 128], [128, 128]]);
-    assert.deepEqual(uploads(calls, 'uTexelRad').map(c => c.args[1]), [0.0244, 0.0124, 0.0124]);
+    assert.deepEqual(uploads(calls, 'uTexelRad').map(c => c.args[1]), [0.0124, 0.006, 0.006]);
     assert.ok(draws(calls).every(c => [2, 5, 8, 11, 12, 13, 14].map(fbForTarget).includes(c.framebuffer)));
     assert.deepEqual(calls.filter(c => c.name === 'viewport').slice(3, 7).map(c => c.args),
       [[0, 0, 256, 64], [0, 0, 512, 128], [0, 0, 512, 128], [0, 0, 128, 128]]);
@@ -388,7 +388,7 @@ test('weather, time, seed and archetype changes all burst into S at full quality
     sky.stepBake(0, 0);
     assert.equal(sky.getDebugInfo().bakePxThisFrame, 2 * 64 * 64, 'updates never call previewAll');
     assert.equal(uploads(calls, 'uRes').length, 1, 'both cirrus tiles fit on one strip');
-    assert.ok(uploads(calls, 'uQuality').every(c => c.args.slice(1).join() === '44,6,1'));
+    assert.ok(uploads(calls, 'uQuality').every(c => c.args.slice(1).join() === QUALITY.balanced.join()));
     settle(sky);
   }
   // Reapplying identical weather does no work.
@@ -661,7 +661,7 @@ test('the rail bakes a forward window that keeps following the drift instead of 
     const {gl, calls} = fakeGL();
     const sky = createSkyBase(gl, {seed: 42, profile, morphTickMode: 'normal', windSpeed: 30, windAngleDeg: 90});
     const wraps = calls.filter(c => c.name === 'texParameteri' && c.args[1] === gl.TEXTURE_WRAP_S).map(c => c.args[2]);
-    assert.equal(wraps.filter(w => w === gl.MIRRORED_REPEAT).length, profile === 'full' ? 0 : 9, 'three banks per cloud layer');
+    assert.equal(wraps.filter(w => w === gl.MIRRORED_REPEAT).length, 9, 'three banks per cloud layer');
     if (profile === 'full') { sky.dispose(); continue; }
     const program = gl.createProgram()!, layers = sky.getProfile().layers;
     settle(sky);
