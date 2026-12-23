@@ -352,7 +352,7 @@ host.context.window.WsTextFile = require(path.resolve('../../frontend/src/textfi
 if(typeof host.context.window.requestAnimationFrame!=='function'){host.context.window.requestAnimationFrame=f=>host.context.setTimeout(()=>f(0),16);host.context.window.cancelAnimationFrame=id=>host.context.clearTimeout(id);}
 vm.runInContext(`+quoted(selectionRuntimeEnvironment)+`,host.context);
 ['toast.js','mention.js','capsules.js','ws-input.js','rail.js'].forEach(n=>vm.runInContext(fs.readFileSync(path.join('assets',n),'utf8'),host.context));
-vm.runInContext(fs.readFileSync('../wswhiteboard/assets/board-popup-composer.js','utf8'),host.context);
+vm.runInContext(require(path.resolve('testdata/asset-source.cjs')).readAssetSource('wswhiteboard','board-popup-composer.js'),host.context);
 vm.runInContext(`+quoted(selectionProductionRuntime(t))+`,host.context);
 // These cases retain the separate-chip fallback path; the browser suite
 // exercises the live inline editor and its ordered capsule delivery.

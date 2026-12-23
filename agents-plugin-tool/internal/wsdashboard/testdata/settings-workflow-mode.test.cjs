@@ -385,6 +385,9 @@ function mountSettings(opts) {
   vm.runInContext(searchSource, ctx);
   vm.runInContext(navSource, ctx);
   vm.runInContext(rowsSource, ctx);
+  for (const file of ['dashboard-settings-sections.js', 'dashboard-settings-render.js']) {
+    vm.runInContext(readAssetSource('wsdashboard', file), ctx, {filename: file});
+  }
   vm.runInContext(jsSource, ctx);
   return { ctx, doc, content, posted, requests };
 }

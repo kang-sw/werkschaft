@@ -849,10 +849,14 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
     'dashboard-settings-tiers-graph.js',
     'dashboard-settings-tiers-badges.js',
     'dashboard-settings-tiers-bundle-matrix.js',
+    'dashboard-settings-tiers-bundle-modal-controls.js',
+    'dashboard-settings-tiers-bundle-modal-render.js',
     'dashboard-settings-tiers-bundle-modal.js',
     'dashboard-settings-tiers-tip.js',
     'dashboard-settings-tiers-drag.js',
     'dashboard-settings-tiers-inspector.js',
+    'dashboard-settings-tiers-state.js',
+    'dashboard-settings-tiers-actions.js',
     'dashboard-settings-tiers.js'
   ]) {
     vm.runInContext(fs.readFileSync(path.join(assetsDir, name), 'utf8'), sandbox, { filename: name });

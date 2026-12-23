@@ -7,10 +7,9 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-const BPC_SRC = fs.readFileSync(
-  path.join(__dirname, "..", "..", "wswhiteboard", "assets", "board-popup-composer.js"),
-  "utf8"
-);
+const { readAssetSource } = require("./asset-source.cjs");
+
+const BPC_SRC = readAssetSource("wswhiteboard", "board-popup-composer.js");
 const TREPLY_SRC = fs.readFileSync(
   path.join(__dirname, "..", "..", "wswhiteboard", "assets", "topic-reply-bar.js"),
   "utf8"

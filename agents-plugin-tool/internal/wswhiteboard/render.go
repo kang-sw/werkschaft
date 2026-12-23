@@ -175,7 +175,7 @@ func PageAssetsFor(snap *wsdevassets.Snapshot) (SharedAssets, error) {
 }
 
 func sharedPageAssets(a *pageAssets) SharedAssets {
-	return SharedAssets{CSS: a.css, Sprite: a.sprite, FormScript: template.JS(scriptFragmentsBody(a.formParts)), AnswersScript: template.JS(scriptFragmentsBody(answerScriptParts(a.answers, a.boardPopupComposer, a.topicReplyBar))), SelectAllScript: template.JS(a.selectAll), MermaidInit: a.mermaidInit, MathInit: a.mathInit, ViewerScript: template.JS(a.viewer)}
+	return SharedAssets{CSS: a.css, Sprite: a.sprite, FormScript: template.JS(scriptFragmentsBody(a.formParts)), AnswersScript: template.JS(scriptFragmentsBody(answerScriptParts(a.answers, a.boardPopupComposerParts, a.topicReplyBar))), SelectAllScript: template.JS(a.selectAll), MermaidInit: a.mermaidInit, MathInit: a.mathInit, ViewerScript: template.JS(a.viewer)}
 }
 
 // PageAssetsAndFragmentsFor resolves the shared assets and their source

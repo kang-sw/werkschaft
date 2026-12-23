@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -83,7 +84,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wswhiteboard/assets/page-stream.css|.history-gap[data-loading] .gap-gutter::after":                                         "ws-step-rot",
 		"wswhiteboard/assets/page-stream.css|.entry-body[data-lazy][data-loading]::before":                                          "ws-shimmer8",
 		"wswhiteboard/assets/page.css|.ws-spin-blocks > i":                                                                          "ws-block-0",
-		"wswhiteboard/assets/ws-view.css|.wsv-mmd-svg .wsv-edge-active":                                                             "ws-edge-march",
+		"wswhiteboard/assets/ws-view-canvas.css|.wsv-mmd-svg .wsv-edge-active":                                                      "ws-edge-march",
 		"wsdashboard/assets/dashboard-composer.css|.hud-node.xk[data-state=\"running\"] .xk-cur":                                    "xk-cursor-blink",
 	}
 
@@ -112,6 +113,18 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		}
 	}
 	central := sheets["wsdashboard/assets/dashboard-motion.css"] + sheets["wswhiteboard/assets/page.css"]
+	var wsViewPaths []string
+	for path := range sheets {
+		if strings.HasPrefix(path, "wswhiteboard/assets/ws-view") && strings.HasSuffix(path, ".css") {
+			wsViewPaths = append(wsViewPaths, path)
+		}
+	}
+	sort.Strings(wsViewPaths)
+	var wsViewParts []string
+	for _, path := range wsViewPaths {
+		wsViewParts = append(wsViewParts, sheets[path])
+	}
+	wsViewCSS := strings.Join(wsViewParts, "\n")
 	for path, css := range sheets {
 		if err := checkRetiredMotionCSS(css); err != nil {
 			t.Errorf("%s: %v", path, err)
@@ -132,7 +145,11 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 				t.Error(err)
 			}
 			delete(allowed, key)
-			if err := checkMotionCSSGuards(css, central, rule.selector); err != nil {
+			guardCSS := css
+			if strings.HasPrefix(path, "wswhiteboard/assets/ws-view") {
+				guardCSS = wsViewCSS
+			}
+			if err := checkMotionCSSGuards(guardCSS, central, rule.selector); err != nil {
 				t.Errorf("%s: %v", key, err)
 			}
 		}

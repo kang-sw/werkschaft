@@ -13,12 +13,16 @@ const wfStart = source.indexOf("  function hasPrimaryWorkspaceContext()");
 const wfEnd = source.indexOf("  async function refreshWorkflowModeSnapshot()");
 assert.ok(wfStart >= 0 && wfEnd > wfStart, "workflow-mode sibling slice markers must match dashboard-settings.js");
 const workflowHelpers = source.slice(wfStart, wfEnd);
-const capStart = source.indexOf("  var transferDraftSelector");
-const refStart = source.indexOf("  async function refreshAfterTransfer()");
-const refEnd = source.indexOf("  async function openTransfer(");
-assert.ok(capStart >= 0 && refStart > capStart && refEnd > refStart, "transfer slice markers must match dashboard-settings.js");
-const capture = source.slice(capStart, refStart);
-const refresh = source.slice(refStart, refEnd);
+const renderSource = fs.readFileSync(path.join(__dirname, "../assets/dashboard-settings-render.js"), "utf8");
+const capStart = renderSource.indexOf("    var transferDraftSelector");
+const refStart = renderSource.indexOf("    async function refreshAfterTransfer()");
+const refEnd = renderSource.indexOf("    async function openTransfer(");
+const inputStart = renderSource.indexOf('      content.addEventListener("input",');
+const inputEnd = renderSource.indexOf('      view.querySelectorAll("[data-settings-transfer]")');
+assert.ok(capStart >= 0 && refStart > capStart && refEnd > refStart, "transfer slice markers must match dashboard-settings-render.js");
+assert.ok(inputStart > refEnd && inputEnd > inputStart, "transfer draft capture markers must match the renderer start function");
+const capture = renderSource.slice(capStart, refStart) + renderSource.slice(inputStart, inputEnd);
+const refresh = renderSource.slice(refStart, refEnd);
 
 function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, failScope = "", draftControl = "", parentDocument = null} = {}) {
   const input = {matches: selector => selector.split(", ").includes(draftControl)};
@@ -63,6 +67,7 @@ function fixture({inputDraft = false, graphDraft = false, queuedDraft = false, f
     el() { throw new Error("existing notice expected"); },
     __recordSibling(name) { siblingSpies[name]++; }
   };
+  sandbox.state = sandbox;
   sandbox.window = sandbox;
   vm.createContext(sandbox);
   assert.ok(wfUiSource, "workflow-mode-ui-classic.mjs must be built for transfer workflow-mode checks");

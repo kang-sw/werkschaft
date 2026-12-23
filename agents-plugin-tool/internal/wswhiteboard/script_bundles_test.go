@@ -44,6 +44,63 @@ func TestScriptBundlesExposeServingParts(t *testing.T) {
 	}
 }
 
+func TestAnswersBundleMatchesPageAssetsAndAttributesPopupFragments(t *testing.T) {
+	bundles, err := ScriptBundles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts, ok := bundles["answers"]
+	if !ok {
+		t.Fatal(`ScriptBundles()["answers"] is missing`)
+	}
+	wantCount := 1 + 1 + len(boardPopupComposerFiles) + 1 + 1
+	if len(parts) != wantCount {
+		t.Fatalf("answers bundle has %d parts, want %d", len(parts), wantCount)
+	}
+	checkPart := func(idx int, wantFile string, wantBody string) {
+		t.Helper()
+		got := parts[idx]
+		if got.File != wantFile {
+			t.Errorf("part[%d].File = %q, want %q", idx, got.File, wantFile)
+		}
+		if got.Body != wantBody {
+			t.Errorf("part[%d].Body differs from expected (%d vs %d bytes)", idx, len(got.Body), len(wantBody))
+		}
+	}
+	answersRaw, err := embeddedAsset("answers.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPart(0, "internal/wswhiteboard/assets/answers.js", string(answersRaw))
+	checkPart(1, "", "\n;\n")
+	for i, name := range boardPopupComposerFiles {
+		raw, err := embeddedAsset(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkPart(2+i, "internal/wswhiteboard/assets/"+name, string(raw))
+	}
+	sepIdx := 2 + len(boardPopupComposerFiles)
+	checkPart(sepIdx, "", "\n;\n")
+	replyRaw, err := embeddedAsset("topic-reply-bar.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPart(sepIdx+1, "internal/wswhiteboard/assets/topic-reply-bar.js", string(replyRaw))
+
+	var assembled strings.Builder
+	for _, part := range parts {
+		assembled.WriteString(part.Body)
+	}
+	assets, err := PageAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assembled.String() != string(assets.AnswersScript) {
+		t.Fatalf("assembled answers bundle (%d bytes) differs from PageAssets().AnswersScript (%d bytes)", assembled.Len(), len(assets.AnswersScript))
+	}
+}
+
 func manifestModuleRoot(t *testing.T) string {
 	t.Helper()
 	root, err := os.Getwd()

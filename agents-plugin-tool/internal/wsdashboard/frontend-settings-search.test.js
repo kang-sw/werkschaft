@@ -520,7 +520,7 @@ for (const name of [
 "dashboard-settings-nav.js",
 "dashboard-settings-search.js",
 "dashboard-settings-adapters.js",
-"dashboard-settings.js"
+"dashboard-settings-sections.js", "dashboard-settings-render.js", "dashboard-settings.js"
 ]) {
 vm.runInContext(readAsset(name), ctx);
 }

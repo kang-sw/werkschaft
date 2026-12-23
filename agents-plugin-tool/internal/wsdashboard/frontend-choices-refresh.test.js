@@ -377,9 +377,9 @@ test("Settings Account harness actions and ws-account-changed invalidate and rel
   assert.equal(statusRefreshes, 4);
 
   // Preserve Settings shell wrapper listener contract and cleanup while combobox owns reloadChoices.
-  const settingsSrc = readAsset("dashboard-settings.js");
-  const wrapperMatch = settingsSrc.match(/var onAccountChanged = (function \(event\) \{[\s\S]*?\n      \});/);
-  assert.ok(wrapperMatch, "dashboard-settings.js defines the onAccountChanged wrapper");
+  const settingsSrc = readAsset("dashboard-settings-render.js");
+  const wrapperMatch = settingsSrc.match(/var onAccountChanged = (function \(event\) \{[\s\S]*?\n        \});/);
+  assert.ok(wrapperMatch, "dashboard-settings-render.js defines the onAccountChanged wrapper");
   assert.match(settingsSrc, /addEventListener\("ws-account-changed",\s*onAccountChanged\)/);
   assert.match(settingsSrc, /removeEventListener\("ws-account-changed",\s*onAccountChanged\)/);
   const order = [];
@@ -396,6 +396,7 @@ test("Settings Account harness actions and ws-account-changed invalidate and rel
     snapshot: { entries: policyEntries },
     renderCounts() { renders++; }
   });
+  wrapperCtx.state = wrapperCtx;
   const onAccountChanged = vm.runInContext("(" + wrapperMatch[1] + ")", wrapperCtx);
   onAccountChanged({ detail: { disabled_harnesses: ["codex", "werk"] } });
   assert.deepEqual(order, ["refreshStatus", "apply"], "refreshStatus runs before applying disabled_harnesses");
