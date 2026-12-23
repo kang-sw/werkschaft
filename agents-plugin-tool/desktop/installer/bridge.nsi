@@ -23,8 +23,12 @@
 ; preemptively. The single daemon exception is the vetted bundled
 ; recovery helper (resources\daemon\ws-mcp.exe, the NEW staged payload
 ; on install and the installed payload on uninstall) invoked with an
-; explicit action: locked-install only after the bounded backup rename
-; retries fail on a locked install file, uninstall only from the
+; explicit action: locked-install only on explicit lock evidence
+; from the bounded backup rename (ERROR_SHARING_VIOLATION,
+; ERROR_LOCK_VIOLATION or ERROR_USER_MAPPED_FILE, or a directory
+; ERROR_ACCESS_DENIED backed by typed share-lock proof on the
+; installed daemon helper), never on any backup failure alone;
+; uninstall only from the
 ; uninstall section. The Go helper itself performs the name+owner+PID
 ; checked same-user tree stop; this script never enumerates or kills
 ; processes by itself. The user data directory
@@ -103,6 +107,10 @@ Var WSPath
 Var WSAttempt
 Var WSActionFlag
 Var WSBackupFailures
+Var WSBackupLockFailures
+Var WSBackupAccessFailures
+Var WSBackupNonLockFailures
+Var WSLockEvidence
 Var WSInstallFailures
 Var WSRestoreFailures
 Var WSValidateFailures
@@ -126,6 +134,7 @@ Var WSRenameSrc
 Var WSRenameDst
 Var WSRenameMax
 Var WSRenameOk
+Var WSRenameErr
 Var WSDeletePath
 Var WSDeleteMax
 Var WSDeleteOk
@@ -162,6 +171,10 @@ Var WSRecoverOk
 Var WSRecoverExit
 Var WSRecoverOut
 Var WSRecoverTried
+Var WSDaemonLockOk
+Var WSDaemonLockErr
+Var WSDaemonLockPath
+Var WSDaemonLockHandle
 
 !ifdef ICON_FILE
   !define MUI_ICON "${ICON_FILE}"
@@ -792,7 +805,8 @@ FunctionEnd
 ; The action macros below take wrapper parameters (NAME KIND SOURCE)
 ; and report through the WS* failure counters. Typed checks, renames
 ; and deletes go through the shared helpers above (one definition per
-; context, except the installer-only rename retry: the uninstaller
+; context, except the installer-only rename retry and daemon-lock
+; probe: the uninstaller
 ; never renames, and an unused un.WSRenameRetry would warn), which
 ; preserve the registers they use, so the thin
 ; wrappers need no register save/restore of their own. Bounded loops
@@ -847,26 +861,97 @@ Function ${UN}WSExactEqual
 FunctionEnd
 
 ; Bounded rename retry: $WSRenameSrc/$WSRenameDst/$WSRenameMax in,
-; $WSRenameOk out. Installer-only: the uninstaller never renames.
+; $WSRenameOk and the last attempt's Win32 error $WSRenameErr out.
+; MoveFileW without REPLACE_EXISTING preserves the no-overwrite
+; semantics the typed callers rely on (a present destination always
+; fails), and the ?e error is popped immediately so callers can
+; classify the failure instead of guessing. Installer-only: the
+; uninstaller never renames.
 !if "${UN}" == ""
 Function ${UN}WSRenameRetry
+  Push $0
   Push $1
   StrCpy $WSRenameOk 0
+  StrCpy $WSRenameErr 0
   StrCpy $1 0
   ${While} $1 < $WSRenameMax
     ${If} $WSRenameOk = 1
       ${Break}
     ${EndIf}
     ClearErrors
-    Rename "$WSRenameSrc" "$WSRenameDst"
-    ${IfNot} ${Errors}
+    System::Call 'kernel32::MoveFileW(w "$WSRenameSrc", w "$WSRenameDst") i .r0 ?e'
+    Pop $WSRenameErr
+    ${If} $0 != 0
       StrCpy $WSRenameOk 1
+      StrCpy $WSRenameErr 0
     ${Else}
       Sleep 250
       IntOp $1 $1 + 1
     ${EndIf}
   ${EndWhile}
   Pop $1
+  Pop $0
+FunctionEnd
+
+; Explicit share-lock proof on the installed daemon helper, for the
+; one ambiguous backup outcome: renaming the resources directory
+; fails with ERROR_ACCESS_DENIED (5) while a running ws-mcp.exe in
+; that subtree blocks the directory rename. A directory-level 5 is
+; never lock evidence by itself (an ACL denies exactly the same
+; way), so the caller may act on it only when this probe proves a
+; real lock on the typed installed file: resources, daemon and
+; ws-mcp.exe must each pass the typed non-reparse check (any
+; failure, absence or unknown denies proof), and a share-mode-0
+; CreateFileW OPEN_EXISTING probe must fail with an actual sharing
+; or lock violation (32/33/1224). A successful probe is closed
+; untouched and proves no lock; any other probe error (including
+; access denied from an ACL) denies proof. Read-only: nothing is
+; created, truncated or moved. Installer-only.
+Function ${UN}WSCheckDaemonLock
+  Push $0
+  Push $1
+  StrCpy $WSDaemonLockOk 0
+  StrCpy $WSDaemonLockErr 0
+  StrCpy $WSDaemonLockHandle ""
+  StrCpy $WSDaemonLockPath "$INSTDIR\resources\daemon\ws-mcp.exe"
+  StrCpy $WSCheckPath "$INSTDIR\resources"
+  StrCpy $WSCheckKind "dir"
+  Call WSCheckTyped
+  ${If} $WSCheckOk = 1
+    StrCpy $WSCheckPath "$INSTDIR\resources\daemon"
+    StrCpy $WSCheckKind "dir"
+    Call WSCheckTyped
+    ${If} $WSCheckOk = 1
+      StrCpy $WSCheckPath $WSDaemonLockPath
+      StrCpy $WSCheckKind "file"
+      Call WSCheckTyped
+      ${If} $WSCheckOk = 1
+        ; FILE_READ_DATA (1), share mode 0, OPEN_EXISTING (3),
+        ; FILE_FLAG_OPEN_REPARSE_POINT|FILE_ATTRIBUTE_NORMAL
+        ; (0x00200080): a share-locked running image refuses the
+        ; share-mode-0 open with 32 while an unlocked file opens
+        ; and is closed again below.
+        ClearErrors
+        System::Call 'kernel32::CreateFileW(w "$WSDaemonLockPath", i 1, i 0, p 0, i 3, i 2097280, p 0) p .r0 ?e'
+        Pop $WSDaemonLockErr
+        ${If} $0 == "-1"
+        ${OrIf} $0 == "4294967295"
+        ${OrIf} $0 == "0"
+          ${If} $WSDaemonLockErr == "32"
+          ${OrIf} $WSDaemonLockErr == "33"
+          ${OrIf} $WSDaemonLockErr == "1224"
+            StrCpy $WSDaemonLockOk 1
+          ${EndIf}
+        ${Else}
+          StrCpy $WSDaemonLockHandle $0
+          System::Call 'kernel32::CloseHandle(p $WSDaemonLockHandle) i .r1'
+          StrCpy $WSDaemonLockHandle ""
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  Pop $1
+  Pop $0
 FunctionEnd
 !endif
 
@@ -960,8 +1045,15 @@ Function WSWriteStagedBundleType
 FunctionEnd
 
 ; Backup pass: move one existing owned entry aside into $WSBackupDir.
-; Absent (err 2/3) is a no-op; present-but-reparse/mismatched or access
-; denied counts as a backup failure.
+; Absent (err 2/3) is a no-op. Every other failure also increments
+; $WSBackupNonLockFailures unless the bounded rename itself proved
+; a lock: its final MoveFileW error is a sharing/lock violation
+; (32/33/1224, counted in $WSBackupLockFailures), or - only for the
+; resources directory, whose rename a running daemon in its subtree
+; blocks with ERROR_ACCESS_DENIED (5) - a candidate counted in
+; $WSBackupAccessFailures for the typed daemon-file proof in the
+; Install section. A typed-check failure (reparse point, type
+; mismatch, ACL) is never lock evidence.
 !macro WS_BACKUP_ONE NAME KIND SOURCE
   StrCpy $WSCheckPath "$INSTDIR\${NAME}"
   StrCpy $WSCheckKind "${KIND}"
@@ -973,11 +1065,25 @@ FunctionEnd
     Call WSRenameRetry
     ${If} $WSRenameOk != 1
       IntOp $WSBackupFailures $WSBackupFailures + 1
+      ${If} $WSRenameErr == "32"
+      ${OrIf} $WSRenameErr == "33"
+      ${OrIf} $WSRenameErr == "1224"
+        IntOp $WSBackupLockFailures $WSBackupLockFailures + 1
+      ${Else}
+        ${If} $WSRenameErr == "5"
+        ${AndIf} "${KIND}" == "dir"
+        ${AndIf} "${NAME}" == "resources"
+          IntOp $WSBackupAccessFailures $WSBackupAccessFailures + 1
+        ${Else}
+          IntOp $WSBackupNonLockFailures $WSBackupNonLockFailures + 1
+        ${EndIf}
+      ${EndIf}
     ${EndIf}
   ${Else}
     ${If} $WSCheckErr != "2"
     ${AndIf} $WSCheckErr != "3"
       IntOp $WSBackupFailures $WSBackupFailures + 1
+      IntOp $WSBackupNonLockFailures $WSBackupNonLockFailures + 1
     ${EndIf}
   ${EndIf}
 !macroend
@@ -1631,11 +1737,37 @@ Section "Install"
   ; Backup pass (no new payload in place yet): move every existing
   ; owned entry aside. A failure here restores from the backup only.
   StrCpy $WSBackupFailures 0
+  StrCpy $WSBackupLockFailures 0
+  StrCpy $WSBackupAccessFailures 0
+  StrCpy $WSBackupNonLockFailures 0
   !insertmacro WS_OWNED_ENTRIES WS_BACKUP_ONE
-  ${If} $WSBackupFailures > 0
+  ; Explicit lock evidence, never failure alone: a sharing/lock/
+  ; user-mapped rename error (32/33/1224) is proof by itself, while
+  ; a resources-directory access-denied (5) becomes proof only when
+  ; WSCheckDaemonLock proves a real share lock on the typed
+  ; installed resources\daemon\ws-mcp.exe. Any non-lock failure
+  ; (reparse, type mismatch, ACL, other rename errors) vetoes the
+  ; cleanup below, so unlocked same-minor workers are never killed
+  ; for an unrelated backup problem.
+  StrCpy $WSLockEvidence 0
+  ${If} $WSBackupLockFailures > 0
+    StrCpy $WSLockEvidence 1
+  ${EndIf}
+  ${If} $WSLockEvidence != 1
+  ${AndIf} $WSBackupAccessFailures > 0
+  ${AndIf} $WSBackupNonLockFailures = 0
+    Call WSCheckDaemonLock
+    ${If} $WSDaemonLockOk = 1
+      StrCpy $WSLockEvidence 1
+    ${EndIf}
+  ${EndIf}
+  ${If} $WSLockEvidence = 1
+  ${AndIf} $WSBackupNonLockFailures = 0
+  ${AndIf} $WSBackupFailures > 0
   ${AndIf} $WSRecoverTried != 1
-    ; Locked-file fallback, once only, after the bounded backup rename
-    ; retries above have already failed: a running daemon can lock
+    ; Locked-file fallback, once only, and only on the explicit
+    ; lock evidence above after the bounded backup rename retries
+    ; have already failed: a running daemon can lock
     ; resources\daemon\ws-mcp.exe against the rename-aside. Run the
     ; NEW staged helper (never the old $INSTDIR copy, which may be the
     ; locked or pre-fix binary) with --action=locked-install, then
@@ -1652,6 +1784,9 @@ Section "Install"
     ${If} $WSRecoverOk = 1
       Sleep 1000
       StrCpy $WSBackupFailures 0
+      StrCpy $WSBackupLockFailures 0
+      StrCpy $WSBackupAccessFailures 0
+      StrCpy $WSBackupNonLockFailures 0
       !insertmacro WS_OWNED_ENTRIES WS_BACKUP_ONE
     ${EndIf}
   ${EndIf}

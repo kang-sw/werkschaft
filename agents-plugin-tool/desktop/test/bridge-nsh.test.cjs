@@ -97,15 +97,17 @@ test('running app: guarded MAINBINARYNAME, CSV check, force-close by image name 
   assert.deepEqual(kills, ['nsExec::ExecToStack /OEM /TIMEOUT=10000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}"\'' ]);
   assert.doesNotMatch(CODE, /taskkill[^\n]*\/T\b/i);
   assert.ok(!CODE.includes('INFO: No tasks') && !CODE.includes('No tasks are running'), 'no English no-match wording is assumed');
-  // The daemon image name may appear only as the two vetted helper
-  // payload paths (staged on install, installed on uninstall); there
-  // is never a taskkill/tasklist/wildcard process command for it.
+  // The daemon image name may appear only as the vetted helper
+  // payload paths (staged on install, installed on uninstall) and
+  // the typed installed path of the read-only share-lock probe;
+  // there is never a taskkill/tasklist/wildcard process command for it.
   assert.doesNotMatch(CODE, /KillProcess|nsProcess/i);
   const daemonPathLines = LINES.filter(line => line.includes('ws-mcp'));
   assert.deepEqual(daemonPathLines, [
+    'StrCpy $WSDaemonLockPath "$INSTDIR\\resources\\daemon\\ws-mcp.exe"',
     'StrCpy $WSRecoverBinary "$WSStageDir\\resources\\daemon\\ws-mcp.exe"',
     'StrCpy $WSRecoverBinary "$INSTDIR\\resources\\daemon\\ws-mcp.exe"',
-  ], 'ws-mcp appears only as the staged/install helper payload path');
+  ], 'ws-mcp appears only as the lock-probe typed path and the staged/install helper payload paths');
   assert.ok(!LINES.some(line => /taskkill|tasklist/i.test(line) && line.includes('ws-mcp')),
     'no direct process command ever targets the daemon image');
   assert.ok(LINES.includes('Sleep 500'));
@@ -442,8 +444,11 @@ test('rollback: separate passes, stacked install names moved back before restore
   assert.ok(rollback.includes('Call WSRenameRetry'));
   assert.ok(rollback.some(line => line.includes('StrCpy $WSRenameDst "$WSStageDir\\$WSRollbackName"')));
   const helpers = section('!macro WS_COMMON_HELPERS', '!macroend');
-  assert.equal(helpers.filter(line => line.startsWith('Rename ')).length, 1, 'single shared rename loop');
-  assert.ok(helpers.includes('Rename "$WSRenameSrc" "$WSRenameDst"'));
+  assert.equal(helpers.filter(line => line.startsWith('Rename ')).length, 0, 'no bare NSIS Rename remains in the shared helpers');
+  assert.equal(helpers.filter(line => line.includes('kernel32::MoveFileW')).length, 1, 'single shared MoveFileW rename loop');
+  assert.ok(helpers.includes('System::Call \'kernel32::MoveFileW(w "$WSRenameSrc", w "$WSRenameDst") i .r0 ?e\''));
+  assert.ok(!helpers.some(line => line.includes('MOVEFILE_REPLACE_EXISTING') || /MoveFileExW/.test(line) && line.includes('$WSRename')),
+    'the shared rename never gains replace-existing semantics');
   const cleanAt = rollback.indexOf('!insertmacro WS_OWNED_ENTRIES WS_CLEAN_CHILD');
   const restoreAt = rollback.indexOf('!insertmacro WS_OWNED_ENTRIES WS_RESTORE_ONE');
   assert.ok(cleanAt > 0 && restoreAt > cleanAt, 'partial new payload leaves the stage before old entries return');
@@ -554,7 +559,10 @@ test('grammar: no ${While} is immediately followed by ${AndIf} (invalid LogicLib
 
 test('shared helpers: one typed check, rename and delete loop, registers preserved, stack balanced by construction', () => {
   const helpers = section('!macro WS_COMMON_HELPERS', '!macroend');
-  assert.equal(helpers.filter(line => line.startsWith('Rename ')).length, 1);
+  assert.equal(helpers.filter(line => line.startsWith('Rename ')).length, 0);
+  assert.equal(helpers.filter(line => line.includes('kernel32::MoveFileW')).length, 1);
+  assert.equal(helpers.filter(line => line.includes('kernel32::CreateFileW(w "$WSDaemonLockPath"')).length, 1,
+    'one daemon share-lock probe in the shared helpers');
   assert.equal(helpers.filter(line => line.startsWith('Delete "$WSDeletePath"')).length, 1);
   assert.equal(helpers.filter(line => line.includes('kernel32::GetFileAttributesW')).length, 1);
   assert.ok(helpers.some(line => line.includes('?e')), 'typed check reads the immediate Win32 error');
@@ -565,11 +573,13 @@ test('shared helpers: one typed check, rename and delete loop, registers preserv
   const renameAt = helpers.indexOf('Function ${UN}WSRenameRetry');
   assert.ok(renameAt > 0 && helpers[renameAt - 1] === '!if "${UN}" == ""',
     'WSRenameRetry is installer-only');
-  const renameEnd = helpers.findIndex((line, index) => index > renameAt && line === 'FunctionEnd');
-  assert.ok(renameEnd > renameAt && helpers[renameEnd + 1] === '!endif',
-    'installer-only guard closes after WSRenameRetry (no unused un.WSRenameRetry warning)');
-  assert.ok(!CODE.includes('un.WSRenameRetry') && !CODE.includes('Call ${UN}WSRenameRetry'),
-    'no uninstaller rename-retry definition or call');
+  const probeAt = helpers.indexOf('Function ${UN}WSCheckDaemonLock');
+  assert.ok(probeAt > renameAt, 'the daemon lock probe follows the rename retry inside the installer-only guard');
+  const probeEnd = helpers.findIndex((line, index) => index > probeAt && line === 'FunctionEnd');
+  assert.ok(probeEnd > probeAt && helpers[probeEnd + 1] === '!endif',
+    'installer-only guard closes after WSCheckDaemonLock (no unused un.* definitions warning)');
+  assert.ok(!CODE.includes('un.WSRenameRetry') && !CODE.includes('un.WSCheckDaemonLock') && !CODE.includes('Call ${UN}WSRenameRetry') && !CODE.includes('Call ${UN}WSCheckDaemonLock'),
+    'no uninstaller rename-retry or daemon-lock definition or call');
   // Every helper function pushes exactly the registers it pops. LINES are
   // trimmed, so Push/Pop lines carry no leading indent. The typed check's
   // `?e` System::Call pushes a Win32 error that the following Pop consumes;
@@ -583,9 +593,15 @@ test('shared helpers: one typed check, rename and delete loop, registers preserv
     const eAt = fnLines.findIndex(line => line.includes('?e'));
     let pops = popsAll;
     if (eAt >= 0) {
-      assert.ok(fnLines[eAt].includes('System::Call') && fnLines[eAt + 1] === 'Pop $WSCheckErr',
+      assert.ok(fnLines[eAt].includes('System::Call'), '?e rides a System::Call line');
+      const errPops = ['$WSCheckErr', '$WSRenameErr', '$WSDaemonLockErr'];
+      assert.equal(errPops.filter(reg => popsAll.includes(reg)).length, 1,
+        'exactly one ?e error pop per helper that reads a Win32 error');
+      const errPop = errPops.find(reg => popsAll.includes(reg));
+      assert.equal(fnLines[eAt + 1], 'Pop ' + errPop,
         '?e error value is consumed by the immediately following Pop');
-      pops = popsAll.filter(reg => reg !== '$WSCheckErr');
+      pops = [...popsAll];
+      pops.splice(pops.indexOf(errPop), 1);
       assert.equal(popsAll.length, pops.length + 1, '?e+Pop accounted exactly once');
     }
     assert.deepEqual(pops.reverse(), pushes, `helper register save/restore balanced: ${fn.slice(0, 40)}`);
@@ -600,6 +616,8 @@ test('wide-string System::Call path arguments are quoted (paths may contain spac
   assert.match(CODE, /GetFileAttributesW\(w "\$WSCheckPath"\)/);
   assert.match(CODE, /CreateDirectoryW\(w "\$WSBackupDir", p 0\)/);
   assert.match(CODE, /MoveFileExW\(w "\$WSMarkerTmp", w "\$WSMarkerPath", i 8\)/);
+  assert.match(CODE, /MoveFileW\(w "\$WSRenameSrc", w "\$WSRenameDst"\)/);
+  assert.match(CODE, /CreateFileW\(w "\$WSDaemonLockPath", i 1, i 0, p 0, i 3, i 2097280, p 0\)/);
   assert.doesNotMatch(CODE, /lstrcmpW/, 'exact equality never interpolates operands into a System::Call string');
   assert.match(CODE, /StrCmpS \$WSEqA \$WSEqB ws_exact_equal_match/);
 });
@@ -613,6 +631,140 @@ test('restore: access denied is a failure, never mistaken for absence', () => {
     'occupied destination, rename failure and non-absence check errors all count');
   const backup = section('!macro WS_BACKUP_ONE', '!macroend');
   assert.ok(backup.includes('${If} $WSCheckErr != "2"'), 'backup shares the same absence distinction');
+});
+
+test('locked-install eligibility: explicit lock evidence only, any other backup failure never reaches the helper', () => {
+  // Classification inside the backup macro: the final MoveFileW error
+  // decides. Sharing/lock/user-mapped violations (32/33/1224) count
+  // as lock failures; only the resources directory rename failing
+  // with access-denied (5) counts as an access candidate for the
+  // typed daemon-file proof; everything else is a non-lock failure.
+  const backup = section('!macro WS_BACKUP_ONE', '!macroend');
+  const lockIncr = 'IntOp $WSBackupLockFailures $WSBackupLockFailures + 1';
+  const accessIncr = 'IntOp $WSBackupAccessFailures $WSBackupAccessFailures + 1';
+  const nonLockIncr = 'IntOp $WSBackupNonLockFailures $WSBackupNonLockFailures + 1';
+  assert.ok(backup.includes('${If} $WSRenameErr == "32"'));
+  assert.ok(backup.includes('${OrIf} $WSRenameErr == "33"'));
+  assert.ok(backup.includes('${OrIf} $WSRenameErr == "1224"'));
+  assert.ok(backup.indexOf('${If} $WSRenameErr == "32"') < backup.indexOf(lockIncr),
+    'the lock counter is incremented only under the 32/33/1224 chain');
+  assert.ok(backup.includes('${If} $WSRenameErr == "5"'));
+  assert.ok(backup.includes('${AndIf} "${KIND}" == "dir"'));
+  assert.ok(backup.includes('${AndIf} "${NAME}" == "resources"'),
+    'a directory-level 5 is a candidate only for the resources subtree root');
+  assert.ok(backup.indexOf(lockIncr) < backup.indexOf('${If} $WSRenameErr == "5"')
+    && backup.indexOf('${If} $WSRenameErr == "5"') < backup.indexOf(accessIncr)
+    && backup.indexOf(accessIncr) < backup.indexOf(nonLockIncr),
+    'lock, then resources-dir-5 candidate, then the non-lock remainder, in that order');
+  assert.equal(backup.filter(line => line === lockIncr).length, 1);
+  assert.equal(backup.filter(line => line === accessIncr).length, 1);
+  assert.equal(backup.filter(line => line === nonLockIncr).length, 2,
+    'the non-lock remainder and the typed-check branch are the only non-lock increments');
+  assert.equal(LINES.filter(line => line.includes('IntOp $WSBackupLockFailures')).length, 1,
+    'no other site can mint lock evidence');
+  assert.equal(LINES.filter(line => line.includes('IntOp $WSBackupAccessFailures')).length, 1);
+  assert.equal(LINES.filter(line => line.includes('IntOp $WSBackupNonLockFailures')).length, 2);
+  // Typed-check failures (reparse point, type mismatch, ACL) sit in
+  // the final Else branch: they count as backup failures and as
+  // non-lock failures, and can never mint lock or access evidence.
+  const typedBranch = backup.slice(backup.lastIndexOf('${Else}'));
+  assert.ok(typedBranch.includes(nonLockIncr));
+  assert.ok(!typedBranch.some(line => line.includes('WSBackupLockFailures') || line.includes('WSBackupAccessFailures')),
+    'a typed-check failure is never lock evidence');
+  // The probe behind the directory-5 path: typed non-reparse checks
+  // on resources (dir), daemon (dir) and ws-mcp.exe (file), in that
+  // order, before one share-mode-0 CreateFileW whose ?e error is
+  // popped immediately. Proof is set exactly once, only under the
+  // actual sharing/lock violations - never under error 5, which an
+  // ACL produces identically - and a successful open is closed.
+  const probe = section('Function ${UN}WSCheckDaemonLock', 'FunctionEnd');
+  assert.deepEqual(probe.filter(line => line === 'Call WSCheckTyped'),
+    ['Call WSCheckTyped', 'Call WSCheckTyped', 'Call WSCheckTyped'],
+    'three typed checks gate the probe');
+  const dirKinds = probe.map((line, index) => line === 'StrCpy $WSCheckKind "dir"' ? index : -1).filter(index => index >= 0);
+  const fileKindAt = probe.indexOf('StrCpy $WSCheckKind "file"');
+  assert.equal(dirKinds.length, 2);
+  assert.ok(dirKinds[0] < dirKinds[1] && dirKinds[1] < fileKindAt,
+    'resources dir, then daemon dir, then daemon file');
+  assert.ok(probe.indexOf('StrCpy $WSCheckPath "$INSTDIR\\resources"') < dirKinds[1]
+    && probe.indexOf('StrCpy $WSCheckPath "$INSTDIR\\resources\\daemon"') > dirKinds[0]
+    && probe.indexOf('StrCpy $WSCheckPath $WSDaemonLockPath') < fileKindAt,
+    'each typed check targets its own path');
+  const probeCallAt = probe.findIndex(line => line.includes('kernel32::CreateFileW'));
+  assert.ok(probeCallAt > fileKindAt, 'the CreateFileW probe runs only after every typed check');
+  assert.equal(probe[probeCallAt],
+    'System::Call \'kernel32::CreateFileW(w "$WSDaemonLockPath", i 1, i 0, p 0, i 3, i 2097280, p 0) p .r0 ?e\'');
+  assert.equal(probe[probeCallAt + 1], 'Pop $WSDaemonLockErr');
+  assert.equal(probe.filter(line => line === 'StrCpy $WSDaemonLockOk 1').length, 1);
+  const proofAt = probe.indexOf('StrCpy $WSDaemonLockOk 1');
+  assert.ok(probe.indexOf('${If} $WSDaemonLockErr == "32"') < proofAt
+    && probe.indexOf('${OrIf} $WSDaemonLockErr == "33"') < proofAt
+    && probe.indexOf('${OrIf} $WSDaemonLockErr == "1224"') < proofAt,
+    'proof is granted only under an actual sharing/lock violation');
+  assert.ok(!probe.some(line => line.includes('$WSDaemonLockErr == "5"')),
+    'access-denied alone is never proof: an ACL denies the same way');
+  assert.ok(probe.indexOf('System::Call \'kernel32::CloseHandle(p $WSDaemonLockHandle) i .r1\'') > proofAt,
+    'a successful probe open is closed untouched');
+  assert.ok(!probe.some(line => /^(Rename|Delete|RMDir)\b/.test(line) || line.includes('MoveFile') || line.includes('daemon-recover')),
+    'the probe moves nothing, deletes nothing and executes nothing');
+  // Install-section gating: counters reset before the backup pass,
+  // direct lock evidence or the gated probe sets $WSLockEvidence,
+  // and the helper runs only behind evidence plus a zero non-lock
+  // veto. The sole remaining bare $WSBackupFailures check is the
+  // pre-existing restore path after the gate.
+  const install = section('Section "Install"', 'SectionEnd');
+  const firstBackup = install.indexOf('!insertmacro WS_OWNED_ENTRIES WS_BACKUP_ONE');
+  assert.ok(firstBackup > 0);
+  const resetLines = [
+    'StrCpy $WSBackupFailures 0',
+    'StrCpy $WSBackupLockFailures 0',
+    'StrCpy $WSBackupAccessFailures 0',
+    'StrCpy $WSBackupNonLockFailures 0',
+  ];
+  let resetAt = -1;
+  for (const line of resetLines) {
+    const at = install.indexOf(line);
+    assert.ok(at > resetAt && at < firstBackup, line + ' resets before the backup pass, in order');
+    resetAt = at;
+  }
+  const daemonProbeAt = install.indexOf('Call WSCheckDaemonLock');
+  assert.equal(install.filter(line => line === 'Call WSCheckDaemonLock').length, 1);
+  assert.ok(daemonProbeAt > firstBackup, 'the probe runs only after a completed backup pass');
+  assert.ok(install.slice(firstBackup, daemonProbeAt).includes('${If} $WSBackupLockFailures > 0'),
+    'direct sharing/lock evidence is read before the probe fallback');
+  assert.deepEqual(install.slice(daemonProbeAt - 3, daemonProbeAt), [
+    '${If} $WSLockEvidence != 1',
+    '${AndIf} $WSBackupAccessFailures > 0',
+    '${AndIf} $WSBackupNonLockFailures = 0',
+  ], 'the probe runs only for an access candidate with no non-lock veto');
+  const actionAt = install.indexOf('StrCpy $WSRecoverAction "locked-install"');
+  assert.equal(install.filter(line => line === 'StrCpy $WSRecoverAction "locked-install"').length, 1);
+  assert.equal(LINES.filter(line => line.includes('"locked-install"')).length, 1,
+    'locked-install is assigned at exactly one site');
+  assert.ok(daemonProbeAt < actionAt);
+  assert.deepEqual(install.slice(actionAt - 6, actionAt - 2), [
+    '${If} $WSLockEvidence = 1',
+    '${AndIf} $WSBackupNonLockFailures = 0',
+    '${AndIf} $WSBackupFailures > 0',
+    '${AndIf} $WSRecoverTried != 1',
+  ], 'the helper is gated on evidence plus the non-lock veto, never on failure alone');
+  assert.equal(install[actionAt - 1], 'StrCpy $WSRecoverBinary "$WSStageDir\\resources\\daemon\\ws-mcp.exe"',
+    'only the vetted staged helper binary may run');
+  assert.equal(install[actionAt + 1], 'Call WSDaemonRecover');
+  assert.equal(install.filter(line => line === 'Call WSDaemonRecover').length, 1);
+  const bareFailChecks = install.map((line, index) => line === '${If} $WSBackupFailures > 0' ? index : -1).filter(index => index >= 0);
+  assert.deepEqual(bareFailChecks.length, 1);
+  assert.ok(bareFailChecks[0] > actionAt && install[bareFailChecks[0] + 1] === 'Goto ws_backup_fail',
+    'the only bare backup-failure check left is the pre-existing restore path');
+  const secondBackup = install.indexOf('!insertmacro WS_OWNED_ENTRIES WS_BACKUP_ONE', firstBackup + 1);
+  assert.ok(secondBackup > actionAt, 'the backup pass retries once after a successful helper');
+  const retrySlice = install.slice(actionAt, secondBackup);
+  for (const line of resetLines) {
+    assert.ok(retrySlice.includes(line), line + ' resets again before the retry pass');
+  }
+  const backupFail = install.slice(install.indexOf('ws_backup_fail:'));
+  assert.ok(backupFail.includes('!insertmacro WS_OWNED_ENTRIES WS_RESTORE_ONE'),
+    'backup failure without lock evidence still restores through the prior bounded path');
 });
 
 test('passive /P: progress retained, staging silent with SetOverwrite try, explicit failures and engine abort quit with error level 2', () => {

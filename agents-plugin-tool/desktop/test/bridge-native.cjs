@@ -31,7 +31,12 @@
 // stubbed in EVERY variant (Push "fixture-no-match" then Push "1", a
 // refusing helper) so test-mode builds never execute a helper binary
 // on the host; its real behavior is covered by the Go daemon-recover
-// suites and the static contracts, never by a fixture dummy.
+// suites and the static contracts, never by a fixture dummy. The
+// daemon share-lock probe behind locked-install eligibility is a
+// read-only CreateFileW open/close on the typed fixture file (no
+// process command), so it runs for real in fixture variants where
+// the directory access-denied path is reached and closes untouched
+// when the fixture helper is unlocked.
 // The harness itself never terminates a process by a raw pid: cleanup
 // severs its own sockets (grandchildren exit on socket close/error),
 // stops the spawned parent through its handle, and uses reported pids
@@ -94,6 +99,18 @@ const REAL_KILL_COMMANDS = [
 // carry it only as the fixture Push pair with a "1" exit token.
 const RECOVER_COMMAND =
   'nsExec::ExecToStack /OEM /TIMEOUT=90000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$WSRecoverBinary" daemon-recover --action=$WSRecoverAction"\'';
+
+// The two Win32 lines behind the locked-install eligibility gate,
+// verbatim: the shared bounded rename is MoveFileW with its ?e error
+// popped immediately, and the directory access-denied path is proven
+// by a share-mode-0 CreateFileW probe on the typed installed daemon
+// helper, likewise with its ?e error popped immediately. Neither
+// line executes a process: the helper command above stays stubbed in
+// every variant, and the probe only opens/closes the fixture file.
+const RENAME_MOVEFILE_COMMAND =
+  'System::Call \'kernel32::MoveFileW(w "$WSRenameSrc", w "$WSRenameDst") i .r0 ?e\'';
+const DAEMON_LOCK_PROBE_COMMAND =
+  'System::Call \'kernel32::CreateFileW(w "$WSDaemonLockPath", i 1, i 0, p 0, i 3, i 2097280, p 0) p .r0 ?e\'';
 
 function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -175,6 +192,28 @@ function transformBridgeSource(source, opts) {
   // Normalize CRLF/CR sources up front so every asserted substitution
   // below sees LF text regardless of the checked-out line endings.
   let s = source.replace(/\r\n?/g, '\n');
+  // Locked-install eligibility stays explicit in every variant: the
+  // shared rename is the one MoveFileW line with its error popped
+  // immediately (never the bare NSIS Rename, whose failure carries
+  // no Win32 code), and the daemon share-lock probe is present
+  // exactly once, likewise popped immediately. Drift here must fail
+  // the transform loudly instead of silently changing which backup
+  // failures may reach the (stubbed) helper.
+  {
+    const srcLines = codeLines(s);
+    const renameAt = srcLines.indexOf(RENAME_MOVEFILE_COMMAND);
+    assert.ok(renameAt >= 0 && srcLines.indexOf(RENAME_MOVEFILE_COMMAND, renameAt + 1) < 0,
+      'transform lock-evidence drift: exactly one MoveFileW rename line');
+    assert.equal(srcLines[renameAt + 1], 'Pop $WSRenameErr',
+      'transform lock-evidence drift: MoveFileW ?e popped immediately');
+    assert.ok(!srcLines.some(line => line.startsWith('Rename ')),
+      'transform lock-evidence drift: no bare NSIS Rename line remains');
+    const probeAt = srcLines.indexOf(DAEMON_LOCK_PROBE_COMMAND);
+    assert.ok(probeAt >= 0 && srcLines.indexOf(DAEMON_LOCK_PROBE_COMMAND, probeAt + 1) < 0,
+      'transform lock-evidence drift: exactly one daemon lock-probe line');
+    assert.equal(srcLines[probeAt + 1], 'Pop $WSDaemonLockErr',
+      'transform lock-evidence drift: lock-probe ?e popped immediately');
+  }
   s = mustReplaceRe(s, /!define TAURI_INSTDIR "\$LOCALAPPDATA\\\$\{PRODUCTNAME\}"/,
     '!define TAURI_INSTDIR "' + installRoot + '"', 'fixture InstallDir');
   // Force the exact baked root as the first statement of both sections:
@@ -1142,7 +1181,8 @@ module.exports = {
   transformBridgeSource, buildHarness, makePayload, seedOldInstall, seedBackup, runNative,
   buildMakensisArgs, findMakensisWarning, fixtureEnv,
   realKillImageName, realKillDaemonImageName, spawnRealKillTree, cleanupRealKillTree,
-  REAL_KILL_COMMANDS, RECOVER_COMMAND, assertRealKillCommands, assertNoLeakedOutput,
+  REAL_KILL_COMMANDS, RECOVER_COMMAND, RENAME_MOVEFILE_COMMAND, DAEMON_LOCK_PROBE_COMMAND,
+  assertRealKillCommands, assertNoLeakedOutput,
 };
 
 if (require.main === module) {

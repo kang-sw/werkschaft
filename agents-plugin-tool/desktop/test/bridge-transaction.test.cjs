@@ -96,6 +96,15 @@ test('construction: real package list shapes the payload, nsh, json sidecar and 
     assert.equal(section(lines, 'Section "Uninstall"', 'SectionEnd')[1], forced,
       variant + ' Uninstall section forces exact baked root first');
     assert.ok(code.includes('RequestExecutionLevel user'), variant + ' stays unelevated');
+    // The lock-evidence Win32 lines survive every transform exactly
+    // once (the transform itself asserts them on the source); they
+    // are System::Call file operations, never process commands, so
+    // the helper-stub isolation above is unchanged.
+    assert.equal(lines.filter(line => line === harness.RENAME_MOVEFILE_COMMAND).length, 1,
+      variant + ' carries the one MoveFileW rename line');
+    assert.equal(lines.filter(line => line === harness.DAEMON_LOCK_PROBE_COMMAND).length, 1,
+      variant + ' carries the one daemon lock-probe line');
+    assert.ok(!lines.some(line => line.startsWith('Rename ')), variant + ' carries no bare NSIS Rename');
     // Process commands: only the real-kill variant keeps the three real
     // process lines (all matched against the shared exact allowlist);
     // every other variant stubs just those command lines with the
@@ -176,6 +185,17 @@ test('construction: asserted substitutions fail loud on drift, unknown variant o
     { installRoot: 'C:\\Fixture\\Werkschaft', variant: 'real-kill' });
   assert.ok(codeOf(derived).includes('!if "${MAINBINARYNAME}" != "' + harness.realKillImageName(process.pid) + '"'),
     'derived pid-unique image pinned in guard');
+  // Lock-evidence drift fails the transform before any substitution:
+  // a bare NSIS Rename (no Win32 error to classify) or a missing /
+  // duplicated daemon lock probe must never silently reach a variant.
+  const noMoveFile = PROD.replace(harness.RENAME_MOVEFILE_COMMAND, 'Rename "$WSRenameSrc" "$WSRenameDst"');
+  assert.notEqual(noMoveFile, PROD);
+  assert.throws(() => harness.transformBridgeSource(noMoveFile,
+    { installRoot: 'C:\\Fixture\\Werkschaft', variant: 'base' }), /transform lock-evidence drift/);
+  const noProbe = PROD.replace(harness.DAEMON_LOCK_PROBE_COMMAND, 'StrCpy $WSDaemonLockErr 5');
+  assert.notEqual(noProbe, PROD);
+  assert.throws(() => harness.transformBridgeSource(noProbe,
+    { installRoot: 'C:\\Fixture\\Werkschaft', variant: 'base' }), /transform lock-evidence drift/);
 });
 
 test('catalog: every native control and fault exists exactly once, bounded by suiteBudgetMs', () => {
@@ -225,7 +245,10 @@ test('ordering: install runs lock, close, settle, sweep, stage, validate, backup
     ['stage uninstaller', 'WriteUninstaller "$WSStageDir\\uninstall.exe"'],
     ['validate staged', '!insertmacro WS_OWNED_ENTRIES WS_VALIDATE_STAGED'],
     ['reset outpath to installdir', 'SetOutPath "$INSTDIR"'],
+    ['reset backup lock counters', 'StrCpy $WSBackupLockFailures 0'],
     ['backup pass', '!insertmacro WS_OWNED_ENTRIES WS_BACKUP_ONE'],
+    ['daemon lock probe fallback', 'Call WSCheckDaemonLock'],
+    ['locked-install helper action', 'StrCpy $WSRecoverAction "locked-install"'],
     ['install pass', '!insertmacro WS_OWNED_ENTRIES WS_INSTALL_ONE'],
     ['stage absent before commit', 'RMDir "$WSStageDir"'],
     ['commit marker', 'Call WSWriteCommitMarker'],
@@ -296,9 +319,14 @@ test('boundaries: production mutations stay inside owned roots, typed checks rej
     'StrCpy $R6 "$R2\\.werkschaft-committed"',
     'StrCpy $WSPath "$INSTDIR\\${NAME}"',
     'StrCpy $WSBackupDir "$INSTDIR\\$WSBackupName"',
+    'StrCpy $WSDaemonLockPath "$INSTDIR\\resources\\daemon\\ws-mcp.exe"',
   ]) {
     assert.ok(CODE.includes(expected), 'root assignment ' + expected);
   }
+  assert.deepEqual(CODE.filter(line => line.includes('kernel32::MoveFileW')), [harness.RENAME_MOVEFILE_COMMAND],
+    'the only MoveFileW is the shared bounded rename over the typed roots');
+  assert.deepEqual(CODE.filter(line => line.includes('kernel32::CreateFileW(w "$WSDaemonLockPath"')), [harness.DAEMON_LOCK_PROBE_COMMAND],
+    'the only daemon-file CreateFileW is the read-only share-lock probe');
   assert.ok(CODE.some(line => line.includes('CreateDirectoryW(w "$WSBackupDir"')), 'backup reserved under installdir');
   const typed = section(CODE, 'Function ${UN}WSCheckTyped', 'FunctionEnd');
   assert.ok(typed.some(line => line.includes('GetFileAttributesW')), 'typed check reads attributes');
