@@ -406,7 +406,14 @@
       "registered_at": "2026-12-17T02:53:08Z"
     },
     "261218-epic-workflow-mode-vanilla-and-registry": {
-      "registered_at": "2026-12-18T06:30:27Z"
+      "registered_at": "2026-12-18T06:30:27Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-23T05:04:24Z"
+      }
     },
     "261218-refactor-split-dashboard-locks-view-asset": {
       "registered_at": "2026-12-17T22:13:30Z"
@@ -449,9 +456,6 @@
     },
     "261222-feat-ws-interact-local-review-app": {
       "registered_at": "2026-12-22T14:27:19Z"
-    },
-    "261223-bug-agy-lead-prerouter-ceiling-and-diagnostics": {
-      "registered_at": "2026-12-23T00:55:10Z"
     },
     "261223-bug-agy-mux-worker-recycle-mcp-token-stability": {
       "registered_at": "2026-12-22T15:31:27Z",
