@@ -527,7 +527,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T20:33:28Z"
+        "touched_at": "2026-12-23T20:35:12Z",
+        "impl": {
+          "branch": "impl/develop/groom-rare-guide"
+        }
       }
     },
     "261224-refactor-split-frontend-ts-wave1": {
