@@ -13,37 +13,26 @@ import (
 	"github.com/kang-sw/devenv/internal/wsquarantine"
 )
 
-// Cutover quarantine contracts for the orchestration leaves that wire these
-// primitives into Ensure and StartDaemon:
+// Cutover quarantine caller contracts (exact; no other wiring is
+// implied by this file):
 //
-//   - Ensure (early, unlocked) may call CheckMinorFloor only. It is
-//     read-only: when daemon-minor-floor is corrupt but trusted evidence
-//     exists (high-water witness or a verified quarantine audit record),
-//     the check decides from the effective floor whether to request
-//     consent or admit a successor. The corrupt file itself may remain in
-//     place until locked repair; early code must never move, rewrite, or
-//     delete it. An absent floor with a valid witness is also decided from
-//     the witness — absence is true legacy only when no witness exists.
-//   - StartDaemon (locked) must repair before hooks.updateFloor: after its
-//     OS zero-survivor proof, call RepairMinorFloor with
-//     ZeroProofVerified=true. Repair preserves the corrupt floor intact in
-//     a quarantine batch (verified copy, or rename when the file cannot be
-//     read), durably writes the witness, then atomically replaces the
-//     floor with the trusted effective value — the fence is never lowered
-//     and admission never passes through a missing-floor window, because
-//     the witness/audit evidence resolves at every instant of the swap.
-//     Without repair, updateMinorFloor refuses a corrupt floor with
-//     ErrMinorFloorRecoveryRequired so no path can silently overwrite
-//     unprovenanced bytes.
-//   - Hosted-exec sets move as one group via Batch.AddGroup (database plus
-//     -wal/-shm and sidecars), never file by file.
-//   - SQLite session records are preserved via Batch.AddRawRows (raw row
-//     payloads) BEFORE their effective entries are transactionally retired,
-//     and only after the floor has committed; healthy rows stay untouched
-//     and the batch audit records table, row count, and file SHA-256.
-//
-// All batches live in <stateDir>/quarantine/, which no older binary reads;
-// that directory is the whole quarantine compatibility surface (T0).
+//   - ReadMinorFloorState/CheckMinorFloor/ResolveMinorFloorEvidence
+//     are read-only. Physical floor governs admission when readable,
+//     absence is true legacy, and evidence fences only a corrupt
+//     physical file's admission decision. checkMinorFloorForIntent
+//     returns the physical pair for committed/crossing decisions;
+//     evidence or a pending witness never authorizes either.
+//   - RepairMinorFloor (locked, ZeroProofVerified) is the only
+//     corrupt-floor replacement path and must run before any
+//     crossing/stop/stage step that consumes the committed floor.
+//     It never needs proof for a readable or absent physical floor
+//     (no writes there); updateMinorFloor then commits/advances and
+//     reconciles the witness under the same lock.
+//   - Hosted-exec sets move as one group via Batch.AddGroup (fresh
+//     group directory, never overwriting a prior group), and SQLite
+//     rows are preserved via Batch.AddRawRows before their effective
+//     entries retire. Batches live in <stateDir>/quarantine/, which
+//     no older binary reads (T0).
 
 // newCutoverQuarantineBatch starts a lazy timestamped batch for a cutover
 // remediation step.
@@ -51,23 +40,33 @@ func newCutoverQuarantineBatch(dir, reason string, now func() time.Time) *wsquar
 	return wsquarantine.NewBatch(dir, reason, now)
 }
 
-// scanQuarantineFloorEvidence returns the highest minor floor recorded by a
-// verified quarantine audit entry (meta floor=...). It is the cold-path
-// fallback evidence source for state directories whose floor was written by
-// a pre-witness binary and later recovered by this code: the audit entry was
-// written under the singleton lock after a verified backup of the corrupt
-// artifact, so it is trusted to the same degree as the witness. Scanning is
-// bounded per line and best-effort per batch — an unreadable audit file is
-// skipped, never treated as evidence.
+// scanQuarantineFloorEvidence returns the highest minor floor recorded
+// by a VERIFIED quarantine audit entry whose preserved backup artifact
+// still verifies. It is a reconstruction-evidence source for a corrupt
+// physical floor only (see ReadMinorFloorState). Scanning is bounded
+// per line and best-effort per batch — an unreadable or symlinked
+// audit file is skipped, never treated as evidence, and unverified,
+// truncated (non-newline-terminated), or artifact-less lines never
+// count even when they parse and claim verified:true.
 func scanQuarantineFloorEvidence(dir string) (MinorVersion, bool) {
-	matches, err := filepath.Glob(filepath.Join(dir, wsquarantine.DirName, "*", wsquarantine.AuditFileName))
+	root := filepath.Join(dir, wsquarantine.DirName)
+	info, err := os.Lstat(root)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return MinorVersion{}, false
+	}
+	batches, err := os.ReadDir(root)
 	if err != nil {
 		return MinorVersion{}, false
 	}
 	var best MinorVersion
 	found := false
-	for _, path := range matches {
-		floor, ok := scanAuditFileFloorEvidence(path)
+	for _, batch := range batches {
+		batchDir := filepath.Join(root, batch.Name())
+		binfo, err := os.Lstat(batchDir)
+		if err != nil || binfo.Mode()&os.ModeSymlink != 0 || !binfo.IsDir() {
+			continue
+		}
+		floor, ok := scanAuditFileFloorEvidence(batchDir, filepath.Join(batchDir, wsquarantine.AuditFileName))
 		if ok && (!found || floor.Compare(best) > 0) {
 			best, found = floor, true
 		}
@@ -76,11 +75,21 @@ func scanQuarantineFloorEvidence(dir string) (MinorVersion, bool) {
 }
 
 type quarantineAuditProbe struct {
-	Verified bool              `json:"verified"`
-	Meta     map[string]string `json:"meta,omitempty"`
+	Kind       string            `json:"kind"`
+	Source     string            `json:"source,omitempty"`
+	Dest       string            `json:"dest,omitempty"`
+	SHA256     string            `json:"sha256,omitempty"`
+	Size       int64             `json:"size,omitempty"`
+	Verified   bool              `json:"verified"`
+	VerifyMode string            `json:"verify_mode,omitempty"`
+	Meta       map[string]string `json:"meta,omitempty"`
 }
 
-func scanAuditFileFloorEvidence(path string) (MinorVersion, bool) {
+func scanAuditFileFloorEvidence(batchDir, path string) (MinorVersion, bool) {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return MinorVersion{}, false
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return MinorVersion{}, false
@@ -91,17 +100,12 @@ func scanAuditFileFloorEvidence(path string) (MinorVersion, bool) {
 	found := false
 	for {
 		line, err := readBoundedAuditLine(reader)
-		if len(line) > 0 {
-			var probe quarantineAuditProbe
-			if json.Unmarshal(line, &probe) == nil && probe.Verified {
-				if raw, ok := probe.Meta["floor"]; ok {
-					if floor, perr := ParseMinorFloor(raw); perr == nil &&
-						strings.TrimSpace(raw) == floor.String() {
-						if !found || floor.Compare(best) > 0 {
-							best, found = floor, true
-						}
-					}
-				}
+		// Only complete, newline-terminated records count: a final
+		// line without its newline is a torn write (or foreign
+		// content) even when the surviving bytes happen to parse.
+		if len(line) > 0 && line[len(line)-1] == '\n' {
+			if floor, ok := verifiedAuditFloorEntry(batchDir, line); ok && (!found || floor.Compare(best) > 0) {
+				best, found = floor, true
 			}
 		}
 		if err != nil {
@@ -109,6 +113,57 @@ func scanAuditFileFloorEvidence(path string) (MinorVersion, bool) {
 		}
 	}
 	return best, found
+}
+
+// verifiedAuditFloorEntry decides whether one audit line is genuine
+// floor-recovery evidence: a verified backup entry for the floor
+// artifact whose preserved backup file still exists, is a regular
+// non-symlink file of the recorded size, and — for copy-mode entries —
+// still hashes to the recorded SHA-256. Hardlink-mode entries recorded
+// no hash (the bytes were never read); their recorded size plus the
+// regular-file check is the available verification.
+func verifiedAuditFloorEntry(batchDir string, line []byte) (MinorVersion, bool) {
+	var probe quarantineAuditProbe
+	if json.Unmarshal(line, &probe) != nil || !probe.Verified {
+		return MinorVersion{}, false
+	}
+	if probe.Kind != wsquarantine.KindBackup {
+		return MinorVersion{}, false
+	}
+	if probe.VerifyMode != wsquarantine.VerifyCopySHA256 && probe.VerifyMode != wsquarantine.VerifyHardlink {
+		return MinorVersion{}, false
+	}
+	if probe.Meta["artifact"] != MinorFloorFile || filepath.Base(probe.Source) != MinorFloorFile {
+		return MinorVersion{}, false
+	}
+	rawFloor, ok := probe.Meta["floor"]
+	if !ok {
+		return MinorVersion{}, false
+	}
+	floor, err := ParseMinorFloor(rawFloor)
+	if err != nil || strings.TrimSpace(rawFloor) != floor.String() {
+		return MinorVersion{}, false
+	}
+	// Dest must be exactly backups/<plain-name> inside this batch.
+	name := strings.TrimPrefix(probe.Dest, "backups/")
+	if name == probe.Dest || name == "" || name == "." || name == ".." || name != filepath.Base(name) {
+		return MinorVersion{}, false
+	}
+	destPath := filepath.Join(batchDir, "backups", name)
+	destInfo, err := os.Lstat(destPath)
+	if err != nil || destInfo.Mode()&os.ModeSymlink != 0 || !destInfo.Mode().IsRegular() {
+		return MinorVersion{}, false
+	}
+	if destInfo.Size() != probe.Size {
+		return MinorVersion{}, false
+	}
+	if probe.VerifyMode == wsquarantine.VerifyCopySHA256 {
+		sum, err := hashMinorFloorFile(destPath)
+		if err != nil || !strings.EqualFold(sum, probe.SHA256) {
+			return MinorVersion{}, false
+		}
+	}
+	return floor, true
 }
 
 const maxQuarantineAuditLineBytes = 1 << 20

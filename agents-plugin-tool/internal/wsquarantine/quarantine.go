@@ -60,7 +60,13 @@ const (
 	VerifyRename      = "rename"
 	VerifyRenameGroup = "rename-group"
 	VerifyCopySHA256  = "copy-sha256"
-	VerifyRawPayload  = "raw-payload-sha256"
+	// VerifyHardlink records a backup verified by os.Link + os.SameFile:
+	// the backup name and the source name share one inode, so the backup
+	// is byte-identical to the source at link time without ever reading
+	// (or moving) the source. Used for unreadable regular files whose
+	// bytes cannot be copy-verified.
+	VerifyHardlink   = "hardlink-samefile"
+	VerifyRawPayload = "raw-payload-sha256"
 )
 
 var (
@@ -78,6 +84,10 @@ var (
 	ErrUnsupportedArtifact = errors.New("unsupported quarantine artifact type")
 	// ErrClosed rejects mutations after Close.
 	ErrClosed = errors.New("quarantine batch is closed")
+	// ErrUnsafePath rejects symlink or non-directory paths that would
+	// escape the quarantine root or a batch subdirectory (the classic
+	// chmod/embed follow-the-symlink escape included).
+	ErrUnsafePath = errors.New("unsafe quarantine path")
 )
 
 // Member describes one moved artifact inside a group entry.
@@ -210,7 +220,27 @@ func (b *Batch) AddFile(src string, meta map[string]string) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	if err := os.Rename(abs, dest); err != nil {
+	// Re-check the destination immediately before moving: a preserved
+	// artifact must never be overwritten by a later move into the same
+	// slot. Regular files move by hardlink + unlink, which fails rather
+	// than overwriting if the destination appeared in the meantime (and
+	// leaves the source name in place until the backup name exists);
+	// directories and symlinks (always moved as themselves) rename onto
+	// the verified-absent destination.
+	if _, err := os.Lstat(dest); err == nil {
+		return Entry{}, fmt.Errorf("quarantine %s: destination %s already exists: %w", src, rel, ErrUnsafePath)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Entry{}, fmt.Errorf("quarantine %s: %w", src, err)
+	}
+	if kind == KindFile {
+		if err := os.Link(abs, dest); err != nil {
+			return Entry{}, fmt.Errorf("quarantine %s: %w", src, err)
+		}
+		if err := os.Remove(abs); err != nil {
+			_ = os.Remove(dest)
+			return Entry{}, fmt.Errorf("quarantine %s: %w", src, err)
+		}
+	} else if err := os.Rename(abs, dest); err != nil {
 		return Entry{}, fmt.Errorf("quarantine %s: %w", src, err)
 	}
 	syncDirBestEffort(filepath.Dir(dest))
@@ -256,6 +286,13 @@ func (b *Batch) BackupFile(src, name string, meta map[string]string) (Entry, err
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 		return Entry{}, fmt.Errorf("backup %s: %w: not a regular file", src, ErrUnsupportedArtifact)
 	}
+	// Pin the source identity before copying: a source replaced or
+	// resized mid-copy would otherwise produce a "verified" copy of a
+	// mixture that never existed at the source path.
+	srcStat, err := os.Stat(abs)
+	if err != nil {
+		return Entry{}, fmt.Errorf("backup %s: %w", src, err)
+	}
 	if err := b.ensureDirLocked(); err != nil {
 		return Entry{}, err
 	}
@@ -267,14 +304,88 @@ func (b *Batch) BackupFile(src, name string, meta map[string]string) (Entry, err
 	if err != nil {
 		return Entry{}, fmt.Errorf("backup %s: %w", src, err)
 	}
+	postStat, err := os.Stat(abs)
+	if err != nil {
+		_ = os.Remove(dest)
+		return Entry{}, fmt.Errorf("backup %s: %w", src, err)
+	}
+	if !os.SameFile(srcStat, postStat) || postStat.Size() != srcStat.Size() || !postStat.ModTime().Equal(srcStat.ModTime()) {
+		_ = os.Remove(dest)
+		return Entry{}, fmt.Errorf("backup %s: %w: source changed during backup", src, ErrUnsafePath)
+	}
+	syncDirBestEffort(filepath.Dir(dest))
 	entry := Entry{
 		Kind: KindBackup, Name: name, Source: abs, Dest: rel,
-		SHA256: sum, Size: info.Size(), Verified: true, VerifyMode: VerifyCopySHA256,
+		SHA256: sum, Size: srcStat.Size(), Verified: true, VerifyMode: VerifyCopySHA256,
 		Time: b.now().UTC().Format(time.RFC3339Nano), Meta: copyMeta(meta),
 	}
 	if err := b.appendAuditLocked(entry); err != nil {
 		_ = os.Remove(dest)
 		return Entry{}, fmt.Errorf("backup %s: audit: %w", src, err)
+	}
+	b.entries = append(b.entries, entry)
+	return entry, nil
+}
+
+// HardlinkFile preserves a regular file at src as a hardlink
+// (backups/<name>) inside the batch, verified by os.SameFile between the
+// source and the new backup name. The source is never read and never
+// moved: its path, inode, contents, and permissions stay exactly as they
+// were, which is the only safe preservation for an unreadable regular
+// file that a caller must keep in place until an atomic replacement.
+// Symlinks are refused (a hardlink to a link is platform-defined);
+// move those with AddFile instead. The entry records no SHA256 (the
+// bytes were deliberately not read); Verified means SameFile identity,
+// recorded as VerifyHardlink so audit readers can tell the modes apart.
+func (b *Batch) HardlinkFile(src, name string, meta map[string]string) (Entry, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.checkOpenLocked(); err != nil {
+		return Entry{}, err
+	}
+	if err := validateName(name); err != nil {
+		return Entry{}, err
+	}
+	abs, err := b.validateSourceLocked(src)
+	if err != nil {
+		return Entry{}, err
+	}
+	info, err := os.Lstat(abs)
+	if err != nil {
+		return Entry{}, fmt.Errorf("hardlink backup %s: %w", src, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return Entry{}, fmt.Errorf("hardlink backup %s: %w: not a regular file", src, ErrUnsupportedArtifact)
+	}
+	if err := b.ensureDirLocked(); err != nil {
+		return Entry{}, err
+	}
+	dest, rel, err := b.uniqueDestLocked("backups", name)
+	if err != nil {
+		return Entry{}, err
+	}
+	if err := os.Link(abs, dest); err != nil {
+		return Entry{}, fmt.Errorf("hardlink backup %s: %w", src, err)
+	}
+	destInfo, err := os.Lstat(dest)
+	if err != nil || !os.SameFile(info, destInfo) || !destInfo.Mode().IsRegular() {
+		_ = os.Remove(dest)
+		if err != nil {
+			return Entry{}, fmt.Errorf("hardlink backup %s: %w", src, err)
+		}
+		return Entry{}, fmt.Errorf("hardlink backup %s: %w: backup is not the source file", src, ErrUnsafePath)
+	}
+	// The inode already holds the source bytes durably; only the new
+	// directory entry needs a sync for the link itself to survive.
+	syncDirBestEffort(filepath.Dir(dest))
+	entry := Entry{
+		Kind: KindBackup, Name: name, Source: abs, Dest: rel,
+		Size: info.Size(), Verified: true, VerifyMode: VerifyHardlink,
+		Time: b.now().UTC().Format(time.RFC3339Nano), Meta: copyMeta(meta),
+	}
+	if err := b.appendAuditLocked(entry); err != nil {
+		_ = os.Remove(dest)
+		return Entry{}, fmt.Errorf("hardlink backup %s: audit: %w", src, err)
 	}
 	b.entries = append(b.entries, entry)
 	return entry, nil
@@ -329,10 +440,32 @@ func (b *Batch) AddGroup(name string, srcs []string, meta map[string]string) (En
 	if err := b.ensureDirLocked(); err != nil {
 		return Entry{}, err
 	}
-	groupRel := "groups/" + name
-	groupDir := filepath.Join(b.dir, "groups", name)
-	if err := os.MkdirAll(groupDir, 0o700); err != nil {
-		return Entry{}, fmt.Errorf("quarantine group %s: %w", name, err)
+	// Allocate a fresh group directory. A prior group under the same
+	// name (an earlier AddGroup in this batch) is never reused or
+	// overwritten: the group gains a numeric suffix instead, exactly
+	// like single-artifact destinations.
+	groupsDir, err := b.ensureSubdirLocked("groups")
+	if err != nil {
+		return Entry{}, err
+	}
+	var groupDir, groupRel string
+	for i := 1; i <= 1000; i++ {
+		cand := name
+		if i > 1 {
+			cand = fmt.Sprintf("%s.%d", name, i)
+		}
+		candidate := filepath.Join(groupsDir, cand)
+		err := os.Mkdir(candidate, 0o700)
+		if err == nil {
+			groupDir, groupRel = candidate, "groups/"+cand
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return Entry{}, fmt.Errorf("quarantine group %s: %w", name, err)
+		}
+	}
+	if groupDir == "" {
+		return Entry{}, fmt.Errorf("quarantine group %s: could not allocate a unique group directory", name)
 	}
 	rollback := func(moved []Member) {
 		for i := len(moved) - 1; i >= 0; i-- {
@@ -391,11 +524,18 @@ func (b *Batch) AddRawRows(table string, rows []RawRow, meta map[string]string) 
 	if err := b.ensureDirLocked(); err != nil {
 		return Entry{}, err
 	}
-	rowsDir := filepath.Join(b.dir, "rows")
-	if err := os.MkdirAll(rowsDir, 0o700); err != nil {
-		return Entry{}, fmt.Errorf("quarantine rows %s: %w", table, err)
+	rowsDir, err := b.ensureSubdirLocked("rows")
+	if err != nil {
+		return Entry{}, err
 	}
 	path := filepath.Join(rowsDir, table+".jsonl")
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return Entry{}, fmt.Errorf("quarantine rows %s: %w: rows file is not a regular file", table, ErrUnsafePath)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Entry{}, fmt.Errorf("quarantine rows %s: %w", table, err)
+	}
 	var prevSize int64
 	if st, err := os.Stat(path); err == nil {
 		prevSize = st.Size()
@@ -466,11 +606,36 @@ func (b *Batch) ensureDirLocked() error {
 	if b.dir != "" {
 		return nil
 	}
+	// Resolve the state directory first so every path below it is
+	// anchored at its real location: a symlinked ancestor of the state
+	// directory itself (the usual temp-dir case) stays legal, while a
+	// symlink planted at the quarantine root is refused outright.
 	root := filepath.Join(b.stateDir, DirName)
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	if resolved, err := filepath.EvalSymlinks(b.stateDir); err == nil {
+		root = filepath.Join(resolved, DirName)
+	}
+	if info, err := os.Lstat(root); err == nil {
+		// Never chmod (or create batches through) a symlinked root:
+		// chmod follows the link and would tighten — or worse, bless —
+		// a directory outside the state tree.
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("quarantine root %s: %w: not a directory", root, ErrUnsafePath)
+		}
+		_ = os.Chmod(root, 0o700) // best-effort tightening of a pre-existing real directory
+	} else if errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			return fmt.Errorf("quarantine: %w", err)
+		}
+		info, err := os.Lstat(root)
+		if err != nil {
+			return fmt.Errorf("quarantine: %w", err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("quarantine root %s: %w: not a directory", root, ErrUnsafePath)
+		}
+	} else {
 		return fmt.Errorf("quarantine: %w", err)
 	}
-	_ = os.Chmod(root, 0o700) // best-effort tightening of a pre-existing root
 	ts := b.now().UTC().Format("20060102T150405.000000000")
 	for i := 0; i < 1000; i++ {
 		name := fmt.Sprintf("%s-%s-%d-%d", ts, slugify(b.reason), os.Getpid(), i)
@@ -488,6 +653,32 @@ func (b *Batch) ensureDirLocked() error {
 	return errors.New("quarantine: could not allocate a unique batch directory")
 }
 
+// ensureSubdirLocked returns b.dir/name as a real directory, creating
+// it when absent and refusing a pre-existing symlink or non-directory.
+// Batch directories are created fresh by ensureDirLocked, so a
+// symlinked subdir can only appear by racing this process — refusing
+// it keeps every later create/rename inside the batch.
+func (b *Batch) ensureSubdirLocked(name string) (string, error) {
+	path := filepath.Join(b.dir, name)
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return "", fmt.Errorf("quarantine subdir %s: %w: not a directory", path, ErrUnsafePath)
+		}
+		return path, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("quarantine: %w", err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			if info, lerr := os.Lstat(path); lerr == nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir() {
+				return path, nil
+			}
+		}
+		return "", fmt.Errorf("quarantine: %w", err)
+	}
+	return path, nil
+}
+
 func (b *Batch) validateSourceLocked(src string) (string, error) {
 	abs, err := filepath.Abs(src)
 	if err != nil {
@@ -497,20 +688,48 @@ func (b *Batch) validateSourceLocked(src string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("quarantine %s: %w", src, err)
 	}
-	rel, err := filepath.Rel(stateAbs, abs)
+	// Resolve both anchors first (the state directory and the
+	// source's parent chain) and decide containment on the resolved
+	// paths: lexical containment alone is fooled by a symlinked
+	// ancestor redirecting the operation outside the tree, and it
+	// wrongly rejects this package's own resolved batch paths (for
+	// example /private/var/... for a /var/... state directory) as
+	// outside when they are inside. The source itself is
+	// deliberately not resolved: a final-component symlink is
+	// moved/copied as a link by callers that accept it, and refused
+	// by those that do not.
+	resolvedState, err := filepath.EvalSymlinks(stateAbs)
+	if err != nil {
+		return "", fmt.Errorf("quarantine %s: %w", src, err)
+	}
+	resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(abs))
+	if err != nil {
+		return "", fmt.Errorf("quarantine %s: %w", src, err)
+	}
+	resolved := filepath.Join(resolvedParent, filepath.Base(abs))
+	rel, err := filepath.Rel(resolvedState, resolved)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("quarantine %s: %w", src, ErrOutsideStateDir)
 	}
-	if rel == DirName || strings.HasPrefix(rel, DirName+string(filepath.Separator)) {
+	if strings.EqualFold(firstSegment(rel), DirName) {
 		return "", fmt.Errorf("quarantine %s: %w", src, ErrAlreadyQuarantined)
 	}
 	return abs, nil
 }
 
+// firstSegment returns the first path segment of a slash- or
+// separator-delimited relative path, for quarantine-root comparison.
+func firstSegment(rel string) string {
+	if i := strings.IndexByte(rel, filepath.Separator); i >= 0 {
+		return rel[:i]
+	}
+	return rel
+}
+
 func (b *Batch) uniqueDestLocked(subdir, name string) (string, string, error) {
-	dir := filepath.Join(b.dir, subdir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", "", fmt.Errorf("quarantine: %w", err)
+	dir, err := b.ensureSubdirLocked(subdir)
+	if err != nil {
+		return "", "", err
 	}
 	candidate := name
 	for i := 2; ; i++ {
@@ -526,6 +745,13 @@ func (b *Batch) uniqueDestLocked(subdir, name string) (string, string, error) {
 
 func (b *Batch) appendAuditLocked(entry Entry) error {
 	path := filepath.Join(b.dir, AuditFileName)
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return fmt.Errorf("quarantine audit: %w: audit file is not a regular file", ErrUnsafePath)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err

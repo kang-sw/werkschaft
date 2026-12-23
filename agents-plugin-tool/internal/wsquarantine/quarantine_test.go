@@ -229,6 +229,137 @@ func TestQuarantineRawRowsPreservePayloads(t *testing.T) {
 	}
 }
 
+func TestQuarantineHardlinkBackupKeepsSourceAndVerifiesIdentity(t *testing.T) {
+	stateDir := t.TempDir()
+	src := filepath.Join(stateDir, "daemon-minor-floor")
+	content := "unreadable-junk\n"
+	writeQuarantineTestFile(t, src, content)
+
+	batch := NewBatch(stateDir, "minor-floor-recovery", quarantineTestClock())
+	entry, err := batch.HardlinkFile(src, "daemon-minor-floor", map[string]string{"floor": "0.56"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.Kind != KindBackup || !entry.Verified || entry.VerifyMode != VerifyHardlink {
+		t.Fatalf("entry = %+v, want verified hardlink-samefile backup", entry)
+	}
+	if entry.SHA256 != "" {
+		t.Fatalf("hardlink entry SHA256 = %q, want empty (bytes never read)", entry.SHA256)
+	}
+	dest := filepath.Join(batch.Dir(), filepath.FromSlash(entry.Dest))
+	srcInfo, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	destInfo, err := os.Stat(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(srcInfo, destInfo) {
+		t.Fatal("hardlink backup is not the source file")
+	}
+	if got := readQuarantineTestFile(t, src); got != content {
+		t.Fatalf("source changed by hardlink backup: %q", got)
+	}
+	if got := readQuarantineTestFile(t, dest); got != content {
+		t.Fatalf("backup content = %q, want intact source bytes", got)
+	}
+}
+
+func makeQuarantineTestSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable on this host: %v", err)
+	}
+}
+
+func TestQuarantineRootSymlinkIsRefused(t *testing.T) {
+	stateDir := t.TempDir()
+	outside := t.TempDir()
+	makeQuarantineTestSymlink(t, outside, filepath.Join(stateDir, DirName))
+	src := filepath.Join(stateDir, "daemon-minor-floor")
+	writeQuarantineTestFile(t, src, "junk\n")
+
+	batch := NewBatch(stateDir, "test", quarantineTestClock())
+	outsideInfo, err := os.Stat(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := batch.BackupFile(src, "daemon-minor-floor", nil); !errors.Is(err, ErrUnsafePath) {
+		t.Fatalf("BackupFile through symlinked root err = %v, want ErrUnsafePath", err)
+	}
+	// Nothing was created through the link, and the would-be chmod
+	// target outside the state tree was not blessed or modified.
+	entries, err := os.ReadDir(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("outside directory gained %d entries through symlinked root", len(entries))
+	}
+	if runtime.GOOS != "windows" {
+		afterInfo, err := os.Stat(outside)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterInfo.Mode().Perm() != outsideInfo.Mode().Perm() {
+			t.Fatalf("outside dir mode changed through symlinked root: was %o, now %o", outsideInfo.Mode().Perm(), afterInfo.Mode().Perm())
+		}
+	}
+	if got := readQuarantineTestFile(t, src); got != "junk\n" {
+		t.Fatalf("source changed: %q", got)
+	}
+}
+
+func TestQuarantineSourceAncestorSymlinkEscapeIsRefused(t *testing.T) {
+	stateDir := t.TempDir()
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.txt")
+	writeQuarantineTestFile(t, secret, "outside-bytes")
+	makeQuarantineTestSymlink(t, outside, filepath.Join(stateDir, "linkdir"))
+
+	batch := NewBatch(stateDir, "test", quarantineTestClock())
+	if _, err := batch.AddFile(filepath.Join(stateDir, "linkdir", "secret.txt"), nil); !errors.Is(err, ErrOutsideStateDir) {
+		t.Fatalf("AddFile through ancestor symlink err = %v, want ErrOutsideStateDir", err)
+	}
+	if _, err := batch.BackupFile(filepath.Join(stateDir, "linkdir", "secret.txt"), "secret.txt", nil); !errors.Is(err, ErrOutsideStateDir) {
+		t.Fatalf("BackupFile through ancestor symlink err = %v, want ErrOutsideStateDir", err)
+	}
+	if got := readQuarantineTestFile(t, secret); got != "outside-bytes" {
+		t.Fatalf("outside file changed: %q", got)
+	}
+}
+
+func TestQuarantineGroupNeverOverwritesPriorGroup(t *testing.T) {
+	stateDir := t.TempDir()
+	first := filepath.Join(stateDir, "hosted.db")
+	writeQuarantineTestFile(t, first, "first-group-bytes")
+	secondDir := filepath.Join(stateDir, "sub")
+	second := filepath.Join(secondDir, "hosted.db")
+	writeQuarantineTestFile(t, second, "second-group-bytes")
+
+	batch := NewBatch(stateDir, "hosted-exec", quarantineTestClock())
+	firstEntry, err := batch.AddGroup("hosted-exec", []string{first}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondEntry, err := batch.AddGroup("hosted-exec", []string{second}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstEntry.Dest == secondEntry.Dest {
+		t.Fatalf("groups share dest %q; second group overwrote the first", firstEntry.Dest)
+	}
+	firstDest := filepath.Join(batch.Dir(), filepath.FromSlash(firstEntry.Members[0].Dest))
+	secondDest := filepath.Join(batch.Dir(), filepath.FromSlash(secondEntry.Members[0].Dest))
+	if got := readQuarantineTestFile(t, firstDest); got != "first-group-bytes" {
+		t.Fatalf("prior group member = %q, want intact first bytes", got)
+	}
+	if got := readQuarantineTestFile(t, secondDest); got != "second-group-bytes" {
+		t.Fatalf("second group member = %q, want second bytes", got)
+	}
+}
+
 func TestQuarantineRejectsOutsideUnsafeAndInternalSources(t *testing.T) {
 	stateDir := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "elsewhere.txt")

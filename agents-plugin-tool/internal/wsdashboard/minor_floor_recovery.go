@@ -1,8 +1,11 @@
 package wsdashboard
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,44 +17,45 @@ import (
 
 // Minor-floor evidence and recovery.
 //
-// daemon-minor-floor records the highest daemon minor that has committed in
-// this state directory. When that file is unreadable or malformed, recovery
-// may reconstruct the fence only from trusted evidence of the historical
-// high-water mark — never from guessing, and never by lowering it:
+// daemon-minor-floor is the ONLY committed fence: a valid physical
+// file governs admission, crossing, and commit exactly as older
+// binaries read it. Two evidence siblings exist solely to reconstruct
+// that file after corruption, never to replace it while it is
+// readable or absent:
 //
-//   - Trusted: the write-ahead high-water witness
-//     (daemon-minor-floor.highwater), durably written BEFORE every floor
-//     write by updateMinorFloor, and verified quarantine audit records that
-//     carry a reconstructed floor (see scanQuarantineFloorEvidence).
-//   - Not trusted, alone or combined: a live endpoint file (it can be stale
-//     or planted, and its mere presence does not prove a floor commit) and
-//     a cutover intent marker whose floor never committed (by design it is
-//     written before the floor advance, so it records an attempt, not a
-//     commit). Neither is consulted here.
-//   - True legacy: floor absent AND witness absent (or only a corrupt
-//     witness). Pre-floor state directories admit exactly as before. A
-//     valid witness with an absent floor is NOT legacy: the witness is the
-//     fence (crash between witness and floor write, or a deleted floor).
+//   - The high-water witness (daemon-minor-floor.highwater) is a
+//     pending hint for an advance (written before the floor rename)
+//     reconciled back to the physical value after every commit by
+//     updateMinorFloor. While the physical file is readable or
+//     absent the witness is ignored — a pending witness above the
+//     floor never blocks, and a stale witness below it (an old
+//     writer advanced the physical floor; old writers never touch
+//     the witness) never lowers the fence. The fresh re-read in
+//     updateMinorFloor reconciles such a stale witness upward to
+//     the observed physical value before any later evidence use.
+//   - Verified quarantine audit records (scanQuarantineFloorEvidence)
+//     from an earlier locked repair. Only entries whose preserved
+//     backup artifact still verifies (recorded SHA-256 re-hash for
+//     copies, size + regular-file identity for hardlinks) count;
+//     unverified, truncated, or arbitrary lines never count.
 //
-// Evidence validity precise-to-the-writer: the witness is only written by
-// binaries that implement updateMinorFloor's write-ahead order, with the
-// candidate at write time. A witness therefore proves "a daemon at this
-// minor passed floor admission and began its commit", for normal advances
-// and for explicit --below-floor rollbacks alike (a rollback writes the
-// witness down to the rollback target before lowering the floor, so a crash
-// there leaves floor > witness and the max still fences at the old value).
-// Binaries older than this code never wrote a witness; for their state
-// directories the quarantine audit trail left by a repair is the only
-// out-of-band evidence, and without either source a corrupt floor is
-// genuinely unknowable and admission is refused (see
-// MinorFloorUnknownProvenanceError).
+// Reconstruction evidence is consulted ONLY when the physical file
+// is corrupt or unreadable. A live endpoint file and a cutover intent
+// marker are never evidence (stale or planted, and an intent records
+// an attempt, not a commit). True legacy is a physically absent
+// floor, witness or not — identical to the v0.56.0 Go reader and the
+// Python launchers, which admit absence and ignore the witness, so
+// repair must never manufacture an absent-floor window either: the
+// corrupt original stays at its path until the atomic replacement
+// rename lands (verified copy or hardlink backup first; never a
+// rename-away, never a remove).
 //
-// Compatibility: daemon-minor-floor keeps its exact plain "major.minor\n"
-// format and the witness is an additional sibling file older binaries never
-// read. Both are transparent (T0) to v0.56.0 readers/writers: the Go reader
-// returns legacy-absent only when the floor file itself is absent, and the
-// Python launcher (agents-plugin-wsflow/bin/ws-mcp-launcher.py
-// read_daemon_minor_floor/parse_minor_floor) parses only the floor file.
+// Compatibility: daemon-minor-floor keeps its exact plain
+// "major.minor\n" format; the witness and quarantine/ tree are
+// siblings older binaries ignore. Both are transparent (T0): an old
+// reader sees valid, corrupt, or absent exactly as before this
+// code, and an old writer's advance is adopted as the physical
+// fence on the next new-binary start.
 
 // ErrMinorFloorUnknownProvenance marks a corrupt or unreadable minor floor
 // whose historical high-water mark cannot be established from any trusted
@@ -135,14 +139,77 @@ type MinorFloorEvidence struct {
 	Source MinorFloorEvidenceSource
 }
 
-// ResolveMinorFloorEvidence read-only resolves the trusted high-water mark
-// for dir from the witness and verified quarantine audit records. It never
-// consults the endpoint file or a cutover intent marker, and it writes
-// nothing, so the unlocked Ensure path may use the result to decide consent
-// or successor admission while the floor file itself is still corrupt.
-// found is false when no trusted source exists; the caller then applies
-// true-legacy or unknown-provenance rules based on whether the floor file
-// is absent or corrupt.
+// MinorFloorState separates the physical (committed) floor from
+// reconstruction evidence so orchestration never mistakes one for
+// the other:
+//
+//   - Physical/HasPhysical: the valid daemon-minor-floor file value.
+//     This pair alone governs committed-floor and crossing decisions
+//     (checkMinorFloorForIntent returns exactly it).
+//   - PhysicalError: non-nil iff the floor file exists but is
+//     unreadable or malformed (corrupt); nil with HasPhysical=false
+//     means true legacy absence.
+//   - Evidence/HasEvidence/EvidenceSource: the reconstruction fence
+//     from witness + verified quarantine audit, consulted only when
+//     the physical file is corrupt. Evidence is never a commit: it
+//     authorizes locked repair to restore that value, nothing more.
+//   - Witness/HasWitness: the raw pending/stale witness hint for
+//     diagnostics; never a fence by itself.
+type MinorFloorState struct {
+	Physical       MinorVersion
+	HasPhysical    bool
+	PhysicalError  error
+	Evidence       MinorVersion
+	HasEvidence    bool
+	EvidenceSource MinorFloorEvidenceSource
+	Witness        MinorVersion
+	HasWitness     bool
+}
+
+// EffectiveFloor returns the admission fence: the physical value when
+// readable, otherwise the reconstruction evidence when the physical
+// file is corrupt, otherwise no fence (true legacy).
+func (s MinorFloorState) EffectiveFloor() (MinorVersion, bool) {
+	if s.HasPhysical {
+		return s.Physical, true
+	}
+	if s.PhysicalError != nil && s.HasEvidence {
+		return s.Evidence, true
+	}
+	return MinorVersion{}, false
+}
+
+// ReadMinorFloorState read-only snapshots the physical floor, the
+// witness hint, and the reconstruction evidence for dir. It writes
+// nothing and never consults the endpoint file or a cutover intent.
+func ReadMinorFloorState(dir string) MinorFloorState {
+	state := MinorFloorState{}
+	physical, exists, err := ReadMinorFloor(dir)
+	switch {
+	case err != nil:
+		state.PhysicalError = err
+		if ev, found := ResolveMinorFloorEvidence(dir); found {
+			state.Evidence, state.HasEvidence, state.EvidenceSource = ev.Floor, true, ev.Source
+		}
+	case exists:
+		state.Physical, state.HasPhysical = physical, true
+	}
+	if witness, ok := readHighWaterWitness(dir); ok {
+		state.Witness, state.HasWitness = witness, true
+	}
+	return state
+}
+
+// ResolveMinorFloorEvidence read-only resolves reconstruction
+// evidence for dir from the witness and verified quarantine audit
+// records (the maximum of the two). It writes nothing and never
+// consults the endpoint file or a cutover intent marker. The result
+// is a reconstruction fence for a CORRUPT physical floor only: it
+// never overrides a readable physical floor, never fences an absent
+// one, and is a commit in neither case. found is false when no
+// trusted source exists; the caller then applies unknown-provenance
+// refusal (corrupt floor) — absent floors stay true legacy
+// regardless of this result.
 func ResolveMinorFloorEvidence(dir string) (MinorFloorEvidence, bool) {
 	var best MinorVersion
 	var source MinorFloorEvidenceSource
@@ -159,7 +226,7 @@ func ResolveMinorFloorEvidence(dir string) (MinorFloorEvidence, bool) {
 	return MinorFloorEvidence{Floor: best, Source: source}, true
 }
 
-// readHighWaterWitness reads the write-ahead witness. Absent, unreadable,
+// readHighWaterWitness reads the witness hint. Absent, unreadable,
 // non-regular, oversized, or non-canonical content all read as "no
 // witness": a corrupt witness is simply not evidence (when the floor file
 // is also corrupt the result is unknown provenance, never a guess).
@@ -182,9 +249,9 @@ func readHighWaterWitness(dir string) (MinorVersion, bool) {
 
 // writeHighWaterWitness durably replaces the witness: temp file, write,
 // fsync, owner-only chmod, atomic rename, directory sync (best effort).
-// Callers write it BEFORE the floor file so a crash can leave the witness
-// ahead of the floor (safe: admission takes the max) but never behind a
-// floor advance it should have witnessed.
+// Callers write it before an advance commit (pending hint) and after a
+// rollback commit (reconciliation); the physical floor file, once
+// renamed, is the only commit either way.
 func writeHighWaterWitness(dir string, floor MinorVersion) error {
 	tmp, err := os.CreateTemp(dir, MinorFloorHighWaterFile+".*.tmp")
 	if err != nil {
@@ -260,8 +327,11 @@ func runMinorFloorHook(hook func(dir string) error, dir string) error {
 // MinorFloorRepairOptions controls RepairMinorFloor.
 type MinorFloorRepairOptions struct {
 	// ZeroProofVerified is the caller's OS zero-survivor proof. Repair
-	// refuses to WRITE anything (backup move, witness, floor) without it;
-	// read-only no-op results (already valid, true legacy) need no proof.
+	// refuses to WRITE anything (backup, witness, floor) without it;
+	// read-only no-op results (valid physical floor, true legacy
+	// absence) need no proof — a same-minor unchanged healthy start
+	// never censuses processes just to reconcile the witness hint,
+	// which updateMinorFloor does under the lock instead.
 	ZeroProofVerified bool
 	// CandidateVersion is the admitting candidate, recorded in typed
 	// errors for actionable diagnostics. Repair never writes it as the
@@ -281,10 +351,11 @@ type MinorFloorRepairOptions struct {
 type MinorFloorRepairResult struct {
 	EffectiveFloor    MinorVersion
 	HasEffectiveFloor bool
-	// Repaired reports a floor-file or witness write happened.
+	// Repaired reports the corrupt floor file was replaced.
 	Repaired bool
-	// AlreadyValid reports the floor needed no reconstruction (a valid
-	// floor at the effective value, or true legacy absence).
+	// AlreadyValid reports the physical floor needed no reconstruction
+	// (a readable committed value, or true legacy absence). Witness
+	// reconciliation is updateMinorFloor's job, not repair's.
 	AlreadyValid bool
 	Source       MinorFloorEvidenceSource
 	// BackupDest is the batch-relative quarantined corrupt artifact.
@@ -296,29 +367,35 @@ type MinorFloorRepairResult struct {
 	BackupMode     string
 }
 
-// RepairMinorFloor reconstructs a corrupt, unreadable, stale, or missing
-// minor floor from trusted evidence under the caller's lock and
-// zero-survivor proof. Ordering for the corrupt case, which never exposes
-// a missing-floor admission window:
+// RepairMinorFloor reconstructs a corrupt or unreadable minor floor
+// from trusted evidence under the caller's lock and zero-survivor
+// proof. Exact contract for orchestration:
 //
-//  1. Evidence is resolved read-only (witness / quarantine audit). No
-//     evidence anywhere means MinorFloorUnknownProvenanceError — the fence
-//     is never reset, lowered, or guessed.
-//  2. The corrupt artifact is preserved intact in a timestamped quarantine
-//     batch: a SHA-256-verified copy when readable (original stays until
-//     replacement), otherwise a rename move (unreadable files and
-//     directories preserve by rename; a symlink moves as a link). The
-//     audit entry records the reconstructed floor, so the audit itself
-//     becomes evidence from this instant on.
-//  3. The witness is durably written (when not already at the effective
-//     value) BEFORE the floor replacement.
-//  4. The floor is atomically replaced with the effective value and
-//     re-read for verification.
-//
-// A crash after step 2 (copy path) leaves the corrupt original in place; a
-// crash after a rename leaves the floor absent but the witness/audit
-// evidence resolves it as non-legacy. Every step is idempotent: a retry
-// re-resolves the same effective floor and completes the repair.
+//   - Readable physical floor: AlreadyValid, no writes, no proof
+//     needed, whatever the witness says. The physical value is the
+//     fence (a pending witness above it is not a commit; a stale
+//     witness below it, left by an old writer's advance, is adopted
+//     upward by the next updateMinorFloor).
+//   - Absent physical floor: AlreadyValid true legacy, no writes,
+//     no proof — a pending witness alone never recreates a floor.
+//   - Corrupt physical floor: evidence is resolved read-only
+//     (witness / verified quarantine audit); none means
+//     MinorFloorUnknownProvenanceError. With proof, the corrupt
+//     artifact is preserved intact in a timestamped quarantine batch
+//     (SHA-256-verified copy when readable, os.Link+os.SameFile
+//     hardlink when unreadable; the original is NEVER renamed or
+//     removed — older readers admit absence, so an absent window
+//     would silently drop the fence). Unsupported shapes
+//     (directory, symlink, missing, other) refuse safely with the
+//     original untouched. The source identity is then re-verified
+//     against raced changes, the witness is durably written at the
+//     effective value, and the floor is atomically (durably)
+//     replaced and re-read. A crash at any hook leaves either the
+//     corrupt original at its path (old readers fail closed on
+//     corrupt, never admit) or the replaced effective value.
+//     Repair before any crossing/stop/stage decision that consumes
+//     the committed floor; updateMinorFloor afterwards advances a
+//     higher candidate through the normal path.
 func RepairMinorFloor(dir string, opts MinorFloorRepairOptions) (MinorFloorRepairResult, error) {
 	if dir == "" {
 		return MinorFloorRepairResult{}, errors.New("minor floor repair: empty dashboard directory")
@@ -332,81 +409,21 @@ func RepairMinorFloor(dir string, opts MinorFloorRepairOptions) (MinorFloorRepai
 	fileFloor, exists, readErr := ReadMinorFloor(dir)
 	witness, witnessOK := readHighWaterWitness(dir)
 
-	requireZeroProof := func(effective MinorVersion, hasEffective bool) error {
-		if opts.ZeroProofVerified {
-			return nil
-		}
-		return &MinorFloorRecoveryRequiredError{
-			EffectiveFloor: effective, HasEffectiveFloor: hasEffective,
-			Candidate: opts.CandidateVersion, Cause: readErr,
-		}
-	}
-
 	switch {
 	case readErr == nil && exists:
-		// Valid floor file. The effective fence is the max of file and
-		// witness; repair only backfills a missing/stale witness or
-		// raises a stale file to a higher trusted witness (crash window
-		// of the write-ahead order). Content is never lowered here.
-		effective := fileFloor
-		source := MinorFloorEvidenceFloorFile
-		if witnessOK && witness.Compare(effective) > 0 {
-			effective, source = witness, MinorFloorEvidenceWitness
-		}
-		needsWitness := !witnessOK || witness.Compare(effective) < 0
-		needsFloor := fileFloor.Compare(effective) < 0
-		if !needsWitness && !needsFloor {
-			return MinorFloorRepairResult{
-				EffectiveFloor: effective, HasEffectiveFloor: true,
-				AlreadyValid: true, Source: source,
-			}, nil
-		}
-		if err := requireZeroProof(effective, true); err != nil {
-			return MinorFloorRepairResult{}, err
-		}
-		if needsWitness {
-			if err := writeHighWaterWitness(dir, effective); err != nil {
-				return MinorFloorRepairResult{}, fmt.Errorf("repair minor floor witness: %w", err)
-			}
-			if err := runMinorFloorHook(hooks.afterWitnessWrite, dir); err != nil {
-				return MinorFloorRepairResult{}, err
-			}
-		}
-		if needsFloor {
-			if err := writePrivateFile(dir, MinorFloorFile, []byte(effective.String()+"\n")); err != nil {
-				return MinorFloorRepairResult{}, fmt.Errorf("repair minor floor: %w", err)
-			}
-			if err := runMinorFloorHook(hooks.afterReplacement, dir); err != nil {
-				return MinorFloorRepairResult{}, err
-			}
-		}
+		// Readable physical floor: it is the fence, full stop. A
+		// pending witness above it never committed; a stale witness
+		// below it (old writer advanced the file) is reconciled by
+		// updateMinorFloor under the lock. No writes, no proof.
 		return MinorFloorRepairResult{
-			EffectiveFloor: effective, HasEffectiveFloor: true,
-			Repaired: true, Source: source,
+			EffectiveFloor: fileFloor, HasEffectiveFloor: true,
+			AlreadyValid: true, Source: MinorFloorEvidenceFloorFile,
 		}, nil
 
 	case readErr == nil && !exists:
-		if !witnessOK {
-			// True legacy: no floor was ever committed here.
-			return MinorFloorRepairResult{AlreadyValid: true}, nil
-		}
-		// Absent floor with a trusted witness: recreate the fence the
-		// witness proves (deleted floor, or crash after a rename during
-		// an earlier repair). The witness is already durable; this
-		// write only restores the file it witnessed.
-		if err := requireZeroProof(witness, true); err != nil {
-			return MinorFloorRepairResult{}, err
-		}
-		if err := writePrivateFile(dir, MinorFloorFile, []byte(witness.String()+"\n")); err != nil {
-			return MinorFloorRepairResult{}, fmt.Errorf("repair minor floor: %w", err)
-		}
-		if err := runMinorFloorHook(hooks.afterReplacement, dir); err != nil {
-			return MinorFloorRepairResult{}, err
-		}
-		return MinorFloorRepairResult{
-			EffectiveFloor: witness, HasEffectiveFloor: true,
-			Repaired: true, Source: MinorFloorEvidenceWitness,
-		}, nil
+		// Physically absent: true legacy for every reader, witness
+		// or not. A pending witness alone never recreates a floor.
+		return MinorFloorRepairResult{AlreadyValid: true}, nil
 
 	default:
 		// Corrupt or unreadable floor file: the repair path.
@@ -424,18 +441,32 @@ func RepairMinorFloor(dir string, opts MinorFloorRepairOptions) (MinorFloorRepai
 			}
 		}
 		effective := ev.Floor
+		floorPath := filepath.Join(dir, MinorFloorFile)
+		// Pin the corrupt source identity before backup so a raced
+		// replacement (or disappearance) is detected before the
+		// replacement rename and refused with the raced file intact.
+		sourceInfo, err := os.Lstat(floorPath)
+		if err != nil {
+			return MinorFloorRepairResult{}, fmt.Errorf("backup corrupt minor floor: %w", err)
+		}
 		batch := newCutoverQuarantineBatch(dir, "minor-floor-recovery", opts.Now)
 		meta := map[string]string{
 			"floor":    effective.String(),
 			"artifact": MinorFloorFile,
 			"source":   string(ev.Source),
 		}
-		entry, err := backupCorruptFloorArtifact(batch, filepath.Join(dir, MinorFloorFile), meta)
+		entry, err := backupCorruptFloorArtifact(batch, floorPath, meta)
 		if err != nil {
 			return MinorFloorRepairResult{}, fmt.Errorf("backup corrupt minor floor: %w", err)
 		}
+		if !entry.Verified {
+			return MinorFloorRepairResult{}, fmt.Errorf("backup corrupt minor floor: %w: backup is not verified", ErrMinorFloorRecoveryRequired)
+		}
 		if err := runMinorFloorHook(hooks.afterBackup, dir); err != nil {
 			return MinorFloorRepairResult{}, err
+		}
+		if err := verifyCorruptFloorSourceUnchanged(floorPath, sourceInfo, entry); err != nil {
+			return MinorFloorRepairResult{}, fmt.Errorf("repair minor floor: %w", err)
 		}
 		if !witnessOK || witness.Compare(effective) != 0 {
 			if err := writeHighWaterWitness(dir, effective); err != nil {
@@ -445,7 +476,10 @@ func RepairMinorFloor(dir string, opts MinorFloorRepairOptions) (MinorFloorRepai
 				return MinorFloorRepairResult{}, err
 			}
 		}
-		if err := writePrivateFile(dir, MinorFloorFile, []byte(effective.String()+"\n")); err != nil {
+		if err := verifyCorruptFloorSourceUnchanged(floorPath, sourceInfo, entry); err != nil {
+			return MinorFloorRepairResult{}, fmt.Errorf("repair minor floor: %w", err)
+		}
+		if err := writeMinorFloorDurable(dir, effective); err != nil {
 			return MinorFloorRepairResult{}, fmt.Errorf("repair minor floor: %w", err)
 		}
 		if err := runMinorFloorHook(hooks.afterReplacement, dir); err != nil {
@@ -464,30 +498,72 @@ func RepairMinorFloor(dir string, opts MinorFloorRepairOptions) (MinorFloorRepai
 	}
 }
 
-// backupCorruptFloorArtifact preserves the current floor path intact in the
-// batch. A readable regular file is copied and hash-verified (the original
-// stays in place for the atomic replacement). Anything that cannot be
-// copied — an unreadable regular file, a directory squatting on the floor
-// path, or a symlink — is preserved by rename, which needs no read
-// permission and moves links as links. If the path vanished between the
-// failed read and the backup, there is nothing to preserve and the caller
-// proceeds to write the effective floor.
+// backupCorruptFloorArtifact preserves the floor path's current bytes
+// in the batch WITHOUT ever renaming or removing the original: older
+// readers (v0.56.0 Go, Python launchers) admit absence as legacy and
+// ignore the witness, so a rename-away would open a missing-floor
+// window where the fence silently vanishes. A readable regular file
+// is copied and SHA-256-verified (original stays for the atomic
+// replacement); an unreadable regular file is hardlinked
+// (os.Link + os.SameFile) — same inode, same bytes, no read needed,
+// original still in place. Anything else — a directory squatting on
+// the path, a symlink, a missing path, other file types — refuses
+// safely: no backup is claimed, nothing is renamed or removed, and
+// the caller must not replace the original.
 func backupCorruptFloorArtifact(batch *wsquarantine.Batch, path string, meta map[string]string) (wsquarantine.Entry, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return wsquarantine.Entry{Kind: wsquarantine.KindFile, Verified: true, VerifyMode: wsquarantine.VerifyRename, Meta: meta}, nil
-		}
 		return wsquarantine.Entry{}, err
 	}
-	if info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
-		entry, copyErr := batch.BackupFile(path, MinorFloorFile, meta)
-		if copyErr == nil {
-			return entry, nil
-		}
-		// Unreadable (or otherwise uncopyable) regular file: preserve by
-		// rename instead of failing the repair outright.
-		return batch.AddFile(path, meta)
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return wsquarantine.Entry{}, fmt.Errorf("%w: %s is not a regular file", wsquarantine.ErrUnsupportedArtifact, MinorFloorFile)
 	}
-	return batch.AddFile(path, meta)
+	entry, copyErr := batch.BackupFile(path, MinorFloorFile, meta)
+	if copyErr == nil {
+		return entry, nil
+	}
+	// Unreadable (or otherwise uncopyable) regular file: preserve by
+	// hardlink instead of failing the repair outright. The link needs
+	// no read permission and leaves the original name untouched.
+	return batch.HardlinkFile(path, MinorFloorFile, meta)
+}
+
+// verifyCorruptFloorSourceUnchanged re-stats the corrupt source and
+// requires the same identity captured before backup (os.SameFile),
+// plus — for copy-mode backups — a fresh hash equal to the recorded
+// backup hash. A raced replacement, in-place resize, or disappearance
+// fails here, before any floor rename, leaving the raced file intact
+// for a fresh repair attempt. Hardlink-mode backups share the inode,
+// so SameFile against the captured info is their identity proof.
+func verifyCorruptFloorSourceUnchanged(path string, before os.FileInfo, entry wsquarantine.Entry) error {
+	after, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(before, after) {
+		return fmt.Errorf("%w: %s changed during repair", ErrMinorFloorRecoveryRequired, MinorFloorFile)
+	}
+	if entry.VerifyMode == wsquarantine.VerifyCopySHA256 && entry.SHA256 != "" {
+		sum, err := hashMinorFloorFile(path)
+		if err != nil {
+			return err
+		}
+		if sum != entry.SHA256 {
+			return fmt.Errorf("%w: %s changed during repair", ErrMinorFloorRecoveryRequired, MinorFloorFile)
+		}
+	}
+	return nil
+}
+
+func hashMinorFloorFile(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hasher := sha256.New()
+	if _, err := io.Copy(hasher, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), nil
 }

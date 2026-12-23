@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // MinorFloorFile is the plain-text file beside dashboard.lock and last-port
@@ -14,13 +16,19 @@ import (
 // (storage type 5 in performance.md, read raw by the Python launchers).
 const MinorFloorFile = "daemon-minor-floor"
 
-// MinorFloorHighWaterFile is the write-ahead high-water witness beside
-// MinorFloorFile: the same plain "major.minor\n" format, durably written
-// BEFORE every floor write (see minor_floor_recovery.go). Older binaries
-// never read it, so it is transparent (T0) across versions; when the floor
-// file is absent it distinguishes true legacy (no witness) from a lost or
-// not-yet-written floor (valid witness), and when the floor is corrupt it
-// is the primary trusted reconstruction source.
+// MinorFloorHighWaterFile is the plain "major.minor\n" evidence sibling
+// beside MinorFloorFile. Older binaries never read it, so it is
+// transparent (T0) across versions. Its semantics are deliberately
+// narrow: it is a write-ahead *pending* hint for an advance (written
+// before the floor rename) and a reconstruction hint when the floor
+// file itself is corrupt. It is NEVER a committed floor by itself:
+// the physical floor file governs admission, cutover crossing, and
+// commit everywhere (see ReadMinorFloorState in
+// minor_floor_recovery.go), so a crash that leaves only a pending
+// witness advances nothing, and an old writer that advanced the
+// physical floor past a stale witness is never fenced by that
+// witness. updateMinorFloor reconciles the witness to the physical
+// committed value after every commit.
 const MinorFloorHighWaterFile = "daemon-minor-floor.highwater"
 
 // ErrBelowMinorFloor is wrapped by MinorFloorError when a candidate daemon's
@@ -155,82 +163,101 @@ func ReadMinorFloor(dir string) (MinorVersion, bool, error) {
 // and StartDaemon (under the singleton lock, before side effects) call this
 // rule so their admission decisions agree for every intent.
 //
-// The check is read-only and evidence-aware (see
-// minor_floor_recovery.go): a readable witness above the floor raises the
-// effective fence to the witness; a corrupt floor falls back to trusted
-// evidence (witness or verified quarantine audit) and admits or refuses
-// against that effective floor while the corrupt file itself remains for
-// locked repair; a corrupt floor with no trusted evidence refuses with
-// MinorFloorUnknownProvenanceError even under explicit rollback, because
-// --below-floor may lower a known fence but never an unknown one.
+// Admission fence selection (see ReadMinorFloorState):
+//   - a valid physical floor file is the fence, exactly as older
+//     binaries read it; the witness and quarantine audit are ignored
+//     while it is readable (a pending witness above it never blocks,
+//     a stale witness below it never lowers);
+//   - an absent floor file is true legacy and admits, even with a
+//     valid witness: a pending witness alone never masquerades as a
+//     committed floor;
+//   - a corrupt or unreadable floor file falls back to trusted
+//     reconstruction evidence (witness / verified quarantine audit)
+//     for the admission decision only; with no evidence it refuses
+//     with MinorFloorUnknownProvenanceError even under explicit
+//     rollback, because --below-floor may lower a known fence but
+//     never an unknown one. Admission on evidence does not commit
+//     anything: locked repair must still replace the corrupt file
+//     before any crossing or writable step (see RepairMinorFloor).
 func CheckMinorFloor(dir, candidateVersion string, intent StartIntent, belowFloor bool) error {
 	_, _, err := checkMinorFloorForIntent(dir, candidateVersion, intent, belowFloor)
 	return err
 }
 
+// checkMinorFloorForIntent returns the PHYSICAL floor (the valid
+// daemon-minor-floor file value, or zero/false when it is absent or
+// corrupt) alongside the admission decision. Callers must use that
+// physical pair for committed-floor and crossing decisions:
+// StartDaemon's committed-floor/intent handling and Ensure's crossing
+// gate both consume it, and neither may treat reconstruction evidence
+// or a pending witness as a commit. Orchestration that also needs the
+// evidence fence calls ReadMinorFloorState directly.
 func checkMinorFloorForIntent(dir, candidateVersion string, intent StartIntent, belowFloor bool) (MinorVersion, bool, error) {
 	parsedIntent, err := ParseStartIntent(string(intent))
 	if err != nil {
 		return MinorVersion{}, false, err
 	}
-	floor, exists, err := ReadMinorFloor(dir)
-	if err != nil {
-		ev, found := ResolveMinorFloorEvidence(dir)
-		if !found {
-			return MinorVersion{}, true, &MinorFloorUnknownProvenanceError{
-				Candidate: candidateVersion, Cause: err,
-			}
+	state := ReadMinorFloorState(dir)
+	fence, hasFence := state.EffectiveFloor()
+	if state.PhysicalError != nil && !state.HasEvidence {
+		return MinorVersion{}, false, &MinorFloorUnknownProvenanceError{
+			Candidate: candidateVersion, Cause: state.PhysicalError,
 		}
-		floor, exists = ev.Floor, true
-	} else if exists {
-		if witness, ok := readHighWaterWitness(dir); ok && witness.Compare(floor) > 0 {
-			floor = witness
-		}
-	} else if witness, ok := readHighWaterWitness(dir); ok {
-		// Absent floor with a valid witness is not legacy: the witness
-		// is the fence (crash between witness and floor write, or a
-		// deleted floor file).
-		floor, exists = witness, true
 	}
-	if !exists {
+	if !hasFence {
+		// Absent physical floor: true legacy, exactly like every older
+		// reader. A witness or audit record alone never fences here.
 		return MinorVersion{}, false, nil
 	}
 	candidate, ok := parseMinorFromVersion(candidateVersion)
 	if !ok {
-		return floor, true, fmt.Errorf("cannot verify candidate version %q against minor floor %s", candidateVersion, floor)
+		return state.Physical, state.HasPhysical, fmt.Errorf("cannot verify candidate version %q against minor floor %s", candidateVersion, fence)
 	}
-	if candidate.Compare(floor) < 0 && !belowFloor {
-		return floor, true, &MinorFloorError{
-			Floor:     floor,
+	if candidate.Compare(fence) < 0 && !belowFloor {
+		return state.Physical, state.HasPhysical, &MinorFloorError{
+			Floor:     fence,
 			Candidate: candidateVersion,
 			Intent:    parsedIntent,
 		}
 	}
-	return floor, true, nil
+	return state.Physical, state.HasPhysical, nil
 }
 
-// updateMinorFloor updates dir/daemon-minor-floor atomically under the
-// singleton lock, after the first-crossing cutover preflight and before any
-// writable store open, session binding, recovery, cleanup, or endpoint
-// publication:
-//   - when belowFloor is set and the candidate is below an existing floor, it
-//     lowers the floor to the candidate's minor before the advance check;
-//   - when the floor is absent or lower than the candidate's minor, it writes
-//     the candidate's minor atomically;
-//   - when the floor already equals the candidate's minor, it performs no write.
+// updateMinorFloor is the only routine floor writer, run under the
+// singleton lock after the first-crossing cutover preflight and before
+// any writable store open, session binding, recovery, cleanup, or
+// endpoint publication. It freshly re-reads the PHYSICAL floor file
+// and governs commit by that file alone (the floor/hasFloor parameters
+// are the caller's check-time snapshot and never override the file):
 //
-// Every write is write-ahead witnessed: the high-water witness
-// (MinorFloorHighWaterFile) is durably replaced BEFORE the floor file, at
-// the value this update is about to commit. A crash between the two leaves
-// witness >= floor (or, for an explicit rollback, witness <= floor), and
-// admission always takes the effective max — so the fence is never lowered
-// by a crash. The rollback exemption is the only witness-lowering path and
-// requires the same explicit belowFloor authorization as the floor
-// lowering itself; unknown provenance (corrupt floor file) is never
-// overwritten here at all: updateMinorFloor refuses with
-// MinorFloorRecoveryRequiredError so the locked repair in
-// RepairMinorFloor (verified quarantine backup, then atomic replacement)
-// is the only path that replaces corrupt floor bytes.
+//   - absent physical floor: write-ahead witness = candidate, then the
+//     durable floor rename commits the candidate's minor. A crash
+//     after the witness leaves a pending hint only; absent stays
+//     legacy for every reader, old and new.
+//   - physical == candidate (same-minor unchanged start): no floor
+//     write at all; a stale or pending witness is reconciled to the
+//     physical value. This runs under the lock on every healthy start
+//     and needs no process proof.
+//   - physical < candidate (advance): witness = candidate first
+//     (pending), then the durable floor rename commits. A crash
+//     between them leaves the old physical value governing; the
+//     pending witness can only serve as over-fence reconstruction
+//     evidence if the physical file later corrupts.
+//   - physical > candidate (explicit --below-floor rollback only):
+//     the durable floor rename commits the rollback FIRST, then the
+//     witness is lowered to match. A crash between them leaves the
+//     committed lower physical floor governing admission, while the
+//     still-higher witness preserves the old fence as reconstruction
+//     evidence if the physical file later corrupts — the rollback
+//     crash never destroys trusted fence evidence, and the next
+//     same-minor start reconciles the witness down.
+//
+// A corrupt physical file is never overwritten here: updateMinorFloor
+// refuses with MinorFloorRecoveryRequiredError so the locked repair in
+// RepairMinorFloor (verified backup, then atomic replacement) is the
+// only path that replaces corrupt bytes. Every floor write is a
+// durable atomic replacement (synced temp file, rename, directory
+// sync as the OS allows) — writeMinorFloorDurable.
 func updateMinorFloor(dir, candidateVersion string, floor MinorVersion, hasFloor bool, belowFloor bool) error {
 	return updateMinorFloorWithHooks(dir, candidateVersion, floor, hasFloor, belowFloor, minorFloorHooks)
 }
@@ -240,52 +267,122 @@ func updateMinorFloorWithHooks(dir, candidateVersion string, floor MinorVersion,
 	if !ok {
 		return nil
 	}
-	rollback := false
-	if hasFloor {
-		cmp := candidate.Compare(floor)
-		if cmp < 0 {
-			if !belowFloor {
-				// Guarded by checkMinorFloorForIntent on lock entry; refuse defensively.
-				return &MinorFloorError{Floor: floor, Candidate: candidateVersion}
-			}
-			rollback = true
-		}
-	}
-	// Re-read the floor file under the same lock: the write decision must
-	// reflect what is actually on disk (including a stale valid floor left
-	// by a write-ahead crash), and a corrupt file must refuse here rather
-	// than be silently overwritten without a verified backup.
+	_ = floor
+	_ = hasFloor
+	// Fresh physical re-read under the same lock governs commit. The
+	// check-time snapshot parameters are advisory only: a snapshot
+	// taken from evidence or a pending witness must never commit, and
+	// a physical floor an old writer advanced past a stale witness is
+	// observed here before any witness write, so the witness can
+	// never be rewritten below the physical value except by the
+	// explicit rollback branch (which commits the floor first).
 	fileFloor, fileExists, fileErr := ReadMinorFloor(dir)
 	if fileErr != nil {
-		return &MinorFloorRecoveryRequiredError{Candidate: candidateVersion, Cause: fileErr}
+		recErr := &MinorFloorRecoveryRequiredError{Candidate: candidateVersion, Cause: fileErr}
+		if ev, found := ResolveMinorFloorEvidence(dir); found {
+			recErr.EffectiveFloor, recErr.HasEffectiveFloor = ev.Floor, true
+		}
+		return recErr
 	}
-	if fileExists && candidate.Compare(fileFloor) < 0 && !belowFloor {
-		return &MinorFloorError{Floor: fileFloor, Candidate: candidateVersion}
-	}
-	desired := candidate
-	// Witness target: the value being committed, except that a normal
-	// (non-rollback) update never lowers a higher trusted witness — a
-	// same-minor start under a crashed advance keeps the higher fence.
 	witness, witnessOK := readHighWaterWitness(dir)
-	target := desired
-	if !rollback && witnessOK && witness.Compare(target) > 0 {
-		target = witness
-	}
-	if !witnessOK || witness.Compare(target) != 0 {
-		if err := writeHighWaterWitness(dir, target); err != nil {
+	writeWitness := func(value MinorVersion) error {
+		if witnessOK && witness.Compare(value) == 0 {
+			return nil
+		}
+		if err := writeHighWaterWitness(dir, value); err != nil {
 			return fmt.Errorf("write minor floor high-water witness: %w", err)
 		}
-		if err := runMinorFloorHook(hooks.afterWitnessWrite, dir); err != nil {
-			return err
-		}
+		witness, witnessOK = value, true
+		return runMinorFloorHook(hooks.afterWitnessWrite, dir)
 	}
-	if !fileExists || fileFloor.Compare(desired) != 0 {
-		if err := writePrivateFile(dir, MinorFloorFile, []byte(desired.String()+"\n")); err != nil {
+	writeFloor := func(value MinorVersion) error {
+		if err := writeMinorFloorDurable(dir, value); err != nil {
 			return err
 		}
-		if err := runMinorFloorHook(hooks.afterFloorWrite, dir); err != nil {
-			return err
-		}
+		return runMinorFloorHook(hooks.afterFloorWrite, dir)
 	}
+	switch {
+	case !fileExists:
+		// First commit from legacy absence. Witness (pending) first,
+		// then the floor rename is the commit.
+		if err := writeWitness(candidate); err != nil {
+			return err
+		}
+		return writeFloor(candidate)
+	case candidate.Compare(fileFloor) == 0:
+		// Same-minor unchanged start: the physical floor is untouched;
+		// reconcile a stale-low (old writer advanced) or pending-high
+		// (crashed advance) witness to the committed value.
+		return writeWitness(fileFloor)
+	case candidate.Compare(fileFloor) > 0:
+		// Advance: pending witness first, floor rename commits.
+		if err := writeWitness(candidate); err != nil {
+			return err
+		}
+		return writeFloor(candidate)
+	default:
+		// Candidate below the physical floor: explicit rollback only.
+		if !belowFloor {
+			return &MinorFloorError{Floor: fileFloor, Candidate: candidateVersion}
+		}
+		// Floor FIRST: the rename is the rollback commit. Lowering the
+		// witness beforehand would, on crash, leave a lowered witness
+		// as the only evidence of the old higher fence; writing it
+		// after preserves that fence as reconstruction evidence until
+		// the next same-minor start reconciles it down.
+		if err := writeFloor(candidate); err != nil {
+			return err
+		}
+		return writeWitness(candidate)
+	}
+}
+
+// writeMinorFloorDurable atomically and durably replaces the physical
+// floor file with value: owner-only temp file in the same directory,
+// write, fsync, close, atomic rename over the existing path (never a
+// remove-then-create gap, so no reader can observe a missing floor
+// where a committed one existed), then a directory sync where the OS
+// allows it. The caller verifies the result by re-reading.
+func writeMinorFloorDurable(dir string, value MinorVersion) error {
+	tmp, err := os.CreateTemp(dir, MinorFloorFile+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	abort := func(err error) error {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if _, err := tmp.Write([]byte(value.String() + "\n")); err != nil {
+		return abort(err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return abort(err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := wsstate.AtomicReplaceFile(tmpName, filepath.Join(dir, MinorFloorFile)); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	syncMinorFloorDir(dir)
 	return nil
+}
+
+// syncMinorFloorDir best-effort fsyncs dir so a rename into it is
+// durable where the platform supports directory sync.
+func syncMinorFloorDir(dir string) {
+	dirFile, err := os.Open(dir)
+	if err != nil {
+		return
+	}
+	_ = dirFile.Sync() // best effort; unsupported on some platforms
+	_ = dirFile.Close()
 }
