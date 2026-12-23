@@ -22,11 +22,9 @@ const NEUTERED = [
 async function scenarios({ builtinScenarios }) {
   const M = await import('/s/companion-state-machine.mjs');
   const frames = () => document.querySelectorAll('iframe[src*="state-machine-sandbox"]').length;
-  const settle = async (host, want, ms = 3000) => {
-    const end = Date.now() + ms;
-    while (host.state().status !== want && Date.now() < end) await new Promise(r => setTimeout(r, 10));
-    return host.state();
-  };
+  // Causal fallback waits: the host diagnostic callback resolves the next
+  // fallback waiter (or hands out an already-queued fallback diagnostic),
+  // so scenarios never poll host state on a timer.
   const busy = ms => `const t = Date.now(); while (Date.now() - t < ${ms}) {}`;
   const event = { kind: 'lead:state_change', atMs: 1000, payload: { phase: 'replying' } };
   const ctx = { ui: { clockMs: Date.now() } };
@@ -34,9 +32,20 @@ async function scenarios({ builtinScenarios }) {
   const run = async (name, fn) => {
     const host = M.createSandboxHost();
     const diagnostics = [];
-    host.onDiagnostic(d => diagnostics.push(d.kind + ': ' + d.message));
+    const fallbackQueue = [];
+    const fallbackWaiters = [];
+    const waitForFallback = () => fallbackQueue.length
+      ? Promise.resolve(fallbackQueue.shift())
+      : new Promise(resolve => fallbackWaiters.push(resolve));
+    host.onDiagnostic(d => {
+      diagnostics.push(d.kind + ': ' + d.message + (d.hostReason ? ' [hostReason=' + d.hostReason + ']' : ''));
+      if (d.kind === 'fallback') {
+        if (fallbackWaiters.length) fallbackWaiters.shift()(d);
+        else fallbackQueue.push(d);
+      }
+    });
     try {
-      out[name] = { ...(await fn(host)), diagnostics };
+      out[name] = { ...(await fn(host, waitForFallback)), diagnostics };
     } catch (err) {
       out[name] = { thrown: String(err && err.stack || err), diagnostics };
     } finally {
@@ -49,33 +58,37 @@ async function scenarios({ builtinScenarios }) {
     return { loaded, probe: await host.probe(), frames: frames() };
   });
 
-  await run('hardStall', async host => {
-    const loaded = await host.load({ packId: 'stall', etag: 'e1', scriptText: `export function onEvent() { ${busy(600)} return null; }`, builtinScenarios });
+  await run('hardStall', async (host, waitForFallback) => {
+    const loaded = await host.load({ packId: 'stall', etag: 'e1', scriptText: `export function onEvent() { ${busy(1600)} return null; }`, builtinScenarios });
     const first = await host.onEvent(event, ctx);
-    const state = await settle(host, 'fallback');
+    await waitForFallback();
+    const state = host.state();
     const after = await host.onEvent(event, ctx);
     return { loaded, first, state, after, frames: frames() };
   });
 
-  await run('initHang', async host => {
-    const loaded = await host.load({ packId: 'init', etag: 'e1', scriptText: `${busy(600)}\nexport function onEvent() { return null; }`, builtinScenarios });
-    return { loaded, state: await settle(host, 'fallback'), frames: frames() };
+  await run('initHang', async (host, waitForFallback) => {
+    const loaded = await host.load({ packId: 'init', etag: 'e1', scriptText: `${busy(2100)}\nexport function onEvent() { return null; }`, builtinScenarios });
+    await waitForFallback();
+    return { loaded, state: host.state(), frames: frames() };
   });
 
-  await run('strikes', async host => {
-    const loaded = await host.load({ packId: 'slow', etag: 'e1', scriptText: `export function onEvent() { ${busy(20)} return null; }`, builtinScenarios });
+  await run('strikes', async (host, waitForFallback) => {
+    const loaded = await host.load({ packId: 'slow', etag: 'e1', scriptText: `export function onEvent() { ${busy(30)} return null; }`, builtinScenarios });
     const results = [];
-    for (let i = 0; i < 3; i++) results.push(await host.onEvent(event, ctx));
-    const state = await settle(host, 'fallback');
-    const sameEtag = await host.load({ packId: 'slow', etag: 'e1', scriptText: `export function onEvent() { ${busy(20)} return null; }`, builtinScenarios });
+    for (let i = 0; i < 5; i++) results.push(await host.onEvent(event, ctx));
+    await waitForFallback();
+    const state = host.state();
+    const sameEtag = await host.load({ packId: 'slow', etag: 'e1', scriptText: `export function onEvent() { ${busy(30)} return null; }`, builtinScenarios });
     const newEtag = await host.load({ packId: 'slow', etag: 'e2', scriptText: 'export function onEvent() { return null; }', builtinScenarios });
     const clean = await host.onEvent(event, ctx);
     return { loaded, results, state, sameEtag, newEtag, clean };
   });
 
-  await run('retry', async host => {
-    await host.load({ packId: 'retry', etag: 'e1', scriptText: `${busy(600)}\nexport function onEvent() { return null; }`, builtinScenarios });
-    const failed = await settle(host, 'fallback');
+  await run('retry', async (host, waitForFallback) => {
+    await host.load({ packId: 'retry', etag: 'e1', scriptText: `${busy(2100)}\nexport function onEvent() { return null; }`, builtinScenarios });
+    await waitForFallback();
+    const failed = host.state();
     // The same script still hangs, so Retry restarts it and it falls back again.
     const retrying = host.retry();
     const during = host.state().status;
@@ -119,34 +132,39 @@ async function scenarios({ builtinScenarios }) {
     const { hardStall } = out;
     assert.equal(hardStall.loaded.status, 'active');
     // Ordering, not wall time: a busy page delays both timers alike, and the
-    // 50ms deadline answers with a warning before the stall's fallback.
+    // 150ms deadline answers with a warning before the stall's fallback.
     assert.equal(hardStall.first.intent, null, 'a missed call answers without an intent');
-    assert.equal(hardStall.first.fallback, false, 'the caller is released at the 50ms deadline, not the stall');
-    assert.match(hardStall.first.warnings.join(' '), /50 ms/);
-    assert.equal(hardStall.state.status, 'fallback', 'a >250ms stall falls back');
-    assert.match(hardStall.state.reason, /250|stall/i);
+    assert.equal(hardStall.first.fallback, false, 'the caller is released at the 150ms deadline, not the stall');
+    assert.match(hardStall.first.warnings.join(' '), /150 ms/);
+    assert.equal(hardStall.state.status, 'fallback', 'a >1000ms stall falls back');
+    assert.match(hardStall.state.reason, /1000|stall/i);
+    assert.equal(hardStall.state.hostReason, 'hard-stall', 'stall fallback carries its closed hostReason');
     assert.equal(hardStall.after.fallback, true, 'later calls defer to the built-in runner');
     assert.equal(hardStall.frames, 0, 'the stalled sandbox frame is removed');
 
     const { initHang } = out;
-    assert.equal(initHang.state.status, 'fallback', 'a top-level hang past 200ms falls back');
-    // The 200 ms window opens at the Worker's "booted" report, so the hang is
+    assert.equal(initHang.state.status, 'fallback', 'a top-level hang past 1500ms falls back');
+    // The 1500 ms window opens at the Worker's "booted" report, so the hang is
     // charged to the script's top level, not to frame or Worker startup.
-    assert.match(initHang.state.reason, /did not initialize within 200 ms/);
+    assert.match(initHang.state.reason, /did not initialize within 1500 ms/);
+    assert.equal(initHang.state.hostReason, 'init-timeout', 'init fallback carries its closed hostReason');
     assert.equal(initHang.frames, 0);
 
     const { strikes } = out;
     assert.equal(strikes.loaded.status, 'active');
-    assert.equal(strikes.state.status, 'fallback', 'three >5ms handlers fall back');
-    assert.match(strikes.state.reason, /strike|5ms|budget/i);
+    assert.equal(strikes.state.status, 'fallback', 'five >15ms handlers fall back');
+    assert.match(strikes.state.reason, /strike|15ms|budget/i);
+    assert.equal(strikes.state.hostReason, 'self-budget', 'strike-limit fallback carries the triggering closed hostReason');
     assert.equal(strikes.sameEtag.status, 'fallback', 'the same etag stays in fallback');
     assert.equal(strikes.newEtag.status, 'active', 'a new etag resets the fallback');
     assert.equal(strikes.clean.fallback, false);
 
     const { retry } = out;
     assert.equal(retry.failed.status, 'fallback');
+    assert.equal(retry.failed.hostReason, 'init-timeout', 'first init fallback carries its closed hostReason');
     assert.equal(retry.during, 'loading', 'Retry restarts the remembered fallback');
     assert.equal(retry.again.status, 'fallback');
+    assert.equal(retry.again.hostReason, 'init-timeout', 'retried init fallback carries its closed hostReason');
     assert.equal(retry.diagnostics.filter(d => d.startsWith('fallback:')).length, 2);
 
     const { reference, builtin } = out;
