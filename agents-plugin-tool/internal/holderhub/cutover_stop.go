@@ -156,6 +156,87 @@ func validCutoverDeadOwnerVersion(version string) bool {
 	return err == nil
 }
 
+// ValidateDeadOwnerProofForCandidate is the candidate-relative scoped
+// alternative to ValidateDeadOwnerProof for the production locked start:
+// the proof is valid only when its version names the minor immediately
+// below the candidate's major.minor (same major, candidate minor minus
+// one, canonical patch), so a 0.57 candidate accepts a 0.56.x drained
+// owner while a 0.56 candidate accepts exactly the historical 0.55.x
+// shape. The standalone ValidateDeadOwnerProof keeps its strict 0.55.x
+// contract unchanged for direct callers and tests. PID range and the
+// 64-lowercase-hex content hash rules are identical.
+func ValidateDeadOwnerProofForCandidate(proof DeadOwnerProof, candidateVersion string) error {
+	if proof.PID <= 0 || int64(proof.PID) > int64(1<<32-1) {
+		return fmt.Errorf("dead-owner pid %d is out of range", proof.PID)
+	}
+	wantMajor, wantMinor, err := candidatePriorMinor(candidateVersion)
+	if err != nil {
+		return err
+	}
+	if !validCutoverDeadOwnerVersionFor(proof.Version, wantMajor, wantMinor) {
+		return fmt.Errorf("dead-owner version %q is not the minor immediately below candidate %q", proof.Version, candidateVersion)
+	}
+	if !validCutoverContentHash(proof.ContentHash) {
+		return fmt.Errorf("dead-owner content hash is not 64 lowercase hex characters")
+	}
+	return nil
+}
+
+// candidatePriorMinor parses a strict canonical major.minor.patch
+// candidate version and returns the major.minor immediately below it.
+func candidatePriorMinor(candidateVersion string) (int, int, error) {
+	parts := strings.Split(candidateVersion, ".")
+	if len(parts) != 3 {
+		return 0, 0, fmt.Errorf("candidate version %q is not a major.minor.patch release", candidateVersion)
+	}
+	nums := make([]int, 3)
+	for i, part := range parts {
+		if part == "" || (len(part) > 1 && part[0] == '0') {
+			return 0, 0, fmt.Errorf("candidate version %q is not a canonical major.minor.patch release", candidateVersion)
+		}
+		for _, r := range part {
+			if r < '0' || r > '9' {
+				return 0, 0, fmt.Errorf("candidate version %q is not a canonical major.minor.patch release", candidateVersion)
+			}
+		}
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return 0, 0, fmt.Errorf("candidate version %q is not a canonical major.minor.patch release", candidateVersion)
+		}
+		nums[i] = n
+	}
+	if nums[1] == 0 {
+		return 0, 0, fmt.Errorf("candidate version %q has no prior minor", candidateVersion)
+	}
+	return nums[0], nums[1] - 1, nil
+}
+
+func validCutoverDeadOwnerVersionFor(version string, wantMajor, wantMinor int) bool {
+	parts := strings.Split(version, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minor, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil || major != wantMajor || minor != wantMinor {
+		return false
+	}
+	if parts[0] != strconv.Itoa(major) || parts[1] != strconv.Itoa(minor) {
+		return false
+	}
+	patch := parts[2]
+	if patch == "" || (len(patch) > 1 && patch[0] == '0') {
+		return false
+	}
+	for _, r := range patch {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	_, err := strconv.Atoi(patch)
+	return err == nil
+}
+
 func validCutoverContentHash(hash string) bool {
 	if len(hash) != 64 {
 		return false
@@ -194,6 +275,18 @@ func validCutoverContentHash(hash string) bool {
 func StopPriorMinorHoldersForDeadOwner(ctx context.Context, dir string, proof DeadOwnerProof) error {
 	if err := ValidateDeadOwnerProof(proof); err != nil {
 		return fmt.Errorf("holderhub: cutover dead-owner proof is invalid: %w", err)
+	}
+	return stopPriorMinorHolders(ctx, dir, &cutoverDeadOwner{proof: proof})
+}
+
+// StopPriorMinorHoldersForDeadOwnerCandidate is the candidate-relative
+// scoped alternative used by the production locked start: the proof's
+// version must name the minor immediately below candidateVersion (see
+// ValidateDeadOwnerProofForCandidate). Every other safeguard of
+// StopPriorMinorHoldersForDeadOwner is unchanged.
+func StopPriorMinorHoldersForDeadOwnerCandidate(ctx context.Context, dir string, proof DeadOwnerProof, candidateVersion string) error {
+	if err := ValidateDeadOwnerProofForCandidate(proof, candidateVersion); err != nil {
+		return fmt.Errorf("holderhub: cutover dead-owner proof is invalid for candidate: %w", err)
 	}
 	return stopPriorMinorHolders(ctx, dir, &cutoverDeadOwner{proof: proof})
 }

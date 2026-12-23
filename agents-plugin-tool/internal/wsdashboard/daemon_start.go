@@ -117,138 +117,32 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		fmt.Fprintf(logw, "dashboard: minor floor refused start: %v\n", err)
 		return nil, err
 	}
-	crossing := firstHolderCutoverCrossing(opts.Version, floor, hasFloor)
-	// Pending-recovery marker beside the floor. It is honored only when the
-	// marker floor has committed (committed floor >= marker floor) and the
-	// candidate is compatible with it (candidate minor >= marker floor):
-	// the restart then recomputes the plan read-only, unions the original
-	// candidate IDs, and finishes recovery without a destructive stop or
-	// fresh consent. Forward retries keep working because both comparisons
-	// are >=, never equality (a retry under a newer committed floor still
-	// honors the marker). Once the floor has committed, the marker MUST
-	// survive until settlement completes: an incompatible candidate (below
-	// the marker floor, even with BelowFloor authorization) refuses with
-	// the marker retained and the committed floor untouched — it is never
-	// thrown away, and updateMinorFloor never lowers the floor out from
-	// under pending recovery. A marker found before its floor commits is a
-	// pre-floor crash remnant: clean it before any advance and never honor
-	// it, so it cannot authorize a later unconsented crossing.
-	intent, hasIntent, intentErr := hooks.readIntent(opts.Dir)
-	if intentErr != nil {
-		guided := holderCutoverIntentReadError(intentErr)
-		fmt.Fprintf(logw, "dashboard: %v\n", guided)
-		return nil, guided
+	// Locked cutover ladder (holder_cutover_ladder.go): resolves the
+	// trusted floor fence (repairing a corrupt floor only after OS
+	// zero-survivor proof), the intent marker, and the crossing branch
+	// under dashboard.lock. It stages read-only, writes intent before
+	// the floor commit, and remediates corrupt remnants post-floor; the
+	// floor commit below is skipped only when the ladder already
+	// committed and verified it on the remediation path.
+	ladderRes, ladderErr := runCutoverLadder(context.Background(), opts.Dir, opts.Version, opts.CutoverStopHolders, opts.BelowFloor, hooks, logw, reportProgress)
+	if ladderErr != nil {
+		fmt.Fprintf(logw, "dashboard: %v\n", ladderErr)
+		return nil, ladderErr
 	}
-	committedFloor := hasFloor && floor.Compare(holderCutoverFloor) >= 0
-	candidateMinor, candidateOK := parseMinorFromVersion(opts.Version)
-	pendingRecovery := false
-	if hasIntent {
-		intentFloor, intentFloorErr := intentFloorMinor(intent)
-		floorCommitted := committedFloor && floor.Compare(intentFloor) >= 0
-		switch {
-		case intentFloorErr != nil:
-			guided := holderCutoverIntentReadError(intentFloorErr)
-			fmt.Fprintf(logw, "dashboard: %v\n", guided)
-			return nil, guided
-		case floorCommitted && candidateOK && candidateMinor.Compare(intentFloor) >= 0:
-			// Compatible candidate at or above the marker floor. BelowFloor
-			// does not discard committed recovery; it is simply irrelevant
-			// here because settlement must complete before the marker clears.
-			pendingRecovery = true
-		case floorCommitted:
-			// The committed floor reached the marker floor, so the marker is
-			// part of the committed cutover: refuse incompatible candidates
-			// (below the marker floor, or unparseable) and retain it.
-			guided := holderCutoverPendingError(errors.New("candidate minor is below the pending cutover intent floor"))
-			fmt.Fprintf(logw, "dashboard: %v\n", guided)
-			return nil, guided
-		case committedFloor:
-			// A committed cutover floor below the marker floor does not match
-			// the committed state the marker claims: refuse and retain rather
-			// than honor or discard. Unreachable in the production write
-			// order (the marker floor commits itself); defense in depth.
-			guided := holderCutoverPendingError(errors.New("committed minor floor does not reach the pending cutover intent floor"))
-			fmt.Fprintf(logw, "dashboard: %v\n", guided)
-			return nil, guided
-		default:
-			// Pre-floor remnant: its floor never committed, so it cannot
-			// authorize anything. Clean it before any advance.
-			if err := hooks.clearIntent(opts.Dir); err != nil {
-				guided := holderCutoverIntentReadError(err)
-				fmt.Fprintf(logw, "dashboard: %v\n", guided)
-				return nil, guided
-			}
-			hasIntent = false
+	floor, hasFloor = ladderRes.floor, ladderRes.hasFloor
+	crossing := ladderRes.crossing
+	staged, stagedOK := ladderRes.staged, ladderRes.stagedOK
+	cutoverPending := ladderRes.pending
+	cutoverAgentIDs := ladderRes.agentIDs
+	if !ladderRes.floorCommitted {
+		if err := hooks.updateFloor(opts.Dir, opts.Version, floor, hasFloor, opts.BelowFloor); err != nil {
+			fmt.Fprintf(logw, "dashboard: write minor floor: %v\n", err)
+			return nil, fmt.Errorf("write minor floor: %w", err)
 		}
-	}
-	var staged holderCutoverStage
-	stagedOK := false
-	cutoverPending := pendingRecovery
-	var cutoverAgentIDs []string
-	if pendingRecovery {
-		// No stopPriorMinorHolders and no consent flag: the persisted
-		// marker is the consent record. Quiescence first, so live or new
-		// holder work refuses instead of being settled as dead.
-		reportProgress(successorStageCutover)
-		if err := hooks.verifyQuiescent(context.Background(), opts.Dir); err != nil {
-			guided := holderCutoverPendingError(err)
-			fmt.Fprintf(logw, "dashboard: %v\n", guided)
-			return nil, guided
+		if err := verifyDurableMinorFloor(hooks.readFloor, opts.Dir, opts.Version); err != nil {
+			fmt.Fprintf(logw, "dashboard: verify minor floor: %v\n", err)
+			return nil, fmt.Errorf("verify minor floor: %w", err)
 		}
-		stage, stageErr := hooks.stage(context.Background(), opts.Dir)
-		if stageErr != nil {
-			guided := holderCutoverPendingError(stageErr)
-			fmt.Fprintf(logw, "dashboard: %v\n", guided)
-			return nil, guided
-		}
-		staged, stagedOK = stage, true
-		union, unionErr := unionCutoverAgentIDs(intent.AgentIDs, stage.agentIDs())
-		if unionErr != nil {
-			guided := holderCutoverPendingError(unionErr)
-			fmt.Fprintf(logw, "dashboard: %v\n", guided)
-			return nil, guided
-		}
-		cutoverAgentIDs = union
-	} else if crossing {
-		reportProgress(successorStageCutover)
-		if opts.CutoverStopHolders {
-			if err := hooks.stopPriorMinorHolders(context.Background(), opts.Dir); err != nil {
-				guided := holderCutoverOptInError(err)
-				fmt.Fprintf(logw, "dashboard: %v\n", guided)
-				return nil, guided
-			}
-			stage, stageErr := hooks.stage(context.Background(), opts.Dir)
-			if stageErr != nil {
-				guided := holderCutoverOptInError(stageErr)
-				fmt.Fprintf(logw, "dashboard: %v\n", guided)
-				return nil, guided
-			}
-			staged, stagedOK = stage, true
-			if stage.hasWork() {
-				// Part of the floor commit: persist the bounded intent
-				// after the read-only stage, before the atomic floor
-				// advance below. No store writes happen before it.
-				if err := hooks.writeIntent(opts.Dir, holderCutoverIntentFromStage(opts.Version, stage)); err != nil {
-					guided := holderCutoverOptInError(err)
-					fmt.Fprintf(logw, "dashboard: %v\n", guided)
-					return nil, guided
-				}
-				cutoverPending = true
-				cutoverAgentIDs = stage.agentIDs()
-			}
-		} else if err := hooks.preflight(context.Background(), opts.Dir); err != nil {
-			guided := holderCutoverLockedRecheckError(err)
-			fmt.Fprintf(logw, "dashboard: %v\n", guided)
-			return nil, guided
-		}
-	}
-	if err := hooks.updateFloor(opts.Dir, opts.Version, floor, hasFloor, opts.BelowFloor); err != nil {
-		fmt.Fprintf(logw, "dashboard: write minor floor: %v\n", err)
-		return nil, fmt.Errorf("write minor floor: %w", err)
-	}
-	if err := verifyDurableMinorFloor(hooks.readFloor, opts.Dir, opts.Version); err != nil {
-		fmt.Fprintf(logw, "dashboard: verify minor floor: %v\n", err)
-		return nil, fmt.Errorf("verify minor floor: %w", err)
 	}
 	// Post-floor writable reconciliation, still under dashboard.lock and
 	// before any store open or publication: registration repairs (never
