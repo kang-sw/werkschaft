@@ -509,7 +509,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T07:11:07Z"
+        "touched_at": "2026-12-23T07:11:41Z",
+        "impl": {
+          "branch": "impl/develop/hulk-scuff-sassy"
+        }
       }
     },
     "261223-feat-whiteboard-execute-replace-executor": {
