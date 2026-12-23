@@ -482,7 +482,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-23T21:13:23Z",
         "impl": {
           "branch": "impl/develop/empty-widow-map"
@@ -500,19 +500,6 @@
     },
     "261224-refactor-split-dashboard-virtual-and-companion-assets": {
       "registered_at": "2026-12-23T20:30:39Z"
-    },
-    "261224-refactor-split-wswhiteboard-view-css-and-popup-composer": {
-      "registered_at": "2026-12-23T19:38:59Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-23T20:50:23Z",
-        "impl": {
-          "branch": "impl/develop/why-traps-stir"
-        }
-      }
     }
   }
 }
