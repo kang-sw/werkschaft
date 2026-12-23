@@ -474,6 +474,9 @@
     },
     "261223-feat-hud-card-last-wakeup-timestamp": {
       "registered_at": "2026-12-23T00:50:33Z"
+    },
+    "261223-feat-window-camera-instant-attach": {
+      "registered_at": "2026-12-23T02:03:52Z"
     }
   }
 }
