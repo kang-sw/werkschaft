@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ff076b7efe3e603b
 sage-review-completeness-reviewed: ff076b7efe3e603b
+completed: 2026-12-24
 ---
 
 # Split Wave 1 Oversized frontend/src TypeScript Files Under 30 KiB
@@ -103,3 +104,19 @@ Verification:
   - `agents-plugin-tool/frontend/src/ws-view/canvas.ts`, `canvas-detail.ts`, `canvas-layout.ts`
   - `agents-plugin-tool/frontend/src/board-json/patch-inspect.ts`, `patch-morph.ts`, `patch.ts`
   - `agents-plugin-tool/frontend/src/conv-motion/core-paint.ts`, `core-butterfly.ts`, `core.ts`
+
+### Result (a744f794f2) - 2026-12-24
+
+- **What landed** (`0540075555..a744f794f2` on `impl/develop/stage-oboe-yard`):
+  - `d6d84a2000` (`board-json`): split `patch.ts` into `patch-inspect.ts` (`15,359 B`), `patch-morph.ts` (`21,367 B`), and `patch.ts` (`27,198 B`), preserving all existing public exports and the post-morph canonical restoration invariant.
+  - `af6c09a3c1` (`conv-motion`): split `core.ts` into `core-paint.ts` (`21,277 B`), `core-butterfly.ts` (`17,062 B`), and `core.ts` (`25,372 B`), preserving all existing public exports and the DOM-free/no-`getContext` invariant; updated `agents-plugin-tool/internal/wsdashboard/frontend-wsdo-preview.test.js` to concatenate and scan all 3 `conv-motion/core*.ts` files.
+  - `a744f794f2` (`ws-view`): split `canvas.ts` into `canvas.ts` (`27,680 B`), `canvas-detail.ts` (`21,246 B`), and `canvas-layout.ts` (`20,001 B`) using shared `CanvasRuntime`/`CanvasDetailApi` state wiring (`buildInteractiveCanvas` public signature unchanged), and updated only the 4 pinned `ws-view/canvas.ts` rows (`L25–27`, `L183`) in `agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv` (243 debt rows unchanged).
+- **Verification**:
+  - `npm run --prefix agents-plugin-tool/frontend build`: pass (exit 0).
+  - `npm run --prefix agents-plugin-tool/frontend verify` (`ws/exec.locked`): pass (exit 0; `typecheck` 0 errors, `test` 5,197 pass / 0 fail / 3 pre-existing skips, `test:node` 2,500 + 57 + 1 pass / 0 fail / 3 pre-existing skips, `contract` `TestFrontendSourceContract` + `TestJSTestwaitRatchet` pass in `6.218s`).
+  - `node --test agents-plugin-tool/frontend/src/ws-view/runtime.test.ts agents-plugin-tool/frontend/src/board-json/*.test.ts agents-plugin-tool/frontend/src/conv-motion/*.test.ts agents-plugin-tool/internal/wsdashboard/frontend-wsdo-preview.test.js`: 187 pass, 0 fail, 0 skipped.
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: pass (exit 0).
+  - `wc -c`: all 9 split `.ts` files `<= 30,720 B` (max `27,680 B`).
+- **Decisions & Review**:
+  - Updated the 4 existing `allowlist.tsv` rows (`L25–27`, `L183`) in place to match moved symbols in `canvas-detail.ts` and `canvas-layout.ts` rather than leaving wrapper rAF/scroll shims in `canvas.ts` (`DebtCeiling = 243` unchanged, zero net new debt).
+  - Full 4-lens `:large` review (`code-review-correctness`, `code-review-fit`, `code-review-test`, `code-review-performance`) over `0540075555..a744f794f2` completed clean (0 Critical, 0 Important; non-blocking Minor follow-ups noted: unused destructured `deps` / `CanvasRuntime` fields and redundant `detail` parameter in `ws-view/canvas*.ts`, plus optional populated-canvas render->select->rerender test `TST-01`).
