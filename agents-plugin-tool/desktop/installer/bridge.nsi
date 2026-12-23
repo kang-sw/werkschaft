@@ -18,10 +18,19 @@
 ;   /DVERSION=<full app version>  /DVERSION_NUMERIC=<X.Y.Z.0>
 ;   /DUNINSTALL_LIST=<generated .nsh>  /DICON_FILE=<icon.ico>
 ;
-; It never touches a running daemon (only werkschaft-desktop.exe processes are
-; closed, never with a tree kill), the user data directory
+; It closes werkschaft-desktop.exe processes (never with a tree kill
+; and never by wildcard image name) and never touches a running daemon
+; preemptively. The single daemon exception is the vetted bundled
+; recovery helper (resources\daemon\ws-mcp.exe, the NEW staged payload
+; on install and the installed payload on uninstall) invoked with an
+; explicit action: locked-install only after the bounded backup rename
+; retries fail on a locked install file, uninstall only from the
+; uninstall section. The Go helper itself performs the name+owner+PID
+; checked same-user tree stop; this script never enumerates or kills
+; processes by itself. The user data directory
 ; %LOCALAPPDATA%\dev.werkschaft.desktop (staged daemons, logs, settings), or
-; anything outside $INSTDIR, its two shortcuts and its own registry keys.
+; anything outside $INSTDIR, its two shortcuts and its own registry keys,
+; is never touched.
 
 Unicode true
 ManifestDPIAware true
@@ -142,6 +151,17 @@ Var WSFrameErr
 Var WSCloseBatch
 Var WSCloseAttempts
 Var WSGraceCount
+; Daemon recovery helper state: $WSRecoverBinary/$WSRecoverAction in,
+; $WSRecoverOk/$WSRecoverExit/$WSRecoverOut out, and the one-shot guard
+; for the install locked-file fallback. The helper inherits this
+; process's environment, so the wsstate cache resolution (WS_CACHE_HOME
+; and friends) matches the invoking updater/installer exactly.
+Var WSRecoverBinary
+Var WSRecoverAction
+Var WSRecoverOk
+Var WSRecoverExit
+Var WSRecoverOut
+Var WSRecoverTried
 
 !ifdef ICON_FILE
   !define MUI_ICON "${ICON_FILE}"
@@ -176,6 +196,8 @@ LangString WSLangRunningRetry ${LANG_ENGLISH} "Werkschaft is still running.$\r$\
 LangString WSLangRunningRetry ${LANG_KOREAN} "Werkschaft를 아직 닫지 못했습니다.$\r$\n$\r$\n[다시 시도]를 눌러 다시 종료를 시도하거나, [취소]를 눌러 설치를 중단하세요."
 LangString WSLangCloseFail ${LANG_ENGLISH} "Could not close Werkschaft. Please close it manually and run the installer again."
 LangString WSLangCloseFail ${LANG_KOREAN} "Werkschaft를 종료할 수 없습니다. 열려 있는 창을 직접 닫은 뒤 설치 프로그램을 다시 실행해 주세요."
+LangString WSLangRecoverUnconfirmed ${LANG_ENGLISH} "Werkschaft could not confirm that the background service stopped. Locked files are kept and reported."
+LangString WSLangRecoverUnconfirmed ${LANG_KOREAN} "백그라운드 서비스가 종료된 것을 확인하지 못했습니다. 잠긴 파일은 유지되고 보고됩니다."
 LangString WSLangRunningAbort ${LANG_ENGLISH} "Werkschaft is still running."
 LangString WSLangRunningAbort ${LANG_KOREAN} "Werkschaft가 아직 실행 중입니다."
 LangString WSLangInstfilesAbort ${LANG_ENGLISH} "Werkschaft: installation failed. The backup copy and the incomplete new files were kept at $WSBackupDir"
@@ -388,7 +410,7 @@ FunctionEnd
 ; for a known-absent image name, so no locale wording is assumed. The
 ; reference is the CRLF-trimmed known-absent output only when it is one
 ; non-empty, non-CSV line containing real text.
-; All three process commands below run through one non-pipeline
+; All process commands below run through one non-pipeline
 ; "$SYSDIR\cmd.exe" /D /S /C wrapper under nsExec /OEM. When Node/libuv
 ; launches this installer (the in-app updater), nsExec's GetStartupInfo
 ; retains lpReserved2, so a directly exec'd tasklist/taskkill inherits
@@ -661,6 +683,35 @@ Function ${UN}CloseRunningApp
   ${EndIf}
   Abort "$WSFailMsg"
   closed:
+FunctionEnd
+
+; The vetted bundled recovery helper (resources\daemon\ws-mcp.exe):
+; run it with exactly one explicit --action and read its one JSON
+; stdout line through the same exec frame as the checks above.
+; $WSRecoverBinary/$WSRecoverAction in; $WSRecoverOk = 1 only on a
+; well-formed frame whose exit token is "0". An absent binary, a spawn
+; or timeout failure, or a nonzero helper exit (which reports refused
+; survivors in its JSON) all leave $WSRecoverOk = 0, and the caller
+; keeps its previous fail-safe path. This script never enumerates,
+; checks or kills daemon processes itself: name+owner+PID tree
+; decisions belong to the Go helper alone.
+Function ${UN}WSDaemonRecover
+  StrCpy $WSRecoverOk 0
+  StrCpy $WSRecoverExit ""
+  StrCpy $WSRecoverOut ""
+  ${If} $WSRecoverBinary != ""
+  ${AndIf} ${FileExists} "$WSRecoverBinary"
+    Push "__WS_SENTINEL__"
+    ClearErrors
+    nsExec::ExecToStack /OEM /TIMEOUT=90000 '"$SYSDIR\cmd.exe" /D /S /C ""$WSRecoverBinary" daemon-recover --action=$WSRecoverAction"'
+    Call ${UN}WSReadExecFrame
+    StrCpy $WSRecoverExit $WSFrameExit
+    StrCpy $WSRecoverOut $WSFrameOut
+    ${If} $WSFrameOk = 1
+    ${AndIf} $WSFrameExit == "0"
+      StrCpy $WSRecoverOk 1
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
 !macroend
 !insertmacro APP_PROCESS_FUNCTIONS ""
@@ -1482,6 +1533,7 @@ Section "Install"
   StrCpy $WSBackupDir ""
   StrCpy $WSBackupName ""
   StrCpy $WSInstalledCount 0
+  StrCpy $WSRecoverTried 0
   Call WSAcquireLock
   ${If} $WSLockOk != 1
     StrCpy $WSFailMsg $(WSLangLockInstall)
@@ -1580,6 +1632,29 @@ Section "Install"
   ; owned entry aside. A failure here restores from the backup only.
   StrCpy $WSBackupFailures 0
   !insertmacro WS_OWNED_ENTRIES WS_BACKUP_ONE
+  ${If} $WSBackupFailures > 0
+  ${AndIf} $WSRecoverTried != 1
+    ; Locked-file fallback, once only, after the bounded backup rename
+    ; retries above have already failed: a running daemon can lock
+    ; resources\daemon\ws-mcp.exe against the rename-aside. Run the
+    ; NEW staged helper (never the old $INSTDIR copy, which may be the
+    ; locked or pre-fix binary) with --action=locked-install, then
+    ; retry the backup pass, whose absent-entry no-ops make the retry
+    ; idempotent for entries already moved aside. An absent or
+    ; refusing helper leaves $WSBackupFailures untouched, so the
+    ; existing restore/rollback path below runs unchanged. The staged
+    ; helper exits before its file is renamed into place, and no other
+    ; action is ever taken from this section.
+    StrCpy $WSRecoverTried 1
+    StrCpy $WSRecoverBinary "$WSStageDir\resources\daemon\ws-mcp.exe"
+    StrCpy $WSRecoverAction "locked-install"
+    Call WSDaemonRecover
+    ${If} $WSRecoverOk = 1
+      Sleep 1000
+      StrCpy $WSBackupFailures 0
+      !insertmacro WS_OWNED_ENTRIES WS_BACKUP_ONE
+    ${EndIf}
+  ${EndIf}
   ${If} $WSBackupFailures > 0
     Goto ws_backup_fail
   ${EndIf}
@@ -1742,6 +1817,18 @@ Section "Uninstall"
     Abort $(WSLangLockUninstall)
   ${EndIf}
   Call un.CloseRunningApp
+  ; User-confirmed uninstall cleanup: stop the daemon trees through
+  ; the installed bundled helper (this uninstaller only exists
+  ; alongside that same-version payload) before any owned entry is
+  ; deleted. A helper that is absent or refuses survivors leaves
+  ; $WSRecoverOk = 0: the clean below then retains and reports the
+  ; locked files instead of deleting around them.
+  StrCpy $WSRecoverBinary "$INSTDIR\resources\daemon\ws-mcp.exe"
+  StrCpy $WSRecoverAction "uninstall"
+  Call un.WSDaemonRecover
+  ${If} $WSRecoverOk != 1
+    DetailPrint $(WSLangRecoverUnconfirmed)
+  ${EndIf}
   Sleep 1000
   Call un.WSSweepCommittedBackups
   Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"

@@ -414,3 +414,135 @@ test('ordinary Full Quit: a separate unverified remote-lock warning defaults to 
   assert.ok(hostile.dialog.shown[0].message.includes('Unverified remote work may still run.'));
   assert.equal(hostile.dialog.shown[0].message, 'Unverified remote work may still run.');
 });
+
+test('forceQuitFailureMessage carries only sanitized reason and survivors, localized', () => {
+  const { forceQuitFailureMessage } = require('../electron/close.cjs');
+  const en = forceQuitFailureMessage({
+    ok: false, sub_reason: 'termination_failed',
+    survivors: [
+      { pid: 41, image: 'C:\\stage\\ws-mcp.exe' },
+      { pid: 'x', image: 'SECRET /evil.exe' },
+      { pid: 42, image: 'bad image' },
+    ],
+  });
+  assert.ok(en.includes('could not force-stop'));
+  assert.ok(en.includes('Reason: termination_failed'));
+  assert.ok(en.includes('• ws-mcp.exe (PID 41)'));
+  assert.ok(!en.includes('SECRET') && !en.includes('C:\\stage'));
+  const ko = forceQuitFailureMessage({ ok: false, sub_reason: 'bogus SECRET' }, 'ko-KR');
+  assert.ok(ko.includes('강제로 종료하지 못했습니다'), ko);
+  assert.ok(ko.includes('보고된 종료되지 않은 프로세스가 없습니다'), ko);
+  assert.ok(!ko.includes('SECRET'));
+  assert.ok(forceQuitFailureMessage(null).includes('No surviving processes were reported.'));
+});
+
+test('full quit offers force-stop after a failed graceful stop and exits on confirmation', async () => {
+  let forceCalls = 0;
+  const c = controller({
+    responses: [1],
+    runtime: {
+      runningSessions: async () => 0,
+      fullStop: async () => ({ kind: 'incomplete', remaining: 1 }),
+      forceQuitAll: async () => { forceCalls++; return { ok: true }; },
+    },
+  });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), true);
+  assert.equal(forceCalls, 1);
+  assert.deepEqual(c.quits, ['quit']);
+  assert.equal(c.dialog.shown.length, 1);
+  assert.deepEqual(c.dialog.shown[0].buttons, ['Cancel', 'Force-Stop All ws-mcp']);
+  assert.ok(c.dialog.shown[0].message.includes('could not be stopped'));
+  assert.ok(c.dialog.shown[0].message.includes('Force-stop every Werkschaft background process'));
+});
+
+test('declining the force-stop offer stops nothing more and releases the documents', async () => {
+  let forceCalls = 0;
+  const c = controller({
+    responses: [0],
+    runtime: {
+      runningSessions: async () => 0,
+      fullStop: async () => ({ kind: 'unknown' }),
+      forceQuitAll: async () => { forceCalls++; return { ok: true }; },
+    },
+  });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
+  assert.equal(forceCalls, 0, 'declined offer never invokes the helper seam');
+  assert.equal(c.quits.length, 0);
+  assert.equal(c.exit.isClosing(), false);
+  assert.equal(released(c.windows[0]), 1, 'draft guard documents are released on cancellation');
+});
+
+test('a refused force-stop reports the sanitized survivors and keeps the app open', async () => {
+  const c = controller({
+    responses: [1, 0],
+    runtime: {
+      runningSessions: async () => 0,
+      fullStop: async () => { throw new Error('SECRET_RAW_ERROR'); },
+      forceQuitAll: async () => ({
+        ok: false, sub_reason: 'termination_failed',
+        survivors: [{ pid: 77, image: 'C:\\x\\ws-mcp-dashboard.exe' }],
+      }),
+    },
+  });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
+  assert.equal(c.quits.length, 0);
+  const report = c.dialog.shown[1];
+  assert.ok(report.message.includes('could not force-stop'));
+  assert.ok(report.message.includes('Reason: termination_failed'));
+  assert.ok(report.message.includes('• ws-mcp-dashboard.exe (PID 77)'));
+  assert.ok(!JSON.stringify(c.dialog.shown).includes('SECRET_RAW_ERROR'));
+  assert.ok(!report.message.includes('C:\\x'));
+});
+
+test('a hung graceful stop is bounded by the timer seam; its late settlement cannot duplicate the exit', async () => {
+  let resolveStop = null;
+  let forceCalls = 0;
+  const c = controller({
+    responses: [1],
+    runtime: {
+      runningSessions: async () => 0,
+      fullStop: () => new Promise((resolve) => { resolveStop = resolve; }),
+      forceQuitAll: async () => { forceCalls++; return { ok: true }; },
+    },
+  });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), true);
+  assert.equal(forceCalls, 1);
+  assert.deepEqual(c.quits, ['quit']);
+  // The stalled stop settling late must not stop, force, or quit again.
+  resolveStop({ kind: 'stopped', exited: true, successor: null });
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(forceCalls, 1);
+  assert.deepEqual(c.quits, ['quit']);
+});
+
+test('force-stop is offered only after the draft-guarded full-quit question', async () => {
+  let forceCalls = 0;
+  const c = controller({
+    windows: [dashboard(-1)],
+    responses: [1, 0],
+    runtime: {
+      runningSessions: async () => 2,
+      fullStop: async () => ({ kind: 'incomplete', remaining: 2 }),
+      forceQuitAll: async () => { forceCalls++; return { ok: true }; },
+    },
+  });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
+  assert.equal(forceCalls, 0);
+  assert.deepEqual(c.dialog.shown[0].buttons, ['Cancel', 'Stop and Quit']);
+  assert.ok(c.dialog.shown[0].message.includes('Some changes may not be saved.'));
+  assert.deepEqual(c.dialog.shown[1].buttons, ['Cancel', 'Force-Stop All ws-mcp']);
+});
+
+test('without a force seam a failed stop keeps the report-only behavior', async () => {
+  const c = controller({
+    runtime: {
+      runningSessions: async () => 0,
+      fullStop: async () => ({ kind: 'incomplete', remaining: 3 }),
+    },
+  });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
+  assert.equal(c.dialog.shown.length, 1);
+  assert.deepEqual(c.dialog.shown[0].buttons, ['OK']);
+  assert.ok(c.dialog.shown[0].message.includes('3 sessions could not be stopped'));
+});

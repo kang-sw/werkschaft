@@ -20,13 +20,18 @@
 // The one approved filesystem exception is the close-failure diagnostic
 // overwrite-mode write to $TEMP\werkschaft-install-close.log (mode w);
 // with TMP/TEMP isolated that file lands in the fixture temp dir, never
-// the user's real temp profile. In every non-real variant only the three
+// the user's real temp profile. In every non-real variant the three
 // nsExec::ExecToStack command lines are stubbed (Push "fixture-no-match"
 // then Push "0", so WSReadExecFrame, the sentinel drain and every
 // variable still run); the real-kill variant instead keeps all three
 // commands real against a pid-unique copied-node image
 // (werkschaft-close-test-<pid>.exe) whose compile-time guard rejects any
 // other MAINBINARYNAME, and the installer kills only that fixture tree.
+// The fourth process command, the daemon-recovery helper invocation, is
+// stubbed in EVERY variant (Push "fixture-no-match" then Push "1", a
+// refusing helper) so test-mode builds never execute a helper binary
+// on the host; its real behavior is covered by the Go daemon-recover
+// suites and the static contracts, never by a fixture dummy.
 // The harness itself never terminates a process by a raw pid: cleanup
 // severs its own sockets (grandchildren exit on socket close/error),
 // stops the spawned parent through its handle, and uses reported pids
@@ -82,6 +87,13 @@ const REAL_KILL_COMMANDS = [
   'nsExec::ExecToStack /OEM /TIMEOUT=5000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq ${MAINBINARYNAME}""\'',
   'nsExec::ExecToStack /OEM /TIMEOUT=10000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}"\''
 ];
+
+// The daemon-recovery helper command, verbatim. Unlike the three
+// commands above it is stubbed in every variant (see the header), so
+// it is deliberately absent from REAL_KILL_COMMANDS: real-kill builds
+// carry it only as the fixture Push pair with a "1" exit token.
+const RECOVER_COMMAND =
+  'nsExec::ExecToStack /OEM /TIMEOUT=90000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$WSRecoverBinary" daemon-recover --action=$WSRecoverAction"\'';
 
 function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -184,7 +196,7 @@ function transformBridgeSource(source, opts) {
     '${If} ${FileExists} "$INSTDIR\\${PRODUCTNAME}.lnk"', 'fixture shortcut existence check');
   s = mustReplaceRe(s, /  Exec '"\$INSTDIR\\\$\{MAINBINARYNAME\}" \$LaunchArgs'/,
     '  DetailPrint "Werkschaft fixture: relaunch suppressed"', 'suppress app relaunch');
-  // Process-command handling. Non-real variants stub ONLY the three
+  // Process-command handling. Non-real variants stub the three
   // nsExec::ExecToStack command lines: Push the fixture output first,
   // then the "0" exit token, so WSReadExecFrame still pops exit/output/
   // sentinel in order and every caller variable is preserved. Both
@@ -193,15 +205,25 @@ function transformBridgeSource(source, opts) {
   // query and confirms absence; the taskkill site pushes the same
   // success shape. The real-kill variant keeps all three command lines
   // byte-exact and instead arms the compile-time MAINBINARYNAME guard.
+  // The recovery helper line is stubbed in every variant with a "1"
+  // exit token (a refusing helper): test-mode builds must never execute
+  // a helper on the host, and a refusal keeps every caller on its
+  // pre-existing fail-safe path.
   const tasklistKnownAbsentRe = realKillLineRe(REAL_KILL_COMMANDS[0], '    ');
   const tasklistImageRe = realKillLineRe(REAL_KILL_COMMANDS[1], '  ');
   const taskkillRe = realKillLineRe(REAL_KILL_COMMANDS[2], '    ');
+  const recoverRe = realKillLineRe(RECOVER_COMMAND, '    ');
+  s = mustReplaceRe(s, recoverRe,
+    '    Push "' + FIXTURE_NO_MATCH + '"\n    Push "1"', 'stub daemon-recover helper (every variant)');
   if (variant === 'real-kill') {
     for (const [re, label] of [[tasklistKnownAbsentRe, 'real tasklist known-absent'], [tasklistImageRe, 'real tasklist image'], [taskkillRe, 'real taskkill']]) {
       const found = s.match(new RegExp(re.source, 'g'));
       assert.equal(found ? found.length : 0, 1, 'transform ' + label + ': expected exactly 1 match');
     }
-    assert.ok(!s.includes(FIXTURE_NO_MATCH), 'transform real-kill: fixture stub must be absent');
+    assert.equal(s.split(FIXTURE_NO_MATCH).length - 1, 1,
+      'transform real-kill: only the always-stubbed helper line carries the fixture stub');
+    assert.ok(s.includes('Push "' + FIXTURE_NO_MATCH + '"\n    Push "1"'),
+      'transform real-kill: the sole fixture stub is the refusing helper pair');
     const guard = '!ifndef MAINBINARYNAME\n' +
       '  !error "real-kill fixture requires /DMAINBINARYNAME=' + realKillImage + ' immediately before the script"\n' +
       '!endif\n' +
@@ -260,7 +282,8 @@ function transformBridgeSource(source, opts) {
   // Every variant stays registry/shortcut/reboot isolated. Only the
   // real-kill variant may carry real process commands, and then only
   // the three exact allowed lines among ALL process-command lines
-  // (assertRealKillCommands); every other variant must have no
+  // (assertRealKillCommands; the helper line is stubbed above in this
+  // variant too); every other variant must have no
   // nsExec/taskkill/tasklist text at all.
   const forbidden = [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/,
     /\bDeleteReg(?:Key|Value)\b/, /\/REBOOTOK/, /^Exec\s/m];
@@ -277,8 +300,9 @@ function transformBridgeSource(source, opts) {
   } else {
     const lines = codeLines(s);
     const stubAt = lines.map((line, index) => line === 'Push "' + FIXTURE_NO_MATCH + '"' ? index : -1).filter(index => index >= 0);
-    assert.equal(stubAt.length, 3, 'exactly three fixture Push stubs in ' + variant);
-    for (const at of stubAt) assert.equal(lines[at + 1], 'Push "0"', 'each fixture stub pushes the 0 exit token next');
+    assert.equal(stubAt.length, 4, 'exactly four fixture Push stubs in ' + variant);
+    for (const at of stubAt.slice(0, 3)) assert.equal(lines[at + 1], 'Push "0"', 'each process stub pushes the 0 exit token next');
+    assert.equal(lines[stubAt[3] + 1], 'Push "1"', 'the helper stub (last, in source order) pushes the refusing 1 exit token');
   }
   assert.ok(code.indexOf('RequestExecutionLevel user') >= 0, 'installer must stay unelevated');
   assert.deepEqual(codeLines(s).filter(line => line.indexOf('!define TAURI_INSTDIR ') === 0),
@@ -1118,7 +1142,7 @@ module.exports = {
   transformBridgeSource, buildHarness, makePayload, seedOldInstall, seedBackup, runNative,
   buildMakensisArgs, findMakensisWarning, fixtureEnv,
   realKillImageName, realKillDaemonImageName, spawnRealKillTree, cleanupRealKillTree,
-  REAL_KILL_COMMANDS, assertRealKillCommands, assertNoLeakedOutput,
+  REAL_KILL_COMMANDS, RECOVER_COMMAND, assertRealKillCommands, assertNoLeakedOutput,
 };
 
 if (require.main === module) {

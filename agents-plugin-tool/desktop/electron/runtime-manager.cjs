@@ -426,14 +426,24 @@ class RuntimeManager extends EventEmitter {
 
   // Explicit user-confirmed hung-Full-Quit recovery for the close flow:
   // the same vetted helper, action full-quit, no floor gate. Returns
-  // only { ok, sub_reason?, survivors? } (closed-set sanitized).
+  // only { ok, sub_reason?, survivors? } (closed-set sanitized). On
+  // success the pin naming the force-stopped daemon and its watch are
+  // cleared (only when that same pin is still current, so a daemon
+  // pinned by a racing connect is never clobbered); on failure the
+  // pin and watch stay exactly as they were.
   async forceQuitAll(options = {}) {
     const candidate = options && typeof options === 'object' ? (options.candidate || null) : null;
     const cache = options && typeof options === 'object' ? (options.cache || null) : null;
+    const pinAtStart = this._pinned;
     const result = await this._runDaemonRecover('full-quit', { candidate, cache });
     const out = { ok: result.ok === true };
     if (result.sub_reason) out.sub_reason = result.sub_reason;
     if (result.survivors) out.survivors = result.survivors;
+    if (out.ok && pinAtStart && this._pinned === pinAtStart) {
+      this._pinned = null;
+      this.stopWatch();
+      this.log('force-quit recovery cleared pin and watch');
+    }
     return out;
   }
 

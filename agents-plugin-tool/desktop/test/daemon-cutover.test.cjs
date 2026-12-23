@@ -81,3 +81,102 @@ test('pre-update drain logs a refusal and leaves the daemon serving', async () =
   assert.equal(logs.length, 1);
   assert.match(logs[0], /Could not pre-drain/);
 });
+
+test('preDrainDaemon returns structured statuses for every drain outcome', async () => {
+  const { isDrainRefusal } = require('../electron/shell-updater.cjs');
+  // Returned answers: only positive refusals count; legacy undefined /
+  // numeric answers stay on the drained path.
+  for (const [answer, expected] of [
+    [undefined, false], [1, false], [{}, false], [{ kind: 'stopped' }, false],
+    [{ status: 202 }, false], [false, true], ['refused', true], [{ ok: false }, true],
+    [{ accepted: false }, true], [{ stopped: false }, true], [{ kind: 'incomplete' }, true],
+    [{ kind: 'unknown' }, true], [{ status: 409 }, true], [{ status: 'refused' }, true],
+  ]) assert.equal(isDrainRefusal(answer), expected, JSON.stringify(answer));
+
+  const drain = async (discoverDaemon) => new ShellUpdater({
+    paths: {}, shellVersion: '0.53.0', discoverDaemon,
+  }).preDrainDaemon('0.56.0');
+  const live = (overrides = {}) => ({
+    version: '0.55.0',
+    shutdown: async () => {},
+    waitStopped: async () => true,
+    ...overrides,
+  });
+  assert.deepEqual(await drain(async () => null), { status: 'none' });
+  assert.deepEqual(await drain(async () => { throw new Error('unavailable SECRET'); }), { status: 'unavailable' });
+  assert.deepEqual(await drain(async () => live()), { status: 'drained', version: '0.55.0' });
+  // A newer daemon is preserved: no shutdown, no wait.
+  let preservedCalls = 0;
+  const preserved = await new ShellUpdater({ paths: {}, shellVersion: '0.53.0',
+    discoverDaemon: async () => ({
+      version: '0.57.0',
+      shutdown: async () => { preservedCalls++; },
+      waitStopped: async () => { preservedCalls++; },
+    }) }).preDrainDaemon('0.56.0');
+  assert.deepEqual(preserved, { status: 'newer', version: '0.57.0' });
+  assert.equal(preservedCalls, 0, 'a newer daemon is never drained');
+  assert.deepEqual(await drain(async () => live({
+    shutdown: async () => { throw new Error('409 SECRET'); },
+  })), { status: 'refused' });
+  assert.deepEqual(await drain(async () => live({
+    shutdown: async () => ({ kind: 'incomplete', remaining: 1 }),
+    waitStopped: async () => { throw new Error('must not wait'); },
+  })), { status: 'refused' });
+  assert.deepEqual(await drain(async () => live({
+    waitStopped: async () => false,
+  })), { status: 'stalled' });
+  assert.deepEqual(await drain(async () => live({
+    waitStopped: async () => { throw new Error('wait SECRET'); },
+  })), { status: 'refused' });
+});
+
+test('RuntimeManager.forceQuitAll clears the same pin and watch only on success', async () => {
+  const { RuntimeManager } = require('../electron/runtime-manager.cjs');
+  const timers = () => {
+    let seq = 0;
+    const cleared = [];
+    return {
+      cleared,
+      setTimeout: () => ++seq,
+      clearTimeout: (id) => cleared.push(id),
+    };
+  };
+  const pin = { daemon: {}, url: 'http://127.0.0.1:1/', origin: 'http://127.0.0.1:1', version: '0.55.0', source: 'bundled' };
+  const manager = (result, timersImpl, during = null) => {
+    const m = new RuntimeManager({
+      paths: {}, env: {}, platform: 'darwin', timers: timersImpl,
+      spawn: () => { throw new Error('production spawn must not be reached'); },
+      daemonRecover: async (action) => {
+        assert.equal(action, 'full-quit');
+        if (during) during(m);
+        return result;
+      },
+    });
+    m._pinned = pin;
+    m._watch = 99;
+    return m;
+  };
+
+  const okTimers = timers();
+  const ok = manager({ ok: true }, okTimers);
+  assert.deepEqual(await ok.forceQuitAll(), { ok: true });
+  assert.equal(ok._pinned, null, 'success clears the pin naming the stopped daemon');
+  assert.equal(ok._watch, null, 'success clears the watch');
+  assert.deepEqual(okTimers.cleared, [99]);
+
+  const failTimers = timers();
+  const failed = manager({ ok: false, sub_reason: 'termination_failed' }, failTimers);
+  assert.deepEqual(await failed.forceQuitAll(), { ok: false, sub_reason: 'termination_failed' });
+  assert.equal(failed._pinned, pin, 'failure preserves the pin');
+  assert.equal(failed._watch, 99, 'failure preserves the watch');
+  assert.deepEqual(failTimers.cleared, []);
+
+  // A pin replaced while the helper ran belongs to a newer daemon and
+  // must survive both the clear and the watch stop.
+  const raceTimers = timers();
+  const replacement = { ...pin, version: '0.56.1' };
+  const raced = manager({ ok: true }, raceTimers, (m) => { m._pinned = replacement; });
+  assert.deepEqual(await raced.forceQuitAll(), { ok: true });
+  assert.equal(raced._pinned, replacement, 'a racing newer pin is never clobbered');
+  assert.equal(raced._watch, 99, 'the watch for the newer pin keeps running');
+});

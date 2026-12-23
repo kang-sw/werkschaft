@@ -97,7 +97,17 @@ test('running app: guarded MAINBINARYNAME, CSV check, force-close by image name 
   assert.deepEqual(kills, ['nsExec::ExecToStack /OEM /TIMEOUT=10000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}"\'' ]);
   assert.doesNotMatch(CODE, /taskkill[^\n]*\/T\b/i);
   assert.ok(!CODE.includes('INFO: No tasks') && !CODE.includes('No tasks are running'), 'no English no-match wording is assumed');
-  assert.doesNotMatch(CODE, /ws-mcp|KillProcess|nsProcess/i);
+  // The daemon image name may appear only as the two vetted helper
+  // payload paths (staged on install, installed on uninstall); there
+  // is never a taskkill/tasklist/wildcard process command for it.
+  assert.doesNotMatch(CODE, /KillProcess|nsProcess/i);
+  const daemonPathLines = LINES.filter(line => line.includes('ws-mcp'));
+  assert.deepEqual(daemonPathLines, [
+    'StrCpy $WSRecoverBinary "$WSStageDir\\resources\\daemon\\ws-mcp.exe"',
+    'StrCpy $WSRecoverBinary "$INSTDIR\\resources\\daemon\\ws-mcp.exe"',
+  ], 'ws-mcp appears only as the staged/install helper payload path');
+  assert.ok(!LINES.some(line => /taskkill|tasklist/i.test(line) && line.includes('ws-mcp')),
+    'no direct process command ever targets the daemon image');
   assert.ok(LINES.includes('Sleep 500'));
   const install = section('Section "Install"', 'SectionEnd');
   const uninstall = section('Section "Uninstall"', 'SectionEnd');
@@ -105,15 +115,17 @@ test('running app: guarded MAINBINARYNAME, CSV check, force-close by image name 
   assert.ok(uninstall.includes('Call un.CloseRunningApp'));
 });
 
-test('process command sites: exactly three stubbable lines carry the process literals', () => {
-  // The native fixture harness stubs a variant by replacing these three
-  // single command lines (pushing one fake combined output string plus
-  // an exit token in their place); every other executable line -
+test('process command sites: exactly four stubbable lines carry the process literals', () => {
+  // The native fixture harness stubs a variant by replacing these
+  // four single command lines (pushing one fake combined output string
+  // plus an exit token in their place; the recovery helper line is
+  // stubbed in every variant, real-kill included, so test-mode builds
+  // never execute a helper on the host); every other executable line -
   // diagnostic vars, dialog texts, log writes - must stay free of the
   // process literals so the stubbed variants pass the isolation guard
   // unchanged.
   const sites = LINES.filter(line => /nsExec::|taskkill|tasklist/.test(line));
-  assert.equal(sites.length, 3);
+  assert.equal(sites.length, 4);
   for (const line of sites) {
     assert.ok(line.startsWith('nsExec::ExecToStack /OEM /TIMEOUT='), line);
     assert.equal(line.split('cmd.exe').length - 1, 1, 'exactly one cmd wrapper: ' + line);
@@ -123,11 +135,14 @@ test('process command sites: exactly three stubbable lines carry the process lit
   assert.deepEqual(sites, [
     'nsExec::ExecToStack /OEM /TIMEOUT=5000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq __ws_no_such_image_7c41d9e2__.exe""\'',
     'nsExec::ExecToStack /OEM /TIMEOUT=5000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\tasklist.exe" /FO CSV /NH /FI "IMAGENAME eq ${MAINBINARYNAME}""\'',
-    'nsExec::ExecToStack /OEM /TIMEOUT=10000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}"\''
-  ], 'the three process commands verbatim, /OEM plus one cmd wrapper each');
+    'nsExec::ExecToStack /OEM /TIMEOUT=10000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$SYSDIR\\taskkill.exe" /F /IM ${MAINBINARYNAME}"\'',
+    'nsExec::ExecToStack /OEM /TIMEOUT=90000 \'"$SYSDIR\\cmd.exe" /D /S /C ""$WSRecoverBinary" daemon-recover --action=$WSRecoverAction"\''
+  ], 'the four process commands verbatim, /OEM plus one cmd wrapper each');
   assert.ok(sites[0].includes('tasklist.exe') && sites[0].includes('__ws_no_such_image_7c41d9e2__.exe'), 'reference site first');
   assert.ok(sites[1].includes('tasklist.exe') && sites[1].includes('${MAINBINARYNAME}'), 'main check site second');
   assert.ok(sites[2].includes('taskkill.exe') && sites[2].includes('/F /IM ${MAINBINARYNAME}'), 'force-close site third, no tree flag');
+  assert.ok(sites[3].includes('daemon-recover --action=$WSRecoverAction') && !sites[3].includes('taskkill') && !sites[3].includes('/IM '),
+    'recovery site fourth: the vetted helper with one explicit action, never a wildcard kill');
   for (const line of sites) {
     assert.equal(LINES[LINES.indexOf(line) + 1], 'Call ${UN}WSReadExecFrame',
       'the shared frame reader runs immediately after every process command: ' + line);
@@ -753,7 +768,7 @@ test('i18n: every installer copy string is one canonical en/ko LangString ID; ap
     assert.ok(!arms.get(id).has(lang), `duplicate LangString ${id} ${lang}`);
     arms.get(id).set(lang, text);
   }
-  const bases = ['WSLangRunning1', 'WSLangRunningRetry', 'WSLangCloseFail', 'WSLangRunningAbort',
+  const bases = ['WSLangRunning1', 'WSLangRunningRetry', 'WSLangCloseFail', 'WSLangRecoverUnconfirmed', 'WSLangRunningAbort',
     'WSLangInstfilesAbort', 'WSLangRetainedCheckPath', 'WSLangRetainedR2', 'WSLangLockInstall',
     'WSLangLockUninstall', 'WSLangReserveBackup', 'WSLangStagedFail', 'WSLangBackupFailIncomplete',
     'WSLangBackupFailRestored', 'WSLangRollbackIncomplete', 'WSLangRollbackRestoredStaging', 'WSLangRollbackRestored'];
@@ -851,4 +866,60 @@ test('i18n: /LANGUAGE= is a token-bounded head-only parser assigning $LANGUAGE f
   assert.ok(section('Section "Uninstall"', 'SectionEnd').includes('Abort $(WSLangLockUninstall)'),
     'uninstaller lock copy follows $LANGUAGE via $(ID)');
   assert.ok(!LINES.some(line => line.includes('MUI_PAGE_LANGUAGE')), 'no language picker page: passive updates never block on one');
+});
+
+test('daemon recovery helper: staged locked-install fallback and uninstall action only', () => {
+  const helper = section('Function ${UN}WSDaemonRecover', 'FunctionEnd');
+  assert.ok(helper.includes('StrCpy $WSRecoverOk 0'), 'helper starts unconfirmed');
+  assert.ok(helper.includes('${If} $WSRecoverBinary != ""'), 'empty helper path never executes');
+  assert.ok(helper.includes('${AndIf} ${FileExists} "$WSRecoverBinary"'), 'absent helper binary never executes');
+  const site = helper.find(line => line.includes('daemon-recover'));
+  assert.ok(site && site.startsWith('nsExec::ExecToStack /OEM /TIMEOUT=90000 '), 'bounded helper command: ' + site);
+  assert.ok(helper[helper.indexOf(site) + 1] === 'Call ${UN}WSReadExecFrame', 'helper output reads through the shared frame');
+  assert.ok(helper.includes('${If} $WSFrameOk = 1') && helper.includes('${AndIf} $WSFrameExit == "0"'),
+    'only a well-formed frame with exit 0 confirms the helper');
+  assert.equal(LINES.filter(line => line.includes('daemon-recover')).length, 1,
+    'exactly one helper command line in the script');
+  assert.equal(LINES.filter(line => line.startsWith('Function ${UN}WSDaemonRecover')).length, 1,
+    'one macro-generated helper serves both contexts');
+
+  const install = section('Section "Install"', 'SectionEnd');
+  const backupPass = install.indexOf('!insertmacro WS_OWNED_ENTRIES WS_BACKUP_ONE');
+  const recoverBinary = install.indexOf('StrCpy $WSRecoverBinary "$WSStageDir\\resources\\daemon\\ws-mcp.exe"');
+  const recoverAction = install.indexOf('StrCpy $WSRecoverAction "locked-install"');
+  const recoverCall = install.indexOf('Call WSDaemonRecover');
+  const backupRetry = install.indexOf('!insertmacro WS_OWNED_ENTRIES WS_BACKUP_ONE', recoverCall);
+  const backupFail = install.indexOf('Goto ws_backup_fail');
+  assert.ok(backupPass >= 0 && backupPass < recoverBinary, 'helper is reached only after the first bounded backup pass');
+  assert.ok(recoverBinary < recoverAction && recoverAction < recoverCall, 'staged new helper path and locked-install action precede the call');
+  assert.ok(install.includes('StrCpy $WSRecoverTried 1')
+    && install.indexOf('${AndIf} $WSRecoverTried != 1') > backupPass
+    && install.indexOf('${AndIf} $WSRecoverTried != 1') < recoverBinary,
+    'locked-install fallback is one-shot');
+  assert.ok(recoverCall < backupRetry && backupRetry < backupFail, 'successful helper retries the backup pass before any rollback');
+  assert.ok(install.includes('${If} $WSRecoverOk = 1'), 'backup retry runs only on confirmed helper success');
+  assert.equal(install.filter(line => line.includes('--action=')).length, 0, 'install section carries no inline helper argv');
+  assert.equal(install.filter(line => line === 'Call WSDaemonRecover').length, 1, 'install calls the helper exactly once');
+  assert.ok(!install.includes('StrCpy $WSRecoverBinary "$INSTDIR\\resources\\daemon\\ws-mcp.exe"'),
+    'install never runs the old installed binary as the recovery helper');
+  assert.ok(install.indexOf('Call CloseRunningApp') < backupPass, 'desktop close still precedes every filesystem pass');
+
+  const uninstall = section('Section "Uninstall"', 'SectionEnd');
+  const unRecoverBinary = uninstall.indexOf('StrCpy $WSRecoverBinary "$INSTDIR\\resources\\daemon\\ws-mcp.exe"');
+  const unRecoverAction = uninstall.indexOf('StrCpy $WSRecoverAction "uninstall"');
+  const unRecoverCall = uninstall.indexOf('Call un.WSDaemonRecover');
+  const unClean = uninstall.findIndex(line => line.includes('WS_CLEAN_CHILD_UN'));
+  assert.ok(uninstall.indexOf('Call un.CloseRunningApp') < unRecoverBinary, 'uninstall helper runs after the desktop close');
+  assert.ok(unRecoverBinary < unRecoverAction && unRecoverAction < unRecoverCall, 'installed helper path and uninstall action precede the call');
+  assert.ok(unRecoverCall < unClean, 'uninstall helper runs before any owned entry is deleted');
+  assert.equal(uninstall.filter(line => line === 'Call un.WSDaemonRecover').length, 1, 'uninstall calls the helper exactly once');
+  assert.ok(uninstall.includes('DetailPrint $(WSLangRecoverUnconfirmed)'),
+    'a refusing or absent helper is reported, never silently ignored');
+  assert.equal(LINES.filter(line => line === 'StrCpy $WSRecoverAction "locked-install"').length, 1,
+    'locked-install is assigned at exactly one site');
+  assert.equal(LINES.filter(line => line === 'StrCpy $WSRecoverAction "uninstall"').length, 1,
+    'uninstall is assigned at exactly one site');
+  assert.ok(CODE.includes('LangString WSLangRecoverUnconfirmed ${LANG_ENGLISH}')
+    && CODE.includes('LangString WSLangRecoverUnconfirmed ${LANG_KOREAN}'),
+    'the unconfirmed-cleanup message exists in both installer languages');
 });

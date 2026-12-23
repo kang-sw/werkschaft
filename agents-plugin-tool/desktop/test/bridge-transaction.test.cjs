@@ -100,6 +100,9 @@ test('construction: real package list shapes the payload, nsh, json sidecar and 
     // process lines (all matched against the shared exact allowlist);
     // every other variant stubs just those command lines with the
     // fixture Push pair and carries no process-command text at all.
+    // The daemon-recovery helper line is stubbed in every variant
+    // (refusing Push "1" pair included in real-kill), so test-mode
+    // builds never execute a helper on the host.
     const processRe = variant === 'real-kill'
       ? [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/, /\bDeleteReg(?:Key|Value)\b/, /\/REBOOTOK/, /^Exec\s/m]
       : [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/, /\bDeleteReg(?:Key|Value)\b/, /nsExec::/, /taskkill/, /tasklist/, /cmd\.exe/, /\/REBOOTOK/, /^Exec\s/m];
@@ -108,7 +111,11 @@ test('construction: real package list shapes the payload, nsh, json sidecar and 
     }
     if (variant === 'real-kill') {
       harness.assertRealKillCommands(lines);
-      assert.ok(!src.includes('fixture-no-match'), 'real-kill carries no fixture stub');
+      assert.equal(src.split('fixture-no-match').length - 1, 1,
+        'real-kill carries only the always-stubbed helper fixture pair');
+      assert.ok(src.includes('Push "fixture-no-match"\n    Push "1"'),
+        'real-kill helper stub pushes the refusing 1 exit token');
+      assert.ok(!src.includes(harness.RECOVER_COMMAND), 'real-kill never carries the live helper command');
       assert.ok(!code.includes('!define MAINBINARYNAME "werkschaft-desktop.exe"'),
         'real-kill drops the production image default');
       assert.ok(code.includes('!if "${MAINBINARYNAME}" != "' + h.realKillImage + '"'),
@@ -118,8 +125,10 @@ test('construction: real package list shapes the payload, nsh, json sidecar and 
       assert.match(h.realKillDaemonImage, /^werkschaft-close-daemon-\d+\.exe$/, 'pid-unique daemon image');
     } else {
       const stubAt = lines.map((line, index) => line === 'Push "fixture-no-match"' ? index : -1).filter(index => index >= 0);
-      assert.equal(stubAt.length, 3, variant + ' stubs exactly three command lines');
-      for (const at of stubAt) assert.equal(lines[at + 1], 'Push "0"', variant + ' stub pushes 0 exit after fixture output');
+      assert.equal(stubAt.length, 4, variant + ' stubs exactly four command lines');
+      for (const at of stubAt.slice(0, 3)) assert.equal(lines[at + 1], 'Push "0"', variant + ' stub pushes 0 exit after fixture output');
+      assert.equal(lines[stubAt[3] + 1], 'Push "1"', variant + ' helper stub pushes the refusing 1 exit token');
+      assert.ok(!src.includes(harness.RECOVER_COMMAND), variant + ' never carries the live helper command');
     }
     const macroAt = src.indexOf('!macro CreateAppShortcut LINK');
     assert.ok(macroAt >= 0 && !/CreateShortcut\s/.test(src.slice(macroAt, src.indexOf('!macroend', macroAt))),
@@ -472,6 +481,7 @@ test('real-kill guard regression: injected extra process command rejected; clean
     'Exec tasklist.exe /FO CSV',
     'nsExec::ExecToStack /TIMEOUT=5000 evil',
     'Exec "$SYSDIR\\cmd.exe" /D /C evil.exe',
+    harness.RECOVER_COMMAND,
   ]) {
     assert.throws(() => harness.assertRealKillCommands([...harness.REAL_KILL_COMMANDS, extra]),
       /only the three exact process commands/, 'injected command rejected: ' + extra);
