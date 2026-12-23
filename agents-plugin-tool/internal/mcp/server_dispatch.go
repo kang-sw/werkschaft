@@ -723,7 +723,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "tickets.move":
 		return s.handleTicketsMove(ctx, req.ID, params.Arguments, params.Meta)
 	case "tickets.create_empty":
-		return s.handleTicketsCreateEmpty(req.ID, params.Arguments, params.Meta)
+		return s.handleTicketsCreateEmpty(ctx, req.ID, params.Arguments, params.Meta)
 	case "tickets.template":
 		return s.handleTicketsTemplate(req.ID, params.Arguments)
 	case "tickets.checklist":
@@ -731,7 +731,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "tickets.sage_gate":
 		return s.handleTicketsSageGate(req.ID, params.Arguments, params.Meta)
 	case "tickets.sage_stamp":
-		return s.handleTicketsSageStamp(req.ID, params.Arguments, params.Meta)
+		return s.handleTicketsSageStamp(ctx, req.ID, params.Arguments, params.Meta)
 	case "tickets.verify":
 		return s.handleTicketsVerify(req.ID, params.Arguments, params.Meta)
 	case "path.generate":

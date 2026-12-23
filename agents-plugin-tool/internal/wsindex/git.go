@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 
 	"github.com/kang-sw/devenv/internal/gitbatch"
 	"github.com/kang-sw/devenv/internal/wsgit"
@@ -127,6 +128,18 @@ func (r ExecRunner) Run(ctx context.Context, dir string, c Command) ([]byte, err
 	}
 	cmd.Env = append(base, c.Env...)
 	gitbatch.Bound(cmd)
+	// CommandContext may return an ExitError after killing git. Preserve the
+	// context cause as well, so local stages can distinguish interruption from
+	// a validation or storage failure without relying on stderr wording.
+	var interrupted atomic.Bool
+	kill := cmd.Cancel
+	cmd.Cancel = func() error {
+		err := kill()
+		if err == nil {
+			interrupted.Store(true)
+		}
+		return err
+	}
 	if c.Stdin != nil {
 		cmd.Stdin = bytes.NewReader(c.Stdin)
 	}
@@ -135,6 +148,12 @@ func (r ExecRunner) Run(ctx context.Context, dir string, c Command) ([]byte, err
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	if err != nil {
+		if interrupted.Load() {
+			// Do not expose the killed process's exit code as a normal Git
+			// exit: on Windows that can be 1, which ref probes use for
+			// genuine absence. Keep the exit text and wrap the actual cause.
+			err = fmt.Errorf("%v: %w", err, ctx.Err())
+		}
 		return stdout.Bytes(), &GitError{
 			Args:     c.Args,
 			Stderr:   stderr.String(),
@@ -150,6 +169,19 @@ func (r ExecRunner) Run(ctx context.Context, dir string, c Command) ([]byte, err
 func (c *Client) git(ctx context.Context, stdin []byte, args ...string) (string, error) {
 	out, err := c.runner.Run(ctx, c.root, Command{Args: args, Stdin: stdin, Env: localEnv})
 	return strings.TrimSpace(string(out)), err
+}
+
+// configValue treats only git config --get's missing-key exit as absence.
+// Invalid config, permissions and interrupted commands remain local errors.
+func (c *Client) configValue(ctx context.Context, args ...string) (string, error) {
+	out, err := c.git(ctx, nil, append([]string{"config"}, args...)...)
+	var gitErr *GitError
+	var exitErr *exec.ExitError
+	if errors.As(err, &gitErr) && errors.As(gitErr.Err, &exitErr) && exitErr.ExitCode() == 1 &&
+		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		return "", nil
+	}
+	return out, err
 }
 
 // localEnv pins the identity git needs for commit-tree so an index write never
@@ -183,7 +215,13 @@ func (c *Client) batchSSHCommand(ctx context.Context) string {
 // remote runs a remote git command under the non-interactive environment.
 // The caller's ctx carries the hard timeout.
 func (c *Client) remote(ctx context.Context, args ...string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	env := append(append([]string{}, localEnv...), c.remoteEnv(ctx)...)
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	out, err := c.runner.Run(ctx, c.root, Command{Args: gitbatch.RemoteArgs(args...), Env: env, Remote: true})
 	return string(out), err
 }

@@ -101,6 +101,9 @@ type Server struct {
 	// indexOpts configures the ticket ownership index client; zero values
 	// take the library defaults. Tests inject clocks and timeouts here.
 	indexOpts wsindex.Options
+	// indexPiggybackTimeout bounds the entire post-mutation remote write,
+	// including retries. Zero uses 15s, independently of per-command limits.
+	indexPiggybackTimeout time.Duration
 	// dispatchBlock permits a test to inject a failure between the two scans.
 	dispatchBlock func(string, wsdoc.TicketInfo, []string) (*wsdoc.DispatchBlock, error)
 	// declared holds the adapter-declared config keys loaded from the

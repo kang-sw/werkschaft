@@ -36,8 +36,13 @@ func (s RemoteState) String() string {
 // hasOrigin reports whether the clone has an origin remote, from local config
 // only. A repository without one is silently index-absent.
 func (c *Client) hasOrigin(ctx context.Context) bool {
-	out, err := c.git(ctx, nil, "config", "--get", "remote."+RemoteName+".url")
-	return err == nil && strings.TrimSpace(out) != ""
+	present, _ := c.probeOrigin(ctx)
+	return present
+}
+
+func (c *Client) probeOrigin(ctx context.Context) (bool, error) {
+	out, err := c.configValue(ctx, "--get", "remote."+RemoteName+".url")
+	return strings.TrimSpace(out) != "", err
 }
 
 // lsRemote is discovery: one ls-remote against the ordered candidate list,
@@ -85,6 +90,11 @@ func (c *Client) fetchTip(ctx, rctx context.Context) (string, RemoteState, error
 		c.sweepStaleFetchLocks()
 		if isPackedRefsLock(err) {
 			return "", RemoteUnreachable, err
+		}
+		// Do not launch a classification ls-remote after the fetch exhausted
+		// its phase budget or the caller canceled the entire operation.
+		if rctx.Err() != nil {
+			return "", RemoteUnreachable, rctx.Err()
 		}
 		_, state, lsErr := c.lsRemote(rctx)
 		if state == RemoteAbsent {

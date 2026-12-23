@@ -16,8 +16,14 @@ import (
 // it; separate clones get distinct ids. Generation is serialized by a lock
 // file in the common dir so two worktrees racing the first call agree.
 func (c *Client) CloneID(ctx context.Context) (string, error) {
-	if id := c.readCloneID(ctx); id != "" {
-		return id, nil
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if id, err := c.configValue(ctx, "--local", "--get", CloneIDConfigKey); err != nil || id != "" {
+		return id, err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	lock := filepath.Join(c.commonDir, stateDirName, "clone-id.lock")
 	if err := os.MkdirAll(filepath.Dir(lock), 0o755); err != nil {
@@ -25,6 +31,9 @@ func (c *Client) CloneID(ctx context.Context) (string, error) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err == nil {
 			_ = f.Close()
@@ -45,11 +54,13 @@ func (c *Client) CloneID(ctx context.Context) (string, error) {
 			// not the lock, so it is reported as well.
 			return "", fmt.Errorf("generate clone id: lock %s is held (last attempt: %w)", lock, err)
 		}
-		time.Sleep(20 * time.Millisecond)
+		if err := waitCtx(ctx, 20*time.Millisecond); err != nil {
+			return "", err
+		}
 	}
 	defer os.Remove(lock)
-	if id := c.readCloneID(ctx); id != "" {
-		return id, nil
+	if id, err := c.configValue(ctx, "--local", "--get", CloneIDConfigKey); err != nil || id != "" {
+		return id, err
 	}
 	id := randomHex(8)
 	if _, err := c.git(ctx, nil, "config", "--local", CloneIDConfigKey, id); err != nil {

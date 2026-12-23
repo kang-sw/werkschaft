@@ -23,6 +23,13 @@ const (
 	DefaultMaxAttempts  = 5
 )
 
+// DetachedLocalContext bounds a single local step that must survive request
+// cancellation, such as recording an already landed mutation. Never use it
+// for remote commands. Each step owns its cancellation and its full budget.
+func DetachedLocalContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+}
+
 // ErrRetryExhausted is returned when every bounded CAS attempt lost the race.
 var ErrRetryExhausted = errors.New("ticket index write lost the compare-and-swap race on every attempt; the remote index is under heavy concurrent writes, retry later")
 
@@ -199,6 +206,9 @@ type syncOutcome struct {
 	// clone it is never absence; a never-seen clone caches it as absence
 	// scoped to the path that timed out.
 	timedOut bool
+	// canceled is parent cancellation/deadline, never a discovery timeout or
+	// evidence of absence. Both Read and Write must keep it out of the cache.
+	canceled bool
 	tip      string // cache tip after reconciliation; "" unless present
 	reports  []string
 }
@@ -209,8 +219,14 @@ type syncOutcome struct {
 func (c *Client) sync(ctx context.Context, timeout time.Duration, seen bool) (syncOutcome, error) {
 	rctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return syncOutcome{state: RemoteUnreachable, canceled: true}, err
+	}
 	if !seen {
 		_, state, err := c.lsRemote(rctx)
+		if ctx.Err() != nil {
+			return syncOutcome{state: RemoteUnreachable, discovered: state == RemotePresent, canceled: true}, ctx.Err()
+		}
 		switch state {
 		case RemoteAbsent:
 			c.markAbsent(absenceConfirmed)
@@ -222,17 +238,29 @@ func (c *Client) sync(ctx context.Context, timeout time.Duration, seen bool) (sy
 		}
 	}
 	tip, state, err := c.fetchTip(ctx, rctx)
+	if ctx.Err() != nil {
+		if !isPackedRefsLock(err) {
+			err = ctx.Err()
+		}
+		return syncOutcome{state: RemoteUnreachable, discovered: !seen, canceled: true}, err
+	}
 	switch state {
 	case RemoteUnreachable:
 		return syncOutcome{state: state, discovered: !seen, timedOut: rctx.Err() != nil}, err
 	case RemoteAbsent:
 		reports, derr := c.discontinue(ctx, true)
+		if ctx.Err() != nil {
+			if !isPackedRefsLock(derr) {
+				derr = ctx.Err()
+			}
+			return syncOutcome{state: RemoteUnreachable, reports: reports, canceled: true}, derr
+		}
 		c.markAbsent(absenceConfirmed)
 		return syncOutcome{state: RemoteAbsent, reports: reports}, derr
 	}
 	cacheTip, reports, err := c.reconcile(ctx, tip)
 	if err != nil {
-		return syncOutcome{state: RemoteUnreachable}, err
+		return syncOutcome{state: RemoteUnreachable, canceled: ctx.Err() != nil}, err
 	}
 	c.markSynced()
 	return syncOutcome{state: RemotePresent, tip: cacheTip, reports: reports}, nil
@@ -340,6 +368,20 @@ func (c *Client) Seen(ctx context.Context) (bool, error) {
 	return ok, err
 }
 
+// probeLocal establishes the cancellation entry matrix without using an
+// already-expired request for local config/ref reads. No clone identity or
+// pending state is created by this probe.
+func (c *Client) probeLocal(ctx context.Context) (origin, seen bool, err error) {
+	lctx, cancel := DetachedLocalContext(ctx)
+	defer cancel()
+	origin, err = c.probeOrigin(lctx)
+	if err != nil || !origin {
+		return origin, false, err
+	}
+	seen, err = c.Seen(lctx)
+	return origin, seen, err
+}
+
 // ---- read path --------------------------------------------------------------
 
 // ViewState classifies what a read returned.
@@ -381,12 +423,12 @@ type View struct {
 // discontinuity discard.
 func (c *Client) Read(ctx context.Context) (View, error) {
 	view := View{State: ViewAbsent, Age: -1}
-	if !c.hasOrigin(ctx) {
-		return view, nil
-	}
-	seen, err := c.Seen(ctx)
-	if err != nil {
+	origin, seen, err := c.probeLocal(ctx)
+	if err != nil || !origin {
 		return view, err
+	}
+	if err := ctx.Err(); err != nil {
+		return View{State: ViewUnknown, Age: -1}, err
 	}
 	st := c.loadState()
 	if !seen && c.absenceCached(false) {
@@ -395,7 +437,13 @@ func (c *Client) Read(ctx context.Context) (View, error) {
 	if seen && st.LastSync != nil && c.now().Sub(*st.LastSync) < c.opts.ReadTTL {
 		return c.viewFromCache(ctx, ViewFresh, c.now().Sub(*st.LastSync), nil)
 	}
-	out, _ := c.sync(ctx, c.opts.ReadTimeout, seen)
+	out, syncErr := c.sync(ctx, c.opts.ReadTimeout, seen)
+	if out.canceled || ctx.Err() != nil {
+		if syncErr == nil {
+			syncErr = ctx.Err()
+		}
+		return View{State: ViewUnknown, Age: -1, Reports: out.reports}, syncErr
+	}
 	switch out.state {
 	case RemotePresent:
 		return c.viewFromCache(ctx, ViewFresh, 0, out.reports)
@@ -520,31 +568,43 @@ type WriteResult struct {
 
 // Write performs one bounded CAS write against the fresh remote tip.
 func (c *Client) Write(ctx context.Context, op WriteOp) (WriteResult, error) {
-	if !c.hasOrigin(ctx) {
-		return WriteResult{Status: WriteAbsent}, nil
-	}
-	seen, err := c.Seen(ctx)
+	origin, seen, err := c.probeLocal(ctx)
 	if err != nil {
 		return WriteResult{}, err
+	}
+	if !origin {
+		return WriteResult{Status: WriteAbsent}, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return canceledWrite(seen, nil, err)
 	}
 	if !seen && !op.BypassAbsence && c.absenceCached(true) {
 		return WriteResult{Status: WriteAbsent}, nil
 	}
 	var reports []string
 	for attempt := 0; attempt < c.opts.MaxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return canceledWrite(seen, reports, err)
+		}
 		out, syncErr := c.sync(ctx, c.opts.WriteTimeout, seen)
 		reports = append(reports, out.reports...)
+		if isPackedRefsLock(syncErr) {
+			// A local storage fault must never queue a pending submission,
+			// even when cancellation also interrupted its retry backoff.
+			return WriteResult{Reports: reports}, syncErr
+		}
+		if out.state == RemotePresent {
+			// Reconciliation established a cache even if cancellation arrived
+			// just afterward. This clone is now eligible for local fallback.
+			seen = true
+		}
+		if out.canceled || ctx.Err() != nil {
+			return canceledWrite(seen, reports, ctx.Err())
+		}
 		switch out.state {
 		case RemoteAbsent:
 			return WriteResult{Status: WriteAbsent, Reports: reports}, nil
 		case RemoteUnreachable:
-			if isPackedRefsLock(syncErr) {
-				// A local packed-refs.lock that outlasted its retries is not
-				// remote unreachability: neither cache absence nor queue a
-				// pending entry (Submit's WriteUnreachable path), and surface
-				// the stale-lock diagnostic to the caller.
-				return WriteResult{Reports: reports}, syncErr
-			}
 			if !seen && out.discovered {
 				// The remote holds the index but it could not be fetched:
 				// ownership is unknown, so the write fails loudly rather
@@ -557,10 +617,9 @@ func (c *Client) Write(ctx context.Context, op WriteOp) (WriteResult, error) {
 			}
 			return WriteResult{Status: WriteUnreachable, Reports: reports}, syncErr
 		}
-		seen = true
 		if op.Prepare != nil {
 			if err := op.Prepare(ctx); err != nil {
-				return WriteResult{Reports: reports}, err
+				return writeStageFailure(reports, err)
 			}
 			op.Prepare = nil
 		}
@@ -568,7 +627,7 @@ func (c *Client) Write(ctx context.Context, op WriteOp) (WriteResult, error) {
 		// tip a sibling may still be catching up on.
 		base, err := c.readIndexAt(ctx, out.tip)
 		if err != nil {
-			return WriteResult{Reports: reports}, err
+			return writeStageFailure(reports, err)
 		}
 		work := base.Clone()
 		var audit, replayReports []string
@@ -576,7 +635,7 @@ func (c *Client) Write(ctx context.Context, op WriteOp) (WriteResult, error) {
 		if op.Replay != nil {
 			entries, _, err := c.readPending(ctx)
 			if err != nil {
-				return WriteResult{Reports: reports}, err
+				return writeStageFailure(reports, err)
 			}
 			for _, e := range entries {
 				ids[e.ID] = true
@@ -600,33 +659,79 @@ func (c *Client) Write(ctx context.Context, op WriteOp) (WriteResult, error) {
 		// An unchanged index with audit lines (an override that left the
 		// lease in place) still commits: the audit is the record.
 		if equalIndex(work, base) && len(audit) == 0 {
-			n, err := c.removePending(ctx, ids)
-			return WriteResult{Status: WriteNoChange, Tip: out.tip, Flushed: n, Reports: append(reports, replayReports...)}, err
+			return c.finalizeWrite(ctx, WriteResult{Status: WriteNoChange, Tip: out.tip, Reports: append(reports, replayReports...)}, ids), nil
+		}
+		if err := ctx.Err(); err != nil {
+			return canceledWrite(true, reports, err)
 		}
 		commit, err := c.writeIndexCommit(ctx, work, out.tip, commitMessage(op.Subject, audit))
 		if err != nil {
-			return WriteResult{Reports: reports}, err
+			return writeStageFailure(reports, err)
+		}
+		if err := ctx.Err(); err != nil {
+			return canceledWrite(true, reports, err)
 		}
 		pctx, cancel := context.WithTimeout(ctx, c.opts.WriteTimeout)
 		outcome, detail, pushErr := c.pushCAS(pctx, commit, out.tip)
 		cancel()
 		switch outcome {
 		case pushAccepted:
-			if _, rreports, err := c.reconcile(ctx, commit); err == nil {
-				reports = append(reports, rreports...)
-			}
-			c.markSynced()
-			n, err := c.removePending(ctx, ids)
-			return WriteResult{Status: WriteWritten, Tip: commit, Flushed: n, Reports: append(reports, replayReports...)}, err
+			return c.finalizeWrite(ctx, WriteResult{Status: WriteWritten, Tip: commit, Reports: append(reports, replayReports...)}, ids), nil
 		case pushLost:
+			if err := ctx.Err(); err != nil {
+				return canceledWrite(true, reports, err)
+			}
 			continue
 		case pushRefused:
 			return WriteResult{Reports: reports}, fmt.Errorf("the remote refused the ticket index push: %s", detail)
 		default:
+			if isPackedRefsLock(pushErr) {
+				return WriteResult{Reports: reports}, pushErr
+			}
 			return WriteResult{Status: WriteUnreachable, Reports: reports}, pushErr
 		}
 	}
 	return WriteResult{Reports: reports}, ErrRetryExhausted
+}
+
+func canceledWrite(seen bool, reports []string, err error) (WriteResult, error) {
+	res := WriteResult{Reports: reports}
+	if seen {
+		res.Status = WriteUnreachable
+	}
+	return res, err
+}
+
+// Only interruption errors make a pre-push local stage eligible for pending
+// fallback. A simultaneous cancel must not hide validation or storage errors.
+func writeStageFailure(reports []string, err error) (WriteResult, error) {
+	if !isPackedRefsLock(err) && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		return canceledWrite(true, reports, err)
+	}
+	return WriteResult{Reports: reports}, err
+}
+
+// Once the remote accepted the write (or the fresh index needed no change),
+// failure to repair local state cannot turn it into an unrecorded operation.
+// Keep pending entries on failure so a later flush can reconcile them safely.
+func (c *Client) finalizeWrite(ctx context.Context, res WriteResult, ids map[string]bool) WriteResult {
+	lctx, cancel := DetachedLocalContext(ctx)
+	defer cancel()
+	if res.Status == WriteWritten {
+		_, reports, err := c.reconcile(lctx, res.Tip)
+		res.Reports = append(res.Reports, reports...)
+		if err != nil {
+			res.Reports = append(res.Reports, fmt.Sprintf("ticket index write succeeded but local cache reconciliation failed: %v", err))
+			return res
+		}
+		c.markSynced()
+	}
+	n, err := c.removePending(lctx, ids)
+	res.Flushed = n
+	if err != nil {
+		res.Reports = append(res.Reports, fmt.Sprintf("ticket index %s succeeded but pending cleanup failed: %v", res.Status, err))
+	}
+	return res
 }
 
 func commitMessage(subject string, audit []string) string {
@@ -696,12 +801,14 @@ func (c *Client) Submit(ctx context.Context, sub *Submission) (WriteResult, Outc
 	if res.Status != WriteUnreachable {
 		return res, outcome, err
 	}
+	lctx, cancel := DetachedLocalContext(ctx)
+	defer cancel()
 	if sub.Prepare != nil {
-		if perr := sub.Prepare(ctx, false); perr != nil {
+		if perr := sub.Prepare(lctx, false); perr != nil {
 			return res, Outcome{}, perr
 		}
 	}
-	overlay, oerr := c.Overlay(ctx, a)
+	overlay, oerr := c.Overlay(lctx, a)
 	if oerr != nil {
 		return res, Outcome{}, oerr
 	}
@@ -723,7 +830,7 @@ func (c *Client) Submit(ctx context.Context, sub *Submission) (WriteResult, Outc
 	if outcome.Declined {
 		return res, outcome, nil
 	}
-	if _, perr := c.appendPending(ctx, sub.Entry); perr != nil {
+	if _, perr := c.appendPending(lctx, sub.Entry); perr != nil {
 		return res, outcome, perr
 	}
 	res.Status = WritePending

@@ -20,6 +20,16 @@ const (
 	mergeLeaseReleaseFailed  = "lease_release_failed"  // any other index write error
 )
 
+// captureMergedImplLeaseCaller gates attribution work as well as lease release.
+// It runs while the transaction lock still protects the landed merge's HEAD.
+func (s *Server) captureMergedImplLeaseCaller(ctx context.Context, root string, result implMergeResult, mergeErr error) *indexCaller {
+	if mergeErr != nil || result.Status != "merged" || !strings.HasPrefix(result.Branch, "impl/") {
+		return nil
+	}
+	caller := s.captureIndexCaller(ctx, root)
+	return &caller
+}
+
 // releaseMergedImplLeases is git.merge's post-landing ticket-index hook,
 // called once by handleGitMerge after mergeImplBranch returns. It is additive
 // and best-effort: its diagnostics are appended to the merge result and it
@@ -31,8 +41,8 @@ const (
 //     cleanup outcome (both cleanup_failed paths included). Otherwise nil.
 //   - Index-absent project (openTicketIndex nil, or WriteAbsent with no
 //     reports): nil, so the merge output stays byte-identical.
-//   - The caller is resolveIndexCaller(root) — the checkout now sits on the
-//     merge target, so its track is the target.
+//   - The caller was captured on the merge target under the transaction lock,
+//     so its track is stable even if the branch changes during remote work.
 //   - One wsindex.WriteOp: Prepare reuses Client.LoadContext on a carrier
 //     Submission (entry op release, caller owner, Applier) shared with Mutate;
 //     Replay and Maintain are that Applier's. Mutate resets its collected
@@ -47,15 +57,19 @@ const (
 //     the pending log (it has no branch guard). Any other error: one
 //     lease_release_failed line. WriteResult.Reports: one
 //     ticket_index_report line each.
-func (s *Server) releaseMergedImplLeases(ctx context.Context, root string, result implMergeResult, mergeErr error) []implMergeDiagnostic {
-	if mergeErr != nil || result.Status != "merged" || !strings.HasPrefix(result.Branch, "impl/") {
+func (s *Server) releaseMergedImplLeases(ctx context.Context, root string, result implMergeResult, caller *indexCaller) []implMergeDiagnostic {
+	if caller == nil {
 		return nil
 	}
-	cl := s.openTicketIndex(root)
+	localCtx, cancelOpen := wsindex.DetachedLocalContext(ctx)
+	cl, err := s.openTicketIndex(localCtx, root)
+	cancelOpen()
+	if err != nil {
+		return []implMergeDiagnostic{{Code: mergeLeaseReleaseFailed, Classification: "advisory", Reason: fmt.Sprintf("Post-merge lease release failed: %v", err), Resolution: "The merge stands. Release with tickets.release after resolving the index error."}}
+	}
 	if cl == nil {
 		return nil
 	}
-	caller := resolveIndexCaller(ctx, s.gitRunner(), root, "")
 	now := s.indexNow()
 	sub := &wsindex.Submission{
 		Entry:   wsindex.PendingEntry{Op: wsindex.OpRelease, Owner: caller.owner, Worktree: root, RecordedAt: now},
@@ -64,7 +78,9 @@ func (s *Server) releaseMergedImplLeases(ctx context.Context, root string, resul
 	var released []string
 	type retainedLease struct{ stem, holder string }
 	var retained []retainedLease
-	res, err := cl.Write(ctx, wsindex.WriteOp{
+	remoteCtx, cancel := s.indexRemoteContext(ctx)
+	defer cancel()
+	res, err := cl.Write(remoteCtx, wsindex.WriteOp{
 		Subject:  "ticket-index: release leases of merged " + result.Branch,
 		Prepare:  func(ctx context.Context) error { return cl.LoadContext(ctx, sub, true, false) },
 		Replay:   sub.Applier.Replay,
