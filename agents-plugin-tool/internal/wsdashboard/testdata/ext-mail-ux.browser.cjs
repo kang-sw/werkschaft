@@ -491,16 +491,20 @@ const run = {
     await hostile.images.click(); await state(hostile, 'partial'); await sealed(hostile);
     await loaded(hostile, [raster('Allowed'), inert('Refused'), inert('Vector'), inert('Disguised')]);
     const asked = await c.cdn(); assert.deepEqual(asked.map(r => r.path).sort(), ['/allowed.png', '/disguised.png', '/plain.png', '/vector.svg']);
-    for (const r of asked) assert.deepEqual([r.cookie, r.referer, r.origin], ['', '', base], r.path + ' carries nothing about the reader');
-    await hostile.host.locator('.em-html-banner').getByText('3', { exact: false }).first().waitFor(); pass('a refused origin, vector and disguised image stay inert, a raster loads');
-    await c.act('cdn-open'); await hostile.retry.click(); await waitUntil('retry answered', async () => (await paths()).length === 8); await state(hostile, 'partial');
+    for (const r of asked) assert.deepEqual([r.cookie, r.referer, r.origin, r.authorization], ['', '', '', ''], r.path + ' carries nothing about the reader');
+    assert.deepEqual(remote, [], 'the browser never talks to the image host');
+    await hostile.host.locator('.em-html-banner').getByText('3', { exact: false }).first().waitFor(); pass('a raster loads through the host without CORS, vector and disguised stay inert');
+    await hostile.retry.click(); await waitUntil('retry answered', async () => (await paths()).length === 7); await state(hostile, 'partial');
     await loaded(hostile, [raster('Allowed'), raster('Refused'), inert('Vector'), inert('Disguised')]);
-    await hostile.images.click(); await state(hostile, 'blocked'); await loaded(hostile, ['Allowed', 'Refused', 'Vector', 'Disguised'].map(inert)); assert.equal((await paths()).length, 8, 'hiding asks for nothing'); await sealed(hostile);
+    assert.deepEqual((await paths()).slice().sort(), ['/allowed.png', '/disguised.png', '/disguised.png', '/plain.png', '/plain.png', '/vector.svg', '/vector.svg'], 'only the three failed images are retried');
+    for (const r of await c.cdn()) assert.deepEqual([r.cookie, r.referer, r.origin, r.authorization], ['', '', '', ''], r.path + ' carries nothing about the reader');
+    assert.deepEqual(remote, [], 'the browser never talks to the image host, even on retry');
+    await hostile.images.click(); await state(hostile, 'blocked'); await loaded(hostile, ['Allowed', 'Refused', 'Vector', 'Disguised'].map(inert)); assert.equal((await paths()).length, 7, 'hiding asks for nothing'); await sealed(hostile);
     await c.toggle('ux-hostile'); await hostile.host.waitFor({ state: 'detached' }); pass('retry and hide');
 
     // The choice belongs to one message and ends with its view.
-    const chart = await open('ux-remote'); await state(chart, 'blocked'); await c.idle(); assert.equal((await paths()).length, 8, 'the choice is per message');
-    await chart.images.click(); await state(chart, 'shown'); await loaded(chart, [raster('Launch chart')]); assert.equal((await paths()).length, 9);
+    const chart = await open('ux-remote'); await state(chart, 'blocked'); await c.idle(); assert.equal((await paths()).length, 7, 'the choice is per message');
+    await chart.images.click(); await state(chart, 'shown'); await loaded(chart, [raster('Launch chart')]); assert.equal((await paths()).length, 8); assert.deepEqual(remote, []);
     const shown = await chart.host.locator('.em-html-stage').elementHandle();
     await frame.evaluate(() => WsCards.open('scratchpad', { title: 'Session notes', text: '' }).pin(true)); await frame.locator('#bgal .gal-dot.page').first().click();
     await waitUntil('a hidden view drops its frames', async () => await shown.evaluate(n => n.childElementCount) === 0);
@@ -509,6 +513,14 @@ const run = {
     const slow = await open('ux-slow'); await slow.images.click(); await state(slow, 'loading'); await waitUntil('slow image requested', async () => (await paths()).includes('/slow.png'));
     await c.toggle('ux-slow'); await waitUntil('a closed body cancels its download', async () => (await c.cdn()).some(r => r.path === '/slow.png' && r.aborted)); assert.equal(await c.$('iframe.em-html-frame').count(), 0);
     pass('images and downloads are released with the view');
+
+    // Inline cid: images resolve from the owned archive blob on open: no
+    // opt-in click, no CDN traffic, no browser request to the image host.
+    const beforeCid = (await paths()).length;
+    const cid = await open('ux-cid'); await sealed(cid); await loaded(cid, [raster('Inline logo')]);
+    assert.deepEqual(remote, [], 'cid resolution stays local');
+    assert.equal((await paths()).length, beforeCid, 'cid resolution asks the CDN for nothing');
+    pass('inline cid image renders from the archive');
   },
 
   async archive({ page, context }, c) {
