@@ -407,6 +407,7 @@ function buildComposerFixture() {
     noteWarn: msg => warns.push(msg),
     noteOk() {},
     wsT: (k, ...args) => k + (args.length ? ':' + args.join('|') : ''),
+    preRouterEligible: () => false,
     post: (route, body, done) => { posted.push({ route, body }); if (done) done(true, { id: '20261125T000000.000000000Z-12345678' }); },
     setTimeout: (fn, ms) => { const id = ++nextTid; timers.push({ id, fn, ms }); return id; },
     clearTimeout: id => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); },
