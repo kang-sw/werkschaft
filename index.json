@@ -496,6 +496,9 @@
     },
     "261224-refactor-split-wsdashboard-go-expiry-and-openrouter": {
       "registered_at": "2026-12-23T19:38:43Z"
+    },
+    "261224-refactor-split-wswhiteboard-view-css-and-popup-composer": {
+      "registered_at": "2026-12-23T19:38:59Z"
     }
   }
 }
