@@ -65,15 +65,26 @@ type rawTicket struct {
 
 const ticketScanCtxStride = 64
 
-// scanTickets walks every status directory under ai-docs/tickets and returns
-// one rawTicket per file. A missing board directory yields no tickets rather
-// than an error: a repository may simply have no tickets.
-func scanTickets(ctx context.Context, root string) ([]rawTicket, error) {
+// liveTicketFile is one ticket file exactly as read from disk: the listing
+// entry (stem, status directory) plus the current bytes. Parsing (title,
+// body paths) is deferred to parseLiveTickets so a corpus-cache hit can
+// validate listing+bytes and skip parsing entirely.
+type liveTicketFile struct {
+	stem   string
+	status string
+	body   string
+}
+
+// readTicketFiles walks every status directory under ai-docs/tickets and
+// returns each .md file's stem, status, and exact bytes, in the same order
+// (and with the same ctx checkpoints) scanTickets has always used. A
+// missing board directory yields no files rather than an error.
+func readTicketFiles(ctx context.Context, root string) ([]liveTicketFile, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	base := filepath.Join(root, "ai-docs", "tickets")
-	var tickets []rawTicket
+	var files []liveTicketFile
 	scanned := 0
 	for _, sd := range ticketStatusDirs {
 		dir := filepath.Join(base, sd.dir)
@@ -95,17 +106,41 @@ func scanTickets(ctx context.Context, root string) ([]rawTicket, error) {
 			if err != nil {
 				return nil, err
 			}
-			body := string(raw)
-			tickets = append(tickets, rawTicket{
+			files = append(files, liveTicketFile{
 				stem:   strings.TrimSuffix(entry.Name(), ".md"),
 				status: sd.status,
-				title:  ticketTitle(body),
-				body:   body,
-				paths:  ticketBodyPaths(body),
+				body:   string(raw),
 			})
 		}
 	}
-	return tickets, nil
+	return files, nil
+}
+
+// parseLiveTickets turns live-read ticket files into rawTickets, extracting
+// the title and body paths from the already-read bytes.
+func parseLiveTickets(files []liveTicketFile) []rawTicket {
+	var tickets []rawTicket
+	for _, f := range files {
+		tickets = append(tickets, rawTicket{
+			stem:   f.stem,
+			status: f.status,
+			title:  ticketTitle(f.body),
+			body:   f.body,
+			paths:  ticketBodyPaths(f.body),
+		})
+	}
+	return tickets
+}
+
+// scanTickets walks every status directory under ai-docs/tickets and returns
+// one rawTicket per file. A missing board directory yields no tickets rather
+// than an error: a repository may simply have no tickets.
+func scanTickets(ctx context.Context, root string) ([]rawTicket, error) {
+	files, err := readTicketFiles(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	return parseLiveTickets(files), nil
 }
 
 // ticketTitle reads the frontmatter `title:` scalar, falling back to the empty
