@@ -111,10 +111,11 @@ func TestExternalLeadDoFSBatchAndLowering(t *testing.T) {
 					"code": externalDoFSScript(backend, `ws.fs_write({path:"forbidden.txt",content:ws.blob("B")});`), "blobs": map[string]string{"B": externalDoFSBlob}})
 			}
 			if backend == wsagent.BackendAgy {
-				// AGY has no common lead write level. Do not invent one to
-				// make the matrix pass; its real worker binding is covered above.
-				if hello.FileWrites.AuthorityForCall() != "" || !write().IsError {
-					t.Fatal("AGY hosted lead gained inner write authority")
+				// Per (6800)=a, an ordinary AGY lead derives workdir-write
+				// from LegacyDefault even though AGY has no selectable
+				// PermissionLevels; it must not invent a lowering path.
+				if hello.FileWrites.AuthorityForCall() != wsfs.AuthorityWorkdirWrite || write().IsError {
+					t.Fatal("AGY hosted lead did not retain workdir-write authority")
 				}
 			} else {
 				assertExternalDoFSBatch(t, client, backend, key, fx.root)
@@ -134,7 +135,11 @@ func TestExternalLeadDoFSBatchAndLowering(t *testing.T) {
 					}
 				}
 			}
-			if _, err := os.Stat(filepath.Join(fx.root, "forbidden.txt")); !os.IsNotExist(err) {
+			if backend == wsagent.BackendAgy {
+				if data, err := os.ReadFile(filepath.Join(fx.root, "forbidden.txt")); err != nil || string(data) != externalDoFSBlob {
+					t.Fatalf("AGY worktree write target = %q, %v; want blob content", data, err)
+				}
+			} else if _, err := os.Stat(filepath.Join(fx.root, "forbidden.txt")); !os.IsNotExist(err) {
 				t.Fatalf("refused target exists: %v", err)
 			}
 		})
