@@ -14,11 +14,11 @@ type boardDrainResult struct {
 	err     error
 }
 
-func startBoardDrain(f *boardReplacementFixture, ctx context.Context, force <-chan struct{}, request string) (chan boardDrainResult, chan struct{}) {
+func startBoardDrain(f *boardReplacementFixture, ctx context.Context, force <-chan struct{}, waitOnly bool, request string) (chan boardDrainResult, chan struct{}) {
 	results := make(chan boardDrainResult, 1)
 	done := make(chan struct{})
 	go func() {
-		release, err := f.r.DrainBoardSidecarReplacement(ctx, force, f.caller(), f.childKey, "dispatch "+request, replacementTurn(request, nil))
+		release, err := f.r.DrainBoardSidecarReplacement(ctx, force, waitOnly, f.caller(), f.childKey, "dispatch "+request, replacementTurn(request, nil))
 		results <- boardDrainResult{release: release, err: err}
 		close(done)
 	}()
@@ -30,7 +30,7 @@ func TestBoardSidecarDrainIdleGuardAndReuse(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	force := make(chan struct{})
-	release, err := f.r.DrainBoardSidecarReplacement(ctx, force, f.caller(), f.childKey, "dispatch req-1", replacementTurn("req-1", nil))
+	release, err := f.r.DrainBoardSidecarReplacement(ctx, force, false, f.caller(), f.childKey, "dispatch req-1", replacementTurn("req-1", nil))
 	if err != nil || release == nil {
 		t.Fatalf("idle drain: release=%v err=%v", release != nil, err)
 	}
@@ -85,6 +85,39 @@ func unstageDrainBusyTurn(f *boardReplacementFixture) {
 	})
 }
 
+// waitBoardDrainForce delivers one force value to the drain. The
+// unbuffered send succeeds only once the drain is waiting in its
+// retry select, so the drain has causally accepted the force edge.
+func waitBoardDrainForce(t *testing.T, force chan struct{}) {
+	t.Helper()
+	wstestutil.Wait(t, "drain accepted force", func() (bool, string) {
+		select {
+		case force <- struct{}{}:
+			return true, ""
+		default:
+			return false, "drain not yet waiting on force"
+		}
+	})
+}
+
+// waitBoardDrainRetry proves the drain reached a retry wait. In
+// this fixture the drain is the only settleC waiter, so an
+// accepted send means its preceding loop attempt (including any
+// force escalation) has completed.
+func waitBoardDrainRetry(t *testing.T, f *boardReplacementFixture) {
+	t.Helper()
+	wstestutil.Wait(t, "drain waiting on settlement", func() (bool, string) {
+		f.child.mu.Lock()
+		defer f.child.mu.Unlock()
+		select {
+		case f.child.settleC <- struct{}{}:
+			return true, ""
+		default:
+			return false, "drain not yet in its retry wait"
+		}
+	})
+}
+
 func TestBoardSidecarDrainBusyRetryAfterClearInterruptsOnce(t *testing.T) {
 	f := newBoardReplacementFixture(t, nil)
 	proc := newDrainFakeProc()
@@ -94,7 +127,7 @@ func TestBoardSidecarDrainBusyRetryAfterClearInterruptsOnce(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	force := make(chan struct{})
-	results, done := startBoardDrain(f, ctx, force, "succ-1")
+	results, done := startBoardDrain(f, ctx, force, false, "succ-1")
 	// Positive barrier: the drain's first busy inspection soft-interrupts
 	// the pinned predecessor exactly once; it cannot settle on its own
 	// because the fake process sends no turn-end event.
@@ -137,7 +170,7 @@ func TestBoardSidecarDrainForceStopsAcceptedInterrupt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	force := make(chan struct{})
-	results, done := startBoardDrain(f, ctx, force, "succ-1")
+	results, done := startBoardDrain(f, ctx, force, false, "succ-1")
 	wstestutil.Wait(t, "predecessor soft interrupt accepted", func() (bool, string) {
 		return procInterrupts(proc) == 1, "interrupt count is not 1"
 	})
@@ -172,7 +205,7 @@ func TestBoardSidecarDrainStalePredecessorForceSafety(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	force := make(chan struct{})
-	results, done := startBoardDrain(f, ctx, force, "succ-1")
+	results, done := startBoardDrain(f, ctx, force, false, "succ-1")
 	wstestutil.Wait(t, "pinned predecessor soft interrupt accepted", func() (bool, string) {
 		return procInterrupts(proc1) == 1, "interrupt count is not 1"
 	})
@@ -181,10 +214,12 @@ func TestBoardSidecarDrainStalePredecessorForceSafety(t *testing.T) {
 	proc2 := newDrainFakeProc()
 	stageDrainBusyTurn(f, proc2, "newer-req")
 	defer unstageDrainBusyTurn(f)
-	close(force)
-	for range 3 {
-		f.settleChild()
-	}
+	// Deliver force and prove the drain processed it: the retry
+	// wait reached after the force send follows the force-only loop
+	// attempt, so the negative checks below are causally ordered
+	// after that attempt rather than racing it.
+	waitBoardDrainForce(t, force)
+	waitBoardDrainRetry(t, f)
 	if n := procInterrupts(proc2); n != 0 || proc2.isClosed() {
 		t.Fatalf("stale force hit the newer predecessor: interrupts=%d closed=%v", n, proc2.isClosed())
 	}
@@ -196,6 +231,66 @@ func TestBoardSidecarDrainStalePredecessorForceSafety(t *testing.T) {
 	got := <-results
 	if got.release != nil || !errors.Is(got.err, context.Canceled) {
 		t.Fatalf("cancelled drain: release=%v err=%v", got.release != nil, got.err)
+	}
+}
+
+func TestBoardSidecarDrainWaitOnlyNewerTurnBeforeFirstAttempt(t *testing.T) {
+	f := newBoardReplacementFixture(t, nil)
+	defer unstageDrainBusyTurn(f)
+	// Unrelated newer work is already active before the drain's
+	// first guard attempt, as when an ordinary turn starts on the
+	// still-bound sidecar between the public predecessor's
+	// reservation release and runner drain admission.
+	proc := newDrainFakeProc()
+	stageDrainBusyTurn(f, proc, "newer-req")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	force := make(chan struct{})
+	results, done := startBoardDrain(f, ctx, force, true, "succ-1")
+	// The retry wait follows the first busy inspection: soft
+	// suppression is causally proven before the negative check.
+	waitBoardDrainRetry(t, f)
+	if n := procInterrupts(proc); n != 0 || proc.isClosed() {
+		t.Fatalf("wait-only soft interrupt hit the newer turn: interrupts=%d closed=%v", n, proc.isClosed())
+	}
+	waitBoardDrainForce(t, force)
+	waitBoardDrainRetry(t, f)
+	if n := procInterrupts(proc); n != 0 || proc.isClosed() {
+		t.Fatalf("wait-only force hit the newer turn: interrupts=%d closed=%v", n, proc.isClosed())
+	}
+	// The newer turn finishes on its own; the same wait-only drain
+	// retries the guard and acquires it without ever targeting it.
+	unstageDrainBusyTurn(f)
+	wstestutil.WaitSignal(t, "wait-only drain acquires guard after newer turn clears", done)
+	got := <-results
+	if got.err != nil || got.release == nil {
+		t.Fatalf("wait-only drain after clear: release=%v err=%v", got.release != nil, got.err)
+	}
+	if n := procInterrupts(proc); n != 0 || proc.isClosed() {
+		t.Fatalf("wait-only drain targeted the newer turn: interrupts=%d closed=%v", n, proc.isClosed())
+	}
+	got.release()
+	f.settleChild()
+
+	// Expiry instead of idle: a still-busy newer turn is waited on
+	// until ctx expiry, still without soft or force action.
+	stageDrainBusyTurn(f, proc, "newer-req-2")
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	force2 := make(chan struct{})
+	results2, done2 := startBoardDrain(f, ctx2, force2, true, "succ-2")
+	waitBoardDrainRetry(t, f)
+	waitBoardDrainForce(t, force2)
+	waitBoardDrainRetry(t, f)
+	cancel2()
+	wstestutil.WaitSignal(t, "wait-only drain returns on expiry", done2)
+	got2 := <-results2
+	if got2.release != nil || !errors.Is(got2.err, context.Canceled) {
+		t.Fatalf("expired wait-only drain: release=%v err=%v", got2.release != nil, got2.err)
+	}
+	if n := procInterrupts(proc); n != 0 || proc.isClosed() {
+		t.Fatalf("expired wait-only drain targeted the newer turn: interrupts=%d closed=%v", n, proc.isClosed())
 	}
 }
 
@@ -222,7 +317,7 @@ func TestBoardSidecarDrainAlreadyInterruptedPinsWithoutSecondInterrupt(t *testin
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	force := make(chan struct{})
-	results, done := startBoardDrain(f, ctx, force, "succ-1")
+	results, done := startBoardDrain(f, ctx, force, false, "succ-1")
 	close(force)
 	// Gate entry is the positive barrier that the drain pinned this
 	// owner and the force escalation reached its process Close.
@@ -251,7 +346,7 @@ func TestBoardSidecarDrainContextCancelWhileBusy(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	force := make(chan struct{})
-	results, done := startBoardDrain(f, ctx, force, "succ-1")
+	results, done := startBoardDrain(f, ctx, force, false, "succ-1")
 	f.settleChild()
 	cancel()
 	wstestutil.WaitSignal(t, "drain returns on cancel", done)

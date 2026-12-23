@@ -116,27 +116,35 @@ func isBoardReplaceDrainFailure(err error) bool {
 // slot transfer within the drain budget. Route and mode holders are
 // waited on, never interrupted. A predecessor that is itself an
 // undispatched replacement is refused busy, never interrupted.
-func (b *WhiteboardStores) reserveBoardReplacement(p *boardExecution, drain *boardReplaceDrain) error {
+//
+// The returned waitOnly reports that an ordinary public predecessor
+// held the slot and has now released it through the atomic transfer:
+// the runner drain must then only retry its guard, never pin,
+// interrupt or force-stop whatever unrelated turn may have started
+// on the still-bound sidecar in the meantime. A mode or private
+// route holder (and a free key) returns false, so the runner
+// re-evaluates busy work normally.
+func (b *WhiteboardStores) reserveBoardReplacement(p *boardExecution, drain *boardReplaceDrain) (bool, error) {
 	key := p.boardKey
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
-		return errWhiteboardDraining
+		return false, errWhiteboardDraining
 	}
 	if b.pendingReplacements[key] != nil {
 		b.mu.Unlock()
-		return boardExecutorBusyError()
+		return false, boardExecutorBusyError()
 	}
 	pred := b.executions[key]
 	mode := b.modeChanges[key]
 	if pred != nil && pred.replaceExecutor && !pred.dispatched.Load() {
 		b.mu.Unlock()
-		return boardExecutorBusyError()
+		return false, boardExecutorBusyError()
 	}
 	if pred == nil && !mode {
 		err := b.reserveLocked(p)
 		b.mu.Unlock()
-		return err
+		return false, err
 	}
 	// A successor behind a mode holder has no execution slot to
 	// share: count it against the executions cap while it waits,
@@ -144,7 +152,7 @@ func (b *WhiteboardStores) reserveBoardReplacement(p *boardExecution, drain *boa
 	onMode := pred == nil && mode
 	if onMode && len(b.executions)+b.pendingModeSlots >= maxBoardExecutions {
 		b.mu.Unlock()
-		return boardExecutorBusyError()
+		return false, boardExecutorBusyError()
 	}
 	waiter := &boardReplacementWaiter{successor: p, done: make(chan struct{}), modeSlot: onMode}
 	if b.pendingReplacements == nil {
@@ -168,9 +176,9 @@ func (b *WhiteboardStores) reserveBoardReplacement(p *boardExecution, drain *boa
 		case <-waiter.done:
 			if err := drain.failure(); err != nil {
 				b.releaseExecution(p)
-				return err
+				return false, err
 			}
-			return nil
+			return pred != nil && pred.route == nil, nil
 		case <-force:
 			force = nil
 			if pred != nil && pred.route == nil && pred.turn != nil {
@@ -184,9 +192,9 @@ func (b *WhiteboardStores) reserveBoardReplacement(p *boardExecution, drain *boa
 		case <-drain.ctx.Done():
 			b.releaseExecution(p)
 			if err := drain.failure(); err != nil {
-				return err
+				return false, err
 			}
-			return errBoardReplaceCancelled
+			return false, errBoardReplaceCancelled
 		}
 	}
 }

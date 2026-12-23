@@ -49,12 +49,12 @@ func (c *replaceFakeClock) arm(dur time.Duration, fire func()) func() {
 func (c *replaceFakeClock) nextPair(t *testing.T) (force, budget *replaceTimerEntry) {
 	t.Helper()
 	force = receiveMCPResearch(t, "replace force timer", c.registered)
-	if force.dur != boardReplaceForceAfter {
-		t.Fatalf("first drain timer = %v, want force at %v", force.dur, boardReplaceForceAfter)
+	if force.dur != 10*time.Second {
+		t.Fatalf("first drain timer = %v, want force at 10s", force.dur)
 	}
 	budget = receiveMCPResearch(t, "replace budget timer", c.registered)
-	if budget.dur != boardReplaceDrainBudget {
-		t.Fatalf("second drain timer = %v, want budget %v", budget.dur, boardReplaceDrainBudget)
+	if budget.dur != 15*time.Second {
+		t.Fatalf("second drain timer = %v, want budget 15s", budget.dur)
 	}
 	return force, budget
 }
@@ -277,8 +277,6 @@ func TestWhiteboardExecuteReplaceDrainBudgetUnit(t *testing.T) {
 	if err := drain.failure(); err != nil {
 		t.Fatalf("finished drain failure = %v", err)
 	}
-	forceSeen := false
-	_ = forceSeen
 }
 
 // fakeDrainer lets drainReplaceGuard run against a scripted runner guard
@@ -290,7 +288,7 @@ type replaceGuardFake struct {
 	mode      string
 }
 
-func (d *replaceGuardFake) DrainBoardSidecarReplacement(ctx context.Context, force <-chan struct{}, caller wsagent.AgentCaller, childKey, prompt string, turn *wsagent.OwnedTurn) (func(), error) {
+func (d *replaceGuardFake) DrainBoardSidecarReplacement(ctx context.Context, force <-chan struct{}, waitOnly bool, caller wsagent.AgentCaller, childKey, prompt string, turn *wsagent.OwnedTurn) (func(), error) {
 	close(d.entered)
 	release := func() {}
 	switch d.mode {
@@ -327,7 +325,7 @@ func TestWhiteboardExecuteReplaceGuardSingleBudget(t *testing.T) {
 		results := make(chan replaceGuardResult, 1)
 		done := make(chan struct{})
 		go func() {
-			release, err := s.drainReplaceGuard(drain, wsagent.AgentCaller{}, "child", "prompt", nil)
+			release, err := s.drainReplaceGuard(drain, false, wsagent.AgentCaller{}, "child", "prompt", nil)
 			results <- replaceGuardResult{release: release, err: err}
 			close(done)
 		}()
@@ -393,6 +391,7 @@ type replaceOrderHost struct {
 	*exploreTestHost
 	mu          sync.Mutex
 	events      []string
+	waitOnly    []bool
 	gate        chan struct{}
 	entered     chan struct{}
 	enteredOnce sync.Once
@@ -410,9 +409,40 @@ func (h *replaceOrderHost) snapshotEvents() []string {
 	return append([]string(nil), h.events...)
 }
 
-func (h *replaceOrderHost) DrainBoardSidecarReplacement(ctx context.Context, force <-chan struct{}, caller wsagent.AgentCaller, childKey, prompt string, turn *wsagent.OwnedTurn) (func(), error) {
+func (h *replaceOrderHost) snapshotWaitOnly() []bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]bool(nil), h.waitOnly...)
+}
+
+// waitOnlyCaptureHost intercepts only the runner drain call. It
+// embeds the fixture's executeHost (not the bare runner) so the
+// synthetic-lead binding CAS keeps its fixture semantics.
+type waitOnlyCaptureHost struct {
+	*executeHost
+	mu       sync.Mutex
+	waitOnly []bool
+}
+
+func (h *waitOnlyCaptureHost) DrainBoardSidecarReplacement(ctx context.Context, force <-chan struct{}, waitOnly bool, caller wsagent.AgentCaller, childKey, prompt string, turn *wsagent.OwnedTurn) (func(), error) {
+	h.mu.Lock()
+	h.waitOnly = append(h.waitOnly, waitOnly)
+	h.mu.Unlock()
+	return h.Runner.DrainBoardSidecarReplacement(ctx, force, waitOnly, caller, childKey, prompt, turn)
+}
+
+func (h *waitOnlyCaptureHost) snapshotWaitOnly() []bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]bool(nil), h.waitOnly...)
+}
+
+func (h *replaceOrderHost) DrainBoardSidecarReplacement(ctx context.Context, force <-chan struct{}, waitOnly bool, caller wsagent.AgentCaller, childKey, prompt string, turn *wsagent.OwnedTurn) (func(), error) {
 	h.record("guard")
-	return h.Runner.DrainBoardSidecarReplacement(ctx, force, caller, childKey, prompt, turn)
+	h.mu.Lock()
+	h.waitOnly = append(h.waitOnly, waitOnly)
+	h.mu.Unlock()
+	return h.Runner.DrainBoardSidecarReplacement(ctx, force, waitOnly, caller, childKey, prompt, turn)
 }
 
 func (h *replaceOrderHost) AgentSpawnPlaybook(c wsagent.AgentCaller, req wsagent.AgentPlaybookSpawnRequest, render wsagent.AgentPlaybookRenderer) (wsagent.AgentSpawnResult, error) {
@@ -472,6 +502,9 @@ func TestWhiteboardExecuteReplaceIdleMatchingDigestOrder(t *testing.T) {
 	}
 	if got, want := host.snapshotEvents(), []string{"guard", "spawn", "cas", "retire"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("replacement order = %v, want %v", got, want)
+	}
+	if got, want := host.snapshotWaitOnly(), []bool{false}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("idle replacement waitOnly = %v, want %v (no public predecessor released)", got, want)
 	}
 	force, budget := clock.nextPair(t)
 	completeRecoveryCall(t, w2, call)
@@ -549,6 +582,35 @@ func TestWhiteboardExecuteReplaceBusyAsyncMailAndThirdAdmission(t *testing.T) {
 	wstestutil.Wait(t, "reply activity clears after successor", func() (bool, string) {
 		return replaceReplyCount(f) == 0 && !f.boards.ExecutionActiveForReplyID(wsmailbox.ReplyID(f.key)), "reply still active"
 	})
+}
+
+// Chained public takeover: the async predecessor A is interrupted
+// at the reservation, releases the slot to the replacement, and
+// the successor's runner drain must receive waitOnly=true so it
+// can never retarget a newer turn on the still-bound sidecar.
+func TestWhiteboardExecuteReplacePublicTakeoverWaitOnlyPropagation(t *testing.T) {
+	f := newExecuteFixture(t)
+	clock := installReplaceClock(f)
+	host := &waitOnlyCaptureHost{executeHost: f.owner}
+	f.server.agents = host
+	args := executeArgs()
+	args["async"] = true
+	predCall := f.execute(t, context.Background(), args)
+	w1 := f.worker(t, predCall)
+	f.detach(t, predCall, w1, false)
+	mcpResearchText(t, w1.update("plan", executeCommands), false)
+	succ := f.execute(t, context.Background(), replaceArgs(false))
+	force, budget := clock.nextPair(t)
+	wstestutil.WaitSignal(t, "predecessor soft interrupt accepted", w1.proc.interrupted)
+	waitReplacePending(t, f)
+	w1.interrupt()
+	w2 := f.worker(t, succ)
+	assertPartial41(t, replaceMailResult(t, f, w1.request))
+	if got, want := host.snapshotWaitOnly(), []bool{true}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("public takeover waitOnly = %v, want %v (predecessor already released)", got, want)
+	}
+	completeRecoveryCall(t, w2, succ)
+	waitReplaceTimerStopped(t, force, budget)
 }
 
 func TestWhiteboardExecuteReplaceBusySyncWaiter(t *testing.T) {
@@ -718,7 +780,7 @@ func TestWhiteboardExecuteReplaceWaitOnlyRouteAndMode(t *testing.T) {
 		}
 		d := srv.newBoardReplaceDrain(context.Background())
 		defer d.stop()
-		if err := b.reserveBoardReplacement(&boardExecution{boardKey: key}, d); err == nil || !strings.Contains(err.Error(), "busy") {
+		if _, err := b.reserveBoardReplacement(&boardExecution{boardKey: key}, d); err == nil || !strings.Contains(err.Error(), "busy") {
 			t.Fatalf("third replace admission = %v, want busy", err)
 		}
 		if _, err := b.ReserveBoardRoute(routeInput()); !errors.Is(err, wsagent.ErrRouterBoardBusy) {
@@ -742,7 +804,13 @@ func TestWhiteboardExecuteReplaceWaitOnlyRouteAndMode(t *testing.T) {
 		drain := srv.newBoardReplaceDrain(context.Background())
 		done := make(chan error, 1)
 		signalled := make(chan struct{})
-		go func() { done <- b.reserveBoardReplacement(succ, drain); close(signalled) }()
+		var routeWaitOnly bool
+		go func() {
+			var err error
+			routeWaitOnly, err = b.reserveBoardReplacement(succ, drain)
+			done <- err
+			close(signalled)
+		}()
 		wstestutil.Wait(t, "successor pending behind route", func() (bool, string) {
 			return replaceStorePending(b, key), "successor not pending"
 		})
@@ -757,6 +825,9 @@ func TestWhiteboardExecuteReplaceWaitOnlyRouteAndMode(t *testing.T) {
 		wstestutil.WaitSignal(t, "successor takes over at route release", signalled)
 		if err := (<-done); err != nil {
 			t.Fatalf("successor reserve after route release = %v", err)
+		}
+		if routeWaitOnly {
+			t.Fatal("private route takeover returned waitOnly=true; runner must re-evaluate busy work normally")
 		}
 		if replaceStoreExec(b, key) != succ || replaceStoreReplyCount(b, key) != 1 || replaceStoreModeSlots(b) != 0 {
 			t.Fatal("route release did not transfer the slot atomically")
@@ -777,7 +848,13 @@ func TestWhiteboardExecuteReplaceWaitOnlyRouteAndMode(t *testing.T) {
 		drain := srv.newBoardReplaceDrain(context.Background())
 		done := make(chan error, 1)
 		signalled := make(chan struct{})
-		go func() { done <- b.reserveBoardReplacement(succ, drain); close(signalled) }()
+		var modeWaitOnly bool
+		go func() {
+			var err error
+			modeWaitOnly, err = b.reserveBoardReplacement(succ, drain)
+			done <- err
+			close(signalled)
+		}()
 		wstestutil.Wait(t, "successor pending behind mode holder", func() (bool, string) {
 			return replaceStorePending(b, key) && replaceStoreModeSlots(b) == 1, "successor not pending as a counted mode slot"
 		})
@@ -789,6 +866,9 @@ func TestWhiteboardExecuteReplaceWaitOnlyRouteAndMode(t *testing.T) {
 		wstestutil.WaitSignal(t, "successor takes over at mode release", signalled)
 		if err := (<-done); err != nil {
 			t.Fatalf("successor reserve after mode release = %v", err)
+		}
+		if modeWaitOnly {
+			t.Fatal("mode takeover returned waitOnly=true; runner must re-evaluate busy work normally")
 		}
 		if replaceStoreExec(b, key) != succ || replaceStoreReplyCount(b, key) != 1 || replaceStoreModeSlots(b) != 0 {
 			t.Fatal("mode release did not convert the counted slot atomically")

@@ -325,15 +325,18 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 	p.turn = wsagent.NewPersistentTurn(async, p.prepare, func() { boards.releaseExecution(p) })
 	turn := p.turn
 	var drain *boardReplaceDrain
+	waitOnly := false
 	if p.replaceExecutor {
 		// One 15s drain budget from this initial reserve attempt
 		// through the runner guard in dispatch; spawn and the
 		// post-admission waiter keep the original wait context.
 		drain = s.newBoardReplaceDrain(wait)
 		defer drain.stop()
-		if err := boards.reserveBoardReplacement(p, drain); err != nil {
+		w, err := boards.reserveBoardReplacement(p, drain)
+		if err != nil {
 			return rejected(err)
 		}
+		waitOnly = w
 		if err := drain.failure(); err != nil {
 			boards.releaseExecution(p)
 			return rejected(err)
@@ -361,7 +364,7 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 	caller.VerifiedBackend = s.agentAdmissionBackend()
 	caller.PolicyKey = key
 	caller = s.withParentWorkflowMode(caller)
-	if err := s.dispatchBoardExecution(wait, caller, p, prompt, turn, drain); err != nil {
+	if err := s.dispatchBoardExecution(wait, caller, p, prompt, turn, drain, waitOnly); err != nil {
 		// No child loop owns the reservation on failed admission.
 		turn.Cancel()
 		release()
@@ -426,17 +429,17 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 // returning context.Canceled or context.DeadlineExceeded is also a
 // retryable failure, even when this drain's own context is still
 // live: it must never fall through finish to spawn.
-func (s *Server) drainReplaceGuard(drain *boardReplaceDrain, caller wsagent.AgentCaller, child, prompt string, turn *wsagent.OwnedTurn) (func(), error) {
+func (s *Server) drainReplaceGuard(drain *boardReplaceDrain, waitOnly bool, caller wsagent.AgentCaller, child, prompt string, turn *wsagent.OwnedTurn) (func(), error) {
 	if err := drain.failure(); err != nil {
 		return nil, err
 	}
 	drainer, ok := s.agents.(interface {
-		DrainBoardSidecarReplacement(ctx context.Context, force <-chan struct{}, caller wsagent.AgentCaller, childKey, prompt string, turn *wsagent.OwnedTurn) (func(), error)
+		DrainBoardSidecarReplacement(ctx context.Context, force <-chan struct{}, waitOnly bool, caller wsagent.AgentCaller, childKey, prompt string, turn *wsagent.OwnedTurn) (func(), error)
 	})
 	if !ok {
 		return nil, errors.New("whiteboard executor continuation unavailable")
 	}
-	release, err := drainer.DrainBoardSidecarReplacement(drain.ctx, drain.force, caller, child, prompt, turn)
+	release, err := drainer.DrainBoardSidecarReplacement(drain.ctx, drain.force, waitOnly, caller, child, prompt, turn)
 	if err != nil && !errors.Is(err, wsagent.ErrBoardSidecarUnavailable) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		drain.stop()
 		return release, err
@@ -453,7 +456,7 @@ func (s *Server) drainReplaceGuard(drain *boardReplaceDrain, caller wsagent.Agen
 	return release, nil
 }
 
-func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.AgentCaller, p *boardExecution, prompt string, turn *wsagent.OwnedTurn, drain *boardReplaceDrain) error {
+func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.AgentCaller, p *boardExecution, prompt string, turn *wsagent.OwnedTurn, drain *boardReplaceDrain, waitOnly bool) error {
 	// Re-read the live opt-in under the reservation. A disable can land
 	// between the initial tool access check and reserveExecution.
 	lead, ok := s.boardSidecarLead(p.boardKey)
@@ -494,7 +497,7 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 	})
 	if child := lead.BoardSidecarKey; child != "" {
 		if p.replaceExecutor {
-			release, err := s.drainReplaceGuard(drain, caller, child, prompt, turn)
+			release, err := s.drainReplaceGuard(drain, waitOnly, caller, child, prompt, turn)
 			if release != nil {
 				defer release()
 			}

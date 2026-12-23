@@ -85,7 +85,13 @@ func (c *conv) doBoardDrain(ctx context.Context, fn func() boardDrainOutcome) (b
 // stops only that same still-active target, never a new one. Ctx
 // expiry returns ctx.Err() (with a just-published release, which
 // the caller must still release) and initiates no late action.
-func (r *Runner) DrainBoardSidecarReplacement(ctx context.Context, force <-chan struct{}, caller AgentCaller, childKey, prompt string, turn *OwnedTurn) (func(), error) {
+//
+// waitOnly asserts the caller's public predecessor already
+// released its MCP reservation (and was interrupted through that
+// handoff), so any busy work observed here belongs to a newer,
+// unrelated turn: never pin, soft-interrupt or force-stop it,
+// only retry the guard until it goes idle or ctx expires.
+func (r *Runner) DrainBoardSidecarReplacement(ctx context.Context, force <-chan struct{}, waitOnly bool, caller AgentCaller, childKey, prompt string, turn *OwnedTurn) (func(), error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -158,7 +164,7 @@ func (r *Runner) DrainBoardSidecarReplacement(ctx context.Context, force <-chan 
 			return boardDrainOutcome{}
 		}
 		if forceOnly {
-			if !pinMatches() || c.pendingSettlement != nil {
+			if waitOnly || !pinMatches() || c.pendingSettlement != nil {
 				return boardDrainOutcome{}
 			}
 			// Recheck lineage and closed state before force, as on
@@ -187,7 +193,9 @@ func (r *Runner) DrainBoardSidecarReplacement(ctx context.Context, force <-chan 
 		if !lineage(c.record()) {
 			return boardDrainOutcome{err: badRequest("whiteboard executor does not match this lead")}
 		}
-		interruptOnce(preGen)
+		if !waitOnly {
+			interruptOnce(preGen)
+		}
 		c.mu.Lock()
 		settle := c.settleC
 		c.mu.Unlock()
