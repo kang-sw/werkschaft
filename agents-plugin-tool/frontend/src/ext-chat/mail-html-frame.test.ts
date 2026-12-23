@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { waitUntil } from '../../../internal/wstestutil/js/testwait.mjs';
-import { MailHTMLFrame, authoredColors, declaredRasterMime, imageBudget, mailFrameDocument, mailSizer, rasterInfo, remoteImageLimits, remoteImageProxyURL } from './mail-html-frame.ts';
-import type { BlockedImage } from './mail-html-frame.ts';
+import { MailHTMLFrame, archiveBlobURL, authoredColors, buildCIDIndex, declaredRasterMime, decodeCIDToken, imageBudget, mailFrameDocument, mailSizer, normalizeCIDToken, rasterInfo, remoteImageLimits, remoteImageProxyURL, resolveCID } from './mail-html-frame.ts';
+import type { BlockedImage, MailFrameOptions } from './mail-html-frame.ts';
+import type { Attachment } from './api.ts';
 
 class Style {
   [key: string]: unknown; readonly set = new Map<string, string>();
@@ -333,4 +334,172 @@ test('repeats never displace a distinct image of the same message', async () => 
   calls[1]!.answer(png(2000, 4000)); await settled(view);
   assert.equal(shown(view), 4); assert.match(mounted(view)!.srcdoc, / src="data:image\/png;base64,[^"]+" data-blocked-image-id="other"/);
   view.dispose(); idle();
+});
+
+const shaA = 'a'.repeat(64), shaB = 'b'.repeat(64), shaC = 'c'.repeat(64);
+const cidAtt = (content_id: string, sha256: string, extra: Partial<Attachment> = {}): Attachment => ({ ext_ref: '', filename: 'i.png', mime: 'image/png', size_bytes: 24, content_id, sha256, ...extra });
+const cidOptions = (attachments: Attachment[]): MailFrameOptions => ({ ...owner, attachments });
+const cidMarkup = (...tokens: string[]): string => tokens.map(t => '<img src="cid:' + t + '" alt="">').join('');
+const cidFrame = (html: string, attachments: Attachment[], blockedImages: BlockedImage[] = [], options: MailFrameOptions = cidOptions(attachments)): MailHTMLFrame => new MailHTMLFrame(html, blockedImages, options);
+const datas = (doc: string): string[] => [...doc.matchAll(/data:image\/png;base64,[^"]+/g)].map(m => m[0]!);
+
+test('CID index is exact-first and first-wins, with unambiguous case fallback only', () => {
+  const clash = buildCIDIndex([cidAtt('Logo', shaA), cidAtt('LOGO', shaB)]);
+  assert.equal(resolveCID(clash, 'Logo'), shaA); assert.equal(resolveCID(clash, 'LOGO'), shaB); assert.equal(resolveCID(clash, 'logo'), '');
+  const same = buildCIDIndex([cidAtt('Logo', shaA), cidAtt('LOGO', shaA), cidAtt('logo', shaA)]);
+  assert.equal(resolveCID(same, 'logo'), shaA); assert.equal(resolveCID(same, 'LOGO'), shaA); assert.equal(same.distinctRasterBlobs, 1);
+  const dup = buildCIDIndex([cidAtt('Logo', shaA), cidAtt('Logo', shaB)]);
+  assert.equal(resolveCID(dup, 'Logo'), shaA); assert.equal(resolveCID(dup, 'logo'), shaA); assert.equal(resolveCID(dup, 'LOGO'), shaA);
+  const mixed = buildCIDIndex([
+    cidAtt('<cid:Logo@Example.com>', shaA), cidAtt('ext@x', shaB, { external_link: true }), cidAtt('badsha@x', 'not-a-sha'),
+    cidAtt('svg@x', shaC, { mime: 'image/svg+xml' }), cidAtt('', shaB), cidAtt('upper@x', shaB.toUpperCase(), { mime: 'IMAGE/PNG' }),
+  ]);
+  assert.equal(resolveCID(mixed, 'Logo@Example.com'), shaA); assert.equal(resolveCID(mixed, 'logo@example.com'), shaA);
+  assert.equal(resolveCID(mixed, 'ext@x'), ''); assert.equal(resolveCID(mixed, 'badsha@x'), ''); assert.equal(resolveCID(mixed, 'svg@x'), '');
+  assert.equal(resolveCID(mixed, 'UPPER@X'), shaB); assert.equal(mixed.distinctRasterBlobs, 2);
+  assert.equal(normalizeCIDToken(' <CID:Logo@x> '), 'Logo@x'); assert.equal(normalizeCIDToken('logo x'), '');
+  assert.equal(normalizeCIDToken('a'.repeat(257)), ''); assert.equal(normalizeCIDToken(undefined), '');
+});
+
+test('CID resolution percent-decodes once and keeps malformed percents literal', () => {
+  assert.equal(decodeCIDToken('logo%40example.com'), 'logo@example.com'); assert.equal(decodeCIDToken('%41%42'), 'AB');
+  assert.equal(decodeCIDToken('a%2540b'), 'a%40b'); assert.equal(decodeCIDToken('100%logo'), '100%logo'); assert.equal(decodeCIDToken('a%2'), 'a%2');
+  assert.equal(decodeCIDToken('a%zzb'), 'a%zzb'); assert.equal(decodeCIDToken('a%40b%c'), 'a@b%c'); assert.equal(decodeCIDToken('a%FFb'), 'a%FFb');
+  const index = buildCIDIndex([cidAtt('logo@example.com', shaA), cidAtt('a%b@x', shaB), cidAtt('a%40b', shaC)]);
+  assert.equal(resolveCID(index, 'logo%40example.com'), shaA); assert.equal(resolveCID(index, 'a%b@x'), shaB);
+  assert.equal(resolveCID(index, 'a%2540b'), shaC); assert.equal(resolveCID(index, 'a@b'), '');
+});
+
+test('archive blob and remote proxy URLs carry only encoded owner params and a validated id', () => {
+  const special = { plugin: 'p&admin=1', workspace: 'w w', ext_msg_id: 'm?x=1' };
+  const parsed = new URL(archiveBlobURL(special, shaA.toUpperCase()), 'http://127.0.0.1:7000');
+  assert.equal(parsed.pathname, '/api/ext/chat/mail/archive/blobs/' + shaA);
+  assert.deepEqual([...parsed.searchParams.entries()], [['plugin_id', 'p&admin=1'], ['workspace_ext_id', 'w w'], ['ext_msg_id', 'm?x=1']]);
+  for (const bad of ['', 'abc', shaA + 'g', '../blobs/' + shaA, shaA.slice(1)]) assert.equal(archiveBlobURL(owner, bad), '', bad);
+  assert.equal(archiveBlobURL(undefined, shaA), ''); assert.equal(archiveBlobURL({ plugin: 'p', workspace: 'w', ext_msg_id: ' ' }, shaA), '');
+  const proxy = new URL(remoteImageProxyURL(special, 'img-1'), 'http://127.0.0.1:7000');
+  assert.equal(proxy.pathname, '/api/ext/chat/mail/archive/remote-images/img-1');
+  assert.deepEqual([...proxy.searchParams.keys()], ['plugin_id', 'workspace_ext_id', 'ext_msg_id']);
+});
+
+test('inline CID images load automatically on activation from the owned blob only', async () => {
+  const calls = network(), view = cidFrame(cidMarkup('logo@example.com', 'missing@example.com'), [cidAtt('logo@example.com', shaA)]);
+  assert.equal(calls.length, 0); assert.equal(mounted(view), undefined);
+  view.setActive(true); await waitUntil('cid blob request', () => calls.length === 1);
+  const call = calls[0]!, parsed = new URL(call.url, 'http://127.0.0.1:7000');
+  assert.equal(parsed.pathname, '/api/ext/chat/mail/archive/blobs/' + shaA);
+  assert.deepEqual([...parsed.searchParams.entries()], [['plugin_id', 'p'], ['workspace_ext_id', 'w'], ['ext_msg_id', 'm1']]);
+  assert(!call.url.includes('logo') && !call.url.includes('cid:') && !call.url.includes('cdn.example'));
+  assert.equal(call.init.mode, 'same-origin'); assert.equal(call.init.credentials, 'same-origin'); assert.equal(call.init.redirect, 'error');
+  call.answer(png(20, 10)); await waitUntil('cid image placed', () => shown(view) === 1);
+  const doc = mounted(view)!.srcdoc;
+  assert(doc.includes('src="cid:missing@example.com"')); assert(!doc.includes('/api/ext/chat/') && !doc.includes(shaA));
+  assert.equal(mounted(view)!.getAttribute('sandbox'), 'allow-popups allow-popups-to-escape-sandbox');
+  assert(doc.includes("content=\"default-src 'none'; style-src 'unsafe-inline'; img-src blob: data:\""));
+  assert.deepEqual(used(), { loads: 0, bytes: 24, pixels: 200, placements: 1 });
+  view.dispose(); idle();
+});
+
+test('unknown, non-raster, external-link and non-owned CIDs stay inert without fetching', async () => {
+  const owned = cidOptions([cidAtt('logo@x', shaA)]);
+  const cases: [string, MailFrameOptions][] = [
+    ['unknown', owned],
+    ['svg mime', cidOptions([cidAtt('logo@x', shaA, { mime: 'image/svg+xml' })])],
+    ['plain mime', cidOptions([cidAtt('logo@x', shaA, { mime: 'text/plain' })])],
+    ['external link', cidOptions([cidAtt('logo@x', shaA, { external_link: true, url: 'https://cdn.example/i.png' })])],
+    ['bad sha', cidOptions([cidAtt('logo@x', 'nope')])],
+    ['no owner', { attachments: [cidAtt('logo@x', shaA)] }],
+    ['blank owner', { plugin: '', workspace: 'w', ext_msg_id: 'm1', attachments: [cidAtt('logo@x', shaA)] }],
+  ];
+  for (const [name, options] of cases) {
+    const calls = network(), view = cidFrame(cidMarkup(name === 'unknown' ? 'nope@x' : 'logo@x'), [], [], options);
+    view.setActive(true); await tick();
+    assert.equal(calls.length, 0, name); assert.equal(shown(view), 0, name); assert(mounted(view)!.srcdoc.includes('src="cid:'), name);
+    view.dispose(); idle();
+  }
+});
+
+test('SVG inline payloads stay inert even when the archive serves them', async () => {
+  const calls = network(), svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="x"/>');
+  const view = cidFrame(cidMarkup('declared@x', 'sniffed@x'), [cidAtt('declared@x', shaA), cidAtt('sniffed@x', shaB)]);
+  view.setActive(true); await waitUntil('two blob requests', () => calls.length === 2);
+  calls[0]!.answer(svg, 200, 'image/svg+xml'); calls[1]!.answer(svg, 200, 'image/png');
+  await waitUntil('svg loads rejected', () => used().loads === 0 && used().placements === 0);
+  assert.equal(shown(view), 0);
+  const doc = mounted(view)!.srcdoc;
+  assert(doc.includes('cid:declared@x') && doc.includes('cid:sniffed@x') && !doc.includes('<svg'));
+  view.dispose(); idle();
+});
+
+test('mixed inline and remote images toggle independently, and remote fetches carry only the image id', async () => {
+  const calls = network();
+  const view = cidFrame(cidMarkup('logo@x') + markup(1), [cidAtt('logo@x', shaA)], [{ id: 'img-1', original_url: 'https://cdn.example/secret.png?sig=SECRET' }]);
+  view.setActive(true); await waitUntil('cid blob request', () => calls.length === 1);
+  assert(new URL(calls[0]!.url, 'http://127.0.0.1:7000').pathname.startsWith('/api/ext/chat/mail/archive/blobs/'));
+  calls[0]!.answer(png(20, 10)); await waitUntil('cid placed', () => shown(view) === 1);
+  const cidData = datas(mounted(view)!.srcdoc)[0]!;
+  press(view, 'em-html-images'); await waitUntil('remote proxy request', () => calls.length === 2);
+  const remote = calls[1]!, parsed = new URL(remote.url, 'http://127.0.0.1:7000');
+  assert.equal(parsed.pathname, '/api/ext/chat/mail/archive/remote-images/img-1');
+  assert.deepEqual([...parsed.searchParams.entries()], [['plugin_id', 'p'], ['workspace_ext_id', 'w'], ['ext_msg_id', 'm1']]);
+  assert(!remote.url.includes('SECRET') && !remote.url.includes('cdn.example')); assert.equal(remote.init.body, undefined); assert.equal(remote.init.headers, undefined);
+  remote.answer(png(30, 10)); await waitUntil('remote placed', () => shown(view) === 2);
+  const remoteData = datas(mounted(view)!.srcdoc).find(d => d !== cidData)!;
+  press(view, 'em-html-images');
+  assert.equal(shown(view), 1); assert(mounted(view)!.srcdoc.includes(cidData) && !mounted(view)!.srcdoc.includes(remoteData));
+  assert.deepEqual(used(), { loads: 0, bytes: 24, pixels: 200, placements: 1 });
+  press(view, 'em-html-images'); await waitUntil('remote refetch', () => calls.length === 3);
+  assert.equal(calls.filter(c => c.url.startsWith('/api/ext/chat/mail/archive/blobs/')).length, 1);
+  assert(new URL(calls[2]!.url, 'http://127.0.0.1:7000').pathname.startsWith('/api/ext/chat/mail/archive/remote-images/'));
+  calls[2]!.answer(png(30, 10)); await waitUntil('remote placed again', () => shown(view) === 2);
+  view.dispose(); idle();
+});
+
+test('repeated inline placements and same-SHA aliases fetch once and each placement pays', async () => {
+  const calls = network(), view = cidFrame(cidMarkup('one@x', 'two@x', 'one@x'), [cidAtt('one@x', shaA), cidAtt('two@x', shaA)]);
+  view.setActive(true); await waitUntil('one blob request', () => calls.length === 1);
+  calls[0]!.answer(png(20, 10)); await waitUntil('all placements placed', () => shown(view) === 3);
+  assert.equal(calls.length, 1); assert.deepEqual(used(), { loads: 0, bytes: 72, pixels: 600, placements: 3 });
+  view.dispose(); idle();
+});
+
+test('repeated inline placements stop at the shared pixel ceiling', async () => {
+  const calls = network(), view = cidFrame(cidMarkup(...Array.from({ length: 10 }, () => 'logo@x')), [cidAtt('logo@x', shaA)]);
+  view.setActive(true); await waitUntil('one blob request', () => calls.length === 1);
+  calls[0]!.answer(png(4000, 2000)); await waitUntil('placements reach the ceiling', () => shown(view) === 4);
+  assert.equal(calls.length, 1); assert.deepEqual(used(), { loads: 0, bytes: 96, pixels: remoteImageLimits.totalPixels, placements: 4 });
+  view.dispose(); idle();
+});
+
+test('inline and remote images draw on the same document-wide pixel budget', async () => {
+  const calls = network(), a = cidFrame(cidMarkup('big@x'), [cidAtt('big@x', shaA)]);
+  a.setActive(true); await waitUntil('cid request', () => calls.length === 1);
+  calls[0]!.answer(png(4000, 4000)); await waitUntil('cid placed', () => shown(a) === 1);
+  const b = opened(blocked(2)); await waitUntil('remote requests', () => calls.length === 3);
+  calls[1]!.answer(png(4000, 4000)); await waitUntil('shared pixel ceiling', () => imageBudget.pixels === remoteImageLimits.totalPixels);
+  calls[2]!.answer(png(4000, 4000)); await settled(b);
+  assert.equal(state(b), 'partial'); assert.equal(shown(b), 1);
+  a.dispose(); b.dispose(); idle();
+});
+
+test('a stale inline decode neither fills nor charges the CID run that replaced it', async t => {
+  const calls = network(), decodes = holdDecodes(t), view = cidFrame(cidMarkup('logo@x'), [cidAtt('logo@x', shaA)]);
+  view.setActive(true); await waitUntil('cid request', () => calls.length === 1);
+  calls[0]!.answer(png(20, 10)); await waitUntil('cid decode held', () => decodes.length === 1);
+  view.setActive(false); view.setActive(true); await waitUntil('replacement cid request', () => calls.length === 2);
+  calls[1]!.answer(png(30, 10)); await waitUntil('replacement decode held', () => decodes.length === 2);
+  decodes[0]!.settle(); await waitUntil('stale cid decode releases', () => used().loads === 1);
+  assert.deepEqual(used(), { loads: 1, bytes: 24, pixels: 300, placements: 1 }); assert.equal(shown(view), 0);
+  decodes[1]!.settle(); await waitUntil('replacement cid placed', () => shown(view) === 1);
+  assert.deepEqual(used(), { loads: 0, bytes: 24, pixels: 300, placements: 1 });
+  view.dispose(); idle();
+});
+
+test('disposing during an inline load aborts it and a late decode places nothing', async t => {
+  const calls = network(), decodes = holdDecodes(t), view = cidFrame(cidMarkup('logo@x'), [cidAtt('logo@x', shaA)]);
+  view.setActive(true); await waitUntil('cid request', () => calls.length === 1);
+  calls[0]!.answer(png(20, 10)); await waitUntil('cid decode held', () => decodes.length === 1);
+  view.dispose(); assert.equal(node(view.host).children.length, 0);
+  decodes[0]!.settle(); await waitUntil('disposed cid load releases', () => used().loads === 0); idle();
+  view.setActive(true); assert.equal(calls.length, 1); assert.equal(node(view.host).children.length, 0);
 });
