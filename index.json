@@ -477,7 +477,14 @@
       "registered_at": "2026-12-22T21:58:59Z"
     },
     "261223-feat-companion-recovery-policy-relaxation-and-subreasons": {
-      "registered_at": "2026-12-23T03:00:35Z"
+      "registered_at": "2026-12-23T03:00:35Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-23T06:38:10Z"
+      }
     },
     "261223-feat-convo-wbupdate-continuation-polish": {
       "registered_at": "2026-12-23T03:41:03Z",
