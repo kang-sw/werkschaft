@@ -481,6 +481,9 @@
     },
     "261224-refactor-split-frontend-ts-wave1": {
       "registered_at": "2026-12-23T19:38:33Z"
+    },
+    "261224-refactor-split-wsagent-compaction": {
+      "registered_at": "2026-12-23T19:38:32Z"
     }
   }
 }
