@@ -2,6 +2,15 @@
 title: "1,000라인 초과·다중 책임 소스 파일 전수 조사 및 모듈 분리 리팩터링"
 sage-review-design: required
 sage-review-completeness: required
+related:
+  261218-refactor-split-dashboard-locks-view-asset: "Wave 1 serial assets slot 1 (dashboard-locks-view.js)"
+  261224-refactor-split-wsagent-compaction: "Wave 1 parallel lane 1 (wsagent Go)"
+  261224-refactor-split-wsdashboard-go-expiry-and-openrouter: "Wave 1 parallel lane 2 (wsdashboard Go)"
+  261224-refactor-split-jstestwait-and-wsext-supervisor: "Wave 1 parallel lane 3 (frontendcontract & wsext Go)"
+  261224-refactor-split-frontend-ts-wave1: "Wave 1 parallel lane 4 (frontend/src TS)"
+  261224-refactor-split-desktop-runtime-manager: "Wave 1 parallel lane 5a (desktop/electron CJS)"
+  261224-refactor-split-dev-and-headless-scripts: "Wave 1 parallel lane 5b (scripts)"
+  261224-refactor-split-wswhiteboard-view-css-and-popup-composer: "Wave 1 parallel lane 6 (wswhiteboard assets)"
 ---
 
 # Split Oversized Multi-Responsibility Source Files
@@ -10,52 +19,93 @@ sage-review-completeness: required
 
 During day-to-day feature delivery on `develop`, `ws/git.merge` repeatedly surfaced `size_hard_limit` / file-size advisories (e.g., `dashboard-board-anchor.js`, `runner_conv.go`, `support.go`). Per owner directive (2026-11-27 10:24 KST; recorded in clone note `ignore-file-size-advisories-20261127`), per-merge file-size advisories were deferred rather than split piecemeal during unrelated feature commits, and consolidated here (superseding the duplicate `261126-refactor-oversized-multi-responsibility-files` placeholder) for intentional, responsibility-driven modularization.
 
-An initial line-count baseline on `develop` (`cd4d87742`, 2026-11-27) identified 69 unique production files exceeding 1,000 lines. On 2026-11-29, the owner superseded line-count triage with a byte-size standard (`40 KiB` soft / `80 KiB` hard) ahead of switching `git_merge_size` to byte thresholds. Re-auditing `HEAD` under the byte-size standard yields **87 unique production files >= 40 KiB** (**21 HARD >= 80 KiB** and **66 SOFT 40.0–79.9 KiB**), excluding 3 identical `agents-plugin-wsflow/` mirrors (`register.ts`, `dashboard.ts`, `watcher.ts`), `scripts/test_dev.py` (test file), and vendored/generated/mockup assets. Notably, `wsagent/agy.go` is already split (`354L / 16.1 KiB`), and 14 lightweight Go/CSS files (`> 1000L` but `<= 36 KiB`, plus 20 files in `36–40 KiB`) fall cleanly below `40 KiB`.
+An initial line-count baseline on `develop` (`cd4d87742`, 2026-11-27) identified 69 unique production files exceeding 1,000 lines. On 2026-11-29, the owner superseded line-count triage with a byte-size standard (`40 KiB` soft / `80 KiB` hard). The byte-guard switch has since shipped (`agents-plugin-tool/internal/mcp/git_merge_size.go:15-68`, enforcing `40 KiB` soft / `80 KiB` hard with legacy `*_lines` keys deprecated and ignored).
+
+A fresh audit on `develop @ 1546c988ea59` (`git ls-tree -r -l HEAD`, threshold `> 35,840 B` = `35.0 KiB`) yields:
+
+- **247 Bucket A production files** (246 at `17626ebfe4c2` + `agents-plugin-tool/frontend/src/scenery/ground-meadow-terrain.ts` at `49,498 B` landed at `941dd2b29a0b`). Only **9 Bucket A files are `>= 80 KiB`** (12 `>= 80 KB`), down from 21 HARD in the 2026-11-29 baseline.
+- **382 Bucket B test/harness files** (deferred out of mechanical splitting; see `(6927)=a`).
+- **29 Bucket C generated/vendored/binary files** (excluded).
+- **937 Bucket D docs/mockups/JSON/golden files** (excluded).
 
 ## Decisions
 
-- `(1855)=f`: Run this refactoring (`261127`) first under the new byte-size standard, then switch `git_merge_size` to byte-based thresholds and deprecate legacy downstream line-count settings (planned for the next minor release).
-- `(1701)=b`: Confirmed byte thresholds: **`40 KiB (soft) / 80 KiB (hard)`** (87 unique production files on `HEAD`: **21 HARD >= 80 KiB**, **66 SOFT 40.0–79.9 KiB**; excluding 3 identical `agents-plugin-wsflow/` mirrors `register.ts`/`dashboard.ts`/`watcher.ts` and `scripts/test_dev.py`). Note `wsagent/agy.go` is already split (`354L / 16.1 KiB`) and 14 lightweight Go/CSS files (`> 1000L` but `<= 36 KiB`, plus 20 files in `36–40 KiB`) fall cleanly below `40 KiB`.
-- `(1699)=a`: Wave 1 targets all **21 unique HARD (`>= 80 KiB`)** files (+ Companion SOFT 8 in Art's domain sweep); Wave 2 targets remaining SOFT (`40–79.9 KiB`); a follow-up ticket implements the `git_merge_size` byte-guard switch (`T0` `*_bytes` keys + deprecate `*_lines` + `.gitattributes` unit migration `ws-size-guard-bytes` or `k` suffix).
-- `(1700)=a`: 3-lead parallel non-overlapping domain split:
-  - **Art Lead (Companion / VRM — 2 HARD + 8 SOFT = 10 files)**: HARD `dashboard-companion-vrm.js` (100.8K), `dashboard-settings-companion.js` (92.0K); SOFT `dashboard-companion-rig-studio.js` (78.5K), `dashboard-companion-stage.js` (71.3K), `companion_phone.go` (53.8K), `companion_soul.go` (47.1K), `dashboard-companion-vrm-colead.js` (44.6K), `companion_soul_prompt.go` (41.7K), `dashboard-companion-rig-studio-stage.js` (41.4K), `dashboard-companion-vrm-props.js` (40.8K).
-  - **Feature 1 Lead (Dashboard Tracker / Board / Rail / Settings — 7 HARD)**: `tracker.css` (152.4K), `dashboard-rail.css` (135.0K), `dashboard-board-anchor.js` (103.0K, `large`), `dashboard-board.js` (93.1K), `dashboard-settings.js` (87.1K), `tracker-window.js` (85.8K), `dashboard-leads.js` (83.8K).
-  - **Main Lead (Go Core / Holder / Hooks / Headless + Conversation / Cards / Lifecycle / Files — 12 HARD)**: `mcp/server_schemas.go` (95.8K), `wsagent/runner_conv.go` (94.5K, `large`), `mcp/server_dispatch.go` (80.6K), `hooks/claude-mod/register.ts` (91.0K + wsflow mirror, `large`), `wsholder/holder.py` (88.5K, `large`), `scripts/rail-headless.mjs` (103.5K), `scripts/board-headless/toolbar-overview.mjs` (99.4K), `cards.js` (167.9K, `large`), `dashboard-conversation.css` (131.9K), `dashboard-lifecycle.js` (103.3K, `large`), `dashboard-conversation.js` (95.2K, `large`), `files.js` (86.4K).
-- `(1702)=a`: 2-stage hybrid tier strategy (Stage 1 lead/`large` triage & boundary brief -> Stage 2 `medium` fanout for ~80% routine splits, `large` for high-coupling cores) and `.gitattributes` anti-abuse governance: workers never raise `.gitattributes` limits directly; verified single-responsibility override candidates are recorded in the table below and applied together in the follow-up byte-guard switch commit.
+### Historical Decisions (2026-11-27 to 2026-11-29)
+
+- `(1855)=f`: Run this refactoring (`261127`) first under the new byte-size standard, then switch `git_merge_size` to byte-based thresholds and deprecate legacy downstream line-count settings (the byte-guard switch has now shipped).
+- `(1701)=b`: Confirmed byte thresholds: **`40 KiB (soft) / 80 KiB (hard)`** (2026-11-29 baseline: 87 unique production files on `HEAD` — **21 HARD >= 80 KiB**, **66 SOFT 40.0–79.9 KiB**; excluding 3 mirrors `register.ts`/`dashboard.ts`/`watcher.ts` and `scripts/test_dev.py`). Note `wsagent/agy.go` was already split (`354L / 16.1 KiB`).
+- `(1699)=a`: Original 2-wave plan — Wave 1 targeting the 21 HARD (`>= 80 KiB`) files (+ Companion SOFT 8), Wave 2 targeting remaining SOFT (`40–79.9 KiB`), plus follow-up byte-guard switch (now shipped).
+- `(1700)=a`: Original 3-lead parallel non-overlapping domain split (Art Lead Companion/VRM, Feature 1 Lead Dashboard Tracker/Board/Rail/Settings, Main Lead Go Core/Holder/Hooks/Headless + Conversation/Cards/Lifecycle/Files). Superseded operationally for remaining inventory by `(6927)=a` and `(6928)=a`.
+- `(1702)=a`: 2-stage hybrid tier strategy (Stage 1 lead/`large` triage & boundary brief -> Stage 2 `medium` fanout for routine splits, `large` for high-coupling cores) and `.gitattributes` anti-abuse governance: workers never raise `.gitattributes` limits directly; verified single-responsibility override candidates are recorded in the table below.
+
+### Updated Decisions (2026-12-24)
+
+- **`(6927)=a` (Bucket A production-first 2-wave split):**
+  - **Wave 1** covers `>= 60 KiB` (`>= 61,440 B`) Bucket A production files.
+  - **Wave 2** expands sequentially to `35–60 KiB` Bucket A production files.
+  - **Bucket B tests (382 files)** are deferred out of mechanical splitting because `internal/wstestutil/testdata/testwait-baseline/*.tsv` (364 Go test files) and `internal/frontendcontract/testdata/jstestwait-baseline.tsv` (260 JS/TS test files) pin filenames/functions under `rule.unified-test-wait-criteria`; handle those alongside `261214-refactor-legacy-go-testwait-baseline-burndown` and `261214-refactor-legacy-playwright-js-and-browser-subprocess-burndown`.
+  - Rejected: all-Bucket-A single pass, including Bucket B simultaneously, and `>= 80 KB`-only pilot.
+- **`(6928)=a` (Umbrella tracker + parallel disjoint child tickets):**
+  - Keep `261127` as the refreshed `todo/` umbrella tracker.
+  - Promote `261218-refactor-split-dashboard-locks-view-asset` immediately as Wave 1 serial assets slot 1.
+  - Decompose remaining Wave 1 work into small 3–5 file disjoint parallel tickets per package/conflict axis, serializing `internal/wsdashboard/assets/` on the shared `pages.go` / `asset_source_test.go` axis.
+  - Rejected: single monolithic multi-phase ticket and 1-file-per-ticket granularity.
+- **Target output size & compatibility:** Target `<= 30 KiB` (`<= 30,720 B`) per resulting file (or `< 35 KiB` / `< 35,840 B` for `261218-refactor-split-dashboard-locks-view-asset` per `(5833)=a`). Every split is a **`T0 transparent` behavior-preserving mechanical split** (no wire, schema, store, API, DOM/CSS contract, or manifest changes).
+- **Explicit Wave 1 exclusions & deferrals:**
+  - Standalone single-file deploy exemption: `agents-plugin-wsflow/bin/ws-mcp-launcher.py` (`115,158 B`, `.gitattributes:27` `-ws-size-guard`).
+  - Single-file embedded & disabled legacy holder: `agents-plugin-tool/internal/wsholder/holder.py` (`90,627 B`, `.gitattributes:72` `ws-size-guard-bytes=120K`, pinned by `//go:embed`, `ScriptHash()`, `_file_sha256(__file__)`, `holder_qos_test.go`, `wsholdertest/host.go`, `wsholdergo/filter_parity_test.go`, and `tests/test_holder.py`; legacy production launch is disabled via `ErrLegacyLaunchDisabled`).
+  - Deferred non-mechanical struct decomposition: `agents-plugin-tool/internal/wsagent/runner_conv.go` (`61,471 B`; `type conv struct` alone is `47,069 B` with 332 `&conv{...}` literals across `internal/wsagent/`).
+  - Deferred external test-harness gap: `agents-plugin-wsflow/hooks/claude-mod/{dashboard.ts,watcher.ts}` (`77,727 B`, `71,749 B`; `*.test.ts` imports `claude-code/testing` with no repo CI runner).
+  - Warm-branch overlaps excluded until landed/rebased: `#320` (`avoid-usher-macaw`: `internal/wsagent/children.go`, `cmd/ws-mcp/proxy.go`, `internal/mcp/server_dispatch.go`) and Slot 2 pre-router (`woozy-voice-acre`: `internal/wsdashboard/assets/dashboard-composer-delivery.js`, `internal/wsagent/backend.go`, `internal/wsagent/ephemeral_pool.go`).
 
 ## Constraints
 
-- **Behavior-preserving refactors only:** Every split must preserve observable behavior, DOM/CSS class contracts, HTTP/MCP schemas, and on-disk formats (`T0 transparent` unless a separate ticket explicitly settles otherwise).
-- **Responsibility boundaries over mechanical line-slicing:** Split along cohesive domain boundaries (e.g., pure state/math vs DOM/HTTP wiring, parser vs store vs transport) rather than arbitrary byte or line counts.
-- **Anti-abuse governance:** Workers must never raise `.gitattributes` `ws-size-guard` limits directly during splits. If a file is genuinely single-responsibility and should not be split mechanically, record it in `## Single-Responsibility Byte-Guard Overrides (Deferred to Byte-Guard Switch)` for batched review and application in the follow-up byte-guard switch commit.
-- **Asset & mirror parity:**
-  - Any `agents-plugin/` file mirrored in `agents-plugin-wsflow/` (`ws-mcp-launcher.py`, `hooks/claude-mod/{register,dashboard,watcher}.ts`) must follow `ai-docs/manuals/wsflow-mirroring.md` and keep parity tests green.
-  - Any frontend JS/CSS split under `agents-plugin-tool/internal/wsdashboard/assets/` must preserve embedded asset loading order, `dashboard-style.md` tokens, and `performance.md` frontend update/file-touch budgets.
-  - Any shipped surface touched must obey `ai-docs/manuals/shipped-surface-boundary.md`.
-- **Verification:** Run Go tests on remote `w5090` (never local `go test` on Windows per AhnLab V3 rule) and local `node --test` / Playwright checks where applicable.
+- **Behavior-preserving refactors only (`T0 transparent`):** Every split must preserve observable behavior, DOM/CSS class contracts, HTTP/MCP schemas, exported signatures, JSON tags, and on-disk formats.
+- **Cohesive boundaries within byte targets:** Split along cohesive domain boundaries (pure helpers vs orchestration vs I/O/rendering) rather than arbitrary line counts, targeting `<= 30 KiB` per resulting file (`< 35 KiB` for `261218-refactor-split-dashboard-locks-view-asset`).
+- **Anti-abuse governance:** Workers must never raise `.gitattributes` `ws-size-guard` / `ws-size-guard-bytes` limits directly during splits. Single-responsibility exceptions are recorded in the override table below for batched owner review.
+- **Package & asset parity:**
+  - The sole distributed package is `agents-plugin-wsflow/`; any shipped surface touched must obey `ai-docs/manuals/shipped-surface-boundary.md` and `ai-docs/manuals/wsflow-mirroring.md`.
+  - Any frontend JS/CSS split under `agents-plugin-tool/internal/wsdashboard/assets/` must preserve embedded asset loading order in `pages.go` / `asset_source_test.go`, `ai-docs/manuals/dashboard-style.md` tokens, and `ai-docs/manuals/performance.md` budgets.
+- **Verification:** Run heavy Go `-race` / multi-package / frontend build / browser suites through `ws/exec.locked` per machine policy, and narrow targeted checks via `ws/exec.shell` / `ws/exec.run`.
+- **Applicable manuals (`AGENTS.md` `### Implementation Conventions`):**
+  - `ai-docs/manuals/shipped-surface-boundary.md`
+  - `ai-docs/manuals/release-compatibility.md`
+  - `ai-docs/manuals/performance.md`
+  - `ai-docs/manuals/testing.md`
+  - `ai-docs/manuals/wsflow-mirroring.md` (when touching `agents-plugin-wsflow/`)
+  - `ai-docs/manuals/dashboard-style.md`, `ai-docs/manuals/frontend-authoring.md`, `ai-docs/manuals/live-ui-workflow.md` (when touching dashboard/whiteboard assets or `frontend/`)
 
-## Single-Responsibility Byte-Guard Overrides (Deferred to Byte-Guard Switch)
+## Single-Responsibility Byte-Guard Overrides
 
-| File | Current KiB | Proposed Byte Limit | Single-Responsibility Rationale | Approved By |
+Current entries in `.gitattributes:72-74` (plus standalone deploy exemption at `.gitattributes:27`):
+
+| File | Current Size | `.gitattributes` Limit | Rationale / Status | Approved By |
 |---|---|---|---|---|
+| `agents-plugin-tool/internal/wsholder/holder.py` | `90,627 B` (`88.5 KiB`) | `ws-size-guard-bytes=120K` (`.gitattributes:72`) | Single-file `//go:embed` + hash-pinned legacy holder; legacy production launch disabled via `ErrLegacyLaunchDisabled` | `261127` override (active) |
+| `agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-vrm-colead.js` | `6,536 B` (`6.4 KiB`) | `ws-size-guard-bytes=52K` (`.gitattributes:73`) | **Stale override** (file has shrunk well below `40 KiB`); candidate for cleanup | `261127` override (stale) |
+| `agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-rig-studio-stage.js` | `39,823 B` (`38.9 KiB`) | `ws-size-guard-bytes=50K` (`.gitattributes:74`) | **Stale override** (file is now under `40 KiB`); candidate for cleanup | `261127` override (stale) |
+
+Note: `agents-plugin-wsflow/bin/ws-mcp-launcher.py` (`115,158 B`) carries `-ws-size-guard` at `.gitattributes:27` as a standalone single-file deploy exemption.
 
 ## Phases
 
-### Phase 1: Wave 1 — Split All 21 HARD (>= 80 KiB) Modules + Art Companion SOFT (8 Files)
+### Phase 1: Wave 1 Batch 1 — Disjoint `>= 60 KiB` Production Splits (8 Child Tickets)
 
-Execute the 3-lead parallel non-overlapping domain split using the 2-stage hybrid tier strategy (Stage 1 lead/`large` triage and boundary brief -> Stage 2 `medium` fanout for routine splits, `large` for high-coupling cores marked below):
+Execute the 8 linked child tickets in parallel across disjoint package/conflict axes (serializing `internal/wsdashboard/assets/` on `pages.go` / `asset_source_test.go`):
 
-1. **Art Lead (Companion / VRM — 2 HARD + 8 SOFT = 10 files):**
-   - HARD: `dashboard-companion-vrm.js` (100.8K), `dashboard-settings-companion.js` (92.0K).
-   - SOFT: `dashboard-companion-rig-studio.js` (78.5K), `dashboard-companion-stage.js` (71.3K), `companion_phone.go` (53.8K), `companion_soul.go` (47.1K), `dashboard-companion-vrm-colead.js` (44.6K), `companion_soul_prompt.go` (41.7K), `dashboard-companion-rig-studio-stage.js` (41.4K), `dashboard-companion-vrm-props.js` (40.8K).
-2. **Feature 1 Lead (Dashboard Tracker / Board / Rail / Settings — 7 HARD files):**
-   - `tracker.css` (152.4K), `dashboard-rail.css` (135.0K), `dashboard-board-anchor.js` (103.0K, `large`), `dashboard-board.js` (93.1K), `dashboard-settings.js` (87.1K), `tracker-window.js` (85.8K), `dashboard-leads.js` (83.8K).
-3. **Main Lead (Go Core / Holder / Hooks / Headless + Conversation / Cards / Lifecycle / Files — 12 HARD files):**
-   - `mcp/server_schemas.go` (95.8K), `wsagent/runner_conv.go` (94.5K, `large`), `mcp/server_dispatch.go` (80.6K), `hooks/claude-mod/register.ts` (91.0K + wsflow mirror, `large`), `wsholder/holder.py` (88.5K, `large`), `scripts/rail-headless.mjs` (103.5K), `scripts/board-headless/toolbar-overview.mjs` (99.4K), `cards.js` (167.9K, `large`), `dashboard-conversation.css` (131.9K), `dashboard-lifecycle.js` (103.3K, `large`), `dashboard-conversation.js` (95.2K, `large`), `files.js` (86.4K).
+1. `261218-refactor-split-dashboard-locks-view-asset` — Wave 1 serial assets slot 1 (`dashboard-locks-view.js`, `< 35 KiB` per `(5833)=a`).
+2. `261224-refactor-split-wsagent-compaction` — Wave 1 parallel lane 1 (`internal/wsagent/compaction.go`).
+3. `261224-refactor-split-wsdashboard-go-expiry-and-openrouter` — Wave 1 parallel lane 2 (`internal/wsdashboard/{session_archive_child_expiry,openrouter_probe}.go`).
+4. `261224-refactor-split-jstestwait-and-wsext-supervisor` — Wave 1 parallel lane 3 (`internal/frontendcontract/jstestwait.go`, `internal/wsext/supervisor.go`).
+5. `261224-refactor-split-frontend-ts-wave1` — Wave 1 parallel lane 4 (`agents-plugin-tool/frontend/src/` TS).
+6. `261224-refactor-split-desktop-runtime-manager` — Wave 1 parallel lane 5a (`desktop/electron` CJS).
+7. `261224-refactor-split-dev-and-headless-scripts` — Wave 1 parallel lane 5b (`scripts/`).
+8. `261224-refactor-split-wswhiteboard-view-css-and-popup-composer` — Wave 1 parallel lane 6 (`internal/wswhiteboard/assets/`).
 
-### Phase 2: Wave 2 — Split Remaining SOFT (40.0–79.9 KiB) Multi-Responsibility Modules
+### Phase 2: Wave 1 Batch 2 — Remaining `internal/wsdashboard/assets/` `>= 60 KiB` Files
 
-Audit and decompose the remaining ~58 unique production files in the `40.0–79.9 KiB` band (excluding Art's 8 Companion SOFT files completed in Phase 1 and the 3 `agents-plugin-wsflow/` mirrors updated in lockstep with their `agents-plugin/` sources):
-1. Apply the same 2-stage hybrid tier strategy across the 3 domain boundaries without overlapping edits.
-2. Record any verified single-responsibility files in `## Single-Responsibility Byte-Guard Overrides (Deferred to Byte-Guard Switch)` rather than slicing mechanically or modifying `.gitattributes` directly.
-3. After Wave 1 and Wave 2 settle, hand off to the dedicated follow-up `git_merge_size` byte-guard transition ticket (`T0` `*_bytes` keys, deprecation of legacy `*_lines` settings, `.gitattributes` unit migration to `ws-size-guard-bytes` or `k` suffix, and application of approved table overrides).
+After Wave 1 serial assets slot 1 (`261218-refactor-split-dashboard-locks-view-asset`) lands cleanly, decompose the remaining **23 `internal/wsdashboard/assets/` `>= 60 KiB` files** in serialized `pages.go` / `asset_source_test.go`-safe batches (each batch updating `pages.go`, `asset_source_test.go`, and direct source-loading tests cleanly without overlapping edits). Warm-branch overlap files (`dashboard-composer-delivery.js`, etc.) enter only after their active branches land or rebase.
+
+### Phase 3: Wave 2 — Remaining `35–60 KiB` Bucket A Production Files
+
+Expand sequentially across the remaining `35–60 KiB` Bucket A production files (excluding Bucket B test files, which burn down alongside `261214-refactor-legacy-go-testwait-baseline-burndown` and `261214-refactor-legacy-playwright-js-and-browser-subprocess-burndown`). Clean up the stale `.gitattributes:73-74` overrides (`dashboard-companion-vrm-colead.js`, `dashboard-companion-rig-studio-stage.js`) in a follow-up pass once verified. Revisit deferred exclusions (`runner_conv.go`, `hooks/claude-mod/{dashboard,watcher}.ts`) only when dedicated structural/harness tickets are created.
