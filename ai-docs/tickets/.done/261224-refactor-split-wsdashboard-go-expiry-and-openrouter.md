@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1b0ea05968cc946e
 sage-review-completeness-reviewed: 1b0ea05968cc946e
+completed: 2026-12-24
 ---
 
 # Split `wsdashboard` Oversized Go Files (`session_archive_child_expiry.go`, `openrouter_probe.go`) `<= 30 KiB`
@@ -83,3 +84,20 @@ Verification:
 3. `(cd agents-plugin-tool && go test -race -count=1 ./internal/wsdashboard -run 'ChildExpiry|ArchiveExpiry|RetiredLead|SessionGC|OpenRouter')`
 4. `(cd agents-plugin-tool && go test -short -count=1 ./internal/wsdashboard)` (run via `ws/exec.locked`)
 5. Confirm `wc -c <= 30,720 B` on all 8 files.
+
+### Result (e5846db7) - 2026-12-24
+
+- **Landed commits (`532b9759..e5846db7` on `impl/develop/glare-decal-boxy`):**
+  - `393021b7`: Split `agents-plugin-tool/internal/wsdashboard/session_archive_child_expiry.go` verbatim into 4 same-package files: `session_archive_child_expiry.go` (`14,420 B`), `session_archive_child_expiry_proof.go` (`21,790 B`), `session_archive_child_expiry_run.go` (`10,977 B`), and `session_archive_child_expiry_retry.go` (`25,984 B`), removing only the unused `wslive` import from the base file.
+  - `73ddf20c`: Split `agents-plugin-tool/internal/wsdashboard/openrouter_probe.go` verbatim into 4 same-package files: `openrouter_probe.go` (`22,315 B`), `openrouter_probe_schedule.go` (`15,905 B`), `openrouter_probe_exec.go` (`13,901 B`), and `openrouter_probe_discovery.go` (`18,271 B`), preserving leading declaration comments at the schedule and discovery cuts per `(6932)` and removing only the unused `strings` import from the base file.
+  - `e5846db7`: Updated the two drifted child-expiry file lists in `ai-docs/manuals/ws-mcp.md:360-361,548-550` to enumerate all four `session_archive_child_expiry*.go` files. (Note: `e5846db7`'s commit AI Context inadvertently listed `rotateExpiryPartial` as moved; its definition remains unchanged in `session_archive_expiry.go:381`, with only its call sites moving to `_run.go`/`_retry.go`.)
+- **Verification (all passed on `e5846db7`):**
+  - `(cd agents-plugin-tool && go vet ./internal/wsdashboard)`: pass (exit 0)
+  - `gofmt -l` across all 8 split files: clean (0 files)
+  - `wc -c` across all 8 split files: all `<= 30,720 B` (max `25,984 B`)
+  - Verbatim body equivalence vs base `532b9759`: exact match on both source files
+  - `(cd agents-plugin-tool && go test -count=1 ./internal/wsdashboard -run 'ChildExpiry|ArchiveExpiry|RetiredLead|SessionGC|OpenRouter')`: pass (`16.166s`, exit 0)
+  - `(cd agents-plugin-tool && go test -race -count=1 ./internal/wsdashboard -run 'ChildExpiry|ArchiveExpiry|RetiredLead|SessionGC|OpenRouter')`: pass (`128.851s`, exit 0)
+  - `(cd agents-plugin-tool && go test -short -count=1 ./internal/wsdashboard)` (via `ws/exec.locked`): pass (`252.606s`, exit 0)
+- **Review:** Lead-selected `full` (4-lens `:large` read-only) review over `532b9759..e5846db7` cleared with zero Critical/Important findings (`code-review-correctness`, `code-review-fit`, `code-review-test`, `code-review-performance`; only Minor note on `e5846db7` commit message wording above; zero `escalation:` signals).
+- **Decisions:** Pure `T0 transparent` mechanical split; zero edits to `pages.go`, `asset_source_test.go`, `assets/`, `.gitattributes`, or warm-branch overlap files.

@@ -357,7 +357,9 @@ and key expiry does not delete active board databases.
   Retention cleanup runs asynchronously inside `cacheGCLoop`
   (`internal/wsdashboard/cache_gc.go`, `session_gc.go`, `session_child_gc.go`,
   `session_child_policy.go`, `session_child_reap.go`, `session_archive_expiry.go`,
-  `session_archive_child_expiry.go`, `agent_sessions.go`, `meta_routes.go`,
+  `session_archive_child_expiry.go`, `session_archive_child_expiry_proof.go`,
+  `session_archive_child_expiry_run.go`, `session_archive_child_expiry_retry.go`,
+  `agent_sessions.go`, `meta_routes.go`,
   `session_archive_recovery.go`, `session_archive_hot.go`,
   `internal/mcp/session_db_gc.go`, `session_gc.go`, `session_gc_side.go`,
   `internal/wsdostate/session_gc.go`, `session_gc_stat_other.go`,
@@ -543,7 +545,9 @@ and key expiry does not delete active board databases.
     non-lead agent (`f.Session.Agent`) without index uncertainty, support
     ownership, companion role, or Pi-history retention.
     For gradual archive expiry (`session_archive_expiry.go`,
-    `session_archive_child_expiry.go`), `expireCandidate` routes
+    `session_archive_child_expiry.go`, `session_archive_child_expiry_proof.go`,
+    `session_archive_child_expiry_run.go`,
+    `session_archive_child_expiry_retry.go`), `expireCandidate` routes
     `closed_subagent` seeds and non-lead child records through
     `childExpiryGroup` (climbing non-lead ancestors up to a closed lead or
     stopping below an open lead, then expanding `ArchiveRelatedIDs`) and
