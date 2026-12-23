@@ -587,6 +587,7 @@
   "js.router.prompt": "[{0}] “{1}” — {2} → Follow up on this by",
   "js.router.draft": "Finish editing the current command or wait for your draft to load.",
   "js.router.failure_toast": "Pre-router failed. Check Tier routing settings.",
+  "js.router.runtime_failure_toast": "Pre-router failed.",
   "js.router.open_tier_routing": "Tier routing",
   "js.cron.badge": "{0} scheduled jobs",
   "js.cron.title": "Scheduled jobs",

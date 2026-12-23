@@ -311,11 +311,27 @@ function card(id: string, status: "running" | "done" | "failed" | "interrupted",
   };
 }
 
-test("validSnapshot accepts absent and valid bounded runtime_failure and rejects malformed shapes", () => {
+test("validSnapshot accepts absent, legacy, and valid bounded runtime_failure sub_reason and rejects malformed shapes", () => {
   assert.equal(validSnapshot({ generation: "g1", revision: 0, cards: [] }), true);
   assert.equal(validSnapshot({
     generation: "g1", revision: 1, cards: [],
     runtime_failure: { id: "rf-1", reason: "classifier_execute_failed" },
+  }), true);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "rf-1", reason: "explore_spec_failed", sub_reason: undefined },
+  }), true);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "rf-1", reason: "explore_spec_failed", sub_reason: "tier_resolution" },
+  }), true);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "rf-1", reason: "board_spec_failed", sub_reason: "parent_permission_ceiling" },
+  }), true);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "a".repeat(256), reason: "r".repeat(128), sub_reason: "s".repeat(128) },
   }), true);
   assert.equal(validSnapshot({ generation: "g1", revision: 1, cards: [], runtime_failure: null }), false);
   assert.equal(validSnapshot({ generation: "g1", revision: 1, cards: [], runtime_failure: [] }), false);
@@ -329,6 +345,188 @@ test("validSnapshot accepts absent and valid bounded runtime_failure and rejects
     generation: "g1", revision: 1, cards: [],
     runtime_failure: { id: "x", reason: "r".repeat(129) },
   }), false);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "x", reason: "explore_spec_failed", sub_reason: "" },
+  }), false);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "x", reason: "explore_spec_failed", sub_reason: "s".repeat(129) },
+  }), false);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "x", reason: "explore_spec_failed", sub_reason: null },
+  }), false);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "x", reason: "explore_spec_failed", sub_reason: 42 },
+  }), false);
+  assert.equal(validSnapshot({
+    generation: "g1", revision: 1, cards: [],
+    runtime_failure: { id: "x", reason: "explore_spec_failed", sub_reason: ["tier_resolution"] },
+  }), false);
+});
+
+test("router-stack classifies tier-attributable vs non-tier/absent/card-only failures, partial-target markers, and seen-marker isolation", async () => {
+  let nextResponse: () => Promise<Response> = async () => Response.json({ generation: "g1", revision: 0, cards: [] });
+  const h = setupRouterHarness(async () => nextResponse());
+  try {
+    let rev = 1;
+    const publish = async (snap: Record<string, unknown>) => {
+      nextResponse = async () => Response.json(snap);
+      h.ctl.wake("rev-" + rev);
+      await h.flush();
+      rev++;
+    };
+
+    // Baseline cleanly with no failures.
+    await publish({ generation: "g1", revision: 1, cards: [] });
+    assert.equal(h.warns.length, 0);
+
+    // 1. Actionable Tier routing matrix: classifier acquire/execute and tier_resolution ONLY for explore/board spec.
+    const tierCases: Array<{ id: string; reason: string; sub_reason?: string; order: "action-first" | "click-first" }> = [
+      { id: "tier-acq", reason: "classifier_acquire_failed", order: "action-first" },
+      { id: "tier-exec", reason: "classifier_execute_failed", order: "click-first" },
+      { id: "tier-acq-sub", reason: "classifier_acquire_failed", sub_reason: "backend_unavailable", order: "action-first" },
+      { id: "tier-explore", reason: "explore_spec_failed", sub_reason: "tier_resolution", order: "action-first" },
+      { id: "tier-board", reason: "board_spec_failed", sub_reason: "tier_resolution", order: "click-first" },
+    ];
+    for (const tc of tierCases) {
+      const beforeWarns: number = h.warns.length;
+      const beforeOpens: number = h.openedSettings.length;
+      const marker = tc.sub_reason ? { id: tc.id, reason: tc.reason, sub_reason: tc.sub_reason } : { id: tc.id, reason: tc.reason };
+      await publish({ generation: "g1", revision: rev, cards: [], runtime_failure: marker });
+      assert.equal(h.warns.length, beforeWarns + 1, tc.id);
+      const w = h.warns.at(-1)!;
+      assert.equal(w.message, "js.router.failure_toast", tc.id);
+      assert.equal(w.options?.actions?.length, 1, tc.id);
+      assert.equal(w.options?.actions?.[0]?.label, "js.router.open_tier_routing", tc.id);
+      assert.equal(typeof w.options?.onClick, "function", tc.id);
+
+      // Clicking both action and bubbled onClick opens Tier routing only once per toast.
+      if (tc.order === "action-first") {
+        w.options!.actions![0]!.run();
+        w.options!.onClick!();
+      } else {
+        w.options!.onClick!();
+        w.options!.actions![0]!.run();
+      }
+      assert.equal(h.openedSettings.length, beforeOpens + 1, tc.id + " click-once");
+      assert.equal(h.openedSettings.at(-1), "/settings?section=tier_routing", tc.id + " href");
+
+      // Same-marker dedup across subsequent revision.
+      await publish({ generation: "g1", revision: rev, cards: [], runtime_failure: marker });
+      assert.equal(h.warns.length, beforeWarns + 1, tc.id + " same-marker dedup");
+    }
+
+    // 2. Non-tier / absent sub_reason / non-spec with tier_resolution -> general failure toast without action or onClick.
+    const nonTierCases: Array<{ id: string; reason: string; sub_reason?: string }> = [
+      { id: "nt-exp-legacy", reason: "explore_spec_failed" },
+      { id: "nt-brd-legacy", reason: "board_spec_failed" },
+      { id: "nt-exp-ceil", reason: "explore_spec_failed", sub_reason: "parent_permission_ceiling" },
+      { id: "nt-exp-silent", reason: "explore_spec_failed", sub_reason: "silent_launch_unsupported" },
+      { id: "nt-exp-worker", reason: "explore_spec_failed", sub_reason: "worker_unavailable" },
+      { id: "nt-exp-backend", reason: "explore_spec_failed", sub_reason: "backend_unavailable" },
+      { id: "nt-exp-cross", reason: "explore_spec_failed", sub_reason: "cross_harness_refused" },
+      { id: "nt-brd-ceil", reason: "board_spec_failed", sub_reason: "parent_permission_ceiling" },
+      { id: "nt-brd-cross", reason: "board_spec_failed", sub_reason: "cross_harness_refused" },
+      { id: "nt-admit-plain", reason: "board_admission_failed" },
+      { id: "nt-reserve-plain", reason: "board_reserve_failed" },
+      { id: "nt-admit-tr", reason: "board_admission_failed", sub_reason: "tier_resolution" },
+      { id: "nt-reserve-tr", reason: "board_reserve_failed", sub_reason: "tier_resolution" },
+      { id: "nt-unknown-tr", reason: "unknown_future_reason", sub_reason: "tier_resolution" },
+    ];
+    for (const tc of nonTierCases) {
+      const beforeWarns: number = h.warns.length;
+      const marker = tc.sub_reason ? { id: tc.id, reason: tc.reason, sub_reason: tc.sub_reason } : { id: tc.id, reason: tc.reason };
+      await publish({ generation: "g1", revision: rev, cards: [], runtime_failure: marker });
+      assert.equal(h.warns.length, beforeWarns + 1, tc.id);
+      const w = h.warns.at(-1)!;
+      assert.equal(w.message, "js.router.runtime_failure_toast", tc.id);
+      assert.equal(w.options, undefined, tc.id + " must have no action or onClick");
+
+      // Same-marker dedup across subsequent revision.
+      await publish({ generation: "g1", revision: rev, cards: [], runtime_failure: marker });
+      assert.equal(h.warns.length, beforeWarns + 1, tc.id + " same-marker dedup");
+    }
+
+    // 3. Card-only failures (no runtime_failure marker) emit general toast with no action/onClick.
+    const cards: Array<Record<string, unknown>> = [card("card-only-run", "running")];
+    const warnsBeforeCardOnly = h.warns.length;
+    await publish({ generation: "g1", revision: rev, cards: [...cards] });
+    assert.equal(h.warns.length, warnsBeforeCardOnly);
+
+    cards[0] = card("card-only-run", "failed", { answer: "launch error" });
+    await publish({ generation: "g1", revision: rev, cards: [...cards] });
+    assert.equal(h.warns.length, warnsBeforeCardOnly + 1);
+    assert.equal(h.warns.at(-1)!.message, "js.router.runtime_failure_toast");
+    assert.equal(h.warns.at(-1)!.options, undefined);
+
+    cards.push(card("card-only-first-seen", "failed", { answer: "immediate failure" }));
+    await publish({ generation: "g1", revision: rev, cards: [...cards] });
+    assert.equal(h.warns.length, warnsBeforeCardOnly + 2);
+    assert.equal(h.warns.at(-1)!.message, "js.router.runtime_failure_toast");
+    assert.equal(h.warns.at(-1)!.options, undefined);
+
+    // 4. Previously seen tier marker cannot misclassify a subsequent failed card.
+    const seenTierMarker = { id: "seen-tier-marker", reason: "explore_spec_failed", sub_reason: "tier_resolution" };
+    await publish({ generation: "g1", revision: rev, cards: [...cards], runtime_failure: seenTierMarker });
+    assert.equal(h.warns.length, warnsBeforeCardOnly + 3);
+    assert.equal(h.warns.at(-1)!.message, "js.router.failure_toast");
+    assert.equal(h.warns.at(-1)!.options?.actions?.[0]?.label, "js.router.open_tier_routing");
+
+    cards.push(card("card-after-seen-tier", "failed", { answer: "unrelated card fail" }));
+    await publish({ generation: "g1", revision: rev, cards: [...cards], runtime_failure: seenTierMarker });
+    assert.equal(h.warns.length, warnsBeforeCardOnly + 4);
+    assert.equal(h.warns.at(-1)!.message, "js.router.runtime_failure_toast");
+    assert.equal(h.warns.at(-1)!.options, undefined);
+
+    // 5. Partial-target marker with a surviving target card (both non-tier and tier variants), plus same-marker dedup on settlement.
+    const survivingBoardNonTier = card("survive-board-1", "running", {
+      route: "sidecar-direct",
+      agent: "whiteboard-executor",
+    });
+    cards.push(survivingBoardNonTier);
+    const partialNonTierMarker = { id: "partial-nt", reason: "explore_spec_failed", sub_reason: "parent_permission_ceiling" };
+    const warnsBeforePartial = h.warns.length;
+    await publish({ generation: "g1", revision: rev, cards: [...cards], runtime_failure: partialNonTierMarker });
+    assert.equal(h.warns.length, warnsBeforePartial + 1);
+    assert.equal(h.warns.at(-1)!.message, "js.router.runtime_failure_toast");
+    assert.equal(h.warns.at(-1)!.options, undefined);
+
+    cards[cards.length - 1] = card("survive-board-1", "done", {
+      route: "sidecar-direct",
+      agent: "whiteboard-executor",
+      answer: "board succeeded",
+    });
+    await publish({ generation: "g1", revision: rev, cards: [...cards], runtime_failure: partialNonTierMarker });
+    assert.equal(h.warns.length, warnsBeforePartial + 1, "same partial non-tier marker dedups as surviving target settles");
+
+    const survivingBoardTier = card("survive-board-2", "running", {
+      route: "sidecar-direct",
+      agent: "whiteboard-executor",
+    });
+    cards.push(survivingBoardTier);
+    const partialTierMarker = { id: "partial-tier", reason: "explore_spec_failed", sub_reason: "tier_resolution" };
+    const opensBeforePartialTier = h.openedSettings.length;
+    await publish({ generation: "g1", revision: rev, cards: [...cards], runtime_failure: partialTierMarker });
+    assert.equal(h.warns.length, warnsBeforePartial + 2);
+    assert.equal(h.warns.at(-1)!.message, "js.router.failure_toast");
+    assert.equal(h.warns.at(-1)!.options?.actions?.[0]?.label, "js.router.open_tier_routing");
+    h.warns.at(-1)!.options!.actions![0]!.run();
+    h.warns.at(-1)!.options!.onClick!();
+    assert.equal(h.openedSettings.length, opensBeforePartialTier + 1);
+
+    cards[cards.length - 1] = card("survive-board-2", "done", {
+      route: "sidecar-direct",
+      agent: "whiteboard-executor",
+      answer: "board succeeded too",
+    });
+    await publish({ generation: "g1", revision: rev, cards: [...cards], runtime_failure: partialTierMarker });
+    assert.equal(h.warns.length, warnsBeforePartial + 2, "same partial tier marker dedups as surviving target settles");
+  } finally {
+    h.cleanup();
+  }
 });
 
 test("router-stack baselines silently on mount, generation change, and same-gen reconnect; dedups card and marker failures", async () => {
@@ -350,7 +548,7 @@ test("router-stack baselines silently on mount, generation change, and same-gen 
     assert.equal(reads, 1);
     assert.equal(h.warns.length, 0);
 
-    // Card running -> failed after baseline emits one actionable toast, deduped on refresh.
+    // Card running -> failed after baseline with a stale marker emits one plain general toast, deduped on refresh.
     nextResponse = async () => Response.json({
       generation: "g1", revision: 2,
       cards: [card("c0", "failed"), card("c1", "running")],
@@ -368,13 +566,8 @@ test("router-stack baselines silently on mount, generation change, and same-gen 
     h.ctl.wake("rev-3");
     await h.flush();
     assert.equal(h.warns.length, 1);
-    assert.equal(h.warns[0]!.message, "js.router.failure_toast");
-    assert.equal(h.warns[0]!.options?.actions?.[0]?.label, "js.router.open_tier_routing");
-
-    // Clicking both action and bubbled onClick opens Tier routing only once.
-    h.warns[0]!.options?.actions?.[0]?.run();
-    h.warns[0]!.options?.onClick?.();
-    assert.deepEqual(h.openedSettings, ["/settings?section=tier_routing"]);
+    assert.equal(h.warns[0]!.message, "js.router.runtime_failure_toast");
+    assert.equal(h.warns[0]!.options, undefined);
 
     // Failed-first-seen card after baseline toasts once and dedups on dismiss/refresh.
     nextResponse = async () => Response.json({
@@ -395,20 +588,27 @@ test("router-stack baselines silently on mount, generation change, and same-gen 
     await h.flush();
     assert.equal(h.warns.length, 2);
 
-    // New runtime_failure marker toasts once; unchanged marker stays silent.
+    // New tier runtime_failure marker emits one actionable toast with click-once navigation; unchanged marker stays silent.
     nextResponse = async () => Response.json({
       generation: "g1", revision: 6,
       cards: [card("c0", "failed"), card("c1", "failed"), card("c2", "failed", { dismissed: true })],
-      runtime_failure: { id: "rf1", reason: "explore_spec_failed" },
+      runtime_failure: { id: "rf1", reason: "explore_spec_failed", sub_reason: "tier_resolution" },
     });
     h.ctl.wake("rev-6");
     await h.flush();
     assert.equal(h.warns.length, 3);
+    assert.equal(h.warns[2]!.message, "js.router.failure_toast");
+    assert.equal(h.warns[2]!.options?.actions?.[0]?.label, "js.router.open_tier_routing");
+
+    // Clicking both action and bubbled onClick opens Tier routing only once.
+    h.warns[2]!.options?.actions?.[0]?.run();
+    h.warns[2]!.options?.onClick?.();
+    assert.deepEqual(h.openedSettings, ["/settings?section=tier_routing"]);
 
     nextResponse = async () => Response.json({
       generation: "g1", revision: 7,
       cards: [card("c0", "failed"), card("c1", "failed"), card("c2", "failed", { dismissed: true }), card("c3", "done")],
-      runtime_failure: { id: "rf1", reason: "explore_spec_failed" },
+      runtime_failure: { id: "rf1", reason: "explore_spec_failed", sub_reason: "tier_resolution" },
     });
     h.ctl.wake("rev-7");
     await h.flush();
@@ -429,6 +629,8 @@ test("router-stack baselines silently on mount, generation change, and same-gen 
     h.ctl.wake("rev-8");
     await h.flush();
     assert.equal(h.warns.length, 4);
+    assert.equal(h.warns[3]!.message, "js.router.runtime_failure_toast");
+    assert.equal(h.warns[3]!.options, undefined);
 
     // Stream reconnect with CHANGED rev in the SAME generation baselines silently.
     h.ctl.reconnect();
@@ -450,6 +652,8 @@ test("router-stack baselines silently on mount, generation change, and same-gen 
     h.ctl.wake("rev-10");
     await h.flush();
     assert.equal(h.warns.length, 5);
+    assert.equal(h.warns[4]!.message, "js.router.runtime_failure_toast");
+    assert.equal(h.warns[4]!.options, undefined);
 
     // Generation change baselines silently.
     nextResponse = async () => Response.json({
@@ -488,13 +692,13 @@ test("router-stack dedups transport status failures across error windows and rec
     return fn(url, init);
   });
   try {
-    // 1. Transport failure -> 1 actionable warning toast.
+    // 1. Transport failure -> 1 plain warning toast without Tier routing action.
     queue.push(async () => new Response(null, { status: 500 }));
     h.ctl.wake("r1");
     await h.flush();
     assert.equal(h.warns.length, 1);
     assert.equal(h.warns[0]!.message, "js.router.error");
-    assert.equal(h.warns[0]!.options?.actions?.[0]?.label, "js.router.open_tier_routing");
+    assert.equal(h.warns[0]!.options, undefined);
 
     // 2. Repeated status failure in same error window -> no duplicate toast.
     queue.push(async () => new Response(null, { status: 503 }));
@@ -540,11 +744,13 @@ test("router-stack dedups transport status failures across error windows and rec
     await h.flush();
     assert.equal(h.warns.length, 1);
 
-    // 6. New transport failure after recovery opens a fresh error window and toasts once.
+    // 6. New transport failure after recovery opens a fresh error window and toasts once without action.
     queue.push(async () => new Response(null, { status: 500 }));
     h.ctl.wake("r6");
     await h.flush();
     assert.equal(h.warns.length, 2);
+    assert.equal(h.warns[1]!.message, "js.router.error");
+    assert.equal(h.warns[1]!.options, undefined);
   } finally {
     h.cleanup();
   }

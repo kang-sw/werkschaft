@@ -66,7 +66,10 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 			modes:     map[PermissionLevel]string{PermissionReadOnly: "read-only", PermissionWorkdirWrite: "workspace-write", PermissionFull: "danger-full-access"},
 			legacy:    map[string]PermissionLevel{"read-only": PermissionReadOnly, "workspace-write": PermissionWorkdirWrite, "danger-full-access": PermissionFull}},
 		{backend: BackendAgy, terminal: true, admitter: true,
-			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, TurnActivity: true, InternalTurns: true, WorkerLog: true, SingleHardCompactionSteer: true, EphemeralIsolatedStateDir: true, DefaultSlotUsesKeychain: true}},
+			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, TurnActivity: true, InternalTurns: true, WorkerLog: true, SingleHardCompactionSteer: true, EphemeralIsolatedStateDir: true, DefaultSlotUsesKeychain: true},
+			// No NativeModes/LegacyModes (AGY enforces at prompt time), so every
+			// unmapped mode derives LegacyDefault workdir-write (ticket 261223).
+			fallback: PermissionWorkdirWrite},
 		{backend: BackendWerk,
 			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, RestoreUsage: true, WebFetchTool: true, WebResearchTool: true, ReadOnlyNoExec: true, DaemonOnlyTools: true, LeadCompactionWSOnly: true, WorkerCompactionWSOnly: true, EphemeralNoScratchCwd: true, SourceEventTokenUsage: true, ResumeReappliesInstructions: true},
 			modes:     map[PermissionLevel]string{PermissionReadOnly: "read-only", PermissionWorkdirWrite: "workspace-write", PermissionFull: "full-access"},

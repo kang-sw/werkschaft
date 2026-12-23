@@ -587,6 +587,7 @@
   "js.router.prompt": "[参考: {0}] “{1}” — {2} → 请据此",
   "js.router.draft": "请完成当前命令的编辑或等待草稿加载。",
   "js.router.failure_toast": "预路由器失败。请检查层级路由设置。",
+  "js.router.runtime_failure_toast": "预路由器失败。",
   "js.router.open_tier_routing": "层级路由",
   "js.cron.badge": "{0} 个定时任务",
   "js.cron.title": "定时任务",

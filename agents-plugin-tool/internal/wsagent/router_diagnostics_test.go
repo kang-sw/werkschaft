@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -56,6 +57,25 @@ func TestRouterPreExecuteRingWrapCountsAndFilter(t *testing.T) {
 	}
 	if none := r.RouterPreExecute("session-unknown"); none == nil || len(none.Recent) != 0 || len(none.Counts) != len(all.Counts) {
 		t.Fatalf("unknown session = %+v", none)
+	}
+
+	// Sub-reason projection whitelist: a closed-enum code survives the ring
+	// and its detached copy, while free-form/private text is omitted.
+	u.recordSkipSub(1000, "session-a", routerStageExplore, routerSkipExploreSpecFailed, "raw backend secret")
+	u.recordSkipSub(1001, "session-a", routerStageExplore, routerSkipExploreSpecFailed, routerSubTierResolution)
+	subbed := r.RouterPreExecute("session-a")
+	if len(subbed.Recent) < 2 || subbed.Recent[0].SubReason != routerSubTierResolution || subbed.Recent[1].SubReason != "" {
+		t.Fatalf("sub-reason rows = %+v, want newest tier_resolution then an omitted bogus", subbed.Recent[:2])
+	}
+	if got := subbed.Counts[routerSkipExploreSpecFailed]; got != 2 {
+		t.Fatalf("explore_spec_failed count = %d, want both sub-reason rows counted", got)
+	}
+	subbed.Recent[0].SubReason = "mutated-secret"
+	if again := r.RouterPreExecute("session-a"); again.Recent[0].SubReason != routerSubTierResolution {
+		t.Fatalf("ring aliases its detached copy: %+v", again.Recent[0])
+	}
+	if raw, err := json.Marshal(subbed.Recent[1]); err != nil || strings.Contains(string(raw), "sub_reason") || strings.Contains(string(raw), "secret") {
+		t.Fatalf("bogus sub-reason JSON = %s err=%v", raw, err)
 	}
 }
 
@@ -179,6 +199,31 @@ func TestRouterHistoryRuntimeFailureMarker(t *testing.T) {
 	if got := r.RouterHistory(c.rec.ReplyID); got.Revision != latest.Revision || got.RuntimeFailure.ID != latest.RuntimeFailure.ID {
 		t.Fatalf("stale generation changed marker: %+v", got)
 	}
+	// The marker projection is detached and whitelist-sanitized: mutating a
+	// returned copy never rewrites the stored marker, a bogus sub-reason is
+	// omitted, and a closed-enum sub-reason survives recording.
+	latest.RuntimeFailure.SubReason = "mutated-secret"
+	if got := r.RouterHistory(c.rec.ReplyID); got.RuntimeFailure.SubReason != "" {
+		t.Fatalf("marker aliases its detached copy: %+v", got.RuntimeFailure)
+	}
+	rev := r.RouterHistory(c.rec.ReplyID).Revision
+	if !u.recordRuntimeFailureSub(c, gen, routerSkipClassifierExecute, "raw backend secret") {
+		t.Fatal("bogus sub-reason failure refused")
+	}
+	if got := r.RouterHistory(c.rec.ReplyID); got.RuntimeFailure.SubReason != "" || got.Revision != rev+1 {
+		t.Fatalf("bogus sub-reason marker = %+v rev %d, want omitted at rev %d", got.RuntimeFailure, got.Revision, rev+1)
+	}
+	if !u.recordRuntimeFailureSub(c, gen, routerSkipBoardSpecFailed, routerSubTierResolution) {
+		t.Fatal("closed-enum sub-reason failure refused")
+	}
+	valid := r.RouterHistory(c.rec.ReplyID)
+	if valid.RuntimeFailure.Reason != routerSkipBoardSpecFailed || valid.RuntimeFailure.SubReason != routerSubTierResolution ||
+		valid.Revision != rev+2 || len(notified) != 4 {
+		t.Fatalf("closed-enum marker = %+v rev=%d notified=%v", valid.RuntimeFailure, valid.Revision, notified)
+	}
+	if raw, err := json.Marshal(valid.RuntimeFailure); err != nil || !strings.Contains(string(raw), `"sub_reason":"tier_resolution"`) || strings.Contains(string(raw), "secret") {
+		t.Fatalf("closed-enum marker JSON = %s err=%v", raw, err)
+	}
 	c.rec.OpenGen++
 	fresh := r.RouterHistory(c.rec.ReplyID)
 	if fresh.RuntimeFailure != nil || fresh.Generation == latest.Generation {
@@ -239,6 +284,29 @@ func TestRouterRuntimeFailureClassifierGates(t *testing.T) {
 			sum := f.runner.RouterPreExecute(f.c.id)
 			if sum == nil || sum.Counts[tc.wantCount] != 1 {
 				t.Fatalf("counts = %+v, want %s once", sum, tc.wantCount)
+			}
+			// Classifier acquire/execute failures and every ordinary skip
+			// carry no sub-reason: neither projection may invent one or
+			// leak the pool's private error text.
+			if tc.wantReason != "" && snap.RuntimeFailure.SubReason != "" {
+				t.Fatalf("classifier marker sub_reason = %q, want omitted", snap.RuntimeFailure.SubReason)
+			}
+			for _, skip := range sum.Recent {
+				if skip.Reason == tc.wantCount && skip.SubReason != "" {
+					t.Fatalf("skip sub_reason = %q for %s, want omitted", skip.SubReason, tc.wantCount)
+				}
+			}
+			if tc.wantReason != "" {
+				markerJSON, err := json.Marshal(snap.RuntimeFailure)
+				if err != nil || strings.Contains(string(markerJSON), "sub_reason") || strings.Contains(string(markerJSON), "backend secret") {
+					t.Fatalf("classifier marker JSON = %s err=%v", markerJSON, err)
+				}
+				// Detached ring copy: mutating a returned row (and its
+				// absence of a sub-reason) must not rewrite the ring.
+				sum.Recent[0].SubReason = routerSubTierResolution
+				if again := f.runner.RouterPreExecute(f.c.id); again.Recent[0].SubReason != "" && again.Recent[0].Reason == tc.wantCount {
+					t.Fatalf("ring aliases its detached copy: %+v", again.Recent[0])
+				}
 			}
 			f.quiet(t)
 		})

@@ -16,6 +16,7 @@ type Card = {
 type RuntimeFailure = {
   id: string;
   reason: string;
+  sub_reason?: string;
 };
 type Snapshot = {
   generation: string;
@@ -37,6 +38,15 @@ type Bridge = {
 };
 
 const TIER_ROUTING_HREF = "/settings?section=tier_routing";
+const TIER_CLASSIFIER_REASONS = new Set([
+  "classifier_acquire_failed",
+  "classifier_execute_failed",
+]);
+const TIER_SPEC_REASONS = new Set([
+  "explore_spec_failed",
+  "board_spec_failed",
+]);
+const TIER_RESOLUTION_SUB_REASON = "tier_resolution";
 const ROUTER_FAILURE_ID_MAX = 256;
 const ROUTER_FAILURE_REASON_MAX = 128;
 const SEEN_FAILURE_CAP = 256;
@@ -44,8 +54,16 @@ const SEEN_FAILURE_CAP = 256;
 function validRuntimeFailure(value: unknown): value is RuntimeFailure {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const f = value as Record<string, unknown>;
+  const validSubReason = f.sub_reason === undefined ||
+    (typeof f.sub_reason === "string" && f.sub_reason.length > 0 && f.sub_reason.length <= ROUTER_FAILURE_REASON_MAX);
   return typeof f.id === "string" && f.id.length > 0 && f.id.length <= ROUTER_FAILURE_ID_MAX &&
-    typeof f.reason === "string" && f.reason.length > 0 && f.reason.length <= ROUTER_FAILURE_REASON_MAX;
+    typeof f.reason === "string" && f.reason.length > 0 && f.reason.length <= ROUTER_FAILURE_REASON_MAX &&
+    validSubReason;
+}
+
+function isTierRoutingFailure(failure: RuntimeFailure): boolean {
+  return TIER_CLASSIFIER_REASONS.has(failure.reason) ||
+    (TIER_SPEC_REASONS.has(failure.reason) && failure.sub_reason === TIER_RESOLUTION_SUB_REASON);
 }
 
 export function validSnapshot(value: unknown): value is Snapshot {
@@ -194,7 +212,11 @@ export function mount(bridge: Bridge) {
     }
     location.href = TIER_ROUTING_HREF;
   };
-  const warnFailure = (message: string) => {
+  const warnFailure = (message: string, tierRouting: boolean) => {
+    if (!tierRouting) {
+      bridge.warn(message);
+      return;
+    }
     let opened = false;
     const open = () => {
       if (opened) return;
@@ -208,17 +230,22 @@ export function mount(bridge: Bridge) {
   };
   const observeFailures = (next: Snapshot, baseline: boolean, clearRebaseline: boolean) => {
     const silent = !baselined || baseline;
-    let newlyFailed = false;
+    let newlyFailedCard = false;
     for (const c of next.cards) {
       if (c.status !== "failed") continue;
-      if (remember(seenFailedCards, c.id) && !silent) newlyFailed = true;
+      if (remember(seenFailedCards, c.id) && !silent) newlyFailedCard = true;
     }
-    if (next.runtime_failure && remember(seenFailureIDs, next.runtime_failure.id) && !silent) {
-      newlyFailed = true;
-    }
+    const freshMarker = next.runtime_failure && remember(seenFailureIDs, next.runtime_failure.id) && !silent
+      ? next.runtime_failure
+      : undefined;
     baselined = true;
     if (clearRebaseline) rebaselineNext = false;
-    if (newlyFailed) warnFailure(t("js.router.failure_toast"));
+    if (!freshMarker && !newlyFailedCard) return;
+    if (freshMarker && isTierRoutingFailure(freshMarker)) {
+      warnFailure(t("js.router.failure_toast"), true);
+    } else {
+      warnFailure(t("js.router.runtime_failure_toast"), false);
+    }
   };
 
   const setOffset = (height: number) => {
@@ -540,7 +567,7 @@ export function mount(bridge: Bridge) {
         if (update) readPending = true;
         if (!transportErrorActive) {
           transportErrorActive = true;
-          warnFailure(t("js.router.error"));
+          warnFailure(t("js.router.error"), false);
         }
       }
     } finally {

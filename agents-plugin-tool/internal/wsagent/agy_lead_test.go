@@ -517,6 +517,19 @@ func TestAgyLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 				}
 			}
 			got, want := strings.TrimRight(text, "\n"), strings.TrimSuffix(withWhiteboardLeadSplit(base), "\n")
+			// The WW level this lead launches at enables ordinary scratch
+			// writes (scratch_root.go), so the composed prompt carries the
+			// scratchpad guidance for this session ahead of any exec
+			// cutover instruction appended after the instruction file.
+			rec := h.record(id)
+			scratch := h.runner.scratchGuidance(rec, PermissionWorkdirWrite, true)
+			if scratch == "" {
+				t.Fatal("workdir-write scratch guidance is empty, want the session scratchpad line for this lead")
+			}
+			if dir := h.runner.scratchBinding(rec).SessionDir(); dir == "" || !strings.Contains(scratch, dir) {
+				t.Fatalf("scratch guidance %q does not carry the per-session scratch path %q", scratch, dir)
+			}
+			want += "\n\n" + scratch
 			if tc.cutover {
 				want += "\n\n" + agyExecCutoverInstruction
 			}

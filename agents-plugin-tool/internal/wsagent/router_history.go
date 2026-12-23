@@ -122,6 +122,10 @@ func (r *Runner) RouterHistory(replyID string) wsdashboard.RouterSnapshot {
 // earlier marker, bumps the revision, and notifies only after every lock
 // is released. Stale generations and everyday declines are refused.
 func (u *userRouter) recordRuntimeFailure(c *conv, gen uint64, reason string) bool {
+	return u.recordRuntimeFailureSub(c, gen, reason, "")
+}
+
+func (u *userRouter) recordRuntimeFailureSub(c *conv, gen uint64, reason, subReason string) bool {
 	if u == nil || c == nil || c.r == nil || !routerFailureReasons[reason] ||
 		c.r.resident(c.id) != c {
 		return false
@@ -133,6 +137,7 @@ func (u *userRouter) recordRuntimeFailure(c *conv, gen uint64, reason string) bo
 		}
 		h.runtimeFailure = &wsdashboard.RouterRuntimeFailure{
 			ID: newReportID(), Reason: reason,
+			SubReason: sanitizeRouterSubReason(subReason),
 		}
 		h.revision++
 		return true

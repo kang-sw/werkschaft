@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 526fd8f3740f42a6
 sage-review-completeness-reviewed: 526fd8f3740f42a6
+completed: 2026-12-23
 ---
 
 # Fix AGY lead pre-router permission ceiling and failure toast diagnostics
@@ -118,3 +119,15 @@ Secondary UX and observability defects exposed during triage:
   - `node frontend/build.mjs --install`, `npm run --prefix frontend verify`, package-asset generation parity, `internal/frontendcontract`.
   - Extend `frontend/src/router-stack.test.ts`: `validSnapshot` accepts both legacy `{id, reason}` and `{id, reason, sub_reason}`; tier-related failures render `js.router.failure_toast` + `"Open Tier Routing"` action; non-tier failures render the neutral general failure toast without the Tier Routing action.
   - Targeted browser test (`internal/wsdashboard/testdata/router-stack.browser.cjs` / `go test -tags browser -run TestRouterStack ./internal/wsdashboard`): verify both toast variants render accurately and deduplicate by marker ID.
+
+### Result (75204443f9) - 2026-12-23
+
+Ordinary AGY leads now derive `workdir-write` for unmapped modes. Both read-only router workers pass strict admission and launch. AGY still advertises no selectable permission levels. The adapter restricts this default to ordinary leads so hidden companions retain their previous authority and Rig Studio keeps its pack boundary. The ordinary lead prompt now includes the existing session scratchpad guidance.
+
+Both diagnostic endpoints expose the same optional `sub_reason` from six allowlisted gate codes. Unclassified failures omit the field. Classifier failures and tier-resolution spec failures retain the existing **Tier routing** action. Other runtime failures use a neutral warning in all 11 locales. Transport failures keep their own message without a settings action. Compatibility scenario 73 records T0 in both directions.
+
+- Focused `wsagent` race tests passed with 1,108 tests and subtests. All 68 targeted dashboard checks passed without short mode, including the 45 skipped in short mode. All 54 localization checks, the MCP and command adapter checks, and the Go wait and Windows guards passed.
+- The frontend build produced 99 bundles with one existing size flag for `remote-chat.mjs` (1.1 MB). Package generation and `--check` passed. `npm run --prefix frontend verify` passed with 7,647 tests and six unrelated opt-in Chromium skips. The frontend contract and JS wait checks also passed after the browser fixture adjustment.
+- All three `TestRouterStack` browser-tagged tests passed with Chromium at desktop and mobile widths. The transport fixture uses one event per failed attempt because events across frames can retry a failed read. Successful reads still exercise repeated events.
+- Compared `/private/tmp/agy-router-emote-limes-jeep/comparison.png` with the inherited 261217 mockup side by side. The dock and history layout match within the existing split dashboard. The dashboard retains its active/total badge. Only the tier warning offers settings navigation.
+- Full independent correctness, fit, test and performance review covered `6789f0e30d..75204443f9`. No Critical or Important findings remained. Fit noted that the built-in policy table omits the ordinary-only flag and its comment lacks the role qualifier. Dedicated AGY companion tests cover the restriction.

@@ -359,34 +359,55 @@ func agentID(address string) string {
 // caller verified on callerBackend: not registered, refused across
 // harnesses, or not installed. "" is spawnable.
 func (r *Runner) spawnableHarness(callerBackend, harness string) string {
-	return r.registeredWorker(callerBackend, harness)
+	why, _ := r.registeredWorkerClassified(callerBackend, harness)
+	return why
 }
 
 // registeredWorker is spawnableHarness before the child check: registration,
 // the caller admission, the worker role, and the executable on PATH. It runs
 // no subprocess.
 func (r *Runner) registeredWorker(callerBackend, harness string) string {
+	why, _ := r.registeredWorkerClassified(callerBackend, harness)
+	return why
+}
+
+// registeredWorkerClassified splits registeredWorker's single pass by its
+// originating gate: unregistered harness, cross-harness admission refusal,
+// worker-role gap, then backend availability. Only the router consumes the
+// sub-reason; the why text is byte-identical to registeredWorker's.
+func (r *Runner) registeredWorkerClassified(callerBackend, harness string) (string, string) {
 	reg, ok := r.opts.Backends[harness]
-	if !ok || reg.Backend == nil {
-		return fmt.Sprintf("harness %q is not registered in this daemon", harness)
+	if !ok {
+		return fmt.Sprintf("harness %q is not registered in this daemon", harness), routerSubWorkerUnavailable
+	}
+	if reg.Backend == nil {
+		return fmt.Sprintf("harness %q is not registered in this daemon", harness), routerSubBackendUnavailable
 	}
 	if err := r.admitWorker(harness, callerBackend); err != nil {
-		return err.Error()
+		return err.Error(), routerSubCrossHarnessRefused
 	}
-	return r.workerRoleGap(harness, reg)
+	return r.workerRoleGapClassified(harness, reg)
 }
 
 // workerRoleGap is registeredWorker's caller-independent part: the worker
 // role and the executable. A daemon-created lead (companion) reuses it
 // without the cross-harness caller admission, which guards workers only.
 func (r *Runner) workerRoleGap(harness string, reg BackendRegistration) string {
+	why, _ := r.workerRoleGapClassified(harness, reg)
+	return why
+}
+
+// workerRoleGapClassified is workerRoleGap with its gate sub-reason: a
+// missing worker role/profile is a worker-availability gap, while
+// supportBackendAvailability (executable/credentials) is a backend gap.
+func (r *Runner) workerRoleGapClassified(harness string, reg BackendRegistration) (string, string) {
 	if !reg.WorkerCapable || reg.WorkerProfile == "" {
-		return fmt.Sprintf("harness %q is registered for hosted leads only, not for spawned workers", harness)
+		return fmt.Sprintf("harness %q is registered for hosted leads only, not for spawned workers", harness), routerSubWorkerUnavailable
 	}
 	if ok, why := r.supportBackendAvailability(harness, reg.Backend); !ok {
-		return why
+		return why, routerSubBackendUnavailable
 	}
-	return ""
+	return "", ""
 }
 
 // admitWorker is the one cross-harness worker admission, for both the
@@ -689,7 +710,24 @@ type bundleOrigin struct {
 	slug, slot string
 }
 
+// resolveTierWithBundle is resolveTierClassified for generic callers: the
+// router sub-reason tag (if any) is stripped, so generic resolution keeps
+// its exact error values, status and text.
 func (r *Runner) resolveTierWithBundle(caller AgentCaller, tier string) (harness, bare string, mapping wsconfig.AgentTier, bundle bundleOrigin, err error) {
+	harness, bare, mapping, bundle, err = r.resolveTierClassified(caller, tier)
+	if tagged, ok := err.(*routerCauseError); ok {
+		err = tagged.cause
+	}
+	return harness, bare, mapping, bundle, err
+}
+
+// resolveTierClassified additionally tags originating-gate refusals with
+// their closed-enum router sub-reason for the router's diagnostic
+// projections: the registered-worker gate (cross-harness / worker / backend
+// availability) and the disabled-harness and provider-readiness gates
+// (backend_unavailable). Every other failure stays untagged here; the
+// router defaults only genuine route problems to tier_resolution.
+func (r *Runner) resolveTierClassified(caller AgentCaller, tier string) (harness, bare string, mapping wsconfig.AgentTier, bundle bundleOrigin, err error) {
 	resolver := NewTierBindingResolver(caller.Config, r.opts.Backends)
 	raw := strings.ToLower(strings.TrimSpace(tier))
 	if raw == "" {
@@ -760,10 +798,10 @@ func (r *Runner) resolveTierWithBundle(caller AgentCaller, tier string) (harness
 	}
 	harness = TierRuntimeHarness(harness)
 	if err := resolver.CheckHarness(harness); err != nil {
-		return "", "", mapping, bundle, fmt.Errorf("tier %q: %w", tier, err)
+		return "", "", mapping, bundle, routerCause(routerSubBackendUnavailable, fmt.Errorf("tier %q: %w", tier, err))
 	}
-	if why := r.spawnableHarness(caller.VerifiedBackend, harness); why != "" {
-		return "", "", mapping, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: %s", tier, why))
+	if why, subReason := r.registeredWorkerClassified(caller.VerifiedBackend, harness); why != "" {
+		return "", "", mapping, bundle, routerCause(subReason, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: %s", tier, why)))
 	}
 	mapping, err = resolver.harnessSlot(harness, bare)
 	var noSlot noTierSlotError
@@ -774,7 +812,7 @@ func (r *Runner) resolveTierWithBundle(caller AgentCaller, tier string) (harness
 		return "", "", mapping, bundle, err
 	}
 	if why := r.workerStartProviderGap(harness, mapping.Provider); why != "" {
-		return "", "", mapping, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: %s", tier, why))
+		return "", "", mapping, bundle, routerCause(routerSubBackendUnavailable, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: %s", tier, why)))
 	}
 	return harness, bare, mapping, bundle, nil
 }
@@ -807,17 +845,17 @@ func (r *Runner) routeBare(caller AgentCaller, raw string) (res wsconfig.TierRes
 func (r *Runner) routedBundle(caller AgentCaller, resolver *TierBindingResolver, tier string, res wsconfig.TierResolution, graph *wsconfig.TierGraph) (harness, rank string, binding wsconfig.AgentTier, bundle bundleOrigin, err error) {
 	harness = TierRuntimeHarness(res.Harness)
 	if err := resolver.CheckHarness(harness); err != nil {
-		return "", "", binding, bundle, fmt.Errorf("tier %q (%s): %w", tier, res.Trace(), err)
+		return "", "", binding, bundle, routerCause(routerSubBackendUnavailable, fmt.Errorf("tier %q (%s): %w", tier, res.Trace(), err))
 	}
-	if why := r.spawnableHarness(caller.VerifiedBackend, harness); why != "" {
-		return "", "", binding, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why))
+	if why, subReason := r.registeredWorkerClassified(caller.VerifiedBackend, harness); why != "" {
+		return "", "", binding, bundle, routerCause(subReason, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why)))
 	}
 	binding, err = resolver.Routed(res)
 	if err != nil {
 		return "", "", binding, bundle, badRequest("tier %q (%s): %v", tier, res.Trace(), err)
 	}
 	if why := r.workerStartProviderGap(harness, binding.Provider); why != "" {
-		return "", "", binding, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why))
+		return "", "", binding, bundle, routerCause(routerSubBackendUnavailable, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why)))
 	}
 	var slot string
 	if graph != nil && graph.Routing().Bundles[res.Bundle].Slots != nil {

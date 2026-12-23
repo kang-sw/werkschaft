@@ -395,7 +395,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	launchRec.PermissionMode = spec.Lead.PermissionMode
 	if mode := c.r.companionLaunchMode(launchRec); mode != "" {
 		spec.Lead.PermissionMode = mode
-		spec.PermissionLevel = c.r.permissionPolicy(rec.Backend).legacyLevel(mode)
+		spec.PermissionLevel = c.r.permissionPolicy(rec.Backend).legacyLevelForRole(mode, rec.CompanionRole)
 	}
 	if rec.CompanionRole == companionRoleRigStudio {
 		// Studio policy wins over explicit selections and exec-cutover preferences.

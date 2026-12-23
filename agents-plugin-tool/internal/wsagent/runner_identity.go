@@ -19,7 +19,7 @@ func (r *Runner) projectedAuthority(rec Record, residentLevel PermissionLevel) s
 			return level
 		}
 	}
-	for _, level := range []PermissionLevel{residentLevel, PermissionLevel(rec.MCPEnv[EnvPermissionLevel]), r.permissionPolicy(rec.Backend).legacyLevel(rec.PermissionMode)} {
+	for _, level := range []PermissionLevel{residentLevel, PermissionLevel(rec.MCPEnv[EnvPermissionLevel]), r.permissionPolicy(rec.Backend).legacyLevelForRole(rec.PermissionMode, rec.CompanionRole)} {
 		if level.rank() > 0 {
 			return string(level)
 		}
