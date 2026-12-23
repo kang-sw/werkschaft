@@ -206,7 +206,7 @@ func (c *conv) prepareHarnessTarget(ctx context.Context, spec HarnessSwitchSpec,
 		}
 	} else {
 		sourceLevel := c.r.projectLiveMode(c.r.legacyLeadPermission(rec), rec, "legacy-derived", c.activeMode, c.proc != nil)
-		targetLevel := c.r.legacyLeadPermission(Record{Lead: true, Backend: targetBackend})
+		targetLevel := c.r.legacyLeadPermission(Record{Lead: true, Backend: targetBackend, CompanionRole: rec.CompanionRole})
 		if !user && mayRaisePermission(sourceLevel, targetLevel) {
 			return nil, &requestError{status: http.StatusForbidden, msg: "only the user may raise permission_level"}
 		}

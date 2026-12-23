@@ -177,7 +177,7 @@ func (r *Runner) companionLaunchMode(rec Record) string {
 	if policy.CompanionMode == "" {
 		return ""
 	}
-	if policy.legacyLevel(rec.PermissionMode) == PermissionReadOnly {
+	if policy.legacyLevelForRole(rec.PermissionMode, rec.CompanionRole) == PermissionReadOnly {
 		return rec.PermissionMode
 	}
 	return policy.CompanionMode
