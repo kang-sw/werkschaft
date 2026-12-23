@@ -14,11 +14,14 @@ import "sync"
 // the Snapshot itself, keyed by the cache's identity. Caller-held snapshots
 // therefore keep serving their own prior build after newer revisions publish
 // or after a revert clears the cache, while the cache itself globally roots
-// only the last-good value. Registration is for fixed package-level caches
-// only: their identity must stay stable for the life of the process.
+// only the last-good value. A direct Clear, unlike a revert fence, drops
+// that memo as well as the global state. Registration is for fixed
+// package-level caches only: their identity must stay stable for the life
+// of the process.
 type Cache[T any] struct {
 	mu         sync.Mutex
 	epoch      uint64
+	memoFloor  uint64
 	registered bool
 	fenced     bool
 	fencedGen  uint64
@@ -61,7 +64,11 @@ func (c *Cache[T]) RegisterRevertClear() {
 // builders: a build that started before Clear still resolves its callers and
 // waiters with its own result, but it cannot resurrect an entry or last-good
 // output when it finishes. Loads started after Clear build and retain
-// normally.
+// normally. On a registered cache Clear also drops the snapshot-held memo
+// (lazily, at the next Load), so even a caller-held snapshot rebuilds
+// instead of joining a pre-Clear build; the revert fence in clearEpoch
+// deliberately leaves that memo intact, preserving a held snapshot's
+// byte-identical build across a revert without the cache retaining it.
 func (c *Cache[T]) Clear() { c.clearEpoch(0, false) }
 
 func (c *Cache[T]) clearEpoch(fence uint64, fenced bool) {
@@ -77,6 +84,8 @@ func (c *Cache[T]) clearEpoch(fence uint64, fenced bool) {
 	if fenced {
 		c.fenced = true
 		c.fencedGen = fence
+	} else {
+		c.memoFloor = c.epoch
 	}
 	c.mu.Unlock()
 }
@@ -94,7 +103,9 @@ func (c *Cache[T]) Load(snap *Snapshot, build func() (T, error), report func(err
 		if snap.memo == nil {
 			snap.memo = make(map[any]any)
 		}
-		if raw, ok := snap.memo[c]; ok {
+		// Entries predating a direct Clear are dropped; revert fences do
+		// not advance memoFloor, so caller-held snapshots keep their build.
+		if raw, ok := snap.memo[c]; ok && raw.(*cacheEntry[T]).epoch >= c.memoFloor {
 			e = raw.(*cacheEntry[T])
 		} else {
 			e = &cacheEntry[T]{done: make(chan struct{}), epoch: c.epoch}
@@ -132,13 +143,16 @@ func (c *Cache[T]) Load(snap *Snapshot, build func() (T, error), report func(err
 	fenced := e.epoch != c.epoch ||
 		(c.registered && c.fenced && snap.Gen <= c.fencedGen)
 	if !fenced {
+		// Stale successes never overwrite a newer good (the Gen guard
+		// below); failures fall back to same-root good even when a newer
+		// good finished first, as before the epoch work.
 		if err == nil {
 			if snap.Gen >= c.goodGen {
 				c.goodGen = snap.Gen
 				c.good = cacheEntry[T]{value: value, valid: true}
 				c.goodRoot = snap.Root
 			}
-		} else if c.good.valid && c.goodRoot == snap.Root && c.goodGen <= snap.Gen {
+		} else if c.good.valid && c.goodRoot == snap.Root {
 			value, err = c.good.value, nil
 		}
 		// Cap global retention at one completed build: only a strictly

@@ -124,6 +124,13 @@ func registerCacheForTest(t *testing.T, cache *Cache[*int]) {
 	cache.RegisterRevertClear()
 	t.Cleanup(func() {
 		publication.Lock()
+		// Clear the appended slot(s) before restoring prev: append may
+		// have written into prev's shared backing array beyond its
+		// length, and restoring the slice header alone would retain
+		// the closure there.
+		if len(revertClears) > len(prev) {
+			clear(revertClears[len(prev):])
+		}
 		revertClears = prev
 		publication.Unlock()
 	})
@@ -265,7 +272,7 @@ func TestCacheCapOneRetainsNewestCompleted(t *testing.T) {
 	}
 }
 
-func TestCacheLateOlderFailureDoesNotLeakNewerFallback(t *testing.T) {
+func TestCacheLateOlderFailureFallsBackToNewerGood(t *testing.T) {
 	var cache Cache[*int]
 	root := &Root{}
 	older := &Snapshot{Root: root, Gen: 2}
@@ -279,12 +286,87 @@ func TestCacheLateOlderFailureDoesNotLeakNewerFallback(t *testing.T) {
 	}
 	close(release)
 	pending.wait(t, "older failure completed")
-	if pending.err == nil {
-		t.Fatal("late older failure leaked the newer last-good backwards")
+	// Pre-existing same-root fallback: a late older failure still gets
+	// the newer last-good output (only stale successes are barred from
+	// overwriting it).
+	if pending.err != nil || pending.value != &newValue {
+		t.Fatalf("late older failure = %v, %v; want newer same-root fallback", pending.value, pending.err)
 	}
 	broken := &Snapshot{Root: root, Gen: 4}
 	if got, err := cache.Load(broken, func() (*int, error) { return nil, errors.New("broken") }, nil); err != nil || got != &newValue {
 		t.Fatalf("fresh failure fallback = %v, %v", got, err)
+	}
+}
+
+// TestCacheDirectClearRebuildsSameSnapshot covers the exported Clear on
+// both cache kinds: a blocked pre-Clear builder still resolves its caller,
+// but a post-Clear Load of the same snapshot builds fresh (with its
+// waiters joining the replacement), and the old completion resurrects
+// neither last-good nor the retained entry.
+func TestCacheDirectClearRebuildsSameSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		registered bool
+	}{
+		{"zero-value", false},
+		{"registered", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cache Cache[*int]
+			if tc.registered {
+				registerCacheForTest(t, &cache)
+			}
+			root := &Root{}
+			snap := &Snapshot{Root: root, Gen: 1}
+			oldValue, newValue, wrongValue := 1, 2, 3
+			enteredOld, releaseOld := make(chan struct{}), make(chan struct{})
+			enteredNew, releaseNew := make(chan struct{}), make(chan struct{})
+			var releaseOldOnce, releaseNewOnce sync.Once
+			var pending, replacement, waiter *asyncLoad
+			t.Cleanup(func() {
+				releaseOldOnce.Do(func() { close(releaseOld) })
+				releaseNewOnce.Do(func() { close(releaseNew) })
+				for _, r := range []*asyncLoad{pending, replacement, waiter} {
+					if r != nil {
+						<-r.done
+					}
+				}
+			})
+			pending = goLoad(&cache, snap, blockedBuild(enteredOld, releaseOld, &oldValue, nil), nil)
+			wstestutil.WaitSignal(t, "pre-Clear build entered", enteredOld)
+			cache.Clear()
+			replacement = goLoad(&cache, snap, blockedBuild(enteredNew, releaseNew, &newValue, nil), nil)
+			wstestutil.WaitSignal(t, "replacement build entered after Clear", enteredNew)
+			var waiterBuilds atomic.Int32
+			waiter = goLoad(&cache, snap, func() (*int, error) { waiterBuilds.Add(1); return &wrongValue, nil }, nil)
+			releaseOldOnce.Do(func() { close(releaseOld) })
+			pending.wait(t, "pre-Clear builder resolved")
+			if pending.err != nil || pending.value != &oldValue {
+				t.Fatalf("pre-Clear builder = %v, %v", pending.value, pending.err)
+			}
+			if cache.good.valid {
+				t.Fatal("pre-Clear completion resurrected last-good after Clear")
+			}
+			releaseNewOnce.Do(func() { close(releaseNew) })
+			replacement.wait(t, "replacement builder resolved")
+			waiter.wait(t, "replacement waiter resolved")
+			if replacement.err != nil || replacement.value != &newValue || waiter.err != nil || waiter.value != &newValue || waiterBuilds.Load() != 0 {
+				t.Fatalf("replacement=%v/%v waiter=%v/%v waiterBuilds=%d", replacement.value, replacement.err, waiter.value, waiter.err, waiterBuilds.Load())
+			}
+			if !cache.good.valid || cache.good.value != &newValue {
+				t.Fatal("replacement did not become last-good")
+			}
+			var rebuilds atomic.Int32
+			got, err := cache.Load(snap, func() (*int, error) { rebuilds.Add(1); return &wrongValue, nil }, nil)
+			if err != nil || got != &newValue || rebuilds.Load() != 0 {
+				t.Fatalf("retained replacement = %v, %v, rebuilds=%d", got, err, rebuilds.Load())
+			}
+			broken := &Snapshot{Root: root, Gen: 2}
+			got, err = cache.Load(broken, func() (*int, error) { return nil, errors.New("broken") }, nil)
+			if err != nil || got != &newValue {
+				t.Fatalf("same-root fallback = %v, %v; want replacement good", got, err)
+			}
+		})
 	}
 }
 
