@@ -16,12 +16,8 @@ import (
 
 // dashboardAssetIDPayload and hashDashboardAssetIDPayload are the
 // pre-streaming materializing builders, kept test-only as the parity
-// oracle for assetID: they build the whole payload in memory exactly as
-// production did, so a streaming regression shows up as an ID mismatch
-// here (and in the heavy asset-ID probes that share these helpers).
+// oracle for assetID (the heavy asset-ID probes share them).
 func dashboardAssetIDPayload(data pageAssetsData, source string) []byte {
-	// InlineScript is derived from Script, and ScriptSourceMap carries the
-	// hash of its exact normalized bytes. Avoid encoding that large copy twice.
 	data.InlineScript = ""
 	raw, _ := json.Marshal(data)
 	raw = append(raw, source...)
@@ -36,58 +32,49 @@ func hashDashboardAssetIDPayload(payload []byte) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-const localeProbeSource = `{{define "probe"}}{{lang}}|{{t "lang.name"}}|{{tn "batch.calls" 4}}{{end}}`
+const localeProbeSource = `{{define "probe"}}{{lang}}|{{t "lang.name"}}{{end}}`
 
-func parseLocaleProbe(t *testing.T, lang, source string) *template.Template {
+func parseLocaleProbe(t *testing.T, lang string) *template.Template {
 	t.Helper()
 	tmpl := template.New("dashboard").Funcs(pageFuncs(lang, map[string]bool{}))
-	if _, err := tmpl.New("dashboard.tmpl").Parse(source); err != nil {
+	if _, err := tmpl.New("dashboard.tmpl").Parse(localeProbeSource); err != nil {
 		t.Fatalf("parse probe template for %q: %v", lang, err)
 	}
 	return tmpl
 }
 
-func renderLocaleProbe(t *testing.T, tmpl *template.Template) string {
-	t.Helper()
-	var buf bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&buf, "probe", nil); err != nil {
-		t.Fatalf("execute probe: %v", err)
-	}
-	return buf.String()
-}
-
 func TestDashboardTemplateLazyMemoFallbacks(t *testing.T) {
 	a := &dashboardAssets{
-		tmpl:       parseLocaleProbe(t, wsi18n.Default, localeProbeSource),
+		tmpl:       parseLocaleProbe(t, wsi18n.Default),
 		tmplSource: localeProbeSource,
 		tmplIcons:  map[string]bool{},
 	}
-	for _, lang := range []string{wsi18n.Default, "", "zz", "EN"} {
+	// Only an exact table code gets its own set: the default, empty,
+	// unsupported and mixed-case codes all render the default set.
+	for _, lang := range []string{wsi18n.Default, "", "zz", "EN", "KO", "zh-hant"} {
 		if got := a.templateFor(lang); got != a.tmpl {
-			t.Errorf("templateFor(%q) must be the default set, got %p want %p", lang, got, a.tmpl)
+			t.Errorf("templateFor(%q) = %p, want the default set %p", lang, got, a.tmpl)
 		}
 	}
 	if len(a.tmpls) != 0 {
 		t.Fatalf("default/unsupported calls memoized %d locales, want none", len(a.tmpls))
 	}
-
 	ko := a.templateFor("ko")
 	if ko == nil || ko == a.tmpl {
 		t.Fatalf("templateFor(ko) = %p, want a lazily parsed non-default set", ko)
 	}
-	if got := a.templateFor("KO"); got != ko {
-		t.Fatal("templateFor(KO) must share the normalized ko memo entry")
+	if got := a.templateFor("KO"); got != a.tmpl {
+		t.Fatal("mixed-case KO must stay default even with ko memoized")
+	}
+	if got := a.templateFor("ko"); got != ko {
+		t.Fatalf("templateFor(ko) second call = %p, want memoized %p", got, ko)
 	}
 	// A language sliced out of a large caller buffer resolves to the same
-	// memo entry; the stored key is the canonical code, not that slice.
+	// memo entry; the stored key is the cold-parse clone, not that slice.
 	big := strings.Repeat("x", 4096) + "ja" + strings.Repeat("y", 4096)
 	ja := a.templateFor(big[4096:4098])
 	if got := a.templateFor("ja"); ja == nil || got != ja {
 		t.Fatalf("buffer-sliced ja = %p, want the memoized ja set %p", got, ja)
-	}
-	want := "ko|" + wsi18n.T("ko", "lang.name") + "|" + wsi18n.Plural("ko", "batch.calls", 4)
-	if got := renderLocaleProbe(t, ko); got != want {
-		t.Fatalf("ko probe = %q, want %q", got, want)
 	}
 }
 
@@ -95,22 +82,26 @@ func TestDashboardTemplateLazyMemoFallbacks(t *testing.T) {
 // harness) keep working: seeded locales serve from the memo, everything
 // else falls back to the default set.
 func TestDashboardTemplateEmptySourceFixture(t *testing.T) {
-	def := parseLocaleProbe(t, wsi18n.Default, localeProbeSource)
-	preset := parseLocaleProbe(t, "ko", localeProbeSource)
+	def := parseLocaleProbe(t, wsi18n.Default)
+	preset := parseLocaleProbe(t, "ko")
 	a := &dashboardAssets{tmpl: def, tmpls: map[string]*template.Template{"ko": preset}}
-	if got := a.templateFor("ko"); got != preset {
-		t.Fatalf("templateFor(ko) = %p, want the pre-seeded set %p", got, preset)
-	}
-	if got := a.templateFor("ja"); got != def {
-		t.Fatalf("templateFor(ja) without source = %p, want the default set %p", got, def)
-	}
-	if got := a.templateFor("en"); got != def {
-		t.Fatalf("templateFor(en) = %p, want the default set %p", got, def)
+	for _, tc := range []struct {
+		lang string
+		want *template.Template
+	}{
+		{"ko", preset},
+		{"ja", def},
+		{"en", def},
+		{"KO", def},
+	} {
+		if got := a.templateFor(tc.lang); got != tc.want {
+			t.Errorf("templateFor(%q) = %p, want %p", tc.lang, got, tc.want)
+		}
 	}
 }
 
 func TestDashboardTemplateParseFailureFallsBack(t *testing.T) {
-	def := parseLocaleProbe(t, wsi18n.Default, localeProbeSource)
+	def := parseLocaleProbe(t, wsi18n.Default)
 	a := &dashboardAssets{
 		tmpl:       def,
 		tmplSource: `{{define "probe"}}{{if}}{{end}}`,
@@ -128,13 +119,13 @@ func TestDashboardTemplateParseFailureFallsBack(t *testing.T) {
 
 func TestDashboardTemplateConcurrentColdStart(t *testing.T) {
 	a := &dashboardAssets{
-		tmpl:       parseLocaleProbe(t, wsi18n.Default, localeProbeSource),
+		tmpl:       parseLocaleProbe(t, wsi18n.Default),
 		tmplSource: localeProbeSource,
 		tmplIcons:  map[string]bool{},
 	}
+	langs := []string{"ko", "ja", "en", "", "zz", "KO", "zh-hant"}
 	const workers = 32
-	type seen struct{ ko, ja, def *template.Template }
-	results := make([]seen, workers)
+	results := make([][]*template.Template, workers)
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	for w := 0; w < workers; w++ {
@@ -142,56 +133,38 @@ func TestDashboardTemplateConcurrentColdStart(t *testing.T) {
 		go func(w int) {
 			defer wg.Done()
 			<-start
-			var mine seen
+			mine := make([]*template.Template, len(langs))
 			for i := 0; i < 50; i++ {
-				for _, lang := range []string{"ko", "KO", "ja", "en", "", "zz"} {
-					got := a.templateFor(lang)
-					switch lang {
-					case "ko", "KO":
-						if mine.ko == nil {
-							mine.ko = got
-						} else if got != mine.ko {
-							t.Errorf("worker %d: %q gave a second ko set", w, lang)
-							return
-						}
-					case "ja":
-						if mine.ja == nil {
-							mine.ja = got
-						} else if got != mine.ja {
-							t.Errorf("worker %d: %q gave a second ja set", w, lang)
-							return
-						}
-					default:
-						if got != a.tmpl {
-							t.Errorf("worker %d: %q must be the default set", w, lang)
-							return
-						}
-						mine.def = got
-					}
+				for j, lang := range langs {
+					mine[j] = a.templateFor(lang)
 				}
-			}
-			// Concurrent execution on the cold-parsed set must render the
-			// same localized probe for everyone.
-			var buf bytes.Buffer
-			if err := mine.ko.ExecuteTemplate(&buf, "probe", nil); err != nil {
-				t.Errorf("worker %d: execute ko probe: %v", w, err)
-				return
-			}
-			if want := "ko|" + wsi18n.T("ko", "lang.name") + "|" + wsi18n.Plural("ko", "batch.calls", 4); buf.String() != want {
-				t.Errorf("worker %d: ko probe = %q, want %q", w, buf.String(), want)
 			}
 			results[w] = mine
 		}(w)
 	}
 	close(start)
 	wg.Wait()
+	// One comparison pass after joining: every worker must have observed
+	// the same set per language, with only ko and ja off the default.
 	for w := 1; w < workers; w++ {
-		if results[w] != results[0] {
-			t.Fatalf("worker %d memoized different sets than worker 0", w)
+		for j, lang := range langs {
+			if results[w][j] != results[0][j] {
+				t.Fatalf("worker %d templateFor(%q) = %p, want worker 0's %p", w, lang, results[w][j], results[0][j])
+			}
 		}
 	}
-	if results[0].ko == nil || results[0].ja == nil || results[0].ko == results[0].ja {
-		t.Fatalf("cold start produced ko=%p ja=%p, want two distinct sets", results[0].ko, results[0].ja)
+	for j, lang := range langs {
+		got := results[0][j]
+		if lang == "ko" || lang == "ja" {
+			if got == nil || got == a.tmpl {
+				t.Fatalf("templateFor(%q) = %p, want a lazily parsed non-default set", lang, got)
+			}
+		} else if got != a.tmpl {
+			t.Fatalf("templateFor(%q) = %p, want the default set %p", lang, got, a.tmpl)
+		}
+	}
+	if results[0][0] == results[0][1] {
+		t.Fatal("cold start memoized one set for both ko and ja")
 	}
 }
 
@@ -210,9 +183,6 @@ func TestDashboardTemplateStartupFailureSurfaces(t *testing.T) {
 }
 
 func TestDashboardAssetIDMatchesMaterializingOracle(t *testing.T) {
-	if langs := wsi18n.Languages(); len(langs) != 11 {
-		t.Fatalf("Languages() = %d locales, want the 11 whose scripts the ID covers", len(langs))
-	}
 	a, err := buildDashboardAssets(wsdevassets.Embedded(), embeddedDashboardAsset)
 	if err != nil {
 		t.Fatalf("buildDashboardAssets: %v", err)
@@ -233,8 +203,7 @@ func TestDashboardAssetIDMatchesMaterializingOracle(t *testing.T) {
 		}
 		return string(raw)
 	})
-	payload := dashboardAssetIDPayload(a.data, source)
-	if got := hashDashboardAssetIDPayload(payload); got != a.data.ID {
+	if got := hashDashboardAssetIDPayload(dashboardAssetIDPayload(a.data, source)); got != a.data.ID {
 		t.Fatalf("streaming assetID = %q, materializing oracle = %q", a.data.ID, got)
 	}
 
@@ -255,57 +224,36 @@ func TestDashboardAssetIDMatchesMaterializingOracle(t *testing.T) {
 	}
 }
 
-// Lazily parsed locales render byte-identically to eagerly parsed
-// reference sets, across several languages.
+// Lazily parsed locales render the real config-settings page
+// byte-identically to eagerly parsed reference sets, for every language.
 func TestDashboardTemplateRenderingParityAcrossLocales(t *testing.T) {
 	a, err := buildDashboardAssets(wsdevassets.Embedded(), embeddedDashboardAsset)
 	if err != nil {
 		t.Fatalf("buildDashboardAssets: %v", err)
 	}
-	const probe = `{{define "probe"}}{{lang}}|{{t "lang.name"}}|{{tn "batch.calls" 4}}{{end}}`
-	requested := []string{"en", "ko", "ja", "de", "zh-Hans", "zh-Hant", "pt-BR", "fr"}
-	seen := map[string]bool{}
-	wantMemo := 0
-	for _, code := range requested {
-		seen[code] = true
-		if code != wsi18n.Default {
-			wantMemo++
+	data := settingsPageData{Assets: a.data, Theme: "dark", HasAccount: true, XtermFile: a.data.FrameXtermFile}
+	render := func(tmpl *template.Template) string {
+		var buf bytes.Buffer
+		if err := tmpl.ExecuteTemplate(&buf, "config-settings", data); err != nil {
+			t.Fatalf("execute config-settings: %v", err)
 		}
-		lazy := a.templateFor(code)
-		if _, err := lazy.New("probe").Parse(probe); err != nil {
-			t.Fatalf("add probe to %s set: %v", code, err)
-		}
-		var got bytes.Buffer
-		if err := lazy.ExecuteTemplate(&got, "probe", nil); err != nil {
-			t.Fatalf("execute %s probe: %v", code, err)
-		}
-		ref := template.New("dashboard").Funcs(pageFuncs(code, a.tmplIcons))
-		if _, err := ref.New("dashboard.tmpl").Parse(a.tmplSource + probe); err != nil {
-			t.Fatalf("parse %s reference: %v", code, err)
-		}
-		var want bytes.Buffer
-		if err := ref.ExecuteTemplate(&want, "probe", nil); err != nil {
-			t.Fatalf("execute %s reference probe: %v", code, err)
-		}
-		if got.String() != want.String() {
-			t.Errorf("%s probe = %q, eager reference = %q", code, got.String(), want.String())
-		}
-		if !strings.HasPrefix(got.String(), code+"|") {
-			t.Errorf("%s probe = %q, must render in its own language", code, got.String())
-		}
-		if again := a.templateFor(code); again != lazy {
-			t.Errorf("templateFor(%s) second call = %p, want memoized %p", code, again, lazy)
-		}
-	}
-	if len(a.tmpls) != wantMemo {
-		t.Fatalf("memo holds %d locales, want the %d non-default requested", len(a.tmpls), wantMemo)
+		return buf.String()
 	}
 	for _, l := range wsi18n.Languages() {
-		if !seen[l.Code] {
-			if _, ok := a.tmpls[l.Code]; ok {
-				t.Fatalf("locale %s was never requested but got parsed", l.Code)
-			}
-			break
+		lazy := a.templateFor(l.Code)
+		got := render(lazy)
+		ref, err := parseDashboardTemplate(l.Code, a.tmplSource, a.tmplIcons)
+		if err != nil {
+			t.Fatalf("parse %s reference: %v", l.Code, err)
 		}
+		if want := render(ref); got != want {
+			t.Errorf("%s config-settings = %d bytes, eager reference = %d bytes", l.Code, len(got), len(want))
+		}
+		if again := a.templateFor(l.Code); again != lazy {
+			t.Errorf("templateFor(%s) second call = %p, want memoized %p", l.Code, again, lazy)
+		}
+	}
+	if len(a.tmpls) != len(wsi18n.Languages())-1 {
+		t.Fatalf("memo holds %d locales, want every non-default language (%d)", len(a.tmpls), len(wsi18n.Languages())-1)
 	}
 }

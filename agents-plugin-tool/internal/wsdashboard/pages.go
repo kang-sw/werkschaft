@@ -519,29 +519,30 @@ type dashboardFile struct {
 	ctype string
 }
 
-// templateFor is the template set that renders in lang; an unsupported or
-// empty lang renders the default language. The default path is lock-free.
+// templateFor is the template set that renders in lang. Only an exact
+// table code gets its own set; the default code and every unsupported
+// string (mixed-case codes included) render the default set, lock-free.
 // A non-default locale parses lazily under tmplMu and is memoized by its
-// normalized (canonical) code: wsi18n.Pref returns the stored table code,
-// never a slice of the caller's string, so neither the memo key nor the
-// funcs captured by the parsed set pin a caller's backing buffer. A locale
-// whose source fails to parse falls back to the default set, as does a
-// fixture with no retained source and no pre-seeded set for the locale.
+// exact code. A locale whose source fails to parse falls back to the
+// default set, as does a fixture with no retained source and no
+// pre-seeded set for the locale.
 func (a *dashboardAssets) templateFor(lang string) *template.Template {
-	code := wsi18n.Pref(lang)
-	if code == "" || code == wsi18n.Default {
+	if lang == wsi18n.Default || !wsi18n.Supported(lang) {
 		return a.tmpl
 	}
 	a.tmplMu.Lock()
 	defer a.tmplMu.Unlock()
-	if t, ok := a.tmpls[code]; ok && t != nil {
+	if t, ok := a.tmpls[lang]; ok && t != nil {
 		return t
 	}
 	if a.tmplSource == "" {
 		return a.tmpl
 	}
-	t := template.New("dashboard").Funcs(pageFuncs(code, a.tmplIcons))
-	if _, err := t.New("dashboard.tmpl").Parse(a.tmplSource); err != nil {
+	// Clone only on this cold parse: the memo key and the funcs captured
+	// by the parsed set must not pin a caller's backing buffer.
+	code := strings.Clone(lang)
+	t, err := parseDashboardTemplate(code, a.tmplSource, a.tmplIcons)
+	if err != nil {
 		return a.tmpl
 	}
 	if a.tmpls == nil {
@@ -549,6 +550,16 @@ func (a *dashboardAssets) templateFor(lang string) *template.Template {
 	}
 	a.tmpls[code] = t
 	return t
+}
+
+// parseDashboardTemplate parses source as "dashboard.tmpl" under the
+// root "dashboard", with lang's page funcs bound.
+func parseDashboardTemplate(lang, source string, icons map[string]bool) (*template.Template, error) {
+	t := template.New("dashboard").Funcs(pageFuncs(lang, icons))
+	if _, err := t.New("dashboard.tmpl").Parse(source); err != nil {
+		return nil, err
+	}
+	return t, nil
 }
 
 // pageAssetsData is what a page template inlines.
@@ -1134,10 +1145,8 @@ window.WsRecoveryDump = { run: function () {
 	// Only the default locale parses eagerly, so a broken dashboard
 	// template still fails the build; other locales parse lazily in
 	// templateFor from the retained source and icons.
-	// The file's template is "dashboard.tmpl" under the root
-	// "dashboard", as ParseFS names it.
-	tmpl := template.New("dashboard").Funcs(pageFuncs(wsi18n.Default, icons))
-	if _, err := tmpl.New("dashboard.tmpl").Parse(source); err != nil {
+	tmpl, err := parseDashboardTemplate(wsi18n.Default, source, icons)
+	if err != nil {
 		return nil, err
 	}
 	a.tmpl = tmpl

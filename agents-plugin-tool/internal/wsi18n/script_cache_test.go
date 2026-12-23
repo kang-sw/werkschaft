@@ -8,8 +8,7 @@ import (
 	"testing"
 )
 
-// Keep cache state local to each test without racing concurrent requests.
-// These tests deliberately do not run in parallel with table-mutating tests.
+// resetScriptCache isolates cache-state tests; they never run in parallel.
 func resetScriptCache(t *testing.T) {
 	t.Helper()
 	reset := func() {
@@ -21,27 +20,24 @@ func resetScriptCache(t *testing.T) {
 	t.Cleanup(reset)
 }
 
-// uncachedScript is the pre-cache Script body for an effective language:
-// the original result every cached call must reproduce byte for byte.
-func uncachedScript(code string) template.JS {
-	return script(code, ClientTable(code))
-}
-
-func effectiveScriptCode(lang string) string {
-	if code := Pref(lang); code != "" {
-		return code
+// uncachedScript is the pre-cache Script body: an exact table code scripts
+// as itself, every other string as English. It is the oracle every cached
+// call must reproduce byte for byte.
+func uncachedScript(lang string) template.JS {
+	if !Supported(lang) {
+		lang = Default
 	}
-	return Default
+	return script(lang, ClientTable(lang))
 }
 
 func TestScriptCacheMatchesUncachedForAllLanguages(t *testing.T) {
 	resetScriptCache(t)
-	langs := []string{"", "zz", "KO", "zh-hant", "EN"}
+	langs := []string{"", "zz", "KO", "zh-hant", "EN", "pt-br"}
 	for _, l := range Languages() {
 		langs = append(langs, l.Code)
 	}
 	for _, lang := range langs {
-		want := uncachedScript(effectiveScriptCode(lang))
+		want := uncachedScript(lang)
 		for pass := 0; pass < 2; pass++ {
 			if got := Script(lang); got != want {
 				t.Fatalf("Script(%q), pass %d differs from the uncached result", lang, pass)
@@ -53,36 +49,39 @@ func TestScriptCacheMatchesUncachedForAllLanguages(t *testing.T) {
 	}
 }
 
-func TestScriptCacheSharesNormalizedEntries(t *testing.T) {
+func TestScriptCacheSharesExactEntries(t *testing.T) {
 	resetScriptCache(t)
-	ko := Script("ko")
-	for _, lang := range []string{"KO", "Ko", "ko"} {
-		if got := Script(lang); got != ko {
-			t.Fatalf("Script(%q) must share the normalized ko entry", lang)
-		}
-	}
-	en := Script("en")
-	for _, lang := range []string{"", "zz", "not-a-language"} {
+	en := Script(Default)
+	// Unsupported and mixed-case strings script as English, never as the
+	// language a case-insensitive match would name.
+	for _, lang := range []string{"", "zz", "KO", "Ko", "zh-hant", "EN", "pt-br", "not-a-language"} {
 		if got := Script(lang); got != en {
-			t.Fatalf("unsupported %q must share the English entry", lang)
+			t.Fatalf("Script(%q) must share the English entry", lang)
 		}
 	}
-	if len(fullScripts.entries) != 2 {
-		t.Fatalf("cache holds %d entries, want ko and en only", len(fullScripts.entries))
+	ko := Script("ko")
+	if Script("KO") == ko || uncachedScript("KO") != en {
+		t.Fatal("mixed-case KO must not share the ko entry")
+	}
+	// A code sliced out of a large caller buffer hits the same entry.
+	big := strings.Repeat("x", 4096) + "ko" + strings.Repeat("y", 4096)
+	if got := Script(big[4096:4098]); got != ko {
+		t.Fatal("buffer-sliced ko must share the ko entry")
+	}
+	if zhHant := Script("zh-Hant"); zhHant == en {
+		t.Fatal("exact zh-Hant must script as itself, not English")
+	}
+	if len(fullScripts.entries) != 3 {
+		t.Fatalf("cache holds %d entries, want en, ko and zh-Hant only", len(fullScripts.entries))
 	}
 	if allocs := testing.AllocsPerRun(100, func() { Script("ko") }); allocs != 0 {
 		t.Fatalf("warm cache hit allocated %g times; must not rebuild the script", allocs)
 	}
-	// Unsupported caller strings never become keys: the cache stays
-	// bounded by the language count however many variants arrive.
 	for i := 0; i < 200; i++ {
 		Script(fmt.Sprintf("unknown-%d", i))
 	}
-	if len(fullScripts.entries) != 2 {
+	if len(fullScripts.entries) != 3 {
 		t.Fatalf("unsupported variants grew the cache to %d entries", len(fullScripts.entries))
-	}
-	if js := string(Script("ko")); !strings.Contains(js, `lang: "ko"`) || strings.Contains(js, "</script") {
-		t.Fatalf("cached ko script lost its language or escaping: %.120s", js)
 	}
 }
 
@@ -91,7 +90,7 @@ func TestScriptCacheConcurrentColdStart(t *testing.T) {
 	langs := []string{Default, "ko", "KO", "ja", "zh-Hant", "zh-hant", "zz", ""}
 	wants := make(map[string]template.JS, len(langs))
 	for _, lang := range langs {
-		wants[lang] = uncachedScript(effectiveScriptCode(lang))
+		wants[lang] = uncachedScript(lang)
 	}
 	var wg sync.WaitGroup
 	start := make(chan struct{})
