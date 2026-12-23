@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 347d96c407747341
 sage-review-completeness-reviewed: 347d96c407747341
+completed: 2026-12-24
 ---
 
 # Split Oversized Dashboard Audit and Jank Assets (`dashboard-audit-window.js`, `dashboard-audit.js`, `dashboard-audit-rows.js`, `dashboard-jank.js`)
@@ -142,3 +143,27 @@ Decompose the 4 files verbatim into 13 ordered fragments inside `dashboardScript
    - `(cd agents-plugin-tool && go test -tags heavy -count=1 -run 'TestDevAssetsRecomputesSourceMap' ./internal/wsdashboard)`
    - `(cd agents-plugin-tool && go test -tags browser -count=1 -run 'TestAuditViewBrowser|TestAuditViewPhase2Browser|TestAuditViewPhase3Browser|TestAuditRowsBoundBrowser|TestAuditRowsClient|TestConversationLiveCallGraftBrowser|TestJankRecorderContracts|TestJankModalBrowser|TestFrontendLoafPhase1Contracts|TestFrontendLoafPhase4Contracts|TestFrontendWsdoPreviewContracts' ./internal/wsdashboard)`
 7. Confirm `git diff -- agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv` is empty and `.gitattributes` is untouched.
+
+### Result (d0102a3d0e) - 2026-12-24
+
+- **Landed commits (`eb13cdf2a44d..d0102a3d0e`):**
+  - `2faede8138`: Split `dashboard-audit-window.js`, `dashboard-audit.js`, `dashboard-audit-rows.js`, and `dashboard-jank.js` verbatim into 13 ordered classic-JS fragments (all `< 35,840 B`, max `30,314 B`, total `305,541 B`) and updated `pages.go` (`dashboardScriptFiles`), `asset_source_test.go`, and `testdata/asset-source.cjs` (`fragments`).
+  - `067e987ff4`: Updated all 17 listed direct JS/CJS test and harness readers to load concatenated fragments via `readAssetSource` (preserving `WS_LOAF_BASE` pre-split/post-split fallback in `frontend-loaf-phase1.test.js` and updating `testdata/loaf-phase4-assets.test.cjs` to drop `dashboard-jank.js` from `grandfathered` and list all 3 jank fragments).
+  - `d0102a3d0e`: Routed the additional dynamic asset reader `testdata/conv-sumi-behavior.test.cjs:8` (`dashboard-<name>.js`) through `readAssetSource` after `npm run test:node` surfaced 3 `auOpenDoGroup` failures.
+- **Per-fragment byte sizes (`wc -c`, all strictly `< 35,840 B`):**
+  - `dashboard-audit-window.js`: `28,894 B`; `dashboard-audit-window-do.js`: `19,847 B`; `dashboard-audit-window-format.js`: `20,460 B`; `dashboard-audit-window-interact.js`: `18,418 B`.
+  - `dashboard-audit-fetch.js`: `26,180 B`; `dashboard-audit-window-events.js`: `30,314 B`; `dashboard-audit.js`: `19,549 B`.
+  - `dashboard-audit-rows.js`: `22,324 B`; `dashboard-audit-rows-sync.js`: `21,134 B`; `dashboard-audit-rows-pop.js`: `19,063 B`.
+  - `dashboard-jank-core.js`: `27,154 B`; `dashboard-jank-ingest.js`: `23,966 B`; `dashboard-jank.js`: `28,238 B`.
+- **Verification:**
+  - `cmp` of each concatenated group against base `eb13cdf2a44d`: 0-diff for all 4 groups; full assembled `dashboard.js` SHA-256 `07470b9be1d7bc083e964292cbae42833da04018f46b1cf9d5585b93dadf5276` (`4,619,805 B`) bit-for-bit identical to base.
+  - `git diff eb13cdf2a44d -- agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv .gitattributes '*.css'`: empty.
+  - `(cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -count=1 -run 'TestDashboardAssetSourceAssembly|TestFrameScriptSourceMapSubFiles|TestAuditCSSUsesAuPrefix' ./internal/wsdashboard)`: PASS (`2.479s`).
+  - `npm run --prefix agents-plugin-tool/frontend contract`: PASS (`6.043s`; `TestFrontendSourceContract*` and `TestJSTestwaitRatchet` green).
+  - `npm run --prefix agents-plugin-tool/frontend test:node`: PASS (exit 0 across all standalone `testdata/*.test.cjs` suites, including `conv-sumi-behavior.test.cjs` 15/15).
+  - Targeted Node tests (14 suites): 310/310 PASS; `frontend-idle.test.js` targeted L409 test (`--test-name-pattern='controls flip|audit boundary'`) 1/1 PASS (3 pre-existing untouched-CSS failures in `frontend-idle.test.js` kept out of scope per lead).
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: PASS; `node --check` on 3 `.browser.cjs` files: OK.
+  - `(cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -tags heavy -count=1 -run 'TestDevAssetsRecomputesSourceMap' ./internal/wsdashboard)`: PASS (`3.853s`).
+  - Targeted `-tags browser` (11 tests): 9/11 PASS (`TestAuditViewBrowser`, `TestAuditViewPhase2Browser`, `TestAuditViewPhase3Browser`, `TestAuditRowsClient`, `TestFrontendLoafPhase1Contracts`, `TestFrontendLoafPhase4Contracts`, `TestFrontendWsdoPreviewContracts`, `TestJankModalBrowser`, `TestJankRecorderContracts`); 2 pre-existing unrelated failures (`TestAuditRowsBoundBrowser` 224!=225 against SHA-256-identical embedded `dashboard.js`, `TestConversationLiveCallGraftBrowser` `ReferenceError: entriesBox` in untouched `dashboard-conversation.js:695`) kept out of scope per lead.
+- **Review:** `full` (4/4 uncapped `:large` read-only lenses — `correctness`, `fit`, `test`, `performance` — unanimously clean over `eb13cdf2a44d..d0102a3d0e`, 3 minor notes in `fit`, zero escalations, clean receipts recorded).
+
