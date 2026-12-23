@@ -4,12 +4,15 @@ package wsdashboard
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsconfigservice"
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -37,14 +40,31 @@ func TestRailWsbarGearLayoutBrowser(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
-	t.Setenv("WS_CACHE_HOME", t.TempDir())
-	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	cache, config := t.TempDir(), t.TempDir()
+	t.Setenv("WS_CACHE_HOME", cache)
+	t.Setenv("WS_CONFIG_HOME", config)
 	wsdevassets.Revert()
+	backend, _ := workflowModeTestBackend(t)
+	backend.Options = wsconfig.Options{CacheHome: cache, ConfigHome: config}
+	// Home's project snapshot includes the active rail session, and
+	// configLayers refuses a session context without an available session layer.
+	backend.Session = func(Registration) (wsconfigservice.SessionLayer, wsconfig.SessionWriter, string, bool) {
+		return wsconfigservice.SessionLayer{}, nil, "", true
+	}
 	f := startPageFixture(t, withWorkspaces(t), func(o *DaemonOptions) {
 		o.Port = 0
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
 		o.Tracker = &fakeTracker{}
+		o.Config = backend
+		o.Support = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/support/choices" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"harnesses":[]}`))
+		})
 	})
 	// Add a second short-named folder workspace with 0 live sessions so the test
 	// covers both a multi-session workspace and a short path with idle 0 counts.

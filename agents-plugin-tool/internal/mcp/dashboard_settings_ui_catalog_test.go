@@ -238,7 +238,6 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	}
 	unimplementedKeys := []string{
 		wsconfig.ItemAgentTierRoutingDynamic,
-		wsconfig.ItemWorkflowMode,
 	}
 	var panelCompanion []string
 	for _, row := range ui {
@@ -290,6 +289,11 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 			t.Fatalf("%s catalog row = %+v, want deprecated surface", key, row)
 		}
 	}
+	// workflow.mode is live on the settings panel: an absent surface means
+	// the panel (not unimplemented/deprecated), matching its live knob.
+	if row, ok := rows[wsconfig.ItemWorkflowMode]; !ok || row.Surface != "" {
+		t.Fatalf("%s catalog row = %+v, want panel surface (\"\")", wsconfig.ItemWorkflowMode, row)
+	}
 }
 
 func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
@@ -297,13 +301,12 @@ func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
 	if !(configKeyEntry{Unimplemented: true}).HiddenFromDiscovery() {
 		t.Fatal("Unimplemented: true must imply HiddenFromDiscovery()")
 	}
-	for _, key := range []string{wsconfig.ItemAgentTierRoutingDynamic, wsconfig.ItemAgentTierRoutingDynamicClassifier, wsconfig.ItemWorkflowMode} {
+	for _, key := range []string{wsconfig.ItemAgentTierRoutingDynamic, wsconfig.ItemAgentTierRoutingDynamicClassifier} {
 		entry := registryEntryByKey(key)
 		if !entry.Unimplemented || !entry.HideFromDiscovery || !entry.HiddenFromDiscovery() {
 			t.Fatalf("%s registry flags = (Unimplemented=%t, HideFromDiscovery=%t), want both true", key, entry.Unimplemented, entry.HideFromDiscovery)
 		}
 	}
-
 	s, _, lead := newParallelManifestServer(t)
 
 	assertHidden := func(id int) {
@@ -314,7 +317,7 @@ func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
 				t.Fatal(toolText(t, resp))
 			}
 			out := toolText(t, resp)
-			for _, key := range []string{wsconfig.ItemAgentTierRoutingDynamic, wsconfig.ItemAgentTierRoutingDynamicClassifier, wsconfig.ItemWorkflowMode} {
+			for _, key := range []string{wsconfig.ItemAgentTierRoutingDynamic, wsconfig.ItemAgentTierRoutingDynamicClassifier} {
 				if strings.Contains(out, key) {
 					t.Fatalf("config.list exposed unimplemented key %s:\n%s", key, out)
 				}

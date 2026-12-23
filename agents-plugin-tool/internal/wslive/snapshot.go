@@ -203,6 +203,17 @@ type Snapshot struct {
 	// leaves both absent. Readers that know no such member ignore them.
 	HolderID  string  `json:"holderId,omitempty"`
 	HolderSeq *uint64 `json:"holderSeq,omitempty"`
+	// WorkflowModeApplied, WorkflowModeEffective, WorkflowModeStale and
+	// WorkflowModeFallback mirror the hosted lead's launch-pin projection
+	// (wsagent State): the mode its instructions were launched with, the
+	// mode its scoped config resolves now, whether they differ, and
+	// whether the effective mode came from the plain-folder fallback.
+	// Additive snake_case members: older readers ignore them, an older
+	// writer drops them. They are recovery state, kept on disk.
+	WorkflowModeApplied   string `json:"workflow_mode_applied,omitempty"`
+	WorkflowModeEffective string `json:"workflow_mode_effective,omitempty"`
+	WorkflowModeStale     bool   `json:"workflow_mode_stale,omitempty"`
+	WorkflowModeFallback  bool   `json:"workflow_mode_fallback,omitempty"`
 	// InProcessLive is an in-memory-only marker (never serialized to disk) set
 	// by the daemon for a snapshot owned by an active in-process hosted runner
 	// slot. While true, Stale reports false regardless of UpdatedAt age so a

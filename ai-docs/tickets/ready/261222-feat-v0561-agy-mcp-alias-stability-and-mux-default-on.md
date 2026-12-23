@@ -1,5 +1,5 @@
 ---
-title: "v0.56.1 AGY MCP 별칭 고정(Boundary 4) 및 AGY 멀티플렉싱 기본값 활성화"
+title: "AGY MCP 별칭 고정(Boundary 4) 및 v0.56.2+ Phase 2 멀티플렉싱 기본값 활성화"
 blocked-by:
   - 261222-feat-v056-codex-mux-default-on
 related:
@@ -7,10 +7,10 @@ related:
 sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 2bbeb5d157507970
-sage-review-design-reviewed: 2bbeb5d157507970
+sage-review-design-reviewed: 17ffb2b24c13f304
 ---
 
-# v0.56.1 AGY MCP Alias Stability (Boundary 4) and AGY Multiplexer Default-ON
+# AGY MCP Alias Stability (Boundary 4) and v0.56.2+ Phase 2 Multiplexer Default-ON
 
 ## Background
 
@@ -25,9 +25,10 @@ child-local disambiguator to callers.
 
 Separately, `agy.acp_multiplexer` still ships disabled by default. The live
 probe evidence below shows the AGY alias behaviour is now understood and
-fixable, so this `v0.56.1` patch fixes `#254` (Boundary 4) and then flips the
-AGY multiplexer default to `true` — in that order, behind a strict 2-phase
-gate. Codex already flipped in `v0.56.0` (see Decisions); Pi SDK multiplexing
+fixable. Phase 1 fixed `#254` (Boundary 4) and has already landed on
+`develop`; Phase 2 flips the AGY multiplexer default to `true` in
+`v0.56.2+`, behind the existing strict 2-phase gate, per Owner `(6686)=a`.
+The ticket stem is retained for stable history and Phase 1 Result references. Codex already flipped in `v0.56.0` (see Decisions); Pi SDK multiplexing
 has no user toggle and is already unconditional; Claude CLI 2.1.346 stays 1:1
 per session with 15-minute idle parking and is out of scope.
 
@@ -102,10 +103,12 @@ precedent after `v0.56.0` is
     `(6497)=b` (ship Codex only in `v0.56.0` inside the combined ticket
     without an AGY-only follow-up — superseded by the deferral above);
     `(6497)=c` (flip both ON in `v0.56.0` without fixing `#254`).
-- `(6573)=ok` [announced]: Create a standalone `v0.56.1` AGY-only **T0**
-  patch ticket within the existing `0.56` T3 boundary. Update
+- `(6573)=ok` [announced, release target superseded by Owner `(6686)=a`]:
+  Retain the standalone AGY-only **T0** patch ticket within the existing
+  `0.56` T3 boundary. The original release target was `v0.56.1`; the active
+  Phase 2 target is now `v0.56.2+`. Update
   `ai-docs/manuals/release-compatibility.md` Row 63 (`:225`) AGY entry to
-  reflect default-ON in `v0.56.1`: an explicit stored `false` is still
+  reflect default-ON in `v0.56.2+`: an explicit stored `false` is still
   honored, and only unset defaults flip to `true`.
   - T0 compatibility rationale (source-backed): the flip changes only the
     unset/builtin default — the built-in `"false"` at
@@ -210,8 +213,10 @@ precedent after `v0.56.0` is
     (reproducing/guarding the stale cached tool-prefix bug observed in
     live `whiteboard-executor` sessions; cf. the existing `tools/call`
     count assertion at `lead_live_test.go:732-733`).
-- `(6575)=a` [policy]: Single `v0.56.1` ticket with a strict **2-phase
-  gate**:
+- `(6575)=a` [policy, release target superseded by Owner `(6686)=a`]:
+  Retain a single ticket with a strict **2-phase gate**. The original
+  `v0.56.1` release target is superseded for unfinished Phase 2 by
+  `v0.56.2+`; Phase 1 is already landed on `develop`:
   - **Phase 1:** Implement and verify Boundary 4 (deterministic `reply_id`
     MCP alias derivation, bidirectional outbound/inbound rewriting,
     shared-AGY collision detection with dedicated fallback per `(6581)=a`,
@@ -219,13 +224,23 @@ precedent after `v0.56.0` is
     live tests covering recycle+resume, daemon-restart/holder-handoff
     rejoin, and `tools/call` round-trip) while the AGY default remains
     `false`.
-  - **Phase 2 (gated on Phase 1 passing):** Flip the AGY multiplexer
+  - **Phase 2 (gated on Phase 1 passing, target `v0.56.2+`):** Flip the AGY multiplexer
     default to `true`, enforce `session`-scope exclusion (`(6576)=a`),
     update 11-locale i18n/manifest/digest/docs/Row 63/tests, and verify
     full unit + parity + live tests (followed by Office/Home canary
     verification after merge).
   - Rejected `(6575)=b`: Splitting Phase 1 and Phase 2 into two separate
     tickets.
+- `(6686)=a` [policy, Owner-confirmed 2026-12-23 11:34 KST, Whiteboard
+  `v056-cutover-deadend-trap-elimination`]: Supersedes only the release-target
+  commitments in `(6573)` / `(6575)` and the historical AGY deferral in
+  `261222-feat-v056-codex-mux-default-on`. Reserve `v0.56.1` for the minimal
+  emergency hotfix branched from `v0.56.0` (`6f8590f735d2`):
+  `261223-bug-v056-cutover-deadend-trap-elimination`, plus verified `wrapHold`
+  if needed, preserving T0–T2 compatibility and merging back to `develop`.
+  All non-P0 post-`v0.56.0` develop work, including this ticket's Phase 2
+  AGY default-ON and Row 63 release target, moves to `v0.56.2+`. Historical
+  provenance quotes and frozen Phase 1 remain unchanged.
 - `(6576)=a` [policy]: Exclude `session` scope for
   `agy.acp_multiplexer` — align the runtime precedence to
   `project > repo > global > builtin` (matching Codex `(6528)` in
@@ -568,7 +583,7 @@ its manifest/registry entry. Codex sites are NOT touched.
   (`settings_description_digest_test.go:58`) passes against the new
   manifest + locale descriptions.
 - Docs: update `ai-docs/manuals/ws-mcp.md:2927-2932` (`agy.acp_multiplexer`
-  defaults to `true` in `v0.56.1`, requires the Phase 1 alias fix,
+  defaults to `true` in `v0.56.2+` per `(6686)=a`, requires the Phase 1 alias fix,
   precedence/exclusion aligned with Codex; custom-env/unset-ACP bypasses
   preserved) and keep the recovery explicit-disable guidance at
   `ws-mcp.md:4104-4108` (setting `agy.acp_multiplexer=false` at

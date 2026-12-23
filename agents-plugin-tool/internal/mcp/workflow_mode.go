@@ -114,6 +114,17 @@ func (s *Server) resolveWorkflowMode() {
 		return
 	}
 	if s.conversation != "" || s.hostedSessionKey() != "" {
+		// A true hosted connection without a trusted pin (opts pin or
+		// token-resolved ProxyHello) keeps the legacy default — except
+		// the deny-only launch env: the runner stamps the captured
+		// mode into its stdio ws-mcp entry env, and that entry env can
+		// only narrow (hide tools), never widen past the default. A
+		// wsflow env claim therefore changes nothing here; only a
+		// hiding mode is honored, exactly like the worker branch.
+		if spec, ok := wsflowmode.Get(wsflowmode.ModeID(strings.TrimSpace(s.getenv(wsagent.EnvWorkflowMode)))); ok && spec.HideSWWorkflowTools {
+			s.workflowModeSpec = spec
+			return
+		}
 		s.workflowModeSpec = defaultWorkflowModeSpec()
 		return
 	}

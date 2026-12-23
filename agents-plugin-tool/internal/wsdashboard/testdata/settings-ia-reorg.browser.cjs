@@ -2,13 +2,14 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
+const {applyDefaultTimeouts} = require('../../wstestutil/js/testwait.cjs');
 const [login, enabled] = process.argv.slice(2);
 const captureDir = process.env.WS_IA_REORG_CAPTURES || '';
 (async () => {
   const browser = await chromium.launch({headless: true});
   try {
     const page = await browser.newPage({viewport: {width: 1440, height: 960}, locale: 'en-US', reducedMotion: 'reduce'});
-    page.setDefaultTimeout(15000);
+    applyDefaultTimeouts(page);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(login);
@@ -77,7 +78,7 @@ const captureDir = process.env.WS_IA_REORG_CAPTURES || '';
       assert.match(await frame().locator('.subtab[aria-pressed=true]').textContent(), key.startsWith('dashboard') ? /Dashboard/ : /Claude/);
     }
     await jump('dashboard.lang_seeded');
-    assert.equal(await frame().locator('.subtab[aria-pressed=true] .scnt').textContent(), '11');
+    assert.equal(await frame().locator('.subtab[aria-pressed=true] .scnt').textContent(), '17');
     await frame().locator('[data-subgroup=dash-notify] [data-config-key="dashboard.lang_seeded"]').waitFor();
     assert.equal(await frame().locator('[data-config-key^="dashboard.voice_"],[data-config-key="dashboard.extension_sources"]').count(), 0);
     await jump('dashboard.extension_sources');
@@ -178,15 +179,17 @@ const captureDir = process.env.WS_IA_REORG_CAPTURES || '';
       if (sec === 'workflow') await shot('live-960-workflow.png');
       assert(await frame().locator('html').evaluate(n => n.scrollWidth <= n.clientWidth), sec + ' overflow');
     }
+    const {homeFrame, toc} = require('./onboarding-browser-helpers.cjs')(origin, '');
     await page.goto(origin + '/');
-    const home = page.frameLocator('#frames iframe.sframe.on');
+    let home = await homeFrame(page);
     for (const [chapter, section] of [['compaction','compaction'],['worktree','execution'],['review-gates','review']]) {
-      await home.locator('[data-chapter="' + chapter + '"].wob-toc-item').click();
+      await toc(home, chapter).click();
       const link = home.locator('[data-onboarding-settings-link]');
       assert.equal(await link.getAttribute('data-href'), '/settings?section=' + section);
       await link.click();
       await nav(section).and(frame().locator('[aria-current=true]')).waitFor();
       await page.goto(origin + '/');
+      home = await homeFrame(page);
     }
     assert.deepEqual(errors, []);
     console.log('PASS settings IA, search, widget persistence, tutorial links, responsive; account=' + enabled);

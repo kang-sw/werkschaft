@@ -10,6 +10,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -48,6 +49,50 @@ type conv struct {
 	turnAlarmCheckOnly   bool
 	turnDaemonInternal   bool
 	alarmNudgeSuppressed bool
+
+	// workflowModeTarget is the actor-only explicit-rotation target.
+	// The apply path sets it on the conv loop before a start/restart;
+	// captureWorkflowMode consumes it on the next non-attach launch and
+	// clears it, so it never persists or survives into a reattach.
+	workflowModeTarget wsflowmode.ModeID
+	// workflowModeStampDeferred holds a rotation start's stamp back
+	// from the record until the rotation completes; the staged stamp
+	// itself lives in workflowModeStagedStamp. Loop-owned, set and
+	// cleared around one start attempt by begin/endWorkflowModeStart.
+	workflowModeStampDeferred bool
+	workflowModeStagedStamp   *stagedWorkflowModeStamp
+	// workflowModeDurableFresh marks that this attempt minted the
+	// durable session id it launches with (runner_process preassign),
+	// so that preassigned id reads as a first launch, not a resume.
+	// Set and consumed on the loop around one start attempt.
+	workflowModeDurableFresh bool
+	// workflowModeStampEligible is settled by captureWorkflowMode for
+	// the in-flight lead start: only a fresh capture, an explicit
+	// actor target, or a resume whose prior stamp validated may
+	// publish a stamp once that start succeeds. A legacy or untrusted
+	// resume leaves the record's stamp state untouched. Loop-owned,
+	// consumed inside the start's success update.
+	workflowModeStampEligible bool
+	// workflowMode is the cached launch-pin projection State and
+	// SessionMeta publish (workflow_mode_state.go): refreshed only at
+	// cold boundaries on this loop (launch settlement, rejoin,
+	// rotation settlement, config-write notification), never resolved
+	// while this mu is held or on a streaming hot path.
+	workflowMode workflowModeProjection
+	// workflowModeRefreshPending coalesces config-write refresh
+	// requests into one queued loop run; the pending run resolves
+	// fresh when it executes, so a mutation during a blocked launch
+	// surfaces after settlement instead of being lost. Cleared at the
+	// queued callback's entry (before it resolves) so a mutation
+	// arriving during that resolution queues a follow-up run instead
+	// of being coalesced away (workflow_mode_state.go).
+	workflowModeRefreshPending atomic.Bool
+	// workflowModeGenSeen is the runner workflow-mode generation this
+	// conversation captured at its last settlement resolution start.
+	// Registration compares it against the runner generation after
+	// inserting into r.convs to close the pre-insertion window where a
+	// RefreshWorkflowModes snapshot could not see this conversation.
+	workflowModeGenSeen atomic.Uint64
 
 	// Retain the observed turn holder when exit cleanup clears Record.HolderID.
 	lifecycleHolderID string
@@ -620,6 +665,10 @@ type conv struct {
 	replayBoundary bool
 	wrapHold       bool
 	wrapTurnSeen   bool
+	wrapGraceC     <-chan time.Time
+	wrapGraceStop  func()
+	// A TurnEnd is not a whole holder record until its LineEnd arrives.
+	holderIdleLine uint64
 	// seq is the last holder record sequence applied whole; seqDirty that
 	// the record does not hold it yet. live.ringDirty makes a ring line's
 	// end persist it at once.
@@ -1100,6 +1149,7 @@ func (c *conv) loop() {
 		modelWaitC = c.modelWaitC
 		modelWaitDrainC = c.modelWaitDrainC
 		modelWaitCancelC = c.modelWaitCancelC
+		wrapGraceC := c.wrapGraceC
 		modelWaitBackoffC = c.modelWaitBackoffC
 		quotaC = c.quotaC
 		if c.spawnTimer != nil {
@@ -1267,6 +1317,8 @@ func (c *conv) loop() {
 			c.modelWaitFallbackTimedOut()
 		case <-modelWaitDrainC:
 			c.modelFailureDrainTimedOut()
+		case <-wrapGraceC:
+			c.wrapHoldCancelTimedOut()
 		case <-modelWaitCancelC:
 			c.modelWaitCancelTimedOut()
 		case <-modelWaitBackoffC:

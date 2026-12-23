@@ -397,7 +397,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		}
 	}
 	if lead != nil && lead.PermissionLevel != "" {
-		base := Record{Lead: true, Backend: rp.Definition.Backend, PermissionMode: rp.Definition.PermissionMode}
+		base := Record{Lead: true, Backend: rp.Definition.Backend, CompanionRole: lead.CompanionRole, PermissionMode: rp.Definition.PermissionMode}
 		if lead.PermissionMode != "" {
 			base.PermissionMode = lead.PermissionMode
 		}

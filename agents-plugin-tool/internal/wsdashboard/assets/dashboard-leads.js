@@ -254,6 +254,7 @@
     harnessDraw(st);
     quotaDraw(st);
     authRefreshDraw(st);
+    workflowModeBannerDraw(st);
     modelMetadataWarningDraw(st);
     if (!box) return;
     var open = !leadGone(st), pin = pinned(), keep = {}, changed = apMountAnswered() || !!lead.approvalChanged;
@@ -448,6 +449,70 @@
     e.preventDefault();
     authRefreshReveal();
   });
+  // The workflow-mode mismatch banner (frontend/src/workflow-mode-banner.ts)
+  // sits before #qcbox. It reacts immediately to SSE #r-head swaps and to
+  // GET /agents/<id> state updates, with generation guards across session swaps.
+  var wmBanner = null;
+  var wmPostGen = 0;
+  function workflowModeBannerCtl() {
+    if (wmBanner) return wmBanner;
+    var mod = window.WsWorkflowModeBanner;
+    if (!mod || typeof mod.createWorkflowModeBanner !== "function") return null;
+    wmBanner = mod.createWorkflowModeBanner({
+      doc: doc,
+      anchor: function () { return $("qcbox"); },
+      t: function () { return wsT.apply(null, arguments); },
+      post: function (body, done) {
+        var page = rid, postGen = wmPostGen;
+        var live = typeof sessionCurrent === "function" ? sessionCurrent() : null;
+        railPost("/agents/" + encodeURIComponent(page) + "/apply-workflow-mode", body, function (status, v, txt) {
+          var obj = v && typeof v === "object" ? v : null;
+          if (postGen !== wmPostGen || page !== rid || (live && !live())) return;
+          done(status, obj, txt || "");
+        });
+      },
+      current: function () {
+        var page = rid, postGen = wmPostGen, live = typeof sessionCurrent === "function" ? sessionCurrent() : null;
+        return function () { return postGen === wmPostGen && page === rid && (!live || live()); };
+      },
+      refresh: function () { leadFetch(); },
+      formatError: function (status, txt) { return leadErr(status, txt); },
+      error: function (status, txt) { toast(leadErr(status, txt)); },
+      pinned: function () { return pinned(); },
+      queuePin: function () { queuePinConvo(); }
+    });
+    return wmBanner;
+  }
+  function workflowModeHeadState() {
+    var mod = window.WsWorkflowModeBanner;
+    if (!mod || typeof mod.workflowModeStateFromHead !== "function") return null;
+    var r = typeof root !== "undefined" && root ? root : doc.documentElement;
+    var isChild = !!(r && r.hasAttribute && r.hasAttribute("data-child"));
+    var canControl = !!(r && r.hasAttribute && (r.hasAttribute("data-can-control") || r.hasAttribute("data-can-edit-settings")));
+    return mod.workflowModeStateFromHead(doc, {
+      rid: String(rid || ""),
+      hosted: typeof hostedPage !== "undefined" && !!hostedPage,
+      handed: typeof handedPage !== "undefined" && !!handedPage,
+      isChild: isChild,
+      canControl: canControl
+    });
+  }
+  function workflowModeBannerSyncHead() {
+    var c = workflowModeBannerCtl();
+    if (!c) return;
+    if (lead.gone || (lead.st && (leadGone(lead.st) || !lead.st.lead || lead.st.is_child || lead.st.can_control === false))) {
+      c.draw(lead.gone ? null : lead.st);
+      return;
+    }
+    c.drawHead(workflowModeHeadState());
+  }
+  function workflowModeBannerDraw(st) {
+    var c = workflowModeBannerCtl();
+    if (!c) return;
+    if (lead.gone) { c.draw(null); return; }
+    if (st) { c.draw(st); return; }
+    c.drawHead(workflowModeHeadState());
+  }
   var mmwState = { sig: "" };
   function mmwFormatCount(n) {
     var v = Number(n);
@@ -652,6 +717,7 @@
       document.querySelectorAll("[data-child-close]").forEach(function (b) {
         if (subagentClosing[b.getAttribute("data-reply-id")] === "closed") markChildCloseButton(b);
       });
+      workflowModeBannerSyncHead();
     }
     if (name === "head" || name === "convlive") refresh = leadStateChanged();
     if (name === "head" && lead.st) composerSync(lead.st);
@@ -1079,6 +1145,8 @@
     authPostGen++;
     authPostSnap = null;
     if (authRefresh) authRefresh.reset();
+    wmPostGen++;
+    if (wmBanner) wmBanner.reset();
     if (handedEl) { handedEl.remove(); handedEl = null; }
     if (typeof lead !== "undefined") {
       lead.st = lead.need = null;
@@ -1089,4 +1157,6 @@
       lead.approvalChanged = false;
     }
   });
+  if (typeof onSessionBoot === "function") onSessionBoot(workflowModeBannerSyncHead);
+  workflowModeBannerSyncHead();
 

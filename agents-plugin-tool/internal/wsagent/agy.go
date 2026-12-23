@@ -117,6 +117,7 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 			Since:                     "1.5.14",
 			LaunchMode:                agyCutoverMode,
 			RejectTools:               []string{agyCommandTool},
+			SilentRouterAllow:         agySilentRouterAllow,
 			AutoApprove:               agyCutoverAutoApprove,
 			Instruction:               agyExecCutoverInstruction,
 			UnrequestedCommandWarning: agyUnrequestedCommandWarning,

@@ -21,14 +21,26 @@ func (d *Daemon) routerSessionOpen(replyID string) bool {
 	return found && routerSession(s)
 }
 
+// recordRouterHTTPSkip forwards one fixed HTTP-layer skip reason to the
+// optional diagnostics host. Callers gate it to trusted local, non-cross-site,
+// opted-in sends; a host without the interface silently drops the record,
+// matching the ordinary delivery fallback.
+func (d *Daemon) recordRouterHTTPSkip(replyID, reason string) {
+	if host, ok := d.agents.(routerDiagnosticsHost); ok {
+		host.RecordRouterHTTPSkip(replyID, reason)
+	}
+}
+
 func (req messageRequest) boardLinks() bool {
 	return len(req.Chips)+len(req.Topics)+len(req.Mentions)+len(req.CloseRequests) != 0
 }
 
-// Commands (including those expanded to text), voice, web and file input
-// stay on their existing paths. Never resolve a reference for inference.
+// Commands (including those expanded to text), web and file input stay
+// on their existing paths. Voice input is eligible like typed text: the
+// voice wrapper is synthesized later by Entry.Text(), so raw markup in
+// Text still bypasses. Never resolve a reference for inference.
 func (req messageRequest) routeCandidate() bool {
-	if req.Command != "" || req.Args != "" || req.VoiceInput ||
+	if req.Command != "" || req.Args != "" ||
 		req.attachmentCount() != 0 || len(req.RefNums)+len(req.Picks)+len(req.Consoles) != 0 {
 		return false
 	}
@@ -51,6 +63,9 @@ type pageMessageRoute struct {
 	staged *wsinbox.StagedMessage
 	target PageRoute
 	routed bool
+	// diag marks a trusted local, non-cross-site, opted-in send whose
+	// HTTP-layer skips may be recorded at commit time.
+	diag bool
 }
 
 // Called under PageInput, inboxMu and any applicable board incarnation lock.
@@ -59,17 +74,26 @@ func (d *Daemon) commitPageMessage(dir, replyID string, req messageRequest, cand
 	steer := req.Steer && d.canSteerInbox(replyID)
 	commit := candidate.staged.Commit
 	var admit func(wsinbox.Record) bool
-	if candidate.target != nil && d.routerSessionOpen(replyID) {
-		if candidate.staged.Journaled() || req.boardLinks() || strings.Contains(strings.ToLower(req.Text), "<wb:") {
-			if board, ok := candidate.target.(BoardPageRoute); ok {
-				commit, admit = candidate.staged.CommitBoard, board.AdmitBoard
+	if candidate.target != nil {
+		if d.routerSessionOpen(replyID) {
+			if candidate.staged.Journaled() || req.boardLinks() || strings.Contains(strings.ToLower(req.Text), "<wb:") {
+				if board, ok := candidate.target.(BoardPageRoute); ok {
+					commit, admit = candidate.staged.CommitBoard, board.AdmitBoard
+				} else if candidate.diag {
+					d.recordRouterHTTPSkip(replyID, "http_board_unsupported")
+				}
+			} else {
+				admit = candidate.target.Admit
 			}
-		} else {
-			admit = candidate.target.Admit
+		} else if candidate.diag {
+			d.recordRouterHTTPSkip(replyID, "http_session_closed")
 		}
 	}
 	id, routed, err := commit(dir, steer, admit)
 	if err != nil {
+		if candidate.diag {
+			d.recordRouterHTTPSkip(replyID, "http_commit_failed")
+		}
 		return d.messageSendError(err)
 	}
 	if routed {

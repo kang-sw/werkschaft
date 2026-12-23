@@ -233,6 +233,11 @@ type Record struct {
 	// whole: after a daemon restart the holder replays its ring, and
 	// records up to this one rebuild state without being written again.
 	HolderSeq uint64 `json:"holder_seq,omitempty"`
+	// HolderIdleSeq is the last settled turn boundary in this holder's
+	// ring. An older writer preserves these top-level members but cannot
+	// clear them on submission, so any change in Sends invalidates them.
+	HolderIdleSeq   uint64 `json:"holder_idle_seq,omitempty"`
+	HolderIdleSends uint64 `json:"holder_idle_sends,omitempty"`
 	// Answered are the request ids of the tool permission prompts answered
 	// and not yet seen settled. The answer went to the process's input,
 	// which the holder's ring does not hold, so a replay shows such a
@@ -315,6 +320,22 @@ type Record struct {
 	// Additive top-level member on Record (T0).
 	InjectedPromptBytes int  `json:"injected_prompt_bytes,omitempty"`
 	WebResearchOnly     bool `json:"web_research_only,omitempty"`
+	// WorkflowModeApplied describes the instructions installed by a successful
+	// hosted lead launch. Trust it only with its matching launch identity.
+	// ParentWorkflowMode remains a separate, deny-only worker restriction.
+	WorkflowModeApplied string               `json:"workflow_mode_applied,omitempty"`
+	WorkflowModeBinding *workflowModeBinding `json:"workflow_mode_binding,omitempty"`
+	// WorkflowModeDurableFreshSessionID is the additive top-level marker
+	// (T0) runner_process persists beside a durable session id it mints
+	// for a first launch attempt. It distinguishes a failed-first-start
+	// retry after a daemon restart (the minted id is recorded but no
+	// process ever ran under it) from a true legacy resume, and is
+	// cleared by the first successful start that carries that id.
+	WorkflowModeDurableFreshSessionID string `json:"workflow_mode_durable_fresh_session_id,omitempty"`
+	// Keep the apply intent at the top level. Older writers preserve unknown
+	// Record members, but rewrite the fields inside PendingCompaction.
+	PendingWorkflowMode *workflowModeIntent `json:"pending_workflow_mode,omitempty"`
+
 	// HarnessInstructionsApplied is the holder-bound stamp of the harness and
 	// harness-plus-model instruction text the current process received at its
 	// latest actual setup (harness_instructions.go). Additive optional
@@ -424,6 +445,15 @@ type Record struct {
 	unknown map[string]json.RawMessage
 }
 
+func (rec *Record) clearHolderIdle() {
+	rec.HolderIdleSeq, rec.HolderIdleSends = 0, 0
+}
+
+func (rec *Record) resetHolder(id string, pid int) {
+	rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
+	rec.clearHolderIdle()
+}
+
 // UnmarshalJSON keeps fields this daemon does not know without treating known
 // optional fields as unknown when their next value is omitted.
 func (rec *Record) UnmarshalJSON(data []byte) error {
@@ -514,6 +544,22 @@ func (rec Record) MarshalJSON() ([]byte, error) {
 		return journal.marshalRecord(members)
 	}
 	return json.Marshal(members)
+}
+
+// Workflow mode bindings and intents are immutable after publication so
+// snapshots can safely share them across Record copies.
+type workflowModeBinding struct {
+	ReplyID     string `json:"reply_id"`
+	Backend     string `json:"backend"`
+	HolderID    string `json:"holder_id,omitempty"`
+	SessionID   string `json:"session_id,omitempty"`
+	SessionFile string `json:"session_file,omitempty"`
+}
+
+type workflowModeIntent struct {
+	Target      wsflowmode.ModeID `json:"target"`
+	ForceRotate bool              `json:"force_rotate"`
+	TriggerPath string            `json:"trigger_path"`
 }
 
 // AccountSlotStamp records the harness and slot binding captured when

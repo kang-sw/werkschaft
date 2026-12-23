@@ -194,6 +194,9 @@ type holderChild struct {
 	// skipTo is the last record sequence the runner applied under an
 	// earlier daemon: records up to it are replay.
 	skipTo uint64
+	// idleSeq is immutable during replay. Only loss through this boundary
+	// is harmless, even when the previous daemon applied later records.
+	idleSeq uint64
 	// ringSkip is the launch's wsholder.LaunchSpec.RingSkip: output lines
 	// the backend's mapper drops, kept out of the ring.
 	ringSkip string
@@ -250,6 +253,13 @@ type holderChild struct {
 	stopErr error
 	// killed records this daemon's kill request under mu, before Stop runs.
 	killed bool
+}
+
+func (h *holderChild) resumeFrom(rec Record) {
+	h.id, h.skipTo = rec.HolderID, rec.HolderSeq
+	if rec.HolderIdleSeq > 0 && rec.HolderIdleSends == rec.Sends {
+		h.idleSeq = rec.HolderIdleSeq
+	}
 }
 
 // start makes h the child of p: it attaches to the holder h.id names, or
@@ -586,10 +596,12 @@ func (h *holderChild) event(ev wsholder.Event) {
 		// The records From..To-1 left the ring before they reached this
 		// daemon: a line in progress lost its middle and is no line.
 		h.partial = nil
-		if ev.To > 0 {
+		if ev.To > 1 {
 			h.seen(ev.To - 1)
 		}
-		h.proc.deliver(Event{ReplayGap: true})
+		if h.idleSeq == 0 || ev.To > h.idleSeq+1 {
+			h.proc.deliver(Event{ReplayGap: true})
+		}
 	case "exit":
 		h.seen(ev.Seq)
 		var err error
@@ -629,14 +641,17 @@ func (h *holderChild) buffered(seq uint64) bool {
 // replayUntil tells an attached process the first and the last record
 // sequence the holder held when the daemon attached: once the last has been
 // delivered the process sends ReplayDone, marked ReplayLost when the ring
-// has dropped records (its first is past 1). That covers a ring that
-// wrapped while the earlier daemon was still attached, whose first is not
-// past the record after skipTo: the replay rebuilds the turn state from the
-// ring alone, so a turn start that left it is lost all the same.
+// lost records after the last proven idle boundary. Without one even
+// a wrap while attached can lose a turn start that skipTo cannot restore.
 func (h *holderChild) replayUntil(first, target uint64) {
 	h.mu.Lock()
 	h.target, h.targetSet = target, true
-	h.wrapped = first > 1
+	// The hub consumes replay_done. An entirely evicted ring has no
+	// events to advance last, but its missing prefix reaches the target.
+	if first > 1 && first-1 > h.last {
+		h.last = first - 1
+	}
+	h.wrapped = first > h.idleSeq+1
 	h.mu.Unlock()
 	h.checkReplayed()
 }

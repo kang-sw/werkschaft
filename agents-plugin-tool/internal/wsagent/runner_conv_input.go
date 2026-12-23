@@ -408,7 +408,7 @@ func (c *conv) hasPendingKick() bool {
 	return c.boardRoute.Load() != nil || c.boardReplace.Load() != nil || held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 && !c.reportsParked() ||
 		c.rec.DurableTurn != nil || c.compactCutResume && c.compactPending != nil || c.kickDeferred.Load() || c.quotaPendingFire ||
 		(c.compactResume && c.compactNote != "") ||
-		c.compactPending != nil && c.compactPending.triggerPath == retiredSummaryTriggerPath
+		c.compactPending != nil && (c.compactPending.triggerPath == retiredSummaryTriggerPath || c.compactPending.retiredSummary)
 }
 
 // deferKickIfUnpublished defers a processless start kick until
@@ -433,6 +433,15 @@ func (c *conv) deferKickIfUnpublished() bool {
 func (c *conv) kick() {
 	if c.boardReplace.Load() != nil {
 		// Guarded predecessor: requeue the wake (see mailChanged).
+		c.signalInbox()
+		return
+	}
+	if c.workflowModeStagedStamp != nil {
+		// A deferred workflow-mode rotation owns the replacement
+		// process until its checked stamp publication lands: no
+		// input may dispatch to it under the still-unpublished
+		// stamp. Requeue the wake so held work redispatches after
+		// settlement (publication, or retire-and-restore on failure).
 		c.signalInbox()
 		return
 	}
@@ -969,9 +978,22 @@ func (c *conv) kickInput() {
 	startedAt := sentAt.UnixMilli()
 	heldAgy := c.r.heldInternalWorker(c.record())
 
-	if !durable && len(recs) > 0 {
-		// Keep drained input recoverable until the send succeeds.
-		c.update(func(rec *Record) { rec.Queued = queue })
+	c.holderIdleLine = 0
+	if !durable && (len(recs) > 0 || c.rec.HolderIdleSeq != 0) {
+		// Revoke the idle proof before the holder can accept input, even
+		// when only previously queued input or mail is being submitted.
+		hadIdle := c.rec.HolderIdleSeq != 0
+		saveErr := c.update(func(rec *Record) {
+			rec.Queued = queue
+			rec.clearHolderIdle()
+		})
+		if saveErr != nil && hadIdle {
+			// A crash could still find the old proof. Keep the input queued
+			// and retire this holder before another attempt.
+			c.setStatus(func() { c.lastErr = saveErr.Error() })
+			c.stopProcess("")
+			return
+		}
 		if len(orphanClaims) > 0 {
 			c.checkedOrphanClaims = true
 		}

@@ -2,6 +2,7 @@
 title: 워크플로우 모드(Vanilla/wsflow) 도입 및 확장형 모드 레지스트리 에픽
 sage-review-design: completed
 sage-review-design-reviewed: 5746254a0a1204c7
+completed: 2026-12-23
 ---
 
 # Workflow Modes (`vanilla` / `wsflow`) and Extensible Mode Registry
@@ -107,3 +108,8 @@ This epic delivers Phase 1 of the mode architecture:
 - **Done:** All 5 child tickets land on `develop` with passing Go/FE verification suites, zero T0 compatibility regressions, verified side-by-side visual capture against `ai-docs/assets/mockups/261217/workflow-mode-page0/index.html`, a Git-less plain-folder acceptance scenario verifying fallback to `vanilla`, its badge and clean context with no spurious rotation, and a separate Git-backed acceptance scenario verifying both effective-mode transitions and forced rotation across Claude, Codex, AgY, Pi, and Werk. Rotation verification includes a concurrent config edit, launch failure retaining the previous applied mode, and legacy-session refresh without prompt/tool drift. Live mode-change exposure is gated on the shared launch-pinning integration (5554), and the `file-editor` recommendation is published with Child 3 (5555).
 - **Dropped:** Owner cancels workflow-mode separation before implementation completes.
 - **Deferred:** External/user-authored custom mode plugins, marketplace distribution of mode packs, and per-role manual modularization (`261117-feat-role-scoped-workflow-context`).
+
+
+## Resolution (2026-12-23)
+
+All 5 child tickets completed and merged to develop (Child 5 landed at 094ac4a2f2ef). Live Workflow Mode UI verified on both Home Mac Canary #62/#63 (0 errors, 0 raw i18n keys) and Office PC Canary #97 + native-Windows self-verify at 6789f0e30dc2 (Go 158P/0F, FE 5090P/0F, TestWorkflowModeUIBrowser PASS 21.69s, 0 errors), and Owner confirmed final UI check (6761)=ok authorizing epic closure per (6682)=a.

@@ -231,6 +231,13 @@ type pageInputs struct {
 	// Compacting is the runner's in-memory compaction state
 	// (AgentSessionMeta.Compacting); SessionView.Compacting gates it.
 	Compacting bool
+	// WorkflowModeApplied/Effective/Stale/Fallback carry the runner's
+	// launch-pin projection (AgentSessionMeta's workflow fields);
+	// SessionView copies them for hosted sessions only.
+	WorkflowModeApplied   string
+	WorkflowModeEffective string
+	WorkflowModeStale     bool
+	WorkflowModeFallback  bool
 	// Lookup resolves the other sessions this daemon serves that the view
 	// names.
 	Lookup sessionLookup
@@ -349,6 +356,12 @@ func buildSessionView(in pageInputs) SessionView {
 		v.UserMessagePreRouterRev = in.UserMessagePreRouterRev
 	}
 	v.Compacting = sessionCompacting(reg, v.Lifecycle, v.Live, in.Compacting)
+	if reg.Hosted {
+		v.WorkflowModeApplied = in.WorkflowModeApplied
+		v.WorkflowModeEffective = in.WorkflowModeEffective
+		v.WorkflowModeStale = in.WorkflowModeStale
+		v.WorkflowModeFallback = in.WorkflowModeFallback
+	}
 	v.CredentialStale = in.CredentialStale
 	v.AuthRefreshQueued = in.AuthRefreshQueued
 	if in.HarnessInstructions != nil {

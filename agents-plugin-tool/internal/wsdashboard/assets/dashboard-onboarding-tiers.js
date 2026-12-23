@@ -12,8 +12,8 @@
   var TIER_META = {
     small: { tag: "js.onboarding.tiers.small.tag", desc: "js.onboarding.tiers.small.desc" },
     medium: { tag: "js.onboarding.tiers.medium.tag", desc: "js.onboarding.tiers.medium.desc" },
-    large: { tag: "js.onboarding.tiers.large.tag", desc: "js.onboarding.tiers.large.desc" },
-    xlarge: { tag: "js.onboarding.tiers.xlarge.tag", desc: "js.onboarding.tiers.xlarge.desc" }
+    large: { tag: "js.onboarding.tiers.large.tag", desc: "js.onboarding.tiers.large.desc", nonSwDesc: "js.onboarding.tiers.non_sw.large.desc" },
+    xlarge: { tag: "js.onboarding.tiers.xlarge.tag", desc: "js.onboarding.tiers.xlarge.desc", nonSwDesc: "js.onboarding.tiers.non_sw.xlarge.desc" }
   };
   var HARNESS_NAME = {
     claude: "js.onboarding.harness.name.claude",
@@ -399,8 +399,15 @@
       });
     }
 
+    function isNonSW() {
+      if (typeof ctx.isNonSWCopy === "function") return !!ctx.isNonSWCopy();
+      var w = window.WsWorkflowModeUI;
+      return !!(w && typeof w.isNonSWCopy === "function" && w.isNonSWCopy(ctx.state && (ctx.state.projectSnapshot || ctx.state.snapshot)));
+    }
+
     function buildRow(r, allRows, hChoice) {
       var meta = TIER_META[r.tier];
+      var nonSW = isNonSW();
       var draft = getDraft(st.harnessId, r);
       var row = el("div", "wob-ht-row");
       row.setAttribute("data-onboarding-tier-row", r.tier);
@@ -412,7 +419,7 @@
       top.appendChild(badge);
       top.appendChild(el("span", "wob-ht-tag", t(meta.tag)));
       info.appendChild(top);
-      info.appendChild(el("p", "wob-ht-desc", t(meta.desc)));
+      info.appendChild(el("p", "wob-ht-desc", t(nonSW && meta.nonSwDesc ? meta.nonSwDesc : meta.desc)));
       var defText = r.def.model
         ? t("js.onboarding.tiers.default_ref", r.def.model, r.def.effort || t("js.onboarding.tiers.effort_off"))
         : t("js.onboarding.tiers.default_unset");

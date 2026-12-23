@@ -17,23 +17,40 @@ func TestNativeAutoDashboardRunnerWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	wired := false
+	modeParam := false
+	workflowModePasses := 0
 	ast.Inspect(file, func(node ast.Node) bool {
 		kv, ok := node.(*ast.KeyValueExpr)
 		if !ok {
 			return true
 		}
 		name, ok := kv.Key.(*ast.Ident)
-		if !ok || name.Name != "LeadNativeAutoAllowedTools" {
+		if !ok || name.Name != "LeadNativeAutoAllowedToolsWithMode" {
 			return true
 		}
 		ast.Inspect(kv.Value, func(inner ast.Node) bool {
-			call, ok := inner.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if ok && sel.Sel.Name == "ClaudeNativeAutoAllowedTools" {
-				wired = true
+			switch inner := inner.(type) {
+			case *ast.FuncLit:
+				if inner.Type.Params != nil {
+					for _, field := range inner.Type.Params.List {
+						for _, param := range field.Names {
+							if param.Name == "mode" {
+								modeParam = true
+							}
+						}
+					}
+				}
+			case *ast.CallExpr:
+				sel, ok := inner.Fun.(*ast.SelectorExpr)
+				if ok && sel.Sel.Name == "ClaudeNativeAutoAllowedTools" {
+					wired = true
+				}
+			case *ast.KeyValueExpr:
+				key, ok := inner.Key.(*ast.Ident)
+				value, isIdent := inner.Value.(*ast.Ident)
+				if ok && isIdent && key.Name == "WorkflowMode" && value.Name == "mode" {
+					workflowModePasses++
+				}
 			}
 			return true
 		})
@@ -41,6 +58,15 @@ func TestNativeAutoDashboardRunnerWiring(t *testing.T) {
 	})
 	if !wired {
 		t.Fatal("dashboard runner does not inject the canonical native auto inventory")
+	}
+	if !modeParam {
+		t.Fatal("native auto callback does not capture the workflow mode")
+	}
+	// The captured mode must reach the canonical inventory builder: the
+	// ProxyHello pass and the ServerOptions pass feeding
+	// ClaudeNativeAutoAllowedTools are the two WorkflowMode: mode sites.
+	if workflowModePasses != 2 {
+		t.Fatalf("native auto callback propagates WorkflowMode: mode at %d sites, want 2 (hello and options)", workflowModePasses)
 	}
 }
 func TestNativeAutoProxyOptionsReadLiveTrustedCallback(t *testing.T) {

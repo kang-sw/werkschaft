@@ -389,6 +389,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	}
 	if settings != nil {
 		settings.HarnessInstructionsChanged = agents.HarnessInstructionsChanged
+		settings.WorkflowModeChanged = agents.RefreshWorkflowModes
 		settings.HarnessInstructionHarnesses = func() []string {
 			var names []string
 			for name := range agents.BackendRegistrations() {
@@ -508,7 +509,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		// daemon's registered harness backends.
 		BoardAudit:           boardAuditAdapter{boards: boards, agents: agents, pool: ephemeralPool},
 		CompanionPool:        companionPoolAdapter{pool: ephemeralPool},
-		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog()},
+		EphemeralCalls:       ephemeralCallLogAdapter{log: ephemeralPool.CallLog(), runner: agents},
 		ClaudeImport:         claudeImportAdapter{agents: agents, pool: ephemeralPool},
 		SessionMigration:     agents,
 		AccountChanged:       func() { ephemeralPool.InvalidateHarness("") },
@@ -867,6 +868,9 @@ func (a companionPoolAdapter) Execute(ctx context.Context, req wsdashboard.Compa
 // EphemeralCallLogSource interface (wsdashboard cannot import wsagent).
 type ephemeralCallLogAdapter struct {
 	log *wsagent.EphemeralCallLog
+	// runner is nil-safe: companion-only constructions leave it nil and
+	// List then omits the optional router_pre_execute field.
+	runner *wsagent.Runner
 }
 
 func (a ephemeralCallLogAdapter) List(session string) wsdashboard.EphemeralCallList {
@@ -876,13 +880,14 @@ func (a ephemeralCallLogAdapter) List(session string) wsdashboard.EphemeralCallL
 		calls[i] = adaptEphemeralSummary(c)
 	}
 	return wsdashboard.EphemeralCallList{
-		Rev:           src.Rev,
-		Capacity:      src.Capacity,
-		OnCount:       src.OnCount,
-		ErrCount:      src.ErrCount,
-		TotalRecorded: src.TotalRecorded,
-		EvictedCount:  src.EvictedCount,
-		Calls:         calls,
+		Rev:              src.Rev,
+		Capacity:         src.Capacity,
+		OnCount:          src.OnCount,
+		ErrCount:         src.ErrCount,
+		TotalRecorded:    src.TotalRecorded,
+		EvictedCount:     src.EvictedCount,
+		Calls:            calls,
+		RouterPreExecute: a.runner.RouterPreExecute(session),
 	}
 }
 

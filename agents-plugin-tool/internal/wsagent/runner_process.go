@@ -66,6 +66,12 @@ func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
 	c.awakeSending = true
 	c.syncAwake()
 	defer func() { c.awakeSending = false }()
+	c.holderIdleLine = 0
+	if c.rec.HolderIdleSeq != 0 {
+		if err := c.commitRecordPublishAfterPersist((*Record).clearHolderIdle); err != nil {
+			return err
+		}
+	}
 	heldAgy := c.r.heldInternalWorker(c.record())
 	startedAt := c.r.opts.Now().UnixMilli()
 	var err error
@@ -117,6 +123,7 @@ func (c *conv) startProcessOnce() error {
 }
 
 func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
+	c.workflowModeDurableFresh = false
 	if c.degenerationFenced {
 		return errors.New("degeneration disposal unconfirmed")
 	}
@@ -223,11 +230,19 @@ func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
 	}
 	if c.r.durableProcess(rec.Backend) && rec.SessionID == "" {
 		session := newReportID()
-		if err := c.commitDurableRecord(func(rec *Record) { rec.SessionID = session; rec.NativeDiscardedAt = "" }, nil); err != nil {
+		if err := c.commitDurableRecord(func(rec *Record) {
+			rec.SessionID = session
+			rec.WorkflowModeDurableFreshSessionID = session
+			rec.NativeDiscardedAt = ""
+		}, nil); err != nil {
 			return fmt.Errorf("save the backend session identity: %w", err)
 		}
 		rec.SessionID = session
+		rec.WorkflowModeDurableFreshSessionID = session
 		rec.NativeDiscardedAt = ""
+		// This attempt minted the id: a lead capture must read it as a
+		// first launch, not a resume of a session that never ran.
+		c.workflowModeDurableFresh = true
 	}
 	if start != nil {
 		return c.startPendingRestart(rec, rp, start)
@@ -264,7 +279,7 @@ func (c *conv) rollbackHolderStart(h *holderChild) {
 		if pending {
 			return
 		}
-		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
+		rec.resetHolder("", 0)
 		if !rec.Lead {
 			rec.HandedOffAt = ""
 			rec.ExecCutoverHolder = ""
@@ -606,7 +621,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		}
 		spec.Holder = &holderChild{host: c.r.opts.Holders, table: &c.r.holders, session: session}
 		if attach {
-			spec.Holder.id, spec.Holder.skipTo = rec.HolderID, rec.HolderSeq
+			spec.Holder.resumeFrom(rec)
 			spec.Holder.attachReady = make(chan struct{})
 		}
 	}
@@ -731,7 +746,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		recorded = true
 		c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
 		c.update(func(rec *Record) {
-			rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
+			rec.resetHolder(id, pid)
 			rec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, id)
 			rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
 			rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0

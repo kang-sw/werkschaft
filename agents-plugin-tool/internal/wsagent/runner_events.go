@@ -166,7 +166,17 @@ func (c *conv) handle(ev Event) {
 		}
 	case ev.SessionID != "":
 		if ev.SessionID != c.rec.SessionID || c.rec.NativeDiscardedAt != "" {
-			c.update(func(rec *Record) { rec.SessionID = ev.SessionID; rec.NativeDiscardedAt = "" })
+			c.update(func(rec *Record) {
+				// Validate and fold against the pre-event identity
+				// first: a session id the backend only reports now
+				// (or assigns on resume) must fold into a binding
+				// that already validated, never launder an
+				// untrusted one into trust. Only then does the
+				// record name the reported session.
+				rec.noteWorkflowSessionID(ev.SessionID)
+				rec.SessionID = ev.SessionID
+				rec.NativeDiscardedAt = ""
+			})
 		}
 	case ev.ReasoningSummary != nil:
 		c.summaryProjection(ev, quiet)
@@ -728,6 +738,13 @@ func (c *conv) stopBgGrace() {
 // beginTurn projects a harness-initiated turn or a standalone prompt after
 // its send succeeds. Ordinary input turns publish their start in kickInput.
 func (c *conv) beginTurn(quiet bool) {
+	if !quiet {
+		// Unsolicited starts have no prompt checkpoint to revoke idle.
+		c.holderIdleLine = 0
+		if c.rec.HolderIdleSeq != 0 {
+			c.update((*Record).clearHolderIdle)
+		}
+	}
 	if c.turn || c.pendingSettlement != nil {
 		return
 	}
@@ -1015,6 +1032,16 @@ func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasC
 			c.r.opts.AgyActivity()
 		}
 	}
+	if !keepOpen && c.pendingSettlement == nil && c.rec.HolderID != "" {
+		// The ordinary lead settlement can publish in memory only. Persist
+		// its proof together with the whole-line cursor, unless a successor
+		// starts before that line finishes. A probe has no pending line.
+		if c.lineOpen != 0 {
+			c.holderIdleLine = c.lineOpen
+		} else {
+			c.persistHolderIdle()
+		}
+	}
 	if c.replaying {
 		return
 	}
@@ -1026,6 +1053,10 @@ func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasC
 		// Track hosted lead activity in memory only; persists when agent.json
 		// is already written (never adds a per-turn disk write).
 		c.setStatus(func() { c.rec.LastActiveAt = c.r.opts.Now().UTC().Format(time.RFC3339) })
+	}
+	c.disarmWrapHoldCancelGrace()
+	if c.wrapHold {
+		c.interruptAsked = false
 	}
 	c.wrapHold = false
 	// Steers written to the turn that the turn did not take go as the next one.

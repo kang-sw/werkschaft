@@ -132,7 +132,7 @@ func (c *conv) processGone() {
 	resumeCut := c.canRecoverFrozenCut()
 	dropQueued := !resumeCut && c.dropFailedRejoinLeadQueuedCompaction(false)
 	c.update(func(rec *Record) {
-		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
+		rec.resetHolder("", 0)
 		if !rec.Lead {
 			rec.HandedOffAt = ""
 		}
@@ -199,6 +199,7 @@ func (c *conv) processEnded() {
 // tryWorkerMCPPark, then successful Close, holder StopError and holder
 // release). It is still revalidated at cleanup; every negative voids.
 func (c *conv) processEndedEvidence(parked *mcpToken) {
+	c.disarmWrapHoldCancelGrace()
 	degenerationEnded := false
 	if d := c.degeneration; d != nil {
 		diagnostic := piDegenerationDiagnostic(d.trip)
@@ -228,6 +229,10 @@ func (c *conv) processEndedEvidence(parked *mcpToken) {
 	c.stopIdle()
 	hadBgGrace := c.bgGraceTimer != nil
 	c.stopBgGrace()
+	if c.wrapHold {
+		c.interruptAsked = false
+	}
+	c.holderIdleLine = 0
 	c.wrapHold = false
 	hadTurn := c.turn
 	internal := c.compactInternalTurn
@@ -348,6 +353,7 @@ func (c *conv) clearAgyInternalPrompt() bool {
 // could not be ended: then the record keeps it, and the next start ends it
 // before anything runs (retireHolder).
 func (c *conv) releaseHolder(proc Process) {
+	c.holderIdleLine = 0
 	hp, ok := proc.(holderProcess)
 	if !ok || c.rec.HolderID == "" {
 		return
@@ -373,7 +379,7 @@ func (c *conv) releaseHolder(proc Process) {
 	}
 	c.seqDirty, c.live.ringDirty = false, false
 	c.update(func(rec *Record) {
-		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
+		rec.resetHolder("", 0)
 		if !rec.Lead {
 			rec.HandedOffAt = ""
 		}
@@ -465,6 +471,7 @@ func (c *conv) stopProcessEvidence(reason string) error {
 		c.armIdle()
 		return nil
 	}
+	c.disarmWrapHoldCancelGrace()
 	if c.retiredSummaryPending() {
 		return errTreeRetainedSummary
 	}
@@ -603,6 +610,7 @@ func (c *conv) stopProcessEvidence(reason string) error {
 // restore bundle with its input. The check runs here, after finishLine and
 // persistSeq, where the turn state is the loop's own.
 func (c *conv) letGo() {
+	c.disarmWrapHoldCancelGrace()
 	// Removal publishes its obligation under this same lock before notifying
 	// the loop. Shutdown must consume it even if that notification is delayed.
 	c.mu.Lock()
@@ -714,7 +722,7 @@ func (c *conv) sleepAtShutdown(hp holderProcess) bool {
 	})
 	c.seqDirty, c.live.ringDirty = false, false
 	c.update(func(rec *Record) {
-		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
+		rec.resetHolder("", 0)
 		rec.HandedOffAt = ""
 	})
 	c.processEnded()
@@ -780,6 +788,29 @@ func (c *conv) idleNow() bool {
 	return true
 }
 
+const wrapHoldCancelGrace = 8 * time.Second
+
+func (c *conv) armWrapHoldCancelGrace() {
+	if c.wrapGraceC == nil {
+		c.wrapGraceC, c.wrapGraceStop = c.r.opts.Timer(wrapHoldCancelGrace)
+	}
+}
+
+func (c *conv) disarmWrapHoldCancelGrace() {
+	if c.wrapGraceStop != nil {
+		c.wrapGraceStop()
+	}
+	c.wrapGraceC, c.wrapGraceStop = nil, nil
+}
+
+func (c *conv) wrapHoldCancelTimedOut() {
+	c.wrapGraceC, c.wrapGraceStop = nil, nil
+	if c.wrapHold {
+		c.stopProcess("")
+		c.kick()
+	}
+}
+
 // checkInterrupt takes the inbox's interrupt requests and interrupts the
 // running turn or standalone compaction when there is one.
 func (c *conv) checkInterrupt() {
@@ -789,9 +820,10 @@ func (c *conv) checkInterrupt() {
 	}
 	if p := c.summaryPending; p != nil && p.retired {
 		c.interruptRetiredSummary()
-		return
-	}
-	if p := c.summaryPending; p != nil {
+		if !c.wrapHold {
+			return
+		}
+	} else if p != nil {
 		c.summaryPending = nil
 		p.cancel(errSummaryInterrupted)
 		// Slot-switch rollback is the only abort hook and also runs in its
@@ -809,9 +841,17 @@ func (c *conv) checkInterrupt() {
 			c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
 		}
 	}
+	held := c.wrapHold
 	if _, err := c.cancelTurn(); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: interrupt: %v\n", c.rec.ReplyID, err)
 		c.stopProcess("")
+	} else if len(recs) > 1 && c.wrapHold && c.interruptAsked {
+		// Two clicks can share one inbox wake.
+		c.cancelTurn()
+	}
+	if held && !c.wrapHold && c.hasPendingKick() {
+		// Runner.Interrupt also calls us directly, outside inboxChanged.
+		c.signalInbox()
 	}
 }
 
@@ -821,6 +861,12 @@ func (c *conv) checkInterrupt() {
 // failure leads to is the caller's: the page's interrupt stops the process,
 // a forced worktree release only reports it. It runs in the loop.
 func (c *conv) cancelTurn() (bool, error) {
+	// A second interrupt explicitly retires even a probed holder.
+	if c.wrapHold && c.interruptAsked {
+		c.disarmWrapHoldCancelGrace()
+		c.stopProcess("")
+		return true, nil
+	}
 	if c.hasQuotaContinuation() {
 		c.cancelQuotaContinuation(false)
 	}
@@ -938,5 +984,10 @@ func (c *conv) cancelTurn() (bool, error) {
 		return true, nil
 	}
 	c.disarmModelWait()
-	return true, c.proc.Interrupt()
+	err := c.proc.Interrupt()
+	if err == nil && c.wrapHold && controlsFor(c.proc).turns == nil {
+		// An already idle harness may never acknowledge the interrupt.
+		c.armWrapHoldCancelGrace()
+	}
+	return true, err
 }

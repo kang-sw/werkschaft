@@ -256,7 +256,8 @@ func DashboardConfigBackend(packageName string, opts wsconfig.Options, src *Dash
 	for key, value := range wsagent.BuiltinProfiles() {
 		structured[key] = value
 	}
-	backend := &wsdashboard.ConfigBackend{
+	var backend *wsdashboard.ConfigBackend
+	backend = &wsdashboard.ConfigBackend{
 		Catalog: catalog, Options: opts, Structured: structured,
 		LoadWeather: func() (wsweather.Config, error) { return dashboardWeatherConfig(catalog, opts) },
 		LoadCompanion: func() (wsdashboard.CompanionConfig, error) {
@@ -275,6 +276,9 @@ func DashboardConfigBackend(packageName string, opts wsconfig.Options, src *Dash
 			notifyCompactionTune(key)
 			if key == wsconfig.ItemWorkflowLang && ambient != nil {
 				ambient()
+			}
+			if key == wsconfig.ItemWorkflowMode && backend.WorkflowModeChanged != nil {
+				backend.WorkflowModeChanged()
 			}
 		},
 	}

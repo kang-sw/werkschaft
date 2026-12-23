@@ -303,10 +303,36 @@
     if (event.defaultPrevented || !detail || !rid || detail.rid !== rid || typeof detail.text !== "string" || !detail.text) return;
     if (prefillPrompt(detail.text)) event.preventDefault();
   });
+  function routerOpenSettings(href) {
+    var target = typeof href === "string" && href ? href : "/settings?section=tier_routing";
+    if (typeof window.wsOpenSettings === "function") {
+      window.wsOpenSettings(target);
+      return;
+    }
+    if (typeof go === "function") {
+      go(target);
+      return;
+    }
+    if (typeof framed !== "undefined" && framed && typeof shPost === "function") {
+      var origin = (window.location && window.location.origin) || "";
+      shPost("nav", { href: origin ? origin + target : target });
+      return;
+    }
+    if (window.location) window.location.href = target;
+  }
+  function routerWarn(text, opts) {
+    if (!opts) { noteWarn(text); return; }
+    if (!window.WsToast) return;
+    var showOpts = { kind: "warn" };
+    if (typeof opts.onClick === "function") showOpts.onClick = opts.onClick;
+    if (Array.isArray(opts.actions) && opts.actions.length) showOpts.actions = opts.actions;
+    window.WsToast.show(text, showOpts);
+  }
   if (window.WsRouterStack && $("erouter-dock")) {
     var mountRouterStack = function () {
       routerStack = window.WsRouterStack.mount({
-        rid: rid, hidden: pageHidden, t: wsT, warn: noteWarn,
+        rid: rid, hidden: pageHidden, t: wsT, warn: routerWarn,
+        openSettings: routerOpenSettings,
         pin: ConvoScroll.queuePin,
         prefill: prefillPrompt
       });
@@ -1150,6 +1176,7 @@
       },
       open: function () {
         connected(true);
+        routerStack?.reconnect?.();
         if (daemonBridgeEnabled) {
           sendDaemonHeartbeat();
           if (typeof refreshDaemonGrants === "function") refreshDaemonGrants();

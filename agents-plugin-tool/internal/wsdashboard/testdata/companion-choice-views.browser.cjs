@@ -51,7 +51,7 @@ module.exports = { brainReadsBackOnly, opensPickerOnClick, closeMessenger };
 async function main() {
   const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
   const [base, shots] = process.argv.slice(2);
-  const { settle, homeFrame, toc } = require('./onboarding-browser-helpers.cjs')(base, shots);
+  const { settle, homeFrame, toc, applyDefaultTimeouts } = require('./onboarding-browser-helpers.cjs')(base, shots);
 
   // The fixture daemon has no harness registry behind /api/companion/agents
   // (the MCP server installs one); fixed readbacks let the rows draw. The
@@ -103,7 +103,7 @@ async function main() {
       return route.continue();
     });
     const page = await context.newPage();
-    page.setDefaultTimeout(10000);
+    applyDefaultTimeouts(page);
     page.on('pageerror', e => problems.push('pageerror: ' + (e.stack || e.message)));
     page.on('console', m => { if (m.type() === 'error') problems.push('console.error: ' + m.text()); });
     page.on('response', r => { if (r.status() >= 400) problems.push('http ' + r.status() + ' ' + r.url()); });

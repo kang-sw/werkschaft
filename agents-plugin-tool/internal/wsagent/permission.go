@@ -55,7 +55,7 @@ func authorizePermission(current, next PermissionLevel, user, ack bool) error {
 // legacyLeadPermission is the common level rec's recorded native mode derives
 // under its backend's registered policy.
 func (r *Runner) legacyLeadPermission(rec Record) PermissionLevel {
-	return r.permissionPolicy(rec.Backend).legacyLevel(rec.PermissionMode)
+	return r.permissionPolicy(rec.Backend).legacyLevelForRole(rec.PermissionMode, rec.CompanionRole)
 }
 
 func (r *Runner) supportsLeadPermission(backend string, level PermissionLevel) bool {
@@ -396,7 +396,7 @@ func (c *conv) setNativePermissionMode(mode string, user bool) error {
 		if err != nil {
 			return err
 		}
-		next := c.r.permissionPolicy(rec.Backend).legacyLevel(mode)
+		next := c.r.permissionPolicy(rec.Backend).legacyLevelForRole(mode, rec.CompanionRole)
 		if next == "" {
 			return badRequest("native permission mode has no common intent mapping")
 		}
@@ -521,7 +521,7 @@ func (c *conv) reconcileLeadPermission() {
 		return
 	}
 	target := rec.PermissionMode
-	if policy.legacyLevel(rec.PermissionMode) != level {
+	if policy.legacyLevelForRole(rec.PermissionMode, rec.CompanionRole) != level {
 		target = policy.nativeMode(level)
 	}
 	if target == c.activeMode {

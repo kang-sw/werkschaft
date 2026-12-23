@@ -250,21 +250,33 @@ type AgentSessionMeta struct {
 	// and the registration reads HostStopped. Views prefer it over
 	// HostStopped / SessionStopped so a compacting session never renders as
 	// stopped. RAM-only: never persisted to registration.json or agent.json.
-	Compacting          bool
-	HasProcess          bool
-	SafeStop            bool
-	HasLiveTree         bool
-	WhiteboardOnly      bool
-	WhiteboardOnlyRev   int64
-	Backend             string
-	Model               string
-	Effort              string
-	LastActiveAt        string
-	TierBundle          string
-	TierBundleTier      string
-	HarnessInstructions *AgentHarnessInstructionsStatus
-	CredentialStale     bool
-	AuthRefreshQueued   bool
+	Compacting bool
+	// WorkflowModeApplied is the hosted lead's validated launch-pin mode
+	// (logical wsflow baseline for a legacy unstamped record);
+	// WorkflowModeEffective is its scoped config's live resolved mode
+	// at the last runner settlement; WorkflowModeStale is their
+	// mismatch; WorkflowModeFallback mirrors the resolution's
+	// plain-folder fallback and never triggers stale by itself. RAM
+	// only, refreshed by the runner at cold boundaries — never resolved
+	// on a dashboard read.
+	WorkflowModeApplied   string `json:"workflow_mode_applied,omitempty"`
+	WorkflowModeEffective string `json:"workflow_mode_effective,omitempty"`
+	WorkflowModeStale     bool   `json:"workflow_mode_stale,omitempty"`
+	WorkflowModeFallback  bool   `json:"workflow_mode_fallback,omitempty"`
+	HasProcess            bool
+	SafeStop              bool
+	HasLiveTree           bool
+	WhiteboardOnly        bool
+	WhiteboardOnlyRev     int64
+	Backend               string
+	Model                 string
+	Effort                string
+	LastActiveAt          string
+	TierBundle            string
+	TierBundleTier        string
+	HarnessInstructions   *AgentHarnessInstructionsStatus
+	CredentialStale       bool
+	AuthRefreshQueued     bool
 	// RetiredNonRecoverable is set for a hosted lead a session Move retired
 	// (record flag or wsmeta session_redirects tombstone); RedirectTo is the
 	// destination reply-id. Views refuse revival and cross-group migration

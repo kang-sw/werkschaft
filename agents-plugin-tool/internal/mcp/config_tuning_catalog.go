@@ -196,9 +196,6 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 	})
 
 	workflowModeEntry := registryEntryByKey(wsconfig.ItemWorkflowMode)
-	// The knob stays present while hidden from discovery, but its Current
-	// is not resolved: hideConfigDiscovery strips the knob before
-	// exposure, so evaluating it here would only spend a resolver read.
 	workflowModeKnob := tuningKnob{
 		ID:          workflowModeEntry.Key,
 		Kind:        "workflow_preference",
@@ -210,9 +207,7 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		},
 		SelectorFields: workflowModeEntry.SelectorFields,
 		ValueFields:    workflowModeEntry.ValueFields,
-	}
-	if !workflowModeEntry.HiddenFromDiscovery() {
-		workflowModeKnob.Current = currentWorkflowPreference(resolver, sessionKey, workflowModeEntry.Key)
+		Current:        currentWorkflowPreference(resolver, sessionKey, workflowModeEntry.Key),
 	}
 	appendKnob(workflowModeEntry, workflowModeKnob)
 

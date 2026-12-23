@@ -16,6 +16,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsharnessenv"
 )
@@ -135,8 +136,11 @@ type mcpToken struct {
 	convHistoryAccess      bool
 	computerUseAccess      bool
 	dashboardControlAccess bool
-	fileWrites             *wsfs.FileWriteSession
-	recordExecLaunch       func(context.Context, execjob.ModelLaunch) (bool, error)
+	// workflowMode is the lead launch's captured workflow-mode target
+	// for this token's process (markMCPWorkflowMode); "" unpinned.
+	workflowMode     wsflowmode.ModeID
+	fileWrites       *wsfs.FileWriteSession
+	recordExecLaunch func(context.Context, execjob.ModelLaunch) (bool, error)
 	// binding is the stable runtime-only admission/credential source handed
 	// to every resolution of this token; nil unless retention-eligible.
 	binding *wsdashboard.WorkerMCPBinding
@@ -876,6 +880,7 @@ func (r *Runner) resolveMCPTokenContext(ctx context.Context, token string, conne
 	hello.ConvHistoryAccess = t.convHistoryAccess
 	hello.ComputerUseAccess = t.computerUseAccess
 	hello.DashboardControlAccess = t.dashboardControlAccess
+	hello.WorkflowMode = t.workflowMode
 	hello.FileWrites = t.fileWrites
 	hello.RecordExecLaunch = t.recordExecLaunch
 	// One stable binding pointer per entry across every resolution and
@@ -907,6 +912,19 @@ func (r *Runner) markMCPExtChatAccess(id string, plugins []string) {
 	defer r.mu.Unlock()
 	if t := r.mcpMarkTargetLocked(id); t != nil {
 		t.extChatAccess = slices.Clone(plugins)
+	}
+}
+
+// markMCPWorkflowMode binds the lead launch's captured workflow-mode
+// target onto conversation id's current ws-mcp token, so token
+// resolution (the only writer of ProxyHello.WorkflowMode) pins the
+// connection to the mode the launch stamped. Trusted runner state,
+// never caller or wire input; "" leaves the connection unpinned.
+func (r *Runner) markMCPWorkflowMode(id string, mode wsflowmode.ModeID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if t := r.mcpTokens[r.mcpTokenOf[id]]; t != nil {
+		t.workflowMode = mode
 	}
 }
 

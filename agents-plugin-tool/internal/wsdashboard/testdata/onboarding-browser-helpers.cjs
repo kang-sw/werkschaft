@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 
 module.exports = function (origin, shots) {
 // settle waits, in each document, two animation frames (so a just-changed
@@ -26,13 +27,20 @@ const accountStatus = {
   pi_runtime: { installed: false, installing: false }
 };
 
-async function stubRoutes(context) {
+async function stubRoutes(context, opts = {}) {
+  const statusPayload = opts.accountStatus || accountStatus;
   await context.route(url => url.origin === origin && url.pathname === '/rail/usage', route =>
     route.fulfill({ json: { entries: [], warnPercent: 80, critPercent: 95 } }));
   await context.route(url => url.origin === origin && url.pathname === '/tracker/stores', route =>
     route.fulfill({ json: { rev: 1, stores: [] } }));
   await context.route(url => url.origin === origin && url.pathname === '/api/account/status', route =>
-    route.fulfill({ json: accountStatus }));
+    route.fulfill({ json: statusPayload }));
+  // Fixture daemons that do not mount Locks or AlertHistory return 503 on
+  // the shell's ambient status-bar/topbar probes; answer empty idle payloads.
+  await context.route(url => url.origin === origin && url.pathname === '/api/locks', route =>
+    route.fulfill({ json: { pool: { active: 0, limit: 0 }, running: [], queued: [], history: [] } }));
+  await context.route(url => url.origin === origin && url.pathname === '/api/alerts/history', route =>
+    route.fulfill({ json: { entries: [] } }));
   // The Companion step opens the Messenger, which reads the Brain; the fixture
   // daemon has no Brain host (the MCP server installs one), so it answers idle.
   await context.route(url => url.origin === origin && url.pathname === '/api/companion/brain', route =>
@@ -46,10 +54,27 @@ async function stubRoutes(context) {
     route.fulfill({ status: 500, json: { error: 'the offline onboarding test must not install' } }));
 }
 
-async function homeFrame(page) {
+async function enterWorkflowModeHub(frame, mode = 'wsflow') {
+  const card = frame.locator('#grid .dlanding .wob[data-onboarding="card"]');
+  await card.waitFor();
+  await frame.locator('#grid .dlanding .wob[data-onboarding="card"]:is([data-view="page0"], [data-view="hub"])').waitFor();
+  if ((await card.getAttribute('data-view')) === 'page0') {
+    const modeCard = frame.locator(`[data-workflow-mode-card="${mode}"]`);
+    await modeCard.waitFor({ state: 'visible' });
+    await modeCard.click();
+  }
+  await frame.locator('#grid .dlanding .wob[data-onboarding="card"][data-view="hub"][data-chapter]').waitFor();
+  return frame;
+}
+
+async function homeFrame(page, opts = {}) {
+  await page.locator('#frames iframe.sframe.on').waitFor();
   const handle = await page.locator('#frames iframe.sframe.on').elementHandle();
   const frame = await handle.contentFrame();
   await frame.locator('#grid .dlanding .wob[data-onboarding="card"]').waitFor();
+  if (!opts.allowPage0) {
+    await enterWorkflowModeHub(frame, opts.mode || 'wsflow');
+  }
   return frame;
 }
 
@@ -98,5 +123,5 @@ function docked(l, what) {
 const chip = async (home, id) => (await home.locator(`.wob-card[data-harness="${id}"] .wob-chip`).textContent()).trim();
 const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
 
-  return { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc };
+  return { settle, shot, stubRoutes, enterWorkflowModeHub, homeFrame, layout, docked, chip, toc, applyDefaultTimeouts };
 };

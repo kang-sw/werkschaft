@@ -49,6 +49,10 @@ type ExecCutoverSupport struct {
 	// refuses for a cutover session, live or replayed, ahead of bypass and
 	// worker auto-approval: the harness cannot drop them at launch.
 	RejectTools []string
+	// SilentRouterAllow authorizes a single prompted operation for a private
+	// router worker. Only adapters that can answer these prompts may use
+	// this alternative to launch isolation. The role supplies the ws tools.
+	SilentRouterAllow func(replyID string, req ApprovalRequest, wsTools []string) bool
 	// AutoApprove, when set, reports whether a non-rejected permission prompt
 	// in a cutover session is answered allow by the daemon (for example,
 	// restoring saved auto or accept-edits behavior for non-exec tools while

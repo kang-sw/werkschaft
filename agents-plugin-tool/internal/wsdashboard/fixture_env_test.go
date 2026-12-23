@@ -96,7 +96,7 @@ func dashboardTestControlEnv(key string) bool {
 		"WS_TIER_ROUTING_SHOTS", "WS_TOOLBAR_CAPTURES", "WS_UPDATE_BOARD_JSON_GOLDEN", "WS_USAGE_CAPTURE_DIR", "WS_USERCMD_SHOTS",
 		"WS_UX_CAPTURES", "WS_VIEWED_PERF_PLAYWRIGHT", "WS_VIEW_FULLSCREEN_ARTIFACTS",
 		"WS_VRM0_SAMPLE", "WS_VRM1_SAMPLE", "WS_VRM_TEST_PHASE",
-		"WS_WHITEBOARD_EFFECTS_ARTIFACTS", "WS_WORKPANEL_SHOTS", "WS_WORKSPACE_PICKER_SHOTS",
+		"WS_WHITEBOARD_EFFECTS_ARTIFACTS", "WS_WORKFLOW_MODE_SHOTS", "WS_WORKPANEL_SHOTS", "WS_WORKSPACE_PICKER_SHOTS",
 		"WS_WREF_ARTIFACTS", "WS_WREF_COMPAT_SOURCE":
 		return true
 	}
@@ -146,5 +146,11 @@ func TestControlEnvPreservesOpenRouterCaptureDir(t *testing.T) {
 func TestControlEnvPreservesCompanionRecoveryCapture(t *testing.T) {
 	if !dashboardTestControlEnv("WS_COMPANION_RECOVERY_CAPTURE") {
 		t.Fatal(`dashboardTestControlEnv("WS_COMPANION_RECOVERY_CAPTURE") = false, want true`)
+	}
+}
+
+func TestControlEnvPreservesWorkflowModeShots(t *testing.T) {
+	if !dashboardTestControlEnv("WS_WORKFLOW_MODE_SHOTS") {
+		t.Fatal(`dashboardTestControlEnv("WS_WORKFLOW_MODE_SHOTS") = false, want true`)
 	}
 }

@@ -260,7 +260,7 @@ func (c *conv) escalateHardOverflow() {
 		return
 	}
 	c.refreshCompaction()
-	pendingFallbackRotate := c.compactPending != nil && c.compactPending.forceRotate && !c.compactPending.promptRefresh
+	pendingFallbackRotate := c.compactPending != nil && c.compactPending.forceRotate && !c.compactPending.promptRefresh && c.compactPending.workflowModeTarget == ""
 	// Turn-end compaction latched off (budget, no-shrink, cancel) must not
 	// interrupt repeatedly; a queued fallback rotation still escalates.
 	if c.compactHardHandled && !pendingFallbackRotate {

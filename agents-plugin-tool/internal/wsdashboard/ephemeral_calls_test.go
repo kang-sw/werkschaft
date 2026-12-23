@@ -21,6 +21,7 @@ type fakeEphemeralCallSource struct {
 	totalRecorded uint64
 	evictedCount  uint64
 	calls         []EphemeralCallDetail
+	preExecute    *RouterPreExecuteSummary
 	wake          chan struct{}
 }
 
@@ -107,13 +108,14 @@ func (s *fakeEphemeralCallSource) List(session string) EphemeralCallList {
 		}
 	}
 	return EphemeralCallList{
-		Rev:           s.rev,
-		Capacity:      s.capacity,
-		OnCount:       on,
-		ErrCount:      errCount,
-		TotalRecorded: s.totalRecorded,
-		EvictedCount:  s.evictedCount,
-		Calls:         out,
+		Rev:              s.rev,
+		Capacity:         s.capacity,
+		OnCount:          on,
+		ErrCount:         errCount,
+		TotalRecorded:    s.totalRecorded,
+		EvictedCount:     s.evictedCount,
+		Calls:            out,
+		RouterPreExecute: s.preExecute,
 	}
 }
 
@@ -474,5 +476,85 @@ func TestEphemeralCallsFoldJSON(t *testing.T) {
 				t.Fatalf("usage for %s = %v, want %v", id, fields["usage"], usage)
 			}
 		}
+	}
+}
+
+func TestEphemeralCallsRouterPreExecuteGET(t *testing.T) {
+	src := newFakeEphemeralCallSource()
+	src.preExecute = &RouterPreExecuteSummary{
+		Counts: map[string]uint64{"http_input_ineligible": 2},
+		Recent: []RouterSkip{
+			{At: 7, Session: "sess-a", Stage: "http", Reason: "http_input_ineligible"},
+			{At: 8, Session: "sess-a", Stage: "explore", Reason: "explore_spec_failed", SubReason: "tier_resolution"},
+			{At: 9, Session: "sess-a", Stage: "classify", Reason: "classifier_execute_failed"},
+		},
+	}
+	d := authFixture(t)
+	d.ephemeralCalls = src
+	req := authRequest(http.MethodGet, "/api/ephemeral/calls?session=sess-a", "")
+	req.AddCookie(authCookie(t, d))
+	w := authServe(d, req)
+	var list EphemeralCallList
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &list) != nil || list.RouterPreExecute == nil ||
+		list.RouterPreExecute.Counts["http_input_ineligible"] != 2 || len(list.RouterPreExecute.Recent) != 3 ||
+		list.RouterPreExecute.Recent[0].Session != "sess-a" {
+		t.Fatalf("GET with pre-execute = %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"router_pre_execute"`) {
+		t.Fatalf("GET omitted router_pre_execute: %s", w.Body.String())
+	}
+	// sub_reason is additive and per-row: the classified spec failure
+	// carries its closed-enum code, unclassified rows omit the key.
+	if list.RouterPreExecute.Recent[1].SubReason != "tier_resolution" || list.RouterPreExecute.Recent[2].SubReason != "" {
+		t.Fatalf("recent sub_reasons = %+v", list.RouterPreExecute.Recent)
+	}
+	if !strings.Contains(w.Body.String(), `"sub_reason":"tier_resolution"`) {
+		t.Fatalf("GET omitted classified sub_reason: %s", w.Body.String())
+	}
+	var rawList map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &rawList); err != nil {
+		t.Fatal(err)
+	}
+	preExecute, _ := rawList["router_pre_execute"].(map[string]any)
+	recent, _ := preExecute["recent"].([]any)
+	if len(recent) != 3 {
+		t.Fatalf("raw recent = %v", preExecute["recent"])
+	}
+	for i, row := range recent {
+		entry, _ := row.(map[string]any)
+		_, present := entry["sub_reason"]
+		switch i {
+		case 1:
+			if !present || entry["sub_reason"] != "tier_resolution" {
+				t.Fatalf("classified row sub_reason = %v present=%v", entry["sub_reason"], present)
+			}
+		default:
+			if present {
+				t.Fatalf("unclassified row %d leaked sub_reason: %v", i, entry)
+			}
+		}
+	}
+
+	d.ephemeralCalls = newFakeEphemeralCallSource()
+	req = authRequest(http.MethodGet, "/api/ephemeral/calls", "")
+	req.AddCookie(authCookie(t, d))
+	w = authServe(d, req)
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "router_pre_execute") {
+		t.Fatalf("GET without pre-execute = %d %s", w.Code, w.Body.String())
+	}
+
+	// A summary whose rows are all unclassified omits sub_reason entirely
+	// while still carrying router_pre_execute.
+	omitted := newFakeEphemeralCallSource()
+	omitted.preExecute = &RouterPreExecuteSummary{
+		Counts: map[string]uint64{"classifier_execute_failed": 1},
+		Recent: []RouterSkip{{At: 11, Session: "sess-a", Stage: "classify", Reason: "classifier_execute_failed"}},
+	}
+	d.ephemeralCalls = omitted
+	req = authRequest(http.MethodGet, "/api/ephemeral/calls", "")
+	req.AddCookie(authCookie(t, d))
+	w = authServe(d, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"router_pre_execute"`) || strings.Contains(w.Body.String(), "sub_reason") {
+		t.Fatalf("GET with only unclassified rows = %d %s", w.Code, w.Body.String())
 	}
 }

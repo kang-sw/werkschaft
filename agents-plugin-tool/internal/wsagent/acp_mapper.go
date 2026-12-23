@@ -453,6 +453,20 @@ func (m *acpMapper) answerFor(id string, allow bool) (json.RawMessage, string, e
 	return nil, "", fmt.Errorf("%s's permission request %q offers no %s option", m.d.label(), id, kinds[0])
 }
 
+// pendingApprovalRaw returns the raw request id of a still-pending
+// permission request, under the mapper lock. It backs the silent
+// router's cancelled-outcome fallback; ordinary answers keep using
+// answerFor and its once-only selection.
+func (m *acpMapper) pendingApprovalRaw(id string) (json.RawMessage, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.approvals[id]
+	if a == nil {
+		return nil, false
+	}
+	return a.raw, true
+}
+
 func (m *acpMapper) mapLine(line []byte, replies lineReplies) []Event {
 	return m.mapLineSeq(line, replies, 0)
 }

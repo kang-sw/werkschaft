@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
@@ -97,15 +98,20 @@ func (r *Runner) RouterTranscriptOwns(callerID, callerKey, leadID string) bool {
 	return c.silent.leadID == leadID && r.RouterExploreActive(callerID, callerKey)
 }
 
-func (r *Runner) routerLead(id string) (Record, bool) {
+// routerLead snapshots a resident lead's record together with its RAM
+// workflow projection under the same c.mu hold, so router admission can
+// settle the lead's workflow from one coherent pair (see
+// routerLeadWorkflowMode) without resolving config or touching disk
+// while later holding the child's lock.
+func (r *Runner) routerLead(id string) (Record, workflowModeProjection, bool) {
 	c := r.resident(id)
 	if c == nil || r.stopping.Load() {
-		return Record{}, false
+		return Record{}, workflowModeProjection{}, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	rec := c.rec
-	return rec, !c.closed && !c.parkedOut && !c.hidden && !c.isForeign() && !c.migrationHold.Load() &&
+	return rec, c.workflowMode, !c.closed && !c.parkedOut && !c.hidden && !c.isForeign() && !c.migrationHold.Load() &&
 		rec.ClosedAt == "" && !rec.handedOff() && rec.topLevelInteractiveLead() &&
 		rec.WSKey != "" && rec.ReplyID == id && wsmailbox.ReplyID(rec.WSKey) == id
 }
@@ -126,14 +132,19 @@ func (r *Runner) routerExploreOwns(callerID, callerKey, leadID string) bool {
 		wsmailbox.ReplyID(callerKey) != callerID || c.silent.leadID != leadID {
 		return false
 	}
-	lead, ok := r.routerLead(leadID)
+	lead, proj, ok := r.routerLead(leadID)
 	if !ok || lead.OpenGen != c.silent.gen || !c.silent.board.owns(lead) {
 		return false
 	}
+	// Settle the lead mode from the atomic snapshot before taking the
+	// child's lock: the comparison below is pure, and no lock is taken
+	// (let alone a config read) while owning c.mu.
+	leadMode := routerLeadWorkflowMode(lead, proj)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	rec := c.rec
 	return (c.silent.board == nil || c.turn && rec.TurnOpen && rec.Playbook == "whiteboard-executor") &&
+		sameWorkflowRestriction(recordParentWorkflowMode(rec), leadMode) &&
 		!c.silent.revoked.Load() && !c.closed && !c.parkedOut && !c.isForeign() && !rec.Lead &&
 		rec.silent == c.silent && rec.Backend == c.silent.backend && !rec.handedOff() &&
 		rec.ClosedAt == "" && rec.WSKey == callerKey && rec.ReplyID == callerID &&
@@ -141,8 +152,70 @@ func (r *Runner) routerExploreOwns(callerID, callerKey, leadID string) bool {
 		c.workerPermissionLevel == PermissionReadOnly
 }
 
+// silentLaunchSupport is the router-scoped admission predicate: a backend
+// qualifies when it isolates native tools at launch (isolatedLaunchSupport)
+// or when its adapter declares SilentRouterAllow, the prompt-time handler
+// that answers every silent permission request on the router loop. The
+// strict predicate and every non-router path keep their launch-time
+// requirement. Minimal registrations inherit the built-in capability,
+// exactly as isolatedLaunchSupport does.
+func (r *Runner) silentLaunchSupport(backend string) *ExecCutoverSupport {
+	support := r.opts.Backends[backend].ExecCutover
+	if support == nil {
+		support = builtinRegistration(backend).ExecCutover
+	}
+	if support == nil {
+		return nil
+	}
+	if len(support.RejectTools) != 0 && support.SilentRouterAllow == nil {
+		return nil
+	}
+	return support
+}
+
 func (r *Runner) routerExploreSpec(lead Record) (SpawnSpec, error) {
 	return r.routerWorkerSpec(lead, "explore:small", "Read-only exploration")
+}
+
+// workflowRestrictionID normalizes a workflow mode to the only value a
+// launch restriction can carry: a hiding mode restricts, and every other
+// shape (wsflow, empty, or unknown) is the logical wsflow baseline a
+// legacy unstamped lead reads as.
+func workflowRestrictionID(id wsflowmode.ModeID) wsflowmode.ModeID {
+	if _, ok := parentWorkflowModeSpec(id); ok {
+		return id
+	}
+	return workflowModeDefault()
+}
+
+// sameWorkflowRestriction reports whether two workflow modes restrict a
+// launch identically under the deny-only policy.
+func sameWorkflowRestriction(a, b wsflowmode.ModeID) bool {
+	return workflowRestrictionID(a) == workflowRestrictionID(b)
+}
+
+// routerSpecWorkflowMode settles the restriction a new router worker
+// inherits from lead. A validated stamp or a previously-live record
+// (legacy evidence) settles purely from the passed record — no lock,
+// no lookup. Only a never-started lead needs its resident RAM
+// projection, snapshotted atomically (record + cache) under one brief
+// c.mu hold; callers must not hold the lead's mu. A vanished resident
+// falls back to the record's own applied read.
+func (r *Runner) routerSpecWorkflowMode(lead Record) wsflowmode.ModeID {
+	if mode, validated := validatedAppliedWorkflowMode(lead); validated {
+		return mode
+	}
+	if !workflowModeNeverStarted(lead) || !workflowModeProjected(lead) || r == nil {
+		return appliedWorkflowMode(lead)
+	}
+	c := r.resident(lead.ReplyID)
+	if c == nil {
+		return appliedWorkflowMode(lead)
+	}
+	c.mu.Lock()
+	rec, proj := c.rec, c.workflowMode
+	c.mu.Unlock()
+	return routerLeadWorkflowMode(rec, proj)
 }
 
 func (r *Runner) routerWorkerSpec(lead Record, tier, label string) (SpawnSpec, error) {
@@ -150,33 +223,60 @@ func (r *Runner) routerWorkerSpec(lead Record, tier, label string) (SpawnSpec, e
 	cfg.RepoRoot = lead.Root
 	caller := LeadCaller(lead.ReplyID, lead.Root, lead.Backend, cfg)
 	caller.VerifiedBackend, caller.PolicyKey = lead.Backend, lead.WSKey
-	harness, size, mapping, bundle, err := r.resolveTierWithBundle(caller, tier)
+	harness, size, mapping, bundle, err := r.resolveTierClassified(caller, tier)
 	if err != nil {
-		return SpawnSpec{}, err
+		// A spawnable-gate refusal already carries its originating tag
+		// (cross-harness / worker / backend availability); every other
+		// resolution failure here is a genuine route problem.
+		return SpawnSpec{}, routerCause(routerSubTierResolution, err)
 	}
-	if r.isolatedLaunchSupport(harness) == nil {
-		return SpawnSpec{}, errors.New("the router backend cannot isolate native tools")
+	if r.silentLaunchSupport(harness) == nil {
+		return SpawnSpec{}, routerCause(routerSubSilentLaunchUnsupported, errors.New("the router backend cannot isolate native tools"))
 	}
 	profile := r.opts.Backends[harness].WorkerProfile
 	r.mu.Lock()
 	connected := r.endpoint != ""
 	r.mu.Unlock()
-	if tier == "explore:small" && size != "small" || !isAgentWorkerProfile(profile) || !connected || r.opts.Keys == nil || r.mcpCommand(r.durableProcess(harness)) == nil {
-		return SpawnSpec{}, errors.New("isolated router worker unavailable")
+	// Split the aggregate availability gate by originating cause; every
+	// branch keeps the historical error text.
+	switch {
+	case tier == "explore:small" && size != "small":
+		return SpawnSpec{}, routerCause(routerSubTierResolution, errors.New("isolated router worker unavailable"))
+	case !isAgentWorkerProfile(profile):
+		return SpawnSpec{}, routerCause(routerSubWorkerUnavailable, errors.New("isolated router worker unavailable"))
+	case !connected:
+		return SpawnSpec{}, routerCause(routerSubBackendUnavailable, errors.New("isolated router worker unavailable"))
+	case r.opts.Keys == nil:
+		return SpawnSpec{}, routerCause(routerSubWorkerUnavailable, errors.New("isolated router worker unavailable"))
+	case r.mcpCommand(r.durableProcess(harness)) == nil:
+		return SpawnSpec{}, routerCause(routerSubBackendUnavailable, errors.New("isolated router worker unavailable"))
 	}
 	if _, err := r.backend(profile, harness); err != nil {
+		if errors.Is(err, ErrBackendUnavailable) {
+			return SpawnSpec{}, routerCause(routerSubBackendUnavailable, err)
+		}
 		return SpawnSpec{}, err
 	}
 	if err := r.admitWorker(harness, lead.Backend); err != nil {
-		return SpawnSpec{}, err
+		return SpawnSpec{}, routerCause(routerSubCrossHarnessRefused, err)
 	}
 	if err := r.admitWorkerLevel(&caller.Parent, PermissionReadOnly, false); err != nil {
-		return SpawnSpec{}, err
+		return SpawnSpec{}, routerCause(routerSubParentPermissionCeiling, err)
 	}
 	return SpawnSpec{
 		silent:  &silentReport{backend: harness, leadID: lead.ReplyID, gen: lead.OpenGen},
 		Profile: profile, Root: lead.Root, Cwd: lead.workDir(), Parent: &caller.Parent,
-		Model: mapping.Model, provider: mapping.Provider, Effort: mapping.Effort,
+		// The lead's settled launch restriction is the only restriction
+		// this worker may inherit: a validated stamp wins, a
+		// never-started lead propagates its RAM effective mode (what
+		// its first launch will capture), and a previously-live
+		// unstamped lead keeps the logical wsflow baseline. Deny-only,
+		// so a vanilla lead's explorer and board executor lose the
+		// software-workflow tools at launch (profile, env, discovery,
+		// and call alike) while a wsflow lead keeps the legacy surface
+		// verbatim.
+		parentWorkflowMode: r.routerSpecWorkflowMode(lead),
+		Model:              mapping.Model, provider: mapping.Provider, Effort: mapping.Effort,
 		Tier: size, TierBundle: bundle.slug, TierBundleTier: bundle.slot,
 		PermissionLevel: PermissionReadOnly, delegatedAuthority: true,
 		spawnerBackend: lead.Backend, rootLeadHarness: lead.Backend,
@@ -184,17 +284,20 @@ func (r *Runner) routerWorkerSpec(lead Record, tier, label string) (SpawnSpec, e
 	}, nil
 }
 
-func (r *Runner) routerExploreAvailable(leadID string) bool {
-	lead, ok := r.routerLead(leadID)
+// routerExploreEligibility reports whether the Lead is live (false is an
+// ordinary stale/unavailable decline) and, when live, the genuine worker
+// spec error. Callers must not collapse a broken route into unavailability.
+func (r *Runner) routerExploreEligibility(leadID string) (bool, error) {
+	lead, _, ok := r.routerLead(leadID)
 	if !ok {
-		return false
+		return false, nil
 	}
 	_, err := r.routerExploreSpec(lead)
-	return err == nil
+	return true, err
 }
 
 func (r *Runner) runRouterExplore(leadID string, gen uint64, reuseID, query string) (string, <-chan TurnResult, error) {
-	lead, ok := r.routerLead(leadID)
+	lead, _, ok := r.routerLead(leadID)
 	if !ok || lead.OpenGen != gen || strings.TrimSpace(query) == "" {
 		return "", nil, errClosed
 	}
@@ -408,6 +511,54 @@ func (c *conv) settleRouterTurn(res TurnResult) {
 	}
 }
 
+// pendingApprovalCanceller is the optional private approval control a
+// process may expose beside AnswerApproval: it writes an ACP cancelled
+// outcome for a still-pending permission request. The silent seam uses
+// it only as the denial fallback when the process could not build a
+// reject_once answer (errNoApprovalAnswer); ordinary AnswerApproval
+// semantics and stale-request failures are unchanged.
+type pendingApprovalCanceller interface {
+	cancelPendingApproval(req ApprovalRequest) error
+}
+
+// handleSilentRouterApproval answers one prompted permission request through
+// the process approval control and reports whether an answer was written.
+// The adapter's SilentRouterAllow decides against the conversation's actual
+// post-workflow-filter tool set (workerAllowedTools, recorded at launch),
+// never a re-derived role list. The once-only answer the process builds is
+// the only answer ever sent to a silent worker, so no prompt here can
+// persist an always-allow rule for later requests. A denial the process
+// cannot build as reject_once falls back to a cancelled outcome where the
+// process supports it; a failed fallback write is still unhandled.
+func (c *conv) handleSilentRouterApproval(req ApprovalRequest) bool {
+	support := c.r.silentLaunchSupport(c.rec.Backend)
+	if support == nil || support.SilentRouterAllow == nil {
+		return false
+	}
+	answerer := controlsFor(c.proc).approval
+	if answerer == nil {
+		return false
+	}
+	allow := support.SilentRouterAllow(c.rec.ReplyID, req, c.workerAllowedTools)
+	err := answerer.AnswerApproval(req, allow, "")
+	if err == nil {
+		return true
+	}
+	if !allow && errors.Is(err, errNoApprovalAnswer) {
+		if canceller, ok := answerer.(pendingApprovalCanceller); ok {
+			if cerr := canceller.cancelPendingApproval(req); cerr == nil {
+				return true
+			} else {
+				err = cerr
+			}
+		}
+	}
+	if c.r.opts.Log != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: answer router permission request failed: %v\n", c.rec.ReplyID, err)
+	}
+	return false
+}
+
 func (c *conv) routerEvent(ev Event) {
 	if ev.boundaryGate != nil {
 		defer close(ev.boundaryGate.done)
@@ -418,7 +569,20 @@ func (c *conv) routerEvent(ev Event) {
 	if len(ev.TokenUsages) != 0 {
 		c.emitTokenUsages(ev.Seq, ev.TokenUsages)
 	}
-	failed := ev.Fatal != nil || ev.Approval != nil || ev.UnrequestedCommand != "" || ev.UnrequestedSubagent != "" || ev.Alert != nil
+	// A prompted permission on the silent loop is answered here, before the
+	// blanket approval-failure arm below: the adapter's declared handler
+	// authorizes only the role's own operations, and a refusal returns
+	// control to the worker without performing the tool. This seam runs
+	// independently of normal worker auto-approval, bypass and the exec
+	// cutover. An unanswerable prompt (no handler, no answerer, or no answer
+	// the process could build) stays unhandled and fails the turn below.
+	// A handled prompt must not mask a fatal/alert or promptless-violation
+	// signal riding on the same event: those still fail the turn below.
+	otherFailed := ev.Fatal != nil || ev.UnrequestedCommand != "" || ev.UnrequestedSubagent != "" || ev.Alert != nil
+	if ev.Approval != nil && !otherFailed && c.handleSilentRouterApproval(*ev.Approval) {
+		return
+	}
+	failed := otherFailed || ev.Approval != nil
 	if c.turn && ev.degeneration != nil {
 		c.handleDegenerationTrip(ev.degeneration)
 		return

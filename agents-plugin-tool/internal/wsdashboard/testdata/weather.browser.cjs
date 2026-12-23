@@ -23,9 +23,10 @@ async function idle(frame) {
   try {
     const context = await browser.newContext({viewport:{width:1440,height:960},locale:'en-US',timezoneId:'Asia/Seoul',reducedMotion:'reduce'});
     const errors = [];
-    await require('./onboarding-browser-helpers.cjs')(origin).stubRoutes(context);
+    const {stubRoutes, homeFrame, applyDefaultTimeouts} = require('./onboarding-browser-helpers.cjs')(origin);
+    await stubRoutes(context);
     context.on('page', p => {
-      p.setDefaultTimeout(10000);
+      applyDefaultTimeouts(p);
       p.on('pageerror', e => errors.push(e.message));
       p.on('console', m => {if(m.type()==='error') errors.push(m.text()+' '+m.location().url);});
     });
@@ -90,8 +91,7 @@ async function idle(frame) {
     await settings.locator('#settings-weather-card').waitFor();
     const onboardingPage=await context.newPage();
     await onboardingPage.goto(origin+'/');
-    await onboardingPage.locator('#frames iframe.sframe.on').waitFor();
-    const home=await (await onboardingPage.locator('#frames iframe.sframe.on').elementHandle()).contentFrame();
+    const home=await homeFrame(onboardingPage);
     await home.waitForFunction(()=>!!window.WsOnboarding?.open);
     await home.evaluate(()=>WsOnboarding.open('tour'));
     const optional=home.locator('[data-onboarding-weather]');
@@ -217,10 +217,10 @@ async function idle(frame) {
     // reverting via applyWeatherState(null) renders UTC 14:00 afternoon day.
     const utcCtx = await browser.newContext({viewport:{width:1440,height:960},locale:'en-US',timezoneId:'UTC',reducedMotion:'reduce'});
     try {
-      await require('./onboarding-browser-helpers.cjs')(origin).stubRoutes(utcCtx);
+      await stubRoutes(utcCtx);
       const utcErrors = [];
       const utcPage = await utcCtx.newPage();
-      utcPage.setDefaultTimeout(10000);
+      applyDefaultTimeouts(utcPage);
       utcPage.on('pageerror', e => utcErrors.push(e.message));
       utcPage.on('console', m => {if(m.type()==='error') utcErrors.push(m.text()+' '+m.location().url);});
       await utcPage.goto(login);
