@@ -389,12 +389,18 @@ var trackerScriptFiles = []string{
 	"tracker-dialogs.js",
 	"tracker-org-dialog.js",
 	"tracker-menu.js",
+	"tracker-menu-assign.js",
+	"tracker-menu-range.js",
 	"tracker-picker.js",
+	"tracker-picker-shell.js",
+	"tracker-picker-render.js",
 	"tracker-writes.js",
 	"tracker-registration.js",
 	"tracker-render.js",
 	"tracker-search.js",
 	"tracker-mount.js",
+	"tracker-mount-listeners.js",
+	"tracker-mount-org.js",
 }
 
 var usageStyleFiles = []string{
