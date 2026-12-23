@@ -23,7 +23,7 @@ var _ wsdashboard.SweepSessionSource = (*DashboardSessionSource)(nil)
 // The fingerprint covers everything the session page shows: the record
 // (the board, todos, and agenda), the live stores (snapshot, ring, and the
 // board-answer inbox's held and drained entry names), the inputs of the
-// board's panels that live outside the record (boardPrint), the mailbox
+// board's panels that live outside the record (boardPrintWithSweep), the mailbox
 // history entry names, and the resolved contacts (cwd included: it labels
 // the peer row). It builds no panel: a nudge arrives up to several times a
 // second, and the panels read every listed ticket in full, so only the page
@@ -68,7 +68,7 @@ func (src *DashboardSessionSource) readSession(reg wsdashboard.Registration, swe
 		// never loads its entry here (contacts below read through their own
 		// revision-validated memo, which loads nothing when absent).
 		entry, queueLen, repliesOK := src.loadReplies(reg.ReplyID)
-		boardPrintWithSweep(h, key, record, reg.ReplyID, entry, queueLen, repliesOK, sweep)
+		boardPrintWithSweep(h, key, record, entry, queueLen, repliesOK, sweep)
 	}
 	if src.nonLiveRead != nil {
 		src.nonLiveRead("mailbox-history")
@@ -127,7 +127,7 @@ func (src *DashboardSessionSource) readLiveSession(reg wsdashboard.Registration,
 	return previous, true, nil
 }
 
-// boardPrint folds into h the inputs of the served board's panels that
+// boardPrintWithSweep folds into h the inputs of the served board's panels that
 // live outside the session record, from metadata alone: the board memo's
 // non-file inputs (boardMemoBase: the mailbox listening marker's presence,
 // process, and liveness, and the session's reply-registry print, its
@@ -135,11 +135,7 @@ func (src *DashboardSessionSource) readLiveSession(reg wsdashboard.Registration,
 // (ticketBoardPrint). The mailbox history and the resolved contacts are
 // folded by ReadSession itself; the served panels read no named mailbox
 // store (servedWhiteboardPanels).
-func boardPrint(h io.Writer, key string, record sessionRecord, replyID string, entry wsmailbox.ReplyEntry, queueLen int, repliesOK bool) {
-	boardPrintWithSweep(h, key, record, replyID, entry, queueLen, repliesOK, nil)
-}
-
-func boardPrintWithSweep(h io.Writer, key string, record sessionRecord, replyID string, entry wsmailbox.ReplyEntry, queueLen int, repliesOK bool, sweep *wsdashboard.RefreshSweep) {
+func boardPrintWithSweep(h io.Writer, key string, record sessionRecord, entry wsmailbox.ReplyEntry, queueLen int, repliesOK bool, sweep *wsdashboard.RefreshSweep) {
 	// Preserve replyPrint's exact output for the single entry it read: "-"
 	// when the registry did not read, else its contacts JSON (nil contacts
 	// marshal as "null") and queue length — now via formatSessionMailPrint

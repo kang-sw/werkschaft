@@ -5,19 +5,13 @@ import (
 	"time"
 )
 
-// reply_expiry.go is the bounded reply-entry reap: the same expiry rule
-// ReapReplyEntries applies at ring rotation, callable periodically on the
-// daemon-held instance without cloning the registry or opening the ring.
-//
-// Performance rule 9: a periodic reap must not rescan every entry on every
-// tick. state carries a conservative bound
-// (see memstore.go): the earliest instant at which an empty-queue entry
-// could become reapable. The bound is initialized by the first scan, only
-// ever lowered afterwards (changed entries and emptied queues, including
-// the sparse updateReplyQueues path), and recomputed by a scan that finds
-// nothing due. Reaping itself is a read-only pre-scan: the entries map is
-// cloned only when at least one entry actually expired, and the previous
-// map is never mutated, so snapshots already handed out stay intact.
+// reply_expiry.go: bounded reply-entry reap — ReapReplyEntries' rule,
+// callable periodically on the daemon-held instance in memory only.
+// state.replyExpiryBound is a conservative earliest expiry among
+// empty-queue entries (see memstore.go for the valid/zero encoding):
+// initialized by the first scan, only lowered by committed deltas, so
+// not-due reaps skip the scan. The entries map is cloned only when an
+// entry actually expires; the previous map is never mutated.
 
 // ReapReply applies reply-entry expiry (30-day ReplyRetention, malformed
 // timestamps expire, queued entries are protected) to this store's
@@ -56,24 +50,20 @@ func (st *state) reapReply(now time.Time) {
 		hasCandidate bool
 	)
 	for id, entry := range st.Reply.Entries {
-		queueLen := len(st.Reply.Queues[id])
-		if replyEntryExpired(entry, queueLen, now) {
+		if len(st.Reply.Queues[id]) > 0 {
+			continue
+		}
+		expiry, malformed := replyEntryExpiry(entry)
+		if malformed || now.After(expiry) {
 			reaped = append(reaped, id)
 			continue
 		}
-		if queueLen == 0 {
-			// A remaining empty-queue entry: its expiry instant is the
-			// next candidate. (Malformed empty-queue entries were
-			// reaped above, so no due candidate remains here.)
-			if expiry, malformed := replyEntryExpiry(entry); !malformed && (!hasCandidate || expiry.Before(bound)) {
-				bound, hasCandidate = expiry, true
-			}
+		if !hasCandidate || expiry.Before(bound) {
+			bound, hasCandidate = expiry, true
 		}
 	}
-	st.replyExpiryBoundSet = true
-	st.replyExpiryBoundNone = !hasCandidate
-	st.replyExpiryBound = bound
-	st.replyExpiryDue = false
+	st.replyExpiryBound = bound // zero when no candidate remains
+	st.replyExpiryValid = true
 	if len(reaped) == 0 {
 		return
 	}
@@ -85,30 +75,21 @@ func (st *state) reapReply(now time.Time) {
 	st.revs.bumpReplyReap(reaped)
 }
 
-// replyExpiryMayBeDue reports whether a reap scan could find an expired
-// entry at now. An unset bound (freshly loaded state) always scans once to
-// initialize it; a set bound scans only strictly after the earliest
-// candidate expiry (expiry is strict: exactly at the bound nothing is due).
+// replyExpiryMayBeDue reports whether a scan could find an expired
+// entry at now: unknown/invalidated always scans; valid+zero never;
+// otherwise only strictly after the bound (expiry is strict).
 func (st *state) replyExpiryMayBeDue(now time.Time) bool {
-	if !st.replyExpiryBoundSet {
+	if !st.replyExpiryValid {
 		return true
 	}
-	if st.replyExpiryDue {
-		return true
-	}
-	if st.replyExpiryBoundNone {
-		return false
-	}
-	return now.After(st.replyExpiryBound)
+	return !st.replyExpiryBound.IsZero() && now.After(st.replyExpiryBound)
 }
 
-// lowerReplyExpiryForDelta lowers the expiry bound for the entries and
-// queues a committed delta changed. It is a no-op until the bound is
-// initialized (the first reap scan computes it from the whole registry),
-// and it never raises the bound: a refreshed LastSeen may leave the bound
-// stale-early, which only costs one recomputing scan at the old bound.
+// lowerReplyExpiryForDelta lowers the bound for entries/queues a
+// committed delta changed. No-op until the first scan initializes the
+// bound; never raises it (a stale-early bound costs one rescan).
 func (st *state) lowerReplyExpiryForDelta(d *replyDelta) {
-	if d == nil || !st.replyExpiryBoundSet {
+	if d == nil || !st.replyExpiryValid {
 		return
 	}
 	for id := range d.Entries {
@@ -119,22 +100,21 @@ func (st *state) lowerReplyExpiryForDelta(d *replyDelta) {
 	}
 }
 
-// lowerReplyExpiry folds id's current expiry candidate into the bound when
-// id now has an empty queue. Queued entries contribute nothing until their
-// queue empties, which is itself a queue delta that lowers the bound then.
+// lowerReplyExpiry folds id's expiry into the bound when its queue is
+// now empty. A malformed stamp invalidates the bound (zero it), forcing
+// a recomputing scan at the next reap.
 func (st *state) lowerReplyExpiry(id string) {
 	entry, ok := st.Reply.Entries[id]
-	if !ok || len(st.Reply.Queues[id]) > 0 {
+	if !ok || len(st.Reply.Queues[id]) > 0 || !st.replyExpiryValid {
 		return
 	}
-	wasNone := st.replyExpiryBoundNone
-	st.replyExpiryBoundNone = false
 	expiry, malformed := replyEntryExpiry(entry)
 	if malformed {
-		st.replyExpiryDue = true
+		st.replyExpiryBound = time.Time{}
+		st.replyExpiryValid = false
 		return
 	}
-	if !st.replyExpiryDue && (wasNone || expiry.Before(st.replyExpiryBound)) {
+	if st.replyExpiryBound.IsZero() || expiry.Before(st.replyExpiryBound) {
 		st.replyExpiryBound = expiry
 	}
 }

@@ -78,7 +78,7 @@ func TestDashboardReplyBoardPrintMatchesReplyPrint(t *testing.T) {
 				}
 			}
 			var buf strings.Builder
-			boardPrintWithSweep(&buf, key, record, replyID, tc.entry, tc.queueLen, tc.ok, nil)
+			boardPrintWithSweep(&buf, key, record, tc.entry, tc.queueLen, tc.ok, nil)
 			wantBoard := "\x00board\x00" + boardMemoBase(key, record, "", nil, tc.want) + ticketPrint
 			if buf.String() != wantBoard {
 				t.Fatalf("boardPrintWithSweep = %q; want %q", buf.String(), wantBoard)
@@ -87,8 +87,8 @@ func TestDashboardReplyBoardPrintMatchesReplyPrint(t *testing.T) {
 	}
 	// Nil and empty contacts must not fold to the same board fingerprint.
 	var nilBuf, emptyBuf strings.Builder
-	boardPrintWithSweep(&nilBuf, key, record, replyID, wsmailbox.ReplyEntry{}, 0, true, nil)
-	boardPrintWithSweep(&emptyBuf, key, record, replyID, wsmailbox.ReplyEntry{Contacts: map[string]wsmailbox.Contact{}}, 0, true, nil)
+	boardPrintWithSweep(&nilBuf, key, record, wsmailbox.ReplyEntry{}, 0, true, nil)
+	boardPrintWithSweep(&emptyBuf, key, record, wsmailbox.ReplyEntry{Contacts: map[string]wsmailbox.Contact{}}, 0, true, nil)
 	if nilBuf.String() == emptyBuf.String() {
 		t.Fatal("nil and empty contacts folded identically")
 	}

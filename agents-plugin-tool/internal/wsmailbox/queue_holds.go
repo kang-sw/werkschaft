@@ -124,7 +124,7 @@ func (tx *Tx) PrependReply(name string, returned []Envelope) {
 // backlog cap. Shift destination holds with their slots on a private copy.
 func (tx *Tx) insertReply(name string, pos int, returned []Envelope) {
 	slot := queueSlot{name: name}
-	_, queues, _ := tx.queue("", name)
+	queues := tx.stagedReplyQueues()
 	if holds := tx.holds(slot); len(holds) > 0 {
 		next := make([]QueueHold, len(holds)+len(returned))
 		copy(next, holds[:pos])
