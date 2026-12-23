@@ -521,7 +521,14 @@
       "registered_at": "2026-12-23T20:30:39Z"
     },
     "261224-refactor-split-dev-and-headless-scripts": {
-      "registered_at": "2026-12-23T19:38:49Z"
+      "registered_at": "2026-12-23T19:38:49Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-23T20:33:28Z"
+      }
     },
     "261224-refactor-split-frontend-ts-wave1": {
       "registered_at": "2026-12-23T19:38:33Z",
@@ -546,19 +553,6 @@
         "touched_at": "2026-12-23T19:53:47Z",
         "impl": {
           "branch": "impl/develop/rake-cozy-coral"
-        }
-      }
-    },
-    "261224-refactor-split-wsdashboard-go-expiry-and-openrouter": {
-      "registered_at": "2026-12-23T19:38:43Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-23T19:56:22Z",
-        "impl": {
-          "branch": "impl/develop/glare-decal-boxy"
         }
       }
     },
