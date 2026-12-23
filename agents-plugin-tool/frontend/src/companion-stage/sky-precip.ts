@@ -16,8 +16,10 @@ void main() {
     vec2(-1,-1), vec2(1,1), vec2(-1,1));
   vec2 q = corners[gl_VertexID];
   float seed = float(gl_InstanceID) + 1.0;
-  float a = hash21(vec2(seed, 3.7)), b = hash21(vec2(seed, 9.1));
-  float z = 1.5 + 40.0 * hash21(vec2(seed, 5.2));
+  // additive recurrence: the shared cell hash repeats every 50 integer seeds
+  vec3 r3 = fract(seed * vec3(0.8191725, 0.6710436, 0.5497005));
+  float a = r3.x, b = r3.y;
+  float z = 1.5 + 40.0 * r3.z;
   bool snow = uPrecip.x > 1.5;
   float speed = snow ? 1.6 : 19.0;
   float fall = uTime * speed;

@@ -1,7 +1,8 @@
 import type { SkyTier, SkyQualityProfileId, SkyQualityProfile, SkyLayerName, ResolvedSkyProfile } from './sky-profile.ts';
 import type { SkyLayer } from './sky-shaders-contract.ts';
-import type { WeatherStatePayload, SkyPalette, Vec3, RgbTuple } from './types.ts';
+import type { WeatherStatePayload, Vec3, RgbTuple } from './types.ts';
 import type { seedOffsetsFor, archetypeTraits } from './sky-presets.ts';
+import type { SkyDisplay } from './sky-atmosphere.ts';
 export interface SkyOptions extends Omit<WeatherStatePayload, 'seed'> {
   seed?: number | string;
   tier?: SkyTier;
@@ -96,10 +97,12 @@ export interface SkyUnit {
   S:SkyTarget;
   fade:number;
   fadeDur:number;
-  stage:{snap:SkySnapshot;q:number[];done:number;burst:boolean;lead:number} | null;
+  /** refine: the first complete bake that replaces a cold-start preview. */
+  stage:{snap:SkySnapshot;q:number[];done:number;burst:boolean;refine:boolean;lead:number} | null;
   snap:SkySnapshot | null;
   pendingPromote:boolean;
   pendingBurst:boolean;
+  pendingRefine:boolean;
   burstFade:boolean;
   pendingFadeDur:number;
   pendingSnap:SkySnapshot | null;
@@ -137,7 +140,8 @@ export interface SkyDrawContext {
   moonDir:Vec3;
   moonColor:RgbTuple;
   precipCount:number;
-  resolvedSeason():{tint:[number, number, number];numId:number;baseSnow:number};
+  /** Eased environment that matches the cloud banks on screen. */
+  shown:SkyDisplay;
   effectiveWindSpeed():number;
   ready:boolean;
   contextDirty:boolean;
@@ -145,14 +149,11 @@ export interface SkyDrawContext {
   disposed:boolean;
   params:SkyParams;
   styleWeights:number[];
-  sunW:number[];
   simTime:number;
   windVec:number[];
 
   lightning:number;
   locCache:WeakMap<WebGLProgram, Record<string, WebGLUniformLocation|null>>;
-  currentPalette():SkyPalette;
-  effectiveSnowCover():number;
   resolvedArchetype():string;
   layerShift(i:number):number;
   getDebugInfo():{layerTextures:(WebGLTexture|null)[];shadowTexture:WebGLTexture|null;layerShifts:number[];tileCount:number;tilesDone:number;activeBakeLayer:number};

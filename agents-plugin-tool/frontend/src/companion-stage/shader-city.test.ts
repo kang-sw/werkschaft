@@ -1,0 +1,219 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { TERRESTRIAL_SKY_HEADER, TERRESTRIAL_SKY_HELPERS, STAGE_WEATHER_UNIFORMS } from "./sky-adapter.ts";
+import { GL3_COMMON_HEADER, GL3_FRAG_HELPERS } from "./shader-common.ts";
+import {
+  avenueX, buildCityBlockMesh, buildCityBridgeMesh, CITY_AVENUE, CITY_CAMERA, CITY_BRIDGE, CITY_STYLE,
+  generateCityInstances,
+} from "./geometry-city.ts";
+import {
+  CITY_BASE_FRAG, CITY_BLDG_FRAG, CITY_BLDG_VERT, CITY_BRIDGE_FRAG, CITY_BRIDGE_VERT, CITY_LIGHT_FRAG, CITY_LIGHT_VERT, cityPrecipView,
+} from "./shader-city.ts";
+import { focalLength, frameHeight } from "./window-geometry.ts";
+import type { Frame } from "./renderer.ts";
+
+const shaders = { CITY_BASE_FRAG, CITY_BLDG_FRAG, CITY_BLDG_VERT, CITY_BRIDGE_FRAG, CITY_BRIDGE_VERT, CITY_LIGHT_FRAG, CITY_LIGHT_VERT };
+const strip = (glsl: string) => {
+  for (const shared of [TERRESTRIAL_SKY_HEADER, TERRESTRIAL_SKY_HELPERS, GL3_COMMON_HEADER, STAGE_WEATHER_UNIFORMS, GL3_FRAG_HELPERS]) glsl = glsl.replace(shared, "");
+  return glsl.replace(/\/\/[^\n]*/g, "");
+};
+const city = generateCityInstances();
+const blocks = Array.from({ length: city.blockN }, (_, i) => {
+  const at = (a: Float32Array, k: number) => a[i * 4 + k]!;
+  return {
+    x: at(city.pos, 0), y: at(city.pos, 1), z: at(city.pos, 2), h: at(city.pos, 3),
+    w: at(city.dims, 0), d: at(city.dims, 1), seed: at(city.dims, 2), style: at(city.dims, 3),
+    yaw: at(city.form, 0), chamfer: at(city.form, 1),
+  };
+});
+const corners = (b: typeof blocks[number]) => ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([sx, sz]) => {
+  // A chamfered corner is cut back along both sides, so its outermost points sit that much further in.
+  const lx = sx * (b.w - b.chamfer) / 2, lz = sz * (b.d - b.chamfer) / 2, c = Math.cos(b.yaw), s = Math.sin(b.yaw);
+  return [b.x + lx * c + lz * s, b.z - lx * s + lz * c] as const;
+});
+
+test("city shaders keep the stage's uniform contract", () => {
+  for (const [name, glsl] of Object.entries(shaders)) {
+    assert.ok(glsl.startsWith("#version 300 es"), name);
+    assert.doesNotMatch(strip(glsl), /\buniform\b|\bsampler\w*\b|\btexture\w*\s*\(/, `${name} adds no inputs of its own`);
+    const declared = [...glsl.matchAll(/^\s*uniform\s+\w+\s+(\w+)\s*;/gm)].map(m => m[1]!);
+    assert.equal(new Set(declared).size, declared.length, `${name} declares each uniform once`);
+  }
+  // The baked sky is sampled by the background pass alone; everything else uses the environment uniforms.
+  assert.match(strip(CITY_BASE_FRAG), /\bsampleStageSkyLinear\s*\(/);
+  for (const [name, glsl] of Object.entries(shaders)) if (glsl !== CITY_BASE_FRAG) assert.doesNotMatch(glsl, /\bsampler/, name);
+});
+
+test("every stage a pass writes is read back under the same name and type", () => {
+  for (const [vert, frag] of [[CITY_BLDG_VERT, CITY_BLDG_FRAG], [CITY_BRIDGE_VERT, CITY_BRIDGE_FRAG], [CITY_LIGHT_VERT, CITY_LIGHT_FRAG]] as const) {
+    const names = (glsl: string, way: string) => [...glsl.matchAll(new RegExp(`^(flat )?${way} (\\w+) (v\\w+);`, "gm"))].map(m => m[0].replace(` ${way} `, " ").replace(new RegExp(`^${way} `), "")).sort();
+    assert.ok(names(vert, "out").length > 0);
+    assert.deepEqual(names(vert, "out"), names(frag, "in"));
+  }
+});
+
+test("attribute slots match the buffers the renderer hands over", () => {
+  const slots = (glsl: string) => [...glsl.matchAll(/layout\(location = (\d+)\) in (\w+) (\w+);/g)].map(m => [Number(m[1]), m[2]]);
+  assert.deepEqual(slots(CITY_BLDG_VERT), [[0, "vec4"], [1, "vec3"], [2, "vec4"], [3, "vec4"], [4, "vec4"]]);
+  assert.deepEqual(slots(CITY_BRIDGE_VERT), [[0, "vec4"], [1, "vec3"], [2, "vec4"]]);
+  assert.deepEqual(slots(CITY_LIGHT_VERT), [[0, "vec2"], [1, "vec4"], [2, "vec4"]]);
+  for (const buffer of [city.pos, city.dims, city.form]) assert.equal(buffer.length, city.blockN * 4);
+  for (const buffer of [city.lPos, city.lVar]) assert.equal(buffer.length, city.lightN * 4);
+});
+
+test("window, bridge and lane patterns are box filtered against the pixel footprint", () => {
+  for (const glsl of [CITY_BASE_FRAG, CITY_BLDG_FRAG, CITY_BRIDGE_FRAG]) {
+    const body = strip(glsl);
+    // A hard edge on a repeating coordinate is what shimmers, so none may be drawn outside stripe().
+    assert.doesNotMatch(body, /\bstep\s*\(\s*[\d.]+\s*,\s*fract\s*\((?:st|vFace|cell|p\.|vWorld)/);
+    for (const [call] of body.matchAll(/\bstripe\((?!float)[^;]*/g)) assert.match(call, /px|\bw\.[xy]|fwidth|dist/, call);
+  }
+  const walls = strip(CITY_BLDG_FRAG);
+  assert.match(walls, /vec2 w = clamp\(fwidth\(st\)/);
+  assert.match(walls, /glassX = stripe\(st\.x, w\.x/);
+  assert.match(walls, /glassY = stripe\(st\.y, w\.y/);
+  assert.match(walls, /float sharp = 1\.0 - ss\(/);
+});
+
+test("the box filter returns the exact share of a stripe and settles on its mean", () => {
+  const sum = (x: number, gap: number) => Math.floor(x) * (1 - gap) + Math.min(Math.max(x - Math.floor(x) - gap / 2, 0), 1 - gap);
+  const stripe = (x: number, w: number, gap: number) => Math.min(Math.max((sum(x + w / 2, gap) - sum(x - w / 2, gap)) / w, 0), 1);
+  assert.match(CITY_BLDG_FRAG, /return floor\(x\) \* \(1\.0 - gap\) \+ clamp\(fract\(x\) - 0\.5 \* gap, 0\.0, 1\.0 - gap\);/);
+  assert.ok(Math.abs(stripe(3.5, 0.01, 0.3) - 1) < 1e-9);
+  assert.ok(Math.abs(stripe(3.0, 0.01, 0.3)) < 1e-9);
+  for (const w of [0.2, 0.7, 1, 3, 9.5]) {
+    let mean = 0;
+    for (let i = 0; i < 1000; i++) mean += stripe(i / 1000, w, 0.3) / 1000;
+    assert.ok(Math.abs(mean - 0.7) < 1e-3, `width ${w}: ${mean}`);
+  }
+  for (let i = 0; i < 50; i++) assert.ok(Math.abs(stripe(i * 0.137, 8, 0.3) - 0.7) < 0.05, "far stripes stop moving");
+});
+
+test("only beacons pulse and no city pass loops", () => {
+  assert.doesNotMatch(strip(CITY_BLDG_FRAG) + strip(CITY_BLDG_VERT) + strip(CITY_BRIDGE_FRAG) + strip(CITY_BRIDGE_VERT), /\buTime\b/);
+  assert.match(strip(CITY_LIGHT_VERT), /\buTime\b/);
+  for (const [name, glsl] of Object.entries(shaders)) assert.doesNotMatch(strip(glsl), /\bfor\s*\(|\bwhile\b|\bdo\s*\{/, `${name} has no loops`);
+});
+
+test("snow lies in drifts instead of covering every upward surface", () => {
+  for (const [name, glsl] of Object.entries({ CITY_BASE_FRAG, CITY_BLDG_FRAG, CITY_BRIDGE_FRAG })) {
+    const code = strip(glsl).replace(/vec3 stageSurface\([^)]*\)\s*\{[^}]*\}/, "");
+    const calls = [...code.matchAll(/\bstageSurface\(/g)].map(m => {
+      let depth = 1, end = m.index + m[0].length;
+      while (depth) { const c = code[end++]; depth += c === "(" ? 1 : c === ")" ? -1 : 0; }
+      return code.slice(m.index, end);
+    });
+    assert.ok(calls.length > 0, name);
+    for (const call of calls) assert.match(call, /, 0\.0\)$/, `${name}: ${call} would whitewash its surface`);
+    assert.match(code, /\blying\(/, `${name} lays its own drifts`);
+  }
+  // The shader's own rule for how much of a spot is white, run as script.
+  const body = CITY_BASE_FRAG.match(/float lying\(float hold, float px\)\{([^}]*)\}/)![1]!.replace(/\bfloat /g, "let ").replaceAll("uWeatherEnv.y", "snow");
+  const ss = (a: number, b: number, x: number) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
+  const lying = new Function("ss", "mix", "min", "snow", "hold", "px", body).bind(null, ss, (a: number, b: number, t: number) => a + (b - a) * t, Math.min) as (snow: number, hold: number, px: number) => number;
+  assert.equal(lying(0, 1, 0), 0, "a snowless day has none");
+  for (const snow of [0.58, 0.94]) {
+    assert.ok(lying(snow, 0.15, 0) < 0.2, `blown ground keeps no more than a dusting at ${snow}`);
+    assert.ok(lying(snow, 0.95, 0) > 0.85, `sheltered corners fill at ${snow}`);
+  }
+  assert.ok(lying(0.94, 0.5, 0) > lying(0.58, 0.5, 0), "more snow reaches further out");
+});
+
+test("the street layout is deterministic, finite and bounded", () => {
+  const again = generateCityInstances();
+  for (const key of ["pos", "dims", "form", "bridgePos", "lPos", "lVar"] as const) {
+    assert.deepEqual(again[key], city[key], key);
+    assert.ok(city[key].every(Number.isFinite), key);
+  }
+  const block = buildCityBlockMesh(), bridge = buildCityBridgeMesh();
+  const triangles = city.blockN * block.idx.length / 3 + bridge.idx.length / 3 + 2 * city.lightN + 1;
+  assert.ok(triangles < 9000, String(triangles));
+  assert.ok(city.lightN > 0 && city.lightN < 64);
+  for (const b of blocks) {
+    assert.ok(b.w > 0 && b.d > 0 && b.h > 0);
+    assert.ok(2 * b.chamfer < Math.min(b.w, b.d), "corner cuts never meet");
+    assert.ok(b.z - b.d / 2 > CITY_CAMERA.near && b.z + b.d / 2 < CITY_CAMERA.far);
+  }
+});
+
+test("both sides of the winding street have shops and balconies, with the centre open", () => {
+  for (const side of [-1, 1]) {
+    const row = blocks.filter(b => Math.sign(b.x) === side && b.z < 15);
+    for (const style of [CITY_STYLE.shop, CITY_STYLE.balcony, CITY_STYLE.sign, CITY_STYLE.foliage]) {
+      assert.ok(row.some(b => b.style === style), `missing style ${style} on side ${side}`);
+    }
+  }
+  for (const b of blocks.filter(b => b.z < 15 && b.y === 0)) {
+    for (const [x, z] of corners(b)) {
+      const reach = b.style === CITY_STYLE.shop ? CITY_AVENUE.half : 0.36;
+      assert.ok(Math.abs(x - avenueX(z)) > reach, `(${x.toFixed(2)}, ${z.toFixed(2)}) crowds the street`);
+    }
+  }
+});
+
+test("the skybridge and both crowns stay framed on narrow rails at either end of scroll", () => {
+  const spires = blocks.filter(b => b.style === CITY_STYLE.spire);
+  assert.equal(spires.length, 2);
+  assert.ok(spires[0]!.x * spires[1]!.x < 0);
+  assert.ok(blocks.filter(b => b.style === CITY_STYLE.pier && b.h > CITY_BRIDGE.y).length >= 2);
+  for (const [w, h] of [[240, 1150], [280, 900], [330, 560], [540, 300]] as const) {
+    const frame = frameHeight(w, h, true), c = CITY_CAMERA;
+    const fx = Math.min(focalLength * frame * c.maxZoom, Math.max(focalLength * frame, c.focal * h));
+    for (const elevation of [0, 1]) {
+      const eye = c.eye + c.climb * elevation, skyline = c.horizon + c.lift * elevation;
+      const project = (y: number, z: number) => skyline + c.focal * (y - eye) / (z + c.convergence * (y - eye));
+      const bridge = project(CITY_BRIDGE.y, CITY_BRIDGE.z);
+      assert.ok(bridge > 0.55 && bridge < 0.74);
+      for (const b of spires) {
+        for (const [x, z] of corners(b)) {
+          const top = project(b.h, z);
+          assert.ok(top > bridge && top < 0.98, `top at ${top}`);
+          assert.ok(Math.abs(x) * fx / (z + c.convergence * (b.h - eye)) < w * 0.48);
+        }
+      }
+      const bottom = eye * (c.focal / skyline + c.convergence);
+      assert.ok(bottom > c.near && bottom < 5, "nearest stretch of street stays visible");
+    }
+  }
+});
+
+test("blocks are submitted nearest first", () => {
+  const range = (b: typeof blocks[number]) => b.z - b.d / 2;
+  for (let i = 1; i < blocks.length; i++) assert.ok(range(blocks[i]!) >= range(blocks[i - 1]!) - 1e-4);
+});
+
+test("block and bridge meshes have unit normals and valid indices", () => {
+  for (const { data, idx } of [buildCityBlockMesh(), buildCityBridgeMesh()]) {
+    assert.equal(idx.length % 3, 0);
+    const vertex = (i: number) => data.subarray(i * 7, i * 7 + 7);
+    for (let i = 0; i < data.length / 7; i++) { const v = vertex(i); assert.ok(Math.abs(Math.hypot(v[4]!, v[5]!, v[6]!) - 1) < 1e-5); }
+    assert.ok(idx.every(i => i < data.length / 7));
+  }
+  // A cut of 0.3 on a unit block: every triangle must wind the same way against its own normal.
+  const { data, idx } = buildCityBlockMesh();
+  const point = (i: number) => {
+    const [x, y, z, axis] = data.subarray(i * 7, i * 7 + 4) as unknown as [number, number, number, number];
+    return [x * (1 - 0.3 * (1 - axis)), y, z * (1 - 0.3 * axis)] as const;
+  };
+  const winding = new Set<number>();
+  for (let i = 0; i < idx.length; i += 3) {
+    const [a, b, c] = [point(idx[i]!), point(idx[i + 1]!), point(idx[i + 2]!)];
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as const, v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]] as const;
+    const n = data.subarray(idx[i]! * 7 + 4, idx[i]! * 7 + 7);
+    winding.add(Math.sign((u[1] * v[2] - u[2] * v[1]) * n[0]! + (u[2] * v[0] - u[0] * v[2]) * n[1]! + (u[0] * v[1] - u[1] * v[0]) * n[2]!));
+  }
+  assert.equal(winding.size, 1);
+  assert.ok(!winding.has(0));
+});
+
+test("scrolling climbs smoothly and rain shares the city's camera", () => {
+  const frame = (elev: number) => ({ w: 351, h: 558, dpr: 1.25, win: [281, 446, 0, elev] }) as unknown as Frame;
+  let last = cityPrecipView(frame(0));
+  assert.deepEqual(last.camera, [0, CITY_CAMERA.eye, 0]);
+  assert.deepEqual(last.lens.slice(1), [CITY_CAMERA.near, CITY_CAMERA.far]);
+  for (let i = 1; i <= 20; i++) {
+    const next = cityPrecipView(frame(i / 20)), climb = next.camera[1] - last.camera[1], tilt = next.lens[0] - last.lens[0];
+    assert.ok(climb > 0 && climb < 0.5 && tilt > 0 && tilt < 0.01, `step ${i}`);
+    last = next;
+  }
+});

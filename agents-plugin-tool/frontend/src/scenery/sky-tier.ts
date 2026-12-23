@@ -38,7 +38,9 @@ export function createUnitTargets(gl: WebGL2RenderingContext, profile: ResolvedS
   const targets: SkyTarget[] = [];
   try {
     const allocate = (halfFloat: boolean) => {
-      for (let i = 0; i < 3; i++) targets.push(makeTarget(gl, w, h, gl.REPEAT, shadow ? gl.REPEAT : gl.CLAMP_TO_EDGE, halfFloat));
+      // Less than a full turn has no opposite edge to join, so it mirrors instead of showing a seam.
+      const wrap = spec && spec.period < 6.28 ? gl.MIRRORED_REPEAT : gl.REPEAT;
+      for (let i = 0; i < 3; i++) targets.push(makeTarget(gl, w, h, wrap, shadow ? gl.REPEAT : gl.CLAMP_TO_EDGE, halfFloat));
     };
     const halfFloat = !shadow && (halfFloatSupported ?? supportsHalfFloatTargets(gl));
     if (halfFloat) {
@@ -56,7 +58,7 @@ export function createUnitTargets(gl: WebGL2RenderingContext, profile: ResolvedS
       index, spec, w, h, cols, rows, totalTiles: cols * rows, texelRad: spec?.texelRad ?? 0,
       A: targets[0]!, B: targets[1]!, S: targets[2]!,
       fade: 1, fadeDur: 1, stage: null, snap: null,
-      pendingPromote: false, pendingBurst: false, burstFade: false, pendingFadeDur: 0, pendingSnap: null,
+      pendingPromote: false, pendingBurst: false, pendingRefine: false, burstFade: false, pendingFadeDur: 0, pendingSnap: null,
     };
   } catch (error) {
     if (gl.isContextLost()) throw error;
@@ -88,11 +90,39 @@ export function createTierBank(gl: WebGL2RenderingContext, live: SkyResources, p
   return {bank, allocate};
 }
 
-export function reallocateUnitTargets(gl: WebGL2RenderingContext, res: SkyResources, profile: ResolvedSkyProfile): void {
+/** Copy the visible pair into resized targets. UV space is shared, so the baked
+ *  phases stay valid. Returns false when the formats cannot be blitted. */
+export function carryUnit(gl: WebGL2RenderingContext, from: SkyUnit, to: SkyUnit): boolean {
+  if (from.B.halfFloat !== to.B.halfFloat || from.A.halfFloat !== to.A.halfFloat) return false;
+  gl.disable(gl.SCISSOR_TEST);
+  try {
+    for (const bank of from.fade < 1 ? ['A', 'B'] as const : ['B'] as const) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from[bank].fbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to[bank].fbo);
+      gl.blitFramebuffer(0, 0, from.w, from.h, 0, 0, to.w, to.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+      to[bank].snapshot = from[bank].snapshot;
+    }
+  } finally {
+    if (!gl.isContextLost()) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    }
+  }
+  to.fade = from.fade;
+  to.fadeDur = from.fadeDur;
+  to.burstFade = from.burstFade;
+  to.snap = from.snap;
+  return true;
+}
+
+/** carry runs after allocation succeeds and before the old targets are released. */
+export function reallocateUnitTargets(gl: WebGL2RenderingContext, res: SkyResources, profile: ResolvedSkyProfile,
+  carry?: (bank: SkyResources) => void): void {
   const {bank, allocate} = createTierBank(gl, res, profile);
   try {
     for (const unit of res.units) if (unit) allocate(unit.index, false);
     bank.profile = allocatedProfile(profile, bank);
+    carry?.(bank);
   } catch (error) {
     deleteUnitTargets(gl, bank.targets);
     throw error;
@@ -113,7 +143,8 @@ type SetupUnit = (unit: SkyUnit, snap: SkySnapshot, q: number[], size?: BakeSize
 
 export function warmUpDimensions(unit: SkyUnit) {
   const maxWidth = unit.index === SHADOW_UNIT ? 128 : unit.index === 0 ? 256 : 512;
-  const w = Math.min(unit.w, maxWidth);
+  // Half of a small atlas still previews sharply; wide ones stop at the cap.
+  const w = unit.spec ? Math.min(unit.w / 2, maxWidth) : Math.min(unit.w, maxWidth);
   const h = Math.max(1, Math.round(unit.h * w / unit.w));
   return {w, h, texelRad: unit.texelRad * unit.w / w, upscale: w !== unit.w || h !== unit.h};
 }

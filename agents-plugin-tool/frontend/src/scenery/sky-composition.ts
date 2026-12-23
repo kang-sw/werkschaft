@@ -3,19 +3,23 @@ import { hashSeed, weatherSalt } from './sky-presets.ts';
 import { MAX_HEROES, MAX_LOBES } from './sky-shaders.ts';
 import type { ConcreteSkyArchetypeId, Vec4 } from './types.ts';
 
+/** Highest flat base; keeps every ceiling inside the 12.5 km hero march. */
+const MAX_FLOOR_M = 6800;
+
 type Random = () => number;
 type Lobe = [number, number, number, number];
 interface HeroSpec {
   t: Lobe[];
   az: number;
   dist: number;
+  /** Elevation of the flat base above the horizon in degrees; omitted rests on the condensation level. */
+  el?: number;
   sx?: number;
   sy?: number;
   amp: number;
   veil?: boolean;
-  mirror?: boolean;
-  density?: number;
-  anvil?: { y: number; r: number; half: number };
+  /** Thin horizontal sheet, [altitude above the base, radius, half thickness] in km. */
+  sheet?: [number, number, number];
 }
 export interface SeededComposition {
   heroA: Float32Array;
@@ -28,87 +32,68 @@ export interface SeededComposition {
   veilY: number;
 }
 
-// Procedural hero cloud lobe builders in km: [lateral, altitude, depth, radius] (authored for 1.2 km base).
+// Procedural hero cloud lobe builders in km: [lateral, altitude above the cloud's own flat base, depth, radius].
+// Every builder is wider than it is tall: no stacked columns and no overhanging caps.
 function rngRange(rng: Random, a: number, b: number): number {
   return a + (b - a) * rng();
 }
 
-function makeAnvilMonolithLobes(rng: Random): Lobe[] {
+/** Fair-weather cumulus: one off-centre dome with trailing shoulders. */
+function makePuffLobes(rng: Random): Lobe[] {
+  const w = rngRange(rng, 0.88, 1.24);
   const lean = rngRange(rng, -0.55, 0.55);
-  const spread = rngRange(rng, 0.88, 1.22);
-  const topH = rngRange(rng, 6.8, 8.1);
-  const lobes: Lobe[] = [
-    [0.0, 2.05, 0.0, rngRange(rng, 2.15, 2.55)],
-    [-2.15 * spread, 1.92, rngRange(rng, -0.5, 0.6), rngRange(rng, 1.55, 1.88)],
-    [2.20 * spread, 1.96, rngRange(rng, -0.6, 0.5), rngRange(rng, 1.55, 1.92)],
-    [rngRange(rng, 0.4, 1.1), 2.25, rngRange(rng, 1.1, 1.7), rngRange(rng, 1.4, 1.7)],
-    [rngRange(rng, -1.2, -0.5), 2.15, rngRange(rng, -1.7, -1.0), rngRange(rng, 1.35, 1.65)],
-    [lean * 0.4, 3.65, rngRange(rng, -0.3, 0.4), rngRange(rng, 1.78, 2.15)],
-    [1.85 * spread + lean * 0.3, 3.45, rngRange(rng, -0.3, 0.6), rngRange(rng, 1.25, 1.55)],
-    [-1.80 * spread + lean * 0.3, 3.35, rngRange(rng, -0.4, 0.4), rngRange(rng, 1.20, 1.48)],
-    [lean * 0.75, 5.15, rngRange(rng, -0.2, 0.35), rngRange(rng, 1.50, 1.85)],
-    [lean * 0.9 - 1.25 * spread, 5.45, rngRange(rng, -0.2, 0.5), rngRange(rng, 1.02, 1.28)],
-    [lean * 0.9 + 1.18 * spread, 5.55, rngRange(rng, -0.3, 0.4), rngRange(rng, 1.00, 1.25)],
-    [lean * 1.15, topH - 1.05, rngRange(rng, -0.2, 0.3), rngRange(rng, 1.18, 1.45)],
-    [lean * 1.25 - 0.95, topH - 0.45, rngRange(rng, -0.2, 0.3), rngRange(rng, 0.88, 1.08)],
-    [lean * 1.25 + 0.88, topH - 0.38, rngRange(rng, -0.2, 0.3), rngRange(rng, 0.85, 1.05)],
-    [lean * 1.35, topH, rngRange(rng, -0.1, 0.4), rngRange(rng, 0.78, 0.98)],
+  const tail = rng() < 0.5 ? -1 : 1;
+  return [
+    [0.0, 0.40, 0.0, rngRange(rng, 0.70, 0.88)],
+    [-1.02 * w, 0.30, rngRange(rng, -0.35, 0.35), rngRange(rng, 0.50, 0.68)],
+    [1.04 * w, 0.32, rngRange(rng, -0.35, 0.35), rngRange(rng, 0.52, 0.70)],
+    [lean, rngRange(rng, 0.92, 1.18), rngRange(rng, -0.2, 0.2), rngRange(rng, 0.46, 0.62)],
+    [tail * rngRange(rng, 1.75, 2.1) * w, 0.22, rngRange(rng, -0.4, 0.4), rngRange(rng, 0.32, 0.44)],
   ];
+}
+
+/** Rolling cumulus bank: a long uneven ridge with two soft crests. */
+function makeBankLobes(rng: Random): Lobe[] {
+  const w = rngRange(rng, 0.92, 1.22);
+  const peak = rngRange(rng, -1.7, 1.7);
+  const lobes: Lobe[] = [];
+  for (let i = 0; i < 6; i++) {
+    const x = lerp(-3.7, 3.7, i / 5) + rngRange(rng, -0.3, 0.3);
+    const swell = 1 - 0.42 * clamp(Math.abs(x - peak) / 4.2, 0, 1);
+    lobes.push([x * w, 0.42 * swell, rngRange(rng, -0.8, 0.8), rngRange(rng, 0.98, 1.24) * swell]);
+  }
+  lobes.push([(peak - rngRange(rng, 0.5, 0.95)) * w, rngRange(rng, 1.05, 1.42), rngRange(rng, -0.3, 0.3), rngRange(rng, 0.68, 0.90)]);
+  lobes.push([(peak + rngRange(rng, 0.6, 1.15)) * w, rngRange(rng, 0.88, 1.20), rngRange(rng, -0.3, 0.3), rngRange(rng, 0.62, 0.82)]);
   return lobes;
 }
 
-function makeTowerLobes(rng: Random): Lobe[] {
-  const lean = rngRange(rng, -0.75, 0.75);
-  const w = rngRange(rng, 0.85, 1.22);
-  const h = rngRange(rng, 0.88, 1.18);
-  return [
-    [0.0, 1.92, 0.0, rngRange(rng, 1.45, 1.85)],
-    [-1.55 * w, 1.88, rngRange(rng, -0.35, 0.4), rngRange(rng, 1.02, 1.28)],
-    [1.52 * w, 1.94, rngRange(rng, -0.4, 0.35), rngRange(rng, 1.02, 1.25)],
-    [lean * 0.35, 3.18 * h, rngRange(rng, -0.25, 0.3), rngRange(rng, 1.18, 1.46)],
-    [lean * 0.5 + 1.05 * w, 2.95 * h, rngRange(rng, -0.2, 0.35), rngRange(rng, 0.82, 1.05)],
-    [lean * 0.55 - 0.95 * w, 2.85 * h, rngRange(rng, -0.3, 0.2), rngRange(rng, 0.78, 0.98)],
-    [lean * 0.85, 4.35 * h, rngRange(rng, -0.2, 0.25), rngRange(rng, 0.95, 1.18)],
-    [lean * 1.15 + rngRange(rng, -0.45, 0.45), 5.30 * h, rngRange(rng, -0.15, 0.25), rngRange(rng, 0.70, 0.90)],
-    [lean * 1.30 + rngRange(rng, -0.3, 0.3), 5.95 * h, rngRange(rng, -0.1, 0.2), rngRange(rng, 0.54, 0.72)],
-  ];
+/** Low relief that breaks up the outline of a stratus sheet. */
+function makeDeckLobes(rng: Random): Lobe[] {
+  const lobes: Lobe[] = [];
+  for (let i = 0; i < 5; i++) {
+    lobes.push([lerp(-3.8, 3.8, i / 4) + rngRange(rng, -0.6, 0.6), rngRange(rng, 0.24, 0.44),
+      rngRange(rng, -1.5, 1.5), rngRange(rng, 0.50, 0.78)]);
+  }
+  return lobes;
 }
 
-function makeBroadBankLobes(rng: Random): Lobe[] {
-  const w = rngRange(rng, 0.95, 1.32);
-  const peakShift = rngRange(rng, -1.2, 1.2);
-  return [
-    [0.0, 1.85, 0.0, rngRange(rng, 1.55, 1.95)],
-    [-2.05 * w, 1.78, rngRange(rng, -0.4, 0.45), rngRange(rng, 1.32, 1.65)],
-    [2.05 * w, 1.82, rngRange(rng, -0.45, 0.4), rngRange(rng, 1.32, 1.68)],
-    [-3.55 * w, 1.68, rngRange(rng, -0.3, 0.5), rngRange(rng, 1.02, 1.32)],
-    [3.55 * w, 1.70, rngRange(rng, -0.5, 0.3), rngRange(rng, 1.02, 1.32)],
-    [peakShift - 0.85 * w, rngRange(rng, 2.85, 3.45), rngRange(rng, -0.25, 0.35), rngRange(rng, 1.12, 1.42)],
-    [peakShift + 1.05 * w, rngRange(rng, 2.75, 3.35), rngRange(rng, -0.3, 0.25), rngRange(rng, 1.08, 1.36)],
-    [peakShift, rngRange(rng, 3.55, 4.35), rngRange(rng, -0.2, 0.25), rngRange(rng, 0.88, 1.16)],
-  ];
+/** Altocumulus field: faint relief inside a thin sheet that the noise breaks into cloudlets. */
+function makeFlockLobes(rng: Random): Lobe[] {
+  const lobes: Lobe[] = [];
+  const shear = rngRange(rng, -0.7, 0.7);
+  for (let i = 0; i < 4; i++) {
+    const x = lerp(-2.0, 2.0, i / 3) + rngRange(rng, -0.35, 0.35);
+    lobes.push([x, 0.16, x * shear + (i % 2 ? 0.7 : -0.7) + rngRange(rng, -0.4, 0.4), rngRange(rng, 0.30, 0.42)]);
+  }
+  return lobes;
 }
 
-function makeCumulusLobes(rng: Random): Lobe[] {
-  const w = rngRange(rng, 0.88, 1.25);
-  const lean = rngRange(rng, -0.4, 0.4);
-  return [
-    [0.0, 1.72, 0.0, rngRange(rng, 0.95, 1.22)],
-    [-1.02 * w, 1.64, rngRange(rng, -0.25, 0.3), rngRange(rng, 0.72, 0.92)],
-    [1.04 * w, 1.68, rngRange(rng, -0.3, 0.25), rngRange(rng, 0.74, 0.95)],
-    [lean - 0.38 * w, rngRange(rng, 2.28, 2.68), rngRange(rng, -0.2, 0.2), rngRange(rng, 0.68, 0.86)],
-    [lean + 0.44 * w, rngRange(rng, 2.35, 2.78), rngRange(rng, -0.2, 0.2), rngRange(rng, 0.60, 0.78)],
-    [lean, rngRange(rng, 2.82, 3.35), rngRange(rng, -0.1, 0.15), rngRange(rng, 0.46, 0.64)],
-  ];
-}
-
-function makeLenticularLobes(rng: Random, altBaseKm: number): Lobe[] {
+function makeLenticularLobes(rng: Random): Lobe[] {
   // Subtle compact crown lobes embedded inside the smooth horizontal lenticular ellipsoid (never dangling spheres!).
-  const alt = altBaseKm;
   return [
-    [0.0, alt + 0.14, 0.0, rngRange(rng, 0.42, 0.56)],
-    [rngRange(rng, -0.9, -0.5), alt + 0.04, 0.0, rngRange(rng, 0.34, 0.46)],
-    [rngRange(rng, 0.5, 0.9), alt + 0.04, 0.0, rngRange(rng, 0.34, 0.46)],
+    [0.0, 0.52, 0.0, rngRange(rng, 0.42, 0.56)],
+    [rngRange(rng, -0.9, -0.5), 0.42, 0.0, rngRange(rng, 0.34, 0.46)],
+    [rngRange(rng, 0.5, 0.9), 0.42, 0.0, rngRange(rng, 0.34, 0.46)],
   ];
 }
 
@@ -119,231 +104,120 @@ export function buildSeededComposition(seed: number, resolvedArch: ConcreteSkyAr
   const lowSparse = smoothstep(0.08, 0.36, cov);
   const side = rng() < 0.5 ? -1 : 1;
   const specs: HeroSpec[] = [];
+  type Range = [number, number];
+  // Each formation is placed by azimuth, distance and base elevation, so one
+  // sky mixes horizon banks, mid-sky puffs and upper-sky fields.
+  const place = (t: Lobe[], az: Range, dist: Range, el: Range | null, sx: Range, amp: Range): HeroSpec => {
+    const spec: HeroSpec = { t, az: rngRange(rng, ...az), dist: rngRange(rng, ...dist), sx: rngRange(rng, ...sx),
+      sy: rngRange(rng, 0.90, 1.14), amp: rngRange(rng, ...amp) };
+    if (el) spec.el = rngRange(rng, ...el);
+    specs.push(spec);
+    return spec;
+  };
+  const around = (center: number, spread: number): Range => [center - spread, center + spread];
+  // A shallow sheet binds every formation's base, so the erosion noise tears a
+  // ragged continuous body instead of leaving bare lobes.
+  const shape = (t: Lobe[], amp: Range, alt: number, radius: Range, half: Range) =>
+    (az: Range, dist: Range, el: Range | null, sx: Range = [0.95, 1.3]) => {
+      const spec = place(t, az, dist, el, sx, amp);
+      spec.sheet = [alt, rngRange(rng, ...radius) * spec.sx!, rngRange(rng, ...half)];
+      return spec;
+    };
+  const puff = (...at: Parameters<ReturnType<typeof shape>>) => shape(makePuffLobes(rng), [560, 720], 0.42, [1.7, 2.2], [0.48, 0.62])(...at);
+  const bank = (...at: Parameters<ReturnType<typeof shape>>) => shape(makeBankLobes(rng), [600, 760], 0.45, [3.4, 4.2], [0.50, 0.68])(...at);
+  const flock = (...at: Parameters<ReturnType<typeof shape>>) => shape(makeFlockLobes(rng), [560, 680], 0.22, [2.0, 2.7], [0.24, 0.32])(...at);
+  const deck = (...at: Parameters<ReturnType<typeof shape>>) => shape(makeDeckLobes(rng), [480, 600], 0.28, [3.9, 5.2], [0.32, 0.44])(...at);
 
   if (resolvedArch === 'close_overhang') {
-    specs.push({
-      t: makeAnvilMonolithLobes(rng), az: rngRange(rng, -22, 22),
-      dist: rngRange(rng, 9500, 14500), sx: 0.9, sy: 0.9,
-      amp: rngRange(rng, 780, 960), veil: true,
-      anvil: { y: rngRange(rng, 7.6, 8.3), r: rngRange(rng, 4.8, 6.2), half: 0.9 },
-    });
-    for (let i = 0; i < 2; i++) {
-      specs.push({
-        t: i === 0 ? makeTowerLobes(rng) : makeBroadBankLobes(rng),
-        az: (i === 0 ? side : -side) * rngRange(rng, 42, 78),
-        dist: rngRange(rng, 18000, 36000), sx: rngRange(rng, 0.9, 1.3),
-        sy: rngRange(rng, 0.8, 1.1), amp: 520,
-      });
-    }
+    // Sculpted cumulus bank floating overhead, with looser puffs stepping down to the rim.
+    bank([-20, 20], [9500, 12500], [19, 24], [0.86, 1.02]).veil = true;
+    puff(around(-side * 36, 7), [8500, 12000], [9, 15]);
+    bank(around(side * 52, 9), [16000, 24000], null);
+    flock(around(side * 34, 8), [8000, 10500], [30, 37]);
+    puff(around(-side * 64, 8), [10000, 15000], [18, 26]);
+    puff(around(-side * 14, 8), [17000, 25000], [3, 7]);
   } else if (resolvedArch === 'mid_sky_towers') {
+    // Detached mid-sky puffs at staggered heights, all clear of the condensation base.
+    const heights: Range[] = [[15, 21], [24, 31], [23, 28], [13, 19], [25, 33]];
     for (let i = 0; i < 5; i++) {
-      // Detached compact towers: lift the entire lobe set above the condensation base.
-      const lift = rngRange(rng, 2.2, 2.8);
-      const t: Lobe[] = makeCumulusLobes(rng).map(([x, y, z, r]) =>
-        [x * 0.65, lift + y * 0.65, z * 0.65, r * 0.65]);
-      specs.push({
-        t, az: -64 + i * 32 + rngRange(rng, -8, 8),
-        dist: i === 2 ? rngRange(rng, 7500, 8500) : rngRange(rng, 9500, 16000),
-        sx: 1, sy: 1, amp: rngRange(rng, 360, 500),
-      });
+      puff(around(-64 + i * 32, 8), i === 2 ? [7500, 8500] : [9000, 14000], heights[i]!, [0.82, 1.12]);
     }
   } else if (resolvedArch === 'mega_anvil') {
-    // Colossal sculptural cumulonimbus monolith placed across the central valley arc + volumetric anvil.
-    const mainAz = rngRange(rng, -24, 24);
-    const mainDist = rngRange(rng, 11500, 25500);
-    const anvilY = rngRange(rng, 8.0, 9.4);
-    specs.push({
-      t: makeAnvilMonolithLobes(rng),
-      az: mainAz,
-      dist: mainDist,
-      sx: rngRange(rng, 1.18, 1.46),
-      sy: rngRange(rng, 1.02, 1.35),
-      amp: rngRange(rng, 880, 1080),
-      veil: true,
-      anvil: cov >= 0.28
-        ? { y: anvilY, r: rngRange(rng, 6.8, 9.4), half: rngRange(rng, 1.15, 1.48) }
-        : undefined,
-    });
-    const oppSign = mainAz >= 0 ? -1 : 1;
-    specs.push({
-      t: makeTowerLobes(rng),
-      az: oppSign * rngRange(rng, 34, 62),
-      dist: rngRange(rng, 22000, 35000),
-      sx: rngRange(rng, 1.05, 1.38),
-      sy: rngRange(rng, 0.85, 1.08),
-      amp: rngRange(rng, 580, 740),
-    });
-    specs.push({
-      t: makeBroadBankLobes(rng),
-      az: -oppSign * rngRange(rng, 44, 76),
-      dist: rngRange(rng, 26000, 42000),
-      sx: rngRange(rng, 1.25, 1.60),
-      sy: rngRange(rng, 0.78, 1.02),
-      amp: rngRange(rng, 460, 620),
-    });
-    specs.push({
-      t: makeCumulusLobes(rng),
-      az: oppSign * rngRange(rng, 68, 92),
-      dist: rngRange(rng, 28000, 44000),
-      sx: rngRange(rng, 1.25, 1.55),
-      sy: rngRange(rng, 0.82, 1.02),
-      amp: 440,
-    });
+    // Grand layered cloudscape: decks and banks climb in one sweep from the rim to the upper sky.
+    // Neighbouring tiers stay apart in azimuth so they never read as one rising column.
+    deck(around(-side * 7, 6), [10500, 14000], [13, 17]).veil = true;
+    bank(around(side * 22, 7), [15000, 21000], [2, 5], [1.05, 1.35]);
+    puff(around(-side * 36, 6), [8500, 11500], [23, 30]);
+    flock(around(side * 27, 5), [9000, 11500], [28, 34]);
+    bank(around(-side * 50, 9), [18000, 27000], null, [1.1, 1.45]);
+    puff(around(side * 50, 8), [9000, 13000], [13, 19]);
+    deck(around(side * 78, 8), [11000, 16000], [18, 25]);
   } else if (resolvedArch === 'cumulus_street') {
-    // Diagonal receding avenue of graduated cumulus marching from foreground flank across center to far peaks!
+    // Receding avenue at one altitude: near puffs ride high overhead, far ones sink toward the rim.
     const count = cov < 0.24 ? 4 : 6;
-    const azStart = side * rngRange(rng, 40, 56);
-    const azEnd = -side * rngRange(rng, 32, 52);
+    const azStart = side * rngRange(rng, 40, 54);
+    const azEnd = -side * rngRange(rng, 30, 48);
+    const streetAlt = rngRange(rng, 3300, 3900);
     for (let i = 0; i < count; i++) {
-      const f = count > 1 ? i / (count - 1) : 0.5;
-      const az = lerp(azStart, azEnd, f) + rngRange(rng, -5.5, 5.5);
-      const dist = lerp(9000, 44000, Math.pow(f, 0.92)) + rngRange(rng, -1500, 1500);
-      const isLead = i === 1 || i === 2;
-      specs.push({
-        t: isLead ? makeTowerLobes(rng) : makeCumulusLobes(rng),
-        az,
-        dist: clamp(dist, 7500, 48000),
-        sx: rngRange(rng, 1.08, 1.48) * lerp(1.18, 0.94, f),
-        sy: rngRange(rng, 0.88, 1.15) * lerp(1.06, 0.86, f),
-        amp: isLead ? rngRange(rng, 560, 740) : rngRange(rng, 400, 540),
-        veil: i === 2 && rng() < 0.45,
-      });
+      const f = i / (count - 1);
+      const dist = lerp(7600, 30000, Math.pow(f, 1.35)) + rngRange(rng, -600, 600);
+      const el = Math.atan2(streetAlt - 1000 * f, dist) / DEG;
+      const az = around(lerp(azStart, azEnd, f), 5);
+      const spec = i === 3 ? bank(az, [dist, dist], [el, el + 1], [0.9, 1.15]) : puff(az, [dist, dist], [el - 1, el + 2], [1.0, 1.35]);
+      spec.veil = i === 2;
     }
-    specs.push({
-      t: makeCumulusLobes(rng),
-      az: side * rngRange(rng, 72, 92),
-      dist: rngRange(rng, 22000, 34000),
-      sx: rngRange(rng, 1.25, 1.55),
-      sy: rngRange(rng, 0.82, 1.0),
-      amp: 460,
-    });
+    bank(around(side * 78, 9), [18000, 28000], [1, 4]);
   } else if (resolvedArch === 'billowing_wall') {
-    // Interlocking panoramic rampart of sweeping cloud walls & towering turrets spanning center + flanks.
-    const slots = [-66, -38, -11, 16, 44, 72];
-    const tallSlot = 1 + Math.floor(rng() * 4);
-    for (let i = 0; i < slots.length; i++) {
-      const az = slots[i]! + rngRange(rng, -8, 8);
-      const isTall = i === tallSlot || (i === (tallSlot + 2) % slots.length && rng() < 0.6);
-      const dist = isTall ? rngRange(rng, 10000, 26000) : rngRange(rng, 15000, 33000);
-      specs.push({
-        t: isTall ? makeTowerLobes(rng) : makeBroadBankLobes(rng),
-        az,
-        dist,
-        sx: isTall ? rngRange(rng, 1.24, 1.56) : rngRange(rng, 1.38, 1.78),
-        sy: isTall ? rngRange(rng, 1.02, 1.28) : rngRange(rng, 0.84, 1.12),
-        amp: isTall ? rngRange(rng, 760, 960) : rngRange(rng, 520, 680),
-        veil: i === tallSlot,
-      });
-    }
+    // Rolling ramparts along the rim with a broken second tier drifting above them.
+    bank([-24, -8], [13500, 19000], [2, 5], [1.05, 1.35]).veil = true;
+    deck([10, 26], [9500, 13500], [17, 23]);
+    bank([26, 42], [15000, 22000], [1, 4], [1.1, 1.4]);
+    puff([-46, -32], [8500, 12000], [16, 24]);
+    bank([-72, -56], [14000, 21000], [3, 7], [1.05, 1.35]);
+    puff([52, 68], [9000, 13000], [20, 28]);
+    flock([-14, 4], [8000, 10000], [30, 37]);
   } else if (resolvedArch === 'sky_sea_deck') {
-    // Broad flat-bottomed interlocking stratocumulus / cumulus continents filling the entire panorama.
-    const slots = [-74, -44, -14, 14, 46, 76];
-    for (let i = 0; i < slots.length; i++) {
-      const az = slots[i]! + rngRange(rng, -9, 9);
-      const dist = rngRange(rng, 14500, 34000);
-      specs.push({
-        t: i % 2 === 0 ? makeBroadBankLobes(rng) : makeCumulusLobes(rng),
-        az,
-        dist,
-        sx: rngRange(rng, 1.58, 2.15),
-        sy: rngRange(rng, 0.68, 0.96),
-        amp: rngRange(rng, 480, 660),
-      });
-    }
+    // Sweeping stratocumulus sheets stepping up from the rim to high overhead.
+    deck([-20, -6], [10000, 14000], [12, 17], [1.1, 1.45]);
+    deck([14, 28], [9000, 12000], [23, 29], [1.0, 1.35]);
+    bank([2, 18], [17000, 25000], [1, 4], [1.2, 1.55]);
+    deck([-56, -42], [9500, 13000], [21, 28], [1.0, 1.35]);
+    bank([44, 58], [15000, 23000], [2, 6], [1.15, 1.5]);
+    deck([64, 80], [10000, 14000], [14, 21], [1.1, 1.45]);
+    bank([-86, -72], [17000, 26000], [1, 5], [1.15, 1.5]);
   } else if (resolvedArch === 'flanking_drama') {
-    // Strongly asymmetric one-sided powerhouse (never symmetric twins!): massive tower on `side`, vast open azure opposite.
-    const mainAz = side * rngRange(rng, 16, 36);
-    specs.push({
-      t: makeAnvilMonolithLobes(rng),
-      az: mainAz,
-      dist: rngRange(rng, 10500, 23500),
-      sx: rngRange(rng, 1.12, 1.42),
-      sy: rngRange(rng, 1.02, 1.32),
-      amp: rngRange(rng, 840, 1040),
-      veil: true,
-      anvil: (cov >= 0.30 && rng() < 0.60)
-        ? { y: rngRange(rng, 8.0, 9.3), r: rngRange(rng, 6.4, 8.8), half: rngRange(rng, 1.1, 1.38) }
-        : undefined,
-    });
-    specs.push({
-      t: makeTowerLobes(rng),
-      az: side * rngRange(rng, 50, 74),
-      dist: rngRange(rng, 21000, 32000),
-      sx: rngRange(rng, 1.05, 1.34),
-      sy: rngRange(rng, 0.88, 1.12),
-      amp: rngRange(rng, 580, 740),
-    });
-    // Opposite half stays dramatically open with only a low, very distant mountain-rim cloud bank.
-    specs.push({
-      t: makeBroadBankLobes(rng),
-      az: -side * rngRange(rng, 42, 72),
-      dist: rngRange(rng, 36000, 48000),
-      sx: rngRange(rng, 1.35, 1.72),
-      sy: rngRange(rng, 0.56, 0.74),
-      amp: 420,
-    });
-    specs.push({
-      t: makeCumulusLobes(rng),
-      az: -side * rngRange(rng, 12, 34),
-      dist: rngRange(rng, 38000, 48000),
-      sx: rngRange(rng, 1.15, 1.45),
-      sy: rngRange(rng, 0.58, 0.76),
-      amp: 380,
-    });
+    // One-sided cloud hills stepping upward on `side`, open sky with loose altocumulus opposite.
+    bank(around(side * 22, 6), [10500, 14000], [7, 11], [0.95, 1.2]).veil = true;
+    bank(around(side * 48, 7), [12000, 17000], [15, 21], [0.9, 1.15]);
+    flock(around(-side * 18, 8), [8000, 10500], [27, 35]);
+    puff(around(side * 6, 6), [8500, 11500], [21, 27], [0.85, 1.1]);
+    bank(around(side * 72, 8), [17000, 25000], [1, 4]);
+    puff(around(-side * 52, 9), [12000, 18000], [8, 14]);
+    puff(around(-side * 26, 7), [20000, 28000], [2, 5], [1.1, 1.45]);
   } else if (resolvedArch === 'high_cirrus_scattered') {
-    // Open airy azure sky with boosted high cirrus and a few compact low distant cumulus.
-    const count = cov < 0.30 ? 3 : 4;
-    const baseAz = rngRange(rng, -55, -22);
-    for (let i = 0; i < count; i++) {
-      specs.push({
-        t: makeCumulusLobes(rng),
-        az: baseAz + i * rngRange(rng, 30, 44) + rngRange(rng, -8, 8),
-        dist: rngRange(rng, 26000, 46000),
-        sx: rngRange(rng, 1.05, 1.48),
-        sy: rngRange(rng, 0.62, 0.88),
-        amp: rngRange(rng, 360, 480),
-      });
-    }
+    // Open airy azure sky with boosted high cirrus, one altocumulus field and a few compact puffs.
+    puff(around(-side * 16, 8), [9500, 14000], [10, 16], [0.8, 1.05]);
+    flock(around(side * 14, 9), [8000, 10500], [25, 33]);
+    puff(around(side * 40, 8), [14000, 21000], [4, 9]);
+    puff(around(-side * 54, 9), [11000, 16000], [15, 22], [0.8, 1.05]);
+    if (cov >= 0.30) flock(around(side * 70, 8), [8500, 12000], [20, 28]);
   } else {
     // alpine_lenticular: sleek wind-sculpted high-altitude alpine wave/lens saucers hovering over the snow peaks!
-    const slots = [rngRange(rng, -48, -28), rngRange(rng, -12, 14), rngRange(rng, 26, 52), rngRange(rng, -80, -58)];
-    for (let i = 0; i < slots.length; i++) {
-      const altKm = rngRange(rng, 3.6, 6.2);
-      const rKm = rngRange(rng, 4.6, 7.6);
-      specs.push({
-        t: makeLenticularLobes(rng, altKm),
-        az: slots[i]!,
-        dist: rngRange(rng, 10000, 34000),
-        sx: 1.0,
-        sy: 1.0,
-        amp: rngRange(rng, 240, 340),
-        anvil: { y: altKm, r: rKm, half: rngRange(rng, 0.46, 0.72) },
-      });
+    const slots: [Range, Range][] = [[[-46, -30], [12, 19]], [[-10, 12], [20, 28]], [[28, 48], [9, 15]], [[-80, -60], [18, 26]]];
+    for (const [az, el] of slots) {
+      const spec = place(makeLenticularLobes(rng), az, [10000, 19000], el, [1, 1], [230, 330]);
+      spec.sy = 1;
+      spec.sheet = [0.38, rngRange(rng, 3.6, 5.6), rngRange(rng, 0.40, 0.58)];
     }
-    specs.push({
-      t: makeCumulusLobes(rng),
-      az: rngRange(rng, 60, 86),
-      dist: rngRange(rng, 34000, 46000),
-      sx: rngRange(rng, 1.2, 1.5),
-      sy: 0.72,
-      amp: 400,
-    });
+    bank(around(66, 10), [20000, 30000], null);
   }
 
-  // Coverage-responsive central bridging: when coverage rises above 0.55, add 1-2 sweeping mid-sky cloud banks
-  // so high coverage truly fills the sky wall-to-wall instead of leaving gaps!
+  // Coverage-responsive bridging: above 0.55, 1-2 mid-sky sheets close the gaps
+  // so an overcast sky reads as one layered deck.
   if (cov > 0.55) {
     const bridgeCount = cov > 0.80 ? 2 : 1;
     for (let b = 0; b < bridgeCount && specs.length < MAX_HEROES; b++) {
-      const bAz = (b === 0 ? rngRange(rng, -18, 18) : side * rngRange(rng, 22, 46));
-      specs.push({
-        t: makeBroadBankLobes(rng),
-        az: bAz,
-        dist: rngRange(rng, 14500, 23500),
-        sx: rngRange(rng, 1.55, 2.05),
-        sy: rngRange(rng, 0.92, 1.18),
-        amp: rngRange(rng, 580, 760),
-      });
+      deck(b === 0 ? [-18, 18] : around(side * 34, 12), [10500, 16000], [9, 18], [1.25, 1.6]);
     }
   }
 
@@ -372,12 +246,13 @@ export function buildSeededComposition(seed: number, resolvedArch: ConcreteSkyAr
     const sy = (h.sy ?? 1) * heightGain;
     const sr = ((sx + sy) * 0.5) * radiusGain / Math.max(0.5, (breadthGain + heightGain) * 0.5);
     const first = lobeCount;
-    let bound = 0, top = baseM;
+    let floor = h.el === undefined ? baseM : clamp(h.dist * Math.tan(h.el * DEG), baseM, MAX_FLOOR_M);
+    let bound = 0, top = floor;
     for (const [lat0, alt, depth, r0] of h.t) {
-      const lat = (h.mirror ? -lat0 : lat0) * 1000 * sx;
+      const lat = lat0 * 1000 * sx;
       const dep = depth * 1000 * sx;
       const r = r0 * 1000 * sr;
-      const y = baseM + (alt - 1.2) * 1000 * sy;
+      const y = floor + alt * 1000 * sy;
       const x = right[0] * lat - fwd[0] * dep;
       const z = right[1] * lat - fwd[1] * dep;
       lobes.set([x, y, z, r], lobeCount * 4);
@@ -386,14 +261,15 @@ export function buildSeededComposition(seed: number, resolvedArch: ConcreteSkyAr
       top = Math.max(top, y + r);
     }
     const push = h.amp * 0.47 + 250;
-    let anvil: Vec4 = [0, 1, 1, 0];
-    if (h.anvil) {
-      const ay = baseM + (h.anvil.y - 1.2) * 1000 * lerp(1.0, 1.08, coalesce);
-      const ar = h.anvil.r * 1000 * lerp(1.0, 1.22, coalesce);
-      const ah = h.anvil.half * 1000;
-      anvil = [ay, ar, ah, 1];
-      bound = Math.max(bound, ar);
-      top = Math.max(top, ay + ah);
+    const sheet: Vec4 = [0, 1, 1, 0];
+    if (h.sheet) {
+      const [alt, radius, half] = h.sheet;
+      sheet[0] = floor + alt * 1000;
+      sheet[1] = radius * 1000 * lerp(1.0, 1.22, coalesce);
+      sheet[2] = half * 1000;
+      sheet[3] = 1;
+      bound = Math.max(bound, sheet[1]);
+      top = Math.max(top, sheet[0] + sheet[2]);
     }
     // Keep the camera outside the padded bounds, including at full coverage.
     // Shrink horizontal geometry instead of moving close heroes back to the horizon.
@@ -406,7 +282,7 @@ export function buildSeededComposition(seed: number, resolvedArch: ConcreteSkyAr
         lobes[i * 4 + 2]! *= scale;
         lobes[i * 4 + 3]! *= scale;
       }
-      anvil[1] *= scale;
+      sheet[1] *= scale;
       bound *= scale;
     }
     if (resolvedArch === 'mid_sky_towers') {
@@ -418,12 +294,14 @@ export function buildSeededComposition(seed: number, resolvedArch: ConcreteSkyAr
       }
       const lift = Math.max(0, 2800 - bottom);
       for (let i = first; i < lobeCount; i++) lobes[i * 4 + 1]! += lift;
+      floor += lift;
+      sheet[0] += lift;
       top += lift;
     }
     const cx = fwd[0] * h.dist, cz = fwd[1] * h.dist;
     heroA.set([cx, cz, top + push, bound + push], heroCount * 4);
-    heroB.set([first, h.t.length, h.amp, h.density ?? 1], heroCount * 4);
-    heroC.set(anvil, heroCount * 4);
+    heroB.set([first, h.t.length, h.amp, floor], heroCount * 4);
+    heroC.set(sheet, heroCount * 4);
     heroAz.push(Math.atan2(cx, -cz));
     if (h.veil && preset.veil > 0 && veil[3] === 0) {
       veil[0] = cx; veil[1] = cz; veil[2] = bound * 1.9; veil[3] = preset.veil;

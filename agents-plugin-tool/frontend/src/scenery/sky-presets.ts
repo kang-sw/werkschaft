@@ -27,13 +27,13 @@ export const SKY_STYLES: Readonly<Record<string, { id: string; label: string; we
 
 export const SKY_ARCHETYPES: Readonly<Record<string, { id: string; label: string }>> = Object.freeze({
   auto: { id: 'auto', label: '자동(시드)' },
-  close_overhang: { id: 'close_overhang', label: '근경 모루운' },
+  close_overhang: { id: 'close_overhang', label: '머리 위 구름언덕' },
   mid_sky_towers: { id: 'mid_sky_towers', label: '중상층 뭉게운' },
-  mega_anvil: { id: 'mega_anvil', label: '거대 모루운' },
+  mega_anvil: { id: 'mega_anvil', label: '겹겹 구름층' },
   cumulus_street: { id: 'cumulus_street', label: '중앙 구름길' },
   billowing_wall: { id: 'billowing_wall', label: '광폭 뭉게벽' },
   sky_sea_deck: { id: 'sky_sea_deck', label: '구름 바다' },
-  flanking_drama: { id: 'flanking_drama', label: '비대칭 적란운' },
+  flanking_drama: { id: 'flanking_drama', label: '비대칭 구름둔덕' },
   high_cirrus_scattered: { id: 'high_cirrus_scattered', label: '상층 권운' },
   alpine_lenticular: { id: 'alpine_lenticular', label: '산악 렌즈운' },
 });
@@ -368,7 +368,11 @@ for (const [index, cfg] of Object.entries(PUFF_LAYERS)) {
   });
 }
 
-export const QUALITY = { lite: [52, 5, 1], balanced: [68, 7, 1], high: [86, 8, 1] };
+// [strides, sun-ray steps, fine octave]. A full bake averages two or four density samples per
+// stride and relights only as opacity gathers, so 29 strides resolve finer billows than 44 lone
+// samples did for about the same GPU time. Fewer comb the long rays near the horizon into strata.
+// Six sun steps (2.1 km) reach through every formation. The preview takes one jittered sample.
+export const QUALITY = { lite: [23, 5, 1], balanced: [29, 6, 1], high: [37, 7, 1] };
 export const PREVIEW_QUALITY = [28, 3, 0];
 export const MORPH_MODES = ['slow', 'normal', 'off'];
 export const TILE_W = 64;
@@ -377,11 +381,21 @@ export const SHADOW_UNIT = 4;
 export const BURST_TILES = 12;
 export const BURST_ORDER = [3, 1, 2, 0, SHADOW_UNIT];
 export const ROUND_ROBIN = [1, SHADOW_UNIT, 2, 0, 3];
-export const MORPH_FADE = { slow: 1.6, normal: 1.2, off: 1.2 } as const;
+export const MORPH_FADE = { slow: 3.0, normal: 2.4, off: 2.4 } as const;
+/** First complete bake over the cold-start preview. */
 export const BURST_FADE = 0.3;
+/** Requested scene changes between two completely baked skies. */
+export const TRANSITION_FADE = 3.0;
 export const SWEEP_REF_M = 1000;
 export const RISE_SPEED = 0.85;
 export const SUN_REBAKE_RAD = 4 * DEG;
+/** Two mirrored half turns close the circle, so a drifting atlas never shows its edge. A narrower
+ *  window does not close and has to follow the drift. */
+export const isForwardWindow = (layer: {period: number}) => layer.period < 3.14;
+/** A forward window is baked this far ahead of the drift, about half its time on screen... */
+export const WINDOW_LEAD_SEC = 9;
+/** ...and rebaked off-screen once the drift has carried it this far off centre. */
+export const WINDOW_DRIFT_RAD = 0.5;
 export const STATS_WINDOW = 180;
 export const LAYER_TINTS = [[0.35, 1.0, 0.95], [0.55, 0.8, 1.0], [0.85, 0.65, 1.0], [1.0, 0.62, 0.78]];
 

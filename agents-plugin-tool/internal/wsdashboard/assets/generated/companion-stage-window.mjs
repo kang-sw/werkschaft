@@ -9,17 +9,17 @@ var InitCancelled = class extends Error {
 function recordStage(tasks, start, result) {
   tasks.onStage?.({ name: result.done ? "initialization finalize" : result.value, ms: performance.now() - start });
 }
-function runInitSync(steps, tasks = {}) {
+function runInitSync(steps2, tasks = {}) {
   try {
     for (; ; ) {
       if (tasks.cancelled?.()) throw new InitCancelled();
       const start = performance.now();
-      const result = steps.next();
+      const result = steps2.next();
       recordStage(tasks, start, result);
       if (result.done) return result.value;
     }
   } finally {
-    steps.return(void 0);
+    steps2.return(void 0);
   }
 }
 function withInitGeometry(gl, staged, build2) {
@@ -285,10 +285,10 @@ var MAX_LOBES = 64;
 var NOISE_SIZE = 64;
 var DEG2 = Math.PI / 180;
 var LAYERS = [
-  { name: "cirrus", w: 1024, h: 256, periodDeg: 360, el: [0, Math.PI / 2], sweep: 0.14, phaseGain: 0.45, texelRad: 61e-4 },
-  { name: "hero", w: 2048, h: 512, periodDeg: 360, el: [-0.035, 1.14], sweep: 0.32, phaseGain: 1, texelRad: 31e-4 },
-  { name: "bank", w: 2048, h: 512, periodDeg: 360, el: [-0.03, 0.82], sweep: 0.72, phaseGain: 1, texelRad: 31e-4 },
-  { name: "near", w: 2048, h: 512, periodDeg: 360, el: [-0.03, Math.PI / 2], sweep: 1.22, phaseGain: 0.5, texelRad: 31e-4 }
+  { name: "cirrus", w: 1024, h: 256, periodDeg: 180, el: [0, Math.PI / 2], sweep: 0.14, phaseGain: 0.45, texelRad: 31e-4 },
+  { name: "hero", w: 2048, h: 512, periodDeg: 180, el: [-0.035, 1.14], sweep: 0.32, phaseGain: 1, texelRad: 15e-4 },
+  { name: "bank", w: 2048, h: 512, periodDeg: 180, el: [-0.03, 0.82], sweep: 0.72, phaseGain: 1, texelRad: 15e-4 },
+  { name: "near", w: 2048, h: 512, periodDeg: 180, el: [-0.03, Math.PI / 2], sweep: 1.22, phaseGain: 0.5, texelRad: 15e-4 }
 ];
 for (const L of LAYERS) L.period = L.periodDeg * DEG2;
 var glf = (x) => {
@@ -301,8 +301,8 @@ var SKY_BASE_GLSL = `
 precision highp float;
 precision highp sampler2D;
 
-uniform sampler2D uCloudLayer0;   // far cirrus
-uniform sampler2D uCloudLayer1;   // hero cumulonimbus
+uniform sampler2D uCloudLayer0;   // far cirrus: strand fields, not colour, see cirrusVeil
+uniform sampler2D uCloudLayer1;   // hero cloud formations
 uniform sampler2D uCloudLayer2;   // sky view and aerial perspective atlas
 uniform sampler2D uCloudLayer3;   // unified volumetric clouds
 uniform sampler2D uCloudShadowMap;
@@ -313,6 +313,7 @@ uniform sampler2D uCloudShadowPrev;
 uniform vec4 uCloudFade;
 
 uniform vec4 uLayerShift;         // per-layer u offset (frame-rate UV sweep)
+uniform vec4 uLayerPeriod;        // per-layer azimuth span of the atlas, mirrored past its edges
 uniform vec3 uMoonDir;
 uniform vec3 uMoonColor;
 uniform vec3 uSunDir;             // normalized sun direction (+Y up, -Z forward)
@@ -339,7 +340,6 @@ uniform vec4 uAtmosphereExt;      // x: fogBoost, y: overcast, z: nightFactor, w
 uniform vec4 uSeasonTint;         // rgb: seasonal meadow tint, w: seasonId (0 spring, 1 summer, 2 autumn, 3 winter)
 uniform vec4 uCloudMacro;         // x: coverage (0..1), y: archetype deckBoost (0..1), z: seedPhaseX, w: seedPhaseZ
 
-const vec4 CLOUD_LAYER_PERIOD = ${vec4Of((L) => L.period)};
 const vec4 CLOUD_LAYER_EL0 = ${vec4Of((L) => L.el[0])};
 const vec4 CLOUD_LAYER_EL1 = ${vec4Of((L) => L.el[1])};
 const vec4 CLOUD_LAYER_PHASE = ${vec4Of((L) => L.phaseGain)};
@@ -347,6 +347,7 @@ const vec3 SKY_LUMA = vec3(0.2126, 0.7152, 0.0722);
 
 uniform vec4 uPreviousShift;
 uniform vec4 uEncodedBanks; // cirrus, hero, sky view, near
+uniform float uPixelAngle;        // radians one backing pixel spans, about the same for every camera
 uniform vec4 uShadowRotation[4]; // cos, sin, projected offset in UV
 uniform float uShadowScale;
 ${AIR_LOOKUP}
@@ -410,42 +411,94 @@ vec4 decodeCloud(vec4 s, int i) {
   if (uEncodedBanks[i] > 0.5) s.rgb = 16.0*s.rgb*s.rgb;
   return s;
 }
+vec4 strandHash(vec2 c) {
+  vec4 x = vec4(c.x,c.x+1.0,c.x,c.x+1.0), y = vec4(c.y,c.y,c.y+1.0,c.y+1.0);
+  vec4 a = fract(x*0.1031), b = fract(y*0.1030), e = fract(x*0.0973);
+  vec4 s = a*(b+33.33)+b*(e+33.33)+e*(a+33.33);
+  return fract((a+b+2.0*s)*(e+s));
+}
+// Cirrus strands at display resolution. Every octave is stretched along the one baked strand
+// coordinate, so they cannot cross, and each fades to its mean before a pixel can alias it.
+float cirrusVeil(vec4 s) {
+  float thick = 1.0-s.a;
+  if (thick < 0.03) return 0.0;
+  if (uEncodedBanks.x > 0.5) s.rgb = vec3(s.r*8.0-4.0,s.g-0.5,s.b*16.0);
+  // Eight-bit coordinates only carry the broader strands.
+  float blur = s.b*uPixelAngle+0.004*uEncodedBanks.x;
+  float n = 0.0, freq = 13.0;
+  for (int k=0; k<4; ++k) {
+    float keep = 1.0-smoothstep(0.20,0.50,blur*freq);
+    if (keep <= 0.0) break;
+    vec2 p = vec2(s.r*freq*0.075+0.31*s.g*freq+17.0*float(k),s.g*freq);
+    vec2 c = floor(p), f = p-c;
+    f = f*f*(3.0-2.0*f);
+    vec4 h = strandHash(c);
+    n += keep*(mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y)-0.5);
+    freq *= 2.6;
+  }
+  // Thinning ice loses its weaker strands first, which draws every end out into fine tips.
+  float floorN = 0.24+0.36*(1.0-thick);
+  return thick*smoothstep(floorN,floorN+0.36,0.5+0.25*n);
+}
+vec4 cirrusLayer(vec2 uv) {
+  float f = uCloudFade.x;
+  float a = cirrusVeil(textureLod(uCloudLayer0,uv+vec2(uLayerShift.x,0.0),0.0));
+  if (f < 1.0) a = mix(cirrusVeil(textureLod(uCloudPrev0,uv+vec2(uPreviousShift.x,0.0),0.0)),a,f);
+  if (a <= 0.0) return vec4(0,0,0,1);
+  float az = (uv.x-0.5)*uLayerPeriod.x, el = uv.y/(2.0-uv.y)*CLOUD_LAYER_EL1.x;
+  float mu = max(0.0,dot(vec3(sin(az)*cos(el),sin(el),-cos(az)*cos(el)),uSunDir));
+  // Thin ice adds light to the sky behind it and hides little of it, so it never turns muddy.
+  vec3 sun = directLight(uCloudLayer2,10.0);
+  sun = mix(sun,vec3(dot(sun,vec3(0.30,0.55,0.15))),0.12);
+  return vec4(sun*(a*(0.62+0.55*mu*mu*mu*mu)),1.0-0.30*a);
+}
 // Both UVs are measured relative to the same canonical ray. Decode
 // before mixing so even the byte fallback crossfades in linear light.
 vec4 cloudLayerFetch(int i, vec2 uv) {
   if (i == 2) return vec4(0,0,0,1);
-  float f = i == 0 ? uCloudFade.x : (i == 1 ? uCloudFade.y : uCloudFade.z);
+  if (i == 0) return cirrusLayer(uv);
+  float f = i == 1 ? uCloudFade.y : uCloudFade.z;
   vec2 b = uv + vec2(uLayerShift[i],0.0);
-  vec4 current = i == 0 ? textureLod(uCloudLayer0,b,0.0) :
-    (i == 1 ? textureLod(uCloudLayer1,b,0.0) : textureLod(uCloudLayer3,b,0.0));
+  vec4 current = i == 1 ? textureLod(uCloudLayer1,b,0.0) : textureLod(uCloudLayer3,b,0.0);
   current = decodeCloud(current,i);
   if (f >= 1.0) return current;
   vec2 a = uv + vec2(uPreviousShift[i],0.0);
-  vec4 previous = i == 0 ? textureLod(uCloudPrev0,a,0.0) :
-    (i == 1 ? textureLod(uCloudPrev1,a,0.0) : textureLod(uCloudPrev3,a,0.0));
+  vec4 previous = i == 1 ? textureLod(uCloudPrev1,a,0.0) : textureLod(uCloudPrev3,a,0.0);
   previous = decodeCloud(previous,i);
   return mix(previous, current, f);
 }
 vec4 cloudLayerSample(int i, float az, float el) {
   float v = (el-CLOUD_LAYER_EL0[i])/(CLOUD_LAYER_EL1[i]-CLOUD_LAYER_EL0[i]);
   if (v <= 0.0 || v > 1.0) return vec4(0,0,0,1);
-  return cloudLayerFetch(i,vec2(az/CLOUD_LAYER_PERIOD[i]+0.5,v));
+  // Inverse of the bake's row warp: twice the rows at the horizon, half at the top.
+  return cloudLayerFetch(i,vec2(az/uLayerPeriod[i]+0.5,2.0*v/(1.0+v)));
 }
 
 // The public sample returns opacity. Internally A is transmittance.
 vec4 sampleBakedSkyRGBA(vec3 dir) {
   vec3 d = dir*inversesqrt(max(dot(dir,dir),1e-12));
-  vec3 col = cloudSkyGradient(d,clamp(dot(d,uSunDir),-1.0,1.0));
-  float T = 1.0;
-  if (uCloudsEnabled > 0.5 && d.y > 0.0) {
-    float el = asin(min(1.0,d.y));
-    float az = dot(d.xz,d.xz) < 1e-10 ? 0.0 : atan(d.x,-d.z);
-    for (int i=0; i<4; ++i) {
-      if (i == 2 || (i != 0 && uCloudDeckEnabled < 0.5)) continue;
-      vec4 layer = cloudLayerSample(i,az,el);
-      col = layer.rgb + layer.a*col;
-      T *= layer.a;
+  bool clouds = uCloudsEnabled > 0.5 && d.y > 0.0;
+  float el = 0.0, az = 0.0, T = 1.0;
+  vec3 col = vec3(0.0);
+  if (clouds) {
+    el = asin(min(1.0,d.y));
+    az = dot(d.xz,d.xz) < 1e-10 ? 0.0 : atan(d.x,-d.z);
+    if (uCloudDeckEnabled > 0.5) {
+      vec4 low = cloudLayerSample(3,az,el), hero = cloudLayerSample(1,az,el);
+      col = low.rgb + low.a*hero.rgb;
+      T = low.a*hero.a;
     }
+  }
+  // Nearest clouds first: behind a solid one neither the sky nor its cirrus is worth drawing.
+  if (T > 0.0005) {
+    vec3 far = cloudSkyGradient(d,clamp(dot(d,uSunDir),-1.0,1.0));
+    float open = T;
+    if (clouds) {
+      vec4 ice = cloudLayerSample(0,az,el);
+      far = ice.rgb + ice.a*far;
+      T *= ice.a;
+    }
+    col += open*far;
   }
   col += vec3(0.49,0.63,0.96)*uWeatherEnv.w;
   float fog = uAtmosphereExt.x;
@@ -569,6 +622,7 @@ var SNIPPET_UNIFORMS = [
   "uCloudShadowPrev",
   "uCloudFade",
   "uLayerShift",
+  "uLayerPeriod",
   "uSunDir",
   "uMoonDir",
   "uMoonColor",
@@ -593,6 +647,7 @@ var SNIPPET_UNIFORMS = [
   "uShadowScale",
   "uPreviousShift",
   "uEncodedBanks",
+  "uPixelAngle",
   "uWeatherEnv",
   "uAtmosphereExt",
   "uSeasonTint",
@@ -925,19 +980,21 @@ float mergeD(float a, float b, float radius) {
 var towers = `
 uniform int uHeroCount;
 uniform vec4 uHeroA[${MAX_HEROES}]; // world xz, ceiling, bounding radius
-uniform vec4 uHeroB[${MAX_HEROES}]; // first lobe, count, turbulence, density
-uniform vec4 uHeroC[${MAX_HEROES}]; // anvil altitude, radius, half-thickness, enabled
+uniform vec4 uHeroB[${MAX_HEROES}]; // first lobe, count, turbulence, flat base altitude
+uniform vec4 uHeroC[${MAX_HEROES}]; // sheet altitude, radius, half-thickness, enabled
 uniform vec4 uLobes[${MAX_LOBES}];
 
 float towerDensity(vec3 p, float lod) {
-  float bottom = p.y-uBase;
-  if (bottom < -190.0) return 0.0;
+  if (p.y < uBase-190.0) return 0.0;
   float best = -1.0;
   for (int j=0; j<uHeroCount; ++j) {
     vec4 bounds = uHeroA[j];
     vec3 q = p - vec3(bounds.x,0.0,bounds.y);
     if (p.y > bounds.z || dot(q.xz,q.xz) > bounds.w*bounds.w) continue;
+    // Each cloud condenses at its own altitude: flat below, open sky beneath.
     vec4 shape = uHeroB[j];
+    float bottom = p.y-shape.w;
+    if (bottom < -190.0) continue;
     float d = 1e6;
     for (int k=int(shape.x); k<int(shape.x+shape.y); ++k) {
       vec4 l = uLobes[k];
@@ -952,14 +1009,15 @@ float towerDensity(vec3 p, float lod) {
     if (d > amp*0.45+150.0) continue;
     float noise = erosion(p,lod);
     float edge = max(d + amp*(0.56-noise)*1.54, -bottom + (0.50-noise)*380.0);
-    best = max(best,shape.w*smoothstep(-110.0,215.0,-edge)*(0.44+noise));
+    best = max(best,smoothstep(-40.0,90.0,-edge)*(0.44+noise));
   }
   return max(best,0.0)*smoothstep(0.14,0.34,uMacroParams.x);
 }
 `;
+var LOW_DEPTH = "1400.0";
 var billows = `
 float lowDensity(vec3 p, float lod) {
-  float h = (p.y-uBase)/2100.0;
+  float h = (p.y-uBase)/${LOW_DEPTH};
   if (h < -0.1 || h > 1.0) return 0.0;
   vec4 cell = weatherNoise(vec3(p.x,0.0,p.z),1.0/16000.0,0.0);
   vec3 q = p;
@@ -973,9 +1031,12 @@ float lowDensity(vec3 p, float lod) {
   float profile = smoothstep(floorH,floorH+0.14,h)*(1.0-smoothstep(top*0.35,top,h));
   float core = shape - 0.615 - 0.34*(1.0-profile);
   if (core < -0.22 || profile <= 0.0) return 0.0;
-  float edge = core + 0.58*(erosion(q,lod)-0.47);
+  float relief = erosion(q,lod);
+  float edge = core + 0.58*(relief-0.47);
+  // Scalloped underside: a layered deck rolls instead of ending in a flat ceiling.
+  profile *= smoothstep(floorH,floorH+0.20,h-0.62*(0.60-relief));
   float deck = smoothstep(0.72,1.0,cover)*smoothstep(-0.10,0.43,h)*profile;
-  return max(0.12*deck,smoothstep(-0.045,0.20,edge)*profile);
+  return max(0.12*deck,smoothstep(0.0,0.10,edge)*profile);
 }
 `;
 var projection = `
@@ -993,9 +1054,10 @@ ${AIR_LOOKUP}
 vec3 direction(out vec2 pixel) {
   pixel = gl_FragCoord.xy;
   pixel.x = mod(pixel.x + uBakedPhase*uRes.x,uRes.x);
-  vec2 uv = pixel/uRes;
-  float az = (uv.x-0.5)*uPeriod;
-  float el = mix(uElRange.x,uElRange.y,uv.y);
+  // Unwrapped: a forward window keeps following the drift past its own span.
+  float az = (gl_FragCoord.x/uRes.x-0.5+uBakedPhase)*uPeriod;
+  float row = pixel.y/uRes.y;
+  float el = mix(uElRange.x,uElRange.y,row/(2.0-row));
   return vec3(sin(az)*cos(el),sin(el),-cos(az)*cos(el));
 }
 vec3 localLight(vec3 v) {
@@ -1023,7 +1085,7 @@ float opticalDepth(vec3 p, vec3 light) {
   float width = tower ? 85.0 : 52.0;
   float t = 0.0;
   for (int j=0; j<uQuality.y; ++j) {
-    tau += width*density(p+(t+0.5*width)*light,0.45+float(j)*0.25);
+    tau += width*density(p+(t+0.5*width)*light,0.45+float(j)*0.6);
     t += width;
     width *= 1.58;
     if (tau > 2850.0) break;
@@ -1035,7 +1097,7 @@ void main() {
   vec3 dir = direction(pixel);
   float y = max(0.001,dir.y);
   float start = max(0.0,(uBase-210.0-uRefAltitude)/y);
-  float end = min(tower ? 39000.0 : 27000.0,(uBase+(tower ? 12500.0 : 2100.0)-uRefAltitude)/y);
+  float end = min(tower ? 39000.0 : 27000.0,(uBase+(tower ? 12500.0 : ${LOW_DEPTH})-uRefAltitude)/y);
   ${hero ? `{
     // Restrict to the union of the projected bounds. The fixed number of
     // strata always covers the entire interval, even at grazing angles.
@@ -1047,13 +1109,21 @@ void main() {
       float delta = mid*mid+(b.w*b.w-dot(b.xy,b.xy))/a;
       if (delta < 0.0) continue;
       float halfSpan = sqrt(delta);
-      first = min(first,mid-halfSpan);
-      last = max(last,min(mid+halfSpan,(b.z-uRefAltitude)/y));
+      float near = max(mid-halfSpan,(uHeroB[j].w-190.0-uRefAltitude)/y);
+      float far = min(mid+halfSpan,(b.z-uRefAltitude)/y);
+      if (near >= far) continue;
+      first = min(first,near);
+      last = max(last,far);
     }
     start = max(start,first);
     end = min(end,last);
   }` : ""}
-  if (start >= end || dir.y <= 0.0) { outColor = vec4(0,0,0,1); return; }
+  float visible = smoothstep(0.025,0.105,dir.y);
+  if (tower) visible *= 1.0-smoothstep(uElRange.y-0.12,uElRange.y,asin(clamp(dir.y,0.0,1.0)));
+  // A broken low field ends below the upper sky, where it is seen from underneath and smears
+  // into upright streaks; formations and cirrus own that part. Closed decks stay whole.
+  else visible *= 1.0-(1.0-smoothstep(0.50,0.74,uMacroParams.x+0.17*uMacroParams.y))*smoothstep(0.34,0.47,dir.y);
+  if (start >= end || visible <= 0.0) { outColor = vec4(0,0,0,1); return; }
   vec3 light = localLight(uLight);
   float mu = clamp(dot(dir,light),-1.0,1.0);
   float phase = 0.77*hgLobe(mu,0.72)+0.23*hgLobe(mu,-0.29);
@@ -1064,43 +1134,58 @@ void main() {
   vec3 direct = directLight(uSkyView,uBase*0.001+1.2);
   vec3 bounce = direct*vec3(0.13,0.092,0.056);
   vec3 diffuse = (zenith*0.51 + vec3(0.12,0.17,0.24)*(1.0-0.93*night));
-  float jitter = (grain(pixel)-0.5)*0.29;
-  vec3 L = vec3(0.0);
-  float T = 1.0;
+  // Texel jitter is baked in and magnified on a large display, so only the coarse preview uses it.
+  int taps = uQuality.z > 0 ? (tower ? 2 : 4) : 1;
+  float jitter = taps > 1 ? 0.0 : (grain(pixel)-0.5)*0.29;
+  vec3 L = vec3(0.0), scatter = vec3(0.0);
+  float T = 1.0, unlit = 1.0;
   float count = float(uQuality.x);
   for (int i=0; i<uQuality.x; ++i) {
     float f = float(i)/count;
     float s = tower ? f : f*(0.42+0.58*f);
     float ds = (end-start)/count * (tower ? 1.0 : 0.42+1.16*f+0.58/count);
-    float t = mix(start,end,s) + (0.5+jitter)*ds;
-    vec3 p = dir*t + vec3(0,uRefAltitude,0);
-    float lod = max(0.0,log2(max(1.0,t*uTexelRad*0.032)));
-    float rho = density(p,lod);
+    float t = mix(start,end,s), fine = ds/float(taps);
+    // Average the stride and light it at its centre of mass. A single sample skips whole
+    // billows on long rays and combs the thin edges into horizontal strata.
+    float lod = max(0.0,log2(max(t*uTexelRad*0.032,fine*0.012)));
+    float rho = 0.0, mass = 0.0;
+    for (int k=0; k<taps; ++k) {
+      float at = t + (float(k)+0.5+jitter)*fine;
+      float r = density(dir*at + vec3(0,uRefAltitude,0),lod);
+      rho += r;
+      mass += r*at;
+    }
     if (rho <= 0.0001) continue;
-    float height = clamp((p.y-uBase)/(tower ? 5200.0 : 1350.0),0.0,1.0);
-    float tau = opticalDepth(p,light);
-    float beer = exp(-tau);
-    float powder = 1.0-exp(-rho*3.2);
-    float sun = beer*(0.74+0.41*phase+0.038*rim)*(1.0+0.55*powder)
-              + 0.58*exp(-0.28*tau)*(1.0+0.15*phase) + 0.22*exp(-0.08*tau);
-    vec3 ambient = diffuse*(0.46+1.25*height)*(0.63+0.37*beer) + bounce*(1.0-height);
-    // Thickness-dependent skylight keeps a storm ceiling sculpted even
-    // when the directional source is almost fully obscured.
-    float shelter = density(p + vec3(0,340,0),max(0.65,lod));
-    float ambientOcclusion = (0.68+0.64*exp(-2.4*shelter))
-      * mix(1.0,0.36+0.94*exp(-0.45*tau),uAir.y);
-    vec3 scatter = ambient*ambientOcclusion + direct*sun*(1.0-0.78*uAir.y);
-    scatter = mix(scatter,dot(scatter,vec3(0.21,0.72,0.07))*vec3(0.76,0.89,1.05),uAir.y*0.76);
+    t = mass/rho;
+    rho /= float(taps);
+    vec3 p = dir*t + vec3(0,uRefAltitude,0);
+    float a = 1.0-exp(-rho*(tower ? 0.0054 : 0.0075)*ds);
+    // Relight once enough new opacity has gathered to show. Thin strides share the last light.
+    unlit += T*a;
+    if (unlit > (tower ? 0.10 : 0.05)) {
+      unlit = 0.0;
+      float height = clamp((p.y-uBase)/(tower ? 5200.0 : 1000.0),0.0,1.0);
+      float tau = opticalDepth(p,light);
+      float beer = exp(-tau);
+      float powder = 1.0-exp(-rho*3.2);
+      float sun = beer*(0.74+0.41*phase+0.038*rim)*(1.0+0.55*powder)
+                + 0.58*exp(-0.28*tau)*(1.0+0.15*phase) + 0.22*exp(-0.08*tau);
+      vec3 ambient = diffuse*(0.68+0.98*height)*(0.74+0.26*beer) + bounce*(1.0-height);
+      // Thickness-dependent skylight keeps a storm ceiling sculpted even
+      // when the directional source is almost fully obscured.
+      float shelter = density(p + vec3(0,340,0),max(1.5,lod));
+      float ambientOcclusion = (0.75+0.58*exp(-2.4*shelter))
+        * mix(1.0,0.62+0.72*exp(-0.14*tau),uAir.y);
+      scatter = ambient*ambientOcclusion + direct*sun*(1.0-0.78*uAir.y);
+      scatter = mix(scatter,dot(scatter,vec3(0.21,0.72,0.07))*vec3(0.84,0.93,1.06),uAir.y*0.52);
+    }
     vec2 coord = vec2(0.5+191.0*min(t/48000.0,1.0),96.5+30.0*sqrt(y));
     vec3 tr = textureLod(uSkyView,coord/vec2(192,128),0.0).rgb;
-    float extinction = rho*(tower ? 0.0054 : 0.0075)*ds;
-    float a = 1.0-exp(-extinction);
     L += T*a*mix(air,scatter,tr);
     T *= 1.0-a;
-    if (T < 0.001) break;
+    // The last percent is spread over what is already there, not left as a window to the sun.
+    if (T < 0.01) { L /= 1.0-T; T = 0.0; break; }
   }
-  float visible = smoothstep(0.025,0.105,dir.y);
-  if (tower) visible *= 1.0-smoothstep(uElRange.y-0.12,uElRange.y,asin(clamp(dir.y,0.0,1.0)));
   outColor = storeCloud(L*visible,mix(1.0,T,visible),pixel);
 }`;
 }
@@ -1108,24 +1193,57 @@ var HERO_FRAGMENT = volume(true);
 var PUFF_FRAGMENT = volume(false);
 var CIRRUS_FRAGMENT = field + projection + `
 uniform float uCirrus;
+// Grid laid along the wind. At most one cell in five holds a sweep, and never two that touch,
+// because strands of different sweeps would cross.
+const vec2 CELL = vec2(0.95,0.37);
+vec4 roll(vec2 c) {
+  vec4 h = fract((c.xyxy+floor(uSeedOffset.xzxz*89.0)+61.0)*vec4(0.1031,0.1030,0.0973,0.1099));
+  h += dot(h,h.wzxy+33.33);
+  return fract((h.xxyz+h.yzzw)*h.zywx);
+}
+// Ice falling from a hooked head: strands fan out behind it, run downwind and draw together again.
+// The sweep bends the strand coordinate itself, so detail always follows the local shear, and
+// counts it from its own axis: near zero a half float still resolves the finest strands.
+void sweep(vec2 p, vec4 h, inout float along, inout float strand, inout float thick) {
+  float x = p.x/mix(1.15,1.85,h.x)+0.5, up = clamp(1.0-x,0.0,1.35);
+  float girth = mix(0.15,0.30,h.y);
+  float v = (p.y-(h.z < 0.5 ? -0.28 : 0.28)*up*up)
+    /(girth*(0.30+0.70*smoothstep(0.0,0.42,x)-0.35*smoothstep(0.42,1.1,x)));
+  float hold = (1.0-smoothstep(0.5,0.7,abs(x-0.5)))*(1.0-smoothstep(1.0,1.8,abs(v)));
+  strand = mix(strand,v*girth,hold);
+  along += hold*(2.0*h.w-1.0);
+  if (x <= 0.0 || x >= 1.0 || abs(v) >= 1.0) return;
+  vec4 ragged = weatherNoise(vec3(0.6*v,0.4*x,h.w+uScroll*0.000125),1.0,1.0);
+  float body = (1.0-v*v)*(1.0-v*v)*smoothstep(0.0,0.28,x-0.22*ragged.g)
+    *(1.0-smoothstep(0.30,1.0,x+0.45*(0.7-ragged.r)));
+  thick = 1.0-(1.0-thick)*(1.0-min(0.96,1.35*body)*(0.6+0.4*smoothstep(0.35,0.7,ragged.r)));
+}
 void main() {
   vec2 pixel;
   vec3 d = direction(pixel);
-  vec2 plane = d.xz/max(d.y,0.045);
-  vec3 p = vec3(plane.x, -uScroll*0.000125, plane.y);
-  vec4 jet = weatherNoise(p*vec3(0.27,1.0,0.27),1.0,0.0);
-  // Sample along a sheared, curling wind field. Vary the noise slice
-  // across the jet to avoid repeating a single strip of the 3D volume.
-  p.xz = rotateXZ(p.xz,0.31) + (jet.ba-0.5)*0.24;
-  p.y += dot(p.xz,vec2(0.12,0.57));
-  p.z += 0.25*jet.r + 0.12*sin(1.8*p.x + jet.g);
-  vec4 veil = weatherNoise(p*vec3(0.41,1.0,2.1),1.0,0.0);
-  float fiber = weatherNoise(p*vec3(0.89,1.0,6.7),1.0,0.5).r;
-  float a = smoothstep(0.08,0.34,d.y)*smoothstep(0.28,0.73,jet.r)
-    * smoothstep(0.26,0.82,0.48*veil.r+0.52*fiber);
-  a *= 0.58*uCirrus*uMacroParams.w*(1.0-0.7*uAir.y)*smoothstep(0.0,0.25,uMacroParams.x);
-  vec3 L = directLight(uSkyView,10.0)*(0.68+0.19*hgLobe(dot(d,localLight(uLight)),0.67));
-  outColor = storeCloud(L*a,1.0-a,pixel);
+  // A domed sheet. The flat one runs off as 1/y and stacks its streaks into scanlines.
+  // The wind crosses the view: seen end on, a sweep would hang like a curtain.
+  vec2 q = rotateXZ(d.xz/(d.y+0.32),0.42);
+  q.y += 0.09*sin(1.9*q.x+6.2832*uSeedOffset.x);
+  float along = q.x, strand = q.y, thick = 0.0;
+  vec2 home = floor(q/CELL);
+  for (int j=-1; j<=1; ++j)
+  for (int i=-1; i<=1; ++i) {
+    vec2 cell = home+vec2(i,j);
+    if (mod(cell.x+2.0*cell.y+floor(5.0*uSeedOffset.y),5.0) > 0.5) continue;
+    vec4 h = roll(cell);
+    if (fract(7.0*h.w+h.y) > 0.95*uMacroParams.w) continue;
+    sweep(q-(cell+0.5+0.3*(h.wx-0.5))*CELL,h,along,strand,thick);
+  }
+  thick *= min(1.0,1.5*uCirrus)*smoothstep(0.04,0.20,d.y)*(1.0-uAir.y)*(1.0-0.6*uAir.z)
+    *smoothstep(0.05,0.30,uMacroParams.x);
+  // Radians per texel, with the row warp of direction().
+  float open = 2.0-gl_FragCoord.y/uRes.y;
+  vec2 step = vec2(uPeriod*sqrt(max(1e-4,1.0-d.y*d.y))/uRes.x,
+    2.0*(uElRange.y-uElRange.x)/(open*open*uRes.y));
+  float slope = length(vec2(dFdx(strand),dFdy(strand))/step);
+  vec4 fields = vec4(along,strand,slope,1.0-thick);
+  outColor = uEncoded > 0.5 ? vec4(along/8.0+0.5,strand+0.5,slope/16.0,fields.w) : fields;
 }`;
 var SHADOW_FRAGMENT = field + towers + billows + `
 uniform float uShadowExtentM;
@@ -1139,11 +1257,11 @@ void main() {
   for (int i=0; i<count; ++i) {
     float f = (float(i)+0.5)/float(count);
     float high = uBase-200.0+11500.0*f;
-    float low = uBase-210.0+2310.0*f;
+    float low = uBase-210.0+(${LOW_DEPTH}+210.0)*f;
     vec2 h = rotateXZ(origin+uLight.xz*(high/y),6.2831853*uShadowPhase.x);
     vec2 l = rotateXZ(origin+uLight.xz*(low/y),6.2831853*uShadowPhase.y);
     tau.x += towerDensity(vec3(h.x,high,h.y),1.1)*11500.0*0.0054;
-    tau.y += lowDensity(vec3(l.x,low,l.y),1.1)*2310.0*0.0075;
+    tau.y += lowDensity(vec3(l.x,low,l.y),1.1)*(${LOW_DEPTH}+210.0)*0.0075;
   }
   outColor = vec4(exp(-tau/(float(count)*y)),1.0,1.0);
 }`;
@@ -1156,13 +1274,13 @@ var SKY_STYLES = Object.freeze({
 });
 var SKY_ARCHETYPES = Object.freeze({
   auto: { id: "auto", label: "\uC790\uB3D9(\uC2DC\uB4DC)" },
-  close_overhang: { id: "close_overhang", label: "\uADFC\uACBD \uBAA8\uB8E8\uC6B4" },
+  close_overhang: { id: "close_overhang", label: "\uBA38\uB9AC \uC704 \uAD6C\uB984\uC5B8\uB355" },
   mid_sky_towers: { id: "mid_sky_towers", label: "\uC911\uC0C1\uCE35 \uBB49\uAC8C\uC6B4" },
-  mega_anvil: { id: "mega_anvil", label: "\uAC70\uB300 \uBAA8\uB8E8\uC6B4" },
+  mega_anvil: { id: "mega_anvil", label: "\uACB9\uACB9 \uAD6C\uB984\uCE35" },
   cumulus_street: { id: "cumulus_street", label: "\uC911\uC559 \uAD6C\uB984\uAE38" },
   billowing_wall: { id: "billowing_wall", label: "\uAD11\uD3ED \uBB49\uAC8C\uBCBD" },
   sky_sea_deck: { id: "sky_sea_deck", label: "\uAD6C\uB984 \uBC14\uB2E4" },
-  flanking_drama: { id: "flanking_drama", label: "\uBE44\uB300\uCE6D \uC801\uB780\uC6B4" },
+  flanking_drama: { id: "flanking_drama", label: "\uBE44\uB300\uCE6D \uAD6C\uB984\uB454\uB355" },
   high_cirrus_scattered: { id: "high_cirrus_scattered", label: "\uC0C1\uCE35 \uAD8C\uC6B4" },
   alpine_lenticular: { id: "alpine_lenticular", label: "\uC0B0\uC545 \uB80C\uC988\uC6B4" }
 });
@@ -1719,7 +1837,7 @@ for (const [index, cfg] of Object.entries(PUFF_LAYERS)) {
     cfg.ringData.set([r0, r1, cycles, fade], j * 4);
   });
 }
-var QUALITY = { lite: [52, 5, 1], balanced: [68, 7, 1], high: [86, 8, 1] };
+var QUALITY = { lite: [23, 5, 1], balanced: [29, 6, 1], high: [37, 7, 1] };
 var PREVIEW_QUALITY = [28, 3, 0];
 var MORPH_MODES = ["slow", "normal", "off"];
 var TILE_W = 64;
@@ -1727,11 +1845,15 @@ var TILE_H = 64;
 var SHADOW_UNIT = 4;
 var BURST_ORDER = [3, 1, 2, 0, SHADOW_UNIT];
 var ROUND_ROBIN = [1, SHADOW_UNIT, 2, 0, 3];
-var MORPH_FADE = { slow: 1.6, normal: 1.2, off: 1.2 };
+var MORPH_FADE = { slow: 3, normal: 2.4, off: 2.4 };
 var BURST_FADE = 0.3;
+var TRANSITION_FADE = 3;
 var SWEEP_REF_M = 1e3;
 var RISE_SPEED = 0.85;
 var SUN_REBAKE_RAD = 4 * DEG;
+var isForwardWindow = (layer) => layer.period < 3.14;
+var WINDOW_LEAD_SEC = 9;
+var WINDOW_DRIFT_RAD = 0.5;
 var STATS_WINDOW = 180;
 var LAYER_TINTS = [[0.35, 1, 0.95], [0.55, 0.8, 1], [0.85, 0.65, 1], [1, 0.62, 0.78]];
 function computeMoonLighting(sunDir, sunColor, nightFactor, overcast, fogBoost) {
@@ -1850,14 +1972,14 @@ function blendTodState(from, to, t, env = {}) {
   const a = TOD_MODES[from], b = TOD_MODES[to];
   const pa = gradePalette(PRESET_DATA[a.basePreset], a.sunElevationDeg, { ...env, tod: from, nightFactor: a.nightFactor });
   const pb = gradePalette(PRESET_DATA[b.basePreset], b.sunElevationDeg, { ...env, tod: to, nightFactor: b.nightFactor });
-  const palette2 = blendPalettes(pa, pb, t);
+  const palette4 = blendPalettes(pa, pb, t);
   return {
-    palette: palette2,
+    palette: palette4,
     sunElevationDeg: lerp(a.sunElevationDeg, b.sunElevationDeg, t),
     sunAzimuthDeg: a.sunAzimuthDeg + (((b.sunAzimuthDeg - a.sunAzimuthDeg) % 360 + 540) % 360 - 180) * t,
     nightFactor: lerp(a.nightFactor, b.nightFactor, t),
-    exposure: palette2.exposure,
-    fogDensity: palette2.fogDensity,
+    exposure: palette4.exposure,
+    fogDensity: palette4.fogDensity,
     starAmt: lerp(a.nightFactor, b.nightFactor, t),
     bloom: lerp(pa.sunDisk, pb.sunDisk, t),
     sunIntensity: lerp(lumaRGB(pa.sunColor), lumaRGB(pb.sunColor), t)
@@ -2226,6 +2348,97 @@ function dropDeletedTextureBindings(s, deleted) {
 }
 
 // src/scenery/sky-atmosphere.ts
+var DISPLAY_SCALARS = [
+  "haze",
+  "overcast",
+  "fogBoost",
+  "nightFactor",
+  "wetness",
+  "snowCover",
+  "coverage",
+  "deckBoost",
+  "visibilityKm",
+  "starAmt"
+];
+var DISPLAY_JUMP = {
+  haze: 0.05,
+  overcast: 0.03,
+  fogBoost: 0.03,
+  nightFactor: 0.03,
+  wetness: 0.05,
+  snowCover: 0.05,
+  coverage: 0.05,
+  precipIntensity: 0.05
+};
+var SUN_JUMP = Math.cos(1.5 * Math.PI / 180);
+var LUT_STEPS = 32;
+function mixVec(a, b, t) {
+  return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+}
+function mixDisplay(a, b, t) {
+  if (t <= 0) return a;
+  if (t >= 1) return b;
+  const sun = mixVec(a.sunW, b.sunW, t), length = Math.hypot(...sun) || 1;
+  const out = {
+    ...b,
+    sunW: sun.map((v) => v / length),
+    palette: blendPalettes(a.palette, b.palette, t),
+    tint: mixVec(a.tint, b.tint, t),
+    seasonNumId: t < 0.5 ? a.seasonNumId : b.seasonNumId
+  };
+  for (const key of DISPLAY_SCALARS) out[key] = lerp(a[key], b[key], t);
+  if (a.precipType === b.precipType) out.precipIntensity = lerp(a.precipIntensity, b.precipIntensity, t);
+  else {
+    out.precipType = t < 0.5 ? a.precipType : b.precipType;
+    out.precipIntensity = t < 0.5 ? a.precipIntensity * (1 - 2 * t) : b.precipIntensity * (2 * t - 1);
+  }
+  return out;
+}
+function jumped(a, b) {
+  if (a.precipType !== b.precipType) return true;
+  for (const key of Object.keys(DISPLAY_JUMP)) {
+    if (Math.abs(a[key] - b[key]) > DISPLAY_JUMP[key]) return true;
+  }
+  return a.sunW[0] * b.sunW[0] + a.sunW[1] * b.sunW[1] + a.sunW[2] * b.sunW[2] < SUN_JUMP || a.tint.some((v, i) => Math.abs(v - b.tint[i]) > 0.04);
+}
+function createSkyDisplayEase(duration) {
+  let last = null, from = null;
+  let shown = null, lut = null;
+  let w = 1, holding = false, heldScene = 0;
+  function reset() {
+    last = from = shown = lut = null;
+    w = 1;
+    holding = false;
+  }
+  function step(target, dt, busy, scene, instant) {
+    if (last && shown && jumped(last, target)) {
+      from = shown;
+      w = 0;
+      holding = true;
+      heldScene = scene;
+    }
+    last = target;
+    if (from && !(holding && busy && scene === heldScene)) {
+      holding = false;
+      w = instant || dt <= 0 ? 1 : Math.min(1, w + dt / duration);
+      if (w >= 1) from = null;
+    }
+    if (!from) {
+      shown = lut = target;
+      return;
+    }
+    const eased = smoothstep(0, 1, w);
+    shown = mixDisplay(from, target, eased);
+    lut = mixDisplay(from, target, Math.round(eased * LUT_STEPS) / LUT_STEPS);
+  }
+  return { step, reset, get shown() {
+    return shown;
+  }, get lut() {
+    return lut;
+  }, get active() {
+    return !!from;
+  } };
+}
 function makeAtmosphere(gl) {
   function allocate(half) {
     const targets = [];
@@ -2316,6 +2529,12 @@ function cloneLayer(layer, scale = 1) {
     period: layer.periodDeg * DEG3
   };
 }
+var RAIL_WINDOW_DEG = 150;
+var RAIL_ATLAS = { cirrus: [256, 192], hero: [640, 320], bank: [640, 320], near: [640, 320] };
+function railLayer(layer) {
+  const [w, h] = RAIL_ATLAS[layer.name], period = RAIL_WINDOW_DEG * DEG3;
+  return { ...cloneLayer(layer), w, h, periodDeg: RAIL_WINDOW_DEG, period, texelRad: Number((period / w).toFixed(7)) };
+}
 var FULL_SKY_PROFILE = {
   id: "full",
   tier: 1,
@@ -2326,7 +2545,6 @@ var FULL_SKY_PROFILE = {
   noiseSize: NOISE_SIZE,
   burstTiles: 4,
   maxFadesPerFrame: 5,
-  amortizePreview: false,
   precipCount: 2800,
   maxDpr: 1.25,
   maxBackingPixels: 21e5
@@ -2346,13 +2564,12 @@ var RAIL_COMPACT_SKY_PROFILE = {
   // Slower wind/phase-driven ambient morph: 6-7 tiles/s cap, batched into
   // coalesced strips instead of the old continuous 25/30 tiles/s treadmill.
   ambientTilesPerSec: { slow: 6, normal: 7 },
-  layers: LAYERS.map((layer) => cloneLayer(layer, 0.5)),
+  layers: LAYERS.map(railLayer),
   shadowSize: Math.max(64, Math.round(SHADOW_TEX_SIZE * 0.5)),
   shadowExtentM: SHADOW_EXTENT_M,
   noiseSize: Math.max(16, Math.round(NOISE_SIZE * 0.5)),
   burstTiles: 2,
   maxFadesPerFrame: 5,
-  amortizePreview: true,
   precipCount: 900,
   maxDpr: 1.25,
   maxBackingPixels: 45e4
@@ -2430,7 +2647,6 @@ function resolveSkyProfile(profile, tierOrLayers = 1, enabledLayers) {
     noiseSize: Math.max(16, Math.floor(overrides?.noiseSize ?? base.noiseSize)),
     burstTiles: Math.max(1, Math.floor(overrides?.burstTiles ?? base.burstTiles)),
     maxFadesPerFrame: Math.max(1, Math.floor(overrides?.maxFadesPerFrame ?? base.maxFadesPerFrame)),
-    amortizePreview: overrides?.amortizePreview ?? base.amortizePreview,
     precipCount: Math.max(0, Math.floor(overrides?.precipCount ?? base.precipCount)),
     maxDpr: Math.max(0.5, Number(overrides?.maxDpr ?? base.maxDpr)),
     maxBackingPixels: Math.max(64e3, Math.floor(overrides?.maxBackingPixels ?? base.maxBackingPixels))
@@ -2457,7 +2673,8 @@ function createUnitTargets(gl, profile, index, halfFloatSupported) {
   const targets = [];
   try {
     const allocate = (halfFloat2) => {
-      for (let i = 0; i < 3; i++) targets.push(makeTarget(gl, w, h, gl.REPEAT, shadow ? gl.REPEAT : gl.CLAMP_TO_EDGE, halfFloat2));
+      const wrap = spec && spec.period < 6.28 ? gl.MIRRORED_REPEAT : gl.REPEAT;
+      for (let i = 0; i < 3; i++) targets.push(makeTarget(gl, w, h, wrap, shadow ? gl.REPEAT : gl.CLAMP_TO_EDGE, halfFloat2));
     };
     const halfFloat = !shadow && (halfFloatSupported ?? supportsHalfFloatTargets(gl));
     if (halfFloat) {
@@ -2491,6 +2708,7 @@ function createUnitTargets(gl, profile, index, halfFloatSupported) {
       snap: null,
       pendingPromote: false,
       pendingBurst: false,
+      pendingRefine: false,
       burstFade: false,
       pendingFadeDur: 0,
       pendingSnap: null
@@ -2523,11 +2741,34 @@ function createTierBank(gl, live, profile) {
   }
   return { bank, allocate };
 }
-function reallocateUnitTargets(gl, res, profile) {
+function carryUnit(gl, from, to) {
+  if (from.B.halfFloat !== to.B.halfFloat || from.A.halfFloat !== to.A.halfFloat) return false;
+  gl.disable(gl.SCISSOR_TEST);
+  try {
+    for (const bank of from.fade < 1 ? ["A", "B"] : ["B"]) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from[bank].fbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to[bank].fbo);
+      gl.blitFramebuffer(0, 0, from.w, from.h, 0, 0, to.w, to.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+      to[bank].snapshot = from[bank].snapshot;
+    }
+  } finally {
+    if (!gl.isContextLost()) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    }
+  }
+  to.fade = from.fade;
+  to.fadeDur = from.fadeDur;
+  to.burstFade = from.burstFade;
+  to.snap = from.snap;
+  return true;
+}
+function reallocateUnitTargets(gl, res, profile, carry) {
   const { bank, allocate } = createTierBank(gl, res, profile);
   try {
     for (const unit of res.units) if (unit) allocate(unit.index, false);
     bank.profile = allocatedProfile(profile, bank);
+    carry?.(bank);
   } catch (error) {
     deleteUnitTargets(gl, bank.targets);
     throw error;
@@ -2547,7 +2788,7 @@ function allocatedProfile(profile, res) {
 }
 function warmUpDimensions(unit) {
   const maxWidth = unit.index === SHADOW_UNIT ? 128 : unit.index === 0 ? 256 : 512;
-  const w = Math.min(unit.w, maxWidth);
+  const w = unit.spec ? Math.min(unit.w / 2, maxWidth) : Math.min(unit.w, maxWidth);
   const h = Math.max(1, Math.round(unit.h * w / unit.w));
   return { w, h, texelRad: unit.texelRad * unit.w / w, upscale: w !== unit.w || h !== unit.h };
 }
@@ -2688,80 +2929,61 @@ function destroySkyResources(gl, res) {
 }
 
 // src/scenery/sky-composition.ts
+var MAX_FLOOR_M = 6800;
 function rngRange(rng, a, b) {
   return a + (b - a) * rng();
 }
-function makeAnvilMonolithLobes(rng) {
+function makePuffLobes(rng) {
+  const w = rngRange(rng, 0.88, 1.24);
   const lean = rngRange(rng, -0.55, 0.55);
-  const spread = rngRange(rng, 0.88, 1.22);
-  const topH = rngRange(rng, 6.8, 8.1);
-  const lobes = [
-    [0, 2.05, 0, rngRange(rng, 2.15, 2.55)],
-    [-2.15 * spread, 1.92, rngRange(rng, -0.5, 0.6), rngRange(rng, 1.55, 1.88)],
-    [2.2 * spread, 1.96, rngRange(rng, -0.6, 0.5), rngRange(rng, 1.55, 1.92)],
-    [rngRange(rng, 0.4, 1.1), 2.25, rngRange(rng, 1.1, 1.7), rngRange(rng, 1.4, 1.7)],
-    [rngRange(rng, -1.2, -0.5), 2.15, rngRange(rng, -1.7, -1), rngRange(rng, 1.35, 1.65)],
-    [lean * 0.4, 3.65, rngRange(rng, -0.3, 0.4), rngRange(rng, 1.78, 2.15)],
-    [1.85 * spread + lean * 0.3, 3.45, rngRange(rng, -0.3, 0.6), rngRange(rng, 1.25, 1.55)],
-    [-1.8 * spread + lean * 0.3, 3.35, rngRange(rng, -0.4, 0.4), rngRange(rng, 1.2, 1.48)],
-    [lean * 0.75, 5.15, rngRange(rng, -0.2, 0.35), rngRange(rng, 1.5, 1.85)],
-    [lean * 0.9 - 1.25 * spread, 5.45, rngRange(rng, -0.2, 0.5), rngRange(rng, 1.02, 1.28)],
-    [lean * 0.9 + 1.18 * spread, 5.55, rngRange(rng, -0.3, 0.4), rngRange(rng, 1, 1.25)],
-    [lean * 1.15, topH - 1.05, rngRange(rng, -0.2, 0.3), rngRange(rng, 1.18, 1.45)],
-    [lean * 1.25 - 0.95, topH - 0.45, rngRange(rng, -0.2, 0.3), rngRange(rng, 0.88, 1.08)],
-    [lean * 1.25 + 0.88, topH - 0.38, rngRange(rng, -0.2, 0.3), rngRange(rng, 0.85, 1.05)],
-    [lean * 1.35, topH, rngRange(rng, -0.1, 0.4), rngRange(rng, 0.78, 0.98)]
+  const tail = rng() < 0.5 ? -1 : 1;
+  return [
+    [0, 0.4, 0, rngRange(rng, 0.7, 0.88)],
+    [-1.02 * w, 0.3, rngRange(rng, -0.35, 0.35), rngRange(rng, 0.5, 0.68)],
+    [1.04 * w, 0.32, rngRange(rng, -0.35, 0.35), rngRange(rng, 0.52, 0.7)],
+    [lean, rngRange(rng, 0.92, 1.18), rngRange(rng, -0.2, 0.2), rngRange(rng, 0.46, 0.62)],
+    [tail * rngRange(rng, 1.75, 2.1) * w, 0.22, rngRange(rng, -0.4, 0.4), rngRange(rng, 0.32, 0.44)]
   ];
+}
+function makeBankLobes(rng) {
+  const w = rngRange(rng, 0.92, 1.22);
+  const peak = rngRange(rng, -1.7, 1.7);
+  const lobes = [];
+  for (let i = 0; i < 6; i++) {
+    const x = lerp(-3.7, 3.7, i / 5) + rngRange(rng, -0.3, 0.3);
+    const swell = 1 - 0.42 * clamp(Math.abs(x - peak) / 4.2, 0, 1);
+    lobes.push([x * w, 0.42 * swell, rngRange(rng, -0.8, 0.8), rngRange(rng, 0.98, 1.24) * swell]);
+  }
+  lobes.push([(peak - rngRange(rng, 0.5, 0.95)) * w, rngRange(rng, 1.05, 1.42), rngRange(rng, -0.3, 0.3), rngRange(rng, 0.68, 0.9)]);
+  lobes.push([(peak + rngRange(rng, 0.6, 1.15)) * w, rngRange(rng, 0.88, 1.2), rngRange(rng, -0.3, 0.3), rngRange(rng, 0.62, 0.82)]);
   return lobes;
 }
-function makeTowerLobes(rng) {
-  const lean = rngRange(rng, -0.75, 0.75);
-  const w = rngRange(rng, 0.85, 1.22);
-  const h = rngRange(rng, 0.88, 1.18);
-  return [
-    [0, 1.92, 0, rngRange(rng, 1.45, 1.85)],
-    [-1.55 * w, 1.88, rngRange(rng, -0.35, 0.4), rngRange(rng, 1.02, 1.28)],
-    [1.52 * w, 1.94, rngRange(rng, -0.4, 0.35), rngRange(rng, 1.02, 1.25)],
-    [lean * 0.35, 3.18 * h, rngRange(rng, -0.25, 0.3), rngRange(rng, 1.18, 1.46)],
-    [lean * 0.5 + 1.05 * w, 2.95 * h, rngRange(rng, -0.2, 0.35), rngRange(rng, 0.82, 1.05)],
-    [lean * 0.55 - 0.95 * w, 2.85 * h, rngRange(rng, -0.3, 0.2), rngRange(rng, 0.78, 0.98)],
-    [lean * 0.85, 4.35 * h, rngRange(rng, -0.2, 0.25), rngRange(rng, 0.95, 1.18)],
-    [lean * 1.15 + rngRange(rng, -0.45, 0.45), 5.3 * h, rngRange(rng, -0.15, 0.25), rngRange(rng, 0.7, 0.9)],
-    [lean * 1.3 + rngRange(rng, -0.3, 0.3), 5.95 * h, rngRange(rng, -0.1, 0.2), rngRange(rng, 0.54, 0.72)]
-  ];
+function makeDeckLobes(rng) {
+  const lobes = [];
+  for (let i = 0; i < 5; i++) {
+    lobes.push([
+      lerp(-3.8, 3.8, i / 4) + rngRange(rng, -0.6, 0.6),
+      rngRange(rng, 0.24, 0.44),
+      rngRange(rng, -1.5, 1.5),
+      rngRange(rng, 0.5, 0.78)
+    ]);
+  }
+  return lobes;
 }
-function makeBroadBankLobes(rng) {
-  const w = rngRange(rng, 0.95, 1.32);
-  const peakShift = rngRange(rng, -1.2, 1.2);
-  return [
-    [0, 1.85, 0, rngRange(rng, 1.55, 1.95)],
-    [-2.05 * w, 1.78, rngRange(rng, -0.4, 0.45), rngRange(rng, 1.32, 1.65)],
-    [2.05 * w, 1.82, rngRange(rng, -0.45, 0.4), rngRange(rng, 1.32, 1.68)],
-    [-3.55 * w, 1.68, rngRange(rng, -0.3, 0.5), rngRange(rng, 1.02, 1.32)],
-    [3.55 * w, 1.7, rngRange(rng, -0.5, 0.3), rngRange(rng, 1.02, 1.32)],
-    [peakShift - 0.85 * w, rngRange(rng, 2.85, 3.45), rngRange(rng, -0.25, 0.35), rngRange(rng, 1.12, 1.42)],
-    [peakShift + 1.05 * w, rngRange(rng, 2.75, 3.35), rngRange(rng, -0.3, 0.25), rngRange(rng, 1.08, 1.36)],
-    [peakShift, rngRange(rng, 3.55, 4.35), rngRange(rng, -0.2, 0.25), rngRange(rng, 0.88, 1.16)]
-  ];
+function makeFlockLobes(rng) {
+  const lobes = [];
+  const shear = rngRange(rng, -0.7, 0.7);
+  for (let i = 0; i < 4; i++) {
+    const x = lerp(-2, 2, i / 3) + rngRange(rng, -0.35, 0.35);
+    lobes.push([x, 0.16, x * shear + (i % 2 ? 0.7 : -0.7) + rngRange(rng, -0.4, 0.4), rngRange(rng, 0.3, 0.42)]);
+  }
+  return lobes;
 }
-function makeCumulusLobes(rng) {
-  const w = rngRange(rng, 0.88, 1.25);
-  const lean = rngRange(rng, -0.4, 0.4);
+function makeLenticularLobes(rng) {
   return [
-    [0, 1.72, 0, rngRange(rng, 0.95, 1.22)],
-    [-1.02 * w, 1.64, rngRange(rng, -0.25, 0.3), rngRange(rng, 0.72, 0.92)],
-    [1.04 * w, 1.68, rngRange(rng, -0.3, 0.25), rngRange(rng, 0.74, 0.95)],
-    [lean - 0.38 * w, rngRange(rng, 2.28, 2.68), rngRange(rng, -0.2, 0.2), rngRange(rng, 0.68, 0.86)],
-    [lean + 0.44 * w, rngRange(rng, 2.35, 2.78), rngRange(rng, -0.2, 0.2), rngRange(rng, 0.6, 0.78)],
-    [lean, rngRange(rng, 2.82, 3.35), rngRange(rng, -0.1, 0.15), rngRange(rng, 0.46, 0.64)]
-  ];
-}
-function makeLenticularLobes(rng, altBaseKm) {
-  const alt = altBaseKm;
-  return [
-    [0, alt + 0.14, 0, rngRange(rng, 0.42, 0.56)],
-    [rngRange(rng, -0.9, -0.5), alt + 0.04, 0, rngRange(rng, 0.34, 0.46)],
-    [rngRange(rng, 0.5, 0.9), alt + 0.04, 0, rngRange(rng, 0.34, 0.46)]
+    [0, 0.52, 0, rngRange(rng, 0.42, 0.56)],
+    [rngRange(rng, -0.9, -0.5), 0.42, 0, rngRange(rng, 0.34, 0.46)],
+    [rngRange(rng, 0.5, 0.9), 0.42, 0, rngRange(rng, 0.34, 0.46)]
   ];
 }
 function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
@@ -2771,222 +2993,106 @@ function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
   const lowSparse = smoothstep(0.08, 0.36, cov);
   const side = rng() < 0.5 ? -1 : 1;
   const specs = [];
+  const place = (t, az, dist, el, sx, amp) => {
+    const spec = {
+      t,
+      az: rngRange(rng, ...az),
+      dist: rngRange(rng, ...dist),
+      sx: rngRange(rng, ...sx),
+      sy: rngRange(rng, 0.9, 1.14),
+      amp: rngRange(rng, ...amp)
+    };
+    if (el) spec.el = rngRange(rng, ...el);
+    specs.push(spec);
+    return spec;
+  };
+  const around = (center, spread) => [center - spread, center + spread];
+  const shape = (t, amp, alt, radius, half) => (az, dist, el, sx = [0.95, 1.3]) => {
+    const spec = place(t, az, dist, el, sx, amp);
+    spec.sheet = [alt, rngRange(rng, ...radius) * spec.sx, rngRange(rng, ...half)];
+    return spec;
+  };
+  const puff = (...at) => shape(makePuffLobes(rng), [560, 720], 0.42, [1.7, 2.2], [0.48, 0.62])(...at);
+  const bank = (...at) => shape(makeBankLobes(rng), [600, 760], 0.45, [3.4, 4.2], [0.5, 0.68])(...at);
+  const flock = (...at) => shape(makeFlockLobes(rng), [560, 680], 0.22, [2, 2.7], [0.24, 0.32])(...at);
+  const deck = (...at) => shape(makeDeckLobes(rng), [480, 600], 0.28, [3.9, 5.2], [0.32, 0.44])(...at);
   if (resolvedArch === "close_overhang") {
-    specs.push({
-      t: makeAnvilMonolithLobes(rng),
-      az: rngRange(rng, -22, 22),
-      dist: rngRange(rng, 9500, 14500),
-      sx: 0.9,
-      sy: 0.9,
-      amp: rngRange(rng, 780, 960),
-      veil: true,
-      anvil: { y: rngRange(rng, 7.6, 8.3), r: rngRange(rng, 4.8, 6.2), half: 0.9 }
-    });
-    for (let i = 0; i < 2; i++) {
-      specs.push({
-        t: i === 0 ? makeTowerLobes(rng) : makeBroadBankLobes(rng),
-        az: (i === 0 ? side : -side) * rngRange(rng, 42, 78),
-        dist: rngRange(rng, 18e3, 36e3),
-        sx: rngRange(rng, 0.9, 1.3),
-        sy: rngRange(rng, 0.8, 1.1),
-        amp: 520
-      });
-    }
+    bank([-20, 20], [9500, 12500], [19, 24], [0.86, 1.02]).veil = true;
+    puff(around(-side * 36, 7), [8500, 12e3], [9, 15]);
+    bank(around(side * 52, 9), [16e3, 24e3], null);
+    flock(around(side * 34, 8), [8e3, 10500], [30, 37]);
+    puff(around(-side * 64, 8), [1e4, 15e3], [18, 26]);
+    puff(around(-side * 14, 8), [17e3, 25e3], [3, 7]);
   } else if (resolvedArch === "mid_sky_towers") {
+    const heights = [[15, 21], [24, 31], [23, 28], [13, 19], [25, 33]];
     for (let i = 0; i < 5; i++) {
-      const lift = rngRange(rng, 2.2, 2.8);
-      const t = makeCumulusLobes(rng).map(([x, y, z, r]) => [x * 0.65, lift + y * 0.65, z * 0.65, r * 0.65]);
-      specs.push({
-        t,
-        az: -64 + i * 32 + rngRange(rng, -8, 8),
-        dist: i === 2 ? rngRange(rng, 7500, 8500) : rngRange(rng, 9500, 16e3),
-        sx: 1,
-        sy: 1,
-        amp: rngRange(rng, 360, 500)
-      });
+      puff(around(-64 + i * 32, 8), i === 2 ? [7500, 8500] : [9e3, 14e3], heights[i], [0.82, 1.12]);
     }
   } else if (resolvedArch === "mega_anvil") {
-    const mainAz = rngRange(rng, -24, 24);
-    const mainDist = rngRange(rng, 11500, 25500);
-    const anvilY = rngRange(rng, 8, 9.4);
-    specs.push({
-      t: makeAnvilMonolithLobes(rng),
-      az: mainAz,
-      dist: mainDist,
-      sx: rngRange(rng, 1.18, 1.46),
-      sy: rngRange(rng, 1.02, 1.35),
-      amp: rngRange(rng, 880, 1080),
-      veil: true,
-      anvil: cov >= 0.28 ? { y: anvilY, r: rngRange(rng, 6.8, 9.4), half: rngRange(rng, 1.15, 1.48) } : void 0
-    });
-    const oppSign = mainAz >= 0 ? -1 : 1;
-    specs.push({
-      t: makeTowerLobes(rng),
-      az: oppSign * rngRange(rng, 34, 62),
-      dist: rngRange(rng, 22e3, 35e3),
-      sx: rngRange(rng, 1.05, 1.38),
-      sy: rngRange(rng, 0.85, 1.08),
-      amp: rngRange(rng, 580, 740)
-    });
-    specs.push({
-      t: makeBroadBankLobes(rng),
-      az: -oppSign * rngRange(rng, 44, 76),
-      dist: rngRange(rng, 26e3, 42e3),
-      sx: rngRange(rng, 1.25, 1.6),
-      sy: rngRange(rng, 0.78, 1.02),
-      amp: rngRange(rng, 460, 620)
-    });
-    specs.push({
-      t: makeCumulusLobes(rng),
-      az: oppSign * rngRange(rng, 68, 92),
-      dist: rngRange(rng, 28e3, 44e3),
-      sx: rngRange(rng, 1.25, 1.55),
-      sy: rngRange(rng, 0.82, 1.02),
-      amp: 440
-    });
+    deck(around(-side * 7, 6), [10500, 14e3], [13, 17]).veil = true;
+    bank(around(side * 22, 7), [15e3, 21e3], [2, 5], [1.05, 1.35]);
+    puff(around(-side * 36, 6), [8500, 11500], [23, 30]);
+    flock(around(side * 27, 5), [9e3, 11500], [28, 34]);
+    bank(around(-side * 50, 9), [18e3, 27e3], null, [1.1, 1.45]);
+    puff(around(side * 50, 8), [9e3, 13e3], [13, 19]);
+    deck(around(side * 78, 8), [11e3, 16e3], [18, 25]);
   } else if (resolvedArch === "cumulus_street") {
     const count = cov < 0.24 ? 4 : 6;
-    const azStart = side * rngRange(rng, 40, 56);
-    const azEnd = -side * rngRange(rng, 32, 52);
+    const azStart = side * rngRange(rng, 40, 54);
+    const azEnd = -side * rngRange(rng, 30, 48);
+    const streetAlt = rngRange(rng, 3300, 3900);
     for (let i = 0; i < count; i++) {
-      const f = count > 1 ? i / (count - 1) : 0.5;
-      const az = lerp(azStart, azEnd, f) + rngRange(rng, -5.5, 5.5);
-      const dist = lerp(9e3, 44e3, Math.pow(f, 0.92)) + rngRange(rng, -1500, 1500);
-      const isLead = i === 1 || i === 2;
-      specs.push({
-        t: isLead ? makeTowerLobes(rng) : makeCumulusLobes(rng),
-        az,
-        dist: clamp(dist, 7500, 48e3),
-        sx: rngRange(rng, 1.08, 1.48) * lerp(1.18, 0.94, f),
-        sy: rngRange(rng, 0.88, 1.15) * lerp(1.06, 0.86, f),
-        amp: isLead ? rngRange(rng, 560, 740) : rngRange(rng, 400, 540),
-        veil: i === 2 && rng() < 0.45
-      });
+      const f3 = i / (count - 1);
+      const dist = lerp(7600, 3e4, Math.pow(f3, 1.35)) + rngRange(rng, -600, 600);
+      const el = Math.atan2(streetAlt - 1e3 * f3, dist) / DEG;
+      const az = around(lerp(azStart, azEnd, f3), 5);
+      const spec = i === 3 ? bank(az, [dist, dist], [el, el + 1], [0.9, 1.15]) : puff(az, [dist, dist], [el - 1, el + 2], [1, 1.35]);
+      spec.veil = i === 2;
     }
-    specs.push({
-      t: makeCumulusLobes(rng),
-      az: side * rngRange(rng, 72, 92),
-      dist: rngRange(rng, 22e3, 34e3),
-      sx: rngRange(rng, 1.25, 1.55),
-      sy: rngRange(rng, 0.82, 1),
-      amp: 460
-    });
+    bank(around(side * 78, 9), [18e3, 28e3], [1, 4]);
   } else if (resolvedArch === "billowing_wall") {
-    const slots = [-66, -38, -11, 16, 44, 72];
-    const tallSlot = 1 + Math.floor(rng() * 4);
-    for (let i = 0; i < slots.length; i++) {
-      const az = slots[i] + rngRange(rng, -8, 8);
-      const isTall = i === tallSlot || i === (tallSlot + 2) % slots.length && rng() < 0.6;
-      const dist = isTall ? rngRange(rng, 1e4, 26e3) : rngRange(rng, 15e3, 33e3);
-      specs.push({
-        t: isTall ? makeTowerLobes(rng) : makeBroadBankLobes(rng),
-        az,
-        dist,
-        sx: isTall ? rngRange(rng, 1.24, 1.56) : rngRange(rng, 1.38, 1.78),
-        sy: isTall ? rngRange(rng, 1.02, 1.28) : rngRange(rng, 0.84, 1.12),
-        amp: isTall ? rngRange(rng, 760, 960) : rngRange(rng, 520, 680),
-        veil: i === tallSlot
-      });
-    }
+    bank([-24, -8], [13500, 19e3], [2, 5], [1.05, 1.35]).veil = true;
+    deck([10, 26], [9500, 13500], [17, 23]);
+    bank([26, 42], [15e3, 22e3], [1, 4], [1.1, 1.4]);
+    puff([-46, -32], [8500, 12e3], [16, 24]);
+    bank([-72, -56], [14e3, 21e3], [3, 7], [1.05, 1.35]);
+    puff([52, 68], [9e3, 13e3], [20, 28]);
+    flock([-14, 4], [8e3, 1e4], [30, 37]);
   } else if (resolvedArch === "sky_sea_deck") {
-    const slots = [-74, -44, -14, 14, 46, 76];
-    for (let i = 0; i < slots.length; i++) {
-      const az = slots[i] + rngRange(rng, -9, 9);
-      const dist = rngRange(rng, 14500, 34e3);
-      specs.push({
-        t: i % 2 === 0 ? makeBroadBankLobes(rng) : makeCumulusLobes(rng),
-        az,
-        dist,
-        sx: rngRange(rng, 1.58, 2.15),
-        sy: rngRange(rng, 0.68, 0.96),
-        amp: rngRange(rng, 480, 660)
-      });
-    }
+    deck([-20, -6], [1e4, 14e3], [12, 17], [1.1, 1.45]);
+    deck([14, 28], [9e3, 12e3], [23, 29], [1, 1.35]);
+    bank([2, 18], [17e3, 25e3], [1, 4], [1.2, 1.55]);
+    deck([-56, -42], [9500, 13e3], [21, 28], [1, 1.35]);
+    bank([44, 58], [15e3, 23e3], [2, 6], [1.15, 1.5]);
+    deck([64, 80], [1e4, 14e3], [14, 21], [1.1, 1.45]);
+    bank([-86, -72], [17e3, 26e3], [1, 5], [1.15, 1.5]);
   } else if (resolvedArch === "flanking_drama") {
-    const mainAz = side * rngRange(rng, 16, 36);
-    specs.push({
-      t: makeAnvilMonolithLobes(rng),
-      az: mainAz,
-      dist: rngRange(rng, 10500, 23500),
-      sx: rngRange(rng, 1.12, 1.42),
-      sy: rngRange(rng, 1.02, 1.32),
-      amp: rngRange(rng, 840, 1040),
-      veil: true,
-      anvil: cov >= 0.3 && rng() < 0.6 ? { y: rngRange(rng, 8, 9.3), r: rngRange(rng, 6.4, 8.8), half: rngRange(rng, 1.1, 1.38) } : void 0
-    });
-    specs.push({
-      t: makeTowerLobes(rng),
-      az: side * rngRange(rng, 50, 74),
-      dist: rngRange(rng, 21e3, 32e3),
-      sx: rngRange(rng, 1.05, 1.34),
-      sy: rngRange(rng, 0.88, 1.12),
-      amp: rngRange(rng, 580, 740)
-    });
-    specs.push({
-      t: makeBroadBankLobes(rng),
-      az: -side * rngRange(rng, 42, 72),
-      dist: rngRange(rng, 36e3, 48e3),
-      sx: rngRange(rng, 1.35, 1.72),
-      sy: rngRange(rng, 0.56, 0.74),
-      amp: 420
-    });
-    specs.push({
-      t: makeCumulusLobes(rng),
-      az: -side * rngRange(rng, 12, 34),
-      dist: rngRange(rng, 38e3, 48e3),
-      sx: rngRange(rng, 1.15, 1.45),
-      sy: rngRange(rng, 0.58, 0.76),
-      amp: 380
-    });
+    bank(around(side * 22, 6), [10500, 14e3], [7, 11], [0.95, 1.2]).veil = true;
+    bank(around(side * 48, 7), [12e3, 17e3], [15, 21], [0.9, 1.15]);
+    flock(around(-side * 18, 8), [8e3, 10500], [27, 35]);
+    puff(around(side * 6, 6), [8500, 11500], [21, 27], [0.85, 1.1]);
+    bank(around(side * 72, 8), [17e3, 25e3], [1, 4]);
+    puff(around(-side * 52, 9), [12e3, 18e3], [8, 14]);
+    puff(around(-side * 26, 7), [2e4, 28e3], [2, 5], [1.1, 1.45]);
   } else if (resolvedArch === "high_cirrus_scattered") {
-    const count = cov < 0.3 ? 3 : 4;
-    const baseAz = rngRange(rng, -55, -22);
-    for (let i = 0; i < count; i++) {
-      specs.push({
-        t: makeCumulusLobes(rng),
-        az: baseAz + i * rngRange(rng, 30, 44) + rngRange(rng, -8, 8),
-        dist: rngRange(rng, 26e3, 46e3),
-        sx: rngRange(rng, 1.05, 1.48),
-        sy: rngRange(rng, 0.62, 0.88),
-        amp: rngRange(rng, 360, 480)
-      });
-    }
+    puff(around(-side * 16, 8), [9500, 14e3], [10, 16], [0.8, 1.05]);
+    flock(around(side * 14, 9), [8e3, 10500], [25, 33]);
+    puff(around(side * 40, 8), [14e3, 21e3], [4, 9]);
+    puff(around(-side * 54, 9), [11e3, 16e3], [15, 22], [0.8, 1.05]);
+    if (cov >= 0.3) flock(around(side * 70, 8), [8500, 12e3], [20, 28]);
   } else {
-    const slots = [rngRange(rng, -48, -28), rngRange(rng, -12, 14), rngRange(rng, 26, 52), rngRange(rng, -80, -58)];
-    for (let i = 0; i < slots.length; i++) {
-      const altKm = rngRange(rng, 3.6, 6.2);
-      const rKm = rngRange(rng, 4.6, 7.6);
-      specs.push({
-        t: makeLenticularLobes(rng, altKm),
-        az: slots[i],
-        dist: rngRange(rng, 1e4, 34e3),
-        sx: 1,
-        sy: 1,
-        amp: rngRange(rng, 240, 340),
-        anvil: { y: altKm, r: rKm, half: rngRange(rng, 0.46, 0.72) }
-      });
+    const slots = [[[-46, -30], [12, 19]], [[-10, 12], [20, 28]], [[28, 48], [9, 15]], [[-80, -60], [18, 26]]];
+    for (const [az, el] of slots) {
+      const spec = place(makeLenticularLobes(rng), az, [1e4, 19e3], el, [1, 1], [230, 330]);
+      spec.sy = 1;
+      spec.sheet = [0.38, rngRange(rng, 3.6, 5.6), rngRange(rng, 0.4, 0.58)];
     }
-    specs.push({
-      t: makeCumulusLobes(rng),
-      az: rngRange(rng, 60, 86),
-      dist: rngRange(rng, 34e3, 46e3),
-      sx: rngRange(rng, 1.2, 1.5),
-      sy: 0.72,
-      amp: 400
-    });
+    bank(around(66, 10), [2e4, 3e4], null);
   }
   if (cov > 0.55) {
     const bridgeCount = cov > 0.8 ? 2 : 1;
     for (let b = 0; b < bridgeCount && specs.length < MAX_HEROES; b++) {
-      const bAz = b === 0 ? rngRange(rng, -18, 18) : side * rngRange(rng, 22, 46);
-      specs.push({
-        t: makeBroadBankLobes(rng),
-        az: bAz,
-        dist: rngRange(rng, 14500, 23500),
-        sx: rngRange(rng, 1.55, 2.05),
-        sy: rngRange(rng, 0.92, 1.18),
-        amp: rngRange(rng, 580, 760)
-      });
+      deck(b === 0 ? [-18, 18] : around(side * 34, 12), [10500, 16e3], [9, 18], [1.25, 1.6]);
     }
   }
   const activeSpecs = cov < 0.24 ? specs.slice(0, Math.min(3, specs.length)) : specs;
@@ -3010,12 +3116,13 @@ function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
     const sy = (h.sy ?? 1) * heightGain;
     const sr = (sx + sy) * 0.5 * radiusGain / Math.max(0.5, (breadthGain + heightGain) * 0.5);
     const first = lobeCount;
-    let bound = 0, top = baseM;
+    let floor = h.el === void 0 ? baseM : clamp(h.dist * Math.tan(h.el * DEG), baseM, MAX_FLOOR_M);
+    let bound = 0, top = floor;
     for (const [lat0, alt, depth, r0] of h.t) {
-      const lat = (h.mirror ? -lat0 : lat0) * 1e3 * sx;
+      const lat = lat0 * 1e3 * sx;
       const dep = depth * 1e3 * sx;
       const r = r0 * 1e3 * sr;
-      const y = baseM + (alt - 1.2) * 1e3 * sy;
+      const y = floor + alt * 1e3 * sy;
       const x = right[0] * lat - fwd[0] * dep;
       const z = right[1] * lat - fwd[1] * dep;
       lobes.set([x, y, z, r], lobeCount * 4);
@@ -3024,14 +3131,15 @@ function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
       top = Math.max(top, y + r);
     }
     const push = h.amp * 0.47 + 250;
-    let anvil = [0, 1, 1, 0];
-    if (h.anvil) {
-      const ay = baseM + (h.anvil.y - 1.2) * 1e3 * lerp(1, 1.08, coalesce);
-      const ar = h.anvil.r * 1e3 * lerp(1, 1.22, coalesce);
-      const ah = h.anvil.half * 1e3;
-      anvil = [ay, ar, ah, 1];
-      bound = Math.max(bound, ar);
-      top = Math.max(top, ay + ah);
+    const sheet2 = [0, 1, 1, 0];
+    if (h.sheet) {
+      const [alt, radius, half] = h.sheet;
+      sheet2[0] = floor + alt * 1e3;
+      sheet2[1] = radius * 1e3 * lerp(1, 1.22, coalesce);
+      sheet2[2] = half * 1e3;
+      sheet2[3] = 1;
+      bound = Math.max(bound, sheet2[1]);
+      top = Math.max(top, sheet2[0] + sheet2[2]);
     }
     const maxBound = h.dist / 1.251;
     if (bound + push > maxBound) {
@@ -3041,7 +3149,7 @@ function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
         lobes[i * 4 + 2] *= scale;
         lobes[i * 4 + 3] *= scale;
       }
-      anvil[1] *= scale;
+      sheet2[1] *= scale;
       bound *= scale;
     }
     if (resolvedArch === "mid_sky_towers") {
@@ -3051,12 +3159,14 @@ function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
       }
       const lift = Math.max(0, 2800 - bottom);
       for (let i = first; i < lobeCount; i++) lobes[i * 4 + 1] += lift;
+      floor += lift;
+      sheet2[0] += lift;
       top += lift;
     }
     const cx = fwd[0] * h.dist, cz = fwd[1] * h.dist;
     heroA.set([cx, cz, top + push, bound + push], heroCount * 4);
-    heroB.set([first, h.t.length, h.amp, h.density ?? 1], heroCount * 4);
-    heroC.set(anvil, heroCount * 4);
+    heroB.set([first, h.t.length, h.amp, floor], heroCount * 4);
+    heroC.set(sheet2, heroCount * 4);
     heroAz.push(Math.atan2(cx, -cz));
     if (h.veil && preset.veil > 0 && veil[3] === 0) {
       veil[0] = cx;
@@ -3094,6 +3204,7 @@ function createSkySnapshots(ctx) {
       profile,
       params,
       theta: ctx.theta.slice(),
+      omega: ctx.omega?.slice(),
       sunW: ctx.sunW.slice(),
       evo: ctx.evo,
       timestamp: ctx.timestamp,
@@ -3108,10 +3219,11 @@ function createSkySnapshots(ctx) {
 function snapshotMaker(ctx) {
   const { params, theta, effectiveCloudBase, resolvedArchetype } = ctx;
   return function makeSnap(index, quality, lead) {
-    function phase(i) {
+    function phase(i, ahead2 = 0) {
       const layer = ctx.profile.layers[i];
-      return Math.round(-theta[i] * layer.w / layer.period) / layer.w;
+      return Math.round(-(theta[i] + ahead2) * layer.w / layer.period) / layer.w;
     }
+    const ahead = index < 4 && isForwardWindow(ctx.profile.layers[index]) ? (ctx.omega?.[index] ?? 0) * (lead + WINDOW_LEAD_SEC) : 0;
     const rArch = resolvedArchetype();
     return {
       preset: params.preset,
@@ -3126,8 +3238,9 @@ function snapshotMaker(ctx) {
       base: effectiveCloudBase(),
       quality,
       scroll: mod((ctx.evo + lead) * RISE_SPEED, 8e3),
-      bakedPhase: index < 4 ? phase(index) : 0,
-      shadowPhases: [phase(1), phase(3)],
+      bakedPhase: index < 4 ? phase(index, ahead) : 0,
+      // Turns of the full circle, whatever span the layer atlas covers.
+      shadowPhases: [1, 3].map((i) => phase(i) * ctx.profile.layers[i].period / (2 * Math.PI)),
       timestamp: ctx.timestamp,
       light: ctx.light,
       atmosphere: [params.haze + 2 * params.fogBoost, params.overcast, params.nightFactor],
@@ -3230,10 +3343,11 @@ function createSkyBakeSetup(gl, ctx) {
 }
 
 // src/scenery/sky-draw.ts
-function phaseDelta(display, baked) {
+function phaseDelta(display, baked, turn = 1) {
   const delta = display - baked;
-  return delta - Math.round(delta);
+  return delta - turn * Math.round(delta / turn);
 }
+var TURN = 2 * Math.PI;
 function createSkyDraw(gl, ctx) {
   const shadowRotation = new Float32Array(16);
   function displayTexture(index, previous = false) {
@@ -3273,44 +3387,42 @@ function createSkyDraw(gl, ctx) {
       if (loc[name] != null) g.uniform1i(loc[name], prev + k);
     });
     if (loc.uCloudFade != null) {
-      const fade = (index) => ctx.ready && !ctx.contextDirty ? ctx.res?.units[index]?.fade ?? 1 : 1;
+      const fade = (index) => smoothstep(0, 1, ctx.ready && !ctx.contextDirty ? ctx.res?.units[index]?.fade ?? 1 : 1);
       g.uniform4f(loc.uCloudFade, fade(0), fade(1), fade(3), fade(SHADOW_UNIT));
     }
     ["uCloudLayer0", "uCloudLayer1", "uCloudLayer2", "uCloudLayer3", "uCloudShadowMap"].forEach((name, k) => {
       if (loc[name] != null) g.uniform1i(loc[name], first + k);
     });
     const P = PRESET_DATA[ctx.params.preset] || PRESET_DATA.summer;
-    const pal = ctx.currentPalette();
-    const seasonObj = ctx.resolvedSeason();
-    const snowCov = ctx.effectiveSnowCover();
-    const rainInt = ctx.params.precipType === 1 ? ctx.params.precipIntensity : 0;
+    const env = ctx.shown, pal = env.palette;
+    const rainInt = env.precipType === 1 ? env.precipIntensity : 0;
     const units = ctx.res?.units;
-    const shift = (i, bank) => phaseDelta(ctx.layerShift(i), units?.[i]?.[bank].snapshot?.bakedPhase ?? 0);
+    const shift = (i, bank) => phaseDelta(ctx.layerShift(i), units?.[i]?.[bank].snapshot?.bakedPhase ?? 0, TURN / ctx.profile.layers[i].period);
     if (loc.uLayerShift) g.uniform4f(loc.uLayerShift, shift(0, "B"), shift(1, "B"), 0, shift(3, "B"));
+    if (loc.uLayerPeriod) g.uniform4f(loc.uLayerPeriod, ...ctx.profile.layers.map((layer) => layer.period));
     if (loc.uPreviousShift) g.uniform4f(loc.uPreviousShift, shift(0, "A"), shift(1, "A"), 0, shift(3, "A"));
     if (loc.uEncodedBanks) {
       const encoded = (i) => units?.[i]?.B.halfFloat ? 0 : 1;
       g.uniform4f(loc.uEncodedBanks, encoded(0), encoded(1), ctx.res?.air.view.halfFloat ? 0 : 1, encoded(3));
     }
+    if (loc.uPixelAngle) g.uniform1f(loc.uPixelAngle, 0.9 / Math.max(240, finite(g.drawingBufferHeight, 900)));
     if (loc.uMoonDir != null) g.uniform3fv(loc.uMoonDir, ctx.moonDir);
     if (loc.uMoonColor != null) g.uniform3fv(loc.uMoonColor, ctx.moonColor);
-    if (loc.uSunDir != null) g.uniform3fv(loc.uSunDir, ctx.sunW);
+    if (loc.uSunDir != null) g.uniform3fv(loc.uSunDir, env.sunW);
     if (loc.uWindVec != null) g.uniform4f(loc.uWindVec, ctx.windVec[0], ctx.windVec[1], ctx.effectiveWindSpeed(), ctx.simTime);
     if (loc.uGroundFog != null) g.uniform4f(loc.uGroundFog, pal.hazeColor[0], pal.hazeColor[1], pal.hazeColor[2], pal.fogDensity);
     if (loc.uSkyTint != null) g.uniform4f(loc.uSkyTint, pal.ambientSky[0], pal.ambientSky[1], pal.ambientSky[2], pal.exposure);
-    if (loc.uHaze != null) g.uniform1f(loc.uHaze, ctx.params.haze);
+    if (loc.uHaze != null) g.uniform1f(loc.uHaze, env.haze);
     if (loc.uStyleWeights != null) g.uniform3fv(loc.uStyleWeights, ctx.styleWeights);
     if (loc.uCloudsEnabled != null) g.uniform1f(loc.uCloudsEnabled, ctx.params.cloudsEnabled ? 1 : 0);
     const hasLowClouds = !!(ctx.profile.enabledMask[1] || ctx.profile.enabledMask[2] || ctx.profile.enabledMask[3]);
     if (loc.uCloudDeckEnabled != null) g.uniform1f(loc.uCloudDeckEnabled, hasLowClouds ? 1 : 0);
-    if (loc.uWeatherEnv != null) g.uniform4f(loc.uWeatherEnv, ctx.params.wetness, snowCov, rainInt, ctx.lightning);
-    if (loc.uAtmosphereExt != null) g.uniform4f(loc.uAtmosphereExt, ctx.params.fogBoost, ctx.params.overcast, ctx.params.nightFactor, ctx.params.precipType);
-    if (loc.uSeasonTint != null) g.uniform4f(loc.uSeasonTint, seasonObj.tint[0], seasonObj.tint[1], seasonObj.tint[2], seasonObj.numId);
+    if (loc.uWeatherEnv != null) g.uniform4f(loc.uWeatherEnv, env.wetness, env.snowCover, rainInt, ctx.lightning);
+    if (loc.uAtmosphereExt != null) g.uniform4f(loc.uAtmosphereExt, env.fogBoost, env.overcast, env.nightFactor, env.precipType);
+    if (loc.uSeasonTint != null) g.uniform4f(loc.uSeasonTint, env.tint[0], env.tint[1], env.tint[2], env.seasonNumId);
     if (loc.uCloudMacro != null) {
-      const rArch = ctx.resolvedArchetype();
-      const tr = archetypeTraits(rArch, ctx.params.coverage, ctx.params.weather);
       const sOff = seedOffsetsFor(ctx.params.seed);
-      g.uniform4f(loc.uCloudMacro, ctx.params.coverage, tr.deckBoost, sOff.macroPhase[0], sOff.macroPhase[1]);
+      g.uniform4f(loc.uCloudMacro, env.coverage, env.deckBoost, sOff.macroPhase[0], sOff.macroPhase[1]);
     }
     for (const [name, value] of [
       ["uCloudZenith", pal.zenith],
@@ -3331,8 +3443,9 @@ function createSkyDraw(gl, ctx) {
       for (let k = 0; k < 4; k++) {
         const snap = units?.[SHADOW_UNIT]?.[k < 2 ? "B" : "A"].snapshot;
         const near = k % 2 === 1;
-        const phase = phaseDelta(ctx.layerShift(near ? 3 : 1), snap?.shadowPhases[k % 2] ?? 0);
-        const c = Math.cos(phase * 2 * Math.PI), s = Math.sin(phase * 2 * Math.PI);
+        const layer = near ? 3 : 1;
+        const phase = phaseDelta(ctx.layerShift(layer) * ctx.profile.layers[layer].period / TURN, snap?.shadowPhases[k % 2] ?? 0);
+        const c = Math.cos(phase * TURN), s = Math.sin(phase * TURN);
         const h = snap ? (snap.base + (near ? 520 : 1800)) / (extent * Math.max(0.035, snap.light[1])) : 0;
         const x = (snap?.light[0] ?? 0) * h, z = (snap?.light[2] ?? 0) * h;
         shadowRotation[4 * k] = c;
@@ -3367,10 +3480,11 @@ function createSkyDraw(gl, ctx) {
   }
   function drawPrecipitation(camera, enabled = ctx.params.precipEnabled) {
     if (ctx.precipCount <= 0 || !enabled || !ctx.res || ctx.disposed || gl.isContextLost()) return 0;
-    if (ctx.params.precipType < 0.5 || ctx.params.precipIntensity <= 0.01) return 0;
+    const env = ctx.shown;
+    if (env.precipType < 0.5 || env.precipIntensity <= 0.01) return 0;
     const prog = ctx.res.precip;
     const u = prog.u;
-    const pal = ctx.currentPalette();
+    const pal = env.palette;
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
     gl.depthMask(false);
@@ -3384,7 +3498,7 @@ function createSkyDraw(gl, ctx) {
     if (u.uCamRight) gl.uniform3fv(u.uCamRight, camera.right);
     if (u.uCamUp) gl.uniform3fv(u.uCamUp, camera.up);
     if (u.uWindVec) gl.uniform4f(u.uWindVec, ctx.windVec[0], ctx.windVec[1], ctx.effectiveWindSpeed(), ctx.simTime);
-    if (u.uPrecipParams) gl.uniform4f(u.uPrecipParams, ctx.params.precipType, ctx.params.precipIntensity, ctx.lightning, ctx.params.nightFactor);
+    if (u.uPrecipParams) gl.uniform4f(u.uPrecipParams, env.precipType, env.precipIntensity, ctx.lightning, env.nightFactor);
     if (u.uSkyTintRGB) gl.uniform3fv(u.uSkyTintRGB, pal.ambientSky);
     if (u.uSunColor) gl.uniform3fv(u.uSunColor, pal.sunColor);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, ctx.precipCount);
@@ -3461,16 +3575,17 @@ function createSkyFrameClock() {
     return frameDt;
   } };
 }
-function stageLead(unit, profile, mode, frameDt, burst) {
-  const fade = burst ? BURST_FADE : MORPH_FADE[mode];
+var burstFadeSec = (refine) => refine ? BURST_FADE : TRANSITION_FADE;
+function stageLead(unit, profile, mode, frameDt, burst, refine = false, bakeTiles = unit.totalTiles) {
+  const fade = burst ? burstFadeSec(refine) : MORPH_FADE[mode];
   const rate = profile.ambientTilesPerSec[mode === "slow" ? "slow" : "normal"];
-  const bakeSec = burst ? Math.ceil(unit.totalTiles / profile.burstTiles) * frameDt : unit.totalTiles / rate;
-  const remainingFade = unit.fade < 1 ? (1 - unit.fade) * (burst ? Math.min(unit.fadeDur, BURST_FADE) : unit.fadeDur) : 0;
+  const bakeSec = burst ? Math.ceil(bakeTiles / profile.burstTiles) * frameDt : unit.totalTiles / rate;
+  const remainingFade = unit.fade < 1 ? (1 - unit.fade) * unit.fadeDur : 0;
   return Math.max(bakeSec, remainingFade) + fade / 2;
 }
 function createSkyFade(ctx) {
   let ambientDebt = 0, rr = 0, morphCycleCount = 0;
-  let reducedMotion = false, ambientPaused = false;
+  let reducedMotion = false, ambientPaused = false, sceneCount = 0;
   const morphOrder = () => ROUND_ROBIN.filter((i) => i !== 2 && ctx.profile.enabledMask[i]);
   const modeFade = () => MORPH_FADE[ctx.params.morphTickMode];
   const ambientMotion = () => {
@@ -3498,16 +3613,18 @@ function createSkyFade(ctx) {
     const remaining = unit.stage ? Math.max(0, unit.totalTiles - unit.stage.done) : unit.totalTiles;
     return { kind: "run", unit, cap, batch, debt, count, remaining };
   }
-  function startStage(unit, burst, source = ctx) {
-    if (burst && unit.fade < 1) unit.fadeDur = Math.min(unit.fadeDur, BURST_FADE);
+  const superseded = (snap) => !!snap && !!ctx.supersedes?.(snap);
+  function startStage(unit, burst, source = ctx, bakeTiles) {
     unit.pendingPromote = false;
     unit.pendingBurst = false;
+    unit.pendingRefine = false;
     unit.pendingSnap = null;
-    const lead = stageLead(unit, source.profile, source.params.morphTickMode, source.frameDt, burst);
+    const refine = burst && unit.snap?.quality === "preview" && !superseded(unit.snap);
+    const lead = stageLead(unit, source.profile, source.params.morphTickMode, source.frameDt, burst, refine, bakeTiles);
     const q = QUALITY[source.params.quality] || QUALITY.balanced;
     const snap = source.makeSnap(unit.index, source.params.quality, lead);
     unit.S.snapshot = snap;
-    unit.stage = { snap, q, done: 0, burst, lead };
+    unit.stage = { snap, q, done: 0, burst, refine, lead };
   }
   function promote(unit, snap = reducedMotion) {
     const oldA = unit.A;
@@ -3519,25 +3636,46 @@ function createSkyFade(ctx) {
     unit.fade = snap ? 1 : 0;
     unit.burstFade = !snap && unit.pendingBurst;
     unit.pendingBurst = false;
+    unit.pendingRefine = false;
     unit.pendingPromote = false;
     unit.pendingSnap = null;
   }
   function finishStage(unit, dur) {
-    if (unit.stage.burst && unit.fade < 1) unit.fadeDur = Math.min(unit.fadeDur, BURST_FADE);
     unit.pendingBurst = unit.stage.burst;
+    unit.pendingRefine = unit.stage.refine;
     unit.pendingSnap = unit.stage.snap;
     unit.pendingFadeDur = dur;
     unit.pendingPromote = true;
     unit.stage = null;
-    if (unit.fade >= 1) promote(unit);
+    if (grouped(unit)) promoteGroup(reducedMotion);
+    else if (unit.fade >= 1) promote(unit);
+  }
+  const grouped = (unit) => unit.pendingPromote && unit.pendingBurst && !unit.pendingRefine;
+  function promoteGroup(snap) {
+    if (ctx.units.some((unit) => unit && (unit.stage?.burst && !unit.stage.refine || grouped(unit) && unit.fade < 1))) return;
+    let promoted = false;
+    for (const unit of ctx.units) if (unit && grouped(unit)) {
+      promote(unit, snap);
+      promoted = true;
+    }
+    if (promoted) sceneCount++;
   }
   function scheduleChanges() {
-    for (const unit of ctx.units) {
-      if (!unit) continue;
-      const ref = unit.stage?.snap ?? unit.pendingSnap ?? unit.snap;
-      if (!ref || !ctx.differs(unit, ref)) continue;
-      if (!unit.stage?.burst) startStage(unit, true);
-    }
+    const start = ctx.units.filter((unit) => {
+      const ref = unit && (unit.stage?.snap ?? unit.pendingSnap ?? unit.snap);
+      if (!ref || !ctx.differs(unit, ref)) return false;
+      return !(unit.stage?.burst || unit.pendingBurst) || superseded(ref);
+    });
+    if (!start.length) return;
+    const tiles = ctx.units.reduce((sum, unit) => sum + (!unit ? 0 : start.includes(unit) ? unit.totalTiles : unit.stage?.burst ? unit.totalTiles - unit.stage.done : 0), 0);
+    for (const unit of start) startStage(unit, true, ctx, tiles);
+  }
+  function rebakeAll() {
+    const tiles = ctx.units.reduce((sum, unit) => sum + (unit?.totalTiles ?? 0), 0);
+    for (const unit of ctx.units) if (unit) startStage(unit, true, ctx, tiles);
+  }
+  function isBaking() {
+    return hasChanges() || ctx.units.some((unit) => !!unit && (!!unit.stage?.burst && !unit.stage.refine || grouped(unit)));
   }
   function hasChanges() {
     return ctx.units.some((unit) => {
@@ -3562,7 +3700,7 @@ function createSkyFade(ctx) {
       bursting = true;
       if (budget <= 0) continue;
       budget -= ctx.bakeStage(unit, budget);
-      if (unit.stage.done >= unit.totalTiles) finishStage(unit, BURST_FADE);
+      if (unit.stage.done >= unit.totalTiles) finishStage(unit, burstFadeSec(unit.stage.refine));
     }
     if (bursting) {
       ambientDebt = Math.min(ambientDebt, profile.burstTiles);
@@ -3611,8 +3749,9 @@ function createSkyFade(ctx) {
       const snap = reducedMotion || dt <= 0 && (unit.burstFade || unit.pendingBurst);
       if (unit.fade < 1) unit.fade = snap ? 1 : Math.min(1, unit.fade + dt / unit.fadeDur);
       if (unit.fade >= 1) unit.burstFade = false;
-      if (unit.fade >= 1 && unit.pendingPromote) promote(unit, snap);
+      if (unit.fade >= 1 && unit.pendingPromote && !grouped(unit)) promote(unit, snap);
     }
+    promoteGroup(reducedMotion || dt <= 0);
   }
   function setReducedMotion(enabled) {
     reducedMotion = enabled;
@@ -3620,9 +3759,11 @@ function createSkyFade(ctx) {
       for (const unit of ctx.units) {
         if (!unit) continue;
         unit.fade = 1;
-        if (unit.pendingPromote) promote(unit);
+        unit.burstFade = false;
+        if (unit.pendingPromote && !grouped(unit)) promote(unit);
         if (unit.stage && !unit.stage.burst) unit.stage = null;
       }
+      promoteGroup(true);
     }
   }
   function reset() {
@@ -3642,7 +3783,16 @@ function createSkyFade(ctx) {
     updateFades,
     setReducedMotion,
     isTransitioning,
+    isBaking,
+    rebakeAll,
     reset,
+    get reducedMotion() {
+      return reducedMotion;
+    },
+    /** Completed scene changes; increments when a fully baked group starts its crossfade. */
+    get sceneCount() {
+      return sceneCount;
+    },
     get morphCycleCount() {
       return morphCycleCount;
     },
@@ -3662,7 +3812,6 @@ function createSkyBase(gl, options = {}, tasks = {}) {
   return assembleSkyBase(gl, options, profile, runInitSync(buildSkyResources(gl, profile, tasks, options.display), tasks));
 }
 function assembleSkyBase(gl, options, profile, initialResources) {
-  let pendingPreviews = [];
   let pendingTier = null;
   let res = initialResources;
   let contextDirty = false;
@@ -3725,13 +3874,11 @@ function assembleSkyBase(gl, options, profile, initialResources) {
       sunW = computeSunDirection(params.sunElevationDeg, params.sunAzimuthDeg);
       params.nightFactor = TOD_MODES[params.tod].nightFactor;
     }
-    palette2 = null;
+    palette4 = null;
     updateWind();
   }
-  let presetChanged = true;
-  let compositionDirty = true;
   let sunW = computeSunDirection(params.sunElevationDeg, params.sunAzimuthDeg);
-  let palette2 = null;
+  let palette4 = null;
   const styleWeights = [1, 0, 0];
   let targetStyleWeights = [1, 0, 0];
   const theta = [0, 0, 0, 0];
@@ -3776,8 +3923,8 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     contextDirty = false;
     cold = true;
     ready = false;
-    pendingPreviews = [];
     fades.reset();
+    ease.reset();
   }
   const num = (v) => v === null || v === void 0 || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null;
   function updateWind() {
@@ -3791,8 +3938,8 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     }
   }
   function effectiveSnowCover() {
-    const S = resolvedSeason();
-    return clamp(Math.max(params.snowCover, S.baseSnow) + (params.season === "winter" && params.weather === "snow" ? 0.12 : 0), 0, 1);
+    const S2 = resolvedSeason();
+    return clamp(Math.max(params.snowCover, S2.baseSnow) + (params.season === "winter" && params.weather === "snow" ? 0.12 : 0), 0, 1);
   }
   function resolvedArchetype() {
     return resolveArchetype(params.seed, params.archetype, params.weather);
@@ -3800,10 +3947,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   function setSeed(nextSeed) {
     const s = normalizeSeed(nextSeed);
     userSeed = s;
-    if (s !== params.seed) {
-      params.seed = s;
-      compositionDirty = true;
-    }
+    params.seed = s;
     return params.seed;
   }
   function randomizeSeed() {
@@ -3818,16 +3962,12 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     }
     params.seed = next;
     userSeed = next;
-    compositionDirty = true;
     return params.seed;
   }
   function applyWeatherState(payload) {
-    const previousPreset = params.preset, previousWeather = params.weather, previousCoverage = params.coverage;
-    const previousSeed = params.seed, previousArchetype = resolvedArchetype();
-    const wasCompositionDirty = compositionDirty, wasPresetChanged = presetChanged;
     const { quality, morphTickMode, cloudsEnabled, precipEnabled, refAltitudeM } = params;
     Object.assign(params, defaults, { seed: userSeed, quality, morphTickMode, cloudsEnabled, precipEnabled, refAltitudeM });
-    palette2 = null;
+    palette4 = null;
     lightning = 0;
     lightningAge = 99;
     todOverride = payload?.tod !== void 0;
@@ -3904,10 +4044,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     if (src.precipType !== void 0) params.precipType = src.precipType;
     setParams(patch);
     setRuntimeBlend(runtimeFrame);
-    const compositionChanged = params.seed !== previousSeed || resolvedArchetype() !== previousArchetype;
-    compositionDirty = wasCompositionDirty || compositionChanged;
-    presetChanged = wasPresetChanged || compositionChanged || params.preset !== previousPreset || params.weather !== previousWeather && Math.abs(params.coverage - previousCoverage) > 0.15;
-    return getEnvironmentState();
+    return targetEnvironment();
   }
   function setParams(partial) {
     if (!partial || typeof partial !== "object") return;
@@ -3955,7 +4092,6 @@ function assembleSkyBase(gl, options, profile, initialResources) {
           params.precipType = 0;
           params.precipIntensity = 0;
         }
-        presetChanged = true;
       }
     }
     if (typeof p.style === "string") {
@@ -3971,18 +4107,11 @@ function assembleSkyBase(gl, options, profile, initialResources) {
       }
     }
     if (p.seed !== void 0 && p.seed !== null && p.seed !== "") {
-      const nextSeed = normalizeSeed(p.seed);
-      if (nextSeed !== params.seed) {
-        params.seed = nextSeed;
-        compositionDirty = true;
-      }
+      params.seed = normalizeSeed(p.seed);
     }
     if (typeof p.archetype === "string") {
       const aid = p.archetype.trim().toLowerCase();
-      if (SKY_ARCHETYPES[aid] && aid !== params.archetype) {
-        params.archetype = aid;
-        compositionDirty = true;
-      }
+      if (SKY_ARCHETYPES[aid]) params.archetype = aid;
     }
     const el = num(p.sunElevationDeg);
     const az = num(p.sunAzimuthDeg);
@@ -4016,15 +4145,15 @@ function assembleSkyBase(gl, options, profile, initialResources) {
       params.precipEnabled = p.precipEnabled;
     }
     sunW = computeSunDirection(params.sunElevationDeg, params.sunAzimuthDeg);
-    palette2 = null;
+    palette4 = null;
     updateWind();
   }
   function currentPalette() {
     if (runtimeFrame && !todOverride) return runtimeFrame.palette;
-    if (!palette2) {
+    if (!palette4) {
       const todBase = TOD_MODES[params.tod]?.basePreset;
       const baseKey = todBase && PRESET_DATA[todBase] ? todBase : params.preset;
-      palette2 = gradePalette(PRESET_DATA[baseKey] || PRESET_DATA.summer, params.sunElevationDeg, {
+      palette4 = gradePalette(PRESET_DATA[baseKey] || PRESET_DATA.summer, params.sunElevationDeg, {
         weather: params.weather,
         season: params.season,
         tod: params.tod,
@@ -4033,7 +4162,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
         nightFactor: params.nightFactor
       });
     }
-    return palette2;
+    return palette4;
   }
   setParams({ ...options, instantStyle: true });
   if (options.weather || options.season || options.tod || options.wmoCode !== void 0) {
@@ -4056,7 +4185,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
       styleWeights[2] /= sum;
     }
     for (let i = 0; i < LAYER_COUNT; i++) {
-      theta[i] = mod(theta[i] + omega[i] * dt, profile.layers[i].period);
+      theta[i] = mod(theta[i] + omega[i] * dt, 2 * Math.PI);
     }
     evo = mod(evo + dt * (runtimeFrame?.evolutionRateScale ?? 1), 8e3 / RISE_SPEED);
     if (params.weather === "thunderstorm") {
@@ -4078,10 +4207,11 @@ function assembleSkyBase(gl, options, profile, initialResources) {
       lightning = 0;
     }
   }
-  const layerShift = (i) => mod(-theta[i] / profile.layers[i].period, 1);
+  const layerShift = (i) => mod(-theta[i], 2 * Math.PI) / profile.layers[i].period;
   const { compFor, makeSnap, capture } = createSkySnapshots({
     params,
     theta,
+    omega,
     get timestamp() {
       return simTime;
     },
@@ -4126,6 +4256,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     params,
     makeSnap,
     differs,
+    supersedes,
     bakeStage
   };
   function warmPreview(unit, source = liveFrame, setup = setupUnit) {
@@ -4142,29 +4273,55 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     activeBakeLayer = unit.index;
   }
   function previewAll() {
-    pendingPreviews = res.units.flatMap((unit) => unit ? [unit.index] : []);
-    if (cold || !profile.amortizePreview) {
-      for (const index of pendingPreviews) previewUnit(res.units[index]);
-      pendingPreviews = [];
-    } else if (pendingPreviews.length) {
-      previewUnit(res.units[pendingPreviews.shift()]);
-    }
+    for (const unit of res.units) if (unit) previewUnit(unit);
     markPreviewReady();
   }
   function markPreviewReady() {
     ready = true;
     cold = false;
-    presetChanged = false;
-    compositionDirty = false;
+  }
+  function outran(i, snap) {
+    const layer = profile.layers[i];
+    if (!layer || !isForwardWindow(layer)) return false;
+    const period = layer.period;
+    const behind = -phaseDelta(layerShift(i), snap.bakedPhase, 2 * Math.PI / period) * period * Math.sign(omega[i]);
+    return behind > WINDOW_DRIFT_RAD;
   }
   function differs(unit, snap) {
+    if (outran(unit.index, snap)) return true;
     if (snap.preset !== params.preset || snap.quality !== params.quality || snap.weather !== params.weather) return true;
     if (snap.seed !== params.seed || snap.resolvedArchetype !== resolvedArchetype()) return true;
     if (Math.abs(snap.coverage - params.coverage) > 0.02) return true;
-    if (Math.abs(snap.base - effectiveCloudBase()) > 25) return true;
+    if (Math.abs(snap.base - effectiveCloudBase()) > 45) return true;
     return angleBetween(snap.sunW, sunW) > SUN_REBAKE_RAD || snap.refAltitude !== params.refAltitudeM || Math.abs(snap.atmosphere[2] - params.nightFactor) > 0.03 || Math.abs(snap.atmosphere[1] - params.overcast) > 0.02 || Math.abs(snap.atmosphere[0] - (params.haze + 2 * params.fogBoost)) > 0.02;
   }
+  function supersedes(snap) {
+    return snap.preset !== params.preset || snap.weather !== params.weather || snap.seed !== params.seed || snap.resolvedArchetype !== resolvedArchetype() || Math.abs(snap.coverage - params.coverage) > 0.05 || Math.abs(snap.base - effectiveCloudBase()) > 90 || angleBetween(snap.sunW, sunW) > 1.5 * SUN_REBAKE_RAD || Math.abs(snap.atmosphere[2] - params.nightFactor) > 0.06 || Math.abs(snap.atmosphere[1] - params.overcast) > 0.04 || Math.abs(snap.atmosphere[0] - (params.haze + 2 * params.fogBoost)) > 0.06;
+  }
   const fades = createSkyFade(liveFrame);
+  const ease = createSkyDisplayEase(TRANSITION_FADE);
+  function targetDisplay() {
+    const season = resolvedSeason();
+    return {
+      sunW: sunW.slice(),
+      palette: currentPalette(),
+      tint: season.tint,
+      seasonNumId: season.numId,
+      haze: params.haze,
+      overcast: params.overcast,
+      fogBoost: params.fogBoost,
+      nightFactor: params.nightFactor,
+      wetness: params.wetness,
+      snowCover: effectiveSnowCover(),
+      precipType: params.precipType,
+      precipIntensity: params.precipIntensity,
+      coverage: params.coverage,
+      deckBoost: archetypeTraits(resolvedArchetype(), params.coverage, params.weather).deckBoost,
+      visibilityKm: params.visibilityKm,
+      starAmt: runtimeFrame && !todOverride ? runtimeFrame.starAmt : params.nightFactor
+    };
+  }
+  const shownDisplay = () => ease.shown ?? targetDisplay();
   function checkBank(bank) {
     if (disposed || contextDirty || bank !== res && bank !== pendingTier || gl.isContextLost()) {
       throw new InitCancelled();
@@ -4195,8 +4352,9 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     return { pixels: pixels2, lastLayer, ms };
   }
   function finishPreview(stats) {
-    pendingPreviews = [];
     fades.reset();
+    ease.reset();
+    ease.step(targetDisplay(), 0, false, fades.sceneCount, true);
     markPreviewReady();
     activeBakeLayer = stats.lastLayer;
     bakePxThisFrame = stats.pixels;
@@ -4229,16 +4387,26 @@ function assembleSkyBase(gl, options, profile, initialResources) {
         yield "sky tier targets " + unit.index;
       }
       bank.profile = allocatedProfile(next, bank);
-      const stats = yield* previewBank(bank);
+      checkBank(live);
+      const first = cold;
+      if (first) finishPreview(yield* previewBank(bank));
+      else withSkyBake(gl, bank, () => carryBank(live, bank), { readFb: true });
       res = bank;
       profile = bank.profile;
       pendingTier = null;
       updateWind();
-      advanceClocks(frameClock.frameDelta(0, Number.NaN));
-      finishPreview(stats);
+      if (!first) fades.rebakeAll();
       deleteUnitTargets(gl, live.targets);
     } finally {
       if (pendingTier === bank) discardTier();
+    }
+  }
+  function carryBank(live, bank) {
+    for (const unit of live.units) {
+      const next = unit && bank.units[unit.index];
+      if (!next || carryUnit(gl, unit, next)) continue;
+      const setup = createSkyBakeSetup(gl, { res: bank, compFor });
+      warmPreview(next, { ...capture(bank.profile), frameDt: frameClock.frameDt }, setup.setupUnit);
     }
   }
   function setTier(tier) {
@@ -4251,7 +4419,10 @@ function assembleSkyBase(gl, options, profile, initialResources) {
       const retired = res.targets;
       try {
         gl.activeTexture(gl.TEXTURE0);
-        reallocateUnitTargets(gl, res, next);
+        const live = res;
+        reallocateUnitTargets(gl, res, next, (bank) => {
+          if (!cold) carryBank(live, bank);
+        });
         dropDeletedTextureBindings(saved, new Set(retired.map((t) => t.tex)));
         for (const target of retired) {
           if (saved.drawFb === target.fbo) saved.drawFb = null;
@@ -4262,12 +4433,9 @@ function assembleSkyBase(gl, options, profile, initialResources) {
       }
     }
     profile = next;
-    cold = true;
-    ready = false;
-    pendingPreviews = [];
-    fades.reset();
     updateWind();
-    stepBake(0, Number.NaN);
+    if (cold) stepBake(0, Number.NaN);
+    else fades.rebakeAll();
   }
   function recordStats() {
     pxSum -= pxHistory[pxHead];
@@ -4300,51 +4468,41 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     }
     const dt = frameClock.frameDelta(dtSec, nowSec);
     advanceClocks(dt);
-    const previewing = cold || presetChanged || compositionDirty || pendingPreviews.length > 0;
+    const previewing = cold;
     if (!previewing) {
       fades.updateFades(dt);
       fades.scheduleChanges();
     }
-    const atmosphereDirty = !matchesAtmosphere(res.air.view, sunW[1], params.haze + 2 * params.fogBoost, params.overcast, params.nightFactor);
+    ease.step(
+      targetDisplay(),
+      dt,
+      !previewing && fades.isBaking(),
+      fades.sceneCount,
+      previewing || fades.reducedMotion || !res.units.some(Boolean)
+    );
+    const lit = ease.lut, litHaze = lit.haze + 2 * lit.fogBoost;
+    const atmosphereDirty = !matchesAtmosphere(res.air.view, lit.sunW[1], litHaze, lit.overcast, lit.nightFactor);
     const burstWork = !previewing && fades.hasBurstWork();
     const ambientWork = !previewing && fades.hasAmbientWork(dt);
     const hasWork = previewing || atmosphereDirty || burstWork || ambientWork;
     if (hasWork) {
-      const readFb = previewing && previewNeedsReadFb();
+      const readFb = previewing && res.units.some((unit) => !!unit && warmUpUpscales(unit));
       withSkyBake(gl, res, () => {
         if (atmosphereDirty) {
-          updateAtmosphere(gl, res, makeSnap(0, params.quality, 0), false);
+          updateAtmosphere(gl, res, {
+            ...makeSnap(0, params.quality, 0),
+            sunW: lit.sunW,
+            atmosphere: [litHaze, lit.overcast, lit.nightFactor]
+          }, false);
         }
-        if (cold || presetChanged || compositionDirty) {
-          previewAll();
-        } else if (pendingPreviews.length) {
-          previewUnit(res.units[pendingPreviews.shift()]);
-        } else if (!previewing) {
-          fades.runBakes(dt);
-        }
+        if (previewing) previewAll();
+        else fades.runBakes(dt);
       }, { readFb });
     } else if (!previewing) {
       fades.runBakes(dt);
     }
     recordStats();
     bakeMs = nowMs() - started;
-  }
-  function previewNeedsReadFb() {
-    if (!res) return false;
-    let indices = [];
-    if (cold || presetChanged || compositionDirty) {
-      indices = res.units.flatMap((unit) => unit ? [unit.index] : []);
-      if (cold || !profile.amortizePreview) {
-      } else if (indices.length) {
-        indices = [indices[0]];
-      }
-    } else if (pendingPreviews.length) {
-      indices = [pendingPreviews[0]];
-    }
-    return indices.some((index) => {
-      const unit = res.units[index];
-      return !!unit && warmUpUpscales(unit);
-    });
   }
   const { displayTexture, bindSamplers, drawSkyBackdrop, drawPrecipitation, drawLayerMapsDebug } = createSkyDraw(gl, {
     get res() {
@@ -4354,10 +4512,13 @@ function assembleSkyBase(gl, options, profile, initialResources) {
       return profile;
     },
     get moonDir() {
-      return moonLighting().moonDir;
+      return moonLighting(shownDisplay()).moonDir;
     },
     get moonColor() {
-      return moonLighting().moonColor;
+      return moonLighting(shownDisplay()).moonColor;
+    },
+    get shown() {
+      return shownDisplay();
     },
     precipCount: profile.precipCount,
     get disposed() {
@@ -4368,9 +4529,6 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     },
     get styleWeights() {
       return styleWeights;
-    },
-    get sunW() {
-      return sunW;
     },
     get simTime() {
       return simTime;
@@ -4383,12 +4541,6 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     },
     get locCache() {
       return locCache;
-    },
-    get currentPalette() {
-      return currentPalette;
-    },
-    get effectiveSnowCover() {
-      return effectiveSnowCover;
     },
     get resolvedArchetype() {
       return resolvedArchetype;
@@ -4403,7 +4555,6 @@ function assembleSkyBase(gl, options, profile, initialResources) {
       return layerShift;
     },
     getDebugInfo,
-    resolvedSeason,
     effectiveWindSpeed
   });
   function getSunDirection() {
@@ -4423,16 +4574,51 @@ function assembleSkyBase(gl, options, profile, initialResources) {
       fogDensity: pal.fogDensity
     };
   }
-  function moonLighting() {
-    return computeMoonLighting(sunW, currentPalette().sunColor, params.nightFactor, params.overcast, params.fogBoost);
-  }
-  function getEnvironmentFrame() {
-    return getEnvironmentState();
-  }
-  function isTransitioning() {
-    return !disposed && (cold || presetChanged || compositionDirty || pendingPreviews.length > 0 || fades.isTransitioning() || styleWeights.some((weight, i) => Math.abs(weight - targetStyleWeights[i]) > 1e-4));
+  function moonLighting(d) {
+    return computeMoonLighting(
+      d?.sunW ?? sunW,
+      (d?.palette ?? currentPalette()).sunColor,
+      d?.nightFactor ?? params.nightFactor,
+      d?.overcast ?? params.overcast,
+      d?.fogBoost ?? params.fogBoost
+    );
   }
   function getEnvironmentState() {
+    const state = targetEnvironment();
+    if (!ease.active) return state;
+    const d = ease.shown, pal = d.palette;
+    return {
+      ...state,
+      ...moonLighting(d),
+      sunDir: d.sunW.slice(),
+      sunColor: pal.sunColor.slice(),
+      mid: pal.mid.slice(),
+      sunGlow: pal.sunGlow.slice(),
+      starAmt: d.starAmt,
+      ambientColor: pal.ambientSky.slice(),
+      fogColor: pal.hazeColor.slice(),
+      fogDensity: pal.fogDensity,
+      zenith: pal.zenith.slice(),
+      horizon: pal.horizon.slice(),
+      haze: d.haze,
+      exposure: pal.exposure,
+      coverage: d.coverage,
+      wetness: d.wetness,
+      snowCover: d.snowCover,
+      rainIntensity: d.precipType === 1 ? d.precipIntensity : 0,
+      precipType: d.precipType,
+      precipIntensity: d.precipIntensity,
+      overcast: d.overcast,
+      fogBoost: d.fogBoost,
+      nightFactor: d.nightFactor,
+      visibilityKm: d.visibilityKm,
+      seasonTint: d.tint.slice()
+    };
+  }
+  function isTransitioning() {
+    return !disposed && (cold || fades.isTransitioning() || ease.active || styleWeights.some((weight, i) => Math.abs(weight - targetStyleWeights[i]) > 1e-4));
+  }
+  function targetEnvironment() {
     const pal = currentPalette();
     const seasonObj = resolvedSeason();
     return {
@@ -4484,7 +4670,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   }
   function getDebugInfo() {
     const unit = res ? res.units[activeBakeLayer >= 0 ? activeBakeLayer : fades.currentMorphUnit] : null;
-    const warming = cold || presetChanged || compositionDirty || !!res && res.units.some((u) => u?.stage?.burst);
+    const warming = cold || !!res && res.units.some((u) => u?.stage?.burst);
     return {
       layerTextures: [0, 1, 2, 3].map((i) => displayTexture(i)),
       shadowTexture: displayTexture(SHADOW_UNIT),
@@ -4544,7 +4730,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     drawPrecipitation,
     drawLayerMapsDebug,
     getEnvironmentState,
-    getEnvironmentFrame,
+    getEnvironmentFrame: getEnvironmentState,
     getProfile: () => res?.profile ?? profile,
     isTransitioning,
     getSunDirection,
@@ -4771,6 +4957,8 @@ function createStageSky(gl) {
     },
     getProfileKey: () => profileKey,
     getPrecipCount: () => sky2?.getProfile().precipCount ?? 0,
+    /** Bounded work only: a requested sky is baking or crossfading. */
+    isTransitioning: () => !!sky2 && sky2.isTransitioning(),
     needsActiveCadence: () => !!sky2 && (sky2.isTransitioning() || profileKey === "ground" && precipitationActive(sky2.getEnvironmentFrame())),
     dispose() {
       sky2?.dispose();
@@ -4909,8 +5097,10 @@ void main() {
     vec2(-1,-1), vec2(1,1), vec2(-1,1));
   vec2 q = corners[gl_VertexID];
   float seed = float(gl_InstanceID) + 1.0;
-  float a = hash21(vec2(seed, 3.7)), b = hash21(vec2(seed, 9.1));
-  float z = 1.5 + 40.0 * hash21(vec2(seed, 5.2));
+  // additive recurrence: the shared cell hash repeats every 50 integer seeds
+  vec3 r3 = fract(seed * vec3(0.8191725, 0.6710436, 0.5497005));
+  float a = r3.x, b = r3.y;
+  float z = 1.5 + 40.0 * r3.z;
   bool snow = uPrecip.x > 1.5;
   float speed = snow ? 1.6 : 19.0;
   float fall = uTime * speed;
@@ -5053,118 +5243,120 @@ function buildFlowerMesh() {
   }
   return { verts: new Float32Array(verts), idx: new Uint16Array(idx), triCount: petals * 2 };
 }
-function buildBoxMesh() {
-  var faces = [
-    // -Z camera-facing front
-    { n: [0, 0, -1], p: [[-0.5, 0, -0.5], [0.5, 0, -0.5], [0.5, 1, -0.5], [-0.5, 1, -0.5]] },
-    // +Z back
-    { n: [0, 0, 1], p: [[0.5, 0, 0.5], [-0.5, 0, 0.5], [-0.5, 1, 0.5], [0.5, 1, 0.5]] },
-    // -X left face (visible on right-side blocks x > 0)
-    { n: [-1, 0, 0], p: [[-0.5, 0, 0.5], [-0.5, 0, -0.5], [-0.5, 1, -0.5], [-0.5, 1, 0.5]] },
-    // +X right face (visible on left-side blocks x < 0)
-    { n: [1, 0, 0], p: [[0.5, 0, -0.5], [0.5, 0, 0.5], [0.5, 1, 0.5], [0.5, 1, -0.5]] },
-    // +Y roof
-    { n: [0, 1, 0], p: [[-0.5, 1, -0.5], [0.5, 1, -0.5], [0.5, 1, 0.5], [-0.5, 1, 0.5]] }
-  ];
-  var data = [];
-  var idx = [];
-  for (var i = 0; i < faces.length; i++) {
-    var f = faces[i], b = i * 4;
-    for (var k = 0; k < 4; k++) {
-      data.push(...f.p[k], ...f.n);
+var MEADOW_CAMERA = { eye: 0.82, climb: 1.3, tilt: 0.09, pitch: 0.07, far: 400 };
+var MEADOW_VALLEY = { drop: 12, rise: 7e-4 };
+var MEADOW_LANE = { x: -29, z: 85, bend: 0.0936, twist: -1248e-6 };
+var MEADOW_FOLDS = [
+  [37, 0.34, 0.05, 0.4],
+  [43, -0.22, 0.06, 2.3],
+  [51, 0.3, 0.05, 4.4],
+  [60, -0.16, 0.045, 1.2],
+  [92, 0.42, 0.06, 3.3],
+  [118, 0.3, 0.05, 5.2],
+  [143, -0.2, 0.045, 0.9]
+];
+function foldAt(j, th) {
+  var k = MEADOW_FOLDS[j];
+  return k[0] * (1 + k[1] * th + k[2] * Math.sin(4.2 * th + k[3]));
+}
+function laneAt(z) {
+  var d = z - MEADOW_LANE.z;
+  return MEADOW_LANE.x + d * d * (MEADOW_LANE.bend + MEADOW_LANE.twist * d);
+}
+function buildCypressMesh() {
+  var rings = [0, 0.09, 0.21, 0.34, 0.47, 0.6, 0.73, 0.86];
+  var sides = 6, verts = [], idx = [];
+  for (var r = 0; r < rings.length; r++) {
+    for (var s = 0; s < sides; s++) {
+      var a = (s + 0.5 * (r % 2)) / sides * Math.PI * 2;
+      verts.push(Math.cos(a), rings[r], Math.sin(a));
     }
-    idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
   }
-  return { data: new Float32Array(data), idx: new Uint16Array(idx), triCount: 10 };
-}
-function buildTrunkMesh() {
-  var segs = 6;
-  var data = [];
-  var idx = [];
-  for (var i = 0; i < segs; i++) {
-    var a0 = i / segs * Math.PI * 2;
-    var a1 = (i + 1) / segs * Math.PI * 2;
-    var c0 = Math.cos(a0), s0 = Math.sin(a0);
-    var c1 = Math.cos(a1), s1 = Math.sin(a1);
-    var b = i * 4;
-    data.push(c0 * 1, 0, s0 * 1, c0, 0.1, s0);
-    data.push(c1 * 1, 0, s1 * 1, c1, 0.1, s1);
-    data.push(c1 * 0.28, 1, s1 * 0.28, c1, 0.1, s1);
-    data.push(c0 * 0.28, 1, s0 * 0.28, c0, 0.1, s0);
-    idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  var tip = verts.length / 3;
+  verts.push(0, 1, 0);
+  for (var b = 0; b < rings.length; b++) {
+    for (var k = 0; k < sides; k++) {
+      var p = b * sides + k, q = b * sides + (k + 1) % sides;
+      if (b === rings.length - 1) idx.push(p, q, tip);
+      else idx.push(p, q, p + sides, q, q + sides, p + sides);
+    }
   }
-  return { data: new Float32Array(data), idx: new Uint16Array(idx), triCount: segs * 2 };
-}
-function buildPineBoughMesh() {
-  var fronds = 9;
-  var data = [];
-  var idx = [];
-  for (var i = 0; i < fronds; i++) {
-    var ang = i / fronds * Math.PI * 2;
-    var ca = Math.cos(ang), sa = Math.sin(ang);
-    var rx = -sa, rz = ca;
-    var droop = i % 2 === 0 ? -0.22 : -0.1;
-    var rOut = i % 2 === 0 ? 1.05 : 0.88;
-    var halfW = 0.42;
-    var b = i * 4;
-    var p0 = [0, 1, 0];
-    var p1 = [ca * 0.36 + rx * halfW, 0.24, sa * 0.36 + rz * halfW];
-    var p2 = [ca * 0.36 - rx * halfW, 0.24, sa * 0.36 - rz * halfW];
-    var p3 = [ca * rOut, droop, sa * rOut];
-    var nL = [ca * 0.45 + rx * 0.55, 0.68, sa * 0.45 + rz * 0.55];
-    var nR = [ca * 0.45 - rx * 0.55, 0.68, sa * 0.45 - rz * 0.55];
-    var nT = [ca * 0.65, 0.76, sa * 0.65];
-    data.push(p0[0], p0[1], p0[2], nT[0], nT[1], nT[2], 0.05);
-    data.push(p1[0], p1[1], p1[2], nL[0], nL[1], nL[2], 0.55);
-    data.push(p2[0], p2[1], p2[2], nR[0], nR[1], nR[2], 0.55);
-    data.push(p3[0], p3[1], p3[2], nT[0], nT[1], nT[2], 1);
-    idx.push(b, b + 1, b + 3, b, b + 3, b + 2);
-  }
-  return { data: new Float32Array(data), idx: new Uint16Array(idx), triCount: fronds * 2 };
+  return { verts: new Float32Array(verts), idx: new Uint16Array(idx), triCount: idx.length / 3 };
 }
 function generateMeadowInstances() {
   var rnd = mulberry322(2611301);
-  var GRASS_N = 7600;
+  var GRASS_N = 5760;
   var gPos = new Float32Array(GRASS_N * 4);
   var gVar = new Float32Array(GRASS_N * 4);
   for (var i = 0; i < GRASS_N; i++) {
     var u = (i + rnd()) / GRASS_N;
-    var z = 0.75 + 25.5 * Math.pow(u, 1.5);
+    var z = 0.75 + 13.25 * Math.pow(u, 1.5);
     var spread = z * 0.82 + 0.9;
-    var x = 14 + (rnd() * 2 - 1) * spread;
-    var h = 0.26 + 0.36 * Math.pow(rnd(), 0.75);
-    var w = 0.025 + 0.022 * rnd();
-    gPos[i * 4 + 0] = x;
+    gPos[i * 4 + 0] = (rnd() * 2 - 1) * spread;
     gPos[i * 4 + 1] = z;
-    gPos[i * 4 + 2] = h;
-    gPos[i * 4 + 3] = w;
+    gPos[i * 4 + 2] = 0.15 + 0.26 * Math.pow(rnd(), 0.75);
+    gPos[i * 4 + 3] = 0.012 + 0.012 * rnd();
     gVar[i * 4 + 0] = rnd() * Math.PI * 2;
     gVar[i * 4 + 1] = 0.08 + 0.32 * rnd();
     gVar[i * 4 + 2] = rnd();
     gVar[i * 4 + 3] = rnd();
   }
-  var FLOWER_N = 240;
+  var FLOWER_N = 200;
   var fPos = new Float32Array(FLOWER_N * 4);
   var fVar = new Float32Array(FLOWER_N * 4);
   for (var j = 0; j < FLOWER_N; j++) {
-    var zf = 1.4 + 15 * Math.pow(rnd(), 1.35);
-    var xf = 14 + (rnd() * 2 - 1) * (zf * 0.72 + 0.5);
-    fPos[j * 4 + 0] = xf;
+    var zf = 1.5 + 8 * Math.pow(rnd(), 1.2);
+    fPos[j * 4 + 0] = (rnd() * 2 - 1) * (zf * 0.72 + 0.5);
     fPos[j * 4 + 1] = zf;
-    fPos[j * 4 + 2] = 0.24 + 0.22 * rnd();
-    fPos[j * 4 + 3] = 0.022 + 0.016 * rnd();
+    fPos[j * 4 + 2] = 0.2 + 0.18 * rnd();
+    fPos[j * 4 + 3] = 0.013 + 0.01 * rnd();
     fVar[j * 4 + 0] = rnd() * Math.PI * 2;
     fVar[j * 4 + 1] = rnd();
     fVar[j * 4 + 2] = rnd();
-    fVar[j * 4 + 3] = 0;
+  }
+  var pos = [], vari = [];
+  function tree(x, z2, h3, r, shrub) {
+    pos.push(x, z2, h3, r);
+    vari.push(rnd(), (rnd() - 0.5) * 0.05, shrub, 0);
+  }
+  var walked = 0, next = 0.8, grove = 3;
+  for (var lz = 58; lz < 154; lz += 0.1) {
+    var x0 = laneAt(lz), x1 = laneAt(lz + 0.1), dx = x1 - x0, len = Math.hypot(dx, 0.1);
+    walked += len;
+    if (walked < next) continue;
+    var nx = -0.1 / len, nz = dx / len;
+    var turn = lz > 72 && lz < 102, off = 2.9 + 0.8 * rnd();
+    var h = 4.4 + 5 * rnd();
+    tree(x0 + nx * off, lz + nz * off, h, 0.6 + 0.045 * h * (0.6 + 0.8 * rnd()), 0);
+    if (turn || rnd() < 0.35) {
+      var h2 = 4 + 4.6 * rnd(), off2 = 2.9 + 0.8 * rnd();
+      tree(x0 - nx * off2, lz - nz * off2, h2, 0.58 + 0.045 * h2 * (0.6 + 0.8 * rnd()), 0);
+    }
+    for (var u = 0; u < 2; u++) {
+      var side = off + 0.5 + 1.3 * rnd(), jog = (rnd() - 0.5) * 2.6;
+      tree(x0 + nx * side - nz * jog, lz + nz * side + nx * jog, 0.9 + 1.5 * rnd(), 0.6 + 0.6 * rnd(), 1);
+    }
+    grove--;
+    next = walked + (grove > 0 ? 2.1 + 1.2 * rnd() : 5 + 2.2 * rnd());
+    if (grove <= 0) grove = 2 + Math.floor(3 * rnd());
+  }
+  var hedges = [[1, -0.62, -0.1, 46], [2, 0.08, 0.62, 50], [3, -0.6, -0.28, 18]];
+  for (var m = 0; m < hedges.length; m++) {
+    var hedge = hedges[m], n = hedge[3], swell = rnd() * 6;
+    for (var e = 0; e < n; e++) {
+      var t = (e + 1.6 * rnd() - 0.3) / n, th = hedge[1] + (hedge[2] - hedge[1]) * t;
+      var front = e % 3 === 0, body = (0.3 + 0.7 * Math.sin(Math.PI * Math.min(1, Math.max(0, t)))) * (0.62 + 0.38 * Math.sin(17 * t + swell)) * (0.45 + 0.55 * rnd());
+      var sz = foldAt(hedge[0], th) * (front ? 1.004 : 1.018 + 0.03 * rnd());
+      tree(th * sz, sz, (front ? 0.7 : 1) + (front ? 0.8 : 2.4) * body, 0.55 + 0.8 * body + 0.3 * rnd(), 1);
+    }
   }
   var MOTE_N = 90;
   var mPos = new Float32Array(MOTE_N * 4);
   var mVar = new Float32Array(MOTE_N * 4);
   for (var k = 0; k < MOTE_N; k++) {
     var zm = 1.8 + 14 * rnd();
-    mPos[k * 4 + 0] = 14 + (rnd() * 2 - 1) * (zm * 0.65);
-    mPos[k * 4 + 1] = 0.3 + 2.4 * rnd();
+    mPos[k * 4 + 0] = (rnd() * 2 - 1) * (zm * 0.65);
+    mPos[k * 4 + 1] = -0.3 + 2.4 * rnd() - 0.12 * zm;
     mPos[k * 4 + 2] = zm;
     mPos[k * 4 + 3] = 0.024 + 0.028 * rnd();
     mVar[k * 4 + 0] = rnd();
@@ -5172,181 +5364,27 @@ function generateMeadowInstances() {
     mVar[k * 4 + 2] = 0.25 + 0.45 * rnd();
     mVar[k * 4 + 3] = rnd();
   }
-  return { grassN: GRASS_N, gPos, gVar, flowerN: FLOWER_N, fPos, fVar, moteN: MOTE_N, mPos, mVar };
-}
-function generateCityInstances() {
-  var rnd = mulberry322(2611302);
-  var bPos = [];
-  var bDims = [];
-  var lPos = [];
-  var lVar = [];
-  function addBox(x2, baseY, z2, h2, w2, d2, seed2, style2) {
-    bPos.push(x2, baseY, z2, h2);
-    bDims.push(w2, d2, seed2, style2);
-  }
-  for (var row = 0; row < 26; row++) {
-    var zBase = 13 + row * 4.8;
-    var maxCols = row < 4 ? 3 : row < 12 ? 6 : 8;
-    for (var side = -1; side <= 1; side += 2) {
-      for (var col = 0; col < maxCols; col++) {
-        if (row < 2 && col === 0 && rnd() < 0.45) continue;
-        var x = side * (8.4 + col * 4.5 + (rnd() - 0.5) * 0.8);
-        var z = zBase + (rnd() - 0.5) * 1.2;
-        var w = 2.5 + rnd() * 1.9;
-        var d = 2.5 + rnd() * 1.9;
-        var nearCap = Math.min(1, (row + 0.6) / 4.2);
-        var midPeak = Math.exp(-Math.pow((row - 7.5) / 6, 2));
-        var colPeak = Math.exp(-Math.pow((col - 1.1) / 3, 2));
-        var h = (3.8 + rnd() * 6.5 + (midPeak * 15 + colPeak * 9) * (0.4 + 0.78 * rnd())) * (0.45 + 0.55 * nearCap);
-        if (row <= 1) h = Math.min(h, 8.2);
-        var seed = rnd();
-        var style = h > 15.5 ? 2.2 : rnd() < 0.58 ? 0.4 : 1.4;
-        addBox(x, 0, z, h, w, d, seed, style);
-        if (h > 11.5 && rnd() < 0.75) {
-          var sh = 1.6 + rnd() * 3.8;
-          var sw = w * (0.55 + rnd() * 0.18);
-          var sd = d * (0.55 + rnd() * 0.18);
-          addBox(x, h, z, sh, sw, sd, seed + 0.17, style);
-          var topY = h + sh;
-          if (topY > 14.5 && rnd() < 0.72) {
-            var spireH = 2.4 + rnd() * 4.8;
-            addBox(x, topY, z, spireH, 0.16, 0.16, seed, 3);
-            lPos.push(x, topY + spireH + 0.14, z, 0.28);
-            lVar.push(0, 0, rnd(), rnd());
-          } else if (topY > 13 && rnd() < 0.4) {
-            lPos.push(x + sw * 0.42, topY + 0.18, z - sd * 0.42, 0.2);
-            lVar.push(0, 0, rnd(), rnd());
-          }
-        }
-      }
-    }
-  }
-  for (var k = 0; k < 28; k++) {
-    var xd = (k - 13.5) * 3.8 + (rnd() - 0.5) * 1.4;
-    var zd = 82 + rnd() * 46;
-    var centerPeak = Math.exp(-Math.pow(xd / 16, 2));
-    var hd = 9 + rnd() * 14 + centerPeak * (10 + rnd() * 14);
-    var wd = 2.8 + rnd() * 2.2;
-    var sd2 = rnd();
-    var st2 = hd > 20 ? 2.2 : rnd() < 0.5 ? 0.5 : 1.4;
-    addBox(xd, 0, zd, hd, wd, wd, sd2, st2);
-    if (hd > 18 && rnd() < 0.65) {
-      var spH = 3 + rnd() * 6;
-      addBox(xd, hd, zd, spH, 0.2, 0.2, sd2, 3);
-      lPos.push(xd, hd + spH + 0.16, zd, 0.32);
-      lVar.push(0, 0, rnd(), rnd());
-    }
-  }
-  var lanes = [-6.2, -5.8, 5.8, 6.2, -10.6, 10.6];
-  for (var t = 0; t < 180; t++) {
-    var laneIdx = t % lanes.length;
-    var lx = lanes[laneIdx] + (rnd() - 0.5) * 0.14;
-    var isHead = laneIdx % 2 === 0;
-    lPos.push(lx, 0.28, 10, 0.18 + rnd() * 0.08);
-    lVar.push(isHead ? 1 : 2, 6 + rnd() * 7, rnd(), 105);
-  }
   return {
-    bldgN: bPos.length / 4,
-    bPos: new Float32Array(bPos),
-    bDims: new Float32Array(bDims),
-    lightN: lPos.length / 4,
-    lPos: new Float32Array(lPos),
-    lVar: new Float32Array(lVar)
-  };
-}
-function generateForestInstances() {
-  var rnd = mulberry322(2611304);
-  var tPos = [];
-  var tVar = [];
-  var bPos = [];
-  var bVar = [];
-  function addTree(x2, z2, h2, trunkR, tiers) {
-    var seed = rnd();
-    var phase = rnd();
-    tPos.push(x2, z2, h2 * 0.88, trunkR);
-    tVar.push((rnd() - 0.5) * 0.18, (rnd() - 0.5) * 0.18, seed, phase);
-    for (var i2 = 0; i2 < tiers; i2++) {
-      var frac = i2 / Math.max(1, tiers - 1);
-      var yOff = h2 * (0.2 + frac * 0.72);
-      var rad = h2 * (0.29 * (1 - frac * 0.72)) * (0.88 + 0.24 * rnd());
-      var tierH = h2 * (0.26 * (1 - frac * 0.42));
-      bPos.push(x2, z2, yOff, rad);
-      bVar.push(tierH, rnd() * Math.PI * 2, frac, seed);
-    }
-  }
-  for (var i = 0; i < 24; i++) {
-    var side = i % 2 === 0 ? -1 : 1;
-    var z = 3.6 + i / 24 * 11.5 + rnd() * 0.9;
-    var x = side * (2.3 + Math.pow(rnd(), 0.7) * 6.5);
-    var h = 5.4 + rnd() * 4.4;
-    addTree(x, z, h, 0.15 + rnd() * 0.09, 6);
-  }
-  for (var j = 0; j < 76; j++) {
-    var zm = 13 + Math.pow(rnd(), 0.95) * 26;
-    var spread = zm * 0.65 + 4;
-    var xm = (rnd() * 2 - 1) * spread;
-    if (Math.abs(xm - Math.sin(zm * 0.14) * 1.4) < 1.35 && zm < 26) {
-      xm += xm >= 0 ? 1.9 : -1.9;
-    }
-    var hm = 4.6 + rnd() * 4.8;
-    addTree(xm, zm, hm, 0.13 + rnd() * 0.08, 6);
-  }
-  for (var k = 0; k < 76; k++) {
-    var zd = 38 + rnd() * 30;
-    var xd = (rnd() * 2 - 1) * (zd * 0.68 + 6);
-    var hd = 5.5 + rnd() * 6;
-    addTree(xd, zd, hd, 0.16 + rnd() * 0.08, 5);
-  }
-  var FERN_N = 3200;
-  var fPos = new Float32Array(FERN_N * 4);
-  var fVar = new Float32Array(FERN_N * 4);
-  for (var f = 0; f < FERN_N; f++) {
-    var zf = 0.95 + 19.5 * Math.pow(rnd(), 1.45);
-    var xf = (rnd() * 2 - 1) * (zf * 0.72 + 1);
-    fPos[f * 4 + 0] = xf;
-    fPos[f * 4 + 1] = zf;
-    fPos[f * 4 + 2] = 0.24 + 0.34 * rnd();
-    fPos[f * 4 + 3] = 0.026 + 0.024 * rnd();
-    fVar[f * 4 + 0] = rnd() * Math.PI * 2;
-    fVar[f * 4 + 1] = 0.26 + 0.48 * rnd();
-    fVar[f * 4 + 2] = rnd();
-    fVar[f * 4 + 3] = rnd();
-  }
-  var MOTE_N = 80;
-  var mPos = new Float32Array(MOTE_N * 4);
-  var mVar = new Float32Array(MOTE_N * 4);
-  for (var m = 0; m < MOTE_N; m++) {
-    var zm2 = 2.6 + 18 * rnd();
-    mPos[m * 4 + 0] = (rnd() * 2 - 1) * (zm2 * 0.45 + 0.8);
-    mPos[m * 4 + 1] = 0.45 + 4 * rnd();
-    mPos[m * 4 + 2] = zm2;
-    mPos[m * 4 + 3] = 0.022 + 0.024 * rnd();
-    mVar[m * 4 + 0] = rnd();
-    mVar[m * 4 + 1] = 0.35 + 0.75 * rnd();
-    mVar[m * 4 + 2] = 0.3 + 0.5 * rnd();
-    mVar[m * 4 + 3] = rnd();
-  }
-  return {
-    trunkN: tPos.length / 4,
-    tPos: new Float32Array(tPos),
-    tVar: new Float32Array(tVar),
-    boughN: bPos.length / 4,
-    bPos: new Float32Array(bPos),
-    bVar: new Float32Array(bVar),
-    fernN: FERN_N,
+    grassN: GRASS_N,
+    gPos,
+    gVar,
+    flowerN: FLOWER_N,
     fPos,
     fVar,
     moteN: MOTE_N,
     mPos,
-    mVar
+    mVar,
+    treeN: pos.length / 4,
+    tPos: new Float32Array(pos),
+    tVar: new Float32Array(vari)
   };
 }
 function generateEarthOrbitInstances() {
   var rnd = mulberry322(2611305);
-  var N = 140;
-  var pos = new Float32Array(N * 4);
-  var v = new Float32Array(N * 4);
-  for (var i = 0; i < N; i++) {
+  var N2 = 140;
+  var pos = new Float32Array(N2 * 4);
+  var v = new Float32Array(N2 * 4);
+  for (var i = 0; i < N2; i++) {
     var z = 18 + rnd() * 60;
     pos[i * 4 + 0] = (rnd() * 2 - 1) * (z * 0.65);
     pos[i * 4 + 1] = 1.2 + rnd() * (z * 0.48);
@@ -5357,8 +5395,738 @@ function generateEarthOrbitInstances() {
     v[i * 4 + 2] = rnd();
     v[i * 4 + 3] = 0;
   }
-  return { count: N, pos, v };
+  return { count: N2, pos, v };
 }
+
+// src/companion-stage/geometry-forest.ts
+var FOREST_CAMERA = { eye: 1.7, climb: 3.2, tilt: 0.05, pitch: 0.15, near: 0.18, far: 260, floor: 27.5 };
+var FOREST_TRAIL = { lean: 0.015, swing: 0.11, turns: 2.5, phase: 1.9 };
+function trailX(z) {
+  return z * (FOREST_TRAIL.lean + FOREST_TRAIL.swing * Math.sin(FOREST_TRAIL.turns * Math.log(z) + FOREST_TRAIL.phase));
+}
+var FOREST_STANDS = [[27.5, 5.6], [35, 6.2], [46, 7], [62, 7.8], [86, 9.2], [124, 11.5]];
+function sheet(rows, columns) {
+  const verts = rows.flatMap((y) => columns.flatMap((x) => [x, y])), idx = [], n = columns.length;
+  for (let r = 0; r + 1 < rows.length; r++) for (let c = 0; c + 1 < n; c++) {
+    const p = r * n + c, q = p + n;
+    idx.push(p, p + 1, q, p + 1, q + 1, q);
+  }
+  return { verts: new Float32Array(verts), idx: new Uint16Array(idx), triCount: idx.length / 3 };
+}
+var steps = (n, lo = 0, hi = 1) => Array.from({ length: n + 1 }, (_, i) => lo + (hi - lo) * i / n);
+var buildFloorMesh = () => sheet(steps(10), steps(28, -1));
+var buildBarkMesh = () => sheet([0, 0.1, 0.18, 0.26, 0.35, 0.45, 0.57, 0.7, 0.84, 1], steps(14, -1));
+var buildFrondMesh = () => sheet(steps(6), [-1, 0, 1]);
+function generateForestInstances() {
+  const rnd = mulberry322(2612236);
+  const solids = [];
+  const fronds = [];
+  const stems = [];
+  const GOLDEN = 2.399963;
+  function frond(x, y, z, length, yaw, rise, droop, kind, width, light, phase) {
+    const mx = x + 0.55 * length * Math.sin(yaw), mz = z + 0.55 * length * Math.cos(yaw);
+    fronds.push({ depth: Math.hypot(mx, mz), at: [x, y, z, length], shape: [yaw, rise, droop, rnd()], look: [kind, width, light, phase] });
+  }
+  function tree(x, z, height, radius, reach, skirt, every = 0.62) {
+    const seed = rnd(), phase = rnd(), lean = (rnd() - 0.5) * 0.025 * height;
+    stems.push([x, z, radius]);
+    solids.push({ at: [x, z, height, radius], look: [seed, lean, 0, 0.55 + 0.45 * rnd()] });
+    const top = Math.min(height, 1.28 * Math.hypot(x, z) + 3.5);
+    let yaw = rnd() * 6.28, y = skirt;
+    while (y < top) {
+      const up = (y - skirt) / (height - skirt);
+      const crown = reach * (0.66 + 0.34 * Math.min(1, up * 5)) * Math.pow(1 - up, 0.5);
+      const taper = radius * (1 - 0.7 * y / height);
+      for (let k = 0; k < 4; k++) {
+        yaw += GOLDEN + (rnd() - 0.5) * 0.7;
+        const length = crown * (0.58 + 0.5 * rnd()), bx = x + lean * (y / height) ** 2 + 0.7 * taper * Math.sin(yaw), bz = z + 0.7 * taper * Math.cos(yaw);
+        if (length < 0.4 || Math.abs(bx + 0.6 * length * Math.sin(yaw)) > 0.8 * bz + 0.5 * length) continue;
+        frond(
+          bx,
+          y + (rnd() - 0.5) * 0.8,
+          bz,
+          length,
+          yaw,
+          0.04 + 0.16 * rnd() + 0.22 * up,
+          0.4 + 0.3 * rnd(),
+          0,
+          0.36 + 0.14 * rnd(),
+          0.35 + 0.65 * Math.min(1, up * 1.6),
+          phase
+        );
+      }
+      y += (every + 0.04 * z) * (0.75 + 0.5 * rnd());
+    }
+  }
+  function rock(x, z, height, radius, seed) {
+    solids.push({ at: [x, z, height, radius], look: [seed, 0, 1, 1] });
+  }
+  tree(-2.95, 6.7, 46, 0.82, 2.35, 5.7, 0.16);
+  tree(4.05, 7.9, 50, 0.98, 2.7, 6.4, 0.18);
+  tree(-3.55, 12.8, 44, 0.7, 3, 7.2, 0.24);
+  tree(3.75, 15.2, 47, 0.8, 3.4, 8, 0.3);
+  tree(-2.35, 20.5, 45, 0.66, 4.3, 9.4);
+  tree(-7.9, 9.8, 48, 0.92, 3.9, 6.8);
+  tree(9.1, 10.6, 46, 0.86, 3.8, 7.4);
+  for (let tries = 0, n = 0; n < 15 && tries < 4e3; tries++) {
+    const z = 14 + 12 * Math.pow((n + rnd()) / 15, 0.8), x = (2 * rnd() - 1) * (z * 0.8 + 1);
+    if (Math.abs(x - trailX(z)) < 1.7 + 0.035 * z) continue;
+    if (stems.some((s) => Math.hypot(s[0] - x, s[1] - z) < 2.5 + 0.03 * z)) continue;
+    tree(x, z, 34 + 16 * rnd(), 0.4 + 0.38 * rnd(), 3.4 + 1.5 * rnd(), 8 + 4 * rnd());
+    n++;
+  }
+  const young = [[-5.6, 13.6, 4.8], [6.6, 15, 5.6], [-6.9, 19.5, 6.6], [9.5, 19, 6.2]];
+  for (const [x, z, h] of young) tree(x, z, h, 0.07, 1.5, 0.5, 0.05);
+  const rocks = [
+    [-1.75, 5.6, 0.8, 0.72],
+    [2.35, 6, 1.15, 0.96],
+    [-1.15, 8.9, 0.42, 0.5],
+    [2.9, 10.4, 0.92, 1.02],
+    [-2.3, 11, 0.9, 0.98],
+    [2.05, 17, 1.05, 1.15],
+    [-4.7, 8.2, 1.05, 0.95],
+    [6.3, 9, 0.9, 1.25],
+    [-1.6, 16, 0.62, 0.9],
+    [-8.2, 13.5, 1.3, 1.3],
+    [8.8, 14, 0.95, 1.4],
+    [-1.9, 23.5, 1.15, 1.2]
+  ];
+  for (const [x, z, h, r] of rocks) rock(x, z, h, r, rnd());
+  const stones = [
+    [-1.08, 6.2, 0.17, 0.23],
+    [1.6, 5.5, 0.22, 0.29],
+    [2.05, 9.6, 0.26, 0.34],
+    [-1.5, 10.1, 0.34, 0.38],
+    [-3.35, 10.4, 0.28, 0.42],
+    [-0.05, 16.8, 0.36, 0.42],
+    [-2.75, 15.3, 0.4, 0.5],
+    [3.3, 17.4, 0.44, 0.55]
+  ];
+  stones.forEach(([x, z, h, r], i) => rock(x, z, h, r, (0.41 + 0.618 * i) % 1));
+  function fern(x, z, size) {
+    const phase = rnd(), blades = z < 8 ? 10 : z < 12 ? 8 : 6;
+    let yaw = rnd() * 6.28;
+    for (let k = 0; k < blades; k++) {
+      yaw += 6.283 / blades + (rnd() - 0.5) * 0.35;
+      const length = size * (0.72 + 0.42 * rnd());
+      frond(x + 0.05 * Math.sin(yaw), 0, z + 0.05 * Math.cos(yaw), length, yaw, 1.15 + 0.55 * rnd(), 0.95 + 0.45 * rnd(), 1, 0.15 + 0.03 * rnd(), 0.55 + 0.45 * rnd(), phase);
+    }
+  }
+  const front = [[-1.3, 3.7, 0.8], [1.5, 3.6, 0.9], [-1.95, 4, 1.05], [2.25, 4.3, 1.1], [-0.95, 4.5, 0.62], [1.15, 5, 0.66]];
+  for (const [x, z, s] of front) fern(x, z, s);
+  for (const [x, z, r] of [...stems]) if (r > 0.3 && Math.abs(x) < 0.76 * z + 0.6) for (const side of [-1, 0.15, 1]) {
+    if (rnd() < 0.8) fern(x + side * r * (1.15 + 0.4 * rnd()), z - r * (1.75 - 0.8 * Math.abs(side)), 0.55 + 0.4 * rnd());
+  }
+  for (let n = 0, tries = 0; n < 40 && tries < 4e3; tries++) {
+    const z = 4.4 + 14 * Math.pow((n + rnd()) / 40, 1.2), x = (2 * rnd() - 1) * (z * 0.76 + 0.6);
+    if (Math.abs(x - trailX(z)) < 0.95 + 0.02 * z) continue;
+    if (stems.some((s) => Math.hypot(s[0] - x, s[1] - z) < s[2] * 1.5 + 0.15)) continue;
+    fern(x, z, 0.68 + 0.5 * rnd());
+    n++;
+  }
+  fronds.sort((a, b) => b.depth - a.depth);
+  solids.sort((a, b) => a.at[1] - b.at[1]);
+  const MOTE_N = 84;
+  const mPos = new Float32Array(MOTE_N * 4), mVar = new Float32Array(MOTE_N * 4);
+  for (let m = 0; m < MOTE_N; m++) {
+    const z = 3.2 + 15 * Math.pow(rnd(), 1.2);
+    mPos.set([(rnd() * 2 - 1) * (z * 0.5 + 0.5), 0.25 + 2.3 * Math.pow(rnd(), 1.6), z, 0.6 + 0.6 * rnd()], m * 4);
+    mVar.set([rnd(), rnd(), rnd(), rnd()], m * 4);
+  }
+  return {
+    trunkN: solids.length,
+    tPos: new Float32Array(solids.flatMap((t) => t.at)),
+    tVar: new Float32Array(solids.flatMap((t) => t.look)),
+    frondN: fronds.length,
+    fPos: new Float32Array(fronds.flatMap((f3) => f3.at)),
+    fShape: new Float32Array(fronds.flatMap((f3) => f3.shape)),
+    fLook: new Float32Array(fronds.flatMap((f3) => f3.look)),
+    moteN: MOTE_N,
+    mPos,
+    mVar
+  };
+}
+
+// src/companion-stage/shader-cloud.ts
+var DECK_STEPS = 32;
+var PEAK_STEPS = 20;
+var DECK_SUM = 2.46;
+var DECK_CREST = 0.62;
+var DECK_RELIEF = [1.3, 1.45];
+var PEAKS = [
+  [5, 24, 8.9, 1.85],
+  [6.2, 24.7, 7.7, 1.5],
+  [10.6, 27, 5.6, 1.1],
+  [-12.2, 44, 9.2, 1.25],
+  [-18.8, 42, 6.6, 1.05],
+  [-7.6, 47, 5.6, 0.95],
+  [-7.4, 10.5, 3.3, 0.95]
+];
+var eachPeak = (line) => PEAKS.map((peak, i) => {
+  const turn = i * 1.3 - 0.26, list = (v) => v.map((n) => n.toFixed(4)).join(", ");
+  return "  " + line(`vec4(${list(peak)}), vec2(${list([Math.cos(turn), Math.sin(turn)])})`);
+}).join("\n");
+var FRAG_CLOUD = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + `
+out vec4 fragColor;
+const float SUM = ${DECK_SUM.toFixed(2)};
+const float CREST = ${DECK_CREST.toFixed(2)};
+const float CRAG_MAX = 0.90;
+// value noise with its analytic gradient
+vec3 vnd(vec2 p){
+  vec2 i = floor(p), f = p - i;
+  vec2 u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f);
+  float a = hash21(i), b = hash21(i + vec2(1.0, 0.0)), c = hash21(i + vec2(0.0, 1.0)), d = hash21(i + vec2(1.0, 1.0));
+  float k = a - b - c + d;
+  return vec3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y, du * (vec2(b - a, c - a) + k * u.yx));
+}
+const mat2 R1 = mat2(0.80, 0.60, -0.60, 0.80);
+const mat2 R2 = mat2(0.28, 0.96, -0.96, 0.28);
+float relief, floor0;   // height scale, lowest trough
+const float HEAD = 1.35, LOBE = 4.3, CURL = 12.5;
+// wind carries the whole deck; the lobes slide a little faster, so billows evolve
+vec2 drift(){ return vec2(uTime * 0.055, uTime * 0.018); }
+
+// Crossed waves bent into full, round-topped tufts, 0..1. Smooth to every order and
+// free of hashing, so neighbouring tufts meet in a saddle, never in a line, and the
+// march can afford the many short strides that soft vapour needs.
+vec3 tuft(vec2 p){
+  vec2 w = sin(p);
+  float n = 0.5 + 0.25 * (w.x + w.y);
+  return vec3(n * (2.0 - n), (0.5 - 0.5 * n) * cos(p));   // height, slope
+}
+vec3 swell(vec2 p){
+  vec2 u = vec2(0.50 * p.x + 0.18 * p.y + 1.1, 0.43 * p.y - 0.23 * p.x + 0.4), w = sin(u);
+  return vec3(0.5 + 0.25 * (w.x + w.y), cos(u));
+}
+// Cloud-top height seen from height y. Every octave is pushed along the slope of the
+// one above it, which rolls the tufts over each other the way convection does, and
+// slides with y so that flanks bulge instead of dropping as columns.
+float deck(vec2 q, float y, float mid, float fine){
+  vec2 p = q + drift();
+  vec3 s = swell(p);
+  vec3 a = tuft(R2 * p * HEAD + s.yz * 1.3);
+  vec2 l = R1 * p * LOBE + a.yz * 2.6 + vec2(1.1, -2.5) * y + uTime * 0.03;
+  vec3 b = tuft(l + 1.3 * sin(l.yx * 0.47 + 0.7));   // bent, so lobes never line up in rows
+  float h = 0.45 * s.x + (0.30 + 0.85 * s.x) * a.x + mid * (0.16 + 0.46 * a.x) * b.x;
+  if (fine > 0.0) h += fine * (0.06 + 0.18 * b.x) * tuft(R2 * p * CURL + b.yz * 4.0 + a.yz * 6.0 + vec2(-4.5, 6.5) * y - uTime * 0.05).x;
+  return h * relief + floor0;
+}
+// the two largest scales only: enough to cast a shadow
+float deckBulk(vec2 q){
+  vec2 p = q + drift();
+  vec3 s = swell(p);
+  return (0.45 * s.x + (0.30 + 0.85 * s.x) * tuft(R2 * p * HEAD + s.yz * 1.3).x + 0.25) * relief + floor0;
+}
+// the shadow of the next billow toward the sun
+vec3 Ls;
+float shade(vec3 p){ return 1.0 - 0.60 * ss(-0.2, 0.9, deckBulk(p.xz + Ls.xz * 1.7) - (p.y + Ls.y * 1.7)); }
+// density against depth: empty above 0, thickening to solid at 1; its integral; the inverse
+float rhoOf(float u){ float c = clamp(u, 0.0, 1.0); return c * c; }
+float gather(float u){ float c = clamp(u, 0.0, 1.0); return c * c * c * 0.3333 + max(u - 1.0, 0.0); }
+float ungather(float g){ return g < 0.3333 ? pow(3.0 * g, 0.3333) : g + 0.6667; }
+
+// Faceted pyramid distance: sharp arete lines, softened toward a cone. One side of
+// each axis falls away more gently, so no summit is a symmetric pyramid.
+vec2 lean(vec2 l){ return vec2(l.x > 0.0 ? 1.0 : 0.66, l.y > 0.0 ? 0.74 : 1.0); }
+// summit envelope: height, gradient; also the face's own frame for the fall-line ribs
+vec3 env;
+vec4 face;   // x: across the face, y: distance from the summit, zw: across axis
+void envelope(vec2 p, vec4 k, vec2 e1){
+  vec2 d = p - k.xy, e2 = vec2(-e1.y, e1.x);
+  vec2 l = vec2(dot(d, e1), dot(d, e2)), sk = lean(l), al = abs(l) * sk;
+  bool x = al.x > al.y;
+  float len = length(d) + 1e-3;
+  float h = k.z - k.w * (0.65 * max(al.x, al.y) + 0.45 * len);
+  if (h > env.x) {
+    env = vec3(h, -k.w * (0.65 * (x ? e1 * sign(l.x) * sk.x : e2 * sign(l.y) * sk.y) + 0.45 * d / len));
+    face = x ? vec4(l.y, len, e2) : vec4(l.x + 9.0, len, e1);
+  }
+}
+vec3 peakEnv(vec2 p){
+  env = vec3(-40.0, 0.0, 0.0);
+${eachPeak((args) => `envelope(p, ${args});`)}
+  return env;
+}
+// x: height of y above the envelope, y: safe travel before any crag can be touched.
+// A summit the ray is already leaving must not hold back the stride to the next one.
+vec2 heading;
+vec2 gapTo(vec2 p, float y, vec4 k, vec2 e1){
+  vec2 d = p - k.xy, l = vec2(dot(d, e1), dot(d, vec2(-e1.y, e1.x))), al = abs(l) * lean(l);
+  float g = y - k.z + k.w * (0.65 * max(al.x, al.y) + 0.45 * length(d));
+  return vec2(g, (g - CRAG_MAX) / (1.1 * k.w + 0.12) * (dot(d, heading) > 0.0 ? 4.0 : 1.0));
+}
+vec2 peakGap(vec2 p, float y){
+  vec2 r = vec2(1e3);
+${eachPeak((args) => `r = min(r, gapTo(p, y, ${args}));`)}
+  return r;
+}
+// Every crag lies inside a cone round its summit, so the ray's crossings of the seven
+// cones bracket all the rock it can meet; most rays meet none and never march.
+vec2 span;
+void bracket(vec3 rd, float eye, vec4 k){
+  float s2 = 0.593 * k.w * k.w, c = k.z + CRAG_MAX + 0.20 - eye;   // 0.77 k.w is the gentlest flank
+  float a = s2 * dot(rd.xz, rd.xz) - rd.y * rd.y, b = c * rd.y - s2 * dot(k.xy, rd.xz), d = b * b - a * (s2 * dot(k.xy, k.xy) - c * c);
+  if (d > 0.0 && a > 0.0) {
+    float r = sqrt(d), near = (-b - r) / a;
+    if (c > rd.y * near) span = vec2(min(span.x, near), max(span.y, (r - b) / a));
+  }
+}
+void reach(vec3 rd, float eye){
+  span = vec2(1e3, 0.0);
+${eachPeak((args) => `bracket(rd, eye, ${args.slice(0, args.indexOf(")") + 1)});`)}
+}
+// ridged octaves carve ribs and gullies into the envelope; octaves finer than the
+// pixel footprint fade out instead of sparkling
+vec2 broad;   // gradient of the three largest octaves: what snow settles on
+vec3 crag(vec2 p, int oct, float fp){
+  vec3 r = vec3(0.0);
+  float a = 1.35, f = 0.46;
+  mat2 m = mat2(1.0, 0.0, 0.0, 1.0);
+  for (int i = 0; i < oct; i++) {
+    vec3 n = vnd(m * p * f + float(i) * 7.3);
+    float s = 2.0 * n.x - 1.0, w = a * (1.0 - ss(0.16, 0.55, f * fp));
+    float e = sqrt(s * s + 0.012);
+    r.x += w * (0.5 - e);
+    r.yz += w * -2.0 * s / e * f * (n.yz * m);
+    a *= 0.46; f *= 2.07; m = R1 * m;
+    if (i == 2) broad = r.yz;
+  }
+  return r;
+}
+
+// The shared sky without its cirrus: this is also the colour the haze takes, and wisps
+// must not print through onto rock and cloud.
+vec3 clearSky(vec3 rd){
+  vec3 d = normalize(vec3(rd.x, rd.y, -rd.z));
+  vec3 c = cloudSkyGradient(d, clamp(dot(d, uSunDir), -1.0, 1.0)) + vec3(0.49, 0.63, 0.96) * uWeatherEnv.w;
+  float fog = uAtmosphereExt.x;
+  c = mix(c, uGroundFog.rgb, clamp(fog * exp(-max(d.y, 0.0) * (4.0 - 3.0 * fog)), 0.0, 1.0));
+  return max(c, vec3(0.0)) * max(uSkyTint.w, 0.25);
+}
+// The shared high cirrus, drawn over whatever sky lies behind it.
+vec3 highCirrus(vec3 rd, vec3 behind){
+  if (uCloudsEnabled < 0.5 || rd.y <= 0.0) return behind;
+  vec4 ice = cloudLayerSample(0, atan(rd.x, rd.z), asin(min(rd.y, 1.0)));
+  return ice.rgb * max(uSkyTint.w, 0.25) + ice.a * behind;
+}
+
+vec3 cloudLight(vec3 key, float direct, float ao){
+  return uAmb * mix(0.60, 0.92, ao) + uZen * 0.35 + key * (direct + 0.10);
+}
+
+void main(){
+  vec2 q = viewQ();
+  float elev = uWin.w, night = uMisc.y, gloom = uAtmosphereExt.y;
+  vec3 rd = viewRay(q, mix(0.09, 0.23, elev));
+  float lift = 0.38 * gloom + 0.18 * clamp(uAtmosphereExt.x, 0.0, 1.0);         // storms swell the deck up the flanks
+  vec3 ro = vec3(0.0, mix(1.25, 3.3, elev) - lift, 0.0);
+  relief = mix(${DECK_RELIEF.map((n) => n.toFixed(2)).join(", ")}, gloom);
+  floor0 = CREST - SUM * relief;
+  heading = rd.xz;
+  float px = pxWorld(1.0), down = max(-rd.y, 1e-4);
+  vec3 sun = stageSunDir(), L = uKeyDir;
+  vec3 key = uKeyCol * vec3(0.350, 0.340, 0.320) * mix(1.0, 2.7, night);
+  float lowSun = ss(-0.06, 0.04, sun.y) * (1.0 - ss(0.18, 0.45, sun.y)) * (1.0 - gloom) * (1.0 - night);
+  // above the haze a low sun still lights the whole vault: peach low down, mauve overhead
+  float rise = max(rd.y, 0.0);
+  vec3 sky = clearSky(vec3(rd.x, rise, rd.z)) + lowSun * mix(vec3(0.26, 0.130, 0.080), vec3(0.078, 0.072, 0.132), ss(0.0, 0.55, rise));
+  vec3 bg = highCirrus(rd, sky);
+
+  if (lowSun > 0.01) {
+    float sdot = max(dot(rd, sun), 0.0);
+    vec2 sv = rd.xy - sun.xy;
+    vec2 sd = sv / (length(sv) + 1e-4);
+    float rays = vn(sd * 3.0 + uTime * 0.02) * 0.6 + vn(sd * 7.0 + 3.0 - uTime * 0.015) * 0.4;
+    bg += uSunCol * (ss(0.35, 0.85, rays) * pow(sdot, 14.0) * 0.032 + pow(sdot, 90.0) * 0.07) * lowSun;
+  }
+  // two thin aurora ribbons: soft hem, fine rays, long fade upward
+  float auroraAmt = night * uMisc.x * (1.0 - gloom * 0.9);
+  if (auroraAmt > 0.01 && rd.y > 0.1) {
+    vec3 glow = vec3(0.0);
+    for (int i = 0; i < 2; i++) {
+      float k = float(i), x = rd.x / rd.z * (1.0 + 0.4 * k) + 1.7 * k;
+      float hem = rd.y / rd.z - (0.34 + 0.22 * k + 0.10 * sin(x * 3.1 + uTime * 0.03) + 0.16 * (vn(vec2(x * 4.3, uTime * 0.02 + 9.0 * k)) - 0.5));
+      float rays = 0.30 + 0.70 * vn(vec2(x * 52.0 + hem * 4.0, uTime * 0.07 + 5.0 * k));
+      float patchy = ss(0.20, 0.85, vn(vec2(x * 3.4 + 3.0, uTime * 0.025 + 3.0 * k)));
+      float cur = (ss(-0.09, 0.05, hem) * exp(-max(hem, 0.0) * (6.0 - 1.5 * k)) * rays + 0.13 * exp(-abs(hem) * 5.0)) * patchy;
+      glow += mix(vec3(0.05, 0.30, 0.22), vec3(0.15, 0.12, 0.34), ss(0.0, 0.28, hem)) * cur * (1.0 - 0.45 * k);
+    }
+    bg += glow * 0.95 * auroraAmt * ss(0.1, 0.22, rd.y);
+  }
+
+  // ---- massif: long safe strides over the envelope, short ones among the crags ----
+  float tM = 1e5, cover = 0.0; vec3 pm = vec3(0.0);
+  float tEnd = min(54.0, rd.y < 0.0 ? (ro.y + 1.7) / down : 54.0);
+  if (rd.y < 0.36) reach(rd, ro.y + lift); else span = vec2(1e3, 0.0);
+  tEnd = min(tEnd, span.y);
+  if (max(span.x, 7.0) < tEnd) {
+    float t = max(span.x, 7.0), best = 1e5, tBest = 0.0, gp = 1e3;
+    for (int i = 0; i < ${PEAK_STEPS}; i++) {
+      vec3 p = ro + rd * t;
+      vec2 b = peakGap(p.xz, p.y + lift);
+      float d = max(b.y, 0.30);
+      if (b.x < CRAG_MAX + 0.20) {
+        float g = b.x - crag(p.xz, 3, 0.0).x, c = g / t;
+        if (c < best) { best = c; tBest = t; }
+        if (g < 0.002 * t) { best = 0.0; tBest = t + min(g, 0.0) * 0.5; break; }
+        d = g < gp ? max(g * 0.52, (0.004 + 0.0010 * float(i)) * t) : max(g * 2.2, 0.025 * t);
+        gp = g;
+      }
+      t += d;
+      if (t > tEnd) break;
+    }
+    cover = ss(2.5 * px, 0.8 * px, best);
+    if (cover > 0.0) { tM = tBest; pm = ro + rd * tM; }
+  }
+
+  // ---- cloud deck: light gathered through soft vapour ----
+  // The deck is a density, never a surface: nothing here tests for a hit. Each stride,
+  // density and weight is a continuous function of the ray, so there is no silhouette
+  // for a pixel to pop across and no step count to draw a contour.
+  float T = 1.0; vec3 seen = vec3(0.0);   // of the visible vapour: depth, openness, sunlight
+  Ls = normalize(vec3(L.x, max(L.y * 0.75, 0.24), L.z));
+  vec2 sunward = normalize(L.xz + vec2(1e-3, 0.0));
+  float t0 = (ro.y - CREST) / down;
+  bool under = rd.y < -1e-3 && (t0 < tM || cover < 1.0);
+  if (under) {
+    float t = min(t0, 150.0), end = max(min(tM, (ro.y - floor0) / down), t), tp = t;
+    float up = -9.0, gp = 0.0, mp = 0.0, thin = 0.0;
+    vec3 last = vec3(t, 1.0, 0.5);
+    for (int i = 0; i < ${DECK_STEPS}; i++) {
+      // the march follows only the scales its strides can resolve; light keeps the rest
+      float mid = clamp(1.35 - 0.016 * t, 0.3, 1.0), fine = clamp(1.3 - 0.10 * t, 0.0, 1.0);
+      float y = ro.y + rd.y * t, h = deck(rd.xz * t, y, mid, fine);
+      float s = h - y, soft = 0.10 + 0.012 * t, u = s / soft + 0.35, du = u - up, dt = t - tp;
+      float m = exp(min(s, 0.0) * 2.2);
+      // depth is taken as linear across the stride, which makes its optical depth exact
+      float gu = gather(u), tb = 6.0 * dt * (abs(du) > 1e-3 ? (gu - gp) / du : rhoOf(u));
+      float mist = 0.03 * (m + mp) * dt, a = exp(-tb - mist), w = T * (1.0 - a), wb = w * tb / (tb + mist + 1e-6);
+      seen += (w - wb) * vec3(0.5 * (t + tp), 1.0, 0.62);
+      thin += wb;
+      if (thin > 0.04) {
+        // where in the stride the eye's share of light comes from, by inverting that integral
+        float deep = 1.0 / max(tb, 1e-4) - a / max(1.0 - a, 1e-4), uc = ungather(mix(gp, gu, clamp(deep, 0.0, 1.0)));
+        float tc = mix(tp, t, abs(du) > 1e-3 ? clamp((uc - up) / du, 0.0, 1.0) : 0.5);
+        // one tap toward the sun: vapour rising above this point there shades it here
+        float yc = ro.y + rd.y * tc, e = 0.14 + 0.010 * tc, curl = clamp(1.5 - 0.045 * tc, 0.0, 1.0);
+        float hc = deck(rd.xz * tc, yc, mid, curl), rise = (deck(rd.xz * tc + sunward * e, yc, mid, curl) - hc + 0.35 * max(hc - yc, 0.0)) / e;
+        last = vec3(tc, ss(floor0 * 0.8, 0.1, hc), ss(1.4, -0.9, rise));
+        seen += thin * last; thin = 0.0;
+      }
+      gp = gu;
+      T *= a; tp = t; up = u; mp = m;
+      if (T < 0.04 || t >= end) break;
+      t = min(t + max(-(s + 0.35 * soft) * 0.75, (0.012 + 0.0015 * float(i)) * t + 0.03), end);
+    }
+    // whatever is left is the rock behind, or more cloud beside its silhouette and over
+    // any foot of it that stands inside the deck
+    float more = T * (1.0 - cover * ss(1.2, 0.1, up));
+    seen += (more + thin) * last; T -= more;
+  }
+
+  // ---- far glacier range, a hazed silhouette on the horizon ----
+  if (cover < 1.0 && rd.y > -0.03 && rd.y < 0.16) {
+    float ax = rd.x / rd.z, ey = rd.y / rd.z;
+    vec3 r1 = vnd(vec2(ax * 5.5 + 2.6, 1.7)), r2 = vnd(vec2(ax * 13.0 + 9.0, 4.1)), r3 = vnd(vec2(ax * 31.0, 8.3));
+    float me = (0.30 + 7.5 * r1.x * (0.45 + 0.75 * (1.0 - abs(2.0 * r2.x - 1.0))) + 0.8 * (1.0 - abs(2.0 * r3.x - 1.0)) - ro.y * 0.55 - lift) / 62.0;
+    float m = ss(me + px, me - px, ey);
+    if (m > 0.0) {
+      float facing = clamp(0.5 - 0.5 * sign(L.x + 1e-3) * (r2.y * sign(0.5 - r2.x) * 0.6 + r3.y * sign(0.5 - r3.x) * 0.5 + r1.y * 0.6), 0.0, 1.0);
+      vec3 fc = uAmb * 0.62 + key * (0.10 + 0.75 * facing);
+      fc = mix(fc, sky, 0.62 + 0.38 * ss(0.035, -0.005, ey));
+      bg = mix(bg, fc, m);
+    }
+  }
+
+  vec3 col = bg;
+  if (cover > 0.0) {
+    vec3 e = peakEnv(pm.xz), c = crag(pm.xz, 6, tM * px);
+    // ribs and couloirs running down the fall line of each face
+    vec3 fl = vnd(vec2(face.x * 1.5 + c.x * 0.5, face.y * 0.30 + 4.0));
+    float fs = 2.0 * fl.x - 1.0, fe = sqrt(fs * fs + 0.02);
+    vec2 rib = face.zw * (-2.0 * fs / fe * fl.y * 1.5) * 0.42;
+    vec2 g = e.yz + c.yz * 0.80 + rib, gs = e.yz * 0.85 + broad * 0.70 + c.yz * 0.16 + rib;
+    vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
+    // bring the key round to the viewer's side so faces model instead of silhouetting
+    vec3 Lm = normalize(vec3(L.x * 1.5, L.y * 0.8 + 0.12, L.z * 0.15 - 0.22));
+    float snow = ss(0.47, 0.57, inversesqrt(1.0 + dot(gs, gs)) + 0.16 * (fe - 0.5) - 0.05 * c.x + 0.014 * pm.y + uWeatherEnv.y * 0.25);
+    vec3 alb = mix(vec3(0.112, 0.102, 0.098) * uSeasonTint.rgb, vec3(0.86, 0.90, 0.96), snow);
+    float ao = 0.55 + 0.45 * ss(-0.9, 0.5, c.x);
+    vec3 m = alb * (uAmb * 0.85 * ao + uZen * 0.3 + key * 0.95 * max(dot(n, Lm), 0.0));
+    m = mix(m, mix(sky, uStageFog.rgb, 0.5), 1.0 - exp(-max(tM - 9.0, 0.0) * 0.0135));
+    // collar: vapour banked against the flank, thinning upward in wisps
+    if (pm.y < 5.0) {
+      float top = deck(pm.xz, pm.y, 1.0, 0.0), hc = pm.y - top, open = ss(floor0 * 0.8, 0.1, top);
+      float wisp = vn(vec2(pm.x * 0.8 + uTime * 0.04, pm.y * 1.6)) * 0.6 + vn(vec2(pm.x * 2.1 + uTime * 0.07, pm.y * 3.7)) * 0.4;
+      vec3 fogC = mix(cloudLight(key, (0.25 + 0.45 * open) * shade(vec3(pm.x, min(pm.y, top), pm.z)), 0.25 + 0.65 * open), sky, 1.0 - exp(-tM * 0.020));
+      m = mix(m, fogC, exp(-max(hc, 0.0) * mix(2.6, 0.55, wisp)) * ss(5.0, 3.5, pm.y));
+    }
+    col = mix(col, m, cover);
+  }
+  if (under && T < 0.999) {
+    seen /= 1.0 - T;
+    float t = seen.x, ao = seen.y, fwd = pow(max(dot(rd, L), 0.0), 5.0);
+    vec3 p = ro + rd * t;
+    vec3 c = cloudLight(key, (1.10 * seen.z + 0.35 * fwd * ao) * shade(p), ao) + uGlow * 0.05;
+    c = mix(c, sky, 1.0 - exp(-t * 0.020));
+    col = mix(c, col, T);
+  }
+  fragColor = finish(stageWeather(col, 0.0));
+}
+`;
+
+// src/companion-stage/shader-ocean.ts
+var OCEAN_WAVES = [
+  { length: 8.6, steepness: 0.27, heading: 0.4 },
+  { length: 5.5, steepness: 0.27, heading: -0.26 },
+  { length: 3.5, steepness: 0.23, heading: 0.86 },
+  { length: 2.3, steepness: 0.19, heading: 0.08 },
+  { length: 1.5, steepness: 0.16, heading: -0.74 },
+  { length: 0.98, steepness: 0.15, heading: 1.22 },
+  { length: 0.64, steepness: 0.14, heading: 0.22 },
+  { length: 0.42, steepness: 0.13, heading: -1.1 },
+  { length: 0.27, steepness: 0.12, heading: 0.78 },
+  { length: 0.18, steepness: 0.11, heading: -0.38 },
+  { length: 0.12, steepness: 0.1, heading: 1.3 }
+];
+var OCEAN_SWELLS = 5;
+var OCEAN_MARCH_STEPS = 18;
+var OCEAN_CREST_MEAN = 0.4658;
+var OCEAN_SWELL_GAIN = [0.92, 1.7];
+var glf2 = (n) => {
+  const s = n.toFixed(5);
+  return s.includes(".") ? s : `${s}.0`;
+};
+var vec4s = (rows) => rows.map((r) => `vec4(${r.map(glf2).join(", ")})`).join(", ");
+var trains = OCEAN_WAVES.map(({ length, steepness, heading }, i) => {
+  const k = 2 * Math.PI / length, kx = k * Math.sin(heading), kz = k * Math.cos(heading);
+  const omega = 0.5 * Math.sqrt(9.8 * k);
+  return {
+    wave: [kx, kz, omega, i * 2.399963],
+    group: [0.11 * kx + 0.23 * kz, 0.11 * kz - 0.23 * kx, 0.055 * omega, steepness / k]
+  };
+});
+var N = OCEAN_WAVES.length;
+var FRAG_OCEAN = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + `
+out vec4 fragColor;
+const vec4 WAVE[${N}] = vec4[${N}](${vec4s(trains.map((t) => t.wave))});   // kx, kz, omega, phase
+const vec4 GROUP[${N}] = vec4[${N}](${vec4s(trains.map((t) => t.group))});  // envelope kx, kz, omega; amplitude
+const float CREST_MEAN = ${glf2(OCEAN_CREST_MEAN)};
+
+// Integer hash: stays exact at any coordinate, so hours of drift never break the noise.
+float ih(ivec2 c){
+  uint h = uint(c.x) * 1597334677u ^ uint(c.y) * 3812015801u;
+  h = (h ^ (h >> 15)) * 2246822519u; h ^= h >> 13;
+  return float(h & 0xffffffu) / 16777215.0;
+}
+float on(vec2 p){
+  ivec2 i = ivec2(floor(p)); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(ih(i), ih(i + ivec2(1, 0)), f.x), mix(ih(i + ivec2(0, 1)), ih(i + ivec2(1, 1)), f.x), f.y);
+}
+
+// Share of a wave train a pixel can still resolve; x is wavenumber times footprint (Nyquist at pi).
+float resolved(float x){ return 1.0 - ss(0.7, 2.2, x); }
+float groupGain(int i, vec2 p){ return 0.62 + 0.38 * sin(dot(GROUP[i].xy, p) + GROUP[i].z * uTime + WAVE[i].w * 1.7); }
+
+float swell(vec2 p, float amp[${OCEAN_SWELLS}]){
+  float h = 0.0;
+  for (int i = 0; i < ${OCEAN_SWELLS}; i++) {
+    float w = exp(sin(dot(WAVE[i].xy, p) + WAVE[i].z * uTime + WAVE[i].w) - 1.0);
+    h += amp[i] * groupGain(i, p) * (w - CREST_MEAN);
+  }
+  return h;
+}
+
+// The shared sky as water sees it: no stars and no sun or moon disc. Those are
+// smaller than a wave facet and would strobe; the glitter lobe carries the discs.
+// Clouds are read twice, spread by the facet roughness, and stay part of the
+// water's tone: broken cloud at full strength would paint over the relief.
+vec3 reflectedSky(vec3 rd, vec3 across, float smear){
+  vec3 d = normalize(rd + vec3(0.0, smear * 0.5, 0.0));
+  d.z = -d.z;
+  vec3 col = skyRadiance(uCloudLayer2, d, uSunDir, uEncodedBanks.z);
+  if (uCloudsEnabled > 0.5) {
+    vec3 sum = vec3(0.0);
+    for (int j = 0; j < 2; j++) {
+      float s = j == 0 ? smear : -smear;
+      vec3 e = normalize(rd + across * (s * 0.5) + vec3(0.0, smear * 0.5 + s * 0.4, 0.0)), c = col;
+      float el = asin(clamp(e.y, 0.0, 1.0)), az = atan(e.x, e.z);
+      for (int i = 0; i < 4; i++) {
+        if (i == 2 || (i != 0 && uCloudDeckEnabled < 0.5)) continue;
+        vec4 layer = cloudLayerSample(i, az, el);
+        c = layer.rgb + layer.a * c;
+      }
+      sum += c;
+    }
+    col = mix(col, sum * 0.5, mix(0.42, 1.0, uAtmosphereExt.y));
+  }
+  float fog = uAtmosphereExt.x;
+  col = mix(col, uGroundFog.rgb, clamp(fog * exp(-d.y * (4.0 - 3.0 * fog)), 0.0, 1.0));
+  return max(col, vec3(0.0)) * max(uSkyTint.w, 0.25);
+}
+
+// Slope-space sun or moon glitter. Variance a pixel cannot resolve widens the
+// lobe instead of flickering, so the far path is a sheen and the near one sparkles.
+// The soft shoulder keeps the light's own colour at any intensity.
+float glitter(vec3 rd, vec3 l, vec2 slope, float var, float cosV){
+  vec3 hv = normalize(l - rd);
+  if (hv.y < 0.02) return 0.0;
+  vec2 d = -hv.xz / hv.y - slope;
+  float e = dot(d, d) / (2.0 * var);
+  float f = 0.02 + 0.98 * pow(1.0 - max(dot(hv, l), 0.0), 5.0);
+  float g = f * (exp(-e) + 0.10 / (1.0 + e * e * 0.3)) / (var * max(cosV, 0.12)) * 0.0013;
+  return g / (1.0 + g);
+}
+
+// Colour of the water where the ray meets it at distance t.
+vec3 surface(vec3 ro, vec3 rd, float t, float wind, float swellGain){
+  float ry = min(rd.y, -1e-4), px = pxWorld(1.0);
+  vec2 along = normalize(rd.xz), across = vec2(-along.y, along.x);
+  vec2 p = rd.xz * t, q = p, foot = vec2(t * px / -ry, t * px);
+  float h = ro.y + ry * t;
+
+  // Gust patches roughen and slacken the chop far out to sea.
+  vec2 gp = p * vec2(0.055, 0.11) + uTime * vec2(0.010, 0.022);
+  float gust = mix(on(gp) * 0.65 + on(gp * 2.7 + 5.0) * 0.35, 0.5, ss(2.0, 9.0, foot.x));
+  float chop = sqrt(0.07 + 0.93 * wind) * 1.75 * mix(0.55, 1.45, gust);
+
+  // Slope, crest convergence and unresolved variance in one pass over the trains.
+  vec2 slope = vec2(0.0), broad = vec2(0.0);
+  vec2 warp = vec2(on(p * 1.3), on(p * 1.3 + 9.0)) - 0.5;
+  // The base variance stands in for capillaries too short to draw at any range.
+  float var = 0.0016 + 0.0004 * chop * chop + 0.006 * uWeatherEnv.z, crest = 0.0, cosV = -ry;
+  for (int i = 0; i < ${N}; i++) {
+    if (i == ${OCEAN_SWELLS}) {
+      // A face tilted to the eye shows finer detail than flat water at this range.
+      cosV = max((-ry + dot(rd.xz, slope)) * inversesqrt(1.0 + dot(slope, slope)), 0.35 * -ry);
+      foot.x = t * px / cosV;
+      q += warp * 0.8;
+    }
+    vec2 k = WAVE[i].xy;
+    float x = length(vec2(dot(k, along), dot(k, across)) * foot);
+    float a = GROUP[i].w * (i < ${OCEAN_SWELLS} ? swellGain : chop);
+    float s2 = a * a * dot(k, k), fade = resolved(x);
+    var += s2 * (0.045 * (1.0 - fade * fade) + 0.012 * min(x * x, 4.0) * fade);
+    if (fade <= 0.0) continue;
+    float ph = dot(k, q) + WAVE[i].z * uTime + WAVE[i].w;
+    float s = sin(ph), c = cos(ph), w = exp(s - 1.0) * groupGain(i, p) * fade;
+    vec2 g = k * (a * w * c);
+    slope += g;
+    broad += g * (resolved(x * 2.6) * (i < ${OCEAN_SWELLS} ? 1.0 : 0.3));
+    if (i < 7) crest += sqrt(s2) * w * (s - c * c);
+    if (i >= ${OCEAN_SWELLS - 1}) q -= g * 0.35 / length(k);   // ripples bunch up on the crests that carry them
+  }
+  vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
+  cosV = max(dot(-rd, n), 0.0);
+  float rough = sqrt(var);
+  float lift = clamp(h / (0.55 * swellGain) + 0.35, 0.0, 1.0);   // 0 in the troughs, 1 on the crests
+
+  float night = uMisc.y, sun = 1.0 - night, dull = uAtmosphereExt.y, clear = 1.0 - dull * 0.85;
+  float shade = mix(1.0, sampleCloudShadow(vec2(p.x, -p.y) * 24.0), 0.8);
+  vec3 key = uKeyCol * shade;
+
+  // Fresnel reflection of the shared sky, seen through the longer waves and
+  // smeared by the ones below pixel size, so cloud edges stay soft on the water.
+  vec3 r = reflect(rd, normalize(vec3(-broad.x, 1.0, -broad.y)));
+  float open = mix(0.40, 1.0, ss(-0.20, 0.10, r.y)) * mix(0.74, 1.06, lift);   // troughs see less sky
+  r.y = max(abs(r.y), 0.01);
+  vec3 refl = reflectedSky(r, vec3(across.x, 0.0, across.y), rough + 0.07);
+  float fres = 0.02 + 0.98 * pow(1.0 - cosV, 5.0 * exp(-2.69 * rough)) / (1.0 + 22.7 * pow(rough, 1.5));
+
+  // Water body: indigo depth, blue upwelling light, and light carried through thin crests.
+  float high = sun * ss(0.10, 0.60, uKeyDir.y);   // low light would drown in the tone curve's toe
+  vec3 light = uAmb * (mix(4.6, 2.5, high) + 3.0 * night) + key * (0.02 + 0.16 * max(uKeyDir.y, 0.0));
+  float face = clamp(1.0 - dot(slope, uKeyDir.xz) / max(uKeyDir.y, 0.35), 0.25, 2.2);
+  vec3 deep = mix(vec3(0.003, 0.018, 0.052), vec3(0.014, 0.042, 0.056), dull);
+  vec3 blue = mix(vec3(0.007, 0.092, 0.172), vec3(0.044, 0.152, 0.166), dull);
+  vec3 body = mix(deep, blue, clamp(lift * 0.6 + 0.4 * cosV, 0.0, 1.0)) * light * mix(1.0, face, 0.85) * mix(0.62, 1.12, lift);
+  float toward = ss(-0.3, 0.95, dot(along, normalize(uKeyDir.xz + vec2(1e-4))));
+  float thin = lift * lift * (0.2 + 0.8 * ss(0.0, 0.30, dot(slope, along)));
+  body += vec3(0.012, 0.290, 0.215) * thin * mix(0.35, 1.0, max(high, dull)) * (uAmb * 1.1 + key * (0.07 + 0.42 * toward));
+  body *= uSeasonTint.rgb;
+  body = mix(body, vec3(dot(body, vec3(0.2, 0.5, 0.3))), 0.35 * night);   // moonlight carries little colour
+  vec3 col = mix(body, refl * open, fres);
+
+  col += uSunCol * (sun * clear * shade * 0.55 * glitter(rd, stageSunDir(), slope, var, cosV));
+  // A low sun also fills the faces beside its path, which would read as black humps against it.
+  col += uSunCol * (sun * clear * shade * (1.0 - high) * 1.6 * glitter(rd, stageSunDir(), slope * 0.4, var + 0.045, cosV));
+  col += mix(uMoonCol, vec3(dot(uMoonCol, vec3(0.34))), 0.55) * (night * clear * 6.0 * glitter(rd, stageMoonDir(), slope, var + 0.0015, cosV));
+
+  // Whitecaps: only where trains converge into a steep crest, torn into lace.
+  // Windrows: old foam drawn out along the wind in thin parallel lines.
+  float cap = ss(0.0, 0.85, crest - mix(0.52, 0.0, pow(wind, 0.75)) + (gust - 0.5) * 0.4);
+  vec2 lane = vec2(p.x * 0.85 - p.y * 0.53, p.x * 0.53 + p.y * 0.85);
+  float row = ss(0.60, 0.95, on(vec2(lane.x * 1.7 + warp.x * 0.8, lane.y * 0.11 + uTime * 0.008)));
+  row *= (0.16 + 0.6 * wind) * (1.0 - 0.6 * lift) * (1.0 - ss(0.25, 1.0, foot.x));
+  if (cap + row > 0.01) {
+    vec2 fpv = p + uTime * vec2(0.03, -0.05);
+    float web = 1.0 - abs(on(fpv * vec2(5.0, 7.0) + warp * 2.6) * 2.0 - 1.0);
+    float fine = 1.0 - abs(on(fpv * vec2(13.0, 18.0) - warp * 4.0) * 2.0 - 1.0);
+    float lace = mix(web * 0.85 + fine * 0.15, 0.5, ss(0.02, 0.10, foot.x));
+    float foam = ss(0.34, 1.66, lace + cap * 1.05) * ss(0.0, 0.25, cap);
+    row *= ss(0.30, 0.85, lace) * ss(0.35, 0.75, on(p * 0.17 + 3.0));
+    vec3 white = vec3(0.86, 0.93, 0.96) * (uAmb * mix(0.8, 1.15, dull) + key * (0.08 + 0.17 * max(dot(n, uKeyDir), 0.0)));
+    col = mix(col, white * (0.72 + 0.5 * lace), clamp(foam + row, 0.0, 0.92));
+  }
+
+  // Marine aerial perspective. Clear air keeps a crisp darker sea line; fog closes it.
+  float murk = uAtmosphereExt.x;
+  float air = 1.0 - exp(-t * pow(2.2 / ro.y, 0.7) * (0.0042 + 0.045 * murk));
+  return mix(col, stageHaze(rd) + uGlow * 0.08, air * mix(0.80, 1.0, ss(0.0, 0.6, murk)));
+}
+
+vec3 sea(vec3 ro, vec3 rd, float wind){
+  float ry = min(rd.y, -1e-4), px = pxWorld(1.0);
+  vec2 along = normalize(rd.xz), across = vec2(-along.y, along.x);
+  // Swells settle towards the horizon, so far crests melt into the mist instead of standing out as humps.
+  float swellGain = mix(${glf2(OCEAN_SWELL_GAIN[0])}, ${glf2(OCEAN_SWELL_GAIN[1])}, wind) * mix(0.40, 1.0, ss(0.02, 0.22, -ry));
+
+  // Relief: march the swell slab. Trains the pixel cannot resolve are flattened
+  // first, so the slab thins out and the bounded step count holds to the horizon.
+  float t = ro.y / -ry, amp[${OCEAN_SWELLS}], total = 0.0;
+  vec2 foot = vec2(t * px / -ry, t * px);
+  for (int i = 0; i < ${OCEAN_SWELLS}; i++) {
+    vec2 k = WAVE[i].xy;
+    amp[i] = GROUP[i].w * swellGain * resolved(length(vec2(dot(k, along), dot(k, across)) * foot));
+    total += amp[i];
+  }
+  if (total > 0.004) {
+    float t0 = (ro.y - total * (1.0 - CREST_MEAN)) / -ry;
+    float dt = total * 0.87 / -ry / 30.0;
+    float g0 = 1e3, g1 = 1e3, ta = t0, tb = t0;
+    for (int i = 0; i < ${OCEAN_MARCH_STEPS}; i++) {
+      g1 = ro.y + ry * tb - swell(rd.xz * tb, amp);
+      if (g1 < 0.0) break;
+      ta = tb; g0 = g1;
+      tb += max(g1 / (0.55 - ry), dt);
+    }
+    if (g1 < 0.0) for (int i = 0; i < 3; i++) {
+      float tm = mix(ta, tb, clamp(g0 / max(g0 - g1, 1e-6), 0.04, 0.96));
+      float gm = ro.y + ry * tm - swell(rd.xz * tm, amp);
+      if (gm < 0.0) { tb = tm; g1 = gm; } else { ta = tm; g0 = gm; }
+    }
+    t = mix(ta, tb, clamp(g0 / max(g0 - g1, 1e-6), 0.0, 1.0));
+  }
+  return surface(ro, rd, t, wind, swellGain);
+}
+
+void main(){
+  float elev = uWin.w;
+  vec3 rd = viewRay(viewQ(), mix(0.02, 0.14, elev));
+  vec3 ro = vec3(0.0, mix(2.2, 5.6, elev), 0.0);
+  float wind = clamp((uWindVec.z - 2.0) / 20.0, 0.0, 1.0);
+  // One pixel of coverage across the horizon keeps it steady while it scrolls.
+  float cover = clamp(0.5 - rd.y / pxWorld(1.0), 0.0, 1.0);
+  vec3 col = vec3(0.0);
+  if (cover < 1.0) {
+    vec3 up = vec3(rd.x, max(rd.y, 0.0), rd.z);
+    col = sampleStageSkyLinear(up);
+    col = mix(col, stageHaze(rd) + uGlow * 0.08, exp(-up.y * 60.0) * 0.65);
+  }
+  if (cover > 0.0) col = mix(col, sea(ro, rd, wind), cover);
+  fragColor = finish(stageWeather(col, 0.0));
+}
+`;
 
 // src/companion-stage/shader-sky.ts
 var SKY_HEADER = [
@@ -5461,412 +6229,447 @@ var SKY_HEADER = [
   "}",
   ""
 ].join("\n");
-var FRAG_OCEAN = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + [
-  "out vec4 fragColor;",
-  "float waves(vec2 p, float fp, out vec2 grad){",
-  "  float h = 0.0, amp = 0.26, fr = 0.42, ang = 0.35;",
-  "  grad = vec2(0.0);",
-  "  for (int i = 0; i < 6; i++) {",
-  "    vec2 d = vec2(sin(ang), cos(ang));",
-  "    float ph = dot(d, p) * fr + uTime * sqrt(9.8 * fr) * 0.55 + float(i) * 1.7;",
-  "    float w = exp(sin(ph) - 1.0);",
-  // sharp crests, wide troughs
-  "    float fade = 1.0 - ss(0.45, 1.3, fr * fp);",
-  // drop octaves finer than ~2 px: no moire
-  "    h += amp * w * fade;",
-  "    grad += d * (amp * w * cos(ph) * fr * fade);",
-  "    amp *= 0.6; fr *= 1.9; ang += 2.39996;",
-  "  }",
-  "  return h;",
-  "}",
-  "void main(){",
-  "  vec2 q = viewQ();",
-  "  float elev = uWin.w;",
-  "  float tilt = mix(0.02, 0.14, elev);",
-  "  vec3 rd = viewRay(q, tilt);",
-  "  vec3 ro = vec3(0.0, mix(1.3, 5.0, elev), 0.0);",
-  "  vec3 col;",
-  "  if (rd.y >= 0.0) {",
-  "    col = sampleStageSkyLinear(rd);",
-  "    col = mix(col, stageHaze(rd) + uGlow * 0.08, exp(-rd.y * 60.0) * 0.65);",
-  // horizon mist
-  "  } else {",
-  "    float ry = min(rd.y, -1e-4);",
-  "    float t = ro.y / -ry;",
-  "    vec3 p = ro + rd * t;",
-  "    float fp = pxWorld(t) / sqrt(-ry);",
-  "    vec2 gr; float h = waves(p.xz + vec2(0.0, uTime * 0.25), fp, gr);",
-  "    vec3 n = normalize(vec3(-gr.x * 0.55, 1.0, -gr.y * 0.55));",
-  "    vec3 r = reflect(rd, n); r.y = max(r.y, 0.015);",
-  "    float fres = 0.02 + 0.98 * pow(1.0 - max(dot(-rd, n), 0.0), 5.0);",
-  "    vec3 refl = sampleStageSkyLinear(r);",
-  "    vec3 light = uAmb * 0.9 + uKeyCol * (0.25 + 0.55 * max(uKeyDir.y, 0.0));",
-  "    vec3 body = vec3(0.004, 0.040, 0.066) * light + vec3(0.02, 0.24, 0.21) * h * light * (0.6 + 0.8 * max(dot(n, uKeyDir), 0.0));",
-  "    body *= uSeasonTint.rgb; col = mix(body, refl, fres);",
-  "    // sun / moon: tight specular + a broad lobe broken into glitter on facing facets",
-  "    float sd = max(dot(r, stageSunDir()), 0.0), md = max(dot(r, stageMoonDir()), 0.0);",
-  "    float sp = hash21(floor(p.xz * vec2(5.0, 2.5)) + floor(uTime * 5.0));",
-  "    float gf = 1.0 - ss(0.04, 0.22, fp * 5.0);",
-  "    float glit = 0.35 + 2.2 * step(0.84, sp) * gf;",
-  "    col += (1.0 - uAtmosphereExt.y * 0.8) * uSunCol * (pow(sd, 700.0) * 10.0 + pow(sd, 80.0) * 0.32 * glit);",
-  "    col += (1.0 - uAtmosphereExt.y * 0.8) * uMoonCol * (pow(md, 500.0) * 7.0 + pow(md, 50.0) * 0.55 * glit);",
-  "    col += vec3(0.9, 0.95, 1.0) * ss(0.36, 0.52, h) * (uAmb * 0.25 + uKeyCol * 0.12) * gf;",
-  // crest foam
-  "    col = mix(col, stageHaze(rd) + uGlow * 0.08, 1.0 - exp(-t * 0.011));",
-  "  }",
-  "  fragColor = finish(stageWeather(col, 0.0));",
-  "}"
-].join("\n");
-var FRAG_CLOUD = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + [
-  "out vec4 fragColor;",
-  "float ridge(float x){",
-  "  float v = 0.0, a = 0.55;",
-  "  for (int i = 0; i < 4; i++) { float n = 1.0 - abs(vn(vec2(x, float(i) * 1.7)) * 2.0 - 1.0); v += a * n * n; x = x * 2.03 + 1.3; a *= 0.48; }",
-  "  return v;",
-  "}",
-  "float hg(float c, float g){ float g2 = g * g; return (1.0 - g2) / (12.566 * pow(1.0 + g2 - 2.0 * g * c, 1.5)); }",
-  "void main(){",
-  "  vec2 q = viewQ();",
-  "  float elev = uWin.w;",
-  "  float tilt = mix(0.03, 0.16, elev);",
-  "  vec3 rd = viewRay(q, tilt);",
-  "  vec3 ro = vec3(0.0, mix(0.35, 2.1, elev), 0.0);",
-  "  float night = uMisc.y;",
-  "  vec3 bg = sampleStageSkyLinear(vec3(rd.x, max(rd.y, 0.0), rd.z));",
-  "  // crepuscular shafts fanning out around the sun (periodic in angle: no seam)",
-  "  vec2 sv = rd.xy - stageSunDir().xy;",
-  "  vec2 sdir = sv / (length(sv) + 1e-4);",
-  "  float rays = vn(sdir * 7.0 + uTime * 0.03) * vn(sdir * 13.0 + 3.0 - uTime * 0.02);",
-  "  float lowSun = ss(-0.06, 0.04, stageSunDir().y) * (1.0 - ss(0.18, 0.45, stageSunDir().y));",
-  // shafts only near the horizon
-  "  float sdot = max(dot(rd, stageSunDir()), 0.0);",
-  "  bg += uSunCol * ss(0.2, 0.75, rays) * pow(sdot, 10.0) * (1.0 - pow(sdot, 400.0)) * 0.2 * lowSun * (1.0 - uAtmosphereExt.y) * step(0.0, rd.y);",
-  "  // aurora curtains at night: soft hem, vertical folds, fading upward",
-  "  float yA = rd.y - (0.20 + 0.05 * sin(rd.x * 5.0 + uTime * 0.15) + 0.04 * vn(vec2(rd.x * 9.0, uTime * 0.08)));",
-  "  float fold = vn(vec2(rd.x * 48.0, uTime * 0.25)) * vn(vec2(rd.x * 17.0 + 5.0, uTime * 0.12));",
-  "  float cur = ss(-0.035, 0.01, yA) * exp(-max(yA, 0.0) * 9.0) * (0.3 + 0.7 * ss(0.0, 0.6, fold)) * ss(-0.5, 0.1, -abs(rd.x) + 0.25);",
-  "  bg += mix(vec3(0.10, 0.80, 0.50), vec3(0.42, 0.25, 0.80), ss(0.0, 0.16, yA)) * cur * 0.55 * night * uMisc.x * (1.0 - uAtmosphereExt.y * 0.85);",
-  "  // distant range at z = 24 standing up through the deck",
-  "  float Dm = 24.0;",
-  "  float ax = rd.x / rd.z;",
-  "  float rx = ax * 4.2 + 4.0;",
-  "  float r0 = ridge(rx);",
-  "  float mh = -1.0 + 3.7 * r0;",
-  // ridged noise: sharp crests, open valleys
-  "  float ey = rd.y / rd.z;",
-  "  float me = (mh - ro.y) / Dm;",
-  "  float aa = 1.5 / (F * uWin.y * uDpr);",
-  "  float mtn = ss(me + aa, me - aa, ey);",
-  "  float slope = (ridge(rx + 0.03) - ridge(rx - 0.03)) * 16.0;",
-  // smooth facing term, no hard flip
-  "  float sunSide = clamp(0.5 - slope * sign(uKeyDir.x + 1e-3), 0.0, 1.0);",
-  "  float below = (me - ey) * Dm;",
-  // world units under the crest line
-  "  float streak = vn(vec2(rx * 14.0, ey * Dm * 2.2));",
-  "  float snow = ss(0.55, 0.15, below + 0.35 * streak - uWeatherEnv.y * 0.5);",
-  "  vec3 rock = uAmb * 0.20 + uKeyCol * 0.16 * sunSide;",
-  "  vec3 snowC = uAmb * 0.50 + uKeyCol * (0.12 + 0.62 * sunSide);",
-  "  vec3 mcol = mix(rock * uSeasonTint.rgb, snowC, snow);",
-  "  mcol = mix(mcol, stageHaze(rd), 0.30 + 0.45 * ss(0.4, 1.6, below));",
-  // the base melts into the deck haze
-  "  bg = mix(bg, mcol, mtn);",
-  "  float tLim = mtn > 0.5 ? Dm / rd.z : 1e5;",
-  "  // cloud deck: 7 slices, front to back, early exit",
-  "  vec3 acc = vec3(0.0); float A = 0.0;",
-  "  if (rd.y < -1e-4) {",
-  "    float fwd = hg(dot(rd, uKeyDir), 0.55);",
-  "    vec3 hz = stageHaze(rd);",
-  "    vec2 sxz = normalize(uKeyDir.xz + vec2(1e-3, 0.0)) * 0.22;",
-  // one step toward the light, in noise units
-  "    for (int i = 0; i < 7; i++) {",
-  "      float fi = float(i);",
-  "      float t = (ro.y + fi * 0.14) / -rd.y;",
-  "      if (t > tLim) break;",
-  "      vec2 p = (ro.xz + rd.xz * t) * 0.95 + vec2(uTime * 0.05, uTime * 0.016) + fi * vec2(0.37, 0.21);",
-  "      vec2 w = vec2(vn(p * 0.6 + uTime * 0.02), vn(p * 0.6 + 4.3)) - 0.5;",
-  "      vec2 pw = p + w * 0.8;",
-  // light warp: billows, not marble
-  "      float den = fbm4(pw);",
-  "      float fp = pxWorld(t) / sqrt(-rd.y) * 0.95;",
-  "      float blur = ss(0.22, 0.9, fp * 8.0);",
-  // footprint blur only where the fine octave would alias
-  "      den = mix(den, 0.56, blur);",
-  "      // directional self-shadow: denser toward the light = this side is in shade",
-  "      float lit = 0.6;",
-  "      if (i < 3) lit = mix(clamp(0.55 + (den - fbm3(pw + sxz)) * 3.2, 0.0, 1.0), 0.6, blur);",
-  "      float a = ss(0.40 - 0.035 * fi, 0.62 - 0.02 * fi, den);",
-  "      if (i == 6) a = 1.0;",
-  "      float depth = min(fi / 4.0, 1.0);",
-  // gaps fall off quickly into shade
-  "      float edge = 4.0 * a * (1.0 - a);",
-  "      float top = ss(0.48, 0.82, den) * (1.0 - depth);",
-  // billow tops catch the light
-  "      vec3 shade = uAmb * (0.50 - 0.32 * depth) + uZen * 0.22 * (1.0 - night);",
-  // cool, sky-lit undersides
-  "      vec3 sunlit = uAmb * 0.55 + uKeyCol * (0.30 + 0.85 * lit);",
-  "      vec3 c = mix(shade, sunlit, top * (0.35 + 0.65 * lit)) * 0.88;",
-  "      c += uKeyCol * edge * (0.10 + 3.2 * fwd) * (1.0 - depth);",
-  // silver lining
-  "      c += uGlow * 0.22 * (1.0 - depth);",
-  "      c = mix(c, hz, 1.0 - exp(-t * 0.045));",
-  "      acc += (1.0 - A) * a * c;",
-  "      A += (1.0 - A) * a;",
-  "      if (A > 0.985) break;",
-  "    }",
-  "  }",
-  "  vec3 col = acc + (1.0 - A) * bg;",
-  "  fragColor = finish(stageWeather(col, 0.0));",
-  "}"
-].join("\n");
 
 // src/companion-stage/shader-meadow.ts
-var MEADOW_TERR_GLSL = [
-  "float meadowH(vec2 p){",
-  "  float rolling = 1.28 * vn(p * 0.085) + 0.52 * vn(p * 0.21 + 3.0) + 0.14 * vn(p * 0.52 + 7.0) - 0.98;",
-  "  // gentle amphitheater slope so near grass sits cleanly below eye and distant ridges frame the skyline",
-  "  float distSlope = 0.028 * max(0.0, p.y - 6.0) * sin(p.x * 0.14 + 0.7);",
-  "  return rolling + distSlope;",
-  "}",
-  "vec3 meadowCam(float elev){",
-  "  vec2 o = vec2(14.0, 0.0);",
-  "  float gh = meadowH(o);",
-  "  return vec3(o.x, gh + mix(0.82, 3.35, elev), o.y);",
-  "}",
-  "float meadowTilt(float elev){ return mix(0.02, 0.16, elev); }",
-  ""
-].join("\n");
-var MEADOW_BASE_FRAG = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + MEADOW_TERR_GLSL + [
-  "out vec4 outColor;",
-  "const float ZNEAR = 0.15;",
-  "const float ZFAR = 90.0;",
-  "const float TMAX = 72.0;",
-  "vec3 groundCol(vec3 ro, vec3 rd, float t){",
-  "  vec3 p = ro + rd * t;",
-  "  float e = 0.03 + 0.004 * t;",
-  "  float h0 = meadowH(p.xz);",
-  "  vec3 n = normalize(vec3(h0 - meadowH(p.xz + vec2(e, 0.0)), e, h0 - meadowH(p.xz + vec2(0.0, e))));",
-  "  vec2 wd = vec2(0.8, -0.6);",
-  "  float pat = vn(p.xz * 0.34);",
-  "  vec3 alb = mix(vec3(0.038, 0.145, 0.020), vec3(0.165, 0.31, 0.045), pat);",
-  "  alb = mix(alb, vec3(0.28, 0.25, 0.075), ss(0.62, 0.90, vn(p.xz * 0.12 + 11.0)) * 0.50);",
-  "  // darken near soil slightly under the dense 3D grass canopy + fine blade texture when seen from above",
-  "  float nearTex = vn(vec2(dot(p.xz, vec2(0.6, 0.8)) * 22.0, dot(p.xz, wd) * 4.5));",
-  "  alb *= mix(0.66 + 0.34 * nearTex, 1.0, ss(5.0, 22.0, t));",
-  "  float wave = sin(dot(p.xz, wd) * 0.55 - uTime * 1.75 + 2.2 * vn(p.xz * 0.12));",
-  "  float band = ss(0.15, 1.0, wave);",
-  "  float dif = max(dot(n, uKeyDir), 0.0) * 0.85 + 0.22 * max(dot(n, normalize(vec3(0.35, 0.55, -0.75))), 0.0);",
-  "  float cs = ss(0.42, 0.70, fbm3(p.xz * 0.045 + wd * uTime * 0.08));",
-  "  float sh = 1.0 - 0.58 * cs * (1.0 - uMisc.y);",
-  "  vec3 lit = uKeyCol * dif * sh * 1.32 + uAmb * (0.18 + 0.30 * n.y);",
-  "  alb = stageSurface(alb, 0.65);",
-  "  vec3 col = alb * lit;",
-  "  float rim = pow(1.0 - max(dot(-rd, n), 0.0), 2.0);",
-  "  float bandFar = 1.0 - 0.55 * ss(18.0, 56.0, t);",
-  "  col += (uKeyCol * 0.28 * sh + uAmb * 0.09) * vec3(0.80, 1.0, 0.44) * band * (0.35 + 0.65 * rim) * bandFar;",
-  "  col *= 1.0 - 0.28 * ss(0.2, 1.0, -wave) * bandFar;",
-  "  float mistK = 0.015 * (1.0 + 2.1 * uMisc.w);",
-  "  float fog = max(1.0 - exp(-t * mistK), ss(0.55 * TMAX, TMAX, t));",
-  "  return stageWeather(mix(col, stageHaze(rd) + uGlow * 0.06, fog), t);",
-  "}",
-  "void main(){",
-  "  vec2 q = viewQ();",
-  "  float elev = uWin.w;",
-  "  float tilt = meadowTilt(elev);",
-  "  vec3 rd = viewRay(q, tilt);",
-  "  vec3 ro = meadowCam(elev);",
-  "  float topH = 2.4;",
-  "  float tMax = TMAX;",
-  "  if (rd.y > 0.0) tMax = min(tMax, max(0.0, (topH - ro.y) / rd.y));",
-  "  float t = 0.25, tPrev = 0.25, d = 1.0, dPrev = 1.0;",
-  "  float mr = 1e3, tm = 0.0;",
-  "  bool hit = false, past = false;",
-  "  if (tMax > 0.25) {",
-  "    for (int i = 0; i < 28; i++) {",
-  "      vec3 p = ro + rd * t;",
-  "      d = p.y - meadowH(p.xz);",
-  "      if (d < 0.0) { hit = true; break; }",
-  "      if (t > tMax) { past = true; break; }",
-  "      float r = d / t; if (r < mr) { mr = r; tm = t; }",
-  "      tPrev = t; dPrev = d;",
-  "      t += max(d * (0.76 + 0.025 * t), 0.028 * t + 0.02);",
-  "    }",
-  "    if (hit) {",
-  "      // 2 binary-search steps for exact terrain intersection & crisp depth alignment",
-  "      float a = tPrev, b = t;",
-  "      for (int j = 0; j < 2; j++) {",
-  "        float m = 0.5 * (a + b);",
-  "        if ((ro.y + rd.y * m) - meadowH((ro + rd * m).xz) < 0.0) b = m; else a = m;",
-  "      }",
-  "      t = 0.5 * (a + b);",
-  "    }",
-  "    else if (!past && t <= tMax) hit = true;",
-  "  }",
-  "  vec3 col;",
-  "  if (hit) {",
-  "    col = groundCol(ro, rd, t);",
-  "    gl_FragDepth = depthFromVz(rd.z * t + 0.08 + 0.012 * t, ZNEAR, ZFAR);",
-  "  } else {",
-  "    col = sampleStageSkyLinear(rd);",
-  "    float hw = 1.0 - smoothstep(0.004, mix(0.085, 0.13, clamp(uHaze * 0.5, 0.0, 1.0)), rd.y);",
-  "    vec3 horizonFog = mix(uGroundFog.rgb, stageHaze(rd) + uGlow * 0.06, hw);",
-  "    col = mix(col, horizonFog, hw);",
-  "    float cov = ss(2.2 / (F * uWin.y * uDpr), 0.0, mr);",
-  "    if (cov > 0.0) col = mix(col, groundCol(ro, rd, tm), cov);",
-  "    gl_FragDepth = 0.99999;",
-  "  }",
-  "  outColor = finish(col);",
-  "}"
-].join("\n");
-var MEADOW_GRASS_VERT = GL3_COMMON_HEADER + MEADOW_TERR_GLSL + [
-  "layout(location = 0) in vec3 aVert;",
-  // x: side (-1..1), y: height t (0..1), z: spine fold
-  "layout(location = 1) in vec4 aInstPos;",
-  // x: worldX, y: worldZ, z: height, w: width
-  "layout(location = 2) in vec4 aInstVar;",
-  // x: yaw, y: lean, z: hueSeed, w: phase
-  "out float vT;",
-  "out float vSide;",
-  "out float vHue;",
-  "out float vGust;",
-  "out vec3 vWorldPos;",
-  "out vec3 vNormal;",
-  "out vec3 vCam;",
-  "const float ZNEAR = 0.15;",
-  "const float ZFAR = 90.0;",
-  "void main(){",
-  "  float elev = uWin.w;",
-  "  vec3 ro = meadowCam(elev);",
-  "  float tilt = meadowTilt(elev);",
-  "  vec2 xz = aInstPos.xy;",
-  "  float baseH = meadowH(xz);",
-  "  float t = aVert.y;",
-  "  float dist = max(0.5, xz.y - ro.z);",
-  "  // smoothly taper distant blades into the hill heightfield so no seam appears",
-  "  float distFade = 1.0 - ss(15.0, 26.5, dist);",
-  "  float bladeH = aInstPos.z * mix(0.25, 1.0, distFade);",
-  "  float bladeW = aInstPos.w * (1.0 + 0.045 * dist) * mix(0.3, 1.0, distFade);",
-  "  vec2 wd = vec2(0.8, -0.6);",
-  "  float gustWave = sin(dot(xz, wd) * 0.55 - uTime * 1.75 + 2.2 * vn(xz * 0.12));",
-  "  float flutter = sin(uTime * 3.8 + aInstVar.w * 28.0 + dot(xz, wd) * 1.8) * 0.28;",
-  "  float gust = ss(-0.2, 1.0, gustWave);",
-  "  float bend = (aInstVar.y + 0.18 + 0.52 * gust + 0.14 * flutter) * t * t;",
-  "  float cy = cos(aInstVar.x), sy = sin(aInstVar.x);",
-  "  vec2 right = vec2(cy, -sy);",
-  "  vec2 faceDir = vec2(sy, cy);",
-  "  float halfW = bladeW * (1.0 - pow(t, 1.25));",
-  "  vec3 local;",
-  "  local.xz = right * (aVert.x * halfW) + faceDir * (aVert.z * halfW * 0.42 + bend * bladeH * 0.35) + wd * (bend * bladeH * 0.72);",
-  "  local.y = bladeH * t * max(0.45, 1.0 - 0.32 * bend * bend);",
-  "  vec3 wp = vec3(xz.x + local.x, baseH - 0.03 + local.y, xz.y + local.z);",
-  "  // terrain slope normal blended with blade facet normal",
-  "  float e = 0.08;",
-  "  vec3 tn = normalize(vec3(baseH - meadowH(xz + vec2(e, 0.0)), e, baseH - meadowH(xz + vec2(0.0, e))));",
-  "  vec3 bladeN = normalize(vec3(faceDir.x * 0.55 + right.x * aVert.x * 0.45, 0.72 + 0.25 * t, faceDir.y * 0.55 + right.y * aVert.x * 0.45));",
-  "  vNormal = normalize(mix(tn, bladeN, 0.65));",
-  "  vWorldPos = wp;",
-  "  vCam = ro;",
-  "  vT = t;",
-  "  vSide = aVert.x;",
-  "  vHue = aInstVar.z;",
-  "  vGust = gust;",
-  "  gl_Position = projectWin(wp, ro, tilt, ZNEAR, ZFAR);",
-  "}"
-].join("\n");
-var MEADOW_GRASS_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + [
-  "in float vT;",
-  "in float vSide;",
-  "in float vHue;",
-  "in float vGust;",
-  "in vec3 vWorldPos;",
-  "in vec3 vNormal;",
-  "in vec3 vCam;",
-  "out vec4 outColor;",
-  "const float TMAX = 72.0;",
-  "void main(){",
-  "  vec3 rel = vWorldPos - vCam;",
-  "  float dist = length(rel);",
-  "  vec3 rd = rel / max(dist, 1e-4);",
-  "  vec2 wd = vec2(0.8, -0.6);",
-  "  vec3 n = normalize(vNormal);",
-  "  if (!gl_FrontFacing) n = -n;",
-  "  // rich emerald to sunlit olive-gold gradient per blade & along height",
-  "  vec3 rootCol = mix(vec3(0.022, 0.085, 0.015), vec3(0.045, 0.12, 0.018), vHue);",
-  "  vec3 midCol  = mix(vec3(0.075, 0.26, 0.035), vec3(0.20, 0.36, 0.052), vHue);",
-  "  vec3 tipCol  = mix(vec3(0.24, 0.46, 0.08), vec3(0.46, 0.44, 0.11), vHue * 0.85);",
-  "  vec3 alb = mix(rootCol, midCol, ss(0.0, 0.55, vT));",
-  "  alb = mix(alb, tipCol, ss(0.50, 1.0, vT));",
-  "  // center-spine ridge shading for 3D crispness",
-  "  alb *= 0.88 + 0.18 * (1.0 - abs(vSide));",
-  "  float ao = mix(0.24, 1.0, pow(clamp(vT, 0.0, 1.0), 0.72));",
-  "  float cs = ss(0.42, 0.70, fbm3(vWorldPos.xz * 0.045 + wd * uTime * 0.08));",
-  "  float sh = 1.0 - 0.58 * cs * (1.0 - uMisc.y);",
-  "  float dif = max(dot(n, uKeyDir), 0.0) * 0.7 + 0.3 * max(n.y, 0.0);",
-  "  alb = stageSurface(alb, 0.65);",
-  "  vec3 col = alb * (uKeyCol * dif * sh * 1.45 + uAmb * (0.24 + 0.36 * vT)) * ao;",
-  "  // sunlit translucent tip / subsurface scattering + wind-gust sheen",
-  "  float backLit = pow(max(dot(rd, uKeyDir), 0.0), 3.0);",
-  "  float sss = (0.28 + 0.95 * backLit) * pow(vT, 1.5) * sh;",
-  "  vec3 sssTint = mix(vec3(0.68, 0.98, 0.30), vec3(0.62, 0.78, 1.0), uMisc.y);",
-  "  col += uKeyCol * sssTint * sss * 0.52 * (1.0 - uWeatherEnv.y) * (1.0 - 0.6 * uAtmosphereExt.y);",
-  "  col += (uKeyCol * 0.24 * sh + uAmb * 0.08) * vec3(0.82, 1.0, 0.48) * vGust * pow(vT, 1.2) * 0.55;",
-  "  // exact same fog curve as terrain base",
-  "  float mistK = 0.015 * (1.0 + 2.1 * uMisc.w);",
-  "  float fog = max(1.0 - exp(-dist * mistK), ss(0.55 * TMAX, TMAX, dist));",
-  "  col = mix(col, stageHaze(rd) + uGlow * 0.06, fog);",
-  "  outColor = finish(stageWeather(col, dist));",
-  "}"
-].join("\n");
-var MEADOW_FLOWER_VERT = GL3_COMMON_HEADER + MEADOW_TERR_GLSL + [
-  "layout(location = 0) in vec3 aVert;",
-  // 3D flower cup vertex
-  "layout(location = 1) in vec4 aInstPos;",
-  // x: worldX, y: worldZ, z: stemH, w: scale
-  "layout(location = 2) in vec4 aInstVar;",
-  // x: yaw, y: colorIdx, z: phase, w: unused
-  "out vec3 vColor;",
-  "out float vShade;",
-  "out vec3 vWorldPos;",
-  "out vec3 vCam;",
-  "const float ZNEAR = 0.15;",
-  "const float ZFAR = 90.0;",
-  "void main(){",
-  "  float elev = uWin.w;",
-  "  vec3 ro = meadowCam(elev);",
-  "  float tilt = meadowTilt(elev);",
-  "  vec2 xz = aInstPos.xy;",
-  "  float baseH = meadowH(xz);",
-  "  vec2 wd = vec2(0.8, -0.6);",
-  "  float gust = ss(-0.2, 1.0, sin(dot(xz, wd) * 0.55 - uTime * 1.75 + 2.2 * vn(xz * 0.12)));",
-  "  float sway = (0.14 + 0.34 * gust + 0.06 * sin(uTime * 3.1 + aInstVar.z * 20.0)) * aInstPos.z;",
-  "  float c = cos(aInstVar.x), s = sin(aInstVar.x);",
-  "  vec3 p = vec3(aVert.x * c - aVert.z * s, aVert.y, aVert.x * s + aVert.z * c) * aInstPos.w;",
-  "  vec3 wp = vec3(xz.x + wd.x * sway + p.x, baseH + aInstPos.z + p.y, xz.y + wd.y * sway + p.z);",
-  "  float k = aInstVar.y;",
-  "  vec3 petal = k < 0.28 ? vec3(0.96, 0.94, 0.88) : k < 0.56 ? vec3(0.98, 0.78, 0.22) : k < 0.78 ? vec3(0.94, 0.44, 0.58) : vec3(0.62, 0.54, 0.96);",
-  "  vColor = mix(vec3(0.98, 0.74, 0.14), petal, ss(0.18, 0.45, length(aVert.xz)));",
-  "  vShade = 0.65 + 0.35 * clamp(aVert.y * 2.5 + 0.5, 0.0, 1.0);",
-  "  vWorldPos = wp;",
-  "  vCam = ro;",
-  "  gl_Position = projectWin(wp, ro, tilt, ZNEAR, ZFAR);",
-  "}"
-].join("\n");
-var MEADOW_FLOWER_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + [
-  "in vec3 vColor;",
-  "in float vShade;",
-  "in vec3 vWorldPos;",
-  "in vec3 vCam;",
-  "out vec4 outColor;",
-  "void main(){",
-  "  vec3 rel = vWorldPos - vCam;",
-  "  float dist = length(rel);",
-  "  vec3 rd = rel / max(dist, 1e-4);",
-  "  vec3 lit = uKeyCol * 0.95 + uAmb * 0.65;",
-  "  vec3 col = stageSurface(vColor, 0.45) * lit * vShade * 0.72;",
-  "  float fog = 1.0 - exp(-dist * 0.015 * (1.0 + 2.1 * uMisc.w));",
-  "  col = mix(col, stageHaze(rd) + uGlow * 0.06, fog);",
-  "  outColor = finish(stageWeather(col, dist));",
-  "}"
-].join("\n");
+var f = (n) => {
+  const s = String(n);
+  return /[.e]/.test(s) ? s : s + ".0";
+};
+var MEADOW_TERR_GLSL = `
+const float ZNEAR = 0.15;
+const float ZFAR = ${f(MEADOW_CAMERA.far)};
+const float EYE = ${f(MEADOW_CAMERA.eye)};
+const float CLIMB = ${f(MEADOW_CAMERA.climb)};
+const float DROP = ${f(MEADOW_VALLEY.drop)};
+const float RISE = ${f(MEADOW_VALLEY.rise)};
+float meadowEye(float elev){ return EYE + CLIMB * elev; }
+float meadowTilt(float elev){ return ${f(MEADOW_CAMERA.tilt)} + ${f(MEADOW_CAMERA.pitch)} * elev; }
+vec3 meadowCam(float elev){ return vec3(0.0, meadowEye(elev), 0.0); }
+vec2 knoll(float th){
+  return vec2(0.128 + 0.040 * sin(2.7 * th + 0.5) + 0.012 * sin(6.1 * th + 2.0), 0.0115);
+}
+float meadowH(vec2 p){
+  float z = max(p.y, 0.05);
+  vec2 k = knoll(p.x / z);
+  return -(k.x + k.y * z) * z;
+}
+float valleyB(float th){ return 0.014 * sin(2.4 * th + 0.7) + 0.005 * sin(5.7 * th + 2.1); }
+float valleyH(vec2 p){ return p.y * (valleyB(p.x / p.y) + RISE * p.y) - DROP + EYE; }
+`;
+var MEADOW_WIND_GLSL = `
+const vec2 WIND = vec2(0.8, -0.6);
+float windAlong(vec2 p){ return dot(p, WIND); }
+float windAcross(vec2 p){ return p.x * 0.6 + p.y * 0.8; }
+// gusts combing the standing grass, 11 m apart
+float gustAt(float along, float x){ return ss(-0.2, 1.0, sin(along * 0.55 - uTime * 1.75 + 1.4 * sin(x * 0.31))); }
+// broad fronts rolling over the hills: bent by the land, stronger here and weaker there
+float sweepAt(float along, float across){
+  float front = sin(along * 0.170 - uTime * 1.36 + 1.5 * sin(across * 0.070 + 0.9) + 0.7 * sin(across * 0.023 - along * 0.041));
+  return ss(-0.35, 1.0, front) * (0.62 + 0.38 * sin(across * 0.052 + along * 0.019 - uTime * 0.31 + 2.0));
+}
+`;
+var VERTEX_HEADER = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + STAGE_WEATHER_HELPERS + MEADOW_WIND_GLSL;
+var PALETTE = ["pDeep", "pMid", "pCrest", "pGold", "pSnow", "pLane", "pKey", "pSky", "pMist", "pSlate"];
+var palette2 = (qualifier) => PALETTE.map((name) => `${qualifier}vec3 ${name};
+`).join("") + `${qualifier}vec4 pSeason;
+`;
+var MEADOW_PALETTE_GLSL = `
+// pSeason: x winter dormancy, y settled snow, z autumn, w low raking sun
+void meadowPalette(){
+  float tint = uSeasonTint.r / max(uSeasonTint.g, 0.01);
+  float cold = ss(0.0, 0.50, uWeatherEnv.y);
+  float fall = ss(1.05, 1.36, tint) * (1.0 - cold);
+  float fresh = ss(1.04, 0.86, tint) * (1.0 - cold);
+  pSeason = vec4(cold, ss(0.70, 0.80, uWeatherEnv.y), fall, 1.0 - ss(0.14, 0.50, uKeyDir.y));
+  pDeep  = mix(vec3(0.050, 0.190, 0.120), vec3(0.055, 0.230, 0.110), fresh);
+  pMid   = mix(vec3(0.125, 0.315, 0.080), vec3(0.160, 0.430, 0.085), fresh);
+  pCrest = mix(vec3(0.480, 0.590, 0.080), vec3(0.480, 0.680, 0.095), fresh);
+  pGold  = mix(vec3(0.780, 0.640, 0.055), vec3(0.860, 0.730, 0.060), fresh);
+  pDeep  = mix(mix(pDeep,  vec3(0.095, 0.150, 0.085), fall), vec3(0.060, 0.135, 0.120), cold);
+  pMid   = mix(mix(pMid,   vec3(0.300, 0.245, 0.080), fall), vec3(0.145, 0.245, 0.135), cold);
+  pCrest = mix(mix(pCrest, vec3(0.760, 0.480, 0.115), fall), vec3(0.560, 0.530, 0.260), cold);
+  pGold  = mix(mix(pGold,  vec3(0.880, 0.500, 0.085), fall), vec3(0.680, 0.540, 0.250), cold);
+  float wet = 1.0 - 0.27 * uWeatherEnv.x;
+  pDeep *= wet; pMid *= wet; pCrest *= wet; pGold *= wet;
+  pSnow = mix(vec3(0.70, 0.76, 0.86), vec3(0.84, 0.88, 0.94), pSeason.y);
+  pLane = mix(vec3(0.64, 0.57, 0.46), mix(vec3(0.70, 0.74, 0.82), vec3(0.42, 0.43, 0.47), pSeason.y), 0.75 * cold) * wet;
+  float lum = dot(uAmb, vec3(0.30, 0.59, 0.11));
+  pKey = mix(uKeyCol, vec3(dot(uKeyCol, vec3(0.30, 0.59, 0.11))), 0.30 + 0.24 * pSeason.w) * 0.25;
+  pSky = mix(uAmb, lum * vec3(0.62, 1.02, 1.30), 0.6) * (0.62 + 0.55 * uMisc.y);
+  vec3 chill = mix(vec3(1.0), vec3(1.14, 0.98, 1.06), cold);
+  pMist = mix(uStageFog.rgb, lum * vec3(0.60, 1.06, 1.46), 0.58 + 0.34 * pSeason.w) * chill * (1.0 - 0.22 * pSeason.w);
+  pSlate = lum * vec3(0.15, 0.50, 0.80) * chill;
+}
+// cool mist with distance, thicker under a low sun and in foggy weather
+vec3 air(vec3 col, vec3 mist, float z){
+  float k = 0.0010 + 0.0010 * pSeason.w + 0.5 * max(uStageFog.w - 0.004, 0.0) + 0.0015 * max(uAtmosphereExt.x, 0.0);
+  return mix(col, mist, 1.0 - exp(-z * k)) + vec3(0.23, 0.29, 0.42) * uWeatherEnv.w;
+}
+vec3 turf(float L){ return mix(mix(pDeep, pMid, ss(0.02, 0.52, L)), pCrest, ss(0.46, 1.0, L)); }
+vec3 groundLight(float L, float sh){ return pKey * (0.10 + 0.96 * L) * sh + pSky * mix(0.62 + 0.38 * L, 0.52 + 1.08 * L, uAtmosphereExt.y); }
+// near knoll, evaluated by the terrain per pixel and by each blade once at its root
+vec3 knollCol(vec2 p){
+  float z = p.y, th = p.x / max(z, 0.05);
+  float tuft = vn(p * 0.62);
+  float L = 0.18 + 0.50 * ss(2.2, 8.6, z) + 0.10 * sin(3.6 * th + 0.42 * z + 0.8) - 0.22 * ss(0.50, 0.86, tuft);
+  vec3 alb = turf(L);
+  // patches thin out toward the brow, where the slope would flatten them into a line
+  float frost = 0.40 * pSeason.x * ss(0.55, 0.15, tuft) * (1.0 - 0.8 * ss(4.0, 9.0, z)) + pSeason.y * mix(0.66, 0.96, ss(0.75, 0.30, tuft));
+  return mix(alb, pSnow, min(frost, 0.95)) * groundLight(max(L, 0.10 + 0.24 * frost), 0.86);
+}
+`;
+var MEADOW_BASE_VERT = VERTEX_HEADER + palette2("flat out ") + MEADOW_TERR_GLSL + MEADOW_PALETTE_GLSL + `
+layout(location = 0) in vec2 aPos;
+flat out vec4 pView; // eye height, tilt, one pixel in tangent units, elevation gain
+void main(){
+  meadowPalette();
+  pView = vec4(meadowEye(uWin.w), meadowTilt(uWin.w), 1.0 / (F * uWin.y * uDpr), CLIMB * uWin.w);
+  gl_Position = vec4(aPos, 0.99999, 1.0);
+}
+`;
+var MEADOW_BASE_FRAG = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + palette2("flat in ") + MEADOW_WIND_GLSL + MEADOW_TERR_GLSL + MEADOW_PALETTE_GLSL.replace(/void meadowPalette\(\)\{[\s\S]*?\n\}\n/, "") + `
+flat in vec4 pView;
+out vec4 outColor;
+// sweeping folds of the valley: depth, diagonal lean, wave, phase
+const vec4 FOLD[${MEADOW_FOLDS.length}] = vec4[${MEADOW_FOLDS.length}](${MEADOW_FOLDS.map((k) => `vec4(${k.map(f).join(", ")})`).join(", ")});
+// blade width and row spacing in tangent units, never finer than the pixels can draw
+vec2 bladeCell(float px){ return max(vec2(0.0060, 0.0125), vec2(2.8, 6.2) * px); }
+float edge(float d, float px){ return clamp(d / px + 0.5, 0.0, 1.0); }
+
+// Grass tufts: value noise with cells of a chosen size, blended between
+// neighbouring octaves so its scale follows the distance without a seam.
+float grain(vec2 p, float cell){
+  float lod = log2(cell), o = floor(lod);
+  vec2 q = p * exp2(-o);
+  return mix(vn(q), vn(q * 0.5), lod - o);
+}
+// view angle and log distance, turned so that no noise lattice lines up with the screen
+vec2 turfAt(float th, float z, float pitch){ float s = pitch * log(z); return vec2(0.80 * th + 0.60 * s, 0.80 * s - 0.60 * th); }
+
+// Standing grass drawn on the slope: rows of pointed blades, each row hiding the
+// foot of the one behind it. p is view angle and row height, cell is blade width
+// and row spacing, all in tangent units.
+// Wind shears a blade by sway cells per row of height, so roots stay put and tips swing.
+// Returns the height along the visible blade (0 root, 1 tip) and its own tone.
+vec2 sward(vec2 p, vec2 cell, float tall, float sway, float px){
+  vec2 q = p / cell, blade = vec2(0.0, 0.5);
+  float row = floor(q.y), up = q.y - row;
+  for (int k = 0; k < 2; k++) {
+    float n = row - float(k), h = up + float(k);
+    float x = q.x + 0.618 * n - h * (0.10 + 0.80 * fract(0.381 * n) + sway * (0.70 + 0.60 * fract(0.727 * n))); // each row leans downwind by its own amount
+    float a = hash21(vec2(floor(x) + 0.5, n)), t = h / (tall * (0.50 + 0.50 * a));
+    float b = fract(a * 57.31), off = fract(x) - 0.5 + 0.44 * (fract(a * 23.7) - 0.5);
+    float inside = edge((1.0 - t * t - 2.0 * abs(off)) * 0.5 * cell.x, px);
+    blade = mix(blade, vec2(min(t, 1.0), b), inside);
+  }
+  return blade;
+}
+
+// Uneven blade tips along an outline, most of them short; up is the height above it.
+float fringe(float th, float up, float lean, vec2 cell){
+  float comb = 0.80 * th / cell.x - lean * up / cell.y, a = hash21(vec2(floor(comb), 3.5));
+  return a * (0.25 + 0.75 * a) * (1.0 - abs(2.0 * fract(comb) - 1.0));
+}
+
+// One belt of woodland standing on the line base: two staggered rows of crowns,
+// each with its own height and outline, gathered into stands and clearings.
+vec3 woods(vec3 col, float th, float y, float base, float crowns, float tall, float clearing, float seed, vec3 lit, vec3 dark, float px){
+  if (y > base + tall * 1.15 || y < base - tall * 0.5) return col;
+  float stand = ss(clearing, clearing + 0.34, vn(vec2(th * 6.5 + seed, seed)));
+  float x = th * crowns + seed, h = 0.0;
+  for (int k = 0; k < 2; k++) {
+    float u = x + 0.5 * float(k), a = hash21(vec2(floor(u) + 0.5, seed + float(k))), b = fract(a * 57.31);
+    float s = 2.0 * abs(fract(u) - 0.5);
+    h = max(h, (0.42 + 0.58 * a) * sqrt(max(1.0 - pow(s, mix(1.1, 2.6, b)), 0.0)));
+  }
+  float leaf = vn(vec2(x * 4.3, y * crowns * 4.3));
+  float top = tall * (h * (0.35 + 0.65 * stand) + 0.34 * (leaf - 0.5)) * ss(0.0, 0.25, stand);
+  float d = base + top - y;
+  vec3 crown = mix(lit, dark, clamp(1.7 * d / tall + 0.9 * (0.5 - leaf), 0.0, 1.0));
+  return mix(col, crown, edge(d, px) * ss(-0.45, -0.10, (y - base) / tall));
+}
+
+// the mist glows where the low sun stands behind it
+vec3 aerial(vec3 col, float th, float z){
+  float toSun = th - uKeyDir.x / max(uKeyDir.z, 0.2);
+  vec3 mist = pMist + uGlow * 0.085 * pSeason.w * exp(-5.0 * toSun * toSun);
+  return air(col, mist, z);
+}
+
+vec3 valley(float th, float z, float dzdy, float px, float zc){
+  float X = th * z, d0 = z - ${f(MEADOW_LANE.z)};
+  float xp = ${f(MEADOW_LANE.x)} + d0 * d0 * (${f(MEADOW_LANE.bend)} + ${f(MEADOW_LANE.twist)} * d0);
+  float dxp = d0 * (${f(2 * MEADOW_LANE.bend)} + ${f(3 * MEADOW_LANE.twist)} * d0);
+  float inv = inversesqrt(1.0 + dxp * dxp);
+  float d = (X - xp) * inv, ad = abs(d); // metres from the lane, positive inside the bend
+  float ppm = 1.0 / (inv * length(vec2(z, (th - dxp) * dzdy)) * px); // pixels per metre across it
+  // Tufts, clumps and patches live in view angle and log distance, so they shrink
+  // with depth yet never smear along the perspective lines.
+  vec2 at = turfAt(th, z, 0.30);
+  float g = grain(at, 2.0 * px), tuft = grain(at * vec2(0.6, 1.4), 0.50 / z), patchy = vn(at * vec2(13.0, 26.0) + 7.0);
+  float foot = dzdy * px / z; // one pixel up the slope, relative to its distance
+  // single blades stand out on the near folds and merge into the tufts beyond them
+  float close = ss(88.0, 46.0, z);
+  vec2 cell = bladeCell(px), at2 = vec2(th, cell.y * (1.3 * tuft + 1.6 * patchy) - DROP / z);
+  // broad fronts cross every field; the near folds also show the gusts that comb the foreground
+  float along = windAlong(vec2(X, z)), sweep = sweepAt(along, windAcross(vec2(X, z)));
+  float gust = mix(sweep, 0.45 * sweep + 0.60 * gustAt(along, X), close);
+  float sway = 0.80 * gust + 0.10 * sin(uTime * 3.8 + along * 1.8 + 28.0 * patchy) * close;
+  vec2 blade = sward(at2, cell, 1.05 + 0.9 * patchy, sway, px);
+  float buried = 1.0 - 0.6 * pSeason.y; // fresh snow smooths the sward over
+  float tip = (blade.x - 0.45) * close * buried, tone = (blade.y - 0.5) * close * buried;
+  float spike = fringe(th, at2.y, 0.55, cell) * ss(0.25, 0.75, tuft) * (1.0 - 0.25 * gust);
+  float rag = foot * (2.0 * (g - 0.5) + 1.8 * (tuft - 0.5) - 6.0 * close * spike) + 0.020 * (patchy - 0.5);
+  // each fold is a luminous crest seen against the cool trough behind it, and dissolves along its length
+  float L = 0.42 + 0.10 * sin(0.045 * X + 0.030 * z + 1.0) + 0.18 * (patchy - 0.5) + 0.34 * exp((z / zc - 1.0) * 9.0), hollow = 0.0;
+  for (int j = 0; j < ${MEADOW_FOLDS.length}; j++) {
+    vec4 k = FOLD[j];
+    float zj = k.x * (1.0 + k.y * th + k.z * sin(4.2 * th + k.w));
+    float r = z / zj - 1.0 + rag;
+    float A = ss(-0.80, 0.55, sin(3.1 * th + 1.9 * k.w));
+    float e = edge(r * zj, dzdy * px), fold = A * exp(-abs(r) * (5.0 + 5.0 * patchy));
+    L += mix(0.46, -0.40, e) * fold;
+    hollow = max(hollow, fold * ss(0.0, 0.055, r)); // drifts settle inside the crease, never on its lip
+  }
+  float field = ss(0.8, 7.0, d) * ss(146.0, 122.0, z);
+  L = mix(L, 0.74 + 0.30 * (L - 0.42), 0.80 * field);
+  float furrow = sin(1.15 * d + 0.6 * sin(0.05 * X));
+  furrow = mix(furrow, clamp(2.4 * furrow + 0.5, -1.0, 1.0), ss(5.0, 12.0, 5.4 * ppm)) * ss(2.4, 6.5, 5.4 * ppm); // narrow troughs between broad ridges
+  L += furrow * (0.030 + 0.050 * field) + sin(4.4 * d + 1.2 * patchy) * 0.075 * field * ss(2.6, 5.5, 1.43 * ppm);
+  L -= 0.22 * exp(-(ad - 2.9) * (ad - 2.9) * 0.7);
+  L = clamp(mix(L, 0.22 + 0.62 * L, 0.7 * uAtmosphereExt.y), 0.0, 1.15);
+  float sh = 1.0 - 0.34 * ss(0.05, 0.85, sin(0.030 * X - 0.050 * uTime + 1.4) * sin(0.036 * z + 0.012 * X + 0.030 * uTime)) * (1.0 - uMisc.y);
+  // fine contour lines run along each fold, crowding toward its crest
+  float contour = sin(64.0 * log(z) + 7.0 * L + 5.0 * th) * (1.0 - field) * ss(0.030, 0.012, dzdy * px / z);
+  L += 0.050 * contour * (0.4 + 1.2 * tuft) + 0.17 * (g - 0.5) * (1.0 - 0.7 * close) + 0.20 * (tuft - 0.5) * (1.0 - 0.4 * field)
+    + 0.34 * tip + 0.16 * tone;
+  float pocket = ss(0.52, 0.22, tuft) * (1.0 - blade.x) * close; // dark gaps between the tussocks
+  L -= 0.16 * pocket;
+  float hue = sin(0.061 * X + 2.0) * sin(0.052 * z + 0.02 * X);
+  vec3 alb = turf(L) * (1.0 + vec3(0.16, 0.0, -0.12) * hue + vec3(0.30, 0.04, -0.26) * tone);
+  alb = mix(alb, pGold, 0.80 * field * ss(0.45, 0.95, L));
+  alb = mix(alb, pDeep * 1.25, 0.45 * pocket);
+  alb = mix(alb, mix(pMid, pGold, blade.x), 0.42 * close * ss(0.50, 0.80, vn(at * vec2(31.0, 47.0)))); // straw standing in the moss
+  float petal = fract(blade.y * 41.3), bloom = (1.0 - pSeason.x) * (1.0 - 0.8 * pSeason.z) * close;
+  alb = mix(alb, mix(vec3(0.62, 0.42, 0.86), vec3(0.92, 0.88, 0.74), step(0.5, fract(blade.y * 17.7))),
+    0.85 * bloom * step(0.945, petal) * ss(0.48, 0.66, blade.x) * ss(0.42, 0.62, patchy));
+  // scrub gathers in the damp creases and breaks their shadow into leafy clumps
+  float scrub = ss(0.42, 0.62, hollow * (0.45 + 0.9 * patchy) + 0.5 * (g - 0.5)) * (1.0 - field);
+  alb = mix(alb, pDeep * (0.35 + 0.75 * g), 0.62 * scrub);
+  // frost ribbons rest in the shaded folds and along the verge; snowfall fills everything but the crests
+  float drift = hollow + 0.60 * (patchy - 0.5) + 0.42 * (tuft - 0.5) + 0.30 * (g - 0.5) + 0.05 * contour - 0.45 * tip;
+  float snow = pSeason.x * max(0.86 * ss(0.46, 0.80, drift), 0.62 * ss(0.30, 0.62, exp(-(ad - 4.0) * (ad - 4.0) * 0.4) * (0.5 + patchy) + 0.4 * (g - 0.5)));
+  snow = max(snow, pSeason.y * (0.95 - 0.34 * ss(0.62, 1.05, L)));
+  alb = mix(alb, pSnow, snow);
+  L = max(L, 0.62 * snow * (1.0 - 0.75 * pSeason.y)); // snow scatters light into its own shade
+  float lane = edge(1.55 - ad + 0.55 * (g - 0.5) - 0.55 * blade.x * close, 1.0 / ppm) * min(1.0, 3.1 * ppm);
+  alb = mix(alb, pLane * (0.86 + 0.28 * g), lane);
+  vec3 col = alb * groundLight(mix(L, 0.72, lane), sh);
+  col += alb * uGlow * 0.10 * pSeason.w * ss(0.70, 1.10, L) * sh; // low sun skims the crests
+  col += alb * pKey * 0.9 * close * blade.x * blade.x * ss(0.62, 1.0, blade.y) * (0.55 + 0.90 * gust) * L * sh; // blades leaning into the light
+  // The wind turns the grass over: a pale warm sheen rides each front, a cooler shade follows it.
+  // Only standing grass answers; snow, gravel and scrub lie still, and dull light mutes it.
+  float breeze = (gust - 0.36) * (1.0 - snow) * (1.0 - lane) * (1.0 - 0.7 * scrub)
+    * (1.0 - 0.55 * uAtmosphereExt.y) * (1.0 - 0.60 * uMisc.y) * ss(0.10, 0.50, L);
+  col *= 1.0 + mix(vec3(0.72, 0.60, 0.30), vec3(0.42, 0.35, 0.17), close) * breeze;
+  return aerial(col, th, z);
+}
+
+void main(){
+  vec2 q = viewQ();
+  vec3 rd = viewRay(q, pView.y);
+  float th = rd.x / rd.z, y = rd.y / rd.z, px = pView.z;
+  vec2 k = knoll(th);
+  float eye = pView.x, bm = y + k.x, disc = bm * bm - 4.0 * k.y * eye;
+  float yKnoll = -k.x - 2.0 * sqrt(k.y * eye);
+  float b = valleyB(th), drop = DROP + pView.w;
+  float zc = 158.0 + 14.0 * sin(2.9 * th + 1.0);
+  float yCrest = b + RISE * zc - drop / zc;
+  float lift = pView.w * 0.0020;
+  float r0 = 0.112 + 0.024 * sin(2.3 * th - 1.2) + 0.005 * sin(8.3 * th + 0.4) - lift;
+  float r1 = 0.096 + 0.030 * sin(2.6 * th + 0.8) + 0.004 * sin(7.1 * th + 2.0) - lift;
+  float r2 = 0.058 + 0.013 * sin(3.4 * th + 2.6) + 0.003 * sin(12.0 * th) - 2.0 * lift;
+  vec3 col = pMist;
+  gl_FragDepth = 0.99999;
+
+  if (y > min(r0, r1) - px) {
+    col = sampleStageSkyLinear(rd);
+    float hw = 1.0 - smoothstep(0.004, mix(0.085, 0.13, clamp(uHaze * 0.5, 0.0, 1.0)), rd.y);
+    vec3 horizonFog = mix(uGroundFog.rgb, stageHaze(rd) + uGlow * 0.06, hw);
+    col = mix(col, horizonFog, hw);
+  }
+  if (y < max(r0, r1) + 0.032 && y > yCrest - px) {
+    // wooded slate hills: deepest along the crest, dissolving into the mist at their foot
+    float weave = vn(vec2(th * 34.0 + 60.0 * y, y * 210.0)), leafy = vn(vec2(th * 150.0, y * 330.0));
+    vec3 far = aerial(mix(pMist, pSlate, 0.62 * exp((y - r0) * 14.0)), th, 260.0);
+    vec3 pine = aerial(pSlate * 0.62, th, 230.0);
+    col = woods(col, th, y, r0 - 0.002, 88.0, 0.014, 0.18, 3.0, mix(far, pine, 0.45), pine, px);
+    col = mix(col, far, edge(r0 - y, px));
+    float field = ss(0.40, 0.60, weave), deep = 0.42 + 0.58 * exp((y - r1) * 17.0);
+    vec3 hill = aerial(mix(pMist, pSlate, (0.74 + 0.20 * field + 0.16 * (leafy - 0.5)) * deep), th, 170.0);
+    vec3 oak = aerial(mix(pSlate, pDeep * groundLight(0.3, 1.0), 0.25) * 0.50, th, 150.0);
+    col = woods(col, th, y, r1 - 0.003, 58.0, 0.024, 0.10, 11.0, mix(hill, oak, 0.40), oak, px);
+    col = mix(col, hill, edge(r1 - y, px));
+    // copses step down the hillside into the haze
+    float slope = r1 - r2;
+    col = woods(col, th, y, r1 - 0.34 * slope + 0.006 * sin(9.0 * th + 1.0), 50.0, 0.017, 0.42, 23.0, mix(hill, oak, 0.34), mix(hill, oak, 0.80), px);
+    col = woods(col, th, y, r1 - 0.70 * slope + 0.005 * sin(7.0 * th + 4.0), 44.0, 0.019, 0.46, 37.0, mix(hill, oak, 0.28), mix(hill, oak, 0.70), px);
+    vec3 low = mix(mix(pMist, pSlate, 0.80), turf(0.25) * groundLight(0.3, 1.0), 0.42) * (0.90 + 0.20 * leafy);
+    vec3 grove = mix(pDeep * 0.40 * groundLight(0.3, 1.0), pSlate * 0.6, 0.45);
+    col = woods(col, th, y, r2 - 0.003, 40.0, 0.021, 0.30, 51.0, mix(low, grove, 0.45), mix(grove, pMist, 0.16), px);
+    col = mix(col, mix(low, pMist, 0.55 * ss(0.0, 0.035, r2 - y)), edge(r2 - y, px));
+    // a leafy belt in the crease between the sunlit hill and the mist
+    vec3 belt = pDeep * 0.55 * groundLight(0.30, 1.0);
+    col = woods(col, th, y, yCrest - 0.002, 40.0, 0.021, 0.34, 67.0, mix(belt * 2.0, pMist, 0.16), mix(belt, pMist, 0.18), px);
+  }
+  if (y < yCrest + px && y > yKnoll - px) {
+    float bv = b - y;
+    float z = (sqrt(bv * bv + 4.0 * RISE * drop) - bv) / (2.0 * RISE);
+    col = mix(col, valley(th, min(z, zc), 1.0 / (RISE + drop / (z * z)), px, zc), edge(yCrest - y, px));
+    gl_FragDepth = depthFromVz(z * 1.012 + 0.3, ZNEAR, ZFAR);
+  }
+  if (y < yKnoll + 9.0 * px) {
+    float z = 2.0 * eye / (sqrt(max(disc, 0.0)) - bm);
+    vec2 cell = bladeCell(px), at = vec2(th * z, z);
+    float along = windAlong(at), gust = gustAt(along, at.x), sway = 0.75 * gust + 0.10 * sin(uTime * 3.8 + along * 1.8 + 9.0 * th);
+    float cov = edge(yKnoll + (9.0 * fringe(th, y - yKnoll, 0.35 + 0.80 * gust, cell) - 0.5) * px - y, px);
+    float g = grain(turfAt(th, z, 0.35), 2.0 * px);
+    vec2 blade = sward(vec2(th, -EYE / z), vec2(1.1, 1.4) * cell, 1.3 + 0.6 * g, sway, px);
+    float close = ss(0.10, 0.40, 1.0 - k.y * z * z / eye);
+    vec3 turfCol = knollCol(at) * (0.76 + 0.48 * g) * mix(0.70, 1.0, close) * (1.0 + close * (1.0 - 0.6 * pSeason.y) * (1.10 * (blade.x - 0.42) + 0.35 * (blade.y - 0.5)));
+    col = mix(col, air(turfCol, pMist, z), cov);
+    if (cov > 0.5) gl_FragDepth = depthFromVz(z * 1.004 + 0.02, ZNEAR, ZFAR);
+  }
+  outColor = finish(col);
+}
+`;
+var MEADOW_GRASS_VERT = VERTEX_HEADER + palette2("") + MEADOW_TERR_GLSL + MEADOW_PALETTE_GLSL + `
+layout(location = 0) in vec3 aVert;      // x: side (-1..1), y: height t (0..1), z: spine fold
+layout(location = 1) in vec4 aInstPos;   // x: worldX, y: worldZ, z: height, w: width
+layout(location = 2) in vec4 aInstVar;   // x: yaw, y: lean, z: hueSeed, w: phase
+out vec3 vColor;
+void main(){
+  meadowPalette();
+  float elev = uWin.w, t = aVert.y, hue = aInstVar.z;
+  vec2 xz = aInstPos.xy;
+  vec3 ro = meadowCam(elev);
+  float dist = xz.y;
+  // blades sink into the knoll and take its colour long before they become sub-pixel teeth
+  // while a few straw stems linger, so the standing grass thins out instead of ending
+  float melt = ss(2.8, 8.0, dist - 4.2 * elev + 2.4 * (hue - 0.5) - 5.2 * ss(0.80, 0.98, hue));
+  float bladeH = aInstPos.z * (1.0 + 0.5 * elev) * (1.0 - melt) * (1.0 - 0.45 * pSeason.y);
+  float bladeW = aInstPos.w * (1.0 + 0.12 * dist) * (1.0 - 0.45 * melt);
+  float along = windAlong(xz), gust = gustAt(along, xz.x);
+  float flutter = sin(uTime * 3.8 + aInstVar.w * 28.0 + along * 1.8) * 0.28;
+  float bend = (aInstVar.y + 0.22 + 0.24 * pSeason.x + 0.52 * gust + 0.14 * flutter) * t * t;
+  vec2 right = vec2(cos(aInstVar.x), -sin(aInstVar.x));
+  vec2 face = vec2(-right.y, right.x);
+  float halfW = bladeW * (1.0 - t * sqrt(t));
+  vec3 wp = vec3(xz.x, meadowH(xz) - 0.03 + bladeH * t * max(0.45, 1.0 - 0.32 * bend * bend), xz.y);
+  wp.xz += right * (aVert.x * halfW) + face * (aVert.z * halfW * 0.42 + bend * bladeH * 0.35) + WIND * (bend * bladeH * 0.72);
+  // painterly gradient: shaded emerald root, velvety body, sunlit translucent tip
+  vec3 root = knollCol(xz);
+  vec3 alb = mix(pDeep * mix(0.62, 1.10, pSeason.x), mix(pMid, pCrest, 0.35 * hue), ss(0.05, 0.70, t));
+  alb = mix(alb, mix(pCrest, pGold, 0.5 * hue), 0.62 * ss(0.55, 1.0, t));
+  float frost = max(pSeason.x * 0.34 * ss(0.30, 1.0, t), pSeason.y * (0.62 + 0.30 * t));
+  alb = mix(alb, pSnow, frost);
+  float side = 0.5 + 0.5 * dot(normalize(vec3(face.x, 0.9, face.y)), uKeyDir);
+  vec3 col = alb * groundLight(t * (0.30 + 0.62 * side) + 0.26 * ss(2.0, 8.0, dist) + 0.10 * pSeason.x, 0.92);
+  vec3 view = normalize(wp - ro);
+  float back = max(dot(view, uKeyDir), 0.0);
+  col += pKey * alb * t * t * (0.25 + 1.5 * back * back * back) * (1.0 - 0.7 * pSeason.y);
+  vColor = air(mix(col, root, max(melt, 0.85 * ss(0.36, 0.0, t))), pMist, dist);
+  gl_Position = projectWin(wp, ro, meadowTilt(elev), ZNEAR, ZFAR);
+}
+`;
+var MEADOW_GRASS_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + `
+in vec3 vColor;
+out vec4 outColor;
+void main(){ outColor = finish(vColor); }
+`;
+var MEADOW_FLOWER_VERT = VERTEX_HEADER + palette2("") + MEADOW_TERR_GLSL + MEADOW_PALETTE_GLSL + `
+layout(location = 0) in vec3 aVert;      // 3D flower cup vertex
+layout(location = 1) in vec4 aInstPos;   // x: worldX, y: worldZ, z: stemH, w: scale
+layout(location = 2) in vec4 aInstVar;   // x: yaw, y: colorIdx, z: phase, w: unused
+out vec3 vColor;
+void main(){
+  meadowPalette();
+  float elev = uWin.w;
+  vec2 xz = aInstPos.xy;
+  float gust = gustAt(windAlong(xz), xz.x);
+  float sway = (0.14 + 0.34 * gust + 0.06 * sin(uTime * 3.1 + aInstVar.z * 20.0)) * aInstPos.z;
+  float c = cos(aInstVar.x), s = sin(aInstVar.x);
+  // blossoms sleep through autumn and winter and shrink away before they turn into sub-pixel dots
+  float bloom = (1.0 - pSeason.x) * (1.0 - 0.75 * pSeason.z) * (1.0 - ss(4.5, 8.0, xz.y - 2.5 * elev));
+  vec3 p = vec3(aVert.x * c - aVert.z * s, aVert.y, aVert.x * s + aVert.z * c) * aInstPos.w * bloom;
+  vec3 wp = vec3(xz.x + WIND.x * sway + p.x, meadowH(xz) + aInstPos.z + p.y, xz.y + WIND.y * sway + p.z);
+  float k = aInstVar.y;
+  vec3 petal = k < 0.48 ? vec3(0.42, 0.30, 0.72) : k < 0.80 ? vec3(0.86, 0.66, 0.12) : vec3(0.80, 0.78, 0.72);
+  petal = mix(vec3(0.80, 0.60, 0.12), petal, ss(0.18, 0.45, length(aVert.xz)));
+  vColor = petal * (0.65 + 0.35 * clamp(aVert.y * 2.5 + 0.5, 0.0, 1.0)) * groundLight(0.62, 0.9);
+  gl_Position = projectWin(wp, meadowCam(elev), meadowTilt(elev), ZNEAR, ZFAR);
+}
+`;
+var MEADOW_FLOWER_FRAG = MEADOW_GRASS_FRAG;
+var MEADOW_CYPRESS_VERT = VERTEX_HEADER + palette2("") + MEADOW_TERR_GLSL + MEADOW_PALETTE_GLSL + `
+layout(location = 0) in vec3 aVert;      // lathe point: x/z on the unit circle, y: height t
+layout(location = 1) in vec4 aInst;      // x: worldX, y: worldZ, z: height, w: radius
+layout(location = 2) in vec4 aVar;       // x: hueSeed, y: lean, z: shrub, w: unused
+out vec3 vColor;
+void main(){
+  meadowPalette();
+  float elev = uWin.w, t = aVert.y;
+  // every tier of every plant swells, shrinks and shifts on its own
+  float tier = hash21(vec2(float(gl_VertexID) + 0.5, floor(aVar.x * 977.0)));
+  float flame = (0.42 + 1.55 * sqrt(t)) * (1.0 - 0.94 * t * sqrt(t)), bush = sqrt(max(1.0 - t * t, 0.0)) * (0.80 + 0.20 * ss(0.0, 0.3, t));
+  float wide = aInst.w * mix(flame * 0.74, bush, aVar.z) * mix(0.70, 1.30, tier) * (1.0 + aVar.z * (0.9 * tier - 0.35));
+  float tall = t + (tier - 0.5) * mix(0.07, 0.62, aVar.z) * ss(0.0, 0.2, t) * step(t, 0.99);
+  vec3 wp = vec3(aInst.x, valleyH(aInst.xy) - 0.15 - 0.22 * aVar.z * aInst.z, aInst.y);
+  // crowns bow as the same fronts pass, rooted at the foot, then rock on their own
+  float along = windAlong(aInst.xy), gust = sweepAt(along, windAcross(aInst.xy));
+  float bow = mix(0.045, 0.110, aVar.z) * gust + mix(0.008, 0.022, aVar.z) * sin(uTime * 2.3 + aVar.x * 17.0 - along * 0.4);
+  wp += vec3(aVert.x * wide + aVar.y * t * t * aInst.z, tall * aInst.z, aVert.z * wide);
+  wp.xz += WIND * (bow * t * t * aInst.z);
+  vec3 n = normalize(vec3(aVert.x, 0.18 + mix(0.5, 1.3, aVar.z) * t * t + 0.5 * (tier - 0.5), aVert.z));
+  float sun = max(dot(n, normalize(uKeyDir + vec3(0.0, 0.0, -0.35))), 0.0);
+  // evergreens stay the dark anchor of every season
+  vec3 alb = mix(vec3(0.016, 0.058, 0.036), vec3(0.030, 0.080, 0.042), aVar.x);
+  alb = mix(alb, mix(pDeep, pMid, (0.25 + 0.75 * t) * aVar.x) * 0.80, aVar.z);
+  alb *= mix(0.62, 0.40, aVar.z) + mix(0.76, 1.20, aVar.z) * tier; // needles catch and lose the light tier by tier
+  alb = mix(alb, pSnow, (0.12 * pSeason.x + 0.22 * pSeason.y) * ss(0.35, 0.95, n.y + 0.5 * aVert.x + 0.3 * t));
+  vec3 col = alb * (pKey * (0.07 + 1.70 * sun * sun) + pSky * (0.45 + 0.75 * t)) * mix(1.0, ss(-0.15, 0.75, t), 0.75 * aVar.z);
+  vColor = air(col, pMist, aInst.y);
+  gl_Position = projectWin(wp, meadowCam(elev), meadowTilt(elev), ZNEAR, ZFAR);
+}
+`;
+var MEADOW_CYPRESS_FRAG = MEADOW_GRASS_FRAG;
+var MEADOW_SHADOW_VERT = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + MEADOW_TERR_GLSL + `
+layout(location = 0) in vec2 aQuad;
+layout(location = 1) in vec4 aInst;
+layout(location = 2) in vec4 aVar;
+out vec2 vUv;
+out float vFade;
+void main(){
+  float elev = uWin.w, along = 0.5 + 0.5 * aQuad.y;
+  vec2 away = -normalize(uKeyDir.xz + vec2(0.0, 1e-4));
+  float reach = aInst.z * min(length(uKeyDir.xz) / max(uKeyDir.y, 0.05), 3.4);
+  vec2 xz = aInst.xy + away * (along * reach - 0.2) + vec2(-away.y, away.x) * aQuad.x * max(1.35 * aInst.w, 0.0055 * aInst.y);
+  vec3 wp = vec3(xz.x, valleyH(xz) + 0.03, xz.y);
+  vUv = vec2(aQuad.x, along);
+  vFade = 0.62 * (1.0 - 0.75 * ss(80.0, 135.0, aInst.y)) * (1.0 - 0.85 * uAtmosphereExt.y) * (1.0 - 0.7 * uMisc.y);
+  gl_Position = projectWin(wp, meadowCam(elev), meadowTilt(elev), ZNEAR, ZFAR);
+}
+`;
+var MEADOW_SHADOW_FRAG = GL3_COMMON_HEADER + `
+in vec2 vUv;
+in float vFade;
+out vec4 outColor;
+void main(){
+  float w = 0.30 + 0.70 * ss(1.0, 0.25, vUv.y);
+  float a = vFade * ss(1.0, 0.45, abs(vUv.x) / w) * ss(1.0, 0.35, vUv.y);
+  outColor = vec4(mix(vec3(1.0), vec3(0.42, 0.52, 0.62), a), 1.0);
+}
+`;
 var MOTE_VERT = GL3_COMMON_HEADER + [
   "layout(location = 0) in vec2 aQuad;",
   // -1..1 billboard quad
@@ -5898,7 +6701,7 @@ var MOTE_VERT = GL3_COMMON_HEADER + [
   "  vTint = aInstVar.w;",
   "}"
 ].join("\n");
-var MOTE_FRAG = GL3_COMMON_HEADER + [
+var MOTE_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + [
   "in vec2 vUv;",
   "in float vBlink;",
   "in float vTint;",
@@ -5908,545 +6711,1209 @@ var MOTE_FRAG = GL3_COMMON_HEADER + [
   "  if (r2 > 1.0) discard;",
   "  float glow = exp(-r2 * 4.8);",
   "  float night = uMisc.y;",
-  "  vec3 firefly = mix(vec3(1.0, 0.84, 0.28), vec3(0.75, 1.0, 0.35), vTint) * glow * (0.35 + 0.85 * vBlink) * night * 1.35;",
+  "  // fireflies sleep through winter; only faint drifting glints remain over snow",
+  "  float awake = 1.0 - 0.94 * ss(0.20, 0.55, uWeatherEnv.y);",
+  "  vec3 firefly = mix(vec3(1.0, 0.84, 0.28), vec3(0.75, 1.0, 0.35), vTint) * glow * (0.35 + 0.85 * vBlink) * night * 1.35 * awake;",
   "  vec3 pollen = vec3(1.0, 0.96, 0.82) * exp(-r2 * 9.0) * (0.2 + 0.4 * vBlink) * (1.0 - night) * 0.42;",
   "  outColor = vec4(firefly + pollen, 1.0);",
   "}"
 ].join("\n");
 
+// src/companion-stage/geometry-city.ts
+var CITY_CAMERA = {
+  eye: 0.32,
+  climb: 0.42,
+  horizon: 0.16,
+  lift: 0.055,
+  focal: 0.86,
+  maxZoom: 1.75,
+  convergence: 0.17,
+  near: 0.08,
+  far: 90
+};
+var CITY_AVENUE = { x: -0.14, lean: 0.021, sway: 0.23, rate: 0.61, phase: -1.45, half: 0.68 };
+var CITY_LAMPS = [3.9, 6.7, 10.5, 13.75, 16.9];
+var CITY_TREES = [5.3, 8.7, 12.1, 15.1, 17.65];
+var CITY_BRIDGE = { y: 15.7, z: 25, half: 7.1, radius: 1.06 };
+var CITY_STYLE = {
+  glass: 0,
+  fins: 1,
+  ribbon: 2,
+  masonry: 3,
+  apartment: 4,
+  shop: 5,
+  balcony: 6,
+  sign: 7,
+  metal: 8,
+  foliage: 9,
+  car: 10,
+  lamp: 11,
+  spire: 12,
+  pier: 13,
+  windscreen: 14
+};
+function avenueX(z) {
+  return CITY_AVENUE.x + CITY_AVENUE.lean * z + CITY_AVENUE.sway * Math.sin(CITY_AVENUE.rate * z + CITY_AVENUE.phase);
+}
+function mulberry323(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = a + 1831565813 >>> 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function buildCityBlockMesh() {
+  const ring = [
+    [-1, -1, 0],
+    [1, -1, 0],
+    [1, -1, 1],
+    [1, 1, 1],
+    [1, 1, 0],
+    [-1, 1, 0],
+    [-1, 1, 1],
+    [-1, -1, 1]
+  ];
+  const k = Math.SQRT1_2;
+  const normals = [[0, -1], [k, -k], [1, 0], [k, k], [0, 1], [-k, k], [-1, 0], [-k, -k]];
+  const data = [], idx = [];
+  ring.forEach((from, i) => {
+    const to = ring[(i + 1) % 8], [nx, nz] = normals[i], b = i * 4;
+    for (const [corner, y] of [[from, 0], [to, 0], [to, 1], [from, 1]]) data.push(corner[0], y, corner[1], corner[2], nx, 0, nz);
+    idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  });
+  for (const y of [0, 1]) {
+    const first = data.length / 7;
+    for (const [x, z, axis] of ring) data.push(x, y, z, axis, 0, y ? 1 : -1, 0);
+    for (let i = 1; i < 7; i++) idx.push(first, first + i + (1 - y), first + i + y);
+  }
+  return { data: new Float32Array(data), idx: new Uint16Array(idx), triCount: idx.length / 3 };
+}
+function buildCityBridgeMesh() {
+  const { half, radius } = CITY_BRIDGE;
+  const data = [], idx = [];
+  const segments = 16, sides = 20;
+  for (let i = 0; i <= segments; i++) {
+    const t = 2 * i / segments - 1;
+    const z = t * (1.2 * t - 1.8), slope = (2.4 * t - 1.8) / half;
+    for (let j = 0; j <= sides; j++) {
+      const angle = 2 * Math.PI * j / sides, y = Math.sin(angle), face = Math.cos(angle);
+      const nx = slope * face, length = Math.hypot(nx, y, face);
+      data.push(half * t, y * radius, z - face * radius, j / sides, nx / length, y / length, -face / length);
+      if (i === segments || j === sides) continue;
+      const a = i * (sides + 1) + j, b = a + sides + 1;
+      idx.push(a, b, b + 1, a, b + 1, a + 1);
+    }
+  }
+  return { data: new Float32Array(data), idx: new Uint16Array(idx) };
+}
+var S = CITY_STYLE;
+function generateCityInstances() {
+  const rnd = mulberry323(2612231);
+  const parts = [];
+  const lights = [], colours = [];
+  function part(style, x, y, z, w, h, d, chamfer = 0, yaw = 0, seed = rnd()) {
+    parts.push({ x, y, z, w, h, d, yaw, style, seed, chamfer });
+  }
+  function light(x, y, z, size, red = false) {
+    lights.push(x, y, z, size);
+    colours.push(red ? 1 : 0, rnd(), 0, 0);
+  }
+  const bridge = CITY_BRIDGE;
+  for (const side of [-1, 1]) {
+    const x = side * 3.05, z = 30.4 - side * 1.15, height = 24.7 + side * 0.35;
+    part(S.spire, x, 0, z, 3.55, height, 3.7, 0.16, 0.2);
+    light(x, height + 0.03, z, 0.13, true);
+  }
+  for (const side of [-1, 0, 1]) {
+    const x = side * 6.05, z = bridge.z + 1 - side * 1.58 + (side ? 0.85 : 0);
+    part(S.pier, x, 0, z, 3.15, bridge.y + 0.56, 3.46, 0.11, 0.2);
+  }
+  for (let i = -6; i <= 6; i++) {
+    const x = 3.3 * i + 0.6, h = 3 + rnd() * 6;
+    part(S.glass, x, 0, 39, 3.1, h, 3.2, 0.12);
+    part(S.ribbon, x, h, 39, 2.5, 0.7 + rnd(), 2.6);
+  }
+  part(S.ribbon, 0.65, 0, 20, 9, 2.1, 2.6, 0.18, 0.15);
+  part(S.masonry, -2.8, 0, 17, 3.9, 8.9, 2.7, 0.17, 0.14);
+  part(S.fins, -2.8, 8.9, 17, 3.1, 1.15, 2.1, 0.4, 0.14);
+  part(S.ribbon, -2.8, 10.05, 17, 2.1, 0.36, 1.8, 0.73);
+  for (let i = 0; i < 4; i++) {
+    const width = 1.6 - i * 0.23;
+    part(S.balcony, -2.8, 10.41 + i * 0.143, 17, width, 0.143, width, width * 0.3);
+  }
+  part(S.glass, 4.3, 0, 17, 4.5, 6.5, 3, 0.32, 0.1);
+  function frontage(side, start, end, edge, height, style) {
+    const z = (start + end) / 2, d = end - start, seed = rnd();
+    const x = side * (edge + 1.6);
+    part(S.shop, x, 0, z, 3.2, 0.89, d, 0.07, 0, seed);
+    part(style, x, 0.89, z, 3.2, height - 0.89, d, 0.09, 0, seed);
+    part(S.balcony, x, 0.78, z, 3.56, 0.13, d + 0.04, 0.13);
+    if (style === S.apartment) {
+      const floors = Math.round((height - 0.89) / 0.36);
+      for (let i = 1; i < floors; i++) {
+        const y = 0.89 + (height - 0.89) * i / floors;
+        part(S.balcony, side * edge, y, z, 0.48, 0.12, d * 0.68, 0.22);
+        if (i % 4 === 1) part(S.foliage, side * (edge - 0.2), y + 0.06, z - d * 0.27, 0.23, 0.29, 0.45, 0.08);
+      }
+    }
+    if (end < 14) {
+      part(S.sign, side * (edge - 0.12), 0.48 + 0.23 * seed, start + d * 0.29, 0.12, 0.23 + rnd() * 0.22, 0.052, 0.01);
+      part(S.sign, side * (edge - 0.06), 0.4, start + d * 0.65, 0.12, 0.25, 0.04);
+      part(S.foliage, side * (edge - 0.11), 0.88, z + 0.05, 0.28, 0.24, 0.78, 0.06);
+    }
+  }
+  frontage(-1, 0.5, 3.9, 1.32, 5.6, S.ribbon);
+  frontage(-1, 4, 6.3, 1.25, 7.4, S.masonry);
+  frontage(-1, 6.35, 7.83, 1.37, 7.4, S.glass);
+  frontage(-1, 8.05, 9.81, 1.3, 3.28, S.fins);
+  frontage(-1, 9.86, 12.2, 1.02, 2.21, S.masonry);
+  frontage(-1, 12.32, 14.9, 1.46, 4.65, S.ribbon);
+  frontage(1, 0.7, 4.45, 1.38, 6.7, S.masonry);
+  frontage(1, 4.5, 7.67, 1.46, 8.8, S.apartment);
+  frontage(1, 7.75, 9.55, 1.65, 4.9, S.fins);
+  frontage(1, 9.75, 12.6, 1.48, 3.45, S.apartment);
+  frontage(1, 12.72, 15.15, 1.73, 3.05, S.glass);
+  for (const z of [3.35, 4.18, 5.88, 6.61, 7.16, 8.8, 10.14, 11.2]) {
+    const x = avenueX(z) - 0.54 + (rnd() - 0.5) * 0.036;
+    const yaw = Math.atan((avenueX(z + 0.2) - avenueX(z - 0.2)) / 0.4);
+    const seed = rnd(), height = 0.047 + 0.022 * rnd();
+    part(S.car, x, 0.012, z, 0.19, 0.084, 0.46, 0.024, yaw, seed);
+    part(S.windscreen, x, 0.096, z + 0.018, 0.171, height, 0.31, 0.025, yaw, seed);
+    for (const offset of [-0.14, 0.14]) {
+      part(S.metal, x + offset * Math.sin(yaw), 0, z + offset, 0.194, 0.057, 0.071, 0.012, yaw);
+    }
+    light(x - 0.058 - 0.24 * Math.sin(yaw), 0.069, z - 0.24, 0.046);
+    light(x + 0.058 - 0.24 * Math.sin(yaw), 0.069, z - 0.24, 0.046);
+  }
+  for (const side of [-1, 1]) {
+    for (const z of CITY_LAMPS) {
+      const x = avenueX(z) + side * 0.79;
+      part(S.metal, x, 0, z, 0.022, 0.58, 0.022);
+      part(S.metal, x - side * 0.11, 0.57, z, 0.24, 0.014, 0.022);
+      part(S.lamp, x - side * 0.21, 0.55, z, 0.092, 0.022, 0.042);
+      light(x - side * 0.21, 0.55, z, 0.24);
+    }
+    for (const z of CITY_TREES) {
+      const x = avenueX(z) + side * 0.96 + (rnd() - 0.5) * 0.14;
+      part(S.metal, x, 0, z, 0.032, 0.58, 0.045);
+      for (let j = -1; j <= 1; j++) {
+        part(S.foliage, x + j * 0.15, 0.25 + rnd() * 0.22, z + j * 0.08, 0.38, j ? 0.33 : 0.54, 0.49, 0.13);
+      }
+    }
+  }
+  parts.sort((a, b) => a.z - a.d / 2 - (b.z - b.d / 2));
+  const pack = (pick) => new Float32Array(parts.flatMap(pick));
+  return {
+    blockN: parts.length,
+    pos: pack((p) => [p.x, p.y, p.z, p.h]),
+    dims: pack((p) => [p.w, p.d, p.seed, p.style]),
+    form: pack((p) => [p.yaw, p.chamfer, 0, 0]),
+    bridgePos: new Float32Array([0, bridge.y, bridge.z, 1]),
+    lightN: lights.length / 4,
+    lPos: new Float32Array(lights),
+    lVar: new Float32Array(colours)
+  };
+}
+
 // src/companion-stage/shader-city.ts
-var CITY_CAM_GLSL = [
-  "vec3 cityCam(float elev){ return vec3(0.0, mix(9.2, 26.0, elev), 0.0); }",
-  "float cityTilt(float elev){ return mix(0.015, 0.25, elev); }",
-  ""
-].join("\n");
-var CITY_BASE_FRAG = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + CITY_CAM_GLSL + [
-  "out vec4 outColor;",
-  "const float ZNEAR = 0.4;",
-  "const float ZFAR = 220.0;",
-  "void main(){",
-  "  vec2 q = viewQ();",
-  "  float elev = uWin.w;",
-  "  float tilt = cityTilt(elev);",
-  "  vec3 rd = viewRay(q, tilt);",
-  "  vec3 ro = cityCam(elev);",
-  "  float night = uMisc.y;",
-  "  vec3 cityGlow = mix(vec3(0.08, 0.09, 0.12), vec3(0.20, 0.12, 0.22), night) + uGlow * 0.25;",
-  "  if (rd.y >= 0.0) {",
-  "    vec3 col = sampleStageSkyLinear(rd);",
-  "    // warm urban light dome rising above the horizon",
-  "    col += cityGlow * exp(-rd.y * 7.5) * mix(0.18, 0.92, night);",
-  "    gl_FragDepth = 0.99999;",
-  "    outColor = finish(stageWeather(col, 0.0));",
-  "  } else {",
-  "    float t = min(ZFAR - 1.0, ro.y / max(-rd.y, 1e-4));",
-  "    vec3 p = ro + rd * t;",
-  "    // central dark reflective river/boulevard corridor + flanking dark asphalt avenues",
-  "    float riverMask = 1.0 - ss(5.6, 6.4, abs(p.x));",
-  "    float curb = ss(6.8, 6.2, abs(p.x)) * ss(5.5, 6.1, abs(p.x));",
-  "    vec3 rDir = normalize(vec3(rd.x, abs(rd.y), rd.z));",
-  "    vec3 skyR = sampleStageSkyLinear(rDir) + cityGlow * exp(-rDir.y * 5.0) * mix(0.15, 0.8, night);",
-  "    // subtle water ripples & reflected skyscraper shimmer in the central boulevard/river",
-  "    float rip = sin(p.z * 2.2 - uTime * 2.4 + vn(p.xz * 0.9) * 5.0) * 0.5 + 0.5;",
-  "    float shimmer = ss(0.46, 0.94, vn(vec2(p.x * 1.15, p.z * 0.16 + rip * 0.35))) * mix(0.22, 1.0, night);",
-  "    vec3 shimmerCol = mix(vec3(1.0, 0.66, 0.28), vec3(0.35, 0.80, 1.0), vn(vec2(p.x * 0.65, p.z * 0.09)));",
-  "    float fres = 0.08 + 0.82 * pow(1.0 - max(-rd.y, 0.0), 4.0);",
-  "    vec3 river = mix(vec3(0.012, 0.018, 0.032), skyR * 0.78, fres) + shimmerCol * shimmer * 0.44 * (0.5 + 0.5 * rip);",
-  "    // street grid & dashed lane lines",
-  "    float roadGrid = ss(0.06, 0.0, abs(fract(p.x * 0.14) - 0.5)) + ss(0.05, 0.0, abs(fract(p.z * 0.08) - 0.5));",
-  "    vec3 street = stageSurface(vec3(0.025, 0.028, 0.036), 1.0) * (uAmb * 1.1 + 0.35) + skyR * 0.14 * fres * (1.0 - 0.35 * uWeatherEnv.x);",
-  "    street += vec3(0.85, 0.68, 0.35) * roadGrid * 0.08 * (0.4 + 0.6 * night);",
-  "    // glowing boulevard edge lamps",
-  "    float lampZ = ss(0.16, 0.02, abs(fract(p.z * 0.18) - 0.5));",
-  "    vec3 col = mix(street, river, riverMask) + vec3(1.0, 0.74, 0.42) * curb * (0.28 + 0.8 * lampZ) * mix(0.15, 0.9, night);",
-  "    float fog = 1.0 - exp(-t * (0.0085 + 0.012 * uAtmosphereExt.x));",
-  "    vec3 hz = stageHaze(rd) + cityGlow * mix(0.20, 0.88, night);",
-  "    col = mix(col, hz, fog);",
-  "    gl_FragDepth = depthFromVz(rd.z * t + 0.05, ZNEAR, ZFAR);",
-  "    outColor = finish(stageWeather(col, 0.0));",
-  "  }",
-  "}"
-].join("\n");
-var CITY_BLDG_VERT = GL3_COMMON_HEADER + CITY_CAM_GLSL + [
-  "layout(location = 0) in vec3 aPos;",
-  // unit box [-0.5..0.5, 0..1, -0.5..0.5]
-  "layout(location = 1) in vec3 aNorm;",
-  "layout(location = 2) in vec4 aInstPos;",
-  // x, baseY, z, height
-  "layout(location = 3) in vec4 aInstDims;",
-  // x: width, y: depth, z: seed, w: style (0..3)
-  "out vec3 vWorldPos;",
-  "out vec3 vLocal;",
-  "out vec3 vNormal;",
-  "out vec3 vDims;",
-  "out float vSeed;",
-  "out float vStyle;",
-  "out vec3 vCam;",
-  "const float ZNEAR = 0.4;",
-  "const float ZFAR = 220.0;",
-  "void main(){",
-  "  float elev = uWin.w;",
-  "  vec3 ro = cityCam(elev);",
-  "  float tilt = cityTilt(elev);",
-  "  vec3 dims = vec3(aInstDims.x, aInstPos.w, aInstDims.y);",
-  "  vec3 wp = vec3(aInstPos.x, aInstPos.y, aInstPos.z) + aPos * dims;",
-  "  vWorldPos = wp;",
-  "  vLocal = aPos;",
-  "  vNormal = aNorm;",
-  "  vDims = dims;",
-  "  vSeed = aInstDims.z;",
-  "  vStyle = aInstDims.w;",
-  "  vCam = ro;",
-  "  gl_Position = projectWin(wp, ro, tilt, ZNEAR, ZFAR);",
-  "}"
-].join("\n");
-var CITY_BLDG_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + [
-  "in vec3 vWorldPos;",
-  "in vec3 vLocal;",
-  "in vec3 vNormal;",
-  "in vec3 vDims;",
-  "in float vSeed;",
-  "in float vStyle;",
-  "in vec3 vCam;",
-  "out vec4 outColor;",
-  "void main(){",
-  "  vec3 rel = vWorldPos - vCam;",
-  "  float dist = length(rel);",
-  "  vec3 rd = rel / max(dist, 1e-4);",
-  "  vec3 n = normalize(vNormal);",
-  "  float night = uMisc.y;",
-  "  float dusk = ss(-0.1, 0.35, length(uGlow)) * (1.0 - night);",
-  "  float litAmt = clamp(night * 1.1 + dusk * 0.55, 0.06, 1.0);",
-  "  // architectural palette: glass steel, warm limestone, dark slate",
-  "  vec3 baseMat = vStyle < 1.0 ? vec3(0.09, 0.12, 0.16) : vStyle < 2.0 ? vec3(0.16, 0.16, 0.18) : vec3(0.11, 0.13, 0.18);",
-  "  baseMat *= 0.80 + 0.40 * fract(vSeed * 13.7);",
-  "  float dif = max(dot(n, uKeyDir), 0.0) * 0.85 + 0.22 * max(dot(n, normalize(vec3(0.35, 0.55, -0.75))), 0.0);",
-  "  vec3 reflDir = reflect(rd, n);",
-  "  reflDir.y = max(reflDir.y, 0.04);",
-  "  float fres = 0.06 + 0.72 * pow(1.0 - max(dot(-rd, n), 0.0), 4.0);",
-  "  vec3 skyRefl = skyCol(reflDir) * (vStyle < 1.0 ? 0.85 : 0.40);",
-  "  baseMat = stageSurface(baseMat, max(n.y, 0.0));",
-  "  vec3 col = baseMat * (uKeyCol * dif * 1.05 + uAmb * (0.42 + 0.32 * max(n.y, 0.0)));",
-  "  col = mix(col, skyRefl, fres * (1.0 - 0.55 * night) * (1.0 - 0.35 * uWeatherEnv.x));",
-  "  // rooftop vs vertical facades",
-  "  if (n.y > 0.5) {",
-  "    float edge = max(abs(vLocal.x), abs(vLocal.z));",
-  "    float parapet = ss(0.42, 0.49, edge);",
-  "    col *= mix(0.70, 1.15, parapet);",
-  "    // subtle rooftop crown trim glow on landmark towers",
-  "    if (vStyle >= 2.0 && vDims.y > 11.0) {",
-  "      vec3 crownCol = fract(vSeed * 7.3) > 0.45 ? vec3(0.32, 0.78, 1.0) : vec3(1.0, 0.68, 0.30);",
-  "      col += crownCol * parapet * 0.75 * litAmt;",
-  "    }",
-  "  } else if (vStyle < 2.8) {",
-  "    // crisp room-by-room architectural window grid on side & front facades",
-  "    float uCoord = abs(n.x) > 0.5 ? (vLocal.z + 0.5) * vDims.z : (vLocal.x + 0.5) * vDims.x;",
-  "    float vCoord = vLocal.y * vDims.y;",
-  "    float cellW = vStyle < 1.0 ? 0.38 : 0.48;",
-  "    float cellH = vStyle < 1.0 ? 0.46 : 0.56;",
-  "    vec2 wg = vec2(uCoord / cellW, vCoord / cellH);",
-  "    vec2 wc = floor(wg); vec2 wf = fract(wg);",
-  "    float padX = vStyle < 1.0 ? 0.14 : 0.22;",
-  "    float padY = vStyle < 1.0 ? 0.20 : 0.26;",
-  "    float pane = ss(padX, padX + 0.08, wf.x) * ss(1.0 - padX, 1.0 - padX - 0.08, wf.x)",
-  "               * ss(padY, padY + 0.08, wf.y) * ss(1.0 - padY, 1.0 - padY - 0.08, wf.y);",
-  "    // keep ground lobby & top mechanical floor dark/distinct",
-  "    float bandMask = ss(0.5, 1.1, vCoord) * ss(vDims.y - 0.30, vDims.y - 0.95, vCoord);",
-  "    // floor-level occupancy + individual room randomness",
-  "    float floorLit = hash21(vec2(wc.y, vSeed * 91.3));",
-  "    float roomH = hash21(wc + vec2(vSeed * 43.1, abs(n.x) * 19.7));",
-  "    float occ = vStyle < 1.0 ? step(0.38, floorLit) * step(0.28, roomH) : step(0.52, roomH);",
-  "    float fadeFoot = 1.0 - ss(85.0, 185.0, dist);",
-  "    // warm tungsten, soft office white, occasional cool cyan tech floor",
-  "    vec3 winCol = roomH > 0.87 ? vec3(0.42, 0.86, 1.0) : roomH > 0.62 ? vec3(1.0, 0.76, 0.42) : vec3(0.96, 0.89, 0.78);",
-  "    float bright = (0.55 + 0.78 * fract(roomH * 17.3)) * litAmt * fadeFoot;",
-  "    // daytime glass reflections in panes",
-  "    col = mix(col, col * 0.55 + skyRefl * 0.72, pane * bandMask * (1.0 - night) * 0.55);",
-  "    col += winCol * pane * bandMask * occ * bright * 1.55;",
-  "    // glowing crown accent line near roof on tall landmarks",
-  "    if (vStyle >= 2.0 && vDims.y > 10.0) {",
-  "      float crownLine = ss(vDims.y - 0.55, vDims.y - 0.22, vCoord) * ss(vDims.y, vDims.y - 0.12, vCoord);",
-  "      vec3 crownCol = fract(vSeed * 7.3) > 0.45 ? vec3(0.36, 0.84, 1.0) : vec3(1.0, 0.68, 0.28);",
-  "      col += crownCol * crownLine * 1.65 * litAmt;",
-  "    }",
-  "  } else {",
-  "    // metallic rooftop spire / antenna",
-  "    col = mix(col, vec3(0.55, 0.60, 0.70) * (uAmb + uKeyCol * 0.5 + 0.12), 0.5);",
-  "  }",
-  "  // subtle ground-bounce urban glow on lower floors at night",
-  "  col += vec3(0.24, 0.14, 0.08) * exp(-vWorldPos.y * 0.18) * night * 0.55;",
-  "  vec3 cityGlow = mix(vec3(0.08, 0.09, 0.12), vec3(0.20, 0.12, 0.22), night) + uGlow * 0.25;",
-  "  float fog = 1.0 - exp(-dist * 0.0085);",
-  "  col = mix(col, stageHaze(rd) + cityGlow * mix(0.20, 0.88, night), fog);",
-  "  outColor = finish(stageWeather(col, dist));",
-  "}"
-].join("\n");
-var CITY_LIGHT_VERT = GL3_COMMON_HEADER + CITY_CAM_GLSL + [
-  "layout(location = 0) in vec2 aQuad;",
-  // -1..1 quad
-  "layout(location = 1) in vec4 aInstPos;",
-  // x, y, z, size
-  "layout(location = 2) in vec4 aInstVar;",
-  // x: kind (0=beacon, 1=headlight, 2=taillight), y: speed, z: phase, w: span
-  "out vec2 vUv;",
-  "out vec3 vCol;",
-  "out float vAlpha;",
-  "const float ZNEAR = 0.4;",
-  "const float ZFAR = 220.0;",
-  "void main(){",
-  "  float elev = uWin.w;",
-  "  vec3 ro = cityCam(elev);",
-  "  float tilt = cityTilt(elev);",
-  "  vec3 wp = aInstPos.xyz;",
-  "  float kind = aInstVar.x;",
-  "  float blink = 1.0;",
-  "  vec3 col = vec3(1.0, 0.18, 0.16);",
-  "  vec2 sc = vec2(aInstPos.w);",
-  "  if (kind < 0.5) {",
-  "    // rooftop aviation beacon: crisp red/amber pulse",
-  "    float cyc = fract(uTime * 0.42 + aInstVar.z);",
-  "    blink = ss(0.0, 0.08, cyc) * ss(0.36, 0.12, cyc) * 0.85 + 0.15;",
-  "    col = aInstVar.w > 0.5 ? vec3(1.0, 0.20, 0.18) : vec3(1.0, 0.58, 0.16);",
-  "  } else {",
-  "    // moving traffic light streak along avenue Z",
-  "    float span = aInstVar.w;",
-  "    float dir = kind < 1.5 ? -1.0 : 1.0;",
-  "    float zAnim = fract(aInstVar.z + dir * uTime * aInstVar.y / span);",
-  "    wp.z = 7.0 + zAnim * span;",
-  "    col = kind < 1.5 ? vec3(1.0, 0.94, 0.82) : vec3(1.0, 0.20, 0.16);",
-  "    sc = vec2(aInstPos.w * 1.4, aInstPos.w * 0.72);",
-  "  }",
-  "  vec4 clip = projectWin(wp, ro, tilt, ZNEAR, ZFAR);",
-  "  float wCss = max(1.0, uRes.x / uDpr);",
-  "  float hCss = max(1.0, uRes.y / uDpr);",
-  "  clip.xy += aQuad * vec2(2.0 * F * uWin.y / wCss, 2.0 * F * uWin.y / hCss) * sc;",
-  "  gl_Position = clip;",
-  "  vUv = aQuad;",
-  "  vCol = col;",
-  "  float distFade = exp(-max(0.0, wp.z - 8.0) * 0.008);",
-  "  vAlpha = blink * distFade * mix(0.35, 1.15, uMisc.y);",
-  "}"
-].join("\n");
-var CITY_LIGHT_FRAG = GL3_COMMON_HEADER + [
-  "in vec2 vUv;",
-  "in vec3 vCol;",
-  "in float vAlpha;",
-  "out vec4 outColor;",
-  "void main(){",
-  "  float r2 = dot(vUv, vUv);",
-  "  if (r2 > 1.0) discard;",
-  "  float core = exp(-r2 * 10.0) + 0.35 * exp(-r2 * 2.8);",
-  "  outColor = vec4(vCol * core * vAlpha, 1.0);",
-  "}"
-].join("\n");
+var float = (n) => Number.isInteger(n) ? `${n}.0` : String(n);
+var CITY_CAM_GLSL = `
+const vec2 CITY_CLIP = vec2(${float(CITY_CAMERA.near)}, ${float(CITY_CAMERA.far)});
+vec3 cityEye(){ return vec3(0.0, ${float(CITY_CAMERA.eye)} + ${float(CITY_CAMERA.climb)} * uWin.w, 0.0); }
+vec3 cityLens(){
+  float tall = uRes.y / uDpr / uWin.y;
+  float rise = ${float(CITY_CAMERA.horizon)} + ${float(CITY_CAMERA.lift)} * uWin.w;
+  float fy = tall * ${float(CITY_CAMERA.focal)};
+  return vec3(clamp(fy, F, F * ${float(CITY_CAMERA.maxZoom)}), fy, rise * tall - HOR);
+}
+vec4 cityProject(vec3 p){
+  vec3 v = p - cityEye(), lens = cityLens();
+  return projectWin(vec3(v.xy * lens.xy / F, v.z + ${float(CITY_CAMERA.convergence)} * v.y), vec3(0.0), lens.z, CITY_CLIP.x, CITY_CLIP.y);
+}
+vec3 cityRay(vec2 q){
+  vec3 lens = cityLens();
+  vec2 v = (q - vec2(0.0, lens.z)) / lens.xy;
+  return normalize(vec3(v, 1.0 - ${float(CITY_CAMERA.convergence)} * v.y));
+}
+float avenueX(float z){ return ${float(CITY_AVENUE.x)} + ${float(CITY_AVENUE.lean)} * z + ${float(CITY_AVENUE.sway)} * sin(${float(CITY_AVENUE.rate)} * z + ${float(CITY_AVENUE.phase)}); }
+`;
+function cityPrecipView(frame) {
+  const elev = frame.win[3], tall = frame.h / frame.dpr / frame.win[1];
+  return {
+    camera: [0, CITY_CAMERA.eye + CITY_CAMERA.climb * elev, 0],
+    lens: [(CITY_CAMERA.horizon + CITY_CAMERA.lift * elev) * tall - horizon, CITY_CAMERA.near, CITY_CAMERA.far]
+  };
+}
+var CITY_LIGHT_GLSL = `
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+vec3 cityTone(vec3 c){ float over = max(c.b - c.g, 0.0); return vec3(c.r * 0.97, c.g + 0.08 * over, c.b - 0.60 * over); }
+// 1 while the sun is near the horizon, read from how much redder than blue the haze is.
+float cityLow(){ return ss(0.15, 0.60, 1.0 - uStageFog.b / max(uStageFog.r, 1e-3)); }
+// 1 in the blue hour, once that sun has set: the air cools while the horizon still glows.
+float cityBlue(){ return cityLow() * ss(0.10, 0.45, uMisc.y); }
+vec3 cityHaze(){
+  vec3 c = cityTone(uStageFog.rgb); float l = dot(c, LUMA);
+  c = mix(c, l * mix(vec3(1.02, 0.94, 0.78), vec3(1.42, 1.80, 1.86), cityBlue()), 0.96 * cityLow());
+  return c + vec3(0.019, 0.042, 0.085) * uMisc.y * (1.0 - cityLow());
+}
+// Mist glows warm towards a low sun and turns slate away from it.
+vec3 cityHaze(vec2 way, vec2 sun){
+  float k = ss(0.84, 1.0, dot(normalize(way), normalize(sun + vec2(1e-4))));
+  return cityHaze() * mix(vec3(1.0), mix(vec3(0.76, 0.96, 1.06), mix(vec3(1.16, 1.0, 0.82), vec3(1.28, 1.0, 0.88), cityBlue()), k), cityLow());
+}
+vec3 cityAmbient(){
+  vec3 c = cityTone(uAmb);
+  return mix(c, dot(c, LUMA) * vec3(0.74, 1.05, 1.10), 0.78) * (1.0 + 0.35 * uAtmosphereExt.y + 0.70 * cityLow() + 0.45 * uMisc.y);
+}
+vec3 cityKey(){ return uKeyCol * (1.0 - 0.55 * uAtmosphereExt.y); }
+// How much of the city has its lights on.
+float cityLamps(){ return clamp(max(max(uMisc.y, 0.42 * cityLow() + 0.50 * cityBlue()), max(0.44 * uAtmosphereExt.y, 0.66 * uWeatherEnv.z)) + 0.12, 0.0, 1.0); }
+vec3 cityAir(vec3 col, vec3 haze, float dist, float y){
+  float k = dist * 0.019 * (1.0 + 0.36 * uAtmosphereExt.y + 1.6 * uAtmosphereExt.x) * mix(1.12, 0.84, ss(0.0, 30.0, y));
+  return mix(col, haze, 1.0 - exp(-k * k)) + vec3(0.42, 0.52, 0.76) * uWeatherEnv.w * 0.55;
+}
+`;
+var STRIPE_GLSL = `
+float stripeSum(float x, float gap){ return floor(x) * (1.0 - gap) + clamp(fract(x) - 0.5 * gap, 0.0, 1.0 - gap); }
+float stripe(float x, float w, float gap){ return clamp((stripeSum(x + 0.5 * w, gap) - stripeSum(x - 0.5 * w, gap)) / w, 0.0, 1.0); }
+`;
+var SNOW_GLSL = `
+const vec3 SNOW = vec3(0.52, 0.60, 0.645);
+// Lit snow: fuller where the drift is deep, and it carries the glow of a low sun that dark roofs swallow.
+vec3 snowTone(float deep){ return SNOW * (0.76 + 0.40 * deep) * (1.0 + 0.22 * cityLow()); }
+// Drifts combed by one wind, 0..1 around a half, in ground coordinates. Detail finer than a pixel fades to its mean.
+float drift(vec2 p, float px){
+  if (uWeatherEnv.y < 0.01) return 0.0;
+  vec2 q = vec2(0.82 * p.x + 0.57 * p.y, 0.82 * p.y - 0.57 * p.x);
+  float broad = vn(q * vec2(0.55, 1.8)), comb = mix(0.5, vn(q * vec2(1.7, 5.4) + 7.3), ss(0.22, 0.06, px)), grain = mix(0.5, vn(q * vec2(7.0, 15.0) + 3.1), ss(0.08, 0.02, px));
+  return 0.5 + 1.30 * (0.50 * broad + 0.32 * comb + 0.18 * grain - 0.5);
+}
+// Share of a spot lying white. hold: 0 blown bare, 1 sheltered. Deeper snow lowers the bar, and edges thin out to a dusting.
+float lying(float hold, float px){
+  float bar = mix(0.86, 0.44, uWeatherEnv.y), soft = 0.17 + 0.5 * min(px, 0.4);
+  return ss(0.01, 0.15, uWeatherEnv.y) * mix(0.16 * uWeatherEnv.y, 0.92, ss(bar - soft, bar + soft, hold));
+}
+`;
+var nearestRow = (rows) => rows.map((z) => `abs(z - ${float(z)})`).reduce((a, b) => `min(${a}, ${b})`);
+var CITY_BASE_FRAG = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + CITY_CAM_GLSL + CITY_LIGHT_GLSL + STRIPE_GLSL + SNOW_GLSL + `
+out vec4 outColor;
+const float KERB = ${float(CITY_AVENUE.half)};
+const vec3 LAMP = vec3(1.0, 0.55, 0.21);
+void main(){
+  vec3 rd = cityRay(viewQ()), ro = cityEye(), haze = cityHaze(rd.xz, stageSunDir().xz);
+  if (rd.y >= -0.001) {
+    vec3 sky = sampleStageSkyLinear(vec3(rd.x, max(rd.y, 0.002), rd.z));
+    float bank = exp(-max(rd.y, 0.0) * mix(1.44, 0.76, uAtmosphereExt.y));
+    // High thin cloud catches the sun above the roofs. The main sky,
+    // including stars and weather transitions, comes from the stage bake.
+    vec2 az = rd.xy / max(rd.z, 0.1);
+    float veil = ss(0.39, 0.87, 0.67 * vn(az * vec2(7.0, 11.0)) + 0.33 * vn(az * 21.0));
+    sky += (0.25 + 0.46 * veil) * cityAmbient() + 0.46 * haze * cityLow();
+    sky += uGlow * cityLow() * ss(1.3, 0.25, az.y) * (0.45 + 0.74 * veil);
+    outColor = finish(mix(sky, haze * 1.54, bank));
+    return;
+  }
+  float t = ro.y / -rd.y;
+  vec2 p = rd.xz * t;
+  float x = p.x - avenueX(p.y), way = abs(x), z = p.y;
+  vec2 px = clamp(fwidth(vec2(x, z)), 0.0001, 1.0);
+  float lamps = cityLamps(), snow = uWeatherEnv.y, wet = uWeatherEnv.x;
+  float sidewalk = ss(KERB - px.x, KERB + px.x, way);
+  float line = ss(0.009 + px.x, 0.009 - px.x, abs(x));
+  float dash = stripe(z / 0.64, px.y / 0.64, 0.58);
+  float kerb = ss(0.012 + px.x, 0.012 - px.x, abs(way - KERB + 0.058));
+  float grate = stripe((z + x * 0.34) * 11.0, (px.y + px.x * 0.34) * 11.0, 0.76);
+  float zebra = stripe(x * 10.0, px.x * 10.0, 0.45) * ss(0.21 + px.y, 0.21 - px.y, abs(z - 5.0));
+  float paint = mix(line * dash + kerb + 0.68 * grate * ss(0.54, 0.57, x), 0.74 * zebra, ss(0.42, 0.27, abs(z - 5.0)));
+  float joint = stripe(z * 3.0, px.y * 3.0, 0.046) * stripe(x * 4.0, px.x * 4.0, 0.046);
+  float stain = vn(p * vec2(6.0, 2.0)) + 0.4 * vn(p * 28.0);
+  float grain = (hash21(floor(p * 310.0)) - 0.5) * ss(0.085, 0.008, px.y);
+  vec3 road = mix(vec3(0.115, 0.128, 0.145) + 0.035 * grain, vec3(0.21, 0.22, 0.21) * (0.70 + 0.30 * joint), sidewalk);
+  road = mix(road, mix(vec3(0.68, 0.68, 0.63), vec3(0.82, 0.52, 0.14), kerb), paint * (1.0 - sidewalk));
+  road = stageSurface(road * (0.72 + 0.42 * stain), 0.0);
+  if (snow > 0.01) {
+    float wheel = stripe((x + 0.032 * (stain - 0.7)) / 0.30, px.x / 0.30, 0.39);
+    float path = ss(0.2, 0.065, abs(way - 0.99));
+    float hold = drift(p * 3.0, px.y) + 0.18 * (stain - 0.72) + 0.23 * sidewalk + 0.35 * kerb
+      - 0.33 * wheel * (1.0 - sidewalk) - 0.29 * path;
+    road = mix(road, snowTone(hold) * (0.76 + 0.3 * stain), lying(hold, px.y));
+  }
+  vec3 light = cityAmbient() * (0.82 - 0.22 * sidewalk) + cityKey() * 0.065 + vec3(0.15, 0.25, 0.36) * lamps;
+  vec3 col = road * light;
+  // Light catches on the wet wheel tracks, broken up along their length.
+  float puddle = ss(0.17, 0.93, stain) * (0.14 + 0.8 * wet);
+  float reflectance = puddle * (1.0 - 0.8 * sidewalk) * ss(0.27, 0.02, -rd.y);
+  col = mix(col, haze * 0.75, reflectance * (1.0 - ss(0.12, 0.57, way)));
+  float pools = vn(vec2(z * 0.86, 2.0 + sign(x)));
+  float streak = vn(vec2(x * 17.0 + stain, z * 0.55));
+  vec3 colour = mix(LAMP, vec3(0.12, 0.64, 0.92), ss(0.28, 0.8, pools));
+  col += colour * lamps * lamps * (0.044 + 0.68 * (0.12 + reflectance) * streak) * exp(-4.5 * abs(way - 0.53)) * (0.41 + pools);
+  // Soft contact shadows under the parked cars and pools beneath the street lights.
+  col *= 1.0 - 0.48 * ss(0.21, 0.08, abs(x + 0.54)) * ss(2.4, 2.88, z) * ss(10.7, 9.6, z);
+  float along = ${nearestRow(CITY_LAMPS)};
+  vec2 lamp = vec2(way - 0.58, along * 0.68);
+  col += LAMP * lamps * lamps * exp(-8.0 * dot(lamp, lamp)) * (0.12 + 0.21 * stain);
+  // Soft shadow under the crowns, a tight contact patch around each post.
+  if (way > KERB - 0.24) {
+    float tree = ${nearestRow(CITY_TREES)};
+    vec2 root = vec2(way - 0.96, tree);
+    vec2 post = vec2(way - 0.79, along);
+    float ground = min(dot(root, root), dot(post, post));
+    float shade = exp(-5.2 * dot(root, root)) * (0.74 + 0.35 * stain) * ss(0.44, 0.69, way);
+    float edge = ss(0.014 + px.x, 0.001, abs(way - KERB));
+    col += LAMP * lamps * lamps * sidewalk * (0.012 + 0.14 * streak) * pools;
+    col *= (1.0 - 0.46 * shade - 0.32 * edge) * (1.0 - 0.86 * exp(-112.0 * ground));
+    col *= 1.0 - sidewalk * (0.29 * (1.0 - joint) + 0.48 * ss(0.96, 1.42, way));
+  }
+  outColor = finish(cityAir(col, haze, t, 0.0));
+}
+`;
+var CITY_BLDG_VERT = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + CITY_CAM_GLSL + CITY_LIGHT_GLSL + `
+layout(location = 0) in vec4 aCorner;
+layout(location = 1) in vec3 aNorm;
+layout(location = 2) in vec4 aInstPos;  // x, base y, z, height
+layout(location = 3) in vec4 aInstDims; // width, depth, seed, style
+layout(location = 4) in vec4 aInstForm; // yaw, chamfer
+out vec3 vWorld;
+out vec2 vFace;
+flat out vec4 vFill;
+flat out vec3 vAir;
+flat out vec3 vSun;
+flat out vec4 vGrid;  // bay and floor counts, frame widths
+flat out vec3 vWall;
+flat out vec3 vN;
+flat out vec4 vBox;  // face length, height, seed, style
+void main(){
+  float cut = aInstForm.y;
+  vec2 halfSize = 0.5 * aInstDims.xy;
+  vec2 local = aCorner.xz * (halfSize - cut * vec2(1.0 - aCorner.w, aCorner.w));
+  if (aInstDims.w == ${float(CITY_STYLE.windscreen)}) local *= mix(vec2(1.0), vec2(0.84, 0.65), aCorner.y);
+  float y = aCorner.y * aInstPos.w;
+  float s = sin(aInstForm.x), c = cos(aInstForm.x);
+  vWorld = aInstPos.xyz + vec3(local.x * c + local.y * s, y, -local.x * s + local.y * c);
+  vN = vec3(aNorm.x * c + aNorm.z * s, aNorm.y, aNorm.z * c - aNorm.x * s);
+  vec2 right = vec2(-aNorm.z, aNorm.x), centre = sign(aNorm.xz) * (halfSize - 0.5 * cut);
+  float reach = abs(aNorm.x * aNorm.z) > 0.1 ? 0.7071 * cut : abs(dot(halfSize, right)) - cut;
+  vFace = vec2(dot(local - centre, right) + reach, y);
+  vBox = vec4(max(0.001, 2.0 * reach), aInstPos.w, aInstDims.zw);
+  // Keep foliage continuous across the cut corners. Give soffits a coordinate
+  // from the wall to the lip, so the overhang can shade its own underside.
+  if (aInstDims.w == ${float(CITY_STYLE.foliage)}) {
+    float slope = aInstPos.x / aInstPos.z;
+    vFace.x = dot(local, vec2(1.0, -slope)) / (halfSize.x + abs(slope) * halfSize.y);
+  } else if (abs(aNorm.y) > 0.5) {
+    vFace = local / halfSize;
+  }
+  // Sky irradiance and the direction of the haze barely vary across a lot.
+  float lamps = cityLamps();
+  vFill = vec4(cityAmbient(), lamps);
+  vAir = cityHaze(aInstPos.xz, uSunDir.xz);
+  vSun = cityKey() * max(dot(uKeyDir, vN), 0.0);
+  // Fit whole bays to each face once, including the narrow corner faces.
+  float seed = vBox.z, style = vBox.w;
+  bool spire = style == ${float(CITY_STYLE.spire)}, pier = style == ${float(CITY_STYLE.pier)};
+  bool office = spire || pier;
+  bool apartment = style == ${float(CITY_STYLE.apartment)};
+  vec2 grid = vec2(0.26, 0.36), gap = vec2(0.10, 0.24);
+  vec3 wall = vec3(0.080, 0.14, 0.18);
+  if (style == ${float(CITY_STYLE.fins)}) {
+    grid.x = 0.21; gap = vec2(0.39, 0.29); wall = vec3(0.49, 0.49, 0.44);
+  } else if (style == ${float(CITY_STYLE.ribbon)}) {
+    grid.x = 0.32; gap = vec2(0.08, 0.43); wall = vec3(0.30, 0.34, 0.35);
+  } else if (style == ${float(CITY_STYLE.masonry)}) {
+    grid.x = 0.39; gap = vec2(0.34, 0.49); wall = mix(vec3(0.46, 0.24, 0.17), vec3(0.62, 0.56, 0.47), seed);
+  } else if (apartment) {
+    grid.x = 0.34; gap = vec2(0.20, 0.19); wall = vec3(0.48, 0.49, 0.46);
+  } else if (office) {
+    grid = vec2(0.32, 0.34); gap = spire ? vec2(0.046, 0.21) : vec2(0.16, 0.26);
+    wall = vec3(0.66, 0.78, 0.82);
+  }
+  vec2 count = max(vec2(1.0), floor(vBox.xy / grid + 0.5));
+  vGrid = vec4(count, gap);
+  vWall = wall;
+  gl_Position = cityProject(vWorld);
+}
+`;
+var CITY_BLDG_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + CITY_CAM_GLSL + CITY_LIGHT_GLSL + STRIPE_GLSL + SNOW_GLSL + `
+in vec3 vWorld;
+in vec2 vFace;
+flat in vec4 vFill;
+flat in vec3 vAir;
+flat in vec3 vSun;
+flat in vec4 vGrid;
+flat in vec3 vWall;
+flat in vec3 vN;
+flat in vec4 vBox;
+out vec4 outColor;
+const vec3 AMBER = vec3(1.0, 0.54, 0.21);
+const vec3 ICE = vec3(0.19, 0.74, 1.0);
+
+vec3 signColour(float seed){
+  return seed < 0.34 ? vec3(0.96, 0.13, 0.046) : seed < 0.67 ? ICE : vec3(1.0, 0.59, 0.13);
+}
+
+// Closely spaced bays merge into ribbons at a distance. Solid banding lands
+// on the same floor grid as the lit rooms, including around the cut corners.
+vec3 facade(vec3 rd, vec3 light, vec3 air, float lamps){
+  float seed = vBox.z, style = vBox.w;
+  bool office = style == ${float(CITY_STYLE.spire)} || style == ${float(CITY_STYLE.pier)};
+  bool apartment = style == ${float(CITY_STYLE.apartment)};
+  vec2 count = vGrid.xy, gap = vGrid.zw;
+  vec2 st = vFace * count / vBox.xy;
+  vec2 w = clamp(fwidth(st), 1e-3, 24.0);
+  float glassX = stripe(st.x, w.x, gap.x), glassY = stripe(st.y, w.y, gap.y);
+  float sharp = 1.0 - ss(0.45, 1.1, max(w.x, w.y));
+  vec2 cell = floor(st);
+  float room = mix(0.5, hash21(cell + seed * 59.0), sharp);
+  float floorSeed = hash21(vec2(cell.y, seed * 35.0));
+  float lit = ss(0.59, 0.70, floorSeed * 0.58 + hash21(floor(st * vec2(0.34, 1.0)) + seed * 41.0) * 0.42);
+  float ndv = max(-dot(rd, vN), 0.0);
+  float fres = 0.12 + 0.65 * pow(1.0 - ndv, 3.0);
+  // Reflections of the opposite skyline, slightly skewed in each pane.
+  float ridge = 0.36 + 0.32 * hash21(vec2(floor(vFace.x * 1.24), seed * 19.0));
+  float sky = ss(ridge - 0.04, ridge + 0.05, rd.y + 0.13 * (room - 0.5));
+  vec3 mirror = mix(light * 0.21, air * 0.45 + cityTone(uZen) * 0.82, sky);
+  vec3 glass = vec3(0.025, 0.058, 0.078) * light + mirror * fres * vec3(0.54, 0.89, 1.12);
+  glass *= 0.67 + 0.6 * room;
+  vec3 body = stageSurface(vWall, 0.0) * light;
+  if (office) {
+    float edge = min(vFace.x, vBox.x - vFace.x);
+    float rim = 1.0 - ss(0.045, 0.095, edge);
+    float belt = 1.0 - stripe(st.y / 13.0, w.y / 13.0, 0.075);
+    glass = mix(glass, air * vec3(0.10, 0.44, 0.78) * (0.65 + 0.3 * room), 0.58);
+    // A dark neighbour is reflected as one silhouette across several bays.
+    float reflection = sky * stripe(st.x * 0.25 - 0.035 * st.y, w.x * 0.25 + w.y * 0.035, 0.80);
+    glass *= (0.74 + 0.26 * abs(vN.z)) * (0.82 + 0.31 * floorSeed - 0.25 * reflection);
+    body *= 0.65 + 0.45 * abs(vN.z);
+    glass += ICE * lamps * (0.024 + 0.26 * belt + 0.44 * rim);
+    body += ICE * lamps * (0.045 + 0.32 * rim);
+    // A trussed service floor and a band of silver just below the crown.
+    float service = ss(0.88 + w.y, 0.88 - w.y, abs(st.y - count.y + 10.0));
+    float truss = stripe((st.x + st.y * 1.32) / 2.0, (w.x + w.y * 1.32) / 2.0, 0.16);
+    glass = mix(glass, body, service * (1.0 - truss));
+    float crown = ss(count.y - 3.1, count.y - 2.9, st.y);
+    glass += ICE * lamps * crown * 0.29;
+    glassY = mix(glassY, 1.0, crown * 0.76);
+  } else {
+    // Shadow under the lintel and along one reveal.
+    float recess = stripe(st.y + 0.09, w.y, gap.y + 0.06) * stripe(st.x - 0.04, w.x, gap.x + 0.08);
+    glass *= 0.46 + 0.67 * recess;
+    glass += light * vec3(0.07, 0.094, 0.1) * stripe(st.x * 2.0, w.x * 2.0, 0.86);
+    float curtain = stripe(st.x - 0.26, w.x, 0.76);
+    glass += light * 0.09 * curtain * ss(0.44, 0.85, room);
+    float seam = stripe(st.y + 0.15, w.y, 0.065);
+    body *= (0.54 + 0.46 * seam) * (0.83 + 0.19 * glassY + 0.13 * room);
+    body += air * (0.03 + 0.09 * ss(0.0, 0.32, ndv)) * (1.0 - seam);
+    if (apartment) {
+      body *= 0.53 + 0.47 * ss(0.0, 0.7, fract(st.y));
+      glass += air * vec3(0.12, 0.21, 0.28) * sky;
+    }
+  }
+  vec3 glow = mix(AMBER, vec3(0.72, 0.91, 1.0), ss(0.54, 0.95, floorSeed) * (office ? 0.88 : 0.56));
+  // Diffuse light on the lintel and a glancing highlight on the lower sill.
+  vec2 sub = fract(st);
+  float sill = ss(0.085 + w.y, 0.0, abs(sub.y - gap.y * 0.5)) * sharp;
+  float shade = ss(0.0, 0.32, 1.0 - sub.y) * ss(0.0, 0.19, sub.x);
+  float blinds = stripe(st.y + 0.14, w.y, 0.51);
+  vec3 roomLight = glow * lamps * lamps * lit * (0.22 + 1.20 * room);
+  glass += roomLight * (0.26 + blinds * 0.57 + sub.y * 0.30);
+  glass *= mix(1.0, 0.38 + 0.62 * shade, sharp);
+  body += (light * 0.16 + roomLight * 0.42) * sill;
+  if (apartment) {
+    float occlusion = 1.0 - ss(0.65, 1.05, sub.y);
+    body *= 0.46 + 0.54 * occlusion;
+    glass *= 0.58 + 0.42 * occlusion;
+  }
+  return mix(body, glass, glassX * glassY);
+}
+
+vec3 material(vec3 rd, vec3 light, vec3 air, float lamps){
+  float seed = vBox.z, style = vBox.w;
+  vec2 uv = vFace / vBox.xy;
+  if (abs(vN.y) > 0.5) {
+    if (style == ${float(CITY_STYLE.foliage)}) discard;
+    if (style == ${float(CITY_STYLE.car)} || style == ${float(CITY_STYLE.windscreen)}) {
+      vec3 enamel = mix(vec3(0.072, 0.12, 0.15), vec3(0.59, 0.62, 0.69), seed);
+      float edge = ss(0.54, 0.92, abs(vFace.x));
+      return light * mix(enamel, SNOW, 0.5 * uWeatherEnv.y) * (1.05 - 0.52 * edge) + air * 0.16;
+    }
+    if (vN.y < 0.0) {
+      if (style == ${float(CITY_STYLE.lamp)}) return AMBER * (0.35 + 3.5 * lamps);
+      float lip = abs(vFace.x);
+      float lightStrip = ss(0.14, 0.025, abs(lip - 0.87));
+      float warm = mix(0.035, 0.22, ss(1.6, 0.9, vWorld.y));
+      return (light * 0.17 + AMBER * lamps * warm) * (0.33 + 0.8 * lip + lightStrip * 0.7);
+    }
+    float hold = drift(vWorld.xz * 4.0, 0.02);
+    return mix(stageSurface(vec3(0.16, 0.17, 0.17), 0.0), snowTone(hold), lying(hold, 0.02)) * light;
+  }
+  if (style == ${float(CITY_STYLE.foliage)}) {
+    // A rounded crown, broken up by clumps of leaves. Vary the snow on
+    // individual tips and catch the light from the pavement along the rim.
+    vec2 q = vec2(vFace.x, 2.0 * uv.y - 1.0);
+    vec2 p = q + seed * vec2(47.0, 23.0);
+    float clump = vn(p * vec2(3.6, 4.5));
+    float leaf = vn(p * vec2(12.0, 16.0));
+    float tip = mix(0.5, hash21(floor(p * 35.0)), ss(0.9, 0.15, fwidth(q.y) * 12.0));
+    float mass = 1.0 - dot(q, q) + 0.85 * (clump - 0.59) + 0.45 * (leaf - 0.57);
+    if (mass + 0.21 * (tip - 0.5) < 0.0) discard;
+    float rim = ss(0.65, 0.03, mass);
+    float sunward = clamp(0.5 + dot(q, vec2(0.23, 0.42)) + (clump - 0.5) * 0.54, 0.0, 1.0);
+    vec3 green = mix(vec3(0.025, 0.070, 0.054), vec3(0.16, 0.38, 0.18), sunward * sunward);
+    float dust = lying(0.67 * sunward + 0.42 * leaf + 0.09 * tip - 0.26, 0.06);
+    vec3 colour = mix(stageSurface(green, 0.0), SNOW, dust);
+    colour *= light * (0.32 + 0.69 * leaf + 0.29 * tip);
+    return colour + vec3(1.0, 0.65, 0.22) * lamps * rim * (0.012 + 0.12 * tip * leaf);
+  }
+  if (style == ${float(CITY_STYLE.shop)}) {
+    vec2 st = vFace * vec2(2.3 + seed * 1.6, 2.18), w = max(fwidth(st), vec2(0.001));
+    float bay = floor(st.x / 2.0);
+    float open = hash21(vec2(bay, seed * 17.0));
+    float tint = hash21(vec2(bay + 0.31, seed * 51.0));
+    float pane = stripe(st.x, w.x, 0.09);
+    float edge = stripe(st.x / 2.0, w.x * 0.5, 0.12);
+    // Recessed display behind sash and stone piers. Cool reflections share
+    // the glass with warm shelving and narrow lights under the transom.
+    vec2 back = st + vec2(rd.z * sign(vN.x) * 0.38, 0.085);
+    float goods = hash21(floor(back * vec2(5.0, 4.0)) + seed);
+    float shelf = stripe(back.y * 4.0, w.y * 4.0, 0.14);
+    float reveal = ss(0.03, 0.21, 0.5 - abs(fract(st.x / 2.0) - 0.5));
+    vec3 inside = mix(AMBER, vec3(0.69, 0.88, 1.0), tint * tint * tint);
+    inside *= (0.2 + 0.75 * lamps) * (0.14 + goods * goods * shelf) * (0.23 + 0.77 * reveal);
+    inside *= ss(0.02, 0.27, uv.y) * (0.12 + 0.88 * ss(0.31, 0.74, open));
+    inside += air * (0.06 + 0.33 * uv.y) + ICE * lamps * goods * 0.04;
+    float trim = stripe(st.y * 2.0, w.y * 2.0, 0.065);
+    vec3 stone = light * (0.22 + 0.1 * tint) * (0.34 + 0.66 * trim);
+    vec3 col = mix(stone, mix(air * 0.12, inside, pane * trim), edge);
+    float glow = lamps * (0.31 + 0.69 * open);
+    float band = ss(0.44, 0.47, uv.y) * ss(0.62, 0.60, uv.y);
+    vec3 neon = signColour(tint);
+    float stripeLight = ss(0.018, 0.003, abs(uv.y - 0.448));
+    float slats = stripe(st.x * 9.0, w.x * 9.0, 0.57);
+    vec3 fascia = neon * (0.16 + glow) * (0.34 + 0.41 * slats * ss(0.08, 0.04, abs(uv.y - 0.54)));
+    col = mix(col, fascia, edge * band);
+    col += edge * glow * (neon * (0.15 * exp(-14.0 * abs(uv.y - 0.51))) + AMBER * stripeLight);
+    return col * (0.3 + 0.7 * ss(0.0, 0.095, uv.y)) * ss(1.04, 0.72, uv.y);
+  }
+  if (style == ${float(CITY_STYLE.balcony)}) {
+    float rail = stripe(vFace.x * 64.0, max(0.001, fwidth(vFace.x) * 64.0), 0.21);
+    float slit = ss(0.34, 0.41, uv.y) * ss(0.98, 0.90, uv.y);
+    vec3 ceramic = stageSurface(vec3(0.53, 0.55, 0.53), 0.0) * light + vec3(0.025, 0.046, 0.068) * lamps;
+    ceramic *= 0.5 + 0.43 * ss(0.0, 0.41, uv.y) + 0.32 * ss(0.90, 1.0, uv.y);
+    ceramic += light * uWeatherEnv.y * ss(0.91, 0.98, uv.y) * 0.36;
+    return mix(ceramic, light * 0.05 + air * 0.04, slit * (0.53 + 0.47 * rail));
+  }
+  if (style == ${float(CITY_STYLE.sign)}) {
+    vec2 q = abs(uv - 0.5), w = max(fwidth(uv), vec2(0.001));
+    float rim = max(q.x * 0.89, q.y);
+    float bars = stripe(uv.y * 6.0, w.y * 6.0, 0.44);
+    float lines = stripe((uv.x + uv.y * 2.0) * 2.0, (w.x + w.y * 2.0) * 2.0, 0.39);
+    float emblem = ss(0.31, 0.23, q.x) * ss(0.4, 0.34, q.y) * bars * lines;
+    vec3 ink = mix(signColour(seed), vec3(1.0, 0.95, 0.81), emblem);
+    ink *= (0.61 + 1.59 * lamps) * (1.12 - rim);
+    return mix(light * 0.11, ink, ss(0.46, 0.39, rim));
+  }
+  if (style == ${float(CITY_STYLE.metal)}) {
+    float glint = ss(0.23, 0.04, abs(uv.x - 0.32));
+    return light * (0.041 + 0.095 * glint) + AMBER * glint * lamps * 0.064 * ss(0.37, 0.59, vWorld.y);
+  }
+  if (style == ${float(CITY_STYLE.windscreen)}) {
+    float pillar = stripe(uv.x * 2.0, max(fwidth(uv.x) * 2.0, 0.001), 0.09);
+    float glass = mix(pillar, 1.0, abs(vN.z)) * ss(0.92, 0.76, uv.y);
+    vec3 mirror = air * (0.06 + uv.y * 0.27 + 0.14 * ss(0.54, 0.61, uv.x - uv.y * 0.11));
+    return mix(light * seed * 0.64, mirror, glass);
+  }
+  if (style == ${float(CITY_STYLE.car)}) {
+    float edge = abs(uv.x - 0.5);
+    float grille = ss(0.28, 0.23, edge) * ss(0.25, 0.18, abs(uv.y - 0.46)) * abs(vN.z);
+    float beam = ss(0.24, 0.30, edge) * ss(0.15, 0.08, abs(uv.y - 0.68));
+    vec3 body = light * mix(vec3(0.056, 0.10, 0.13), vec3(0.6, 0.64, 0.68), seed) * ss(0.0, 0.6, uv.y);
+    vec3 trim = air * 0.11 + light * ss(0.09, 0.02, abs(uv.y - 0.3)) * 0.28;
+    body *= 0.7 + 0.38 * ss(0.50, 0.84, uv.y);
+    return mix(body, trim, grille) + beam * (air + AMBER * lamps) * abs(vN.z);
+  }
+  if (style == ${float(CITY_STYLE.lamp)}) {
+    float strip = ss(0.55, 0.21, uv.y) * ss(0.51, 0.36, abs(uv.x - 0.5));
+    return mix(light * 0.085, vec3(1.0, 0.81, 0.52) * (0.5 + 2.7 * lamps), strip);
+  }
+  return facade(rd, light, air, lamps);
+}
+void main(){
+  vec3 rel = vWorld - cityEye();
+  float dist = length(rel), lamps = vFill.a;
+  vec3 rd = rel / dist, air = vAir;
+  float open = ss(-0.8, 8.5, vWorld.y);
+  vec3 light = vFill.rgb * (0.68 + 0.71 * open) + vSun * ss(2.2, 6.2, vWorld.y);
+  light += vec3(0.087, 0.16, 0.27) * lamps;
+  light += air * (0.18 + 0.19 * open) * (0.65 + 0.35 * vN.x);
+  // Cool shade at street level and a warm wash from the shop windows.
+  float bounce = lamps * lamps * ss(1.45, 0.0, vWorld.y);
+  light += AMBER * bounce * (0.29 + 0.17 * abs(vN.x));
+  vec3 col = material(rd, light, air, lamps);
+  air += vec3(0.16, 0.105, 0.073) * bounce;
+  outColor = finish(cityAir(col, air, dist, vWorld.y));
+}
+`;
+var CITY_BRIDGE_VERT = GL3_COMMON_HEADER + CITY_CAM_GLSL + `
+layout(location = 0) in vec4 aRing;
+layout(location = 1) in vec3 aNorm;
+layout(location = 2) in vec4 aInstPos;
+out vec3 vWorld;
+out vec3 vNorm;
+out vec2 vArc;
+void main(){
+  vWorld = aInstPos.xyz + aRing.xyz;
+  vNorm = aNorm;
+  vArc = vec2(aRing.x, aRing.w);
+  gl_Position = cityProject(vWorld);
+}
+`;
+var CITY_BRIDGE_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + CITY_CAM_GLSL + CITY_LIGHT_GLSL + STRIPE_GLSL + SNOW_GLSL + `
+in vec3 vWorld;
+in vec3 vNorm;
+in vec2 vArc;
+out vec4 outColor;
+void main(){
+  vec3 normal = normalize(vNorm), air = cityHaze(), rel = vWorld - cityEye();
+  vec2 st = vArc * vec2(3.2, 23.0);
+  vec2 w = max(fwidth(st), vec2(0.001));
+  float ribs = stripe(st.x, w.x, 0.21), panes = stripe(st.y, w.y, 0.084);
+  float lamps = cityLamps(), up = ss(-0.95, 0.21, normal.y);
+  vec3 light = cityAmbient() * (0.36 + 1.46 * up) + cityKey() * max(dot(normal, uKeyDir), 0.0);
+  float hold = normal.y * drift(vWorld.xz, 0.04);
+  vec3 frame = mix(stageSurface(vec3(0.49, 0.62, 0.67), 0.0), SNOW, lying(hold, 0.04)) * light;
+  vec3 glass = air * vec3(0.14, 0.40, 0.62) * (0.28 + up);
+  float band = exp(-5.0 * abs(normal.y + 0.32));
+  glass += vec3(1.0, 0.62, 0.24) * lamps * band * (0.35 + 0.68 * hash21(floor(st)));
+  vec3 col = mix(frame, glass, ribs * panes);
+  col *= 0.67 + 0.42 * up;
+  col += vec3(0.15, 0.66, 1.0) * lamps * (0.11 + 0.76 * (1.0 - ribs)) * (0.44 + up);
+  outColor = finish(cityAir(col, air, length(rel), vWorld.y));
+}
+`;
+var CITY_LIGHT_VERT = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + CITY_CAM_GLSL + CITY_LIGHT_GLSL + `
+layout(location = 0) in vec2 aQuad;
+layout(location = 1) in vec4 aInstPos;
+layout(location = 2) in vec4 aInstVar;
+out vec2 vUv;
+flat out vec3 vCol;
+void main(){
+  float lamps = cityLamps();
+  float pulse = ss(0.5, 0.95, cos(uTime * 2.5 + aInstVar.y * 6.28));
+  vCol = aInstVar.x > 0.5 ? vec3(1.0, 0.09, 0.04) * pulse : vec3(1.0, 0.66, 0.34);
+  vCol *= lamps * lamps;
+  vUv = aQuad;
+  gl_Position = cityProject(aInstPos.xyz);
+  gl_Position.xy += aQuad * aInstPos.w * 2.0 * cityLens().x * uWin.y * uDpr / uRes;
+}
+`;
+var CITY_LIGHT_FRAG = GL3_COMMON_HEADER + `
+in vec2 vUv;
+flat in vec3 vCol;
+out vec4 outColor;
+void main(){
+  float r2 = dot(vUv, vUv);
+  float shape = exp(-r2 * 72.0) + 0.27 * exp(-r2 * 4.0) * max(0.0, 1.0 - r2);
+  outColor = vec4(vCol * shape, 1.0);
+}
+`;
 
 // src/companion-stage/shader-forest.ts
-var FOREST_TERR_GLSL = [
-  "float forestH(vec2 p){",
-  "  float hills = 1.45 * vn(p * 0.065 + 2.3) + 0.55 * vn(p * 0.18 + 5.1) + 0.15 * vn(p * 0.45 + 1.2) - 1.05;",
-  "  // central forest glade corridor slightly recessed, rising onto wooded slopes on left/right",
-  "  float valley = 0.042 * min(p.x * p.x, 140.0) * (1.0 - 0.35 * ss(25.0, 65.0, p.y));",
-  "  float riseBack = 0.032 * max(0.0, p.y - 16.0);",
-  "  return hills + valley + riseBack;",
-  "}",
-  "vec3 forestCam(float elev){",
-  "  vec2 o = vec2(0.0, 0.0);",
-  "  float gh = forestH(o);",
-  "  return vec3(o.x, gh + mix(1.20, 5.80, elev), o.y);",
-  "}",
-  "float forestTilt(float elev){ return mix(0.02, 0.22, elev); }",
-  ""
-].join("\n");
-var FOREST_BASE_FRAG = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + FOREST_TERR_GLSL + [
-  "out vec4 outColor;",
-  "const float ZNEAR = 0.18;",
-  "const float ZFAR = 95.0;",
-  "const float TMAX = 78.0;",
-  "vec3 forestMistCol(vec3 rd){",
-  "  vec3 h = stageHaze(rd);",
-  "  vec3 forestTint = mix(vec3(0.18, 0.30, 0.28), vec3(0.03, 0.06, 0.11), uMisc.y);",
-  "  return mix(h, forestTint + uGlow * 0.14, 0.32);",
-  "}",
-  "vec3 floorCol(vec3 ro, vec3 rd, float t){",
-  "  vec3 p = ro + rd * t;",
-  "  float e = 0.04 + 0.004 * t;",
-  "  float h0 = forestH(p.xz);",
-  "  vec3 n = normalize(vec3(h0 - forestH(p.xz + vec2(e, 0.0)), e, h0 - forestH(p.xz + vec2(0.0, e))));",
-  "  float moss = vn(p.xz * 0.42);",
-  "  float needle = vn(p.xz * 1.45 + 4.0);",
-  "  vec3 alb = mix(vec3(0.045, 0.085, 0.030), vec3(0.10, 0.19, 0.055), moss);",
-  "  // mossy dirt path along the clearing center",
-  "  float path = exp(-p.x * p.x * 0.16) * (0.55 + 0.45 * vn(p.xz * 0.3));",
-  "  alb = mix(alb, vec3(0.11, 0.085, 0.055), path * 0.55);",
-  "  alb *= 0.78 + 0.35 * needle;",
-  "  // dappled sunlit canopy patches shifting softly in the breeze",
-  "  float dapple = ss(0.34, 0.72, fbm3(p.xz * 0.36 + vec2(uTime * 0.06, -uTime * 0.03)));",
-  "  float dif = max(dot(n, uKeyDir), 0.0) * 0.85 + 0.22 * max(dot(n, normalize(vec3(0.35, 0.55, -0.75))), 0.0);",
-  "  float sunPatch = mix(0.34, 1.35, dapple) * (1.0 - 0.52 * uMisc.y);",
-  "  vec3 nightFloor = vec3(0.05, 0.09, 0.14) * uMisc.y;",
-  "  alb = stageSurface(alb, 0.65);",
-  "  vec3 col = alb * (uKeyCol * dif * sunPatch + uAmb * (0.34 + 0.36 * n.y) + nightFloor);",
-  "  float fogK = 0.022 * (1.0 + 0.9 * uMisc.w + 0.35 * uMisc.y);",
-  "  float fog = max(1.0 - exp(-t * fogK), ss(0.58 * TMAX, TMAX, t));",
-  "  return stageWeather(mix(col, forestMistCol(rd), fog), t);",
-  "}",
-  "void main(){",
-  "  vec2 q = viewQ();",
-  "  float elev = uWin.w;",
-  "  float tilt = forestTilt(elev);",
-  "  vec3 rd = viewRay(q, tilt);",
-  "  vec3 ro = forestCam(elev);",
-  "  float topH = 8.0;",
-  "  float tMax = TMAX;",
-  "  if (rd.y > 0.0) tMax = min(tMax, max(0.0, (topH - ro.y) / rd.y));",
-  "  float t = 0.3, tPrev = 0.3, d = 1.0, dPrev = 1.0;",
-  "  bool hit = false, past = false;",
-  "  if (tMax > 0.3) {",
-  "    for (int i = 0; i < 28; i++) {",
-  "      vec3 p = ro + rd * t;",
-  "      d = p.y - forestH(p.xz);",
-  "      if (d < 0.0) { hit = true; break; }",
-  "      if (t > tMax) { past = true; break; }",
-  "      tPrev = t; dPrev = d;",
-  "      t += max(d * (0.72 + 0.02 * t), 0.03 * t + 0.03);",
-  "    }",
-  "    if (hit) {",
-  "      float a = tPrev, b = t;",
-  "      for (int j = 0; j < 2; j++) {",
-  "        float m = 0.5 * (a + b);",
-  "        if ((ro.y + rd.y * m) - forestH((ro + rd * m).xz) < 0.0) b = m; else a = m;",
-  "      }",
-  "      t = 0.5 * (a + b);",
-  "    }",
-  "    else if (!past && t <= tMax) hit = true;",
-  "  }",
-  "  vec3 col;",
-  "  if (hit) {",
-  "    col = floorCol(ro, rd, t);",
-  "    gl_FragDepth = depthFromVz(rd.z * t + 0.06 + 0.01 * t, ZNEAR, ZFAR);",
-  "  } else {",
-  "    col = sampleStageSkyLinear(rd);",
-  "    // sunlit diagonal god-rays fanning down into the misty clearing",
-  "    float rayCoord = q.x * 2.6 - q.y * 1.15;",
-  "    float shafts = ss(0.45, 0.88, vn(vec2(rayCoord * 2.4 + uTime * 0.04, 1.7))) * ss(0.35, 0.85, vn(vec2(rayCoord * 5.2 - uTime * 0.02, 4.3)));",
-  "    float sunFacing = pow(max(dot(rd, uKeyDir), 0.0), 3.0) * 0.7 + 0.3;",
-  "    col += (uSunCol * 0.28 + uGlow * 0.16) * shafts * sunFacing * ss(-0.1, 0.35, rd.y) * (1.0 - uMisc.y) * 0.65;",
-  "    col = mix(col, forestMistCol(rd), exp(-max(rd.y, 0.0) * 14.0) * 0.72);",
-  "    gl_FragDepth = 0.99999;",
-  "  }",
-  "  outColor = finish(col);",
-  "}"
-].join("\n");
-var FOREST_TRUNK_VERT = GL3_COMMON_HEADER + FOREST_TERR_GLSL + [
-  "layout(location = 0) in vec3 aPos;",
-  // unit tapered cylinder y in [0..1]
-  "layout(location = 1) in vec3 aNorm;",
-  "layout(location = 2) in vec4 aInstPos;",
-  // x: worldX, y: worldZ, z: height, w: radius
-  "layout(location = 3) in vec4 aInstVar;",
-  // x: leanX, y: leanZ, z: seed, w: swayPhase
-  "out vec3 vWorldPos;",
-  "out vec3 vNormal;",
-  "out float vY;",
-  "out float vSeed;",
-  "out vec3 vCam;",
-  "const float ZNEAR = 0.18;",
-  "const float ZFAR = 95.0;",
-  "void main(){",
-  "  float elev = uWin.w;",
-  "  vec3 ro = forestCam(elev);",
-  "  float tilt = forestTilt(elev);",
-  "  vec2 xz = aInstPos.xy;",
-  "  float baseH = forestH(xz);",
-  "  float h = aInstPos.z;",
-  "  float sway = sin(uTime * 0.95 + aInstVar.w * 20.0 + xz.x * 0.25) * 0.16 * aPos.y * aPos.y;",
-  "  vec3 wp = vec3(",
-  "    xz.x + aPos.x * aInstPos.w + aInstVar.x * aPos.y + sway,",
-  "    baseH - 0.15 + aPos.y * h,",
-  "    xz.y + aPos.z * aInstPos.w + aInstVar.y * aPos.y + sway * 0.4",
-  "  );",
-  "  vWorldPos = wp;",
-  "  vNormal = aNorm;",
-  "  vY = aPos.y;",
-  "  vSeed = aInstVar.z;",
-  "  vCam = ro;",
-  "  gl_Position = projectWin(wp, ro, tilt, ZNEAR, ZFAR);",
-  "}"
-].join("\n");
-var FOREST_TRUNK_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + [
-  "in vec3 vWorldPos;",
-  "in vec3 vNormal;",
-  "in float vY;",
-  "in float vSeed;",
-  "in vec3 vCam;",
-  "out vec4 outColor;",
-  "const float TMAX = 78.0;",
-  "void main(){",
-  "  vec3 rel = vWorldPos - vCam;",
-  "  float dist = length(rel);",
-  "  vec3 rd = rel / max(dist, 1e-4);",
-  "  vec3 n = normalize(vNormal);",
-  "  float bark = vn(vec2(atan(n.z, n.x) * 4.0 + vSeed * 12.0, vWorldPos.y * 2.8));",
-  "  vec3 colBark = mix(vec3(0.09, 0.062, 0.044), vec3(0.18, 0.125, 0.088), bark);",
-  "  // moss tint climbing up the shaded trunk base",
-  "  colBark = mix(colBark, vec3(0.06, 0.14, 0.045), ss(0.32, 0.0, vY) * 0.55);",
-  "  float dif = max(dot(n, uKeyDir), 0.0) * 0.85 + 0.22 * max(dot(n, normalize(vec3(0.35, 0.55, -0.75))), 0.0);",
-  "  float ao = mix(0.45, 0.95, vY);",
-  "  vec3 col = stageSurface(colBark, max(n.y, 0.0)) * (uKeyCol * dif * 0.85 + uAmb * 0.35) * ao;",
-  "  vec3 mistC = mix(stageHaze(rd), mix(vec3(0.18, 0.30, 0.28), vec3(0.03, 0.06, 0.11), uMisc.y) + uGlow * 0.14, 0.32);",
-  "  float fogK = 0.024 * (1.0 + 0.9 * uMisc.w + 0.45 * uMisc.y);",
-  "  float fog = max(1.0 - exp(-dist * fogK), ss(0.58 * TMAX, TMAX, dist));",
-  "  col = mix(col, mistC, fog);",
-  "  outColor = finish(stageWeather(col, dist));",
-  "}"
-].join("\n");
-var FOREST_BOUGH_VERT = GL3_COMMON_HEADER + FOREST_TERR_GLSL + [
-  "layout(location = 0) in vec3 aPos;",
-  // pointy bough whorl vertex
-  "layout(location = 1) in vec3 aNorm;",
-  "layout(location = 2) in float aTip;",
-  // 0 at trunk hub, 1 at pointy needle tip
-  "layout(location = 3) in vec4 aInstPos;",
-  // x: worldX, y: worldZ, z: yOffset, w: radius
-  "layout(location = 4) in vec4 aInstVar;",
-  // x: tierHeight, y: yaw, z: tierFrac (0..1), w: seed
-  "out vec3 vWorldPos;",
-  "out vec3 vNormal;",
-  "out float vTip;",
-  "out float vTier;",
-  "out float vSeed;",
-  "out vec3 vCam;",
-  "const float ZNEAR = 0.18;",
-  "const float ZFAR = 95.0;",
-  "void main(){",
-  "  float elev = uWin.w;",
-  "  vec3 ro = forestCam(elev);",
-  "  float tilt = forestTilt(elev);",
-  "  vec2 xz = aInstPos.xy;",
-  "  float baseH = forestH(xz);",
-  "  float c = cos(aInstVar.y), s = sin(aInstVar.y);",
-  "  vec3 p = vec3(aPos.x * c - aPos.z * s, aPos.y, aPos.x * s + aPos.z * c);",
-  "  vec3 n = vec3(aNorm.x * c - aNorm.z * s, aNorm.y, aNorm.x * s + aNorm.z * c);",
-  "  // organic canopy wind sway: higher tiers & outer pointy tips flex smoothly",
-  "  float wPh = uTime * 1.15 + aInstVar.w * 25.0 + xz.x * 0.24 - xz.y * 0.15;",
-  "  float sway = (sin(wPh) * 0.16 + sin(wPh * 2.3 + 1.1) * 0.05) * (0.3 + 0.9 * aInstVar.z);",
-  "  float tipFlutter = sin(uTime * 2.8 + aInstVar.w * 40.0 + aPos.x * 3.0) * 0.06 * aTip;",
-  "  vec3 wp = vec3(",
-  "    xz.x + p.x * aInstPos.w + sway * (0.6 + 0.8 * aTip),",
-  "    baseH + aInstPos.z + p.y * aInstVar.x + tipFlutter,",
-  "    xz.y + p.z * aInstPos.w + sway * 0.4",
-  "  );",
-  "  vWorldPos = wp;",
-  "  vNormal = normalize(n);",
-  "  vTip = aTip;",
-  "  vTier = aInstVar.z;",
-  "  vSeed = aInstVar.w;",
-  "  vCam = ro;",
-  "  gl_Position = projectWin(wp, ro, tilt, ZNEAR, ZFAR);",
-  "}"
-].join("\n");
-var FOREST_BOUGH_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + [
-  "in vec3 vWorldPos;",
-  "in vec3 vNormal;",
-  "in float vTip;",
-  "in float vTier;",
-  "in float vSeed;",
-  "in vec3 vCam;",
-  "out vec4 outColor;",
-  "const float TMAX = 78.0;",
-  "void main(){",
-  "  vec3 rel = vWorldPos - vCam;",
-  "  float dist = length(rel);",
-  "  vec3 rd = rel / max(dist, 1e-4);",
-  "  vec3 n = normalize(vNormal);",
-  "  if (!gl_FrontFacing) n = -n;",
-  "  // deep spruce/pine interior to bright sunlit needle tips",
-  "  vec3 innerCol = mix(vec3(0.018, 0.060, 0.032), vec3(0.030, 0.085, 0.038), vSeed);",
-  "  vec3 outerCol = mix(vec3(0.055, 0.185, 0.068), vec3(0.115, 0.240, 0.072), vSeed);",
-  "  vec3 alb = mix(innerCol, outerCol, ss(0.15, 0.95, vTip));",
-  "  // warm golden-green catch on upper crown tiers",
-  "  alb = mix(alb, alb * vec3(1.15, 1.22, 0.95), vTier * 0.55);",
-  "  float ao = mix(0.28, 1.0, 0.35 * vTier + 0.65 * vTip);",
-  "  float dif = max(dot(n, uKeyDir), 0.0) * 0.78 + 0.22 * max(n.y, 0.0);",
-  "  alb = stageSurface(alb, 0.65);",
-  "  vec3 col = alb * (uKeyCol * dif * 1.45 + uAmb * (0.28 + 0.30 * vTier)) * ao;",
-  "  // translucent rim glow on outer pointy bough tips",
-  "  float rim = pow(1.0 - max(dot(-rd, n), 0.0), 2.5);",
-  "  float backLit = pow(max(dot(rd, uKeyDir), 0.0), 3.0);",
-  "  col += uKeyCol * mix(vec3(0.55, 0.88, 0.35), vec3(0.45, 0.68, 0.95), uMisc.y) * (0.25 * rim + 0.65 * backLit) * pow(vTip, 1.6) * (0.35 + 0.65 * vTier) * 0.55;",
-  "  vec3 mistC = mix(stageHaze(rd), mix(vec3(0.18, 0.30, 0.28), vec3(0.03, 0.06, 0.11), uMisc.y) + uGlow * 0.14, 0.32);",
-  "  float fogK = 0.024 * (1.0 + 0.9 * uMisc.w + 0.45 * uMisc.y);",
-  "  float fog = max(1.0 - exp(-dist * fogK), ss(0.58 * TMAX, TMAX, dist));",
-  "  col = mix(col, mistC, fog);",
-  "  outColor = finish(stageWeather(col, dist));",
-  "}"
-].join("\n");
-var FOREST_FERN_VERT = GL3_COMMON_HEADER + FOREST_TERR_GLSL + [
-  "layout(location = 0) in vec3 aVert;",
-  // x: side, y: t (0..1), z: spine
-  "layout(location = 1) in vec4 aInstPos;",
-  // x: worldX, y: worldZ, z: height, w: width
-  "layout(location = 2) in vec4 aInstVar;",
-  // x: yaw, y: arch, z: hueSeed, w: phase
-  "out float vT;",
-  "out float vHue;",
-  "out vec3 vWorldPos;",
-  "out vec3 vCam;",
-  "const float ZNEAR = 0.18;",
-  "const float ZFAR = 95.0;",
-  "void main(){",
-  "  float elev = uWin.w;",
-  "  vec3 ro = forestCam(elev);",
-  "  float tilt = forestTilt(elev);",
-  "  vec2 xz = aInstPos.xy;",
-  "  float baseH = forestH(xz);",
-  "  float t = aVert.y;",
-  "  float dist = max(0.5, xz.y - ro.z);",
-  "  float fade = 1.0 - ss(12.0, 21.0, dist);",
-  "  float h = aInstPos.z * mix(0.2, 1.0, fade);",
-  "  float w = aInstPos.w * mix(0.25, 1.0, fade);",
-  "  float c = cos(aInstVar.x), s = sin(aInstVar.x);",
-  "  vec2 right = vec2(c, -s);",
-  "  vec2 outDir = vec2(s, c);",
-  "  float sway = sin(uTime * 1.45 + aInstVar.w * 24.0 + xz.x * 0.5) * 0.14 * t * t;",
-  "  float arch = (aInstVar.y + sway) * t * t;",
-  "  float halfW = w * (1.0 - pow(t, 1.2));",
-  "  vec3 wp = vec3(",
-  "    xz.x + right.x * (aVert.x * halfW) + outDir.x * (arch * h * 1.1),",
-  "    baseH - 0.06 + h * t * max(0.4, 1.0 - 0.42 * arch * arch),",
-  "    xz.y + right.y * (aVert.x * halfW) + outDir.y * (arch * h * 1.1)",
-  "  );",
-  "  vT = t;",
-  "  vHue = aInstVar.z;",
-  "  vWorldPos = wp;",
-  "  vCam = ro;",
-  "  gl_Position = projectWin(wp, ro, tilt, ZNEAR, ZFAR);",
-  "}"
-].join("\n");
-var FOREST_FERN_FRAG = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + STAGE_WEATHER_HELPERS + [
-  "in float vT;",
-  "in float vHue;",
-  "in vec3 vWorldPos;",
-  "in vec3 vCam;",
-  "out vec4 outColor;",
-  "const float TMAX = 78.0;",
-  "void main(){",
-  "  vec3 rel = vWorldPos - vCam;",
-  "  float dist = length(rel);",
-  "  vec3 rd = rel / max(dist, 1e-4);",
-  "  vec3 alb = mix(vec3(0.035, 0.115, 0.034), mix(vec3(0.10, 0.29, 0.068), vec3(0.17, 0.32, 0.080), vHue), vT);",
-  "  float dapple = ss(0.36, 0.72, fbm3(vWorldPos.xz * 0.36 + vec2(uTime * 0.06, -uTime * 0.03)));",
-  "  float ao = mix(0.44, 1.0, pow(vT, 0.65));",
-  "  vec3 nightRim = vec3(0.10, 0.18, 0.28) * pow(vT, 1.3) * uMisc.y;",
-  "  alb = stageSurface(alb, 0.65);",
-  "  vec3 col = alb * (uKeyCol * mix(0.40, 1.35, dapple) * (1.0 - 0.50 * uMisc.y) + uAmb * (0.34 + 0.30 * vT) + vec3(0.04, 0.08, 0.13) * uMisc.y) * ao + nightRim;",
-  "  vec3 mistC = mix(stageHaze(rd), mix(vec3(0.18, 0.30, 0.28), vec3(0.04, 0.08, 0.14), uMisc.y) + uGlow * 0.14, 0.32);",
-  "  float fogK = 0.022 * (1.0 + 0.9 * uMisc.w + 0.35 * uMisc.y);",
-  "  float fog = max(1.0 - exp(-dist * fogK), ss(0.58 * TMAX, TMAX, dist));",
-  "  col = mix(col, mistC, fog);",
-  "  outColor = finish(stageWeather(col, dist));",
-  "}"
-].join("\n");
+var f2 = (n) => {
+  const s = String(n);
+  return /[.e]/.test(s) ? s : s + ".0";
+};
+var FOREST_TERR_GLSL = `
+const float ZNEAR = ${f2(FOREST_CAMERA.near)};
+const float ZFAR = ${f2(FOREST_CAMERA.far)};
+const float BOWL = 0.0006;
+float forestEye(float elev){ return ${f2(FOREST_CAMERA.eye)} + ${f2(FOREST_CAMERA.climb)} * elev; }
+float forestTilt(float elev){ return ${f2(FOREST_CAMERA.tilt)} + ${f2(FOREST_CAMERA.pitch)} * elev; }
+vec3 forestCam(float elev){ return vec3(0.0, forestEye(elev), 0.0); }
+float bank(float th){ return -0.012 + 0.085 * th * th / (1.0 + 0.6 * th * th) + 0.011 * sin(5.3 * th + 0.6) + 0.006 * sin(11.0 * th + 2.0); }
+float forestH(vec2 p){ float z = max(p.y, 0.05); return (bank(p.x / z) + BOWL * z) * z; }
+float trailTh(float z){ return ${f2(FOREST_TRAIL.lean)} + ${f2(FOREST_TRAIL.swing)} * sin(${f2(FOREST_TRAIL.turns)} * log(z) + ${f2(FOREST_TRAIL.phase)}); }
+`;
+var FOREST_WIND_GLSL = `
+const vec2 WIND = vec2(0.86, -0.51);
+float breezeAt(vec2 p){
+  float along = dot(p, WIND), across = p.x * 0.51 + p.y * 0.86;
+  return 0.5 + 0.32 * sin(along * 0.21 - uTime * 0.83 + 1.1 * sin(across * 0.13)) + 0.18 * sin(along * 0.47 - uTime * 1.37 + across * 0.19);
+}
+`;
+var PALETTE2 = { pKey: "vec3", pSky: "vec3", pMist: "vec3", pGlow: "vec3", pMoss: "vec3", pLeaf: "vec3", pSun: "vec4", pAir: "vec4" };
+var palette3 = (qualifier) => Object.entries(PALETTE2).map(([name, type]) => `${qualifier}${type} ${name};
+`).join("");
+var FOREST_PALETTE_GLSL = `
+// pSun: xy where the light stands in tangent units, z shaft strength, w low raking sun
+// pAir: x mist per metre, y snow, z wetness, w dull light
+void forestPalette(){
+  const vec3 LUMA = vec3(0.30, 0.59, 0.11);
+  float tint = uSeasonTint.r / max(uSeasonTint.g, 0.01), night = uMisc.y, dull = uAtmosphereExt.y;
+  float cold = ss(0.1, 0.6, uWeatherEnv.y);
+  float fall = ss(1.05, 1.36, tint) * (1.0 - cold), fresh = ss(1.04, 0.86, tint) * (1.0 - cold);
+  float low = 1.0 - ss(0.14, 0.50, uKeyDir.y), lum = dot(uAmb, LUMA);
+  pKey = mix(uKeyCol, vec3(dot(uKeyCol, LUMA)), 0.15) * mix(0.34, 1.15, night);
+  pSky = lum * mix(mix(vec3(0.62, 1.04, 0.92), vec3(0.72, 0.98, 1.02), dull), vec3(0.44, 0.96, 1.30), night) * (1.0 + 0.25 * dull + 0.9 * night);
+  pMist = mix(lum * mix(vec3(0.42, 0.90, 0.84), vec3(0.62, 0.98, 1.00), dull), uStageFog.rgb, mix(0.20 + 0.12 * low, 0.35, night)) * (1.0 + 0.10 * dull + 0.35 * night + 0.35 * uWeatherEnv.x * dull);
+  pGlow = mix(pKey * mix(vec3(0.62, 0.70, 0.56), vec3(0.62, 0.62, 0.62), low), uStageFog.rgb * 1.05, dull);
+  pMoss = mix(mix(vec3(0.128, 0.200, 0.046), vec3(0.138, 0.245, 0.050), fresh), vec3(0.190, 0.190, 0.045), fall);
+  pLeaf = mix(mix(vec3(0.070, 0.190, 0.070), vec3(0.090, 0.250, 0.070), fresh), vec3(0.120, 0.165, 0.055), fall);
+  float wet = 1.0 - 0.24 * uWeatherEnv.x;
+  pMoss = mix(pMoss, dot(pMoss, LUMA) * vec3(0.80, 1.08, 0.72), 0.45 * max(dull, cold));
+  pMoss *= wet; pLeaf *= wet;
+  float ahead = max(uKeyDir.z, 0.25);
+  pSun = vec4(uKeyDir.xy / ahead, (1.0 - 0.80 * dull) * (1.0 - 0.45 * night), low);
+  pAir = vec4(0.021 + 0.006 * low + 0.011 * dull + 0.022 * uWeatherEnv.x * dull + 0.030 * max(uAtmosphereExt.x, 0.0) + 0.010 * uMisc.w * (1.0 - dull) + 0.006 * night, uWeatherEnv.y, uWeatherEnv.x, dull);
+}
+`;
+var FOREST_AIR_GLSL = `
+// colour of deep mist along a view direction s = rd.xy / rd.z: dusky between the
+// trunks, luminous where the trail opens into the glade and around the light
+vec3 mistAt(vec2 s){
+  vec2 v = s - vec2(0.02, 0.24), d = s - pSun.xy;
+  float glade = exp(-dot(v * v, vec2(7.0, 5.0))), light = exp(-1.25 * dot(d, d));
+  return pMist * (0.50 + 0.42 * ss(-0.05, 0.75, s.y)) + pGlow * (0.34 * glade + 0.42 * light);
+}
+// share of mist in front of a point z away and h above the floor: it pools low
+float mistBy(float z, float h){ return 1.0 - exp(-max(z - 3.0, 0.0) * pAir.x * (1.0 + 0.7 * exp(-0.35 * max(h, 0.0)))); }
+// Komorebi: gaps in the canopy projected along the light, so one patch of sun
+// falls across floor, roots and ferns alike and rocks gently with the crowns.
+float dapple(vec3 p){
+  vec2 q = p.xz - uKeyDir.xz / max(uKeyDir.y, 0.42) * p.y + 0.16 * vec2(sin(uTime * 0.47 + p.z * 0.2), cos(uTime * 0.39 + p.x * 0.2));
+  float n = 0.62 * vn(q * 0.52 + 3.7) + 0.38 * vn(q * 1.45 + 11.0);
+  return mix(ss(0.47, 0.66, n), 0.42, 0.85 * pAir.w);
+}
+vec3 flashLight(){ return vec3(0.20, 0.26, 0.38) * uWeatherEnv.w; }
+`;
+var VERTEX_HEADER2 = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + palette3("flat out ") + FOREST_TERR_GLSL + FOREST_WIND_GLSL + FOREST_PALETTE_GLSL;
+var FRAGMENT_HEADER = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + GL3_FRAG_HELPERS + palette3("flat in ") + FOREST_AIR_GLSL;
+var FOREST_BASE_VERT = VERTEX_HEADER2 + `
+layout(location = 0) in vec2 aPos;
+flat out vec4 pView; // eye height, tilt, one pixel in tangent units
+void main(){
+  forestPalette();
+  pView = vec4(forestEye(uWin.w), forestTilt(uWin.w), 1.0 / (F * uWin.y * uDpr), 0.0);
+  gl_Position = vec4(aPos, 0.99999, 1.0);
+}
+`;
+var FOREST_FLOOR_GLSL = `
+// value noise whose cells follow the pixel footprint, blended between octaves
+float grain(vec2 p, float cell){
+  float lod = log2(cell), o = floor(lod);
+  vec2 q = p * exp2(-o);
+  return mix(vn(q), vn(q * 0.5), lod - o);
+}
+
+vec3 floorAt(vec2 s, float z, float px, float eye){
+  float th = s.x;
+  vec2 p = vec2(th * z, z), lit = normalize(uKeyDir.xz + vec2(1e-4)) * 0.30;
+  // features shrink with the logarithm of the distance, so none turns to dust at the far end
+  vec2 at = vec2(th, 0.36 * log(z));
+  float foot = z * z * px / eye; // metres of floor under one pixel, front to back
+  float near = ss(1.1, 0.25, foot);
+  float hump = vn(p * vec2(1.05, 0.80)), relief = hump - vn(p * vec2(1.05, 0.80) + lit);
+  float tuft = grain(at, 2.2 * px), clump = grain(at * vec2(1.0, 1.3) + 3.0, 7.0 * px);
+  float broad = vn(at * vec2(8.0, 13.0) + 5.0);
+  // needle trail: soft worn edges, moss creeping in from both sides
+  float d = p.x - z * trailTh(z), half_ = 0.50 + 0.012 * z;
+  float trail = ss(0.32, -0.30, abs(d) - half_ + 0.55 * (hump - 0.5) + 0.40 * (clump - 0.5));
+  float L = 0.34 + 1.15 * relief * near + 0.42 * (clump - 0.5) + 0.60 * (tuft - 0.5) + 0.35 * (broad - 0.5);
+  vec3 moss = mix(pMoss * vec3(0.34, 0.42, 0.55), pMoss * vec3(1.45, 1.30, 1.0), clamp(L, 0.0, 1.0));
+  moss = mix(moss, pLeaf * (0.45 + 1.0 * tuft), 0.70 * ss(0.50, 0.72, broad) * (1.0 - trail)); // low ferns and sorrel
+  vec3 needles = mix(vec3(0.085, 0.055, 0.032), vec3(0.250, 0.158, 0.085), 0.55 * tuft + 0.45 * clump) * (1.0 - 0.32 * pAir.z);
+  vec3 alb = mix(moss, needles, 0.90 * trail);
+  // snow rests in the hollows and along the open trail, and thins out under the boughs
+  float lie = 0.55 * (1.0 - hump) + 0.35 * broad + 0.22 * trail + 0.25 * (clump - 0.5);
+  float snow = ss(0.0, 0.26, lie - 1.02 + 0.80 * pAir.y) * ss(0.2, 0.6, pAir.y);
+  alb = mix(alb, vec3(0.74, 0.80, 0.88), 0.92 * snow);
+  float sun = dapple(vec3(p.x, 0.0, p.y));
+  float slope = clamp(0.62 + 1.7 * relief * near, 0.10, 1.3);
+  vec3 col = alb * (pKey * sun * slope * (0.72 + 0.35 * uKeyDir.y) + pSky * (0.50 + 0.40 * clamp(L + 0.5 * snow, 0.0, 1.0)));
+  // rain leaves the trail glistening with the pale light behind the trees
+  col += mistAt(vec2(s.x, 0.25)) * pAir.z * (0.10 + 0.34 * trail) * ss(0.40, 0.75, 0.6 * clump + 0.4 * (1.0 - hump)) * ss(-0.5, -0.05, s.y);
+  return col;
+}
+
+`;
+var FOREST_FLOOR_VERT = VERTEX_HEADER2 + `
+layout(location = 0) in vec2 aPos;       // x: across the view (-1..1), y: near to far (0..1)
+out vec3 vRel;
+void main(){
+  forestPalette();
+  float z = 0.9 * exp(aPos.y * ${f2(Math.log(FOREST_CAMERA.floor / 0.9))}), th = aPos.x * 0.52 * uWin.x / (uWin.y * F);
+  vec3 p = vec3(th * z, forestH(vec2(th * z, z)), z), ro = forestCam(uWin.w);
+  vRel = p - ro;
+  gl_Position = projectWin(p, ro, forestTilt(uWin.w), ZNEAR, ZFAR);
+}
+`;
+var FOREST_FLOOR_FRAG = FRAGMENT_HEADER + FOREST_TERR_GLSL + FOREST_FLOOR_GLSL + `
+in vec3 vRel;
+out vec4 outColor;
+void main(){
+  vec2 s = vRel.xy / vRel.z;
+  vec3 col = floorAt(s, vRel.z, 1.0 / (F * uWin.y * uDpr), forestEye(uWin.w));
+  outColor = finish(mix(col, mistAt(s), mistBy(vRel.z, 0.0)) + flashLight());
+}
+`;
+var FOREST_BASE_FRAG = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + palette3("flat in ") + FOREST_TERR_GLSL + FOREST_AIR_GLSL + FOREST_FLOOR_GLSL + `
+flat in vec4 pView;
+out vec4 outColor;
+const vec2 STAND[${FOREST_STANDS.length}] = vec2[${FOREST_STANDS.length}](${FOREST_STANDS.map((s) => `vec2(${s.map(f2).join(", ")})`).join(", ")});
+float edge(float d, float px){ return clamp(d / px + 0.5, 0.0, 1.0); }
+// One stand of old conifers: X across it, h above its floor, px metres per pixel.
+// Returns how much of the pixel it hides and how much sky light that part catches.
+vec2 stand(float X, float h, float gap, float seed, float px){
+  vec2 r = vec2(0.0);
+  float at = floor(X / gap - 0.5), fine = ss(0.34, 0.09, px);
+  for (int k = 0; k < 2; k++) {
+    float n = at + float(k), a = hash21(vec2(n + 0.5, seed)), b = fract(a * 57.31), c = fract(a * 23.71);
+    float tall = 30.0 + 20.0 * b, t = h / tall;
+    float x = X - (n + 0.75 + 0.5 * a) * gap - 0.10 * t * t * sin(uTime * 0.6 + a * 30.0), ax = abs(x);
+    float girth = (0.28 + 0.36 * c) * (1.0 - 0.72 * t) * (1.0 + 0.9 * exp(-1.2 * h));
+    float trunk = edge(girth - ax, px);
+    // boughs hang in shelves: each droops outward, ends round and has its own reach
+    float half1 = x < 0.0 ? 0.5 : 0.0, tier = (h + 0.42 * ax + 0.09 * ax * ax) / 1.9 + 7.0 * c + half1 + 0.16 * fine * abs(2.0 * fract(1.7 * ax + 0.4 * h + a) - 1.0), row = floor(tier), up = tier - row;
+    float reach = fract(sin(row * 12.7 + a * 91.0 + 6.2 * half1) * 437.5);
+    float crown = ss(0.12 + 0.16 * c, 0.34 + 0.10 * c, t) * (1.0 - 0.55 * ss(0.55, 1.05, t));
+    float half_ = gap * 0.70 * crown * (0.30 + 0.70 * reach) * ss(-0.16, 0.30, up) * (1.0 - 0.72 * up);
+    half_ *= 1.0 + fine * (0.09 * sin(6.1 * h + 40.0 * a) + 0.07 * sin(14.3 * h + 9.0 * ax));
+    float leaf = edge(half_ - ax, max(px, 0.24 * half_));
+    r = mix(r, vec2(1.0, 0.10 + 0.26 * ss(-1.0, 1.0, x / girth)), trunk);
+    r = mix(r, vec2(1.0, 0.24 + 0.70 * ss(0.0, 1.0, up) * (0.5 + 0.5 * min(ax / max(half_, 0.1), 1.0))), leaf);
+  }
+  return r;
+}
+
+void main(){
+  vec2 q = viewQ();
+  vec3 rd = viewRay(q, pView.y);
+  vec2 s = rd.xy / rd.z;
+  float px = pView.z, eye = pView.x, m = s.y - bank(s.x);
+  float z = 2.0 * eye / (sqrt(m * m + 4.0 * BOWL * eye) - m);
+  vec3 air = mistAt(s), col = vec3(0.0);
+  float through = 1.0;
+  // nearest first; stands hidden behind nearer ones cost nothing
+  for (int j = 0; j < ${FOREST_STANDS.length}; j++) {
+    float Z = STAND[j].x;
+    if (Z > z || through < 0.02) break;
+    float h = eye + s.y * Z - forestH(vec2(s.x * Z, Z));
+    vec2 tree = stand(s.x * Z + 3.7 * float(j), h, STAND[j].y, 3.0 + 11.0 * float(j), px * Z);
+    vec3 body = pLeaf * pSky * (0.25 + 0.95 * tree.y) + pGlow * pLeaf * 0.6 * tree.y;
+    col += through * tree.x * mix(body, air, mistBy(Z, h));
+    through *= 1.0 - tree.x;
+  }
+  if (through > 0.02) {
+    // the open sky survives only as a pale veil high between the crowns
+    float veil = ss(0.34, 1.15, s.y) * (0.40 - 0.22 * pAir.w);
+    vec3 back = veil > 0.0 ? mix(air, sampleStageSkyLinear(rd), veil) : air;
+    if (z < 150.0) back = mix(mix(floorAt(s, z, px, eye), air, mistBy(z, 0.0)), back, ss(60.0, 150.0, z));
+    col += through * back;
+  }
+  outColor = finish(col + flashLight());
+}
+`;
+var FOREST_TRUNK_VERT = VERTEX_HEADER2 + `
+layout(location = 0) in vec3 aVert;      // x: around the trunk (-1..1), y: root to top (0..1)
+layout(location = 1) in vec4 aInst;      // x: worldX, y: worldZ, z: height, w: radius
+layout(location = 2) in vec4 aVar;       // x: seed, y: lean, z: boulder, w: moss
+out vec3 vPos;
+out vec3 vNormal;
+out vec4 vBark;                          // around (m), height above the floor (m), seed, moss
+flat out float vRock;
+// A boulder is a ball cut by leaning planes, |x|^8 + sum (x.m)^8 = 1: ridges, faces and normals are all
+// closed-form. No plane comes near level, so no boulder ends in a table top.
+vec3 boulder(vec3 d, float seed, out vec3 n){
+  float sum = 1.0;
+  n = d;
+  for (int i = 0; i < 7; i++) {
+    float a = hash21(vec2(float(i) + 0.5, 61.0 * seed)), b = fract(a * 57.31), az = 2.4 * float(i) + 1.6 * a, up = mix(-0.10, 0.88, b);
+    vec3 m = vec3(cos(az) * cos(up), sin(up), sin(az) * cos(up)) / mix(0.54, 0.82, fract(a * 23.71));
+    float t = max(dot(d, m), 0.0), t2 = t * t, t4 = t2 * t2;
+    sum += t4 * t4;
+    n += t4 * t2 * t * m;
+  }
+  return d * pow(sum, -0.125);
+}
+void main(){
+  forestPalette();
+  vec2 face = -normalize(aInst.xy), side = vec2(face.y, -face.x);
+  float rock = aVar.z, tall = min(aInst.z, 1.35 * length(aInst.xy) + 4.5);
+  float phi = aVert.x * mix(1.80, 3.1416, rock), w = phi + 40.0 * aVar.x, R = aInst.w;
+  float h = aVert.y * aVert.y * mix(tall, aInst.z, rock);
+  // buttressed roots spread into the floor and die away into shallow flutes
+  float lobe = 0.5 + 0.5 * sin(5.0 * w), fine = sin(9.0 * w + 30.0 * aVar.x);
+  float foot = exp(-h / (0.62 * R + 0.15)), root = 0.22 + 0.95 * lobe * lobe;
+  float r = R * (1.0 - 0.7 * h / aInst.z + foot * root + 0.055 * (2.0 * lobe - 1.0) + 0.025 * fine);
+  float dr = R * (foot * 0.95 * 2.0 * lobe * 2.5 * cos(5.0 * w) + 0.275 * cos(5.0 * w) + 0.225 * cos(9.0 * w + 30.0 * aVar.x));
+  float dh = -R * foot * root / (0.62 * R + 0.15) - 0.7 * R / aInst.z;
+  vec2 out_ = face * cos(phi) + side * sin(phi), tang = -face * sin(phi) + side * cos(phi);
+  vec2 xz = aInst.xy + out_ * r;
+  vec3 n = vec3(out_ - tang * dr / max(r, 0.05), -dh).xzy;
+  if (rock > 0.5) {
+    float up = 1.5708 * aVert.y, H = aInst.z;
+    vec3 p = boulder(vec3(out_.x * cos(up), sin(up), out_.y * cos(up)), aVar.x, n);
+    // each is longer one way and leans; its moss runs out over the floor, so it never ends in a hard line
+    vec2 span = R * vec2(1.28 - 0.40 * aVar.x, 0.88 + 0.40 * aVar.x), lean = 0.34 * R * vec2(cos(40.0 * aVar.x), sin(40.0 * aVar.x));
+    float skirt = exp(-p.y / 0.16);
+    h = p.y * H;
+    xz = aInst.xy + p.xz * span * (1.18 - 0.34 * p.y + 0.24 * skirt) + lean * p.y;
+    n.xz /= span;
+    n = normalize(vec3(n.x, (n.y - dot(lean, n.xz)) / H, n.z));
+    n.y += 0.9 * skirt;
+  }
+  float t = h / aInst.z;
+  xz += WIND * (0.10 * t * t * aInst.z * 0.05 * breezeAt(aInst.xy)) * (1.0 - rock);
+  xz.x += aVar.y * t * t;
+  vPos = vec3(xz.x, mix(forestH(xz), forestH(aInst.xy), ss(0.0, 2.0, h)) - mix(0.10, 0.03 + 0.05 * aInst.z, rock) + h, xz.y);
+  vNormal = normalize(n);
+  vBark = vec4(mix(w * R, xz.x + 0.7 * xz.y, rock), h, aVar.x, aVar.w);
+  vRock = rock;
+  gl_Position = projectWin(vPos, forestCam(uWin.w), forestTilt(uWin.w), ZNEAR, ZFAR);
+}
+`;
+var FOREST_TRUNK_FRAG = FRAGMENT_HEADER + `
+in vec3 vPos;
+in vec3 vNormal;
+in vec4 vBark;
+flat in float vRock;
+out vec4 outColor;
+void main(){
+  vec3 rel = vPos - vec3(0.0, ${f2(FOREST_CAMERA.eye)} + ${f2(FOREST_CAMERA.climb)} * uWin.w, 0.0);
+  float z = rel.z, px = z / (F * uWin.y * uDpr), h = vBark.y;
+  vec2 s = rel.xy / z;
+  vec3 n = normalize(vNormal), rd = normalize(rel);
+  // fibrous bark: long strips that lean, split and rejoin; relief fades before it could shimmer
+  vec2 b = vec2(vBark.x, h) + 13.0 * vBark.z;
+  float warp = vn(b * vec2(2.3, 0.55));
+  float strip = vn(vec2(b.x * 8.5 + 2.6 * warp, b.y * 0.62)), fibre = vn(vec2(b.x * 24.0 + 5.0 * warp, b.y * 1.9));
+  float coarse = ss(0.085, 0.030, px), fineK = ss(0.030, 0.010, px);
+  float groove = mix(0.55, ss(0.16, 0.62, abs(2.0 * strip - 1.0)), coarse), thread = mix(0.5, fibre, fineK);
+  float bark = groove * (0.70 + 0.60 * thread);
+  vec3 alb = mix(vec3(0.072, 0.053, 0.042), mix(vec3(0.245, 0.176, 0.128), vec3(0.212, 0.200, 0.176), warp), bark);
+  // moss climbs from the roots, thickest in the flutes and on the weather side
+  float patchy = vn(b * vec2(0.9, 0.42) + 21.0);
+  float creep = vBark.w * (1.20 * exp(-0.50 * h) + 0.16) + 0.55 * (patchy - 0.45) + 0.25 * (warp - 0.5) + 0.24 * (1.0 - groove) + 0.30 * n.y + 0.14 * n.x;
+  float moss = ss(0.34, 0.72, creep);
+  float cushion = fineK > 0.0 ? mix(0.55, 0.55 * vn(ROT * b * 4.3) + 0.45 * vn(ROT * ROT * b * 3.7 + 5.0), fineK) : 0.55;
+  float snow = ss(0.25, 0.70, n.y + 0.35 * (cushion - 0.5) - 0.28 + 0.35 * pAir.y);
+  vec3 green = pMoss * (0.34 + 0.92 * cushion) * (0.72 + 0.40 * groove);
+  if (vRock > 0.5) {
+    // weathered stone: lumps bend the faces, clefts split them, moss fills both and leaves the steep sides bare
+    vec2 c = vec2(b.x, 1.5 * b.y + 0.5 * vPos.z);
+    float lump = vn(c * 3.1), rift = abs(2.0 * vn(ROT * c * vec2(1.5, 2.1) + 1.3 * warp) - 1.0);
+    patchy = 0.4 * patchy + 0.6 * vn(c * 2.3 + 21.0);
+    float whole = mix(0.80, ss(-0.02 - 5.0 * px, 0.24 + 9.0 * px, rift), coarse), frost = ss(0.1, 0.6, pAir.y);
+    n = normalize(n + 1.5 * coarse * vec3(lump - vn(c * 3.1 + vec2(0.45, 0.0)), 0.6 * (lump - vn(c * 3.1 + vec2(0.0, 0.45))), 0.0));
+    alb = mix(vec3(0.070, 0.078, 0.080), vec3(0.200, 0.205, 0.190), 0.55 * lump + 0.45 * thread) * mix(0.50, 1.0, whole) * (1.0 - 0.22 * frost);
+    groove = lump;
+    moss = ss(0.36, 0.74, n.y + 0.75 * (patchy - 0.5) + 0.35 * (lump - 0.5) + 0.30 * (1.0 - whole) + 0.35 * exp(-5.0 * max(h, 0.0)));
+    green = mix(pMoss, vec3(0.045, 0.135, 0.050), 0.6 * frost) * (0.40 + 0.95 * cushion) * mix(0.62, 1.0, whole);
+    // snow holds only on the crowns and ledges, in patches that end in the clefts
+    snow = 0.94 * ss(0.62, 1.02, n.y + 0.85 * (patchy - 0.5) + 0.30 * (cushion - 0.5) + 0.25 * (whole - 0.8) + 0.12 * (pAir.y - 0.5));
+  }
+  alb = mix(alb, green, 0.90 * moss);
+  alb *= 1.0 - 0.30 * pAir.z * (1.0 - moss);
+  snow *= ss(0.3, 0.7, pAir.y);
+  alb = mix(alb, vec3(0.74, 0.80, 0.88), 0.9 * snow);
+  float side = dot(n, uKeyDir), sun = dapple(vPos) * mix(1.0, 0.75, ss(2.0, 14.0, h));
+  float relief = 0.78 + 0.42 * groove * (1.0 - moss);
+  float ao = mix(0.48, 1.0, ss(-0.1, 1.4, h)) * (0.66 + 0.34 * max(-dot(n, rd), 0.0));
+  vec3 col = alb * (pKey * ss(-0.10, 0.85, side) * sun * relief * 1.35 + (pSky * (0.66 + 0.30 * n.y + 0.20 * n.x) + pMoss * pKey * 0.9 * exp(-0.6 * max(h, 0.0))) * ao * relief);
+  // the bright glade lights whichever flank is turned toward it
+  col += alb * pMist * 1.5 * ao * relief * max(n.x * -sign(rel.x) * 0.9 + 0.15 * n.y, 0.0) * ss(0.1, 1.2, abs(rel.x));
+  // mist light wraps around the silhouette; rain leaves a cold sheen on it
+  float rim = 1.0 - max(-dot(n, rd), 0.0);
+  rim *= rim * rim;
+  vec3 air = mistAt(s);
+  col += air * rim * (0.16 + 0.50 * pAir.z * (0.4 + 0.6 * thread));
+  outColor = finish(mix(col, air, mistBy(z, h)) + flashLight());
+}
+`;
+var FOREST_FROND_VERT = VERTEX_HEADER2 + FOREST_AIR_GLSL + `
+layout(location = 0) in vec2 aVert;      // x: across the rib (-1..1), y: along it (0..1)
+layout(location = 1) in vec4 aRoot;      // x: worldX, y: height above the floor, z: worldZ, w: length
+layout(location = 2) in vec4 aShape;     // x: yaw, y: rise, z: droop, w: seed
+layout(location = 3) in vec4 aLook;      // x: fern, y: half width / length, z: open sky, w: tree phase
+out vec2 vUv;                            // along, across
+flat out vec2 vKind;                     // seed, fern: hashed per twig, so they must reach every pixel exactly
+out vec3 vDeep;
+out vec3 vTip;
+out vec4 vSnow;
+void main(){
+  forestPalette();
+  float u = aVert.y, v = aVert.x, a = abs(v), fern = aLook.x, seed = aShape.w, L = aRoot.w;
+  vec2 dir = vec2(sin(aShape.x), cos(aShape.x)), across = vec2(dir.y, -dir.x);
+  float breeze = breezeAt(aRoot.xz + 0.35 * L * dir);
+  float bob = sin(uTime * mix(0.80, 1.25, fern) + 17.0 * seed + 6.28 * aLook.w);
+  // the rib leaves the stem nearly level, bows under its own weight, and its tip lifts again
+  float rise = aShape.y, droop = aShape.z + mix(0.016, 0.045, fern) * bob + mix(0.05, 0.10, fern) * (breeze - 0.5) + 0.12 * pAir.y * (1.0 - fern);
+  float lift = mix(0.20, 0.0, fern);
+  float run = u * (1.0 - 0.18 * droop * u), y = rise * u - droop * u * u + lift * u * u * u;
+  float dy = rise - 2.0 * droop * u + 3.0 * lift * u * u;
+  float hang = mix(0.52, -0.30, fern) + 0.35 * (seed - 0.5); // conifer sprays sag from the rib, fern leaflets spread
+  float w = aLook.y * L;
+  vec3 wp = vec3(aRoot.x, aRoot.y + forestH(aRoot.xz) - 0.03 * fern, aRoot.z);
+  wp += vec3(dir.x * run, y, dir.y * run) * L;
+  // no fern rib grows straight: each sweeps to one side, most toward its tip
+  wp.xz += across * (v * w * cos(hang) + fern * (sin(29.0 * seed) * 0.24) * L * u * u) + WIND * (L * u * u * (mix(0.022, 0.085, fern) * (breeze - 0.5) + 0.006 * bob));
+  wp.y -= a * w * sin(hang);
+  vec3 T = normalize(vec3(dir.x, dy, dir.y)), S = vec3(across.x * cos(hang), -sin(hang), across.y * cos(hang));
+  if (v < 0.0) S = vec3(-across.x * cos(hang), -sin(hang), -across.y * cos(hang));
+  vec3 n = normalize(cross(T, S)) * (v < 0.0 ? -1.0 : 1.0);
+  if (a < 0.5) n = normalize(vec3(-dir.x * dy, 1.0, -dir.y * dy));
+  if (n.y < 0.0) n = -n;
+  vec3 ro = forestCam(uWin.w), rel = wp - ro, rd = normalize(rel);
+  float h = wp.y - forestH(wp.xz);
+  float sun = mix(dapple(wp), 0.55, mix(0.55, 0.10, fern) * (1.0 - pAir.w));
+  float lit = 0.25 + 0.75 * max(dot(n, uKeyDir), 0.0), back = max(dot(rd, uKeyDir), 0.0);
+  back *= back;
+  float open = aLook.z, inner = mix(0.42, 1.0, ss(0.0, 0.55, u));
+  vec3 leaf = mix(pLeaf * mix(vec3(0.92, 0.96, 1.10), vec3(1.15, 1.04, 0.80), seed), pMoss * vec3(0.80, 1.05, 0.95), mix(0.20, 0.35 + 0.4 * seed, fern));
+  vec3 light = pKey * sun * (0.55 * lit + 0.95 * back * mix(0.8, 1.0, fern)) * mix(0.45 + 0.55 * open, 1.0, fern) + pSky * (0.36 + 0.44 * open * (0.4 + 0.6 * n.y));
+  light *= mix(1.0, 0.30 + 0.70 * ss(2.8, 6.2, rel.z), fern);
+  float base = mix(1.0, ss(-0.05, 0.45, h), fern); // fronds rise out of their own shade
+  vDeep = leaf * vec3(0.36, 0.42, 0.48) * light * inner * mix(0.5, 1.0, base);
+  vTip = leaf * vec3(1.40, 1.36, 1.08) * light * mix(0.62, 1.0, inner) * base;
+  float rim = pAir.z * (0.05 + 0.10 * fern);
+  vec3 air = mistAt(rel.xy / rel.z);
+  vTip += air * rim;
+  float haze = mistBy(rel.z, h);
+  vDeep = mix(vDeep, air, haze) + flashLight();
+  vTip = mix(vTip, air, haze) + flashLight();
+  vSnow = vec4(mix(vec3(0.74, 0.80, 0.88) * (pKey * sun * (0.35 + 0.4 * lit) + pSky * 0.85), air, haze) + flashLight(), ss(0.3, 0.85, pAir.y) * (0.35 + 0.65 * n.y) * mix(0.62 + 0.30 * open, 0.42, fern));
+  vUv = vec2(u, v);
+  vKind = vec2(seed, fern);
+  gl_Position = projectWin(wp, ro, forestTilt(uWin.w), ZNEAR, ZFAR);
+}
+`;
+var FOREST_FROND_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + `
+in vec2 vUv;
+flat in vec2 vKind;
+in vec3 vDeep;
+in vec3 vTip;
+in vec4 vSnow;
+out vec4 outColor;
+void main(){
+  float u = vUv.x, a = abs(vUv.y), fern = vKind.y, left = vUv.y < 0.0 ? 0.5 : 0.0;
+  float du = max(fwidth(u), 1e-4), dv = max(fwidth(vUv.y), 1e-4);
+  // conifer twigs sweep well forward and differ in length; fern leaflets stand close, straight and even
+  float count = mix(14.0, 25.0, fern), sweep = mix(0.52, 0.14, fern);
+  float bent = u - sweep * a * (1.0 - 0.25 * a);
+  bent += (1.0 - fern) * 0.030 * sin(17.0 * bent + 40.0 * vKind.x);
+  float s = bent * count + left + 7.0 * vKind.x, id = floor(s), t = 2.0 * abs(s - id - 0.5);
+  float own = hash21(vec2(id + 0.5, 61.0 * vKind.x + left));
+  float outline = mix(ss(-0.12, 0.34, u) * pow(max(1.0 - u, 0.0), 0.62) * 1.22, ss(-0.05, 0.22, u) * pow(max(1.0 - u, 0.0), 0.80) * (1.16 + 0.12 * sin(19.0 * u + 50.0 * vKind.x)), fern);
+  float reach = min(outline, 1.0) * mix(0.42 + 0.58 * own, 0.78 + 0.22 * own, fern);
+  float k = a / max(reach, 0.02);
+  // each twig is feathered in turn while there are pixels to show it, and melts into its neighbours when there are not
+  float run = count * (du + sweep * dv), pxTwig = 1.0 / run, clear = ss(2.0, 5.5, pxTwig), feather = ss(4.0, 9.0, pxTwig) * (1.0 - fern);
+  float barb = abs(2.0 * fract(a * 15.0 - 1.2 * t + own) - 1.0);
+  float width = mix(1.24 - 0.10 * feather, 1.05, fern) * pow(max(1.0 - k, 0.0), mix(0.62, 0.45, fern)) - 0.62 * barb * feather;
+  // every cut is as soft as it is steep on screen, needles included
+  float twig = mix(0.86 - 0.40 * k * k, clamp((width - t) / (2.0 * run + 18.6 * dv * feather) + 0.5, 0.0, 1.0), clear);
+  float body = clamp((reach - a) / dv + 0.5, 0.0, 1.0);
+  // needles also comb the back of the bough, or its fold would stand against the light as a ruled edge
+  float comb = (0.10 + 0.07 * sin(23.0 * u + 40.0 * vKind.x)) * abs(2.0 * fract(2.5 * count * u + 9.0 * vKind.x + left) - 1.0);
+  body *= mix(1.0, clamp((a - comb) / (dv + 0.85 * count * du) + 0.5, 0.0, 1.0), feather);
+  float rib = clamp((mix(0.018, 0.022, fern) * (1.2 - u) - a) / dv + 0.5, 0.0, 1.0) * (1.0 - 0.6 * feather * ss(0.1, 0.5, u));
+  float cover = max(body * twig, rib) * ss(0.0, 1.5 * du, 1.0 - u);
+  if (cover < 0.004) discard;
+  // what differs from twig to twig fades out where two of them touch, so no colour steps from pixel to pixel
+  float apart = clamp((1.0 - t) * 0.4 * pxTwig, 0.0, 1.0), tint = (own - 0.5) * apart;
+  barb = mix(0.5, barb, apart) * feather;
+  float shade = clamp(0.10 + 0.62 * mix(a, k, apart) + 0.34 * (1.0 - t) * clear - 0.22 * barb + 0.30 * tint, 0.0, 1.0);
+  vec3 col = mix(vDeep, vTip, shade);
+  col = mix(col, vDeep * 0.8 + vTip * 0.2, rib * 0.6);
+  // snow lies in clumps along the twigs and leaves the green showing between and below them
+  if (vSnow.a > 0.0) {
+    float clump = vn(vec2(u * 9.0, vUv.y * 5.0) + 40.0 * vKind.x);
+    col = mix(col, vSnow.rgb * (0.80 + 0.35 * clump), vSnow.a * ss(0.28, 0.82, 0.27 + 0.62 * clump + 0.40 * tint - 0.40 * t * clear - 0.22 * barb));
+  }
+  outColor = vec4(finish(col).rgb * cover, cover);
+}
+`;
+var FOREST_SHADE_VERT = GL3_COMMON_HEADER + STAGE_WEATHER_UNIFORMS + FOREST_TERR_GLSL + `
+layout(location = 0) in vec2 aQuad;
+layout(location = 1) in vec4 aInst;
+layout(location = 2) in vec4 aVar;
+out vec3 vShade;
+void main(){
+  float size = aInst.w * mix(3.4, 1.9, aVar.z) + 0.25;
+  vec2 xz = aInst.xy + aQuad * size;
+  vec3 wp = vec3(xz.x, forestH(xz), xz.y), ro = forestCam(uWin.w);
+  vShade = vec3(aQuad, 0.72 * exp(-0.035 * aInst.y));
+  gl_Position = projectWin(wp, ro, forestTilt(uWin.w), ZNEAR, ZFAR);
+}
+`;
+var FOREST_SHADE_FRAG = GL3_COMMON_HEADER + `
+in vec3 vShade;
+out vec4 outColor;
+void main(){
+  float a = vShade.z * ss(1.0, 0.20, length(vShade.xy));
+  outColor = vec4(mix(vec3(1.0), vec3(0.22, 0.30, 0.34), a), 1.0);
+}
+`;
+var FOREST_SHAFT_VERT = VERTEX_HEADER2 + `
+layout(location = 0) in vec2 aPos;
+flat out vec2 pLens; // tilt, noise radius: shafts keep their width whether the light stands near or far
+void main(){
+  forestPalette();
+  pLens = vec2(forestTilt(uWin.w), 7.0 + 5.5 * length(pSun.xy - vec2(0.0, 0.3)));
+  gl_Position = vec4(aPos, 2.0 * depthFromVz(10.0, ZNEAR, ZFAR) - 1.0, 1.0);
+}
+`;
+var FOREST_SHAFT_FRAG = FRAGMENT_HEADER + `
+flat in vec2 pLens;
+out vec4 outColor;
+void main(){
+  vec2 q = viewQ(), s = vec2(q.x, q.y - pLens.x) / F, d = s - pSun.xy;
+  float r = length(d);
+  vec2 dir = d / max(r, 1e-3);
+  float wide = vn(dir * pLens.y + vec2(3.1, uTime * 0.020)), slim = vn(dir * pLens.y * 2.6 + vec2(uTime * 0.026, 9.0));
+  float shaft = ss(0.34, 0.98, wide) * (0.62 + 0.38 * slim);
+  float airy = 0.55 + 0.45 * vn(vec2(1.7 * r - 0.03 * uTime, 5.0 * wide));
+  // the source itself is only a soft bloom: beams appear some way out, where gaps have parted them
+  float reach = exp(-0.50 * r) * ss(0.10, 0.85, r) * ss(-0.24, 0.10, s.y);
+  outColor = vec4(min(pGlow, vec3(1.6)) * (pSun.z * (mix(0.56, 0.27, pSun.w) * shaft * airy * reach + 0.10 * exp(-5.0 * r * r))), 1.0);
+}
+`;
+var FOREST_MOTE_VERT = VERTEX_HEADER2 + `
+layout(location = 0) in vec2 aQuad;
+layout(location = 1) in vec4 aInst;      // x: worldX, y: height above the floor, z: worldZ, w: size
+layout(location = 2) in vec4 aVar;       // four independent seeds
+out vec3 vMote;                          // quad position, glow
+flat out vec3 pHue;
+void main(){
+  forestPalette();
+  float night = uMisc.y, t = uTime * (0.55 + 0.35 * aVar.y);
+  vec3 home = vec3(aInst.x, forestH(aInst.xz) + aInst.y, aInst.z);
+  // incommensurate slow turns: a wandering path that never visibly repeats
+  vec3 p = home + vec3(sin(t * 0.61 + 40.0 * aVar.x) + 0.55 * sin(t * 1.07 + 23.0 * aVar.z), 0.42 * sin(t * 0.83 + 31.0 * aVar.y) + 0.24 * sin(t * 1.49 + 12.0 * aVar.w),
+    cos(t * 0.53 + 17.0 * aVar.w) + 0.5 * sin(t * 0.91 + 29.0 * aVar.x)) * vec3(0.55, 0.60, 0.55);
+  float pulse = 0.5 + 0.5 * sin(uTime * (0.75 + 0.55 * aVar.z) + 50.0 * aVar.w);
+  float awake = (1.0 - ss(0.15, 0.5, uWeatherEnv.y)) * (1.0 - 0.85 * ss(0.2, 0.7, uWeatherEnv.z));
+  float glow = mix(0.20 * pSun.z * (0.35 + 0.65 * pulse) * step(aVar.y, 0.6), (0.16 + 0.84 * pulse * pulse) * awake, night);
+  pHue = mix(vec3(1.0, 0.95, 0.78) * min(pGlow, vec3(1.0)), mix(vec3(1.0, 0.74, 0.24), vec3(0.82, 0.98, 0.34), aVar.x * aVar.x), night);
+  float size = aInst.w * mix(0.020, 0.21, night);
+  vMote = vec3(aQuad, glow);
+  vec4 clip = projectWin(p, forestCam(uWin.w), forestTilt(uWin.w), ZNEAR, ZFAR);
+  clip.xy += aQuad * uProjection.xy * clamp(size, 0.0022 * p.z, 0.032 * p.z);
+  gl_Position = glow < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : clip;
+}
+`;
+var FOREST_MOTE_FRAG = GL3_COMMON_HEADER + `
+in vec3 vMote;
+flat in vec3 pHue;
+out vec4 outColor;
+void main(){
+  float r2 = dot(vMote.xy, vMote.xy);
+  float halo = exp(-5.0 * r2) * ss(1.0, 0.6, r2), core = exp(-70.0 * r2);
+  outColor = vec4((pHue * mix(halo, 0.42 * halo, uMisc.y) + (pHue * 0.7 + 0.3) * core * uMisc.y) * vMote.z, 1.0);
+}
+`;
 
 // src/companion-stage/shader-earth.ts
 var EARTH_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + [
@@ -6713,21 +8180,6 @@ function compile(gl, type, source) {
   }
   return shader;
 }
-function noise(x, y) {
-  const fract = (n) => n - Math.floor(n);
-  const smooth = (n) => n * n * (3 - 2 * n);
-  const hash = (x2, y2) => {
-    const px = fract(x2 * 234.34), py = fract(y2 * 435.345);
-    const d2 = px * (px + 34.23) + py * (py + 34.23);
-    return fract((px + d2) * (py + d2));
-  };
-  const ix = Math.floor(x), iy = Math.floor(y);
-  const fx = smooth(fract(x)), fy = smooth(fract(y));
-  const a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
-  return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
-}
-var meadowHeight = 1.28 * noise(14 * 0.085, 0) + 0.52 * noise(14 * 0.21 + 3, 3) + 0.14 * noise(14 * 0.52 + 7, 7) - 0.98;
-var forestHeight = 1.45 * noise(2.3, 2.3) + 0.55 * noise(5.1, 5.1) + 0.15 * noise(1.2, 1.2) - 1.05;
 var triangle = new Float32Array([-1, -1, 3, -1, -1, 3]);
 var quad = new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]);
 function createRenderer(gl) {
@@ -6822,9 +8274,9 @@ function createRenderer(gl) {
       gl.uniform3f(amb, tp.amb[0], tp.amb[1], tp.amb[2]);
       gl.uniform4f(misc, tp.stars, tp.night, frame.timeOfDay, tp.mist);
       if (moteCamera) {
-        const [x, y, rise, pitch, zFar] = moteCamera;
+        const [x, y, rise, pitch, zFar, level = 0.02] = moteCamera;
         gl.uniform3f(camera, x, y + rise * frame.win[3], 0);
-        gl.uniform1f(tilt, 0.02 + pitch * frame.win[3]);
+        gl.uniform1f(tilt, level + pitch * frame.win[3]);
         gl.uniform1f(far, zFar);
       }
       gl.bindVertexArray(vao);
@@ -6836,10 +8288,18 @@ function createRenderer(gl) {
   const base = (fragment) => pass(FS_QUAD_VERT, fragment, [[triangle, [2]]], 3);
   const billboard = (vs, fs, pos, vars, count, camera) => pass(vs, fs, [[quad, [2]], [pos, [4], 1], [vars, [4], 1]], 6, count, void 0, camera);
   const mesh2 = (vs, fs, data, widths, idx, count, ...instanceData) => pass(vs, fs, [[data, widths], ...instanceData.map((a) => [a, [4], 1])], 0, count, idx);
-  function layered(background, solids, particles, cull = false) {
+  function layered(background, solids, particles, cull = false, shadows) {
     return (frame) => {
       background(frame);
       gl.depthFunc(gl.LEQUAL);
+      if (shadows) {
+        gl.depthMask(false);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ZERO, gl.SRC_COLOR);
+        shadows(frame);
+        gl.disable(gl.BLEND);
+        gl.depthMask(true);
+      }
       if (cull) gl.enable(gl.CULL_FACE);
       for (const draw of solids) draw(frame);
       gl.disable(gl.CULL_FACE);
@@ -6859,27 +8319,59 @@ function createRenderer(gl) {
       case "cloud":
         return base(FRAG_CLOUD);
       case "meadow": {
-        const d = generateMeadowInstances();
-        const grass = buildGrassBladeMesh(), flower = buildFlowerMesh();
-        return layered(base(MEADOW_BASE_FRAG), [
-          mesh2(MEADOW_GRASS_VERT, MEADOW_GRASS_FRAG, grass.verts, [3], grass.idx, d.grassN, d.gPos, d.gVar),
-          mesh2(MEADOW_FLOWER_VERT, MEADOW_FLOWER_FRAG, flower.verts, [3], flower.idx, d.flowerN, d.fPos, d.fVar)
-        ], billboard(MOTE_VERT, MOTE_FRAG, d.mPos, d.mVar, d.moteN, [14, meadowHeight + 0.82, 2.53, 0.14, 90]));
+        const d = generateMeadowInstances(), view = MEADOW_CAMERA;
+        const grass = buildGrassBladeMesh(), flower = buildFlowerMesh(), cypress = buildCypressMesh();
+        return layered(
+          pass(MEADOW_BASE_VERT, MEADOW_BASE_FRAG, [[triangle, [2]]], 3),
+          [
+            mesh2(MEADOW_GRASS_VERT, MEADOW_GRASS_FRAG, grass.verts, [3], grass.idx, d.grassN, d.gPos, d.gVar),
+            mesh2(MEADOW_CYPRESS_VERT, MEADOW_CYPRESS_FRAG, cypress.verts, [3], cypress.idx, d.treeN, d.tPos, d.tVar),
+            mesh2(MEADOW_FLOWER_VERT, MEADOW_FLOWER_FRAG, flower.verts, [3], flower.idx, d.flowerN, d.fPos, d.fVar)
+          ],
+          billboard(MOTE_VERT, MOTE_FRAG, d.mPos, d.mVar, d.moteN, [0, view.eye, view.climb, view.pitch, view.far, view.tilt]),
+          false,
+          billboard(MEADOW_SHADOW_VERT, MEADOW_SHADOW_FRAG, d.tPos, d.tVar, d.treeN)
+        );
       }
       case "city": {
-        const d = generateCityInstances(), box = buildBoxMesh();
-        return layered(base(CITY_BASE_FRAG), [
-          mesh2(CITY_BLDG_VERT, CITY_BLDG_FRAG, box.data, [3, 3], box.idx, d.bldgN, d.bPos, d.bDims)
+        const d = generateCityInstances(), block = buildCityBlockMesh(), bridge = buildCityBridgeMesh();
+        return layered(() => {
+        }, [
+          mesh2(CITY_BLDG_VERT, CITY_BLDG_FRAG, block.data, [4, 3], block.idx, d.blockN, d.pos, d.dims, d.form),
+          mesh2(CITY_BRIDGE_VERT, CITY_BRIDGE_FRAG, bridge.data, [4, 3], bridge.idx, 1, d.bridgePos),
+          base(CITY_BASE_FRAG)
         ], billboard(CITY_LIGHT_VERT, CITY_LIGHT_FRAG, d.lPos, d.lVar, d.lightN), true);
       }
       case "forest": {
-        const d = generateForestInstances();
-        const trunk = buildTrunkMesh(), bough = buildPineBoughMesh(), fern = buildGrassBladeMesh();
-        return layered(base(FOREST_BASE_FRAG), [
-          mesh2(FOREST_TRUNK_VERT, FOREST_TRUNK_FRAG, trunk.data, [3, 3], trunk.idx, d.trunkN, d.tPos, d.tVar),
-          mesh2(FOREST_BOUGH_VERT, FOREST_BOUGH_FRAG, bough.data, [3, 3, 1], bough.idx, d.boughN, d.bPos, d.bVar),
-          mesh2(FOREST_FERN_VERT, FOREST_FERN_FRAG, fern.verts, [3], fern.idx, d.fernN, d.fPos, d.fVar)
-        ], billboard(MOTE_VERT, MOTE_FRAG, d.mPos, d.mVar, d.moteN, [0, forestHeight + 1.2, 4.6, 0.2, 95]));
+        const d = generateForestInstances(), ground = buildFloorMesh(), bark = buildBarkMesh(), frond = buildFrondMesh();
+        const screen = (vs, fs) => pass(vs, fs, [[triangle, [2]]], 3);
+        const trunks = mesh2(FOREST_TRUNK_VERT, FOREST_TRUNK_FRAG, bark.verts, [2], bark.idx, d.trunkN, d.tPos, d.tVar);
+        const floor = mesh2(FOREST_FLOOR_VERT, FOREST_FLOOR_FRAG, ground.verts, [2], ground.idx, 1);
+        const shade = billboard(FOREST_SHADE_VERT, FOREST_SHADE_FRAG, d.tPos, d.tVar, d.trunkN);
+        const beyond = screen(FOREST_BASE_VERT, FOREST_BASE_FRAG);
+        const foliage = mesh2(FOREST_FROND_VERT, FOREST_FROND_FRAG, frond.verts, [2], frond.idx, d.frondN, d.fPos, d.fShape, d.fLook);
+        const shafts = screen(FOREST_SHAFT_VERT, FOREST_SHAFT_FRAG);
+        const motes = billboard(FOREST_MOTE_VERT, FOREST_MOTE_FRAG, d.mPos, d.mVar, d.moteN);
+        return (frame) => {
+          floor(frame);
+          gl.depthMask(false);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ZERO, gl.SRC_COLOR);
+          shade(frame);
+          gl.disable(gl.BLEND);
+          gl.depthMask(true);
+          gl.depthFunc(gl.LEQUAL);
+          trunks(frame);
+          gl.depthMask(false);
+          beyond(frame);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          foliage(frame);
+          gl.blendFunc(gl.ONE, gl.ONE);
+          shafts(frame);
+          motes(frame);
+          gl.disable(gl.BLEND);
+        };
       }
       case "earth": {
         const d = generateEarthOrbitInstances();
@@ -6893,6 +8385,7 @@ function createRenderer(gl) {
     setRuntimeBlend: sky2.setRuntimeBlend,
     setAmbientPaused: sky2.setAmbientPaused,
     needsActiveCadence: sky2.needsActiveCadence,
+    isTransitioning: sky2.isTransitioning,
     getProfileKey: sky2.getProfileKey,
     render(preset, frame) {
       sky2.setPreset(preset);
@@ -6922,14 +8415,15 @@ function createRenderer(gl) {
         let camera = [0, 1.3 + 3.7 * elev, 0];
         let lens = [0.02 + 0.12 * elev, 0.15, 90];
         if (preset === "meadow") {
-          camera = [14, meadowHeight + 0.82 + 2.53 * elev, 0];
-          lens = [0.02 + 0.14 * elev, 0.15, 90];
+          const view = MEADOW_CAMERA;
+          camera = [0, view.eye + view.climb * elev, 0];
+          lens = [view.tilt + view.pitch * elev, 0.15, view.far];
         } else if (preset === "city") {
-          camera = [0, 9.2 + 16.8 * elev, 0];
-          lens = [0.015 + 0.235 * elev, 0.4, 220];
+          ({ camera, lens } = cityPrecipView(frame));
         } else if (preset === "forest") {
-          camera = [0, forestHeight + 1.2 + 4.6 * elev, 0];
-          lens = [0.02 + 0.2 * elev, 0.18, 95];
+          const view = FOREST_CAMERA;
+          camera = [0, view.eye + view.climb * elev, 0];
+          lens = [view.tilt + view.pitch * elev, view.near, view.far];
         }
         precip.render(frame, environment, sky2.getPrecipCount(), preset !== "ocean", camera, lens);
       }
@@ -7129,17 +8623,17 @@ var PackCamera = class {
     w[14] = z;
     w[15] = 1;
     const p = this.projection, inv = this.inverseProjection;
-    const f = 1 / Math.tan(u.uFovY / 2), near = 0.35, far = 2e4;
+    const f3 = 1 / Math.tan(u.uFovY / 2), near = 0.35, far = 2e4;
     const c = (far + near) / (near - far), d = 2 * far * near / (near - far);
     p.fill(0);
-    p[0] = f / aspect;
-    p[5] = f;
+    p[0] = f3 / aspect;
+    p[5] = f3;
     p[10] = c;
     p[11] = -1;
     p[14] = d;
     inv.fill(0);
-    inv[0] = aspect / f;
-    inv[5] = 1 / f;
+    inv[0] = aspect / f3;
+    inv[5] = 1 / f3;
     inv[11] = 1 / d;
     inv[14] = -1;
     inv[15] = c / d;
@@ -8292,7 +9786,7 @@ var ss = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
-function mulberry323(a) {
+function mulberry324(a) {
   const rng = { state: a, next: () => {
     a = rng.state;
     a = a + 1831565813 | 0;
@@ -8318,19 +9812,19 @@ function makeFriction(seed) {
   return (x, y) => 0.45 + 1.1 * (0.55 * vn(x * 7, y * 4.5, 1) + 0.3 * vn(x * 19, y * 15, 2) + 0.15 * vn(x * 53, y * 47, 3));
 }
 function createLensWaterSim() {
-  const N = MAX_DROPS;
-  const x = new Float32Array(N), y = new Float32Array(N), vx = new Float32Array(N), vy = new Float32Array(N);
-  const r = new Float32Array(N), wob = new Float32Array(N), ph = new Float32Array(N), shed = new Float32Array(N);
-  const sx = new Float32Array(N), sy = new Float32Array(N), sh = new Float32Array(N);
-  const state = new Uint8Array(N);
-  const moving = new Uint8Array(N);
+  const N2 = MAX_DROPS;
+  const x = new Float32Array(N2), y = new Float32Array(N2), vx = new Float32Array(N2), vy = new Float32Array(N2);
+  const r = new Float32Array(N2), wob = new Float32Array(N2), ph = new Float32Array(N2), shed = new Float32Array(N2);
+  const sx = new Float32Array(N2), sy = new Float32Array(N2), sh = new Float32Array(N2);
+  const state = new Uint8Array(N2);
+  const moving = new Uint8Array(N2);
   const segs = new Float32Array(MAX_SEGS * 8);
-  const S = { t: 0, acc: 0, aspect: 1.6, seed: 0, live: false, segCount: 0, lastSeg: -1e9, alive: 0, rng: Math.random, friction: (_x, _y) => 1, wet: new Float32Array(0), ww: 0, wh: 0, key: "" };
-  const rng = mulberry323(0);
-  S.rng = rng.next;
-  S.friction = makeFriction(() => S.seed | 0);
+  const S2 = { t: 0, acc: 0, aspect: 1.6, seed: 0, live: false, segCount: 0, lastSeg: -1e9, alive: 0, rng: Math.random, friction: (_x, _y) => 1, wet: new Float32Array(0), ww: 0, wh: 0, key: "" };
+  const rng = mulberry324(0);
+  S2.rng = rng.next;
+  S2.friction = makeFriction(() => S2.seed | 0);
   const used = new Uint8Array(1024), keys2 = new Float64Array(1024);
-  const heads = new Int32Array(1024), tails = new Int32Array(1024), next = new Int32Array(N);
+  const heads = new Int32Array(1024), tails = new Int32Array(1024), next = new Int32Array(N2);
   function bucketSlot(key) {
     let slot = Math.imul(key | 0, 2654435761) >>> 22;
     while (used[slot] && keys2[slot] !== key) slot = slot + 1 & 1023;
@@ -8339,10 +9833,10 @@ function createLensWaterSim() {
   let spareWet = new Float32Array(0);
   function prepare(aspect) {
     const size = (Math.ceil(Math.max(0.2, aspect) / WET_CELL) + 1) * (Math.ceil(1 / WET_CELL) + 1);
-    if (S.wet.length !== size && spareWet.length !== size) spareWet = new Float32Array(size);
+    if (S2.wet.length !== size && spareWet.length !== size) spareWet = new Float32Array(size);
   }
   function alloc() {
-    for (let i = 0; i < N; i++) if (state[i] === 0) return i;
+    for (let i = 0; i < N2; i++) if (state[i] === 0) return i;
     return -1;
   }
   function add(px, py, pr, st) {
@@ -8353,9 +9847,9 @@ function createLensWaterSim() {
     vx[i] = vy[i] = 0;
     r[i] = pr;
     wob[i] = 0;
-    ph[i] = S.rng() * 6.283;
+    ph[i] = S2.rng() * 6.283;
     shed[i] = 0;
-    sh[i] = S.rng();
+    sh[i] = S2.rng();
     sx[i] = px;
     sy[i] = py;
     state[i] = st;
@@ -8363,17 +9857,17 @@ function createLensWaterSim() {
     return i;
   }
   function seg(x0, y0, x1, y1, rad) {
-    if (S.segCount >= MAX_SEGS) return;
-    const o = S.segCount++ * 8;
+    if (S2.segCount >= MAX_SEGS) return;
+    const o = S2.segCount++ * 8;
     segs[o] = x0;
     segs[o + 1] = y0;
     segs[o + 2] = x1;
     segs[o + 3] = y1;
     segs[o + 4] = rad * 1.05;
     segs[o + 5] = rad * 0.42;
-    segs[o + 6] = (S.t + 0.05) / TIME_NORM;
+    segs[o + 6] = (S2.t + 0.05) / TIME_NORM;
     segs[o + 7] = 0.9 / TIME_NORM;
-    S.lastSeg = S.t;
+    S2.lastSeg = S2.t;
   }
   function flushSeg(i) {
     const d = Math.hypot(x[i] - sx[i], y[i] - sy[i]);
@@ -8389,50 +9883,50 @@ function createLensWaterSim() {
   function clear() {
     state.fill(0);
     moving.fill(0);
-    S.live = false;
-    S.t = 0;
-    S.acc = 0;
-    S.segCount = 0;
-    S.lastSeg = -1e9;
-    S.alive = 0;
-    S.key = "";
+    S2.live = false;
+    S2.t = 0;
+    S2.acc = 0;
+    S2.segCount = 0;
+    S2.lastSeg = -1e9;
+    S2.alive = 0;
+    S2.key = "";
   }
   function reset(seed, aspect, amp = 1) {
     clear();
-    S.seed = Math.floor((Number(seed) || 0) * 4294967296) >>> 0;
-    rng.state = S.seed ^ 2654435769;
-    S.aspect = Math.max(0.2, aspect);
-    S.ww = Math.ceil(S.aspect / WET_CELL) + 1;
-    S.wh = Math.ceil(1 / WET_CELL) + 1;
-    if (S.wet.length !== S.ww * S.wh) {
-      const old = S.wet;
-      S.wet = spareWet.length === S.ww * S.wh ? spareWet : new Float32Array(S.ww * S.wh);
+    S2.seed = Math.floor((Number(seed) || 0) * 4294967296) >>> 0;
+    rng.state = S2.seed ^ 2654435769;
+    S2.aspect = Math.max(0.2, aspect);
+    S2.ww = Math.ceil(S2.aspect / WET_CELL) + 1;
+    S2.wh = Math.ceil(1 / WET_CELL) + 1;
+    if (S2.wet.length !== S2.ww * S2.wh) {
+      const old = S2.wet;
+      S2.wet = spareWet.length === S2.ww * S2.wh ? spareWet : new Float32Array(S2.ww * S2.wh);
       spareWet = old;
     }
-    S.wet.fill(-1e9);
-    S.live = true;
-    const count = Math.round(Math.min(200, Math.max(44, 98 * S.aspect)) * (0.7 + 0.3 * Math.min(1, amp)));
+    S2.wet.fill(-1e9);
+    S2.live = true;
+    const count = Math.round(Math.min(200, Math.max(44, 98 * S2.aspect)) * (0.7 + 0.3 * Math.min(1, amp)));
     const rMin = 28e-4, rMax = 0.031, a = 1 / rMin, b = 1 / rMax;
     for (let k = 0; k < count; k++) {
-      const u = S.rng();
+      const u = S2.rng();
       const pr = 1 / (a - u * (a - b));
-      let px = S.rng() * S.aspect, py = 0.03 + 0.99 * S.rng();
-      if (pr < 45e-4 && S.rng() < 0.35) px = S.rng() < 0.5 ? S.rng() * 0.12 : S.aspect - S.rng() * 0.12;
-      if (pr > 0.014) py = 0.25 + 0.8 * Math.sqrt(S.rng());
+      let px = S2.rng() * S2.aspect, py = 0.03 + 0.99 * S2.rng();
+      if (pr < 45e-4 && S2.rng() < 0.35) px = S2.rng() < 0.5 ? S2.rng() * 0.12 : S2.aspect - S2.rng() * 0.12;
+      if (pr > 0.014) py = 0.25 + 0.8 * Math.sqrt(S2.rng());
       add(px, py, pr, 1);
     }
   }
   const wetIdx = (px, py) => {
     const cx = Math.floor(px / WET_CELL), cy = Math.floor(py / WET_CELL);
-    return cx < 0 || cy < 0 || cx >= S.ww || cy >= S.wh ? -1 : cy * S.ww + cx;
+    return cx < 0 || cy < 0 || cx >= S2.ww || cy >= S2.wh ? -1 : cy * S2.ww + cx;
   };
   const filmFront = (t) => 1.06 - Math.pow(t, 1.2) * 1.3;
   function substep(lineY) {
     const h = SIM_STEP;
-    S.t += h;
-    const t = S.t, A = S.aspect, fr = S.friction;
+    S2.t += h;
+    const t = S2.t, A = S2.aspect, fr = S2.friction;
     let alive = 0;
-    for (let i = 0; i < N; i++) {
+    for (let i = 0; i < N2; i++) {
       if (state[i] === 1) {
         if (y[i] < lineY + 0.025) continue;
         state[i] = 2;
@@ -8448,13 +9942,13 @@ function createLensWaterSim() {
       const ri = r[i], ri2 = ri * ri;
       wob[i] *= Math.exp(-h / 0.32);
       ph[i] += h * 6.283 * (9 + 4e-3 / ri);
-      const f = fr(x[i], y[i]);
+      const f3 = fr(x[i], y[i]);
       const e = 4e-3;
       const gx = (fr(x[i] + e, y[i]) - fr(x[i] - e, y[i])) / (2 * e);
       const wi = wetIdx(x[i], y[i]);
-      const wetLube = wi < 0 ? 0 : Math.exp(-(t - S.wet[wi]) / 1.4);
+      const wetLube = wi < 0 ? 0 : Math.exp(-(t - S2.wet[wi]) / 1.4);
       const filmLube = t < FILM_END && y[i] < filmFront(t) ? 1 - ss(0, FILM_END, t) : 0;
-      const pinS = PIN * f * (1 - 0.45 * wetLube) * (1 - 0.6 * filmLube) * (1 - 0.75 * Math.min(1, wob[i])) / ri2;
+      const pinS = PIN * f3 * (1 - 0.45 * wetLube) * (1 - 0.6 * filmLube) * (1 - 0.75 * Math.min(1, wob[i])) / ri2;
       const dx = -LATERAL * gx * GRAV * Math.min(1, 0.012 / ri), dy = -GRAV;
       const drive = Math.hypot(dx, dy);
       const sp = Math.hypot(vx[i], vy[i]);
@@ -8478,12 +9972,12 @@ function createLensWaterSim() {
       }
       x[i] += vx[i] * h;
       y[i] += vy[i] * h;
-      if (wi >= 0) S.wet[wi] = t;
+      if (wi >= 0) S2.wet[wi] = t;
       shed[i] += sp2 * h;
-      if (sp2 > 0.11 && ri > 75e-4 && shed[i] > ri * (3.2 + 2.8 * S.rng())) {
+      if (sp2 > 0.11 && ri > 75e-4 && shed[i] > ri * (3.2 + 2.8 * S2.rng())) {
         shed[i] = 0;
-        const rb = ri * (0.15 + 0.15 * S.rng());
-        const back = (ri + rb) * 1.05, lat = (S.rng() - 0.5) * ri * 0.8;
+        const rb = ri * (0.15 + 0.15 * S2.rng());
+        const back = (ri + rb) * 1.05, lat = (S2.rng() - 0.5) * ri * 0.8;
         const j = add(x[i] - vx[i] / sp2 * back + -vy[i] / sp2 * lat, y[i] - vy[i] / sp2 * back + vx[i] / sp2 * lat, rb, 2);
         if (j >= 0) r[i] = Math.cbrt(ri * ri * ri - rb * rb * rb);
       }
@@ -8492,7 +9986,7 @@ function createLensWaterSim() {
     }
     used.fill(0);
     const cell = 0.07;
-    for (let i = 0; i < N; i++) {
+    for (let i = 0; i < N2; i++) {
       if (state[i] !== 2) continue;
       alive++;
       const k = Math.floor(x[i] / cell) * 4096 + Math.floor(y[i] / cell);
@@ -8506,7 +10000,7 @@ function createLensWaterSim() {
       }
       tails[slot] = i;
     }
-    for (let i = 0; i < N; i++) {
+    for (let i = 0; i < N2; i++) {
       if (state[i] !== 2) continue;
       const cx = Math.floor(x[i] / cell), cy = Math.floor(y[i] / cell);
       for (let ox = -1; ox <= 1 && state[i] === 2; ox++) for (let oy = -1; oy <= 1 && state[i] === 2; oy++) {
@@ -8533,17 +10027,17 @@ function createLensWaterSim() {
         }
       }
     }
-    S.alive = alive;
+    S2.alive = alive;
   }
   function hasPending() {
-    for (let i = 0; i < N; i++) if (state[i] === 1) return true;
+    for (let i = 0; i < N2; i++) if (state[i] === 1) return true;
     return false;
   }
   function isWet() {
-    if (!S.live) return false;
-    const t = S.t;
+    if (!S2.live) return false;
+    const t = S2.t;
     if (t > HARD_END) return false;
-    return S.alive > 0 || t < DRY_T[1] && t - S.lastSeg < TRAIL_T || t < Math.max(FILM_END, HAZE_T) || t < 1.5 && hasPending();
+    return S2.alive > 0 || t < DRY_T[1] && t - S2.lastSeg < TRAIL_T || t < Math.max(FILM_END, HAZE_T) || t < 1.5 && hasPending();
   }
   let kernelCount = 0;
   let kernelOut = new Float32Array(0);
@@ -8567,20 +10061,20 @@ function createLensWaterSim() {
         arrays: [x, y, vx, vy, r, wob, ph, shed, sx, sy, sh].map((a) => a.slice()),
         state: state.slice(),
         moving: moving.slice(),
-        segments: segs.slice(0, S.segCount * 8),
-        wet: S.wet.slice(),
+        segments: segs.slice(0, S2.segCount * 8),
+        wet: S2.wet.slice(),
         scalar: {
-          t: S.t,
-          acc: S.acc,
-          aspect: S.aspect,
-          seed: S.seed,
-          live: S.live,
-          segCount: S.segCount,
-          lastSeg: S.lastSeg,
-          alive: S.alive,
-          ww: S.ww,
-          wh: S.wh,
-          key: S.key
+          t: S2.t,
+          acc: S2.acc,
+          aspect: S2.aspect,
+          seed: S2.seed,
+          live: S2.live,
+          segCount: S2.segCount,
+          lastSeg: S2.lastSeg,
+          alive: S2.alive,
+          ww: S2.ww,
+          wh: S2.wh,
+          key: S2.key
         },
         rng: rng.state
       };
@@ -8590,34 +10084,34 @@ function createLensWaterSim() {
       state.set(saved.state);
       moving.set(saved.moving);
       segs.set(saved.segments);
-      S.wet = saved.wet.slice();
-      Object.assign(S, saved.scalar);
+      S2.wet = saved.wet.slice();
+      Object.assign(S2, saved.scalar);
       rng.state = saved.rng;
     },
     get time() {
-      return S.t;
+      return S2.t;
     },
     get alive() {
-      return S.alive;
+      return S2.alive;
     },
     get aspect() {
-      return S.aspect;
+      return S2.aspect;
     },
     get seedUnit() {
-      return S.seed / 4294967296;
+      return S2.seed / 4294967296;
     },
     get key() {
-      return S.key;
+      return S2.key;
     },
     set key(v) {
-      S.key = v;
+      S2.key = v;
     },
     // Advance by dt seconds in fixed SIM_STEP substeps; lineY = waterline (G).
     step(dt, lineY) {
-      if (!S.live) return;
-      S.acc += Math.min(0.25, Math.max(0, dt));
-      while (S.acc >= SIM_STEP) {
-        S.acc -= SIM_STEP;
+      if (!S2.live) return;
+      S2.acc += Math.min(0.25, Math.max(0, dt));
+      while (S2.acc >= SIM_STEP) {
+        S2.acc -= SIM_STEP;
         substep(lineY);
       }
       if (!isWet()) clear();
@@ -8641,7 +10135,7 @@ function createLensWaterSim() {
     kernels(out) {
       kernelCount = 0;
       kernelOut = out;
-      for (let i = 0; i < N; i++) {
+      for (let i = 0; i < N2; i++) {
         if (state[i] !== 2) continue;
         const ri = r[i], sp = moving[i] ? Math.hypot(vx[i], vy[i]) : 0, q = sh[i];
         const ux = sp > 1e-4 ? vx[i] / sp : 0, uy = sp > 1e-4 ? vy[i] / sp : -1;
@@ -8652,7 +10146,7 @@ function createLensWaterSim() {
         if (Math.abs(el) > ri * 0.04) put(x[i] - ux * el * 0.5, y[i] - uy * el * 0.5, ri * 0.84, 0.8);
         if (big) {
           for (let k = 0; k < 2; k++) {
-            const a = q * 6.283 + k * (2 + q) + (sp > 0 ? 0.6 * Math.sin(S.t * 1.7 + q * 9) : 0);
+            const a = q * 6.283 + k * (2 + q) + (sp > 0 ? 0.6 * Math.sin(S2.t * 1.7 + q * 9) : 0);
             const d = ri * (0.26 + 0.12 * (q * (k + 3) * 7.13 % 1));
             put(x[i] + Math.cos(a) * d, y[i] + Math.sin(a) * d, ri * (0.62 + 0.1 * k), 0.85);
           }
@@ -8672,16 +10166,16 @@ function createLensWaterSim() {
     },
     segments: segs,
     get segCount() {
-      return S.segCount;
+      return S2.segCount;
     },
     stats() {
       let moving_ = 0, pending = 0, big = 0;
-      for (let i = 0; i < N; i++) {
+      for (let i = 0; i < N2; i++) {
         if (state[i] === 2 && moving[i]) moving_++;
         if (state[i] === 1) pending++;
         if (state[i] === 2 && r[i] > 0.011) big++;
       }
-      return { t: +S.t.toFixed(3), alive: S.alive, moving: moving_, pending, big, segs: S.segCount, wet: isWet() };
+      return { t: +S2.t.toFixed(3), alive: S2.alive, moving: moving_, pending, big, segs: S2.segCount, wet: isWet() };
     }
   };
 }
@@ -8942,11 +10436,11 @@ function createLensWaterGL(gl) {
       gl.blendEquation(gl.FUNC_ADD);
       gl.blendFunc(gl.ONE, gl.ONE);
       if (sim.time < FILM_END) {
-        const f = programs.film;
-        gl.useProgram(f.p);
-        gl.uniform2f(f.u.uFieldRes, fw, fh);
-        gl.uniform1f(f.u.uAspect, aspect);
-        gl.uniform4f(f.u.uFilm, sim.time, sim.seedUnit ?? 0, lineY, scale);
+        const f3 = programs.film;
+        gl.useProgram(f3.p);
+        gl.uniform2f(f3.u.uFieldRes, fw, fh);
+        gl.uniform1f(f3.u.uAspect, aspect);
+        gl.uniform4f(f3.u.uFilm, sim.time, sim.seedUnit ?? 0, lineY, scale);
         gl.bindVertexArray(quadVao);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         if (counters) counters.drawCalls++;
@@ -9799,9 +11293,9 @@ function validateLifecycle(v, value, path) {
   const watch = array(l.watch), invalidate = array(l.invalidateOn);
   if (own(l, "watch") && !Array.isArray(l.watch)) v.bad("lifecycle", path + ".watch", "expected a watch array");
   for (const [i, raw] of watch.entries()) {
-    const f = path + ".watch[" + i + "]", w = v.object(raw, "lifecycle", f);
-    if (!v.identifiers.has(string(w.var))) v.bad("reference", f + ".var", "watch variable is not a declared identifier");
-    v.optionalRange(w, "epsilon", "lifecycle", f, 0, Number.MAX_VALUE);
+    const f3 = path + ".watch[" + i + "]", w = v.object(raw, "lifecycle", f3);
+    if (!v.identifiers.has(string(w.var))) v.bad("reference", f3 + ".var", "watch variable is not a declared identifier");
+    v.optionalRange(w, "epsilon", "lifecycle", f3, 0, Number.MAX_VALUE);
   }
   if (own(l, "invalidateOn") && !Array.isArray(l.invalidateOn)) v.bad("lifecycle", path + ".invalidateOn", "expected a signal-name array");
   for (const [i, name] of invalidate.entries()) if (!v.signals.has(string(name))) v.bad("reference", path + ".invalidateOn[" + i + "]", "invalidation requires a declared or simulation signal");
@@ -9866,9 +11360,9 @@ function drawFields(v, p, path, typ) {
   if (own(p, "inputs")) {
     const inputs = v.object(p.inputs, "passes", path + ".inputs");
     for (const uniform of keys(inputs)) {
-      const f = path + ".inputs." + uniform;
-      if (!matches(/^u[A-Z][A-Za-z0-9_]{0,31}$/, uniform) || uniform.startsWith("uWs") || uniform.startsWith("uParam_")) v.bad("passes", f, "invalid or reserved sampler uniform");
-      inputReference(v, inputs[uniform], f);
+      const f3 = path + ".inputs." + uniform;
+      if (!matches(/^u[A-Z][A-Za-z0-9_]{0,31}$/, uniform) || uniform.startsWith("uWs") || uniform.startsWith("uParam_")) v.bad("passes", f3, "invalid or reserved sampler uniform");
+      inputReference(v, inputs[uniform], f3);
     }
   }
   return target;
@@ -10029,9 +11523,9 @@ function validatePasses(v, value) {
           }
           for (const [j, item] of items.entries()) {
             if (numeric(item)) continue;
-            const f = path + "." + key + "[" + j + "]";
-            if (typeof item === "string" && (key === "camera" || j === 0)) v.expression(item, f);
-            else v.bad("passes", f, "expected a number or permitted expression");
+            const f3 = path + "." + key + "[" + j + "]";
+            if (typeof item === "string" && (key === "camera" || j === 0)) v.expression(item, f3);
+            else v.bad("passes", f3, "expected a number or permitted expression");
           }
         }
         break;
@@ -10112,15 +11606,15 @@ var EngineLoadError = class extends Error {
   }
 };
 function makePlan(gl, source, quality, width, height, running = false) {
-  const float = !!gl.getExtension("EXT_color_buffer_float");
+  const float2 = !!gl.getExtension("EXT_color_buffer_float");
   const sim = source.manifest.passes.some((p) => p.type === "sim");
   return planTargets(source.manifest, {
     width,
     height,
     quality,
-    floatColorSupported: float,
+    floatColorSupported: float2,
     running,
-    simBytes: sim ? (w, h) => estimateLensWaterBytes(w, h, float ? "RGBA16F" : "RGBA8") : void 0
+    simBytes: sim ? (w, h) => estimateLensWaterBytes(w, h, float2 ? "RGBA16F" : "RGBA8") : void 0
   });
 }
 function prepareLoad(gl, input, quality, width, height, oldPrograms, parallel, slot) {
@@ -11764,7 +13258,7 @@ function updateSkyCamera(out, view) {
   out.aspect = out.width / Math.max(1, out.height);
   out.tanHalfY = Math.tan(out.fovY / 2);
   out.tanHalfX = out.tanHalfY * out.aspect;
-  const v = out.view, p = out.proj, n = out.near, f = out.far;
+  const v = out.view, p = out.proj, n = out.near, f3 = out.far;
   v.fill(0);
   p.fill(0);
   for (let i = 0; i < 3; i++) {
@@ -11778,9 +13272,9 @@ function updateSkyCamera(out, view) {
   v[15] = 1;
   p[0] = 1 / out.tanHalfX;
   p[5] = 1 / out.tanHalfY;
-  p[10] = (f + n) / (n - f);
+  p[10] = (f3 + n) / (n - f3);
   p[11] = -1;
-  p[14] = 2 * f * n / (n - f);
+  p[14] = 2 * f3 * n / (n - f3);
   out.viewProj.set(c.uViewProj);
   return out;
 }
@@ -11828,17 +13322,17 @@ function createStageSkyHost(gl) {
     drawPrecipitation(view, options) {
       if (lost || !selected?.precip || !core || !precipitationActive(view.environment)) return false;
       precip ??= createStagePrecip(gl);
-      const f = view.frame;
-      frame.w = f.width;
-      frame.h = f.height;
-      frame.dpr = f.dpr;
-      frame.y = f.y;
-      frame.rows = f.rows;
-      frame.time = f.time;
-      frame.timeOfDay = f.timeOfDay;
+      const f3 = view.frame;
+      frame.w = f3.width;
+      frame.h = f3.height;
+      frame.dpr = f3.dpr;
+      frame.y = f3.y;
+      frame.rows = f3.rows;
+      frame.time = f3.time;
+      frame.timeOfDay = f3.timeOfDay;
       for (let i = 0; i < 4; i++) {
         frame.win[i] = view.camera.uWin[i];
-        frame.projection[i] = f.projection[i];
+        frame.projection[i] = f3.projection[i];
       }
       frame.win[2] = 0;
       for (let i = 0; i < 3; i++) {
@@ -12039,6 +13533,7 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
     const c = pack.cadence();
     return c?.active ? c.fps : isIdle() ? c ? c.fps : 6 : 30;
   };
+  const holdsStill = () => motion.matches && !pack?.stats()?.pending && !(pack ? pack.usesWeather() && pack.sky()?.busy() : renderer?.isTransitioning?.());
   Object.defineProperty(canvas, "__wsCompanionStageStats", {
     configurable: true,
     get: () => ({
@@ -12301,7 +13796,7 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
   }
   function schedule() {
     if (lifetime.signal.aborted || !visible || overlayYielded || lost || unavailable || pack?.quarantined() || frame || timer) return;
-    if (motion.matches && !pack?.stats()?.pending) {
+    if (holdsStill()) {
       timer = window.setTimeout(() => {
         timer = 0;
         accountFrames();

@@ -249,13 +249,19 @@ test('gallery exports propagate astronomical state before mount, live fan-out an
   try {
     const expected = evaluateRuntimeBlend(morning, 0, window);
     for (const f of [a, b]) assert.equal(f.environment.nightFactor, expected.nightFactor);
+    // The ground shows a request once its sky is completely baked.
+    let time = 0;
+    const show = () => { for (let i = 0; i < 400; i++) for (const f of [a, b]) if (f.rafs.size) f.frame(time += 200); };
+    show();
     applyWeatherState({ sunriseHour: 4.5, sunsetHour: 21 });
+    for (const f of [a, b]) assert.equal(f.environment.nightFactor, expected.nightFactor, 'held while baking');
+    show();
     for (const f of [a, b]) assert.equal(f.environment.nightFactor, 0);
-    ha.applyWeatherState(window);
+    ha.applyWeatherState(window); show();
     assert.equal(a.environment.nightFactor, expected.nightFactor);
-    ha.applyWeatherState(null);
+    ha.applyWeatherState(null); show();
     assert.equal(a.environment.nightFactor, evaluateRuntimeBlend(morning, 0).nightFactor);
-    applyWeatherState(null);
+    applyWeatherState(null); show();
     for (const f of [a, b]) assert.equal(f.environment.nightFactor, evaluateRuntimeBlend(morning, 0).nightFactor);
   } finally { ha.dispose(); hb.dispose(); applyWeatherState(null); }
   const c = fixture(true), hc = mount({ ...c.options, now: () => morning });

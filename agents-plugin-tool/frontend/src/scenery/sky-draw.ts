@@ -1,16 +1,18 @@
-import {finite} from './math-utils.ts';
+import {finite, smoothstep} from './math-utils.ts';
 import {LAYER_COUNT, SNIPPET_UNIFORMS, } from './sky-shaders.ts';
 
-import {seedOffsetsFor, archetypeTraits, PRESET_DATA, SHADOW_UNIT, LAYER_TINTS} from './sky-presets.ts';
+import {seedOffsetsFor, PRESET_DATA, SHADOW_UNIT, LAYER_TINTS} from './sky-presets.ts';
 
 import type {SkyCameraState} from './types.ts';
 import type {SkyDrawContext} from './sky-engine-types.ts';
-// Keep the residual small across a 360-degree wrap. The atlas itself
-// repeats, so subtracting an integer turn changes no sampled texel.
-export function phaseDelta(display: number, baked: number) {
+// Keep the residual small across a 360-degree wrap. `turn` is a full turn in
+// atlas widths: 2 for the mirrored half turns, more for a narrower forward window.
+export function phaseDelta(display: number, baked: number, turn = 1) {
   const delta = display - baked;
-  return delta - Math.round(delta);
+  return delta - turn * Math.round(delta / turn);
 }
+
+const TURN = 2 * Math.PI;
 
 export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
   const shadowRotation = new Float32Array(16);
@@ -52,7 +54,7 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
       if (loc[name] != null) g.uniform1i(loc[name]!, prev + k);
     });
     if (loc.uCloudFade != null) {
-      const fade = (index: number) => ctx.ready && !ctx.contextDirty ? ctx.res?.units[index]?.fade ?? 1 : 1;
+      const fade = (index: number) => smoothstep(0, 1, ctx.ready && !ctx.contextDirty ? ctx.res?.units[index]?.fade ?? 1 : 1);
       g.uniform4f(loc.uCloudFade, fade(0), fade(1), fade(3), fade(SHADOW_UNIT));
     }
     ['uCloudLayer0', 'uCloudLayer1', 'uCloudLayer2', 'uCloudLayer3', 'uCloudShadowMap'].forEach((name, k) => {
@@ -60,38 +62,37 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
     });
 
     const P = PRESET_DATA[ctx.params.preset]! || PRESET_DATA.summer!;
-    const pal = ctx.currentPalette();
-    const seasonObj = ctx.resolvedSeason();
-    const snowCov = ctx.effectiveSnowCover();
-    const rainInt = ctx.params.precipType === 1 ? ctx.params.precipIntensity : 0.0;
+    const env = ctx.shown, pal = env.palette;
+    const rainInt = env.precipType === 1 ? env.precipIntensity : 0.0;
     const units = ctx.res?.units;
     const shift = (i: number, bank: 'A' | 'B') =>
-      phaseDelta(ctx.layerShift(i), units?.[i]?.[bank].snapshot?.bakedPhase ?? 0);
+      phaseDelta(ctx.layerShift(i), units?.[i]?.[bank].snapshot?.bakedPhase ?? 0, TURN / ctx.profile.layers[i]!.period);
     if (loc.uLayerShift) g.uniform4f(loc.uLayerShift, shift(0,'B'), shift(1,'B'), 0, shift(3,'B'));
+    if (loc.uLayerPeriod) g.uniform4f(loc.uLayerPeriod, ...ctx.profile.layers.map(layer => layer.period) as [number, number, number, number]);
     if (loc.uPreviousShift) g.uniform4f(loc.uPreviousShift, shift(0,'A'), shift(1,'A'), 0, shift(3,'A'));
     if (loc.uEncodedBanks) {
       const encoded = (i: number) => units?.[i]?.B.halfFloat ? 0 : 1;
       g.uniform4f(loc.uEncodedBanks, encoded(0), encoded(1), ctx.res?.air.view.halfFloat ? 0 : 1, encoded(3));
     }
+    // Every camera here sees about 0.9 radians top to bottom, so the backing height gives the pixel.
+    if (loc.uPixelAngle) g.uniform1f(loc.uPixelAngle, 0.9 / Math.max(240, finite(g.drawingBufferHeight, 900)));
     if (loc.uMoonDir != null) g.uniform3fv(loc.uMoonDir, ctx.moonDir);
     if (loc.uMoonColor != null) g.uniform3fv(loc.uMoonColor, ctx.moonColor);
-    if (loc.uSunDir! != null) g.uniform3fv(loc.uSunDir!, ctx.sunW);
+    if (loc.uSunDir! != null) g.uniform3fv(loc.uSunDir!, env.sunW);
     if (loc.uWindVec! != null) g.uniform4f(loc.uWindVec!, ctx.windVec[0]!, ctx.windVec[1]!, ctx.effectiveWindSpeed(), ctx.simTime);
     if (loc.uGroundFog! != null) g.uniform4f(loc.uGroundFog!, pal.hazeColor[0]!, pal.hazeColor[1]!, pal.hazeColor[2]!, pal.fogDensity);
     if (loc.uSkyTint! != null) g.uniform4f(loc.uSkyTint!, pal.ambientSky[0]!, pal.ambientSky[1]!, pal.ambientSky[2]!, pal.exposure);
-    if (loc.uHaze! != null) g.uniform1f(loc.uHaze!, ctx.params.haze);
+    if (loc.uHaze! != null) g.uniform1f(loc.uHaze!, env.haze);
     if (loc.uStyleWeights! != null) g.uniform3fv(loc.uStyleWeights!, ctx.styleWeights);
     if (loc.uCloudsEnabled! != null) g.uniform1f(loc.uCloudsEnabled!, ctx.params.cloudsEnabled ? 1.0 : 0.0);
     const hasLowClouds = !!(ctx.profile.enabledMask[1] || ctx.profile.enabledMask[2] || ctx.profile.enabledMask[3]);
     if (loc.uCloudDeckEnabled != null) g.uniform1f(loc.uCloudDeckEnabled, hasLowClouds ? 1.0 : 0.0);
-    if (loc.uWeatherEnv! != null) g.uniform4f(loc.uWeatherEnv!, ctx.params.wetness, snowCov, rainInt, ctx.lightning);
-    if (loc.uAtmosphereExt! != null) g.uniform4f(loc.uAtmosphereExt!, ctx.params.fogBoost, ctx.params.overcast, ctx.params.nightFactor, ctx.params.precipType);
-    if (loc.uSeasonTint! != null) g.uniform4f(loc.uSeasonTint!, seasonObj.tint[0]!, seasonObj.tint[1]!, seasonObj.tint[2]!, seasonObj.numId);
+    if (loc.uWeatherEnv! != null) g.uniform4f(loc.uWeatherEnv!, env.wetness, env.snowCover, rainInt, ctx.lightning);
+    if (loc.uAtmosphereExt! != null) g.uniform4f(loc.uAtmosphereExt!, env.fogBoost, env.overcast, env.nightFactor, env.precipType);
+    if (loc.uSeasonTint! != null) g.uniform4f(loc.uSeasonTint!, env.tint[0], env.tint[1], env.tint[2], env.seasonNumId);
     if (loc.uCloudMacro! != null) {
-      const rArch = ctx.resolvedArchetype();
-      const tr = archetypeTraits(rArch, ctx.params.coverage, ctx.params.weather);
       const sOff = seedOffsetsFor(ctx.params.seed);
-      g.uniform4f(loc.uCloudMacro!, ctx.params.coverage, tr.deckBoost, sOff.macroPhase[0]!, sOff.macroPhase[1]!);
+      g.uniform4f(loc.uCloudMacro!, env.coverage, env.deckBoost, sOff.macroPhase[0]!, sOff.macroPhase[1]!);
     }
 
     for (const [name, value] of [
@@ -109,8 +110,9 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
       for (let k = 0; k < 4; k++) {
         const snap = units?.[SHADOW_UNIT]?.[k < 2 ? 'B' : 'A'].snapshot;
         const near = k % 2 === 1;
-        const phase = phaseDelta(ctx.layerShift(near ? 3 : 1), snap?.shadowPhases[k % 2] ?? 0);
-        const c = Math.cos(phase * 2 * Math.PI), s = Math.sin(phase * 2 * Math.PI);
+        const layer = near ? 3 : 1;
+        const phase = phaseDelta(ctx.layerShift(layer) * ctx.profile.layers[layer]!.period / TURN, snap?.shadowPhases[k % 2] ?? 0);
+        const c = Math.cos(phase * TURN), s = Math.sin(phase * TURN);
         const h = snap ? (snap.base + (near ? 520 : 1800)) / (extent * Math.max(0.035,snap.light[1])) : 0;
         const x = (snap?.light[0] ?? 0) * h, z = (snap?.light[2] ?? 0) * h;
         shadowRotation[4*k] = c;
@@ -150,10 +152,11 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
   // Ultra-lightweight instanced 3D rain/snow pass (1 DC when raining/snowing, 0 DC when dry or disabled).
   function drawPrecipitation(camera: SkyCameraState, enabled = ctx.params.precipEnabled) {
     if (ctx.precipCount <= 0 || !enabled || !ctx.res || ctx.disposed || gl.isContextLost()) return 0;
-    if (ctx.params.precipType < 0.5 || ctx.params.precipIntensity <= 0.01) return 0;
+    const env = ctx.shown;
+    if (env.precipType < 0.5 || env.precipIntensity <= 0.01) return 0;
     const prog = ctx.res.precip;
     const u = prog.u;
-    const pal = ctx.currentPalette();
+    const pal = env.palette;
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
     gl.depthMask(false);
@@ -167,7 +170,7 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
     if (u.uCamRight!) gl.uniform3fv(u.uCamRight!, camera.right);
     if (u.uCamUp!) gl.uniform3fv(u.uCamUp!, camera.up);
     if (u.uWindVec!) gl.uniform4f(u.uWindVec!, ctx.windVec[0]!, ctx.windVec[1]!, ctx.effectiveWindSpeed(), ctx.simTime);
-    if (u.uPrecipParams!) gl.uniform4f(u.uPrecipParams!, ctx.params.precipType, ctx.params.precipIntensity, ctx.lightning, ctx.params.nightFactor);
+    if (u.uPrecipParams!) gl.uniform4f(u.uPrecipParams!, env.precipType, env.precipIntensity, ctx.lightning, env.nightFactor);
     if (u.uSkyTintRGB!) gl.uniform3fv(u.uSkyTintRGB!, pal.ambientSky);
     if (u.uSunColor!) gl.uniform3fv(u.uSunColor!, pal.sunColor);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, ctx.precipCount);

@@ -17,11 +17,13 @@ const DEG = Math.PI / 180;
 
 export interface SkyLayer { name: string; w: number; h: number; periodDeg: number; el: [number, number]; sweep: number; phaseGain: number; texelRad: number; period: number }
 
+/** Atlases span the half turn ahead and mirror behind it: the join is seamless and nothing in
+ *  front spends texels on the far side. Rows are warped toward the horizon, see cloudLayerSample. */
 export const LAYERS = [
-  { name: 'cirrus', w: 1024, h: 256, periodDeg: 360, el: [0.0, Math.PI / 2], sweep: 0.14, phaseGain: 0.45, texelRad: 0.0061 },
-  { name: 'hero', w: 2048, h: 512, periodDeg: 360, el: [-0.035, 1.14], sweep: 0.32, phaseGain: 1.0, texelRad: 0.0031 },
-  { name: 'bank', w: 2048, h: 512, periodDeg: 360, el: [-0.03, 0.82], sweep: 0.72, phaseGain: 1.0, texelRad: 0.0031 },
-  { name: 'near', w: 2048, h: 512, periodDeg: 360, el: [-0.03, Math.PI / 2], sweep: 1.22, phaseGain: 0.5, texelRad: 0.0031 },
+  { name: 'cirrus', w: 1024, h: 256, periodDeg: 180, el: [0.0, Math.PI / 2], sweep: 0.14, phaseGain: 0.45, texelRad: 0.0031 },
+  { name: 'hero', w: 2048, h: 512, periodDeg: 180, el: [-0.035, 1.14], sweep: 0.32, phaseGain: 1.0, texelRad: 0.0015 },
+  { name: 'bank', w: 2048, h: 512, periodDeg: 180, el: [-0.03, 0.82], sweep: 0.72, phaseGain: 1.0, texelRad: 0.0015 },
+  { name: 'near', w: 2048, h: 512, periodDeg: 180, el: [-0.03, Math.PI / 2], sweep: 1.22, phaseGain: 0.5, texelRad: 0.0015 },
 ] as SkyLayer[];
 for (const L of LAYERS) L.period = L.periodDeg * DEG;
 
@@ -39,8 +41,8 @@ export const SKY_BASE_GLSL = `
 precision highp float;
 precision highp sampler2D;
 
-uniform sampler2D uCloudLayer0;   // far cirrus
-uniform sampler2D uCloudLayer1;   // hero cumulonimbus
+uniform sampler2D uCloudLayer0;   // far cirrus: strand fields, not colour, see cirrusVeil
+uniform sampler2D uCloudLayer1;   // hero cloud formations
 uniform sampler2D uCloudLayer2;   // sky view and aerial perspective atlas
 uniform sampler2D uCloudLayer3;   // unified volumetric clouds
 uniform sampler2D uCloudShadowMap;
@@ -51,6 +53,7 @@ uniform sampler2D uCloudShadowPrev;
 uniform vec4 uCloudFade;
 
 uniform vec4 uLayerShift;         // per-layer u offset (frame-rate UV sweep)
+uniform vec4 uLayerPeriod;        // per-layer azimuth span of the atlas, mirrored past its edges
 uniform vec3 uMoonDir;
 uniform vec3 uMoonColor;
 uniform vec3 uSunDir;             // normalized sun direction (+Y up, -Z forward)
@@ -77,7 +80,6 @@ uniform vec4 uAtmosphereExt;      // x: fogBoost, y: overcast, z: nightFactor, w
 uniform vec4 uSeasonTint;         // rgb: seasonal meadow tint, w: seasonId (0 spring, 1 summer, 2 autumn, 3 winter)
 uniform vec4 uCloudMacro;         // x: coverage (0..1), y: archetype deckBoost (0..1), z: seedPhaseX, w: seedPhaseZ
 
-const vec4 CLOUD_LAYER_PERIOD = ${vec4Of(L => L.period)};
 const vec4 CLOUD_LAYER_EL0 = ${vec4Of(L => L.el[0])};
 const vec4 CLOUD_LAYER_EL1 = ${vec4Of(L => L.el[1])};
 const vec4 CLOUD_LAYER_PHASE = ${vec4Of(L => L.phaseGain)};
@@ -85,6 +87,7 @@ const vec3 SKY_LUMA = vec3(0.2126, 0.7152, 0.0722);
 
 uniform vec4 uPreviousShift;
 uniform vec4 uEncodedBanks; // cirrus, hero, sky view, near
+uniform float uPixelAngle;        // radians one backing pixel spans, about the same for every camera
 uniform vec4 uShadowRotation[4]; // cos, sin, projected offset in UV
 uniform float uShadowScale;
 ${AIR_LOOKUP}
@@ -148,42 +151,94 @@ vec4 decodeCloud(vec4 s, int i) {
   if (uEncodedBanks[i] > 0.5) s.rgb = 16.0*s.rgb*s.rgb;
   return s;
 }
+vec4 strandHash(vec2 c) {
+  vec4 x = vec4(c.x,c.x+1.0,c.x,c.x+1.0), y = vec4(c.y,c.y,c.y+1.0,c.y+1.0);
+  vec4 a = fract(x*0.1031), b = fract(y*0.1030), e = fract(x*0.0973);
+  vec4 s = a*(b+33.33)+b*(e+33.33)+e*(a+33.33);
+  return fract((a+b+2.0*s)*(e+s));
+}
+// Cirrus strands at display resolution. Every octave is stretched along the one baked strand
+// coordinate, so they cannot cross, and each fades to its mean before a pixel can alias it.
+float cirrusVeil(vec4 s) {
+  float thick = 1.0-s.a;
+  if (thick < 0.03) return 0.0;
+  if (uEncodedBanks.x > 0.5) s.rgb = vec3(s.r*8.0-4.0,s.g-0.5,s.b*16.0);
+  // Eight-bit coordinates only carry the broader strands.
+  float blur = s.b*uPixelAngle+0.004*uEncodedBanks.x;
+  float n = 0.0, freq = 13.0;
+  for (int k=0; k<4; ++k) {
+    float keep = 1.0-smoothstep(0.20,0.50,blur*freq);
+    if (keep <= 0.0) break;
+    vec2 p = vec2(s.r*freq*0.075+0.31*s.g*freq+17.0*float(k),s.g*freq);
+    vec2 c = floor(p), f = p-c;
+    f = f*f*(3.0-2.0*f);
+    vec4 h = strandHash(c);
+    n += keep*(mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y)-0.5);
+    freq *= 2.6;
+  }
+  // Thinning ice loses its weaker strands first, which draws every end out into fine tips.
+  float floorN = 0.24+0.36*(1.0-thick);
+  return thick*smoothstep(floorN,floorN+0.36,0.5+0.25*n);
+}
+vec4 cirrusLayer(vec2 uv) {
+  float f = uCloudFade.x;
+  float a = cirrusVeil(textureLod(uCloudLayer0,uv+vec2(uLayerShift.x,0.0),0.0));
+  if (f < 1.0) a = mix(cirrusVeil(textureLod(uCloudPrev0,uv+vec2(uPreviousShift.x,0.0),0.0)),a,f);
+  if (a <= 0.0) return vec4(0,0,0,1);
+  float az = (uv.x-0.5)*uLayerPeriod.x, el = uv.y/(2.0-uv.y)*CLOUD_LAYER_EL1.x;
+  float mu = max(0.0,dot(vec3(sin(az)*cos(el),sin(el),-cos(az)*cos(el)),uSunDir));
+  // Thin ice adds light to the sky behind it and hides little of it, so it never turns muddy.
+  vec3 sun = directLight(uCloudLayer2,10.0);
+  sun = mix(sun,vec3(dot(sun,vec3(0.30,0.55,0.15))),0.12);
+  return vec4(sun*(a*(0.62+0.55*mu*mu*mu*mu)),1.0-0.30*a);
+}
 // Both UVs are measured relative to the same canonical ray. Decode
 // before mixing so even the byte fallback crossfades in linear light.
 vec4 cloudLayerFetch(int i, vec2 uv) {
   if (i == 2) return vec4(0,0,0,1);
-  float f = i == 0 ? uCloudFade.x : (i == 1 ? uCloudFade.y : uCloudFade.z);
+  if (i == 0) return cirrusLayer(uv);
+  float f = i == 1 ? uCloudFade.y : uCloudFade.z;
   vec2 b = uv + vec2(uLayerShift[i],0.0);
-  vec4 current = i == 0 ? textureLod(uCloudLayer0,b,0.0) :
-    (i == 1 ? textureLod(uCloudLayer1,b,0.0) : textureLod(uCloudLayer3,b,0.0));
+  vec4 current = i == 1 ? textureLod(uCloudLayer1,b,0.0) : textureLod(uCloudLayer3,b,0.0);
   current = decodeCloud(current,i);
   if (f >= 1.0) return current;
   vec2 a = uv + vec2(uPreviousShift[i],0.0);
-  vec4 previous = i == 0 ? textureLod(uCloudPrev0,a,0.0) :
-    (i == 1 ? textureLod(uCloudPrev1,a,0.0) : textureLod(uCloudPrev3,a,0.0));
+  vec4 previous = i == 1 ? textureLod(uCloudPrev1,a,0.0) : textureLod(uCloudPrev3,a,0.0);
   previous = decodeCloud(previous,i);
   return mix(previous, current, f);
 }
 vec4 cloudLayerSample(int i, float az, float el) {
   float v = (el-CLOUD_LAYER_EL0[i])/(CLOUD_LAYER_EL1[i]-CLOUD_LAYER_EL0[i]);
   if (v <= 0.0 || v > 1.0) return vec4(0,0,0,1);
-  return cloudLayerFetch(i,vec2(az/CLOUD_LAYER_PERIOD[i]+0.5,v));
+  // Inverse of the bake's row warp: twice the rows at the horizon, half at the top.
+  return cloudLayerFetch(i,vec2(az/uLayerPeriod[i]+0.5,2.0*v/(1.0+v)));
 }
 
 // The public sample returns opacity. Internally A is transmittance.
 vec4 sampleBakedSkyRGBA(vec3 dir) {
   vec3 d = dir*inversesqrt(max(dot(dir,dir),1e-12));
-  vec3 col = cloudSkyGradient(d,clamp(dot(d,uSunDir),-1.0,1.0));
-  float T = 1.0;
-  if (uCloudsEnabled > 0.5 && d.y > 0.0) {
-    float el = asin(min(1.0,d.y));
-    float az = dot(d.xz,d.xz) < 1e-10 ? 0.0 : atan(d.x,-d.z);
-    for (int i=0; i<4; ++i) {
-      if (i == 2 || (i != 0 && uCloudDeckEnabled < 0.5)) continue;
-      vec4 layer = cloudLayerSample(i,az,el);
-      col = layer.rgb + layer.a*col;
-      T *= layer.a;
+  bool clouds = uCloudsEnabled > 0.5 && d.y > 0.0;
+  float el = 0.0, az = 0.0, T = 1.0;
+  vec3 col = vec3(0.0);
+  if (clouds) {
+    el = asin(min(1.0,d.y));
+    az = dot(d.xz,d.xz) < 1e-10 ? 0.0 : atan(d.x,-d.z);
+    if (uCloudDeckEnabled > 0.5) {
+      vec4 low = cloudLayerSample(3,az,el), hero = cloudLayerSample(1,az,el);
+      col = low.rgb + low.a*hero.rgb;
+      T = low.a*hero.a;
     }
+  }
+  // Nearest clouds first: behind a solid one neither the sky nor its cirrus is worth drawing.
+  if (T > 0.0005) {
+    vec3 far = cloudSkyGradient(d,clamp(dot(d,uSunDir),-1.0,1.0));
+    float open = T;
+    if (clouds) {
+      vec4 ice = cloudLayerSample(0,az,el);
+      far = ice.rgb + ice.a*far;
+      T *= ice.a;
+    }
+    col += open*far;
   }
   col += vec3(0.49,0.63,0.96)*uWeatherEnv.w;
   float fog = uAtmosphereExt.x;
@@ -299,11 +354,11 @@ vec3 skyGrade(vec3 hdr) {
 export const SNIPPET_UNIFORMS = [
   'uCloudLayer0', 'uCloudLayer1', 'uCloudLayer2', 'uCloudLayer3', 'uCloudShadowMap',
   'uCloudPrev0', 'uCloudPrev1', 'uCloudPrev3', 'uCloudShadowPrev', 'uCloudFade',
-  'uLayerShift', 'uSunDir', 'uMoonDir', 'uMoonColor', 'uWindVec', 'uGroundFog', 'uSkyTint', 'uHaze',
+  'uLayerShift', 'uLayerPeriod', 'uSunDir', 'uMoonDir', 'uMoonColor', 'uWindVec', 'uGroundFog', 'uSkyTint', 'uHaze',
   'uStyleWeights', 'uCloudsEnabled', 'uCloudDeckEnabled',
   'uCloudZenith', 'uCloudMid', 'uCloudHorizon', 'uCloudHaze', 'uCloudSunColor',
   'uCloudAmbTop', 'uCloudAmbBottom', 'uCloudBounce', 'uCloudSunGlow', 'uCloudLook',
-  'uShadowRotation', 'uShadowScale', 'uPreviousShift', 'uEncodedBanks', 'uWeatherEnv', 'uAtmosphereExt', 'uSeasonTint', 'uCloudMacro',
+  'uShadowRotation', 'uShadowScale', 'uPreviousShift', 'uEncodedBanks', 'uPixelAngle', 'uWeatherEnv', 'uAtmosphereExt', 'uSeasonTint', 'uCloudMacro',
 ];
 
 // ---------------------------------------------------------------------------
