@@ -804,8 +804,13 @@ test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preser
   };
   const ctx = vm.createContext(sandbox);
   vm.runInContext(source + "\nthis.__post = post; this.__eligible = preRouterEligible;", ctx);
-  const post = sandbox.__post as (route: string, body: Record<string, unknown>, done: () => void, fromOutbox?: boolean, routerEligible?: boolean) => void;
+  const post = sandbox.__post as (route: string, body: Record<string, unknown>, done: () => void, routerEligible?: boolean) => void;
   const preRouterEligible = sandbox.__eligible as (body: Record<string, unknown>) => boolean;
+  const outboxPost = (body: Record<string, unknown>) => {
+    const eligible = preRouterEligible(body);
+    post("message", body, () => {}, eligible);
+    return eligible;
+  };
   const diag = (sandbox.window as { WsRouterDiagnostics: { snapshot(): { sent: number; skips: Record<string, number> } } }).WsRouterDiagnostics;
   assert.ok(diag && typeof diag.snapshot === "function");
 
@@ -814,21 +819,17 @@ test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preser
     text: "hello",
     images: [], refs: [], refNums: [], textFiles: [], textFileRefs: [], files: [], fileRefs: [], picks: [], consoles: [],
   };
-  const preComputed = preRouterEligible(eligibleBody);
-  assert.equal(preComputed, true);
-  assert.equal(availableCalls, 1);
-  post("message", eligibleBody, () => {}, true, preComputed);
+  assert.equal(outboxPost(eligibleBody), true);
   assert.equal(availableCalls, 1, "post must reuse precomputed eligibility without a second routerStack.available check");
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], "1");
 
   // Session pre-router disabled (data-pre-router="0" or missing trigger) omits header even when routerStack.available is true.
   preRouterAttr = "0";
-  assert.equal(preRouterEligible({ text: "disabled" }), false);
-  post("message", { text: "disabled" }, () => {}, true, false);
+  assert.equal(outboxPost({ text: "disabled" }), false);
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
   assert.equal(availableCalls, 1, "disabled session must not invoke routerStack.available");
   hasTrigger = false;
-  post("message", { text: "no-trigger" }, () => {}, true);
+  assert.equal(outboxPost({ text: "no-trigger" }), false);
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
   assert.equal(availableCalls, 1);
   hasTrigger = true;
@@ -838,10 +839,10 @@ test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preser
   post("steer", { text: "steer" }, () => {}, true);
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
 
-  // Attachment-bearing sends (legacy fromOutbox=false and outbox fromOutbox=true) omit header and count file_send.
-  post("message", { text: "img", files: [{ name: "a.png" }] }, () => {}, false);
+  // Attachment-bearing sends (direct omitted 4th arg and outbox false verdict) omit header and count file_send.
+  post("message", { text: "img", files: [{ name: "a.png" }] }, () => {});
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
-  post("message", { text: "ref", fileRefs: ["id1"] }, () => {}, false);
+  post("message", { text: "ref", fileRefs: ["id1"] }, () => {});
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
   for (const attBody of [
     { text: "a", images: [{ name: "a.png" }] },
@@ -852,13 +853,12 @@ test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preser
     { text: "a", picks: [{ selector: "div" }] },
     { text: "a", consoles: [{ lines: ["err"] }] },
   ]) {
-    assert.equal(preRouterEligible(attBody), false);
-    post("message", attBody, () => {}, true, false);
+    assert.equal(outboxPost(attBody), false);
     assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
   }
 
-  // Direct command send (fromOutbox = false) and outbox commands/raw markup omit header and count direct_send.
-  post("message", { text: "/cmd" }, () => {}, false);
+  // Direct command send (omitted 4th arg) and outbox commands/raw markup omit header and count direct_send.
+  post("message", { text: "/cmd" }, () => {});
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
   for (const cmdBody of [
     { command: "plan", args: "" },
@@ -866,33 +866,32 @@ test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preser
     { text: "!bang" },
     { text: '<textref id="1">x</textref>' },
   ]) {
-    assert.equal(preRouterEligible(cmdBody), false);
-    post("message", cmdBody, () => {}, true, false);
+    assert.equal(outboxPost(cmdBody), false);
     assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
   }
 
   // assetsSkewed skip.
   sandbox.assetsSkewed = true;
-  post("message", { text: "skew" }, () => {}, true);
+  assert.equal(outboxPost({ text: "skew" }), false);
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
   sandbox.assetsSkewed = false;
 
   // not_live skip.
   sandbox.liveMode = false;
-  post("message", { text: "hist" }, () => {}, true);
+  assert.equal(outboxPost({ text: "hist" }), false);
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
   sandbox.liveMode = true;
 
   // Non-compact frame with NO dock counts router_unavailable, NOT compact_no_dock.
   hasDock = false;
   sandbox.routerStack = null;
-  post("message", { text: "child-or-no-dock" }, () => {}, true);
+  assert.equal(outboxPost({ text: "child-or-no-dock" }), false);
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
 
   // Actual compact frame with no dock counts compact_no_dock.
   sandbox.compact = true;
   compactAttr = true;
-  post("message", { text: "compact-frame" }, () => {}, true);
+  assert.equal(outboxPost({ text: "compact-frame" }), false);
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
 
   // Non-compact frame with routerStack.available(rid) === false counts router_unavailable.
@@ -900,7 +899,7 @@ test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preser
   compactAttr = false;
   hasDock = true;
   sandbox.routerStack = { available: () => false };
-  post("message", { text: "unavail" }, () => {}, true);
+  assert.equal(outboxPost({ text: "unavail" }), false);
 
   const snap = diag.snapshot();
   assert.deepEqual(JSON.parse(JSON.stringify(snap)), {
@@ -938,7 +937,7 @@ test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preser
   // pagehide teardown clears all counters even when no dock is mounted.
   sandbox.compact = true;
   compactAttr = true;
-  post("message", { text: "compact-again" }, () => {}, true);
+  assert.equal(outboxPost({ text: "compact-again" }), false);
   assert.equal(diag.snapshot().skips.compact_no_dock, 1);
   for (const fn of winListeners.get("pagehide") ?? []) fn();
   assert.equal(diag.snapshot().skips.compact_no_dock, 0);

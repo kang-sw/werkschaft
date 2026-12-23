@@ -27,7 +27,7 @@ function fixture() {
     Date: { now: () => now }, Math, setTimeout: (fn, ms) => { const id = ++nextTimer; timers.set(id, { fn, at: now + ms }); return id; },
     clearTimeout: id => timers.delete(id), release: p => released.push(p),
     saveDraft: () => Promise.resolve(true), followConvo() {}, boardFlushViewed() {}, cancelComposerFlush() {}, pumpComposerFlush() {}, chipList: () => [], topicNotes: () => [],
-    wsT: x => x, boardOwn: {}, draftDetached: false, noteWarn() {}, window: {},
+    wsT: x => x, boardOwn: {}, draftDetached: false, noteWarn() {}, window: {}, preRouterEligible: () => false,
   });
   vm.runInContext(section + readAssetSource('wsdashboard', 'dashboard-composer-outbox-bubble.js'), context);
   function message() { return { body: {}, pics: [], own: [], user, back: { text: 'hello' }, row: el() }; }

@@ -869,10 +869,9 @@
           m.live = doc.querySelector("#r-convlive .clive");
           // Compute pre-router eligibility once before arming the watchdog so
           // the 305s cold-start window and X-WS-Router header share one verdict.
-          var routerEligible = typeof preRouterEligible === "function" ? !!preRouterEligible(body) : false;
-          var waitMs = routerEligible ? (typeof OUTBOX_ROUTER_WAIT === "number" ? OUTBOX_ROUTER_WAIT : 305000) : OUTBOX_WAIT;
-          wait = setTimeout(function () { settle(false, wsT("js.post.unreachable"), true); }, waitMs);
-          post("message", body, settle, true, routerEligible);
+          var routerEligible = preRouterEligible(body);
+          wait = setTimeout(function () { settle(false, wsT("js.post.unreachable"), true); }, routerEligible ? OUTBOX_ROUTER_WAIT : OUTBOX_WAIT);
+          post("message", body, settle, routerEligible);
         }
         if (!m.recoveryClaimed && !(m.recoveryRestored && previous === "queued")) { submit(); return; }
         // Encoding uploads can yield. Recheck the acquired ID only

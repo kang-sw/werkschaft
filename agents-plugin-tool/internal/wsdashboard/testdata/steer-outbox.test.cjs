@@ -246,7 +246,8 @@ function deliveryHarness(capability) {
     persistOutbox(done) { done(true); }, prepareDelivery(m, done) { done(m.body); },
     saveDraft() {}, outboxUnrow() {}, releaseTopics() {}, followConvo() {}, boardFlushViewed() {},
     outboxUnsent: () => ctx.outbox.some(m => !m.acked),
-    post(route, body, done, fromOutbox, routerEligible) { posts.push({route, body, done, fromOutbox, routerEligible}); },
+    preRouterEligible: () => false,
+    post(route, body, done, routerEligible) { posts.push({route, body, done, routerEligible}); },
     sendMessage(done, opts) {
       const text = ctx.ctext.value;
       if (!text) { if (done) done(false); return; }
@@ -503,7 +504,6 @@ test("outboxPump computes pre-router eligibility once before arming 305s vs 30s 
   enqueue("pre-router message", false);
   assert.equal(calls, 1);
   assert.equal(posts.length, 1);
-  assert.equal(posts[0].fromOutbox, true);
   assert.equal(posts[0].routerEligible, true);
   assert.deepEqual([...timers.values()].map(t => t.ms), [305000]);
   routed(posts[0]);
@@ -512,7 +512,6 @@ test("outboxPump computes pre-router eligibility once before arming 305s vs 30s 
   enqueue("ordinary message", false);
   assert.equal(calls, 2);
   assert.equal(posts.length, 2);
-  assert.equal(posts[1].fromOutbox, true);
   assert.equal(posts[1].routerEligible, false);
   assert.deepEqual([...timers.values()].map(t => t.ms), [30000]);
   ack(posts[1], false);
