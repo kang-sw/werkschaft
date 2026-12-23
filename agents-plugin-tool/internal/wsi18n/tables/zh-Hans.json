@@ -1398,7 +1398,7 @@
   "js.controls.history_hint": "搜索并读取过去的会话。",
   "js.controls.import_unsupported": "导入 Claude 会话前，请关闭白板边车、外部聊天、计算机操作和预路由器。",
   "js.controls.pre_router": "预路由器",
-  "js.controls.pre_router_hint": "快速将只读问题路由给探索代理。启用边车后，面向白板的请求可以交给边车。",
+  "js.controls.pre_router_hint": "将只读问题路由给探索代理；启用边车后，面向白板的请求可以交给边车。启用时在后台预热；冷启动路由最多可能需要5分钟。包含附件（图片、文件、网页选取或控制台日志）的消息直接发送给主控。",
   "js.controls.label_unsupported": "此守护进程无法在创建时确认会话名称。请清除名称或更新守护进程。",
   "js.controls.live": "当前会话 · 共享设置",
   "js.controls.modes": "模式 · 工作流",

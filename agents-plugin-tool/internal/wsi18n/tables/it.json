@@ -1398,7 +1398,7 @@
   "js.controls.history_hint": "Cerca e leggi le sessioni passate.",
   "js.controls.import_unsupported": "Disattiva il sidecar della lavagna, la chat esterna, il controllo del computer e il pre-router prima di importare una sessione Claude.",
   "js.controls.pre_router": "Pre-router",
-  "js.controls.pre_router_hint": "Indirizza rapidamente le domande di sola lettura a un esploratore. Le richieste della lavagna possono passare al sidecar quando è attivo.",
+  "js.controls.pre_router_hint": "Indirizza le domande di sola lettura a un esploratore; le richieste della lavagna possono passare al sidecar quando è attivo. Si preriscalda in background all’attivazione; l’indirizzamento a freddo può richiedere fino a 5 minuti. I messaggi con allegati (immagini, file, selezioni web o log di console) vanno direttamente al Lead.",
   "js.controls.label_unsupported": "Questo daemon non può confermare il nome di una sessione alla creazione. Cancella il nome o aggiorna il daemon.",
   "js.controls.live": "Sessione attuale · Impostazioni condivise",
   "js.controls.modes": "Modalità · Flusso di lavoro",

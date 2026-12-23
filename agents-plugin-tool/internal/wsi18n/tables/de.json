@@ -1398,7 +1398,7 @@
   "js.controls.history_hint": "Frühere Sitzungen durchsuchen und lesen.",
   "js.controls.import_unsupported": "Whiteboard-Sidecar, externen Chat, Computersteuerung und Pre-Router deaktivieren, bevor eine Claude-Sitzung importiert wird.",
   "js.controls.pre_router": "Pre-Router",
-  "js.controls.pre_router_hint": "Schreibgeschützte Fragen schnell an einen Explorer weiterleiten. Bei aktiviertem Sidecar können Board-Anfragen dorthin geleitet werden.",
+  "js.controls.pre_router_hint": "Schreibgeschützte Fragen an einen Explorer weiterleiten; bei aktiviertem Sidecar können Board-Anfragen dorthin geleitet werden. Wärmt beim Einschalten im Hintergrund vor; kaltes Routing kann bis zu 5 Minuten dauern. Nachrichten mit Anhängen (Bildern, Dateien, Web-Auswahlen oder Konsolenprotokollen) gehen direkt an den Lead.",
   "js.controls.label_unsupported": "Dieser Daemon kann einen Sitzungsnamen beim Erstellen nicht bestätigen. Namen leeren oder Daemon aktualisieren.",
   "js.controls.live": "Aktuelle Sitzung · Gemeinsame Einstellungen",
   "js.controls.modes": "Modi · Workflow",
