@@ -350,7 +350,7 @@ test("router-stack baselines silently on mount, generation change, and same-gen 
     assert.equal(reads, 1);
     assert.equal(h.warns.length, 0);
 
-    // Card running -> failed after baseline emits one actionable toast, deduped on refresh.
+    // Card running -> failed after baseline with a stale marker emits one plain general toast, deduped on refresh.
     nextResponse = async () => Response.json({
       generation: "g1", revision: 2,
       cards: [card("c0", "failed"), card("c1", "running")],
@@ -368,13 +368,8 @@ test("router-stack baselines silently on mount, generation change, and same-gen 
     h.ctl.wake("rev-3");
     await h.flush();
     assert.equal(h.warns.length, 1);
-    assert.equal(h.warns[0]!.message, "js.router.failure_toast");
-    assert.equal(h.warns[0]!.options?.actions?.[0]?.label, "js.router.open_tier_routing");
-
-    // Clicking both action and bubbled onClick opens Tier routing only once.
-    h.warns[0]!.options?.actions?.[0]?.run();
-    h.warns[0]!.options?.onClick?.();
-    assert.deepEqual(h.openedSettings, ["/settings?section=tier_routing"]);
+    assert.equal(h.warns[0]!.message, "js.router.runtime_failure_toast");
+    assert.equal(h.warns[0]!.options, undefined);
 
     // Failed-first-seen card after baseline toasts once and dedups on dismiss/refresh.
     nextResponse = async () => Response.json({
@@ -488,13 +483,13 @@ test("router-stack dedups transport status failures across error windows and rec
     return fn(url, init);
   });
   try {
-    // 1. Transport failure -> 1 actionable warning toast.
+    // 1. Transport failure -> 1 plain warning toast without Tier routing action.
     queue.push(async () => new Response(null, { status: 500 }));
     h.ctl.wake("r1");
     await h.flush();
     assert.equal(h.warns.length, 1);
     assert.equal(h.warns[0]!.message, "js.router.error");
-    assert.equal(h.warns[0]!.options?.actions?.[0]?.label, "js.router.open_tier_routing");
+    assert.equal(h.warns[0]!.options, undefined);
 
     // 2. Repeated status failure in same error window -> no duplicate toast.
     queue.push(async () => new Response(null, { status: 503 }));
