@@ -725,7 +725,7 @@ func docImagePath(root, path string) string {
 // dashboard. #p-tickets and #p-mailbox are retired (tickets live in the
 // always-open #bgal Ticket Map system page), leaving todo and agenda, which
 // the gallery's Workpanel system page shows as its working memory.
-func servedWhiteboardPanels(record sessionRecord, key, replyID, lang string, watch func(path string), history func() ([]mailboxHistoryRecord, error), replies func() (wsmailbox.ReplyStore, bool)) []wswhiteboard.Panel {
+func servedWhiteboardPanels(record sessionRecord, key, replyID, lang string, watch func(path string), history func() ([]mailboxHistoryRecord, error), replies func(string) (wsmailbox.ReplyEntry, int, bool)) []wswhiteboard.Panel {
 	in := whiteboardPanelInput{
 		rec:        record,
 		root:       record.Root,
@@ -786,14 +786,15 @@ func (src *DashboardSessionSource) readContacts(reg wsdashboard.Registration) []
 	return contacts
 }
 
-// loadReplies reads the machine reply-id registry from the mailbox store;
-// false when it cannot be read.
-func (src *DashboardSessionSource) loadReplies() (wsmailbox.ReplyStore, bool) {
-	replies, err := wsmailbox.Paths{}.Store().LoadReply()
+// loadReplies reads replyID's own reply-registry entry and queue length
+// under one store lock (LoadReplyEntry); false when it cannot be read. It
+// never clones the whole registry: callers need only this entry.
+func (src *DashboardSessionSource) loadReplies(replyID string) (wsmailbox.ReplyEntry, int, bool) {
+	entry, queueLen, err := wsmailbox.Paths{}.Store().LoadReplyEntry(replyID)
 	if err != nil {
-		return wsmailbox.ReplyStore{}, false
+		return wsmailbox.ReplyEntry{}, 0, false
 	}
-	return replies, true
+	return entry, queueLen, true
 }
 
 // replyPrint is what the served board and page show of session replyID's

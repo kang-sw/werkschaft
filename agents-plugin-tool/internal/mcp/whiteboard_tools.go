@@ -73,10 +73,10 @@ type whiteboardPanelInput struct {
 	// history, when not nil, reads the session's mailbox history in place
 	// of readMailboxHistory.
 	history func() ([]mailboxHistoryRecord, error)
-	// replies, when not nil, reads the reply-id registry in place of the
-	// store's LoadReply (the served page's shared read); false when it
-	// cannot be read.
-	replies func() (wsmailbox.ReplyStore, bool)
+	// replies, when not nil, reads replyID's reply-registry entry and
+	// queue length in place of the store's LoadReplyEntry (the served
+	// page's shared read); false when it cannot be read.
+	replies func(string) (wsmailbox.ReplyEntry, int, bool)
 }
 
 var whiteboardProviders = []whiteboardSectionProvider{

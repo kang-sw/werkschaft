@@ -60,12 +60,15 @@ func (src *DashboardSessionSource) readSession(reg wsdashboard.Registration, swe
 	}
 	h := sha256.New()
 	h.Write(raw)
-	replies, repliesOK := src.loadReplies()
 	if record.Whiteboard != nil {
 		if src.nonLiveRead != nil {
 			src.nonLiveRead("tickets")
 		}
-		boardPrintWithSweep(h, key, record, reg.ReplyID, replies, repliesOK, sweep)
+		// Only a boarded record folds the reply print; a board-less session
+		// never loads its entry here (contacts below read through their own
+		// revision-validated memo, which loads nothing when absent).
+		entry, queueLen, repliesOK := src.loadReplies(reg.ReplyID)
+		boardPrintWithSweep(h, key, record, reg.ReplyID, entry, queueLen, repliesOK, sweep)
 	}
 	if src.nonLiveRead != nil {
 		src.nonLiveRead("mailbox-history")
@@ -77,10 +80,8 @@ func (src *DashboardSessionSource) readSession(reg wsdashboard.Registration, swe
 		}
 	}
 	io.WriteString(h, "\x00contacts")
-	if repliesOK {
-		for _, c := range src.contactsFrom(reg, replies) {
-			fmt.Fprintf(h, "\x00%s\x01%s\x01%s\x01%s", c.Address, c.ReplyID, c.LastExchange.UTC().Format(time.RFC3339), c.Cwd)
-		}
+	for _, c := range src.readContacts(reg) {
+		fmt.Fprintf(h, "\x00%s\x01%s\x01%s\x01%s", c.Address, c.ReplyID, c.LastExchange.UTC().Format(time.RFC3339), c.Cwd)
 	}
 	return src.readLiveSession(reg, wsdashboard.SessionData{
 		HasBoard:           record.Whiteboard != nil,
@@ -134,12 +135,21 @@ func (src *DashboardSessionSource) readLiveSession(reg wsdashboard.Registration,
 // (ticketBoardPrint). The mailbox history and the resolved contacts are
 // folded by ReadSession itself; the served panels read no named mailbox
 // store (servedWhiteboardPanels).
-func boardPrint(h io.Writer, key string, record sessionRecord, replyID string, replies wsmailbox.ReplyStore, repliesOK bool) {
-	boardPrintWithSweep(h, key, record, replyID, replies, repliesOK, nil)
+func boardPrint(h io.Writer, key string, record sessionRecord, replyID string, entry wsmailbox.ReplyEntry, queueLen int, repliesOK bool) {
+	boardPrintWithSweep(h, key, record, replyID, entry, queueLen, repliesOK, nil)
 }
 
-func boardPrintWithSweep(h io.Writer, key string, record sessionRecord, replyID string, replies wsmailbox.ReplyStore, repliesOK bool, sweep *wsdashboard.RefreshSweep) {
-	fmt.Fprintf(h, "\x00board\x00%s", boardMemoBase(key, record, "", nil, replyPrint(replies, repliesOK, replyID)))
+func boardPrintWithSweep(h io.Writer, key string, record sessionRecord, replyID string, entry wsmailbox.ReplyEntry, queueLen int, repliesOK bool, sweep *wsdashboard.RefreshSweep) {
+	// Preserve replyPrint's exact output for the single entry it read: "-"
+	// when the registry did not read, else its contacts JSON (nil contacts
+	// marshal as "null") and queue length — now via formatSessionMailPrint
+	// over a snapshot carrying just this entry, leaving replyPrint itself
+	// to the fallback path that still references it.
+	print := "-"
+	if repliesOK {
+		print = formatSessionMailPrint(wsmailbox.SessionMailSnapshot{Contacts: entry.Contacts, ReplyQueueLen: queueLen}, false)
+	}
+	fmt.Fprintf(h, "\x00board\x00%s", boardMemoBase(key, record, "", nil, print))
 	if sweep != nil {
 		printed := sweep.MemoString("ticketBoard:"+filepath.Clean(record.Root), func() string {
 			var b strings.Builder
