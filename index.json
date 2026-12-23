@@ -473,19 +473,6 @@
         }
       }
     },
-    "261223-bug-tickets-tx-lock-held-across-index-piggyback": {
-      "registered_at": "2026-12-23T10:17:45Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-23T13:47:39Z",
-        "impl": {
-          "branch": "impl/develop/chump-usher-drove"
-        }
-      }
-    },
     "261223-bug-wraphold-zombie-running-deadlock": {
       "registered_at": "2026-12-22T21:58:59Z"
     },
@@ -493,7 +480,14 @@
       "registered_at": "2026-12-23T13:52:40Z"
     },
     "261223-refactor-ticket-handler-unification": {
-      "registered_at": "2026-12-23T14:45:32Z"
+      "registered_at": "2026-12-23T14:45:32Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-23T15:09:25Z"
+      }
     }
   }
 }
