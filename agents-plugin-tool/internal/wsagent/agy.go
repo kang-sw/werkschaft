@@ -346,9 +346,13 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 	if err != nil {
 		return nil, err
 	}
+	// The pool's launch deadline bounds only this initial handshake; the
+	// retained spec (used by Reset) must not carry it.
+	storedSpec := spec
+	storedSpec.ephemeralStartupDeadline = time.Time{}
 	p := &acpProcess{
 		streamProcess: sp, m: m, worker: spec.Lead == nil,
-		ephemeral: spec.Ephemeral, ephemeralSpec: spec,
+		ephemeral: spec.Ephemeral, ephemeralSpec: storedSpec,
 		epoch: strconv.FormatInt(time.Now().UnixNano(), 36),
 	}
 	m.setWakeClose(p.closeUnsolicitedTurn)
