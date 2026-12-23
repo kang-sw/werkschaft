@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"sync"
 	"time"
@@ -49,6 +50,23 @@ type Client struct {
 	once        sync.Once
 }
 
+// dialHandshakeError preserves both the context termination cause and the
+// underlying transport error when a handshake step fails because ctx was
+// canceled or expired (for example, the deadline correctly imposed by
+// context.AfterFunc surfaces only as an I/O timeout). Errors are returned
+// unchanged when ctx is still live, or when err already wraps the context
+// cause, so no cause is duplicated.
+func dialHandshakeError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	ctxErr := ctx.Err()
+	if ctxErr == nil || errors.Is(err, ctxErr) {
+		return err
+	}
+	return errors.Join(ctxErr, err)
+}
+
 func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (*Client, error) {
 	if err := e.validate(true); err != nil {
 		return nil, err
@@ -64,7 +82,7 @@ func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (*Client, erro
 	}
 	conn, err := dial(ctx, "tcp4", e.Address)
 	if err != nil {
-		return nil, err
+		return nil, dialHandshakeError(ctx, err)
 	}
 	ok := false
 	defer func() {
@@ -83,7 +101,7 @@ func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (*Client, erro
 	r := bufio.NewReaderSize(conn, 32<<10)
 	var h hello
 	if err = readFrame(r, &h); err != nil {
-		return nil, err
+		return nil, dialHandshakeError(ctx, err)
 	}
 	if h.Hello != "ws-holder-go" || h.ProtocolVersion != ProtocolVersion || h.ID != e.ID || h.Kind != e.Kind || !validHex(h.BinaryHash, 64) {
 		return nil, refusal("identity", "holder hello does not match endpoint")
@@ -93,11 +111,11 @@ func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (*Client, erro
 	}
 	b, _ := encodeFrame(request{Op: "auth", RequestID: 1, Authorization: "Bearer " + e.Token, ProtocolVersion: ProtocolVersion})
 	if err = writeFull(conn, b); err != nil {
-		return nil, err
+		return nil, dialHandshakeError(ctx, err)
 	}
 	var auth reply
 	if err = readFrame(r, &auth); err != nil {
-		return nil, err
+		return nil, dialHandshakeError(ctx, err)
 	}
 	if auth.RequestID != 1 || !auth.OK {
 		if auth.Error != nil {
