@@ -74,11 +74,13 @@ SEED_PACKAGES = ("agents-plugin-wsflow",)
 DAEMON_PACKAGE = REPO / "agents-plugin-wsflow"
 
 # One lifecycle budget for starter-gate acquisition, daemon-start and REST
-# confirmation. Builds and seeding stay outside this deadline and the gate.
-START_TIMEOUT_SECONDS = 975.0
+# confirmation: Go's 1305s default observer budget plus a 30s cushion.
+# Builds and seeding stay outside this deadline and the gate.
+START_TIMEOUT_SECONDS = 1335.0
 # Minimum timeout for daemon-start --replace so lock-gate contention cannot
-# starve daemon-start below its own DefaultStartWait + 2 * (SuccessorLockWait + effectiveStartWait) (945s) budget, plus diagnostics.
-MIN_DAEMON_START_TIMEOUT_SECONDS = 960.0
+# starve its DefaultStartWait + 2 * (SuccessorLockWait + CutoverPhaseWait +
+# effectiveStartWait) budget (1305s), plus a 15s diagnostics cushion.
+MIN_DAEMON_START_TIMEOUT_SECONDS = 1320.0
 # Brief settle window to re-check /health after a daemon-start timeout/failure
 # before concluding the replacement failed and running rollback.
 RECOVERY_SETTLE_SECONDS = 5.0

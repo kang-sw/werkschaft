@@ -213,7 +213,7 @@ class LauncherProxyCliTest(LauncherProxyBase):
                     self.assertGreater(timeout, 0.5, "confirmation needs its own fresh budget")
                     return {"port": 2}, {"version": "0.48.16"}
                 def run(argv, **kwargs):
-                    self.assertEqual(kwargs["timeout"], 735.0)
+                    self.assertEqual(kwargs["timeout"], 1095.0)
                     if fails:
                         now[0] += kwargs["timeout"]
                         raise self.launcher.subprocess.TimeoutExpired(argv, kwargs["timeout"])
@@ -238,6 +238,8 @@ class LauncherProxyCliTest(LauncherProxyBase):
         extra = re.search(r"DefaultStartWait = SuccessorLockWait \+ (\d+)\*time\.Second", ensure_src)
         self.assertIsNotNone(lock, "SuccessorLockWait not found in daemon.go")
         self.assertIsNotNone(extra, "DefaultStartWait not found in ensure.go")
+        self.assertRegex(ensure_src, r"const CutoverPhaseWait = SuccessorLockWait\b")
+        self.assertEqual(self.launcher.DAEMON_CUTOVER_PHASE_WAIT, self.launcher.DAEMON_SUCCESSOR_LOCK_WAIT)
         self.assertEqual(self.launcher.DAEMON_SUCCESSOR_LOCK_WAIT, float(lock.group(1)))
         self.assertEqual(self.launcher.DAEMON_DEFAULT_START_WAIT, float(int(lock.group(1)) + int(extra.group(1))))
 
