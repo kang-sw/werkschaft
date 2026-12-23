@@ -5,11 +5,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { readAssetSource } = require("./asset-source.cjs");
 
 const assetsDir = path.join(__dirname, "..", "assets");
 const dashSrc = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");
 const convSrc = fs.readFileSync(path.join(assetsDir, "dashboard-conversation.js"), "utf8");
-const auditSrc = fs.readFileSync(path.join(assetsDir, "dashboard-audit-plan.js"), "utf8") + fs.readFileSync(path.join(assetsDir, "dashboard-audit-rows.js"), "utf8");
+const auditSrc = fs.readFileSync(path.join(assetsDir, "dashboard-audit-plan.js"), "utf8") + readAssetSource("wsdashboard", "dashboard-audit-rows.js");
 const relaySrc = fs.readFileSync(path.join(assetsDir, "dashboard-companion-relay.js"), "utf8");
 const tmplSrc = fs.readFileSync(path.join(assetsDir, "dashboard.tmpl"), "utf8");
 const convCss = ['dashboard-conversation.css', 'dashboard-composer.css', 'dashboard-composer-input.css', 'dashboard-conv-trace.css', 'dashboard-conv-turns.css'].map(f => fs.readFileSync(path.join(assetsDir, f), "utf8")).join("");

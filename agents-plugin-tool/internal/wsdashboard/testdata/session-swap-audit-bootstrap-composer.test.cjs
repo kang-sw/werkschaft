@@ -5,7 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { heldFilesSource } = require('./composer-files-harness.cjs');
 const { makeFakeDOM } = require('./audit-rows-fake-dom.cjs');
-const source = name => fs.readFileSync(path.join(__dirname, '../assets', name + '.js'), 'utf8');
+const { readAssetSource } = require('./asset-source.cjs');
+const source = name => readAssetSource('wsdashboard', name + '.js');
 const extractFn = (src, name) => {
   const at = src.indexOf('  function ' + name + '(');
   assert.ok(at >= 0, 'function ' + name + ' missing');

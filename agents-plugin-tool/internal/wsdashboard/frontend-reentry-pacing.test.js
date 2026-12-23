@@ -7,9 +7,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const { makeFakeDOM } = require('./testdata/audit-rows-fake-dom.cjs');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const planSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit-plan.js', 'utf8');
-const rowsSrc = planSrc + fs.readFileSync(__dirname + '/assets/dashboard-audit-rows.js', 'utf8');
+const rowsSrc = planSrc + readAssetSource('wsdashboard', 'dashboard-audit-rows.js');
 const auditPage = (page) => ({ ok: true, status: 200, async json() { return page; } });
 const tick = () => new Promise(setImmediate);
 
