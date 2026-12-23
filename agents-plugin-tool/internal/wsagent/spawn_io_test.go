@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -125,5 +126,52 @@ func TestSpawnLeadLineageReadsNoInbox(t *testing.T) {
 	}
 	if _, err := r.Lineage("missing"); err == nil {
 		t.Fatal("Lineage of an unknown conversation succeeded")
+	}
+}
+
+// Concurrent metadata-first collection/selection snapshots race only on
+// locked child fields: a writer flipping protection under c.mu while
+// readers collect under r.mu then c.mu must stay race-free and settle on
+// the protected selection once joined.
+func TestSeedSpawnRowsConcurrentNodeSnapshots(t *testing.T) {
+	r, _ := seedTestTree(t, Options{})
+	flipper := addSeedChild(r, "flipper", "parent", "a")
+	addSeedChild(r, "steady", "parent", "b")
+	root := ParentRef{Kind: ParentConversation, ReplyID: "parent"}
+
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				selectSpawnNodes(r.collectSpawnNodes(root), nil)
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 100 {
+			flipper.mu.Lock()
+			flipper.turn = i%2 == 0
+			flipper.mu.Unlock()
+		}
+	}()
+	wg.Wait()
+
+	flipper.mu.Lock()
+	flipper.turn = true
+	flipper.mu.Unlock()
+	nodes := r.collectSpawnNodes(root)
+	keep, protected, _ := selectSpawnNodes(nodes, nil)
+	found := false
+	for i := range nodes {
+		if nodes[i].id == "flipper" {
+			found = keep[i] && protected[i]
+		}
+	}
+	if !found {
+		t.Fatal("running flipper not selected as protected after concurrent snapshots")
 	}
 }
