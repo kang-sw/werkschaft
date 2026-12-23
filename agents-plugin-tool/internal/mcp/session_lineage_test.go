@@ -639,8 +639,8 @@ func TestLineageChildrenSidecar(t *testing.T) {
 		board := "legacy-side-board"
 		child := "legacy-side-child"
 		mtime := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
-		writeSplitFixtureFile(t, d, board, "key.json", []byte(`{"schema_version":2,"root":"`+root+`","scope":"lead"}`), mtime)
-		writeSplitFixtureFile(t, d, child, "key.json", []byte(`{"schema_version":2,"root":"`+root+`","scope":"lead","parent":"`+board+`"}`), mtime)
+		writeSplitFixtureFile(t, d, board, "key.json", []byte(mustMarshalJSON(t, sessionKeyRecord{SchemaVersion: 2, Root: root, Scope: string(roleLead)})), mtime)
+		writeSplitFixtureFile(t, d, child, "key.json", []byte(mustMarshalJSON(t, sessionKeyRecord{SchemaVersion: 2, Root: root, Scope: string(roleLead), Parent: board})), mtime)
 		writeSplitFixtureFile(t, d, child, boardSidecarMarkerName, []byte(`{"child_key":"`+child+`","board_key":"`+board+`"}`), mtime)
 		records := boundLineageRecords(t, cacheRoot)
 		store := newSessionStore()

@@ -165,7 +165,7 @@ r.msg("gone", {});
 r.onclose({});
 check("gone does not banner immediately", log, ["lost"]);
 advance(3000);
-await Promise.resolve();
+await new Promise(setImmediate);
 advance(10000);
 check("confirmed gone is final", [log, indicator.off, r.closed, sockets.length], [["lost", "banner:js.banner.gone"], true, true, 2]);
 mode = "index";

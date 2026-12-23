@@ -417,7 +417,7 @@ func TestSessionDBSidecarImportPrecedenceAndMalformed(t *testing.T) {
 		cacheRoot, d := lineageCacheHome(t)
 		root := t.TempDir()
 		key := "imp-unreadable-00"
-		writeSplitFixtureFile(t, d, key, "key.json", []byte(`{"schema_version":2,"root":"`+root+`","scope":"lead"}`), time.Time{})
+		writeSplitFixtureFile(t, d, key, "key.json", []byte(mustMarshalJSON(t, sessionKeyRecord{SchemaVersion: 2, Root: root, Scope: string(roleLead)})), time.Time{})
 		if err := os.MkdirAll(filepath.Join(d.keyDir(key), boardSidecarMarkerName), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -505,8 +505,9 @@ func TestSessionDBSidecarUpgradePreColumnV1(t *testing.T) {
 			t.Fatal(err)
 		}
 		// One key before the cursor (no replay) and one after it (imported).
-		writeSplitFixtureFile(t, d, "legacy-0000", "key.json", []byte(`{"schema_version":2,"root":"`+root+`","scope":"lead"}`), at)
-		writeSplitFixtureFile(t, d, "legacy-1000", "key.json", []byte(`{"schema_version":2,"root":"`+root+`","scope":"lead"}`), at)
+		identity := []byte(mustMarshalJSON(t, sessionKeyRecord{SchemaVersion: 2, Root: root, Scope: string(roleLead)}))
+		writeSplitFixtureFile(t, d, "legacy-0000", "key.json", identity, at)
+		writeSplitFixtureFile(t, d, "legacy-1000", "key.json", identity, at)
 
 		db := openTestSessionDB(t, d, false)
 		if cols := sessionDBTableColumns(t, db.db, "sessions"); len(cols) != 15 || cols[len(cols)-1] != "board_sidecar" {
@@ -578,7 +579,7 @@ func TestSessionDBSidecarUpgradePreColumnV1(t *testing.T) {
 		if err := rawDB.Close(); err != nil {
 			t.Fatal(err)
 		}
-		writeSingleLegacyFixtureFile(t, d, "late-upgrade-00", []byte(`{"schema_version":1,"root":"`+root+`","scope":"lead"}`), at)
+		writeSingleLegacyFixtureFile(t, d, "late-upgrade-00", []byte(mustMarshalJSON(t, sessionKeyRecord{SchemaVersion: 1, Root: root, Scope: string(roleLead)})), at)
 		beforeIO := wsstate.FileIOCounters()
 		for i := 0; i < 2; i++ {
 			db := openTestSessionDB(t, d, i == 1)

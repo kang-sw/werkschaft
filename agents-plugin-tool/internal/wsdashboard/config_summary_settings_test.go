@@ -37,7 +37,7 @@ func TestCompactionSummarySettingsTranslationsAndRoleTitle(t *testing.T) {
 	}
 	// Export the existing private card renderer in the fixture, retaining its
 	// production DOM and translation logic verbatim.
-	src := strings.Replace(mustAsset(t, "dashboard-settings-tiers-graph.js"), "window.WsTierGraph = {", "window.WsTierGraph = { nodeCard: nodeCard,", 1)
+	src := mustAsset(t, "dashboard-settings-tiers-model.js") + "\n" + strings.Replace(mustAsset(t, "dashboard-settings-tiers-graph.js"), "window.WsTierGraph = {", "window.WsTierGraph = { nodeCard: nodeCard,", 1)
 	runNode(t, "localized summary role title", fmt.Sprintf(`
 const assert = require('node:assert/strict'), vm = require('node:vm');
 const tables = %s;
@@ -46,8 +46,8 @@ class Element {
  setAttribute(k,v){this.attrs[k]=v;}
  append(...items){this.children.push(...items);}
 }
-const window={WsTierModel:{sh:s=>s}};
-vm.runInNewContext(%q,{window,document:{createElement:()=>new Element()}});
+const window={};
+vm.runInNewContext(%q,{window,document:{createElement:()=>new Element(),createElementNS:()=>new Element()}});
 for(const [lang,table] of Object.entries(tables)){
  window.wsT=k=>table[k]||k;
  for(const [name,key] of [['compaction-summary','compaction_summary'],['worker-supervisor-alert','worker_supervisor_alert']]){
