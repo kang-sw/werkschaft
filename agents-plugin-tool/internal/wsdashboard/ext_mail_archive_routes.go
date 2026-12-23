@@ -28,6 +28,7 @@ func (d *Daemon) registerExtMailArchiveRoutes(mux *http.ServeMux) {
 	d.extMailArchiveRoute(mux, "/api/ext/chat/mail/archive/stats", map[string]http.HandlerFunc{"GET": d.handleExtMailArchiveStats})
 	d.extMailArchiveRoute(mux, "/api/ext/chat/mail/archive/trim", map[string]http.HandlerFunc{"POST": d.handleExtMailArchiveTrim})
 	d.extMailArchiveRoute(mux, "/api/ext/chat/mail/archive/blobs/{sha256}", map[string]http.HandlerFunc{"GET": d.handleExtMailArchiveBlob, "HEAD": d.handleExtMailArchiveBlob})
+	d.extMailArchiveRoute(mux, "/api/ext/chat/mail/archive/remote-images/{image_id}", map[string]http.HandlerFunc{"GET": d.handleExtMailArchiveRemoteImage})
 	d.extMailArchiveRoute(mux, "/api/ext/chat/mail/archive/backfill", map[string]http.HandlerFunc{"GET": d.handleExtMailArchiveBackfillStatus})
 	for _, action := range []string{"start", "pause", "resume"} {
 		d.extMailArchiveRoute(mux, "/api/ext/chat/mail/archive/backfill/"+action, map[string]http.HandlerFunc{"POST": d.handleExtMailArchiveBackfillAction(action)})
@@ -175,7 +176,9 @@ func (d *Daemon) handleExtMailArchiveBlob(w http.ResponseWriter, r *http.Request
 	defer rc.Close()
 
 	download := q.Get("download") == "1"
-	contentType := safeInlineBlobImageMIME(meta.MIME)
+	// Mail-scoped inline allowlist (adds image/avif for CID images); the
+	// shared safeInlineBlobImageMIME used by chat blobs is unchanged.
+	contentType := safeMailInlineBlobImageMIME(meta.MIME)
 	if contentType == "" || download {
 		contentType = "application/octet-stream"
 		w.Header().Set("Content-Disposition", "attachment")
