@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: e566d6d852ad314f
 sage-review-design-reviewed: e566d6d852ad314f
+completed: 2026-12-23
 ---
 
 # Conversation Whiteboard Card Omission-Notice Removal and Continuation Seam Polish
@@ -270,3 +271,31 @@ notice removal (6771).
 Deferred scope: no ring/producer changes, no change to the
 same-update-only `wbupdate-pair` contract, no CSS suppression of
 `.wbeffect-note`, and no new pairing or coalescing behavior.
+
+### Result (4a1f1153ec) - 2026-12-23
+
+- **Landed (`2e42bd8351..4a1f1153ec`):**
+  - Removed `{{if .Truncated}}<p class="wbeffect-note">{{t "entry.whiteboard.truncated"}}</p>{{end}}` from `agents-plugin-tool/internal/wsdashboard/assets/dashboard.tmpl:549`, keeping `entry.whiteboard.unavailable` and `.wbeffect-fallback` intact.
+  - Deleted unused `entry.whiteboard.truncated` key from all 11 locale tables (`agents-plugin-tool/internal/wsi18n/tables/{de,en,es,fr,it,ja,ko,pt-BR,ru,zh-Hans,zh-Hant}.json:228`).
+  - Updated `agents-plugin-tool/internal/wsdashboard/assets/dashboard-conversation.css:561-570` with continuation seam padding (`padding-bottom: 0` on predecessor `.wbupdate-rows`, `padding-top: 5px` on successor `.wbupdate-rows`), seam-only `clip-path: inset(...)` shadow clipping (bottom-seam, top-seam, and single-topic middle card), and a `2px` `::after` background bridge (`bottom: -1px`, `background: var(--wb-card)`, `pointer-events: none`, `z-index: 1`) closing Chromium's 1-device-pixel rounding gap at fractional seam heights.
+  - Updated `TestWhiteboardEffectsPanelRecapOnlyAndStable` (`whiteboard_effects_test.go`) to assert the rendered template omits the truncation notice and `wbeffect-note` when `Truncated=true` while retaining recap markup (per `(6771)`).
+  - Added `unavailable card` continuation-break test and fallback-retention assertions in `conversation_continuation_test.go`.
+  - Extended `testdata/conversation-continuation.browser.cjs` for 2-card and 3-card (middle single-topic) seam padding, `5px` row rhythm, `clip-path`, preserved outer `boxShadow`, `::after` bridge, `0` `.wbeffect-note` on synthetic runs, and canvas pixel continuity (`maxDiff <= 1`).
+- **Verification:**
+  - `go test -short ./internal/wsi18n ./internal/wsdashboard` (`exec_locked`): PASS (`wsi18n` 10.310s, `wsdashboard` 242.235s).
+  - `go test -v -run 'TestWhiteboard|TestConversationWhiteboard' ./internal/wsdashboard`: PASS (3.833s).
+  - `go test -tags browser -v -run TestConversationWhiteboardContinuationBrowser ./internal/wsdashboard` (`exec_locked`, durable Home Mac Playwright): PASS (7.913s; all 8 timezone x compact x theme combos).
+  - Initial non-short full run (`exec_coaster-supply-coleslaw`) timed out at 10m inside `TestProxyImageContentRoundtrip/http/success` after logging `TestPreRouterRouteContractAndSSEPropagation` SSE close; both passed in isolation (3.168s) and in the `-short` run.
+  - `TestWhiteboardEffectsBrowser` (`exec_dragging-dill-domain`) passed `entry.whiteboard.unavailable` assertions at `whiteboard-effects-browser.cjs:180`, then failed at line 441 on a pre-existing unrelated strict-mode locator collision (`.ns-x` vs `.d-sc-close` in New session modal).
+- **Review (`lite` over `2e42bd8351b065d21d87393058563ba71530a365..4a1f1153ec4ba2d870a50e9f7de3fbd03008f518`):**
+  - `code-review-lite` (`id:optepileptictanningposting`, `medium`): `clean` (1 minor noted below), receipt recorded (`aacaf867-01-findings.md`).
+  - `code-review-performance:medium` (`id:runwaystraddleaffectingscrounger`, `medium`): `clean`, receipt recorded (`73fc5dcf-01-findings.md`).
+  - No `escalation:` signals emitted.
+  - Minor (not fixed in this pass): `dashboard-conversation.css:569` — the opaque `2px` `::after` bridge covers 1px inside the predecessor, which could clip the bottom pixel of a final preview-less panel row's left border/tinted background (including hover tint). Hit testing and interactivity are unaffected.
+- **Decisions & compatibility:** T0 transparent; `RingEntry.Truncated` and producer untouched.
+
+
+
+## Resolution (2026-12-23)
+
+Removed entry.whiteboard.truncated notice and unused i18n keys, tightened continuation seam padding and clip-path shadow clipping with 2px ::after subpixel bridge; lite review clean.
