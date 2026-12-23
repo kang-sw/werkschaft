@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const base = process.env.HUDCARD_BASE;
+const wakeURL = process.env.HUDCARD_WAKE;
 const mockup = process.env.HUDCARD_MOCKUP;
 const shots = process.env.HUDCARD_SHOTS;
 
@@ -261,6 +262,90 @@ async function composite(browser, key, files) {
       assert.equal(wrapped.inside, true, `${theme}: wrapped wakeup stays inside 410px card`);
       assert.equal(wrapped.wrapped, true, `${theme}: crowded row wraps wakeup cleanly onto second line`);
       assert.deepEqual(wrapped.fails, [], `${theme}: wrapped WCAG AA contrast`);
+
+      // Pointer reachability for the exact-time hover tooltip, live relago ticker
+      // progression across a 60s boundary while hovering inside the card, and
+      // clean hide + reopen re-registration (driven through the real daemon snapshot).
+      if (theme === 'dark' && wakeURL) {
+        const res1 = await fetch(wakeURL);
+        assert.equal(res1.status, 204, 'daemon wake snapshot update');
+        await frame.locator('#agcompact .hud-node[data-id="c1"][data-state="idle"]').waitFor();
+        const liveCard = await hoverCard(tab, frame, 'c1', 'ticket worker');
+        const initialWake = await liveCard.locator('.v-wakeup').evaluate(el => ({
+          text: el.textContent,
+          title: el.title,
+          tmTitle: el.querySelector('time')?.title || '',
+        }));
+        assert.equal(initialWake.text, '방금 전 착수', 'initial <60s wakeup caption');
+        assert(initialWake.title.length > 0 && initialWake.title === initialWake.tmTitle, 'initial exact local tooltip');
+
+        // Move the real pointer from the badge across the gap onto the wakeup
+        // caption inside #hud-tooltip: pointer-events and hover-bridge lifetime
+        // must keep the card open and make the caption hit-testable.
+        await liveCard.locator('.v-wakeup time').hover();
+        const hitBefore = await frame.evaluate(() => {
+          const tt = document.getElementById('hud-tooltip');
+          const tm = tt && !tt.hidden ? tt.querySelector('.v-wakeup time') : null;
+          if (!tm) return null;
+          const r = tm.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return {
+            hidden: tt.hidden,
+            pointerEvents: getComputedStyle(tt).pointerEvents,
+            hitMatches: !!(hit && (hit === tm || tm.contains(hit) || hit.closest('.v-wakeup'))),
+            title: tm.title,
+          };
+        });
+        assert(hitBefore && !hitBefore.hidden, 'card stays visible when pointer moves onto wakeup caption');
+        assert.equal(hitBefore.pointerEvents, 'auto', 'agent hover card enables pointer hit-testing');
+        assert.equal(hitBefore.hitMatches, true, 'wakeup time receives pointer hit-testing for native tooltip');
+        assert.equal(hitBefore.title, initialWake.title, 'hit-tested time exposes exact local timestamp');
+
+        // Keep hovering inside the card across the 60s boundary (well past the
+        // 160ms hide-grace timer): dashboard-ticks.js must update the relative
+        // text in place while preserving the exact-time tooltip.
+        await frame.waitForFunction(() => {
+          const tt = document.getElementById('hud-tooltip');
+          const wake = tt && !tt.hidden ? tt.querySelector('.v-wakeup') : null;
+          return !!(wake && wake.textContent === '1분 전 착수');
+        });
+        const hitAfter = await frame.evaluate(() => {
+          const tt = document.getElementById('hud-tooltip');
+          const tm = tt && !tt.hidden ? tt.querySelector('.v-wakeup time') : null;
+          if (!tm) return null;
+          const r = tm.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return {
+            hitMatches: !!(hit && (hit === tm || tm.contains(hit) || hit.closest('.v-wakeup'))),
+            title: tm.title,
+          };
+        });
+        assert(hitAfter && hitAfter.hitMatches, 'wakeup caption stays open and hit-testable after live tick');
+        assert.equal(hitAfter.title, initialWake.title, 'exact local timestamp stays unchanged across live tick');
+
+        // Leaving the card closes it after the hover-bridge grace window.
+        await tab.mouse.move(2, 400);
+        await frame.locator('#hud-tooltip').waitFor({ state: 'hidden' });
+
+        // Reopening after hide (wsUntrackTimes) must re-register the live ticker.
+        const res2 = await fetch(wakeURL);
+        assert.equal(res2.status, 204, 'second daemon wake snapshot update');
+        await frame.waitForFunction(() => {
+          const raw = document.querySelector('#r-tree .ag-hud-data')?.textContent || '{}';
+          const roots = JSON.parse(raw).roots || [];
+          const c1 = roots.find(r => r.id === 'c1');
+          return !!(c1 && Date.now() - Number(c1.lastTurnStartedAtMs) < 59_500);
+        });
+        const reopenCard = await hoverCard(tab, frame, 'c1', 'ticket worker');
+        assert.equal(await reopenCard.locator('.v-wakeup').textContent(), '방금 전 착수', 'reopened card renders fresh <60s caption');
+        await frame.waitForFunction(() => {
+          const tt = document.getElementById('hud-tooltip');
+          const wake = tt && !tt.hidden ? tt.querySelector('.v-wakeup') : null;
+          return !!(wake && wake.textContent === '1분 전 착수');
+        });
+        await tab.mouse.move(2, 400);
+        await frame.locator('#hud-tooltip').waitFor({ state: 'hidden' });
+      }
 
       // The mockup's scenarios through the HUD carrier.
       for (const [i, s] of SCENARIOS.entries()) {

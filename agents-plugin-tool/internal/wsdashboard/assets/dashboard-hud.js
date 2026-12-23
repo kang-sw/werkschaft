@@ -10,7 +10,8 @@
     failed: "js.hud.state.failed"
   };
   var HUD_ANIMATION_STATE_KEY = { thinking: "ws-ring-chase", tool: "ws-ring-chase" };
-  var hudRegistry = {}, hudEdges = [], hudHoveredId = "", hudFoldedHovered = false, hudFoldedBtn = null, hudFoldedCount = 0, hudLead = "", hudBound = false, hudRO = null, hudRaf = 0, hudDrawn = "", hudRedraw = true;
+  var HUD_HIDE_DELAY_MS = 160;
+  var hudRegistry = {}, hudEdges = [], hudHoveredId = "", hudFoldedHovered = false, hudFoldedBtn = null, hudFoldedCount = 0, hudLead = "", hudBound = false, hudRO = null, hudRaf = 0, hudHideTimer = 0, hudDrawn = "", hudRedraw = true;
   // Background exec badges: hudXk holds the >= 1m exec groups fed by the bg exec
   // monitor's list reads (bgXkPull) and re-projects the tree when they change;
   // hudXkRoots gates those reads on the HUD showing agents.
@@ -305,13 +306,24 @@
     hudRedraw = true;
     hudScheduleConnectors();
   }
+  function hudCancelHide() {
+    if (hudHideTimer) { clearTimeout(hudHideTimer); hudHideTimer = 0; }
+  }
+  function hudScheduleHideTooltip() {
+    hudCancelHide();
+    if (typeof setTimeout === "function") {
+      hudHideTimer = setTimeout(function () { hudHideTimer = 0; hudHideTooltip(); }, HUD_HIDE_DELAY_MS);
+    } else {
+      hudHideTooltip();
+    }
+  }
   function hudScheduleConnectors() {
     if (hudRaf || typeof requestAnimationFrame !== "function") return;
     hudRaf = requestAnimationFrame(function () {
       hudRaf = 0;
       hudDrawConnectors($("agcompact"));
-      if (hudHoveredId) hudShowTooltip(hudHoveredId);
-      else if (hudFoldedHovered) hudShowFoldedTooltip();
+      if (hudHoveredId) hudShowTooltip(hudHoveredId, true);
+      else if (hudFoldedHovered) hudShowFoldedTooltip(true);
     });
   }
   function hudPositionTooltip(tt, btn, wide) {
@@ -337,6 +349,7 @@
     tt.style.top = Math.round(top) + "px";
   }
   function hudHideTooltip() {
+    hudCancelHide();
     hudHoveredId = "";
     hudFoldedHovered = false;
     Object.keys(hudRegistry).forEach(function (k) {
@@ -349,7 +362,8 @@
       tt.hidden = true;
     }
   }
-  function hudShowFoldedTooltip() {
+  function hudShowFoldedTooltip(refresh) {
+    if (!refresh) hudCancelHide();
     var tt = $("hud-tooltip");
     if (!tt || !hudFoldedBtn || hudFoldedCount <= 0) { hudHideTooltip(); return; }
     hudHoveredId = "";
@@ -371,7 +385,8 @@
     tt.hidden = false;
     hudPositionTooltip(tt, hudFoldedBtn, false);
   }
-  function hudShowTooltip(id) {
+  function hudShowTooltip(id, refresh) {
+    if (!refresh) hudCancelHide();
     var tt = $("hud-tooltip"), entry = hudRegistry[id];
     if (!tt || !entry) { hudHideTooltip(); return; }
     hudHoveredId = id;
@@ -591,7 +606,15 @@
         var folded = e.target && e.target.closest && e.target.closest(".hud-folded");
         if (folded && (!e.relatedTarget || !folded.contains(e.relatedTarget))) { hudHideTooltip(); return; }
         var btn = e.target && e.target.closest && e.target.closest(".hud-node");
-        if (btn && (!e.relatedTarget || !btn.contains(e.relatedTarget))) hudHideTooltip();
+        if (btn && (!e.relatedTarget || !btn.contains(e.relatedTarget))) {
+          var tt = $("hud-tooltip");
+          if (tt && !tt.hidden && tt.getAttribute("data-card") === "agent") {
+            if (e.relatedTarget && tt.contains(e.relatedTarget)) { hudCancelHide(); return; }
+            hudScheduleHideTooltip();
+            return;
+          }
+          hudHideTooltip();
+        }
       });
       rootsEl.addEventListener("focusin", function (e) {
         var folded = e.target && e.target.closest && e.target.closest(".hud-folded");
@@ -600,7 +623,8 @@
         if (btn) hudShowTooltip(btn.getAttribute("data-id"));
       });
       rootsEl.addEventListener("focusout", function (e) {
-        if (!e.relatedTarget || !rootsEl.contains(e.relatedTarget)) hudHideTooltip();
+        var tt = $("hud-tooltip");
+        if (!e.relatedTarget || (!rootsEl.contains(e.relatedTarget) && !(tt && tt.contains(e.relatedTarget)))) hudHideTooltip();
       });
       rootsEl.addEventListener("click", function (e) {
         var folded = e.target && e.target.closest && e.target.closest(".hud-folded");
@@ -638,6 +662,18 @@
           return;
         }
         hudFocusNode(id, agpop, agOpenFn);
+      });
+    }
+    var ttEl = $("hud-tooltip");
+    if (ttEl && ttEl.addEventListener) {
+      ttEl.addEventListener("mouseenter", function () {
+        if (ttEl.getAttribute("data-card") === "agent" && !ttEl.hidden) hudCancelHide();
+      });
+      ttEl.addEventListener("mouseleave", function (e) {
+        if (ttEl.getAttribute("data-card") !== "agent") return;
+        var active = hudHoveredId && hudRegistry[hudHoveredId] ? hudRegistry[hudHoveredId].el : null;
+        if (active && e.relatedTarget && active.contains(e.relatedTarget)) { hudCancelHide(); return; }
+        hudScheduleHideTooltip();
       });
     }
     if (agpop) agpop.addEventListener("click", function (e) {
@@ -689,10 +725,10 @@
     hudObservationEnded(agidle, null, hud.observationEnded);
     hudBindEvents(agcompact, agpop, agOpenFn);
     if (hudHoveredId) {
-      if (hudRegistry[hudHoveredId] && agpop && agpop.hidden) hudShowTooltip(hudHoveredId);
+      if (hudRegistry[hudHoveredId] && agpop && agpop.hidden) hudShowTooltip(hudHoveredId, true);
       else hudHideTooltip();
     } else if (hudFoldedHovered) {
-      if (hudFoldedBtn && hudFoldedCount > 0 && agpop && agpop.hidden) hudShowFoldedTooltip();
+      if (hudFoldedBtn && hudFoldedCount > 0 && agpop && agpop.hidden) hudShowFoldedTooltip(true);
       else hudHideTooltip();
     }
     hudScheduleConnectors();

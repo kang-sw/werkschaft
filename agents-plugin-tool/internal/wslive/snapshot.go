@@ -428,7 +428,7 @@ type Agent struct {
 	// writing it but no reader depends on it alone.
 	EndUnknown bool `json:"endUnknown,omitempty"`
 	// ActiveMs excludes the open segment. Hosted rows carry its start
-	// independently of TurnStartedAt. Hosted events overwrite all three
+	// independently of TurnStartedAt. Hosted events overwrite all four
 	// millisecond timing fields, including zero.
 	ActivityStartedAt int64 `json:"activity_started_at,omitempty"`
 	ActiveMs          int64 `json:"activeMs,omitempty"`

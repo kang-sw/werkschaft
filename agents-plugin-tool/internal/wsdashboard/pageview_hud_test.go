@@ -762,12 +762,12 @@ func TestHUDProjectionLastTurnStartedAt(t *testing.T) {
 	collect(v.Tree.HUD.Roots)
 
 	want := map[string]int64{
-		"pi:run":                   ms - 10_000,
-		"pi:fail":                  ms - 120_000,
-		"pi:hold":                  ms - 45_000,
-		"pi:idle-deep":             ms - 180_000,
-		"pi:legacy-run":            ms - 25_000,
-		"pi:legacy-fail":           0,
+		"pi:run":                          ms - 10_000,
+		"pi:fail":                         ms - 120_000,
+		"pi:hold":                         ms - 45_000,
+		"pi:idle-deep":                    ms - 180_000,
+		"pi:legacy-run":                   ms - 25_000,
+		"pi:legacy-fail":                  0,
 		wslive.NativeAgyPrefix + "call_1": 0,
 	}
 	for id, wantMs := range want {

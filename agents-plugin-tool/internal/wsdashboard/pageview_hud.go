@@ -304,13 +304,13 @@ func projectHUDNodes(set HarnessTraitSet, nodes []*hudRawNode, depth int, parent
 			ActiveSince:         an.ActiveSince(),
 			TurnStartedAtMs:     max(a.TurnStartedAt, 0),
 			LastTurnStartedAtMs: lastTurnStartedAtMs,
-			Chain:           slices.Clone(chain),
-			Task:            hudNodeTask(a),
-			OwnRow:          n.ownRow,
-			Done:            max(a.Done, 0),
-			Failed:          max(a.Failed, 0),
-			OutputTps:       float64(an.Rate()),
-			Dir:             hudRelDir(n.project, selfProject),
+			Chain:               slices.Clone(chain),
+			Task:                hudNodeTask(a),
+			OwnRow:              n.ownRow,
+			Done:                max(a.Done, 0),
+			Failed:              max(a.Failed, 0),
+			OutputTps:           float64(an.Rate()),
+			Dir:                 hudRelDir(n.project, selfProject),
 		}
 		if n.branch != "" && n.branch != selfBranch {
 			node.Branch = n.branch

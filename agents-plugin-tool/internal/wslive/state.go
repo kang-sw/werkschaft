@@ -114,7 +114,7 @@ type Event struct {
 	// daemon-internal runtime input, never accepted from the wire.
 	EndUnknown bool `json:"-"`
 	// ActiveMs excludes the open segment. Hosted rows carry its start
-	// independently of TurnStartedAt. Hosted events overwrite all three
+	// independently of TurnStartedAt. Hosted events overwrite all four
 	// millisecond timing fields, including zero.
 	ActivityStartedAt int64 `json:"activity_started_at,omitempty"`
 	ActiveMs          int64 `json:"activeMs,omitempty"`
@@ -242,19 +242,19 @@ type activityState struct {
 
 type agentState struct {
 	activityState
-	id, parentID, label, replyID, status       string
-	kind, harness                              string
-	tierBundle                                 string
-	tierBundleTier                             string
-	startedAt, endedAt, touched                int64
+	id, parentID, label, replyID, status                          string
+	kind, harness                                                 string
+	tierBundle                                                    string
+	tierBundleTier                                                string
+	startedAt, endedAt, touched                                   int64
 	activityStartedAt, activeMs, turnStartedAt, lastTurnStartedAt int64
-	model, effort                              string
-	contextTokens                              int64
-	contextWindow                              int64
-	contextCompaction                          *UsageCompaction
-	outputTps                                  float64
-	bgTasks                                    int
-	holding, holdingShell, alive               bool
+	model, effort                                                 string
+	contextTokens                                                 int64
+	contextWindow                                                 int64
+	contextCompaction                                             *UsageCompaction
+	outputTps                                                     float64
+	bgTasks                                                       int
+	holding, holdingShell, alive                                  bool
 	// compacting is whether a compaction is queued or running; compactions
 	// counts the completed ones and compactOrigin names the latest's origin.
 	compacting         bool

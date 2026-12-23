@@ -6,7 +6,9 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
@@ -306,6 +308,39 @@ func TestLastTurnStartedAtT0AuthoritativeRewriteAndReopen(t *testing.T) {
 		}
 		if reopened.ActiveMs != 1750 || reopened.LastTurnStartedAt != 1700000456000 {
 			t.Fatalf("SQLite reopened = %+v", reopened)
+		}
+	})
+
+	t.Run("handleACPDeadSession recovery preserves original LastTurnStartedAt", func(t *testing.T) {
+		t.Parallel()
+		restore := func(_, _, key string, cause RestoreCause, _ []AgentChild) (string, error) {
+			return "<ws-restore>key=" + key + "</ws-restore>", nil
+		}
+		r, b, id := newWSCompactTestRunner(t, t.TempDir(), BackendAgy, wsconfig.CompactionModeWS, restore)
+		c := r.conv(id)
+		wantWake := time.Now().Add(-3 * time.Minute).UnixMilli()
+		c.doT(t, func(failf func(string, ...any)) {
+			c.turn = true
+			if err := c.update(func(rec *Record) {
+				rec.TurnOpen = true
+				rec.TurnStartedAt = wantWake
+				rec.LastTurnStartedAt = wantWake
+			}); err != nil {
+				failf("seed boundary: %v", err)
+				return
+			}
+			if !c.handleACPDeadSession(&acpDeadSessionError{message: "Session not found", promptOpen: true}) {
+				failf("handleACPDeadSession returned false")
+				return
+			}
+		})
+		sends, _ := b.latest().sent()
+		if len(sends) != 1 {
+			t.Fatalf("ACP recovery continuation sends = %d, want 1", len(sends))
+		}
+		after := c.record()
+		if after.TurnStartedAt != wantWake || after.LastTurnStartedAt != wantWake {
+			t.Fatalf("ACP dead-session recovery overwrote wakeup boundary: got TurnStartedAt=%d LastTurnStartedAt=%d, want %d", after.TurnStartedAt, after.LastTurnStartedAt, wantWake)
 		}
 	})
 }
