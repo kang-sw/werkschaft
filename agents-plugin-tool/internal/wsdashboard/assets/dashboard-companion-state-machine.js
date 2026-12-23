@@ -790,6 +790,7 @@
       att.packFailed = true;
       att.packPermanentFailure = true;
       att.packReason = reason || "";
+      clearAutoWake(att);
     } else if (att.recoveryCount >= RECOVERY_DELAYS_MS.length || !autoAttemptAllowed(att)) {
       att.packFailed = true;
       att.packReason = reason || "";

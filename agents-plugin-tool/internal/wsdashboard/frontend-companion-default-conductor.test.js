@@ -2391,6 +2391,40 @@ test("clean reversible primary reclaim cancels a pending wake for free and a lat
   assert.equal(sm.diagnostics().attachment.recoveryWindowUsed, 4, "the fresh handoff is still free");
 });
 
+test("permanent primary fallback clears a pending wake without restarting or charging", async t => {
+  const f = await fixture(t, { manualTimers: true });
+  const sm = f.C.stateMachine;
+  const primary = f.hosts[0];
+  primary.emit({ fallback: true });
+  await f.settled();
+  assert.equal(f.hosts.length, 2, "reversible fallback beside the live primary");
+
+  const faultFallback = () => f.hosts.at(-1).diagnostic({ kind: "fallback", message: "transient", recoverable: true });
+  for (const delay of [1000, 4000, 15_000, 60_000]) {
+    faultFallback();
+    await f.settled();
+    await f.advance(delay);
+    await f.advance(300);
+  }
+  faultFallback();
+  await f.settled();
+  assert.equal(f.hosts.length, 6);
+  assert.equal(primary.disposed, false, "primary stayed live beside the lock");
+  assert.equal(sm.recoveryState(), "locked");
+  assert.equal(sm.diagnostics().attachment.autoWakePending, true);
+  assert.equal(sm.diagnostics().attachment.recoveryWindowUsed, 4);
+
+  primary.diagnostic({ kind: "fallback", message: "deterministic boom", recoverable: false });
+  await f.settled();
+  assert.equal(sm.diagnostics().attachment.autoWakePending, false, "permanent latch clears the pending wake immediately");
+  assert.equal(sm.diagnostics().attachment.recoveryWindowUsed, 4, "permanent latch spends no recovery charge");
+  assert.equal(f.timerCount(), 0, "permanent latch leaves no wake timer");
+
+  await f.advance(120_000);
+  assert.equal(f.hosts.length, 6, "cleared wake never restarts the fallback");
+  assert.equal(sm.diagnostics().attachment.recoveryWindowUsed, 4, "no later wake charge occurs");
+});
+
 test("cap sliding open during the gated replacement load is honored: retry arms instead of wake, and the capped handoff stays free", async t => {
   let releaseGate = null;
   let gatePromise = null;
