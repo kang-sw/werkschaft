@@ -41,7 +41,7 @@ func (s *Server) indexNow() time.Time {
 
 // openTicketIndex binds the index client for root; nil when root is not a git
 // checkout (which is index-absent by definition).
-func (s *Server) openTicketIndex(root string) *wsindex.Client {
+func (s *Server) openTicketIndex(ctx context.Context, root string) (*wsindex.Client, error) {
 	opts := s.indexOpts
 	if opts.Getenv == nil {
 		opts.Getenv = s.getenv
@@ -49,11 +49,11 @@ func (s *Server) openTicketIndex(root string) *wsindex.Client {
 	if opts.Runner == nil {
 		opts.Runner = wsindex.ExecRunner{Environ: s.environ}
 	}
-	cl, err := wsindex.Open(context.Background(), root, opts)
-	if err != nil {
-		return nil
+	cl, err := wsindex.Open(ctx, root, opts)
+	if err != nil && s.rootIsPlain(root) {
+		return nil, nil
 	}
-	return cl
+	return cl, err
 }
 
 // indexCaller is the caller's identity as seen from its checkout. CloneID is
@@ -120,6 +120,14 @@ func offlineWarning(op, stem string) string {
 	return fmt.Sprintf("ticket-index: origin is unreachable; the %s of %s is recorded in this clone's pending log, unverified against origin, and is re-checked when a later ticket tool reaches origin", op, stem)
 }
 
+// captureIndexCaller preserves post-mutation attribution independently of the
+// request's cancellation. Locked callers invoke it before releasing the lock.
+func (s *Server) captureIndexCaller(ctx context.Context, root string) indexCaller {
+	localCtx, cancel := wsindex.DetachedLocalContext(ctx)
+	defer cancel()
+	return resolveIndexCaller(localCtx, s.gitRunner(), root, "")
+}
+
 // ---- piggyback registration --------------------------------------------------
 
 // indexPiggyback submits one index write alongside a successful host
@@ -127,17 +135,20 @@ func offlineWarning(op, stem string) string {
 // output lines. It never fails the host operation: an index failure becomes
 // one line, and an index-absent project gets "" so the host output is
 // unchanged byte for byte.
-func (s *Server) indexPiggyback(root, op, stem string, override *wsindex.Override) string {
+func (s *Server) indexPiggyback(ctx context.Context, root, op, stem string, override *wsindex.Override, caller indexCaller) string {
 	stem = strings.TrimSpace(stem)
 	if stem == "" {
 		return ""
 	}
-	cl := s.openTicketIndex(root)
+	localCtx, cancelOpen := wsindex.DetachedLocalContext(ctx)
+	cl, err := s.openTicketIndex(localCtx, root)
+	cancelOpen()
+	if err != nil {
+		return fmt.Sprintf("ticket-index: the %s of %s was not recorded in the index: %v\n", op, stem, err)
+	}
 	if cl == nil {
 		return ""
 	}
-	ctx := context.Background()
-	caller := resolveIndexCaller(ctx, s.gitRunner(), root, "")
 	sub := &wsindex.Submission{
 		Entry:   wsindex.PendingEntry{Op: op, Stem: stem, Owner: caller.owner, Worktree: root, Override: override},
 		Applier: &wsindex.Applier{Now: s.indexNow()},
@@ -145,7 +156,13 @@ func (s *Server) indexPiggyback(root, op, stem string, override *wsindex.Overrid
 	sub.Prepare = func(ctx context.Context, online bool) error {
 		return cl.LoadContext(ctx, sub, online, false)
 	}
-	res, outcome, err := cl.Submit(ctx, sub)
+	timeout := s.indexPiggybackTimeout
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	remoteCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	res, outcome, err := cl.Submit(remoteCtx, sub)
 	var b strings.Builder
 	b.WriteString(joinIndexReports(res.Reports))
 	switch {
@@ -243,7 +260,7 @@ func (s *Server) handleIndexVerb(id json.RawMessage, args, meta map[string]any, 
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	cl := s.openTicketIndex(root)
+	cl, _ := s.openTicketIndex(context.Background(), root)
 	if cl == nil {
 		if s.rootIsPlain(root) {
 			return indexVerbResponse(id, args, indexVerbResult{Status: indexAbsentText, Reports: []string{plainNoIndexReport(tool)}})
@@ -347,7 +364,7 @@ func (s *Server) handleTicketsIndexInit(id json.RawMessage, args, meta map[strin
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	cl := s.openTicketIndex(root)
+	cl, _ := s.openTicketIndex(context.Background(), root)
 	if cl == nil {
 		return toolTextResponse(id, "", fmt.Errorf("tickets.index_init: %s is not a git checkout", root))
 	}

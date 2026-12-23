@@ -33,7 +33,7 @@ type ownershipView struct {
 // the remote (git.status); otherwise the read path's TTL and short fetch
 // timeout apply (tickets.query, move/close guards).
 func (s *Server) loadOwnershipView(root string, cachedOnly bool) *ownershipView {
-	cl := s.openTicketIndex(root)
+	cl, _ := s.openTicketIndex(context.Background(), root)
 	if cl == nil {
 		return nil
 	}
