@@ -85,18 +85,10 @@ type scriptPart struct {
 	file      string
 	content   string
 	generated bool
-	// wb marks fragments that originated in the whiteboard form or viewer
-	// part sets. It travels with the part through frame assembly so the
-	// captured span can qualify the file for inspection-bundle consumers
-	// without relying on frame group positions.
-	wb bool
+	wb        bool // whiteboard form/viewer origin, set where parts are built (pages.go)
 }
 
-// framePartSpan is one ordered fragment of the retained frame script body:
-// file is the source-map alias for the fragment (empty for wrappers and
-// separators), start/end are Go byte offsets into the retained frame body
-// (not UTF-16 source-map character offsets), generated mirrors
-// scriptPart.generated, and wb mirrors scriptPart.wb.
+// framePartSpan is a Go byte range over the frame body (not UTF-16 offsets).
 type framePartSpan struct {
 	file      string
 	start     int
@@ -105,8 +97,7 @@ type framePartSpan struct {
 	wb        bool
 }
 
-// captureFrameSpans records Go byte ranges over the concatenation of parts
-// in order. It copies no body bytes.
+// captureFrameSpans records byte ranges over parts in order; it copies no bytes.
 func captureFrameSpans(parts []scriptPart) []framePartSpan {
 	spans := make([]framePartSpan, len(parts))
 	off := 0
@@ -117,30 +108,15 @@ func captureFrameSpans(parts []scriptPart) []framePartSpan {
 	return spans
 }
 
-// frameInspectionParts rehydrates the ordered frame fragments from the
-// captured spans over the retained frame body. Slicing the retained string
-// shares its bytes; no body copy and no source re-read is performed.
+// frameInspectionParts slices the retained frame body by the immutable spans.
 func (a *dashboardAssets) frameInspectionParts() []scriptPart {
-	if a == nil || len(a.frameSpans) == 0 {
+	if len(a.frameSpans) == 0 {
 		return nil
 	}
 	body := a.files[a.data.FrameScriptFile].body
 	parts := make([]scriptPart, len(a.frameSpans))
 	for i, span := range a.frameSpans {
-		start, end := span.start, span.end
-		if start < 0 {
-			start = 0
-		}
-		if start > len(body) {
-			start = len(body)
-		}
-		if end < start {
-			end = start
-		}
-		if end > len(body) {
-			end = len(body)
-		}
-		parts[i] = scriptPart{file: span.file, content: body[start:end], generated: span.generated, wb: span.wb}
+		parts[i] = scriptPart{file: span.file, content: body[span.start:span.end], generated: span.generated, wb: span.wb}
 	}
 	return parts
 }

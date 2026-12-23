@@ -111,10 +111,7 @@ func tierRoutingI18nMergeScript(lang string, exact map[string]bool) string {
 // unlike sandboxed topic documents, the session frame has the host's cookie.
 // Shell, index and non-frame renderers continue to use the original fields.
 func (a *dashboardAssets) buildFrameFiles() {
-	// The frame build is one-shot: it captures inspection spans over the
-	// retained frame body and then drops every build-only parts slice, so a
-	// later call would have nothing to rebuild from. A repeat call keeps the
-	// already-built files, source-map bytes, and spans unchanged.
+	// One-shot: spans are captured and parts dropped below.
 	if a.frameSpans != nil {
 		return
 	}
@@ -147,9 +144,6 @@ func (a *dashboardAssets) buildFrameFiles() {
 		frameParts = append(frameParts, grp...)
 	}
 	frameBytes, frameRanges, _, _ := assembleScriptParts(frameParts)
-	// Capture compact inspection spans over the retained frame body before
-	// the parts slices are dropped at the end of this build. frameRanges
-	// above (UTF-16 source-map aliases) are untouched.
 	a.frameSpans = captureFrameSpans(frameParts)
 	d.FrameScriptFile = add(string(frameBytes), "js")
 	d.FrameTermFile = add(string(d.TerminalScript), "js")
@@ -205,10 +199,7 @@ func (a *dashboardAssets) buildFrameFiles() {
 		d.SettingsI18nFiles[lang.Code] = add(string(wsi18n.SubsetScriptKeys(lang.Code, "js.settings.", shared...)), "js")
 		d.TierRoutingI18nFiles[lang.Code] = add(tierRoutingI18nMergeScript(lang.Code, trExact), "js")
 	}
-	// Every build-only parts slice has been consumed (frame assembly above
-	// and the FrameWebFile source-map ranges). Drop them all so only the
-	// retained served bodies, source-map metadata, and compact frame spans
-	// stay resident.
+	// Parts are consumed; retain only served bodies and spans.
 	a.wbFormParts = nil
 	a.wbViewerParts = nil
 	a.trackerParts = nil
@@ -226,10 +217,7 @@ func frameWhiteboardBlock(a *dashboardAssets) []scriptPart {
 	katex, _ := json.Marshal(d.KaTeXFile)
 	parts := make([]scriptPart, 0, 7+len(a.wbFormParts))
 	parts = append(parts, scriptPart{content: "window.wbForm = function () {\n"})
-	for _, part := range a.wbFormParts {
-		part.wb = true
-		parts = append(parts, part)
-	}
+	parts = append(parts, a.wbFormParts...)
 	parts = append(parts,
 		scriptPart{content: "};\nwindow.wbMermaid = function () {\n"},
 		scriptPart{file: "mermaid-init.js", content: string(d.MermaidInit)},
@@ -242,16 +230,11 @@ func frameWhiteboardBlock(a *dashboardAssets) []scriptPart {
 
 func frameScriptGroups(a *dashboardAssets, wbBlock []scriptPart) [][]scriptPart {
 	d := &a.data
-	viewerParts := make([]scriptPart, len(a.wbViewerParts))
-	for i, part := range a.wbViewerParts {
-		part.wb = true
-		viewerParts[i] = part
-	}
 	return [][]scriptPart{
 		{{file: "confirm.js", content: string(d.ConfirmScript)}},
 		{{file: "answers.js", content: string(d.AnswersScript)}},
 		wbBlock,
-		viewerParts,
+		a.wbViewerParts,
 		{{file: "toast.js", content: string(d.ToastScript)}},
 		{{file: "hold-confirm.js", content: string(d.HoldConfirmScript)}},
 		a.trackerParts,

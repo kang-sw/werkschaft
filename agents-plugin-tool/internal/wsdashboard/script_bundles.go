@@ -104,13 +104,8 @@ func ScriptBundles() (map[string][]ScriptPart, error) {
 		return nil, err
 	}
 	// Source-map aliases used by serving code are intentionally unchanged.
-	// Rehydrate the ordered frame fragments from the compact spans over
-	// the retained frame body: the build-only parts slices are already
-	// dropped, and dashboardAssets is never copied here. Fragments that
-	// originated in the whiteboard form/viewer sets carry their wb flag in
-	// the span, so they are re-qualified below without group positions.
-	// Virtual compound assets expand through the same manifest bundles
-	// already assembled above.
+	// Rehydrate frame fragments from spans over the retained body (parts are
+	// dropped); wb spans are re-qualified below, virtual assets expand here.
 	frameSource := assets.frameInspectionParts()
 	var frame []ScriptPart
 	replacements := map[string][]ScriptPart{
