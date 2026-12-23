@@ -155,7 +155,8 @@ type Attachment struct {
 	BlobID      string `json:"blob_id,omitempty"`
 	// SHA256 is the archive storage identity for streamed/cached payloads.
 	// It is never an access credential on its own.
-	SHA256 string `json:"sha256,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
+	ContentID string `json:"content_id,omitempty"`
 	// ExternalLink marks an external large-file download link retained
 	// verbatim (never fetched by the daemon).
 	ExternalLink bool   `json:"external_link,omitempty"`

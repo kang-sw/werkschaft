@@ -41,6 +41,7 @@ type AttachmentRef struct {
 	MIME         string `json:"mime"`
 	SizeBytes    int64  `json:"size_bytes"`
 	SHA256       string `json:"sha256,omitempty"`
+	ContentID    string `json:"content_id,omitempty"`
 	ExtRef       string `json:"ext_ref,omitempty"`
 	URL          string `json:"url,omitempty"`
 	ExternalLink bool   `json:"external_link,omitempty"`
