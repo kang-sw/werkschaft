@@ -106,6 +106,22 @@ Concrete behavioral deliverables covering every Go trap class (A1–A5, B1–B5,
 
 **Verification boundary:** Go unit/integration tests covering dead-consumer Ack paradox, hung holder/child tree kill, CLI stdio `ws-mcp` survivor, dead-pending quiescence reclaim, single corrupt record / corrupt intent / corrupt floor / orphaned hosted_exec / legacy Python holder quarantine-aside (asserting files preserved in timestamped backup dir + audit log + clean boot), `0.56 -> 0.57` minor-crossing test, SQLite raw-row preservation plus effective-entry retirement/healthy-row retention and restart idempotence, coordinated hosted-exec DB/sidecar quarantine, crash injection before/after backup and atomic floor replacement proving both Ensure and StartDaemon never admit through a missing-floor gap, trusted floor reconstruction without lowering the historical fence, genuinely unknowable-floor admission refusal with actionable forward-version guidance, and T0 backward-compatibility check on starter JSON & floor/intent files.
 
+### Result (c54a1b646fb1) - 2026-12-23
+
+The Go starter separates graceful stop from proof of quiescence. After one confirmed minor crossing, it can stop verified same-user worker trees and proceed after the OS census proves zero survivors, without fabricating an original-consumer acknowledgement. The initiating starter and its ancestors are excluded. A stalled launcher-lock contender requires a stable identity and exact `daemon-start` argument across two observations. The helper rechecks the crossing before targeting that starter, then reacquires the original lock and checks again before the full stop. Windows access denial and ambiguous truncated macOS names cannot establish a clean census or authorize termination.
+
+Both Ensure and locked StartDaemon enforce the historical floor. A trusted witness or verified earlier quarantine record allows atomic repair. Unknown provenance blocks admission with recovery guidance. After the floor commits, the recovery path preserves damaged session data and dead remnants in timestamped batches with an audit log. It preserves raw SQLite rows before retiring affected entries transactionally (`internal/wsmeta/holder_quarantine.go:1095–1198,1242–1405`) and treats hosted-exec databases and sidecars as one group (`internal/wsdashboard/holder_cutover_remnants.go:170–203`).
+
+Compatibility is T0 against v0.56.0 (`6f8590f735d2`). Paths below are relative to `agents-plugin-tool/` except for the launcher.
+
+- The old `cmd/ws-mcp/proxy.go:659–676` and new `:563–598` write the same outcome, identity and two refusal reasons. The optional fields are `sub_reason`, `survivors`, `quarantine_path` and `floor`. The old `desktop/electron/daemon-starter.cjs:62–67,121–131` selects known fields and `daemon-connect.cjs:40–46,244–259` maps the same two reasons. Running the actual old parser against synthetic success and both refusal classes gave identical results with and without additions. The new starter at `:138–152` accepts old messages without diagnostics.
+- Both versions read and write `daemon-minor-floor` as a single numeric major.minor line with LF. Compare old `internal/wsdashboard/minor_floor.go:88,129–141,203` with new `:105,146–158,346–357` and unchanged `agents-plugin-wsflow/bin/ws-mcp-launcher.py:1368–1393`. The new writer rereads the physical floor before updating the witness (`:265–337`). Old binaries ignore the separate high-water witness (`:32`) and `quarantine/` (`internal/wsquarantine/quarantine.go:43`). Repair verifies the backup before atomically replacing the old file, so an interrupted repair leaves an admission fence.
+- `internal/wsdashboard/holder_cutover_recovery.go` retains the v1 `daemon-cutover-intent` header, sorted IDs and counted end marker in both directions. Compare old `:47,225–237,273–366` with new `:47,229–241,277–370`. Source comparisons found identical floor parser/reader and intent writer/reader/floor parser/validator. No MCP hello, tool or database schema change. The scenario sheet entry belongs on the merge back to develop under (6686).
+
+Final macOS verification at `c54a1b646fb1` passed 140 selected top-level Go tests across wsproctree (45), wsquarantine (9), wsmeta (10), holderhub (5), execjob (6), wsdashboard (39) and cmd/ws-mcp (26). Coverage includes `TestCutoverPOSIXPlatformCensusScenario`, the Ack and CLI survivor cases, 0.56 to 0.57, raw-row recovery, restart and crash injection at both floor admission points. `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `go vet` and Windows/amd64 test compilation passed for the applicable packages. Linux/amd64 wsproctree test compilation passed. No warnings.
+
+The final process checks used injected synthetic tables. During earlier development an unfiltered wsproctree test run invoked the existing `TestSnapshotReadsThisProcess` and read the host process list with `ps -axo`. This exceeded the host safety restriction and was reported to the lead. It sent no signals and made no daemon calls. All subsequent process checks used targeted synthetic selectors.
+
 ### Phase 2: Electron Desktop, Full Quit Force-Kill Recovery, NSIS Cleanup & Native Windows V3 Acceptance
 
 Depends on Phase 1 starter JSON contract and Go cutover ladder.
@@ -126,3 +142,13 @@ Concrete behavioral deliverables covering Desktop & NSIS traps (A–F):
 4. `0.55 -> 0.56.1` with corrupt session record, corrupt `daemon-cutover-intent`, unreadable `daemon-minor-floor`, and legacy Python holder descriptor -> automatic quarantine-aside + clean startup when a trusted historical floor is recoverable; also verify genuinely unknowable-floor refusal with actionable forward-version recovery under (6731).
 5. Ordinary Full Quit against a hung daemon -> force-kill recovery succeeds cleanly.
 6. `0.56 -> 0.57` simulated minor crossing passes end-to-end.
+
+#### Local implementation and unit verification (c54a1b646fb1) - 2026-12-23
+
+Desktop now handles both cutover refusals with one consent, bounded recovery and automatic relaunch. OS termination failures offer a retry with sanitized survivor details. Full Quit can offer a separately confirmed force-stop after a failed or stalled shutdown. English and Korean strings, updater drain handling and NSIS cleanup changed together. The installer uses the staged helper only after confirmed lock failures. Uninstall uses the installed helper. The native test harness stubs recovery calls.
+
+`node --check` passed on the changed CommonJS files. All 644 tests across 33 selected Desktop files passed with zero skips or warnings, including the isolated Chromium fixture, Windows packaging fixtures and static NSIS checks. The macOS run used the pinned resedit 3.1.1 dependency through NODE_PATH.
+
+Full review covered `4354d005a45b..c54a1b646fb1`. All four independent reviewers checked the repairs after `4f93c67f1fff`. Round 2 cleared the three Important correctness findings with no Critical or Important issues remaining. Minor cleanup and two coverage gaps remain, including rollback after a partial group move and concurrent Desktop connection and watch restoration.
+
+**All six Windows scenarios above remain required before closure and shipment.** Keep the ticket in `ready/` for the Office PC run under AhnLab V3. The Mac lacked makensis, so installer compilation and native bridge execution also remain unverified.
