@@ -3,8 +3,9 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readAssetSource } = require('./asset-source.cjs');
 const sandbox = {};
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/board-popup-composer.js'), 'utf8'), sandbox);
+vm.runInNewContext(readAssetSource('wswhiteboard', 'board-popup-composer.js'), sandbox);
 for (const [name, vw, railRight, visible, expected] of [
   ['desktop rail', 1700, 280, true, 288],
   ['narrow rail shrinks popup', 600, 280, true, 288],

@@ -246,7 +246,7 @@ function buildBootstrapScript(savedCards) {
   const streamBundle = readAssetSource('wswhiteboard', 'stream.js');
 
   return [
-    readAsset(WSW, 'board-popup-composer.js'),
+    readAssetSource('wswhiteboard', 'board-popup-composer.js'),
     galleryJs,
     previewJs,
     cardsJs,

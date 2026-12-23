@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 0e11b65bf2c4cc9e
 sage-review-completeness-reviewed: 0e11b65bf2c4cc9e
+completed: 2026-12-24
 ---
 
 # Split wswhiteboard ws-view.css and board-popup-composer.js Under 30 KiB
@@ -108,3 +109,24 @@ Verification:
 - Confirm `wc -c <= 30,720 B` on all 9 split asset files:
   - `ws-view.css`, `ws-view-canvas.css`, `ws-view-controls.css`, `ws-view-editorial.css`, `ws-view-surfaces.css`
   - `board-popup-composer.js`, `board-popup-composer-ui.js`, `board-popup-composer-lifecycle.js`, `board-popup-composer-position.js`
+
+### Result (ed1c595174) - 2026-12-24
+
+- **Landed commits** (branch `impl/develop/why-traps-stir`, base `a2ef787bce3f457cbd2d4f50d85d180d65c73ea0`):
+  - `170104ff5e` — mechanically split `ws-view.css` into 5 ordered partials and `board-popup-composer.js` into 4 ordered classic-IIFE fragments (all `<= 30,720 B`), wired ordered manifests into `render_assets.go`, `render.go`, `script_bundles.go`, `frontend/build.mjs`, and `testdata/asset-source.cjs`, and relocated the 3 existing `allowlist.tsv` rows alphabetically with zero new debt (`DebtCeiling = 243`).
+  - `ed1c595174` — synchronized all 17 Go/CJS/browser test readers (`css_animation_invariant_test.go`, `loaf-phase4-{assets,attribution}.test.cjs`, `ws_view_css_test.go`, `script_bundles_test.go`, `check_form_test.go`, `ws-view.test.cjs`, `dogfood-browser.test.cjs`, `indicator-compositing.browser.cjs`, `check_answers_test.go`, `note_images_test.go`, `selection_composer_test.go`, `board-popup-placement.test.cjs`, `session-swap-audit-bootstrap-composer.test.cjs`, `topic-reply-bar.test.cjs`, `board-snap-deck-{0512,p4}.browser.cjs`) and added embedded-fragment completeness and `ScriptBundles()["answers"]` / `PageAssets().AnswersScript` parity tests.
+- **Exact byte sizes (`wc -c`, all `<= 30,720 B`) and SHA-256 byte-identity vs `a2ef787bce3f`:**
+  - `ws-view.css` (`23,901 B`), `ws-view-canvas.css` (`13,853 B`), `ws-view-controls.css` (`14,126 B`), `ws-view-editorial.css` (`14,116 B`), `ws-view-surfaces.css` (`21,928 B`) -> total `87,924 B`, SHA-256 `63bf05fa3f16b5d2605579e569449666e4bbc10af80507f24c9189338fe426a1` (exact match).
+  - `board-popup-composer.js` (`23,013 B`), `board-popup-composer-ui.js` (`20,050 B`), `board-popup-composer-lifecycle.js` (`16,048 B`), `board-popup-composer-position.js` (`11,232 B`) -> total `70,343 B`, SHA-256 `2c6b9b27379154284d00b370df52a17d397a82de5ec535e57453a07ca2b53d90` (exact match).
+- **Verification:**
+  - `npm run --prefix agents-plugin-tool/frontend build && node agents-plugin-tool/frontend/build.mjs --check && npm run --prefix agents-plugin-tool/frontend verify`: PASS (zero `assets/generated/` diff; includes `TestFrontendSourceContract`, `TestJSTestwaitRatchet`, `ws-view.test.cjs`, `loaf-phase4-*.test.cjs`, `board-popup-placement.test.cjs`, `topic-reply-bar.test.cjs`).
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: PASS.
+  - `node --test agents-plugin-tool/internal/wsdashboard/testdata/session-swap-audit-bootstrap-composer.test.cjs`: PASS (27/27, 0 skip).
+  - `(cd agents-plugin-tool && go test -count=1 ./internal/wswhiteboard)`: PASS.
+  - `(cd agents-plugin-tool && go test -v -count=1 ./internal/wsdashboard -run '^TestCSSInfiniteAnimationBudget$')`: PASS.
+  - `(cd agents-plugin-tool && go test -v -count=1 ./internal/mcp -run '^TestDashboardBoardMemoTracksDevAssetGenerations$')`: PASS (1/1).
+  - `(cd agents-plugin-tool && go test -v -count=1 ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$')`: PASS.
+  - Browser suites (`NODE_PATH`/`WS_PLAYWRIGHT_MODULE`/`PLAYWRIGHT_BROWSERS_PATH`/`WS_REQUIRE_FRONTEND_BUILD=1`): `dogfood-browser.test.cjs` PASS (1/1), `indicator-compositing.browser.cjs` PASS (66 cases, 57 targets), Go `-tags browser` PASS for `TestBoardSwapCarriesACheckRowsAnswer`, `TestBoardNoteImages`, `TestRestoreHeldKeepsTheNewestSendsAnswer`, `TestSelectionSourceExtractionCRLFParity`, `TestComposerCapsuleVisibility`, `TestSelectionComposerPopupImagesAndOwnership`, `TestSelectionComposerPopupLifecycle`, `TestSelectionComposerDraftTextOnlyAndLostBytes` (0 skip).
+  - Pre-existing unrelated harness failures (lead-confirmed out of scope, verified SHA-256 byte-identical input): `board-snap-deck-0512.browser.cjs`/`board-snap-deck-p4.browser.cjs` (`ReferenceError: boardJsonActive is not defined` in untouched `dashboard-board-staging.js:801`, commit `549dbf6650`) and `TestSelectionComposerSendSnapshotsAndCancel` (`ReferenceError: assetsSkewed is not defined` in untouched `dashboard-composer`, commit `33911218b3`).
+- **Review (`full` 4-lens `:large` over `a2ef787bce3f457cbd2d4f50d85d180d65c73ea0..ed1c595174a4f00bd6f909a1e56988e86598c65a`):** `correctness` clean, `fit` clean (3 Minor nits noted), `test` clean (1 Minor nit noted), `performance` clean; 0 Critical, 0 Important, 0 escalation signals; 4 authenticated read-only clean receipts recorded.
+

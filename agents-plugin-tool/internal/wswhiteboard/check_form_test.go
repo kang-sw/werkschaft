@@ -108,7 +108,7 @@ function key(trigger, text) {
 
 func mustPopupAsset(t *testing.T) []byte {
 	t.Helper()
-	data, err := embeddedAsset("board-popup-composer.js")
+	data, err := readPageSource(embeddedAsset, "board-popup-composer.js")
 	if err != nil {
 		t.Fatal(err)
 	}

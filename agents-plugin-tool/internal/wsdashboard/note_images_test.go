@@ -12,7 +12,7 @@ import (
 // input run the same chip/marker/image synchronization as wb:note-change.
 const noteImagesDOM = `
 var window = { WsTextFile: require(require("node:path").resolve("../../frontend/src/textfile.ts")) };
-eval(require("node:fs").readFileSync("../wswhiteboard/assets/board-popup-composer.js", "utf8"));
+eval(require(require("node:path").resolve("testdata/asset-source.cjs")).readAssetSource("wswhiteboard", "board-popup-composer.js"));
 var bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
 function El(tag, cls) {

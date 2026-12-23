@@ -186,7 +186,16 @@ const workerSource = {
 // either contains "<!--", "</script" or "</style".
 const viewFrameAssetsPath = path.join(srcDir, "remote-chat", "view-frame-assets.ts");
 const viewFrameRuntimePath = path.join(srcDir, "remote-chat", "view-frame-runtime.ts");
-const viewFrameCssPaths = ["ws-view.css", "page-code.css"].map((name) => path.resolve(frontendDir, "..", "internal", "wswhiteboard", "assets", name));
+const whiteboardAssetsDir = path.resolve(frontendDir, "..", "internal", "wswhiteboard", "assets");
+const wsViewCssPaths = [
+  "ws-view.css",
+  "ws-view-canvas.css",
+  "ws-view-controls.css",
+  "ws-view-editorial.css",
+  "ws-view-surfaces.css",
+].map((name) => path.join(whiteboardAssetsDir, name));
+const pageCodeCssPath = path.join(whiteboardAssetsDir, "page-code.css");
+const viewFrameCssPaths = [...wsViewCssPaths, pageCodeCssPath];
 const viewFrameAssets = {
   name: "view-frame-assets",
   setup(build) {
@@ -205,11 +214,14 @@ const viewFrameAssets = {
         metafile: true,
         logLevel: "silent",
       });
-      const css = await esbuild.transform(viewFrameCssPaths.map((file) => fs.readFileSync(file, "utf8")).join("\n"), {
-        loader: "css",
-        minify: true,
-        legalComments: "none",
-      });
+      const css = await esbuild.transform(
+        wsViewCssPaths.map((file) => fs.readFileSync(file, "utf8")).join("") + "\n" + fs.readFileSync(pageCodeCssPath, "utf8"),
+        {
+          loader: "css",
+          minify: true,
+          legalComments: "none",
+        }
+      );
       const runtimeText = runtime.outputFiles[0].text;
       const watchFiles = [...Object.keys(runtime.metafile.inputs).map((input) => path.resolve(frontendDir, input)), ...viewFrameCssPaths];
       const errors = [["runtime", runtimeText], ["stylesheet", css.code]]

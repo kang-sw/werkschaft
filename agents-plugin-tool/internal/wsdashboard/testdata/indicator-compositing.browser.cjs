@@ -14,15 +14,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE || 'playwright');
 const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const root = path.join(__dirname, '..');
 const cssCache = new Map();
-const read = name => {
-  if (!cssCache.has(name)) cssCache.set(name, fs.readFileSync(path.join(root, name), 'utf8'));
-  return cssCache.get(name);
-};
 const WB = '../wswhiteboard/assets/';
 const D = 'assets/';
+const read = name => {
+  if (!cssCache.has(name)) {
+    cssCache.set(name, name === WB + 'ws-view.css' ? readAssetSource('wswhiteboard', 'ws-view.css') : fs.readFileSync(path.join(root, name), 'utf8'));
+  }
+  return cssCache.get(name);
+};
 const BASE = [WB + 'page.css', WB + 'page-panels.css', D + 'dashboard.css', D + 'dashboard-motion.css'];
 const icon = cls => `<svg class="i ${cls || ''}" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 8 8"/></svg>`;
 const ring = extra => `<span class="ws-ring-svg-host" style="position:relative;display:inline-block;width:24px;height:24px;border-radius:7px">${extra}</span>`;
