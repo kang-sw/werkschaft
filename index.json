@@ -477,7 +477,14 @@
       "registered_at": "2026-12-23T18:42:09Z"
     },
     "261224-refactor-split-dashboard-css-wave1": {
-      "registered_at": "2026-12-23T20:30:45Z"
+      "registered_at": "2026-12-23T20:30:45Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-23T23:19:21Z"
+      }
     },
     "261224-refactor-split-dashboard-virtual-and-companion-assets": {
       "registered_at": "2026-12-23T20:30:39Z",
