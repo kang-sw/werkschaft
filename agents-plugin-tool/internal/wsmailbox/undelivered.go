@@ -110,8 +110,12 @@ func (s *UndeliveredSweep) Sweep(target QueueStore, now time.Time, threshold tim
 			return tx.Enqueue("", replyID, Envelope{Label: SystemLabel, Content: content, SentAt: now.UTC().Format(time.RFC3339)}, nil)
 		}
 		if target.Scope == "" {
-			reply := tx.Reply()
-			err := sweepQueues(reply.Queues, now, threshold, func(name string) string { return ReplyIDPrefix + name }, func(sender Address, content string) error {
+			// Queue-only staging: sweep the reply queues without cloning
+			// the entries registry. postReply enqueues through the same
+			// staged map, and *replyQueues is re-read for the next-deadline
+			// scan so a replaced map header is honored.
+			_, replyQueues, _ := tx.queue("", "")
+			err := sweepQueues(*replyQueues, now, threshold, func(name string) string { return ReplyIDPrefix + name }, func(sender Address, content string) error {
 				if sender.Kind == AddressReplyID {
 					if err := postReply(sender.ReplyID, content); err != nil {
 						return err
@@ -126,7 +130,7 @@ func (s *UndeliveredSweep) Sweep(target QueueStore, now time.Time, threshold tim
 				posted++
 				return nil
 			}, record, tx.undeliveredAge(""))
-			next = nextUndelivered(reply.Queues, now, threshold, tx.undeliveredAge(""))
+			next = nextUndelivered(*replyQueues, now, threshold, tx.undeliveredAge(""))
 			return err
 		}
 		store, err := tx.Named(target.Path)

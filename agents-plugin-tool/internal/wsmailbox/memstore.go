@@ -361,6 +361,7 @@ func (s Store) updateReplyQueues(op string, stage func(*Tx, map[string][]Envelop
 					live[id] = next[id]
 				}
 			}
+			in.st.lowerReplyExpiryForDelta(d)
 			in.st.revs.bumpReply(d)
 			in.maybeRotate()
 			changed = in.replyPath
@@ -474,15 +475,24 @@ func (s Store) QueuePaths() (reply string, named []string, err error) {
 // Tx is one Update's working view. The stores it hands out are private
 // copies until the transaction commits.
 type Tx struct {
-	in             *instance
-	named          map[string]*StoreFile
-	reply          *ReplyStore
-	history        map[string][]HistoryEntry
-	listening      map[string]*ListeningMarker
-	queueHolds     map[queueSlot][]QueueHold
-	queueCallbacks []func()
-	charges        map[*moveGuard]int
-	visibility     queueVisibility
+	in    *instance
+	named map[string]*StoreFile
+	reply *ReplyStore
+	// replyQueues is the queue-only staging copy (copyQueues of the
+	// committed reply queues) used until Reply() materializes the full
+	// registry working copy and adopts it. One staging per Tx: queue()
+	// and insertReply share it, so a queue-only transaction never clones
+	// entries. replyQueuesStaged distinguishes an unstaged Tx (nil map)
+	// from a staged empty map or a map replaced through the queue()
+	// pointer.
+	replyQueues       map[string][]Envelope
+	replyQueuesStaged bool
+	history           map[string][]HistoryEntry
+	listening         map[string]*ListeningMarker
+	queueHolds        map[queueSlot][]QueueHold
+	queueCallbacks    []func()
+	charges           map[*moveGuard]int
+	visibility        queueVisibility
 }
 
 // Named returns the working copy of the named store at path.
@@ -500,13 +510,49 @@ func (tx *Tx) Named(path string) (*StoreFile, error) {
 	return &working, nil
 }
 
-// Reply returns the working copy of the reply-id registry.
+// Reply returns the working copy of the reply-id registry. When queues
+// were staged first (tx.queue("", name) / insertReply), the working copy
+// adopts that staged map instead of the committed queues, so call order
+// never loses or duplicates queue edits; entries are still deep-cloned.
 func (tx *Tx) Reply() *ReplyStore {
 	if tx.reply == nil {
-		working := cloneReply(tx.in.st.Reply)
+		working := ReplyStore{
+			SchemaVersion: tx.in.st.Reply.SchemaVersion,
+			Entries:       cloneReplyEntries(tx.in.st.Reply),
+		}
+		if working.SchemaVersion == 0 {
+			working.SchemaVersion = schemaVersion
+		}
+		if tx.replyQueuesStaged {
+			working.Queues = tx.replyQueues
+			if working.Queues == nil {
+				working.Queues = map[string][]Envelope{}
+			}
+			tx.replyQueues = nil
+			tx.replyQueuesStaged = false
+		} else {
+			working.Queues = copyQueues(tx.in.st.Reply.Queues)
+		}
 		tx.reply = &working
 	}
 	return tx.reply
+}
+
+// stagedReplyQueues returns the one queue map a queue-only transaction
+// edits: the full working copy's queues once Reply() exists, otherwise
+// the private copyQueues staging created on first use. Replacing the
+// pointed-to map (AppendQueue, restorePrefix callers) updates the same
+// field the other entry point reads, so mixed queue()/Reply() callers
+// (migrations included) share one map per Tx.
+func (tx *Tx) stagedReplyQueues() *map[string][]Envelope {
+	if tx.reply != nil {
+		return &tx.reply.Queues
+	}
+	if !tx.replyQueuesStaged {
+		tx.replyQueues = copyQueues(tx.in.st.Reply.Queues)
+		tx.replyQueuesStaged = true
+	}
+	return &tx.replyQueues
 }
 
 // AppendHistory appends entries to sessionKey's window, stamped at (each
@@ -586,6 +632,15 @@ type state struct {
 	revs              stateRevs
 	historyBytes      map[string]int64
 	totalHistoryBytes int64
+	// Reply expiry bound (reply_expiry.go): a conservative earliest
+	// instant after which an empty-queue entry may be reapable, so a
+	// periodic reap can skip its full scan. Memory-only (T0: JSON
+	// ignores unexported fields); unset until the first reap scan
+	// initializes it, then only ever lowered by entry/queue changes.
+	replyExpiryBound     time.Time
+	replyExpiryBoundSet  bool
+	replyExpiryBoundNone bool // set with no empty-queue candidate known
+	replyExpiryDue       bool // an empty-queue entry is already reapable
 }
 
 func emptyState() state {
@@ -758,6 +813,15 @@ func (tx *Tx) record(op string) (*record, []string) {
 				changed = append(changed, tx.in.replyPath)
 			}
 		}
+	} else if tx.replyQueuesStaged {
+		// Queue-only transaction: commit a queues-only delta in the same
+		// ring record shape (replyDelta with no entries), never a diff
+		// against an empty Entries map (which would delete every entry).
+		normalizeQueues(tx.replyQueues)
+		if queues := diffQueues(tx.in.st.Reply.Queues, tx.replyQueues); queues != nil {
+			rec.Reply = &replyDelta{Queues: queues}
+			changed = append(changed, tx.in.replyPath)
+		}
 	}
 	if len(tx.history) > 0 {
 		rec.History = tx.history
@@ -790,16 +854,23 @@ func cloneStore(s StoreFile, _ bool) StoreFile {
 // committed state behind the diff, so the change would never reach the
 // ring.
 func cloneReply(r ReplyStore) ReplyStore {
-	out := ReplyStore{SchemaVersion: r.SchemaVersion, Entries: maps.Clone(r.Entries), Queues: copyQueues(r.Queues)}
+	out := ReplyStore{SchemaVersion: r.SchemaVersion, Entries: cloneReplyEntries(r), Queues: copyQueues(r.Queues)}
 	if out.SchemaVersion == 0 {
 		out.SchemaVersion = schemaVersion
 	}
-	if out.Entries == nil {
-		out.Entries = map[string]ReplyEntry{}
+	return out
+}
+
+// cloneReplyEntries deep-clones only the entries map (each entry's
+// Contacts map included), sharing no map with r.
+func cloneReplyEntries(r ReplyStore) map[string]ReplyEntry {
+	out := maps.Clone(r.Entries)
+	if out == nil {
+		out = map[string]ReplyEntry{}
 	}
-	for id, e := range out.Entries {
+	for id, e := range out {
 		e.Contacts = maps.Clone(e.Contacts)
-		out.Entries[id] = e
+		out[id] = e
 	}
 	return out
 }
@@ -962,6 +1033,24 @@ func diffReply(before, after ReplyStore) *replyDelta {
 }
 
 func applyReply(r ReplyStore, d *replyDelta) ReplyStore {
+	if len(d.Entries) == 0 {
+		// Queue-only delta: share the entries map untouched. Committed
+		// entries maps are never mutated in place (entry changes clone
+		// first in applyReply's other branch, reap clones before
+		// deleting), so sharing cannot leak a later write into this
+		// snapshot. Same ring record shape as a full delta.
+		out := ReplyStore{SchemaVersion: r.SchemaVersion, Entries: r.Entries, Queues: applyQueues(r.Queues, d.Queues)}
+		if out.SchemaVersion == 0 {
+			out.SchemaVersion = schemaVersion
+		}
+		if out.Entries == nil {
+			out.Entries = map[string]ReplyEntry{}
+		}
+		if out.Queues == nil {
+			out.Queues = map[string][]Envelope{}
+		}
+		return out
+	}
 	out := ReplyStore{SchemaVersion: r.SchemaVersion, Entries: maps.Clone(r.Entries), Queues: applyQueues(r.Queues, d.Queues)}
 	if out.SchemaVersion == 0 {
 		out.SchemaVersion = schemaVersion
@@ -998,6 +1087,7 @@ func (st *state) apply(rec *record) {
 	}
 	if rec.Reply != nil {
 		st.Reply = applyReply(st.Reply, rec.Reply)
+		st.lowerReplyExpiryForDelta(rec.Reply)
 		st.revs.bumpReply(rec.Reply)
 		bumped = true
 	}
@@ -1040,24 +1130,10 @@ func (st *state) apply(rec *record) {
 
 // reap applies the lifetimes a rotation carries forward: a session's
 // history window idle past HistoryRetention goes, and a reply entry expires
-// as ReapReplyEntries rules. Queues, presence, and markers keep theirs.
+// as ReapReplyEntries rules (see reply_expiry.go for the bounded scan).
+// Queues, presence, and markers keep theirs.
 // Runtime revisions advance whenever reaping removes any state.
 func (st *state) reap(now time.Time) { st.reapAt(now, "") }
-
-func (st *state) reapReply(now time.Time) {
-	reply := cloneReply(st.Reply)
-	ReapReplyEntries(&reply, now)
-	if len(reply.Entries) != len(st.Reply.Entries) {
-		var reapedReply []string
-		for id := range st.Reply.Entries {
-			if _, ok := reply.Entries[id]; !ok {
-				reapedReply = append(reapedReply, id)
-			}
-		}
-		st.Reply = reply
-		st.revs.bumpReplyReap(reapedReply)
-	}
-}
 
 // NamedQueue returns name's presence (ok false when none) and a copy of its
 // queue in the named store at path.

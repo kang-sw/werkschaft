@@ -578,6 +578,46 @@ func (in *instance) collectContactsReply(replyID string) (ContactsReplySnapshot,
 	return ContactsReplySnapshot{Contacts: contacts, Peers: peers}, replyRevs
 }
 
+// LoadReplyEntry returns a private copy of reply-id id's entry and, under
+// the same lock, its queue length. A missing id returns the zero entry.
+// The entry's Contacts map is cloned (a nil map stays nil, an empty map
+// stays empty); no other entry is copied.
+func (s Store) LoadReplyEntry(id string) (ReplyEntry, int, error) {
+	var (
+		out      ReplyEntry
+		queueLen int
+	)
+	err := s.read(func(in *instance) error {
+		out = in.st.Reply.Entries[id]
+		out.Contacts = maps.Clone(out.Contacts)
+		queueLen = len(in.st.Reply.Queues[id])
+		return nil
+	})
+	return out, queueLen, err
+}
+
+// LoadReplyEntryWithPeers returns a private copy of reply-id id's entry
+// plus, for each id: contact it references, that peer entry's metadata
+// (present, Hidden, LastSeen, Cwd), collected by the same
+// collectContactsReply walk LoadContactsReply uses. Unrelated entries are
+// never cloned; peer metadata is bounded by id's own contacts (itself
+// bounded by MaxContacts on every recorded write). A missing id returns
+// the zero entry and no peers.
+func (s Store) LoadReplyEntryWithPeers(id string) (ReplyEntry, map[string]ContactsPeerReply, error) {
+	var (
+		out   ReplyEntry
+		peers map[string]ContactsPeerReply
+	)
+	err := s.read(func(in *instance) error {
+		snap, _ := in.collectContactsReply(id)
+		out = in.st.Reply.Entries[id]
+		out.Contacts = snap.Contacts
+		peers = snap.Peers
+		return nil
+	})
+	return out, peers, err
+}
+
 // LoadContactsReply reads replyID's contacts and any id: peer metadata without
 // cloning unrelated sessions or queues.
 func (s Store) LoadContactsReply(replyID string) (ContactsReplySnapshot, ContactsRevision, error) {

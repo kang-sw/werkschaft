@@ -232,12 +232,20 @@ const ReplyRetention = 30 * 24 * time.Hour
 // bookkeeping of a channel nobody touched in a long time.
 func ReapReplyEntries(store *ReplyStore, now time.Time) {
 	for id, entry := range store.Entries {
-		if len(store.Queues[id]) > 0 {
-			continue
-		}
-		last, err := time.Parse(time.RFC3339, entry.LastSeen)
-		if err != nil || now.Sub(last) > ReplyRetention {
+		if replyEntryExpired(entry, len(store.Queues[id]), now) {
 			delete(store.Entries, id)
 		}
 	}
+}
+
+// replyEntryExpired is ReapReplyEntries' per-entry rule, shared with the
+// bounded reap scan: an empty queue and a LastSeen that is malformed or
+// strictly older than ReplyRetention (an exactly-retention-old entry is
+// kept).
+func replyEntryExpired(entry ReplyEntry, queueLen int, now time.Time) bool {
+	if queueLen > 0 {
+		return false
+	}
+	last, err := time.Parse(time.RFC3339, entry.LastSeen)
+	return err != nil || now.Sub(last) > ReplyRetention
 }
