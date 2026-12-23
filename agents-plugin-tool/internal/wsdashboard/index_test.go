@@ -470,6 +470,16 @@ func TestNudgeRereadsExactlyOneSession(t *testing.T) {
 	}
 }
 
+// seedPostCutoverFloor lets hosted fixtures with stub registrations and
+// no durable agent records start as compatible restarts. Use the fixture
+// daemon's own version so a new synthetic minor cannot trigger a crossing.
+func seedPostCutoverFloor(t *testing.T, o *DaemonOptions) {
+	t.Helper()
+	if err := updateMinorFloor(o.Dir, o.Version, MinorVersion{}, false, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // startIndexedDaemon starts a daemon over src; each option adjusts its
 // options before the start.
 func startIndexedDaemon(t *testing.T, dir string, src SessionSource, poll time.Duration, options ...func(*DaemonOptions)) *Daemon {

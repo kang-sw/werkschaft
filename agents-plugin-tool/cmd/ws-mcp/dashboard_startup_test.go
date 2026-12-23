@@ -509,3 +509,51 @@ func TestStartupReadyBarrierToSplashSink(t *testing.T) {
 		}
 	})
 }
+
+func TestCutoverDashboardSplashOrdering(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		desktop, ci bool
+		wantLaunch  bool
+	}{
+		{"standalone", false, false, true},
+		{"desktop", true, false, false},
+		{"ci", false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stages []string
+			var attempts, launches int
+			getenv := func(k string) string {
+				if k == "CI" && tc.ci {
+					return "1"
+				}
+				return ""
+			}
+			input := dashboardSplashGuardInput("windows", getenv, dashboardServeHooks{desktopStart: tc.desktop}, func() bool { return true })
+			progress := dashboardStartupProgress{
+				onProgress: func(stage string) { stages = append(stages, stage) },
+				launch: func() *wssplash.Sink {
+					attempts++
+					if wssplash.ShouldShow(input).Allow {
+						launches++
+					}
+					return nil
+				},
+			}
+			progress.report(wssplash.StageLock)
+			progress.report(daemonStartStageCutover)
+			if attempts != 0 {
+				t.Fatal("splash launch attempted before cutover completed")
+			}
+			progress.report(wssplash.StageMetadata)
+			if attempts != 1 || (launches == 1) != tc.wantLaunch {
+				t.Fatalf("at metadata got %d attempts, %d launches", attempts, launches)
+			}
+			progress.report(wssplash.StageServer)
+			want := []string{wssplash.StageLock, daemonStartStageCutover, wssplash.StageMetadata, wssplash.StageServer}
+			if attempts != 1 || !reflect.DeepEqual(stages, want) {
+				t.Fatalf("attempts=%d, stages=%v, want one attempt and %v", attempts, stages, want)
+			}
+		})
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -32,6 +33,21 @@ func writeLegacyFiles(t *testing.T, dir string, files map[string]string) {
 		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// cutoverRequireSymlink mirrors holderPreflightRequireSymlink
+// (holder_preflight_test.go): that helper lives in the internal test
+// package wsmeta, which this external wsmeta_test package cannot call.
+// Symlinks can be unavailable (e.g. Windows without privilege/developer
+// mode), so skip there instead of failing the fixture setup.
+func cutoverRequireSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symbolic links unavailable: %v", err)
+		}
+		t.Fatal(err)
 	}
 }
 
@@ -180,9 +196,7 @@ func TestCutoverUnreadableHooksIsCleanFallbackBeforeReplacementFences(t *testing
 		"sessions/lead1/permission.json": `{"permission_level":"full"}`,
 	})
 	// Dangling symlink for tracker-hooks.json is immediately CaptureUnreadable on every OS.
-	if err := os.Symlink(filepath.Join(dir, "missing-hooks-target.json"), filepath.Join(dir, wsmeta.LegacyTrackerHooksConfigName)); err != nil {
-		t.Fatal(err)
-	}
+	cutoverRequireSymlink(t, filepath.Join(dir, "missing-hooks-target.json"), filepath.Join(dir, wsmeta.LegacyTrackerHooksConfigName))
 	s, err := wsmeta.Open(dir, wsmeta.Options{CheckpointIdle: -1})
 	if err != nil {
 		t.Fatal(err)

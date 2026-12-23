@@ -5,10 +5,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   EXIT, TITLE, STOPPING_TITLE, CLOSE_MESSAGE, NOT_CONNECTED, STOPPED_BUT_RUNNING, DRAFT_DEADLINE_MS, DRAFT_POLL_MS,
-  SUCCESSOR_DELAY_MS, every, fullQuitQuestion, successorMessage, normalizeOutcome, fullStopReport, draftReady,
+  SUCCESSOR_DELAY_MS, FULL_STOP_BOUND_MS, every, fullQuitQuestion, successorMessage, normalizeOutcome, fullStopReport, draftReady,
   defaultIsLocalUrl, createExitController,
 } = require('../electron/close.cjs');
-const { FakeWebContents, FakeWindow, FakeClock, fakeDialog, drive } = require('./e1-fakes.cjs');
+const { FakeWebContents, FakeWindow, FakeClock, fakeDialog, drive, tick } = require('./e1-fakes.cjs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
@@ -413,4 +413,254 @@ test('ordinary Full Quit: a separate unverified remote-lock warning defaults to 
   assert.equal(hostile.dialog.shown[0].message.includes('SECRET_RAW'), false);
   assert.ok(hostile.dialog.shown[0].message.includes('Unverified remote work may still run.'));
   assert.equal(hostile.dialog.shown[0].message, 'Unverified remote work may still run.');
+});
+
+test('forceQuitFailureMessage carries only sanitized reason and survivors, localized', () => {
+  const { forceQuitFailureMessage } = require('../electron/close.cjs');
+  const en = forceQuitFailureMessage({
+    ok: false, sub_reason: 'termination_failed',
+    survivors: [
+      { pid: 41, image: 'C:\\stage\\ws-mcp.exe' },
+      { pid: 'x', image: 'SECRET /evil.exe' },
+      { pid: 42, image: 'bad image' },
+    ],
+  });
+  assert.ok(en.includes('could not force-stop'));
+  assert.ok(en.includes('Reason: termination_failed'));
+  assert.ok(en.includes('• ws-mcp.exe (PID 41)'));
+  assert.ok(!en.includes('SECRET') && !en.includes('C:\\stage'));
+  const ko = forceQuitFailureMessage({ ok: false, sub_reason: 'bogus SECRET' }, 'ko-KR');
+  assert.ok(ko.includes('강제로 종료하지 못했습니다'), ko);
+  assert.ok(ko.includes('보고된 종료되지 않은 프로세스가 없습니다'), ko);
+  assert.ok(!ko.includes('SECRET'));
+  assert.ok(forceQuitFailureMessage(null).includes('No surviving processes were reported.'));
+});
+
+test('full quit offers force-stop after a failed graceful stop and exits on confirmation', async () => {
+  let forceCalls = 0;
+  const c = controller({
+    responses: [1],
+    runtime: {
+      runningSessions: async () => 0,
+      fullStop: async () => ({ kind: 'incomplete', remaining: 1 }),
+      forceQuitAll: async () => { forceCalls++; return { ok: true }; },
+    },
+  });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), true);
+  assert.equal(forceCalls, 1);
+  assert.deepEqual(c.quits, ['quit']);
+  assert.equal(c.dialog.shown.length, 1);
+  assert.deepEqual(c.dialog.shown[0].buttons, ['Cancel', 'Force-Stop All ws-mcp']);
+  assert.ok(c.dialog.shown[0].message.includes('could not be stopped'));
+  assert.ok(c.dialog.shown[0].message.includes('Force-stop every Werkschaft background process'));
+});
+
+test('declining the force-stop offer stops nothing more and releases the documents', async () => {
+  let forceCalls = 0;
+  const c = controller({
+    responses: [0],
+    runtime: {
+      runningSessions: async () => 0,
+      fullStop: async () => ({ kind: 'unknown' }),
+      forceQuitAll: async () => { forceCalls++; return { ok: true }; },
+    },
+  });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
+  assert.equal(forceCalls, 0, 'declined offer never invokes the helper seam');
+  assert.equal(c.quits.length, 0);
+  assert.equal(c.exit.isClosing(), false);
+  assert.equal(released(c.windows[0]), 1, 'draft guard documents are released on cancellation');
+});
+
+test('a refused force-stop reports the sanitized survivors and keeps the app open', async () => {
+  const c = controller({
+    responses: [1, 0],
+    runtime: {
+      runningSessions: async () => 0,
+      fullStop: async () => { throw new Error('SECRET_RAW_ERROR'); },
+      forceQuitAll: async () => ({
+        ok: false, sub_reason: 'termination_failed',
+        survivors: [{ pid: 77, image: 'C:\\x\\ws-mcp-dashboard.exe' }],
+      }),
+    },
+  });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
+  assert.equal(c.quits.length, 0);
+  const report = c.dialog.shown[1];
+  assert.ok(report.message.includes('could not force-stop'));
+  assert.ok(report.message.includes('Reason: termination_failed'));
+  assert.ok(report.message.includes('• ws-mcp-dashboard.exe (PID 77)'));
+  assert.ok(!JSON.stringify(c.dialog.shown).includes('SECRET_RAW_ERROR'));
+  assert.ok(!report.message.includes('C:\\x'));
+});
+
+test('a hung graceful stop is bounded by the timer seam; its late settlement cannot duplicate the exit', async () => {
+  let resolveStop = null;
+  let forceCalls = 0;
+  const c = controller({
+    responses: [1],
+    runtime: {
+      runningSessions: async () => 0,
+      fullStop: () => new Promise((resolve) => { resolveStop = resolve; }),
+      forceQuitAll: async () => { forceCalls++; return { ok: true }; },
+    },
+  });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), true);
+  assert.equal(forceCalls, 1);
+  assert.deepEqual(c.quits, ['quit']);
+  // The stalled stop settling late must not stop, force, or quit again.
+  resolveStop({ kind: 'stopped', exited: true, successor: null });
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(forceCalls, 1);
+  assert.deepEqual(c.quits, ['quit']);
+});
+
+// Spins the real event loop until `condition` holds (a mock-recorded
+// causal barrier), failing if it never does within a generous turn cap.
+async function until(condition, label) {
+  for (let i = 0; i < 1000 && !condition(); i++) await tick();
+  assert.ok(condition(), label);
+}
+
+test('a rescue prompt arriving after the bound is answered Cancel without showing the dialog or resuming', async () => {
+  let releaseStall;
+  const stall = new Promise((resolve) => { releaseStall = resolve; });
+  let lateAnswer = null;
+  let resumes = 0;
+  let forceCalls = 0;
+  const c = controller({
+    responses: [1],
+    runtime: {
+      runningSessions: async () => 0,
+      fullStop: async (options) => {
+        await stall;
+        const go = await options.confirmRemoteLockRescue({ message: 'Unverified remote work may still run.' });
+        lateAnswer = go;
+        if (go) resumes++;
+        return go ? { kind: 'stopped', exited: true, successor: null } : { kind: 'incomplete', remaining: 2 };
+      },
+      forceQuitAll: async () => { forceCalls++; return { ok: true }; },
+    },
+  });
+  // The bound fires while the stop is stalled before any prompt; the
+  // force offer is the only dialog and its confirmation quits.
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), true);
+  assert.equal(forceCalls, 1);
+  assert.deepEqual(c.quits, ['quit']);
+  assert.equal(c.dialog.shown.length, 1);
+  assert.deepEqual([...c.dialog.shown[0].buttons], ['Cancel', 'Force-Stop All ws-mcp']);
+  assert.equal(lateAnswer, null, 'the stalled stop had not reached the prompt before the bound');
+  // Now the stalled stop wakes and asks late: no rescue dialog may be
+  // shown and the destructive resume must not happen.
+  releaseStall();
+  await until(() => lateAnswer !== null, 'the late prompt was answered');
+  assert.equal(lateAnswer, false);
+  assert.equal(resumes, 0, 'a late prompt never resumes the flagged stop');
+  assert.equal(c.dialog.shown.some((options) => options.title === 'Unverified remote jobs detected'), false);
+  assert.equal(c.dialog.shown.length, 1, 'no dialog beyond the force offer');
+  assert.equal(forceCalls, 1);
+  assert.deepEqual(c.quits, ['quit']);
+});
+
+test('time waiting for the rescue modal does not count toward the bound; the pre-dialog remainder resumes after', async () => {
+  let c;
+  let scheduled = false;
+  let resumes = 0;
+  let afterStall = false;
+  let forceCalls = 0;
+  let releaseDialog;
+  let releaseSecondStall;
+  const secondStall = new Promise((resolve) => { releaseSecondStall = resolve; });
+  const shown = [];
+  const dialog = {
+    shown,
+    async showMessageBox(parent, options) {
+      const opts = options || parent;
+      shown.push(opts);
+      if (opts.title === 'Unverified remote jobs detected') {
+        return new Promise((resolve) => { releaseDialog = () => resolve({ response: 1 }); });
+      }
+      return { response: 1 };
+    },
+  };
+  const runtime = {
+    runningSessions: async () => 0,
+    fullStop: async (options) => {
+      // Burn 100 s of the bound on the request itself (injected clock)
+      // before the prompt, leaving FULL_STOP_BOUND_MS - 100000.
+      await new Promise((resolve) => { scheduled = true; c.clock.setTimeout(resolve, 100000); });
+      const go = await options.confirmRemoteLockRescue({ message: 'Unverified remote work may still run.' });
+      if (!go) return { kind: 'incomplete', remaining: 2 };
+      resumes++;
+      await secondStall;
+      afterStall = true;
+      return { kind: 'stopped', exited: true, successor: null };
+    },
+    forceQuitAll: async () => { forceCalls++; return { ok: true }; },
+  };
+  c = controller({ runtime, dialog });
+  let settled = false;
+  const promise = c.exit.exit(EXIT.FULL_QUIT);
+  promise.then(() => { settled = true; }, () => { settled = true; });
+  await until(() => scheduled, 'the pre-prompt request delay was armed');
+  c.clock.advance(100000);
+  await until(() => shown.length === 1 && typeof releaseDialog === 'function', 'the rescue modal is open');
+  assert.equal(shown[0].title, 'Unverified remote jobs detected');
+  assert.deepEqual([...shown[0].buttons], ['Cancel', 'Continue']);
+  assert.equal(c.clock.pending, 0, 'the bound is paused while the modal is open');
+  // Far more than the whole bound passes while the user reads the modal.
+  c.clock.advance(FULL_STOP_BOUND_MS * 3);
+  assert.equal(settled, false, 'modal time alone cannot time out the stop');
+  assert.equal(resumes, 0);
+  releaseDialog();
+  await until(() => resumes === 1, 'Continue resumed the stop');
+  assert.equal(c.clock.pending, 1, 'the bound re-armed after the modal');
+  // Only the pre-dialog remainder (bound - 100 s) is left, not a fresh bound.
+  c.clock.advance(FULL_STOP_BOUND_MS - 100000 - 1);
+  assert.equal(settled, false);
+  assert.equal(shown.length, 1, 'no force offer before the remainder expires');
+  c.clock.advance(1);
+  await until(() => shown.length === 2, 'the force offer followed the resumed bound');
+  assert.deepEqual([...shown[1].buttons], ['Cancel', 'Force-Stop All ws-mcp']);
+  assert.equal(await c.run(promise), true);
+  assert.equal(forceCalls, 1);
+  assert.deepEqual(c.quits, ['quit']);
+  // The resumed stop settling late cannot duplicate the force exit.
+  releaseSecondStall();
+  await until(() => afterStall, 'the late stop settled');
+  await tick();
+  assert.equal(forceCalls, 1);
+  assert.deepEqual(c.quits, ['quit']);
+});
+
+test('force-stop is offered only after the draft-guarded full-quit question', async () => {
+  let forceCalls = 0;
+  const c = controller({
+    windows: [dashboard(-1)],
+    responses: [1, 0],
+    runtime: {
+      runningSessions: async () => 2,
+      fullStop: async () => ({ kind: 'incomplete', remaining: 2 }),
+      forceQuitAll: async () => { forceCalls++; return { ok: true }; },
+    },
+  });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
+  assert.equal(forceCalls, 0);
+  assert.deepEqual(c.dialog.shown[0].buttons, ['Cancel', 'Stop and Quit']);
+  assert.ok(c.dialog.shown[0].message.includes('Some changes may not be saved.'));
+  assert.deepEqual(c.dialog.shown[1].buttons, ['Cancel', 'Force-Stop All ws-mcp']);
+});
+
+test('without a force seam a failed stop keeps the report-only behavior', async () => {
+  const c = controller({
+    runtime: {
+      runningSessions: async () => 0,
+      fullStop: async () => ({ kind: 'incomplete', remaining: 3 }),
+    },
+  });
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), false);
+  assert.equal(c.dialog.shown.length, 1);
+  assert.deepEqual(c.dialog.shown[0].buttons, ['OK']);
+  assert.ok(c.dialog.shown[0].message.includes('3 sessions could not be stopped'));
 });

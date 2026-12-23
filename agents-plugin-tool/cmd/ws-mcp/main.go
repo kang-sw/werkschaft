@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -14,10 +15,25 @@ import (
 	"github.com/kang-sw/devenv/internal/wssplash"
 )
 
-var version = "0.56.1-dev"
+var version = "0.56.2-dev"
 var sourceCommit = "dev"
 
 func main() {
+	// Test-built normal binaries install the synthetic empty cutover
+	// backend here (linker-injected only; production default is empty)
+	// so neither a starter nor its detached successor can ever
+	// enumerate or signal host processes under test.
+	installCutoverBackendStubForTest()
+	// daemon-recover owns stdout for exactly one JSON line: still
+	// verify the executable identity when the caller presents one,
+	// but never spend the identity handshake line on stdout.
+	if len(os.Args) > 1 && os.Args[1] == "daemon-recover" {
+		if err := wsexecidentity.VerifyEnvironment(io.Discard); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(daemonRecoverMain(os.Args[2:], os.Stdout))
+	}
 	if err := wsexecidentity.VerifyEnvironment(os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

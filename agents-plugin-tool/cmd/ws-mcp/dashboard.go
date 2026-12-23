@@ -48,6 +48,10 @@ type dashboardServeHooks struct {
 	// standard streams (in-process successor serve), so the starter can report
 	// the error through its outcome channel instead of only the diagnostic log.
 	onFailure func(error)
+	// onCutoverQuarantine receives the quarantine batch directory of a
+	// successful locked cutover (in-process successor serve), so the
+	// starter can report the additive quarantine_path on success.
+	onCutoverQuarantine func(quarantinePath string)
 }
 
 // dashboardCommand runs the machine-wide dashboard daemon in the foreground.
@@ -63,7 +67,26 @@ func dashboardCommand(args []string) {
 // hooks.admission runs at the same pre-lock boundary as detached desktop preflight.
 func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	totalPhase := wsstate.BeginStartupPhase()
+	// cutoverDiagWriter is armed once the dashboard directory is
+	// resolved, when a same-build starter passed the private
+	// --cutover-diag-id flag; nil keeps this process purely log-based.
+	var cutoverDiagWriter *daemonCutoverDiagnosticWriter
 	fail := func(err error) int {
+		// Preserve the actionable cutover classification in the
+		// detached successor's log: the typed diagnostic's
+		// reason/sub_reason/survivors/quarantine_path would
+		// otherwise be lost to the cause message text alone.
+		// The line is token-free by construction. When the starter
+		// armed the diagnostic transfer, the same sanitized
+		// diagnostic also goes to the attempt's single slot file
+		// (best-effort, advisory only) before any exit, so the
+		// starter can merge it into its result instead of
+		// re-classifying from its own preflight alone.
+		diag := wsdashboard.ExtractCutoverDiagnostic(err)
+		if line := formatCutoverDiagnosticForLog(diag); line != "" {
+			fmt.Fprintf(os.Stderr, "ws-mcp dashboard: %s\n", line)
+		}
+		cutoverDiagWriter.write(diag)
 		if hooks.onFailure != nil {
 			fmt.Fprintf(os.Stderr, "ws-mcp dashboard: %v\n", err)
 			hooks.onFailure(err)
@@ -80,7 +103,8 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	preflight := fs.Bool("desktop-preflight", false, "report pre-lock readiness and wait for the starter's admission")
 	startIntent := fs.String("start-intent", "", "why the starter invoked this daemon (absence, upgrade, or replace); empty defaults to absence")
 	belowFloor := fs.Bool("below-floor", false, "admit starting below the state directory's daemon-minor-floor and lower the floor to this daemon's minor")
-	cutoverStopHolders := fs.Bool("cutover-stop-holders", false, "on the first 0.56 holder cutover, stop prior-minor holders under dashboard.lock before advancing the minor floor; explicit consent only")
+	cutoverStopHolders := fs.Bool("cutover-stop-holders", false, "on a minor-crossing holder cutover, stop prior-minor holders under dashboard.lock before advancing the minor floor; explicit consent only")
+	cutoverDiagID := fs.String(daemonCutoverDiagFlag, "", "private same-build detached-starter correlation id for the cutover diagnostic slot; empty disables transfer")
 	_ = fs.Parse(args)
 	if err := wsdashboard.ValidateCommandVersion(version); err != nil {
 		return fail(err)
@@ -105,6 +129,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fail(err)
 	}
+	cutoverDiagWriter = newDaemonCutoverDiagnosticWriter(dir, *cutoverDiagID)
 	configureDashboardCrashOutput(dir)
 	exe, _ := os.Executable()
 	if *buildTime <= 0 && exe != "" {
@@ -414,20 +439,14 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		closeTracker()
 		return 0
 	}
-	splash := wssplash.Launch(wssplash.LaunchOptions{
-		Executable: exe,
-		Guard:      dashboardSplashGuardInput(runtime.GOOS, os.Getenv, hooks, nil),
-	})
-	if splash != nil {
-		defer splash.Close()
-	}
-	reportStage := func(stage string) {
-		if splash != nil {
-			splash.Report(stage)
-		}
-		if hooks.onProgress != nil {
-			hooks.onProgress(stage)
-		}
+	progress := dashboardStartupProgress{
+		onProgress: hooks.onProgress,
+		launch: func() *wssplash.Sink {
+			return wssplash.Launch(wssplash.LaunchOptions{
+				Executable: exe,
+				Guard:      dashboardSplashGuardInput(runtime.GOOS, os.Getenv, hooks, nil),
+			})
+		},
 	}
 	miniChat := &miniChatWiring{runner: agents, host: host, log: logw}
 	var trackerHookSnapshot *wsmeta.Snapshot
@@ -439,16 +458,26 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		StartIntent:        intent,
 		BelowFloor:         *belowFloor,
 		CutoverStopHolders: *cutoverStopHolders,
-		BuildTime:          *buildTime,
-		ContentHash:        contentHash,
-		Executable:         exe,
-		ExecutableInfo:     exeInfo,
-		LockWait:           *lockWait,
-		Log:                logw,
-		LogUnderLock:       logw.begin,
-		OnStartupProgress:  reportStage,
-		Proxy:              host,
-		Pprof:              wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv)),
+		OnCutoverQuarantine: func(quarantinePath string) {
+			if hooks.onCutoverQuarantine != nil {
+				hooks.onCutoverQuarantine(quarantinePath)
+			}
+			// Detached successor: hand the successful quarantine to
+			// the starter through the attempt slot as well. The
+			// in-process serve passes no diag id, so its writer is
+			// nil and only the hook above runs, unchanged.
+			cutoverDiagWriter.write(wsdashboard.CutoverDiagnostic{QuarantinePath: quarantinePath})
+		},
+		BuildTime:         *buildTime,
+		ContentHash:       contentHash,
+		Executable:        exe,
+		ExecutableInfo:    exeInfo,
+		LockWait:          *lockWait,
+		Log:               logw,
+		LogUnderLock:      logw.begin,
+		OnStartupProgress: progress.report,
+		Proxy:             host,
+		Pprof:             wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv)),
 		// User-curated, so beside the config file rather than in the cache.
 		WorkspacesFile:       wsdashboard.WorkspacesFilePath(configPath),
 		BoardExecutionActive: boards.ExecutionActiveForReplyID,
@@ -595,6 +624,8 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 			}
 		},
 	})
+	splash := progress.splash
+	defer splash.Close()
 	if err != nil {
 		stopPiProbe()
 		closeDoStates()
@@ -616,14 +647,14 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		closeTracker()
 		return fail(err)
 	}
-	reportStage(wssplash.StageIndex)
+	progress.report(wssplash.StageIndex)
 	postStartDone := make(chan struct{})
 	stopReadyBarrier := startStartupReadyBarrier(
 		daemon.InitialRefreshDone(),
 		postStartDone,
 		daemon.Done(),
 		func() {
-			completeStartupReady(reportStage, splash, wssplash.DefaultReadyDrainTimeout)
+			completeStartupReady(progress.report, splash, wssplash.DefaultReadyDrainTimeout)
 		},
 		func() {
 			splash.Close()
@@ -1138,10 +1169,20 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 
 var prepareDashboardSuccessor = wsdashboard.PrepareDetachedSuccessor
 
-func dashboardStarters(ctx context.Context, dir string, candidate func() (string, error), strict bool) (dashboardSpawner, dashboardPreparer, func() <-chan error) {
-	// latestDone is the newest cold spawn's exit channel, replaced on every
-	// spawn (nil for launchd launches), so a wait never observes a stale
-	// exit from an earlier spawn.
+// dashboardStarters wires the detached diagnostic transfer. Each
+// spawn or prepare mints a fresh attempt nonce and appends the private flag to the same-build
+// candidate's arguments (the candidate is this executable or its
+// staged copy), so a detached successor can report its typed cutover
+// diagnostic back through the attempt slot. A nil transfer creates an
+// ephemeral one for callers that never read the slot (LAN replacement);
+// the daemon-start starter passes its own so it can merge the result.
+// The in-process serve path never goes through here.
+func dashboardStarters(ctx context.Context, dir string, candidate func() (string, error), strict bool, transfer *daemonCutoverDiagnosticTransfer) (dashboardSpawner, dashboardPreparer, func() <-chan error) {
+	if transfer == nil {
+		transfer = newDaemonCutoverDiagnosticTransfer(dir)
+	}
+	// Replace latestDone on every cold spawn so a wait never observes
+	// a stale exit from an earlier spawn.
 	var mu sync.Mutex
 	var latestDone <-chan error
 	spawn := func(args []string) error {
@@ -1149,6 +1190,7 @@ func dashboardStarters(ctx context.Context, dir string, candidate func() (string
 		if err != nil {
 			return err
 		}
+		args = appendDaemonCutoverDiagFlag(args, transfer.mint())
 		done, err := wsdashboard.SpawnDetachedContextWithExit(ctx, exe, append(args, "--lock-wait", wsdashboard.SuccessorLockWait.String()), dir, strict)
 		mu.Lock()
 		latestDone = done
@@ -1165,6 +1207,7 @@ func dashboardStarters(ctx context.Context, dir string, candidate func() (string
 		if err != nil {
 			return nil, err
 		}
+		args = appendDaemonCutoverDiagFlag(args, transfer.mint())
 		preflight, cancel := context.WithTimeout(ctx, 2*wsdashboard.DefaultStartWait)
 		defer cancel()
 		return prepareDashboardSuccessor(preflight, exe, args, dir, strict)

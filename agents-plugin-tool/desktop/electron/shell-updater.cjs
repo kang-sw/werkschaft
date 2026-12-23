@@ -153,6 +153,24 @@ function menuLabel(ready, locale = 'en') {
   return ready ? translate(locale, 'updater.restartLabel', { version: ready }) : translate(locale, 'updater.checkLabel');
 }
 
+// A returned shutdown answer is a refusal only when it positively says
+// so: the real endpoint throws on refusal and returns nothing, so
+// undefined/legacy numeric answers stay on the drained path, while an
+// explicit false, a failure kind/status, or an HTTP error status is a
+// structured refusal the install must not run over.
+const DRAIN_REFUSAL_KINDS = new Set([
+  'refused', 'failed', 'error', 'incomplete', 'unknown', 'stalled', 'not-stopped',
+]);
+function isDrainRefusal(answer) {
+  if (answer === false || answer === 'refused') return true;
+  if (!answer || typeof answer !== 'object' || Array.isArray(answer)) return false;
+  if (answer.ok === false || answer.accepted === false || answer.drained === false || answer.stopped === false) return true;
+  if (typeof answer.status === 'number' && answer.status >= 400) return true;
+  const kind = typeof answer.kind === 'string' ? answer.kind
+    : typeof answer.status === 'string' ? answer.status : '';
+  return DRAIN_REFUSAL_KINDS.has(kind);
+}
+
 function failure(state, version, message) {
   return { state, version, message, downloadPage: releasePage(version) };
 }
@@ -436,18 +454,59 @@ class ShellUpdater extends EventEmitter {
     return bytes;
   }
 
+  // Structured pre-update drain handoff: { status, version? } with
+  // status 'none' (no daemon discovered), 'unavailable' (discovery
+  // itself failed, so no live daemon is proven), 'newer' (a strictly
+  // newer daemon is preserved untouched), 'drained', 'refused'
+  // (shutdown threw or returned a refusal), or 'stalled'
+  // (waitStopped reported the daemon still answering). The caller
+  // installs only on none/unavailable/newer/drained; refused and
+  // stalled abort the update instead of installing over a live
+  // daemon. Raw drain errors are never propagated into status text:
+  // only the fixed local log line below carries the failure.
   async preDrainDaemon(version) {
+    let daemon;
     try {
-      // Discovery queries live /health with a 2s bound. Never drain a newer daemon.
-      const daemon = await this.discoverDaemon();
-      const order = daemon ? comparePrecedence(daemon.version, version) : null;
-      if (!daemon || order > 0) return;
-      // Drain on behalf of the offered successor, which may be newer than this shell.
-      await daemon.shutdown({ callerVersion: version, intent: 'pre-update-drain' });
-      await daemon.waitStopped(45000);
+      // Discovery queries live /health with a 2s bound.
+      daemon = await this.discoverDaemon();
     } catch (error) {
       this.log('Could not pre-drain the dashboard daemon; the next launch will reconcile it.');
+      return { status: 'unavailable' };
     }
+    if (!daemon) return { status: 'none' };
+    let order;
+    try {
+      order = comparePrecedence(daemon.version, version);
+    } catch (error) {
+      this.log('Could not pre-drain the dashboard daemon; the next launch will reconcile it.');
+      return { status: 'refused' };
+    }
+    // Never drain a newer daemon.
+    if (order > 0) return { status: 'newer', version: daemon.version };
+    let answer;
+    try {
+      // Drain on behalf of the offered successor, which may be newer than this shell.
+      answer = await daemon.shutdown({ callerVersion: version, intent: 'pre-update-drain' });
+    } catch (error) {
+      this.log('Could not pre-drain the dashboard daemon; the next launch will reconcile it.');
+      return { status: 'refused' };
+    }
+    if (isDrainRefusal(answer)) {
+      this.log('Could not pre-drain the dashboard daemon; the next launch will reconcile it.');
+      return { status: 'refused' };
+    }
+    let stopped;
+    try {
+      stopped = await daemon.waitStopped(45000);
+    } catch (error) {
+      this.log('Could not pre-drain the dashboard daemon; the next launch will reconcile it.');
+      return { status: 'refused' };
+    }
+    if (stopped === false) {
+      this.log('Could not pre-drain the dashboard daemon; the next launch will reconcile it.');
+      return { status: 'stalled' };
+    }
+    return { status: 'drained', version: daemon.version };
   }
 
   async installPackage(offer, bytes) {
@@ -490,12 +549,22 @@ class ShellUpdater extends EventEmitter {
           await this.waitForConnection();
           const bytes = await this.stagedBytes(offer);
           drainAttempted = true;
-          await this.preDrainDaemon(offer.version);
-          const restart = await this.installPackage(offer, bytes);
-          restart();
-          this.quit();
-          applied = true;
-          return null;
+          const drain = await this.preDrainDaemon(offer.version);
+          // A proven live daemon that refused or stalled the drain
+          // blocks the install: overwriting its files would lock or
+          // orphan it. Discovery-unavailable, newer, none and drained
+          // outcomes proceed; a preDrainDaemon override returning a
+          // legacy undefined keeps the drained path. Cancellation and
+          // draft release below are preserved on this abort.
+          if (drain && (drain.status === 'refused' || drain.status === 'stalled')) {
+            message = this.t('updater.install.drainFailed');
+          } else {
+            const restart = await this.installPackage(offer, bytes);
+            restart();
+            this.quit();
+            applied = true;
+            return null;
+          }
         } catch (error) {
           this.log(`Shell update install failed: ${error.message}`);
           message = this.t('updater.install.failed');
@@ -584,5 +653,5 @@ class ShellUpdater extends EventEmitter {
 
 module.exports = {
   ShellUpdater, FIRST_CHECK_MS, INTERVAL_MS, MIN_CHECK_INTERVAL_MS, CHECK_LABEL, UNAVAILABLE, BUSY, menuLabel,
-  normalizeCheckErrorMessage, normalizeDownloadErrorMessage,
+  normalizeCheckErrorMessage, normalizeDownloadErrorMessage, isDrainRefusal,
 };

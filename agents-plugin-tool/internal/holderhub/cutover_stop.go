@@ -156,6 +156,134 @@ func validCutoverDeadOwnerVersion(version string) bool {
 	return err == nil
 }
 
+// ValidateDeadOwnerProofForCandidate is the candidate-relative scoped
+// alternative to ValidateDeadOwnerProof for the production locked start:
+// the proof is valid only when its version names the minor immediately
+// below the candidate's major.minor (same major, candidate minor minus
+// one, canonical patch), so a 0.57 candidate accepts a 0.56.x drained
+// owner while a 0.56 candidate accepts exactly the historical 0.55.x
+// shape. The candidate version may itself carry a valid prerelease
+// and/or build suffix (see candidatePriorMinor); the proof version
+// stays strict and bare — no prefix or suffix is ever accepted there.
+// The standalone ValidateDeadOwnerProof keeps its strict 0.55.x
+// contract unchanged for direct callers and tests. PID range and the
+// 64-lowercase-hex content hash rules are identical.
+func ValidateDeadOwnerProofForCandidate(proof DeadOwnerProof, candidateVersion string) error {
+	if proof.PID <= 0 || int64(proof.PID) > int64(1<<32-1) {
+		return fmt.Errorf("dead-owner pid %d is out of range", proof.PID)
+	}
+	wantMajor, wantMinor, err := candidatePriorMinor(candidateVersion)
+	if err != nil {
+		return err
+	}
+	if !validCutoverDeadOwnerVersionFor(proof.Version, wantMajor, wantMinor) {
+		return fmt.Errorf("dead-owner version %q is not the minor immediately below candidate %q", proof.Version, candidateVersion)
+	}
+	if !validCutoverContentHash(proof.ContentHash) {
+		return fmt.Errorf("dead-owner content hash is not 64 lowercase hex characters")
+	}
+	return nil
+}
+
+// candidatePriorMinor parses a canonical major.minor.patch candidate
+// version and returns the major.minor immediately below it. The numeric
+// core must stay canonical (digits only, no leading zeros, minor > 0),
+// and the candidate may carry an optional "-<prerelease>" and/or
+// "+<build>" suffix. Suffix identifiers are validated exactly like
+// wsdashboard's parseVersion (internal/wsdashboard/version.go): each
+// dot-separated identifier is non-empty and drawn from [0-9A-Za-z-];
+// build metadata is cut before the prerelease so combined suffixes
+// such as "0.56.1-canary.1+build.42" parse. A malformed or empty
+// suffix fails closed. This package cannot import wsdashboard (it
+// imports holderhub), so the identifier rule is mirrored locally in
+// validCutoverCandidateDotIdentifiers.
+func candidatePriorMinor(candidateVersion string) (int, int, error) {
+	core := candidateVersion
+	if base, build, hasBuild := strings.Cut(core, "+"); hasBuild {
+		if !validCutoverCandidateDotIdentifiers(build) {
+			return 0, 0, fmt.Errorf("candidate version %q is not a canonical major.minor.patch release", candidateVersion)
+		}
+		core = base
+	}
+	if base, suffix, hasPre := strings.Cut(core, "-"); hasPre {
+		if !validCutoverCandidateDotIdentifiers(suffix) {
+			return 0, 0, fmt.Errorf("candidate version %q is not a canonical major.minor.patch release", candidateVersion)
+		}
+		core = base
+	}
+	parts := strings.Split(core, ".")
+	if len(parts) != 3 {
+		return 0, 0, fmt.Errorf("candidate version %q is not a major.minor.patch release", candidateVersion)
+	}
+	nums := make([]int, 3)
+	for i, part := range parts {
+		if part == "" || (len(part) > 1 && part[0] == '0') {
+			return 0, 0, fmt.Errorf("candidate version %q is not a canonical major.minor.patch release", candidateVersion)
+		}
+		for _, r := range part {
+			if r < '0' || r > '9' {
+				return 0, 0, fmt.Errorf("candidate version %q is not a canonical major.minor.patch release", candidateVersion)
+			}
+		}
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return 0, 0, fmt.Errorf("candidate version %q is not a canonical major.minor.patch release", candidateVersion)
+		}
+		nums[i] = n
+	}
+	if nums[1] == 0 {
+		return 0, 0, fmt.Errorf("candidate version %q has no prior minor", candidateVersion)
+	}
+	return nums[0], nums[1] - 1, nil
+}
+
+func validCutoverDeadOwnerVersionFor(version string, wantMajor, wantMinor int) bool {
+	parts := strings.Split(version, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minor, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil || major != wantMajor || minor != wantMinor {
+		return false
+	}
+	if parts[0] != strconv.Itoa(major) || parts[1] != strconv.Itoa(minor) {
+		return false
+	}
+	patch := parts[2]
+	if patch == "" || (len(patch) > 1 && patch[0] == '0') {
+		return false
+	}
+	for _, r := range patch {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	_, err := strconv.Atoi(patch)
+	return err == nil
+}
+
+// validCutoverCandidateDotIdentifiers mirrors wsdashboard's
+// validDotIdentifiers (internal/wsdashboard/version.go): s is a
+// non-empty dot-separated list of non-empty [0-9A-Za-z-] identifiers.
+func validCutoverCandidateDotIdentifiers(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, part := range strings.Split(s, ".") {
+		if part == "" {
+			return false
+		}
+		for i := 0; i < len(part); i++ {
+			c := part[i]
+			if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func validCutoverContentHash(hash string) bool {
 	if len(hash) != 64 {
 		return false
@@ -194,6 +322,18 @@ func validCutoverContentHash(hash string) bool {
 func StopPriorMinorHoldersForDeadOwner(ctx context.Context, dir string, proof DeadOwnerProof) error {
 	if err := ValidateDeadOwnerProof(proof); err != nil {
 		return fmt.Errorf("holderhub: cutover dead-owner proof is invalid: %w", err)
+	}
+	return stopPriorMinorHolders(ctx, dir, &cutoverDeadOwner{proof: proof})
+}
+
+// StopPriorMinorHoldersForDeadOwnerCandidate is the candidate-relative
+// scoped alternative used by the production locked start: the proof's
+// version must name the minor immediately below candidateVersion (see
+// ValidateDeadOwnerProofForCandidate). Every other safeguard of
+// StopPriorMinorHoldersForDeadOwner is unchanged.
+func StopPriorMinorHoldersForDeadOwnerCandidate(ctx context.Context, dir string, proof DeadOwnerProof, candidateVersion string) error {
+	if err := ValidateDeadOwnerProofForCandidate(proof, candidateVersion); err != nil {
+		return fmt.Errorf("holderhub: cutover dead-owner proof is invalid for candidate: %w", err)
 	}
 	return stopPriorMinorHolders(ctx, dir, &cutoverDeadOwner{proof: proof})
 }

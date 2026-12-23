@@ -94,13 +94,22 @@ func TestHolderCutoverRefusalClassificationAndHints(t *testing.T) {
 		strings.Contains(optIn.Error(), cutoverStopHoldersHint) {
 		t.Fatalf("opt-in active error = %v, want records-unresolved without active chain or hint", optIn)
 	}
-	for _, want := range []string{"after --cutover-stop-holders was requested", "no holder was retired or acknowledged without observed original-consumer Ack proof", "except an exclusively exited holder retired under validated dead-owner proof", "restart the original owner"} {
+	for _, want := range []string{"after --cutover-stop-holders was requested", "consented stop/census ladder did not verify cutover admission", "may already have retired prior-minor holders", "retry the upgrade with a daemon at or above the committed minor floor"} {
 		if !strings.Contains(optIn.Error(), want) {
 			t.Fatalf("opt-in error = %q, want %q", optIn, want)
 		}
 	}
 	if strings.Contains(optIn.Error(), "unchanged") {
 		t.Fatalf("opt-in error claims unchanged data: %q", optIn)
+	}
+	// The opt-in ladder may retire holders without original-consumer Ack
+	// (targeted stop, validated dead-owner proof, or OS force-stop census),
+	// so the guidance must not claim Ack-proof-only retirement or send the
+	// user back to restart an owner the ladder may already have retired.
+	for _, unwanted := range []string{"Ack proof", "restart the original owner", "before minor floor advancement"} {
+		if strings.Contains(optIn.Error(), unwanted) {
+			t.Fatalf("opt-in error = %q, must not contain %q", optIn, unwanted)
+		}
 	}
 	optInGeneric := holderCutoverOptInError(genericErr)
 	if !errors.Is(optInGeneric, ErrCutoverRecordsUnresolved) || !strings.Contains(optInGeneric.Error(), genericErr.Error()) {
@@ -134,6 +143,9 @@ func TestHolderCutoverFirstCrossingBoundaries(t *testing.T) {
 	}{
 		{"first 0.56 over 0.55", "0.56.0", MinorVersion{Major: 0, Minor: 55}, true, true},
 		{"later minor over old floor", "0.57.2", MinorVersion{Major: 0, Minor: 55}, true, true},
+		{"dynamic 0.57 over committed 0.56", "0.57.0", MinorVersion{Major: 0, Minor: 56}, true, true},
+		{"0.57 patch restart skips", "0.57.1", MinorVersion{Major: 0, Minor: 57}, true, false},
+		{"0.56 below committed 0.57", "0.56.9", MinorVersion{Major: 0, Minor: 57}, true, false},
 		{"next major over old floor", "1.0.0", MinorVersion{Major: 0, Minor: 55}, true, true},
 		{"committed floor skips", "0.56.0", MinorVersion{Major: 0, Minor: 56}, true, false},
 		{"post-crossing restart skips", "0.56.1", MinorVersion{Major: 0, Minor: 56}, true, false},

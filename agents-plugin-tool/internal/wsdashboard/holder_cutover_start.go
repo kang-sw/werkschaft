@@ -9,6 +9,8 @@ import (
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/holderhub"
+	"github.com/kang-sw/devenv/internal/wsproctree"
+	"github.com/kang-sw/devenv/internal/wsquarantine"
 )
 
 // holderCutoverFloor is the first minor that requires the read-only holder
@@ -33,10 +35,13 @@ type holderCutoverStartHooks struct {
 	// exec) after the opt-in stop on a fresh crossing, and recomputes it
 	// on a pending-floor restart. It performs no persistent writes.
 	stage func(context.Context, string) (holderCutoverStage, error)
-	// verifyQuiescent is the read-only post-stop quiescence proof. On a
+	// verifyQuiescent is the read-only Go-holder quiescence proof. On a
 	// pending-floor restart it runs before recomputation so live or new
 	// holder work is refused, never misclassified as dead candidates. On
-	// a fresh opt-in crossing the production stop already quiesces.
+	// a fresh consented crossing the ladder runs it after the targeted
+	// stop (and again after remediation): the stage itself plans only
+	// legacy/records/hosted, so a dead or malformed Go holder invisible
+	// to the process census must still route through quarantine.
 	verifyQuiescent func(context.Context, string) error
 	// reconcileRegistrations applies staged registration-only repairs;
 	// invoked only after the verified floor commit.
@@ -53,6 +58,26 @@ type holderCutoverStartHooks struct {
 	// pre-publish resources (companion messenger ring, plan usage, foreign
 	// schedule) are open, before archive-layout restoration can fail.
 	afterStartupResources func(*Daemon)
+	// census and forceStop are the wsproctree seams for the locked cutover
+	// ladder (holder_cutover_ladder.go). Production defaults delegate to
+	// wsproctree.Census / wsproctree.ForceStop; tests must inject synthetic
+	// backends through these hooks (or wsproctree.InstallCutoverBackend)
+	// and never rely on host process enumeration.
+	census    func(context.Context, string) ([]wsproctree.Survivor, error)
+	forceStop func(context.Context, string) ([]wsproctree.Survivor, error)
+	// readFloorState snapshots physical floor + reconstruction evidence
+	// for corrupt-floor admission. Production uses ReadMinorFloorState.
+	readFloorState func(dir string) MinorFloorState
+	// repairFloor is the locked corrupt-floor reconstruction seam.
+	// Production uses RepairMinorFloor.
+	repairFloor func(dir string, opts MinorFloorRepairOptions) (MinorFloorRepairResult, error)
+	// quarantineRecords/quarantineHolders/quarantineHosted are the
+	// post-floor remediation seams run by the ladder under dashboard.lock
+	// after OS zero-survivor proof. Production uses the standalone
+	// quarantineCutover* helpers, which never run from preflight.
+	quarantineRecords func(context.Context, string, *wsquarantine.Batch) error
+	quarantineHolders func(context.Context, string, *wsquarantine.Batch) error
+	quarantineHosted  func(context.Context, string, *wsquarantine.Batch) error
 }
 
 func defaultHolderCutoverStartHooks() holderCutoverStartHooks {
@@ -68,6 +93,13 @@ func defaultHolderCutoverStartHooks() holderCutoverStartHooks {
 		writeIntent:            writeHolderCutoverIntent,
 		readIntent:             readHolderCutoverIntent,
 		clearIntent:            clearHolderCutoverIntent,
+		census:                 wsproctree.Census,
+		forceStop:              wsproctree.ForceStop,
+		readFloorState:         ReadMinorFloorState,
+		repairFloor:            RepairMinorFloor,
+		quarantineRecords:      quarantineCutoverRecords,
+		quarantineHolders:      quarantineCutoverHolders,
+		quarantineHosted:       quarantineCutoverHosted,
 	}
 }
 
@@ -106,21 +138,61 @@ func (h holderCutoverStartHooks) normalize() holderCutoverStartHooks {
 	if h.clearIntent == nil {
 		h.clearIntent = def.clearIntent
 	}
+	if h.census == nil {
+		h.census = def.census
+	}
+	if h.forceStop == nil {
+		h.forceStop = def.forceStop
+	}
+	if h.readFloorState == nil {
+		h.readFloorState = def.readFloorState
+	}
+	if h.repairFloor == nil {
+		h.repairFloor = def.repairFloor
+	}
+	if h.quarantineRecords == nil {
+		h.quarantineRecords = def.quarantineRecords
+	}
+	if h.quarantineHolders == nil {
+		h.quarantineHolders = def.quarantineHolders
+	}
+	if h.quarantineHosted == nil {
+		h.quarantineHosted = def.quarantineHosted
+	}
 	return h
 }
 
-// firstHolderCutoverCrossing reports whether starting candidateVersion crosses
-// into the 0.56 minor boundary for the first time. A committed 0.56+ floor is a
-// compatible restart and skips the cutover census.
+// firstHolderCutoverCrossing reports whether starting candidateVersion
+// crosses into a new minor above the committed floor. The historical
+// cutover minimum is kept only as the migration gate: any candidate at
+// or above it that exceeds the trusted floor crosses (each later minor
+// transition alike), while a candidate at or below the floor is a
+// compatible restart that skips the cutover census. Legacy absence
+// (hasFloor=false) is a crossing for this pure predicate — the strict
+// preflight therefore always runs on absence — while destructive
+// permission on absence additionally requires established state (see
+// absentFloorDestructiveCrossing / InspectCutoverAdmission).
 func firstHolderCutoverCrossing(candidateVersion string, floor MinorVersion, hasFloor bool) bool {
 	candidate, ok := parseMinorFromVersion(candidateVersion)
-	if !ok || candidate.Compare(holderCutoverFloor) < 0 {
+	if !ok {
 		return false
 	}
-	if hasFloor && floor.Compare(holderCutoverFloor) >= 0 {
-		return false
+	return candidateCrosses(candidate, floor, hasFloor)
+}
+
+// effectiveFloorPair resolves the admission fence for crossing gates:
+// the physical floor when readable, otherwise (corrupt physical file)
+// the trusted reconstruction evidence. It never treats a pending
+// witness or evidence alone as a commit for an absent floor.
+func (h holderCutoverStartHooks) effectiveFloorPair(dir string) (MinorVersion, bool) {
+	state := h.readFloorState(dir)
+	if state.PhysicalError != nil {
+		return state.EffectiveFloor()
 	}
-	return true
+	if state.HasPhysical {
+		return state.Physical, true
+	}
+	return MinorVersion{}, false
 }
 
 // ValidateCommandVersion rejects an unparseable production command version so
@@ -183,16 +255,24 @@ func holderCutoverLockedRecheckError(err error) error {
 
 // holderCutoverOptInError guides a refused opt-in (--cutover-stop-holders)
 // attempt. Its message deliberately makes no unchanged-data claim: an opt-in
-// attempt may have stopped holders before the refusal. Any failure class
+// attempt may have stopped holders before the refusal. It also makes no
+// Ack-proof-only claim: the consented ladder may retire holders through
+// the targeted stop, validated dead-owner proof, or the OS force-stop
+// census, so the guidance must not send the user back to restart an
+// original owner the ladder may already have retired. Any failure class
 // (including still-active holders found after the stop attempt) is converted
 // to ErrCutoverRecordsUnresolved so it never re-opens the confirmation modal.
 func holderCutoverOptInError(err error) error {
 	classified := asCutoverRecordsUnresolved(classifyCutoverError(err))
-	return fmt.Errorf("dashboard: holder cutover recheck under %s failed before minor floor advancement after --cutover-stop-holders was requested; no holder was retired or acknowledged without observed original-consumer Ack proof for every affected exit, except an exclusively exited holder retired under validated dead-owner proof with no foreign attachment; finish or complete outstanding old-owner work, restart the original owner to complete normal durable consumption, then retry the upgrade: %w", lockFileName, classified)
+	return fmt.Errorf("dashboard: holder cutover recheck under %s failed after --cutover-stop-holders was requested; the consented stop/census ladder did not verify cutover admission, and any stop attempt may already have retired prior-minor holders, so outstanding old-owner work is not assumed intact; retry the upgrade with a daemon at or above the committed minor floor if one has committed, otherwise with the candidate daemon: %w", lockFileName, classified)
 }
 
-func holderCutoverPrecommitWaitError() error {
-	return fmt.Errorf("dashboard: successor did not become ready and %s is still below minor %s; restart the original owner to complete normal durable consumption before retrying the upgrade (no automatic old-version start or acknowledgement was attempted)", MinorFloorFile, holderCutoverFloor)
+func holderCutoverPrecommitWaitErrorFor(candidateVersion string) error {
+	target := holderCutoverFloor.String()
+	if cand, ok := parseMinorFromVersion(candidateVersion); ok {
+		target = cand.String()
+	}
+	return fmt.Errorf("dashboard: successor did not become ready and %s is still below minor %s; restart the original owner to complete normal durable consumption before retrying the upgrade (no automatic old-version start or acknowledgement was attempted)", MinorFloorFile, target)
 }
 
 // holderCutoverDetachedWaitError guides a detached successor that never
@@ -202,15 +282,26 @@ func holderCutoverPrecommitWaitError() error {
 // converted to the non-modal unresolved class. The opt-in variant makes no
 // unchanged-data claim.
 func holderCutoverDetachedWaitError(err error, cutoverStopHolders bool) error {
+	return holderCutoverDetachedWaitErrorFor(err, cutoverStopHolders, "")
+}
+
+// holderCutoverDetachedWaitErrorFor is the candidate-aware form: the
+// guidance names the candidate minor the floor is still below instead
+// of always naming the historical cutover minimum.
+func holderCutoverDetachedWaitErrorFor(err error, cutoverStopHolders bool, candidateVersion string) error {
+	target := holderCutoverFloor.String()
+	if cand, ok := parseMinorFromVersion(candidateVersion); ok {
+		target = cand.String()
+	}
 	if cutoverStopHolders {
 		classified := asCutoverRecordsUnresolved(classifyCutoverError(err))
-		return fmt.Errorf("dashboard: successor did not become ready and %s is still below minor %s after --cutover-stop-holders was requested; finish or complete outstanding old-owner work, restart the original owner to complete normal durable consumption, then retry the upgrade: %w", MinorFloorFile, holderCutoverFloor, classified)
+		return fmt.Errorf("dashboard: successor did not become ready and %s is still below minor %s after --cutover-stop-holders was requested; finish or complete outstanding old-owner work, restart the original owner to complete normal durable consumption, then retry the upgrade: %w", MinorFloorFile, target, classified)
 	}
 	classified := classifyCutoverError(err)
 	if errors.Is(classified, ErrCutoverHoldersActive) {
-		return fmt.Errorf("dashboard: successor did not become ready and %s is still below minor %s; minor floor and original data are unchanged; restart the original owner to complete normal durable consumption, then retry the upgrade: %w%s", MinorFloorFile, holderCutoverFloor, classified, cutoverStopHoldersHint)
+		return fmt.Errorf("dashboard: successor did not become ready and %s is still below minor %s; minor floor and original data are unchanged; restart the original owner to complete normal durable consumption, then retry the upgrade: %w%s", MinorFloorFile, target, classified, cutoverStopHoldersHint)
 	}
-	return fmt.Errorf("dashboard: successor did not become ready and %s is still below minor %s; minor floor and original data are unchanged; restart the original owner to complete normal durable consumption, then retry the upgrade: %w", MinorFloorFile, holderCutoverFloor, classified)
+	return fmt.Errorf("dashboard: successor did not become ready and %s is still below minor %s; minor floor and original data are unchanged; restart the original owner to complete normal durable consumption, then retry the upgrade: %w", MinorFloorFile, target, classified)
 }
 
 // ensurePrecommitWaitGuidanceFor additionally runs the bounded, read-only
@@ -237,24 +328,24 @@ func (h holderCutoverStartHooks) ensurePrecommitWaitGuidanceWithFailure(dir, can
 	if candidateVersion == "" {
 		return nil
 	}
-	floor, hasFloor, err := h.readFloor(dir)
-	if err != nil {
-		return nil
-	}
+	// Effective fence: a corrupt physical floor resolves against trusted
+	// reconstruction evidence, so a candidate crossing that evidence (or
+	// a readable floor) is still classified here.
+	floor, hasFloor := h.effectiveFloorPair(dir)
 	if !firstHolderCutoverCrossing(candidateVersion, floor, hasFloor) {
 		return nil
 	}
 	if knownErr != nil {
-		return holderCutoverDetachedWaitError(knownErr, cutoverStopHolders)
+		return holderCutoverDetachedWaitErrorFor(knownErr, cutoverStopHolders, candidateVersion)
 	}
 	if successorInFlight {
-		return holderCutoverPrecommitWaitError()
+		return holderCutoverPrecommitWaitErrorFor(candidateVersion)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), holderCutoverClassificationTimeout)
 	censusErr := h.preflight(ctx, dir)
 	cancel()
 	if censusErr == nil {
-		return holderCutoverPrecommitWaitError()
+		return holderCutoverPrecommitWaitErrorFor(candidateVersion)
 	}
-	return holderCutoverDetachedWaitError(censusErr, cutoverStopHolders)
+	return holderCutoverDetachedWaitErrorFor(censusErr, cutoverStopHolders, candidateVersion)
 }

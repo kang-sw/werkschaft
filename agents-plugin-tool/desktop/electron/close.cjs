@@ -9,6 +9,14 @@
 //   log, timers?, now?, isLocalUrl?, quit?, setTitle? })
 //   -> { exit(kind), onBeforeQuit(event), allowQuit(), draftReady(opts),
 //        releaseDrafts(opts), isClosing() }
+//
+// Ordinary Full Quit stops the background gracefully first. When that
+// stop fails, stalls past FULL_STOP_BOUND_MS, or the daemon never exits,
+// the user is offered one explicit force-stop confirmation through
+// runtime.forceQuitAll() (the vetted daemon-recover full-quit helper);
+// declining or a missing force seam keeps the previous report-only
+// behavior. Draft checks and the full-quit question always run before
+// any stop or force-stop is offered.
 
 const nodePath = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -16,6 +24,7 @@ const { isDashboardUrl, pinOrigin, currentUrl, logger } = require('./bridge-util
 const { FAILURE_CATEGORIES, isFailureCategory, remainingDetails } = require('./full-stop-diagnostics.cjs');
 const { remoteLockRescueMessage } = require('./remote-lock-rescue.cjs');
 const { resolveLocale, translate } = require('./i18n.cjs');
+const { sanitizeSubReason, sanitizeSurvivors } = require('./daemon-recover.cjs');
 
 const EXIT = Object.freeze({ CLOSE: 'close', FULL_QUIT: 'full-quit' });
 const TITLE = 'Werkschaft';
@@ -24,6 +33,12 @@ const DRAFT_DEADLINE_MS = 2000;
 const DRAFT_POLL_MS = 40;
 const WAIT_STOPPED_MS = 20000;
 const SUCCESSOR_DELAY_MS = 1500;
+// Bound for one graceful /shutdown/all attempt at this layer. The
+// transport bound inside the daemon client is 150 s; this seam bound
+// only backstops a stalled stop request so the force-stop recovery can
+// be offered instead of waiting forever. A stop settling after the
+// bound is ignored (no late duplicate stop).
+const FULL_STOP_BOUND_MS = 180000;
 
 const CLOSE_TITLE = 'Close Werkschaft?';
 const CLOSE_MESSAGE = 'Some changes may not be saved. Close Werkschaft anyway? The background service keeps running.';
@@ -63,6 +78,25 @@ function fullQuitQuestion(sessions, draftsReady, locale = 'en') {
 function successorMessage(version, locale = 'en') {
   const suffix = version ? translate(locale, 'fullStop.successorSuffix', { version }) : '';
   return translate(locale, 'fullStop.successor', { suffix });
+}
+
+// The report after a declined or failed force-stop: fixed localized
+// text plus only the closed-set sub-reason and sanitized survivors the
+// runtime returned. Raw helper output never reaches the dialog.
+function forceQuitFailureMessage(result, locale = 'en') {
+  const lines = [translate(locale, 'close.forceQuit.failed')];
+  const source = result && typeof result === 'object' ? result : {};
+  const reason = sanitizeSubReason(source.sub_reason);
+  if (reason) lines.push(translate(locale, 'close.forceQuit.reason', { reason }));
+  const survivors = sanitizeSurvivors(source.survivors);
+  if (survivors && survivors.length) {
+    for (const survivor of survivors) {
+      lines.push(translate(locale, 'close.forceQuit.survivorLine', survivor));
+    }
+  } else {
+    lines.push(translate(locale, 'close.forceQuit.survivorsNone'));
+  }
+  return lines.join('\n');
 }
 
 // Normalizes whatever runtime.fullStop() answered into
@@ -300,31 +334,119 @@ function createExitController({
     const question = fullQuitQuestion(sessions, draftsReady, loc());
     if (question !== null && !(await confirm(t('close.quitTitle'), question, t('common.cancel'), t('common.stopAndQuit')))) return false;
     title(t('close.stoppingTitle'));
+    // One force-stop offer per full-quit attempt, only after the draft
+    // checks above and the question confirm. Without a force seam the
+    // report-only inform below preserves the previous behavior.
+    let forceOffered = false;
+    const offerForceQuit = async (report) => {
+      if (forceOffered) return false;
+      forceOffered = true;
+      if (!runtime || typeof runtime.forceQuitAll !== 'function') {
+        await inform(report.type, t('close.fullQuitTitle'), report.message);
+        return false;
+      }
+      const message = `${report.message}\n\n${t('close.forceQuit.message')}`;
+      if (!(await confirm(t('close.fullQuitTitle'), message, t('common.cancel'), t('common.forceStopAllWerkschaft')))) {
+        say('Full quit force-stop declined');
+        return false;
+      }
+      let result = null;
+      try { result = await runtime.forceQuitAll(); } catch { result = null; }
+      const ok = !!result && typeof result === 'object' && result.ok === true;
+      say(`Full quit force-stop ${ok ? 'succeeded' : 'failed'}`);
+      if (ok) return true;
+      await inform('warning', t('close.fullQuitTitle'), forceQuitFailureMessage(result, loc()));
+      return false;
+    };
     let outcome;
-    try {
-      if (!runtime || typeof runtime.fullStop !== 'function') throw new Error('the background cannot be reached');
-      outcome = normalizeOutcome(await runtime.fullStop({
-        confirmRemoteLockRescue: async prompt => confirm(t('remote.rescue.title'), remoteLockRescueMessage(prompt, loc()), t('common.cancel'), t('common.continue')),
-      }));
-    } catch (error) {
+    // Bound the graceful stop through the injected timers: a stalled
+    // request resolves as a timeout here, and its late settlement is
+    // ignored so no second stop can race the force recovery. Time spent
+    // waiting for the user to answer the remote-lock rescue modal is
+    // NOT counted toward the bound: the budget pauses while that dialog
+    // is open and resumes with only the pre-dialog remainder. A rescue
+    // prompt arriving after the bound (or after settlement) is answered
+    // Cancel without ever showing the dialog, so a late prompt cannot
+    // resume the destructive flagged stop the caller's timeout already
+    // abandoned for force recovery.
+    const stop = await new Promise((resolve) => {
+      let settled = false;
+      let timer = null;
+      let deadline = null;
+      let remainingMs = FULL_STOP_BOUND_MS;
+      let dialogDepth = 0;
+      const currentTime = () => {
+        try {
+          const value = now();
+          return Number.isFinite(value) ? value : null;
+        } catch { return null; }
+      };
+      const clearTimer = () => {
+        if (timer !== null) {
+          try { timers.clearTimeout(timer); } catch {}
+          timer = null;
+        }
+        deadline = null;
+      };
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimer();
+        resolve(value);
+      };
+      const armTimer = () => {
+        if (settled || timer !== null || dialogDepth > 0) return;
+        const at = currentTime();
+        deadline = at === null ? null : at + remainingMs;
+        timer = timers.setTimeout(() => finish({ timedOut: true }), Math.max(0, remainingMs));
+      };
+      const pauseForDialog = () => {
+        dialogDepth++;
+        if (dialogDepth !== 1) return;
+        const at = currentTime();
+        if (deadline !== null && at !== null) remainingMs = Math.max(0, deadline - at);
+        clearTimer();
+      };
+      const resumeAfterDialog = () => {
+        dialogDepth = Math.max(0, dialogDepth - 1);
+        if (dialogDepth === 0) armTimer();
+      };
+      const confirmRemoteLockRescue = async (prompt) => {
+        if (settled) return false;
+        pauseForDialog();
+        try {
+          return await confirm(t('remote.rescue.title'), remoteLockRescueMessage(prompt, loc()), t('common.cancel'), t('common.continue'));
+        } finally {
+          resumeAfterDialog();
+        }
+      };
+      armTimer();
+      Promise.resolve()
+        .then(() => {
+          if (!runtime || typeof runtime.fullStop !== 'function') throw new Error('the background cannot be reached');
+          return runtime.fullStop({ confirmRemoteLockRescue });
+        })
+        .then(value => finish({ value }), error => finish({ error }));
+    });
+    if (stop.timedOut) {
+      say('Full quit stop timed out; force-stop recovery offered');
+      return offerForceQuit(fullStopReport({ kind: 'unknown' }, undefined, loc()));
+    }
+    if ('error' in stop) {
       // Pass the thrown value itself: fullStopReport reads only its
       // closed-set category, so error text never reaches the dialog.
-      const report = fullStopReport(null, error, loc());
-      await inform(report.type, t('close.fullQuitTitle'), report.message);
-      return false;
+      return offerForceQuit(fullStopReport(null, stop.error, loc()));
     }
+    outcome = normalizeOutcome(stop.value);
     if (outcome.kind !== 'stopped') {
-      const report = fullStopReport(outcome, undefined, loc());
-      await inform(report.type, t('close.fullQuitTitle'), report.message);
-      return false;
+      return offerForceQuit(fullStopReport(outcome, undefined, loc()));
     }
     let exited = outcome.exited;
     if (exited === undefined && typeof runtime.waitStopped === 'function') {
       try { exited = (await runtime.waitStopped(WAIT_STOPPED_MS)) === true; } catch { exited = false; }
     }
     if (exited === false) {
-      await inform('warning', t('close.fullQuitTitle'), t('fullStop.stoppedButRunning'));
-      return false;
+      return offerForceQuit(fullStopReport({ kind: 'stopped' }, undefined, loc()));
     }
     let successor = outcome.successor;
     if (successor === undefined && typeof runtime.successor === 'function') {
@@ -408,7 +530,7 @@ function createExitController({
 
 module.exports = {
   EXIT, TITLE, STOPPING_TITLE, CLOSE_MESSAGE, NOT_CONNECTED, STOPPED_BUT_RUNNING,
-  DRAFT_DEADLINE_MS, DRAFT_POLL_MS, WAIT_STOPPED_MS, SUCCESSOR_DELAY_MS,
-  every, fullQuitQuestion, successorMessage, normalizeOutcome, fullStopReport,
+  DRAFT_DEADLINE_MS, DRAFT_POLL_MS, WAIT_STOPPED_MS, SUCCESSOR_DELAY_MS, FULL_STOP_BOUND_MS,
+  every, fullQuitQuestion, successorMessage, forceQuitFailureMessage, normalizeOutcome, fullStopReport,
   draftReady, releaseDocument, defaultIsLocalUrl, createExitController,
 };

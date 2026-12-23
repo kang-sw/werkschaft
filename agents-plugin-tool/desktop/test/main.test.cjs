@@ -1091,8 +1091,9 @@ for (const platform of ['darwin', 'win32']) {
     s = await startApp(ctx, { platform, dialogResponder: async () => { s.main.calls.push(['dialog']); return { response: 1 }; } });
     const confirm = s.runtime.options.confirmCutoverStopHolders;
     assert.equal(typeof confirm, 'function');
-    assert.equal(typeof s.runtime.options.quitNow, 'function');
-    assert.equal(typeof s.runtime.options.cutoverNotice, 'function');
+    assert.equal(typeof s.runtime.options.confirmCutoverForceStop, 'function');
+    assert.equal(s.runtime.options.quitNow, undefined, 'the removed silent-quit seam is never wired into the runtime');
+    assert.equal(s.runtime.options.cutoverNotice, undefined, 'the removed OK-only notice seam is never wired into the runtime');
 
     s.main.calls.length = 0;
     s.main.minimize();
@@ -1112,7 +1113,8 @@ for (const platform of ['darwin', 'win32']) {
     assert.equal(dialogOptions.type, 'warning');
     assert.equal(dialogOptions.title, 'Stop running sessions and upgrade?');
     assert.match(dialogOptions.message, /Active sessions from the previous version \(0\.56\.2\) must stop before Werkschaft 0\.57\.0 can start\./);
-    assert.match(dialogOptions.message, /Stops running sessions and background jobs in one step, then starts the 0\.57\.0 upgrade\./);
+    assert.match(dialogOptions.message, /Stops running sessions and background jobs, then starts the 0\.57\.0 upgrade\./);
+    assert.match(dialogOptions.message, /force-stops its remaining background processes and retries automatically/);
     assert.match(dialogOptions.message, /Keeps your current sessions running\./);
     assert.equal(dialogOptions.message.includes('0.55.x'), false);
     assert.equal(dialogOptions.buttons.some(label => label.includes('&')), false, 'no Win32 mnemonic truncation');
@@ -1170,32 +1172,55 @@ test('ko locale: cutover, remote rescue and notice dialogs localize with safe de
   assert.deepEqual([...options.buttons], ['취소', '계속 진행']);
   assert.equal(options.message, prompt.message);
   assert.match(options.message, /원격 작업 기록이 2건 남아 있습니다/);
-  await s.runtime.options.cutoverNotice('warning', '제목', '본문');
-  assert.deepEqual([...s.dialogCalls.at(-1)[1].buttons], ['확인']);
+  s.hooks.state.connecting = {};
+  assert.equal(await s.runtime.options.confirmCutoverForceStop({
+    subReason: 'termination_failed', survivors: [{ pid: 4242, image: 'ws-mcp.exe' }],
+  }), true);
+  const forceOptions = s.dialogCalls.at(-1)[1];
+  assert.deepEqual([...forceOptions.buttons], ['취소', '모든 ws-mcp 강제 종료 후 재시도']);
+  assert.match(forceOptions.message, /ws-mcp\.exe \(PID 4242\)/);
+  assert.equal(forceOptions.buttons.includes('확인'), false, 'never an OK-only dead end');
 });
 
-test('cutoverNotice reveals the window and maps types; quitNow exits through the wired callback', async ctx => {
-  const s = await startApp(ctx, { platform: 'darwin' });
+test('confirmCutoverForceStop is the OS-refusal action dialog: dedup per attempt, Cancel default, never OK-only, never quits', async ctx => {
+  let s;
+  s = await startApp(ctx, { platform: 'darwin', dialogResponder: async () => { s.main.calls.push(['dialog']); return { response: 1 }; } });
+  const force = s.runtime.options.confirmCutoverForceStop;
+  assert.equal(typeof force, 'function');
+  assert.equal(s.runtime.options.cutoverNotice, undefined);
+  assert.equal(s.runtime.options.quitNow, undefined);
   s.main.calls.length = 0;
-  await s.runtime.options.cutoverNotice('warning', 'Upgrade to 0.56.0 stopped', 'still active');
-  assert.deepEqual(s.main.calls.map(([name]) => name), ['show', 'focus']);
-  const [parent, options] = s.dialogCalls[0];
+  s.main.minimize();
+  const attempt = {};
+  s.hooks.state.connecting = attempt;
+  const context = { subReason: 'termination_failed', survivors: [{ pid: 4242, image: 'ws-mcp.exe' }, { pid: 4243, image: 'ws-mcp-dashboard.exe' }] };
+  const first = force(context);
+  const second = force(context);
+  assert.strictEqual(first, second, 'one dialog per connect attempt');
+  assert.equal(await first, true, 'the Force-Stop button (index 1) confirms the retry');
+  assert.deepEqual(s.main.calls.map(([name]) => name), ['minimize', 'show', 'restore', 'focus', 'dialog']);
+  const [parent, options] = s.dialogCalls.at(-1);
   assert.equal(parent, s.main);
-  assert.deepEqual({ type: options.type, title: options.title, message: options.message, buttons: [...options.buttons],
-    defaultId: options.defaultId, cancelId: options.cancelId },
-  { type: 'warning', title: 'Upgrade to 0.56.0 stopped', message: 'still active', buttons: ['OK'], defaultId: 0, cancelId: 0 });
-  await s.runtime.options.cutoverNotice('info', 'Upgrade to 0.56.0 blocked', 'unresolved');
-  assert.equal(s.dialogCalls[1][1].type, 'info');
-  await s.runtime.options.cutoverNotice('anything-else', 't', 'm');
-  assert.equal(s.dialogCalls[2][1].type, 'info', 'non-warning types render as info');
-  s.respondDialog(async () => { throw new Error('dialog failed'); });
-  await s.runtime.options.cutoverNotice('warning', 't', 'm'); // never throws into the runtime flow
+  assert.deepEqual([...options.buttons], ['Cancel', 'Force-Stop All ws-mcp and Retry']);
+  assert.equal(options.defaultId, 0, 'Cancel is the safe default');
+  assert.equal(options.cancelId, 0);
+  assert.equal(options.type, 'warning');
+  assert.match(options.message, /Reason: termination_failed/);
+  assert.match(options.message, /• ws-mcp\.exe \(PID 4242\)/);
+  assert.match(options.message, /• ws-mcp-dashboard\.exe \(PID 4243\)/);
+  assert.equal(options.buttons.includes('OK'), false, 'never an OK-only dead-end modal');
 
-  s.hooks.state.connecting = null;
-  assert.equal(await s.runtime.options.confirmCutoverStopHolders(), false, 'headless-shaped failure declines');
-  s.runtime.options.quitNow();
-  assert.deepEqual(s.allowQuitCalls, [1]);
-  assert.deepEqual(s.exits, [0]);
+  s.hooks.state.connecting = {};
+  s.respondDialog(async () => ({ response: 0 }));
+  assert.equal(await force(context), false, 'Cancel keeps state and declines the retry');
+  s.hooks.state.connecting = {};
+  s.respondDialog(async () => undefined);
+  assert.equal(await force(context), false, 'a missing answer declines');
+  s.hooks.state.connecting = {};
+  s.respondDialog(async () => { throw new Error('dialog failed'); });
+  assert.equal(await force(context), false, 'a dialog error declines without throwing into the runtime flow');
+  assert.deepEqual(s.allowQuitCalls, [], 'declining never quits silently');
+  assert.deepEqual(s.exits, []);
 });
 
 test('win32 startup fires the Layer 3 sweep fire-and-forget with no updater present', async t => {

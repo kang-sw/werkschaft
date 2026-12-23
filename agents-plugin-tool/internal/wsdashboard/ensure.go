@@ -82,7 +82,7 @@ type EnsureOptions struct {
 	// than dir's daemon-minor-floor and lowers the floor to that candidate's
 	// minor under the singleton lock. It never drains a healthy newer daemon.
 	BelowFloor bool
-	// CutoverStopHolders defers a first-crossing preliminary refusal to the
+	// CutoverStopHolders defers a minor-crossing preliminary refusal to the
 	// successor and propagates --cutover-stop-holders to it, so the one
 	// lock-protected stop routine under dashboard.lock owns stopping. It is
 	// explicit CLI consent only (never environment-implied).
@@ -283,10 +283,14 @@ func ensureWithHooks(ctx context.Context, opts EnsureOptions, hooks holderCutove
 				return OutcomeStarted, nil
 			case err == nil:
 				intent = replaceIntent(info, opts)
-				floor, hasFloor, err := checkMinorFloorForIntent(opts.Dir, opts.Version, intent, opts.BelowFloor)
-				if err != nil {
+				if _, _, err := checkMinorFloorForIntent(opts.Dir, opts.Version, intent, opts.BelowFloor); err != nil {
 					return OutcomeUnavailable, err
 				}
+				// Effective fence: a corrupt physical floor resolves
+				// against trusted reconstruction evidence, so a crossing
+				// above that evidence (or a readable floor) is gated here;
+				// a same-minor candidate against the evidence is not.
+				floor, hasFloor := hooks.effectiveFloorPair(opts.Dir)
 				if firstHolderCutoverCrossing(opts.Version, floor, hasFloor) && !opts.CutoverStopHolders {
 					// A healthy predecessor is still running: never run the
 					// disk census against data it may concurrently rewrite,

@@ -81,7 +81,19 @@ test('translate interpolates named values and leaves missing placeholders intact
 test('cutover consent copy is verbatim in both locales with runtime versions', () => {
   const en = translate('en', 'cutover.consent.message', { target: '0.57.0', prev: '0.56.2' });
   assert.match(en, /Active sessions from the previous version \(0\.56\.2\) must stop before Werkschaft 0\.57\.0 can start\./);
-  assert.match(en, /• Stop Sessions and Upgrade: Stops running sessions and background jobs in one step, then starts the 0\.57\.0 upgrade\./);
+  assert.match(en, /• Stop Sessions and Upgrade: Stops running sessions and background jobs, then starts the 0\.57\.0 upgrade\./);
+  assert.match(en, /force-stops its remaining background processes and retries automatically/);
+  assert.match(en, /or shows the normal connection failure if it cannot continue/);
+  assert.equal(en.includes('앱이 종료됩니다'), false);
+  const enForce = translate('en', 'cutover.forceRetry.message', { reason: 'termination_failed', survivors: '• ws-mcp.exe (PID 4242)' });
+  assert.match(enForce, /Reason: termination_failed/);
+  assert.match(enForce, /• ws-mcp\.exe \(PID 4242\)/);
+  assert.match(enForce, /Force-Stop All ws-mcp and Retry/);
+  assert.equal(translate('en', 'common.forceStopAllWerkschaftRetry'), 'Force-Stop All ws-mcp and Retry');
+  assert.equal(translate('ko', 'common.forceStopAllWerkschaftRetry'), '모든 ws-mcp 강제 종료 후 재시도');
+  assert.match(translate('en', 'cutover.floorUnknown'), /nothing was stopped/);
+  assert.match(translate('en', 'cutover.floorUnknown'), /Install a current Werkschaft release, then retry\./);
+  assert.match(translate('ko', 'cutover.floorUnknown'), /최신 Werkschaft 릴리스를 설치한 뒤 다시 시도하세요/);
   assert.match(en, /• Cancel: Keeps your current sessions running\./);
   const ko = translate('ko', 'cutover.consent.message', { target: '0.57.0', prev: '0.56.2' });
   assert.match(ko, /Werkschaft 0\.57\.0 버전을 시작하려면 이전 버전\(0\.56\.2\)에서 실행 중인 세션과 작업을 먼저 종료해야 합니다\./);
@@ -190,6 +202,7 @@ test('known daemon refusal reasons localize at presentation sinks only, unknown 
     ['Active 0.55.x sessions or holders must stop before 0.56.0 can start.', 'cutover.abort.holdersActiveRefusal'],
     ['Some 0.55.x session records could not be resolved. Finish or close the original 0.55.x owner, then retry.', 'cutover.abort.recordsUnresolved'],
     ['The selected daemon is below the daemon-minor floor and will not be started.', 'daemonRefusal.belowFloor'],
+  ['The daemon version history could not be verified, so nothing was stopped and no older version was started. Install a current Werkschaft release, then retry.', 'cutover.floorUnknown'],
     ['The daemon did not finish starting, and the daemon-minor floor has already advanced, so no older version can be started instead. Retry to finish starting the staged update.', 'cutover.abort.postFloor'],
     ['Invalid cutover owner proof', 'daemonRefusal.invalidCutoverProof'],
   ]);

@@ -606,3 +606,56 @@ test('background runtime failures publish silent phases while manual failures re
     assert.equal((await up.check(f.ACTIONS.STABLE, true)).state, 'error');
   }
 });
+
+test('restart aborts the install on a refused or stalled drain, and proceeds when no daemon is proven', async t => {
+  const cases = [
+    ['shutdown throws', async () => ({
+      version: '1.2.0',
+      shutdown: async () => { throw new Error('409 Conflict SECRET'); },
+      waitStopped: async () => { throw new Error('must not wait after refusal'); },
+    }), false],
+    ['shutdown returns a refusal', async (events) => ({
+      version: '1.2.0',
+      shutdown: async () => ({ kind: 'incomplete', remaining: 1 }),
+      waitStopped: async () => { events.push('waited'); return true; },
+    }), false],
+    ['daemon never stops', async () => ({
+      version: '1.2.0',
+      shutdown: async () => {},
+      waitStopped: async () => false,
+    }), false],
+    ['discovery unavailable', async () => { throw new Error('no endpoint'); }, true],
+    ['newer daemon preserved', async () => ({
+      version: '9.9.9',
+      shutdown: async () => { throw new Error('must not drain a newer daemon'); },
+      waitStopped: async () => true,
+    }), true],
+  ];
+  for (const [name, discoverDaemon, installs] of cases) {
+    const events = [];
+    const h = harness(t, { extra: { discoverDaemon: (...args) => discoverDaemon(events, ...args) } });
+    publish(h.routes, h.key, '1.3.0');
+    const up = h.make();
+    await up.start();
+    await up.command('check');
+    assert.equal((await up.command('download')).state, 'ready', name);
+    const settled = [];
+    up.on('install-settled', (event) => settled.push(event));
+    up.installPackage = async () => { events.push('install'); return () => events.push('relaunch'); };
+    const result = await up.command('restart');
+    if (installs) {
+      assert.equal(result, null, name);
+      assert.deepEqual(events.filter(e => e === 'install'), ['install'], name);
+      assert.equal(h.record.quits, 1, name);
+    } else {
+      assert.match(result, /could not be stopped for the update, so the update was not installed/, name);
+      assert.ok(!result.includes('SECRET'), name);
+      assert.deepEqual(events.filter(e => e === 'install' || e === 'relaunch'), [], name + ': never installs over a live daemon');
+      assert.equal(h.record.quits, 0, name);
+      assert.deepEqual(settled, [{ failed: true, drainAttempted: true }], name + ': recovery settles as failed');
+      assert.equal(up.installing, false, name);
+      assert.equal(up.closing, false, name + ': cancellation state is preserved for a retry');
+      assert.equal(up.state.busy, false, name);
+    }
+  }
+});

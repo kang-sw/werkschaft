@@ -16,6 +16,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
+	"github.com/kang-sw/devenv/internal/wsproctree"
 )
 
 func daemonCutoverSnapshot(t *testing.T, root string) map[string]string {
@@ -52,6 +53,13 @@ func daemonCutoverSnapshot(t *testing.T, root string) map[string]string {
 func TestDaemonCutoverTenantHistoryUnresolvedRefusesBeforeMutation(t *testing.T) {
 	for _, baseline := range tenantHistoryBaselines {
 		t.Run(baseline.name, func(t *testing.T) {
+			// The crossing census inside StartDaemon must run on the
+			// synthetic backend in this .test binary: without an
+			// installed backend wsproctree refuses (safe, but the
+			// classification would hinge on the guard), and the real
+			// backend must never enumerate host processes under test.
+			restore := wsproctree.InstallCutoverBackend(emptyCutoverBackend{})
+			defer restore()
 			fixture := readTenantHistoryFixture(t, baseline)
 			root := extractTenantHistory(t, baseline, fixture)
 			floorPath := filepath.Join(root, wsdashboard.MinorFloorFile)
@@ -101,7 +109,11 @@ type daemonCutoverServeResult struct {
 }
 
 func TestDaemonCutoverInProcessFailureOutcome(t *testing.T) {
-	bin := buildDashboardTestBin(t, "0.56.0-dev")
+	// Normal-binary fixture at a crossing floor: the linker-injected
+	// synthetic empty backend (see daemon_recover.go) keeps the
+	// in-process successor's locked cutover census off the real host
+	// process table — a .test guard cannot fire in this binary.
+	bin := buildDashboardTestBinLD(t, "-X main.version=0.56.0-dev -X main.cutoverBackendStubForTest=empty")
 	env, dir := dashboardTestEnv(t)
 	env = append(env, "WS_MCP_CONFIG_MANIFESTS="+writeProxyTestManifest(t, true), daemonStartServeEnvironment+"=1")
 	if err := os.MkdirAll(dir, 0o700); err != nil {

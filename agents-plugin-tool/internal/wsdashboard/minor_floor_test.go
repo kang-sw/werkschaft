@@ -141,6 +141,104 @@ func TestMinorFloorRefusesLowerCandidateInEnsureAndStartDaemon(t *testing.T) {
 	})
 }
 
+// TestMinorFloorCorruptCrashAdmissionEnsureAndStartDaemon proves a crash
+// during corrupt-floor repair (after the verified backup, before the
+// atomic replacement) never opens a missing-floor admission window: the
+// corrupt original stays in place, Ensure and the locked StartDaemon
+// admission both refuse a candidate below the witness-evidenced floor,
+// and a later start at the evidenced floor repairs it (corrupt bytes
+// preserved in quarantine) without ever lowering the fence.
+func TestMinorFloorCorruptCrashAdmissionEnsureAndStartDaemon(t *testing.T) {
+	dir := t.TempDir()
+	writeTestMinorFloor(t, dir, "junk\n")
+	writeTestWitness(t, dir, "0.56\n")
+
+	crash := errors.New("crash after floor backup")
+	if _, err := RepairMinorFloor(dir, MinorFloorRepairOptions{
+		ZeroProofVerified: true,
+		AfterBackup:       func(string) error { return crash },
+	}); !errors.Is(err, crash) {
+		t.Fatalf("RepairMinorFloor crash err = %v, want crash", err)
+	}
+	if got := readTestMinorFloor(t, dir); got != "junk\n" {
+		t.Fatalf("floor after crash = %q, want corrupt original kept (no missing-floor window)", got)
+	}
+
+	// Ensure early admission: evidence fence refuses below-floor, no spawn.
+	opts := ensureOpts(dir, "0.55.9", func([]string) error {
+		t.Fatal("spawn called despite corrupt-floor crash refusal")
+		return nil
+	})
+	if outcome, err := Ensure(context.Background(), opts); outcome != OutcomeUnavailable || !errors.Is(err, ErrBelowMinorFloor) {
+		t.Fatalf("Ensure(0.55.9 after crash) = (%s, %v), want unavailable + ErrBelowMinorFloor", outcome, err)
+	}
+
+	// Locked StartDaemon admission: same refusal, no endpoint, floor intact.
+	d, err := StartDaemon(DaemonOptions{
+		Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.55.9", LockWait: 200 * time.Millisecond,
+		Harnesses: testHarnessTraits(),
+	})
+	if d != nil {
+		d.Close()
+		t.Fatalf("StartDaemon(0.55.9 after crash) = (%v, %v), want refusal", d, err)
+	}
+	if !errors.Is(err, ErrBelowMinorFloor) {
+		t.Fatalf("StartDaemon(0.55.9 after crash) err = %v, want ErrBelowMinorFloor", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, endpointFileName)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("endpoint published on refused StartDaemon after crash: %v", statErr)
+	}
+	if got := readTestMinorFloor(t, dir); got != "junk\n" {
+		t.Fatalf("floor changed on refused StartDaemon after crash: %q", got)
+	}
+
+	// A start at the evidenced floor repairs the corrupt file in place:
+	// verified backup first, then atomic replacement with 0.56.
+	d2, err := StartDaemon(DaemonOptions{
+		Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.56.0", LockWait: 200 * time.Millisecond,
+		Harnesses: testHarnessTraits(),
+	})
+	if err != nil {
+		t.Fatalf("StartDaemon(0.56.0 repair after crash): %v", err)
+	}
+	if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+		t.Fatalf("floor after repair start = %q, want 0.56\\n", got)
+	}
+	if got := readTestWitness(t, dir); got != "0.56\n" {
+		t.Fatalf("witness after repair start = %q, want 0.56\\n", got)
+	}
+	found := false
+	if walkErr := filepath.WalkDir(filepath.Join(dir, "quarantine"), func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		raw, readErr := os.ReadFile(path)
+		if readErr == nil && string(raw) == "junk\n" {
+			found = true
+		}
+		return nil
+	}); walkErr != nil || !found {
+		t.Fatalf("corrupt floor not preserved intact in quarantine: found=%v walkErr=%v", found, walkErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, endpointFileName)); statErr != nil {
+		t.Fatalf("endpoint missing after repair start: %v", statErr)
+	}
+	d2.Close()
+	waitDone(t, d2)
+
+	// The repaired physical fence still refuses below-floor Ensure.
+	opts = ensureOpts(dir, "0.55.9", func([]string) error {
+		t.Fatal("spawn called despite repaired minor floor refusal")
+		return nil
+	})
+	if outcome, err := Ensure(context.Background(), opts); outcome != OutcomeUnavailable || !errors.Is(err, ErrBelowMinorFloor) {
+		t.Fatalf("Ensure(0.55.9 after repair) = (%s, %v), want unavailable + ErrBelowMinorFloor", outcome, err)
+	}
+}
+
 // floorOrderAgents verifies the floor is durably updated before startup
 // initialization and before endpoint publication.
 type floorOrderAgents struct {

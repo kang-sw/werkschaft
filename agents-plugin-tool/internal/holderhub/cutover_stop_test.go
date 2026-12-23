@@ -355,6 +355,74 @@ func TestCutoverOwnerProofValidation(t *testing.T) {
 	}
 }
 
+// TestValidateDeadOwnerProofForCandidateSuffixes pins the candidate-side
+// suffix contract: a valid prerelease and/or build suffix on the
+// candidate (validated like wsdashboard's parseVersion) resolves to the
+// same prior minor as the bare release, while the dead-owner proof
+// itself stays strict and bare. Pure format checks only — no process
+// probing, signalling, or waiting.
+func TestValidateDeadOwnerProofForCandidateSuffixes(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name      string
+		proof     string // dead-owner proof version; must stay bare canonical
+		candidate string
+		want      bool
+	}{
+		// Bare candidates keep their prior behaviour.
+		{"bare candidate", "0.55.12", "0.56.0", true},
+		{"bare next minor candidate", "0.56.3", "0.57.0", true},
+		// Valid candidate suffixes resolve to the same prior minor.
+		{"candidate prerelease dev", "0.55.12", "0.56.0-dev", true},
+		{"candidate prerelease dotted", "0.55.0", "0.56.1-canary.1", true},
+		{"candidate build metadata", "0.55.9", "0.56.0+build.42", true},
+		{"candidate combined prerelease and build", "0.55.2", "0.56.2-rc.1+build.42", true},
+		{"candidate prerelease hyphen identifier", "0.55.1", "0.56.0-dev-1", true},
+		{"next minor prerelease candidate", "0.56.3", "0.57.0-dev", true},
+		{"next minor combined candidate", "0.56.0", "0.57.1-canary.1+build.7", true},
+		{"other major prerelease candidate", "1.55.0", "1.56.0-dev", true},
+		// Malformed candidate suffixes fail closed.
+		{"candidate empty prerelease", "0.55.12", "0.56.0-", false},
+		{"candidate empty build", "0.55.12", "0.56.0+", false},
+		{"candidate empty build after prerelease", "0.55.12", "0.56.0-dev+", false},
+		{"candidate empty prerelease before build", "0.55.12", "0.56.0-+build.1", false},
+		{"candidate prerelease empty identifier", "0.55.12", "0.56.0-dev..1", false},
+		{"candidate build empty identifier", "0.55.12", "0.56.0+build..1", false},
+		{"candidate prerelease illegal underscore", "0.55.12", "0.56.0-dev_1", false},
+		{"candidate prerelease illegal space", "0.55.12", "0.56.0-dev 1", false},
+		{"candidate second plus in build", "0.55.12", "0.56.0+build+more", false},
+		// The numeric candidate core stays canonical behind a suffix.
+		{"candidate leading zero minor with suffix", "0.55.12", "0.056.0-dev", false},
+		{"candidate leading zero patch with suffix", "0.55.12", "0.56.00-dev", false},
+		{"candidate v prefix with suffix", "0.55.12", "v0.56.0-dev", false},
+		{"candidate missing patch with suffix", "0.55.12", "0.56-dev", false},
+		{"candidate zero minor with prerelease", "0.55.12", "0.0.1-dev", false},
+		{"candidate zero minor with build", "0.55.12", "1.0.0+build.1", false},
+		// The proof must remain the minor immediately below the candidate.
+		{"proof is candidate minor itself", "0.56.0", "0.56.0-dev", false},
+		{"proof two minors below", "0.54.9", "0.56.1-canary.1", false},
+		{"proof below next minor candidate", "0.55.9", "0.57.0-dev", false},
+		{"proof wrong major", "1.55.0", "0.56.0+build.42", false},
+		{"proof leading zero patch", "0.55.09", "0.56.0-dev", false},
+		// A suffixed proof is never accepted, however valid the candidate.
+		{"proof prerelease suffix", "0.55.12-dev", "0.56.0-dev", false},
+		{"proof build suffix", "0.55.12+build.42", "0.56.0+build.42", false},
+		{"proof prerelease matching candidate", "0.55.0-canary.1", "0.56.1-canary.1", false},
+		{"proof combined suffix", "0.55.0-rc.1+build.42", "0.56.2-rc.1+build.42", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proof := DeadOwnerProof{PID: 123, Version: tc.proof, ContentHash: hash}
+			err := ValidateDeadOwnerProofForCandidate(proof, tc.candidate)
+			if tc.want && err != nil {
+				t.Fatalf("ValidateDeadOwnerProofForCandidate(proof version %q, candidate %q) = %v, want nil", tc.proof, tc.candidate, err)
+			}
+			if !tc.want && err == nil {
+				t.Fatalf("ValidateDeadOwnerProofForCandidate(proof version %q, candidate %q) = nil, want error", tc.proof, tc.candidate)
+			}
+		})
+	}
+}
+
 func TestCutoverOwnerProcessExitedRealOS(t *testing.T) {
 	if exited, err := core.ProcessExited(os.Getpid()); exited || err != nil {
 		t.Fatalf("ProcessExited(self) = (%v, %v), want (false, nil)", exited, err)

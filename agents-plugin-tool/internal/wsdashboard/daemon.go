@@ -110,12 +110,19 @@ type DaemonOptions struct {
 	// BelowFloor admits a candidate below dir's daemon-minor-floor and lowers
 	// the floor to this daemon's minor under the singleton lock.
 	BelowFloor bool
-	// CutoverStopHolders, on a first 0.56 holder cutover only, requests the
+	// CutoverStopHolders, on a minor-crossing holder cutover only, requests the
 	// lock-protected stop of prior-minor holders before the fail-closed
 	// re-preflight and minor-floor advancement. It is explicit CLI consent
 	// only (never environment-implied); without it the read-only preflight
 	// refusal is unchanged.
 	CutoverStopHolders bool
+	// OnCutoverQuarantine, when non-nil, is called under dashboard.lock
+	// with the quarantine batch directory produced by a successful
+	// locked cutover ladder run (corrupt-intent backup, floor repair,
+	// or post-floor remediation), so the command layer can report the
+	// additive T0 quarantine_path diagnostic on a successful start. It
+	// must be cheap and non-blocking; nil reports nothing.
+	OnCutoverQuarantine func(quarantinePath string)
 	// BuildTime is reported by /health (ExecutableBuildTime); zero is
 	// unknown and is omitted.
 	BuildTime int64

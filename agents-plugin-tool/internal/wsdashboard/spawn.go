@@ -37,9 +37,8 @@ const stagedBinDir = "bin"
 // It returns once the process has started and reaps it in the background if
 // it exits while the caller lives.
 //
-// On macOS the process is first offered to launchd (see launchdSpawn) so it
-// escapes a utility QoS clamp inherited from the caller's tree; any launchd
-// failure falls back to the plain spawn.
+// On macOS dashboard starts retain the starter as their OS parent. Other
+// non-strict starts first try launchd to escape inherited utility QoS.
 func SpawnDetached(exe string, args []string, dir string) error {
 	return SpawnDetachedContext(context.Background(), exe, args, dir, false)
 }
@@ -64,7 +63,12 @@ func SpawnDetachedContext(ctx context.Context, exe string, args []string, dir st
 // caller has stopped watching. A launchd launch has no Cmd handle and
 // returns (nil, nil); callers fall back to readiness polling.
 func SpawnDetachedContextWithExit(ctx context.Context, exe string, args []string, dir string, strict bool) (<-chan error, error) {
-	if !strict && launchdSpawn(exe, args, dir) == nil {
+	// Cutover eligibility is decided under the child's dashboard.lock.
+	// Even an unflagged cold start can census. Keep the starter in the
+	// kernel parent chain for both Census and ForceStop. launchd's shell
+	// would make it an unrelated, potentially killable ws-mcp instead.
+	dashboard := len(args) > 0 && args[0] == "dashboard"
+	if !strict && !dashboard && launchdSpawn(exe, args, dir) == nil {
 		return nil, nil
 	}
 	mode := detachCold

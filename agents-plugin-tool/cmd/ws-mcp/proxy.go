@@ -341,7 +341,7 @@ func (h *proxyHost) applyLANChange(server *mcp.Server) {
 			}
 			return wsdashboard.LaunchCandidate(exe, h.dir)
 		}
-		spawn, prepare, successorDone := dashboardStarters(ctx, h.dir, candidate, false)
+		spawn, prepare, successorDone := dashboardStarters(ctx, h.dir, candidate, false, nil)
 		outcome, err := wsdashboard.Ensure(ctx, wsdashboard.EnsureOptions{
 			Dir:                 h.dir,
 			Version:             version,
@@ -528,6 +528,81 @@ func desktopPredecessor(input io.Reader) (*wsdashboard.DaemonIdentity, error) {
 	return expected, nil
 }
 
+// daemonStartResultMap builds the daemon-start starter JSON (T0:
+// additive optional fields only; older readers switch on
+// outcome/port/pid/version/error/reason and ignore the rest).
+//
+// Baseline behavior is preserved exactly: a classified cutover
+// refusal (cutover_holders_active / cutover_records_unresolved,
+// including the typed-diagnostic fallback when the sentinel chain
+// was severed) normalizes to unavailable with zero identity and the
+// candidate version, and gains sub_reason, survivors,
+// quarantine_path and floor from wsdashboard diagnostics when
+// known. On success, quarantine_path is included when a diagnostic
+// is known. Unclassified failures keep no reason field here, so
+// the caller's Windows breakaway contract (stderr fatal before any
+// stdout JSON) is unchanged and no unknown error ever becomes a
+// kill trigger downstream. The one synthesis: a floor_unknown or
+// below_floor diagnostic on an otherwise-unclassified refusal
+// carries reason cutover_records_unresolved — the non-modal class
+// an older reader already handles without prompting to stop
+// processes — because those floor errors infer a sub_reason but no
+// cutover sentinel reason of their own.
+func daemonStartResultMap(outcome wsdashboard.Outcome, ep wsdashboard.Endpoint, candidateVersion string, err error) (map[string]any, string) {
+	return daemonStartResultMapDiagnostic(outcome, ep, candidateVersion, err, wsdashboard.ExtractCutoverDiagnostic(err))
+}
+
+// daemonStartSuccessorDiagnostic merges a successor-reported
+// quarantine path (successful in-process cutover) into the typed
+// diagnostic extracted from err, so a successful start reports the
+// additive quarantine_path while failure diagnostics keep their
+// typed fields. An error-carried path wins over the successor's.
+func daemonStartSuccessorDiagnostic(err error, quarantinePath string) wsdashboard.CutoverDiagnostic {
+	diag := wsdashboard.ExtractCutoverDiagnostic(err)
+	if diag.QuarantinePath == "" {
+		diag.QuarantinePath = quarantinePath
+	}
+	return diag
+}
+
+func daemonStartResultMapDiagnostic(outcome wsdashboard.Outcome, ep wsdashboard.Endpoint, candidateVersion string, err error, diag wsdashboard.CutoverDiagnostic) (map[string]any, string) {
+	result := map[string]any{"outcome": outcome, "port": ep.Port, "pid": ep.PID, "version": ep.Version}
+	reason := ""
+	if err != nil {
+		result["error"] = err.Error()
+		reason = wsdashboard.CutoverReason(err)
+		if reason == "" {
+			reason = diag.Reason
+		}
+		if reason == "" && (diag.SubReason == wsdashboard.CutoverSubReasonFloorUnknown ||
+			diag.SubReason == wsdashboard.CutoverSubReasonBelowFloor) {
+			reason = "cutover_records_unresolved"
+		}
+		if reason != "" {
+			result["outcome"] = wsdashboard.OutcomeUnavailable
+			result["port"] = 0
+			result["pid"] = 0
+			result["version"] = candidateVersion
+			result["reason"] = reason
+		}
+		if diag.SubReason != "" {
+			result["sub_reason"] = diag.SubReason
+		}
+		if len(diag.Survivors) > 0 {
+			result["survivors"] = diag.Survivors
+		}
+		if diag.QuarantinePath != "" {
+			result["quarantine_path"] = diag.QuarantinePath
+		}
+		if diag.Floor != "" {
+			result["floor"] = diag.Floor
+		}
+	} else if diag.QuarantinePath != "" {
+		result["quarantine_path"] = diag.QuarantinePath
+	}
+	return result, reason
+}
+
 func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboard.EnsureOptions) (wsdashboard.Outcome, error)) {
 	serveRequested := consumeDaemonServeEnvironment()
 	progressRequested := consumeDaemonStartProgressEnvironment()
@@ -540,7 +615,7 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	startWait := fs.Duration("start-wait", 0, "startup wait after predecessor handoff; drain has a separate budget; 0 means the default")
 	replace := fs.Bool("replace", false, "explicitly replace an equal-core daemon once, even with identical content; never downgrade a newer core")
 	belowFloor := fs.Bool("below-floor", false, "admit starting a daemon below the state directory's daemon-minor-floor and lower the floor to this daemon's minor")
-	cutoverStopHolders := fs.Bool("cutover-stop-holders", false, "on the first 0.56 holder cutover, stop prior-minor holders under dashboard.lock before advancing the minor floor; explicit consent only")
+	cutoverStopHolders := fs.Bool("cutover-stop-holders", false, "on a minor-crossing holder cutover, stop prior-minor holders under dashboard.lock before advancing the minor floor; explicit consent only")
 	independent := fs.Bool("require-independent-lifetime", false, "Windows Electron: prestart before drain, preferring independent lifetime (explicit job-lifetime retry supported)")
 	desktop := fs.Bool("desktop-start", false, "prestart before drain, with an observed predecessor identity or null read from stdin")
 	_ = fs.Parse(args)
@@ -615,7 +690,8 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		}
 		return wsdashboard.LaunchCandidate(exe, dir)
 	}
-	spawn, prepare, successorDone := dashboardStarters(ctx, dir, candidate, strict)
+	cutoverDiagTransfer := newDaemonCutoverDiagnosticTransfer(dir)
+	spawn, prepare, successorDone := dashboardStarters(ctx, dir, candidate, strict, cutoverDiagTransfer)
 	opts := wsdashboard.EnsureOptions{
 		Dir:                 dir,
 		Version:             version,
@@ -661,25 +737,30 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		outcome = wsdashboard.OutcomeUnavailable
 	}
 	ep, _ := wsdashboard.ReadEndpoint(dir)
-	result := map[string]any{"outcome": outcome, "port": ep.Port, "pid": ep.PID, "version": ep.Version}
-	reason := ""
-	if err != nil {
-		result["error"] = err.Error()
-		reason = wsdashboard.CutoverReason(err)
-		if reason != "" {
-			// A classified cutover refusal must never report a stale
-			// predecessor identity read from the endpoint file: zero
-			// port/PID and the candidate version. Only the classified
-			// cutover classes normalize identity (below, on both the
-			// serving and nonserving paths); every other failure keeps
-			// the baseline result/fatal behavior.
-			result["outcome"] = wsdashboard.OutcomeUnavailable
-			result["port"] = 0
-			result["pid"] = 0
-			result["version"] = version
-			result["reason"] = reason
-		}
+	successorQuarantine := ""
+	if serving != nil {
+		successorQuarantine = serving.quarantine()
 	}
+	diag := daemonStartSuccessorDiagnostic(err, successorQuarantine)
+	if serving == nil {
+		// Detached successor: merge the attempt-correlated typed
+		// diagnostic the child left in the slot (nonce-validated,
+		// sanitized, advisory only). The starter's own preflight
+		// cannot see CLI-only process survivors, so without this the
+		// result fell back to generic guidance with no reason. The
+		// in-process serve above already reported through its hooks
+		// and never mints an attempt. Failures get the bounded poll;
+		// successes read once (the quarantine write precedes
+		// endpoint publication).
+		var detached wsdashboard.CutoverDiagnostic
+		if err != nil {
+			detached = cutoverDiagTransfer.awaitLatest(daemonCutoverDiagnosticAwaitBudget, daemonCutoverDiagnosticAwaitInterval)
+		} else {
+			detached = cutoverDiagTransfer.readLatest()
+		}
+		diag = mergeDaemonCutoverDiagnostic(diag, detached)
+	}
+	result, reason := daemonStartResultMapDiagnostic(outcome, ep, version, err, diag)
 	if serving != nil && serving.hasOutput() {
 		// Only this duplicated pipe receives the outcome. Daemon writers
 		// already use the normal detached destinations.

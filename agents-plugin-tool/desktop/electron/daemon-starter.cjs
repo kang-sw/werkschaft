@@ -15,6 +15,10 @@
 // stage name alone drives phasing, and the object is forwarded verbatim.
 const CUTOVER_PHASE_MS = 180 * 1000;
 const CUTOVER_RECOVERED_PHASE_MS = 195 * 1000;
+// Closed-set sanitizers for the additive T0 starter diagnostics
+// (sub_reason/survivors/quarantine_path/floor): hostile or unknown values
+// drop here and never reach connect results, errors or logs raw.
+const { sanitizeDiagnostics } = require('./daemon-recover.cjs');
 function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = () => {}, onProgress = null,
   timeoutMs, expectedHash, releasePublisher = () => {}, emptyLaunch, tailCollector, drainMs }) {
   return new Promise(resolve => {
@@ -32,6 +36,8 @@ function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = 
     let timer = null, sawCutover = false, sawCutoverRecovered = false, progressing = false, deferredProgressing = false;
     let pending = '', stdoutDone = !child.stdout, stderrDone = !child.stderr, drain = null, exitCode = null;
     let unavailableReason = null;
+    let unavailableDiagnostics = null;
+    let successDiagnostics = null;
     let starterEvidence = null;
     const cleanup = () => {
       timers.clearTimeout(timer);
@@ -64,6 +70,11 @@ function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = 
       if (starterEvidence) result.starterEvidence = starterEvidence;
       // A typed cutover refusal is meaningful only on an unavailable result.
       if (unavailableReason) result.reason = unavailableReason;
+      if (unavailableDiagnostics) Object.assign(result, unavailableDiagnostics);
+      // A successful start that remediated quarantine keeps its sanitized
+      // quarantine_path on the launch result (diagnostics only; the path
+      // text is never logged raw by the starter seam).
+      if (successDiagnostics) Object.assign(result, successDiagnostics);
       resolve(result);
     };
     const fail = message => {
@@ -123,8 +134,23 @@ function runStarter({ spawn, binary, args, cwd, env, input, timers, onSpawned = 
       // this starter created. A 'running' winner was started by someone
       // else, so it deliberately carries no evidence (and launch results
       // keep their legacy shape for every other outcome).
-      if (msg.outcome === 'started') starterEvidence = { outcome: msg.outcome, pid: msg.pid, port: msg.port, version: msg.version };
-      if (msg.outcome === 'unavailable' && typeof msg.reason === 'string' && msg.reason) unavailableReason = msg.reason;
+      if (msg.outcome === 'started') {
+        starterEvidence = { outcome: msg.outcome, pid: msg.pid, port: msg.port, version: msg.version };
+        // Success quarantine remediation: preserve the sanitized
+        // quarantine_path into the evidence (and, via finish, the launch
+        // result) instead of dropping it. Hostile/unknown fields drop in
+        // sanitizeDiagnostics; invalid quarantine values never survive.
+        const diagnostics = sanitizeDiagnostics(msg);
+        if (diagnostics.quarantine_path) starterEvidence.quarantine_path = diagnostics.quarantine_path;
+      }
+      if (msg.outcome === 'unavailable' && typeof msg.reason === 'string' && msg.reason) {
+        unavailableReason = msg.reason;
+        const diagnostics = sanitizeDiagnostics(msg);
+        unavailableDiagnostics = Object.keys(diagnostics).length ? diagnostics : null;
+      } else if (msg.outcome !== 'unavailable') {
+        const diagnostics = sanitizeDiagnostics(msg);
+        if (diagnostics.quarantine_path) successDiagnostics = { quarantine_path: diagnostics.quarantine_path };
+      }
       // Legacy binaries ignore expected-hash/serve env and emit no identity.
       // Their outcome is a safe terminal boundary for publisher ownership.
       const code = exited ? exitCode : (typeof child.exitCode === 'number' ? child.exitCode : null);

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"sync"
 	"time"
@@ -49,10 +50,26 @@ type Client struct {
 	once        sync.Once
 }
 
-func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (*Client, error) {
+// dialHandshakeError joins err with ctx's cause unless ctx is live or err
+// already wraps it, so typed errors stay reachable via errors.As.
+func dialHandshakeError(ctx context.Context, err error) error {
+	ctxErr := ctx.Err()
+	if ctxErr == nil || errors.Is(err, ctxErr) {
+		return err
+	}
+	return errors.Join(ctxErr, err)
+}
+
+func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (client *Client, err error) {
 	if err := e.validate(true); err != nil {
 		return nil, err
 	}
+	// Normalize every post-validation error once; validation bypasses this.
+	defer func() {
+		if err != nil {
+			err = dialHandshakeError(ctx, err)
+		}
+	}()
 	var o ClientOptions
 	if len(opts) > 0 {
 		o = opts[0]
@@ -105,6 +122,8 @@ func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (*Client, erro
 		}
 		return nil, refusal("authentication", "invalid authentication reply")
 	}
+	// Disarm the cancellation callback before clearing the deadline, so it
+	// cannot race a successful return by reapplying an immediate deadline.
 	if !stopCancel() && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

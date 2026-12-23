@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsproctree"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -43,6 +44,15 @@ func TestMain(m *testing.M) {
 	if os.Getenv("WS_TEST_EMBEDDED_PACKAGES") != "1" {
 		_ = os.Setenv("WS_RSRC_DEV_CHECKOUT", checkout)
 	}
+	// Install a synthetic empty process census for the whole test binary,
+	// mirroring internal/wsdashboard/fixture_env_test.go: without it the
+	// production wsproctree helpers refuse real host process enumeration
+	// under go test (ErrGoTestGuard), surfacing as census_incomplete
+	// instead of the real assertions. The empty table reports zero
+	// survivors; tests with specific process scenarios still install
+	// their own backend, whose restore returns to this TestMain install.
+	// Production installs nothing and is unaffected.
+	_ = wsproctree.InstallCutoverBackend(emptyCutoverBackend{})
 	os.Exit(runTestMain(m))
 }
 
@@ -1199,7 +1209,11 @@ func wsMCPTestBinName() string {
 	return name
 }
 
-// sharedWsMCPTestBin builds a single plain ws-mcp test binary once per test
+// Ordinary subprocess binaries have neither TestMain nor the .test
+// process guard. Keep their cutover checks off the host process table.
+const testCutoverLDFlags = "-X main.cutoverBackendStubForTest=empty"
+
+// sharedWsMCPTestBin builds a single ws-mcp fixture binary once per test
 // process into a package-level temp dir cleaned up by runTestMain. Callers
 // must treat the returned path as read-only.
 func sharedWsMCPTestBin(t *testing.T) string {
@@ -1212,7 +1226,7 @@ func sharedWsMCPTestBin(t *testing.T) string {
 		}
 		sharedWsMCPBinDir = dir
 		bin := filepath.Join(dir, wsMCPTestBinName())
-		build := exec.Command("go", "build", "-o", bin, ".")
+		build := exec.Command("go", "build", "-o", bin, "-ldflags", testCutoverLDFlags, ".")
 		if out, err := build.CombinedOutput(); err != nil {
 			sharedWsMCPBinErr = fmt.Errorf("go build failed: %v\n%s", err, string(out))
 			return

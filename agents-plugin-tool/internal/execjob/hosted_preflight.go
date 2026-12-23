@@ -27,6 +27,21 @@ const (
 // settles, instead of a permanent dead end.
 var ErrCutoverRunning = errors.New("execjob: hosted exec store has an unresolved running holder association")
 
+// ErrHostedCutoverCorrupt marks a deterministic corrupt or orphaned hosted
+// exec store: sidecars without a database, a non-empty rollback journal,
+// mismatched WAL/SHM sidecars, a symlink or non-regular store path, a
+// malformed or unreadable database image, a newer/unsupported/incomplete
+// schema, or an unknown row state. Only errors wrapping it may be
+// quarantined-aside (see PlanHostedCutoverQuarantine), and only by a caller
+// that has already verified zero live prior-minor processes under its lock.
+var ErrHostedCutoverCorrupt = errors.New("execjob: hosted exec store is corrupt or orphaned")
+
+// ErrHostedCutoverUncertain marks a store refusal that must never be
+// quarantined: cancellation, a changed source or live-rate writer, an
+// unreadable path, or any other transient IO uncertainty. A caller that
+// sees it leaves the store untouched and retries staging later.
+var ErrHostedCutoverUncertain = errors.New("execjob: hosted exec store is uncertain")
+
 var hostedPreflightColumns = []string{"id", "state"}
 
 // PreflightHostedExec verifies the hosted exec store under stateDir without
@@ -88,7 +103,7 @@ func scanHostedPreflightDB(ctx context.Context, dbPath string) (running []string
 	}
 	if !before.db.exists {
 		if before.wal.exists || before.shm.exists || before.journal.exists {
-			return nil, false, errors.New("execjob: hosted exec store is uncertain: sidecar exists without a database")
+			return nil, false, fmt.Errorf("%w: sidecar exists without a database", ErrHostedCutoverCorrupt)
 		}
 		return nil, false, nil
 	}
@@ -101,12 +116,12 @@ func scanHostedPreflightDB(ctx context.Context, dbPath string) (running []string
 	snapshot, err := wssqlite.OpenReadOnlySnapshot(opCtx, dbPath)
 	if err != nil {
 		if errors.Is(err, wssqlite.ErrSourceChanged) {
-			return nil, true, errors.New("execjob: hosted exec store or sidecar changed while reading")
+			return nil, true, fmt.Errorf("%w: hosted exec store or sidecar changed while reading", ErrHostedCutoverUncertain)
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, true, err
 		}
-		return nil, true, fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+		return nil, true, fmt.Errorf("%w: execjob: hosted exec store is unreadable: %w", ErrHostedCutoverCorrupt, err)
 	}
 	closed := false
 	defer func() {
@@ -116,7 +131,7 @@ func scanHostedPreflightDB(ctx context.Context, dbPath string) (running []string
 	}()
 	db := snapshot.DB()
 	if _, err := db.ExecContext(opCtx, `PRAGMA query_only=ON`); err != nil {
-		return nil, true, fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+		return nil, true, fmt.Errorf("%w: execjob: hosted exec store is unreadable: %w", ErrHostedCutoverCorrupt, err)
 	}
 	if err := validateHostedPreflightSchema(opCtx, db); err != nil {
 		return nil, true, err
@@ -128,9 +143,9 @@ func scanHostedPreflightDB(ctx context.Context, dbPath string) (running []string
 	if err := snapshot.Close(); err != nil {
 		closed = true
 		if errors.Is(err, wssqlite.ErrSourceChanged) {
-			return nil, true, errors.New("execjob: hosted exec store or sidecar changed while reading")
+			return nil, true, fmt.Errorf("%w: hosted exec store or sidecar changed while reading", ErrHostedCutoverUncertain)
 		}
-		return nil, true, fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+		return nil, true, fmt.Errorf("%w: execjob: hosted exec store is unreadable: %w", ErrHostedCutoverUncertain, err)
 	}
 	closed = true
 
@@ -139,7 +154,7 @@ func scanHostedPreflightDB(ctx context.Context, dbPath string) (running []string
 		return nil, true, err
 	}
 	if !sameHostedPreflightState(before, after) {
-		return nil, true, errors.New("execjob: hosted exec store or sidecar changed while reading")
+		return nil, true, fmt.Errorf("%w: hosted exec store or sidecar changed while reading", ErrHostedCutoverUncertain)
 	}
 	return running, true, nil
 }
@@ -162,20 +177,20 @@ func statHostedPreflightRegular(path string) (hostedPreflightPath, error) {
 		return hostedPreflightPath{}, nil
 	}
 	if err != nil {
-		return hostedPreflightPath{}, fmt.Errorf("execjob: hosted exec store path is unreadable: %w", err)
+		return hostedPreflightPath{}, fmt.Errorf("%w: execjob: hosted exec store path is unreadable: %w", ErrHostedCutoverUncertain, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return hostedPreflightPath{}, errors.New("execjob: hosted exec store path is unsafe: symbolic link")
+		return hostedPreflightPath{}, fmt.Errorf("%w: execjob: hosted exec store path is unsafe: symbolic link", ErrHostedCutoverCorrupt)
 	}
 	if !info.Mode().IsRegular() {
-		return hostedPreflightPath{}, errors.New("execjob: hosted exec store path is not a regular file")
+		return hostedPreflightPath{}, fmt.Errorf("%w: execjob: hosted exec store path is not a regular file", ErrHostedCutoverCorrupt)
 	}
 	stamp, err := wsstate.StatPath(path)
 	if err != nil {
-		return hostedPreflightPath{}, fmt.Errorf("execjob: hosted exec store path is unreadable: %w", err)
+		return hostedPreflightPath{}, fmt.Errorf("%w: execjob: hosted exec store path is unreadable: %w", ErrHostedCutoverUncertain, err)
 	}
 	if stamp.ID == (wsstate.FileID{}) {
-		return hostedPreflightPath{}, errors.New("execjob: hosted exec store file identity is unavailable")
+		return hostedPreflightPath{}, fmt.Errorf("%w: execjob: hosted exec store file identity is unavailable", ErrHostedCutoverUncertain)
 	}
 	return hostedPreflightPath{exists: true, stamp: stamp}, nil
 }
@@ -200,13 +215,13 @@ func captureHostedPreflightState(dbPath string) (hostedPreflightState, error) {
 
 func validateHostedPreflightState(st hostedPreflightState) error {
 	if st.journal.exists && st.journal.stamp.Size > 0 {
-		return errors.New("execjob: hosted exec store is uncertain: non-empty rollback journal cannot be inspected read-only")
+		return fmt.Errorf("%w: non-empty rollback journal cannot be inspected read-only", ErrHostedCutoverCorrupt)
 	}
 	if st.wal.exists != st.shm.exists {
-		return errors.New("execjob: hosted exec store is uncertain: WAL and SHM sidecars must exist together")
+		return fmt.Errorf("%w: WAL and SHM sidecars must exist together", ErrHostedCutoverCorrupt)
 	}
 	if st.wal.exists && st.wal.stamp.Size > 0 && !st.shm.exists {
-		return errors.New("execjob: hosted exec store is uncertain: non-empty WAL has no stable SHM sidecar")
+		return fmt.Errorf("%w: non-empty WAL has no stable SHM sidecar", ErrHostedCutoverCorrupt)
 	}
 	return nil
 }
@@ -231,24 +246,24 @@ func sameHostedPreflightState(a, b hostedPreflightState) bool {
 func validateHostedPreflightSchema(ctx context.Context, db *sql.DB) error {
 	var version int
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
-		return fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+		return fmt.Errorf("%w: execjob: hosted exec store is unreadable: %w", ErrHostedCutoverCorrupt, err)
 	}
 	if version > hostedStoreSchemaVersion {
-		return fmt.Errorf("execjob: hosted exec store has a newer schema version %d", version)
+		return fmt.Errorf("%w: execjob: hosted exec store has a newer schema version %d", ErrHostedCutoverCorrupt, version)
 	}
 	if version != hostedStoreSchemaVersion {
-		return fmt.Errorf("execjob: hosted exec store has unsupported schema version %d", version)
+		return fmt.Errorf("%w: execjob: hosted exec store has unsupported schema version %d", ErrHostedCutoverCorrupt, version)
 	}
 	var present int
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'exec_jobs')`).Scan(&present); err != nil {
-		return fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+		return fmt.Errorf("%w: execjob: hosted exec store is unreadable: %w", ErrHostedCutoverCorrupt, err)
 	}
 	if present == 0 {
-		return errors.New("execjob: hosted exec store is incomplete: missing exec_jobs table")
+		return fmt.Errorf("%w: execjob: hosted exec store is incomplete: missing exec_jobs table", ErrHostedCutoverCorrupt)
 	}
 	rows, err := db.QueryContext(ctx, `PRAGMA table_info(exec_jobs)`)
 	if err != nil {
-		return fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+		return fmt.Errorf("%w: execjob: hosted exec store is unreadable: %w", ErrHostedCutoverCorrupt, err)
 	}
 	defer rows.Close()
 	columns := make(map[string]bool)
@@ -262,14 +277,14 @@ func validateHostedPreflightSchema(ctx context.Context, db *sql.DB) error {
 		columns[name] = true
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+		return fmt.Errorf("%w: execjob: hosted exec store is unreadable: %w", ErrHostedCutoverCorrupt, err)
 	}
 	if err := rows.Close(); err != nil {
-		return fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+		return fmt.Errorf("%w: execjob: hosted exec store is unreadable: %w", ErrHostedCutoverUncertain, err)
 	}
 	for _, name := range hostedPreflightColumns {
 		if !columns[name] {
-			return fmt.Errorf("execjob: hosted exec store is incomplete: missing column %s", name)
+			return fmt.Errorf("%w: execjob: hosted exec store is incomplete: missing column %s", ErrHostedCutoverCorrupt, name)
 		}
 	}
 	return nil
@@ -281,7 +296,7 @@ func validateHostedPreflightSchema(ctx context.Context, db *sql.DB) error {
 func collectHostedPreflightRunning(ctx context.Context, db *sql.DB) ([]string, error) {
 	rows, err := db.QueryContext(ctx, `SELECT id, state FROM exec_jobs ORDER BY id`)
 	if err != nil {
-		return nil, fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+		return nil, fmt.Errorf("%w: execjob: hosted exec store is unreadable: %w", ErrHostedCutoverCorrupt, err)
 	}
 	defer rows.Close()
 	var running []string
@@ -291,21 +306,21 @@ func collectHostedPreflightRunning(ctx context.Context, db *sql.DB) ([]string, e
 		}
 		var id, state string
 		if err := rows.Scan(&id, &state); err != nil {
-			return nil, fmt.Errorf("execjob: hosted exec store row is unreadable: %w", err)
+			return nil, fmt.Errorf("%w: execjob: hosted exec store row is unreadable: %w", ErrHostedCutoverCorrupt, err)
 		}
 		switch state {
 		case HostedRunning:
 			running = append(running, id)
 		case HostedExited, HostedStopped, HostedFailed, HostedLost, HostedTimedOut:
 		default:
-			return nil, errors.New("execjob: hosted exec store has an unknown job state")
+			return nil, fmt.Errorf("%w: execjob: hosted exec store has an unknown job state", ErrHostedCutoverCorrupt)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+		return nil, fmt.Errorf("%w: execjob: hosted exec store is unreadable: %w", ErrHostedCutoverCorrupt, err)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
+		return nil, fmt.Errorf("%w: execjob: hosted exec store is unreadable: %w", ErrHostedCutoverUncertain, err)
 	}
 	return running, nil
 }

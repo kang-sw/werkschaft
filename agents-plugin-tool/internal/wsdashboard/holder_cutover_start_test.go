@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsholder"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsproctree"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -882,22 +883,44 @@ func TestHolderCutoverStartRealStoreAndFaultRecovery(t *testing.T) {
 		}
 	})
 
-	t.Run("newer-compatible restart skips preflight and advances floor", func(t *testing.T) {
+	// Dynamic minor generalization: 0.56 -> 0.57 is a real crossing (not a
+	// compatible restart), so the strict read-only preflight runs exactly
+	// once before the floor advances, and without opt-in nothing is stopped.
+	t.Run("newer minor crossing runs strict preflight and advances floor", func(t *testing.T) {
 		dir := t.TempDir()
 		writeTestMinorFloor(t, dir, "0.56\n")
-		hooks := holderCutoverStartHooks{preflight: func(context.Context, string) error {
-			t.Error("preflight called on newer-compatible restart")
-			return errors.New("preflight must be skipped")
-		}}
+		var preflightCalls, stopCalls int
+		hooks := holderCutoverStartHooks{
+			preflight: func(ctx context.Context, gotDir string) error {
+				preflightCalls++
+				if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+					t.Errorf("floor advanced before locked recheck: %q", got)
+				}
+				if _, err := os.Stat(filepath.Join(dir, endpointFileName)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("endpoint published before locked recheck: %v", err)
+				}
+				return preflightHolderCutover(ctx, gotDir)
+			},
+			stopPriorMinorHolders: func(context.Context, string) error {
+				stopCalls++
+				return errors.New("stop must not run without opt-in")
+			},
+		}
 		d, err := startDaemonWithHooks(DaemonOptions{
 			Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.57.0", LockWait: 200 * time.Millisecond,
 			Harnesses: testHarnessTraits(),
 		}, func(*planUsageStore) {}, hooks)
 		if err != nil {
-			t.Fatalf("newer-compatible restart: %v", err)
+			t.Fatalf("newer-minor crossing: %v", err)
+		}
+		if preflightCalls != 1 || stopCalls != 0 {
+			t.Fatalf("preflight/stop calls = %d/%d, want 1/0 on unconsented crossing", preflightCalls, stopCalls)
 		}
 		if got := readTestMinorFloor(t, dir); got != "0.57\n" {
-			t.Fatalf("floor after newer-compatible restart = %q, want 0.57\\n", got)
+			t.Fatalf("floor after newer-minor crossing = %q, want 0.57\\n", got)
+		}
+		if _, err := os.Stat(filepath.Join(dir, endpointFileName)); err != nil {
+			t.Fatalf("endpoint missing after newer-minor crossing: %v", err)
 		}
 		d.Close()
 		waitDone(t, d)
@@ -999,12 +1022,22 @@ func TestHolderCutoverStartStopHookGuards(t *testing.T) {
 	}
 }
 
+// TestHolderCutoverStartAfterStopFailuresKeepFloor pins the post-stop
+// ladder boundary: a recoverable dead/corrupt remnant appearing after the
+// opt-in stop no longer refuses before the floor — with census zero proof
+// the floor commits first, the offending artifact is quarantined intact
+// post-floor, and the crossing recovers. Without zero proof (a survivor
+// remains after force-stop) the same corrupt remnant is never moved, no
+// intent is written, and the floor is kept.
 func TestHolderCutoverStartAfterStopFailuresKeepFloor(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		seed   func(t *testing.T, dir string)
-		want   string
-		wantOK bool
+		name             string
+		seed             func(t *testing.T, dir string)
+		want             string
+		wantOK           bool
+		wantRegistration bool
+		quarantined      string
+		blockCensus      bool
 	}{
 		{
 			// A dead-holder record appearing after the opt-in stop is the
@@ -1016,17 +1049,35 @@ func TestHolderCutoverStartAfterStopFailuresKeepFloor(t *testing.T) {
 					holderCutoverRecordJSON(t, "alpha", map[string]any{"host_pid": 77}),
 					holderCutoverRegJSON(t, "alpha", map[string]any{"host_pid": 77}))
 			},
-			wantOK: true,
+			wantOK:           true,
+			wantRegistration: true,
 		},
 		{
-			name: "unreadable hosted exec store after stop",
+			// A corrupt hosted-exec store after the stop is a
+			// recoverable remnant, not a permanent refusal: stage
+			// fails on it, census proves zero survivors, the floor
+			// commits, and the corrupt DB moves byte-intact into
+			// post-floor quarantine before restage/settlement.
+			name: "unreadable hosted exec store after stop recovers post-floor",
 			seed: func(t *testing.T, dir string) {
 				path := filepath.Join(dir, "exec-jobs.db")
 				if err := os.WriteFile(path, []byte("not a sqlite database"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			},
-			want: "hosted exec",
+			wantOK:      true,
+			quarantined: "not a sqlite database",
+		},
+		{
+			name: "corrupt hosted exec after stop survives census and keeps floor",
+			seed: func(t *testing.T, dir string) {
+				path := filepath.Join(dir, "exec-jobs.db")
+				if err := os.WriteFile(path, []byte("not a sqlite database"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want:        "synthetic survivors remain after force stop",
+			blockCensus: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1037,6 +1088,13 @@ func TestHolderCutoverStartAfterStopFailuresKeepFloor(t *testing.T) {
 					tc.seed(t, gotDir)
 					return nil
 				},
+			}
+			if tc.blockCensus {
+				survivor := []wsproctree.Survivor{{PID: 424242, Image: "ws-mcp"}}
+				hooks.census = func(context.Context, string) ([]wsproctree.Survivor, error) { return survivor, nil }
+				hooks.forceStop = func(context.Context, string) ([]wsproctree.Survivor, error) {
+					return survivor, errors.New("synthetic survivors remain after force stop")
+				}
 			}
 			d, err := startDaemonWithHooks(DaemonOptions{
 				Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.56.0-dev", LockWait: 200 * time.Millisecond,
@@ -1049,8 +1107,29 @@ func TestHolderCutoverStartAfterStopFailuresKeepFloor(t *testing.T) {
 				if got := readTestMinorFloor(t, dir); got != "0.56\n" {
 					t.Fatalf("floor after recovery = %q, want 0.56\n", got)
 				}
-				if reg := readCutoverRegistrationMap(t, dir, "alpha"); reg["host_pid"].(float64) != 0 || reg["host_stopped"] != true {
-					t.Fatalf("registration after recovery = %v, want repaired", reg)
+				if tc.wantRegistration {
+					if reg := readCutoverRegistrationMap(t, dir, "alpha"); reg["host_pid"].(float64) != 0 || reg["host_stopped"] != true {
+						t.Fatalf("registration after recovery = %v, want repaired", reg)
+					}
+				}
+				if tc.quarantined != "" {
+					found := false
+					err := filepath.WalkDir(filepath.Join(dir, "quarantine"), func(path string, entry os.DirEntry, err error) error {
+						if err != nil {
+							return err
+						}
+						if entry.IsDir() {
+							return nil
+						}
+						raw, readErr := os.ReadFile(path)
+						if readErr == nil && string(raw) == tc.quarantined {
+							found = true
+						}
+						return nil
+					})
+					if err != nil || !found {
+						t.Fatalf("corrupt hosted store not preserved intact in quarantine: found=%v walkErr=%v", found, err)
+					}
 				}
 				requireIntentAbsent(t, dir)
 				if _, statErr := os.Stat(filepath.Join(dir, endpointFileName)); statErr != nil {
@@ -1083,6 +1162,15 @@ func TestHolderCutoverStartAfterStopFailuresKeepFloor(t *testing.T) {
 			}
 			if _, statErr := os.Stat(filepath.Join(dir, "metadata.sqlite")); !errors.Is(statErr, os.ErrNotExist) {
 				t.Fatalf("metadata store opened after after-stop failure: %v", statErr)
+			}
+			// No zero proof, no remediation: the corrupt hosted store stays
+			// byte-intact at its original path and nothing is quarantined.
+			raw, readErr := os.ReadFile(filepath.Join(dir, "exec-jobs.db"))
+			if readErr != nil || string(raw) != "not a sqlite database" {
+				t.Fatalf("corrupt hosted store after blocked census = %q err=%v, want untouched", raw, readErr)
+			}
+			if _, statErr := os.Stat(filepath.Join(dir, "quarantine")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("quarantine created without zero proof (stat err %v)", statErr)
 			}
 		})
 	}

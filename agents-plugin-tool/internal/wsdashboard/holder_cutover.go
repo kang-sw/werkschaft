@@ -51,6 +51,13 @@ func classifyCutoverError(err error) error {
 	if err == nil || errors.Is(err, ErrCutoverHoldersActive) || errors.Is(err, ErrCutoverRecordsUnresolved) {
 		return err
 	}
+	// A typed diagnostic already carries its reason; preserve it (and its
+	// sub_reason/survivors/quarantine fields) instead of re-wrapping it
+	// into a bare unresolved chain that would lose the diagnostic.
+	var diag *CutoverError
+	if errors.As(err, &diag) && diag.Reason != "" {
+		return err
+	}
 	if errors.Is(err, execjob.ErrCutoverRunning) {
 		return fmt.Errorf("%w: %w", ErrCutoverHoldersActive, err)
 	}
@@ -64,6 +71,22 @@ func classifyCutoverError(err error) error {
 func asCutoverRecordsUnresolved(err error) error {
 	if errors.Is(err, ErrCutoverRecordsUnresolved) && !errors.Is(err, ErrCutoverHoldersActive) {
 		return err
+	}
+	// Preserve typed diagnostic fields (sub_reason, survivors,
+	// quarantine_path, floor) while severing the holders-active chain:
+	// the converted error keeps the original message as text only, so
+	// it can never re-open the confirmation modal, yet
+	// ExtractCutoverDiagnostic still recovers the ladder's evidence.
+	var diag *CutoverError
+	if errors.As(err, &diag) {
+		return &CutoverError{
+			Reason:         "cutover_records_unresolved",
+			SubReason:      diag.SubReason,
+			Survivors:      diag.Survivors,
+			QuarantinePath: diag.QuarantinePath,
+			Floor:          diag.Floor,
+			Err:            fmt.Errorf("%v", err),
+		}
 	}
 	return fmt.Errorf("%w: %v", ErrCutoverRecordsUnresolved, err)
 }

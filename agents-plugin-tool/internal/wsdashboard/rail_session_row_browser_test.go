@@ -136,14 +136,7 @@ func TestRailSessionRowBrowser(t *testing.T) {
 	}
 	agents := &sessionRowAgents{}
 	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) {
-		// Hosted fixture rows carry stub registration metadata only (no wsmeta
-		// record), so seed the committed 0.56 floor through the production floor
-		// writer: the daemon starts as a post-cutover compatible restart instead
-		// of a first-crossing candidate the fail-closed holder-cutover preflight
-		// would refuse.
-		if err := updateMinorFloor(o.Dir, "0.56.0", MinorVersion{}, false, false); err != nil {
-			t.Fatal(err)
-		}
+		seedPostCutoverFloor(t, o)
 		o.Port, o.LAN, o.bindHost = 0, false, "127.0.0.1"
 		o.noGitBadge = true
 		o.Agents = agents
