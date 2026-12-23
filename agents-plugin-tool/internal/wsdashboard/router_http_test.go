@@ -603,3 +603,52 @@ func TestRouterHTTPDiagnosticsSkips(t *testing.T) {
 		}
 	})
 }
+
+// TestRouterHTTPHistorySubReasonJSON pins the additive wire contract of
+// RouterRuntimeFailure.sub_reason on GET /s/<id>/router: a classified
+// failure carries the closed-enum code, and an unclassified failure omits
+// the key entirely so older clients see the legacy {id, reason} shape.
+func TestRouterHTTPHistorySubReasonJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sub  string
+	}{
+		{"classified", "parent_permission_ceiling"},
+		{"unclassified omitted", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &routerStreamHost{history: RouterSnapshot{
+				Generation: "gen", Revision: 3, Cards: []RouterCard{},
+				RuntimeFailure: &RouterRuntimeFailure{ID: "failure-1", Reason: "explore_spec_failed", SubReason: tc.sub},
+			}}
+			f := routerStreamFixture(t, h, true)
+			res := composerGet(f.d, routerHistoryPath)
+			if res.Code != http.StatusOK || res.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("history GET = %d %s", res.Code, res.Body)
+			}
+			var snap RouterSnapshot
+			if err := json.Unmarshal(res.Body.Bytes(), &snap); err != nil || snap.RuntimeFailure == nil {
+				t.Fatalf("history decode = %+v err=%v body=%s", snap, err, res.Body)
+			}
+			if snap.RuntimeFailure.ID != "failure-1" || snap.RuntimeFailure.Reason != "explore_spec_failed" || snap.RuntimeFailure.SubReason != tc.sub {
+				t.Fatalf("runtime failure = %+v, want sub_reason %q", snap.RuntimeFailure, tc.sub)
+			}
+			var raw map[string]any
+			if err := json.Unmarshal(res.Body.Bytes(), &raw); err != nil {
+				t.Fatal(err)
+			}
+			failure, _ := raw["runtime_failure"].(map[string]any)
+			if failure == nil {
+				t.Fatalf("runtime_failure missing in %s", res.Body)
+			}
+			gotSub, present := failure["sub_reason"]
+			if tc.sub == "" {
+				if present || strings.Contains(res.Body.String(), "sub_reason") {
+					t.Fatalf("unclassified failure leaked sub_reason: %s", res.Body)
+				}
+			} else if !present || gotSub != tc.sub || !strings.Contains(res.Body.String(), `"sub_reason":"parent_permission_ceiling"`) {
+				t.Fatalf("classified failure sub_reason = %v present=%v body=%s", gotSub, present, res.Body)
+			}
+		})
+	}
+}

@@ -2,12 +2,15 @@ package wsagent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -42,6 +45,104 @@ func checkRouterFailureMarker(t *testing.T, r *Runner, id, reason string) wsdash
 		t.Fatalf("runtime failure = %+v, want %q", snap.RuntimeFailure, reason)
 	}
 	return snap
+}
+
+// routerRecentSkip returns the newest detached RouterSkip row for id/reason.
+func routerRecentSkip(t *testing.T, r *Runner, id, reason string) wsdashboard.RouterSkip {
+	t.Helper()
+	sum := r.RouterPreExecute(id)
+	if sum == nil {
+		t.Fatal("missing pre-execute summary")
+	}
+	for _, skip := range sum.Recent {
+		if skip.Session == id && skip.Reason == reason {
+			return skip
+		}
+	}
+	t.Fatalf("no recent skip for %s/%s in %+v", id, reason, sum.Recent)
+	return wsdashboard.RouterSkip{}
+}
+
+// checkRouterFailureSub asserts one genuine failure through both detached
+// projections: the runtime-failure marker on RouterHistory and the newest
+// RouterSkip row on RouterPreExecute. It also pins the JSON wire shape
+// (sub_reason present exactly when sub is a closed-enum code) and proves
+// both projections are detached by mutating the copies it received.
+func checkRouterFailureSub(t *testing.T, r *Runner, id, reason, stage, sub string) wsdashboard.RouterSnapshot {
+	t.Helper()
+	snap := checkRouterFailureMarker(t, r, id, reason)
+	if snap.RuntimeFailure.SubReason != sub {
+		t.Fatalf("runtime failure sub_reason = %q, want %q (%+v)", snap.RuntimeFailure.SubReason, sub, snap.RuntimeFailure)
+	}
+	skip := routerRecentSkip(t, r, id, reason)
+	if skip.Stage != stage || skip.SubReason != sub {
+		t.Fatalf("recent skip = %+v, want stage %q sub_reason %q", skip, stage, sub)
+	}
+	markerJSON, err := json.Marshal(snap.RuntimeFailure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skipJSON, err := json.Marshal(skip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSub := ""
+	if sub != "" {
+		wantSub = `"sub_reason":"` + sub + `"`
+	}
+	if wantSub != "" && (!strings.Contains(string(markerJSON), wantSub) || !strings.Contains(string(skipJSON), wantSub)) {
+		t.Fatalf("endpoint JSON lost sub_reason: marker=%s skip=%s", markerJSON, skipJSON)
+	}
+	if wantSub == "" && (strings.Contains(string(markerJSON), "sub_reason") || strings.Contains(string(skipJSON), "sub_reason")) {
+		t.Fatalf("endpoint JSON leaked omitted sub_reason: marker=%s skip=%s", markerJSON, skipJSON)
+	}
+	// Detached projections: mutating the returned marker and ring copies
+	// must not rewrite the stored failure or skip.
+	failureID := snap.RuntimeFailure.ID
+	snap.RuntimeFailure.Reason = "mutated-secret"
+	snap.RuntimeFailure.SubReason = "mutated-secret"
+	fresh := r.RouterHistory(id)
+	if fresh.RuntimeFailure == nil || fresh.RuntimeFailure.ID != failureID ||
+		fresh.RuntimeFailure.Reason != reason || fresh.RuntimeFailure.SubReason != sub {
+		t.Fatalf("runtime failure aliases the live marker: %+v", fresh.RuntimeFailure)
+	}
+	sum := r.RouterPreExecute(id)
+	for i := range sum.Recent {
+		if sum.Recent[i].Session == id && sum.Recent[i].Reason == reason {
+			sum.Recent[i].Session = "mutated-secret"
+			sum.Recent[i].SubReason = "mutated-secret"
+		}
+	}
+	if again := routerRecentSkip(t, r, id, reason); again.SubReason != sub || again.Stage != stage {
+		t.Fatalf("recent skip aliases the live ring: %+v", again)
+	}
+	return fresh
+}
+
+// checkGenericTierErrorPreservesShape asserts the generic (non-router)
+// tier resolution of tier returns exactly the text the router spec gate
+// rejected with, and — when wantStatus is non-zero — that it is still a
+// *requestError of that status once the router sub-reason tag is stripped.
+func checkGenericTierErrorPreservesShape(t *testing.T, r *Runner, f *routerFixture, tier, wantText string, wantStatus int) {
+	t.Helper()
+	caller := LeadCaller(f.lead.ReplyID, f.lead.Root, f.lead.Backend, r.opts.Config)
+	caller.VerifiedBackend, caller.PolicyKey = f.lead.Backend, f.lead.WSKey
+	_, _, _, _, err := r.resolveTierWithBundle(caller, tier)
+	if err == nil {
+		t.Fatalf("generic resolveTier(%q) succeeded, want the spec-gate refusal", tier)
+	}
+	if err.Error() != wantText {
+		t.Fatalf("generic tier error = %q, want router gate text %q", err.Error(), wantText)
+	}
+	if _, tagged := err.(*routerCauseError); tagged {
+		t.Fatalf("generic tier error kept its router tag: %T %q", err, err.Error())
+	}
+	if wantStatus != 0 {
+		var reqErr *requestError
+		if !errors.As(err, &reqErr) || reqErr.status != wantStatus {
+			t.Fatalf("generic tier error = %T %q, want *requestError status %d", err, err.Error(), wantStatus)
+		}
+	}
 }
 
 // checkRouterFallbackOnce commits a declined (nil-route) staged message with
@@ -84,6 +185,9 @@ func TestRouterFailureExploreSpecEligibility(t *testing.T) {
 	if !live || err == nil {
 		t.Fatalf("eligibility = live=%v err=%v, want genuine spec error", live, err)
 	}
+	if sub := routerSubReasonOf(err); sub != routerSubSilentLaunchUnsupported {
+		t.Fatalf("eligibility sub_reason = %q, want %q (err=%v)", sub, routerSubSilentLaunchUnsupported, err)
+	}
 	var notified []string
 	r.SetUserRouter(f.pool, func(replyID string) { notified = append(notified, replyID) })
 	before := r.RouterHistory(id)
@@ -98,7 +202,7 @@ func TestRouterFailureExploreSpecEligibility(t *testing.T) {
 	if len(f.pool.requests()) != 0 {
 		t.Fatal("classifier ran without targets")
 	}
-	after := checkRouterFailureMarker(t, r, id, routerSkipExploreSpecFailed)
+	after := checkRouterFailureSub(t, r, id, routerSkipExploreSpecFailed, routerStageExplore, routerSubSilentLaunchUnsupported)
 	if after.Revision != before.Revision+1 || len(notified) != 1 || notified[0] != id {
 		t.Fatalf("revision %d->%d notified=%v", before.Revision, after.Revision, notified)
 	}
@@ -118,7 +222,8 @@ func TestRouterFailureExploreSpecEligibility(t *testing.T) {
 func TestRouterFailureExploreSpecWithExistingTarget(t *testing.T) {
 	f := newBrokenExploreFixture(t)
 	r, id := f.runner, f.c.id
-	r.SetUserRouter(f.pool, nil)
+	var notified []string
+	r.SetUserRouter(f.pool, func(replyID string) { notified = append(notified, replyID) })
 	// A sibling target survives registration; the broken explore route must
 	// still be diagnosed instead of silently vanishing from the schema.
 	r.userRouter.Load().register = func(_ *conv, _ Record, _ wsinbox.Entry, targets routerTargets) error {
@@ -135,9 +240,15 @@ func TestRouterFailureExploreSpecWithExistingTarget(t *testing.T) {
 		t.Fatalf("classifier calls = %d, want classification with the surviving target", len(f.pool.requests()))
 	}
 	checkRouterSchema(t, f.pool.requests()[0], "lead", boardDirect)
-	after := checkRouterFailureMarker(t, r, id, routerSkipExploreSpecFailed)
+	after := checkRouterFailureSub(t, r, id, routerSkipExploreSpecFailed, routerStageExplore, routerSubSilentLaunchUnsupported)
 	if after.Revision != before.Revision+1 {
 		t.Fatalf("revision %d->%d", before.Revision, after.Revision)
+	}
+	// The genuine spec failure is published (and its owner notified) even
+	// though the surviving board target let the classifier run and succeed:
+	// partial-target success must not swallow the failure toast.
+	if len(notified) != 1 || notified[0] != id {
+		t.Fatalf("partial-target notified=%v, want exactly the lead %q", notified, id)
 	}
 	if got := routerFailureCount(t, r, id, routerSkipExploreSpecFailed); got != 1 {
 		t.Fatalf("explore_spec_failed count = %d", got)
@@ -158,7 +269,9 @@ func TestRouterFailureExploreSpecRecheckAtAdmission(t *testing.T) {
 	// The spec breaks between classification and admission recheck.
 	r.SetEndpoint("")
 	checkRouterFallback(t, route, staged)
-	after := checkRouterFailureMarker(t, r, id, routerSkipExploreSpecFailed)
+	// Re-admission re-runs the spec gate: the disconnected endpoint is a
+	// backend gap, tagged at the admission recheck (stage explore).
+	after := checkRouterFailureSub(t, r, id, routerSkipExploreSpecFailed, routerStageExplore, routerSubBackendUnavailable)
 	if after.Revision != before.Revision+1 || len(notified) != 1 {
 		t.Fatalf("revision %d->%d notified=%v", before.Revision, after.Revision, notified)
 	}
@@ -325,7 +438,7 @@ func TestRouterFailureBoardGates(t *testing.T) {
 		if route := r.ClassifyPageInput(context.Background(), id, boardDecisionInput()); route != nil {
 			t.Fatal("broken board spec produced a route")
 		}
-		after := checkRouterFailureMarker(t, r, id, routerSkipBoardSpecFailed)
+		after := checkRouterFailureSub(t, r, id, routerSkipBoardSpecFailed, routerStageBoard, routerSubBackendUnavailable)
 		if after.Revision != before.Revision+1 {
 			t.Fatalf("revision %d->%d", before.Revision, after.Revision)
 		}
@@ -409,4 +522,261 @@ func TestRouterFailurePostStartLaunchFailsCardOnly(t *testing.T) {
 		t.Fatal("post-start spec failure spawned a worker")
 	}
 	f.quiet(t)
+}
+
+// TestRouterSubReasonSpecGates drives every closed-enum sub-reason through
+// the real classify -> explore-spec gate (routerWorkerSpec), so both
+// projections (RouterSkip ring and RouterRuntimeFailure marker) carry the
+// code tagged at its originating gate. Classifier acquire/execute carry no
+// sub-reason; see TestRouterRuntimeFailureClassifierGates.
+func TestRouterSubReasonSpecGates(t *testing.T) {
+	classifyExplore := func(t *testing.T, f *routerFixture) {
+		t.Helper()
+		if route := f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("Where is the parser?")); route != nil {
+			t.Fatal("broken explore spec produced a route")
+		}
+		if len(f.pool.requests()) != 0 {
+			t.Fatal("classifier ran without targets")
+		}
+	}
+	checkCounts := func(t *testing.T, f *routerFixture) {
+		t.Helper()
+		if got := routerFailureCount(t, f.runner, f.c.id, routerSkipExploreSpecFailed); got != 1 {
+			t.Fatalf("explore_spec_failed count = %d", got)
+		}
+		if got := routerFailureCount(t, f.runner, f.c.id, routerSkipNoTargets); got != 1 {
+			t.Fatalf("no_targets count = %d, want the empty-target gate preserved", got)
+		}
+	}
+	// codexWorker routes explore:small at a Codex worker registration over
+	// the fixture backend, with the given cross-harness refusal / worker
+	// capability, so the resolver (not the later router admitWorker gate)
+	// is the first gate that can refuse it.
+	codexWorker := func(t *testing.T, f *routerFixture, refusal string, capable bool) {
+		t.Helper()
+		reg := f.runner.opts.Backends[BackendCodex]
+		reg.Backend = f.backend
+		reg.WorkerCapable = capable
+		reg.WorkerProfile = AgentWorkerProfile(BackendCodex)
+		reg.crossHarnessRefusal = refusal
+		f.runner.opts.Backends[BackendCodex] = reg
+		if _, err := wsconfig.SetGlobalAgentsTierForHarness(f.config.Config, "small", "", "codex-small", BackendCodex, "low"); err != nil {
+			t.Fatal(err)
+		}
+		setTierRouting(t, f.config.Config, `{"nodes":{"explore":{"*":"codex.*"}}}`)
+	}
+
+	t.Run("tier_resolution size mismatch", func(t *testing.T) {
+		f := newRouterFixture(t)
+		defer f.quiet(t)
+		setTierRouting(t, f.config.Config, `{"nodes":{"explore":{"*":"claude.large"}}}`)
+		if _, err := f.runner.routerExploreSpec(f.lead); routerSubReasonOf(err) != routerSubTierResolution {
+			t.Fatalf("spec sub_reason = %q (err=%v), want tier_resolution", routerSubReasonOf(err), err)
+		}
+		classifyExplore(t, f)
+		checkRouterFailureSub(t, f.runner, f.c.id, routerSkipExploreSpecFailed, routerStageExplore, routerSubTierResolution)
+		checkCounts(t, f)
+	})
+
+	t.Run("cross_harness_refused resolver intercept", func(t *testing.T) {
+		f := newRouterFixture(t)
+		defer f.quiet(t)
+		const refusal = "codex workers are refused across harnesses (test)"
+		codexWorker(t, f, refusal, true)
+		_, specErr := f.runner.routerExploreSpec(f.lead)
+		// The resolver intercepts cross-harness refusal and tags it at its
+		// originating gate; the router must not re-label it tier_resolution.
+		if sub := routerSubReasonOf(specErr); sub != routerSubCrossHarnessRefused {
+			t.Fatalf("spec sub_reason = %q (err=%v), want cross_harness_refused, not tier_resolution", sub, specErr)
+		}
+		classifyExplore(t, f)
+		checkRouterFailureSub(t, f.runner, f.c.id, routerSkipExploreSpecFailed, routerStageExplore, routerSubCrossHarnessRefused)
+		checkCounts(t, f)
+		checkGenericTierErrorPreservesShape(t, f.runner, f, "explore:small", specErr.Error(), http.StatusBadRequest)
+		if _, _, _, _, err := f.runner.resolveTierWithBundle(LeadCaller(f.lead.ReplyID, f.lead.Root, f.lead.Backend, f.runner.opts.Config), "explore:small"); err == nil || !strings.Contains(err.Error(), refusal) {
+			t.Fatalf("generic cross-harness error = %v, want refusal text %q", err, refusal)
+		}
+	})
+
+	t.Run("silent_launch_unsupported", func(t *testing.T) {
+		f := newBrokenExploreFixture(t)
+		defer f.quiet(t)
+		f.runner.SetUserRouter(f.pool, nil)
+		classifyExplore(t, f)
+		checkRouterFailureSub(t, f.runner, f.c.id, routerSkipExploreSpecFailed, routerStageExplore, routerSubSilentLaunchUnsupported)
+		checkCounts(t, f)
+	})
+
+	t.Run("worker_unavailable", func(t *testing.T) {
+		f := newRouterFixture(t)
+		defer f.quiet(t)
+		codexWorker(t, f, "", false)
+		_, specErr := f.runner.routerExploreSpec(f.lead)
+		if sub := routerSubReasonOf(specErr); sub != routerSubWorkerUnavailable {
+			t.Fatalf("spec sub_reason = %q (err=%v), want worker_unavailable", sub, specErr)
+		}
+		classifyExplore(t, f)
+		checkRouterFailureSub(t, f.runner, f.c.id, routerSkipExploreSpecFailed, routerStageExplore, routerSubWorkerUnavailable)
+		checkCounts(t, f)
+		checkGenericTierErrorPreservesShape(t, f.runner, f, "explore:small", specErr.Error(), http.StatusBadRequest)
+		if !strings.Contains(specErr.Error(), "not for spawned workers") {
+			t.Fatalf("worker gap text = %q", specErr.Error())
+		}
+	})
+
+	t.Run("backend_unavailable disabled harness", func(t *testing.T) {
+		f := newRouterFixture(t)
+		defer f.quiet(t)
+		resolver := wsconfig.NewResolver(f.config.Config, nil, nil, nil)
+		if err := resolver.Set(wsconfig.ItemAgentDisabledHarnesses, BackendClaude, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+		_, specErr := f.runner.routerExploreSpec(f.lead)
+		if sub := routerSubReasonOf(specErr); sub != routerSubBackendUnavailable {
+			t.Fatalf("spec sub_reason = %q (err=%v), want backend_unavailable", sub, specErr)
+		}
+		classifyExplore(t, f)
+		checkRouterFailureSub(t, f.runner, f.c.id, routerSkipExploreSpecFailed, routerStageExplore, routerSubBackendUnavailable)
+		checkCounts(t, f)
+		// Generic resolution keeps the disabled-harness text exactly; its
+		// historical shape is a plain wrapped error, not a requestError.
+		checkGenericTierErrorPreservesShape(t, f.runner, f, "explore:small", specErr.Error(), 0)
+		if !strings.Contains(strings.ToLower(specErr.Error()), "disabled") || !strings.Contains(specErr.Error(), BackendClaude) {
+			t.Fatalf("disabled harness text = %q", specErr.Error())
+		}
+	})
+
+	t.Run("backend_unavailable provider gap", func(t *testing.T) {
+		f := newRouterFixture(t)
+		defer f.quiet(t)
+		const gapText = "missing provider credential (test secret)"
+		reg := f.runner.opts.Backends[BackendClaude]
+		reg.Backend = providerGatedFakeBackend{
+			fakeBackend: f.backend,
+			gap:         func(string) string { return gapText },
+		}
+		f.runner.opts.Backends[BackendClaude] = reg
+		_, specErr := f.runner.routerExploreSpec(f.lead)
+		if sub := routerSubReasonOf(specErr); sub != routerSubBackendUnavailable {
+			t.Fatalf("spec sub_reason = %q (err=%v), want backend_unavailable", sub, specErr)
+		}
+		classifyExplore(t, f)
+		snap := checkRouterFailureSub(t, f.runner, f.c.id, routerSkipExploreSpecFailed, routerStageExplore, routerSubBackendUnavailable)
+		checkCounts(t, f)
+		// The provider gap text is backend-private: the generic caller sees
+		// it verbatim, but neither diagnostic projection may carry it.
+		checkGenericTierErrorPreservesShape(t, f.runner, f, "explore:small", specErr.Error(), http.StatusBadRequest)
+		if !strings.Contains(specErr.Error(), gapText) {
+			t.Fatalf("provider gap text = %q, want %q", specErr.Error(), gapText)
+		}
+		markerJSON, _ := json.Marshal(snap.RuntimeFailure)
+		skipJSON, _ := json.Marshal(routerRecentSkip(t, f.runner, f.c.id, routerSkipExploreSpecFailed))
+		if strings.Contains(string(markerJSON), "test secret") || strings.Contains(string(skipJSON), "test secret") {
+			t.Fatalf("projections leaked provider text: marker=%s skip=%s", markerJSON, skipJSON)
+		}
+	})
+
+	t.Run("parent_permission_ceiling unresolved lead", func(t *testing.T) {
+		f := newRouterFixture(t)
+		defer f.quiet(t)
+		leadConv := f.c
+		setMode := func(mode string) Record {
+			leadConv.do(func() { leadConv.update(func(rec *Record) { rec.PermissionMode = mode }) })
+			return leadConv.record()
+		}
+		// A read-only parent is sufficient for the read-only router worker:
+		// plan derives read-only and the spec gate admits it.
+		if ceiling, err := f.runner.agentCeiling(ParentRef{Kind: ParentLead, ReplyID: f.c.id}, false); err != nil || ceiling == "" {
+			t.Fatalf("fixture lead ceiling = (%q, %v)", ceiling, err)
+		}
+		planLead := setMode("plan")
+		if ceiling, err := f.runner.agentCeiling(ParentRef{Kind: ParentLead, ReplyID: f.c.id}, false); err != nil || ceiling != PermissionReadOnly {
+			t.Fatalf("plan lead ceiling = (%q, %v), want read-only", ceiling, err)
+		}
+		if _, err := f.runner.routerExploreSpec(planLead); err != nil {
+			t.Fatalf("read-only parent refused a read-only router worker: %v", err)
+		}
+		// An unmapped mode derives no level for Claude, so the lead's own
+		// authority is unresolved and strict admission (no detached
+		// fallback) refuses even the read-only worker at the ceiling gate.
+		setMode("invented-router-mode")
+		if _, specErr := f.runner.routerExploreSpec(leadConv.record()); routerSubReasonOf(specErr) != routerSubParentPermissionCeiling {
+			t.Fatalf("spec sub_reason = %q (err=%v), want parent_permission_ceiling", routerSubReasonOf(specErr), specErr)
+		}
+		classifyExplore(t, f)
+		checkRouterFailureSub(t, f.runner, f.c.id, routerSkipExploreSpecFailed, routerStageExplore, routerSubParentPermissionCeiling)
+		checkCounts(t, f)
+	})
+}
+
+// TestRouterSubReasonUnclassifiedOmitted drives a board-register failure
+// whose error carries no originating-gate tag (and private text) through
+// classify: both projections publish the broad board_spec_failed code with
+// sub_reason omitted entirely, never the raw error text.
+func TestRouterSubReasonUnclassifiedOmitted(t *testing.T) {
+	f := newRouterFixture(t)
+	defer f.quiet(t)
+	var notified []string
+	f.runner.SetUserRouter(f.pool, func(replyID string) { notified = append(notified, replyID) })
+	const secret = "private board register secret /tmp/private/path"
+	f.runner.userRouter.Load().register = func(_ *conv, _ Record, _ wsinbox.Entry, _ routerTargets) error {
+		return errors.New(secret)
+	}
+	f.pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
+	if route := f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("Which items are open?")); route != nil {
+		t.Fatal("lead decision produced a route")
+	}
+	if len(f.pool.requests()) != 1 {
+		t.Fatalf("classifier calls = %d, want classification with the surviving explore target", len(f.pool.requests()))
+	}
+	snap := checkRouterFailureSub(t, f.runner, f.c.id, routerSkipBoardSpecFailed, routerStageBoard, "")
+	if len(notified) != 1 || notified[0] != f.c.id {
+		t.Fatalf("notified=%v, want exactly the lead", notified)
+	}
+	markerJSON, _ := json.Marshal(snap.RuntimeFailure)
+	skipJSON, _ := json.Marshal(routerRecentSkip(t, f.runner, f.c.id, routerSkipBoardSpecFailed))
+	if strings.Contains(string(markerJSON), secret) || strings.Contains(string(skipJSON), secret) {
+		t.Fatalf("projections leaked private error text: marker=%s skip=%s", markerJSON, skipJSON)
+	}
+}
+
+// TestRouterSubReasonWrappedCancelSuppresses ensures a tagged spec error
+// that wraps cancellation/deadline stays an ordinary canceled skip: no
+// marker, no sub_reason, even though a surviving target lets the
+// classifier succeed afterwards.
+func TestRouterSubReasonWrappedCancelSuppresses(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"wrapped canceled", fmt.Errorf("register board: %w", routerCause(routerSubTierResolution, context.Canceled))},
+		{"wrapped deadline", fmt.Errorf("register board: %w", routerCause(routerSubTierResolution, context.DeadlineExceeded))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRouterFixture(t)
+			defer f.quiet(t)
+			var notified []string
+			f.runner.SetUserRouter(f.pool, func(replyID string) { notified = append(notified, replyID) })
+			f.runner.userRouter.Load().register = func(_ *conv, _ Record, _ wsinbox.Entry, _ routerTargets) error {
+				return tc.err
+			}
+			f.pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
+			if route := f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("Which items are open?")); route != nil {
+				t.Fatal("lead decision produced a route")
+			}
+			checkRouterNoFailureMarker(t, f.runner, f.c.id)
+			if len(notified) != 0 {
+				t.Fatalf("notified=%v for a canceled skip", notified)
+			}
+			if got := routerFailureCount(t, f.runner, f.c.id, routerSkipClassifyCanceled); got != 1 {
+				t.Fatalf("classify_canceled count = %d", got)
+			}
+			if got := routerFailureCount(t, f.runner, f.c.id, routerSkipBoardSpecFailed); got != 0 {
+				t.Fatalf("board_spec_failed count = %d for a wrapped cancellation", got)
+			}
+			if skip := routerRecentSkip(t, f.runner, f.c.id, routerSkipClassifyCanceled); skip.SubReason != "" {
+				t.Fatalf("canceled skip sub_reason = %q, want omitted", skip.SubReason)
+			}
+		})
+	}
 }
