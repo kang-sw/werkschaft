@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 363661d4c80ec46a
 sage-review-completeness-reviewed: 363661d4c80ec46a
+completed: 2026-12-24
 ---
 
 # Release ws-repo-git-tx.lock Before Remote wsindex I/O and Bound indexPiggyback Deadlines with Detached Pending Fallback
@@ -361,3 +362,36 @@ Implementing the settled `(6890)`-`(6899)` contract:
      `go test -race ./internal/wsindex ./internal/wsgit`, and targeted
      `go test -race ./internal/mcp -run 'TestGitTransaction|TestTicketIndex|TestOffline|TestGitMerge'`
      from `agents-plugin-tool/`.
+
+### Result (5637afa90b) - 2026-12-24
+
+- Move, close and eligible merges now capture caller attribution under the
+  transaction lock and release it before index opening. Merge provenance stays
+  inside the lock so a following close can check the landed HEAD. The existing
+  pre-mutation ownership guard is unchanged.
+- All four ticket piggybacks and merge release use one request-derived 15s
+  remote deadline. A private server option controls this budget in tests.
+  Capture, opening, local probes, pending recovery and finalization each have
+  an independent 5s local budget. Seen clones recover canceled submissions
+  through the pending log. Merge release still uses Write directly. Confirmed
+  absence, parent cancellation, phase timeout and hard errors remain distinct.
+  Accepted writes report cleanup failures without resubmitting.
+- T0 confirmed. Both revisions read and write the same pending records and
+  Git refs (`internal/wsindex/pending.go:22-105`, `git.go:31-45`). Neither
+  direction requires migration or recovery. MCP schemas and hello are unchanged.
+- Passed from `agents-plugin-tool/` with zero warnings
+  - `go vet ./...` and `GOOS=windows go vet ./...`
+  - `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' -count=1`
+  - `go test -race ./internal/wsindex ./internal/wsgit`
+  - `go test -race ./internal/mcp -run 'TestGitTransaction|TestTicketIndex|TestOffline|TestGitMerge' -parallel 1`
+    (245.359s after the test repair). Two earlier parallel runs hit separate
+    macOS Git subprocess SIGSEGVs during fixture setup. Each affected case
+    passed twice in isolation under race and the full selection passed serially
+    before and after repair. Native Windows execution was outside these checks.
+    POSIX-only Git shims skip Windows.
+- Full independent review covered `623f60bde6..5637afa90b` and the test repair
+  through `170a6fa13b`. The repair uses cleanup-released gates in dispatch
+  workers and allows two seconds for deadline tests that start real Git.
+  No Critical or Important findings remain. One minor comment in
+  `git_merge_lease_release.go` describes eligibility now checked in
+  `captureMergedImplLeaseCaller`.
