@@ -106,35 +106,9 @@ func unitKey(root ast.Node, src []byte) string {
 			chunk = chunk[size:]
 		}
 	}
-	writeNormStr := func(s string) {
-		for len(s) > 0 {
-			r, size := utf8.DecodeRuneInString(s)
-			if r == utf8.RuneError && size == 1 {
-				if pendingSpace {
-					b.WriteByte(' ')
-					pendingSpace = false
-				}
-				b.WriteByte(s[0])
-				s = s[1:]
-				continue
-			}
-			if unicode.IsSpace(r) {
-				if b.Len() > 0 {
-					pendingSpace = true
-				}
-			} else {
-				if pendingSpace {
-					b.WriteByte(' ')
-					pendingSpace = false
-				}
-				b.WriteString(s[:size])
-			}
-			s = s[size:]
-		}
-	}
-	writeNormStr(root.Kind().String() + " ")
+	writeNorm([]byte(root.Kind().String() + " "))
 	if h, ok := root.(*ast.Heading); ok {
-		writeNormStr(strconv.Itoa(h.Level))
+		writeNorm([]byte(strconv.Itoa(h.Level)))
 	}
 	_ = ast.Walk(root, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
@@ -144,7 +118,7 @@ func unitKey(root ast.Node, src []byte) string {
 			return ast.WalkSkipChildren, nil
 		}
 		if n.Type() == ast.TypeBlock {
-			writeNormStr("\n")
+			writeNorm([]byte("\n"))
 		}
 		lines := func() {
 			for i := 0; i < n.Lines().Len(); i++ {
@@ -155,7 +129,7 @@ func unitKey(root ast.Node, src []byte) string {
 		switch n := n.(type) {
 		case *ast.Text:
 			writeNorm(n.Segment.Value(src))
-			writeNormStr(" ")
+			writeNorm([]byte(" "))
 		case *ast.String:
 			writeNorm(n.Value)
 		case *ast.RawHTML:
@@ -169,7 +143,7 @@ func unitKey(root ast.Node, src []byte) string {
 			writeNorm(n.Destination)
 		case *ast.FencedCodeBlock:
 			writeNorm(n.Language(src))
-			writeNormStr("\n")
+			writeNorm([]byte("\n"))
 			lines()
 		case *ast.CodeBlock, *ast.HTMLBlock, *wsViewBlock:
 			lines()
@@ -313,17 +287,35 @@ func parseBlockKey(key string) parsedBlockKey {
 
 // similarity is how alike two block keys of one kind are, zero for different
 // kinds: the larger of their word overlap and their shared start and end. A
-// key is its kind, a space, then its text.
+// key is its kind, a space, then its text. This direct single-map form is
+// the legacy algorithm ws_view_diff's O(n*m) pairing calls: keeping it here
+// avoids building two parsed word sets per pair, while pairGap's pre-parsed
+// keys reuse theirs across candidate pairs.
 func similarity(a, b string) float64 {
-	return similarityParsed(parseBlockKey(a), parseBlockKey(b))
+	ka, ta, _ := strings.Cut(a, " ")
+	kb, tb, _ := strings.Cut(b, " ")
+	if ka != kb {
+		return 0
+	}
+	words := map[string]int{}
+	for _, w := range strings.Fields(ta) {
+		words[w] |= 1
+	}
+	for _, w := range strings.Fields(tb) {
+		words[w] |= 2
+	}
+	both := 0
+	for _, in := range words {
+		if in == 3 {
+			both++
+		}
+	}
+	return similarityScore(ta, tb, both, len(words))
 }
 
 func similarityParsed(a, b parsedBlockKey) float64 {
 	if a.kind != b.kind {
 		return 0
-	}
-	if len(a.words) == 0 && len(b.words) == 0 {
-		return 1
 	}
 	both := 0
 	if len(a.words) <= len(b.words) {
@@ -339,10 +331,16 @@ func similarityParsed(a, b parsedBlockKey) float64 {
 			}
 		}
 	}
-	union := len(a.words) + len(b.words) - both
-	ta, tb := a.text, b.text
-	// The shared start and end catch a one-word block whose word changed
-	// a little, which shares no whole word.
+	return similarityScore(a.text, b.text, both, len(a.words)+len(b.words)-both)
+}
+
+// similarityScore combines the word-set overlap with the shared start and
+// end of the two texts. The shared start and end catch a one-word block
+// whose word changed a little, which shares no whole word.
+func similarityScore(ta, tb string, both, union int) float64 {
+	if union == 0 {
+		return 1
+	}
 	pre := 0
 	for pre < min(len(ta), len(tb)) && ta[pre] == tb[pre] {
 		pre++
@@ -379,6 +377,20 @@ func pairGap(old, cur []string, oldFrom, curFrom int) []blockEdit {
 			}
 			return marks
 		}
+	}
+	// An empty-sided gap needs no word sets: every new block is added, and
+	// every old block shares the one deletion point at its start. Parsing
+	// hundreds of thousands of keys here would build a map per block for a
+	// result the DP below can only reproduce.
+	if n == 0 {
+		marks := make([]blockEdit, m)
+		for j := range marks {
+			marks[j] = blockEdit{BlockMark{curFrom + j, MarkNew}, oldFrom, oldFrom}
+		}
+		return marks
+	}
+	if m == 0 {
+		return []blockEdit{{BlockMark{curFrom, MarkDel}, oldFrom, oldFrom + n}}
 	}
 	// Pre-parse each key once (kind, text, word set); the DP below then reads
 	// word sets instead of re-splitting both keys for every candidate pair.

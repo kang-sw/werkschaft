@@ -3,18 +3,9 @@ package wswhiteboard
 import (
 	"container/list"
 	"crypto/sha256"
-	"io"
 	"strings"
 	"sync"
 )
-
-// diffPanelMemoized is diffPanel's cached front door for stream views: the
-// entry pair is immutable once stored, so its diff never changes. diffPanel
-// itself stays uncached (it is the microbenchmark's baseline and the exact
-// computation the cache must reproduce). Callers keep their Historical /
-// prior / Mockup predicates before calling; this wrapper only keys on the
-// two entry identities plus a fingerprint of both texts, so a reused entry
-// ID with modified text misses instead of serving a stale diff.
 
 // panelDiffCacheMaxEntries and panelDiffCacheMaxBytes bound the global
 // panel-diff LRU: 1024 entries cover a 500-topic working set of small panel
@@ -26,12 +17,13 @@ const (
 )
 
 // panelDiffCacheEntryOverhead conservatively covers, per retained entry
-// (including nil-diff entries): the map entry, list element, cache entry and
-// panelDiff structs, the edits slice header, and allocator slack. Both
-// retained texts are counted on top of it (the stored diff's old field
-// aliases the prior-text clone, so it is not counted twice), as is the
-// edits backing array.
-const panelDiffCacheEntryOverhead = 256
+// (including nil-diff entries): the duplicated cache keys (the map key and
+// entry.key, 128 bytes together), the panelDiffCacheEntry and panelDiff
+// structs, the edits slice header, the list element, the map slot, and
+// allocator slack. Both retained texts are counted on top of it (the stored
+// diff's old field aliases the prior-text clone, so it is not counted
+// twice), as is the edits backing array.
+const panelDiffCacheEntryOverhead = 512
 
 // panelDiffCacheKey names one version pair: both entry IDs and a 128-bit
 // truncated SHA-256 fingerprint of each text (>= 128 bits per text).
@@ -42,10 +34,20 @@ type panelDiffCacheKey struct {
 
 func panelDiffFingerprint(s string) [16]byte {
 	h := sha256.New()
-	_, _ = io.WriteString(h, s)
-	sum := h.Sum(nil)
+	// Feed bounded stack chunks through the concrete hash.Write:
+	// io.WriteString on a sha256 digest falls back to []byte(s), copying
+	// the whole text on every cache lookup.
+	var chunk [1024]byte
+	for len(s) > 0 {
+		n := min(len(s), len(chunk))
+		copy(chunk[:], s[:n])
+		_, _ = h.Write(chunk[:n])
+		s = s[n:]
+	}
+	var sum [sha256.Size]byte
+	full := h.Sum(sum[:0])
 	var fp [16]byte
-	copy(fp[:], sum[:16])
+	copy(fp[:], full[:16])
 	return fp
 }
 
@@ -132,49 +134,57 @@ func clonePanelDiff(d *panelDiff) *panelDiff {
 // get returns a clone of the retained diff for key when the retained texts
 // match exactly (the fingerprint in the key only screens; a same-ID pair
 // with different text, or a hash collision, misses). A hit promotes the
-// entry to most-recently-used.
+// entry to most-recently-used. The retained entry is immutable once put
+// publishes it, so the exact-text check and the edits clone run outside
+// c.mu on the captured entry; only a brief relock promotes it if it is
+// still retained.
 func (c *panelDiffCache) get(key panelDiffCacheKey, priorText, curText string) (*panelDiff, bool) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	el, ok := c.items[key]
 	if !ok {
+		c.mu.Unlock()
 		return nil, false
 	}
 	e := el.Value.(*panelDiffCacheEntry)
+	c.mu.Unlock()
 	if e.oldText != priorText || e.curText != curText {
 		return nil, false
 	}
-	c.ll.MoveToFront(el)
-	return clonePanelDiff(e.diff), true
+	d := clonePanelDiff(e.diff)
+	c.mu.Lock()
+	if cur, ok := c.items[key]; ok && cur == el {
+		c.ll.MoveToFront(cur)
+	}
+	c.mu.Unlock()
+	return d, true
 }
 
 // put retains a private clone of diff under key, replacing any previous
 // entry for the key and evicting least-recently-used entries until both caps
 // hold. An entry whose accounted cost exceeds the byte cap (or a disabled
 // cache) is not retained. The returned-to-caller diff is never the stored
-// one: put clones it, and the stored texts are fresh clones, so no caller
-// substring is retained.
+// one: put clones it, and the stored texts and key IDs are fresh clones, so
+// no caller substring is retained.
 func (c *panelDiffCache) put(key panelDiffCacheKey, priorText, curText string, diff *panelDiff) {
 	cost := panelDiffCacheCost(key, priorText, curText, diff)
-	c.mu.Lock()
-	if el, ok := c.items[key]; ok {
-		c.removeLocked(el)
-	}
-	c.mu.Unlock()
 	if c.maxEntries <= 0 || c.maxBytes <= 0 || cost > c.maxBytes {
 		return // never retained: skip the clones entirely
 	}
 	storedOld := strings.Clone(priorText)
 	storedCur := strings.Clone(curText)
+	storedKey := panelDiffCacheKey{
+		priorID: strings.Clone(key.priorID), curID: strings.Clone(key.curID),
+		priorFP: key.priorFP, curFP: key.curFP,
+	}
 	stored := clonePanelDiff(diff)
 	if stored != nil {
 		stored.old = storedOld
 	}
-	e := &panelDiffCacheEntry{key: key, oldText: storedOld, curText: storedCur, diff: stored, cost: cost}
+	e := &panelDiffCacheEntry{key: storedKey, oldText: storedOld, curText: storedCur, diff: stored, cost: cost}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if el, ok := c.items[key]; ok {
+	if el, ok := c.items[storedKey]; ok {
 		c.removeLocked(el)
 	}
 	for len(c.items) >= c.maxEntries || c.bytes+cost > c.maxBytes {
@@ -184,7 +194,7 @@ func (c *panelDiffCache) put(key panelDiffCacheKey, priorText, curText string, d
 		}
 		c.removeLocked(back)
 	}
-	c.items[key] = c.ll.PushFront(e)
+	c.items[storedKey] = c.ll.PushFront(e)
 	c.bytes += cost
 }
 
@@ -198,6 +208,11 @@ func (c *panelDiffCache) removeLocked(el *list.Element) {
 // diffPanelMemoized returns the panel diff for an immutable prior/current
 // entry pair, serving the global LRU when the pair (identities and both
 // texts) matches a retained entry and computing via diffPanel otherwise.
+// diffPanel itself stays uncached (it is the microbenchmark's baseline and
+// the exact computation the cache must reproduce). Callers keep their
+// Historical / prior / Mockup predicates before calling; this wrapper only
+// keys on the two entry identities plus a fingerprint of both texts, so a
+// reused entry ID with modified text misses instead of serving a stale diff.
 func diffPanelMemoized(prior, cur Entry) *panelDiff {
 	key := panelDiffCacheKeyFor(prior.ID, cur.ID, prior.Text, cur.Text)
 	if d, ok := globalPanelDiffCache.get(key, prior.Text, cur.Text); ok {
