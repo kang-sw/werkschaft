@@ -343,8 +343,7 @@ class SkillDispatchContractsTest(unittest.TestCase):
             "**Leaf alias (`ticket-fact-populator`):** run Ground inline with **zero child spawns**",
             handler)
         # Shared populate-facts report for handler and leaf alias entry paths.
-        report = handler.split("For `populate-facts`", 1)[1].split("## Stops", 1)[0] \
-            if "## Stops" in handler else handler.split("For `populate-facts`", 1)[1]
+        report = handler.split("For `populate-facts`", 1)[1]
         self.assertIn(
             "keep `status: decisions | done | blocked`, `tickets:`, `items:` (`decisions`), "
             "`auto_confirmed:` (when any), `settled:` (when any), `commit:` (only if committed), "
