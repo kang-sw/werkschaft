@@ -412,7 +412,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T19:53:15Z"
+        "touched_at": "2026-12-23T19:53:46Z",
+        "impl": {
+          "branch": "impl/develop/coke-chaos-twirl"
+        }
       }
     },
     "261219-feat-tier-routing-single-source-roles-and-harness-modal": {
