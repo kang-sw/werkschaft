@@ -72,12 +72,12 @@ func TestConvDateSeparatorModuleDevRoot(t *testing.T) {
 		t.Fatalf("%s reached wrapped static reader when missing: %v", convDateSeparatorModule, seen)
 	}
 
-	adapterBytes, err := read("dashboard-conversation.js")
+	adapterBytes, err := read("dashboard-conversation-dates.js")
 	if err != nil || !bytes.Contains(adapterBytes, []byte("var WsDateSep =")) {
-		t.Fatalf("read(dashboard-conversation.js) = %d bytes, %v; want adapter body", len(adapterBytes), err)
+		t.Fatalf("read(dashboard-conversation-dates.js) = %d bytes, %v; want adapter body", len(adapterBytes), err)
 	}
-	if len(seen) != 1 || seen[0] != "dashboard-conversation.js" {
-		t.Fatalf("expected dashboard-conversation.js to reach static reader, got %v", seen)
+	if len(seen) != 1 || seen[0] != "dashboard-conversation-dates.js" {
+		t.Fatalf("expected dashboard-conversation-dates.js to reach static reader, got %v", seen)
 	}
 	seen = nil
 
@@ -106,7 +106,7 @@ func TestConvDateSeparatorDashboardScriptOrderAndAssets(t *testing.T) {
 		t.Fatalf("convDateSeparatorModule = %q, want conv-date-separator-classic.mjs", convDateSeparatorModule)
 	}
 	coreIdx := slices.Index(dashboardScriptFiles, convDateSeparatorModule)
-	adapterIdx := slices.Index(dashboardScriptFiles, "dashboard-conversation.js")
+	adapterIdx := slices.Index(dashboardScriptFiles, "dashboard-conversation-dates.js")
 	if coreIdx < 0 || adapterIdx < 0 || coreIdx >= adapterIdx {
 		t.Fatalf("dashboardScriptFiles order invalid: core=%d adapter=%d", coreIdx, adapterIdx)
 	}
@@ -114,9 +114,9 @@ func TestConvDateSeparatorDashboardScriptOrderAndAssets(t *testing.T) {
 	if _, err := embeddedDashboardAsset(convDateSeparatorModule); err != nil {
 		t.Fatalf("embeddedDashboardAsset(%s) = %v", convDateSeparatorModule, err)
 	}
-	adapterRaw, err := embeddedDashboardAsset("dashboard-conversation.js")
+	adapterRaw, err := embeddedDashboardAsset("dashboard-conversation-dates.js")
 	if err != nil || !bytes.Contains(adapterRaw, []byte("var WsDateSep =")) {
-		t.Fatalf("embeddedDashboardAsset(dashboard-conversation.js) = %d bytes, %v", len(adapterRaw), err)
+		t.Fatalf("embeddedDashboardAsset(dashboard-conversation-dates.js) = %d bytes, %v", len(adapterRaw), err)
 	}
 
 	wsdevassets.Revert()
