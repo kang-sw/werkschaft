@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -21,8 +22,12 @@ type dialSignalConn struct {
 	readErr      error
 	readEntered  chan struct{}
 	writeEntered chan struct{}
-	readOnce     sync.Once
-	writeOnce    sync.Once
+	// afterRead, when non-nil, runs after a data-bearing Read returns and
+	// before the bytes reach Dial, so a test can expire the context at the
+	// exact moment valid DATA arrives but before Dial validates it.
+	afterRead func()
+	readOnce  sync.Once
+	writeOnce sync.Once
 }
 
 func (c *dialSignalConn) Read(p []byte) (int, error) {
@@ -32,7 +37,11 @@ func (c *dialSignalConn) Read(p []byte) (int, error) {
 	if c.readErr != nil {
 		return 0, c.readErr
 	}
-	return c.Conn.Read(p)
+	n, err := c.Conn.Read(p)
+	if n > 0 && c.afterRead != nil {
+		c.afterRead()
+	}
+	return n, err
 }
 
 func (c *dialSignalConn) Write(p []byte) (int, error) {
@@ -133,15 +142,11 @@ func TestDialContextCanceledDuringAuthWritePreservesBothErrors(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	helloWritten := make(chan struct{})
-	serverDone := make(chan struct{})
-	go func() {
-		defer close(serverDone)
-		defer close(helloWritten)
-		_ = writeFull(serverPipe, dialHelloFrameBytes(e))
-		// Deliberately never read the auth frame: the client's writeFull
-		// blocks on the synchronous pipe until cancellation interrupts it.
-	}()
+	// The hello write completes causally before the client can enter the
+	// auth write (the writeEntered barrier below); the server deliberately
+	// never reads the auth frame, so the client auth write blocks on the
+	// synchronous pipe until cancellation interrupts it.
+	go func() { _ = writeFull(serverPipe, dialHelloFrameBytes(e)) }()
 
 	done, outcome := dialAsync(ctx, e, conn)
 	wstestutil.WaitSignal(t, "dial entered auth write", writeEntered)
@@ -151,8 +156,6 @@ func TestDialContextCanceledDuringAuthWritePreservesBothErrors(t *testing.T) {
 		t.Fatalf("Dial returned client %v, want nil", res.client)
 	}
 	assertDialCanceledWithTimeout(t, res.err)
-	wstestutil.WaitSignal(t, "hello writer finished", helloWritten)
-	wstestutil.WaitSignal(t, "hello writer goroutine finished", serverDone)
 }
 
 func dialHelloFrameBytes(e Endpoint) []byte {
@@ -171,16 +174,15 @@ func TestDialContextCanceledDuringAuthReplyPreservesBothErrors(t *testing.T) {
 	defer cancel()
 
 	authRead := make(chan struct{})
-	serverDone := make(chan struct{})
 	go func() {
-		defer close(serverDone)
 		if err := writeFull(serverPipe, dialHelloFrameBytes(e)); err != nil {
 			return
 		}
 		var req request
 		// Reading the auth frame is the causal barrier proving the client
 		// write completed and the client proceeds to wait for the reply,
-		// which this server deliberately never sends.
+		// which this server deliberately never sends. Closing authRead is
+		// the goroutine's last action, so no separate done signal is needed.
 		_ = readFrame(bufio.NewReader(serverPipe), &req)
 		close(authRead)
 	}()
@@ -193,7 +195,6 @@ func TestDialContextCanceledDuringAuthReplyPreservesBothErrors(t *testing.T) {
 		t.Fatalf("Dial returned client %v, want nil", res.client)
 	}
 	assertDialCanceledWithTimeout(t, res.err)
-	wstestutil.WaitSignal(t, "auth server goroutine finished", serverDone)
 }
 
 func TestDialContextCanceledOnDialFailurePreservesBothErrors(t *testing.T) {
@@ -273,5 +274,182 @@ func TestDialHandshakeErrorAlreadyWrappedContextNotDuplicated(t *testing.T) {
 	}
 	if err != wrapped {
 		t.Fatalf("Dial error %v changed although it already wraps context.Canceled, want exactly %v", err, wrapped)
+	}
+}
+
+// dialFakeDeadlineContext is a synthetic context that reports
+// context.DeadlineExceeded only after expire is called, so a test can
+// expire it at a causal barrier instead of relying on a real timer.
+type dialFakeDeadlineContext struct {
+	done chan struct{}
+	mu   sync.Mutex
+	err  error
+}
+
+func newDialFakeDeadlineContext() *dialFakeDeadlineContext {
+	return &dialFakeDeadlineContext{done: make(chan struct{})}
+}
+
+func (c *dialFakeDeadlineContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *dialFakeDeadlineContext) Done() <-chan struct{}       { return c.done }
+func (c *dialFakeDeadlineContext) Value(any) any               { return nil }
+
+func (c *dialFakeDeadlineContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+func (c *dialFakeDeadlineContext) expire() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err == nil {
+		c.err = context.DeadlineExceeded
+		close(c.done)
+	}
+}
+
+// runDialProtocolRefusal drives one Dial against a synthetic server that
+// sends h as the hello frame and, when auth is non-nil, reads the auth
+// request and replies with auth. expire runs inside the client's Read of
+// the expireOnDataRead-th data-bearing frame (1 = hello, 2 = auth reply),
+// before Dial validates those bytes, so the context expiry is causally
+// concurrent with the protocol refusal Dial is about to produce.
+func runDialProtocolRefusal(t *testing.T, ctx context.Context, e Endpoint, expireOnDataRead int, expire func(), h hello, auth *reply) dialOutcome {
+	t.Helper()
+	clientPipe, serverPipe := net.Pipe()
+	defer serverPipe.Close()
+	defer clientPipe.Close()
+
+	dataReads := 0 // only touched by Dial's single reader goroutine via Read
+	conn := &dialSignalConn{Conn: clientPipe, afterRead: func() {
+		dataReads++
+		if dataReads == expireOnDataRead {
+			expire()
+		}
+	}}
+	go func() {
+		helloBytes, _ := encodeFrame(h)
+		if err := writeFull(serverPipe, helloBytes); err != nil {
+			return
+		}
+		if auth == nil {
+			return
+		}
+		var req request
+		_ = readFrame(bufio.NewReader(serverPipe), &req)
+		authBytes, _ := encodeFrame(*auth)
+		_ = writeFull(serverPipe, authBytes)
+	}()
+
+	done, outcome := dialAsync(ctx, e, conn)
+	res := awaitDial(t, done, outcome)
+	if res.client != nil {
+		t.Fatalf("Dial returned client %v, want nil", res.client)
+	}
+	return res
+}
+
+func TestDialProtocolRefusalConcurrentCancelPreservesCauseAndTypedError(t *testing.T) {
+	e := dialTestEndpoint()
+	validHello := hello{Hello: "ws-holder-go", ProtocolVersion: ProtocolVersion, Kind: e.Kind, ID: e.ID, BinaryHash: e.BinaryHash}
+
+	assertWire := func(t *testing.T, err error, code string) *Error {
+		t.Helper()
+		var wire *Error
+		if !errors.As(err, &wire) || wire.Code != code {
+			t.Fatalf("Dial error %v does not preserve typed *Error with code %q (got %v)", err, code, wire)
+		}
+		return wire
+	}
+
+	t.Run("identity refusal concurrent cancel", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		h := validHello
+		h.ID = strings.Repeat("f", 32)
+		res := runDialProtocolRefusal(t, ctx, e, 1, cancel, h, nil)
+		if !errors.Is(res.err, context.Canceled) {
+			t.Fatalf("Dial error %v does not wrap context.Canceled", res.err)
+		}
+		assertWire(t, res.err, "identity")
+	})
+
+	t.Run("binary replacement concurrent cancel", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		h := validHello
+		h.BinaryHash = strings.Repeat("f", 64)
+		res := runDialProtocolRefusal(t, ctx, e, 1, cancel, h, nil)
+		if !errors.Is(res.err, context.Canceled) {
+			t.Fatalf("Dial error %v does not wrap context.Canceled", res.err)
+		}
+		var replaced *ErrBinaryReplaced
+		if !errors.As(res.err, &replaced) {
+			t.Fatalf("Dial error %v does not preserve typed *ErrBinaryReplaced", res.err)
+		}
+		if replaced.ObservedHash != h.BinaryHash {
+			t.Fatalf("Dial error %v preserved wrong binary replacement: %+v", res.err, replaced)
+		}
+	})
+
+	t.Run("auth refusal concurrent cancel", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		auth := reply{RequestID: 1, OK: false, Error: refusal("authentication", "synthetic auth refusal")}
+		res := runDialProtocolRefusal(t, ctx, e, 2, cancel, validHello, &auth)
+		if !errors.Is(res.err, context.Canceled) {
+			t.Fatalf("Dial error %v does not wrap context.Canceled", res.err)
+		}
+		assertWire(t, res.err, "authentication")
+	})
+
+	t.Run("identity refusal concurrent deadline expiry", func(t *testing.T) {
+		fake := newDialFakeDeadlineContext()
+		h := validHello
+		h.ID = strings.Repeat("f", 32)
+		res := runDialProtocolRefusal(t, fake, e, 1, fake.expire, h, nil)
+		if !errors.Is(res.err, context.DeadlineExceeded) {
+			t.Fatalf("Dial error %v does not wrap context.DeadlineExceeded", res.err)
+		}
+		if errors.Is(res.err, context.Canceled) {
+			t.Fatalf("Dial error %v unexpectedly wraps context.Canceled", res.err)
+		}
+		assertWire(t, res.err, "identity")
+	})
+
+	t.Run("identity refusal with live context unchanged", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		h := validHello
+		h.ID = strings.Repeat("f", 32)
+		res := runDialProtocolRefusal(t, ctx, e, 1, func() {}, h, nil)
+		wire := assertWire(t, res.err, "identity")
+		if res.err != any(wire) {
+			t.Fatalf("Dial error %v changed although the context is live, want exactly the typed refusal %v", res.err, wire)
+		}
+	})
+}
+
+func TestDialValidationErrorNotJoinedWithExpiredContext(t *testing.T) {
+	fake := newDialFakeDeadlineContext()
+	fake.expire()
+	dialed := false
+	client, err := Dial(fake, Endpoint{}, ClientOptions{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		dialed = true
+		return nil, errors.New("must not dial")
+	}})
+	if client != nil {
+		t.Fatalf("Dial returned client %v, want nil", client)
+	}
+	if dialed {
+		t.Fatal("Dial invoked DialContext for an invalid endpoint")
+	}
+	var wire *Error
+	if !errors.As(err, &wire) || wire.Code != "identity" {
+		t.Fatalf("Dial error %v does not preserve typed validation *Error (got %v)", err, wire)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Dial validation error %v was joined with the pre-dial context cause", err)
 	}
 }
