@@ -122,6 +122,17 @@ func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 		"js.usage.werk_reset_weekly":  {},
 		"js.usage.werk_reset_monthly": {},
 	}
+	// workflow-mode-ui-classic.mjs is bundled into both the Home frame and
+	// SettingsScript (for workflow.mode summary + Tier Routing mode filter), so
+	// settingsSharedI18nKeys pulls in its exact onboarding Page 0 / mode-bar
+	// literals too. Keep this allowlist narrow so unrelated js.onboarding.*
+	// keys can never leak into the Settings table.
+	sharedWorkflowModeOnboardingKeys := map[string]struct{}{
+		"js.onboarding.saving":                    {},
+		"js.onboarding.step.workflow_non_sw":      {},
+		"js.onboarding.step.tier_routing_non_sw":  {},
+		"js.onboarding.toc.hidden_in_mode":        {},
+	}
 	for _, lang := range wsi18n.Languages() {
 		table := settingsClientTable(t, a, lang.Code)
 		got, want := table[key], wsi18n.T(lang.Code, key)
@@ -141,7 +152,9 @@ func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 		// js.hb.bundle.title titles the custom tier bundle badges Settings paints.
 		for k := range table {
 			_, isSharedUsageKey := sharedUsageKeys[k]
-			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.cq.") && k != key && k != "js.hb.bundle.title" && k != "js.sup.default" && k != "js.lmenu.model.search" && k != "js.lead.ns.nomatch" && k != "js.lmenu.model.harness_default" && !isSharedUsageKey {
+			_, isSharedWorkflowModeOnboardingKey := sharedWorkflowModeOnboardingKeys[k]
+			isSharedWorkflowModeOnboardingPrefix := strings.HasPrefix(k, "js.onboarding.page0.") || strings.HasPrefix(k, "js.onboarding.mode_bar.")
+			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.workflow.mode.") && !strings.HasPrefix(k, "js.cq.") && !isSharedWorkflowModeOnboardingPrefix && !isSharedWorkflowModeOnboardingKey && k != key && k != "js.hb.bundle.title" && k != "js.sup.default" && k != "js.lmenu.model.search" && k != "js.lead.ns.nomatch" && k != "js.lmenu.model.harness_default" && !isSharedUsageKey {
 				t.Errorf("%s: unexpected non-settings key %s in the Settings page table", lang.Code, k)
 			}
 		}
@@ -163,6 +176,44 @@ func TestSettingsPageCarriesComputerUseModuleStrings(t *testing.T) {
 		for _, key := range []string{"js.computer_use.missing", "js.computer_use.install", "js.computer_use.refresh"} {
 			if table[key] == "" {
 				t.Errorf("%s: missing Computer Use control %s", lang.Code, key)
+			}
+		}
+	}
+}
+
+// TestSettingsPageCarriesWorkflowModeStrings: workflow.mode title/summary/badge
+// keys arrive dynamically via /api/config/snapshot's modes[] metadata instead
+// of literal keys in SettingsScript, so SettingsI18nFiles must include the
+// js.workflow.mode.* namespace across every shipped language.
+func TestSettingsPageCarriesWorkflowModeStrings(t *testing.T) {
+	a, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	required := []string{
+		"js.workflow.mode.wsflow.title",
+		"js.workflow.mode.vanilla.title",
+		"js.workflow.mode.fallback",
+		"js.workflow.mode.fallback_hint",
+	}
+	for _, lang := range wsi18n.Languages() {
+		table := settingsClientTable(t, a, lang.Code)
+		matched := 0
+		for key, want := range wsi18n.ClientTable(lang.Code) {
+			if !strings.HasPrefix(key, "js.workflow.mode.") {
+				continue
+			}
+			matched++
+			if table[key] == "" || table[key] == key || table[key] != want {
+				t.Errorf("%s: workflow.mode key %s = %q, want %q", lang.Code, key, table[key], want)
+			}
+		}
+		if matched < len(required) {
+			t.Errorf("%s: matched %d js.workflow.mode.* keys, want at least %d", lang.Code, matched, len(required))
+		}
+		for _, key := range required {
+			if table[key] == "" || table[key] == key {
+				t.Errorf("%s: missing required workflow.mode key %s = %q", lang.Code, key, table[key])
 			}
 		}
 	}

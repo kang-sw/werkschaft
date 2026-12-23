@@ -582,8 +582,8 @@
 .inp.mono, .sel.mono { font-family: var(--wb-mono); }
 .inp:disabled, .sel:disabled { opacity: .62; cursor: not-allowed; }
 .inp:focus-visible, .sel:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
-.kctl .seg.settings-choice { flex: 1 1 auto; width: 100%; height: 30px; justify-content: stretch; }
-.kctl .seg.settings-choice button { flex: 1 1 0; min-width: 0; height: 26px; padding: 0 6px; font-size: 11.5px; }
+.kctl .seg.settings-choice { flex: 1 1 0; width: auto; min-width: 0; height: 30px; justify-content: stretch; }
+.kctl .seg.settings-choice button { flex: 1 1 0; min-width: 0; height: 26px; padding: 0 6px; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
 
 .unit { flex: none; font-size: 11px; color: var(--wb-muted-fg); white-space: nowrap; word-break: keep-all; }
 .hint { font-size: 11px; color: var(--wb-muted-fg); line-height: 1.3; }
