@@ -205,16 +205,25 @@ func (c *Client) InitSource(ctx context.Context) (string, OriginTickets, error) 
 // (acquire) or when the pending log holds an acquire entry the flush will
 // replay; otherwise the local remote-tracking ref is read with no network.
 func (c *Client) LoadContext(ctx context.Context, sub *Submission, online, fetchTrack bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	id, err := c.CloneID(ctx)
 	if err != nil {
 		return err
 	}
 	sub.Entry.Owner.CloneID = id
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	var track string
 	if online {
 		track = c.onlineTrack(ctx)
 	} else {
 		track = c.OriginTrack(ctx)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if online && !fetchTrack {
 		pending, err := c.Pending(ctx)
@@ -228,10 +237,19 @@ func (c *Client) LoadContext(ctx context.Context, sub *Submission, online, fetch
 			}
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if online && fetchTrack {
 		_ = c.FetchTrack(ctx, track)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	sub.Applier.Closed = c.OriginTicketsAt(ctx, track).Closed
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if online {
 		sub.Applier.OpenAnywhere = c.OpenOnAnyBranch(ctx)
 	}

@@ -731,7 +731,8 @@ func TestNeverSeenReadTimeoutSilencesReadsNotWrites(t *testing.T) {
 	y := h.clone("y", "y@example.com")
 	h.initIndex(y)
 	x := h.clone("x", "x@example.com")
-	x.opts.ReadTimeout = time.Nanosecond // every read-path discovery times out
+	x.opts.ReadTimeout = 300 * time.Millisecond
+	hangingSSH(t, x) // discovery enters the transport before its phase timeout
 	cl := x.client()
 	for i := 0; i < 3; i++ {
 		if view, err := cl.Read(bg); err != nil || view.State != ViewAbsent {
@@ -741,6 +742,7 @@ func TestNeverSeenReadTimeoutSilencesReadsNotWrites(t *testing.T) {
 	if n := x.runner.remoteCount(); n != 1 {
 		t.Fatalf("remote calls after three reads = %v, want one discovery", x.runner.counts)
 	}
+	x.setOriginURL(h.origin)
 	res := h.submit(cl, "260924-feat-x")
 	if res.Status != WriteWritten || h.remoteIndex().Registrations["260924-feat-x"] == nil {
 		t.Fatalf("write after a read-timeout absence = %+v, want it to discover and register", res)
