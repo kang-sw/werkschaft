@@ -281,7 +281,7 @@ func sageGateNextInstruction(result wsdoc.SageGateResult) string {
 		// nothing, which is why it can be attached unconditionally.
 		return "next_instruction: A blocked sage review must be addressed before promotion; stop and report the blocker. The blocked stage is recorded in the ticket's sage-review-* frontmatter. After addressing it, rerun that stage's reviewer and call ws/tickets.sage_stamp with fresh verdicts; this gate cannot clear a blocked posture." + sageGatePostureUncommittedNote
 	case "stop_missing_route_facts":
-		return "next_instruction: This ticket has no ## Route Facts section, and the implementation route reads its facts from there, so it cannot be routed as promoted. Render the `ticket-fact-populator` playbook on this ticket, apply what it returns, then call ws/tickets.sage_gate again with the same stem/landing; the section's values are the completeness reviewer's subject, so no review runs until it exists." + sageGatePostureUncommittedNote
+		return "next_instruction: This ticket has no ## Route Facts section, and the implementation route reads its facts from there, so it cannot be routed as promoted. Run the `ticket-handler` playbook's `populate-facts` operation on this ticket, passing the explicit commit branch, then call ws/tickets.sage_gate again with the same stem/landing; the section's values are the completeness reviewer's subject, so no review runs until it exists." + sageGatePostureUncommittedNote
 	case "stop_open_decision_queue":
 		// No posture note: this stop precedes every posture write on both
 		// landings, so the call wrote nothing.

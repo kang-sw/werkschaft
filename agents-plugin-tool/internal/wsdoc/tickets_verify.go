@@ -215,7 +215,7 @@ func verifyTicketFile(env []string, root, path, status, stem string, result *Ver
 	}
 }
 
-const routeFactsMissingWarning = "ready ticket has no ## Route Facts section; the implementation route reads its facts from it and a worker stops without them. Run ticket-fact-populator on it before dispatching."
+const routeFactsMissingWarning = "ready ticket has no ## Route Facts section; the implementation route reads its facts from it and a worker stops without them. Run ticket-handler populate-facts on it, passing the explicit commit branch, before dispatching."
 
 func sageReviewFreshnessWarningMessage(freshness sageReviewFreshness) string {
 	return fmt.Sprintf("completed sage review may be stale for stage(s): %s; review baseline: %s; %s", strings.Join(freshness.Stages, ", "), freshness.Baseline, freshness.Instruction)
