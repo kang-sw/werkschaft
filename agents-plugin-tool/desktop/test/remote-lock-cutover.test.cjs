@@ -12,7 +12,7 @@ const { RESCUE_MAX_BYTES } = require('../electron/remote-lock-rescue.cjs');
 const { RuntimeManager } = require('../electron/runtime-manager.cjs');
 const { createExitController, EXIT } = require('../electron/close.cjs');
 const { PLATFORM, BINARY, World, autoClock, stageRuntime, json } = require('./runtime-harness.cjs');
-const { FakeWebContents, FakeWindow, FakeClock, fakeDialog, drive } = require('./e1-fakes.cjs');
+const { FakeWebContents, FakeWindow, fakeDialog } = require('./e1-fakes.cjs');
 
 const HASH = 'c'.repeat(64);
 const DOMAINS = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
@@ -282,17 +282,23 @@ async function offerAndApply(s, version) {
   return { runtime, answer: await s.manager.applyPending() };
 }
 
+// The close controller shares the manager's autoClock instead of a
+// separate manually fired FakeClock: the 180 s full-stop bound then
+// only fires after the autoClock's own causal rule (event loop quiet
+// for a full countdown and no fakeChild work pending), so the real
+// in-process async RuntimeManager/mock work always reaches the rescue
+// dialog (or settles) before the bound can fire. A one-tick manual
+// drive fired the bound ahead of that work and raced the dialog.
 function closeController(s, responses) {
   const dialog = fakeDialog(responses);
-  const clock = new FakeClock();
   const window = new FakeWindow(new FakeWebContents('file:///app/ui/index.html'));
   const quits = [];
   const exit = createExitController({
     app: { exit() {} }, dialog, getWindows: () => [window], getMainWindow: () => window,
-    runtime: s.manager, timers: clock, now: clock.now, quit: () => quits.push('quit'),
+    runtime: s.manager, timers: s.clock.timers, now: s.clock.now, quit: () => quits.push('quit'),
     isLocalUrl: () => true,
   });
-  return { exit, dialog, quits, run: promise => drive(promise, clock) };
+  return { exit, dialog, quits, run: promise => promise };
 }
 
 function assertNoSecrets(text, label) {

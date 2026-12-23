@@ -5,10 +5,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   EXIT, TITLE, STOPPING_TITLE, CLOSE_MESSAGE, NOT_CONNECTED, STOPPED_BUT_RUNNING, DRAFT_DEADLINE_MS, DRAFT_POLL_MS,
-  SUCCESSOR_DELAY_MS, every, fullQuitQuestion, successorMessage, normalizeOutcome, fullStopReport, draftReady,
+  SUCCESSOR_DELAY_MS, FULL_STOP_BOUND_MS, every, fullQuitQuestion, successorMessage, normalizeOutcome, fullStopReport, draftReady,
   defaultIsLocalUrl, createExitController,
 } = require('../electron/close.cjs');
-const { FakeWebContents, FakeWindow, FakeClock, fakeDialog, drive } = require('./e1-fakes.cjs');
+const { FakeWebContents, FakeWindow, FakeClock, fakeDialog, drive, tick } = require('./e1-fakes.cjs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
@@ -512,6 +512,124 @@ test('a hung graceful stop is bounded by the timer seam; its late settlement can
   resolveStop({ kind: 'stopped', exited: true, successor: null });
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(forceCalls, 1);
+  assert.deepEqual(c.quits, ['quit']);
+});
+
+// Spins the real event loop until `condition` holds (a mock-recorded
+// causal barrier), failing if it never does within a generous turn cap.
+async function until(condition, label) {
+  for (let i = 0; i < 1000 && !condition(); i++) await tick();
+  assert.ok(condition(), label);
+}
+
+test('a rescue prompt arriving after the bound is answered Cancel without showing the dialog or resuming', async () => {
+  let releaseStall;
+  const stall = new Promise((resolve) => { releaseStall = resolve; });
+  let lateAnswer = null;
+  let resumes = 0;
+  let forceCalls = 0;
+  const c = controller({
+    responses: [1],
+    runtime: {
+      runningSessions: async () => 0,
+      fullStop: async (options) => {
+        await stall;
+        const go = await options.confirmRemoteLockRescue({ message: 'Unverified remote work may still run.' });
+        lateAnswer = go;
+        if (go) resumes++;
+        return go ? { kind: 'stopped', exited: true, successor: null } : { kind: 'incomplete', remaining: 2 };
+      },
+      forceQuitAll: async () => { forceCalls++; return { ok: true }; },
+    },
+  });
+  // The bound fires while the stop is stalled before any prompt; the
+  // force offer is the only dialog and its confirmation quits.
+  assert.equal(await c.run(c.exit.exit(EXIT.FULL_QUIT)), true);
+  assert.equal(forceCalls, 1);
+  assert.deepEqual(c.quits, ['quit']);
+  assert.equal(c.dialog.shown.length, 1);
+  assert.deepEqual([...c.dialog.shown[0].buttons], ['Cancel', 'Force-Stop All ws-mcp']);
+  assert.equal(lateAnswer, null, 'the stalled stop had not reached the prompt before the bound');
+  // Now the stalled stop wakes and asks late: no rescue dialog may be
+  // shown and the destructive resume must not happen.
+  releaseStall();
+  await until(() => lateAnswer !== null, 'the late prompt was answered');
+  assert.equal(lateAnswer, false);
+  assert.equal(resumes, 0, 'a late prompt never resumes the flagged stop');
+  assert.equal(c.dialog.shown.some((options) => options.title === 'Unverified remote jobs detected'), false);
+  assert.equal(c.dialog.shown.length, 1, 'no dialog beyond the force offer');
+  assert.equal(forceCalls, 1);
+  assert.deepEqual(c.quits, ['quit']);
+});
+
+test('time waiting for the rescue modal does not count toward the bound; the pre-dialog remainder resumes after', async () => {
+  let c;
+  let scheduled = false;
+  let resumes = 0;
+  let afterStall = false;
+  let forceCalls = 0;
+  let releaseDialog;
+  let releaseSecondStall;
+  const secondStall = new Promise((resolve) => { releaseSecondStall = resolve; });
+  const shown = [];
+  const dialog = {
+    shown,
+    async showMessageBox(parent, options) {
+      const opts = options || parent;
+      shown.push(opts);
+      if (opts.title === 'Unverified remote jobs detected') {
+        return new Promise((resolve) => { releaseDialog = () => resolve({ response: 1 }); });
+      }
+      return { response: 1 };
+    },
+  };
+  const runtime = {
+    runningSessions: async () => 0,
+    fullStop: async (options) => {
+      // Burn 100 s of the bound on the request itself (injected clock)
+      // before the prompt, leaving FULL_STOP_BOUND_MS - 100000.
+      await new Promise((resolve) => { scheduled = true; c.clock.setTimeout(resolve, 100000); });
+      const go = await options.confirmRemoteLockRescue({ message: 'Unverified remote work may still run.' });
+      if (!go) return { kind: 'incomplete', remaining: 2 };
+      resumes++;
+      await secondStall;
+      afterStall = true;
+      return { kind: 'stopped', exited: true, successor: null };
+    },
+    forceQuitAll: async () => { forceCalls++; return { ok: true }; },
+  };
+  c = controller({ runtime, dialog });
+  let settled = false;
+  const promise = c.exit.exit(EXIT.FULL_QUIT);
+  promise.then(() => { settled = true; }, () => { settled = true; });
+  await until(() => scheduled, 'the pre-prompt request delay was armed');
+  c.clock.advance(100000);
+  await until(() => shown.length === 1 && typeof releaseDialog === 'function', 'the rescue modal is open');
+  assert.equal(shown[0].title, 'Unverified remote jobs detected');
+  assert.deepEqual([...shown[0].buttons], ['Cancel', 'Continue']);
+  assert.equal(c.clock.pending, 0, 'the bound is paused while the modal is open');
+  // Far more than the whole bound passes while the user reads the modal.
+  c.clock.advance(FULL_STOP_BOUND_MS * 3);
+  assert.equal(settled, false, 'modal time alone cannot time out the stop');
+  assert.equal(resumes, 0);
+  releaseDialog();
+  await until(() => resumes === 1, 'Continue resumed the stop');
+  assert.equal(c.clock.pending, 1, 'the bound re-armed after the modal');
+  // Only the pre-dialog remainder (bound - 100 s) is left, not a fresh bound.
+  c.clock.advance(FULL_STOP_BOUND_MS - 100000 - 1);
+  assert.equal(settled, false);
+  assert.equal(shown.length, 1, 'no force offer before the remainder expires');
+  c.clock.advance(1);
+  await until(() => shown.length === 2, 'the force offer followed the resumed bound');
+  assert.deepEqual([...shown[1].buttons], ['Cancel', 'Force-Stop All ws-mcp']);
+  assert.equal(await c.run(promise), true);
+  assert.equal(forceCalls, 1);
+  assert.deepEqual(c.quits, ['quit']);
+  // The resumed stop settling late cannot duplicate the force exit.
+  releaseSecondStall();
+  await until(() => afterStall, 'the late stop settled');
+  await tick();
   assert.equal(forceCalls, 1);
   assert.deepEqual(c.quits, ['quit']);
 });

@@ -361,22 +361,70 @@ function createExitController({
     let outcome;
     // Bound the graceful stop through the injected timers: a stalled
     // request resolves as a timeout here, and its late settlement is
-    // ignored so no second stop can race the force recovery.
+    // ignored so no second stop can race the force recovery. Time spent
+    // waiting for the user to answer the remote-lock rescue modal is
+    // NOT counted toward the bound: the budget pauses while that dialog
+    // is open and resumes with only the pre-dialog remainder. A rescue
+    // prompt arriving after the bound (or after settlement) is answered
+    // Cancel without ever showing the dialog, so a late prompt cannot
+    // resume the destructive flagged stop the caller's timeout already
+    // abandoned for force recovery.
     const stop = await new Promise((resolve) => {
       let settled = false;
+      let timer = null;
+      let deadline = null;
+      let remainingMs = FULL_STOP_BOUND_MS;
+      let dialogDepth = 0;
+      const currentTime = () => {
+        try {
+          const value = now();
+          return Number.isFinite(value) ? value : null;
+        } catch { return null; }
+      };
+      const clearTimer = () => {
+        if (timer !== null) {
+          try { timers.clearTimeout(timer); } catch {}
+          timer = null;
+        }
+        deadline = null;
+      };
       const finish = (value) => {
         if (settled) return;
         settled = true;
-        timers.clearTimeout(timer);
+        clearTimer();
         resolve(value);
       };
-      const timer = timers.setTimeout(() => finish({ timedOut: true }), FULL_STOP_BOUND_MS);
+      const armTimer = () => {
+        if (settled || timer !== null || dialogDepth > 0) return;
+        const at = currentTime();
+        deadline = at === null ? null : at + remainingMs;
+        timer = timers.setTimeout(() => finish({ timedOut: true }), Math.max(0, remainingMs));
+      };
+      const pauseForDialog = () => {
+        dialogDepth++;
+        if (dialogDepth !== 1) return;
+        const at = currentTime();
+        if (deadline !== null && at !== null) remainingMs = Math.max(0, deadline - at);
+        clearTimer();
+      };
+      const resumeAfterDialog = () => {
+        dialogDepth = Math.max(0, dialogDepth - 1);
+        if (dialogDepth === 0) armTimer();
+      };
+      const confirmRemoteLockRescue = async (prompt) => {
+        if (settled) return false;
+        pauseForDialog();
+        try {
+          return await confirm(t('remote.rescue.title'), remoteLockRescueMessage(prompt, loc()), t('common.cancel'), t('common.continue'));
+        } finally {
+          resumeAfterDialog();
+        }
+      };
+      armTimer();
       Promise.resolve()
         .then(() => {
           if (!runtime || typeof runtime.fullStop !== 'function') throw new Error('the background cannot be reached');
-          return runtime.fullStop({
-            confirmRemoteLockRescue: async prompt => confirm(t('remote.rescue.title'), remoteLockRescueMessage(prompt, loc()), t('common.cancel'), t('common.continue')),
-          });
+          return runtime.fullStop({ confirmRemoteLockRescue });
         })
         .then(value => finish({ value }), error => finish({ error }));
     });
