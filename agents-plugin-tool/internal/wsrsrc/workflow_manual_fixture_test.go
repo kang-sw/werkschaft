@@ -10,12 +10,14 @@ import (
 // TestLegacyWorkflowManualAssembledBytesPinned pins the raw assembled
 // lead-workflow-manual body (nil vars, profile "") for each harness. The
 // digests were computed from the pre-extraction manual at the recorded
-// fixture base; splitting the manual into local include parts must not
-// change a single assembled byte for any harness. The sole permitted
-// difference is Child 3's shared spawning-helpers clause naming
-// `file-editor` (261218-feat-playbook-modes-metadata-shared-playbooks-and-
-// edit-worker, on develop): +56 bytes in every harness, re-pinned at the
-// conflict-cluster integration merge into this branch.
+// fixture base. Splitting the manual into local include parts must not change
+// assembled bytes, but the ticket-handler unification intentionally revised
+// the included run/ticket sections: populate-facts is now owned by
+// ticket-handler, confirmation is conditional/auto-confirmable, and source
+// provenance guidance changed. Those edits reduce every harness assembly by
+// 37 bytes; the pins below cover that approved change plus Child 3's shared
+// spawning-helpers clause naming `file-editor` (261218-feat-playbook-modes-
+// metadata-shared-playbooks-and-edit-worker).
 func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 	root := os.DirFS(shippedRsrcRoot())
 	cases := []struct {
@@ -23,9 +25,9 @@ func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 		length  int
 		digest  string
 	}{
-		{"", 47118, "ead283c2bfb548c5c153c2025c27749f30db83a59f116d58bae79ba0307481a8"},
-		{"codex", 47445, "8efdd3a0f2c56d5ee86cfa24249f5cc6e089d6c722613b3d6dedcdfe11760aad"},
-		{"claude", 47311, "fb66be76f72789cb6d694b36fc29c8629e8556e370e9adeab00e4cd4f7f57a71"},
+		{"", 47081, "ed3fd58c336aaed5d7a408e11ecaf25aa78f782eecc71aa5c2b05c40c64968d2"},
+		{"codex", 47408, "82fef1866406f0d1316c4b7243e8723ee4c6caf0718dcb33fc7e42347f27a6d9"},
+		{"claude", 47274, "c96c11c783153a95883699b2246bb6ba1c122ae73e803998b50933c3831c2588"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.harness, func(t *testing.T) {
