@@ -32,6 +32,19 @@ func churnOpenBoard(t *testing.T, s *State) *BoardDB {
 	return openTestBoardDB(t, createDisplayDB(t, *s), nil, BoardDBOptions{})
 }
 
+// churnCommittedFacts collects facts for the actual committed b.state under
+// b.mu. b.State() returns a detached clone, which would bypass the cached
+// parsed-events path collectTopicFactsLocked exists to exercise.
+func churnCommittedFacts(t *testing.T, b *BoardDB) map[string]topicFacts {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.ensureFullLocked(); err != nil {
+		t.Fatal(err)
+	}
+	return b.collectTopicFactsLocked(b.state)
+}
+
 func churnTopic(t *testing.T, v View, name string) TopicView {
 	t.Helper()
 	for _, topic := range v.Topics {
@@ -45,12 +58,10 @@ func churnTopic(t *testing.T, v View, name string) TopicView {
 
 func churnStreamEntry(t *testing.T, topic TopicView, id string) EntryView {
 	t.Helper()
-	for _, pages := range [][]EntryPage{topic.Older} {
-		for _, page := range pages {
-			for _, e := range pageEntries(page) {
-				if e.ID == id {
-					return e
-				}
+	for _, page := range topic.Older {
+		for _, e := range pageEntries(page) {
+			if e.ID == id {
+				return e
 			}
 		}
 	}
@@ -75,15 +86,19 @@ func churnStreamEntry(t *testing.T, topic TopicView, id string) EntryView {
 func TestViewChurnCommittedParsedReuseAndNestedIsolation(t *testing.T) {
 	b := churnOpenBoard(t, churnState(t))
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	if err := b.ensureFullLocked(); err != nil {
-		b.mu.Unlock()
 		t.Fatal(err)
 	}
-	b.mu.Unlock()
-	if !b.full {
-		t.Fatal("fixture board is not a full committed board")
+	st := b.state
+	if st == nil || !b.full {
+		t.Fatalf("fixture board is not a full committed board: full=%v hasState=%v", b.full, st != nil)
 	}
-	st := b.State()
+	// Clear the parsed-events cache under the lock so the first committed
+	// call below must compute it exactly once; every later call in this
+	// test (committed, detached, nil, mutated) must reuse it as-is.
+	b.stateEventsCache = nil
+	computesBefore := b.stateEventsComputes
 	baseline := collectTopicFacts(st)
 	work, waiter, diag := baseline["Work"], baseline["Waiter"], baseline["Diag"]
 	if work.State.State == nil || work.State.State.Run == nil || work.State.State.Run.Owner != "executor" {
@@ -94,11 +109,22 @@ func TestViewChurnCommittedParsedReuseAndNestedIsolation(t *testing.T) {
 	}
 
 	got := b.collectTopicFactsLocked(st)
+	if b.stateEventsComputes != computesBefore+1 {
+		t.Fatalf("first committed call stateEventsComputes = %d, want %d (exactly one compute)", b.stateEventsComputes, computesBefore+1)
+	}
 	for name, want := range baseline {
 		if !reflect.DeepEqual(got[name].State, want.State) || !reflect.DeepEqual(got[name].Waiting, want.Waiting) {
 			t.Fatalf("%s committed-reuse facts differ from direct fold:\ngot  %+v %+v\nwant %+v %+v",
 				name, got[name].State, got[name].Waiting, want.State, want.Waiting)
 		}
+	}
+
+	// A nil state yields nil facts and must not touch the parsed cache.
+	if v := b.collectTopicFactsLocked(nil); v != nil {
+		t.Fatalf("nil-state facts = %v, want nil", v)
+	}
+	if b.stateEventsComputes != computesBefore+1 {
+		t.Fatalf("nil-state call used the parsed cache: stateEventsComputes = %d, want %d", b.stateEventsComputes, computesBefore+1)
 	}
 
 	// Mutate every nested graph handed out; neither the cached parsed fold
@@ -110,13 +136,44 @@ func TestViewChurnCommittedParsedReuseAndNestedIsolation(t *testing.T) {
 	waiterGot := got["Waiter"]
 	waiterGot.Waiting.Targets[0] = "MUTATED"
 	waiterGot.Waiting.Entry = "MUTATED"
+	got["Waiter"] = waiterGot
 
 	again := b.collectTopicFactsLocked(st)
+	if b.stateEventsComputes != computesBefore+1 {
+		t.Fatalf("repeated committed call recomputed parsed events: stateEventsComputes = %d, want %d", b.stateEventsComputes, computesBefore+1)
+	}
 	if !reflect.DeepEqual(again["Work"].State, work.State) ||
 		!reflect.DeepEqual(again["Diag"].State.Diagnostic, diag.State.Diagnostic) ||
 		!reflect.DeepEqual(again["Waiter"].Waiting, waiter.Waiting) {
 		t.Fatalf("fact mutation reached the parsed fold:\nWork %+v\nDiag %+v\nWaiter %+v",
 			again["Work"].State, again["Diag"].State.Diagnostic, again["Waiter"].Waiting)
+	}
+
+	// Sentinel: seed one field of the cached parsed fold, then prove the
+	// committed path consumes that cache (a direct fold would still read
+	// the real owner) without recomputing, and restore it afterwards.
+	parsed := b.stateEventsCache.parsed
+	if parsed == nil || parsed.topicStates["Work"].State == nil || parsed.topicStates["Work"].State.Run == nil {
+		t.Fatal("committed call left no parsed cache for Work")
+	}
+	sentinelOrig := parsed.topicStates["Work"].State.Run.Owner
+	parsed.topicStates["Work"].State.Run.Owner = "SENTINEL"
+	if v := collectTopicFacts(st)["Work"].State.State.Run.Owner; v != sentinelOrig {
+		t.Fatalf("sentinel leaked into a direct fold: owner = %q, want %q", v, sentinelOrig)
+	}
+	seeded := b.collectTopicFactsLocked(st)["Work"]
+	if seeded.State.State == nil || seeded.State.State.Run == nil || seeded.State.State.Run.Owner != "SENTINEL" {
+		t.Fatalf("committed facts did not consume the cached parsed events: %+v", seeded.State.State)
+	}
+	if b.stateEventsComputes != computesBefore+1 {
+		t.Fatalf("sentinel call recomputed parsed events: stateEventsComputes = %d, want %d", b.stateEventsComputes, computesBefore+1)
+	}
+	parsed.topicStates["Work"].State.Run.Owner = sentinelOrig
+	if v := b.collectTopicFactsLocked(st)["Work"].State.State.Run.Owner; v != sentinelOrig {
+		t.Fatalf("restored committed facts owner = %q, want %q", v, sentinelOrig)
+	}
+	if b.stateEventsComputes != computesBefore+1 {
+		t.Fatalf("restored call recomputed parsed events: stateEventsComputes = %d, want %d", b.stateEventsComputes, computesBefore+1)
 	}
 
 	// A detached clone is neither b.state nor full-committed: its facts must
@@ -126,8 +183,14 @@ func TestViewChurnCommittedParsedReuseAndNestedIsolation(t *testing.T) {
 	if v := b.collectTopicFactsLocked(clone)["Work"].State.State; v == nil || v.Value != StateDiscussing {
 		t.Fatalf("detached clone facts not derived from the clone: %+v", v)
 	}
+	if b.stateEventsComputes != computesBefore+1 {
+		t.Fatalf("detached clone call used/recomputed the committed cache: stateEventsComputes = %d, want %d", b.stateEventsComputes, computesBefore+1)
+	}
 	if v := b.collectTopicFactsLocked(st)["Work"].State.State; v == nil || v.Value != StateImplementing {
 		t.Fatalf("detached clone leaked into committed facts: %+v", v)
+	}
+	if b.stateEventsComputes != computesBefore+1 {
+		t.Fatalf("committed calls after detached clone recomputed parsed events: stateEventsComputes = %d, want %d", b.stateEventsComputes, computesBefore+1)
 	}
 }
 
@@ -163,7 +226,7 @@ func TestViewChurnUncommittedUpdateFactsDeriveFromWork(t *testing.T) {
 	if !reflect.DeepEqual(insideDisplay.State, inside.State) {
 		t.Fatalf("display projection facts differ from the shared fold:\n%+v\n%+v", insideDisplay.State, inside.State)
 	}
-	committed := b.collectTopicFactsLocked(b.State())["Work"]
+	committed := churnCommittedFacts(t, b)["Work"]
 	if !reflect.DeepEqual(committed.State, inside.State) {
 		t.Fatalf("committed facts differ from the uncommitted fold:\n%+v\n%+v", committed.State, inside.State)
 	}
@@ -181,7 +244,7 @@ func TestViewChurnUncommittedUpdateFactsDeriveFromWork(t *testing.T) {
 	if rolled.State.State == nil || rolled.State.State.Value != StateWaiting || len(rolled.Waiting.Targets) == 0 {
 		t.Fatalf("rolled-back work facts not derived from work: %+v %+v", rolled.State.State, rolled.Waiting)
 	}
-	if v := b.collectTopicFactsLocked(b.State())["Work"].State.State; v == nil || v.Value != StateImplementing {
+	if v := churnCommittedFacts(t, b)["Work"].State.State; v == nil || v.Value != StateImplementing {
 		t.Fatalf("rolled-back work leaked into committed facts: %+v", v)
 	}
 	if v := b.display.Topics["Work"].Facts.State.State; v == nil || v.Value != StateImplementing {

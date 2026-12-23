@@ -109,7 +109,10 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 // clone, subset, detached) derives facts from that argument. Never loads
 // history: a non-full state keeps the caller's lazy behaviour.
 func (b *BoardDB) collectTopicFactsLocked(state *State) map[string]topicFacts {
-	if b != nil && state != nil && state == b.state && b.full {
+	if state == nil {
+		return nil
+	}
+	if b != nil && state == b.state && b.full {
 		return collectTopicFactsFromParsed(state, b.stateEventsCacheLocked())
 	}
 	return collectTopicFacts(state)
