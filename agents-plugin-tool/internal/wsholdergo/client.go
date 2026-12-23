@@ -50,20 +50,9 @@ type Client struct {
 	once        sync.Once
 }
 
-// dialHandshakeError preserves both the context termination cause and the
-// underlying handshake error when a handshake step fails because ctx was
-// canceled or expired (for example, the deadline correctly imposed by
-// context.AfterFunc surfaces only as an I/O timeout). Errors are returned
-// unchanged when ctx is still live, or when err already wraps the context
-// cause, so no cause is duplicated and typed errors stay reachable via
-// errors.As. Dial applies it once, via defer, to every error returned after
-// endpoint validation, so transport failures and protocol refusals alike
-// (identity mismatch, binary replacement, authentication refusal) carry
-// ctx.Err() whenever it is non-nil at return time.
+// dialHandshakeError joins err with ctx's cause unless ctx is live or err
+// already wraps it, so typed errors stay reachable via errors.As.
 func dialHandshakeError(ctx context.Context, err error) error {
-	if err == nil {
-		return nil
-	}
 	ctxErr := ctx.Err()
 	if ctxErr == nil || errors.Is(err, ctxErr) {
 		return err
@@ -75,14 +64,9 @@ func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (client *Clien
 	if err := e.validate(true); err != nil {
 		return nil, err
 	}
-	// Single error normalization point for everything after endpoint
-	// validation: the deferred join runs once on every error return,
-	// including protocol refusals produced from valid DATA that arrived
-	// concurrently with cancellation/expiry. Validation errors above
-	// deliberately bypass it.
+	// Normalize every post-validation error once; validation bypasses this.
 	defer func() {
 		if err != nil {
-			client = nil
 			err = dialHandshakeError(ctx, err)
 		}
 	}()
@@ -95,8 +79,7 @@ func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (client *Clien
 		d := &net.Dialer{}
 		dial = d.DialContext
 	}
-	var conn net.Conn
-	conn, err = dial(ctx, "tcp4", e.Address)
+	conn, err := dial(ctx, "tcp4", e.Address)
 	if err != nil {
 		return nil, err
 	}
@@ -138,9 +121,6 @@ func Dial(ctx context.Context, e Endpoint, opts ...ClientOptions) (client *Clien
 			return nil, auth.Error
 		}
 		return nil, refusal("authentication", "invalid authentication reply")
-	}
-	if !stopCancel() && ctx.Err() != nil {
-		return nil, ctx.Err()
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
