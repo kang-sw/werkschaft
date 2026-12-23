@@ -16,6 +16,14 @@ const numbers = (pattern: RegExp) => {
   assert.ok(m, String(pattern));
   return m.slice(1).map(Number);
 };
+const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
+// Runs a one-argument scalar GLSL helper as JavaScript, so its maths is tested, not its spelling.
+const scalar = (name: string) => {
+  const line = body.match(new RegExp(`^float ${name}\\(float (\\w+)\\)\\{ (.*) \\}$`, "m"));
+  assert.ok(line, name);
+  const run = new Function(line[1]!, "clamp", "pow", "max", line[2]!.replace(/\bfloat /g, "const "));
+  return (v: number) => run(v, clamp, Math.pow, Math.max) as number;
+};
 
 test("the renderer's import path serves the cloud shader", () => {
   assert.equal(fromSky, FRAG_CLOUD);
@@ -24,7 +32,7 @@ test("the renderer's import path serves the cloud shader", () => {
 test("the cloud stage keeps the shared sky contract and adds no uniforms or samplers", () => {
   assert.ok(FRAG_CLOUD.startsWith(shared));
   assert.doesNotMatch(body, /\buniform\b|\bsampler\w*\b|\btexture\w*\s*\(/);
-  for (const name of ["sampleStageSkyLinear", "stageSunDir", "stageWeather", "viewQ", "viewRay", "pxWorld", "finish"]) {
+  for (const name of ["cloudSkyGradient", "stageSunDir", "stageWeather", "viewQ", "viewRay", "pxWorld", "finish"]) {
     assert.match(shared, new RegExp(`\\b${name}\\s*\\(`), `${name} is declared by the shared header`);
     assert.match(body, new RegExp(`\\b${name}\\s*\\(`), `${name} is used by the cloud stage`);
   }
@@ -32,6 +40,11 @@ test("the cloud stage keeps the shared sky contract and adds no uniforms or samp
     assert.match(shared, new RegExp(`uniform[^;]*\\b${name}\\b`), `${name} is declared`);
     assert.match(body, new RegExp(`\\b${name}\\b`), `${name} still drives the scene`);
   }
+});
+
+test("the sky above the peaks never samples the shared baked cirrus sheet", () => {
+  assert.doesNotMatch(body, /\bsampleStageSky\w*\b|\buCloudLayer\w*\b/);
+  assert.match(functionBody("main"), /bg \+= wisps\(rd\) \* [^;]*\* \(1\.0 - gloom\);/, "wisps leave a stormy sky clean");
 });
 
 test("every loop has a small constant bound", () => {
@@ -42,7 +55,7 @@ test("every loop has a small constant bound", () => {
     assert.ok(bound, head);
     if (bound[2] !== "oct") assert.ok(Number(bound[2]) <= Math.max(DECK_STEPS, PEAK_STEPS), head);
   }
-  assert.ok(DECK_STEPS <= 16 && PEAK_STEPS <= 24, "the frame budget is spent in these two marches");
+  assert.ok(DECK_STEPS <= 32 && PEAK_STEPS <= 20, "the frame budget is spent in these two marches");
   const octaves = [...body.matchAll(/\bcrag\([^;]*?, (\w+), [^,;]*?\)\.?/g)].map(m => m[1]!).filter(v => v !== "int");
   assert.ok(octaves.length >= 2);
   for (const n of octaves) assert.ok(/^\d$/.test(n) && Number(n) <= 6, `crag octaves ${n}`);
@@ -50,11 +63,11 @@ test("every loop has a small constant bound", () => {
 });
 
 test("the tallest possible crest stays under the lowest eye height", () => {
-  const [swell, base, gain, low, open, lobe] = numbers(/return \(([\d.]+) \* s\.x \+ \(([\d.]+) \+ ([\d.]+) \* s\.x\) \* a \+ \(([\d.]+) \+ ([\d.]+) \* a\) \* ([\d.]+) \* b\.x\)/);
-  const [soft] = numbers(/sqrt\(s \* s \+ ([\d.]+)\);\s*return vec3\(e,/);
-  // swell and heads peak at 1; a lobe peaks at sqrt(1 + soft)
-  const sum = swell! + base! + gain! + (low! + open!) * lobe! * Math.sqrt(1 + soft!);
-  assert.ok(sum <= DECK_SUM && sum > DECK_SUM - 0.02, `sum ${sum}`);
+  const [swell, base, gain, low, open] = numbers(/float h = ([\d.]+) \* s\.x \+ \(([\d.]+) \+ ([\d.]+) \* s\.x\) \* a\.x \+ mid \* \(([\d.]+) \+ ([\d.]+) \* a\.x\) \* b\.x;/);
+  const [curl, curlOpen] = numbers(/h \+= fine \* \(([\d.]+) \+ ([\d.]+) \* b\.x\) \* tuft\(/);
+  // every wave peaks at 1, and so do the two distance fades
+  const sum = swell! + base! + gain! + low! + open! + curl! + curlOpen!;
+  assert.ok(sum <= DECK_SUM + 1e-9 && sum > DECK_SUM - 0.02, `sum ${sum}`);
   assert.match(functionBody("main"), /floor0 = CREST - SUM \* relief;/);
 
   const [eyeLow, eyeHigh] = numbers(/vec3 ro = vec3\(0\.0, mix\(([\d.]+), ([\d.]+), elev\) - lift/);
@@ -85,11 +98,40 @@ test("summits stand in several depth layers and all pierce the deck", () => {
   });
 });
 
-test("cloud heads never reach past the cells that are searched", () => {
-  const [jitter] = numbers(/vec2 d = p - c - 0\.5 - ([\d.]+) \* \(vec2\(h,/);
-  const [falloff] = numbers(/float k = min\(([\d.]+) \* dot\(d, d\), 1\.0\);/);
-  // The nearest unsearched cell centre is 1 away, less half the jitter range.
-  assert.ok(1 / Math.sqrt(falloff!) <= 1 - jitter! / 2 + 1e-3, "a head crossing the window would leave a cell seam");
+test("vapour gathers exactly the density it passes through", () => {
+  const rho = scalar("rhoOf"), gather = scalar("gather"), ungather = scalar("ungather");
+  assert.equal(rho(-0.5), 0);
+  let sum = 0;
+  for (let i = 0; i < 3000; i++) {
+    const u = i / 1000;
+    if (i % 100 === 0) {
+      assert.ok(Math.abs(gather(u) - sum) < 1e-3, `integral at ${u}`);
+      assert.ok(Math.abs(ungather(gather(u)) - u) < 2e-3, `inverse at ${u}`);
+    }
+    sum += rho(u + 0.0005) / 1000;
+  }
+});
+
+test("the deck is never tested for a hit, so no crest can pop", () => {
+  const main = functionBody("main");
+  const march = main.slice(main.indexOf(`i < ${DECK_STEPS}`), main.indexOf("float more ="));
+  assert.deepEqual(march.match(/[^;{}]*\bbreak;/g)?.map(v => v.trim()), ["if (T < 0.04 || t >= end) break;"]);
+});
+
+test("the cones that skip empty rays contain every crag", () => {
+  const [lx, ly] = numbers(/vec2 lean\(vec2 l\)\{ return vec2\(l\.x > 0\.0 \? 1\.0 : ([\d.]+), l\.y > 0\.0 \? ([\d.]+) : 1\.0\); \}/);
+  const [flat, round] = numbers(/float h = k\.z - k\.w \* \(([\d.]+) \* max\(al\.x, al\.y\) \+ ([\d.]+) \* len\);/);
+  const [cone] = numbers(/float s2 = ([\d.]+) \* k\.w \* k\.w/);
+  for (let i = 0; i < 360; i++) {
+    const x = Math.cos(i * Math.PI / 180), y = Math.sin(i * Math.PI / 180);
+    const fall = flat! * Math.max(Math.abs(x) * (x > 0 ? 1 : lx!), Math.abs(y) * (y > 0 ? ly! : 1)) + round!;
+    assert.ok(fall >= Math.sqrt(cone!) - 1e-3, `flank at ${i} degrees`);
+  }
+  const [first, shrink] = [numbers(/float a = ([\d.]+), f = [\d.]+;/)[0]!, numbers(/a \*= ([\d.]+); f \*=/)[0]!];
+  const [round2] = numbers(/float e = sqrt\(s \* s \+ ([\d.]+)\);\s*r\.x/), [cragMax] = numbers(/CRAG_MAX = ([\d.]+);/);
+  assert.ok(first * (1 + shrink + shrink ** 2) * (0.5 - Math.sqrt(round2!)) <= cragMax!, "marched crags stay under CRAG_MAX");
+  const cones = [...functionBody("reach").matchAll(/bracket\(rd, eye, vec4\(([^)]*)\)\);/g)].map(m => m[1]!.split(", ").map(Number));
+  assert.deepEqual(cones, PEAKS.map(p => [...p]));
 });
 
 test("time only drifts the deck, so a frozen clock draws the same frame", () => {
@@ -97,10 +139,13 @@ test("time only drifts the deck, so a frozen clock draws the same frame", () => 
   // Drift must stay continuous: quantized or wrapped time would step the clouds.
   assert.doesNotMatch(body, /(?:floor|fract|mod|step)\s*\([^;]*\buTime\b/);
   for (const name of ["peakGap", "peakEnv", "crag"]) assert.doesNotMatch(functionBody(name), /\buTime\b/, `${name} stands still`);
-  for (const name of ["deck", "deckFine", "deckBulk"]) assert.match(functionBody(name), /vec2 p = q \+ drift\(\);/, `${name} rides the wind`);
+  for (const name of ["deck", "deckBulk"]) assert.match(functionBody(name), /vec2 p = q \+ drift\(\);/, `${name} rides the wind`);
 });
 
 test("detail finer than a pixel fades out instead of sparkling", () => {
   assert.match(functionBody("crag"), /w = a \* \(1\.0 - ss\([\d.]+, [\d.]+, f \* fp\)\)/);
-  assert.match(functionBody("deckFine"), /kc = [\d.]+ \* \(1\.0 - ss\([\d.]+, [\d.]+, fp\)\), kd = [\d.]+ \* \(1\.0 - ss\([\d.]+, [\d.]+, fp\)\)/);
+  // the two finest deck scales ease out with distance, in the march and in its light
+  const fades = [...functionBody("main").matchAll(/\b(mid|fine|curl) = clamp\(([\d.]+) - ([\d.]+) \* tc?, ([\d.]+), 1\.0\)/g)];
+  assert.deepEqual(fades.map(m => m[1]), ["mid", "fine", "curl"]);
+  for (const [, name, from, rate] of fades) assert.ok(Number(from) >= 1 && Number(rate) > 0, name);
 });

@@ -1,21 +1,21 @@
 import { TERRESTRIAL_SKY_HEADER, TERRESTRIAL_SKY_HELPERS } from "./sky-adapter.ts";
 
-// Alpine sea of clouds. Two real height fields share one camera: the cloud deck
-// (crests near y = 0, troughs about two units down) and a massif standing up through it.
-// Both are marched with small fixed step budgets; nothing here allocates a
+// Alpine sea of clouds. One camera looks across two volumes: a deck of soft vapour
+// (crests near y = 0, troughs about two units down) and a rock massif standing up
+// through it. Both are marched with small fixed step budgets; nothing here allocates a
 // texture or a target. Distances are scene units, roughly 150 m each.
-export const DECK_STEPS = 14;
+export const DECK_STEPS = 32;
 export const PEAK_STEPS = 20;
 // The deck's unscaled height sums to at most DECK_SUM. Hanging it from its highest
 // possible crest keeps that crest below the eye however deep a storm makes the relief.
-export const DECK_SUM = 2.26;
+export const DECK_SUM = 2.46;
 export const DECK_CREST = 0.62;
-export const DECK_RELIEF = [1.25, 1.40] as const;
+export const DECK_RELIEF = [1.30, 1.45] as const;
 
 // x, z, summit height above the deck, flank slope
 export const PEAKS: readonly (readonly [number, number, number, number])[] = [
   [5.0, 24.0, 8.9, 1.85],
-  [6.9, 25.2, 6.5, 1.20],
+  [6.2, 24.7, 7.7, 1.50],
   [10.6, 27.0, 5.6, 1.10],
   [-12.2, 44.0, 9.2, 1.25],
   [-18.8, 42.0, 6.6, 1.05],
@@ -33,7 +33,6 @@ export const FRAG_CLOUD = TERRESTRIAL_SKY_HEADER + TERRESTRIAL_SKY_HELPERS + `
 out vec4 fragColor;
 const float SUM = ${DECK_SUM.toFixed(2)};
 const float CREST = ${DECK_CREST.toFixed(2)};
-const float SKIM = 0.35;   // slope assumed between two march samples; higher only adds haze
 const float CRAG_MAX = 0.90;
 // value noise with its analytic gradient
 vec3 vnd(vec2 p){
@@ -43,76 +42,51 @@ vec3 vnd(vec2 p){
   float k = a - b - c + d;
   return vec3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y, du * (vec2(b - a, c - a) + k * u.yx));
 }
-// slow undulation of the whole deck, 0..1, gradient in units of 0.11 p
-vec3 swell(vec2 p){
-  float u = 0.50 * p.x + 0.18 * p.y + 1.1, v = 0.43 * p.y - 0.23 * p.x + 0.4;
-  return vec3(0.5 + 0.25 * (sin(u) + sin(v)), 2.27 * (cos(u) * vec2(0.50, 0.18) + cos(v) * vec2(-0.23, 0.43)));
-}
-// noise folded about its midline: rounded lobes parted by soft creases
-vec3 billow(vec2 p){
-  vec3 n = vnd(p);
-  float s = 2.0 * n.x - 1.0, e = sqrt(s * s + 0.03);
-  return vec3(e, 2.0 * s / e * n.yz);
-}
-// Jittered cumulus heads: quartic domes, flat-topped with steep flanks, blended by
-// their own weight so neighbours meet in soft folds. Returns height and gradient.
-// Support never reaches past the 2x2 window, so there is no cell seam.
-vec3 puff(vec2 p){
-  vec2 g = floor(p - 0.5);
-  float s2 = 1e-3, s3 = 0.0; vec2 d2 = vec2(0.0), d3 = vec2(0.0);
-  for (int j = 0; j < 4; j++) {
-    vec2 c = g + vec2(float(j & 1), float(j >> 1));
-    float h = hash21(c);
-    vec2 d = p - c - 0.5 - 0.6 * (vec2(h, fract(h * 57.31)) - 0.5);
-    float amp = 0.35 + 0.65 * fract(h * 91.7);
-    float k = min(2.04 * dot(d, d), 1.0);
-    float v = amp * (1.0 - k * k);
-    vec2 dv = -8.16 * amp * k * step(k, 0.999) * d;
-    float vv = v * v;
-    s2 += vv; s3 += vv * v; d2 += 2.0 * v * dv; d3 += 3.0 * vv * dv;
-  }
-  float r = s3 / s2;
-  return vec3(r, (d3 - r * d2) / s2);
-}
-// small heads crowding a big one: folds are eased shut so they read as vapour, not cracks
-vec3 floret(vec2 p){
-  vec3 v = puff(p);
-  float k = clamp((v.x - 0.10) / 0.55, 0.0, 1.0);
-  return vec3(0.10 + 0.55 * k * k * (1.0 - 0.3333 * k) * 1.5, v.yz * k * (2.0 - k) * 1.5);
-}
 const mat2 R1 = mat2(0.80, 0.60, -0.60, 0.80);
 const mat2 R2 = mat2(0.28, 0.96, -0.96, 0.28);
 float relief, floor0;   // height scale, lowest trough
-const float LOBE = 1.05, HEAD = 0.45;
+const float HEAD = 1.35, LOBE = 4.3, CURL = 12.5;
 // wind carries the whole deck; the lobes slide a little faster, so billows evolve
 vec2 drift(){ return vec2(uTime * 0.055, uTime * 0.018); }
 
-// deck height for marching: swell + heads + lobes
-float deck(vec2 q){
-  vec2 p = q + drift();
-  vec3 s = swell(p), b = billow(R1 * p * LOBE + uTime * 0.008);
-  float a = puff((p + s.yz * 1.6 + (b.yz * R1) * 0.17) * HEAD).x;
-  return (0.55 * s.x + (0.35 + 0.85 * s.x) * a + (0.30 + 0.70 * a) * 0.50 * b.x) * relief + floor0;
+// Crossed waves bent into full, round-topped tufts, 0..1. Smooth to every order and
+// free of hashing, so neighbouring tufts meet in a saddle, never in a line, and the
+// march can afford the many short strides that soft vapour needs.
+vec3 tuft(vec2 p){
+  vec2 w = sin(p);
+  float n = 0.5 + 0.25 * (w.x + w.y);
+  return vec3(n * (2.0 - n), (0.5 - 0.5 * n) * cos(p));   // height, slope
 }
-// full height + gradient for shading; w = how open the fold is, 0..1
-vec4 deckFine(vec2 q, float fp){
+vec3 swell(vec2 p){
+  vec2 u = vec2(0.50 * p.x + 0.18 * p.y + 1.1, 0.43 * p.y - 0.23 * p.x + 0.4), w = sin(u);
+  return vec3(0.5 + 0.25 * (w.x + w.y), cos(u));
+}
+// Cloud-top height seen from height y. Every octave is pushed along the slope of the
+// one above it, which rolls the tufts over each other the way convection does, and
+// slides with y so that flanks bulge instead of dropping as columns.
+float deck(vec2 q, float y, float mid, float fine){
   vec2 p = q + drift();
-  vec3 s = swell(p), b = billow(R1 * p * LOBE + uTime * 0.008);
-  vec3 a = puff((p + s.yz * 1.6 + (b.yz * R1) * 0.17) * HEAD);
-  vec3 c = floret(R2 * p * 1.6 - uTime * 0.012 + b.yz * 0.14), d = billow(R1 * p * 3.3 + 3.7 + uTime * 0.02 + c.yz * 0.22);
-  float kc = 0.170 * (1.0 - ss(0.20, 0.60, fp)), kd = 0.075 * (1.0 - ss(0.08, 0.26, fp));
-  float ka = 0.35 + 0.85 * s.x, kb = (0.30 + 0.70 * a.x) * 0.50;
-  float h = 0.55 * s.x + ka * a.x + kb * b.x + kc * c.x + kd * d.x;
-  vec2 g = s.yz * 0.11 * (0.55 + 0.85 * a.x) + a.yz * HEAD * (ka + 0.28 * b.x)
-    + (b.yz * R1) * LOBE * kb + (c.yz * R2) * 1.6 * kc + (d.yz * R1) * 3.3 * kd;
-  return vec4(h * relief + floor0, g * relief, 0.35 * a.x + 0.30 * b.x + 0.20 * c.x + 0.15 * d.x);
+  vec3 s = swell(p);
+  vec3 a = tuft(R2 * p * HEAD + s.yz * 1.3);
+  vec2 l = R1 * p * LOBE + a.yz * 2.6 + vec2(1.1, -2.5) * y + uTime * 0.03;
+  vec3 b = tuft(l + 1.3 * sin(l.yx * 0.47 + 0.7));   // bent, so lobes never line up in rows
+  float h = 0.45 * s.x + (0.30 + 0.85 * s.x) * a.x + mid * (0.16 + 0.46 * a.x) * b.x;
+  if (fine > 0.0) h += fine * (0.06 + 0.18 * b.x) * tuft(R2 * p * CURL + b.yz * 4.0 + a.yz * 6.0 + vec2(-4.5, 6.5) * y - uTime * 0.05).x;
+  return h * relief + floor0;
 }
 // the two largest scales only: enough to cast a shadow
 float deckBulk(vec2 q){
   vec2 p = q + drift();
   vec3 s = swell(p);
-  return (0.55 * s.x + (0.35 + 0.85 * s.x) * puff((p + s.yz * 1.6) * HEAD).x + 0.15) * relief + floor0;
+  return (0.45 * s.x + (0.30 + 0.85 * s.x) * tuft(R2 * p * HEAD + s.yz * 1.3).x + 0.25) * relief + floor0;
 }
+// the shadow of the next billow toward the sun
+vec3 Ls;
+float shade(vec3 p){ return 1.0 - 0.60 * ss(-0.2, 0.9, deckBulk(p.xz + Ls.xz * 1.7) - (p.y + Ls.y * 1.7)); }
+// density against depth: empty above 0, thickening to solid at 1; its integral; the inverse
+float rhoOf(float u){ float c = clamp(u, 0.0, 1.0); return c * c; }
+float gather(float u){ float c = clamp(u, 0.0, 1.0); return c * c * c * 0.3333 + max(u - 1.0, 0.0); }
+float ungather(float g){ return g < 0.3333 ? pow(3.0 * g, 0.3333) : g + 0.6667; }
 
 // Faceted pyramid distance: sharp arete lines, softened toward a cone. One side of
 // each axis falls away more gently, so no summit is a symmetric pyramid.
@@ -149,6 +123,21 @@ vec2 peakGap(vec2 p, float y){
 ${eachPeak(args => `r = min(r, gapTo(p, y, ${args}));`)}
   return r;
 }
+// Every crag lies inside a cone round its summit, so the ray's crossings of the seven
+// cones bracket all the rock it can meet; most rays meet none and never march.
+vec2 span;
+void bracket(vec3 rd, float eye, vec4 k){
+  float s2 = 0.593 * k.w * k.w, c = k.z + CRAG_MAX + 0.20 - eye;   // 0.77 k.w is the gentlest flank
+  float a = s2 * dot(rd.xz, rd.xz) - rd.y * rd.y, b = c * rd.y - s2 * dot(k.xy, rd.xz), d = b * b - a * (s2 * dot(k.xy, k.xy) - c * c);
+  if (d > 0.0 && a > 0.0) {
+    float r = sqrt(d), near = (-b - r) / a;
+    if (c > rd.y * near) span = vec2(min(span.x, near), max(span.y, (r - b) / a));
+  }
+}
+void reach(vec3 rd, float eye){
+  span = vec2(1e3, 0.0);
+${eachPeak(args => `bracket(rd, eye, ${args.slice(0, args.indexOf(")") + 1)});`)}
+}
 // ridged octaves carve ribs and gullies into the envelope; octaves finer than the
 // pixel footprint fade out instead of sparkling
 vec2 broad;   // gradient of the three largest octaves: what snow settles on
@@ -168,8 +157,30 @@ vec3 crag(vec2 p, int oct, float fp){
   return r;
 }
 
+// The shared sky without its baked cirrus sheet: air, sun, moon and stars only.
+vec3 clearSky(vec3 rd){
+  vec3 d = normalize(vec3(rd.x, rd.y, -rd.z));
+  vec3 c = cloudSkyGradient(d, clamp(dot(d, uSunDir), -1.0, 1.0)) + vec3(0.49, 0.63, 0.96) * uWeatherEnv.w;
+  float fog = uAtmosphereExt.x;
+  c = mix(c, uGroundFog.rgb, clamp(fog * exp(-max(d.y, 0.0) * (4.0 - 3.0 * fog)), 0.0, 1.0));
+  return max(c, vec3(0.0)) * max(uSkyTint.w, 0.25);
+}
+// A few gossamer ice wisps high up. A broad mask leaves most of the sky empty; inside
+// it, fibres follow a slowly turning flow, so no two tails run parallel for long.
+float wisps(vec3 rd){
+  vec2 p = rd.xy / rd.z * 2.6 + vec2(uTime * 0.0011, 0.0);
+  float veil = ss(0.58, 0.92, vn(p * vec2(0.85, 1.15) + vec2(2.3, 5.1)));
+  if (veil < 0.004) return 0.0;
+  vec3 w = vnd(p * 0.75 + vec2(8.2, 3.4));
+  float turn = 0.45 + 1.5 * (w.x - 0.5);
+  vec2 u = p + w.yz * 0.42;
+  u = vec2(u.x + turn * u.y, u.y - turn * u.x) * inversesqrt(1.0 + turn * turn);
+  float tail = 1.0 - abs(2.0 * vn(u * vec2(0.8, 1.8) + 3.0) - 1.0), silk = vn(u * vec2(1.8, 9.0) + w.yz * 1.5);
+  return veil * tail * tail * tail * (0.50 + 0.50 * silk) * ss(0.30, 0.46, rd.y);
+}
+
 vec3 cloudLight(vec3 key, float direct, float ao){
-  return uAmb * mix(0.25, 0.92, ao) + uZen * 0.35 * ao + key * direct;
+  return uAmb * mix(0.60, 0.92, ao) + uZen * 0.35 + key * (direct + 0.10);
 }
 
 void main(){
@@ -184,10 +195,13 @@ void main(){
   float px = pxWorld(1.0), down = max(-rd.y, 1e-4);
   vec3 sun = stageSunDir(), L = uKeyDir;
   vec3 key = uKeyCol * vec3(0.350, 0.340, 0.320) * mix(1.0, 2.7, night);
-  vec3 sky = sampleStageSkyLinear(vec3(rd.x, max(rd.y, 0.0), rd.z));
-  vec3 bg = sky;
-
   float lowSun = ss(-0.06, 0.04, sun.y) * (1.0 - ss(0.18, 0.45, sun.y)) * (1.0 - gloom) * (1.0 - night);
+  // above the haze a low sun still lights the whole vault: peach low down, mauve overhead
+  float rise = max(rd.y, 0.0);
+  vec3 sky = clearSky(vec3(rd.x, rise, rd.z)) + lowSun * mix(vec3(0.26, 0.130, 0.080), vec3(0.078, 0.072, 0.132), ss(0.0, 0.55, rise));
+  vec3 bg = sky;
+  if (rd.y > 0.30 && gloom < 0.9) bg += wisps(rd) * (key * 0.09 + uAmb * 0.07 + vec3(0.17, 0.090, 0.030) * lowSun) * (1.0 - gloom);
+
   if (lowSun > 0.01) {
     float sdot = max(dot(rd, sun), 0.0);
     vec2 sv = rd.xy - sun.xy;
@@ -212,9 +226,11 @@ void main(){
 
   // ---- massif: long safe strides over the envelope, short ones among the crags ----
   float tM = 1e5, cover = 0.0; vec3 pm = vec3(0.0);
-  float tEnd = min(54.0, rd.y < 0.0 ? (ro.y + 1.3) / down : (10.0 - lift - ro.y) / max(rd.y, 1e-3));
-  if (rd.y < 0.36 && tEnd > 7.0) {
-    float t = 7.0, best = 1e5, tBest = 0.0, gp = 1e3;
+  float tEnd = min(54.0, rd.y < 0.0 ? (ro.y + 1.7) / down : 54.0);
+  if (rd.y < 0.36) reach(rd, ro.y + lift); else span = vec2(1e3, 0.0);
+  tEnd = min(tEnd, span.y);
+  if (max(span.x, 7.0) < tEnd) {
+    float t = max(span.x, 7.0), best = 1e5, tBest = 0.0, gp = 1e3;
     for (int i = 0; i < ${PEAK_STEPS}; i++) {
       vec3 p = ro + rd * t;
       vec2 b = peakGap(p.xz, p.y + lift);
@@ -233,38 +249,49 @@ void main(){
     if (cover > 0.0) { tM = tBest; pm = ro + rd * tM; }
   }
 
-  // ---- cloud deck: stride to the first crossing, then two secant refinements ----
-  float tC = 1e5, tau = 0.0, tauT = 0.0;
+  // ---- cloud deck: light gathered through soft vapour ----
+  // The deck is a density, never a surface: nothing here tests for a hit. Each stride,
+  // density and weight is a continuous function of the ray, so there is no silhouette
+  // for a pixel to pop across and no step count to draw a contour.
+  float T = 1.0; vec3 seen = vec3(0.0);   // of the visible vapour: depth, openness, sunlight
+  Ls = normalize(vec3(L.x, max(L.y * 0.75, 0.24), L.z));
+  vec2 sunward = normalize(L.xz + vec2(1e-3, 0.0));
   float t0 = (ro.y - CREST) / down;
-  if (rd.y < -1e-3 && t0 < tM) {
-    float t = min(t0, 150.0), tp = t, gp = 1e3, vp = 0.0, dt = 1.0;
-    float bottom = (ro.y - floor0) / down;
+  bool under = rd.y < -1e-3 && (t0 < tM || cover < 1.0);
+  if (under) {
+    float t = min(t0, 150.0), end = max(min(tM, (ro.y - floor0) / down), t), tp = t;
+    float up = -9.0, gp = 0.0, mp = 0.0, thin = 0.0;
+    vec3 last = vec3(t, 1.0, 0.5);
     for (int i = 0; i < ${DECK_STEPS}; i++) {
-      float g = ro.y + rd.y * t - deck(rd.xz * t);
-      if (g < 0.0) {
-        if (i > 0) {
-          float tm = mix(tp, t, gp / (gp - g));
-          float gm = ro.y + rd.y * tm - deck(rd.xz * tm);
-          t = gm > 0.0 ? mix(tm, t, gm / (gm - g)) : mix(tp, tm, gp / (gp - gm));
-        }
-        break;
+      // the march follows only the scales its strides can resolve; light keeps the rest
+      float mid = clamp(1.35 - 0.016 * t, 0.3, 1.0), fine = clamp(1.3 - 0.10 * t, 0.0, 1.0);
+      float y = ro.y + rd.y * t, h = deck(rd.xz * t, y, mid, fine);
+      float s = h - y, soft = 0.10 + 0.012 * t, u = s / soft + 0.35, du = u - up, dt = t - tp;
+      float m = exp(min(s, 0.0) * 2.2);
+      // depth is taken as linear across the stride, which makes its optical depth exact
+      float gu = gather(u), tb = 6.0 * dt * (abs(du) > 1e-3 ? (gu - gp) / du : rhoOf(u));
+      float mist = 0.03 * (m + mp) * dt, a = exp(-tb - mist), w = T * (1.0 - a), wb = w * tb / (tb + mist + 1e-6);
+      seen += (w - wb) * vec3(0.5 * (t + tp), 1.0, 0.62);
+      thin += wb;
+      if (thin > 0.04) {
+        // where in the stride the eye's share of light comes from, by inverting that integral
+        float deep = 1.0 / max(tb, 1e-4) - a / max(1.0 - a, 1e-4), uc = ungather(mix(gp, gu, clamp(deep, 0.0, 1.0)));
+        float tc = mix(tp, t, abs(du) > 1e-3 ? clamp((uc - up) / du, 0.0, 1.0) : 0.5);
+        // one tap toward the sun: vapour rising above this point there shades it here
+        float yc = ro.y + rd.y * tc, e = 0.14 + 0.010 * tc, curl = clamp(1.5 - 0.045 * tc, 0.0, 1.0);
+        float hc = deck(rd.xz * tc, yc, mid, curl), rise = (deck(rd.xz * tc + sunward * e, yc, mid, curl) - hc + 0.35 * max(hc - yc, 0.0)) / e;
+        last = vec3(tc, ss(floor0 * 0.8, 0.1, hc), ss(1.4, -0.9, rise));
+        seen += thin * last; thin = 0.0;
       }
-      float fall = clamp(0.5 + (gp - g) / dt, 0.0, 1.0);
-      // Vapour shed by a crest the ray has just skimmed feathers every silhouette. The
-      // middle sample is the closest pass the slope allows between two steps, so a thin
-      // crest fades in before the march first lands on it instead of popping.
-      float soft = 0.09 + 2.0 * px * t, v = exp(-g / soft);
-      float near = exp(-max(0.5 * (gp + g - SKIM * dt), 0.0) / soft);
-      float w = (1.0 - fall) * (v + vp + 2.0 * near) * 0.45 * (min(t, tM) - tp);
-      tau += w; tauT += w * tp;
-      vp = v;
-      // lengthen smoothly as the surface falls away; the floor grows so every ray lands
-      tp = t; gp = g;
-      dt = min(max(g / (0.36 + 0.24 * fall + down), (0.012 + 0.004 * float(i)) * t), bottom - t);
-      t += dt;
-      if (t > tM) break;
+      gp = gu;
+      T *= a; tp = t; up = u; mp = m;
+      if (T < 0.04 || t >= end) break;
+      t = min(t + max(-(s + 0.35 * soft) * 0.75, (0.012 + 0.0015 * float(i)) * t + 0.03), end);
     }
-    tC = t;
+    // whatever is left is the rock behind, or more cloud beside its silhouette and over
+    // any foot of it that stands inside the deck
+    float more = T * (1.0 - cover * ss(1.2, 0.1, up));
+    seen += (more + thin) * last; T -= more;
   }
 
   // ---- far glacier range, a hazed silhouette on the horizon ----
@@ -282,7 +309,7 @@ void main(){
   }
 
   vec3 col = bg;
-  if (cover > 0.0 && tM < tC) {
+  if (cover > 0.0) {
     vec3 e = peakEnv(pm.xz), c = crag(pm.xz, 6, tM * px);
     // ribs and couloirs running down the fall line of each face
     vec3 fl = vnd(vec2(face.x * 1.5 + c.x * 0.5, face.y * 0.30 + 4.0));
@@ -299,34 +326,20 @@ void main(){
     m = mix(m, mix(sky, uStageFog.rgb, 0.5), 1.0 - exp(-max(tM - 9.0, 0.0) * 0.0135));
     // collar: vapour banked against the flank, thinning upward in wisps
     if (pm.y < 5.0) {
-      float hc = pm.y - deck(pm.xz);
+      float top = deck(pm.xz, pm.y, 1.0, 0.0), hc = pm.y - top, open = ss(floor0 * 0.8, 0.1, top);
       float wisp = vn(vec2(pm.x * 0.8 + uTime * 0.04, pm.y * 1.6)) * 0.6 + vn(vec2(pm.x * 2.1 + uTime * 0.07, pm.y * 3.7)) * 0.4;
-      vec3 fogC = mix(cloudLight(key, 0.55, 0.8), sky, 1.0 - exp(-tM * 0.02));
+      vec3 fogC = mix(cloudLight(key, (0.25 + 0.45 * open) * shade(vec3(pm.x, min(pm.y, top), pm.z)), 0.25 + 0.65 * open), sky, 1.0 - exp(-tM * 0.020));
       m = mix(m, fogC, exp(-max(hc, 0.0) * mix(2.6, 0.55, wisp)) * ss(5.0, 3.5, pm.y));
     }
     col = mix(col, m, cover);
   }
-  float fwd = pow(max(dot(rd, L), 0.0), 5.0);
-  if (tC < tM) {
-    vec3 p = ro + rd * tC;
-    vec4 f = deckFine(p.xz, tC * px / sqrt(max(down, 0.02)));
-    vec3 n = normalize(vec3(-f.y, 0.75, -f.z));
-    vec3 Ls = normalize(vec3(L.x, max(L.y * 0.75, 0.24), L.z));
-    float shadow = 1.0 - 0.85 * ss(-0.15, 0.7, deckBulk(p.xz + Ls.xz * 1.7) - (p.y + Ls.y * 1.7));
-    float diff = clamp((dot(n, Ls) + 0.40) / 1.40, 0.0, 1.0);
-    float ao = ss(floor0, -0.45, f.x) * (0.40 + 0.60 * ss(0.12, 0.62, f.w));
-    float rim = ss(0.3, 0.8, f.w) * pow(1.0 - max(dot(n, -rd), 0.0), 2.0) * (0.10 + 1.3 * fwd);
-    vec3 c = cloudLight(key, (1.22 * diff + rim) * shadow * (0.62 + 0.38 * ao), ao) + uGlow * 0.05;
-    // thin mist pooled in the troughs, sliding over the folds in patches
-    float mist = ss(-0.45, -1.75, p.y) * (0.25 + 0.75 * ss(0.25, 0.75, vn(p.xz * 0.45 + drift() * 1.7)));
-    c = mix(c, cloudLight(key, 0.34 * (0.4 + 0.6 * shadow) + 0.3 * fwd, 0.85), 0.62 * mist);
-    c = mix(c, sky, 1.0 - exp(-tC * 0.020));
-    col = c;
-  }
-  if (tau > 0.0) {
-    vec3 v = cloudLight(key, 0.56 + 0.45 * fwd, 0.85);
-    v = mix(v, sky, 1.0 - exp(-tauT / tau * 0.020));
-    col = mix(col, v, 1.0 - exp(-2.6 * tau));
+  if (under && T < 0.999) {
+    seen /= 1.0 - T;
+    float t = seen.x, ao = seen.y, fwd = pow(max(dot(rd, L), 0.0), 5.0);
+    vec3 p = ro + rd * t;
+    vec3 c = cloudLight(key, (1.10 * seen.z + 0.35 * fwd * ao) * shade(p), ao) + uGlow * 0.05;
+    c = mix(c, sky, 1.0 - exp(-t * 0.020));
+    col = mix(c, col, T);
   }
   fragColor = finish(stageWeather(col, 0.0));
 }
