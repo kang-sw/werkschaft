@@ -189,9 +189,9 @@ func (c *conv) sendPersistent(prompt, sender string, owner *OwnedTurn) error {
 			c.do(func() { c.cancelPersistent(owner) })
 		})
 	})
-	owner.persistent.bindBoardInterrupt(func() {
+	owner.persistent.bindBoardInterrupt(func(level uint32) {
 		c.r.grantWorkLater(func() {
-			c.do(func() { c.interruptPersistent(owner) })
+			c.do(func() { c.interruptPersistent(owner, level) })
 		})
 	})
 	return nil
@@ -216,11 +216,11 @@ func (c *conv) cancelPersistent(owner *OwnedTurn) {
 }
 
 // interruptPersistent is the loop action behind
-// OwnedTurn.InterruptBoardSidecar. It reads the sticky force level at
-// action time, so a queued soft dispatch escalates in place when a
-// force call lands before it runs.
-func (c *conv) interruptPersistent(owner *OwnedTurn) {
-	if owner.persistent.boardInterruptForce.Load() {
+// OwnedTurn.InterruptBoardSidecar. Level is the claimed dispatch
+// level: a queued soft action stays soft, a force action stops a
+// still-unsettled active predecessor.
+func (c *conv) interruptPersistent(owner *OwnedTurn, level uint32) {
+	if level >= boardInterruptLevelForce {
 		c.forceInterruptPersistent(owner)
 		return
 	}

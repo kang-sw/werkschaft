@@ -42,6 +42,18 @@ type OwnedTurn struct {
 	persistent *persistentTurn
 }
 
+// boardInterruptLevelSoft interrupts the active predecessor turn
+// and underlying runner. boardInterruptLevelForce additionally
+// stops a still-unsettled predecessor process.
+const (
+	boardInterruptLevelSoft uint32 = iota + 1
+	boardInterruptLevelForce
+)
+
+// boardInterruptAction is the bound loop action; level is the
+// claimed dispatch level, not a re-read of the sticky level.
+type boardInterruptAction func(level uint32)
+
 // persistentTurn belongs to the conversation loop. Keep the prepared result
 // and delivery progress across checkpoint retries without touching Record.
 type persistentTurn struct {
@@ -60,16 +72,17 @@ type persistentTurn struct {
 	prompt    string
 	inputName string
 	inputMark uint64
-	// Board-sidecar interrupt dispatch (InterruptBoardSidecar). The flags
-	// are sticky and level-based (soft, then force) so a request made
+	// Board-sidecar interrupt dispatch (InterruptBoardSidecar): level
+	// is sticky and monotonic (1 soft, 2 force) so a request made
 	// before the turn binds fires on bind, and a later force call
-	// escalates exactly once. dispatched claims each level before the
-	// stored loop action runs, so repeated calls never accumulate
-	// goroutines or repeat an interrupt.
-	boardInterruptReq   atomic.Bool
-	boardInterruptForce atomic.Bool
-	boardInterruptFn    atomic.Pointer[func()]
+	// escalates exactly once. sent claims each level before the
+	// stored loop action runs with that level, so a queued soft
+	// action never borrows the force level and repeated calls never
+	// accumulate loop actions. The loop action revalidates the
+	// owner before acting.
+	boardInterruptLevel atomic.Uint32
 	boardInterruptSent  atomic.Uint32
+	boardInterruptFn    atomic.Pointer[boardInterruptAction]
 	prepare             func(TurnResult) TurnResult
 	settled             func()
 	result              *TurnResult
@@ -167,47 +180,47 @@ func (t *OwnedTurn) InterruptBoardSidecar(force bool) {
 		return
 	}
 	p := t.persistent
+	level := boardInterruptLevelSoft
 	if force {
-		p.boardInterruptForce.Store(true)
+		level = boardInterruptLevelForce
 	}
-	p.boardInterruptReq.CompareAndSwap(false, true)
+	for {
+		cur := p.boardInterruptLevel.Load()
+		if cur >= level || p.boardInterruptLevel.CompareAndSwap(cur, level) {
+			break
+		}
+	}
 	p.dispatchBoardInterrupt()
 }
 
-// dispatchBoardInterrupt invokes the bound loop action at most once per
-// level (soft, then force). The loop action re-reads the force flag when
-// it runs, so a force call that lands while a soft dispatch is queued
-// still escalates on that queued action.
+// dispatchBoardInterrupt invokes the bound loop action at most once
+// per level, passing the claimed level. A soft dispatch queued
+// before a force call still runs as soft; the force call claims
+// and dispatches its own level.
 func (p *persistentTurn) dispatchBoardInterrupt() {
 	f := p.boardInterruptFn.Load()
 	if f == nil {
 		return
 	}
-	desired := uint32(1)
-	if p.boardInterruptForce.Load() {
-		desired = 2
-	}
 	for {
+		desired := p.boardInterruptLevel.Load()
 		cur := p.boardInterruptSent.Load()
-		if cur >= desired {
+		if desired == 0 || cur >= desired {
 			return
 		}
 		if p.boardInterruptSent.CompareAndSwap(cur, desired) {
-			break
-		}
-		if p.boardInterruptForce.Load() {
-			desired = 2
+			(*f)(desired)
+			return
 		}
 	}
-	(*f)()
 }
 
 // bindBoardInterrupt publishes the loop action for
 // InterruptBoardSidecar and immediately dispatches a request recorded
 // before bind.
-func (p *persistentTurn) bindBoardInterrupt(fn func()) {
+func (p *persistentTurn) bindBoardInterrupt(fn boardInterruptAction) {
 	p.boardInterruptFn.Store(&fn)
-	if p.boardInterruptReq.Load() {
+	if p.boardInterruptLevel.Load() != 0 {
 		p.dispatchBoardInterrupt()
 	}
 }
