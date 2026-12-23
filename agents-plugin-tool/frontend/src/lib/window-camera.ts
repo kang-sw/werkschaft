@@ -762,6 +762,8 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   function completeCapture(): void {
     if (closed || !ready || drag || sending || pending) return;
     feedback.textContent = "";
+    annotate.setProducing(true);
+    full.disabled = true;
     layer.setAttribute("aria-busy", "true");
     if (result && resultAt === resultSeq) {
       // Reuse the existing cropped result and timeout retry request when
@@ -769,13 +771,13 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
       apply("", false);
       return;
     }
-    annotate.setProducing(true);
-    full.disabled = true;
     void produce();
   }
   function selectFull(): void {
     if (closed || !ready || drag || sending || pending) return;
     feedback.textContent = "";
+    annotate.setProducing(true);
+    full.disabled = true;
     layer.setAttribute("aria-busy", "true");
     if (fullSelected && result && resultAt === resultSeq && !annotate.isActive() && !annotate.hasStrokes()) {
       // Reuse the unchanged full-window result and retry identity (Decision 6720).
@@ -786,7 +788,6 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     annotate.exit(true);
     sel = { x: 0, y: 0, width: natural.width, height: natural.height };
     invalid = false;
-    full.disabled = true;
     render();
     void produce();
   }
@@ -815,7 +816,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     feedback.textContent = "";
     resultSeq++;
     pending = null;
-    if (!keepProducing) {
+    if (!keepProducing && !sending) {
       layer.removeAttribute("aria-busy");
       annotate.setProducing(false);
       full.disabled = !ready;

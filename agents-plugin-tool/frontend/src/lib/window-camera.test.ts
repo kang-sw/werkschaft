@@ -67,11 +67,13 @@ class ElementStub {
   private listeners = new Map<string, ListenerEntry[]>();
   private drawHook?: (args: unknown[]) => void;
   private blobFactory?: () => Blob;
+  private onToBlob?: (done: (blob: Blob) => void, blob: Blob) => void;
 
-  constructor(tag = "div", opts?: { onDraw?: (args: unknown[]) => void; makeBlob?: () => Blob }) {
+  constructor(tag = "div", opts?: { onDraw?: (args: unknown[]) => void; makeBlob?: () => Blob; onToBlob?: (done: (blob: Blob) => void, blob: Blob) => void }) {
     this.tagName = tag.toUpperCase();
     this.drawHook = opts?.onDraw;
     this.blobFactory = opts?.makeBlob;
+    this.onToBlob = opts?.onToBlob;
   }
   get textContent(): string { return this._text; }
   set textContent(v: string) {
@@ -244,6 +246,7 @@ class ElementStub {
   }
   toBlob(done: (blob: Blob) => void): void {
     const blob = this.blobFactory ? this.blobFactory() : new Blob(["png"], { type: "image/png" });
+    if (this.onToBlob) { this.onToBlob(done, blob); return; }
     queueMicrotask(() => done(blob));
   }
 }
@@ -300,6 +303,7 @@ function createHarness(opts?: {
   snapshot?: FrozenDOM | null;
   blobSize?: () => number;
   deferAck?: boolean;
+  deferToBlob?: boolean;
   setup?: (ctx: {
     doc: ElementStub & { defaultView: EventTarget; body: ElementStub; documentElement: ElementStub; activeElement: ElementStub | null };
     body: ElementStub;
@@ -319,6 +323,7 @@ function createHarness(opts?: {
   const attachedSpecs: CaptureSpec[] = [];
   const viewListeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
   const attempts: { request: CameraApply; signal: AbortSignal; sendAndSteer: boolean; reply: (ack: CameraReply) => void }[] = [];
+  const pendingBlobs: (() => void)[] = [];
   const timers = new Map<number, { fire: () => void; delay: number }>();
   let nextTimer = 0;
   const rawView: EventTarget & ShellView = new EventTarget();
@@ -361,6 +366,7 @@ function createHarness(opts?: {
       const el = new ElementStub(tag, {
         onDraw: (args) => drawCalls.push(args),
         makeBlob: () => (opts?.blobSize ? sizedPng(opts.blobSize()) : new Blob(["png"], { type: "image/png" })),
+        onToBlob: opts?.deferToBlob ? (done, blob) => { pendingBlobs.push(() => done(blob)); } : undefined,
       });
       el.ownerDocument = doc;
       if (tag === "img" && opts?.natural) {
@@ -411,7 +417,7 @@ function createHarness(opts?: {
   const box = findByClass(layer, "pv-rc-box")!;
   return {
     overlay, doc, view, body, layer, img, bar, full, closeBtn, box, drawCalls, toasts, closedReasons, attachedSpecs,
-    attempts, timers,
+    attempts, timers, pendingBlobs,
     expireAck() {
       assert.equal(timers.size, 1);
       const [timer] = timers.values();
@@ -991,6 +997,100 @@ test("native dialog cancel and Escape in Adjust during in-flight attach abort cl
       assert.equal(h.view.listenerCount(), 0);
     } finally { h.overlay.close("test-cleanup"); }
   }
+});
+
+test("in-flight attach freezes annotation undo/redo shortcuts and toolbar buttons until recoverable refusal", async () => {
+  const h = createHarness({ deferAck: true });
+  try {
+    h.loadImage();
+    pointer(h.layer, "pointerdown", 10, 10);
+    pointer(h.layer, "pointermove", 70, 70);
+    pointer(h.layer, "pointerup", 70, 70);
+    // Draw a stroke in Step 2 so undo and clear are enabled before attach.
+    pointer(h.layer, "pointerdown", 20, 20);
+    pointer(h.layer, "pointermove", 55, 45);
+    pointer(h.layer, "pointerup", 55, 45);
+    assert.equal(h.actionBtn("undo").disabled, false);
+    assert.equal(h.actionBtn("clear").disabled, false);
+
+    clickEl(h.actionBtn("next"));
+    await flush();
+    const first = h.attempts[0]!;
+    assert.equal(h.layer.getAttribute("aria-busy"), "true");
+    for (const action of ["pen", "eraser", "undo", "redo", "clear", "adjust", "next"]) {
+      assert.equal(h.actionBtn(action).disabled, true, `${action} must be disabled while attach is in flight`);
+    }
+
+    // Keyboard undo/redo and synthetic button activation must not mutate strokes or clear aria-busy.
+    assert.equal(keydown(h.view, "z", { ctrlKey: true }), true);
+    assert.equal(keydown(h.view, "z", { metaKey: true }), true);
+    assert.equal(keydown(h.view, "y", { ctrlKey: true }), true);
+    clickEl(h.actionBtn("undo"));
+    clickEl(h.actionBtn("clear"));
+    clickEl(h.actionBtn("adjust"));
+    assert.equal(h.layer.getAttribute("aria-busy"), "true");
+    assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
+    assert.equal(h.attempts.length, 1);
+
+    // Recoverable timeout re-enables editing buttons and shortcuts (and stroke still exists to undo).
+    h.expireAck();
+    await flush();
+    assert.equal(h.layer.getAttribute("aria-busy"), null);
+    assert.equal(h.actionBtn("undo").disabled, false);
+    assert.equal(h.actionBtn("clear").disabled, false);
+    assert.equal(h.actionBtn("next").disabled, false);
+
+    // Undo now mutates annotations and invalidates retry identity for the next attach.
+    assert.equal(keydown(h.view, "z", { ctrlKey: true }), true);
+    assert.equal(h.actionBtn("undo").disabled, true);
+    clickEl(h.actionBtn("next"));
+    await flush();
+    assert.equal(h.attempts.length, 2);
+    assert.notEqual(h.attempts[1]!.request.requestId, first.request.requestId);
+    h.attempts[1]!.reply({ ok: true, reason: "" });
+    await flush();
+    assert.deepEqual(h.closedReasons, ["applied"]);
+  } finally { h.overlay.close("test-cleanup"); }
+});
+
+test("pending canvas.toBlob phase guards re-entry, drags, and undo, and Escape cancels without late attach", async () => {
+  const h = createHarness({ deferToBlob: true, deferAck: true });
+  try {
+    h.loadImage();
+    pointer(h.layer, "pointerdown", 10, 10);
+    pointer(h.layer, "pointermove", 70, 70);
+    pointer(h.layer, "pointerup", 70, 70);
+    pointer(h.layer, "pointerdown", 20, 20);
+    pointer(h.layer, "pointermove", 55, 45);
+    pointer(h.layer, "pointerup", 55, 45);
+
+    clickEl(h.actionBtn("next"));
+    await flush();
+    assert.equal(h.pendingBlobs.length, 1, "crop is paused inside toBlob");
+    assert.equal(h.attempts.length, 0, "attach has not started yet");
+    assert.equal(h.layer.getAttribute("aria-busy"), "true");
+    assert.equal(h.full.disabled, true);
+    assert.equal(h.actionBtn("next").disabled, true);
+    assert.equal(h.actionBtn("undo").disabled, true);
+
+    // Repeated triggers, pointer drags, and Ctrl+Z are blocked while pending.
+    clickEl(h.actionBtn("next"));
+    clickEl(h.full);
+    keydown(h.view, "Enter");
+    keydown(h.view, "z", { ctrlKey: true });
+    pointer(h.layer, "pointerdown", 5, 5);
+    pointer(h.layer, "pointermove", 90, 90);
+    pointer(h.layer, "pointerup", 90, 90);
+    assert.equal(h.pendingBlobs.length, 1);
+    assert.equal(h.attempts.length, 0);
+
+    // Escape cancels cleanly; releasing the deferred toBlob callback afterward never triggers attach.
+    assert.equal(keydown(h.view, "Escape"), true);
+    assert.deepEqual(h.closedReasons, ["cancel"]);
+    h.pendingBlobs[0]!();
+    await flush();
+    assert.equal(h.attempts.length, 0);
+  } finally { h.overlay.close("test-cleanup"); }
 });
 
 test("IME Escape stays ignored while normal Escape cancels after timeout", async () => {

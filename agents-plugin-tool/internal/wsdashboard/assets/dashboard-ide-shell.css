@@ -1038,19 +1038,6 @@ dialog.pv-rc-layer.wcam-layer {
 .wcam-layer .wcam-x svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1.6; fill: none; }
 .wcam-layer .wcam-x:hover { background: var(--wb-card); }
 .wcam-layer .wcam-x:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
-.wcam-note .wcam-recipient {
-  align-self: flex-start;
-  max-width: 100%;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--wb-primary) 14%, transparent);
-  color: var(--wb-primary);
-  font-size: 11px;
-  font-weight: 700;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 /* Held recovery (renderHeldRecovery): one card per held version, explicit
    Keep / Edit / hold-to-Discard, never an automatic action. */

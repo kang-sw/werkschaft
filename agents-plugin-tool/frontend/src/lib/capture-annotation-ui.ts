@@ -336,9 +336,14 @@ export function createAnnotationOverlay(opts: AnnotationOverlayOptions): Annotat
     for (const item of widthBtns) {
       item.btn.setAttribute("aria-pressed", item.width === engine.width() ? "true" : "false");
     }
-    undoBtn.disabled = !engine.canUndo();
-    redoBtn.disabled = !engine.canRedo();
-    clearBtn.disabled = !engine.hasStrokes();
+    penBtn.disabled = producing;
+    eraserBtn.disabled = producing;
+    for (const item of colorBtns) item.btn.disabled = producing;
+    for (const item of widthBtns) item.btn.disabled = producing;
+    undoBtn.disabled = producing || !engine.canUndo();
+    redoBtn.disabled = producing || !engine.canRedo();
+    clearBtn.disabled = producing || !engine.hasStrokes();
+    adjustBtn.disabled = producing;
     nextBtn.disabled = producing;
   }
 
@@ -432,6 +437,7 @@ export function createAnnotationOverlay(opts: AnnotationOverlayOptions): Annotat
   listen(penBtn, "click", (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (producing) return;
     engine.setTool("pen");
     if (mode !== "draw") setMode("draw");
     else updateAttrsAndButtons();
@@ -439,6 +445,7 @@ export function createAnnotationOverlay(opts: AnnotationOverlayOptions): Annotat
   listen(eraserBtn, "click", (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (producing) return;
     engine.setTool("eraser");
     if (mode !== "draw") setMode("draw");
     else updateAttrsAndButtons();
@@ -447,6 +454,7 @@ export function createAnnotationOverlay(opts: AnnotationOverlayOptions): Annotat
     listen(item.btn, "click", (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (producing) return;
       engine.setColor(item.color);
       engine.setTool("pen");
       if (mode !== "draw") setMode("draw");
@@ -457,6 +465,7 @@ export function createAnnotationOverlay(opts: AnnotationOverlayOptions): Annotat
     listen(item.btn, "click", (e) => {
       e.preventDefault();
       e.stopPropagation();
+      if (producing) return;
       engine.setWidth(item.width);
       engine.setTool("pen");
       if (mode !== "draw") setMode("draw");
@@ -466,21 +475,25 @@ export function createAnnotationOverlay(opts: AnnotationOverlayOptions): Annotat
   listen(undoBtn, "click", (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (producing) return;
     if (engine.undo()) notifyMutated();
   });
   listen(redoBtn, "click", (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (producing) return;
     if (engine.redo()) notifyMutated();
   });
   listen(clearBtn, "click", (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (producing) return;
     if (engine.clear()) notifyMutated();
   });
   listen(adjustBtn, "click", (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (producing) return;
     setMode(mode === "adjust" ? "draw" : "adjust");
   });
   listen(nextBtn, "click", (e) => {
@@ -545,7 +558,7 @@ export function createAnnotationOverlay(opts: AnnotationOverlayOptions): Annotat
 
     setProducing(busy: boolean) {
       producing = busy;
-      if (step === "annotate") nextBtn.disabled = producing;
+      if (step === "annotate") updateAttrsAndButtons();
     },
 
     sync(layout: AnnotationLayoutSnapshot) {
@@ -564,7 +577,7 @@ export function createAnnotationOverlay(opts: AnnotationOverlayOptions): Annotat
       }
       if (step === "note") return true;
       if (step !== "annotate" || mode !== "draw") return false;
-      if (activePointer || !e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return true;
+      if (producing || activePointer || !e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return true;
 
       e.preventDefault();
       e.stopPropagation();
@@ -656,12 +669,14 @@ export function createAnnotationOverlay(opts: AnnotationOverlayOptions): Annotat
         if (lower === "z") {
           e.preventDefault();
           e.stopPropagation();
+          if (producing) return true;
           if (e.shiftKey ? engine.redo() : engine.undo()) notifyMutated();
           return true;
         }
         if (lower === "y" && !e.shiftKey) {
           e.preventDefault();
           e.stopPropagation();
+          if (producing) return true;
           if (engine.redo()) notifyMutated();
           return true;
         }

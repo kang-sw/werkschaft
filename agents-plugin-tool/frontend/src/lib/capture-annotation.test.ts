@@ -1067,3 +1067,78 @@ test("createAnnotationOverlay supports optional nextLabel and nextTitle override
   assert.equal(nextCount, 2);
   customCtrl.dispose();
 });
+
+test("setProducing(true) freezes toolbar buttons, pointer drawing, and undo/redo shortcuts until restored", () => {
+  const doc = new DocStub({ devicePixelRatio: 1 });
+  const layer = doc.createElement("div");
+  const layout: AnnotationLayoutSnapshot = {
+    layerSize: { width: 800, height: 600 },
+    layerOrigin: { x: 0, y: 0 },
+    layerScale: 1,
+    selectionClient: { x: 100, y: 100, width: 300, height: 200 },
+    contentClient: { x: 0, y: 0, width: 800, height: 600 },
+    sourceSize: { width: 800, height: 600 },
+    dpr: 1,
+  };
+  let mutations = 0;
+  let cancels = 0;
+  const ctrl = createAnnotationOverlay({
+    doc: doc as unknown as Document,
+    layer: layer as unknown as HTMLElement,
+    t: (k) => k,
+    readLayout: () => layout,
+    isNoteOpen: () => false,
+    isHostDragging: () => false,
+    onMutate: () => { mutations++; },
+    onNext: () => {},
+    onCancel: () => { cancels++; },
+  });
+  ctrl.enter("draw");
+  ctrl.sync(layout);
+  // Draw one stroke so undo and clear are enabled.
+  ctrl.handlePointerDown(makePointerEvent("pointerdown", 150, 150, { pointerId: 1 }));
+  ctrl.handlePointerMove(makePointerEvent("pointermove", 220, 180, { pointerId: 1 }));
+  ctrl.handlePointerUp(makePointerEvent("pointerup", 220, 180, { pointerId: 1 }));
+  assert.equal(ctrl.strokes().length, 1);
+  assert.equal(mutations, 1);
+
+  const undoBtn = findByAttr(ctrl.toolbar as unknown as DomStub, "data-annotate-action", "undo")[0]!;
+  const redoBtn = findByAttr(ctrl.toolbar as unknown as DomStub, "data-annotate-action", "redo")[0]!;
+  const clearBtn = findByAttr(ctrl.toolbar as unknown as DomStub, "data-annotate-action", "clear")[0]!;
+  const adjustBtn = findByAttr(ctrl.toolbar as unknown as DomStub, "data-annotate-action", "adjust")[0]!;
+  const penBtn = findByAttr(ctrl.toolbar as unknown as DomStub, "data-annotate-action", "pen")[0]!;
+  const eraserBtn = findByAttr(ctrl.toolbar as unknown as DomStub, "data-annotate-action", "eraser")[0]!;
+  const nextBtn = findByAttr(ctrl.toolbar as unknown as DomStub, "data-annotate-action", "next")[0]!;
+  assert.equal(undoBtn.disabled, false);
+  assert.equal(clearBtn.disabled, false);
+
+  ctrl.setProducing(true);
+  for (const btn of [penBtn, eraserBtn, undoBtn, redoBtn, clearBtn, adjustBtn, nextBtn]) {
+    assert.equal(btn.disabled, true, `${btn.getAttribute("data-annotate-action")} disabled while producing`);
+  }
+  // Keyboard undo/redo and synthetic button clicks are consumed without mutating strokes.
+  assert.equal(ctrl.handleKeyDown(makeKeyEvent("z", { ctrlKey: true })), true);
+  assert.equal(ctrl.handleKeyDown(makeKeyEvent("z", { metaKey: true })), true);
+  assert.equal(ctrl.handleKeyDown(makeKeyEvent("y", { ctrlKey: true })), true);
+  undoBtn.dispatchEvent(new Event("click", { cancelable: true, bubbles: true }));
+  clearBtn.dispatchEvent(new Event("click", { cancelable: true, bubbles: true }));
+  adjustBtn.dispatchEvent(new Event("click", { cancelable: true, bubbles: true }));
+  assert.equal(ctrl.strokes().length, 1);
+  assert.equal(ctrl.mode(), "draw");
+  assert.equal(mutations, 1);
+
+  // Restoring producing=false re-enables editing buttons and shortcuts.
+  ctrl.setProducing(false);
+  assert.equal(undoBtn.disabled, false);
+  assert.equal(clearBtn.disabled, false);
+  assert.equal(adjustBtn.disabled, false);
+  assert.equal(nextBtn.disabled, false);
+  assert.equal(ctrl.handleKeyDown(makeKeyEvent("z", { ctrlKey: true })), true);
+  assert.equal(ctrl.strokes().length, 0);
+  assert.equal(mutations, 2);
+
+  // Escape still cancels.
+  assert.equal(ctrl.handleKeyDown(makeKeyEvent("Escape")), true);
+  assert.equal(cancels, 1);
+  ctrl.dispose();
+});
