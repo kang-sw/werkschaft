@@ -31,7 +31,7 @@ function readAssetSource(pkg, name) {
     'wswhiteboard/page.css': ['render_assets.go', 'pageStyleFiles'],
     'wswhiteboard/stream.js': ['render_assets.go', 'pageStreamFiles'],
   };
-  const fragments = {"tracker-render.js": ["tracker-render.js", "tracker-search.js"], "tracker-forms.js": ["tracker-forms.js", "tracker-dialogs.js", "tracker-org-dialog.js"], "dashboard-rail-popovers.js": ["dashboard-rail-popovers.js", "dashboard-rail-popover-actions.js", "dashboard-rail-row-menu.js", "dashboard-rail-worktree-actions.js"]};
+  const fragments = {"tracker-render.js": ["tracker-render.js", "tracker-search.js"], "tracker-forms.js": ["tracker-forms.js", "tracker-dialogs.js", "tracker-org-dialog.js"], "tracker-mount.js": ["tracker-mount.js", "tracker-mount-listeners.js", "tracker-mount-org.js"], "tracker-picker.js": ["tracker-picker.js", "tracker-picker-shell.js", "tracker-picker-render.js"], "tracker-menu.js": ["tracker-menu.js", "tracker-menu-assign.js", "tracker-menu-range.js"], "dashboard-rail-popovers.js": ["dashboard-rail-popovers.js", "dashboard-rail-popover-actions.js", "dashboard-rail-row-menu.js", "dashboard-rail-worktree-actions.js"]};
   if (pkg === 'wsdashboard' && fragments[name]) return fragments[name].map(n => fs.readFileSync(path.join(root, 'assets', n), 'utf8').replace(/\r\n/g, '\n')).join('');
   const declaration = declarations[pkg + '/' + name];
   if (!declaration) return read(name);

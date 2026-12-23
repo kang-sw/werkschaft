@@ -8,7 +8,7 @@ const { readAssetSource } = require('./asset-source.cjs');
 
 const assetsDir = path.join(__dirname, '../assets');
 const trackerRenderSrc = readAssetSource('wsdashboard', 'tracker-render.js');
-const trackerMountSrc = fs.readFileSync(path.join(assetsDir, 'tracker-mount.js'), 'utf8');
+const trackerMountSrc = readAssetSource('wsdashboard', 'tracker-mount.js');
 const dashboardRailSrc = fs.readFileSync(path.join(assetsDir, 'dashboard-rail.js'), 'utf8');
 const dashboardLifecycleSrc = readAssetSource('wsdashboard', 'dashboard.js');
 const shellSrc = fs.readFileSync(path.join(assetsDir, 'shell.js'), 'utf8');

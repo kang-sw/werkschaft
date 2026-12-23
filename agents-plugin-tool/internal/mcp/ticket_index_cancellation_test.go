@@ -79,8 +79,10 @@ func ixMutationCase(t *testing.T, c *ixCheckout, kind string) ixMutation {
 		m.tool, m.op, m.path = "tickets.close", wsindex.OpClose, "ai-docs/tickets/.done/"+stemBeta+".md"
 		m.args = map[string]any{"stem": m.stem, "status": "done"}
 	case "create":
-		m.tool, m.stem, m.path = "tickets.create_empty", "261223-feat-cancel-created", "ai-docs/tickets/idea/261223-feat-cancel-created.md"
-		m.args = map[string]any{"stem": m.stem, "initial_state": "idea"}
+		const name = "feat-cancel-created"
+		m.tool, m.stem = "tickets.create_empty", time.Now().Format("060102")+"-"+name
+		m.path = "ai-docs/tickets/idea/" + m.stem + ".md"
+		m.args = map[string]any{"stem": name, "initial_state": "idea"}
 	case "sage":
 		m.tool, m.path, m.contents = "tickets.sage_stamp", "ai-docs/tickets/ready/"+stemBeta+".md", "sage-review-design: completed"
 		m.args = map[string]any{"stem": m.stem, "stage": "design", "verdicts": []any{map[string]any{"reviewer": "design", "verdict": "pass"}}}
@@ -328,7 +330,7 @@ func TestTicketIndexOpenFailureAndPlainRoot(t *testing.T) {
 		runner := &ixRunner{counts: map[string]int{}}
 		s.indexOpts.Runner = runner
 		cl, err := s.openTicketIndex(context.Background(), root)
-		text := s.indexPiggyback(context.Background(), root, wsindex.OpRegister, "261223-feat-plain", nil, indexCaller{})
+		text := s.indexPiggyback(context.Background(), root, wsindex.OpRegister, time.Now().Format("060102")+"-feat-plain", nil, indexCaller{})
 		if cl != nil || err != nil || text != "" || runner.total() != 0 {
 			t.Fatalf("plain root index work: client=%v err=%v text=%s", cl, err, text)
 		}
@@ -351,7 +353,7 @@ func TestTicketIndexNeverSeenCancellation(t *testing.T) {
 				}
 				return c.runner.Run(ctx, dir, cmd)
 			})
-			m := ixMutation{tool: "tickets.create_empty", stem: "261223-feat-never-seen", op: wsindex.OpRegister}
+			m := ixMutation{tool: "tickets.create_empty", stem: "feat-never-seen", op: wsindex.OpRegister}
 			text, isErr, err := c.callRawContext(p, m.tool, map[string]any{"stem": m.stem, "initial_state": "idea"})
 			if err != nil || isErr || remote != 1 || !strings.Contains(text, "was not recorded in the index") || !strings.Contains(text, cause.err.Error()) {
 				t.Fatalf("never-seen cancellation: remote=%d err=%v isErr=%t: %s", remote, err, isErr, text)
@@ -373,7 +375,7 @@ func TestTicketIndexNeverSeenCancellation(t *testing.T) {
 			// A real remote discovery on the next call proves no absence TTL was poisoned.
 			c.server.indexOpts.Runner = c.runner
 			c.runner.reset()
-			c.mustCall("tickets.create_empty", map[string]any{"stem": "261223-feat-next", "initial_state": "idea"})
+			c.mustCall("tickets.create_empty", map[string]any{"stem": "feat-next", "initial_state": "idea"})
 			if c.runner.total() == 0 {
 				t.Fatal("later discovery suppressed by canceled call")
 			}
@@ -662,7 +664,7 @@ func TestTicketIndexCancellationBeforeOpen(t *testing.T) {
 				}
 				return c.runner.Run(ctx, dir, cmd)
 			})
-			text, isErr, err := c.callRawContext(p, "tickets.create_empty", map[string]any{"stem": "261223-feat-entry-canceled", "initial_state": "idea"})
+			text, isErr, err := c.callRawContext(p, "tickets.create_empty", map[string]any{"stem": "feat-entry-canceled", "initial_state": "idea"})
 			if err != nil || isErr || !opened {
 				t.Fatalf("canceled open: opened=%t err=%v isErr=%t: %s", opened, err, isErr, text)
 			}

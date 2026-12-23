@@ -22,9 +22,9 @@ raf	frontend/src/remote-chat/ui-shell.ts	mountRemoteChat.syncViewport	debt	Exist
 raf	frontend/src/scenery/scenery-host.ts	mount	debt	Existing frame acquisition in mount	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/scenery/scenery-worker-main.ts	sceneryWorkerFrames.request	adapter	Worker-side OffscreenCanvas scenery render loop off the main thread	permanent designated adapter
 raf	frontend/src/ws-view/camera-render.ts	checkFallbackAfterPaint	debt	Existing frame acquisition in checkFallbackAfterPaint	migrate this component to the document scheduler in follow-up work
-raf	frontend/src/ws-view/canvas.ts	buildInteractiveCanvas	debt	Existing frame acquisition in buildInteractiveCanvas	migrate this component to the document scheduler in follow-up work
-raf	frontend/src/ws-view/canvas.ts	buildInteractiveCanvas.renderDetailViews	debt	Existing frame acquisition in buildInteractiveCanvas.renderDetailViews	migrate this component to the document scheduler in follow-up work
-raf	frontend/src/ws-view/canvas.ts	buildInteractiveCanvas.scheduleTileHeightCheck	debt	Existing frame acquisition in buildInteractiveCanvas.scheduleTileHeightCheck	migrate this component to the document scheduler in follow-up work
+raf	frontend/src/ws-view/canvas-detail.ts	attachCanvasDetail	debt	Existing frame acquisition in attachCanvasDetail	migrate this component to the document scheduler in follow-up work
+raf	frontend/src/ws-view/canvas-detail.ts	attachCanvasDetail.renderDetailViews	debt	Existing frame acquisition in attachCanvasDetail.renderDetailViews	migrate this component to the document scheduler in follow-up work
+raf	frontend/src/ws-view/canvas-layout.ts	attachCanvasLayout.scheduleTileHeightCheck	debt	Existing frame acquisition in attachCanvasLayout.scheduleTileHeightCheck	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/ws-view/compiler.ts	createView.compileElementInner	debt	Existing frame acquisition in createView.compileElementInner	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/ws-view/terms.ts	createTermController.openTermForChip	debt	Existing frame acquisition in createTermController.openTermForChip	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/capsules.js	attach.revealCaret	debt	Existing frame acquisition in attach.revealCaret	migrate this component to the document scheduler in follow-up work
@@ -180,7 +180,7 @@ scroll-listener	frontend/src/lib/companion-state-machine/live-producers.ts	bindL
 scroll-listener	frontend/src/overview-agents.ts	createController.enter	debt	Existing raw scroll registration in createController.enter	migrate this component to the document scheduler in follow-up work
 scroll-listener	frontend/src/remote-chat/ui-shell.ts	mountRemoteChat	debt	Existing raw scroll registration in mountRemoteChat	migrate this component to the document scheduler in follow-up work
 scroll-listener	frontend/src/wref-hover.ts	mount	debt	Existing raw scroll registration in mount	migrate this component to the document scheduler in follow-up work
-scroll-listener	frontend/src/ws-view/canvas.ts	buildInteractiveCanvas	debt	Existing raw scroll registration in buildInteractiveCanvas	migrate this component to the document scheduler in follow-up work
+scroll-listener	frontend/src/ws-view/canvas-detail.ts	attachCanvasDetail	debt	Existing raw scroll registration in attachCanvasDetail	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/cards-scroll.js	scrollTrack.listen	debt	Existing raw scroll registration in scrollTrack.listen	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/cards-toolbar.js	buildStateFilter	debt	Existing raw scroll registration in buildStateFilter	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/cards-toolbar.js	floatToolbar	debt	Existing raw scroll registration in floatToolbar	migrate this component to the document scheduler in follow-up work

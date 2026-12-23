@@ -151,6 +151,8 @@ var dashboardScriptFiles = []string{
 	"lock-pool-classic.mjs",
 	"dashboard-locks.js",
 	"dashboard-locks-view.js",
+	"dashboard-locks-telemetry.js",
+	"dashboard-locks-timeline.js",
 	"dashboard-ephemeral.js",
 	"dashboard-lead-permissions.js",
 	"dashboard-lead-hero.js",
@@ -387,12 +389,18 @@ var trackerScriptFiles = []string{
 	"tracker-dialogs.js",
 	"tracker-org-dialog.js",
 	"tracker-menu.js",
+	"tracker-menu-assign.js",
+	"tracker-menu-range.js",
 	"tracker-picker.js",
+	"tracker-picker-shell.js",
+	"tracker-picker-render.js",
 	"tracker-writes.js",
 	"tracker-registration.js",
 	"tracker-render.js",
 	"tracker-search.js",
 	"tracker-mount.js",
+	"tracker-mount-listeners.js",
+	"tracker-mount-org.js",
 }
 
 var usageStyleFiles = []string{
