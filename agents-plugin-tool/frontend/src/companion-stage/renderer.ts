@@ -203,11 +203,11 @@ export function createRenderer(gl: WebGL2RenderingContext) {
         billboard(meadow.MEADOW_SHADOW_VERT, meadow.MEADOW_SHADOW_FRAG, d.tPos, d.tVar, d.treeN));
       }
       case "city": {
-        const d = downtown.generateCityInstances(), block = downtown.buildCityBlockMesh(), dome = downtown.buildCityDomeMesh();
-        // Towers go first, so the sky, harbour and streets are only shaded where no tower stands.
+        const d = downtown.generateCityInstances(), block = downtown.buildCityBlockMesh(), bridge = downtown.buildCityBridgeMesh();
+        // Towers go first, so the sky and street are only shaded where no tower stands.
         return layered(() => {}, [
-          mesh(city.CITY_BLDG_VERT, city.CITY_BLDG_FRAG, block.data, [4, 3], block.idx, d.blockN, d.pos, d.dims, d.form, d.plant, d.shade),
-          mesh(city.CITY_DOME_VERT, city.CITY_DOME_FRAG, dome.data, [4, 3], dome.idx, 1, d.domePos),
+          mesh(city.CITY_BLDG_VERT, city.CITY_BLDG_FRAG, block.data, [4, 3], block.idx, d.blockN, d.pos, d.dims, d.form),
+          mesh(city.CITY_BRIDGE_VERT, city.CITY_BRIDGE_FRAG, bridge.data, [4, 3], bridge.idx, 1, d.bridgePos),
           base(city.CITY_BASE_FRAG),
         ], billboard(city.CITY_LIGHT_VERT, city.CITY_LIGHT_FRAG, d.lPos, d.lVar, d.lightN), true);
       }
