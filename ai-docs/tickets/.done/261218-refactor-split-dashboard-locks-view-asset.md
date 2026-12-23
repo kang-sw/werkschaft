@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: e8be1de85e2da864
 sage-review-design-reviewed: e8be1de85e2da864
+completed: 2026-12-24
 ---
 
 # Split `dashboard-locks-view.js` Below the Asset Size Guard Limit
@@ -102,3 +103,19 @@ Decompose `agents-plugin-tool/internal/wsdashboard/assets/dashboard-locks-view.j
   5. `(cd agents-plugin-tool && go test -count=1 ./internal/wsdashboard)`
   6. Optional browser lane when Playwright env is available: `(cd agents-plugin-tool && go test -tags browser -count=1 -run "TestFrontendLocksNodeSuite|TestLocksTimelineBrowser" ./internal/wsdashboard)`
   7. Confirm `wc -c` of all 3 fragments `< 35,840 B` (`35 KiB`) and zero `.gitattributes` edits.
+
+### Result (2100ee5c5360) - 2026-12-24
+
+- **What landed (`2100ee5c5360`):**
+  - Verbatim 3-fragment classic-JS split of `agents-plugin-tool/internal/wsdashboard/assets/dashboard-locks-view.js` (`84,648 B` -> `dashboard-locks-view.js` `23,702 B` `L1–482`, `dashboard-locks-telemetry.js` `25,667 B` `L484–896`, `dashboard-locks-timeline.js` `35,278 B` `L897–1534`; all `< 35,840 B`; `frag1 + "\n" + frag2 + frag3 == base`).
+  - Registered `dashboard-locks-telemetry.js` and `dashboard-locks-timeline.js` immediately after `dashboard-locks-view.js` in `agents-plugin-tool/internal/wsdashboard/pages.go` and `agents-plugin-tool/internal/wsdashboard/asset_source_test.go`, and updated the modal comment in `agents-plugin-tool/internal/wsdashboard/assets/dashboard-locks.js`.
+  - Updated direct source-loading tests: `agents-plugin-tool/internal/wsdashboard/testdata/locks-helpers.test.cjs` concatenates all 3 fragments in `pages.go` order into `viewSrc`; `agents-plugin-tool/frontend/src/lock-view-elastic.test.ts` reads elastic/badge helpers and `lkTipShow` from `dashboard-locks-timeline.js` and `lkHostGroup` call sites from `dashboard-locks-telemetry.js`.
+  - `.gitattributes`, `agents-plugin-tool/frontend/src/lock-view-wheel.test.ts`, and `agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv` remained untouched.
+- **Verification:**
+  - Byte counts & fidelity: `23,702 B` / `25,667 B` / `35,278 B` (all `< 35,840 B`); byte-exact reconstruction against `532b975912a7:dashboard-locks-view.js` (`84,648 B`).
+  - `npm run --prefix agents-plugin-tool/frontend build` -> exit 0.
+  - `npm run --prefix agents-plugin-tool/frontend verify` (`typecheck`, `test`, `test:node` across 176 wsdashboard + 6 wswhiteboard Node suites, and `contract` `TestFrontendSourceContract|TestJSTestwaitRatchet`) -> exit 0 (0 warnings).
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` -> exit 0.
+  - `(cd agents-plugin-tool && env -u WS_MCP_NAMESPACE go test -count=1 -timeout 20m ./internal/wsdashboard)` -> `ok` (`972.8s`).
+  - Optional browser lane (`-tags browser`): `TestLocksTimelineBrowserSharedPools` PASS (`26.5s`), `TestFrontendLocksNodeSuite` PASS (`73/73`). `TestLocksTimelineBrowser` passed all Locks modal/timeline assertions through `closeModal` and failed on a pre-existing unrelated Exec HUD assertion (`locks-timeline.browser.cjs:826`, `group: null` because `locks_timeline_browser_test.go:214` seeds `OriginAgent` which `frontend/src/exec-hud-model.ts:303` excludes from the `.xgroup` user strip in favor of `#bgbadge`; out of scope per lead direction).
+- **Review:** Full 4-lens uncapped `:large` read-only review over `532b975912a7..2100ee5c5360` (`correctness`, `fit`, `test`, `performance`) all returned clean with receipts recorded and zero escalations.
