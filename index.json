@@ -480,7 +480,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T13:47:07Z"
+        "touched_at": "2026-12-23T13:47:39Z",
+        "impl": {
+          "branch": "impl/develop/chump-usher-drove"
+        }
       }
     },
     "261223-bug-v056-cutover-deadend-trap-elimination": {
