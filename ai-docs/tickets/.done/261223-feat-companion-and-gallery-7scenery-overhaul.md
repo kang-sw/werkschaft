@@ -1,5 +1,6 @@
 ---
 title: "컴패니언 5종·갤러리 알파인 호수·공용 하늘/구름 7종 배경 오버홀"
+completed: 2026-12-24
 ---
 
 # Overhaul Companion Stages, Gallery Alpine Lake, and Shared Sky/Cloud Shaders
@@ -147,3 +148,20 @@ Implement and verify the 7-scenery shader, geometry, and bundle overhaul on
      `2286c09d67a9eab629f40614a8dd67d2cb1e3c9b` (`2026-12-24`); pass Home Main's
      native 4-lens `:large` `review-handler` before landing on
      `origin/develop`.
+
+### Result (941dd2b29a0b) - 2026-12-24
+
+- **Landed:** Merged `impl/develop/fe-companion-sky-meadow` (`2286c09d67a9eab629f40614a8dd67d2cb1e3c9b`, 20 commits ahead of `09b32942eb2fde46f7af09264225c44e5c0af666`, 49 pure-FE files: 47 TypeScript source/test files under `agents-plugin-tool/frontend/` and 2 tracked generated bundles `companion-stage-window.mjs` and `gallery-scenery.mjs`; 0 Go/protocol/schema/wsi18n edits; T0 transparent) onto `develop` at commit `941dd2b29a0b44db8abe20e19631813f57112575` (`pre_review: full`, 0 conflicts, 0 overlaps).
+- **Owner visual acceptance:** Home Mac `live-source` preview cleared by Owner under `(6901)=a` and `(6903)=ok` (`2026-12-24 03:37 KST`); `live-source` verified reverted OFF (`active: False`, `generation: 6`, 0 watchers).
+- **Review:** Native 4-lens `:large` full branch review (`id:gurglebloomingunbuttonembassy`, findings `43f457f0-01-findings.md`) returned `outcome: clear` — 0 Critical, 0 Important, 3 non-blocking Minor follow-ups (`R-M1` `shader-city.test.ts:79`, `R-M2` `geometry-city.ts:22` helper consolidation, baseline-only `B-M1` `ai-docs/manuals/frontend-authoring.md:47`); 4/4 clean same-daemon read-only `ws/review.receipt` entries recorded for `261223-feat-companion-and-gallery-7scenery-overhaul` over `09b32942eb2f..2286c09d67a9`; in-memory `esbuild` `write:false` production parity verified byte-identical for both tracked bundles (`companion-stage-window.mjs` `576,636 B`, `gallery-scenery.mjs` `1,130,221 B`).
+- **Verification (`2286c09d67a9`):**
+  - `npm run --prefix agents-plugin-tool/frontend verify`: exit 0 (`typecheck` pass, `test` 5,172 pass / 0 fail / 3 skipped, `test:node` 2,498+57+1 pass / 0 fail, `contract` `internal/frontendcontract` pass).
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: exit 0.
+  - `go test ./internal/frontendcontract/...`: ok (`10.426s`).
+  - `go test -short ./internal/wsdashboard/...`: ok (`240.387s`, 0 failures); `go test -run TestRailRowsInvisibleWakesReuseRender ./internal/wsdashboard/...`: ok (`9.584s`).
+- **Follow-ups:** Soft-limit advisory for `agents-plugin-tool/frontend/src/scenery/ground-meadow-terrain.ts` (`49,498 B`, no `.gitattributes` exemption) logged in soft-limit backlog (`#140`) and relayed to Home Discuss for the Owner >35 KiB file-split audit rather than splitting unilaterally.
+
+
+## Resolution (2026-12-24)
+
+Merged to develop at 941dd2b29a0b44db8abe20e19631813f57112575 after Owner (6903)=ok live-preview acceptance, native 4-lens :large CLEAR review (43f457f0-01-findings.md, 4/4 clone-local receipts on impl/develop/fe-companion-sky-meadow@2286c09d67a9), and passing frontend/package-asset/Go verification.
