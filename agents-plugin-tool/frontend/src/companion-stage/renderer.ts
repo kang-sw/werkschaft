@@ -6,6 +6,7 @@ import * as geometry from "./geometry.ts";
 import { FS_QUAD_VERT } from "./shader-common.ts";
 import { FRAG_CLOUD, FRAG_OCEAN } from "./shader-sky.ts";
 import * as meadow from "./shader-meadow.ts";
+import * as downtown from "./geometry-city.ts";
 import * as city from "./shader-city.ts";
 import * as forest from "./shader-forest.ts";
 import * as earth from "./shader-earth.ts";
@@ -216,9 +217,12 @@ export function createRenderer(gl: WebGL2RenderingContext) {
         billboard(meadow.MEADOW_SHADOW_VERT, meadow.MEADOW_SHADOW_FRAG, d.tPos, d.tVar, d.treeN));
       }
       case "city": {
-        const d = geometry.generateCityInstances(), box = geometry.buildBoxMesh();
-        return layered(base(city.CITY_BASE_FRAG), [
-          mesh(city.CITY_BLDG_VERT, city.CITY_BLDG_FRAG, box.data, [3, 3], box.idx, d.bldgN, d.bPos, d.bDims),
+        const d = downtown.generateCityInstances(), block = downtown.buildCityBlockMesh(), dome = downtown.buildCityDomeMesh();
+        // Towers go first, so the sky, harbour and streets are only shaded where no tower stands.
+        return layered(() => {}, [
+          mesh(city.CITY_BLDG_VERT, city.CITY_BLDG_FRAG, block.data, [4, 3], block.idx, d.blockN, d.pos, d.dims, d.form, d.plant, d.shade),
+          mesh(city.CITY_DOME_VERT, city.CITY_DOME_FRAG, dome.data, [4, 3], dome.idx, 1, d.domePos),
+          base(city.CITY_BASE_FRAG),
         ], billboard(city.CITY_LIGHT_VERT, city.CITY_LIGHT_FRAG, d.lPos, d.lVar, d.lightN), true);
       }
       case "forest": {
@@ -278,8 +282,7 @@ export function createRenderer(gl: WebGL2RenderingContext) {
           camera = [0, view.eye + view.climb * elev, 0];
           lens = [view.tilt + view.pitch * elev, 0.15, view.far];
         } else if (preset === "city") {
-          camera = [0, 9.2 + 16.8 * elev, 0];
-          lens = [0.015 + 0.235 * elev, 0.4, 220];
+          ({ camera, lens } = city.cityPrecipView(frame));
         } else if (preset === "forest") {
           camera = [0, forestHeight + 1.2 + 4.6 * elev, 0];
           lens = [0.02 + 0.20 * elev, 0.18, 95];
