@@ -506,7 +506,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T10:16:19Z"
+        "touched_at": "2026-12-23T10:17:31Z",
+        "impl": {
+          "branch": "impl/develop/move-guy-dingy"
+        }
       }
     },
     "261223-refactor-mcp-fs-regexp-and-rationale-bm25-churn": {
