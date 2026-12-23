@@ -3,11 +3,14 @@ package wsmeta
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -17,8 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// Post-floor quarantine of unusable authoritative holder records (ticket
-// Phase 1, decision (6732)).
+// Post-floor quarantine of unusable authoritative holder records.
 //
 // VisitHolderCutoverCandidates and VisitHolderRecords fail closed on the
 // first malformed durable/common/legacy row they meet, so a corrupt record
@@ -31,12 +33,17 @@ import (
 // unusable. Only the rows and legacy files behind a bad source are retired:
 // raw row bytes are preserved through wsquarantine.Batch.AddRawRows before
 // any transactional delete, legacy files move intact through Batch.AddFile,
-// and a healthy source for the same reply-id is never deleted.
+// and a healthy source for the same reply-id is never deleted. Retirement
+// rechecks the preserved bytes inside the delete transaction (and the
+// captured file stamps before any physical move), so a row or file that was
+// replaced after collection is left in place instead of being deleted or
+// moved stale.
 //
 // Callers must guarantee exclusive access (the dashboard singleton lock held
 // by the cutover caller, zero live holder processes) before invoking the
 // exported helpers: the read-only snapshot stamp check detects changes
-// during collection, but the retirement transaction deletes by reply-id.
+// during collection, and the retirement transaction re-verifies the exact
+// preserved row bytes before deleting anything for an entry.
 // Store-level failures (unreadable/unstable snapshot, missing tables,
 // future database schema, non-empty journal) abort collection before any
 // preservation or retirement, so a transient snapshot error never becomes a
@@ -68,19 +75,36 @@ type holderQuarantineSourceSummary struct {
 	reason  string
 }
 
+// holderQuarantineFileStamp captures one legacy file's identity at scan
+// time so retirement can refuse to move a file that changed (or was
+// replaced) after collection. SHA256 is set only when the bytes were read
+// during the scan; LinkTarget is set for symlinks.
+type holderQuarantineFileStamp struct {
+	captured   bool
+	size       int64
+	mtimeNano  int64
+	mode       fs.FileMode
+	sha256     string
+	linkTarget string
+}
+
 type holderQuarantineSummary struct {
 	id      string
 	durable holderQuarantineSourceSummary
 	common  holderQuarantineSourceSummary
 	legacy  holderQuarantineSourceSummary
+	index   holderQuarantineSourceSummary
 
 	legacyAgentPath      string
 	legacyAgentUnmovable bool
+	legacyAgentStamp     holderQuarantineFileStamp
 	legacyRegBad         bool
 	legacyRegReason      string
 	legacyRegPath        string
 	legacyRegUnmovable   bool
+	legacyRegStamp       holderQuarantineFileStamp
 	sessionSymlinkPath   string
+	sessionStamp         holderQuarantineFileStamp
 }
 
 type holderQuarantineEntry struct {
@@ -96,8 +120,22 @@ type holderQuarantineEntry struct {
 	legacyAgentPath    string
 	legacyRegPath      string
 	sessionSymlinkPath string
+	legacyAgentStamp   holderQuarantineFileStamp
+	legacyRegStamp     holderQuarantineFileStamp
+	sessionStamp       holderQuarantineFileStamp
 	unmovable          bool
 }
+
+// HolderRecordValidator reports whether one assembled agent record passes a
+// caller's stricter per-source checks beyond the store's own shape rules
+// (for example the dashboard cutover's record timestamp validity). It
+// returns "" when the record is acceptable, or a stable reason code that is
+// recorded in the quarantine audit metadata. A nil validator applies only
+// the store shape rules. The validator runs during the single collection
+// pass for every source (durable, common overlays assembled, legacy files),
+// so a source that only the caller can judge still retires alone while
+// healthy shadow sources for the same reply-id survive.
+type HolderRecordValidator func(replyID string, raw []byte) string
 
 // QuarantineHolderCutoverRecords preserves and retires every effective
 // holder-record entry that this binary cannot interpret: malformed,
@@ -108,6 +146,21 @@ type holderQuarantineEntry struct {
 // a rerun after an interruption finds the already-retired entries gone and
 // converges without touching healthy records.
 func QuarantineHolderCutoverRecords(ctx context.Context, dir string, batch *wsquarantine.Batch) error {
+	return QuarantineHolderCutoverRecordsWithValidator(ctx, dir, batch, nil)
+}
+
+// QuarantineHolderCutoverRecordsWithValidator is
+// QuarantineHolderCutoverRecords with an additional strict per-source
+// record check folded into the same single collection pass: validate is
+// applied to each source's assembled record bytes (durable raw, common
+// snapshot with deltas/cursors overlaid, legacy agent.json) after the
+// store shape rules pass. A source the validator rejects retires alone
+// under the usual precedence rules — healthy shadow sources and healthy
+// session_index display rows for the same reply-id are retained. There is
+// intentionally no per-reply-id force-retire entry point: forcing every
+// source of an id would discard healthy shadows and would need a fresh
+// full-store scan per id.
+func QuarantineHolderCutoverRecordsWithValidator(ctx context.Context, dir string, batch *wsquarantine.Batch, validate HolderRecordValidator) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -120,40 +173,14 @@ func QuarantineHolderCutoverRecords(ctx context.Context, dir string, batch *wsqu
 	if batch == nil {
 		return fmt.Errorf("wsmeta: holder quarantine: nil quarantine batch")
 	}
-	entries, err := collectHolderQuarantineEntries(ctx, dir, "", false, "")
+	entries, err := collectHolderQuarantineEntries(ctx, dir, validate)
 	if err != nil {
 		return err
 	}
 	return retireHolderQuarantineEntries(ctx, dir, batch, entries)
 }
 
-// QuarantineHolderRecordByID preserves and retires every agent-record source
-// of one reply-id, whether or not the sources are individually valid. The
-// dashboard cutover uses it for entries its (stricter) classification proved
-// unusable — for example an invalid record timestamp — after the tolerant
-// scan above has already removed the rows that die before a visitor. A
-// reply-id with no record evidence anywhere is a no-op.
-func QuarantineHolderRecordByID(ctx context.Context, dir string, batch *wsquarantine.Batch, replyID string) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if dir == "" {
-		return fmt.Errorf("wsmeta: holder quarantine: empty dashboard directory")
-	}
-	if batch == nil {
-		return fmt.Errorf("wsmeta: holder quarantine: nil quarantine batch")
-	}
-	entries, err := collectHolderQuarantineEntries(ctx, dir, replyID, true, "invalid_record_timestamp")
-	if err != nil {
-		return err
-	}
-	return retireHolderQuarantineEntries(ctx, dir, batch, entries)
-}
-
-func collectHolderQuarantineEntries(ctx context.Context, dir, onlyID string, forceAll bool, forceReason string) ([]holderQuarantineEntry, error) {
+func collectHolderQuarantineEntries(ctx context.Context, dir string, validate HolderRecordValidator) ([]holderQuarantineEntry, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, fmt.Errorf("wsmeta: holder quarantine: resolve directory: %w", err)
@@ -193,10 +220,10 @@ func collectHolderQuarantineEntries(ctx context.Context, dir, onlyID string, for
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := collectHolderQuarantineLegacy(ctx, abs, get); err != nil {
+		if err := collectHolderQuarantineLegacy(ctx, abs, validate, get); err != nil {
 			return nil, err
 		}
-		return decideHolderQuarantineEntries(summaries, false, onlyID, forceAll, forceReason), nil
+		return decideHolderQuarantineEntries(summaries), nil
 	}
 
 	before, err := captureHolderDBState(dbPath)
@@ -222,23 +249,26 @@ func collectHolderQuarantineEntries(ctx context.Context, dir, onlyID string, for
 		if err != nil {
 			return fmt.Errorf("wsmeta: holder quarantine in %s: %w", dir, err)
 		}
-		if err := collectHolderQuarantineDurable(ctx, db, get); err != nil {
+		if err := collectHolderQuarantineDurable(ctx, db, validate, get); err != nil {
 			return err
 		}
-		if err := collectHolderQuarantineCommon(ctx, db, get); err != nil {
+		if err := collectHolderQuarantineCommon(ctx, db, validate, get); err != nil {
+			return err
+		}
+		if err := collectHolderQuarantineIndex(ctx, db, get); err != nil {
 			return err
 		}
 		if !imported {
-			if err := collectHolderQuarantineLegacy(ctx, abs, get); err != nil {
+			if err := collectHolderQuarantineLegacy(ctx, abs, validate, get); err != nil {
 				return err
 			}
 		}
-		entries = decideHolderQuarantineEntries(summaries, imported, onlyID, forceAll, forceReason)
+		entries = decideHolderQuarantineEntries(summaries)
 		for i := range entries {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := fetchHolderQuarantineRows(ctx, db, imported, &entries[i]); err != nil {
+			if err := fetchHolderQuarantineRows(ctx, db, &entries[i]); err != nil {
 				return err
 			}
 		}
@@ -299,7 +329,18 @@ func holderQuarantineValidateRecord(id string, raw []byte) (holderRecordShape, s
 	return shape, ""
 }
 
-func collectHolderQuarantineDurable(ctx context.Context, db *sql.DB, get func(string) *holderQuarantineSummary) error {
+// holderQuarantineStrictReason applies the caller's validator (if any) to
+// one source's assembled record bytes. It runs only after the store shape
+// rules pass, so validator reasons never mask malformed/future/incomplete
+// classifications.
+func holderQuarantineStrictReason(validate HolderRecordValidator, id string, raw []byte) string {
+	if validate == nil {
+		return ""
+	}
+	return validate(id, raw)
+}
+
+func collectHolderQuarantineDurable(ctx context.Context, db *sql.DB, validate HolderRecordValidator, get func(string) *holderQuarantineSummary) error {
 	after := ""
 	for {
 		if err := ctx.Err(); err != nil {
@@ -333,7 +374,11 @@ func collectHolderQuarantineDurable(ctx context.Context, db *sql.DB, get func(st
 			case shape.Backend != backend:
 				s.durable.reason = "backend_mismatch"
 			default:
-				s.durable.valid = true
+				if strict := holderQuarantineStrictReason(validate, id, raw); strict != "" {
+					s.durable.reason = strict
+				} else {
+					s.durable.valid = true
+				}
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -360,7 +405,7 @@ type holderQuarantineCursor struct {
 	seq    int64
 }
 
-func collectHolderQuarantineCommon(ctx context.Context, db *sql.DB, get func(string) *holderQuarantineSummary) error {
+func collectHolderQuarantineCommon(ctx context.Context, db *sql.DB, validate HolderRecordValidator, get func(string) *holderQuarantineSummary) error {
 	after := ""
 	for {
 		if err := ctx.Err(); err != nil {
@@ -516,6 +561,9 @@ func collectHolderQuarantineCommon(ctx context.Context, db *sql.DB, get func(str
 					if reason == "" {
 						shape, reason = holderQuarantineValidateRecord(b.id, raw)
 					}
+					if reason == "" {
+						reason = holderQuarantineStrictReason(validate, b.id, raw)
+					}
 				}
 			}
 			s.common.shape = shape
@@ -568,6 +616,73 @@ func collectHolderQuarantineCommon(ctx context.Context, db *sql.DB, get func(str
 	return nil
 }
 
+// collectHolderQuarantineIndex streams session_index registration clones
+// once in the same snapshot pass and records per-id index validity without
+// retaining raw payloads for healthy rows. A healthy index row is a display
+// row: quarantine never deletes it merely because a record source for the
+// same id retires. Only an index row whose own registration clone this
+// binary cannot interpret (malformed, mismatched reply-id, future schema)
+// is itself retired.
+func collectHolderQuarantineIndex(ctx context.Context, db *sql.DB, get func(string) *holderQuarantineSummary) error {
+	var exists int
+	if err := db.QueryRowContext(driverCtx(ctx), `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_index')`).Scan(&exists); err != nil {
+		return fmt.Errorf("wsmeta: holder quarantine session index is unreadable: %w", err)
+	}
+	if exists == 0 {
+		return nil
+	}
+	after := ""
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rows, err := db.QueryContext(driverCtx(ctx), fmt.Sprintf(`SELECT reply_id, registration_json FROM session_index WHERE reply_id %s ? ORDER BY reply_id LIMIT ?`, holderKeysetOp(after)), after, holderRecordBatchSize)
+		if err != nil {
+			return fmt.Errorf("wsmeta: holder quarantine session index is unreadable: %w", err)
+		}
+		count := 0
+		for rows.Next() {
+			var id string
+			var raw []byte
+			if err := rows.Scan(&id, &raw); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("wsmeta: holder quarantine session index is unreadable: %w", err)
+			}
+			count++
+			after = id
+			s := get(id)
+			s.index.present = true
+			switch {
+			case validReplyID(id) != nil:
+				s.index.reason = "invalid_reply_id"
+			case len(raw) == 0:
+				s.index.reason = "malformed"
+			default:
+				var reg holderQuarantineRegShape
+				if err := json.Unmarshal(raw, &reg); err != nil {
+					s.index.reason = "malformed"
+				} else if reg.ReplyID == "" || reg.ReplyID != id {
+					s.index.reason = "mismatched_reply_id"
+				} else if reg.SchemaVersion < 0 || reg.SchemaVersion > SchemaVersion {
+					s.index.reason = "future_schema"
+				} else {
+					s.index.valid = true
+				}
+			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("wsmeta: holder quarantine session index is unreadable: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("wsmeta: holder quarantine session index is unreadable: %w", err)
+		}
+		if count < holderRecordBatchSize {
+			return nil
+		}
+	}
+}
+
 // holderQuarantineRegShape mirrors the registration fields the dashboard
 // cutover classification validates (internal/wsdashboard
 // holderCutoverRegistration); schema 1 is SchemaVersion for both stores.
@@ -583,7 +698,32 @@ type holderQuarantineRegShape struct {
 	EndedAt        string `json:"ended_at"`
 }
 
-func collectHolderQuarantineLegacy(ctx context.Context, dir string, get func(string) *holderQuarantineSummary) error {
+func holderQuarantineStamp(info fs.FileInfo, raw []byte) holderQuarantineFileStamp {
+	if info == nil {
+		return holderQuarantineFileStamp{}
+	}
+	stamp := holderQuarantineFileStamp{
+		captured:  true,
+		size:      info.Size(),
+		mtimeNano: info.ModTime().UnixNano(),
+		mode:      info.Mode(),
+	}
+	if raw != nil {
+		sum := sha256.Sum256(raw)
+		stamp.sha256 = hex.EncodeToString(sum[:])
+	}
+	return stamp
+}
+
+func holderQuarantineLinkStamp(path string, info fs.FileInfo) holderQuarantineFileStamp {
+	stamp := holderQuarantineStamp(info, nil)
+	if target, err := os.Readlink(path); err == nil {
+		stamp.linkTarget = target
+	}
+	return stamp
+}
+
+func collectHolderQuarantineLegacy(ctx context.Context, dir string, validate HolderRecordValidator, get func(string) *holderQuarantineSummary) error {
 	sessionsPath := filepath.Join(dir, sessionsDirName)
 	info, err := wsstate.Lstat(sessionsPath)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -623,6 +763,7 @@ func collectHolderQuarantineLegacy(ctx context.Context, dir string, get func(str
 			// The link itself is movable evidence; its target is never
 			// followed (see retireHolderQuarantineEntries).
 			s.sessionSymlinkPath = sessionDir
+			s.sessionStamp = holderQuarantineLinkStamp(sessionDir, sessionInfo)
 			continue
 		}
 		if !sessionInfo.IsDir() {
@@ -641,10 +782,12 @@ func collectHolderQuarantineLegacy(ctx context.Context, dir string, get func(str
 			s.legacy.present = true
 			s.legacy.reason = "unsafe_symlink"
 			s.legacyAgentPath = agentPath
+			s.legacyAgentStamp = holderQuarantineLinkStamp(agentPath, before)
 		case !before.Mode().IsRegular():
 			s.legacy.present = true
 			s.legacy.reason = "unreadable"
 			s.legacyAgentPath = agentPath
+			s.legacyAgentStamp = holderQuarantineStamp(before, nil)
 			s.legacyAgentUnmovable = true
 		default:
 			raw, rerr := readRegularFile(agentPath)
@@ -652,10 +795,12 @@ func collectHolderQuarantineLegacy(ctx context.Context, dir string, get func(str
 				s.legacy.present = true
 				s.legacy.reason = "unreadable"
 				s.legacyAgentPath = agentPath
+				s.legacyAgentStamp = holderQuarantineStamp(before, nil)
 				break
 			}
 			s.legacy.present = true
 			s.legacyAgentPath = agentPath
+			s.legacyAgentStamp = holderQuarantineStamp(before, raw)
 			stable := true
 			if afterInfo, serr := wsstate.Lstat(agentPath); serr != nil || afterInfo.Mode()&fs.ModeSymlink != 0 || !wsstate.SameFileMetadata(before, afterInfo) {
 				stable = false
@@ -666,6 +811,9 @@ func collectHolderQuarantineLegacy(ctx context.Context, dir string, get func(str
 			}
 			shape, reason := holderQuarantineValidateRecord(id, raw)
 			s.legacy.shape = shape
+			if reason == "" {
+				reason = holderQuarantineStrictReason(validate, id, raw)
+			}
 			if reason == "" {
 				s.legacy.valid = true
 			} else {
@@ -686,24 +834,29 @@ func collectHolderQuarantineLegacy(ctx context.Context, dir string, get func(str
 			s.legacyRegBad = true
 			s.legacyRegReason = "unsafe_symlink"
 			s.legacyRegPath = regPath
+			s.legacyRegStamp = holderQuarantineLinkStamp(regPath, regBefore)
 		case !regBefore.Mode().IsRegular():
 			s.legacyRegBad = true
 			s.legacyRegReason = "unreadable"
 			s.legacyRegPath = regPath
+			s.legacyRegStamp = holderQuarantineStamp(regBefore, nil)
 			s.legacyRegUnmovable = true
 		case regBefore.Size() > holderCandidateRegistrationLimit:
 			s.legacyRegBad = true
 			s.legacyRegReason = "malformed"
 			s.legacyRegPath = regPath
+			s.legacyRegStamp = holderQuarantineStamp(regBefore, nil)
 		default:
 			raw, rerr := readRegularFile(regPath)
 			if rerr != nil {
 				s.legacyRegBad = true
 				s.legacyRegReason = "unreadable"
 				s.legacyRegPath = regPath
+				s.legacyRegStamp = holderQuarantineStamp(regBefore, nil)
 				break
 			}
 			s.legacyRegPath = regPath
+			s.legacyRegStamp = holderQuarantineStamp(regBefore, raw)
 			if len(raw) > holderCandidateRegistrationLimit {
 				s.legacyRegBad = true
 				s.legacyRegReason = "malformed"
@@ -734,12 +887,9 @@ func collectHolderQuarantineLegacy(ctx context.Context, dir string, get func(str
 	return nil
 }
 
-func decideHolderQuarantineEntries(summaries map[string]*holderQuarantineSummary, imported bool, onlyID string, forceAll bool, forceReason string) []holderQuarantineEntry {
+func decideHolderQuarantineEntries(summaries map[string]*holderQuarantineSummary) []holderQuarantineEntry {
 	ids := make([]string, 0, len(summaries))
 	for id := range summaries {
-		if forceAll && id != onlyID {
-			continue
-		}
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
@@ -752,50 +902,45 @@ func decideHolderQuarantineEntries(summaries map[string]*holderQuarantineSummary
 				e.reason = reason
 			}
 		}
-		if forceAll {
-			e.reason = forceReason
-			e.deleteDurable = s.durable.present
-			e.deleteCommon = s.common.present
-			if s.durable.present && !s.durable.valid {
-				setReason(s.durable.reason)
-			}
-			if s.common.present && !s.common.valid {
-				setReason(s.common.reason)
-			}
-			if s.legacy.present {
-				e.legacyAgentPath = s.legacyAgentPath
-				if s.legacyAgentUnmovable {
-					e.unmovable = true
-				}
-			}
-			if s.legacyRegBad {
-				e.legacyRegPath = s.legacyRegPath
-				if s.legacyRegUnmovable {
-					e.unmovable = true
-				}
-			}
-			e.sessionSymlinkPath = s.sessionSymlinkPath
-			e.deleteIndex = imported && (s.durable.present || s.common.present)
-			if e.deleteDurable || e.deleteCommon || e.legacyAgentPath != "" || e.legacyRegPath != "" || e.sessionSymlinkPath != "" || e.unmovable {
-				entries = append(entries, e)
-			}
-			continue
-		}
-
-		survivingValid := false
 		durableBad := s.durable.present && !s.durable.valid
 		commonBad := s.common.present && !s.common.valid
 		legacyBad := s.legacy.present && !s.legacy.valid
 		commonValid := s.common.present && s.common.valid
 		legacyValid := s.legacy.present && s.legacy.valid
 
-		retireCommonAndLegacyAmbiguity := func() {
+		retireCommon := func() {
 			e.deleteCommon = true
+			setReason(s.common.reason)
+		}
+		retireLegacy := func() {
 			e.legacyAgentPath = s.legacyAgentPath
+			e.legacyAgentStamp = s.legacyAgentStamp
 			if s.legacyAgentUnmovable {
 				e.unmovable = true
 			}
-			e.reason = "ambiguous_sources"
+			setReason(s.legacy.reason)
+		}
+		// resolveProjections applies common-over-legacy precedence when no
+		// valid durable record determines the effective entry. When both
+		// projections are individually valid but disagree, the common
+		// projection is the determined source: it survives and only the
+		// disagreeing legacy shadow retires, instead of moving both
+		// healthy projections.
+		resolveProjections := func() {
+			switch {
+			case commonValid && legacyValid && s.common.shape != s.legacy.shape:
+				retireLegacy()
+				e.reason = "ambiguous_sources"
+			case commonValid && legacyValid:
+				// Agreeing projections both survive.
+			default:
+				if commonBad {
+					retireCommon()
+				}
+				if legacyBad {
+					retireLegacy()
+				}
+			}
 		}
 
 		switch {
@@ -804,68 +949,23 @@ func decideHolderQuarantineEntries(summaries map[string]*holderQuarantineSummary
 			// entry. Invalid shadowed projections still block every scan,
 			// so only those sources retire; agreeing or not, valid shadows
 			// stay (the merge ignores them when durable wins).
-			survivingValid = true
 			if commonBad {
-				e.deleteCommon = true
-				setReason(s.common.reason)
+				retireCommon()
 			}
 			if legacyBad {
-				e.legacyAgentPath = s.legacyAgentPath
-				if s.legacyAgentUnmovable {
-					e.unmovable = true
-				}
-				setReason(s.legacy.reason)
+				retireLegacy()
 			}
 		case durableBad:
 			e.deleteDurable = true
 			setReason(s.durable.reason)
-			if commonValid && legacyValid && s.common.shape != s.legacy.shape {
-				retireCommonAndLegacyAmbiguity()
-			} else {
-				if commonValid {
-					survivingValid = true
-				}
-				if legacyValid {
-					survivingValid = true
-				}
-				if commonBad {
-					e.deleteCommon = true
-					setReason(s.common.reason)
-				}
-				if legacyBad {
-					e.legacyAgentPath = s.legacyAgentPath
-					if s.legacyAgentUnmovable {
-						e.unmovable = true
-					}
-					setReason(s.legacy.reason)
-				}
-			}
+			resolveProjections()
 		default:
-			if commonValid && legacyValid && s.common.shape != s.legacy.shape {
-				retireCommonAndLegacyAmbiguity()
-			} else {
-				if commonValid {
-					survivingValid = true
-				}
-				if legacyValid {
-					survivingValid = true
-				}
-				if commonBad {
-					e.deleteCommon = true
-					setReason(s.common.reason)
-				}
-				if legacyBad {
-					e.legacyAgentPath = s.legacyAgentPath
-					if s.legacyAgentUnmovable {
-						e.unmovable = true
-					}
-					setReason(s.legacy.reason)
-				}
-			}
+			resolveProjections()
 		}
 
 		if s.legacyRegBad {
 			e.legacyRegPath = s.legacyRegPath
+			e.legacyRegStamp = s.legacyRegStamp
 			if s.legacyRegUnmovable {
 				e.unmovable = true
 			}
@@ -873,10 +973,16 @@ func decideHolderQuarantineEntries(summaries map[string]*holderQuarantineSummary
 		}
 		if s.sessionSymlinkPath != "" {
 			e.sessionSymlinkPath = s.sessionSymlinkPath
+			e.sessionStamp = s.sessionStamp
 			setReason("unsafe_symlink")
 		}
-		if imported && !survivingValid && (e.deleteDurable || e.deleteCommon) {
+		// session_index rows are display rows: retire one only when its own
+		// registration clone is unusable, never merely because a record
+		// source for the same id retired while a healthy source survives
+		// (or while the index row itself is healthy).
+		if s.index.present && !s.index.valid {
 			e.deleteIndex = true
+			setReason(s.index.reason)
 		}
 		if e.reason == "" {
 			e.reason = "malformed"
@@ -898,7 +1004,7 @@ type holderQuarantineCursorPayload struct {
 // Blob payloads are the stored bytes exactly; cursor rows have no blob
 // column, so their preserved payload is the deterministic JSON encoding of
 // the row's holder fields.
-func fetchHolderQuarantineRows(ctx context.Context, db *sql.DB, imported bool, e *holderQuarantineEntry) error {
+func fetchHolderQuarantineRows(ctx context.Context, db *sql.DB, e *holderQuarantineEntry) error {
 	add := func(table string, row wsquarantine.RawRow) {
 		e.rowsByTable[table] = append(e.rowsByTable[table], row)
 	}
@@ -963,7 +1069,7 @@ func fetchHolderQuarantineRows(ctx context.Context, db *sql.DB, imported bool, e
 			return fmt.Errorf("wsmeta: holder quarantine record %s rows are unreadable: %w", e.id, err)
 		}
 	}
-	if e.deleteIndex && imported {
+	if e.deleteIndex {
 		var exists int
 		if err := db.QueryRowContext(driverCtx(ctx), `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_index')`).Scan(&exists); err != nil {
 			return fmt.Errorf("wsmeta: holder quarantine record %s rows are unreadable: %w", e.id, err)
@@ -974,7 +1080,7 @@ func fetchHolderQuarantineRows(ctx context.Context, db *sql.DB, imported bool, e
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("wsmeta: holder quarantine record %s rows are unreadable: %w", e.id, err)
 			}
-			if err == nil && raw != nil {
+			if err == nil {
 				add(holderQuarantineTableIndex, wsquarantine.RawRow{Key: e.id, Payload: append([]byte(nil), raw...)})
 			}
 		} else {
@@ -1041,6 +1147,27 @@ func retireHolderQuarantineEntries(ctx context.Context, dir string, batch *wsqua
 				return fmt.Errorf("wsmeta: holder quarantine record %s: %w", e.id, err)
 			}
 		}
+		// Refuse stale physical moves: every file this entry will move must
+		// still be the exact file captured during collection. A file that
+		// vanished was already moved by an interrupted prior run; a file
+		// whose stamp changed is new evidence a rerun must reclassify.
+		for _, sf := range []struct {
+			path  string
+			stamp holderQuarantineFileStamp
+		}{
+			{e.sessionSymlinkPath, e.sessionStamp},
+			{e.legacyAgentPath, e.legacyAgentStamp},
+			{e.legacyRegPath, e.legacyRegStamp},
+		} {
+			if sf.path == "" {
+				continue
+			}
+			gone, err := verifyHolderQuarantineFileUnchanged(sf.path, sf.stamp)
+			if err != nil {
+				return fmt.Errorf("wsmeta: holder quarantine record %s: %w", e.id, err)
+			}
+			_ = gone // AddFile below tolerates an already-moved file.
+		}
 		for _, path := range []string{e.sessionSymlinkPath, e.legacyAgentPath, e.legacyRegPath} {
 			if path == "" {
 				continue
@@ -1065,12 +1192,193 @@ func retireHolderQuarantineEntries(ctx context.Context, dir string, batch *wsqua
 	return nil
 }
 
+// verifyHolderQuarantineFileUnchanged reports whether path still matches
+// the stamp captured at scan time. gone=true means the file is already
+// absent (an interrupted prior run moved it). Any other mismatch is an
+// error: the file changed after collection and must not be moved stale.
+func verifyHolderQuarantineFileUnchanged(path string, stamp holderQuarantineFileStamp) (bool, error) {
+	if !stamp.captured {
+		return false, nil
+	}
+	info, err := wsstate.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("file changed since quarantine scan: unreadable")
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		target, rerr := os.Readlink(path)
+		if rerr != nil || target != stamp.linkTarget {
+			return false, fmt.Errorf("file changed since quarantine scan")
+		}
+		return false, nil
+	}
+	if info.Size() != stamp.size || info.ModTime().UnixNano() != stamp.mtimeNano || info.Mode() != stamp.mode {
+		return false, fmt.Errorf("file changed since quarantine scan")
+	}
+	if stamp.sha256 != "" {
+		raw, rerr := readRegularFile(path)
+		if rerr != nil {
+			return false, fmt.Errorf("file changed since quarantine scan: unreadable")
+		}
+		sum := sha256.Sum256(raw)
+		if hex.EncodeToString(sum[:]) != stamp.sha256 {
+			return false, fmt.Errorf("file changed since quarantine scan")
+		}
+	}
+	return false, nil
+}
+
+// retireHolderQuarantineTx deletes only the exact preserved rows for one
+// entry. Inside a BEGIN IMMEDIATE transaction it re-reads every affected
+// table (durable, common base, deltas, cursors, session_index) and
+// requires byte identity and count identity with the rows preserved into
+// the batch before collection returned. Any difference — a row replaced
+// with healthy new bytes, an extra delta/cursor/index row, a row that
+// vanished — rolls the whole entry back and deletes nothing: the caller
+// reruns collection so the new evidence is reclassified on its own
+// merits instead of being lost under a stale delete.
 func retireHolderQuarantineTx(ctx context.Context, db *sql.DB, e holderQuarantineEntry) error {
-	tx, err := db.BeginTx(driverCtx(ctx), nil)
+	conn, err := db.Conn(driverCtx(ctx))
 	if err != nil {
 		return fmt.Errorf("wsmeta: holder quarantine record %s retirement failed: %w", e.id, err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(driverCtx(ctx), `BEGIN IMMEDIATE`); err != nil {
+		return fmt.Errorf("wsmeta: holder quarantine record %s retirement failed: %w", e.id, err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), `ROLLBACK`)
+		}
+	}()
+	fail := func(err error) error {
+		return fmt.Errorf("wsmeta: holder quarantine record %s preserved rows changed before retirement: %w", e.id, err)
+	}
+	// Expected preserved payloads by table and key.
+	expected := map[string]map[string][]byte{}
+	for table, rows := range e.rowsByTable {
+		m := make(map[string][]byte, len(rows))
+		for _, r := range rows {
+			m[r.Key] = r.Payload
+		}
+		expected[table] = m
+	}
+	checkTable := func(table string, current map[string][]byte) error {
+		exp := expected[table]
+		if len(current) != len(exp) {
+			return fmt.Errorf("%s count preserved %d current %d", table, len(exp), len(current))
+		}
+		for key, payload := range exp {
+			cur, ok := current[key]
+			if !ok {
+				return fmt.Errorf("%s row %s missing", table, key)
+			}
+			if !bytes.Equal(cur, payload) {
+				return fmt.Errorf("%s row %s changed", table, key)
+			}
+		}
+		return nil
+	}
+	if e.deleteDurable {
+		current := map[string][]byte{}
+		var raw []byte
+		err := conn.QueryRowContext(driverCtx(ctx), `SELECT record_json FROM durable_agent_records WHERE reply_id = ?`, e.id).Scan(&raw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fail(err)
+		}
+		if err == nil {
+			current[e.id] = raw
+		}
+		if err := checkTable(holderQuarantineTableDurable, current); err != nil {
+			return fail(err)
+		}
+	}
+	if e.deleteCommon {
+		current := map[string][]byte{}
+		var raw []byte
+		err := conn.QueryRowContext(driverCtx(ctx), `SELECT snapshot_json FROM agent_records WHERE reply_id = ?`, e.id).Scan(&raw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fail(err)
+		}
+		if err == nil {
+			current[e.id] = raw
+		}
+		if err := checkTable(holderQuarantineTableCommon, current); err != nil {
+			return fail(err)
+		}
+		deltas := map[string][]byte{}
+		drows, err := conn.QueryContext(driverCtx(ctx), `SELECT seq, patch_json FROM agent_record_deltas WHERE reply_id = ? ORDER BY seq`, e.id)
+		if err != nil {
+			return fail(err)
+		}
+		for drows.Next() {
+			var seq int64
+			var patch []byte
+			if err := drows.Scan(&seq, &patch); err != nil {
+				_ = drows.Close()
+				return fail(err)
+			}
+			deltas[e.id+"/"+strconv.FormatInt(seq, 10)] = patch
+		}
+		if err := drows.Err(); err != nil {
+			_ = drows.Close()
+			return fail(err)
+		}
+		if err := drows.Close(); err != nil {
+			return fail(err)
+		}
+		if err := checkTable(holderQuarantineTableDeltas, deltas); err != nil {
+			return fail(err)
+		}
+		cursors := map[string][]byte{}
+		crows, err := conn.QueryContext(driverCtx(ctx), `SELECT holder_id, holder_seq FROM agent_holder_cursors WHERE reply_id = ? ORDER BY holder_id`, e.id)
+		if err != nil {
+			return fail(err)
+		}
+		for crows.Next() {
+			var holder string
+			var seq int64
+			if err := crows.Scan(&holder, &seq); err != nil {
+				_ = crows.Close()
+				return fail(err)
+			}
+			payload, _ := json.Marshal(holderQuarantineCursorPayload{HolderID: holder, HolderSeq: seq})
+			cursors[e.id+"/"+holder] = payload
+		}
+		if err := crows.Err(); err != nil {
+			_ = crows.Close()
+			return fail(err)
+		}
+		if err := crows.Close(); err != nil {
+			return fail(err)
+		}
+		if err := checkTable(holderQuarantineTableCursors, cursors); err != nil {
+			return fail(err)
+		}
+	}
+	if e.deleteIndex {
+		var exists int
+		if err := conn.QueryRowContext(driverCtx(ctx), `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_index')`).Scan(&exists); err != nil {
+			return fail(err)
+		}
+		if exists != 0 {
+			current := map[string][]byte{}
+			var raw []byte
+			err := conn.QueryRowContext(driverCtx(ctx), `SELECT registration_json FROM session_index WHERE reply_id = ?`, e.id).Scan(&raw)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return fail(err)
+			}
+			if err == nil {
+				current[e.id] = raw
+			}
+			if err := checkTable(holderQuarantineTableIndex, current); err != nil {
+				return fail(err)
+			}
+		}
+	}
 	stmts := []string{}
 	if e.deleteCommon {
 		stmts = append(stmts,
@@ -1086,13 +1394,14 @@ func retireHolderQuarantineTx(ctx context.Context, db *sql.DB, e holderQuarantin
 		stmts = append(stmts, `DELETE FROM session_index WHERE reply_id = ?`)
 	}
 	for _, stmt := range stmts {
-		if _, err := tx.ExecContext(driverCtx(ctx), stmt, e.id); err != nil {
+		if _, err := conn.ExecContext(driverCtx(ctx), stmt, e.id); err != nil {
 			return fmt.Errorf("wsmeta: holder quarantine record %s retirement failed: %w", e.id, err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if _, err := conn.ExecContext(driverCtx(ctx), `COMMIT`); err != nil {
 		return fmt.Errorf("wsmeta: holder quarantine record %s retirement failed: %w", e.id, err)
 	}
+	committed = true
 	return nil
 }
 

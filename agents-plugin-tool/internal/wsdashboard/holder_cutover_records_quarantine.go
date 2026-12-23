@@ -7,45 +7,45 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"sort"
 
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsquarantine"
 )
 
 // quarantineCutoverRecords is the post-floor quarantine step for corrupt
-// holder-record evidence that permanently blocks cutover staging
-// (decision (6732)). It must be called ONLY under dashboard.lock, AFTER the
-// trusted minor floor has been verified/committed, zero live survivors have
-// been OS-verified, and the recovery intent is recorded — exactly the
-// preconditions under which the caller has already seen staging fail
-// repeatedly on corrupt-record evidence. The caller restages normally
-// afterwards; the strict no-consent preflight and the normal consented
-// stage APIs are unchanged and perform no quarantine themselves.
+// holder-record evidence that permanently blocks cutover staging. It must
+// be called ONLY under dashboard.lock, AFTER the trusted minor floor has
+// been verified/committed, zero live survivors have been OS-verified, and
+// the recovery intent is recorded — exactly the preconditions under which
+// the caller has already seen staging fail repeatedly on corrupt-record
+// evidence. The caller restages normally afterwards; the strict
+// no-consent preflight and the normal consented stage APIs are unchanged
+// and perform no quarantine themselves.
 //
-// Phase 1 (wsmeta) tolerantly collects authoritative agent-record evidence
-// that dies before any candidate visitor (malformed/future/mismatched/
-// incomplete durable and common rows including delta/cursor overlays,
-// orphan overlays, ambiguous projection sets, and — on the legacy
-// incomplete-import traversal — unusable agent.json/registration.json
-// files), preserves the affected raw rows via batch.AddRawRows, moves
-// legacy files intact via batch.AddFile, and transactionally retires only
-// the bad sources. Healthy records — including a healthy durable record
-// shadowing a bad common row, or a healthy projection behind a bad durable
-// row — are retained.
+// The record pass is single-pass: wsmeta collects durable, common
+// (deltas/cursors assembled), legacy agent.json and session_index evidence
+// in one snapshot traversal, applying holderCutoverStrictRecordValidator
+// per source alongside the store shape rules. A source that only the
+// dashboard classification can judge (invalid record timestamps, strict
+// record shape) therefore retires alone in that same pass — healthy
+// shadow sources for the same reply-id and healthy session_index display
+// rows survive, and there is no per-reply-id force-retire rescan.
 //
-// Phase 2 re-runs the ordinary candidate classification read-only. A
-// candidate the classification proves corrupt because its agent record is
-// unusable (future schema, mismatched reply-id, invalid timestamps) is
-// retired through wsmeta.QuarantineHolderRecordByID; a candidate corrupt
-// only in its registration evidence has its on-disk registration file
-// moved intact into the batch through the existing verified point path
-// (complete import reads the disk file fresh, never an index census).
+// Registration files are the remaining evidence the store pass does not
+// census on the complete-import path. A streaming candidate visit (one
+// candidate in memory at a time; only corrupt registration ids are
+// retained) reclassifies what survives the record pass and moves bad
+// on-disk registration files intact through the verified point path
+// (complete import reads the disk file fresh, never an index census). A
+// candidate still record-corrupt after the record pass is left untouched
+// and fails closed: its evidence appeared or changed after collection
+// and must be reclassified by a rerun, never wholesale deleted by id.
 // Recoverable dead-binding candidates are left for the normal consented
 // stage/repair path. Store-level or transient snapshot failures abort
-// before any retirement in phase 1 and fail closed here without touching
-// registration files. Rerunning after an interruption is safe: retired
-// entries are gone and moved files are absent, so the run converges.
+// before any retirement in the record pass and fail closed here without
+// touching registration files. Rerunning after an interruption is safe:
+// retired entries are gone and moved files are absent, so the run
+// converges.
 func quarantineCutoverRecords(ctx context.Context, dir string, batch *wsquarantine.Batch) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -60,17 +60,38 @@ func quarantineCutoverRecords(ctx context.Context, dir string, batch *wsquaranti
 		return fmt.Errorf("holder cutover record quarantine: nil quarantine batch")
 	}
 
-	if err := wsmeta.QuarantineHolderCutoverRecords(ctx, dir, batch); err != nil {
+	if err := wsmeta.QuarantineHolderCutoverRecordsWithValidator(ctx, dir, batch, holderCutoverStrictRecordValidator); err != nil {
 		return fmt.Errorf("holder cutover record quarantine: %w", err)
 	}
 
-	var candidates []wsmeta.HolderCutoverCandidate
+	// Streaming registration pass: classify each surviving candidate as it
+	// is emitted and retain only the ids whose registration file must
+	// move. Record bytes are released with each visitor call, so memory
+	// stays bounded by the corrupt-candidate count, not the store size.
+	var regMoves []string
 	err := wsmeta.VisitHolderCutoverCandidates(ctx, dir, func(cand wsmeta.HolderCutoverCandidate) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		candidates = append(candidates, cand)
-		return nil
+		_, _, classifyErr := classifyHolderCutoverCandidate(dir, cand)
+		if classifyErr == nil {
+			return nil
+		}
+		if !errors.Is(classifyErr, errHolderCutoverCorrupt) {
+			return classifyErr
+		}
+		if holderCutoverCandidateRecordCorrupt(cand) {
+			// The single-pass record quarantine already retired every
+			// record source this classification can prove corrupt.
+			// Evidence that is still record-corrupt here changed after
+			// that pass; fail closed for a rerun to reclassify it.
+			return classifyErr
+		}
+		if holderCutoverCandidateRegistrationCorrupt(dir, cand) {
+			regMoves = append(regMoves, cand.ReplyID)
+			return nil
+		}
+		return classifyErr
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -78,59 +99,47 @@ func quarantineCutoverRecords(ctx context.Context, dir string, batch *wsquaranti
 		}
 		return fmt.Errorf("holder cutover record quarantine: %w", err)
 	}
-	sort.Slice(candidates, func(i, j int) bool { return candidates[i].ReplyID < candidates[j].ReplyID })
-
-	for _, cand := range candidates {
+	for _, id := range regMoves {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		_, _, classifyErr := classifyHolderCutoverCandidate(dir, cand)
-		if classifyErr == nil {
-			continue // settled or recoverable: normal stage/repair owns it
-		}
-		if !errors.Is(classifyErr, errHolderCutoverCorrupt) {
-			return classifyErr
-		}
-		recordBad := holderCutoverCandidateRecordCorrupt(cand)
-		regBad := holderCutoverCandidateRegistrationCorrupt(dir, cand)
-		if recordBad {
-			if err := wsmeta.QuarantineHolderRecordByID(ctx, dir, batch, cand.ReplyID); err != nil {
-				return fmt.Errorf("holder cutover record quarantine: %w", err)
-			}
-		}
-		if regBad {
-			if err := moveHolderCutoverRegistrationToQuarantine(dir, cand.ReplyID, batch); err != nil {
-				return err
-			}
-		}
-		if !recordBad && !regBad {
-			// Corrupt by classification but neither record nor registration
-			// evidence isolates as movable (for example file evidence that
-			// changed under the fresh point read): fail closed.
-			return classifyErr
+		if err := moveHolderCutoverRegistrationToQuarantine(dir, id, batch); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// holderCutoverCandidateRecordCorrupt mirrors the record checks in
-// classifyHolderCutoverCandidate (schema range, reply-id identity, record
-// timestamps) so phase 2 can isolate record-caused corruption.
+// holderCutoverStrictRecordValidator is the dashboard's strict per-source
+// record check, folded into the wsmeta quarantine pass: the record must
+// decode into the cutover record shape, carry a readable schema version
+// and matching reply-id, and carry valid closed_at/handed_off_at
+// timestamps. It returns "" for an acceptable record or a stable reason
+// code otherwise.
+func holderCutoverStrictRecordValidator(id string, raw []byte) string {
+	var rec holderCutoverRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return "malformed"
+	}
+	if rec.SchemaVersion < 0 || rec.SchemaVersion > wsmeta.SchemaVersion {
+		return "future_schema"
+	}
+	if rec.ReplyID != id {
+		return "mismatched_reply_id"
+	}
+	if !validHolderCutoverTimestamp(rec.ClosedAt) || !validHolderCutoverTimestamp(rec.HandedOffAt) {
+		return "invalid_record_timestamp"
+	}
+	return ""
+}
+
+// holderCutoverCandidateRecordCorrupt reports whether the candidate's
+// effective record fails the strict validator above.
 func holderCutoverCandidateRecordCorrupt(cand wsmeta.HolderCutoverCandidate) bool {
 	if !cand.HasRecord {
 		return false
 	}
-	var rec holderCutoverRecord
-	if err := json.Unmarshal(cand.Record, &rec); err != nil {
-		return true
-	}
-	if rec.SchemaVersion < 0 || rec.SchemaVersion > wsmeta.SchemaVersion {
-		return true
-	}
-	if rec.ReplyID != cand.ReplyID {
-		return true
-	}
-	return !validHolderCutoverTimestamp(rec.ClosedAt) || !validHolderCutoverTimestamp(rec.HandedOffAt)
+	return holderCutoverStrictRecordValidator(cand.ReplyID, cand.Record) != ""
 }
 
 // holderCutoverCandidateRegistrationCorrupt mirrors the registration checks
@@ -163,7 +172,10 @@ func holderCutoverCandidateRegistrationCorrupt(dir string, cand wsmeta.HolderCut
 // verified point path (non-symlink sessions/ and session directories pinned
 // by identity before the move and reverified after); a final-component
 // symlink moves as a link and its target is never followed. An absent file
-// is already-quarantined evidence from an interrupted prior run.
+// is already-quarantined evidence from an interrupted prior run. The file
+// is re-read fresh immediately before the move: one that is now absent or
+// healthy — replaced after classification — is left in place for a rerun
+// to reclassify instead of being moved stale.
 func moveHolderCutoverRegistrationToQuarantine(dir, id string, batch *wsquarantine.Batch) error {
 	if !ValidReplyID(id) {
 		return fmt.Errorf("%w: registration has an invalid reply-id", errHolderCutoverCorrupt)
@@ -185,6 +197,25 @@ func moveHolderCutoverRegistrationToQuarantine(dir, id string, batch *wsquaranti
 	}
 	if info.IsDir() || (info.Mode()&os.ModeSymlink == 0 && !info.Mode().IsRegular()) {
 		return fmt.Errorf("%w: registration %s is unreadable: unsupported file type", errHolderCutoverCorrupt, id)
+	}
+	// Fresh recheck immediately before the move (skipped for a symlink
+	// final component, which the fresh point read refuses as unsafe even
+	// though the link itself is movable evidence): a file the fresh read
+	// now proves absent or healthy was replaced after classification.
+	if info.Mode()&os.ModeSymlink == 0 {
+		_, hasReg, ferr := freshHolderCutoverRegistration(dir, id)
+		if ferr == nil && !hasReg {
+			return nil
+		}
+		if ferr == nil && hasReg {
+			// Fresh read succeeds: the corrupt evidence classification
+			// saw (malformed/mismatched/future) is gone from the
+			// current bytes, so there is nothing to move.
+			return nil
+		}
+		// ferr != nil: still corrupt or unsafe per the fresh read; fall
+		// through to the verified move below, which re-stats ancestors
+		// and refuses unsafe paths.
 	}
 	if _, err := batch.AddFile(path, map[string]string{"reply_id": id, "reason": "registration_corrupt"}); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
