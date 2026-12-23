@@ -289,8 +289,10 @@ void main() {
   vec2 lanes = vec2(1.7 * ray.x / dip + 0.03 * t, 74.0 * dip + 0.07 * t);
   float streak = mVnoise(lanes) * 0.6 + mVnoise(lanes * vec2(2.7, 1.7) + vec2(0.35 * lanes.y, 7.3)) * 0.4 - 0.5;
   vec2 grad = swell.yz * 0.0060 + chop.yz * 0.0046;
-  grad.y += streak * mix(0.0075, 0.0040, chopFit);
+  grad.y += streak * mix(0.0058, 0.0040, chopFit);
   grad *= breeze;
+  // Wavelets below a pixel spread the reflection instead of displacing it.
+  soft += 0.0011 + 0.0021 * breeze * (1.0 - 0.6 * chopFit);
   if (rainInt > 0.01) {
     float rings = 1.0 - smoothstep(0.08, 0.30, pixel);
     if (rings > 0.0) grad += rainRipple(p.xz * 2.7, t) * (0.075 * rainInt * rings);

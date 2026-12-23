@@ -75,7 +75,7 @@ vec3 waterBody(float depth) {
   float murk = clamp(uAtmosphereExt.y * 0.62 + uWeatherEnv.y * 0.20, 0.0, 0.75);
   vec3 shallow = mix(vec3(0.015, 0.150, 0.172), vec3(0.055, 0.126, 0.148), murk);
   vec3 deep = mix(vec3(0.004, 0.046, 0.078), vec3(0.016, 0.042, 0.062), murk);
-  return mix(deep, shallow, exp(-0.30 * depth));
+  return mix(deep, shallow, exp(-0.23 * depth));
 }
 // Natural realistic alpine meadow palette (olive, emerald hollows, sunlit yellow-green, muted sage, ochre dry patches).
 vec3 meadowPatchColor(vec2 xz) {
@@ -141,14 +141,32 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNor;
 layout(location = 2) in float aAO;
 uniform mat4 uViewProj;
+uniform vec3 uCamPos;
 out vec3 vWorld;
 out vec3 vNormal;
 out float vAO;
+
+// Height at which the eye sees a point under water. Refraction lifts the bed
+// towards the surface, the more so at a grazing angle. Without it the shelf
+// falls away below the line of sight and ends in a hard edge of deep water.
+float apparentHeight(vec3 p) {
+  float r = distance(p.xz, uCamPos.xz), x = r;
+  for (int i = 0; i < 3; ++i) {
+    float s = 0.75 * x / sqrt(x * x + uCamPos.y * uCamPos.y);
+    x = max(r + p.y * s / sqrt(1.0 - s * s), 0.05 * r);
+  }
+  float lifted = max((x - r) * uCamPos.y / x, p.y);
+  // Stones in the first half metre keep most of their height. Far from the
+  // beach the mesh is too coarse for the waterline to stay put.
+  return mix(lifted, p.y, max(exp(0.9 * p.y), smoothstep(110.0, 170.0, r)));
+}
+
 void main() {
   vWorld = aPos;
   vNormal = aNor;
   vAO = aAO;
-  gl_Position = uViewProj * vec4(aPos, 1.0);
+  float y = aPos.y < 0.0 ? apparentHeight(aPos) : aPos.y;
+  gl_Position = uViewProj * vec4(aPos.x, y, aPos.z, 1.0);
 }`;
 
 export const TERRAIN_FS = `#version 300 es
@@ -265,7 +283,7 @@ void main() {
   if (depth > 7.5) {
     // Nothing of the bed survives this much water.
     col = waterBody(depth) * body;
-  } else if (dist < 66.0 || vAO > 1.5) {
+  } else if ((dist < 66.0 && depth < 5.0) || vAO > 1.5) {
     // Pebble beach, its submerged shelf and the loose cobbles on both.
     float t = uWindVec.w;
     vec2 q = p.xz;
@@ -411,7 +429,7 @@ void main() {
     // Snell bends the view down, so the shelf stays clear far from the beach.
     float down = sqrt(1.0 - 0.565 * (1.0 - ray.y * ray.y));
     vec3 clear = exp(-depth * (0.6 + 1.0 / down) * vec3(0.50, 0.125, 0.100));
-    clear *= 1.0 - smoothstep(4.5, 7.5, depth);
+    clear *= 1.0 - smoothstep(0.6, 7.5, depth);
     col = col * clear + waterBody(depth) * body * (1.0 - clear);
   }
   col *= mix(vec3(1.0), vec3(0.55, 0.75, 1.06), night);

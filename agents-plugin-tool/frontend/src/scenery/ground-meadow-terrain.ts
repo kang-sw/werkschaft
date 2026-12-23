@@ -144,10 +144,14 @@ export function createAlpineHeightfield() {
     const r = length2(x, z);
     const d = shoreDistance(x, z);
     if (d < 0) {
-      // A long clear shelf by the beach and a steeper bank elsewhere.
-      const w = -d, near = 1 - smoothstep(60, 180, r);
+      // A long clear shelf by the beach and a steeper bank elsewhere. Bars and
+      // hollows break its outer edge, which would otherwise run as a straight
+      // band of colour parallel to the beach.
+      const near = 1 - smoothstep(70, 420, r);
+      let w = -d;
+      if (near > 0 && w > 6) w *= 1 + 0.75 * near * smoothstep(6, 34, w) * fbm2D(nz2, x * 0.031 + 9.1, z * 0.031 - 4.3, 3);
       const shelf = lerp(0.22, 0.092, near);
-      return -(shelf * w + 0.0009 * w * w * near) / (1 + w * lerp(0.0062, 0.0024, near));
+      return -(shelf * w + 0.0004 * w * w * near) / (1 + w * lerp(0.0062, 0.0024, near));
     }
     const beach = 1 - smoothstep(16, 52, r);
     const roll = fbm2D(nz2, x * 0.011 + 1.4, z * 0.011 - 0.8, 3);
@@ -327,6 +331,17 @@ export function sealMirror({ data, range, skyline }: MeadowMirror) {
     }
     const level = Math.round(65535 * clamp(skyline[c]! / MIRROR_SLOPE, 0, 1));
     data.set([level >> 8, level & 255, 0, 255], 4 * (MIRROR_ROWS * MIRROR_WIDTH + c));
+  }
+  // A tent filter under the bilinear one hides the texel grid on large screens.
+  // The skyline row stays exact.
+  const line = 4 * MIRROR_WIDTH, end = line * MIRROR_ROWS;
+  for (const stride of [4, line]) {
+    const from = data.slice(0, end);
+    for (let k = 0; k < end; k++) {
+      const before = (stride === line ? k : k % line) < stride ? k : k - stride;
+      const after = (stride === line ? k + line >= end : k % line >= line - 4) ? k : k + stride;
+      data[k] = (from[before]! + 2 * from[k]! + from[after]! + 2) >> 2;
+    }
   }
 }
 
