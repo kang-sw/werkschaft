@@ -470,6 +470,9 @@
         }
       }
     },
+    "261223-bug-pre-router-ephemeral-cold-start-and-attachment-contract": {
+      "registered_at": "2026-12-23T05:39:24Z"
+    },
     "261223-bug-v056-cutover-deadend-trap-elimination": {
       "registered_at": "2026-12-23T02:39:09Z",
       "lease": {
