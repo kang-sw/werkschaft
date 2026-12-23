@@ -685,7 +685,7 @@ test("place() lands an entry at a saved viewport offset and reads from there", (
 });
 
 test("the resize observer watches the boxes inside the display:contents regions and follows swaps", () => {
-  assert.match(fs.readFileSync(path.join(assetsDir, "dashboard.css"), "utf8"), /\.r-entries, \.r-convlive \{ display: contents; \}/,
+  assert.match(['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css'].map(f => fs.readFileSync(path.join(assetsDir, f), 'utf8')).join(''), /\.r-entries, \.r-convlive \{ display: contents; \}/,
     "the regions have no box of their own: observing only them would never fire");
   const h = createHarness();
   const seen = h.L.observed;

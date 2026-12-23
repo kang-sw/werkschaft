@@ -784,7 +784,8 @@ test('hydration keeps walking backward when tool_result precedes tool_call acros
 });
 
 test('activity row polish CSS contracts: duration clipping, empty tok hiding, and trace palette tokens', () => {
-  const dashCSS = fs.readFileSync(__dirname + '/assets/dashboard.css', 'utf8');
+  const dashCSS = ['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css']
+    .map(name => fs.readFileSync(__dirname + '/assets/' + name, 'utf8')).join('');
   const convCSS = fs.readFileSync(__dirname + '/assets/dashboard-conv-trace.css', 'utf8');
   const auditCSS = fs.readFileSync(__dirname + '/assets/dashboard-audit.css', 'utf8');
 

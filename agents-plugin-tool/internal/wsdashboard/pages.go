@@ -26,7 +26,7 @@ import (
 // (wswhiteboard.RenderRegions); the rest render from the view model
 // (pageview.go).
 
-//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-permission.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail-layout.js assets/rail-attention.js assets/rail.js assets/rail-sources.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-weather.js assets/cards.js assets/cards-*.js assets/preview.js assets/preview-*.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview-cards.js assets/overview-refresh.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
+//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-permission.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/ext-chat-drawer-mail.css assets/ext-chat-drawer-threads.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail-layout.js assets/rail-attention.js assets/rail.js assets/rail-sources.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-weather.js assets/cards.js assets/cards-*.js assets/preview.js assets/preview-*.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview-cards.js assets/overview-refresh.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
 
 var dashboardFS embed.FS
 
@@ -310,6 +310,8 @@ var companionStyleFiles = []string{
 
 var dashboardStyleFiles = []string{
 	"dashboard.css",
+	"dashboard-status.css",
+	"dashboard-user-alert.css",
 	"dashboard-motion.css",
 	"dashboard-conversation.css",
 	"dashboard-composer.css",
@@ -370,6 +372,8 @@ var dashboardStyleFiles = []string{
 	"dashboard-topbar-git-diff.css",
 	"dashboard-alert-history.css",
 	"dashboard-holders.css",
+	"dashboard-locks-timeline.css",
+	"dashboard-locks-detail.css",
 	"dashboard-locks.css",
 	"dashboard-ephemeral.css",
 	"dashboard-audit.css",
@@ -391,6 +395,12 @@ var dashboardStyleFiles = []string{
 	"dashboard-home-rail.css",
 	"dashboard-command-modal.css",
 	"dashboard-model-picker.css",
+}
+
+var extChatDrawerStyleFiles = []string{
+	"ext-chat-drawer.css",
+	"ext-chat-drawer-mail.css",
+	"ext-chat-drawer-threads.css",
 }
 
 var trackerStyleFiles = []string{

@@ -25,7 +25,7 @@ function shipped(dir, file, name) {
 
 function fixtureHtml(count) {
   const css = ['page.css', 'page-items.css', 'page-panels.css', 'page-stream.css', 'page-sticky.css']
-    .map(f => read(WSW, f)).concat(['dashboard.css', 'dashboard-layout.css', 'dashboard-board.css'].map(f => read(WSD, f))).join('\n');
+    .map(f => read(WSW, f)).concat(['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css', 'dashboard-layout.css', 'dashboard-board.css'].map(f => read(WSD, f))).join('\n');
   const topics = Array.from({ length: count }, (_, i) => `<section class="topic" id="topic-${i}" data-topic="topic-${i}" data-th="r${i}">
       <div class="tophead"><div class="tbar"><span class="tname">Topic ${i}</span></div></div>
       <div class="tbody" style="height:420px">Body ${i}</div></section>`).join('\n');

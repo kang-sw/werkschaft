@@ -773,7 +773,7 @@ async function openChromium(t, { colorScheme = 'dark', lang = 'en', reducedMotio
   page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
   const table = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../wsi18n/tables/' + lang + '.json'), 'utf8'));
   const WB = fs.readFileSync(path.resolve(__dirname, '../../wswhiteboard/assets/page.css'), 'utf8');
-  const sheet = [WB, css('dashboard.css'), css('dashboard-conversation.css'), css('dashboard-composer.css'), css('dashboard-composer-input.css'), css('dashboard-conv-trace.css'), css('dashboard-conv-turns.css'), css('dashboard-drawer.css'), css('dashboard-git.css'), css('dashboard-composer-ucmd.css'), css('dashboard-composer-ucmd-editor.css')].join('\n');
+  const sheet = [WB, css('dashboard.css'), css('dashboard-status.css'), css('dashboard-user-alert.css'), css('dashboard-conversation.css'), css('dashboard-composer.css'), css('dashboard-composer-input.css'), css('dashboard-conv-trace.css'), css('dashboard-conv-turns.css'), css('dashboard-drawer.css'), css('dashboard-git.css'), css('dashboard-composer-ucmd.css'), css('dashboard-composer-ucmd-editor.css')].join('\n');
   const html = '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><style>' + sheet + '</style></head>' +
     '<body style="margin:0;padding:560px 24px 24px;width:780px;background:var(--wb-bg)">' +
     '<div id="composer" class="composer" data-cexec="1"><div class="cbadges"><span class="sbwrap"><button type="button" class="sbadge" id="sbadge" hidden></button></span></div>' +

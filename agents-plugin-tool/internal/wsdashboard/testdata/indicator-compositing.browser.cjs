@@ -20,9 +20,15 @@ const root = path.join(__dirname, '..');
 const cssCache = new Map();
 const WB = '../wswhiteboard/assets/';
 const D = 'assets/';
+const DASHBOARD_CORE = ['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css'];
 const read = name => {
   if (!cssCache.has(name)) {
-    cssCache.set(name, name === WB + 'ws-view.css' ? readAssetSource('wswhiteboard', 'ws-view.css') : fs.readFileSync(path.join(root, name), 'utf8'));
+    const content = name === WB + 'ws-view.css'
+      ? readAssetSource('wswhiteboard', 'ws-view.css')
+      : name === D + 'dashboard.css'
+        ? DASHBOARD_CORE.map(part => fs.readFileSync(path.join(root, D + part), 'utf8')).join('')
+        : fs.readFileSync(path.join(root, name), 'utf8');
+    cssCache.set(name, content);
   }
   return cssCache.get(name);
 };

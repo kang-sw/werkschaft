@@ -20,9 +20,24 @@ const VIRTUAL_PARTS = [
   'dashboard-board-virtual.js',
   'dashboard-board-virtual-reconcile.js',
 ];
+const DASHBOARD_CORE_PARTS = [
+  'dashboard.css',
+  'dashboard-status.css',
+  'dashboard-user-alert.css',
+];
 const read = (dir, name) => {
   // Optional baseline overlay is test-only; ordinary suites always use WSD.
   const overlayDir = dir === WSD && process.env.WS_BOARD_NAV_ASSETS;
+  if (dir === WSD && name === 'dashboard.css') {
+    if (overlayDir) {
+      if (DASHBOARD_CORE_PARTS.every(p => fs.existsSync(path.join(overlayDir, p)))) {
+        return DASHBOARD_CORE_PARTS.map(p => fs.readFileSync(path.join(overlayDir, p), 'utf8')).join('');
+      }
+      const single = path.join(overlayDir, name);
+      if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');
+    }
+    return DASHBOARD_CORE_PARTS.map(p => fs.readFileSync(path.join(WSD, p), 'utf8')).join('');
+  }
   if (dir === WSD && name === 'dashboard-board-virtual.js') {
     if (overlayDir) {
       if (VIRTUAL_PARTS.every(p => fs.existsSync(path.join(overlayDir, p)))) {

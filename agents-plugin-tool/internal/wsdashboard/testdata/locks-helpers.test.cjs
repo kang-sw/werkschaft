@@ -1024,7 +1024,7 @@ test('bar parts: lead first, subagent count, branch and root as optional context
   assert.deepEqual(parts({ cwd: 'D:/r/.ws-worktrees/devenv/wt-a', session_path: { root_dir: 'devenv', branch: 'b' } }), { lead: 'wt-a', subN: 0, branch: 'b', root: 'devenv' });
   assert.deepEqual(parts({ session_address: 'workspace/topic' }), { lead: 'workspace/topic', subN: 0, branch: '', root: '' });
   // The tiers live in CSS: container queries on the bar, branch before root.
-  const css = fs.readFileSync(path.join(assets, 'dashboard-locks.css'), 'utf8');
+  const css = readAssetSource('wsdashboard', 'dashboard-locks.css');
   assert.match(css, /\.lk-bar \{ container-type: inline-size; \}/);
   assert.match(css, /@container \(min-width: 115px\) \{ \.lk-bp-ctx\.is-branch/);
   assert.match(css, /@container \(min-width: 210px\) \{ \.lk-bp-ctx\.is-root/);
@@ -1194,7 +1194,7 @@ test('slot telemetry: compact middot values, existing byte-rate units, EXT and d
   assert.equal(el.querySelector('.lk-sm-p').textContent, '6p');
   assert.doesNotMatch(values(), /CPU|IO/);
   assert.match(el.title, /CPU · Memory · Disk IO/);
-  const css = fs.readFileSync(path.join(assets, 'dashboard-locks.css'), 'utf8');
+  const css = readAssetSource('wsdashboard', 'dashboard-locks.css');
   assert.match(css, /\.lk-sm-mem::before,\s*\.lk-sm-io::before\s*\{\s*content: "·"/);
   assert.match(css, /\.lk-slot-top, \.lk-slot-m\s*\{[^}]*white-space: nowrap/);
   sm.cpu_pct = 100; sm.mem_bytes = 12.4 * 1073741824; sm.io_read_bps = 128 * 1048576;
