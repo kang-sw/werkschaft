@@ -10,6 +10,8 @@ import (
 	"encoding/binary"
 	"reflect"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func buildKernProcArgs2(argc uint32, execPath string, padding int, argv ...string) []byte {
@@ -178,5 +180,103 @@ func TestCutoverDarwinAmbiguousCommAndFailurePaths(t *testing.T) {
 	}
 	if kind, isRoot := osRootKind(s, nil); !isRoot || kind != rootImage {
 		t.Fatalf("canonical verified row root = %v kind %v, want rootImage", isRoot, kind)
+	}
+}
+
+// TestCutoverDarwinAmbiguousKinfoCommPaths builds a synthetic
+// unix.KinfoProc whose P_comm is the real [17]byte layout (16 chars
+// + NUL) and drives darwinProcInfo through both failure exits: a
+// procargs error and a successful parse with an empty executable
+// path. The exactly-16 NUL-terminated comm must stay unverified
+// and non-authorizing on both paths; a shorter exact comm must
+// not be flagged. The fixture is hand-built; no sysctl is issued.
+func TestCutoverDarwinAmbiguousKinfoCommPaths(t *testing.T) {
+	makeKP := func(pid int32, comm string) unix.KinfoProc {
+		var kp unix.KinfoProc
+		copy(kp.Proc.P_comm[:], comm)
+		kp.Proc.P_pid = pid
+		kp.Eproc.Ppid = 1
+		kp.Eproc.Ucred.Uid = 501
+		kp.Proc.P_starttime.Sec = 1700000000
+		kp.Proc.P_starttime.Usec = 123456
+		return kp
+	}
+
+	// Exactly 16 chars + NUL at [16]: ambiguous despite the NUL.
+	kp := makeKP(820, "ws-mcp-dashboard")
+	if kp.Proc.P_comm[16] != 0 {
+		t.Fatal("fixture P_comm[16] is not the NUL terminator")
+	}
+	p := darwinProcInfo(&kp)
+	if p.Image != "ws-mcp-dashboard" || p.PID != 820 || p.PPID != 1 || p.UID != "uid:501" {
+		t.Fatalf("darwinProcInfo = %+v, want the synthetic 16-char comm row", p)
+	}
+	if !p.ImageTruncatedUnverified {
+		t.Fatal("exactly-16 NUL-terminated comm was not flagged unverified")
+	}
+	if canonicalFamilyImage(p) {
+		t.Fatal("exactly-16 comm matched the canonical family before verification")
+	}
+	if _, isRoot := osRootKind(p, nil); isRoot {
+		t.Fatal("exactly-16 comm became a root from darwinProcInfo alone")
+	}
+	// darwinCommImage agrees on the raw [17]byte field.
+	if name, trunc := darwinCommImage(kp.Proc.P_comm[:]); name != "ws-mcp-dashboard" || !trunc {
+		t.Fatalf("darwinCommImage([17]byte) = %q trunc=%v, want ws-mcp-dashboard true", name, trunc)
+	}
+
+	// Error path: procargs failure keeps the row unverified.
+	failed := p
+	applyDarwinProcArgsFailure(&failed)
+	if !failed.ImageTruncatedUnverified || failed.ImagePath != "" {
+		t.Fatalf("error path: unverified=%v path=%q, want true empty", failed.ImageTruncatedUnverified, failed.ImagePath)
+	}
+	if _, isRoot := osRootKind(failed, nil); isRoot {
+		t.Fatal("error path authorized an unverified 16-char comm")
+	}
+
+	// Empty-execPath path: a successful parse with no kernel
+	// executable path must not clear (or bypass) the ambiguity,
+	// even when argv[0] claims the canonical path.
+	empty := p
+	applyDarwinProcArgs(&empty, "", []string{"/opt/bin/ws-mcp-dashboard"})
+	if !empty.ImageTruncatedUnverified || empty.ImagePath != "" || empty.Image != "ws-mcp-dashboard" {
+		t.Fatalf("empty execPath: image=%q path=%q unverified=%v, want unchanged unverified comm", empty.Image, empty.ImagePath, empty.ImageTruncatedUnverified)
+	}
+	if _, isRoot := osRootKind(empty, nil); isRoot {
+		t.Fatal("empty execPath authorized an unverified 16-char comm")
+	}
+	// The bypass in isolation: a row whose flag was never set still
+	// becomes unverified on the empty-execPath path at >=16 chars.
+	bare := ProcInfo{PID: 821, Image: "ws-mcp-dashboard"}
+	applyDarwinProcArgs(&bare, "", []string{"/opt/bin/ws-mcp-dashboard"})
+	if !bare.ImageTruncatedUnverified {
+		t.Fatal("empty execPath on an unflagged 16-char image did not mark it unverified")
+	}
+
+	// Shorter exact comms are not flagged and keep their identity.
+	for _, comm := range []string{"ws-mcp", "python3"} {
+		kpShort := makeKP(822, comm)
+		got := darwinProcInfo(&kpShort)
+		if got.Image != comm || got.ImageTruncatedUnverified {
+			t.Fatalf("short comm %q: image=%q unverified=%v, want exact unflagged", comm, got.Image, got.ImageTruncatedUnverified)
+		}
+	}
+	kpShort := makeKP(822, "ws-mcp")
+	if got := darwinProcInfo(&kpShort); !canonicalFamilyImage(got) {
+		t.Fatal("exact short ws-mcp comm lost its canonical identity")
+	}
+
+	// A verified kernel exec path is the only exit from unverified:
+	// canonical clears and roots, lookalike clears but is excluded.
+	verified := p
+	applyDarwinProcArgs(&verified, "/opt/bin/ws-mcp-dashboard", []string{"/opt/bin/ws-mcp-dashboard"})
+	if verified.ImageTruncatedUnverified || !canonicalFamilyImage(verified) {
+		t.Fatalf("verified canonical: unverified=%v canonical=%v, want false true", verified.ImageTruncatedUnverified, canonicalFamilyImage(verified))
+	}
+	lookalike := p
+	applyDarwinProcArgs(&lookalike, "/opt/bin/ws-mcp-dashboard-extra", []string{"/opt/bin/ws-mcp-dashboard-extra"})
+	if lookalike.ImageTruncatedUnverified || canonicalFamilyImage(lookalike) {
+		t.Fatalf("verified lookalike: unverified=%v canonical=%v, want false false", lookalike.ImageTruncatedUnverified, canonicalFamilyImage(lookalike))
 	}
 }

@@ -76,11 +76,12 @@ func (darwinCutoverBackend) Inspect(ctx context.Context, pid int) (ProcInfo, boo
 	return p, true, nil
 }
 
-// darwinProcInfo converts one kinfo_proc. P_comm is truncated at 16
-// bytes, which is exactly "ws-mcp-dashboard"; staged builds truncate
-// to the same base and still match. A comm filling all 16 bytes
-// could equally be the truncation of a longer lookalike name (for
-// example ws-mcp-dashboard-extra), so it is flagged
+// darwinProcInfo converts one kinfo_proc. P_comm is a [17]byte field
+// holding at most 16 chars plus a NUL, which is exactly
+// "ws-mcp-dashboard"; staged builds truncate to the same base and
+// still match. A decoded 16-char comm could equally be the
+// truncation of a longer lookalike name (for example
+// ws-mcp-dashboard-extra), so it is flagged
 // ImageTruncatedUnverified until a verified executable path
 // replaces it. PPID is e_ppid (current parent), so a reparented
 // process reports its new parent here.
@@ -102,15 +103,18 @@ func darwinProcInfo(kp *unix.KinfoProc) ProcInfo {
 }
 
 // darwinCommImage decodes a fixed-size P_comm field. The second
-// result reports whether the field held no NUL terminator, meaning
-// the name filled the buffer and may be a truncation of a longer
-// actual name; such an image is unverified until a trustworthy
-// executable path replaces it.
+// result reports whether the decoded name may be a truncation of a
+// longer actual name: P_comm is [17]byte (16 chars + NUL), so any
+// decoded name of at least 16 chars — including the exactly-16
+// NUL-terminated form — filled the comm capacity and is ambiguous,
+// while a shorter name is exact. Such an image is unverified until
+// a trustworthy executable path replaces it.
 func darwinCommImage(comm []byte) (string, bool) {
 	if idx := bytes.IndexByte(comm, 0); idx >= 0 {
-		return string(comm[:idx]), false
+		name := string(comm[:idx])
+		return name, len(name) >= 16
 	}
-	return string(comm), true
+	return string(comm), len(comm) >= 16
 }
 
 // fillDarwinArgv reads KERN_PROCARGS2 for one process. On success it
@@ -158,6 +162,9 @@ func applyDarwinProcArgs(p *ProcInfo, execPath string, argv []string) {
 	p.Cmdline = argv
 	p.CmdlineKnown = true
 	if execPath == "" {
+		if len(p.Image) >= 16 {
+			p.ImageTruncatedUnverified = true
+		}
 		return
 	}
 	p.ImagePath = execPath
