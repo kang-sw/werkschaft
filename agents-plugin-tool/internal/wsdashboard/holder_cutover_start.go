@@ -255,12 +255,16 @@ func holderCutoverLockedRecheckError(err error) error {
 
 // holderCutoverOptInError guides a refused opt-in (--cutover-stop-holders)
 // attempt. Its message deliberately makes no unchanged-data claim: an opt-in
-// attempt may have stopped holders before the refusal. Any failure class
+// attempt may have stopped holders before the refusal. It also makes no
+// Ack-proof-only claim: the consented ladder may retire holders through
+// the targeted stop, validated dead-owner proof, or the OS force-stop
+// census, so the guidance must not send the user back to restart an
+// original owner the ladder may already have retired. Any failure class
 // (including still-active holders found after the stop attempt) is converted
 // to ErrCutoverRecordsUnresolved so it never re-opens the confirmation modal.
 func holderCutoverOptInError(err error) error {
 	classified := asCutoverRecordsUnresolved(classifyCutoverError(err))
-	return fmt.Errorf("dashboard: holder cutover recheck under %s failed before minor floor advancement after --cutover-stop-holders was requested; no holder was retired or acknowledged without observed original-consumer Ack proof for every affected exit, except an exclusively exited holder retired under validated dead-owner proof with no foreign attachment; finish or complete outstanding old-owner work, restart the original owner to complete normal durable consumption, then retry the upgrade: %w", lockFileName, classified)
+	return fmt.Errorf("dashboard: holder cutover recheck under %s failed after --cutover-stop-holders was requested; the consented stop/census ladder did not verify cutover admission, and any stop attempt may already have retired prior-minor holders, so outstanding old-owner work is not assumed intact; retry the upgrade with a daemon at or above the committed minor floor if one has committed, otherwise with the candidate daemon: %w", lockFileName, classified)
 }
 
 func holderCutoverPrecommitWaitErrorFor(candidateVersion string) error {

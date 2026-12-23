@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -836,5 +837,91 @@ func TestHolderCutoverIntentRoundTripBounds(t *testing.T) {
 	}
 	if _, ok, err := readHolderCutoverIntent(dir); ok || err != nil {
 		t.Fatalf("read after clear = (%v,%v), want absent", ok, err)
+	}
+}
+
+// TestHolderCutoverPendingGuidanceFutureMinorAndTypedReason is a pure
+// synthetic test: it constructs typed diagnostic errors in memory and
+// never touches the process table, the filesystem, or a daemon. A
+// committed 0.57 recovery must be told to restart a daemon at or above
+// 0.57, never the historical 0.56 minimum, and the typed diagnostic
+// (sub_reason, survivors, quarantine path, floor) must survive the
+// pending/opt-in guidance wrappers with the holders-active chain severed.
+func TestHolderCutoverPendingGuidanceFutureMinorAndTypedReason(t *testing.T) {
+	diag := &CutoverError{
+		Reason:         "cutover_records_unresolved",
+		SubReason:      CutoverSubReasonStageFailed,
+		Survivors:      []CutoverSurvivor{{PID: 4242, Image: "ws-mcp"}},
+		QuarantinePath: filepath.Join("synthetic", "quarantine"),
+		Floor:          "0.57",
+		Err:            fmt.Errorf("synthetic post-commit stage failure: %w", ErrCutoverHoldersActive),
+	}
+
+	pending := holderCutoverPendingError(diag)
+	if !errors.Is(pending, ErrCutoverRecordsUnresolved) || errors.Is(pending, ErrCutoverHoldersActive) {
+		t.Fatalf("pending future-minor error = %v, want records-unresolved only", pending)
+	}
+	if got := CutoverReason(pending); got != "cutover_records_unresolved" {
+		t.Fatalf("pending future-minor reason = %q, want cutover_records_unresolved", got)
+	}
+	extracted := ExtractCutoverDiagnostic(pending)
+	if extracted.Reason != "cutover_records_unresolved" || extracted.SubReason != CutoverSubReasonStageFailed || extracted.Floor != "0.57" || extracted.QuarantinePath != diag.QuarantinePath {
+		t.Fatalf("pending diagnostic = %+v, want typed 0.57 stage-failed diagnostic preserved", extracted)
+	}
+	if len(extracted.Survivors) != 1 || extracted.Survivors[0].PID != 4242 || extracted.Survivors[0].Image != "ws-mcp" {
+		t.Fatalf("pending diagnostic survivors = %+v, want synthetic ws-mcp survivor", extracted.Survivors)
+	}
+	for _, want := range []string{"after minor floor 0.57 was committed", "restart a daemon at or above minor 0.57 (the committed minor floor)", "pending cutover intent is retained", "no endpoint was published"} {
+		if !strings.Contains(pending.Error(), want) {
+			t.Fatalf("pending future-minor error = %q, want %q", pending, want)
+		}
+	}
+	if strings.Contains(pending.Error(), "0.56") {
+		t.Fatalf("pending future-minor error = %q, must not name the historical 0.56 minimum", pending)
+	}
+
+	// An explicit committed floor wins over any diagnostic, and a bare
+	// failure with no floor evidence stays generic instead of inventing
+	// the historical minimum.
+	explicit := holderCutoverPendingErrorFor(errors.New("synthetic settlement failure"), MinorVersion{Major: 0, Minor: 58}, true)
+	if !errors.Is(explicit, ErrCutoverRecordsUnresolved) || CutoverReason(explicit) != "cutover_records_unresolved" {
+		t.Fatalf("explicit-floor pending error = %v, want records-unresolved", explicit)
+	}
+	for _, want := range []string{"minor floor 0.58", "at or above minor 0.58"} {
+		if !strings.Contains(explicit.Error(), want) {
+			t.Fatalf("explicit-floor pending error = %q, want %q", explicit, want)
+		}
+	}
+	if strings.Contains(explicit.Error(), "0.56") {
+		t.Fatalf("explicit-floor pending error = %q, must not name 0.56", explicit)
+	}
+
+	generic := holderCutoverPendingError(errors.New("synthetic settlement failure"))
+	if !errors.Is(generic, ErrCutoverRecordsUnresolved) || CutoverReason(generic) != "cutover_records_unresolved" {
+		t.Fatalf("generic pending error = %v, want records-unresolved", generic)
+	}
+	for _, want := range []string{"after the minor floor was committed", "restart a daemon at or above the committed minor floor"} {
+		if !strings.Contains(generic.Error(), want) {
+			t.Fatalf("generic pending error = %q, want %q", generic, want)
+		}
+	}
+	if strings.Contains(generic.Error(), "0.56") || strings.Contains(generic.Error(), "minor floor 0.") {
+		t.Fatalf("generic pending error = %q, must name no minor", generic)
+	}
+
+	// The opt-in wrapper preserves the same typed diagnostic while
+	// severing the holders-active chain and avoiding proof-only guidance.
+	optIn := holderCutoverOptInError(diag)
+	if !errors.Is(optIn, ErrCutoverRecordsUnresolved) || errors.Is(optIn, ErrCutoverHoldersActive) || CutoverReason(optIn) != "cutover_records_unresolved" {
+		t.Fatalf("opt-in future-minor error = %v, want records-unresolved only", optIn)
+	}
+	optInDiag := ExtractCutoverDiagnostic(optIn)
+	if optInDiag.SubReason != CutoverSubReasonStageFailed || optInDiag.Floor != "0.57" || len(optInDiag.Survivors) != 1 {
+		t.Fatalf("opt-in diagnostic = %+v, want typed 0.57 diagnostic preserved", optInDiag)
+	}
+	for _, unwanted := range []string{"Ack proof", "restart the original owner"} {
+		if strings.Contains(optIn.Error(), unwanted) {
+			t.Fatalf("opt-in error = %q, must not contain %q", optIn, unwanted)
+		}
 	}
 }
