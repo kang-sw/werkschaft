@@ -335,17 +335,15 @@ func TestStaleApplyMatchesLegacyOnBothStores(t *testing.T) {
 		reopen  func() *State
 		cleanup func()
 	}
-	newStores := func(t *testing.T) map[string]store {
+	newStore := func(t *testing.T, name string) store {
 		t.Helper()
 		base := staleBoard(t)
-		dbDir := t.TempDir()
-		makeLegacyBoard(t, dbDir, base.clone())
-		board := openTestBoardDB(t, dbDir, nil, BoardDBOptions{})
-		folderDir := t.TempDir()
-		folder := FolderStore{Dir: folderDir}
-		makeLegacyBoard(t, folderDir, base.clone())
-		out := map[string]store{
-			"BoardDB": {
+		switch name {
+		case "BoardDB":
+			dbDir := t.TempDir()
+			makeLegacyBoard(t, dbDir, base.clone())
+			board := openTestBoardDB(t, dbDir, nil, BoardDBOptions{})
+			return store{
 				apply: func(cmd string, now time.Time) Outcome {
 					o, problems, committed, err := board.Apply(cmd, Env{Now: now}, nil)
 					if err != nil || !committed || len(problems) > 0 {
@@ -359,8 +357,12 @@ func TestStaleApplyMatchesLegacyOnBothStores(t *testing.T) {
 					return board.State()
 				},
 				cleanup: func() { _ = board.Close() },
-			},
-			"FolderStore": {
+			}
+		case "FolderStore":
+			folderDir := t.TempDir()
+			folder := FolderStore{Dir: folderDir}
+			makeLegacyBoard(t, folderDir, base.clone())
+			return store{
 				apply: func(cmd string, now time.Time) Outcome {
 					var o Outcome
 					if err := folder.Update(nil, func(s *State) error { o = applyAt(t, s, cmd, now); return nil }); err != nil {
@@ -376,13 +378,16 @@ func TestStaleApplyMatchesLegacyOnBothStores(t *testing.T) {
 					return s
 				},
 				cleanup: func() {},
-			},
+			}
+		default:
+			t.Fatalf("unknown store %q", name)
+			return store{}
 		}
-		return out
 	}
 
-	for name, st := range newStores(t) {
+	for _, name := range []string{"BoardDB", "FolderStore"} {
 		t.Run(name, func(t *testing.T) {
+			st := newStore(t, name)
 			defer st.cleanup()
 			at := func(min int) time.Time { return testNow.Add(time.Duration(min) * time.Minute) }
 			seed := st.reopen()
