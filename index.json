@@ -477,17 +477,7 @@
       "registered_at": "2026-12-22T21:58:59Z"
     },
     "261223-feat-hud-card-last-wakeup-timestamp": {
-      "registered_at": "2026-12-23T00:50:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-23T06:38:14Z",
-        "impl": {
-          "branch": "impl/develop/daily-nylon-tying"
-        }
-      }
+      "registered_at": "2026-12-23T00:50:33Z"
     },
     "261223-feat-rail-close-modal-noise": {
       "registered_at": "2026-12-23T06:33:19Z",
