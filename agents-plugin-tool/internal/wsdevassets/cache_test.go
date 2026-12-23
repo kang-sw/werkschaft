@@ -289,7 +289,7 @@ func TestCacheLateOlderFailureDoesNotLeakNewerFallback(t *testing.T) {
 }
 
 func TestCacheRegisteredRevertSwapNilAndOwnerClose(t *testing.T) {
-	replaceWatcher(t, func(*Root, func()) (func(), error) { return func() {}, nil })
+	replaceWatcher(t, func(*Root, func()) (watcherStop, error) { return closedStop(), nil })
 	var cache Cache[*int]
 	registerCacheForTest(t, &cache)
 	mustLoad := func(snap *Snapshot, v *int, builds *atomic.Int32) {
