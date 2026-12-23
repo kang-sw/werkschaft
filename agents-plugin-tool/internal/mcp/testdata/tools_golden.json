@@ -2938,7 +2938,7 @@
     "name": "whiteboard.query"
   },
   {
-    "description": "Opted-in hosted leads only. Delegate board changes to a persistent executor. You own facts and topic routing; busy requests fail without queuing. Match by request_id and intent key. Optional report (max 4096 B) and board_index (max 15 topics / 4096 B) follow terminal results; check report for issues on noop. Inspect errors and committed IDs before retrying partial work.",
+    "description": "Opted-in hosted leads only. Delegate board changes to a persistent executor. You own facts and topic routing; busy requests fail without queuing unless replace_executor is used for recovery. Match by request_id and intent key. Optional report/board_index follow terminal results; check report on noop. Inspect errors and committed IDs before retrying partial work.",
     "inputSchema": {
       "properties": {
         "async": {
@@ -2953,6 +2953,11 @@
         "intents": {
           "description": "Map 1 to 32 unique [A-Za-z0-9_-]{1,48} keys to nonblank English instructions: one topic brief or one item/action per key. Maximum 24 KiB of encoded JSON.",
           "type": "object"
+        },
+        "replace_executor": {
+          "default": false,
+          "description": "Recovery only, default false. True drains a busy executor first (force stop at 10s; retryable failure at 15s), then fresh-spawns and retires it. Use only when the executor is stuck or poisoned.",
+          "type": "boolean"
         },
         "session_key": {
           "description": "Your ws session key.",
