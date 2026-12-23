@@ -46,5 +46,8 @@ func (AgyBackend) admitNativeMode(rec Record, mode string, user bool) error {
 }
 
 func agyPermissionPolicy() PermissionPolicy {
-	return PermissionPolicy{CompanionMode: "default", RigStudioMode: "default"}
+	// AGY has no NativeModes launch enforcement, so LegacyDefault is the
+	// derived ceiling for every unmapped mode: workdir-write admits
+	// read-only router workers without advertising unenforced lead modes.
+	return PermissionPolicy{CompanionMode: "default", RigStudioMode: "default", LegacyDefault: PermissionWorkdirWrite}
 }

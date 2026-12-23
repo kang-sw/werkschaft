@@ -65,6 +65,67 @@ const (
 // it, never a runtime failure.
 var ErrRouterBoardBusy = errors.New("router board executor busy")
 
+// Closed-enum pre-card sub-reasons. A sub-reason is produced only by tagging
+// the originating spec/admission gate (routerCause); unknown or unclassified
+// errors omit it entirely, so raw backend error text can never leak into
+// either diagnostic projection (RouterSkip / RouterRuntimeFailure).
+const (
+	routerSubTierResolution          = "tier_resolution"
+	routerSubParentPermissionCeiling = "parent_permission_ceiling"
+	routerSubSilentLaunchUnsupported = "silent_launch_unsupported"
+	routerSubWorkerUnavailable       = "worker_unavailable"
+	routerSubBackendUnavailable      = "backend_unavailable"
+	routerSubCrossHarnessRefused     = "cross_harness_refused"
+)
+
+var routerSubReasons = map[string]bool{
+	routerSubTierResolution:          true,
+	routerSubParentPermissionCeiling: true,
+	routerSubSilentLaunchUnsupported: true,
+	routerSubWorkerUnavailable:       true,
+	routerSubBackendUnavailable:      true,
+	routerSubCrossHarnessRefused:     true,
+}
+
+// routerCauseError tags an originating gate's error with its closed-enum
+// sub-reason without changing the error's text, unwrapping (errors.Is/As for
+// cancellation, requestError status, categorized kinds) or identity chain.
+type routerCauseError struct {
+	subReason string
+	cause     error
+}
+
+func (e *routerCauseError) Error() string { return e.cause.Error() }
+func (e *routerCauseError) Unwrap() error { return e.cause }
+
+// routerCause tags err with subReason (whitelisted). An already-tagged error
+// keeps its originating tag: the innermost gate owns the classification.
+func routerCause(subReason string, err error) error {
+	if err == nil || !routerSubReasons[subReason] || routerSubReasonOf(err) != "" {
+		return err
+	}
+	return &routerCauseError{subReason: subReason, cause: err}
+}
+
+// routerSubReasonOf extracts the whitelisted sub-reason tagged on err, or ""
+// for unknown/unclassified errors (which omit sub_reason per projection).
+func routerSubReasonOf(err error) string {
+	var tagged *routerCauseError
+	if errors.As(err, &tagged) && routerSubReasons[tagged.subReason] {
+		return tagged.subReason
+	}
+	return ""
+}
+
+// sanitizeRouterSubReason is the projection-side whitelist: only a known
+// closed-enum code survives, everything else is omitted.
+func sanitizeRouterSubReason(subReason string) string {
+	if routerSubReasons[subReason] {
+		return subReason
+	}
+	return ""
+}
+
 var routerHTTPSkipReasons = map[string]bool{
 	"http_page_unavailable":   true,
 	"http_session_ineligible": true,
@@ -124,6 +185,10 @@ func boundedRouterSession(id string) string {
 }
 
 func (u *userRouter) recordSkip(at int64, session, stage, reason string) {
+	u.recordSkipSub(at, session, stage, reason, "")
+}
+
+func (u *userRouter) recordSkipSub(at int64, session, stage, reason, subReason string) {
 	if u == nil || !routerSkipStages[stage] ||
 		!routerSkipReasons[reason] && !routerHTTPSkipReasons[reason] {
 		return
@@ -137,6 +202,7 @@ func (u *userRouter) recordSkip(at int64, session, stage, reason string) {
 	ring.counts[reason]++
 	ring.buf[ring.next] = wsdashboard.RouterSkip{
 		At: at, Session: boundedRouterSession(session), Stage: stage, Reason: reason,
+		SubReason: sanitizeRouterSubReason(subReason),
 	}
 	ring.next = (ring.next + 1) % routerSkipRingCap
 	if ring.n < routerSkipRingCap {
@@ -204,6 +270,7 @@ func (r *Runner) RouterPreExecute(session string) *RouterPreExecuteSummary {
 			out.Recent = append(out.Recent, wsdashboard.RouterSkip{
 				At: skip.At, Session: strings.Clone(skip.Session),
 				Stage: skip.Stage, Reason: skip.Reason,
+				SubReason: sanitizeRouterSubReason(skip.SubReason),
 			})
 		}
 	}
@@ -222,6 +289,7 @@ func (u *userRouter) skipPreCardFailure(ctx context.Context, c *conv, gen uint64
 		u.skipf(c.id, stage, routerSkipClassifyCanceled)
 		return
 	}
-	u.skipf(c.id, stage, reason)
-	u.recordRuntimeFailure(c, gen, reason)
+	subReason := sanitizeRouterSubReason(routerSubReasonOf(err))
+	u.recordSkipSub(time.Now().UnixMilli(), c.id, stage, reason, subReason)
+	u.recordRuntimeFailureSub(c, gen, reason, subReason)
 }

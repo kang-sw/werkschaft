@@ -223,28 +223,45 @@ func (r *Runner) routerWorkerSpec(lead Record, tier, label string) (SpawnSpec, e
 	cfg.RepoRoot = lead.Root
 	caller := LeadCaller(lead.ReplyID, lead.Root, lead.Backend, cfg)
 	caller.VerifiedBackend, caller.PolicyKey = lead.Backend, lead.WSKey
-	harness, size, mapping, bundle, err := r.resolveTierWithBundle(caller, tier)
+	harness, size, mapping, bundle, err := r.resolveTierClassified(caller, tier)
 	if err != nil {
-		return SpawnSpec{}, err
+		// A spawnable-gate refusal already carries its originating tag
+		// (cross-harness / worker / backend availability); every other
+		// resolution failure here is a genuine route problem.
+		return SpawnSpec{}, routerCause(routerSubTierResolution, err)
 	}
 	if r.silentLaunchSupport(harness) == nil {
-		return SpawnSpec{}, errors.New("the router backend cannot isolate native tools")
+		return SpawnSpec{}, routerCause(routerSubSilentLaunchUnsupported, errors.New("the router backend cannot isolate native tools"))
 	}
 	profile := r.opts.Backends[harness].WorkerProfile
 	r.mu.Lock()
 	connected := r.endpoint != ""
 	r.mu.Unlock()
-	if tier == "explore:small" && size != "small" || !isAgentWorkerProfile(profile) || !connected || r.opts.Keys == nil || r.mcpCommand(r.durableProcess(harness)) == nil {
-		return SpawnSpec{}, errors.New("isolated router worker unavailable")
+	// Split the aggregate availability gate by originating cause; every
+	// branch keeps the historical error text.
+	switch {
+	case tier == "explore:small" && size != "small":
+		return SpawnSpec{}, routerCause(routerSubTierResolution, errors.New("isolated router worker unavailable"))
+	case !isAgentWorkerProfile(profile):
+		return SpawnSpec{}, routerCause(routerSubWorkerUnavailable, errors.New("isolated router worker unavailable"))
+	case !connected:
+		return SpawnSpec{}, routerCause(routerSubBackendUnavailable, errors.New("isolated router worker unavailable"))
+	case r.opts.Keys == nil:
+		return SpawnSpec{}, routerCause(routerSubWorkerUnavailable, errors.New("isolated router worker unavailable"))
+	case r.mcpCommand(r.durableProcess(harness)) == nil:
+		return SpawnSpec{}, routerCause(routerSubBackendUnavailable, errors.New("isolated router worker unavailable"))
 	}
 	if _, err := r.backend(profile, harness); err != nil {
+		if errors.Is(err, ErrBackendUnavailable) {
+			return SpawnSpec{}, routerCause(routerSubBackendUnavailable, err)
+		}
 		return SpawnSpec{}, err
 	}
 	if err := r.admitWorker(harness, lead.Backend); err != nil {
-		return SpawnSpec{}, err
+		return SpawnSpec{}, routerCause(routerSubCrossHarnessRefused, err)
 	}
 	if err := r.admitWorkerLevel(&caller.Parent, PermissionReadOnly, false); err != nil {
-		return SpawnSpec{}, err
+		return SpawnSpec{}, routerCause(routerSubParentPermissionCeiling, err)
 	}
 	return SpawnSpec{
 		silent:  &silentReport{backend: harness, leadID: lead.ReplyID, gen: lead.OpenGen},
