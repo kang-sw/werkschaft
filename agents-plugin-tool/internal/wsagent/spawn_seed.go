@@ -11,10 +11,16 @@ import (
 // only lightweight metadata. Full State materialization happens later, only
 // for kept rows.
 type spawnNode struct {
-	id         string
-	parentID   string // childrenIndex edge that discovered this node
-	parentKind string
-	parent     *ParentRef // node's own parent edge, when known
+	id string
+	// parentIdx indexes the effective parent in the nodes slice: the
+	// node's own ParentRef edge when it resolves inside this tree, else
+	// the BFS discovery parent. -1 marks a direct child of the root and
+	// -2 an effective parent outside the collected tree.
+	parentIdx int
+	// parent is the node's own parent edge, held by value and resolved
+	// into parentIdx by collectSpawnNodes.
+	parent    ParentRef
+	hasParent bool
 
 	status      string
 	createdAt   string
@@ -25,67 +31,73 @@ type spawnNode struct {
 	liveExec    bool
 	bgTasks     int
 
-	conv   *conv // non-nil when resident at collection time
-	closed bool  // non-resident row described by closed metadata
-	wsKey  string
+	conv *conv // non-nil when resident at collection time
 }
 
-// effectiveParent reports the parent edge ancestry walks use: the node's own
-// edge when known, else the index edge that discovered it.
-func (n *spawnNode) effectiveParent() (kind, id string, ok bool) {
-	if n.parent != nil {
-		return n.parent.Kind, n.parent.ReplyID, n.parent.ReplyID != ""
+func (n *spawnNode) setParent(p *ParentRef) {
+	if p != nil {
+		n.parent, n.hasParent = *p, true
 	}
-	return n.parentKind, n.parentID, n.parentID != ""
-}
-
-func cloneParentRef(p *ParentRef) *ParentRef {
-	if p == nil {
-		return nil
-	}
-	v := *p
-	return &v
 }
 
 // collectSpawnNodes walks root's descendants under one r.mu hold over
 // childrenIndex (cycle-safe), then takes cheap per-conversation selection
-// snapshots after releasing r.mu, so c.mu is never taken under r.mu.
+// snapshots after releasing r.mu, so c.mu is never taken under r.mu. Each
+// node records its parent's slice index, so selection ancestry and
+// materialization order need no ID maps.
 func (r *Runner) collectSpawnNodes(root ParentRef) []spawnNode {
-	var nodes []spawnNode
 	r.mu.Lock()
-	seen := map[string]bool{root.ReplyID: true}
-	queue := []ParentRef{root}
+	// The root's direct fanout sizes the first allocation round.
+	hint := len(r.childrenIndex[root])
+	nodes := make([]spawnNode, 0, hint)
+	seen := make(map[string]int, hint+1)
+	seen[root.ReplyID] = -1
+	queue := []int{-1}
 	for head := 0; head < len(queue); head++ {
-		ref := queue[head]
+		pIdx := queue[head]
+		ref := root
+		if pIdx >= 0 {
+			ref = ParentRef{Kind: ParentConversation, ReplyID: nodes[pIdx].id}
+		}
 		for id := range r.childrenIndex[ref] {
-			if seen[id] {
+			if _, dup := seen[id]; dup {
 				continue
 			}
-			seen[id] = true
-			n := spawnNode{id: id, parentID: ref.ReplyID, parentKind: ref.Kind}
+			n := spawnNode{id: id, parentIdx: pIdx}
 			if c := r.convs[id]; c != nil {
 				n.conv = c
 			} else if !r.closedNodeLocked(&n) {
+				seen[id] = -2
 				continue
 			}
+			seen[id] = len(nodes)
 			nodes = append(nodes, n)
-			queue = append(queue, ParentRef{Kind: ParentConversation, ReplyID: id})
+			queue = append(queue, len(nodes)-1)
 		}
 	}
 	r.mu.Unlock()
 	for i := range nodes {
 		if nodes[i].conv != nil {
-			s := nodes[i].conv.spawnSelectionSnapshot()
-			nodes[i].status = s.status
-			nodes[i].wakeBlocked = s.wakeBlocked
-			nodes[i].held = s.held
-			nodes[i].holding = s.holding
-			nodes[i].process = s.process
-			nodes[i].liveExec = s.liveExec
-			nodes[i].bgTasks = s.bgTasks
-			nodes[i].createdAt = s.createdAt
-			nodes[i].parent = s.parent
-			nodes[i].wsKey = s.wsKey
+			nodes[i].conv.fillSpawnNode(&nodes[i])
+		}
+	}
+	// Resolve each node's own edge to an index: inside the tree it wins
+	// over the discovery parent; outside it the node is unreachable from
+	// the root through its effective parent.
+	for i := range nodes {
+		n := &nodes[i]
+		switch {
+		case !n.hasParent:
+		case n.parent.Kind == ParentConversation:
+			if pIdx, ok := seen[n.parent.ReplyID]; ok && pIdx != i {
+				n.parentIdx = pIdx
+			} else {
+				n.parentIdx = -2
+			}
+		case n.parent.Kind == ParentLead && n.parent.ReplyID == root.ReplyID:
+			n.parentIdx = -1
+		default:
+			n.parentIdx = -2
 		}
 	}
 	return nodes
@@ -98,31 +110,21 @@ func (r *Runner) closedNodeLocked(n *spawnNode) bool {
 	id := n.id
 	if st, ok := r.closedRows[id]; ok {
 		n.status, n.createdAt = st.Status, st.CreatedAt
-		n.parent = cloneParentRef(st.Parent)
+		n.setParent(st.Parent)
 		n.wakeBlocked, n.held = st.WakeBlocked, st.Held
 		n.holding, n.process, n.bgTasks = st.Holding, st.Process, st.BackgroundTasks
 	} else if s, ok := r.closedIndex[id]; ok {
 		st := s.state
 		n.status, n.createdAt = st.Status, st.CreatedAt
-		n.parent = cloneParentRef(st.Parent)
+		n.setParent(st.Parent)
 		n.wakeBlocked, n.held = st.WakeBlocked, st.Held
 		n.holding, n.process, n.bgTasks = st.Holding, st.Process, st.BackgroundTasks
-		n.wsKey = s.wsKey
 	} else if rec, ok := r.closed[id]; ok {
 		n.status, n.createdAt = closedRecordStatus(rec), rec.CreatedAt
-		n.parent = cloneParentRef(rec.Parent)
-		n.wsKey = rec.WSKey
+		n.setParent(rec.Parent)
 	} else {
 		return false
 	}
-	if n.wsKey == "" {
-		if s, ok := r.closedIndex[id]; ok {
-			n.wsKey = s.wsKey
-		} else if rec, ok := r.closed[id]; ok {
-			n.wsKey = rec.WSKey
-		}
-	}
-	n.closed = true
 	// Parked closed rows keep a surviving exec job visible until BindExecJobs.
 	n.liveExec = r.parked[id] && r.observedExecLive(id) > 0
 	return true
@@ -141,47 +143,38 @@ func closedRecordStatus(rec Record) string {
 	return st
 }
 
-type spawnSelSnap struct {
-	status      string
-	wakeBlocked bool
-	held        int
-	holding     bool
-	process     bool
-	liveExec    bool
-	bgTasks     int
-	createdAt   string
-	parent      *ParentRef
-	wsKey       string
-}
-
-// spawnSelectionSnapshot mirrors memoryState's selection-relevant fields
-// under c.mu, without cloning the full State.
-func (c *conv) spawnSelectionSnapshot() spawnSelSnap {
+// fillSpawnNode snapshots c's selection-relevant fields under c.mu into n,
+// mirroring memoryState's selection view without cloning the full State.
+// Caller sets n.conv.
+func (c *conv) fillSpawnNode(n *spawnNode) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s := spawnSelSnap{createdAt: c.rec.CreatedAt, wsKey: c.rec.WSKey, bgTasks: c.bgTasks}
+	n.createdAt = c.rec.CreatedAt
+	n.bgTasks = c.bgTasks
+	n.parent, n.hasParent = ParentRef{}, false
+	n.setParent(c.rec.Parent)
 	switch {
 	case c.closed:
-		s.status = StatusClosed
+		n.status = StatusClosed
 		if c.rec.ClosedAt == "" && c.rec.handedOff() {
-			s.status = StatusHandedOff
+			n.status = StatusHandedOff
 		}
 	case c.turn:
-		s.status = StatusRunning
+		n.status = StatusRunning
 	default:
-		s.status = StatusIdle
+		n.status = StatusIdle
 	}
+	n.wakeBlocked = false
 	if !c.closed && c.r != nil {
-		s.wakeBlocked = c.releasedLocked() != "" || c.r.deadBindingRefusal(c.rec, "") != nil
+		n.wakeBlocked = c.releasedLocked() != "" || c.r.deadBindingRefusal(c.rec, "") != nil
 	}
-	s.held = c.held + len(c.rec.Mail) + len(c.rec.Queued) + len(c.rec.Reports)
-	s.holding = c.holding && !c.closed
-	s.process = c.proc != nil
+	n.held = c.held + len(c.rec.Mail) + len(c.rec.Queued) + len(c.rec.Reports)
+	n.holding = c.holding && !c.closed
+	n.process = c.proc != nil
+	n.liveExec = false
 	if !c.closed && c.r != nil {
-		s.liveExec = c.r.observedExecLive(c.rec.ReplyID) > 0
+		n.liveExec = c.r.observedExecLive(c.rec.ReplyID) > 0
 	}
-	s.parent = cloneParentRef(c.rec.Parent)
-	return s
 }
 
 // protected reports the selection-time protection predicate for a node.
@@ -192,48 +185,36 @@ func (n *spawnNode) protected() bool {
 		(showLiveness && (n.holding || n.process || n.liveExec || n.bgTasks > 0))
 }
 
-func snapProtected(s spawnSelSnap) bool {
-	n := spawnNode{status: s.status, wakeBlocked: s.wakeBlocked, held: s.held,
-		holding: s.holding, process: s.process, liveExec: s.liveExec, bgTasks: s.bgTasks}
-	return n.protected()
+// markSpawnAncestry marks i and its parentIdx ancestors kept+protected and
+// returns how many rows newly entered keep. It stops at the root, outside
+// the tree, or an already-protected ancestor (whose ancestry is marked).
+func markSpawnAncestry(nodes []spawnNode, i int, keep, protectedKeep []bool) (added int) {
+	for cur := i; cur >= 0 && !protectedKeep[cur]; cur = nodes[cur].parentIdx {
+		protectedKeep[cur] = true
+		if !keep[cur] {
+			keep[cur] = true
+			added++
+		}
+	}
+	return added
 }
 
 // selectSpawnNodes applies the bounded selection: known closed rows, every
-// protected row plus its Conversation ancestors, and the newest
-// FinishedAgentCap remaining open rows (CreatedAt desc, ID desc).
+// protected row plus its ancestors, and the newest FinishedAgentCap
+// remaining open rows (CreatedAt desc, ID desc). known is keyed by raw
+// reply ID.
 func selectSpawnNodes(nodes []spawnNode, known map[string]bool) (keep, protectedKeep []bool, keptCount int) {
-	byID := make(map[string]int, len(nodes))
-	for i := range nodes {
-		byID[nodes[i].id] = i
-	}
 	keep = make([]bool, len(nodes))
 	protectedKeep = make([]bool, len(nodes))
-	markKeep := func(i int) {
-		if !keep[i] {
-			keep[i] = true
-			keptCount++
-		}
-	}
 	for i := range nodes {
-		if nodes[i].status == StatusClosed && known[spawnAgentID(nodes[i].id)] {
-			markKeep(i)
-		}
-		if !nodes[i].protected() {
-			continue
-		}
-		cur := i
-		for {
-			markKeep(cur)
-			protectedKeep[cur] = true
-			kind, pid, ok := nodes[cur].effectiveParent()
-			if !ok || kind != ParentConversation {
-				break
+		if nodes[i].status == StatusClosed && known[nodes[i].id] {
+			if !keep[i] {
+				keep[i] = true
+				keptCount++
 			}
-			pIdx, ok := byID[pid]
-			if !ok || protectedKeep[pIdx] {
-				break
-			}
-			cur = pIdx
+		}
+		if nodes[i].protected() {
+			keptCount += markSpawnAncestry(nodes, i, keep, protectedKeep)
 		}
 	}
 	// Newest idle window via a bounded insertion list (cap is tiny), so the
@@ -257,7 +238,10 @@ func selectSpawnNodes(nodes []spawnNode, known map[string]bool) (keep, protected
 		}
 	}
 	for _, i := range window {
-		markKeep(i)
+		if !keep[i] {
+			keep[i] = true
+			keptCount++
+		}
 	}
 	return keep, protectedKeep, keptCount
 }
@@ -269,19 +253,32 @@ func spawnIdleNewer(a, b spawnNode) bool {
 	return a.id > b.id
 }
 
-// spawnMaterializationOrder returns node indices in SpawnTree DFS order
-// (siblings by CreatedAt asc, ID asc), independent of BFS discovery order.
-// Kept nodes unreachable through effective parents append in that same order.
-func spawnMaterializationOrder(nodes []spawnNode, rootID string) []int {
-	children := make(map[string][]int, len(nodes))
+// spawnMaterializationOrder returns the kept node indices in SpawnTree DFS
+// order (parent before child; siblings by CreatedAt asc, ID asc). Only kept
+// nodes and their ancestors participate — ancestors solely as ordering
+// paths — so sibling groups are built and sorted only where a kept row can
+// appear, never across the full descendant set. Kept nodes whose effective
+// parent lies outside the tree append last in the same sibling order.
+func spawnMaterializationOrder(nodes []spawnNode, keep []bool) []int {
+	relevant := make([]bool, len(nodes))
+	keptCount := 0
 	for i := range nodes {
-		_, pid, ok := nodes[i].effectiveParent()
-		if !ok {
-			pid = nodes[i].parentID
+		if !keep[i] {
+			continue
 		}
-		children[pid] = append(children[pid], i)
+		keptCount++
+		for cur := i; cur >= 0 && !relevant[cur]; cur = nodes[cur].parentIdx {
+			relevant[cur] = true
+		}
 	}
-	for _, list := range children {
+	children := make(map[int][]int)
+	for i := range nodes {
+		if relevant[i] {
+			p := nodes[i].parentIdx
+			children[p] = append(children[p], i)
+		}
+	}
+	sortSiblings := func(list []int) {
 		sort.Slice(list, func(x, y int) bool {
 			a, b := nodes[list[x]], nodes[list[y]]
 			if a.createdAt != b.createdAt {
@@ -290,34 +287,34 @@ func spawnMaterializationOrder(nodes []spawnNode, rootID string) []int {
 			return a.id < b.id
 		})
 	}
-	order := make([]int, 0, len(nodes))
-	seen := make(map[string]bool, len(nodes))
-	var walk func(parentID string)
-	walk = func(parentID string) {
-		for _, i := range children[parentID] {
-			if seen[nodes[i].id] {
-				continue
-			}
-			seen[nodes[i].id] = true
-			order = append(order, i)
-			walk(nodes[i].id)
+	for _, list := range children {
+		if len(list) > 1 {
+			sortSiblings(list)
 		}
 	}
-	walk(rootID)
-	if len(order) < len(nodes) {
+	order := make([]int, 0, keptCount)
+	var walk func(parentIdx int)
+	walk = func(parentIdx int) {
+		for _, i := range children[parentIdx] {
+			if keep[i] {
+				order = append(order, i)
+			}
+			walk(i)
+		}
+	}
+	walk(-1)
+	if len(order) < keptCount {
+		emitted := make(map[int]bool, len(order))
+		for _, i := range order {
+			emitted[i] = true
+		}
 		var rest []int
 		for i := range nodes {
-			if !seen[nodes[i].id] {
+			if keep[i] && !emitted[i] {
 				rest = append(rest, i)
 			}
 		}
-		sort.Slice(rest, func(x, y int) bool {
-			a, b := nodes[rest[x]], nodes[rest[y]]
-			if a.createdAt != b.createdAt {
-				return a.createdAt < b.createdAt
-			}
-			return a.id < b.id
-		})
+		sortSiblings(rest)
 		order = append(order, rest...)
 	}
 	return order

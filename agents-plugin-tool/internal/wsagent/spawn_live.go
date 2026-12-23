@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -10,7 +11,9 @@ import (
 // spawnAgentID is the snapshot row identity shared by publication and reseeding.
 // Retained name check: older daemons persisted the pi: prefix for all hosted
 // children, regardless of their harness (TestAgentSpawnHostedWorkerRows).
-func spawnAgentID(replyID string) string { return "pi:" + replyID }
+const spawnAgentIDPrefix = "pi:"
+
+func spawnAgentID(replyID string) string { return spawnAgentIDPrefix + replyID }
 
 func stateBundleTier(st State) string {
 	if st.TierBundle == "" {
@@ -163,6 +166,27 @@ func SpawnTree(parent ParentRef, children func(ParentRef) []State) []State {
 	return out
 }
 
+// refreshSpawnNode re-snapshots a recheck candidate from its current
+// resident conv when one exists (an unpark may have swapped the conv since
+// collection), else refreshes parked exec liveness for a nonresident row
+// so a job that started or ended after collection is observed. Locks are
+// never nested: r.mu is released before any c.mu is taken.
+func (c *conv) refreshSpawnNode(n *spawnNode) {
+	if cur := c.r.resident(n.id); cur != nil {
+		n.conv = cur
+		cur.fillSpawnNode(n)
+		return
+	}
+	if n.conv != nil {
+		n.conv.fillSpawnNode(n)
+		return
+	}
+	c.r.mu.Lock()
+	parked := c.r.parked[n.id]
+	c.r.mu.Unlock()
+	n.liveExec = parked && c.r.observedExecLive(n.id) > 0
+}
+
 // seedSpawnRows runs only in the owning conversation's loop (or before it
 // starts). Its writer stays the sole snapshot writer; hosted intake stays off.
 func (c *conv) seedSpawnRows() {
@@ -191,11 +215,15 @@ func (c *conv) seedSpawnRows() {
 	// Only row identity and compaction counts are read, so the lean row list
 	// stands in for a whole snapshot.
 	existing := c.live.st.AgentRows()
+	// known is keyed by raw reply ID (projected prefix stripped), so the
+	// per-node membership checks below allocate no projected ID string.
 	known := make(map[string]bool, len(existing))
 	rows := make(map[string]wslive.AgentRow, len(existing))
 	for _, a := range existing {
-		known[a.ID] = true
 		rows[a.ID] = a
+		if id, ok := strings.CutPrefix(a.ID, spawnAgentIDPrefix); ok {
+			known[id] = true
+		}
 	}
 	if c.r.opts.spawnListed != nil {
 		c.r.opts.spawnListed(c.rec.ReplyID)
@@ -203,59 +231,32 @@ func (c *conv) seedSpawnRows() {
 	// Metadata-first selection: one indexed BFS, then cheap snapshots; full
 	// State materialization below covers kept rows only.
 	nodes := c.r.collectSpawnNodes(ParentRef{Kind: kind, ReplyID: c.rec.ReplyID})
-	keep, _, keptCount := selectSpawnNodes(nodes, known)
-	byID := make(map[string]int, len(nodes))
+	keep, protectedKeep, keptCount := selectSpawnNodes(nodes, known)
+	// Revalidate before evicting any: a known omitted row, or a selected
+	// idle-window row, that became protected since selection (or a known
+	// omitted row that settled closed) re-enters with its ancestry, so the
+	// eviction below cannot drop ancestors a kept descendant still needs.
+	// Rows neither kept nor known skip all lock work.
 	for i := range nodes {
-		byID[nodes[i].id] = i
-	}
-	markKeep := func(i int) {
-		if !keep[i] {
-			keep[i] = true
-			keptCount++
-		}
-	}
-	// Revalidate omitted known rows before evicting any: a row that became
-	// protected (or known-closed) since selection re-enters with its ancestry.
-	for i := range nodes {
-		if keep[i] || !known[spawnAgentID(nodes[i].id)] || nodes[i].status == StatusClosed {
+		if protectedKeep[i] {
 			continue
 		}
-		newly := false
-		if nodes[i].conv != nil {
-			s := nodes[i].conv.spawnSelectionSnapshot()
-			nodes[i].status, nodes[i].wakeBlocked = s.status, s.wakeBlocked
-			nodes[i].held, nodes[i].holding = s.held, s.holding
-			nodes[i].process, nodes[i].liveExec = s.process, s.liveExec
-			nodes[i].bgTasks, nodes[i].createdAt = s.bgTasks, s.createdAt
-			nodes[i].parent = s.parent
-			newly = snapProtected(s) || s.status == StatusClosed
-		} else {
-			newly = nodes[i].protected()
-		}
-		if !newly {
+		isKnown := known[nodes[i].id]
+		wasKept := keep[i]
+		if !wasKept && !isKnown {
 			continue
 		}
-		seen := map[string]bool{nodes[i].id: true}
-		for cur := i; ; {
-			markKeep(cur)
-			pkind, pid, ok := nodes[cur].effectiveParent()
-			if !ok || pkind != ParentConversation || seen[pid] {
-				break
-			}
-			pIdx, ok := byID[pid]
-			if !ok {
-				break
-			}
-			seen[pid] = true
-			cur = pIdx
+		c.refreshSpawnNode(&nodes[i])
+		if nodes[i].protected() || (!wasKept && isKnown && nodes[i].status == StatusClosed) {
+			keptCount += markSpawnAncestry(nodes, i, keep, protectedKeep)
 		}
 	}
-	order := spawnMaterializationOrder(nodes, c.rec.ReplyID)
+	order := spawnMaterializationOrder(nodes, keep)
 	// Reconcile this producer's exact selection before the shared reducer's
 	// finished-time/ID tie-break can retain a deselected older idle row.
 	var omitted []string
-	for _, i := range order {
-		if !keep[i] && known[spawnAgentID(nodes[i].id)] && nodes[i].status != StatusClosed {
+	for i := range nodes {
+		if !keep[i] && known[nodes[i].id] && nodes[i].status != StatusClosed {
 			omitted = append(omitted, spawnAgentID(nodes[i].id))
 		}
 	}
@@ -269,22 +270,27 @@ func (c *conv) seedSpawnRows() {
 		return
 	}
 	events := make([]wslive.Event, 0, keptCount)
+	restoreMiss := false
 	for _, i := range order {
-		if !keep[i] {
-			continue
-		}
 		node := &nodes[i]
 		var st State
 		var rec Record
 		var ok bool
-		if node.conv != nil {
-			st = node.conv.memoryState()
+		// Resolve residency now, not at collection: an unpark since then
+		// swapped in a fresh conv, and pairing its record with the stale
+		// nonresident presentation (or vice versa) would mix two epochs.
+		cur := c.r.resident(node.id)
+		if cur == nil {
+			cur = node.conv
+		}
+		if cur != nil {
+			st = cur.memoryState()
 		} else {
 			// Kept closed row: materialize its presentation (and record for
 			// the WSKey) only now, never for deselected cold summaries.
 			rec, ok = c.r.memoryRecordOf(node.id)
 			if !ok {
-				if node.status == StatusClosed && known[spawnAgentID(node.id)] {
+				if node.status == StatusClosed && known[node.id] {
 					c.r.scheduleClosedHydration(node.id)
 				}
 				continue
@@ -294,13 +300,13 @@ func (c *conv) seedSpawnRows() {
 			st.LiveExec = c.r.parked[node.id] && c.r.observedExecLive(node.id) > 0
 			c.r.mu.Unlock()
 		}
-		if st.Status == StatusClosed && !known[spawnAgentID(st.ID)] {
+		if st.Status == StatusClosed && !known[st.ID] {
 			continue
 		}
 		if st.Status == StatusClosed {
 			c.r.scheduleClosedHydration(st.ID)
 		}
-		if node.conv != nil {
+		if cur != nil {
 			rec, ok = c.r.memoryRecordOf(st.ID)
 			if !ok {
 				continue
@@ -329,13 +335,18 @@ func (c *conv) seedSpawnRows() {
 		}
 		// This is an authoritative current selection, including ancestors
 		// whose own status remains idle after a descendant wakes.
+		if !known[st.ID] {
+			// Restoring a row absent from this pass's snapshot can change
+			// fences the rows comparison cannot see; force a real apply.
+			restoreMiss = true
+		}
 		c.live.st.RestoreSpawnRows([]string{spawnAgentID(st.ID)})
 		events = append(events, SpawnAgentEvents(st, rec.WSKey)...)
 	}
 	// Skip only a projection identical to the last applied batch while the
 	// writer revision and current AgentRows confirm no external divergence.
 	// Evict/Restore, hydration, and compaction seeding above already ran.
-	if len(events) > 0 && c.live.seedProjectionUnchanged(events, evicted) {
+	if len(events) > 0 && c.live.seedProjectionUnchanged(events, evicted, rows, restoreMiss) {
 		return
 	}
 	// Ancestors can look finished until the protected descendant's event
