@@ -61,7 +61,7 @@ import {
   STRIKE_LIMIT, TICK_INTERVAL_MS,
 } from "./types.ts";
 import type {
-  BridgeToHost, BuiltinScenarioTable, CompanionIntent, HostToBridge, MemoryCommit, MixerUpdate, StateMachineContext,
+  BridgeToHost, BuiltinScenarioTable, CompanionIntent, HostFallbackReason, HostToBridge, MemoryCommit, MixerUpdate, StateMachineContext,
   StateMachineContract, WorkerProbe,
 } from "./types.ts";
 
@@ -117,7 +117,7 @@ export type SandboxResult = {
 export type SandboxState =
   | { status: "idle" }
   | { status: "loading" | "active"; packId: string; etag: string; generationId: number }
-  | { status: "fallback"; packId: string; etag: string; reason: string; recoverable?: boolean };
+  | { status: "fallback"; packId: string; etag: string; reason: string; recoverable?: boolean; hostReason?: HostFallbackReason };
 
 export type SandboxDiagnostic = {
   kind: "ready" | "strike" | "fallback" | "warning";
@@ -128,6 +128,7 @@ export type SandboxDiagnostic = {
   strikes: number;
   durationMs?: number;
   recoverable?: boolean;
+  hostReason?: HostFallbackReason;
 };
 
 /**

@@ -324,6 +324,13 @@ export type BuiltinScenario = {
 };
 export type BuiltinScenarioTable = { [id: string]: BuiltinScenario };
 
+/** Closed diagnostic codes shared by host events and startup fallback results. */
+export type HostFallbackReason =
+  | "bridge-timeout" | "worker-start-timeout" | "init-timeout" | "hard-stall"
+  | "call-timeout" | "self-budget" | "handler-throw"
+  | "protocol-no-duration" | "protocol-error" | "invalid-intent" | "invalid-mixer-state"
+  | "script-oversize" | "bridge-hello-failed" | "worker-ready-failed";
+
 // Arbitration and budgets.
 export const API_VERSION = 1;
 export const SCRIPT_PRIORITY_MIN = 1;
