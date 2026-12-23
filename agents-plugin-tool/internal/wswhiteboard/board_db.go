@@ -110,15 +110,17 @@ type BoardDB struct {
 	checkpointDue      time.Time
 	closed             bool
 
-	noticeRevisionState  *State
-	noticeRevision       string
-	stateEventsCache     *boardStateEventsCache
-	noticePlanHeader     noticePlanCacheHeader
-	noticePlans          map[string]cachedNoticePlan
-	stateEventsComputes  uint64
-	planNoticeComputes   uint64
-	displayTopicRebuilds uint64
-	timelineViewComputes atomic.Uint64
+	authorityGeneration      uint64
+	noticeRevisionGeneration uint64
+	noticeRevisionState      *State
+	noticeRevision           string
+	stateEventsCache         *boardStateEventsCache
+	noticePlanHeader         noticePlanCacheHeader
+	noticePlans              map[string]cachedNoticePlan
+	stateEventsComputes      uint64
+	planNoticeComputes       uint64
+	displayTopicRebuilds     uint64
+	timelineViewComputes     atomic.Uint64
 }
 
 type boardDBTopic struct {

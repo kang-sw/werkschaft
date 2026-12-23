@@ -657,14 +657,34 @@ func (src *DashboardSessionSource) ReadOutsideLinks(reg wsdashboard.Registration
 	// Every link counts, including those in history the page fetches later.
 	in.LazyHistory = false
 	in.FileActions, in.OutsideImage = wsdashboard.RecordOutsideLinks(in.FileActions, in.OutsideImage, func(abs string) { links = append(links, abs) })
-	if err := wswhiteboard.VisitLinkTargets(wswhiteboard.BuildView(record.Whiteboard, in), false); err != nil {
+	view := wswhiteboard.BuildView(record.Whiteboard, in)
+	if err := wswhiteboard.VisitLinkTargets(view, false); err != nil {
 		appendDebugEvent("dashboard.page_render_failed", map[string]any{"error": err.Error()})
 	}
-	in.Closed = &wswhiteboard.ClosedWindow{From: wswhiteboard.ClosedCap, N: len(record.Whiteboard.ClosedTopics)}
-	if err := wswhiteboard.VisitLinkTargets(wswhiteboard.BuildView(record.Whiteboard, in), true); err != nil {
+	if err := wswhiteboard.VisitLinkTargets(closedOutsideLinkView(view), true); err != nil {
 		appendDebugEvent("dashboard.page_render_failed", map[string]any{"error": err.Error()})
 	}
 	return links, true
+}
+
+// closedOutsideLinkView synthesizes the closed-topics pass of
+// ReadOutsideLinks from a default-window view's DeferredTopics, instead
+// of building the board a second time with a ClosedWindow past the cap.
+// The deferred topics are exactly the capped closed topics that window
+// would show, in the same order. Deferred closed topics carry no
+// waiting Dependencies (waitingTopicsFromAsks skips closed waiters),
+// and any Waiters on them name open topics whose anchors the first pass
+// already set, so the synthesized pass discovers the same outside
+// links, in the same order and with the same duplicates, as a rebuild.
+// ClosedNext advances past the deferred topics and ClosedMore clears,
+// matching the rebuilt view's counters.
+func closedOutsideLinkView(view wswhiteboard.View) wswhiteboard.View {
+	closed := view
+	closed.Topics = view.DeferredTopics
+	closed.DeferredTopics = nil
+	closed.ClosedNext = view.ClosedNext + len(view.DeferredTopics)
+	closed.ClosedMore = 0
+	return closed
 }
 
 // servedViewInput is the served page's view input for a session record,

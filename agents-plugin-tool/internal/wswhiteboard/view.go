@@ -675,8 +675,10 @@ func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[strin
 	topicStates := map[string]TopicStateView{}
 	declarations := map[string]waitingDeclaration{}
 	for name, f := range facts {
-		topicStates[name] = f.State
-		declarations[name] = f.Waiting
+		// Returned blocks must never alias cached fact graphs: clone the
+		// nested state/run/diagnostic and waiting targets for this build.
+		topicStates[name] = cloneTopicStateView(f.State)
+		declarations[name] = cloneWaitingDeclaration(f.Waiting)
 	}
 	var order []string
 	blocks := map[string]*TopicView{}
@@ -746,10 +748,10 @@ func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[strin
 		block.BodyUpdatedAt = doc.validatedBodyTime()
 		block.DocStale = itemsChanged[doc.Name] > doc.Changed
 		block.Recap = doc.Recap
-		block.Head = f.Head
-		block.LatestAgent = f.Stream.LatestAgent
+		block.Head = cloneEntryPtr(f.Head)
+		block.LatestAgent = cloneEntryPtr(f.Stream.LatestAgent)
 		block.counts = &streamCounts{f.Stream.Total, f.Stream.Lines, f.Stream.PanelVersions}
-		block.PanelRecaps, block.Stream, block.Older = streamViewFacts(doc, block.Closed, in.Location, historyItems[doc.Name], f.Stream)
+		block.PanelRecaps, block.Stream, block.Older = streamViewFactsCached(tlCache, doc, block.Closed, in.Location, historyItems[doc.Name], f.Stream)
 	}
 	// Legacy item-only topics have no TopicDoc/event ledger. They still get
 	// the same history component, with explicitly unknown event times.
@@ -763,7 +765,7 @@ func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[strin
 	// Preserve topic order when two records stamp the same batch.
 	for _, doc := range state.Topics {
 		for seq, headers := range facts[doc.Name].Inputs {
-			inputs[seq] = headers
+			inputs[seq] = cloneInputHeaders(headers)
 		}
 	}
 	stampUpdatedFacts(state, blocks, in.Location, facts)
@@ -895,11 +897,18 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 		loc = time.Local
 	}
 	var warm *timelineWarmSnapshot
-	var missed map[string]*cachedTimelineView
+	var tracker *timelineAdmissionTracker
 	if tlCache != nil {
 		warm = tlCache.loadWarmSnapshot()
 		if in.Closed == nil && tlCache.warm != nil {
 			tlCache.warm.rendered.Store(true)
+		}
+		locs := tlCache.timelineLocs
+		if warm != nil {
+			locs = warm.locs
+		}
+		if slices.Contains(locs, loc) || len(locs) < maxCachedTimelineLocs {
+			tracker = newTimelineAdmissionTracker(tlCache.timelineUsage, loc)
 		}
 	}
 	for _, name := range shown {
@@ -916,21 +925,37 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 					tlCache.onTimelineCompute()
 				}
 				block.Timeline, block.Asks = parts, asks
-				if missed == nil {
-					missed = make(map[string]*cachedTimelineView)
+				if tracker == nil {
+					continue
 				}
+				// Estimates first: entries that cannot fit the immutable
+				// base alone skip every clone.
+				tlEst := estimateTimelineBytes(parts, asks)
+				closedIdle := block.Closed && !block.waiting()
+				if !tracker.fits(tlEst, closedIdle) {
+					continue
+				}
+				streamEst := estimateStreamBytes(block.PanelRecaps, block.Stream, block.Older)
+				retainStream := tlEst+streamEst <= maxCachedTimelineBytes && tracker.fits(tlEst+streamEst, closedIdle)
 				v := &cachedTimelineView{
 					entryRev:   rev.entryRev,
 					itemsRev:   rev.itemsRev,
 					holdRev:    tlCache.holdRev,
 					parts:      cloneTimelineParts(parts),
 					asks:       cloneAskGroups(asks),
-					estBytes:   estimateTimelineBytes(parts, asks),
-					closedIdle: block.Closed && !block.waiting(),
-					admitSeq:   timelineAdmitSeq.Add(1),
+					estBytes:   tlEst,
+					closedIdle: closedIdle,
+				}
+				// Retain the stream master only when timeline+stream fits
+				// the base; storeWarmedTimeline re-bounds against warm.
+				if retainStream {
+					if cs := newCachedStreamView(block.PanelRecaps, block.Stream, block.Older, block.Closed, streamEst); cs != nil {
+						v.stream = cs
+						v.estBytes += cs.estBytes
+					}
 				}
 				v.lastUse.Store(tlCache.epoch)
-				missed[name] = v
+				tracker.admit(name, v)
 				continue
 			}
 		}
@@ -942,8 +967,10 @@ func buildTimelines(blocks map[string]*TopicView, shown, deferred []string, item
 		block := blocks[name]
 		block.Timeline, block.Asks = timelineViewFacts(*block, items, inputs, in.Location, heldSet, facts[name].Timeline)
 	}
-	if len(missed) > 0 {
-		tlCache.storeWarmedTimeline(loc, missed)
+	if tracker != nil {
+		if missed := tracker.survivors(); len(missed) > 0 {
+			tlCache.storeWarmedTimeline(loc, missed)
+		}
 	}
 }
 

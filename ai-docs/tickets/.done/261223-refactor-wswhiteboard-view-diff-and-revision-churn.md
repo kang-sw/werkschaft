@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 78a9a0542fc03415
 sage-review-design-reviewed: 78a9a0542fc03415
+completed: 2026-12-23
 ---
 
 # wswhiteboard View State-Event Reuse, Panel-Diff Memoization, and Streaming Board Revision
@@ -105,3 +106,32 @@ A 5-minute live read-only `pprof` capture on the Office Windows daemon (`PID 226
 5. **Sage review implementation safeguards:**
    - Preserve normalized unitKey information needed by similarity/pairGap (kind, word sets, and prefix/suffix overlap); hashes accelerate equality only with exact normalized-string verification. The diffPanel key fingerprints both old and current text with at least 128 bits, and retained old text plus result storage counts toward the existing byte cap.
    - Gate per-topic stream caches on topicRevs != nil, normalize nil location to time.Local, and deep-clone cached EntryView.Item and PairedReply graphs. Streaming revision serialization must preserve per-Item/Entry json.Marshal and Entry.MarshalJSON unknown-member merging, nil/empty behavior, MetadataRevision omitempty, HTML/U+2028 escaping, and invalid-UTF-8 handling; stream punctuation and individual marshaled values rather than hand-encoding fields.
+
+### Result (d9be620ea4) - 2026-12-23
+
+The full committed board reuses parsed state events. Work, subset and archive builds fold their own events once and copy nested facts before publication. `ReadOutsideLinks` builds one view and visits links twice in the original order, including duplicate links and waiter anchors. The parallel reply-loading paths are untouched.
+
+The panel parser shares only page-independent grammar. Normalized block keys retain exact equality checks, and gap alignment reuses word sets and cached decisions. A 1,024-entry, 4 MiB LRU checks both texts. Stream and timeline views share the per-board 128-entry, 4 MiB, 30-closed, four-location limits. FIFO queues evict closed entries first. Publication assigns sequence numbers under the warm-cache lock. Returned views own their nested data.
+
+T0 is preserved. `board_revision.go:25` streams the same bytes hashed at `48bccb4f2d:board_revision.go:13–56`. Frozen vectors and both stores' reopen tests cover digest and receipt parity (`board_revision_stream_test.go:102,332`). Only committed notice planning carries the memo across proven neutral commits. Stale nudges hash the working state after the candidate checks. No schema or stored format changed.
+
+Matched local 500-topic benchmark on Apple M3 Max, darwin/arm64. Each cell shows the median of three runs before (d3a3109f9d, benchmark harness on 48bccb4f2d) and after (d9be620ea4). The Office daemon was not profiled. DiffPanel measures the uncached computation.
+
+| Operation | ns/op before → after | B/op before → after | allocs/op before → after |
+|---|---:|---:|---:|
+| BuildProjectedView | 91,976,092 → 25,620,283 | 275,206,473 → 121,391,900 | 760,896 → 121,984 |
+| DiffPanel | 240,667 → 83,050 | 297,992 → 29,809 | 1,274 → 280 |
+| BoardRevision | 16,132,225 → 15,347,725 | 21,235,344 → 5,755,662 | 22,612 → 20,039 |
+| ApplyPeekNotify | 83,989,308 → 64,267,817 | 99,196,768 → 61,678,179 | 391,315 → 291,496 |
+
+Reproduce from `agents-plugin-tool` with `go test ./internal/wswhiteboard -run '^TestBenchBoard500FixtureValid$' -bench '^BenchmarkBoard500Churn$' -benchmem -benchtime=5x -count=3`.
+
+Checks from `agents-plugin-tool` passed with zero warnings.
+
+- `go vet ./...` and `GOOS=windows go vet ./...`.
+- `go test ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'` passed four tests.
+- `go test -race -count=1 -parallel 8 -timeout 30m ./internal/wswhiteboard` passed 1,097 top-level tests with six opt-in compatibility and fixture skips.
+- `go test -race ./internal/mcp -run 'TestWhiteboard|TestNudge|TestDashboard' -parallel 8 -timeout 30m -count=1` passed 534 top-level tests with seven opt-in measurement, fixture and compatibility skips.
+- Both initial race runs hit Go's ten-minute package deadline. Two asset checks had their remaining wait budgets clamped to 100 ms. Both passed on the unchanged rerun. No individual wait or baseline changed.
+
+Full review covered `48bccb4f2d1ee21a699ad67e0865c12a28fc3eab..d9be620ea4c7bdf5fedf3e5e351ece63a926c9b0`. Independent large correctness, fit, test and performance reviewers found no issues. The subsequent ticket closure changes documentation only.
