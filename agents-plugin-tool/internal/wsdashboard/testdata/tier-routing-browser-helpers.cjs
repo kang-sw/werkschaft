@@ -27,6 +27,15 @@ function createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID) {
   }
 
   const centerInGraph = locator => locator.evaluate(el => {
+    // Scroll the inner graph scroller before checking the outer .scontent
+    // viewport; otherwise an element clipped past .gscroll's bottom makes
+    // .scontent overshoot and push .gscroll halfway out of view.
+    const scroller = el.closest('.gscroll');
+    if (scroller) {
+      const er = el.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
+      scroller.scrollLeft += er.left + er.width / 2 - (sr.left + scroller.clientWidth / 2);
+      scroller.scrollTop += er.top + er.height / 2 - (sr.top + scroller.clientHeight / 2);
+    }
     const content = el.closest('.scontent');
     if (content) {
       const box = el.getBoundingClientRect(), view = content.getBoundingClientRect();
@@ -34,11 +43,6 @@ function createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID) {
         content.scrollTop += box.top + box.height / 2 - (view.top + content.clientHeight / 2);
       }
     }
-    const scroller = el.closest('.gscroll');
-    if (!scroller) return true;
-    const er = el.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
-    scroller.scrollLeft += er.left + er.width / 2 - (sr.left + scroller.clientWidth / 2);
-    scroller.scrollTop += er.top + er.height / 2 - (sr.top + scroller.clientHeight / 2);
     return true;
   });
   const hitTest = (locator, point) => locator.evaluate((el, p) => {
@@ -123,8 +127,19 @@ function createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID) {
         el.classList.contains('dragging') && !!el.querySelector('.rubber.on') && !!el.querySelector('.drag-src'));
       return active ? true : { ok: false, detail: 'drag preview not active' };
     });
-    const target = await endpoint(to, 'drop target');
+    let target = await endpoint(to, 'drop target');
     await page.mouse.move(target.x, target.y, { steps: 14 });
+    await nextFrames(card);
+    // If edge auto-pan shifted .gscroll while the real pointer crossed an edge
+    // hotzone (e.g. dragging from a bare row above .gscroll into a scrolled
+    // graph), follow the target's updated hit point with a real pointer move.
+    for (let adjust = 0; adjust < 2; adjust++) {
+      const hit = await hitTest(to, target);
+      if (hit.inside && hit.zoneMatch && hit.inScroller) break;
+      target = await endpoint(to, 'drop target');
+      await page.mouse.move(target.x, target.y, { steps: 4 });
+      await nextFrames(card);
+    }
     await waitPreview(to, target);
     if (opts.hold) await opts.hold();
     if (opts.cancel) {

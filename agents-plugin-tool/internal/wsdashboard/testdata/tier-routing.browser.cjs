@@ -963,6 +963,7 @@ const nextFrames = target => target.evaluate(() => new Promise(resolve => reques
     }
     assert.ok(edited, 'a graph editor pointer changed to dirty the bar');
     await dirtyOn().waitFor();
+    await closePanel();
     await nextFrames(card);
     // Dirty + mid-section: the transparent wrapper sticks and the capsule floats.
     await scrollToTop();
@@ -987,10 +988,10 @@ const nextFrames = target => target.evaluate(() => new Promise(resolve => reques
     const hit = await card.evaluate(el => {
       const on = el.querySelector('.dirty.on'), dock = el.querySelector('.dock');
       const ob = on.getBoundingClientRect(), db = dock.getBoundingClientRect();
-      const at = (x, y) => { const n = document.elementFromPoint(x, y); return { inOn: !!(n && n.closest('.dirty.on')), inDock: !!(n && n.closest('.dock')) }; };
+      const at = (x, y) => { const n = document.elementFromPoint(x, y); return { inOn: !!(n && n.closest('.dirty.on')), inDock: !!(n && n.closest('.dock')), tag: n ? n.tagName.toLowerCase() : null, cls: n ? String(n.className || '') : '' }; };
       return { capsule: at((ob.left + ob.right) / 2, ob.bottom - 4), margin: at(db.left + 6, (ob.top + ob.bottom) / 2) };
     });
-    assert.equal(hit.capsule.inOn, true, 'the floating capsule hit-tests to itself');
+    assert.equal(hit.capsule.inOn, true, 'the floating capsule hit-tests to itself: ' + JSON.stringify(hit));
     assert.equal(hit.margin.inDock, false, 'the wrapper side margin is click-through');
     const floatPillHeight = m.on.height, floatDockHeight = m.dock.height;
     // Dirty + sentinel visible: the bar docks flat in its natural bottom slot.
@@ -1015,8 +1016,6 @@ const nextFrames = target => target.evaluate(() => new Promise(resolve => reques
       assert.ok(Math.abs(m.dock.bottom - (m.card.bottom - 1)) <= 2, 'the bar never leaves the card bounds at max scroll');
       console.log('sticky bar: card is the section tail; the bar stays bound to its bottom');
     }
-    // Cleanup: close the inspector before scrolling the dock back into view.
-    await closePanel();
     // Discard the draft so the section stays clean for what follows.
     await card.locator('.tr-discard').click();
     await waitUntil('discard restores the clean docked bar', async () => {

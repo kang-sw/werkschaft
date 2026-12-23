@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, shots, shortWS] = process.argv.slice(2);
+const origin = new URL(base).origin;
+const { settle, stubRoutes, applyDefaultTimeouts } = require('./onboarding-browser-helpers.cjs')(origin);
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
@@ -21,10 +23,18 @@ const [base, shots, shortWS] = process.argv.slice(2);
         { name: 'ws_dashboard_theme', value: theme, url: base },
         { name: 'ws_dashboard_lang', value: 'en', url: base },
       ]);
+      await stubRoutes(ctx, { accountStatus: { harness_auth: [], pi_runtime: { installed: false, installing: false } } });
       const page = await ctx.newPage();
+      applyDefaultTimeouts(page);
       page.on('pageerror', e => errors.push(`${theme} pageerror: ${e.message}`));
       page.on('console', msg => {
         if (msg.type() === 'error') errors.push(`${theme} console.error: ${msg.text()}`);
+      });
+      page.on('response', res => {
+        if (res.status() >= 400) {
+          const u = new URL(res.url());
+          errors.push(`${theme} http ${res.status()} ${res.request().method()} ${u.pathname}${u.search}`);
+        }
       });
 
       await page.goto(base + '/');
@@ -33,7 +43,11 @@ const [base, shots, shortWS] = process.argv.slice(2);
 
       // Move pointer well away from the rail so idle captures have no hover state.
       await page.mouse.move(1200, 500);
-      await page.waitForTimeout(200);
+      await page.waitForFunction(ws => {
+        const gear = document.querySelector(`.rws[data-ws=${JSON.stringify(ws)}] > .wsbar .r-config-gear`);
+        return !!gear && parseFloat(getComputedStyle(gear).opacity) === 0;
+      }, shortWS);
+      await settle(page);
 
       const measure = () => shortBar.evaluate(bar => {
         const rail = document.getElementById('rail');
@@ -110,7 +124,11 @@ const [base, shots, shortWS] = process.argv.slice(2);
 
       // Hover the project gear inside the short workspace bar.
       await shortBar.locator('.r-config-gear').hover();
-      await page.waitForTimeout(200);
+      await page.waitForFunction(ws => {
+        const gear = document.querySelector(`.rws[data-ws=${JSON.stringify(ws)}] > .wsbar .r-config-gear`);
+        return !!gear && parseFloat(getComputedStyle(gear).opacity) >= 0.8;
+      }, shortWS);
+      await settle(page);
       const hovered = await measure();
       assert.ok(hovered.gearOpacity >= 0.8, `${theme} hover: gear reveals (opacity=${hovered.gearOpacity})`);
       assert.ok(Math.abs(hovered.togRect.right - idle.togRect.right) < 0.1, `${theme} hover: wstog must not shift`);
@@ -124,7 +142,10 @@ const [base, shots, shortWS] = process.argv.slice(2);
       // Without data-can-control, gear is display:none and ct remains flush at right edge.
       await page.mouse.move(1200, 500);
       await page.evaluate(() => document.documentElement.removeAttribute('data-can-control'));
-      await page.waitForTimeout(50);
+      await page.waitForFunction(ws => {
+        const gear = document.querySelector(`.rws[data-ws=${JSON.stringify(ws)}] > .wsbar .r-config-gear`);
+        return !!gear && getComputedStyle(gear).display === 'none';
+      }, shortWS);
       const readonly = await measure();
       assert.equal(readonly.gearDisplay, 'none', `${theme} readonly: gear is hidden from layout`);
       assert.ok(Math.abs((readonly.barRect.right - readonly.padRight) - readonly.ctRect.right) <= 1,

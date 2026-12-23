@@ -41,6 +41,7 @@ func TestWeatherBrowser(t *testing.T) {
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	backend := settingsTestBackend(t)
 	catalog, err := wsconfigservice.NewCatalog([]wsconfigservice.Rule{
+		{Key: wsconfig.ItemWorkflowMode, Type: "enum", Enum: []string{"wsflow", "vanilla"}, Default: "wsflow"},
 		{Key: ConfigKeyWeatherEnabled, Type: "boolean", Default: "false", GlobalOnly: true, Decode: func(v string) (any, error) { return v == "true", nil }},
 		{Key: ConfigKeyWeatherLocationMode, Type: "string", Default: "auto_tz", GlobalOnly: true},
 		{Key: ConfigKeyWeatherCity, Type: "string", Default: "", GlobalOnly: true},
@@ -51,6 +52,12 @@ func TestWeatherBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend.Catalog = catalog
+	// Home's project snapshot includes the active rail session, and
+	// /api/config/* refuses a session context it cannot read (configLayers),
+	// so the fixture's live sessions need a session layer.
+	backend.Session = func(Registration) (wsconfigservice.SessionLayer, wsconfig.SessionWriter, string, bool) {
+		return wsconfigservice.SessionLayer{}, nil, "", true
+	}
 	backend.LoadWeather = func() (wsweather.Config, error) {
 		v, e := wsconfig.GlobalOverrides(backend.Options)
 		return wsweather.Config{Enabled: v[ConfigKeyWeatherEnabled] == "true", LocationMode: v[ConfigKeyWeatherLocationMode], City: v[ConfigKeyWeatherCity], Coords: v[ConfigKeyWeatherCoords]}, e

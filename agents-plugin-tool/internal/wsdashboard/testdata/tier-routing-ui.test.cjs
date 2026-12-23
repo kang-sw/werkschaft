@@ -5726,3 +5726,288 @@ test('Global explicit codex leaf overlays a Project legacy tier across edit, res
   assert.ok(rowNode(f, 'small').querySelector('.bm-prov-dot').classList.contains('src-global'));
   d.querySelector('.bm-cancel-btn').click();
 });
+
+test('Tier Routing mode filter chips default to effective workspace mode, filter non-destructively, preserve hidden drafts, and clear hidden selection', async () => {
+  const WsWorkflowModeUI = require('../../../frontend/src/workflow-mode-ui.ts');
+  const tagModes = view => {
+    for (const node of view.nodes) {
+      if (node.kind !== 'role') continue;
+      if (node.name === 'worker-supervisor-triage') node.modes = ['vanilla', 'wsflow'];
+      else if (node.name === 'worker-supervisor-alert') node.modes = [];
+      else if (node.name === 'ticket-impl') node.modes = ['wsflow'];
+      else delete node.modes;
+    }
+  };
+  const baseMount = await mountEditor({
+    storedGlobal: {
+      nodes: {
+        'custom-grp': {},
+        'ticket-impl': { '*': 'codex.*' },
+        'worker-supervisor-triage': { '*': 'claude.*' }
+      },
+      bundles: { fast: { harness: 'codex', model: 'luna' } }
+    },
+    adjustView: tagModes
+  });
+  baseMount.card.remove();
+  baseMount.flushMutations();
+
+  const { win, doc, previews, saves } = baseMount;
+  win.WsWorkflowModeUI = WsWorkflowModeUI;
+  const plainFolderSnap = {
+    global_workflow_mode: { configured_mode: 'wsflow' },
+    workspace_workflow_mode: {
+      configured_mode: 'wsflow',
+      effective_mode: 'vanilla',
+      fallback_reason: 'non_git_workspace'
+    }
+  };
+  const globalSnap = {
+    global_workflow_mode: { configured_mode: 'wsflow' }
+  };
+  const card = win.WsSettingsTierRouting.render({
+    entry: { key: 'agent.tier_routing' },
+    editable: true,
+    scope: 'global',
+    selection: { scope: 'global', context: {} },
+    snapshot: () => globalSnap,
+    workflowSnapshot: () => plainFolderSnap,
+    label: 'Tier routing',
+    description: 'desc'
+  });
+  doc.body.append(card);
+  await tick();
+  await tick();
+
+  // Default filter follows workflowSnapshot effective mode (vanilla fallback).
+  const chip = mode => card.querySelector('[data-tier-mode-filter="' + mode + '"]');
+  const countOf = mode => Number(card.querySelector('[data-tier-mode-count="' + mode + '"]').textContent);
+  assert.equal(chip('vanilla').getAttribute('aria-pressed'), 'true');
+  assert.equal(chip('wsflow').getAttribute('aria-pressed'), 'false');
+  assert.equal(chip('all').getAttribute('aria-pressed'), 'false');
+  assert.equal(countOf('vanilla'), 1, 'only roles tagged vanilla count under vanilla');
+  assert.ok(countOf('wsflow') >= 3, 'missing/empty modes default to wsflow');
+  assert.equal(countOf('all'), countOf('wsflow'), 'all reflects total role count');
+
+  // Vanilla hides wsflow-only & missing/empty-mode roles, keeps vanilla roles, custom groups, and bundles.
+  assert.ok(card.querySelector('[data-node="worker-supervisor-triage"]'), 'vanilla-tagged role is visible');
+  assert.equal(card.querySelector('[data-node="ticket-impl"]'), null, 'wsflow-only role is hidden in vanilla');
+  assert.equal(card.querySelector('[data-node="worker-supervisor-alert"]'), null, 'empty modes defaults to wsflow');
+  assert.ok(card.querySelector('[data-node="custom-grp"]'), 'custom user group stays visible in vanilla');
+  assert.ok(card.querySelector('[data-id="b:fast"]'), 'bundle stays visible in vanilla');
+
+  // No dangling wires reference hidden nodes.
+  const wiresInVanilla = Array.from(card.querySelectorAll('.wires path.wire'));
+  assert.ok(wiresInVanilla.length > 0, 'visible wires render');
+  assert.ok(wiresInVanilla.every(w => w.dataset.source !== 'n:ticket-impl' && w.dataset.target !== 'n:ticket-impl'));
+
+  // Editing a visible node under vanilla preserves hidden role overrides in draft preview & save.
+  selectNode(card, 'custom-grp');
+  const primary = card.querySelector('[data-tier-inspector] .prow select');
+  primary.value = 'harness:agy';
+  primary.dispatchEvent({ type: 'change', bubbles: true });
+  await tick();
+  await tick();
+  const previewVal = JSON.parse(JSON.stringify(previews.at(-1).value));
+  assert.equal(previewVal.nodes['ticket-impl']['*'], 'codex.*', 'hidden wsflow override preserved in preview draft');
+  assert.equal(previewVal.nodes['custom-grp']['*'], 'agy.*', 'visible custom group edit applied');
+  assert.equal(previewVal.bundles.fast.model, 'luna', 'bundle preserved in draft');
+
+  // Switch to wsflow, select a wsflow-only role, then switch back to vanilla -> inspector closes cleanly.
+  chip('wsflow').click();
+  await tick();
+  assert.equal(chip('wsflow').getAttribute('aria-pressed'), 'true');
+  assert.ok(card.querySelector('[data-node="ticket-impl"]'), 'wsflow role appears under wsflow filter');
+  assert.ok(card.querySelector('[data-node="worker-supervisor-alert"]'), 'empty modes role appears under wsflow');
+  selectNode(card, 'ticket-impl');
+  assert.ok(card.querySelector('[data-tier-inspector]'), 'inspector opens for selected wsflow role');
+
+  chip('vanilla').click();
+  await tick();
+  assert.equal(chip('vanilla').getAttribute('aria-pressed'), 'true');
+  assert.equal(card.querySelector('[data-node="ticket-impl"]'), null, 'hidden role removed from graph');
+  assert.equal(card.querySelector('[data-tier-inspector]'), null, 'hidden selection closes inspector with no stale UI');
+
+  // Save under vanilla preserves both the hidden override and visible edit.
+  const saveCountBefore = saves.length;
+  card.querySelector('.dock .tr-save').click();
+  await tick();
+  await tick();
+  assert.equal(saves.length, saveCountBefore + 1);
+  const savedVal = JSON.parse(JSON.stringify(saves.at(-1).value));
+  assert.equal(savedVal.nodes['ticket-impl']['*'], 'codex.*', 'hidden wsflow override preserved on save');
+  assert.equal(savedVal.nodes['custom-grp']['*'], 'agy.*', 'visible edit saved');
+  card.remove();
+});
+
+test('tier-matrix forwards ctx.getEffectiveWorkflowSnapshot to workflowSnapshot while keeping ordinary snapshot', () => {
+  const plainSnap = { workspace_workflow_mode: { configured_mode: 'wsflow', effective_mode: 'vanilla' } };
+  const rawSnap = { entries: [{ key: 'agents.tier' }], global_workflow_mode: { configured_mode: 'wsflow' } };
+  const sandbox = { window: { WsSettingsTierRouting: { render: opts => opts } } };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), sandbox);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), sandbox);
+  const matrix = sandbox.window.WsSettingsTierMatrix.create({
+    el: () => ({}),
+    button: () => ({}),
+    append: () => ({}),
+    buckets: new Map(),
+    tr: k => k,
+    getScope: () => 'global',
+    getSelection: () => ({ scope: 'global', context: {} }),
+    getSnapshot: () => rawSnap,
+    getEffectiveWorkflowSnapshot: () => plainSnap,
+    enabledWhenMet: () => true,
+    scopeHref: () => '',
+    navigate: () => {},
+    rows: { reasonLabel: () => '', entryID: e => e.key }
+  });
+  const opts = matrix.tierRoutingRow({ key: 'agent.tier_routing', editable: true }, { label: 'l', description: 'd' });
+  assert.equal(opts.snapshot(), rawSnap, 'ordinary snapshot stays untouched for harness tier entries');
+  assert.equal(opts.workflowSnapshot(), plainSnap, 'workflowSnapshot uses getEffectiveWorkflowSnapshot');
+});
+
+test('dashboard-onboarding-routing passes effective/project snapshot to Tier Routing and uses only real vanilla playbooks', async () => {
+  const { doc } = await mountEditor();
+  const captured = [];
+  const win = {
+    document: doc,
+    wsT: k => enTable[k] || k,
+    WsSettingsTierRouting: {
+      render(opts) {
+        captured.push(opts);
+        const stub = doc.createElement('div');
+        stub.className = 'tr-stub';
+        return stub;
+      }
+    }
+  };
+  const sandbox = { window: win, document: doc };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-onboarding-routing.js'), 'utf8'), sandbox);
+
+  const projectSnap = { path: '/tmp/ws', workspace_workflow_mode: { effective_mode: 'vanilla' } };
+  const globalSnap = { path: '/tmp/global', global_workflow_mode: { configured_mode: 'wsflow' } };
+  const host = doc.createElement('div');
+  const makeEl = (tag, cls, text) => {
+    const n = doc.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  };
+  const makeBtn = (cls, text, fn) => {
+    const b = makeEl('button', cls, text);
+    if (fn) b.addEventListener('click', fn);
+    return b;
+  };
+  const ctx = {
+    state: {
+      snapshot: globalSnap,
+      projectSnapshot: projectSnap,
+      workspaces: [],
+      selectedWorkspace: '',
+      tierRoutingScope: 'global'
+    },
+    t: k => enTable[k] || k,
+    el: makeEl,
+    button: makeBtn,
+    entry: () => null,
+    isNonSWCopy: () => true,
+    effectiveSnapshot: () => projectSnap,
+    selectedWorkspaceInfo: () => ({ id: '', name: '', worktree: '' }),
+    hasAnyWorkspaces: () => false,
+    renderProjectWorkspacePicker: () => doc.createElement('div'),
+    openChapter: () => {},
+    reloadSnapshot: () => Promise.resolve()
+  };
+  const handle = win.WsOnboarding['tier-routing'].mount(ctx, host);
+  await tick();
+
+  assert.equal(captured.length, 1, 'Hub Ch.4 mounts shared Tier Routing editor');
+  assert.equal(typeof captured[0].snapshot, 'function');
+  assert.equal(captured[0].snapshot(), projectSnap, 'Hub passes effective/project snapshot to shared editor');
+
+  // Verify every non-SW scenario references a real vanilla playbook (no invented names).
+  const pills = Array.from(host.querySelectorAll('[data-wob-scenario]'));
+  const observedReqs = [];
+  for (let i = 0; i < pills.length; i++) {
+    pills[i].click();
+    const reqNode = host.querySelector('.wob-rt-code');
+    if (reqNode) observedReqs.push(reqNode.textContent);
+  }
+  const realVanillaPlaybooks = new Set([
+    'playbook-explore:small',
+    'file-editor:small',
+    'prose-writer:medium',
+    'whiteboard-executor:medium',
+    'ops-runner:small'
+  ]);
+  assert.equal(pills.length, 5);
+  assert.equal(observedReqs.length, 5);
+  for (const req of observedReqs) {
+    assert.ok(realVanillaPlaybooks.has(req), 'unexpected non-SW playbook request: ' + req);
+  }
+  handle.dispose();
+});
+
+test('dashboard-onboarding-tiers switches large and xlarge tier descriptions for Vanilla non-SW mode', async () => {
+  const { doc } = await mountEditor();
+  const win = { document: doc, wsT: k => enTable[k] || k };
+  const sandbox = { window: win, document: doc };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-onboarding-tiers.js'), 'utf8'), sandbox);
+
+  const makeEntry = tier => ({
+    key: 'agents.tier',
+    selectors: { harness: 'claude', tier },
+    value: { backend: 'claude', model: 'm-' + tier, effort: 'high' },
+    default: { backend: 'claude', model: 'm-' + tier, effort: 'high' },
+    editable: true,
+    layers: []
+  });
+  const snap = { entries: ['small', 'medium', 'large', 'xlarge'].map(makeEntry) };
+  const makeEl = (tag, cls, text) => {
+    const n = doc.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  };
+  const makeBtn = (cls, text, fn) => {
+    const b = makeEl('button', cls, text);
+    if (fn) b.addEventListener('click', fn);
+    return b;
+  };
+  const renderWith = nonSW => {
+    const host = doc.createElement('div');
+    const handle = win.WsOnboarding.tiers.mount({
+      state: {
+        snapshot: snap,
+        projectSnapshot: null,
+        choices: { harnesses: [{ id: 'claude', installed: true, models: [] }] },
+        harnesses: [{ id: 'claude', installed: true }]
+      },
+      t: k => enTable[k] || k,
+      el: makeEl,
+      button: makeBtn,
+      isNonSWCopy: () => nonSW,
+      onSeen: () => () => {}
+    }, host, { harnessId: 'claude' });
+    const out = {
+      large: host.querySelector('[data-onboarding-tier-row="large"] .wob-ht-desc').textContent,
+      xlarge: host.querySelector('[data-onboarding-tier-row="xlarge"] .wob-ht-desc').textContent,
+      small: host.querySelector('[data-onboarding-tier-row="small"] .wob-ht-desc').textContent
+    };
+    handle.dispose();
+    return out;
+  };
+
+  const sw = renderWith(false);
+  const nonSw = renderWith(true);
+  assert.equal(sw.large, enTable['js.onboarding.tiers.large.desc']);
+  assert.equal(sw.xlarge, enTable['js.onboarding.tiers.xlarge.desc']);
+  assert.equal(nonSw.large, enTable['js.onboarding.tiers.non_sw.large.desc']);
+  assert.equal(nonSw.xlarge, enTable['js.onboarding.tiers.non_sw.xlarge.desc']);
+  assert.equal(nonSw.small, sw.small, 'small tier description stays shared');
+  assert.notEqual(nonSw.large, sw.large);
+  assert.notEqual(nonSw.xlarge, sw.xlarge);
+});

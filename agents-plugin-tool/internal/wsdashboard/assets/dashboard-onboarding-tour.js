@@ -68,12 +68,16 @@
   // messages answers each step's text. The companion step speaks of the
   // Messenger at the messenger level and of the avatar at the avatar level
   // (also the answer when the level is unknown); an off companion has none.
-  function messages(t, level) {
+  function messages(t, level, nonSW) {
     var out = {};
     CANDIDATES.forEach(function (c) {
       out[c.key] = t(c.msg);
       if (c.alt) out[c.alt.key] = t(c.alt.msg);
     });
+    if (nonSW) {
+      out.search = t("js.onboarding.tour.non_sw.s.search");
+      out.workspace = t("js.onboarding.tour.non_sw.s.workspace");
+    }
     if (level === "messenger") out.companion = t("js.onboarding.tour.s.messenger");
     else if (level === "off") delete out.companion;
     return out;
@@ -272,9 +276,12 @@
         st.timer = 0;
         if (!st.disposed && st.phase === "starting") { st.phase = "fallback"; st.card = 0; render(); }
       }, WAIT_MS);
+      var nonSW = typeof ctx.isNonSWCopy === "function"
+        ? !!ctx.isNonSWCopy()
+        : !!(window.WsWorkflowModeUI && typeof window.WsWorkflowModeUI.isNonSWCopy === "function" && window.WsWorkflowModeUI.isNonSWCopy(ctx.state.projectSnapshot || ctx.state.snapshot));
       var sent = ctx.shell.post("tour-start", {
         title: t("js.onboarding.tour.intro_title"), subtitle: t("js.onboarding.tour.intro_sub"),
-        messages: messages(t, typeof ctx.level === "function" ? ctx.level() : ""), finish_label: t("js.onboarding.tour.done_label")
+        messages: messages(t, typeof ctx.level === "function" ? ctx.level() : "", nonSW), finish_label: t("js.onboarding.tour.done_label")
       });
       if (!sent) { clearWait(); st.phase = "fallback"; render(); }
     }
@@ -305,12 +312,16 @@
       return tagged(button("wob-btn wob-ghost", t("js.onboarding.tour.finish_now"), function () { finish(true); }), "data-onboarding-finish-now");
     }
     function renderFallback() {
+      var nonSW = typeof ctx.isNonSWCopy === "function"
+        ? !!ctx.isNonSWCopy()
+        : !!(window.WsWorkflowModeUI && typeof window.WsWorkflowModeUI.isNonSWCopy === "function" && window.WsWorkflowModeUI.isNonSWCopy(ctx.state.projectSnapshot || ctx.state.snapshot));
       var i = st.card, n = FALLBACK.length;
       var card = el("article", "wob-mini");
       card.setAttribute("data-onboarding-card", String(i + 1));
       card.appendChild(el("span", "wob-chip", t("js.onboarding.tour.card_counter", i + 1, n)));
       card.appendChild(el("h4", "wob-mini-title", t(FALLBACK[i].title)));
-      card.appendChild(el("p", "wob-mini-body", t(FALLBACK[i].body)));
+      var bodyKey = (nonSW && i === 1) ? "js.onboarding.tour.non_sw.f2.body" : FALLBACK[i].body;
+      card.appendChild(el("p", "wob-mini-body", t(bodyKey)));
       root.appendChild(card);
       var prev = tagged(button("wob-btn wob-ghost", t("js.onboarding.tour.prev"), function () { st.card = Math.max(0, st.card - 1); render(); }), "data-onboarding-card-prev");
       prev.disabled = i === 0;

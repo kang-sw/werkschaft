@@ -621,7 +621,8 @@
     if (!single && node.kind === "role" && node.size) card.append(tierIcon(node.size, "szl"));
     else if (!single && (node.inbound || []).length) card.append(el("span", "cnt", String(node.inbound.length)));
     if (!single && node.kind !== "role") {
-      card.append(inputPins("n:" + node.name, { slotPrefix: "node:" + node.name, view: S.view }));
+      const pinView = host.displayView ? host.displayView() : S.view;
+      card.append(inputPins("n:" + node.name, { slotPrefix: "node:" + node.name, view: pinView }));
       card.append(tierStrip("drop", "node:" + node.name));
     }
     if (ports.singleOut) card.append(outputPins(node, { view: S.view, single: true }));
@@ -766,7 +767,7 @@
     return mark;
   }
   function palette(host, col, plan) {
-    const S = host.S, view = S.view, u = M.usage(view), bundles = M.visibleBundles(view.bundles);
+    const S = host.S, view = host.displayView ? host.displayView() : S.view, u = M.usage(view), bundles = M.visibleBundles(view.bundles);
     const caller = el("div", "term caller d-caller");
     caller.classList.add("has-drop-strip");
     caller.dataset.id = "caller";
@@ -775,7 +776,7 @@
     caller.dataset.tierCallerTerminal = "1";
     const head = el("div", "th");
     head.append(el("b", "tn", tr("js.settings.tier_routing.caller.title")), el("span", "tcnt", String(u.caller)));
-    caller.append(inputPins("caller", { slotPrefix: "caller", dest: "caller", view: S.view }), head,
+    caller.append(inputPins("caller", { slotPrefix: "caller", dest: "caller", view: view }), head,
       el("span", "tsub", tr("js.settings.tier_routing.caller.sub")), tierStrip("drop", "caller"));
     col.append(caller);
     const lead = el("div", "term explicit-lead d-lead");
@@ -786,7 +787,7 @@
     lead.tabIndex = 0;
     const lh = el("div", "th");
     lh.append(el("b", "tn", tr("js.settings.tier_routing.dynamic.lead")), el("code", "", "@lead"), el("span", "tcnt", String(u["@lead"])));
-    lead.append(inputPins("@lead", { slotPrefix: "@lead", dest: "lead", view: S.view }), lh,
+    lead.append(inputPins("@lead", { slotPrefix: "@lead", dest: "lead", view: view }), lh,
       el("span", "tsub", tr("js.settings.tier_routing.dynamic.lead_sub")), tierStrip("drop", "@lead"));
     col.append(lead);
     plan.terms.filter(function (id) { return id.indexOf("h:") === 0; }).forEach(function (id) {
@@ -832,7 +833,7 @@
         th.append(tag);
       } else if (rawWhy && !staleDisabledText(view, rawWhy)) { term.classList.add("unavail"); term.dataset.tierUnavailable = h; th.append(unavailMark(rawWhy)); }
       else if (unknown) { term.dataset.tierAvailabilityUnknown = h; term.title = unknown; }
-      term.append(inputPins(id, { slotPrefix: "harness:" + h, dest: M.destKeyForHarness(h), view: S.view }), th);
+      term.append(inputPins(id, { slotPrefix: "harness:" + h, dest: M.destKeyForHarness(h), view: view }), th);
       th.append(tierCube(harnessTierLit(host, h, use), {
         drop: function (s) { return "harness:" + h + ":" + s; },
         tip: function (s) { return tr("js.settings.tier_routing.chip.pin", dispToken(h + "." + s)); }
@@ -851,7 +852,7 @@
       if (b.legacy_project) term.dataset.legacyProject = "1";
       if (b.slots) {
         term.classList.add("has-drop-strip");
-        term.append(inputPins("b:" + b.name, { slotPrefix: "bundle:" + b.name, dest: "bundle", view: S.view }));
+        term.append(inputPins("b:" + b.name, { slotPrefix: "bundle:" + b.name, dest: "bundle", view: view }));
       } else {
         term.append(inputPins("b:" + b.name, { single: true, dest: "bundle" }));
       }
@@ -895,7 +896,7 @@
 
   // ---- the graph: columns, then wires
   function graph(host, plan) {
-    const view = host.S.view;
+    const view = host.displayView ? host.displayView() : host.S.view;
     plan = plan || M.layout(view);
     const scroller = el("div", "gscroll"), frame = el("div", "frame"), grid = el("div", "graph");
     grid.style.gridTemplateColumns = "repeat(" + (plan.max + 1) + ", minmax(248px, 1fr))";
@@ -945,7 +946,7 @@
   }
   function drawWires(ctx, view) {
     const root = ctx && ctx.S ? ctx.root : ctx;
-    view = ctx && ctx.S ? ctx.S.view : view;
+    view = ctx && typeof ctx.displayView === "function" ? ctx.displayView() : (ctx && ctx.S ? ctx.S.view : view);
     const grid = root && root.querySelector(".graph");
     if (!grid || !view || !grid.isConnected) return;
     const frame = grid.parentNode, svg = frame.querySelector(".wires");
@@ -1058,7 +1059,7 @@
     const host = ctx && ctx.S ? ctx : null, root = host ? host.root : ctx;
     if (!root) return;
     const S = host ? host.S : {};
-    if (host) { focus = view; view = S.view; }
+    if (host) { focus = view; view = typeof host.displayView === "function" ? host.displayView() : S.view; }
     focusStates.set(root, { S: Object.assign({}, S, { view: view }), focus: focus });
     const lit = M.litFor(view, focus);
     root.classList.toggle("focusing", !!focus);

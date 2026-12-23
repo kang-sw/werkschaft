@@ -7,7 +7,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
 const [login] = process.argv.slice(2);
 const origin = new URL(login).origin;
-const { stubRoutes, homeFrame, toc } = require('./onboarding-browser-helpers.cjs')(origin, '');
+const { stubRoutes, homeFrame, toc, applyDefaultTimeouts } = require('./onboarding-browser-helpers.cjs')(origin, '');
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
@@ -17,7 +17,7 @@ const { stubRoutes, homeFrame, toc } = require('./onboarding-browser-helpers.cjs
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US', serviceWorkers: 'block' });
     await stubRoutes(context);
     const page = await context.newPage();
-    page.setDefaultTimeout(10000);
+    applyDefaultTimeouts(page);
     page.on('pageerror', e => problems.push('pageerror: ' + (e.stack || e.message)));
     page.on('console', m => { if (m.type() === 'error') problems.push('console.error: ' + m.text()); });
     page.on('request', req => {

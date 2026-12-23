@@ -3,7 +3,12 @@
 .tr-card .tr-head { display: flex; flex-direction: column; gap: 8px; }
 .tr-card .tr-slim-head { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; min-width: 0; min-height: 28px; }
 .tr-card .tr-head-acts { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
-.tr-card .tr-head-acts[hidden], .tr-card .legend-bar[hidden] { display: none; }
+.tr-card .tr-head-acts[hidden], .tr-card .legend-bar[hidden], .tr-card .tr-mode-filter-bar[hidden] { display: none; }
+.tr-card .tr-mode-filter-bar { gap: 8px; padding: 2px 0; }
+.tr-card .tr-mode-filter { align-items: center; }
+.tr-card .tr-mode-filter .tr-mode-chip { display: inline-flex; align-items: center; gap: 6px; font-family: var(--wb-sans); font-size: 11.5px; font-weight: 600; padding: 0 9px; }
+.tr-card .tr-mode-filter .tr-mode-cnt { font: 700 10px var(--wb-mono); font-variant-numeric: tabular-nums; padding: 0 5px; line-height: 16px; border-radius: 999px; background: color-mix(in srgb, var(--wb-fg) 7%, transparent); color: var(--wb-muted-fg); }
+.tr-card .tr-mode-filter .tr-mode-chip[aria-pressed="true"] .tr-mode-cnt { background: color-mix(in srgb, var(--wb-primary) 20%, transparent); color: var(--wb-primary); }
 .tr-card .skey { flex: none; padding: 0; background: transparent; color: var(--wb-muted-fg); font: 10.5px var(--wb-mono); }
 .tr-card .legend-bar { gap: 6px 10px; padding: 2px 0 4px; }
 .tr-card .legend-bar .dlegend { flex: 0 1 auto; min-width: 0; }

@@ -402,11 +402,16 @@
             var affected = new Map((result.affected_entries || [result.entry]).map(item => [entryID(item), item]));
             snapshot.entries = snapshot.entries.map(item => affected.get(entryID(item)) || item);
             warnings.set(id, result.warnings || []);
+            if (entry.key === "workflow.mode" && typeof ctx.refreshWorkflowModeSnapshot === "function") {
+              try { await ctx.refreshWorkflowModeSnapshot(); } catch (_) { /* Keep updated entry on transient refresh failure. */ }
+            }
             if ((entry.key === "dashboard.companion_level" || entry.key === "dashboard.companion_director" || entry.key === "dashboard.companion_stage_scene") && companion) {
               ctx.renderCounts();
               ctx.renderContent();
             } else {
-              if (row.isConnected) replace(result.entry, hadFocus);
+              var activeEl = document.activeElement;
+              var keepFocus = hadFocus && (!activeEl || activeEl === document.body || activeEl === document.documentElement || row.contains(activeEl));
+              if (row.isConnected) replace(result.entry, keepFocus);
               refreshDependentRows(entry.key);
               ctx.renderCounts();
             }
@@ -656,6 +661,18 @@
       }
       if (!canEdit) label.append(el("span", "tag lock", reasonLabel(entry, spec)));
       var meta = append(el("div", "kmeta"), label, el("p", "kdesc", tr(spec.description)));
+      if (entry.key === "workflow.mode" && window.WsWorkflowModeUI && typeof window.WsWorkflowModeUI.renderWorkflowModeSummary === "function") {
+        var modeSnap = typeof ctx.getEffectiveWorkflowSnapshot === "function" ? ctx.getEffectiveWorkflowSnapshot() : getSnapshot();
+        var modeSummary = window.WsWorkflowModeUI.renderWorkflowModeSummary({
+          snapshot: modeSnap,
+          entry: entry,
+          scope: scope,
+          scopeName: ctx.scopeName,
+          t: tr,
+          doc: document
+        });
+        if (modeSummary) meta.append(modeSummary);
+      }
       if (spec.selectors.includes("harness") && activeSection !== "compaction") {
         var choices = group(entry.key);
         meta.append(append(el("div", "bucket-bar"), el("span", "blbl", tr("js.settings.bucket.label")), bucketPicker(entry.key, choices, "seg bucket-seg")));
@@ -853,6 +870,9 @@
         var affected = new Map((result.affected_entries || [result.entry]).map(function (item) { return [entryID(item), item]; }));
         snapshot.entries = snapshot.entries.map(function (item) { return affected.get(entryID(item)) || item; });
         warnings.set(entryID(entry), result.warnings || []);
+        if (entry.key === "workflow.mode" && typeof ctx.refreshWorkflowModeSnapshot === "function") {
+          try { await ctx.refreshWorkflowModeSnapshot(); } catch (_) { /* Keep updated entry on transient refresh failure. */ }
+        }
         ctx.renderCounts();
         ctx.renderContent();
         if (!companion && extension.onMutate) {

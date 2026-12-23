@@ -413,9 +413,12 @@
     }
     function render() {
       if (st.disposed) return;
+      var nonSW = typeof ctx.isNonSWCopy === "function"
+        ? !!ctx.isNonSWCopy()
+        : !!(window.WsWorkflowModeUI && typeof window.WsWorkflowModeUI.isNonSWCopy === "function" && window.WsWorkflowModeUI.isNonSWCopy(ctx.state.projectSnapshot || ctx.state.snapshot));
       root.textContent = "";
       root.appendChild(el("h3", "wob-step-title", t("js.onboarding.harness.title")));
-      root.appendChild(el("p", "wob-step-lead", t("js.onboarding.harness.lead")));
+      root.appendChild(el("p", "wob-step-lead", t(nonSW ? "js.onboarding.harness.non_sw.lead" : "js.onboarding.harness.lead")));
       if (!st.data) {
         var wait = el("p", "wob-loading", t("js.onboarding.harness.loading"));
         wait.setAttribute("role", "status");

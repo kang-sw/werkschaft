@@ -183,12 +183,9 @@ const { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc } =
     assert.equal(await home.locator('[data-wob-config="workflow.prefer_subagent"] [data-wob-choice="on"]').getAttribute('aria-checked'), 'true', 'builtin preference starts on');
     await home.locator('[data-wob-config="workflow.prefer_subagent"] [data-wob-choice="off"]').click();
     await home.locator('[data-wob-row="workflow.prefer_subagent"] .wob-row-status[data-kind="ok"]').waitFor();
-    await home.locator('[data-wob-config="workflow.whiteboard_enabled"] [data-wob-choice="on"]').click();
-    await home.locator('[data-wob-row="workflow.whiteboard_enabled"] .wob-row-status[data-kind="ok"]').waitFor();
     const ch2Snap = await home.evaluate(() => fetch('/api/config/snapshot?scope=global', { credentials: 'same-origin' }).then(r => r.json()));
     assert.equal(snapVal(ch2Snap, 'workflow.lang'), koLang.name);
     assert.equal(snapVal(ch2Snap, 'workflow.prefer_subagent'), 'off');
-    assert.equal(snapVal(ch2Snap, 'workflow.whiteboard_enabled'), 'on');
     await checkNoOverflow('ch2-workflow');
     await shot(page, 'live-ch2-wide.png', home);
 
@@ -370,7 +367,7 @@ const { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc } =
     await toc(home, 'review-gates').click();
     await home.locator('.wob[data-chapter="review-gates"]').waitFor();
     assert.equal(await home.locator('[data-onboarding-settings-link]').getAttribute('data-href'), '/settings?section=review');
-    await home.locator('[data-wob-config="review.watermark_mode"] [data-wob-choice="nudge"]').click();
+    await home.locator('[data-wob-config="review.watermark_mode"] [data-wob-choice="require"]').click();
     await home.locator('[data-wob-row="review.watermark_mode"] .wob-row-status[data-kind="ok"]').waitFor();
     const mergesInput = home.locator('[data-wob-config="review.watermark_merges"]');
     await mergesInput.waitFor();
@@ -384,7 +381,7 @@ const { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc } =
     await mergesInput.press('Enter');
     await home.locator('[data-wob-row="review.watermark_merges"] .wob-row-status[data-kind="ok"]').waitFor();
     const projCh7 = await home.evaluate((id) => fetch('/api/config/snapshot?scope=project&target=' + encodeURIComponent(id), { credentials: 'same-origin' }).then(r => r.json()), wsID);
-    assert.equal(snapVal(projCh7, 'review.watermark_mode'), 'nudge');
+    assert.equal(snapVal(projCh7, 'review.watermark_mode'), 'require');
     assert.equal(Number(snapVal(projCh7, 'review.watermark_merges')), 15);
     await checkNoOverflow('ch7-review-gates');
     await shot(page, 'live-ch7-wide.png', home);
