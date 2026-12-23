@@ -465,7 +465,7 @@ func TestDaemonCutoverDiagnosticStartersAppendPrivateFlag(t *testing.T) {
 
 	dir := t.TempDir()
 	tr := daemonCutoverDiagTestTransfer(dir, 777777)
-	_, prepare, _ := dashboardStartersWithCutoverDiagnostic(context.Background(), dir,
+	_, prepare, _ := dashboardStarters(context.Background(), dir,
 		func() (string, error) { return "synthetic-candidate", nil }, false, tr)
 
 	admit, err := prepare(wsdashboard.DaemonArgs(0, false, 123))

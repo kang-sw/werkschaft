@@ -5,7 +5,10 @@ package wsdashboard
 import (
 	"os"
 	"os/exec"
+	"runtime"
 	"syscall"
+
+	"github.com/kang-sw/devenv/internal/wspathenv"
 )
 
 // startDetached starts exe in a new session, so it has no controlling
@@ -13,6 +16,10 @@ import (
 func startDetachedWithPipes(exe string, args []string, dir string, stdin, stdout *os.File, _ detachMode) (*exec.Cmd, error) {
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = dir
+	if runtime.GOOS == "darwin" {
+		// Match the PATH provided by the launchd wrapper.
+		cmd.Env = wspathenv.DarwinFallback(cmd.Environ())
+	}
 	if stdin != nil {
 		cmd.Stdin = stdin
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -50,9 +51,9 @@ import (
 //     intact in quarantine only after zero-survivor proof, before
 //     overwriting.
 //  3. No-consent (or non-destructive) crossing: the strict read-only
-//     preflight is preserved verbatim, plus a read-only process
-//     census so CLI ws-mcp survivors invisible to the record
-//     inventory still refuse (with survivors in the diagnostic).
+//     preflight always runs. Unless the floorless cache is proven
+//     pristine, a read-only process census also catches CLI ws-mcp
+//     survivors invisible to the record inventory.
 //     Nothing is ever killed without consent and destructive
 //     permission.
 //  4. Consented destructive crossing: bounded targeted stop first
@@ -123,6 +124,7 @@ type cutoverLadder struct {
 	// crosses); destructiveCrossing is the narrower stop permission.
 	crossing            bool
 	destructiveCrossing bool
+	mayBePristine       bool
 	lastSurvivors       []wsproctree.Survivor
 
 	batch          *wsquarantine.Batch
@@ -181,6 +183,9 @@ func runCutoverLadder(ctx context.Context, dir, candidateVersion string, consent
 
 	var carryIDs []string
 	intent, hasIntent, intentErr := hooks.readIntent(dir)
+	// Remember even a pre-floor intent that is cleared or quarantined
+	// below. Its removal cannot turn recovery into a fresh install.
+	l.mayBePristine = !corrupt && !hasFloor && !hasIntent && intentErr == nil && !l.destructiveCrossing
 	if intentErr != nil {
 		if !errors.Is(intentErr, errHolderCutoverIntentCorrupt) {
 			return cutoverLadderResult{}, holderCutoverIntentReadError(intentErr)
@@ -670,8 +675,72 @@ func (l *cutoverLadder) crossingFlow(ctx context.Context, carryIDs []string) (cu
 	return l.crossingConsented(ctx, carryIDs)
 }
 
+// pristineCutoverDir accepts only the staging directories, locks and logs
+// that can exist before a first startup. Any other entry (including a DB
+// sidecar, legacy tree or floor witness) or incomplete read requires census.
+// This is deliberately stricter than absence of destructive permission,
+// which can also mean an established cache with a same-minor endpoint.
+func pristineCutoverDir(dir string) bool {
+	d, err := os.Open(dir)
+	if err != nil {
+		return false
+	}
+	defer d.Close()
+	// More than the complete allowlist. Never enumerate history.
+	const limit = 16
+	entries, err := d.ReadDir(limit)
+	if (err != nil && err != io.EOF) || len(entries) == limit {
+		return false
+	}
+	for _, entry := range entries {
+		switch entry.Name() {
+		case stagedBinDir, "launcher":
+			if !entry.IsDir() {
+				return false
+			}
+		case "companion":
+			// The ephemeral pool creates companion/scratch before StartDaemon.
+			if !entry.IsDir() || !emptyCompanionScratch(filepath.Join(dir, entry.Name())) {
+				return false
+			}
+		case lockFileName, "launcher-start.lock", "dashboard.log", "dashboard.stderr.log", "dashboard.crash.log",
+			"dashboard.log.1", "dashboard.stderr.log.1", "dashboard.crash.log.1":
+			if !entry.Type().IsRegular() {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func emptyCompanionScratch(dir string) bool {
+	d, err := os.Open(dir)
+	if err != nil {
+		return false
+	}
+	defer d.Close()
+	entries, err := d.ReadDir(2)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "scratch" || !entries[0].IsDir() {
+		return false
+	}
+	scratch, err := os.Open(filepath.Join(dir, "scratch"))
+	if err != nil {
+		return false
+	}
+	defer scratch.Close()
+	_, err = scratch.Readdirnames(1)
+	return err == io.EOF
+}
+
 func (l *cutoverLadder) crossingNoConsent(ctx context.Context, carryIDs []string) (cutoverLadderResult, error) {
 	perr := l.hooks.preflight(ctx, l.dir)
+	if perr == nil && l.mayBePristine && pristineCutoverDir(l.dir) {
+		// A global same-user process list cannot attribute an unrelated
+		// daemon to a cache that has never had a predecessor.
+		return cutoverLadderResult{crossing: true}, nil
+	}
 	survivors, cerr := l.census(ctx)
 	if perr != nil {
 		l.lastSurvivors = survivors

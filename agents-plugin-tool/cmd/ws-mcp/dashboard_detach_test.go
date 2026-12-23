@@ -96,7 +96,7 @@ func TestDashboardReplacementLifetimeWiring(t *testing.T) {
 					return wsdashboard.OutcomeRunning, nil
 				})
 			case "serve upgrade":
-				spawn, prepare, _ := dashboardStarters(context.Background(), dir, func() (string, error) { return "candidate", nil }, false)
+				spawn, prepare, _ := dashboardStarters(context.Background(), dir, func() (string, error) { return "candidate", nil }, false, nil)
 				outcome := startDashboard(context.Background(), mcp.DashboardSettings{Enabled: true}, dir, 0, "", spawn, prepare, &log)
 				if outcome != wsdashboard.OutcomeUnavailable || !strings.Contains(log.String(), "ws-mcp: dashboard unavailable") || !strings.Contains(log.String(), denial.Error()) {
 					t.Fatalf("outcome %s, log %q", outcome, log.String())

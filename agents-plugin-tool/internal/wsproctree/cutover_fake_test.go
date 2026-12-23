@@ -1660,3 +1660,38 @@ func TestCutoverAdapterDeniedDarwinAmbiguousBlocksCore(t *testing.T) {
 		}
 	})
 }
+
+func TestCutoverDetachedStarterAndLaunchdSibling(t *testing.T) {
+	dir := t.TempDir()
+	const own = cutoverTestOwnUser
+	fake := newCutoverFakeBackend(300, own)
+	installCutoverFake(t, fake)
+	// launchd -> ws-mcp ancestor -> waiting starter -> detached dashboard.
+	// A separate launchd job still has its own shell and prior daemon.
+	fake.add(cutoverFakeProc(1, 0, "launchd", "uid:0"))
+	fake.add(cutoverFakeProc(298, 1, "ws-mcp", own))
+	starter := cutoverFakeProc(299, 298, "ws-mcp", own)
+	starter.Cmdline = []string{"ws-mcp", "daemon-start"}
+	fake.add(starter)
+	fake.add(cutoverFakeProc(300, 299, "ws-mcp-dashboard", own))
+	fake.add(cutoverFakeProc(400, 1, "sh", own))
+	fake.add(cutoverFakeProc(401, 400, "ws-mcp-dashboard", own))
+	// Matching the starter's name and argv grants no exclusion.
+	other := cutoverFakeProc(402, 1, "ws-mcp", own)
+	other.Cmdline = starter.Cmdline
+	fake.add(other)
+
+	got, err := Census(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cutoverAssertSurvivorPIDs(t, got, 401, 402)
+	if left, err := ForceStop(context.Background(), dir); err != nil || len(left) != 0 {
+		t.Fatalf("ForceStop survivors = %+v, err = %v", left, err)
+	}
+	killed := fake.killPIDs()
+	sort.Ints(killed)
+	if !reflect.DeepEqual(killed, []int{401, 402}) {
+		t.Fatalf("terminated PIDs = %v, want only siblings [401 402]", killed)
+	}
+}

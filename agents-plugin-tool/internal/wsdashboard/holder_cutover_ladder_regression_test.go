@@ -424,3 +424,76 @@ func TestCutoverLadderRegressionPreFloorCarryPreservedOnForwardFailure(t *testin
 		t.Fatalf("floor = %q, want untouched 0.56", got)
 	}
 }
+
+func TestCutoverLadderPristineCacheOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, artifact    string
+		consent, pristine bool
+	}{
+		{name: "empty", pristine: true},
+		{name: "cold startup", consent: true, pristine: true},
+		{name: "previous floor", artifact: MinorFloorFile},
+		{name: "floor witness", artifact: MinorFloorHighWaterFile},
+		{name: "empty intent cleared before preflight", artifact: holderCutoverIntentFile},
+		{name: "metadata", artifact: "metadata.sqlite", consent: true},
+		{name: "orphan sidecar", artifact: "metadata.sqlite-wal"},
+		{name: "hosted", artifact: "exec-jobs.db"},
+		{name: "sessions", artifact: "sessions/alpha/agent.json"},
+		{name: "legacy holders", artifact: "holders/one"},
+		{name: "Go holders", artifact: "holders-go/one"},
+		{name: "live holders", artifact: "live/holders-go/one"},
+		{name: "same minor endpoint veto", artifact: endpointFileName, consent: true},
+		{name: "used scratch", artifact: "companion/scratch/job"},
+		{name: "unknown prior state", artifact: "other.db"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			switch tc.artifact {
+			case "":
+				if tc.consent {
+					if err := os.MkdirAll(filepath.Join(dir, "companion", "scratch"), 0700); err != nil {
+						t.Fatal(err)
+					}
+					for _, path := range []string{lockFileName, "launcher-start.lock", "dashboard.log", "dashboard.stderr.log", "dashboard.crash.log", "bin/ws-mcp-dashboard", "launcher/runtime"} {
+						ladderWriteFile(t, filepath.Join(dir, path), "")
+					}
+				}
+			case MinorFloorFile:
+				writeTestMinorFloor(t, dir, "0.55\n")
+			case holderCutoverIntentFile:
+				if err := writeHolderCutoverIntent(dir, holderCutoverIntent{SchemaVersion: holderCutoverIntentSchemaVersion, Floor: "0.56"}); err != nil {
+					t.Fatal(err)
+				}
+			case endpointFileName:
+				ladderWriteFile(t, filepath.Join(dir, endpointFileName), `{"schema_version":1,"port":29417,"pid":4242,"version":"0.56.0","token":"synthetic"}`)
+			default:
+				ladderWriteFile(t, filepath.Join(dir, tc.artifact), "")
+			}
+			c := &ladderRegressionCounters{}
+			hooks := ladderRegressionHooks(c)
+			hooks.preflight = func(ctx context.Context, dir string) error {
+				c.preflight++
+				if tc.pristine {
+					return preflightHolderCutover(ctx, dir)
+				}
+				// Isolate the census decision from record parsing.
+				return nil
+			}
+			hooks.census = func(context.Context, string) ([]wsproctree.Survivor, error) {
+				c.census++
+				return []wsproctree.Survivor{{PID: 424242, Image: "ws-mcp"}}, nil
+			}
+			res, err := runCutoverLadder(context.Background(), dir, "0.56.1", tc.consent, false, hooks, io.Discard, nil)
+			if c.preflight != 1 || c.stop != 0 || c.force != 0 {
+				t.Fatalf("expected strict read-only preflight, got %+v, err=%v", c, err)
+			}
+			if tc.pristine {
+				if err != nil || !res.crossing || c.census != 0 {
+					t.Fatalf("fresh install: crossing=%v census=%d err=%v", res.crossing, c.census, err)
+				}
+			} else if !errors.Is(err, ErrCutoverHoldersActive) || c.census != 1 {
+				t.Fatalf("expected one census and survivor refusal, census=%d err=%v", c.census, err)
+			}
+		})
+	}
+}

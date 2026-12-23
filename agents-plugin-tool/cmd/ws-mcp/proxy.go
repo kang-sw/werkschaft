@@ -336,7 +336,7 @@ func (h *proxyHost) applyLANChange(server *mcp.Server) {
 			}
 			return wsdashboard.LaunchCandidate(exe, h.dir)
 		}
-		spawn, prepare, successorDone := dashboardStarters(ctx, h.dir, candidate, false)
+		spawn, prepare, successorDone := dashboardStarters(ctx, h.dir, candidate, false, nil)
 		outcome, err := wsdashboard.Ensure(ctx, wsdashboard.EnsureOptions{
 			Dir:                 h.dir,
 			Version:             version,
@@ -686,7 +686,7 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		return wsdashboard.LaunchCandidate(exe, dir)
 	}
 	cutoverDiagTransfer := newDaemonCutoverDiagnosticTransfer(dir)
-	spawn, prepare, successorDone := dashboardStartersWithCutoverDiagnostic(ctx, dir, candidate, strict, cutoverDiagTransfer)
+	spawn, prepare, successorDone := dashboardStarters(ctx, dir, candidate, strict, cutoverDiagTransfer)
 	opts := wsdashboard.EnsureOptions{
 		Dir:                 dir,
 		Version:             version,

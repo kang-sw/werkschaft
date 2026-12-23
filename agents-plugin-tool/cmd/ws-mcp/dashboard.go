@@ -427,20 +427,14 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		closeTracker()
 		return 0
 	}
-	splash := wssplash.Launch(wssplash.LaunchOptions{
-		Executable: exe,
-		Guard:      dashboardSplashGuardInput(runtime.GOOS, os.Getenv, hooks, nil),
-	})
-	if splash != nil {
-		defer splash.Close()
-	}
-	reportStage := func(stage string) {
-		if splash != nil {
-			splash.Report(stage)
-		}
-		if hooks.onProgress != nil {
-			hooks.onProgress(stage)
-		}
+	progress := dashboardStartupProgress{
+		onProgress: hooks.onProgress,
+		launch: func() *wssplash.Sink {
+			return wssplash.Launch(wssplash.LaunchOptions{
+				Executable: exe,
+				Guard:      dashboardSplashGuardInput(runtime.GOOS, os.Getenv, hooks, nil),
+			})
+		},
 	}
 	miniChat := &miniChatWiring{runner: agents, host: host, log: logw}
 	var trackerHookSnapshot *wsmeta.Snapshot
@@ -469,7 +463,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		LockWait:          *lockWait,
 		Log:               logw,
 		LogUnderLock:      logw.begin,
-		OnStartupProgress: reportStage,
+		OnStartupProgress: progress.report,
 		Proxy:             host,
 		Pprof:             wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv)),
 		// User-curated, so beside the config file rather than in the cache.
@@ -617,6 +611,8 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 			}
 		},
 	})
+	splash := progress.splash
+	defer splash.Close()
 	if err != nil {
 		stopPiProbe()
 		closeDoStates()
@@ -638,14 +634,14 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		closeTracker()
 		return fail(err)
 	}
-	reportStage(wssplash.StageIndex)
+	progress.report(wssplash.StageIndex)
 	postStartDone := make(chan struct{})
 	stopReadyBarrier := startStartupReadyBarrier(
 		daemon.InitialRefreshDone(),
 		postStartDone,
 		daemon.Done(),
 		func() {
-			completeStartupReady(reportStage, splash, wssplash.DefaultReadyDrainTimeout)
+			completeStartupReady(progress.report, splash, wssplash.DefaultReadyDrainTimeout)
 		},
 		func() {
 			splash.Close()
@@ -1156,26 +1152,20 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 
 var prepareDashboardSuccessor = wsdashboard.PrepareDetachedSuccessor
 
-func dashboardStarters(ctx context.Context, dir string, candidate func() (string, error), strict bool) (dashboardSpawner, dashboardPreparer, func() <-chan error) {
-	return dashboardStartersWithCutoverDiagnostic(ctx, dir, candidate, strict, nil)
-}
-
-// dashboardStartersWithCutoverDiagnostic is dashboardStarters plus the
-// detached diagnostic transfer: every spawn/prepare mints a fresh
-// attempt nonce and appends the private flag to the same-build
+// dashboardStarters wires the detached diagnostic transfer. Each
+// spawn or prepare mints a fresh attempt nonce and appends the private flag to the same-build
 // candidate's arguments (the candidate is this executable or its
 // staged copy), so a detached successor can report its typed cutover
 // diagnostic back through the attempt slot. A nil transfer creates an
 // ephemeral one for callers that never read the slot (LAN replacement);
 // the daemon-start starter passes its own so it can merge the result.
 // The in-process serve path never goes through here.
-func dashboardStartersWithCutoverDiagnostic(ctx context.Context, dir string, candidate func() (string, error), strict bool, transfer *daemonCutoverDiagnosticTransfer) (dashboardSpawner, dashboardPreparer, func() <-chan error) {
+func dashboardStarters(ctx context.Context, dir string, candidate func() (string, error), strict bool, transfer *daemonCutoverDiagnosticTransfer) (dashboardSpawner, dashboardPreparer, func() <-chan error) {
 	if transfer == nil {
 		transfer = newDaemonCutoverDiagnosticTransfer(dir)
 	}
-	// latestDone is the newest cold spawn's exit channel, replaced on every
-	// spawn (nil for launchd launches), so a wait never observes a stale
-	// exit from an earlier spawn.
+	// Replace latestDone on every cold spawn so a wait never observes
+	// a stale exit from an earlier spawn.
 	var mu sync.Mutex
 	var latestDone <-chan error
 	spawn := func(args []string) error {
