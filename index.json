@@ -479,18 +479,8 @@
     "261223-feat-companion-and-gallery-7scenery-overhaul": {
       "registered_at": "2026-12-23T13:52:40Z"
     },
-    "261223-refactor-ticket-handler-unification": {
-      "registered_at": "2026-12-23T14:45:32Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-23T15:10:08Z",
-        "impl": {
-          "branch": "impl/develop/goal-golf-hull"
-        }
-      }
+    "261224-bug-macos-launchd-qos-cutover-ancestry": {
+      "registered_at": "2026-12-23T18:42:09Z"
     }
   }
 }
