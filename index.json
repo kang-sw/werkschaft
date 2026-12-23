@@ -506,7 +506,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T06:37:39Z"
+        "touched_at": "2026-12-23T06:38:14Z",
+        "impl": {
+          "branch": "impl/develop/daily-nylon-tying"
+        }
       }
     },
     "261223-feat-rail-close-modal-noise": {
