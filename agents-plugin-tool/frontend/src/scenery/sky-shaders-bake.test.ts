@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HERO_FRAGMENT, PUFF_FRAGMENT, CIRRUS_FRAGMENT, NOISE_FRAGMENT, SHADOW_FRAGMENT } from './sky-shaders-bake.ts';
-import { SKY_BASE_GLSL, LAYERS } from './sky-shaders-contract.ts';
+import { SKY_BASE_GLSL, SNIPPET_UNIFORMS, LAYERS } from './sky-shaders-contract.ts';
 import { MEADOW_BASE_FRAG } from '../companion-stage/shader-meadow.ts';
 
 import {TRANSMITTANCE_FRAGMENT, MULTIPLE_FRAGMENT, VIEW_FRAGMENT} from './sky-shaders-air.ts';
@@ -77,17 +77,59 @@ test('all cached sky layers mirror into a closed turn and decode aligned banks b
   for (const layer of LAYERS) assert.equal(layer.period, Math.PI);
   for (const source of [CIRRUS_FRAGMENT, HERO_FRAGMENT, PUFF_FRAGMENT]) {
     assert.ok(source.includes('mod(pixel.x + uBakedPhase*uRes.x,uRes.x)'));
-    assert.ok(source.includes('storeCloud('));
   }
-  assert.ok(CIRRUS_FRAGMENT.includes('float fiber'));
+  for (const source of [HERO_FRAGMENT, PUFF_FRAGMENT]) assert.ok(source.includes('storeCloud('));
   for (const shift of ['uLayerShift', 'uPreviousShift']) assert.ok(SKY_BASE_GLSL.includes('uv + vec2(' + shift));
   const mix = SKY_BASE_GLSL.indexOf('mix(previous, current, f)');
   for (const bank of ['previous', 'current']) {
     const decode = SKY_BASE_GLSL.indexOf('decodeCloud(' + bank);
     assert.ok(decode > 0 && decode < mix);
   }
-  assert.ok(SKY_BASE_GLSL.includes('col = layer.rgb + layer.a*col'));
+  // Low clouds over hero clouds over cirrus over the sky, each weighted by what the nearer ones let through.
+  assert.ok(SKY_BASE_GLSL.includes('col = low.rgb + low.a*hero.rgb;'));
+  assert.ok(SKY_BASE_GLSL.includes('T = low.a*hero.a;'));
+  assert.ok(SKY_BASE_GLSL.includes('far = ice.rgb + ice.a*far;'));
+  assert.ok(SKY_BASE_GLSL.includes('col += open*far;'));
   assert.ok(SKY_BASE_GLSL.includes('return vec4(col,1.0-T)'));
+});
+
+test('cirrus bakes smooth strand fields and the compositor draws the strands per display pixel', () => {
+  // An atlas texel spans several display pixels, so a strand baked into it can only look blurred.
+  assert.ok(!CIRRUS_FRAGMENT.includes('storeCloud(L'));
+  assert.ok(CIRRUS_FRAGMENT.includes('vec4 fields = vec4(along,strand,slope,1.0-thick);'));
+  assert.ok(CIRRUS_FRAGMENT.includes('length(vec2(dFdx(strand),dFdy(strand))/step)'));
+  assert.match(SKY_BASE_GLSL, /float blur = s\.b\*uPixelAngle/);
+  assert.match(SKY_BASE_GLSL, /float keep = 1\.0-smoothstep\([^;]+blur\*freq\);/, 'every octave fades before a pixel can alias it');
+  assert.ok(SNIPPET_UNIFORMS.includes('uPixelAngle'));
+  // Vertex shaders include the snippet, and they have no derivatives.
+  assert.doesNotMatch(SKY_BASE_GLSL, /\b(dFdx|dFdy|fwidth)\b/);
+});
+
+test('eight-bit cirrus fields decode to what the bake stored', () => {
+  assert.ok(CIRRUS_FRAGMENT.includes('vec4(along/8.0+0.5,strand+0.5,slope/16.0,fields.w)'));
+  assert.ok(SKY_BASE_GLSL.includes('s.rgb = vec3(s.r*8.0-4.0,s.g-0.5,s.b*16.0);'));
+});
+
+test('a cirrus change crossfades finished strands, not the coordinates that place them', () => {
+  const start = SKY_BASE_GLSL.indexOf('vec4 cirrusLayer(vec2 uv)');
+  const layer = SKY_BASE_GLSL.slice(start, SKY_BASE_GLSL.indexOf('\n}', start));
+  assert.ok(layer.includes('cirrusVeil(textureLod(uCloudLayer0,uv+vec2(uLayerShift.x,0.0),0.0))'));
+  assert.ok(layer.includes('mix(cirrusVeil(textureLod(uCloudPrev0,uv+vec2(uPreviousShift.x,0.0),0.0)),a,f)'));
+  assert.ok(layer.includes('if (a <= 0.0) return vec4(0,0,0,1);'), 'open sky passes through untouched');
+});
+
+test('cirrus sweeps stay apart and leave most of the sky open', () => {
+  assert.ok(CIRRUS_FRAGMENT.includes('mod(cell.x+2.0*cell.y+floor(5.0*uSeedOffset.y),5.0) > 0.5'));
+  const holds = (x: number, y: number) => (((x + 2*y) % 5) + 5) % 5 === 0;
+  let held = 0;
+  for (let y = -10; y < 10; y++) for (let x = -10; x < 10; x++) {
+    if (!holds(x, y)) continue;
+    held++;
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++)
+      if (i || j) assert.ok(!holds(x + i, y + j), 'two sweeps touch at ' + [x, y]);
+  }
+  assert.equal(held, 400/5);
+  assert.match(CIRRUS_FRAGMENT, /thick \*= [^;]*\(1\.0-uAir\.y\)/, 'overcast hides the ice above it');
 });
 
 test('meadow sky converges to the distant ground fog target', () => {

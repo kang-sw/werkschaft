@@ -330,26 +330,62 @@ void main() {
 export const HERO_FRAGMENT = volume(true);
 export const PUFF_FRAGMENT = volume(false);
 
+// The atlas is several display pixels per texel, too coarse to hold a filament. It stores the
+// smooth fields the compositor draws strands from instead: distance along the wind, the strand
+// coordinate, its slope per radian, and one minus the thickness of the ice.
 export const CIRRUS_FRAGMENT = field + projection + `
 uniform float uCirrus;
+// Grid laid along the wind. At most one cell in five holds a sweep, and never two that touch,
+// because strands of different sweeps would cross.
+const vec2 CELL = vec2(0.95,0.37);
+vec4 roll(vec2 c) {
+  vec4 h = fract((c.xyxy+floor(uSeedOffset.xzxz*89.0)+61.0)*vec4(0.1031,0.1030,0.0973,0.1099));
+  h += dot(h,h.wzxy+33.33);
+  return fract((h.xxyz+h.yzzw)*h.zywx);
+}
+// Ice falling from a hooked head: strands fan out behind it, run downwind and draw together again.
+// The sweep bends the strand coordinate itself, so detail always follows the local shear, and
+// counts it from its own axis: near zero a half float still resolves the finest strands.
+void sweep(vec2 p, vec4 h, inout float along, inout float strand, inout float thick) {
+  float x = p.x/mix(1.15,1.85,h.x)+0.5, up = clamp(1.0-x,0.0,1.35);
+  float girth = mix(0.15,0.30,h.y);
+  float v = (p.y-(h.z < 0.5 ? -0.28 : 0.28)*up*up)
+    /(girth*(0.30+0.70*smoothstep(0.0,0.42,x)-0.35*smoothstep(0.42,1.1,x)));
+  float hold = (1.0-smoothstep(0.5,0.7,abs(x-0.5)))*(1.0-smoothstep(1.0,1.8,abs(v)));
+  strand = mix(strand,v*girth,hold);
+  along += hold*(2.0*h.w-1.0);
+  if (x <= 0.0 || x >= 1.0 || abs(v) >= 1.0) return;
+  vec4 ragged = weatherNoise(vec3(0.6*v,0.4*x,h.w+uScroll*0.000125),1.0,1.0);
+  float body = (1.0-v*v)*(1.0-v*v)*smoothstep(0.0,0.28,x-0.22*ragged.g)
+    *(1.0-smoothstep(0.30,1.0,x+0.45*(0.7-ragged.r)));
+  thick = 1.0-(1.0-thick)*(1.0-min(0.96,1.35*body)*(0.6+0.4*smoothstep(0.35,0.7,ragged.r)));
+}
 void main() {
   vec2 pixel;
   vec3 d = direction(pixel);
-  vec2 plane = d.xz/max(d.y,0.045);
-  vec3 p = vec3(plane.x, -uScroll*0.000125, plane.y);
-  vec4 jet = weatherNoise(p*vec3(0.27,1.0,0.27),1.0,0.0);
-  // Sample along a sheared, curling wind field. Vary the noise slice
-  // across the jet to avoid repeating a single strip of the 3D volume.
-  p.xz = rotateXZ(p.xz,0.31) + (jet.ba-0.5)*0.24;
-  p.y += dot(p.xz,vec2(0.12,0.57));
-  p.z += 0.25*jet.r + 0.12*sin(1.8*p.x + jet.g);
-  vec4 veil = weatherNoise(p*vec3(0.41,1.0,2.1),1.0,0.0);
-  float fiber = weatherNoise(p*vec3(0.89,1.0,6.7),1.0,0.5).r;
-  float a = smoothstep(0.08,0.34,d.y)*smoothstep(0.28,0.73,jet.r)
-    * smoothstep(0.26,0.82,0.48*veil.r+0.52*fiber);
-  a *= 0.58*uCirrus*uMacroParams.w*(1.0-0.7*uAir.y)*smoothstep(0.0,0.25,uMacroParams.x);
-  vec3 L = directLight(uSkyView,10.0)*(0.68+0.19*hgLobe(dot(d,localLight(uLight)),0.67));
-  outColor = storeCloud(L*a,1.0-a,pixel);
+  // A domed sheet. The flat one runs off as 1/y and stacks its streaks into scanlines.
+  // The wind crosses the view: seen end on, a sweep would hang like a curtain.
+  vec2 q = rotateXZ(d.xz/(d.y+0.32),0.42);
+  q.y += 0.09*sin(1.9*q.x+6.2832*uSeedOffset.x);
+  float along = q.x, strand = q.y, thick = 0.0;
+  vec2 home = floor(q/CELL);
+  for (int j=-1; j<=1; ++j)
+  for (int i=-1; i<=1; ++i) {
+    vec2 cell = home+vec2(i,j);
+    if (mod(cell.x+2.0*cell.y+floor(5.0*uSeedOffset.y),5.0) > 0.5) continue;
+    vec4 h = roll(cell);
+    if (fract(7.0*h.w+h.y) > 0.95*uMacroParams.w) continue;
+    sweep(q-(cell+0.5+0.3*(h.wx-0.5))*CELL,h,along,strand,thick);
+  }
+  thick *= min(1.0,1.5*uCirrus)*smoothstep(0.04,0.20,d.y)*(1.0-uAir.y)*(1.0-0.6*uAir.z)
+    *smoothstep(0.05,0.30,uMacroParams.x);
+  // Radians per texel, with the row warp of direction().
+  float open = 2.0-gl_FragCoord.y/uRes.y;
+  vec2 step = vec2(uPeriod*sqrt(max(1e-4,1.0-d.y*d.y))/uRes.x,
+    2.0*(uElRange.y-uElRange.x)/(open*open*uRes.y));
+  float slope = length(vec2(dFdx(strand),dFdy(strand))/step);
+  vec4 fields = vec4(along,strand,slope,1.0-thick);
+  outColor = uEncoded > 0.5 ? vec4(along/8.0+0.5,strand+0.5,slope/16.0,fields.w) : fields;
 }`;
 
 export const SHADOW_FRAGMENT = field + towers + billows + `

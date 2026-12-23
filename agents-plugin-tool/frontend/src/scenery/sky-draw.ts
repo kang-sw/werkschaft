@@ -74,6 +74,8 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
       const encoded = (i: number) => units?.[i]?.B.halfFloat ? 0 : 1;
       g.uniform4f(loc.uEncodedBanks, encoded(0), encoded(1), ctx.res?.air.view.halfFloat ? 0 : 1, encoded(3));
     }
+    // Every camera here sees about 0.9 radians top to bottom, so the backing height gives the pixel.
+    if (loc.uPixelAngle) g.uniform1f(loc.uPixelAngle, 0.9 / Math.max(240, finite(g.drawingBufferHeight, 900)));
     if (loc.uMoonDir != null) g.uniform3fv(loc.uMoonDir, ctx.moonDir);
     if (loc.uMoonColor != null) g.uniform3fv(loc.uMoonColor, ctx.moonColor);
     if (loc.uSunDir! != null) g.uniform3fv(loc.uSunDir!, env.sunW);
