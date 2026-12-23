@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 329dfc4cf328d3ae
 sage-review-completeness-reviewed: 329dfc4cf328d3ae
+completed: 2026-12-24
 ---
 
 # Unify Ticket Handler Orchestration, Thin Fact-Populator Alias, and Strict Design-Reviewer Boundary
@@ -150,3 +151,14 @@ This ticket unifies grounding and orchestration into `ticket-handler` as sole wr
    - Run Python skill/dispatch/mirroring contract test suite (including `test_skill_dispatch_contracts.py`)
    - Run Go tests across `internal/mcp` (ticket review text, `tickets_verify`, `implement_resolver`, `server_tickets`, playbook render/override/harness goldens), `internal/wsdoc`, and `internal/wstestutil` static guards (`TestTestwaitRatchet`, `TestWindowsTestStaticGuards`)
    - Verify shipped-surface boundary (0 `devenv`-only terms in changed shipped files) and confirm `ticket-fact-populator` alias still renders cleanly with `delegates: false` and `tier-role: ticket-fact-populator`.
+
+### Result (c5701a561a) - 2026-12-24
+
+- Landed the sole-writer `ticket-handler` with four operations, neutral `Evidence:`, shared `populate-facts` reporting, bounded factual self-audit when design is skipped, selective clean-verdict reuse, and conditional confirmation. Superseding complete results invalidate both explicit-confirm and auto-proceed authority. The elevated `revise` design/no-stamp exception remains explicit.
+- Retained the T0 deprecated `ticket-fact-populator` leaf alias: inline grounding, zero child spawns, and optional commit only with a caller-supplied named Git branch. Run now dispatches the handler with that branch. Preserved the 11-row Route Facts schema, bounded rationale queries, override/dispatch markers, frozen-phase rules, and independent design critique.
+- Updated exactly three production Go guidance strings; no runtime logic, MCP schema, or store changes. Synchronized the two changed playbook descriptions across all 11 locale tables, regenerated the six manifest hashes and nine affected harness-wording goldens, and updated companion contract tests. Re-pinned the raw assembled-manual fixture after proving the original fixture passes on a read-only base archive.
+- First complete reviewable candidate: `c5701a561a`; final substantive candidate after the fit repair: `3c3a19687c9b2d759cc2b24063aa4d4508146138`. Full independent four-lens `:large` review covered `e47d0d086a788bb81cd9416095007963dee247d1..3c3a19687c9b2d759cc2b24063aa4d4508146138` in two rounds (Round 2 limited to finding closure and repair regressions). Correctness, fit, test, and performance are clean; independent same-daemon receipts are recorded for the final range. No escalation or unresolved findings.
+- Verification: `python3 -m unittest discover agents-plugin-wsflow/tests`: 273 run, 268 passed, five platform/external-fixture skips; generator unit tests: 18/18 passed. Integrated Go checks: MCP 142 passed; wsdoc 300 passed/one environment skip; wsrsrc 121 passed/two opt-in generator skips; wstestutil 55 passed, including `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`. The repaired locale package passed in full; both tier-role checks, the changed Python test in isolation, and all 33 dispatch tests passed. Both static guards and full Python discovery were repeated after the repair. `go vet` passed for mcp, wsdoc, wsrsrc, wstestutil, and wsi18n. Zero warnings.
+- Package verification: manifest regeneration, normal asset generation, `--check`, and `--inventory` passed (120 embedded inputs, 97 resource manifest files). All nine affected goldens were regenerated, inspected against source, and passed without regeneration; six other snapshots stayed unchanged. Shipped-surface neutrality and alias rendering/leaf identity passed. All six changed playbooks received separate target-only fresh-reader audits; validated findings were repaired.
+- Decisions: preserve schema/report/safety clarity over the approximate compression target (6,935 to 5,744 words, -17.2% overall; core 4,685 to 3,628, -22.6%). Kept the legacy override/catalog/review-text wording explicitly excluded by the plan. The ticket's `RoleModel` pointer refers to an existing frontmatter declaration, not a body placeholder; preserved that source behavior.
+- Omitted: unfiltered backend race, frontend/browser, release, benchmark, and daemon-reload suites were outside this advisory/prose/fixture surface. Generated embedded assets are intentionally gitignored; canonical sources and manifest are committed. No merge or push was performed.
