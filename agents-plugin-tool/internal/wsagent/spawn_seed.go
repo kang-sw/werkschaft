@@ -134,7 +134,7 @@ func (r *Runner) closedNodeLocked(n *spawnNode) bool {
 // with no cached row or summary.
 func closedRecordStatus(rec Record) string {
 	st := StatusClosed
-	if rec.Backend != BackendPi && rec.ClosedAt == "" && rec.handedOff() {
+	if closedRecordHandedOff(rec) {
 		st = StatusHandedOff
 	}
 	if rec.historicalAssociation {
