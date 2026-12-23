@@ -482,6 +482,9 @@
     "261224-refactor-split-desktop-runtime-manager": {
       "registered_at": "2026-12-23T19:38:38Z"
     },
+    "261224-refactor-split-dev-and-headless-scripts": {
+      "registered_at": "2026-12-23T19:38:49Z"
+    },
     "261224-refactor-split-frontend-ts-wave1": {
       "registered_at": "2026-12-23T19:38:33Z"
     },
