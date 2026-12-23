@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 01e3ed21938debbc
 sage-review-completeness-reviewed: 01e3ed21938debbc
+completed: 2026-12-23
 ---
 
 # Simplify the permanent session-close confirmation modal
@@ -111,6 +112,25 @@ Acceptance:
 - The modal is visually aligned with `2cc6f2e331ed`/`p1040`, its disclosure toggle remains reachable in long lists, and its actions are only Cancel and Close permanently.
 - Close-incomplete retains its current report semantics: no state chips, failed group tinted, and dismiss-only dialog behavior.
 - All 11 locale tables pass key and placeholder parity; no backend source or close-preview schema changes are present.
+
+### Result (db3e166a3367) - 2026-12-23
+
+- **Landed (`db3e166a3367`):** Implemented the permanent session-close confirmation modal refinement as a T0 frontend + CSS + 11-locale `wsi18n` change (no backend or `/agents/{id}/close-preview` JSON schema edits):
+  - `agents-plugin-tool/frontend/src/lib/rail-close.ts`: Relaxed only the state check in `isClosePreview` to admit unknown nonblank states (including `unknown`) while retaining blank/non-string rejection and `closed`/`handed_off` target/affected rejection (`(6826)=a`). Classified `running`, `permission`, `compacting`, `holding`, and any unrecognized nonblank state as immediately visible active rows with human labels and subtle tonal state chips (neutral chip + raw text for unknown states); folded inactive descendants (`idle`, `parked`, `archived`, `handed_off`, `closed`) into one quiet sticky expandable disclosure row with localized per-state counts (omitted when zero inactive descendants per `(6827)=ok`); folded excluded linked sessions using the same disclosure pattern (`(6815)=a`). Expansion renders the complete affected cascade in exact backend deepest-first order and reveals raw IDs as subtle inline monospace metadata (tooltip-only when collapsed per `(6814)=a`). Scoped preview layout/notice under `data-mode="preview"` and kept Close-incomplete outcome reports on `data-mode="outcome"` with no state chips and `.rdnote.bad` intact.
+  - `agents-plugin-tool/internal/wsdashboard/assets/dashboard-rail.css`: Styled `.rail-close[data-mode="preview"]` quiet summary rows, tonal state chips, sticky keyboard-reachable disclosure toggles, inline expanded monospace IDs, and calm secondary single-line notice without altering `.rdnote.bad` or outcome/other delete dialogs.
+  - `agents-plugin-tool/internal/wsi18n/tables/*.json` (all 11 locales): Added/updated the 16 close-modal localization keys (concise single-line notice per `(6813)=a`, softened sub-sessions heading, disclosure summary/count/toggle copy) with full double-quoted key literals.
+  - `agents-plugin-tool/frontend/src/lib/rail-close.test.ts` and `agents-plugin-tool/internal/wsdashboard/testdata/rail-close-browser-helpers.cjs`: Added isolated unit coverage for active/inactive classification, unknown-state acceptance and visibility, zero-inactive omission, exact expanded ordering, excluded disclosure, tooltip vs inline IDs, concise notice, and unchanged cancel/no-write and outcome behavior; updated shared browser helper for collapsed/expanded disclosure verification.
+- **Verification (`db3e166a3367`):**
+  - `node --test frontend/src/lib/rail-close.test.ts`: 20/20 pass.
+  - `node frontend/build.mjs --install && npm run --prefix frontend verify`: pass (typecheck, 5096 unit + 2556 node tests, `frontendcontract` + `jstestwait`).
+  - `python3 scripts/generate-package-assets.py && python3 scripts/generate-package-assets.py --check`: pass.
+  - `go test -count=1 ./internal/wsi18n`: pass (11-locale parity, unused-key sweep, placeholder & duplicate-key checks).
+  - `go test -count=1 -run 'RailClose|Confirm|GeneratedAsset|I18n|TestGitWatcherFoldsRefreshRequests|TestExecJobsChangedReachesTheRailStream' ./internal/wsdashboard`: pass.
+  - `go test -tags browser -count=1 -run '^(TestSubagentChildCloseBrowser|TestRailArchiveTrashBrowser)$' ./internal/wsdashboard`: pass.
+  - Visual check (Playwright, dark/light & ko/en): `compared live-heavy-collapsed-dark.png vs ref-mockup-heavy-dark.png: match` (460px modal width, 297px non-scrolling height, single-line notice, sticky disclosure, Close-incomplete outcome unchanged).
+  - Omitted: unfiltered `-tags browser` sweeps for `internal/wsdashboard`/`internal/wswhiteboard` (per ticket/manual constraints) and full unfiltered untagged `./internal/wsdashboard` (exceeded 10m default timeout; replaced by focused package filter above).
+- **Review:** Full 4-lens `:large` review (`code-review-correctness`, `code-review-fit`, `code-review-test`, `code-review-performance`) over `bb2725a29649..db3e166a3367` — all 4 partitions clean (0 Critical, 0 Important; 4 Minor noted in findings artifacts: 3 Fit, 1 Test; no `escalation:` signals).
+- **Decisions:** Used backend wire value `permission` (not `awaiting_permission`) per `rail_close_plan.go:111`; scoped preview notice/disclosure styling strictly under `.rail-close[data-mode="preview"]` so `.rdnote.bad` and Close-incomplete outcomes stay untouched.
 
 ## Verification
 
