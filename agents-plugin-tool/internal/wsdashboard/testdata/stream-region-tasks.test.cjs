@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 function world() {
   const frames = [], resets = [], applied = [], hashes = {};
   const c = { hiddenRegions: {}, hidden: false, skew: false,
@@ -11,7 +12,7 @@ function world() {
     applyRegions: evs => evs.forEach(e => { applied.push(e.name + ':' + e.hash); hashes[e.name] = e.hash; }),
     streamConnected: true, streamBaselines: {} };
   vm.createContext(c);
-  const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-stream.js'), 'utf8');
+  const source = readAssetSource('wsdashboard', 'dashboard-stream.js');
   vm.runInContext(source.slice(source.indexOf('  var pendingRegions ='), source.indexOf('  var lastBootId =')), c);
   c.tlCount = c.tlShown = () => {};
   const swap = fs.readFileSync(path.join(__dirname, '../assets/dashboard-session-swap.js'), 'utf8');
@@ -62,7 +63,7 @@ test('single reveal and explicit consumer barriers install synchronously without
   w.c.showRegions();
   assert.deepEqual(w.applied, ['board:one']);
   assert.equal(w.frames.length, 0);
-  const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-stream.js'), 'utf8');
+  const source = readAssetSource('wsdashboard', 'dashboard-stream.js');
   const at = source.indexOf('    function onRegion(ev)');
   vm.runInContext(source.slice(at, source.indexOf('\n    }\n', at) + 6), w.c);
   const connectAt = source.indexOf('  function connect(withoutBoard)');

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 const js = fs.readFileSync(path.join(__dirname, 'assets/dashboard-workpanel.js'), 'utf8');
 const css = fs.readFileSync(path.join(__dirname, 'assets/dashboard-workpanel.css'), 'utf8');
 // The controller's declarations, without its init block (which wires the
@@ -65,7 +66,7 @@ test('the head live indicator follows the stream through the connected hook', ()
   assert.ok(dot.classList.contains('off'));
   h.c.wpStreamSync(true);
   assert.ok(!dot.classList.contains('off'));
-  const stream = fs.readFileSync(path.join(__dirname, 'assets/dashboard-stream.js'), 'utf8');
+  const stream = readAssetSource('wsdashboard', 'dashboard-stream.js');
   assert.match(stream, /if \(typeof wpStreamSync === "function"\) wpStreamSync\(on\);/);
 });
 

@@ -6,12 +6,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const assets = path.join(__dirname, '..', 'assets');
 const modelSrc = fs.readFileSync(path.join(assets, 'dashboard-locks.js'), 'utf8');
 const viewSrc = ['dashboard-locks-view.js', 'dashboard-locks-telemetry.js', 'dashboard-locks-timeline.js']
   .map(f => fs.readFileSync(path.join(assets, f), 'utf8')).join('');
-const streamSrc = fs.readFileSync(path.join(assets, 'dashboard-stream.js'), 'utf8');
+const streamSrc = readAssetSource('wsdashboard', 'dashboard-stream.js');
 
 function extractBlock(src, startRe, endRe) {
   const start = src.search(startRe);

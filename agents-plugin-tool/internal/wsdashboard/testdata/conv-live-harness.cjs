@@ -11,7 +11,7 @@ const vm = require("node:vm");
 const { readAssetSource } = require("./asset-source.cjs");
 
 const assetsDir = path.join(__dirname, "..", "assets");
-const convSrc = fs.readFileSync(path.join(assetsDir, "dashboard-conversation.js"), "utf8");
+const convSrc = readAssetSource("wsdashboard", "dashboard-conversation.js");
 const auditSrc = readAssetSource("wsdashboard", "dashboard-audit-rows.js");
 const navSrc = fs.readFileSync(path.join(assetsDir, "dashboard-conv-navigation.js"), "utf8");
 const foldSrc = fs.readFileSync(path.join(assetsDir, "dashboard-whiteboard-only.js"), "utf8");

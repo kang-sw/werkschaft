@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const {El, parse} = require("./conv-live-harness.cjs");
+const {readAssetSource} = require("./asset-source.cjs");
 const read = name => fs.readFileSync(path.join(__dirname, "../assets", name), "utf8");
 const delivery = read("dashboard-composer-delivery.js"), status = read("dashboard-composer-status.js");
 function fixture() {
@@ -77,7 +78,7 @@ assert.equal(laterEl.querySelector("[data-steer]").getAttribute("data-steer"), "
 });
 
 function patchHarness(initialOutbox, canSteer = true) {
-  const convSrc = read("dashboard-conversation.js");
+  const convSrc = readAssetSource("wsdashboard", "dashboard-conversation.js");
   const bubbleSrc = read("dashboard-composer-outbox-bubble.js");
   const cur = new El("div");
   cur.className = "conv clive";

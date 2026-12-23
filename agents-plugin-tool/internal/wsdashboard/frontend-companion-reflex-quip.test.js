@@ -229,7 +229,7 @@ test("stage quip enforces textContent-only XSS safety, 140-rune clamp, head-rela
 });
 
 test("stream and lifecycle wire companion-brain-state SSE to reflex and Messenger handoff", () => {
-  const stream = fs.readFileSync(path.join(__dirname, "assets", "dashboard-stream.js"), "utf8");
+  const stream = readAssetSource("wsdashboard", "dashboard-stream.js");
   const lifecycle = readAssetSource("wsdashboard", "dashboard.js");
   assert.match(stream, /"companion-brain-state":\s*onCompanionBrainState/);
   assert.match(stream, /new CustomEvent\("ws-companion-brain-state"/);

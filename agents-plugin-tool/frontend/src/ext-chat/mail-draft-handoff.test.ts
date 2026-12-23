@@ -5,7 +5,12 @@ import vm from 'node:vm';
 import { handoffEvent } from './mail-draft-handoff.ts';
 import { lineDiff, parseRecipients, recipientChanges, sameField } from './mail-draft-text.ts';
 
-const source = readFileSync(new URL('../../../internal/wsdashboard/assets/dashboard-stream.js', import.meta.url), 'utf8');
+const source = [
+  'dashboard-stream.js',
+  'dashboard-stream-patches.js',
+  'dashboard-stream-reload.js',
+  'dashboard-stream-connect.js',
+].map(name => readFileSync(new URL('../../../internal/wsdashboard/assets/' + name, import.meta.url), 'utf8')).join('');
 const slice = /\n {2}function prefillPrompt\([\s\S]*?\n {2}if \(window\.WsRouterStack/.exec(source)![0].replace(/\n {2}if \(window\.WsRouterStack$/, '');
 
 test('the session page takes a prompt only for its own live composer and never sends', () => {

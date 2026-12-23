@@ -417,7 +417,12 @@ test("children markers are unique and framed body metadata may replace omitted h
 
 test("adapter rejects malformed referenced html and reconnects without a revision", () => {
   const adapter = fs.readFileSync(path.join(__dirname, "../../../internal/wsdashboard/assets/dashboard-board-json.js"), "utf8");
-  const stream = fs.readFileSync(path.join(__dirname, "../../../internal/wsdashboard/assets/dashboard-stream.js"), "utf8");
+  const stream = [
+    "dashboard-stream.js",
+    "dashboard-stream-patches.js",
+    "dashboard-stream-reload.js",
+    "dashboard-stream-connect.js",
+  ].map(name => fs.readFileSync(path.join(__dirname, "../../../internal/wsdashboard/assets", name), "utf8")).join("");
   const start = stream.indexOf("    function onBoardJSON(");
   const handler = stream.slice(start, stream.indexOf("    function onBoardTopics(", start));
   for (const snapshot of [true, false]) {
