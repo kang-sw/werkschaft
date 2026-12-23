@@ -53,6 +53,10 @@ test("the highest possible storm crest stays under the lowest eye height", () =>
   assert.ok(high > low, "scrolling up raises the eye");
   const amplitude = OCEAN_WAVES.slice(0, OCEAN_SWELLS).reduce((sum, w) => sum + w.steepness * w.length / (2 * Math.PI), 0);
   assert.ok(OCEAN_SWELL_GAIN[1] > OCEAN_SWELL_GAIN[0], "wind raises the swell");
+  // The settling towards the horizon may only lower the swell, never lift it past this bound.
+  const settle = functionBody("sea").match(/float swellGain = mix\([^)]*\) \* mix\(([\d.]+), ([\d.]+), ss\([^)]*-ry\)\)/);
+  assert.ok(settle, "horizon settling");
+  assert.ok(Number(settle[1]) < Number(settle[2]) && Number(settle[2]) <= 1);
   // The slab march starts at this height, so an eye inside it would clip the near sea.
   const crest = amplitude * OCEAN_SWELL_GAIN[1] * (1 - OCEAN_CREST_MEAN);
   assert.ok(crest < low * 0.75, `crest ${crest} eye ${low}`);

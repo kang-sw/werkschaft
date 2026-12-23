@@ -181,6 +181,8 @@ vec3 surface(vec3 ro, vec3 rd, float t, float wind, float swellGain){
   vec3 col = mix(body, refl * open, fres);
 
   col += uSunCol * (sun * clear * shade * 0.55 * glitter(rd, stageSunDir(), slope, var, cosV));
+  // A low sun also fills the faces beside its path, which would read as black humps against it.
+  col += uSunCol * (sun * clear * shade * (1.0 - high) * 1.6 * glitter(rd, stageSunDir(), slope * 0.4, var + 0.045, cosV));
   col += mix(uMoonCol, vec3(dot(uMoonCol, vec3(0.34))), 0.55) * (night * clear * 6.0 * glitter(rd, stageMoonDir(), slope, var + 0.0015, cosV));
 
   // Whitecaps: only where trains converge into a steep crest, torn into lace.
@@ -193,8 +195,8 @@ vec3 surface(vec3 ro, vec3 rd, float t, float wind, float swellGain){
     vec2 fpv = p + uTime * vec2(0.03, -0.05);
     float web = 1.0 - abs(on(fpv * vec2(5.0, 7.0) + warp * 2.6) * 2.0 - 1.0);
     float fine = 1.0 - abs(on(fpv * vec2(13.0, 18.0) - warp * 4.0) * 2.0 - 1.0);
-    float lace = mix(web * 0.72 + fine * 0.28, 0.5, ss(0.03, 0.16, foot.x));
-    float foam = ss(0.42, 1.58, lace + cap * 1.05) * ss(0.0, 0.25, cap);
+    float lace = mix(web * 0.85 + fine * 0.15, 0.5, ss(0.02, 0.10, foot.x));
+    float foam = ss(0.34, 1.66, lace + cap * 1.05) * ss(0.0, 0.25, cap);
     row *= ss(0.30, 0.85, lace) * ss(0.35, 0.75, on(p * 0.17 + 3.0));
     vec3 white = vec3(0.86, 0.93, 0.96) * (uAmb * mix(0.8, 1.15, dull) + key * (0.08 + 0.17 * max(dot(n, uKeyDir), 0.0)));
     col = mix(col, white * (0.72 + 0.5 * lace), clamp(foam + row, 0.0, 0.92));
@@ -209,7 +211,8 @@ vec3 surface(vec3 ro, vec3 rd, float t, float wind, float swellGain){
 vec3 sea(vec3 ro, vec3 rd, float wind){
   float ry = min(rd.y, -1e-4), px = pxWorld(1.0);
   vec2 along = normalize(rd.xz), across = vec2(-along.y, along.x);
-  float swellGain = mix(${glf(OCEAN_SWELL_GAIN[0])}, ${glf(OCEAN_SWELL_GAIN[1])}, wind);
+  // Swells settle towards the horizon, so far crests melt into the mist instead of standing out as humps.
+  float swellGain = mix(${glf(OCEAN_SWELL_GAIN[0])}, ${glf(OCEAN_SWELL_GAIN[1])}, wind) * mix(0.40, 1.0, ss(0.02, 0.22, -ry));
 
   // Relief: march the swell slab. Trains the pixel cannot resolve are flattened
   // first, so the slab thins out and the bounded step count holds to the horizon.
