@@ -891,7 +891,12 @@ test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preser
 });
 
 test("dashboard-stream routerOpenSettings and routerWarn bridge framed, top-level, and plain draft warnings", () => {
-  const source = readFileSync(new URL("../../internal/wsdashboard/assets/dashboard-stream.js", import.meta.url), "utf8");
+  const source = [
+    "dashboard-stream.js",
+    "dashboard-stream-patches.js",
+    "dashboard-stream-reload.js",
+    "dashboard-stream-connect.js",
+  ].map(name => readFileSync(new URL("../../internal/wsdashboard/assets/" + name, import.meta.url), "utf8")).join("");
   const start = source.indexOf("  function routerOpenSettings(");
   const end = source.indexOf("  if (window.WsRouterStack && $(\"erouter-dock\"))", start);
   assert.ok(start >= 0 && end > start, "routerOpenSettings/routerWarn helpers must exist in dashboard-stream.js");

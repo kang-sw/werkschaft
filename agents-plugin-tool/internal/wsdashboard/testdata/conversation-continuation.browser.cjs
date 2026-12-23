@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
+const { readAssetSource } = require('./asset-source.cjs');
 const assets = path.join(__dirname, '../assets');
 const shared = path.join(__dirname, '../../wswhiteboard/assets');
 const asset = name => fs.readFileSync(path.join(assets, name), 'utf8');
@@ -52,7 +53,7 @@ test('continuation first visible paint, local dates, timestamps and flush geomet
           }
           requestAnimationFrame(sample);
         `;
-        const script = setup + common('layout-phase.js') + common('residency-ledger.js') + asset('dashboard-time-format.js') + asset('generated/conv-date-separator-classic.mjs') + asset('dashboard-conversation.js') + `
+        const script = setup + common('layout-phase.js') + common('residency-ledger.js') + asset('dashboard-time-format.js') + asset('generated/conv-date-separator-classic.mjs') + readAssetSource('wsdashboard', 'dashboard-conversation.js') + `
           window.continuationAPI={mergeEntries,convoDatePlan,convoDateApply,convoWBPut,convoResidencyClear,queueConvoResidency,entriesBox,frag};
         `;
         await page.setContent(`<!doctype html><html data-theme="${theme}"${compact ? ' data-compact="1"' : ''}><head><style>${css} #convo{height:700px;overflow:auto} body{margin:0}</style></head><body><main id="convo"><div id="entries"><div class="conv centries" data-wb-init="1">${card('01',at(-60000))}${card('02',at(60000))}${card('03',at(120000))}<article class="wbeffects wbupdate" data-entry="04"><div class="wbupdate-head"><time data-ms="1">fallback clock</time></div></article></div></div></main><script>${script.replace(/<\/script/gi,'<\\/script')}</script></body></html>`);

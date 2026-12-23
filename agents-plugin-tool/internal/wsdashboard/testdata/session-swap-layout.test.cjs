@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const { createHarness } = require('./convo-scroll-harness.cjs');
+const { readAssetSource } = require('./asset-source.cjs');
 const asset = name => fs.readFileSync(path.join(__dirname, '..', 'assets', name), 'utf8');
 function fn(file, name) {
   const match = asset(file).match(new RegExp('^  function ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm'));
@@ -209,9 +210,11 @@ test('nearTop uses planned pin/restore, starts at most one request, and never re
     // nearTop also nudges the conversation residency window; its own contracts
     // live in conversation-residency.test.cjs.
     c.queueConvoResidency = () => {};
-    const conversation = asset('dashboard-conversation.js');
+    const conversation = readAssetSource('wsdashboard', 'dashboard-conversation.js');
     vm.runInContext(conversation.slice(conversation.indexOf('  function entriesBox('), conversation.indexOf('  function frag(')), c);
-    vm.runInContext(fn('dashboard-conversation.js', 'firstEntryEl'), c);
+    const firstEntryMatch = conversation.match(/^  function firstEntryEl\([^\n]*\{[\s\S]*?^  \}/m);
+    assert.ok(firstEntryMatch, 'firstEntryEl');
+    vm.runInContext(firstEntryMatch[0], c);
     const navigation = asset('dashboard-conv-navigation.js');
     vm.runInContext(navigation.slice(navigation.indexOf('  var histBefore ='), navigation.indexOf('  // --- #entry=')), c);
     c.wsWritePhase(() => w.write('boot-apply'));

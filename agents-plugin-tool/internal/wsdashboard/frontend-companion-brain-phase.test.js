@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 const ASSETS_DIR = path.join(__dirname, "assets");
 
@@ -940,7 +941,7 @@ test("dashboard-lifecycle installs listener before stream connects, caches pre-m
   ctx.window.WsCompanion.disabledNotificationCues = () => [];
   vm.runInContext(readAsset("dashboard-companion-state-machine.js"), ctx);
   // dashboard-stream.js + dashboard-lifecycle.js live inside one IIFE in dashboard.js.
-  vm.runInContext("(function () {\n" + readAsset("dashboard-stream-input.js") + "\n" + readAsset("dashboard-stream.js") + "\n" + readAsset("dashboard-lifecycle.js"), ctx);
+  vm.runInContext("(function () {\n" + readAsset("dashboard-stream-input.js") + "\n" + readAssetSource("wsdashboard", "dashboard-stream.js") + "\n" + readAsset("dashboard-lifecycle.js"), ctx);
 
   assert.ok(wsInstance && typeof wsInstance.onmessage === "function", "shell WebSocket must attach onmessage");
   assert.deepEqual(installOrder, ["listener", "websocket"], "lifecycle must register ws-companion-brain-state listener before stream connects");

@@ -9,6 +9,7 @@ const base = process.env.WS_LOAF_BASE;
 const splitDashboardAssets = {
   "dashboard-audit-rows.js": ["dashboard-audit-rows.js", "dashboard-audit-rows-sync.js", "dashboard-audit-rows-pop.js"],
   "dashboard-jank.js": ["dashboard-jank-core.js", "dashboard-jank-ingest.js", "dashboard-jank.js"],
+  "dashboard-stream.js": ["dashboard-stream.js", "dashboard-stream-patches.js", "dashboard-stream-reload.js", "dashboard-stream-connect.js"],
 };
 function source(file, whiteboard = false) {
   if (!base) return readAssetSource(whiteboard ? "wswhiteboard" : "wsdashboard", file);

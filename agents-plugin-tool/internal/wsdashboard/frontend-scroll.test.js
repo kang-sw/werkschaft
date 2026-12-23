@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 const source = fs.readFileSync(__dirname + '/assets/dashboard.js', 'utf8');
 
 test('scroll restoration coalesces read phase, keeps owners, and yields to input', () => {
@@ -48,7 +49,7 @@ test('conversation pagination keeps the reading position through ConvoScroll anc
     sweepOutImgs() {}, mermaid() {}, math() {}, emitAuditEvent() {}, nearTop() { calls.push('nearTop'); }, res: { before: 'e1' }
   };
   vm.createContext(context);
-  const convCore = fs.readFileSync(__dirname + '/assets/dashboard-conversation.js', 'utf8');
+  const convCore = readAssetSource('wsdashboard', 'dashboard-conversation.js');
   const conversation = fs.readFileSync(__dirname + '/assets/dashboard-conv-navigation.js', 'utf8');
   const pagination = conversation.split('}).then(function (res) {')[1].split('    }, function () {')[0];
   const firstEntry = convCore.slice(convCore.indexOf('  function firstEntryEl('), convCore.indexOf('  function lastEntryEl('));

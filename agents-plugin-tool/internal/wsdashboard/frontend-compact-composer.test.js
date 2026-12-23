@@ -5,6 +5,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const { ASSETS, read, eq, makeNode, compound, matchOne, matchSel, queryAll, emitter, makeDoc, load, sandbox, find, build } = require("./compact-composer-fixture.cjs");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 test("idle composer: the badge rail is hidden and costs 0px", () => {
   const { inst } = build();
@@ -838,7 +839,7 @@ test("compact composer emblem receives disabled-harness warnings and restores wi
   doc.querySelectorAll = sel => queryAll(doc.body, sel);
   inst.emblem.hasAttribute = k => Object.prototype.hasOwnProperty.call(inst.emblem.attrs, k);
   doc.body.append(inst.el);
-  const stream = read("dashboard-stream.js");
+  const stream = readAssetSource("wsdashboard", "dashboard-stream.js");
   const start = stream.indexOf("  function wsDisabledHarnessBadgeName");
   const end = stream.indexOf("  function flushRegionApplies", start);
   assert.ok(start >= 0 && end > start, "badge slice markers");

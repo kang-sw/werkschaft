@@ -9,6 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { readAssetSource } = require("./asset-source.cjs");
 
 const assets = path.join(__dirname, "..", "assets");
 const read = (n) => fs.readFileSync(path.join(assets, n), "utf8");
@@ -251,7 +252,7 @@ test("the sibling modules honor the budget, wiring, and motion rules", () => {
   assert.ok(!/infinite/.test(css), "finite motion");
   assert.match(css, /prefers-reduced-motion/);
   assert.ok(/\.dg-chip/.test(css) && /\.dg-intro/.test(css));
-  const stream = read("dashboard-stream.js");
+  const stream = readAssetSource("wsdashboard", "dashboard-stream.js");
   assert.ok(/ws-daemon-guide-monitor/.test(stream));
 });
 

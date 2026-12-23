@@ -3,11 +3,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 const { waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const { between } = require('./between.cjs');
 const { heldFilesSource } = require('./composer-files-harness.cjs');
 
-const source = name => fs.readFileSync(path.join(__dirname, '../assets', name + '.js'), 'utf8');
+const source = name => name === 'dashboard-drafts' ? readAssetSource('wsdashboard', 'dashboard-drafts.js') :
+  fs.readFileSync(path.join(__dirname, '../assets', name + '.js'), 'utf8');
 const fn = (source, name) => {
   const start = source.indexOf('  function ' + name + '(');
   assert.ok(start >= 0, name);

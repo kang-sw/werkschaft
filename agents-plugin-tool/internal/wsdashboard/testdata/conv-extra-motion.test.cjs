@@ -4,9 +4,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { installDocumentFragments } = require("./document-fragments.cjs");
+const { readAssetSource } = require("./asset-source.cjs");
 
 const assetsDir = path.resolve(__dirname, "../assets");
-const adapterOnlySource = fs.readFileSync(path.join(assetsDir, "dashboard-conv-motion.js"), "utf8");
+const adapterOnlySource = readAssetSource("wsdashboard", "dashboard-conv-motion.js");
 const motionSource = fs.readFileSync(path.join(assetsDir, "generated", "conv-motion-classic.mjs"), "utf8") + "\n" +
   adapterOnlySource;
 const dashboardSource = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");

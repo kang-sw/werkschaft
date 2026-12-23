@@ -546,9 +546,13 @@ process.stdout.write(bad.join("\n"));
 
 func selectionDraftSource(t *testing.T) string {
 	t.Helper()
-	// Read the drafts fragment directly so the harness does not depend on
-	// which pages.go fragment follows it in the merged dashboard.js.
-	block := mustAsset(t, "dashboard-drafts.js")
+	// Read the draft fragments in loader order so the harness does not depend on
+	// which pages.go fragment follows them in the merged dashboard.js.
+	block := mustAsset(t, "dashboard-drafts.js") +
+		mustAsset(t, "dashboard-drafts-store.js") +
+		mustAsset(t, "dashboard-drafts-commit-prep.js") +
+		mustAsset(t, "dashboard-drafts-commit.js") +
+		mustAsset(t, "dashboard-drafts-recovery.js")
 	if !strings.HasPrefix(block, "  // --- per-session drafts -") {
 		t.Fatal("missing draft section")
 	}

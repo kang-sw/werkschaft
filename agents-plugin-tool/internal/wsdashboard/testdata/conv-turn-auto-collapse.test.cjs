@@ -11,11 +11,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { readAssetSource } = require("./asset-source.cjs");
 const { callLi, harness, flush, bundle, liveRegionHtml, completedTurn } = require("./conv-live-harness.cjs");
 
 const WB = "mcp__ws__whiteboard_update";
 const liveOf = (h) => h.convlive.querySelector("details.d-turn-live");
-const draftSrc = fs.readFileSync(path.join(__dirname, "..", "assets", "dashboard-drafts.js"), "utf8");
+const draftSrc = readAssetSource("wsdashboard", "dashboard-drafts.js");
 const navSrc = fs.readFileSync(path.join(__dirname, "..", "assets", "dashboard-conv-navigation.js"), "utf8");
 const draftApi =vm.runInNewContext(
   draftSrc.slice(draftSrc.indexOf("  function draftOpenKeep(k)"), draftSrc.indexOf("  function readDraft()")) +

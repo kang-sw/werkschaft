@@ -13,7 +13,7 @@ func TestDaemonReloadToastKeyParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := os.ReadFile("../wsdashboard/assets/dashboard-stream.js")
+	source, err := os.ReadFile("../wsdashboard/assets/dashboard-stream-reload.js")
 	if err != nil {
 		t.Fatal(err)
 	}

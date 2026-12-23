@@ -371,7 +371,7 @@ test('explicit state attributes sync across consent banner, settings popover, au
   };
 
   // 1. Account consent banner -> :root[data-account-banner]
-  const streamJs = read(dashboard, 'dashboard-stream.js');
+  const streamJs = readAssetSource('wsdashboard', 'dashboard-stream.js');
   const consentFn = streamJs.match(/\n  function setConsentBannerHidden\([\s\S]*?\n  \}/)[0];
   const root = Object.assign(makeAttrs(), { style: { setProperty() {}, removeProperty() {} } });
   const consentBanner = { hidden: true };

@@ -67,7 +67,7 @@ new vm.Script(readAssetSource('wsdashboard', 'dashboard.js')); // the shipped co
 for (const [file, call] of [
   ['dashboard-board.js', 'apScan(el, "rail")'], ['dashboard-board.js', 'apScan(el, name)'],
   ['dashboard-stream.js', 'apScan(railFrag || frag(ev.html), ev.name)'], ['dashboard-stream.js', 'apScan(railFrag, "rail", true)']
-]) assert.ok(fs.readFileSync(path.join(__dirname, '../assets', file), 'utf8').includes(call), file + ' calls ' + call);
+]) assert.ok(readAssetSource('wsdashboard', file).includes(call), file + ' calls ' + call);
 
 function page(opts = {}) {
   const shown = [], toasts = [], native = [], gone = [], listeners = {};

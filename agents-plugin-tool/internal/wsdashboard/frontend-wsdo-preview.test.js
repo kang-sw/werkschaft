@@ -7,7 +7,7 @@ const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const winSrc = readAssetSource('wsdashboard', 'dashboard-audit-window.js');
 const auditSrc = readAssetSource('wsdashboard', 'dashboard-audit.js');
-const motionSrc = fs.readFileSync(__dirname + '/assets/dashboard-conv-motion.js', 'utf8');
+const motionSrc = readAssetSource('wsdashboard', 'dashboard-conv-motion.js');
 // The DOM-free engine bridge (WsConvMotionCore) the adapter drives; the
 // dashboard script loads it before dashboard-conv-motion.js.
 const motionCoreBridge = fs.readFileSync(__dirname + '/assets/generated/conv-motion-classic.mjs', 'utf8');

@@ -49,7 +49,7 @@ test("the bridge delegates guide.highlight before its unknown-op reply", () => {
 });
 
 test("the stream relays daemon-guide-monitor pushes and resets them on drop", () => {
-  const stream = read("dashboard-stream.js");
+  const stream = readAssetSource("wsdashboard", "dashboard-stream.js");
   assert.match(stream, /"daemon-guide-monitor": onDaemonGuideMonitor/);
   assert.match(stream, /new CustomEvent\("ws-daemon-guide-monitor"/);
   const drop = stream.slice(stream.indexOf("drop: function () {"), stream.indexOf("events: {"));

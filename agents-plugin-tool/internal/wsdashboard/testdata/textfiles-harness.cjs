@@ -3,9 +3,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 const textFile = require('../../../frontend/src/textfile.ts');
 
 function readAssetFile(pkg, rel) {
+  if (pkg === 'wsdashboard' && rel === 'assets/dashboard-drafts.js') return readAssetSource(pkg, 'dashboard-drafts.js');
   return fs.readFileSync(path.join(__dirname, '..', '..', pkg, rel), 'utf8');
 }
 
