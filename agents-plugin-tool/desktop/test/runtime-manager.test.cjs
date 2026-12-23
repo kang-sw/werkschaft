@@ -86,23 +86,32 @@ function setup(t, options = {}) {
     recoverState.calls.push({ action, candidate: opts && opts.candidate ? (opts.candidate.versionText || null) : null });
     return defaultRecover(action, opts || {});
   };
-  const manager = new RuntimeManager({
-    paths, resourcesDir: fx.appRoot, apiVersion: 1, shellVersion: '0.55.0', platform: PLATFORM, arch: 'arm64', env,
-    fetch: world.fetch, spawn: world.spawn, now: clock.now, timers: clock.timers, random: () => 0.5,
-    log: message => logs.push(message), python: async () => options.python ?? true,
-    daemonRecover, cutoverProcessTools: syntheticCutoverTools,
-    setCookie: async cookie => { cookies.push(cookie); return true; }, ...(options.manager || {}),
-  });
-  manager.on('runtime-update', state => states.push(state));
-  manager.on('connected', pin => events.push(['connected', pin.version, pin.source]));
-  manager.on('lost', reason => events.push(['lost', reason]));
+  // A fresh manager over the same synthetic world/paths/seams models a
+  // relaunched Electron shell (first launch after a reboot): no pin, no
+  // pending update and no watch carried over from the previous instance.
+  // Every manager still receives only the injected synthetic seams above
+  // (World spawn/fetch, daemonRecover, synthetic cutover process tools).
+  const makeManager = (extra = {}) => {
+    const manager = new RuntimeManager({
+      paths, resourcesDir: fx.appRoot, apiVersion: 1, shellVersion: '0.55.0', platform: PLATFORM, arch: 'arm64', env,
+      fetch: world.fetch, spawn: world.spawn, now: clock.now, timers: clock.timers, random: () => 0.5,
+      log: message => logs.push(message), python: async () => options.python ?? true,
+      daemonRecover, cutoverProcessTools: syntheticCutoverTools,
+      setCookie: async cookie => { cookies.push(cookie); return true; }, ...(options.manager || {}), ...extra,
+    });
+    manager.on('runtime-update', state => states.push(state));
+    manager.on('connected', pin => events.push(['connected', pin.version, pin.source]));
+    manager.on('lost', reason => events.push(['lost', reason]));
+    return manager;
+  };
+  const manager = makeManager();
   const stage = (version, opts) => stageRuntime(paths.runtimeUpdates, fx.bundled.root, version, opts);
   // `ws-mcp runtime fetch` answers with the staged runtime (or a status).
   const offer = (runtime, status = 'installed') => {
     world.onFetch = () => ({ code: 0, stdout: `${JSON.stringify({ status, channel: 'stable', version: runtime && runtime.version,
       dir: runtime && runtime.dir, archive_sha256: runtime && runtime.archive, min_shell_api: 1, mcp_protocol: '2025-03-26', error: null })}\n` });
   };
-  return { fx, world, clock, paths, env, manager, logs, cookies, states, events, stage, offer, recoverState, syntheticCutoverTools, daemonRecover };
+  return { fx, world, clock, paths, env, manager, makeManager, logs, cookies, states, events, stage, offer, recoverState, syntheticCutoverTools, daemonRecover };
 }
 
 const quarantined = paths => JSON.parse(fs.readFileSync(paths.quarantine, 'utf8'));
@@ -1597,7 +1606,7 @@ test('cutover stuck 0.56.0 cold reboot: 0.56.1 self-heals on one consent with pr
     ['cutover_records_unresolved', null],
   ];
   for (const [firstReason, flaggedReason] of scenarios) {
-    const order = [], flaggedWithoutDaemon = [];
+    const order = [], flaggedWithoutDaemon = [], flaggedEnvs = [];
     const { calls, options } = cutoverCallbacks(() => { order.push('consent'); return true; });
     const s = setup(t, { manager: options });
     // Pre-reboot: 0.55.12 ran and was recorded as LKG; floor still below 0.56.
@@ -1606,13 +1615,18 @@ test('cutover stuck 0.56.0 cold reboot: 0.56.1 self-heals on one consent with pr
     assert.ok(lkg.load(s.paths.daemonStages).some(entry => entry.version === '0.55.12'),
       'LKG 0.55.12 stage recorded');
     fs.writeFileSync(floorFile(s), '0.55\n');
-    const runtime = s.stage('0.56.1');
-    s.offer(runtime);
-    await s.manager.checkForUpdate();
-    assert.equal(s.manager.runtimeUpdateState().pending.version, '0.56.1');
-    // Reboot: no current daemon and no endpoint record survive.
+    // 0.56.1 is staged on disk as the current candidate a first-launch
+    // connect selects; no update check or pending state is carried over
+    // the reboot into the fresh manager below.
+    s.stage('0.56.1');
+    // Reboot: no current daemon and no endpoint record survive, and the
+    // previous Electron instance (and its watch) is gone. The 0.55.12 LKG
+    // stage stays retained on disk.
     s.world.stop();
+    s.manager.stopWatch();
     assert.equal(s.world.daemon, null);
+    assert.ok(lkg.load(s.paths.daemonStages).some(entry => entry.version === '0.55.12'),
+      'LKG 0.55.12 retained on disk across the reboot');
     const refused = reason => ({ code: 0, stdout: JSON.stringify({ outcome: 'unavailable', port: 0, pid: 0,
       version: '0.56.1', error: 'cutover refused', reason }) + '\n' });
     let flaggedSeen = 0;
@@ -1621,6 +1635,7 @@ test('cutover stuck 0.56.0 cold reboot: 0.56.1 self-heals on one consent with pr
       if (meta.version !== '0.56.1') { order.push(`launch:${meta.version}`); return { code: 1, stderr: 'LKG must not launch' }; }
       if (!ctx.args.includes('--cutover-stop-holders')) { order.push(`unflagged:${firstReason}`); return refused(firstReason); }
       flaggedWithoutDaemon.push(!s.world.daemon);
+      flaggedEnvs.push(ctx.env || {});
       if (flaggedReason && flaggedSeen++ === 0) { order.push(`flagged:${flaggedReason}`); return refused(flaggedReason); }
       order.push('flagged:success');
       const result = s.world.startPackage(ctx);
@@ -1635,13 +1650,26 @@ test('cutover stuck 0.56.0 cold reboot: 0.56.1 self-heals on one consent with pr
       return { ok: true, crossing: true, floor: '0.55' };
     };
     s.logs.length = 0;
-    assert.deepEqual(await s.manager.applyPending(), { ok: true }, firstReason);
-    assert.equal(s.manager.pinned().version, '0.56.1', firstReason);
+    // First launch after the reboot (the colleague repro): a fresh
+    // manager over the same synthetic world/paths connects and selects
+    // the staged 0.56.1 candidate itself. No applyPending, no pending
+    // update, no pin carried over from the 0.55.12 instance.
+    const fresh = s.makeManager();
+    assert.equal(fresh.pinned(), null);
+    assert.equal(fresh.runtimeUpdateState().pending, null);
+    const result = await fresh.connect();
+    assert.equal(result.version, '0.56.1', firstReason);
+    assert.equal(fresh.pinned().version, '0.56.1', firstReason);
     assert.deepEqual(order, flaggedReason
       ? [`unflagged:${firstReason}`, 'consent', `flagged:${flaggedReason}`, 'helper:cutover', 'flagged:success']
       : [`unflagged:${firstReason}`, 'consent', 'flagged:success'], firstReason);
     assert.deepEqual(flaggedWithoutDaemon, flaggedReason ? [true, true] : [true],
       'every flagged launch runs daemon-free, proof=none');
+    assert.equal(flaggedEnvs.length, flaggedReason ? 2 : 1, 'flagged launches only');
+    for (const flaggedEnv of flaggedEnvs) {
+      assert.equal('WS_DASHBOARD_CUTOVER_OWNER' in flaggedEnv, false,
+        'proof=none: no cutover-owner proof env reaches a flagged launch');
+    }
     assert.equal(s.logs.filter(line => line === 'cutover direct flagged launch requested (proof=none)').length,
       flaggedReason ? 2 : 1, 'proof=none flagged launches only');
     assert.equal(s.recoverState.calls.filter(call => call.action === 'cutover').length, flaggedReason ? 1 : 0,
