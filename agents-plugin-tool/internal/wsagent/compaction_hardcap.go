@@ -236,6 +236,9 @@ func (c *conv) noteGenuineSteer() {
 				} else if rec.TurnStartSeq == 0 {
 					rec.TurnStartSeq = max(c.seq, c.lineOpen)
 				}
+				if rec.TurnStartedAt > 0 {
+					rec.LastTurnStartedAt = rec.TurnStartedAt
+				}
 				rec.TurnOpen = true
 				openActivitySegment(rec, startedAt)
 			})

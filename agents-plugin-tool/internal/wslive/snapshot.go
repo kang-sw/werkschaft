@@ -433,6 +433,7 @@ type Agent struct {
 	ActivityStartedAt int64 `json:"activity_started_at,omitempty"`
 	ActiveMs          int64 `json:"activeMs,omitempty"`
 	TurnStartedAt     int64 `json:"turnStartedAt,omitempty"`
+	LastTurnStartedAt int64 `json:"lastTurnStartedAt,omitempty"`
 	// Model and Effort are what the subagent runs on and its reasoning
 	// effort, ContextTokens its current context size (the latest model
 	// request's whole input), and OutputTps its output tokens per second,

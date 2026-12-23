@@ -55,6 +55,10 @@ type HUDNode struct {
 
 	// TurnStartedAtMs identifies the own turn for report attribution. The display clock can span multiple turns.
 	TurnStartedAtMs int64 `json:"turnStartedAtMs,omitempty"`
+	// LastTurnStartedAtMs is the epoch-ms start of the hosted row's latest
+	// genuine wakeup (falling back only to positive TurnStartedAt for pre-upgrade
+	// active rows; omitted for native rows and settled legacy records).
+	LastTurnStartedAtMs int64 `json:"lastTurnStartedAtMs,omitempty"`
 	// Native marks a harness's own subagent (hudNative): it shows a native
 	// badge and its lifecycle, and never links to a transcript. StartedAt,
 	// EndedAt (epoch ms), and EndUnknown are a native row's alone, so every
@@ -273,24 +277,33 @@ func projectHUDNodes(set HarnessTraitSet, nodes []*hudRawNode, depth int, parent
 		}
 		an := AgentNode{Agent: a}
 		state := hudNodeState(a)
+		var lastTurnStartedAtMs int64
+		if !n.native {
+			if a.LastTurnStartedAt > 0 {
+				lastTurnStartedAtMs = a.LastTurnStartedAt
+			} else if a.TurnStartedAt > 0 {
+				lastTurnStartedAtMs = a.TurnStartedAt
+			}
+		}
 		node := HUDNode{
-			ID:              a.ID,
-			ReplyID:         a.ReplyID,
-			Linked:          n.linked,
-			Label:           label,
-			Harness:         harness,
-			TierBundle:      a.TierBundle,
-			TierBundleTier:  a.TierBundleTier,
-			State:           state,
-			CloseActive:     a.Status == wslive.StatusRunning || a.Holding || a.Permission != nil,
-			Model:           an.DisplayModel(),
-			Effort:          a.Effort,
-			Playbook:        a.Playbook,
-			Role:            a.Role,
-			Authority:       a.Authority,
-			ElapsedMs:       max(a.ActiveMs, 0),
-			ActiveSince:     an.ActiveSince(),
-			TurnStartedAtMs: max(a.TurnStartedAt, 0),
+			ID:                  a.ID,
+			ReplyID:             a.ReplyID,
+			Linked:              n.linked,
+			Label:               label,
+			Harness:             harness,
+			TierBundle:          a.TierBundle,
+			TierBundleTier:      a.TierBundleTier,
+			State:               state,
+			CloseActive:         a.Status == wslive.StatusRunning || a.Holding || a.Permission != nil,
+			Model:               an.DisplayModel(),
+			Effort:              a.Effort,
+			Playbook:            a.Playbook,
+			Role:                a.Role,
+			Authority:           a.Authority,
+			ElapsedMs:           max(a.ActiveMs, 0),
+			ActiveSince:         an.ActiveSince(),
+			TurnStartedAtMs:     max(a.TurnStartedAt, 0),
+			LastTurnStartedAtMs: lastTurnStartedAtMs,
 			Chain:           slices.Clone(chain),
 			Task:            hudNodeTask(a),
 			OwnRow:          n.ownRow,

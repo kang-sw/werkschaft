@@ -1226,6 +1226,9 @@ func (c *conv) kickInput() {
 			rec.Queued = rest
 			rec.Drained, rec.TurnMark, rec.Voided = c.drained, mark, c.voided
 			rec.TurnStartedAt = startedAt
+			if startedAt > 0 {
+				rec.LastTurnStartedAt = startedAt
+			}
 			rec.TurnStartSeq = max(c.seq, c.lineOpen)
 			rec.checkpointBoardInputs(boardDeliveryIDs(c.wbInputs))
 			if len(mail) > 0 {

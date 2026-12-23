@@ -34,6 +34,7 @@
 
 /* zone 1: who it is */
 .hud-tooltip[data-card="agent"] .v-ident { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.hud-tooltip[data-card="agent"] .v-wakeup { flex: none; margin-left: auto; font-size: 11px; font-weight: 500; line-height: 20px; color: var(--wb-muted-fg); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .hud-tooltip[data-card="agent"] .v-chip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; min-width: 0; max-width: 100%; overflow: hidden; --c: var(--wb-muted-fg); background: color-mix(in srgb, var(--c) 14%, var(--wb-card)); color: color-mix(in srgb, var(--c) var(--v-mix), var(--wb-fg)); }
 .hud-tooltip[data-card="agent"] .v-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .hud-tooltip[data-card="agent"] .v-chip.pb { background: var(--wb-muted); color: var(--wb-fg); font-family: var(--wb-mono); font-size: 10.5px; font-weight: 600; }

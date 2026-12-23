@@ -158,6 +158,7 @@
         tierRank: rank, tierSource: node.tierSource || "", harness: harness, state: state, model: node.model || "", effort: node.effort || "",
         holdingShell: state === "holding" && !!node.holdingShell,
         elapsedMs: Number(node.elapsedMs) || 0, activeSince: Number(node.activeSince) || 0,
+        lastTurnStartedAtMs: Number(node.lastTurnStartedAtMs) || 0,
         chain: Array.isArray(node.chain) ? node.chain : [],
         task: node.task || own.task || "", overflow: Number(node.overflow) || 0,
         done: Number(node.done) || own.done || 0, failed: Number(node.failed) || own.failed || 0,
@@ -343,7 +344,10 @@
     });
     if (hudFoldedBtn && hudFoldedBtn.classList) hudFoldedBtn.classList.remove("is-hovered");
     var tt = $("hud-tooltip");
-    if (tt) tt.hidden = true;
+    if (tt) {
+      if (typeof window.wsUntrackTimes === "function") window.wsUntrackTimes(tt);
+      tt.hidden = true;
+    }
   }
   function hudShowFoldedTooltip() {
     var tt = $("hud-tooltip");

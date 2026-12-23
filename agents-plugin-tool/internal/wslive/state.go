@@ -119,6 +119,7 @@ type Event struct {
 	ActivityStartedAt int64 `json:"activity_started_at,omitempty"`
 	ActiveMs          int64 `json:"activeMs,omitempty"`
 	TurnStartedAt     int64 `json:"turnStartedAt,omitempty"`
+	LastTurnStartedAt int64 `json:"lastTurnStartedAt,omitempty"`
 	// BackgroundTasks counts running background tasks for a subagent row.
 	BackgroundTasks int `json:"backgroundTasks,omitempty"`
 	// Holding and Alive carry live hosted-worker liveness onto Pi agent rows.
@@ -246,7 +247,7 @@ type agentState struct {
 	tierBundle                                 string
 	tierBundleTier                             string
 	startedAt, endedAt, touched                int64
-	activityStartedAt, activeMs, turnStartedAt int64
+	activityStartedAt, activeMs, turnStartedAt, lastTurnStartedAt int64
 	model, effort                              string
 	contextTokens                              int64
 	contextWindow                              int64

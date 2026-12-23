@@ -1988,6 +1988,7 @@
   "js.hud.card.open": "Нажмите, чтобы открыть",
   "js.hud.card.parent": "Родитель",
   "js.hud.card.tier": "Уровень",
+  "js.hud.card.wakeup": "Запущено {0}",
   "js.hud.compacting": "Сжатие",
   "js.hud.compactions": "Сжатий: {0}",
   "js.hud.compactorigin.auto": "последнее: ws авто",

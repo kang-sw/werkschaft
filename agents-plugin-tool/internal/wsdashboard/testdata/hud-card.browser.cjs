@@ -195,12 +195,72 @@ async function composite(browser, key, files) {
       assert.deepEqual(await card.locator('.v-ident .v-chip').evaluateAll(els => els.map(e => e.className)), ['v-chip role', 'v-chip auth'], 'no playbook chip without a playbook');
       assert.equal(await card.locator('.v-chip.auth').textContent(), '읽기전용');
       card = await hoverCard(tab, frame, 'c3', 'bare agent');
-      assert.equal(await card.locator('.v-ident').count(), 0, 'no identity row without chips');
+      assert.equal(await card.locator('.v-ident').count(), 1, 'timestamp-only hosted row renders identity row');
+      assert.equal(await card.locator('.v-ident .v-chip').count(), 0, 'bare hosted row still renders no chips');
+      assert.equal(await card.locator('.v-ident .v-wakeup').count(), 1, 'bare hosted row shows wakeup caption');
+      assert.equal(await card.locator('.v-ident .v-wakeup').textContent(), '방금 전 착수', 'localized wakeup caption');
+      assert((await card.locator('.v-ident .v-wakeup').getAttribute('title') || '').length > 0, 'exact local timestamp tooltip');
       assert.deepEqual(await card.locator('.v-run-grid .v-lbl').allTextContents(), ['모델', '추론', '티어']);
       card = await hoverCard(tab, frame, 'c4', 'nested reviewer');
       assert.deepEqual(await card.locator('.v-par b').allTextContents(), ['ticket worker'], 'the nearest parent is bold, last');
       assert(!(await card.locator('.v-par').textContent()).includes('nested reviewer'), 'no self label in the crumb');
       fails.push(...await contrastFailures(card));
+
+      // Last-wakeup timestamp placement, states, wrapping, and omissions.
+      const wakeMs = Date.now() - 5 * 60_000;
+      const wakeCheck = async (id, extra) => onCard(tab, frame, '메인', { id, label: 'wake ' + id, harness: 'codex', elapsedMs: 120_000, ...extra }, async c => {
+        const res = await c.evaluate(tt => {
+          const ident = tt.querySelector('.v-ident');
+          const wake = tt.querySelector('.v-ident .v-wakeup');
+          const tm = wake ? wake.querySelector('time') : null;
+          const chips = Array.from(tt.querySelectorAll('.v-ident .v-chip'));
+          const box = tt.getBoundingClientRect();
+          const ir = ident ? ident.getBoundingClientRect() : null;
+          const wr = wake ? wake.getBoundingClientRect() : null;
+          const chipRects = chips.map(ch => ch.getBoundingClientRect());
+          const overlaps = wr ? chipRects.filter(cr => !(cr.right <= wr.left + 0.5 || wr.right <= cr.left + 0.5 || cr.bottom <= wr.top + 0.5 || wr.bottom <= cr.top + 0.5)).length : 0;
+          return {
+            ident: !!ident,
+            chips: chips.length,
+            text: wake ? wake.textContent : '',
+            title: wake ? wake.title : '',
+            tmTitle: tm ? tm.title : '',
+            dataF: tm ? tm.getAttribute('data-f') : '',
+            dataMs: tm ? tm.getAttribute('data-ms') : '',
+            stats: tt.querySelector('.v-stats') ? tt.querySelector('.v-stats').textContent : '',
+            overlaps,
+            rightAligned: !!(ir && wr && Math.abs(ir.right - wr.right) <= 1.5),
+            inside: !!(wr && wr.left >= box.left - 0.5 && wr.right <= box.right + 0.5 && wr.bottom <= box.bottom + 0.5),
+            wrapped: !!(wr && chipRects.length && wr.top >= chipRects[0].bottom - 1),
+            chipClip: chips.filter(ch => ch.scrollWidth > ch.clientWidth + 1).length,
+          };
+        });
+        return { ...res, fails: await contrastFailures(c) };
+      });
+      // Legacy settled hosted row with no chips and no wakeup omits .v-ident completely.
+      const legacyBare = await wakeCheck('w-legacy', { state: 'failed' });
+      assert.equal(legacyBare.ident, false, `${theme}: legacy bare hosted row omits .v-ident`);
+      // Idle and failed hosted rows with chips render right-aligned localized wakeup caption + tooltip + intact duration.
+      for (const st of ['idle', 'failed', 'holding']) {
+        const w = await wakeCheck('w-' + st, { state: st, playbook: 'ticket-worker', role: 'worker', authority: 'workdir-write', lastTurnStartedAtMs: wakeMs });
+        assert.equal(w.text, '5분 전 착수', `${theme}/${st}: localized 5m ago wakeup`);
+        assert(w.title.length > 0 && w.title === w.tmTitle, `${theme}/${st}: exact local tooltip`);
+        assert.equal(w.dataF, 'relago', `${theme}/${st}: relago live ticker`);
+        assert.equal(w.dataMs, String(wakeMs), `${theme}/${st}: data-ms`);
+        assert(w.stats.includes('2m 0s'), `${theme}/${st}: cumulative active duration preserved`);
+        assert.equal(w.overlaps, 0, `${theme}/${st}: no chip/wakeup overlap`);
+        assert.equal(w.rightAligned, true, `${theme}/${st}: right-aligned in v-ident`);
+        assert.equal(w.inside, true, `${theme}/${st}: inside 410px card`);
+        assert.deepEqual(w.fails, [], `${theme}/${st}: WCAG AA contrast`);
+      }
+      // Long playbook name crowds the 410px row and wraps cleanly onto a second line right-aligned with zero overlap or chip clipping.
+      const wrapped = await wakeCheck('w-wrap', { state: 'thinking', playbook: 'very-long-ticket-worker-playbook-name-for-wrap', role: 'worker', authority: 'workdir-write', lastTurnStartedAtMs: wakeMs });
+      assert.equal(wrapped.overlaps, 0, `${theme}: wrapped row has no overlap`);
+      assert.equal(wrapped.chipClip, 0, `${theme}: chips do not clip when wrapping`);
+      assert.equal(wrapped.rightAligned, true, `${theme}: wrapped wakeup stays right-aligned`);
+      assert.equal(wrapped.inside, true, `${theme}: wrapped wakeup stays inside 410px card`);
+      assert.equal(wrapped.wrapped, true, `${theme}: crowded row wraps wakeup cleanly onto second line`);
+      assert.deepEqual(wrapped.fails, [], `${theme}: wrapped WCAG AA contrast`);
 
       // The mockup's scenarios through the HUD carrier.
       for (const [i, s] of SCENARIOS.entries()) {
@@ -247,10 +307,10 @@ async function composite(browser, key, files) {
 
       // A native row: the same card with its badge and lifecycle line.
       const started = Date.now() - 42000;
-      const native = await onCard(tab, frame, '메인', { id: 'n1', label: 'Kiwi Responder', harness: 'agy', state: 'thinking', native: true, startedAt: started, activeSince: started },
+      const native = await onCard(tab, frame, '메인', { id: 'n1', label: 'Kiwi Responder', harness: 'agy', state: 'thinking', native: true, startedAt: started, activeSince: started, lastTurnStartedAtMs: started },
         async c => ({ badge: await c.locator('.v-head .tt-native').count(), life: await c.locator('.tt-life time').count(), ident: await c.locator('.v-ident').count(),
-          since: await c.locator('.v-stats time[data-f="since"]').count(), usage: await c.locator('.v-usage').count(), fails: await contrastFailures(c) }));
-      assert.deepEqual(native, { badge: 1, life: 1, ident: 0, since: 1, usage: 0, fails: [] }, 'native badge, lifecycle line and live elapsed time');
+          wakeup: await c.locator('.v-wakeup').count(), since: await c.locator('.v-stats time[data-f="since"]').count(), usage: await c.locator('.v-usage').count(), fails: await contrastFailures(c) }));
+      assert.deepEqual(native, { badge: 1, life: 1, ident: 0, wakeup: 0, since: 1, usage: 0, fails: [] }, 'native badge, lifecycle line and live elapsed time');
 
       // The one-line cumulative usage summary beneath the context bar: present,
       // partially priced, unpriced, absent (dash placeholders) and native (omitted).

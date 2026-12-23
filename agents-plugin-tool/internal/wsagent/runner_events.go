@@ -794,6 +794,13 @@ func (c *conv) beginTurn(quiet bool) {
 				if !rec.TurnOpen || rec.TurnStartedAt == 0 {
 					rec.TurnStartSeq = c.seq
 				}
+				if !rec.TurnOpen {
+					if rec.TurnStartedAt > 0 {
+						rec.LastTurnStartedAt = rec.TurnStartedAt
+					} else if nowMs > 0 {
+						rec.LastTurnStartedAt = nowMs
+					}
+				}
 				rec.TurnOpen = true
 				openActivitySegment(rec, nowMs)
 				c.pendingDuringTurn = false

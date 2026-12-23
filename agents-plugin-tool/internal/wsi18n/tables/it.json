@@ -1988,6 +1988,7 @@
   "js.hud.card.open": "Clic per aprire",
   "js.hud.card.parent": "Superiore",
   "js.hud.card.tier": "Livello",
+  "js.hud.card.wakeup": "Avviato {0}",
   "js.hud.compacting": "Compattazione",
   "js.hud.compactions": "{0} compattazioni",
   "js.hud.compactorigin.auto": "ultima: ws automatica",
