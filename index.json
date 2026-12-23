@@ -516,7 +516,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-23T10:16:27Z"
+        "touched_at": "2026-12-23T10:17:30Z",
+        "impl": {
+          "branch": "impl/develop/bash-baggy-baked"
+        }
       }
     },
     "261223-refactor-wsdashboard-devassets-heap-floor": {
