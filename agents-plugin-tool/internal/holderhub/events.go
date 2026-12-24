@@ -682,7 +682,7 @@ func (h *Hub) roleConnectedLocked(g *generation, role connectionRole) bool {
 }
 
 func translate(ev core.Event) wsholder.Event {
-	v := wsholder.Event{Event: ev.Op, PayloadPID: ev.PayloadPID, Seq: ev.Seq, Stream: ev.Stream, Data: ev.Data, Partial: ev.Partial, From: ev.FromSeq, To: ev.ToSeq, Conn: ev.AttachmentEpoch,
+	v := wsholder.Event{Event: ev.Op, PayloadPID: ev.PayloadPID, CPUAdvisory: ev.CPUAdvisory, Seq: ev.Seq, Stream: ev.Stream, Data: ev.Data, Partial: ev.Partial, From: ev.FromSeq, To: ev.ToSeq, Conn: ev.AttachmentEpoch,
 		At: ev.At, Anchor: ev.Anchor, Index: ev.Index, Next: ev.Next, Through: ev.Through, Sent: ev.Sent, Dropped: ev.Dropped, Final: ev.Final, LostBefore: ev.LostBefore}
 	if ev.Op == "output" {
 		offset, combined := int64(ev.StreamOffset), int64(ev.CombinedOffset)
@@ -838,7 +838,14 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 	if ev.Op == "payload_pid" && ev.PayloadPID > 0 {
 		e.status.PayloadPID = ev.PayloadPID
 	}
-	// Attach status recovers admission events lost before subscription or resync.
+	if ev.CPUAdvisory != nil && (ev.Op == "cpu_advisory" || ev.Op == "exit") && e.status.CPUAdvisory == nil {
+		e.status.CPUAdvisory = ev.CPUAdvisory
+	}
+	// Attach status recovers metadata lost before subscription or resync.
+	cpuAdvisory := e.status.CPUAdvisory
+	if ev.Op == "exit" && ev.CPUAdvisory == nil {
+		ev.CPUAdvisory = cpuAdvisory
+	}
 	payloadPID := e.status.PayloadPID
 	if ev.Op == "exit" && ev.PayloadPID == 0 {
 		ev.PayloadPID = payloadPID
@@ -921,9 +928,14 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 			sink.HolderEvent(id, wsholder.Event{Event: "payload_pid", PayloadPID: payloadPID})
 		}
 	}
+	if recovery == nil && ev.Op == "replay_done" && cpuAdvisory != nil {
+		for _, sink := range sinks {
+			sink.HolderEvent(id, wsholder.Event{Event: "cpu_advisory", CPUAdvisory: cpuAdvisory})
+		}
+	}
 	if recovery != nil && ev.Op == "replay_done" {
 		for _, sink := range sinks {
-			sink.HolderEvent(id, wsholder.Event{Event: "exec_replay_done", PayloadPID: payloadPID})
+			sink.HolderEvent(id, wsholder.Event{Event: "exec_replay_done", PayloadPID: payloadPID, CPUAdvisory: cpuAdvisory})
 		}
 		// Clearing the consumer gate precedes the durable retry. Both calls
 		// run outside Hub.mu and transportMu, on the ordered delivery worker.
@@ -1096,6 +1108,9 @@ func (h *Hub) persistExit(e *entry) (persistErr error) {
 // The caller holds Hub.mu.
 func (e *entry) updateStatusLocked(st core.Status) {
 	previous := e.status
+	if previous.CPUAdvisory != nil {
+		st.CPUAdvisory = previous.CPUAdvisory
+	}
 	if st.PayloadPID <= 0 {
 		st.PayloadPID = previous.PayloadPID
 	}

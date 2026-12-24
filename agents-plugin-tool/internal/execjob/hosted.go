@@ -553,7 +553,9 @@ func (h *Hosted) Start() {
 		var pidRev uint64
 		if owned && !ended {
 			stdinFromHolderLocked(j, info)
-			if h.holderPIDsLocked(j, info) {
+			pidsChanged := h.holderPIDsLocked(j, info)
+			advisoryChanged := info.Child != nil && info.ID == j.row.HolderID && h.cpuAdvisoryLocked(j, info.Child.CPUAdvisory)
+			if pidsChanged || advisoryChanged {
 				pidRow, pidRev = h.snapLocked(j)
 			}
 		}
@@ -684,7 +686,9 @@ func (h *Hosted) reconcileUnlisted(jobs []*hostedJob) {
 			var pidRev uint64
 			if info, ok := live[holder]; ok && !ended {
 				stdinFromHolderLocked(j, info)
-				if h.holderPIDsLocked(j, info) {
+				pidsChanged := h.holderPIDsLocked(j, info)
+				advisoryChanged := info.Child != nil && info.ID == j.row.HolderID && h.cpuAdvisoryLocked(j, info.Child.CPUAdvisory)
+				if pidsChanged || advisoryChanged {
 					pidRow, pidRev = h.snapLocked(j)
 				}
 			}
@@ -919,14 +923,17 @@ func (h *Hosted) HolderEvent(id string, ev wsholder.Event) {
 		h.mu.Unlock()
 		return
 	}
-	// Admission events are live metadata, even before recovery replay begins.
-	// Deferred persistence runs after each branch releases h.mu.
+	// Holder metadata is accepted before recovery replay begins. An exit
+	// includes its advisory in the same terminal snapshot as the status.
+	metadataChanged := false
 	switch ev.Event {
-	case "payload_pid", "exec_replay_done", "exit":
-		if h.payloadPIDLocked(j, ev.PayloadPID) {
-			row, rev := h.snapLocked(j)
-			defer h.save(j, row, rev)
-		}
+	case "payload_pid", "cpu_advisory", "exec_replay_done", "exit":
+		metadataChanged = h.payloadPIDLocked(j, ev.PayloadPID)
+		metadataChanged = h.cpuAdvisoryLocked(j, ev.CPUAdvisory) || metadataChanged
+	}
+	if metadataChanged && (ev.Event != "exit" || j.recovering || j.row.Terminal() || ev.Seq != 0 && ev.Seq <= j.lastSeq) {
+		row, rev := h.snapLocked(j)
+		defer h.save(j, row, rev)
 	}
 	if j.recovering {
 		switch ev.Event {
@@ -1326,7 +1333,7 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 				err = h.opts.Store.Put(row)
 			}
 		}
-	} else if isLazy && row.LockDomain != "" && (j.storeInserted || j.restored) {
+	} else if isLazy && (row.LockDomain != "" || row.CPUAdvisory.CPUTime > 0) && (j.storeInserted || j.restored) {
 		err = lazy.PutMeta(row)
 	} else {
 		err = h.opts.Store.Put(row)

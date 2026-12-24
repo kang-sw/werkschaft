@@ -39,6 +39,17 @@ func (s *Server) hostedExec() bool {
 	return s.execJobs() != nil && s.conversation != ""
 }
 
+// execLockedAdvisoryAvailable applies the existing listing gates for one
+// tool without constructing or walking the inventory on every launch or tail.
+func (s *Server) execLockedAdvisoryAvailable() bool {
+	const name = "exec.locked"
+	if !s.toolAllowed(name) || !s.cutoverListed(name) {
+		return false
+	}
+	_, entry, _ := s.connectionSessionEntry()
+	return s.companionMarkerAllowsTool(entry, name) == "" && s.boardDiscoveryFor(s.connectionSessionKey(), entry).visible(name)
+}
+
 // execJobs is the daemon's hosted exec jobs, nil when there are none.
 func (s *Server) execJobs() *execjob.Hosted {
 	if s.exec == nil {
@@ -87,6 +98,9 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 			return toolTextResponse(id, "", err)
 		}
 		_, tail, _ := jobs.Tail(owner, execID, 0)
+		if v.CPUAdvisory.CPUTime > 0 {
+			v.ExecLockedAvailable = s.execLockedAdvisoryAvailable()
+		}
 		if err != nil {
 			header, statusOverride := "", ""
 			if !v.Terminal() {
@@ -150,6 +164,9 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 			if err != nil {
 				return toolTextResponse(id, "", hostedExecError(err))
 			}
+			if v.CPUAdvisory.CPUTime > 0 {
+				v.ExecLockedAvailable = s.execLockedAdvisoryAvailable()
+			}
 			return toolTextResponse(id, formatHostedSearch(v, res, pattern, contextLines), nil)
 		}
 		var v execjob.HostedView
@@ -162,6 +179,9 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		}
 		if err != nil {
 			return toolTextResponse(id, "", hostedExecError(err))
+		}
+		if v.CPUAdvisory.CPUTime > 0 {
+			v.ExecLockedAvailable = s.execLockedAdvisoryAvailable()
 		}
 		return toolTextResponse(id, formatHostedView(v, tail, ""), nil)
 	case "exec.write":
@@ -309,6 +329,7 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		grants := s.fileWrites.CurrentGrants()
 		return execjob.Reach{Roots: grants.ReadRoots, Programs: grants.Programs}
 	}
+	req.ExecLockedAvailable = (name == "exec.shell" || name == "exec.run") && req.Lock == nil && req.Probe == nil && s.execLockedAdvisoryAvailable()
 	req.Async = boolArgument(args["async"])
 	req.StdinOpen = boolArgument(args["stdin_open"])
 	if stdin, ok := args["stdin"].(string); ok {
@@ -334,6 +355,12 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	if tailErr == nil && v.QueuedNormalExclusive() && !latest.QueuedNormalExclusive() {
 		latest.Outcome = v.Outcome
 		v = latest
+	}
+	if tailErr == nil {
+		v.CPUAdvisory = latest.CPUAdvisory
+	}
+	if v.CPUAdvisory.CPUTime > 0 {
+		v.ExecLockedAvailable = s.execLockedAdvisoryAvailable()
 	}
 	return toolTextResponse(id, formatHostedLaunchView(v, tail, launchHeader(v)), nil)
 }
@@ -451,7 +478,7 @@ func (s *Server) hostedLegacyLaunch(ctx context.Context, id json.RawMessage, nam
 		return execResponse(id, execjob.Response{}, err, true)
 	}
 	overlay := stringMapArgument(args["env"])
-	req := execjob.HostedLaunch{Owner: s.conversation, Tool: name, Root: root, Cwd: cwd, Environ: execjob.OverlayEnv(s.environ(), overlay), Env: overlay, Legacy: true}
+	req := execjob.HostedLaunch{Owner: s.conversation, Tool: name, Root: root, Cwd: cwd, Environ: execjob.OverlayEnv(s.environ(), overlay), Env: overlay, Legacy: true, ExecLockedAvailable: name == "exec.shell" && s.execLockedAdvisoryAvailable()}
 	if stdin, _ := args["stdin"].(string); stdin != "" {
 		req.Stdin, req.StdinSet = []byte(stdin), true
 	}
@@ -695,6 +722,9 @@ func writeHostedMetaWithOptions(b *strings.Builder, v execjob.HostedView, evicte
 	fmt.Fprintf(b, "status: %s\n", status)
 	formatHostedProbe(b, v)
 	formatHostedLock(b, v, launch)
+	if advisory := v.HostedJobRow.CPUAdvisoryText(v.ExecLockedAvailable); advisory != "" {
+		fmt.Fprintf(b, "cpu_advisory: %s\n", advisory)
+	}
 	if launch && v.LockDomain != "" && v.CallReason == "" {
 		b.WriteString(lockedEmptyReasonHint)
 	}
