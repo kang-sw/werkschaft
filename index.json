@@ -526,7 +526,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T01:18:27Z"
+        "touched_at": "2026-12-24T01:18:51Z",
+        "impl": {
+          "branch": "impl/develop/level-thumb-late"
+        }
       }
     },
     "261224-refactor-split-werk-remote-lock-proctree-holderhub-wave2": {
@@ -574,19 +577,6 @@
         "touched_at": "2026-12-24T01:15:05Z",
         "impl": {
           "branch": "impl/develop/pulse-yoyo-juice"
-        }
-      }
-    },
-    "261224-refactor-split-wsext-wsmeta-holderhub-wsledger-wave2": {
-      "registered_at": "2026-12-24T00:38:58Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T01:06:04Z",
-        "impl": {
-          "branch": "impl/develop/smith-slang-knelt"
         }
       }
     },
