@@ -913,14 +913,24 @@ func TestRailRowMenuSquadPromotionScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dashRail, err := dashboardFS.ReadFile("assets/dashboard-rail.js")
+	dashRailHead, err := dashboardFS.ReadFile("assets/dashboard-rail.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dashInter, err := dashboardFS.ReadFile("assets/dashboard-rail-interactions.js")
+	dashRailTail, err := dashboardFS.ReadFile("assets/dashboard-rail-render.js")
 	if err != nil {
 		t.Fatal(err)
 	}
+	dashRail := append(append([]byte(nil), dashRailHead...), dashRailTail...)
+	dashInterDrag, err := dashboardFS.ReadFile("assets/dashboard-rail-interactions-drag.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dashInterTail, err := dashboardFS.ReadFile("assets/dashboard-rail-interactions.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dashInter := append(append([]byte(nil), dashInterDrag...), dashInterTail...)
 	dashMenu, err := dashboardFS.ReadFile("assets/dashboard-rail-row-menu.js")
 	if err != nil {
 		t.Fatal(err)

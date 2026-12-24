@@ -899,7 +899,7 @@ test('creating a session never triggers post-navigation auto-rename (with label 
   assert.deepEqual(labeledEnv.sessionWrites, []);
 
   // 3. Rail and shell lifecycle scripts carry no post-create auto-rename hook while keeping manual rename.
-  const railSrc = fs.readFileSync(__dirname + '/assets/dashboard-rail.js', 'utf8');
+  const railSrc = readAssetSource('wsdashboard', 'dashboard-rail.js');
   const lifeSrc = readAssetSource('wsdashboard', 'dashboard.js');
   const actionsSrc = fs.readFileSync(__dirname + '/assets/dashboard-actions.js', 'utf8');
   assert.equal(/RENAME_NEW|railRenameNew|ws\.dashboard\.renameNew/.test(railSrc), false);

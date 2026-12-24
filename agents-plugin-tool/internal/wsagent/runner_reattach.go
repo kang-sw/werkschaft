@@ -650,6 +650,7 @@ func (c *conv) replayDone(lost bool) {
 				return
 			}
 			c.armIdle()
+			c.armSupersededRecycle(supersededReplayDelay)
 		}
 	}
 }

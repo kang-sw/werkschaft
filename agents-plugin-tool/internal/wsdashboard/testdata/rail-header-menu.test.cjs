@@ -34,7 +34,7 @@ function harness(sys = true, dragFirst = false) {
     railPopPlace:()=>{}, railPopRootState:()=>{}, railEditing:()=>false, region:()=>railEl,
     setTimeout:fn=>{timers.push(fn);return timers.length;}, clearTimeout:()=>{}
   });
-  const interactions = fs.readFileSync(path.join(__dirname, '../assets/dashboard-rail-interactions.js'), 'utf8');
+  const interactions = require('./asset-source.cjs').readAssetSource('wsdashboard', 'dashboard-rail-interactions.js');
   vm.runInContext(interactions.slice(interactions.indexOf('  function rdStart(e)'), interactions.indexOf('  function rdBegin()')),ctx);
   if (dragFirst) railEl.addEventListener('pointerdown',ctx.rdStart);
   vm.runInContext(source.slice(source.indexOf('  function railHeaderInfo'),source.indexOf('  // --- plain-folder git init')),ctx);

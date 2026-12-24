@@ -417,7 +417,9 @@
     if (p) placeMention(p);
     else if (mpend && !mpend.frame) hideMention();
   }
-  function putSelectionCapsule(s, update, keepFocus) {
+  // A user save follows the composer's saved caret; restore rehydration passes
+  // an explicit offset (at) so returned bundles keep their end-append order.
+  function putSelectionCapsule(s, update, keepFocus, at) {
     if (!inlineEditor() || !s.mentions.length) return;
     if (!s.key) s.key = "selection-" + Date.now() + "-" + Math.random().toString(36).slice(2);
     var first = s.mentions[0], label = (first.entry || first.id || first.topic) + " · " + first.text.replace(/\s+/g, " ").slice(0, 38);
@@ -425,7 +427,7 @@
     var payload = { label: label, anchor: "[mention:" + (first.entry || first.topic) + "]", plain: s.mentions.map(function (m) { return "[" + m.topic + "] " + m.text; }).join(" "), selectionKey: s.key, selection: { mentions: s.mentions, comment: s.comment, images: s.images } };
     if (nav) { payload.wbTopic = nav.topic; payload.wbNav = nav.nav; }
     if (update) inlineEditor().upsert("mention", s.key, payload);
-    else inlineEditor().insertCapsule("mention", payload, { key: s.key, preserveCaret: !!keepFocus, at: ctext.value.length });
+    else { var opts = { key: s.key, preserveCaret: !!keepFocus }; if (typeof at === "number") opts.at = at; inlineEditor().insertCapsule("mention", payload, opts); }
   }
   // saveMention writes the popover's source, memo and images as one bundle:
   // a new one, or in place of the bundle it edits. It leaves the popover open.

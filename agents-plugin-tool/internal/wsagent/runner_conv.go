@@ -667,6 +667,9 @@ type conv struct {
 	wrapTurnSeen   bool
 	wrapGraceC     <-chan time.Time
 	wrapGraceStop  func()
+	// superseded is the superseded-Core turn-boundary recycle
+	// (superseded_core.go).
+	superseded supersededRecycle
 	// A TurnEnd is not a whole holder record until its LineEnd arrives.
 	holderIdleLine uint64
 	// seq is the last holder record sequence applied whole; seqDirty that
@@ -1150,6 +1153,7 @@ func (c *conv) loop() {
 		modelWaitDrainC = c.modelWaitDrainC
 		modelWaitCancelC = c.modelWaitCancelC
 		wrapGraceC := c.wrapGraceC
+		supersededC := c.superseded.timerC
 		modelWaitBackoffC = c.modelWaitBackoffC
 		quotaC = c.quotaC
 		if c.spawnTimer != nil {
@@ -1261,6 +1265,9 @@ func (c *conv) loop() {
 			} else if c.idleNudge.timerC != nil {
 				c.stopIdleCompactionNudgeTimer()
 			}
+			if !c.turn {
+				c.armSupersededRecycle(supersededTurnGrace)
+			}
 			if pending := c.pendingSettlement; pending != nil && pending.awaitExec && !c.r.execUnbound() {
 				c.retryPendingSettlement()
 			}
@@ -1306,6 +1313,7 @@ func (c *conv) loop() {
 				c.restartIfDue()
 				c.kickCompactionNudge()
 				c.maybeArmIdleCompactionNudge()
+				c.armSupersededRecycle(supersededTurnGrace)
 			}
 		case <-streamC:
 			c.live.flushPendingStream()
@@ -1317,6 +1325,8 @@ func (c *conv) loop() {
 			c.modelWaitFallbackTimedOut()
 		case <-modelWaitDrainC:
 			c.modelFailureDrainTimedOut()
+		case <-supersededC:
+			c.supersededRecycleFired()
 		case <-wrapGraceC:
 			c.wrapHoldCancelTimedOut()
 		case <-modelWaitCancelC:
@@ -1384,6 +1394,7 @@ func (c *conv) retryPendingSettlement() bool {
 	}
 	if c.proc != nil && !c.turn && !c.restartIfDue() {
 		c.armIdle()
+		c.armSupersededRecycle(supersededTurnGrace)
 	}
 	return true
 }

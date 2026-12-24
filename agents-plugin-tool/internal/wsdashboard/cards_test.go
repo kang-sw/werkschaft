@@ -63,11 +63,14 @@ func TestLucideIconsAreVendoredWithTheirLicense(t *testing.T) {
 	}
 	// The extracted command-card renderer owns an injected SVG icon vocabulary;
 	// its action aliases are not Lucide names. Direct Lucide calls remain scanned.
-	cardModule, err := os.ReadFile("assets/dashboard-composer-ucmd-card.js")
-	if err != nil {
-		t.Fatal(err)
+	iconFields := js
+	for _, name := range []string{"assets/dashboard-composer-ucmd-card.js", "assets/dashboard-composer-ucmd-card-drawer.js"} {
+		cardModule, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		iconFields = strings.ReplaceAll(iconFields, string(cardModule), "")
 	}
-	iconFields := strings.ReplaceAll(js, string(cardModule), "")
 	for _, m := range regexp.MustCompile(`icon: "([a-z0-9-]+)"`).FindAllStringSubmatch(iconFields, -1) {
 		if !vendored[m[1]] {
 			t.Errorf("a script draws the icon %q, which is not vendored", m[1])
@@ -105,6 +108,11 @@ func TestGalleryCloseControls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	globalPanels, err := dashboardTestAsset("assets/cards-gallery-global-panels.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	global = append(global, globalPanels...)
 	css, err := dashboardTestAsset("assets/dashboard-gallery.css")
 	if err != nil {
 		t.Fatal(err)

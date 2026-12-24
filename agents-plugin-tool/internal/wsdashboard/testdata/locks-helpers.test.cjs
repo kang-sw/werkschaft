@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const assets = path.join(__dirname, '..', 'assets');
-const modelSrc = fs.readFileSync(path.join(assets, 'dashboard-locks.js'), 'utf8');
+const modelSrc = readAssetSource('wsdashboard', 'dashboard-locks.js');
 const viewSrc = ['dashboard-locks-view.js', 'dashboard-locks-telemetry.js', 'dashboard-locks-timeline.js']
   .map(f => fs.readFileSync(path.join(assets, f), 'utf8')).join('');
 const streamSrc = readAssetSource('wsdashboard', 'dashboard-stream.js');
@@ -1705,7 +1705,7 @@ test('conversation Locks relay requires activation and routes to lkToggle', () =
   });
   const convo = fs.readFileSync(path.join(assets,'dashboard-conversation-frames.js'),'utf8');
   vm.runInContext(extractBlock(convo,/  function convoFrameAllowed\(m\)/,/  function convoBandDrop/),c);
-  const receiver = fs.readFileSync(path.join(assets,'dashboard-frames.js'),'utf8');
+  const receiver = readAssetSource('wsdashboard','dashboard-frames.js');
   const start = receiver.indexOf('  window.addEventListener("message", function (e) {\n    var f = docFrame(e.source)');
   const end = receiver.indexOf('  // A swap re-creates a changed topic',start);
   assert.ok(start >= 0 && end > start);

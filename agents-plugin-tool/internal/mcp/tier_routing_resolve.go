@@ -19,9 +19,25 @@ import (
 // harness is empty), so an unmapped role tier answers what its bare size
 // answers, plus the trace.
 func (s *Server) resolveAgentTier(tier, harness, sessionKey string, leadHarnesses ...string) (resolveAgentTierResult, error) {
+	harness = strings.ToLower(strings.TrimSpace(harness))
+	walk := harness
+	if walk == "" {
+		walk = "<caller>"
+	}
+	tierCtx := s.routedTierContext(walk, leadHarnesses...)
+	tierCtx.CallerHarness = harness
+	return s.resolveAgentTierIn(tier, tierCtx, sessionKey)
+}
+
+// resolveAgentTierIn is resolveAgentTier walking routed tiers in tierCtx
+// (tierCtx.CallerHarness is the caller harness; blank walks the <caller>
+// placeholder). A @caller/@lead terminal that hits its side's bundle slot
+// resolves to that slot, resolved_from "bundle"; a blank bundle resolves
+// harness-only exactly as resolveAgentTier always has.
+func (s *Server) resolveAgentTierIn(tier string, tierCtx wsconfig.TierContext, sessionKey string) (resolveAgentTierResult, error) {
 	opts := s.sessionConfigOptions(sessionKey)
 	resolver := wsagent.NewTierBindingResolver(opts, s.agentBackends()...)
-	harness = strings.ToLower(strings.TrimSpace(harness))
+	harness := strings.ToLower(strings.TrimSpace(tierCtx.CallerHarness))
 	tier = wsconfig.DirectTierToken(tier)
 	if err := refuseDirectDynamicTier(opts, tier); err != nil {
 		return resolveAgentTierResult{}, err
@@ -45,12 +61,15 @@ func (s *Server) resolveAgentTier(tier, harness, sessionKey string, leadHarnesse
 		// trace readable, as config.tune's traces show it.
 		walk = "<caller>"
 	}
-	res, binding, err := s.routedBinding(tier, walk, opts, resolver, leadHarnesses...)
+	walkCtx := tierCtx
+	walkCtx.CallerHarness = walk
+	res, binding, err := s.routedBindingIn(tier, walkCtx, opts, resolver)
 	if errors.Is(err, wsconfig.ErrDisabledHarness) {
 		return resolveAgentTierResult{}, fmt.Errorf("tier must be small, medium, large, or xlarge, or a tier agent.spawn accepts: %w", err)
 	}
 	if res.CallerSink && harness == "" && s.playbookHarness() != "" {
-		res, binding, err = s.routedBinding(tier, s.playbookHarness(), opts, resolver, leadHarnesses...)
+		walkCtx.CallerHarness = s.playbookHarness()
+		res, binding, err = s.routedBindingIn(tier, walkCtx, opts, resolver)
 	}
 	if harness == "" && (res.Harness == "@caller" || res.Harness == "@lead") {
 		// An adapter without a detected harness is a symbolic preview. Keep

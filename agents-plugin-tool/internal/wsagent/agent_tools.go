@@ -64,6 +64,17 @@ type AgentCaller struct {
 	Harness string
 	// RootLeadHarness is the tree root harness; empty uses in-memory ancestry.
 	RootLeadHarness string
+	// TierBundle is the tier bundle slug the caller itself was launched
+	// from (its Record.TierBundle), paired with Harness for bundle-first
+	// @caller routing. Empty makes the runner read the caller's own
+	// in-memory record (Runner.LaunchTierBundle); a caller with no bundle
+	// resolves harness-only.
+	TierBundle string
+	// RootLeadTierBundle is the stamped copy of the root lead's TierBundle
+	// (Record.RootLeadTierBundle). It is read only when the root lead's
+	// record is unreachable through in-memory ancestry; a reachable root's
+	// current TierBundle always wins (Runner.RootLeadTierBundle).
+	RootLeadTierBundle string
 	// VerifiedBackend is the backend the caller is verified to run on: a
 	// daemon-hosted lead's own record backend, or a token holder's record
 	// backend. Empty is no verified binding, which a backend registered
@@ -107,9 +118,13 @@ func (r *Runner) holderCaller(rec Record) AgentCaller {
 		WorkDir:         rec.workDir(),
 		Harness:         rec.Backend,
 		RootLeadHarness: r.RootLeadHarness(AgentCaller{holder: &rec, Harness: rec.Backend}),
-		VerifiedBackend: rec.Backend,
-		Config:          cfg,
-		PolicyKey:       rec.WSKey,
+		// The holder's own bundle and its root-lead stamp. RootLeadTierBundle
+		// stays live-first: the stamp is a detached-ancestry fallback only.
+		TierBundle:         rec.TierBundle,
+		RootLeadTierBundle: rec.RootLeadTierBundle,
+		VerifiedBackend:    rec.Backend,
+		Config:             cfg,
+		PolicyKey:          rec.WSKey,
 		// A token descendant inherits its holder's restriction from the
 		// holder record, so nested spawns stay gated across restarts even
 		// when the forwarding worker's own connection reports no mode.
@@ -438,6 +453,17 @@ func (r *Runner) CallerRootLeadHarness(conversation, capability string) string {
 		return ""
 	}
 	return r.RootLeadHarness(AgentCaller{holder: &rec, Harness: rec.Backend})
+}
+
+// CallerTierBundles reads an authenticated caller's own tier bundle and its
+// root lead's bundle from memory, mirroring CallerRootLeadHarness: both are
+// empty when the connection is unbound or closed. No session file is read.
+func (r *Runner) CallerTierBundles(conversation, capability string) (callerBundle, leadBundle string) {
+	rec, ok := r.callerRecord(conversation, capability)
+	if !ok {
+		return "", ""
+	}
+	return r.TierBundles(AgentCaller{holder: &rec, Harness: rec.Backend})
 }
 
 func (r *Runner) callerRecord(conversation, capability string) (Record, bool) {

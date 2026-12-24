@@ -589,6 +589,18 @@ func (h *Hub) retireNamespace(shards bool) {
 		}
 		ctx, cancel := h.callContext()
 		err := h.finalGenerationInventory(ctx, g, c)
+		if coreTenants && ((errors.Is(err, errInventoryLive) && !errors.Is(err, errInventoryReserved)) ||
+			errors.Is(err, errInventoryUnacked)) {
+			// Children still pin this superseded Core: close admission on its
+			// resident tenants so they skip IdleGrace once empty. Success keeps the
+			// live/unacked disposition (the next child lifecycle change re-arms);
+			// a failed attempt must keep retryShardLocked backoff rather than
+			// cancelRetry, so it is reported as a distinct retryable error.
+			if drainErr := h.drainSupersededCoreTenants(ctx, c); drainErr != nil {
+				h.logf("superseded Core %s tenant drain failed: %v", id, drainErr)
+				err = fmt.Errorf("%w: %w", errCoreShardTenantDrain, drainErr)
+			}
+		}
 		if shard && !h.shardReadyForShutdown(ctx, g, c, revision, err) {
 			cancel()
 			continue

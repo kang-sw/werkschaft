@@ -405,7 +405,7 @@ func TestExecHUDFooterTemplateNamesTheStreams(t *testing.T) {
 			t.Errorf("%s: js.xhud.out.tail %q does not carry the stream label", l.Code, v)
 		}
 	}
-	for _, f := range []string{"../wsdashboard/assets/dashboard-exec-hud-peek.js"} {
+	for _, f := range []string{"../wsdashboard/assets/dashboard-exec-hud-peek.js", "../wsdashboard/assets/dashboard-exec-hud-peek-output.js"} {
 		raw, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

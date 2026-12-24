@@ -108,7 +108,7 @@ test('cancelled jump drops fetched pages and queued archive batches',async()=>{
 test('replacement unloaded jump waits for cancelled loader with one persistent cursor',async()=>{
   for(const when of ['fetch','batch']){
     const f=fixture(),navigated=[];
-    const text=fs.readFileSync(path.join(dir,'dashboard-frames.js'),'utf8');
+    const text=require('./asset-source.cjs').readAssetSource('wsdashboard','dashboard-frames.js');
     const source=text.slice(text.indexOf('  function boardJump('),text.indexOf('  function captureBoardHistory('));
     Object.assign(f.c,{AbortController,grid:false,$:id=>f.q('[id="'+id+'"]')[0],
       boardBoxes:()=>[f.board],inBoard:n=>f.board.contains(n),

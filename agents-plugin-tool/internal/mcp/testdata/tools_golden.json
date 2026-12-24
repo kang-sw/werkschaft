@@ -1894,15 +1894,15 @@
           "type": "string"
         },
         "harness": {
-          "description": "Harness such as codex, claude or pi. Defaults to the detected session harness or default.",
+          "description": "Harness such as codex, claude or pi. Defaults to the detected session harness or default. An explicit harness skips the session's launch bundle for @caller.",
           "type": "string"
         },
         "lead_harness": {
-          "description": "Simulate the root harness for @lead, overriding discovery. Falls back to the caller harness if no root is known.",
+          "description": "Simulate the root harness for @lead, overriding discovery and the root's launch bundle. Falls back to the caller harness if no root is known.",
           "type": "string"
         },
         "session_key": {
-          "description": "Optional ws session key for root-lead harness discovery. Unknown keys fail.",
+          "description": "Optional ws session key for discovering the root lead harness and the launch bundles @caller and @lead try first. Unknown keys fail.",
           "type": "string"
         },
         "tier": {

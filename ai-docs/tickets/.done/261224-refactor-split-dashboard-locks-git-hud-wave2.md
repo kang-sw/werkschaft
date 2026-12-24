@@ -12,6 +12,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 4c31a1b763b1ec2f
 sage-review-completeness-reviewed: 4c31a1b763b1ec2f
+completed: 2026-12-25
 ---
 
 # Wave 2 Mechanical Split: Dashboard Locks, Git, HUD & Cards-Gallery-Global Fragments (`locks`, `git`, `hud`, `cards-gallery-global`)
@@ -118,6 +119,10 @@ Loader exclusivity verified on HEAD `cd4cd4c11206`: `#1-#3` appear exclusively i
    - `agents-plugin-tool/internal/wsdashboard/testdata/git-request-guard.test.cjs:5`: switch direct `fs.readFileSync` to `readAssetSource('wsdashboard', 'dashboard-git.js')`.
    - Verify `testdata/auxiliary-deferral.test.cjs:6` already uses `readAssetSource('wsdashboard', name + '.js')` (from Ticket 1) and passes all `cards-gallery-global` assertions.
 5. **Verify exact byte-for-byte parity for both `dashboard.js` and `cards.js`, size/LF caps, `allowlist.tsv` zero net growth, and all Go/Node/TS tests.**
+
+### Result (5914b1a3a5) - 2026-12-25
+
+Split 4 JS files verbatim into 8 LF-only fragments (<= 29,444 B): locks 27,534+26,868; git-log+git 26,116+27,209; hud 21,242+19,917; cards-gallery-global 27,881+29,444. Each pair `cmp`-identical to the HEAD original, so assembled dashboard.js/cards.js bytes are unchanged. Registered in pages.go, asset_source_test.go, jank_sourcemap_test.go, asset-source.cjs fragments; cards_test.go, card-menu.test.ts, locks-helpers/git-request-guard cjs readers updated. allowlist.tsv: only the `mk` row file column moved to dashboard-git-log.js (265 lines unchanged). Verification: go test -short ./internal/wsdashboard ./internal/frontendcontract ok; TestCommonCodeHasNoHarnessNameBranch ok; frontend card-menu/lock-view tests 21/21; node cjs 8/9 pass. `cards-session.test.cjs` fails on base HEAD b9cd3465 too (reads `const cardsDOMBase` from cards_test.go, now in cards_contracts_1_test.go) - pre-existing, untouched. Lite review: clean, receipt recorded.
 
 ## Verification
 

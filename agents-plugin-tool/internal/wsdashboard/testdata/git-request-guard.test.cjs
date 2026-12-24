@@ -2,7 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const source = fs.readFileSync(require('node:path').join(__dirname, '../assets/dashboard-git.js'), 'utf8');
+const { readAssetSource } = require('./asset-source.cjs');
+const source = readAssetSource('wsdashboard', 'dashboard-git.js');
 function fixture() {
   let now = 0, shown = true, calls = [], answers = [];
   const doc = { hidden: false };

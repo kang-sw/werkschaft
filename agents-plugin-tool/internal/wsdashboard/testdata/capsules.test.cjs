@@ -509,6 +509,7 @@ vm.runInContext(fn('capsuleTopics'), context);
     }
   }
   require('./capsules-cases.cjs').navigation({ make });
+  require('./capsules-caret-cases.cjs').caretOrder({ make });
   // Inline pinned voice-input chip: pinned at child index 0, excluded from logical text/caret,
   // normalized out of pre-pin selections, and removable via Backspace at offset 0.
   {

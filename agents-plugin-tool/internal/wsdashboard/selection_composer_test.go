@@ -291,7 +291,7 @@ func selectionProductionRuntime(t *testing.T) string {
 	// the real controller and its convoVisible/atBottom/pinConvo/followConvo
 	// wrappers load as shipped (with no #convo in the fixture it returns its
 	// inert API, exactly as on a page without a conversation).
-	source += selectionActualSource(t, read("dashboard-convo-scroll.js"), nil, []string{"createConvoScroll", "convoVisible", "atBottom", "pinConvo", "followConvo"}, false)
+	source += selectionActualSource(t, read("dashboard-convo-scroll-core.js")+read("dashboard-convo-scroll.js"), nil, []string{"createConvoScroll", "convoVisible", "atBottom", "pinConvo", "followConvo"}, false)
 	source += selectionActualSource(t, read("dashboard-stream.js"), []string{"routerStack ="}, nil, false)
 	source += selectionActualSource(t, read("dashboard-board.js")+read("dashboard-board-staging.js"), []string{"boardSeen =", "boardOwn =", "boardChanges ="}, []string{"boardFlushViewed"}, false)
 	source += read("dashboard-bundles.js")

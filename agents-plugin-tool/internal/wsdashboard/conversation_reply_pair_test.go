@@ -227,9 +227,14 @@ func TestConversationReplyPairAssetsAndBudget(t *testing.T) {
 			t.Errorf("wbupdate template must not contain %q", bad)
 		}
 	}
-	js, err := dashboardTestAsset("assets/dashboard-conv-navigation.js")
-	if err != nil {
-		t.Fatal(err)
+	// The navigation source ships as two ordered fragments (pages.go).
+	var js []byte
+	for _, part := range []string{"assets/dashboard-conv-navigation-history.js", "assets/dashboard-conv-navigation.js"} {
+		chunk, err := dashboardTestAsset(part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		js = append(js, chunk...)
 	}
 	for _, want := range []string{`link.hasAttribute("data-wb-quiet")`, `{ quiet: true }`} {
 		if !strings.Contains(string(js), want) {

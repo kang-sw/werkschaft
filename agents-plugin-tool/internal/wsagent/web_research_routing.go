@@ -137,7 +137,7 @@ func (r *Runner) resolveWebResearchTarget(caller AgentCaller, ownerID, tier stri
 	if explicit {
 		// Inspect before provider admission, so even an unauthenticated local route
 		// gets the actionable anti-recursion error rather than an unrelated gap.
-		resolution, err := graph.Resolve(raw, caller.Harness, r.RootLeadHarness(caller))
+		resolution, err := graph.ResolveIn(raw, r.TierContext(caller))
 		if err != nil {
 			return WebResearchTarget{}, err
 		}

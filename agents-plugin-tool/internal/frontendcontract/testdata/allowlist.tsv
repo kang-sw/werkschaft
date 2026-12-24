@@ -75,7 +75,7 @@ raf	internal/wsdashboard/assets/dashboard-daemon-guide.js	schedule	debt	Existing
 raf	internal/wsdashboard/assets/dashboard-frame-cap.js	frameCapSchedule	debt	Existing frame acquisition in frameCapSchedule	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-frames.js	(top)	debt	Existing frame acquisition in (top)	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-frames.js	cvRO	debt	Existing frame acquisition in cvRO	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-frames.js	queueFrameHeight	debt	Existing frame acquisition in queueFrameHeight	migrate this component to the document scheduler in follow-up work
+raf	internal/wsdashboard/assets/dashboard-frames-nav.js	queueFrameHeight	debt	Existing frame acquisition in queueFrameHeight	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-frames.js	scheduleMockupSync	debt	Existing frame acquisition in scheduleMockupSync	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-hud.js	hudScheduleConnectors	debt	Existing frame acquisition in hudScheduleConnectors	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-ide-shell.js	(top)	debt	Existing frame acquisition in (top)	migrate this component to the document scheduler in follow-up work
@@ -156,7 +156,7 @@ read-phase-write	internal/wsdashboard/assets/dashboard-frame-inline.js	frameInli
 read-phase-write	internal/wsdashboard/assets/dashboard-frame-inline.js	frameSrcdoc	debt	Existing read-callback mutation path in frameSrcdoc	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-frames.js	mountFrame	debt	Existing read-callback mutation path in mountFrame	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-frames.js	unmountFrame	debt	Existing read-callback mutation path in unmountFrame	migrate this component to the document scheduler in follow-up work
-read-phase-write	internal/wsdashboard/assets/dashboard-git.js	mk	debt	Existing read-callback mutation path in mk	migrate this component to the document scheduler in follow-up work
+read-phase-write	internal/wsdashboard/assets/dashboard-git-log.js	mk	debt	Existing read-callback mutation path in mk	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-holders.js	hdPlace	debt	Existing read-callback mutation path in hdPlace	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-rail-popover-actions.js	railPopOpen	debt	Existing read-callback mutation path in railPopOpen	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-rail-popovers.js	railPopBox.constrain	debt	Existing read-callback mutation path in railPopBox.constrain	migrate this component to the document scheduler in follow-up work

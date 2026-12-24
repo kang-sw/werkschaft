@@ -44,6 +44,17 @@ function readAssetSource(pkg, name) {
     "gal-launch.js": ["gal-launch-helpers.js", "gal-launch.js"],
   });
   Object.assign(fragments, {
+    "dashboard-daemon-confirm.js": ["dashboard-daemon-confirm.js", "dashboard-daemon-confirm-grants.js"],
+    "dashboard-daemon-bridge.js": ["dashboard-daemon-bridge-frame.js", "dashboard-daemon-bridge.js"],
+    "dashboard-holders.js": ["dashboard-holders-state.js", "dashboard-holders.js"],
+  });
+  Object.assign(fragments, {
+    "dashboard-locks.js": ["dashboard-locks.js", "dashboard-locks-panel.js"],
+    "dashboard-git.js": ["dashboard-git-log.js", "dashboard-git.js"],
+    "dashboard-hud.js": ["dashboard-hud.js", "dashboard-hud-tooltip.js"],
+    "cards-gallery-global.js": ["cards-gallery-global.js", "cards-gallery-global-panels.js"],
+  });
+  Object.assign(fragments, {
     "preview-region.js": ["preview-region.js", "preview-region-scale.js"],
   });
   Object.assign(fragments, {
@@ -78,6 +89,20 @@ function readAssetSource(pkg, name) {
     "dashboard-composer-exec.js": ["dashboard-composer-exec.js", "dashboard-composer-exec-model.js"],
     "dashboard-composer-selections.js": ["dashboard-composer-selections-scope.js", "dashboard-composer-selections.js", "dashboard-composer-selections-frames.js"],
     "dashboard-composer-status.js": ["dashboard-composer-status.js", "dashboard-composer-status-actions.js"],
+    "dashboard-composer-ucmd.js": ["dashboard-composer-ucmd.js", "dashboard-composer-ucmd-render.js"],
+    "dashboard-composer-ucmd-card.js": ["dashboard-composer-ucmd-card.js", "dashboard-composer-ucmd-card-drawer.js"],
+    "dashboard-bg-exec-monitor.js": ["dashboard-bg-exec-monitor-state.js", "dashboard-bg-exec-monitor.js"],
+    "dashboard-exec-hud.js": ["dashboard-exec-hud.js", "dashboard-exec-hud-render.js"],
+    "dashboard-exec-hud-peek.js": ["dashboard-exec-hud-peek.js", "dashboard-exec-hud-peek-output.js"],
+    "dashboard-rail.js": ["dashboard-rail.js", "dashboard-rail-render.js"],
+    "dashboard-rail-interactions.js": ["dashboard-rail-interactions-drag.js", "dashboard-rail-interactions.js"],
+    "dashboard-lead-permissions.js": ["dashboard-lead-permissions.js", "dashboard-lead-permissions-ui.js"],
+  });
+  Object.assign(fragments, {
+    "dashboard-convo-scroll.js": ["dashboard-convo-scroll-core.js", "dashboard-convo-scroll.js"],
+    "dashboard-conv-navigation.js": ["dashboard-conv-navigation-history.js", "dashboard-conv-navigation.js"],
+    "dashboard-ticketmap-viewb.js": ["dashboard-ticketmap-viewb.js", "dashboard-ticketmap-viewb-layout.js"],
+    "dashboard-frames.js": ["dashboard-frames.js", "dashboard-frames-nav.js", "dashboard-frames-remount.js"],
   });
   if (pkg === 'wsdashboard' && fragments[name]) return fragments[name].map(n => fs.readFileSync(path.join(root, 'assets', n), 'utf8').replace(/\r\n/g, '\n')).join('');
   const wswhiteboardFragments = {

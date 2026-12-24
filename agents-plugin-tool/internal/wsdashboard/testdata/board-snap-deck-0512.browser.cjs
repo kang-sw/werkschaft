@@ -225,7 +225,7 @@ function buildBootstrapScript(savedCards) {
   const overviewJs = readAssetSource('wsdashboard', 'overview.js');
   const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAssetSource('wsdashboard', 'dashboard-board-' + f + '.js')).join(''); // pages.go order
   const dialJs = readAsset(WSD, 'dashboard-board-dial.js');
-  const framesJs = 'function onSessionBoot(fn) { window.addEventListener("load", fn); }\n' + readAsset(WSD, 'dashboard-frame-cap.js') + readAsset(WSD, 'dashboard-frames.js');
+  const framesJs = 'function onSessionBoot(fn) { window.addEventListener("load", fn); }\n' + readAsset(WSD, 'dashboard-frame-cap.js') + readAssetSource('wsdashboard', 'dashboard-frames.js');
   const boardJs = [
     'dashboard-board.js',
     'dashboard-board-mount.js',
@@ -236,7 +236,7 @@ function buildBootstrapScript(savedCards) {
     'dashboard-board-stub.js',
     'dashboard-conv-closed.js',
   ].map(f => readAssetSource('wsdashboard', f)).join('');
-  const convoJs = readAsset(WSD, 'dashboard-conv-navigation.js');
+  const convoJs = readAssetSource('wsdashboard', 'dashboard-conv-navigation.js');
   const trackerJs = readAsset(WSD, 'dashboard-tracker-palette.js');
   const composerStatusJs = readAssetSource('wsdashboard', 'dashboard-composer-status.js');
   const composerJs = readAsset(WSD, 'dashboard-composer.js');

@@ -113,15 +113,15 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Harness such as codex, claude or pi. Defaults to the detected session harness or default.
+       * Harness such as codex, claude or pi. Defaults to the detected session harness or default. An explicit harness skips the session's launch bundle for @caller.
        */
       harness?: string;
       /**
-       * Simulate the root harness for @lead, overriding discovery. Falls back to the caller harness if no root is known.
+       * Simulate the root harness for @lead, overriding discovery and the root's launch bundle. Falls back to the caller harness if no root is known.
        */
       lead_harness?: string;
       /**
-       * Optional ws session key for root-lead harness discovery. Unknown keys fail.
+       * Optional ws session key for discovering the root lead harness and the launch bundles @caller and @lead try first. Unknown keys fail.
        */
       session_key?: string;
     }): Record<string, unknown>;
