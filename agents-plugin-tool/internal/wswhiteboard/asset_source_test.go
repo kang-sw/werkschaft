@@ -86,7 +86,7 @@ func TestPageSourceAssembly(t *testing.T) {
 			t.Errorf("missing %s: got %v", missing, err)
 		}
 	}
-	streamFiles := []string{"stream.js", "stream-lazy.js", "stream-hydrate.js", "stream-navigation.js", "stream-range.js", "stream-view.js", "stream-hold.js", "stream-panels.js", "stream-events.js"}
+	streamFiles := []string{"stream.js", "stream-lazy.js", "stream-hydrate.js", "stream-navigation.js", "stream-range-read.js", "stream-range.js", "stream-view.js", "stream-hold.js", "stream-panels.js", "stream-events.js"}
 	calls = nil
 	raw, err = readPageSource(func(name string) ([]byte, error) {
 		calls = append(calls, name)

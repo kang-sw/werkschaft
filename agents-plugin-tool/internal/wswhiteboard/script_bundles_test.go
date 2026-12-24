@@ -53,7 +53,7 @@ func TestAnswersBundleMatchesPageAssetsAndAttributesPopupFragments(t *testing.T)
 	if !ok {
 		t.Fatal(`ScriptBundles()["answers"] is missing`)
 	}
-	wantCount := 1 + 1 + len(boardPopupComposerFiles) + 1 + 1
+	wantCount := 1 + 1 + len(boardPopupComposerFiles) + 1 + len(topicReplyBarFiles)
 	if len(parts) != wantCount {
 		t.Fatalf("answers bundle has %d parts, want %d", len(parts), wantCount)
 	}
@@ -82,11 +82,13 @@ func TestAnswersBundleMatchesPageAssetsAndAttributesPopupFragments(t *testing.T)
 	}
 	sepIdx := 2 + len(boardPopupComposerFiles)
 	checkPart(sepIdx, "", "\n;\n")
-	replyRaw, err := embeddedAsset("topic-reply-bar.js")
-	if err != nil {
-		t.Fatal(err)
+	for i, name := range topicReplyBarFiles {
+		raw, err := embeddedAsset(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkPart(sepIdx+1+i, "internal/wswhiteboard/assets/"+name, string(raw))
 	}
-	checkPart(sepIdx+1, "internal/wswhiteboard/assets/topic-reply-bar.js", string(replyRaw))
 
 	var assembled strings.Builder
 	for _, part := range parts {
@@ -99,6 +101,10 @@ func TestAnswersBundleMatchesPageAssetsAndAttributesPopupFragments(t *testing.T)
 	if assembled.String() != string(assets.AnswersScript) {
 		t.Fatalf("assembled answers bundle (%d bytes) differs from PageAssets().AnswersScript (%d bytes)", assembled.Len(), len(assets.AnswersScript))
 	}
+}
+
+func TestTopicReplyBarIncludesAllEmbeddedFragmentsAndAssemblesByteIdentically(t *testing.T) {
+	assertCompleteFragmentAssembly(t, "assets/topic-reply-bar-*.js", "topic-reply-bar.js", topicReplyBarFiles)
 }
 
 func manifestModuleRoot(t *testing.T) string {
