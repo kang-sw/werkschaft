@@ -115,3 +115,26 @@ Verification:
   - Direct and `ws/do` (static literal and dynamic variable) relative `fs.write`/`fs.edit` with a foreign pooled-worktree `session_key` are refused pre-handler, with zero writes to the lead cwd and exact `entry.root` + connection cwd guidance.
   - Retrying with an explicit absolute path succeeds under the unchanged write admission (the target must still be in-boundary, a caller-leased pooled worktree via `leasedWriteRoot` at `server_fs_write.go:140-158`, or granted/approved; this ticket does not widen write reach).
   - Rig Studio relative `fs.write`/`fs.edit` (same-root passes, the existing Row 67 `root != cwd` refusal unchanged per `(7714)`), same-root relative writes, and foreign-key relative `fs.read` remain unaffected.
+
+### Result (e76f1b4a17) - 2026-12-25
+
+- **Landed.** `64c0672695` adds `splitBaseWriteBase` and `splitBaseForeignWriteText` to `agents-plugin-tool/internal/mcp/split_base.go`. The new clause runs only after the existing `root != cwd` check passes. It applies to a relative `fs.write`/`fs.edit` under a found `session_key` that is not `connectionSessionKey()`. The call is refused pre-handler when `splitBaseIsSplit(entry.root, fileWrites.Cwd || fileWrites.Root)` reports a mismatch. The refusal text is `<tool>: refused for a foreign session_key (a relative path resolves against this connection's write base, not the session root)`, followed by `session root:`, `write base:`, and `Retry with an explicit absolute path.` The clause fails open for an unknown key, a nil binding, an empty base, and Rig Studio. Absolute paths, read tools, and `schemaOnly` are unchanged. `do_tool.go` needed no wiring change: static literal preflight and the runtime dynamic-key path both reach `splitBaseRefusalText`. Bundled `fs.write`/`fs.edit` docs were already correct and were not touched (`(7712)`).
+- **Tests (`72f32d5801`).**
+  - `TestSplitBaseForeignWriteRefusalMatrix`
+  - `TestSplitBaseForeignWriteExclusionsAndPrecedence`
+  - `TestSplitBaseForeignWriteDispatchNoEffectsAndAbsoluteRetry` (zero writes and zero admission records, then an admitted absolute retry)
+  - `TestDoSplitBaseForeignKeyRelativeWriteRefused` (static literal key and dynamic key)
+  - `TestSplitBaseCompatAbsoluteWriteUnderForeignKeyUnchanged`
+- **Compat (`e76f1b4a17`).** Adds Scenario Sheet Row 86 (T0 transparent narrow refusal extending Row 67). Row 85 is reserved for the parallel #375 branch.
+- **Verification.**
+  - `go vet ./internal/mcp`: ok
+  - focused `go test -race -run 'SplitBase|DoSplitBase|ForeignWrite|ForeignKey|FSWrite|FsWrite|FileWrite|RigStudio|Testwait|WindowsTestStaticGuards'`: ok (162s; includes `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`, no new baseline rows)
+  - `scripts/ci-test-shard.sh lite mcp 0 2`: PASS
+  - `scripts/ci-test-shard.sh lite mcp 1 2`: PASS
+  - The unfiltered `go test -race ./internal/mcp` hit the 10m and 30m timeouts without hanging (the test running at the cutoff was 1s old). The lead accepted shard coverage in its place.
+- **Review.** Full review (correctness, fit, test, performance, all at large) over `29068b82e0..e76f1b4a17`. All four lenses came back clean with no escalation; only Minor findings remain, deferred as followups:
+  - The own-key exclusion is not falsified by any test.
+  - The `schemaOnly` sub-check sends no `path`.
+  - `ws/do` coverage and dispatch-level Rig Studio coverage are `fs.write`-only.
+  - The hosted Rig Studio fallback in `splitBaseRigStudioExcluded` can over-exempt a non-Rig foreign key. This is unreachable today, because Rig Studio connections bind no `fileWrites`.
+  - Test comments cite matrix numbers that appear nowhere else, and production comments cite the "Row 67" row number.
