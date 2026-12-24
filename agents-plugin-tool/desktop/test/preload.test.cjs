@@ -152,7 +152,7 @@ test('the pinned dashboard gets exactly the bridge globals and a frozen caps obj
   assert.deepEqual({ ...caps, features: [...caps.features] }, CAPS);
   assert.equal(h.exposed.werkschaftThemeBridge, true);
   assert.ok(Object.isFrozen(h.exposed.werkschaftDesktop));
-  assert.deepEqual(Object.keys(h.exposed.werkschaftDesktop).sort(), ['copyDumpPath', 'daemon', 'login', 'onCompanionShortcut', 'runtimeUpdate', 'update']);
+  assert.deepEqual(Object.keys(h.exposed.werkschaftDesktop).sort(), ['copyDumpPath', 'daemon', 'login', 'onCardReload', 'onCompanionShortcut', 'runtimeUpdate', 'update']);
   assert.ok(h.window.dispatched.includes('werkschaft-update-ready'));
   for (const name of ['ws-daemon-native-capture-ready', 'ws-daemon-native-drag-ready', 'ws-daemon-native-browser-ready']) {
     assert.ok(h.document.dispatched.includes(name), name);
@@ -281,7 +281,7 @@ test('the theme bridge reports light only for a light root; auto, system, empty 
 
 test('an unconfigured updater (update null) exposes no update API', () => {
   const h = load({ init: { origin: ORIGIN, caps: CAPS, update: null } });
-  assert.deepEqual(Object.keys(h.exposed.werkschaftDesktop).sort(), ['copyDumpPath', 'daemon', 'login', 'onCompanionShortcut', 'runtimeUpdate']);
+  assert.deepEqual(Object.keys(h.exposed.werkschaftDesktop).sort(), ['copyDumpPath', 'daemon', 'login', 'onCardReload', 'onCompanionShortcut', 'runtimeUpdate']);
   assert.ok(!h.window.dispatched.includes('werkschaft-update-ready'));
 });
 
@@ -772,5 +772,46 @@ test('trace bridge is capability gated, activation gated and unsubscribes snapsh
     assert.deepEqual(plain(seen), [{ phase: 'idle', revision: 3 }]);
     off(); h.emit(DASHBOARD.TRACE_CHANGED, { phase: 'recording', revision: 4 });
     assert.equal(seen.length, 1);
+  }
+});
+
+test('onCardReload is pinned top-frame only, ignores payload, unsubscribes, and rechecks gates on delivery', () => {
+  for (const route of ['/', '/s/demo?frame=1']) {
+    const h = load({ route });
+    const calls = [];
+    assert.equal(typeof h.exposed.werkschaftDesktop.onCardReload, 'function');
+    assert.equal(h.exposed.werkschaftDesktop.onCardReload(null)(), false);
+    const offThrow = h.exposed.werkschaftDesktop.onCardReload(() => { throw new Error('listener'); });
+    const off = h.exposed.werkschaftDesktop.onCardReload((...args) => calls.push(args));
+    h.emit(DASHBOARD.CARD_RELOAD, { ignored: true });
+    assert.deepEqual(calls, [[]], route);
+    assert.equal(off(), true);
+    assert.equal(off(), false);
+    offThrow();
+    h.emit(DASHBOARD.CARD_RELOAD);
+    assert.equal(calls.length, 1, route);
+  }
+
+  for (const revoke of [
+    (h) => { h.window.top = {}; },
+    (h) => { h.location.href = 'http://127.0.0.1:39418/'; },
+    (h) => { h.document.documentElement.setAttribute('data-login-gate', ''); },
+  ]) {
+    const h = load();
+    let count = 0;
+    h.exposed.werkschaftDesktop.onCardReload(() => { count += 1; });
+    h.emit(DASHBOARD.CARD_RELOAD);
+    revoke(h);
+    h.emit(DASHBOARD.CARD_RELOAD);
+    assert.equal(count, 1);
+  }
+
+  for (const options of [
+    { top: false },
+    { origin: 'http://127.0.0.1:39418' },
+    { html: element({ 'data-login-gate': '' }) },
+    { init: { origin: ORIGIN, secondary: true } },
+  ]) {
+    assert.equal(load(options).exposed.werkschaftDesktop, undefined, JSON.stringify(options));
   }
 });

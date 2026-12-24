@@ -205,7 +205,7 @@ function createMainWindow() {
   if (cardsModule) {
     try {
       host.cards = new cardsModule.BrowserCards({
-        window, WebContentsView, session, log,
+        window, WebContentsView, session, log, platform: PLATFORM,
         dashboard: host.contents,
         onRendererIncident: (contents, details) => {
           if (state.main === host) onRendererIncident(contents, details);
@@ -338,6 +338,10 @@ function wireContents(window, isMainWindow) {
     });
     require('./companion-shortcut.cjs').attachCompanionShortcut(contents, contents);
     require('./frontend-dump-shortcut.cjs').attachFrontendDumpShortcut(contents, contents);
+    require('./card-reload-shortcut.cjs').attachDashboardCardReload(contents, {
+      platform: PLATFORM,
+      getPin: () => state.pin,
+    });
   }
   const guardMain = (event, url) => {
     const target = event && typeof event.url === 'string' ? event.url : url;
@@ -696,8 +700,10 @@ function menuAction(id, focused) {
       const window = focused || BrowserWindow.getFocusedWindow?.();
       if (window && !alive(window)) break;
       const secondary = window && window !== state.main?.window;
-      // Use the menu accelerator for cards too: a second before-input-event
-      // reload handler would also need to suppress this native menu action.
+      // Plain CmdOrCtrl+R is unbound from MENU.RELOAD (supersedes 597f56668):
+      // native browser views handle plain CmdOrCtrl+R in browser-cards.cjs
+      // before-input-event, while CmdOrCtrl+Shift+R and menu-clicked
+      // MENU.RELOAD stay here with zero duplicate delivery.
       const card = !secondary && state.main?.cards?.focusedContents();
       const contents = secondary ? window.webContents : card || mainContents();
       if (!contents || contents.isDestroyed()) break;

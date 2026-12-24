@@ -1279,3 +1279,158 @@ test('win32 startup with a sweep module lacking runStartupSweep starts cleanly',
   assert.deepEqual(s.startupSweepCalls, []);
   assert.equal(s.logs.some(m => String(m).includes('Startup leftover sweep')), false);
 });
+
+test('dashboard before-input-event routes plain CmdOrCtrl+R only for nested and non-dashboard subframes', async (ctx) => {
+  const { DASHBOARD } = require('../electron/ipc-channels.cjs');
+  const cardReload = require('../electron/card-reload-shortcut.cjs');
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    const mod = platform === 'darwin' ? { meta: true, control: false } : { control: true, meta: false };
+    const otherMod = platform === 'darwin' ? { control: true, meta: false } : { meta: true, control: false };
+    assert.equal(cardReload.isCardReloadShortcut({ type: 'keyDown', key: 'r', ...mod }, platform), true, platform);
+    assert.equal(cardReload.isCardReloadShortcut({ type: 'keyDown', key: 'R', ...mod }, platform), true, platform);
+    for (const bad of [
+      { type: 'keyDown', key: 'r', ...mod, isAutoRepeat: true },
+      { type: 'keyDown', key: 'r', ...mod, shift: true },
+      { type: 'keyDown', key: 'r', ...mod, alt: true },
+      { type: 'keyDown', key: 'r', ...otherMod },
+      { type: 'keyDown', key: 'r', control: true, meta: true },
+      { type: 'keyDown', key: 'k', ...mod },
+      { type: 'keyUp', key: 'r', ...mod },
+    ]) {
+      assert.equal(cardReload.isCardReloadShortcut(bad, platform), false, `${platform}: ${JSON.stringify(bad)}`);
+    }
+
+    const s = await startApp(ctx, { platform });
+    const wc = s.contents;
+    const press = (input = { type: 'keyDown', key: 'r', ...mod }) => {
+      const before = wc.sentOn(DASHBOARD.CARD_RELOAD).length;
+      let prevented = 0;
+      wc.emit('before-input-event', { preventDefault() { prevented += 1; } }, input);
+      const after = wc.sentOn(DASHBOARD.CARD_RELOAD);
+      return { prevented, sent: after.length - before, lastPayload: after.at(-1) };
+    };
+
+    // Shell topology: both / and /s/<rid> serve the shell.
+    for (const shellUrl of [PIN + '/', PIN + '/s/demo']) {
+      wc.navigate(shellUrl);
+      wc.mainFrame.origin = PIN;
+      wc.focusedFrame = wc.mainFrame;
+      assert.deepEqual(press(), { prevented: 0, sent: 0, lastPayload: undefined }, `${platform} top ${shellUrl}`);
+      wc.focusedFrame = null;
+      assert.equal(press().sent, 0, `${platform} null focusedFrame`);
+
+      // Depth-1 same-origin ?frame=1 dashboard children pass through to DOM keydown.
+      for (const childUrl of [
+        PIN + '/?frame=1',
+        PIN + '/s/demo?frame=1',
+        PIN + '/s/brain?frame=1&compact=1',
+        PIN + '/s/mini?frame=1&compact=1&hide_composer=1',
+        PIN + '/settings?tab=general&frame=1&modal=1',
+        PIN + '/insights?frame=1',
+        PIN + '/w/repo/branch?frame=1',
+      ]) {
+        const child = { url: childUrl, origin: PIN, parent: wc.mainFrame };
+        wc.focusedFrame = child;
+        const r = press();
+        assert.equal(r.prevented, 0, `${platform} passthrough ${childUrl}`);
+        assert.equal(r.sent, 0, `${platform} passthrough ${childUrl}`);
+
+        // Depth >= 2 descendants under any shell child (even same-origin ?frame=1) are intercepted.
+        const nested = { url: PIN + '/s/demo?frame=1', origin: PIN, parent: child };
+        wc.focusedFrame = nested;
+        const rn = press();
+        assert.equal(rn.prevented, 1, `${platform} depth>=2 ${childUrl}`);
+        assert.equal(rn.sent, 1, `${platform} depth>=2 ${childUrl}`);
+        assert.equal(rn.lastPayload, undefined, `${platform} no payload`);
+      }
+
+      // Depth-1 opaque or non-dashboard subframes are intercepted.
+      for (const frame of [
+        { url: PIN + '/s/demo?frame=1', origin: 'null', parent: wc.mainFrame },
+        { url: PIN + '/s/demo/board/mockup?entry=1', origin: PIN, parent: wc.mainFrame },
+        { url: PIN + '/s/demo/fs/view?frame=1', origin: PIN, parent: wc.mainFrame },
+        { url: 'about:srcdoc', origin: 'null', parent: wc.mainFrame },
+        { url: 'about:blank', origin: 'null', parent: wc.mainFrame },
+        { url: 'http://localhost:3000/', origin: 'http://localhost:3000', parent: wc.mainFrame },
+      ]) {
+        wc.focusedFrame = frame;
+        const r = press();
+        assert.equal(r.prevented, 1, `${platform} intercept ${frame.url} (${frame.origin})`);
+        assert.equal(r.sent, 1, `${platform} intercept ${frame.url} (${frame.origin})`);
+        assert.equal(r.lastPayload, undefined);
+      }
+
+      // Non-matching shortcuts pass through even inside a nested subframe.
+      const nested = { url: 'about:srcdoc', origin: 'null', parent: { url: PIN + '/s/demo?frame=1', origin: PIN, parent: wc.mainFrame } };
+      wc.focusedFrame = nested;
+      for (const ignored of [
+        { type: 'keyDown', key: 'r', ...mod, isAutoRepeat: true },
+        { type: 'keyDown', key: 'r', ...mod, shift: true },
+        { type: 'keyDown', key: 'r', ...otherMod },
+        { type: 'keyDown', key: 'k', ...mod },
+      ]) {
+        const r = press(ignored);
+        assert.equal(r.prevented, 0, `${platform} ignored ${JSON.stringify(ignored)}`);
+        assert.equal(r.sent, 0);
+      }
+    }
+
+    // Direct unframed session page (/s/demo?frame=1 as mainFrame): depth-1 embedded frames are intercepted.
+    wc.navigate(PIN + '/s/demo?frame=1');
+    wc.mainFrame.origin = PIN;
+    wc.focusedFrame = wc.mainFrame;
+    assert.equal(press().sent, 0, `${platform} direct unframed top`);
+    for (const frame of [
+      { url: PIN + '/s/demo/board/mockup?entry=1', origin: PIN, parent: wc.mainFrame },
+      { url: 'about:srcdoc', origin: 'null', parent: wc.mainFrame },
+      { url: 'http://localhost:3000/', origin: 'http://localhost:3000', parent: wc.mainFrame },
+    ]) {
+      wc.focusedFrame = frame;
+      const r = press();
+      assert.equal(r.prevented, 1, `${platform} direct depth-1 ${frame.url}`);
+      assert.equal(r.sent, 1, `${platform} direct depth-1 ${frame.url}`);
+    }
+
+    // Invalid, destroyed, detached, orphan, and cyclic frames never intercept.
+    const destroyedParent = { url: PIN + '/s/demo?frame=1', origin: PIN, parent: wc.mainFrame, isDestroyed: () => true };
+    const cyclic = { url: 'about:srcdoc', origin: 'null' };
+    cyclic.parent = cyclic;
+    for (const badFrame of [
+      { url: 'about:srcdoc', origin: 'null', parent: wc.mainFrame, isDestroyed: () => true },
+      { url: 'about:srcdoc', origin: 'null', parent: wc.mainFrame, detached: true },
+      { url: 'about:srcdoc', origin: 'null', parent: destroyedParent },
+      { url: 'about:srcdoc', origin: 'null', parent: null },
+      cyclic,
+    ]) {
+      wc.focusedFrame = badFrame;
+      assert.equal(press().sent, 0, `${platform} bad frame`);
+    }
+
+    // Unpinned / recovery / wrong-origin mainFrame never intercepts, and follows dynamic pin updates.
+    wc.focusedFrame = { url: 'about:srcdoc', origin: 'null', parent: wc.mainFrame };
+    const savedPin = s.hooks.state.pin;
+    s.hooks.state.pin = null;
+    assert.equal(press().sent, 0, `${platform} null pin`);
+    s.hooks.state.pin = 'http://127.0.0.1:45555';
+    assert.equal(press().sent, 0, `${platform} old origin vs new dynamic pin`);
+    wc.navigate('http://127.0.0.1:45555/s/moved');
+    wc.mainFrame.origin = 'http://127.0.0.1:45555';
+    assert.equal(press().sent, 1, `${platform} moved dynamic pin`);
+    s.hooks.state.pin = savedPin;
+    wc.navigate('file:///offline.html');
+    assert.equal(press().sent, 0, `${platform} local recovery page`);
+
+    // Secondary windows do not attach the dashboard subframe card-reload relay.
+    wc.navigate(PIN + '/');
+    wc.mainFrame.origin = PIN;
+    s.main.openHandler({ url: PIN + '/s/secondary' });
+    const secondary = s.windows[1];
+    secondary.webContents.focusedFrame = { url: 'about:srcdoc', origin: 'null', parent: secondary.webContents.mainFrame };
+    let secPrevented = 0;
+    secondary.webContents.emit('before-input-event', { preventDefault() { secPrevented += 1; } }, { type: 'keyDown', key: 'r', ...mod });
+    assert.equal(secPrevented, 0, `${platform} secondary`);
+    assert.equal(secondary.webContents.sentOn(DASHBOARD.CARD_RELOAD).length, 0);
+
+    s.app.emit('will-quit');
+  }
+});

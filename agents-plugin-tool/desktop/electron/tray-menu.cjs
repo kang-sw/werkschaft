@@ -110,7 +110,7 @@ function appMenuTemplate({ platform, updateLabel, click, devTools = false, trace
       item(MENU.DEVTOOLS_F12, devtools.label, 'F12'),
       { type: 'separator' },
     ] : []),
-    item(MENU.RELOAD, translate(locale, 'tray.reload'), 'CmdOrCtrl+R'),
+    item(MENU.RELOAD, translate(locale, 'tray.reload')),
     item(MENU.FORCE_RELOAD, translate(locale, 'tray.forceReload'), 'CmdOrCtrl+Shift+R'),
     { type: 'separator' },
     item(MENU.ZOOM_RESET, translate(locale, 'tray.zoomReset'), 'CmdOrCtrl+0'),
