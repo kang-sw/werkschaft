@@ -165,6 +165,13 @@ Depends on Phase 1.
    - `wsdashboard/credential_compat_test.go` / `credential_routes_test.go` and the `fs_download_route` / `curl_files` deny tests pass with the keyring name added.
    - Commands: `go test -race ./internal/wscred/...` and `go test -race ./internal/wsdashboard/ -run 'Credential|FsDenied|Download|CurlFiles'` via `ws/exec.locked`; `GOOS=windows go vet` + `go test -c` for `wscred`; ratchet/static guards pass.
 
+### Result (247c876787) - 2026-12-25
+
+Sealed the entire credential document on owner migration and writes. Plain reads preserve v1 and never recover generations, migrate, or mint. The daemon constructs the Store before it owns the lock, so the locked startup hook seals immediately after legacy relocation. Offline reset through the ws-mcp binary lists or quarantines registered generations under the daemon lock on confirmation. The dashboard and CLI expose recovery guidance and degraded protection. Scenario rows 82 and 82a document the keyring and T3 boundary.
+
+- Passed `go vet ./...`, both static guards, full wscred race tests, focused dashboard and command race suites for credentials, file access, minor floor and reset, and Windows amd64 vet and test compilation of all three packages. Zero warnings. Native Windows remains deferred.
+- Full review of `a8edcd68cd..247c876787` cleared all four lenses. Minor limitations include cached read failures until an owner retry, file change or restart, and manually added plaintext siblings of a v2 envelope moving under the seal only on a subsequent write. No supported writer emits such siblings.
+
 ### Phase 3: `remote-bridge.sqlite` `user_version: 2` sealed columns + Windows create TOCTOU
 
 Depends on Phase 1. Independent of Phase 2 except the shared release gate.
