@@ -326,6 +326,7 @@ test('exec HUD 1-second tick skips layout when elapsed digit length is unchanged
     xhVis: [], xhSlots: [], xhJobs: [job], xhGroup: group, xhMore: {}, xhAgg: {},
     xhTip: null, xhPeekEl: null, XH_MAX_CHIPS: 3,
     xoModel: { size: 1 }, xhStrip: null, xhSlotById: Object.create(null), xhPeekSince: null,
+    xhPendingHeld: null, xhPendingHeldFrom: null, xhTipFollowPending: false,
     xhVisible() { ctx.xhStrip = strip; return [job]; },
     xhChipSig: (j) => j.id + ':running:' + j.started_at,
     xhChipExpanded() {},

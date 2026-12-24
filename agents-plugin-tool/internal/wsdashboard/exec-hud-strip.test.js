@@ -607,12 +607,32 @@ test('exec HUD strip: open tooltip follow, rebuilt-chip focus preservation, and 
   assert.equal(doc.activeElement, h.chipButton('run1'), 'keyboard focus returns to rebuilt second chip, not first chip');
   assert.deepEqual(Array.from(win.wsLayoutScheduler.violations), [], 'rebuilt-chip focus restoration emits zero phase violations');
 
-  // Intentional focus move outside the group before flush is respected (not stolen back).
+  // Coalesced updates before flush: two back-to-back changed renders before xhLayoutNow flushes
+  // (first drops focus to doc.body, second sees held === null) must still restore focus to chip #2.
+  const btn1Coalesced = h.chipButton('run1');
+  btn1Coalesced.focus();
+  assert.equal(doc.activeElement, btn1Coalesced);
+  h.list([running(1, { command: 'second cmd', lock_state: 'queued', queue_position: 1, lock_lane: 'build', lock_eta: '4s' })]);
+  assert.equal(doc.activeElement, doc.body, 'first replacement drops focus to body before flush');
+  const btn1AfterFirst = h.chipButton('run1');
+  h.list([running(0, { command: 'alpha cmd' }), running(1, { command: 'second cmd', lock_state: 'queued', queue_position: 1, lock_lane: 'build', lock_eta: '3s' })]);
+  assert.notEqual(h.chipButton('run1'), btn1AfterFirst, 'second coalesced render rebuilt chip #2');
+  assert.equal(ctx.xhPendingHeld, 'run1', 'second coalesced render preserves pending focus target');
+  h.flushFrames();
+  assert.equal(doc.activeElement, h.chipButton('run1'), 'coalesced back-to-back renders restore focus to rebuilt chip #2');
+  assert.deepEqual(Array.from(win.wsLayoutScheduler.violations), [], 'coalesced focus restoration emits zero phase violations');
+
+  // Intentional focus move outside the group before a second changed render clears pending state and is not stolen back.
   const outside = doc.createElement('textarea');
   doc.body.appendChild(outside);
   h.chipButton('run1').focus();
   h.list([running(1, { command: 'second cmd', lock_state: 'queued', queue_position: 1, lock_lane: 'build', lock_eta: '2s' })]);
   outside.focus();
+  const btn0BeforeMove = h.chipButton('run0');
+  h.list([running(0, { command: 'renamed cmd' })]);
+  assert.notEqual(h.chipButton('run0'), btn0BeforeMove, 'second render after outside focus move actually ran changed branch');
+  assert.equal(ctx.xhPendingHeld, null, 'intentional focus move before second render clears xhPendingHeld');
+  assert.equal(ctx.xhPendingHeldFrom, null, 'intentional focus move before second render clears xhPendingHeldFrom');
   h.flushFrames();
   assert.equal(doc.activeElement, outside, 'intentional focus move outside strip is respected');
 

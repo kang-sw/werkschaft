@@ -331,8 +331,8 @@
         xhPendingHeld = held;
         xhPendingHeldFrom = doc.activeElement;
       } else {
-        xhPendingHeld = null;
-        xhPendingHeldFrom = null;
+        xhPendingHeld = (xhPendingHeld !== null && doc.activeElement === xhPendingHeldFrom) ? xhPendingHeld : null;
+        xhPendingHeldFrom = xhPendingHeld === null ? null : xhPendingHeldFrom;
       }
       xhTipFollowPending = true;
       xhLayout();
