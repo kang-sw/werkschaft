@@ -2,8 +2,10 @@ import { PersonMenu } from './mail-person-menu.ts';
 import type { PersonHost } from './mail-person-menu.ts';
 import { blobURL, button, el, icon, query, tr } from './api.ts';
 import type { Attachment } from './api.ts';
+import { copyText } from './clipboard.ts';
 import type { ComposeMode } from './mail-draft-dock.ts';
 import { byteText } from './mail-archive-trim.ts';
+import { CopyFeedback, exportMessageHTML, exportThreadHTML } from './mail-export-html.ts';
 import { MailHTMLFrame } from './mail-html-frame.ts';
 import { check, flag, iconButton, setData, setText, show } from './mail-list-dom.ts';
 import { fullDate, listDate, localCopy, senderName } from './mail-list-model.ts';
@@ -35,7 +37,7 @@ const initials = (name: string): string => name.trim().split(/\s+/).map(part => 
 /** One message: a bar while closed, header and body while open. */
 export class MessageCard {
   readonly host = el('div', 'em-msg-thread-item'); readonly body = el('div', 'em-msg-card-body'); readonly thread: string; readonly open: boolean; message: MailMessage; near = false; seen = false;
-  readonly frame: MailHTMLFrame | null = null; private active = false; private readonly card: HTMLElement; private readonly badge = localBadge(); private readonly star: HTMLInputElement; private readonly view: ReaderHost; private readonly replies: HTMLButtonElement[] = []; private readonly people: PersonMenu[] = [];
+  readonly frame: MailHTMLFrame | null = null; private active = false; private readonly card: HTMLElement; private readonly badge = localBadge(); private readonly star: HTMLInputElement; private readonly view: ReaderHost; private readonly replies: HTMLButtonElement[] = []; private readonly people: PersonMenu[] = []; private copyFeedback: CopyFeedback | null = null;
 
   constructor(view: ReaderHost, thread: string, message: MailMessage, open: boolean, depth: number) {
     this.view = view; this.thread = thread; this.message = message; this.open = open; this.card = el('article', 'em-msg-card ' + (open ? 'expanded' : 'collapsed'));
@@ -58,9 +60,9 @@ export class MessageCard {
   /** The answer buttons in the heading. They go when the action bar below already answers this very message. */
   setReplies(on: boolean): void { for (const b of this.replies) show(b, on); }
   /** The frame loads only near the screen, and never in a hidden view. */
-  setActive(active: boolean): void { this.active = active; if (!active) for (const person of this.people) person.close(); this.frame?.setActive(active && this.near); }
+  setActive(active: boolean): void { this.active = active; if (!active) { this.copyFeedback?.clear(); for (const person of this.people) person.close(); } this.frame?.setActive(active && this.near); }
   setNear(near: boolean): void { this.near = near; this.frame?.setActive(this.active && near); }
-  dispose(): void { for (const person of this.people) person.close(); this.view.unwatch(this); this.frame?.dispose(); }
+  dispose(): void { this.copyFeedback?.dispose(); for (const person of this.people) person.dispose(); this.view.unwatch(this); this.frame?.dispose(); }
 
   private toggleButton(node: HTMLButtonElement): HTMLButtonElement { node.dataset.toggleMsg = this.message.ext_msg_id; node.setAttribute('aria-expanded', String(this.open)); return node; }
 
@@ -93,7 +95,10 @@ export class MessageCard {
     for (const [key, value] of [[tr("js.extchat.bcc"), bcc.join(', ')], [tr("js.extchat.mail_sent_at"), fullDate(m.sent_at)]] as const) if (value) details.append(el('dt', '', key), el('dd', '', value));
     time.dateTime = m.sent_at; block.append(line, summary); right.append(time, this.star);
     if (this.view.canCompose) for (const [kind, glyph, text] of [['reply', 'reply', tr("js.extchat.reply")], ['reply-all', 'reply-all', tr("js.extchat.mail_reply_all")], ['forward', 'forward', tr("js.extchat.mail_forward")]] as const) this.replies.push(iconButton(glyph, text, () => this.view.compose(kind, this.thread, this.message.ext_msg_id), 'em-msg-' + kind));
-    right.append(...this.replies);
+    const copyLabel = tr("js.extchat.mail_copy_html"), copyStatus = el('span', 'em-copy-status');
+    const copyBtn = iconButton('copy', copyLabel, () => { void this.copyFeedback?.trigger(() => exportMessageHTML(this.message), copyText); }, 'em-msg-copy-html');
+    this.copyFeedback = new CopyFeedback({ status: copyStatus, button: copyBtn, copiedLabel: tr("js.extchat.mail_copied"), failedLabel: tr("js.extchat.mail_copy_failed"), idleLabel: copyLabel, active: () => this.active && this.host.isConnected });
+    right.append(...this.replies, copyBtn, copyStatus);
     right.append(this.toggleButton(iconButton('chevron-up', tr("js.extchat.mail_collapse"), () => this.view.toggle(this.thread, this.message.ext_msg_id), 'em-msg-collapse')));
     main.append(this.avatar(name), block, right); head.append(main, details);
     this.body.append(this.frame ? this.frame.host : renderBody(m.text_md || m.plain_fallback || '', '', this.view.ctx));
@@ -119,14 +124,35 @@ export class MessageCard {
 const contents = new WeakMap<MailMessage, string>();
 function content(m: MailMessage): string { let text = contents.get(m); if (text === undefined) contents.set(m, text = JSON.stringify({ ...m, is_unread: false, is_starred: false, server_state: '', size_bytes: 0 })); return text; }
 
+/** Shared Copy thread HTML button and transient status for inline and split readers. */
+class ThreadCopyControl {
+  readonly button: HTMLButtonElement; readonly status = el('span', 'em-copy-status');
+  private readonly feedback: CopyFeedback; private messages: readonly MailMessage[] = [];
+
+  constructor() {
+    const text = tr("js.extchat.mail_copy_thread_html");
+    this.button = button('', () => { void this.feedback.trigger(() => exportThreadHTML(this.messages), copyText); }, 'em-tb-btn em-copy-thread-html');
+    this.button.append(icon('copy'), el('span', '', text)); this.button.title = text; this.button.setAttribute('aria-label', text);
+    this.feedback = new CopyFeedback({ status: this.status, button: this.button, copiedLabel: tr("js.extchat.mail_copied"), failedLabel: tr("js.extchat.mail_copy_failed"), idleLabel: text, active: () => this.button.isConnected });
+    this.button.hidden = true; this.status.hidden = true;
+  }
+
+  update(messages: readonly MailMessage[], visible: boolean): void {
+    this.messages = messages; show(this.button, visible); show(this.status, visible);
+    if (!visible) this.feedback.clear();
+  }
+  clear(): void { this.feedback.clear(); }
+  dispose(): void { this.feedback.dispose(); }
+}
+
 /** Messages of one thread with a single action bar, inside a row or in the reader pane. */
 export class ThreadBody {
   readonly host = el('div', 'em-tree-indented-body'); readonly end = el('div', 'em-thread-end'); readonly cards = new Map<string, MessageCard>(); readonly thread: string;
   private readonly rows = el('div', 'em-msg-list'); private readonly list = new KeyedList<MailMessage>(this.rows); private readonly bar = el('div', 'em-tree-action-bar'); private readonly note = el('div', 'em-thread-note'); private readonly noteText = el('span');
-  private readonly view: ReaderHost; private readonly inline: boolean; private active = false; private last = ''; private readonly aiNote = el('span', 'em-mini-chip em-ai-excluded', tr("js.extchat.mail_ai_excluded"));
+  private readonly view: ReaderHost; private readonly inline: boolean; private readonly copyThread: ThreadCopyControl | null; private active = false; private last = ''; private readonly aiNote = el('span', 'em-mini-chip em-ai-excluded', tr("js.extchat.mail_ai_excluded"));
 
   constructor(view: ReaderHost, thread: string, inline: boolean) {
-    this.view = view; this.thread = thread; this.inline = inline; this.host.dataset.thread = thread; this.end.setAttribute('aria-hidden', 'true');
+    this.view = view; this.thread = thread; this.inline = inline; this.copyThread = inline ? new ThreadCopyControl() : null; this.host.dataset.thread = thread; this.end.setAttribute('aria-hidden', 'true');
     this.note.append(this.noteText, button(tr("js.extchat.retry"), () => view.retry(thread), 'ec-button em-thread-retry')); this.note.setAttribute('role', 'status');
     this.bar.setAttribute('role', 'group'); this.bar.setAttribute('aria-label', tr("js.extchat.mail_thread_actions"));
     const act = (name: string, text: string, kind: ReplyKind): HTMLButtonElement => { const b = button('', () => view.compose(kind, thread, this.last), 'em-tb-btn em-act-' + kind); b.append(icon(name), el('span', '', text)); return b; };
@@ -134,6 +160,7 @@ export class ThreadBody {
       this.bar.append(act('reply', tr("js.extchat.reply"), 'reply'), act('reply-all', tr("js.extchat.mail_reply_all"), 'reply-all'), act('forward', tr("js.extchat.mail_forward"), 'forward'));
       if (inline) this.bar.append(el('span', 'em-tb-sep'), ...assistButtons(view, thread, () => this.last), this.aiNote);
     }
+    if (this.copyThread) this.bar.append(this.copyThread.button, this.copyThread.status);
     if (inline) this.bar.append(button(tr("js.extchat.mail_collapse"), () => view.collapse(thread), 'em-link-btn em-tree-collapse-link'));
     this.host.append(this.note, this.rows, this.bar, this.end);
   }
@@ -142,7 +169,7 @@ export class ThreadBody {
     const rows = messages || [], shown = new Set(open), depth = new Map<string, number>(); this.last = rows.at(-1)?.ext_msg_id || ''; show(this.aiNote, !aiAllowed);
     for (const m of rows) { const parent = m.in_reply_to ? depth.get(m.in_reply_to) : undefined; depth.set(m.ext_msg_id, parent === undefined ? 0 : Math.min(2, parent + 1)); }
     show(this.note, !!error || !rows.length); setText(this.noteText, error || (messages ? tr("js.extchat.mail_thread_gone") : tr("js.extchat.mail_loading"))); setData(this.note, 'state', error ? 'error' : messages ? 'gone' : 'loading'); show(this.note.lastElementChild as HTMLElement, !!error || !!messages);
-    show(this.bar, rows.length > 0);
+    show(this.bar, rows.length > 0); this.copyThread?.update(rows, rows.length >= 2);
     this.list.update(rows, m => m.ext_msg_id, m => {
       this.cards.get(m.ext_msg_id)?.dispose(); const card = new MessageCard(this.view, this.thread, m, shown.has(m.ext_msg_id), depth.get(m.ext_msg_id) || 0); this.cards.set(m.ext_msg_id, card); card.setActive(this.active); return card.host;
       // Read, star and server state change in place: rebuilding would reload the body.
@@ -152,8 +179,8 @@ export class ThreadBody {
     for (const m of rows) { const card = this.cards.get(m.ext_msg_id)!; card.sync(m); card.setReplies(!alone); }
   }
 
-  setActive(active: boolean): void { this.active = active; for (const card of this.cards.values()) card.setActive(active); }
-  dispose(): void { for (const card of this.cards.values()) card.dispose(); this.cards.clear(); this.host.remove(); }
+  setActive(active: boolean): void { this.active = active; if (!active) this.copyThread?.clear(); for (const card of this.cards.values()) card.setActive(active); }
+  dispose(): void { this.copyThread?.dispose(); for (const card of this.cards.values()) card.dispose(); this.cards.clear(); this.host.remove(); }
 }
 
 function assistButtons(view: ReaderHost, thread: string, last: () => string): HTMLButtonElement[] {
@@ -186,25 +213,26 @@ export interface ReaderPaneHost extends ReaderHost { neighbour(step: -1 | 1): vo
 export class ReaderPane {
   readonly host = el('section', 'em-reader-pane'); readonly scroll = el('div', 'em-reader-scroll'); readonly jump = new JumpPill(this.scroll, tr("js.extchat.mail_jump_latest")); body: ThreadBody | null = null;
   private readonly view: ReaderPaneHost; private readonly top = el('div', 'em-reader-top-bar'); private readonly subject = el('h2', 'em-reader-subject'); private readonly folder = el('span', 'em-reader-chip'); private readonly count = el('span', 'em-reader-chip em-num'); private readonly excluded = el('span', 'em-reader-chip ai-warn', tr("js.extchat.mail_ai_excluded"));
-  private readonly badge = localBadge(); private readonly prev: HTMLButtonElement; private readonly next: HTMLButtonElement; private readonly all: HTMLButtonElement; private readonly empty = el('div', 'em-empty-state'); private allOpen = false; private last = ''; private active = false;
+  private readonly badge = localBadge(); private readonly prev: HTMLButtonElement; private readonly next: HTMLButtonElement; private readonly all: HTMLButtonElement; private readonly copyThread = new ThreadCopyControl(); private readonly empty = el('div', 'em-empty-state'); private allOpen = false; private last = ''; private active = false;
 
   constructor(view: ReaderPaneHost) {
     this.view = view; this.host.setAttribute('aria-label', tr("js.extchat.mail_reader")); this.prev = iconButton('arrow-up', tr("js.extchat.mail_previous"), () => view.neighbour(-1), 'em-reader-prev'); this.next = iconButton('arrow-down', tr("js.extchat.mail_next"), () => view.neighbour(1), 'em-reader-next');
     this.all = button('', () => { if (this.body) view.expandAll(this.body.thread, !this.allOpen); }, 'ec-button em-reader-expand-all');
     const row = el('div', 'em-reader-top-row'), meta = el('div', 'em-reader-meta-row'), actions = el('div', 'em-reader-actions-cluster');
-    row.append(this.subject, this.prev, this.next); actions.append(this.all); if (view.canCompose) { const thread = (): string => this.body?.thread || ''; for (const [i, mode] of (['handoff', 'ai'] as const).entries()) { const b = assistButtons(view, '', () => '')[i]!; b.onclick = () => view.compose('reply', thread(), this.last, mode); actions.append(b); } }
+    row.append(this.subject, this.prev, this.next); actions.append(this.all, this.copyThread.button, this.copyThread.status); if (view.canCompose) { const thread = (): string => this.body?.thread || ''; for (const [i, mode] of (['handoff', 'ai'] as const).entries()) { const b = assistButtons(view, '', () => '')[i]!; b.onclick = () => view.compose('reply', thread(), this.last, mode); actions.append(b); } }
     meta.append(this.folder, this.count, this.badge, this.excluded, actions); this.top.append(row, meta); this.empty.append(icon('mail-open'), el('strong', '', tr("js.extchat.mail_pick"))); this.host.append(this.top, this.scroll, this.jump.host);
   }
 
   update(thread: string, messages: readonly MailMessage[] | undefined, open: readonly string[], error: string, info: { subject: string; folder: string; aiAllowed: boolean }): void {
-    if (this.body?.thread !== thread) { this.body?.dispose(); this.body = thread ? new ThreadBody(this.view, thread, false) : null; this.body?.setActive(this.active); this.scroll.replaceChildren(this.body ? this.body.host : this.empty); }
-    show(this.top, !!thread); if (!this.body) { this.jump.track(new Map()); return; }
+    if (this.body?.thread !== thread) { this.copyThread.clear(); this.body?.dispose(); this.body = thread ? new ThreadBody(this.view, thread, false) : null; this.body?.setActive(this.active); this.scroll.replaceChildren(this.body ? this.body.host : this.empty); }
+    show(this.top, !!thread); if (!this.body) { this.copyThread.update([], false); this.jump.track(new Map()); return; }
     const rows = messages || []; this.last = rows.at(-1)?.ext_msg_id || ''; this.allOpen = rows.length > 0 && rows.every(m => open.includes(m.ext_msg_id));
     setText(this.subject, info.subject || tr("js.extchat.no_subject")); setText(this.folder, info.folder); setText(this.count, tr("js.extchat.mail_message_count", rows.length)); show(this.count, rows.length > 0); show(this.badge, rows.length > 0 && rows.every(localCopy)); show(this.excluded, !info.aiAllowed);
     show(this.all, rows.length > 1); setText(this.all, this.allOpen ? tr("js.extchat.mail_collapse_all") : tr("js.extchat.mail_expand_all"));
+    this.copyThread.update(rows, rows.length >= 2);
     for (const [b, step] of [[this.prev, -1], [this.next, 1]] as const) { const off = !this.view.hasNeighbour(step); if (b.disabled !== off) b.disabled = off; }
     this.body.update(messages, open, error, info.aiAllowed); if (this.active) this.jump.track(new Map([[this.body.host, this.body.end]]));
   }
-  setActive(active: boolean): void { this.active = active; this.body?.setActive(active); if (!active) this.jump.stop(); }
-  dispose(): void { this.jump.stop(); this.body?.dispose(); this.body = null; this.host.remove(); }
+  setActive(active: boolean): void { this.active = active; if (!active) this.copyThread.clear(); this.body?.setActive(active); if (!active) this.jump.stop(); }
+  dispose(): void { this.copyThread.dispose(); this.jump.stop(); this.body?.dispose(); this.body = null; this.host.remove(); }
 }

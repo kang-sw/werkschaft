@@ -81,6 +81,7 @@ const iconPaths: Record<string,string> = {
   'bell-plus':'M13 3.1A6 6 0 0 0 6 9c0 6-2 7-2 8h16c0-1-2-2-2-6 M10 20a2 2 0 0 0 4 0 M19 2v6 M16 5h6',
   pin:'M9 3h6l-1 7 4 3v2H6v-2l4-3z M12 15v6',
   file:'M6 3h8l5 5v13H6z M14 3v5h5',
+  copy:'M9 9h10v10H9z M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
   download:'M12 4v11 M7 11l5 5 5-5 M5 20h14',
   send:'M12 19V5 M6 11l6-6 6 6',
   sort:'M7 4v16 M3 16l4 4 4-4 M17 20V4 M13 8l4-4 4 4',

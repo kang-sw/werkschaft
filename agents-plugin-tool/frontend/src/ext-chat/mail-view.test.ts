@@ -569,15 +569,68 @@ test('person pills remove only their own field; Advanced Search fills To/Cc and 
 
 test('person all-folders action and address copying report confirmed success and failure', async () => {
   const { PersonMenu } = await import('./mail-person-menu.ts');
+  timers.clear();
   const searches: string[] = [], copied: string[] = [];
   install({ navigator: { clipboard: { writeText: async (text: string) => { copied.push(text); } } } });
   const menu = new PersonMenu('Ann <ann@example.com>', { searchPerson() {}, searchAll: text => searches.push(text) }), host = node(menu.host); body.replaceChildren(host);
   const open = (): void => { host.open = true; host.dispatchEvent(new Event('toggle')); };
+  const feedback = one(host, 'em-person-feedback');
+  assert.equal(feedback.getAttribute('role'), 'status');
   open(); press(one(host, 'em-popover').children[4]!); assert.deepEqual(searches, ['ann@example.com']);
-  open(); press(one(host, 'em-popover').children[5]!); await drain(); assert.deepEqual(copied, ['ann@example.com']); assert.equal(one(host, 'em-person-feedback').textContent, 'mail_copied');
+  open(); press(one(host, 'em-popover').children[5]!); await drain();
+  assert.deepEqual(copied, ['ann@example.com']); assert.equal(feedback.textContent, 'mail_copied'); assert.equal(feedback.dataset.copyState, 'ok'); assert.equal(timers.size, 1);
+  await runTimers(); assert.equal(feedback.textContent, ''); assert.equal(feedback.dataset.copyState, undefined); assert.equal(timers.size, 0);
   install({ navigator: { clipboard: { writeText: async () => { throw new Error('denied'); } } }, HTMLInputElement: Node, HTMLTextAreaElement: Node });
-  open(); press(one(host, 'em-popover').children[5]!); await drain(); assert.equal(one(host, 'em-person-feedback').textContent, 'mail_copy_failed');
-  menu.close();
+  open(); press(one(host, 'em-popover').children[5]!); await drain();
+  assert.equal(feedback.textContent, 'mail_copy_failed'); assert.equal(feedback.dataset.copyState, 'error'); assert.equal(timers.size, 1);
+  menu.dispose(); assert.equal(feedback.textContent, ''); assert.equal(timers.size, 0);
+});
+
+test('Copy HTML stays available without compose or answer buttons, and Copy thread HTML exports collapsed messages in both readers', async () => {
+  let copied: string[] = [], failNative = false, execResult = false;
+  install({
+    navigator: { clipboard: { writeText: async (text: string) => { if (failNative) throw new Error('denied'); copied.push(text); } } },
+    HTMLInputElement: Node, HTMLTextAreaElement: Node,
+    document: { ...dom, execCommand: () => execResult },
+  });
+  const m1 = mail('m1', { sent_at: '2026-12-01T00:00:00Z', subject: 'First', body_html_sanitized: '<p>One</p>' });
+  const m2 = mail('m2', { sent_at: '2026-12-02T00:00:00Z', subject: 'Second', plain_fallback: 'Two & <raw>' });
+  const f = fixture({ solo: [m1], duo: [m2, m1] });
+  const view = new MailView({ api: f.api, plugin: 'p', workspace: 'w', ctx: { plugin: 'p', mention: () => {}, channel: () => {}, quote: () => {} }, store: f.store, canSend: false });
+  f.sheet.replaceChildren(node(view.host)); view.setActive(true); measure(f.sheet, 1400); await drain();
+
+  // Single message in inline mode (canSend: false): Copy HTML visible, Copy thread HTML hidden.
+  view.layout('list-only'); view.pick('solo'); await drain();
+  const soloCard = card(view, 'm1'), soloCopy = one(soloCard, 'em-msg-copy-html'), soloStatus = one(soloCard, 'em-copy-status');
+  assert(!soloCopy.hidden); assert.equal(soloStatus.getAttribute('role'), 'status');
+  assert(one(node(view.list.rows.get('solo')!.host), 'em-copy-thread-html').hidden);
+  press(soloCopy); await drain();
+  assert.equal(copied.length, 1); assert.ok(copied[0]!.includes('<p>One</p>'));
+  assert.equal(soloStatus.textContent, 'mail_copied'); assert.equal(soloCopy.dataset.copyState, 'ok');
+  await runTimers(); assert.equal(soloStatus.textContent, ''); assert.equal(soloCopy.dataset.copyState, undefined);
+
+  // Two-message thread in inline mode: includes collapsed m2 and sorts chronologically.
+  view.pick('duo'); await drain();
+  const inlineThreadBtn = one(node(view.list.rows.get('duo')!.host), 'em-copy-thread-html');
+  assert(!inlineThreadBtn.hidden);
+  copied = []; press(inlineThreadBtn); await drain();
+  assert.equal(copied.length, 1);
+  assert.ok(copied[0]!.startsWith('<section data-mail-thread-export="werkschaft">'));
+  assert.ok(copied[0]!.indexOf('<h1>First</h1>') < copied[0]!.indexOf('<h1>Second</h1>'));
+  assert.ok(copied[0]!.includes('<pre>Two &amp; &lt;raw&gt;</pre>'));
+
+  // Split reader heading shows Copy thread HTML for >= 2 messages and clears feedback on hide/dispose.
+  view.layout('split-right'); await drain();
+  const readerBtn = one(node(view.reader.host), 'em-copy-thread-html'), readerStatus = one(node(view.reader.host).querySelector('.em-reader-top-bar')!, 'em-copy-status');
+  assert(!readerBtn.hidden);
+  failNative = true; execResult = false;
+  press(readerBtn); await drain();
+  assert.equal(readerStatus.textContent, 'mail_copy_failed'); assert.equal(readerBtn.dataset.copyState, 'error');
+  assert(timers.size >= 1);
+  view.setActive(false);
+  assert.equal(readerStatus.textContent, ''); assert.equal(readerBtn.dataset.copyState, undefined); assert.equal(timers.size, 0);
+  view.dispose();
+  install({ document: dom });
 });
 
 test('Contacts profiles gate Mail search and prefer email with a display-name fallback', async () => {
