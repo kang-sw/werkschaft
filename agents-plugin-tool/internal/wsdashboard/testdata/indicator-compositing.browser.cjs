@@ -29,7 +29,9 @@ const read = name => {
         ? readAssetSource('wswhiteboard', 'page-stream.css')
         : name === D + 'dashboard.css'
           ? DASHBOARD_CORE.map(part => fs.readFileSync(path.join(root, D + part), 'utf8')).join('')
-          : fs.readFileSync(path.join(root, name), 'utf8');
+          : (name === D + 'dashboard-conversation.css' || name === D + 'dashboard-composer.css' || name === D + 'dashboard-conv-trace.css')
+            ? readAssetSource('wsdashboard', name.slice(D.length))
+            : fs.readFileSync(path.join(root, name), 'utf8');
     cssCache.set(name, content);
   }
   return cssCache.get(name);

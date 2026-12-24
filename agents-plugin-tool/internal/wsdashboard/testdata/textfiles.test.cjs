@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const { buildFullFixture, createEnv, readAssetFile, textFile } = require('./textfiles-harness.cjs');
+const { readAssetSource } = require('./asset-source.cjs');
 
 test('4 KiB split at multibyte UTF-8 boundary and Ctrl+Shift+V raw paste stays inline', () => {
   const f = buildFullFixture();
@@ -368,7 +369,7 @@ test('lazy preview issues zero fetch on render, one Range fetch on click, pendin
 
 test('new textfile CSS rules add zero :has() selectors', () => {
   const inputCss = readAssetFile('wsdashboard', 'assets/dashboard-composer-input.css');
-  const traceCss = readAssetFile('wsdashboard', 'assets/dashboard-conv-trace.css');
+  const traceCss = readAssetSource('wsdashboard', 'dashboard-conv-trace.css');
   assert.deepEqual(inputCss.split('\n').filter(line => line.includes(':has(')), ['.cchips .achip[data-wb-nav]:has(.unchip:hover) { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }'], 'attachment styling adds no relational selectors beyond the existing navigation chip');
   const newTraceLines = traceCss.split('\n').filter(l => /icapsule-pop-tf|txtfile/.test(l));
   assert.ok(newTraceLines.length > 0);

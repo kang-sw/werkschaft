@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 
 function animationContext() {
   const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-animation.js'), 'utf8');
@@ -27,7 +28,7 @@ test('animation period table matches CSS durations', () => {
   assert.match(motion, /animation: ws-ring-chase var\(--T8\) steps\(8, end\) infinite/);
   assert.match(motion, /animation-delay: calc\(var\(--ws-phase, 0ms\) \+ var\(--T8\) \* -6 \/ 8\)/);
   assert.match(motion, /animation-delay: var\(--ws-phase, 0ms\)/);
-  assert.match(fs.readFileSync(path.join(__dirname, '../assets/dashboard-composer.css'), 'utf8'), /ws-led-blink var\(--Tslow\) step-end infinite/);
+  assert.match(readAssetSource('wsdashboard', 'dashboard-composer.css'), /ws-led-blink var\(--Tslow\) step-end infinite/);
 
 });
 

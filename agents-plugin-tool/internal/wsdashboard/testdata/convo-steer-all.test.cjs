@@ -5,12 +5,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { readAssetSource } = require("./asset-source.cjs");
 
 const assetsDir = path.join(__dirname, "..", "assets");
 const statusSrc = fs.readFileSync(path.join(assetsDir, "dashboard-composer-status.js"), "utf8");
 const inputSrc = fs.readFileSync(path.join(assetsDir, "dashboard-composer-input.js"), "utf8");
 const actionsSrc = fs.readFileSync(path.join(assetsDir, "dashboard-actions.js"), "utf8");
-const convoCss = fs.readFileSync(path.join(assetsDir, "dashboard-composer.css"), "utf8");
+const convoCss = readAssetSource("wsdashboard", "dashboard-composer.css");
 const tmplSrc = fs.readFileSync(path.join(assetsDir, "dashboard.tmpl"), "utf8");
 
 function extractSteerAllSection(src) {

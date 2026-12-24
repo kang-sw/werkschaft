@@ -10,7 +10,7 @@ const { readAssetSource } = require('./asset-source.cjs');
 
 const assetsDir = path.join(__dirname, '..', 'assets');
 const tmplSrc = fs.readFileSync(path.join(assetsDir, 'dashboard.tmpl'), 'utf8');
-const composerCssSrc = fs.readFileSync(path.join(assetsDir, 'dashboard-composer.css'), 'utf8');
+const composerCssSrc = readAssetSource('wsdashboard', 'dashboard-composer.css');
 
 const scopeSrc = readAssetSource('wsdashboard', 'dashboard-session-scope.js');
 const streamSrc = readAssetSource('wsdashboard', 'dashboard-stream-input.js');

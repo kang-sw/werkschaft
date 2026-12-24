@@ -799,7 +799,7 @@ test('draft save/restore round-trips textRefs and preserves txtSeq gaps', () => 
 });
 
 test('new textref/popover CSS rules use zero :has() selectors', () => {
-  const css = ['dashboard-composer-input.css', 'dashboard-conv-trace.css'].map(f => fs.readFileSync(path.join(assetsDir, f), 'utf8')).join('');
+  const css = ['dashboard-composer-input.css', 'dashboard-conv-trace.css'].map(f => readAssetSource('wsdashboard', f)).join('');
   const lines = css.split('\n').filter(l => /\.(txtchip|textref|txttag|untxt|ichip|icapsule-pop-textref|icapsule-pop-img)/.test(l));
   assert.ok(lines.length >= 5, 'expected textref/popover CSS rules in dashboard-composer-input.css / dashboard-conv-trace.css');
   for (const line of lines) {

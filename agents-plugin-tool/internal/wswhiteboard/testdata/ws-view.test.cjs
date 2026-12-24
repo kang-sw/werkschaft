@@ -108,7 +108,7 @@ function cssRules(source) {
 }
 
 test('prose fills CJK measure', () => {
-  const sources=[readAssetSource('wswhiteboard','ws-view.css'),readAssetSource('wswhiteboard','page-items.css'),fs.readFileSync(path.join(__dirname,'../../wsdashboard/assets/dashboard-conversation.css'),'utf8')];
+  const sources=[readAssetSource('wswhiteboard','ws-view.css'),readAssetSource('wswhiteboard','page-items.css'),readAssetSource('wsdashboard','dashboard-conversation.css')];
   const rules=sources.flatMap(source=>cssRules(source));
   for(const {selector,body} of rules) {
     // Tables have their own bounded layout; prose may not use a Latin measure.

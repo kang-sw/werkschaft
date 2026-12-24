@@ -13,7 +13,7 @@ const convSrc = readAssetSource("wsdashboard", "dashboard-conversation.js");
 const auditSrc = fs.readFileSync(path.join(assetsDir, "dashboard-audit-plan.js"), "utf8") + readAssetSource("wsdashboard", "dashboard-audit-rows.js");
 const relaySrc = fs.readFileSync(path.join(assetsDir, "dashboard-companion-relay.js"), "utf8");
 const tmplSrc = fs.readFileSync(path.join(assetsDir, "dashboard.tmpl"), "utf8");
-const convCss = ['dashboard-conversation.css', 'dashboard-composer.css', 'dashboard-composer-input.css', 'dashboard-conv-trace.css', 'dashboard-conv-turns.css'].map(f => fs.readFileSync(path.join(assetsDir, f), "utf8")).join("");
+const convCss = ['dashboard-conversation.css', 'dashboard-composer.css', 'dashboard-composer-input.css', 'dashboard-conv-trace.css', 'dashboard-conv-turns.css'].map(f => readAssetSource("wsdashboard", f)).join("");
 
 function sliceBetween(src, startMarker, endMarker) {
   const start = src.indexOf(startMarker);

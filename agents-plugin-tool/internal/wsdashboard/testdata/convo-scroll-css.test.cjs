@@ -3,7 +3,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const css = name => fs.readFileSync(path.join(__dirname, "../assets", name), "utf8");
+const { readAssetSource } = require("./asset-source.cjs");
+const css = name => readAssetSource("wsdashboard", name);
 function rule(source, selector) {
   const body = source.split(selector + " {")[1];
   assert.ok(body, selector);
