@@ -15,7 +15,7 @@ function fixture(framed = false) {
   const ctx = {
     shell: false, framed, shHidden: false, worktree: '', mode: 'session', liveMode: true, rid: 'rid1', heldNow: 'board.1',
     doc: { addEventListener(type, fn) { handlers[type] = fn; } }, AbortController,
-    window: {}, location: { protocol: 'http:', host: 'isolated.invalid' },
+    window: {}, location: { protocol: 'http:', host: 'isolated.invalid', pathname: '/s/rid1', search: framed ? '?frame=1' : '' },
     q: () => [], wsT: k => k, trackerLost() {}, boardReturnEnd() {}, boardReturnShown() {},
     held: () => ctx.heldNow, banner: text => banners.push(text),
     pageHidden: () => false, swap: (...args) => swaps.push(args),
@@ -156,9 +156,14 @@ test('confirmed 404 banners once and never reconnects', async () => {
   f.sockets[0].msg('gone');
   f.advance(3000);
   await f.reply(404);
+  assert.deepEqual(f.banners, [], 'stream 404 first probes the session page');
+  assert.equal(f.probes.length, 2);
+  assert.equal(f.probes[1].url, '/s/rid1');
+  assert.equal(f.probes[1].options.cache, 'no-store');
+  await f.reply(404);
   f.advance(60000);
   assert.deepEqual(f.banners, ['js.banner.gone']);
-  assert.equal(f.probes.length, 1);
+  assert.equal(f.probes.length, 2);
   assert.equal(f.probes[0].cancelled, true);
   assert.equal(f.sockets.length, 1);
   assert.equal(f.ctx.sseOn, false);
@@ -181,10 +186,15 @@ for (const outcome of ['network', 503, 500, 403]) {
     f.advance(1);
     assert.equal(f.probes.length, 2);
     await f.reply(404);
+    assert.deepEqual(f.banners, [], 'stream 404 first probes the session page');
+    assert.equal(f.probes.length, 3);
+    assert.equal(f.probes[2].url, '/s/rid1');
+    assert.equal(f.probes[2].options.cache, 'no-store');
+    await f.reply(404);
     f.advance(60000);
     assert.deepEqual(f.banners, ['js.banner.gone']);
     assert.equal(f.sockets.length, 1);
-    assert.equal(f.probes.length, 2);
+    assert.equal(f.probes.length, 3);
   });
 }
 

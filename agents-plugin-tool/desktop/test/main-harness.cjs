@@ -155,7 +155,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
   };
   const core = new Set([
     './crash-breadcrumbs.cjs', './crash-diagnostics.cjs', './local-pages.cjs', './frontend-dump-shortcut.cjs', './companion-shortcut.cjs',
-    './devtools-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs',
+    './devtools-shortcut.cjs', './card-reload-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs',
     './speech-loader.cjs', './window-chrome.cjs', './trace-capture.cjs', './trace-shortcut.cjs',
     './remote-lock-rescue.cjs', './i18n.cjs',
   ]);

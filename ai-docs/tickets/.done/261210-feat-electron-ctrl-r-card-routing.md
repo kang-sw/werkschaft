@@ -9,6 +9,7 @@ related:
   261224-refactor-split-dashboard-files-preview-wave2: coordination (ready/; explicitly excludes files-dom.js behind 261210 per (7120))
 sage-review-design-reviewed: 4f4b9b980fe6fb64
 sage-review-completeness-reviewed: 4f4b9b980fe6fb64
+completed: 2026-12-24
 ---
 
 # Electron Per-Card & Whiteboard Ctrl+R Routing (File/Explorer/Browser/Mockup-View Reload, Whiteboard Force-Resync, Native Terminal Passthrough, Ctrl+Shift+R Dashboard Reload)
@@ -38,7 +39,9 @@ Plain platform `CmdOrCtrl+R` (non-Shift, non-Alt; `Cmd+R` on macOS, `Ctrl+R` els
 
 ## Decisions
 
-Last Decision ID: (7171)
+Last Decision ID: (7282)
+
+- **(7282)=a — Owner decision:** Waive the manual 14-item Windows live acceptance check `(7271)` and authorize closing this ticket to `.done/` and merging the post-v0.56.2 cut onto `develop` based on the existing automated verification and the four clean `:large` review receipts covering code through `69c1ef45b5`.
 
 - **(3427)=a (with owner directive) — Unbind `CmdOrCtrl+R` from the Electron dashboard menu; bind whole-dashboard reload exclusively to `CmdOrCtrl+Shift+R`:**
   - Remove the `CmdOrCtrl+R` accelerator from `MENU.RELOAD` in `agents-plugin-tool/desktop/electron/tray-menu.cjs:113` (keeping `Reload` clickable in the View menu without an accelerator), while retaining `CmdOrCtrl+Shift+R` on `MENU.FORCE_RELOAD` (`:114`) as the dedicated whole-dashboard (and focused native `WebContentsView` force-reload) shortcut.
@@ -222,3 +225,24 @@ Last Decision ID: (7171)
     12. Board draft preservation during `Ctrl+R` -> open/unfocused `WsBoardNotes` & board composer drafts and scroll anchor survive.
     13. Outside cards / conversation pane -> safe no-op, no reload.
     14. `Ctrl+Shift+R` -> full-dashboard reload (or force reload of focused native browser view).
+
+## Closure decision
+
+The Office PC live-acceptance gate is resolved by Owner decision `(7282)=a`: the manual 14-item Windows live acceptance check `(7271)` is waived. The existing automated verification and four clean `:large` review receipts covering code through `69c1ef45b5` authorize closing this ticket to `.done/` and merging the post-v0.56.2 cut onto `develop`.
+
+### Result (69c1ef45b5) - 2026-12-24
+
+- The implementation routes plain `CmdOrCtrl+R` to the focused card, URL-backed mockup or whiteboard. The routing leaves terminal and composer input untouched. `CmdOrCtrl+Shift+R` retains force reload.
+- The first review found that a delta arriving before paint could replace a manual board snapshot and lose the refresh. The regression reproduced stale content. The repair carries the flag to the latest queued or hidden board input and consumes it once at staging, preserving edit and note holds. Classic and JSON tests cover coalescing and hide/reveal.
+- Electron passed 139/139 tests. The dashboard Node run passed 139/139, including all 53 standalone Ctrl+R cases. The Go race runs passed 19/19 asset and wiring tests and 9/9 browser-tagged tests including `TestCardCtrlRClient` and `TestCardScrollHelpers`.
+- Dashboard vet passed on macOS and for Linux/amd64 and Windows/amd64. The Go wait and Windows checks passed 4/4 and frontend contracts passed 23/23, including `TestJSTestwaitRatchet`. Frontend `npm run verify` passed with 7,824 passes and six optional skips. No warnings appeared in these checks.
+- Full read-only review covered `25c7b488e3..69c1ef45b5` in two rounds. Correctness, fit, test and performance reviewers each recorded a clean receipt at `69c1ef45b5`. The three remaining minor fit notes concern duplicated frame bookkeeping, duplicated preview guards and the undocumented browser-card platform option.
+
+#### Edition (a83da26c3207) - 2026-12-24
+
+Owner decision `(7282)=a` waived the manual 14-item Windows live acceptance check `(7271)` and authorized closing this ticket to `.done/` for the post-v0.56.2 cut merge onto `develop` based on the existing automated verification and four clean `:large` review receipts covering code through `69c1ef45b5`.
+
+
+## Resolution (2026-12-24)
+
+Closed after existing automated verification and four clean :large review receipts covering code through 69c1ef45b5; Owner decision (7282)=a waived the manual 14-item Windows live acceptance check (7271) and authorized the post-v0.56.2 cut merge onto develop.

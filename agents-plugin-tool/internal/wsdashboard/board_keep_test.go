@@ -18,7 +18,7 @@ func TestBoardKeepWiring(t *testing.T) {
 	swap := dashboardFuncs(t, "prepareSwap")
 	order := []string{
 		"boardUpdate = BoardScroll.beginUpdate(\"board\");",
-		"var staged = boardStageInput(boardLatest.html || html);",
+		"var staged = boardStageInput(boardLatest.html || html, forceBoard);",
 		"html = staged;",
 		"var anchored = board ? anchorCards() : null;",
 		"kept = board ? boardKeep() : null",
@@ -39,8 +39,12 @@ func TestBoardKeepWiring(t *testing.T) {
 		}
 		at += i + len(s)
 	}
-	if !regexp.MustCompile(`(?s)var staged = boardStageInput\(boardLatest\.html \|\| html\);\s*if \(staged === null && typeof html === "string"\) \{[^{}]*boardLatest\.raw = html;[^{}]*boardRecordPending\(\); boardPendingBadge\(\);[^{}]*finish\(\);[^{}]*return;[^{}]*\}\s*html = staged;`).MatchString(swap) {
+	if !regexp.MustCompile(`(?s)var staged = boardStageInput\(boardLatest\.html \|\| html, forceBoard\);\s*if \(staged === null && typeof html === "string"\) \{[^{}]*boardLatest\.raw = html;[^{}]*boardRecordPending\(\); boardPendingBadge\(\);[^{}]*finish\(\);[^{}]*return;[^{}]*\}\s*html = staged;`).MatchString(swap) {
 		t.Error("swap must preserve an unkeyable raw snapshot and record it pending before returning, then commit staged html")
+	}
+	stageInput := dashboardFuncs(t, "boardStageInput")
+	if !regexp.MustCompile(`(?s)if \(forced && input && typeof input === "object" && input\.forced\) input\.forced = false;.*var prevBoardRelease = boardRelease;\s*boardRelease = true;\s*try \{\s*return boardWithSnap\(function \(\) \{ return boardStageSnap\(input\); \}\);\s*\}\s*finally \{\s*boardRelease = prevBoardRelease;\s*\}`).MatchString(stageInput) {
+		t.Error("boardStageInput must consume forced flag and save/restore boardRelease in try/finally")
 	}
 	for _, finalizer := range []string{"if (kept && kept.h.end) kept.h.end();", "if (boardUpdate) BoardScroll.commitUpdate(boardUpdate);"} {
 		if !strings.Contains(swap, finalizer) {
@@ -63,7 +67,7 @@ func TestBoardKeepWiring(t *testing.T) {
 	}
 	for _, re := range []string{
 		`(?s)\n  var modeHash = "", hiddenRegions = \{\}, treeRendered = null, entryRendered = null, panelRendered = null;\n.*?\n  function pageHidden\(\) \{ return docHidden\(\) \|\| shHidden; \}\n`,
-		`(?s)function receiveRegion\(ev, railFlushed\) \{.*?\n      if \(pageHidden\(\)\) \{\n        delete hiddenRegions\[ev\.name\];`,
+		`(?s)function receiveRegion\(ev, railFlushed\) \{.*?\n      if \(pageHidden\(\)\) \{\s*var forceHeldBoard = ev\.name === "board" && \(ev\.forced \|\| hiddenRegions\.board\?\.forced\);\s*delete hiddenRegions\[ev\.name\];\s*hiddenRegions\[ev\.name\] = \{ hash: ev\.hash, html: ev\.html \};\s*if \(forceHeldBoard\) hiddenRegions\.board\.forced = true;`,
 		`function showRegions\(\) \{\n    if \(typeof assetsSkewed !== "undefined" && assetsSkewed\) return;\n    if \(pageHidden\(\)\) \{ holdPendingRegions\(\); return; \}`,
 	} {
 		if !regexp.MustCompile(re).MatchString(js) {

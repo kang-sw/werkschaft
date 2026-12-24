@@ -173,9 +173,13 @@ test('menuLabel', () => {
 
 test('reload accelerators belong to View and Retry stays explicit', () => {
   for (const platform of ['darwin', 'win32', 'linux']) {
-    const menu = tm.appMenuTemplate({ platform, click() {} });
+    const clicks = [];
+    const menu = tm.appMenuTemplate({ platform, click: (id) => clicks.push(id) });
     const view = menu.find(m => m.label === 'View').submenu;
-    assert.equal(view.find(i => i.id === tm.MENU.RELOAD).accelerator, 'CmdOrCtrl+R');
+    const reload = view.find(i => i.id === tm.MENU.RELOAD);
+    assert.equal(reload.accelerator, undefined);
+    reload.click({}, 'window-1');
+    assert.deepEqual(clicks, [tm.MENU.RELOAD]);
     assert.equal(view.find(i => i.id === tm.MENU.FORCE_RELOAD).accelerator, 'CmdOrCtrl+Shift+R');
     assert.equal(menu.find(m => m.label === 'Connection').submenu.find(i => i.id === tm.MENU.RETRY).accelerator, undefined);
   }

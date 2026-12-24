@@ -69,7 +69,9 @@ test('single reveal and explicit consumer barriers install synchronously without
   const connectAt = source.indexOf('  function connect(withoutBoard)');
   vm.runInContext(source.slice(connectAt, source.indexOf('\n  }\n', connectAt) + 4), w.c);
   Object.assign(w.c, { current: () => true, assetsSkewed: false, migrationPlaceholder: false, worktree: '', mode: 'live',
-    modeChanged: () => assert.equal(w.applied.at(-1), 'entries:mode'), syncBadge() {}, window: {} });
+    modeChanged: () => assert.equal(w.applied.at(-1), 'entries:mode'), syncBadge() {}, window: {},
+    wsApplyDisabledHarnessBadgesInUpdates() {},
+    connectPending: null, boardResyncManual: false, boardResyncEpoch: null });
   for (const barrier of ['mode', 'reconnect', 'DOM']) {
     w.queue('board', barrier); w.queue('entries', barrier);
     if (barrier === 'mode') w.c.onRegion({ name: 'mode', html: 'history', hash: 'mode' });
@@ -132,6 +134,42 @@ test('hide mid-burst holds the remaining regions without writing DOM', () => {
   w.c.hidden = true; w.c.pendingVisibility(); while (w.frames.length) w.task();
   assert.deepEqual(w.applied, ['tree:t']); assert.equal(w.c.hiddenRegions.entries.hash, 'e');
 });
+
+test('board force follows newer hidden input and reveal coalescing without changing other regions', () => {
+  const w = world(), events = [], apply = w.c.applyRegions;
+  w.c.applyRegions = evs => { events.push(...evs); apply(evs); };
+  w.c.queueRegionApply({ name: 'board', hash: 'snapshot', html: 'snapshot', forced: true });
+  // A hidden reception can precede the visibility listener moving the queue.
+  w.c.hidden = true;
+  w.c.hiddenRegions.board = { hash: 'hidden-newer', html: 'hidden-newer' };
+  w.c.hiddenRegions.entries = { hash: 'entries', html: 'entries' };
+  w.c.holdPendingRegions();
+  assert.equal(w.c.hiddenRegions.board.hash, 'hidden-newer', 'newest held input wins');
+  assert.equal(w.c.hiddenRegions.board.forced, true, 'pending intent survives hidden replacement');
+  assert.deepEqual(w.c.hiddenRegions.entries, { hash: 'entries', html: 'entries' });
+  w.c.hidden = false;
+  w.c.showRegions();
+  const latest = { topics: {} };
+  w.c.queueRegionApply({ name: 'board', hash: 'latest', html: latest });
+  while (w.frames.length) w.task();
+  assert.deepEqual(w.applied, ['entries:entries', 'board:latest']);
+  assert.deepEqual(Object.keys(events[0]), ['name', 'hash', 'html'], 'unrelated event shape unchanged');
+  assert.equal(events[1].forced, true);
+  assert.equal(latest.forced, true, 'JSON and canonical object inputs reach staging with force');
+});
+
+test('session reset drops queued board refresh intent before the next session applies', () => {
+  const w = world(), events = [], apply = w.c.applyRegions;
+  w.c.applyRegions = evs => { events.push(...evs); apply(evs); };
+  w.c.queueRegionApply({ name: 'board', hash: 'old', html: 'old', forced: true });
+  w.reset();
+  w.queue('board', 'new');
+  while (w.frames.length) w.task();
+  assert.deepEqual(w.applied, ['board:new']);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].forced, undefined);
+});
+
 test('fragment resumes only complete immutable inputs and reset drops the seed', () => {
   const c = { treeInputFull: html => ({ html }), entryInputFull: html => ({ html }), panelInputFull: html => ({ html }), hiddenRegions: {} };
   vm.createContext(c);

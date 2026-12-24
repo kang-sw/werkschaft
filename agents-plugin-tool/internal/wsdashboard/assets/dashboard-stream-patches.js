@@ -171,8 +171,10 @@
     var held = hiddenRegions;
     hiddenRegions = {};
     pending.forEach(function (ev, name) {
+      if (name === "board" && ev.forced && held.board) held.board.forced = true;
       if (!Object.prototype.hasOwnProperty.call(held, name)) {
         hiddenRegions[name] = { hash: ev.hash, html: ev.html };
+        if (name === "board" && ev.forced) hiddenRegions[name].forced = true;
         tlHold(name, ev.hash, ev.html);
       }
     });
@@ -324,6 +326,15 @@
   }
   function queueRegionApply(ev, immediate) {
     if (typeof assetsSkewed !== "undefined" && assetsSkewed) return;
+    // Manual board refresh belongs to the newest queued input until staging,
+    // even when a delta or another full replaces the first response.
+    if (ev.name === "board") {
+      var previous = pendingRegions.get("board");
+      if (ev.forced || ev.html?.forced || previous?.forced) {
+        ev.forced = true;
+        if (ev.html && typeof ev.html === "object") ev.html.forced = true;
+      }
+    }
     pendingRegions.delete(ev.name);
     pendingRegions.set(ev.name, ev);
     if (immediate && pendingRegions.size === 1) flushRegionApplies();

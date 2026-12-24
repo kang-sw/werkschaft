@@ -286,6 +286,10 @@ function createHarness(opts = {}) {
     tabShown: () => true,
     setTab: () => {},
     galMode: () => 'free',
+    desktopShell: () => false,
+    remountMockupFrame: () => false,
+    forceResyncBoard: () => false,
+    shHidden: false,
     PIN_WIDE: { matches: true },
     wsT(key, ...args) {
       let msg = table[key] || enTable[key] || key;

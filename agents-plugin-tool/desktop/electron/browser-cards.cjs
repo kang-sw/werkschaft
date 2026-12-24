@@ -129,6 +129,7 @@ class BrowserCards {
    */
   constructor(o = {}) {
     this._window = o.window;
+    this._platform = o.platform || process.platform;
     this._onCameraInput = o.onCameraInput;
     this._onTraceInput = o.onTraceInput;
     this._onRendererIncident = typeof o.onRendererIncident === 'function' ? o.onRendererIncident : null;
@@ -440,9 +441,14 @@ class BrowserCards {
     const wc = child.wc;
     require('./companion-shortcut.cjs').attachCompanionShortcut(wc, this._dashboard);
     const live = () => this._pool.peek(child.id) === child;
-    this._onTraceInput?.(wc, () => live() && !child.crashed && child.shown && wc.isFocused());
+    const focusedLive = () => live() && !child.crashed && child.shown && typeof wc.isFocused === 'function' && wc.isFocused();
+    require('./card-reload-shortcut.cjs').attachNativeCardReload(wc, {
+      platform: this._platform,
+      allowed: focusedLive,
+    });
+    this._onTraceInput?.(wc, focusedLive);
     if (this._onCameraInput) wc.on('before-input-event', (event, input) => {
-      if (live() && !child.crashed && child.shown && wc.isFocused()) this._onCameraInput(this._dashboard, event, input);
+      if (focusedLive()) this._onCameraInput(this._dashboard, event, input);
     });
     // A popup is never a window: an allowed one loads in the card.
     wc.setWindowOpenHandler((details) => {

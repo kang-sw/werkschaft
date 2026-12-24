@@ -319,7 +319,7 @@
       // Revision-only deltas share immutable captures, with no topic walk
       // and no prototype chain retaining prior transport inputs.
       var same = Object.defineProperties({}, Object.getOwnPropertyDescriptors(old));
-      same.rev = boardJsonCtrl.rev(); same.initial = false; same.snapshot = restoring;
+      same.rev = boardJsonCtrl.rev(); same.initial = false; same.snapshot = restoring; same.forced = !!(old && old.forced && boardJsonSlow);
       if (!restoring) boardMotionDelta(old, same);
       boardJsonInput = same;
       return same;
@@ -355,7 +355,7 @@
       }
       afterHTML += t.after;
     });
-    var input = { boardJson: true, topics: topics, order: order, before: [], hashes: hashes, projections: projections, rev: boardJsonCtrl.rev(), shellHTML: boardJsonShell, initial: snapshot && !old, snapshot: restoring };
+    var input = { boardJson: true, topics: topics, order: order, before: [], hashes: hashes, projections: projections, rev: boardJsonCtrl.rev(), shellHTML: boardJsonShell, initial: snapshot && !old, snapshot: restoring, forced: !snapshot && !!(old && old.forced && boardJsonSlow) };
     Object.defineProperty(input, "after", boardJsonLazyAfter(afterHTML + boardJsonShell));
     if (!restoring) boardMotionDelta(old, input);
     boardJsonInput = input;
@@ -511,7 +511,7 @@
     if (input !== boardJsonInput) { boardJsonStats.slowReasons.coalesced++; return function () {}; }
     var el = region("board"), fallback = false;
     // A matching first snapshot adopts SSR without parsing or patching any topic.
-    var allMatch = input.initial && input.order.every(function (name) {
+    var allMatch = !input.forced && input.initial && input.order.every(function (name) {
       var section = boardJsonSection(name);
       return section && section.getAttribute("data-th") === input.hashes[name];
     });
