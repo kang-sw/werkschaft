@@ -67,6 +67,8 @@ type Conversation struct {
 type Message struct {
 	SenderDisplayName  string `json:"sender_display_name,omitempty"`
 	SenderAvatarBlobID string `json:"sender_avatar_blob_id,omitempty"`
+	// SenderAvatarExtRef is set only by Store.Messages.
+	SenderAvatarExtRef string `json:"sender_avatar_ext_ref,omitempty"`
 	SenderIsSelf       bool   `json:"sender_is_self,omitempty"`
 	RecordIdentity
 	ConversationExtID string        `json:"conversation_ext_id"`
