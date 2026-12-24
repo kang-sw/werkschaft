@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
+const { readAssetSource } = require("./asset-source.cjs");
 
 // Hotfix (1869)=a: passive thinking no longer lifts the arm for `coffee`, and the live
 // VRM follower damps mixer output as a shortest-arc quaternion (no +-90deg Y Euler flip).
@@ -16,7 +17,7 @@ function loadModules(names) {
   const ctx = vm.createContext({ window: win, URLSearchParams, AbortController, performance: { now: () => 1000 } });
   for (const name of names) {
     const file = `dashboard-companion-${name}.js`;
-    vm.runInContext(fs.readFileSync(path.join(ASSETS, file), "utf8"), ctx, { filename: file });
+    vm.runInContext(readAssetSource("wsdashboard", file), ctx, { filename: file });
   }
   return win.WsCompanion;
 }

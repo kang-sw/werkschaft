@@ -77,7 +77,7 @@ for (const hz of [60, 120]) {
 }
 
 const signalsSource = readAssetSource("wsdashboard", "dashboard-companion-stage-signals.js");
-const rigSource = fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-vrm.js"), "utf8");
+const rigSource = readAssetSource("wsdashboard", "dashboard-companion-vrm.js");
 const governor = source.slice(source.indexOf("      const breakoutActive ="), source.indexOf("      const minInterval ="));
 const loopMethod = rigSource.slice(rigSource.indexOf("      isClipLoopActive() {"), rigSource.indexOf("      isClipOneShotActive() {"));
 

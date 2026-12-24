@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { createContext, runInContext } from "node:vm";
 import * as engine from "../../companion-clip-v2.ts";
 import { fixture as workspaceFixture } from "./workspace-fixture.test.ts";
@@ -9,6 +10,9 @@ import type { StudioAsset } from "./asset.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 
 const assets = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
+const { readAssetSource } = createRequire(import.meta.url)(
+  "../../../../internal/wsdashboard/testdata/asset-source.cjs",
+) as { readAssetSource(pkg: string, name: string): string };
 /** Real workspace/Draft/history and classic runtime, with deterministic rest geometry. */
 export async function limbFixture(steps: unknown[][] = [], references: Record<string, unknown[][]> = {}, config: { document?: ClipV2Document; time?: number; laptop?: boolean } = {}) {
   const f = await workspaceFixture();
@@ -16,7 +20,7 @@ export async function limbFixture(steps: unknown[][] = [], references: Record<st
   const C: any = { clipV2: { schema: "ws-companion-clip/v2" } };
   const context = createContext({ window: { WsCompanion: C } });
   for (const name of ["vrm-pose-beats", "vrm-pose", "vrm-props-models", "vrm-clip-solvers", "vrm-clip-rig", "rig-studio-preview"])
-    runInContext(readFileSync(new URL("dashboard-companion-" + name + ".js", assets), "utf8"), context);
+    runInContext(readAssetSource("wsdashboard", "dashboard-companion-" + name + ".js"), context);
   const scene = new THREE.Scene(), root = new THREE.Group(), nodes: Record<string, any> = {};
   scene.add(root);
   for (const [name, node] of Object.entries(skeletonFixture().nodes)) {

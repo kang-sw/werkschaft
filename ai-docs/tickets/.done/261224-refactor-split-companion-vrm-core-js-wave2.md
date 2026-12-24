@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6cece63cb467a498
 sage-review-completeness-reviewed: 6cece63cb467a498
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Companion VRM Core JS (`vrm`, `vrm-avatar`, `vrm-clip-rig`, `vrm-studio`)
@@ -146,6 +147,24 @@ Before editing any file (after rebasing onto both `261224-refactor-split-compani
      - `"dashboard-companion-vrm-studio.js": ["dashboard-companion-vrm-studio-framing.js", "dashboard-companion-vrm-studio.js"]`
    - Migrate all literal and dynamic-stem Node test readers in `## Affected Files` to `readAssetSource("wsdashboard", ...)` (retaining `frontend-companion-vrm-spring.test.js:106-112` raw per-file `< 40,960 B` check untouched).
    - Migrate all 5 frontend TS test readers (`companion-pose-ownership.test.ts`, `companion-clip-v2/{ownership-runtime,palm-solver,studio-runtime}.test.ts`, `companion-rig-studio-author/limb-fixture.test.ts`) via `createRequire(import.meta.url)` to `readAssetSource("wsdashboard", ...)`.
+
+### Result (615c77358c52) - 2026-12-24
+
+- Split the 4 Companion VRM core JS files into 8 LF-only files, each strictly `<= 30,720 B` (`56a776bd7382`):
+  - Single-axis verbatim `""`-join splits: `dashboard-companion-vrm.js` (`20,236 B`) + `dashboard-companion-vrm-scene.js` (`20,384 B`, SHA-256 `254efd027f7300317445fb44659608bb1fdacda292d79445a183f18e91331bdf` matches base `294b80b360d6`); `dashboard-companion-vrm-avatar.js` (`20,114 B`) + `dashboard-companion-vrm-avatar-sync.js` (`19,811 B`, SHA-256 `bab4ec51cffabba431c69d9169bea1d50ff05c98334b25393a9221c3b3ddf154` matches base `294b80b360d6`).
+  - Dual-axis standalone IIFE load-before-parent splits (safe under both `"\n;\n"` and `""` joins): `dashboard-companion-vrm-clip-rig-replay.js` (`16,032 B`, publishing `C._createClipRigReplay`, keeping `replayCup` internal) + `dashboard-companion-vrm-clip-rig.js` (`25,870 B`, shared mutable `rs` object); `dashboard-companion-vrm-studio-framing.js` (`14,867 B`, publishing `C._vrmStudioFraming`, calling `C.vrmStudio.normalizeDockedVrmMaterials`) + `dashboard-companion-vrm-studio.js` (`22,072 B`).
+- Registered fragments in `pages.go`, `companion_rig_studio.go`, `asset_source_test.go`, and `testdata/asset-source.cjs`. Zero edits to `allowlist.tsv`, templates, bundles, `frame_assets.go`, `script_bundles.go`, `pages_script_map.go`, or `.gitattributes`. Preserved raw `< 40,960 B` guard in `frontend-companion-vrm-spring.test.js:106-112`.
+- Migrated all literal and dynamic-stem JS/CJS/TS test readers to `readAssetSource("wsdashboard", ...)`, including 4 additional missed dynamic-stem readers caught by Round 1 `correctness` and `test` review (`615c77358c52`): `testdata/companion-vrm-polish-1778.test.cjs`, `testdata/companion-vrm-elbow-framing.test.cjs`, `frontend/src/lib/companion-clip-v2/anchor-pin.test.ts`, and `frontend/src/lib/companion-clip-v2/ik-determinism.test.ts` (restoring `const step = 1 / 30` rewrite moved to `vrm-clip-rig-replay.js:12`).
+- Verification:
+  - Sizes/CR/cmp/SHA-256/dual-axis `node --check`/untouched-files `git diff --exit-code`/`go vet ./internal/wsdashboard`: PASS.
+  - `go test -count=1 -run 'TestAssetSource|TestCompanion|TestScriptBundle|TestPage' ./internal/wsdashboard`: ok (`86.243s`).
+  - `go test -count=1 ./internal/frontendcontract`: ok (`6.237s`); `TestCommonCodeHasNoHarnessNameBranch`: ok (`2.964s`); `TestTestwaitRatchet|TestWindowsTestStaticGuards`: ok (`4.616s`).
+  - Full unfiltered `./internal/wsdashboard` hit default 10m Go timeout progressing at `TestRailLayoutRoute` (3s); 2 rail failures during that loaded run (`TestExecJobsChangedReachesTheRailStream`, `TestRailHistorySeqRegionPreservesKeyedRailRows`) passed in isolation (`ok 9.602s`).
+  - Frontend TS tests: initial 5 files `19/19` pass + Round 2 `anchor-pin.test.ts` & `ik-determinism.test.ts` `39/39` pass.
+  - Node/CJS tests: `385/392` pass (`companion-vrm-variants` `3/3` pass; Round 2 `polish-1778` + `elbow-framing` `13/13` pass); 7 failures across 3 pre-existing baseline tests reproduced verbatim on base `294b80b360d6`: `testdata/companion-thinking-slerp.test.cjs` (4x step 0 jump 13.6deg), `frontend-companion-clip-v2-runtime.test.js:341` (pending state uses procedural), and `frontend-companion.test.js:407,427` (relay tests).
+- Review (`full`, medium-clamped, 2 rounds, zero `escalation:` signals):
+  - Round 1 (`56a776bd7382`): `performance` clean (`55577df2-01-findings.md`), `fit` clean with 1 minor (`84b57576-01-findings.md`), `correctness` (`b28a71ef-01-findings.md`) and `test` (`a22bdd21-01-findings.md`) flagged 4 missed raw readers.
+  - Round 2 (`615c77358c52`): `correctness` clean (`5a16e36f-01-findings.md`), `test` clean with 4 minor unused `fs`/`path` imports in untouched files (`b5136a3d-01-findings.md`). Clean receipts recorded on `294b80b360d6644660a1fbdff6297fee77088655..615c77358c520b7da52b49a50a7c71f2b1f7a4eb`.
 
 ## Verification
 

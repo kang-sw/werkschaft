@@ -1157,7 +1157,7 @@ test("renderClip cleans up on throw even when onClipError throws, latches mixer 
     VRMUtils: { removeUnnecessaryVertices() {}, combineSkeletons() {}, rotateVRM0() {}, deepDispose() {} }
   };
   C.vrmExprInternals.loadVrmRuntime = async () => fakeRuntime;
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-vrm.js"), "utf8"), context, { filename: "dashboard-companion-vrm.js" });
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-vrm.js"), context, { filename: "dashboard-companion-vrm.js" });
   C.fetchPackAsset = async () => ({ buffer: new ArrayBuffer(8), rev: "r1" });
 
   let rigCreatedCount = 0;

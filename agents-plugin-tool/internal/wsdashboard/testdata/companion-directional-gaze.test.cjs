@@ -6,6 +6,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
+const { readAssetSource } = require("./asset-source.cjs");
 
 const ASSETS = path.join(__dirname, "..", "assets");
 const ENGINE = path.join(ASSETS, "generated/companion-clip-v2.mjs");
@@ -165,7 +166,7 @@ async function mountRig() {
   });
   for (const name of STACK) {
     const file = "dashboard-companion-" + name + ".js";
-    vm.runInContext(fs.readFileSync(path.join(ASSETS, file), "utf8"), context, { filename: file });
+    vm.runInContext(readAssetSource("wsdashboard", file), context, { filename: file });
   }
   const C = context.window.WsCompanion;
   C.loadClipEngine = async () => engine;

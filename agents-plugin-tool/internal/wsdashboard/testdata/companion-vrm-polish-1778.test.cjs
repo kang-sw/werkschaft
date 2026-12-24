@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
+const { readAssetSource } = require("./asset-source.cjs");
 
 // (1778) visual polish: phone_hold off-hand clearance, grounded desk phone, and
 // livelier typing/working shoulders + head, all bounded and jitter-free.
@@ -33,7 +34,7 @@ function loadModules(names = MODULES) {
   const ctx = vm.createContext(globals);
   for (const name of names) {
     const file = `dashboard-companion-${name}.js`;
-    vm.runInContext(fs.readFileSync(path.join(ASSETS, file), "utf8"), ctx, { filename: file });
+    vm.runInContext(readAssetSource("wsdashboard", file), ctx, { filename: file });
   }
   return win.WsCompanion;
 }
