@@ -503,17 +503,7 @@
       }
     },
     "261224-bug-windows-dacl-hardening-dashboard-secrets": {
-      "registered_at": "2026-12-24T06:03:51Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T06:09:04Z",
-        "impl": {
-          "branch": "impl/develop/saggy-grime-rover"
-        }
-      }
+      "registered_at": "2026-12-24T06:03:51Z"
     },
     "261224-feat-bundle-caller-and-lead-tier-routing": {
       "registered_at": "2026-12-24T06:34:51Z"
