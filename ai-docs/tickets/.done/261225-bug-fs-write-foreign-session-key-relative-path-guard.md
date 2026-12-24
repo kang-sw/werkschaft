@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 69f9097c5ca765f8
 sage-review-completeness-reviewed: 69f9097c5ca765f8
+completed: 2026-12-25
 ---
 
 # Extend pre-handler split-base refusal guard to block relative fs.write and fs.edit under a foreign session_key whose root differs from the connection write base (#364)
