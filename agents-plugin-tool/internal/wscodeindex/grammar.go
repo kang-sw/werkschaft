@@ -57,7 +57,8 @@ const (
 	grammarCacheEntries     = 16
 	grammarCacheBlobBytes   = 32 << 20
 	grammarMissEntries      = 256
-	grammarNoteEntries      = 8
+	grammarNoteEntries      = 16
+	grammarFetchEntries     = 16 // distinct cache dirs with retained fetch state
 )
 
 var (
@@ -78,9 +79,13 @@ func parseGrammarSums(text string) (grammarSums, error) {
 		if line == "" {
 			continue
 		}
+		// A whitespace-only line has no fields; check the count before indexing.
 		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			return grammarSums{}, fmt.Errorf("SHA256SUMS line %d is malformed", i+1)
+		}
 		raw, err := hex.DecodeString(fields[0])
-		if len(fields) != 2 || err != nil || len(raw) != sha256.Size {
+		if err != nil || len(raw) != sha256.Size {
 			return grammarSums{}, fmt.Errorf("SHA256SUMS line %d is malformed", i+1)
 		}
 		var digest [sha256.Size]byte
@@ -148,7 +153,8 @@ func grammarName(p string) string {
 }
 
 // ValidateMirrorURL reports whether raw is usable as an HTTPS grammar mirror
-// base. The pack file name is appended to the base.
+// base. The pack file name is appended to the base. The error never repeats
+// credentials, a query, or a fragment from raw, so callers may show it.
 func ValidateMirrorURL(raw string) error {
 	_, err := grammarMirrorPackURL(raw)
 	return err
@@ -160,7 +166,7 @@ func grammarMirrorPackURL(raw string) (string, error) {
 		return "", err
 	}
 	if u.RawQuery != "" || u.ForceQuery {
-		return "", fmt.Errorf("grammar mirror URL must be an HTTPS directory without a query: %q", raw)
+		return "", fmt.Errorf("grammar mirror URL must be an HTTPS directory without a query: %s", redactGrammarURL(raw))
 	}
 	return strings.TrimRight(raw, "/") + "/" + grammarPackName, nil
 }
@@ -168,9 +174,26 @@ func grammarMirrorPackURL(raw string) (string, error) {
 func secureGrammarURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
-		return nil, fmt.Errorf("grammar downloads require HTTPS at every hop: %q", raw)
+		return nil, fmt.Errorf("grammar URL %s must be HTTPS with a host and no credentials or fragment", redactGrammarURL(raw))
 	}
 	return u, nil
+}
+
+// redactGrammarURL keeps only scheme, host, and path for errors and notes:
+// userinfo carries credentials, and a query or fragment can carry a token or
+// a signed-URL signature.
+func redactGrammarURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(unparsable URL)"
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
+}
+
+// grammarHopOrigin names a redirect target by scheme and host only; release
+// hosts redirect to signed URLs whose path and query are credentials.
+func grammarHopOrigin(u *url.URL) string {
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
 }
 
 func grammarCacheDir(cacheRoot string) string {
@@ -194,19 +217,47 @@ type grammarLoader struct {
 	mu        sync.Mutex
 	closed    bool
 	lru       *list.List // *grammarEntry, most recent first
-	langs     map[string]*list.Element
+	langs     map[grammarKey]*list.Element
 	cacheSize int
-	loading   map[string]chan struct{}
+	loading   map[grammarKey]chan struct{}
 	misses    map[string]grammarMiss // blob path -> failed attempt
 	fetches   map[string]*grammarFetch
-	notes     []string
+	notes     []grammarNote // oldest first, at most grammarNoteEntries
+}
+
+// grammarKey names a decoded grammar together with the sources that resolved
+// it. A language verified under one LocalDir or cache dir never answers a
+// request configured with another, so each source is checked and its
+// mismatches are still reported.
+type grammarKey struct {
+	name, localDir, cacheDir string
+}
+
+func grammarKeyFor(opts Options, name string) grammarKey {
+	key := grammarKey{name: name}
+	if opts.LocalDir != "" {
+		key.localDir = filepath.Clean(opts.LocalDir)
+	}
+	if opts.CacheRoot != "" {
+		key.cacheDir = grammarCacheDir(opts.CacheRoot)
+	}
+	return key
 }
 
 type grammarEntry struct {
-	name string
+	key  grammarKey
 	lang *gotreesitter.Language
 	size int
 }
+
+// grammarNote is a degradation note for one source setting, so a request sees
+// only notes about its own LocalDir or mirror and never another client's.
+type grammarNote struct {
+	scope, subject, msg string
+}
+
+func localNoteScope(dir string) string     { return "local\x00" + dir }
+func mirrorNoteScope(mirror string) string { return "mirror\x00" + mirror }
 
 type grammarMiss struct {
 	retryAt time.Time
@@ -214,6 +265,8 @@ type grammarMiss struct {
 	err     error
 }
 
+// grammarFetch is the install state of one cache dir. Running and failed
+// entries are kept (failures carry the retry backoff); a success drops it.
 type grammarFetch struct {
 	running  bool
 	failures int
@@ -223,8 +276,23 @@ type grammarFetch struct {
 
 func newGrammarLoader() *grammarLoader {
 	sums, err := parseGrammarSums(grammarSumsFile)
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	return newGrammarLoaderWith(sums, err, &http.Client{Transport: transport}, grammarReleaseURL)
+	return newGrammarLoaderWith(sums, err, &http.Client{Transport: grammarTransport(http.DefaultTransport)}, grammarReleaseURL)
+}
+
+// grammarTransport clones base when it is an *http.Transport. Another
+// process-wide transport (a wrapper or test double) is not assumed to be
+// one; the loader then uses a fresh transport with the standard proxy setup.
+func grammarTransport(base http.RoundTripper) *http.Transport {
+	if t, ok := base.(*http.Transport); ok && t != nil {
+		return t.Clone()
+	}
+	return &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ForceAttemptHTTP2:     true,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+		IdleConnTimeout:       90 * time.Second,
+	}
 }
 
 func newGrammarLoaderWith(sums grammarSums, sumsErr error, client *http.Client, packURL string) *grammarLoader {
@@ -232,7 +300,7 @@ func newGrammarLoaderWith(sums grammarSums, sumsErr error, client *http.Client, 
 	return &grammarLoader{
 		sums: sums, sumsErr: sumsErr, client: httpsOnlyClient(client), packURL: packURL,
 		now: time.Now, stop: stop, cancel: cancel,
-		lru: list.New(), langs: make(map[string]*list.Element), loading: make(map[string]chan struct{}),
+		lru: list.New(), langs: make(map[grammarKey]*list.Element), loading: make(map[grammarKey]chan struct{}),
 		misses: make(map[string]grammarMiss), fetches: make(map[string]*grammarFetch),
 	}
 }
@@ -241,7 +309,7 @@ func httpsOnlyClient(original *http.Client) *http.Client {
 	client := *original
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if _, err := secureGrammarURL(req.URL.String()); err != nil {
-			return err
+			return fmt.Errorf("grammar download redirect to %s rejected: HTTPS without credentials is required at every hop", grammarHopOrigin(req.URL))
 		}
 		if len(via) > maxGrammarRedirects {
 			return errors.New("too many grammar download redirects")
@@ -260,18 +328,33 @@ func (l *grammarLoader) close() {
 	}
 	l.closed = true
 	l.lru.Init()
-	l.langs = map[string]*list.Element{}
+	l.langs = map[grammarKey]*list.Element{}
 	l.cacheSize = 0
 	l.mu.Unlock()
 	l.cancel()
 	l.wg.Wait()
 }
 
-// grammarNotes returns recent degradation notes, oldest first.
-func (l *grammarLoader) grammarNotes() []string {
+// grammarNotes returns the recent degradation notes about opts' own local dir
+// and mirror, oldest first. Notes about other settings stay private to the
+// requests that use them, and a note clears once its source recovers.
+func (l *grammarLoader) grammarNotes(opts Options) []string {
+	var scopes [2]string
+	if opts.LocalDir != "" {
+		scopes[0] = localNoteScope(filepath.Clean(opts.LocalDir))
+	}
+	if opts.MirrorURL != "" {
+		scopes[1] = mirrorNoteScope(opts.MirrorURL)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return append([]string(nil), l.notes...)
+	var out []string
+	for _, n := range l.notes {
+		if n.scope != "" && (n.scope == scopes[0] || n.scope == scopes[1]) {
+			out = append(out, n.msg)
+		}
+	}
+	return out
 }
 
 // language returns the named Core100 grammar. A non-empty status explains a
@@ -292,28 +375,29 @@ func (l *grammarLoader) language(ctx context.Context, opts Options, name string)
 	if !ok {
 		return nil, grammarPartial, fmt.Errorf("grammar %q is not in the Core100 pack", name)
 	}
+	key := grammarKeyFor(opts, name)
 	for {
 		l.mu.Lock()
 		if l.closed {
 			l.mu.Unlock()
 			return nil, grammarOffline, errGrammarClosed
 		}
-		if el, ok := l.langs[name]; ok {
+		if el, ok := l.langs[key]; ok {
 			l.lru.MoveToFront(el)
 			l.mu.Unlock()
 			return el.Value.(*grammarEntry).lang, "", nil
 		}
-		wait, busy := l.loading[name]
+		wait, busy := l.loading[key]
 		if !busy {
 			done := make(chan struct{})
-			l.loading[name] = done
+			l.loading[key] = done
 			l.mu.Unlock()
-			lang, size, status, err := l.resolve(opts, name, want)
+			lang, size, status, err := l.resolve(key, opts.MirrorURL, want)
 			l.mu.Lock()
-			delete(l.loading, name)
+			delete(l.loading, key)
 			close(done)
 			if lang != nil && !l.closed {
-				l.remember(name, lang, size)
+				l.remember(key, lang, size)
 			}
 			l.mu.Unlock()
 			return lang, status, err
@@ -328,32 +412,36 @@ func (l *grammarLoader) language(ctx context.Context, opts Options, name string)
 }
 
 // remember keeps a bounded LRU by entry count and blob bytes. Caller holds mu.
-func (l *grammarLoader) remember(name string, lang *gotreesitter.Language, size int) {
-	l.langs[name] = l.lru.PushFront(&grammarEntry{name: name, lang: lang, size: size})
+func (l *grammarLoader) remember(key grammarKey, lang *gotreesitter.Language, size int) {
+	l.langs[key] = l.lru.PushFront(&grammarEntry{key: key, lang: lang, size: size})
 	l.cacheSize += size
 	for l.lru.Len() > 1 && (l.lru.Len() > grammarCacheEntries || l.cacheSize > grammarCacheBlobBytes) {
 		old := l.lru.Remove(l.lru.Back()).(*grammarEntry)
-		delete(l.langs, old.name)
+		delete(l.langs, old.key)
 		l.cacheSize -= old.size
 	}
 }
 
-func (l *grammarLoader) resolve(opts Options, name string, want [sha256.Size]byte) (*gotreesitter.Language, int, string, error) {
-	if opts.LocalDir != "" {
-		lang, size, found, err := l.loadBlob(filepath.Join(opts.LocalDir, name+".bin"), name, want)
+func (l *grammarLoader) resolve(key grammarKey, mirror string, want [sha256.Size]byte) (*gotreesitter.Language, int, string, error) {
+	name := key.name
+	if key.localDir != "" {
+		scope := localNoteScope(key.localDir)
+		lang, size, found, err := l.loadBlob(filepath.Join(key.localDir, name+".bin"), name, want)
 		if lang != nil {
+			l.clearNote(scope, name)
 			return lang, size, "", nil
 		}
 		if found {
 			err = fmt.Errorf("local grammar %s skipped: %w", name, err)
-			l.note(err.Error())
+			l.note(scope, name, err.Error())
 			return nil, 0, grammarPartial, err
 		}
+		l.clearNote(scope, name)
 	}
-	if opts.CacheRoot == "" {
+	if key.cacheDir == "" {
 		return nil, 0, grammarOffline, errors.New("no grammar cache root is configured")
 	}
-	dir := grammarCacheDir(opts.CacheRoot)
+	dir := key.cacheDir
 	l.mu.Lock()
 	running := l.fetches[dir] != nil && l.fetches[dir].running
 	l.mu.Unlock()
@@ -369,7 +457,7 @@ func (l *grammarLoader) resolve(opts Options, name string, want [sha256.Size]byt
 		// would return the same bytes. Other cache faults are repaired below.
 		return nil, 0, grammarPartial, err
 	}
-	status, fetchErr := l.startFetch(dir, opts.MirrorURL)
+	status, fetchErr := l.startFetch(dir, mirror)
 	if err != nil {
 		fetchErr = fmt.Errorf("%w (cached grammar %s rejected: %v)", fetchErr, name, err)
 	}
@@ -454,23 +542,47 @@ func loadGrammarLanguage(name string, data []byte) (lang *gotreesitter.Language,
 	return lang, err
 }
 
-func (l *grammarLoader) note(msg string) {
+// note records msg for one (scope, subject), replacing its older message.
+// The list is bounded; the oldest note is dropped first.
+func (l *grammarLoader) note(scope, subject, msg string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, n := range l.notes {
-		if n == msg {
+	for i, n := range l.notes {
+		if n.scope == scope && n.subject == subject {
+			l.notes[i].msg = msg
 			return
 		}
 	}
 	if len(l.notes) >= grammarNoteEntries {
 		l.notes = append(l.notes[:0], l.notes[1:]...)
 	}
-	l.notes = append(l.notes, msg)
+	l.notes = append(l.notes, grammarNote{scope: scope, subject: subject, msg: msg})
+}
+
+func (l *grammarLoader) clearNote(scope, subject string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i, n := range l.notes {
+		if n.scope == scope && n.subject == subject {
+			l.notes = append(l.notes[:i], l.notes[i+1:]...)
+			return
+		}
+	}
 }
 
 // startFetch begins at most one background install per cache dir and applies
-// exponential retry backoff after failures.
+// exponential retry backoff after failures. An unusable mirror is skipped with
+// a note before the fetch starts, so the same request can report it.
 func (l *grammarLoader) startFetch(dir, mirror string) (string, error) {
+	var urls []string
+	if mirror != "" {
+		if u, err := grammarMirrorPackURL(mirror); err != nil {
+			l.note(mirrorNoteScope(mirror), "mirror", "grammar mirror skipped: "+err.Error())
+		} else {
+			urls = append(urls, u)
+		}
+	}
+	urls = append(urls, l.packURL)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
@@ -478,6 +590,9 @@ func (l *grammarLoader) startFetch(dir, mirror string) (string, error) {
 	}
 	st := l.fetches[dir]
 	if st == nil {
+		if len(l.fetches) >= grammarFetchEntries && !l.evictIdleFetch() {
+			return grammarOffline, fmt.Errorf("%d grammar cache dirs are already downloading; retry later", len(l.fetches))
+		}
 		st = &grammarFetch{}
 		l.fetches[dir] = st
 	}
@@ -489,21 +604,40 @@ func (l *grammarLoader) startFetch(dir, mirror string) (string, error) {
 	}
 	st.running = true
 	l.wg.Add(1)
-	go l.fetch(dir, mirror)
+	go l.fetch(dir, st, urls)
 	return grammarDownloading, errGrammarDownloading
 }
 
-func (l *grammarLoader) fetch(dir, mirror string) {
+// evictIdleFetch drops the idle fetch state whose retry window ends first.
+// The map holds at most grammarFetchEntries, so the scan is bounded. Caller
+// holds mu.
+func (l *grammarLoader) evictIdleFetch() bool {
+	victim := ""
+	var retryAt time.Time
+	for dir, st := range l.fetches {
+		if !st.running && (victim == "" || st.retryAt.Before(retryAt)) {
+			victim, retryAt = dir, st.retryAt
+		}
+	}
+	if victim == "" {
+		return false
+	}
+	delete(l.fetches, victim)
+	return true
+}
+
+func (l *grammarLoader) fetch(dir string, st *grammarFetch, urls []string) {
 	defer l.wg.Done()
 	ctx, cancel := context.WithTimeout(l.stop, grammarFetchTimeout)
 	defer cancel()
-	err := l.install(ctx, dir, mirror)
+	err := l.install(ctx, dir, urls)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	st := l.fetches[dir]
 	st.running = false
 	if err == nil {
-		st.failures, st.retryAt, st.err = 0, time.Time{}, nil
+		if l.fetches[dir] == st {
+			delete(l.fetches, dir)
+		}
 		l.misses = make(map[string]grammarMiss)
 		return
 	}
@@ -517,19 +651,8 @@ func (l *grammarLoader) fetch(dir, mirror string) {
 
 // install downloads the pack to a temp file, verifies its digest, extracts and
 // verifies every blob into a stage dir, and only then publishes the dir.
-func (l *grammarLoader) install(ctx context.Context, dir, mirror string) error {
-	var urls []string
+func (l *grammarLoader) install(ctx context.Context, dir string, urls []string) error {
 	var errs []error
-	if mirror != "" {
-		if u, err := grammarMirrorPackURL(mirror); err != nil {
-			err = fmt.Errorf("grammar mirror skipped: %w", err)
-			l.note(err.Error())
-			errs = append(errs, err)
-		} else {
-			urls = append(urls, u)
-		}
-	}
-	urls = append(urls, l.packURL)
 	if grammarDirValid(ctx, dir, l.sums.blobs) {
 		return nil // another process published it
 	}
@@ -588,10 +711,12 @@ func grammarDirValid(ctx context.Context, dir string, want map[string][sha256.Si
 }
 
 // download writes one verified pack into tmp, truncating earlier attempts.
+// Errors name the URL only in redacted form.
 func (l *grammarLoader) download(ctx context.Context, raw string, tmp *os.File) error {
 	if _, err := secureGrammarURL(raw); err != nil {
 		return err
 	}
+	shown := redactGrammarURL(raw)
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
@@ -604,25 +729,31 @@ func (l *grammarLoader) download(ctx context.Context, raw string, tmp *os.File) 
 	}
 	resp, err := l.client.Do(req)
 	if err != nil {
-		return err
+		// *url.Error names the failing hop, which after a redirect is a
+		// signed URL; keep only its cause.
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err
+		}
+		return fmt.Errorf("grammar download %s: %w", shown, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("grammar download %s: HTTP %d", raw, resp.StatusCode)
+		return fmt.Errorf("grammar download %s: HTTP %d", shown, resp.StatusCode)
 	}
 	if resp.ContentLength > maxGrammarPackBytes {
-		return fmt.Errorf("grammar download %s exceeds %d bytes", raw, maxGrammarPackBytes)
+		return fmt.Errorf("grammar download %s exceeds %d bytes", shown, maxGrammarPackBytes)
 	}
 	hash := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, hash), io.LimitReader(resp.Body, maxGrammarPackBytes+1))
 	if err != nil {
-		return fmt.Errorf("grammar download %s: %w", raw, err)
+		return fmt.Errorf("grammar download %s: %w", shown, err)
 	}
 	if n > maxGrammarPackBytes {
-		return fmt.Errorf("grammar download %s exceeds %d bytes", raw, maxGrammarPackBytes)
+		return fmt.Errorf("grammar download %s exceeds %d bytes", shown, maxGrammarPackBytes)
 	}
 	if [sha256.Size]byte(hash.Sum(nil)) != l.sums.pack {
-		return fmt.Errorf("grammar download %s: %w", raw, errGrammarDigest)
+		return fmt.Errorf("grammar download %s: %w", shown, errGrammarDigest)
 	}
 	return tmp.Sync()
 }

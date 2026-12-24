@@ -13,6 +13,8 @@
 // writes the release asset and its SHA256SUMS. -extract writes the verified
 // blobs for use as code_index.grammar_local_dir. The tool never downloads or
 // uploads anything; it reads the module from the local module cache.
+//
+// The pack holds the module's Core100 list minus excludedGrammars.
 package main
 
 import (
@@ -43,9 +45,18 @@ const modulePath = "github.com/odvcencio/gotreesitter"
 
 var grammarNamePattern = regexp.MustCompile(`^[a-z0-9_]+$`)
 
+// excludedGrammars lists Core100 grammars left out of every output: the
+// archive, SHA256SUMS, -extract, and the detection maps. Empty keeps the full
+// Core100 pack. Excluding a grammar is an Owner decision: it changes the
+// committed SHA256SUMS and pack digest, so the release asset must be rebuilt
+// and republished under the new digest.
+var excludedGrammars = []string{}
+
+const core100Count = 100
+
 type pack struct {
 	version string
-	names   []string // sorted Core100 grammar names
+	names   []string // sorted selected Core100 grammar names
 	blobs   map[string][]byte
 	archive []byte
 	sums    []byte
@@ -62,18 +73,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, "grammarpack: pass at least one of -out, -embed, -extract")
 		os.Exit(2)
 	}
-	if err := run(*moduleDir, *outDir, *embedDir, *extractDir); err != nil {
+	if err := run(*moduleDir, *outDir, *embedDir, *extractDir, excludedGrammars); err != nil {
 		fmt.Fprintln(os.Stderr, "grammarpack:", err)
 		os.Exit(1)
 	}
 }
 
-func run(moduleDir, outDir, embedDir, extractDir string) error {
+func run(moduleDir, outDir, embedDir, extractDir string, exclude []string) error {
 	dir, version, err := locateModule(moduleDir)
 	if err != nil {
 		return err
 	}
-	p, err := buildPack(dir, version)
+	p, err := buildPack(dir, version, exclude)
 	if err != nil {
 		return err
 	}
@@ -122,26 +133,24 @@ func locateModule(explicit string) (string, string, error) {
 	return explicit, version, nil
 }
 
-func buildPack(moduleDir, version string) (*pack, error) {
+// buildPack validates the module's full Core100 list, removes exclude, and
+// builds every output from the remaining names only.
+func buildPack(moduleDir, version string, exclude []string) (*pack, error) {
 	grammarsDir := filepath.Join(moduleDir, "grammars")
-	names, err := stringSliceVar(filepath.Join(grammarsDir, "core100_languages.go"), "core100LanguageNames")
+	names, err := core100Names(grammarsDir)
 	if err != nil {
 		return nil, err
 	}
-	if len(names) != 100 {
-		return nil, fmt.Errorf("core100LanguageNames has %d entries, want 100", len(names))
+	selected, err := selectGrammars(names, exclude)
+	if err != nil {
+		return nil, err
 	}
-	core := make(map[string]bool, len(names))
-	for _, name := range names {
-		if !grammarNamePattern.MatchString(name) || core[name] {
-			return nil, fmt.Errorf("invalid or duplicate Core100 name %q", name)
-		}
+	core := make(map[string]bool, len(selected))
+	for _, name := range selected {
 		core[name] = true
 	}
-	sorted := append([]string(nil), names...)
-	sort.Strings(sorted)
-	p := &pack{version: version, names: sorted, blobs: make(map[string][]byte, len(sorted))}
-	for _, name := range sorted {
+	p := &pack{version: version, names: selected, blobs: make(map[string][]byte, len(selected))}
+	for _, name := range selected {
 		data, err := os.ReadFile(filepath.Join(grammarsDir, "grammar_blobs", name+".bin"))
 		if err != nil {
 			return nil, err
@@ -159,6 +168,58 @@ func buildPack(moduleDir, version string) (*pack, error) {
 		return nil, err
 	}
 	return p, nil
+}
+
+// core100Names reads and validates the module's full Core100 list.
+func core100Names(grammarsDir string) ([]string, error) {
+	names, err := stringSliceVar(filepath.Join(grammarsDir, "core100_languages.go"), "core100LanguageNames")
+	if err != nil {
+		return nil, err
+	}
+	if len(names) != core100Count {
+		return nil, fmt.Errorf("core100LanguageNames has %d entries, want %d", len(names), core100Count)
+	}
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if !grammarNamePattern.MatchString(name) || seen[name] {
+			return nil, fmt.Errorf("invalid or duplicate Core100 name %q", name)
+		}
+		seen[name] = true
+	}
+	return names, nil
+}
+
+// selectGrammars returns the sorted names minus exclude. Every excluded name
+// must be a Core100 name, listed once, and at least one grammar must remain.
+func selectGrammars(names, exclude []string) ([]string, error) {
+	drop := make(map[string]bool, len(exclude))
+	for _, name := range exclude {
+		if drop[name] {
+			return nil, fmt.Errorf("grammar %q is excluded twice", name)
+		}
+		drop[name] = true
+	}
+	selected := make([]string, 0, len(names))
+	for _, name := range names {
+		if drop[name] {
+			delete(drop, name)
+			continue
+		}
+		selected = append(selected, name)
+	}
+	if len(drop) != 0 {
+		unknown := make([]string, 0, len(drop))
+		for name := range drop {
+			unknown = append(unknown, name)
+		}
+		sort.Strings(unknown)
+		return nil, fmt.Errorf("excluded grammars are not in Core100: %s", strings.Join(unknown, ", "))
+	}
+	if len(selected) == 0 {
+		return nil, errors.New("every Core100 grammar is excluded")
+	}
+	sort.Strings(selected)
+	return selected, nil
 }
 
 func writeArchive(p *pack) ([]byte, error) {

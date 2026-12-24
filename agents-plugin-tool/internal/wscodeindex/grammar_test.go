@@ -76,8 +76,11 @@ func TestGrammarPackSumsMatchPinnedModule(t *testing.T) {
 		t.Fatalf("go.mod pins %s %s, generated sums are for %s; rerun scripts/grammarpack -embed", grammarModulePath, version, grammarModuleVersion)
 	}
 	sums := embeddedGrammarSums(t)
-	if len(sums.blobs) != 100 {
-		t.Fatalf("SHA256SUMS lists %d grammars, want 100", len(sums.blobs))
+	// The builder may exclude Core100 grammars, so the set is checked against
+	// the pinned module rather than a fixed count; scripts/grammarpack pins the
+	// exact selection and pack digest byte for byte.
+	if len(sums.blobs) == 0 || len(sums.blobs) > 100 {
+		t.Fatalf("SHA256SUMS lists %d grammars, want 1..100", len(sums.blobs))
 	}
 	for name, want := range sums.blobs {
 		if got := sha256.Sum256(pinnedGrammarBlob(t, moduleDir, name)); got != want {
@@ -129,6 +132,9 @@ func TestGrammarPackLocalDirOverride(t *testing.T) {
 	}
 	l := newGrammarLoader()
 	defer l.close()
+	// Keep the production loader off the network: no path here may download.
+	rt := &refusingTransport{}
+	l.client = httpsOnlyClient(&http.Client{Transport: rt})
 	ctx := context.Background()
 	opts := Options{LocalDir: local, CacheRoot: t.TempDir()}
 
@@ -145,13 +151,13 @@ func TestGrammarPackLocalDirOverride(t *testing.T) {
 	if lang != nil || status != grammarPartial || !errors.Is(err, errGrammarDigest) {
 		t.Fatalf("tampered local blob: lang=%v status=%q err=%v", lang != nil, status, err)
 	}
-	if notes := l.grammarNotes(); len(notes) != 1 || !strings.Contains(notes[0], "javascript") {
+	if notes := l.grammarNotes(opts); len(notes) != 1 || !strings.Contains(notes[0], "javascript") {
 		t.Fatalf("notes = %q", notes)
 	}
 	l.mu.Lock()
 	fetches := len(l.fetches)
 	l.mu.Unlock()
-	if fetches != 0 {
+	if fetches != 0 || rt.calls.Load() != 0 {
 		t.Fatal("a local digest mismatch must not fall through to a download")
 	}
 
