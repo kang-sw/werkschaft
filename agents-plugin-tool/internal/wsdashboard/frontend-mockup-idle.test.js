@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 const source = fs.readFileSync(path.join(__dirname, 'assets/dashboard-frames.js'), 'utf8');
 
 test('mockup documents suspend outside viewport, on collapse and on page hide, then resume', () => {
@@ -79,7 +80,7 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
 });
 
 test('hidden history spinner and HUD pseudo-elements have effective pause selectors', () => {
-  const css = fs.readFileSync(path.join(__dirname, '../wswhiteboard/assets/page-stream.css'), 'utf8');
+  const css = readAssetSource('wswhiteboard', 'page-stream.css');
   assert.match(css, /\.wb-history-placeholder\[hidden\] > \.wb-history-spin\s*\{ animation-play-state: paused/);
   assert.match(css, /:is\([^)]*data-wb-offwindow[^)]*\) \.history-gap[^\n]*::after/);
   assert.doesNotMatch(css, /:is\([^)]*::(?:before|after)/);
