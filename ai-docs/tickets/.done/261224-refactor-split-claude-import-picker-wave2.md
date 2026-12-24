@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 091753a984ca882f
 sage-review-completeness-reviewed: 091753a984ca882f
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Frontend TS Dedicated (`lib/claude-import-picker.ts`)
@@ -92,3 +93,31 @@ Under Owner decisions `(6927)=a` and `(6928)=a` (2-wave mechanical production co
      - `(cd agents-plugin-tool && go test -count=1 -run '^TestClaudeImportPicker(ModuleDevRoot|AssetRoute)$' ./internal/wsdashboard)`
      - Optional browser lane when Playwright env is available: `(cd agents-plugin-tool && go test -count=1 -tags=browser -run '^TestClaudeImportPickerBrowser$' ./internal/wsdashboard)`
    - Verify `git status` shows only the modified `claude-import-picker.ts` and added `claude-import-picker-*.ts` sibling file(s), and `git diff -- agents-plugin-tool/internal/wsagent/harness_name_scan_test.go agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv` is empty.
+
+### Result (35d295f9) - 2026-12-24
+
+- **Code commit:** `35d295f9017cb8c100a04a86a987e36b24842ec0` (base `7b639017d1b481f71c0cf3805e23d523dd808270`, branch `impl/develop/plank-bats-pulp`, T0 transparent mechanical split).
+- **Split modules (all `<= 30,720 B`, LF-only, `CR=0`, `i/lf w/lf`, acyclic `model` <- `types` <- `view` <- `picker`):**
+  - `agents-plugin-tool/frontend/src/lib/claude-import-picker.ts`: `28,019 B`, `841` lines (`2,701 B` headroom). Keeps public exports (`CLAUDE_IMPORT_OPEN_EVENT`, `ClaudeImportMountOptions`, `ClaudeImportPickerHandle`, `mount`), keeps `previousFocus` and `pollDelayMs` strictly local to `mount()`, and creates a fresh per-`mount()` `PickerRuntime` for the 6 shared handles (`pollAbort`, `pollTimer`, `pollScheduled`, `pollSeq`, `submissionSeq`, `pollStopped`).
+  - `agents-plugin-tool/frontend/src/lib/claude-import-picker-types.ts`: `2,780 B`, `107` lines (`27,940 B` headroom). Holds `ModalView`, `PreviewStatus`, `PickerState`, `MOUNTED_FLAG`, `STEP_I18N_KEY`, and pure helpers (`makeTranslator`, `el`, `clearNode`, `isAbortError`, `isFocusable`).
+  - `agents-plugin-tool/frontend/src/lib/claude-import-picker-view.ts`: `22,705 B`, `686` lines (`8,015 B` headroom). Holds `PickerRuntime`, `RenderRefs`, `RenderCtx`, `PickerView`, and `createPickerView()`, covering `clearPollTimer`..`clearManualSelection` with `listAbort`, `previewAbort`, `listSeq`, `previewSeq`, and `renderedSteps` closure-local to `createPickerView()` per `mount()`.
+- **Guarded files untouched:** Empty diff on `agents-plugin-tool/internal/wsagent/harness_name_scan_test.go`, `agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv`, `agents-plugin-tool/internal/wsdashboard/pages.go`, `.gitattributes`, `agents-plugin-tool/frontend/build.mjs`, and `agents-plugin-tool/frontend/src/claude-import-picker.ts`. Generated bundle remains git-ignored `internal/wsdashboard/assets/generated/claude-import-picker.mjs` (`55,168 B`, zero extra top-level bundles).
+- **Verification:**
+  - `node --test agents-plugin-tool/frontend/src/lib/claude-import-picker.test.ts`: `11/11` pass (`0` fail).
+  - `npm run --prefix agents-plugin-tool/frontend build && npm run --prefix agents-plugin-tool/frontend verify` (non-exclusive `ws/exec.locked`): exit `0` (`typecheck` ok; `test` `5,198/5,201` pass, `0` fail, `3` skipped; `test:node` `2,500/2,503` + `57/57` + `1/1` pass, `0` fail; `contract` `ok github.com/kang-sw/devenv/internal/frontendcontract 7.422s`).
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: pass.
+  - `(cd agents-plugin-tool && go test -count=1 -run '^TestCommonCodeHasNoHarnessNameBranch$' ./internal/wsagent)`: ok (`3.118s`).
+  - `(cd agents-plugin-tool && go test -count=1 -v -run '^TestClaudeImportPicker(ModuleDevRoot|AssetRoute)$' ./internal/wsdashboard)`: ok (`2.769s`, `TestClaudeImportPickerModuleDevRoot` `0.02s`, `TestClaudeImportPickerAssetRoute` `0.58s`).
+  - Optional `TestClaudeImportPickerBrowser` omitted (T0 mechanical split with unchanged DOM/CSS/API).
+- **Independent 4-lens review (`7b639017d1b481f71c0cf3805e23d523dd808270..35d295f9017cb8c100a04a86a987e36b24842ec0`, clamped to `:medium` by worker tier cap):**
+  - `code-review-fit`: `clean` (`shortshamperrubyaide`, `2026-12-24T02:56:57Z`).
+  - `code-review-test`: `clean` (`sufferingoutlastdiligentonline`, `2026-12-24T02:57:01Z`, 2 baseline-only Minor gaps).
+  - `code-review-correctness`: `clean` (`statepancakelandmasssedate`, `2026-12-24T02:57:07Z`; emitted medium-clamped escalation for `correctness`).
+  - `code-review-performance`: `clean` (`fancinesspressdrizzleshale`, `2026-12-24T02:57:08Z`; emitted medium-clamped escalation for `performance`).
+  - Escalated lenses relayed verbatim to lead: `correctness, performance`.
+
+
+
+## Resolution (2026-12-24)
+
+completed
