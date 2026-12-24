@@ -502,7 +502,14 @@
       "registered_at": "2026-12-24T06:27:11Z"
     },
     "261224-refactor-split-dashboard-daemon-holders-wave2": {
-      "registered_at": "2026-12-24T03:17:24Z"
+      "registered_at": "2026-12-24T03:17:24Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T16:17:15Z"
+      }
     },
     "261224-refactor-split-dashboard-locks-git-hud-wave2": {
       "registered_at": "2026-12-24T03:17:30Z"
