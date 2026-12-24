@@ -463,7 +463,21 @@ func (b *Bridge) ServeStatus() ServeStatusView {
 	return ServeStatusView{PWAOrigin: b.opts.Store.PWAOrigin(), PWAOriginOverride: b.opts.Store.PWAOriginOverride(), TransportKind: c.TransportKind, HostID: h.HostID, HostName: h.HostName,
 		RelayURL: c.RelayURL, HasHostToken: c.HostToken != "", ConnectionState: state, LastError: last,
 		PairedCount: len(b.opts.Store.ListDevices()), WorkerName: worker,
-		HasStagedCFWorker: b.deploy.HasStagedWorker(), CanVerifyOnly: b.deploy.CanVerifyOnly()}
+		HasStagedCFWorker: b.deploy.HasStagedWorker(), CanVerifyOnly: b.deploy.CanVerifyOnly(),
+		ProtectionWarning: b.protectionWarning()}
+}
+
+// BridgeProtectionWarning is the status text for a salt-only keyring. It is
+// fixed so the keyring path never reaches an HTTP client.
+const BridgeProtectionWarning = "Remote bridge secrets use reduced salt-only protection because no machine identity was available when the keyring was created. Anyone with both remote-bridge.sqlite and the keyring (secret-keyring.json) can read the secrets. Protect backups of the keyring separately."
+
+// protectionWarning derives the notice from the cached keyring state; it
+// performs no file I/O.
+func (b *Bridge) protectionWarning() string {
+	if b.opts.Store == nil || b.opts.Store.opts.Secrets == nil || b.opts.Store.opts.Secrets.Warning() == "" {
+		return ""
+	}
+	return BridgeProtectionWarning
 }
 func relayOrigin(raw string) string {
 	base, err := RelayHTTPBaseURL(raw)

@@ -101,6 +101,9 @@
     if (f.whiteboardSidecar === true && f.whiteboardFirst === true) body.whiteboard_sidecar = true;
     if (typeof f.userMessagePreRouter === "boolean") body.user_message_pre_router = f.userMessagePreRouter;
     if (f && typeof f.workflowMode === "string" && f.workflowMode) body.workflow_mode = f.workflowMode;
+    // An explicit delegation posture becomes the session override; absent
+    // means the session inherits the workspace cascade.
+    if (f.workflowPreferSubagent === "on" || f.workflowPreferSubagent === "off") body.workflow_prefer_subagent = f.workflowPreferSubagent;
     if (Array.isArray(f.extChatAccess) && f.extChatAccess.length) body.ext_chat_access = f.extChatAccess.slice();
     if (typeof f.convHistoryAccess === "boolean") body.conv_history_access = f.convHistoryAccess;
     if (typeof f.whiteboardFirst === "boolean") body.whiteboard_first = f.whiteboardFirst;

@@ -44,7 +44,7 @@ func restartMeshEngine(t *testing.T, f *meshEngineFixture, reopen bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.store, err = OpenBridgeStore(filepath.Join(f.dir, BridgeDBName), BridgeStoreOptions{Now: f.now})
+		f.store, err = openFixtureBridgeStore(t, filepath.Join(f.dir, BridgeDBName), BridgeStoreOptions{Now: f.now})
 		if err != nil {
 			t.Fatal(err)
 		}

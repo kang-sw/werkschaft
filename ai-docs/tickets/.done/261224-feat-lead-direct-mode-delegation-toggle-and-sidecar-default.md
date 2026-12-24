@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: bdfc588347721c2e
 sage-review-completeness-reviewed: bdfc588347721c2e
+completed: 2026-12-25
 ---
 
 # Lead Direct Mode, Per-Session Delegation Toggle, and New Session Whiteboard Sidecar Default-ON
@@ -181,3 +182,17 @@ Suggested implementation order (each a reviewable checkpoint): §1 config scope 
   - `agents-plugin-tool/frontend/src/lib/session-controls-panel.test.ts`, `session-controls-live.test.ts`, `session-controls-pre-router.test.ts`
   - `agents-plugin-tool/internal/wsdashboard/new-session.test.js` and `new_session_modal_browser_test.go` (Playwright verifying delegation toggle + sidecar default-ON on new session + omission when capability is absent)
   - `agents-plugin-tool/internal/wsi18n/keys_test.go` (full locale parity across all shipped tables)
+
+### Result (e54174c3dd) - 2026-12-25
+
+- Opened `workflow.prefer_subagent` to the session, project, repo, global and builtin cascade. Writes remain lead-only. The builtin is `on` at `mcp/server_config.go:25`. The older `off` note is historical. Settings derives editability from the registry, so the catalog JSON and adapter manifests needed no change.
+- Added the non-session workspace snapshot, lead capability and validated launch field on both HTTP routes. Launch rollback restores prior overrides. Keyed rendering and delegation nudges use the caller session. Keyless printing keeps global and builtin behavior. Direct work retains the workflow and independent review gates. Fallback launches carry the requested authority and default to read-only when unspecified.
+- New Session pins delegation only on user interaction and forgets the pin on reopen. Claude Import explains how to clear it. Supported Whiteboard launches default the sidecar on. Explicit choices survive forced-off launches. A default check can clear silently at preflight and allows Import. The backend default remains false. Source builds without generated controls preserve saved choices and omit the hidden sidecar.
+- Recorded T0 in compatibility Row 84. The legacy selective-write fixture preserves the override across reopen. An old browser can drop the explicit-choice marker when rewriting local settings.
+
+#### Verification
+
+- Before integration, 682 Go checks passed with one Linux-only skip. Package generation and inventory passed with 120 files. The wsflow suite passed 268 with five platform or remote-only skips. Node suites passed 2,562 with three browser-only skips. Frontend contracts passed.
+- After integrating `develop` at `b34c1a7228`, the build, typecheck, 129 focused Node checks, 55 Go checks, 39 localization checks, three browser-tagged tests and package drift check passed with no warnings or skips. Verified 9,002 unique keys per locale, all 11 mode labels, and dark and light captures at 480 and 1280 pixels. Rows 81 through 84 retain the parent text.
+- The broader frontend run passed 5,342 tests and timed out at `frontend/src/remote-chat/ui-shell.test.ts:209`. It also timed out in isolation. The remote-chat sources, dependency files and wait helpers match `3de5a2f220` and do not import the edited draft. The lead tracks this separately. The incoming `develop` change to `voice_routes_test.go:884` resolved the earlier Go 1.23 diagnostic. `go vet ./internal/wsdashboard` passed after integration.
+- Four independent large reviews of `3de5a2f220..0ae717968d` found no Critical or Important issues. Two fresh large reviewers checked correctness and fit of merge `0ae717968d..e54174c3dd` against `b34c1a7228`. Both were clean. All six reviews recorded receipts with no escalation request.

@@ -22,36 +22,38 @@ func TestRouterBypass(t *testing.T) {
 	r.SetUserRouter(pool, nil)
 	bypass := func(e wsinbox.Entry) {
 		t.Helper()
-		if route := r.ClassifyPageInput(context.Background(), id, e); route != nil || len(pool.requests()) != 0 {
+		n := len(pool.requests())
+		if route := r.ClassifyPageInput(context.Background(), id, e); route != nil || len(pool.requests()) != n {
 			t.Fatalf("classified bypass %+v", e)
 		}
 	}
 	query := routerQuestion("Where is the parser?")
 	bypass(query)
 	enableRouter(t, r, id, true)
+	// Only mechanical invariants bypass: leading slash or bang, the size cap
+	// and board markup without a board registration.
 	for _, q := range []string{
-		"", "   ", " /help", "/lead-run", "please @Lead check", "Please /lead-review",
-		"YES!", "ok.", "진행해 주세요", "👍",
-		"<ws:user>", "<textfile name='a'>", "<wb:answers>", strings.Repeat("x", routerQueryMaxBytes+1),
+		"", "   ", " /help", "/lead-run", "!ls", "<wb:answers>", strings.Repeat("x", routerQueryMaxBytes+1),
 	} {
 		bypass(routerQuestion(q))
 	}
+	classified := func(e wsinbox.Entry) {
+		t.Helper()
+		pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
+		n := len(pool.requests())
+		if _, lead := r.ClassifyPageInput(context.Background(), id, e).(*leadRoute); !lead || len(pool.requests()) != n+1 {
+			t.Fatalf("normal send skipped the classifier %+v", e)
+		}
+	}
+	// Confirmations, @lead mentions, quoted commands and pasted markup are
+	// ordinary text the classifier sees (stoplist and substring skips removed).
+	for _, q := range []string{
+		"please @Lead check", "Please /lead-review", "YES!", "ok.", "진행해 주세요", "👍", "<ws:user>", "<textfile name='a'>",
+	} {
+		classified(routerQuestion(q))
+	}
 	for _, alter := range []func(*wsinbox.Entry){
-		func(e *wsinbox.Entry) { e.User = false },
-		func(e *wsinbox.Entry) { e.Interrupt = true },
-		func(e *wsinbox.Entry) { e.SteeredFrom = "previous" },
-		func(e *wsinbox.Entry) { e.SystemNotice = true },
-		func(e *wsinbox.Entry) { e.Command = &wsinbox.Command{Name: "help"} },
-		func(e *wsinbox.Entry) { e.Chips = []wsinbox.Chip{{ID: "1", Answer: "a"}} },
-		func(e *wsinbox.Entry) { e.Topics = []wsinbox.TopicNote{{Topic: "plan", Note: "approved"}} },
-		func(e *wsinbox.Entry) { e.CloseRequests = []wsinbox.CloseRequest{{Topic: "plan", Reason: "resolved"}} },
-		func(e *wsinbox.Entry) {
-			e.Mentions = []wsinbox.Mention{{Topic: "plan", ID: "42", Entry: "e5", Text: "option A"}}
-		},
-		func(e *wsinbox.Entry) { e.WhiteboardFirst = true; e.Chips = []wsinbox.Chip{{ID: "1", Answer: "a"}} },
 		func(e *wsinbox.Entry) { e.Parts = []string{"first", "second"} },
-		// Attachment-bearing input routes directly to the Lead and is
-		// never classified: images, picks, consoles and file context.
 		func(e *wsinbox.Entry) { e.Images = []string{"attachment"} },
 		func(e *wsinbox.Entry) { e.ImageNums = []int{1} },
 		func(e *wsinbox.Entry) {
@@ -64,17 +66,38 @@ func TestRouterBypass(t *testing.T) {
 	} {
 		e := query
 		alter(&e)
+		classified(e)
+	}
+	for _, alter := range []func(*wsinbox.Entry){
+		// Explicit steer goes direct to the Lead (7312=b).
+		func(e *wsinbox.Entry) { e.Steer = true },
+		func(e *wsinbox.Entry) { e.User = false },
+		func(e *wsinbox.Entry) { e.Interrupt = true },
+		func(e *wsinbox.Entry) { e.SteeredFrom = "previous" },
+		func(e *wsinbox.Entry) { e.SystemNotice = true },
+		func(e *wsinbox.Entry) { e.Command = &wsinbox.Command{Name: "help"} },
+		func(e *wsinbox.Entry) { e.Chips = []wsinbox.Chip{{ID: "1", Answer: "a"}} },
+		func(e *wsinbox.Entry) { e.Topics = []wsinbox.TopicNote{{Topic: "plan", Note: "approved"}} },
+		func(e *wsinbox.Entry) { e.CloseRequests = []wsinbox.CloseRequest{{Topic: "plan", Reason: "resolved"}} },
+		func(e *wsinbox.Entry) {
+			e.Mentions = []wsinbox.Mention{{Topic: "plan", ID: "42", Entry: "e5", Text: "option A"}}
+		},
+		func(e *wsinbox.Entry) { e.WhiteboardFirst = true; e.Chips = []wsinbox.Chip{{ID: "1", Answer: "a"}} },
+	} {
+		e := query
+		alter(&e)
 		bypass(e)
 	}
+	before := len(pool.requests())
 	r.SetEndpoint("")
 	bypass(query)
 	r.SetEndpoint(f.endpoint)
 	pool.script("haiku", supervisorPoolReply{text: routerDecision("explore_new")})
-	if r.ClassifyPageInput(context.Background(), id, query) == nil || len(pool.requests()) != 1 {
+	if !routedAway(r.ClassifyPageInput(context.Background(), id, query)) || len(pool.requests()) != before+1 {
 		t.Fatal("ordinary question failed positive control")
 	}
 	enableRouter(t, r, id, false)
-	if r.ClassifyPageInput(context.Background(), id, query) != nil || len(pool.requests()) != 1 {
+	if r.ClassifyPageInput(context.Background(), id, query) != nil || len(pool.requests()) != before+1 {
 		t.Fatal("classified after disabling")
 	}
 	f.quiet(t)
@@ -90,10 +113,12 @@ func TestRouterVoiceInputClassification(t *testing.T) {
 	if q, explore := routerInput(plain, false); q != "Where is the parser?" || !explore {
 		t.Fatalf("plain voice routerInput = %q, %t", q, explore)
 	}
+	// Markup the user typed is literal text now that substring skips are
+	// gone; it is classified verbatim rather than bypassed.
 	for _, text := range []string{wsinbox.VoiceInputTag + "\nWhere is the parser?", "<ws:user>Where is the parser?", "<ws-foo>Where is the parser?"} {
 		raw := plain
 		raw.Parts = []string{text}
-		if q, explore := routerInput(raw, true); q != "" || explore {
+		if q, explore := routerInput(raw, true); q != text || !explore {
 			t.Fatalf("raw markup voice routerInput(%q) = %q, %t", text, q, explore)
 		}
 	}
@@ -112,18 +137,19 @@ func TestRouterVoiceInputClassification(t *testing.T) {
 	r, id := f.runner, f.lead.ReplyID
 	r.SetUserRouter(pool, nil)
 	enableRouter(t, r, id, true)
-	raw := plain
-	raw.Parts = []string{wsinbox.VoiceInputTag + "\nWhere is the parser?"}
-	if route := r.ClassifyPageInput(context.Background(), id, raw); route != nil || len(pool.requests()) != 0 {
-		t.Fatalf("raw markup voice classified: %v requests", len(pool.requests()))
-	}
 	pool.script("haiku", supervisorPoolReply{text: routerDecision("explore_new")})
-	if r.ClassifyPageInput(context.Background(), id, plain) == nil || len(pool.requests()) != 1 {
+	if !routedAway(r.ClassifyPageInput(context.Background(), id, plain)) || len(pool.requests()) != 1 {
 		t.Fatal("plain voice was not classified")
 	}
 	prompt := pool.requests()[0].Prompt
 	if !strings.Contains(prompt, "Where is the parser?") || strings.Contains(prompt, "<ws:voice-input") || strings.Contains(prompt, "<ws:user") {
 		t.Fatalf("plain voice classifier prompt = %q", prompt)
+	}
+	raw := plain
+	raw.Parts = []string{wsinbox.VoiceInputTag + "\nWhere is the parser?"}
+	pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
+	if route := r.ClassifyPageInput(context.Background(), id, raw); routedAway(route) || len(pool.requests()) != 2 {
+		t.Fatalf("raw markup voice not classified as text: %v requests", len(pool.requests()))
 	}
 	f.quiet(t)
 }
@@ -146,9 +172,10 @@ func checkRouterSchema(t *testing.T, req EphemeralRequest, names ...string) {
 	slices.Sort(schema.Required)
 	routes := schema.Properties["route"]
 	slices.Sort(routes.Enum)
-	if schema.Type != "object" || schema.AdditionalProperties == nil || *schema.AdditionalProperties || len(schema.Properties) != 3 ||
-		!slices.Equal(schema.Required, []string{"confidence", "mixed", "route"}) || routes.Type != "string" || !slices.Equal(routes.Enum, names) ||
-		schema.Properties["mixed"].Type != "boolean" || !slices.Equal(schema.Properties["confidence"].Enum, []string{"high", "medium", "low"}) {
+	if schema.Type != "object" || schema.AdditionalProperties == nil || *schema.AdditionalProperties || len(schema.Properties) != 4 ||
+		!slices.Equal(schema.Required, []string{"confidence", "lead_delivery", "mixed", "route"}) || routes.Type != "string" || !slices.Equal(routes.Enum, names) ||
+		schema.Properties["mixed"].Type != "boolean" || !slices.Equal(schema.Properties["confidence"].Enum, []string{"high", "medium", "low"}) ||
+		!slices.Equal(schema.Properties["lead_delivery"].Enum, []string{"follow_up", "steer"}) {
 		t.Fatalf("schema %s, want routes %v", req.ResponseSchema, names)
 	}
 	var prompt struct{ Targets map[string]string }
@@ -185,6 +212,10 @@ func TestRouterClassifierStrictReply(t *testing.T) {
 		{"field case", strings.Replace(good, "mixed", "Mixed", 1), false, nil},
 		{"unknown field", strings.Replace(good, "{", `{"other":1,`, 1), false, nil},
 		{"missing", `{"route":"explore_new","confidence":"high"}`, false, nil},
+		{"three keys", `{"route":"explore_new","confidence":"high","mixed":false}`, false, nil},
+		{"three keys lead", `{"route":"lead","confidence":"high","mixed":false}`, false, nil},
+		{"invalid delivery", strings.Replace(good, "follow_up", "later", 1), false, nil},
+		{"delivery type", strings.Replace(good, `"follow_up"`, "true", 1), false, nil},
 		{"duplicate route", strings.Replace(good, "{", `{"route":"lead",`, 1), false, nil},
 		{"duplicate mixed", strings.Replace(good, "{", `{"mixed":true,`, 1), false, nil},
 		{"null", strings.Replace(good, "false", "null", 1), false, nil},
@@ -196,7 +227,9 @@ func TestRouterClassifierStrictReply(t *testing.T) {
 			f.pool.script("haiku", supervisorPoolReply{text: tc.raw, err: tc.err})
 			got := f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("How does this work?"))
 			calls := f.pool.requests()
-			if (got != nil) != (tc.name == "complete") || len(calls) != before+1 {
+			_, lead := got.(*leadRoute)
+			wantLead := tc.valid && tc.err == nil && tc.name != "complete"
+			if routedAway(got) != (tc.name == "complete") || lead != wantLead || len(calls) != before+1 {
 				t.Fatalf("candidate %v, calls %d", got, len(calls)-before)
 			}
 			req := calls[before]

@@ -33,6 +33,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wsprovenance"
 	"github.com/kang-sw/devenv/internal/wsrationale"
+	"github.com/kang-sw/devenv/internal/wssecret"
 	"github.com/kang-sw/devenv/internal/wssplash"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstrackerhook"
@@ -149,6 +150,9 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	}
 	configPath, _ := wsconfig.GlobalPath(wsconfig.Options{})
 	logw := openDashboardLog(dir)
+	// A reduced-protection keyring warns in the daemon log, before either
+	// sealed store opens it.
+	defer wssecret.SetWarningWriter(logw)()
 	// Dev assets switch on before the daemon serves its first request. The
 	// notice waits for StartDaemon to acquire the singleton lock.
 	devRoot, err := wsdashboard.EnableDevAssets(os.Getenv(wsdashboard.DevSourceEnv))

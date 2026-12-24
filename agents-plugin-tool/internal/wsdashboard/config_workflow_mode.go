@@ -1,6 +1,8 @@
 package wsdashboard
 
 import (
+	"strings"
+
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
@@ -56,6 +58,31 @@ func workflowModeConfigured(layers wsconfigservice.Layers) (string, string) {
 		}
 	}
 	return "", ""
+}
+
+// workspacePreferSubagentBuiltin is the builtin workflow.prefer_subagent
+// value (the MCP builtinConfigDefaults entry), used when no file layer holds
+// one.
+const workspacePreferSubagentBuiltin = "on"
+
+// workspacePreferSubagent returns the workspace-effective
+// workflow.prefer_subagent posture, "on" or "off", from the already-loaded
+// file layers project > repo > global, falling back to the builtin on. The
+// session layer is deliberately skipped even on a session snapshot: the New
+// Session toggle seeds a new session from the workspace value, never from an
+// existing session's override. Presence, not non-emptiness, wins a layer,
+// mirroring wsconfig.Resolver.Get, and any value other than on reads as off,
+// mirroring the MCP readers.
+func workspacePreferSubagent(layers wsconfigservice.Layers) string {
+	for _, scope := range []wsconfig.Scope{wsconfig.ScopeProject, wsconfig.ScopeRepo, wsconfig.ScopeGlobal} {
+		if value, ok := layers.Files[scope].Overrides[wsconfig.ItemWorkflowPreferSubagent]; ok {
+			if strings.ToLower(strings.TrimSpace(value)) == "on" {
+				return "on"
+			}
+			return "off"
+		}
+	}
+	return workspacePreferSubagentBuiltin
 }
 
 // workflowModeSnapshot projects the snapshot's workflow-mode fields from

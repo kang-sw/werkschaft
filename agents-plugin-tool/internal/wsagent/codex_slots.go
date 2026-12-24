@@ -16,6 +16,15 @@ var (
 	_ slotHomeBinder        = CodexBackend{}
 )
 
+// Fixed diagnostic codes codexSlotAuthPreflight returns; common summary
+// classification references them by these names.
+const (
+	codexSlotHomeUnresolved  = "codex_slot_home_unresolved"
+	codexSlotUnauthenticated = "codex_slot_unauthenticated"
+	codexSlotAuthUnreadable  = "codex_slot_auth_unreadable"
+	codexSlotAuthCorrupt     = "codex_slot_auth_corrupt"
+)
+
 func (b CodexBackend) withSlotHomeResolver(resolve func() string) Backend {
 	if b.ResolveCodexHome != nil || resolve == nil {
 		return b
@@ -43,14 +52,14 @@ func (CodexBackend) isSlot2aTurnRejection(err error) bool {
 func codexSlotAuthPreflight(codexHome string) error {
 	codexHome = strings.TrimSpace(codexHome)
 	if codexHome == "" {
-		return errors.New("codex_slot_home_unresolved")
+		return errors.New(codexSlotHomeUnresolved)
 	}
 	raw, err := os.ReadFile(filepath.Join(codexHome, "auth.json"))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return errors.New("codex_slot_unauthenticated")
+			return errors.New(codexSlotUnauthenticated)
 		}
-		return errors.New("codex_slot_auth_unreadable")
+		return errors.New(codexSlotAuthUnreadable)
 	}
 	var doc struct {
 		OpenAIAPIKey string `json:"OPENAI_API_KEY"`
@@ -61,7 +70,7 @@ func codexSlotAuthPreflight(codexHome string) error {
 		} `json:"tokens"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return errors.New("codex_slot_auth_corrupt")
+		return errors.New(codexSlotAuthCorrupt)
 	}
 	if strings.TrimSpace(doc.OpenAIAPIKey) != "" {
 		return nil
@@ -69,7 +78,7 @@ func codexSlotAuthPreflight(codexHome string) error {
 	if doc.Tokens != nil && (strings.TrimSpace(doc.Tokens.AccessToken) != "" || strings.TrimSpace(doc.Tokens.RefreshToken) != "") {
 		return nil
 	}
-	return errors.New("codex_slot_unauthenticated")
+	return errors.New(codexSlotUnauthenticated)
 }
 
 // copyCodexRollout copies only the rollout transcript JSONL for sessionID from

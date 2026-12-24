@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -126,13 +127,13 @@ func TestSummaryFoldFailureSequence(t *testing.T) {
 		calls int
 	}{
 		{"unavailable", nil, 0},
-		{"start_failed", fmt.Errorf("spawn: %w", ErrEphemeralStartFailed), 1},
-		{"phase1_timeout", ErrResponseStartTimeout, 1},
-		{"phase2_timeout", ErrInferenceTimeout, 1},
+		{"start_failed", fmt.Errorf("spawn: %w", ErrEphemeralStartFailed), summaryFoldMaxAttemptsPerWindow},
+		{"phase1_timeout", ErrResponseStartTimeout, summaryFoldResponseStartMaxAttempts},
+		{"phase2_timeout", ErrInferenceTimeout, summaryFoldInferenceMaxAttempts},
 		{"turn_failed", &werk.HTTPError{Status: 401}, 1},
-		{"invalid_json", ErrInvalidJSONResponse, 2},
-		{"schema_violation", ErrSchemaViolation, 2},
-		{"rejected_summary", nil, 2},
+		{"invalid_json", ErrInvalidJSONResponse, summaryFoldMaxAttemptsPerWindow},
+		{"schema_violation", ErrSchemaViolation, summaryFoldMaxAttemptsPerWindow},
+		{"rejected_summary", nil, summaryFoldMaxAttemptsPerWindow},
 		{"pass_limit", overflowFixtureError(), 7},
 	} {
 		t.Run(tc.class, func(t *testing.T) {
@@ -158,14 +159,24 @@ func TestSummaryFoldFailureSequence(t *testing.T) {
 			if r.Accepted || r.Summary != nil || r.Pass != 0 || r.Outcome != "mechanical" || r.Class != tc.class || r.Attempts != tc.calls || len(prompts) != tc.calls {
 				t.Fatalf("result=%+v calls=%d logs=%v", r, len(prompts), logs)
 			}
-			if tc.calls == 2 {
+			switch tc.class {
+			case "invalid_json", "schema_violation", "rejected_summary":
 				// Untyped invalid_json/schema retries stay plain; the typed
 				// rejected_summary retry carries a diagnostic on the same base.
-				base, suffix, found, valid := parseFoldRetrySuffix(prompts[1])
-				plain := tc.class == "invalid_json" || tc.class == "schema_violation"
-				if !found || !valid || base != prompts[0] ||
-					plain && suffix != summaryRepairSuffix || !plain && suffix == summaryRepairSuffix {
-					t.Fatal("repair changed input or suffix shape")
+				plain := tc.class != "rejected_summary"
+				for _, retry := range prompts[1:] {
+					base, suffix, found, valid := parseFoldRetrySuffix(retry)
+					if !found || !valid || base != prompts[0] ||
+						plain && suffix != summaryRepairSuffix || !plain && suffix == summaryRepairSuffix {
+						t.Fatal("repair changed input or suffix shape")
+					}
+				}
+			case "start_failed", "phase1_timeout", "phase2_timeout":
+				// Transient and timeout retries resend the unchanged base prompt.
+				for _, retry := range prompts[1:] {
+					if retry != prompts[0] {
+						t.Fatal("transient retry gained a repair suffix")
+					}
 				}
 			}
 			if tc.class == "pass_limit" && (!isCompactionOverflow(r.Err) || !strings.Contains(strings.Join(logs, " "), "pass7:context overflow")) {
@@ -407,4 +418,165 @@ func TestCompactionOverflowWireMappers(t *testing.T) {
 	if isCompactionOverflow(claudeResultCause(claudeLine{Subtype: "error_during_execution", APIError: raw})) {
 		t.Fatal("Anthropic schema failure classified as overflow")
 	}
+}
+
+func TestPromptTooLongClassifier(t *testing.T) {
+	t.Parallel()
+	for msg, want := range map[string]bool{
+		"Prompt is too long · the request is ~1018531 tokens (limit 1000000)...": true,
+		"Prompt is too long · ~1447063 tokens (limit 1000000)":                   true,
+		"Prompt is too long: 210000 tokens > 200000 maximum":                     true,
+		"prompt is too long":                        true,
+		"Prompt is too long - x":                    true,
+		"prompt is too long(":                       true,
+		"historical output says prompt is too long": false,
+		"prompt is too longer":                      false,
+		"prompt is too long2":                       false,
+	} {
+		if got := promptTooLong(msg); got != want {
+			t.Errorf("promptTooLong(%q)=%v want %v", msg, got, want)
+		}
+	}
+}
+
+func TestOverflowTokenCarrier(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		msg           string
+		actual, limit int
+	}{
+		{"Prompt is too long · the request is ~1018531 tokens (limit 1000000)", 1018531, 1000000},
+		{"Prompt is too long · ~1447063 tokens (limit 1000000)", 1447063, 1000000},
+		{"Prompt is too long: 210000 tokens > 200000 maximum", 210000, 200000},
+		{"Prompt is too long", 0, 0},
+		{"Prompt is too long · ~12x tokens (limit 5)", 0, 0},
+		{"Prompt is too long · ~100 tokens (limit 200)", 0, 0},
+		{"Prompt is too long: 210000 tokens > 200000", 0, 0},
+		{"API Error: 401 ~1447063 tokens (limit 1000000)", 0, 0},
+	} {
+		e, ok := claudeResultCause(claudeLine{Subtype: "error_during_execution", IsError: true, Result: tc.msg}).(*backendTurnError)
+		if !ok {
+			t.Fatalf("%q: not backendTurnError", tc.msg)
+		}
+		actual, limit, has := e.overflowTokens()
+		if has != (tc.actual > 0) || actual != tc.actual || limit != tc.limit {
+			t.Errorf("%q: got %d/%d/%v want %d/%d", tc.msg, actual, limit, has, tc.actual, tc.limit)
+		}
+	}
+	unconfirmed := &backendTurnError{Message: "~1447063 tokens (limit 1000000)"}
+	if _, _, ok := unconfirmed.overflowTokens(); ok {
+		t.Fatal("unconfirmed error carried counts")
+	}
+}
+
+// overflowFoldPass2 runs a fold whose first call fails with err and whose
+// later calls succeed, returning pass-1 and pass-2 attempt diagnostics.
+func overflowFoldPass2(t *testing.T, err error) (summaryFoldResult, map[string]int, map[string]int, []string) {
+	t.Helper()
+	var logs []string
+	calls := 0
+	pool := werkSummaryPool{run: func(context.Context, EphemeralRequest) (string, error) {
+		calls++
+		if calls == 1 {
+			return "", err
+		}
+		return fmt.Sprintf(`{"current_work":"merged window %d"}`, calls), nil
+	}}
+	span := wscompact.FlattenSpan(wscompact.FlattenInput{AuditOK: true, Audit: foldAuditFixture(96).Events})
+	r := runSummaryFold(context.Background(), summaryFold{
+		Pool: pool, Request: EphemeralRequest{Acquire: AcquireSpec{Harness: BackendWerk, Model: "primary"}},
+		Input: externalFoldInput(externalRotationInput{span: span}),
+		Log:   func(step, class string) { logs = append(logs, step+":"+class) },
+	})
+	attempt := func(prefix string) map[string]int {
+		for _, l := range logs {
+			if strings.HasPrefix(l, "attempt:"+prefix+" ") {
+				m := map[string]int{}
+				for _, k := range []string{"effective_window", "fixed_bytes", "delta_bytes", "delta_budget"} {
+					if _, serr := fmt.Sscanf(l[strings.Index(l, k+"=")+len(k)+1:], "%d", new(int)); serr != nil {
+						t.Fatalf("no %s in %q", k, l)
+					}
+					fmt.Sscanf(l[strings.Index(l, k+"=")+len(k)+1:], "%d", ptrTo(m, k))
+				}
+				return m
+			}
+		}
+		t.Fatalf("no attempt %s in %v", prefix, logs)
+		return nil
+	}
+	return r, attempt("pass=1 attempt=1"), attempt("pass=2 attempt=1"), logs
+}
+
+func ptrTo(m map[string]int, k string) *mapIntScan { return &mapIntScan{m, k} }
+
+type mapIntScan struct {
+	m map[string]int
+	k string
+}
+
+func (s *mapIntScan) Scan(state fmt.ScanState, verb rune) error {
+	var n int
+	if _, err := fmt.Fscan(state, &n); err != nil {
+		return err
+	}
+	s.m[s.k] = n
+	return nil
+}
+
+func TestSummaryFoldOverflowTokenRatio(t *testing.T) {
+	t.Parallel()
+	claude := func(msg string) error {
+		return claudeResultCause(claudeLine{Subtype: "error_during_execution", IsError: true, Result: msg})
+	}
+	halve := func(first map[string]int) (int, int) {
+		eff := first["effective_window"]
+		return first["delta_bytes"] / 2, eff - max(1, wscompact.EstimateTokens(wscompact.FoldBudget(eff, first["fixed_bytes"])/2))
+	}
+	_, base1, base2, _ := overflowFoldPass2(t, overflowFixtureError())
+	halfCap, halfEff := halve(base1)
+	if base2["effective_window"] != halfEff || base2["delta_budget"] != min(halfCap, wscompact.FoldBudget(halfEff, base1["fixed_bytes"])) {
+		t.Fatalf("baseline is not halving: %v %v", base1, base2)
+	}
+	for name, err := range map[string]error{
+		"claude-countless": claude("Prompt is too long"),
+		"claude-clamped":   claude("Prompt is too long · ~1344849 tokens (limit 1000000)"),
+		"codex":            &CodexRPCError{Info: "ContextWindowExceeded"},
+		"werk-http":        &werk.HTTPError{Status: 400, Code: "context_length_exceeded"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _, p2, logs := overflowFoldPass2(t, err)
+			if !r.Accepted || r.Outcome == "mechanical" || !reflect.DeepEqual(p2, base2) {
+				t.Fatalf("not halving: %+v %v vs %v", r, p2, base2)
+			}
+			if strings.Contains(strings.Join(logs, " "), "tokens") {
+				t.Fatal("message text leaked")
+			}
+		})
+	}
+	t.Run("live-shaped-recovers", func(t *testing.T) {
+		r, _, _, _ := overflowFoldPass2(t, claude("Prompt is too long · ~1447063 tokens (limit 1000000)"))
+		if !r.Accepted || r.Outcome == "mechanical" {
+			t.Fatalf("no recovery: %+v", r)
+		}
+	})
+	t.Run("tighter-than-half", func(t *testing.T) {
+		r, p1, p2, logs := overflowFoldPass2(t, claude("Prompt is too long · ~2500000 tokens (limit 1000000)"))
+		if !r.Accepted || r.Outcome == "mechanical" {
+			t.Fatalf("no recovery: %+v", r)
+		}
+		f := 0.85 * 1000000 / 2500000
+		eff := p1["effective_window"]
+		usable := wscompact.EstimateTokens(wscompact.FoldBudget(eff, p1["fixed_bytes"]))
+		wantEff := eff - max(1, int(math.Ceil((1-f)*float64(usable))))
+		wantCap := int(float64(p1["delta_bytes"]) * f)
+		if p2["effective_window"] != wantEff || p2["delta_budget"] != min(wantCap, wscompact.FoldBudget(wantEff, p1["fixed_bytes"])) {
+			t.Fatalf("got %v want eff=%d cap=%d", p2, wantEff, wantCap)
+		}
+		if wantEff >= halfEff || p2["effective_window"] == base2["effective_window"] {
+			t.Fatalf("not tighter than halving: %d vs %d", wantEff, halfEff)
+		}
+		if strings.Contains(strings.Join(logs, " "), "tokens") {
+			t.Fatal("message text leaked")
+		}
+	})
 }

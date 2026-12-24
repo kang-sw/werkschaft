@@ -155,7 +155,7 @@ function createWorld(count = 24, options = {}) {
     editing: () => false, docHidden: () => false, frag: parse, scrollState: () => [], restoreScroll() {}, readAnswers: () => ({}), writeAnswers() {}, boardChoiceResetNotice() {}, queueDraft() {}, frameHeights: () => ({}), setFrameHeights() {},
     boardRead: f => f(board), captureBoardHistory: () => [], boardBoxes: () => [board], boardReturnApply() {}, boardHoldIndicators() {},
     restoreOpen() {}, fmtTimes() {}, sweepOutImgs() {}, bandBoard() {}, bindCapsuleNotes() {}, applySent() {}, syncChips() {}, syncSpinnerPhases() {}, mermaid() {}, math() {},
-    convoFrameHeights() {}, convoFrame: () => false, inBoard: n => board.contains(n), postTheme() {}, postDoc() {}, wsT: s => s, num: Number,
+    convoFrameHeights() {}, routerFrameHeights() {}, convoFrame: () => false, routerFrame: () => false, inBoard: n => board.contains(n), postTheme() {}, postDoc() {}, wsT: s => s, num: Number,
   };
   c.window = c;
   c.sessionRaf = c.requestAnimationFrame;

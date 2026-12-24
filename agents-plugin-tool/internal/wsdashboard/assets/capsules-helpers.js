@@ -1,7 +1,7 @@
 /* Pure and top-level helpers for atomic client-local capsules. */
 (function () {
   "use strict";
-  var kinds = { skill: true, topic: true, answer: true, "topic-note": true, mention: true, ticket: true, pick: true, console: true, capture: true, panel: true, selection: true, mailbox: true };
+  var kinds = { skill: true, topic: true, answer: true, "topic-note": true, mention: true, ticket: true, pick: true, console: true, capture: true, panel: true, selection: true, mailbox: true, handoff: true };
   function wbTopicTarget(name) {
     if (typeof name !== "string" || !name) return "";
     var bytes;

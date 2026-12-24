@@ -3,13 +3,59 @@ package wsagent
 import (
 	"encoding/json"
 	"strings"
+	"unicode"
 )
 
 // Anthropic's result errors have no stable overflow subtype in older CLI
 // versions. Accept only its documented leading phrase, not token counts/400.
 func promptTooLong(message string) bool {
 	s := strings.ToLower(strings.TrimSpace(message))
-	return s == "prompt is too long" || strings.HasPrefix(s, "prompt is too long:")
+	rest, ok := strings.CutPrefix(s, "prompt is too long")
+	if !ok {
+		return false
+	}
+	for _, r := range rest {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}
+	return true
+}
+
+// parseOverflowTokens extracts only numeric counts from the CLI shape
+// "~N tokens (limit M)" or the API shape "N tokens > M maximum". It never
+// returns or logs any message text.
+func parseOverflowTokens(message string) (actual, limit int) {
+	f := strings.Fields(strings.ToLower(message))
+	num := func(s string) (int, bool) {
+		s = strings.TrimPrefix(s, "~")
+		if s == "" || len(s) > 12 {
+			return 0, false
+		}
+		n := 0
+		for _, c := range s {
+			if c < '0' || c > '9' {
+				return 0, false
+			}
+			n = n*10 + int(c-'0')
+		}
+		return n, true
+	}
+	for i := 0; i+3 < len(f); i++ {
+		a, ok := num(f[i])
+		if !ok || f[i+1] != "tokens" {
+			continue
+		}
+		switch {
+		case f[i+2] == "(limit":
+			if l, ok := num(strings.TrimSuffix(f[i+3], ")")); ok && strings.HasSuffix(f[i+3], ")") {
+				return a, l
+			}
+		case f[i+2] == ">" && i+4 < len(f) && f[i+4] == "maximum":
+			if l, ok := num(f[i+3]); ok {
+				return a, l
+			}
+		}
+	}
+	return 0, 0
 }
 
 func claudeResultCause(l claudeLine) error {
@@ -17,7 +63,11 @@ func claudeResultCause(l claudeLine) error {
 	if message == "" {
 		return nil
 	}
-	return &backendTurnError{Code: l.Subtype, Message: message, Data: append(json.RawMessage(nil), l.Error...), confirmedOverflow: promptTooLong(message) || anthropicOverflow(l.APIError) || anthropicOverflow(l.Error)}
+	e := &backendTurnError{Code: l.Subtype, Message: message, Data: append(json.RawMessage(nil), l.Error...), confirmedOverflow: promptTooLong(message) || anthropicOverflow(l.APIError) || anthropicOverflow(l.Error)}
+	if e.confirmedOverflow {
+		e.overflowActual, e.overflowLimit = parseOverflowTokens(message)
+	}
+	return e
 }
 
 // Anthropic API failures may be carried as the inner error object or its API

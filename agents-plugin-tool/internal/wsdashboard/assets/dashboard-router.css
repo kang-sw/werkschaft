@@ -9,6 +9,8 @@
   background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--d-stage-bg, var(--wb-bg)) 82%, transparent) 22px, color-mix(in srgb, var(--d-stage-bg, var(--wb-bg)) 96%, transparent) 58%, var(--d-stage-bg, var(--wb-bg))); }
 :is(.erouter-dock, .sidecar-pop) .i { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .erouter-dock[hidden] { display: none; }
+/* An Explore-card handoff capsule in the composer: a compact reference, sent as router_card_id. */
+.wsc-capsule.wsc-handoff { color: var(--wb-fg); background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--cap-sidecar, var(--wb-primary)), inset 0 0 0 1px var(--wb-line); max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .erouter-dock-meta { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; pointer-events: none; }
 .erouter-dock-pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 999px; background: var(--wb-card); box-shadow: var(--wb-shadow); color: var(--wb-muted-fg); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -61,6 +63,8 @@
 .ecard.is-collapsed .ecard-body { display: none; }
 
 .ecard-answer { font-size: 12.5px; line-height: 1.58; color: color-mix(in srgb, var(--wb-fg) 92%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ecard-answer.is-rich { white-space: normal; min-width: 0; }
+.ecard-answer .doc-frame { display: block; width: 100%; max-width: 100%; min-width: 0; border: 0; }
 .ecard-loading-box { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--router-well); color: var(--wb-muted-fg); font-size: 12px; }
 
 .ecard-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }

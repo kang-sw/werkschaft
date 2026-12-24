@@ -21,20 +21,26 @@ func (p foldPreview) write(out *strings.Builder) {
 	out.Write(data)
 }
 
-// project measures one record before its newline and group wrappers. A
-// negative size means even an explicit two-sided preview cannot fit.
-func (r foldRecord) project(limit, capacity int) (foldGroup, int, foldPreview) {
-	if len(r.text) <= limit {
-		return r.group, len(r.text), foldPreview{}
+// project measures one record before its newline and group wrappers, in
+// bytes and in token fifths. A record over either preview threshold becomes
+// a preview within both. A negative size means even an explicit two-sided
+// preview cannot fit.
+func (r foldRecord) project(c foldCaps) (foldGroup, int, int, foldPreview) {
+	if len(r.text) <= c.limit && r.fifths <= c.tokLimit {
+		return r.group, len(r.text), r.fifths, foldPreview{}
 	}
 
 	// Leave space for the newline even when the evidence marker consumes
 	// most of the budget. Keep the original byte shares equal to within
-	// one rune even when one side needs more escaping.
+	// one rune even when one side needs more escaping. The framing and the
+	// omitted count are short ASCII runs between quotes and punctuation, so
+	// each of their bytes costs two fifths and no run crosses into a side.
 	const framing = len(`{"type":"preview","head":"","omitted_bytes":,"tail":""}`)
-	available := min(limit, capacity-1) - framing
+	available := min(c.limit, c.capacity-1) - framing
+	tokAvailable := min(c.tokLimit, c.tokCapacity-2) - 2*framing
 	digits := len(strconv.Itoa(len(r.text)))
 	head, tail, used := 0, 0, 0
+	var heads, tails tokenScan
 	for used < available {
 		takeHead := head <= tail
 		var ch rune
@@ -48,14 +54,22 @@ func (r foldRecord) project(limit, capacity int) (foldGroup, int, foldPreview) {
 		if ch == '<' || ch == '>' || ch == '&' || ch == utf8.RuneError && n == 1 {
 			cost = 6 // json.Marshal's HTML escapes and invalid UTF-8 replacement
 		}
-		if used+cost+digits > available {
+		nextHead, nextTail := heads, tails
+		if takeHead {
+			nextHead.addJSONRune(ch, n, false)
+		} else {
+			nextTail.addJSONRune(ch, n, true)
+		}
+		tok := nextHead.fifths() + nextTail.fifths()
+		if used+cost+digits > available || tok+2*digits > tokAvailable {
 			// The smaller omitted count can free one last byte.
 			digits = len(strconv.Itoa(len(r.text) - head - tail - n))
-			if used+cost+digits > available {
+			if used+cost+digits > available || tok+2*digits > tokAvailable {
 				break
 			}
 		}
 		used += cost
+		heads, tails = nextHead, nextTail
 		if takeHead {
 			head += n
 		} else {
@@ -63,9 +77,61 @@ func (r foldRecord) project(limit, capacity int) (foldGroup, int, foldPreview) {
 		}
 	}
 	if head == 0 || tail == 0 {
-		return foldJSON, -1, foldPreview{}
+		return foldJSON, -1, 0, foldPreview{}
 	}
 	omitted := len(r.text) - head - tail
 	p := foldPreview{Type: "preview", Head: r.text[:head], OmittedBytes: omitted, Tail: r.text[len(r.text)-tail:]}
-	return foldJSON, framing + used + len(strconv.Itoa(omitted)), p
+	digits = len(strconv.Itoa(omitted))
+	return foldJSON, framing + used + digits, 2*(framing+digits) + heads.fifths() + tails.fifths(), p
+}
+
+// addJSONRune feeds the bytes json.Marshal emits for one decoded rune
+// (HTML escaping on, matching encodedTextRune), in reverse for a tail
+// growing backward. Without allocating the encoded preview, the head and
+// tail costs match a forward scan of the rendered line.
+func (t *tokenScan) addJSONRune(ch rune, n int, reverse bool) {
+	const hex = "0123456789abcdef"
+	var buf [6]byte
+	enc := buf[:0]
+	switch {
+	case ch == utf8.RuneError && n == 1:
+		enc = append(enc, '\\', 'u', 'f', 'f', 'f', 'd')
+	case ch == '"' || ch == '\\':
+		enc = append(enc, '\\', byte(ch))
+	case ch == '\n':
+		enc = append(enc, `\n`...)
+	case ch == '\r':
+		enc = append(enc, `\r`...)
+	case ch == '\t':
+		enc = append(enc, `\t`...)
+	case ch == '\b':
+		enc = append(enc, `\b`...)
+	case ch == '\f':
+		enc = append(enc, `\f`...)
+	case ch == '<' || ch == '>' || ch == '&' || ch < 0x20:
+		enc = append(enc, '\\', 'u', '0', '0', hex[ch>>4], hex[ch&0xf])
+	case ch == '\u2028' || ch == '\u2029':
+		enc = append(enc, '\\', 'u', '2', '0', '2', hex[ch&0xf])
+	case ch < utf8.RuneSelf:
+		enc = append(enc, byte(ch))
+	default:
+		// Every byte of a multi-byte rune is non-ASCII and costs one token.
+		for range n {
+			if reverse {
+				t.addReverse(utf8.RuneSelf)
+			} else {
+				t.add(utf8.RuneSelf)
+			}
+		}
+		return
+	}
+	if reverse {
+		for i := len(enc) - 1; i >= 0; i-- {
+			t.addReverse(enc[i])
+		}
+		return
+	}
+	for _, b := range enc {
+		t.add(b)
+	}
 }

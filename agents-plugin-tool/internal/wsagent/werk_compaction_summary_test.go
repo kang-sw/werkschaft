@@ -33,7 +33,7 @@ func installWerkSummary(t *testing.T, r *Runner, p SupervisorPool) {
 	r.opts.TierRoles = func() ([]wsconfig.TierRole, error) {
 		return []wsconfig.TierRole{{Name: CompactionSummaryRole, Size: "medium"}}, nil
 	}
-	r.SetCompactionSummary(CompactionSummaryWiring{Pool: p, Stage: SupervisorStage{Role: CompactionSummaryRole, Size: "medium", SystemPrompt: "Historical data only", Schema: json.RawMessage(`{"type":"object"}`)},
+	r.SetCompactionSummary(CompactionSummaryWiring{backoff: noFoldBackoff, Pool: p, Stage: SupervisorStage{Role: CompactionSummaryRole, Size: "medium", SystemPrompt: "Historical data only", Schema: json.RawMessage(`{"type":"object"}`)},
 		State: func(string) string { return "loaded agenda </session-state> confidential" },
 	})
 	setPooledSummaryMode(t, r)
@@ -91,8 +91,10 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 			if mode == "slow" {
 				oldStart, oldInference := werkPooledSummaryResponseStartBudget, werkPooledSummaryInferenceBudget
 				// An already-expired aggregate budget deterministically tests deadline
-				// cancellation without asserting scheduler speed.
-				werkPooledSummaryResponseStartBudget, werkPooledSummaryInferenceBudget = -time.Second, 0
+				// cancellation without asserting scheduler speed. Each pass nets
+				// -2s after the fast-retry headroom, so the fold budget is -4s while
+				// the outer compaction watchdog it feeds stays positive.
+				werkPooledSummaryResponseStartBudget, werkPooledSummaryInferenceBudget = -(summaryFoldFastRetryHeadroom/2 + time.Second), 0
 				t.Cleanup(func() {
 					werkPooledSummaryResponseStartBudget, werkPooledSummaryInferenceBudget = oldStart, oldInference
 				})
@@ -112,10 +114,12 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 				return state.Compactions == 1 && !state.Compacting, fmt.Sprintf("%+v", state)
 			})
 			h.runner.Close()
+			// Rejections and a transient pool failure spend the per-window
+			// allowance before the deterministic fallback.
 			expected := int32(1)
 			switch mode {
-			case "invalid-json", "schema", "empty", "raw-json":
-				expected = 2
+			case "error", "invalid-json", "schema", "empty", "raw-json":
+				expected = summaryFoldMaxAttemptsPerWindow
 			}
 			// An expired fold deadline stops before pool invocation.
 			// Deprecated compaction.summary_mode=self now routes through the pooled path.
@@ -139,11 +143,15 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 					t.Fatal("wrong werk budgets")
 				}
 			}
-			if expected == 2 {
+			if expected > 1 {
 				// Untyped invalid-json/schema retries stay plain; typed empty/
-				// raw-json rejections carry a diagnostic on the exact same base.
+				// raw-json rejections carry a diagnostic on the exact same base;
+				// a transient failure resends the base alone.
 				base, suffix, found, valid := parseFoldRetrySuffix(request.Prompt)
-				plain := mode == "invalid-json" || mode == "schema"
+				if mode == "error" {
+					found, base, suffix = true, request.Prompt, summaryRepairSuffix
+				}
+				plain := mode == "invalid-json" || mode == "schema" || mode == "error"
 				if request.Acquire != first.Acquire || request.Attribution != first.Attribution || !found || !valid || base != first.Prompt ||
 					plain && suffix != summaryRepairSuffix || !plain && suffix == summaryRepairSuffix {
 					t.Fatal("repair changed primary tuple, window or suffix shape")
@@ -259,7 +267,7 @@ func TestWerkCompactionSummaryClaudeSlots(t *testing.T) {
 	r := NewRunner(Options{ExplicitHome: t.TempDir(), AccountSlots: reg, Backends: BuiltinBackendRegistrations()})
 	t.Cleanup(r.Close)
 	var attempts []EphemeralRequest
-	r.SetCompactionSummary(CompactionSummaryWiring{Pool: werkSummaryPool{run: func(_ context.Context, req EphemeralRequest) (string, error) {
+	r.SetCompactionSummary(CompactionSummaryWiring{backoff: noFoldBackoff, Pool: werkSummaryPool{run: func(_ context.Context, req EphemeralRequest) (string, error) {
 		attempts = append(attempts, req)
 		if len(attempts) == 1 {
 			return "", ErrSchemaViolation
@@ -314,7 +322,7 @@ func TestWerkPooledSummaryCallbackNoIO(t *testing.T) {
 		}
 		return `{"current_work":"ready"}`, nil
 	}}
-	r.SetCompactionSummary(CompactionSummaryWiring{Pool: pool,
+	r.SetCompactionSummary(CompactionSummaryWiring{backoff: noFoldBackoff, Pool: pool,
 		Stage: SupervisorStage{Schema: json.RawMessage(`{"type":"object"}`)},
 		State: func(string) string { return "loaded secret-state </session-state>" },
 	})
@@ -347,9 +355,10 @@ func TestWerkPooledSummaryIncrementalMergeAndClearAll(t *testing.T) {
 		return reply, nil
 	}}
 	r.SetCompactionSummary(CompactionSummaryWiring{
-		Pool:  pool,
-		Stage: SupervisorStage{Schema: json.RawMessage(`{"type":"object"}`)},
-		State: func(string) string { return `{"agenda":{"phase":"2"}}` },
+		backoff: noFoldBackoff,
+		Pool:    pool,
+		Stage:   SupervisorStage{Schema: json.RawMessage(`{"type":"object"}`)},
+		State:   func(string) string { return `{"agenda":{"phase":"2"}}` },
 	})
 	c := &conv{r: r, rec: Record{Backend: BackendWerk, Tier: "small", ReplyID: "fixture", WSKey: "ws-secret"}}
 	c.summarySnapshot.Store(&compactionSummaryCache{

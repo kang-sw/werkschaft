@@ -149,7 +149,7 @@ func TestAccountMoveDualRelayOldPWAAndMigratedDeviceRestart(t *testing.T) {
 	if err = f.store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	f.store, err = OpenBridgeStore(filepath.Join(f.dir, BridgeDBName), BridgeStoreOptions{})
+	f.store, err = openFixtureBridgeStore(t, filepath.Join(f.dir, BridgeDBName), BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

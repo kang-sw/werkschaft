@@ -222,6 +222,10 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 	leadPolicyActive := selfExecuted && daemonAgents && policy.Active
 	nativeFirst := leadPolicyActive && policy.PreferNativeSubagent
 
+	// One workflow.prefer_subagent read per render, shared by the vanilla
+	// part list, ws:delegation selection, and the wsflow invocation hint.
+	posture := newDelegationPosture(s, callerKey, configOpts)
+
 	// Load without substitution so that the MCP layer can inject its reserved
 	// namespace variables. Inline rendering also resolves the launch route.
 	load := func(target string) (wsrsrc.LoadedPlaybook, error) {
@@ -229,7 +233,7 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 			target = ""
 		}
 		if name == workflowManualPlaybookName && s.vanillaManual() {
-			prefer, err := workflowPreferSubagentEnabled(configOpts)
+			prefer, err := posture.enabled()
 			if err != nil {
 				return wsrsrc.LoadedPlaybook{}, fmt.Errorf("resolve %s: %w", wsconfig.ItemWorkflowPreferSubagent, err)
 			}
@@ -246,6 +250,14 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 	}
 	if err != nil {
 		return "", "", err
+	}
+	// ws:delegation blocks resolve once in the verified template body, before
+	// the sidecar and hosted rewrites and before variable and override
+	// substitution, so caller-injected text is never re-parsed for markers.
+	if delegationPostureStems[name] {
+		if pb.Body, err = selectDelegationBlocks(pb.Body, posture); err != nil {
+			return "", "", fmt.Errorf("%s: %w", name, err)
+		}
 	}
 	terminology := playbookTerminology(harness, daemonAgents, s.runtimeNamespace())
 	if nativeFirst {
@@ -382,9 +394,11 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 	}
 
 	// ws:mode blocks resolve only in the alternate vanilla manual load,
-	// per verified part in adaptVanillaManualPart before substitution.
-	// No global pass runs here: unrelated and legacy playbooks keep their
-	// bytes, and caller-injected text is never re-parsed for markers.
+	// per verified part in adaptVanillaManualPart before substitution, and
+	// ws:delegation blocks resolve right after the load for the
+	// delegationPostureStems only. No global pass runs here: unrelated and
+	// legacy playbooks keep their bytes, and caller-injected text is never
+	// re-parsed for markers.
 
 	// Override-marker pass: runs before product-mode selection so that override
 	// substitution operates on the shared body (including full-only sections)
@@ -443,6 +457,20 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		body, err = appendBootstrapTemplates(body, s.runtimeNamespace())
 		if err != nil {
 			return "", "", err
+		}
+	}
+	if selfExecuted && name == workflowManualPlaybookName && !s.vanillaManual() {
+		// The delegation preference adds an invocation hint, not an executor
+		// procedure: eligibility remains owned by lead-delegate. In vanilla
+		// the alternate parts carry the preference (vanilla-delegation,
+		// included only when it resolves on), so the wsflow lead-delegate
+		// skill hint is never injected there.
+		enabled, err := posture.enabled()
+		if err != nil {
+			return "", "", fmt.Errorf("resolve %s: %w", wsconfig.ItemWorkflowPreferSubagent, err)
+		}
+		if enabled {
+			body = injectAtSectionEnd(body, "### Spawning helpers", "Use `"+s.skillRef("lead-delegate")+"` for bounded investigation, diagnosis, drafting, and low-impact operational work to keep the lead's context lean.")
 		}
 	}
 	return body, groupRecommendedTier(daemonAgents, group, pb.Meta.TierRole, recommendedTier), nil

@@ -139,12 +139,9 @@ func TestExtensionPluginTwoTierCredentialsAndT0RoundTrip(t *testing.T) {
 		t.Fatalf("config_secrets damaged by runtime_session clear: %v", err)
 	}
 
-	// Existing schema-1 decodeDocument / encode / Apply round-trip preserves everything.
-	rawBeforeApply, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	decoded, err := decodeDocument(rawBeforeApply)
+	// The sealed schema-1 document's decodeDocument / encode / Apply round-trip preserves everything.
+	assertNotInTheClear(t, path, apiToken, "line-two-body", "opaque-runtime-cookie", "ghp_existingtoken123456", "other-secret-value-1234")
+	decoded, err := decodeDocument(sealedPlaintext(t, path))
 	if err != nil {
 		t.Fatalf("decodeDocument: %v", err)
 	}
@@ -165,16 +162,10 @@ func TestExtensionPluginTwoTierCredentialsAndT0RoundTrip(t *testing.T) {
 		t.Fatalf("Apply(openrouter) = (%+v, %v), want changed", res, err)
 	}
 
-	rawAfterApply, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(rawAfterApply, &doc); err != nil {
-		t.Fatal(err)
-	}
+	// The file is sealed (schema_version 2); the document it seals keeps schema_version 1.
+	doc := readDoc(t, path)
 	if v, ok := doc["schema_version"].(float64); !ok || int(v) != 1 {
-		t.Fatalf("schema_version = %v, want 1", doc["schema_version"])
+		t.Fatalf("sealed schema_version = %v, want 1", doc["schema_version"])
 	}
 	if doc["future_top_level"] != "preserve-me" {
 		t.Fatalf("future_top_level dropped: %v", doc["future_top_level"])
@@ -230,31 +221,31 @@ func TestExtensionPluginCredentialsValidationAndNewerSchema(t *testing.T) {
 		t.Fatal("expected error for nil runtime_session")
 	}
 
-	// Newer schema_version=2 refuses writes while keeping reads working.
+	// Newer schema_version=3 refuses writes while keeping reads working.
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	newer := `{"schema_version": 2, "providers": {}, "extensions": {"plugins": {"example-chat": {"config_secrets": {"api_token": "tok-ro"}, "runtime_session": {"k": "v"}}}}}`
+	newer := `{"schema_version": 3, "providers": {}, "extensions": {"plugins": {"example-chat": {"config_secrets": {"api_token": "tok-ro"}, "runtime_session": {"k": "v"}}}}}`
 	if err := os.WriteFile(path, []byte(newer), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s2 := NewStore(path)
 	sec, err := s2.ExtensionPluginConfigSecrets("example-chat")
 	if err != nil || sec["api_token"].Reveal() != "tok-ro" {
-		t.Fatalf("read config_secrets on schema 2 = (%v, %v), want readable", len(sec), err)
+		t.Fatalf("read config_secrets on schema 3 = (%v, %v), want readable", len(sec), err)
 	}
 	sess, err := s2.ExtensionPluginRuntimeSession("example-chat")
 	if err != nil || sess["k"] != "v" {
-		t.Fatalf("read runtime_session on schema 2 = (%#v, %v), want readable", sess, err)
+		t.Fatalf("read runtime_session on schema 3 = (%#v, %v), want readable", sess, err)
 	}
 	if _, err := s2.SetExtensionPluginConfigSecret("example-chat", "api_token", NewSecret("new-val")); err == nil {
-		t.Fatal("expected write refusal for config_secrets on schema 2")
+		t.Fatal("expected write refusal for config_secrets on schema 3")
 	}
 	if _, err := s2.SaveExtensionPluginRuntimeSession("example-chat", map[string]any{"k": "v2"}); err == nil {
-		t.Fatal("expected write refusal for runtime_session on schema 2")
+		t.Fatal("expected write refusal for runtime_session on schema 3")
 	}
 	if _, err := s2.ClearExtensionPluginRuntimeSession("example-chat"); err == nil {
-		t.Fatal("expected write refusal for clear runtime_session on schema 2")
+		t.Fatal("expected write refusal for clear runtime_session on schema 3")
 	}
 }
 
@@ -269,7 +260,7 @@ func TestExtensionPluginWebhookSecretLifecycle(t *testing.T) {
 		t.Fatalf("verify absent = (%v, %v), want false", ok, err)
 	}
 
-	// Ensure mints a 256-bit (64 hex chars) secret and keeps schema_version=1.
+	// Ensure mints a 256-bit (64 hex chars) secret, stored sealed.
 	first, minted, err := store.EnsureExtensionPluginWebhookSecret("hook-ext")
 	if err != nil || !minted {
 		t.Fatalf("EnsureExtensionPluginWebhookSecret = (%v, %v), want minted", minted, err)
@@ -312,16 +303,12 @@ func TestExtensionPluginWebhookSecretLifecycle(t *testing.T) {
 		t.Fatalf("rotated secret failed after reopen: (%v, %v)", ok, err)
 	}
 
-	// Verify schema_version stays 1 on disk.
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
+	// Verify the file on disk is sealed (schema_version 2) around the schema_version 1 document.
+	doc := readDoc(t, path)
 	if doc["schema_version"] != float64(1) {
-		t.Fatalf("schema_version = %v, want 1", doc["schema_version"])
+		t.Fatalf("sealed schema_version = %v, want 1", doc["schema_version"])
+	}
+	if strings.Contains(mustRead(t, path), rotated.Reveal()) {
+		t.Fatal("the webhook secret is stored in the clear")
 	}
 }

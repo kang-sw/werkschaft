@@ -6,7 +6,7 @@ import type { GroundAdapter } from './types.ts';
 test('default registry registers meadow as Scenario #1 and neutral fallback', () => {
   assert.equal(DEFAULT_GROUND_ID, 'meadow');
   assert.equal(defaultGroundRegistry.has(DEFAULT_GROUND_ID), true);
-  assert.deepEqual(defaultGroundRegistry.list(), ['meadow', 'neutral', 'pasture', 'alps']);
+  assert.deepEqual(defaultGroundRegistry.list(), ['meadow', 'neutral', 'pasture', 'gyeonghoeru', 'alps']);
   assert.notEqual(createDefaultGroundRegistry(), defaultGroundRegistry);
 });
 

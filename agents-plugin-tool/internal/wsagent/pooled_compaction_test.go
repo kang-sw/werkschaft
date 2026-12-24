@@ -366,17 +366,21 @@ func TestPooledSummaryClaudeSlotChoices(t *testing.T) {
 }
 
 func TestPooledSummaryAttemptChain(t *testing.T) {
+	// Timeouts and transient turn failures retry the same window without a
+	// repair suffix; rejections retry with one; a slot auth failure is
+	// permanent and falls back after one call.
 	failures := []struct {
 		name   string
 		result summaryPoolResult
-		repair bool
+		retry  bool
+		suffix string
 	}{
-		{"phase1_timeout", summaryPoolResult{err: ErrResponseStartTimeout}, false},
-		{"phase2_timeout", summaryPoolResult{err: ErrInferenceTimeout}, false},
-		{"turn_failed", summaryPoolResult{err: errors.New("turn failed")}, false},
-		{"start_failed", summaryPoolResult{err: ephemeralStartError{fmt.Errorf("secret-token\ntranscript: %w", errors.New("claude_slot_unauthenticated"))}}, false},
-		{"invalid_json", summaryPoolResult{err: ErrInvalidJSONResponse}, true},
-		{"schema_violation", summaryPoolResult{err: ErrSchemaViolation}, true},
+		{"phase1_timeout", summaryPoolResult{err: ErrResponseStartTimeout}, true, ""},
+		{"phase2_timeout", summaryPoolResult{err: ErrInferenceTimeout}, true, ""},
+		{"turn_failed", summaryPoolResult{err: errors.New("turn failed")}, true, ""},
+		{"start_failed", summaryPoolResult{err: ephemeralStartError{fmt.Errorf("secret-token\ntranscript: %w", errors.New("claude_slot_unauthenticated"))}}, false, ""},
+		{"invalid_json", summaryPoolResult{err: ErrInvalidJSONResponse}, true, summaryRepairSuffix},
+		{"schema_violation", summaryPoolResult{err: ErrSchemaViolation}, true, summaryRepairSuffix},
 	}
 	for _, failure := range failures {
 		t.Run(failure.name, func(t *testing.T) {
@@ -405,15 +409,15 @@ func TestPooledSummaryAttemptChain(t *testing.T) {
 			attempts := append([]EphemeralRequest(nil), pool.requests...)
 			pool.mu.Unlock()
 			want := 1
-			if failure.repair {
+			if failure.retry {
 				want++
 			}
 			if len(attempts) != want || first.Attribution.Role != summaryRolePrimary || first.Attribution.Tier != "small" || strings.TrimSpace(first.Acquire.Model) == "self-premium" || first.Acquire.Mode != PureOneShot || len(first.ResponseSchema) == 0 {
 				t.Fatalf("calls=%d first tuple=%+v attribution=%+v", len(attempts), first.Acquire, first.Attribution)
 			}
-			if failure.repair {
+			if failure.retry {
 				second := attempts[1]
-				if second.Acquire != first.Acquire || second.Attribution != first.Attribution || string(second.ResponseSchema) != string(first.ResponseSchema) || second.Prompt != first.Prompt+summaryRepairSuffix {
+				if second.Acquire != first.Acquire || second.Attribution != first.Attribution || string(second.ResponseSchema) != string(first.ResponseSchema) || second.Prompt != first.Prompt+failure.suffix {
 					t.Fatal("repair changed tuple, schema or window")
 				}
 			}
@@ -422,7 +426,7 @@ func TestPooledSummaryAttemptChain(t *testing.T) {
 				t.Fatalf("rotations=%d", len(starts)-1)
 			}
 			_, audits := b.latest().audits()
-			if len(audits) != 1 || strings.Contains(audits[0].Out, "second attempt unique checkpoint") != failure.repair || strings.Contains(audits[0].Out, "<dialog>") == failure.repair {
+			if len(audits) != 1 || strings.Contains(audits[0].Out, "second attempt unique checkpoint") != failure.retry || strings.Contains(audits[0].Out, "<dialog>") == failure.retry {
 				t.Fatalf("unexpected checkpoint for %s", failure.name)
 			}
 			if failure.name == "start_failed" {
@@ -432,7 +436,10 @@ func TestPooledSummaryAttemptChain(t *testing.T) {
 				}
 			}
 			outcome := "mechanical"
-			if failure.repair {
+			if failure.retry && failure.suffix == "" {
+				assertSummaryLog(t, log, id, "pass1", "retry "+failure.name)
+			}
+			if failure.retry {
 				assertSummaryLog(t, log, id, "pass1", "succeeded")
 				outcome = "pooled"
 			} else {
@@ -936,7 +943,11 @@ func TestSummarySalvageConsumer(t *testing.T) {
 				return repair, nil
 			}},
 		})
+		// A rejected repair keeps repairing up to the per-window allowance.
 		wantCalls := 2
+		if repair != "keep raw" {
+			wantCalls = summaryFoldMaxAttemptsPerWindow
+		}
 		if calls != wantCalls || result.Accepted != (repair == "keep raw") || result.Accepted && result.Pass != 1 {
 			t.Fatalf("calls=%d result=%+v", calls, result)
 		}

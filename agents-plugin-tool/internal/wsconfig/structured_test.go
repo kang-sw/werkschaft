@@ -237,7 +237,7 @@ func TestRepoWriteNeedsRoot(t *testing.T) {
 // layer, so a repo write is refused.
 func TestRepoWriteRefusedForGlobalOnlyKey(t *testing.T) {
 	r, _ := newRepoTestResolver(t, nil)
-	if err := r.Set(ItemWorkflowPreferSubagent, "on", SetOptions{ExplicitScope: ScopeRepo}); err == nil || !strings.Contains(err.Error(), "global-only") {
+	if err := r.Set(ItemWorkflowSkepticalPosture, "on", SetOptions{ExplicitScope: ScopeRepo}); err == nil || !strings.Contains(err.Error(), "global-only") {
 		t.Fatalf("repo write of a global-only key = %v, want global-only refusal", err)
 	}
 }

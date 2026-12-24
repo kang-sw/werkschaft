@@ -75,6 +75,22 @@ func TestDashboardSettingsUICatalog(t *testing.T) {
 				}
 			}
 
+			// workflow.prefer_subagent resolves through every scope, so its row
+			// is editable at session, project, and repo scope, while a truly
+			// global-only key (bootstrap_alarm) stays restricted there.
+			for _, scope := range []wsconfig.Scope{wsconfig.ScopeSession, wsconfig.ScopeProject, wsconfig.ScopeRepo} {
+				scoped := map[string]wsconfigservice.Entry{}
+				for _, entry := range catalog.Entries(scope, wsconfigservice.Layers{}) {
+					scoped[entry.Key] = entry
+				}
+				if entry, ok := scoped[wsconfig.ItemWorkflowPreferSubagent]; !ok || !entry.Editable || entry.DisabledReason != "" {
+					t.Errorf("%s at %s scope = %+v, want editable", wsconfig.ItemWorkflowPreferSubagent, scope, entry)
+				}
+				if entry, ok := scoped[wsconfig.ItemBootstrapAlarm]; !ok || entry.Editable || entry.DisabledReason != "global_only" {
+					t.Errorf("%s at %s scope = %+v, want global_only", wsconfig.ItemBootstrapAlarm, scope, entry)
+				}
+			}
+
 			projection := catalog.Entries(wsconfig.ScopeGlobal, wsconfigservice.Layers{})
 			entries := make(map[string]wsconfigservice.Entry)
 			for _, entry := range projection {

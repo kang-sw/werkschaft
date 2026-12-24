@@ -165,11 +165,11 @@ func TestSummaryFoldRepairRejectsAfterTwoAttempts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, logs, prompts := runFoldRepairDriver(t, tc.prior, tc.raw)
-			checkFoldDriverFallback(t, r, "rejected_summary", 2)
+			checkFoldDriverFallback(t, r, "rejected_summary", summaryFoldMaxAttemptsPerWindow)
 			if !errors.Is(r.Err, errRejectedSummary) || !r.HadRejection {
 				t.Fatalf("missing rejection: %+v err=%v", r, r.Err)
 			}
-			if len(logs) != 2 || len(prompts) != 2 {
+			if len(logs) != summaryFoldMaxAttemptsPerWindow || len(prompts) != summaryFoldMaxAttemptsPerWindow {
 				t.Fatalf("attempts=%d prompts=%d logs=%v", r.Attempts, len(prompts), logs)
 			}
 			for i, log := range logs {
@@ -239,7 +239,11 @@ func TestFoldDiagnosticSanitizesWrappedForeignErrors(t *testing.T) {
 func TestFoldPoolRepairDiagnosticReachesAuditLogAndRetry(t *testing.T) {
 	t.Parallel()
 	bad := `{"current_work":"SECRET_PROSE_TOKEN","current_work":"dup SECRET_DUP"}`
-	pool := scriptedFoldPool(t, foldPoolReply(bad, 0), foldPoolReply(bad, 1))
+	var turns [][]Event
+	for i := range summaryFoldMaxAttemptsPerWindow {
+		turns = append(turns, foldPoolReply(bad, i))
+	}
+	pool := scriptedFoldPool(t, turns...)
 	req := foldDriverRequest(BackendAgy)
 	pool.summaryWindowCache().Observe(summaryWindowKey(req.Acquire), 128_000)
 	var logs []string
@@ -254,12 +258,12 @@ func TestFoldPoolRepairDiagnosticReachesAuditLogAndRetry(t *testing.T) {
 			}
 		},
 	})
-	checkFoldDriverFallback(t, r, "rejected_summary", 2)
-	if !errors.Is(r.Err, errRejectedSummary) || !r.HadRejection || len(logs) != 2 {
+	checkFoldDriverFallback(t, r, "rejected_summary", summaryFoldMaxAttemptsPerWindow)
+	if !errors.Is(r.Err, errRejectedSummary) || !r.HadRejection || len(logs) != summaryFoldMaxAttemptsPerWindow {
 		t.Fatalf("result=%+v logs=%v", r, logs)
 	}
 	audit := pool.CallLog().List("")
-	if len(audit.Calls) != 2 || audit.ErrCount != 2 {
+	if len(audit.Calls) != summaryFoldMaxAttemptsPerWindow || audit.ErrCount != summaryFoldMaxAttemptsPerWindow {
 		t.Fatalf("audit calls=%d errors=%d", len(audit.Calls), audit.ErrCount)
 	}
 	slices.Reverse(audit.Calls)
@@ -283,8 +287,10 @@ func TestFoldPoolRepairDiagnosticReachesAuditLogAndRetry(t *testing.T) {
 	if !ok || !strings.HasPrefix(diag, "reason=duplicate_key field=current_work byte=") {
 		t.Fatalf("audit error=%q", auditErrors[0])
 	}
-	if auditErrors[1] != auditErrors[0] {
-		t.Fatalf("unstable audit errors: %q vs %q", auditErrors[0], auditErrors[1])
+	for _, got := range auditErrors[1:] {
+		if got != auditErrors[0] {
+			t.Fatalf("unstable audit errors: %q vs %q", auditErrors[0], got)
+		}
 	}
 	for i, log := range logs {
 		if !strings.Contains(log, fmt.Sprintf("diagnostic=%q", diag)) {
@@ -292,7 +298,8 @@ func TestFoldPoolRepairDiagnosticReachesAuditLogAndRetry(t *testing.T) {
 		}
 	}
 	base, suffix, found, valid := parseFoldRetrySuffix(prompts[1])
-	if !found || !valid || base != prompts[0] || suffix != foldRepairSuffixForDiagnostic(diag) {
+	// duplicate_key appends the fixed canonical key clause.
+	if !found || !valid || base != prompts[0] || suffix != foldRepairSuffixForDiagnostic(diag)+foldCanonicalKeyClause {
 		t.Fatal("retry prompt does not carry the shared diagnostic on the exact base")
 	}
 	for _, leaked := range append(append([]string{}, auditErrors...), append(logs, suffix)...) {

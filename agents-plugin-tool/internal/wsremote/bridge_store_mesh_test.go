@@ -30,7 +30,7 @@ func meshTestPause(t *testing.T, accountID string, seq uint64, paused bool) acco
 func meshTestStore(t *testing.T) (*BridgeStore, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), BridgeDBName)
-	s, err := OpenBridgeStore(path, BridgeStoreOptions{Now: func() time.Time { return time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC) }})
+	s, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{Now: func() time.Time { return time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestBridgeStoreMeshPersistenceAndCachedReads(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := OpenBridgeStore(path, BridgeStoreOptions{})
+	reopened, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestBridgeStoreMeshPersistenceAndCachedReads(t *testing.T) {
 	if err = reopened.Close(); err != nil {
 		t.Fatal(err)
 	}
-	final, err := OpenBridgeStore(path, BridgeStoreOptions{})
+	final, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestBridgeStoreMeshIgnoresForeignPauseOnLoad(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := OpenBridgeStore(path, BridgeStoreOptions{})
+	reopened, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,12 +230,12 @@ func TestBridgeStoreMeshIgnoresForeignPauseOnLoad(t *testing.T) {
 }
 func TestBridgeStoreMeshOlderReaderTablesUntouched(t *testing.T) {
 	path := filepath.Join(t.TempDir(), BridgeDBName)
-	// The fixture uses the pre-mesh schema and positional writer unchanged.
+	// The fixture is a true v1 store: the pre-mesh schema and positional writer.
 	old, err := sql.Open("sqlite", wssqlite.FileURI(path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = old.Exec(bridgeSchema); err != nil {
+	if _, err = old.Exec(bridgeV1Schema(t)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = old.Exec("INSERT INTO bridge_host VALUES(1,?,?,?,?,?)", "host-legacy", "Legacy", bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32), "2026-12-06T00:00:00Z"); err != nil {
@@ -268,7 +268,7 @@ func TestBridgeStoreMeshOlderReaderTablesUntouched(t *testing.T) {
 	if err = old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	current, err := OpenBridgeStore(path, BridgeStoreOptions{})
+	current, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,9 +290,11 @@ func TestBridgeStoreMeshOlderReaderTablesUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer old.Close()
+	// The upgrade sealed the store at v2, which v1 binaries refuse to open
+	// (their `version > 1` guard); the legacy table shapes stay unchanged.
 	var version int
-	if err = old.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
-		t.Fatal("older schema reader refused")
+	if err = old.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != bridgeSchemaVersion || version <= 1 {
+		t.Fatalf("upgraded version=%d err=%v, want %d so v1 binaries refuse it", version, err, bridgeSchemaVersion)
 	}
 	for name, ddl := range schemas {
 		var got string
@@ -300,7 +302,8 @@ func TestBridgeStoreMeshOlderReaderTablesUntouched(t *testing.T) {
 			t.Fatal("legacy table shape changed")
 		}
 	}
-	// The old six-column serve writer neither reads nor removes mesh rows.
+	// A positional six-column serve write (empty tokens encode absence) neither
+	// reads nor removes mesh rows.
 	if _, err = old.Exec("INSERT OR REPLACE INTO bridge_serve VALUES(1,?,?,?,?,?)", TransportLocalOnly, "", "host-legacy", "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +324,7 @@ func TestBridgeStoreMeshOlderReaderTablesUntouched(t *testing.T) {
 	if err = old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	newAgain, err := OpenBridgeStore(path, BridgeStoreOptions{})
+	newAgain, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
