@@ -460,6 +460,9 @@
     "261223-bug-wraphold-zombie-running-deadlock": {
       "registered_at": "2026-12-22T21:58:59Z"
     },
+    "261224-bug-composer-unfocused-caret-insertion-order": {
+      "registered_at": "2026-12-24T06:51:29Z"
+    },
     "261224-bug-convo-resize-observer-sync-loop-thrash": {
       "registered_at": "2026-12-24T05:50:10Z",
       "lease": {
@@ -501,9 +504,6 @@
           "branch": "impl/develop/opium-stuck-blurb"
         }
       }
-    },
-    "261224-bug-windows-dacl-hardening-dashboard-secrets": {
-      "registered_at": "2026-12-24T06:03:51Z"
     },
     "261224-feat-bundle-caller-and-lead-tier-routing": {
       "registered_at": "2026-12-24T06:34:51Z"
