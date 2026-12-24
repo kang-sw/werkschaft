@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d889b223cdb6aa4d
 sage-review-completeness-reviewed: d889b223cdb6aa4d
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Dashboard Assets Slot 3 (`tracker-writes`, `usage-token-view-d`, `tracker-item-rows`, `tracker-dialogs`)
@@ -112,6 +113,18 @@ All four files belong to zero-separator concatenated script slices (`trackerScri
    - `agents-plugin-tool/internal/wsdashboard/testdata/asset-source.cjs` (`:38` `fragments` map): insert `"tracker-dialogs-unregister.js"` right after `"tracker-dialogs.js"` inside `"tracker-forms.js"` (`["tracker-forms.js", "tracker-dialogs.js", "tracker-dialogs-unregister.js", "tracker-org-dialog.js"]`), and add `"tracker-writes.js": ["tracker-writes.js", "tracker-writes-edit.js"]`.
    - `agents-plugin-tool/internal/wsdashboard/tracker_projection_render.test.js` (`:102`): per `(7070)`, switch `fs.readFileSync(path.join(__dirname, 'assets/tracker-writes.js'), 'utf8')` to `readAssetSource('wsdashboard', 'tracker-writes.js')` so `startEdit..endEdit` resolves seamlessly. Leave `testdata/tracker-scroll.browser.cjs:14` (`insHide` stays in Part 1) untouched.
 
+### Result (3ee91385) - 2026-12-24
+
+- Mechanically split the 4 Wave 2 `pages.go` serial Slot 3 classic-JS assets verbatim into 8 LF-only fragments `<= 30,720 B` each (`cmp` and SHA-256 byte-identical on zero-separator `""` concatenation against base `303fa1575f05dcaba1a92ca0743c0996a51fa03b`):
+  - `tracker-writes.js` (`25,054 B`, `LF=396`, `CR=0`) + `tracker-writes-edit.js` (`26,343 B`, `LF=450`, `CR=0`) = `51,397 B` (SHA-256 `6c5f8f9a477b6b580502d1e6c7d450201e9ba64f01c111ddf7badcc00aa8d66b`)
+  - `usage-token-view-d.js` (`20,663 B`, `LF=403`, `CR=0`) + `usage-token-view-d-render.js` (`25,100 B`, `LF=507`, `CR=0`) = `45,763 B` (SHA-256 `cfb62eb55ec15336264078a6c6ede1f04808c93740cbff50c6e70db20ec470b2`)
+  - `tracker-item-rows.js` (`19,583 B`, `LF=260`, `CR=0`) + `tracker-item-rows-actions.js` (`18,555 B`, `LF=239`, `CR=0`) = `38,138 B` (SHA-256 `359ce59c36b1aeaf13e578aae958cb22ec5175caae2a4fece48188c63a0b4ac2`)
+  - `tracker-dialogs.js` (`18,754 B`, `LF=266`, `CR=0`) + `tracker-dialogs-unregister.js` (`18,145 B`, `LF=317`, `CR=0`) = `36,899 B` (SHA-256 `e4028bb6f5076d18738282682d785b52a266aa508c4e93d955d3ac6e1794e396`)
+- Updated `pages.go` (`trackerScriptFiles`, `usageScriptFiles`), `asset_source_test.go`, `jank_sourcemap_test.go`, `testdata/asset-source.cjs` (added `"tracker-dialogs-unregister.js"` in `"tracker-forms.js"` and registered `"tracker-writes.js"` fragment list), `tracker_projection_render.test.js:102` (migrated to `readAssetSource('wsdashboard', 'tracker-writes.js')` per `(7070)`), and `ai-docs/ref/tracker-mockup/index.html:88` (preserving Slot 2's `"tracker-wiki-card.js"`). Left `testdata/tracker-scroll.browser.cjs:14` untouched because `insHide` remains in Part 1 `tracker-writes.js`.
+- Forbidden paths diff (`.gitattributes`, `allowlist.tsv`, `harness_name_scan_test.go`, `pages_script_map.go`) is empty.
+- Verification: `gofmt` & `go vet ./internal/wsdashboard` PASS; focused `wsdashboard` tests (`3.952s`) PASS; `-short` `TestDashboard|TestTracker|TestUsage|TestFrame|TestAssemble|TestPages|TestScript|TestFrontend` (`6.744s`) PASS; `frontendcontract` (`7.437s`, `ws/exec.locked`) PASS; `wsagent` `TestCommonCodeHasNoHarnessNameBranch` (`8.997s`) PASS; `wstestutil` `TestTestwaitRatchet|TestWindowsTestStaticGuards` (`16.089s`) PASS; 126/126 Node unit tests PASS; Playwright `tracker-scroll.browser.cjs` PASS. Unfiltered `go test -timeout 9m ./internal/wsdashboard` timed out at `TestImageRouteCachesByVersion` (with 2 load-sensitive 100ms live-asset failures `TestReadWithWordNavServesHUDCard` & `TestReadWithWordNavServesHUDExecBadges`); all 3 passed individually in `4.470s` (`1.04s`, `1.04s`, `0.21s`).
+- Review (`full`, clamped from `:large` to `:medium` to match parent worker tier; 4 fresh read-only lenses): `correctness`, `fit`, `test`, and `performance` all returned `clean` with zero `escalation:` signals and recorded clean review receipts over `303fa1575f05dcaba1a92ca0743c0996a51fa03b..3ee9138528cc444058fa77087ac3361e7a45076a`.
+
 ## Verification
 
 1. **Byte-size, LF-only EOL, and verbatim `""`-concatenation parity** against `PRE_SPLIT_SHA=$(git rev-parse HEAD)` captured before editing:
@@ -126,3 +139,8 @@ All four files belong to zero-separator concatenated script slices (`trackerScri
 3. **Node unit tests** covering updated/assembled tracker & usage readers:
    - `(cd agents-plugin-tool/internal/wsdashboard && node --test tracker_projection_render.test.js tracker_registration_frontend.test.js tracker_unhide.test.js tracker_picker.test.js tracker_org_editor.test.js tracker_org_entity.test.js tracker_draft.test.js tracker_org_tree.test.js tracker_thread_runs.test.js usage-axis.test.js usage-trend.test.js testdata/confirmation.test.cjs testdata/tracker-scroll.test.cjs testdata/search-palette.test.cjs)`
    - Note: `testdata/tracker-scroll.browser.cjs:14` is an opt-in Playwright browser test (`insHide` stays in Part 1 `tracker-writes.js`); verify if Playwright is configured or record opt-in browser status explicitly.
+
+
+## Resolution (2026-12-24)
+
+Split 4 Wave 2 Slot 3 dashboard JS assets into 8 LF-only fragments <= 30,720 B with exact cmp/SHA-256 parity; all 4 full review lenses clean.

@@ -423,6 +423,7 @@ var trackerScriptFiles = []string{
 	"tracker-org-actions.js",
 	"tracker-view-helpers.js",
 	"tracker-item-rows.js",
+	"tracker-item-rows-actions.js",
 	"tracker-panel.js",
 	"tracker-panel-views.js",
 	"tracker-panel-lists.js",
@@ -433,6 +434,7 @@ var trackerScriptFiles = []string{
 	"tracker-window.js",
 	"tracker-forms.js",
 	"tracker-dialogs.js",
+	"tracker-dialogs-unregister.js",
 	"tracker-org-dialog.js",
 	"tracker-menu.js",
 	"tracker-menu-assign.js",
@@ -441,6 +443,7 @@ var trackerScriptFiles = []string{
 	"tracker-picker-shell.js",
 	"tracker-picker-render.js",
 	"tracker-writes.js",
+	"tracker-writes-edit.js",
 	"tracker-registration.js",
 	"tracker-render.js",
 	"tracker-search.js",
@@ -466,6 +469,7 @@ var usageScriptFiles = []string{
 	"usage-token-view-a.js",
 	"usage-token-view-c.js",
 	"usage-token-view-d.js",
+	"usage-token-view-d-render.js",
 	"usage-popover.js",
 }
 
