@@ -497,6 +497,9 @@
     "261225-bug-whiteboard-execute-zero-commit-failure-detection": {
       "registered_at": "2026-12-24T17:22:23Z"
     },
+    "261225-bug-whiteboard-executor-playbook-read-split-under-host-cap": {
+      "registered_at": "2026-12-24T18:04:09Z"
+    },
     "261225-chore-pre-router-hint-one-line-copy-cleanup": {
       "registered_at": "2026-12-24T15:34:50Z"
     },
