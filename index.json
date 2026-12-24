@@ -504,9 +504,6 @@
     "261224-refactor-split-config-registry-wsconfig-ringstore-wave2": {
       "registered_at": "2026-12-24T01:03:06Z"
     },
-    "261224-refactor-split-dashboard-assets-wave2-slot2": {
-      "registered_at": "2026-12-24T00:52:32Z"
-    },
     "261224-refactor-split-dashboard-assets-wave2-slot3": {
       "registered_at": "2026-12-24T01:41:43Z",
       "lease": {
@@ -577,10 +574,14 @@
       "registered_at": "2026-12-24T01:33:59Z"
     },
     "261224-refactor-split-frontend-ts-wave2-batch4": {
-      "registered_at": "2026-12-24T01:02:38Z"
-    },
-    "261224-refactor-split-mcp-core-wave2-batch1": {
-      "registered_at": "2026-12-24T00:00:38Z"
+      "registered_at": "2026-12-24T01:02:38Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T02:22:13Z"
+      }
     },
     "261224-refactor-split-wsagent-create-tools-startup-wave2": {
       "registered_at": "2026-12-24T01:02:11Z",
