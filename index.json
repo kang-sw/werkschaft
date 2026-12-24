@@ -498,17 +498,7 @@
       "registered_at": "2026-12-24T03:17:24Z"
     },
     "261224-refactor-split-dashboard-frames-convo-viewb-wave2": {
-      "registered_at": "2026-12-24T03:17:18Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T14:45:39Z",
-        "impl": {
-          "branch": "impl/develop/debit-dweeb-eagle"
-        }
-      }
+      "registered_at": "2026-12-24T03:17:18Z"
     },
     "261224-refactor-split-dashboard-locks-git-hud-wave2": {
       "registered_at": "2026-12-24T03:17:30Z"
