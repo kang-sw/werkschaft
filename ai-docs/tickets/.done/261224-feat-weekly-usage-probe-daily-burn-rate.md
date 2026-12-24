@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6b7355ef4cb9a208
 sage-review-completeness-reviewed: 6b7355ef4cb9a208
+completed: 2026-12-24
 ---
 
 # Weekly Usage Probe Daily Burn Rate (`m.n%/d`)
@@ -101,3 +102,47 @@ Frontend today: `stale`/`unreported` (30m) and `pace` are file-local in `assets/
   - Go unit tests in `internal/wsdashboard/` covering: `>= 6h` rolling window with linear interpolation across irregular/sleep intervals; `1h..6h` denominator compression; `< 1h` 1-hour denominator floor (`>= 2` samples); single-sample omission; unchanged `%` refresh history (`0.0%/d`); weekly `resetsAt` boundary reset and intra-cycle credit-refund drop segment breaking; non-negative clamping; and T0 `omitempty` JSON compatibility.
   - Frontend unit tests (`agents-plugin-tool/internal/wsdashboard/usage.test.js`, run with `node --test usage.test.js` from `internal/wsdashboard/`; it is not listed in `frontend/test-node-suites.mjs`, and `ai-docs/tickets/.done/261116-bug-ws-dashboard-frontend-idle-and-switch-cost.md:54` recorded 6 pre-existing chart failures — unverified at current HEAD): `m.n%/d` formatting, dynamic `(rest-quota / rest-day)` over/under/missing-`resetsAt`/near-zero-`rest-days` coloring, `footerSig()` invalidation, stale omission, 5h/OpenRouter exclusion, and tooltip text.
   - Fast frontend & layout gates: `npm run --prefix frontend verify`, `go test ./internal/frontendcontract/... ./internal/wsdashboard/... ./internal/wsi18n/...`, and targeted browser verification checking wide display, stage-1 burn-rate hide before stage-2 `.bu` collapse, and zero clipping/wrapping: extend `go test -tags browser -run TestIdeShellPhase2BottomBarJS ./internal/wsdashboard/` (`ide_shell_browser_test.go:16`, existing `botFit`/`.bu`/`.usage-toggle` coverage) for the two stages; `testdata/usage-footer.browser.cjs` is a manual look-check script (no Go runner; needs `WS_PLAYWRIGHT_MODULE` plus `<mockup.html> <shots-dir>` args).
+
+### Result (3248876b45) - 2026-12-24
+
+- **Landed** (`c9a1200325..3248876b45`, 5 commits):
+  - `28ad914e78`: response-only `planUsageWindow.dailyBurnPct` (`*float64`, omitempty) and `dailyBurnWindowMs` (omitempty).
+  - `b21b2449d9`: new `plan_usage_burn.go`.
+    - `dailyBurnRate` builds the current continuous segment and breaks on any exact `resetsAt` change or any utilization drop.
+    - With `>= 6h` of history it interpolates linearly at `asOf - 6h`. Otherwise the denominator is `max(1h, Δt)`. Fewer than 2 points means the field is omitted.
+    - The result is clamped to `>= 0` and rounded to 0.1.
+    - `withDailyBurn` runs once at the end of `buildPlanUsagePayloadWithRefresh`, on cloned `seven_day` windows only (7322).
+    - It reads only the already-loaded `s.hist` / `s.agyHist` memo records. It never calls `readHistoryFileLocked`, so there is zero disk I/O and no `os.Stat` on legacy JSON.
+    - It filters with `historySampleFitsActiveSlot`, which is now shared with `projectPlanUsageHistoryForSlots` (7323).
+  - `d1c618e063`: footer `.usage-burn > .usage-burn-v` (`m.n%/d`). It appears only on fresh weekly columns in the standard branch, never on 5h, OpenRouter, stale, or missing values.
+    - Color is `over` when `burn * rest_days > rest_quota`, otherwise `under`. It is neutral when `resetsAt` is missing or `rest_days <= 0`.
+    - `footerSig` now covers burn text, state and window.
+    - The tooltip adds rate, window and sustainable budget through `js.usage.burn_rate` / `js.usage.burn_budget` in all 11 wsi18n tables.
+  - `3c41ecf5cb`: two-stage `botWatch` / `botFit`.
+    - Stage 1 adds `.bu-base`, which sets `max-width:0` plus `overflow:clip` plus `visibility:hidden` on `.usage-burn`. The inner `.usage-burn-v` stays measurable by ResizeObserver, so the stages do not oscillate.
+    - Stage 2 is `.bu` + `.bu-base`.
+  - `3248876b45`: popover 7D number cell `.up-nc-b`, which reuses the footer tooltip text via `burnTitle`.
+- **Verification** at the `3248876b45` inputs:
+  - `go build ./...`: ok.
+  - `go test ./internal/wsdashboard/ -count=1 -timeout 25m`: ok (1213s). The default 10m timeout is too short for this package under load.
+  - `go test ./internal/wsi18n/... ./internal/frontendcontract/...`: ok.
+  - `go test ./internal/wstestutil/ -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`: ok.
+  - Focused wsdashboard `-run 'Asset|Usage|PlanUsage|DailyBurn|Burn|Page|Embed|Frontend|Source|I18n|Locale'`, rerun after the popover commit: ok.
+  - `npm run --prefix frontend verify`: exit 0 (5314/5317 + 2503/2506 + 57/57 pass, 0 fail).
+  - `node --test usage.test.js`: 34/35. The one failure is the pre-existing `usage styles use explicit state selectors`, caused by `:has(` in the untouched `usage-werk.css:162` / `usage-token-views.css:372`. It also failed on the pre-change tree (24/25).
+  - `go test -tags browser -run TestIdeShellPhase2BottomBarJS` with durable Playwright env: PASS. The `botWatch` and `botWatchBurn` subtests both ran.
+  - `go vet ./internal/wsdashboard/`: one pre-existing finding in the untouched `voice_routes_test.go:884` (go1.24 API, go.mod 1.23).
+  - Soft-limit: every touched source file is under 40 KiB.
+  - `git diff --check`: clean.
+- **Review:** full 4-lens at large tier (correctness, fit, test, performance), all clean with read-only receipts on `c9a1200325..3248876b45`. Six optional minors remain as follow-ups:
+  - Make `TestDailyBurnRateCollapsesEqualAsOf` non-vacuous.
+  - Add a `codex_openai` -> `codex` store test.
+  - `usage.test.js` is still absent from `test-node-suites.mjs`.
+  - Consolidate the budget format in `burnTitle`.
+  - Group the CSS selectors.
+  - Add a cross-reference comment for `dailyBurnSeries.add`.
+- **Decisions:**
+  - `dailyBurnWindowMs` is the denominator span actually used.
+  - The stage-1 class is named `bu-base` because `.bub` is already the chat-bubble class.
+  - The header `.tcen` hides burn.
+  - A legacy JSON store with an unloaded memo reports no rate. This is the price of the zero-I/O rule.
