@@ -365,7 +365,12 @@
     allowed: dockingAllowed,
     writable: function () { return globalWritable; },
     active: visibleGlobalId,
-    epoch: function () { return mountEpoch; }
+    epoch: function () { return mountEpoch; },
+    menuChanged: function (id, moved) {
+      if (moved && lmenuEl && lmenuEl.getAttribute("data-global") === id) closeCardMenu(false);
+      var m = globalMounts[id];
+      if (m && m.card.menuBtn) m.card.menuBtn.hidden = !canOpenCardMenu({ kind: "global", panel: m.panel });
+    }
   });
 
   // --- global panel DOM shell & lifecycle ------------------------------------
@@ -1013,7 +1018,13 @@
   // --- .lmenu context menu (Session Promote / Global Demote & Remove) --------
   function cardMenuItems(target) {
     var items = [];
-    if (!target || !globalWritable) return items;
+    if (!target) return items;
+    // A docked view's own actions do not write the catalog, so they stay
+    // reachable when the gallery has nothing to offer.
+    if (target.kind === "global" && target.panel && globalDocking && globalDocking.menuItems) {
+      items = globalDocking.menuItems(target.panel.id).map(function (it) { return Object.assign({}, it, { ext: true }); });
+    }
+    if (!globalWritable) return items;
     if (target.kind === "session" && target.card && isGlobalEligible(target.card)) {
       items.push({ act: "promote", label: wsT("js.gal.global.promote"), run: function () { promoteCardToGlobal(target.card); } });
     } else if (target.kind === "global" && target.panel && !managedRemovalBlocked(target.panel)) {

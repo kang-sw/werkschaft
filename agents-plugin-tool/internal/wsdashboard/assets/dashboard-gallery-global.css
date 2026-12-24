@@ -245,3 +245,42 @@
 .gal-card-menu button.danger:focus-visible {
   background: color-mix(in srgb, var(--wb-fail) 12%, var(--wb-card));
 }
+.gal-card-menu [role="menuitemradio"]::before {
+  content: "✓";
+  display: inline-block;
+  width: 1.4em;
+  visibility: hidden;
+}
+.gal-card-menu [role="menuitemradio"][aria-checked="true"]::before {
+  visibility: visible;
+}
+/* Hold-to-confirm (window.WsHoldConfirm): the bar fills behind the label. */
+.gal-card-menu button.d-hold-btn {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.gal-card-menu button.d-hold-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: color-mix(in srgb, var(--wb-fail) 22%, transparent);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  pointer-events: none;
+}
+.gal-card-menu button.d-hold-active::before {
+  animation: d-hold-bar var(--d-hold-dur, 1500ms) linear forwards;
+}
+.gal-card-menu button.d-hold-ready::before {
+  animation: none;
+  transform: scaleX(1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .gal-card-menu button.d-hold-active::before {
+    animation: none;
+    transform: scaleX(1);
+    opacity: .45;
+  }
+}

@@ -1,14 +1,16 @@
-import { ChatAPI, button, el, eventNames, icon, releaseUserDirectory, report, tr } from './api.ts';
-import type { Drawer, LiveEvent, Plugin } from './api.ts';
+import { ChatAPI, button, el, eventNames, icon, releaseUserDirectory, tr } from './api.ts';
+import type { Conversation, Drawer, LiveEvent, Plugin } from './api.ts';
 import { drawerAccent } from './capabilities.ts';
 import { KeyedList } from './state.ts';
 import { AddPopover } from './popover-add.ts';
 import type { HostBridge } from './popover-add.ts';
-import { statusLabel, TargetController } from './controller.ts';
-import type { ControllerHub } from './controller.ts';
+import { errorText, serviceOnline, statusLabel, syncIssueName, TargetController } from './controller.ts';
+import type { ControllerHub, SyncSource } from './controller.ts';
 import { availability, dockSpec, DockTargets, findDocking } from './docking.ts';
 import type { AdapterHub, DrawerHost } from './docking.ts';
 import { registerDraftGuard } from './leave-guard.ts';
+import { ChatNotifier, NoticePrefs } from './notifications.ts';
+import type { NoticeHost, NoticeTarget } from './notifications.ts';
 import type { DockHost, DockSpec } from '../lib/global-docking-contract.ts';
 
 export type ExtWindow = Window & { WsExtChatHost?: HostBridge; WsExtChat?: { close(): void }; wsTopVisible?: () => boolean };
@@ -71,20 +73,30 @@ class FloatingSheet {
   dispose(): void { this.close(); this.sheet.remove(); }
 }
 
+const paused = (): boolean => !!document.documentElement?.hasAttribute('data-animation-paused');
+// Focus in the shell around this frame still counts as looking at the page.
+function windowFocused(): boolean {
+  if (document.hidden || paused()) return false; if (document.hasFocus()) return true;
+  try { return !!window.top && window.top !== window && window.top.document.hasFocus(); } catch { return false; }
+}
+
 // One hub per document: drawer discovery, the event stream, the top handles
 // and the floating sheet. Placement and saved cards belong to the gallery.
-export class ExtDockHub implements ControllerHub, AdapterHub {
+export class ExtDockHub implements ControllerHub, AdapterHub, NoticeHost {
   readonly api: ChatAPI; readonly handles: HTMLElement; readonly keyed = new KeyedList<Drawer>(el('span', 'ec-handles'));
   readonly floatingSheet: FloatingSheet; readonly add: AddPopover; readonly docking: DockTargets | null;
   readonly controllers = new Map<string, TargetController>(); readonly drawers = new Map<string, Drawer>();
   // Drawers gone from the server that still hold drafts. Their handles stay.
   readonly lost = new Map<string, Drawer>();
+  // What each drawer last failed to read. It outlives the controller and ends with the drawer.
+  readonly issues = new Map<string, Map<SyncSource, string>>();
   available: Plugin[] = []; source: EventSource | null = null; pageVisible = true; disposed = false;
   floating: TargetController | null = null;
   // The drawer last asked to float. Closing withdraws a request still in flight.
   wanted = '';
   readonly locals = new Map<TargetController, DrawerHost>();
   listing: Promise<void> = Promise.resolve(); listGeneration = 0; needsList = false; queued = false; flushing = false;
+  readonly notices = new NoticePrefs(); readonly notifier: ChatNotifier;
   readonly releaseGuard: () => void; readonly events = new AbortController();
 
   constructor(handles: HTMLElement, api = new ChatAPI()) {
@@ -95,6 +107,8 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
     this.add = new AddPopover(api, () => this.available, d => { void this.reload().then(() => this.openOrFocus(d.drawer_id)); }, () => win.WsExtChatHost);
     this.ensureAdd();
     const cards = findDocking(window); this.docking = cards && new DockTargets(cards, this);
+    this.notifier = new ChatNotifier(api, this, this.notices);
+    this.notices.subscribe(() => { for (const controller of this.controllers.values()) controller.noticesChanged(); });
     this.listen(signal); win.WsExtChat = { close: () => this.close() };
     void this.reload(); this.connect();
   }
@@ -116,15 +130,16 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
     for (const name of ['tk:drawer-open', 'ws:drawer-open']) document.addEventListener(name, e => { if ((e as CustomEvent).detail?.extChat !== true) this.closeFloating(); }, { signal });
     const visibility = (): void => this.syncPage();
     document.addEventListener('visibilitychange', visibility, { signal }); document.addEventListener('ws-page-visibility', visibility, { signal });
+    window.addEventListener('storage', e => { this.notices.changedElsewhere(e.key); }, { signal });
     window.addEventListener('pagehide', e => { if (e.persisted) this.disconnect(); else this.dispose(); }, { signal });
     window.addEventListener('pageshow', e => { if (e.persisted && !this.source) this.connect(); }, { signal });
   }
   dispose(): void {
     if (this.disposed) return;
-    this.disposed = true; this.wanted = ''; this.disconnect(); this.events.abort(); this.listGeneration++;
+    this.disposed = true; this.wanted = ''; this.disconnect(); this.events.abort(); this.listGeneration++; this.notifier.dispose();
     this.docking?.dispose();
     for (const controller of this.controllers.values()) controller.dispose();
-    this.controllers.clear(); this.lost.clear(); this.locals.clear(); this.floating = null;
+    this.controllers.clear(); this.lost.clear(); this.issues.clear(); this.locals.clear(); this.floating = null;
     this.floatingSheet.dispose(); this.add.host.remove(); this.keyed.host.remove(); delete win.WsExtChat; this.releaseGuard();
   }
   // Covers floating, docked, hidden and unhosted targets alike.
@@ -132,7 +147,7 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
 
   // --- visibility and events -----------------------------------------------------
   readPageVisible(): boolean {
-    if (document.documentElement?.hasAttribute('data-animation-paused')) return false;
+    if (paused()) return false;
     return !document.hidden || !!win.wsTopVisible?.();
   }
   syncPage(): void {
@@ -147,6 +162,8 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
     for (const kind of eventNames) source.addEventListener(kind, e => {
       let event: LiveEvent; try { event = JSON.parse((e as MessageEvent).data) as LiveEvent; } catch { return; }
       if (!event || typeof event.plugin_id !== 'string' || !event.payload || typeof event.payload !== 'object') return;
+      // A hidden page has to notify too, so this does not wait for the flush.
+      if (kind === 'message.upsert') this.notifier.handle(event);
       if (kind === 'ephemeral') { for (const controller of this.controllers.values()) controller.onEphemeral(event); return; }
       // Drafts save while the user types and never change the drawer list.
       if (kind.startsWith('mail.draft.')) { for (const controller of this.controllers.values()) controller.onDraft(kind, event); return; }
@@ -169,6 +186,24 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
     }
   }
 
+  // --- notifications ---------------------------------------------------------------
+  noticeDrawer(t: NoticeTarget): Drawer | undefined {
+    const rows = [...this.drawers.values()].filter(d => d.domain === 'chat' && d.plugin_id === t.plugin && (!d.workspace_ext_id || d.workspace_ext_id === t.workspace));
+    const open = (d: Drawer): boolean => !!this.controllers.get(d.drawer_id)?.host;
+    return rows.find(d => open(d) && d.workspace_ext_id) || rows.find(open) || rows.find(d => d.workspace_ext_id) || rows[0];
+  }
+  serves(target: NoticeTarget): boolean { return !!this.noticeDrawer(target); }
+  viewing(target: NoticeTarget): boolean { return windowFocused() && [...this.controllers.values()].some(c => c.showing(target)); }
+  room(t: NoticeTarget): Conversation | undefined {
+    for (const c of this.controllers.values()) if (c.drawer.plugin_id === t.plugin && c.workspace === t.workspace) { const room = c.rooms.find(r => r.conversation_ext_id === t.room); if (room) return room; }
+    return undefined;
+  }
+  foremost(): boolean { return !paused(); }
+  open(target: NoticeTarget): void {
+    const drawer = this.noticeDrawer(target); if (!drawer || this.disposed) return;
+    this.openOrFocus(drawer.drawer_id); this.controllers.get(drawer.drawer_id)?.openRoom(target);
+  }
+
   // --- discovery -------------------------------------------------------------------
   plugins(): readonly Plugin[] { return this.available; }
   missing(id: string): boolean { return !this.drawers.has(id); }
@@ -181,16 +216,32 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
     try {
       const result = await this.api.call<{ drawers: Drawer[]; available_plugins: Plugin[] }>('/drawers');
       if (this.disposed || generation !== this.listGeneration) return;
+      for (const [id, known] of this.issues) if (known.delete('drawers') && !known.size) this.issues.delete(id);
       this.available = result.available_plugins || []; this.applyDrawers(result.drawers || []);
-    } catch (e) { if (!this.disposed && generation === this.listGeneration && this.floating) report(e, this.floating.error); }
+    } catch (e) {
+      if (this.disposed || generation !== this.listGeneration) return;
+      for (const controller of [...this.controllers.values()]) if (controller.host) this.setSyncIssue(controller.id, 'drawers', errorText(e));
+    }
+  }
+  syncIssue(id: string, source?: SyncSource): string {
+    const known = this.issues.get(id); return (source ? known?.get(source) : known && [...new Set(known.values())].join('\n')) || '';
+  }
+  setSyncIssue(id: string, source: SyncSource, text: string): void {
+    const known = this.issues.get(id) ?? new Map<SyncSource, string>();
+    if (this.disposed || (known.get(source) ?? '') === text || this.missing(id) && !this.lost.has(id)) return;
+    if (text) known.set(source, text); else known.delete(source);
+    if (known.size) this.issues.set(id, known); else this.issues.delete(id);
+    this.controllers.get(id)?.syncDrawer(); this.renderHandles();
   }
   applyDrawers(rows: readonly Drawer[]): void {
     this.drawers.clear(); for (const drawer of rows) { this.drawers.set(drawer.drawer_id, drawer); this.lost.delete(drawer.drawer_id); }
+    // Releasing one below trims, which must already know every drawer that is lost.
+    for (const controller of this.controllers.values()) if (!this.drawers.has(controller.id)) this.lost.set(controller.id, controller.drawer);
     for (const controller of [...this.controllers.values()]) {
       const drawer = this.drawers.get(controller.id);
       if (drawer) { controller.update(drawer); continue; }
       if (this.floating === controller) this.closeFloating();
-      this.docking?.release(controller.id); this.lost.set(controller.id, controller.drawer);
+      this.docking?.release(controller.id);
     }
     for (const drawer of rows) this.syncTarget(drawer);
     for (const id of [...(this.docking?.targets.keys() ?? [])]) if (!this.drawers.has(id)) this.docking!.release(id);
@@ -215,6 +266,7 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
     this.controllers.get(id)?.syncDrawer();
   }
   canDock(id: string): boolean { return !!this.docking?.has(id); }
+  get cardMenu(): boolean { return !!this.docking?.cards.refreshGlobalMenu; }
   ensure(id: string): TargetController | null {
     const drawer = this.drawers.get(id) || this.lost.get(id); if (!drawer || this.disposed) return null;
     let controller = this.controllers.get(id);
@@ -228,6 +280,7 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
     const gone = idle.filter(c => !this.drawers.has(c.id)), kept = idle.filter(c => this.drawers.has(c.id));
     for (const controller of [...gone, ...kept.slice(0, Math.max(0, kept.length - dormantCap))]) { controller.dispose(); this.controllers.delete(controller.id); }
     for (const id of [...this.lost.keys()]) if (!this.controllers.has(id)) this.lost.delete(id);
+    for (const id of [...this.issues.keys()]) if (this.missing(id) && !this.lost.has(id)) this.issues.delete(id);
   }
   releaseDirectory(plugin: string, workspace: string, except: TargetController): void {
     for (const c of this.controllers.values()) if (c !== except && c.host && c.drawer.plugin_id === plugin && c.workspace === workspace) return;
@@ -307,7 +360,7 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
       if (this.floating === controller) this.closeFloating();
       else if (controller.host?.mode === 'global') await this.docking?.cards.removeGlobalPanel(dockSpec(drawer));
       this.releaseDirectory(drawer.plugin_id, controller.workspace, controller); await this.reload();
-    } catch (e) { report(e, controller.error); }
+    } catch (e) { controller.setProblem(errorText(e)); }
   }
 
   // --- top handles --------------------------------------------------------------------
@@ -325,9 +378,10 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
       b.title = d.label || plugin(d);
       b.append(icon(d.domain === 'mail' ? 'mail' : 'messages-square'), el('span', 'hl', b.title));
       const off = ['stopped', 'error', 'rate_limited'].includes(d.plugin_status) || d.auth_state === 'reauth_required';
-      const dot = el('span', 'ec-dot' + (off ? ' off' : '')); dot.title = statusLabel(d.plugin_status, d.auth_state); b.append(dot);
+      const issue = !off && serviceOnline(d.plugin_status, d.auth_state) ? this.syncIssue(d.drawer_id) : '';
+      const dot = el('span', 'ec-dot' + (off ? ' off' : issue ? ' warn' : '')); dot.title = issue ? syncIssueName() + ': ' + issue : statusLabel(d.plugin_status, d.auth_state); b.append(dot);
       if (d.unread_count || d.unread_mention_count) b.append(el('span', 'tk-badge', d.unread_mention_count ? '@' + d.unread_mention_count : String(d.unread_count)));
       b.append(icon(open(d) ? 'chevron-up' : 'chevron-down')); return b;
-    }, d => JSON.stringify([d, open(d), plugin(d)]));
+    }, d => JSON.stringify([d, open(d), plugin(d), this.syncIssue(d.drawer_id)]));
   }
 }

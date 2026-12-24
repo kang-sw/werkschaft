@@ -151,7 +151,7 @@ function restoredRow(view: ChatView, snap: AttemptSnapshot, payload: SendPayload
     plugin_id: view.options.plugin, workspace_ext_id: view.options.workspace,
     conversation_ext_id: payload.conversation_ext_id, client_msg_id: payload.client_msg_id,
     ext_msg_id: 'pending:' + payload.client_msg_id, delivery_state: 'failed', delivery_error: snap.error,
-    ts_ms: now, sort_key: String(now).padStart(20, '0'), sender_ext_id: '',
+    ts_ms: now, sort_key: String(now).padStart(20, '0'), sender_ext_id: '', sender_is_self: true,
     text_md: payload.text_md, plain_fallback: payload.text_md, ext_tags_json: '',
     thread_root_id: payload.thread_root_id || '', thread_broadcast: !!payload.thread_broadcast,
     reply_to_ext_msg_id: payload.reply_to_ext_msg_id || '', deleted_at_ms: 0, mail_meta: payload.mail_meta,

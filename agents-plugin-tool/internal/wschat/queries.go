@@ -177,7 +177,7 @@ func (s *Store) Messages(ctx context.Context, q MessageQuery) (MessagePage, erro
 	args = append(args, limit+1)
 	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		result = MessagePage{Messages: []Message{}}
-		messages, err := readRows[Message](ctx, tx, "SELECT r.*,COALESCE(u.display_name,'') AS sender_display_name,COALESCE(u.avatar_blob_id,'') AS sender_avatar_blob_id,COALESCE(u.is_self,0) AS sender_is_self FROM chat_messages r LEFT JOIN chat_users u ON u.plugin_id=r.plugin_id AND u.workspace_ext_id=r.workspace_ext_id AND u.ext_user_id=r.sender_ext_id AND u.tombstone=0 WHERE "+where+" ORDER BY r.sort_key"+order+",r.ext_msg_id"+order+" LIMIT ?", args...)
+		messages, err := readRows[Message](ctx, tx, "SELECT r.*,COALESCE(u.display_name,'') AS sender_display_name,COALESCE(u.avatar_blob_id,'') AS sender_avatar_blob_id,COALESCE(u.avatar_ext_ref,'') AS sender_avatar_ext_ref,COALESCE(u.is_self,0) AS sender_is_self FROM chat_messages r LEFT JOIN chat_users u ON u.plugin_id=r.plugin_id AND u.workspace_ext_id=r.workspace_ext_id AND u.ext_user_id=r.sender_ext_id AND u.tombstone=0 WHERE "+where+" ORDER BY r.sort_key"+order+",r.ext_msg_id"+order+" LIMIT ?", args...)
 		if err != nil {
 			return err
 		}

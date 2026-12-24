@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 97a72685881a1023
 sage-review-completeness-reviewed: 97a72685881a1023
+completed: 2026-12-24
 ---
 
 # Split Wave 2 Oversized `internal/wsagent` Go Files (`runner_create.go`, `agent_tools.go`, `runner_startup.go`) `<= 30 KiB`
@@ -85,3 +86,29 @@ Under Owner decisions `(6927)=a` and `(6928)=a` (umbrella `261127-refactor-split
    - `git diff -- internal/wsagent/harness_name_scan_test.go ../.gitattributes internal/wsagent/testdata/.gitattributes internal/frontendcontract/testdata/allowlist.tsv` is empty.
    - `go test -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent` passes.
    - `go test ./internal/wsagent/...` passes.
+
+### Result (2ed02ad8a0) - 2026-12-24
+
+- Split the 3 oversized `agents-plugin-tool/internal/wsagent/` Go files mechanically into 6 same-package LF-only files (`<= 30,720 B`, zero CR bytes) in commit `2ed02ad8a0ea5cb1cb92e9fd86681959896f1132` (base `e7a9f637991b48d01af65b47a23c0441d2761c30`, branch `impl/develop/ditzy-pope-dove`), `T0 transparent` with zero behavior, signature, init-order, or allowlist changes:
+  - `runner_create.go`: `21,696 B` (`541` lines; 3 unused imports trimmed: `sync`, `time`, `wsmailbox`) / `runner_create_flow.go`: `22,741 B` (`604` lines; extracted base `L279–862`, 583 body lines verbatim). Both allowlisted `BackendPi` sites retained in `runner_create.go` (`L47`, `L358`).
+  - `agent_tools.go`: `20,928 B` (`518` lines; 1 unused import trimmed: `errors`) / `agent_tools_tiers.go`: `21,723 B` (`555` lines; extracted base `L322–866`, 544 body lines verbatim). Allowlisted `BackendPi` (`L269`, `L390`) and `BackendWerk` (`L347`) sites retained in `agent_tools.go`.
+  - `runner_startup.go`: `24,904 B` (`724` lines; 2 unused imports trimmed: `os`, `path/filepath`) / `runner_startup_run.go`: `13,412 B` (`406` lines; extracted base `L155–546`, 391 body lines verbatim). Allowlisted `BackendPi` site retained in `runner_startup.go` (`L680`).
+- Protected files untouched (`git diff` empty): `harness_name_scan_test.go`, `.gitattributes`, `internal/wsagent/testdata/.gitattributes`, `internal/frontendcontract/testdata/allowlist.tsv`.
+- Verification on `2ed02ad8a0ea5cb1cb92e9fd86681959896f1132`:
+  - `gofmt -l` on all 6 files: clean.
+  - Sizes (`wc -c`): all 6 files `<= 30,720 B` (`13,412 B`–`24,904 B`, total `125,404 B`), zero CR bytes.
+  - Verbatim body-line fidelity vs `e7a9f637991b48d01af65b47a23c0441d2761c30`: 3/3 pairs exact.
+  - `go vet ./internal/wsagent/...`: clean.
+  - `GOOS=windows go vet ./internal/wsagent/...`: clean.
+  - `go test -count=1 -run '^TestCommonCodeHasNoHarnessNameBranch$' ./internal/wsagent`: PASS (`3.574s`).
+  - `go test -count=1 -timeout 20m ./internal/wsagent/...` (`env -u WS_MCP_NAMESPACE`, non-exclusive `ws/exec.locked`, `exec_brittle-denial-leggings`): completed in `641.826s` with only known pre-existing flaky `TestClaudeWorkerSteerSources/echo=true` failing (tracked as `minor/review sadly-footpad-tropical` at `041eb135217f65a7a771afccc4395c3ad092a50a`; passed in isolation in `0.68s` via `exec_aged-skedaddle-ebay`). Earlier default-10m run (`exec_unstirred-careless-cardinal`) hit Go's 10m timeout at `TestUnansweredWerkReplayReceipt` with the same flake.
+- Independent 4-lens full review (`e7a9f637991b48d01af65b47a23c0441d2761c30..2ed02ad8a0ea5cb1cb92e9fd86681959896f1132`, clamped from `:large` to `:medium` to match worker tier; zero `escalation:` signals; 4 independent same-daemon `read-only` review receipts recorded):
+  - `code-review-correctness:medium` (`frequentdispatchspellingconcept`, `2026-12-24T02:43:16Z`): clean (`1edefc75-01-findings.md`).
+  - `code-review-fit:medium` (`frayssilencedstickgalvanize`, `2026-12-24T02:44:05Z`): clean with 1 minor off-diff note (`54d1f0a3-01-findings.md`: `agents-plugin-tool/internal/mcp/dashboard_tier_routing.go:254` comment still cites `wsagent/agent_tools.go` for `admitWorker`, now in `agent_tools_tiers.go`).
+  - `code-review-test:medium` (`crushableravagesaidgambling`, `2026-12-24T02:44:03Z`): clean (`e91bec5e-01-findings.md`).
+  - `code-review-performance:medium` (`wiseunawareovertimereclining`, `2026-12-24T02:43:45Z`): clean (`3def0e08-01-findings.md`).
+
+
+## Resolution (2026-12-24)
+
+Mechanically split runner_create.go, agent_tools.go, and runner_startup.go into 6 LF-only <= 30,720 B same-package Go files (2ed02ad8a0ea5cb1cb92e9fd86681959896f1132) with 4/4 clean read-only review receipts.

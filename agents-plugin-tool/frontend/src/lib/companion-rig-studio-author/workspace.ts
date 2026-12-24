@@ -1,4 +1,3 @@
-import type {} from "../../ws-overlay-broker.ts";
 import { mountStudioLayout } from "./layout.ts";
 import { mountStudioWave2 } from "./wave2.ts";
 import type { StudioAsset } from "./asset.ts";
@@ -8,7 +7,6 @@ import { mountLimbPanel } from "./limb-panel.ts";
 import { renderAuthoringTimeline } from "./authoring-timeline.ts";
 import { mountStudioInspectorPanel } from "./inspector-panel.ts";
 import { mountStudioToolbar } from "./toolbar.ts";
-import { createStudioHostActions } from "./host-actions.ts";
 import { mountStudioAgentView, mountStudioChatPane } from "./agent-view.ts";
 import { recompileStudioAsset } from "./asset.ts";
 import { createStudioEchoGuard } from "./sync.ts";
@@ -26,29 +24,24 @@ import { mountStudioContextChip } from "./studio-context-chip.ts";
 import { createWorkspaceCaptureEvaluator } from "./workspace-capture.ts";
 import { mountStudioCapture } from "./capture-controller.ts";
 import type { StudioTweak } from "./context.ts";
-import { applyStudioPreview } from "./preview.ts";
 import { mountViewportShortcuts } from "./viewport-shortcuts.ts";
 import { mountTimelineRange } from "./timeline-range-controller.ts";
-import { openStudioEvents } from "./studio-events.ts";
 import { createStudioLoopMemory } from "./loop-memory.ts";
-import { renderStudioInspector, studioButton, studioNode, studioText } from "./inspector.ts";
-import type { DrawerMode, StudioBridge, StudioItem, StudioClipAPI, StudioSelectOptions, StudioWorkspace } from "./bridge.ts";
+import { renderStudioInspector, studioText } from "./inspector.ts";
+import type { DrawerMode, StudioBridge, StudioItem, StudioClipAPI, StudioWorkspace } from "./bridge.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import { browserSimDeps, mountStudioSimulator } from "./sm-panel.ts";
-import { SIM_PRESETS } from "./sm-presets.ts";
 import { createStageFrameScheduler, createStudioMixerDriver } from "./sm-stage-driver.ts";
 import { studioClipMarks } from "./sm-clip-mark-controls.ts";
 import { createStudioSpawnPreview } from "./sm-spawn-preview.ts";
 import { createIntentPlayer } from "./sm-stage-player.ts";
-import { createSentinelSeeder } from "./sentinel-seeding.ts";
 import { mountStudioDeck } from "./deck.ts";
 import { mountCalibrationStrip } from "./calibration-strip.ts";
 import { mountPackModals } from "./pack-modals.ts";
 import { mountStudioDrawer } from "./drawer.ts";
-import { convertV1Clip, createNewV2Clip, jsonRequest, reconcilePackManifest, reloadStudioParents, resolveInitialTab } from "./pack-sync.ts";
+import { createWorkspacePack } from "./workspace-pack.ts";
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
-const etag = (value: string) => value.replace(/^"|"$/g, "");
 
 export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): StudioWorkspace {
   const { state, history } = S;
@@ -95,14 +88,12 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const simulator = mountStudioSimulator({ ...browserSimDeps(), ...spawnPreview, player, mixer: mixerDriver,
     layeredCapture: () => void cref.current?.layered(), layeredBusy: () => !!cref.current?.busy() }, studioClipMarks(S, api));
 
-  let events: EventSource | undefined, packGeneration = 0, saveTimer = 0, contextTimer = 0;
+  let saveTimer = 0, contextTimer = 0;
   const selectionController = createSelectionController();
   let dragDraft: ClipV2Document | null = null;
   let displayedGroup = "", gesture = false, drag: GizmoDrag | undefined, lastEdit: GizmoEdit | undefined;
   let gestureItem: StudioItem | undefined, gestureBase: ClipV2Document | undefined, dragItem: StudioItem | undefined;
   let gestureStep: readonly unknown[] | undefined, gestureAtS = 0;
-  let eventWork: Promise<void> = Promise.resolve();
-  let initialTabApplied = false;
   const cuePreview = createCuePreviewState();
   const gestureWaiters: (() => void)[] = [];
 
@@ -122,10 +113,10 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const showError = (error: unknown) => S.showBanner(message(error), {
     error: true, reload: !!(error && typeof error === "object" && "reload" in error && error.reload),
   });
-  let studioReplyId = "", sessionGeneration = 0;
+  let packOps!: ReturnType<typeof createWorkspacePack>;
   const { agentControls, frame, interruptHold, stopButton, closeButton } = mountStudioAgentView({
     editable, canHydrate: () => state.boot.agents !== false,
-    closed: () => { studioReplyId = ""; }, showError,
+    closed: () => { packOps?.clearReplyId(); }, showError,
   });
   const assertIdle = () => { if (gesture) throw new Error("Finish the active Studio edit before sending"); };
   const flushQueue = createStudioSaveQueue(scope => { assertIdle(); return S.saveDirtyBatch(scope); }, scope =>
@@ -135,8 +126,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const calibrationStrip = mountCalibrationStrip(S);
   const deck = mountStudioDeck(S, {
     selectClip: key => S.selectClip(key, { focusTimeline: true }),
-    convertV1: key => convertV1(key),
-    createNewV2: key => createNewV2(key),
+    convertV1: key => packOps.convertV1(key),
+    createNewV2: key => packOps.createNewV2(key),
     openVrmModal: file => modals.openVrmModal(file),
     onError: showError,
   });
@@ -147,7 +138,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     setDrawerMode: mode => setDrawerMode(mode),
     updateMetadata: (desc, expose) => updateItemMetadata(desc, expose),
     applySource: raw => source(raw),
-    convertV1: key => convertV1(key),
+    convertV1: key => packOps.convertV1(key),
     toggleRows() {
       S.ui.inspBody.classList.toggle("rsa-rows");
       displayedGroup = "";
@@ -196,7 +187,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     clearTimeout(saveTimer);
     assertIdle();
     history.flushPendingTx();
-    try { await eventWork; assertIdle(); await flushQueue(scope); assertIdle(); } catch (error) { showError(error); throw error; }
+    try { await packOps.awaitEventWork(); assertIdle(); await flushQueue(scope); assertIdle(); } catch (error) { showError(error); throw error; }
   }
   function release() {
     clearTimeout(saveTimer);
@@ -231,10 +222,10 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   mountViewportShortcuts(S, selectionController, { seek, previous: authoring.actions.previous, next: authoring.actions.next, pose });
   const live = (item: StudioItem) => authoring.getDocument() ?? item.clip;
   const reporter = createWorkspaceContext(S, authoring, { selectedStep: () => selectionController.get().stepIndex, tweaks, errors,
-    bound: () => !!state.packInfo && editable() && boundPack === state.packInfo.id });
+    bound: () => !!state.packInfo && editable() && packOps.boundPack() === state.packInfo.id });
   const chip = mountStudioContextChip(() => reporter.snapshot());
-  const captures = mountStudioCapture(S, { replyId: () => studioReplyId,
-    prepare: async () => { assertIdle(); await eventWork; await context(); },
+  const captures = mountStudioCapture(S, { replyId: () => packOps.replyId(),
+    prepare: async () => { assertIdle(); await packOps.awaitEventWork(); await context(); },
     evaluator: () => createWorkspaceCaptureEvaluator(S, { refresh, pose }), captured: chip.captured, error: showError,
     layered: { session: simulator.session, mixerDriver } });
   cref.current = captures;
@@ -277,7 +268,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     const item = current(); if (!item?.v2Asset || item.readOnly) return;
     const checked = item.v2Asset.engine.validateClipV2(raw, item.clip!.key);
     authoring.guard(checked.document);
-    const asset = item.v2Asset, gen = packGeneration;
+    const asset = item.v2Asset, gen = packOps.generation();
     const closure = await asset.engine.loadClipClosure(item.key, async (kind, key) => {
       if (key === item.key && kind === "v2") return raw;
       const url = kind === "std" ? "/api/companion/clips-v2/std/" + key.slice(4).split("/").map(encodeURIComponent).join("/") + ".clip2.json"
@@ -287,7 +278,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       if (!response.ok) throw new Error("Dependency load failed (" + response.status + ")");
       return response.text();
     });
-    if (gen !== packGeneration || current() !== item) throw new Error("Selection changed while validating source");
+    if (gen !== packOps.generation() || current() !== item) throw new Error("Selection changed while validating source");
     const program = asset.engine.compileClosure(closure);
     const info = asset.engine.createPlayback(program).info;
     history.runTx({ kind: "item", key: item.key }, () => {
@@ -371,19 +362,16 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     return reporter.post(previewAck);
   }
   const clearContext = reporter.clear;
-  let boundPack = "";
   window.addEventListener("pagehide", event => {
     if (event.persisted) interruptHold?.cancel();
     else interruptHold?.destroy();
-    if (boundPack) clearContext(boundPack);
-    events?.close(); events = undefined;
+    const activePack = packOps.boundPack();
+    if (activePack) clearContext(activePack);
+    packOps.closeEvents();
     agentControls.resetCloseArm();
   });
   window.addEventListener("pageshow", event => {
-    if ((event.persisted || !events) && boundPack && editable() && state.packInfo?.id === boundPack) {
-      openEvents(boundPack, packGeneration);
-      if (studioReplyId) void agentControls.hydrate();
-    }
+    packOps.reopenEventsIfBound(event.persisted);
   });
   window.addEventListener("blur", () => agentControls.resetCloseArm());
 
@@ -425,275 +413,21 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (item?.kind === "clip-v2") release();
   }
 
-  function buildPayload(item: StudioItem) {
-    if (!item.clip || item.readOnly) throw new Error("Clip is read-only");
-    item.v2Asset?.engine.validateClipV2(JSON.stringify(item.clip), item.key);
-    const asset = item.v2Asset;
-    if (!asset) throw new Error("Clip compile context missing");
-    const entry: Record<string, unknown> = {
-      ...item.rawEntry, key: item.key, description: item.description ?? "", expose: !!item.expose_to_agent,
-      loop: asset.loop !== null && asset.loop !== false,
-    };
-    if (asset.duration >= .1) entry.duration_s = asset.duration;
-    else delete entry.duration_s;
-    echoes.begin(item.key, item.clip);
-    return { clip: item.clip, entry };
-  }
-
-  async function applyEvent(data: Record<string, unknown>, invalid = false, fetchedAsset?: StudioAsset) {
-    const key = String(data.key || "");
-    const errorKey = key || String(data.path || "clips-v2/");
-    if (!key) {
-      if (invalid) { errors.set(errorKey, String(data.error || "Clip validation failed")); showError(errorKey + ": " + errors.get(errorKey)); }
-      else if (data.path === "pack.json") await reconcile();
-      return;
-    }
-    const gen = packGeneration, id = state.packInfo!.id;
-    if (gesture) await new Promise<void>(resolve => gestureWaiters.push(resolve));
-    if (gen !== packGeneration || state.packInfo?.id !== id) return;
-    let item = state.items.get(key);
-    if (invalid) {
-      errors.set(key, String(data.error || "Clip validation failed"));
-      if (item) {
-        history.beginTx({ kind: "item", key }); item.diskInvalid = true; item.remoteEpoch = (item.remoteEpoch ?? 0) + 1; history.commitTx();
-        history.recordSavedItem(item);
-      }
-      showError(key + ": " + errors.get(key)); return;
-    }
-    const document = data.clip as ClipV2Document | undefined;
-    if (!document) return;
-    if (data.source === "put" && await echoes.consume(key, document, String(data.etag || ""))) return;
-    if (gen !== packGeneration || state.packInfo?.id !== id) return;
-    const asset = fetchedAsset ?? await api.open({ id, rev: state.rev, manifest: state.manifest }, key);
-    if (gen !== packGeneration || state.packInfo?.id !== id) return;
-    const isSentinel = typeof data.isSentinel === "boolean" ? data.isSentinel : !!item?.isSentinel;
-    if (!item) {
-      item = {
-        key, kind: "clip-v2", clip: null, v2Asset: null, saved: true, isSentinel,
-        rawEntry: { key, description: "", expose: false }, description: "", expose_to_agent: false,
-      };
-    } else if (item.kind !== "clip-v2") {
-      // Upgrade builtin sentinel placeholder or converted legacy v1 clip to saved clip-v2.
-      Object.assign(item, {
-        kind: "clip-v2", saved: true, isSentinel,
-        rawEntry: item.rawEntry || { key, description: item.description || "", expose: !!item.expose_to_agent },
-      });
-    }
-    history.beginTx({ kind: "item", key });
-    item.isSentinel = isSentinel;
-    item.clip = asset.document; item.v2Asset = asset; item.diskInvalid = false; item.remoteEpoch = (item.remoteEpoch ?? 0) + 1;
-    state.items.set(key, item); history.commitTx(); history.recordSavedItem(item);
-    loops.observe(key, asset.document.loop);
-    mixerDriver.invalidatePack(key);
-    errors.delete(key);
-    authoring.external(key);
-    if (!fetchedAsset) await reloadStudioParents(S, api, key,
-      () => gen === packGeneration && state.packInfo?.id === id, (k, err) => { if (err) errors.set(k, message(err)); else errors.delete(k); loops.forget(k); authoring.external(k); });
-    if (gen !== packGeneration || state.packInfo?.id !== id) return;
-    const banner = byId("studioBanner");
-    if (errors.size) showError([...errors].map(([k, err]) => k + ": " + err).join("; "));
-    else if (banner) banner.hidden = true;
-    refresh();
-    try { const channel = new BroadcastChannel("ws-companion-packs"); channel.postMessage({ type: "companion-packs-changed", pack: state.packInfo!.id, rev: state.rev }); channel.close(); } catch { /* unavailable embed */ }
-  }
-
-  const reconcile = async (initialRevision?: string) => {
-    await reconcilePackManifest({
-      S, api, packURL, getGeneration: () => packGeneration, initialRevision, applyEvent, refresh,
-      onReload: key => loops.forget(key),
-      onDelete: key => { loops.forget(key); errors.delete(key); },
-    });
-    loops.prune(key => state.items.has(key));
-  };
-  const mutationCtx = () => ({
-    S, editable, packURL, getGeneration: () => packGeneration, flush, reconcile, setDrawerMode,
-    setConvertWarnings: (w: string[], k?: string) => drawerUi.setConvertWarnings(w, k),
-    flashItem: (k: string) => deck.flashItem(k),
-  });
-  const convertV1 = (key: string) => convertV1Clip(mutationCtx(), key);
-  const createNewV2 = (key: string) => createNewV2Clip(mutationCtx(), key);
-
-  function toggleLoop() {
-    const item = current();
-    if (!item?.clip || item.kind !== "clip-v2" || item.readOnly) return;
-    const rawDur = Number(item.clip.dur) || item.v2Asset?.duration || 2;
-    const dur = Number.isFinite(rawDur) ? Math.max(0.25, rawDur) : 2;
-    const nextDoc: ClipV2Document = { ...item.clip, loop: loops.toggle(item.key, item.clip.loop, dur) };
-    history.runTx({ kind: "item", key: item.key }, () => { install(item, nextDoc); });
-    S.renderTimeline();
-    release();
-  }
-
-  async function pack(initialRevision?: string) {
-    authoring.clear("pack");
-    chip.reset();
-    simulator.stop(); mixerDriver.invalidatePack();
-    if (boundPack && boundPack !== state.packInfo?.id) clearContext(boundPack);
-    boundPack = "";
-    const gen = ++packGeneration; events?.close(); events = undefined;
-    sessionGeneration++;
-    studioReplyId = ""; agentControls.reset();
-    if (closedPanel) closedPanel.hidden = true;
-    if (restartButton) restartButton.disabled = false;
-    gesture = false; gestureItem = undefined; gestureBase = undefined; gestureWaiters.splice(0).forEach(resolve => resolve());
-    clearTimeout(saveTimer); clearTimeout(contextTimer); contextTimer = 0; errors.clear(); baselines.clear(); loops.clear(); echoes.clear(); tweaks.length = 0; eventWork = Promise.resolve();
-    drawerUi.setConvertWarnings([]);
-    for (const item of state.items.values()) item.readOnly = !!item.stdRef || !editable();
-    const forkBanner = byId("studioForkBanner");
-    if (forkBanner) forkBanner.hidden = editable();
-    frame?.removeAttribute("src");
-    if (library) {
-      library.replaceChildren();
-      for (const group of ["motion", "pose", "hand", "fx"]) {
-        const details = studioNode("details", "rsa-library-group"); details.open = group === "motion";
-        details.append(studioNode("summary", "", "std:" + group));
-        for (const ref of state.boot.stdRefs?.filter(r => r.startsWith("std:" + group + "/")) ?? []) {
-          details.append(studioButton(ref.slice(ref.indexOf("/") + 1), () => { void previewStd(ref).catch(showError); }, "rsa-library-clip"));
-        }
-        library.append(details);
-      }
-    }
-    modals.syncPackMenu();
-    calibrationStrip.render();
-    simulator.pack(state.packInfo ? { id: state.packInfo.id, rev: state.rev, manifest: state.manifest, editable: editable(), liveRev: () => state.rev } : null);
-
-    if (!initialTabApplied) {
-      initialTabApplied = true;
-      const tab = resolveInitialTab(state.boot.initialTab);
-      if (tab === "calibration") state.drawerMode = "calibration";
-      else if (tab === "sm") state.drawerMode = "sm";
-    }
-    layout.restoreTab();
-    if (state.drawerMode === "calibration" || state.drawerMode === "sm") setDrawerMode(state.drawerMode);
-    else { drawerUi.sync(); deck.render(); }
-
-    if (!editable()) return;
-    const id = state.packInfo!.id;
-    openEvents(id, gen, initialRevision);
-    await startSession(id, gen);
-  }
-
-  function openEvents(id: string, gen: number, initialRevision?: string) {
-    events?.close();
-    const live = () => gen === packGeneration;
-    events = openStudioEvents(id, {
-      attach: source => captures.listen(source, () => live() && state.packInfo?.id === id),
-      live, clip: applyEvent,
-      reconcile() {
-        const revision = initialRevision;
-        initialRevision = undefined;
-        return reconcile(revision);
-      },
-      queue: work => { eventWork = eventWork.then(async () => { if (live()) await work(); }).catch(showError); },
-      revision: tag => { state.rev = etag(tag); state.revEpoch = (state.revEpoch ?? 0) + 1; },
-      stateMachine(data, failed) {
-        if (failed) simulator.error(String(data.error || data.path || "state-machine-error"), state.rev);
-        else if (typeof data.etag === "string") simulator.updated(state.rev);
-      },
-      async preview(command) {
-        let applied = false;
-        try {
-          await applyStudioPreview(command, {
-            selectClip: key => S.selectClip(key), selectStd: previewStd, setPlaying: value => S.setPlaying(value), seek,
-            async reload() { await reconcile(); refresh(); },
-          }, {
-            clip: key => state.items.get(key)?.kind === "clip-v2",
-            std: ref => !!state.boot.stdRefs?.includes(ref),
-            duration: () => current()?.v2Asset?.duration ?? 0,
-          });
-          applied = true;
-        } catch (error) { showError(error); }
-        clearTimeout(contextTimer); contextTimer = 0;
-        if (live()) await context(applied ? command.id : undefined);
-      },
-    });
-  }
-
-  async function startSession(id: string, gen: number) {
-    const session = ++sessionGeneration;
-    studioReplyId = ""; agentControls.reset();
-    if (restartButton) restartButton.disabled = true;
-    try {
-      const data = await jsonRequest("/api/companion/studio/session", { pack_id: id });
-      if (gen !== packGeneration || session !== sessionGeneration || state.packInfo?.id !== id) return;
-      boundPack = id;
-      studioReplyId = String(data.reply_id || "");
-      agentControls.reset(studioReplyId); agentControls.ready();
-      if (closedPanel) closedPanel.hidden = true;
-      if (frame) { frame.hidden = false; frame.src = String(data.frame_url); }
-      if (studioReplyId) await agentControls.hydrate();
-    } catch (error) {
-      if (gen === packGeneration && session === sessionGeneration) showError(error);
-    } finally {
-      if (gen === packGeneration && session === sessionGeneration && restartButton) restartButton.disabled = false;
-    }
-  }
-
-  async function previewStd(ref: string, opts?: StudioSelectOptions) {
-    const gen = packGeneration, id = state.packInfo!.id;
-    const asset = await api.open({ id, rev: state.rev, manifest: state.manifest }, ref);
-    if (gen !== packGeneration || state.packInfo?.id !== id) return;
-    state.items.set(ref, { key: ref, kind: "clip-v2", clip: asset.document, v2Asset: asset, readOnly: true, stdRef: ref, dirty: false });
-    await S.selectClip(ref, opts);
-    const unpackBtn = byId("studioUnpack");
-    if (unpackBtn) unpackBtn.hidden = !editable();
-  }
-
-  byId("studioFork")?.addEventListener("click", () => {
-    void jsonRequest(packURL() + "/fork-local", {}).then(data => S.loadPackAndBoot(String(data.id))).catch(showError);
-  });
-  async function unpack(all: boolean) {
-    await flush();
-    const result = await jsonRequest(packURL() + "/clips-v2/unpack", all ? { all: true, overwrite: false } : { refs: [current()?.stdRef], overwrite: false });
-    await reconcile();
-    const keys = result.unpacked as string[];
-    if (keys[0] && !all) await S.selectClip(keys[0], { focusTimeline: true });
-    S.showToast(keys.length + " unpacked · " + (result.skipped as unknown[]).length + " skipped");
-  }
-  byId("studioUnpack")?.addEventListener("click", () => { void unpack(false).catch(showError); });
-  byId("studioUnpackAll")?.addEventListener("click", () => { void unpack(true).catch(showError); });
-  const seedSentinelFromStd = createSentinelSeeder({
-    S, editable, packURL, getGeneration: () => packGeneration, flush, reconcile, setDrawerMode,
-    createNewV2: key => createNewV2(key), flashItem: key => deck.flashItem(key), onError: showError,
-  });
-  (S as unknown as { seedSentinelFromStd?: (item: StudioItem) => Promise<boolean> }).seedSentinelFromStd = seedSentinelFromStd;
-
-  const hostAction = createStudioHostActions(S, {
-    previewStd, drawer: setDrawerMode, seek,
-    cue(step, slot) { selectionSync.selectCue(step, slot); pose(); inspector(); },
-    calibration: target => calibrationStrip.selectTarget(target),
-    simulator: (event, label) => {
-      simulator.focusEvent(event, label);
-      const preset = SIM_PRESETS.find(p => p.id === event);
-      if (preset && preset.id !== "clip_mark") void simulator.session.preset(preset).catch(showError);
+  packOps = createWorkspacePack({
+    S, api, closedPanel, restartButton, library, frame, stopButton, closeButton, agentControls,
+    errors, baselines, loops, echoes, tweaks, mixerDriver, simulator, authoring, chip, captures,
+    modals, calibrationStrip, deck, drawerUi, selectionSync,
+    editable, packURL, current, showError, setDrawerMode, flush, release, refresh, install,
+    seek, pose, inspector, context, clearContext,
+    restoreTab: () => layout.restoreTab(),
+    isGesture: () => gesture,
+    waitForGesture: () => gesture ? new Promise<void>(resolve => gestureWaiters.push(resolve)) : Promise.resolve(),
+    resetGesture() {
+      gesture = false; gestureItem = undefined; gestureBase = undefined;
+      gestureWaiters.splice(0).forEach(resolve => resolve());
     },
-    export: () => modals.openExportModal(), flash: key => deck.flashItem(key),
-  });
-
-  if (frame) window.WsOverlayBroker?.registerFrame(frame);
-  window.addEventListener("message", event => {
-    if (event.origin !== location.origin || event.source !== frame?.contentWindow) return;
-    if (hostAction(event.data, ack => frame?.contentWindow?.postMessage(ack, location.origin))) return;
-    const data = event.data as Record<string, unknown> | null; if (!data) return;
-    if (data.wsCompanionCompact === "before-send" && typeof data.reqId === "string") {
-      const reply = (ok: boolean, error?: string) => {
-        if (event.source !== frame?.contentWindow) return;
-        frame?.contentWindow?.postMessage({ wsCompanionCompact: "before-send-ack", reqId: data.reqId, ok, error }, location.origin);
-      };
-      void flush().then(async () => { clearTimeout(contextTimer); contextTimer = 0; await context(); }).then(() => reply(true), error => { showError(error); reply(false, message(error)); });
-    } else if (data.wsCompanionCompact === "save-error") showError(data.error);
-    else if (data.wsCompanionCompact === "studio-state") {
-      agentControls.studioState(!!data.busy);
-    } else if (data.wsCompanionCompact === "agent-state" || data.wsCompanionCompact === "interrupt-result") {
-      agentControls.compact(data);
-    }
-  });
-
-  stopButton?.addEventListener("click", () => { void agentControls.action("stop"); });
-  closeButton?.addEventListener("click", () => { void agentControls.action("close"); });
-  closeButton?.addEventListener("blur", () => agentControls.resetCloseArm());
-  restartButton?.addEventListener("click", () => {
-    if (boundPack && editable() && !restartButton.disabled) void startSession(boundPack, packGeneration);
+    clearSaveTimer: () => clearTimeout(saveTimer),
+    clearContextTimer() { clearTimeout(contextTimer); contextTimer = 0; },
   });
 
   mountStudioChatPane(document, undefined, () => interruptHold?.cancel());
@@ -706,7 +440,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     snapTime: wave2.snapTime,
     syncTimelineRange: timelineRange.sync,
     limbs,
-    pack, selection, time, pose, timeline, inspector, restore, flush, release, buildPayload, assertIdle,
+    pack: packOps.pack, selection, time, pose, timeline, inspector, restore, flush, release,
+    buildPayload: packOps.buildPayload, assertIdle,
     getSelection: selectionController.get,
     getSimulatorMixerState: () => mixerDriver.mixerState(),
     gizmoSelect(pick) {
@@ -745,8 +480,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     renderDeck: () => deck.render(),
     syncCalibration: () => calibrationStrip.sync(),
     syncChrome: () => { modals.syncPackMenu(); deck.render(); drawerUi.sync(); },
-    toggleLoop,
-    convertV1,
+    toggleLoop: packOps.toggleLoop,
+    convertV1: packOps.convertV1,
     saveSettled(item, rev) { echoes.settle(item.key, item.clip, rev); },
     saved(key) {
       errors.delete(key);

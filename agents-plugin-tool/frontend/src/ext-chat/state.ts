@@ -41,8 +41,10 @@ export function eventWork(kind:string, event:{plugin_id:string;payload:Record<st
   return work;
 }
 
+// An optimistic row has no sender id yet, but it is already the user's own.
+const senderKey=(m:Message):string=>m.sender_is_self?'self:':m.sender_ext_id;
 export function groupedMessage(previous:Message|undefined,current:Message):boolean {
-  return !!previous && !!current.sender_ext_id && previous.sender_ext_id===current.sender_ext_id &&
+  return !!previous && !!senderKey(current) && senderKey(previous)===senderKey(current) &&
     !previous.deleted_at_ms && !current.deleted_at_ms && !previous.tombstone && !current.tombstone &&
     previous.sender_ext_id!=='system' && !current.reply_to_ext_msg_id && !previous.reply_to_ext_msg_id &&
     current.ts_ms>=previous.ts_ms && current.ts_ms-previous.ts_ms<=300_000 &&
@@ -66,5 +68,7 @@ export function filterRooms(rooms:readonly Conversation[],filter:RoomFilter,text
     .sort((a,b)=>(b.last_activity_ts_ms || b.last_message_ts_ms || 0)-(a.last_activity_ts_ms || a.last_message_ts_ms || 0) ||
       byteCompare(a.conversation_ext_id,b.conversation_ext_id));
 }
+// Close enough to the end that new messages should keep the end in view.
+export function nearBottom(host:{scrollHeight:number;scrollTop:number;clientHeight:number},slack=48):boolean { return host.scrollHeight-host.scrollTop-host.clientHeight<=slack; }
 export function detailMode(width:number):'overlay'|'split' { return width<1100?'overlay':'split'; }
 export function detailOccludes(mode:string|undefined,detailOpen:boolean):boolean { return detailOpen && mode==='overlay'; }

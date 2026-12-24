@@ -41,6 +41,8 @@ export interface AdapterHub {
 export function dockAdapter(hub: AdapterHub, icon: string): DockAdapter<TargetController> {
   return {
     icon,
+    // Never empty, so the card's menu button needs no refresh between moves.
+    menu: controller => controller.menuItems(),
     drawer: () => hub.drawerHost(),
     mount(host, target) { const controller = hub.adopt(target); hub.hosted(controller, host); return controller; },
     detach(controller, source) {
@@ -58,15 +60,27 @@ export function dockAdapter(hub: AdapterHub, icon: string): DockAdapter<TargetCo
   };
 }
 
+// The page's icons are built into the daemon, so one that is older than this
+// script has no envelope yet. Same drawing as assets/lucide/icons/mail.svg.
+export function ensureMailIcon(doc: Document): void {
+  if (doc.getElementById('l-mail')) return;
+  const make = (tag: string, attributes: Record<string, string>): SVGElement => { const n = doc.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attributes)) n.setAttribute(k, v); return n; };
+  const symbol = make('symbol', { viewBox: '0 0 24 24' }); symbol.id = 'l-mail';
+  symbol.append(make('path', { d: 'm22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7' }), make('rect', { x: '2', y: '4', width: '20', height: '16', rx: '2' }));
+  let sprite: Element | null | undefined = doc.getElementById('l-file-text')?.parentElement;
+  if (!sprite) { sprite = make('svg', { width: '0', height: '0', style: 'position:absolute', 'aria-hidden': 'true' }); doc.body.append(sprite); }
+  sprite.append(symbol);
+}
+
 // Both kinds register once per document, targets as they come and go.
 export class DockTargets {
   readonly cards: GlobalDocking; readonly kinds = new Set<string>();
   readonly targets = new Map<string, { spec: DockSpec; release(): void }>();
   constructor(cards: GlobalDocking, hub: AdapterHub) {
-    this.cards = cards;
-    // Names from the dashboard's vendored icons, which have no chat or mail glyph.
+    this.cards = cards; ensureMailIcon(document);
+    // Names from the dashboard's vendored icons, which have no chat glyph.
     if (cards.registerGlobalKind('ext-chat', dockAdapter(hub, 'panel-left'))) this.kinds.add('ext-chat');
-    if (cards.registerGlobalKind('ext-mail', dockAdapter(hub, 'file-text'))) this.kinds.add('ext-mail');
+    if (cards.registerGlobalKind('ext-mail', dockAdapter(hub, 'mail'))) this.kinds.add('ext-mail');
   }
   has(id: string): boolean { return this.targets.has(id); }
   // Registering can mount a saved card before this returns.

@@ -44,13 +44,17 @@ func TestLucideIconsAreVendoredWithTheirLicense(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dockSrc, err := os.ReadFile("../../frontend/src/ext-chat/docking.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
 	allUsed := js + "\n" + string(bandSrc)
 	for _, name := range names {
 		if !strings.Contains(string(sprite), `<symbol id="l-`+name+`" viewBox="0 0 24 24">`+body[name]+`</symbol>`) || body[name] == "" || strings.Contains(body[name], "<svg") {
 			t.Errorf("the sprite lacks a clean symbol for %s", name)
 		}
-		if !strings.Contains(allUsed, `"`+name+`"`) && !strings.Contains(string(tmplSrc), `#l-`+name) {
-			t.Errorf("the vendored icon %s is drawn by no script, template, or band renderer", name)
+		if !strings.Contains(allUsed, `"`+name+`"`) && !strings.Contains(string(tmplSrc), `#l-`+name) && !strings.Contains(string(dockSrc), `dockAdapter(hub, '`+name+`')`) {
+			t.Errorf("the vendored icon %s is drawn by no script, template, band renderer, or docked card kind", name)
 		}
 	}
 	vendored := map[string]bool{}

@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: eb0aeb8b9257b757
 sage-review-design-reviewed: eb0aeb8b9257b757
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Frontend TS Batch 3A (broker, studio workspace/sm-session, sky-base)
@@ -104,3 +105,20 @@ All four modules have **0 rows** in `agents-plugin-tool/internal/frontendcontrac
    - Run `npm run --prefix agents-plugin-tool/frontend verify` (via `ws/exec.locked`; executes `typecheck`, `test`, `test:node`, and `contract` = `TestFrontendSourceContract|TestJSTestwaitRatchet`).
    - Run targeted Go generated-asset tests: `(cd agents-plugin-tool && go test -count=1 -run '^Test(GeneratedAssetEmbedSmoke|GeneratedAssetDevRoot|RemoteChatAssetRoute|RemoteChatModuleDevRoot|CompanionStageWindowAssetRoute)$' ./internal/wsdashboard)`.
    - Verify `git status` shows only the 4 modified + 4 added `.ts` files and `git diff -- agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv` is empty.
+
+### Result (58992d8f) - 2026-12-24
+
+- **Landed commits (`d793ed11..58992d8f` on `impl/develop/crux-polka-rinse`):**
+  - `81d03d3f` — Split `agents-plugin-tool/frontend/src/remote-chat/broker.ts` (`24,727 B`, `CR=0`) + `broker-receive.ts` (`20,086 B`, `CR=0`). Extracted `BrokerReceive` (`receiveEvent`, receipt handling, wave/forwarding engine, `handleRailDrop` body), `BrokerClock`, `BrokerChange`, and `sameMember` using narrow context-bag delegation; kept all three synchronous pre-enqueue gates (`receive` arrival-credential snapshot + `source` check, `setForwardingStopped`, `setMuted`) and exact public export surface on `broker.ts`.
+  - `b4436412` — Split `agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/workspace.ts` (`26,436 B`, `CR=0`) + `workspace-pack.ts` (`19,364 B`, `CR=0`). Extracted `createWorkspacePack(ctx: WorkspacePackContext)` owning pack/SSE/session lifecycle, host message handlers, and pack mutations; preserved exact `mountStudioWorkspace` export and synchronous initialization/listener order.
+  - `35be40a8` — Split `agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/sm-session.ts` (`29,943 B`, `CR=0`) + `sm-session-catalog.ts` (`11,322 B`, `CR=0`). Extracted constants, exported types, `layered-replay-session.ts` re-exports, `studioCatalog`, `builtinSimEngine`, internal helpers, and stateless `packURL`/`fetchScript`; preserved all 35 closure-scoped `let` bindings untouched and used explicit named value/type re-exports only (no `export *`).
+  - `26d0abac` — Split `agents-plugin-tool/frontend/src/scenery/sky-base.ts` (`26,459 B`, `CR=0`) + `sky-base-bake.ts` (`14,351 B`, `CR=0`). Extracted `createSkyBaseBake(gl, ctx: SkyBaseBakeContext)` covering bake/fade/tier/`stepBake`, `pendingTier`, `frameClock`, and bake stats; retained `targetEnvironment`, `moonLighting`, and hoist-safe init-time `applyWeatherState()` in `sky-base.ts`, preserving exact `createSkyBase`/`createSkyBaseAsync` exports.
+  - `58992d8f` — Rebuilt and committed the two already git-tracked generated scenery bundles (`agents-plugin-tool/internal/wsdashboard/assets/generated/companion-stage-window.mjs` `578,737 B` and `gallery-scenery.mjs` `1,134,879 B`, both `CR=0`), matching Wave 2 Batch 1 (`580ed8cc69`) and Batch 3 (`45dd181ae1`) precedent on `develop`. Verified exact mechanical parity: all 14 hunks in `companion-stage-window.mjs`, all 14 main-bundle hunks in `gallery-scenery.mjs`, and all 14 hunks inside `gallery-scenery.mjs`'s embedded `scenery_worker_main_default` reflect exclusively the `sky-base.ts` -> `sky-base-bake.ts` + `sky-base.ts` split, with zero new top-level `generated/*.mjs` filenames and zero changes to `allowlist.tsv`, `.gitattributes`, `build.mjs`, or `*.go`.
+- **Verification (all passed, 0 failures, 0 warnings):**
+  - Byte cap & EOL check: all 8 split `.ts` files `<= 30,720 B` (max `29,943 B`), `CR=0`, `git ls-files --eol` `i/lf w/lf`, strictly acyclic imports.
+  - `npm run --prefix agents-plugin-tool/frontend build` (`ws/exec.locked`): built 99 bundles cleanly in 648ms; zero new `generated/*.mjs` filenames; clean `git status` after committing tracked scenery bundles.
+  - `npm run --prefix agents-plugin-tool/frontend verify` (`ws/exec.locked`): `typecheck` (0 errors), `npm test` (5,198/5,201 pass, 0 fail, 3 skipped), `test:node` (2,500/2,503 + 57 + 1 pass, 0 fail, 3 skipped), `contract` (`TestFrontendSourceContract|TestJSTestwaitRatchet`, pass).
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: exit 0.
+  - `(cd agents-plugin-tool && WS_REQUIRE_FRONTEND_BUILD=1 go test -count=1 -v -run '^Test(GeneratedAssetEmbedSmoke|GeneratedAssetDevRoot|RemoteChatAssetRoute|RemoteChatModuleDevRoot|CompanionStageWindowAssetRoute)$' ./internal/wsdashboard)`: exit 0 (all 5 tests + 33 subtests passed).
+- **Review:** Full 4-lens `:large` pre-merge review (`correctness`, `fit`, `test`, `performance`) completed cleanly across Round 1 (`d793ed11..26d0abac`) and Round 2 delta (`26d0abac..58992d8f`), covering exact range `d793ed115e302090b62a0b137720c2231a25b17d..58992d8f711541f5d9cafe94c14572948ca212e4` with 0 Critical/Important findings, 0 escalation signals, and clean authenticated read-only receipts from all four lenses.
+- **Decisions:** Committed rebuilt git-tracked `companion-stage-window.mjs` and `gallery-scenery.mjs` (`58992d8f`) to match Wave 2 Batch 1/3 precedent and keep `git status` clean after `npm run build` rather than leaving stale pre-split tracked bundles in git; left the pre-existing unused `studioText` import at `workspace.ts:39` (Fit Minor optional) untouched to preserve strict mechanical-split scope.
