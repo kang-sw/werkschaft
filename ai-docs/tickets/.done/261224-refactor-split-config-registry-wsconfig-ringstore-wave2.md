@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 694028916be85f88
 sage-review-design-reviewed: 694028916be85f88
+completed: 2026-12-24
 ---
 
 # Split Wave 2 Oversized Config and Ring-Store Go Files (`mcp/config_registry.go`, `wsconfig/tier_routing.go`, `wsconfig/config.go`, `wslive/ring_store.go`) `<= 30 KiB`
@@ -101,3 +102,39 @@ Out of scope: `internal/wsdashboard/insights_watermark_test.go`, `scripts/check-
    - `go test -count=1 -run TestInsightsWatermark ./internal/wsdashboard` passes with zero edits to `insights_watermark_test.go`.
    - `python3 scripts/check-companion-choice-compat.py` (no arguments; `L429–431` exits 2 on any CLI arg) passes and confirms `updateConfigFile` and `normalizedTier` remain extractable from `internal/wsconfig/config.go`.
    - `go test -count=1 -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent` passes.
+
+### Result (3db5532b) - 2026-12-24
+
+Mechanically split all 4 oversized Go files into 9 cohesive same-package LF-only Go files (`<= 30,720 B` each, zero CR bytes) with zero behavioral, API, initialization-order, or file-I/O attribution changes (`T0 transparent`), and registered `agents-plugin-tool/internal/mcp/config_registry_tail.go` alongside `config_registry.go` in `AGENTS.md:202` and `ai-docs/manuals/config-settings-ui.md:41`.
+
+- Commit range (code + convention-hook docs): `4429873bcd7bd739e47ee06b8c20d38a0a2903de..3db5532b6ea1a82de8cc893d57c12ae586cd1f31` (11 files, +2420/-2368).
+- Resulting Go file sizes (`wc -c`, all `<= 30,720 B`, zero `\r`):
+  - `agents-plugin-tool/internal/mcp/config_registry.go`: `26,644 B`
+  - `agents-plugin-tool/internal/mcp/config_registry_tail.go`: `20,898 B`
+  - `agents-plugin-tool/internal/wsconfig/tier_routing.go`: `23,296 B`
+  - `agents-plugin-tool/internal/wsconfig/tier_routing_resolve.go`: `20,726 B`
+  - `agents-plugin-tool/internal/wsconfig/config.go`: `26,109 B`
+  - `agents-plugin-tool/internal/wsconfig/config_resolve.go`: `16,113 B`
+  - `agents-plugin-tool/internal/wslive/ring_store.go`: `24,183 B`
+  - `agents-plugin-tool/internal/wslive/ring_store_mem.go`: `7,099 B`
+  - `agents-plugin-tool/internal/wslive/ring_store_read.go`: `15,649 B`
+- Guarded files untouched (`git diff` empty): `internal/wsdashboard/insights_watermark_test.go`, `scripts/check-companion-choice-compat.py`, `internal/wsagent/harness_name_scan_test.go`, `internal/frontendcontract/testdata/allowlist.tsv`, `.gitattributes`, `agents-plugin-wsflow/*config-manifest.json`.
+- Verification (all exit 0):
+  - `gofmt -l` on all 9 files: empty
+  - `go vet ./internal/mcp ./internal/wsconfig ./internal/wslive`: pass
+  - `GOOS=windows go vet ./internal/mcp ./internal/wsconfig ./internal/wslive`: pass
+  - `go test -count=1 ./internal/wsconfig/... ./internal/wslive/...`: pass (`wsconfig` 32.728s, `wslive` 7.145s)
+  - `go test -count=1 -timeout 40m -run 'TestConfig|TestSettings|TestTierRouting' ./internal/mcp`: pass (49.860s)
+  - `go test -count=1 -run TestInsightsWatermark ./internal/wsdashboard`: pass (2.222s)
+  - `go test -count=1 -run '^TestCommonCodeHasNoHarnessNameBranch$' ./internal/wsagent`: pass (3.336s)
+  - `python3 scripts/check-companion-choice-compat.py` (post-commit against `3db5532b6ea1`): pass 6/6, 0 skips, 0 warnings (`PASS identical dotted/normalizedTier callers across 11 tags`; retained `/private/var/folders/qz/mxbhy9fs5zq_ymx5vr1_ztv80000gn/T/companion-choice-compat-q_groqqs`).
+- Review (`review_scope: full`, Round 1, `4429873bcd7bd739e47ee06b8c20d38a0a2903de..3db5532b6ea1a82de8cc893d57c12ae586cd1f31`): all 4 lenses clean with read-only `ws/review.receipt` records and zero escalation triggers:
+  - `code-review-correctness` (clamped `large` -> `medium`, `morallyfifthspiritualearwig`, `2026-12-24T02:48:44Z`): clean
+  - `code-review-fit` (native `agy.medium`, `revengeverifyendnotetaps`, `2026-12-24T02:48:10Z`): clean (1 minor doc pointer note on `ai-docs/manuals/config-settings-ui.md:68`)
+  - `code-review-test` (native `agy.medium`, `salvagingspottysulkshrubbery`, `2026-12-24T02:48:06Z`): clean
+  - `code-review-performance` (clamped `large` -> `medium`, `puzzlingpathquotequery`, `2026-12-24T02:48:14Z`): clean
+
+
+## Resolution (2026-12-24)
+
+Mechanically split mcp/config_registry.go, wsconfig/tier_routing.go, wsconfig/config.go, and wslive/ring_store.go into 9 LF-only Go files <= 30,720 B (T0, 3db5532b6ea1); all vet/test/compat checks and 4-lens full review passed cleanly with read-only receipts.
