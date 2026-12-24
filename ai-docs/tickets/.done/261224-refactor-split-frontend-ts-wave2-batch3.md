@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 0ba0468073767e7e
 sage-review-completeness-reviewed: 0ba0468073767e7e
+completed: 2026-12-24
 ---
 
 # Split Wave 2 Oversized `frontend/src` TypeScript Files (`workflow-mode-ui.ts`, `remote-chat/adapters.ts`, `companion-launcher.ts`, `scenery/ground-meadow-shaders.ts`, `ws-view/chart.ts`) `<= 30 KiB`
@@ -110,3 +111,26 @@ Verification:
 6. `npm run --prefix agents-plugin-tool/frontend verify` (via `ws/exec.locked`; runs `typecheck`, full `test` including all 79 `remote-chat/*.test.ts`, `test:node`, and `contract` = `TestFrontendSourceContract|TestJSTestwaitRatchet`).
 7. `(cd agents-plugin-tool && go test -count=1 -run 'TestWorkflowModeUI|TestCompanionLauncher|TestDashboardAssetSourceAssembly' ./internal/wsdashboard)`.
 8. `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`.
+
+### Result (45dd181a) - 2026-12-24
+
+Mechanically split all 5 oversized `agents-plugin-tool/frontend/src` TypeScript files into 10 strictly acyclic LF-only (`0` CR bytes) modules `<= 30,720 B` with `T0 transparent` parity, preserving 100% of public exports on the original module paths and keeping `createDragController` inside `frontend/src/companion-launcher.ts`:
+
+- `agents-plugin-tool/frontend/src/workflow-mode-ui.ts` (22,878 B, 724 L) + `agents-plugin-tool/frontend/src/lib/workflow-mode-ui-core.ts` (20,803 B, 590 L)
+- `agents-plugin-tool/frontend/src/remote-chat/adapters.ts` (22,799 B, 422 L) + `agents-plugin-tool/frontend/src/remote-chat/adapters-base.ts` (16,549 B, 370 L)
+- `agents-plugin-tool/frontend/src/companion-launcher.ts` (18,715 B, 608 L) + `agents-plugin-tool/frontend/src/lib/companion-launcher-layout.ts` (20,308 B, 626 L)
+- `agents-plugin-tool/frontend/src/scenery/ground-meadow-shaders.ts` (19,821 B, 379 L) + `agents-plugin-tool/frontend/src/scenery/ground-meadow-shaders-common.ts` (17,249 B, 356 L)
+- `agents-plugin-tool/frontend/src/ws-view/chart.ts` (16,876 B, 463 L) + `agents-plugin-tool/frontend/src/ws-view/chart-sanitize.ts` (20,228 B, 437 L)
+- Regenerated tracked `agents-plugin-tool/internal/wsdashboard/assets/generated/gallery-scenery.mjs` (updated source-path comments and independent grass/terrain shader declaration order; 99/99 `generated/*.mjs` bundle filename parity). Zero edits to `*.go`, `frontend/build.mjs`, `.gitattributes`, or `internal/frontendcontract/testdata/allowlist.tsv`.
+
+Verification (on `45dd181ae13959929a2f44597ff7cb4509dc18bf`):
+- Size & LF check: all 10 TS files `<= 30,720 B` (max `22,878 B`), `CR=0`.
+- Runtime export parity across all 5 entrypoints: exact match (`41`/`5`/`17`/`6`/`22` runtime exports; `63`/`16`/`39`/`6`/`25` including types).
+- `npm run --prefix agents-plugin-tool/frontend typecheck`: pass (exit 0).
+- Targeted `node --test` across all 5 modules: `154/154` pass, `0` fail, `0` skipped (`882.6ms`).
+- `npm run --prefix agents-plugin-tool/frontend build` (`ws/exec.locked`): `99` bundle(s) in `346ms`, 100% pre/post filename parity.
+- `npm run --prefix agents-plugin-tool/frontend verify` (`ws/exec.locked`): pass (`2503` frontend tests with `3` pre-existing unrelated skips + `57` ws-view + `1` wswhiteboard + `TestFrontendSourceContract|TestJSTestwaitRatchet` `ok 8.301s`).
+- `(cd agents-plugin-tool && go test -count=1 -run 'TestWorkflowModeUI|TestCompanionLauncher|TestDashboardAssetSourceAssembly' ./internal/wsdashboard)`: `ok 4.565s`.
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: pass (exit 0).
+- Full partitioned `:large` review (`537fb76137376b773907bafe0f1262ee0c246d38..45dd181ae13959929a2f44597ff7cb4509dc18bf`): all 4 read-only lenses clean (`correctness`, `fit`, `test`, `performance`; 1 minor note in `fit` about unused `own` import in `chart.ts:28`, left untouched to preserve pure mechanical split).
+
