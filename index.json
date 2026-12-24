@@ -472,7 +472,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T22:22:24Z"
+        "touched_at": "2026-12-24T22:22:42Z",
+        "impl": {
+          "branch": "impl/develop/nest-rage-snore"
+        }
       }
     },
     "261225-bug-project-tree-batched-gitignore-and-lazy-archive": {
