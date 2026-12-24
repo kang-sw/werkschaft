@@ -3,6 +3,7 @@
 const nodePath = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { safeSend, logger } = require('./bridge-util.cjs');
+const { UNRESPONSIVE_THRESHOLD_MS, createFailureCap } = require('./renderer-recovery.cjs');
 
 const STRIP_HEIGHT = 34;
 const CAPTION_WIDTH = 46;
@@ -27,6 +28,14 @@ function windowOptions({ platform = process.platform } = {}) {
   if (platform === 'win32') return { titleBarStyle: 'hidden', titleBarOverlay: { height: STRIP_HEIGHT } };
   if (platform === 'linux') return { frame: false };
   return {};
+}
+
+// Whether setMenuBarVisibility(true) shows a usable native menu row: only on a
+// framed Windows/Linux window with a visible title bar.
+function nativeMenuBarEffective({ platform = process.platform, options = windowOptions({ platform }) } = {}) {
+  if (platform !== 'win32' && platform !== 'linux') return false;
+  const value = options || {};
+  return !(value.frame === false || value.titleBarStyle === 'hidden' || value.titleBarStyle === 'hiddenInset');
 }
 
 // The menu Alt plus `letter` opens: each menu's first letter, all distinct.
@@ -111,6 +120,8 @@ function applicationSubmenu(Menu, name) {
 function attachTitleStrip({
   window, WebContentsView, ipcMain, Menu, platform = process.platform,
   isTitlebarSender = () => false, onMenu, onMinimize, onTraceInput, log, preload = PRELOAD, page = PAGE,
+  timers = { setTimeout, clearTimeout }, now = Date.now, unresponsiveMs = UNRESPONSIVE_THRESHOLD_MS,
+  menuBarEffective = nativeMenuBarEffective({ platform, options: windowOptions({ platform }) }), onFallback,
 } = {}) {
   if (platform !== 'win32' && platform !== 'linux') return null;
   if (!window || !WebContentsView || !ipcMain) throw new TypeError('attachTitleStrip needs window, WebContentsView and ipcMain');
@@ -122,6 +133,8 @@ function attachTitleStrip({
   let attached = false;
   let reported = false;
   let menuAnchor = null;
+  let failedOver = false;
+  let disposed = false;
   let theme = null;
   let title = 'Werkschaft';
   try { title = window.getTitle() || title; } catch {}
@@ -161,7 +174,7 @@ function attachTitleStrip({
   // the fallback detached until a document needs it, and remove it entirely
   // for unified chrome. The dashboard stays in the window's own webContents.
   function layout() {
-    const fallback = !unified && reported;
+    const fallback = !unified && reported && !failedOver;
     try {
       if (fallback && !attached) {
         window.contentView.addChildView(view);
@@ -236,6 +249,56 @@ function attachTitleStrip({
     applyZoomLimits();
     send(STRIP_CHANNELS.STATE, state.json());
   });
+
+  // Recovery (261224): a crashed, hung or failed strip renderer is reloaded
+  // into a fresh renderer up to 3 times a minute (did-finish-load resends the
+  // state); past that the strip is dropped for good and the native menu row
+  // (where effective) or the dashboard Alt/F10 popup takes over.
+  const reportLoadError = (error) => say(`Could not load the title strip: ${error && error.message ? error.message : error}`);
+  const loadStrip = () => {
+    try { Promise.resolve(strip.loadFile(page)).catch(reportLoadError); } catch (error) { reportLoadError(error); }
+  };
+  const cap = createFailureCap({ now });
+  let hangTimer = null;
+  const clearHang = () => {
+    if (hangTimer === null) return;
+    const id = hangTimer;
+    hangTimer = null;
+    try { timers.clearTimeout(id); } catch {}
+  };
+  function stripFailure(reason, detail = reason) {
+    if (disposed || failedOver) return;
+    clearHang();
+    if (cap.record()) {
+      say(`Title strip renderer ${detail}; reloading it`);
+      loadStrip();
+      return;
+    }
+    failedOver = true;
+    layout();
+    if (menuBarEffective) { try { window.setMenuBarVisibility(true); } catch {} }
+    say(`Title strip renderer ${detail} again; using the ${menuBarEffective ? 'native menu bar' : 'in-window menu popup'}`);
+    if (typeof onFallback === 'function') { try { onFallback(reason); } catch {} }
+  }
+  listen(strip, 'render-process-gone', (_event, details) =>
+    stripFailure('render-process-gone', `gone (${(details && details.reason) || 'unknown'})`));
+  listen(strip, 'did-fail-load', (_event, errorCode, description, _url, isMainFrame) => {
+    if (isMainFrame !== true || !errorCode || errorCode === -3) return;
+    stripFailure('did-fail-load', `failed to load (${errorCode} ${description || ''})`.trim());
+  });
+  listen(strip, 'unresponsive', () => {
+    if (disposed || failedOver || hangTimer !== null) return;
+    hangTimer = timers.setTimeout(() => {
+      hangTimer = null;
+      if (disposed || failedOver) return;
+      // The resulting render-process-gone counts and recreates.
+      try { strip.forcefullyCrashRenderer(); } catch (error) {
+        say(`Could not restart the hung title strip: ${error && error.message ? error.message : error}`);
+        stripFailure('unresponsive');
+      }
+    }, unresponsiveMs);
+  });
+  listen(strip, 'responsive', clearHang);
 
   // Keys: a lone Alt tap, F10 and Alt+letter open a menu, from either view.
   const tap = new AltTap();
@@ -395,9 +458,21 @@ function attachTitleStrip({
   });
 
   // Opens a menu from the keyboard: the page measures its label and asks for
-  // the popup like a click does.
+  // the popup like a click does. Once the strip failed over, the dashboard
+  // pops the application submenu itself below the strip's former row.
   function openMenu(name) {
     if (!MENUS.includes(name)) return false;
+    if (!unified && failedOver) {
+      let menu = menuFor(name);
+      try { if (!menu && Menu && typeof Menu.getApplicationMenu === 'function') menu = Menu.getApplicationMenu(); } catch {}
+      if (!menu || typeof menu.popup !== 'function') return false;
+      focusDashboard();
+      try { menu.popup({ window, x: 0, y: STRIP_HEIGHT }); } catch (error) {
+        say(`Could not open the ${name} menu: ${error && error.message ? error.message : error}`);
+        return false;
+      }
+      return true;
+    }
     if (unified) {
       const menu = Menu && Menu.getApplicationMenu();
       if (!menu) return false;
@@ -412,13 +487,12 @@ function attachTitleStrip({
 
   layout();
   syncTitlebar();
-  const reportLoadError = (error) => say(`Could not load the title strip: ${error && error.message ? error.message : error}`);
-  try { Promise.resolve(strip.loadFile(page)).catch(reportLoadError); } catch (error) { reportLoadError(error); }
+  loadStrip();
 
-  let disposed = false;
   return {
     view,
     state,
+    get failedOver() { return failedOver; },
     layout,
     openMenu,
     syncTitlebar,
@@ -433,6 +507,7 @@ function attachTitleStrip({
     dispose() {
       if (disposed) return;
       disposed = true;
+      clearHang();
       detachTrace?.();
       ipcMain.removeListener('ws:titlebar:local-init', localInit);
       ipcMain.removeListener('ws:titlebar:anchor', anchorReport);
@@ -454,5 +529,5 @@ function attachTitleStrip({
 
 module.exports = {
   STRIP_HEIGHT, CAPTION_WIDTH, MENUS, BACKGROUND, STRIP_CHANNELS,
-  windowOptions, mnemonicMenu, AltTap, StripState, parsePopup, menuForInput, applicationSubmenu, attachTitleStrip,
+  windowOptions, nativeMenuBarEffective, mnemonicMenu, AltTap, StripState, parsePopup, menuForInput, applicationSubmenu, attachTitleStrip,
 };
