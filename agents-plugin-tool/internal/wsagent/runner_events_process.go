@@ -190,6 +190,7 @@ func (c *conv) dropFailedRejoinLeadQueuedCompaction(persistClear bool) bool {
 // prompts, and what it last reported.
 func (c *conv) processEnded() {
 	c.disarmWrapHoldCancelGrace()
+	c.disarmSupersededRecycle()
 	degenerationEnded := false
 	if d := c.degeneration; d != nil {
 		diagnostic := piDegenerationDiagnostic(d.trip)
@@ -435,6 +436,13 @@ func (c *conv) stopProcess(reason string) {
 // an error instead of claiming the process ended. stopProcess above
 // preserves every existing consumer's behavior by ignoring it.
 func (c *conv) stopProcessEvidence(reason string) error {
+	return c.stopProcessLabelled(reason, "")
+}
+
+// stopProcessLabelled is stopProcessEvidence whose daemon-log stop line
+// names label (a trigger such as superseded_core) after the reason. The
+// label is never persisted: the registration records reason alone.
+func (c *conv) stopProcessLabelled(reason, label string) error {
 	c.disarmWrapHoldCancelGrace()
 	if c.retiredSummaryPending() {
 		return errTreeRetainedSummary
@@ -516,7 +524,9 @@ func (c *conv) stopProcessEvidence(reason string) error {
 			}
 		}
 	}
-	if reason != "" {
+	if reason != "" && label != "" {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: process stopped: %s (%s)\n", c.rec.ReplyID, reason, label)
+	} else if reason != "" {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: process stopped: %s\n", c.rec.ReplyID, reason)
 	}
 	c.replaying, c.replayAsked = false, false

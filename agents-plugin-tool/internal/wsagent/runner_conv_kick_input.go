@@ -527,6 +527,7 @@ func (c *conv) kickInput() {
 		c.resetDegenerationForNewTurn()
 		c.prepareTurnGen()
 		c.setStatus(func() { c.turn, c.lastErr, c.holding, c.holdingShell = true, "", false, false })
+		c.disarmSupersededRecycle()
 		// The admitted turn is a keep-awake member before its send is
 		// tried; a failed send clears turn below, and the loop step's sync
 		// drops it. A refused input never sets turn, so it never joins.
