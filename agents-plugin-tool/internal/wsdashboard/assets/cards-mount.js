@@ -635,6 +635,7 @@
     createGlobalPanel: globalDocking.createGlobalPanel,
     removeGlobalPanel: globalDocking.removeGlobalPanel,
     dockGlobal: globalDocking.dockGlobal,
-    floatGlobal: globalDocking.floatGlobal
+    floatGlobal: globalDocking.floatGlobal,
+    refreshGlobalMenu: globalDocking.refreshGlobalMenu
   });
 })();

@@ -433,11 +433,24 @@
     menu.setAttribute("role", "menu");
     if (target.kind === "global" && target.panel) menu.setAttribute("data-global", target.panel.id);
     else if (target.kind === "session" && target.card) menu.setAttribute("data-card", target.card.id);
-    var btns = items.map(function (it) {
-      var b = mk("button", it.cls || "", it.label);
-      b.type = "button"; b.setAttribute("role", "menuitem"); b.setAttribute("data-act", it.act);
-      b.addEventListener("click", function (e) { e.stopPropagation(); closeCardMenu(false); it.run(); });
-      menu.appendChild(b); return b;
+    var holds = [], btns = [];
+    items.forEach(function (it, i) {
+      if (i && items[i - 1].ext && !it.ext) {
+        var sep = mk("div", "msep"); sep.setAttribute("role", "separator"); menu.appendChild(sep);
+      }
+      var b = mk("button", it.cls || "", it.label), choice = typeof it.checked === "boolean";
+      b.type = "button"; b.setAttribute("role", choice ? "menuitemradio" : "menuitem"); b.setAttribute("data-act", it.act);
+      if (choice) b.setAttribute("aria-checked", String(it.checked));
+      // A docked view's action can open a dialog, which returns focus to the opener.
+      function run() { closeCardMenu(!!it.ext); it.run(); }
+      menu.appendChild(b);
+      if (it.hold) {
+        b.title = wsT("js.hold.hint");
+        b.addEventListener("click", function (e) { e.stopPropagation(); });
+        if (!window.WsHoldConfirm || !window.WsHoldConfirm.attach) { b.disabled = true; return; }
+        holds.push(window.WsHoldConfirm.attach(b, { onConfirm: run }));
+      } else b.addEventListener("click", function (e) { e.stopPropagation(); run(); });
+      btns.push(b);
     });
     doc.body.appendChild(menu); lmenuEl = menu; lmenuOpener = opener || null;
     if (opener && opener.hasAttribute && opener.hasAttribute("aria-expanded")) opener.setAttribute("aria-expanded", "true");
@@ -458,7 +471,10 @@
     function onDismiss() { closeCardMenu(false); }
     var evs = [[doc, "pointerdown", onDocPointer, true], [doc, "keydown", onKey, true], [window, "resize", onDismiss, false], [window, "scroll", onDismiss, true]];
     evs.forEach(function (x) { x[0].addEventListener(x[1], x[2], x[3]); });
-    lmenuCleanup = function () { evs.forEach(function (x) { x[0].removeEventListener(x[1], x[2], x[3]); }); };
+    lmenuCleanup = function () {
+      evs.forEach(function (x) { x[0].removeEventListener(x[1], x[2], x[3]); });
+      holds.forEach(function (h) { h.destroy(); });
+    };
   }
   var MENU_ICON_SVG = '<svg class="li" viewBox="0 0 24 24" aria-hidden="true">' +
     '<circle cx="12" cy="5" r="1.5" fill="currentColor" stroke="none"/>' +
