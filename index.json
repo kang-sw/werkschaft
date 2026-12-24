@@ -498,7 +498,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T08:04:34Z"
+        "touched_at": "2026-12-24T08:05:06Z",
+        "impl": {
+          "branch": "impl/develop/aorta-sandy-motor"
+        }
       }
     },
     "261224-feat-weekly-usage-probe-daily-burn-rate": {
