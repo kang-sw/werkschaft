@@ -139,7 +139,7 @@ func (s *planUsageStore) withDailyBurn(entries []planUsageEntry) []planUsageEntr
 			if at <= 0 {
 				continue
 			}
-			key := dailyBurnSeriesKey{agy: e.Harness == "agy", harness: historyHarnessFor(e.Harness), group: e.Group}
+			key := dailyBurnSeriesKey{agy: isAgySlotHarness(e.Harness), harness: historyHarnessFor(e.Harness), group: e.Group}
 			wants = append(wants, want{entry: i, window: j, key: key, cur: planUsageSample{Harness: key.harness, Group: e.Group, Kind: w.Kind, Source: e.Source, ResetsAt: w.ResetsAt, AsOf: at, Percent: w.Percent}})
 			lo := at - dailyBurnLookbackMs
 			if b := series[key]; b != nil {
