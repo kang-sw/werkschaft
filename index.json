@@ -492,7 +492,14 @@
       "registered_at": "2026-12-24T18:04:09Z"
     },
     "261225-bug-wsagent-conv-rec-unsynchronized-read-race": {
-      "registered_at": "2026-12-24T18:06:27Z"
+      "registered_at": "2026-12-24T18:06:27Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T22:22:32Z"
+      }
     },
     "261225-chore-pre-router-hint-one-line-copy-cleanup": {
       "registered_at": "2026-12-24T15:34:50Z"
