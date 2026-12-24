@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: bf16b662e556a393
 sage-review-completeness-reviewed: bf16b662e556a393
+completed: 2026-12-24
 ---
 
 # Split Wave 2 Oversized `internal/wsagent` Go Files (`runner_operations.go`, `ephemeral_pool.go`, `record.go`) `<= 30 KiB`
@@ -95,3 +96,31 @@ Out of scope: logic or concurrency changes, `runner_conv.go`, `children.go`, `ba
    - `go vet ./internal/wsagent` and `GOOS=windows go vet ./internal/wsagent` pass.
    - `go test -count=1 -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent` passes.
    - `go test -count=1 ./internal/wsagent/...` (run via `ws/exec.locked`) passes (including `transcript_hot_path_test.go`, `pooled_compaction_test.go`, and `cron_seams_test.go`).
+
+### Result (81dab29718d0) - 2026-12-24
+
+Pure T0 mechanical split landed in `81dab29718d0ffb65f1c0105157d11a9cc9936db` on `impl/develop/yelp-same-mumps` (`4b5ad88b21976e144e5acbb04848e35af212407a..81dab29718d0ffb65f1c0105157d11a9cc9936db`), splitting 3 oversized Go files into 7 cohesive same-package files under `agents-plugin-tool/internal/wsagent/` with unused imports pruned and zero edits to tests, allowlist, or `.gitattributes`:
+
+- `runner_operations.go`: 23,027 B (748 L, CR=0)
+- `runner_operations_control.go`: 23,142 B (765 L, CR=0)
+- `ephemeral_pool.go`: 18,491 B (548 L, CR=0)
+- `ephemeral_pool_exec.go`: 23,062 B (903 L, CR=0)
+- `record.go`: 29,108 B (495 L, CR=0) — retains `AgyBypass`, `writeFileAtomic` / `wsstate.CreateTemp`, full `endAgents` doc comment + `AgentKindPi`, and `topLevelInteractiveLead`
+- `record_codec.go`: 8,070 B (253 L, CR=0)
+- `record_live.go`: 14,250 B (385 L, CR=0)
+
+Verification:
+- `gofmt -l` clean; all 7 files `<= 30,720 B` and `CR=0`; guarded files diff empty.
+- Exact body equivalence verified against `HEAD` (SHA-256 confirmed by `test` lens; diff is solely the 4 single inter-declaration blank lines trimmed by `gofmt` at split boundaries).
+- `go vet ./internal/wsagent` and `GOOS=windows go vet ./internal/wsagent`: clean (exit 0).
+- `go test -count=1 -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent`: ok (3.661s).
+- Pin-file tests (`transcript_hot_path_test.go`, `pooled_compaction_test.go`, `cron_seams_test.go`, `harness_name_scan_test.go`): ok (20.735s).
+- Full `go test -count=1 -timeout 20m ./internal/wsagent/...` (`ws/exec.locked`, 615.721s): 3,768/3,769 passed; sole failure `TestPermissionSelectionLoweringRecovery` (`holder census is incomplete`) passed in isolation (0.15s). Earlier default-10m run hit deadline at 601.971s; its 3 early holder-census/debounce failures (`TestRouterExploreDegenerationUnsafeRetrySuppressed`, `TestRouterExploreDegenerationTransportFailure`, `TestCapAbortFenceLiftedByFlushedChildMail`) passed in isolation (3.056s).
+- Review (`full` 4-lens, clamped `:large` -> `:medium` to match worker tier `medium`, zero escalation signals) over `4b5ad88b21976e144e5acbb04848e35af212407a..81dab29718d0ffb65f1c0105157d11a9cc9936db`: `correctness` clean (`d077c4c8-01-findings.md`), `fit` clean (`7cc78bb2-01-findings.md`), `test` clean (`87f4e72f-01-findings.md`), `performance` clean (`ef44bdd8-01-findings.md`).
+
+Note: `runner_operations.go:1` header comment and `runner_operations_control.go:765` trailing EOF comment (`// Conversation statuses a State reports.`) were retained verbatim for move-only equivalence.
+
+
+## Resolution (2026-12-24)
+
+Split runner_operations.go, ephemeral_pool.go, and record.go into 7 same-package Go files (<=30,720 B, LF-only) with zero test/allowlist/.gitattributes edits and clean 4-lens full review.
