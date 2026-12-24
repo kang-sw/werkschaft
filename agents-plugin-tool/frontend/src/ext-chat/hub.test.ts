@@ -217,16 +217,18 @@ function gallery(saved: Panel[], titled = false) {
   return { dock, shells, pickers, writes, kinds, icons, state, saved: () => structuredClone(server), activate: (id: string | null) => { state.active = id; dock.syncVisibility(); } };
 }
 
-interface Options { drawers?: Drawer[]; plugins?: Plugin[]; rooms?: Conversation[]; saved?: Panel[]; standalone?: boolean; titled?: boolean }
+interface Options { drawers?: Drawer[]; plugins?: Plugin[]; rooms?: Conversation[]; saved?: Panel[]; standalone?: boolean; titled?: boolean; oldGallery?: boolean }
 async function fixture(t: TestContext, options: Options = {}) {
   body.replaceChildren(); doc.listeners = []; win.listeners = []; doc.hidden = false; doc.activeElement = body; html.attributes.clear();
   timers.clear(); storage.clear(); FakeEventSource.all = []; FakeResizeObserver.live.clear(); win.WsCards = win.WsGalLaunch = undefined;
   const handles = new FakeNode('div'), add = new FakeNode('button'); handles.id = 'tkhandles'; add.id = 'tkadd'; handles.append(add); body.append(handles);
   const cards = options.standalone ? null : gallery(options.saved ?? [], options.titled);
+  // Assets from before the card menu took items from a docked view.
+  if (options.oldGallery) delete (win.WsCards as { refreshGlobalMenu?: unknown }).refreshGlobalMenu;
   const net = {
     drawers: options.drawers ?? [drawer('d1')], plugins: options.plugins ?? [plugin()], rooms: options.rooms ?? [room('a'), room('b')],
     workspaces: [{ workspace_ext_id: 'w', display_name: 'W' }], messages: { a: [message('one', 10)] } as Record<string, Message[]>, limits: {} as object,
-    calls: [] as string[], hold: '', held: [] as { path: string; release(): void }[], fail: '',
+    service: { status: 'running', auth_state: 'connected' }, calls: [] as string[], hold: '', held: [] as { path: string; release(): void }[], fail: '',
   };
   const drafts = new Map<string, Record<string, unknown>>();
   const answerMail = (method: string, path: string, body: unknown): unknown => {
@@ -252,7 +254,7 @@ async function fixture(t: TestContext, options: Options = {}) {
     if (path.startsWith('/mail/')) return answerMail(method, path, body);
     if (path.endsWith('/open-dm')) { net.rooms = [...net.rooms, room('new-dm')]; return { conversation: { conv_id: 'new-dm' } }; }
     if (path.endsWith('/drawers')) return { drawers: net.drawers, available_plugins: net.plugins };
-    if (path.endsWith('/workspaces')) return { workspaces: net.workspaces, capabilities: net.plugins[0]?.capabilities ?? [], limits: net.limits, status: 'running', auth_state: 'connected' };
+    if (path.endsWith('/workspaces')) return { workspaces: net.workspaces, capabilities: net.plugins[0]?.capabilities ?? [], limits: net.limits, ...net.service };
     if (path.includes('/conversations?')) return { conversations: net.rooms };
     const messages = /conversations\/([^/]+)\/messages/.exec(path); if (messages) return { messages: net.messages[messages[1]!] ?? [], has_more_older: false };
     return {};
@@ -277,7 +279,9 @@ async function fixture(t: TestContext, options: Options = {}) {
   const type = (controller: TargetController, text: string): void => { chat(controller).composer.text.value = text; };
   const draft = (controller: TargetController): string => chat(controller).composer.text.value;
   const events = FakeEventSource.all[0]!, sheet = doc.getElementById('ecdrawer')!;
-  return { hub, cards: cards!, net, count, handle, layout, open, chat, type, draft, events, sheet };
+  // What a top handle says about its drawer: the class of its dot and the title.
+  const dot = (id: string): string[] => { const n = handle(id)!.querySelector('.ec-dot')!; return [n.className, (n as unknown as { title: string }).title]; };
+  return { dot, hub, cards: cards!, net, count, handle, layout, open, chat, type, draft, events, sheet };
 }
 
 test('kinds register once and targets follow the services that can open them', async t => {
@@ -318,10 +322,10 @@ test('a card title bar carries the docked controls and gives every one back', as
     for (let round = 0; round < 2; round++) {
       press(root.querySelector('.ec-dock')); await drain(); const bar = root.closest('.bc-in')!.querySelector('.bc-hd')!;
       assert.equal(root.dataset.chrome, 'card'); assert.equal(bar.querySelectorAll('.ec-dock-chrome').length, 1);
-      assert.equal(root.querySelector('.ec-overflow'), null, 'the controls exist once'); assert(bar.querySelector('.ec-overflow')); assert(bar.querySelector('.ec-live')); assert.equal(bar.querySelector('.ec-status'), null);
-      assert.equal(bar.querySelectorAll('.ec-bell').length, id === 'd1' ? 1 : 0, 'only chat has notifications');
+      assert.equal(root.querySelector('.ec-overflow'), null, 'the controls exist once'); assert.deepEqual(bar.querySelector('.ec-dock-chrome')!.children.map(n => n.className), ['ec-live', 'ec-button ec-float'], 'the card menu has the rest');
       press(bar.querySelector('.ec-float')); await drain();
       assert.equal(bar.querySelector('.ec-dock-chrome'), null); assert.equal(bar.querySelector('.bc-acts')!.children.length, 1); assert.equal(root.dataset.chrome, undefined); assert(root.querySelector('.ec-overflow'));
+      assert.equal(root.querySelectorAll('.ec-bell').length, id === 'd1' ? 1 : 0, 'only chat has notifications');
     }
     f.hub.close(); await drain();
   }
@@ -344,8 +348,9 @@ test('a mail that cannot sync turns the quiet dot amber until it can', async t =
     healthy(place + ' starts healthy'); await breakSync(); const issue = amber(place + ' shows the failure');
     assert((issue as unknown as { title: string }).title.startsWith('offline'), 'the reason is one hover away'); assert(issue.getAttribute('aria-label')!.includes('offline')); assert.equal(root.querySelector('.em-mail-notice')!.hidden, false);
     f.net.fail = ''; press(issue); await drain(); healthy(place + ' recovers on retry'); assert.equal(root.querySelector('.em-mail-notice')!.hidden, true);
-    await breakSync(); amber(place + ' fails again'); f.net.fail = ''; press(root.querySelector('.em-mail-notice-close')); await drain(); healthy(place + ' was dismissed');
-    await breakSync(); f.net.fail = ''; c.selectWorkspace('x'); await drain(); healthy(place + ' shows another account'); c.selectWorkspace('w'); await drain(); healthy(place + ' is read afresh');
+    await breakSync(); press(root.querySelector('.em-mail-notice-close')); await drain(); amber(place + ' dismissed the notice only'); assert.equal(root.querySelector('.em-mail-notice')!.hidden, true);
+    await breakSync(); amber(place + ' fails again'); assert.equal(root.querySelector('.em-mail-notice')!.hidden, false);
+    c.selectWorkspace('x'); await drain(); amber(place + ' cannot read another account either'); f.net.fail = ''; c.selectWorkspace('w'); await drain(); healthy(place + ' is read afresh');
   }
   await breakSync(); amber('before floating'); press(bar.querySelector('.ec-float')); await drain();
   assert.equal(bar.querySelector('.ec-sync-issue'), null, 'nothing stays in the card'); assert.equal(root.querySelectorAll('.ec-sync-issue').length, 1);
@@ -353,12 +358,143 @@ test('a mail that cannot sync turns the quiet dot amber until it can', async t =
 
 test('a stopped plugin or a pending sign-in outranks a mail that cannot sync', async t => {
   const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' })] }), c = await f.open('m1'), root = node(c.root), healthy = c.runtime!;
-  f.net.fail = '/mail/threads'; c.mail()!.refresh(); await drain(); assert(root.querySelector('.ec-sync-issue'));
+  f.net.fail = '/mail/threads'; c.mail()!.refresh(); await drain(); assert(root.querySelector('.ec-sync-issue')); assert.deepEqual(f.dot('m1'), ['ec-dot warn', 'Sync issue: offline']);
   for (const state of [{ auth_state: 'needs_auth', active_challenge: { challenge_id: 'x' } }, { status: 'stopped' }, { auth_state: 'reauth_required' }]) {
     c.runtime = { ...healthy, ...state } as typeof c.runtime; c.renderHeader();
     assert.equal(root.querySelector('.ec-sync-issue'), null, JSON.stringify(state)); assert(root.querySelector('.ec-status')); assert.equal(root.querySelector('.ec-live'), null);
   }
   c.runtime = healthy; c.renderHeader(); assert(root.querySelector('.ec-sync-issue'));
+  for (const [state, look] of [[{ plugin_status: 'stopped' }, 'ec-dot off'], [{ plugin_status: 'error' }, 'ec-dot off'], [{ plugin_status: 'rate_limited' }, 'ec-dot off'], [{ auth_state: 'reauth_required' }, 'ec-dot off'], [{ plugin_status: 'starting' }, 'ec-dot']] as const) {
+    f.hub.applyDrawers([drawer('m1', { domain: 'mail', ...state })]); const [shown, title] = f.dot('m1'); assert.equal(shown, look, JSON.stringify(state)); assert(!title!.startsWith('Sync issue'));
+  }
+  f.hub.applyDrawers(f.net.drawers); assert.equal(f.dot('m1')[0], 'ec-dot warn', 'and it is still there afterwards');
+});
+
+const pills = (f: { hub: ExtDockHub }, c: TargetController): number => node(c.root).querySelectorAll('.ec-sync-issue').length + c.chrome.querySelectorAll('.ec-sync-issue').length;
+const wide = 'ec-dot warn', offline = 'Sync issue: offline';
+
+test('a failed read shows in the status and on the handle until the same read works', async t => {
+  const f = await fixture(t), c = await f.open('d1');
+  const fails: [string, string, () => Promise<unknown>][] = [
+    ['the runtime', '/workspaces', async () => { f.events.send('plugin.status'); await drain(); }],
+    ['the rooms', '/conversations?', async () => { f.events.send('conversation.updated', { workspace_id: 'w' }); await drain(); }],
+    ['a requested sync', '/sync-now', () => c.sync()],
+    ['the drawers', '/drawers', () => f.hub.reload()],
+  ];
+  for (const [why, path, run] of fails) {
+    assert.equal(pills(f, c), 0, why); assert.deepEqual(f.dot('d1'), ['ec-dot', 'js.extchat.online'], why);
+    f.net.fail = path; await run(); await drain();
+    assert.equal(pills(f, c), 1, why); assert.deepEqual(f.dot('d1'), [wide, offline], why); assert.equal(c.error.textContent, '', why + ' is not said twice');
+    f.net.fail = ''; press(node(c.root).querySelector('.ec-sync-issue')); await drain();
+    assert.equal(pills(f, c), 0, why + ' works again'); assert.deepEqual(f.dot('d1'), ['ec-dot', 'js.extchat.online'], why);
+  }
+});
+
+test('a sync issue is spelled out only while the service is not online', async t => {
+  const f = await fixture(t), c = await f.open('d1'); f.net.drawers = [drawer('d1', { plugin_status: 'starting' })]; f.net.fail = '/workspaces';
+  f.events.send('plugin.status'); await drain(); assert.equal(c.error.textContent, 'offline'); assert.equal(pills(f, c), 0); assert.equal(f.dot('d1')[0], 'ec-dot');
+  f.net.drawers = [drawer('d1')]; await f.hub.reload(); assert.equal(c.error.textContent, '', 'the status takes it over'); assert.equal(pills(f, c), 1); assert.equal(f.dot('d1')[0], wide);
+});
+
+test('a failed action stays spelled out until a load works', async t => {
+  const f = await fixture(t, { plugins: [plugin({ capabilities: ['chat', 'dm', 'send', 'user_directory', 'open_dm'] })] }), c = await f.open('d1');
+  f.net.fail = '/open-dm'; await c.openDM(['alice']); assert.equal(c.error.textContent, 'offline'); assert.equal(pills(f, c), 0); assert.equal(f.dot('d1')[0], 'ec-dot');
+  f.net.fail = '/workspaces'; f.events.send('plugin.status'); await drain(); assert.equal(c.error.textContent, 'offline'); assert.equal(pills(f, c), 1);
+  f.net.fail = ''; f.events.send('plugin.status'); await drain(); assert.equal(c.error.textContent, ''); assert.equal(pills(f, c), 0);
+});
+
+test('a sync issue outlives closing and the controller, and ends with the next load', async t => {
+  const ids = Array.from({ length: dormantCap + 2 }, (_, i) => 'd' + i), f = await fixture(t, { drawers: ids.map(id => drawer(id)) }), first = await f.open('d0');
+  f.net.fail = '/workspaces'; f.events.send('plugin.status'); await drain(); f.hub.close(); await drain(); assert(!first.active); assert.deepEqual(f.dot('d0'), [wide, offline], 'closed');
+  f.net.fail = ''; for (const id of ids.slice(1)) await f.open(id); f.hub.close(); await drain();
+  assert(!f.hub.controllers.has('d0')); assert(first.disposed); assert.deepEqual(f.dot('d0'), [wide, offline], 'trimmed'); for (const id of ids.slice(1)) assert.equal(f.dot(id)[0], 'ec-dot', id);
+  f.net.hold = '/workspaces'; const again = await f.open('d0'); assert.notEqual(again, first); assert.deepEqual(f.dot('d0'), [wide, offline], 'still being read');
+  f.net.hold = ''; for (const held of f.net.held.splice(0)) held.release(); await drain(); assert.equal(f.dot('d0')[0], 'ec-dot'); assert.equal(pills(f, again), 0); assert.equal(f.hub.issues.size, 0);
+});
+
+test('one read that works says nothing about another that does not', async t => {
+  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' })] }), c = await f.open('m1'), known = (): string[] => [...f.hub.issues.get('m1')?.keys() ?? []].sort();
+  const mail = async (fail: string): Promise<void> => { f.net.fail = fail; c.mail()!.refresh(); await drain(); };
+  await mail('/mail/threads'); assert.deepEqual(known(), ['list']); f.net.fail = '/drawers'; await f.hub.reload(); assert.deepEqual(known(), ['drawers', 'list']);
+  f.net.fail = '/mail/'; await c.load(); await drain(); assert(!known().includes('load')); assert(known().includes('list')); assert(known().includes('drawers'));
+  await mail('/mail/folders'); assert(known().includes('folders')); assert(!known().includes('list'), 'the rows were read'); assert(known().includes('drawers'));
+  await mail(''); assert.deepEqual(known(), ['drawers']); assert.equal(pills(f, c), 1);
+  f.net.fail = '/workspaces'; await f.hub.reload(); assert.deepEqual(known(), []); c.needs.runtime = true; await c.flush(); assert.deepEqual(known(), ['load']);
+  f.net.fail = '/mail/threads'; await c.load(); await drain(); c.mail()!.refresh(); await drain(); assert.deepEqual(known(), ['list']);
+  f.hub.close(); await drain(); assert.deepEqual(known(), ['list']); f.hub.dispose(); assert.equal(f.hub.issues.size, 0);
+});
+
+test('after a failed load a change of rooms loads everything once and never spins', async t => {
+  const f = await fixture(t), c = await f.open('d1'), reads = (): number => f.count('/workspaces'), change = async (): Promise<void> => { f.events.send('conversation.updated', { workspace_id: 'w' }); await drain(); };
+  let before = reads(); await change(); assert.equal(reads(), before, 'rooms alone are enough while all is well');
+  f.net.fail = '/workspaces'; f.events.send('plugin.status'); await drain(); assert.equal(reads(), before + 1, 'no retry on its own'); assert(!Object.values(c.needs).some(Boolean));
+  await change(); assert.equal(reads(), before + 2); assert.equal(pills(f, c), 1); before = reads();
+  f.net.fail = ''; await change(); assert.equal(reads(), before + 1); assert.equal(pills(f, c), 0); await change(); assert.equal(reads(), before + 1);
+});
+
+test('a sync issue goes with its drawer, but not while a draft keeps that', async t => {
+  const f = await fixture(t), c = await f.open('d1'); f.type(c, 'orphan'); f.net.fail = '/workspaces'; f.events.send('plugin.status'); await drain(); assert.equal(f.hub.issues.size, 1);
+  f.net.drawers = []; f.net.fail = ''; f.events.send('drawer.changed'); await drain(); assert(f.hub.lost.has('d1')); assert.equal(f.hub.issues.size, 1); assert.equal(f.dot('d1')[0], 'ec-dot off');
+  c.discard(); await f.hub.reload(); assert.equal(f.handle('d1'), null); assert.equal(f.hub.issues.size, 0);
+  f.hub.setSyncIssue('d1', 'load', 'late'); assert.equal(f.hub.issues.size, 0, 'a late answer keeps nothing for it');
+});
+
+const panelOf = (f: { cards: ReturnType<typeof gallery> }, c: TargetController): string => f.cards.saved().find(p => (p.data as { drawer_id: string }).drawer_id === c.id)!.id;
+const barOf = (c: TargetController): FakeNode => node(c.root).closest('.bc-in')!.querySelector('.bc-hd')!;
+
+test('the card menu lists what the drawer menu does, with the workspaces and the bell', async t => {
+  const page = win as unknown as { werkschaftNotify?: object }; page.werkschaftNotify = { notify: () => true, onClick: () => {} }; t.after(() => { delete page.werkschaftNotify; });
+  const f = await fixture(t, { titled: true, drawers: [drawer('d1', { workspace_ext_id: '' }), drawer('m1', { domain: 'mail' })] }); f.net.workspaces.push({ workspace_ext_id: 'x', display_name: 'X' });
+  const items = (c: TargetController) => f.cards.dock.menuItems(panelOf(f, c)), acts = (c: TargetController): string[] => items(c).map(i => i.act), pick = (c: TargetController, act: string): void => items(c).find(i => i.act === act)!.run();
+  const c = await f.open('d1'), root = node(c.root), own = (): string[] => root.querySelector('.ec-menu')!.children.map(n => n.textContent);
+  assert.deepEqual(own(), ['rename', 'refresh', 'capabilities', 'remove_drawer'].map(key => 'js.extchat.' + key)); assert(root.querySelector('.ec-workspace')); assert(root.querySelector('.ec-bell'));
+  press(root.querySelector('.ec-dock')); await drain(); await f.layout(c);
+  assert.deepEqual(acts(c), ['workspace:w', 'workspace:x', 'rename', 'refresh', 'capabilities', 'notices', 'remove-drawer']);
+  for (const gone of ['.ec-overflow', '.ec-workspace', '.ec-bell']) assert.equal(root.closest('.bc-in')!.querySelector(gone), null, gone);
+  assert.deepEqual(items(c).slice(0, 3).map(i => [i.label, i.checked]), [['W', true], ['X', false], ['js.extchat.rename', undefined]]);
+  pick(c, 'workspace:x'); await drain(); assert.equal(c.workspace, 'x'); assert.deepEqual(items(c).slice(0, 2).map(i => i.checked), [false, true]);
+  const { sync } = c; let synced = 0; c.sync = () => { synced++; return sync.call(c); }; pick(c, 'refresh'); await drain(); assert.equal(synced, 1);
+  const before = items(c).find(i => i.act === 'notices')!.label; pick(c, 'notices'); await drain(); assert.equal(f.hub.notices.state(), 'on'); assert(acts(c).includes('notices-off')); assert.notEqual(items(c).find(i => i.act === 'notices')!.label, before);
+  pick(c, 'notices-off'); await drain(); assert.equal(f.hub.notices.state(), 'off'); assert(!acts(c).includes('notices-off'));
+  const m = await f.open('m1'); press(node(m.root).querySelector('.ec-dock')); await drain(); assert.deepEqual(acts(m), ['rename', 'refresh', 'capabilities', 'remove-drawer'], 'a pinned mail has no choice and no bell');
+  const last = items(m).at(-1)!; assert.deepEqual([last.cls, last.hold], ['danger', true]); assert(items(m).slice(0, -1).every(i => !i.hold)); last.run(); await drain(); assert.equal(f.count('DELETE /drawers/m1'), 1); assert.equal(f.cards.saved().length, 1);
+});
+
+test('a card without that menu keeps every control within reach', async t => {
+  for (const options of [{ titled: true, oldGallery: true }, { titled: false }, { titled: false, oldGallery: true }]) {
+    const f = await fixture(t, { ...options, drawers: [drawer('d1', { workspace_ext_id: '' })] }), c = await f.open('d1'); f.net.workspaces.push({ workspace_ext_id: 'x', display_name: 'X' }); await c.load();
+    press(node(c.root).querySelector('.ec-dock')); await drain(); const at = options.titled ? c.chrome as unknown as FakeNode : node(c.root); assert.equal(node(c.root).dataset.host, 'global');
+    for (const control of ['.ec-workspace', '.ec-live', '.ec-bell', '.ec-overflow', '.ec-float']) assert.equal(at.querySelectorAll(control).length, 1, control + JSON.stringify(options));
+    f.hub.dispose();
+  }
+});
+
+test('the card menu works before the view has loaded and while its service offers nothing', async t => {
+  const f = await fixture(t, { titled: true, saved: [{ id: 'gp-1', kind: 'ext-chat', data: { drawer_id: 'd1' } }] }), acts = (): string[] => f.cards.dock.menuItems('gp-1').map(i => i.act);
+  const c = f.hub.controllers.get('d1')!; assert(!c.loaded); for (const act of ['rename', 'refresh', 'remove-drawer']) assert(acts().includes(act), act);
+  f.net.workspaces = []; f.cards.activate('gp-1'); await drain(); await f.layout(c); assert.equal(c.views.size, 0); assert(node(c.root).textContent.includes('js.extchat.workspace_removed'));
+  for (const act of ['rename', 'refresh', 'remove-drawer']) assert(acts().includes(act), act); assert(barOf(c).querySelector('.ec-float'));
+});
+
+test('nothing of a view stays in the title bar of a card it left', async t => {
+  const f = await fixture(t, { titled: true }), c = await f.open('d1'), root = node(c.root), dock = async (): Promise<[string, FakeNode]> => { press(root.querySelector('.ec-dock')); await drain(); return [panelOf(f, c), barOf(c)]; };
+  const clean = (id: string, bar: FakeNode, why: string): void => { assert.equal(bar.querySelector('.ec-dock-chrome'), null, why); assert.deepEqual(f.cards.dock.menuItems(id), [], why); assert.equal(root.dataset.chrome, undefined, why); };
+  let [id, bar] = await dock(); assert(bar.querySelector('.ec-dock-chrome')); assert(f.cards.dock.menuItems(id).length); press(bar.querySelector('.ec-float')); await drain(); await f.layout(c); clean(id, bar, 'undocked');
+  const attach = c.attach.bind(c); let refused: FakeNode | undefined;
+  c.attach = host => { attach(host); if (host.mode === 'global') { refused = barOf(c); assert(refused.querySelector('.ec-dock-chrome')); throw new Error('failed after moving'); } };
+  assert.equal(await f.cards.dock.dockGlobal({ kind: 'ext-chat', data: { drawer_id: 'd1' } }), false); await drain(); c.attach = attach; clean('', refused!, 'rolled back'); assert(f.sheet.contains(root)); assert(root.querySelector('.ec-overflow'));
+  [id, bar] = await dock(); f.net.drawers = [drawer('d1', { plugin_status: 'stopped' })]; f.events.send('plugin.status'); await drain(); assert(bar.isConnected, 'the card stays'); clean(id, bar, 'asleep');
+  f.net.drawers = [drawer('d1')]; f.events.send('plugin.status'); await drain(); await f.layout(c); assert(bar.querySelector('.ec-dock-chrome')); assert(f.cards.dock.menuItems(id).length);
+  f.hub.dispose(); clean(id, bar, 'disposed');
+});
+
+test('a Float waiting for its turn keeps the pressed button and its focus', async t => {
+  const f = await fixture(t, { titled: true, drawers: [drawer('d1'), drawer('d2')] }), c = await f.open('d1'); press(node(c.root).querySelector('.ec-dock')); await drain(); await f.layout(c);
+  const other = await f.open('d2'), bar = barOf(c), button = bar.querySelector('.ec-float')!; let open!: () => void; f.cards.state.gate = new Promise(resolve => { open = resolve; });
+  void other.hub.dock(other); await drain(); button.focus(); press(button); await drain(); assert(c.moving); assert.equal(node(c.root).dataset.host, 'global');
+  f.net.drawers = [drawer('d1', { label: 'renamed' }), drawer('d2')]; f.net.fail = '/workspaces'; f.events.send('plugin.status'); await drain();
+  assert.equal(f.dot('d1')[0], wide); assert.equal(bar.querySelector('.ec-float'), button); assert.equal(doc.activeElement, button);
+  open(); await drain(); assert.equal(node(c.root).dataset.host, 'drawer'); assert.equal(bar.querySelector('.ec-dock-chrome'), null); await f.layout(c); assert.equal(pills(f, c), 1, 'what changed meanwhile shows afterwards');
 });
 
 test('the mail card has an envelope even when the page was built without one', async t => {
@@ -526,7 +662,7 @@ test('a changed limit rebuilds the views without losing the draft', async t => {
   f.net.limits = { max_text_bytes: 10 }; f.events.send('plugin.status'); await drain();
   assert.notEqual(c.views.get('chat'), view); assert.equal(f.draft(c), 'limits'); assert(node(c.root).contains(node(c.views.get('chat')!.host)));
   // A failed revalidation keeps the usable view on screen.
-  f.net.fail = '/workspaces'; f.events.send('plugin.status'); await drain(); assert.equal(f.draft(c), 'limits'); assert.equal(c.error.textContent, 'offline');
+  f.net.fail = '/workspaces'; f.events.send('plugin.status'); await drain(); assert.equal(f.draft(c), 'limits'); assert(node(c.root).querySelector('.ec-sync-issue')); assert.equal(c.error.textContent, '');
 });
 
 test('stale answers never reach a newer view', async t => {

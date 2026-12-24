@@ -9,7 +9,7 @@ import { FolderSidebar } from './mail-folders.ts';
 import type { FolderHost } from './mail-folders.ts';
 import { setData, setText, show } from './mail-list-dom.ts';
 import { breakpoint, copyMailState, defaultOpen, effectiveLayout, filtered, forwardSeed, localCopy, MailListing, newMailState, noFilters, replySeed, rowDensity } from './mail-list-model.ts';
-import type { Breakpoint, MailAction, MailFilters, MailFolder, MailLayout, MailMessage, MailSort, MailState, MailSummary } from './mail-list-model.ts';
+import type { Breakpoint, MailAction, MailFilters, MailFolder, MailLayout, MailMessage, MailSort, MailSource, MailState, MailSummary } from './mail-list-model.ts';
 import { MailToolbar } from './mail-list-toolbar.ts';
 import type { ToolbarHost } from './mail-list-toolbar.ts';
 import { ListPane } from './mail-list.ts';
@@ -20,8 +20,8 @@ import { detailOccludes } from './state.ts';
 import type { RenderContext } from './wsext-render.ts';
 
 export interface MailViewOptions { api: ChatAPI; plugin: string; workspace: string; ctx: RenderContext; store: MailDraftStore; canSend: boolean; state?: MailState;
-  /** Why folders or rows cannot be read right now. Null once they can, after a dismissal and when the view goes away. */
-  onSyncErrorChange?(error: string | null): void }
+  /** Every finished read of the folders or the rows: why it failed, or null. Dismissing the notice or closing the view reports nothing. */
+  onSync?(source: MailSource, error: string | null): void }
 const readDelay = 120, nearMargin = '600px 0px';
 
 /**
@@ -36,7 +36,7 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
   readonly host = el('div', 'em-shell'); readonly options: MailViewOptions; readonly listing: MailListing; readonly dock: MailDraftDock; readonly selected = new Set<string>(); suspended = true; disposed = false; busy = false;
   readonly plugin: string; readonly workspace: string; readonly ctx: RenderContext; readonly canCompose: boolean;
   readonly toolbar: MailToolbar; readonly sidebar: FolderSidebar; readonly list: ListPane; readonly reader: ReaderPane; readonly archive: MailArchiveTrim;
-  private readonly workspaceHost = el('div', 'em-mail-workspace'); private readonly notice = el('div', 'em-mail-notice'); private readonly noticeText = el('span'); private noticeFor = ''; private syncError = '';
+  private readonly workspaceHost = el('div', 'em-mail-workspace'); private readonly notice = el('div', 'em-mail-notice'); private readonly noticeText = el('span'); private noticeFor = '';
   private at: Breakpoint = 'wide'; private density: Breakpoint = 'wide'; private size: ResizeObserver | null = null; private refreshing = 0; private again = false; private turn = 0; private pending: { list: number; reader: number } | null;
   private readonly cards = new Map<Element, MessageCard>(); private readonly near = new Map<Element, IntersectionObserver>(); private seen: IntersectionObserver | null = null; private nearList: IntersectionObserver | null = null; private nearReader: IntersectionObserver | null = null;
   // Messages the user marked unread, and ones whose read was refused, are left alone while open.
@@ -45,7 +45,7 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
   constructor(options: MailViewOptions) {
     this.options = options; const { api, plugin, workspace } = options; this.plugin = plugin; this.workspace = workspace; this.ctx = options.ctx; this.canCompose = options.canSend;
     const state = options.state ? copyMailState(options.state) : newMailState(); this.pending = options.state ? { list: state.listTop, reader: state.readerTop } : null;
-    this.listing = new MailListing(api, plugin, workspace, state, () => { this.reportSync(); this.render(); }); this.toolbar = new MailToolbar(this); this.sidebar = new FolderSidebar(this, () => { this.sidebar.open = false; this.render(); this.toolbar.sidebarButton.focus(); }); this.list = new ListPane(this); this.reader = new ReaderPane(this);
+    this.listing = new MailListing(api, plugin, workspace, state, () => this.render(), (source, error) => options.onSync?.(source, error)); this.toolbar = new MailToolbar(this); this.sidebar = new FolderSidebar(this, () => { this.sidebar.open = false; this.render(); this.toolbar.sidebarButton.focus(); }); this.list = new ListPane(this); this.reader = new ReaderPane(this);
     this.dock = new MailDraftDock(options.store, options.canSend, () => this.refresh()); this.archive = new MailArchiveTrim(api, plugin, workspace, () => this.refresh());
     const body = el('div', 'em-mail-body'), main = el('div', 'em-mail-main'); this.notice.setAttribute('role', 'status'); this.notice.hidden = true; this.notice.append(this.noticeText, button(tr("js.extchat.close"), () => this.say(''), 'em-ibtn em-mail-notice-close'));
     this.workspaceHost.append(this.list.host, this.reader.host); main.append(this.toolbar.host, this.notice, this.archive.host, this.workspaceHost); body.append(this.sidebar.scrim, this.sidebar.host, main); this.host.append(body, this.dock.host);
@@ -83,7 +83,7 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
   capture(): MailState { if (!this.suspended) this.saveScroll(); return copyMailState(this.state); }
   dispose(): void {
     if (this.disposed) return;
-    this.setActive(false); this.disposed = true; this.listing.dispose(); this.reportSync(); this.list.dispose(); this.reader.dispose(); this.archive.dispose(); this.dock.dispose(); this.cards.clear(); this.host.remove();
+    this.setActive(false); this.disposed = true; this.listing.dispose(); this.list.dispose(); this.reader.dispose(); this.archive.dispose(); this.dock.dispose(); this.cards.clear(); this.host.remove();
   }
   private saveScroll(): void { this.state.listTop = this.pending?.list ?? this.list.scroll.scrollTop; this.state.readerTop = this.pending?.reader ?? this.reader.scroll.scrollTop; }
 
@@ -124,8 +124,7 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
     if (this.pending && listing.loaded && (layout === 'list-only' ? state.expanded : active ? [active] : []).every(id => listing.details.has(id) || listing.detailErrors.has(id))) { const { list, reader } = this.pending; this.pending = null; this.list.scroll.scrollTop = list; this.reader.scroll.scrollTop = reader; }
     this.settle();
   }
-  private say(text: string): void { this.noticeFor = text; if (!text) { this.listing.dismiss(); this.reportSync(); } this.render(); }
-  private reportSync(): void { const { error } = this.listing; if (error === this.syncError) return; this.syncError = error; this.options.onSyncErrorChange?.(error || null); }
+  private say(text: string): void { this.noticeFor = text; if (!text) this.listing.dismiss(); this.render(); }
 
   // ---- List and reader ----
 

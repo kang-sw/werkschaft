@@ -24,7 +24,7 @@
 /* Keyboard focus shows the full label. The outline stays inside the scroller. */
 #tkhandles .ec-handle:focus-visible{flex-shrink:0;outline:1.5px solid var(--wb-primary);outline-offset:-2px}
 .ec-icon{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
-.ec-dot{width:6px;height:6px;background:var(--wb-ok);border-radius:50%}.ec-dot.off{background:var(--wb-muted-fg)}
+.ec-dot{width:6px;height:6px;background:var(--wb-ok);border-radius:50%}.ec-dot.off{background:var(--wb-muted-fg)}.ec-dot.warn{background:var(--wb-warn)}
 .ec-drawer[open] .tk-dr-clip{height:var(--tkh);visibility:visible;transition:height .18s ease-out,visibility 0s}
 /* Each floating view brings its own host. A closed one stays hidden until the gallery releases it. */
 .ec-float-host{position:absolute;inset:0}.ec-float-host[hidden]{display:none}

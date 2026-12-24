@@ -113,7 +113,7 @@ const message=(id:string,client='',state='committed',ts=10):Message=>({ext_msg_i
 const drawerRow=(extra:Partial<Drawer>={}):Drawer=>({drawer_id:'d1',plugin_id:'p',domain:'chat',workspace_ext_id:'w',label:'',accent:'blue',hidden:false,plugin_status:'running',auth_state:'connected',unread_count:0,unread_mention_count:0,workspace_removed:false,...extra});
 // A real controller behind an inert hub: no discovery, events or placement.
 const controller=():TargetController=>new TargetController({
-  api:{} as ChatAPI,pageVisible:true,plugins:()=>[],missing:()=>false,canDock:()=>false,reload:async()=>{},close:()=>{},
+  api:{} as ChatAPI,pageVisible:true,plugins:()=>[],missing:()=>false,canDock:()=>false,cardMenu:false,syncIssue:()=>'',setSyncIssue:()=>{},reload:async()=>{},close:()=>{},
   dock:async()=>false,float:async()=>false,remove:async()=>{},resized:()=>{},releaseDirectory:()=>{},
 } satisfies ControllerHub,drawerRow());
 const folder=(id:string,role='sent',extra:Partial<Conversation>={}):Conversation=>({conversation_ext_id:id,kind:'mail_folder',folder_role:role,is_archived:false,tombstone:false,...extra} as Conversation);

@@ -471,14 +471,14 @@ test('the mail reader resolves an escaped inline CID through its own archived bl
   view.dispose();
 });
 
-test('a view reports why it cannot sync once per change and takes it back', async () => {
-  const f = fixture({ a: [mail('a1')] }), told: (string | null)[] = [];
-  const view = new MailView({ api: f.api, plugin: 'p', workspace: 'w', ctx: { plugin: 'p', mention: () => {}, channel: () => {}, quote: () => {} }, store: f.store, canSend: true, onSyncErrorChange: error => { told.push(error); } });
-  f.sheet.replaceChildren(node(view.host)); view.setActive(true); measure(f.sheet, 1400); await drain(); assert.deepEqual(told, [], 'a healthy start says nothing');
-  const refresh = async (refuse: string): Promise<(string | null)[]> => { f.net.refuse = refuse; view.refresh(); await drain(); return told.splice(0); }, notice = one(node(view.host), 'em-mail-notice');
-  assert.deepEqual(await refresh('/mail/threads'), ['not here']); assert(!notice.hidden); assert.deepEqual(await refresh('/mail/threads'), [], 'folders that load do not clear the rows');
-  assert.deepEqual(await refresh(''), [null]); assert(notice.hidden);
-  assert.deepEqual(await refresh('/mail/folders'), ['not here']); assert.deepEqual(await refresh(''), [null]);
-  await refresh('/mail/threads'); press(one(node(view.host), 'em-mail-notice-close')); assert.deepEqual(told.splice(0), [null]); assert(notice.hidden);
-  await refresh('/mail/threads'); view.dispose(); assert.deepEqual(told.splice(0), [null]); view.dispose(); assert.deepEqual(told, []);
+test('a view reports each read on its own and nothing for a dismissal or its end', async () => {
+  const f = fixture({ a: [mail('a1')] }), told: string[] = [];
+  const view = new MailView({ api: f.api, plugin: 'p', workspace: 'w', ctx: { plugin: 'p', mention: () => {}, channel: () => {}, quote: () => {} }, store: f.store, canSend: true, onSync: (source, error) => { told.push(source + ': ' + (error ?? 'ok')); } });
+  f.sheet.replaceChildren(node(view.host)); view.setActive(true); measure(f.sheet, 1400); await drain(); assert.deepEqual([...new Set(told.splice(0))].sort(), ['folders: ok', 'list: ok']);
+  const refresh = async (refuse: string): Promise<string[]> => { f.net.refuse = refuse; view.refresh(); await drain(); return told.splice(0); }, notice = one(node(view.host), 'em-mail-notice');
+  assert.deepEqual(await refresh('/mail/threads'), ['folders: ok', 'list: not here'], 'folders that load do not clear the rows'); assert(!notice.hidden);
+  assert.deepEqual(await refresh(''), ['folders: ok', 'list: ok']); assert(notice.hidden);
+  assert.deepEqual(await refresh('/mail/folders'), ['folders: not here', 'list: ok']); assert(!notice.hidden);
+  press(one(node(view.host), 'em-mail-notice-close')); assert.deepEqual(told, []); assert(notice.hidden);
+  await refresh('/mail/folders'); assert(!notice.hidden, 'a new failure shows it again'); view.dispose(); view.dispose(); assert.deepEqual(told, []);
 });

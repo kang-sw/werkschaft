@@ -9,15 +9,15 @@ import { ChatView } from './chat-view.ts';
 import type { RoomPane } from './chat-view.ts';
 import { MailView } from './mail-view.ts';
 import { MailDraftStore } from './mail-draft-store.ts';
-import type { MailState } from './mail-list-model.ts';
+import type { MailSource, MailState } from './mail-list-model.ts';
 import { ContactsOrgView, profile } from './contacts-org-view.ts';
 import { SearchView } from './search-view.ts';
 import { accentSelect } from './popover-add.ts';
 import { say } from './local-text.ts';
-import type { NoticePrefs, NoticeTarget } from './notifications.ts';
+import type { NoticePrefs, NoticeState, NoticeTarget } from './notifications.ts';
 import { captureView, restoreView } from './snapshot.ts';
 import type { ViewSnapshot } from './snapshot.ts';
-import type { DockHandle, DockHost, DockKind } from '../lib/global-docking-contract.ts';
+import type { DockHandle, DockHost, DockKind, DockMenuItem } from '../lib/global-docking-contract.ts';
 import type { RenderContext } from './wsext-render.ts';
 
 type View = ChatView | MailView | ContactsOrgView | SearchView;
@@ -40,6 +40,13 @@ const statusKey = (status: string, auth: string): string => {
   return statusKeys[down ? status : auth] || statusKeys[status] || "js.extchat.online";
 };
 export function statusLabel(status: string, auth: string): string { return tr(statusKey(status, auth)); }
+export function serviceOnline(status: string, auth: string): boolean { return statusKey(status, auth) === "js.extchat.online"; }
+export function syncIssueName(): string { return say('동기화 오류', 'Sync issue'); }
+export function errorText(e: unknown): string { return e instanceof Error && e.message || String(e); }
+
+// The reads that keep a drawer current. Each failure lasts until the same one
+// works again. 'load' covers the runtime, the rooms and a requested sync.
+export type SyncSource = 'load' | 'drawers' | MailSource;
 
 // What one target needs from its document hub.
 export interface ControllerHub {
@@ -49,6 +56,11 @@ export interface ControllerHub {
   plugins(): readonly Plugin[];
   missing(id: string): boolean;
   canDock(id: string): boolean;
+  // The gallery lists a docked view's menuItems() in the card's own menu.
+  readonly cardMenu: boolean;
+  // Why one source, or any of them, cannot be read. Empty while all can.
+  syncIssue(id: string, source?: SyncSource): string;
+  setSyncIssue(id: string, source: SyncSource, text: string): void;
   reload(): Promise<void>;
   close(controller: TargetController): void;
   dock(controller: TargetController): Promise<unknown>;
@@ -85,8 +97,8 @@ export class TargetController implements DockHandle {
   moving = false;
   // The move replaced its focused button, leaving focus on nothing.
   stranded = false;
-  // Why the mail view cannot read its archive although the service is fine.
-  mailError = '';
+  // The last action that failed, until a load works. Failed reads are sync issues of the hub.
+  problem = '';
   needs = noNeeds(); size: ResizeObserver | null = null;
   readonly ephemeral = new Map<string, { text: string; expires: number; room: string }>(); ephemeralTimer = 0;
 
@@ -195,7 +207,7 @@ export class TargetController implements DockHandle {
     if (focused instanceof HTMLElement && this.root.contains(focused)) focused.blur();
     this.retireViews(); this.epoch++; this.generation++; this.loaded = false; this.loading = false; this.signature = this.opening = '';
     this.runtime = null; this.rooms = []; this.needs = noNeeds(); this.width = 0; this.navSignature = this.headerSignature = '';
-    this.error.textContent = ''; this.leaveBar(); this.header.replaceChildren(); this.main.replaceChildren();
+    this.problem = this.error.textContent = ''; this.leaveBar(); this.header.replaceChildren(); this.main.replaceChildren();
   }
   retireViews(): void {
     for (const [tab, view] of this.views) {
@@ -260,7 +272,8 @@ export class TargetController implements DockHandle {
   // Hidden views catch up when shown. During a move the header has to wait:
   // replacing the focused button would cancel the move.
   syncDrawer(): void {
-    if (!this.active || this.moving) return;
+    if (!this.active) return;
+    this.renderError(); if (this.moving) return;
     const label = this.drawer.label || tr("js.extchat.client");
     if (this.root.getAttribute('aria-label') !== label) this.root.setAttribute('aria-label', label);
     this.renderHeader();
@@ -288,17 +301,19 @@ export class TargetController implements DockHandle {
   async flush(): Promise<void> {
     if (!this.active || !this.running || !this.loaded) return;
     const { runtime, rooms, messages, proposals, drafts } = this.needs, before = this.views.get(this.tab), { opening } = this; this.needs = noNeeds();
+    // Rooms alone cannot tell that a failed load works again.
+    const full = runtime || rooms && !!this.hub.syncIssue(this.id, 'load');
     try {
-      if (runtime) await this.load();
+      if (full) await this.load();
       // Only a list requested after the message was opened is sure to have it.
-      if (opening || (rooms && !runtime)) await this.loadRooms();
+      if (opening || (rooms && !full)) await this.loadRooms();
       if (opening && opening === this.opening && this.active && this.running) { this.showOpened(); return; }
       const view = this.views.get(this.tab);
       if (!this.active || view !== before) return;
       if (view instanceof MailView) { if (runtime || rooms || messages) view.refresh(); if (drafts) view.refreshDrafts(); return; }
       if (!roomView(view)) return;
       if (messages) view.refresh(); else if (proposals) void view.pane?.proposals();
-    } catch (e) { if (opening) this.opening = ''; report(e, this.error); }
+    } catch (e) { if (opening) { this.opening = ''; this.setProblem(errorText(e)); } else this.hub.setSyncIssue(this.id, 'load', errorText(e)); }
   }
   // Without a mail view nothing is lost: showing one reads the drafts again.
   onDraft(kind: string, event: LiveEvent): void {
@@ -314,7 +329,7 @@ export class TargetController implements DockHandle {
     return runtime.workspaces.length ? '' : "js.extchat.no_workspaces";
   }
   showUnavailable(key: string): void {
-    this.retireViews(); this.signature = this.navSignature = ''; this.renderHeader();
+    this.retireViews(); this.signature = this.navSignature = ''; if (!this.moving) this.renderHeader();
     const note = el('div', 'ec-empty');
     note.append(el('p', '', tr(key)), holdButton(tr("js.extchat.remove_drawer"), () => { void this.hub.remove(this); }));
     this.main.replaceChildren(note);
@@ -325,20 +340,20 @@ export class TargetController implements DockHandle {
       if (this.hub.missing(this.id)) { this.loaded = true; this.showUnavailable("js.extchat.unavailable"); return; }
       const runtime = await api.call<Runtime>(api.plugin(drawer.plugin_id) + '/workspaces');
       if (gen !== this.generation) return;
-      runtime.workspaces ||= []; this.runtime = runtime; this.caps = new Set(runtime.capabilities || []); this.error.textContent = '';
+      runtime.workspaces ||= []; this.runtime = runtime; this.caps = new Set(runtime.capabilities || []); this.setProblem('');
       if (!drawer.workspace_ext_id && !runtime.workspaces.some(w => w.workspace_ext_id === this.workspace)) this.workspace = runtime.workspaces[0]?.workspace_ext_id || '';
       const reason = this.reason(runtime);
-      if (reason) { this.loaded = true; this.showUnavailable(reason); return; }
+      if (reason) { this.loaded = true; this.hub.setSyncIssue(this.id, 'load', ''); this.showUnavailable(reason); return; }
       this.syncDrawer();
       const signature = JSON.stringify([this.workspace, [...this.caps].sort(), runtime.limits]);
       if (signature !== this.signature) { this.retireViews(); this.signature = signature; }
       if (!tabs(this.caps).includes(this.tab)) this.tab = tabs(this.caps)[0]!;
       await this.loadRooms(); if (gen !== this.generation) return;
-      this.loaded = true; this.showTab(this.tab);
+      this.loaded = true; this.hub.setSyncIssue(this.id, 'load', ''); this.showTab(this.tab);
     } catch (e) {
       if (gen !== this.generation) return;
       // A failed revalidation keeps views that are already usable.
-      report(e, this.error); this.loaded = true; if (!this.views.size) this.showUnavailable("js.extchat.unavailable");
+      this.loaded = true; this.hub.setSyncIssue(this.id, 'load', errorText(e)); if (!this.views.size) this.showUnavailable("js.extchat.unavailable");
     } finally { if (gen === this.generation) this.loading = false; }
   }
   // Overlapping reads settle together on the newest list, so whoever waits
@@ -367,7 +382,7 @@ export class TargetController implements DockHandle {
       if (epoch !== this.epoch) return;
       await this.hub.reload(); if (epoch !== this.epoch) return;
       this.needs.runtime = this.needs.messages = true; await this.flush();
-    } catch (e) { if (epoch === this.epoch) report(e, this.error); }
+    } catch (e) { if (epoch === this.epoch) this.hub.setSyncIssue(this.id, 'load', errorText(e)); }
   }
   selectWorkspace(workspace: string): void {
     if (workspace === this.workspace) return;
@@ -376,27 +391,50 @@ export class TargetController implements DockHandle {
   }
 
   // --- rendering ---------------------------------------------------------------
+  // A runtime that cannot be read again may be out of date. The drawer list
+  // knows the service then, and it is what the top handle shows.
+  service(): { status: string; auth: string; challenge: Challenge | undefined; online: boolean } {
+    const d = this.drawer, r = this.runtime, now = this.hub.syncIssue(this.id, 'load') ? null : r, challenge = r?.active_challenge;
+    const status = now?.status ?? d.plugin_status, auth = now?.auth_state ?? d.auth_state;
+    return { status, auth, challenge, online: !challenge && serviceOnline(status, auth) };
+  }
+  setProblem(text: string): void { this.problem = text; this.renderError(); }
+  // While the service is up, the amber status alone tells of a sync issue.
+  renderError(): void {
+    const text = [...new Set([this.problem, this.service().online ? '' : this.hub.syncIssue(this.id)])].filter(Boolean).join('\n');
+    if (this.error.textContent !== text) this.error.textContent = text;
+  }
+  get notices(): NoticePrefs | undefined { return this.kind === 'ext-chat' ? this.hub.notices : undefined; }
+  // The workspaces to choose from. Empty when there is no choice.
+  get choices(): Runtime['workspaces'] { const all = this.runtime?.workspaces || []; return !this.drawer.workspace_ext_id && all.length > 1 ? all : []; }
+  // For ⋯ in the drawer, and for the card's own menu, which also takes over the
+  // workspace choice and the bell.
+  menuItems(docked = true): DockMenuItem[] {
+    const { notices } = this, state = notices?.state(), items: DockMenuItem[] = [];
+    if (docked) for (const w of this.choices) items.push({ act: 'workspace:' + w.workspace_ext_id, label: w.display_name, checked: w.workspace_ext_id === this.workspace, run: () => this.selectWorkspace(w.workspace_ext_id) });
+    items.push({ act: 'rename', label: tr("js.extchat.rename"), run: () => this.rename() }, { act: 'refresh', label: tr("js.extchat.refresh"), run: () => { void this.sync(); } },
+      { act: 'capabilities', label: tr("js.extchat.capabilities"), run: () => this.inspect() });
+    if (docked && notices && state) items.push({ act: 'notices', label: this.noticeLabel(state), run: () => { void notices.toggle(); } });
+    if (notices && state !== 'off') items.push({ act: 'notices-off', label: say('데스크톱 알림 사용 안 함', 'Turn off desktop notifications'), run: () => notices.disable() });
+    items.push({ act: 'remove-drawer', label: tr("js.extchat.remove_drawer"), cls: 'danger', hold: true, run: () => { void this.hub.remove(this); } });
+    return items;
+  }
   renderHeader(): void {
-    const d = this.drawer, r = this.runtime; if (!this.loaded && !r) return;
-    const docked = this.host?.mode === 'global', dockable = !docked && this.hub.canDock(this.id), bar = this.cardBar(), notices = this.kind === 'ext-chat' ? this.hub.notices : undefined;
-    const signature = JSON.stringify([d.label, d.accent, r?.workspaces, this.workspace, r?.status, r?.auth_state, r?.active_challenge, docked, dockable, !!bar, notices?.state(), this.mailError]);
+    const d = this.drawer; if (!this.loaded && !this.runtime) return;
+    const docked = this.host?.mode === 'global', dockable = !docked && this.hub.canDock(this.id), bar = this.cardBar(), { notices, choices } = this, service = this.service(), issue = this.hub.syncIssue(this.id);
+    // The card's own menu has the rest.
+    const brief = !!bar && this.hub.cardMenu;
+    const signature = JSON.stringify([d.label, d.accent, service, issue, docked, dockable, !!bar, brief || [choices, this.workspace, notices?.state()]]);
     if (signature === this.headerSignature && (!bar || this.chrome.parentElement === bar)) return;
     this.headerSignature = signature;
     const controls: HTMLElement[] = [];
-    if (r && !d.workspace_ext_id && r.workspaces.length > 1) {
+    if (!brief && choices.length) {
       const select = el('select', 'ec-workspace'); select.setAttribute('aria-label', tr("js.extchat.workspace"));
-      for (const w of r.workspaces) { const option = el('option', '', w.display_name); option.value = w.workspace_ext_id; select.append(option); }
+      for (const w of choices) { const option = el('option', '', w.display_name); option.value = w.workspace_ext_id; select.append(option); }
       select.value = this.workspace; select.onchange = () => this.selectWorkspace(select.value); controls.push(select);
     }
-    controls.push(this.statusControl(r?.status ?? d.plugin_status, r?.auth_state ?? d.auth_state, r?.active_challenge));
-    if (notices) controls.push(this.bell(notices));
-    const more = el('details', 'ec-overflow'), summary = el('summary', '', '⋯'), menu = el('div', 'ec-menu'); summary.title = tr("js.extchat.more"); summary.setAttribute('aria-label', summary.title);
-    const item = (run: () => void) => (): void => { more.open = false; run(); };
-    menu.append(button(tr("js.extchat.rename"), item(() => this.rename())), button(tr("js.extchat.refresh"), item(() => { void this.sync(); })),
-      button(tr("js.extchat.capabilities"), item(() => this.inspect())));
-    if (notices && notices.state() !== 'off') menu.append(button(say('데스크톱 알림 사용 안 함', 'Turn off desktop notifications'), item(() => notices.disable())));
-    menu.append(holdButton(tr("js.extchat.remove_drawer"), item(() => { void this.hub.remove(this); })));
-    more.append(summary, menu); controls.push(more);
+    controls.push(this.statusControl(service, issue));
+    if (!brief) { if (notices) controls.push(this.bell(notices)); controls.push(this.overflow()); }
     if (docked) controls.push(this.moveButton('float', "js.tk.drawer.float", () => this.hub.float(this)));
     else if (dockable) controls.push(this.moveButton('dock', "js.tk.drawer.dock", () => this.hub.dock(this)));
     if (!docked) { const close = button('×', () => this.hub.close(this), 'ec-close'); close.title = tr("js.extchat.close"); close.setAttribute('aria-label', close.title); controls.push(close); }
@@ -407,21 +445,27 @@ export class TargetController implements DockHandle {
   // Healthy is a quiet dot. Anything else says what is wrong, and a pending
   // sign-in can be answered from there. A service that is down explains mail
   // that cannot be read, so its state comes first.
-  statusControl(status: string, auth: string, challenge: Challenge | undefined): HTMLElement {
+  statusControl({ status, auth, challenge, online }: ReturnType<TargetController['service']>, issue: string): HTMLElement {
     const label = statusLabel(status, auth);
-    const online = !challenge && statusKey(status, auth) === "js.extchat.online";
-    if (online && this.mailError) {
-      const name = say('동기화 오류', 'Sync issue'), issue = button(name, () => { void this.sync(); }, 'ec-status ec-sync-issue');
-      issue.title = this.mailError + '\n' + tr("js.extchat.refresh"); issue.setAttribute('aria-label', name + ': ' + issue.title); return issue;
+    if (online && issue) {
+      const name = syncIssueName(), pill = button(name, () => { void this.sync(); }, 'ec-status ec-sync-issue');
+      pill.title = issue + '\n' + tr("js.extchat.refresh"); pill.setAttribute('aria-label', name + ': ' + pill.title); return pill;
     }
     if (online) { const dot = el('span', 'ec-live'); dot.title = label; dot.setAttribute('role', 'img'); dot.setAttribute('aria-label', label); return dot; }
     const pill = button(label, () => this.authenticate(challenge), 'ec-status'); pill.disabled = !challenge; pill.title = challenge ? tr("js.extchat.reauth") : label; return pill;
   }
+  overflow(): HTMLElement {
+    const more = el('details', 'ec-overflow'), summary = el('summary', '', '⋯'), menu = el('div', 'ec-menu'); summary.title = tr("js.extchat.more"); summary.setAttribute('aria-label', summary.title);
+    for (const { label, hold, run } of this.menuItems(false)) { const act = (): void => { more.open = false; run(); }; menu.append(hold ? holdButton(label, act) : button(label, act)); }
+    more.append(summary, menu); return more;
+  }
+  noticeLabel(state: NoticeState): string {
+    return state === 'on' ? say('알림 켜짐 · 전체 채팅 음소거', 'Notifications on · Mute all chats') : state === 'muted' ? say('전체 음소거됨 · 음소거 해제', 'All chats muted · Unmute') : say('알림 꺼짐 · 채팅 알림 켜기', 'Notifications off · Turn on chat notifications');
+  }
   bell(notices: NoticePrefs): HTMLButtonElement {
     const state = notices.state(), b = button('', () => { void notices.toggle(); }, 'ec-icon-button ec-bell');
     b.dataset.state = state; b.append(icon(state === 'on' ? 'bell' : state === 'muted' ? 'bell-off' : 'bell-plus'));
-    b.title = state === 'on' ? say('알림 켜짐 · 전체 채팅 음소거', 'Notifications on · Mute all chats') : state === 'muted' ? say('전체 음소거됨 · 음소거 해제', 'All chats muted · Unmute') : say('알림 꺼짐 · 채팅 알림 켜기', 'Notifications off · Turn on chat notifications');
-    b.setAttribute('aria-label', b.title); return b;
+    b.title = this.noticeLabel(state); b.setAttribute('aria-label', b.title); return b;
   }
   moveButton(name: 'dock' | 'float', key: string, move: () => Promise<unknown>): HTMLButtonElement {
     // Native disabling would blur the button, and the core drops a move whose
@@ -469,7 +513,7 @@ export class TargetController implements DockHandle {
         snippet: id => unescapeText(this.currentRoom()?.rows.find(m => m.ext_msg_id === id)?.plain_fallback || mailText(id)),
       };
       if (tab === 'mail') {
-        const mail = new MailView({ api, plugin, workspace, ctx, store: this.drafts(workspace), canSend: caps.has('send'), state: this.mailStates.get(workspace), onSyncErrorChange: error => { this.mailError = error || ''; this.syncDrawer(); } });
+        const mail = new MailView({ api, plugin, workspace, ctx, store: this.drafts(workspace), canSend: caps.has('send'), state: this.mailStates.get(workspace), onSync: (source, error) => this.hub.setSyncIssue(this.id, source, error || '') });
         this.mailStates.delete(workspace); this.views.set(tab, mail); return mail;
       }
       const options = {
@@ -492,8 +536,8 @@ export class TargetController implements DockHandle {
     this.views.set(tab, view); return view;
   }
   async revealMail(view: MailView, m: { conversation_ext_id: string; thread_root_id?: string; ext_msg_id: string }): Promise<void> {
-    this.error.textContent = ''; const found = await view.reveal(m.conversation_ext_id, m.thread_root_id || m.ext_msg_id, m.ext_msg_id);
-    if (!found && this.active && this.tab === 'mail' && this.views.get('mail') === view) this.error.textContent = tr("js.extchat.message_not_loaded");
+    this.setProblem(''); const found = await view.reveal(m.conversation_ext_id, m.thread_root_id || m.ext_msg_id, m.ext_msg_id);
+    if (!found && this.active && this.tab === 'mail' && this.views.get('mail') === view) this.setProblem(tr("js.extchat.message_not_loaded"));
   }
   async jump(id: string): Promise<void> {
     const pane = this.currentRoom(); if (!pane) return;
@@ -502,7 +546,7 @@ export class TargetController implements DockHandle {
     if (!current()) return;
     const node = pane.host.querySelector<HTMLElement>('[data-message="' + CSS.escape(id) + '"]');
     if (node) { node.scrollIntoView({ block: 'center' }); node.tabIndex = -1; node.focus({ preventScroll: true }); }
-    else this.error.textContent = tr("js.extchat.message_not_loaded");
+    else this.setProblem(tr("js.extchat.message_not_loaded"));
   }
   async openDM(ids: string[]): Promise<void> {
     if (!this.caps.has('open_dm')) return;
@@ -511,7 +555,7 @@ export class TargetController implements DockHandle {
       const result = await api.call<{ conversation: { conv_id: string } }>(api.plugin(this.drawer.plugin_id) + '/conversations/open-dm', 'POST', { workspace_id: this.workspace, ext_user_ids: ids });
       if (epoch !== this.epoch) return;
       this.opening = result.conversation.conv_id; await this.flush();
-    } catch (e) { if (epoch === this.epoch) report(e, this.error); }
+    } catch (e) { if (epoch === this.epoch) this.setProblem(errorText(e)); }
   }
   // A room the list does not have is never picked: that would select another one.
   showOpened(): void {

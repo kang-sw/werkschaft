@@ -1,11 +1,11 @@
-import { ChatAPI, button, el, eventNames, icon, releaseUserDirectory, report, tr } from './api.ts';
+import { ChatAPI, button, el, eventNames, icon, releaseUserDirectory, tr } from './api.ts';
 import type { Conversation, Drawer, LiveEvent, Plugin } from './api.ts';
 import { drawerAccent } from './capabilities.ts';
 import { KeyedList } from './state.ts';
 import { AddPopover } from './popover-add.ts';
 import type { HostBridge } from './popover-add.ts';
-import { statusLabel, TargetController } from './controller.ts';
-import type { ControllerHub } from './controller.ts';
+import { errorText, serviceOnline, statusLabel, syncIssueName, TargetController } from './controller.ts';
+import type { ControllerHub, SyncSource } from './controller.ts';
 import { availability, dockSpec, DockTargets, findDocking } from './docking.ts';
 import type { AdapterHub, DrawerHost } from './docking.ts';
 import { registerDraftGuard } from './leave-guard.ts';
@@ -88,6 +88,8 @@ export class ExtDockHub implements ControllerHub, AdapterHub, NoticeHost {
   readonly controllers = new Map<string, TargetController>(); readonly drawers = new Map<string, Drawer>();
   // Drawers gone from the server that still hold drafts. Their handles stay.
   readonly lost = new Map<string, Drawer>();
+  // What each drawer last failed to read. It outlives the controller and ends with the drawer.
+  readonly issues = new Map<string, Map<SyncSource, string>>();
   available: Plugin[] = []; source: EventSource | null = null; pageVisible = true; disposed = false;
   floating: TargetController | null = null;
   // The drawer last asked to float. Closing withdraws a request still in flight.
@@ -137,7 +139,7 @@ export class ExtDockHub implements ControllerHub, AdapterHub, NoticeHost {
     this.disposed = true; this.wanted = ''; this.disconnect(); this.events.abort(); this.listGeneration++; this.notifier.dispose();
     this.docking?.dispose();
     for (const controller of this.controllers.values()) controller.dispose();
-    this.controllers.clear(); this.lost.clear(); this.locals.clear(); this.floating = null;
+    this.controllers.clear(); this.lost.clear(); this.issues.clear(); this.locals.clear(); this.floating = null;
     this.floatingSheet.dispose(); this.add.host.remove(); this.keyed.host.remove(); delete win.WsExtChat; this.releaseGuard();
   }
   // Covers floating, docked, hidden and unhosted targets alike.
@@ -214,16 +216,32 @@ export class ExtDockHub implements ControllerHub, AdapterHub, NoticeHost {
     try {
       const result = await this.api.call<{ drawers: Drawer[]; available_plugins: Plugin[] }>('/drawers');
       if (this.disposed || generation !== this.listGeneration) return;
+      for (const [id, known] of this.issues) if (known.delete('drawers') && !known.size) this.issues.delete(id);
       this.available = result.available_plugins || []; this.applyDrawers(result.drawers || []);
-    } catch (e) { if (!this.disposed && generation === this.listGeneration && this.floating) report(e, this.floating.error); }
+    } catch (e) {
+      if (this.disposed || generation !== this.listGeneration) return;
+      for (const controller of [...this.controllers.values()]) if (controller.host) this.setSyncIssue(controller.id, 'drawers', errorText(e));
+    }
+  }
+  syncIssue(id: string, source?: SyncSource): string {
+    const known = this.issues.get(id); return (source ? known?.get(source) : known && [...new Set(known.values())].join('\n')) || '';
+  }
+  setSyncIssue(id: string, source: SyncSource, text: string): void {
+    const known = this.issues.get(id) ?? new Map<SyncSource, string>();
+    if (this.disposed || (known.get(source) ?? '') === text || this.missing(id) && !this.lost.has(id)) return;
+    if (text) known.set(source, text); else known.delete(source);
+    if (known.size) this.issues.set(id, known); else this.issues.delete(id);
+    this.controllers.get(id)?.syncDrawer(); this.renderHandles();
   }
   applyDrawers(rows: readonly Drawer[]): void {
     this.drawers.clear(); for (const drawer of rows) { this.drawers.set(drawer.drawer_id, drawer); this.lost.delete(drawer.drawer_id); }
+    // Releasing one below trims, which must already know every drawer that is lost.
+    for (const controller of this.controllers.values()) if (!this.drawers.has(controller.id)) this.lost.set(controller.id, controller.drawer);
     for (const controller of [...this.controllers.values()]) {
       const drawer = this.drawers.get(controller.id);
       if (drawer) { controller.update(drawer); continue; }
       if (this.floating === controller) this.closeFloating();
-      this.docking?.release(controller.id); this.lost.set(controller.id, controller.drawer);
+      this.docking?.release(controller.id);
     }
     for (const drawer of rows) this.syncTarget(drawer);
     for (const id of [...(this.docking?.targets.keys() ?? [])]) if (!this.drawers.has(id)) this.docking!.release(id);
@@ -248,6 +266,7 @@ export class ExtDockHub implements ControllerHub, AdapterHub, NoticeHost {
     this.controllers.get(id)?.syncDrawer();
   }
   canDock(id: string): boolean { return !!this.docking?.has(id); }
+  get cardMenu(): boolean { return !!this.docking?.cards.refreshGlobalMenu; }
   ensure(id: string): TargetController | null {
     const drawer = this.drawers.get(id) || this.lost.get(id); if (!drawer || this.disposed) return null;
     let controller = this.controllers.get(id);
@@ -261,6 +280,7 @@ export class ExtDockHub implements ControllerHub, AdapterHub, NoticeHost {
     const gone = idle.filter(c => !this.drawers.has(c.id)), kept = idle.filter(c => this.drawers.has(c.id));
     for (const controller of [...gone, ...kept.slice(0, Math.max(0, kept.length - dormantCap))]) { controller.dispose(); this.controllers.delete(controller.id); }
     for (const id of [...this.lost.keys()]) if (!this.controllers.has(id)) this.lost.delete(id);
+    for (const id of [...this.issues.keys()]) if (this.missing(id) && !this.lost.has(id)) this.issues.delete(id);
   }
   releaseDirectory(plugin: string, workspace: string, except: TargetController): void {
     for (const c of this.controllers.values()) if (c !== except && c.host && c.drawer.plugin_id === plugin && c.workspace === workspace) return;
@@ -340,7 +360,7 @@ export class ExtDockHub implements ControllerHub, AdapterHub, NoticeHost {
       if (this.floating === controller) this.closeFloating();
       else if (controller.host?.mode === 'global') await this.docking?.cards.removeGlobalPanel(dockSpec(drawer));
       this.releaseDirectory(drawer.plugin_id, controller.workspace, controller); await this.reload();
-    } catch (e) { report(e, controller.error); }
+    } catch (e) { controller.setProblem(errorText(e)); }
   }
 
   // --- top handles --------------------------------------------------------------------
@@ -358,9 +378,10 @@ export class ExtDockHub implements ControllerHub, AdapterHub, NoticeHost {
       b.title = d.label || plugin(d);
       b.append(icon(d.domain === 'mail' ? 'mail' : 'messages-square'), el('span', 'hl', b.title));
       const off = ['stopped', 'error', 'rate_limited'].includes(d.plugin_status) || d.auth_state === 'reauth_required';
-      const dot = el('span', 'ec-dot' + (off ? ' off' : '')); dot.title = statusLabel(d.plugin_status, d.auth_state); b.append(dot);
+      const issue = !off && serviceOnline(d.plugin_status, d.auth_state) ? this.syncIssue(d.drawer_id) : '';
+      const dot = el('span', 'ec-dot' + (off ? ' off' : issue ? ' warn' : '')); dot.title = issue ? syncIssueName() + ': ' + issue : statusLabel(d.plugin_status, d.auth_state); b.append(dot);
       if (d.unread_count || d.unread_mention_count) b.append(el('span', 'tk-badge', d.unread_mention_count ? '@' + d.unread_mention_count : String(d.unread_count)));
       b.append(icon(open(d) ? 'chevron-up' : 'chevron-down')); return b;
-    }, d => JSON.stringify([d, open(d), plugin(d)]));
+    }, d => JSON.stringify([d, open(d), plugin(d), this.syncIssue(d.drawer_id)]));
   }
 }

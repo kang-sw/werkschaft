@@ -41,6 +41,8 @@ export interface AdapterHub {
 export function dockAdapter(hub: AdapterHub, icon: string): DockAdapter<TargetController> {
   return {
     icon,
+    // Never empty, so the card's menu button needs no refresh between moves.
+    menu: controller => controller.menuItems(),
     drawer: () => hub.drawerHost(),
     mount(host, target) { const controller = hub.adopt(target); hub.hosted(controller, host); return controller; },
     detach(controller, source) {
