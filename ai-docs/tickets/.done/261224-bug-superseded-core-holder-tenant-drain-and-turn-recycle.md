@@ -12,6 +12,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7c3bb45f6f318c83
 sage-review-completeness-reviewed: 7c3bb45f6f318c83
+completed: 2026-12-24
 ---
 
 # Superseded Core-Holder Multiplexer Tenant Drain and Turn-Boundary Session Recycle (#312/#324)
@@ -120,3 +121,31 @@ Read-only Office Core Holder IPC forensics across **2,646 records** (`PID 28744`
      - `holderhub`: superseded old-hash Core with previous-boot tenants is drained via `ShardDrain(CredGen:0)` with the tenant's own boot (not `ensureShardBootLocked()`), retires via `Shutdown` immediately after the last child exit+ack without waiting `IdleGrace`; live children remain attached until exit/ack; non-`tenantCapable` Cores take no tenant RPC; `HolderSuperseded` covers expected-hash, other-hash, `drainOnly`, and unknown-id cases (extend `core_shard_retirement_test.go` / `core_shard_recovery_test.go` fixtures).
      - `wsagent`: lead on a superseded Core with a running daemon child stops at the turn boundary (including `lead_idle_timeout_seconds == 0`), registration keeps `host_exit_reason == "idle_timeout"`, and child completion mail wakes it on a fresh holder with preserved `SessionID` and a fresh MCP attachment; a reattached idle lead stops promptly after replay; active turn, pending approval, live/unbound exec, running native subagent (`runningNativeAgents > 0` with `bgTasks == 0`), retiring holder, and empty-`SessionID` guards block stopping; a wake that lands on a superseded holder again is not re-stopped from the same generation (7462); `TestLeadIdleTimeoutWaitsForDaemonChild` stays green on a current-hash Core.
    - Run targeted `go test -race` on `./internal/holderhub/...`, `./internal/wsholdergo/...`, `./internal/wsagent/...` (split across `exec.locked` runs), plus `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`.
+
+### Result (b7ff46aab0) - 2026-12-24
+
+- **Landed** (`c2e9246c6a..b7ff46aab0`):
+  - `916d1ede87`: `holderhub.Hub.HolderSuperseded(id)` (`holderhub/core_shard_supersede.go`). It is an O(1) lookup of `h.entries[id].generation` under `Hub.mu`. A holder counts as superseded when its namespace is `drainOnly` or its `BinaryHash` differs from the Core manager's expected hash. `ExpectedExecutable()` (identityOnce-cached) is read before taking the lock. The unexported `wsagent` `supersededHolderHost` interface (`wsagent/superseded_core.go`) consumes it.
+  - `5dd85e8cc0`, Layer 1: `drainSupersededCoreTenants`.
+    - It is gated on `tenantCapable`, pages `ShardInventory` unfiltered (`Limit` 128, `Next` cursor checks) and skips `draining`/`closed` and malformed rows.
+    - It dedupes `(boot, harness, slot, profile)` and sends `ShardDrain{DaemonBootNonce: TenantID[:16], Profile: &profile, CredGen: 0}`.
+    - It runs from `retireNamespace` (`holderhub/operations_retire.go`) only when the final inventory reports live children (not reservations) or unacknowledged exits.
+    - A failed drain is logged and becomes `errCoreShardTenantDrain`, which does not wrap `errInventoryLive`/`errInventoryUnacked`. `coreShardReadyForShutdown` therefore keeps the `retryShardLocked` backoff instead of `cancelRetry`.
+    - `core_shard_retirement.go` and all of `wsholdergo/` are unchanged.
+  - `18a070492d` and `b7ff46aab0`, Layer 2 (`wsagent/superseded_core.go`):
+    - The stop predicate is separate from `idleNow()`, which is unchanged. It combines the `nonChildIdleGuard` own-work guards (`idleNow`'s guards without the `keepsAwakeLocked` child loop), `safeStopSelfLocked`, and checks for retiring holder, wrap hold, compaction, lever, quota, model-wait, tree barrier, steers, mail debounce, queued kicks, `execNotBound`, `TurnOpen`, running native agents and resumability (`SessionID` or `SessionFile`, with no `NativeDiscardedAt`).
+    - It uses an `Options.Timer`-driven timer: 0 after replay, `supersededTurnGrace` 30s after a turn ends, and when blocked a backoff of 30s doubling to a 5m cap with a rate-limited guard log. New turns and input disarm it, and `processEnded` disarms it.
+    - The stop goes through `stopProcessLabelled("idle_timeout", "superseded_core")`. The persisted reason is unchanged and the label appears only in the log.
+    - The loop guard `stoppedFrom` blocks further stops until the conversation is seen on a holder that is not superseded.
+    - Without the host interface the feature is inert and logs one line.
+  - `840fdb0f69`: `release-compatibility.md` Scenario Sheet Row 81 (T0), a single appended line. Row 80 is left for `261224-feat-bundle-caller-and-lead-tier-routing`.
+- **Verification:**
+  - `go test -race -count=1 ./internal/holderhub/... ./internal/wsholdergo/...`: ok (33.6s / 162.7s).
+  - `go test -race -count=1 -timeout 25m ./internal/wsagent/` at `b7ff46aab0`: all pass except two failures in untouched resolver paths, where the `git rev-parse --show-toplevel` subprocess crashed (`TestAgyWorkerFallbackUsesBackoffAndReportsExhaustion` SIGSEGV, `TestMiniOwnerCloseWaitsForInFlightEnsureAndClosesNewMini` exit 66). Both passed in the previous full run, and they pass `-race -count=3` in isolation.
+  - `go vet` and `go build ./...`: clean. `TestTestwaitRatchet` / `TestWindowsTestStaticGuards`: ok.
+  - Whole-package wsagent `-race` exceeds go's default 10m timeout.
+- **Review:** full, four `:large` lenses over `c2e9246c6a..b7ff46aab0`: correctness, fit, test and performance all clean, 0 Critical/Important, 14 Minor deferred.
+- **Decisions:**
+  - The loop guard is stricter than (7462) because fresh starts get new holder ids even on the same Core.
+  - The resumability check uses the record contract (`SessionFile` set only for pi) rather than naming `BackendPi`, to satisfy `TestCommonCodeHasNoHarnessNameBranch`.
+  - Quarantined tenants are drained too. Only `draining`/`closed` are skipped.
