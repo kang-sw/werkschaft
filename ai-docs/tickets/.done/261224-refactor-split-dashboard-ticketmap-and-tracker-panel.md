@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d3d70b773664146f
 sage-review-completeness-reviewed: d3d70b773664146f
+completed: 2026-12-24
 ---
 
 # Split Oversized Dashboard Assets (`dashboard-ticketmap.js`, `tracker-panel.js`) Into 6 Verbatim Fragments `<= 30 KiB`
@@ -111,3 +112,34 @@ Verification:
 5. `npm run --prefix agents-plugin-tool/frontend contract` and `npm run --prefix agents-plugin-tool/frontend test:node` (run via `ws/exec.locked`)
 6. `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`
 7. Confirm `git diff -- agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv .gitattributes agents-plugin-tool/internal/wsdashboard/assets/generated/ agents-plugin-tool/internal/wsagent/harness_name_scan_test.go` is empty.
+
+### Result (1eca686f) - 2026-12-24
+
+Split `dashboard-ticketmap.js` (`61,276 B`, `1,394 L`) and `tracker-panel.js` (`58,036 B`, `719 L`) verbatim into 6 LF-only fragments (`<= 21,541 B` each, exact byte-for-byte parity vs `d593496c5a299abf4e2ef8cb02ce155fc6025019`):
+- `dashboard-ticketmap.js` (`20,829 B`, `440 L`), `dashboard-ticketmap-ui.js` (`19,845 B`, `473 L`), `dashboard-ticketmap-lifecycle.js` (`20,602 B`, `481 L`)
+- `tracker-panel.js` (`15,387 B`, `194 L`), `tracker-panel-views.js` (`21,108 B`, `292 L`), `tracker-panel-lists.js` (`21,541 B`, `233 L`)
+
+Updated `pages.go`, `asset_source_test.go`, `ticketmap_assets_test.go` (`TestTicketMapAssetPositions`, `TestTicketMapScriptScope`, and `TestTicketMapSourcesNameNoRepositoryTickets`), `testdata/asset-source.cjs`, 4 direct test readers (`command-shortcut.test.ts`, `session-swap-voice-ticketmap-overlays.test.cjs`, `tracker_projection_adapter.test.js`, `tracker_projection_render.test.js`), and `ai-docs/ref/tracker-mockup/index.html`. Left `ticketmap-state.test.cjs` unchanged (`// tm:pure-begin`..`// tm:pure-end` remains in `dashboard-ticketmap.js`). Zero edits to `allowlist.tsv`, `.gitattributes`, `assets/generated/`, or `harness_name_scan_test.go`.
+
+Verification:
+- `wc -c <= 30,720`, LF-only EOL, and `cmp` parity vs `d593496c5a299abf4e2ef8cb02ce155fc6025019`: PASS (SHA-256 `642868289c410725cbbe32c8fc730c62963c2c5d458b2aef55e03aae0e103b21` and `13cefa3019e8599713005c3210ef0c1a2a611832931a7ee0c4a214c15bfedae2`)
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: PASS
+- `node --test` (4 direct reader suites): 57 pass / 0 fail
+- `go vet ./internal/wsdashboard ./internal/wsagent`: PASS (`ws/exec.locked`)
+- `go test -count=1 -run 'TestDashboardAssetSourceAssembly|TestTicketMapAssetPositions|TestTicketMapScriptScope|TestTicketMapSourcesNameNoRepositoryTickets|TestTrackerMockupI18nIsCurrent' ./internal/wsdashboard`: ok `5.475s`
+- `go test -count=1 -run 'TestCommonCodeHasNoHarnessNameBranch' ./internal/wsagent`: ok `3.956s`
+- `go test -short -count=1 ./internal/wsdashboard`: ok `276.700s`
+- `npm run --prefix agents-plugin-tool/frontend contract`: ok (`internal/frontendcontract` `6.570s`)
+- `npm run --prefix agents-plugin-tool/frontend test:node`: 2500 pass / 0 fail / 3 skipped (`+57/57`, `+1/1`)
+- Forbidden-file diff check: empty
+
+Review (`full`, clamped `:large` -> `:medium` at worker tier ceiling; covered `d593496c5a299abf4e2ef8cb02ce155fc6025019..1eca686f2c02960d950958ea3aea7bde0534a58d`; 4 independent `read-only` receipts recorded, zero `escalation:` lines):
+- `correctness`: `clean` (`bc3fee85-01-findings.md`)
+- `fit`: `clean` (`74f3d5b4-01-findings.md`)
+- `test`: `clean` (`a3c5d5f0-01-findings.md`)
+- `performance`: `clean` (`c30a52bc-01-findings.md`)
+
+
+## Resolution (2026-12-24)
+
+Split dashboard-ticketmap.js and tracker-panel.js verbatim into 6 LF-only fragments <= 21,541 B with exact byte parity, updated loaders/tests/mockup, passed full verification, and passed 4-lens read-only review (clamped :medium) with 4 clean receipts.

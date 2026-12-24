@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
-const panel = fs.readFileSync(path.join(__dirname, 'assets/tracker-panel.js'), 'utf8');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
+const panel = readAssetSource('wsdashboard', 'tracker-panel.js');
 const tracker = readAssetSource('wsdashboard', 'tracker.js');
 function harness() {
   const c = vm.createContext({

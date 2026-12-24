@@ -3,6 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 const source = fs.readFileSync(__dirname + '/assets/dashboard-tracker.js', 'utf8');
 const block = source.slice(source.indexOf('  function tkErrText('), source.indexOf('  // tkRegistryWrite posts'));
 const copy = x => JSON.parse(JSON.stringify(x));
@@ -251,7 +252,7 @@ test('active search follows in-place projection generations and rejects overtake
   const h = harness(), c = h.c;
   c.tkTakeProjection('s', answer({ a: row('a') }));
   c.VS = c.tkViews.s; c.ui = { store: 's', psr: {} }; c.AD = c.tkAdapter;
-  vm.runInContext(fs.readFileSync(__dirname + '/assets/tracker-panel.js', 'utf8'), c);
+  vm.runInContext(readAssetSource('wsdashboard', 'tracker-panel.js'), c);
   c.render = () => { c.SQ = 'needle'; c.SIDS = c.ui.psr.s.ids; };
   c.searchFor('s', 'needle'); h.flush(); h.requests.shift().done(200, { ids: [] });
   assert.equal(c.matchItem(c.VS.items.a), false);

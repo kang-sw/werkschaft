@@ -62,7 +62,7 @@ test("legacy readiness refresh never displaces a mounted modal", () => {
 });
 
 test("ticket-map capture preserves delivery to terminal target and activeElement", () => {
- const source=readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-ticketmap.js",import.meta.url),"utf8");
+ const source=readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-ticketmap-lifecycle.js",import.meta.url),"utf8");
  const start=source.indexOf("    function onKey(e) {");
  const end=source.indexOf("    // onDockKey",start);
  assert.ok(start>=0 && end>start);
