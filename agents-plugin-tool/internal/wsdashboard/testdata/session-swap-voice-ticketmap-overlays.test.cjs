@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { createRequire } = require('node:module');
 const path = require('node:path');
 const vm = require('node:vm');
 const test = require.main === module ? require('node:test') : () => {};
@@ -167,11 +168,12 @@ module.exports = { installScheduler, mapWorld };
 // Reuse the voice suite's DOM fixture only, before its test registrations.
 let makeVoice;
 if (require.main === module) {
-  const voiceFixture = { module: { exports: {} }, require, __dirname: base, Blob, TextDecoder, TextEncoder, AbortController,
+  const voiceFixturePath = path.join(base, 'frontend-voice-shared-inputs.test.js');
+  const voiceFixture = { module: { exports: {} }, require: createRequire(voiceFixturePath), __dirname: base, Blob, TextDecoder, TextEncoder, AbortController,
     ArrayBuffer, DataView, Float32Array, Uint8Array, console, setTimeout, clearTimeout, setImmediate };
-  vm.runInNewContext(fs.readFileSync(path.join(base, 'frontend-voice-shared-inputs.test.js'), 'utf8').split('// ---- WsInput integration')[0]
+  vm.runInNewContext(fs.readFileSync(voiceFixturePath, 'utf8').split('// ---- WsInput integration')[0]
     .replace('window: win, document: doc, navigator:', 'onSessionReset: fn => { win.resetHook = fn; }, window: win, document: doc, navigator:')
-    + '\nmodule.exports = { makeEnv };', voiceFixture);
+    + '\nmodule.exports = { makeEnv };', voiceFixture, { filename: voiceFixturePath });
   makeVoice = voiceFixture.module.exports.makeEnv;
 }
 
