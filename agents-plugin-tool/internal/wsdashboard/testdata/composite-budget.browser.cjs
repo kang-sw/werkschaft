@@ -89,6 +89,8 @@ const SCROLL_SITES = {
     { name: 'srcdoc card init layout', url: 'about:srcdoc', top: 'layout', callers: ['initBody', 'init'] },
   ] },
   convoScrollForced: { surface: '#convo', sites: [
+    // ConvoScroll ships as two ordered fragments; either one is the same owner.
+    { name: 'convo dashboard-convo-scroll-core.js', file: 'wsdashboard/assets/dashboard-convo-scroll-core.js', callers: [] },
     { name: 'convo dashboard-convo-scroll.js', file: 'wsdashboard/assets/dashboard-convo-scroll.js', callers: [] },
   ] },
 };

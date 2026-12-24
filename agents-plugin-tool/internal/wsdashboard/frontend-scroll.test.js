@@ -50,7 +50,7 @@ test('conversation pagination keeps the reading position through ConvoScroll anc
   };
   vm.createContext(context);
   const convCore = readAssetSource('wsdashboard', 'dashboard-conversation.js');
-  const conversation = fs.readFileSync(__dirname + '/assets/dashboard-conv-navigation.js', 'utf8');
+  const conversation = readAssetSource('wsdashboard', 'dashboard-conv-navigation.js');
   const pagination = conversation.split('}).then(function (res) {')[1].split('    }, function () {')[0];
   const firstEntry = convCore.slice(convCore.indexOf('  function firstEntryEl('), convCore.indexOf('  function lastEntryEl('));
   vm.runInContext(firstEntry + '\n(function(){' + pagination + '})()', context);

@@ -4,9 +4,10 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const read=name=>fs.readFileSync(path.join(__dirname,'../assets',name),'utf8');
+const {readAssetSource}=require('./asset-source.cjs');
 function bridge(){
  const chat=read('dashboard-conversation-frames.js');
- const src=read('dashboard-frames.js');
+ const src=readAssetSource('wsdashboard','dashboard-frames.js');
  const start=src.indexOf('  window.addEventListener("message", function (e) {');
  const code=src.slice(start,src.indexOf('\n  });',start)+6);
  let callback,fetches=[];
