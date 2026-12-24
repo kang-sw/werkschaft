@@ -482,7 +482,14 @@
       "registered_at": "2026-12-24T00:39:08Z"
     },
     "261224-refactor-split-mcp-core-wave2-batch1": {
-      "registered_at": "2026-12-24T00:00:38Z"
+      "registered_at": "2026-12-24T00:00:38Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T00:52:30Z"
+      }
     },
     "261224-refactor-split-mcp-core-wave2-batch2": {
       "registered_at": "2026-12-24T00:38:47Z"
