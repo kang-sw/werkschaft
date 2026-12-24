@@ -490,7 +490,14 @@
       "registered_at": "2026-12-23T18:42:09Z"
     },
     "261224-bug-pinned-scenery-blank-on-nonoverlapping-popover": {
-      "registered_at": "2026-12-24T06:06:30Z"
+      "registered_at": "2026-12-24T06:06:30Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T06:10:46Z"
+      }
     },
     "261224-bug-windows-dacl-hardening-dashboard-secrets": {
       "registered_at": "2026-12-24T06:03:51Z",
