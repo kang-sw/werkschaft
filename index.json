@@ -521,17 +521,7 @@
       "registered_at": "2026-12-24T06:27:11Z"
     },
     "261224-refactor-split-dashboard-composer-core-wave2": {
-      "registered_at": "2026-12-24T02:54:35Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T12:29:20Z",
-        "impl": {
-          "branch": "impl/develop/grub-stack-lard"
-        }
-      }
+      "registered_at": "2026-12-24T02:54:35Z"
     },
     "261224-refactor-split-dashboard-composer-ucmd-exec-hud-wave2": {
       "registered_at": "2026-12-24T03:17:07Z"
