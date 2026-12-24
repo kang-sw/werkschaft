@@ -514,7 +514,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T00:53:02Z"
+        "touched_at": "2026-12-24T00:53:23Z",
+        "impl": {
+          "branch": "impl/develop/ether-exit-grip"
+        }
       }
     },
     "261224-refactor-split-wsdashboard-go-wave2-batch1": {
