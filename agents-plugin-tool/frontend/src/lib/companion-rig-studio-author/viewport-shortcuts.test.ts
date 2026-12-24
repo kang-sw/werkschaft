@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { runInNewContext } from "node:vm";
+
+const { readAssetSource } = createRequire(import.meta.url)(
+  "../../../../internal/wsdashboard/testdata/asset-source.cjs",
+) as { readAssetSource(pkg: string, name: string): string };
 import { mountViewportShortcuts } from "./viewport-shortcuts.ts";
 import { createSelectionController } from "./selection-controller.ts";
 import type { StudioBridge } from "./bridge.ts";
@@ -76,7 +80,7 @@ test("Escape respects overlays and typing; deselection preserves draft and drawe
 });
 
 test("classic Space playback ignores repeated keydown", () => {
-  const source = readFileSync(new URL("../../../../internal/wsdashboard/assets/dashboard-companion-rig-studio.js", import.meta.url), "utf8");
+  const source = readAssetSource("wsdashboard", "dashboard-companion-rig-studio.js");
   const start = source.indexOf('  document.addEventListener?.("keydown", ev => {');
   const end = source.indexOf('\n  window.WsRigStudio =', start);
   assert.ok(start >= 0 && end > start);

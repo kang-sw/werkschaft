@@ -1,8 +1,7 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 // Classic glue for Phase 3 direct manipulation: default-hidden translate TransformControls,
 // camera-plane object drags with held axis locks, and limb-handle routing into workspace.limbs.
@@ -80,7 +79,7 @@ async function fixture(integration) {
   let asset;
   const picks = [];
   const C = { createStudioStageAuthoring, rigStudioPreview: { syncLegacyGizmoPositions() {} }, _rigStudio: { author: { limbs: integration?.limbs || limbs } } };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"), { window: { WsCompanion: C, addEventListener: (type, fn) => doc.addEventListener(type, fn), removeEventListener: (type, fn) => doc.removeEventListener(type, fn) } });
+  vm.runInNewContext(readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage-gizmos.js"), { window: { WsCompanion: C, addEventListener: (type, fn) => doc.addEventListener(type, fn), removeEventListener: (type, fn) => doc.removeEventListener(type, fn) } });
   const vrm = { humanoid: { getNormalizedBoneNode: name => bones[name] }, update() {} };
   const ctrl = C.rigStudioStageGizmos.createController({ getVrm: () => vrm, getBoneNames: () => Object.keys(bones),
     getProps: () => null, getRuntime: () => ({ THREE }), getAuthorAsset: () => integration?.evaluated() || asset, getPlayingKind: () => "clip", isPlaying: () => false, isInLoop: () => false,

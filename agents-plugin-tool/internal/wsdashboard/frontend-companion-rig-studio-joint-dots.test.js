@@ -1,8 +1,7 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 // Joint dots are a View overlay: default off, the selected bone keeps its marker
 // and TransformControls attachment, and the toggle never changes selection.
@@ -38,7 +37,7 @@ test("rigStudioStageGizmos joint dots default off, keep the selected bone, and t
     createStudioStageAuthoring: () => ({ set() {}, enabled: () => false, drag() {} }),
     rigStudioPreview: { syncLegacyGizmoPositions() {} },
   } }, console });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"), context);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage-gizmos.js"), context);
   const ctrl = context.window.WsCompanion.rigStudioStageGizmos.createController(opts);
   const scene = new Object3D();
   ctrl.init({ THREE, TransformControls, scene, camera: {}, canvas: { addEventListener() {} }, disposables: [], getOrbit: () => null });
