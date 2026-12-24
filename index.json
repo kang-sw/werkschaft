@@ -526,7 +526,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T14:45:18Z"
+        "touched_at": "2026-12-24T14:45:39Z",
+        "impl": {
+          "branch": "impl/develop/debit-dweeb-eagle"
+        }
       }
     },
     "261224-refactor-split-dashboard-locks-git-hud-wave2": {
