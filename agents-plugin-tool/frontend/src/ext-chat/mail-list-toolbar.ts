@@ -1,21 +1,29 @@
-import { button, el, field, holdButton, icon, tr } from './api.ts';
+import { button, copy, el, field, holdButton, icon, tr } from './api.ts';
 import { check, flag, iconButton, label, Menu, setAttr, setText, show } from './mail-list-dom.ts';
 import { effectiveLayout, localCopy, noFilters } from './mail-list-model.ts';
-import type { Breakpoint, MailFilters, MailLayout, MailListing, MailSummary } from './mail-list-model.ts';
+import type { Breakpoint, MailFilters, MailLayout, MailListing, MailSort, MailSummary } from './mail-list-model.ts';
 import type { ReplyKind } from './mail-reader.ts';
 
 export interface ToolbarHost {
   readonly listing: MailListing; readonly selected: ReadonlySet<string>; readonly canCompose: boolean; readonly busy: boolean;
-  targets(): MailSummary[]; selectAll(on: boolean): void; toggleSidebar(): void; allowFolderAI(on: boolean): void; filter(change: Partial<MailFilters>): void; layout(layout: MailLayout): void; collapseAll(): void; reload(): void; openArchive(): void; showDrafts(): void; replyTo(kind: ReplyKind): void;
+  targets(): MailSummary[]; selectAll(on: boolean): void; toggleSidebar(): void; allowFolderAI(on: boolean): void; filter(change: Partial<MailFilters>): void; layout(layout: MailLayout): void; sort(by: MailSort['by'], dir?: MailSort['dir']): void; collapseAll(): void; reload(): void; openArchive(): void; showDrafts(): void; replyTo(kind: ReplyKind): void;
   remove(permanent: boolean): void; read(unread: boolean): void; spam(on: boolean): void; star(on: boolean): void; move(folder: string): void;
 }
 
-/** Folder heading, search, message actions and the layout switch. */
+const sortModes = (): [MailSort['by'], MailSort['dir'], string][] => [
+  ['date', 'desc', copy('날짜 최신순', 'Newest first')], // TODO(wrap-up-i18n)
+  ['date', 'asc', copy('날짜 오래된순', 'Oldest first')], // TODO(wrap-up-i18n)
+  ['size', 'desc', copy('크기 큰 순', 'Largest first')], // TODO(wrap-up-i18n)
+  ['size', 'asc', copy('크기 작은 순', 'Smallest first')], // TODO(wrap-up-i18n)
+];
+
+/** Folder heading, search, message actions, the order of the list and the layout switch. */
 export class MailToolbar {
   readonly host = el('div', 'em-mail-chrome-card'); readonly sidebarButton: HTMLButtonElement;
   private readonly view: ToolbarHost; private readonly title = el('span', 'em-folder-title'); private readonly unread = el('strong'); private readonly total = el('span'); private readonly ai = el('label', 'em-ai-status-pill'); private readonly aiBox: HTMLInputElement; private readonly aiText = el('span');
   private readonly search = el('input', 'em-search-input'); private readonly clear: HTMLButtonElement; private readonly advanced: Menu; private readonly inputs = { sender: el('input'), subject: el('input'), server_state: el('select'), has_attachment: el('input'), unread_only: el('input'), starred_only: el('input'), ai_allowed_only: el('input') };
   private readonly all: HTMLInputElement; private readonly remove: HTMLButtonElement; private readonly purge: HTMLButtonElement; private readonly readButton: HTMLButtonElement; private readonly spamButton: HTMLButtonElement; private readonly star: HTMLButtonElement; private readonly replies: HTMLButtonElement[] = []; private readonly replyGroup = el('div', 'em-tb-group em-tb-reply-group'); private readonly moveMenu: Menu; private readonly moreMenu: Menu;
+  private readonly sortMenu: Menu; private readonly sortText = el('span', 'em-sort-now'); private readonly sortItems: { by: MailSort['by']; dir: MailSort['dir']; text: string; node: HTMLButtonElement }[];
   private readonly collapse: HTMLButtonElement; private readonly refresh: HTMLButtonElement; private readonly layouts = new Map<MailLayout, HTMLButtonElement>(); private readonly filters = el('div', 'em-active-filter-bar'); private filterSignature = '';
 
   constructor(view: ToolbarHost) {
@@ -34,7 +42,10 @@ export class MailToolbar {
     this.moveMenu = new Menu(tr("js.extchat.mail_move"), 'em-act-move', () => this.fillMove()); this.moveMenu.summary.onclick = event => { if (this.moveMenu.summary.getAttribute('aria-disabled') === 'true') event.preventDefault(); }; this.moreMenu = new Menu(tr("js.extchat.more"), 'em-act-more'); this.moreMenu.body.append(this.moreMenu.item(tr("js.extchat.mail_drafts_saved"), () => view.showDrafts()), this.moreMenu.item(tr("js.extchat.mail_archive"), () => view.openArchive(), 'em-open-archive'));
     this.collapse = button('', () => view.collapseAll(), 'em-tb-collapse-all-pill'); this.refresh = iconButton('refresh', tr("js.extchat.refresh"), () => view.reload(), 'em-tb-refresh'); const seg = el('div', 'em-view-seg'), right = el('div', 'em-tb-right'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', tr("js.extchat.mail_layout"));
     for (const [layout, glyph, text] of [['list-only', 'layout-list', tr("js.extchat.mail_layout_list")], ['split-right', 'layout-right', tr("js.extchat.mail_layout_right")], ['split-bottom', 'layout-bottom', tr("js.extchat.mail_layout_bottom")]] as const) { const b = iconButton(glyph, text, () => view.layout(layout)); b.dataset.layout = layout; this.layouts.set(layout, b); seg.append(b); }
-    right.append(this.collapse, this.refresh, seg); if (!view.canCompose) this.replyGroup.hidden = true;
+    // The list heading sorts too, but a list of cards has none and a narrow one hides the size.
+    this.sortMenu = new Menu('', 'em-sort-menu'); this.sortMenu.summary.replaceChildren(icon('sort'), this.sortText);
+    this.sortItems = sortModes().map(([by, dir, text]) => ({ by, dir, text, node: this.sortMenu.item(text, () => { this.sortMenu.summary.focus(); view.sort(by, dir); }, 'em-sort-item') })); this.sortMenu.body.append(...this.sortItems.map(item => item.node));
+    right.append(this.collapse, this.sortMenu.host, this.refresh, seg); if (!view.canCompose) this.replyGroup.hidden = true;
     row.append(pack(wrap), sep(), pack(this.remove, this.purge, this.readButton, this.spamButton), sep(), this.replyGroup, pack(this.moveMenu.host, this.star, this.moreMenu.host), right); this.filters.hidden = true; this.host.append(heading, row, this.filters);
   }
 
@@ -46,8 +57,9 @@ export class MailToolbar {
     const { inputs } = this, form = el('form', 'em-pop-form'), foot = el('div', 'em-pop-actions'), apply = button(tr("js.extchat.mail_filter_apply"), () => { /* The form submits. */ }, 'ec-button primary'); apply.type = 'submit'; inputs.sender.type = inputs.subject.type = 'text';
     for (const [value, text] of [['all', tr("js.extchat.mail_state_all")], ['live', tr("js.extchat.mail_state_live")], ['deleted_on_server', tr("js.extchat.mail_local_copy")]] as const) { const option = el('option', '', text); option.value = value; inputs.server_state.append(option); }
     form.append(field(tr("js.extchat.from"), inputs.sender), field(tr("js.extchat.subject"), inputs.subject), field(tr("js.extchat.mail_state"), inputs.server_state));
-    for (const [input, text] of [[inputs.has_attachment, tr("js.extchat.mail_filter_attachment")], [inputs.unread_only, tr("js.extchat.mail_filter_unread")], [inputs.starred_only, tr("js.extchat.mail_filter_starred")], [inputs.ai_allowed_only, tr("js.extchat.mail_filter_ai")]] as const) { input.type = 'checkbox'; const row = el('label', 'em-pop-check'); row.append(input, el('span', '', text)); form.append(row); }
-    foot.append(button(tr("js.extchat.mail_filter_clear"), () => { this.advanced.close(); this.view.filter({ ...noFilters(), query: this.view.listing.state.filters.query }); }), apply); form.append(foot);
+    const checks = el('div', 'em-pop-checks'); form.append(checks);
+    for (const [input, text] of [[inputs.has_attachment, tr("js.extchat.mail_filter_attachment")], [inputs.unread_only, tr("js.extchat.mail_filter_unread")], [inputs.starred_only, tr("js.extchat.mail_filter_starred")], [inputs.ai_allowed_only, tr("js.extchat.mail_filter_ai")]] as const) { input.type = 'checkbox'; const row = el('label', 'em-pop-check'); row.append(input, el('span', '', text)); checks.append(row); }
+    foot.append(button(tr("js.extchat.mail_filter_clear"), () => { this.advanced.close(); this.view.filter({ ...noFilters(), query: this.view.listing.state.filters.query }); }, 'ec-button em-pop-clear'), apply); form.append(foot);
     form.onsubmit = event => { event.preventDefault(); this.advanced.close(); this.view.filter({ sender: inputs.sender.value.trim(), subject: inputs.subject.value.trim(), server_state: inputs.server_state.value as MailFilters['server_state'], has_attachment: inputs.has_attachment.checked, unread_only: inputs.unread_only.checked, starred_only: inputs.starred_only.checked, ai_allowed_only: inputs.ai_allowed_only.checked }); };
     this.advanced.body.append(form);
   }
@@ -68,6 +80,8 @@ export class MailToolbar {
     setText(this.readButton, this.anyUnread() || !targets.length ? tr("js.extchat.mail_mark_read") : tr("js.extchat.mail_mark_unread")); setText(this.spamButton, this.inJunk() ? tr("js.extchat.mail_not_spam") : tr("js.extchat.mail_spam")); setText(this.star, this.allStarred() ? tr("js.extchat.mail_unstar") : tr("js.extchat.mail_star"));
     show(this.moveMenu.host, listing.allows('move')); flag(this.moveMenu.host, 'disabled', off); setAttr(this.moveMenu.summary, 'aria-disabled', String(off)); if (off) this.moveMenu.close(); this.moveMenu.summary.tabIndex = off ? -1 : 0; for (const b of this.replies) b.disabled = targets.length !== 1;
     const layout = effectiveLayout(state.layout, at); show(this.collapse, layout === 'list-only' && state.expanded.length >= 2); setText(this.collapse, tr("js.extchat.mail_collapse_open", state.expanded.length)); for (const [name, b] of this.layouts) { show(b, name !== 'split-right' || at === 'wide'); flag(b, 'active', name === layout); setAttr(b, 'aria-pressed', String(name === layout)); }
+    const { by, dir } = state.sort; setText(this.sortText, tr(by === 'date' ? "js.extchat.mail_date" : "js.extchat.mail_size") + (dir === 'desc' ? ' ▾' : ' ▴'));
+    for (const item of this.sortItems) { const on = item.by === by && item.dir === dir; setAttr(item.node, 'aria-pressed', String(on)); if (on) label(this.sortMenu.summary, tr("js.extchat.mail_sort_by", tr(by === 'date' ? "js.extchat.mail_date" : "js.extchat.mail_size")) + ' · ' + item.text); }
     this.renderFilters(f);
   }
 
@@ -76,5 +90,5 @@ export class MailToolbar {
     this.filterSignature = signature; const tags = [f.query && tr("js.extchat.search") + ': ' + f.query, f.sender && tr("js.extchat.from") + ': ' + f.sender, f.subject && tr("js.extchat.subject") + ': ' + f.subject, f.server_state === 'live' && tr("js.extchat.mail_state_live"), f.server_state === 'deleted_on_server' && tr("js.extchat.mail_local_copy"), f.unread_only && tr("js.extchat.mail_filter_unread"), f.has_attachment && tr("js.extchat.mail_filter_attachment"), f.starred_only && tr("js.extchat.mail_filter_starred"), f.ai_allowed_only && tr("js.extchat.mail_filter_ai")].filter((tag): tag is string => !!tag);
     flag(this.advanced.summary, 'has-filter', tags.length > (f.query ? 1 : 0)); show(this.filters, tags.length > 0); this.filters.replaceChildren(...tags.map(tag => el('span', 'em-filter-tag', tag)), button(tr("js.extchat.mail_filter_clear"), () => this.view.filter(noFilters()), 'em-link-btn em-clear-filters'));
   }
-  closeMenus(): void { this.advanced.close(); this.moveMenu.close(); this.moreMenu.close(); }
+  closeMenus(): void { this.advanced.close(); this.sortMenu.close(); this.moveMenu.close(); this.moreMenu.close(); }
 }

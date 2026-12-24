@@ -83,8 +83,11 @@ const iconPaths: Record<string,string> = {
   file:'M6 3h8l5 5v13H6z M14 3v5h5',
   download:'M12 4v11 M7 11l5 5 5-5 M5 20h14',
   send:'M12 19V5 M6 11l6-6 6 6',
+  sort:'M7 4v16 M3 16l4 4 4-4 M17 20V4 M13 8l4-4 4 4',
   settings:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2',
 };
+/** Text that has no key in the locale tables yet. */
+export const copy = (ko: string, en: string): string => document.documentElement?.lang?.toLowerCase().startsWith('ko') ? ko : en;
 export function icon(name: string): SVGSVGElement {
   const n=document.createElementNS('http://www.w3.org/2000/svg','svg');
   n.setAttribute('class','ec-icon');n.setAttribute('aria-hidden','true');n.setAttribute('viewBox','0 0 24 24');

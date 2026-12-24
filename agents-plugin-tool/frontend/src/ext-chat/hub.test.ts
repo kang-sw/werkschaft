@@ -159,7 +159,7 @@ class FakeEventSource extends Emitter {
 
 const storage = new Map<string, string>();
 for (const [name, value] of Object.entries({
-  document: doc, window: win, HTMLElement: FakeNode, Element: FakeNode, Node: FakeNode, ResizeObserver: FakeResizeObserver, EventSource: FakeEventSource,
+  document: doc, window: win, HTMLElement: FakeNode, Element: FakeNode, Node: FakeNode, ResizeObserver: FakeResizeObserver, EventSource: FakeEventSource, CSS: { escape: (text: string) => text },
   localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value); } },
 })) Object.defineProperty(globalThis, name, { value, configurable: true });
 const { dormantCap, ExtDockHub: Hub } = await import('./hub.ts');
@@ -228,7 +228,7 @@ async function fixture(t: TestContext, options: Options = {}) {
   const net = {
     drawers: options.drawers ?? [drawer('d1')], plugins: options.plugins ?? [plugin()], rooms: options.rooms ?? [room('a'), room('b')],
     workspaces: [{ workspace_ext_id: 'w', display_name: 'W' }], messages: { a: [message('one', 10)] } as Record<string, Message[]>, limits: {} as object,
-    service: { status: 'running', auth_state: 'connected' }, calls: [] as string[], hold: '', held: [] as { path: string; release(): void }[], fail: '',
+    service: { status: 'running', auth_state: 'connected' }, hits: [] as Message[], calls: [] as string[], hold: '', held: [] as { path: string; release(): void }[], fail: '',
   };
   const drafts = new Map<string, Record<string, unknown>>();
   const answerMail = (method: string, path: string, body: unknown): unknown => {
@@ -252,6 +252,7 @@ async function fixture(t: TestContext, options: Options = {}) {
       (net.messages[conv] ??= []).push(sent); return { message: sent };
     }
     if (path.startsWith('/mail/')) return answerMail(method, path, body);
+    if (path.startsWith('/search?')) return { hits: net.hits };
     if (path.endsWith('/open-dm')) { net.rooms = [...net.rooms, room('new-dm')]; return { conversation: { conv_id: 'new-dm' } }; }
     if (path.endsWith('/drawers')) return { drawers: net.drawers, available_plugins: net.plugins };
     if (path.endsWith('/workspaces')) return { workspaces: net.workspaces, capabilities: net.plugins[0]?.capabilities ?? [], limits: net.limits, ...net.service };
@@ -830,6 +831,16 @@ test('a mail search hit opens its thread and says when it cannot', async t => {
   const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' })] }), c = await f.open('m1'), hit = { conversation_ext_id: 'inbox', thread_root_id: 't1', ext_msg_id: 'm1' };
   await c.revealMail(c.mail()!, hit); assert.equal(c.mail()!.state.active, 't1'); assert.equal(node(c.error).textContent, '');
   await c.revealMail(c.mail()!, { ...hit, ext_msg_id: 'gone' }); assert.equal(node(c.error).textContent, 'js.extchat.message_not_loaded');
+});
+
+test('a search from a mail drawer asks for mail and opens it even without its envelope', async t => {
+  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' }), drawer('d1')] }), hit = { ...message('m1', 10), conversation_ext_id: 'inbox', thread_root_id: 't1' };
+  for (const [id, domain, tab] of [['m1', 'mail', 'mail'], ['d1', 'chat', 'chat']] as const) {
+    const c = await f.open(id); f.net.hits = [hit]; c.showTab('search'); const pane = node(c.views.get('search')!.host);
+    pane.querySelector('input')!.value = 'plan'; pane.querySelector('.ec-search-form')!.dispatchEvent(new Event('submit')); await drain();
+    assert.equal(f.count('/search?q=plan&domain=' + domain + '&'), 1); press(pane.querySelector('.ec-search-hit')); await drain(); assert.equal(c.tab, tab);
+    if (tab === 'mail') { assert.equal(c.mail()!.state.active, 't1'); assert.equal(node(c.error).textContent, ''); }
+  }
 });
 
 test('Escape closes a visible detail before the drawer', async t => {

@@ -34,7 +34,7 @@ export class ContactsOrgView {
     const keyed = new KeyedList<User>(list);
     const renderUser = (u:User): HTMLElement => {
       const row=el('div','ec-person'), choose=button(u.display_name,()=>profile(api,plugin,workspace,u.ext_user_id,caps,openDM,this.host.parentElement));
-      const text=el('div','ec-person-text'),meta=el('div','ec-person-meta');for(const value of [u.title,u.department,u.email].filter(Boolean))meta.append(el('small','ec-muted',value));text.append(choose,meta);row.append(avatar(plugin,u.display_name,u.avatar_blob_id,u.avatar_ext_ref),text);
+      choose.title=u.display_name;const text=el('div','ec-person-text'),meta=el('div','ec-person-meta');for(const value of [u.title,u.department,u.email].filter(Boolean))meta.append(el('small','ec-muted',value));text.append(choose,meta);row.append(avatar(plugin,u.display_name,u.avatar_blob_id,u.avatar_ext_ref),text);
       if (caps.has('open_dm')) row.append(button(tr("js.extchat.open_dm"),()=>openDM([u.ext_user_id]))); return row;
     };
     const renderOrg = (res:OrgSnapshot): void => {

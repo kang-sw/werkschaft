@@ -529,10 +529,10 @@ export class TargetController implements DockHandle {
       view = rooms;
     } else if (tab === 'search') {
       view = new SearchView(api, plugin, workspace, caps, m => {
-        this.showTab(m.mail_meta ? 'mail' : 'chat'); const target = this.views.get(this.tab);
+        this.showTab(this.kind === 'ext-mail' || m.mail_meta ? 'mail' : 'chat'); const target = this.views.get(this.tab);
         if (target instanceof MailView) { void this.revealMail(target, m); return; }
         if (roomView(target)) target.pick(m.conversation_ext_id); void this.jump(m.ext_msg_id);
-      });
+      }, { domain: this.kind === 'ext-mail' ? 'mail' : 'chat' });
     } else view = new ContactsOrgView(api, plugin, workspace, caps, !caps.has('user_directory'), openDM);
     this.views.set(tab, view); return view;
   }

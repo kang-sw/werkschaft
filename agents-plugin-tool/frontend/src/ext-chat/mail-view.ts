@@ -148,7 +148,11 @@ export class MailView implements ListHost, ReaderPaneHost, FolderHost, ToolbarHo
   // Selected mails and selected text leave the list only when the user asks for the page.
   keeps(way: -1 | 1): boolean { const leaving = this.listing.leaving(way); if (!leaving.length) return false; const quoted = this.list.quoted(); return leaving.some(id => id === quoted || this.selected.has(id)); }
   toStart(): void { this.pending = null; void this.listing.restart().then(() => { if (!this.disposed && !this.state.head) this.list.scroll.scrollTop = 0; }); }
-  sort(by: MailSort['by']): void { this.restart(); void this.listing.show(s => { s.sort = { by, dir: s.sort.by === by && s.sort.dir === 'desc' ? 'asc' : 'desc' }; }); }
+  /** Without a direction the same column turns around and another one starts at its largest. */
+  sort(by: MailSort['by'], dir?: MailSort['dir']): void {
+    const now = this.state.sort; if (dir && now.by === by && now.dir === dir) return;
+    this.restart(); void this.listing.show(s => { s.sort = { by, dir: dir ?? (now.by === by && now.dir === 'desc' ? 'asc' : 'desc') }; });
+  }
   filter(change: Partial<MailFilters>): void { this.restart(); void this.listing.show(s => { s.filters = { ...s.filters, ...change }; }); }
   clearFilters(): void { this.filter(noFilters()); }
   // The thread being read stays open on both sides of the switch.

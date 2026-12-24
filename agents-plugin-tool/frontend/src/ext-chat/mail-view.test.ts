@@ -192,6 +192,46 @@ test('a narrow sidebar is a drawer that closes itself, a wide one a column that 
   measure(f.sheet, 1300); assert(!side.matches('.collapsed') && !side.matches('.drawer-closed')); press(node(view.toolbar.sidebarButton)); assert(side.matches('.collapsed')); assert.equal(view.capture().sidebarCollapsed, true);
 });
 
+test('an unread row says so in every layout and density, a read one never', async () => {
+  const f = fixture({ a: [mail('a1', { is_unread: true })], b: [mail('b1')] }), view = await f.open(1400), rows = ['a', 'b'].map(id => node(view.list.rows.get(id)!.row));
+  for (const [width, layout, kind] of [[1400, 'split-right', 'em-mail-row-card'], [1400, 'list-only', 'em-mail-row-table'], [900, 'list-only', 'em-mail-row-table'], [640, 'list-only', 'em-mail-row-table']] as const) {
+    measure(f.sheet, width); view.layout(layout); const at = width + ' ' + layout;
+    assert.deepEqual(rows.map(row => [row.matches('.' + kind), row.matches('.unread'), one(row, 'em-compact-unread-dot').hidden, one(row, 'em-col-status').dataset.icon]), [[true, true, false, 'mail'], [true, false, true, 'mail-open']], at);
+  }
+  assert.equal(one(rows[0]!, 'em-compact-unread-dot').getAttribute('aria-label'), 'mail_unread');
+  view.pick('a'); assert(rows[0]!.matches('.unread')); assert.equal(rows[0]!.getAttribute('aria-expanded'), 'true');
+});
+
+test('every layout shows the order of the list and offers all four, in step with the heading', async () => {
+  const f = fixture({ a: [mail('a1')], b: [mail('b1')] }), view = await f.open(1400), menu = one(node(view.toolbar.host), 'em-sort-menu'), summary = menu.children[0]!, items = menu.querySelectorAll('.em-sort-item'), head = one(node(view.list.host), 'em-list-table-head');
+  const asked = (): string[] => { const last = f.of('/mail/threads').at(-1)!.params; return [last.get('sort_by')!, last.get('sort_dir')!]; };
+  const pressed = (): number[] => items.flatMap((item, i) => item.getAttribute('aria-pressed') === 'true' ? [i] : []);
+  const modes = [['date', 'desc', 'mail_date ▾'], ['date', 'asc', 'mail_date ▴'], ['size', 'desc', 'mail_size ▾'], ['size', 'asc', 'mail_size ▴']] as const; assert.equal(items.length, modes.length);
+  for (const [width, layout] of [[1400, 'split-right'], [1400, 'split-bottom'], [1400, 'list-only'], [900, 'split-bottom'], [640, 'split-bottom'], [520, 'list-only']] as const) {
+    measure(f.sheet, width); view.layout(layout); const at = width + ' ' + layout; assert.equal(head.hidden, layout === 'split-right', at);
+    for (let n = menu as Node | null; n; n = n.parent) assert(!n.hidden, at + ': the control is on screen');
+    // The last one first, so that every step is a change.
+    for (const i of [3, 2, 1, 0]) {
+      const [by, dir, text] = modes[i]!; press(items[i]!); await drain(); const why = at + ' ' + by + ' ' + dir;
+      assert.deepEqual(asked(), [by, dir], why); assert.deepEqual(pressed(), [i], why); assert.equal(summary.textContent, text, why); assert(summary.getAttribute('aria-label')!.startsWith('mail_sort_by'), why);
+      for (const name of ['date', 'size']) { const b = one(head, 'em-col-' + name); assert.equal(b.matches('.active'), name === by, why); assert.equal(b.dataset.dir, name === by ? dir : '', why); }
+    }
+  }
+  const calls = f.of('/mail/threads').length; press(items[0]!); await drain(); assert.equal(f.of('/mail/threads').length, calls, 'the order already shown is not read again');
+  view.layout('list-only'); press(one(head, 'em-col-size')); await drain(); assert.deepEqual(asked(), ['size', 'desc']); assert.deepEqual(pressed(), [2]); assert.equal(summary.textContent, 'mail_size ▾');
+  press(one(head, 'em-col-size')); await drain(); assert.deepEqual(asked(), ['size', 'asc']); assert.deepEqual(pressed(), [3]);
+});
+
+test('the advanced search keeps its boxes together and its two actions in one row', async () => {
+  const f = fixture({ a: [mail('a1')] }), view = await f.open(), menu = one(node(view.toolbar.host), 'em-adv-menu'), form = one(menu, 'em-pop-form'), boxes = one(form, 'em-pop-checks').querySelectorAll('.em-pop-check'), [clear, apply] = one(form, 'em-pop-actions').children;
+  assert(menu.children[0]!.matches('.em-adv-btn')); assert.deepEqual(boxes.map(n => n.textContent), ['mail_filter_attachment', 'mail_filter_unread', 'mail_filter_starred', 'mail_filter_ai']); assert.equal(form.querySelectorAll('.em-pop-check').length, 4); assert.equal(form.querySelectorAll('.ec-field').length, 3);
+  assert(clear!.matches('.em-pop-clear')); assert(apply!.matches('.primary')); assert.equal(apply!.type, 'submit');
+  const [sender] = form.querySelectorAll('input'); sender!.value = ' ann '; boxes[1]!.children[0]!.checked = true; form.onsubmit!({ preventDefault: () => { /* Nothing to prevent. */ } }); await drain();
+  const sent = f.of('/mail/threads').at(-1)!.params; assert.equal(sent.get('sender'), 'ann'); assert.equal(sent.get('unread_only'), 'true'); assert(menu.children[0]!.matches('.has-filter'));
+  sender!.value = 'left over'; menu.open = true; menu.dispatchEvent(new Event('toggle')); assert.equal(sender!.value, 'ann', 'opening shows the filter in force');
+  press(clear!); await drain(); assert.equal(f.of('/mail/threads').at(-1)!.params.get('sender'), null); assert(!menu.open);
+});
+
 test('rows carry no buttons, open in place side by side and keep one action bar each', async () => {
   const f = fixture({ a: [mail('a1'), mail('a2')], b: [mail('b1')], c: [mail('c1')] }), view = await list(f);
   press(node(view.list.rows.get('a')!.row)); press(node(view.list.rows.get('b')!.row)); await drain();
