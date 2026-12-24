@@ -182,10 +182,7 @@ func bridgeMainAbsentOrEmpty(path string) (bool, error) {
 		return false, err
 	}
 	if wal.Size() > 0 {
-		return false, fmt.Errorf("%w: remote bridge store %s is missing or empty but its write-ahead log %s-wal holds %d bytes of "+
-			"unmerged data; both files were left untouched and no keyring was created. Restore the bridge database from a backup "+
-			"or from the machine that wrote it; only if that data is known to be disposable, move %s-wal aside yourself and restart "+
-			"(you will need to sign in and re-pair)", wssecret.ErrMintRefused, path, path, wal.Size(), path)
+		return false, fmt.Errorf("%w: database missing or empty with a nonempty %s-wal. Restore the matching database and WAL from backup first", wssecret.ErrMintRefused, path)
 	}
 	return true, nil
 }

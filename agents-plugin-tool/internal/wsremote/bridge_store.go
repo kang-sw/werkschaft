@@ -145,11 +145,10 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 	}
 	// Before anything is created or opened: a missing or empty main file
 	// beside a nonempty WAL may be a lost store whose commits only the WAL
-	// holds. The refusal is deliberately not wrapped in RecoveryError, whose
-	// keyring-reset guidance would not help here.
+	// holds. Report the same recovery path as other mint refusals.
 	fresh, err := bridgeMainAbsentOrEmpty(path)
 	if err != nil {
-		return nil, err
+		return nil, wssecret.RecoveryError("wsremote: remote bridge "+path, err)
 	}
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err

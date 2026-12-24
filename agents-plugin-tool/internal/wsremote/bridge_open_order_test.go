@@ -32,7 +32,7 @@ func TestBridgeOpenOrphanWAL(t *testing.T) {
 				_ = s.Close()
 				t.Fatal("open accepted an orphan WAL")
 			}
-			if !errors.Is(err, wssecret.ErrMintRefused) {
+			if !errors.Is(err, wssecret.ErrMintRefused) || !bytes.Contains([]byte(err.Error()), []byte("ws-mcp credential reset-keyring")) {
 				t.Fatalf("err = %v, want wssecret.ErrMintRefused", err)
 			}
 			got, rerr := os.ReadFile(path + "-wal")
