@@ -493,17 +493,7 @@
       "registered_at": "2026-12-24T03:17:07Z"
     },
     "261224-refactor-split-dashboard-core-shell-scenery-wave2": {
-      "registered_at": "2026-12-24T02:54:24Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T11:11:46Z",
-        "impl": {
-          "branch": "impl/develop/hull-class-next"
-        }
-      }
+      "registered_at": "2026-12-24T02:54:24Z"
     },
     "261224-refactor-split-dashboard-daemon-holders-wave2": {
       "registered_at": "2026-12-24T03:17:24Z"
