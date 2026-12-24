@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d6f2baec715b5a6c
 sage-review-completeness-reviewed: d6f2baec715b5a6c
+completed: 2026-12-24
 ---
 
 # Split Wave 2 Oversized Core Store/Doc/XML/Rationale/Mailbox Go Files (`wsmeta/store.go`, `wsxmlcmd/wsxmlcmd.go`, `wsdoc/tickets.go`, `wsrationale/rationale.go`, `wsmailbox/memstore.go`) `<= 30 KiB`
@@ -91,3 +92,32 @@ Under Owner decisions `(6927)=a` and `(6928)=a` (umbrella `261127-refactor-split
    - All 10 resulting files measure `<= 30,720 B` (`wc -c internal/wsmeta/store.go internal/wsmeta/store_schema.go internal/wsxmlcmd/wsxmlcmd.go internal/wsxmlcmd/tokenizer.go internal/wsdoc/tickets.go internal/wsdoc/tickets_parse.go internal/wsrationale/rationale.go internal/wsrationale/rationale_assemble.go internal/wsmailbox/memstore.go internal/wsmailbox/memstore_instance.go`) and contain zero CR (`\r`) bytes (`python3 -c "import sys; bad=[p for p in sys.argv[1:] if b'\\r' in open(p,'rb').read()]; assert not bad, bad" internal/wsmeta/store.go internal/wsmeta/store_schema.go internal/wsxmlcmd/wsxmlcmd.go internal/wsxmlcmd/tokenizer.go internal/wsdoc/tickets.go internal/wsdoc/tickets_parse.go internal/wsrationale/rationale.go internal/wsrationale/rationale_assemble.go internal/wsmailbox/memstore.go internal/wsmailbox/memstore_instance.go`).
    - `go test ./internal/wsmeta/... ./internal/wsxmlcmd/... ./internal/wsdoc/... ./internal/wsrationale/... ./internal/wsmailbox/...` passes.
    - `go test -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent` passes.
+
+### Result (040dda624f) - 2026-12-24
+
+Completed pure mechanical T0 zero-behavior-change same-package split of all 5 target Go files into 10 files (each `<= 30,720 B`, LF-only, zero CR bytes), with unused imports pruned and `gofmt` applied:
+
+- `agents-plugin-tool/internal/wsmeta/store.go`: `16,636 B` (`CR=0`) + `store_schema.go`: `30,303 B` (`CR=0`, zero imports, `417 B` headroom below `30,720 B`)
+- `agents-plugin-tool/internal/wsxmlcmd/wsxmlcmd.go`: `20,195 B` (`CR=0`, pruned `strconv`, `unicode/utf8`) + `tokenizer.go`: `19,716 B` (`CR=0`)
+- `agents-plugin-tool/internal/wsdoc/tickets.go`: `21,442 B` (`CR=0`) + `tickets_parse.go`: `17,913 B` (`CR=0`)
+- `agents-plugin-tool/internal/wsrationale/rationale.go`: `20,168 B` (`CR=0`, pruned `path`, `path/filepath`, `sort`) + `rationale_assemble.go`: `16,040 B` (`CR=0`)
+- `agents-plugin-tool/internal/wsmailbox/memstore.go`: `18,050 B` (`CR=0`, pruned `sort`, `strings`) + `memstore_instance.go`: `18,047 B` (`CR=0`)
+
+Verification on `040dda624f5565fb392d124f5437ba20c6e2b187` (`7382581732dd1875909c32cecacc42db0a99444b..040dda624f5565fb392d124f5437ba20c6e2b187`, `10 files changed, 3077 insertions(+), 3041 deletions(-)`):
+- `gofmt -l` on all 10 files: clean
+- Byte-size (`<= 30,720 B`) & LF-only (`CR=0`) checks: all 10 pass
+- Verbatim body comparison vs `HEAD` (base `7382581732dd1875909c32cecacc42db0a99444b`, trimming seam trailing blank lines): all 5 OK
+- `env -u WS_MCP_NAMESPACE go vet ./internal/wsmeta/... ./internal/wsxmlcmd/... ./internal/wsdoc/... ./internal/wsrationale/... ./internal/wsmailbox/...`: exit 0
+- `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./internal/wsmeta/... ./internal/wsxmlcmd/... ./internal/wsdoc/... ./internal/wsrationale/... ./internal/wsmailbox/...`: exit 0
+- `env -u WS_MCP_NAMESPACE go test -count=1 -run '^TestCommonCodeHasNoHarnessNameBranch$' ./internal/wsagent`: PASS (`3.253s`)
+- `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wsmeta/... ./internal/wsxmlcmd/... ./internal/wsdoc/... ./internal/wsrationale/... ./internal/wsmailbox/...` (non-exclusive `ws/exec.locked`): PASS (`wsmeta` `19.166s`, `wsxmlcmd` `38.634s`, `wsdoc` `22.476s`, `wsrationale` `32.477s`, `wsmailbox` `36.386s`; `wsdoc/wsdoctest` has no test files)
+
+Independent `full` review (`correctness`, `fit`, `test`, `performance`; clamped from `:large` to `:medium` due to parent worker tier `medium`, zero `escalation:` signals emitted) cleared across `7382581732dd1875909c32cecacc42db0a99444b..040dda624f5565fb392d124f5437ba20c6e2b187` with 4 read-only receipts:
+- `code-review-correctness`: `smoldermagnesiumpuritandeceiving` (`clean`, `826f9d14-01-findings.md`)
+- `code-review-fit`: `amiablesubsystemthreefoldpurifier` (`clean`, `4d5cc058-01-findings.md`; 1 minor pre-existing comment preserved verbatim: `agents-plugin-tool/internal/wsmeta/store.go:7`)
+- `code-review-test`: `densityjailercommentsmokiness` (`clean`, `65425e86-01-findings.md`)
+- `code-review-performance`: `favoreduncappedpremisescaucasian` (`clean`, `6efcc3f9-01-findings.md`)
+
+Decisions:
+- Kept `wsmeta/store.go:7` pre-existing overview comment verbatim to preserve T0 mechanical move-only parity (noted as minor by `fit` reviewer for a future doc refresh).
+- Did not use the authorized 2-slice `store_schema.go` fallback because `store_schema.go` measures `30,303 B` (`417 B` under `30,720 B`) with zero imports.
