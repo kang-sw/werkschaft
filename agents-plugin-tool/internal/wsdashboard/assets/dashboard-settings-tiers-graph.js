@@ -149,7 +149,6 @@
       row.append(x);
       const port = el("span", "port");
       port.dataset.port = "1";
-      port.title = tr("js.settings.tier_routing.drop.port");
       row.append(port);
       rows.append(row);
     });
