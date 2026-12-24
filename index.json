@@ -479,9 +479,6 @@
     "261224-feat-owner-approved-external-dir-write-grant": {
       "registered_at": "2026-12-24T04:49:26Z"
     },
-    "261224-feat-per-session-workflow-mode-selector": {
-      "registered_at": "2026-12-24T02:29:47Z"
-    },
     "261224-refactor-split-companion-stage-relay-js-wave2": {
       "registered_at": "2026-12-24T02:19:56Z"
     },
@@ -492,7 +489,14 @@
       "registered_at": "2026-12-24T02:54:30Z"
     },
     "261224-refactor-split-dashboard-cards-tracker-rem-wave2": {
-      "registered_at": "2026-12-24T01:45:39Z"
+      "registered_at": "2026-12-24T01:45:39Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T05:34:07Z"
+      }
     },
     "261224-refactor-split-dashboard-composer-core-wave2": {
       "registered_at": "2026-12-24T02:54:35Z"
@@ -508,9 +512,6 @@
     },
     "261224-refactor-split-dashboard-daemon-holders-wave2": {
       "registered_at": "2026-12-24T03:17:24Z"
-    },
-    "261224-refactor-split-dashboard-files-preview-wave2": {
-      "registered_at": "2026-12-24T01:45:26Z"
     },
     "261224-refactor-split-dashboard-frames-convo-viewb-wave2": {
       "registered_at": "2026-12-24T03:17:18Z"
