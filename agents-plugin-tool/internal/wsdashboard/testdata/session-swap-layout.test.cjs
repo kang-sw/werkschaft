@@ -9,7 +9,8 @@ const { createHarness } = require('./convo-scroll-harness.cjs');
 const { readAssetSource } = require('./asset-source.cjs');
 const asset = name => fs.readFileSync(path.join(__dirname, '..', 'assets', name), 'utf8');
 function fn(file, name) {
-  const match = asset(file).match(new RegExp('^  function ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm'));
+  const src = file === 'cards-toolbar.js' ? readAssetSource('wsdashboard', file) : asset(file);
+  const match = src.match(new RegExp('^  function ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm'));
   assert.ok(match, name);
   return match[0];
 }

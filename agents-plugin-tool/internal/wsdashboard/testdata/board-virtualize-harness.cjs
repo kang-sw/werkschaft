@@ -308,7 +308,7 @@ function retainedTopic(name, stub = false) {
 function savedCardsFilter(board) {
   // Run the Cards bootstrap and toolbar fragments in their own closure before
   // installing the board anchor, as on a cold mount.
-  const src = ['cards.js', 'cards-toolbar.js'].map(f =>
+  const src = ['cards.js', 'cards-toolbar.js', 'cards-toolbar-swap.js'].map(f =>
     fs.readFileSync(path.join(__dirname, '../assets', f), 'utf8')).join('');
   return vm.runInNewContext(src + `
     board = root; galEl = mk("div");
