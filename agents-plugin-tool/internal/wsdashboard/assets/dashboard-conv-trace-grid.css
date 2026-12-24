@@ -1,0 +1,536 @@
+/* Unified operational trace row grid: EVERY operational .conv-row shares one
+   single 3-column geometry ([icon][content][time]) on --conv-trace-rail so
+   tool ✓, mail ✉, thinking 💬, turn ⏱, exec ⌘, subagent 🤖, and UI ↗ icons
+   and labels align vertically at the exact same X coordinate. Direction arrows
+   (.arr) hang purely in the left --conv-trace-rail gutter without shifting
+   .row-icon or .row-content. */
+.conv .conv-row:not(.mh):not(.aph),
+.au-call-details > summary.au-row.conv-row {
+  grid-template-columns: var(--conv-row-icon, 16px) minmax(0, 1fr) auto;
+  column-gap: var(--conv-row-gap, 6px);
+  align-items: center;
+  padding: 1px 8px 1px 2px;
+  overflow: visible;
+}
+.conv .conv-row:not(.mh):not(.aph) > .row-icon {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  grid-column: 1;
+  grid-row: 1;
+  width: var(--conv-row-icon, 16px);
+  height: var(--conv-row-icon, 16px);
+  align-self: center;
+  overflow: visible;
+}
+.conv .conv-row:not(.mh):not(.aph) > .row-icon > .arr {
+  position: absolute;
+  right: calc(100% + 1px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: auto;
+  font-size: 11px;
+  line-height: 1;
+  pointer-events: none;
+}
+.conv .conv-row:not(.mh):not(.aph) > .row-content {
+  grid-column: 2;
+  grid-row: 1;
+}
+.conv .conv-row:not(.mh):not(.aph) > .row-time {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  align-self: center;
+  white-space: nowrap;
+}
+.conv .conv-row:not(.mh):not(.aph) > .row-chevron {
+  display: none;
+}
+.conv-row.au-turn-tool { width: 100%; border: 0; background: none; text-align: left; cursor: pointer; }
+.conv-row.au-turn-tool:hover { background: color-mix(in srgb, var(--wb-fg) 4%, transparent); }
+.conv-row.au-turn-trigger > .row-icon, .conv-row.au-turn-trigger .row-name { color: var(--conv-trace-accent); }
+
+.conv-row.au-row.au-done > .au-mk { color: var(--sumi-tool, var(--conv-trace-dim)); }
+.conv-row.au-row.au-fail > .au-mk, .conv-row.au-row.au-fail .au-tool { color: var(--wb-fail); }
+.conv-row.au-row > .au-mk { font-size: inherit; width: var(--conv-row-icon, 16px); }
+.conv-row.au-row { font-size: 12px; line-height: 1.3; }
+
+/* Sumi five-tier trace and tool-row alignment (kept outside dashboard-audit-rows.css
+   so TestAuditCSSUsesAuPrefix remains strictly .au-*). Inherits the unified 3-column
+   grid above so tool rows align identically with mail, hidden audit, exec, and turn rows. */
+.au-calls .conv-row.au-row,
+.au-calls .au-call-details > summary.au-row.conv-row {
+  padding: 0 8px 0 2px;
+}
+.au-calls .conv-row.au-row > .row-icon > .i { width: 11px; height: 11px; }
+.au-calls .conv-row.au-row > .row-content.trace-content { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; flex-wrap: nowrap; }
+.au-calls .conv-row.au-row > .row-content.trace-content > .au-tool { flex: 0 0 auto; overflow: visible; text-overflow: clip; white-space: nowrap; }
+.au-calls .conv-row.au-row > .row-content.trace-content > .au-args { flex: 0 0 auto; white-space: nowrap; }
+.au-calls .conv-row.au-row > .row-content.trace-content > .au-args.au-pv { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Tier 3-1: spawn / subagent rows */
+.conv :is(.agent-note, .child-report, .agent-card) > .conv-row,
+.conv .au-hid.au-kind-subagent {
+  opacity: 1;
+  min-height: 34px;
+  padding: 5px 8px 5px 2px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--wb-muted) 76%, var(--wb-card));
+  box-shadow: inset 3px 0 0 var(--wb-ok);
+  color: var(--wb-fg);
+  --conv-trace-accent: var(--wb-ok);
+  align-items: center;
+}
+.conv :is(.agent-note, .child-report, .agent-card) > .conv-row:hover {
+  background: var(--wb-muted);
+}
+.conv details.mailline.agent-note:not([data-has-audit]) > summary.conv-row {
+  cursor: default;
+}
+.conv details.mailline.agent-note:not([data-has-audit]) > summary.conv-row:hover {
+  background: color-mix(in srgb, var(--wb-muted) 76%, var(--wb-card));
+}
+.conv details:is(.agent-note, .child-report, .agent-card).d-conv-pop-open > summary.conv-row,
+.conv details:is(.agent-note, .child-report, .agent-card) > summary.conv-row[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-muted));
+  box-shadow: inset 3px 0 0 var(--wb-ok);
+}
+.au-row:is([data-sumi="spawn"], [data-sumi="wb"]) .au-mk .d-turn-cat {
+  width: 9px;
+  height: 9px;
+  border-radius: 4px 50% 4px 50%;
+  background: var(--sumi-tool);
+}
+
+/* Tier 3-2: mail rows (quiet borderless trace inheriting the unified 3-column grid above) */
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row {
+  opacity: .74;
+  min-height: var(--sumi-height, 22px);
+  padding: 1px 8px 1px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--sumi-mail);
+  --conv-trace-accent: var(--sumi-mail);
+  font-size: 11.5px;
+  line-height: 1.25;
+  align-items: center;
+  transition: opacity .15s ease, background-color .15s ease;
+}
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row .row-icon > .i,
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row .mail-icon {
+  width: 11.5px;
+  height: 11.5px;
+}
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row .mpeer {
+  font-weight: 600;
+}
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row:is(:hover, :focus-visible),
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification)[open] > .conv-row {
+  opacity: 1;
+  background: var(--wb-muted);
+}
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > summary.conv-row.au-sel {
+  opacity: 1;
+  background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-muted));
+  box-shadow: none;
+  color: var(--wb-fg);
+}
+.conv .mailline.nobody > .conv-row {
+  cursor: default;
+}
+.conv .mailline.nobody:hover > .conv-row {
+  opacity: .74;
+  background: transparent;
+  color: var(--sumi-mail);
+}
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+  outline-offset: -1px;
+}
+.conv .mailline .arr { color: var(--sumi-mail); }
+.au-row:is([data-sumi="recv"], [data-sumi="send"]) .au-mk .d-turn-cat { display: none; }
+
+/* Standalone audit rows (.conv > .au-hid: thinking, hook, system_reminder,
+   compaction, system, other) follow tool-row tokens; .au-kind-subagent keeps its
+   Tier 3-1 card. :not(:where(...)) keeps the rest state below the
+   :is(:hover, ...) lift so hover, focus, cursor, and selection restore opacity 1. */
+.conv > .au-hid:not(:where(.au-kind-subagent)) {
+  min-height: var(--sumi-height, 22px);
+  font-size: 11px;
+  line-height: 1.25;
+  opacity: .60;
+  transition: opacity .15s ease, background-color .15s ease;
+}
+.conv > .au-hid:not(:where(.au-kind-subagent)) > .au-event-icon svg.i { width: 11px; height: 11px; }
+.conv > .au-hid:not(:where(.au-kind-subagent)) > .row-time.au-right { font: 400 10.5px/1 var(--wb-mono); }
+/* Badge ink matches .au-calls .au-tool so the .60 rest state reads like adjacent tool names. */
+.conv > .au-hid:not(:where(.au-kind-subagent)) > .row-content > .au-hbadge { color: color-mix(in srgb, var(--wb-fg) 68%, var(--sumi-tool, var(--conv-trace-dim))); }
+.conv > .au-hid:is(:hover, :focus-visible, .au-cur, .au-sel) { opacity: 1; }
+.conv > .au-hid.au-kind-subagent > .row-time.au-right { font-family: inherit; color: inherit; }
+
+/* One right-column axis: tool, mail, and standalone audit rows share the tool-row
+   .au-tok box and .au-right gap, and an empty .au-tok stays as an invisible
+   fixed-width placeholder (instead of .au-tok:empty { display: none }) so the
+   timestamp/duration right edge lines up with or without a token delta. */
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row > .au-right > .au-tok,
+.conv > .au-hid > .au-right > .au-tok {
+  padding: 1px 4px;
+  font-size: 10px;
+}
+.conv .au-calls .au-row > .au-right > .au-tok:empty,
+.conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row > .au-right > .au-tok:empty,
+.conv > .au-hid > .au-right > .au-tok:empty {
+  display: inline-block;
+  visibility: hidden;
+  background: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .conv :is(.mailline:not(.agent-note, .child-report, .agent-card), .mail-notification) > .conv-row,
+  .conv > .au-hid,
+  .turnline > summary.conv-row,
+  .turn-with-summary > .d-summary.saved,
+  .sysline.boundary-badge.compaction > summary,
+  details[data-audit-owner="compaction"][data-has-audit] > summary::after { transition: none; }
+}
+
+/* Background ws/exec completion row: borderless single-line trace + tonal details. */
+.exec-notice { align-self: stretch; min-width: 0; border: 0; background: none; }
+.exec-notice > .conv-row > .row-content { gap: 8px; }
+.exec-notice .exec-cmd { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--wb-mono); color: var(--conv-trace-fg); }
+.exec-notice.fail .exec-cmd { color: var(--wb-fail); }
+.exec-notice .exec-meta { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--conv-trace-dim); }
+.exec-notice.fail .exec-meta { color: var(--wb-fail); font-weight: 600; }
+.exec-notice:not(.fail):is([open], :hover) > summary.conv-row .exec-cmd { color: var(--wb-fg); }
+.exec-notice > .row-details { margin: 2px 12px 6px 36px; padding: 8px 10px; border: 0; border-radius: 10px; background: color-mix(in srgb, var(--wb-muted) 68%, var(--wb-card)); box-shadow: none; display: flex; flex-direction: column; gap: 6px; color: var(--wb-fg); }
+.exec-notice.fail > .row-details { background: color-mix(in srgb, var(--wb-fail) 9%, var(--wb-card)); }
+.exec-details-cmd { font: 11.5px/1.45 var(--wb-mono); color: var(--wb-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.exec-details-cmd code { font: inherit; background: none; padding: 0; }
+.exec-details-meta { font-size: 11.5px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; }
+.exec-notice.fail .exec-details-st { color: var(--wb-fail); font-weight: 600; }
+.exec-details-stop { margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.exec-details-out-head, .exec-details-empty { font-size: 11px; color: var(--wb-muted-fg); }
+.exec-notice > .row-details .wake-body { margin: 0; padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--wb-bg) 55%, transparent); font: 11.5px/1.45 var(--wb-mono); max-height: 280px; overflow: auto; }
+.exec-details-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.exec-details-foot:empty { display: none; }
+.exec-view-out { display: none; align-items: center; gap: 5px; height: 24px; padding: 0 10px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 14%, transparent); color: var(--wb-primary); font: 600 11.5px/1 var(--wb-sans); cursor: pointer; }
+html[data-mode="live"][data-sysopen] .exec-view-out { display: inline-flex; }
+html[data-mode="live"][data-sysopen] .exec-view-out[hidden] { display: none; }
+.exec-view-out:hover { background: color-mix(in srgb, var(--wb-primary) 22%, transparent); }
+.exec-view-out:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+.exec-row-expired { font-size: 11px; color: var(--wb-muted-fg); }
+.exec-row-expired[hidden] { display: none; }
+.exec-notice.held-exec { opacity: .82; }
+
+/* User command Ask Agent request card (<ws:ucmd>): borderless tonal Material surface inside .msg .bub. */
+.ucmd-req { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--wb-muted) 65%, var(--wb-card)); color: var(--wb-fg); white-space: normal; min-width: 0; max-width: 100%; }
+.ucmd-req + .ucmd-req { margin-top: 6px; }
+.ucmd-req-hd { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; font-size: 12px; line-height: 1.3; }
+.ucmd-req-ico { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 6px; flex: none; background: color-mix(in srgb, var(--wb-primary) 14%, transparent); color: var(--wb-primary); }
+.ucmd-req-ico .li { width: 13px; height: 13px; }
+.ucmd-req-label { font-weight: 700; color: var(--wb-fg); min-width: 0; overflow-wrap: anywhere; }
+.ucmd-req-edited { font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--wb-warn) 16%, transparent); color: var(--wb-warn); white-space: nowrap; }
+.ucmd-req-cwd { font-family: var(--wb-mono); font-size: 11px; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--wb-fg) 7%, transparent); color: var(--wb-muted-fg); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ucmd-req-cmd { margin: 0; padding: 7px 9px; border-radius: 8px; background: color-mix(in srgb, var(--wb-bg) 62%, transparent); color: var(--wb-fg); font: 12px/1.45 var(--wb-mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
+.ucmd-req-cmd code { font: inherit; background: none; padding: 0; }
+.ucmd-req-prompt { font-size: 12.5px; line-height: 1.45; color: var(--wb-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+
+.sb-ctx:is(.warn, .d-hot, .crit) :is(.sb-tok, .sb-cache) { color: var(--c); }
+:root[data-theme="light"] .sb-ctx:is(.warn, .d-hot, .crit) .sb-bar { box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 80%, transparent), 0 0 3px color-mix(in srgb, var(--c) 50%, transparent), 0 0 6px color-mix(in srgb, var(--c) 25%, transparent); }
+
+/* Post-compaction <ws-restore> carryover bundle: compact borderless Material tonal strip, collapsed by default. */
+.ws-restore-fold {
+  display: block;
+  margin: 0 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  color: var(--wb-muted-fg);
+  white-space: normal;
+  min-width: 0;
+  max-width: 100%;
+}
+.ws-restore-fold:last-child { margin-bottom: 0; }
+.ws-restore-sum {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  list-style: none;
+  cursor: pointer;
+  font: 500 11.5px/1.3 var(--wb-sans);
+  color: var(--wb-muted-fg);
+  user-select: none;
+  transition: background-color .15s ease, color .15s ease;
+}
+.ws-restore-sum::-webkit-details-marker { display: none; }
+.ws-restore-sum::marker { content: ""; }
+.ws-restore-sum:hover,
+.ws-restore-fold[open] > .ws-restore-sum {
+  background: color-mix(in srgb, var(--wb-fg) 9%, transparent);
+  color: var(--wb-fg);
+}
+.ws-restore-sum:focus-visible {
+  outline: 2px solid var(--wb-primary);
+  outline-offset: -1px;
+}
+.ws-restore-chev {
+  flex: none;
+  display: inline-block;
+  font-size: 13px;
+  line-height: 1;
+  transition: transform .15s ease;
+}
+.ws-restore-fold[open] > .ws-restore-sum > .ws-restore-chev { transform: rotate(90deg); }
+.ws-restore-ico {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: .78;
+}
+.ws-restore-ico > .i { width: 12px; height: 12px; }
+.ws-restore-lbl {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.ws-restore-meta {
+  flex: none;
+  margin-left: auto;
+  font: 500 10.5px/1.2 var(--wb-mono);
+  font-variant-numeric: tabular-nums;
+  opacity: .78;
+  white-space: nowrap;
+}
+.ws-restore-fold[open] > .ws-restore-sum .ws-restore-hint-closed { display: none; }
+.ws-restore-fold:not([open]) > .ws-restore-sum .ws-restore-hint-open { display: none; }
+.ws-restore-body {
+  padding: 8px 10px 9px;
+  border-radius: 0 0 8px 8px;
+  background: color-mix(in srgb, var(--wb-bg) 52%, transparent);
+  color: var(--wb-muted-fg);
+  font: 11.5px/1.45 var(--wb-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-restore-sum, .ws-restore-chev { transition: none; }
+}
+
+/* ===== Zero-scroll-shift operational disclosures & floating popup card ===== */
+/* Operational <details> inside #convo never expand inline; their children stay
+   mounted for reconciliation/cloning while Audit UI (.au-win) or #d-conv-pop
+   presents the detail surface. .wbupdate-pair and .d-summary.live stay untouched. */
+#convo .au-call-details > :not(summary),
+#convo details.mailline > :not(summary),
+#convo details.mail-notification > :not(summary),
+#convo details.turnline > :not(summary),
+#convo details.exec-notice > :not(summary),
+#convo details.d-summary.saved > :not(summary),
+#convo details.boundary-badge > :not(summary),
+#convo details.ws-restore-fold > :not(summary) {
+  display: none;
+}
+
+/* Remove rotating inline accordion chevrons on converted operational triggers */
+details.d-summary.saved > summary {
+  padding: 3px 7px;
+  transition: background-color .15s ease, color .15s ease;
+}
+details.d-summary.saved > summary > .i,
+details.d-summary.saved > summary .d-open,
+details.d-summary.saved > summary .d-close {
+  display: none;
+}
+details.d-summary.saved > summary:hover,
+details.d-summary.saved > summary:focus-visible,
+details.d-summary.saved.d-conv-pop-open > summary,
+details.d-summary.saved > summary[aria-expanded="true"] {
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+}
+/* Keyboard focus ring stays crisp on :focus-visible only; mouse clicks never
+   leave a sticky double browser outline on operational <summary> triggers. */
+#convo summary.conv-row:focus:not(:focus-visible),
+#convo .boundary-badge > summary:focus:not(:focus-visible),
+#convo .d-summary > summary:focus:not(:focus-visible),
+#convo .ws-restore-sum:focus:not(:focus-visible),
+.d-conv-pop:focus {
+  outline: none;
+}
+#convo summary.conv-row:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+  outline-offset: -1px;
+}
+
+details.d-summary.saved.d-conv-pop-open > summary,
+details.d-summary.saved > summary[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-muted));
+  box-shadow: none;
+}
+
+details.exec-notice.d-conv-pop-open > summary.conv-row,
+details.exec-notice > summary.conv-row[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-muted));
+  box-shadow: none;
+  color: var(--wb-fg);
+}
+
+details.ws-restore-fold > .ws-restore-sum > .ws-restore-chev,
+details.ws-restore-fold > .ws-restore-sum .ws-restore-hint-closed,
+details.ws-restore-fold > .ws-restore-sum .ws-restore-hint-open {
+  display: none;
+}
+details.ws-restore-fold.d-conv-pop-open > .ws-restore-sum,
+details.ws-restore-fold > .ws-restore-sum[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-muted));
+  color: var(--wb-fg);
+  box-shadow: none;
+}
+
+/* Shared borderless Material tonal floating popup card (#d-conv-pop) */
+.d-conv-pop {
+  position: fixed;
+  z-index: calc(var(--z-popovers, 60) + 6);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-width: 240px;
+  max-width: min(520px, calc(100vw - 16px));
+  max-height: min(420px, calc(100vh - 16px));
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--wb-radius, 12px);
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow-hi), 0 12px 32px rgb(0 0 0 / .28);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.d-conv-pop[hidden] {
+  display: none;
+}
+.d-conv-pop[data-pop-fail="1"] {
+  box-shadow: var(--wb-shadow-hi), 0 12px 32px rgb(0 0 0 / .28), inset 3px 0 0 var(--wb-fail);
+}
+.d-conv-pop-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.d-conv-pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.d-conv-pop-list .conv-row.au-hid {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  column-gap: 7px;
+  align-items: center;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wb-fg);
+  cursor: pointer;
+}
+.d-conv-pop-list .conv-row.au-hid > .row-icon {
+  grid-column: 1;
+  grid-row: 1;
+  color: var(--wb-muted-fg);
+}
+.d-conv-pop-list .conv-row.au-hid > .row-content {
+  grid-column: 2;
+  grid-row: 1;
+}
+.d-conv-pop-list .conv-row.au-hid > .row-time {
+  grid-column: 3;
+  grid-row: 1;
+  font: 400 10.5px/1 var(--wb-mono);
+  color: var(--wb-muted-fg);
+}
+.d-conv-pop-list .conv-row.au-hid > .row-time > .au-tok {
+  display: none;
+}
+.d-conv-pop-list .conv-row.au-hid:hover,
+.d-conv-pop-list .conv-row.au-hid:focus-visible {
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+}
+.d-conv-pop-section,
+.d-conv-pop-exec,
+.d-conv-pop-reasoning {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.d-conv-pop-body .wake-caption {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wb-fg);
+}
+.d-conv-pop-body .wake-body,
+.d-conv-pop-body .ws-restore-body,
+.d-conv-pop-body .au-call-input {
+  display: block;
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wb-bg) 58%, var(--wb-muted));
+  color: var(--wb-fg);
+  font: 11.5px/1.48 var(--wb-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 260px;
+  overflow: auto;
+}
+.d-conv-pop-body .d-attempt + .d-attempt,
+.d-conv-pop-body .d-part + .d-part {
+  margin-top: 6px;
+}
+.d-conv-pop-body .d-meta {
+  font-size: 11px;
+  color: var(--wb-muted-fg);
+  overflow-wrap: anywhere;
+}
+.d-conv-pop-body .d-part p {
+  margin: 3px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+  line-height: 1.58;
+  color: var(--wb-fg);
+}
+.d-conv-pop-body .d-provenance {
+  display: block;
+  font-size: 10.5px;
+  color: var(--wb-muted-fg);
+}
+.d-conv-pop[data-pop-fail="1"] .exec-details-st {
+  color: var(--wb-fail);
+  font-weight: 600;
+}
+@media (prefers-reduced-motion: reduce) {
+  details.d-summary.saved > summary { transition: none; }
+}
+

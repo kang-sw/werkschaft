@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 10184760425e248e
 sage-review-design-reviewed: 10184760425e248e
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Dashboard CSS Group B (`dashboard-conv-trace.css`, `dashboard-conversation.css`, `dashboard-composer.css`)
@@ -124,6 +125,30 @@ Before editing any file (after rebasing onto CSS Group A), capture `PRE_SPLIT_SH
    - Migrate remaining raw JS/Node readers to `readAssetSource('wsdashboard', ...)` for parity: `frontend-mockup-idle.test.js:86`, `testdata/session-switch-stale-hud.test.cjs:13`, `testdata/textrefs.test.cjs:802,804`, `testdata/textfiles.test.cjs:371`, `testdata/conv-turn-summary.test.cjs:16`, `testdata/convo-scroll-css.test.cjs:14,22`, `testdata/convo-steer-all.test.cjs:13`, `testdata/convo-scroll-lock.test.cjs:12` (and per `(7072)`, `testdata/spinner-phase.test.cjs:30` read only, preserving its pre-existing `ws-led-blink` assertion untouched).
    - Migrate Playwright `.browser.cjs` raw readers: `testdata/indicator-compositing.browser.cjs:57,61,66-69` (required: `:68` `.xk-cur` and `:69` `.bg-cursor` move to `dashboard-composer-hud.css`), `testdata/conversation-continuation.browser.cjs:28`, and `testdata/capsules.browser.cjs:15,102`. (Mock fixture strings in `conversation-row-grammar.browser.cjs:14`, `conv_sumi_visual_browser_test.go:96,170`, `conv_ux_restyle_live_polish_browser_test.go:84` need no change.)
 
+### Result (a50cf7c460) - 2026-12-24
+
+Mechanically split all three Wave 2 Group B stylesheets into 6 adjacent LF-only fragments (`<= 30,720 B` each, `CR=0`) with exact byte-for-byte `""`-concatenation parity against base `ecbc90af7f54572fdc8aa5b71af06d447e0d0fc6` (T0 transparent, zero behavioral or visual change):
+
+- `dashboard-conv-trace.css` (`30,177 B`, `414 L`, keeps `.hchips` base and `.hchips .achip[data-wb-nav]` cohesive per `(7072)`) + `dashboard-conv-trace-grid.css` (`22,029 B`, `536 L`) = `52,206 B` (SHA-256 `e9812a286a339f466b8e9253a04b72b1ec6b6134de449eb48c0264b3324397c2`).
+- `dashboard-conversation.css` (`24,857 B`, `262 L`, keeps `.caret` and reduced-motion guard) + `dashboard-conversation-projections.css` (`21,530 B`, `311 L`) = `46,387 B` (SHA-256 `a0fda683c3e36f6edfe40ba75798daa5209c5c91bcc6a93153a890582951249e`).
+- `dashboard-composer.css` (`27,353 B`, `222 L`, keeps `.ibadge.busy .istop` and `.tt-cmp .d-now::before`) + `dashboard-composer-hud.css` (`16,596 B`, `155 L`, holds `.bgbadge.active .bg-cursor` and `.hud-node.xk[data-state="running"] .xk-cur` with keyframes/guards co-located) = `43,949 B` (SHA-256 `767f50fada0a2506911938e92f086d80e2ed6af59df56b50277fce03db29a9b5`).
+
+Registered the 3 fragments in `pages.go` (`dashboardStyleFiles`), `asset_source_test.go`, and `testdata/asset-source.cjs`; updated `css_animation_invariant_test.go:40,88` to `dashboard-composer-hud.css` (and ran `gofmt -w` for column alignment); preserved whole-sheet negative checks per `(6950)` in `pageview_ctxstrip_test.go`, `composer_harness_badge_test.go`, `sent_css_test.go`, `frontend-idle.test.js`, `usage-render-perf.test.js`, `testdata/loaf-hotfix.test.cjs`, `testdata/composer-usercmd-compact.test.cjs`, `testdata/textfiles.test.cjs`, `testdata/textrefs.test.cjs`, and `internal/wswhiteboard/testdata/ws-view.test.cjs`; migrated `testdata/spinner-phase.test.cjs:31` read only (keeping its pre-existing stale `ws-led-blink` assertion per `(7072)`); and migrated remaining JS/Playwright readers (`frontend-audit.test.js`, `frontend-mockup-idle.test.js`, `testdata/session-switch-stale-hud.test.cjs`, `testdata/conv-turn-summary.test.cjs`, `testdata/convo-scroll-css.test.cjs`, `testdata/convo-steer-all.test.cjs`, `testdata/convo-scroll-lock.test.cjs`, `testdata/indicator-compositing.browser.cjs`, `testdata/conversation-continuation.browser.cjs`, `testdata/capsules.browser.cjs`). Guarded files untouched (`.gitattributes`, `allowlist.tsv`, `harness_name_scan_test.go`, `pages_script_map.go`, `dashboard-ticketmap.css`, `dashboard-board.css`, `dashboard-rail.css`).
+
+**Verification:**
+- Size/EOL/parity: all 6 files `<= 30,720 B`, `CR=0`, `cmp` exit 0 against `ecbc90af7f54572fdc8aa5b71af06d447e0d0fc6`, guarded files `git diff --exit-code` clean.
+- `gofmt -l` clean (after `gofmt -w css_animation_invariant_test.go`); `go vet ./internal/wsdashboard ./internal/wswhiteboard` exit 0.
+- Narrow Go (`exec_chosen-quiet-egomaniac`): `wsdashboard` 11 focused tests PASS (2.977s), `wswhiteboard` `TestWSViewRuntime` PASS (1.005s), `frontendcontract` PASS (6.134s), `wsagent` `TestCommonCodeHasNoHarnessNameBranch` PASS (2.824s), `wstestutil` `TestTestwaitRatchet|TestWindowsTestStaticGuards` PASS (4.436s), `go test -tags browser -c -o /dev/null ./internal/wsdashboard` PASS.
+- Full `wsdashboard` (`exec_destitute-sprung-try`, `ws/exec.locked`, `-timeout 20m`): `ok github.com/kang-sw/devenv/internal/wsdashboard 883.434s` (prior default 10m attempt hit timeout at `TestProxyDrainReleasesTheLockBeforeACallThatOutlivesTheBudgetEnds` with transient `TestPreRouterRouteContractAndSSEPropagation` timeout under load; both passed in isolation in 0.95s / 4.78s).
+- Clean Node tests: 189 pass / 0 fail / 3 skip + `ws-view.test.cjs` 16 pass / 0 fail. Pre-existing failing Node tests (`frontend-idle.test.js`, `usage-render-perf.test.js`, `testdata/spinner-phase.test.cjs`): exact same 6 failures vs pre-split `HEAD`.
+- Playwright specs (`exec_residue-woozy-dangling`, `ws/exec.locked`): `capsules.browser.cjs`, `conversation-continuation.browser.cjs`, `indicator-compositing.browser.cjs` (66 cases, 57 running compositor targets across 54 cases) ALL PASS.
+
+**Review (`full`, medium-clamped to caller tier; all 4 read-only receipts recorded for `ecbc90af7f54572fdc8aa5b71af06d447e0d0fc6..a50cf7c460f9f976a9ae3c6fb6c442dfbb42ec43`, zero `escalation:` signals):**
+- `correctness`: clean (`4cd199a1-01-findings.md`), 0 findings.
+- `fit`: clean (`7d9d1102-01-findings.md`), 1 minor non-blocking (`indicator-compositing.browser.cjs:32` intercepts the 3 Group B sheets inside `read()` via `readAssetSource`, matching `ws-view.css`/`page-stream.css` convention).
+- `test`: clean (`80b5f7aa-01-findings.md`), 2 minor non-blocking (`sent_css_test.go:46` error label still names `dashboard-conv-trace.css` only; `css_animation_invariant_test.go` `checkRetiredMotionCSS` is now at line 332 rather than baseline 320).
+- `performance`: clean (`fcf412a4-01-findings.md`), 0 findings.
+
 ## Verification
 
 1. **Byte-size, LF-only EOL, and verbatim `""`-concatenation parity** against `PRE_SPLIT_SHA=$(git rev-parse HEAD)` captured before editing:
@@ -141,3 +166,8 @@ Before editing any file (after rebasing onto CSS Group A), capture `PRE_SPLIT_SH
    - Clean expected-pass suites: `(cd agents-plugin-tool/internal/wsdashboard && node --test frontend-audit.test.js frontend-mockup-idle.test.js testdata/textrefs.test.cjs testdata/textfiles.test.cjs testdata/conv-turn-summary.test.cjs testdata/composer-usercmd-compact.test.cjs testdata/clock-chip-containment.test.cjs testdata/chat-wb-card-staged-empty.test.cjs testdata/convo-scroll-css.test.cjs testdata/convo-steer-all.test.cjs testdata/convo-scroll-lock.test.cjs testdata/session-switch-stale-hud.test.cjs testdata/loaf-hotfix.test.cjs)` and `node --test agents-plugin-tool/internal/wswhiteboard/testdata/ws-view.test.cjs`
    - Pre-existing unrelated HEAD-failing suites (confirm zero new failures vs pre-split `HEAD`): `frontend-idle.test.js`, `usage-render-perf.test.js`, `testdata/spinner-phase.test.cjs` (pre-existing retired `ws-led-blink` assertion at `:30`).
    - Opt-in Playwright browser tests (`indicator-compositing.browser.cjs`, `conversation-continuation.browser.cjs`, `capsules.browser.cjs`): run under `ws/exec.locked` with Playwright env if configured, or record explicit omission.
+
+
+## Resolution (2026-12-24)
+
+Split dashboard-conv-trace.css, dashboard-conversation.css, and dashboard-composer.css into 6 LF-only fragments <= 30,720 B with exact byte-for-byte concat parity, verified full wsdashboard Go tests + Node + Playwright suites, and cleared full 4-lens read-only review with recorded receipts.

@@ -84,7 +84,7 @@ test('hidden history spinner and HUD pseudo-elements have effective pause select
   assert.match(css, /\.wb-history-placeholder\[hidden\] > \.wb-history-spin\s*\{ animation-play-state: paused/);
   assert.match(css, /:is\([^)]*data-wb-offwindow[^)]*\) \.history-gap[^\n]*::after/);
   assert.doesNotMatch(css, /:is\([^)]*::(?:before|after)/);
-  const hud = fs.readFileSync(path.join(__dirname, 'assets/dashboard-composer.css'), 'utf8');
+  const hud = readAssetSource('wsdashboard', 'dashboard-composer.css');
   assert.match(hud, /:is\(:root\[data-animation-paused\][^)]*\) \*::before/);
   assert.match(hud, /:is\(:root\[data-animation-paused\][^)]*\) \*::after/);
 });

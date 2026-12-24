@@ -34,7 +34,7 @@ func TestSentStateDimsAckAndCheckRows(t *testing.T) {
 // a full-width wrapped .anote body when non-empty, hides empty .anote nodes,
 // and leaves composer .cchips .achip.tchip compact single-line pill rules intact.
 func TestHchipsTopicChipStacksAndWrapsNote(t *testing.T) {
-	traceCSS := mustAsset(t, "dashboard-conv-trace.css")
+	traceCSS := mustAsset(t, "dashboard-conv-trace.css") + mustAsset(t, "dashboard-conv-trace-grid.css")
 	for _, want := range []string{
 		".hchips { display: flex; flex-wrap: wrap; align-items: flex-start;",
 		".hchips .achip.tchip:has(> .anote:not(:empty)) { flex-direction: column; align-items: flex-start; border-radius: 10px; padding: 5px 9px; }",

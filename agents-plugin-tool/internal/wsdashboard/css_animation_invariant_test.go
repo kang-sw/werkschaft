@@ -37,7 +37,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wsdashboard/assets/dashboard-companion-rig-studio.css|.rs-spinner":                                                                       "rs-spin",
 		"wsdashboard/assets/dashboard-composer.css|.ibadge.busy .istop":                                                                           "ws-step-rot",
 		// Active background-job terminal cursor; dropped when the count returns to zero.
-		"wsdashboard/assets/dashboard-composer.css|.bgbadge.active .bg-cursor":                                                      "bg-term-cursor",
+		"wsdashboard/assets/dashboard-composer-hud.css|.bgbadge.active .bg-cursor":                                                  "bg-term-cursor",
 		"wsdashboard/assets/dashboard-composer.css|.tt-cmp .d-now::before":                                                          "ws-wave8",
 		"wsdashboard/assets/dashboard-conversation.css|.caret":                                                                      "ws-caret-blink",
 		"wsdashboard/assets/dashboard-ephemeral.css|.ep-ibtn.ep-spin .i":                                                            "ws-step-rot",
@@ -85,7 +85,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wswhiteboard/assets/page-stream-paired.css|.entry-body[data-lazy][data-loading]::before":                                   "ws-shimmer8",
 		"wswhiteboard/assets/page.css|.ws-spin-blocks > i":                                                                          "ws-block-0",
 		"wswhiteboard/assets/ws-view-canvas.css|.wsv-mmd-svg .wsv-edge-active":                                                      "ws-edge-march",
-		"wsdashboard/assets/dashboard-composer.css|.hud-node.xk[data-state=\"running\"] .xk-cur":                                    "xk-cursor-blink",
+		"wsdashboard/assets/dashboard-composer-hud.css|.hud-node.xk[data-state=\"running\"] .xk-cur":                                "xk-cursor-blink",
 	}
 
 	sheets := map[string]string{}

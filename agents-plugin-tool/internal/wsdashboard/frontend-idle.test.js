@@ -19,7 +19,7 @@ function readRailCss() {
     .join('');
 }
 function readConversationCss() {
-  return ['dashboard-conversation.css', 'dashboard-composer.css', 'dashboard-composer-input.css', 'dashboard-conv-trace.css', 'dashboard-conv-turns.css'].map(f => read(dashboard, f)).join('');
+  return ['dashboard-conversation.css', 'dashboard-composer.css', 'dashboard-composer-input.css', 'dashboard-conv-trace.css', 'dashboard-conv-turns.css'].map(f => readAssetSource('wsdashboard', f)).join('');
 }
 
 test('whiteboard clock skips hidden pages and catches up once shown', () => {

@@ -65,7 +65,7 @@ func TestHarnessBadgeCanonicalTable(t *testing.T) {
 	// .cc-emblem, and the shared geometry hook must not carry its own
 	// background again.
 	lacks(t, "drift", css, `hud-emblem[data-h`, `cc-emblem[data-h`)
-	composer := mustAsset(t, "dashboard-composer.css")
+	composer := mustAsset(t, "dashboard-composer.css") + mustAsset(t, "dashboard-composer-hud.css")
 	lacks(t, "drift", composer, `hud-emblem[data-h`)
 	base := ".hud-emblem { position: relative;"
 	i := strings.Index(composer, base)

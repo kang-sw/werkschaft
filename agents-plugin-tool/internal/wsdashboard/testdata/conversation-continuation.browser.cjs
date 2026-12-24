@@ -25,7 +25,7 @@ test('continuation first visible paint, local dates, timestamps and flush geomet
         page.on('pageerror', error => errors.push(error.message));
         const midnight = timezoneId === 'Asia/Tokyo' ? '2026-12-22T15:00:00Z' : '2026-12-22T08:00:00Z';
         const at = offset => new Date(Date.parse(midnight) + offset).toISOString();
-        const css = common('page.css') + asset('dashboard-conversation.css') + asset('dashboard-conv-trace.css') + asset('dashboard-compact.css');
+        const css = common('page.css') + readAssetSource('wsdashboard', 'dashboard-conversation.css') + readAssetSource('wsdashboard', 'dashboard-conv-trace.css') + asset('dashboard-compact.css');
         const setup = `
           var doc=document,root=document.documentElement,convo=document.getElementById("convo");
           var wsI18n={lang:"en"};

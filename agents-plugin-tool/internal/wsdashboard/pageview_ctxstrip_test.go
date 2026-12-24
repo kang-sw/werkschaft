@@ -129,7 +129,7 @@ func TestContextBarRetiresTip(t *testing.T) {
 		Breakdown: &wslive.ContextBreakdown{HasData: true, WS: 52_000, Base: 88_400},
 	}}, nil)
 	lacks(t, "retired tooltip", html, "ctx-tip", "ctx-bd-src", "cbd-donut", "<template")
-	for _, name := range []string{"dashboard-conv-trace.css", "dashboard-compact-composer.css", "dashboard-context-bar.css"} {
+	for _, name := range []string{"dashboard-conv-trace.css", "dashboard-conv-trace-grid.css", "dashboard-compact-composer.css", "dashboard-context-bar.css"} {
 		if src := mustAsset(t, name); strings.Contains(src, "ctx-tip") || strings.Contains(src, ".ctx-bd") {
 			t.Errorf("%s still styles the retired tooltip or popover", name)
 		}

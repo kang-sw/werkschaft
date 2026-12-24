@@ -5,11 +5,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHarness } = require("./convo-scroll-harness.cjs");
+const { readAssetSource } = require("./asset-source.cjs");
 
 const assetsDir = path.join(__dirname, "..", "assets");
 const dashSrc = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");
 const layoutCss = fs.readFileSync(path.join(assetsDir, "dashboard-layout.css"), "utf8");
-const convoCss = fs.readFileSync(path.join(assetsDir, "dashboard-composer.css"), "utf8");
+const convoCss = readAssetSource("wsdashboard", "dashboard-composer.css");
 const tmplSrc = fs.readFileSync(path.join(assetsDir, "dashboard.tmpl"), "utf8");
 
 // A reading position in the middle of the content, controller already READING.
