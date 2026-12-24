@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const asset = name => fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
@@ -164,7 +165,7 @@ function layoutContext() {
   const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key) };
   const base = vm.createContext({ window: {}, URLSearchParams, AbortController });
   for (const name of ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"]) {
-    vm.runInContext(asset(`dashboard-companion-${name}.js`), base);
+    vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-${name}.js`), base);
   }
   const C = base.window.WsCompanion;
   let raf = null;
@@ -175,7 +176,7 @@ function layoutContext() {
     window: { WsCompanion: C, localStorage: storage }
   });
   for (const name of ["stage-signals", "stage-geometry", "stage-layout", "stage-bay"]) {
-    vm.runInContext(asset(`dashboard-companion-${name}.js`), context);
+    vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-${name}.js`), context);
   }
   return { C, data, observers, win: context.window, frame() { const fn = raf; raf = null; fn?.(); } };
 }
@@ -468,7 +469,7 @@ test("window-mode CSS scopes every rule to a pinned mode and hides the right han
 test("hidden character preserves scenic grips and keeps crowns hidden through mode changes", () => {
   const f = bayFixture("bottom");
   // Run the production visibility function with the real bay controller.
-  const source = asset("dashboard-companion-stage-layout.js");
+  const source = readAssetSource("wsdashboard", "dashboard-companion-stage-layout.js");
   const body = source.match(/function setOverlayVisible\(visible\) \{([\s\S]*?)\n    \}/)[1];
   Object.assign(f.S, { characterHidden: true, stageOverlay: {}, hit: {}, dock: {} });
   const sync = vm.runInNewContext("(visible) => {" + body + "}", { S: f.S, bay: f.bay, setBodyHit() {} });

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { createContext, runInContext } from "node:vm";
 import test from "node:test";
 import * as engine from "../../companion-clip-v2.ts";
 import { sampleTrack } from "./track.ts";
 
+const { readAssetSource } = createRequire(import.meta.url)("../../../../internal/wsdashboard/testdata/asset-source.cjs");
 const assets = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
 const tolerance = 1e-6;
 const neutral = {};
@@ -30,7 +31,7 @@ async function fixture(sourceStep?: number) {
   }
   const context = createContext({ window: { WsCompanion: C }, Map: ObservedMap });
   for (const name of ["solvers", "rig"]) {
-    let source = readFileSync(new URL("dashboard-companion-vrm-clip-" + name + ".js", assets), "utf8");
+    let source = readAssetSource("wsdashboard", "dashboard-companion-vrm-clip-" + name + ".js");
     if (sourceStep && name === "rig") source = source.replace("const step = 1 / 30", "const step = " + sourceStep);
     runInContext(source, context);
   }

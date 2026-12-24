@@ -748,7 +748,7 @@ test("multi-surface coexistence: bangMode, dynamic keymap, Escape-popup priority
 
 test("memo.js with real WsInput: cross-frame providers, stale-session drop, list continuation, and sweep", async () => {
   const { window, doc, highlights, FakeEvent, flushTimers } = makeHarness();
-  const memoSrc = fs.readFileSync(path.join(assetsDir, "memo.js"), "utf8");
+  const memoSrc = readAssetSource("wsdashboard", "memo.js");
 
   // Extend FakeElement matching for memo.js selectors
   const origMatches = doc.body.constructor.prototype.matches;

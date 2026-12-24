@@ -5,6 +5,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 const NAMES = ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm-spring", "vrm"];
 
@@ -65,7 +66,7 @@ async function makeHarness({ parse, compile, onReady }) {
     cancelAnimationFrame: id => { calls.cancelled.push(id); calls.raf = calls.raf.filter(r => r.id !== id); },
     fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer })
   });
-  for (const name of NAMES) vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
+  for (const name of NAMES) vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-${name}.js`), context);
   const C = context.window.WsCompanion;
   class StubRenderer {
     constructor() { this.shadowMap = { enabled: true }; this.info = { render: { calls: 1, triangles: 12 } }; }
@@ -152,7 +153,7 @@ test("disposeVrmScene tolerates throwing close() and deepDispose", async () => {
   // Reach the helper through a fresh load of the avatar module.
   const ctx = vm.createContext({ window: { WsCompanion: { vrmExprInternals: { DEG: 1, BASE_FOV: 1, vrmGestures: {} }, vrmMath: { conjugateVrm0Euler() {} } } } });
   for (const name of ["motion", "actuators", "avatar"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-vrm-${name}.js`), "utf8"), ctx);
+    vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-vrm-${name}.js`), ctx);
   }
   assert.doesNotThrow(() => ctx.window.WsCompanion.vrmAvatar.disposeVrmScene(scene, { deepDispose() { throw new Error("x"); } }));
   assert.doesNotThrow(() => ctx.window.WsCompanion.vrmAvatar.disposeVrmScene(null, null));

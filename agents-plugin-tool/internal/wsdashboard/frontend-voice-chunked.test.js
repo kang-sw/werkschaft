@@ -7,11 +7,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const assetsDir = path.join(__dirname, 'assets');
 const chunkerPath = path.join(assetsDir, 'generated', 'voice-chunker-classic.mjs');
-const voicePttJS = fs.readFileSync(path.join(assetsDir, 'dashboard-voice-ptt.js'), 'utf8');
-const voiceJS = fs.readFileSync(path.join(assetsDir, 'dashboard-voice.js'), 'utf8');
+const voicePttJS = readAssetSource('wsdashboard', 'dashboard-voice-ptt.js');
+const voiceJS = readAssetSource('wsdashboard', 'dashboard-voice.js');
 const voiceFieldJS = fs.readFileSync(path.join(assetsDir, 'dashboard-voice-field.js'), 'utf8');
 
 const chunkerBuilt = fs.existsSync(chunkerPath);

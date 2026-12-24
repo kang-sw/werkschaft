@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b2d6280ff90feedf
 sage-review-completeness-reviewed: b2d6280ff90feedf
+completed: 2026-12-24
 ---
 
 # Unified Shared OpenRouter Key Auto-Fallback for `pi-rpc` and Voice STT
@@ -128,4 +129,24 @@ Werkschaft stores a shared OpenRouter API key under `wscred.ProviderOpenRouter` 
      - MCP digest & i18n parity: `settings-description-digests.json` test in `internal/mcp` and `internal/wsi18n/keys_test.go`.
    - JS/node verification: `internal/wsdashboard/frontend-settings-voice.test.js`, `internal/wsdashboard/frontend-settings-account-rework.test.js`, `scripts/pi-sdk-poc/verify*.mjs`, and `python3 scripts/generate-package-assets.py --check`.
    - Add T0 Scenario Sheet row to `ai-docs/manuals/release-compatibility.md` (allocate next free row at merge time after Row 76; do not hardcode Row 77; note `pirpc_oneshot.go` native-only boundary and that pre-existing installs where the prior voice modal saved an explicit `false` honor that explicit opt-out per `(7220)` until toggled back on).
+
+### Result (bbaa3d20a9) - 2026-12-24
+
+- **Landed commits (`b938ebff47..bbaa3d20a9` on `impl/develop/pulse-wok-bunt`):**
+  - `d1453c514b` — Spine contracts: `wscred.Store.openRouterKeyGen` + `OpenRouterKeyGeneration()`, `PiRPCBackend` `credentialAware` binding, `wsagent.Options.OpenRouterKeyGeneration`, `wsdashboard.AgentOpenRouterKeyHost`.
+  - `99f365124e` — Voice STT dedicated-first precedence (`resolveOpenRouterVoiceCredential`, inherited by `voice_meeting.go`), `dashboard.voice_openrouter_shared_key` default flipped to `true` (preserving explicit `false` opt-out), modal dedicated-input editability and touched-toggle-only persistence (`dashboard-settings-voice*.js`), manifest description update (`dashboard-config-manifest.json`), `settings-description-digests.json` regen, all 11 `wsi18n/tables/*.json` synced, and Go/JS voice tests updated.
+  - `4946f3f858` — `pi-rpc` memory-only shared OpenRouter fallback via private stdin `open` frame on session start and `get_available_models` probe, native-first `installOpenRouterFallback` wrapper covering `hasConfiguredAuth`/`getAvailable`/`getAuth`, fallback source usage fingerprinting (`installOpenRouterIdentity`), `pirpcSlotAuthPreflightForProvider` update, `pirpc_oneshot.go` native-only boundary comment, Go/JS secret redaction, rebuilt embedded `internal/wspiruntime/sdk/pi-mux-host.mjs.gz` + `manifest.json`, and real-bundle + redaction tests (`pirpc_openrouter_fallback_test.go`, `verify-models.mjs`).
+  - `c15f3fb703` — Key-change-only `openRouterKeyGen` tests, composite `slotCredGen` + outside-lock `DrainShards` + `OpenRouterKeyChanged` in `wsagent/credential_refresh.go`, wiring across `POST /api/account/key` (`account_routes.go`), `POST /auth/provider/change` (`credential_routes.go`), and `cmd/ws-mcp/dashboard_runner.go`, plus T0 compatibility matrix **Row 78** in `ai-docs/manuals/release-compatibility.md`.
+  - `515e1f5aaf` & `5d8b3c1905` — Routed `pi-rpc` OpenRouter fallback invalidation through `backend_policy.go` (`SharedOpenRouterFallback` / `openRouterFallbackBackend`), updated `TestBuiltinBackendPolicyTable`, and aligned Row 78 test filename citations.
+  - `bbaa3d20a9` — Round 1 correctness repair: trigger `accountChanged()` and `notifyOpenRouterKeyChanged()` whenever `OpenRouterKeyGeneration()` advances even if `Store.writeLocked` returns a post-publication retirement cleanup error, preserving visible error responses and non-generation fallback-store behavior, with regression coverage in `openrouter_key_routes_test.go`.
+- **Verification:**
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` — PASS
+  - `cd agents-plugin-tool && go test ./internal/wscred ./internal/wsi18n ./internal/wspiruntime ./internal/wstestutil ./internal/holderhub && go test -race ./internal/wscred && go build -o /dev/null ./cmd/ws-mcp` — PASS
+  - `cd agents-plugin-tool && go test -run 'Digest|Manifest|Settings|Config|Dashboard' ./internal/mcp` — PASS (lone parallel flake `TestKeyedCallReadsKeyAndConfigAtMostOnce` verified PASS `-count=3` in isolation)
+  - `cd agents-plugin-tool && go test -timeout 20m ./internal/wsagent` — PASS on `5d8b3c1905` (lone parallel flake `TestPermissionSelectionLoweringRecovery` verified PASS `-count=3` in isolation); targeted `-race` PASS (`212.5s`)
+  - `cd agents-plugin-tool && go test -timeout 20m ./internal/wsdashboard` — PASS on `5d8b3c1905` (`1079.886s`); targeted `-race` on exact repair HEAD `bbaa3d20a9` (`TestAccountKeyRoute|TestProviderChangeRoute|TestOpenRouterRoutesInvalidate|TestCredentialChange`) PASS (`6.429s`), plus `TestTestwaitRatchet|TestWindowsTestStaticGuards` PASS (`4.307s`), `gofmt` clean, and `go build -o /dev/null ./cmd/ws-mcp` PASS
+  - `node --test internal/wsdashboard/frontend-settings-voice.test.js internal/wsdashboard/frontend-settings-account-rework.test.js` — PASS (41/41)
+  - `scripts/pi-sdk-poc/verify.mjs` (Node 25.9.0 and Electron 45.3.2 / Node 24.22.2 via `WS_POC_ELECTRON_BINARY`) — PASS
+- **Review clearance:** Full 4-lens uncapped `:large` read-only review over `b938ebff47d5163c64c0b875b3af29dddb4624e6..bbaa3d20a983393de12c83064b282a132e546593` (Round 1 on `5d8b3c1905`: `fit`/`test`/`performance` clean, `correctness` 1 Important fixed in `bbaa3d20a9`; Round 2 on `bbaa3d20a9`: all 4 lenses `correctness`, `fit`, `test`, `performance` clean with read-only receipts covering exact code HEAD `bbaa3d20a983393de12c83064b282a132e546593`, zero escalations).
+- **Decisions / notes:** Compatibility matrix Row 78 allocated on `develop` (Row 77 already occupied; Row 79 reserved for sibling `261224-feat-session-curl-access-toggle-and-ws-curl`). `pirpc_oneshot.go` remains native-only auth per Constraints and is documented in both code comment and Row 78.
 

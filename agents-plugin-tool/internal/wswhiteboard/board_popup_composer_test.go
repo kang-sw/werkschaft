@@ -67,8 +67,8 @@ func TestBoardPopupComposerNodeBehavior(t *testing.T) {
 		t.Fatalf("PageAssets: %v", err)
 	}
 
-	voicePTT := readDashboardVoiceAsset(t, "dashboard-voice-ptt.js")
-	voice := readDashboardVoiceAsset(t, "dashboard-voice.js")
+	voicePTT := readDashboardVoiceAsset(t, "dashboard-voice-ptt.js") + readDashboardVoiceAsset(t, "dashboard-voice-ptt-actions.js")
+	voice := readDashboardVoiceAsset(t, "dashboard-voice.js") + readDashboardVoiceAsset(t, "dashboard-voice-controller.js")
 	voiceField := readDashboardVoiceAsset(t, "dashboard-voice-field.js")
 	script := boardPopupNodeHarness + "\n" + voicePTT + "\n" + voice + "\n" + voiceField + "\n" + string(assets.AnswersScript) + "\n" + boardPopupNodeCases
 	cmd := nodeScript(node, script)

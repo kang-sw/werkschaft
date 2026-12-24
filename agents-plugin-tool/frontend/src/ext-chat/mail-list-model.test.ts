@@ -48,9 +48,9 @@ test('filters and sorting reach the server as real parameters and defaults are l
   const f = fixture(({ path }) => path === '/mail/folders' ? folders : { threads: [thread('a')] });
   await f.listing.refresh();
   assert.equal(f.of('/mail/threads')[0]!.params.toString(), 'plugin_id=p&workspace_id=w&folder_ext_id=inbox&sort_by=date&sort_dir=desc&limit=50');
-  await f.listing.show(s => { s.filters = { query: 'q', sender: 'ann', subject: 'plan', server_state: 'deleted_on_server', unread_only: true, has_attachment: true, starred_only: true, ai_allowed_only: true }; s.sort = { by: 'size', dir: 'asc' }; });
+  await f.listing.show(s => { s.filters = { query: 'q', sender: 'ann', to: 'bob', cc: 'cy', participant: 'dee', subject: 'plan', server_state: 'deleted_on_server', unread_only: true, has_attachment: true, starred_only: true, ai_allowed_only: true }; s.sort = { by: 'size', dir: 'asc' }; });
   const sent = Object.fromEntries(f.of('/mail/threads')[1]!.params);
-  assert.deepEqual(sent, { plugin_id: 'p', workspace_id: 'w', folder_ext_id: 'inbox', query: 'q', sender: 'ann', subject: 'plan', server_state: 'deleted_on_server', unread_only: 'true', has_attachment: 'true', starred_only: 'true', ai_allowed_only: 'true', sort_by: 'size', sort_dir: 'asc', limit: '50' });
+  assert.deepEqual(sent, { plugin_id: 'p', workspace_id: 'w', folder_ext_id: 'inbox', query: 'q', sender: 'ann', to: 'bob', cc: 'cy', participant: 'dee', subject: 'plan', server_state: 'deleted_on_server', unread_only: 'true', has_attachment: 'true', starred_only: 'true', ai_allowed_only: 'true', sort_by: 'size', sort_dir: 'asc', limit: '50' });
 });
 
 // A folder that pages like the archive: a cursor names the last row passed and

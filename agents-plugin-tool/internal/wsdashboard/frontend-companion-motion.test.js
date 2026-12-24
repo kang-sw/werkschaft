@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 function loadMotionModules() {
   const win = { WsCompanion: {} };
@@ -20,8 +21,8 @@ function loadMotionModules() {
   });
   ctx.globalThis = ctx;
   for (const name of ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-actuators", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead"]) {
-    const src = fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8");
-    vm.runInContext(src, ctx, { filename: `dashboard-companion-${name}.js` });
+    const file = `dashboard-companion-${name}.js`;
+    vm.runInContext(readAssetSource("wsdashboard", file), ctx, { filename: file });
   }
   return win.WsCompanion;
 }

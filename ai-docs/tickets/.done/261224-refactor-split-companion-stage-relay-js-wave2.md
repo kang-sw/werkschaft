@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 3bb1f64c5afbc8b3
 sage-review-completeness-reviewed: 3bb1f64c5afbc8b3
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Companion Stage, Layout, Signals & Relay JS (`stage`, `stage-layout`, `stage-signals`, `relay`)
@@ -183,6 +184,36 @@ Before editing any file (after rebasing onto `261224-refactor-split-dashboard-ca
    - Migrate all 29 raw Node test/support readers (28 `.test.js`/`.test.cjs` files plus shared support helper `testdata/companion-vrm-test-support.cjs` listed in `## Affected Files`) to `readAssetSource("wsdashboard", ...)`.
    - Migrate the 3 frontend TS readers (`live-classic-producers.test.ts`, `stage-integration.test.ts`, `stage-cue-integration.test.ts`) via `createRequire(import.meta.url)` to `readAssetSource("wsdashboard", ...)` and update `scripts/test-companion-remote-browser.mjs:34` to load the assembled `dashboard-companion-stage.js` via `readAssetSource`.
 
+### Result (c6d48ecd) - 2026-12-24
+
+- **Landed commit:** `c6d48ecd00144f69ac888be3d7f7d015bbb6d8ac` on `impl/develop/coil-april-plot` (base `b938ebff47d5163c64c0b875b3af29dddb4624e6`; 45 files changed, +2286 / -2252).
+- **Verbatim split (all 9 files `<= 30,720 B`, 0 CR bytes, SHA-256/`cmp` exit 0 vs base):**
+  - `dashboard-companion-stage.js` (`55,826 B`, SHA-256 `01c702bbe946a63dc87f0c0565178dfd32cbdd2eeb7c169c87b76a346094b226`): `dashboard-companion-stage-init.js` (`25,345 B`), `dashboard-companion-stage.js` (`21,115 B`), `dashboard-companion-stage-lifecycle.js` (`9,366 B`).
+  - `dashboard-companion-stage-layout.js` (`45,364 B`, SHA-256 `595b1fb6e46bfac771cbd61720b93612790c6f311c990a22a82406713574c593`): `dashboard-companion-stage-layout-helpers.js` (`16,978 B`), `dashboard-companion-stage-layout.js` (`28,386 B`).
+  - `dashboard-companion-stage-signals.js` (`41,670 B`, SHA-256 `00e4989130c78148d28a16b45f9dc870877342381f2d00ebfdd50db34309dd75`): `dashboard-companion-stage-signals.js` (`20,821 B`), `dashboard-companion-stage-signals-state.js` (`20,849 B`).
+  - `dashboard-companion-relay.js` (`45,148 B`, SHA-256 `fa35408fddf8ca9e1f1b9e457eed5d0d0c934eed2f88726da1e49a28fe6e674a`): `dashboard-companion-relay-state.js` (`25,905 B`, `L1..510`) followed by `dashboard-companion-relay.js` (`19,243 B`, `L511..928`).
+- **Decision (relay naming divergence):** Diverged from the draft plan for `dashboard-companion-relay.js` because `allowlist.tsv:186` matches the scroll-listener call site `geometryLease.addListener(doc, "scroll", ...)` at original `L880` (not `function startCompanionRelay()` at `L315`, and ticket draft cited `:189`). Placing `L1..510` in `dashboard-companion-relay-state.js` and `L511..928` in `dashboard-companion-relay.js` (registered with `relay-state.js` before `relay.js` in `pages.go:189-190`, `asset_source_test.go:46`, and `testdata/asset-source.cjs:58`) preserves zero `allowlist.tsv` edits.
+- **Registration & reader migrations:** Updated `pages.go`, `asset_source_test.go`, and `testdata/asset-source.cjs` in exact original concatenation order, and migrated all 33 readers (29 Node test/support files, 3 frontend TS tests, `scripts/test-companion-remote-browser.mjs`) to `readAssetSource("wsdashboard", ...)`. All untouched/excluded guard files remained unchanged.
+- **Verification:**
+  - `cmp` exit 0 for all 4 concatenated originals vs base; all 9 fragments `<= 30,720 B` (max `28,386 B`), `0` CR bytes; `git diff --exit-code` clean on untouched guard files.
+  - `go vet ./internal/wsdashboard`: PASS.
+  - `go test -count=1 -run 'TestDashboardAssetSourceAssembly|TestAssembleDashboardScriptsUTF16SourceMap|TestCompanionDirector|TestCompanionRigStudio|TestScriptBundles' ./internal/wsdashboard`: PASS (`16.531s`).
+  - `go test -count=1 ./internal/frontendcontract`: PASS (`6.203s`).
+  - `go test -count=1 -run '^TestCommonCodeHasNoHarnessNameBranch$' ./internal/wsagent`: PASS (`2.790s`).
+  - `go test -count=1 -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil`: PASS (`4.501s`).
+  - `node --check scripts/test-companion-remote-browser.mjs`: PASS.
+  - 10 relay Node suites: 187/187 PASS; 20 non-relay migrated Node suites: 215/215 PASS.
+  - 3 frontend TS tests: 15/15 PASS; `npm run --prefix frontend typecheck`: PASS.
+  - Full `go test -count=1 ./internal/wsdashboard` hit default 10m timeout at `TestRailLayoutRoute` (+2 SSE timing flakes: `TestExecJobsChangedReachesTheRailStream`, `TestRailHistorySeqRegionPreservesKeyedRailRows`); all 3 passed in isolation (`13.768s`).
+- **Pre-existing failures (verified on unmodified base `b938ebff47d5163c64c0b875b3af29dddb4624e6`, left untouched):**
+  - `frontend-companion.test.js:407,427` (reproduced verbatim against base relay JS; byte-identical SHA-256 input).
+  - `frontend-companion-scenery-lifecycle.test.js:89` (`SyntaxError` at `dashboard-companion-state-machine.js:512` because loader evaluates `pages.go` entries individually via `vm.runInContext`; once `state-machine` is fixed, this wave's 3 newly split IIFEs will also require assembled-bundle loading there).
+- **Review (`full`, clamped `:large` -> `:medium` to match worker tier; all 4 read-only receipts recorded on `c6d48ecd00144f69ac888be3d7f7d015bbb6d8ac`, zero escalations):**
+  - `code-review-correctness:medium`: clean (`2e4e6e44-01-findings.md`).
+  - `code-review-fit:medium`: clean with 1 minor off-diff comment drift (`classic-map.ts:28`, `companion_director.go:147`) (`b9e979b2-01-findings.md`).
+  - `code-review-test:medium`: clean with 2 minor dead-helper leftovers (`frontend-companion-relay-overlay.test.js:8`, `testdata/companion-head-anchor.test.cjs:10,18`) (`aed16c44-01-findings.md`).
+  - `code-review-performance:medium`: clean (`a9fd3504-01-findings.md`).
+
 ## Verification
 
 1. **Byte-size, LF-only EOL, verbatim `cmp` parity, and untouched-file guards** against `PRE_SPLIT_SHA=$(git rev-parse HEAD)` captured before editing:
@@ -202,3 +233,8 @@ Before editing any file (after rebasing onto `261224-refactor-split-dashboard-ca
 3. **Node & Frontend TS suites:**
    - Run all migrated Node `.test.js` / `.test.cjs` suites under `agents-plugin-tool/internal/wsdashboard/` (including `frontend-companion-scenery-lifecycle.test.js`, `frontend-rail-row-signals.test.js`, `testdata/companion-alert-away.test.cjs`, `testdata/session-reentry-burst.test.cjs`).
    - Run `(cd agents-plugin-tool/frontend && node --test src/lib/companion-state-machine/live-classic-producers.test.ts src/lib/companion-state-machine/stage-integration.test.ts src/lib/companion-state-machine/stage-cue-integration.test.ts)` and `node --check agents-plugin-tool/scripts/test-companion-remote-browser.mjs`.
+
+
+## Resolution (2026-12-24)
+
+Split 4 Companion JS files verbatim into 9 <= 30,720 B LF-only fragments (cmp/SHA-256 identical), updated pages.go / asset_source_test.go / testdata/asset-source.cjs, migrated 33 readers, and cleared full 4-lens review (medium-clamped) on c6d48ecd.

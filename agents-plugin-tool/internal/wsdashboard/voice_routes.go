@@ -180,17 +180,14 @@ func (s voiceSettings) modelForBackend(backend string) string {
 }
 
 // effectiveOpenRouterSharedKey reports whether OpenRouter voice transcription
-// may reuse the top-level OpenRouter LLM key. An explicit global setting
-// (including false) always wins; when unset, legacy installs with no order key
-// and voice_backend == "openrouter" keep working (T0 migration).
+// may fall back to the Werk OpenRouter API key when no dedicated voice key is
+// configured. An explicit global setting (including false) always wins; when
+// unset, the manifest default (true) applies.
 func (s voiceSettings) effectiveOpenRouterSharedKey() bool {
 	if s.OpenRouterSharedSet {
 		return s.OpenRouterSharedKey
 	}
-	if s.OpenRouterSharedKey {
-		return true
-	}
-	return strings.TrimSpace(s.BackendOrder) == "" && strings.TrimSpace(s.Backend) == string(wscred.ProviderOpenRouter)
+	return true
 }
 
 type voiceProviderSpec struct {
@@ -322,7 +319,7 @@ func (d *Daemon) readVoiceSettings() voiceSettings {
 		return voiceSettings{}
 	}
 	global := layers[wsconfig.ScopeGlobal].Overrides
-	rawShared, sharedSet := global[VoiceOpenRouterSharedKeyKey]
+	rawShared := strings.TrimSpace(global[VoiceOpenRouterSharedKeyKey])
 	duck, duckErr := strconv.Atoi(strings.TrimSpace(global[VoicePTTDuckVolumePercentKey]))
 	settings := voiceSettings{
 		PTTDuckVolumePercent:    max(0, min(100, duck)),
@@ -334,8 +331,13 @@ func (d *Daemon) readVoiceSettings() voiceSettings {
 		Language:                strings.TrimSpace(global[VoiceLanguageKey]),
 		DashboardUILanguage:     strings.TrimSpace(global["dashboard.ui_language"]),
 		WorkflowLang:            strings.TrimSpace(global[wsconfig.ItemWorkflowLang]),
-		OpenRouterSharedKey:     strings.EqualFold(strings.TrimSpace(rawShared), "true"),
-		OpenRouterSharedSet:     sharedSet,
+	}
+	// An unparsable stored value is ignored so the default (true) applies.
+	switch {
+	case strings.EqualFold(rawShared, "true"):
+		settings.OpenRouterSharedKey, settings.OpenRouterSharedSet = true, true
+	case strings.EqualFold(rawShared, "false"):
+		settings.OpenRouterSharedKey, settings.OpenRouterSharedSet = false, true
 	}
 	// workflow.lang follows the normal project > repo > global precedence when
 	// a dashboard request has an anchored config context. The voice setting is
@@ -638,16 +640,11 @@ type resolvedVoiceTarget struct {
 }
 
 func (d *Daemon) resolveOpenRouterVoiceCredential(ctx context.Context, sharedEffective bool) (wscred.Credential, error) {
-	if sharedEffective {
-		cred, err := d.credentials.Credential(ctx, wscred.Request{Provider: wscred.ProviderOpenRouter})
-		if err == nil {
-			return cred, nil
-		}
-		if !errors.Is(err, wscred.ErrNotConfigured) {
-			return wscred.Credential{}, err
-		}
+	cred, err := d.credentials.Credential(ctx, wscred.Request{Provider: wscred.ProviderOpenRouterVoice})
+	if err == nil || !errors.Is(err, wscred.ErrNotConfigured) || !sharedEffective {
+		return cred, err
 	}
-	return d.credentials.Credential(ctx, wscred.Request{Provider: wscred.ProviderOpenRouterVoice})
+	return d.credentials.Credential(ctx, wscred.Request{Provider: wscred.ProviderOpenRouter})
 }
 
 func (d *Daemon) resolveVoiceTarget(ctx context.Context, backend, model string) (resolvedVoiceTarget, int, string) {

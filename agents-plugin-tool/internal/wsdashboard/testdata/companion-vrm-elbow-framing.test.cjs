@@ -1,10 +1,8 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 
-const assets = path.join(__dirname, '..', 'assets');
 const runtime = import('../assets/companion-vrm-runtime.mjs');
 const C = {
   clamp: (n, lo, hi) => Math.max(lo, Math.min(hi, n)),
@@ -13,8 +11,8 @@ const C = {
 };
 const ctx = vm.createContext({ window: { WsCompanion: C } });
 for (const name of ['studio', 'props-paint', 'props-stickers', 'props-models', 'props-math', 'props', 'motion', 'actuators', 'avatar']) {
-  const file = path.join(assets, 'dashboard-companion-vrm-' + name + '.js');
-  vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, { filename: file });
+  const file = 'dashboard-companion-vrm-' + name + '.js';
+  vm.runInContext(readAssetSource('wsdashboard', file), ctx, { filename: file });
 }
 
 function makeVrm(THREE, VRMUtils, height, version, { sides = ['left', 'right'], wideHair = false, bustOnly = false, hasHips = true } = {}) {

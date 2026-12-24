@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 function makeFakeElement(tag, doc) {
   const el = {
@@ -154,7 +155,7 @@ function loadCompanionWithMessenger(globals = {}) {
   // Keep globalThis aliases consistent with browser window.
   context.globalThis = context;
   for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "messenger-host", "stage-signals", "stage-geometry", "stage-layout", "stage", "messenger-md", "messenger-control", "messenger"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
+    vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-${name}.js`), context);
   }
   return { C: context.window.WsCompanion, M: context.window.WsCompanionMessenger, context };
 }

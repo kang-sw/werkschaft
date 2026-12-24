@@ -1018,6 +1018,7 @@ test("holdBar cancels on pointerleave, Escape, blur, and visibilitychange, and c
 test("WsSettingsVoice mounts independently for Settings -> Voice and renders Manage shared key in Account back-link", async () => {
   const env = makeAccountEnv();
   let openedAccount = 0;
+  let status = { openrouter: { configured: true, masked: "...9f3c" }, voice_keys: [] };
   const voice = env.win.WsSettingsVoice.create({
     el: env.el,
     button: env.button,
@@ -1029,7 +1030,7 @@ test("WsSettingsVoice mounts independently for Settings -> Voice and renders Man
     password: () => env.el("input", "inp"),
     field: (label, control) => env.append(env.el("div", ""), env.el("label", "", label), control),
     errorText: (c) => c || "err",
-    getStatus: () => ({ openrouter: { configured: true, masked: "...9f3c" }, voice_keys: {} }),
+    getStatus: () => status,
     getEndpoints: () => ({}),
     onOpenAccount: () => { openedAccount++; },
     window: env.win,
@@ -1038,11 +1039,15 @@ test("WsSettingsVoice mounts independently for Settings -> Voice and renders Man
   env.doc.body.append(voice.element);
   voice.applyConfigSnapshot({
     entries: [
-      { key: "dashboard.voice_backend_order", value: "native openrouter" },
-      { key: "dashboard.voice_openrouter_shared_key", value: true, layers: [{ scope: "global", present: true }] }
+      { key: "dashboard.voice_backend_order", value: "native openrouter" }
     ]
   });
-  assert.equal(voice.isSharedOpenRouterKey(), true);
+  assert.equal(voice.isSharedOpenRouterKey(), true, "unset shared flag defaults to automatic fallback");
+  status = {
+    openrouter: { configured: true, masked: "...9f3c" },
+    voice_keys: [{ provider: "openrouter_voice", configured: true, masked: "...1234" }]
+  };
+  assert.equal(voice.isSharedOpenRouterKey(), false, "dedicated key wins over shared fallback");
   const backLink = voice.element.querySelector(".vprow-chip-link");
   assert.ok(backLink, "Voice section must render back-link to Account for managing the shared OpenRouter key");
   backLink.click();

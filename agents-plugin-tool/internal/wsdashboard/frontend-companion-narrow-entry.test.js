@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 const assets = name => fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
 
@@ -80,7 +81,7 @@ function loadCompanion({ document, window: winExtra = {}, ...globals }) {
     vm.runInContext(fs.readFileSync(launcherBundle, "utf8"), context);
   }
   for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "messenger-host", "stage-signals", "stage-geometry", "stage-layout", "stage", "messenger-md", "messenger-control", "messenger"]) {
-    vm.runInContext(assets(`dashboard-companion-${name}.js`), context);
+    vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-${name}.js`), context);
   }
   return { C: context.window.WsCompanion, M: context.window.WsCompanionMessenger, context };
 }

@@ -145,7 +145,11 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leads := string(leadsBytes)
+	leadsCompactBytes, err := dashboardTestAsset("dashboard-rail-leads-compact.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leads := string(leadsBytes) + string(leadsCompactBytes)
 	for _, want := range []string{
 		`--sbn-accent:`,
 		`--sbn-num:`,

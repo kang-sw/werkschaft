@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { createContext, runInContext } from "node:vm";
 import test from "node:test";
 import * as engine from "../../companion-clip-v2.ts";
 
 const assets = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
+const { readAssetSource } = createRequire(import.meta.url)(
+  "../../../../internal/wsdashboard/testdata/asset-source.cjs",
+) as { readAssetSource(pkg: string, name: string): string };
 // Exercise the shipped classic adapters with real Three math and no C.clamp shim.
 async function fixture() {
   const runtime = new URL("companion-vrm-runtime.mjs", assets).href;
@@ -12,7 +16,7 @@ async function fixture() {
   const C: any = { clipV2: { schema: "ws-companion-clip/v2" } };
   const context = createContext({ window: { WsCompanion: C } });
   for (const name of ["vrm-clip-solvers", "vrm-clip-rig", "rig-studio-preview"])
-    runInContext(readFileSync(new URL("dashboard-companion-" + name + ".js", assets), "utf8"), context);
+    runInContext(readAssetSource("wsdashboard", "dashboard-companion-" + name + ".js"), context);
   const scene = new THREE.Scene(), root = new THREE.Group(), nodes: any = {};
   scene.add(root);
   function bone(name: string, parent: any, xyz: number[]) {

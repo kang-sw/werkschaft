@@ -37,6 +37,7 @@
       var modal = state.modal;
       if (!modal.open) return;
       modal.open = false;
+      modal.sharedTouched = false;
       modal.key = "";
       if (modal.scrim) {
         modal.scrim.remove();
@@ -52,6 +53,7 @@
       var ev = evalProvider("openrouter");
       modal.open = true;
       modal.shared = !!(ev.topConfigured && state.voiceCfg.sharedEffective);
+      modal.sharedTouched = false;
       modal.key = "";
       modal.saving = false;
       modal.error = "";
@@ -78,9 +80,10 @@
       var modal = state.modal;
       if (modal.saving) return;
       var ev = evalProvider("openrouter");
-      var useShared = !!(ev.topConfigured && modal.shared);
+      var persistShared = !!(ev.topConfigured && modal.sharedTouched);
+      var useShared = !!modal.shared;
       var rawKey = removeDedicated ? "" : String(modal.key || "").trim();
-      if (!useShared && rawKey && rawKey.indexOf("sk-or-") !== 0) {
+      if (rawKey && rawKey.indexOf("sk-or-") !== 0) {
         modal.error = t("js.settings.voice.or_key_prefix_error");
         renderOpenRouterModal();
         return;
@@ -94,11 +97,16 @@
       modal.saving = true;
       modal.error = "";
       renderOpenRouterModal();
-      // Always materialize dashboard.voice_openrouter_shared_key on save (T0 migration).
-      saveGlobalConfig("dashboard.voice_openrouter_shared_key", useShared).then(function () {
-        state.voiceCfg.sharedExplicit = true;
-        state.voiceCfg.sharedEffective = useShared;
-        if (!useShared && rawKey) {
+      // Persist dashboard.voice_openrouter_shared_key only when the user toggled
+      // a visible switch (never write false silently without a Werk OpenRouter key).
+      var chain = persistShared
+        ? saveGlobalConfig("dashboard.voice_openrouter_shared_key", useShared).then(function () {
+          state.voiceCfg.sharedExplicit = true;
+          state.voiceCfg.sharedEffective = useShared;
+        })
+        : Promise.resolve();
+      chain.then(function () {
+        if (rawKey) {
           var body = { op: "set", provider: "openrouter_voice", key: rawKey };
           var req = accountRequest("key", body);
           delete body.key;
@@ -106,7 +114,7 @@
             if (res && res.status) updateStatusVoiceKey("openrouter_voice", res.status);
           });
         }
-        if (!useShared && removeDedicated) {
+        if (removeDedicated) {
           return accountRequest("key", { op: "remove", provider: "openrouter_voice" }).then(function (res) {
             if (res && res.status) updateStatusVoiceKey("openrouter_voice", res.status);
           });
@@ -152,6 +160,7 @@
         var sw = button("vsw", "", function () {
           if (modal.saving) return;
           modal.shared = !modal.shared;
+          modal.sharedTouched = true;
           modal.error = "";
           renderOpenRouterModal();
         });
@@ -173,18 +182,18 @@
       inp.type = "password";
       inp.autocomplete = "off";
       inp.spellcheck = false;
-      inp.disabled = shared || modal.saving;
-      inp.placeholder = shared
-        ? t("js.settings.voice.or_reusing_placeholder", ev.topMasked || "sk-or-…")
-        : "sk-or-v1-…";
-      inp.value = shared ? "" : modal.key;
+      inp.disabled = modal.saving;
+      inp.placeholder = ev.masked
+        ? "sk-or-v1-…"
+        : (shared ? t("js.settings.voice.or_reusing_placeholder", ev.topMasked || "sk-or-…") : "sk-or-v1-…");
+      inp.value = modal.key;
       inp.addEventListener("input", function () {
         modal.key = inp.value;
         modal.error = "";
       });
       dlg.append(flbl, inp);
 
-      if (ev.masked && !shared) {
+      if (ev.masked) {
         dlg.append(el("p", "vmodal-note", t("js.settings.voice.or_current_dedicated", ev.masked)));
       }
       if (modal.error) {
@@ -195,7 +204,7 @@
 
       if (vmod) vmod.renderModal(dlg, modal.saving);
       var foot = el("div", "vmodal-foot");
-      if (ev.masked && !shared) {
+      if (ev.masked) {
         var removeBtn = btn(t("js.settings.voice.or_remove_dedicated"), function () {
           saveOpenRouterModal(true);
         });
@@ -239,12 +248,12 @@
             hint.textContent = nc.hint;
           }
         } else if (id === "openrouter") {
-          if (ev.mode === "shared") {
-            nameLine.append(makePill(t("js.settings.voice.or_status_shared"), "pri"));
-            hint.textContent = t("js.settings.voice.or_hint_shared", ev.topMasked || "sk-or-…");
-          } else if (ev.mode === "dedicated") {
+          if (ev.mode === "dedicated") {
             nameLine.append(makePill(t("js.settings.voice.or_status_dedicated"), "ok"));
             hint.textContent = t("js.settings.voice.or_hint_dedicated", ev.masked || "");
+          } else if (ev.mode === "shared") {
+            nameLine.append(makePill(t("js.settings.voice.or_status_shared"), "pri"));
+            hint.textContent = t("js.settings.voice.or_hint_shared", ev.topMasked || "sk-or-…");
           } else {
             nameLine.append(makePill(t("js.settings.account.unset"), "off"));
             hint.textContent = t(ev.sharedFlag && !ev.topConfigured

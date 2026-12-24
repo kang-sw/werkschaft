@@ -9,7 +9,7 @@ const { readAssetSource } = require("./asset-source.cjs");
 
 const assetsDir = path.join(__dirname, "..", "assets");
 const dashSrc = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");
-const layoutCss = fs.readFileSync(path.join(assetsDir, "dashboard-layout.css"), "utf8");
+const layoutCss = readAssetSource("wsdashboard", "dashboard-layout.css");
 const convoCss = readAssetSource("wsdashboard", "dashboard-composer.css");
 const tmplSrc = fs.readFileSync(path.join(assetsDir, "dashboard.tmpl"), "utf8");
 

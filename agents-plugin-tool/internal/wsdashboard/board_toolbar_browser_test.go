@@ -116,7 +116,7 @@ func TestToolbarTerminalAvailability(t *testing.T) {
 	}
 
 	cards, _ := json.Marshal(mustAsset(t, "cards.js"))
-	term, _ := json.Marshal(mustAsset(t, "terminal.js"))
+	term, _ := json.Marshal(mustAsset(t, "terminal-helpers.js") + "\n;\n" + mustAsset(t, "terminal.js"))
 	runNode(t, "toolbar terminal availability", "var CARDS = "+string(cards)+", TERM = "+string(term)+";\n"+cardsDOM+`
 function start(on) {
   boot({}, function () { return []; });

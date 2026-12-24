@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readAssetSource } = require('./asset-source.cjs');
 
 class El {
   constructor(tag) {
@@ -343,7 +344,7 @@ test('WsCards numbers each open and answers the newest of a kind opened since a 
   assert.match(mount, /c\.openN = \+\+openN;/);
   assert.match(mount, /mark: function \(\) \{ return openN; \}/);
   assert.match(mount, /fresh: function \(kind, since, sync\)/);
-  assert.equal(fs.readFileSync(path.join(root, 'terminal.js'), 'utf8').includes('WsGalLaunch'), false, 'terminal.js stays untouched');
+  assert.equal(readAssetSource('wsdashboard', 'terminal.js').includes('WsGalLaunch'), false, 'terminal.js stays untouched');
 });
 
 test('the web and files kinds expose the gates the launcher needs', () => {

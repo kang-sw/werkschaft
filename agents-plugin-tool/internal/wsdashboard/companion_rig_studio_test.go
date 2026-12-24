@@ -339,12 +339,14 @@ func TestCompanionRigStudioAudioDuckRelay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script, err := readCompanionRigStudioAsset("dashboard-voice-native.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(html, string(script)) {
-		t.Fatal("studio must inline the native voice host relay")
+	for _, name := range []string{"dashboard-voice-native-duck.js", "dashboard-voice-native.js"} {
+		script, err := readCompanionRigStudioAsset(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(html, string(script)) {
+			t.Fatalf("studio must inline %s", name)
+		}
 	}
 }
 

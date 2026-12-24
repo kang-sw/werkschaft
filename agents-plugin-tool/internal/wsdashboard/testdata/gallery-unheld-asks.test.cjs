@@ -13,7 +13,7 @@ const glueSource = readAssetSource('wsdashboard', 'dashboard-convo-glue.js');
 const boardSource = readAssetSource('wsdashboard', 'dashboard-board.js');
 const boardMountSource = readAssetSource('wsdashboard', 'dashboard-board-mount.js');
 const convoGalleryCSS = fs.readFileSync(path.join(__dirname, '..', 'assets', 'dashboard-convo-gallery.css'), 'utf8');
-const galleryCSS = fs.readFileSync(path.join(__dirname, '..', 'assets', 'dashboard-gallery.css'), 'utf8');
+const galleryCSS = readAssetSource('wsdashboard', 'dashboard-gallery.css');
 
 function makeEnv() {
   let layoutReads = 0;

@@ -86,7 +86,7 @@ function loadBrainRuntime() {
   };
   const ctx = vm.createContext(sandbox);
   vm.runInContext(readAsset("dashboard-companion-reflex.js"), ctx);
-  vm.runInContext(readAsset("dashboard-companion-stage-signals.js"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-stage-signals.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-state-machine-input.js"), ctx);
   ctx.window.WsCompanion.disabledNotificationCues = () => [];
   vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-state-machine.js"), ctx);
@@ -449,7 +449,7 @@ test("pre-SM initial SSE hydration survives initial boot signals.reset(rid, fals
     clearTimeout() {}
   });
   vm.runInContext(readAsset("dashboard-companion-reflex.js"), ctx);
-  vm.runInContext(readAsset("dashboard-companion-stage-signals.js"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-stage-signals.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-state-machine-input.js"), ctx);
   ctx.window.WsCompanion.disabledNotificationCues = () => [];
   vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-state-machine.js"), ctx);
@@ -651,7 +651,7 @@ test("attach() preserves pre-attach hydrated liveBrain across internal cleanup a
   const ctx = vm.createContext(sandbox);
   const importModuleDynamically = async () => libMock;
   vm.runInContext(readAsset("dashboard-companion-reflex.js"), ctx);
-  vm.runInContext(readAsset("dashboard-companion-stage-signals.js"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-stage-signals.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-state-machine-input.js"), ctx);
   ctx.window.WsCompanion.disabledNotificationCues = () => [];
   const smScript = new vm.Script(readAssetSource("wsdashboard", "dashboard-companion-state-machine.js"), { importModuleDynamically });
@@ -1090,7 +1090,7 @@ test("main-composer visible-editor focusout clears typing even when hidden texta
     clearTimeout(id) { timers.delete(id); },
     queueMicrotask
   };
-  vm.runInContext(readAsset("dashboard-companion-relay.js"), vm.createContext(sandbox));
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-relay.js"), vm.createContext(sandbox));
   const flushDebounce = () => {
     nowMs += 300;
     for (const [id, entry] of [...timers.entries()]) {

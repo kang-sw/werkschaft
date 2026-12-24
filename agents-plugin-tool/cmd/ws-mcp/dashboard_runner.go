@@ -76,9 +76,11 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 	}
 	backends := wsagent.WithPiRuntime(wsagent.BuiltinBackendRegistrations(), piRuntime)
 	var loadProviderConfig func(wsconfig.Options) error
+	var openRouterKeyGen func() uint64
 	if credentials != nil {
 		backends = wsagent.WithProviderCredentials(backends, credentials, credentialStatus(credentials))
 		loadProviderConfig = credentials.LoadLocalEndpoints
+		openRouterKeyGen = credentials.OpenRouterKeyGeneration
 	}
 	if onWerkUsage != nil {
 		backends = wsagent.WithWerkUsageReporter(backends, onWerkUsage)
@@ -124,6 +126,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		RemoteMail:                 remote,
 		LoadProviderConfig:         loadProviderConfig,
 		AccountSlots:               accountSlots,
+		OpenRouterKeyGeneration:    openRouterKeyGen,
 		PiRuntime:                  piRuntime,
 		Dir:                        dir,
 		DaemonVersion:              version,

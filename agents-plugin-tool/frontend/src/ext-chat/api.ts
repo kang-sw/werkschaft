@@ -61,6 +61,8 @@ const iconPaths: Record<string,string> = {
   forward:'M15 10V5l7 7-7 7v-5c-6 0-9 1-13 5 1-7 5-9 13-9z',
   'reply-all':'M12 10V5l-7 7 7 7v-5c5 0 7 1 10 5-1-7-4-9-10-9z M7 5l-6 7 6 7',
   folder:'M3 5h6l2 3h10v11H3z',
+  archive:'M3 4h18v5H3z M5 9v11h14V9 M10 13h4',
+  junk:'M8 3h8l5 5v8l-5 5H8l-5-5V8z M12 8v5 M12 16h.01',
   'arrow-up':'M12 20V4 M5 11l7-7 7 7',
   'arrow-down':'M12 4v16 M5 13l7 7 7-7',
   'layout-list':'M4 6h16 M4 12h16 M4 18h16',
@@ -81,8 +83,10 @@ const iconPaths: Record<string,string> = {
   'bell-plus':'M13 3.1A6 6 0 0 0 6 9c0 6-2 7-2 8h16c0-1-2-2-2-6 M10 20a2 2 0 0 0 4 0 M19 2v6 M16 5h6',
   pin:'M9 3h6l-1 7 4 3v2H6v-2l4-3z M12 15v6',
   file:'M6 3h8l5 5v13H6z M14 3v5h5',
+  copy:'M9 9h10v10H9z M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
   download:'M12 4v11 M7 11l5 5 5-5 M5 20h14',
   send:'M12 19V5 M6 11l6-6 6 6',
+  sort:'M7 4v16 M3 16l4 4 4-4 M17 20V4 M13 8l4-4 4 4',
   settings:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2',
 };
 export function icon(name: string): SVGSVGElement {

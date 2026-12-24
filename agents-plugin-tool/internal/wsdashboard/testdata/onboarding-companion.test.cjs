@@ -530,6 +530,10 @@ test("off does not load launch bindings or persona, and Companion sources stay b
   assert.equal(p.log.some(c => c.url === AGENTS), false);
   noBrainOrSoul(p);
   const fs = require("node:fs"), path = require("node:path");
-  for (const file of [__filename, path.join(__dirname, "../assets/dashboard-onboarding-vrm.js")])
+  for (const file of [
+    __filename,
+    path.join(__dirname, "../assets/dashboard-onboarding-vrm.js"),
+    path.join(__dirname, "../assets/dashboard-onboarding-vrm-ui.js"),
+  ])
     assert.ok(fs.statSync(file).size < 40960, file);
 });

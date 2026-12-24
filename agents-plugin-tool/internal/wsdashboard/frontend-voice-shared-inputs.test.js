@@ -11,8 +11,8 @@ const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 const assets = path.join(__dirname, "assets");
 const read = name => fs.readFileSync(path.join(assets, name), "utf8");
-const pttJS = read("dashboard-voice-ptt.js");
-const voiceJS = read("dashboard-voice.js");
+const pttJS = readAssetSource("wsdashboard", "dashboard-voice-ptt.js");
+const voiceJS = readAssetSource("wsdashboard", "dashboard-voice.js");
 const fieldJS = read("dashboard-voice-field.js");
 const css = read("dashboard-voice.css");
 const flush = () => new Promise(r => setImmediate(r));
@@ -287,7 +287,7 @@ async function ready(env, ...els) {
 test("current shared WsInput surfaces opt into voice and the bundle loads the hub after the voice engine", () => {
   ["dashboard-composer.js",
     "memo.js", "dashboard-tracker-support.js"
-  ].forEach(name => assert.match(read(name), /voice: true/));
+  ].forEach(name => assert.match(readAssetSource("wsdashboard", name), /voice: true/));
   const selections = read("dashboard-composer-selections.js");
   assert.match(selections, /BoardPopupComposer\.shared\(/);
   assert.match(selections, /attachEditor:[\s\S]*?voice: false/);

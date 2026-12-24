@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {readFileSync} from "node:fs";
+import {createRequire} from "node:module";
 import {runInNewContext} from "node:vm";
 import * as lib from "./index.ts";
 import type { BuiltinScenarioTable } from "./types.ts";
 type Any = any;
 const assets = new URL("../../../../internal/wsdashboard/assets/",import.meta.url);
-const STATE_MACHINE_PARTS = ["state-machine", "state-machine-recovery", "state-machine-lifecycle", "state-machine-host"];
-const source = (name: string) => (name === "state-machine" ? STATE_MACHINE_PARTS : [name])
-  .map(part => readFileSync(new URL("dashboard-companion-" + part + ".js", assets), "utf8")).join("");
+const { readAssetSource } = createRequire(import.meta.url)(
+  "../../../../internal/wsdashboard/testdata/asset-source.cjs",
+) as { readAssetSource(pkg: string, name: string): string };
+const source = (name: string) => readAssetSource("wsdashboard", "dashboard-companion-" + name + ".js");
 for (const mode of ["none","update"]) {
  test("notification cue ownership: "+mode,async()=>{
   for (const gate of ["on","off","disabled"]) {
