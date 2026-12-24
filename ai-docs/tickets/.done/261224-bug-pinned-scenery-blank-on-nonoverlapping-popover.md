@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 63dd4755dcde689b
 sage-review-completeness-reviewed: 63dd4755dcde689b
+completed: 2026-12-24
 ---
 
 # Fix Pinned Scenery Panel Blackout on Non-Overlapping Popovers
@@ -101,3 +102,23 @@ Source investigation on `origin/develop @ fa5f46436d59` confirmed a deterministi
    - Add focused unit tests in `internal/wsdashboard/testdata/scenery-manager.test.cjs` and `internal/wsdashboard/testdata/shell-post-layout.test.cjs` covering: (a) non-overlapping popover keeps `#ws-scenery-portal` visible/live, keeps `ent.popover` / `:root[data-fpopover]` active (preserving `.ws-companion` and `WebContentsView` yield), AND does not assert `wsOverlayYield` on the left-rail companion stage window; (b) overlapping popover yields `#ws-scenery-portal` and asserts `wsOverlayYield`; (c) two simultaneous popovers (one intersecting, one disjoint) yield while the intersecting one is open and resume immediately when only the disjoint one remains; (d) zero-area rect, multi-fragment rect, hidden-ancestor, `.shp` hover exclusion, toggling `hidden` on a `.lmenu-tooltip` inside an already-open `.lmenu` (verifying a fresh `layout` post and late-insertion path if applicable), and `dim > 0` modal behave strictly as specified; (e) open-popover movement/scroll/reposition triggers re-measurement in both directions (disjoint -> overlapping and overlapping -> disjoint) and detaches cleanly when no popover or scenery is active; (f) omitted `popoverOverlap` on `{ popover: true }` fails safe to `ent.popoverOverlap === true`; (g) CSS/stacking contract verification confirming `:root[data-shell][data-fpopover] #ws-scenery-portal` uses `var(--z-popovers)` and stays unoccluded above `.frames`.
    - Record in `### Result` that held Wave 2 ticket `261224-refactor-split-dashboard-core-shell-scenery-wave2` must recompute its `dashboard-shell-bridge.js` seams and byte counts after this fix lands (`(7206)`).
    - Run fast verification gates from `agents-plugin-tool/`: `node frontend/build.mjs --install`, `npm run --prefix frontend verify`, `python3 scripts/generate-package-assets.py`, `go test ./internal/frontendcontract/...`, `go test -run TestWindowsTestStaticGuards ./internal/wstestutil/...`, `node --test internal/wsdashboard/testdata/scenery-manager.test.cjs internal/wsdashboard/testdata/shell-post-layout.test.cjs`, and targeted `go test ./internal/wsdashboard/...`.
+
+### Result (ca52ae1c28) - 2026-12-24
+
+- **Landed commits** (`367ee72fd4..ca52ae1c28` on `impl/develop/opium-stuck-blurb`):
+  - `89ceaf28c5`: Implemented overlap-aware popover layout reporting (`popoverOverlap`) in `dashboard-shell-bridge.js` using shared non-zero-area rect intersection (`shRects`/`shOverlap`), bounded geometry re-measure trigger (`shGeoWatch` active only while popover and `.gal-plus[data-scenery]` coexist, with designated capturing scroll adapter allowlisted in `internal/frontendcontract/testdata/allowlist.tsv`), `.lmenu-tooltip:not([hidden])` / `.lmenu` host observation, fail-safe fallback (`ent.popoverOverlap = typeof m.popoverOverlap === "boolean" ? m.popoverOverlap : ent.popover`), optional `popoverOverlap` validation in `shell.js`, overlap-aware `shSceneryYield` in `dashboard-scenery-manager.js`, scoped portal stacking `:root[data-shell][data-fpopover] #ws-scenery-portal { z-index: var(--z-popovers); }` in `dashboard-gallery-launch.css`, and unit test coverage in `scenery-manager.test.cjs` and `shell-post-layout.test.cjs`.
+  - `ca52ae1c28`: Addressed Round 1 Correctness Important finding and Fit Minor finding — preserved immediate frame lifting and native `WebContentsView` yielding for rendered zero-height `.tk-drawer` wrappers (`#tkdrawer` and `#ecdrawer`) via `shRects(el, 2)`, measured and observed `.tk-dr-clip` (including `t=0` height transition startup with `getScenic()` populated whenever `popEls` is non-empty), updated `tkdrawer-overlay.test.cjs` to use realistic zero-height wrapper rects, added `.tk-drawer`/`.tk-dr-clip` lifecycle/resize tests, and unified `closest`/`querySelector` on shared `makeEl` in `shell-post-layout.test.cjs`.
+- **Wave 2 handoff note (`(7206)`):** Held Wave 2 ticket `261224-refactor-split-dashboard-core-shell-scenery-wave2` must recompute its `dashboard-shell-bridge.js` seams and byte counts after this T0 fix lands. Current `dashboard-shell-bridge.js` byte counts at `ca52ae1c28` remain strictly within the `30,720 B` per-file cap (LF-only): lines 1..418 = `21,062 B`, lines 419..EOF = `30,652 B` (68 B headroom), `shFrameInit..EOF` (L423+) = `30,480 B`.
+- **Verification (on `ca52ae1c28`):**
+  - `node --check agents-plugin-tool/internal/wsdashboard/assets/dashboard-shell-bridge.js`: pass
+  - `node frontend/build.mjs --check`: pass (99 bundles checked; `--install` verified on `89ceaf28c5`)
+  - `python3 scripts/generate-package-assets.py`: pass (0 extra diffs)
+  - `npm run --prefix frontend typecheck`: pass
+  - `npm test --prefix frontend`: pass (5266 pass, 0 fail, 3 skipped)
+  - `go test -count=1 ./internal/frontendcontract/...`: pass
+  - `go test -count=1 -run TestWindowsTestStaticGuards ./internal/wstestutil/...`: pass
+  - `go test -count=1 -run 'TestScenery|TestShell|TestPopover|TestOverlay|TestGallery' ./internal/wsdashboard/...`: pass
+  - `node --test internal/wsdashboard/testdata/scenery-manager.test.cjs internal/wsdashboard/testdata/shell-post-layout.test.cjs internal/wsdashboard/testdata/tkdrawer-overlay.test.cjs internal/wsdashboard/testdata/webcard-native.test.cjs`: pass (68/68)
+- **Independent Review (`full`, 4-lens `:large` over `367ee72fd4dbc0e62bbc2951cf4f5ded74998685..ca52ae1c289fa655f8db184210450045d618425d`):**
+  - Round 1: Correctness flagged 1 Important finding (zero-height `.tk-drawer` wrapper regression), Fit clean with 1 Minor (`makeEl.closest`), Test clean, Performance clean. Both items resolved in `ca52ae1c28`.
+  - Round 2: all 4 `:large` `read-only` receipts clean with zero findings and zero escalations — `code-review-correctness` (`ongoingantarctictastinglandside`), `code-review-fit` (`unwieldynearestunafraiddefraud`), `code-review-test` (`primertwicestuntcrawfish`), `code-review-performance` (`freedomhandsawhacksawtipping`).
