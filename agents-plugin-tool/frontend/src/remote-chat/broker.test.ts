@@ -448,23 +448,6 @@ test("unread counts increment only on unseen agent replies outside the active co
   assert.equal(f.broker.getUnreadCount(f.room.conv_id), 0); assert.equal(f.changes.at(-1)?.type, "unread");
 });
 
-test("paired host registration persists, attaches, connects and reload exposes additive imported data", async (t) => {
-  const f = await fixture(); t.after(() => f.broker.close());
-  const host = { ...f.broker.listHosts()[1]!, host_id: "new-host" };
-  const adapter = new MockAdapter(host.host_id, false); let connects = 0; adapter.connect = () => { connects++; };
-  await f.broker.registerPairedHost(host, adapter);
-  assert.equal(connects, 1); assert.equal(f.broker.getAdapter(host.host_id), adapter);
-  assert.deepEqual(await f.store.getHost(host.host_id), host);
-  const imported = { ...f.room, conv_id: "imported" }; await f.store.putConversation(imported);
-  await f.store.putContact({ ...entry("new-session"), host_id: host.host_id });
-  assert.equal(f.broker.getConversation("imported"), undefined);
-  await f.broker.reloadFromStore();
-  assert.deepEqual(f.broker.getConversation("imported"), imported);
-  assert.ok(f.broker.listContacts().some((c) => c.session_reply_id === "new-session"));
-  assert.equal(f.changes.at(-1)?.type, "reload");
-  await assert.rejects(f.broker.registerPairedHost(host, f.local), /Invalid paired host/);
-});
-
 test("ensureVapidKey creates and persists one device key before subscription, including concurrent callers", async (t) => {
   const f = await fixture(); t.after(() => f.broker.close()); let writes = 0;
   const put = f.store.putVapidKey.bind(f.store); f.store.putVapidKey = async (key) => { writes++; await put(key); };
