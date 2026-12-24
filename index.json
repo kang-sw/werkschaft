@@ -512,17 +512,7 @@
       "registered_at": "2026-12-24T02:20:02Z"
     },
     "261224-refactor-split-dashboard-assets-wave2-slot3": {
-      "registered_at": "2026-12-24T01:41:43Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T02:20:56Z",
-        "impl": {
-          "branch": "impl/develop/shine-heat-carat"
-        }
-      }
+      "registered_at": "2026-12-24T01:41:43Z"
     },
     "261224-refactor-split-dashboard-board-core-wave2": {
       "registered_at": "2026-12-24T02:54:30Z"
