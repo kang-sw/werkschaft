@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 43cef1cae7ba4656
 sage-review-completeness-reviewed: 43cef1cae7ba4656
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Frontend Ext-Chat & Global Docking TS (`chat-view.ts`, `global-docking.ts`)
@@ -118,3 +119,29 @@ Under Owner decisions `(6927)=a` and `(6928)=a` (2-wave mechanical production co
    - `(cd agents-plugin-tool && go test -count=1 -run '^TestCommonCodeHasNoHarnessNameBranch$' ./internal/wsagent)`
    - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`
    - Note: `//go:build browser` suites (`chat_view_browser_test.go`, `global_docking_browser_test.go`, `tracker_docking_browser_test.go`) are intentionally excluded from Phase 1's default verification gate for this T0 mechanical split (opt-in browser lane only).
+
+### Result (be0b5a620f) - 2026-12-24
+
+- **What landed (T0 transparent pure 5-file TS split, zero `allowlist.tsv` / `build.mjs` / `controller.ts` / `pages.go` / `script_bundles.go` / `.gitattributes` edits):**
+  - Initial split commit `a1cf05ecce43c418942fe1bcbc7717567514a624`:
+    - `agents-plugin-tool/frontend/src/ext-chat/chat-view.ts` (`46,699 B` -> `30,550 B`, LF-only `0` CR) retaining `RoomPane` (including `RoomPane.constructor` and `this.timeline.onscroll` verbatim for `allowlist.tsv:177,234`), `cleanPaneCap`, `PaneView`, `ChatPane`, `ChatView`, and explicit named re-exports (`Composer`, `type SubmittedValues`, `type Attempt`, `type RowPlace`).
+    - `agents-plugin-tool/frontend/src/ext-chat/chat-view-render.ts` (`18,993 B`, `0` CR): `dayFormat`/`dayLabel`, `TimelineRow`, `messageRowKey`, `timelineKey`, `Attempt`, `you`, `clock`, `minuteOf`, `roomPicture`, `pictureKey`, `ownMessage`, `RowPlace`, `buildTimelineRows`, `computeRowPlaces`, `bindRoomDropZone`, `renderPrefControls`, `renderMessageRow` (lazy `getAttempt`), `openEditDialog`, `renderMemberRow`, `openMembersPanel`, `renderRoomListItem`, `syncMuteButton`, `updateTimelineList`, `findVisibleMessage`, `initChatSidebar`, `shedPaneDom`.
+    - `agents-plugin-tool/frontend/src/ext-chat/chat-view-io.ts` (`7,201 B`, `0` CR): `fetchRoomMessages`, `createPendingMessage`, `deliverMessageAttempt`, `buildSendPayload`, `mutateRoomMessage`, `markRoomRead`.
+    - `agents-plugin-tool/frontend/src/global-docking.ts` (`40,292 B` -> `22,916 B`, `0` CR) retaining `GlobalDockingController`, `createGlobalDocking`, `declare global`, `window` installs, per-reconcile `residencyLedgerFor(win)`, `menuChanged`/`menuItems` ordering, and explicit `export type { GlobalDockingBridge }`.
+    - `agents-plugin-tool/frontend/src/lib/global-docking-helpers.ts` (`20,383 B`, `0` CR, under `frontend/src/lib/`): `GlobalDockingBridge` + internal types, all 11 pure top-level helpers + `drawerSpec` + `selectCatalogPanels` + `isValidAdapter`, per-instance `createDockWriteChannel`, and parameterized `createDockTransferOps`.
+  - Round 1 repair commit `be0b5a620f4bf5f51126e376b76272e2c384f0fe`: passed `onBackfill(cursor, exhausted)` into `fetchRoomMessages` (called immediately after `/backfill` resolves, before `isCurrent()` and follow-up `/messages`) and removed the unconditional post-await `backfillCursor`/`backfillExhausted` writeback in `RoomPane.load` (`chat-view.ts` `30,562 B` / `0` CR, `chat-view-io.ts` `7,116 B` / `0` CR).
+- **Verification on final code HEAD `be0b5a620f4bf5f51126e376b76272e2c384f0fe`:**
+  - All 5 `.ts` files `<= 30,720 B` (`chat-view.ts` `30,562 B`, `chat-view-render.ts` `18,993 B`, `chat-view-io.ts` `7,116 B`, `global-docking.ts` `22,916 B`, `lib/global-docking-helpers.ts` `20,383 B`), `CR=0`, zero harness tokens in new filenames, zero `export *`, strictly acyclic DAG, 100% export parity against base `ecbc90af7f54572fdc8aa5b71af06d447e0d0fc6`.
+  - `npm run --prefix agents-plugin-tool/frontend typecheck`: pass (exit 0, via `verify` and standalone pre-repair).
+  - Targeted `node --test` (196 tests across `global-docking.test.ts` + 5 `ext-chat/*.test.ts`): `196/196` pass.
+  - `npm run --prefix agents-plugin-tool/frontend build && npm run --prefix agents-plugin-tool/frontend verify` (via non-exclusive `ws/exec.locked`, `exec_ripcord-savor-gyration`): pass (exit 0; `99/99` `.mjs` bundles unchanged; `npm test` `5264/5267` pass, `3` skipped, `0` fail; `test:node` `2500/2503` pass + `57/57` + `1/1`; `contract` `TestFrontendSourceContract|TestJSTestwaitRatchet` ok `6.191s`).
+  - Targeted Go/asset checks (unchanged Go/package assets since `a1cf05ecce43`): `TestGlobalDocking(OptionalModule|BundlePlacement|DataCompatibility)|TestDashboardAssetSourceAssembly` ok `3.971s`, `TestCommonCodeHasNoHarnessNameBranch` ok `2.935s`, `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` exit 0.
+- **Review (full, clamped `:large` -> `:medium` under worker tier cap; R2 receipts over `ecbc90af7f54572fdc8aa5b71af06d447e0d0fc6..be0b5a620f4bf5f51126e376b76272e2c384f0fe`):**
+  - Round 1: `code-review-fit` clean (2 minor), `code-review-performance` clean (1 minor + escalation), `code-review-correctness` non-clean (1 Important: `backfillCursor`/`backfillExhausted` commit timing + escalation), `code-review-test` non-clean (1 Important: same + escalation). Fixed in `be0b5a620f4bf5f51126e376b76272e2c384f0fe`.
+  - Round 2 (all 4 fresh `read-only` receipts `clean`): `code-review-correctness` (`f8e3052d-01-findings.md`), `code-review-fit` (`bc010554-01-findings.md`, 2 minor), `code-review-performance` (`668ca048-01-findings.md`), `code-review-test` (`25a378eb-01-findings.md`, 5 minor). All 4 emitted `escalation:` lines relayed verbatim in the worker terminal report (`escalated_lenses: correctness, performance`).
+- **Omitted:** `//go:build browser` suites (`chat_view_browser_test.go`, `global_docking_browser_test.go`, `tracker_docking_browser_test.go`) excluded per Phase 1 plan (opt-in browser lane only). Reviewer lenses clamped `:large` -> `:medium` (worker runs on Gemini Helium High = `medium` tier).
+
+
+## Resolution (2026-12-24)
+
+completed Wave 2 mechanical T0 5-file TS split of chat-view.ts and global-docking.ts (a1cf05ecce43) + onBackfill timing repair (be0b5a620f4b), verified by frontend build/verify (99/99 bundles) and 4/4 clean Round 2 read-only review receipts (medium-clamped; escalation relayed)
