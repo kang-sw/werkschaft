@@ -268,6 +268,7 @@ function fixture(t: TestContext, initial: Panel[] = [], trackerAdapter: "stub" |
     history: false, remote: false, writable: true, epoch: 1,
     active: null as string | null, reveals: [] as string[], rev: -1, panels: [] as Panel[],
   };
+  const menus: string[] = [];
   const shells = new Map<string, Body>();
   const shell = (id: string) => shells.get(id)!;
   function deliver(snap: Snapshot) {
@@ -316,6 +317,7 @@ function fixture(t: TestContext, initial: Panel[] = [], trackerAdapter: "stub" |
       state.reveals.push(id);
       return true;
     },
+    menuChanged(id, moved) { menus.push(id + (moved ? " moved" : "")); },
   };
   const dock = win.createGlobalDocking!(win, bridge);
   for (const kind of ["tracker", "ext-chat", "ext-mail"] as const) {
@@ -371,7 +373,7 @@ function fixture(t: TestContext, initial: Panel[] = [], trackerAdapter: "stub" |
     assert.equal(entries.size, 0);
     drained();
   });
-  return { doc, entries, observers, mutations, activity, ledger, api, ui, state, shells, shell, dock,
+  return { doc, entries, errors, observers, mutations, activity, ledger, api, ui, state, menus, shells, shell, dock,
     register, observer, activate, deliver, drained, installTrackerDocking: win.installTrackerDocking! };
 }
 
@@ -1175,6 +1177,54 @@ for (const gate of ["history", "remote"] as const) {
     assert.equal(api.writes.length, 0);
   });
 }
+
+test("a docked view adds its menu items to its own card, and every move reports the card it touched", async t => {
+  const { dock, ui, state, menus, api, register } = fixture(t, [{ ...chat, id: "saved" }]);
+  const labels = (id: string) => [...dock.menuItems(id)].map(item => item.label);
+  const told = () => [...new Set(menus.splice(0))].sort();
+  assert.deepEqual(told(), []);
+  ui.adapter.menu = v => [{ act: "own", label: "of " + ui.mounts.indexOf(v), run() {} }];
+  state.writable = false;
+  register(chat);
+  assert.deepEqual(told(), ["saved moved"], "a saved card learns of its view on the first mount");
+  assert.deepEqual(labels("saved"), ["of 0"], "a read-only catalog changes nothing");
+  assert.deepEqual(labels("other"), []);
+  state.writable = true;
+
+  assert.ok(await dock.floatGlobal(chat));
+  assert.deepEqual(told(), ["saved moved"]);
+  assert.deepEqual(labels("saved"), []);
+  assert.ok(await dock.dockGlobal(chat));
+  const [{ id }] = api.persisted() as [Panel];
+  assert.deepEqual(told(), [id + " moved"]);
+  assert.deepEqual(labels(id), ["of 0"]);
+  dock.refreshGlobalMenu!(chat);
+  assert.deepEqual(told(), [id], "a refresh is not a move");
+  dock.refreshGlobalMenu!(mail);
+  assert.deepEqual(told(), []);
+
+  ui.flags.failAttach = true;
+  assert.equal(await dock.floatGlobal(chat), false);
+  assert.deepEqual(told(), [id + " moved"], "put back into its card");
+  assert.deepEqual(labels(id), ["of 0"]);
+  assert.ok(await dock.removeGlobalPanel(chat));
+  assert.deepEqual(told(), [id + " moved"]);
+  assert.deepEqual(labels(id), []);
+});
+
+test("a card menu survives an adapter without items, one that throws and a session that may not dock", async t => {
+  const { dock, ui, state, errors, register } = fixture(t, [{ ...chat, id: "saved" }]);
+  register(chat);
+  assert.equal(dock.menuItems("saved").length, 0);
+  ui.adapter.menu = () => { throw new Error("broken menu"); };
+  assert.equal(dock.menuItems("saved").length, 0);
+  assert.equal(errors.splice(0).length, 1);
+  ui.adapter.menu = () => [{ act: "own", label: "Own", run() {} }];
+  assert.equal(dock.menuItems("saved").length, 1);
+  state.history = true;
+  assert.equal(dock.menuItems("saved").length, 0);
+  state.history = false;
+});
 
 test("read-only panel catalog allows existing focus but bars creation, close, Float and Tracker writes", async t => {
   const a = tracker("A"), b = tracker("B");
