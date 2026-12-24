@@ -53,10 +53,15 @@
     var order = storedOrder.length ? storedOrder : (legacyBackend ? [legacyBackend] : ["native"]);
 
     var sharedExplicit = hasGlobalOverride(sharedEntry);
-    var sharedRaw = !!(sharedEntry && (sharedEntry.value === true || sharedEntry.value === "true"));
-    var sharedEffective = sharedExplicit
-      ? sharedRaw
-      : (!storedOrder.length && legacyBackend === "openrouter");
+    var sharedVal = sharedEntry ? sharedEntry.value : undefined;
+    var sharedNorm = sharedVal === true || sharedVal === false
+      ? sharedVal
+      : String(sharedVal == null ? "" : sharedVal).trim().toLowerCase();
+    var sharedEffective = true;
+    if (sharedExplicit) {
+      if (sharedNorm === false || sharedNorm === "false") sharedEffective = false;
+      else if (sharedNorm === true || sharedNorm === "true") sharedEffective = true;
+    }
 
     return {
       order: order,
@@ -179,7 +184,7 @@
         storedOrder: [],
         legacyBackend: "",
         sharedExplicit: false,
-        sharedEffective: false,
+        sharedEffective: true,
         openrouterModel: "",
         voiceModel: "",
         pttDuckVolumePercent: 15,
@@ -188,7 +193,7 @@
         silenceThresholdMs: 500
       },
       nativeStatus: readNativeStatus(),
-      modal: { open: false, shared: false, key: "", saving: false, error: "", scrim: null, dlg: null }
+      modal: { open: false, shared: true, sharedTouched: false, key: "", saving: false, error: "", scrim: null, dlg: null }
     };
     var nativeUnsub = null;
     var dragId = null;
@@ -294,7 +299,7 @@
         var shared = !!(state.voiceCfg.sharedEffective && topConfigured);
         var ded = voiceKeyInfo("openrouter_voice");
         var dedConfigured = !!(ded && ded.configured);
-        var mode = shared ? "shared" : (dedConfigured ? "dedicated" : "none");
+        var mode = dedConfigured ? "dedicated" : (shared ? "shared" : "none");
         return {
           configured: mode !== "none",
           available: mode !== "none",
