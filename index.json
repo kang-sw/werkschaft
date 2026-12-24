@@ -531,17 +531,7 @@
       "registered_at": "2026-12-24T02:54:19Z"
     },
     "261224-refactor-split-frontend-ext-chat-docking-wave2": {
-      "registered_at": "2026-12-24T03:17:35Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T03:46:41Z",
-        "impl": {
-          "branch": "impl/develop/feel-scion-dab"
-        }
-      }
+      "registered_at": "2026-12-24T03:17:35Z"
     }
   }
 }
