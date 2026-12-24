@@ -483,7 +483,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T13:37:49Z"
+        "touched_at": "2026-12-24T13:38:21Z",
+        "impl": {
+          "branch": "impl/develop/gap-ebay-saucy"
+        }
       }
     },
     "261224-feat-bundle-caller-and-lead-tier-routing": {
