@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 9b98296413b0a195
 sage-review-design-reviewed: 9b98296413b0a195
+completed: 2026-12-24
 ---
 
 # Split Oversized `internal/mcp` Core Go Files (`live_snapshot.go`, `session_migration_stores.go`, `dashboard_page.go`, `worktree_release.go`) `<= 30 KiB`
@@ -94,6 +95,28 @@ Move cohesive declaration blocks into same-package sibling files with minimal tr
 
 Exact sibling filenames may be adjusted slightly only if needed for clarity while staying free of harness tokens (`werk`, `codex`, `claude`, `agy`, `pi`) and keeping every file `<= 30,720 B`.
 
+### Result (96567c729e) - 2026-12-24
+
+- Split the 4 target `agents-plugin-tool/internal/mcp/` files verbatim into 8 same-package Go files (commit `96567c729e60a3f53c95dc2e0f5e72f410cf1e47`, zero `init()`, LF-only, all `<= 30,720 B`, trimmed imports only):
+  - `live_snapshot.go` (`20,800 B`, 622 lines) + `live_snapshot_intake.go` (`24,450 B`, 764 lines)
+  - `session_migration_stores.go` (`13,383 B`, 427 lines) + `session_migration_whiteboard_stores.go` (`23,248 B`, 796 lines)
+  - `dashboard_page.go` (`19,071 B`, 463 lines) + `dashboard_page_board.go` (`17,371 B`, 442 lines)
+  - `worktree_release.go` (`17,176 B`, 372 lines) + `worktree_release_notice.go` (`18,957 B`, 374 lines)
+- Excluded `config_registry.go`, test files, and `.gitattributes`; stayed disjoint from Wave 2 Batch 1A (`session_state.go`, `server_fs.go`, `implement_resolver.go`).
+- Verification:
+  - Verbatim body reconstruction vs `5a8487e65fbee1b57058ea87cd5424af10b0d393`: `VERBATIM_OK` on all 4 pairs.
+  - Size & LF check: all 8 files `<= 30,720 B`, zero CRLF bytes.
+  - `gofmt -l` on all 8 files: empty; `go vet ./internal/mcp`: exit 0.
+  - `go test -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent`: pass (3.196s).
+  - `go test ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`: pass (5.366s).
+  - `go test -count=1 -run 'LiveSnapshot|DashboardIntake|SessionMigration|WhiteboardMigration|DashboardPage|BoardItems|WorktreeRelease' ./internal/mcp`: pass (167.832s).
+  - `go test -timeout 40m ./internal/mcp`: pass (1856.777s). Note: initial run without `-timeout` hit Go's 10m default timeout and hit a parallel-load flake in `TestCodeModeCatalogVisibilityParityAndMemoryCache` (`code_mode_catalog_test.go:203,215` diffs process-global `file_io_total`), which passed in isolation (0.83s).
+- Review (`pre_review: full`, clamped from `:large` to `:medium` because worker tier is `medium`, range `5a8487e65fbee1b57058ea87cd5424af10b0d393..96567c729e60a3f53c95dc2e0f5e72f410cf1e47`, zero `escalation:` signals):
+  - `code-review-correctness:medium` (`id:undyingunluckilyarguablyradiation`): clean (`fc1981a7-01-findings.md`), receipt recorded.
+  - `code-review-fit:medium` (`id:unplughelmetrearviewsway`): clean, 3 minor non-blocking notes (`9076179f-01-findings.md`), receipt recorded.
+  - `code-review-test:medium` (`id:tinglysurchargechattingreentry`): clean (`7db782b8-01-findings.md`), receipt recorded.
+  - `code-review-performance:medium` (`id:humancoliseumskirmishseduce`): clean (`706bbc88-01-findings.md`), receipt recorded.
+
 ## Verification
 
 1. Byte-size & LF check on all 8 modified/created files: every file `<= 30,720 B` (`wc -c`) and zero CRLF bytes (`grep -n $'\r'` returns empty).
@@ -102,3 +125,8 @@ Exact sibling filenames may be adjusted slightly only if needed for clarity whil
    - `go test ./internal/mcp`
    - `go test -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent`
    - `go test ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`
+
+
+## Resolution (2026-12-24)
+
+Split 4 internal/mcp Go files verbatim into 8 files (<= 30,720 B each, LF-only, zero init()) at commit 96567c729e60a3f53c95dc2e0f5e72f410cf1e47; all verification and 4 full-scope read-only review lenses passed clean with receipts.
