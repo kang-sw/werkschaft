@@ -460,22 +460,27 @@ var trackerScriptFiles = []string{
 
 var usageStyleFiles = []string{
 	"usage.css",
+	"usage-groups.css",
 	"usage-werk.css",
 	"usage-token-views.css",
 }
 
 var usageScriptFiles = []string{
 	"usage.js",
+	"usage-icons.js",
 	"usage-charts.js",
+	"usage-charts-mode.js",
 	"usage-werk.js",
 	"usage-werk-details.js",
 	"usage-werk-table.js",
 	"usage-popover-slots.js",
+	"usage-popover-slots-rows.js",
 	"usage-token-matrix.js",
 	"usage-token-view-a.js",
 	"usage-token-view-c.js",
 	"usage-token-view-d.js",
 	"usage-token-view-d-render.js",
+	"usage-popover-render.js",
 	"usage-popover.js",
 }
 

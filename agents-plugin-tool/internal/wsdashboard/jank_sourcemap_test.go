@@ -201,7 +201,7 @@ func TestFrameScriptSourceMapSubFiles(t *testing.T) {
 		"stream.js", "stream-payload.js", "stream-lazy.js", "stream-navigation-init.js", "stream-view.js", "stream-view-owner.js", "panel-diff.js", "card-find.js",
 		"mermaid-init.js", "svg-view.js", "viewer.js", "toast.js", "hold-confirm.js",
 		"tracker.js", "tracker-mount.js", "mention.js", "capsules-helpers.js", "capsules-render.js", "capsules.js", "ws-input-helpers.js", "ws-input.js",
-		"rail.js", "memo.js", "usage.js", "usage-charts.js", "usage-werk.js", "usage-werk-details.js", "usage-werk-table.js", "usage-popover-slots.js", "usage-token-matrix.js", "usage-token-view-a.js", "usage-token-view-c.js", "usage-token-view-d.js", "usage-token-view-d-render.js", "usage-popover.js", "shell.js", "gallery.js", "gal-launch-helpers.js", "gal-launch.js",
+		"rail.js", "memo.js", "usage.js", "usage-icons.js", "usage-charts.js", "usage-charts-mode.js", "usage-werk.js", "usage-werk-details.js", "usage-werk-table.js", "usage-popover-slots.js", "usage-popover-slots-rows.js", "usage-token-matrix.js", "usage-token-view-a.js", "usage-token-view-c.js", "usage-token-view-d.js", "usage-token-view-d-render.js", "usage-popover-render.js", "usage-popover.js", "shell.js", "gallery.js", "gal-launch-helpers.js", "gal-launch.js",
 		"cards.js", "cards-toolbar.js", "cards-gallery.js", "cards-gallery-cursor.js", "cards-view-state.js", "cards-gallery-nav.js", "cards-gallery-global.js", "cards-zoom.js", "cards-unit.js", "cards-sheet.js", "cards-drag.js", "cards-mount.js",
 		"overview-cards.js", "overview-refresh.js", "overview.js", "preview.js", "panelcard.js",
 		"files-dnd.js", "files.js", "files-views.js", "files-search.js", "files-write.js", "files-dom.js",
