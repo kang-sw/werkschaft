@@ -76,6 +76,24 @@ func (r *Runner) RouterExploreRoot(callerID, callerKey string) (string, bool) {
 	}
 }
 
+// RouterExploreLead names the owning Lead of a live, connected, non-board
+// silent explorer after re-proving the RouterExploreRoot binding. It is the
+// only owner relation the MCP cache guard admits, for fs.read of that Lead's
+// inbox attachments; it never grants lineage or a session of its own.
+func (r *Runner) RouterExploreLead(callerID, callerKey string) (string, bool) {
+	if r == nil {
+		return "", false
+	}
+	c := r.resident(callerID)
+	if c == nil || c.silent == nil || c.silent.board != nil || c.silent.leadID == "" {
+		return "", false
+	}
+	if _, ok := r.RouterExploreRoot(callerID, callerKey); !ok || r.resident(callerID) != c {
+		return "", false
+	}
+	return c.silent.leadID, true
+}
+
 // RouterExploreActive rechecks the live binding even for local read tools.
 func (r *Runner) RouterExploreActive(callerID, callerKey string) bool {
 	_, ok := r.RouterExploreRoot(callerID, callerKey)
