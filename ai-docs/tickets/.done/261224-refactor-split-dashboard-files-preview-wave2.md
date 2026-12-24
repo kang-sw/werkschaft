@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: fda3102a592e5ce5
 sage-review-completeness-reviewed: fda3102a592e5ce5
 sage-review-design: completed
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Dashboard Files & Preview Bundles (`preview-region.js`, `files.js`)
@@ -119,6 +120,30 @@ Before editing any file (after rebasing onto Usage bundle), capture `PRE_SPLIT_S
    - `testdata/asset-source.cjs:38`: add ONLY `"preview-region.js": ["preview-region.js", "preview-region-scale.js"]` to `fragments` (do NOT add `"files.js"` or `"preview.js"`, which are served via `declarations` at `:31-32`).
    - (Grounded no-op confirmation: `preview_region_capture_test.go:11` (`L164-236`) and `frontend/src/preview-region-wait.test.ts:7` (`L257-307`) read Part-1-only helpers and remain green; `files_browser_test.go:47,106`, `terminal_page_test.go:61`, `explorer_cards_browser_test.go:21-23`, `files_sort_group_browser_test.go:67-70`, `cards_test.go:11,31-34`, `testdata/files-dblclick-open.test.cjs:4-6`, `testdata/files-mkdir.browser.cjs:6,15`, `testdata/folder-sheet-dock.browser.cjs:9,11,16`, and `frontend-files-dnd.test.js:56-64` already read assembled logical `files.js`; `testdata/gallery-launch.test.cjs` needs no change because `files-dom.js` is untouched per `(7120)`.)
 
+### Result (7b2faffa14) - 2026-12-24
+
+- Split both Wave 2 targets verbatim (T0 transparent, LF-only, 0 CR bytes, all `<= 30,720 B`, exact zero-separator `cmp` & SHA-256 parity vs `fa5f46436d5934e1894f31069188ff8a133a7532`):
+  - `preview-region.js` (`25,396 B`, `L1..528`) + `preview-region-scale.js` (`23,439 B`, `L529..1049`) = `48,835 B` (SHA-256 `c0ecd4902f134bd1c05fe23fe38dfff1a3076f48ca7842910b7d758b9251bb06`).
+  - `files.js` (`16,829 B`, `L1..307`, keeps IIFE open) + `files-arranged.js` (`27,094 B`, `L308..829`) = `43,923 B` (SHA-256 `c24f47941d401cbbae96ae921da6e6085a7d9bb1aea80616d669e1f72395ea05`).
+- Updated `pages.go` (`previewScriptFiles:506-513`, `filesScriptFiles:515-523`; `//go:embed` at `:29` untouched), `asset_source_test.go:52-53`, `jank_sourcemap_test.go:207` (`files-arranged.js` only; `"preview.js"` untouched), `testdata/asset-source.cjs:40` (non-logical `"preview-region.js"` entry only; logical `"files.js"` and `"preview.js"` declarations preserved), and `internal/frontendcontract/testdata/allowlist.tsv` (filename-only relocation on `:103` `files.js -> files-arranged.js` and `:107` `preview-region.js -> preview-region-scale.js`; total lines unchanged `267 == 267`).
+- Guarded/excluded files verified untouched (`git diff --exit-code` exit 0): `.gitattributes`, `pages_script_map.go`, `harness_name_scan_test.go`, `assets/files-dom.js`, `testdata/gallery-launch.test.cjs`.
+- Verification:
+  - Sizes, 0 CR bytes, `cmp` zero-separator concat parity, `allowlist.tsv` line count (`267 == 267`), `gofmt -l` empty, `go vet ./internal/wsdashboard` exit 0.
+  - `go test -count=1 -run 'TestDashboardAssetSourceAssembly|TestFrameScriptSourceMapSubFiles|TestTerminalPage|TestCards' ./internal/wsdashboard`: pass (`2.642s`).
+  - `go test -timeout 25m -count=1 ./internal/wsdashboard` (`ws/exec.locked`): pass (`899.196s`).
+  - `go test -count=1 ./internal/frontendcontract`: pass (`6.101s`).
+  - `go test -count=1 -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent`: pass (`2.725s`).
+  - `go test -count=1 ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`: pass (`4.357s`).
+  - `go test -tags browser -c -o /dev/null ./internal/wsdashboard`: pass.
+  - Node suites `testdata/gallery-launch.test.cjs testdata/files-dblclick-open.test.cjs frontend-files-dnd.test.js`: 63/63 pass.
+  - Frontend TS suite `src/preview-region-wait.test.ts`: 9/9 pass.
+  - Omitted: opt-in Playwright browser tests (`testdata/files-mkdir.browser.cjs`, `testdata/folder-sheet-dock.browser.cjs`) not run per fast-verification-first policy on this verbatim zero-diff byte-parity split.
+- Review: `full` 4-lens read-only review (`correctness`, `fit`, `test`, `performance`, clamped to `medium` matching worker tier) over `fa5f46436d5934e1894f31069188ff8a133a7532..7b2faffa141abe1d4f1d4ae3b68e48e06e14f155` returned **clean** across all 4 lenses with receipts recorded and zero `escalation:` signals:
+  - `correctness`: `d73a3a52-01-findings.md`
+  - `fit`: `0321142f-01-findings.md`
+  - `test`: `0867a456-01-findings.md`
+  - `performance`: `df223e34-01-findings.md`
+
 ## Verification
 
 1. **Byte-size, LF-only EOL, verbatim parity, and zero-net-debt checks** against `PRE_SPLIT_SHA=$(git rev-parse HEAD)` captured before editing:
@@ -135,3 +160,8 @@ Before editing any file (after rebasing onto Usage bundle), capture `PRE_SPLIT_S
    - `(cd agents-plugin-tool/internal/wsdashboard && node --test testdata/gallery-launch.test.cjs testdata/files-dblclick-open.test.cjs frontend-files-dnd.test.js)`
    - `(cd agents-plugin-tool/frontend && node --test src/preview-region-wait.test.ts)`
    - Opt-in Playwright browser tests (`testdata/files-mkdir.browser.cjs`, `testdata/folder-sheet-dock.browser.cjs`): run under `ws/exec.locked` with Playwright env if configured, or record explicit omission.
+
+
+## Resolution (2026-12-24)
+
+Split Wave 2 preview-region.js and files.js verbatim into 4 LF-only <= 30,720 B fragments with exact zero-separator concat parity; excluded files-dom.js untouched; all Go/Node/TS checks and 4-lens read-only review cleared.
