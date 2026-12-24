@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 809e4cfb686990fc
 sage-review-completeness-reviewed: 809e4cfb686990fc
+completed: 2026-12-24
 ---
 
 # Split Wave 2 Oversized Runtime/Process/Remote Go Files (`werk/agent.go`, `wsremote/bridge.go`, `wslock/domain_windows.go`, `wsproctree/cutover.go`, `holderhub/operations.go`) `<= 30 KiB`
@@ -92,3 +93,31 @@ Under Owner decisions `(6927)=a` and `(6928)=a` (umbrella `261127-refactor-split
    - `go test ./internal/werk/... ./internal/wsremote/... ./internal/wslock/... ./internal/wsproctree/... ./internal/holderhub/...` passes.
    - Cross-platform Windows build check: `GOOS=windows GOARCH=amd64 go test -c -o /dev/null ./internal/wslock` and `GOOS=windows GOARCH=amd64 go vet ./internal/wslock` pass.
    - `go test -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent` passes.
+
+### Result (4444ad74) - 2026-12-24
+
+- Split all 5 oversized Go files verbatim into 10 same-package LF-only files (`0` CR bytes, `gofmt -l` empty, all `<= 21,706 B` vs `30,720 B` target, `T0 transparent` with byte-exact post-import body equality vs `aede44fc30b8882a82b856ec415156a9ea71ae6f`):
+  - `agents-plugin-tool/internal/werk/agent.go` (`21,014 B`) + `agent_turn.go` (`18,105 B`)
+  - `agents-plugin-tool/internal/wsremote/bridge.go` (`18,669 B`) + `bridge_events.go` (`20,297 B`)
+  - `agents-plugin-tool/internal/wslock/domain_windows.go` (`21,076 B`, `//go:build windows`) + `domain_job_windows.go` (`17,633 B`, `//go:build windows`, trailing `_windows.go`)
+  - `agents-plugin-tool/internal/wsproctree/cutover.go` (`16,915 B`, package doc header retained) + `cutover_scope.go` (`21,706 B`)
+  - `agents-plugin-tool/internal/holderhub/operations.go` (`17,591 B`) + `operations_retire.go` (`19,764 B`)
+- Verification on `4444ad74c45b36223919675d3461c10dd8cecffa`:
+  - `gofmt -l` empty; 0 CR bytes; all 10 files `<= 30,720 B`; byte-exact post-import body match verified on all 5 pairs.
+  - `go vet ./internal/werk/... ./internal/wsremote/... ./internal/wslock/... ./internal/wsproctree/... ./internal/holderhub/...` exited 0 (0 warnings).
+  - `GOOS=windows GOARCH=amd64 go test -c -o /dev/null ./internal/wslock && GOOS=windows GOARCH=amd64 go vet ./internal/wslock` exited 0.
+  - `go test -count=1 -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent` passed (`4.078s`).
+  - Full-package `go test -count=1` via non-exclusive `ws/exec.locked` passed: `internal/werk` `10.977s`, `internal/wsremote` `16.800s`, `internal/wslock` `21.073s`, `internal/wsproctree` `17.426s`, `internal/holderhub` `45.083s`.
+- Independent Round 1 full review (`aede44fc30b8882a82b856ec415156a9ea71ae6f..4444ad74c45b36223919675d3461c10dd8cecffa`, clamped from `:large` to `:medium` due to worker session tier cap, zero escalation signals emitted):
+  - `code-review-correctness:medium` (`sliderearmarkclergymanstout`): `clean` (`8662c890-01-findings.md`, receipt `2026-12-24T01:58:54Z`)
+  - `code-review-fit:medium` (`tilingultimatelevelshowman`): `clean` (`25a3214c-01-findings.md`, receipt `2026-12-24T01:58:13Z`)
+  - `code-review-test:medium` (`verdictladdervalidrailcar`): `clean` (`f2ddf42e-01-findings.md`, receipt `2026-12-24T01:58:33Z`)
+  - `code-review-performance:medium` (`wildlandspottingunderlingbarricade`): `clean` (`7212654a-01-findings.md`, receipt `2026-12-24T01:58:36Z`)
+- Non-blocking minor notes preserved untouched:
+  - `agents-plugin-tool/internal/holderhub/shards_test.go:1459,1526,1558`: comment-only citations reference pre-split `operations.go` (`retireGeneration` is now in `operations_retire.go:283`).
+  - `agents-plugin-tool/internal/werk/agent.go:18`: overview comment mentions "model loop" while `(*Agent).loop` moved to `agent_turn.go`.
+
+
+## Resolution (2026-12-24)
+
+Split 5 oversized Go files into 10 same-package LF-only files <= 30,720 B (T0 transparent, zero behavior change); all 5 packages passed tests, Windows cross-compile/vet passed, and 4-lens read-only review cleared.
