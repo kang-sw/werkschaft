@@ -488,17 +488,7 @@
       "registered_at": "2026-12-24T02:54:24Z"
     },
     "261224-refactor-split-dashboard-css-conv-trace-composer-wave2": {
-      "registered_at": "2026-12-24T01:41:58Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T03:45:28Z",
-        "impl": {
-          "branch": "impl/develop/yard-ruby-guide"
-        }
-      }
+      "registered_at": "2026-12-24T01:41:58Z"
     },
     "261224-refactor-split-dashboard-css-rem-wave2": {
       "registered_at": "2026-12-24T02:20:07Z"
