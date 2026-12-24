@@ -1,6 +1,9 @@
 package wsdoc
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -573,4 +576,349 @@ func TestProjectTreeBatchedIgnoreNonGitDirectory(t *testing.T) {
 	if rec.checkIgnoreBatch != 0 || rec.checkIgnoreProbe != 0 {
 		t.Fatalf("spawns: %+v", rec)
 	}
+}
+
+// legacyRenderTickets is the pre-lazy renderTickets (29068b82e0): it scans
+// every archive file. It is the byte-parity oracle for the lazy resolution.
+func legacyRenderTickets(b *strings.Builder, root string) error {
+	b.WriteString("tickets:\n")
+	tickets, err := scanTickets(root, ticketScanOptions{IncludeDone: true, IncludeDropped: true})
+	if err != nil {
+		return err
+	}
+
+	// byStem: one entry per stem, first occurrence wins. scanTickets sorts by
+	// ticketStatusRank, so a duplicate stem across status directories (an
+	// abnormal board) keeps its most-open copy defensively, without crashing.
+	byStem := map[string]TicketInfo{}
+	order := make([]string, 0, len(tickets))
+	for _, ticket := range tickets {
+		if _, seen := byStem[ticket.Stem]; seen {
+			continue
+		}
+		byStem[ticket.Stem] = ticket
+		order = append(order, ticket.Stem)
+	}
+
+	forcedRoot := renderTicketsCycleGuard(byStem, order)
+
+	children := map[string][]string{}
+	placeholders := map[string]string{} // placeholder key ("?"+stem) -> missing stem
+	rootSet := map[string]bool{}
+	for _, stem := range order {
+		parent := strings.TrimSpace(byStem[stem].Parent)
+		switch {
+		case forcedRoot[stem] || parent == "":
+			rootSet[stem] = true
+		default:
+			if _, ok := byStem[parent]; ok {
+				children[parent] = append(children[parent], stem)
+				continue
+			}
+			key := "?" + parent
+			if _, exists := placeholders[key]; !exists {
+				placeholders[key] = parent
+				rootSet[key] = true
+			}
+			children[key] = append(children[key], stem)
+		}
+	}
+	roots := make([]string, 0, len(rootSet))
+	for key := range rootSet {
+		roots = append(roots, key)
+	}
+	sort.Strings(roots)
+
+	memo := map[string]bool{}
+	var shouldRender func(key string) bool
+	shouldRender = func(key string) bool {
+		if v, ok := memo[key]; ok {
+			return v
+		}
+		memo[key] = false // guard: the tree is acyclic by construction
+		result := false
+		if _, isPlaceholder := placeholders[key]; !isPlaceholder && isLiveStatus(byStem[key].Status) {
+			result = true
+		} else {
+			for _, child := range children[key] {
+				if shouldRender(child) {
+					result = true
+					break
+				}
+			}
+		}
+		memo[key] = result
+		return result
+	}
+
+	printed := false
+	var render func(key string, depth int)
+	render = func(key string, depth int) {
+		if !shouldRender(key) {
+			return
+		}
+		label := renderTicketsLabel(key, byStem, placeholders)
+		fmt.Fprintf(b, "%s%s\n", strings.Repeat("  ", depth), label)
+		printed = true
+		childs := append([]string(nil), children[key]...)
+		sort.Strings(childs)
+		for _, child := range childs {
+			render(child, depth+1)
+		}
+	}
+	for _, key := range roots {
+		render(key, 1)
+	}
+	if !printed {
+		b.WriteString("  (none)\n")
+	}
+	return nil
+}
+
+func tkt(title, parent string) string {
+	s := "---\ntitle: " + title + "\n"
+	if parent != "" {
+		s += "parent: " + parent + "\n"
+	}
+	return s + "---\n# " + title + "\n"
+}
+
+func renderTicketsString(t *testing.T, root string) string {
+	t.Helper()
+	var b strings.Builder
+	if err := renderTickets(&b, root); err != nil {
+		t.Fatalf("renderTickets: %v", err)
+	}
+	return b.String()
+}
+
+func requireTicketsParity(t *testing.T, root string) string {
+	t.Helper()
+	var old strings.Builder
+	if err := legacyRenderTickets(&old, root); err != nil {
+		t.Fatalf("legacyRenderTickets: %v", err)
+	}
+	got := renderTicketsString(t, root)
+	if got != old.String() {
+		t.Fatalf("renderTickets differs from legacy oracle\n--- new ---\n%s--- old ---\n%s", got, old.String())
+	}
+	return got
+}
+
+func TestRenderTicketsLazyArchiveParity(t *testing.T) {
+	cases := map[string]map[string]string{
+		"live-only": {
+			"ready/260101-a": tkt("A", ""),
+			"todo/260101-b":  tkt("B", "260101-a"),
+		},
+		"single-hop-done": {
+			".done/260101-p": tkt("P", ""),
+			"ready/260101-c": tkt("C", "260101-p"),
+		},
+		"multi-hop": {
+			".done/260101-top":    tkt("Top", ""),
+			".dropped/260101-mid": tkt("Mid", "260101-top"),
+			"idea/260101-leaf":    tkt("Leaf", "260101-mid"),
+		},
+		"unreferenced-archive": {
+			".done/260101-x1":    tkt("X1", ""),
+			".done/260101-x2":    tkt("X2", "260101-x1"),
+			".dropped/260101-x3": tkt("X3", "260101-missing"),
+			"ready/260101-live":  tkt("Live", ""),
+		},
+		"duplicates": {
+			".done/260101-d":    tkt("DoneD", ""),
+			".dropped/260101-d": tkt("DroppedD", "260101-zz"),
+			"ready/260101-l":    tkt("LiveL", "260101-d"),
+			".done/260101-l":    tkt("DoneL", ""),
+			".dropped/260101-e": tkt("DroppedE", ""),
+			".done/260101-e":    tkt("DoneE", ""),
+			"todo/260101-k":     tkt("K", "260101-e"),
+		},
+		"missing-parent-placeholder": {
+			"ready/260101-a": tkt("A", "260101-gone"),
+			"todo/260101-b":  tkt("B", "260101-gone"),
+		},
+		"live-dead-cycle": {
+			"ready/260101-a": tkt("A", "260101-b"),
+			".done/260101-b": tkt("B", "260101-a"),
+		},
+		"dead-only-cycle-above-live": {
+			".done/260101-p":    tkt("P", "260101-q"),
+			".dropped/260101-q": tkt("Q", "260101-p"),
+			"ready/260101-c":    tkt("C", "260101-p"),
+		},
+		"dead-ancestor-missing-parent": {
+			".done/260101-p": tkt("P", "260101-nowhere"),
+			"ready/260101-c": tkt("C", "260101-p"),
+		},
+	}
+	for name, files := range cases {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			for rel, text := range files {
+				mustWrite(t, root, "ai-docs/tickets/"+rel+".md", text)
+			}
+			requireTicketsParity(t, root)
+		})
+	}
+}
+
+// installTicketSeamRecorders records listings, lstats and reads and restores
+// the seams on cleanup. Install after any oracle run.
+func installTicketSeamRecorders(t *testing.T) (listed, lstated, read *[]string) {
+	t.Helper()
+	origDirs, origTicketDir, origLstat, origRead := readDirEntries, readTicketDir, lstatTicketFile, readTicketFile
+	t.Cleanup(func() {
+		readDirEntries, readTicketDir, lstatTicketFile, readTicketFile = origDirs, origTicketDir, origLstat, origRead
+	})
+	listed, lstated, read = new([]string), new([]string), new([]string)
+	readDirEntries = func(p string) ([]os.DirEntry, error) {
+		*listed = append(*listed, filepath.ToSlash(p))
+		return origDirs(p)
+	}
+	readTicketDir = func(p string) ([]os.DirEntry, error) {
+		*listed = append(*listed, filepath.ToSlash(p))
+		return origTicketDir(p)
+	}
+	lstatTicketFile = func(p string) (os.FileInfo, error) {
+		*lstated = append(*lstated, filepath.ToSlash(p))
+		return origLstat(p)
+	}
+	readTicketFile = func(p string) ([]byte, error) {
+		*read = append(*read, filepath.ToSlash(p))
+		return origRead(p)
+	}
+	return listed, lstated, read
+}
+
+func TestRenderTicketsNeverListsOrReadsUnreferencedArchive(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, root, "ai-docs/tickets/.done/260101-top.md", tkt("Top", ""))
+	mustWrite(t, root, "ai-docs/tickets/.dropped/260101-mid.md", tkt("Mid", "260101-top"))
+	mustWrite(t, root, "ai-docs/tickets/ready/260101-leaf.md", tkt("Leaf", "260101-mid"))
+	for i := 0; i < 5; i++ {
+		mustWrite(t, root, fmt.Sprintf("ai-docs/tickets/.done/260101-unref%d.md", i), tkt("U", ""))
+		mustWrite(t, root, fmt.Sprintf("ai-docs/tickets/.dropped/260101-unrefd%d.md", i), tkt("U", ""))
+	}
+	want := requireTicketsParity(t, root)
+
+	listed, _, read := installTicketSeamRecorders(t)
+	got := renderTicketsString(t, root)
+	if got != want {
+		t.Fatalf("output changed under recorders\n%s", got)
+	}
+	for _, p := range *listed {
+		if strings.Contains(p, "/.done") || strings.Contains(p, "/.dropped") {
+			t.Fatalf("archive directory listed: %s", p)
+		}
+	}
+	var archiveReads []string
+	for _, p := range *read {
+		if strings.Contains(p, "/.done/") || strings.Contains(p, "/.dropped/") {
+			archiveReads = append(archiveReads, filepath.Base(p))
+		}
+	}
+	sort.Strings(archiveReads)
+	if strings.Join(archiveReads, ",") != "260101-mid.md,260101-top.md" {
+		t.Fatalf("archive reads = %v, want only the referenced anchors", archiveReads)
+	}
+}
+
+func TestRenderTicketsUnsafeParentStemsStayUnresolved(t *testing.T) {
+	root := t.TempDir()
+	// Files planted where naive traversal would land.
+	mustWrite(t, root, "ai-docs/tickets/ready/x.md", tkt("Planted", ""))
+	mustWrite(t, root, "ai-docs/tickets/.done/a\\b.md", tkt("Backslash", ""))
+	parents := []string{"../ready/x", "..", ".", "a\\b"}
+	for i, p := range parents {
+		mustWrite(t, root, fmt.Sprintf("ai-docs/tickets/todo/260101-c%d.md", i), tkt("C", `"`+strings.ReplaceAll(p, `\`, `\\`)+`"`))
+	}
+	_, lstated, read := installTicketSeamRecorders(t)
+	got := renderTicketsString(t, root)
+	for _, p := range parents {
+		if !strings.Contains(got, "?/"+p) {
+			t.Fatalf("missing placeholder ?/%s in\n%s", p, got)
+		}
+	}
+	// Every parent is unsafe, so no probe may lstat anything; the only reads
+	// allowed are the live scan's own files, never an archive path.
+	if len(*lstated) != 0 {
+		t.Fatalf("unsafe stems were lstat'ed: %v", *lstated)
+	}
+	for _, p := range *read {
+		if strings.Contains(p, "/.done/") || strings.Contains(p, "/.dropped/") {
+			t.Fatalf("unsafe stem read an archive path: %s", p)
+		}
+	}
+}
+
+func TestRenderTicketsProbeErrors(t *testing.T) {
+	newRoot := func(t *testing.T) string {
+		root := t.TempDir()
+		mustWrite(t, root, "ai-docs/tickets/ready/260101-c.md", tkt("C", "260101-p"))
+		return root
+	}
+	t.Run("lstat error leaves placeholder", func(t *testing.T) {
+		root := newRoot(t)
+		mustWrite(t, root, "ai-docs/tickets/.done/260101-p.md", tkt("P", ""))
+		installTicketSeamRecorders(t)
+		lstatTicketFile = func(string) (os.FileInfo, error) { return nil, errors.New("boom") }
+		got := renderTicketsString(t, root)
+		if !strings.Contains(got, "?/260101-p") || !strings.Contains(got, "ready/260101-c") {
+			t.Fatalf("unexpected output\n%s", got)
+		}
+	})
+	t.Run("directory in .done falls through to .dropped", func(t *testing.T) {
+		root := newRoot(t)
+		if err := os.MkdirAll(filepath.Join(root, "ai-docs/tickets/.done/260101-p.md"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustWrite(t, root, "ai-docs/tickets/.dropped/260101-p.md", tkt("P", ""))
+		got := renderTicketsString(t, root)
+		if !strings.Contains(got, "dropped/260101-p") {
+			t.Fatalf("expected dropped anchor\n%s", got)
+		}
+	})
+	t.Run("NUL in parent", func(t *testing.T) {
+		root := t.TempDir()
+		mustWrite(t, root, "ai-docs/tickets/ready/260101-c.md", tkt("C", "\"a\\0b\""))
+		got := renderTicketsString(t, root)
+		if !strings.Contains(got, "ready/260101-c") {
+			t.Fatalf("live child missing\n%s", got)
+		}
+	})
+	t.Run("read error on confirmed hit is returned", func(t *testing.T) {
+		root := newRoot(t)
+		mustWrite(t, root, "ai-docs/tickets/.done/260101-p.md", tkt("P", ""))
+		installTicketSeamRecorders(t)
+		orig := readTicketFile
+		boom := errors.New("read boom")
+		readTicketFile = func(p string) ([]byte, error) {
+			if strings.Contains(filepath.ToSlash(p), "/.done/") {
+				return nil, boom
+			}
+			return orig(p)
+		}
+		var b strings.Builder
+		if err := renderTickets(&b, root); !errors.Is(err, boom) {
+			t.Fatalf("err = %v, want read boom", err)
+		}
+	})
+	t.Run("vanished file falls through", func(t *testing.T) {
+		root := newRoot(t)
+		mustWrite(t, root, "ai-docs/tickets/.done/260101-p.md", tkt("P", ""))
+		installTicketSeamRecorders(t)
+		orig := readTicketFile
+		readTicketFile = func(p string) ([]byte, error) {
+			if strings.Contains(filepath.ToSlash(p), "/.done/") {
+				return nil, fs.ErrNotExist
+			}
+			return orig(p)
+		}
+		got := renderTicketsString(t, root)
+		if !strings.Contains(got, "?/260101-p") {
+			t.Fatalf("expected placeholder\n%s", got)
+		}
+	})
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -202,9 +203,15 @@ func gitIgnoreMatcher(env []string, repoRoot string) func([]string) map[string]b
 // subtree (including a placeholder root for a missing parent) is omitted
 // entirely. Cycle guard: a malformed `parent:` cycle degrades every node on
 // the cycle to a flat root rather than hanging or erroring.
+//
+// Only the live status directories are scanned. Dead anchors are resolved
+// lazily: each `parent:` stem that is not already known is probed by exact
+// path in .done then .dropped (live > .done > .dropped), and a hit's own
+// parent is probed next, so a multi-hop dead ancestor chain resolves without
+// ever listing or reading the archive directories.
 func renderTickets(b *strings.Builder, root string) error {
 	b.WriteString("tickets:\n")
-	tickets, err := scanTickets(root, ticketScanOptions{IncludeDone: true, IncludeDropped: true})
+	tickets, err := scanTickets(root, ticketScanOptions{})
 	if err != nil {
 		return err
 	}
@@ -220,6 +227,9 @@ func renderTickets(b *strings.Builder, root string) error {
 		}
 		byStem[ticket.Stem] = ticket
 		order = append(order, ticket.Stem)
+	}
+	if err := resolveArchiveParents(root, byStem, &order); err != nil {
+		return err
 	}
 
 	forcedRoot := renderTicketsCycleGuard(byStem, order)
@@ -295,6 +305,66 @@ func renderTickets(b *strings.Builder, root string) error {
 		b.WriteString("  (none)\n")
 	}
 	return nil
+}
+
+// resolveArchiveParents walks order (growing it as anchors are found) and
+// probes every unknown parent stem once. Each hit joins byStem/order so its
+// own parent is resolved in turn (multi-hop); the visited set also ends
+// parent cycles through the archive.
+func resolveArchiveParents(root string, byStem map[string]TicketInfo, order *[]string) error {
+	probed := map[string]bool{}
+	for i := 0; i < len(*order); i++ {
+		parent := strings.TrimSpace(byStem[(*order)[i]].Parent)
+		if parent == "" || probed[parent] {
+			continue
+		}
+		if _, known := byStem[parent]; known {
+			continue
+		}
+		probed[parent] = true
+		info, ok, err := probeArchiveTicket(root, parent)
+		if err != nil {
+			return err
+		}
+		if ok {
+			byStem[parent] = info
+			*order = append(*order, parent)
+		}
+	}
+	return nil
+}
+
+// probeArchiveTicket looks up one stem as .done then .dropped by exact path.
+// A stem that could escape the status directory is unresolved without
+// touching the filesystem. Every lstat error leaves the stem unresolved (the
+// parent renders as a `?` placeholder) because a hostile or odd name — NUL,
+// ENOTDIR, a Windows invalid-name error — must not fail the whole tree; only
+// a read error on a confirmed regular file or symlink is returned, as the
+// full scan did.
+func probeArchiveTicket(root, stem string) (TicketInfo, bool, error) {
+	if strings.ContainsAny(stem, `/\`) || stem == "." || stem == ".." {
+		return TicketInfo{}, false, nil
+	}
+	for _, dir := range []string{".done", ".dropped"} {
+		path := filepath.Join(root, "ai-docs", "tickets", dir, stem+ticketFileSuffix)
+		stat, err := lstatTicketFile(path)
+		if err != nil || stat.IsDir() || (!stat.Mode().IsRegular() && stat.Mode()&fs.ModeSymlink == 0) {
+			continue
+		}
+		raw, err := readTicketFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return TicketInfo{}, false, err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return TicketInfo{}, false, err
+		}
+		return readTicketFromBytes(filepath.ToSlash(rel), dir, string(raw)), true, nil
+	}
+	return TicketInfo{}, false, nil
 }
 
 // renderTicketsCycleGuard runs a three-color (white/gray/black) walk over
