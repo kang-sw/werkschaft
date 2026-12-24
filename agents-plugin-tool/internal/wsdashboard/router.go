@@ -31,15 +31,18 @@ type routerDiagnosticsHost interface {
 
 // RouterCard keeps its send position from dispatch through completion.
 type RouterCard struct {
-	ID        string   `json:"id"`
-	Route     string   `json:"route"`
-	Agent     string   `json:"agent"`
-	Query     string   `json:"query"`
-	SentAt    int64    `json:"sent_at"`
-	Status    string   `json:"status"` // running, done, failed or interrupted
-	Answer    string   `json:"answer,omitempty"`
-	Citations []string `json:"citations,omitempty"`
-	Dismissed bool     `json:"dismissed,omitempty"`
+	ID         string `json:"id"`
+	Route      string `json:"route"`
+	Agent      string `json:"agent"`
+	Query      string `json:"query"`
+	SentAt     int64  `json:"sent_at"`
+	Status     string `json:"status"` // running, done, failed or interrupted
+	Answer     string `json:"answer,omitempty"`
+	AnswerHTML string `json:"answer_html,omitempty"`
+	// Attachments stay in the owning Lead's history for handoff.
+	Attachments []wsinbox.RouterAttachment `json:"-"`
+	Citations   []string                   `json:"citations,omitempty"`
+	Dismissed   bool                       `json:"dismissed,omitempty"`
 }
 
 // RouterHistoryHost returns immutable snapshots. Updates name their
@@ -55,6 +58,14 @@ type RouterHistoryHost interface {
 type PageRoute interface {
 	Admit(record wsinbox.Record) bool
 	Start()
+}
+
+// LeadPageRoute leaves ownership with the inbox. SteerAtCommit combines
+// the classifier verdict with the live Lead state and caller capability.
+// It runs inside PageInput before publishing the staged user entry.
+type LeadPageRoute interface {
+	PageRoute
+	SteerAtCommit(canSteer bool) bool
 }
 
 // BoardPageRoute optionally takes ownership of board input under the same
