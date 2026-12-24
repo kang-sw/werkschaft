@@ -460,7 +460,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T13:01:19Z"
+        "touched_at": "2026-12-24T13:01:41Z",
+        "impl": {
+          "branch": "impl/develop/shell-unit-paver"
+        }
       }
     },
     "261224-feat-bundle-caller-and-lead-tier-routing": {
