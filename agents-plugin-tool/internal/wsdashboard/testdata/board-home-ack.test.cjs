@@ -138,6 +138,9 @@ function returningBoard() {
     function railNoteDisconnect() {}
     function trackerLost() {}
     var mainStream = null, mainRetry = null, mainProbe = null, mainEpoch = 0, mainPaused = false;
+    var boardResyncEpoch = null, boardResyncManual = false, connectPending = null;
+    var migrationPlaceholder = false;
+    function wsApplyDisabledHarnessBadgesInUpdates() {}
     var daemonBridgeEnabled = false, daemonTabId = '', assetsSkewed = false;
     var mode = 'live', shell = false, worktree = false, framed = true, rid = 'session';
     function held() { return ''; }

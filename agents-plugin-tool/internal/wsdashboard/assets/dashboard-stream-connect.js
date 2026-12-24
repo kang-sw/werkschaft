@@ -1,45 +1,35 @@
   function connect(withoutBoard) {
     if (typeof wsBootstrapDisabledHarnessBadges === "function") wsBootstrapDisabledHarnessBadges();
-    if (typeof boardJsonStart === "function" && !boardJsonReady) {
-      var wantWithoutBoard = !!withoutBoard;
-      if (typeof connectPendingWithoutBoard !== "undefined") {
-        connectPendingWithoutBoard = connectPendingWithoutBoard || wantWithoutBoard;
-        wantWithoutBoard = connectPendingWithoutBoard;
-      }
-      var startGen = typeof connectStartGen !== "undefined" ? ++connectStartGen : 0;
-      var startPromise = boardJsonStart();
-      if (startPromise && typeof startPromise.then === "function") {
-        startPromise.then(function () {
-          if (typeof connectStartGen !== "undefined" && startGen !== connectStartGen) return;
-          var nextWithoutBoard = typeof connectPendingWithoutBoard !== "undefined" ? connectPendingWithoutBoard : wantWithoutBoard;
-          if (typeof connectPendingWithoutBoard !== "undefined") connectPendingWithoutBoard = false;
-          connect(nextWithoutBoard);
-        }, function () {
-          if (typeof connectStartGen !== "undefined" && startGen !== connectStartGen) return;
-          if (typeof connectPendingWithoutBoard !== "undefined") connectPendingWithoutBoard = false;
-          if (typeof boardResyncDeferred !== "undefined") boardResyncDeferred = false;
-        });
-      } else {
-        if (typeof connectPendingWithoutBoard !== "undefined") connectPendingWithoutBoard = false;
-        if (typeof boardResyncDeferred !== "undefined") boardResyncDeferred = false;
-      }
-      return;
-    }
     flushRegionApplies();
     wsApplyDisabledHarnessBadgesInUpdates([{ name: "tree" }, { name: "rail" }]);
-    if (!window.WebSocket || shHidden) {
-      if (typeof connectPendingWithoutBoard !== "undefined") connectPendingWithoutBoard = false;
-      if (typeof boardResyncDeferred !== "undefined") boardResyncDeferred = false;
-      if (typeof boardResyncEpoch !== "undefined") boardResyncEpoch = 0;
+    if (!window.WebSocket || shHidden || assetsSkewed) {
+      connectPending = null;
+      boardResyncManual = false;
+      boardResyncEpoch = null;
+      return;
+    }
+    if (typeof boardJsonStart === "function" && !boardJsonReady) {
+      if (connectPending) { connectPending.withoutBoard = connectPending.withoutBoard || !!withoutBoard; return; }
+      var pending = connectPending = { withoutBoard: !!withoutBoard };
+      boardJsonStart().then(function () {
+        if (connectPending !== pending) return;
+        connectPending = null;
+        connect(pending.withoutBoard);
+      }, function () {
+        if (connectPending !== pending) return;
+        connectPending = null;
+        boardResyncManual = false;
+      });
       return;
     }
     if (framed && rid) companionStream(false);
-    var armBoardResync = !!(withoutBoard && typeof boardResyncDeferred !== "undefined" && boardResyncDeferred);
+    var armBoardResync = boardResyncManual;
     stopMainStream();
     var epoch = mainEpoch;
-    if (armBoardResync && typeof boardResyncEpoch !== "undefined") boardResyncEpoch = epoch;
+    // stopMainStream owns cancellation; arm only in the new stream epoch.
+    if (armBoardResync) boardResyncEpoch = epoch;
     function clearBoardResync() {
-      if (typeof boardResyncEpoch !== "undefined" && boardResyncEpoch === epoch) boardResyncEpoch = 0;
+      if (boardResyncEpoch === epoch) boardResyncEpoch = null;
     }
     function current() { return epoch === mainEpoch && !shHidden; }
     function retry(fn, delay) {
@@ -109,6 +99,7 @@
       // changed since.
       drop: function () {
         clearBoardResync();
+        if (current()) { connectPending = null; boardResyncManual = false; }
         if (typeof boardMotionReset === "function") boardMotionReset();
         railNoteDisconnect();
         if (framed && rid) companionStream(false);
@@ -130,16 +121,12 @@
       clearBoardResync();
       throw err;
     }
-    if (st && typeof st.close === "function") {
-      try {
-        var rawClose = st.close;
-        st.close = function () {
-          clearBoardResync();
-          return rawClose.apply(this, arguments);
-        };
-      } catch (_) {}
-    } else {
-      clearBoardResync();
+    if (armBoardResync) {
+      var rawClose = st.close;
+      st.close = function () {
+        clearBoardResync();
+        return rawClose.apply(this, arguments);
+      };
     }
     mainStream = st;
     function onOpenAIConsent(event) {
@@ -280,10 +267,6 @@
       if (ev.name === "board") {
         if (typeof boardMotionReset === "function") boardMotionReset();
         if (typeof boardJsonDowngrade === "function") boardJsonDowngrade();
-        if (typeof boardResyncEpoch !== "undefined" && typeof epoch !== "undefined" && boardResyncEpoch === epoch) {
-          boardResyncEpoch = 0;
-          ev = { name: ev.name, hash: ev.hash, html: ev.html, forced: true };
-        }
       }
       if (/^(board|tree|entries|panels)$/.test(ev.name)) streamInputRecord(ev.name, ev.hash, ev.html, false);
       if (ev.name === "rail") migrationRailUpdate({ kind: "full", html: ev.html });
@@ -307,7 +290,6 @@
       var next = panelInputPatch(streamInputGet("panels"), ev);
       if (!next) {
         delete streamBaselines["panels"];
-        clearBoardResync();
         railNoteDisconnect();
         st.close(); connected(false);
         retry(connect, 0);
@@ -321,7 +303,6 @@
       var next = entryInputPatch(streamInputGet("entries"), ev);
       if (!next) {
         delete streamBaselines["entries"];
-        clearBoardResync();
         railNoteDisconnect();
         st.close(); connected(false);
         retry(connect, 0);
@@ -335,7 +316,6 @@
       var next = treeInputPatch(streamInputGet("tree"), ev);
       if (!next) {
         delete streamBaselines["tree"];
-        clearBoardResync();
         railNoteDisconnect();
         st.close(); connected(false);
         retry(connect, 0);
@@ -354,7 +334,6 @@
       if (!next) {
         delete streamBaselines["rail"];
         // Close before reopening without the failed rail baseline.
-        clearBoardResync();
         railNoteDisconnect();
         st.close(); connected(false);
         retry(connect, 0);
@@ -368,14 +347,9 @@
       if (!current() || assetsSkewed) return;
       var input = boardJsonReceive(ev, snapshot);
       if (!input) {
-        clearBoardResync();
         boardJsonReject(); railNoteDisconnect(); st.close(); connected(false);
         retry(function () { connect(true); }, 0);
         return;
-      }
-      if (typeof boardResyncEpoch !== "undefined" && boardResyncEpoch === epoch) {
-        boardResyncEpoch = 0;
-        input.forced = true;
       }
       streamInputRecord("board", input.rev, input, true);
       receiveRegion({ name: "board", hash: input.rev, html: input });
@@ -388,25 +362,27 @@
       if (!next) {
         // This connection's baseline cannot be trusted. Close it before
         // reopening without the board hash; other regions keep their hashes.
-        clearBoardResync();
         railNoteDisconnect();
         st.close();
         connected(false);
         retry(function () { connect(true); }, 0);
         return;
       }
-      var forcedBoard = typeof boardResyncEpoch !== "undefined" && boardResyncEpoch === epoch;
-      if (forcedBoard) boardResyncEpoch = 0;
       // Only live topic deltas can carry motion. Full regions are also
       // used to seed a new connection or to recover a missing baseline.
       if (typeof boardMotionDelta === "function") boardMotionDelta(previous, next);
       streamInputRecord("board", ev.hash, next, true);
-      receiveRegion(forcedBoard ? { name: "board", hash: ev.hash, html: next, forced: true } : { name: "board", hash: ev.hash, html: next });
+      receiveRegion({ name: "board", hash: ev.hash, html: next });
     }
     function receiveRegion(ev, railFlushed) {
       if (ev.name === "rail" && !railFlushed && typeof shRailDefer === "function" && shRailDefer(ev, receiveRegion)) return;
       if (railFlushed && !current()) return;
       if (assetsSkewed) return;
+      if (ev.name === "board" && boardResyncEpoch === epoch) {
+        ev.forced = true;
+        if (ev.html && typeof ev.html === "object") ev.html.forced = true;
+        clearBoardResync();
+      }
       mainRetryAttempt = 0;
       var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("stream", "receiveRegion") : null;
       try {
@@ -495,7 +471,6 @@
     // the stream can reopen with the hashes held then.
     function onGone() {
       if (current()) routerStack?.reset();
-      clearBoardResync();
       railNoteDisconnect();
       st.close();
       if (framed && rid) companionStream(false);
@@ -542,31 +517,21 @@
     }
   }
   function canForceResyncBoard() {
-    if (typeof assetsSkewed !== "undefined" && assetsSkewed) return false;
-    if (typeof shell !== "undefined" && shell) return false;
-    if (typeof migrationPlaceholder !== "undefined" && migrationPlaceholder) return false;
-    if (typeof worktree !== "undefined" && worktree) return false;
-    if (typeof mode !== "undefined" && mode === "index") return false;
-    if (typeof rid === "undefined" || !rid) return false;
-    if (typeof region === "function" && !region("board")) return false;
-    if (!window.WebSocket) return false;
-    if (typeof pageHidden === "function" ? pageHidden() : (typeof shHidden !== "undefined" && shHidden)) return false;
-    return true;
+    return !assetsSkewed && !shell && !migrationPlaceholder && !worktree && mode !== "index" &&
+      !!rid && !!region("board") && !!window.WebSocket && !pageHidden();
   }
   function boardResyncInFlight() {
-    if (typeof boardResyncDeferred !== "undefined" && boardResyncDeferred) return true;
-    return !!(typeof boardResyncEpoch !== "undefined" && boardResyncEpoch && boardResyncEpoch === mainEpoch && mainStream);
+    return boardResyncManual || (boardResyncEpoch !== null && boardResyncEpoch === mainEpoch);
   }
   function forceResyncBoard() {
     if (!canForceResyncBoard()) return false;
     if (boardResyncInFlight()) return true;
-    if (typeof flushRegionApplies === "function") flushRegionApplies();
+    flushRegionApplies();
     if (!canForceResyncBoard()) return false;
     if (boardResyncInFlight()) return true;
-    if (typeof hiddenRegions !== "undefined" && hiddenRegions) delete hiddenRegions.board;
-    if (typeof boardJsonReject === "function") boardJsonReject();
-    else if (typeof streamBaselines !== "undefined" && streamBaselines) delete streamBaselines.board;
-    if (typeof boardResyncDeferred !== "undefined") boardResyncDeferred = true;
+    delete hiddenRegions.board;
+    boardJsonReject();
+    boardResyncManual = true;
     connect(true);
     return true;
   }

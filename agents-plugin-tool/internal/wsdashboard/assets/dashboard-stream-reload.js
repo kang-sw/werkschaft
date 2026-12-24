@@ -21,10 +21,9 @@
     if (typeof pendingRegionFrame !== "undefined") pendingRegionFrame++;
     if (typeof pendingRegionScheduled !== "undefined") pendingRegionScheduled = false;
     if (typeof hiddenRegions !== "undefined") hiddenRegions = {};
-    if (typeof connectStartGen !== "undefined") connectStartGen++;
-    if (typeof connectPendingWithoutBoard !== "undefined") connectPendingWithoutBoard = false;
-    if (typeof boardResyncDeferred !== "undefined") boardResyncDeferred = false;
-    if (typeof boardResyncEpoch !== "undefined") boardResyncEpoch = 0;
+    connectPending = null;
+    boardResyncManual = false;
+    boardResyncEpoch = null;
     if (typeof shell !== "undefined" && shell) {
       var frames = typeof shFrames !== "undefined" && Array.isArray(shFrames) ? shFrames : (typeof shOn !== "undefined" && shOn ? [shOn] : []);
       frames.forEach(function (ent) {
@@ -210,8 +209,7 @@
     window.wsMarkAssetsSkewed = markAssetsSkewed;
   }
   var mainStream = null, lastCompanionSignature, mainRetry = null, mainProbe = null, mainEpoch = 0, mainPaused = false;
-  var boardResyncEpoch = 0, boardResyncDeferred = false;
-  var connectStartGen = 0, connectPendingWithoutBoard = false;
+  var boardResyncEpoch = null, boardResyncManual = false, connectPending = null;
   var migrationPlaceholder = !!(doc.documentElement && doc.documentElement.hasAttribute && doc.documentElement.hasAttribute("data-migration-placeholder"));
   // The rail stream hands migration updates to the TS controller; before its
   // module mounts they queue on window for mount() to drain in order. Rail
@@ -279,10 +277,9 @@
   }
   function stopMainStream() {
     mainEpoch++;
-    if (typeof connectStartGen !== "undefined") connectStartGen++;
-    if (typeof connectPendingWithoutBoard !== "undefined") connectPendingWithoutBoard = false;
-    if (typeof boardResyncDeferred !== "undefined") boardResyncDeferred = false;
-    if (typeof boardResyncEpoch !== "undefined") boardResyncEpoch = 0;
+    connectPending = null;
+    boardResyncManual = false;
+    boardResyncEpoch = null;
     if (mainRetry !== null) { clearTimeout(mainRetry); mainRetry = null; }
     if (mainProbe) { mainProbe.abort(); mainProbe = null; }
     if (mainStream) { railNoteDisconnect(); mainStream.close(); mainStream = null; }

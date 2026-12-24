@@ -121,7 +121,7 @@
       var boardPrev = boardRendered;
       if (forceBoard && html && typeof html === "object" && html.forced) html.forced = false;
       var staged;
-      if (forceBoard && typeof boardRelease !== "undefined") {
+      if (forceBoard) {
         var prevBoardRelease = boardRelease;
         boardRelease = true;
         try { staged = boardStageInput(boardLatest.html || html); }

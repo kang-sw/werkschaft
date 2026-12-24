@@ -69,7 +69,9 @@ test('single reveal and explicit consumer barriers install synchronously without
   const connectAt = source.indexOf('  function connect(withoutBoard)');
   vm.runInContext(source.slice(connectAt, source.indexOf('\n  }\n', connectAt) + 4), w.c);
   Object.assign(w.c, { current: () => true, assetsSkewed: false, migrationPlaceholder: false, worktree: '', mode: 'live',
-    modeChanged: () => assert.equal(w.applied.at(-1), 'entries:mode'), syncBadge() {}, window: {} });
+    modeChanged: () => assert.equal(w.applied.at(-1), 'entries:mode'), syncBadge() {}, window: {},
+    wsApplyDisabledHarnessBadgesInUpdates() {},
+    connectPending: null, boardResyncManual: false, boardResyncEpoch: null });
   for (const barrier of ['mode', 'reconnect', 'DOM']) {
     w.queue('board', barrier); w.queue('entries', barrier);
     if (barrier === 'mode') w.c.onRegion({ name: 'mode', html: 'history', hash: 'mode' });
