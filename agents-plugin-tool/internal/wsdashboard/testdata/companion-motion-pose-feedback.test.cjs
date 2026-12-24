@@ -444,8 +444,8 @@ test("an authored wave owns its right arm during the rail-alert desk lock", {
   const lockedArms = new Set();
   const { rig, step } = await mountRig(THREE, vrm, (C, context) => {
     for (const name of ["clip-v2", "vrm-clip-rig"]) {
-      const file = path.join(ASSETS, "dashboard-companion-" + name + ".js");
-      vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
+      const file = "dashboard-companion-" + name + ".js";
+      vm.runInContext(readAssetSource("wsdashboard", file), context, { filename: file });
     }
     C.loadClipEngine = async () => engine;
     const create = C.vrmDeskMotion.createDeskArmLock;

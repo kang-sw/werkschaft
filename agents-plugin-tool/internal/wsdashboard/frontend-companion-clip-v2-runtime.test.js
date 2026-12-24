@@ -16,8 +16,8 @@ function loadModules(fetch) {
   const C = { clamp: (x, min, max) => Math.max(min, Math.min(max, x)) };
   const context = vm.createContext({ window: { WsCompanion: C }, fetch });
   for (const name of ["vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-motion", "vrm-actuators", "vrm-avatar", "rig-studio-preview"]) {
-    const file = path.join(__dirname, "assets", "dashboard-companion-" + name + ".js");
-    vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
+    const file = "dashboard-companion-" + name + ".js";
+    vm.runInContext(readAssetSource("wsdashboard", file), context, { filename: file });
   }
   return C;
 }

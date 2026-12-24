@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { createContext, runInContext } from "node:vm";
 import test from "node:test";
 import * as engine from "../../companion-clip-v2.ts";
 
 const assets = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
+const { readAssetSource } = createRequire(import.meta.url)(
+  "../../../../internal/wsdashboard/testdata/asset-source.cjs",
+) as { readAssetSource(pkg: string, name: string): string };
 const tolerance = 1e-6;
 async function fixture(handScale = 1, vrm0 = false, missing = false) {
   const { THREE } = await import(new URL("companion-vrm-runtime.mjs", assets).href);
   const C: any = { clipV2: { schema: "ws-companion-clip/v2" } };
   const context = createContext({ window: { WsCompanion: C } });
   for (const name of ["vrm-pose-beats", "vrm-pose", "vrm-clip-solvers", "vrm-clip-rig", "rig-studio-preview"])
-    runInContext(readFileSync(new URL("dashboard-companion-" + name + ".js", assets), "utf8"), context);
+    runInContext(readAssetSource("wsdashboard", "dashboard-companion-" + name + ".js"), context);
   const scene = new THREE.Scene(), root = new THREE.Group(), nodes: any = {};
   scene.add(root);
   function bone(name: string, parent: any, xyz: number[]) {

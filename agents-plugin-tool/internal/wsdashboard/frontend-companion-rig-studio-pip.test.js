@@ -599,7 +599,7 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
 test("shared Live and PiP headroom correction keeps camera and prop sink inputs coupled", () => {
   const context = vm.createContext({window:{WsCompanion:{}}, console});
   for (const file of ["dashboard-companion-vrm-studio.js", "dashboard-companion-vrm-props-math.js"])
-    vm.runInContext(fs.readFileSync(path.join(__dirname,"assets",file),"utf8"),context);
+    vm.runInContext(readAssetSource("wsdashboard", file),context);
   const C = context.window.WsCompanion;
   const anchors = {headY:1.5,chestY:1.2,bustSpan:0.3,topY:1.75,waistY:0.9,headZ:0,centerX:0,
     elbowY:1.05,elbowZ:0,handY:0.95,handZ:0.25,armChainLen:0.4,upperWidth:0.6};

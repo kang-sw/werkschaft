@@ -91,7 +91,8 @@ test("kick restores authored gravity even when a spring step throws", () => {
 
 test("live spring hook honors reset before updating, including off state", () => {
   const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-  const source = fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-vrm.js"), "utf8");
+  const { readAssetSource } = require("./testdata/asset-source.cjs");
+  const source = readAssetSource("wsdashboard", "dashboard-companion-vrm.js");
   const hook = source.slice(source.indexOf("spring(step) {") + "spring(step) ".length, source.indexOf("          baseEyes()"));
   const calls = [];
   const S = { vrm: { springBoneManager: { reset() { calls.push("reset"); } },

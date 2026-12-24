@@ -5,8 +5,9 @@ const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
 const { loadCompanion, makeFakeVrmRuntime } = require("./testdata/companion-vrm-test-support.cjs");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
-const source = name => fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8");
+const source = name => readAssetSource("wsdashboard", `dashboard-companion-${name}.js`);
 const plain = value => JSON.parse(JSON.stringify(value));
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const pack = { id: "director", rev: "one", renderer: "vrm", manifest: { clips_v2: { actions:

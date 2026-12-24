@@ -56,6 +56,10 @@ function readAssetSource(pkg, name) {
     "dashboard-companion-stage-layout.js": ["dashboard-companion-stage-layout-helpers.js", "dashboard-companion-stage-layout.js"],
     "dashboard-companion-stage-signals.js": ["dashboard-companion-stage-signals.js", "dashboard-companion-stage-signals-state.js"],
     "dashboard-companion-relay.js": ["dashboard-companion-relay-state.js", "dashboard-companion-relay.js"],
+    "dashboard-companion-vrm.js": ["dashboard-companion-vrm.js", "dashboard-companion-vrm-scene.js"],
+    "dashboard-companion-vrm-avatar.js": ["dashboard-companion-vrm-avatar.js", "dashboard-companion-vrm-avatar-sync.js"],
+    "dashboard-companion-vrm-clip-rig.js": ["dashboard-companion-vrm-clip-rig-replay.js", "dashboard-companion-vrm-clip-rig.js"],
+    "dashboard-companion-vrm-studio.js": ["dashboard-companion-vrm-studio-framing.js", "dashboard-companion-vrm-studio.js"],
   });
   if (pkg === 'wsdashboard' && fragments[name]) return fragments[name].map(n => fs.readFileSync(path.join(root, 'assets', n), 'utf8').replace(/\r\n/g, '\n')).join('');
   const wswhiteboardFragments = {
