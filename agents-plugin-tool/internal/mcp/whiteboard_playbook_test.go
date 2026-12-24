@@ -35,6 +35,11 @@ func TestWhiteboardPlaybookStreamGuidanceProductModes(t *testing.T) {
 					t.Errorf("render missing reply constraint %q", want)
 				}
 			}
+			for _, recipe := range []string{"xml recipe", "# View recipes"} {
+				if strings.Contains(body, recipe) {
+					t.Fatalf("lead whiteboard render leaked recipe text %q", recipe)
+				}
+			}
 			for _, unresolved := range []string{"{{.McpNamespace}}", "{{.SkillNamespace}}"} {
 				if strings.Contains(body, unresolved) {
 					t.Fatalf("unresolved namespace token %q", unresolved)

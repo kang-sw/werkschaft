@@ -49,3 +49,39 @@ func TestReadConventionWsView(t *testing.T) {
 		t.Fatalf("accepted convention names missing ws-view: %v", err)
 	}
 }
+
+func TestReadConventionWsViewRecipes(t *testing.T) {
+	canonical, err := ReadConvention("ws-view-recipes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withExt, err := ReadConvention("ws-view-recipes.md")
+	if err != nil || withExt != canonical {
+		t.Fatalf("ws-view-recipes.md resolves differently: %v", err)
+	}
+	for _, want := range []string{"# View recipes", "xml recipe", "<v:chart", `"$schema"`, `"values"`, "v:metric", "v:deep"} {
+		if !strings.Contains(canonical, want) {
+			t.Errorf("recipes missing %q", want)
+		}
+	}
+	for _, bad := range []string{`height="430"`, "    flowchart LR", "depth-lock", "data.url", `"url"`, "state?=", "cols?="} {
+		if strings.Contains(canonical, bad) {
+			t.Errorf("recipes contain forbidden %q", bad)
+		}
+	}
+}
+
+func TestWsViewDocumentsTriggerVariantAndExcludesRecipes(t *testing.T) {
+	body, err := ReadConvention("ws-view")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, "variant") || !strings.Contains(body, "v:trigger") {
+		t.Error("ws-view.md does not document v:trigger variant")
+	}
+	for _, bad := range []string{"xml recipe", "ws-view-recipes"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("ws-view.md contains %q", bad)
+		}
+	}
+}

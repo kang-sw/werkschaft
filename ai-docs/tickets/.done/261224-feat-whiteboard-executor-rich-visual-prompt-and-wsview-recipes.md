@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 53b99b4892af940f
 sage-review-completeness-reviewed: 53b99b4892af940f
+completed: 2026-12-25
 ---
 
 # Whiteboard Executor Rich Visual Presentation Prompt, `ws-view` Recipes, and Prompt Digest Sync
@@ -139,3 +140,29 @@ Because `whiteboard-executor` is a dedicated persistent presentation sidecar (ze
      - `go test ./internal/wsagent -run 'TestWhiteboard|TestLeadViewSyntaxInstructions'`
      - `python3 scripts/generate-package-assets.py --check`
    - **Done when:** all commands above pass; the executor prompt, `whiteboard.md`, and `whiteboard-execute.md` carry the step 1–2 rules within the lead-side invariants; the recipe-lint test lints at least three extracted `ws-view-recipes.md` recipes with zero warnings; recipes reach only the sidecar executor's `whiteboard` playbook, never lead renders or instructions; and the digest changes when either convention's bytes change.
+
+### Result (e2b7c7c7b7) - 2026-12-25
+
+Landed on `impl/develop/cupid-decay-gully` (`b9de681ab4..e2b7c7c7b7`):
+
+- `3dce2cca9b` — Prompt contract updates. `whiteboard-executor.md` Authoring adds a visual-first mapping rule. It maps KPIs to `v:metric`, numeric comparisons and trends to `v:chart` with `v:metric`, structure to `v:mermaid`, trade-offs to `v:compare`/`v:tabs`, procedures to `v:steps`, and evidence to `v:deep`. It also adds a real-data-only fallback, a human-scannable/anti-bloat rule with `<v:deep>` provenance folding, and a live-state snapshot/pruning rule. The defensive `Sparse data:` sentence was replaced. `whiteboard.md` Panel granularity gains one live-state snapshot clause. `whiteboard-execute.md` gains one sentence inside the existing presentation-hints bullet, adding no new bullet. `ws-view.md` documents `v:trigger` `variant` (`primary|pill`) only. `manifest.json` was regenerated.
+- `9ac700345e` — New sidecar-only convention `ws-view-recipes.md`, registered in `conventionCanonicalNames`. It has three `xml recipe` fences: a bar comparison with `v:metric`, a multi-series line trend, and a KPI + `v:compare` + `v:deep` layout. `playbook_tools.go` appends it after `ws-view` only on the `sidecarLive` whiteboard path. The prompt digest is now `board-sidecar-prompt-digest-v2`. It frames four inputs (two rsrc files, then `conventions/ws-view.md` and `conventions/ws-view-recipes.md`) through an injected convention reader. A nil reader or any read error gives the empty base through the existing snapshot path, and `sync.OnceValue` is unchanged. Tests were extended in the digest, sidecar prompt, sidecar, and whiteboard playbook tests (`internal/mcp`), the wsdoc convention test, the wswhiteboard recipe lint test (≥3 recipes with zero warnings, plus a non-vacuity sentinel), and the wsagent companion lead instructions test (ws-view appears once, no recipe text).
+- `e2b7c7c7b7` — Comment-only clarification of the executor-only recipe append, from the Fit review.
+
+Verification (from `agents-plugin-tool/`):
+- `go vet` on the mcp/wsdoc/wswhiteboard/wsagent packages: ok.
+- Full `go test -count=1` of `wsdoc`, `wswhiteboard`, `wsrsrc` and `mcp`: ok.
+- Full `wsagent`: two timing failures, `TestCollectionConversationReportsDeliveredTogether` and `TestEphemeralCallLogT12ContextClassificationAndImmediateHandoff` (context deadline). Both pass 3/3 in isolation, and they are unrelated to this ticket: the only `wsagent` diff is one assertion in `companion_lead_instructions_test.go`.
+- `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `TestCommonCodeHasNoHarnessNameBranch` and `generate-package-assets.py --check`: ok.
+- The sidecar lead prompt is still about 16 KB smaller than the non-sidecar prompt on all five harnesses; the 12-rule count and 342-byte citation line hold.
+- Full four-lens review at large tier (correctness, fit, test, performance) over `b9de681ab4..9ac700345e`: all clean, no escalation.
+
+Decisions:
+- Digest header bumped to v2. The ticket asked for an updated header and count, so the version marker changed with the input set.
+- Recipe fence info string `xml recipe` is the shared contract between `ws-view-recipes.md` and `TestViewRecipesLintClean`.
+- Lead clause placed as its own sentence after the verbatim-asserted ownership sentence, so the existing phrase assertion stays exact.
+
+Deferred Minors (review, optional):
+- Leak-guard sentinels (`xml recipe`, `# View recipes`) are duplicated across three tests and could go vacuous if renamed.
+- The lead and shared live-state clauses are not pinned by phrase asserts.
+- Mapping bullets use ASCII `->`, not `→`.
