@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: bd3c3dc5fefb19b1
 sage-review-completeness-reviewed: bd3c3dc5fefb19b1
+completed: 2026-12-24
 ---
 
 # Split Oversized `internal/wsagent` Core Go Files (`session_migration_jobs.go`, `account_slots.go`, `support.go`, `pirpc_mapper.go`, `stop_tree.go`) `<= 30 KiB`
@@ -108,3 +109,30 @@ Move cohesive declaration blocks into same-package sibling files with minimal tr
 3. Run targeted Go test suites (using `ws/exec.locked` for full-package tests per `policy.exec-locked-discipline`):
    - `go test ./internal/wsagent` (includes `TestCommonCodeHasNoHarnessNameBranch`)
    - `go test ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`
+
+### Result (b0ea2ce48e) - 2026-12-24
+
+- Split the 5 oversized `agents-plugin-tool/internal/wsagent/` Go files mechanically into 10 same-package files (`<= 30,720 B`, LF-only) in commit `b0ea2ce48e1aefbcf60acfec05f8f5c943115259` (base `309a772b41ef483d08b10e3c2339cc8095f7c47c`, branch `impl/develop/perm-march-karma`), `T0 transparent` with zero behavior, signature, lock-order, or allowlist changes:
+  - `session_migration_jobs.go`: `24,843 B` (`826` lines) / `session_migration_jobs_state.go`: `22,534 B` (`757` lines) — cut at base `L827`/`L828` (`// transitionJob...`), 0 imports trimmed from original.
+  - `account_slots.go`: `28,709 B` (`803` lines) / `account_slots_conversations.go`: `17,448 B` (`546` lines) — cut at base `L806`/`L807` (`// AccountSlotConversations...`), 2 unused imports trimmed from original (`sort`, `wscompact`).
+  - `support.go`: `26,389 B` (`776` lines) / `support_answers.go`: `19,465 B` (`547` lines) — cut at base `L779`/`L780` (`// SelectAnswer...`), 2 unused imports trimmed from original (`sort`, `strings`). All 3 `harness_name_scan_test.go:147-148` pinned sites remain in `support.go` (`BackendPi` at `L490`/`L648`, `json:"retired_pi,omitempty"` at `L775`; 0 hits in `support_answers.go`).
+  - `pirpc_mapper.go`: `19,668 B` (`665` lines) / `pirpc_mapper_events.go`: `22,119 B` (`696` lines) — cut at base `L667`/`L668` (`func (m *pirpcMapper) handleMessageUpdate`), 1 unused import trimmed from original (`slices`). `pirpc_mapper_events.go` preserves the `pirpc_` prefix matched by `adapterOwned` at `harness_name_scan_test.go:281`.
+  - `stop_tree.go`: `18,803 B` (`526` lines) / `stop_tree_ops.go`: `20,154 B` (`591` lines) — cut at base `L529`/`L530` (`// treeStopOp...`), 2 unused imports trimmed from original (`fmt`, `slices`).
+- Untouched excluded files: `runner_operations.go`, `record.go`, `harness_name_scan_test.go`, `.gitattributes`, and all `*_test.go`.
+- Verification (all PASS on `b0ea2ce48e1aefbcf60acfec05f8f5c943115259`):
+  - Byte-size & LF check (all 10 files `<= 30,720 B`, zero CR bytes): PASS (max `28,709 B` `account_slots.go`)
+  - Exact byte-for-byte body equivalence vs base `309a772b41ef483d08b10e3c2339cc8095f7c47c` (5/5 pairs): PASS (independently SHA-256 verified by `fit` reviewer)
+  - `gofmt -l` on all 10 files: clean
+  - `env -u WS_MCP_NAMESPACE go vet ./internal/wsagent`: PASS
+  - `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./internal/wsagent`: PASS
+  - `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`: PASS (`5.795s`)
+  - `env -u WS_MCP_NAMESPACE go test -count=1 -run 'TestCommonCodeHasNoHarnessNameBranch|TestRetiredPiSupportSelectionFallsBackWithoutRewriting' ./internal/wsagent`: PASS (`3.877s`)
+  - `env -u WS_MCP_NAMESPACE go test -count=1 -run '^(TestCommonCodeHasNoHarnessNameBranch|TestRetiredPiSupportSelectionFallsBackWithoutRewriting|TestSessionMigration|TestAccountSlot|TestSupport|TestPiRPC|TestPirpc|TestStopTree)' ./internal/wsagent`: PASS (`124.887s`)
+  - `env -u WS_MCP_NAMESPACE go test -count=1 -timeout 20m ./internal/wsagent` (`ws/exec.locked`): PASS (`489.477s`)
+- Full 4-lens review (`309a772b41ef483d08b10e3c2339cc8095f7c47c..b0ea2ce48e1aefbcf60acfec05f8f5c943115259`, lead-approved `full`, clamped from `:large` to `:medium` to match worker tier; zero `escalation:` signals; 4 independent same-daemon `read-only` review receipts recorded):
+  - `code-review-correctness:medium` (`id:plentyluridnesstrapezedwindling`): clean (`6f327f43-01-findings.md`)
+  - `code-review-fit:medium` (`id:cuspoccupyselfcupping`): clean (`45d86e25-01-findings.md`)
+  - `code-review-test:medium` (`id:hummusstarshipgraniteheadwear`): clean (`b1b17605-01-findings.md`)
+  - `code-review-performance:medium` (`id:makingunbundledeliveryunharmed`): clean (`7e9e2371-01-findings.md`)
+- Note: initial non-short `go test ./internal/wsagent` attempts hit a 10m exec timeout (`exec_pretzel-encore-defective`) and a 15m deadline (`exec_editor-enchilada-candied`) under parallel host contention before the clean 20m run passed; `TestDeliverCronSteersMidTurnAndDrainsWhenIdle` and `TestDeleteIdleWorktreeWedgedLoop` from the contended run passed in isolation (`9.256s`).
+
