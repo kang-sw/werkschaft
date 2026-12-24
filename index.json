@@ -476,6 +476,9 @@
         }
       }
     },
+    "261224-feat-at-rest-secret-envelope-encryption": {
+      "registered_at": "2026-12-24T13:33:38Z"
+    },
     "261224-feat-bundle-caller-and-lead-tier-routing": {
       "registered_at": "2026-12-24T06:34:51Z",
       "lease": {
