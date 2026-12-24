@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -289,9 +288,13 @@ func (s *Server) leadDelegationRefusal(name string, args, meta map[string]any) s
 	if !armed {
 		return ""
 	}
-	resolver := wsconfig.NewResolver(s.configOptions(), builtinConfigDefaults(), nil, nil)
-	preference, err := resolver.Get("", wsconfig.ItemWorkflowPreferSubagent)
-	if err == nil && strings.EqualFold(strings.TrimSpace(preference.Value), "off") {
+	// The posture is read only once the window is armed, keyed by the
+	// connection's session (hosted key first, then the agent session key)
+	// so a session, project, or repo off applies; with neither key it falls
+	// back to global/builtin. A load error keeps the nudge on.
+	key := s.connectionSessionKey()
+	preference, err := s.workflowPreferSubagentValue(key, s.sessionConfigOptions(key))
+	if err == nil && strings.EqualFold(strings.TrimSpace(preference), "off") {
 		return ""
 	}
 	root, _, err := s.resolveToolRootEntry(args, meta)

@@ -673,7 +673,7 @@ func TestConfigListWeightLeverDescriptionsStateValues(t *testing.T) {
 		{"sage_review", []string{"auto requires one completeness-reviewer pass", "ask asks the user whether to run it", "off skips it"}},
 		{"review_phase", []string{"lite (builtin) runs", "correctness/test and performance reviewers in parallel", "full runs correctness, fit, test, and performance reviewers", "off runs none"}},
 		{"agents.tier", []string{"small, medium, large, xlarge"}},
-		{"workflow.prefer_subagent", []string{"on (builtin) adds a standing line", "/lead-delegate routing playbook", "agent.spawn_playbook", "host-native subagents", "off leaves", "strictly on or off", "session, project, and repo overrides are supported", "lead session_key"}},
+		{"workflow.prefer_subagent", []string{"on (builtin) adds a standing line", "/lead-delegate routing playbook", "agent.spawn_playbook", "host-native subagents", "off permits the lead to do that work directly", "required independent review stay in force", "strictly on or off", "preference.<slot> entries never change it", "session > project > repo > global > builtin", "lead session_key"}},
 		{"preference.<slot>", []string{"not a second delegation policy", "workflow.prefer_subagent"}},
 	}
 	for _, c := range cases {

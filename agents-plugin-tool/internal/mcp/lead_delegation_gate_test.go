@@ -607,16 +607,26 @@ func TestLeadDelegationHotPathsAndConfigZeroIO(t *testing.T) {
 	// Join watchers holding fixture-write events; arm fresh watches after all writes.
 	wsconfig.CloseWatchers()
 	t.Cleanup(wsconfig.CloseWatchers)
-	// Warm the same global-only resolver path used by the gate.
-	resolver := wsconfig.NewResolver(f.s.configOptions(), builtinConfigDefaults(), nil, nil)
-	if _, err := resolver.Get("", wsconfig.ItemWorkflowPreferSubagent); err != nil {
-		t.Fatal(err)
+	// Warm the keyed (session-aware) and keyless (global/builtin) posture
+	// reads the gate and the manual renderers use.
+	keyedOpts := f.s.sessionConfigOptions(f.key)
+	for _, key := range []string{f.key, ""} {
+		opts := keyedOpts
+		if key == "" {
+			opts = f.s.configOptions()
+		}
+		if _, err := f.s.workflowPreferSubagentValue(key, opts); err != nil {
+			t.Fatal(err)
+		}
 	}
 	sites := wsstate.FileIOCounters()
 	before := wsstate.FileIOCounters()["file_io_total"]
 	for range 1000 {
-		if enabled, err := workflowPreferSubagentEnabled(f.s.configOptions()); err != nil || !enabled {
-			t.Fatalf("%v %v", enabled, err)
+		if enabled, err := f.s.workflowPreferSubagentEnabled(f.key, keyedOpts); err != nil || !enabled {
+			t.Fatalf("keyed %v %v", enabled, err)
+		}
+		if enabled, err := f.s.workflowPreferSubagentEnabled("", f.s.configOptions()); err != nil || !enabled {
+			t.Fatalf("keyless %v %v", enabled, err)
 		}
 	}
 	if delta := wsstate.FileIOCounters()["file_io_total"] - before; delta != 0 {
@@ -705,6 +715,84 @@ func TestLeadDelegationCallInnerCalls(t *testing.T) {
 	}
 	if retry := call(); responseIsError(retry) {
 		t.Fatal(doResponseText(retry))
+	}
+}
+
+// TestLeadDelegationKeyedPostureSuppressesNudge proves the armed gate reads
+// workflow.prefer_subagent for the hosted connection key: a session, project,
+// or repo off for that key suppresses the nudge, another session's off does
+// not, a session on wins over a global off, and without a connection key the
+// read falls back to global/builtin only.
+func TestLeadDelegationKeyedPostureSuppressesNudge(t *testing.T) {
+	t.Parallel()
+	const item = wsconfig.ItemWorkflowPreferSubagent
+	set := func(t *testing.T, f *fsFixture, key string, scope wsconfig.Scope, value string) {
+		t.Helper()
+		opts := f.s.sessionConfigOptions(f.key)
+		opts.RepoRoot = f.root
+		adapter := sessionConfigAdapter{s: f.s.sessions}
+		resolver := wsconfig.NewResolver(opts, builtinConfigDefaults(), adapter, adapter)
+		if err := resolver.Set(item, value, wsconfig.SetOptions{ExplicitScope: scope, SessionKey: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	quiet := func(t *testing.T, f *fsFixture) {
+		t.Helper()
+		for range 3 {
+			if text := f.s.leadDelegationRefusal("fs.read", gateArgs(f.key, "src/foo.go"), nil); text != "" {
+				t.Fatalf("nudge not suppressed: %s", text)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, f *fsFixture)
+		nudge bool
+	}{
+		{"session off", func(t *testing.T, f *fsFixture) { set(t, f, f.key, wsconfig.ScopeSession, "off") }, false},
+		{"project off", func(t *testing.T, f *fsFixture) { set(t, f, "", wsconfig.ScopeProject, "off") }, false},
+		{"repo off", func(t *testing.T, f *fsFixture) { set(t, f, "", wsconfig.ScopeRepo, "off") }, false},
+		{"other session off", func(t *testing.T, f *fsFixture) {
+			other, err := f.s.sessions.mint(f.root, roleLead, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			set(t, f, other, wsconfig.ScopeSession, "off")
+		}, true},
+		{"session on over global off", func(t *testing.T, f *fsFixture) {
+			setLeadGatePreference(t, f.s, "off")
+			set(t, f, f.key, wsconfig.ScopeSession, "on")
+		}, true},
+		{"keyless fallback ignores session off", func(t *testing.T, f *fsFixture) {
+			set(t, f, f.key, wsconfig.ScopeSession, "off")
+			if !f.s.leadGateEligible() {
+				t.Fatal("fixture not eligible")
+			}
+			// The identity snapshot is cached; dropping the connection key
+			// leaves only the global/builtin fallback for the posture read.
+			f.s.hostedKey = ""
+			if key := f.s.connectionSessionKey(); key != "" {
+				t.Fatalf("connection key = %q, want none", key)
+			}
+		}, true},
+		{"keyless fallback honors global off", func(t *testing.T, f *fsFixture) {
+			if !f.s.leadGateEligible() {
+				t.Fatal("fixture not eligible")
+			}
+			f.s.hostedKey = ""
+			setLeadGatePreference(t, f.s, "off")
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f, _ := newLeadGateFixture(t)
+			tc.setup(t, f)
+			if tc.nudge {
+				assertLeadNudge(t, f)
+			} else {
+				quiet(t, f)
+			}
+		})
 	}
 }
 
