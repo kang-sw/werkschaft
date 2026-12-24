@@ -167,6 +167,7 @@ type pirpcMapper struct {
 	// (spec.MCPSession.Token); the audit adapter masks it wherever a tool or
 	// an error body echoes it. Set once before the first line is mapped.
 	sessionToken string
+	fallbackKey  string
 
 	provider         string
 	metadata         *piModelMetadata
@@ -339,6 +340,9 @@ func (m *pirpcMapper) mapLineSeq(line []byte, replies lineReplies, seq uint64) [
 }
 
 func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, evidence piAbortEvidence) []Event {
+	if m.fallbackKey != "" {
+		line = []byte(pirpcRedact(string(line), m.fallbackKey))
+	}
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
 		return nil

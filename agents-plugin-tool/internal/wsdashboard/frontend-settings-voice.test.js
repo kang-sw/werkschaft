@@ -425,21 +425,22 @@ function mountVoiceSection(opts = {}) {
   };
 }
 
-test("computeEffectiveVoiceConfig honors stored order, legacy voice_backend, and T0 shared-key migration", () => {
+test("computeEffectiveVoiceConfig honors stored order, legacy voice_backend, and default-true shared fallback", () => {
   const win = {};
   vm.runInNewContext(readAsset("dashboard-settings-voice.js"), { window: win });
   const { computeEffectiveVoiceConfig } = win.WsSettingsVoice;
 
-  // Fresh install -> native first, shared OFF
+  // Fresh install -> native first, shared fallback ON by default
   const fresh = computeEffectiveVoiceConfig([
     { key: "dashboard.voice_backend_order", value: "", layers: [] },
     { key: "dashboard.voice_backend", value: "", layers: [] },
     { key: "dashboard.voice_openrouter_shared_key", value: false, layers: [] }
   ]);
   assert.deepEqual(Array.from(fresh.order), ["native"]);
-  assert.equal(fresh.sharedEffective, false);
+  assert.equal(fresh.sharedExplicit, false);
+  assert.equal(fresh.sharedEffective, true);
 
-  // Legacy voice_backend=openrouter without explicit toggle or order -> T0 shared migration ON
+  // Legacy voice_backend=openrouter without explicit toggle or order -> shared fallback ON
   const legacy = computeEffectiveVoiceConfig([
     { key: "dashboard.voice_backend_order", value: "", layers: [] },
     { key: "dashboard.voice_backend", value: "openrouter", layers: [{ scope: "global", present: true, value: "openrouter" }] },
@@ -448,7 +449,7 @@ test("computeEffectiveVoiceConfig honors stored order, legacy voice_backend, and
   assert.deepEqual(Array.from(legacy.order), ["openrouter"]);
   assert.equal(legacy.sharedEffective, true);
 
-  // Explicit global false override on shared toggle never falls through to legacy
+  // Explicit global false override disables shared fallback
   const explicitOff = computeEffectiveVoiceConfig([
     { key: "dashboard.voice_backend_order", value: "", layers: [] },
     { key: "dashboard.voice_backend", value: "openrouter", layers: [{ scope: "global", present: true, value: "openrouter" }] },
@@ -456,6 +457,12 @@ test("computeEffectiveVoiceConfig honors stored order, legacy voice_backend, and
   ]);
   assert.equal(explicitOff.sharedExplicit, true);
   assert.equal(explicitOff.sharedEffective, false);
+
+  // Unparsable explicit global override falls back to default true
+  const invalid = computeEffectiveVoiceConfig([
+    { key: "dashboard.voice_openrouter_shared_key", value: "maybe", layers: [{ scope: "global", present: true, value: "maybe" }] }
+  ]);
+  assert.equal(invalid.sharedEffective, true);
 
   // Stored order deduplicates and wins over legacy backend
   const stored = computeEffectiveVoiceConfig([
@@ -519,8 +526,9 @@ test("Voice Providers section renders rows, dims native in browser, and surfaces
   assert.equal(segsReady[1].classList.contains("is-standby"), true);
 });
 
-test("OpenRouter (Voice) modal shows shared toggle only when top key exists, disables dedicated input when ON, and materializes flag on save", async () => {
-  // Case A: Top OpenRouter key configured -> toggle visible
+test("OpenRouter (Voice) modal keeps dedicated input editable with fallback ON, prefers dedicated key, and only persists touched visible toggle", async () => {
+  // Case A: Top OpenRouter key configured, shared fallback defaulted ON -> toggle visible & ON,
+  // dedicated key input stays ENABLED, saving untouched toggle does NOT write shared key setting.
   const m1 = mountVoiceSection({
     status: {
       openrouter: { configured: true, masked: "sk-or-top…" },
@@ -531,10 +539,13 @@ test("OpenRouter (Voice) modal shows shared toggle only when top key exists, dis
       ]
     },
     entries: [
-      { key: "dashboard.voice_backend_order", value: "native", layers: [] },
-      { key: "dashboard.voice_openrouter_shared_key", value: false, layers: [] }
+      { key: "dashboard.voice_backend_order", value: "native", layers: [] }
     ]
   });
+
+  // Row shows fallback active when no dedicated key is set
+  assert.match(m1.section.element.querySelector('[data-voice-provider="openrouter"]').textContent, /Reusing Werk key/);
+  assert.equal(m1.section.isSharedOpenRouterKey(), true);
 
   // Open modal via Configure button
   const orBtn = m1.section.element.querySelector('[data-voice-provider="openrouter"] button');
@@ -542,27 +553,52 @@ test("OpenRouter (Voice) modal shows shared toggle only when top key exists, dis
   let sw = m1.doc.body.querySelector("[data-voice-or-shared]");
   let inp = m1.doc.body.querySelector("[data-voice-or-key-input]");
   assert.ok(sw, "shared toggle must be shown when the Werk OpenRouter key is configured");
-  assert.equal(sw.getAttribute("aria-checked"), "false");
-  assert.equal(inp.disabled, false);
-
-  // Toggle ON -> dedicated key input disabled
-  sw.click();
-  sw = m1.doc.body.querySelector("[data-voice-or-shared]");
-  inp = m1.doc.body.querySelector("[data-voice-or-key-input]");
   assert.equal(sw.getAttribute("aria-checked"), "true");
-  assert.equal(inp.disabled, true);
+  assert.equal(inp.disabled, false, "dedicated key input must remain editable while fallback is ON");
 
-  // Save -> materializes dashboard.voice_openrouter_shared_key=true AND appends openrouter to order
+  // Save a dedicated key WITHOUT touching the shared toggle -> sets openrouter_voice, does NOT write shared flag,
+  // and dedicated key wins over shared fallback.
+  inp.value = "sk-or-v1-dedicated-first";
+  inp.dispatchEvent({ type: "input" });
   m1.doc.body.querySelector("[data-voice-or-save]").click();
   await new Promise(r => setImmediate(r));
-  assert.equal(m1.configWrites[0].key, "dashboard.voice_openrouter_shared_key");
-  assert.equal(m1.configWrites[0].value, true);
-  assert.equal(m1.configWrites[1].key, "dashboard.voice_backend_order");
-  assert.equal(m1.configWrites[1].value, "native openrouter");
-  assert.equal(m1.accountCalls.length, 0, "no dedicated key API call when using shared key");
-  assert.match(m1.section.element.querySelector('[data-voice-provider="openrouter"]').textContent, /Reusing Werk key/);
+  assert.equal(m1.configWrites.some(w => w.key === "dashboard.voice_openrouter_shared_key"), false,
+    "untouched default shared toggle must not be materialized");
+  assert.equal(m1.accountCalls.length, 1);
+  assert.equal(m1.accountCalls[0].body.provider, "openrouter_voice");
+  assert.equal(m1.accountCalls[0].body.op, "set");
+  assert.equal(m1.configWrites[0].key, "dashboard.voice_backend_order");
+  assert.equal(m1.configWrites[0].value, "native openrouter");
+  assert.equal(m1.section.isSharedOpenRouterKey(), false, "dedicated key must take precedence over shared fallback");
+  assert.match(m1.section.element.querySelector('[data-voice-provider="openrouter"]').textContent, /Voice key set/);
 
-  // Case B: No Werk OpenRouter key -> toggle hidden, dedicated key input enabled
+  // Reopen modal with both dedicated key and shared fallback ON -> Remove button is visible and works.
+  orBtn.click();
+  sw = m1.doc.body.querySelector("[data-voice-or-shared]");
+  assert.equal(sw.getAttribute("aria-checked"), "true");
+  const removeBtn = m1.doc.body.querySelectorAll(".vmodal-foot button").find(b => /Remove voice key/.test(b.textContent));
+  assert.ok(removeBtn, "Remove voice key button must stay visible even while shared fallback is ON");
+  removeBtn.click();
+  await new Promise(r => setImmediate(r));
+  assert.equal(m1.accountCalls[1].body.provider, "openrouter_voice");
+  assert.equal(m1.accountCalls[1].body.op, "remove");
+  assert.equal(m1.section.isSharedOpenRouterKey(), true, "removing dedicated key falls back to shared key");
+
+  // Reopen and explicitly toggle fallback OFF -> persists dashboard.voice_openrouter_shared_key=false.
+  orBtn.click();
+  sw = m1.doc.body.querySelector("[data-voice-or-shared]");
+  sw.click();
+  sw = m1.doc.body.querySelector("[data-voice-or-shared]");
+  assert.equal(sw.getAttribute("aria-checked"), "false");
+  m1.doc.body.querySelector("[data-voice-or-save]").click();
+  await new Promise(r => setImmediate(r));
+  const sharedWrite = m1.configWrites.find(w => w.key === "dashboard.voice_openrouter_shared_key");
+  assert.ok(sharedWrite, "toggled shared switch must persist");
+  assert.equal(sharedWrite.value, false);
+  assert.equal(m1.section.isSharedOpenRouterKey(), false);
+
+  // Case B: No Werk OpenRouter key -> toggle hidden, dedicated key input enabled,
+  // saving NEVER writes dashboard.voice_openrouter_shared_key=false.
   const m2 = mountVoiceSection({
     status: {
       openrouter: { configured: false, masked: "" },
@@ -573,8 +609,7 @@ test("OpenRouter (Voice) modal shows shared toggle only when top key exists, dis
       ]
     },
     entries: [
-      { key: "dashboard.voice_backend_order", value: "native", layers: [] },
-      { key: "dashboard.voice_openrouter_shared_key", value: false, layers: [] }
+      { key: "dashboard.voice_backend_order", value: "native", layers: [] }
     ]
   });
 
@@ -590,19 +625,20 @@ test("OpenRouter (Voice) modal shows shared toggle only when top key exists, dis
   assert.equal(m2.configWrites.length, 0);
   assert.ok(m2.doc.body.querySelector(".vmodal-err"));
 
-  // Valid sk-or- dedicated key -> materializes shared=false, stores openrouter_voice, appends openrouter to order
+  // Valid sk-or- dedicated key -> stores openrouter_voice, appends openrouter to order,
+  // NEVER silently persists dashboard.voice_openrouter_shared_key=false.
   const inp2b = m2.doc.body.querySelector("[data-voice-or-key-input]");
   inp2b.value = "sk-or-v1-dedicated-secret";
   inp2b.dispatchEvent({ type: "input" });
   m2.doc.body.querySelector("[data-voice-or-save]").click();
   await new Promise(r => setImmediate(r));
-  assert.equal(m2.configWrites[0].key, "dashboard.voice_openrouter_shared_key");
-  assert.equal(m2.configWrites[0].value, false);
+  assert.equal(m2.configWrites.some(w => w.key === "dashboard.voice_openrouter_shared_key"), false,
+    "saving without a visible shared toggle must never write false");
   assert.equal(m2.accountCalls[0].kind, "key");
   assert.equal(m2.accountCalls[0].body.provider, "openrouter_voice");
   assert.equal(m2.accountCalls[0].body.op, "set");
-  assert.equal(m2.configWrites[1].key, "dashboard.voice_backend_order");
-  assert.equal(m2.configWrites[1].value, "native openrouter");
+  assert.equal(m2.configWrites[0].key, "dashboard.voice_backend_order");
+  assert.equal(m2.configWrites[0].value, "native openrouter");
 });
 
 test("Powerline priority bar supports keyboard ArrowLeft/ArrowRight and drag-and-drop reordering with persistence", async () => {

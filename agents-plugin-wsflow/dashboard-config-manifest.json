@@ -366,9 +366,9 @@
     {
       "key": "dashboard.voice_openrouter_shared_key",
       "type": "boolean",
-      "default": false,
+      "default": true,
       "default_scope": "global",
-      "description": "When true, OpenRouter voice transcription may reuse the Werk OpenRouter API key (configured in Account) instead of requiring a dedicated OpenRouter (Voice) key. Default false so configuring the Werk key never silently enables paid voice transcription. Only the global value applies."
+      "description": "When true (default), OpenRouter voice transcription uses a dedicated OpenRouter (Voice) key first and automatically falls back to the Werk OpenRouter API key (configured in Account) if no dedicated key is set. Set false to disable shared-key fallback. Only the global value applies."
     },
     {
       "key": "dashboard.voice_model",

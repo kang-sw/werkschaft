@@ -70,8 +70,8 @@ func TestVoiceCapabilitiesOrderNativeAndOpenRouterSharedKeyRules(t *testing.T) {
 		return authServe(d, req)
 	}
 
-	// 1) Fresh default: effective order is ["native"], native entry is kind:"native",
-	//    and top OpenRouter LLM key alone does NOT enable OpenRouter voice STT.
+	// 1) Fresh default: effective order is ["native"], default shared fallback is ON,
+	//    so OpenRouter is available via the top OpenRouter LLM key when no dedicated key exists.
 	d.voiceConfig = func() voiceSettings { return voiceSettings{} }
 	resp := getCaps()
 	if len(resp.Order) != 1 || resp.Order[0] != "native" {
@@ -80,20 +80,20 @@ func TestVoiceCapabilitiesOrderNativeAndOpenRouterSharedKeyRules(t *testing.T) {
 	if resp.Selected != nil {
 		t.Fatalf("default selected = %+v, want nil", resp.Selected)
 	}
-	if resp.OpenRouterSharedKey {
-		t.Fatalf("default openrouter_shared_key = true, want false")
+	if !resp.OpenRouterSharedKey {
+		t.Fatalf("default openrouter_shared_key = false, want true")
 	}
 	nat, ok := findBackend(resp, "native")
 	if !ok || nat.Kind != "native" || nat.Available {
 		t.Fatalf("native backend = %+v (ok=%v)", nat, ok)
 	}
 	orCap, ok := findBackend(resp, "openrouter")
-	if !ok || orCap.Available || orCap.Reason != "api_key_missing" {
-		t.Fatalf("openrouter with top key only = %+v, want unavailable", orCap)
+	if !ok || !orCap.Available || orCap.Reason != "" {
+		t.Fatalf("openrouter with top key and default fallback = %+v, want available", orCap)
 	}
 	w := transcribeOR()
-	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"backend_unconfigured"`) || strings.Contains(w.Body.String(), voiceFixtureORKey) {
-		t.Fatalf("transcribe openrouter with top key only = %d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusOK || lastAuth != "Bearer "+voiceFixtureORKey {
+		t.Fatalf("transcribe openrouter with top key and default fallback = %d auth=%q body=%s", w.Code, lastAuth, w.Body.String())
 	}
 
 	// 2) Legacy migration: unset order + unset shared toggle + voice_backend=openrouter
@@ -181,17 +181,19 @@ func TestVoiceCapabilitiesOrderNativeAndOpenRouterSharedKeyRules(t *testing.T) {
 		t.Fatalf("dedicated key transcribe = %d auth=%q, want dedicated key", w.Code, lastAuth)
 	}
 
-	// 6) When shared toggle is ON and both keys exist, top key is used.
-	d.voiceConfig = func() voiceSettings {
-		return voiceSettings{
-			BackendOrder:        "openrouter",
-			OpenRouterSharedKey: true,
-			OpenRouterSharedSet: true,
+	// 6) Dedicated openrouter_voice key always wins over the top key when shared fallback is ON or unset.
+	for _, tc := range []struct {
+		name string
+		cfg  voiceSettings
+	}{
+		{"shared ON", voiceSettings{BackendOrder: "openrouter", OpenRouterSharedKey: true, OpenRouterSharedSet: true}},
+		{"shared unset default", voiceSettings{BackendOrder: "openrouter"}},
+	} {
+		d.voiceConfig = func() voiceSettings { return tc.cfg }
+		w = transcribeOR()
+		if w.Code != http.StatusOK || lastAuth != "Bearer "+voiceFixtureORVoiceKey {
+			t.Fatalf("%s with both keys transcribe = %d auth=%q, want dedicated key", tc.name, w.Code, lastAuth)
 		}
-	}
-	w = transcribeOR()
-	if w.Code != http.StatusOK || lastAuth != "Bearer "+voiceFixtureORKey {
-		t.Fatalf("shared ON with both keys transcribe = %d auth=%q, want top key", w.Code, lastAuth)
 	}
 
 	// 7) Native backend rejected by POST /api/voice/transcribe (client-only).

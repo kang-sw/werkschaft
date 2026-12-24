@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"mime"
@@ -839,4 +840,60 @@ func TestVoiceTranscribeBackendOverrideModelDefault(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestVoiceOpenRouterSharedKeyFileParsingAndErrorPropagation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		overrides map[string]string
+		want      bool
+	}{
+		{"absent defaults true", map[string]string{}, true},
+		{"explicit false opts out", map[string]string{VoiceOpenRouterSharedKeyKey: "false"}, false},
+		{"explicit FALSE opts out", map[string]string{VoiceOpenRouterSharedKeyKey: " FALSE "}, false},
+		{"explicit true", map[string]string{VoiceOpenRouterSharedKeyKey: "true"}, true},
+		{"invalid falls back to default true", map[string]string{VoiceOpenRouterSharedKeyKey: "maybe"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := authFixture(t)
+			opts := wsconfig.Options{ConfigHome: t.TempDir()}
+			d.config = &ConfigBackend{Options: opts}
+			path := globalFile(t, opts)
+			raw, err := json.Marshal(map[string]any{"schema_version": 1, "overrides": tc.overrides})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			wsconfig.InvalidatePath(path)
+			got := d.readVoiceSettings().effectiveOpenRouterSharedKey()
+			if got != tc.want {
+				t.Fatalf("effectiveOpenRouterSharedKey() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	// Non-ErrNotConfigured errors from the dedicated key lookup must propagate
+	// instead of silently falling back to the shared OpenRouter key.
+	d := authFixture(t)
+	credErr := io.ErrUnexpectedEOF
+	d.credentials = stubVoiceCreds{errFor: map[wscred.ProviderID]error{
+		wscred.ProviderOpenRouterVoice: credErr,
+	}}
+	if _, err := d.resolveOpenRouterVoiceCredential(t.Context(), true); err != credErr {
+		t.Fatalf("resolveOpenRouterVoiceCredential error = %v, want %v", err, credErr)
+	}
+}
+
+type stubVoiceCreds struct {
+	credentialStore
+	errFor map[wscred.ProviderID]error
+}
+
+func (s stubVoiceCreds) Credential(_ context.Context, req wscred.Request) (wscred.Credential, error) {
+	if err, ok := s.errFor[req.Provider]; ok {
+		return wscred.Credential{}, err
+	}
+	return wscred.Credential{}, wscred.ErrNotConfigured
 }
