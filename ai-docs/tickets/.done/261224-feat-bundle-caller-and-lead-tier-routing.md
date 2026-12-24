@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 008bc2ff05446052
 sage-review-design-reviewed: 008bc2ff05446052
+completed: 2026-12-24
 ---
 
 # Bundle-First Tier Routing Resolution for `@caller` and `@lead`
