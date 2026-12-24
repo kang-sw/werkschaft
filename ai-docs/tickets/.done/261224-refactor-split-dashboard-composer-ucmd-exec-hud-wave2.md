@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 4c16aa928ba4af4d
 sage-review-completeness-reviewed: 4c16aa928ba4af4d
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Dashboard Composer Ucmd & Exec HUD Fragments (`composer-ucmd`, `composer-ucmd-card`, `bg-exec-monitor`, `exec-hud`, `exec-hud-peek`)
@@ -120,3 +121,12 @@ Loader exclusivity verified on HEAD `cd4cd4c11206`: all 5 files appear exclusive
 - `cd agents-plugin-tool && go test ./internal/frontendcontract/... ./internal/wsi18n -run 'Test.*'`
 - `cd agents-plugin-tool && go test ./internal/wsagent -run TestCommonCodeHasNoHarnessNameBranch`
 - `cd agents-plugin-tool && node --test internal/wsdashboard/exec-hud-adapters.test.js internal/wsdashboard/exec-hud-filter.test.js internal/wsdashboard/exec-hud-reuse.test.js internal/wsdashboard/exec-hud-strip.test.js internal/wsdashboard/frontend-idle.test.js internal/wsdashboard/testdata/auxiliary-deferral.test.cjs internal/wsdashboard/testdata/bg-exec-times.test.cjs internal/wsdashboard/testdata/composer-bang.test.cjs internal/wsdashboard/testdata/composer-ucmd-card.test.cjs internal/wsdashboard/testdata/composer-usercmd-compact.test.cjs internal/wsdashboard/testdata/hold-confirm.test.cjs internal/wsdashboard/testdata/session-commands.test.cjs internal/wsdashboard/testdata/loaf-phase4-assets.test.cjs`
+
+### Result (d25754b1bb) - 2026-12-24
+
+Landed in `2bcc3d7fdb` (+ minor test cleanup `d25754b1bb`): 5 JS files split verbatim into 10 LF-only fragments (all <= 27,082 B, 0 CR); registries (`pages.go`, `asset_source_test.go`, `asset-source.cjs`), `cards_test.go`, `wsi18n/keys_test.go`, and Node/CJS readers migrated to `readAssetSource`; `allowlist.tsv`/`.gitattributes` untouched.
+
+- HEAD baseline SHA-256 (pre-split): ucmd `c7c81e4af70c`, ucmd-card `7f852f925408`, bg-exec-monitor `75c34ea55453`, exec-hud `5c50a041a72a` (920 lines, 48,909 B; ticket's `1feb43a33312` was stale), peek `e492bd51a556`. Concatenated 10-fragment loader-order SHA-256 identical pre/post (`a2b4b350ac46...`); `cmp` of exec-hud pair vs HEAD blob OK.
+- exec-hud seam re-selected on HEAD: `L415/L416` (before the `xhLayoutNow` comment); parts 22,448 B + 26,461 B. Other seams as ticketed (`613/614`, `574/575`, `674/675` before-parent, `463/464`).
+- Verification: `go test -count=1 -timeout 40m ./internal/wsdashboard` ok; `./internal/frontendcontract/... ./internal/wsi18n` ok; `./internal/wstestutil` TestTestwaitRatchet|TestWindowsTestStaticGuards ok; node tests 136/139 pass. Failures reproduced identically on a pristine HEAD copy (pre-existing): 3 `frontend-idle` CSS/HUD-animation cases, 6 `composer-bang` browser cases; `wsagent TestCommonCodeHasNoHarnessNameBranch` (`plan_usage_burn.go` "agy") also pre-existing, being fixed separately.
+- Review: lite (`code-review-lite` + `code-review-performance:medium`) over `8547f3e9eb..2bcc3d7fdb`; both clean, one minor (unused const) fixed in `d25754b1bb`.
