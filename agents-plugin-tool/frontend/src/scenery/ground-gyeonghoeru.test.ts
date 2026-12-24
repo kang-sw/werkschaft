@@ -1,0 +1,199 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildGyeonghoeruMesh, createGyeonghoeruGround, gyeonghoeruCamera, stageToScene,
+  GYEONGHOERU_GROUND_ID, GYEONGHOERU_PRECIP_COUNT, GYEONGHOERU_VIEWS,
+} from './ground-gyeonghoeru.ts';
+import { SITE } from './ground-gyeonghoeru-pavilion.ts';
+import { createDefaultGroundRegistry } from './ground-registry.ts';
+import { createSkyBase } from './sky-base.ts';
+import { buildCamera } from './math-utils.ts';
+import { fakeGL } from './testing/sky-fixture.ts';
+import type { GroundFrameInput, SkyBaseGroundView, SkyEnvironmentFrame } from './types.ts';
+import type { GLCall } from './testing/sky-fixture.ts';
+
+function frameInput(overrides: Partial<GroundFrameInput> = {}): GroundFrameInput {
+  return { dt: 1 / 30, elapsed: 5, width: 826, height: 480, pointerX: 0.5, pointerY: 0.5,
+    pointerActive: false, dragging: false, reducedMotion: false, ...overrides };
+}
+
+/** Real environment from a sky core on its own fake context, so its GL objects never mix with the ground's. */
+function skyView(precip = false) {
+  const sky = createSkyBase(fakeGL().gl, { profile: 'rail-compact' });
+  const base = sky.getEnvironmentFrame();
+  const env: SkyEnvironmentFrame = precip ? { ...base, precipEnabled: true, precipType: 1, precipIntensity: 0.8 } : base;
+  const bound: WebGLProgram[] = [];
+  const view: SkyBaseGroundView = {
+    getEnvironmentState: () => ({ ...env }),
+    getEnvironmentFrame: () => env,
+    bindSamplers: (_gl, program) => { bound.push(program); },
+  };
+  return { view, bound, dispose: () => sky.dispose() };
+}
+
+const camera = (yaw = 0, pitch = 0) => buildCamera({ eye: [0, 0, 0], yaw, pitch, width: 826, height: 480 });
+const uniformValues = (calls: GLCall[], name: string) =>
+  calls.filter(c => c.name === 'uniform1f' && (c.args[0] as { name?: string } | null)?.name === name).map(c => c.args[1]);
+const project = (m: Float32Array, p: [number, number, number]) => {
+  const x = m[0]! * p[0] + m[4]! * p[1] + m[8]! * p[2] + m[12]!;
+  const y = m[1]! * p[0] + m[5]! * p[1] + m[9]! * p[2] + m[13]!;
+  const w = m[3]! * p[0] + m[7]! * p[1] + m[11]! * p[2] + m[15]!;
+  return [x / w, y / w, w] as const;
+};
+
+test('gyeonghoeru is registered in the default ground registry', () => {
+  const registry = createDefaultGroundRegistry();
+  assert.equal(registry.has(GYEONGHOERU_GROUND_ID), true);
+  const { gl } = fakeGL();
+  const ground = registry.create(GYEONGHOERU_GROUND_ID, gl);
+  try {
+    assert.equal(ground.id, 'gyeonghoeru');
+    assert.equal(ground.label, '경회루');
+  } finally { ground.dispose(); }
+});
+
+test('the scene mesh stays inside the triangle budget and splits solids from foliage', () => {
+  const mesh = buildGyeonghoeruMesh();
+  assert.ok(mesh.triangles < 240_000, `triangles ${mesh.triangles}`);
+  assert.equal(mesh.solidCount + mesh.leafCount, mesh.idx.length);
+  assert.ok(mesh.solidCount > 0 && mesh.leafCount > 0);
+  assert.equal(mesh.verts.length % 14, 0);
+  const vertices = mesh.verts.length / 14;
+  assert.ok(mesh.idx.every(i => i < vertices));
+  assert.deepEqual(buildGyeonghoeruMesh().idx.slice(0, 64), mesh.idx.slice(0, 64), 'deterministic for a seed');
+});
+
+test('every draft view sees the pavilion inside its frame in wide and tall panels', () => {
+  for (const [key, view] of Object.entries(GYEONGHOERU_VIEWS)) {
+    for (const [w, h] of [[826, 480], [351, 558]] as const) {
+      const cam = gyeonghoeruCamera(view, w, h);
+      const [x, y, depth] = project(cam.viewProj, [0, SITE.eave, 0]);
+      assert.ok(depth > 0, `view ${key} ${w}x${h} looks away from the pavilion`);
+      assert.ok(Math.abs(x) < 1 && Math.abs(y) < 1, `view ${key} ${w}x${h} pavilion at ${x},${y}`);
+    }
+  }
+});
+
+test('pointer steering turns the view and moves the eye for parallax', () => {
+  const view = GYEONGHOERU_VIEWS['1']!;
+  const rest = gyeonghoeruCamera(view, 826, 480);
+  const steered = gyeonghoeruCamera(view, 826, 480, 3 * Math.PI / 180, 1.8 * Math.PI / 180);
+  assert.notDeepEqual(steered.eye, rest.eye);
+  assert.ok(Math.hypot(steered.eye[0] - rest.eye[0], steered.eye[2] - rest.eye[2]) > 0.5, 'the eye moves sideways');
+  assert.ok(steered.fwd[1] > rest.fwd[1], 'pitch looks up');
+  // a near point slides further across the screen than the far hills
+  const near: [number, number, number] = [rest.eye[0] + rest.fwd[0] * 8, rest.eye[1], rest.eye[2] + rest.fwd[2] * 8];
+  const farP: [number, number, number] = [rest.eye[0] + rest.fwd[0] * 900, rest.eye[1], rest.eye[2] + rest.fwd[2] * 900];
+  const dn = project(steered.viewProj, near)[0] - project(rest.viewProj, near)[0];
+  const df = project(steered.viewProj, farP)[0] - project(rest.viewProj, farP)[0];
+  assert.ok(Math.abs(dn - df) > 0.02, `parallax ${dn} vs ${df}`);
+});
+
+test('tall panels keep most of the wide horizontal field', () => {
+  const view = GYEONGHOERU_VIEWS['1']!;
+  const wide = gyeonghoeruCamera(view, 826, 480), tall = gyeonghoeruCamera(view, 351, 558);
+  assert.ok(tall.tanX >= 0.52 * wide.tanX - 1e-9);
+  assert.ok(tall.tanY > wide.tanY);
+});
+
+test('stageToScene inverts the shader toWorld turn', () => {
+  const d = [0.3, 0.5, -0.8];
+  const s = stageToScene(d, 82);
+  const c = Math.cos(82 * Math.PI / 180), sn = Math.sin(82 * Math.PI / 180);
+  const back = [s[0] * c + s[2] * sn, s[1], s[2] * c - s[0] * sn];
+  back.forEach((v, i) => assert.ok(Math.abs(v - d[i]!) < 1e-9));
+});
+
+test('renderFrame draws the mirrored reflection first, then the screen, each pass binding the baked sky', () => {
+  const { gl, calls } = fakeGL();
+  const sky = skyView();
+  const ground = createGyeonghoeruGround(gl);
+  try {
+    const stats = ground.renderFrame!(camera(), sky.view, frameInput());
+    assert.equal(stats.drawCalls, 7);
+    const draws = calls.filter(c => /^draw/.test(c.name));
+    assert.equal(draws.length, 7);
+    assert.ok(draws.slice(0, 3).every(d => d.framebuffer !== null), 'reflection draws go to the offscreen target');
+    assert.ok(draws.slice(3).every(d => d.framebuffer === null), 'screen draws go to the canvas');
+    assert.equal(sky.bound.length, 7, 'every pass samples the gallery sky');
+    const mirror = uniformValues(calls, 'uMirror');
+    assert.deepEqual(mirror, [1, 1, 1, 0, 0, 0, 0]);
+    const viewport = calls.filter(c => c.name === 'viewport').at(-1)!;
+    assert.deepEqual(viewport.args, [0, 0, 826, 480]);
+  } finally { ground.dispose(); sky.dispose(); }
+});
+
+test('the reflection target follows the quality tier', () => {
+  const { gl, calls } = fakeGL();
+  const sky = skyView();
+  const ground = createGyeonghoeruGround(gl);
+  try {
+    ground.setQuality('lite');
+    ground.renderFrame!(camera(), sky.view, frameInput());
+    const storage = calls.filter(c => c.name === 'renderbufferStorage').at(-1)!;
+    assert.deepEqual(storage.args.slice(2), [Math.round(826 * 0.33), Math.round(480 * 0.33)]);
+    ground.setQuality('high');
+    ground.renderFrame!(camera(), sky.view, frameInput());
+    const next = calls.filter(c => c.name === 'renderbufferStorage').at(-1)!;
+    assert.deepEqual(next.args.slice(2), [Math.round(826 * 0.75), Math.round(480 * 0.75)]);
+  } finally { ground.dispose(); sky.dispose(); }
+});
+
+test('precipitation adds one instanced draw only while it is active', () => {
+  const { gl, calls } = fakeGL();
+  const sky = skyView(true);
+  const ground = createGyeonghoeruGround(gl);
+  try {
+    assert.equal(ground.renderFrame!(camera(), sky.view, frameInput()).drawCalls, 8);
+    const instanced = calls.filter(c => c.name === 'drawArraysInstanced');
+    assert.equal(instanced.length, 1);
+    assert.equal(instanced[0]!.args[3], GYEONGHOERU_PRECIP_COUNT);
+  } finally { ground.dispose(); sky.dispose(); }
+});
+
+test('reduced motion holds time at zero and ignores pointer steering', () => {
+  const { gl, calls } = fakeGL();
+  const sky = skyView();
+  const ground = createGyeonghoeruGround(gl);
+  try {
+    ground.renderFrame!(camera(0.05, 0.03), sky.view, frameInput({ elapsed: 7.5, reducedMotion: true }));
+    const frozen = uniformValues(calls, 'uTime');
+    assert.ok(frozen.length > 0 && frozen.every(v => v === 0));
+    const eyes = calls.filter(c => c.name === 'uniform3f' && (c.args[0] as { name?: string } | null)?.name === 'uEye');
+    const rest = gyeonghoeruCamera(GYEONGHOERU_VIEWS['1']!, 826, 480).eye;
+    assert.deepEqual(eyes.at(-1)!.args.slice(1), rest);
+    calls.length = 0;
+    ground.renderFrame!(camera(), sky.view, frameInput({ elapsed: 7.5 }));
+    assert.ok(uniformValues(calls, 'uTime').every(v => v === 7.5));
+  } finally { ground.dispose(); sky.dispose(); }
+});
+
+test('context loss drops handles without GL calls and restore rebuilds', () => {
+  const { gl, calls } = fakeGL();
+  const sky = skyView();
+  const ground = createGyeonghoeruGround(gl);
+  try {
+    ground.onContextLost!();
+    calls.length = 0;
+    assert.equal(ground.renderFrame!(camera(), sky.view, frameInput()).drawCalls, 0);
+    assert.equal(calls.filter(c => /^draw|^delete/.test(c.name)).length, 0);
+    ground.onContextRestored!(gl);
+    assert.equal(ground.renderFrame!(camera(), sky.view, frameInput()).drawCalls, 7);
+  } finally { ground.dispose(); sky.dispose(); }
+});
+
+test('dispose deletes every GL object once and later frames draw nothing', () => {
+  const { gl, calls } = fakeGL();
+  const sky = skyView();
+  const ground = createGyeonghoeruGround(gl);
+  ground.renderFrame!(camera(), sky.view, frameInput());
+  const created = (kind: string) => calls.filter(c => c.name === 'create' + kind).length;
+  const deleted = (kind: string) => calls.filter(c => c.name === 'delete' + kind).length;
+  ground.dispose();
+  ground.dispose();
+  for (const kind of ['Program', 'Buffer', 'VertexArray', 'Texture', 'Renderbuffer', 'Framebuffer']) {
+    assert.equal(deleted(kind), created(kind), kind);
+  }
+  assert.equal(ground.renderFrame!(camera(), sky.view, frameInput()).drawCalls, 0);
+  sky.dispose();
+});
