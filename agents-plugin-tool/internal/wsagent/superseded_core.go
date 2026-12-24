@@ -246,7 +246,10 @@ func (c *conv) supersededStopBlocker() string {
 	if c.execNotBound(rec) != nil || c.r.execUnbound() {
 		return "exec_unbound"
 	}
-	if !(rec.SessionID != "" || rec.Backend == BackendPi && rec.SessionFile != "") {
+	// Record.SessionFile is set only for a harness that resumes from session
+	// files of its own (pi), so a non-empty one is that backend's resume
+	// handle: the same check the start path uses (resumedInstructions).
+	if rec.SessionID == "" && rec.SessionFile == "" {
 		return "no_session_id"
 	}
 	if rec.NativeDiscardedAt != "" {
