@@ -107,6 +107,48 @@ func (db *sessionDB) claimSession(key string, payload []byte, policyParent, side
 	return true, nil
 }
 
+// deleteLeadKey removes a freshly minted unused session key from sessions.db
+// and invalidates its identity cache. Deleting an absent key is a safe no-op;
+// deleting a key referenced as parent or policy_parent by another row fails.
+func (db *sessionDB) deleteLeadKey(key string) error {
+	if db == nil || db.db == nil {
+		return errSessionDBClosed
+	}
+	if !sessionKeyFilenamePattern.MatchString(key) {
+		return fmt.Errorf("malformed session key")
+	}
+	ctx := context.Background()
+	db.mu.Lock()
+	defer db.mu.Unlock()
+
+	tx, err := db.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var hasChild int
+	err = tx.QueryRowContext(
+		ctx,
+		`SELECT 1 FROM sessions WHERE parent = ? OR policy_parent = ? LIMIT 1`,
+		key, key,
+	).Scan(&hasChild)
+	if err == nil {
+		return fmt.Errorf("cannot delete session key %q: key has child sessions", key)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE key = ?`, key); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.invalidateLocked(key)
+	return nil
+}
+
 func legacyKeyExists(d sessionDirs, key string) (bool, error) {
 	if d.sessions != "" {
 		if _, err := wsstate.Lstat(d.keyDir(key)); err == nil {

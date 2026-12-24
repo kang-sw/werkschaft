@@ -488,3 +488,85 @@ func TestWorkflowModeFallbackOnlyFlipUpdatesSnapshot(t *testing.T) {
 			!snap.WorkflowModeStale && !snap.WorkflowModeFallback
 	})
 }
+
+func TestWorkflowModeActiveAndOverrideProjection(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	keys := &workflowModeKeys{fakeKeys: &fakeKeys{}, values: map[string]string{}}
+	runner := &Runner{opts: Options{Config: cfg, Keys: keys, Log: io.Discard}}
+
+	gitRoot := t.TempDir()
+	initGitRepo(t, gitRoot)
+
+	// 1. wsflow default + vanilla session override (never-started and launched).
+	setWorkflowMode(t, cfg, wsconfig.ScopeGlobal, "wsflow")
+	keys.setSession("van-key", "vanilla")
+	neverVanilla := Record{ReplyID: "nv", Lead: true, Backend: BackendClaude, Root: gitRoot, WSKey: "van-key"}
+	proj := runner.resolveWorkflowModeProjection(neverVanilla)
+	if proj.active != "vanilla" || !proj.override || proj.effective != "vanilla" {
+		t.Fatalf("wsflow default + never-started vanilla session = %+v, want active=vanilla override=true", proj)
+	}
+	launchedVanilla := neverVanilla
+	launchedVanilla.HolderID, launchedVanilla.SessionID = "h1", "s1"
+	stampWorkflowMode(&launchedVanilla, wsflowmode.ModeVanilla, "h1", "s1", "")
+	proj = runner.resolveWorkflowModeProjection(launchedVanilla)
+	if proj.active != "vanilla" || !proj.override || proj.stale {
+		t.Fatalf("wsflow default + launched vanilla session = %+v, want active=vanilla override=true stale=false", proj)
+	}
+
+	// 2. Matching modes never set override.
+	noOverride := Record{ReplyID: "ws", Lead: true, Backend: BackendClaude, Root: gitRoot, WSKey: "plain-key"}
+	if proj := runner.resolveWorkflowModeProjection(noOverride); proj.active != "wsflow" || proj.override || proj.stale {
+		t.Fatalf("matching wsflow = %+v, want active=wsflow override=false", proj)
+	}
+	keys.setSession("ws-key", "wsflow")
+	sameSession := Record{ReplyID: "ws2", Lead: true, Backend: BackendClaude, Root: gitRoot, WSKey: "ws-key"}
+	if proj := runner.resolveWorkflowModeProjection(sameSession); proj.active != "wsflow" || proj.override {
+		t.Fatalf("session wsflow matching global wsflow = %+v, want active=wsflow override=false", proj)
+	}
+
+	// 3. vanilla default + wsflow session override.
+	setWorkflowMode(t, cfg, wsconfig.ScopeGlobal, "vanilla")
+	proj = runner.resolveWorkflowModeProjection(sameSession)
+	if proj.active != "wsflow" || !proj.override || proj.effective != "wsflow" {
+		t.Fatalf("vanilla default + wsflow session = %+v, want active=wsflow override=true", proj)
+	}
+
+	// 4. Launched wsflow session with unapplied workspace edit to vanilla (decision 6995).
+	launchedWSFlow := Record{ReplyID: "lws", Lead: true, Backend: BackendClaude, Root: gitRoot, WSKey: "no-ov", HolderID: "h2", SessionID: "s2"}
+	stampWorkflowMode(&launchedWSFlow, wsflowmode.ModeWSFlow, "h2", "s2", "")
+	proj = runner.resolveWorkflowModeProjection(launchedWSFlow)
+	if proj.active != "wsflow" || !proj.override || !proj.stale || proj.effective != "vanilla" {
+		t.Fatalf("launched wsflow with workspace flipped to vanilla = %+v, want active=wsflow override=true stale=true", proj)
+	}
+
+	// 5. Launched wsflow session whose session override flipped to vanilla while workspace default is wsflow.
+	setWorkflowMode(t, cfg, wsconfig.ScopeGlobal, "wsflow")
+	keys.setSession("flipped-key", "vanilla")
+	launchedFlipped := Record{ReplyID: "lf", Lead: true, Backend: BackendClaude, Root: gitRoot, WSKey: "flipped-key", HolderID: "h3", SessionID: "s3"}
+	stampWorkflowMode(&launchedFlipped, wsflowmode.ModeWSFlow, "h3", "s3", "")
+	proj = runner.resolveWorkflowModeProjection(launchedFlipped)
+	if proj.active != "wsflow" || proj.override || !proj.stale || proj.effective != "vanilla" {
+		t.Fatalf("launched wsflow with session flipped to vanilla = %+v, want active=wsflow override=false stale=true", proj)
+	}
+
+	// 6. Plain-folder fallback: never reports override (even with explicit session wsflow or vanilla).
+	plainCfg := testConfig(t)
+	setWorkflowMode(t, plainCfg, wsconfig.ScopeGlobal, "wsflow")
+	plainKeys := &workflowModeKeys{fakeKeys: &fakeKeys{}, values: map[string]string{"p-van": "vanilla", "p-ws": "wsflow"}}
+	plainRunner := &Runner{opts: Options{Config: plainCfg, Keys: plainKeys, Log: io.Discard}}
+	plainRoot := t.TempDir()
+	for _, key := range []string{"", "p-van", "p-ws"} {
+		rec := Record{ReplyID: "plain-" + key, Lead: true, Backend: BackendClaude, Root: plainRoot, WSKey: key}
+		proj := plainRunner.resolveWorkflowModeProjection(rec)
+		if proj.active != "vanilla" || proj.effective != "vanilla" || proj.override {
+			t.Fatalf("plain folder key=%q = %+v, want active=vanilla effective=vanilla override=false", key, proj)
+		}
+	}
+
+	// 7. Agreed fallback projection sets active without reading config.
+	agreed := workflowModeProjectionOfAgreed(launchedWSFlow)
+	if agreed.active != "wsflow" || agreed.applied != "wsflow" || agreed.effective != "wsflow" || agreed.override {
+		t.Fatalf("workflowModeProjectionOfAgreed = %+v, want active=wsflow override=false", agreed)
+	}
+}

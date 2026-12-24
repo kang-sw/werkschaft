@@ -499,6 +499,7 @@ func (s *Support) harnesses() []SupportHarness {
 		h.DashboardControl = h.Lead
 		h.WhiteboardSidecar = h.Lead
 		h.UserMessagePreRouter = h.Lead
+		h.WorkflowMode = h.Lead
 		h.ComputerUseAccess = h.Lead
 		h.HarnessSwitch = h.Lead && s.opts.Runner.harnessSwitchSupported(h.Harness)
 		h.ApprovalCapabilities = reg.ApprovalCapabilities

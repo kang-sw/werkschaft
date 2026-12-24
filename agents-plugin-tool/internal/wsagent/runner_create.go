@@ -17,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -227,6 +228,15 @@ func (r *Runner) prepareLeadOptions(backend string, opts LeadOptions) (string, L
 	}
 	if opts.UserMessagePreRouter && (opts.CompanionRole != "" || opts.HireRequestID != "") {
 		return "", opts, badRequest("user_message_pre_router requires an interactive top-level lead")
+	}
+	opts.WorkflowMode = strings.ToLower(strings.TrimSpace(opts.WorkflowMode))
+	if opts.WorkflowMode != "" {
+		if opts.CompanionRole != "" || opts.HireRequestID != "" {
+			return "", opts, badRequest("workflow_mode requires an interactive top-level lead")
+		}
+		if !wsflowmode.IsValid(wsflowmode.ModeID(opts.WorkflowMode)) {
+			return "", opts, badRequest("invalid workflow_mode %q", opts.WorkflowMode)
+		}
 	}
 	if opts.CompanionRole == companionRoleRigStudio {
 		mode, err := r.RigStudioPermissionMode(strings.TrimSpace(backend))

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -345,5 +346,39 @@ func TestSquadHotOperationCounts(t *testing.T) {
 	measure("unchanged notification", func() { c.steerSquadLive() })
 	if c.compactionAmbient.pendingSquad.digest != "" || c.compactionAmbient.squad.digest == "" {
 		t.Fatal("unbounded or uncommitted delivery")
+	}
+}
+
+func TestSquadSuppressedForVanilla(t *testing.T) {
+	// Never-started vanilla lead: suppressed.
+	c, _, _ := squadTestConv()
+	c.workflowMode = workflowModeProjection{applied: "wsflow", effective: "vanilla", active: "vanilla"}
+	if got := c.squadBlock(); got != "" {
+		t.Fatalf("never-started vanilla received squad block: %s", got)
+	}
+
+	// Launched vanilla lead (even if unapplied config flipped to wsflow): suppressed.
+	c, _, _ = squadTestConv()
+	c.rec.HolderID, c.rec.SessionID = "h1", "s1"
+	stampWorkflowMode(&c.rec, wsflowmode.ModeVanilla, "h1", "s1", "")
+	c.workflowMode = workflowModeProjection{applied: "vanilla", effective: "wsflow", active: "vanilla", stale: true}
+	if got := c.squadBlock(); got != "" {
+		t.Fatalf("launched vanilla received squad block: %s", got)
+	}
+
+	// Never-started wsflow lead: delivered.
+	c, _, _ = squadTestConv()
+	c.workflowMode = workflowModeProjection{applied: "wsflow", effective: "wsflow", active: "wsflow"}
+	if got := c.squadBlock(); !strings.Contains(got, "<ws:squad ") {
+		t.Fatalf("never-started wsflow missing squad block: %q", got)
+	}
+
+	// Launched wsflow lead whose unapplied config edited to vanilla: preserved (decision 6995).
+	c, _, _ = squadTestConv()
+	c.rec.HolderID, c.rec.SessionID = "h2", "s2"
+	stampWorkflowMode(&c.rec, wsflowmode.ModeWSFlow, "h2", "s2", "")
+	c.workflowMode = workflowModeProjection{applied: "wsflow", effective: "vanilla", active: "wsflow", stale: true}
+	if got := c.squadBlock(); !strings.Contains(got, "<ws:squad ") {
+		t.Fatalf("launched wsflow with unapplied vanilla edit missing squad block: %q", got)
 	}
 }

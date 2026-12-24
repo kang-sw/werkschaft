@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"time"
@@ -194,6 +195,31 @@ func (s *sessionStore) claimSession(d sessionDirs, key string, payload []byte, p
 	s.invalidateBoardSidecar(key)
 	s.clearLastTouched(key)
 	return true, nil
+}
+
+func (s *sessionStore) deleteLeadKey(d sessionDirs, key string) error {
+	unlock := s.lockSessionKey(d, key)
+	defer unlock()
+
+	if err := s.withSessionDB(d, func(db *sessionDB) error {
+		return db.deleteLeadKey(key)
+	}); err != nil {
+		return err
+	}
+	s.invalidateBoardSidecar(key)
+	s.clearLastTouched(key)
+	var removeErr error
+	if d.sessions != "" {
+		if err := os.RemoveAll(d.keyDir(key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			removeErr = errors.Join(removeErr, err)
+		}
+	}
+	if d.legacy != "" {
+		if err := os.Remove(d.legacyPath(key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			removeErr = errors.Join(removeErr, err)
+		}
+	}
+	return removeErr
 }
 
 // listKeys returns every valid session key in sessions.db, unioned with any
