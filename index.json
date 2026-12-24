@@ -456,9 +456,6 @@
     "261224-feat-per-session-workflow-mode-selector": {
       "registered_at": "2026-12-24T02:29:47Z"
     },
-    "261224-refactor-split-companion-rig-studio-js-wave2": {
-      "registered_at": "2026-12-24T01:43:35Z"
-    },
     "261224-refactor-split-companion-stage-relay-js-wave2": {
       "registered_at": "2026-12-24T02:19:56Z"
     },
@@ -535,7 +532,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-24T03:11:29Z",
         "impl": {
           "branch": "impl/develop/affix-paper-props"
