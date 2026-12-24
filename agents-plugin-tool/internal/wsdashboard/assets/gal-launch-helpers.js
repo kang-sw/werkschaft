@@ -420,10 +420,77 @@
     };
   }
 
+  // Scenery ground picker. The first ground is the default; ids match the
+  // gallery ground registry (frontend/src/scenery/ground-registry.ts).
+  var SCENERY_GROUNDS = ["meadow", "pasture"], GROUND_KEY = "ws.gallery.sceneryGround.v1";
+  // Temporary JS-local labels until these keys move to the wsi18n tables;
+  // a real translation from t() always wins over this dictionary.
+  var SCENERY_TEXT = {
+    ko: {"js.pins.launch.scenery.pick": "풍경 고르기", "js.pins.launch.scenery.ground.meadow": "알프스 호수", "js.pins.launch.scenery.ground.pasture": "초원"},
+    en: {"js.pins.launch.scenery.pick": "Choose scenery", "js.pins.launch.scenery.ground.meadow": "Alpine lake", "js.pins.launch.scenery.ground.pasture": "Pasture"}
+  };
+  function sceneryText(doc, t, key) {
+    var v = t ? t(key) : "";
+    if (v && v !== key) return v;
+    var r = doc && doc.documentElement, lang = String((r && r.getAttribute && (r.getAttribute("data-lang") || r.getAttribute("lang"))) || "").toLowerCase().slice(0, 2);
+    return (SCENERY_TEXT[lang] || SCENERY_TEXT.en)[key] || key;
+  }
+  // Reads (value == null) or stores the chosen ground id; unknown ids read as the default.
+  function groundPreference(value) {
+    try {
+      var store = typeof localStorage !== "undefined" && localStorage;
+      if (value != null) { if (store) store.setItem(GROUND_KEY, String(value)); return value; }
+      var v = store && store.getItem(GROUND_KEY);
+      return SCENERY_GROUNDS.indexOf(v) >= 0 ? v : SCENERY_GROUNDS[0];
+    } catch (_) { return value != null ? value : SCENERY_GROUNDS[0]; }
+  }
+  // Button-only menu: the shell portal mirror forwards button clicks, never native selects.
+  function groundPicker(doc, t, idp, onPick) {
+    var C = "gl-scenery-", id = (idp || "gal") + "-scenery-menu", value = null, open = false;
+    var label = sceneryText(doc, t, "js.pins.launch.scenery.pick"), el = mk(doc, "div", C + "ground");
+    var trig = mkBtn(doc, C + "pill " + C + "pick", label, {"aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": id});
+    var menu = mk(doc, "div", C + "menu", null, {id: id, role: "menu", "aria-label": label});
+    menu.hidden = true;
+    var items = SCENERY_GROUNDS.map(function (g) {
+      var b = mkBtn(doc, C + "item", sceneryText(doc, t, "js.pins.launch.scenery.ground." + g), {role: "menuitemradio", "data-ground": g, "aria-checked": "false"});
+      b.addEventListener("click", function () { onPick(g); });
+      menu.appendChild(b); return b;
+    });
+    el.appendChild(trig); el.appendChild(menu);
+    function outside(e) { if (!el.contains(e.target)) setOpen(false); }
+    function setOpen(v) {
+      v = !!v; if (v === open) return; open = v;
+      trig.setAttribute("aria-expanded", String(v)); menu.hidden = !v;
+      doc[v ? "addEventListener" : "removeEventListener"]("pointerdown", outside, true);
+    }
+    // Idempotent: attribute writes would wake the launcher's MutationObserver.
+    function setValue(g) {
+      if (g === value || SCENERY_GROUNDS.indexOf(g) < 0) return;
+      value = g;
+      items.forEach(function (b) { b.setAttribute("aria-checked", String(b.getAttribute("data-ground") === g)); });
+    }
+    trig.addEventListener("click", function () {
+      setOpen(!open);
+      if (open) (items.find(function (b) { return b.getAttribute("aria-checked") === "true"; }) || items[0]).focus();
+    });
+    el.addEventListener("keydown", function (e) {
+      if (!open) return;
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); trig.focus(); }
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        var i = items.indexOf(doc.activeElement), n = items.length;
+        e.preventDefault(); items[i < 0 ? 0 : (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n].focus();
+      }
+    });
+    setValue(SCENERY_GROUNDS[0]);
+    return {el: el, setOpen: setOpen, isOpen: function () { return open; }, setValue: setValue,
+      value: function () { return value; }, dispose: function () { setOpen(false); }};
+  }
+
   var helpers = {
     mk: mk, mkBtn: mkBtn, mkInput: mkInput,
     isAbsPath: isAbsPath, parseGlobalUrl: parseGlobalUrl, errText: errText,
-    attachLauncher: attachLauncher
+    attachLauncher: attachLauncher,
+    SCENERY_GROUNDS: SCENERY_GROUNDS, sceneryText: sceneryText, groundPreference: groundPreference, groundPicker: groundPicker
   };
   if (typeof module !== "undefined" && module.exports) module.exports = helpers;
   if (typeof window !== "undefined") window.__WsGalLaunchHelpers = helpers;

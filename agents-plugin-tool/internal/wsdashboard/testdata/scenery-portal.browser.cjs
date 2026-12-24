@@ -330,6 +330,25 @@ async function shellRun(browser, render) {
     await page.locator('#wstoasts').evaluate(el => el.replaceChildren()); await showLauncher(page);
     await rendererMode(tab, render, 'portal controls');
     console.log('ok - portal geometry, glass, reseed, toggle, active-session cards, Web/Files inline controls ('+render+')');
+
+    // The ground picker round-trips through the frame: the portal forwards its
+    // buttons, the frame persists the id, and the shell remounts on a fresh canvas.
+    const before = await diag(tab), oldCanvas = await portal.locator('canvas').elementHandle();
+    await portal.locator('.gl-scenery-pick').click();
+    await portal.locator('.gl-scenery-menu:not([hidden]) [data-ground="pasture"]').click();
+    await tab.waitForFunction(n => WsSceneryManager.getDiagnostics().mountCount === n+1, before.mountCount); await live(tab);
+    assert.equal(await page.evaluate(() => localStorage.getItem('ws.gallery.sceneryGround.v1')),'pasture');
+    assert.equal(await page.locator('#bgal .gl-scenery-item[aria-checked="true"]').getAttribute('data-ground'),'pasture');
+    assert.equal(await portal.locator('.gl-scenery-menu').isHidden(),true,'choosing closes the mirrored menu');
+    assert.equal(await portal.locator('canvas').evaluate((el,old) => el===old,oldCanvas),false,'a ground change remounts on a fresh canvas');
+    const sc = await tab.evaluate(() => window.__sc);
+    if (render === 'main') assert.equal(sc.contexts,2); else {assert.equal(sc.transfers,2); assert.equal(sc.contexts,0);}
+    await portal.locator('.gl-scenery-pick').click();
+    await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-pick').getAttribute('aria-expanded')==='true');
+    await portal.locator('.gl-scenery-menu:not([hidden]) [data-ground="pasture"]').click();
+    await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-menu').hidden);
+    assert.equal((await diag(tab)).mountCount,before.mountCount+1,'re-choosing the mounted ground keeps the renderer');
+    console.log('ok - portal ground picker persists pasture and remounts once ('+render+')');
     assert.deepEqual(errors,[]);
   } finally {await context.close();}
 }
@@ -355,6 +374,23 @@ async function standaloneRun(browser, render) {
     }
     assert.equal(await local.locator('#bgal .gal-plus canvas').evaluate((el,old)=>el===old,localCanvas),true);
     await rendererMode(local, render, 'standalone OFF/ON');
+    const pick=local.locator('#bgal .gl-scenery-pick'), menu=local.locator('#bgal .gl-scenery-menu');
+    await pick.focus(); await local.keyboard.press('Enter');
+    await menu.waitFor(); assert.equal(await pick.getAttribute('aria-expanded'),'true');
+    assert.equal(await local.evaluate(() => document.activeElement.dataset.ground),'meadow','opening focuses the checked ground');
+    await local.keyboard.press('Escape'); await menu.waitFor({state:'hidden'});
+    assert.equal(await local.evaluate(() => document.activeElement.classList.contains('gl-scenery-pick')),true,'Escape returns focus');
+    await pick.click(); await local.locator('#bgal .gl-dock').dispatchEvent('pointerdown');
+    await menu.waitFor({state:'hidden'});
+    await pick.click(); await local.locator('#bgal [data-ground="pasture"]').click(); await menu.waitFor({state:'hidden'});
+    await local.waitForFunction(old => {
+      const c=document.querySelector('#bgal .gal-plus canvas');
+      return c && c!==old && (+c.__wsSceneryStats?.frames || 0) >= 3;
+    }, localCanvas);
+    await local.reload(); await showLauncher(local);
+    assert.equal(await local.locator('#bgal .gl-scenery-item[aria-checked="true"]').getAttribute('data-ground'),'pasture','the choice survives a reload');
+    await local.waitForFunction(() => (+document.querySelector('#bgal .gal-plus canvas')?.__wsSceneryStats?.frames || 0) >= 3);
+    console.log('ok - standalone ground picker: keyboard, outside close, remount and reload persistence ('+render+')');
     console.log('ok - standalone local renderer retains one context across OFF/ON and is frame-free OFF ('+render+')');
   } finally {await localContext.close();}
 }

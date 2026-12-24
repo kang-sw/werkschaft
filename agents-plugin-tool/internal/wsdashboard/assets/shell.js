@@ -192,12 +192,14 @@
           if (p.theme !== "dark" && p.theme !== "light") return null;
           for (var key of ["dockHtml","barHtml","dropHtml","webValue","filesValue"]) if (typeof p[key] !== "string" || p[key].length > 131072) return null;
           for (var flag of ["dragging","dropOver","chipAbove","launch","activate"]) if (typeof p[flag] !== "boolean") return null;
+          if ("groundId" in p && (typeof p.groundId !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(p.groundId))) return null;
         } else if (m.op === "pointer") {
           if (![p.nx,p.ny].every(function (v) {return v === null || typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1;})) return null;
         } else if (m.op === "weather" && p.weather !== null && (!p.weather || typeof p.weather !== "object" || Array.isArray(p.weather))) return null;
         else if (m.op === "drag" && typeof p.dragging !== "boolean") return null;
       } else if (m.wsShell === "scenery-action") {
-        if (!["launch","toggle","reseed","target","form-open","form-submit","form-cancel","form-input","weather-hint"].includes(p.action)) return null;
+        if (!["launch","toggle","reseed","target","form-open","form-submit","form-cancel","form-input","weather-hint","ground-menu","ground"].includes(p.action)) return null;
+        if (p.action === "ground" && (typeof p.ground !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(p.ground)) || "open" in p && typeof p.open !== "boolean") return null;
         if (["launch","form-open"].includes(p.action) && (typeof p.tool !== "string" || p.tool.length > 128)) return null;
         if (p.action === "target" && !["session","global"].includes(p.target)) return null;
         if (/^form-(submit|cancel|input)$/.test(p.action) && !["web","files"].includes(p.form)) return null;

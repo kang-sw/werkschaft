@@ -791,6 +791,60 @@ test('framed launcher publishes through shell and forwards inline forms without 
   ui.destroy(); assert.equal(dropped,true); delete global.localStorage;
 });
 
+test('framed ground picker follows shell actions, persists the choice and publishes its ground id',()=>{
+  const L=load(), host=new El('div'), root=new El('html'), sends=[], writes=[];
+  root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');
+  global.document.documentElement=root;
+  host.className='gal-plus'; host.classList={contains:c=>c==='gal-plus'}; host.setAttribute('data-active','');
+  for (const e of [global.window,global.document]) {
+    e.listeners={}; e.addEventListener=El.prototype.addEventListener;
+    e.removeEventListener=function(k,fn){this.listeners[k]=(this.listeners[k] || []).filter(x=>x!==fn);};
+  }
+  global.window.parent={}; global.localStorage={getItem:()=>null,setItem:(...v)=>writes.push(v)};
+  let action;
+  global.window.WsShellBridgeScenery={attach:(slot,r,a)=>{action=a; return {send:(...v)=>sends.push(v),drop(){}};}};
+  const ui=L.attach({host,t:T,icon:()=>''});
+  const find=cls=>host.find(e=>e.className.split(' ').includes(cls))[0], item=g=>host.find(e=>e.getAttribute('data-ground')===g)[0];
+  assert.equal(find('gl-scenery-ground').hidden,true,'the picker hides while scenery is off');
+  find('gl-scenery-toggle').click(); global.window.wsLayoutScheduler.flush();
+  const last=()=>sends.filter(s=>s[0]==='presentation').at(-1)[1];
+  assert.equal(find('gl-scenery-ground').hidden,false); assert.equal(last().groundId,'meadow');
+  assert.equal(find('gl-scenery-ground').children[0],find('gl-scenery-pick'));
+  assert.equal(find('gl-scenery-bar').children.indexOf(find('gl-scenery-ground')),find('gl-scenery-bar').children.indexOf(find('gl-scenery-toggle'))-1,'picker sits left of the toggle');
+  action({action:'ground-menu'}); assert.equal(find('gl-scenery-pick').getAttribute('aria-expanded'),'true'); assert.equal(find('gl-scenery-menu').hidden,false);
+  action({action:'ground-menu',open:false}); assert.equal(find('gl-scenery-menu').hidden,true);
+  action({action:'ground-menu'}); action({action:'ground',ground:'nowhere'});
+  assert.equal(item('meadow').getAttribute('aria-checked'),'true','unknown ground ids are ignored');
+  action({action:'ground',ground:'pasture'}); global.window.wsLayoutScheduler.flush();
+  assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','pasture']);
+  assert.equal(find('gl-scenery-menu').hidden,true,'choosing closes the menu');
+  assert.equal(item('pasture').getAttribute('aria-checked'),'true'); assert.equal(item('meadow').getAttribute('aria-checked'),'false');
+  assert.equal(last().groundId,'pasture');
+  find('gl-scenery-toggle').click(); assert.equal(find('gl-scenery-ground').hidden,true);
+  ui.destroy(); delete global.localStorage;
+});
+
+test('local ground picker reads the saved ground, opens by keyboard and remounts the shared renderer on change', async () => {
+  const s = scenery(true, 'pasture'); s.toggle(); await s.flush();
+  const pick = s.find('gl-scenery-pick'), menu = s.find('gl-scenery-menu'), item = g => s.host.find(e => e.getAttribute('data-ground') === g)[0];
+  assert.ok(s.reads.includes('ws.gallery.sceneryGround.v1'));
+  assert.equal(s.mounts.length, 1); assert.equal(s.mounts[0].groundId, 'pasture', 'a saved ground reaches the first mount');
+  assert.equal(item('pasture').getAttribute('aria-checked'), 'true');
+  assert.equal(pick.getAttribute('aria-haspopup'), 'menu'); assert.equal(menu.getAttribute('role'), 'menu');
+  assert.equal(pick.getAttribute('aria-controls'), menu.getAttribute('id'));
+  pick.fire('click'); assert.equal(menu.hidden, false); assert.equal(El.focused, item('pasture'), 'opening focuses the checked item');
+  global.document.activeElement = El.focused;
+  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('meadow'));
+  delete global.document.activeElement;
+  s.find('gl-scenery-ground').fire('keydown', {key:'Escape'}); assert.equal(menu.hidden, true); assert.equal(El.focused, pick);
+  assert.equal(pick.getAttribute('aria-expanded'), 'false');
+  pick.fire('click'); item('meadow').fire('click'); await s.flush();
+  assert.deepEqual(s.writes.at(-1), ['ws.gallery.sceneryGround.v1', 'meadow']); assert.equal(menu.hidden, true);
+  assert.equal(s.mounts.length, 2); assert.equal(s.mounts[1].groundId, 'meadow'); assert.equal(s.counts()[1], 1, 'the old renderer is disposed once');
+  assert.equal(s.mounts[1].host, s.mounts[0].host, 'the remount reuses the background host');
+  s.ui.destroy();
+});
+
 test('weather feed shares one flight, replays cache, invalidates and stops at zero subscribers', async () => {
   const vm = require('node:vm'), channels = [], events = new Map();
   let calls = 0, raw = {enabled:true,wmoCode:63};

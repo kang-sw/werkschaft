@@ -147,7 +147,7 @@
         var rect = {left:fr.left+r.left, top:fr.top+r.top, width:r.width, height:r.height};
         var clip = {left:left, top:top, width:Math.max(0,right-left), height:Math.max(0,bottom-top)};
         manager.setPresentation(Object.assign({},p,{rid:m.rid,slotId:m.slotId,rect:rect,clip:clip,visible:measured && p.visible && clip.width>0 && clip.height>0}), {
-          options:{url:root.getAttribute("data-gallery-scenery-module"), t:wsT, reason:"session presentation"},
+          options:{url:root.getAttribute("data-gallery-scenery-module"), t:wsT, reason:"session presentation", groundId:p.groundId},
           notify:function (state) {if (ent === current() && ent.f.rid === m.rid) send(ent,"scenery-state",{rid:m.rid,slotId:m.slotId,payload:state});},
           action:function (action) {if (ent === current() && ent.f.rid === m.rid && !ent.swapping) send(ent,"scenery-action",{rid:m.rid,slotId:m.slotId,payload:action});}
         });
@@ -313,6 +313,8 @@
         if (el.classList.contains("gl-scenery-toggle")) action({action:"toggle"});
         else if (el.classList.contains("gl-scenery-reseed")) action({action:"reseed"});
         else if (el.classList.contains("gl-weather-hint")) action({action:"weather-hint"});
+        else if (el.classList.contains("gl-scenery-pick")) action({action:"ground-menu"});
+        else if (el.hasAttribute("data-ground")) action({action:"ground", ground:el.getAttribute("data-ground")});
         else if (el.classList.contains("gl-target-btn")) action({action:"target", target:el.getAttribute("data-target")});
         else if (el.classList.contains("gl-go")) action({action:"form-submit", form:formOf(el)});
         else if (el.hasAttribute("data-tool")) action({action:"launch", tool:el.getAttribute("data-tool")});
@@ -327,7 +329,7 @@
           action({action:e.key === "Enter" ? "form-submit" : "form-cancel", form:formOf(e.target), value:e.target.value});
         } else if (e.target.matches(".gl-target-btn") && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
           e.preventDefault(); action({action:"target", target:e.target.getAttribute("data-target") === "global" ? "session" : "global"});
-        }
+        } else if (e.key === "Escape" && e.target.closest(".gl-scenery-ground")) { e.preventDefault(); action({action:"ground-menu", open:false}); }
       });
       portal.addEventListener("dragover", function () { if (selected) setDrag(true,selected.slotId,selected.rid); });
 
@@ -388,6 +390,10 @@
     }
     function ensureMounted(opts) {
       if (dead) return Promise.resolve(null);
+      // A ground change remounts on a fresh canvas clone (a transferred canvas cannot be reused).
+      if (opts && opts.groundId && mountedPromise && opts.groundId !== (mountOptions.groundId || "meadow")) { var c = bg && bg.querySelector && bg.querySelector("canvas");
+        generation++; finishSpan(); stopPacks(); if (packUnsubscribe) packUnsubscribe(); packUnsubscribe = null; appliedPack = null; if (handle) handle.dispose();
+        handle = null; mountedPromise = null; ready = lost = false; resetSent(); if (c) c.replaceWith(c.cloneNode(false)); }
       mountOptions = Object.assign({}, mountOptions, opts);
       if (mountedPromise) return mountedPromise;
       failed = false;
