@@ -511,17 +511,7 @@
       "registered_at": "2026-12-24T06:27:11Z"
     },
     "261224-refactor-split-companion-stage-relay-js-wave2": {
-      "registered_at": "2026-12-24T02:19:56Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T07:59:36Z",
-        "impl": {
-          "branch": "impl/develop/coil-april-plot"
-        }
-      }
+      "registered_at": "2026-12-24T02:19:56Z"
     },
     "261224-refactor-split-companion-vrm-core-js-wave2": {
       "registered_at": "2026-12-24T02:20:02Z"
