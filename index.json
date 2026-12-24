@@ -489,6 +489,9 @@
     "261224-bug-macos-launchd-qos-cutover-ancestry": {
       "registered_at": "2026-12-23T18:42:09Z"
     },
+    "261224-bug-pinned-scenery-blank-on-nonoverlapping-popover": {
+      "registered_at": "2026-12-24T06:06:30Z"
+    },
     "261224-bug-windows-dacl-hardening-dashboard-secrets": {
       "registered_at": "2026-12-24T06:03:51Z"
     },
