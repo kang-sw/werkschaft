@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a578febf29fafcaf
 sage-review-completeness-reviewed: a578febf29fafcaf
+completed: 2026-12-25
 ---
 
 # Pre-Router Upgrades: Direct-to-Lead Explicit Steer, Zero Heuristic Skips, Attachment Routing, Full Explore Handoff, `ws:view` Rich Cards, and Idle/Steer Classification (Track 2)
@@ -144,3 +145,13 @@ Codebase audits on 2026-12-24 identified six concrete usability and architecture
    - **Full `card_id` handoff:** Tests confirming clicking `"Follow up with Lead"` delivers the full >240-char answer + `citations` + original attachment paths from `routerHistory` to the Lead without `@lead ` prefix, and the `(7397)` contract: evicted / unknown / other-Lead card ids fall back identically, oversize or non-string `router_card_id` returns `400`, `direct_lead` without card id bypasses the router without expansion.
    - **Rich `ws:view` cards & lifecycle:** Browser/unit tests (`router-stack.test.ts`, `router-stack.browser.cjs`) verifying `answer_html` rendering, `<ws:view>` layout, no per-poll re-render, Track 1's sticky `.ecard-bar` staying pinned over a tall `<ws:view>` frame with scroll chaining back to `#erouter-scroll`, and zero leaked iframes/observers across card collapse/eviction/unmount.
    - **Compatibility & parity:** Source-backed T0 Scenario Sheet row in `ai-docs/manuals/release-compatibility.md`, `go test ./internal/wsagent/... ./internal/wsdashboard/... ./internal/wsinbox/... ./internal/mcp/...`, frontend verify/tests, and unified Go test wait criteria (`ai-docs/manuals/testing.md`).
+
+### Result (2cb12aba7c25) - 2026-12-25
+
+- Explicit steer and structured handoffs go directly to the Lead. Normal opted-in sends include acknowledgements, quoted markup and attachments. The four-field classifier sees idle and replacement state. A steer requires a high-confidence unmixed verdict, live capability and a still-busy Lead at commit. Passive input flushes before the accepted steer.
+- Uploads are staged and pinned before classification without holding the inbox lock during the model call. The classifier gets metadata and the original user text. A live non-board explorer can read only validated attachment files from its owning Lead via the added `fs.read` relation. Failed sends roll back new files.
+- The composer sends a card reference and a bounded summary. The server appends the full retained answer, citations and original paths as a separate Part after validation and sweep. A cancel or interrupt restores the reference from that separate Part only. Missing cards produce the same unavailable notice. Row 83 documents the additive T0 contract. Updated all 11 hints.
+- Explore receives compact view instructions. Settled HTML is cached within separate per-card and per-history budgets. Cards reuse the sandboxed frame host with plain-text fallback and release frames on collapse, replacement, eviction or disposal.
+- Verification passed for 949 focused race tests, the common-code harness guard, Go and JS wait criteria, Windows static guards, 99 frontend bundles, `npm run --prefix frontend verify` (7,892 passed, 6 skipped), and `TestRouterStackBrowser` on desktop and mobile. Browser checks covered sticky scrolling, opaque origin, frame reuse and removal, and direct handoff. In-frame teardown used a synthetic pagehide.
+- Full inbox and locale suites passed (399 and 59). Isolated agent, dashboard and MCP suites had 26,697 passes, 27 skips, two expected capped-audit warnings and two failures. The watcher and alarm tests also failed against base Go sources at `config_changed_test.go:336` and `whiteboard_audit_version_test.go:223` (10/10 and 8/10). Six optional composer-bang history failures reproduced on base assets. The unchanged `voice_routes_test.go:884` uses a newer testing API than the module's Go version.
+- Full review covered `da72242f550a..2cb12aba7c25` with independent large correctness, fit, test and performance reviewers. All four recorded clean receipts. Minor items include diagnostics for unavailable Explore on a busy Lead, bounded snapshot allocations and some indirect test assertions. Frame controls use the default language because the cached render is shared across viewers.
