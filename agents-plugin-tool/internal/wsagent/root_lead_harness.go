@@ -99,12 +99,12 @@ func (r *Runner) rootRecordTierBundle(rec Record) (bundle string, reached bool) 
 	}
 }
 
-// CallerTierBundle returns the tier bundle the caller itself was launched
+// LaunchTierBundle returns the tier bundle the caller itself was launched
 // from: caller.TierBundle when set, else its holder's or its own in-memory
 // record's (Parent.ReplyID is the caller's own record for LeadCaller and
 // holderCaller). A record bundle pairs only with the harness it launched, so
 // a record whose Backend is not caller.Harness resolves harness-only.
-func (r *Runner) CallerTierBundle(caller AgentCaller) string {
+func (r *Runner) LaunchTierBundle(caller AgentCaller) string {
 	if caller.TierBundle != "" {
 		return caller.TierBundle
 	}
@@ -126,7 +126,7 @@ func pairedTierBundle(rec Record, harness string) string {
 
 // TierBundles is the caller's own and root-lead tier bundles, memory-only.
 func (r *Runner) TierBundles(caller AgentCaller) (callerBundle, leadBundle string) {
-	return r.CallerTierBundle(caller), r.RootLeadTierBundle(caller)
+	return r.LaunchTierBundle(caller), r.RootLeadTierBundle(caller)
 }
 
 // TierContext is the bundle-first resolution context for caller: its own
@@ -135,7 +135,7 @@ func (r *Runner) TierContext(caller AgentCaller) wsconfig.TierContext {
 	return wsconfig.TierContext{
 		CallerHarness: caller.Harness,
 		LeadHarness:   r.RootLeadHarness(caller),
-		CallerBundle:  r.CallerTierBundle(caller),
+		CallerBundle:  r.LaunchTierBundle(caller),
 		LeadBundle:    r.RootLeadTierBundle(caller),
 	}
 }

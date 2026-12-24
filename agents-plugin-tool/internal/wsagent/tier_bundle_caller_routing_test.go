@@ -99,7 +99,7 @@ func TestTierBundleCallerFallbackAfterOverrideAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	holder := h.holderOf(overridden)
-	if holder.TierBundle != "" || h.runner.CallerTierBundle(holder) != "" {
+	if holder.TierBundle != "" || h.runner.LaunchTierBundle(holder) != "" {
 		t.Fatalf("override kept bundle %q", holder.TierBundle)
 	}
 	if got := h.bundleSpawn(holder, "ticket-worker:medium"); got != fallback {
@@ -274,7 +274,7 @@ func TestTierBundleLegacyRecordsResolveHarnessOnly(t *testing.T) {
 	}
 }
 
-// CallerTierBundle pairs a record's bundle only with the harness it
+// LaunchTierBundle pairs a record's bundle only with the harness it
 // launched, and RootLeadTierBundle falls back through record and caller
 // stamps when ancestry is detached or cyclic, all without file I/O. Not
 // parallel: the file-operation counters are process-wide.
@@ -295,7 +295,7 @@ func TestTierBundleCallerAndRootLeadReaders(t *testing.T) {
 		{"detached holder without stamp", AgentCaller{holder: &Record{Backend: BackendCodex, Parent: &ParentRef{ReplyID: "loop"}}, Harness: BackendCodex, RootLeadTierBundle: "caller-stamp"}, "", "caller-stamp"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := r.CallerTierBundle(tc.caller); got != tc.wantCaller {
+			if got := r.LaunchTierBundle(tc.caller); got != tc.wantCaller {
 				t.Fatalf("caller bundle = %q, want %q", got, tc.wantCaller)
 			}
 			before := wsstate.FileIOCounters()

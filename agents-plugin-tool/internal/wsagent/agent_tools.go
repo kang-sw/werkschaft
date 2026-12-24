@@ -67,7 +67,7 @@ type AgentCaller struct {
 	// TierBundle is the tier bundle slug the caller itself was launched
 	// from (its Record.TierBundle), paired with Harness for bundle-first
 	// @caller routing. Empty makes the runner read the caller's own
-	// in-memory record (Runner.CallerTierBundle); a caller with no bundle
+	// in-memory record (Runner.LaunchTierBundle); a caller with no bundle
 	// resolves harness-only.
 	TierBundle string
 	// RootLeadTierBundle is the stamped copy of the root lead's TierBundle

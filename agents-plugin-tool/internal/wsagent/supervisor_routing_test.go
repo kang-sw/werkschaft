@@ -115,7 +115,7 @@ func TestSupervisorParentlessRoutingUsesWorkerHarness(t *testing.T) {
 	caller := env.h.runner.supervisorCallerHarness(rec, env.h.runner.supervisorWiring())
 	stages, _ := testSupervisorStages()
 	for _, stage := range []SupervisorStage{stages.Triage, stages.Alert} {
-		got, tier, err := env.h.runner.supervisorTarget(env.h.config.Config, env.pool, stage, caller)
+		got, tier, err := env.h.runner.supervisorTarget(env.h.config.Config, env.pool, stage, wsconfig.TierContext{CallerHarness: caller})
 		if err != nil {
 			t.Fatal(err)
 		}
