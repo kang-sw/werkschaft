@@ -476,6 +476,9 @@
         }
       }
     },
+    "261224-feat-computer-use-remote-ssh-and-toggle-split": {
+      "registered_at": "2026-12-24T14:42:50Z"
+    },
     "261224-feat-erouter-rich-cards-direct-steer-attachments-and-handoff": {
       "registered_at": "2026-12-24T11:49:52Z",
       "lease": {
@@ -531,9 +534,6 @@
     },
     "261224-refactor-split-dashboard-locks-git-hud-wave2": {
       "registered_at": "2026-12-24T03:17:30Z"
-    },
-    "261224-refactor-split-dashboard-rail-leads-wave2": {
-      "registered_at": "2026-12-24T03:17:13Z"
     }
   }
 }
