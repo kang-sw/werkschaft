@@ -40,7 +40,7 @@ declare namespace ws {
     /**
      * Run Bash via cmd (default for light work and thin ssh/remote waits). profile: unlocked/no-sync remote inspect (existing workspace; CPU breaker); writes need authority. Heavy local compute: exec.locked. Async wakes you; do not poll. Windows Git Bash rewrites /flag args unless MSYS_NO_PATHCONV=1 or exec.run; read-only disables it.
      * @tier 0
-     * @brief Run light Bash commands or thin remote waits; heavy local compute: exec.locked. End turn on async.
+     * @brief Light Bash/thin ssh wait; heavy local compute: exec.locked. End turn on async.
      */
     function shell(args: {
       /** Session key. */
@@ -80,7 +80,7 @@ declare namespace ws {
     /**
      * Run exe and args (default for light/thin ssh waits). Optional profile: unlocked/no-sync remote inspection (relative cwd: remote workspace) with CPU breaker; write authority required. Heavy local compute: exec.locked. Async completion wakes you; end your turn without polling.
      * @tier 0
-     * @brief Run light argv commands or thin remote waits; heavy local compute: exec.locked. End turn on async.
+     * @brief Light argv/thin ssh wait; heavy local compute: exec.locked. End turn on async.
      */
     function run(args: {
       /** Program on PATH or path. */
@@ -117,7 +117,7 @@ declare namespace ws {
      * Run heavy local compute with cmd or exe+args and reason; no profile is needed. Heavy work includes builds, tests, installs, simulation, verification, rendering, and batch compute. A configured profile optionally offloads it remotely. Do not wrap thin local clients waiting on another host (plain ssh, curl, remote monitors) in a local lock; run them with exec.shell or exec.run instead. The text reply includes exec_id and lock_state. Use exec.stop to cancel. Async completion wakes you, so end your turn without polling.
      * @wireDesc Heavy local compute: cmd or exe+args, plus reason; no profile needed (builds, tests, installs, simulation, verification, rendering, batch compute). Light/thin ssh waits: exec.shell/run. Remote profile (exec.lock_profiles) required for sync/fetch/hold; hold runs locally, forbids sync/fetch/job_breakaway. Async wakes you; end turn. See ws/doc.
      * @tier 0
-     * @brief Run heavy local compute with cmd or exe+args and reason; optional remote profile. End turn on async.
+     * @brief Heavy local compute; pass reason, optional remote profile. End turn on async.
      */
     function locked(args: {
       /**
