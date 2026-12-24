@@ -32,6 +32,7 @@ func NewModelFileWriteProtection() *modelFileWriteProtection {
 	p.ProviderCredentialProtection = NewFileCredentialProtection()
 	p.stateDir = filepath.Clean(dir)
 	p.stateRoot = &denySet{loaded: true, lower: []string{strings.ToLower(p.stateDir)}}
+	p.stateRoot.prepareComparisonPaths()
 	return p
 }
 

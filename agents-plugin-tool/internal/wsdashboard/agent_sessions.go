@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -820,21 +819,7 @@ func (c *SnapshotCache) readLiveStoresClock(h io.Writer, stateDir, replyID strin
 		kind  LiveStores
 		names func() ([]string, error)
 	}{
-		{"model-evidence", LiveObserved, func() ([]string, error) {
-			var names []string
-			for _, name := range []string{wslive.ObservedLogName, wslive.ObservedLogPreviousName, wslive.ObservedDirName} {
-				info, err := wsstate.Stat(filepath.Join(sessionDir, name))
-				if os.IsNotExist(err) {
-					names = append(names, name+" absent")
-					continue
-				}
-				if err != nil {
-					return nil, err
-				}
-				names = append(names, fmt.Sprintf("%s size=%d mtime=%d", name, info.Size(), info.ModTime().UnixNano()))
-			}
-			return names, nil
-		}},
+		{"model-evidence", LiveObserved, func() ([]string, error) { return observedFingerprintNames(sessionDir) }},
 		{"ring", LiveRing, func() ([]string, error) { return wslive.RingFingerprint(wslive.RingDir(sessionDir)) }},
 		{"inbox", LiveInbox, func() ([]string, error) {
 			dir := wsinbox.Dir(sessionDir)
@@ -856,20 +841,29 @@ func (c *SnapshotCache) readLiveStoresClock(h io.Writer, stateDir, replyID strin
 			if list != nil {
 				namesFn = func() ([]string, error) { return list(store.tag, store.names) }
 			}
-			previous.parts[i] = ""
-			if names, err := namesFn(); err == nil {
-				var print strings.Builder
-				print.WriteString("\x00" + store.tag)
-				for _, name := range names {
-					print.WriteString("\x00" + name)
-				}
-				previous.parts[i] = print.String()
+			if store.kind == LiveObserved {
+				previous.parts[i] = c.observedFingerprint(sessionDir, now, namesFn)
+			} else {
+				previous.parts[i] = liveStorePrint(store.tag, namesFn)
 			}
 		}
 		io.WriteString(h, previous.parts[i])
 	}
 	previous.known = AllLiveStores
 	return previous, updatedAt, staleAt
+}
+
+func liveStorePrint(tag string, namesFn func() ([]string, error)) string {
+	names, err := namesFn()
+	if err != nil {
+		return ""
+	}
+	var print strings.Builder
+	print.WriteString("\x00" + tag)
+	for _, name := range names {
+		print.WriteString("\x00" + name)
+	}
+	return print.String()
 }
 
 func (s agentSessions) SetBoardHolds(reg Registration, itemIDs []int, held bool) ([]int, []int, bool, error) {

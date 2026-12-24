@@ -28,6 +28,7 @@ func (d *Daemon) NotifySessionChange(stateDir string, body NudgeBody) (int, bool
 	d.archive.notifyArchive(body.ReplyID)
 	d.invalidateInboxNames(body.ReplyID)
 	d.invalidateSnapshot(body.ReplyID)
+	d.invalidateObservedFingerprint(body.ReplyID)
 	if d.mailWake != nil {
 		d.mailWake.Nudge()
 	}
@@ -37,6 +38,14 @@ func (d *Daemon) NotifySessionChange(stateDir string, body NudgeBody) (int, bool
 		return 0, true
 	}
 	return d.endpoint.Port, true
+}
+
+// Expire evidence before Index.Nudge schedules any reader. A malformed or
+// unknown reply ID must not flush unrelated sessions' validation windows.
+func (d *Daemon) invalidateObservedFingerprint(replyID string) {
+	if d.snapshots != nil && d.dir != "" && ValidReplyID(replyID) {
+		d.snapshots.invalidateObserved(SessionDir(d.dir, replyID))
+	}
 }
 
 // invalidateInboxNames expires wsinbox's cached-polling listings before a nudge

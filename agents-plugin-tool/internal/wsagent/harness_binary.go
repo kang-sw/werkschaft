@@ -32,6 +32,7 @@ var binaryGeneration atomic.Uint64
 var binaryOverrides = struct {
 	sync.Mutex
 	values map[string]binaryOverride
+	epoch  uint64
 }{values: map[string]binaryOverride{}}
 
 type binaryOverride struct {
@@ -67,9 +68,14 @@ func HarnessBinaryConfigKeys() []string {
 // InvalidateHarnessBinaries expires discovery, global values and choices as one
 // generation. Config writers call it after releasing the config file lock.
 func InvalidateHarnessBinaries() {
+	// Fence fills started before or during invalidation without holding a
+	// status lock across resolver/config work.
+	binaryStatuses.invalidate()
+	defer binaryStatuses.invalidate()
 	harnessBinaryResolver.Invalidate()
 	binaryOverrides.Lock()
 	clear(binaryOverrides.values)
+	binaryOverrides.epoch++
 	binaryOverrides.Unlock()
 	clearAgySessionChoices()
 	binaryGeneration.Add(1)
@@ -81,22 +87,33 @@ func configuredHarnessBinary(cfg wsconfig.Options, key string) string {
 		return ""
 	}
 	cacheKey := path + "\x00" + key
+	now := time.Now()
 	binaryOverrides.Lock()
-	defer binaryOverrides.Unlock()
-	if v, ok := binaryOverrides.values[cacheKey]; ok && time.Since(v.at) < wsexec.DefaultHarnessCacheTTL {
-		return v.value
+	previous, ok := binaryOverrides.values[cacheKey]
+	if ok && now.Sub(previous.at) < wsexec.DefaultHarnessCacheTTL {
+		binaryOverrides.Unlock()
+		return previous.value
 	}
+	epoch := binaryOverrides.epoch
+	binaryOverrides.Unlock()
+
 	value, _ := wsconfig.GlobalOverride(cfg, key)
-	if previous, ok := binaryOverrides.values[cacheKey]; ok && previous.value != value {
+	binaryOverrides.Lock()
+	if epoch != binaryOverrides.epoch {
+		binaryOverrides.Unlock()
+		return value
+	}
+	if len(binaryOverrides.values) >= 64 {
+		clear(binaryOverrides.values)
+	}
+	binaryOverrides.values[cacheKey] = binaryOverride{value: value, at: now}
+	binaryOverrides.Unlock()
+	if ok && previous.value != value {
 		// External edits have no write hook. Expiry must refresh choices too,
 		// rather than retaining the previous binary's model listing.
 		clearAgySessionChoices()
 		binaryGeneration.Add(1)
 	}
-	if len(binaryOverrides.values) >= 64 {
-		clear(binaryOverrides.values)
-	}
-	binaryOverrides.values[cacheKey] = binaryOverride{value: value, at: time.Now()}
 	return value
 }
 
@@ -234,52 +251,6 @@ func candidateBinaryIdentity(name, path string) string {
 		return ""
 	}
 	return harnessBinaryFingerprint(prog, pre)
-}
-
-func harnessBinaryStatus(name string, reg BackendRegistration, cfg wsconfig.Options, versions *harnessVersions) wsdashboard.HarnessBinaryStatus {
-	override := configuredHarnessBinary(cfg, reg.Binary.ConfigKey)
-	discovery := harnessBinaryResolver.Discover(wsexec.HarnessOptions{Command: name, Override: override, Directories: reg.Binary.Directories})
-	res := discovery.Resolved
-	if override != "" && validateHarnessBinaryOverride(override) != nil {
-		res.Path, res.Source = "", wsexec.BinarySourceMissingOverride
-	}
-	status := wsdashboard.HarnessBinaryStatus{ConfiguredOverride: override, BinaryPath: res.Path, BinarySource: string(res.Source), DiscoveredBinaries: []wsdashboard.HarnessBinaryCandidate{}}
-	if res.Path != "" {
-		if _, _, err := harnessCommand(res.Path, name); err != nil {
-			status.BinaryError = err.Error()
-		}
-	}
-	seen := versions.get(name)
-	for _, candidate := range discovery.Candidates {
-		identity := candidateBinaryIdentity(name, candidate.Path)
-		version := ""
-		if identity != "" && seen.Binary == identity {
-			version = seen.Version
-		}
-		if version == "" {
-			binaryVersions.Lock()
-			version = binaryVersions.values[identity]
-			binaryVersions.Unlock()
-		}
-		status.DiscoveredBinaries = append(status.DiscoveredBinaries, wsdashboard.HarnessBinaryCandidate{
-			Path: candidate.Path, Source: string(candidate.Source), Recommended: candidate.Recommended, Version: version,
-		})
-		if candidate.Path == res.Path {
-			status.Version = version
-		}
-	}
-	if res.Path != "" && status.Version == "" {
-		identity := candidateBinaryIdentity(name, res.Path)
-		if identity != "" && seen.Binary == identity {
-			status.Version = seen.Version
-		}
-		if status.Version == "" {
-			binaryVersions.Lock()
-			status.Version = binaryVersions.values[identity]
-			binaryVersions.Unlock()
-		}
-	}
-	return status
 }
 
 func probeHarnessBinaryVersion(ctx context.Context, name, path string) {

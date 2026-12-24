@@ -57,6 +57,7 @@ func TestObservedFingerprintTracksSegmentAppendRotationAndLegacyPresence(t *test
 	if err := os.Chtimes(wslive.ObservedLogPath(sessionDir), info.ModTime(), info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
+	cache.invalidateObserved(sessionDir)
 	grown := read(first)
 	if grown.parts[0] == first.parts[0] {
 		t.Fatal("size-only append did not change evidence fingerprint")
@@ -88,13 +89,14 @@ func TestObservedFingerprintTracksSegmentAppendRotationAndLegacyPresence(t *test
 	if delta := after["file_io_read_dir"] - before["file_io_read_dir"]; delta != 0 {
 		t.Fatalf("unchanged evidence listings=%d, want 0", delta)
 	}
-	if delta := after["file_io_stat"] - before["file_io_stat"]; delta != 3 {
-		t.Fatalf("unchanged evidence stats=%d, want 3", delta)
+	if delta := after["file_io_stat"] - before["file_io_stat"]; delta != 0 {
+		t.Fatalf("unchanged evidence stats=%d, want 0", delta)
 	}
 	legacy := filepath.Join(sessionDir, wslive.ObservedDirName)
 	if err := os.Mkdir(legacy, 0700); err != nil {
 		t.Fatal(err)
 	}
+	cache.invalidateObserved(sessionDir)
 	mixed := read(same)
 	if mixed.parts[0] == same.parts[0] || strings.Contains(mixed.parts[0], wslive.ObservedDirName+" absent") {
 		t.Fatal("legacy directory presence did not change fingerprint")
@@ -102,8 +104,9 @@ func TestObservedFingerprintTracksSegmentAppendRotationAndLegacyPresence(t *test
 	if err := os.Remove(legacy); err != nil {
 		t.Fatal(err)
 	}
+	cache.invalidateObserved(sessionDir)
 	if absent := read(mixed); absent.parts[0] != same.parts[0] {
 		t.Fatal("absent legacy directory did not restore fingerprint")
 	}
-	t.Log("unchanged evidence fingerprint: 3 stats, zero listings; append size, rotation and legacy presence detected")
+	t.Log("unchanged evidence fingerprint: zero stats/listings; append size, rotation and legacy presence detected")
 }

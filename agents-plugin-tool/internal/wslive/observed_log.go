@@ -20,6 +20,42 @@ const (
 	observedLineCap         = 4096
 )
 
+const observedGenerationLimit = 4096
+
+var observedWrites struct {
+	sync.Mutex
+	seq, floor uint64
+	byDir      map[string]uint64
+}
+
+// ObservedGeneration returns an in-process change token for the session's
+// evidence segments. Sample it before statting so a racing append expires
+// the result. External writers still need a nudge or periodic revalidation.
+func ObservedGeneration(dir string) uint64 {
+	key := filepath.Clean(dir)
+	observedWrites.Lock()
+	defer observedWrites.Unlock()
+	return max(observedWrites.floor, observedWrites.byDir[key])
+}
+
+func bumpObservedGeneration(dir string) {
+	key := filepath.Clean(dir)
+	observedWrites.Lock()
+	defer observedWrites.Unlock()
+	if len(observedWrites.byDir) >= observedGenerationLimit && observedWrites.byDir[key] == 0 {
+		// Replacing a full table must also expire tokens for absent keys,
+		// including sessions last observed before their first local write.
+		observedWrites.seq++
+		observedWrites.floor = observedWrites.seq
+		observedWrites.byDir = nil
+	}
+	if observedWrites.byDir == nil {
+		observedWrites.byDir = make(map[string]uint64)
+	}
+	observedWrites.seq++
+	observedWrites.byDir[key] = observedWrites.seq
+}
+
 // ObservedLog holds one share-delete append handle. Rotation reads the shared
 // fold, so evidence from other writers joins the opening compacted snapshot.
 type ObservedLog struct {
@@ -81,6 +117,9 @@ func (l *ObservedLog) Append(records []ObservedRecord) error {
 	if l.now != nil {
 		now = l.now()
 	}
+	// Opening can create a segment, and rotation or a short write can
+	// change evidence even if Append ultimately reports an error.
+	defer bumpObservedGeneration(l.dir)
 	opened := l.file == nil
 	if err := l.ensureOpen(now); err != nil {
 		return err

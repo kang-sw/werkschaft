@@ -292,7 +292,13 @@ var errRegistrationMismatch = errors.New("registration identity mismatch")
 var registrationCache struct {
 	mu      sync.Mutex
 	entries map[string]registrationCacheEntry
-	epoch   uint64
+	fills   map[string]*registrationFill
+}
+
+// registrationFill fences publication across a same-path forget. Tokens live
+// only while reads are in flight; unrelated paths never invalidate them.
+type registrationFill struct {
+	readers int
 }
 
 type registrationCacheEntry struct {
@@ -312,8 +318,37 @@ type registrationCacheEntry struct {
 func forgetRegistration(path string) {
 	registrationCache.mu.Lock()
 	delete(registrationCache.entries, path)
-	registrationCache.epoch++
+	delete(registrationCache.fills, path)
 	registrationCache.mu.Unlock()
+}
+
+func beginRegistrationRead(path string, now time.Time, lease time.Duration) (registrationCacheEntry, bool, *registrationFill) {
+	registrationCache.mu.Lock()
+	defer registrationCache.mu.Unlock()
+	cached, ok := registrationCache.entries[path]
+	if ok && lease > 0 && now.Sub(cached.checkedAt) < lease {
+		return cached, ok, nil
+	}
+	fill := registrationCache.fills[path]
+	if fill == nil {
+		fill = &registrationFill{}
+		if registrationCache.fills == nil {
+			registrationCache.fills = make(map[string]*registrationFill)
+		}
+		registrationCache.fills[path] = fill
+	}
+	fill.readers++
+	return cached, ok, fill
+}
+
+func finishRegistrationRead(path string, fill *registrationFill) {
+	registrationCache.mu.Lock()
+	defer registrationCache.mu.Unlock()
+	fill.readers--
+	// An invalidated read must not remove a newer generation's token.
+	if fill.readers == 0 && registrationCache.fills[path] == fill {
+		delete(registrationCache.fills, path)
+	}
 }
 
 // equal compares exit evidence by value because cache clones own fresh pointers.
@@ -368,13 +403,11 @@ func readRegistration(dir, replyID string, lease time.Duration) (Registration, e
 	}
 	path := filepath.Join(SessionDir(dir, replyID), registrationFileName)
 	now := time.Now()
-	registrationCache.mu.Lock()
-	cached, ok := registrationCache.entries[path]
-	epoch := registrationCache.epoch
-	registrationCache.mu.Unlock()
-	if ok && lease > 0 && now.Sub(cached.checkedAt) < lease {
+	cached, ok, fill := beginRegistrationRead(path, now, lease)
+	if fill == nil {
 		return cached.reg.clone(), nil
 	}
+	defer finishRegistrationRead(path, fill)
 	info, err := wsstate.Stat(path)
 	if err != nil {
 		forgetRegistration(path)
@@ -382,7 +415,7 @@ func readRegistration(dir, replyID string, lease time.Duration) (Registration, e
 	}
 	if ok && cached.stable && wsstate.SameFileMetadata(cached.info, info) {
 		cached.checkedAt = now
-		cacheRegistration(path, cached, epoch)
+		cacheRegistration(path, cached, fill)
 		return cached.reg.clone(), nil
 	}
 	raw, err := wsstate.ReadFileOnce(path)
@@ -403,14 +436,14 @@ func readRegistration(dir, replyID string, lease time.Duration) (Registration, e
 		forgetRegistration(path)
 		return Registration{}, fmt.Errorf("%w: registration %s names reply-id %q", errRegistrationMismatch, replyID, reg.ReplyID)
 	}
-	cacheRegistration(path, registrationCacheEntry{info: info, reg: reg.clone(), checkedAt: now, stable: time.Since(info.ModTime()) >= fileCacheRacyWindow}, epoch)
+	cacheRegistration(path, registrationCacheEntry{info: info, reg: reg.clone(), checkedAt: now, stable: time.Since(info.ModTime()) >= fileCacheRacyWindow}, fill)
 	return reg, nil
 }
 
-func cacheRegistration(path string, entry registrationCacheEntry, epoch uint64) {
+func cacheRegistration(path string, entry registrationCacheEntry, fill *registrationFill) {
 	registrationCache.mu.Lock()
 	defer registrationCache.mu.Unlock()
-	if epoch != registrationCache.epoch {
+	if fill == nil || fill != registrationCache.fills[path] {
 		return
 	}
 	if registrationCache.entries == nil {

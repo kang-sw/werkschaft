@@ -53,16 +53,12 @@ var handlerGuidedRequired = map[string][]string{
 }
 
 // toolInputSchema returns the raw inputSchema of the named tool from the same
-// definitions tools/list serves, or nil when the tool has no definition (a
-// removed tool whose handler only answers with a migration error).
+// definitions tools/list serves. The returned tree is shared and read-only.
+// It returns nil for a removed tool whose handler only answers with a migration error.
 func toolInputSchema(name string) map[string]any {
-	for _, tool := range tools() {
-		if toolName, _ := tool["name"].(string); toolName == name {
-			schema, _ := tool["inputSchema"].(map[string]any)
-			return schema
-		}
-	}
-	return nil
+	tool, _ := readOnlyTool(name)
+	schema, _ := tool["inputSchema"].(map[string]any)
+	return schema
 }
 
 // harvestToolSummary removes only undeclared metadata keys. A tool that

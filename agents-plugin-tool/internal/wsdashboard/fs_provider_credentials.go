@@ -57,6 +57,16 @@ type ProviderCredentialProtection struct {
 }
 
 func NewProviderCredentialProtection() *ProviderCredentialProtection {
+	return newCredentialProtection(false)
+}
+
+// NewFileCredentialProtection protects provider and native harness credentials
+// without restricting unrelated dashboard or workflow cache files.
+func NewFileCredentialProtection() *ProviderCredentialProtection {
+	return newCredentialProtection(true)
+}
+
+func newCredentialProtection(includeNative bool) *ProviderCredentialProtection {
 	deny := &denySet{loaded: true}
 	bases, files, err := providerCredentialPaths("")
 	p := &ProviderCredentialProtection{deny: deny, identityErr: err}
@@ -111,17 +121,14 @@ func NewProviderCredentialProtection() *ProviderCredentialProtection {
 			deny.lower = append(deny.lower, strings.ToLower(base))
 		}
 	}
+	if includeNative {
+		p.addNativeBases(seen)
+	}
+	deny.prepareComparisonPaths()
 	return p
 }
 
-// NewFileCredentialProtection protects provider and native harness credentials
-// without restricting unrelated dashboard or workflow cache files.
-func NewFileCredentialProtection() *ProviderCredentialProtection {
-	p := NewProviderCredentialProtection()
-	seen := make(map[string]bool)
-	for _, base := range p.deny.bases {
-		seen[base] = true
-	}
+func (p *ProviderCredentialProtection) addNativeBases(seen map[string]bool) {
 	homes := homeDirs()
 	caches := []string{""}
 	for _, home := range homes {
@@ -154,19 +161,11 @@ func NewFileCredentialProtection() *ProviderCredentialProtection {
 			p.deny.lower = append(p.deny.lower, strings.ToLower(base))
 		}
 	}
-	return p
 }
 
 // DeniesName checks a path without touching the filesystem, for directory walks.
 func (p *ProviderCredentialProtection) DeniesName(path string) bool {
-	name := credentialComparisonPath(path)
-	for _, base := range p.deny.bases {
-		base = credentialComparisonPath(base)
-		if name == base || strings.HasPrefix(name, strings.TrimRight(base, "/")+"/") {
-			return true
-		}
-	}
-	return false
+	return p.deny.namePaths.contains(credentialComparisonPath(path))
 }
 
 func (p *ProviderCredentialProtection) CheckPath(path string) error {
@@ -392,6 +391,27 @@ func providerCredentialLinkType(path string) (credentialLinkType, error) {
 		return credentialHardLink, err
 	}
 	return credentialNoLink, nil
+}
+
+// credentialPathMatch holds an immutable normalized base and its child prefix.
+type credentialPathMatch struct {
+	path, prefix string
+}
+
+type credentialPathMatches []credentialPathMatch
+
+func newCredentialPathMatch(base string) credentialPathMatch {
+	base = credentialComparisonPath(base)
+	return credentialPathMatch{path: base, prefix: strings.TrimRight(base, "/") + "/"}
+}
+
+func (paths credentialPathMatches) contains(name string) bool {
+	for _, base := range paths {
+		if name == base.path || strings.HasPrefix(name, base.prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // credentialComparisonPath compares drive aliases on every host without weakening

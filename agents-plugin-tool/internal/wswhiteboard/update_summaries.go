@@ -191,8 +191,10 @@ func (u *topicUpdates) summaries(before, after *State) []string {
 		}
 	}
 	effects := semanticEffects(base, after)
-	oldStates, states := base.TopicStates(), after.TopicStates()
-	oldWaiting, waiting := base.waitingDeclarations(), after.waitingDeclarations()
+	oldFold := foldTopicStateEventsMode(base.stateEvents(), true, false)
+	fold := foldTopicStateEventsMode(after.stateEvents(), true, false)
+	oldStates, states := oldFold.states, fold.states
+	oldWaiting, waiting := oldFold.waiting, fold.waiting
 	var out []string
 	for _, t := range ordered {
 		if t.base == "" && after.topicKnown(t.key) {
