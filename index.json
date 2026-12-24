@@ -591,17 +591,7 @@
       }
     },
     "261224-refactor-split-wsagent-create-tools-startup-wave2": {
-      "registered_at": "2026-12-24T01:02:11Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T02:12:54Z",
-        "impl": {
-          "branch": "impl/develop/ditzy-pope-dove"
-        }
-      }
+      "registered_at": "2026-12-24T01:02:11Z"
     },
     "261224-refactor-split-wsagent-ops-ephemeral-record-wave2": {
       "registered_at": "2026-12-24T01:02:58Z",
