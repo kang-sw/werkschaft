@@ -14,6 +14,7 @@ import { cardBar, ControllerHeader, serviceState } from './controller-header.ts'
 import type { ExtHost, HeaderState, ServiceState } from './controller-header.ts';
 import { revealMessage } from './controller-messages.ts';
 import { ViewResidency } from './controller-residency.ts';
+import { MailRailShortcuts } from './mail-rail-shortcuts.ts';
 import { MailView } from './mail-view.ts';
 import { MailDraftStore } from './mail-draft-store.ts';
 import type { MailState } from './mail-list-model.ts';
@@ -58,6 +59,8 @@ export class TargetController implements DockHandle {
   // The last action that failed, until a load works. Failed reads are sync issues of the hub.
   problem = '';
   needs = noNeeds(); size: ResizeObserver | null = null;
+  // One element for the life of the controller: the rail around it is rebuilt.
+  readonly shortcuts = new MailRailShortcuts();
   readonly ephemeral = new EphemeralLines(() => this.active, () => this.currentRoom());
 
   constructor(hub: ControllerHub, drawer: Drawer) {
@@ -90,6 +93,7 @@ export class TargetController implements DockHandle {
     return this.residency.hasUnsavedDrafts();
   }
   mail(): MailView | null { const view = this.views.get('mail'); return view instanceof MailView ? view : null; }
+  syncShortcuts(): void { this.shortcuts.update(this.tab === 'mail' ? this.mail() : null); }
   settle(): void { this.currentRoom()?.settle(); if (this.tab === 'mail') this.mail()?.settle(); }
   drafts(workspace: string): MailDraftStore { return this.residency.drafts(workspace); }
   currentRoom(): RoomPane | null { const view = this.views.get(this.tab); return roomView(view) ? view.pane : null; }
@@ -169,9 +173,9 @@ export class TargetController implements DockHandle {
       if (view instanceof MailView && !this.disposed) this.residency.keepMail(view.options.workspace, view.capture());
       view.dispose();
     }
-    this.views.clear(); this.viewSlot.replaceChildren(); this.ephemeral.clear();
+    this.views.clear(); this.syncShortcuts(); this.viewSlot.replaceChildren(); this.ephemeral.clear();
   }
-  discard(): void { this.setLease(false); for (const view of this.views.values()) view.dispose(); this.views.clear(); this.residency.discard(); this.viewSlot.replaceChildren(); }
+  discard(): void { this.setLease(false); for (const view of this.views.values()) view.dispose(); this.views.clear(); this.syncShortcuts(); this.residency.discard(); this.viewSlot.replaceChildren(); }
   dispose(): void {
     if (this.disposed) return;
     this.setLease(false); this.disposed = true; this.epoch++; this.generation++;
@@ -333,14 +337,14 @@ export class TargetController implements DockHandle {
     const previous = this.views.get(this.tab); this.tab = tab;
     const nav = JSON.stringify([tabs(this.caps), tab]);
     if (nav !== this.navSignature) {
-      this.navSignature = nav; const next = rail(this.caps, tab, t => this.showTab(t));
+      this.navSignature = nav; const next = rail(this.caps, tab, t => this.showTab(t), this.shortcuts.nodes);
       // Replacing only the rail keeps the attached view's scroll and focus.
       if (this.viewSlot.parentElement === this.main) this.main.firstElementChild!.replaceWith(next); else this.main.replaceChildren(next, this.viewSlot);
     }
     const view = this.views.get(tab) || this.createView(tab);
     if (view !== previous) previous?.setActive(false);
     if (view.host.parentElement !== this.viewSlot) this.viewSlot.replaceChildren(view.host);
-    view.setActive(this.active); this.settle(); this.ephemeral.render();
+    view.setActive(this.active); this.syncShortcuts(); this.settle(); this.ephemeral.render();
   }
   searchMail(text: string): void {
     this.showTab('search'); const search = this.views.get('search'); if (search instanceof SearchView) void search.search(text, 'mail');
@@ -358,7 +362,7 @@ export class TargetController implements DockHandle {
         snippet: id => unescapeText(this.currentRoom()?.rows.find(m => m.ext_msg_id === id)?.plain_fallback || mailText(id)),
       };
       if (tab === 'mail') {
-        const mail = new MailView({ api, plugin, workspace, ctx, store: this.drafts(workspace), canSend: caps.has('send'), state: this.residency.mailStates.get(workspace), onSearchAll: text => this.searchMail(text), onSync: (source, error) => this.hub.setSyncIssue(this.id, source, error || '') });
+        const mail = new MailView({ api, plugin, workspace, ctx, store: this.drafts(workspace), canSend: caps.has('send'), state: this.residency.mailStates.get(workspace), onSearchAll: text => this.searchMail(text), onRail: () => this.syncShortcuts(), onSync: (source, error) => this.hub.setSyncIssue(this.id, source, error || '') });
         this.residency.mailStates.delete(workspace); this.views.set(tab, mail); return mail;
       }
       const options = {

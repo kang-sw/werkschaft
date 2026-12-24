@@ -163,6 +163,19 @@
 
 /* Sheet width, rather than viewport width, selects the detail presentation. */
 .ec-rail{width:52px;padding-inline:0}.ec-nav{width:48px}
+/* Mail filters and folders, while the folder pane is hidden. They take the room under the tabs and scroll in it. */
+.ec-rail>*{flex-shrink:0}.ec-rail [hidden]{display:none}
+.ec-rail-divider,.ec-rail-subdivider{flex-shrink:0;width:28px;height:1px;margin:3px 10px;background:var(--wb-line)}
+.ec-rail-mail-shortcuts{display:flex;flex-direction:column;flex:1 1 auto;gap:3px;width:48px;min-height:0;padding:2px 0;overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin}
+.ec-rail-shortcut{position:relative;display:flex;align-items:center;justify-content:center;flex-shrink:0;width:100%;height:36px;padding:0;border:0;border-radius:10px;background:transparent;color:var(--wb-muted-fg);cursor:pointer}
+.ec-rail-shortcut:hover{background:var(--wb-muted);color:var(--wb-fg)}
+.ec-rail-shortcut[aria-current=true]{background:color-mix(in srgb,var(--wb-primary) 14%,var(--wb-card));color:var(--wb-fg)}
+.ec-rail-shortcut[aria-pressed=true]{background:var(--wb-now);color:var(--wb-on-now)}.ec-rail-shortcut[aria-pressed=true] .ec-icon{fill:currentColor}
+:is(.ec-nav,.ec-rail-shortcut):focus-visible{outline:1.5px solid var(--wb-primary);outline-offset:-1px}
+.ec-rail-glyph{position:relative;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px}.ec-rail-glyph>.ec-icon{width:18px;height:18px}
+.ec-rail-glyph[data-initial]::after{content:attr(data-initial);position:absolute;inset:5px 0 0;font:700 9px/11px var(--wb-sans,system-ui);text-align:center}
+.ec-rail-dot{width:9px;height:9px;border-radius:50%;background:currentColor}
+.ec-rail-badge{position:absolute;top:2px;right:3px;min-width:15px;height:14px;padding:0 3px;box-sizing:border-box;border-radius:999px;background:var(--wb-primary);color:var(--wb-primary-fg);font-size:9px;font-weight:700;line-height:14px;text-align:center;font-variant-numeric:tabular-nums}
 .ec-sidebar{width:230px;box-sizing:border-box}
 .ec-room-rows{display:flex;flex-direction:column;gap:3px}
 .ec-room-link{width:100%;box-sizing:border-box;padding:8px 6px}

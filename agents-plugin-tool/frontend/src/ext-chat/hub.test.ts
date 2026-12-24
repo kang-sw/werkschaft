@@ -230,12 +230,12 @@ async function fixture(t: TestContext, options: Options = {}) {
   const net = {
     drawers: options.drawers ?? [drawer('d1')], plugins: options.plugins ?? [plugin()], rooms: options.rooms ?? [room('a'), room('b')],
     workspaces: [{ workspace_ext_id: 'w', display_name: 'W' }], messages: { a: [message('one', 10)] } as Record<string, Message[]>, limits: {} as object,
-    service: { status: 'running', auth_state: 'connected' }, hits: [] as Message[], calls: [] as string[], hold: '', held: [] as { path: string; release(): void }[], fail: '',
+    service: { status: 'running', auth_state: 'connected' }, hits: [] as Message[], calls: [] as string[], hold: '', held: [] as { path: string; release(): void }[], fail: '', unread: 0,
   };
   const drafts = new Map<string, Record<string, unknown>>();
   const answerMail = (method: string, path: string, body: unknown): unknown => {
     const url = new URL('http://t' + path), [, , area = '', id = '', action = ''] = url.pathname.split('/'), input = typeof body === 'string' ? JSON.parse(body) as Record<string, unknown> : {};
-    if (area === 'folders') return { folders: [{ folder_ext_id: 'inbox', folder_role: 'inbox', name: 'Inbox', total_count: 1, unread_count: 0, draft_count: 0, agent_read_opt_in: false, mail: true, mail_triage: true }] };
+    if (area === 'folders') return { folders: [{ folder_ext_id: 'inbox', folder_role: 'inbox', name: 'Inbox', total_count: 1, unread_count: net.unread, draft_count: 0, agent_read_opt_in: false, mail: true, mail_triage: true }] };
     const mail = { ext_msg_id: 'm1', folder_ext_id: 'inbox', thread_root_id: 't1', sent_at: '2026-12-01T00:00:00Z', sender_name: 'Ann', subject: 'Plan', text_md: 'hello', has_attachments: false, size_bytes: 1, is_starred: false, is_unread: false, server_state: 'live' };
     if (area === 'threads') return id ? { messages: id === 't1' ? [mail] : [] } : { threads: [{ thread_id: 't1', message_count: 1, unread_count: 0, total_size_bytes: 1, has_attachments: false, is_starred: false, server_state: 'live', latest_ext_msg_id: 'm1', latest_sent_at: mail.sent_at, subject: 'Plan', sender_name: 'Ann' }] };
     if (area !== 'drafts') return {};
@@ -637,6 +637,32 @@ test('mail takes its breakpoints from the drawer root, not the shell beside the 
   const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' })] }), c = await f.open('m1'), root = node(c.root), host = node(c.mail()!.host);
   assert(observed(root)); assert(!observed(host));
   await f.layout(c, 1280); assert.equal(host.dataset.bp, 'wide'); await f.layout(c, 1279); assert.equal(host.dataset.bp, 'medium');
+});
+
+test('mail shortcuts fill the rail only while mail is current and its folder pane is hidden', async t => {
+  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail', workspace_ext_id: '' })] }); f.net.workspaces.push({ workspace_ext_id: 'x', display_name: 'X' });
+  const c = await f.open('m1'); await f.layout(c); const root = node(c.root), nav = (): FakeNode => root.querySelector('.ec-rail')!, slot = node(c.shortcuts.nodes[1]), keys = (): unknown[] => { assert.equal(slot.parent, nav(), 'the slot is in the rail'); assert.equal(root.querySelectorAll('.ec-rail-mail-shortcuts').length, 1); return slot.hidden ? [] : slot.children.map(n => n.dataset.shortcut); };
+  const all = ['starred', 'unread', undefined, 'folder:inbox'], toggle = (): void => press(root.querySelector('.em-sidebar-toggle'));
+  assert.deepEqual(keys(), all, 'a closed drawer on a medium panel'); toggle(); assert.deepEqual(keys(), []); toggle(); assert.deepEqual(keys(), all);
+  await f.layout(c, 1300); assert.deepEqual(keys(), [], 'a wide panel shows the pane'); toggle(); assert.deepEqual(keys(), all); toggle(); assert.deepEqual(keys(), []); await f.layout(c);
+  // Another tab replaces the rail around the slot and empties it. Nothing comes back until mail does.
+  const old = nav(); c.showTab('search'); assert.notEqual(nav(), old); assert.deepEqual(keys(), []); assert.equal(slot.children.length, 0);
+  f.net.unread = 4; f.events.send('chat.message', { workspace_ext_id: 'w' }); await drain(); assert.deepEqual(keys(), []);
+  c.showTab('mail'); await f.layout(c); assert.deepEqual(keys(), all); assert.equal(slot.querySelector('.ec-rail-badge')!.textContent, '4');
+  c.selectWorkspace('x'); assert.deepEqual(keys(), [], 'the folders of the other workspace are gone at once'); await drain(); await f.layout(c); assert.deepEqual(keys(), all); assert.equal(root.querySelectorAll('.ec-rail-mail-shortcuts').length, 1);
+  c.mail()!.filter({ starred_only: true }); await drain(); assert.equal(slot.children[0]!.getAttribute('aria-pressed'), 'true');
+  c.discard(); assert(slot.hidden); assert.equal(slot.children.length, 0);
+});
+
+test('new unread mail patches one shortcut and nothing else of the rail', async t => {
+  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' })] }), c = await f.open('m1'); await f.layout(c); const nav = node(c.root).querySelector('.ec-rail')!, slot = node(c.shortcuts.nodes[1]), inbox = slot.children.at(-1)!, before = nav.all();
+  inbox.focus(); slot.scrollTop = 30; FakeNode.writes = []; f.net.unread = 120; c.mail()!.refresh(); await drain();
+  const badge = inbox.querySelector('.ec-rail-badge')!; assert.equal(badge.textContent, '99+'); assert(!badge.hidden);
+  assert.equal(node(c.root).querySelector('.ec-rail'), nav); assert.deepEqual(nav.all().map((n, i) => n === before[i]), before.map(() => true)); assert.deepEqual([...new Set(FakeNode.writes.filter(n => nav.contains(n)))], [badge, inbox]);
+  assert.equal(doc.activeElement, inbox); assert.equal(slot.scrollTop, 30);
+  // Mail state never touches the tabs, and a card that is not shown is not written to.
+  press(slot.children[0]!); await drain(); assert.equal(node(c.root).querySelector('.ec-rail'), nav); assert.equal(c.mail()!.state.filters.starred_only, true);
+  f.hub.close(); await drain(); f.net.unread = 1; FakeNode.writes = []; c.mail()?.refresh(); await drain(); assert(!FakeNode.writes.some(n => nav.contains(n)));
 });
 
 test('pages without a gallery still open, keep and close drawers', async t => {

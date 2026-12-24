@@ -365,6 +365,41 @@ const run = {
     assert.equal(await frame.evaluate(() => document.querySelectorAll('.em-shell').length), 1);
   },
 
+  async rail({ page, frame }, c) {
+    await c.pick(); await c.width(900); await c.layout('list-only'); await c.idle();
+    const slot = c.$('.ec-rail > .ec-rail-mail-shortcuts'), at = key => slot.locator(`[data-shortcut="${key}"]`), pane = c.$('.em-sidebar-toggle'), scrim = c.$('.em-sidebar-scrim');
+    const order = () => slot.locator('[data-shortcut]').evaluateAll(all => all.map(n => n.dataset.shortcut)), emptied = async why => { await slot.waitFor({ state: 'hidden' }); assert.equal(await slot.locator('*').count(), 0, why); };
+    const folders = (await c.api('/api/ext/chat/mail/folders?' + c.scoped)).folders, roles = ['inbox', 'sent', 'drafts', 'archive', 'junk', 'trash'], rank = f => { const n = roles.indexOf(f.folder_role); return n < 0 ? roles.length : n; };
+    await slot.waitFor(); assert.deepEqual(await order(), ['starred', 'unread', ...folders.toSorted((a, b) => rank(a) - rank(b)).map(f => 'folder:' + f.folder_ext_id)]);
+    // Everything fits the narrow rail, and what does not fit its height is scrolled to.
+    const fits = () => slot.evaluate(n => { const rail = n.parentElement.getBoundingClientRect(), box = n.getBoundingClientRect(); return { width: rail.width, sideways: n.scrollWidth - n.clientWidth, inside: box.bottom <= rail.bottom + 1 && box.top >= rail.top, cut: [...n.querySelectorAll('button, .ec-rail-badge:not([hidden])')].filter(b => { const r = b.getBoundingClientRect(); return r.left < rail.left || r.right > rail.right || r.width < 12; }).length }; });
+    assert.deepEqual(await fits(), { width: 52, sideways: 0, inside: true, cut: 0 });
+    await page.setViewportSize({ width: wide.width, height: 480 }); await c.idle();
+    assert.ok(await slot.evaluate(n => n.scrollHeight > n.clientHeight + 40), 'a low panel scrolls the shortcuts'); assert.deepEqual(await fits(), { width: 52, sideways: 0, inside: true, cut: 0 });
+    // News from the server changes a badge. The reader's place in the rail stays.
+    const last = (await order()).at(-1), unread = async () => Number(await at('folder:mock-inbox').locator('.ec-rail-badge').textContent()), before = await unread(); assert.ok(before > 1, 'unread mail to begin with');
+    await at(last).focus(); const top = await slot.evaluate(n => { window.__rail = [n.parentElement, ...n.children]; n.scrollTop = n.scrollHeight; return n.scrollTop; }); assert.ok(top > 0);
+    await c.api('/api/ext/chat/mail/actions/mark-read', 'POST', { ...c.scope, ext_msg_ids: ['mock-mail-large'], unread: false });
+    await waitUntil('unread badge', async () => { const now = await unread(); return { ok: now === before - 1, detail: `${before} -> ${now}` }; }); await c.idle();
+    assert.deepEqual(await slot.evaluate((n, key) => ({ same: [n.parentElement, ...n.children].every((x, i) => x === window.__rail[i]) && window.__rail.length === n.children.length + 1, focus: document.activeElement?.dataset.shortcut === key, top: n.scrollTop }), last), { same: true, focus: true, top });
+    assert.equal(await at('folder:mock-inbox').getAttribute('aria-label'), await frame.evaluate(([name, count]) => window.wsT('js.extchat.mail_shortcut_unread', name, count), [folders.find(f => f.folder_role === 'inbox').name, before - 1]));
+    await page.setViewportSize(wide); await c.idle(); await at('unread').press('Tab');
+    assert.deepEqual(await at('folder:mock-inbox').evaluate(n => [document.activeElement === n, getComputedStyle(n).outlineStyle]), [true, 'solid'], 'the keyboard focus shows');
+    pass('rail shortcuts: order, fit, scroll, and an unread update in place');
+
+    await at('unread').click(); await c.group('ux-remote').waitFor({ state: 'detached' }); await c.group('mock-mail-report').waitFor(); assert.equal(await at('unread').getAttribute('aria-pressed'), 'true');
+    await at('unread').click(); await c.group('ux-remote').waitFor(); assert.equal(await at('unread').getAttribute('aria-pressed'), 'false');
+    await at('folder:mock-archive').click(); await c.group('mock-mail-archive-1').waitFor(); assert.equal(await at('folder:mock-archive').getAttribute('aria-current'), 'true'); assert.equal(await slot.locator('[aria-current]').count(), 1);
+    await at('folder:mock-drafts').click(); await c.$('.em-draft-menu').waitFor(); await c.$('.em-draft-menu').press('Escape'); await at('folder:mock-inbox').click(); await c.group('ux-remote').waitFor(); await c.idle();
+    pass('rail shortcuts filter the list and open folders');
+
+    // The folder pane and the shortcuts are never on screen together.
+    for (const width of [900, 640]) { await c.width(width); await slot.waitFor(); await pane.click(); await emptied(width + ': the drawer is open'); await scrim.click({ position: { x: 380, y: 200 } }); await slot.waitFor(); assert.equal(await slot.locator('[data-shortcut]').count(), folders.length + 2); }
+    await c.width(1300); await emptied('a wide panel shows the pane'); await pane.click(); await slot.waitFor();
+    await c.$('.ec-nav[data-tab="search"]').click(); await emptied('search has no mail shortcuts'); await c.$('.ec-nav[data-tab="mail"]').click(); await slot.waitFor(); assert.equal(await c.$('.ec-rail-mail-shortcuts').count(), 1);
+    await pane.click(); await emptied('the pane is back'); pass('rail shortcuts stand in for a hidden folder pane only');
+  },
+
   async drafts({ page, frame }, c) {
     await c.pick(); await c.width(900); await c.layout('list-only'); await c.idle();
     const first = await c.compose(), place = () => c.strip.evaluate(n => { const r = n.getBoundingClientRect(); return [r.top, r.height, r.left, r.width]; });

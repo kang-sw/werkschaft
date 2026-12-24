@@ -356,7 +356,7 @@ func TestExtMailUXBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("live daemon and Chromium")
 	}
-	scenarios := []string{"layout", "list", "drafts", "suggestions", "guard", "html", "archive"}
+	scenarios := []string{"layout", "list", "rail", "drafts", "suggestions", "guard", "html", "archive"}
 	if os.Getenv("WS_EXT_CHAT_CAPTURES") != "" {
 		scenarios = append(scenarios, "captures")
 	}

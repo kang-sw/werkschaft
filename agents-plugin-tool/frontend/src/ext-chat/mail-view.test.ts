@@ -194,6 +194,32 @@ test('a narrow sidebar is a drawer that closes itself, a wide one a column that 
   measure(f.sheet, 1300); assert(!side.matches('.collapsed') && !side.matches('.drawer-closed')); press(node(view.toolbar.sidebarButton)); assert(side.matches('.collapsed')); assert.equal(view.capture().sidebarCollapsed, true);
 });
 
+test('the rail is told what stands in for a hidden folder pane, and only when that changes', async () => {
+  const f = fixture({ a: [mail('a1')] }, [folder('trash', { unread_count: 0 }), folder('inbox')]), view = await f.open(1300); let told = 0; view.options.onRail = () => { told++; };
+  const toggle = (): void => press(node(view.toolbar.sidebarButton)), unread = (): number | undefined => view.rail?.folders[0]!.unread, starred = (): boolean | undefined => view.rail?.starred, news = (): number => { const n = told; told = 0; return n; };
+  assert.equal(view.rail, null, 'a wide column needs no stand-in'); toggle(); assert.equal(news(), 1); assert.deepEqual(view.rail, { folder: 'inbox', starred: false, unread: false, folders: [{ id: 'inbox', role: 'inbox', name: 'inbox', unread: 3 }, { id: 'trash', role: 'trash', name: 'trash', unread: 0 }] });
+  // Redraws, other layouts, opened mails and answers without news say nothing.
+  measure(f.sheet, 1301); view.layout('list-only'); view.pick('a'); view.refresh(); await drain(); assert.equal(news(), 0);
+  f.net.folders = [folder('trash', { unread_count: 0 }), folder('inbox', { unread_count: 2 })]; view.refresh(); await drain(); assert.equal(news(), 1); assert.equal(unread(), 2);
+  view.filter({ starred_only: true }); await drain(); assert.equal(news(), 1); assert.equal(starred(), true); view.filter({ query: 'plan' }); await drain(); assert.equal(news(), 0, 'a search is not a shortcut');
+  toggle(); assert.equal(news(), 1); assert.equal(view.rail, null); f.net.folders = [folder('inbox', { unread_count: 7 })]; view.refresh(); await drain(); assert.equal(news(), 0, 'nothing to say beside an open pane');
+  // Below the wide breakpoint the pane is a drawer: closed first, then opened and closed.
+  measure(f.sheet, 900); assert.equal(news(), 1); assert.equal(unread(), 7); measure(f.sheet, 640); assert.equal(news(), 0); toggle(); assert.equal(news(), 1); assert.equal(view.rail, null); node(view.sidebar.scrim).onclick!({}); assert.equal(news(), 1); assert.equal(unread(), 7);
+  view.setActive(false); f.net.folders = [folder('inbox', { unread_count: 1 })]; view.refresh(); await drain(); assert.equal(news(), 0, 'a hidden view does nothing'); view.setActive(true); await drain(); assert.equal(news(), 1); assert.equal(unread(), 1); view.dispose();
+});
+
+test('a folder picked from outside does what the folder pane does', async () => {
+  const folders = [folder('inbox'), folder('drafts', { draft_count: 1 }), folder('trash')], picked = async (pick: (view: View, id: string) => void): Promise<unknown[]> => {
+    const f = fixture({ a: [mail('a1')] }, folders), view = await f.open(900), menu = one(node(view.host), 'em-draft-menu'); let got: unknown[] = [];
+    for (const id of ['trash', 'drafts', 'drafts']) { pick(view, id); await drain(); got = [...got, view.state.folder, view.rail?.folder, menu.hidden, view.sidebar.open, f.of('/mail/threads').length]; }
+    view.dispose(); return got;
+  };
+  const { MailRailShortcuts } = await import('./mail-rail-shortcuts.ts');
+  const pane = await picked((view, id) => { press(node(view.toolbar.sidebarButton)); press(one(node(view.sidebar.host).all().find(n => n.dataset.folder === id)!, 'em-folder-btn')); });
+  const rail = await picked((view, id) => { const shortcuts = new MailRailShortcuts(); shortcuts.update(view); press(node(shortcuts.nodes[1]).children.find(n => n.dataset.shortcut === 'folder:' + id)!); });
+  assert.deepEqual(rail, pane); assert.equal(rail[5], 'drafts'); assert.equal(rail[7], false, 'the drafts are listed');
+});
+
 test('an unread row says so in every layout and density, a read one never', async () => {
   const f = fixture({ a: [mail('a1', { is_unread: true })], b: [mail('b1')] }), view = await f.open(1400), rows = ['a', 'b'].map(id => node(view.list.rows.get(id)!.row));
   for (const [width, layout, kind] of [[1400, 'split-right', 'em-mail-row-card'], [1400, 'list-only', 'em-mail-row-table'], [900, 'list-only', 'em-mail-row-table'], [640, 'list-only', 'em-mail-row-table']] as const) {
