@@ -311,17 +311,7 @@
       "registered_at": "2026-12-10T10:46:16Z"
     },
     "261210-feat-electron-ctrl-r-card-routing": {
-      "registered_at": "2026-12-10T09:34:18Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "active",
-        "touched_at": "2026-12-10T12:49:45Z",
-        "impl": {
-          "branch": "impl/develop/pecan-snide-oval"
-        }
-      }
+      "registered_at": "2026-12-10T09:34:18Z"
     },
     "261210-feat-periodic-ephemeral-project-triage-agent": {
       "registered_at": "2026-12-10T11:01:20Z"
