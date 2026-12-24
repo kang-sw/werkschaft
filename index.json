@@ -488,7 +488,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T00:52:30Z"
+        "touched_at": "2026-12-24T00:52:57Z",
+        "impl": {
+          "branch": "impl/develop/xerox-lilac-spur"
+        }
       }
     },
     "261224-refactor-split-mcp-core-wave2-batch2": {
