@@ -301,8 +301,10 @@ func (r *Runner) agentRouting(caller AgentCaller, usable map[string]map[string]w
 		out.Error = gerr.Error()
 		return out, nil
 	}
+	// One bundle-first context for every listed token, read from memory.
+	tierCtx := r.TierContext(caller)
 	entry := func(token string) (AgentRouteEntry, bool) {
-		res, err := graph.Resolve(token, caller.Harness, r.RootLeadHarness(caller))
+		res, err := graph.ResolveIn(token, tierCtx)
 		if err != nil {
 			return AgentRouteEntry{Tier: token, Error: err.Error()}, true
 		}
@@ -433,6 +435,16 @@ func (r *Runner) resolveTierClassified(caller AgentCaller, tier string) (harness
 	}
 	switch h, t, dotted := strings.Cut(raw, "."); {
 	case directLead:
+		// A root lead launched from a live bundle routes @lead.<size> through
+		// the graph, like agent.tiers and config.resolve_agent (7332). A graph
+		// error or a harness fallback keeps the direct harness path below.
+		if r.RootLeadTierBundle(caller) != "" {
+			if graph, gerr := r.tierGraph(caller); gerr == nil {
+				if res, rerr := graph.ResolveIn(raw, r.TierContext(caller)); rerr == nil && res.Bundle != "" {
+					return r.routedBundle(caller, resolver, tier, res, graph)
+				}
+			}
+		}
 		harness, bare = r.RootLeadHarness(caller), size
 		if harness == "" {
 			return "", "", mapping, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: missing root lead harness context", tier))
@@ -467,7 +479,7 @@ func (r *Runner) resolveTierClassified(caller AgentCaller, tier string) (harness
 			if gerr != nil {
 				return "", "", mapping, bundle, gerr
 			}
-			res, rerr := graph.Resolve(raw, caller.Harness, r.RootLeadHarness(caller))
+			res, rerr := graph.ResolveIn(raw, r.TierContext(caller))
 			if rerr != nil {
 				return "", "", mapping, bundle, r.tierRefusal(caller, resolver, rerr.Error())
 			}
@@ -521,7 +533,7 @@ func (r *Runner) routeBare(caller AgentCaller, raw string) (res wsconfig.TierRes
 	if err != nil {
 		return res, nil, err
 	}
-	res, err = graph.Resolve(raw, caller.Harness, r.RootLeadHarness(caller))
+	res, err = graph.ResolveIn(raw, r.TierContext(caller))
 	if err != nil {
 		return res, nil, err
 	}

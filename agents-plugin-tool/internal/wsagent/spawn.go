@@ -108,6 +108,9 @@ type SpawnSpec struct {
 	spawnerBackend string
 	// rootLeadHarness is the caller's resolved tree root, copied to every child.
 	rootLeadHarness string
+	// rootLeadTierBundle is the caller's resolved root-lead bundle, copied to
+	// every child as its detached-ancestry fallback (Record.RootLeadTierBundle).
+	rootLeadTierBundle string
 	// parentWorkflowMode is the spawning caller's trusted deny-only
 	// workflow restriction (AgentCaller.ParentWorkflowMode): only a mode
 	// that hides software-workflow tools is recorded, on every launch and
@@ -149,6 +152,7 @@ func (spec *SpawnSpec) apply(rec *Record) {
 		rec.Provider = spec.provider
 	}
 	rec.RootLeadHarness = spec.rootLeadHarness
+	rec.RootLeadTierBundle = spec.rootLeadTierBundle
 	if _, ok := parentWorkflowModeSpec(spec.parentWorkflowMode); ok {
 		rec.ParentWorkflowMode = spec.parentWorkflowMode
 	}

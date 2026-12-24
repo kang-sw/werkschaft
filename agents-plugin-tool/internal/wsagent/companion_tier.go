@@ -257,7 +257,7 @@ func (r *Runner) companionExplicitTier(cfg wsconfig.Options, raw, first string, 
 		if err != nil {
 			return CompanionTierResolution{}, err
 		}
-		routed, err := graph.Resolve(raw, first, r.RootLeadHarness(caller))
+		routed, err := graph.ResolveIn(raw, r.TierContext(caller))
 		if err != nil {
 			return CompanionTierResolution{}, err
 		}

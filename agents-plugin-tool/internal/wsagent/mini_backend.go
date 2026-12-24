@@ -52,7 +52,12 @@ func (r *Runner) SwitchMiniBackend(ctx context.Context, id string, spec HarnessS
 			return err
 		}
 		if rec.Backend == target.backend && rec.Provider == target.provider {
-			if err := c.update(func(rec *Record) { rec.Model, rec.Effort = target.model, target.effort }); err != nil {
+			// A manual model/effort override drops the tier bundle binding, as
+			// a model change and a harness switch do (applyTier).
+			if err := c.update(func(rec *Record) {
+				rec.Model, rec.Effort = target.model, target.effort
+				rec.TierBundle, rec.TierBundleTier = "", ""
+			}); err != nil {
 				return err
 			}
 			c.changed(false)
