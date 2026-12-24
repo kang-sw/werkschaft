@@ -568,7 +568,14 @@
       "registered_at": "2026-12-24T01:45:19Z"
     },
     "261224-refactor-split-frontend-ts-wave2-batch3a": {
-      "registered_at": "2026-12-24T01:33:59Z"
+      "registered_at": "2026-12-24T01:33:59Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T02:43:49Z"
+      }
     },
     "261224-refactor-split-wsagent-create-tools-startup-wave2": {
       "registered_at": "2026-12-24T01:02:11Z",
