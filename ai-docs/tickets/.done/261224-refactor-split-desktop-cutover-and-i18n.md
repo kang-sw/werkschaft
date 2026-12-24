@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 4e353170caca7f2c
 sage-review-completeness-reviewed: 4e353170caca7f2c
+completed: 2026-12-24
 ---
 
 # Split Oversized `desktop/electron` CJS Files (`cutover-process.cjs`, `i18n.cjs`) `<= 30 KiB`
@@ -81,3 +82,28 @@ Verification:
 1. `(cd agents-plugin-tool/desktop && node --check electron/cutover-process.cjs electron/cutover-process-parsers.cjs electron/cutover-process-tools.cjs electron/i18n.cjs electron/i18n-en.cjs electron/i18n-ko.cjs && node --test test/cutover-process.test.cjs test/cutover-process-production.test.cjs test/i18n.test.cjs)`
 2. `(cd agents-plugin-tool/desktop && npm test)` (run via `ws/exec.locked`)
 3. Confirm `git diff -- agents-plugin-tool/desktop/electron/main.cjs agents-plugin-tool/desktop/test/main-harness.cjs agents-plugin-tool/internal agents-plugin-tool/cmd agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv .gitattributes` is empty, `wc -c <= 30,720` with LF-only EOL (`! grep -l $'\r' agents-plugin-tool/desktop/electron/{cutover-process,cutover-process-parsers,cutover-process-tools,i18n,i18n-en,i18n-ko}.cjs`), and exact `module.exports` key parity (`node -e "const c=require('./agents-plugin-tool/desktop/electron/cutover-process.cjs'),i=require('./agents-plugin-tool/desktop/electron/i18n.cjs'); console.log(Object.keys(c).length, Object.keys(i).join(','));"` -> `25` and `resolveLocale,translate,messages,localizeDaemonReason`).
+
+### Result (4089cbb68c) - 2026-12-24
+
+- **Landed (`4089cbb68c4fcc4abf0144fee43289c6e5cb2dbe`):**
+  - Split `agents-plugin-tool/desktop/electron/cutover-process.cjs` (`53,415 B`) into 3 acyclic CommonJS files (`parsers` -> `tools` -> facade):
+    - `agents-plugin-tool/desktop/electron/cutover-process-parsers.cjs` (`16,825 B`, LF): constants, pure probe/listener parsers, and outcome builders.
+    - `agents-plugin-tool/desktop/electron/cutover-process-tools.cjs` (`16,953 B`, LF): `windowsListenerScript`, `WINDOWS_SCRIPT`, `defaultExecFile`, `canonicalImagePath`, and `createCutoverProcessTools` (split at its actual closing brace `L681`, correcting the approximate `L679`/`L680` line-boundary note in `## Decisions`).
+    - `agents-plugin-tool/desktop/electron/cutover-process.cjs` (`22,130 B`, LF): `queryListenerStatus`, `captureCutoverOwnerProof`, `stopPriorDaemonDirect`, and exact 25-key `module.exports` re-export facade.
+  - Split `agents-plugin-tool/desktop/electron/i18n.cjs` (`45,337 B`) into 3 CommonJS files:
+    - `agents-plugin-tool/desktop/electron/i18n-en.cjs` (`17,856 B`, LF): 184-entry `en` catalog.
+    - `agents-plugin-tool/desktop/electron/i18n-ko.cjs` (`22,274 B`, LF): 184-entry `ko` catalog.
+    - `agents-plugin-tool/desktop/electron/i18n.cjs` (`4,696 B`, LF): `{ en: require('./i18n-en.cjs'), ko: require('./i18n-ko.cjs') }`, `resolveLocale`, `translate`, `DAEMON_REASON_KEYS`, `DAEMON_REASON_PLAIN_KEYS`, `localizeDaemonReason`, and exact 4-key `module.exports` facade.
+  - Zero edits to `desktop/electron/main.cjs`, `desktop/test/main-harness.cjs`, Go code, packaging scripts, `allowlist.tsv`, or `.gitattributes`.
+- **Verification:**
+  - `node --check` on all 6 `.cjs` files: pass.
+  - `wc -c` <= `30,720 B` (`4,696`–`22,274 B`) and `! grep -l $'\r'` (LF-only): pass.
+  - Export & catalog parity vs `HEAD`: exact 25-key `cutover-process.cjs` and 4-key `i18n.cjs` (`resolveLocale,translate,messages,localizeDaemonReason`) parity, `deepStrictEqual` `messages.en`/`messages.ko`, acyclic require graph, `package-app.cjs` `appSourceFiles()` inclusion, and strict binding audit confirming all 47 cross-split destructured bindings defined with zero unbound original top-level identifiers inside catch-all `try/catch` blocks: pass.
+  - `(cd agents-plugin-tool/desktop && node --test test/cutover-process.test.cjs test/cutover-process-production.test.cjs test/i18n.test.cjs)`: pass (`61/61`: 28 + 19 + 14 top-level `test()` cases).
+  - `(cd agents-plugin-tool/desktop && NODE_PATH=/Users/kang-sw/devenv/agents-plugin-tool/desktop/node_modules npm test)` via `ws/exec.locked`: pass (`1148` pass, `0` fail, `6` native-Windows-only skips on macOS; `NODE_PATH` pointed at main checkout's `desktop/node_modules` because pooled worktree lacks `resedit`).
+- **Full review (`d593496c5a299abf4e2ef8cb02ce155fc6025019..4089cbb68c4fcc4abf0144fee43289c6e5cb2dbe`):** all 4 independent read-only `:large` lenses (`correctness`, `fit`, `test`, `performance`) cleared clean with recorded receipts (1 optional Minor in `fit`: `LISTENER_VACANT` exported from `cutover-process-parsers.cjs` for symmetry with `LISTENER_UNKNOWN`, left intact).
+
+
+## Resolution (2026-12-24)
+
+Split cutover-process.cjs and i18n.cjs into 6 <=30KiB CJS modules with exact module.exports parity, 1148/1148 full desktop test pass, and 4/4 clean :large reviews.
