@@ -26,7 +26,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wswhiteboard/assets/page-bpc.css|.bpc-voice-pill[data-state=\"transcribing\"] .bpc-vdot, .bpc-voice-pill[data-state=\"refining\"] .bpc-vdot": "ws-step-rot",
 		"wswhiteboard/assets/page-bpc.css|.bpc-mic[data-state=\"transcribing\"]::after, .bpc-mic[data-state=\"refining\"]::after":                     "ws-step-rot",
 		"wsdashboard/assets/dashboard-gitpage.css|.gp-page .wtsize.gp-wt-scan::before":                                                                "ws-step-rot",
-		"wsdashboard/assets/dashboard-rail.css|.rail .hb.perm::after":                                                                                 "ws-perm-blink",
+		"wsdashboard/assets/dashboard-rail-tree.css|.rail .hb.perm::after":                                                                            "ws-perm-blink",
 		"wsdashboard/assets/dashboard-voice.css|[data-voice-span=\"refining\"]::after":                                                                "ws-step-rot",
 		"wsdashboard/assets/dashboard-voice.css|[data-voice-span=\"listening\"]::after":                                                               "ws-eq8",
 		"wsdashboard/assets/dashboard-board-audit.css|.board-audit[data-state=\"running\"] .li":                                                       "ws-step-rot",

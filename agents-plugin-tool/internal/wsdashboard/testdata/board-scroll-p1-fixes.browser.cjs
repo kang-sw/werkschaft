@@ -32,7 +32,7 @@ function buildFixtureHtml(opts = {}) {
     readAsset(WSD, 'dashboard-status.css'),
     readAsset(WSD, 'dashboard-user-alert.css'),
     readAsset(WSD, 'dashboard-layout.css'),
-    readAsset(WSD, 'dashboard-board.css'),
+    readAssetSource('wsdashboard', 'dashboard-board.css'),
   ].join('\n');
 
   const sprite = readAsset(WSW, 'sprite.svg');

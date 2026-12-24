@@ -4,9 +4,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const assets = path.join(__dirname, '../assets');
-const railCSS = fs.readFileSync(path.join(assets, 'dashboard-rail.css'), 'utf8');
+const railPart1 = fs.readFileSync(path.join(assets, 'dashboard-rail.css'), 'utf8');
+const railPart2 = fs.readFileSync(path.join(assets, 'dashboard-rail-tree.css'), 'utf8');
+const railCSS = readAssetSource('wsdashboard', 'dashboard-rail.css');
 const overlayCSS = fs.readFileSync(path.join(assets, 'dashboard-rail-overlays.css'), 'utf8');
 const popCSS = fs.readFileSync(path.join(assets, 'dashboard-rail-popovers.css'), 'utf8');
 
@@ -64,7 +67,8 @@ test('session links retain their left overhang room, squad leader badge, and cli
 });
 
 test('rail stylesheets stay below 40,960 B and add no :has() selectors', () => {
-  assert.ok(Buffer.byteLength(railCSS) < 40960, `dashboard-rail.css is ${Buffer.byteLength(railCSS)} B`);
+  assert.ok(Buffer.byteLength(railPart1) < 40960, `dashboard-rail.css is ${Buffer.byteLength(railPart1)} B`);
+  assert.ok(Buffer.byteLength(railPart2) < 40960, `dashboard-rail-tree.css is ${Buffer.byteLength(railPart2)} B`);
   assert.ok(Buffer.byteLength(overlayCSS) < 40960, `dashboard-rail-overlays.css is ${Buffer.byteLength(overlayCSS)} B`);
   assert.ok(Buffer.byteLength(popCSS) < 40960, `dashboard-rail-popovers.css is ${Buffer.byteLength(popCSS)} B`);
   assert.equal((railCSS.match(/:has\(/g) || []).length, 1);

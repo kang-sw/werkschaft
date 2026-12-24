@@ -41,7 +41,7 @@ func TestRailHarnessIcon(t *testing.T) {
 	if !strings.Contains(motion, ".ws-ring-mask {") || !strings.Contains(motion, "mask-composite: exclude") {
 		t.Error("stationary perimeter mask missing")
 	}
-	rail := mustAsset(t, "dashboard-rail.css")
+	rail := mustAsset(t, "dashboard-rail.css") + mustAsset(t, "dashboard-rail-tree.css")
 	var permission, ring string
 	for _, rule := range motionCSSRules(stripMotionCSSComments(rail)) {
 		if rule.reduced {
@@ -93,7 +93,7 @@ func TestHarnessBadgeFont(t *testing.T) {
 
 // TestRailUnreadAttentionCSS pins the static unread wash and ring.
 func TestRailUnreadAttentionCSS(t *testing.T) {
-	css := mustAsset(t, "dashboard-rail.css")
+	css := mustAsset(t, "dashboard-rail.css") + mustAsset(t, "dashboard-rail-tree.css")
 	for _, want := range []string{"background: var(--ring-perm);", "opacity: .16;", "box-shadow: 0 0 0 2px var(--ring-perm);"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("static attention CSS lacks %q", want)

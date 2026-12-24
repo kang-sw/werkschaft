@@ -14,7 +14,7 @@ const boardSrc = [
   'dashboard-board.js',
   'dashboard-board-mount.js',
 ].map(f => fs.readFileSync(path.join(__dirname, '../assets', f), 'utf8')).join('');
-const boardCssSrc = fs.readFileSync(path.join(__dirname, '../assets/dashboard-board.css'), 'utf8');
+const boardCssSrc = readAssetSource('wsdashboard', 'dashboard-board.css');
 
 function makeClassList(el) {
   const list = () => (el.attrs.class || '').split(/\s+/).filter(Boolean);

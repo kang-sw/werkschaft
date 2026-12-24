@@ -63,6 +63,11 @@ func TestPanelHeaderRowsBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dashBoardControlsCSS, err := os.ReadFile(filepath.Join("..", "wsdashboard", "assets", "dashboard-board-controls.css"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dashBoardCSS = append(dashBoardCSS, dashBoardControlsCSS...)
 	maxSVG, err := os.ReadFile(filepath.Join("..", "wsdashboard", "assets", "lucide", "icons", "maximize-2.svg"))
 	if err != nil {
 		t.Fatal(err)

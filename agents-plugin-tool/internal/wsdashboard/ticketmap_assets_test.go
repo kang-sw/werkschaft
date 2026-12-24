@@ -39,8 +39,8 @@ func TestTicketMapAssetPositions(t *testing.T) {
 		}
 	}
 	c := tmFileIndex(dashboardStyleFiles, "dashboard-drawer.css")
-	if c < 0 || tmFileIndex(dashboardStyleFiles, "dashboard-ticketmap.css") != c+1 || tmFileIndex(dashboardStyleFiles, "dashboard-ticketmap-date.css") != c+2 {
-		t.Errorf("dashboardStyleFiles = %v; want dashboard-ticketmap.css and dashboard-ticketmap-date.css right after dashboard-drawer.css", dashboardStyleFiles)
+	if c < 0 || tmFileIndex(dashboardStyleFiles, "dashboard-ticketmap.css") != c+1 || tmFileIndex(dashboardStyleFiles, "dashboard-ticketmap-focus.css") != c+2 || tmFileIndex(dashboardStyleFiles, "dashboard-ticketmap-date.css") != c+3 {
+		t.Errorf("dashboardStyleFiles = %v; want dashboard-ticketmap.css, dashboard-ticketmap-focus.css, and dashboard-ticketmap-date.css right after dashboard-drawer.css", dashboardStyleFiles)
 	}
 }
 
@@ -102,9 +102,13 @@ func TestTicketMapScriptScope(t *testing.T) {
 // dashboard's existing shown-state class .on, only compounded onto a d-tm-
 // class (View C's placed labels: .d-tm-lb.on); it is never a new name.
 func TestTicketMapCSSScope(t *testing.T) {
-	raw, err := dashboardFS.ReadFile("assets/dashboard-ticketmap.css")
-	if err != nil {
-		t.Fatal(err)
+	var raw []byte
+	for _, part := range []string{"assets/dashboard-ticketmap.css", "assets/dashboard-ticketmap-focus.css"} {
+		chunk, err := dashboardFS.ReadFile(part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = append(raw, chunk...)
 	}
 	css := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(string(raw), "")
 	classes, ids := 0, 0
@@ -204,7 +208,7 @@ func TestTicketMapPageIntegration(t *testing.T) {
 			t.Errorf("dashboard.js still names the retired %s", gone)
 		}
 	}
-	for _, name := range []string{"assets/dashboard-drawer.css", "assets/dashboard-ticketmap.css", "assets/dashboard-ide-shell.css", "assets/dashboard-rail.css", "assets/dashboard-rail-overlays.css", "assets/dashboard-rail-popovers.css", "assets/dashboard-rail-leads.css", "assets/dashboard-gallery.css"} {
+	for _, name := range []string{"assets/dashboard-drawer.css", "assets/dashboard-ticketmap.css", "assets/dashboard-ticketmap-focus.css", "assets/dashboard-ide-shell.css", "assets/dashboard-rail.css", "assets/dashboard-rail-tree.css", "assets/dashboard-rail-overlays.css", "assets/dashboard-rail-popovers.css", "assets/dashboard-rail-leads.css", "assets/dashboard-gallery.css"} {
 		raw, err := dashboardFS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -221,7 +225,7 @@ func TestTicketMapSourcesNameNoRepositoryTickets(t *testing.T) {
 	stem := regexp.MustCompile(`\b\d{6}-(feat|bug|refactor|chore|research|epic)-[a-z0-9-]+`)
 	path := regexp.MustCompile(`ai-docs/tickets/(ready|todo|idea|\.done|\.dropped)/\d`)
 	for _, name := range []string{
-		"assets/dashboard-ticketmap.js", "assets/dashboard-ticketmap-ui.js", "assets/dashboard-ticketmap-lifecycle.js", "assets/dashboard-ticketmap-viewb.js", "assets/dashboard-ticketmap.css",
+		"assets/dashboard-ticketmap.js", "assets/dashboard-ticketmap-ui.js", "assets/dashboard-ticketmap-lifecycle.js", "assets/dashboard-ticketmap-viewb.js", "assets/dashboard-ticketmap.css", "assets/dashboard-ticketmap-focus.css",
 		"assets/dashboard-ticketmap-geom.js", "assets/dashboard-ticketmap-graph.js", "assets/dashboard-ticketmap-graph-render.js", "assets/dashboard-ticketmap-date.js", "assets/dashboard-ticketmap-date.css",
 		"assets/dashboard-drawer.js", "assets/dashboard-shell-companion.js", "assets/dashboard-shell-host.js", "assets/dashboard-shell-bridge.js", "assets/dashboard-lifecycle.js", "assets/overview-cards.js", "assets/overview-refresh.js", "assets/overview.js", "pages.go",
 	} {

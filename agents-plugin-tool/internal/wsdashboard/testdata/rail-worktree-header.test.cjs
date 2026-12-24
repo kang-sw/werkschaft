@@ -4,9 +4,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const assets = path.join(__dirname, '../assets');
-const css = fs.readFileSync(path.join(assets, 'dashboard-rail.css'), 'utf8');
+const css = readAssetSource('wsdashboard', 'dashboard-rail.css');
 const template = fs.readFileSync(path.join(assets, 'dashboard.tmpl'), 'utf8');
 const rule = selector => {
   const found = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]

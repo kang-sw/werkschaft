@@ -142,7 +142,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 test('Bundle A Item 1: live dashboard overlays remove backdrop-filter except the agent glass surface', () => {
   const convFiles = ['dashboard-conversation.css', 'dashboard-composer.css', 'dashboard-composer-input.css', 'dashboard-conv-trace.css', 'dashboard-conv-turns.css'];
   const conv = convFiles.map(readAsset).join('');
-  const ticketmap = readAsset('dashboard-ticketmap.css');
+  const ticketmap = readAssetSource('wsdashboard', 'dashboard-ticketmap.css');
   const rail = readAssetSource('wsdashboard', 'dashboard.css');
   const newSession = readAsset('dashboard-new-session.css');
   const establishedGlass = css => css

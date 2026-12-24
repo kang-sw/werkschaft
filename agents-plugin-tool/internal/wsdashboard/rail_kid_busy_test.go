@@ -191,7 +191,11 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rail := string(railBytes)
+	railTreeBytes, err := dashboardTestAsset("dashboard-rail-tree.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rail := string(railBytes) + string(railTreeBytes)
 	for _, gone := range []string{`@keyframes rail-blink`, `.rail .sbn`, `.rail .hb.sm ~ .sbn`} {
 		if strings.Contains(rail, gone) {
 			t.Errorf("dashboard-rail.css still contains retired %q", gone)
