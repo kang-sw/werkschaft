@@ -37,7 +37,12 @@ type routerAttachment struct {
 	Lines    int    `json:"lines,omitempty"`
 }
 
-func (q routerQuery) explore() bool { return !q.Board && strings.TrimSpace(q.Text) != "" }
+// explore reports whether an explorer target may be offered: non-board
+// input carrying its own text or attachment metadata. An attachment-only
+// send is classified like any other; uncertain intent stays on the Lead.
+func (q routerQuery) explore() bool {
+	return !q.Board && (strings.TrimSpace(q.Text) != "" || len(q.Attachments) != 0)
+}
 
 func (q routerQuery) equal(o routerQuery) bool {
 	return q.Text == o.Text && q.Board == o.Board && slices.Equal(q.Attachments, o.Attachments)

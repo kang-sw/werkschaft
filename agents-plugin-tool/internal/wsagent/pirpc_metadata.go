@@ -213,6 +213,28 @@ func (b PiRPCBackend) modelMetadata(ctx context.Context, home, provider, model s
 	return m
 }
 
+var _ routerImageInput = PiRPCBackend{}
+
+// ReadsImageInput answers only from the catalog snapshot already published
+// for an OpenRouter model (never a load or fetch): declared image input
+// reads images, declared text-only input does not. Any other model,
+// including an unpublished ID or a provider with no modality metadata, is
+// unknown.
+func (b PiRPCBackend) ReadsImageInput(provider, model string) (reads, known bool) {
+	id := openRouterModelID(provider, model)
+	catalog := b.openRouterCatalog()
+	if id == "" || catalog == nil {
+		return false, false
+	}
+	catalog.mu.Lock()
+	m, ok := catalog.snapshot.metadata[id]
+	catalog.mu.Unlock()
+	if !ok || m.Input == nil {
+		return false, false
+	}
+	return slices.Contains(m.Input, "image"), true
+}
+
 func (b PiRPCBackend) summaryContextWindow(ctx context.Context, provider, model string) int64 {
 	id := openRouterModelID(provider, model)
 	if id == "" || ctx.Err() != nil {

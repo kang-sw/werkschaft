@@ -58,7 +58,6 @@ func TestRouterLeadDeliveryOutcomes(t *testing.T) {
 		{"busy steer", true, false, routerDelivery("lead", "high", false, "steer"), false, true, 0},
 		{"busy replacing steer", true, true, routerDelivery("lead", "high", false, "steer"), false, true, 0},
 		{"busy follow_up", true, false, routerDelivery("lead", "high", false, "follow_up"), false, false, 0},
-		{"busy missing delivery", true, false, `{"route":"lead","confidence":"high","mixed":false}`, false, false, 0},
 		{"idle steer", false, false, routerDelivery("lead", "high", false, "steer"), false, false, 1},
 		{"busy low steer", true, false, routerDelivery("lead", "low", false, "steer"), false, false, 1},
 		{"busy medium steer", true, false, routerDelivery("lead", "medium", false, "steer"), false, false, 1},
@@ -193,29 +192,74 @@ func TestRouterAttachmentMetadataQuery(t *testing.T) {
 		t.Fatalf("prompt query %q count %d attachments %+v", prompt.Query, prompt.Count, prompt.Attachments)
 	}
 
-	// An attachment-only send is eligible. Explore needs a question, so an
-	// idle Lead has no alternative target, while a busy Lead still gets a
-	// delivery decision.
-	only := wsinbox.Entry{User: true, Operator: true, Routing: &wsinbox.RouterInput{
-		Attachments: []wsinbox.RouterAttachment{{Name: "trace.log", MIME: "text/plain", Path: "/uploads/trace.log"}},
-	}}
-	if f.runner.ClassifyPageInput(context.Background(), f.c.id, only) != nil || len(f.pool.requests()) != 1 {
-		t.Fatal("idle attachment-only send had a target besides the Lead")
-	}
-	setRouterLeadState(t, f.c, true, false)
-	f.pool.script("haiku", supervisorPoolReply{text: routerDelivery("lead", "high", false, "steer")})
-	if route, ok := f.runner.ClassifyPageInput(context.Background(), f.c.id, only).(*leadRoute); !ok || !route.steer || len(f.pool.requests()) != 2 {
-		t.Fatal("busy attachment-only send was not classified for delivery")
-	}
-	checkRouterSchema(t, f.pool.requests()[1], "lead")
-	if !strings.Contains(f.pool.requests()[1].Prompt, "trace.log") {
-		t.Fatalf("attachment-only prompt = %s", f.pool.requests()[1].Prompt)
-	}
-
 	// Explicit steer is the user's own delivery choice and never classified.
 	steer := routerQuestion("Stop now")
 	steer.Steer = true
-	if f.runner.ClassifyPageInput(context.Background(), f.c.id, steer) != nil || len(f.pool.requests()) != 2 {
+	if f.runner.ClassifyPageInput(context.Background(), f.c.id, steer) != nil || len(f.pool.requests()) != 1 {
 		t.Fatal("explicit steer reached the classifier")
+	}
+}
+
+// An attachment-only send (no text of its own) is classified with explorer
+// targets whether or not the Lead is busy; text that is empty or blank with
+// no attachment carries nothing to classify.
+func TestRouterAttachmentOnlyClassified(t *testing.T) {
+	only := wsinbox.Entry{User: true, Operator: true, Routing: &wsinbox.RouterInput{
+		Attachments: []wsinbox.RouterAttachment{{Name: "trace.log", MIME: "text/plain", Path: "/uploads/trace.log"}},
+	}}
+	for _, busy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("busy=%t", busy), func(t *testing.T) {
+			f := newRouterFixture(t)
+			setRouterLeadState(t, f.c, busy, false)
+			f.pool.script("haiku", supervisorPoolReply{text: routerDelivery("lead", "high", false, "steer")})
+			route, ok := f.runner.ClassifyPageInput(context.Background(), f.c.id, only).(*leadRoute)
+			if !ok || route.steer != busy || len(f.pool.requests()) != 1 {
+				t.Fatalf("route %+v, requests %d", route, len(f.pool.requests()))
+			}
+			req := f.pool.requests()[0]
+			checkRouterSchema(t, req, "lead", "explore_new")
+			var prompt struct {
+				Query       *string            `json:"query"`
+				Images      *bool              `json:"explore_reads_images"`
+				Attachments []routerAttachment `json:"attachments"`
+			}
+			if err := json.Unmarshal([]byte(req.Prompt), &prompt); err != nil || prompt.Query == nil || *prompt.Query != "" ||
+				prompt.Images == nil || *prompt.Images || len(prompt.Attachments) != 1 || prompt.Attachments[0].Name != "trace.log" {
+				t.Fatalf("attachment-only prompt %v: %s", err, req.Prompt)
+			}
+		})
+	}
+	f := newRouterFixture(t)
+	for _, text := range []string{"", "  \n\t"} {
+		if f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion(text)) != nil {
+			t.Fatalf("empty send %q produced a route", text)
+		}
+	}
+	if len(f.pool.requests()) != 0 {
+		t.Fatal("empty send reached the classifier")
+	}
+}
+
+// A reply without all four keys never takes the input away from the Lead:
+// the classifier declines and the inbox keeps its normal follow_up delivery.
+func TestRouterThreeKeyReplyKeepsLead(t *testing.T) {
+	for _, reply := range []string{
+		`{"route":"explore_new","confidence":"high","mixed":false}`,
+		`{"route":"lead","confidence":"high","mixed":false}`,
+		routerDelivery("explore_new", "high", false, "interrupt"),
+	} {
+		f := newRouterFixture(t)
+		setRouterLeadState(t, f.c, true, false)
+		f.pool.script("haiku", supervisorPoolReply{text: reply})
+		if route := f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("Where is the parser?")); route != nil {
+			t.Fatalf("reply %s produced route %T", reply, route)
+		}
+		sum := f.runner.RouterPreExecute(f.c.id)
+		if sum == nil || sum.Counts[routerSkipClassifierInvalid] != 1 || sum.Counts[routerSkipSteerDowngraded] != 0 {
+			t.Fatalf("reply %s counts = %+v", reply, sum)
+		}
+		if len(f.runner.RouterHistory(f.c.id).Cards) != 0 || f.backend.startCount() != 0 {
+			t.Fatalf("reply %s dispatched work", reply)
+		}
 	}
 }
