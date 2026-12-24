@@ -1,6 +1,5 @@
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
+const { readAssetSource } = require("./asset-source.cjs");
 
 // Shared DOM/runtime harness for the frontend-companion-vrm*.test.js suites.
 function loadCompanion(globals = {}) {
@@ -15,7 +14,7 @@ function loadCompanion(globals = {}) {
   });
   context.window = context.window || {};
   for (const name of ["state-machine-input", "builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm-spring", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage-bay", "stage"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "assets", `dashboard-companion-${name}.js`), "utf8"), context);
+    vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-${name}.js`), context);
   }
   return { C: context.window.WsCompanion, context };
 }

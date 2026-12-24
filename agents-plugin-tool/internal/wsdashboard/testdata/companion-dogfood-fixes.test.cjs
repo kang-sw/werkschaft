@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./asset-source.cjs");
 
 const assets = path.join(__dirname, "..", "assets");
 const read = name => fs.readFileSync(path.join(assets, name), "utf8");
@@ -11,7 +12,7 @@ const MODULES = ["builtins", "packs", "focus", "compositor", "scenarios", "menu"
 
 function companion() {
   const context = vm.createContext({ window: {}, URLSearchParams, AbortController });
-  for (const name of MODULES) vm.runInContext(read(`dashboard-companion-${name}.js`), context);
+  for (const name of MODULES) vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-${name}.js`), context);
   return { C: context.window.WsCompanion, context };
 }
 

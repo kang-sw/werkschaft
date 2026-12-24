@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
+const { readAssetSource } = require("./asset-source.cjs");
 
 // Phone-typing right arm: closed-loop 2-bone IK (vrmPhoneTap.createPhoneTapArm)
 // over the FK pose. The index tip targets a positive clearance in front of the
@@ -28,7 +29,7 @@ function loadModules(names) {
   const ctx = vm.createContext({ window: win, performance: { now: () => 0 } });
   for (const name of names) {
     const file = `dashboard-companion-${name}.js`;
-    vm.runInContext(fs.readFileSync(path.join(ASSETS, file), "utf8"), ctx, { filename: file });
+    vm.runInContext(readAssetSource("wsdashboard", file), ctx, { filename: file });
   }
   return { C: win.WsCompanion };
 }
@@ -140,7 +141,7 @@ async function mountRig(THREE, vrmObj, observeCoLeadStep) {
   });
   for (const name of STACK) {
     const file = `dashboard-companion-${name}.js`;
-    vm.runInContext(fs.readFileSync(path.join(ASSETS, file), "utf8"), context, { filename: file });
+    vm.runInContext(readAssetSource("wsdashboard", file), context, { filename: file });
   }
   const C = context.window.WsCompanion;
   C.vrmRuntimeLoader = async () => stubRuntime;

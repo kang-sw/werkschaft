@@ -186,6 +186,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-tier-picker.js",
 	"dashboard-session-hire.js",
 	"dashboard-session-view.js",
+	"dashboard-companion-relay-state.js",
 	"dashboard-companion-relay.js",
 	"dashboard-audit-window.js",
 	"dashboard-audit-window-do.js",
@@ -290,14 +291,18 @@ var companionScriptFiles = []string{
 	"dashboard-companion-messenger-presence.js",
 	"dashboard-companion-messenger-host.js",
 	"dashboard-companion-stage-signals.js",
+	"dashboard-companion-stage-signals-state.js",
 	"dashboard-companion-stage-geometry.js",
+	"dashboard-companion-stage-layout-helpers.js",
 	"dashboard-companion-stage-layout.js",
 	"dashboard-companion-stage-bay.js",
 	"dashboard-weather-feed.js",
 	"dashboard-shader-pack-feed.js",
 	"dashboard-shader-pack-overlay.js",
 	"dashboard-companion-stage-window.js",
+	"dashboard-companion-stage-init.js",
 	"dashboard-companion-stage.js",
+	"dashboard-companion-stage-lifecycle.js",
 }
 
 var companionStyleFiles = []string{

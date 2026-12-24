@@ -9,6 +9,7 @@ const assetsDir = path.join(__dirname, "..", "assets");
 const whiteboardAssetsDir = path.join(__dirname, "..", "..", "wswhiteboard", "assets");
 const readAsset = (dir, name) => fs.readFileSync(path.join(dir, name), "utf8");
 const { loadCompanion } = require("./companion-vrm-test-support.cjs");
+const { readAssetSource } = require("./asset-source.cjs");
 const { fakeDoc, railFixture, mediaFixture } = require("./companion-fake-dom.cjs");
 
 function makeTrackedEl(tag, doc, counts, extra = {}) {
@@ -133,7 +134,7 @@ function makePhasedHarness(options = {}) {
 
   vm.runInContext(readAsset(whiteboardAssetsDir, "layout-phase.js"), context);
   for (const name of ["state-machine-input", "builtins", "scenes", "packs", "compositor", "scenarios", "quip", "alert", "stage-signals"]) {
-    vm.runInContext(readAsset(assetsDir, `dashboard-companion-${name}.js`), context);
+    vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-${name}.js`), context);
   }
 
   function step() {

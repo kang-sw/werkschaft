@@ -994,7 +994,7 @@ test("companion relay resets typing, timers and observers across warm swaps and 
     const fns = [...map.values()]; map.clear(); fns.forEach(fn => fn());
   };
   installDocumentFragments(ctx);
-  vm.runInContext(fs.readFileSync(path.join(assetsDir, "dashboard-companion-relay.js"), "utf8"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-relay.js"), ctx);
   ctx.companionRelayGate(true);
   flush(frames); flush(timers);
   listeners.get("input").fn({ target: { matches: () => true } });

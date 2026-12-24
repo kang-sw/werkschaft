@@ -3,13 +3,14 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 const asset = name => fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
 
 // companionOverlaySelector is a local of startCompanionRelay; evaluate its
 // declaration line alone so the test reads the shipped value, not a copy.
 function overlaySelector() {
-  const line = asset("dashboard-companion-relay.js").split("\n").find(l => l.includes("var companionOverlaySelector ="));
+  const line = readAssetSource("wsdashboard", "dashboard-companion-relay.js").split("\n").find(l => l.includes("var companionOverlaySelector ="));
   assert.ok(line, "companionOverlaySelector declaration exists");
   const ctx = vm.createContext({});
   vm.runInContext(line.trim() + "\nthis.out = companionOverlaySelector;", ctx);
@@ -21,7 +22,7 @@ const EXPECTED = ["ws-companion-hit", "ws-companion-dock", "ws-companion-resize"
 test("companionOverlaySelector lists exactly the stage overlay classes, each created by the stage", () => {
   const parts = overlaySelector().split(",").map(s => s.trim());
   assert.deepEqual(parts, EXPECTED.map(c => "." + c));
-  const stage = asset("dashboard-companion-stage.js");
+  const stage = readAssetSource("wsdashboard", "dashboard-companion-stage.js");
   for (const cls of EXPECTED) assert.ok(stage.includes(cls), cls + " is created by dashboard-companion-stage.js");
 });
 
@@ -172,7 +173,7 @@ function relayHarness({ framed = false, sessionId = "", hidden = false, compactO
   const boot = compactOnly
     ? "this.relay = startCompactInputRelay();"
     : "this.relay = startCompanionRelay();";
-  vm.runInContext(asset("dashboard-companion-relay.js") + "\n" + boot, ctx, { filename: "dashboard-companion-relay.js" });
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-relay.js") + "\n" + boot, ctx, { filename: "dashboard-companion-relay.js" });
   // Drain microtasks and the real scheduler, without advancing typing cooldowns.
   const flush = () => {
     for (let i = 0; i < 8 && (microtasks.length || frames.size); i++) {
