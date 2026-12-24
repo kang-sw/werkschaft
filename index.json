@@ -479,9 +479,6 @@
         }
       }
     },
-    "261224-feat-desktop-v2-account-device-registration-and-addressbook": {
-      "registered_at": "2026-12-24T12:02:59Z"
-    },
     "261224-feat-erouter-rich-cards-direct-steer-attachments-and-handoff": {
       "registered_at": "2026-12-24T11:49:52Z"
     },
@@ -498,7 +495,14 @@
       "registered_at": "2026-12-24T06:27:11Z"
     },
     "261224-refactor-split-dashboard-composer-ucmd-exec-hud-wave2": {
-      "registered_at": "2026-12-24T03:17:07Z"
+      "registered_at": "2026-12-24T03:17:07Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T13:18:57Z"
+      }
     },
     "261224-refactor-split-dashboard-daemon-holders-wave2": {
       "registered_at": "2026-12-24T03:17:24Z"
