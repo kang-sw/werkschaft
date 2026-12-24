@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base] = process.argv.slice(2);
-const selectionSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../assets/dashboard-composer-selections.js'), 'utf8');
+const selectionSource = require('./asset-source.cjs').readAssetSource('wsdashboard', 'dashboard-composer-selections.js');
 const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf('  function selectionMentions('), selectionSource.indexOf('  // hostMention'));
 
 

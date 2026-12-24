@@ -479,7 +479,7 @@ test('live session-controls pre-router toggle drives composer X-WS-Router marker
   await flush();
 
   const inputSrc = readFileSync(new URL('../../../internal/wsdashboard/assets/dashboard-composer-input.js', import.meta.url), 'utf8');
-  const deliverySrc = readFileSync(new URL('../../../internal/wsdashboard/assets/dashboard-composer-delivery.js', import.meta.url), 'utf8');
+  const deliverySrc = require('../../../internal/wsdashboard/testdata/asset-source.cjs').readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');
   const outboxSection = deliverySrc.match(/\n  \/\/ --- outbox [^]*?\n  function outboxSync\([^]*?\n  \}\n/)?.[0];
   assert.ok(outboxSection, 'outbox section must exist');
   const animSrc = readFileSync(new URL('../../../internal/wsdashboard/assets/dashboard-animation.js', import.meta.url), 'utf8');

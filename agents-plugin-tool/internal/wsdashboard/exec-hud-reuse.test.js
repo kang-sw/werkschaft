@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const assets = path.join(__dirname, 'assets');
 const hudSrc = fs.readFileSync(path.join(assets, 'dashboard-exec-hud.js'), 'utf8');
@@ -68,7 +69,7 @@ function seedHeld(ctx, id) {
   ctx.xhToastEl = { hidden: false, getAttribute: () => id };
 }
 
-const composerSrc = fs.readFileSync(path.join(assets, 'dashboard-composer-exec.js'), 'utf8');
+const composerSrc = readAssetSource('wsdashboard', 'dashboard-composer-exec.js');
 
 function composerHarness() {
   const timers = new Map(), requests = [], stores = new Map(), events = [], badges = [];
