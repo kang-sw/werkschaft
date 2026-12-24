@@ -394,7 +394,7 @@ process.stdout.write(bad.join("\n"));`
 // read phase. Retained shared callbacks must stop after teardown. Behavioral
 // coverage lives in pill-layout.test.cjs and frontend-loaf-phase1.test.js.
 func TestPillRedrawsTypingOnceAFrame(t *testing.T) {
-	data, err := assetFS.ReadFile("assets/pill.js")
+	data, err := readPageSource(embeddedAsset, "pill.js")
 	if err != nil {
 		t.Fatal(err)
 	}

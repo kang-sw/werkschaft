@@ -39,7 +39,7 @@ function buildFixtureHtml(opts = {}) {
   const lucide = '';
   const galleryJs = require('./scheduler-source.cjs')() + String.fromCharCode(10) + readAsset(WSD, 'gallery.js');
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
-  const pillJs = readAsset(WSW, 'pill.js');
+  const pillJs = readAssetSource('wswhiteboard', 'pill.js');
   const railJs = readAsset(WSW, 'rail.js');
   const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAssetSource('wsdashboard', 'dashboard-board-' + f + '.js')).join(''); // pages.go order
 
@@ -154,7 +154,7 @@ window.wbToast = function () {};
 function buildBootstrapScript() {
   const galleryJs = require('./scheduler-source.cjs')() + String.fromCharCode(10) + readAsset(WSD, 'gallery.js');
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
-  const pillJs = readAsset(WSW, 'pill.js');
+  const pillJs = readAssetSource('wswhiteboard', 'pill.js');
   const railJs = readAsset(WSW, 'rail.js');
   const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAssetSource('wsdashboard', 'dashboard-board-' + f + '.js')).join(''); // pages.go order
   return [

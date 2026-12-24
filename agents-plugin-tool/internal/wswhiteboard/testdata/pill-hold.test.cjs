@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const pillSource = fs.readFileSync(path.join(__dirname, '../assets/pill.js'), 'utf8');
+const { readAssetSource } = require('../../wsdashboard/testdata/asset-source.cjs');
+const pillSource = readAssetSource('wswhiteboard', 'pill.js');
 const cardFindSource = fs.readFileSync(path.join(__dirname, '../assets/card-find.js'), 'utf8');
 
 function noteStore() {

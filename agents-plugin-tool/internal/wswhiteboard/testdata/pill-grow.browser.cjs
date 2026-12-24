@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
+const {readAssetSource} = require('../../wsdashboard/testdata/asset-source.cjs');
 const assets = path.join(__dirname, '../assets');
 (async () => {
   const browser = await chromium.launch({headless: true,
@@ -19,7 +20,7 @@ const assets = path.join(__dirname, '../assets');
       <section class="topic"><div class="card policy" id="item-c">Question</div></section></div>`);
     await page.evaluate(() => { window.wsT = key => key; });
     await page.addScriptTag({content: fs.readFileSync(path.join(assets, fs.existsSync(path.join(assets, 'layout-phase.js')) ? 'layout-phase.js' : '../../wsdashboard/assets/dashboard-layout-phase.js'), 'utf8')});
-    await page.addScriptTag({content: fs.readFileSync(path.join(assets, 'pill.js'), 'utf8')});
+    await page.addScriptTag({content: readAssetSource('wswhiteboard', 'pill.js')});
     await page.evaluate(() => { document.querySelector('#bcol').scrollTop = 300; });
     async function settle() { await page.waitForTimeout(500); }
     await settle();

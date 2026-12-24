@@ -17,7 +17,7 @@ Object.defineProperty(E.prototype,'textContent',{get:function(){return this._tex
 Object.defineProperty(E.prototype,'hidden',{get:function(){return !!this._hidden;},set:function(v){writes++;this._hidden=v;}});
 var setAttr=E.prototype.setAttribute;E.prototype.setAttribute=function(k,v){writes++;setAttr.call(this,k,v);};
 `;
-  vm.runInContext(model + instrumentation + read(wb + 'assets/pill.js') + '\nfire([]); writes=0; window.wbPill.update();window.wbPill.update();window.wbPill.update();', context);
+  vm.runInContext(model + instrumentation + readAssetSource('wswhiteboard', 'pill.js') + '\nfire([]); writes=0; window.wbPill.update();window.wbPill.update();window.wbPill.update();', context);
   assert.equal(context.frames.length, 1);
   assert.equal(context.writes, 0);
   vm.runInContext('frame();', context);
