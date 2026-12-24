@@ -3,7 +3,9 @@ package wsinbox
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -113,10 +115,10 @@ func TestRouterStageRejectsInvalidInput(t *testing.T) {
 	for _, e := range []Entry{
 		{Parts: []string{"not user"}}, {User: true, Interrupt: true}, {User: true, Command: &Command{Name: "save"}},
 		{User: true, Parts: []string{" "}}, {User: true, Chips: []Chip{{ID: "bad", Answer: "a"}}},
-		{User: true, Parts: []string{"photo"}, Images: []string{"image"}},
-		// VoiceInput alone is stageable, but every other staging gate remains.
+		{User: true, Parts: []string{"photo"}, Images: []string{"relative-image"}},
+		{User: true, Parts: []string{"photo"}, Picks: []Pick{{URL: "", Selector: "a"}}},
+		// VoiceInput is stageable, but every other staging gate remains.
 		{User: true, VoiceInput: true, Interrupt: true, Parts: []string{"x"}},
-		{User: true, VoiceInput: true, Parts: []string{"photo"}, Images: []string{"image"}},
 		{User: true, VoiceInput: true, SteeredFrom: "previous", Parts: []string{"x"}},
 	} {
 		if got, err := StageMessage(e, time.Now(), false); err == nil || got != nil {
@@ -229,5 +231,136 @@ func TestRouterVoiceStagedMessage(t *testing.T) {
 				t.Fatalf("declined voice delivery changed after publish probe: %+v (%v)", held, err)
 			}
 		})
+	}
+}
+
+func attachmentEntry(t *testing.T) Entry {
+	t.Helper()
+	img := filepath.Join(t.TempDir(), "a.png")
+	return Entry{User: true, Parts: []string{" look "}, Images: []string{img}, ImageNums: []int{3},
+		Picks:    []Pick{{URL: "https://example.test/", Selector: "#x", Text: "txt"}},
+		Consoles: []Console{{URL: "https://example.test/", Lines: []string{"err one", "err two"}}},
+		Routing:  &RouterInput{Text: "look", Attachments: []RouterAttachment{{Name: "a.png", MIME: "image/png", Path: img}}},
+	}
+}
+
+func TestRouterStagedAttachmentsDetachedAndAdmitted(t *testing.T) {
+	dir := Dir(t.TempDir())
+	e := attachmentEntry(t)
+	staged, err := StageMessage(e, time.UnixMilli(1761200000123), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := staged.Entry()
+	if want.Routing == nil || len(want.Images) != 1 || want.ImageNums[0] != 3 || len(want.Picks) != 1 || len(want.Consoles[0].Lines) != 2 {
+		t.Fatalf("staged lost data: %+v", want)
+	}
+	// Caller and returned copies are both detached from the stored record.
+	e.Routing.Text, e.Routing.Attachments[0].Path = "x", "x"
+	e.Consoles[0].Lines[0], e.Picks[0].Text, e.Images[0], e.ImageNums[0] = "x", "x", "x", 9
+	got := staged.Entry()
+	got.Routing.Attachments[0].Name, got.Consoles[0].Lines[1] = "z", "z"
+	got.Images[0], got.ImageNums[0], got.Picks[0].Selector = "z", 8, "z"
+	if again := staged.Entry(); !reflect.DeepEqual(again, want) {
+		t.Fatalf("mutation leaked: %+v want %+v", again, want)
+	}
+	var cand Record
+	id, routed, err := staged.CommitBoard(dir, true, func(r Record) bool {
+		cand = r
+		r.Entry.Routing.Text = "mut"
+		r.Entry.Consoles[0].Lines[0] = "mut"
+		return false
+	})
+	if err != nil || routed {
+		t.Fatalf("commit = %q %v %v", id, routed, err)
+	}
+	if !reflect.DeepEqual(cand.Entry.Images, want.Images) || cand.Entry.Routing == nil {
+		t.Fatalf("candidate = %+v", cand.Entry)
+	}
+	held, err := Held(dir)
+	if err != nil || len(held) != 1 {
+		t.Fatalf("held = %+v %v", held, err)
+	}
+	wantHeld := want
+	wantHeld.Routing = nil
+	if !reflect.DeepEqual(held[0].Entry, wantHeld) {
+		t.Fatalf("fallback held = %+v, want %+v", held[0].Entry, wantHeld)
+	}
+}
+
+func TestRouterCommitLeadSteer(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		steer, journal bool
+	}{{"steer", true, false}, {"follow up", false, false}, {"journal steer", true, true}, {"journal follow up", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := Dir(t.TempDir())
+			e := attachmentEntry(t)
+			e.Steer = !tc.steer // the decision overrides the request flag
+			staged, err := StageMessage(e, time.UnixMilli(1761200000123), tc.journal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := staged.Entry()
+			want.Routing, want.Steer = nil, tc.steer
+			id, routed, err := staged.CommitLead(dir, tc.steer)
+			if err != nil || routed || id == "" {
+				t.Fatalf("commit = %q %v %v", id, routed, err)
+			}
+			if id2, _, err := staged.CommitLead(dir, tc.steer); !errors.Is(err, ErrGone) || id2 != "" {
+				t.Fatalf("duplicate = %q %v", id2, err)
+			}
+			if _, _, err := staged.Commit(dir, true, nil); !errors.Is(err, ErrGone) {
+				t.Fatalf("commit after lead: %v", err)
+			}
+			held, err := Held(dir)
+			if err != nil || len(held) != 1 || held[0].ID() != id || !reflect.DeepEqual(held[0].Entry, want) {
+				t.Fatalf("held = %+v %v want %+v", held, err, want)
+			}
+			count := 0
+			if err := ReplayAnswerJournal(dir, func(string, Entry) error { count++; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if (count == 1) != tc.journal {
+				t.Fatalf("journal replays = %d", count)
+			}
+		})
+	}
+}
+
+func TestRouterHandoffContextBeyondUserCap(t *testing.T) {
+	dir := Dir(t.TempDir())
+	ctx := strings.Repeat("x", maxTextBytes+1024)
+	name, merged, err := SendRouterHandoff(dir, Entry{User: true, Steer: true, Parts: []string{"go on"}}, time.UnixMilli(1761200000123), true, ctx)
+	if err != nil || merged {
+		t.Fatal(name, merged, err)
+	}
+	held, err := Held(dir)
+	if err != nil || len(held) != 1 {
+		t.Fatalf("held = %+v %v", held, err)
+	}
+	e, err := readEntry(filepath.Join(string(dir), name))
+	if err != nil || !e.Steer || len(e.Parts) != 2 || e.Parts[0] != "go on" || e.Parts[1] != ctx {
+		t.Fatalf("roundtrip = %v steer=%v parts=%d", err, e.Steer, len(e.Parts))
+	}
+	count := 0
+	if err := ReplayAnswerJournal(dir, func(string, Entry) error { count++; return nil }); err != nil || count != 1 {
+		t.Fatalf("journal count=%d err=%v", count, err)
+	}
+	// The user's own text stays capped, with or without context.
+	if _, _, err := SendRouterHandoff(dir, Entry{User: true, Parts: []string{strings.Repeat("y", maxTextBytes+1)}}, time.Now(), false, "ctx"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("oversize user text: %v", err)
+	}
+	// Textless handoff gets the default text; with no context it stays empty.
+	name, _, err = SendRouterHandoff(dir, Entry{User: true}, time.Now(), false, "ctx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err = readEntry(filepath.Join(string(dir), name))
+	if err != nil || !reflect.DeepEqual(e.Parts, []string{RouterHandoffDefaultText, "ctx"}) {
+		t.Fatalf("default parts = %v %v", e.Parts, err)
+	}
+	if _, _, err := SendRouterHandoff(dir, Entry{User: true}, time.Now(), false, " "); !errors.Is(err, ErrEmpty) {
+		t.Fatalf("empty handoff: %v", err)
 	}
 }

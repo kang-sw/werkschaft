@@ -1,8 +1,10 @@
 package wsinbox
 
 import (
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -15,15 +17,17 @@ type StagedMessage struct {
 	used    atomic.Bool
 }
 
-// VoiceInput alone is stageable: Entry.Text() synthesizes the voice
-// wrapper later, so routed and declined sends keep the original fields.
+// VoiceInput and attachments (images, picks, consoles) are stageable:
+// Entry.Text() synthesizes the voice wrapper later, so routed and declined
+// sends keep the original fields and every attachment.
 func stageableMessage(add Entry) bool {
 	return add.User && !add.Interrupt && add.Command == nil && add.Cron == nil && !add.SystemNotice &&
-		add.EventID == "" && add.SteeredFrom == "" &&
-		len(add.Images)+len(add.ImageNums)+len(add.Picks)+len(add.Consoles) == 0
+		add.EventID == "" && add.SteeredFrom == ""
 }
 
-// StageMessage accepts attachment-free composer input. journal preserves
+// StageMessage accepts validated composer input, attachments included.
+// add.Routing is transient classifier input: Normalize drops it, so it is
+// detached and reattached to the staged record. journal preserves
 // the page's answer policy even for fields dropped during normalization.
 func StageMessage(add Entry, now time.Time, journal bool) (*StagedMessage, error) {
 	if !stageableMessage(add) {
@@ -38,6 +42,7 @@ func StageMessage(add Entry, now time.Time, journal bool) (*StagedMessage, error
 		offset := *add.UTCOffsetMinutes
 		record.Entry.UTCOffsetMinutes = &offset
 	}
+	record.Entry.Routing = cloneRouting(add.Routing)
 	journal = journal || len(record.Entry.Chips)+len(record.Entry.Topics) != 0
 	return &StagedMessage{record: record, journal: journal}, nil
 }
@@ -51,11 +56,32 @@ func (m *StagedMessage) Entry() Entry {
 	e.Topics = slices.Clone(e.Topics)
 	e.Mentions = slices.Clone(e.Mentions)
 	e.CloseRequests = slices.Clone(e.CloseRequests)
+	e.Picks = slices.Clone(e.Picks)
+	e.Images = slices.Clone(e.Images)
+	e.ImageNums = slices.Clone(e.ImageNums)
+	if e.Consoles != nil {
+		consoles := make([]Console, len(e.Consoles))
+		for i, c := range e.Consoles {
+			c.Lines = slices.Clone(c.Lines)
+			consoles[i] = c
+		}
+		e.Consoles = consoles
+	}
+	e.Routing = cloneRouting(e.Routing)
 	if e.UTCOffsetMinutes != nil {
 		offset := *e.UTCOffsetMinutes
 		e.UTCOffsetMinutes = &offset
 	}
 	return e
+}
+
+func cloneRouting(in *RouterInput) *RouterInput {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	out.Attachments = slices.Clone(in.Attachments)
+	return &out
 }
 
 // Journaled reports whether this send needs answer replay, including when
@@ -94,4 +120,46 @@ func (m *StagedMessage) CommitBoard(dir string, canSteer bool, admit func(Record
 		return "", false, err
 	}
 	return record.ID(), false, nil
+}
+
+// CommitLead publishes the staged record to the Lead inbox with a steer
+// decision already made by the caller; no capability mask or admission
+// applies. It transfers ownership once and keeps the journal policy, so
+// answers stay replayable. routed is always false: nothing was admitted
+// elsewhere.
+func (m *StagedMessage) CommitLead(dir string, steer bool) (id string, routed bool, err error) {
+	if m.record.Name == "" || !m.used.CompareAndSwap(false, true) {
+		return "", false, ErrGone
+	}
+	record := m.record
+	record.Entry.Steer = steer
+	if _, err := publishSend(dir, record, m.journal); err != nil {
+		return "", false, err
+	}
+	return record.ID(), false, nil
+}
+
+// RouterHandoffDefaultText stands in for a handoff the user sent without text.
+const RouterHandoffDefaultText = "Follow up on this Explore response."
+
+// SendRouterHandoff publishes a user send plus trusted server-built context.
+// The context is appended to Parts after Normalize, so the user's own text
+// keeps the maxTextBytes cap while the delivered entry may exceed it. A
+// handoff with nothing else to send gets RouterHandoffDefaultText. Steer
+// and journal policy behave as in SendJournaled/Send.
+func SendRouterHandoff(dir string, add Entry, now time.Time, journal bool, context string) (name string, merged bool, err error) {
+	record, err := prepareSend(add, now)
+	if errors.Is(err, ErrEmpty) && strings.TrimSpace(context) != "" {
+		add.Parts = append(slices.Clone(add.Parts), RouterHandoffDefaultText)
+		record, err = prepareSend(add, now)
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if strings.TrimSpace(context) != "" {
+		record.Entry.Parts = append(slices.Clip(record.Entry.Parts), context)
+	}
+	journal = journal || len(record.Entry.Chips)+len(record.Entry.Topics) != 0
+	name, err = publishSend(dir, record, journal)
+	return name, false, err
 }
