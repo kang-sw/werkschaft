@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const {El, parse} = require("./conv-live-harness.cjs");
 const {readAssetSource} = require("./asset-source.cjs");
 const read = name => fs.readFileSync(path.join(__dirname, "../assets", name), "utf8");
-const delivery = read("dashboard-composer-delivery.js"), status = read("dashboard-composer-status.js");
+const delivery = readAssetSource("wsdashboard", "dashboard-composer-delivery.js"), status = readAssetSource("wsdashboard", "dashboard-composer-status.js");
 function fixture() {
   const root = new El("div");
   const el = parse('<div class="held" data-entry="A"><button data-steer="A"></button><button data-cancel="A"></button></div>')[0];

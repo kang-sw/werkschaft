@@ -238,7 +238,7 @@ function buildBootstrapScript(savedCards) {
   ].map(f => readAssetSource('wsdashboard', f)).join('');
   const convoJs = readAsset(WSD, 'dashboard-conv-navigation.js');
   const trackerJs = readAsset(WSD, 'dashboard-tracker-palette.js');
-  const composerStatusJs = readAsset(WSD, 'dashboard-composer-status.js');
+  const composerStatusJs = readAssetSource('wsdashboard', 'dashboard-composer-status.js');
   const composerJs = readAsset(WSD, 'dashboard-composer.js');
   const boardItemMatch = composerJs.match(/\n  function boardItem\(id\) \{[\s\S]*?\n  \}/);
   const applySentMatch = composerStatusJs.match(/\n  var sentSig = null;[\s\S]*?\n  function applySent\(force\) \{[\s\S]*?\n  \}/);

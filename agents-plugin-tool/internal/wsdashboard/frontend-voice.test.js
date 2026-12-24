@@ -9,7 +9,7 @@ const assetsDir = path.join(__dirname, 'assets');
 const voicePttJS = readAssetSource('wsdashboard', 'dashboard-voice-ptt.js');
 const voiceJS = readAssetSource('wsdashboard', 'dashboard-voice.js');
 const voiceNativeJS = readAssetSource('wsdashboard', 'dashboard-voice-native.js');
-const deliveryJS = fs.readFileSync(path.join(assetsDir, 'dashboard-composer-delivery.js'), 'utf8');
+const deliveryJS = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');
 
 class FakeElement {
   constructor(tag, id, cls) {

@@ -38,7 +38,7 @@ test('every non-modal input handler passes its real editor and closes attributio
     ['popup',0,'self','_syncVoiceProvenance']
   ];
   for(const [file,index,target,trigger]of cases){
-    const source=file==='popup'?popup:asset(file);
+    const source=file==='popup'?popup:file==='dashboard-composer-exec.js'?readAssetSource('wsdashboard',file):asset(file);
     const matches=[...source.matchAll(/var (?:inputJank|jank) = window\.WsJank[^\n]*;[\s\S]*?finally \{ if \((?:inputTok|tok)\) (?:inputJank|jank)\.end\((?:inputTok|tok)\); \}/g)];
     assert.ok(matches[index],file);
     const editor={tagName:'DIV',id:'structural'},events=[],boom=()=>{throw Error('handler failed');};
