@@ -469,9 +469,6 @@
     "261224-feat-per-session-workflow-mode-selector": {
       "registered_at": "2026-12-24T02:29:47Z"
     },
-    "261224-refactor-split-claude-import-picker-wave2": {
-      "registered_at": "2026-12-24T01:34:05Z"
-    },
     "261224-refactor-split-companion-rig-studio-js-wave2": {
       "registered_at": "2026-12-24T01:43:35Z",
       "lease": {
@@ -499,6 +496,9 @@
     },
     "261224-refactor-split-dashboard-composer-core-wave2": {
       "registered_at": "2026-12-24T02:54:35Z"
+    },
+    "261224-refactor-split-dashboard-composer-ucmd-exec-hud-wave2": {
+      "registered_at": "2026-12-24T03:17:07Z"
     },
     "261224-refactor-split-dashboard-core-shell-scenery-wave2": {
       "registered_at": "2026-12-24T02:54:24Z"
