@@ -497,9 +497,6 @@
     "261224-feat-ws-curl-domain-auth-store-and-secret-modal": {
       "registered_at": "2026-12-24T06:27:11Z"
     },
-    "261224-refactor-split-companion-vrm-core-js-wave2": {
-      "registered_at": "2026-12-24T02:20:02Z"
-    },
     "261224-refactor-split-dashboard-board-core-wave2": {
       "registered_at": "2026-12-24T02:54:30Z"
     },
@@ -513,7 +510,14 @@
       "registered_at": "2026-12-24T02:54:24Z"
     },
     "261224-refactor-split-dashboard-css-rem-wave2": {
-      "registered_at": "2026-12-24T02:20:07Z"
+      "registered_at": "2026-12-24T02:20:07Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T08:52:27Z"
+      }
     },
     "261224-refactor-split-dashboard-daemon-holders-wave2": {
       "registered_at": "2026-12-24T03:17:24Z"
