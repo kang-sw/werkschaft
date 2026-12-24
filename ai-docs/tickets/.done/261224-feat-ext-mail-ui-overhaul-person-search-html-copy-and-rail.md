@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d0e0c04ccfd1e4e0
 sage-review-completeness-reviewed: d0e0c04ccfd1e4e0
+completed: 2026-12-24
 ---
 
 # Mail UI Overhaul Wrap-Up — Person Click-to-Search, HTML Clipboard Dump, Collapsed Left Mail Rail, i18n, and Controller Split
