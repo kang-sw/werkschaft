@@ -551,6 +551,9 @@
     "261224-refactor-split-dashboard-settings-tiers-and-css": {
       "registered_at": "2026-12-24T01:02:52Z"
     },
+    "261224-refactor-split-dashboard-standalone-dualaxis-iife-wave2": {
+      "registered_at": "2026-12-24T02:20:13Z"
+    },
     "261224-refactor-split-dashboard-usage-bundle-wave2": {
       "registered_at": "2026-12-24T01:45:19Z"
     },
