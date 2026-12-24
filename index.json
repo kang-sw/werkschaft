@@ -492,17 +492,7 @@
       "registered_at": "2026-12-24T04:49:26Z"
     },
     "261224-feat-tier-router-remove-pin-hitboxes-and-tseg-focus": {
-      "registered_at": "2026-12-24T13:40:10Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T14:27:06Z",
-        "impl": {
-          "branch": "impl/develop/smog-among-sappy"
-        }
-      }
+      "registered_at": "2026-12-24T13:40:10Z"
     },
     "261224-feat-whiteboard-executor-rich-visual-prompt-and-wsview-recipes": {
       "registered_at": "2026-12-24T14:17:53Z",
