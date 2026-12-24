@@ -1,0 +1,2518 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>새 세션 모달 리워크 · 반응형 목업</title>
+<style>
+  /* Canonical Werkschaft Dark Material Tonal Tokens (dashboard-style.md, page.css, dashboard.css) */
+  :root {
+    --wb-bg: #141518;
+    --wb-fg: #e7e7e4;
+    --wb-fg-hi: #f2f2ef;
+    --wb-card: #1e2024;
+    --wb-card-hi: #23262c;
+    --wb-muted: #2b2d32;
+    --wb-muted-fg: #a2a6ad;
+    --wb-label: #c8ccd4;
+    --wb-primary: #7aa2ff;
+    --wb-primary-hi: #8fb1ff;
+    --wb-primary-fg: #0c1424;
+    --wb-ok: #6cc39a;
+    --wb-warn: #e0a36c;
+    --wb-fail: #f0797e;
+    --wb-line: color-mix(in srgb, var(--wb-fg) 15%, transparent);
+    --wb-line-soft: color-mix(in srgb, var(--wb-fg) 9%, transparent);
+    --wb-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+    --wb-wash-hi: color-mix(in srgb, var(--wb-fg) 11%, transparent);
+    --d-shell-bg: #111216;
+    --d-stage-bg: #16181d;
+    --ns-s2: #2a2d35;
+    --ns-s3: #363a44;
+    --ns-well: #15171b;
+    --ns-input: #2b2f38;
+    --ns-input-hover: #323742;
+    --ns-input-edge: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 10%, transparent);
+    --ns-danger-fg: #2b0b07;
+    --ns-seg-shadow: 0 1px 3px rgb(0 0 0 / .42), 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 70%, transparent);
+    --wb-shadow-hi: 0 4px 14px rgb(0 0 0 / .52), 0 16px 40px rgb(0 0 0 / .58);
+    --wb-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+    --wb-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color-scheme: dark;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background: var(--d-shell-bg);
+    color: var(--wb-fg);
+    font: 13px/1.45 var(--wb-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  /* Subtle ambient dashboard backdrop mimicking Variant D shell behind scrim */
+  .ambient-shell {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    grid-template-columns: 248px minmax(0, 1fr);
+    grid-template-rows: 36px minmax(0, 1fr);
+    pointer-events: none;
+    opacity: .38;
+    filter: blur(.5px);
+  }
+  .ambient-top {
+    grid-column: 1 / -1;
+    background: var(--d-shell-bg);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 14px;
+    font-size: 11px;
+    color: var(--wb-muted-fg);
+  }
+  .ambient-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--wb-muted); }
+  .ambient-rail { background: var(--d-shell-bg); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .ambient-bar { height: 10px; border-radius: 5px; background: var(--wb-card); }
+  .ambient-bar.s { width: 58%; }
+  .ambient-bar.m { width: 78%; }
+  .ambient-bar.l { width: 92%; }
+  .ambient-stage {
+    margin: 0 8px 8px 0;
+    border-radius: 12px;
+    background: var(--d-stage-bg);
+    box-shadow: inset 0 0 0 1px var(--wb-line-soft);
+    padding: 20px;
+    display: grid;
+    gap: 12px;
+    align-content: start;
+  }
+  .ambient-card { height: 68px; border-radius: 12px; background: var(--wb-card); opacity: .75; }
+  .ambient-card.tall { height: 160px; }
+
+  .scrim {
+    position: fixed;
+    inset: 0;
+    background: rgb(8 9 12 / .64);
+    backdrop-filter: blur(2px);
+    pointer-events: none;
+  }
+
+  .page {
+    position: relative;
+    z-index: 10;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Top responsive viewport preview bar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 14px;
+    padding: 8px 16px;
+    background: color-mix(in srgb, var(--d-shell-bg) 92%, transparent);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 1px 0 var(--wb-line-soft);
+  }
+  .tb-brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .tb-title { font-size: 12.5px; font-weight: 700; color: var(--wb-fg); white-space: nowrap; }
+  .tb-tag {
+    font: 600 10.5px/1 var(--wb-mono);
+    color: var(--wb-primary);
+    background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+    padding: 4px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  .vp-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--wb-card);
+    box-shadow: inset 0 0 0 1px var(--wb-line-soft);
+  }
+  .vp-pill {
+    border: 0;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    font: 600 12px/1 var(--wb-sans);
+    padding: 7px 13px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color .12s, color .12s, box-shadow .12s;
+  }
+  .vp-pill:hover { color: var(--wb-fg); background: var(--wb-wash); }
+  .vp-pill[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--wb-primary) 18%, var(--ns-s2));
+    color: var(--wb-fg-hi);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 45%, transparent);
+  }
+  .vp-sub { color: var(--wb-muted-fg); font-weight: 500; margin-left: 4px; font-size: 11px; }
+  .vp-pill[aria-pressed="true"] .vp-sub { color: color-mix(in srgb, var(--wb-primary) 86%, var(--wb-fg)); }
+
+  .tb-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .tb-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 0;
+    background: var(--wb-card);
+    color: var(--wb-label);
+    font: 600 11.5px/1 var(--wb-sans);
+    padding: 7px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color .12s, color .12s;
+  }
+  .tb-btn:hover { background: var(--ns-s2); color: var(--wb-fg-hi); }
+  .tb-btn[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--wb-warn) 16%, var(--wb-card));
+    color: var(--wb-warn);
+  }
+  .tb-btn.primary-ghost[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
+    color: var(--wb-primary);
+  }
+  .tb-btn:focus-visible, .vp-pill:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+
+  /* Optional collapsible Before / Change summary brief */
+  .brief-wrap { max-width: 960px; width: calc(100% - 32px); margin: 8px auto 0; }
+  .brief-wrap[hidden] { display: none; }
+  .brief-card {
+    background: color-mix(in srgb, var(--wb-card) 96%, var(--wb-bg));
+    border-radius: 10px;
+    padding: 8px 10px;
+    box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line-soft);
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    font-size: 11px;
+  }
+  .brief-item { background: var(--ns-well); border-radius: 7px; padding: 6px 8px; min-width: 0; }
+  .brief-item b { display: flex; align-items: center; gap: 5px; color: var(--wb-fg); font-size: 11px; margin-bottom: 2px; }
+  .brief-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--wb-primary); }
+  .brief-dot.ok { background: var(--wb-ok); }
+  .brief-dot.warn { background: var(--wb-warn); }
+  .brief-item span { color: var(--wb-muted-fg); line-height: 1.35; }
+
+  /* Stage centering the single responsive modal */
+  .stage {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 16px;
+    min-width: 0;
+  }
+
+  /* ==========================================================
+     Single Responsive New Session Modal (2-col wide -> 1-col narrow)
+     ========================================================== */
+  .ns-modal {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: min(928px, calc(100vw - 28px));
+    max-width: calc(100vw - 24px);
+    max-height: calc(100dvh - 68px);
+    background: var(--wb-card);
+    color: var(--wb-fg);
+    border-radius: 16px;
+    box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+    overflow: hidden;
+    transition: width .16s ease;
+  }
+  .ns-modal.is-narrow { width: min(600px, calc(100vw - 28px)); }
+
+  /* Header (pinned) */
+  .ns-header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 18px 10px;
+    background: var(--wb-card);
+    box-shadow: 0 1px 0 var(--wb-line-soft);
+  }
+  .ns-title {
+    margin: 0;
+    font-size: 16.5px;
+    font-weight: 800;
+    letter-spacing: -.015em;
+    color: var(--wb-fg-hi);
+    white-space: nowrap;
+  }
+  .ns-loc-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--ns-s2);
+    color: var(--wb-label);
+    font-size: 11.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ns-loc-chip svg { width: 12px; height: 12px; flex: none; opacity: .82; }
+  .ns-loc-chip b { color: var(--wb-fg-hi); font-weight: 600; }
+  .ns-loc-chip .sep { opacity: .45; }
+  .ns-loc-chip code { font: 500 11px var(--wb-mono); color: var(--wb-label); }
+
+  .ns-layout-badge {
+    margin-left: auto;
+    font: 600 10.5px/1 var(--wb-sans);
+    color: var(--wb-label);
+    background: var(--wb-wash-hi);
+    padding: 4px 9px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .ns-close {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    font: 500 19px/1 var(--wb-sans);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .ns-close:hover { background: var(--wb-wash-hi); color: var(--wb-fg-hi); }
+  .ns-close:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+
+  /* Body */
+  .ns-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--wb-fg) 22%, transparent) transparent;
+  }
+  .ns-body-inner { padding: 13px 16px; min-width: 0; }
+
+  /* Wide 2-column layout (matched tonal wells on BOTH left & right) */
+  .ns-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.04fr) minmax(0, 1.12fr);
+    gap: 14px;
+    align-items: stretch;
+  }
+  .ns-modal.is-narrow .ns-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .col-well {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    min-width: 0;
+    padding: 11px;
+    border-radius: 13px;
+    background: var(--ns-well);
+    box-shadow: inset 0 0 0 1px var(--wb-line-soft);
+  }
+  .ns-modal.is-narrow .col-well { padding: 9px; gap: 8px; }
+  .col-eyebrow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .03em;
+    color: var(--wb-label);
+    padding: 0 2px;
+  }
+  .col-eyebrow small { font-size: 10.5px; font-weight: 500; color: var(--wb-muted-fg); }
+
+  /* Borderless Material tonal cards (shared across left & right for uniform visibility) */
+  .t-sec {
+    background: var(--wb-card-hi);
+    border-radius: 11px;
+    padding: 9px 12px;
+    display: grid;
+    gap: 7px;
+    min-width: 0;
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--wb-fg) 4.5%, transparent);
+  }
+  .t-sec.grow { flex: 0 0 auto; align-content: start; gap: 11px; }
+  .ns-modal.is-narrow .t-sec { padding: 8px 10px; gap: 7px; }
+  .t-sec-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    min-height: 20px;
+  }
+  .t-sec-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--wb-fg-hi);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .flbl-val { font: 700 12px var(--wb-mono); color: var(--wb-primary-hi); }
+  .freset {
+    border: 0;
+    background: var(--wb-wash);
+    color: var(--wb-label);
+    font: 600 10.5px/1 var(--wb-sans);
+    padding: 4px 7px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .freset:hover { color: var(--wb-fg-hi); background: var(--wb-wash-hi); }
+  .ftag {
+    font: 600 10px/1 var(--wb-sans);
+    color: var(--wb-primary-hi);
+    background: color-mix(in srgb, var(--wb-primary) 16%, transparent);
+    padding: 4px 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .ftag.muted { color: var(--wb-label); background: var(--wb-wash-hi); }
+  .ftag.danger { color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 18%, transparent); }
+
+  /* Subtle internal divider inside a multi-field card */
+  .sec-split {
+    display: grid;
+    gap: 7px;
+    padding-top: 9px;
+    box-shadow: inset 0 1px 0 var(--wb-line-soft);
+  }
+  .sec-subhead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 20px;
+  }
+
+  /* Harness Badges (.hb exact dashboard.css colors) */
+  .hb {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 21px;
+    height: 14px;
+    border-radius: 4px;
+    font: 800 8px/1 var(--wb-sans);
+    letter-spacing: -.02em;
+    background: #3a3b3f;
+    color: #e7e7e4;
+    user-select: none;
+  }
+  .hb[data-h="claude"] { background: #d97757; color: #fff; }
+  .hb[data-h="codex"]  { background: #f2f2f2; color: #1e1f22; }
+  .hb[data-h="agy"]    { background: #3b7be8; color: #fff; }
+  .hb[data-h="werk"]   { background: #2f6f5e; color: #fff; }
+  .hb[data-h="pi"]     { background: #0b0b0c; color: #e6e6e6; box-shadow: inset 0 0 0 1px #6a6e77; }
+
+  /* Elevated high-visibility Comboboxes (Tier & Model) */
+  .cb { position: relative; min-width: 0; }
+  .cb-in {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 11px;
+    border-radius: 10px;
+    background: var(--ns-input);
+    box-shadow: var(--ns-input-edge);
+    transition: background-color .1s, box-shadow .1s;
+    cursor: text;
+  }
+  .ns-modal.is-narrow .cb-in { height: 37px; }
+  .cb-in:hover {
+    background: var(--ns-input-hover);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 16%, transparent);
+  }
+  .cb-in:focus-within, .cb.open .cb-in {
+    background: var(--ns-input-hover);
+    box-shadow: 0 0 0 1.5px var(--wb-primary), 0 0 0 4px color-mix(in srgb, var(--wb-primary) 18%, transparent);
+  }
+  .cb-prefix {
+    font: 700 10.5px/1 var(--wb-sans);
+    color: var(--wb-fg-hi);
+    background: var(--ns-s3);
+    padding: 5px 8px;
+    border-radius: 6px;
+    flex: none;
+    white-space: nowrap;
+  }
+  .cb-in input {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--wb-fg-hi);
+    font: 600 13px var(--wb-mono);
+    outline: none;
+    padding: 0;
+    height: 100%;
+  }
+  .cb-in input.is-manual { font-family: var(--wb-sans); color: var(--wb-label); font-weight: 500; }
+  .cb-in input::placeholder { color: #b5bac4; font-family: var(--wb-sans); font-weight: 500; opacity: .88; }
+  .cb-meta-pill {
+    flex: none;
+    font: 700 10px/1 var(--wb-sans);
+    padding: 3.5px 7px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--wb-primary) 20%, transparent);
+    color: var(--wb-primary-hi);
+    white-space: nowrap;
+  }
+  .cb-meta-pill.native { background: var(--ns-s3); color: var(--wb-label); }
+  .cb-clear {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--ns-s3);
+    color: var(--wb-label);
+    font: 600 13px/1 var(--wb-sans);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .cb-clear:hover { color: var(--wb-fg-hi); background: color-mix(in srgb, var(--wb-fg) 20%, var(--ns-s3)); }
+  .cb-tg {
+    flex: none;
+    border: 0;
+    background: transparent;
+    color: var(--wb-label);
+    font-size: 13px;
+    padding: 4px 3px;
+    cursor: pointer;
+    line-height: 1;
+    transition: transform .12s, color .1s;
+  }
+  .cb-in:hover .cb-tg { color: var(--wb-fg-hi); }
+  .cb.open .cb-tg { transform: rotate(180deg); color: var(--wb-primary-hi); }
+
+  /* Fixed-positioned dropdown popover (zero clipping/overflow) */
+  .cb-pop {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 80;
+    background: #24272f;
+    border-radius: 12px;
+    box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+    padding: 6px;
+    max-height: 328px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--wb-fg) 26%, transparent) transparent;
+  }
+  .cb-pop[hidden] { display: none; }
+  .tier-group-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px 4px;
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: .04em;
+    color: var(--wb-label);
+  }
+  .tier-group-hd:not(:first-child) {
+    margin-top: 4px;
+    padding-top: 9px;
+    box-shadow: inset 0 1px 0 var(--wb-line-soft);
+  }
+  .tg-cnt {
+    font: 600 10px/1 var(--wb-mono);
+    background: var(--wb-wash-hi);
+    padding: 2px 6px;
+    border-radius: 4px;
+    color: var(--wb-label);
+  }
+  .cb-opt {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--wb-fg);
+    border-radius: 8px;
+    padding: 7px 11px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-align: left;
+    cursor: pointer;
+    font: 12px/1.3 var(--wb-sans);
+    transition: background-color .08s;
+  }
+  .cb-opt:hover, .cb-opt:focus-visible { background: var(--wb-wash-hi); outline: none; }
+  .cb-opt[aria-selected="true"] { background: color-mix(in srgb, var(--wb-primary) 18%, transparent); }
+  .opt-name { font: 600 12.5px/1.2 var(--wb-mono); white-space: nowrap; flex: none; color: var(--wb-fg-hi); }
+  .cb-opt[aria-selected="true"] .opt-name { color: var(--wb-primary-hi); }
+  .opt-manual { font: 500 12px/1.2 var(--wb-sans); color: var(--wb-label); font-style: italic; }
+  .opt-kind { font: 700 9.5px/1 var(--wb-sans); padding: 3px 6px; border-radius: 4px; flex: none; white-space: nowrap; }
+  .opt-kind.bundle { background: color-mix(in srgb, var(--wb-primary) 20%, transparent); color: var(--wb-primary-hi); }
+  .opt-kind.native { background: var(--wb-wash-hi); color: var(--wb-label); }
+  .opt-sub {
+    margin-left: auto;
+    font: 500 11px/1.2 var(--wb-mono);
+    color: var(--wb-muted-fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  .cb-opt-empty { padding: 12px; text-align: center; color: var(--wb-muted-fg); font-size: 12px; }
+
+  /* High-visibility Harness Segmented Radio Control */
+  .seg {
+    display: flex;
+    width: 100%;
+    padding: 4px;
+    gap: 3px;
+    border-radius: 999px;
+    background: var(--ns-well);
+    box-shadow: inset 0 0 0 1px var(--wb-line-soft);
+  }
+  .seg button {
+    flex: 1 1 0;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--wb-label);
+    font: 600 11.5px/1 var(--wb-sans);
+    padding: 8px 4px;
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    white-space: nowrap;
+    transition: background-color .1s, color .1s, box-shadow .1s;
+  }
+  .seg button .hb { width: 18px; height: 12px; font-size: 7.5px; border-radius: 3.5px; }
+  .seg button:hover { color: var(--wb-fg-hi); background: var(--wb-wash-hi); }
+  .seg button[aria-checked="true"] {
+    background: color-mix(in srgb, var(--wb-primary) 20%, var(--ns-s3));
+    color: var(--wb-fg-hi);
+    font-weight: 700;
+    box-shadow: var(--ns-seg-shadow);
+  }
+  .seg button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+  .seg.compact { padding: 3px; }
+  .seg.compact button { padding: 6px 8px; font-size: 11.5px; }
+  .ns-modal.is-narrow .seg button { padding: 6px 4px; }
+
+  /* Subtle 1-line AgY caption (only when AgY selected) */
+  .agy-caption {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--wb-muted-fg);
+    padding: 2px 3px 0;
+    min-width: 0;
+  }
+  .agy-caption[hidden] { display: none; }
+  .agy-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
+
+  .info-tip-wrap { position: relative; flex: none; display: inline-flex; }
+  .info-btn {
+    border: 0;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--wb-wash-hi);
+    color: var(--wb-label);
+    font: 700 10px/1 var(--wb-sans);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .info-btn:hover, .info-btn:focus-visible {
+    background: color-mix(in srgb, var(--wb-primary) 24%, transparent);
+    color: var(--wb-primary-hi);
+    outline: none;
+  }
+  .info-popover {
+    display: none;
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 6px);
+    z-index: 70;
+    width: 268px;
+    background: #24272f;
+    color: var(--wb-fg);
+    font-size: 11px;
+    line-height: 1.45;
+    padding: 9px 11px;
+    border-radius: 9px;
+    box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+    white-space: normal;
+    text-align: left;
+    font-weight: 400;
+  }
+  .info-popover.align-right { left: auto; right: 0; }
+  .info-tip-wrap:hover .info-popover,
+  .info-tip-wrap:focus-within .info-popover,
+  .info-tip-wrap.pinned .info-popover { display: block; }
+
+  /* ==========================================================
+     Effort Discrete Horizontal JOG Slider / Knob (o---o---o)
+     ========================================================== */
+  .jog-wrap {
+    background: var(--ns-input);
+    box-shadow: var(--ns-input-edge);
+    border-radius: 12px;
+    padding: 13px 18px 10px;
+    outline: none;
+    touch-action: none;
+    user-select: none;
+    cursor: pointer;
+    transition: background-color .1s, box-shadow .1s;
+  }
+  .ns-modal.is-narrow .jog-wrap { padding: 11px 16px 8px; }
+  .jog-wrap:hover {
+    background: var(--ns-input-hover);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 15%, transparent);
+  }
+  .jog-wrap:focus-visible,
+  .jog-wrap.dragging {
+    background: var(--ns-input-hover);
+    box-shadow: 0 0 0 1.5px var(--wb-primary), 0 0 0 4px color-mix(in srgb, var(--wb-primary) 18%, transparent);
+  }
+  .jog-rail {
+    position: relative;
+    height: 22px;
+    display: flex;
+    align-items: center;
+  }
+  .jog-rail::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 4px;
+    border-radius: 999px;
+    background: #3d424e;
+  }
+  .jog-fill {
+    position: absolute;
+    left: 0;
+    height: 4px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--wb-primary) 68%, #4d67a8), var(--wb-primary-hi));
+    transition: width .12s ease;
+    pointer-events: none;
+  }
+  .jog-wrap.dragging .jog-fill,
+  .jog-wrap.dragging .jog-thumb { transition: none; }
+  .jog-dot {
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    transform: translateX(-50%);
+    background: var(--ns-input);
+    box-shadow: inset 0 0 0 2px #868d9b;
+    transition: transform .1s, box-shadow .1s, background-color .1s;
+    z-index: 1;
+  }
+  .jog-dot.passed {
+    background: var(--wb-primary);
+    box-shadow: inset 0 0 0 2px var(--wb-primary-hi);
+  }
+  .jog-dot.active {
+    background: var(--wb-primary-hi);
+    box-shadow: none;
+  }
+  .jog-thumb {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    transform: translateX(-50%);
+    background: var(--wb-primary-hi);
+    box-shadow:
+      0 2px 6px rgb(0 0 0 / .48),
+      0 0 0 4px color-mix(in srgb, var(--wb-primary) 26%, transparent),
+      inset 0 0 0 3px var(--wb-primary-fg);
+    transition: left .12s ease, transform .1s ease, box-shadow .1s ease;
+    z-index: 2;
+    pointer-events: none;
+  }
+  .jog-wrap:hover .jog-thumb {
+    transform: translateX(-50%) scale(1.06);
+  }
+  .jog-wrap.dragging .jog-thumb {
+    transform: translateX(-50%) scale(1.12);
+    box-shadow:
+      0 3px 10px rgb(0 0 0 / .55),
+      0 0 0 6px color-mix(in srgb, var(--wb-primary) 34%, transparent),
+      inset 0 0 0 3px var(--wb-primary-fg);
+  }
+  .jog-labels {
+    position: relative;
+    height: 16px;
+    margin-top: 4px;
+  }
+  .jog-lbl {
+    position: absolute;
+    transform: translateX(-50%);
+    font: 600 10.5px/1 var(--wb-mono);
+    color: var(--wb-muted-fg);
+    white-space: nowrap;
+    cursor: pointer;
+    padding: 2px 3px;
+    border-radius: 4px;
+    transition: color .1s;
+  }
+  .jog-lbl.is-def { font-family: var(--wb-sans); }
+  .jog-lbl:hover { color: var(--wb-fg-hi); }
+  .jog-lbl.active { color: var(--wb-primary-hi); font-weight: 800; }
+  .jog-lbl:first-child { transform: translateX(-18%); }
+  .jog-lbl:last-child { transform: translateX(-82%); }
+
+  /* Right column permission capsules */
+  .perm-row { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; min-width: 0; }
+  .perm-cap {
+    flex: 1 1 auto;
+    border: 0;
+    background: var(--wb-wash);
+    color: var(--wb-label);
+    font: 600 11.5px/1 var(--wb-sans);
+    padding: 7px 7px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    text-align: center;
+    transition: background-color .1s, color .1s, box-shadow .1s;
+  }
+  .perm-cap:hover { color: var(--wb-fg-hi); background: var(--wb-wash-hi); }
+  .perm-cap[aria-checked="true"] {
+    background: var(--ns-s3);
+    color: var(--wb-fg-hi);
+    font-weight: 700;
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 58%, transparent);
+  }
+  .perm-cap.is-full[aria-checked="true"] {
+    background: color-mix(in srgb, var(--wb-fail) 20%, var(--wb-card));
+    color: var(--wb-fail);
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-fail) 52%, transparent);
+  }
+  .perm-subrow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px 8px;
+    flex-wrap: nowrap;
+    padding-top: 2px;
+    min-width: 0;
+  }
+  .perm-subrow .adv-btn { white-space: nowrap; }
+  .native-map { font: 500 10.5px/1 var(--wb-mono); color: var(--wb-muted-fg); display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+  .native-map code { color: var(--wb-fg-hi); background: var(--ns-well); padding: 2.5px 6px; border-radius: 5px; font: 600 10px/1 var(--wb-mono); white-space: nowrap; }
+
+  .iso-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--wb-label); white-space: nowrap; }
+  .iso-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--ns-well); }
+  .iso-seg button {
+    border: 0;
+    background: transparent;
+    color: var(--wb-muted-fg);
+    font: 600 10.5px/1 var(--wb-sans);
+    padding: 4px 8px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .iso-seg button[aria-checked="true"] {
+    background: var(--ns-s3);
+    color: var(--wb-fg-hi);
+    box-shadow: inset 0 0 0 1px var(--wb-line-soft);
+  }
+
+  .adv-btn {
+    border: 0;
+    background: transparent;
+    color: var(--wb-label);
+    font: 600 11px/1.2 var(--wb-sans);
+    padding: 3px 4px;
+    border-radius: 5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .adv-btn:hover { color: var(--wb-fg-hi); background: var(--wb-wash); }
+  .adv-btn .caret { display: inline-block; font-size: 9px; transition: transform .12s; }
+  .adv-btn[aria-expanded="true"] .caret { transform: rotate(90deg); }
+  .adv-panel { background: var(--ns-well); border-radius: 8px; padding: 8px; display: grid; gap: 6px; }
+  .adv-panel[hidden] { display: none; }
+  .adv-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .adv-chip {
+    border: 0;
+    background: var(--wb-wash);
+    color: var(--wb-label);
+    font: 500 11px/1 var(--wb-mono);
+    padding: 5px 8px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .adv-chip:hover:not(:disabled) { color: var(--wb-fg-hi); background: var(--wb-wash-hi); }
+  .adv-chip[aria-checked="true"] { background: var(--ns-s3); color: var(--wb-fg-hi); box-shadow: inset 0 0 0 1px var(--wb-line); }
+  .adv-chip.is-dng[aria-checked="true"] { background: color-mix(in srgb, var(--wb-fail) 18%, var(--wb-card)); color: var(--wb-fail); }
+  .adv-chip:disabled { opacity: .45; cursor: not-allowed; }
+  .adv-note { font-size: 10.5px; color: var(--wb-muted-fg); line-height: 1.35; }
+
+  /* Mode switches */
+  .mode-list { display: grid; gap: 2px; }
+  .sw-row {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--wb-fg);
+    border-radius: 8px;
+    padding: 5px 6px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color .08s;
+  }
+  .sw-row:hover { background: var(--wb-wash); }
+  .sw-row:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+  .sw-meta { flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; }
+  .sw-name { font-size: 12px; font-weight: 600; color: var(--wb-fg-hi); display: inline-flex; align-items: center; gap: 5px; line-height: 1.25; }
+  .sw-hint { font-size: 10.5px; color: var(--wb-muted-fg); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .sw-track {
+    flex: none;
+    width: 28px;
+    height: 16px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--wb-muted-fg) 26%, var(--wb-muted));
+    position: relative;
+    transition: background-color .14s;
+  }
+  .sw-track::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #c5c9d2;
+    transition: transform .14s ease, background-color .14s;
+  }
+  [aria-checked="true"] > .sw-track { background: color-mix(in srgb, var(--wb-primary) 36%, var(--wb-card)); }
+  [aria-checked="true"] > .sw-track::after { background: var(--wb-primary-hi); transform: translateX(12px); }
+  .hi-card[aria-checked="true"] > .sw-track { background: color-mix(in srgb, var(--wb-warn) 36%, var(--wb-card)); }
+  .hi-card[aria-checked="true"] > .sw-track::after { background: var(--wb-warn); transform: translateX(12px); }
+
+  .sw-nested {
+    margin: 0 0 2px 14px;
+    padding-left: 8px;
+    box-shadow: inset 2px 0 0 color-mix(in srgb, var(--wb-primary) 38%, transparent);
+  }
+  .sw-nested[hidden] { display: none; }
+
+  /* 5-step risk meter & High-impact 5 New-Session toggles (hiring hidden per 7275=a) */
+  .risk-meter { display: inline-flex; align-items: center; gap: 6px; font: 600 10.5px/1 var(--wb-mono); font-variant-numeric: tabular-nums; }
+  .risk-bars { display: inline-flex; gap: 2.5px; }
+  .risk-bars i { display: block; width: 10px; height: 4px; border-radius: 2px; background: var(--ns-s3); transition: background-color .15s; }
+  .risk-bars i.on { background: var(--wb-warn); }
+  .risk-bars i.on.high { background: var(--wb-fail); }
+  .risk-pill { font: 700 10px/1 var(--wb-sans); padding: 3px 7px; border-radius: 999px; background: var(--wb-wash-hi); color: var(--wb-label); white-space: nowrap; }
+  .risk-pill.warn { background: color-mix(in srgb, var(--wb-warn) 18%, transparent); color: var(--wb-warn); }
+  .risk-pill.danger { background: color-mix(in srgb, var(--wb-fail) 20%, transparent); color: var(--wb-fail); }
+
+  .hi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .hi-card {
+    border: 0;
+    background: var(--ns-well);
+    border-radius: 9px;
+    padding: 7px 9px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 7px;
+    text-align: left;
+    cursor: pointer;
+    color: var(--wb-fg);
+    min-width: 0;
+    transition: background-color .1s, box-shadow .1s;
+  }
+  .hi-card:hover { background: color-mix(in srgb, var(--wb-fg) 4.5%, var(--ns-well)); }
+  .hi-card:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+  .hi-card[aria-checked="true"] {
+    background: color-mix(in srgb, var(--wb-warn) 12%, var(--ns-well));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-warn) 38%, transparent);
+  }
+  .hi-card.span-2 { grid-column: 1 / -1; }
+  .hi-card-meta { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
+  .hi-card-name { font-size: 11.5px; font-weight: 700; color: var(--wb-fg-hi); display: inline-flex; align-items: center; gap: 4px; line-height: 1.25; }
+  .hi-card-hint { font-size: 10.5px; color: var(--wb-muted-fg); line-height: 1.28; }
+  .hi-card .sw-track { margin-top: 2px; }
+  .hi-micro-tag {
+    font: 700 9px/1 var(--wb-mono);
+    padding: 2px 4.5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--wb-primary) 16%, transparent);
+    color: var(--wb-primary-hi);
+    flex: none;
+  }
+
+  .ext-pills {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 6px 9px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--wb-warn) 7%, var(--ns-well));
+  }
+  .ext-pills[hidden] { display: none; }
+  .ext-pills-lbl { font-size: 10.5px; font-weight: 600; color: var(--wb-label); margin-right: 2px; }
+  .ext-pill {
+    border: 0;
+    background: var(--wb-card-hi);
+    color: var(--wb-label);
+    font: 600 11px/1 var(--wb-sans);
+    padding: 5px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .ext-pill .ep-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--wb-muted-fg); opacity: .5; }
+  .ext-pill:hover { color: var(--wb-fg-hi); background: var(--ns-s3); }
+  .ext-pill[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-warn) 22%, var(--wb-card)); color: var(--wb-warn); }
+  .ext-pill[aria-pressed="true"] .ep-dot { background: var(--wb-warn); opacity: 1; }
+
+  /* Narrow-view accordions (shown automatically at narrow breakpoint) */
+  .acc { border-radius: 11px; background: var(--ns-well); overflow: hidden; box-shadow: inset 0 0 0 1px var(--wb-line-soft); }
+  .acc-trigger {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--wb-fg-hi);
+    padding: 9px 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .acc-trigger:hover { background: var(--wb-wash); }
+  .acc-trigger:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+  .acc-caret { font-size: 9px; color: var(--wb-label); transition: transform .14s; flex: none; }
+  .acc-trigger[aria-expanded="true"] .acc-caret { transform: rotate(90deg); color: var(--wb-primary-hi); }
+  .acc-title { font-size: 12px; font-weight: 700; white-space: nowrap; }
+  .acc-summary { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .acc-chip {
+    font: 600 10.5px/1 var(--wb-sans);
+    padding: 4px 8px;
+    border-radius: 999px;
+    background: var(--wb-card-hi);
+    color: var(--wb-label);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 240px;
+    font-variant-numeric: tabular-nums;
+  }
+  .acc-chip.warn { background: color-mix(in srgb, var(--wb-warn) 18%, var(--wb-card)); color: var(--wb-warn); }
+  .acc-chip.danger { background: color-mix(in srgb, var(--wb-fail) 20%, var(--wb-card)); color: var(--wb-fail); }
+  .acc-body { padding: 0 9px 9px; display: grid; gap: 8px; }
+  .acc-body[hidden] { display: none; }
+
+  /* Fixed bottom footer bar with inline Session Name + warning chips + Start CTA */
+  .ns-footer {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    background: #17191e;
+    box-shadow: inset 0 1px 0 var(--wb-line-soft);
+    flex-wrap: wrap;
+  }
+  .btn-import {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    background: var(--ns-s2);
+    color: var(--wb-fg);
+    font: 600 12px/1 var(--wb-sans);
+    padding: 0 12px;
+    height: 36px;
+    border-radius: 9px;
+    cursor: pointer;
+    white-space: nowrap;
+    flex: none;
+    box-shadow: inset 0 0 0 1px var(--wb-line-soft);
+    transition: background-color .1s;
+  }
+  .btn-import:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 16%, var(--ns-s2)); }
+  .btn-import:disabled { opacity: .45; cursor: not-allowed; }
+  .btn-import svg { width: 14px; height: 14px; color: var(--wb-primary-hi); flex: none; }
+
+  .footer-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+  .footer-badges:empty { display: none; }
+  .footer-badge {
+    font: 700 10.5px/1 var(--wb-sans);
+    padding: 5px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+    flex: none;
+  }
+  .footer-badge.warn { background: color-mix(in srgb, var(--wb-warn) 18%, transparent); color: var(--wb-warn); }
+  .footer-badge.danger { background: color-mix(in srgb, var(--wb-fail) 20%, transparent); color: var(--wb-fail); }
+  .footer-badge[hidden] { display: none; }
+
+  .footer-launch {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 320px;
+    justify-content: flex-end;
+    min-width: 0;
+  }
+
+  /* Inline Session Name field in footer (replaces redundant text summary) */
+  .footer-name-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 36px;
+    flex: 1 1 200px;
+    max-width: 280px;
+    min-width: 148px;
+    padding: 0 10px;
+    border-radius: 9px;
+    background: var(--ns-input);
+    box-shadow: var(--ns-input-edge);
+    transition: background-color .1s, box-shadow .1s;
+  }
+  .footer-name-wrap:hover {
+    background: var(--ns-input-hover);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 16%, transparent);
+  }
+  .footer-name-wrap:focus-within {
+    background: var(--ns-input-hover);
+    box-shadow: 0 0 0 1.5px var(--wb-primary), 0 0 0 3px color-mix(in srgb, var(--wb-primary) 18%, transparent);
+  }
+  .footer-name-wrap.invalid {
+    box-shadow: 0 0 0 1.5px var(--wb-fail);
+  }
+  .footer-name-wrap svg {
+    width: 13px;
+    height: 13px;
+    color: var(--wb-muted-fg);
+    flex: none;
+  }
+  .footer-name-in {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--wb-fg-hi);
+    font: 500 12.5px var(--wb-sans);
+    outline: none;
+    height: 100%;
+    padding: 0;
+  }
+  .footer-name-in::placeholder { color: #a8aeb9; font-size: 12px; }
+  .footer-name-cnt {
+    font: 600 10px/1 var(--wb-mono);
+    color: var(--wb-muted-fg);
+    font-variant-numeric: tabular-nums;
+    flex: none;
+  }
+  .footer-name-err {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 6px);
+    background: #3a1f22;
+    color: var(--wb-fail);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 9px;
+    border-radius: 7px;
+    white-space: nowrap;
+    box-shadow: var(--wb-shadow-hi);
+  }
+  .footer-name-err[hidden] { display: none; }
+
+  .btn-start {
+    border: 0;
+    background: var(--wb-primary);
+    color: var(--wb-primary-fg);
+    font: 800 13px/1 var(--wb-sans);
+    padding: 0 18px;
+    height: 36px;
+    border-radius: 9px;
+    cursor: pointer;
+    white-space: nowrap;
+    flex: none;
+    box-shadow: 0 3px 12px color-mix(in srgb, var(--wb-primary) 28%, transparent);
+    transition: filter .1s, transform .06s, background-color .12s;
+  }
+  .btn-start:hover { filter: brightness(1.07); }
+  .btn-start:active { transform: translateY(1px); }
+  .btn-start.is-danger {
+    background: var(--wb-fail);
+    color: var(--ns-danger-fg);
+    box-shadow: 0 3px 12px color-mix(in srgb, var(--wb-fail) 28%, transparent);
+  }
+  .btn-start:focus-visible, .btn-import:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+
+  /* Narrow footer cleanly wraps onto 2 balanced rows */
+  .ns-modal.is-narrow .ns-footer { gap: 8px; padding: 9px 14px; }
+  .ns-modal.is-narrow .footer-launch { flex: 1 1 100%; justify-content: stretch; margin-left: 0; }
+  .ns-modal.is-narrow .footer-name-wrap { max-width: none; }
+  .ns-modal.is-narrow .footer-badges { margin-left: auto; }
+
+  /* Full permission confirm dialog */
+  .confirm-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    background: rgb(6 7 10 / .72);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .confirm-scrim[hidden] { display: none; }
+  .confirm-dlg {
+    width: min(420px, calc(100vw - 24px));
+    background: var(--wb-card-hi);
+    border-radius: 14px;
+    padding: 18px;
+    box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px color-mix(in srgb, var(--wb-fail) 38%, var(--wb-line));
+    display: grid;
+    gap: 12px;
+  }
+  .confirm-dlg h2 { margin: 0; font-size: 15px; color: var(--wb-fail); }
+  .confirm-dlg p { margin: 0; font-size: 12px; color: var(--wb-label); line-height: 1.5; }
+  .confirm-dlg code { font: 600 11.5px var(--wb-mono); color: var(--wb-fg-hi); background: var(--wb-wash-hi); padding: 1px 5px; border-radius: 4px; }
+  .confirm-ack { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--wb-fg); background: var(--ns-well); padding: 9px 11px; border-radius: 8px; cursor: pointer; }
+  .confirm-ack input { accent-color: var(--wb-fail); }
+  .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .btn-ghost { border: 0; background: var(--ns-s2); color: var(--wb-fg); font: 600 12px/1 var(--wb-sans); padding: 9px 14px; border-radius: 8px; cursor: pointer; }
+  .btn-ghost:hover { background: var(--ns-s3); }
+  .btn-danger { border: 0; background: var(--wb-fail); color: var(--ns-danger-fg); font: 800 12px/1 var(--wb-sans); padding: 9px 14px; border-radius: 8px; cursor: pointer; }
+  .btn-danger:disabled { opacity: .4; cursor: not-allowed; }
+
+  /* Top-anchored toast so footer stays unobstructed */
+  .toast {
+    position: fixed;
+    left: 50%;
+    top: 54px;
+    transform: translateX(-50%) translateY(-6px);
+    z-index: 100;
+    background: #2c303a;
+    color: var(--wb-fg-hi);
+    padding: 8px 14px;
+    border-radius: 999px;
+    font: 600 11.5px/1.3 var(--wb-sans);
+    box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .16s, transform .16s;
+    max-width: calc(100vw - 32px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  @media (max-width: 820px) {
+    .brief-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ns-modal { width: min(600px, calc(100vw - 24px)); }
+    .ns-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  }
+  @media (max-width: 560px) {
+    .brief-card { grid-template-columns: minmax(0, 1fr); }
+    .hi-grid { grid-template-columns: minmax(0, 1fr); }
+    .perm-row { flex-wrap: wrap; }
+  }
+</style>
+</head>
+<body>
+  <div class="ambient-shell" aria-hidden="true">
+    <div class="ambient-top">
+      <span class="ambient-dot"></span>
+      <span>Werkschaft · devenv</span>
+      <span style="margin-left:auto">develop · Live</span>
+    </div>
+    <div class="ambient-rail">
+      <div class="ambient-bar s"></div>
+      <div class="ambient-bar l"></div>
+      <div class="ambient-bar m"></div>
+      <div class="ambient-bar l" style="margin-top:10px"></div>
+      <div class="ambient-bar s"></div>
+      <div class="ambient-bar m"></div>
+    </div>
+    <div class="ambient-stage">
+      <div class="ambient-card"></div>
+      <div class="ambient-card tall"></div>
+      <div class="ambient-card"></div>
+    </div>
+  </div>
+  <div class="scrim" aria-hidden="true"></div>
+
+  <div class="page">
+    <!-- Top Responsive Breakpoint Preview Bar -->
+    <header class="topbar">
+      <div class="tb-brand">
+        <span class="tb-title">새 세션 모달 리워크</span>
+        <span class="tb-tag">반응형 단일 목업</span>
+      </div>
+
+      <div class="vp-switch" role="group" aria-label="반응형 뷰포트 미리보기">
+        <button type="button" class="vp-pill" id="btnViewWide" aria-pressed="true">
+          넓은 뷰<span class="vp-sub">기본 · 2컬럼</span>
+        </button>
+        <button type="button" class="vp-pill" id="btnViewNarrow" aria-pressed="false">
+          좁은 뷰<span class="vp-sub">자동 1컬럼 접힘</span>
+        </button>
+      </div>
+
+      <div class="tb-actions">
+        <button type="button" class="tb-btn primary-ghost" id="btnPeekTiers" aria-pressed="false">
+          ▾ 티어 목록 펼쳐보기
+        </button>
+        <button type="button" class="tb-btn" id="btnBrief" aria-pressed="false">
+          Before / 변경 요약
+        </button>
+      </div>
+    </header>
+
+    <!-- Optional collapsible Owner feedback summary -->
+    <section class="brief-wrap" id="briefWrap" hidden aria-label="반영된 변경 요약">
+      <div class="brief-card">
+        <div class="brief-item">
+          <b><span class="brief-dot"></span>단일 반응형 모달</b>
+          <span>데스크톱(≥820px)은 2컬럼(928px) 기본, 좁은 뷰에서는 1컬럼(600px) 아코디언으로 자동 접힘.</span>
+        </div>
+        <div class="brief-item">
+          <b><span class="brief-dot ok"></span>좌측 컬럼 Visibility 상향</b>
+          <span>좌우 동일한 무테 톤 웰/카드 계층으로 통일, 입력 표면·라벨 대비·하네스 선택 상태 선명도 강화.</span>
+        </div>
+        <div class="brief-item">
+          <b><span class="brief-dot"></span>추론 강도 Jog 슬라이더</b>
+          <span>드래그/클릭/키보드 화살표를 지원하는 이산 노브(o---o---o)로 개편, 활성 레일·라벨 강조.</span>
+        </div>
+        <div class="brief-item">
+          <b><span class="brief-dot warn"></span>푸터 인라인 세션 이름</b>
+          <span>중복 요약 텍스트를 제거하고 세션 이름 입력을 시작 버튼 바로 좌측으로 이동. 고용 숨김 유지.</span>
+        </div>
+      </div>
+    </section>
+
+    <main class="stage">
+      <section class="ns-modal" id="modalRoot" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+        <!-- Fixed Header -->
+        <div class="ns-header">
+          <h1 class="ns-title" id="modalTitle">새 세션</h1>
+          <div class="ns-loc-chip" title="D:\Workspace\Repos\devenv">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.2 1.4h4.8a1 1 0 0 1 1 1v5.6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/>
+            </svg>
+            <b>devenv</b>
+            <span class="sep">·</span>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="5" cy="4" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><circle cx="5" cy="12" r="1.5"/>
+              <path d="M5 5.5v5M11 7c0 2.5-6 1.5-6 3.5"/>
+            </svg>
+            <code>develop</code>
+          </div>
+          <span class="ns-layout-badge" id="layoutBadge">넓은 뷰 · 928px</span>
+          <button type="button" class="ns-close" id="btnCloseModal" aria-label="닫기" title="닫기">×</button>
+        </div>
+
+        <!-- Body -->
+        <div class="ns-body" id="modalBody">
+          <div class="ns-body-inner" id="modalBodyInner"></div>
+        </div>
+
+        <!-- Fixed Bottom Footer (Import | Warning Badges | Inline Name Input | Start CTA) -->
+        <footer class="ns-footer">
+          <button type="button" class="btn-import" id="btnImport" title="기존 Claude 세션 대화를 가져와 새 세션을 시작합니다.">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>
+            </svg>
+            Claude 세션 가져오기
+          </button>
+
+          <div class="footer-badges" id="footerBadges">
+            <span class="footer-badge warn" id="footerRiskBadge" hidden></span>
+            <span class="footer-badge danger" id="footerDangerBadge" hidden>우회 모드 · 주의</span>
+          </div>
+
+          <div class="footer-launch">
+            <label class="footer-name-wrap" id="footerNameWrap" aria-label="세션 이름 (선택)">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.5 8.2V3.5a1 1 0 0 1 1-1h4.7l5.3 5.3a1 1 0 0 1 0 1.4l-4.3 4.3a1 1 0 0 1-1.4 0z"/>
+                <circle cx="5.7" cy="5.7" r=".9" fill="currentColor" stroke="none"/>
+              </svg>
+              <input type="text" id="sessionNameInput" class="footer-name-in"
+                maxlength="64" autocomplete="off" spellcheck="false"
+                placeholder="세션 이름 (선택)">
+              <span class="footer-name-cnt" id="sessionNameCount">0/64</span>
+              <span class="footer-name-err" id="sessionNameErr" hidden>큰따옴표(")는 사용할 수 없습니다.</span>
+            </label>
+            <button type="button" class="btn-start" id="btnStart">세션 시작</button>
+          </div>
+        </footer>
+      </section>
+    </main>
+  </div>
+
+  <!-- Full permission confirmation dialog -->
+  <div class="confirm-scrim" id="confirmScrim" hidden>
+    <div class="confirm-dlg" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <h2 id="confirmTitle">⚠ 전체 권한으로 세션을 시작할까요?</h2>
+      <p>
+        이 세션은 승인 없이 파일 수정 및 명령 실행이 가능합니다.
+        <code id="confirmTarget">devenv · develop</code>
+      </p>
+      <label class="confirm-ack">
+        <input type="checkbox" id="confirmAck">
+        <span>전체 권한의 위험을 이해했으며 계속 진행합니다.</span>
+      </label>
+      <div class="confirm-actions">
+        <button type="button" class="btn-ghost" id="confirmCancel">취소</button>
+        <button type="button" class="btn-danger" id="confirmGo" disabled>전체 권한으로 시작</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  "use strict";
+
+  const NARROW_BP = 820;
+
+  const HARNESSES = [
+    { id: "claude", label: "Claude", badge: "Cl", defaultMode: "auto",
+      modes: ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"],
+      modeMap: { "read-only": "plan", "workdir-write": "acceptEdits", "auto": "auto", "full": "bypassPermissions" },
+      efforts: ["", "low", "medium", "high", "xhigh", "max"],
+      models: [
+        { id: "claude-sonnet-4-6", note: "균형 · 기본 권장" },
+        { id: "claude-opus-4-6", note: "고난도 추론" },
+        { id: "claude-haiku-4-5", note: "고속 · 경량" }
+      ]
+    },
+    { id: "codex", label: "Codex", badge: "Co", defaultMode: "danger-full-access",
+      modes: ["read-only", "workspace-write", "danger-full-access"],
+      modeMap: { "read-only": "read-only", "workdir-write": "workspace-write", "auto": "workspace-write", "full": "danger-full-access" },
+      efforts: ["", "low", "medium", "high", "xhigh"],
+      models: [
+        { id: "gpt-5.4", note: "표준 코딩" },
+        { id: "gpt-5.4-mini", note: "빠른 수정" },
+        { id: "gpt-5.3-codex", note: "대규모 리팩터" }
+      ]
+    },
+    { id: "agy", label: "AgY", badge: "Ag", defaultMode: "bypass",
+      modes: ["default", "accept-edits", "auto", "plan", "bypass"],
+      modeMap: { "read-only": "plan", "workdir-write": "accept-edits", "auto": "auto", "full": "bypass" },
+      efforts: ["", "low", "medium", "high", "xhigh"],
+      models: [
+        { id: "gemini-4-neon", note: "기본 · 고성능" },
+        { id: "gemini-4-helium", note: "심층 분석" },
+        { id: "gemini-4-carbon", note: "고속 처리" },
+        { id: "gemini-4-hydrogen", note: "경량 탐색" }
+      ]
+    },
+    { id: "werk", label: "Werk", badge: "Wk", defaultMode: "full-access",
+      modes: ["read-only", "workspace-write", "full-access"],
+      modeMap: { "read-only": "read-only", "workdir-write": "workspace-write", "auto": "workspace-write", "full": "full-access" },
+      efforts: ["", "low", "medium", "high"],
+      models: [
+        { id: "local/pangyo muse-glimmer", note: "사내 로컬" },
+        { id: "local/pangyo qwen4-35b-a3b", note: "사내 경량" },
+        { id: "openrouter/claude-sonnet-4.6", note: "OpenRouter" }
+      ]
+    },
+    { id: "pi", label: "Pi", badge: "Pi", defaultMode: "auto",
+      modes: ["default", "accept-edits", "auto", "bypass"],
+      modeMap: { "read-only": "default", "workdir-write": "accept-edits", "auto": "auto", "full": "bypass" },
+      efforts: ["", "low", "medium", "high", "xhigh"],
+      models: [
+        { id: "openrouter/muse-ember", note: "Pi RPC 기본" },
+        { id: "openrouter/claude-sonnet-4.6", note: "범용" },
+        { id: "local/pangyo muse-glimmer", note: "로컬 엔드포인트" }
+      ]
+    }
+  ];
+
+  const TIER_PRESETS = [
+    { id: "work-fast", group: "bundle", harness: "agy", model: "gemini-4-carbon", effort: "low", label: "work-fast" },
+    { id: "work-default", group: "bundle", harness: "agy", model: "gemini-4-neon", effort: "high", label: "work-default" },
+    { id: "work-deep", group: "bundle", harness: "claude", model: "claude-opus-4-6", effort: "xhigh", label: "work-deep" },
+    { id: "claude.small", group: "native", harness: "claude", model: "claude-haiku-4-5", effort: "low", label: "claude.small" },
+    { id: "claude.medium", group: "native", harness: "claude", model: "claude-sonnet-4-6", effort: "medium", label: "claude.medium" },
+    { id: "claude.large", group: "native", harness: "claude", model: "claude-sonnet-4-6", effort: "high", label: "claude.large" },
+    { id: "claude.xlarge", group: "native", harness: "claude", model: "claude-opus-4-6", effort: "max", label: "claude.xlarge" },
+    { id: "agy.small", group: "native", harness: "agy", model: "gemini-4-hydrogen", effort: "low", label: "agy.small" },
+    { id: "agy.medium", group: "native", harness: "agy", model: "gemini-4-carbon", effort: "medium", label: "agy.medium" },
+    { id: "agy.large", group: "native", harness: "agy", model: "gemini-4-neon", effort: "high", label: "agy.large" },
+    { id: "agy.xlarge", group: "native", harness: "agy", model: "gemini-4-neon", effort: "xhigh", label: "agy.xlarge" },
+    { id: "codex.small", group: "native", harness: "codex", model: "gpt-5.4-mini", effort: "low", label: "codex.small" },
+    { id: "codex.medium", group: "native", harness: "codex", model: "gpt-5.4", effort: "medium", label: "codex.medium" },
+    { id: "codex.large", group: "native", harness: "codex", model: "gpt-5.4", effort: "high", label: "codex.large" },
+    { id: "codex.xlarge", group: "native", harness: "codex", model: "gpt-5.3-codex", effort: "xhigh", label: "codex.xlarge" }
+  ];
+
+  const PERM_LEVELS = [
+    { id: "", label: "기본" },
+    { id: "read-only", label: "읽기 전용" },
+    { id: "workdir-write", label: "작업 폴더 쓰기" },
+    { id: "auto", label: "자동" },
+    { id: "full", label: "전체", isFull: true }
+  ];
+
+  const EXT_PLUGINS = [
+    { id: "slack", name: "Slack" },
+    { id: "discord", name: "Discord" },
+    { id: "telegram", name: "Telegram" }
+  ];
+
+  const MODE_NOTES = {
+    default: "중요 작업마다 사용자 승인을 요청합니다.",
+    acceptEdits: "파일 편집을 자동 승인하고 명령은 확인합니다.",
+    "accept-edits": "파일 편집을 자동 승인하고 명령은 확인합니다.",
+    plan: "읽기·탐색 중심으로 계획만 수립합니다.",
+    auto: "하네스 네이티브 분류기가 안전도를 판단해 자동 처리합니다.",
+    dontAsk: "사전 허용되지 않은 도구는 묻지 않고 거절합니다.",
+    bypassPermissions: "주의: 모든 권한 확인을 건너뛰고 즉시 실행합니다.",
+    bypass: "주의: 모든 권한 확인을 건너뛰고 즉시 실행합니다.",
+    "danger-full-access": "주의: 샌드박스 제한 없이 전체 파일·명령에 접근합니다."
+  };
+
+  // Single responsive state
+  const state = {
+    forceNarrow: false, // Preview toggle; real viewport < 820px also triggers narrow automatically
+    showBrief: false,
+    tierOpen: false,
+    tierQuery: "",
+    modelOpen: false,
+    modelQuery: "",
+    tierId: "",
+    harness: "agy",
+    model: "gemini-4-neon",
+    effort: "xhigh",
+    sessionName: "",
+    permLevel: "",
+    nativeMode: "bypass",
+    advPermOpen: false,
+    pluginIso: "default",
+    workflowMode: "",
+    whiteboardOnly: true,
+    whiteboardSidecar: false,
+    preRouter: false,
+    // 5 New-Session-eligible high-impact toggles (hiring hidden per 7275=a)
+    dashboardControl: false,
+    convHistory: false,
+    extChatEnabled: false,
+    extChat: [],
+    computerUse: false,
+    webApiRequest: false,
+    // Narrow-view accordions (collapsed by default)
+    accWorkflowOpen: false,
+    accHighImpactOpen: false
+  };
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const esc = (s) => String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+  function isNarrowMode() {
+    return state.forceNarrow || window.innerWidth <= NARROW_BP;
+  }
+  function harnessObj(id = state.harness) {
+    return HARNESSES.find((h) => h.id === id) || HARNESSES[0];
+  }
+  function tierObj(id = state.tierId) {
+    return TIER_PRESETS.find((t) => t.id === id) || null;
+  }
+  function highImpactCount() {
+    return Number(state.dashboardControl)
+      + Number(state.convHistory)
+      + Number(state.extChatEnabled && state.extChat.length > 0)
+      + Number(state.computerUse)
+      + Number(state.webApiRequest);
+  }
+  function mappedNativeMode() {
+    const h = harnessObj();
+    if (!state.permLevel) return state.nativeMode || h.defaultMode;
+    return h.modeMap[state.permLevel] || h.defaultMode;
+  }
+  function isFullPermission() {
+    return state.permLevel === "full";
+  }
+  function isNativeBypass() {
+    const m = mappedNativeMode();
+    return m === "bypassPermissions" || m === "danger-full-access";
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = $("#toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+  }
+
+  // ---- Shared Left / Core Control Templates ----
+  function renderTierCard() {
+    const selected = tierObj();
+    const q = state.tierQuery.trim().toLowerCase();
+    const inputVal = state.tierOpen ? state.tierQuery : (selected ? selected.label : "");
+    const placeholder = selected ? selected.label : "수동 선택 · 이름 또는 모델 검색";
+
+    const filtered = TIER_PRESETS.filter((t) => {
+      if (!q) return true;
+      return `${t.label} ${t.group} ${t.harness} ${t.model} ${t.effort}`.toLowerCase().includes(q);
+    });
+    const bundles = filtered.filter((t) => t.group === "bundle");
+    const natives = filtered.filter((t) => t.group === "native");
+
+    const optHtml = (t) => {
+      const sel = state.tierId === t.id;
+      const badgeCls = t.group === "bundle" ? "bundle" : "native";
+      const badgeTxt = t.group === "bundle" ? "번들" : "네이티브";
+      const sub = `${t.harness} · ${t.model} · ${t.effort}`;
+      return `
+        <button type="button" class="cb-opt" role="option" data-tier-pick="${esc(t.id)}" aria-selected="${sel}">
+          <span class="hb" data-h="${esc(t.harness)}">${esc(harnessObj(t.harness).badge)}</span>
+          <span class="opt-name">${esc(t.label)}</span>
+          <span class="opt-kind ${badgeCls}">${badgeTxt}</span>
+          <span class="opt-sub" title="${esc(sub)}">${esc(sub)}</span>
+        </button>`;
+    };
+
+    const listBody = (bundles.length || natives.length)
+      ? `
+        ${!q ? `
+          <button type="button" class="cb-opt" role="option" data-tier-pick="" aria-selected="${!state.tierId}">
+            <span class="opt-manual">수동 (항목별로 선택)</span>
+            <span class="opt-sub">하네스 · 모델 · 강도 직접 조합</span>
+          </button>` : ""}
+        ${bundles.length ? `
+          <div class="tier-group-hd"><span>커스텀 번들</span><span class="tg-cnt">${bundles.length}</span></div>
+          ${bundles.map(optHtml).join("")}` : ""}
+        ${natives.length ? `
+          <div class="tier-group-hd"><span>네이티브 하네스 티어</span><span class="tg-cnt">${natives.length}</span></div>
+          ${natives.map(optHtml).join("")}` : ""}`
+      : `<div class="cb-opt-empty">일치하는 티어 프리셋이 없습니다.</div>`;
+
+    return `
+      <div class="t-sec">
+        <div class="t-sec-hd">
+          <span class="t-sec-title">티어 프리셋</span>
+          ${selected
+            ? `<span class="ftag">${selected.group === "bundle" ? "번들 적용됨" : "네이티브 티어"} · ${esc(selected.harness)}</span>`
+            : `<span class="ftag muted">수동 선택</span>`}
+        </div>
+        <div class="cb cb-tier ${state.tierOpen ? "open" : ""}" data-cb="tier">
+          <div class="cb-in" data-open-tier="1">
+            <span class="cb-prefix">티어</span>
+            <input type="text" id="tierInput" autocomplete="off" spellcheck="false"
+              value="${esc(inputVal)}" placeholder="${esc(placeholder)}"
+              class="${selected ? "" : "is-manual"}"
+              aria-label="티어 프리셋 검색" aria-expanded="${state.tierOpen}">
+            ${selected
+              ? `<span class="cb-meta-pill ${selected.group === "native" ? "native" : ""}">${selected.group === "bundle" ? "번들" : "네이티브"}</span>
+                 <button type="button" class="cb-clear" data-tier-clear="1" aria-label="티어 해제" title="수동 선택으로 되돌리기">×</button>`
+              : ""}
+            <button type="button" class="cb-tg" data-toggle-tier="1" aria-label="티어 목록 열기/닫기">▾</button>
+          </div>
+          <div class="cb-pop" role="listbox" aria-label="티어 프리셋 목록" ${state.tierOpen ? "" : "hidden"}>
+            ${listBody}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderHarnessCard() {
+    const isAgy = state.harness === "agy";
+    return `
+      <div class="t-sec">
+        <div class="t-sec-hd">
+          <span class="t-sec-title">하네스</span>
+          <span class="ftag">${esc(harnessObj().label)}</span>
+        </div>
+        <div class="seg" role="radiogroup" aria-label="하네스 선택">
+          ${HARNESSES.map((h) => `
+            <button type="button" role="radio" data-harness="${esc(h.id)}" aria-checked="${state.harness === h.id}">
+              <span class="hb" data-h="${esc(h.id)}" aria-hidden="true">${esc(h.badge)}</span>
+              <span>${esc(h.label)}</span>
+            </button>`).join("")}
+        </div>
+        <div class="agy-caption" ${isAgy ? "" : "hidden"}>
+          <span class="agy-text">공식 AgY 런타임의 지원 ACP 연동 사용 · 원시 프록시/우회 금지</span>
+          <span class="info-tip-wrap">
+            <button type="button" class="info-btn" data-tip-toggle="1" aria-label="Antigravity 약관 안내">i</button>
+            <div class="info-popover align-right" role="tooltip">
+              Antigravity 약관 제6조는 수정하지 않은 공식 agy 런타임의 지원 ACP 연동과 다른 하네스에서의 워커 호출을 허용합니다. 인증 정보 추출, 런타임 우회, 원시 모델 프록시 사용 및 이용 권한 공유는 금지됩니다.
+            </div>
+          </span>
+        </div>
+      </div>`;
+  }
+
+  function renderModelAndJogCard(grow) {
+    const h = harnessObj();
+    const q = state.modelQuery.trim().toLowerCase();
+    const known = h.models.some((m) => m.id === state.model);
+    const items = h.models.filter((m) => !q || `${m.id} ${m.note}`.toLowerCase().includes(q));
+    const inputVal = state.modelOpen ? state.modelQuery : state.model;
+
+    const efforts = h.efforts;
+    const idx = Math.max(0, efforts.indexOf(state.effort));
+    const pct = efforts.length > 1 ? (idx / (efforts.length - 1)) * 100 : 0;
+    const shownEffort = state.effort || "기본값";
+
+    return `
+      <div class="t-sec ${grow ? "grow" : ""}">
+        <div class="t-sec-hd">
+          <span class="t-sec-title">모델</span>
+          ${state.model && !known ? `<span class="ftag">직접 입력</span>` : `<span class="ftag muted">${h.models.length}개</span>`}
+        </div>
+        <div class="cb cb-model ${state.modelOpen ? "open" : ""}" data-cb="model">
+          <div class="cb-in" data-open-model="1">
+            <input type="text" id="modelInput" autocomplete="off" spellcheck="false"
+              value="${esc(inputVal)}" placeholder="기본 모델 또는 직접 입력"
+              aria-label="모델 검색 및 선택" aria-expanded="${state.modelOpen}">
+            <button type="button" class="cb-tg" data-toggle-model="1" aria-label="모델 목록 열기/닫기">▾</button>
+          </div>
+          <div class="cb-pop" role="listbox" aria-label="모델 목록" ${state.modelOpen ? "" : "hidden"}>
+            <button type="button" class="cb-opt" role="option" data-model-pick="" aria-selected="${!state.model}">
+              <span class="opt-manual">하네스 기본값</span>
+              <span class="opt-sub">자동 선택</span>
+            </button>
+            ${items.map((m) => `
+              <button type="button" class="cb-opt" role="option" data-model-pick="${esc(m.id)}" aria-selected="${state.model === m.id}">
+                <span class="opt-name">${esc(m.id)}</span>
+                <span class="opt-sub">${esc(m.note)}</span>
+              </button>`).join("")}
+            ${!items.length && q ? `
+              <button type="button" class="cb-opt" role="option" data-model-pick="${esc(state.modelQuery.trim())}" aria-selected="false">
+                <span class="opt-name">${esc(state.modelQuery.trim())}</span>
+                <span class="opt-sub">직접 입력으로 적용</span>
+              </button>` : ""}
+          </div>
+        </div>
+
+        <div class="sec-split">
+          <div class="sec-subhead">
+            <span class="t-sec-title">추론 강도 <span class="flbl-val" id="jogValLabel">${esc(shownEffort)}</span></span>
+            ${state.effort ? `<button type="button" class="freset" data-effort-reset="1">기본값</button>` : ""}
+          </div>
+
+          <div class="jog-wrap" id="effortJog" role="slider" tabindex="0"
+            aria-label="추론 강도 조그 슬라이더"
+            aria-valuemin="0" aria-valuemax="${efforts.length - 1}"
+            aria-valuenow="${idx}" aria-valuetext="${esc(shownEffort)}">
+            <div class="jog-rail" id="jogRail">
+              <div class="jog-fill" id="jogFill" style="width:${pct}%"></div>
+              ${efforts.map((eff, i) => {
+                const pos = efforts.length > 1 ? (i / (efforts.length - 1)) * 100 : 0;
+                const cls = i < idx ? "passed" : i === idx ? "active" : "";
+                return `<span class="jog-dot ${cls}" data-jog-idx="${i}" style="left:${pos}%" title="${esc(eff || "기본값")}"></span>`;
+              }).join("")}
+              <span class="jog-thumb" id="jogThumb" style="left:${pct}%" aria-hidden="true"></span>
+            </div>
+            <div class="jog-labels">
+              ${efforts.map((eff, i) => {
+                const pos = efforts.length > 1 ? (i / (efforts.length - 1)) * 100 : 0;
+                const lbl = eff || "기본";
+                return `<span class="jog-lbl ${eff ? "" : "is-def"} ${i === idx ? "active" : ""}" data-jog-idx="${i}" style="left:${pos}%">${esc(lbl)}</span>`;
+              }).join("")}
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderPermissionCapsules(showInlinePluginAndAdv) {
+    const h = harnessObj();
+    const mapped = mappedNativeMode();
+    const owned = !!state.permLevel;
+    return `
+      <div class="perm-row" role="radiogroup" aria-label="권한 수준">
+        ${PERM_LEVELS.map((p) => `
+          <button type="button" class="perm-cap ${p.isFull ? "is-full" : ""}" role="radio"
+            data-perm="${esc(p.id)}" aria-checked="${state.permLevel === p.id}">
+            ${esc(p.label)}
+          </button>`).join("")}
+      </div>
+      ${showInlinePluginAndAdv ? `
+        <div class="perm-subrow">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:nowrap;min-width:0;overflow:hidden">
+            <span class="native-map">→ <code>${esc(mapped)}</code></span>
+            <button type="button" class="adv-btn" data-adv-toggle="1" aria-expanded="${state.advPermOpen}">
+              <span class="caret">▸</span>고급 모드
+            </button>
+          </div>
+          <div class="iso-inline">
+            <span>플러그인</span>
+            <div class="iso-seg" role="radiogroup" aria-label="플러그인 격리">
+              <button type="button" role="radio" data-iso="default" aria-checked="${state.pluginIso === "default"}">기본</button>
+              <button type="button" role="radio" data-iso="isolated" aria-checked="${state.pluginIso === "isolated"}">격리</button>
+            </div>
+          </div>
+        </div>
+        <div class="adv-panel" ${state.advPermOpen ? "" : "hidden"}>
+          <div class="adv-chips" role="radiogroup" aria-label="네이티브 권한 모드">
+            ${h.modes.map((m) => {
+              const isDng = m === "bypassPermissions" || m === "danger-full-access" || m === "bypass";
+              return `<button type="button" class="adv-chip ${isDng ? "is-dng" : ""}" role="radio"
+                data-native-mode="${esc(m)}" aria-checked="${mapped === m}" ${owned ? "disabled" : ""}>${esc(m)}</button>`;
+            }).join("")}
+          </div>
+          <div class="adv-note">
+            ${owned
+              ? `공통 권한 수준(${PERM_LEVELS.find((p) => p.id === state.permLevel).label})이 네이티브 모드를 자동 매핑합니다.`
+              : esc(MODE_NOTES[mapped] || "하네스 네이티브 권한 모드입니다.")}
+          </div>
+        </div>
+      ` : ""}`;
+  }
+
+  function renderWorkflowAndModesSection(includeAdvancedPerm) {
+    const h = harnessObj();
+    const mapped = mappedNativeMode();
+    const owned = !!state.permLevel;
+    return `
+      <div class="t-sec">
+        <div class="t-sec-hd">
+          <span class="t-sec-title">워크플로우 · 세션 모드</span>
+          <span class="ftag muted" style="font-weight:500">모드 기억됨</span>
+        </div>
+        <div class="seg compact" role="radiogroup" aria-label="워크플로우 모드">
+          <button type="button" role="radio" data-wm="" aria-checked="${state.workflowMode === ""}">워크스페이스 기본</button>
+          <button type="button" role="radio" data-wm="wsflow" aria-checked="${state.workflowMode === "wsflow"}">wsflow</button>
+          <button type="button" role="radio" data-wm="vanilla" aria-checked="${state.workflowMode === "vanilla"}">바닐라</button>
+        </div>
+
+        <div class="mode-list">
+          <button type="button" class="sw-row" role="switch" data-sw="whiteboardOnly" aria-checked="${state.whiteboardOnly}">
+            <span class="sw-meta">
+              <span class="sw-name">화이트보드 전용</span>
+              <span class="sw-hint">답장을 화이트보드 패널 중심으로 작성하도록 요청</span>
+            </span>
+            <span class="sw-track" aria-hidden="true"></span>
+          </button>
+
+          <div class="sw-nested" ${state.whiteboardOnly ? "" : "hidden"}>
+            <button type="button" class="sw-row" role="switch" data-sw="whiteboardSidecar" aria-checked="${state.whiteboardSidecar}">
+              <span class="sw-meta">
+                <span class="sw-name">화이트보드 사이드카</span>
+                <span class="sw-hint">보드 답장 생성을 보조 에이전트에 위임</span>
+              </span>
+              <span class="sw-track" aria-hidden="true"></span>
+            </button>
+          </div>
+
+          <button type="button" class="sw-row" role="switch" data-sw="preRouter" aria-checked="${state.preRouter}">
+            <span class="sw-meta">
+              <span class="sw-name">
+                프리라우터
+                <span class="info-tip-wrap" onclick="event.stopPropagation()">
+                  <span class="info-btn" role="button" tabindex="0" data-tip-toggle="1" aria-label="프리라우터 상세 안내">?</span>
+                  <span class="info-popover" role="tooltip">
+                    읽기 전용 질문을 탐색 에이전트로 먼저 보냅니다. 사이드카가 켜져 있으면 보드 요청도 분기합니다. 첫 시작 시 백그라운드 준비에 최대 5분이 걸릴 수 있으며, 이미지·파일 첨부 메시지는 리드로 직행합니다.
+                  </span>
+                </span>
+              </span>
+              <span class="sw-hint">읽기 전용 질문을 탐색 에이전트로 자동 분기</span>
+            </span>
+            <span class="sw-track" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        ${includeAdvancedPerm ? `
+          <div class="sec-split">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <div class="iso-inline">
+                <span>플러그인 격리</span>
+                <div class="iso-seg" role="radiogroup" aria-label="플러그인 격리">
+                  <button type="button" role="radio" data-iso="default" aria-checked="${state.pluginIso === "default"}">기본</button>
+                  <button type="button" role="radio" data-iso="isolated" aria-checked="${state.pluginIso === "isolated"}">격리</button>
+                </div>
+              </div>
+              <span class="native-map">네이티브 → <code>${esc(mapped)}</code></span>
+            </div>
+            <div>
+              <button type="button" class="adv-btn" data-adv-toggle="1" aria-expanded="${state.advPermOpen}">
+                <span class="caret">▸</span>고급 네이티브 권한 모드
+              </button>
+              <div class="adv-panel" style="margin-top:6px" ${state.advPermOpen ? "" : "hidden"}>
+                <div class="adv-chips" role="radiogroup" aria-label="네이티브 권한 모드">
+                  ${h.modes.map((m) => {
+                    const isDng = m === "bypassPermissions" || m === "danger-full-access" || m === "bypass";
+                    return `<button type="button" class="adv-chip ${isDng ? "is-dng" : ""}" role="radio"
+                      data-native-mode="${esc(m)}" aria-checked="${mapped === m}" ${owned ? "disabled" : ""}>${esc(m)}</button>`;
+                  }).join("")}
+                </div>
+                <div class="adv-note">${owned ? "상단 기본 권한 수준이 모드를 매핑합니다." : esc(MODE_NOTES[mapped] || "")}</div>
+              </div>
+            </div>
+          </div>` : ""}
+      </div>`;
+  }
+
+  function renderHighImpactSection(inAccordion) {
+    const cnt = highImpactCount();
+    const isHigh = cnt >= 3;
+    const isRO = state.permLevel === "read-only";
+    const extCnt = state.extChatEnabled ? state.extChat.length : 0;
+
+    const header = inAccordion ? "" : `
+      <div class="t-sec-hd">
+        <span class="t-sec-title">
+          고영향 추가 권한
+          <span class="info-tip-wrap">
+            <button type="button" class="info-btn" data-tip-toggle="1" aria-label="고영향 권한 안내">?</button>
+            <div class="info-popover align-right" role="tooltip">
+              새 세션은 항상 모든 고영향 권한이 꺼진 상태로 시작합니다. '고용(Hiring)' 권한은 세션 생성 후에만 설정할 수 있어 새 세션 화면에서는 표시되지 않습니다.
+            </div>
+          </span>
+        </span>
+        <div class="risk-meter">
+          <span class="risk-pill ${cnt === 0 ? "" : isHigh ? "danger" : "warn"}">${cnt === 0 ? "기본 꺼짐" : `${cnt}/5 활성`}</span>
+          <span class="risk-bars" aria-hidden="true">
+            ${[0, 1, 2, 3, 4].map((i) => `<i class="${i < cnt ? (isHigh ? "on high" : "on") : ""}"></i>`).join("")}
+          </span>
+        </div>
+      </div>`;
+
+    return `
+      <div class="t-sec" ${inAccordion ? 'style="padding:9px"' : ""}>
+        ${header}
+        <div class="hi-grid">
+          <button type="button" class="hi-card" role="switch" data-hi="dashboardControl" aria-checked="${state.dashboardControl}">
+            <span class="hi-card-meta">
+              <span class="hi-card-name">대시보드 제어</span>
+              <span class="hi-card-hint">승인 후 대시보드 조작 허용</span>
+            </span>
+            <span class="sw-track" aria-hidden="true"></span>
+          </button>
+
+          <button type="button" class="hi-card" role="switch" data-hi="convHistory" aria-checked="${state.convHistory}">
+            <span class="hi-card-meta">
+              <span class="hi-card-name">대화 기록 접근</span>
+              <span class="hi-card-hint">이전 세션 대화 검색·열람</span>
+            </span>
+            <span class="sw-track" aria-hidden="true"></span>
+          </button>
+
+          <button type="button" class="hi-card" role="switch" data-hi="extChatEnabled" aria-checked="${state.extChatEnabled}">
+            <span class="hi-card-meta">
+              <span class="hi-card-name">외부 채팅 연동 ${extCnt ? `<span class="hi-micro-tag">${extCnt}</span>` : ""}</span>
+              <span class="hi-card-hint">허용할 외부 메신저 선택</span>
+            </span>
+            <span class="sw-track" aria-hidden="true"></span>
+          </button>
+
+          <button type="button" class="hi-card" role="switch" data-hi="computerUse" aria-checked="${state.computerUse}">
+            <span class="hi-card-meta">
+              <span class="hi-card-name">컴퓨터 제어</span>
+              <span class="hi-card-hint">${isRO ? "읽기 전용에서는 제한됨" : "화면 캡처·입력 제어 허용"}</span>
+            </span>
+            <span class="sw-track" aria-hidden="true"></span>
+          </button>
+
+          <div class="ext-pills" ${state.extChatEnabled ? "" : "hidden"} role="group" aria-label="외부 채팅 플러그인 선택">
+            <span class="ext-pills-lbl">플러그인</span>
+            ${EXT_PLUGINS.map((p) => `
+              <button type="button" class="ext-pill" data-ext-plugin="${esc(p.id)}" aria-pressed="${state.extChat.includes(p.id)}">
+                <span class="ep-dot" aria-hidden="true"></span>${esc(p.name)}
+              </button>`).join("")}
+          </div>
+
+          <button type="button" class="hi-card span-2" role="switch" data-hi="webApiRequest" aria-checked="${state.webApiRequest}">
+            <span class="hi-card-meta">
+              <span class="hi-card-name">웹·API 요청 <span class="hi-micro-tag">ws/curl</span></span>
+              <span class="hi-card-hint">허용된 외부 HTTP·API 호출 도구 사용 (신규 추가 예정 슬롯)</span>
+            </span>
+            <span class="sw-track" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>`;
+  }
+
+  function workflowSummary() {
+    const wm = state.workflowMode === "" ? "기본(wsflow)" : state.workflowMode === "wsflow" ? "wsflow" : "바닐라";
+    const iso = state.pluginIso === "isolated" ? "플러그인 격리" : "플러그인 기본";
+    const extras = [];
+    if (state.whiteboardOnly) extras.push("보드 전용");
+    if (state.preRouter) extras.push("프리라우터");
+    return [wm, iso, ...extras].join(" · ");
+  }
+
+  function render() {
+    const narrow = isNarrowMode();
+    const root = $("#modalRoot");
+    const inner = $("#modalBodyInner");
+
+    root.classList.toggle("is-narrow", narrow);
+    $("#layoutBadge").textContent = narrow ? "좁은 뷰 · 600px" : "넓은 뷰 · 928px";
+    $("#btnViewWide").setAttribute("aria-pressed", String(!narrow));
+    $("#btnViewNarrow").setAttribute("aria-pressed", String(narrow));
+    $("#btnBrief").setAttribute("aria-pressed", String(state.showBrief));
+    $("#briefWrap").hidden = !state.showBrief;
+    $("#btnPeekTiers").setAttribute("aria-pressed", String(state.tierOpen));
+
+    if (!narrow) {
+      inner.innerHTML = `
+        <div class="ns-grid">
+          <div class="col-well">
+            <div class="col-eyebrow"><span>핵심 실행 설정</span><small>티어 · 하네스 · 모델 · 추론 강도</small></div>
+            ${renderTierCard()}
+            ${renderHarnessCard()}
+            ${renderModelAndJogCard(true)}
+          </div>
+
+          <div class="col-well">
+            <div class="col-eyebrow"><span>권한 · 워크플로우 · 세션 제어</span></div>
+            <div class="t-sec">
+              <div class="t-sec-hd">
+                <span class="t-sec-title">권한 수준</span>
+                ${state.permLevel === "full"
+                  ? `<span class="ftag danger">모든 확인 생략</span>`
+                  : state.permLevel === "read-only"
+                  ? `<span class="ftag">쓰기 제한</span>`
+                  : `<span class="ftag muted">${esc(PERM_LEVELS.find((p) => p.id === state.permLevel).label)}</span>`}
+              </div>
+              ${renderPermissionCapsules(true)}
+            </div>
+            ${renderWorkflowAndModesSection(false)}
+            ${renderHighImpactSection(false)}
+          </div>
+        </div>`;
+    } else {
+      const cnt = highImpactCount();
+      const hiCls = cnt === 0 ? "" : cnt >= 3 ? "danger" : "warn";
+      inner.innerHTML = `
+        <div class="ns-grid">
+          <div class="col-well">
+            ${renderTierCard()}
+            ${renderHarnessCard()}
+            ${renderModelAndJogCard(false)}
+            <div class="t-sec">
+              <div class="t-sec-hd">
+                <span class="t-sec-title">기본 권한 수준</span>
+                <span class="native-map">→ <code>${esc(mappedNativeMode())}</code></span>
+              </div>
+              ${renderPermissionCapsules(false)}
+            </div>
+          </div>
+
+          <div class="acc">
+            <button type="button" class="acc-trigger" data-acc="workflow" aria-expanded="${state.accWorkflowOpen}">
+              <span class="acc-caret" aria-hidden="true">▸</span>
+              <span class="acc-title">워크플로우 · 플러그인</span>
+              <span class="acc-summary"><span class="acc-chip">${esc(workflowSummary())}</span></span>
+            </button>
+            <div class="acc-body" ${state.accWorkflowOpen ? "" : "hidden"}>
+              ${renderWorkflowAndModesSection(true)}
+            </div>
+          </div>
+
+          <div class="acc">
+            <button type="button" class="acc-trigger" data-acc="highImpact" aria-expanded="${state.accHighImpactOpen}">
+              <span class="acc-caret" aria-hidden="true">▸</span>
+              <span class="acc-title">고영향 추가 권한</span>
+              <span class="acc-summary">
+                <span class="risk-bars" aria-hidden="true">
+                  ${[0, 1, 2, 3, 4].map((i) => `<i class="${i < cnt ? (cnt >= 3 ? "on high" : "on") : ""}"></i>`).join("")}
+                </span>
+                <span class="acc-chip ${hiCls}">${cnt}/5 활성</span>
+              </span>
+            </button>
+            <div class="acc-body" ${state.accHighImpactOpen ? "" : "hidden"}>
+              ${renderHighImpactSection(true)}
+            </div>
+          </div>
+        </div>`;
+    }
+
+    bindJogEvents();
+    updateFooter();
+    positionOpenPopovers();
+  }
+
+  function updateFooter() {
+    const cnt = highImpactCount();
+    const riskBadge = $("#footerRiskBadge");
+    riskBadge.hidden = cnt === 0;
+    riskBadge.textContent = `고영향 ${cnt}/5`;
+    riskBadge.className = "footer-badge " + (cnt >= 3 ? "danger" : "warn");
+
+    const danger = isFullPermission() || (!state.permLevel && isNativeBypass());
+    const dBadge = $("#footerDangerBadge");
+    dBadge.hidden = !danger;
+    dBadge.textContent = isFullPermission() ? "전체 권한 · 주의" : "우회 모드 · 주의";
+
+    const startBtn = $("#btnStart");
+    startBtn.classList.toggle("is-danger", danger);
+    startBtn.textContent = isFullPermission() ? "전체 권한으로 시작" : "세션 시작";
+
+    const importBtn = $("#btnImport");
+    importBtn.disabled = !!state.workflowMode;
+    importBtn.title = state.workflowMode
+      ? "워크플로우 모드 수동 지정 시 Claude 세션 가져오기를 사용할 수 없습니다."
+      : "기존 Claude 세션 대화를 가져와 새 세션을 시작합니다.";
+
+    // Sync footer session name UI
+    const bad = state.sessionName.includes('"');
+    const nameIn = $("#sessionNameInput");
+    if (nameIn.value !== state.sessionName) nameIn.value = state.sessionName;
+    $("#footerNameWrap").classList.toggle("invalid", bad);
+    $("#sessionNameErr").hidden = !bad;
+    $("#sessionNameCount").textContent = `${Array.from(state.sessionName).length}/64`;
+  }
+
+  // ---- Interactive Discrete Horizontal JOG Slider ----
+  let jogDragging = false;
+  function previewJog(i) {
+    const efforts = harnessObj().efforts;
+    const clamped = Math.max(0, Math.min(efforts.length - 1, i));
+    const pct = efforts.length > 1 ? (clamped / (efforts.length - 1)) * 100 : 0;
+    const eff = efforts[clamped];
+    const lblText = eff || "기본값";
+    const fill = $("#jogFill");
+    const thumb = $("#jogThumb");
+    const valLbl = $("#jogValLabel");
+    if (fill) fill.style.width = `${pct}%`;
+    if (thumb) thumb.style.left = `${pct}%`;
+    if (valLbl) valLbl.textContent = lblText;
+    document.querySelectorAll(".jog-dot").forEach((el) => {
+      const k = Number(el.dataset.jogIdx);
+      el.classList.toggle("passed", k < clamped);
+      el.classList.toggle("active", k === clamped);
+    });
+    document.querySelectorAll(".jog-lbl").forEach((el) => {
+      el.classList.toggle("active", Number(el.dataset.jogIdx) === clamped);
+    });
+    const jog = $("#effortJog");
+    if (jog) {
+      jog.setAttribute("aria-valuenow", String(clamped));
+      jog.setAttribute("aria-valuetext", lblText);
+    }
+    return clamped;
+  }
+
+  function idxFromPointer(clientX) {
+    const rail = $("#jogRail");
+    if (!rail) return 0;
+    const r = rail.getBoundingClientRect();
+    const n = harnessObj().efforts.length;
+    if (n <= 1 || r.width <= 0) return 0;
+    const ratio = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+    return Math.round(ratio * (n - 1));
+  }
+
+  function commitJog(i, restoreFocus = false) {
+    const efforts = harnessObj().efforts;
+    const clamped = Math.max(0, Math.min(efforts.length - 1, i));
+    const nextEff = efforts[clamped];
+    const shouldFocus = restoreFocus || document.activeElement === $("#effortJog");
+    if (nextEff !== state.effort) {
+      state.effort = nextEff;
+      if (state.tierId) state.tierId = "";
+    }
+    render();
+    if (shouldFocus) $("#effortJog")?.focus({ preventScroll: true });
+  }
+
+  function bindJogEvents() {
+    const jog = $("#effortJog");
+    if (!jog) return;
+    jog.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      const lbl = e.target.closest("[data-jog-idx]");
+      const i = lbl ? Number(lbl.dataset.jogIdx) : idxFromPointer(e.clientX);
+      jogDragging = true;
+      jog.classList.add("dragging");
+      try { jog.setPointerCapture(e.pointerId); } catch {}
+      previewJog(i);
+      jog.focus({ preventScroll: true });
+      e.preventDefault();
+    });
+    jog.addEventListener("pointermove", (e) => {
+      if (!jogDragging) return;
+      previewJog(idxFromPointer(e.clientX));
+    });
+    jog.addEventListener("pointerup", (e) => {
+      if (!jogDragging) return;
+      jogDragging = false;
+      jog.classList.remove("dragging");
+      const lbl = e.target.closest && e.target.closest("[data-jog-idx]");
+      commitJog(lbl ? Number(lbl.dataset.jogIdx) : idxFromPointer(e.clientX), true);
+    });
+    jog.addEventListener("pointercancel", () => {
+      if (!jogDragging) return;
+      jogDragging = false;
+      jog.classList.remove("dragging");
+      render();
+    });
+    jog.addEventListener("keydown", (e) => {
+      const efforts = harnessObj().efforts;
+      const cur = Math.max(0, efforts.indexOf(state.effort));
+      let next = cur;
+      if (e.key === "ArrowRight" || e.key === "ArrowUp") next = Math.min(efforts.length - 1, cur + 1);
+      else if (e.key === "ArrowLeft" || e.key === "ArrowDown") next = Math.max(0, cur - 1);
+      else if (e.key === "Home" || e.key === "Backspace" || e.key === "Delete") next = 0;
+      else if (e.key === "End") next = efforts.length - 1;
+      else return;
+      e.preventDefault();
+      commitJog(next);
+      $("#effortJog")?.focus({ preventScroll: true });
+    });
+  }
+
+  // ---- Popover Positioning ----
+  function positionOpenPopovers() {
+    document.querySelectorAll(".cb.open .cb-pop").forEach((pop) => {
+      const cb = pop.closest(".cb");
+      const anchor = cb && cb.querySelector(".cb-in");
+      if (!anchor) return;
+      const r = anchor.getBoundingClientRect();
+      const isTier = cb.classList.contains("cb-tier");
+      const targetW = isTier
+        ? Math.min(Math.max(r.width, 520), window.innerWidth - 24)
+        : Math.min(Math.max(r.width, 320), window.innerWidth - 24);
+      let left = r.left;
+      if (left + targetW > window.innerWidth - 12) left = Math.max(12, window.innerWidth - 12 - targetW);
+      pop.style.width = `${Math.round(targetW)}px`;
+      pop.style.left = `${Math.round(left)}px`;
+
+      const spaceBelow = window.innerHeight - r.bottom - 12;
+      const spaceAbove = r.top - 12;
+      if (spaceBelow < 200 && spaceAbove > spaceBelow) {
+        pop.style.maxHeight = `${Math.round(Math.min(328, Math.max(120, spaceAbove - 6)))}px`;
+        pop.style.top = "auto";
+        pop.style.bottom = `${Math.round(window.innerHeight - r.top + 5)}px`;
+      } else {
+        pop.style.maxHeight = `${Math.round(Math.min(328, Math.max(140, spaceBelow - 6)))}px`;
+        pop.style.bottom = "auto";
+        pop.style.top = `${Math.round(r.bottom + 5)}px`;
+      }
+    });
+  }
+
+  let wasNarrow = isNarrowMode();
+  window.addEventListener("resize", () => {
+    const nowNarrow = isNarrowMode();
+    if (nowNarrow !== wasNarrow) {
+      wasNarrow = nowNarrow;
+      render();
+    } else {
+      positionOpenPopovers();
+    }
+  });
+  $("#modalBody").addEventListener("scroll", positionOpenPopovers, { passive: true });
+
+  function applyTierPreset(id) {
+    if (!id) {
+      state.tierId = "";
+      state.tierQuery = "";
+      state.tierOpen = false;
+      render();
+      return;
+    }
+    const t = tierObj(id);
+    if (!t) return;
+    state.tierId = t.id;
+    state.harness = t.harness;
+    state.model = t.model;
+    state.effort = t.effort;
+    state.nativeMode = harnessObj(t.harness).defaultMode;
+    state.tierQuery = "";
+    state.tierOpen = false;
+    render();
+    showToast(`티어 '${t.label}' 적용 → ${harnessObj(t.harness).label} · ${t.model} · ${t.effort}`);
+  }
+
+  // ---- Delegated Body Interactions ----
+  const bodyInner = $("#modalBodyInner");
+  bodyInner.addEventListener("click", (e) => {
+    const t = e.target;
+
+    const tipBtn = t.closest("[data-tip-toggle]");
+    if (tipBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const wrap = tipBtn.closest(".info-tip-wrap");
+      const wasPinned = wrap.classList.contains("pinned");
+      document.querySelectorAll(".info-tip-wrap.pinned").forEach((el) => el.classList.remove("pinned"));
+      if (!wasPinned) wrap.classList.add("pinned");
+      return;
+    }
+    if (t.closest("[data-tier-clear]")) { e.stopPropagation(); applyTierPreset(""); return; }
+    const tierPick = t.closest("[data-tier-pick]");
+    if (tierPick) { applyTierPreset(tierPick.getAttribute("data-tier-pick")); return; }
+    if (t.closest("[data-toggle-tier]")) {
+      state.tierOpen = !state.tierOpen;
+      state.modelOpen = false;
+      if (state.tierOpen) state.tierQuery = "";
+      render();
+      if (state.tierOpen) $("#tierInput")?.focus();
+      return;
+    }
+    if (t.closest("[data-open-tier]") && !state.tierOpen) {
+      state.tierOpen = true;
+      state.modelOpen = false;
+      state.tierQuery = "";
+      render();
+      $("#tierInput")?.focus();
+      return;
+    }
+    const modelPick = t.closest("[data-model-pick]");
+    if (modelPick) {
+      state.model = modelPick.getAttribute("data-model-pick");
+      state.modelQuery = "";
+      state.modelOpen = false;
+      state.tierId = "";
+      render();
+      return;
+    }
+    if (t.closest("[data-toggle-model]")) {
+      state.modelOpen = !state.modelOpen;
+      state.tierOpen = false;
+      if (state.modelOpen) state.modelQuery = "";
+      render();
+      if (state.modelOpen) $("#modelInput")?.focus();
+      return;
+    }
+    if (t.closest("[data-open-model]") && !state.modelOpen) {
+      state.modelOpen = true;
+      state.tierOpen = false;
+      state.modelQuery = "";
+      render();
+      $("#modelInput")?.focus();
+      return;
+    }
+    const harBtn = t.closest("[data-harness]");
+    if (harBtn) {
+      const id = harBtn.getAttribute("data-harness");
+      if (id !== state.harness) {
+        state.harness = id;
+        const h = harnessObj(id);
+        state.model = h.models[0].id;
+        state.effort = h.efforts.includes(state.effort) ? state.effort : (h.efforts.includes("high") ? "high" : "");
+        state.nativeMode = h.defaultMode;
+        state.modelOpen = false;
+        state.modelQuery = "";
+        state.tierId = "";
+        render();
+      }
+      return;
+    }
+    if (t.closest("[data-effort-reset]")) {
+      state.effort = "";
+      state.tierId = "";
+      render();
+      return;
+    }
+    const permBtn = t.closest("[data-perm]");
+    if (permBtn) { state.permLevel = permBtn.getAttribute("data-perm"); render(); return; }
+    const isoBtn = t.closest("[data-iso]");
+    if (isoBtn) { state.pluginIso = isoBtn.getAttribute("data-iso"); render(); return; }
+    if (t.closest("[data-adv-toggle]")) { state.advPermOpen = !state.advPermOpen; render(); return; }
+    const nativeBtn = t.closest("[data-native-mode]");
+    if (nativeBtn && !nativeBtn.disabled) { state.nativeMode = nativeBtn.getAttribute("data-native-mode"); render(); return; }
+    const wmBtn = t.closest("[data-wm]");
+    if (wmBtn) { state.workflowMode = wmBtn.getAttribute("data-wm"); render(); return; }
+    const swBtn = t.closest("[data-sw]");
+    if (swBtn) {
+      const key = swBtn.getAttribute("data-sw");
+      state[key] = !state[key];
+      if (key === "whiteboardOnly" && !state.whiteboardOnly) state.whiteboardSidecar = false;
+      render();
+      return;
+    }
+    const hiBtn = t.closest("[data-hi]");
+    if (hiBtn) {
+      const key = hiBtn.getAttribute("data-hi");
+      state[key] = !state[key];
+      if (key === "extChatEnabled" && state.extChatEnabled && state.extChat.length === 0) state.extChat = ["slack"];
+      render();
+      return;
+    }
+    const extPill = t.closest("[data-ext-plugin]");
+    if (extPill) {
+      const id = extPill.getAttribute("data-ext-plugin");
+      const i = state.extChat.indexOf(id);
+      if (i >= 0) state.extChat.splice(i, 1);
+      else state.extChat.push(id);
+      render();
+      return;
+    }
+    const accBtn = t.closest("[data-acc]");
+    if (accBtn) {
+      const which = accBtn.getAttribute("data-acc");
+      if (which === "workflow") state.accWorkflowOpen = !state.accWorkflowOpen;
+      if (which === "highImpact") state.accHighImpactOpen = !state.accHighImpactOpen;
+      render();
+    }
+  });
+
+  bodyInner.addEventListener("input", (e) => {
+    const el = e.target;
+    if (el.id === "tierInput") {
+      state.tierQuery = el.value;
+      state.tierOpen = true;
+      const pos = el.selectionStart;
+      render();
+      const next = $("#tierInput");
+      if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+    } else if (el.id === "modelInput") {
+      state.modelQuery = el.value;
+      state.model = el.value.trim();
+      state.modelOpen = true;
+      state.tierId = "";
+      const pos = el.selectionStart;
+      render();
+      const next = $("#modelInput");
+      if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+    }
+  });
+
+  // Footer inline Session Name input
+  $("#sessionNameInput").addEventListener("input", (e) => {
+    state.sessionName = e.target.value;
+    updateFooter();
+  });
+
+  // Outside click & Escape
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".info-tip-wrap")) {
+      document.querySelectorAll(".info-tip-wrap.pinned").forEach((el) => el.classList.remove("pinned"));
+    }
+    const insideTier = e.target.closest('[data-cb="tier"]') || e.target.closest("#btnPeekTiers");
+    const insideModel = e.target.closest('[data-cb="model"]');
+    if ((state.tierOpen && !insideTier) || (state.modelOpen && !insideModel)) {
+      if (state.tierOpen && !insideTier) { state.tierOpen = false; state.tierQuery = ""; }
+      if (state.modelOpen && !insideModel) { state.modelOpen = false; state.modelQuery = ""; }
+      render();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!$("#confirmScrim").hidden) { closeConfirm(); return; }
+    if (state.tierOpen || state.modelOpen) {
+      state.tierOpen = false;
+      state.modelOpen = false;
+      state.tierQuery = "";
+      state.modelQuery = "";
+      render();
+    }
+  });
+
+  // Top bar responsive preview toggles
+  $("#btnViewWide").addEventListener("click", () => { state.forceNarrow = false; wasNarrow = isNarrowMode(); render(); });
+  $("#btnViewNarrow").addEventListener("click", () => { state.forceNarrow = true; wasNarrow = isNarrowMode(); render(); });
+  $("#btnBrief").addEventListener("click", () => { state.showBrief = !state.showBrief; render(); });
+  $("#btnPeekTiers").addEventListener("click", () => {
+    state.tierOpen = !state.tierOpen;
+    state.modelOpen = false;
+    state.tierQuery = "";
+    render();
+    if (state.tierOpen) $("#tierInput")?.focus();
+  });
+
+  $("#btnCloseModal").addEventListener("click", () => showToast("목업 preview: 닫기 클릭"));
+  $("#btnImport").addEventListener("click", () => showToast("Claude 세션 가져오기 다이얼로그 열기 (시뮬레이션)"));
+
+  function openConfirm() {
+    $("#confirmTarget").textContent = `devenv · develop · ${harnessObj().label}`;
+    $("#confirmAck").checked = false;
+    $("#confirmGo").disabled = true;
+    $("#confirmScrim").hidden = false;
+    $("#confirmCancel").focus();
+  }
+  function closeConfirm() { $("#confirmScrim").hidden = true; }
+  $("#confirmAck").addEventListener("change", (e) => { $("#confirmGo").disabled = !e.target.checked; });
+  $("#confirmCancel").addEventListener("click", closeConfirm);
+  $("#confirmGo").addEventListener("click", () => {
+    closeConfirm();
+    showToast(`세션 시작 (시뮬레이션): ${harnessObj().label} · ${state.model} · 전체 권한`);
+  });
+
+  $("#btnStart").addEventListener("click", () => {
+    if (state.sessionName.includes('"')) {
+      showToast('세션 이름의 큰따옴표(")를 제거해 주세요.');
+      $("#sessionNameInput").focus();
+      return;
+    }
+    if (isFullPermission()) { openConfirm(); return; }
+    const name = state.sessionName.trim() || "자동 이름";
+    showToast(`세션 시작 (시뮬레이션): ${harnessObj().label} · ${state.model} · ${state.effort || "기본"} · "${name}" · 고영향 ${highImpactCount()}/5`);
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
