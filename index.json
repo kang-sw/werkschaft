@@ -500,7 +500,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T11:11:23Z"
+        "touched_at": "2026-12-24T11:11:46Z",
+        "impl": {
+          "branch": "impl/develop/hull-class-next"
+        }
       }
     },
     "261224-refactor-split-dashboard-daemon-holders-wave2": {
