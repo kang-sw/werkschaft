@@ -139,6 +139,14 @@ Behavior: a reusable, store-agnostic keyring and sealer with no store wiring yet
    - Protector tests: `//go:build darwin` real `ioreg` round-trip; `//go:build linux` machine-id parsing (valid / zero / malformed / missing fixtures via the seam); missing identity mints a `salt-only` keyring that round-trips and reports `Degraded() == true`; a recorded machine-identity keyring opened without the identity fails as `ErrKeyringUnreadable` and is not re-minted; `//go:build windows` DPAPI round-trip.
    - Commands: `go vet ./...`; `go test -race ./internal/wssecret/... ./internal/wsprivfile/... ./internal/wscred/...` (via `ws/exec.locked`); `GOOS=windows go vet ./internal/wssecret/... ./internal/wsprivfile/... ./internal/wscred/...` and `GOOS=windows go test -c` for those packages; `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` pass. Native Windows execution of the `windows`-tagged tests is recorded as deferred to a Windows host if no Windows host is available.
 
+### Result (20caa0194f) - 2026-12-24
+
+Added owner-only exclusive file creation, the shared OS-protected keyring, AES-GCM and lookup subkeys, and a static reset and mint-refusal registry. The probes validate committed page 1 in a WAL before trusting a stale main header. Store wiring follows in Phases 2 and 3.
+
+- Verification passed with zero warnings. Ran `go vet ./...`, both wait and Windows static guards, native `go test -race` and Windows amd64 vet and test compilation for wssecret, wsprivfile and wscred. Real macOS ioreg ran. Linux wssecret passed in an isolated Ubuntu container with no machine ID. Native Windows DPAPI, DACL and shared-read checks remain for the Windows 11 host.
+- Fixed an existing use of Go 1.24's testing.T.Context in the dashboard voice credential test that blocked Go 1.23 compatibility checks. Its focused test passed.
+- Full review of `a8edcd68cd..20caa0194f` cleared all four lenses. The cache holds 16 directories for bounded memory. The daemon uses one root. A failed identity lookup lasts for this process per the once-only probe rule. Degraded protection is logged once. The daemon will attach its own log writer before opening either store.
+
 ### Phase 2: `credentials.json` `schema_version: 2` envelope + migration
 
 Depends on Phase 1.
