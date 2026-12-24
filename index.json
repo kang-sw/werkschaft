@@ -468,6 +468,9 @@
     "261224-feat-ws-curl-domain-auth-store-and-secret-modal": {
       "registered_at": "2026-12-24T06:27:11Z"
     },
+    "261225-bug-darwin-dashboard-binary-publish-lock-and-holder-self-heal": {
+      "registered_at": "2026-12-24T22:38:01Z"
+    },
     "261225-bug-fs-write-foreign-session-key-relative-path-guard": {
       "registered_at": "2026-12-24T17:43:08Z",
       "lease": {
