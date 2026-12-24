@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 51b49ad299ce660c
 sage-review-completeness-reviewed: 51b49ad299ce660c
+completed: 2026-12-25
 ---
 
 # Remove Tier Router Side-Tooth Hitboxes and Move Single-Tier Hover Focus to Center Segments
@@ -103,3 +104,26 @@ Because `.pin` currently overrides its `.opins`/`.ipins` rail (`pointer-events: 
    - `go test -tags browser -run TestTierRouting ./internal/wsdashboard/` with durable Playwright env (`NODE_PATH`, `WS_PLAYWRIGHT_MODULE`, `PLAYWRIGHT_BROWSERS_PATH`, `WS_REQUIRE_FRONTEND_BUILD=1`, via `ws/exec.locked`)
    - `go test ./internal/wstestutil/ -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`
    - `wc -c internal/wsdashboard/assets/dashboard-settings-tiers.js` stays `<= 30720`
+
+### Result (a13d918) - 2026-12-25
+
+Landed in a13d918db7 (base da72242f55):
+- CSS: `.pin` (outgoing and incoming) and `.brow > .port` are now `pointer-events: none` geometric anchors. Removed: `cursor: grab`, the `::before` hit expansion, the `.pin:hover` scale, the drag-time `pointer-events: auto` bloom, `.pin.dz-hot.dz-ok`, and the `:not(:has(.pin:hover))` wildcard clause. `.pin.dz-ok` / `.pin.dz-no` tinting stays (7483).
+- `focusTarget` now checks `.tseg[data-tier-grab]` before `[data-node]` and returns `{type:"pin", owner, tier, io:"out"}`. The `[data-tier-pin]` branch is dropped. Final `dashboard-settings-tiers.js` size: 30,138 B (limit 30,720; down 29 B).
+- Dead pointer branches removed per (7485): the drag.js chip/`[data-selector]` fallback, `pending.port`, the `snapPoint` `.pin` branch, tooth/port native `title`s, and the unreachable `showTip` `[data-port]` clause. `sourcePins` and `snapPoint` geometry is unchanged.
+- Beyond the plan text: the `routesFor` pin branch (`dashboard-settings-tiers-model-reach.js`) filters the trace panel to the hovered tier (single-source nodes get `[]`). Without it, hovering a center segment would blank the trace.
+- Tests: fake-DOM drags and hovers now start from `.tseg` / `.tstrip.drop` / the card body. CSS contract assertions are rewritten. Coverage added for focus on a center segment and for a tier with no lane. Browser: the 4 hit-test sites are re-sourced, and a new `checkToothHitboxes` checks `pointer-events: none`, `elementFromPoint` misses (resting and during drag), card-side-half click selection, single-tier lane lighting, and rubber-band snap to the `[data-pin-out]` / `[data-pin-in]` centers. `endpoint()` parks the pointer on the card margin before hit-testing `.tstrip` locators.
+
+Verification (at a13d918):
+- `node --test tier-routing-ui + tier-routing-model`: 267/267 pass.
+- `go test -tags browser -run TestTierRouting ./internal/wsdashboard` (durable Playwright env): PASS. One earlier run flaked in the bundle-modal picker alignment check (`tier-routing-browser-helpers.cjs:570`), which this diff does not touch; it passed on rerun.
+- `npm run --prefix frontend verify`: typecheck, test:node, and contract all pass. npm test was 5328/5332: `remote-chat/ui-shell.test.ts:198` timed out under load (an area this diff does not touch) and passes 9/9 in isolation.
+- `go test ./internal/frontendcontract/... ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`: ok.
+- `TestCommonCodeHasNoHarnessNameBranch`: ok.
+- `generate-package-assets.py --check`: exit 0.
+
+Review: full 4-lens review at large tier (correctness, fit, test, performance). All four came back clean with receipts over da72242f55..a13d918db7 and no escalation. Minor items not fixed:
+- The trace panel lists a `*`-fallback-only tier's route while `litFor` lights no wire for it (accepted by the plan's "owner card only" outcome; not pinned by a test).
+- The synthetic `focusin` on a non-focusable `.tseg` exercises a path real input cannot reach.
+- `graph.css:158-159` has a double blank line.
+- The xpath parent walk in the browser `endpoint()` helper.
