@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -600,6 +601,29 @@ func TestArchiveMailMetaAuthoritativeFlagsAndRawHTMLStripped(t *testing.T) {
 
 	if got := archiveMailMeta(wsmailarchive.Message{}); got != nil {
 		t.Fatalf("empty message meta=%+v, want nil", got)
+	}
+}
+
+// The flat recipients text joins To, Cc and Bcc, so it may name the To field
+// only for rows that store no recipients by role.
+func TestArchiveMailMetaKeepsCcAndBccOutOfTo(t *testing.T) {
+	for _, tc := range []struct {
+		name, meta string
+		want       []string
+	}{
+		{"legacy", `{}`, []string{"a@corp.invalid", "b@corp.invalid"}},
+		{"null to", `{"to":null}`, []string{"a@corp.invalid", "b@corp.invalid"}},
+		{"to", `{"to":["a@corp.invalid"],"bcc":["b@corp.invalid"]}`, []string{"a@corp.invalid"}},
+		{"bcc only", `{"bcc":["a@corp.invalid","b@corp.invalid"]}`, []string{}},
+		{"empty to with cc and bcc", `{"to":[],"cc":["a@corp.invalid"],"bcc":["b@corp.invalid"]}`, []string{}},
+		{"mistyped to with bcc", `{"to":"x","bcc":["b@corp.invalid"]}`, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := wsmailarchive.Message{Subject: "s", RecipientsText: "a@corp.invalid, b@corp.invalid", MailMetaJSON: tc.meta}
+			if meta := archiveMailMeta(m); meta == nil || !slices.Equal(meta.To, tc.want) {
+				t.Fatalf("meta=%+v, want to %v", meta, tc.want)
+			}
+		})
 	}
 }
 

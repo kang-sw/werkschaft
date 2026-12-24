@@ -99,6 +99,8 @@ class FakeNode extends Emitter {
   getBoundingClientRect(): object { return { top: 0, bottom: 100, left: 0, right: this.width, width: this.width, height: 100 }; }
   getClientRects(): object[] { return this.isConnected && !this.hidden ? [{}] : []; }
   focus(): void { if (this.isConnected) doc.activeElement = this; }
+  showPopover(): void { /* Browser top layer. */ }
+  hidePopover(): void { /* Browser top layer. */ }
   scrollIntoView(): void { /* No layout. */ }
   setSelectionRange(): void { /* No text selection. */ }
   blur(): void { if (doc.activeElement === this) doc.activeElement = body; }
@@ -159,7 +161,7 @@ class FakeEventSource extends Emitter {
 
 const storage = new Map<string, string>();
 for (const [name, value] of Object.entries({
-  document: doc, window: win, HTMLElement: FakeNode, Element: FakeNode, Node: FakeNode, ResizeObserver: FakeResizeObserver, EventSource: FakeEventSource,
+  document: doc, window: win, HTMLElement: FakeNode, Element: FakeNode, Node: FakeNode, ResizeObserver: FakeResizeObserver, EventSource: FakeEventSource, CSS: { escape: (text: string) => text },
   localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value); } },
 })) Object.defineProperty(globalThis, name, { value, configurable: true });
 const { dormantCap, ExtDockHub: Hub } = await import('./hub.ts');
@@ -228,13 +230,13 @@ async function fixture(t: TestContext, options: Options = {}) {
   const net = {
     drawers: options.drawers ?? [drawer('d1')], plugins: options.plugins ?? [plugin()], rooms: options.rooms ?? [room('a'), room('b')],
     workspaces: [{ workspace_ext_id: 'w', display_name: 'W' }], messages: { a: [message('one', 10)] } as Record<string, Message[]>, limits: {} as object,
-    service: { status: 'running', auth_state: 'connected' }, calls: [] as string[], hold: '', held: [] as { path: string; release(): void }[], fail: '',
+    service: { status: 'running', auth_state: 'connected' }, hits: [] as Message[], calls: [] as string[], hold: '', held: [] as { path: string; release(): void }[], fail: '', unread: 0,
   };
   const drafts = new Map<string, Record<string, unknown>>();
   const answerMail = (method: string, path: string, body: unknown): unknown => {
     const url = new URL('http://t' + path), [, , area = '', id = '', action = ''] = url.pathname.split('/'), input = typeof body === 'string' ? JSON.parse(body) as Record<string, unknown> : {};
-    if (area === 'folders') return { folders: [{ folder_ext_id: 'inbox', folder_role: 'inbox', name: 'Inbox', total_count: 1, unread_count: 0, draft_count: 0, agent_read_opt_in: false, mail: true, mail_triage: true }] };
-    const mail = { ext_msg_id: 'm1', folder_ext_id: 'inbox', thread_root_id: 't1', sent_at: '2026-12-01T00:00:00Z', sender_name: 'Ann', subject: 'Plan', text_md: 'hello', has_attachments: false, size_bytes: 1, is_starred: false, is_unread: false, server_state: 'live' };
+    if (area === 'folders') return { folders: [{ folder_ext_id: 'inbox', folder_role: 'inbox', name: 'Inbox', total_count: 1, unread_count: net.unread, draft_count: 0, agent_read_opt_in: false, mail: true, mail_triage: true }] };
+    const mail = { ext_msg_id: 'm1', folder_ext_id: 'inbox', thread_root_id: 't1', sent_at: '2026-12-01T00:00:00Z', sender_name: 'Ann', sender_email: 'ann@example.com', subject: 'Plan', text_md: 'hello', has_attachments: false, size_bytes: 1, is_starred: false, is_unread: false, server_state: 'live' };
     if (area === 'threads') return id ? { messages: id === 't1' ? [mail] : [] } : { threads: [{ thread_id: 't1', message_count: 1, unread_count: 0, total_size_bytes: 1, has_attachments: false, is_starred: false, server_state: 'live', latest_ext_msg_id: 'm1', latest_sent_at: mail.sent_at, subject: 'Plan', sender_name: 'Ann' }] };
     if (area !== 'drafts') return {};
     if (!id && method === 'GET') return { drafts: [...drafts.values()] };
@@ -251,7 +253,9 @@ async function fixture(t: TestContext, options: Options = {}) {
       const sent = { ...message('sent', 99), conversation_ext_id: conv, client_msg_id: (JSON.parse(payload) as { client_msg_id: string }).client_msg_id };
       (net.messages[conv] ??= []).push(sent); return { message: sent };
     }
+    if (path.includes('/users?')) return { users: [{ ext_user_id: 'ann', display_name: 'Ann', email: 'ann@example.com' }] };
     if (path.startsWith('/mail/')) return answerMail(method, path, body);
+    if (path.startsWith('/search?')) return { hits: net.hits };
     if (path.endsWith('/open-dm')) { net.rooms = [...net.rooms, room('new-dm')]; return { conversation: { conv_id: 'new-dm' } }; }
     if (path.endsWith('/drawers')) return { drawers: net.drawers, available_plugins: net.plugins };
     if (path.endsWith('/workspaces')) return { workspaces: net.workspaces, capabilities: net.plugins[0]?.capabilities ?? [], limits: net.limits, ...net.service };
@@ -636,6 +640,32 @@ test('mail takes its breakpoints from the drawer root, not the shell beside the 
   await f.layout(c, 1280); assert.equal(host.dataset.bp, 'wide'); await f.layout(c, 1279); assert.equal(host.dataset.bp, 'medium');
 });
 
+test('mail shortcuts fill the rail only while mail is current and its folder pane is hidden', async t => {
+  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail', workspace_ext_id: '' })] }); f.net.workspaces.push({ workspace_ext_id: 'x', display_name: 'X' });
+  const c = await f.open('m1'); await f.layout(c); const root = node(c.root), nav = (): FakeNode => root.querySelector('.ec-rail')!, slot = node(c.shortcuts.nodes[1]), keys = (): unknown[] => { assert.equal(slot.parent, nav(), 'the slot is in the rail'); assert.equal(root.querySelectorAll('.ec-rail-mail-shortcuts').length, 1); return slot.hidden ? [] : slot.children.map(n => n.dataset.shortcut); };
+  const all = ['starred', 'unread', undefined, 'folder:inbox'], toggle = (): void => press(root.querySelector('.em-sidebar-toggle'));
+  assert.deepEqual(keys(), all, 'a closed drawer on a medium panel'); toggle(); assert.deepEqual(keys(), []); toggle(); assert.deepEqual(keys(), all);
+  await f.layout(c, 1300); assert.deepEqual(keys(), [], 'a wide panel shows the pane'); toggle(); assert.deepEqual(keys(), all); toggle(); assert.deepEqual(keys(), []); await f.layout(c);
+  // Another tab replaces the rail around the slot and empties it. Nothing comes back until mail does.
+  const old = nav(); c.showTab('search'); assert.notEqual(nav(), old); assert.deepEqual(keys(), []); assert.equal(slot.children.length, 0);
+  f.net.unread = 4; f.events.send('chat.message', { workspace_ext_id: 'w' }); await drain(); assert.deepEqual(keys(), []);
+  c.showTab('mail'); await f.layout(c); assert.deepEqual(keys(), all); assert.equal(slot.querySelector('.ec-rail-badge')!.textContent, '4');
+  c.selectWorkspace('x'); assert.deepEqual(keys(), [], 'the folders of the other workspace are gone at once'); await drain(); await f.layout(c); assert.deepEqual(keys(), all); assert.equal(root.querySelectorAll('.ec-rail-mail-shortcuts').length, 1);
+  c.mail()!.filter({ starred_only: true }); await drain(); assert.equal(slot.children[0]!.getAttribute('aria-pressed'), 'true');
+  c.discard(); assert(slot.hidden); assert.equal(slot.children.length, 0);
+});
+
+test('new unread mail patches one shortcut and nothing else of the rail', async t => {
+  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' })] }), c = await f.open('m1'); await f.layout(c); const nav = node(c.root).querySelector('.ec-rail')!, slot = node(c.shortcuts.nodes[1]), inbox = slot.children.at(-1)!, before = nav.all();
+  inbox.focus(); slot.scrollTop = 30; FakeNode.writes = []; f.net.unread = 120; c.mail()!.refresh(); await drain();
+  const badge = inbox.querySelector('.ec-rail-badge')!; assert.equal(badge.textContent, '99+'); assert(!badge.hidden);
+  assert.equal(node(c.root).querySelector('.ec-rail'), nav); assert.deepEqual(nav.all().map((n, i) => n === before[i]), before.map(() => true)); assert.deepEqual([...new Set(FakeNode.writes.filter(n => nav.contains(n)))], [badge, inbox]);
+  assert.equal(doc.activeElement, inbox); assert.equal(slot.scrollTop, 30);
+  // Mail state never touches the tabs, and a card that is not shown is not written to.
+  press(slot.children[0]!); await drain(); assert.equal(node(c.root).querySelector('.ec-rail'), nav); assert.equal(c.mail()!.state.filters.starred_only, true);
+  f.hub.close(); await drain(); f.net.unread = 1; FakeNode.writes = []; c.mail()?.refresh(); await drain(); assert(!FakeNode.writes.some(n => nav.contains(n)));
+});
+
 test('pages without a gallery still open, keep and close drawers', async t => {
   const f = await fixture(t, { standalone: true }), c = await f.open('d1');
   assert.equal(f.hub.docking, null); assert(c.active); assert(f.sheet.hasAttribute('open')); assert.equal(node(c.root).querySelector('.ec-dock'), null); f.type(c, 'solo');
@@ -830,6 +860,28 @@ test('a mail search hit opens its thread and says when it cannot', async t => {
   const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' })] }), c = await f.open('m1'), hit = { conversation_ext_id: 'inbox', thread_root_id: 't1', ext_msg_id: 'm1' };
   await c.revealMail(c.mail()!, hit); assert.equal(c.mail()!.state.active, 't1'); assert.equal(node(c.error).textContent, '');
   await c.revealMail(c.mail()!, { ...hit, ext_msg_id: 'gone' }); assert.equal(node(c.error).textContent, 'js.extchat.message_not_loaded');
+});
+
+test('a search from a mail drawer asks for mail and opens it even without its envelope', async t => {
+  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' }), drawer('d1')] }), hit = { ...message('m1', 10), conversation_ext_id: 'inbox', thread_root_id: 't1' };
+  for (const [id, domain, tab] of [['m1', 'mail', 'mail'], ['d1', 'chat', 'chat']] as const) {
+    const c = await f.open(id); f.net.hits = [hit]; c.showTab('search'); const pane = node(c.views.get('search')!.host);
+    pane.querySelector('input')!.value = 'plan'; pane.querySelector('.ec-search-form')!.dispatchEvent(new Event('submit')); await drain();
+    assert.equal(f.count('/search?q=plan&domain=' + domain + '&'), 1); press(pane.querySelector('.ec-search-hit')); await drain(); assert.equal(c.tab, tab);
+    if (tab === 'mail') { assert.equal(c.mail()!.state.active, 't1'); assert.equal(node(c.error).textContent, ''); }
+  }
+});
+
+test('Contacts and the mail reader both search all mail through their drawer', async t => {
+  const f = await fixture(t, { drawers: [drawer('d1'), drawer('m1', { domain: 'mail' })] }), asked = (): number => f.count('/search?q=ann%40example.com&domain=mail&');
+  const chat = await f.open('d1'); chat.showTab('contacts'); await drain();
+  press(node(chat.views.get('contacts')!.host).querySelectorAll('button').find(n => n.textContent === 'Ann')!); await drain();
+  press(node(chat.root).querySelector('.ec-contact-mail-search')); await drain(); assert.equal(chat.tab, 'search'); assert.equal(asked(), 1);
+
+  const mail = await f.open('m1'); await mail.revealMail(mail.mail()!, { conversation_ext_id: 'inbox', thread_root_id: 't1', ext_msg_id: 'm1' });
+  const menu = node(mail.mail()!.host).querySelector('.em-person-menu')!; Object.assign(menu, { open: true }); menu.dispatchEvent(new Event('toggle'));
+  press(menu.querySelectorAll('.em-pop-item').find(n => n.textContent === 'js.extchat.mail_person_everywhere')!); await drain();
+  assert.equal(mail.tab, 'search'); assert.equal(asked(), 2);
 });
 
 test('Escape closes a visible detail before the drawer', async t => {

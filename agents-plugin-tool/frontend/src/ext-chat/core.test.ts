@@ -406,7 +406,7 @@ test('chat quote decodes its preview while mail drafts preserve raw subjects',()
 
 test('search hits decode snippets and preserve raw subjects',async()=>{
   let complete!:()=>void;const done=new Promise<void>(resolve=>{complete=resolve;});
-  const view=new SearchView({call:async()=>({hits:[{...message('m'),snippet:escapedPreview,mail_meta:{subject:escapedPreview,to:[]}}]})} as unknown as ChatAPI,'p','w',new Set(),()=>{});
+  const view=new SearchView({call:async()=>({hits:[{...message('m'),ts_ms:0,snippet:escapedPreview,mail_meta:{subject:escapedPreview,to:[]}}]})} as unknown as ChatAPI,'p','w',new Set(),()=>{});
   const host=view.host as unknown as Node,form=host.children[0]!,input=form.children[0]!.children[1]!;
   input.value='query';
   const results=host.children[2]!,insert=results.insertBefore.bind(results);

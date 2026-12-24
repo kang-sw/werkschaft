@@ -73,10 +73,15 @@ var (
 // Filters are message-level predicates; thread summaries aggregate the
 // matching messages and a thread appears only when at least one of its
 // messages in this folder matches. Query is FTS free text (whitespace
-// words are quoted phrases, as in Search); Sender and Subject are
-// case-insensitive substrings (Sender covers sender name, email and ext
-// ID). ServerState is "", "all" (default, retained deleted-on-server
-// copies included), "live" or "deleted_on_server".
+// words are quoted phrases, as in Search); Sender, To, Cc, Participant
+// and Subject are case-insensitive substrings (Sender covers sender
+// name, email and ext ID; To matches mail_meta_json $.to[] strings and
+// falls back to recipients_text only on legacy rows where none of $.to,
+// $.cc, or $.bcc is a JSON array; Cc matches mail_meta_json $.cc[]
+// strings only with no fallback; Participant matches Sender, $.to[],
+// $.cc[], or the same legacy fallback, never $.bcc on structured rows).
+// ServerState is "", "all" (default, retained deleted-on-server copies
+// included), "live" or "deleted_on_server".
 //
 // AIAllowedOnly fail-closes inside the archive unless FolderAgentOptIn is
 // also true: the archive stores no folder opt-in state, so the dashboard
@@ -96,6 +101,9 @@ type ThreadQuery struct {
 	FolderExtID      string `json:"folder_ext_id"`
 	Query            string `json:"query,omitempty"`
 	Sender           string `json:"sender,omitempty"`
+	To               string `json:"to,omitempty"`
+	Cc               string `json:"cc,omitempty"`
+	Participant      string `json:"participant,omitempty"`
 	Subject          string `json:"subject,omitempty"`
 	UnreadOnly       bool   `json:"unread_only,omitempty"`
 	HasAttachment    bool   `json:"has_attachment,omitempty"`
@@ -200,6 +208,18 @@ func normalizeThreadQuery(q ThreadQuery, paged bool) (normalizedThreadQuery, err
 	return n, nil
 }
 
+const (
+	// legacyRecipientsFallbackGateSQL gates recipients_text fallback to
+	// legacy rows lacking structured to/cc/bcc arrays. Ingest joins all
+	// three into recipients_text, so falling back on a structured cc-only
+	// or bcc-only row would leak bcc addresses.
+	legacyRecipientsFallbackGateSQL = `COALESCE(json_type(m.mail_meta_json, '$.to'), '') <> 'array' AND COALESCE(json_type(m.mail_meta_json, '$.cc'), '') <> 'array' AND COALESCE(json_type(m.mail_meta_json, '$.bcc'), '') <> 'array'`
+	senderMatchSQL                  = `(instr(lower(m.sender_name), lower(?)) > 0 OR instr(lower(m.sender_email), lower(?)) > 0 OR instr(lower(m.sender_ext_id), lower(?)) > 0)`
+	toMatchSQL                      = `EXISTS (SELECT 1 FROM json_each(m.mail_meta_json, '$.to') je WHERE je.type = 'text' AND instr(lower(je.value), lower(?)) > 0)`
+	ccMatchSQL                      = `EXISTS (SELECT 1 FROM json_each(m.mail_meta_json, '$.cc') je WHERE je.type = 'text' AND instr(lower(je.value), lower(?)) > 0)`
+	legacyRecipientsMatchSQL        = `(` + legacyRecipientsFallbackGateSQL + ` AND instr(lower(m.recipients_text), lower(?)) > 0)`
+)
+
 // threadCandidateWhere builds the message-level predicate shared by the
 // summary aggregates, the representative lookup, and thread detail, so
 // every layer sees exactly the same candidate set. The returned SQL uses
@@ -233,8 +253,20 @@ func threadCandidateWhere(q ThreadQuery) (where string, args []any, useFTS bool)
 		sb.WriteString(" AND m.has_attachments = 1")
 	}
 	if q.Sender != "" {
-		sb.WriteString(" AND (instr(lower(m.sender_name), lower(?)) > 0 OR instr(lower(m.sender_email), lower(?)) > 0 OR instr(lower(m.sender_ext_id), lower(?)) > 0)")
+		sb.WriteString(" AND " + senderMatchSQL)
 		args = append(args, q.Sender, q.Sender, q.Sender)
+	}
+	if q.To != "" {
+		sb.WriteString(" AND (" + toMatchSQL + " OR " + legacyRecipientsMatchSQL + ")")
+		args = append(args, q.To, q.To)
+	}
+	if q.Cc != "" {
+		sb.WriteString(" AND " + ccMatchSQL)
+		args = append(args, q.Cc)
+	}
+	if q.Participant != "" {
+		sb.WriteString(" AND (" + senderMatchSQL + " OR " + toMatchSQL + " OR " + ccMatchSQL + " OR " + legacyRecipientsMatchSQL + ")")
+		args = append(args, q.Participant, q.Participant, q.Participant, q.Participant, q.Participant, q.Participant)
 	}
 	if q.Subject != "" {
 		sb.WriteString(" AND instr(lower(m.subject), lower(?)) > 0")

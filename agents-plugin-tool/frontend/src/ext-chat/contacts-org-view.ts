@@ -8,7 +8,7 @@ export function hierarchy<T>(rows: readonly T[], id: (r:T)=>string, parent: (r:T
   for (const row of rows) if (!parent(row) || !ids.has(parent(row))) visit(row,0);
   for (const row of rows) visit(row,0); return result;
 }
-export function profile(api: ChatAPI, plugin: string, workspace: string, id: string, caps: ReadonlySet<string>, openDM: (ids:string[])=>void, parent: HTMLElement|null = document.querySelector<HTMLElement>('#ecdrawer .ec-view-slot')): void {
+export function profile(api: ChatAPI, plugin: string, workspace: string, id: string, caps: ReadonlySet<string>, openDM: (ids:string[])=>void, parent: HTMLElement|null = document.querySelector<HTMLElement>('#ecdrawer .ec-view-slot'), searchMail?: (text: string) => void): void {
   if (!id || !parent) return;
   const panel=detailPanel(parent,tr("js.extchat.contacts")),body=panel.body,error=el('div','ec-error');body.append(error);
   void api.call<{users:User[]}>(api.plugin(plugin) + '/users' + query({workspace_id:workspace,ids:id})).then(result=>{
@@ -17,6 +17,7 @@ export function profile(api: ChatAPI, plugin: string, workspace: string, id: str
     if (!user) { body.textContent=tr("js.extchat.no_results");return; }
     if (user.avatar_ext_ref || user.avatar_blob_id) { const img=el('img','ec-avatar');img.alt='';img.src=blobURL(plugin,user.avatar_ext_ref || 'blob:'+user.avatar_blob_id,'avatar');body.append(img); }
     body.append(el('h3','',user.display_name),el('p','',[user.title,user.department,user.email,user.handle].filter(Boolean).join(' · ')));
+    if (caps.has('mail') && searchMail) body.append(button(tr("js.extchat.mail_search"), () => { panel.close(); searchMail(user.email || user.display_name); }, 'ec-contact-mail-search'));
     if (caps.has('open_dm')) body.append(button(tr("js.extchat.open_dm"),()=>{panel.close();openDM([id]);}));
   }).catch(e=>report(e,error));
 }
@@ -27,14 +28,14 @@ export class ContactsOrgView {
   // The load that suspension interrupted, repeated on resume.
   request:{append:boolean;refresh:boolean}|null=null; readonly scroll=new ScrollMemory(); readonly scrollers:HTMLElement[];
   readonly load:(append:boolean,refresh:boolean)=>Promise<void>; readonly cancel:()=>void;
-  constructor(api: ChatAPI, plugin: string, workspace: string, caps: ReadonlySet<string>, org: boolean, openDM: (ids:string[])=>void) {
+  constructor(api: ChatAPI, plugin: string, workspace: string, caps: ReadonlySet<string>, org: boolean, openDM: (ids:string[])=>void, searchMail?: (text: string) => void) {
     this.api=api;
     const form = el('form','ec-search-form'), input = el('input'), remote = el('input'), list = el('div','ec-scroll'), error = el('div','ec-error'), more = button(tr("js.extchat.more"),()=>{void load(true);});
     input.type='search'; input.placeholder=tr("js.extchat.contacts"); remote.type='checkbox'; let cursor='', users:User[]=[], orgSnapshot:OrgSnapshot|null=null;
     const keyed = new KeyedList<User>(list);
     const renderUser = (u:User): HTMLElement => {
-      const row=el('div','ec-person'), choose=button(u.display_name,()=>profile(api,plugin,workspace,u.ext_user_id,caps,openDM,this.host.parentElement));
-      const text=el('div','ec-person-text'),meta=el('div','ec-person-meta');for(const value of [u.title,u.department,u.email].filter(Boolean))meta.append(el('small','ec-muted',value));text.append(choose,meta);row.append(avatar(plugin,u.display_name,u.avatar_blob_id,u.avatar_ext_ref),text);
+      const row=el('div','ec-person'), choose=button(u.display_name,()=>profile(api,plugin,workspace,u.ext_user_id,caps,openDM,this.host.parentElement,searchMail));
+      choose.title=u.display_name;const text=el('div','ec-person-text'),meta=el('div','ec-person-meta');for(const value of [u.title,u.department,u.email].filter(Boolean))meta.append(el('small','ec-muted',value));text.append(choose,meta);row.append(avatar(plugin,u.display_name,u.avatar_blob_id,u.avatar_ext_ref),text);
       if (caps.has('open_dm')) row.append(button(tr("js.extchat.open_dm"),()=>openDM([u.ext_user_id]))); return row;
     };
     const renderOrg = (res:OrgSnapshot): void => {

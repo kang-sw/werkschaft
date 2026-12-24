@@ -26,6 +26,9 @@ type MailThreadQuery struct {
 	FolderExtID    string `json:"folder_ext_id"`
 	Query          string `json:"query,omitempty"`
 	Sender         string `json:"sender,omitempty"`
+	To             string `json:"to,omitempty"`
+	Cc             string `json:"cc,omitempty"`
+	Participant    string `json:"participant,omitempty"`
 	Subject        string `json:"subject,omitempty"`
 	UnreadOnly     bool   `json:"unread_only,omitempty"`
 	HasAttachment  bool   `json:"has_attachment,omitempty"`
@@ -159,7 +162,9 @@ func (s *Service) mailThreadArchiveQuery(ctx context.Context, q MailThreadQuery)
 	}
 	tq := wsmailarchive.ThreadQuery{
 		PluginID: q.PluginID, WorkspaceExtID: q.WorkspaceExtID, FolderExtID: q.FolderExtID,
-		Query: q.Query, Sender: q.Sender, Subject: q.Subject,
+		Query: q.Query, Sender: q.Sender,
+		To: q.To, Cc: q.Cc, Participant: q.Participant,
+		Subject:    q.Subject,
 		UnreadOnly: q.UnreadOnly, HasAttachment: q.HasAttachment, StarredOnly: q.StarredOnly,
 		AIAllowedOnly: q.AIAllowedOnly, ServerState: q.ServerState,
 		SortBy: q.SortBy, SortDir: q.SortDir, Limit: q.Limit, Cursor: q.Cursor,
@@ -319,8 +324,6 @@ func mailThreadMessageFromArchive(m wsmailarchive.Message, threadID string) (Mai
 	recipients := []string{}
 	if meta != nil && len(meta.To) > 0 {
 		recipients = meta.To
-	} else if m.RecipientsText != "" {
-		recipients = strings.Split(m.RecipientsText, ", ")
 	}
 	threadRoot := m.ThreadRootID
 	if threadRoot == "" {
