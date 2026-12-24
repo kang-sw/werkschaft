@@ -493,7 +493,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-24T03:45:28Z",
         "impl": {
           "branch": "impl/develop/yard-ruby-guide"
@@ -529,9 +529,6 @@
     },
     "261224-refactor-split-dashboard-voice-onboarding-iife-wave2": {
       "registered_at": "2026-12-24T02:54:19Z"
-    },
-    "261224-refactor-split-frontend-ext-chat-docking-wave2": {
-      "registered_at": "2026-12-24T03:17:35Z"
     }
   }
 }
