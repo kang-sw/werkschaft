@@ -60,6 +60,7 @@ var companionRigStudioScriptFiles = []string{
 	"dashboard-companion-rig-studio-stage-gizmos-input.js",
 	"dashboard-companion-rig-studio-stage-gizmos.js",
 	"dashboard-companion-rig-studio-stage-quad.js",
+	"dashboard-companion-rig-studio-stage-playback.js",
 	"dashboard-companion-rig-studio-stage.js",
 	"dashboard-companion-rig-studio-model.js",
 	"dashboard-companion-rig-studio-history.js",
