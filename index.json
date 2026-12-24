@@ -532,7 +532,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T01:14:40Z"
+        "touched_at": "2026-12-24T01:15:13Z",
+        "impl": {
+          "branch": "impl/develop/perm-march-karma"
+        }
       }
     },
     "261224-refactor-split-wsagent-create-tools-startup-wave2": {
