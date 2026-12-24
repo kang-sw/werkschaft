@@ -68,6 +68,12 @@ type Breaker struct {
 
 func NewBreaker(c Config) *Breaker { return &Breaker{cfg: c.defaults()} }
 func (b *Breaker) Observe(now time.Time, cpu time.Duration) (Trip, bool) {
+	return b.observe(now, cpu, false)
+}
+
+// A monitor's final observation may fall between ticks. Keep that endpoint so
+// a just-completed full window is assessed without changing remote Watch.
+func (b *Breaker) observe(now time.Time, cpu time.Duration, endpoint bool) (Trip, bool) {
 	if b.tripped || cpu < 0 {
 		return Trip{}, false
 	}
@@ -75,13 +81,18 @@ func (b *Breaker) Observe(now time.Time, cpu time.Duration) (Trip, bool) {
 	if n > 0 {
 		last := b.samples[n-1]
 		if !now.After(last.at) {
-			return Trip{}, false
+			if !endpoint || !now.Equal(last.at) || cpu < last.cpu {
+				return Trip{}, false
+			}
+			// A post-wait lower bound can refine a group sample taken at
+			// this same instant. Replace its endpoint without adding a tick.
+			b.samples = b.samples[:n-1]
 		}
 		if cpu < last.cpu {
 			b.samples = nil
 			n = 0
 			b.start = time.Time{}
-		} else if now.Sub(last.at) < b.cfg.Interval {
+		} else if !endpoint && now.Sub(last.at) < b.cfg.Interval {
 			return Trip{}, false
 		}
 	}

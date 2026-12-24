@@ -20,6 +20,7 @@ type unixProcess struct {
 	closeMu sync.Mutex
 	mu      sync.Mutex
 	closed  bool
+	waited  bool // fences CPU reprioritization after the root waiter returns
 }
 
 func (nativeStarter) Start(ctx context.Context, spec SpawnSpec) (Process, error) {
@@ -82,6 +83,9 @@ func (p *unixProcess) Stdout() io.ReadCloser { return p.out }
 func (p *unixProcess) Stderr() io.ReadCloser { return p.errout }
 func (p *unixProcess) Wait() ExitStatus {
 	err := p.cmd.Wait()
+	p.mu.Lock()
+	p.waited = true
+	p.mu.Unlock()
 	if p.cmd.ProcessState == nil {
 		return ExitStatus{Code: -1, Reason: "wait_failed"}
 	}
