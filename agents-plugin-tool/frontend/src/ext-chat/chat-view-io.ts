@@ -16,6 +16,7 @@ export interface FetchRoomMessagesInput {
   rowsLength: number;
   backfillCursor: string;
   backfillExhausted: boolean;
+  onBackfill(cursor: string, exhausted: boolean): void;
   isCurrent(): boolean;
 }
 
@@ -23,12 +24,10 @@ export interface FetchRoomMessagesResult {
   cancelled: boolean;
   messages: Message[];
   hasMoreOlder: boolean;
-  backfillCursor: string;
-  backfillExhausted: boolean;
 }
 
 export async function fetchRoomMessages(input: FetchRoomMessagesInput): Promise<FetchRoomMessagesResult> {
-  const { api, plugin, workspace, room, caps, thread, older, first, anchor, rowsLength, isCurrent } = input;
+  const { api, plugin, workspace, room, caps, thread, older, first, anchor, rowsLength, onBackfill, isCurrent } = input;
   let { backfillCursor, backfillExhausted } = input;
   const page = await api.call<MessagePage>(api.room(plugin, room.conversation_ext_id) + '/messages' + query({
     workspace_id: workspace,
@@ -37,7 +36,7 @@ export async function fetchRoomMessages(input: FetchRoomMessagesInput): Promise<
     before_sort_key: older ? first?.sort_key : undefined,
     before_ext_msg_id: older ? first?.ext_msg_id : undefined,
   }));
-  if (!isCurrent()) return { cancelled: true, messages: [], hasMoreOlder: false, backfillCursor, backfillExhausted };
+  if (!isCurrent()) return { cancelled: true, messages: [], hasMoreOlder: false };
   let messages = page.messages || [];
   if (older && !messages.length && caps.has('sync_backfill') && !backfillExhausted) {
     const fetched = await api.call<{ next_cursor: string; fetched: number }>(api.room(plugin, room.conversation_ext_id) + '/backfill', 'POST', {
@@ -45,7 +44,8 @@ export async function fetchRoomMessages(input: FetchRoomMessagesInput): Promise<
     });
     backfillCursor = fetched.next_cursor || '';
     backfillExhausted = !backfillCursor;
-    if (!isCurrent()) return { cancelled: true, messages: [], hasMoreOlder: false, backfillCursor, backfillExhausted };
+    onBackfill(backfillCursor, backfillExhausted);
+    if (!isCurrent()) return { cancelled: true, messages: [], hasMoreOlder: false };
     const back = await api.call<MessagePage>(api.room(plugin, room.conversation_ext_id) + '/messages' + query({
       workspace_id: workspace, thread_root_id: thread, before_sort_key: first?.sort_key, before_ext_msg_id: first?.ext_msg_id,
     }));
@@ -62,7 +62,7 @@ export async function fetchRoomMessages(input: FetchRoomMessagesInput): Promise<
       const previous = await api.call<MessagePage>(api.room(plugin, room.conversation_ext_id) + '/messages' + query({
         workspace_id: workspace, thread_root_id: thread, limit: 200, before_sort_key: before.sort_key, before_ext_msg_id: before.ext_msg_id,
       }));
-      if (!isCurrent()) return { cancelled: true, messages: [], hasMoreOlder: false, backfillCursor, backfillExhausted };
+      if (!isCurrent()) return { cancelled: true, messages: [], hasMoreOlder: false };
       const rows = previous.messages || [];
       if (!rows.length || compare(rows[0]!, before) >= 0) break;
       messages = [...rows, ...messages];
@@ -76,8 +76,6 @@ export async function fetchRoomMessages(input: FetchRoomMessagesInput): Promise<
     cancelled: false,
     messages,
     hasMoreOlder: page.has_more_older || (caps.has('sync_backfill') && !backfillExhausted),
-    backfillCursor,
-    backfillExhausted,
   };
 }
 

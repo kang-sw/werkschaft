@@ -144,9 +144,9 @@ export class RoomPane {
       const res=await fetchRoomMessages({
         api,plugin,workspace,room,caps,thread,older,first,anchor,
         rowsLength:this.rows.length,backfillCursor:this.backfillCursor,backfillExhausted:this.backfillExhausted,
+        onBackfill:(cursor,exhausted)=>{this.backfillCursor=cursor;this.backfillExhausted=exhausted;},
         isCurrent:()=>!this.disposed && this.generation.current(gen),
       });
-      this.backfillCursor=res.backfillCursor;this.backfillExhausted=res.backfillExhausted;
       if(res.cancelled)return;
       const messages=res.messages;
       // An echo proves delivery even when the send response itself was lost.
