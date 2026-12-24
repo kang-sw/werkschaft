@@ -16,8 +16,10 @@ import (
 //
 // The plaintext is exactly the schema_version 1 document (providers and every
 // other member), so mergeEntry, unknown-member preservation, and the staged
-// replacement are unchanged; only the bytes on disk differ. Other top-level
-// members beside the envelope are kept as they are, unsealed.
+// replacement are unchanged; only the bytes on disk differ. Members beside
+// the envelope in a v2 file are folded into the sealed document on read and
+// rewritten under the seal; a newer file's are kept as they are (never
+// rewritten).
 const (
 	// legacySchemaVersion is the plaintext document, and the version of a
 	// file that names none. The sealed plaintext carries it too.
@@ -74,18 +76,24 @@ func (s *Store) decodeFileLocked(raw []byte) (document, error) {
 	if err != nil {
 		return document{}, s.invalidFileError()
 	}
+	envRaw, sealed := outer.extra[envelopeMember]
 	if outer.version < schemaVersion {
+		// A structured envelope under a reduced schema tag is sealed data
+		// with a damaged tag: reading it as legacy would overwrite it. An
+		// unrelated legacy "envelope" member stays an ordinary extra.
+		if sealed && looksSealed(envRaw) {
+			return document{}, s.malformedError("has a sealed envelope under schema_version " + fmt.Sprint(outer.version))
+		}
 		return outer, nil
 	}
-	envRaw, sealed := outer.extra[envelopeMember]
 	if !sealed {
 		if outer.version == schemaVersion {
-			return document{}, fmt.Errorf("the credential file %s has schema_version %d but no sealed envelope; it is left untouched", s.path, outer.version)
+			return document{}, s.malformedError(fmt.Sprintf("has schema_version %d but no sealed envelope", outer.version))
 		}
 		return outer, nil
 	}
 	if len(outer.providers) > 0 {
-		return document{}, fmt.Errorf("the credential file %s holds unsealed providers beside its envelope; it is left untouched", s.path)
+		return document{}, s.malformedError("holds unsealed providers beside its envelope")
 	}
 	plain, err := s.openEnvelopeLocked(envRaw)
 	if err != nil {
@@ -97,12 +105,37 @@ func (s *Store) decodeFileLocked(raw []byte) (document, error) {
 	doc, err := decodeDocument(plain)
 	clear(plain)
 	if err != nil {
-		return document{}, fmt.Errorf("the credential file %s opened, but its sealed document is not of the expected shape; it is left untouched", s.path)
+		return document{}, s.malformedError("opened, but its sealed document is not of the expected shape")
 	}
 	doc.version = outer.version
 	delete(outer.extra, envelopeMember)
-	doc.outer = outer.extra
+	if outer.version > schemaVersion {
+		// Read-only: a newer file is never rewritten, so its siblings stay.
+		doc.outer = outer.extra
+		return doc, nil
+	}
+	// A v2 file keeps nothing unsealed. A member beside the envelope is
+	// ambiguous legacy content (possibly a secret); it moves under the
+	// seal on the next write, unless it conflicts with a sealed member.
+	for name, value := range outer.extra {
+		if _, dup := doc.extra[name]; dup {
+			return document{}, s.malformedError("holds a member beside its envelope that conflicts with the sealed document")
+		}
+		doc.extra[name] = value
+	}
 	return doc, nil
+}
+
+// looksSealed reports whether raw is a structured envelope.
+func looksSealed(raw json.RawMessage) bool {
+	var env wssecret.Envelope
+	return json.Unmarshal(raw, &env) == nil && env.Alg != "" && len(env.Ciphertext) > 0
+}
+
+// malformedError is an unopenable-file failure with the reset guidance. It
+// never quotes content.
+func (s *Store) malformedError(what string) error {
+	return s.recoveryError(fmt.Errorf("the credential file %s %s; it is left untouched: %w", s.path, what, wssecret.ErrAuthFailed))
 }
 
 func (s *Store) invalidFileError() error {
@@ -112,7 +145,7 @@ func (s *Store) invalidFileError() error {
 func (s *Store) openEnvelopeLocked(raw json.RawMessage) ([]byte, error) {
 	var env wssecret.Envelope
 	if err := json.Unmarshal(raw, &env); err != nil {
-		return nil, fmt.Errorf("the credential file %s has a malformed envelope; it is left untouched", s.path)
+		return nil, s.malformedError("has a malformed envelope")
 	}
 	k, err := s.keyringLocked()
 	if err != nil {
