@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: acf0d70013846761
 sage-review-completeness-reviewed: acf0d70013846761
+completed: 2026-12-24
 ---
 
 # Harden Electron renderer freeze, preload, titlebar, and tray recovery paths
