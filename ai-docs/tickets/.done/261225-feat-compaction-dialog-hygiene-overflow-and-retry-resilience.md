@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 01b05d106652b8a4
 sage-review-completeness-reviewed: 01b05d106652b8a4
+completed: 2026-12-25
 ---
 
 # Compaction `<dialog>` Hygiene, Overflow Recovery, CJK Token Budgeting, and Class-Differentiated Retry Resilience
