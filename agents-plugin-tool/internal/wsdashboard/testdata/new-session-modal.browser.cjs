@@ -159,6 +159,115 @@ async function assertWorkflowRow(modal, tag) {
   return m;
 }
 
+// Every locale's workspace-default label, its {0} filled the way the fixture
+// fills it (the plain-folder effective mode, vanilla), read from the shipped
+// translation tables so a new or longer translation is covered automatically.
+const I18N_TABLES = path.join(__dirname, '..', '..', 'wsi18n', 'tables');
+const WM_DEFAULT_LABELS = fs.readdirSync(I18N_TABLES).filter(f => f.endsWith('.json')).sort().map(f => {
+  const t = JSON.parse(fs.readFileSync(path.join(I18N_TABLES, f), 'utf8'));
+  const label = t['js.lead.workflow_mode.default'], mode = t['js.workflow.mode.vanilla.title'];
+  assert.equal(typeof label, 'string', `${f}: workspace-default label is translated`);
+  assert.equal(typeof mode, 'string', `${f}: vanilla mode title is translated`);
+  return { locale: f.slice(0, -'.json'.length), text: label.replace('{0}', mode) };
+});
+
+// The mode selector's segments must show their whole label: the rendered
+// Korean labels are measured in place, then each locale's workspace-default
+// label is swapped into its segment and measured, and the original restored.
+// A label fits when its text box lies inside the segment's padding box, with
+// no overflow, and the segments stay apart inside the track and the row. Wide
+// layouts keep every label on one line; narrow ones may wrap a label that is
+// longer than the whole track, but never clip it.
+async function assertWorkflowLabelsFit(modal, tag, wide) {
+  const res = await modal.evaluate((el, labels) => {
+    const wf = el.querySelector('.ns-wf'), track = el.querySelector('.ns-wm .ns-hs');
+    const btns = [...track.querySelectorAll('button[data-wm]')];
+    const def = btns.find(b => b.getAttribute('data-wm') === '');
+    const box = r => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height });
+    const fit = b => {
+      const cs = getComputedStyle(b), br = b.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(b);
+      const text = range.getBoundingClientRect();
+      const lines = new Set([...range.getClientRects()].filter(x => x.width > 0).map(x => Math.round(x.top))).size;
+      return {
+        wm: b.getAttribute('data-wm'), label: b.textContent, lines, text: box(text), btn: box(br),
+        inner: { left: br.left + parseFloat(cs.paddingLeft), right: br.right - parseFloat(cs.paddingRight), top: br.top + parseFloat(cs.paddingTop), bottom: br.bottom - parseFloat(cs.paddingBottom) },
+        overflow: b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1
+      };
+    };
+    const frame = () => ({
+      segs: btns.map(fit), track: box(track.getBoundingClientRect()), wf: box(wf.getBoundingClientRect()),
+      modalOverflow: el.scrollWidth > el.clientWidth + 1
+    });
+    const original = def.textContent;
+    const out = { own: frame(), locales: [] };
+    try {
+      for (const l of labels) {
+        def.textContent = l.text;
+        out.locales.push({ locale: l.locale, ...frame() });
+      }
+    } finally {
+      def.textContent = original;
+    }
+    out.restored = def.textContent === original;
+    return out;
+  }, WM_DEFAULT_LABELS);
+  const e = 0.5;
+  const inside = (a, b) => a.left >= b.left - e && a.right <= b.right + e && a.top >= b.top - e && a.bottom <= b.bottom + e;
+  const apart = (a, b) => a.left >= b.right - e || b.left >= a.right - e || a.top >= b.bottom - e || b.top >= a.bottom - e;
+  const check = (f, who) => {
+    const J = JSON.stringify(f);
+    assert.equal(f.segs.length, 3, `${who}: three mode segments`);
+    for (const s of f.segs) {
+      assert(s.label.trim().length > 0, `${who}: segment ${JSON.stringify(s.wm)} has a label: ${J}`);
+      assert.equal(s.overflow, false, `${who}: segment ${JSON.stringify(s.wm)} label does not overflow: ${J}`);
+      assert(inside(s.text, s.inner), `${who}: segment ${JSON.stringify(s.wm)} label "${s.label}" fits inside its padding box: ${J}`);
+      assert(inside(s.btn, f.track), `${who}: segment ${JSON.stringify(s.wm)} stays inside the track: ${J}`);
+      assert(s.lines >= 1, `${who}: segment ${JSON.stringify(s.wm)} renders its text: ${J}`);
+      if (wide || s.wm !== '') assert.equal(s.lines, 1, `${who}: segment ${JSON.stringify(s.wm)} label stays on one line: ${J}`);
+    }
+    for (let i = 0; i < f.segs.length; i++) for (let j = i + 1; j < f.segs.length; j++) {
+      assert(apart(f.segs[i].btn, f.segs[j].btn), `${who}: segments ${i} and ${j} do not overlap: ${J}`);
+    }
+    assert(inside(f.track, f.wf), `${who}: mode track stays inside the workflow row: ${J}`);
+    assert.equal(f.modalOverflow, false, `${who}: no horizontal modal overflow: ${J}`);
+  };
+  check(res.own, `${tag}/ko(rendered)`);
+  assert.equal(res.own.segs.find(s => s.wm === '').lines, 1, `${tag}: rendered Korean default label stays on one line`);
+  assert.match(res.own.segs.find(s => s.wm === '').label, /^워크스페이스 기본값 따르기 \(vanilla\)$/, `${tag}: rendered default label is the full Korean text`);
+  assert.equal(res.locales.length, WM_DEFAULT_LABELS.length);
+  for (const f of res.locales) check(f, `${tag}/${f.locale}`);
+  assert.equal(res.restored, true, `${tag}: original default label restored`);
+  const def = f => f.segs.find(s => s.wm === '');
+  console.log(`WMFIT ${tag}: ko(rendered)=${def(res.own).btn.width.toFixed(1)}px/${def(res.own).lines}l ` +
+    res.locales.map(f => `${f.locale}=${def(f).btn.width.toFixed(1)}px/${def(f).lines}l`).join(' '));
+}
+
+// The theme a visual pass names must be the one painted: the root carries the
+// matching data-theme, and the modal's surface/ink luminance runs the right
+// way (dark surface under light ink, or the reverse) with a clear gap.
+async function assertThemeActive(modal, theme, tag) {
+  const t = await modal.evaluate(el => {
+    const lum = c => {
+      const n = (c.match(/-?[\d.]+/g) || []).map(Number);
+      const scale = /^color\(/.test(c) ? 1 : 255;
+      const ch = v => { v /= scale; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+      return 0.2126 * ch(n[0]) + 0.7152 * ch(n[1]) + 0.0722 * ch(n[2]);
+    };
+    const cs = getComputedStyle(el);
+    return { attr: document.documentElement.getAttribute('data-theme'), bg: cs.backgroundColor, fg: cs.color, bgL: lum(cs.backgroundColor), fgL: lum(cs.color) };
+  });
+  const J = JSON.stringify(t);
+  assert.equal(t.attr, theme, `${tag}: root data-theme is ${theme}: ${J}`);
+  if (theme === 'light') {
+    assert(t.bgL > 0.6 && t.fgL < 0.2, `${tag}: light modal paints a light surface with dark ink: ${J}`);
+  } else {
+    assert(t.bgL < 0.1 && t.fgL > 0.5, `${tag}: dark modal paints a dark surface with light ink: ${J}`);
+  }
+  console.log(`THEME ${tag}: data-theme=${t.attr} bg=${t.bg} (L=${t.bgL.toFixed(3)}) fg=${t.fg} (L=${t.fgL.toFixed(3)})`);
+}
+
 async function runUnifiedControlsFlow(browser, base) {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 900 }, colorScheme: 'dark', locale: 'ko-KR', serviceWorkers: 'block'
@@ -690,7 +799,12 @@ async function runDelegationSidecarFlow(browser, base, width) {
         const posts = [], seq = [], labels = [];
         let leadCreated = false;
         const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, locale: 'ko-KR', serviceWorkers: 'block' });
-        await context.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
+        // The dashboard theme comes from its cookie (the server stamps the
+        // root's data-theme); colorScheme alone leaves every pass dark.
+        await context.addCookies([
+          { name: 'ws_dashboard_lang', value: 'ko', url: base },
+          { name: 'ws_dashboard_theme', value: theme, url: base }
+        ]);
         await context.route('**/*', async route => {
           const req = route.request(), url = new URL(req.url());
           if (url.origin !== base) return route.abort();
@@ -740,6 +854,7 @@ async function runDelegationSidecarFlow(browser, base, width) {
         const snapReq = page.waitForRequest(r => isProjectSnapshot(new URL(r.url())));
         const modal = await openModal();
         await snapReq;
+        await assertThemeActive(modal, theme, `${theme}/${width}`);
         assert.equal(await modal.locator(PREFER_SW).getAttribute('aria-checked'), 'true', `${theme}/${width}: delegation switch shows the workspace posture`);
         await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]:not([disabled])').waitFor();
         assert.equal(await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]').getAttribute('aria-checked'), 'true', `${theme}/${width}: sidecar defaults ON with Whiteboard`);
@@ -823,6 +938,7 @@ async function runDelegationSidecarFlow(browser, base, width) {
 
         await page.screenshot({ path: out(`ns-default-${theme}-${width}.png`) });
         await assertWorkflowRow(modal, `${theme}/${width}`);
+        await assertWorkflowLabelsFit(modal, `${theme}/${width}`, width >= 1280);
         await modal.locator('.ns-wf').screenshot({ path: out(`ns-wfrow-${theme}-${width}.png`) });
         await page.screenshot({ path: out(`ns-delegation-${theme}-${width}.png`) });
 
