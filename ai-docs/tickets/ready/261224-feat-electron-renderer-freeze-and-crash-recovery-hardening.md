@@ -121,3 +121,45 @@ When the Electron frontend page freezes or fails without cleanly terminating its
     8. The (7349) user-initiated marker is cleared on window/contents destruction, so a later real crash still auto-reloads and counts toward the latch.
     9. The (7365) additions: healthy plain `Ctrl+R` still reaches `261210` card routing; tray recovery clicks never reach exit/quit; new label keys exist in `i18n-en.cjs` and `i18n-ko.cjs`; a user-initiated forced crash reloads exactly once without a latch count.
   - Run `agents-plugin-tool/desktop` unit test suite (`npm test --prefix agents-plugin-tool/desktop`, which runs `node --test "test/*.test.cjs" ...` per `desktop/package.json:9`) + any affected JS checks.
+
+### Result (6eb21a879e) - 2026-12-24
+
+What landed (`agents-plugin-tool/desktop/`, range `5f5de23c01..6eb21a879e`):
+- `e19110876a`: new pure module `electron/renderer-recovery.cjs`. It holds `createUnresponsiveWatch` and `createFailureCap`. The watch is deduped per window with states idle/armed/prompting/silent, a 10 s injectable threshold and at most 2 prompts per episode (7347). Its AbortController lives in the module so `responsive`, a crash or close dismisses the native dialog, and a late answer is ignored. `createFailureCap` allows 3 recreations in 60 s; the 4th failure falls back. Also in this commit:
+  - `card-reload-shortcut.cjs` gains `isReloadShortcut`. `attachDashboardCardReload` gains `isUnhealthy`/`onUnhealthyReload` and runs ahead of the unchanged 261210 card routing.
+  - The tray gains `TRAY.FORCE_RELOAD` / `TRAY.REOPEN_WINDOW` with action kinds `force-reload` / `reopen-window`.
+  - New en/ko keys: `tray.reopenWindow` and `recovery.unresponsive.*`.
+- `d0eb2beccb`: `window-chrome.cjs` title-strip recovery.
+  - A strip renderer that dies or fails to load is reloaded with `loadFile`, capped at 3 in 60 s.
+  - A strip hang past the threshold gets `forcefullyCrashRenderer`, and the crash that follows does the counting.
+  - Past the cap, the strip is detached for good and its webContents closed. `setMenuBarVisibility(true)` runs only where `nativeMenuBarEffective` holds; with today's owned-strip options that is always false, and the hook is kept for (7360). Otherwise the dashboard Alt/F10 path pops the application submenu with `Menu.popup`.
+- `6b15182ce5`: `main.cjs` integration.
+  - The main window only (7363) shows the native unresponsive dialog: Keep Waiting, Force Reload, Reopen Window, with an unsaved-changes warning.
+  - The (7349) `userKill` marker is consumed first in `render-process-gone`: exactly one recovery, no `recordRendererCrash` entry. It is cleared on `closed`/`destroyed`.
+  - `preload-error` shares the main crash ring and latch through the extracted `lost()` helper.
+  - `dashboardUnhealthy()` covers unresponsive, renderer gone, load failed, latched card, or a non-Dashboard page. `recoverMain()` routes to the kill path, `retry()`, `recover({reload:true})` or `healthyReload()`.
+  - `healthyReload()` is the single 261216 seam (7366).
+  - Tray dispatch has dedicated branches (7361) and never reaches `exitCtl.exit`/`quitNow`.
+  - Reopen Window (7362) disposes the old strip (it owns global ipc handles) and closes the old cards, then runs `createMainWindow({bounds,...})`, then calls `destroy()` on the old window, then reattaches to the pin without `runtime.recover()`.
+  - When the dashboard is unhealthy, main-process Ctrl+R / Ctrl+Shift+R and the View menu reloads run main-process recovery.
+  - `test/main-harness.cjs` core allowlist now includes `./renderer-recovery.cjs`.
+- `6eb21a879e` (review R1 repairs):
+  - A healthy Reopen Window now goes through the `healthyReopen()` draft guard (`exitCtl.draftReady({requester:'page'})`, re-entrancy guarded); unhealthy and dialog Reopen skip it (7348).
+  - `loadFailed` is cleared only on a main-frame `did-navigate`.
+  - Reopen keeps normal bounds, maximized and fullscreen state.
+  - The strip webContents is closed on failover.
+  - The matcher is deduplicated, the i18n groups are tidied, and test gaps are filled.
+
+Verification:
+- `npm test` (desktop) at `6eb21a879e`: 1208 tests, 1194 pass, 8 fail, 6 skipped. All 8 failures are `Cannot find module 'resedit'` in `package-win.test.cjs` / `windows-version-info.test.cjs`: `node_modules` is absent in the pooled worktree. A `git archive` export of base `5f5de23c01` gives the same 18 tests / 10 pass / 8 fail for those two files.
+- `go test ./internal/frontendcontract -run 'JS|Js|Wait'` (JS testwait ratchet): ok.
+- Review: full (lead-selected).
+  - Round 1 over `5f5de23c01..6b15182ce5` with correctness, fit, test and performance at `:large`: 1 Important (healthy Reopen bypassed the draft guard), now fixed, plus Minors.
+  - Round 2 correctness at `:large` over repair `6b15182ce5..6eb21a879e` (full `5f5de23c01..6eb21a879e`): clean.
+  - No escalation signals.
+
+Decisions:
+- Strip "recreate" means `loadFile` on the same WebContentsView: a fresh renderer that keeps the ipc and listener registrations.
+- A plain Ctrl+R on an unresponsive dashboard is the user's consent to kill and reload (7348 item 4).
+- Main-process recovery tests live in the new `test/main-renderer-recovery.test.cjs`, because `main.test.cjs` is already ~79 KB.
+- Not addressed, and outside the required changes: background item 5 (`child-process-gone` recovery hooks). Also deferred: two performance Minors, `bridges.attachAttention` keeping one tiny closure per Reopen (off-diff) and the `forcefullyCrashRenderer` process-sharing note.
