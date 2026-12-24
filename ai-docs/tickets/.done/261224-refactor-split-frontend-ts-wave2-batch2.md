@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: afaee6a3cecd9265
 sage-review-completeness-reviewed: afaee6a3cecd9265
+completed: 2026-12-24
 ---
 
 # Split Wave 2 Batch 2 Oversized `frontend/src` TypeScript Files (`lib/window-camera.ts`, `user-alert.ts`, `ephemeral-audit.ts`) `<= 30 KiB`
@@ -103,6 +104,23 @@ Under Owner decisions `(6927)=a` and `(6928)=a` (umbrella `261127-refactor-split
    - Extract `// --- Audit Window Rendering ---` (`L648..1072`, `14,516 B`) into `src/lib/ephemeral-audit-popup.ts` (subdirectory!).
    - Also extract either the DOM builders (`L133..272`, `4,702 B` -> `src/lib/ephemeral-audit-dom.ts`, leaving `24,702 B` raw) or fetch logic (`L1073..1207`, `3,875 B` -> `src/lib/ephemeral-audit-fetch.ts`, leaving `25,529 B` raw) into `src/lib/` so `src/ephemeral-audit.ts` retains comfortable headroom (`<= 27 KiB`) after import/export glue instead of sitting near `29.4 KiB`.
 4. Rebuild frontend bundles via `npm run --prefix agents-plugin-tool/frontend build` (and `node agents-plugin-tool/frontend/build.mjs --check`) and confirm the `.mjs` filename inventory under `agents-plugin-tool/internal/wsdashboard/assets/generated/` (git-ignored at `.gitignore:30`) gains zero new entrypoints.
+
+### Result (94de4dcf2ccb) - 2026-12-24
+
+- **Landed (`94de4dcf2ccb`):**
+  - `agents-plugin-tool/frontend/src/lib/window-camera.ts` (`22,050 B`, LF) + `agents-plugin-tool/frontend/src/lib/window-camera-overlay.ts` (`25,693 B`, LF): retained `mountShellCamera` (`allowlist.tsv:18`) in `window-camera.ts`, extracted shell overlay types and `openFrozenOverlay` (`allowlist.tsv:19`) into `lib/window-camera-overlay.ts` with deferred function-body ES live bindings for `newCaptureId`/`CAPTURE_IMAGE_MAX_BYTES` and preserved re-exports.
+  - `agents-plugin-tool/frontend/src/user-alert.ts` (`16,899 B`, LF) + `agents-plugin-tool/frontend/src/lib/user-alert-controller.ts` (`28,393 B`, LF): extracted `createUserAlertController` and controller-only private helpers (`defaultTabId`..`writeJsonRecord`) into `lib/user-alert-controller.ts` and preserved all public re-exports from `user-alert.ts`.
+  - `agents-plugin-tool/frontend/src/ephemeral-audit.ts` (`18,109 B`, LF) + `agents-plugin-tool/frontend/src/lib/ephemeral-audit-dom.ts` (`14,071 B`, LF) + `agents-plugin-tool/frontend/src/lib/ephemeral-audit-popup.ts` (`15,981 B`, LF): extracted pure DOM builders/row patchers into `lib/ephemeral-audit-dom.ts` and audit popup rendering/placement into `lib/ephemeral-audit-popup.ts` using live getter/setter accessors (`AuditPopupContext`) over all `mount(host)` closure state.
+  - `agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv:19`: relocated `openFrozenOverlay.schedule` to `frontend/src/lib/window-camera-overlay.ts` (zero net new debt rows; line 18 unchanged).
+  - Left `ext-chat/chat-view.ts`, `.gitattributes`, `pages.go`, and test files untouched.
+- **Verification:**
+  - Byte-size & LF check: all 7 TS files `<= 30,720 B` (max `28,393 B`) and `0` CRLF; `git diff --check` clean.
+  - Frontend build & entrypoint inventory: `npm run --prefix agents-plugin-tool/frontend build` + `node agents-plugin-tool/frontend/build.mjs --check` passed; `generated/*.mjs` inventory identical before/after (`99` bundles, zero new entrypoints).
+  - `npm run --prefix agents-plugin-tool/frontend typecheck`: pass.
+  - Targeted TS unit tests (`window-camera`, `window-camera-shell`, `user-alert`, `user-alert-address`, `user-alert-render`, `ephemeral-audit-logic`): 99 pass, 0 fail, 1 skipped (env-gated `WS_PLAYWRIGHT_MODULE` browser acceptance in `user-alert-render.test.ts`).
+  - `npm run --prefix agents-plugin-tool/frontend verify`: pass (`test` 5198/5201 pass 3 skipped; `test:node` 2500/2503 + 57/57 + 1/1 pass; `contract` pass).
+  - Go tests: `go test -count=1 ./internal/frontendcontract` pass; `go test -count=1 ./internal/wsdashboard -run 'TestGeneratedAssetEmbedSmoke|TestEphemeralAuditAssetRoute|TestUserAlert|TestEphemeralCalls'` pass; `go test -count=1 ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'` pass.
+- **Review:** Full 4-lens `:large` read-only review (`correctness`, `fit`, `test`, `performance`) over `211a1722c53e5723920ac3db22d01f139d691933..94de4dcf2ccb79ec2461d56c6eca02b76190d0a2` — all 4 clean with authenticated receipts recorded.
 
 ## Verification
 
