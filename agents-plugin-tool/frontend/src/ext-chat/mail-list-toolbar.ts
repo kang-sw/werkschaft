@@ -17,6 +17,9 @@ const sortModes = (): [MailSort['by'], MailSort['dir'], string][] => [
   ['size', 'asc', tr("js.extchat.mail_sort_size_asc")],
 ];
 
+/** The style keeps room for the name not shown. Opening a mail would otherwise wrap the toolbar and move the list. */
+const swapText = (node: HTMLElement, first: boolean, a: string, b: string): void => { setText(node, first ? a : b); setAttr(node, 'data-other', first ? b : a); };
+
 /** Folder heading, search, message actions, the order of the list and the layout switch. */
 export class MailToolbar {
   readonly host = el('div', 'em-mail-chrome-card'); readonly sidebarButton: HTMLButtonElement;
@@ -77,7 +80,7 @@ export class MailToolbar {
     const count = threads.filter(t => view.selected.has(t.thread_id)).length, every = count > 0 && count === threads.length; if (this.all.checked !== every) this.all.checked = every; this.all.indeterminate = count > 0 && !every; this.all.disabled = !threads.length;
     const trash = folder?.folder_role === 'trash', gate = (node: HTMLButtonElement, allowed: boolean): void => { show(node, allowed); if (node.disabled !== off) node.disabled = off; };
     gate(this.remove, !trash && listing.allows('delete')); gate(this.purge, trash && listing.allows('delete')); gate(this.readButton, listing.allows('mark-read')); gate(this.spamButton, listing.allows('spam')); gate(this.star, listing.allows('star'));
-    setText(this.readButton, this.anyUnread() || !targets.length ? tr("js.extchat.mail_mark_read") : tr("js.extchat.mail_mark_unread")); setText(this.spamButton, this.inJunk() ? tr("js.extchat.mail_not_spam") : tr("js.extchat.mail_spam")); setText(this.star, this.allStarred() ? tr("js.extchat.mail_unstar") : tr("js.extchat.mail_star"));
+    swapText(this.readButton, this.anyUnread() || !targets.length, tr("js.extchat.mail_mark_read"), tr("js.extchat.mail_mark_unread")); setText(this.spamButton, this.inJunk() ? tr("js.extchat.mail_not_spam") : tr("js.extchat.mail_spam")); swapText(this.star, this.allStarred(), tr("js.extchat.mail_unstar"), tr("js.extchat.mail_star"));
     show(this.moveMenu.host, listing.allows('move')); flag(this.moveMenu.host, 'disabled', off); setAttr(this.moveMenu.summary, 'aria-disabled', String(off)); if (off) this.moveMenu.close(); this.moveMenu.summary.tabIndex = off ? -1 : 0; for (const b of this.replies) b.disabled = targets.length !== 1;
     const layout = effectiveLayout(state.layout, at); show(this.collapse, layout === 'list-only' && state.expanded.length >= 2); setText(this.collapse, tr("js.extchat.mail_collapse_open", state.expanded.length)); for (const [name, b] of this.layouts) { show(b, name !== 'split-right' || at === 'wide'); flag(b, 'active', name === layout); setAttr(b, 'aria-pressed', String(name === layout)); }
     const { by, dir } = state.sort; setText(this.sortText, tr(by === 'date' ? "js.extchat.mail_date" : "js.extchat.mail_size") + (dir === 'desc' ? ' ▾' : ' ▴'));

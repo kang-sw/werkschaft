@@ -320,6 +320,12 @@ test('a draft being written outlives the rows it came from', async () => {
   assert.deepEqual(view.state.expanded, []); assert.equal(one(node(view.host), 'em-draft-composer-panel'), composer); assert(!composer.hidden); assert.equal(composer.querySelector('textarea'), text); assert.equal(text.value, 'half a thought');
 });
 
+test('an action keeps its other name for the style, so opening a mail does not resize the toolbar', async () => {
+  const f = fixture({ a: [mail('a1')] }), view = await f.open(1400), names = (act: string): string[] => { const b = one(node(view.toolbar.host), 'em-act-' + act); return [b.textContent, b.getAttribute('data-other') || '']; };
+  const closed = { read: names('read'), star: names('star') }; assert(closed.read[1] && closed.star[1] && closed.read[0] !== closed.read[1]);
+  view.pick('a'); await drain(); assert.deepEqual(names('read'), [...closed.read].reverse()); assert.deepEqual([...names('star')].sort(), [...closed.star].sort());
+});
+
 test('the reader and its actions stay with a thread whose row is gone, and the start is one press away', async () => {
   const f = fixture(many(800), undefined, true), view = await f.open(); view.pick('t2'); await drain(); await fill(view); await pull(view, ends(view).bottom); await pull(view, ends(view).bottom);
   assert(!view.list.rows.has('t2')); assert.equal(view.reader.body!.thread, 't2'); assert(node(view.reader.host).textContent.includes('text of m2'));

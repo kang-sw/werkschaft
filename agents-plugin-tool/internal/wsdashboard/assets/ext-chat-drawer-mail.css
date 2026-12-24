@@ -30,7 +30,9 @@
 .em-tb-btn.danger:hover{background:color-mix(in srgb,var(--wb-fail) 16%,transparent);color:var(--wb-fail)}
 .em-tb-btn:disabled,.em-tb-btn[aria-disabled=true]{opacity:.38;pointer-events:none}
 .em-tb-btn .ec-icon{width:13px;height:13px}
-.em-shell[data-bp=compact] .em-tb-btn{padding:0 6px;font-size:11.5px}
+.em-shell:not([data-bp=wide]) .em-tb-btn{padding:0 6px}.em-shell[data-bp=compact] .em-tb-btn{font-size:11.5px}
+/* As wide as the longer of its two names, so the row never wraps when one replaces the other. */
+.em-tb-btn[data-other]{flex-direction:column;justify-content:center;gap:0}.em-tb-btn[data-other]::after{content:attr(data-other);height:0;overflow:hidden;visibility:hidden}
 .em-link-btn{padding:3px 7px;border-radius:6px;color:var(--wb-muted-fg);font-size:11.5px;font-weight:600;white-space:nowrap}
 .em-link-btn:hover{background:var(--em-hover);color:var(--wb-fg)}
 .em-mini-chip{display:inline-flex;align-items:center;flex-shrink:0;gap:3px;height:17px;padding:0 6px;border-radius:5px;background:var(--wb-muted);color:var(--wb-muted-fg);font-size:10px;font-weight:600;white-space:nowrap}
@@ -128,6 +130,8 @@
 .em-tb-sep{flex-shrink:0;width:1px;height:16px;margin:0 4px;background:var(--wb-line)}
 .em-tb-check-wrap{display:inline-flex;align-items:center;height:26px;padding:0 6px;border-radius:6px;cursor:pointer}.em-tb-check-wrap:hover{background:var(--em-hover)}
 .em-sort-menu>summary{background:var(--em-well)}
+/* A narrower toolbar fits one line without this text. The button keeps it in its name and title. */
+.em-shell:not([data-bp=wide]) .em-sort-now{display:none}
 .em-tb-collapse-all-pill{height:24px;padding:0 9px;border-radius:999px;background:var(--wb-now);color:var(--wb-on-now);font-size:11px;font-weight:700;white-space:nowrap}.em-tb-collapse-all-pill:hover{filter:brightness(1.1)}
 .em-view-seg{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:8px;background:var(--em-well)}
 .em-view-seg>.em-ibtn{height:22px;border-radius:6px}.em-view-seg .ec-icon{width:13px;height:13px}
