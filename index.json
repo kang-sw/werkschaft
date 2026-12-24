@@ -505,7 +505,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T14:26:49Z"
+        "touched_at": "2026-12-24T14:27:06Z",
+        "impl": {
+          "branch": "impl/develop/smog-among-sappy"
+        }
       }
     },
     "261224-feat-whiteboard-executor-rich-visual-prompt-and-wsview-recipes": {
