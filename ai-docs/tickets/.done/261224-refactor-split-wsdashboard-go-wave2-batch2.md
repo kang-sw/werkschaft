@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8051400e2c1a3a99
 sage-review-completeness-reviewed: 8051400e2c1a3a99
+completed: 2026-12-24
 ---
 
 # Split Oversized `internal/wsdashboard` Go Files (`plan_usage.go`, `global_panels.go`, `companion_pack_clip_routes.go`, `plan_usage_agy.go`, `companion_pack_install.go`) `<= 30 KiB`
@@ -103,6 +104,32 @@ Move cohesive declaration blocks into same-package sibling files with minimal tr
    - Retain `L1..586` (`21,224 B`, sidecar, types, staging recovery, `install`) in `companion_pack_install.go`.
    - Move `L587..1104` (`16,642 B`, `preparePlanEntry` comment attached through `importVRM`) into `companion_pack_install_stage.go` (`<= 16,900 B` upper bound; alt `L1..807` `28,924 B` / `L808..1104` `8,942 B`, `<= 9,200 B` upper bound, VRM-only split).
 
+### Result (dac8995de4) - 2026-12-24
+
+Mechanically split all 5 target `internal/wsdashboard` Go files into 10 same-package files (`<= 30,720 B`, LF-only, trimmed imports, zero declaration or behavioral changes) and synchronized `internal/wsagent/harness_name_scan_test.go`.
+
+- **Split files & sizes (all `CR=0`, `<= 30,720 B`):**
+  - `plan_usage.go` (`28,020 B`, `L1..801`) + `plan_usage_runtime.go` (`16,627 B`, `L802..1303`)
+  - `global_panels.go` (`25,007 B`, `L1..832`) + `global_panels_http.go` (`15,325 B`, `L833..1334`)
+  - `companion_pack_clip_routes.go` (`21,972 B`, `L1..672`) + `companion_pack_clip_store.go` (`16,637 B`, `L673..1151`)
+  - `plan_usage_agy.go` (`21,873 B`, `L1..713`) + `plan_usage_agy_parse.go` (`16,688 B`, `L714..1234`)
+  - `companion_pack_install.go` (`21,151 B`, `L1..586`) + `companion_pack_install_stage.go` (`16,891 B`, `L587..1104`)
+- **`harness_name_scan_test.go` sync:** Split the 13 `plan_usage.go` allowlist rows across `plan_usage.go` (5 rows) and `plan_usage_runtime.go` (10 rows) preserving exact per-token totals and per-declaration `Retained name check` / `(1881)` markers; widened `adapterOwned` regex at `:290` from `^internal/wsdashboard/plan_usage_agy\.go$` to `^internal/wsdashboard/plan_usage_agy(_[a-z0-9_]+)?\.go$`. Left pre-existing indentation drift on unrelated lines `199-200` (`usage-werk-*.js`) untouched.
+- **Verification:**
+  - `gofmt -l` clean on all 10 split files (`harness_name_scan_test.go` reports only pre-existing tab drift on lines `199-200`)
+  - Exact non-empty line conservation verified across all 5 file pairs (`blank_delta=-1` per seam only)
+  - `go vet ./internal/wsdashboard ./internal/wsagent`: pass
+  - `go test -v -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent`: pass (`0.97s`)
+  - `go test -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil`: pass (`5.263s`)
+  - `go test -timeout 25m ./internal/wsdashboard` (`exec.locked`): pass (`1500.352s`)
+- **Review (`full`, clamped to `medium` worker tier across `309a772b41..dac8995de4`):**
+  - `code-review-correctness:medium`: clean (`57124599-01-findings.md`, receipt recorded)
+  - `code-review-fit:medium`: clean (`facc63b5-01-findings.md`, receipt recorded)
+  - `code-review-test:medium`: clean (`c5fd3453-01-findings.md`, receipt recorded)
+  - `code-review-performance:medium`: clean (`02132450-01-findings.md`, receipt recorded)
+  - Zero `escalation:` signals emitted.
+- **Decisions:** Compatibility tier remains T0 (transparent); kept `plan_usage_runtime.go` seam at `L802` per ticket recommendation; left unrelated pre-existing `gofmt` drift in `harness_name_scan_test.go:199-200` untouched; initial default-10m `go test ./internal/wsdashboard` timed out during `TestLocksWithoutHistoryPersistsColdCompletions` and passed on retry with `-timeout 25m`.
+
 ## Verification
 
 1. Byte-size & LF check on all 10 `internal/wsdashboard/*.go` files: every file `<= 30,720 B` (`wc -c`) and zero CRLF bytes (`grep -n $'\r'` returns empty).
@@ -111,3 +138,8 @@ Move cohesive declaration blocks into same-package sibling files with minimal tr
    - `go test -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent`
    - `go test ./internal/wsdashboard`
    - `go test ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`
+
+
+## Resolution (2026-12-24)
+
+Split 5 oversized internal/wsdashboard Go files into 10 files <= 30,720 B (LF-only) and synced harness_name_scan_test.go; verified full go test ./internal/wsdashboard and 4-lens clean review.
