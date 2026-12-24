@@ -417,8 +417,16 @@ type Outcome struct {
 	// SeenIDs includes accepted adds, patches (even no-ops), and answers.
 	SeenIDs []int
 	// PreExistingOpenAsks is sorted by topic and item ID, excluding explicit
-	// accepted touches and items no longer open. Info stays independent.
+	// accepted touches and items no longer open. BoardDB.Apply also drops
+	// items on user hold. Info stays independent.
 	PreExistingOpenAsks []TopicOpenAsks
+	// HeldPatches reports, sorted by ID, every accepted wb:patch target that
+	// was on user hold before the batch: whether the hold was kept (a
+	// non-question edit) and whether the item is still open. Only
+	// BoardDB.Apply fills it.
+	HeldPatches []HeldPatch
+	// patched holds accepted wb:patch target IDs in command order.
+	patched []int
 	// Withdrawn holds the ID of every item a wb:close withdrew, in command
 	// order.
 	Withdrawn []int
@@ -430,6 +438,13 @@ type Outcome struct {
 	// full-HTML wb:panel src commands in this batch so BoardDB can commit them
 	// in the same transaction without putting binary blobs into State.
 	MockupBundles []MockupBundle
+}
+
+// HeldPatch is one wb:patch target that was on user hold before the batch.
+type HeldPatch struct {
+	ID   int
+	Kept bool
+	Open bool
 }
 
 // FormatID renders an item ID as the board shows it: (nn), three digits

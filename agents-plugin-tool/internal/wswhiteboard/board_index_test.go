@@ -580,3 +580,42 @@ func TestBoardIndexMemoRepeatAndMutationInvalidation(t *testing.T) {
 		t.Fatal("post-mutation repeat rebuilt the touched memo")
 	}
 }
+
+// TestBoardIndexHeldItemsAndHoldInvalidation pins IndexItem.Held from the
+// in-memory holds and the memo drop on hold-only writes, which keep the
+// display cache.
+func TestBoardIndexHeldItemsAndHoldInvalidation(t *testing.T) {
+	b, _ := createHoldTestBoard(t, `<wb:topic name="t"><wb:add class="check"><wb:title>One</wb:title></wb:add><wb:add class="check"><wb:title>Two</wb:title></wb:add></wb:topic>`)
+	heldOf := func(index BoardIndex) []bool {
+		t.Helper()
+		if len(index.Topics) != 1 || len(index.Topics[0].OpenItems) != 2 {
+			t.Fatalf("index = %+v", index)
+		}
+		return []bool{index.Topics[0].OpenItems[0].Held, index.Topics[0].OpenItems[1].Held}
+	}
+	touched := map[string]bool{"t": true}
+	if got := heldOf(b.BoardIndex(nil)); !slices.Equal(got, []bool{false, false}) {
+		t.Fatalf("unheld restore = %v", got)
+	}
+	if got := heldOf(b.BoardIndex(touched)); !slices.Equal(got, []bool{false, false}) {
+		t.Fatalf("unheld touched = %v", got)
+	}
+	if _, err := b.SetHold(2, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := heldOf(b.BoardIndex(nil)); !slices.Equal(got, []bool{false, true}) {
+		t.Fatalf("held restore = %v (stale memo?)", got)
+	}
+	if got := heldOf(b.BoardIndex(touched)); !slices.Equal(got, []bool{false, true}) {
+		t.Fatalf("held touched = %v (stale memo?)", got)
+	}
+	if _, _, err := b.SetHolds([]int{2}, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := heldOf(b.BoardIndex(nil)); !slices.Equal(got, []bool{false, false}) {
+		t.Fatalf("released restore = %v", got)
+	}
+	if indexItemCost(IndexItem{ID: 1, Kind: "check", Title: "One", Held: true}) <= indexItemCost(IndexItem{ID: 1, Kind: "check", Title: "One"}) {
+		t.Fatal("held item costs no budget")
+	}
+}

@@ -10,7 +10,7 @@ import (
 // BoardIndex is a detached, metadata-only projection of one board: topics
 // by canonical key and label, current state, the latest version of each
 // panel (ID + cached name), and open items (ID + class + title). It carries
-// no panel or entry bodies.
+// no panel or entry bodies. Open items on user hold carry Held.
 type BoardIndex struct {
 	Topics        []IndexTopic
 	OmittedTopics int
@@ -35,6 +35,7 @@ type IndexItem struct {
 	ID    int
 	Kind  string
 	Title string
+	Held  bool
 }
 
 const (
@@ -55,7 +56,11 @@ func indexTopicCost(t IndexTopic) int {
 func indexPanelCost(p IndexPanel) int { return len(p.ID) + len(p.Title) + 2 }
 
 func indexItemCost(i IndexItem) int {
-	return len(strconv.Itoa(i.ID)) + len(i.Kind) + len(i.Title) + 3
+	n := len(strconv.Itoa(i.ID)) + len(i.Kind) + len(i.Title) + 3
+	if i.Held {
+		n += len("held") + 1
+	}
+	return n
 }
 
 // BoardIndex returns the best boardIndexTopicLimit topics: touched topics
@@ -87,6 +92,12 @@ func (b *BoardDB) BoardIndex(touched map[string]bool) BoardIndex {
 		b.display = b.buildBoardDisplayLocked()
 	}
 	display := b.display
+	if display.indexHoldRev != b.holdRev {
+		// Hold writes leave the display cache in place; drop memos built
+		// under an older held set.
+		display.indexBase, display.indexTouchedKey, display.indexTouched = nil, nil, nil
+		display.indexHoldRev = b.holdRev
+	}
 
 	// Canonicalize touched keys (a label resolves to its stem) once; the
 	// caller's map is never retained.
@@ -258,10 +269,12 @@ func (b *BoardDB) buildBoardIndexLocked(touchedSet map[string]bool) BoardIndex {
 	for _, cand := range kept {
 		selected[cand.key] = true
 	}
+	held := b.heldIDsLocked()
 	openItems := make(map[string][]IndexItem, len(kept))
 	for _, item := range state.Items {
 		if item.Status == StatusOpen && selected[item.Topic] {
-			openItems[item.Topic] = append(openItems[item.Topic], IndexItem{ID: item.ID, Kind: item.Class, Title: item.Title})
+			_, isHeld := slices.BinarySearch(held, item.ID)
+			openItems[item.Topic] = append(openItems[item.Topic], IndexItem{ID: item.ID, Kind: item.Class, Title: item.Title, Held: isHeld})
 		}
 	}
 
