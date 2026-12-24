@@ -96,8 +96,7 @@
 .ec-search-remote:has(input:checked){background:color-mix(in srgb,var(--wb-primary) 14%,var(--wb-card));color:var(--wb-fg)}
 .ec-search-scope{background:transparent;padding:0 2px;font-weight:600}
 .ec-search-count{margin-inline-start:auto;font-variant-numeric:tabular-nums}
-.ec-search-count.busy::before{content:'';display:inline-block;width:6px;height:6px;margin-inline-end:6px;border-radius:50%;background:var(--wb-primary);vertical-align:1px;animation:ec-search-busy 1s ease-in-out infinite alternate}
-@keyframes ec-search-busy{to{opacity:.25}}
+.ec-search-count.busy::before{content:'';display:inline-block;width:6px;height:6px;margin-inline-end:6px;border-radius:50%;background:var(--wb-primary);vertical-align:1px}
 .ec-search>.ec-error:not(:empty){max-height:96px;padding:8px 12px;overflow:auto;border-radius:8px;background:color-mix(in srgb,var(--wb-fail) 10%,var(--wb-card));color:var(--wb-fg);font-size:12px;overflow-wrap:anywhere}
 .ec-search>.ec-scroll{display:flex;flex-direction:column;flex:1 1 auto;gap:6px;overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin}
 .ec-search>.ec-scroll[aria-busy=true]{opacity:.55}
@@ -117,7 +116,6 @@
 .ec-hit-snippet{display:-webkit-box;overflow:hidden;color:var(--wb-muted-fg);font-size:12px;line-height:1.5;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .ec-hit-gap{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:pre}
 .ec-search-hit mark{border-radius:3px;background:color-mix(in srgb,var(--wb-primary) 26%,transparent);color:var(--wb-fg)}
-@media(prefers-reduced-motion:reduce){.ec-search-count.busy::before{animation:none}}
 @media(prefers-reduced-motion:reduce){.ec-drawer .tk-dr-clip{transition:none!important}}
 
 .ec-button.danger{position:relative;isolation:isolate;overflow:hidden;color:var(--wb-fail)}
