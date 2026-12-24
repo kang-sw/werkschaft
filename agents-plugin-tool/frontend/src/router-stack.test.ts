@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-import { mount, validSnapshot, type HandoffRef } from "./router-stack.ts";
+import { mount, validSnapshot, type FrameHost, type HandoffRef } from "./router-stack.ts";
 
 class FakeClassList {
   private readonly set = new Set<string>();
@@ -159,7 +159,7 @@ type WarnRecord = {
   options?: { onClick?: () => void; actions?: Array<{ label: string; run(): void }> };
 };
 
-function setupRouterHarness(fetchImpl: (url: string, init?: RequestInit) => Promise<Response>) {
+function setupRouterHarness(fetchImpl: (url: string, init?: RequestInit) => Promise<Response>, frames?: FrameHost) {
   const prev = {
     window: globalThis.window,
     document: globalThis.document,
@@ -270,6 +270,7 @@ function setupRouterHarness(fetchImpl: (url: string, init?: RequestInit) => Prom
     warn: (message, options) => { warns.push({ message, options }); },
     openSettings: href => { openedSettings.push(href); },
     prefill: text => { prefills.push(text); return prefillOk; },
+    frames,
   };
   const ctl = mount(bridge);
   assert.ok(ctl, "mount should succeed with required DOM elements");
@@ -298,6 +299,7 @@ function setupRouterHarness(fetchImpl: (url: string, init?: RequestInit) => Prom
     bridge,
     prefills,
     setPrefillOk: (ok: boolean) => { prefillOk = ok; },
+    emitDoc: (type: string) => { for (const fn of [...(docListeners.get(type) ?? [])]) fn({ type }); },
     flush,
     cleanup,
   };
@@ -705,6 +707,101 @@ test("router-stack baselines silently on mount, generation change, and same-gen 
     h.scroll.dispatch("click", { target: handoffBtn });
     assert.equal(h.warns.length, 7);
     assert.equal(h.warns[6]!.message, "js.router.draft");
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("router-stack mounts rich answer frames once per settled render and releases them on collapse, change, eviction, generation and dispose", async () => {
+  const mounted: FakeElement[] = [];
+  const released: FakeElement[] = [];
+  const frames: FrameHost = {
+    mount: scope => { mounted.push(scope as unknown as FakeElement); },
+    release: scope => { released.push(scope as unknown as FakeElement); },
+  };
+  let next: unknown = { generation: "g1", revision: 0, cards: [] };
+  const h = setupRouterHarness(async () => Response.json(next), frames);
+  const publish = async (snap: unknown, rev: string) => { next = snap; h.ctl.wake(rev); await h.flush(); };
+  const answer = 'Opening prose <ws:view key="k"><v:tabs state="tab"></v:tabs></ws:view>   closing prose';
+  const html1 = '<p>Opening prose</p><div class="doc-frame" data-srcdoc="one"></div>';
+  const html2 = '<p>Opening prose</p><div class="doc-frame" data-srcdoc="two"></div>';
+  const rich = (html: string, extra: Record<string, unknown> = {}) => card("r1", "done", { answer, answer_html: html, ...extra });
+  const cardNode = (id: string) => h.scroll.children.find(n => n.dataset.id === id);
+  const answerNode = (id: string) => cardNode(id)?.querySelector(".ecard-answer") ?? null;
+  const act = (id: string, name: string) => cardNode(id)!.querySelectorAll("button").find(b => b.dataset.act === name)!;
+  try {
+    await publish({ generation: "g1", revision: 1, cards: [card("r1", "running")] }, "rev-1");
+    assert.equal(mounted.length, 0, "a running card has no frames");
+    await publish({ generation: "g1", revision: 2, cards: [rich(html1)] }, "rev-2");
+    const first = answerNode("r1")!;
+    assert.ok(first.classList.contains("is-rich") || first.className.includes("is-rich"));
+    assert.equal((first as unknown as { innerHTML: string }).innerHTML, html1);
+    assert.deepEqual(mounted, [first], "settle mounts the answer scope once");
+    const gistNode = cardNode("r1")!.querySelector(".ecard-gist")!;
+    assert.equal(gistNode.textContent, "Opening prose closing prose", "view DSL never reaches the summary");
+
+    // Same render on later revisions and stream reconnects: no remount, no rebuild.
+    await publish({ generation: "g1", revision: 3, cards: [rich(html1, { citations: [] })] }, "rev-3");
+    h.ctl.reconnect();
+    h.ctl.wake("rev-3");
+    await h.flush();
+    assert.equal(answerNode("r1"), first, "an unchanged render keeps its body");
+    assert.equal(mounted.length, 1);
+    assert.equal(released.length, 0);
+
+    // Handoff text is the localized prose gist, without view DSL.
+    const refs: HandoffRef[] = [];
+    h.bridge.handoff = ref => { refs.push(ref); return true; };
+    h.scroll.dispatch("click", { target: act("r1", "handoff") });
+    assert.equal(refs.length, 1);
+    assert.equal(refs[0]!.id, "r1");
+    assert.doesNotMatch(refs[0]!.gist, /ws:view|v:tabs|@lead/);
+    assert.match(refs[0]!.gist, /Opening prose closing prose/);
+
+    // Collapse releases; expanding again mounts a fresh scope.
+    h.scroll.dispatch("click", { target: act("r1", "toggle") });
+    assert.deepEqual(released, [first], "collapse releases the mounted scope");
+    assert.equal(answerNode("r1"), null);
+    h.scroll.dispatch("click", { target: act("r1", "toggle") });
+    const second = answerNode("r1")!;
+    assert.notEqual(second, first);
+    assert.deepEqual(mounted, [first, second]);
+
+    // A changed render releases the old scope before refilling.
+    await publish({ generation: "g1", revision: 4, cards: [rich(html2)] }, "rev-4");
+    const third = answerNode("r1")!;
+    assert.equal((third as unknown as { innerHTML: string }).innerHTML, html2);
+    assert.deepEqual(released, [first, second]);
+    assert.deepEqual(mounted, [first, second, third]);
+
+    // A newer card collapses r1 (release); re-expanding then dismissing evicts it (release).
+    await publish({ generation: "g1", revision: 5, cards: [rich(html2), card("p2", "done", { answer: "plain" })] }, "rev-5");
+    assert.deepEqual(released, [first, second, third]);
+    assert.equal(mounted.length, 3, "a card without answer_html mounts nothing");
+    assert.equal(answerNode("p2")!.textContent, "plain");
+    h.scroll.dispatch("click", { target: act("r1", "toggle") });
+    const fourth = answerNode("r1")!;
+    await publish({ generation: "g1", revision: 6, cards: [rich(html2, { dismissed: true }), card("p2", "done", { answer: "plain" })] }, "rev-6");
+    assert.deepEqual(released, [first, second, third, fourth], "eviction releases the expanded scope");
+
+    // Hide/show rehydrates expanded scopes through the idempotent host mount.
+    await publish({ generation: "g1", revision: 7, cards: [card("r3", "done", { answer, answer_html: html1 })] }, "rev-7");
+    const fifth = answerNode("r3")!;
+    assert.equal(mounted.at(-1), fifth);
+    const count = mounted.length;
+    h.emitDoc("visibilitychange");
+    assert.equal(mounted.length, count + 1);
+    assert.equal(mounted.at(-1), fifth, "resume re-offers only the live expanded scope");
+
+    // A generation change clears every row through the same release path dispose uses.
+    await publish({ generation: "g2", revision: 1, cards: [card("g2r", "done", { answer, answer_html: html1 })] }, "rev-g2");
+    assert.ok(released.includes(fifth), "generation change releases mounted scopes");
+    const sixth = answerNode("g2r")!;
+    assert.equal(mounted.at(-1), sixth);
+    const before = released.length;
+    h.ctl.dispose();
+    assert.equal(released.length, before + 1);
+    assert.equal(released.at(-1), sixth, "dispose releases mounted scopes");
   } finally {
     h.cleanup();
   }

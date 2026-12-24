@@ -1002,14 +1002,14 @@ async function diagnosticsBrowser(browser) {
     await compactPage.close();
   }
 
-  // 2. Real browser file_send, direct_send, router_unavailable, and not_live skips.
+  // 2. Attachments now reach the pre-router; direct_send, router_unavailable and not_live still skip.
   const df = await openFixture(browser);
   try {
     const { frame } = df;
     await setPreRouterEnabled(frame, true);
     await frame.evaluate(() => { window.routerFixture.receipt = { id: '20261217T000000.000000201Z-00000201' }; });
 
-    // Binary file attachment outbox send -> file_send, header omitted.
+    // Binary file attachment outbox send -> routed with the header (sent).
     await frame.locator('#cfile').setInputFiles({
       name: 'sample.bin',
       mimeType: 'application/octet-stream',
@@ -1022,7 +1022,7 @@ async function diagnosticsBrowser(browser) {
     await editor(frame).press('Control+Enter');
     await frame.waitForFunction(() => window.routerFixture.sends.length === 1);
     const fileSend = (await df.sends())[0];
-    assert.equal(fileSend.header, null);
+    assert.equal(fileSend.header, '1');
     assert.ok(Array.isArray(fileSend.body.files) && fileSend.body.files.length === 1, JSON.stringify(fileSend.body));
 
     // Direct command send via user-command agent request -> direct_send, header omitted.
@@ -1048,13 +1048,13 @@ async function diagnosticsBrowser(browser) {
     assert.equal((await df.sends())[3].header, null);
 
     assert.deepEqual(await frame.evaluate(() => window.WsRouterDiagnostics.snapshot()), {
-      sent: 0,
+      sent: 1,
       skips: {
         compact_no_dock: 0,
         assets_skewed: 0,
         not_live: 1,
         router_unavailable: 1,
-        file_send: 1,
+        file_send: 0,
         direct_send: 1,
       },
     });
@@ -1080,6 +1080,7 @@ async function diagnosticsBrowser(browser) {
     await f.page.close();
     await shellNavigationAndReload(browser);
     await diagnosticsBrowser(browser);
+    await require('./router-card-view.browser.cjs')(browser, { openFixture, editor, cardSelector });
     console.log('Router stack passed on the bundled dashboard at desktop and mobile widths');
   } finally {
     await browser.close();

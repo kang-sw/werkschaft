@@ -63,6 +63,8 @@
 .ecard.is-collapsed .ecard-body { display: none; }
 
 .ecard-answer { font-size: 12.5px; line-height: 1.58; color: color-mix(in srgb, var(--wb-fg) 92%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ecard-answer.is-rich { white-space: normal; min-width: 0; }
+.ecard-answer .doc-frame { display: block; width: 100%; max-width: 100%; min-width: 0; border: 0; }
 .ecard-loading-box { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--router-well); color: var(--wb-muted-fg); font-size: 12px; }
 
 .ecard-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }

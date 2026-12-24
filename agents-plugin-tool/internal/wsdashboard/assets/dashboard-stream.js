@@ -450,7 +450,8 @@
         openSettings: routerOpenSettings,
         pin: ConvoScroll.queuePin,
         prefill: prefillPrompt,
-        handoff: handoffPrompt
+        handoff: handoffPrompt,
+        frames: routerFrames
       });
     };
     onSessionReset(function () { routerStack?.dispose(); routerStack = null; });
