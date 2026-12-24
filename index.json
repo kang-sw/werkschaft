@@ -527,7 +527,14 @@
       "registered_at": "2026-12-24T01:45:13Z"
     },
     "261224-refactor-split-dashboard-settings-panels": {
-      "registered_at": "2026-12-24T01:02:45Z"
+      "registered_at": "2026-12-24T01:02:45Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T02:01:23Z"
+      }
     },
     "261224-refactor-split-dashboard-settings-tiers-and-css": {
       "registered_at": "2026-12-24T01:02:52Z"
