@@ -196,6 +196,8 @@ var harnessNameAllowlist = func() []nameSite {
 			"stored peer-lead mail text written by earlier versions, which labeled only claude, codex, and pi", "TestConversationPresentationPeerNoteIsDisplayOnly"),
 		site("internal/wsdashboard/pageview.go", "AgentKindPi", 2, classPersisted, "a finished Pi child row is told apart by its persisted agent kind", "TestRetiredPiRowOpensAsEndedHistory"),
 		site("internal/wsdashboard/pages.go", "usage-werk.js", 1, classDeclarative, "embedded frontend asset filename in the usage.js bundle manifest", "TestAssembleDashboardScriptsUTF16SourceMap"),
+			site("internal/wsdashboard/pages.go", "usage-werk-details.js", 1, classDeclarative, "embedded frontend asset filename in the usage.js bundle manifest", "TestAssembleDashboardScriptsUTF16SourceMap"),
+			site("internal/wsdashboard/pages.go", "usage-werk-table.js", 1, classDeclarative, "embedded frontend asset filename in the usage.js bundle manifest", "TestAssembleDashboardScriptsUTF16SourceMap"),
 		site("internal/wsdashboard/pages.go", "usage-werk.css", 1, classDeclarative, "embedded frontend stylesheet in the usage.css bundle manifest", "TestDashboardAssetSourceAssembly"),
 		site("internal/wsdashboard/registry.go", "pi", 1, classPersisted, "the Pi record backend and session file location protected from retirement deletion", "TestPruneRegistrationsAgesRetiredLeadsByTheirRow"),
 		site("internal/wsdashboard/overview_agents_route.go", "pi:", 4, classPersisted, "retained live-row ID and parent-ID prefix written by earlier daemons", "TestOverviewAgentsLifecycleChildrenAndStableTelemetry"),
