@@ -6,6 +6,7 @@ export interface Harness {
   whiteboard_sidecar?: boolean;
   user_message_pre_router?: boolean;
   workflow_mode?: boolean;
+  workflow_prefer_subagent?: boolean;
   computer_use_access?: boolean;
   curl_access?: boolean;
   dashboard_control?: boolean;
@@ -18,6 +19,32 @@ interface Tier {
   tier_bundle_tier?: string;
 }
 
+export type PreferSubagent = "on" | "off";
+
+// Client-only ws.dashboard.newSession fields the draft reads. A saved false
+// is an explicit uncheck only together with whiteboardSidecarExplicit.
+export interface SavedDraft {
+  whiteboardOnly?: boolean;
+  whiteboardSidecar?: boolean;
+  whiteboardSidecarExplicit?: boolean;
+  userMessagePreRouter?: boolean;
+}
+
+export interface DraftState extends PanelState {
+  workflowPreferSubagentSupported: boolean;
+  // Displayed delegation posture: the workspace default until touched.
+  workflowPreferSubagent: PreferSubagent;
+}
+
+// Launch metadata beyond the shared panel selections. A missing
+// whiteboardSidecarExplicit is treated as explicit so that hand-built
+// selections can never bypass a capability refusal.
+export interface DraftSelections extends Selections {
+  whiteboardSidecarExplicit?: boolean;
+  sidecarSupported?: boolean;
+  workflowPreferSubagent?: PreferSubagent;
+}
+
 export function support(h?: Harness | null) {
   const lead = h?.lead === true && h.available === true;
   return {
@@ -27,19 +54,70 @@ export function support(h?: Harness | null) {
     sidecarSupported: lead && h.whiteboard_sidecar === true,
     preRouterSupported: lead && h.user_message_pre_router === true,
     workflowModeSupported: lead && h.workflow_mode === true,
+    workflowPreferSubagentSupported: lead && h.workflow_prefer_subagent === true,
   };
 }
 
+function frozenSnapshot(s: DraftSelections & { needsCheck: boolean }) {
+  return Object.freeze({ ...s, extChat: Object.freeze([...s.extChat]) });
+}
+
+export type DraftSnapshot = ReturnType<typeof frozenSnapshot>;
+
+// Rebinds a launch snapshot to the harness answer of its preflight. A
+// default-derived sidecar check the harness no longer supports is dropped
+// (never a loss); sidecarSupported follows the answer so the saved choice is
+// carried forward instead of overwritten.
+export function settle(s: DraftSnapshot, h: Harness | null | undefined): DraftSnapshot {
+  const sidecarSupported = support(h).sidecarSupported;
+  const explicit = s.whiteboardSidecarExplicit !== false;
+  return frozenSnapshot({
+    ...s, sidecarSupported,
+    whiteboardSidecar: s.whiteboardSidecar && s.whiteboardOnly && (explicit || sidecarSupported),
+  });
+}
+
+// The ws.dashboard.newSession sidecar fields after a launch ((7515), (7519)).
+// Only a launch with Whiteboard ON and a supported sidecar writes its value;
+// a forced-off launch carries the stored value and marker forward unchanged,
+// and an explicit stored choice is never replaced by a default-derived one.
+export function sidecarSettings(stored: SavedDraft | null | undefined, s: DraftSelections) {
+  const prior: SavedDraft = stored && typeof stored === "object" ? stored : {};
+  const out: { whiteboardSidecar?: boolean; whiteboardSidecarExplicit?: true } = {};
+  const explicit = s.whiteboardSidecarExplicit === true;
+  if (s.whiteboardOnly && s.sidecarSupported === true && (explicit || prior.whiteboardSidecarExplicit !== true)) {
+    out.whiteboardSidecar = s.whiteboardSidecar === true;
+    if (explicit) out.whiteboardSidecarExplicit = true;
+    return out;
+  }
+  if (typeof prior.whiteboardSidecar === "boolean") out.whiteboardSidecar = prior.whiteboardSidecar;
+  if (prior.whiteboardSidecarExplicit === true) out.whiteboardSidecarExplicit = true;
+  return out;
+}
+
 // Never reuse a live owner. Only mode preferences can seed a new draft.
-export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar?: boolean; userMessagePreRouter?: boolean }) {
+export function createDraft(saved: SavedDraft) {
   const whiteboardOnly = saved.whiteboardOnly !== false;
-  const state: PanelState = {
-    whiteboardOnly, whiteboardSidecar: whiteboardOnly && saved.whiteboardSidecar === true,
+  // Explicit sidecar choice: undefined means the default applies.
+  let sidecarChoice = saved.whiteboardSidecarExplicit === true ? saved.whiteboardSidecar === true : undefined;
+  let preferDefault: PreferSubagent = "on";
+  let preferTouched = false;
+  // The sidecar default is applied only once capability is known, never here.
+  const state: DraftState = {
+    whiteboardOnly, whiteboardSidecar: false,
     userMessagePreRouter: saved.userMessagePreRouter === true,
     dashboardControl: false, convHistory: false, computerUse: false, curlAccess: false, extChat: [], hiring: false,
     capable: true, sidecarBusy: false, hiringDisabled: true, busy: true, plugins: [], ...support(),
+    workflowPreferSubagent: preferDefault,
   };
   let discovery: AbortController | undefined;
+
+  function sidecarEligible() {
+    return state.whiteboardOnly && state.sidecarSupported;
+  }
+  function sidecarExplicit() {
+    return sidecarChoice !== undefined;
+  }
 
   function change(key: ControlKey, value: boolean | readonly string[]) {
     if (state.busy || key === "hiring") return;
@@ -48,13 +126,30 @@ export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar
       return;
     }
     if (typeof value !== "boolean") return;
-    if (value && ((key === "whiteboardSidecar" && (!state.whiteboardOnly || !state.sidecarSupported))
-        || (key === "userMessagePreRouter" && !state.preRouterSupported)
+    // A sidecar toggle counts as explicit only while the switch is actionable.
+    if (key === "whiteboardSidecar" && !sidecarEligible()) return;
+    if (value && ((key === "userMessagePreRouter" && !state.preRouterSupported)
         || (key === "dashboardControl" && !state.dashboardSupported)
         || (key === "computerUse" && !state.computerSupported)
         || (key === "curlAccess" && !state.curlSupported))) return;
+    if (key === "whiteboardSidecar") sidecarChoice = value;
+    const wasWhiteboard = state.whiteboardOnly;
     state[key] = value;
     if (!state.whiteboardOnly) state.whiteboardSidecar = false;
+    else if (key === "whiteboardOnly" && !wasWhiteboard && state.sidecarSupported) state.whiteboardSidecar = sidecarChoice ?? true;
+  }
+
+  function toggleWorkflowPreferSubagent() {
+    if (state.busy || !state.workflowPreferSubagentSupported) return;
+    preferTouched = true;
+    state.workflowPreferSubagent = state.workflowPreferSubagent === "on" ? "off" : "on";
+  }
+
+  // The workspace-effective non-session value; absent means builtin on. A
+  // touched toggle keeps its explicit value.
+  function setWorkflowPreferSubagentDefault(value?: unknown) {
+    preferDefault = value === "off" ? "off" : "on";
+    if (!preferTouched) state.workflowPreferSubagent = preferDefault;
   }
 
   // Unknown support during a reconnect disables the switches without losing
@@ -62,30 +157,41 @@ export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar
   function update(h: Harness | null | undefined, busy: boolean, readOnly: boolean) {
     Object.assign(state, support(h), { busy, readOnly });
     if (busy || h === undefined) return false;
-    const removed = (state.whiteboardSidecar && !state.sidecarSupported)
+    // A default-derived sidecar check is cleared silently, never a loss.
+    const removed = (state.whiteboardSidecar && sidecarExplicit() && !state.sidecarSupported)
       || (state.userMessagePreRouter && !state.preRouterSupported)
       || (state.dashboardControl && !state.dashboardSupported)
       || (state.computerUse && !state.computerSupported)
-      || (state.curlAccess && !state.curlSupported);
-    state.whiteboardSidecar &&= state.sidecarSupported;
+      || (state.curlAccess && !state.curlSupported)
+      || (preferTouched && !state.workflowPreferSubagentSupported);
+    if (!sidecarEligible()) state.whiteboardSidecar = false;
+    else if (!state.whiteboardSidecar && sidecarChoice !== false) state.whiteboardSidecar = true;
     state.userMessagePreRouter &&= state.preRouterSupported;
     state.dashboardControl &&= state.dashboardSupported;
     state.computerUse &&= state.computerSupported;
     state.curlAccess &&= state.curlSupported;
+    if (!state.workflowPreferSubagentSupported) {
+      preferTouched = false;
+      state.workflowPreferSubagent = preferDefault;
+    }
     return removed;
   }
 
+  // A default-derived sidecar check never blocks Claude Import ((7521)).
   function importBlocked() {
-    return state.whiteboardSidecar || state.userMessagePreRouter || state.computerUse || state.curlAccess || state.extChat.length > 0;
+    return (state.whiteboardSidecar && sidecarExplicit()) || preferTouched
+      || state.userMessagePreRouter || state.computerUse || state.curlAccess || state.extChat.length > 0;
   }
 
-  function snapshot() {
-    return Object.freeze({
-      needsCheck: importBlocked() || state.dashboardControl || state.convHistory,
+  function snapshot(): DraftSnapshot {
+    return frozenSnapshot({
+      needsCheck: importBlocked() || state.whiteboardSidecar || state.dashboardControl || state.convHistory,
       whiteboardOnly: state.whiteboardOnly, whiteboardSidecar: state.whiteboardSidecar,
+      whiteboardSidecarExplicit: sidecarExplicit(), sidecarSupported: state.sidecarSupported,
       userMessagePreRouter: state.userMessagePreRouter,
       dashboardControl: state.dashboardControl, convHistory: state.convHistory,
-      computerUse: state.computerUse, curlAccess: state.curlAccess, extChat: Object.freeze([...state.extChat]), hiring: false,
+      computerUse: state.computerUse, curlAccess: state.curlAccess, extChat: state.extChat, hiring: false,
+      workflowPreferSubagent: preferTouched ? state.workflowPreferSubagent : undefined,
     });
   }
 
@@ -106,21 +212,29 @@ export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar
     return true;
   }
 
-  function validate(s: Selections, h: Harness, tiers: Tier[] | undefined, label: string, tier?: Tier, workflowMode?: string) {
+  // A default-derived sidecar the answer no longer supports is not a refusal;
+  // settle() drops it before the launch is posted.
+  function validate(s: DraftSelections, h: Harness, tiers: Tier[] | undefined, label: string, tier?: Tier, workflowMode?: string) {
     const caps = support(h);
-    if ((s.whiteboardSidecar && (!s.whiteboardOnly || !caps.sidecarSupported))
+    const prefer = s.workflowPreferSubagent;
+    if ((s.whiteboardSidecar && (!s.whiteboardOnly || (!caps.sidecarSupported && s.whiteboardSidecarExplicit !== false)))
         || (s.userMessagePreRouter && !caps.preRouterSupported)
         || (s.computerUse && !caps.computerSupported)
         || (s.curlAccess && !caps.curlSupported)
         || (s.dashboardControl && !caps.dashboardSupported)
         || (!!workflowMode && !caps.workflowModeSupported)
+        || (prefer !== undefined && ((prefer !== "on" && prefer !== "off") || !caps.workflowPreferSubagentSupported))
         || s.extChat.some(id => !state.plugins.some(p => p.plugin_id.trim() === id))) {
       return "js.controls.changed";
     }
     return metadataError(h, tiers, label, tier);
   }
 
-  return { state, change, update, snapshot, discover, importBlocked, validate, destroy: () => discovery?.abort() };
+  return {
+    state, change, update, snapshot, discover, importBlocked, validate,
+    toggleWorkflowPreferSubagent, setWorkflowPreferSubagentDefault, settle, sidecarSettings,
+    destroy: () => discovery?.abort(),
+  };
 }
 
 // The strict decoder gained labels and bundle provenance with the catalog's
