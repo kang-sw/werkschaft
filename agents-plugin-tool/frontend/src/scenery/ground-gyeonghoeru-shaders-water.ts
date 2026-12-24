@@ -69,8 +69,9 @@ void main(){
   float hgt = texture(uRefl, c0).a * 40.0;
   float L2 = hgt / max(-V.y, 0.02), spread = L2 / (dist + L2);
   float wind = length(uWind), stir = 0.45 + 0.55 * ss(0.0, 8.0, wind);
-  float rv = tx.y * (0.8 + 1.5 * (1.0 - cosi)) + spread * 0.014 * stir + ice * 0.01;
-  float rh = tx.x * 1.0 + spread * 0.003 * stir;
+  // a reflection drawn without multisampling (uFrame.z = 1) gets a slightly wider kernel over its stair-stepped edges
+  float rv = tx.y * (0.8 + 0.4 * uFrame.z + 1.5 * (1.0 - cosi)) + spread * 0.014 * stir + ice * 0.01;
+  float rh = tx.x * (1.0 + 0.4 * uFrame.z) + spread * 0.003 * stir;
   vec3 refl = vec3(0.0); float wsum = 0.0;
   for (int k = -3; k <= 3; k++) {
     float fk = float(k), wk = exp(-fk * fk * 0.25);

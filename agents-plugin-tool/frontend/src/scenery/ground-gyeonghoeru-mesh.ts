@@ -37,6 +37,42 @@ export interface MeshData {
   triangles: number;
 }
 
+/** The index ranges of a mesh after culling. */
+export interface CulledIndices {
+  idx: Uint32Array;
+  solidCount: number;
+  leafCount: number;
+}
+
+/**
+ * Keeps the triangles that can reach a vertical wedge (apex in xz, heading in radians as in
+ * camera space: forward = [sin, 0, cos], half-angle in radians). A triangle is dropped only when
+ * all three corners lie outside the same side plane, so long cards crossing the view stay. The
+ * planes are vertical: a point and its water-mirrored image always agree, so the reflection pass
+ * shares the culled set.
+ */
+export function cullToWedge(mesh: MeshData, apex: V3, heading: number, half: number): CulledIndices {
+  if (half >= Math.PI / 2 - 1e-3) return { idx: mesh.idx, solidCount: mesh.solidCount, leafCount: mesh.leafCount };
+  // inward normals of the right and left planes, in xz
+  const rx = -Math.cos(heading + half), rz = Math.sin(heading + half);
+  const lx = Math.cos(heading - half), lz = -Math.sin(heading - half);
+  const v = mesh.verts, n = v.length / VERTEX_FLOATS, side = new Uint8Array(n);
+  for (let k = 0; k < n; k++) {
+    const x = v[k * VERTEX_FLOATS]! - apex[0], z = v[k * VERTEX_FLOATS + 2]! - apex[2];
+    side[k] = (x * rx + z * rz < 0 ? 1 : 0) | (x * lx + z * lz < 0 ? 2 : 0);
+  }
+  const src = mesh.idx, out = new Uint32Array(src.length);
+  let o = 0, solidCount = 0;
+  for (let t = 0; t < src.length; t += 3) {
+    if (t === mesh.solidCount) solidCount = o;
+    const a = src[t]!, b = src[t + 1]!, c = src[t + 2]!;
+    if (side[a]! & side[b]! & side[c]!) continue;
+    out[o++] = a; out[o++] = b; out[o++] = c;
+  }
+  if (mesh.solidCount >= src.length) solidCount = o;
+  return { idx: out.slice(0, o), solidCount, leafCount: o - solidCount };
+}
+
 export class MeshBuilder {
   v: number[] = [];
   i: number[] = [];

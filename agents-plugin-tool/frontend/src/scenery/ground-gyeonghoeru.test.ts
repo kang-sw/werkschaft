@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildGyeonghoeruMesh, createGyeonghoeruGround, gyeonghoeruCamera, stageToScene,
+  buildGyeonghoeruMesh, createGyeonghoeruGround, cullGyeonghoeruView, gyeonghoeruCamera, gyeonghoeruViewHalfAngle, stageToScene,
   GYEONGHOERU_GROUND_ID, GYEONGHOERU_PRECIP_COUNT, GYEONGHOERU_REFLECTION_SCALE, GYEONGHOERU_VIEWS, GYEONGHOERU_DEFAULT_VIEW,
 } from './ground-gyeonghoeru.ts';
 import { SITE } from './ground-gyeonghoeru-pavilion.ts';
@@ -122,6 +122,49 @@ test('tall panels keep most of the wide horizontal field', () => {
   assert.ok(tall.tanY > wide.tanY);
 });
 
+test('per-view culling keeps every triangle a panel can show, mirrored or not, at any pointer turn', () => {
+  const DEG = Math.PI / 180;
+  const full = buildGyeonghoeruMesh();
+  const tris = full.idx.length / 3;
+  for (const [id, view] of Object.entries(GYEONGHOERU_VIEWS)) {
+    const mesh = buildGyeonghoeruMesh(undefined, Object.values(GYEONGHOERU_VIEWS), [view]);
+    const v = mesh.verts, n = v.length / VERTEX_FLOATS;
+    for (const [w, h] of [[351, 558], [826, 480], [1600, 400]] as const) {
+      const c = cullGyeonghoeruView(mesh, view, gyeonghoeruViewHalfAngle(view, w, h));
+      assert.equal(c.solidCount + c.leafCount, c.idx.length);
+      // the culled list keeps source order, so a merge walk marks which source triangles survive
+      const kept = new Uint8Array(mesh.idx.length / 3);
+      for (let t = 0, o = 0; t < mesh.idx.length && o < c.idx.length; t += 3) {
+        if (c.idx[o] === mesh.idx[t] && c.idx[o + 1] === mesh.idx[t + 1] && c.idx[o + 2] === mesh.idx[t + 2]) { kept[t / 3] = 1; o += 3; }
+      }
+      const seen = new Uint8Array(n);
+      for (const [yaw, pitch] of [[0, 0], [-3, -1.8], [-3, 1.8], [3, -1.8], [3, 1.8]] as const) {
+        const cam = gyeonghoeruCamera(view, w, h, yaw * DEG, pitch * DEG);
+        const m = cam.viewProj;
+        const shift = [0, 1, 2].map(k => (cam.eye[k]! - view.pos[k]!) * 0.92);
+        for (let k = 0; k < n; k++) {
+          const o = k * VERTEX_FLOATS, ride = v[o + 13]! < -0.5;
+          const x = v[o]! + (ride ? shift[0]! : 0), y0 = v[o + 1]! + (ride ? shift[1]! : 0), z = v[o + 2]! + (ride ? shift[2]! : 0);
+          for (const y of [y0, -y0]) {
+            const cw = m[3]! * x + m[7]! * y + m[11]! * z + m[15]!;
+            const cx = m[0]! * x + m[4]! * y + m[8]! * z + m[12]!, cy = m[1]! * x + m[5]! * y + m[9]! * z + m[13]!;
+            if (cw > 0 && Math.abs(cx) <= cw && Math.abs(cy) <= cw) seen[k] = 1;
+          }
+        }
+      }
+      let lost = 0;
+      for (let t = 0; t < mesh.idx.length; t += 3) {
+        if (!kept[t / 3] && (seen[mesh.idx[t]!] || seen[mesh.idx[t + 1]!] || seen[mesh.idx[t + 2]!])) lost++;
+      }
+      assert.equal(lost, 0, `view ${id} at ${w}x${h} culled ${lost} visible triangles`);
+    }
+  }
+  // the corner view from the pond's south-east drops a large share of the scene
+  const corner = GYEONGHOERU_VIEWS['2']!;
+  const c2 = cullGyeonghoeruView(full, corner, gyeonghoeruViewHalfAngle(corner, 351, 558));
+  assert.ok(c2.idx.length / 3 < tris * 0.8, `view 2 kept ${c2.idx.length / 3} of ${tris}`);
+});
+
 test('stageToScene inverts the shader toWorld turn', () => {
   const d = [0.3, 0.5, -0.8];
   const s = stageToScene(d, 82);
@@ -130,7 +173,7 @@ test('stageToScene inverts the shader toWorld turn', () => {
   back.forEach((v, i) => assert.ok(Math.abs(v - d[i]!) < 1e-9));
 });
 
-test('renderFrame draws the mirrored reflection first, then the screen, each pass binding the baked sky', () => {
+test('renderFrame draws the mirrored reflection first, then the screen, each program binding the baked sky once', () => {
   const { gl, calls } = fakeGL();
   const sky = skyView();
   const ground = createGyeonghoeruGround(gl);
@@ -141,7 +184,9 @@ test('renderFrame draws the mirrored reflection first, then the screen, each pas
     assert.equal(draws.length, 7);
     assert.ok(draws.slice(0, 3).every(d => d.framebuffer !== null), 'reflection draws go to the offscreen target');
     assert.ok(draws.slice(3).every(d => d.framebuffer === null), 'screen draws go to the canvas');
-    assert.equal(sky.bound.length, 7, 'every pass samples the gallery sky');
+    // solid, leaf and far sky bind in the reflection and reuse it on screen; the water binds its own
+    assert.equal(sky.bound.length, 4, 'every program samples the gallery sky');
+    assert.equal(new Set(sky.bound).size, 4);
     const mirror = uniformValues(calls, 'uMirror');
     assert.deepEqual(mirror, [1, 1, 1, 0, 0, 0, 0]);
     const viewport = calls.filter(c => c.name === 'viewport').at(-1)!;

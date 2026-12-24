@@ -16,8 +16,8 @@
 // Worker-safe: no DOM, window or document access.
 import { precipitationActive, stageLighting, stageWeatherBinder } from '../companion-stage/sky-adapter.ts';
 import type { Frame } from '../companion-stage/renderer.ts';
-import { MeshBuilder, rng, VERTEX_FLOATS } from './ground-gyeonghoeru-mesh.ts';
-import type { MeshData, V3 } from './ground-gyeonghoeru-mesh.ts';
+import { cullToWedge, MeshBuilder, rng, VERTEX_FLOATS } from './ground-gyeonghoeru-mesh.ts';
+import type { CulledIndices, MeshData, V3 } from './ground-gyeonghoeru-mesh.ts';
 import { buildArchitecture, SITE } from './ground-gyeonghoeru-pavilion.ts';
 import { buildFlora, framingBranch } from './ground-gyeonghoeru-flora.ts';
 import * as S from './ground-gyeonghoeru-shaders.ts';
@@ -35,13 +35,18 @@ export const GYEONGHOERU_SCENE_YAW_DEG = 82;
 export const GYEONGHOERU_PRECIP_COUNT = 1600;
 /** Reflection texture scale per quality tier. */
 export const GYEONGHOERU_REFLECTION_SCALE: Readonly<Record<QualityId, number>> = { lite: 0.33, balanced: 0.6, high: 0.85 };
-/** Multisampling of the reflection target per quality tier, clamped to the context's MAX_SAMPLES. */
+/**
+ * Multisampling of the reflection's architecture per quality tier, clamped to the context's MAX_SAMPLES.
+ * Only the solid pass is multisampled: foliage and the far hills are soft-edged and draw after the resolve.
+ */
 export const GYEONGHOERU_REFLECTION_SAMPLES: Readonly<Record<QualityId, number>> = { lite: 0, balanced: 4, high: 4 };
 /** Every view is framed for this wide-panel aspect; taller panels keep most of its horizontal field. */
 const REF_ASPECT = 826 / 480;
 const TALL_KEEP = 0.68;
 const NEAR = 0.3, FAR = 5000;
 const DEG = Math.PI / 180;
+/** Pointer turn limits over the renderer's 3 / 1.8 deg, and the cull wedge's slack. */
+const TURN_YAW = 3.5 * DEG, TURN_PITCH = 2.2 * DEG, CULL_MARGIN = 3 * DEG, CULL_HEADROOM = 4 * DEG;
 
 export interface GyeonghoeruView {
   /** Eye in the scene frame: +x east, +z north, water at y = 0. */
@@ -128,6 +133,28 @@ export function gyeonghoeruCamera(view: GyeonghoeruView, width: number, height: 
   const cam = out ?? { eye, fwd, right, up, tanX, tanY, viewProj: m };
   cam.eye = eye; cam.fwd = fwd; cam.right = right; cam.up = up; cam.tanX = tanX; cam.tanY = tanY; cam.viewProj = m;
   return cam;
+}
+
+/** Widest horizontal angle (radians, from the view heading) a panel of this size can show at any pointer turn. */
+export function gyeonghoeruViewHalfAngle(view: GyeonghoeruView, width: number, height: number) {
+  let worst = 0;
+  for (const yaw of [-TURN_YAW, TURN_YAW]) for (const pitch of [-TURN_PITCH, TURN_PITCH]) {
+    const c = gyeonghoeruCamera(view, width, height, yaw, pitch);
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      const dx = c.fwd[0] + c.right[0] * sx * c.tanX + c.up[0] * sy * c.tanY;
+      const dz = c.fwd[2] + c.right[2] * sx * c.tanX + c.up[2] * sy * c.tanY;
+      const a = Math.atan2(dx, dz) - view.heading * DEG;
+      worst = Math.max(worst, Math.abs(Math.atan2(Math.sin(a), Math.cos(a))));
+    }
+  }
+  return worst + CULL_MARGIN;
+}
+
+/** Triangles a view can reach within a half-angle; the apex sits back to cover the eye orbit, sway and riding boughs. */
+export function cullGyeonghoeruView(mesh: MeshData, view: GyeonghoeruView, half: number): CulledIndices {
+  const h = view.heading * DEG, reach = (view.focus ?? 70) * Math.sin(TURN_YAW * 0.6) + 2;
+  const pull = reach / Math.max(Math.sin(half), 0.05);
+  return cullToWedge(mesh, [view.pos[0] - Math.sin(h) * pull, 0, view.pos[2] - Math.cos(h) * pull], h, half);
 }
 
 function resolveView(view: GyeonghoeruOptions['view']): GyeonghoeruView {
@@ -397,6 +424,22 @@ export function createGyeonghoeruGround(gl: WebGL2RenderingContext, options: Gye
   let width = 1, height = 1, elapsed = 0;
   const idle: GroundRenderStats = { drawCalls: 0, grassInstances: 0 };
   let cam: GyeonghoeruCamera | undefined;
+  // the scene index buffer holds only what the view can reach at the current panel shape
+  let cullHalf = Math.PI, cullKey = '';
+  function ensureCull(r: Resources, w: number, h: number) {
+    const key = w + 'x' + h;
+    if (key === cullKey) return;
+    cullKey = key;
+    const need = gyeonghoeruViewHalfAngle(view, w, h);
+    if (need <= cullHalf && need > cullHalf - 2 * CULL_HEADROOM) return;
+    cullHalf = need + CULL_HEADROOM;
+    const c = cullGyeonghoeruView(mesh, view, cullHalf);
+    context.bindVertexArray(r.sceneVao);
+    context.bufferData(context.ELEMENT_ARRAY_BUFFER, c.idx, context.STATIC_DRAW);
+    context.bindVertexArray(null);
+    r.solidCount = c.solidCount;
+    r.leafCount = c.leafCount;
+  }
   const rot = [Math.cos(GYEONGHOERU_SCENE_YAW_DEG * DEG), Math.sin(GYEONGHOERU_SCENE_YAW_DEG * DEG)] as const;
 
   function getCameraDefaults(): GroundCameraDefaults {
@@ -405,13 +448,18 @@ export function createGyeonghoeruGround(gl: WebGL2RenderingContext, options: Gye
   }
 
   function bindCommon(prog: Program, skyBase: SkyBaseGroundView, env: SkyEnvironmentFrame, tp: Frame['tp'],
-    c: GyeonghoeruCamera, mirror: boolean, w: number, h: number, time: number) {
+    c: GyeonghoeruCamera, mirror: boolean, w: number, h: number, time: number, again = false) {
     const g = context, u = prog.u;
+    if (again) {
+      // second pass of a program this frame: its uniforms and the sky's units still hold
+      g.useProgram(prog.p);
+      passUniforms(prog, c, mirror, w, h);
+      return;
+    }
     skyBase.bindSamplers(g, prog.p, 0);
     prog.weather(env);
     // uSunDir / uMoonDir stay in the baked-sky frame (set by bindSamplers); only the key light turns into the scene
     const key = stageToScene(tp.keyDir);
-    g.uniform2f(u('uRes'), w, h);
     g.uniform1f(u('uDpr'), 1);
     g.uniform1f(u('uTime'), time);
     g.uniform3f(u('uKeyDir'), key[0], key[1], key[2]);
@@ -424,19 +472,26 @@ export function createGyeonghoeruGround(gl: WebGL2RenderingContext, options: Gye
     g.uniform3f(u('uAmb'), tp.amb[0]!, tp.amb[1]!, tp.amb[2]!);
     g.uniform4f(u('uMisc'), tp.stars, tp.night, 12, tp.mist);
     g.uniformMatrix4fv(u('uViewProj'), false, c.viewProj);
+    passUniforms(prog, c, mirror, w, h);
     const e = c.eye;
-    g.uniform3f(u('uEye'), e[0], mirror ? -e[1] : e[1], e[2]);
-    g.uniform1f(u('uMirror'), mirror ? 1 : 0);
     g.uniform3f(u('uEyeShift'), (e[0] - view.pos[0]) * 0.92, (e[1] - view.pos[1]) * 0.92, (e[2] - view.pos[2]) * 0.92);
     g.uniform2f(u('uRot'), rot[0], rot[1]);
     const wind = stageToScene([env.windVec[0], 0, env.windVec[1]]);
     g.uniform2f(u('uWind'), wind[0], wind[2]);
     g.uniform1i(u('uRefl'), REFL_UNIT);
-    g.uniform4f(u('uFrame'), 2 * c.tanY / h, 1 / GYEONGHOERU_REFLECTION_SCALE[quality], 0, 0);
     g.uniform3f(u('uCamF'), c.fwd[0], c.fwd[1], c.fwd[2]);
     g.uniform3f(u('uCamR'), c.right[0], c.right[1], c.right[2]);
     g.uniform3f(u('uCamU'), c.up[0], c.up[1], c.up[2]);
     g.uniform2f(u('uCamTan'), c.tanX, c.tanY);
+  }
+
+  /** The uniforms that differ between the reflection and the screen pass. */
+  function passUniforms(prog: Program, c: GyeonghoeruCamera, mirror: boolean, w: number, h: number) {
+    const g = context, u = prog.u, e = c.eye;
+    g.uniform2f(u('uRes'), w, h);
+    g.uniform3f(u('uEye'), e[0], mirror ? -e[1] : e[1], e[2]);
+    g.uniform1f(u('uMirror'), mirror ? 1 : 0);
+    g.uniform4f(u('uFrame'), 2 * c.tanY / h, 1 / GYEONGHOERU_REFLECTION_SCALE[quality], res && res.refl.samples > 0 ? 0 : 1, 0);
   }
 
   function renderFrame(camera: SkyCameraState, skyBase: SkyBaseGroundView, input?: GroundFrameInput): GroundRenderStats {
@@ -451,6 +506,7 @@ export function createGyeonghoeruGround(gl: WebGL2RenderingContext, options: Gye
     const scale = GYEONGHOERU_REFLECTION_SCALE[quality];
     const rw = Math.max(1, Math.round(w * scale)), rh = Math.max(1, Math.round(h * scale));
     ensureReflection(g, r.refl, rw, rh, GYEONGHOERU_REFLECTION_SAMPLES[quality]);
+    ensureCull(r, w, h);
 
     g.disable(g.BLEND);
     g.disable(g.CULL_FACE);
@@ -465,35 +521,43 @@ export function createGyeonghoeruGround(gl: WebGL2RenderingContext, options: Gye
     g.clearColor(0, 0, 0, 1);
     g.clearDepth(1);
     g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
-    const scene = (mirror: boolean, vw: number, vh: number) => {
+    // the reflection binds each program in full; the screen pass reuses those bindings
+    const solids = (mirror: boolean, vw: number, vh: number) => {
       g.bindVertexArray(r.sceneVao);
-      bindCommon(r.solid, skyBase, env, tp, cam!, mirror, vw, vh, time);
+      bindCommon(r.solid, skyBase, env, tp, cam!, mirror, vw, vh, time, !mirror);
       g.drawElements(g.TRIANGLES, r.solidCount, g.UNSIGNED_INT, 0);
-      if (r.leafCount > 0) {
-        bindCommon(r.leaf, skyBase, env, tp, cam!, mirror, vw, vh, time);
-        g.drawElements(g.TRIANGLES, r.leafCount, g.UNSIGNED_INT, r.solidCount * 4);
-      }
+    };
+    const leaves = (mirror: boolean, vw: number, vh: number) => {
+      if (r.leafCount <= 0) return;
+      g.bindVertexArray(r.sceneVao);
+      bindCommon(r.leaf, skyBase, env, tp, cam!, mirror, vw, vh, time, !mirror);
+      g.drawElements(g.TRIANGLES, r.leafCount, g.UNSIGNED_INT, r.solidCount * 4);
     };
     const far = (mirror: boolean, vw: number, vh: number) => {
       g.depthMask(false);
       g.bindVertexArray(r.skyVao);
-      bindCommon(r.sky, skyBase, env, tp, cam!, mirror, vw, vh, time);
+      bindCommon(r.sky, skyBase, env, tp, cam!, mirror, vw, vh, time, !mirror);
       g.drawArrays(g.TRIANGLES, 0, 3);
       g.depthMask(true);
     };
-    scene(true, rw, rh);
+    // architecture and far hills multisample (smooth eaves on the sky); alpha-cut foliage gains nothing from it
+    solids(true, rw, rh);
     far(true, rw, rh);
     if (r.refl.samples > 0) {
       g.bindFramebuffer(g.READ_FRAMEBUFFER, r.refl.msFbo);
       g.bindFramebuffer(g.DRAW_FRAMEBUFFER, r.refl.fbo);
       g.blitFramebuffer(0, 0, rw, rh, 0, 0, rw, rh, g.COLOR_BUFFER_BIT, g.NEAREST);
+      g.blitFramebuffer(0, 0, rw, rh, 0, 0, rw, rh, g.DEPTH_BUFFER_BIT, g.NEAREST);
+      g.bindFramebuffer(g.FRAMEBUFFER, r.refl.fbo);
     }
+    leaves(true, rw, rh);
     let drawCalls = r.leafCount > 0 ? 3 : 2;
 
     // screen
     g.bindFramebuffer(g.FRAMEBUFFER, null);
     g.viewport(0, 0, w, h);
-    scene(false, w, h);
+    solids(false, w, h);
+    leaves(false, w, h);
     g.bindVertexArray(r.waterVao);
     bindCommon(r.water, skyBase, env, tp, cam, false, w, h, time);
     const active = g.getParameter(g.ACTIVE_TEXTURE) as number;
@@ -554,6 +618,8 @@ export function createGyeonghoeruGround(gl: WebGL2RenderingContext, options: Gye
       context = next;
       lost = false;
       res = buildResources(context, mesh);
+      cullHalf = Math.PI;
+      cullKey = '';
     },
     dispose,
   };
