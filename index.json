@@ -466,6 +466,9 @@
     "261224-feat-exec-locked-local-first-cpu-nudge-and-priority-guard": {
       "registered_at": "2026-12-24T04:49:22Z"
     },
+    "261224-feat-owner-approved-external-dir-write-grant": {
+      "registered_at": "2026-12-24T04:49:26Z"
+    },
     "261224-feat-per-session-workflow-mode-selector": {
       "registered_at": "2026-12-24T02:29:47Z",
       "lease": {
