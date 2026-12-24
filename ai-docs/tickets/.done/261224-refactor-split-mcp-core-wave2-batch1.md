@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: df729b7cc195d7e9
 sage-review-completeness-reviewed: df729b7cc195d7e9
+completed: 2026-12-24
 ---
 
 # Split Oversized `internal/mcp` Core Go Files (`session_state.go`, `server_fs.go`, `implement_resolver.go`) `<= 30 KiB`
@@ -91,3 +92,36 @@ Verification:
 2. `(cd agents-plugin-tool && go test -count=1 -run 'TestCommonCodeHasNoHarnessNameBranch' ./internal/wsagent)`
 3. `(cd agents-plugin-tool && go test -race -count=1 -timeout 40m ./internal/mcp)` (run via `ws/exec.locked`; per `gotcha.mcp-race-timeout-40m`, full `-race` takes ~20.5m and needs `-timeout 40m`; if full `-race` hits a pre-existing unrelated failure/timeout, run non-race full package plus targeted `-race` on `Session|Agenda|Todo|FS|Implement`)
 4. Confirm `gofmt -l` is clean and `wc -c <= 30,720` on all 9 files (`session_state.go`, `session_state_store.go`, `session_state_handlers.go`, `server_fs.go`, `server_fs_match.go`, `server_fs_walk.go`, `implement_resolver.go`, `implement_resolver_branch.go`, `implement_resolver_plan.go`).
+
+### Result (68a2e52446) - 2026-12-24
+
+- Split the 3 oversized `agents-plugin-tool/internal/mcp/` production files verbatim into 9 cohesive same-package Go files (all `<= 30,720 B`, LF-only `CR=0`, `gofmt -l` clean, zero `func init()` or relocated package-level `var`s, unused `io/fs` import trimmed from `server_fs.go`):
+  - `session_state.go`: `27,808 B` (`609 L`)
+  - `session_state_store.go`: `13,220 B` (`371 L`)
+  - `session_state_handlers.go`: `19,918 B` (`549 L`)
+  - `server_fs.go`: `18,456 B` (`557 L`)
+  - `server_fs_match.go`: `12,636 B` (`486 L`)
+  - `server_fs_walk.go`: `24,996 B` (`869 L`)
+  - `implement_resolver.go`: `19,081 B` (`477 L`)
+  - `implement_resolver_branch.go`: `10,714 B` (`236 L`)
+  - `implement_resolver_plan.go`: `20,533 B` (`464 L`)
+- Left `server_fs_test.go:518,531` synthetic `"server_fs.go"` literals, `.gitattributes`, `allowlist.tsv`, and `tools_generated.go` untouched.
+- Verification:
+  - `go vet ./internal/mcp` and `GOOS=windows go vet ./internal/mcp`: PASS
+  - `go test -count=1 -run 'TestCommonCodeHasNoHarnessNameBranch' ./internal/wsagent`: PASS (`2.936s`)
+  - `gofmt -l`, `CR=0`, `<= 30,720 B`, and verbatim body preservation vs `HEAD`: PASS
+  - `go test -race -count=1 -timeout 40m ./internal/mcp` (`exec_dicing-budget-average`): hit 40m timeout at `TestWhiteboardExecuteRecoveryClosure` under 8-lane Wave 2 load (0 `DATA RACE`, 0 failures before final 20s)
+  - `go test -race -count=1 -run 'Session|Agenda|Todo|FS|Implement' -timeout 15m ./internal/mcp` (`exec_triumph-scrabble-cadillac`): 0 `DATA RACE`, 1 transient `git hash-object: signal: segmentation fault` in `TestTrackerSessionCheckRunsAtLeadSessionStartWithKnobOff`; isolated `-race` re-run PASS (`12.913s`)
+  - `go test -count=1 -timeout 20m ./internal/mcp` (`exec_uneasily-justifier-hypnotist`): hit 20m timeout at `TestWorktreeAcquireFenceMatchesJobsThroughSymlinkAlias` under 8-lane load (0 failures before timeout)
+  - Isolated non-race cutoff tail tests (`TestWhiteboardExecuteRecovery{Quota,Transfer,PrunedKey,Closure}` and `TestWorktreeAcquireFenceMatchesJobsThroughSymlinkAlias`): PASS (`48.808s`)
+- Review (`full` 4-lens clamped to `:medium` matching worker tier, `d593496c5a299abf4e2ef8cb02ce155fc6025019..68a2e52446215114d1556adc5bb878742617efed`):
+  - `code-review-correctness:medium` (`d19fdc9c-01-findings.md`): clean, read-only receipt recorded
+  - `code-review-fit:medium` (`dfac1f80-01-findings.md`): clean, read-only receipt recorded
+  - `code-review-test:medium` (`027e4d5a-01-findings.md`): clean, read-only receipt recorded
+  - `code-review-performance:medium` (`4578e595-01-findings.md`): clean, read-only receipt recorded
+  - No `escalation:` emitted.
+
+
+## Resolution (2026-12-24)
+
+Split session_state.go, server_fs.go, and implement_resolver.go verbatim into 9 cohesive <= 30,720 B LF-only Go files (68a2e52446); 4-lens read-only review clean.
