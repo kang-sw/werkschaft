@@ -1010,7 +1010,8 @@ function retainedDraftFixture() {
     },
   });
   ctx.window = ctx;
-  const asset = (name: string) => readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-board" + name + ".js", import.meta.url), "utf8");
+  const { readAssetSource } = createRequire(import.meta.url)("../../../internal/wsdashboard/testdata/asset-source.cjs");
+  const asset = (name: string): string => readAssetSource("wsdashboard", "dashboard-board" + name + ".js");
   const board = asset("");
   vm.runInContext(board.slice(board.indexOf("  var boardSeen ="), board.indexOf("  // boardSeed takes")) +
     board.slice(board.indexOf("  function boardNodes(")) + asset("-staging") + asset("-json"), ctx);
@@ -1222,7 +1223,7 @@ function transitionFixture() {
     toolbar: () => null, docked: () => [], weave: (nodes: Node[]) => nodes,
     settle: (_board: Element, nodes: Node[]) => placements.push(nodes),
   });
-  vm.runInContext(readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-board-json.js", import.meta.url), "utf8"), ctx);
+  vm.runInContext(createRequire(import.meta.url)("../../../internal/wsdashboard/testdata/asset-source.cjs").readAssetSource("wsdashboard", "dashboard-board-json.js"), ctx);
   ctx.boardJsonModule = boardJson;
   ctx.boardJsonComposition = boardJson.createCompositionTracker();
   ctx.boardJsonCreate();

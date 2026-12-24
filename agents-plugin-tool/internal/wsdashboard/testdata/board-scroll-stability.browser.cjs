@@ -18,7 +18,7 @@ const WSD = path.join(__dirname, '../assets');
 const WSW = path.join(__dirname, '../../wswhiteboard/assets');
 const read = (dir, name) => (dir === WSW && (name === 'stream-navigation.js' || name === 'stream-view.js'))
   ? readAssetSource('wswhiteboard', name)
-  : (dir === WSD && name === 'cards-toolbar.js')
+  : (dir === WSD && (name === 'cards-toolbar.js' || name === 'dashboard-board-gesture.js'))
     ? readAssetSource('wsdashboard', name)
     : fs.readFileSync(path.join(dir, name), 'utf8');
 function shipped(dir, file, name) {

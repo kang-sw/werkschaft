@@ -235,7 +235,7 @@ function buildBootstrapScript(savedCards) {
     'dashboard-stream-input.js',
     'dashboard-board-stub.js',
     'dashboard-conv-closed.js',
-  ].map(f => readAsset(WSD, f)).join('');
+  ].map(f => readAssetSource('wsdashboard', f)).join('');
   const convoJs = readAsset(WSD, 'dashboard-conv-navigation.js');
   const trackerJs = readAsset(WSD, 'dashboard-tracker-palette.js');
   const composerStatusJs = readAsset(WSD, 'dashboard-composer-status.js');

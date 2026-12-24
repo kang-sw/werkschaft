@@ -13,7 +13,7 @@ const framesSrc = fs.readFileSync(path.join(__dirname, '../assets/dashboard-fram
 const boardSrc = [
   'dashboard-board.js',
   'dashboard-board-mount.js',
-].map(f => fs.readFileSync(path.join(__dirname, '../assets', f), 'utf8')).join('');
+].map(f => readAssetSource('wsdashboard', f)).join('');
 const boardCssSrc = readAssetSource('wsdashboard', 'dashboard-board.css');
 
 function makeClassList(el) {
