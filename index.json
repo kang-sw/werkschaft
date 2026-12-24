@@ -470,7 +470,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T05:16:21Z"
+        "touched_at": "2026-12-24T05:16:57Z",
+        "impl": {
+          "branch": "impl/develop/sappy-body-evil"
+        }
       }
     },
     "261224-feat-owner-approved-external-dir-write-grant": {
