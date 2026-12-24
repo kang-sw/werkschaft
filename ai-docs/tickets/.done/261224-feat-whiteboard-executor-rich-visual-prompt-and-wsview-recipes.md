@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 53b99b4892af940f
 sage-review-completeness-reviewed: 53b99b4892af940f
+completed: 2026-12-25
 ---
 
 # Whiteboard Executor Rich Visual Presentation Prompt, `ws-view` Recipes, and Prompt Digest Sync
