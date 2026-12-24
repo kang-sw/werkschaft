@@ -453,6 +453,9 @@
     "261224-bug-macos-launchd-qos-cutover-ancestry": {
       "registered_at": "2026-12-23T18:42:09Z"
     },
+    "261224-chore-workflow-md-refresh-and-parity-guard": {
+      "registered_at": "2026-12-24T11:47:26Z"
+    },
     "261224-feat-bundle-caller-and-lead-tier-routing": {
       "registered_at": "2026-12-24T06:34:51Z"
     },
@@ -464,9 +467,6 @@
     },
     "261224-feat-owner-approved-external-dir-write-grant": {
       "registered_at": "2026-12-24T04:49:26Z"
-    },
-    "261224-feat-session-curl-access-toggle-and-ws-curl": {
-      "registered_at": "2026-12-24T06:15:26Z"
     },
     "261224-feat-weekly-usage-probe-daily-burn-rate": {
       "registered_at": "2026-12-24T07:23:12Z"
