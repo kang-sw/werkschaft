@@ -6808,7 +6808,7 @@
     "name": "transcript.read"
   },
   {
-    "description": "Send a structured HTTP request through the daemon for an opted-in, writable top-level lead. Access is checked live; child, companion and read-only sessions are refused. Choose url OR domain+path. Only http/https are supported; domain+path defaults to https. The openrouter alias maps to openrouter.ai without rewriting path. Exact managed HTTPS hosts receive daemon-owned credentials; caller Authorization is refused and managed redirects are returned without following. Unmanaged redirects are validated at every hop. Only the daemon's own loopback/unspecified-address port is blocked; other local and LAN services are allowed. Files obey the live workspace/granted boundary and secret-file denials; multiply-linked files are refused. Raw file inputs total at most 100 MiB. Encoded request bodies are capped at 140 MiB to bound repeated-placeholder amplification; placeholder tokens total at most 64 KiB. Inline UTF-8 responses are capped at 256 KiB; binary responses need output_path. Downloads atomically overwrite authorized output_path, capped at 100 MiB; partial files are removed on failure. Extraction reads at most 140 MiB media JSON, with nesting at most 100 and 262144 structural tokens; decoded bytes are capped at 100 MiB. Audit records contain sanitized metadata only. Returns structured JSON on direct calls and an object in ws/do; failures retain available response metadata and an error string. ws/do uses its shorter remaining budget.",
+    "description": "Opted-in writable leads only. URL or domain+path. Managed auth and bounded files. See ws/doc.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -6826,18 +6826,18 @@
               "type": "array"
             }
           ],
-          "description": "Raw UTF-8 string, or JSON object/array (default Content-Type application/json)."
+          "description": "UTF-8 or JSON."
         },
         "domain": {
-          "description": "Host or managed alias openrouter; requires path. Defaults to HTTPS.",
+          "description": "HTTPS host or openrouter alias.",
           "type": "string"
         },
         "extract_base64_path": {
-          "description": "JSON dot/index path (at most 4096 bytes and 100 steps); requires output_path. Decodes base64/data URL to disk, replacing the value in returned metadata with [saved to output_path]. Invalid/missing paths, invalid base64 and oversized JSON fail closed.",
+          "description": "JSON path; needs output_path.",
           "type": "string"
         },
         "files": {
-          "description": "Multipart requires field and optional object-body form fields; rejects raw/array body and mixed modes. Base64/data_url require exact placeholders present in serialized body; MIME defaults to sniffed/extension type.",
+          "description": "100 MiB raw; see ws/doc.",
           "items": {
             "properties": {
               "as": {
@@ -6873,33 +6873,33 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "String header values. Caller Authorization on managed domains is refused.",
+          "description": "No managed Authorization.",
           "type": "object"
         },
         "method": {
-          "description": "HTTP method, default GET.",
+          "description": "Default GET.",
           "type": "string"
         },
         "output_path": {
-          "description": "Save raw response bytes atomically, or decoded media when extract_base64_path is present.",
+          "description": "Atomic raw/decoded file.",
           "type": "string"
         },
         "path": {
-          "description": "Request path used verbatim with domain; no implicit API path rewriting.",
+          "description": "Verbatim domain path.",
           "type": "string"
         },
         "session_key": {
-          "description": "Optional caller role key; never grants HTTP authority or selects another conversation.",
+          "description": "Caller role key.",
           "type": "string"
         },
         "timeout_sec": {
-          "description": "Request timeout in seconds, default 30; at most 300. Zero uses the default.",
+          "description": "Seconds; 0/default 30.",
           "maximum": 300,
           "minimum": 0,
           "type": "number"
         },
         "url": {
-          "description": "Absolute HTTP(S) URL; mutually exclusive with domain and path.",
+          "description": "HTTP(S); or domain+path.",
           "type": "string"
         }
       },
