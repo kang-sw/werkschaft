@@ -38,7 +38,9 @@ func (d *Daemon) SetRemoteBridgeSecretsBlocked(blocked bool) { d.remoteSecretsBl
 
 // remoteBridgeSecretsMessage names files only, never paths or error text.
 const remoteBridgeSecretsMessage = "remote bridge is unavailable: " + wssecret.KeyringName + " or " + wsremote.BridgeDBName +
-	" (and its -wal/-shm files) cannot be opened and was left untouched; stop the daemon and run `ws-mcp credential reset-keyring` to list the affected files, then `ws-mcp credential reset-keyring --confirm`, and pair again"
+	" (including -wal and -shm) could not be opened. Restore the matching keyring and files if possible. " +
+	"If recovery is impossible, stop the daemon and run `ws-mcp credential reset-keyring` to list affected files. " +
+	"`ws-mcp credential reset-keyring --confirm` moves aside the keyring, credentials.json and the bridge database with their sidecars. Sign in and pair again afterwards."
 
 type remoteSessionDirectory struct {
 	d        *Daemon

@@ -469,7 +469,7 @@ func (b *Bridge) ServeStatus() ServeStatusView {
 
 // BridgeProtectionWarning is the status text for a salt-only keyring. It is
 // fixed so the keyring path never reaches an HTTP client.
-const BridgeProtectionWarning = "Remote bridge secrets use the reduced-protection salt-only protector because no machine identity was available when the keyring was created; they are protected only against copies that omit the keyring file. Back up the keyring (secret-keyring.json) together with remote-bridge.sqlite."
+const BridgeProtectionWarning = "Remote bridge secrets use reduced salt-only protection because no machine identity was available when the keyring was created. Anyone with both remote-bridge.sqlite and the keyring (secret-keyring.json) can read the secrets. Protect backups of the keyring separately."
 
 // protectionWarning derives the notice from the cached keyring state; it
 // performs no file I/O.
