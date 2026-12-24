@@ -459,19 +459,6 @@
     "261224-feat-electron-renderer-freeze-and-crash-recovery-hardening": {
       "registered_at": "2026-12-24T07:05:07Z"
     },
-    "261224-feat-ext-mail-ui-overhaul-person-search-html-copy-and-rail": {
-      "registered_at": "2026-12-24T05:54:23Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T06:39:28Z",
-        "impl": {
-          "branch": "impl/develop/line-nylon-fresh"
-        }
-      }
-    },
     "261224-feat-new-session-modal-rework-and-native-harness-tiers": {
       "registered_at": "2026-12-24T07:16:27Z"
     },
@@ -516,7 +503,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-24T08:25:26Z",
         "impl": {
           "branch": "impl/develop/print-crepe-duke"
