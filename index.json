@@ -522,17 +522,7 @@
       "registered_at": "2026-12-24T03:17:13Z"
     },
     "261224-refactor-split-dashboard-standalone-dualaxis-iife-wave2": {
-      "registered_at": "2026-12-24T02:20:13Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T09:20:41Z",
-        "impl": {
-          "branch": "impl/develop/limb-dodge-aloof"
-        }
-      }
+      "registered_at": "2026-12-24T02:20:13Z"
     },
     "261224-refactor-split-dashboard-voice-onboarding-iife-wave2": {
       "registered_at": "2026-12-24T02:54:19Z"
