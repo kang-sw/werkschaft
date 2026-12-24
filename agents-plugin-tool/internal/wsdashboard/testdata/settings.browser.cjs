@@ -35,11 +35,24 @@ const snapshot = '/api/config/snapshot';
       const routeCenter = route.top + route.height / 2;
       return { pillCenter, routeCenter, delta: Math.abs(pillCenter - routeCenter) };
     });
-    const show = async (scope, target, worktree, sid) => {
+    const landed = async (scope, target, worktree, sid) => {
       const wanted = new URL(endpoint(scope, target, worktree, sid));
       await (await (await page.locator('#workflow-settings-card > iframe').elementHandle()).contentFrame()).waitForURL(url => url.pathname === '/settings' &&
         (url.searchParams.get('scope') || 'global') === scope &&
         ['target','worktree','session'].every(key => url.searchParams.get(key) === wanted.searchParams.get(key)));
+    };
+    // show waits on a layer change that keeps the open workflow section (an
+    // in-frame scope button or a reload carrying ?section=workflow).
+    const show = async (scope, target, worktree, sid) => {
+      await landed(scope, target, worktree, sid);
+      await row('workflow.lang').waitFor();
+    };
+    // open waits on a fresh Settings frame (page.goto, a closed modal reopened
+    // from a gear or the menu), which lands on the account section by
+    // default, then explicitly selects the workflow section.
+    const open = async (scope, target, worktree, sid) => {
+      await landed(scope, target, worktree, sid);
+      await pickSection('workflow');
       await row('workflow.lang').waitFor();
     };
     async function setLanguage(value, snapshotURL, waitsForPost = true) {
@@ -69,7 +82,7 @@ const snapshot = '/api/config/snapshot';
       const preview = () => panel().locator('.preferences-preview');
       const showPreferences = async (scope, target, worktree) => {
         await page.goto(endpoint(scope, target, worktree));
-        await show(scope, target, worktree);
+        await open(scope, target, worktree);
         await pickSection('prompts');
         await panel().waitFor();
       };
@@ -227,7 +240,7 @@ const snapshot = '/api/config/snapshot';
         await context.addCookies([{name: 'ws_dashboard_theme', value: theme, url: base},
           {name: 'ws_dashboard_lang', value: 'ko', url: base}]);
         await page.goto(endpoint('global', null, root));
-        await show('global', null, root);
+        await open('global', null, root);
         assert.equal(await frame().locator('[data-settings-modes]').count(), 0);
         assert.match(await frame().locator('[data-settings-precedence] .prec-hint').textContent(), /\S/);
 
@@ -315,7 +328,7 @@ const snapshot = '/api/config/snapshot';
 
         await ensureRailOpen();
         await gear('repo', root).click();
-        await show('repo', root, root);
+        await open('repo', root, root);
         await row('workflow.whiteboard_enabled').locator('[data-settings-bucket=claude]').click();
         const whiteboard = row('workflow.whiteboard_enabled');
         await whiteboard.locator('.tg').click();
@@ -366,7 +379,7 @@ const snapshot = '/api/config/snapshot';
         if (entry === 'global') await page.locator('#gear').click();
         await opener.click();
         // The viewed live session's context rides along with either entry.
-        await show(entry === 'global' ? 'global' : 'repo', entry === 'global' ? null : root, root, session);
+        await open(entry === 'global' ? 'global' : 'repo', entry === 'global' ? null : root, root, session);
         assert.equal(page.url(), before);
         assert.equal(await sessionFrame.evaluate(() => settingsVisibilityMessages.includes(false)), false);
         assert.equal(await page.locator('#frames iframe.sframe.on').count(), 1);
@@ -389,7 +402,7 @@ const snapshot = '/api/config/snapshot';
         assert.equal(page.url(), before);
         if (entry === 'global') await page.locator('#gear').click();
         await opener.click();
-        await show(entry === 'global' ? 'global' : 'repo', entry === 'global' ? null : root, root, session);
+        await open(entry === 'global' ? 'global' : 'repo', entry === 'global' ? null : root, root, session);
         await page.mouse.click(2, 2);
         await page.locator('#workflow-settings').waitFor({state: 'hidden'});
       }
@@ -397,7 +410,7 @@ const snapshot = '/api/config/snapshot';
     await capturePairs();
     const direct = await page.goto(base + '/settings');
     assert.equal(direct.status(), 200);
-    await show('global');
+    await open('global');
     assert.match(await scopeButton('session').textContent(), /미평가/);
     assert(await scopeButton('synced').isDisabled());
     assert.equal(await page.evaluate(() => window.wsNativeCloseReady()), true, 'clean Settings frame is ready for native close');
@@ -436,13 +449,13 @@ const snapshot = '/api/config/snapshot';
     await page.keyboard.press('Shift+Tab');
     assert(await gear('project', workspace).evaluate(el => el.matches(':focus-visible')));
     await gear('project', workspace).press('Enter');
-    await show('project', workspace);
+    await open('project', workspace);
     assert.equal(await frame().locator('[data-settings-target-display] code').textContent(), projectPath);
     await scopeButton('builtin').click();
     await show('builtin');
     assert.equal(new URLSearchParams(new URL(page.frames().find(f => f.url().includes('modal=1')).url()).hash.slice(1)).get('project'), workspace);
     await page.goto(endpoint('project', workspace));
-    await show('project', workspace);
+    await open('project', workspace);
     await scopeButton('builtin').click();
     await show('builtin');
     await page.reload();
@@ -466,8 +479,10 @@ const snapshot = '/api/config/snapshot';
     await pickSection('workflow');
     assert(await row('bootstrap_alarm').locator('button.tg').isDisabled());
     await ensureRailOpen();
+    // The compact rail reveals a session row's gear only on row hover/focus.
+    await page.locator('.rail .rs').filter({has: gear('session', session)}).hover();
     await gear('session', session).click();
-    await show('session', session, root, session);
+    await open('session', session, root, session);
     await recordBadgeCenter('session');
     await scopeButton('builtin').click();
     await show('builtin', null, root, session);
@@ -477,7 +492,7 @@ const snapshot = '/api/config/snapshot';
 
     await ensureRailOpen();
     await gear('repo', root).click();
-    await show('repo', root, root);
+    await open('repo', root, root);
     await recordBadgeCenter('repo');
     await pickSection('compaction');
     await frame().locator('[data-cmp-role=worker]').click();
@@ -542,7 +557,7 @@ const snapshot = '/api/config/snapshot';
 
     await ensureRailOpen();
     await gear('repo', linked).click();
-    await show('repo', linked, linked);
+    await open('repo', linked, linked);
     await setLanguage('Manual draft', null, false);
     const noLead = page.waitForResponse(r => r.url().endsWith('/api/config/proposal'));
     await proposal('send').click();
@@ -568,7 +583,7 @@ const snapshot = '/api/config/snapshot';
     assert.equal(await page.evaluate(() => [...window.wsSettingsRepoDrafts.values()].some(d => d.size > 0)), true);
     await ensureRailOpen();
     await gear('repo', linked).click();
-    await show('repo', linked, linked);
+    await open('repo', linked, linked);
     await proposal('toggle').click();
     assert.match(await frame().locator('.proposal-patch').textContent(), /Staged before leaving/);
     await frame().locator('[data-settings-close]').click();
