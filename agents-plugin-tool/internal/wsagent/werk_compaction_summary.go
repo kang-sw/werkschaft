@@ -22,6 +22,13 @@ var (
 // Werk agent then lands on its deterministic fallback, never on its own model.
 var errWerkSummaryUnavailable = errors.New("pooled compaction summary: unavailable")
 
+// isWerkSummaryTurnError reports a Werk turn failure that already exhausted
+// the Werk turn loop's own retries. Common summary classification reads it
+// through this seam instead of importing the adapter package.
+func isWerkSummaryTurnError(err error) bool {
+	return werk.IsTurnError(err)
+}
+
 // werkSummaryFoldBudget is the bound for discovery, windows and repairs.
 func werkSummaryFoldBudget() time.Duration {
 	return summaryFoldBudget(summaryFoldMaxPasses, werkPooledSummaryResponseStartBudget, werkPooledSummaryInferenceBudget)
@@ -82,7 +89,7 @@ func (c *conv) werkCompactionSummarizer() compactionSummaryFunc {
 		defer cancel()
 		result := runSummaryFold(foldCtx, summaryFold{
 			Pool: w.Pool, Input: werkFoldInput(req, span, state, rec.WSKey),
-			AttemptTimeout: responseStart + inference,
+			AttemptTimeout: responseStart + inference, Sleep: w.foldSleep(),
 			Request: EphemeralRequest{
 				Acquire: spec, ResponseSchema: w.Stage.Schema,
 				ResponseStartTimeout: responseStart, InferenceTimeout: inference,

@@ -53,9 +53,17 @@ func foldDriverAllowance(req EphemeralRequest, tokens int, prompt, delta string)
 	return wscompact.FoldBudget(tokens, foldDriverFixedBytes(req, prompt, delta))
 }
 
+// foldDriverTokenBudget mirrors next's token axis for an empty-delta frame:
+// the overhead, frame and modeled repair reserve measured as joined text.
+// A plain ASCII record fits its 40% token preview cap up to this many bytes.
+func foldDriverTokenBudget(req EphemeralRequest, tokens int, frame string) int {
+	fixed := wscompact.EstimateJoinedTextTokens(req.Acquire.SystemPrompt, string(req.ResponseSchema), frame, foldRepairReserveText)
+	return wscompact.FoldTokenBudget(tokens, fixed)
+}
+
 func TestSummaryFoldDriverHintSplitKeepsIntermediateWhole(t *testing.T) {
 	t.Parallel()
-	const tokens = 22_000
+	const tokens = 22_100
 	req := foldDriverRequest(BackendCodex)
 	span := foldDriverSpan(t, 2147, 2147, 2147)
 	input := externalFoldInput(externalRotationInput{span: span, hint: strings.Repeat("h", 2200)})
@@ -439,7 +447,7 @@ func TestSummaryFoldDriverInputLimit(t *testing.T) {
 
 func TestSummaryFoldDriverExactPreviewBudget(t *testing.T) {
 	t.Parallel()
-	const tokens = 25_000
+	const tokens = 27_000
 	req := foldDriverRequest(BackendCodex)
 	in := externalRotationInput{
 		initialPrompt: strings.Repeat("author", 300),
@@ -449,11 +457,17 @@ func TestSummaryFoldDriverExactPreviewBudget(t *testing.T) {
 		hint:          "preserve identifiers",
 	}
 	// Use the real encoded header, state, prior, schema and repair suffix.
-	// Only the event one byte over the limit should be previewed.
+	// Only the event one byte over the limit should be previewed. The Korean
+	// state costs more tokens than bytes/2.5, so the token preview cap binds
+	// first: 40% of a budget of T tokens admits T bytes of plain ASCII.
 	fields := externalFoldInput(in).Snapshot
 	empty := "<fold-window index=\"1\" total=\"1\" mode=\"final\">\n" + wscompact.SummaryInput(fields, wscompact.HintSection(in.hint), "") + "</fold-window>"
 	allowance := foldDriverAllowance(req, tokens, empty, "")
-	limit := allowance * 2 / 5
+	tokenBudget := foldDriverTokenBudget(req, tokens, empty)
+	limit := min(allowance*2/5, tokenBudget)
+	if limit == allowance*2/5 {
+		t.Fatalf("fixture needs a token-bound preview: bytes %d tokens %d", allowance*2/5, tokenBudget)
+	}
 	in.span = foldDriverSpan(t, limit, limit+1)
 	events := in.span.Events()
 	var prompts []string
@@ -579,9 +593,12 @@ func TestSummaryFoldDriverAttemptLimit(t *testing.T) {
 	req := foldDriverRequest(BackendAgy)
 	overhead := len(req.Acquire.SystemPrompt) + len(req.ResponseSchema)
 	exact := strings.Repeat("x", wscompact.MaxFoldInputBytes-overhead-foldRepairReserveBytes)
-	maxSuffix := foldRepairSuffixForDiagnostic(strings.Repeat("d", maxFoldDiagnosticBytes))
+	// The largest suffix is a maximum diagnostic plus the canonical key clause,
+	// which a key rejection earns and maxFoldDiagnosticBytes never cuts.
+	maxSuffix := foldRepairSuffix(strings.Repeat("d", maxFoldDiagnosticBytes), foldRejection("reason=unknown_key"))
 	shortSuffix := foldRepairSuffixForDiagnostic("reason=empty_update")
-	if len(maxSuffix) != foldRepairReserveBytes || len(shortSuffix) >= foldRepairReserveBytes {
+	if len(maxSuffix) != foldRepairReserveBytes || len(shortSuffix) >= foldRepairReserveBytes ||
+		!strings.HasSuffix(maxSuffix, foldCanonicalKeyClause) {
 		t.Fatalf("suffix lengths max=%d short=%d reserve=%d", len(maxSuffix), len(shortSuffix), foldRepairReserveBytes)
 	}
 	var dispatched []string
@@ -747,5 +764,61 @@ func TestSummaryFoldDriverOverflowAtCursor(t *testing.T) {
 		if i >= 4 && observed[i] != observed[3] {
 			t.Fatalf("cache changed after recovery: %v", observed)
 		}
+	}
+}
+
+// A Korean-heavy delta under the byte ceiling would overflow a 1M window on
+// bytes/2.5 planning. Token planning splits it so every pass-1 prompt fits
+// FoldTokenBudget, while the same bytes of ASCII keep their single window.
+func TestSummaryFoldDriverDenseDeltaSplitsByTokens(t *testing.T) {
+	t.Parallel()
+	const tokens = 1_000_000
+	req := foldDriverRequest(BackendAgy)
+	for _, tc := range []struct {
+		name, unit string
+		minPasses  int
+		maxPasses  int
+	}{
+		{"korean", "한국어 문장, ", 2, 3},
+		{"ascii", "plain words, ", 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			raw := wscompact.FlattenInput{AuditOK: true, Audit: foldAuditFixture(30).Events}
+			for i := range raw.Audit {
+				raw.Audit[i].Out = strings.Repeat(tc.unit, 50_000/len(tc.unit))
+			}
+			span := wscompact.FlattenSpan(raw)
+			full, _ := span.Render(1)
+			if len(full) < 1_400_000 || len(full) > wscompact.FoldBudget(tokens, 0) {
+				t.Fatalf("fixture delta has %d bytes", len(full))
+			}
+			input := externalFoldInput(externalRotationInput{span: span})
+			var accepted strings.Builder
+			calls := 0
+			f := newFoldDriver(req, input, tokens, func(_ context.Context, r EphemeralRequest) (string, error) {
+				calls++
+				_, delta := summaryPromptParts(t, r.Prompt)
+				before, after, ok := strings.Cut(r.Prompt, delta)
+				if !ok {
+					t.Fatal("delta missing from prompt")
+				}
+				fixed := wscompact.EstimateJoinedTextTokens(r.Acquire.SystemPrompt, string(r.ResponseSchema), before, after, foldRepairReserveText)
+				if got, budget := wscompact.EstimateTextTokens(delta), wscompact.FoldTokenBudget(tokens, fixed); got > budget {
+					t.Fatalf("window %d delta costs %d tokens over budget %d", calls, got, budget)
+				}
+				whole := wscompact.EstimateJoinedTextTokens(r.Acquire.SystemPrompt, string(r.ResponseSchema), r.Prompt, foldRepairReserveText)
+				if whole > tokens*7/10-12_000 {
+					t.Fatalf("window %d prompt costs %d tokens", calls, whole)
+				}
+				accepted.WriteString(delta)
+				return fmt.Sprintf(`{"current_work":"merged-%d"}`, calls), nil
+			})
+			result := runSummaryFold(context.Background(), f)
+			if !result.Accepted || result.Pass < tc.minPasses || result.Pass > tc.maxPasses ||
+				result.Attempts != result.Pass || calls != result.Pass || accepted.String() != full {
+				t.Fatalf("result=%+v calls=%d, accepted %d of %d chronological bytes", result, calls, accepted.Len(), len(full))
+			}
+		})
 	}
 }

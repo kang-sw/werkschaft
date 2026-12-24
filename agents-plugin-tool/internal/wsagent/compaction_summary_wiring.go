@@ -1,5 +1,10 @@
 package wsagent
 
+import (
+	"context"
+	"time"
+)
+
 const CompactionSummaryRole = "compaction-summary"
 
 // CompactionSummaryWiring is installed before Runner.Start. PrimeState is a
@@ -9,6 +14,18 @@ type CompactionSummaryWiring struct {
 	Stage      SupervisorStage
 	PrimeState func(key string)
 	State      func(key string) string
+	// backoff replaces the fold's retry backoff wait. Only same-package
+	// tests set it, so they never wait on a real clock; nil means
+	// summaryFoldSleep.
+	backoff func(ctx context.Context, d time.Duration) error
+}
+
+// foldSleep is the retry backoff wait for every production summary fold.
+func (w CompactionSummaryWiring) foldSleep() func(ctx context.Context, d time.Duration) error {
+	if w.backoff != nil {
+		return w.backoff
+	}
+	return summaryFoldSleep
 }
 
 func (r *Runner) SetCompactionSummary(w CompactionSummaryWiring) {

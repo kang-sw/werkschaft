@@ -592,7 +592,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		// fallback. Only the outer rotation context can abort completion.
 		foldCtx, cancelLadder := context.WithTimeout(ctx, foldBudget)
 		result := runSummaryFold(foldCtx, summaryFold{
-			Pool: w.Pool, Input: externalFoldInput(in), MaxPasses: maxPasses, Log: log,
+			Pool: w.Pool, Input: externalFoldInput(in), MaxPasses: maxPasses, Log: log, Sleep: w.foldSleep(),
 			Explicit: req.lead, Resolved: in.summary,
 			Request: EphemeralRequest{
 				Acquire: spec, ResponseSchema: w.Stage.Schema,
@@ -750,18 +750,17 @@ func (c *conv) quitKeepsRetiredHandoff() bool {
 
 // pooledSummaryFailureDetail emits only fixed diagnostic codes. Error strings can
 // contain credentials or model output, so unknown errors are never copied.
+// The fixed codes come from summaryFixedErrorCodes, which also marks them
+// permanent for the fold's retry decision.
 func pooledSummaryFailureDetail(class string, err error) string {
 	if class != "start_failed" && class != "turn_failed" {
 		return class
 	}
+	if code, ok := summaryErrorCode(err); ok {
+		return class + " reason=" + code
+	}
 	reason := "unclassified_error"
 	for depth := 0; err != nil && depth < 16; depth++ {
-		switch err.Error() {
-		case claudeSlotUnauthenticated, claudeSlotAuthUnreadable,
-			claudeSlotAuthCorrupt, claudeSlotHomeUnresolved,
-			"account_slot_not_found", "account_slot_unsupported", "slot_unauthenticated":
-			return class + " reason=" + err.Error()
-		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			reason = "deadline_exceeded"
 		} else if errors.Is(err, context.Canceled) {

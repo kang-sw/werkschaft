@@ -49,7 +49,7 @@ func TestSummaryFoldRejectsIneffectiveUpdates(t *testing.T) {
 				f := newFoldDriver(foldDriverRequest(BackendCodex), externalFoldInput(in), 128_000,
 					func(context.Context, EphemeralRequest) (string, error) { return tc.raw, nil })
 				r := runSummaryFold(context.Background(), f)
-				checkFoldDriverFallback(t, r, "rejected_summary", 2)
+				checkFoldDriverFallback(t, r, "rejected_summary", summaryFoldMaxAttemptsPerWindow)
 				if !errors.Is(r.Err, errRejectedSummary) || !r.HadRejection {
 					t.Fatalf("missing rejection: %+v", r)
 				}
@@ -113,7 +113,7 @@ func TestSummaryFoldRejectsExtractionCandidates(t *testing.T) {
 				f := newFoldDriver(foldDriverRequest(BackendCodex), externalFoldInput(in), 128_000,
 					func(context.Context, EphemeralRequest) (string, error) { return tc.raw, nil })
 				r := runSummaryFold(context.Background(), f)
-				checkFoldDriverFallback(t, r, "rejected_summary", 2)
+				checkFoldDriverFallback(t, r, "rejected_summary", summaryFoldMaxAttemptsPerWindow)
 				if !errors.Is(r.Err, errRejectedSummary) || !r.HadRejection {
 					t.Fatalf("missing rejection: %+v", r)
 				}
@@ -253,9 +253,13 @@ func TestFoldPoolMiddleWindowRejection(t *testing.T) {
 		t.Run(fmt.Sprintf("exhaust=%t", exhaust), func(t *testing.T) {
 			replies := []string{`{"current_work":"first"}`, "{}", `{"current_work":"repaired middle"}`, `{"next_step":"last"}`}
 			wantErrors := 1
+			passes, attempts := []int{1, 2, 2, 3}, []int{1, 1, 2, 1}
 			if exhaust {
-				wantErrors = 2
-				replies = []string{replies[0], "{}", "{}"}
+				wantErrors = summaryFoldMaxAttemptsPerWindow
+				replies, passes, attempts = replies[:1], []int{1}, []int{1}
+				for i := range summaryFoldMaxAttemptsPerWindow {
+					replies, passes, attempts = append(replies, "{}"), append(passes, 2), append(attempts, i+1)
+				}
 			}
 			var turns [][]Event
 			for i, raw := range replies {
@@ -292,7 +296,7 @@ func TestFoldPoolMiddleWindowRejection(t *testing.T) {
 				prompt := d.Prompt.Text
 				prompts = append(prompts, prompt)
 				snapshot, delta := summaryPromptParts(t, prompt)
-				pass, attempt := []int{1, 2, 2, 3}[i], []int{1, 1, 2, 1}[i]
+				pass, attempt := passes[i], attempts[i]
 				if !strings.HasPrefix(prompt, foldWindowOpen(pass, 3, pass == 3)) ||
 					strings.Count(delta, "body-record-") != 6 || !strings.Contains(delta, fmt.Sprintf("body-record-%03d", (pass-1)*6)) ||
 					strings.Contains(snapshot, "fresh agenda") != (pass == 3) || strings.Contains(prompt, "final hint") != (pass == 3) {
@@ -312,11 +316,13 @@ func TestFoldPoolMiddleWindowRejection(t *testing.T) {
 					Pass: pass, Attempt: attempt,
 				}, 10+i, rejected)
 			}
-			if prompts[2] != prompts[1]+foldRepairSuffixForDiagnostic("reason=empty_update") {
-				t.Fatal("repair changed the middle window or lost its diagnostic")
+			for i := 2; i < len(prompts) && passes[i] == 2; i++ {
+				if prompts[i] != prompts[1]+foldRepairSuffixForDiagnostic("reason=empty_update") {
+					t.Fatal("repair changed the middle window or lost its diagnostic")
+				}
 			}
 			if exhaust {
-				checkFoldDriverFallback(t, r, "rejected_summary", 3)
+				checkFoldDriverFallback(t, r, "rejected_summary", 1+summaryFoldMaxAttemptsPerWindow)
 				return
 			}
 			full, _ := span.Render(1)
@@ -368,11 +374,13 @@ func TestFoldPoolAbortAndThoughtOnly(t *testing.T) {
 	for _, aborted := range []bool{true, false} {
 		t.Run(fmt.Sprintf("aborted=%t", aborted), func(t *testing.T) {
 			events := ephemeralACPResult("end_turn", map[string]int{"outputTokens": 8, "thoughtTokens": 8})
-			class, validation, calls := "rejected_summary", "rejected", 2
+			// A rejection and a backend-cancelled turn both retry up to the
+			// per-window allowance; the cancelled turn is transient, not ours.
+			class, validation, calls := "rejected_summary", "rejected", summaryFoldMaxAttemptsPerWindow
 			if aborted {
 				events = []Event{{Live: &wslive.Event{Kind: wslive.KindReply, Text: `{"current_work":"partial"}`}}}
 				events = append(events, ephemeralACPResult("cancelled", map[string]int{"outputTokens": 8, "thoughtTokens": 5})...)
-				class, validation, calls = "turn_failed", "failed", 1
+				class, validation = "turn_failed", "failed"
 			}
 			pool := ephemeralFoldPool(t, events, nil)
 			req := foldDriverRequest(BackendAgy)

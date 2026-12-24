@@ -587,8 +587,12 @@ func TestPooledSummaryWorkerSlotRotationHoldsMail(t *testing.T) {
 			calls := append([]EphemeralRequest(nil), pool.requests...)
 			pool.mu.Unlock()
 			wantCalls := 1
-			if mode == "repair_success" {
+			switch mode {
+			case "repair_success":
 				wantCalls++
+			case "failure":
+				// A transient turn failure spends the whole window allowance.
+				wantCalls = summaryFoldMaxAttemptsPerWindow
 			}
 			if len(calls) != wantCalls {
 				t.Fatalf("worker attempts=%d want %d", len(calls), wantCalls)
