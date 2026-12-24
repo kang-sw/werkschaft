@@ -13,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wssecret"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -25,7 +26,7 @@ const maxCredentialInput = 64 << 10
 // the change to the running daemon (single-writer rule). The key is read
 // from stdin only and is never printed.
 func (c *hostedCLI) credentialCommand(args []string) int {
-	const usage = "usage: ws-mcp credential <set|remove|show|sign-in|endpoint> [<provider>] [--format json]"
+	const usage = "usage: ws-mcp credential <set|remove|show|sign-in|endpoint|reset-keyring> [<provider>] [--format json]"
 	if len(args) == 0 {
 		return c.failed("credential", errors.New(usage))
 	}
@@ -36,10 +37,13 @@ func (c *hostedCLI) credentialCommand(args []string) int {
 	if sub == "sign-in" {
 		return c.credentialSignIn(args[1:])
 	}
+	if sub == "reset-keyring" {
+		return c.credentialResetKeyring(args[1:])
+	}
 	// An unrecognized argument is never echoed: it may be a key typed in
 	// the wrong place, and an error lands in terminal scrollback and logs.
 	if sub != "set" && sub != "remove" && sub != "show" {
-		return c.failed("credential", fmt.Errorf("unknown subcommand; use set, remove, show, or sign-in\n%s", usage))
+		return c.failed("credential", fmt.Errorf("unknown subcommand; use set, remove, show, sign-in, or reset-keyring\n%s", usage))
 	}
 	name := "credential " + sub
 	fs := c.flags(name)
@@ -274,9 +278,13 @@ func (c *hostedCLI) credentialShow(name, format string, id wscred.ProviderID) in
 		}
 		statuses, err = c.host.credentials.Status()
 	} else {
+		// This process prints the reduced-protection warning itself, once,
+		// below; the keyring's own once-per-process log would repeat it.
+		defer wssecret.SetWarningWriter(io.Discard)()
 		var dir, credPath string
 		if dir, err = wsdashboard.Dir(c.getenv(wsstate.EnvCacheHome)); err == nil {
 			if credPath, err = c.credentialPath(); err == nil {
+				// A plain read: the locked pre-release move only, never a seal.
 				if err = wsdashboard.MigrateCredentialFile(dir, credPath); err == nil {
 					store := wscred.NewStore(credPath)
 					if err = store.LoadLocalEndpoints(wsconfig.Options{ConfigHome: c.getenv(wsconfig.EnvConfigHome)}); err == nil {
@@ -306,6 +314,15 @@ func (c *hostedCLI) credentialShow(name, format string, id wscred.ProviderID) in
 		statuses = one
 		if len(one) == 0 {
 			err = errors.New("unknown provider; check agent.werk_endpoints")
+		}
+	}
+	if err == nil && !outputJSON(format) {
+		// JSON carries protection_warning on every status instead.
+		for _, s := range statuses {
+			if s.ProtectionWarning != "" {
+				fmt.Fprintf(c.stderr, "warning: %s\n", s.ProtectionWarning)
+				break
+			}
 		}
 	}
 	var text strings.Builder
