@@ -1,5 +1,87 @@
 import {makeTarget} from './sky-gl.ts';
+import {lerp, smoothstep} from './math-utils.ts';
+import {blendPalettes} from './sky-presets.ts';
 import type {SkyResources, SkySnapshot, SkyTarget, SkyProgram} from './sky-engine-types.ts';
+import type {SkyPalette, Vec3} from './types.ts';
+
+/** Everything besides the baked clouds that decides how the current frame looks. */
+export interface SkyDisplay {
+  sunW:Vec3;
+  palette:SkyPalette;
+  tint:Vec3;
+  seasonNumId:number;
+  haze:number;
+  overcast:number;
+  fogBoost:number;
+  nightFactor:number;
+  wetness:number;
+  snowCover:number;
+  precipType:number;
+  precipIntensity:number;
+  coverage:number;
+  deckBoost:number;
+  visibilityKm:number;
+  starAmt:number;
+}
+const DISPLAY_SCALARS = ['haze', 'overcast', 'fogBoost', 'nightFactor', 'wetness', 'snowCover',
+  'coverage', 'deckBoost', 'visibilityKm', 'starAmt'] as const;
+// Clock-driven drift stays below these per frame; a larger step is a requested change.
+const DISPLAY_JUMP = {haze: 0.05, overcast: 0.03, fogBoost: 0.03, nightFactor: 0.03, wetness: 0.05,
+  snowCover: 0.05, coverage: 0.05, precipIntensity: 0.05} as const;
+const SUN_JUMP = Math.cos(1.5 * Math.PI / 180);
+// The view LUT is re-rendered at this many steps per transition, not every frame.
+const LUT_STEPS = 32;
+
+function mixVec(a: Vec3, b: Vec3, t: number): Vec3 {
+  return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+}
+function mixDisplay(a: SkyDisplay, b: SkyDisplay, t: number): SkyDisplay {
+  if (t <= 0) return a;
+  if (t >= 1) return b;
+  const sun = mixVec(a.sunW, b.sunW, t), length = Math.hypot(...sun) || 1;
+  const out = {...b, sunW: sun.map(v => v / length) as Vec3, palette: blendPalettes(a.palette, b.palette, t),
+    tint: mixVec(a.tint, b.tint, t), seasonNumId: t < 0.5 ? a.seasonNumId : b.seasonNumId};
+  for (const key of DISPLAY_SCALARS) out[key] = lerp(a[key], b[key], t);
+  if (a.precipType === b.precipType) out.precipIntensity = lerp(a.precipIntensity, b.precipIntensity, t);
+  else {
+    // Rain and snow never morph into each other: one thins out before the other starts.
+    out.precipType = t < 0.5 ? a.precipType : b.precipType;
+    out.precipIntensity = t < 0.5 ? a.precipIntensity * (1 - 2 * t) : b.precipIntensity * (2 * t - 1);
+  }
+  return out;
+}
+function jumped(a: SkyDisplay, b: SkyDisplay) {
+  if (a.precipType !== b.precipType) return true;
+  for (const key of Object.keys(DISPLAY_JUMP) as (keyof typeof DISPLAY_JUMP)[]) {
+    if (Math.abs(a[key] - b[key]) > DISPLAY_JUMP[key]) return true;
+  }
+  return a.sunW[0] * b.sunW[0] + a.sunW[1] * b.sunW[1] + a.sunW[2] * b.sunW[2] < SUN_JUMP
+    || a.tint.some((v, i) => Math.abs(v - b.tint[i]!) > 0.04);
+}
+
+/** Holds the visible light while a changed sky bakes off-screen, then eases it in
+ *  together with the cloud crossfade. Continuous drift passes through untouched. */
+export function createSkyDisplayEase(duration: number) {
+  let last: SkyDisplay | null = null, from: SkyDisplay | null = null;
+  let shown: SkyDisplay | null = null, lut: SkyDisplay | null = null;
+  let w = 1, holding = false, heldScene = 0;
+  function reset() { last = from = shown = lut = null; w = 1; holding = false; }
+  /** busy: clouds for the change are still baking; scene: completed cloud promotions. */
+  function step(target: SkyDisplay, dt: number, busy: boolean, scene: number, instant: boolean) {
+    if (last && shown && jumped(last, target)) { from = shown; w = 0; holding = true; heldScene = scene; }
+    last = target;
+    if (from && !(holding && busy && scene === heldScene)) {
+      holding = false;
+      w = instant || dt <= 0 ? 1 : Math.min(1, w + dt / duration);
+      if (w >= 1) from = null;
+    }
+    if (!from) { shown = lut = target; return; }
+    const eased = smoothstep(0, 1, w);
+    shown = mixDisplay(from, target, eased);
+    lut = mixDisplay(from, target, Math.round(eased * LUT_STEPS) / LUT_STEPS);
+  }
+  return {step, reset, get shown() { return shown; }, get lut() { return lut; }, get active() { return !!from; }};
+}
 
 export function makeAtmosphere(gl: WebGL2RenderingContext) {
   function allocate(half: boolean) {

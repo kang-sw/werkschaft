@@ -92,21 +92,66 @@
     if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(growCtext);
     growCtext();
   }
+  function preRouterHasItems(value) {
+    return Array.isArray(value) ? value.length > 0 : !!value;
+  }
+  // Attachments no longer skip the pre-router; a direct command caller that
+  // carries them is still counted as a file send.
+  function preRouterBodyHasAttachments(body) {
+    if (!body || typeof body !== "object") return false;
+    return preRouterHasItems(body.images) ||
+      preRouterHasItems(body.refs) ||
+      preRouterHasItems(body.refNums) ||
+      preRouterHasItems(body.textFiles) ||
+      preRouterHasItems(body.textFileRefs) ||
+      preRouterHasItems(body.files) ||
+      preRouterHasItems(body.fileRefs) ||
+      preRouterHasItems(body.picks) ||
+      preRouterHasItems(body.consoles);
+  }
+  // Only mechanical invariants skip the pre-router: commands (fields or a
+  // leading / or !) and a direct Lead choice (explicit steer, direct_lead,
+  // or an Explore card handoff). Quoted markup, attachments and short
+  // confirmations all reach the classifier.
+  function preRouterBodyIsNonRouter(body) {
+    if (!body || typeof body !== "object") return false;
+    if (body.command || body.args) return true;
+    if (body.steer === true || body.direct_lead === true || (typeof body.router_card_id === "string" && body.router_card_id)) return true;
+    if (typeof body.text === "string") {
+      var trimmed = body.text.trim();
+      if (trimmed.charAt(0) === "/" || trimmed.charAt(0) === "!") return true;
+    }
+    return false;
+  }
+  function preRouterSessionEnabled() {
+    var trigger = doc.getElementById("session-controls-trigger");
+    return !!(trigger && trigger.getAttribute("data-pre-router") === "1");
+  }
+  function preRouterEligible(body) {
+    if (preRouterBodyIsNonRouter(body)) return false;
+    if (!liveMode || assetsSkewed || !preRouterSessionEnabled()) return false;
+    return !!(routerStack && routerStack.available(rid));
+  }
   // post sends a write route's JSON body; done(ok, answer) gets the parsed
   // answer, or the server's refusal text. The third argument is true when
   // transport failed before a full response. A route is the session's own
   // unless it starts with "/", a daemon-wide route.
-  function post(route, body, done, fromOutbox = false) {
+  // For "message" sends, routerEligible is undefined for direct callers and
+  // the precomputed boolean verdict for outbox sends (never recomputed here).
+  function post(route, body, done, routerEligible) {
     if ((route === "steer" || route === "steer-all") && typeof boardIncarnation === "string") body.boardIncarnation = boardIncarnation;
     if (!window.fetch) { done(false, wsT("js.post.nobrowser")); return; }
     // Direct command sends also use /message, but have no routed receipt path.
     var headers = { "Content-Type": "application/json" };
     if (route === "message") {
-      if (fromOutbox && routerStack && liveMode && !assetsSkewed && routerStack.available(rid)) {
+      var fromOutbox = typeof routerEligible === "boolean";
+      if (fromOutbox && routerEligible) {
         headers["X-WS-Router"] = "1";
         routerDiagSent++;
       } else if (!fromOutbox) {
-        routerDiagSkips[body && (body.files || body.fileRefs) ? "file_send" : "direct_send"]++;
+        routerDiagSkips[preRouterBodyHasAttachments(body) ? "file_send" : "direct_send"]++;
+      } else if (preRouterBodyIsNonRouter(body)) {
+        routerDiagSkips.direct_send++;
       } else if (assetsSkewed) {
         routerDiagSkips.assets_skewed++;
       } else if (!liveMode) {

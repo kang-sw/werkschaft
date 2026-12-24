@@ -13,7 +13,7 @@ import { createInterface } from "node:readline";
 import { gunzipSync } from "node:zlib";
 import { waitUntil } from "../../internal/wstestutil/js/testwait.mjs";
 import resolveCommand from "./resolve-command.cjs";
-import { verifyModels } from "./verify-models.mjs";
+import { verifyModels, verifyFallback } from "./verify-models.mjs";
 import { verifyDegeneration } from "./verify-degeneration.mjs";
 import { SessionModels, installOpenRouterIdentity, stampUsageEvent } from "./model-metadata.mjs";
 
@@ -1161,6 +1161,7 @@ async function verify(binary, electron) {
     console.log("PASS disposal before exit after abort failure, no exit on disposal failure during open");
     console.log("PASS WASM loading, opening UI response, malformed provider headers");
     await verifyModels({ dir, slots, listen, start, openLine, secrets });
+    await verifyFallback({ dir, slots, listen, start, openLine, secrets });
     await shared();
     await verifyDegeneration({ slots, start, answer });
     await dedicated();

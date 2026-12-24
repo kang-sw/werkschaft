@@ -10,7 +10,14 @@ import { scriptCatalog } from "./catalog.ts";
 import { createLiveMemory } from "./live-memory.ts";
 
 const assets = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
-const source = (name: string) => readFileSync(new URL(name, assets), "utf8");
+const STATE_MACHINE_PARTS = [
+  "dashboard-companion-state-machine.js",
+  "dashboard-companion-state-machine-recovery.js",
+  "dashboard-companion-state-machine-lifecycle.js",
+  "dashboard-companion-state-machine-host.js",
+];
+const source = (name: string) => (name === "dashboard-companion-state-machine.js" ? STATE_MACHINE_PARTS : [name])
+  .map(file => readFileSync(new URL(file, assets), "utf8")).join("");
 const lib = { createClassicTranslator, URGENT_CLASSIC_KINDS, urgentClassicKinds, shouldDropScriptIntent, translateUpdateClassic };
 
 test("clip-less directed beats keep script base ownership and directed expression/gaze", async t => {

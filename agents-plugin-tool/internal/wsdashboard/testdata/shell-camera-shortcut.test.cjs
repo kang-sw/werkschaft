@@ -311,6 +311,10 @@ test('shCamToggle shares lazy mount and ignores a second click while loading', a
 async function openReview(result = { ok: true }) {
   const ent = createReceiverFrame();
   const { contentWindow: frame, contentDocument: doc } = ent.el;
+  const focusCalls = [];
+  ent.el.focus = opts => focusCalls.push(['iframe', opts ? { ...opts } : opts]);
+  const ctext = doc.getElementById('ctext');
+  ctext.focus = opts => focusCalls.push(['ctext', opts ? { ...opts } : opts]);
   const sent = [], replies = [], insertions = [], steers = [], closed = [];
   const location = { origin: 'https://dashboard.test' };
   const layer = { children: [], appendChild(el) { this.children.push(el); } };
@@ -378,7 +382,7 @@ async function openReview(result = { ok: true }) {
     view.dispatchEvent(Object.assign(new Event('message'), { source, origin, data }));
   }
   return {
-    ent, frame, doc, shell, pin, host, overlay, review, layer, popups, closed, ctx: f.ctx,
+    ent, frame, doc, shell, pin, host, overlay, review, layer, popups, closed, focusCalls, ctx: f.ctx,
     sent, replies, insertions, steers, request,
     send(data, source = shell, origin) { message(frame, data, source, origin); },
     ack(data, source = frame, origin) { message(shell, data, source, origin); },
@@ -390,58 +394,42 @@ async function openReview(result = { ok: true }) {
   };
 }
 
-test('review owns one local popup, forwards typed text, and releases the pagehide listener', async () => {
+test('review omits pre-attach note popup, focuses pinned composer on applied close, and releases pagehide listener', async () => {
   const f = await openReview();
   assert.equal(f.overlay.doc, f.ctx.doc);
   assert.equal(f.overlay.recipient, f.pin.label);
+  assert.equal('openCaptureNote' in f.overlay.host, false);
   assert.equal(getEventListeners(f.frame, 'pagehide').length, 1);
-  const applied = [];
-  const target = { value: 'draft', onApply: (text, steer) => applied.push([text, steer]) };
-  const popup = f.overlay.host.openCaptureNote(f.layer, target);
-  assert.equal(popup.opts.document, f.ctx.doc);
-  assert.equal(popup.opts.window, f.shell);
-  assert.equal(popup.target.kind, 'capture-note');
-  assert.equal(popup.target.value, 'draft');
-  popup.target.onApply({ target: popup.target, text: 'revised' });
-  await flushMicrotasks();
-  assert.deepEqual(applied, [['revised', false]]);
-  assert.equal(f.overlay.host.openCaptureNote(f.layer, target), popup);
-  popup.target.onApply({ target: popup.target, text: 'send' });
-  popup.opts.onSendAndSteer(popup.target);
-  await flushMicrotasks();
-  assert.deepEqual(applied, [['revised', false], ['send', true]]);
-  assert.deepEqual(f.layer.children, [popup]);
-  assert.equal(f.popups.length, 1);
+  assert.equal(f.popups.length, 0);
   assert.equal(f.sent.length, 0);
   f.review.close('cancel');
-  assert.equal(popup.destroyed, true);
+  assert.equal(f.popups.length, 0);
+  assert.deepEqual(f.focusCalls, [], 'cancel does not focus the composer');
   assert.equal(getEventListeners(f.frame, 'pagehide').length, 0);
   assert.deepEqual(f.closed, ['cancel']);
-});
 
-test('the capture popup delegates eligibility, mic and transcripts to its shell voice field', async () => {
-  const f = await openReview();
-  const popup = f.overlay.host.openCaptureNote(f.layer, { value: 'draft' });
-  const input = {}, button = {}, voice = {}, events = [];
-  const callbacks = {
-    onStateChange: state => events.push(state),
-    onEligibilityChange: eligible => events.push(eligible),
-    onTranscript: info => events.push(info.text),
-  };
-  assert.equal(popup.opts.attachVoice(input, button, callbacks), null);
-  f.shell.WsVoiceInput = {
-    attachField(ta, options) {
-      assert.equal(ta, input);
-      assert.equal(options.button, button);
-      options.onEligibilityChange(true);
-      options.onStateChange('recording');
-      options.onVoiceCommitted('dictated');
-      return voice;
-    },
-  };
-  assert.equal(popup.opts.attachVoice(input, button, callbacks), voice);
-  assert.deepEqual(events, [true, 'recording', 'dictated']);
-  f.review.close('cancel');
+  // On applied close without sendAndSteer, focus lands on the pinned frame and #ctext.
+  const f2 = await openReview();
+  const pending = f2.attach({ ...f2.request, spec: { ...f2.request.spec, note: '' } }, false);
+  f2.send(pending.data);
+  f2.ack(f2.replies[0]);
+  assert.deepEqual({ ...await pending.reply }, { ok: true, reason: '' });
+  f2.review.close('applied');
+  assert.deepEqual(f2.focusCalls, [
+    ['iframe', { preventScroll: true }],
+    ['ctext', { preventScroll: true }],
+  ]);
+  assert.equal(getEventListeners(f2.frame, 'pagehide').length, 0);
+  assert.deepEqual(f2.closed, ['applied']);
+
+  // sendAndSteer=true skips post-attach composer focus.
+  const f3 = await openReview();
+  const steered = f3.attach(f3.request, true);
+  f3.send(steered.data);
+  f3.ack(f3.replies[0]);
+  await steered.reply;
+  f3.review.close('applied');
+  assert.deepEqual(f3.focusCalls, []);
 });
 
 test('Apply accepts only the pinned source, origin, document, generation and correlated ack', async () => {

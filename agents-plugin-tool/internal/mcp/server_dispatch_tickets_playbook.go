@@ -213,12 +213,17 @@ func (s *Server) handleTicketsClose(ctx context.Context, id json.RawMessage, arg
 		}
 		return toolTextResponse(id, "", err)
 	}
+	var caller indexCaller
+	if !plain {
+		caller = s.captureIndexCaller(ctx, root)
+	}
+	unlock()
 	text := formatTicketMutate("closed", result)
 	if reviewGate != nil {
 		text += reviewGate.text()
 	}
 	text += guard.text()
-	text += s.indexPiggyback(root, wsindex.OpClose, strings.TrimSuffix(filepath.Base(result.NewPath), ".md"), guard.override)
+	text += s.indexPiggyback(ctx, root, wsindex.OpClose, strings.TrimSuffix(filepath.Base(result.NewPath), ".md"), guard.override, caller)
 	if plain {
 		// No branch to merge and no review watermark outside Git.
 		return toolTextResponse(id, text, nil)
@@ -383,10 +388,15 @@ func (s *Server) handleTicketsMove(ctx context.Context, id json.RawMessage, args
 		}
 		return toolTextResponse(id, "", err)
 	}
-	return toolTextResponse(id, formatTicketMutate("moved", result)+guard.text()+s.indexPiggyback(root, wsindex.OpRegister, strings.TrimSuffix(filepath.Base(result.NewPath), ".md"), guard.override), nil)
+	var caller indexCaller
+	if !plain {
+		caller = s.captureIndexCaller(ctx, root)
+	}
+	unlock()
+	return toolTextResponse(id, formatTicketMutate("moved", result)+guard.text()+s.indexPiggyback(ctx, root, wsindex.OpRegister, strings.TrimSuffix(filepath.Base(result.NewPath), ".md"), guard.override, caller), nil)
 }
 
-func (s *Server) handleTicketsCreateEmpty(id json.RawMessage, args, meta map[string]any) response {
+func (s *Server) handleTicketsCreateEmpty(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
 	if hasSpecStemArgument(args) {
 		return toolTextResponse(id, "", fmt.Errorf("tickets tools use ticket_stem, not spec_stem"))
 	}
@@ -419,7 +429,11 @@ func (s *Server) handleTicketsCreateEmpty(id json.RawMessage, args, meta map[str
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	return toolTextResponse(id, strings.ReplaceAll(formatTicketCreate(result), "ws/", s.runtimeNamespace()+"/")+s.indexPiggyback(root, wsindex.OpRegister, strings.TrimSuffix(filepath.Base(result.Path), ".md"), nil), nil)
+	var caller indexCaller
+	if !s.rootIsPlain(root) {
+		caller = s.captureIndexCaller(ctx, root)
+	}
+	return toolTextResponse(id, strings.ReplaceAll(formatTicketCreate(result), "ws/", s.runtimeNamespace()+"/")+s.indexPiggyback(ctx, root, wsindex.OpRegister, strings.TrimSuffix(filepath.Base(result.Path), ".md"), nil, caller), nil)
 }
 
 func (s *Server) handleTicketsTemplate(id json.RawMessage, args map[string]any) response {
@@ -472,7 +486,7 @@ func (s *Server) handleTicketsSageGate(id json.RawMessage, args, meta map[string
 	return toolTextResponse(id, strings.ReplaceAll(formatSageGate(result), "ws/", s.runtimeNamespace()+"/"), nil)
 }
 
-func (s *Server) handleTicketsSageStamp(id json.RawMessage, args, meta map[string]any) response {
+func (s *Server) handleTicketsSageStamp(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
 	if hasSpecStemArgument(args) {
 		return toolTextResponse(id, "", fmt.Errorf("tickets tools use ticket_stem, not spec_stem"))
 	}
@@ -495,7 +509,11 @@ func (s *Server) handleTicketsSageStamp(id json.RawMessage, args, meta map[strin
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	return toolTextResponse(id, strings.ReplaceAll(formatSageRecord(result), "ws/", s.runtimeNamespace()+"/")+s.indexPiggyback(root, wsindex.OpRegister, stem, nil), nil)
+	var caller indexCaller
+	if !s.rootIsPlain(root) {
+		caller = s.captureIndexCaller(ctx, root)
+	}
+	return toolTextResponse(id, strings.ReplaceAll(formatSageRecord(result), "ws/", s.runtimeNamespace()+"/")+s.indexPiggyback(ctx, root, wsindex.OpRegister, stem, nil, caller), nil)
 }
 
 func (s *Server) handleTicketsVerify(id json.RawMessage, args, meta map[string]any) response {
@@ -649,7 +667,9 @@ func (s *Server) handlePlaybookRender(id json.RawMessage, args, meta map[string]
 	}
 	path, planPath, recommendedTier, err := renderPlaybookWithPlanGrouped(s, strings.TrimSpace(renderSessionKey), renderProfile, rsrcRoot, worktreeRoot, name, group, callerContext, s.configOptions(), mintRoot, parentKey, renderWorkflowLangRV.Value, renderOverrideLookup, tierOverride, planStem)
 	harness := s.playbookHarness()
-	text := s.withRecommendedRenderBindingFor(path, harness, recommendedTier, s.sessionConfigOptions(renderSessionKey), renderSessionKey, s.tierLeadHarnessForKey(harness, renderSessionKey))
+	// harness is the discovered caller harness (no render argument names
+	// one), so its bundles are discovered with the key too (7334).
+	text := s.withRecommendedRenderBindingIn(path, harness, recommendedTier, s.sessionConfigOptions(renderSessionKey), renderSessionKey, s.tierContext(harness, renderSessionKey))
 	if planPath != "" {
 		text += "\n" + planPathLinePrefix + planPath
 	}

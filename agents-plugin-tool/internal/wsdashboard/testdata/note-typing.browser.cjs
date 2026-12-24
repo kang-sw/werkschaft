@@ -21,14 +21,14 @@ function func(name) {
     const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
     await page.route('**/*', route => route.abort());
     let css = readAssetSource('wswhiteboard', 'page.css') + readAssetSource('wsdashboard', 'dashboard.css');
-    if (baseline) css = css.replace(['dashboard-rail.css', 'dashboard-rail-overlays.css', 'dashboard-rail-popovers.css', 'dashboard-rail-leads.css', 'dashboard-gallery.css'].map(f => fs.readFileSync(path.join(assets, f), 'utf8')).join(''), fs.readFileSync(path.join(baseline, 'dashboard-rail.css'), 'utf8'));
+    if (baseline) css = css.replace(['dashboard-rail.css', 'dashboard-rail-tree.css', 'dashboard-rail-overlays.css', 'dashboard-rail-popovers.css', 'dashboard-rail-leads.css', 'dashboard-rail-leads-compact.css', 'dashboard-gallery.css', 'dashboard-gallery-dock.css'].map(f => fs.readFileSync(path.join(assets, f), 'utf8')).join(''), fs.readFileSync(path.join(baseline, 'dashboard-rail.css'), 'utf8'));
     // Fixed fixture geometry only; selectors/containment remain production-owned.
     css += ' #bcol{display:block!important;height:900px;overflow:auto} #grid{height:1000px!important}';
     const history = '<div class="msg user"><div class="bub">History <span>text</span></div></div>'.repeat(1500);
     const board = Array.from({ length: 100 }, (_, i) => '<section class="topic" data-topic="t' + i + '"><header class="tophead">Topic ' + i + '</header>' + '<div class="md"><p>Board text <b>bold</b><span> line</span></p></div>'.repeat(25) + (i === 0 ? '<button id="topic-note" class="tnote-toggle">Note</button><div class="card" data-id="1"><button id="item-note" class="note-toggle">Note</button></div>' : '') + '</section>').join('');
     await page.setContent('<!doctype html><html><head><style>' + css + '</style></head><body class="dash" data-dashboard-layout="split"><div class="dbody"><div id="grid" class="dgrid live" data-layout="split"><div class="convo">' + history + '</div><div id="bcol" class="bcol"><div id="r-board" class="r-board">' + board + '</div></div><div id="composer" class="composer"><div id="cchips" class="cchips"></div><textarea id="ctext"></textarea></div></div></div><div class="bpzone"></div></body></html>');
     await page.evaluate(() => { window.wsT = k => k; });
-    await page.addScriptTag({ content: fs.readFileSync(path.join(assets, 'capsules.js'), 'utf8') });
+    await page.addScriptTag({ content: readAssetSource('wsdashboard', 'capsules.js') });
     await page.addScriptTag({ content: readAssetSource('wswhiteboard', 'board-popup-composer.js') });
     await page.addScriptTag({ content: `
       var doc=document,cimgs=null;

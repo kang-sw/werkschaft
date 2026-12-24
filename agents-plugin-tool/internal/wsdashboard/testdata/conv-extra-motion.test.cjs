@@ -4,12 +4,13 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { installDocumentFragments } = require("./document-fragments.cjs");
+const { readAssetSource } = require("./asset-source.cjs");
 
 const assetsDir = path.resolve(__dirname, "../assets");
-const adapterOnlySource = fs.readFileSync(path.join(assetsDir, "dashboard-conv-motion.js"), "utf8");
+const adapterOnlySource = readAssetSource("wsdashboard", "dashboard-conv-motion.js");
 const motionSource = fs.readFileSync(path.join(assetsDir, "generated", "conv-motion-classic.mjs"), "utf8") + "\n" +
   adapterOnlySource;
-const dashboardSource = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");
+const dashboardSource = ["dashboard.js", "dashboard-layout-answers.js"].map(f => fs.readFileSync(path.join(assetsDir, f), "utf8")).join("");
 
 function makeCanvasCtx(log) {
   const grad = { addColorStop() {} };
@@ -993,7 +994,7 @@ test("companion relay resets typing, timers and observers across warm swaps and 
     const fns = [...map.values()]; map.clear(); fns.forEach(fn => fn());
   };
   installDocumentFragments(ctx);
-  vm.runInContext(fs.readFileSync(path.join(assetsDir, "dashboard-companion-relay.js"), "utf8"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-relay.js"), ctx);
   ctx.companionRelayGate(true);
   flush(frames); flush(timers);
   listeners.get("input").fn({ target: { matches: () => true } });

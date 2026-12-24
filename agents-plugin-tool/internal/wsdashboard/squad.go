@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 )
 
 // The Squad Leader: per worktree, the topmost active, top-level, ordinary
@@ -123,6 +125,16 @@ func squadIdentity(reg Registration) (string, bool) {
 	return "", false
 }
 
+func sessionActiveWorkflowMode(meta AgentSessionMeta) string {
+	if meta.WorkflowModeActive != "" {
+		return meta.WorkflowModeActive
+	}
+	if meta.WorkflowModeApplied != "" {
+		return meta.WorkflowModeApplied
+	}
+	return meta.WorkflowModeEffective
+}
+
 func (d *Daemon) squadEligible(s Session, scope layoutScope, resolved bool, now time.Time) bool {
 	reg := s.Registration
 	if !resolved || s.Hidden || reg.Unlisted || reg.Agent || reg.ParentReplyID != "" ||
@@ -134,6 +146,9 @@ func (d *Daemon) squadEligible(s Session, scope layoutScope, resolved bool, now 
 			return false
 		}
 		reg = registrationClosedAt(reg, rec.ClosedAt)
+	}
+	if meta, ok := d.agentSessionMeta(reg.ReplyID); ok && sessionActiveWorkflowMode(meta) == string(wsflowmode.ModeVanilla) {
+		return false
 	}
 	switch DeriveSessionLifecycle(reg, s.Hidden, now) {
 	case SessionActiveOn, SessionAsleep, SessionStopped:
@@ -380,7 +395,7 @@ type squadFingerprint struct {
 	ParentReplyID, Project, GitCommonDir, RegisteredAt, EndedAt, HostExitReason, Label string
 	Lifecycle                                                                          SessionLifecycle
 	Record, Lead, Parent, Mini, Card                                                   bool
-	CompanionRole, ClosedAt                                                            string
+	CompanionRole, ClosedAt, WorkflowModeActive                                        string
 }
 
 func (d *Daemon) squadSessionChanged(id string) {
@@ -413,6 +428,9 @@ func (d *Daemon) squadSessionChanged(id string) {
 				f.Record, f.Lead, f.Parent = true, rec.Lead, rec.Parent != nil
 				f.CompanionRole, f.ClosedAt = rec.CompanionRole, rec.ClosedAt
 				r = registrationClosedAt(r, rec.ClosedAt)
+			}
+			if meta, ok := d.agentSessionMeta(id); ok {
+				f.WorkflowModeActive = sessionActiveWorkflowMode(meta)
 			}
 			f.Lifecycle = DeriveSessionLifecycle(r, s.Hidden, now)
 		}

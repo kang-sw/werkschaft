@@ -299,3 +299,74 @@ func TestRailSquadLeaderTemplateScenarios(t *testing.T) {
 		}
 	})
 }
+
+func TestRailRowWorkflowModeOverrideBadgeAndPlainFolderAttr(t *testing.T) {
+	render := func(ws RailWorkspace) string {
+		t.Helper()
+		reg, err := renderRailRegion(RailView{Workspaces: []RailWorkspace{ws}, CanSpawn: true}, "en")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(reg.HTML)
+	}
+
+	ws := RailWorkspace{
+		Name: "plain-dir",
+		Path: "/plain",
+		Repo: false,
+		Sessions: []RailRow{
+			{ReplyID: "ov-van", Harness: "claude", Live: true, Lifecycle: SessionActiveOn, WorkflowModeActive: "vanilla", WorkflowModeOverride: true},
+			{ReplyID: "ov-wsf", Harness: "claude", Live: true, Lifecycle: SessionActiveOn, WorkflowModeActive: "wsflow", WorkflowModeOverride: true},
+			{ReplyID: "ov-fb", Harness: "claude", Live: true, Lifecycle: SessionActiveOn, WorkflowModeActive: "vanilla", WorkflowModeOverride: true, WorkflowModeFallback: true},
+			{ReplyID: "norm", Harness: "claude", Live: true, Lifecycle: SessionActiveOn, WorkflowModeActive: "wsflow", WorkflowModeOverride: false},
+		},
+	}
+	raw := render(ws)
+	assertContains(t, "plain folder rnew attr", raw, []string{`class="rnew"`, `data-plain-folder="1"`}, nil)
+
+	rowHTML := func(rid string) string {
+		t.Helper()
+		re := regexp.MustCompile(`<div class="rs[^"]*" data-rid="` + regexp.QuoteMeta(rid) + `"[\s\S]*?<template class="shp-source"`)
+		m := re.FindString(raw)
+		if m == "" {
+			t.Fatalf("row %s not found in rail:\n%s", rid, raw)
+		}
+		return m
+	}
+
+	assertContains(t, "vanilla override rail row", rowHTML("ov-van"),
+		[]string{
+			`data-workflow-mode-override="1"`,
+			`data-workflow-mode-active="vanilla"`,
+			`class="chip wm-rail-badge wm-ov-vanilla"`,
+			`data-workflow-mode-override-badge="vanilla"`,
+			`General purpose`,
+		},
+		nil)
+	assertContains(t, "wsflow override rail row", rowHTML("ov-wsf"),
+		[]string{
+			`data-workflow-mode-override="1"`,
+			`data-workflow-mode-active="wsflow"`,
+			`class="chip wm-rail-badge wm-ov-wsflow"`,
+			`data-workflow-mode-override-badge="wsflow"`,
+			`Full workflow`,
+		},
+		nil)
+	assertContains(t, "fallback suppresses rail badge", rowHTML("ov-fb"),
+		[]string{`data-workflow-mode-override="1"`},
+		[]string{`wm-rail-badge`, `data-workflow-mode-override-badge`})
+	assertContains(t, "default row omits override badge", rowHTML("norm"),
+		nil,
+		[]string{`data-workflow-mode-override`, `wm-rail-badge`, `data-workflow-mode-override-badge`})
+
+	// Plain-folder attribute is absent on git-repo worktree .rnew buttons.
+	gitRaw := render(RailWorkspace{
+		Name:      "git-repo",
+		Path:      "/repo",
+		Repo:      true,
+		Worktrees: []RailWorktree{{Path: "/repo", Branch: "main"}},
+	})
+	assertContains(t, "git worktree rnew lacks data-plain-folder", gitRaw,
+		[]string{`class="rnew"`},
+		[]string{`data-plain-folder="1"`})
+}

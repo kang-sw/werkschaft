@@ -9,7 +9,7 @@ import (
 // 36px topbar, 26px bottom bar, active tonal+left-bar rail row, and scrolled
 // well clip rules in the bundled dashboard assets.
 func TestIdeShellPhase1Assets(t *testing.T) {
-	css := mustAsset(t, "dashboard-ide-shell.css")
+	css := mustAsset(t, "dashboard-ide-shell.css") + mustAsset(t, "dashboard-ide-shell-handles.css")
 	for _, want := range []string{
 		"--d-shell-bg: #e7e7e2;",
 		"--d-stage-bg: #f4f4f1;",
@@ -76,7 +76,7 @@ func TestIdeShellPhase1Assets(t *testing.T) {
 // that unframed (Frame: false) standalone renders keep their in-page .rfoot
 // and .tcen controls per decision (1724).
 func TestIdeShellPhase2AssetsAndUnframedFallback(t *testing.T) {
-	css := mustAsset(t, "dashboard-ide-shell.css")
+	css := mustAsset(t, "dashboard-ide-shell.css") + mustAsset(t, "dashboard-ide-shell-handles.css")
 	for _, want := range []string{
 		// Side cells size to content while #talert is hidden so the usage pill can
 		// use the free middle space; a visible #talert restores symmetric 1fr columns.
@@ -160,7 +160,7 @@ func TestIdeShellDaemonConfirmOverlayCSS(t *testing.T) {
 		t.Fatalf("dashboardStyleFiles must load dashboard-ide-shell.css (%d) after dashboard-daemon-confirm.css (%d)", shellIdx, confirmIdx)
 	}
 
-	shellCSS := mustAsset(t, "dashboard-ide-shell.css")
+	shellCSS := mustAsset(t, "dashboard-ide-shell.css") + mustAsset(t, "dashboard-ide-shell-handles.css")
 	for _, want := range []string{
 		"top: calc(var(--toph, 36px) + var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px));",
 		"top: calc(var(--toph, 36px) + var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px) + 8px);",

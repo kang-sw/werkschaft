@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"html/template"
+	"io"
 	"io/fs"
 	"regexp"
 	"strings"
@@ -25,7 +26,7 @@ import (
 // (wswhiteboard.RenderRegions); the rest render from the view model
 // (pageview.go).
 
-//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-permission.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/rail-sources.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-weather.js assets/cards.js assets/cards-*.js assets/preview.js assets/preview-*.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
+//go:embed assets/dashboard.tmpl assets/dashboard-reply.tmpl assets/dashboard-wbupdate.tmpl assets/dashboard-permission.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/ext-chat-drawer.css assets/ext-chat-drawer-room.css assets/ext-chat-drawer-mail.css assets/ext-chat-drawer-threads.css assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/capsules-*.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/ws-input-*.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail-layout.js assets/rail-attention.js assets/rail.js assets/rail-sources.js assets/memo.js assets/memo-*.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/usage-*.css assets/gallery.js assets/gal-rail-preview.js assets/gal-launch.js assets/gal-launch-*.js assets/cards.js assets/cards-*.js assets/preview.js assets/preview-*.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/terminal-*.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview-cards.js assets/overview-refresh.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
 
 var dashboardFS embed.FS
 
@@ -33,6 +34,8 @@ var dashboardFS embed.FS
 // stylesheets. Joining without separators preserves the original single IIFE,
 // declaration hoisting, initialization order, CSS cascade and asset identity.
 var railScriptFiles = []string{
+	"rail-layout.js",
+	"rail-attention.js",
 	"rail.js",
 	"rail-sources.js",
 }
@@ -40,6 +43,7 @@ var railScriptFiles = []string{
 var dashboardScriptFiles = []string{
 	"dashboard-desktop-caps.js",
 	"dashboard.js",
+	"dashboard-layout-answers.js",
 	"dashboard-convo-glue.js",
 	"dashboard-session-scope.js",
 	"wb/layout-phase.js",
@@ -47,25 +51,37 @@ var dashboardScriptFiles = []string{
 	"wb/activity-lease.js",
 	"dashboard-ticks.js",
 	"dashboard-time-format.js",
+	"dashboard-convo-scroll-core.js",
 	"dashboard-convo-scroll.js",
+	"dashboard-jank-core.js",
+	"dashboard-jank-ingest.js",
 	"dashboard-jank.js",
 	"dashboard-shader-pack-feed.js",
 	"dashboard-shader-pack-overlay.js",
+	"dashboard-scenery-shell.js",
 	"dashboard-scenery-manager.js",
 	"dashboard-frontend-dump-zip.js",
+	"dashboard-frontend-dump-collect-companion.js",
 	"dashboard-frontend-dump-collect.js",
 	"dashboard-frontend-dump-core.js",
 	"dashboard-frontend-dump.js",
 	"dashboard-animation.js",
+	"dashboard-board-swap.js",
 	"dashboard-board.js",
 	"dashboard-board-json.js",
+	"dashboard-board-json-apply.js",
 	"dashboard-board-mount.js",
 	"dashboard-board-export.js",
+	"dashboard-board-staging-keep.js",
 	"dashboard-board-staging.js",
 	"dashboard-board-sheetkeep.js",
+	"dashboard-board-virtual-state.js",
 	"dashboard-board-virtual.js",
+	"dashboard-board-virtual-reconcile.js",
 	"dashboard-board-stub.js",
+	"dashboard-board-stub-fill.js",
 	"dashboard-board-gesture.js",
+	"dashboard-board-gesture-frame.js",
 	"dashboard-board-free-canvas.js",
 	"dashboard-board-scroll.js",
 	"dashboard-board-anchor.js",
@@ -73,6 +89,10 @@ var dashboardScriptFiles = []string{
 	"dashboard-board-dial.js",
 	"conv-date-separator-classic.mjs",
 	"dashboard-conversation.js",
+	"dashboard-conversation-merge.js",
+	"dashboard-conversation-dates.js",
+	"dashboard-conversation-residency.js",
+	"dashboard-conv-navigation-history.js",
 	"dashboard-conv-navigation.js",
 	"dashboard-conv-rich-render.js",
 	"dashboard-conv-closed.js",
@@ -82,8 +102,11 @@ var dashboardScriptFiles = []string{
 	"dashboard-wbupdate-cards.js",
 	"conv-motion-classic.mjs",
 	"dashboard-conv-motion.js",
+	"dashboard-conv-motion-engine.js",
+	"dashboard-conv-motion-spawns.js",
 	"dashboard-bundles.js",
 	"dashboard-hud.js",
+	"dashboard-hud-tooltip.js",
 	"dashboard-composer.js",
 	"dashboard-composer-references.js",
 	"dashboard-composer-input.js",
@@ -93,34 +116,51 @@ var dashboardScriptFiles = []string{
 	"dashboard-composer-binfiles.js",
 	"dashboard-composer-pickers.js",
 	"dashboard-composer-highlight.js",
+	"dashboard-composer-selections-scope.js",
 	"dashboard-composer-selections.js",
+	"dashboard-composer-selections-frames.js",
+	"dashboard-composer-send.js",
 	"dashboard-composer-delivery.js", "dashboard-composer-outbox-bubble.js",
 	"session-controls-classic.mjs",
 	"dashboard-whiteboard-only.js",
 	"dashboard-composer-exec.js",
+	"dashboard-composer-exec-model.js",
 	"dashboard-composer-ucmd-editor.js",
 	"dashboard-composer-ucmd-card.js",
+	"dashboard-composer-ucmd-card-drawer.js",
 	"dashboard-composer-ucmd.js",
+	"dashboard-composer-ucmd-render.js",
 	"dashboard-composer-restore.js",
 	"dashboard-composer-status.js",
+	"dashboard-composer-status-actions.js",
 	"dashboard-cron.js",
 	"dashboard-exec-hud.js",
+	"dashboard-exec-hud-render.js",
 	"dashboard-exec-hud-peek.js",
+	"dashboard-exec-hud-peek-output.js",
+	"dashboard-bg-exec-monitor-state.js",
 	"dashboard-bg-exec-monitor.js",
 	"dashboard-composer-keyboard.js",
 	"dashboard-actions.js",
 	"dashboard-drawer.js",
 	"dashboard-ticketmap.js",
+	"dashboard-ticketmap-ui.js",
+	"dashboard-ticketmap-lifecycle.js",
 	"dashboard-ticketmap-viewb.js",
+	"dashboard-ticketmap-viewb-layout.js",
 	"dashboard-ticketmap-geom.js",
 	"dashboard-ticketmap-date.js",
 	"dashboard-ticketmap-graph.js",
+	"dashboard-ticketmap-graph-render.js",
 	"dashboard-workpanel.js",
 	"dashboard-frame-inline.js",
 	"dashboard-frame-cap.js",
 	"dashboard-panel-freeze.js",
 	"dashboard-frames.js",
+	"dashboard-frames-nav.js",
+	"dashboard-frames-remount.js",
 	"dashboard-conversation-frames.js",
+	"dashboard-git-log.js",
 	"dashboard-git.js",
 	"dashboard-gitpage.js",
 	"dashboard-gitpage-wt.js",
@@ -129,15 +169,22 @@ var dashboardScriptFiles = []string{
 	"dashboard-tracker-support.js",
 	"dashboard-stream-input.js",
 	"dashboard-stream.js",
+	"dashboard-stream-patches.js",
+	"dashboard-stream-reload.js",
+	"dashboard-stream-connect.js",
 	"dashboard-session-swap.js",
 	"dashboard-session-reset.js",
 	"dashboard-daemon-confirm.js",
+	"dashboard-daemon-confirm-grants.js",
+	"dashboard-daemon-bridge-frame.js",
 	"dashboard-daemon-bridge.js",
 	"dashboard-daemon-guide.js",
 	"dashboard-daemon-guide-layout.js",
 	"dashboard-daemon-guide-intro.js",
 	"dashboard-daemon-guide-steps.js",
 	"dashboard-rail.js",
+	"dashboard-rail-render.js",
+	"dashboard-rail-interactions-drag.js",
 	"dashboard-rail-interactions.js",
 	"dashboard-workspace-admission.js",
 	"dashboard-rail-popovers.js",
@@ -146,12 +193,17 @@ var dashboardScriptFiles = []string{
 	"dashboard-rail-worktree-actions.js",
 	"dashboard-remote-chat.js",
 	"dashboard-rail-forget.js",
+	"dashboard-holders-state.js",
 	"dashboard-holders.js",
 	"lock-pool-classic.mjs",
 	"dashboard-locks.js",
+	"dashboard-locks-panel.js",
 	"dashboard-locks-view.js",
+	"dashboard-locks-telemetry.js",
+	"dashboard-locks-timeline.js",
 	"dashboard-ephemeral.js",
 	"dashboard-lead-permissions.js",
+	"dashboard-lead-permissions-ui.js",
 	"dashboard-lead-hero.js",
 	"dashboard-harness-popover.js",
 	"dashboard-lead-menu.js",
@@ -159,32 +211,49 @@ var dashboardScriptFiles = []string{
 	"auth-refresh-classic.mjs",
 	"workflow-mode-banner-classic.mjs",
 	"dashboard-leads.js",
+	"dashboard-leads-quota.js",
 	"dashboard-bootstrap-prompt.js",
 	"dashboard-harness-switch.js",
 	"dashboard-new-session.js",
 	"dashboard-tier-picker.js",
 	"dashboard-session-hire.js",
 	"dashboard-session-view.js",
+	"dashboard-companion-relay-state.js",
 	"dashboard-companion-relay.js",
 	"dashboard-audit-window.js",
+	"dashboard-audit-window-do.js",
+	"dashboard-audit-window-format.js",
+	"dashboard-audit-window-interact.js",
+	"dashboard-audit-fetch.js",
+	"dashboard-audit-window-events.js",
 	"dashboard-audit.js",
 	"dashboard-audit-plan.js",
 	"dashboard-audit-rows.js",
+	"dashboard-audit-rows-sync.js",
+	"dashboard-audit-rows-pop.js",
 	"dashboard-ide-shell.js",
 	"dashboard-notifications.js",
 	"dashboard-cancel-journal.js",
 	"dashboard-drafts.js",
+	"dashboard-drafts-store.js",
+	"dashboard-drafts-commit-prep.js",
+	"dashboard-drafts-commit.js",
+	"dashboard-drafts-recovery.js",
 	"dashboard-shell-companion.js",
 	"dashboard-shell-host.js",
 	"dashboard-shell-controls.js",
+	"dashboard-shell-shortcuts.js",
 	"dashboard-shell-bridge.js",
 	"dashboard-mini-frame-emitter.js",
 	"dashboard-native-browser.js",
 	"dashboard-lifecycle.js",
 	"dashboard-runtime-update.js",
 	"dashboard-voice-ptt.js",
+	"dashboard-voice-ptt-actions.js",
 	"dashboard-voice.js",
+	"dashboard-voice-controller.js",
 	"dashboard-voice-field.js",
+	"dashboard-voice-native-duck.js",
 	"dashboard-voice-native.js",
 	"dashboard-voice-meeting.js",
 	"dashboard-numeric-input.js",
@@ -195,11 +264,13 @@ var dashboardScriptFiles = []string{
 	"dashboard-onboarding-workflow.js",
 	"dashboard-vrm-discovery.js",
 	"dashboard-onboarding-vrm.js",
+	"dashboard-onboarding-vrm-ui.js",
 	"dashboard-onboarding-tour.js",
 	"dashboard-onboarding-routing.js",
 	"dashboard-onboarding-advanced.js",
 	"dashboard-onboarding-release-notes.js",
 	"dashboard-onboarding.js",
+	"dashboard-onboarding-render.js",
 }
 
 var companionScriptFiles = []string{
@@ -214,12 +285,16 @@ var companionScriptFiles = []string{
 	"dashboard-companion-scenarios.js",
 	"dashboard-companion-state-machine-input.js",
 	"dashboard-companion-state-machine.js",
+	"dashboard-companion-state-machine-recovery.js",
+	"dashboard-companion-state-machine-lifecycle.js",
+	"dashboard-companion-state-machine-host.js",
 	"dashboard-companion-menu.js",
 	"dashboard-companion-reflex.js",
 	"dashboard-companion-guide.js",
 	"dashboard-companion-quip.js",
 	"dashboard-companion-alert.js",
 	"dashboard-companion-vrm-fx.js",
+	"dashboard-companion-vrm-studio-framing.js",
 	"dashboard-companion-vrm-studio.js",
 	"dashboard-companion-vrm-motion.js",
 	"dashboard-companion-vrm-props-paint.js",
@@ -235,6 +310,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-vrm-clip.js",
 	"dashboard-companion-clip-v2.js",
 	"dashboard-companion-vrm-clip-solvers.js",
+	"dashboard-companion-vrm-clip-rig-replay.js",
 	"dashboard-companion-vrm-clip-rig.js",
 	"dashboard-companion-vrm-spawn-atlas.js",
 	"dashboard-companion-vrm-spawn.js",
@@ -247,7 +323,8 @@ var companionScriptFiles = []string{
 	"dashboard-companion-vrm-textures.js",
 	"dashboard-companion-vrm-actuators.js",
 	"dashboard-companion-vrm-avatar.js",
-	"dashboard-companion-vrm-spring.js", "dashboard-companion-vrm.js",
+	"dashboard-companion-vrm-avatar-sync.js",
+	"dashboard-companion-vrm-spring.js", "dashboard-companion-vrm.js", "dashboard-companion-vrm-scene.js",
 	"dashboard-companion-messenger-md.js",
 	"dashboard-companion-messenger-resize.js",
 	"dashboard-companion-messenger-control.js",
@@ -255,14 +332,18 @@ var companionScriptFiles = []string{
 	"dashboard-companion-messenger-presence.js",
 	"dashboard-companion-messenger-host.js",
 	"dashboard-companion-stage-signals.js",
+	"dashboard-companion-stage-signals-state.js",
 	"dashboard-companion-stage-geometry.js",
+	"dashboard-companion-stage-layout-helpers.js",
 	"dashboard-companion-stage-layout.js",
 	"dashboard-companion-stage-bay.js",
 	"dashboard-weather-feed.js",
 	"dashboard-shader-pack-feed.js",
 	"dashboard-shader-pack-overlay.js",
 	"dashboard-companion-stage-window.js",
+	"dashboard-companion-stage-init.js",
 	"dashboard-companion-stage.js",
+	"dashboard-companion-stage-lifecycle.js",
 }
 
 var companionStyleFiles = []string{
@@ -279,45 +360,56 @@ var companionStyleFiles = []string{
 
 var dashboardStyleFiles = []string{
 	"dashboard.css",
+	"dashboard-status.css",
+	"dashboard-user-alert.css",
 	"dashboard-motion.css",
 	"dashboard-conversation.css",
+	"dashboard-conversation-projections.css",
 	"dashboard-composer.css",
+	"dashboard-composer-hud.css",
 	"dashboard-hold-confirm.css",
 	"dashboard-router.css",
 	"dashboard-hud-card.css",
 	"dashboard-agpanel.css",
 	"dashboard-composer-input.css",
 	"dashboard-conv-trace.css",
+	"dashboard-conv-trace-grid.css",
 	"dashboard-conv-turns.css",
 	"dashboard-conv-motion.css",
 	"dashboard-composer-md.css",
 	"dashboard-board.css",
+	"dashboard-board-controls.css",
 	"dashboard-preview-edit.css",
 	"dashboard-webcard-native.css",
 	"dashboard-preview-track.css",
 	"dashboard-preview-region.css",
 	"dashboard-board-audit.css",
 	"dashboard-layout.css",
+	"dashboard-layout-explorer.css",
 	"dashboard-files-write.css",
 	"dashboard-drawer.css",
 	"dashboard-ticketmap.css",
+	"dashboard-ticketmap-focus.css",
 	"dashboard-ticketmap-date.css",
 	"dashboard-workpanel.css",
 	"dashboard-git.css",
 	"dashboard-gitpage.css",
 	"dashboard-menus.css",
 	"dashboard-rail.css",
+	"dashboard-rail-tree.css",
 	"dashboard-rail-virtual.css",
 	"dashboard-rail-overlays.css",
 	"dashboard-rail-popovers.css",
 	"dashboard-context-bar.css",
 	"dashboard-session-usage.css",
 	"dashboard-rail-leads.css",
+	"dashboard-rail-leads-compact.css",
 	"dashboard-approval-fold.css",
 	"dashboard-rail-menu.css",
 	"dashboard-harness-selector.css",
 	"dashboard-bootstrap-prompt.css",
 	"dashboard-gallery.css",
+	"dashboard-gallery-dock.css",
 	"dashboard-gallery-launch.css",
 	"dashboard-shader-pack-overlay.css",
 	"dashboard-gallery-global.css",
@@ -334,11 +426,14 @@ var dashboardStyleFiles = []string{
 	"dashboard-daemon-guide.css",
 	"dashboard-daemon-guide-steps.css",
 	"dashboard-ide-shell.css",
+	"dashboard-ide-shell-handles.css",
 	"dashboard-titlebar.css",
 	"dashboard-remote-chat.css",
 	"dashboard-topbar-git-diff.css",
 	"dashboard-alert-history.css",
 	"dashboard-holders.css",
+	"dashboard-locks-timeline.css",
+	"dashboard-locks-detail.css",
 	"dashboard-locks.css",
 	"dashboard-ephemeral.css",
 	"dashboard-audit.css",
@@ -362,6 +457,13 @@ var dashboardStyleFiles = []string{
 	"dashboard-model-picker.css",
 }
 
+var extChatDrawerStyleFiles = []string{
+	"ext-chat-drawer.css",
+	"ext-chat-drawer-room.css",
+	"ext-chat-drawer-mail.css",
+	"ext-chat-drawer-threads.css",
+}
+
 var trackerStyleFiles = []string{
 	"tracker.css",
 	"tracker-items.css",
@@ -376,48 +478,78 @@ var trackerScriptFiles = []string{
 	"tracker-org-editor.js",
 	"tracker-org-actions.js",
 	"tracker-view-helpers.js",
+	"tracker-view-helpers-chips.js",
 	"tracker-item-rows.js",
+	"tracker-item-rows-actions.js",
 	"tracker-panel.js",
+	"tracker-panel-views.js",
+	"tracker-panel-lists.js",
 	"tracker-wiki.js",
+	"tracker-wiki-card.js",
 	"tracker-drawer-views.js",
 	"tracker-window-side.js",
 	"tracker-window.js",
 	"tracker-forms.js",
 	"tracker-dialogs.js",
+	"tracker-dialogs-unregister.js",
 	"tracker-org-dialog.js",
 	"tracker-menu.js",
+	"tracker-menu-assign.js",
+	"tracker-menu-range.js",
 	"tracker-picker.js",
+	"tracker-picker-shell.js",
+	"tracker-picker-render.js",
 	"tracker-writes.js",
+	"tracker-writes-edit.js",
 	"tracker-registration.js",
 	"tracker-render.js",
+	"tracker-render-collapse.js",
 	"tracker-search.js",
 	"tracker-mount.js",
+	"tracker-mount-listeners.js",
+	"tracker-mount-org.js",
 }
 
 var usageStyleFiles = []string{
 	"usage.css",
+	"usage-groups.css",
 	"usage-werk.css",
 	"usage-token-views.css",
 }
 
 var usageScriptFiles = []string{
 	"usage.js",
+	"usage-icons.js",
 	"usage-charts.js",
+	"usage-charts-mode.js",
 	"usage-werk.js",
+	"usage-werk-details.js",
+	"usage-werk-table.js",
 	"usage-popover-slots.js",
+	"usage-popover-slots-rows.js",
 	"usage-token-matrix.js",
 	"usage-token-view-a.js",
 	"usage-token-view-c.js",
 	"usage-token-view-d.js",
+	"usage-token-view-d-render.js",
+	"usage-popover-render.js",
 	"usage-popover.js",
+}
+
+var overviewScriptFiles = []string{
+	"overview-cards.js",
+	"overview-refresh.js",
+	"overview.js",
 }
 
 var cardsScriptFiles = []string{
 	"cards.js",
 	"cards-toolbar.js",
-	"cards-gallery.js", "cards-gallery-cursor.js", "cards-scroll.js", "cards-scroll-storage.js", "cards-view-state.js",
+	"cards-toolbar-swap.js",
+	"cards-gallery.js", "cards-gallery-away.js", "cards-gallery-cursor.js", "cards-scroll.js", "cards-scroll-storage.js", "cards-view-state.js",
 	"cards-gallery-nav.js",
 	"cards-gallery-global.js",
+	"cards-gallery-global-panels.js",
 	"cards-zoom.js",
 	"cards-unit.js",
 	"cards-sheet.js",
@@ -430,12 +562,14 @@ var previewScriptFiles = []string{
 	"preview-edit-ui.js",
 	"preview-track.js",
 	"preview-region.js",
+	"preview-region-scale.js",
 	"preview-edit.js",
 }
 
 var filesScriptFiles = []string{
 	"files-dnd.js",
 	"files.js",
+	"files-arranged.js",
 	"files-views.js",
 	"files-search.js",
 	"files-write.js",
@@ -482,22 +616,34 @@ func sessionRegions(mode string) []string {
 
 type dashboardAssets struct {
 	generation uint64
-	// tmpl is the default language's template set; tmpls holds one per
-	// language, each parsed with the translation funcs bound to it, since a
-	// parsed set's FuncMap is fixed (templateFor picks).
-	tmpl               *template.Template
-	tmpls              map[string]*template.Template
-	data               pageAssetsData
-	files              map[string]dashboardFile
-	wbFormParts        []scriptPart
-	wbViewerParts      []scriptPart
-	trackerParts       []scriptPart
-	mentionParts       []scriptPart
-	usageParts         []scriptPart
-	overviewParts      []scriptPart
-	cardsParts         []scriptPart
-	filesParts         []scriptPart
-	webParts           []scriptPart
+	// tmpl is the default language's template set, parsed eagerly at build
+	// so a broken dashboard template fails startup. tmpls is a lazy memo of
+	// non-default locales, parsed on first request under tmplMu from the
+	// retained source and icons; it stays empty until a locale is asked
+	// for, so an idle daemon retains one template AST instead of eleven.
+	// Test fixtures may pre-seed tmpls (with no source) and keep using it.
+	tmpl          *template.Template
+	tmplMu        sync.Mutex
+	tmpls         map[string]*template.Template
+	tmplSource    string
+	tmplIcons     map[string]bool
+	data          pageAssetsData
+	files         map[string]dashboardFile
+	wbFormParts   []scriptPart
+	wbViewerParts []scriptPart
+	trackerParts  []scriptPart
+	mentionParts  []scriptPart
+	memoParts     []scriptPart
+	usageParts    []scriptPart
+	overviewParts []scriptPart
+	cardsParts    []scriptPart
+	filesParts    []scriptPart
+	terminalParts []scriptPart
+	webParts      []scriptPart
+	// frameSpans are compact Go-byte spans over the retained frame script
+	// body (see framePartSpan). The parts slices above are build-only
+	// staging: buildFrameFiles captures these spans, then drops them.
+	frameSpans         []framePartSpan
 	tierRoutingCSS     string
 	recoveryDumpScript string
 	tierRoutingScript  string
@@ -508,13 +654,47 @@ type dashboardFile struct {
 	ctype string
 }
 
-// templateFor is the template set that renders in lang; an unsupported or
-// empty lang renders the default language.
+// templateFor is the template set that renders in lang. Only an exact
+// table code gets its own set; the default code and every unsupported
+// string (mixed-case codes included) render the default set, lock-free.
+// A non-default locale parses lazily under tmplMu and is memoized by its
+// exact code. A locale whose source fails to parse falls back to the
+// default set, as does a fixture with no retained source and no
+// pre-seeded set for the locale.
 func (a *dashboardAssets) templateFor(lang string) *template.Template {
-	if t, ok := a.tmpls[lang]; ok {
+	if lang == wsi18n.Default || !wsi18n.Supported(lang) {
+		return a.tmpl
+	}
+	a.tmplMu.Lock()
+	defer a.tmplMu.Unlock()
+	if t, ok := a.tmpls[lang]; ok && t != nil {
 		return t
 	}
-	return a.tmpl
+	if a.tmplSource == "" {
+		return a.tmpl
+	}
+	// Clone only on this cold parse: the memo key and the funcs captured
+	// by the parsed set must not pin a caller's backing buffer.
+	code := strings.Clone(lang)
+	t, err := parseDashboardTemplate(code, a.tmplSource, a.tmplIcons)
+	if err != nil {
+		return a.tmpl
+	}
+	if a.tmpls == nil {
+		a.tmpls = make(map[string]*template.Template)
+	}
+	a.tmpls[code] = t
+	return t
+}
+
+// parseDashboardTemplate parses source as "dashboard.tmpl" under the
+// root "dashboard", with lang's page funcs bound.
+func parseDashboardTemplate(lang, source string, icons map[string]bool) (*template.Template, error) {
+	t := template.New("dashboard").Funcs(pageFuncs(lang, icons))
+	if _, err := t.New("dashboard.tmpl").Parse(source); err != nil {
+		return nil, err
+	}
+	return t, nil
 }
 
 // pageAssetsData is what a page template inlines.
@@ -909,10 +1089,24 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if mErr != nil {
 		return nil, mErr
 	}
-	overviewParts, overviewJoined, ovErr := readNamedScriptParts(readWithWordNavFor(snap, read), dashboardOverviewScriptFiles, "\n;\n")
-	if ovErr != nil {
-		return nil, ovErr
+	overviewLeadParts, overviewLeadJoined, ovLeadErr := readNamedScriptParts(readWithWordNavFor(snap, read), dashboardOverviewLeadScriptFiles, "\n;\n")
+	if ovLeadErr != nil {
+		return nil, ovLeadErr
 	}
+	overviewFragParts, overviewFragJoined, ovFragErr := readNamedScriptParts(read, overviewScriptFiles, "")
+	if ovFragErr != nil {
+		return nil, ovFragErr
+	}
+	overviewParts := make([]scriptPart, 0, len(overviewLeadParts)+1+len(overviewFragParts))
+	overviewParts = append(overviewParts, overviewLeadParts...)
+	overviewJoined := overviewFragJoined
+	if len(overviewLeadParts) > 0 && len(overviewFragParts) > 0 {
+		overviewParts = append(overviewParts, scriptPart{content: "\n;\n"})
+		overviewJoined = overviewLeadJoined + "\n;\n" + overviewFragJoined
+	} else if len(overviewLeadParts) > 0 {
+		overviewJoined = overviewLeadJoined
+	}
+	overviewParts = append(overviewParts, overviewFragParts...)
 	harnessBinaryPickerRaw, hbErr := readWithWordNavFor(snap, read)(harnessBinaryPickerModule)
 	if hbErr != nil {
 		return nil, hbErr
@@ -966,17 +1160,25 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if fErr != nil {
 		return nil, fErr
 	}
+	memoParts, memoJoined, memoErr := readNamedScriptParts(read, []string{"memo-markdown.js", "memo.js"}, "\n;\n")
+	if memoErr != nil {
+		return nil, memoErr
+	}
+	terminalParts, terminalJoined, termErr := readNamedScriptParts(read, []string{"terminal-helpers.js", "terminal.js"}, "\n;\n")
+	if termErr != nil {
+		return nil, termErr
+	}
 	webParts, webJoined, webErr := readNamedScriptParts(read, dashboardWebScriptFiles, "\n;\n")
 	if webErr != nil {
 		return nil, webErr
 	}
 	wbFormParts := make([]scriptPart, len(wbFormFrags))
 	for i, frag := range wbFormFrags {
-		wbFormParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated}
+		wbFormParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated, wb: true}
 	}
 	wbViewerParts := make([]scriptPart, len(wbViewerFrags))
 	for i, frag := range wbViewerFrags {
-		wbViewerParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated}
+		wbViewerParts[i] = scriptPart{file: frag.File, content: frag.Body, generated: frag.Generated, wb: true}
 	}
 	captureScript := get("dashboard-frontend-capture.js")
 	for _, name := range []string{recoveryBannerModule, frontendRecoveryModule} {
@@ -991,13 +1193,15 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 		wbViewerParts:  wbViewerParts,
 		trackerParts:   trackerParts,
 		mentionParts:   mentionParts,
+		memoParts:      memoParts,
 		usageParts:     usageParts,
 		overviewParts:  overviewParts,
 		cardsParts:     cardsParts,
 		filesParts:     filesParts,
+		terminalParts:  terminalParts,
 		webParts:       webParts,
 		tierRoutingCSS: get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css"),
-		recoveryDumpScript: "(function () {\n" + dashboardJoinedScript(get, nil, []string{"dashboard-frontend-dump-zip.js", "dashboard-frontend-dump-collect.js", "dashboard-frontend-dump-core.js"}, "\n;\n") + `
+		recoveryDumpScript: "(function () {\n" + dashboardJoinedScript(get, nil, []string{"dashboard-frontend-dump-zip.js", "dashboard-frontend-dump-collect-companion.js", "dashboard-frontend-dump-collect.js", "dashboard-frontend-dump-core.js"}, "\n;\n") + `
 window.WsRecoveryDump = { run: function () {
   return Promise.resolve().then(function () {
     var root = window.document.documentElement;
@@ -1026,7 +1230,7 @@ window.WsRecoveryDump = { run: function () {
 			ConfirmScript:           template.JS(get("confirm.js")),
 			HoldConfirmScript:       template.JS(get("hold-confirm.js")),
 			RailScript:              template.JS(get("rail.js")),
-			MemoScript:              template.JS(get("memo.js")),
+			MemoScript:              template.JS(memoJoined),
 			UsageScript:             template.JS(usageJoined),
 			ShellScript:             template.JS(dashboardJoinedScript(get, map[string]string{"command-shortcut-classic.mjs": commandScripts}, dashboardShellScriptFiles, "\n;\n")),
 			CompanionScript:         template.JS(dashboardCompanionPageScript(get, string(companionLauncherJS))),
@@ -1060,7 +1264,7 @@ window.WsRecoveryDump = { run: function () {
 			LegacyNoticeFile:        settingsLegacyNoticeName,
 			HarnessInstructionsFile: settingsHarnessInstructionsName,
 			ExtChatFile:             extChatName,
-			SettingsCSS:             template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-harness-instructions.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-adapters.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance-shader-dev.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css")),
+			SettingsCSS:             template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-sections.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-harness-instructions.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-adapters.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance-shader-dev.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css")),
 			SettingsScript:          template.JS(dashboardJoinedScript(get, map[string]string{workflowModeUIModule: string(workflowModeUIJS), bundleBadgeModule: string(badgeJS), tierPinsModule: string(tierPinsJS), modelPickerModule: string(modelPickerJS), harnessBinaryPickerModule: harnessBinaryPickerScript, "dashboard-settings-extras.js": optional("dashboard-settings-extras.js")}, dashboardSettingsScriptFiles, "\n;\n")),
 			SettingsCatalog:         template.JS(get("dashboard-settings-catalog.json")),
 			OverviewScript:          template.JS(overviewJoined),
@@ -1068,7 +1272,7 @@ window.WsRecoveryDump = { run: function () {
 			PreviewScript:           template.JS(get("preview.js")),
 			PanelScript:             template.JS(get("panelcard.js")),
 			FilesScript:             template.JS(filesJoined),
-			TerminalScript:          template.JS(get("terminal.js")),
+			TerminalScript:          template.JS(terminalJoined),
 			WebScript:               template.JS(webJoined),
 			XtermCSS:                xtermStyle(),
 			LucideSprite:            lucide,
@@ -1097,17 +1301,16 @@ window.WsRecoveryDump = { run: function () {
 	}
 	a.buildFrameFiles()
 	a.data.ID = assetID(a.data, source)
-	a.tmpls = map[string]*template.Template{}
-	for _, l := range wsi18n.Languages() {
-		// The file's template is "dashboard.tmpl" under the root
-		// "dashboard", as ParseFS names it.
-		t := template.New("dashboard").Funcs(pageFuncs(l.Code, icons))
-		if _, err := t.New("dashboard.tmpl").Parse(source); err != nil {
-			return nil, err
-		}
-		a.tmpls[l.Code] = t
+	// Only the default locale parses eagerly, so a broken dashboard
+	// template still fails the build; other locales parse lazily in
+	// templateFor from the retained source and icons.
+	tmpl, err := parseDashboardTemplate(wsi18n.Default, source, icons)
+	if err != nil {
+		return nil, err
 	}
-	a.tmpl = a.tmpls[wsi18n.Default]
+	a.tmpl = tmpl
+	a.tmplSource = source
+	a.tmplIcons = icons
 	return a, nil
 }
 
@@ -1123,24 +1326,23 @@ func dashboardTemplateSource(get func(string) string) string {
 // agree whatever language each was rendered in. With dev assets on it follows
 // the files read for the build, so a page and the stream it opens disagree
 // only while a file changed in between, and the reload converges.
+//
+// The bytes stream straight into the hash in the order the old materializing
+// payload built them (JSON, source, then each language's script), so the
+// identity is unchanged while no combined copy is retained. Marshal, not an
+// Encoder: Encode would append a newline the payload never had.
 func assetID(data pageAssetsData, source string) string {
-	return hashDashboardAssetIDPayload(dashboardAssetIDPayload(data, source))
-}
-
-func dashboardAssetIDPayload(data pageAssetsData, source string) []byte {
 	// InlineScript is derived from Script, and ScriptSourceMap carries the
 	// hash of its exact normalized bytes. Avoid encoding that large copy twice.
 	data.InlineScript = ""
 	raw, _ := json.Marshal(data)
-	raw = append(raw, source...)
+	h := sha256.New()
+	_, _ = h.Write(raw)
+	_, _ = io.WriteString(h, source)
 	for _, l := range wsi18n.Languages() {
-		raw = append(raw, wsi18n.Script(l.Code)...)
+		_, _ = io.WriteString(h, string(wsi18n.Script(l.Code)))
 	}
-	return raw
-}
-
-func hashDashboardAssetIDPayload(payload []byte) string {
-	sum := sha256.Sum256(payload)
+	sum := h.Sum(nil)
 	return hex.EncodeToString(sum[:8])
 }
 

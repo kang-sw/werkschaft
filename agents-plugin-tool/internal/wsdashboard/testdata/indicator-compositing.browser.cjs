@@ -14,15 +14,28 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE || 'playwright');
 const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const root = path.join(__dirname, '..');
 const cssCache = new Map();
-const read = name => {
-  if (!cssCache.has(name)) cssCache.set(name, fs.readFileSync(path.join(root, name), 'utf8'));
-  return cssCache.get(name);
-};
 const WB = '../wswhiteboard/assets/';
 const D = 'assets/';
+const DASHBOARD_CORE = ['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css'];
+const read = name => {
+  if (!cssCache.has(name)) {
+    const content = name === WB + 'ws-view.css'
+      ? readAssetSource('wswhiteboard', 'ws-view.css')
+      : name === WB + 'page-stream.css'
+        ? readAssetSource('wswhiteboard', 'page-stream.css')
+        : name === D + 'dashboard.css'
+          ? DASHBOARD_CORE.map(part => fs.readFileSync(path.join(root, D + part), 'utf8')).join('')
+          : (name === D + 'dashboard-conversation.css' || name === D + 'dashboard-composer.css' || name === D + 'dashboard-conv-trace.css')
+            ? readAssetSource('wsdashboard', name.slice(D.length))
+            : fs.readFileSync(path.join(root, name), 'utf8');
+    cssCache.set(name, content);
+  }
+  return cssCache.get(name);
+};
 const BASE = [WB + 'page.css', WB + 'page-panels.css', D + 'dashboard.css', D + 'dashboard-motion.css'];
 const icon = cls => `<svg class="i ${cls || ''}" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 8 8"/></svg>`;
 const ring = extra => `<span class="ws-ring-svg-host" style="position:relative;display:inline-block;width:24px;height:24px;border-radius:7px">${extra}</span>`;
@@ -50,8 +63,8 @@ const CASES = [
   { id: '.spin', css: [], html: '<span class="spin"></span>', targets: { 'ws-step-rot': '.spin' } },
   { id: '.pulse', css: [], html: '<span class="pulse"></span>', targets: { 'ws-step-rot': '.pulse' } },
   { id: '.caret', css: [D + 'dashboard-conversation.css'], html: '<div>text<span class="caret"></span></div>', targets: { 'ws-caret-blink': '.caret' } },
-  { id: 'rail .hb.perm::after', css: [D + 'dashboard-rail.css'], rootClass: 'rail-open', html: '<div class="rail"><span class="hb perm" data-h="codex"></span></div>', targets: { 'ws-perm-blink': '.hb.perm::after' } },
-  { id: 'rail unread approval', css: [D + 'dashboard-rail.css'], rootClass: 'rail-open', html: '<div class="rail"><div class="rs attn"><span class="hiw"><span class="hb perm" data-h="codex"></span></span></div></div>', targets: { 'ws-perm-blink': '.rs.attn .hb.perm::after' } },
+  { id: 'rail .hb.perm::after', css: [D + 'dashboard-rail.css', D + 'dashboard-rail-tree.css'], rootClass: 'rail-open', html: '<div class="rail"><span class="hb perm" data-h="codex"></span></div>', targets: { 'ws-perm-blink': '.hb.perm::after' } },
+  { id: 'rail unread approval', css: [D + 'dashboard-rail.css', D + 'dashboard-rail-tree.css'], rootClass: 'rail-open', html: '<div class="rail"><div class="rs attn"><span class="hiw"><span class="hb perm" data-h="codex"></span></span></div></div>', targets: { 'ws-perm-blink': '.rs.attn .hb.perm::after' } },
   { id: 'workpanel .wp-ic', css: [D + 'dashboard-workpanel.css'], html: '<button class="wp-act-btn" disabled><svg class="wp-ic" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 8 8"/></svg>Go</button>', targets: { 'ws-step-rot': '.wp-ic' } },
   { id: 'workpanel gal-dot.wait::after', css: [D + 'dashboard-convo-gallery.css', D + 'dashboard-workpanel.css'], html: '<div id="bgal"><span class="gal-dot sys wait" data-sys="workpanel" style="display:inline-block;width:24px;height:24px"></span></div>', targets: { 'ws-perm-blink': '.gal-dot.wait::after' } },
   { id: 'composer .ibadge.busy .istop', css: [D + 'dashboard-composer.css'], html: '<button class="ibadge busy"><span class="istop"></span>Stop</button>', targets: { 'ws-step-rot': '.ibadge.busy .istop' } },

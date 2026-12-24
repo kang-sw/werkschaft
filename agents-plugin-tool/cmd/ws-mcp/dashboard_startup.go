@@ -126,6 +126,26 @@ func startStartupReadyBarrierWithWaitHook(initialRefreshDone, postStartDone, dae
 	}
 }
 
+// StartDaemon reports metadata synchronously after the locked cutover
+// ladder. Launching the same-image helper any earlier could put it in the
+// survivor census. Desktop progress still receives every stage.
+type dashboardStartupProgress struct {
+	onProgress func(string)
+	launch     func() *wssplash.Sink
+	splash     *wssplash.Sink
+}
+
+func (p *dashboardStartupProgress) report(stage string) {
+	if stage == wssplash.StageMetadata && p.launch != nil {
+		p.splash = p.launch()
+		p.launch = nil
+	}
+	p.splash.Report(stage)
+	if p.onProgress != nil {
+		p.onProgress(stage)
+	}
+}
+
 // dashboardSplashGuardInput constructs the standalone splash guard input for
 // dashboardServeCommand. Preflight admission (--desktop-preflight) is also used
 // by plain CLI replacements and upgrades, so desktop provenance comes strictly

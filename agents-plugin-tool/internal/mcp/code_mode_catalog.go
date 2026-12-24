@@ -44,6 +44,7 @@ type codeSurfaceKey struct {
 	CatalogHash                                                                       string
 	WebResearch, WebFetch, ConvListed, ConvLive, CompanionWorkConv, ConvPeekAvailable bool
 	DaemonControlEffective, DaemonGuideEffective, DaemonControlLive                   bool
+	CurlAccessLive                                                                    bool
 	ComputerUseLive                                                                   bool
 	ExtChatLiveKey, TrackerSupportKey                                                 string
 }
@@ -171,6 +172,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 	}
 	sk := codeSurfaceKey{
 		AuthorityKey:    stableCodeModeKey(ck),
+		CurlAccessLive:  s.curlAccessRefusal(curlTool) == "",
 		ComputerUseLive: s.computerUseAccessRefusal(computerUseTool) == "",
 		WebResearch:     s.webResearchListed.Load(),
 		WebFetch:        s.webFetchTools(), ConvListed: s.convToolsListed(),
@@ -203,7 +205,7 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 	_ = json.Unmarshal([]byte(sk.TrackerSupportKey), &support)
 	var visible []map[string]any
 	mode := s.workflowMode()
-	for _, tool := range tools() {
+	for _, tool := range readOnlyTools() {
 		name := tool["name"].(string)
 		if mode.HidesTool(name) {
 			continue
@@ -222,6 +224,9 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 			continue
 		}
 		if isExtChatTool(name) && (sk.ExtChatLiveKey == "null" || sk.ExtChatLiveKey == "[]") {
+			continue
+		}
+		if name == curlTool && !sk.CurlAccessLive {
 			continue
 		}
 		if name == computerUseTool && !sk.ComputerUseLive {
@@ -264,10 +269,7 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 		if s.companionPostureRefusal(name, key, entry, found) != "" {
 			continue
 		}
-		if isAgentTool(name) && ck.WorkerForwards {
-			tool = agentWorkerTool(tool)
-		}
-		visible = append(visible, publicToolDefinition(tool, descriptor.aliases.advertised(name), ck.Namespace))
+		visible = append(visible, projectToolDefinition(tool, descriptor.aliases.advertised(name), ck.Namespace, isAgentTool(name) && ck.WorkerForwards))
 	}
 	return visible
 }

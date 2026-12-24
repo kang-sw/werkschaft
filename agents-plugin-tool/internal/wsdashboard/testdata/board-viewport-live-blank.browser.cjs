@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const DEFAULT_PW = 'C:\\Users\\user\\AppData\\Local\\npm-cache\\_npx\\e41f203b7505f1fb\\node_modules\\playwright';
 const pwPath = process.env.WS_PLAYWRIGHT_MODULE || (fs.existsSync(DEFAULT_PW) ? DEFAULT_PW : 'playwright');
@@ -48,8 +49,8 @@ function topicsMarkup(heights, prefix) {
 
 function fixtureHtml(heights, prefix = 'topic') {
   const css = ['page.css', 'page-items.css', 'page-panels.css', 'page-stream.css', 'page-sticky.css']
-    .map(f => read(WSW, f))
-    .concat(['dashboard.css', 'dashboard-layout.css', 'dashboard-board.css'].map(f => read(WSD, f)))
+    .map(f => (f === 'page-items.css' || f === 'page-stream.css') ? readAssetSource('wswhiteboard', f) : read(WSW, f))
+    .concat(['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css', 'dashboard-layout.css', 'dashboard-board.css'].map(f => (f === 'dashboard-board.css' || f === 'dashboard-layout.css') ? readAssetSource('wsdashboard', f) : read(WSD, f)))
     .join('\n');
   return `<!doctype html><html data-mode="live" data-theme="light"><head><meta charset="utf-8"><style>
 ${css}
@@ -76,7 +77,7 @@ function bootstrap() {
     'dashboard-board-scroll.js',
     'dashboard-board-anchor.js',
     'dashboard-board-reveal.js'
-  ].map(f => read(WSD, f)).join('\n');
+  ].map(f => readAssetSource('wsdashboard', f)).join('\n');
   return `(function () {
     var doc = document;
     function $(id) { return doc.getElementById(id); }
@@ -91,7 +92,7 @@ function bootstrap() {
     window.WsCards = { toolbar: function () { return doc.querySelector('.board-toolbar'); } };
     ${boardJs}
     ${read(WSD, '../../wswhiteboard/assets/layout-phase.js')}
-    ${read(WSW, 'stream-view.js')}
+    ${readAssetSource('wswhiteboard', 'stream-view.js')}
     var kit = viewKit(window);
     window.wbForm = function () {};
     var cardBoard = null, bootingPanes = false, live = false, worktree = false, gmenu = null;

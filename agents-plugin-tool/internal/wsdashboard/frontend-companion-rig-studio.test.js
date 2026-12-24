@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 function loadRigStudio() {
   const context = vm.createContext({
@@ -256,7 +257,7 @@ test("rigStudio.mergeManifestIntoItems preserves dirty drafts, dirty edits, and 
   assert.equal(items.get("wave_hi").kind, "vrma", "explicitly replaced import key updates to VRMA");
   assert.equal(items.get("wave_hi").dirty, false);
 
-  const studioSrc = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio.js"), "utf8");
+  const studioSrc = readAssetSource("wsdashboard", "dashboard-companion-rig-studio.js");
   assert.match(studioSrc, /reloadPackCatalogOnly\("",\s*\{\s*preserveDirty:\s*true,\s*replaceKey:\s*item\.key\s*\}\)/);
   assert.match(studioSrc, /addEventListener\("pointercancel",\s*stopScrub\)/);
   assert.match(studioSrc, /stage\?\.setVrmaLoop\?\.\(state\.vrmaPreviewLoop\)/);
@@ -470,13 +471,13 @@ test("rigStudioStage guards VRMA async race, advances VRMA playhead, auto-stops 
 
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-preview.js"), "utf8"), context);
   vm.runInContext(
-    fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"),
+    readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage-gizmos.js"),
     context,
     { filename: "dashboard-companion-rig-studio-stage-gizmos.js" }
   );
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-quad.js"), "utf8"), context);
   vm.runInContext(
-    fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"),
+    readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage.js"),
     context,
     { filename: "dashboard-companion-rig-studio-stage.js" }
   );
@@ -646,7 +647,7 @@ test("Studio spawn clear schedules a frame only when instances exist", () => {
   };
   const context = vm.createContext({ window: { WsCompanion: C }, document: { hidden: false },
     performance: { now: () => 0 }, requestAnimationFrame: () => ++frames });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-rig-studio-stage.js"), "utf8"), context);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage.js"), context);
   const stage = C.rigStudioStage.createStage({});
   stage.clearSpawns("reset"); stage.clearSpawns("reset");
   assert.equal(clears, 2);

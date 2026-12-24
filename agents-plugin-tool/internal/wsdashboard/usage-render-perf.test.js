@@ -141,8 +141,8 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 
 test('Bundle A Item 1: live dashboard overlays remove backdrop-filter except the agent glass surface', () => {
   const convFiles = ['dashboard-conversation.css', 'dashboard-composer.css', 'dashboard-composer-input.css', 'dashboard-conv-trace.css', 'dashboard-conv-turns.css'];
-  const conv = convFiles.map(readAsset).join('');
-  const ticketmap = readAsset('dashboard-ticketmap.css');
+  const conv = convFiles.map(f => readAssetSource('wsdashboard', f)).join('');
+  const ticketmap = readAssetSource('wsdashboard', 'dashboard-ticketmap.css');
   const rail = readAssetSource('wsdashboard', 'dashboard.css');
   const newSession = readAsset('dashboard-new-session.css');
   const establishedGlass = css => css
@@ -162,7 +162,7 @@ test('Bundle A Item 1: live dashboard overlays remove backdrop-filter except the
     .replace(/\.agfoot\s*\{[^}]*\}/, '');
 
   for (const [name, css] of [
-    ...convFiles.map(f => [f, readAsset(f)]),
+    ...convFiles.map(f => [f, readAssetSource('wsdashboard', f)]),
     ['dashboard-ticketmap.css', ticketmap],
     ['dashboard.css', rail],
     ['dashboard-new-session.css', newSession]
@@ -188,8 +188,8 @@ test('Bundle A Item 1: live dashboard overlays remove backdrop-filter except the
 });
 
 test('Bundle A Item 2: popover open/close pauses decorative animation owners', () => {
-  const baseCss = readAsset('dashboard.css');
-  const convCss = readAsset('dashboard-composer.css');
+  const baseCss = ['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css'].map(readAsset).join('');
+  const convCss = readAssetSource('wsdashboard', 'dashboard-composer.css');
   const railCss = readAssetSource('wsdashboard', 'dashboard-rail.css');
 
   const motion = readAsset('dashboard-motion.css');

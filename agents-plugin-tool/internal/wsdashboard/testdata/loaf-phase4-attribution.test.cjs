@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
+const {readAssetSource}=require('./asset-source.cjs');
 const asset=n=>fs.readFileSync(path.join(__dirname,'../assets',n),'utf8');
 test('initial boot records mountBoard inside bootSession and restores booting state after failure',()=>{
   const source=asset('dashboard-lifecycle.js').split('  if (framed) shFrameInit();')[0];
@@ -29,7 +30,7 @@ test('initial boot records mountBoard inside bootSession and restores booting st
   run(false);run(true);
 });
 test('every non-modal input handler passes its real editor and closes attribution on exceptions',()=>{
-  const popup=fs.readFileSync(path.join(__dirname,'../../wswhiteboard/assets/board-popup-composer.js'),'utf8');
+  const popup=readAssetSource('wswhiteboard','board-popup-composer.js');
   const cases=[
     ['capsules.js',0,'editor','event'],['md-editor.js',0,'editorEl','isComposing'],
     ['ws-input.js',0,'field','trackMentions'],['dashboard-composer-keyboard.js',0,'ctext','grow'],
@@ -37,7 +38,7 @@ test('every non-modal input handler passes its real editor and closes attributio
     ['popup',0,'self','_syncVoiceProvenance']
   ];
   for(const [file,index,target,trigger]of cases){
-    const source=file==='popup'?popup:asset(file);
+    const source=file==='popup'?popup:file==='dashboard-composer-exec.js'?readAssetSource('wsdashboard',file):asset(file);
     const matches=[...source.matchAll(/var (?:inputJank|jank) = window\.WsJank[^\n]*;[\s\S]*?finally \{ if \((?:inputTok|tok)\) (?:inputJank|jank)\.end\((?:inputTok|tok)\); \}/g)];
     assert.ok(matches[index],file);
     const editor={tagName:'DIV',id:'structural'},events=[],boom=()=>{throw Error('handler failed');};

@@ -36,7 +36,8 @@
   //                                   shell's open rail popover or menu
   //                                   closes (a click in a frame never
   //                                   reaches the shell's own listeners)
-  //     layout  {pincol, dim, popover?} the frame shows the pinned column,
+  //     layout  {pincol, dim, popover?, popoverOverlap?, toastOverlap?}
+  //                                   the frame shows the pinned column,
   //                                   and the alpha of the backdrop it shows
   //                                   over the whole window (0: none), which
   //                                   the shell's rail and header take too;
@@ -180,7 +181,7 @@
     }
     if ("badgeStyle" in m && (typeof m.badgeStyle !== "string" || !/^s[0-7]$/.test(m.badgeStyle))) return null;
     if (/^camera-/.test(m.wsShell) && !camera(m)) return null;
-    if (m.wsShell === "layout" && ("toastOverlap" in m && typeof m.toastOverlap !== "boolean" || "popover" in m && typeof m.popover !== "boolean")) return null;
+    if (m.wsShell === "layout" && ("toastOverlap" in m && typeof m.toastOverlap !== "boolean" || "popover" in m && typeof m.popover !== "boolean" || "popoverOverlap" in m && typeof m.popoverOverlap !== "boolean")) return null;
     if (m.wsShell === "scenery" || m.wsShell === "scenery-state" || m.wsShell === "scenery-action") {
       if (m.rid.length > 64 || !/^[a-zA-Z0-9_-]{1,96}$/.test(m.slotId)) return null;
       var p = m.payload;

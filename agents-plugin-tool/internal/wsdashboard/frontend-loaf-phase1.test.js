@@ -4,11 +4,34 @@ const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
 const { execFileSync } = require("node:child_process");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 const base = process.env.WS_LOAF_BASE;
+const splitDashboardAssets = {
+  "dashboard-audit-rows.js": ["dashboard-audit-rows.js", "dashboard-audit-rows-sync.js", "dashboard-audit-rows-pop.js"],
+  "dashboard-jank.js": ["dashboard-jank-core.js", "dashboard-jank-ingest.js", "dashboard-jank.js"],
+  "dashboard-stream.js": ["dashboard-stream.js", "dashboard-stream-patches.js", "dashboard-stream-reload.js", "dashboard-stream-connect.js"],
+  "dashboard-board.js": ["dashboard-board-swap.js", "dashboard-board.js"],
+  "dashboard-board-json.js": ["dashboard-board-json.js", "dashboard-board-json-apply.js"],
+  "dashboard-board-staging.js": ["dashboard-board-staging-keep.js", "dashboard-board-staging.js"],
+  "dashboard-board-stub.js": ["dashboard-board-stub.js", "dashboard-board-stub-fill.js"],
+  "dashboard-board-gesture.js": ["dashboard-board-gesture.js", "dashboard-board-gesture-frame.js"],
+  "dashboard-convo-scroll.js": ["dashboard-convo-scroll-core.js", "dashboard-convo-scroll.js"],
+  "dashboard-conv-navigation.js": ["dashboard-conv-navigation-history.js", "dashboard-conv-navigation.js"],
+  "dashboard-ticketmap-viewb.js": ["dashboard-ticketmap-viewb.js", "dashboard-ticketmap-viewb-layout.js"],
+  "dashboard-frames.js": ["dashboard-frames.js", "dashboard-frames-nav.js", "dashboard-frames-remount.js"],
+};
 function source(file, whiteboard = false) {
-  const rel = "agents-plugin-tool/internal/" + (whiteboard ? "wswhiteboard" : "wsdashboard") + "/assets/" + file;
-  return base ? execFileSync("git", ["show", base + ":" + rel], {encoding:"utf8"}) :
-    fs.readFileSync(path.join(__dirname, "..", whiteboard ? "wswhiteboard" : "wsdashboard", "assets", file), "utf8");
+  if (!base) return readAssetSource(whiteboard ? "wswhiteboard" : "wsdashboard", file);
+  const dir = "agents-plugin-tool/internal/" + (whiteboard ? "wswhiteboard" : "wsdashboard") + "/assets/";
+  const show = (name) => execFileSync("git", ["show", base + ":" + dir + name], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  if (!whiteboard && splitDashboardAssets[file]) {
+    try {
+      return splitDashboardAssets[file].map(show).join("");
+    } catch {
+      // Fall back to the pre-split monolithic asset when WS_LOAF_BASE predates the split.
+    }
+  }
+  return execFileSync("git", ["show", base + ":" + dir + file], { encoding: "utf8" });
 }
 function fn(file, name) {
   const m = source(file).match(new RegExp("^(  +)function " + name + "\\([^\\n]*\\{[\\s\\S]*?^\\1\\}", "m"));

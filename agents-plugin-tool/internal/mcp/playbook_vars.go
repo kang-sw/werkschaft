@@ -407,11 +407,65 @@ func childRoleForPlaybookRole(role string) (toolRole, bool) {
 	}
 }
 
-func workflowPreferSubagentEnabled(configOpts wsconfig.Options) (bool, error) {
-	resolver := wsconfig.NewResolver(configOpts, builtinConfigDefaults(), nil, nil)
-	rv, err := resolver.Get("", wsconfig.ItemWorkflowPreferSubagent)
+// workflowPreferSubagentValue resolves the raw workflow.prefer_subagent value
+// for callerKey. A keyed read walks the full session > project > repo >
+// global > builtin cascade through the session store adapter, exactly as
+// sessionResolver does; configOpts carries the caller's anchors
+// (sessionConfigOptions, or callerPlaybookConfigOptions, which also keeps an
+// explicit fresh-bootstrap root). A keyless read honors only the global file
+// and the builtin value: no session, project, or repo layer applies without a
+// caller identity. Load errors propagate.
+func (s *Server) workflowPreferSubagentValue(callerKey string, configOpts wsconfig.Options) (string, error) {
+	const item = wsconfig.ItemWorkflowPreferSubagent
+	if key := strings.TrimSpace(callerKey); key != "" {
+		adapter := sessionConfigAdapter{s: s.sessions}
+		resolver := wsconfig.NewResolver(configOpts, builtinConfigDefaults(), adapter, adapter)
+		rv, err := resolver.Get(key, item)
+		return rv.Value, err
+	}
+	overrides, err := wsconfig.GlobalOverrides(configOpts)
+	if err != nil {
+		return "", fmt.Errorf("resolver: load global config: %w", err)
+	}
+	if v, ok := overrides[item]; ok {
+		return v, nil
+	}
+	return builtinConfigDefaults()[item], nil
+}
+
+// workflowPreferSubagentEnabled reports whether workflow.prefer_subagent
+// resolves on for callerKey (see workflowPreferSubagentValue).
+func (s *Server) workflowPreferSubagentEnabled(callerKey string, configOpts wsconfig.Options) (bool, error) {
+	v, err := s.workflowPreferSubagentValue(callerKey, configOpts)
 	if err != nil {
 		return false, err
 	}
-	return strings.ToLower(strings.TrimSpace(rv.Value)) == preferSubagentEnabledValue, nil
+	return strings.ToLower(strings.TrimSpace(v)) == preferSubagentEnabledValue, nil
+}
+
+// delegationPosture memoizes one render's workflow.prefer_subagent read, so
+// the vanilla part list, ws:delegation selection, and the wsflow invocation
+// hint share a single resolution. The zero value is unusable; build it with
+// newDelegationPosture. It is not safe for concurrent use.
+type delegationPosture struct {
+	s    *Server
+	key  string
+	opts wsconfig.Options
+	done bool
+	on   bool
+	err  error
+}
+
+func newDelegationPosture(s *Server, callerKey string, configOpts wsconfig.Options) *delegationPosture {
+	return &delegationPosture{s: s, key: callerKey, opts: configOpts}
+}
+
+// enabled resolves the posture on first use and returns the cached result,
+// including a load error, thereafter.
+func (p *delegationPosture) enabled() (bool, error) {
+	if !p.done {
+		p.on, p.err = p.s.workflowPreferSubagentEnabled(p.key, p.opts)
+		p.done = true
+	}
+	return p.on, p.err
 }

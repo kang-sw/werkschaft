@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
-const panel = fs.readFileSync(path.join(__dirname, 'assets/tracker-panel.js'), 'utf8');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
+const panel = readAssetSource('wsdashboard', 'tracker-panel.js');
 const tracker = readAssetSource('wsdashboard', 'tracker.js');
 function harness() {
   const c = vm.createContext({
@@ -99,7 +99,7 @@ test('per-item recent boundaries override hourly skew, legacy fallback and searc
 });
 
 test('an editor resumed across an epoch reset pins the newly matching body and revision', () => {
-  const c = harness(), writes = fs.readFileSync(path.join(__dirname, 'assets/tracker-writes.js'), 'utf8');
+  const c = harness(), writes = readAssetSource('wsdashboard', 'tracker-writes.js');
   vm.runInContext(writes.slice(writes.indexOf('  function startEdit('), writes.indexOf('  function endEdit(')), c);
   c.VS.items.i = { id: 'i', title: 'old', body: 'stale', bodyRev: ['old'], labels: [] };
   c.ui = { store: 's', item: 'i', win: true, edpv: {}, eatt: {} };

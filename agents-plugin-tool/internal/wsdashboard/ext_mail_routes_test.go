@@ -616,3 +616,63 @@ func TestExtMailDraftUploadGatesOverHTTP(t *testing.T) {
 		t.Fatalf("GET upload=%d Allow=%q, want 405 with POST", get.Code, get.Header().Get("Allow"))
 	}
 }
+
+func TestExtMailThreadPersonQueryParams(t *testing.T) {
+	fx := newExtMailFixture(t)
+	fx.seedMessage(t, wsmailarchive.Message{
+		ExtMsgID: "m-to", FolderExtID: "inbox", FolderRole: "inbox", ThreadRootID: "t-to",
+		SortKey: 1000, SenderName: "Bob", SenderEmail: "bob@example.invalid",
+		Subject: "To message", RecipientsText: "alice@example.invalid, carol@example.invalid, secret@example.invalid",
+		TextMD: "body", PlainFallback: "body", SizeBytes: 10,
+		MailMetaJSON: `{"to":["alice@example.invalid"],"cc":["carol@example.invalid"],"bcc":["secret@example.invalid"]}`,
+	})
+	fx.seedMessage(t, wsmailarchive.Message{
+		ExtMsgID: "m-other", FolderExtID: "inbox", FolderRole: "inbox", ThreadRootID: "t-other",
+		SortKey: 2000, SenderName: "Heidi", SenderEmail: "heidi@example.invalid",
+		Subject: "Other message", RecipientsText: "zoe@example.invalid",
+		TextMD: "body", PlainFallback: "body", SizeBytes: 10,
+		MailMetaJSON: `{"to":["zoe@example.invalid"]}`,
+	})
+
+	// folder_ext_id stays required.
+	if w := mailArchiveRequest(fx.mux, "GET", "/api/ext/chat/mail/threads?"+extMailScope()+"&to=alice", "", false); w.Code != http.StatusBadRequest {
+		t.Fatalf("missing folder_ext_id=%d body=%s, want 400", w.Code, w.Body.String())
+	}
+
+	cases := []struct {
+		param string
+		want  string
+		miss  string
+	}{
+		{"to=ALICE", "t-to", "t-other"},
+		{"cc=CAROL", "t-to", "t-other"},
+		{"participant=HEIDI", "t-other", "t-to"},
+		{"participant=secret", "", "t-to"},
+	}
+	for _, tc := range cases {
+		list := mailArchiveWantJSON(t, mailArchiveRequest(fx.mux, "GET",
+			"/api/ext/chat/mail/threads?"+extMailScope()+"&folder_ext_id=inbox&"+tc.param, "", false), 200)
+		raw, _ := json.Marshal(list["threads"])
+		if tc.want != "" && !strings.Contains(string(raw), tc.want) {
+			t.Fatalf("%s list=%s missing %s", tc.param, raw, tc.want)
+		}
+		if tc.miss != "" && strings.Contains(string(raw), tc.miss) {
+			t.Fatalf("%s list=%s unexpectedly contained %s", tc.param, raw, tc.miss)
+		}
+		if tc.want == "" && string(raw) != "[]" {
+			t.Fatalf("%s list=%s want []", tc.param, raw)
+		}
+	}
+
+	// Shared extMailThreadQuery applies to thread detail as well.
+	detail := mailArchiveWantJSON(t, mailArchiveRequest(fx.mux, "GET",
+		"/api/ext/chat/mail/threads/t-to?"+extMailScope()+"&folder_ext_id=inbox&to=alice", "", false), 200)
+	if raw, _ := json.Marshal(detail["messages"]); !strings.Contains(string(raw), "m-to") {
+		t.Fatalf("detail to=alice=%s want m-to", raw)
+	}
+	empty := mailArchiveWantJSON(t, mailArchiveRequest(fx.mux, "GET",
+		"/api/ext/chat/mail/threads/t-to?"+extMailScope()+"&folder_ext_id=inbox&cc=nobody", "", false), 200)
+	if raw, _ := json.Marshal(empty["messages"]); string(raw) != "[]" {
+		t.Fatalf("detail cc=nobody=%s want []", raw)
+	}
+}

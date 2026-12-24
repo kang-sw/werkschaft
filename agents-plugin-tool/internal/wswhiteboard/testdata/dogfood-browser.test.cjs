@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const http=require('node:http');
 const {applyDefaultTimeouts}=require('../../wstestutil/js/testwait.cjs');
+const {readAssetSource}=require('../../wsdashboard/testdata/asset-source.cjs');
 test('maximized Mermaid fills its frame, beat prose remains inline, and compile errors reach the host',
  {skip:!process.env.WS_PLAYWRIGHT_MODULE},async(t)=>{
  let view;
@@ -22,9 +23,9 @@ test('maximized Mermaid fills its frame, beat prose remains inline, and compile 
   '/init.js':fs.readFileSync(path.join(assets,'mermaid-init.js')),
   '/layout-phase.js':fs.readFileSync(path.join(assets,'layout-phase.js')),
   '/frame.js':fs.readFileSync(path.join(assets,'doc-frame.js')),
-  '/view.css':fs.readFileSync(path.join(assets,'ws-view.css')),
+  '/view.css':Buffer.from(readAssetSource('wswhiteboard','ws-view.css'),'utf8'),
   '/mermaid.js':fs.readFileSync(path.join(assets,'mermaid/mermaid.min.js')),
-  '/board.css':fs.readFileSync(path.join(__dirname,'../../wsdashboard/assets/dashboard-board.css'))
+  '/board.css':Buffer.from(readAssetSource('wsdashboard','dashboard-board.css'),'utf8')
  };
  const server=http.createServer((req,res)=>{
   if(files[req.url]) {res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(files[req.url]);}

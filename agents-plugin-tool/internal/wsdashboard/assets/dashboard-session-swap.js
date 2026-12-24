@@ -12,7 +12,9 @@
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("stream", "showRegions") : null;
     try {
       keys.forEach(function (name) {
-        queueRegionApply({ name: name, hash: p[name].hash, html: p[name].html }, keys.length === 1);
+        var ev = { name: name, hash: p[name].hash, html: p[name].html };
+        if (name === "board" && p[name].forced) ev.forced = true;
+        queueRegionApply(ev, keys.length === 1);
       });
       tlCount();
       tlShown();

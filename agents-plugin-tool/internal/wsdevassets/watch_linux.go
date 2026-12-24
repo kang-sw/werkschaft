@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func platformWatchRoot(root *Root, changed func()) (func(), error) {
+func platformWatchRoot(root *Root, changed func()) (watcherStop, error) {
 	wsstate.CountFileIO("open")
 	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
 	if err != nil {
@@ -28,8 +28,18 @@ func platformWatchRoot(root *Root, changed func()) (func(), error) {
 		return nil, err
 	}
 	done := make(chan struct{})
+	terminal := make(chan struct{})
 	var once sync.Once
-	stop := func() { once.Do(func() { file.Close(); <-done }) }
+	stop := watcherStop(func() <-chan struct{} {
+		once.Do(func() {
+			go func() {
+				defer close(terminal)
+				file.Close()
+				<-done
+			}()
+		})
+		return terminal
+	})
 	go func() {
 		defer close(done)
 		var buf [64 * 1024]byte

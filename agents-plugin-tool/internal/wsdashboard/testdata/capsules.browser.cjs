@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { readAssetSource } = require('./asset-source.cjs');
 const assets = path.join(__dirname, '../assets');
 
 (async () => {
@@ -12,10 +13,10 @@ const assets = path.join(__dirname, '../assets');
     await page.route('**/*', route => route.abort());
     // Equal font metrics make fragment-top equality a line-placement assertion,
     // rather than a comparison of the production text and badge font sizes.
-    await page.setContent('<style>' + fs.readFileSync(path.join(assets, 'dashboard-composer.css'), 'utf8') + fs.readFileSync(path.join(assets, 'dashboard-composer-input.css'), 'utf8') + '.composer textarea + .wsc-editor{font-size:12px;line-height:1.5}</style><div class="composer" style="width:150px"><textarea id="text"></textarea></div>');
+    await page.setContent('<style>' + readAssetSource('wsdashboard', 'dashboard-composer.css') + fs.readFileSync(path.join(assets, 'dashboard-composer-input.css'), 'utf8') + '.composer textarea + .wsc-editor{font-size:12px;line-height:1.5}</style><div class="composer" style="width:150px"><textarea id="text"></textarea></div>');
     await page.evaluate(() => { window.wsT = key => key; });
     await page.addScriptTag({ content: fs.readFileSync(path.join(assets, 'mention.js'), 'utf8') });
-    await page.addScriptTag({ content: fs.readFileSync(path.join(assets, 'capsules.js'), 'utf8') });
+    await page.addScriptTag({ content: readAssetSource('wsdashboard', 'capsules.js') });
     await page.evaluate(() => {
       const field = document.getElementById('text');
       WsCapsules.topicPicker(field, done => done([{ id: 't1', label: 'A long topic label that wraps across several lines' }]));
@@ -53,7 +54,7 @@ const assets = path.join(__dirname, '../assets');
     await ime.setContent('<div class="composer"><textarea id="text"></textarea></div>');
     await ime.evaluate(() => { window.wsT = key => key; });
     await ime.addScriptTag({ content: fs.readFileSync(path.join(assets, 'mention.js'), 'utf8') });
-    await ime.addScriptTag({ content: fs.readFileSync(path.join(assets, 'capsules.js'), 'utf8') });
+    await ime.addScriptTag({ content: readAssetSource('wsdashboard', 'capsules.js') });
     await ime.evaluate(() => {
       const field = document.getElementById('text');
       WsCapsules.topicPicker(field, done => done([{ id: 'current-work-overview', label: '현재 작업 상태 오버뷰'.normalize('NFD') }]));
@@ -75,7 +76,7 @@ const assets = path.join(__dirname, '../assets');
     await raw.setContent('<div class="composer"><textarea id="text"></textarea></div>');
     await raw.evaluate(() => { window.wsT = key => key; });
     await raw.addScriptTag({ content: fs.readFileSync(path.join(assets, 'mention.js'), 'utf8') });
-    await raw.addScriptTag({ content: fs.readFileSync(path.join(assets, 'capsules.js'), 'utf8') });
+    await raw.addScriptTag({ content: readAssetSource('wsdashboard', 'capsules.js') });
     await raw.evaluate(() => {
       const field = document.getElementById('text');
       WsCapsules.topicPicker(field, done => done([{ id: 'ov', label: '현재 작업 상태 오버뷰' }, { id: 'ot', label: 'Other' }]));
@@ -99,9 +100,9 @@ const assets = path.join(__dirname, '../assets');
     // into view without typing another character; Enter on an earlier visible line keeps scrollTop.
     const sc = await browser.newPage();
     await sc.route('**/*', route => route.abort());
-    await sc.setContent('<style>' + fs.readFileSync(path.join(assets, 'dashboard-composer.css'), 'utf8') + fs.readFileSync(path.join(assets, 'dashboard-composer-input.css'), 'utf8') + '</style><div class="composer" style="width:420px"><textarea id="ctext"></textarea></div>');
+    await sc.setContent('<style>' + readAssetSource('wsdashboard', 'dashboard-composer.css') + fs.readFileSync(path.join(assets, 'dashboard-composer-input.css'), 'utf8') + '</style><div class="composer" style="width:420px"><textarea id="ctext"></textarea></div>');
     await sc.evaluate(() => { window.wsT = key => key; });
-    await sc.addScriptTag({ content: fs.readFileSync(path.join(assets, 'capsules.js'), 'utf8') });
+    await sc.addScriptTag({ content: readAssetSource('wsdashboard', 'capsules.js') });
     await sc.evaluate(() => {
       const field = document.getElementById('ctext');
       WsCapsules.attach(field);

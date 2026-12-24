@@ -3,8 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const winSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit-window.js', 'utf8');
-const ctrlSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
+
+const winSrc = readAssetSource('wsdashboard', 'dashboard-audit-window.js');
+const ctrlSrc = readAssetSource('wsdashboard', 'dashboard-audit.js');
 
 function loadAuditWindowHelpers() {
   const ctx = {
@@ -782,8 +784,9 @@ test('hydration keeps walking backward when tool_result precedes tool_call acros
 });
 
 test('activity row polish CSS contracts: duration clipping, empty tok hiding, and trace palette tokens', () => {
-  const dashCSS = fs.readFileSync(__dirname + '/assets/dashboard.css', 'utf8');
-  const convCSS = fs.readFileSync(__dirname + '/assets/dashboard-conv-trace.css', 'utf8');
+  const dashCSS = ['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css']
+    .map(name => fs.readFileSync(__dirname + '/assets/' + name, 'utf8')).join('');
+  const convCSS = readAssetSource('wsdashboard', 'dashboard-conv-trace.css');
   const auditCSS = fs.readFileSync(__dirname + '/assets/dashboard-audit.css', 'utf8');
 
   assert.ok(convCSS.includes('grid-template-columns: var(--conv-row-icon, 16px) minmax(0, 1fr) auto;'),

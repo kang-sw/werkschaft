@@ -36,7 +36,28 @@ const cutoverOwnerEnv = "WS_DASHBOARD_CUTOVER_OWNER"
 // JSON DeadOwnerProof object (unknown fields, trailing data, and wrong
 // types refused) and pass holderhub's format validation; anything else is
 // an error and the caller fails closed before touching holder state.
+// The standalone form keeps the historical strict 0.55.x validation;
+// the production locked start uses consumeCutoverOwnerProofForCandidate
+// with the candidate-relative validation instead.
 func consumeCutoverOwnerProof() (proof holderhub.DeadOwnerProof, present bool, err error) {
+	return consumeCutoverOwnerProofWith(holderhub.ValidateDeadOwnerProof)
+}
+
+// consumeCutoverOwnerProofForCandidate is consumeCutoverOwnerProof with
+// candidate-relative dead-owner validation: the proof version must name
+// the minor immediately below candidateVersion. JSON strictness is
+// identical. An empty candidateVersion falls back to the standalone
+// historical validation.
+func consumeCutoverOwnerProofForCandidate(candidateVersion string) (holderhub.DeadOwnerProof, bool, error) {
+	if candidateVersion == "" {
+		return consumeCutoverOwnerProof()
+	}
+	return consumeCutoverOwnerProofWith(func(proof holderhub.DeadOwnerProof) error {
+		return holderhub.ValidateDeadOwnerProofForCandidate(proof, candidateVersion)
+	})
+}
+
+func consumeCutoverOwnerProofWith(validate func(holderhub.DeadOwnerProof) error) (proof holderhub.DeadOwnerProof, present bool, err error) {
 	raw, ok := os.LookupEnv(cutoverOwnerEnv)
 	if !ok {
 		return holderhub.DeadOwnerProof{}, false, nil
@@ -56,10 +77,31 @@ func consumeCutoverOwnerProof() (proof holderhub.DeadOwnerProof, present bool, e
 		}
 		return holderhub.DeadOwnerProof{}, true, fmt.Errorf("decode cutover owner proof: %w", err)
 	}
-	if err := holderhub.ValidateDeadOwnerProof(proof); err != nil {
+	if err := validate(proof); err != nil {
 		return holderhub.DeadOwnerProof{}, true, fmt.Errorf("invalid cutover owner proof: %w", err)
 	}
 	return proof, true, nil
+}
+
+// cutoverCandidateVersionKey carries the locked-start candidate version
+// into the production targeted stop without changing the hook signature
+// tests inject. Only stopPriorMinorHolders reads it; absence preserves
+// the standalone historical behavior exactly.
+type cutoverCandidateVersionKey struct{}
+
+func withCutoverCandidateVersion(ctx context.Context, candidateVersion string) context.Context {
+	if candidateVersion == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, cutoverCandidateVersionKey{}, candidateVersion)
+}
+
+func cutoverCandidateVersion(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(cutoverCandidateVersionKey{}).(string)
+	return v
 }
 
 // stopPriorMinorHolders is the production opt-in (--cutover-stop-holders)
@@ -85,7 +127,15 @@ func stopPriorMinorHolders(ctx context.Context, dir string) error {
 	if dir == "" {
 		return fmt.Errorf("%w: holder cutover stop requires a dashboard directory", ErrCutoverRecordsUnresolved)
 	}
-	proof, hasProof, err := consumeCutoverOwnerProof()
+	candidateVersion := cutoverCandidateVersion(ctx)
+	var proof holderhub.DeadOwnerProof
+	var hasProof bool
+	var err error
+	if candidateVersion != "" {
+		proof, hasProof, err = consumeCutoverOwnerProofForCandidate(candidateVersion)
+	} else {
+		proof, hasProof, err = consumeCutoverOwnerProof()
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrCutoverRecordsUnresolved, err)
 	}
@@ -95,7 +145,11 @@ func stopPriorMinorHolders(ctx context.Context, dir string) error {
 		return fmt.Errorf("%w: %w", ErrCutoverRecordsUnresolved, err)
 	}
 	if hasProof {
-		if err := holderhub.StopPriorMinorHoldersForDeadOwner(ctx, dir, proof); err != nil {
+		if candidateVersion != "" {
+			if err := holderhub.StopPriorMinorHoldersForDeadOwnerCandidate(ctx, dir, proof, candidateVersion); err != nil {
+				return fmt.Errorf("%w: %w", ErrCutoverRecordsUnresolved, err)
+			}
+		} else if err := holderhub.StopPriorMinorHoldersForDeadOwner(ctx, dir, proof); err != nil {
 			return fmt.Errorf("%w: %w", ErrCutoverRecordsUnresolved, err)
 		}
 	} else if err := holderhub.StopPriorMinorHolders(ctx, dir); err != nil {

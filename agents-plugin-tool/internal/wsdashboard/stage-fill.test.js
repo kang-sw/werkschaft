@@ -57,8 +57,8 @@ function extractFunction(src, name) {
 }
 
 test("stageFill: CSS enforces Band 3 visibility, no :has(), and preserves --stagew", () => {
-  const boardCSS = readAsset("dashboard-board.css");
-  const railCSS = readAsset("dashboard-rail.css");
+  const boardCSS = readAssetSource("wsdashboard", "dashboard-board.css");
+  const railCSS = readAssetSource("wsdashboard", "dashboard-rail.css");
   const fullDashCSS = readAssetSource("wsdashboard", "dashboard.css");
 
   assert.match(boardCSS, /\.board-acts \.board-stage-fill\s*\{\s*display:\s*none;\s*\}/);
@@ -98,7 +98,7 @@ test("stageFill: WsShell.message keeps T0 compatibility for settings with or wit
 });
 
 test("stageFill: hydration, toggle persistence, storage sync, and frame/shell head.side updates", () => {
-  const dashJS = readAsset("dashboard.js");
+  const dashJS = readAsset("dashboard.js") + readAsset("dashboard-layout-answers.js");
   const lifeJS = readAssetSource("wsdashboard", "dashboard.js");
 
   const parseFn = extractFunction(dashJS, "parseStageFill");

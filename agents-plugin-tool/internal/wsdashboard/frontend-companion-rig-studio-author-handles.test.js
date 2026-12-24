@@ -1,8 +1,7 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 async function fixture() {
   const { createStudioStageAuthoring } = await import("../../frontend/src/lib/companion-rig-studio-author/stage.ts");
@@ -67,7 +66,7 @@ async function fixture() {
   const pivots = [], picks = [];
   let asset, stageOptions;
   const C = { createStudioStageAuthoring(options) { stageOptions = options; return createStudioStageAuthoring(options); }, rigStudioPreview: { syncLegacyGizmoPositions() {} } };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"), { window: { WsCompanion: C } });
+  vm.runInNewContext(readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage-gizmos.js"), { window: { WsCompanion: C } });
   const vrm = { humanoid: { getNormalizedBoneNode: name => bones[name] }, update() {} };
   const ctrl = C.rigStudioStageGizmos.createController({ getVrm: () => vrm, getBoneNames: () => Object.keys(bones),
     getProps: () => null, getRuntime: () => ({ THREE }), getAuthorAsset: () => asset, getPlayingKind: () => "clip", isPlaying: () => false, isInLoop: () => false,

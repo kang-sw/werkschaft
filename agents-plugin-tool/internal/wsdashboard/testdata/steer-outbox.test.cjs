@@ -5,8 +5,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const {El, parse} = require("./conv-live-harness.cjs");
+const {readAssetSource} = require("./asset-source.cjs");
 const read = name => fs.readFileSync(path.join(__dirname, "../assets", name), "utf8");
-const delivery = read("dashboard-composer-delivery.js"), status = read("dashboard-composer-status.js");
+const delivery = readAssetSource("wsdashboard", "dashboard-composer-delivery.js"), status = readAssetSource("wsdashboard", "dashboard-composer-status.js");
 function fixture() {
   const root = new El("div");
   const el = parse('<div class="held" data-entry="A"><button data-steer="A"></button><button data-cancel="A"></button></div>')[0];
@@ -77,7 +78,7 @@ assert.equal(laterEl.querySelector("[data-steer]").getAttribute("data-steer"), "
 });
 
 function patchHarness(initialOutbox, canSteer = true) {
-  const convSrc = read("dashboard-conversation.js");
+  const convSrc = readAssetSource("wsdashboard", "dashboard-conversation.js");
   const bubbleSrc = read("dashboard-composer-outbox-bubble.js");
   const cur = new El("div");
   cur.className = "conv clive";
@@ -240,13 +241,14 @@ function deliveryHarness(capability) {
     closeRequests: [], wpicks: [], wconsoles: [], imgs: [], textRefs: [], textFiles: [], binFiles: [],
     chipList: () => [], topicNotes: () => [], commitOpenMention() {},
     imgSeq: 0, txtSeq: 0, binSeq: 0, draftDetached: false, outboxPosting: false,
-    OUTBOX_WAIT: 1, OUTBOX_LINGER: 1,
-    setTimeout(fn) { const token = {}; timers.set(token, fn); return token; },
+    OUTBOX_WAIT: 1, OUTBOX_LINGER: 1, OUTBOX_ROUTER_WAIT: 305000,
+    setTimeout(fn, ms) { const token = {}; timers.set(token, { fn, ms }); return token; },
     clearTimeout(token) { timers.delete(token); },
     persistOutbox(done) { done(true); }, prepareDelivery(m, done) { done(m.body); },
     saveDraft() {}, outboxUnrow() {}, releaseTopics() {}, followConvo() {}, boardFlushViewed() {},
     outboxUnsent: () => ctx.outbox.some(m => !m.acked),
-    post(route, body, done) { posts.push({route, body, done}); },
+    preRouterEligible: () => false,
+    post(route, body, done, routerEligible) { posts.push({route, body, done, routerEligible}); },
     sendMessage(done, opts) {
       const text = ctx.ctext.value;
       if (!text) { if (done) done(false); return; }
@@ -275,7 +277,7 @@ function deliveryHarness(capability) {
     request.done(true, {id, routed: true});
     return id;
   }
-  return {...h, posts, enqueue, ack, routed};
+  return {...h, posts, timers, enqueue, ack, routed};
 }
 for (const capability of [undefined, "1"]) for (const field of [undefined, false, true]) {
   test("real settle honours steer acknowledgement capability=" + capability + " field=" + field, () => {
@@ -491,4 +493,27 @@ for (const capability of ["0", "1"]) test("first held bubble clones localized te
   assert.equal(tag.textContent, translations["held.held"]);
   assert.equal(tag.getAttribute("title"), translations["held.held.title"]);
   assert.equal(bubble.querySelector(".steertag"), null);
+});
+
+test("outboxPump computes pre-router eligibility once before arming 305s vs 30s watchdog and forwards it to post", () => {
+  const {ctx, posts, timers, enqueue, routed, ack} = deliveryHarness("1");
+  ctx.OUTBOX_WAIT = 30000;
+  let calls = 0;
+  let nextEligible = true;
+  ctx.preRouterEligible = () => { calls++; return nextEligible; };
+
+  enqueue("pre-router message", false);
+  assert.equal(calls, 1);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].routerEligible, true);
+  assert.deepEqual([...timers.values()].map(t => t.ms), [305000]);
+  routed(posts[0]);
+
+  nextEligible = false;
+  enqueue("ordinary message", false);
+  assert.equal(calls, 2);
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].routerEligible, false);
+  assert.deepEqual([...timers.values()].map(t => t.ms), [30000]);
+  ack(posts[1], false);
 });

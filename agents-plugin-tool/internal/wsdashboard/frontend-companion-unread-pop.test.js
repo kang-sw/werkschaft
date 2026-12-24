@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 const assets = name => fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
 const tick = () => new Promise(r => setImmediate(r));
@@ -59,7 +60,7 @@ function mountSignals({ open = false } = {}) {
     window: win
   });
   context.globalThis = context;
-  for (const name of ["compositor", "stage-signals"]) vm.runInContext(assets(`dashboard-companion-${name}.js`), context);
+  for (const name of ["compositor", "stage-signals"]) vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-${name}.js`), context);
   const C = context.window.WsCompanion;
   let popSyncs = 0;
   const S = {
@@ -201,14 +202,14 @@ test("unread pop: Option C CSS (tonal surface, left tail, tabular count, two-cyc
 });
 
 test("unread pop: wiring (rail event -> lifecycle -> stage, outside-pointerdown exclusion, open marks read, i18n in every locale)", () => {
-  const stream = assets("dashboard-stream.js");
+  const stream = readAssetSource("wsdashboard", "dashboard-stream.js");
   assert.match(stream, /"companion-brain-unread":\s*onCompanionBrainUnread/);
   assert.match(stream, /ws-companion-brain-unread/);
   assert.match(assets("dashboard-lifecycle.js"), /ws-companion-brain-unread[\s\S]{0,200}brainUnread/);
-  const layout = assets("dashboard-companion-stage-layout.js");
+  const layout = readAssetSource("wsdashboard", "dashboard-companion-stage-layout.js");
   assert.match(layout, /\[S\.character, S\.laptopHit, S\.unreadPop, S\.narrowBtn\]/, "a pop click is a toggle target, not an outside press");
   assert.match(layout, /if \(isOpen\) deps\.signals\.markBrainRead\?\.\(\)/, "any open marks the Brain replies read");
-  const stage = assets("dashboard-companion-stage.js");
+  const stage = readAssetSource("wsdashboard", "dashboard-companion-stage.js");
   assert.match(stage, /hit\.append\(character, laptopHit, unreadPop, knockFxLayer\)/);
   assert.match(stage, /"Shift\+Space"/);
   const tables = path.join(__dirname, "..", "wsi18n", "tables");

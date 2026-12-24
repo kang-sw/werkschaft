@@ -233,6 +233,11 @@ function stagedHost(t: TestContext, reduced = false) {
       const before = count('blitFramebuffer');
       await tasks.until(() => count('blitFramebuffer') === before + 4);
     },
+    // A replacement for a completed sky only allocates; publication copies the visible sky.
+    async staged() {
+      const before = count('texStorage2D');
+      await tasks.until(() => count('texStorage2D') === before + 12);
+    },
   });
 }
 
@@ -256,13 +261,13 @@ test('async hold and late first size both stage one bank while the current sky k
     assert.equal(f.timers.size, 0);
     assert.equal(f.count('texStorage2D'), 16);
     f.calls.length = 0;
-    for (let i = 1; i <= 9; i++) {
+    for (let i = 1; i <= 4; i++) {
       await f.tasks.step();
-      assert.equal(f.count('texStorage2D'), Math.min(i, 4) * 3);
-      assert.equal(f.count('blitFramebuffer'), Math.max(0, i - 5));
+      assert.equal(f.count('texStorage2D'), i * 3);
+      assert.equal(f.count('blitFramebuffer'), 0);
       assert.equal(f.host.getStats().tier, 1);
       assert.equal(f.sky.getDebugInfo().layerTextures[1], old);
-      if (i === 7) {
+      if (i === 3) {
         const before = f.host.getStats().frames, start = f.calls.length;
         f.frame(100);
         assert.equal(f.host.getStats().frames, before + 1);
@@ -275,10 +280,11 @@ test('async hold and late first size both stage one bank while the current sky k
     assert.notEqual(f.sky.getDebugInfo().layerTextures[1], old);
     assert.equal(f.count('deleteTexture'), 12);
     assert.equal(f.count('deleteFramebuffer'), 12);
+    assert.ok(f.count('blitFramebuffer') >= 4, 'the visible sky carries over');
     assert.equal(f.live.size, n);
     assert.equal(f.tasks.pending, 0);
     f.size(2400, 1000); f.advance(1500);
-    await f.preview();
+    await f.staged();
     assert.equal(f.host.getStats().tier, 2);
     await f.tasks.step();
     assert.equal(f.host.getStats().tier, 1);
@@ -304,14 +310,14 @@ test('async publication rejects reversed size, invalid dimensions, changed DPR a
     assert.equal(f.host.getStats().tier, 1);
   }
   f.promote();
-  await f.preview();
+  await f.staged();
   f.view.devicePixelRatio = .5;
   await f.tasks.step();
   assert.equal(f.host.getStats().tier, 1);
   assert.equal(f.live.size, n);
   f.view.devicePixelRatio = 1;
   f.promote();
-  await f.preview();
+  await f.staged();
   f.host.applyWeatherState({ seed: 777, weather: 'rain' });
   f.frame(100); // The live render consumes weatherDirty before the pending publication.
   assert.equal(f.sky.getDebugInfo().seed, 777);
@@ -320,7 +326,8 @@ test('async publication rejects reversed size, invalid dimensions, changed DPR a
   assert.equal(f.host.getStats().tier, 1);
   assert.equal(f.count('deleteTexture'), 12);
   assert.equal(f.live.size, n + 6);
-  await f.preview();
+  f.frame(200); // Live bakes keep running between the restarted allocation steps.
+  await f.tasks.until(() => f.count('texStorage2D') === 12);
   const offsets = f.calls.filter(c => c.name === 'uniform3fv' && (c.args[0] as { name: string }).name === 'uSeedOffset');
   assert.ok(offsets.length > 0);
   for (const call of offsets) assert.deepEqual(call.args[1], seedOffsetsFor(777).uv);
@@ -357,7 +364,8 @@ test('async hidden and OFF gates restart interrupted holds and suspend in-flight
     await f.tasks.step();
     assert.equal(f.count('texStorage2D'), 3);
   }
-  await f.preview();
+  // Two of four units were allocated before the last suspension cleared the log.
+  await f.tasks.until(() => f.count('texStorage2D') === 6);
   assert.equal(f.host.getStats().tier, 1);
   await f.tasks.step();
   assert.equal(f.host.getStats().tier, 2);
@@ -394,7 +402,7 @@ test('tier loss invalidates pending handles before a hidden restore and resumes 
   await f.start();
   const initial = f.live.size;
   f.promote();
-  await f.preview();
+  await f.staged();
   assert.equal(f.live.size, initial + 24);
   f.gpu.lost = true;
   f.live.clear(); // A real loss invalidates both banks without explicit deletes.
@@ -430,9 +438,8 @@ test('tier loss invalidates pending handles before a hidden restore and resumes 
 test('disposing a suspended cold or tier preview frees both banks before context release', async t => {
   for (const tier of [false, true]) {
     const f = stagedHost(t);
-    if (tier) { await f.start(); f.promote(); }
-    else f.size(1920, 1080);
-    await f.preview();
+    if (tier) { await f.start(); f.promote(); await f.staged(); }
+    else { f.size(1920, 1080); await f.preview(); }
     assert.ok(f.live.size > 0);
     assert.equal(f.tasks.pending, 1);
     f.host.dispose();

@@ -261,10 +261,10 @@ func TestBootstrapAlarmTuningKnob(t *testing.T) {
 	if !strings.Contains(tuningText, "bootstrap_alarm") {
 		t.Fatalf("config.list must list the bootstrap_alarm knob: %s", tuningText)
 	}
-	// Scope the "off" assertion to the bootstrap_alarm knob's own block: the
-	// catalog also lists workflow.prefer_subagent, whose builtin default is
-	// "off", so a bare substring check on "off" would pass even if
-	// bootstrap_alarm's own current value were wired wrong.
+	// Scope the "off" assertion to the bootstrap_alarm knob's own block: other
+	// catalog knobs and descriptions also contain "off", so a bare substring
+	// check on "off" would pass even if bootstrap_alarm's own current value
+	// were wired wrong.
 	knobBlocks := strings.Split(tuningText, "\n\n")
 	var bootstrapAlarmBlock string
 	for _, block := range knobBlocks {

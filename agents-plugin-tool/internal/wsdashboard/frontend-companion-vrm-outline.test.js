@@ -2,11 +2,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const test = require("node:test");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 function loadStudio(dpr = 1) {
   const C = {};
   vm.runInNewContext(
-    fs.readFileSync(__dirname + "/assets/dashboard-companion-vrm-studio.js", "utf8"),
+    readAssetSource("wsdashboard", "dashboard-companion-vrm-studio.js"),
     { window: { WsCompanion: C, devicePixelRatio: dpr } }
   );
   return C.vrmStudio;

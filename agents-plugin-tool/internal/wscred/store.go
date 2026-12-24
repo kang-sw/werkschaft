@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wssecret"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -34,6 +35,10 @@ import (
 //	  }
 //	}
 //
+// That document is stored sealed, as schema_version 2 (store_envelope.go):
+// every write seals it, and the owner rewrites a plaintext file once
+// (SealLegacy, or its first change). A plain read never writes or mints.
+//
 // Compatibility: a writer keeps every member it does not know - top-level
 // members, other providers' entries, and unknown fields of the entry it
 // rewrites - so a newer version's additions survive an older writer. A file
@@ -50,7 +55,8 @@ const (
 	// denies that whole directory (its deny set holds the daemon directory),
 	// while a path beside it is readable by that release after a rollback.
 	daemonDirName = "dashboard"
-	schemaVersion = 1
+	// schemaVersion is the sealed file this version writes.
+	schemaVersion = 2
 	// maxKeyBytes bounds an API key; real keys are well under it.
 	maxKeyBytes = 4096
 )
@@ -82,7 +88,8 @@ func legacyPath(path string) string {
 // secret remains in the unprotected place. A file already at the store's path
 // wins, and the stale legacy file is removed. The caller holds the daemon's
 // single-instance lock (the file's writer lock), and calls it before the
-// store's first use. It also completes any interrupted file replacement.
+// store's first use. It also completes any interrupted file replacement. It
+// never seals: the owner's SealLegacy or next change does.
 func (s *Store) MigrateLegacy() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -134,6 +141,7 @@ type Store struct {
 	localProviders       atomic.Pointer[[]Provider]
 	localRevision        atomic.Uint64
 	openAIRevision       atomic.Uint64
+	openRouterKeyGen     atomic.Uint64     // RAM-only; increments only when ProviderOpenRouter key material changes
 	openRouterGeneration uint64            // guarded by mu; changes on key and verification publication
 	openRouterTransport  http.RoundTripper // tests only; production uses the fixed HTTPS transport
 	path                 string
@@ -151,9 +159,17 @@ type Store struct {
 
 	mu        sync.Mutex
 	recovered bool
-	loaded    bool
-	loadErr   error
-	writeStep func(credentialWriteStep) // test checkpoint during replacement
+	// loadedUnrecovered marks a document read before this store recovered
+	// the file; the owner's recovery rereads it (recoverLocked).
+	loadedUnrecovered bool
+	loaded            bool
+	loadErr           error
+	// keyring is resolved once (keyringLocked) and shared by every load,
+	// seal, and status of this store.
+	keyring         *wssecret.Keyring
+	keyringErr      error
+	keyringResolved bool
+	writeStep       func(credentialWriteStep) // test checkpoint during replacement
 	// closed refuses every later change (Close).
 	closed bool
 	// failedAt identifies the file a failed load read (see loadLocked).
@@ -169,6 +185,16 @@ func NewStore(path string) *Store { return &Store{path: path, now: time.Now, ope
 
 // Path is the credential file's path.
 func (s *Store) Path() string { return s.path }
+
+// OpenRouterKeyGeneration returns a monotonic in-memory counter that
+// increments only when ProviderOpenRouter key material is added, changed, or
+// deleted (never on metadata-only verification rechecks).
+func (s *Store) OpenRouterKeyGeneration() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.openRouterKeyGen.Load()
+}
 
 // ErrStoreClosed is a change that reached a store its daemon has closed
 // (Close): the daemon is stopping, and its successor, or the offline CLI once
@@ -228,6 +254,9 @@ type ProviderStatus struct {
 	Masked         string                        `json:"masked,omitempty"`
 	UpdatedAt      string                        `json:"updated_at,omitempty"`
 	OpenAIAccounts []OpenAIAccountStatus         `json:"accounts,omitempty"`
+	// ProtectionWarning is the keyring's reduced-protection warning (a
+	// salt-only keyring), on every provider, configured or not.
+	ProtectionWarning string `json:"protection_warning,omitempty"`
 }
 
 type apiKeyEntry struct {
@@ -243,10 +272,13 @@ type document struct {
 	version   int
 	extra     map[string]json.RawMessage
 	providers map[string]json.RawMessage
+	// outer holds a sealed file's unsealed top-level members other than
+	// schema_version and the envelope; a rewrite keeps them as they are.
+	outer map[string]json.RawMessage
 }
 
 func (d document) clone() document {
-	out := document{version: d.version, extra: make(map[string]json.RawMessage, len(d.extra)), providers: make(map[string]json.RawMessage, len(d.providers))}
+	out := document{version: d.version, extra: make(map[string]json.RawMessage, len(d.extra)), providers: make(map[string]json.RawMessage, len(d.providers)), outer: d.outer}
 	for k, v := range d.extra {
 		out.extra[k] = v
 	}
@@ -258,9 +290,10 @@ func (d document) clone() document {
 
 var errInvalidFile = errors.New("invalid credential file")
 
-// decodeDocument parses the file. Its error never quotes the content.
+// decodeDocument parses a plaintext document; one naming no schema_version
+// is legacy. Its error never quotes the content.
 func decodeDocument(raw []byte) (document, error) {
-	doc := document{version: schemaVersion, extra: map[string]json.RawMessage{}, providers: map[string]json.RawMessage{}}
+	doc := document{version: legacySchemaVersion, extra: map[string]json.RawMessage{}, providers: map[string]json.RawMessage{}}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return doc, nil
 	}
@@ -337,11 +370,10 @@ func stampOf(path string) fileStamp {
 // loadLocked reads the file at the first use. A failed read is kept while the
 // file stays as it was, so a broken file costs a stat, not a read and a
 // parse, per request; once the user fixes, replaces, or removes it, the next
-// use reads it again. retry (a change) rereads it regardless.
+// use reads it again. retry (a change) rereads it regardless. It reads the
+// committed generation only: recovering another writer's staged or retiring
+// generation is the owner's (recoverLocked, from its write paths).
 func (s *Store) loadLocked(retry bool) error {
-	if err := s.recoverLocked(); err != nil {
-		return err
-	}
 	if s.loaded && s.loadErr == nil {
 		return nil
 	}
@@ -349,6 +381,7 @@ func (s *Store) loadLocked(retry bool) error {
 		return s.loadErr
 	}
 	s.loaded, s.loadErr = true, nil
+	s.loadedUnrecovered = !s.recovered
 	s.failedAt = stampOf(s.path)
 	file, _, err := OpenCredentialFileForRead(s.path)
 	var raw []byte
@@ -360,15 +393,20 @@ func (s *Store) loadLocked(retry bool) error {
 		s.loadErr = fmt.Errorf("read the credential file: %w", err)
 		return s.loadErr
 	}
-	doc, err := decodeDocument(raw)
+	doc, err := s.decodeFileLocked(raw)
+	clear(raw)
 	if err != nil {
-		s.loadErr = fmt.Errorf("the credential file %s is not valid JSON of the expected shape; fix or remove it", s.path)
+		s.loadErr = err
 		return s.loadErr
 	}
 	s.useDocumentLocked(doc)
 	return nil
 }
 
+// recoverLocked completes an interrupted replacement once per writer turn.
+// Only owner paths call it (MigrateLegacy, SealLegacy, prepareWriteLocked);
+// a document read before it ran is read again, so the owner's write builds
+// on the recovered file.
 func (s *Store) recoverLocked() error {
 	if s.recovered {
 		return nil
@@ -377,6 +415,9 @@ func (s *Store) recoverLocked() error {
 		return fmt.Errorf("recover the credential file: %w", err)
 	}
 	s.recovered = true
+	if s.loadedUnrecovered {
+		s.loaded, s.loadedUnrecovered = false, false
+	}
 	return nil
 }
 
@@ -433,7 +474,7 @@ func (s *Store) Status() ([]ProviderStatus, error) {
 }
 
 func (s *Store) statusLocked(p Provider) ProviderStatus {
-	status := ProviderStatus{Provider: p.ID, Name: p.Name, Kind: p.Kind}
+	status := ProviderStatus{Provider: p.ID, Name: p.Name, Kind: p.Kind, ProtectionWarning: s.protectionWarningLocked()}
 	if p.Kind == KindSIWC {
 		account := s.openAIAccount
 		status.Configured = account.planEnabled() && account.IDToken != "" && account.AccessToken != "" && account.RefreshToken != ""
@@ -507,9 +548,15 @@ func (s *Store) Apply(change Change) (ChangeResult, error) {
 	return ChangeResult{Changed: true, Status: s.statusLocked(p)}, nil
 }
 
+// prepareWriteLocked readies an owner's change: it recovers, rereads, refuses
+// a newer file, and seals a plaintext one first, even when the change itself
+// turns out to be a no-op.
 func (s *Store) prepareWriteLocked() error {
 	if s.closed {
 		return ErrStoreClosed
+	}
+	if err := s.recoverLocked(); err != nil {
+		return err
 	}
 	if err := s.loadLocked(true); err != nil {
 		return err
@@ -517,12 +564,12 @@ func (s *Store) prepareWriteLocked() error {
 	if s.doc.version > schemaVersion {
 		return fmt.Errorf("the credential file was written by a newer ws version (schema %d); update ws to change it", s.doc.version)
 	}
-	return nil
+	return s.sealLegacyLocked()
 }
 
 func (s *Store) writeLocked(next document) error {
 	next.version = schemaVersion
-	data, err := next.encode()
+	data, err := s.sealLocked(next)
 	if err != nil {
 		return err
 	}
@@ -533,6 +580,11 @@ func (s *Store) writeLocked(next document) error {
 	if published {
 		if string(s.doc.providers[string(ProviderOpenRouter)]) != string(next.providers[string(ProviderOpenRouter)]) {
 			s.openRouterGeneration++
+			oldEntry, oldOK := s.keys[ProviderOpenRouter]
+			nextKey, nextOK := rawAPIKeyMaterial(next.providers[string(ProviderOpenRouter)])
+			if oldOK != nextOK || oldEntry.APIKey != nextKey {
+				s.openRouterKeyGen.Add(1)
+			}
 		}
 		s.useDocumentLocked(next)
 	}
@@ -577,6 +629,19 @@ func trimKey(key string) string {
 		end--
 	}
 	return key[start:end]
+}
+
+// rawAPIKeyMaterial extracts the API key string from one raw provider JSON
+// entry, matching document.apiKeys() semantics.
+func rawAPIKeyMaterial(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	var entry apiKeyEntry
+	if json.Unmarshal(raw, &entry) != nil || entry.Kind != KindAPIKey || entry.APIKey == "" {
+		return "", false
+	}
+	return entry.APIKey, true
 }
 
 func isSpace(b byte) bool { return b == ' ' || b == '\t' || b == '\r' || b == '\n' }

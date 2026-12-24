@@ -11,7 +11,7 @@ const { spawn } = require('node:child_process');
 
 test('inline sourceURL must be absolute and LoAF positions are relative to script body', { skip: !process.env.WS_JANK_BROWSER, timeout: 20000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-jank-browser-'));
-  const recorder = fs.readFileSync(path.join(__dirname, '../assets/dashboard-jank.js'), 'utf8');
+  const recorder = require('./asset-source.cjs').readAssetSource('wsdashboard', 'dashboard-jank.js');
   const body = '\n// uneven source lines\nfunction slow() {\n  const end = performance.now() + 450;\n  while (performance.now() < end) {}\n  document.body.style.color = "red";\n}\nsetTimeout(slow, 200);\n';
   const hash = crypto.createHash('sha256').update(body).digest('hex');
   const file = 'dashboard-inline-' + hash.slice(0, 24) + '.js';

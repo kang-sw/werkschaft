@@ -5,9 +5,10 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const path = require('node:path');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 
-const viewSource = fs.readFileSync(path.join(__dirname, '../wswhiteboard/assets/stream-view.js'), 'utf8');
-const boardSource = fs.readFileSync(path.join(__dirname, 'assets/dashboard-board-staging.js'), 'utf8');
+const viewSource = readAssetSource('wswhiteboard', 'stream-view.js');
+const boardSource = readAssetSource('wsdashboard', 'dashboard-board-staging.js');
 const keepStart = boardSource.indexOf('  function boardKeep(nodes) {');
 const keepEnd = boardSource.indexOf('\n  }', keepStart) + '\n  }'.length;
 assert.ok(keepStart >= 0 && keepEnd > keepStart, 'boardKeep source located');

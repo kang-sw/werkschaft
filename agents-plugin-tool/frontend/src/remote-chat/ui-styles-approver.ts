@@ -26,4 +26,9 @@ export const approverCSS = `
 .rc-pair-scope {display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:10px;background:var(--wb-surface-2)}
 .rc-pair-scope .rc-acct-grant-label {padding:4px 8px}
 .rc-pair-effective,.rc-pair-error {margin:0}
+.rc-enroll-banner {flex:none;display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--wb-primary) 11%,var(--wb-surface-1));color:var(--wb-fg)}
+.rc-enroll-title {font-size:12.5px}
+.rc-enroll-hint,.rc-enroll-status {margin:0;font-size:11.5px;line-height:1.45;color:var(--wb-muted-fg);overflow-wrap:anywhere}
+.rc-enroll-status:empty {display:none}
+.rc-enroll-banner[data-state="error"] .rc-enroll-status {color:var(--wb-fail)}
 `;

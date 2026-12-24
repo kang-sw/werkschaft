@@ -250,7 +250,7 @@ test('burst and fade budgets settle fairly, style transitions converge and runti
   sky.setRuntimeBlend(evaluateRuntimeBlend(new Date(2024, 0, 15, 12), 42));
   assert.equal(sky.isTransitioning(), true);
   sky.stepBake(0, 0);
-  assert.equal(sky.getDebugInfo().bakePxThisFrame, 3 * 64 * 32 + 32 * 32);
+  assert.equal(sky.getDebugInfo().bakePxThisFrame, 3 * 32 * 16 + 32 * 32, 'cloud atlases preview at half size');
   assert.equal(sky.isTransitioning(), true);
   calls.length = 0;
   sky.stepBake(0.1, 0.1);
@@ -273,21 +273,19 @@ test('burst and fade budgets settle fairly, style transitions converge and runti
   assert.equal(sky.isTransitioning(), false);
 });
 
-test('compact warm previews amortize one unit per update while cold previews fill every active layer', () => {
+test('compact cold previews fill every active layer once; later seeds bake two full-quality tiles per update', () => {
   const { gl } = fakeGL();
   const sky = createSkyBase(gl, { profile: 'rail-compact', morphTickMode: 'off' });
   sky.stepBake(0, 0);
-  assert.equal(sky.getDebugInfo().bakePxThisFrame, 2 * 256 * 64 + 2 * 512 * 128);
+  assert.equal(sky.getDebugInfo().bakePxThisFrame, 128 * 96 + 128 * 128 + 2 * 320 * 160);
   assert.ok(sky.getDebugInfo().layerTextures.every(Boolean));
+  settle(sky);
   sky.setSeed(89);
-  const sizes = [256 * 64, 512 * 128, 512 * 128, 128 * 128];
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 58; i++) {
     sky.stepBake(0.1, i);
-    assert.equal(sky.getDebugInfo().bakePxThisFrame, sizes[i]);
+    assert.equal(sky.getDebugInfo().bakePxThisFrame, 128 * 64); // Two compact 64×64 burst tiles.
     assert.equal(sky.isTransitioning(), true);
   }
-  sky.stepBake(0.1, 6);
-  assert.ok(sky.getDebugInfo().bakePxThisFrame <= 128 * 64); // Two compact 64×64 burst tiles.
   settle(sky);
   sky.dispose();
 });

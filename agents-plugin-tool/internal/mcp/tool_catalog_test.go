@@ -268,7 +268,7 @@ func TestExtChatConversationKindParity(t *testing.T) {
 func TestToolCatalogTiersAndBudget(t *testing.T) {
 	defs := tools()
 	entries := AllToolCatalogMetadata()
-	if len(defs) != 180 || len(entries) != len(defs) {
+	if len(defs) != 181 || len(entries) != len(defs) {
 		t.Fatalf("coverage tools=%d metadata=%d", len(defs), len(entries))
 	}
 	core := strings.Fields(coreCatalogNames)
@@ -433,7 +433,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		catalog := f.server.renderBriefCatalogForTools(visible, ToolTierCore)
 		_, board, ok := strings.Cut(catalog, "namespace whiteboard {")
 		board, _, _ = strings.Cut(board, "\n  }")
-		const signature = "function execute(args: { intents: Record<string, unknown>; async?: boolean }): { status: string; request_id: string; agent_id?: string; results?: Record<string, unknown>; error?: string; report?: string; board_index?: Record<string, unknown> };"
+		const signature = "function execute(args: { intents: Record<string, unknown>; async?: boolean; replace_executor?: boolean }): { status: string; request_id: string; agent_id?: string; results?: Record<string, unknown>; error?: string; retryable?: boolean; report?: string; board_index?: Record<string, unknown> };"
 		if !ok || !strings.Contains(board, signature) || strings.Contains(board, "function query(") {
 			t.Fatalf("unexpected opted-in whiteboard signatures: %s", board)
 		}

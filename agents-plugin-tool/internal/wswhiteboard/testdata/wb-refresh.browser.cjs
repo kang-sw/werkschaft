@@ -5,9 +5,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 
+const {readAssetSource} = require('../../wsdashboard/testdata/asset-source.cjs');
 const assets = path.join(__dirname, '../assets');
 const phase = fs.readFileSync(path.join(assets, 'layout-phase.js'), 'utf8');
-const pill = fs.readFileSync(path.join(assets, 'pill.js'), 'utf8');
+const pill = readAssetSource('wswhiteboard', 'pill.js');
 const rail = fs.readFileSync(path.join(assets, 'rail.js'), 'utf8');
 
 (async () => {

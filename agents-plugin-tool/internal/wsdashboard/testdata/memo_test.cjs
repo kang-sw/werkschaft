@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
+const { readAssetSource } = require('./asset-source.cjs');
 class El {
   constructor(tag = 'div', cls = '') { this.tagName = tag; this.className = cls; this.children = []; this.attrs = {}; this.on = {}; this.hidden = false; this.value = ''; this.type = ''; this.checked = false; this.disabled = false; this.style = { setProperty() {} }; }
   set textContent(s) { this.children = []; this.text = s; }
@@ -103,7 +104,7 @@ const window = { WsCapsules: capsuleStub, document: { documentElement: { getAttr
 const root = fs.existsSync('assets/memo.js') ? '.' : 'agents-plugin-tool/internal/wsdashboard';
 const vmCtx = vm.createContext({ window, Promise, URL, wsT: (k, ...a) => k + '|' + a.join('|'), setTimeout(fn, ms) { const id = ++timerID; timers.push({ id, at: now + ms, fn }); return id; }, clearTimeout(id) { timers = timers.filter(t => t.id !== id); } });
 vm.runInContext(fs.readFileSync(path.join(root, 'assets/md-parser.js'), 'utf8'), vmCtx, { filename: 'md-parser.js' });
-vm.runInContext(fs.readFileSync(path.join(root, 'assets/memo.js'), 'utf8'), vmCtx, { filename: 'memo.js' });
+vm.runInContext(readAssetSource('wsdashboard', 'memo.js'), vmCtx, { filename: 'memo.js' });
 async function flush() { for (let i = 0; i < 15; i++) await Promise.resolve(); }
 function advance(ms) { now += ms; for (const t of timers.filter(t => t.at <= now)) t.fn(); timers = timers.filter(t => t.at > now); }
 (async () => {

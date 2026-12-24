@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-import { mount, validSnapshot } from "./router-stack.ts";
+import { mount, validSnapshot, type FrameHost, type HandoffRef } from "./router-stack.ts";
 
 class FakeClassList {
   private readonly set = new Set<string>();
@@ -159,7 +159,7 @@ type WarnRecord = {
   options?: { onClick?: () => void; actions?: Array<{ label: string; run(): void }> };
 };
 
-function setupRouterHarness(fetchImpl: (url: string, init?: RequestInit) => Promise<Response>) {
+function setupRouterHarness(fetchImpl: (url: string, init?: RequestInit) => Promise<Response>, frames?: FrameHost) {
   const prev = {
     window: globalThis.window,
     document: globalThis.document,
@@ -261,15 +261,18 @@ function setupRouterHarness(fetchImpl: (url: string, init?: RequestInit) => Prom
   const warns: WarnRecord[] = [];
   const openedSettings: string[] = [];
   let prefillOk = true;
-  const ctl = mount({
+  const prefills: string[] = [];
+  const bridge: Parameters<typeof mount>[0] = {
     rid: "lead1",
     hidden: () => false,
     t: (key, ...args) => (args.length ? `${key}:${args.join(",")}` : key),
     pin: () => {},
     warn: (message, options) => { warns.push({ message, options }); },
     openSettings: href => { openedSettings.push(href); },
-    prefill: () => prefillOk,
-  });
+    prefill: text => { prefills.push(text); return prefillOk; },
+    frames,
+  };
+  const ctl = mount(bridge);
   assert.ok(ctl, "mount should succeed with required DOM elements");
 
   const flush = async () => {
@@ -293,7 +296,10 @@ function setupRouterHarness(fetchImpl: (url: string, init?: RequestInit) => Prom
     scroll,
     warns,
     openedSettings,
+    bridge,
+    prefills,
     setPrefillOk: (ok: boolean) => { prefillOk = ok; },
+    emitDoc: (type: string) => { for (const fn of [...(docListeners.get(type) ?? [])]) fn({ type }); },
     flush,
     cleanup,
   };
@@ -679,6 +685,123 @@ test("router-stack baselines silently on mount, generation change, and same-gen 
     assert.equal(h.warns.length, 6);
     assert.equal(h.warns[5]!.message, "js.router.draft");
     assert.equal(h.warns[5]!.options, undefined);
+    // Legacy bridge without handoff: the localized gist prefill, never an @lead prefix.
+    assert.equal(h.prefills.length, 1);
+    assert.doesNotMatch(h.prefills[0]!, /@lead/);
+    assert.match(h.prefills[0]!, /^js\.router\.prompt:.*ok $/);
+
+    // Capsule bridge: the card id travels structurally with a compact label.
+    const refs: HandoffRef[] = [];
+    let handoffOk = true;
+    h.bridge.handoff = ref => { refs.push(ref); return handoffOk; };
+    h.scroll.dispatch("click", { target: handoffBtn });
+    assert.equal(refs.length, 1);
+    assert.equal(refs[0]!.id, "g2-c2");
+    assert.doesNotMatch(refs[0]!.label + refs[0]!.title + refs[0]!.gist, /@lead/);
+    assert.ok(refs[0]!.label.includes(" · "), "label names the card and a short query");
+    assert.ok(refs[0]!.label.length < 80, "label stays compact");
+    assert.equal(refs[0]!.gist, refs[0]!.title + " ");
+    assert.equal(h.prefills.length, 1, "a capsule handoff never prefills text");
+    assert.equal(h.warns.length, 6);
+    handoffOk = false;
+    h.scroll.dispatch("click", { target: handoffBtn });
+    assert.equal(h.warns.length, 7);
+    assert.equal(h.warns[6]!.message, "js.router.draft");
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("router-stack mounts rich answer frames once per settled render and releases them on collapse, change, eviction, generation and dispose", async () => {
+  const mounted: FakeElement[] = [];
+  const released: FakeElement[] = [];
+  const frames: FrameHost = {
+    mount: scope => { mounted.push(scope as unknown as FakeElement); },
+    release: scope => { released.push(scope as unknown as FakeElement); },
+  };
+  let next: unknown = { generation: "g1", revision: 0, cards: [] };
+  const h = setupRouterHarness(async () => Response.json(next), frames);
+  const publish = async (snap: unknown, rev: string) => { next = snap; h.ctl.wake(rev); await h.flush(); };
+  const answer = 'Opening prose <ws:view key="k"><v:tabs state="tab"></v:tabs></ws:view>   closing prose';
+  const html1 = '<p>Opening prose</p><div class="doc-frame" data-srcdoc="one"></div>';
+  const html2 = '<p>Opening prose</p><div class="doc-frame" data-srcdoc="two"></div>';
+  const rich = (html: string, extra: Record<string, unknown> = {}) => card("r1", "done", { answer, answer_html: html, ...extra });
+  const cardNode = (id: string) => h.scroll.children.find(n => n.dataset.id === id);
+  const answerNode = (id: string) => cardNode(id)?.querySelector(".ecard-answer") ?? null;
+  const act = (id: string, name: string) => cardNode(id)!.querySelectorAll("button").find(b => b.dataset.act === name)!;
+  try {
+    await publish({ generation: "g1", revision: 1, cards: [card("r1", "running")] }, "rev-1");
+    assert.equal(mounted.length, 0, "a running card has no frames");
+    await publish({ generation: "g1", revision: 2, cards: [rich(html1)] }, "rev-2");
+    const first = answerNode("r1")!;
+    assert.ok(first.classList.contains("is-rich") || first.className.includes("is-rich"));
+    assert.equal((first as unknown as { innerHTML: string }).innerHTML, html1);
+    assert.deepEqual(mounted, [first], "settle mounts the answer scope once");
+    const gistNode = cardNode("r1")!.querySelector(".ecard-gist")!;
+    assert.equal(gistNode.textContent, "Opening prose closing prose", "view DSL never reaches the summary");
+
+    // Same render on later revisions and stream reconnects: no remount, no rebuild.
+    await publish({ generation: "g1", revision: 3, cards: [rich(html1, { citations: [] })] }, "rev-3");
+    h.ctl.reconnect();
+    h.ctl.wake("rev-3");
+    await h.flush();
+    assert.equal(answerNode("r1"), first, "an unchanged render keeps its body");
+    assert.equal(mounted.length, 1);
+    assert.equal(released.length, 0);
+
+    // Handoff text is the localized prose gist, without view DSL.
+    const refs: HandoffRef[] = [];
+    h.bridge.handoff = ref => { refs.push(ref); return true; };
+    h.scroll.dispatch("click", { target: act("r1", "handoff") });
+    assert.equal(refs.length, 1);
+    assert.equal(refs[0]!.id, "r1");
+    assert.doesNotMatch(refs[0]!.gist, /ws:view|v:tabs|@lead/);
+    assert.match(refs[0]!.gist, /Opening prose closing prose/);
+
+    // Collapse releases; expanding again mounts a fresh scope.
+    h.scroll.dispatch("click", { target: act("r1", "toggle") });
+    assert.deepEqual(released, [first], "collapse releases the mounted scope");
+    assert.equal(answerNode("r1"), null);
+    h.scroll.dispatch("click", { target: act("r1", "toggle") });
+    const second = answerNode("r1")!;
+    assert.notEqual(second, first);
+    assert.deepEqual(mounted, [first, second]);
+
+    // A changed render releases the old scope before refilling.
+    await publish({ generation: "g1", revision: 4, cards: [rich(html2)] }, "rev-4");
+    const third = answerNode("r1")!;
+    assert.equal((third as unknown as { innerHTML: string }).innerHTML, html2);
+    assert.deepEqual(released, [first, second]);
+    assert.deepEqual(mounted, [first, second, third]);
+
+    // A newer card collapses r1 (release); re-expanding then dismissing evicts it (release).
+    await publish({ generation: "g1", revision: 5, cards: [rich(html2), card("p2", "done", { answer: "plain" })] }, "rev-5");
+    assert.deepEqual(released, [first, second, third]);
+    assert.equal(mounted.length, 3, "a card without answer_html mounts nothing");
+    assert.equal(answerNode("p2")!.textContent, "plain");
+    h.scroll.dispatch("click", { target: act("r1", "toggle") });
+    const fourth = answerNode("r1")!;
+    await publish({ generation: "g1", revision: 6, cards: [rich(html2, { dismissed: true }), card("p2", "done", { answer: "plain" })] }, "rev-6");
+    assert.deepEqual(released, [first, second, third, fourth], "eviction releases the expanded scope");
+
+    // Hide/show rehydrates expanded scopes through the idempotent host mount.
+    await publish({ generation: "g1", revision: 7, cards: [card("r3", "done", { answer, answer_html: html1 })] }, "rev-7");
+    const fifth = answerNode("r3")!;
+    assert.equal(mounted.at(-1), fifth);
+    const count = mounted.length;
+    h.emitDoc("visibilitychange");
+    assert.equal(mounted.length, count + 1);
+    assert.equal(mounted.at(-1), fifth, "resume re-offers only the live expanded scope");
+
+    // A generation change clears every row through the same release path dispose uses.
+    await publish({ generation: "g2", revision: 1, cards: [card("g2r", "done", { answer, answer_html: html1 })] }, "rev-g2");
+    assert.ok(released.includes(fifth), "generation change releases mounted scopes");
+    const sixth = answerNode("g2r")!;
+    assert.equal(mounted.at(-1), sixth);
+    const before = released.length;
+    h.ctl.dispose();
+    assert.equal(released.length, before + 1);
+    assert.equal(released.at(-1), sixth, "dispose releases mounted scopes");
   } finally {
     h.cleanup();
   }
@@ -763,20 +886,29 @@ test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preser
   const fetches: Array<{ url: string; headers: Record<string, string> }> = [];
   let hasDock = true;
   let compactAttr = false;
+  let hasTrigger = true;
+  let preRouterAttr: string | null = "1";
+  let availableCalls = 0;
 
   const sandbox: Record<string, unknown> = {
     ctext: null,
     chl: null,
     doc: {
       documentElement: { hasAttribute: (name: string) => name === "data-compact" && compactAttr },
-      getElementById: (id: string) => (id === "erouter-dock" && hasDock ? {} : null),
+      getElementById: (id: string) => {
+        if (id === "erouter-dock" && hasDock) return {};
+        if (id === "session-controls-trigger" && hasTrigger) {
+          return { getAttribute: (name: string) => (name === "data-pre-router" ? preRouterAttr : null) };
+        }
+        return null;
+      },
     },
     root: { hasAttribute: (name: string) => name === "data-compact" && compactAttr },
     rid: "lead1",
     compact: false,
     liveMode: true,
     assetsSkewed: false,
-    routerStack: { available: (id: string) => id === "lead1" },
+    routerStack: { available: (id: string) => { availableCalls++; return id === "lead1"; } },
     wsT: (k: string) => k,
     onSessionReset: (fn: () => void) => { resetHooks.push(fn); },
     fetch: (url: string, init: { headers: Record<string, string> }) => {
@@ -794,51 +926,100 @@ test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preser
     },
   };
   const ctx = vm.createContext(sandbox);
-  vm.runInContext(source + "\nthis.__post = post;", ctx);
-  const post = sandbox.__post as (route: string, body: Record<string, unknown>, done: () => void, fromOutbox?: boolean) => void;
+  vm.runInContext(source + "\nthis.__post = post; this.__eligible = preRouterEligible;", ctx);
+  const post = sandbox.__post as (route: string, body: Record<string, unknown>, done: () => void, routerEligible?: boolean) => void;
+  const preRouterEligible = sandbox.__eligible as (body: Record<string, unknown>) => boolean;
+  const outboxPost = (body: Record<string, unknown>) => {
+    const eligible = preRouterEligible(body);
+    post("message", body, () => {}, eligible);
+    return eligible;
+  };
   const diag = (sandbox.window as { WsRouterDiagnostics: { snapshot(): { sent: number; skips: Record<string, number> } } }).WsRouterDiagnostics;
   assert.ok(diag && typeof diag.snapshot === "function");
 
-  // Eligible outbox send attaches X-WS-Router: 1 and counts sent.
-  post("message", { text: "hello" }, () => {}, true);
+  // Eligible outbox send attaches X-WS-Router: 1 and counts sent (empty arrays do not disqualify).
+  const eligibleBody = {
+    text: "hello",
+    images: [], refs: [], refNums: [], textFiles: [], textFileRefs: [], files: [], fileRefs: [], picks: [], consoles: [],
+  };
+  assert.equal(outboxPost(eligibleBody), true);
+  assert.equal(availableCalls, 1, "post must reuse precomputed eligibility without a second routerStack.available check");
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], "1");
+
+  // Session pre-router disabled (data-pre-router="0" or missing trigger) omits header even when routerStack.available is true.
+  preRouterAttr = "0";
+  assert.equal(outboxPost({ text: "disabled" }), false);
+  assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
+  assert.equal(availableCalls, 1, "disabled session must not invoke routerStack.available");
+  hasTrigger = false;
+  assert.equal(outboxPost({ text: "no-trigger" }), false);
+  assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
+  assert.equal(availableCalls, 1);
+  hasTrigger = true;
+  preRouterAttr = "1";
 
   // Non-message route attaches no header and increments no counter.
   post("steer", { text: "steer" }, () => {}, true);
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
 
-  // File-bearing outbox send (fromOutbox = false from !body.files && !body.fileRefs).
-  post("message", { text: "img", files: [{ name: "a.png" }] }, () => {}, false);
+  // Direct (non-outbox) callers carrying attachments omit header and still count file_send.
+  post("message", { text: "img", files: [{ name: "a.png" }] }, () => {});
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
-  post("message", { text: "ref", fileRefs: ["id1"] }, () => {}, false);
+  post("message", { text: "ref", fileRefs: ["id1"] }, () => {});
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
+  // Outbox attachment-bearing sends and quoted markup now reach the pre-router.
+  for (const attBody of [
+    { text: "a", images: [{ name: "a.png" }] },
+    { text: "a", refs: ["r1"] },
+    { text: "a", refNums: [1] },
+    { text: "a", textFiles: [{ name: "a.txt" }] },
+    { text: "a", textFileRefs: [{ ref: "r1", n: 1 }] },
+    { text: "a", picks: [{ selector: "div" }] },
+    { text: "a", consoles: [{ lines: ["err"] }] },
+    { text: '<textref id="1">x</textref>' },
+  ]) {
+    assert.equal(outboxPost(attBody), true);
+    assert.equal(fetches.at(-1)!.headers["X-WS-Router"], "1");
+  }
 
-  // Direct command send (fromOutbox = false, no files/fileRefs).
-  post("message", { text: "/cmd" }, () => {}, false);
+  // Direct command send (omitted 4th arg), outbox commands, and direct Lead
+  // choices (steer, direct_lead, card handoff) omit header and count direct_send.
+  post("message", { text: "/cmd" }, () => {});
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
+  for (const cmdBody of [
+    { command: "plan", args: "" },
+    { text: "/slash" },
+    { text: "!bang" },
+    { text: "steer", steer: true },
+    { text: "lead", direct_lead: true },
+    { text: "card", router_card_id: "card-1", direct_lead: true },
+  ]) {
+    assert.equal(outboxPost(cmdBody), false);
+    assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
+  }
 
   // assetsSkewed skip.
   sandbox.assetsSkewed = true;
-  post("message", { text: "skew" }, () => {}, true);
+  assert.equal(outboxPost({ text: "skew" }), false);
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
   sandbox.assetsSkewed = false;
 
   // not_live skip.
   sandbox.liveMode = false;
-  post("message", { text: "hist" }, () => {}, true);
+  assert.equal(outboxPost({ text: "hist" }), false);
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
   sandbox.liveMode = true;
 
   // Non-compact frame with NO dock counts router_unavailable, NOT compact_no_dock.
   hasDock = false;
   sandbox.routerStack = null;
-  post("message", { text: "child-or-no-dock" }, () => {}, true);
+  assert.equal(outboxPost({ text: "child-or-no-dock" }), false);
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
 
   // Actual compact frame with no dock counts compact_no_dock.
   sandbox.compact = true;
   compactAttr = true;
-  post("message", { text: "compact-frame" }, () => {}, true);
+  assert.equal(outboxPost({ text: "compact-frame" }), false);
   assert.equal(fetches.at(-1)!.headers["X-WS-Router"], undefined);
 
   // Non-compact frame with routerStack.available(rid) === false counts router_unavailable.
@@ -846,18 +1027,18 @@ test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preser
   compactAttr = false;
   hasDock = true;
   sandbox.routerStack = { available: () => false };
-  post("message", { text: "unavail" }, () => {}, true);
+  assert.equal(outboxPost({ text: "unavail" }), false);
 
   const snap = diag.snapshot();
   assert.deepEqual(JSON.parse(JSON.stringify(snap)), {
-    sent: 1,
+    sent: 9,
     skips: {
       compact_no_dock: 1,
       assets_skewed: 1,
       not_live: 1,
-      router_unavailable: 2,
+      router_unavailable: 4,
       file_send: 2,
-      direct_send: 1,
+      direct_send: 7,
     },
   });
 
@@ -884,14 +1065,19 @@ test("dashboard-composer-input tracks fixed WsRouterDiagnostics counters, preser
   // pagehide teardown clears all counters even when no dock is mounted.
   sandbox.compact = true;
   compactAttr = true;
-  post("message", { text: "compact-again" }, () => {}, true);
+  assert.equal(outboxPost({ text: "compact-again" }), false);
   assert.equal(diag.snapshot().skips.compact_no_dock, 1);
   for (const fn of winListeners.get("pagehide") ?? []) fn();
   assert.equal(diag.snapshot().skips.compact_no_dock, 0);
 });
 
 test("dashboard-stream routerOpenSettings and routerWarn bridge framed, top-level, and plain draft warnings", () => {
-  const source = readFileSync(new URL("../../internal/wsdashboard/assets/dashboard-stream.js", import.meta.url), "utf8");
+  const source = [
+    "dashboard-stream.js",
+    "dashboard-stream-patches.js",
+    "dashboard-stream-reload.js",
+    "dashboard-stream-connect.js",
+  ].map(name => readFileSync(new URL("../../internal/wsdashboard/assets/" + name, import.meta.url), "utf8")).join("");
   const start = source.indexOf("  function routerOpenSettings(");
   const end = source.indexOf("  if (window.WsRouterStack && $(\"erouter-dock\"))", start);
   assert.ok(start >= 0 && end > start, "routerOpenSettings/routerWarn helpers must exist in dashboard-stream.js");

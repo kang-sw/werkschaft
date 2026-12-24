@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const base = process.env.HUDCARD_BASE;
+const wakeURL = process.env.HUDCARD_WAKE;
 const mockup = process.env.HUDCARD_MOCKUP;
 const shots = process.env.HUDCARD_SHOTS;
 
@@ -195,12 +196,156 @@ async function composite(browser, key, files) {
       assert.deepEqual(await card.locator('.v-ident .v-chip').evaluateAll(els => els.map(e => e.className)), ['v-chip role', 'v-chip auth'], 'no playbook chip without a playbook');
       assert.equal(await card.locator('.v-chip.auth').textContent(), '읽기전용');
       card = await hoverCard(tab, frame, 'c3', 'bare agent');
-      assert.equal(await card.locator('.v-ident').count(), 0, 'no identity row without chips');
+      assert.equal(await card.locator('.v-ident').count(), 1, 'timestamp-only hosted row renders identity row');
+      assert.equal(await card.locator('.v-ident .v-chip').count(), 0, 'bare hosted row still renders no chips');
+      assert.equal(await card.locator('.v-ident .v-wakeup').count(), 1, 'bare hosted row shows wakeup caption');
+      assert.equal(await card.locator('.v-ident .v-wakeup').textContent(), '방금 전 착수', 'localized wakeup caption');
+      assert((await card.locator('.v-ident .v-wakeup').getAttribute('title') || '').length > 0, 'exact local timestamp tooltip');
       assert.deepEqual(await card.locator('.v-run-grid .v-lbl').allTextContents(), ['모델', '추론', '티어']);
       card = await hoverCard(tab, frame, 'c4', 'nested reviewer');
       assert.deepEqual(await card.locator('.v-par b').allTextContents(), ['ticket worker'], 'the nearest parent is bold, last');
       assert(!(await card.locator('.v-par').textContent()).includes('nested reviewer'), 'no self label in the crumb');
       fails.push(...await contrastFailures(card));
+
+      // Last-wakeup timestamp placement, states, wrapping, and omissions.
+      const wakeMs = Date.now() - 5 * 60_000;
+      const wakeCheck = async (id, extra) => onCard(tab, frame, '메인', { id, label: 'wake ' + id, harness: 'codex', elapsedMs: 120_000, ...extra }, async c => {
+        const res = await c.evaluate(tt => {
+          const ident = tt.querySelector('.v-ident');
+          const wake = tt.querySelector('.v-ident .v-wakeup');
+          const tm = wake ? wake.querySelector('time') : null;
+          const chips = Array.from(tt.querySelectorAll('.v-ident .v-chip'));
+          const box = tt.getBoundingClientRect();
+          const ir = ident ? ident.getBoundingClientRect() : null;
+          const wr = wake ? wake.getBoundingClientRect() : null;
+          const chipRects = chips.map(ch => ch.getBoundingClientRect());
+          const overlaps = wr ? chipRects.filter(cr => !(cr.right <= wr.left + 0.5 || wr.right <= cr.left + 0.5 || cr.bottom <= wr.top + 0.5 || wr.bottom <= cr.top + 0.5)).length : 0;
+          return {
+            ident: !!ident,
+            chips: chips.length,
+            text: wake ? wake.textContent : '',
+            title: wake ? wake.title : '',
+            tmTitle: tm ? tm.title : '',
+            dataF: tm ? tm.getAttribute('data-f') : '',
+            dataMs: tm ? tm.getAttribute('data-ms') : '',
+            stats: tt.querySelector('.v-stats') ? tt.querySelector('.v-stats').textContent : '',
+            overlaps,
+            rightAligned: !!(ir && wr && Math.abs(ir.right - wr.right) <= 1.5),
+            inside: !!(wr && wr.left >= box.left - 0.5 && wr.right <= box.right + 0.5 && wr.bottom <= box.bottom + 0.5),
+            wrapped: !!(wr && chipRects.length && wr.top >= chipRects[0].bottom - 1),
+            chipClip: chips.filter(ch => ch.scrollWidth > ch.clientWidth + 1).length,
+          };
+        });
+        return { ...res, fails: await contrastFailures(c) };
+      });
+      // Legacy settled hosted row with no chips and no wakeup omits .v-ident completely.
+      const legacyBare = await wakeCheck('w-legacy', { state: 'failed' });
+      assert.equal(legacyBare.ident, false, `${theme}: legacy bare hosted row omits .v-ident`);
+      // Idle and failed hosted rows with chips render right-aligned localized wakeup caption + tooltip + intact duration.
+      for (const st of ['idle', 'failed', 'holding']) {
+        const w = await wakeCheck('w-' + st, { state: st, playbook: 'ticket-worker', role: 'worker', authority: 'workdir-write', lastTurnStartedAtMs: wakeMs });
+        assert.equal(w.text, '5분 전 착수', `${theme}/${st}: localized 5m ago wakeup`);
+        assert(w.title.length > 0 && w.title === w.tmTitle, `${theme}/${st}: exact local tooltip`);
+        assert.equal(w.dataF, 'relago', `${theme}/${st}: relago live ticker`);
+        assert.equal(w.dataMs, String(wakeMs), `${theme}/${st}: data-ms`);
+        assert(w.stats.includes('2m 0s'), `${theme}/${st}: cumulative active duration preserved`);
+        assert.equal(w.overlaps, 0, `${theme}/${st}: no chip/wakeup overlap`);
+        assert.equal(w.rightAligned, true, `${theme}/${st}: right-aligned in v-ident`);
+        assert.equal(w.inside, true, `${theme}/${st}: inside 410px card`);
+        assert.deepEqual(w.fails, [], `${theme}/${st}: WCAG AA contrast`);
+      }
+      // Long playbook name crowds the 410px row and wraps cleanly onto a second line right-aligned with zero overlap or chip clipping.
+      const wrapped = await wakeCheck('w-wrap', { state: 'thinking', playbook: 'very-long-ticket-worker-playbook-name-for-wrap', role: 'worker', authority: 'workdir-write', lastTurnStartedAtMs: wakeMs });
+      assert.equal(wrapped.overlaps, 0, `${theme}: wrapped row has no overlap`);
+      assert.equal(wrapped.chipClip, 0, `${theme}: chips do not clip when wrapping`);
+      assert.equal(wrapped.rightAligned, true, `${theme}: wrapped wakeup stays right-aligned`);
+      assert.equal(wrapped.inside, true, `${theme}: wrapped wakeup stays inside 410px card`);
+      assert.equal(wrapped.wrapped, true, `${theme}: crowded row wraps wakeup cleanly onto second line`);
+      assert.deepEqual(wrapped.fails, [], `${theme}: wrapped WCAG AA contrast`);
+
+      // Pointer reachability for the exact-time hover tooltip, live relago ticker
+      // progression across a 60s boundary while hovering inside the card, and
+      // clean hide + reopen re-registration (driven through the real daemon snapshot).
+      if (theme === 'dark' && wakeURL) {
+        const res1 = await fetch(wakeURL);
+        assert.equal(res1.status, 204, 'daemon wake snapshot update');
+        await frame.locator('#agcompact .hud-node[data-id="c1"][data-state="idle"]').waitFor();
+        const liveCard = await hoverCard(tab, frame, 'c1', 'ticket worker');
+        const initialWake = await liveCard.locator('.v-wakeup').evaluate(el => ({
+          text: el.textContent,
+          title: el.title,
+          tmTitle: el.querySelector('time')?.title || '',
+        }));
+        assert.equal(initialWake.text, '방금 전 착수', 'initial <60s wakeup caption');
+        assert(initialWake.title.length > 0 && initialWake.title === initialWake.tmTitle, 'initial exact local tooltip');
+
+        // Move the real pointer from the badge across the gap onto the wakeup
+        // caption inside #hud-tooltip: pointer-events and hover-bridge lifetime
+        // must keep the card open and make the caption hit-testable.
+        await liveCard.locator('.v-wakeup time').hover();
+        const hitBefore = await frame.evaluate(() => {
+          const tt = document.getElementById('hud-tooltip');
+          const tm = tt && !tt.hidden ? tt.querySelector('.v-wakeup time') : null;
+          if (!tm) return null;
+          const r = tm.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return {
+            hidden: tt.hidden,
+            pointerEvents: getComputedStyle(tt).pointerEvents,
+            hitMatches: !!(hit && (hit === tm || tm.contains(hit) || hit.closest('.v-wakeup'))),
+            title: tm.title,
+          };
+        });
+        assert(hitBefore && !hitBefore.hidden, 'card stays visible when pointer moves onto wakeup caption');
+        assert.equal(hitBefore.pointerEvents, 'auto', 'agent hover card enables pointer hit-testing');
+        assert.equal(hitBefore.hitMatches, true, 'wakeup time receives pointer hit-testing for native tooltip');
+        assert.equal(hitBefore.title, initialWake.title, 'hit-tested time exposes exact local timestamp');
+
+        // Keep hovering inside the card across the 60s boundary (well past the
+        // 160ms hide-grace timer): dashboard-ticks.js must update the relative
+        // text in place while preserving the exact-time tooltip.
+        await frame.waitForFunction(() => {
+          const tt = document.getElementById('hud-tooltip');
+          const wake = tt && !tt.hidden ? tt.querySelector('.v-wakeup') : null;
+          return !!(wake && wake.textContent === '1분 전 착수');
+        });
+        const hitAfter = await frame.evaluate(() => {
+          const tt = document.getElementById('hud-tooltip');
+          const tm = tt && !tt.hidden ? tt.querySelector('.v-wakeup time') : null;
+          if (!tm) return null;
+          const r = tm.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return {
+            hitMatches: !!(hit && (hit === tm || tm.contains(hit) || hit.closest('.v-wakeup'))),
+            title: tm.title,
+          };
+        });
+        assert(hitAfter && hitAfter.hitMatches, 'wakeup caption stays open and hit-testable after live tick');
+        assert.equal(hitAfter.title, initialWake.title, 'exact local timestamp stays unchanged across live tick');
+
+        // Leaving the card closes it after the hover-bridge grace window.
+        await tab.mouse.move(2, 400);
+        await frame.locator('#hud-tooltip').waitFor({ state: 'hidden' });
+
+        // Reopening after hide (wsUntrackTimes) must re-register the live ticker.
+        const res2 = await fetch(wakeURL);
+        assert.equal(res2.status, 204, 'second daemon wake snapshot update');
+        await frame.waitForFunction(() => {
+          const raw = document.querySelector('#r-tree .ag-hud-data')?.textContent || '{}';
+          const roots = JSON.parse(raw).roots || [];
+          const c1 = roots.find(r => r.id === 'c1');
+          return !!(c1 && Date.now() - Number(c1.lastTurnStartedAtMs) < 59_500);
+        });
+        const reopenCard = await hoverCard(tab, frame, 'c1', 'ticket worker');
+        assert.equal(await reopenCard.locator('.v-wakeup').textContent(), '방금 전 착수', 'reopened card renders fresh <60s caption');
+        await frame.waitForFunction(() => {
+          const tt = document.getElementById('hud-tooltip');
+          const wake = tt && !tt.hidden ? tt.querySelector('.v-wakeup') : null;
+          return !!(wake && wake.textContent === '1분 전 착수');
+        });
+        await tab.mouse.move(2, 400);
+        await frame.locator('#hud-tooltip').waitFor({ state: 'hidden' });
+      }
 
       // The mockup's scenarios through the HUD carrier.
       for (const [i, s] of SCENARIOS.entries()) {
@@ -247,10 +392,10 @@ async function composite(browser, key, files) {
 
       // A native row: the same card with its badge and lifecycle line.
       const started = Date.now() - 42000;
-      const native = await onCard(tab, frame, '메인', { id: 'n1', label: 'Kiwi Responder', harness: 'agy', state: 'thinking', native: true, startedAt: started, activeSince: started },
+      const native = await onCard(tab, frame, '메인', { id: 'n1', label: 'Kiwi Responder', harness: 'agy', state: 'thinking', native: true, startedAt: started, activeSince: started, lastTurnStartedAtMs: started },
         async c => ({ badge: await c.locator('.v-head .tt-native').count(), life: await c.locator('.tt-life time').count(), ident: await c.locator('.v-ident').count(),
-          since: await c.locator('.v-stats time[data-f="since"]').count(), usage: await c.locator('.v-usage').count(), fails: await contrastFailures(c) }));
-      assert.deepEqual(native, { badge: 1, life: 1, ident: 0, since: 1, usage: 0, fails: [] }, 'native badge, lifecycle line and live elapsed time');
+          wakeup: await c.locator('.v-wakeup').count(), since: await c.locator('.v-stats time[data-f="since"]').count(), usage: await c.locator('.v-usage').count(), fails: await contrastFailures(c) }));
+      assert.deepEqual(native, { badge: 1, life: 1, ident: 0, wakeup: 0, since: 1, usage: 0, fails: [] }, 'native badge, lifecycle line and live elapsed time');
 
       // The one-line cumulative usage summary beneath the context bar: present,
       // partially priced, unpriced, absent (dash placeholders) and native (omitted).

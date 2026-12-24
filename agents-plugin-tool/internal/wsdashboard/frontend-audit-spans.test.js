@@ -7,8 +7,10 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 
 
+const { readAssetSource } = require("./testdata/asset-source.cjs");
+
 function loadAuditWindowHelpers() {
-  const src = fs.readFileSync(path.join(__dirname, "assets", "dashboard-audit-window.js"), "utf8");
+  const src = readAssetSource("wsdashboard", "dashboard-audit-window.js");
   const start = src.indexOf("  function auEsc(s) {");
   const end = src.indexOf("  function auBuildWindowDOM(");
   assert.ok(start >= 0 && end > start, "auEsc..auBuildWindowDOM markers not found");
@@ -135,7 +137,7 @@ test("CRLF line spans trim CR while byte offsets retain CR and UTF8", () => {
 // auSpansFor is the controller's side of the server's match spans: it asks the
 // event route for the displayed envelope's spans under the find text.
 function loadSpansController(fetcher) {
-  const src = fs.readFileSync(path.join(__dirname,"assets/dashboard-audit.js"),"utf8");
+  const src = readAssetSource("wsdashboard", "dashboard-audit.js");
   const timers = [];
   const sandbox = {fetch:fetcher, encodeURIComponent, JSON, String, Object, Promise,
     auSessionRid:()=>"sess-1", rendered:0, auRenderWindowBody(){ sandbox.rendered++; },
@@ -189,7 +191,7 @@ test("stored other Raw tab shows the capped count in the inspector", async () =>
     tab: "raw", search: "a", regex: false, activeMatch: 0,
     activeEnvelope: ev, el: { isConnected: true, querySelector: (selector) => elements[selector] }
   });
-  const src = fs.readFileSync(path.join(__dirname, "assets", "dashboard-audit.js"), "utf8");
+  const src = readAssetSource("wsdashboard", "dashboard-audit.js");
   Object.assign(c.sandbox, {
     auDisplayedEnvelope: (w) => w.activeEnvelope,
     auSyncWindowHeader() {},

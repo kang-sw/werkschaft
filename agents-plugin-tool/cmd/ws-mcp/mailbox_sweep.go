@@ -28,12 +28,24 @@ type mailboxMaintenance struct {
 	work      mailboxSweepWork
 	due       map[wsmailbox.QueueStore]time.Time
 	scanAt    time.Time
+	reapAt    time.Time
+	reapReply func(time.Time) error
 	threshold func() time.Duration
 	wake      func()
 	log       io.Writer
 }
 
 func (m *mailboxMaintenance) step(now time.Time, changed []string) time.Time {
+	// Reply-entry expiry rides the existing sweep cadence: a cheap
+	// pre-scan on the daemon-held store at most once per safety interval,
+	// in memory only (no ring append, no new ticker, no idle write when
+	// nothing expires). Nil in tests that do not exercise reaping.
+	if m.reapReply != nil && (m.reapAt.IsZero() || !now.Before(m.reapAt)) {
+		if err := m.reapReply(now); err != nil && m.log != nil {
+			fmt.Fprintf(m.log, "dashboard: mailbox reply reap: %v\n", err)
+		}
+		m.reapAt = now.Add(mailboxSafetyInterval)
+	}
 	targets := map[wsmailbox.QueueStore]bool{}
 	if m.due == nil {
 		m.due = map[wsmailbox.QueueStore]time.Time{}
@@ -122,7 +134,7 @@ func startMailboxSweep(logw io.Writer) (stop func()) {
 			case <-timer.C:
 			}
 		}
-		maintenance := mailboxMaintenance{work: work, threshold: func() time.Duration { return mailboxUndeliveredThreshold(paths.Config) }, wake: wswake.Mailbox.Wake, log: logw}
+		maintenance := mailboxMaintenance{work: work, reapReply: paths.Store().ReapReply, threshold: func() time.Duration { return mailboxUndeliveredThreshold(paths.Config) }, wake: wswake.Mailbox.Wake, log: logw}
 		timer := time.NewTimer(0)
 		defer timer.Stop()
 		for {

@@ -298,7 +298,15 @@ func TestEveryEnglishKeyIsUsed(t *testing.T) {
 			// no-dropped-keys compatibility policy, without restoring the controls.
 			"rail.virtual.hint",
 			"rail.virtual.off",
-			"rail.virtual.on":
+			"rail.virtual.on",
+			// 261223-feat-window-camera-instant-attach removed the pre-attach
+			// capture-note popover from window-camera capture; retain its
+			// window-only note keys in all 11 locale tables under the
+			// no-dropped-keys compatibility policy (js.camera.note.title and
+			// js.camera.note.attach remain live).
+			"js.camera.note.reselect",
+			"js.camera.note.thumb",
+			"js.camera.note.to":
 			continue
 		}
 		if _, ok := keys[k]; !ok {
@@ -319,12 +327,17 @@ func TestWorkflowModeKeysInEveryLocaleTable(t *testing.T) {
 	keys := []string{
 		"js.settings.key.workflow.mode.label",
 		"js.settings.key.workflow.mode.description",
+		"js.lead.workflow_mode.label",
+		"js.lead.workflow_mode.default",
+		"js.lead.workflow_mode.plain_hint",
+		"head.workflow_mode.override_title",
+		"rail.workflow_mode.override_title",
 	}
 	for _, spec := range wsflowmode.List() {
 		keys = append(keys, spec.TitleKey, spec.SummaryKey, spec.BadgeKey)
 	}
-	if len(keys) != 8 {
-		t.Fatalf("workflow-mode key set = %d keys %q, want 8 (six registry keys plus the catalog label/description)", len(keys), keys)
+	if len(keys) != 13 {
+		t.Fatalf("workflow-mode key set = %d keys %q, want 13 (six registry keys, two catalog keys, plus five selector/badge keys)", len(keys), keys)
 	}
 	langs := Languages()
 	if len(langs) != 11 {
@@ -392,7 +405,7 @@ func TestExecHUDFooterTemplateNamesTheStreams(t *testing.T) {
 			t.Errorf("%s: js.xhud.out.tail %q does not carry the stream label", l.Code, v)
 		}
 	}
-	for _, f := range []string{"../wsdashboard/assets/dashboard-exec-hud-peek.js"} {
+	for _, f := range []string{"../wsdashboard/assets/dashboard-exec-hud-peek.js", "../wsdashboard/assets/dashboard-exec-hud-peek-output.js"} {
 		raw, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -491,6 +504,65 @@ func TestRelatedAgentLabelsAcrossAllLocales(t *testing.T) {
 					t.Errorf("%s: history count placeholder invalid: %q", lang.Code, value)
 				}
 			}
+		}
+	}
+}
+
+// The pre-router hint must be present and non-empty in every locale's own
+// table (no English fallback), carry the 5-minute cold-start budget digit,
+// and drop the stale 3-second fail-open wording. Exact localized prose is
+// intentionally not snapshotted: copyedits must not break this parity gate.
+func TestPreRouterHintInEveryLocale(t *testing.T) {
+	if got := len(Languages()); got != 11 {
+		t.Fatalf("locale count = %d, want 11", got)
+	}
+	for _, lang := range Languages() {
+		value, ok := Table(lang.Code)["js.controls.pre_router_hint"]
+		if !ok || strings.TrimSpace(value) == "" {
+			t.Errorf("%s: missing js.controls.pre_router_hint in its own table", lang.Code)
+			continue
+		}
+		if !strings.Contains(value, "5") {
+			t.Errorf("%s: pre_router_hint %q does not carry the 5-minute budget", lang.Code, value)
+		}
+	}
+	if en := Table(Default)["js.controls.pre_router_hint"]; strings.Contains(en, "3 second") || strings.Contains(en, "3-second") {
+		t.Errorf("English pre_router_hint keeps stale 3-second wording: %q", en)
+	}
+}
+
+func TestCurlControlKeysInEveryLocale(t *testing.T) {
+	keys := []string{
+		"js.controls.curl",
+		"js.controls.curl_hint",
+		"js.controls.curl_desc",
+		"js.controls.curl_read_only",
+	}
+	langs := Languages()
+	if len(langs) != 11 {
+		t.Fatalf("Languages() = %d locales, want 11", len(langs))
+	}
+	en := Table(Default)
+	for _, lang := range langs {
+		table := Table(lang.Code)
+		for _, k := range keys {
+			v := strings.TrimSpace(table[k])
+			if v == "" {
+				t.Errorf("%s: key %q is missing or empty in its own table", lang.Code, k)
+				continue
+			}
+			if lang.Code != Default && v == en[k] {
+				t.Errorf("%s: key %q is untranslated (%q)", lang.Code, k, v)
+			}
+		}
+		if !strings.Contains(table["js.controls.curl_hint"], "OpenRouter") {
+			t.Errorf("%s: js.controls.curl_hint %q does not mention OpenRouter", lang.Code, table["js.controls.curl_hint"])
+		}
+		if !strings.Contains(table["js.controls.curl_desc"], "ws/curl") || !strings.Contains(table["js.controls.curl_desc"], "OpenRouter") {
+			t.Errorf("%s: js.controls.curl_desc %q must mention ws/curl and OpenRouter", lang.Code, table["js.controls.curl_desc"])
+		}
+		if !strings.Contains(strings.ToLower(table["js.controls.import_unsupported"]), "curl") {
+			t.Errorf("%s: js.controls.import_unsupported %q should mention curl", lang.Code, table["js.controls.import_unsupported"])
 		}
 	}
 }

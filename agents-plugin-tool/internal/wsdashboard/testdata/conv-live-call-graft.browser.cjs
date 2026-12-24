@@ -9,11 +9,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { readAssetSource } = require("./asset-source.cjs");
 
 const assets = path.join(__dirname, "..", "assets");
-let conv = fs.readFileSync(path.join(assets, "dashboard-conversation.js"), "utf8");
-const audit = fs.readFileSync(path.join(assets, "dashboard-audit-rows.js"), "utf8");
-const shell = fs.readFileSync(path.join(assets, "dashboard.js"), "utf8");
+let conv = readAssetSource("wsdashboard", "dashboard-conversation.js");
+const audit = readAssetSource("wsdashboard", "dashboard-audit-rows.js");
+const shell = ["dashboard.js", "dashboard-layout-answers.js"].map(f => fs.readFileSync(path.join(assets, f), "utf8")).join("");
 function between(src, a, b) {
   const s = src.indexOf(a), e = src.indexOf(b, s);
   assert.ok(s >= 0 && e > s, "markers: " + a);

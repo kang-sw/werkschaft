@@ -404,12 +404,12 @@ func TestTicketVerifyWarnsForReadyTicketWithoutRouteFacts(t *testing.T) {
 	}
 	var found bool
 	for _, w := range result.Warnings {
-		if w.Guardrail == "route-facts" && strings.Contains(w.Message, "ticket-fact-populator") {
+		if w.Guardrail == "route-facts" && strings.Contains(w.Message, "ticket-handler") && strings.Contains(w.Message, "populate-facts") && strings.Contains(w.Message, "explicit commit branch") && !strings.Contains(w.Message, "ticket-fact-populator") {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("warnings = %#v, want a route-facts warning naming ticket-fact-populator", result.Warnings)
+		t.Fatalf("warnings = %#v, want a route-facts warning naming ticket-handler populate-facts with the explicit commit branch", result.Warnings)
 	}
 
 	mustWrite(t, root, path, strings.Replace(body, "Body.", sageRouteFactsSection+"Body.", 1))

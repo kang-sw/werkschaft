@@ -110,12 +110,19 @@ type DaemonOptions struct {
 	// BelowFloor admits a candidate below dir's daemon-minor-floor and lowers
 	// the floor to this daemon's minor under the singleton lock.
 	BelowFloor bool
-	// CutoverStopHolders, on a first 0.56 holder cutover only, requests the
+	// CutoverStopHolders, on a minor-crossing holder cutover only, requests the
 	// lock-protected stop of prior-minor holders before the fail-closed
 	// re-preflight and minor-floor advancement. It is explicit CLI consent
 	// only (never environment-implied); without it the read-only preflight
 	// refusal is unchanged.
 	CutoverStopHolders bool
+	// OnCutoverQuarantine, when non-nil, is called under dashboard.lock
+	// with the quarantine batch directory produced by a successful
+	// locked cutover ladder run (corrupt-intent backup, floor repair,
+	// or post-floor remediation), so the command layer can report the
+	// additive T0 quarantine_path diagnostic on a successful start. It
+	// must be cheap and non-blocking; nil reports nothing.
+	OnCutoverQuarantine func(quarantinePath string)
 	// BuildTime is reported by /health (ExecutableBuildTime); zero is
 	// unknown and is omitted.
 	BuildTime int64
@@ -434,6 +441,7 @@ type Daemon struct {
 	bootID                  string
 	gitReads                gitReadCache
 	remoteBridge            atomic.Pointer[wsremote.Bridge]
+	remoteSecretsBlocked    atomic.Bool // bridge failed to open on unopenable sealed secrets
 	companionRemoteBindings atomic.Pointer[wsremote.Store]
 	companionRemoteMu       sync.Mutex
 	remoteConnID            atomic.Uint64
@@ -472,13 +480,20 @@ type Daemon struct {
 	extSupervisor               *wsext.Supervisor
 	extChat                     *wschat.Service
 	extMailArchive              *wsmailarchive.Store
-	extMailArchiveErr           string
-	extMailArchiveOverride      string
-	extMailStreamErr            string
-	extMailBackfill             *wschat.MailBackfillRunner
-	extChatEvents               extChatEventBus
-	extChatNamesMu              sync.RWMutex
-	extChatNames                map[string]string
+	// extMailRemoteImageLookupIP and extMailRemoteImageDial are the
+	// per-daemon resolver/dial seam for the mail remote-image proxy. Nil
+	// selects the production resolver / guarded dialer. The dial seam
+	// receives only the guard-validated numeric IP:port, so a test dial may
+	// rewrite it to a local server after the guard judged the address.
+	extMailRemoteImageLookupIP func(ctx context.Context, host string) ([]net.IP, error)
+	extMailRemoteImageDial     func(ctx context.Context, network, address string) (net.Conn, error)
+	extMailArchiveErr          string
+	extMailArchiveOverride     string
+	extMailStreamErr           string
+	extMailBackfill            *wschat.MailBackfillRunner
+	extChatEvents              extChatEventBus
+	extChatNamesMu             sync.RWMutex
+	extChatNames               map[string]string
 
 	// auditRead, when set, replaces the audit store for the audit query
 	// routes (a test's fixture store).
@@ -737,6 +752,9 @@ type Daemon struct {
 	answerReplay  sync.Map                  // reply-id -> one active replay/retry loop
 	answerPending map[string]bool           // inboxMu; absent means not yet checked at startup
 	ackChecks     map[string]ackCheckRecord // inboxMu; SQLite-backed ack-check cache when meta != nil
+	// attachPins counts in-flight staged sends' attachment names per inbox
+	// dir, spared by every sweep (router_staging.go); inboxMu.
+	attachPins map[string]map[string]int
 	// acks runs the answer checks (ack_check.go), nil without a session
 	// index.
 	acks                 *ackChecker
@@ -747,11 +765,14 @@ type Daemon struct {
 	tokenMu          sync.Mutex
 	publishedSecrets map[string]publishedSecret
 	secretStates     map[string]secretState
+	secretRestricted map[string]bool
 	secretNow        func() time.Time
-	// secretRead, secretSharing, and secretRetryWait are nil in production;
-	// tests set them to inject Windows sharing-violation races deterministically.
+	// secretRead, secretSharing, secretRestrict, and secretRetryWait are nil in
+	// production; tests set them to inject Windows sharing-violation races or
+	// permission-tightening failures deterministically.
 	secretRead      func(string) ([]byte, error)
 	secretSharing   func(error) bool
+	secretRestrict  func(string) error
 	secretRetryWait time.Duration
 	// auth holds bounded, ephemeral login codes and the exchange rate window.
 	auth           localhostAuth

@@ -201,16 +201,21 @@ func TestPooledCompactHintReachesPassesAndCheckpoint(t *testing.T) {
 			pool.mu.Lock()
 			requests := append([]EphemeralRequest(nil), pool.requests...)
 			pool.mu.Unlock()
-			want := map[string]int{"accepted": 4, "fallback": 2, "no-hint": 1}[mode]
+			// Fallback spends the whole per-window rejection allowance.
+			want := map[string]int{"accepted": 4, "fallback": summaryFoldMaxAttemptsPerWindow, "no-hint": 1}[mode]
 			if len(requests) != want {
 				t.Fatalf("requests=%d want=%d", len(requests), want)
 			}
 			for i, req := range requests {
 				label := fmt.Sprintf("pass request %d", i+1)
-				if i%2 == 1 && req.Prompt != requests[i-1].Prompt+summaryRepairSuffix {
+				first := i - i%2
+				if mode == "fallback" {
+					first = 0
+				}
+				if i != first && req.Prompt != requests[first].Prompt+summaryRepairSuffix {
 					t.Fatalf("%s: wrong repair prompt", label)
 				}
-				if i < len(requests)-2 {
+				if mode == "accepted" && i < 2 {
 					if !strings.Contains(req.Prompt, `mode="intermediate"`) || strings.Contains(req.Prompt, "<hint>") || strings.Contains(req.Prompt, "END-OF-HINT") {
 						t.Fatalf("%s: expected unhinted intermediate window", label)
 					}
@@ -385,7 +390,12 @@ func TestWerkCompactHintReachesPassesAndCheckpoint(t *testing.T) {
 				n++
 				assertHintSection(t, fmt.Sprintf("werk pass request %d", n), req.Prompt, hint, key)
 			}
-			if n != 1 {
+			// An unclassified failure retries as transient turn_failed.
+			wantCalls := 1
+			if mode == "fallback" {
+				wantCalls = summaryFoldMaxAttemptsPerWindow
+			}
+			if n != wantCalls {
 				t.Fatalf("mode=%s pool calls=%d", mode, n)
 			}
 			ctx := context.Background()

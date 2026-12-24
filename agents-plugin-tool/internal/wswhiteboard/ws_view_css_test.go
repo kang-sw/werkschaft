@@ -1,13 +1,15 @@
 package wswhiteboard
 
 import (
+	"bytes"
+	"io/fs"
 	"regexp"
 	"strings"
 	"testing"
 )
 
 func TestWsViewCamWorldDoesNotStaticallyPinTransform(t *testing.T) {
-	css, err := assetFS.ReadFile("assets/ws-view.css")
+	css, err := whiteboardTestAsset("ws-view.css")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +24,7 @@ func TestWsViewCamWorldDoesNotStaticallyPinTransform(t *testing.T) {
 }
 
 func TestWsViewKVRowsProtectScalarValuesInNarrowCards(t *testing.T) {
-	css, err := assetFS.ReadFile("assets/ws-view.css")
+	css, err := whiteboardTestAsset("ws-view.css")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,4 +69,46 @@ func TestWsViewKVRowsProtectScalarValuesInNarrowCards(t *testing.T) {
 	if !regexp.MustCompile(`\.wsv-kv\.wsv-kv-block\s*\{\s*flex-wrap:\s*nowrap;\s*\}`).MatchString(source) {
 		t.Error(".wsv-kv-block must retain its explicit non-wrapping column layout")
 	}
+}
+
+func assertCompleteFragmentAssembly(t *testing.T, glob, assemblyName string, files []string) {
+	t.Helper()
+	matched, err := fs.Glob(assetFS, glob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	included := make(map[string]bool, len(files))
+	var want bytes.Buffer
+	for _, name := range files {
+		if included[name] {
+			t.Errorf("%s includes %s more than once", assemblyName, name)
+		}
+		included[name] = true
+		raw, err := embeddedAsset(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		want.Write(raw)
+	}
+	for _, path := range matched {
+		name := strings.TrimPrefix(path, "assets/")
+		if !included[name] {
+			t.Errorf("embedded fragment %s is missing from %s manifest", path, assemblyName)
+		}
+	}
+	got, err := readPageSource(embeddedAsset, assemblyName)
+	if err != nil {
+		t.Fatalf("readPageSource(%q): %v", assemblyName, err)
+	}
+	if !bytes.Equal(got, want.Bytes()) {
+		t.Fatalf("readPageSource(%q) (%d bytes) differs from direct concatenation (%d bytes)", assemblyName, len(got), want.Len())
+	}
+}
+
+func TestWsViewStyleIncludesAllEmbeddedPartialsAndAssemblesByteIdentically(t *testing.T) {
+	assertCompleteFragmentAssembly(t, "assets/ws-view-*.css", "ws-view.css", wsViewStyleFiles)
+}
+
+func TestBoardPopupComposerIncludesAllEmbeddedFragmentsAndAssemblesByteIdentically(t *testing.T) {
+	assertCompleteFragmentAssembly(t, "assets/board-popup-composer-*.js", "board-popup-composer.js", boardPopupComposerFiles)
 }

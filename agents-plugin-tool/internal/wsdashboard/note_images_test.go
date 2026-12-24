@@ -12,7 +12,7 @@ import (
 // input run the same chip/marker/image synchronization as wb:note-change.
 const noteImagesDOM = `
 var window = { WsTextFile: require(require("node:path").resolve("../../frontend/src/textfile.ts")) };
-eval(require("node:fs").readFileSync("../wswhiteboard/assets/board-popup-composer.js", "utf8"));
+eval(require(require("node:path").resolve("testdata/asset-source.cjs")).readAssetSource("wswhiteboard", "board-popup-composer.js"));
 var bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
 function El(tag, cls) {
@@ -50,9 +50,9 @@ document.body = new El("body");
 document.addEventListener = window.addEventListener = window.removeEventListener = function () {};
 window.MutationObserver = function () {};
 window.MutationObserver.prototype.observe = window.MutationObserver.prototype.disconnect = function () {};
-eval(require("node:fs").readFileSync("assets/rail.js", "utf8"));
+eval(require(require("node:path").resolve("testdata/asset-source.cjs")).readAssetSource("wsdashboard", "rail.js"));
 var WsRail = window.WsRail;
-eval(require("node:fs").readFileSync("assets/capsules.js", "utf8"));
+eval(require(require("node:path").resolve("testdata/asset-source.cjs")).readAssetSource("wsdashboard", "capsules.js"));
 var URL = { createObjectURL: function (f) { return "blob:" + f.name; }, revokeObjectURL: function () {} };
 function FileReader() {}
 FileReader.prototype.readAsDataURL = function (f) { this.result = "data:" + f.type + ";base64,QUJD"; this.onload(); };

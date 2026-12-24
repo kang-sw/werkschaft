@@ -3,6 +3,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 
+// dashboard-frames.js ships as ordered fragments (pages.go dashboardScriptFiles);
+// their "" concatenation is the logical source the tests below slice.
+function framesSource(): string {
+  return ["dashboard-frames.js", "dashboard-frames-nav.js", "dashboard-frames-remount.js"]
+    .map(f => readFileSync(new URL(`../../../internal/wsdashboard/assets/${f}`, import.meta.url), "utf8"))
+    .join("");
+}
+
 // boardJump keeps its destination mounted through a BoardViewport batch:
 // beginUpdate("board-jump") before the jump and commitUpdate in a finally,
 // so every exit -- success, a retry return, or an aborted jump -- commits
@@ -27,7 +35,7 @@ function viewportStub() {
 }
 
 test("board jump loads successive closed pages and retries the quiet target", async () => {
-  const text = readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-frames.js", import.meta.url), "utf8");
+  const text = framesSource();
   const source = text.slice(text.indexOf("  function boardJump("), text.indexOf("  function captureBoardHistory("));
   let pages = 0, navigated = 0;
   const target = { id: "e9", tagName: "DIV", parentNode: null,
@@ -58,7 +66,7 @@ test("board jump loads successive closed pages and retries the quiet target", as
 });
 
 test("unknown board targets stop after closed loading fails", async () => {
-  const text = readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-frames.js", import.meta.url), "utf8");
+  const text = framesSource();
   const source = text.slice(text.indexOf("  function boardJump("), text.indexOf("  function captureBoardHistory("));
   let attempts = 0;
   const viewport = viewportStub();
@@ -77,7 +85,7 @@ test("unknown board targets stop after closed loading fails", async () => {
   assert.deepEqual(viewport.commits, viewport.tokens, "commitUpdate receives its own beginUpdate batch");
 });
 test("missing anchors stop at ten archive pages", async () => {
-  const text = readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-frames.js", import.meta.url), "utf8");
+  const text = framesSource();
   const source = text.slice(text.indexOf("  function boardJump("), text.indexOf("  function captureBoardHistory("));
   let pages = 0;
   runInNewContext(source + '; boardJump("e999");', {
@@ -91,7 +99,7 @@ test("missing anchors stop at ten archive pages", async () => {
 
 for (const cancel of ['boardJump("topic-aa")', 'cancelBoardJump()']) {
   test(`pending jump is cancelled by ${cancel}`, async () => {
-    const text = readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-frames.js", import.meta.url), "utf8");
+    const text = framesSource();
     const source = text.slice(text.indexOf("  function boardJump("), text.indexOf("  function captureBoardHistory("));
     let finish!: (value: boolean) => void;
     let pages = 0;
@@ -114,10 +122,14 @@ for (const cancel of ['boardJump("topic-aa")', 'cancelBoardJump()']) {
 
 for (const optionalHelpers of [false, true]) {
   test(`stub hydration lands the clicked item with optional helpers ${optionalHelpers ? "present" : "absent"}`, async () => {
-    const frames = readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-frames.js", import.meta.url), "utf8");
+    const frames = framesSource();
     const boardJump = frames.slice(frames.indexOf("  function boardJump("), frames.indexOf("  function captureBoardHistory("));
-    const navigation = readFileSync(new URL("../../../internal/wswhiteboard/assets/stream-navigation.js", import.meta.url), "utf8");
-    const view = readFileSync(new URL("../../../internal/wswhiteboard/assets/stream-view.js", import.meta.url), "utf8");
+    const navigation = ["stream-navigation.js", "stream-navigation-init.js"]
+      .map(f => readFileSync(new URL(`../../../internal/wswhiteboard/assets/${f}`, import.meta.url), "utf8"))
+      .join("");
+    const view = ["stream-view.js", "stream-view-owner.js"]
+      .map(f => readFileSync(new URL(`../../../internal/wswhiteboard/assets/${f}`, import.meta.url), "utf8"))
+      .join("");
     // Execute shipped navigate -> jump -> land, with geometry/services supplied
     // by this stub. Replacing these functions with forwarding mocks would miss
     // the card-vs-item regression this test is meant to detect.

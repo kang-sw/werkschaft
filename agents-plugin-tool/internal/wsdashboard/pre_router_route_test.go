@@ -77,15 +77,11 @@ func TestPreRouterRouteContractAndSSEPropagation(t *testing.T) {
 		},
 	}
 
-	// The stub host has no durable agent records. Exercise this route on a
-	// post-cutover restart, as in TestWhiteboardOnlyRouteAndSSEPropagation.
-	if err := updateMinorFloor(dir, "0.56.0", MinorVersion{}, false, false); err != nil {
-		t.Fatal(err)
-	}
 	pages := newPageFake()
 	pages.setPage("leadpr", PageContent{})
 	writeSnapshot(t, dir, "leadpr", liveSnap(now, wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))
 	d := startIndexedDaemon(t, dir, pages, time.Hour, func(o *DaemonOptions) {
+		seedPostCutoverFloor(t, o)
 		o.noGitBadge = true
 		o.Agents = host
 	})

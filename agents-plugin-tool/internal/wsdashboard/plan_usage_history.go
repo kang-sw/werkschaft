@@ -697,9 +697,7 @@ func projectPlanUsageHistoryForSlots(records []planUsageHistoryRecord, entries [
 				if r.Sample.SlotID != wantSlot {
 					continue
 				}
-			} else if r.Sample.SlotID != "" && r.Sample.SlotID != wantSlot {
-				continue
-			} else if r.Sample.SlotID == "" && !unstampedSampleFitsSlot(r.Sample.Harness, wantSlot) {
+			} else if !historySampleFitsActiveSlot(r.Sample, wantSlot) {
 				continue
 			}
 		}
@@ -729,6 +727,21 @@ func projectPlanUsageHistoryForSlots(records []planUsageHistoryRecord, entries [
 		}
 	}
 	return out
+}
+
+// historySampleFitsActiveSlot is the non-strict (active slot view) filter of
+// projectPlanUsageHistoryForSlots, shared with the daily burn projection so
+// both read the same per-slot series: no wanted slot keeps every sample, a
+// sample stamped for another slot is dropped, and an unstamped legacy sample
+// is kept only when unstampedSampleFitsSlot accepts it.
+func historySampleFitsActiveSlot(sample planUsageSample, wantSlot string) bool {
+	if wantSlot == "" {
+		return true
+	}
+	if sample.SlotID != "" {
+		return sample.SlotID == wantSlot
+	}
+	return unstampedSampleFitsSlot(sample.Harness, wantSlot)
 }
 
 // usageTrendBefore must match trend()'s sort in assets/usage.js: asOf, then

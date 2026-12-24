@@ -4,13 +4,14 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { readAssetSource } = require("./asset-source.cjs");
 
 const assetsDir = path.join(__dirname, "..", "assets");
 const mentionSrc = fs.readFileSync(path.join(assetsDir, "mention.js"), "utf8");
-const capsulesSrc = fs.readFileSync(path.join(assetsDir, "capsules.js"), "utf8");
+const capsulesSrc = readAssetSource("wsdashboard", "capsules.js");
 const mdParserSrc = fs.readFileSync(path.join(assetsDir, "md-parser.js"), "utf8");
 const mdEditorSrc = fs.readFileSync(path.join(assetsDir, "md-editor.js"), "utf8");
-const wsInputSrc = fs.readFileSync(path.join(assetsDir, "ws-input.js"), "utf8");
+const wsInputSrc = readAssetSource("wsdashboard", "ws-input.js");
 
 function makeHarness(extraOpts) {
   extraOpts = extraOpts || {};
@@ -747,7 +748,7 @@ test("multi-surface coexistence: bangMode, dynamic keymap, Escape-popup priority
 
 test("memo.js with real WsInput: cross-frame providers, stale-session drop, list continuation, and sweep", async () => {
   const { window, doc, highlights, FakeEvent, flushTimers } = makeHarness();
-  const memoSrc = fs.readFileSync(path.join(assetsDir, "memo.js"), "utf8");
+  const memoSrc = readAssetSource("wsdashboard", "memo.js");
 
   // Extend FakeElement matching for memo.js selectors
   const origMatches = doc.body.constructor.prototype.matches;

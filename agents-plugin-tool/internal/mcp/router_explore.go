@@ -68,6 +68,32 @@ func (s *Server) routerExploreSession() (sessionEntry, bool) {
 	return sessionEntry{root: root, scope: roleLeaf}, true
 }
 
+// routerExploreAttachmentLead is the owning Lead reply ID whose inbox
+// attachments this connection's fs.read may open, or "". Only a live,
+// connection-proved, non-board silent explorer qualifies, and only for its
+// own connection key; the runner re-proves ownership on every call, so a
+// revoked or replaced worker loses the relation immediately.
+func (s *Server) routerExploreAttachmentLead(key string) string {
+	if !s.routerExplore || s.routerBoard != nil {
+		return ""
+	}
+	host, ok := s.callerBinding.(interface {
+		RouterExploreLead(callerID, callerKey string) (string, bool)
+	})
+	caller, conn := s.transcriptCaller()
+	if !ok || conn == "" || strings.TrimSpace(key) != conn {
+		return ""
+	}
+	if entry, ok := s.routerExploreSession(); !ok || entry.scope != roleLeaf || entry.parent != "" {
+		return ""
+	}
+	lead, live := host.RouterExploreLead(caller, conn)
+	if !live || lead == "" || lead == caller {
+		return ""
+	}
+	return lead
+}
+
 func (s *Server) routerExploreActive() bool {
 	_, ok := s.routerExploreSession()
 	return ok

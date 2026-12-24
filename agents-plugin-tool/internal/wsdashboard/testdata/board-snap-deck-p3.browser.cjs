@@ -119,9 +119,9 @@ function buildFixtureHtml(opts = {}) {
   const layoutAttr = opts.layout ? ` data-layout="${opts.layout}"` : '';
   const css = [
     readAsset(WSW, 'page.css'),
-    readAsset(WSW, 'page-items.css'),
+    readAssetSource('wswhiteboard', 'page-items.css'),
     readAsset(WSW, 'page-panels.css'),
-    readAsset(WSW, 'page-stream.css'),
+    readAssetSource('wswhiteboard', 'page-stream.css'),
     readAsset(WSW, 'page-sticky.css'),
     readAssetSource('wsdashboard', 'dashboard.css'),
   ].join('\n');
@@ -213,9 +213,9 @@ function buildBootstrapScript(opts = {}) {
   const galleryJs = require('./scheduler-source.cjs')() + String.fromCharCode(10) + readAsset(WSD, 'gallery.js');
   const previewJs = readAsset(WSD, 'gal-rail-preview.js');
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
-  const overviewJs = readAsset(WSD, 'overview.js');
-  const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAsset(WSD, 'dashboard-board-' + f + '.js')).join(''); // pages.go order
-  const framesJs = 'function onSessionBoot(fn) { window.addEventListener("load", fn); }\n' + readAsset(WSD, 'dashboard-frame-cap.js') + readAsset(WSD, 'dashboard-frames.js');
+  const overviewJs = readAssetSource('wsdashboard', 'overview.js');
+  const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAssetSource('wsdashboard', 'dashboard-board-' + f + '.js')).join(''); // pages.go order
+  const framesJs = 'function onSessionBoot(fn) { window.addEventListener("load", fn); }\n' + readAsset(WSD, 'dashboard-frame-cap.js') + readAssetSource('wsdashboard', 'dashboard-frames.js');
   const boardJs = [
     'dashboard-board.js',
     'dashboard-board-mount.js',
@@ -223,7 +223,7 @@ function buildBootstrapScript(opts = {}) {
     'dashboard-board-staging.js',
     'dashboard-board-sheetkeep.js',
     'dashboard-stream-input.js',
-  ].map(f => readAsset(WSD, f)).join('');
+  ].map(f => readAssetSource('wsdashboard', f)).join('');
 
   const savedCards = opts.savedCards || { topics: [], cards: [] };
 

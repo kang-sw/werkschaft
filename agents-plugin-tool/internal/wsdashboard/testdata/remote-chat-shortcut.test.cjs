@@ -4,9 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
+const { readAssetSource } = require('./asset-source.cjs');
 
 for (const [asset, prefix] of [['dashboard-remote-chat.js', 'rc'], ['dashboard-shell-bridge.js', 'sh']]) {
-  const source = fs.readFileSync(path.join(__dirname, '../assets', asset), 'utf8');
+  const source = readAssetSource('wsdashboard', asset);
   const helper = source.match(new RegExp('  function ' + prefix + 'EditableTarget\\(target\\) \\{[\\s\\S]*?\\n  \\}'))[0];
   const handler = source.match(/doc\.addEventListener\("keydown", function \(event\) \{[\s\S]*?\n[ ]{2,4}\}\);/)[0];
   function press(target, activeElement, overrides = {}) {
@@ -53,7 +54,7 @@ for (const [asset, prefix] of [['dashboard-remote-chat.js', 'rc'], ['dashboard-s
 }
 
 function functionSource(asset, name) {
-  const source = fs.readFileSync(path.join(__dirname, '../assets', asset), 'utf8');
+  const source = readAssetSource('wsdashboard', asset);
   return source.slice(source.indexOf('  function ' + name + '('), source.indexOf('\n  }', source.indexOf('  function ' + name + '(')) + 4);
 }
 const escapeSource = functionSource('dashboard-remote-chat.js', 'rcEscape');
@@ -95,7 +96,7 @@ test('drawer keydown ignores composing and consumed Escape', () => {
   listener(event); assert.equal(count, 1); assert.equal(event.defaultPrevented, true);
 });
 test('framed Escape relay ignores composing, IME key code and consumed events', () => {
-  const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-shell-bridge.js'), 'utf8');
+  const source = readAssetSource('wsdashboard', 'dashboard-shell-bridge.js');
   const start = source.indexOf('      // Escape and the rail hotkey reach the shell');
   const handler = source.slice(start).match(/doc\.addEventListener\("keydown", function \(e\) \{[\s\S]*?\n[ ]{2,6}\}\);/)[0];
   let listener;

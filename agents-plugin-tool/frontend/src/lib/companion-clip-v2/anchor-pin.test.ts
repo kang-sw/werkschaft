@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { createContext, runInContext } from "node:vm";
 import test from "node:test";
 import * as engine from "../../companion-clip-v2.ts";
@@ -9,6 +9,7 @@ import { planStages } from "./stage-plan.ts";
 import { eulerXYZ, inverse, multiply, rotate, scale, sub, add } from "./math.ts";
 import type { Quat, Vec3 } from "./math.ts";
 
+const { readAssetSource } = createRequire(import.meta.url)("../../../../internal/wsdashboard/testdata/asset-source.cjs");
 const assets = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
 const raw = (steps: unknown[]) => JSON.stringify({ schema: "ws-companion-clip/v2", key: "probe",
   dur: 1, mask: "full", fade: [0, "hold"], steps });
@@ -29,8 +30,8 @@ async function fixture(metaVersion = "1") {
     constructor(entries?: Iterable<readonly [unknown, unknown]> | null) { super(entries); maps.push(this); }
   }
   const ctx = createContext({ window: { WsCompanion: C }, Map: ObservedMap });
-  for (const suffix of ["solvers", "rig"]) runInContext(readFileSync(new URL(
-    "dashboard-companion-vrm-clip-" + suffix + ".js", assets), "utf8"), ctx);
+  for (const suffix of ["solvers", "rig"]) runInContext(readAssetSource("wsdashboard",
+    "dashboard-companion-vrm-clip-" + suffix + ".js"), ctx);
   const scene = new THREE.Scene(), avatar = new THREE.Group(), nodes: any = {};
   scene.add(avatar);
   if (metaVersion === "0") avatar.rotation.y = Math.PI;

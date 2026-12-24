@@ -202,7 +202,7 @@ func TestUnmappedRoleTierResolvesAsTheBareSize(t *testing.T) {
 		f.s.sessionHarness = harness
 		f.s.rootMu.Unlock()
 		wantRender := withRecommendedRenderBinding("path", harness, "medium", opts)
-		got := f.s.withRecommendedRenderBindingFor("path", harness, "ticket-worker:medium", opts, "")
+		got := f.s.withRecommendedRenderBindingIn("path", harness, "ticket-worker:medium", opts, "", f.s.tierContext(f.s.playbookHarness(), ""))
 		f.s.rootMu.Lock()
 		f.s.sessionHarness = ""
 		f.s.rootMu.Unlock()

@@ -1,11 +1,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { heldFilesSource } = require('./composer-files-harness.cjs');
 const { makeFakeDOM } = require('./audit-rows-fake-dom.cjs');
-const source = name => fs.readFileSync(path.join(__dirname, '../assets', name + '.js'), 'utf8');
+const { readAssetSource } = require('./asset-source.cjs');
+const source = name => readAssetSource('wsdashboard', name + '.js');
 const extractFn = (src, name) => {
   const at = src.indexOf('  function ' + name + '(');
   assert.ok(at >= 0, 'function ' + name + ' missing');
@@ -550,7 +549,7 @@ test('locked mention reset clears note, composing state, popup, voice and frame 
   c.WsBoardVirtual = { markExemptDirty: () => calls.push('frame') };
   h.run(source('dashboard-composer-selections'));
   const editor = h.doc.createElement('div'); h.doc.body.appendChild(editor);
-  h.run(fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/board-popup-composer.js'), 'utf8'));
+  h.run(readAssetSource('wswhiteboard', 'board-popup-composer.js'));
   c.boardPopup = c.BoardPopupComposer.shared({document:h.doc,window:c,attachEditor:note=>({
     getValue:()=>note.value,setValue:value=>{note.value=value;},focus:()=>{},
     destroy:()=>{calls.push('popups');calls.push('voice/editor destroyed');}
@@ -581,7 +580,7 @@ test('locked mention reset clears note, composing state, popup, voice and frame 
 for (const action of ['reset', 'close', 'destroy']) {
   test('popup ' + action + ' cancels pending input UI frames', () => {
     const h = harness(), c = h.ctx;
-    h.run(fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/board-popup-composer.js'), 'utf8'));
+    h.run(readAssetSource('wswhiteboard', 'board-popup-composer.js'));
     const popup = new c.BoardPopupComposer({ document: h.doc, window: c });
     popup.open({ key: 'old', value: 'old draft', preventFocus: true });
     const frame = popup._inputUiRafId;
@@ -606,7 +605,7 @@ for (const action of ['reset', 'close', 'destroy']) {
 
 test('popup target switch replaces the old input UI frame and settles once', () => {
   const h = harness(), c = h.ctx;
-  h.run(fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/board-popup-composer.js'), 'utf8'));
+  h.run(readAssetSource('wswhiteboard', 'board-popup-composer.js'));
   const popup = new c.BoardPopupComposer({ document: h.doc, window: c });
   popup.open({ key: 'old', value: 'old draft', preventFocus: true });
   const oldFrame = popup._inputUiRafId;

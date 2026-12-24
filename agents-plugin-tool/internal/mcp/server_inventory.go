@@ -37,7 +37,7 @@ import (
 // read-only authority (readOnlyRefusedTool); worktree.remove and
 // worktree.list stay lead-only.
 func isLeadOnlyTool(name string) bool {
-	return name == computerUseTool || name == sessionCallUserTool || sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || isExtChatTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
+	return name == curlTool || name == computerUseTool || name == sessionCallUserTool || sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || isExtChatTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
 }
 
 // Companion session capability markers ((1737)=a, (1744)=a, (1740), (1750)).
@@ -309,6 +309,32 @@ func workflowPreferenceWriterTool(name string) bool {
 // "news/", "rows:", "workflows/") are never mangled.
 var wsNamespaceRef = regexp.MustCompile(`\bws([/:])`)
 
+// namespaceTermPattern pairs a namespace term with its precompiled matcher.
+// Slice order is load-bearing: namespaceTerms applies patterns in order, so
+// the word terms must stay in their established sequence.
+type namespaceTermPattern struct {
+	term    string
+	pattern *regexp.Regexp
+}
+
+var wsNamespaceWordPatterns = []namespaceTermPattern{
+	{"MCP", regexp.MustCompile(`\bws MCP\b`)},
+	{"plugin", regexp.MustCompile(`\bws plugin\b`)},
+	{"project", regexp.MustCompile(`\bws project\b`)},
+	{"runtime", regexp.MustCompile(`\bws runtime\b`)},
+	{"tool", regexp.MustCompile(`\bws tool\b`)},
+	{"tools", regexp.MustCompile(`\bws tools\b`)},
+	{"workflow", regexp.MustCompile(`\bws workflow\b`)},
+	{"user", regexp.MustCompile(`\bws user\b`)},
+	{"agent", regexp.MustCompile(`\bws agent\b`)},
+	{"agents", regexp.MustCompile(`\bws agents\b`)},
+}
+
+var wsNamespaceDashedPatterns = []namespaceTermPattern{
+	{"managed", regexp.MustCompile(`\bws-managed\b`)},
+	{"owned", regexp.MustCompile(`\bws-owned\b`)},
+}
+
 func LeadToolNames(version string) []string { return leadToolNames(version, os.Getenv) }
 
 // LeadToolNamesFromEnv reports the runtime inventory under a connecting
@@ -318,8 +344,9 @@ func LeadToolNamesFromEnv(env []string, version string) []string {
 }
 
 func leadToolNames(version string, getenv func(string) string) []string {
-	names := make([]string, 0, len(tools()))
-	for _, tool := range tools() {
+	catalog := readOnlyTools()
+	names := make([]string, 0, len(catalog))
+	for _, tool := range catalog {
 		name, _ := tool["name"].(string)
 		meta, _ := ToolCatalogMetadata(name)
 		if !toolSchemaVisible(meta, version) {
@@ -359,7 +386,7 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 	mode := s.workflowMode()
 	namespace := s.runtimeNamespace()
 	descriptor := s.connectionDescriptor()
-	base := tools()
+	base := readOnlyTools()
 	var access boardDiscovery
 	if applyMarker {
 		access = s.boardDiscoveryFor(s.connectionSessionKey(), markerEntry)
@@ -397,6 +424,9 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 			// to companion-work, and (guide tools only) to companion-body.
 			continue
 		}
+		if name == curlTool && !s.curlToolsListed() {
+			continue
+		}
 		if name == computerUseTool && !s.computerUseToolsListed() {
 			continue
 		}
@@ -429,15 +459,12 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 			if !s.agentListed() {
 				continue
 			}
-			if s.workerForwards() {
-				tool = agentWorkerTool(tool)
-			}
 		}
 		if applyMarker && s.companionMarkerAllowsTool(markerEntry, name) != "" {
 			continue
 		}
 		if s.toolAllowed(name) {
-			definition := publicToolDefinition(tool, descriptor.aliases.advertised(name), namespace)
+			definition := projectToolDefinition(tool, descriptor.aliases.advertised(name), namespace, isAgentTool(name) && s.workerForwards())
 			if s.routerExplore {
 				// Dispatch supplies the private connection key after authentication.
 				// Only change the deep copy advertised to this worker.
@@ -459,11 +486,9 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 				}
 			}
 			if descriptor.toolsAlwaysLoad {
-				meta := make(map[string]any)
-				if existing, ok := definition["_meta"].(map[string]any); ok {
-					for key, value := range existing {
-						meta[key] = value
-					}
+				meta, _ := definition["_meta"].(map[string]any)
+				if meta == nil {
+					meta = make(map[string]any)
 				}
 				// Retained name check: the _meta key is Antigravity's own, read by its client
 				// (TestHostedAgyToolsAlwaysLoad).
@@ -502,6 +527,9 @@ func (s *Server) callDiscoveryTools(key string, entry sessionEntry, found bool) 
 			continue
 		}
 		if s.companionPostureRefusal(name, key, entry, found) != "" {
+			continue
+		}
+		if s.curlAccessRefusal(name) != "" {
 			continue
 		}
 		if s.computerUseAccessRefusal(name) != "" {
@@ -659,9 +687,15 @@ func (s *Server) whiteboardToolAccess(name, key string, entry sessionEntry) (*su
 }
 
 func publicToolDefinition(tool map[string]any, advertisedName, namespace string) map[string]any {
-	clone := make(map[string]any, len(tool))
-	for key, value := range tool {
-		clone[key] = value
+	return projectToolDefinition(tool, advertisedName, namespace, false)
+}
+
+// projectToolDefinition copies once at the ownership boundary. Worker rewrites
+// and recursive namespacing then operate only on this connection's private tree.
+func projectToolDefinition(tool map[string]any, advertisedName, namespace string, worker bool) map[string]any {
+	clone := cloneToolValue(tool).(map[string]any)
+	if worker {
+		adaptAgentWorkerTool(clone)
 	}
 	if advertisedName != "" {
 		clone["name"] = advertisedName
@@ -670,7 +704,7 @@ func publicToolDefinition(tool map[string]any, advertisedName, namespace string)
 		clone["description"] = namespaceText(description, namespace)
 	}
 	if schema, ok := clone["inputSchema"].(map[string]any); ok {
-		clone["inputSchema"] = namespaceValue(schema, namespace)
+		clone["inputSchema"] = namespaceOwnedValue(schema, namespace)
 	}
 	return clone
 }
@@ -754,48 +788,59 @@ func namespaceText(text, namespace string) string {
 
 func namespaceTerms(text, namespace string) string {
 	text = wsNamespaceRef.ReplaceAllString(text, namespace+"$1")
-	for _, term := range []string{"MCP", "plugin", "project", "runtime", "tool", "tools", "workflow", "user", "agent", "agents"} {
-		pattern := regexp.MustCompile(`\bws ` + regexp.QuoteMeta(term) + `\b`)
-		text = pattern.ReplaceAllString(text, namespace+" "+term)
+	for _, entry := range wsNamespaceWordPatterns {
+		text = entry.pattern.ReplaceAllString(text, namespace+" "+entry.term)
 	}
-	for _, term := range []string{"managed", "owned"} {
-		pattern := regexp.MustCompile(`\bws-` + regexp.QuoteMeta(term) + `\b`)
-		text = pattern.ReplaceAllString(text, namespace+"-"+term)
+	for _, entry := range wsNamespaceDashedPatterns {
+		text = entry.pattern.ReplaceAllString(text, namespace+"-"+entry.term)
 	}
 	return text
 }
 
 func namespaceValue(value any, namespace string) any {
+	return namespaceOwnedValue(cloneToolValue(value), namespace)
+}
+
+// namespaceOwnedValue rewrites an already independent tree without cloning it
+// again. Retain the public projection's nil-to-empty normalization for its
+// existing container types. Object slices were historically opaque to the
+// text rewrite; cloneToolValue still isolates all their descendants.
+func namespaceOwnedValue(value any, namespace string) any {
 	switch typed := value.(type) {
 	case string:
 		return namespaceText(typed, namespace)
 	case map[string]any:
-		clone := make(map[string]any, len(typed))
-		for key, child := range typed {
-			clone[key] = namespaceValue(child, namespace)
+		if typed == nil {
+			return map[string]any{}
 		}
-		return clone
+		for key, child := range typed {
+			typed[key] = namespaceOwnedValue(child, namespace)
+		}
 	case map[string]string:
-		clone := make(map[string]string, len(typed))
+		if typed == nil {
+			return map[string]string{}
+		}
 		for key, child := range typed {
-			clone[key] = namespaceText(child, namespace)
+			typed[key] = namespaceText(child, namespace)
 		}
-		return clone
+	case []map[string]any:
+		return typed
 	case []any:
-		clone := make([]any, len(typed))
-		for i, child := range typed {
-			clone[i] = namespaceValue(child, namespace)
+		if typed == nil {
+			return []any{}
 		}
-		return clone
+		for i, child := range typed {
+			typed[i] = namespaceOwnedValue(child, namespace)
+		}
 	case []string:
-		clone := make([]string, len(typed))
-		for i, child := range typed {
-			clone[i] = namespaceText(child, namespace)
+		if typed == nil {
+			return []string{}
 		}
-		return clone
-	default:
-		return value
+		for i, child := range typed {
+			typed[i] = namespaceText(child, namespace)
+		}
 	}
+	return value
 }
 
 // permanentlyHiddenTool reports a tool no ordinary inventory lists: the exec

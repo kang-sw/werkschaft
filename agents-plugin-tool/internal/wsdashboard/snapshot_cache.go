@@ -41,9 +41,10 @@ const (
 // adding evidence beside the copy's (shareObserved) returns the session to
 // the overlay until ClearLive.
 type SnapshotCache struct {
-	files       FileCache[*parsedSnapshot]
-	observed    wslive.ObservedCache
-	outputRates wslive.OutputRateCache
+	files         FileCache[*parsedSnapshot]
+	observed      wslive.ObservedCache
+	observedPrint observedFingerprintCache
+	outputRates   wslive.OutputRateCache
 	// load is an instance-local snapshot opener/decoder seam for tests.
 	load func(string) (parsedSnapshot, error)
 	// parse is an instance-local decode counter seam, configured before use.
@@ -412,6 +413,7 @@ func (c *SnapshotCache) foldedCopy(path string) (*parsedSnapshot, bool) {
 
 // Invalidate expires disk snapshot and observed-evidence validation after a
 // change signal without discarding last-known evidence, hosted RAM, or history.
+// The evidence metadata print retains its independent fallback TTL.
 func (c *SnapshotCache) Invalidate(stateDir, replyID string) {
 	if c == nil {
 		return
@@ -440,6 +442,7 @@ func (c *SnapshotCache) Forget(stateDir, replyID string) {
 	c.files.ForgetUnder(dir)
 	c.liveMu.Unlock()
 	c.observed.Forget(dir)
+	c.invalidateObserved(dir)
 	c.outputRates.Forget(dir)
 }
 

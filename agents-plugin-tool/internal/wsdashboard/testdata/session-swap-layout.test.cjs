@@ -6,9 +6,12 @@ const path = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const { createHarness } = require('./convo-scroll-harness.cjs');
+const { readAssetSource } = require('./asset-source.cjs');
 const asset = name => fs.readFileSync(path.join(__dirname, '..', 'assets', name), 'utf8');
+const dashboardHead = () => asset('dashboard.js') + asset('dashboard-layout-answers.js');
 function fn(file, name) {
-  const match = asset(file).match(new RegExp('^  function ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm'));
+  const src = file === 'cards-toolbar.js' ? readAssetSource('wsdashboard', file) : file === 'dashboard.js' ? dashboardHead() : asset(file);
+  const match = src.match(new RegExp('^  function ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm'));
   assert.ok(match, name);
   return match[0];
 }
@@ -209,10 +212,12 @@ test('nearTop uses planned pin/restore, starts at most one request, and never re
     // nearTop also nudges the conversation residency window; its own contracts
     // live in conversation-residency.test.cjs.
     c.queueConvoResidency = () => {};
-    const conversation = asset('dashboard-conversation.js');
+    const conversation = readAssetSource('wsdashboard', 'dashboard-conversation.js');
     vm.runInContext(conversation.slice(conversation.indexOf('  function entriesBox('), conversation.indexOf('  function frag(')), c);
-    vm.runInContext(fn('dashboard-conversation.js', 'firstEntryEl'), c);
-    const navigation = asset('dashboard-conv-navigation.js');
+    const firstEntryMatch = conversation.match(/^  function firstEntryEl\([^\n]*\{[\s\S]*?^  \}/m);
+    assert.ok(firstEntryMatch, 'firstEntryEl');
+    vm.runInContext(firstEntryMatch[0], c);
+    const navigation = readAssetSource('wsdashboard', 'dashboard-conv-navigation.js');
     vm.runInContext(navigation.slice(navigation.indexOf('  var histBefore ='), navigation.indexOf('  // --- #entry=')), c);
     c.wsWritePhase(() => w.write('boot-apply'));
     c.nearTop(); c.nearTop(); c.nearTop();
@@ -620,7 +625,7 @@ test('BoardViewport flush writes scrollTop once in APPLY with zero post-write ge
     Map, Set, WeakMap, boardDialScroll: at => dial.push(at),
   });
   for (const f of ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js']) {
-    vm.runInContext(asset(f), c);
+    vm.runInContext(readAssetSource('wsdashboard', f), c);
   }
   c.BoardViewport.bind(col);
   c.BoardViewport.select(topics[3], { smooth: false });
@@ -641,7 +646,7 @@ test('initial module failure releases boot flags and flushes pending work on its
   const c = { document: { documentElement: {} } }, frames = [];
   c.window = c; c.requestAnimationFrame = f => frames.push(f);
   vm.createContext(c);
-  const source = asset('dashboard.js');
+  const source = dashboardHead();
   const setup = source.slice(source.indexOf('  var doc ='), source.indexOf('  // HTTP and stream failures'));
   assert.throws(() => vm.runInContext(setup + '; throw new Error("later module");', c), /later module/);
   assert.equal(c.swapBoot, true);

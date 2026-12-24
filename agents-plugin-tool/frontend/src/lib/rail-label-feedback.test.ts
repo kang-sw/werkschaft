@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 import { labelDrag, labelViolationText } from "./rail-label-drag.ts";
@@ -8,8 +9,11 @@ import { labelViolation } from "./rail-label-folders.ts";
 type Ctx = Record<string, any>;
 type Locale = Record<string, string>;
 
+const { readAssetSource } = createRequire(import.meta.url)(
+  "../../../internal/wsdashboard/testdata/asset-source.cjs",
+) as { readAssetSource(pkg: string, name: string): string };
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
-const asset = (name: string): string => read("../../../internal/wsdashboard/assets/" + name);
+const asset = (name: string): string => readAssetSource("wsdashboard", name);
 const locale = (name: string): Locale => JSON.parse(read("../../../internal/wsi18n/tables/" + name + ".json")) as Locale;
 
 function translate(name = "en"): (key: string, ...args: unknown[]) => string {

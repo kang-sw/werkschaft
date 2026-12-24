@@ -53,10 +53,15 @@
     var order = storedOrder.length ? storedOrder : (legacyBackend ? [legacyBackend] : ["native"]);
 
     var sharedExplicit = hasGlobalOverride(sharedEntry);
-    var sharedRaw = !!(sharedEntry && (sharedEntry.value === true || sharedEntry.value === "true"));
-    var sharedEffective = sharedExplicit
-      ? sharedRaw
-      : (!storedOrder.length && legacyBackend === "openrouter");
+    var sharedVal = sharedEntry ? sharedEntry.value : undefined;
+    var sharedNorm = sharedVal === true || sharedVal === false
+      ? sharedVal
+      : String(sharedVal == null ? "" : sharedVal).trim().toLowerCase();
+    var sharedEffective = true;
+    if (sharedExplicit) {
+      if (sharedNorm === false || sharedNorm === "false") sharedEffective = false;
+      else if (sharedNorm === true || sharedNorm === "true") sharedEffective = true;
+    }
 
     return {
       order: order,
@@ -132,11 +137,12 @@
     noticeEl.hidden = true;
     var rowsEl = el("div", "vprows");
 
+    var modalCtrl = null;
     var vmod = win.WsSettingsVoiceModel && typeof win.WsSettingsVoiceModel.create === "function"
       ? win.WsSettingsVoiceModel.create({
         el: el, request: request, t: t, errorText: errorText,
         onChange: function () { onChange(); },
-        rerender: function () { renderOpenRouterModal(); }
+        rerender: function () { if (modalCtrl) modalCtrl.renderOpenRouterModal(); }
       })
       : null;
     sectionEl.append(head, plWrap, hintEl, liveEl, noticeEl, rowsEl);
@@ -158,13 +164,13 @@
     duckRow.append(duckCopy, duckInput, el("span", "vsec-sub", t("js.settings.unit.percent")));
     sectionEl.append(duckRow);
     duckInput.addEventListener("change", function () {
-      var prev = voiceCfg.pttDuckVolumePercent;
+      var prev = state.voiceCfg.pttDuckVolumePercent;
       var next = duckPercent(duckInput.value);
       duckInput.value = String(next);
       duckInput.disabled = true;
       setNotice("");
       saveGlobalConfig("dashboard.voice_ptt_duck_volume_percent", next).then(function () {
-        voiceCfg.pttDuckVolumePercent = next;
+        state.voiceCfg.pttDuckVolumePercent = next;
         onChange();
       }, function (err) {
         duckInput.value = String(prev);
@@ -172,27 +178,29 @@
       }).finally(function () { duckInput.disabled = false; });
     });
 
-    var voiceCfg = {
-      order: ["native"],
-      storedOrder: [],
-      legacyBackend: "",
-      sharedExplicit: false,
-      sharedEffective: false,
-      openrouterModel: "",
-      voiceModel: "",
-      pttDuckVolumePercent: 15,
-      language: "",
-      silenceChunking: true,
-      silenceThresholdMs: 500
+    var state = {
+      voiceCfg: {
+        order: ["native"],
+        storedOrder: [],
+        legacyBackend: "",
+        sharedExplicit: false,
+        sharedEffective: true,
+        openrouterModel: "",
+        voiceModel: "",
+        pttDuckVolumePercent: 15,
+        language: "",
+        silenceChunking: true,
+        silenceThresholdMs: 500
+      },
+      nativeStatus: readNativeStatus(),
+      modal: { open: false, shared: true, sharedTouched: false, key: "", saving: false, error: "", scrim: null, dlg: null }
     };
-    var nativeStatus = readNativeStatus();
     var nativeUnsub = null;
     var dragId = null;
     var dropIdx = -1;
     var pendingFocusId = null;
     var savingOrder = false;
     var keyState = Object.create(null); // id -> { busy, error, form }
-    var modal = { open: false, shared: false, key: "", saving: false, error: "", scrim: null, dlg: null };
 
     function readNativeStatus() {
       var n = win.WsVoiceNative;
@@ -235,7 +243,7 @@
     }
 
     function nativeReasonCopy(reason) {
-      if (!nativeStatus.desktop || reason === "desktop_only") {
+      if (!state.nativeStatus.desktop || reason === "desktop_only") {
         return {
           seg: t("js.settings.voice.desktop_only"),
           pill: t("js.settings.voice.desktop_only"),
@@ -277,26 +285,26 @@
 
     function evalProvider(id) {
       if (id === "native") {
-        var avail = !!(nativeStatus.desktop && nativeStatus.available);
+        var avail = !!(state.nativeStatus.desktop && state.nativeStatus.available);
         return {
           configured: true,
           available: avail,
-          desktop: !!nativeStatus.desktop,
-          reason: nativeStatus.reason || (nativeStatus.desktop ? "" : "desktop_only")
+          desktop: !!state.nativeStatus.desktop,
+          reason: state.nativeStatus.reason || (state.nativeStatus.desktop ? "" : "desktop_only")
         };
       }
       if (id === "openrouter") {
         var top = topOpenRouterInfo();
         var topConfigured = !!(top && top.configured);
-        var shared = !!(voiceCfg.sharedEffective && topConfigured);
+        var shared = !!(state.voiceCfg.sharedEffective && topConfigured);
         var ded = voiceKeyInfo("openrouter_voice");
         var dedConfigured = !!(ded && ded.configured);
-        var mode = shared ? "shared" : (dedConfigured ? "dedicated" : "none");
+        var mode = dedConfigured ? "dedicated" : (shared ? "shared" : "none");
         return {
           configured: mode !== "none",
           available: mode !== "none",
           mode: mode,
-          sharedFlag: !!voiceCfg.sharedEffective,
+          sharedFlag: !!state.voiceCfg.sharedEffective,
           topConfigured: topConfigured,
           topMasked: (top && top.masked) || "",
           masked: (ded && ded.masked) || ""
@@ -315,7 +323,7 @@
     function buildChain() {
       var list = [];
       var activeId = null;
-      var order = voiceCfg.order.length ? voiceCfg.order : ["native"];
+      var order = state.voiceCfg.order.length ? state.voiceCfg.order : ["native"];
       for (var i = 0; i < order.length; i++) {
         var id = order[i];
         var ev = evalProvider(id);
@@ -355,15 +363,15 @@
         }
       }
       if (!clean.length) clean = ["native"];
-      var prevOrder = voiceCfg.order.slice();
-      voiceCfg.order = clean;
-      voiceCfg.storedOrder = clean.slice();
+      var prevOrder = state.voiceCfg.order.slice();
+      state.voiceCfg.order = clean;
+      state.voiceCfg.storedOrder = clean.slice();
       render();
       return saveGlobalConfig("dashboard.voice_backend_order", clean.join(" ")).then(function () {
         if (announceText) liveEl.textContent = announceText;
         onChange();
       }, function (err) {
-        voiceCfg.order = prevOrder;
+        state.voiceCfg.order = prevOrder;
         setNotice(errorText(err && err.code));
         render();
       }).finally(function () {
@@ -373,8 +381,8 @@
 
     function ensureInOrder(id) {
       if (!id) return Promise.resolve();
-      if (voiceCfg.order.indexOf(id) >= 0 && voiceCfg.storedOrder.length > 0) return Promise.resolve();
-      var next = voiceCfg.order.slice();
+      if (state.voiceCfg.order.indexOf(id) >= 0 && state.voiceCfg.storedOrder.length > 0) return Promise.resolve();
+      var next = state.voiceCfg.order.slice();
       if (next.indexOf(id) < 0) next.push(id);
       return persistOrder(next);
     }
@@ -389,7 +397,7 @@
       shown.splice(from, 1);
       shown.splice(to, 0, id);
       var k = 0;
-      var next = voiceCfg.order.map(function (oid) {
+      var next = state.voiceCfg.order.map(function (oid) {
         return shown.indexOf(oid) >= 0 ? shown[k++] : oid;
       });
       for (var j = k; j < shown.length; j++) {
@@ -557,7 +565,7 @@
       save.type = "submit";
       var cancel = btn(t("js.settings.account.cancel"), function () {
         closeKeyForm(spec.id);
-        renderRows();
+        modalCtrl.renderRows();
       });
       var error = message("", "fail");
       error.hidden = true;
@@ -605,7 +613,7 @@
         editor.save.textContent = t("js.settings.saving");
         editor.error.hidden = true;
       }
-      renderRows();
+      modalCtrl.renderRows();
       var body = { op: op, provider: spec.id };
       if (editor) body.key = editor.input.value;
       var req = accountRequest("key", body);
@@ -634,297 +642,47 @@
         render();
       });
     }
-    // --- OpenRouter (Voice) modal ---
-    function closeOpenRouterModal() {
-      if (!modal.open) return;
-      modal.open = false;
-      modal.key = "";
-      if (modal.scrim) {
-        modal.scrim.remove();
-        modal.scrim = null;
-        modal.dlg = null;
-      }
-      var trigger = rowsEl.querySelector('[data-voice-provider="openrouter"] button');
-      if (trigger && typeof trigger.focus === "function") trigger.focus();
-    }
-    function openOpenRouterModal() {
-      var ev = evalProvider("openrouter");
-      modal.open = true;
-      modal.shared = !!(ev.topConfigured && voiceCfg.sharedEffective);
-      modal.key = "";
-      modal.saving = false;
-      modal.error = "";
-      if (vmod) vmod.beginModal();
-      if (!modal.scrim) {
-        var scrim = el("div", "vmodal-scrim");
-        scrim.dataset.voiceOrModal = "1";
-        var dlg = el("div", "vmodal-dlg");
-        dlg.setAttribute("role", "dialog");
-        dlg.setAttribute("aria-modal", "true");
-        dlg.setAttribute("aria-labelledby", "voice-or-modal-title");
-        scrim.append(dlg);
-        scrim.addEventListener("mousedown", function (e) {
-          if (e.target === scrim && !modal.saving) closeOpenRouterModal();
-        });
-        doc.body.append(scrim);
-        modal.scrim = scrim;
-        modal.dlg = dlg;
-      }
-      renderOpenRouterModal();
-    }
-    function saveOpenRouterModal(removeDedicated) {
-      if (modal.saving) return;
-      var ev = evalProvider("openrouter");
-      var useShared = !!(ev.topConfigured && modal.shared);
-      var rawKey = removeDedicated ? "" : String(modal.key || "").trim();
-      if (!useShared && rawKey && rawKey.indexOf("sk-or-") !== 0) {
-        modal.error = t("js.settings.voice.or_key_prefix_error");
-        renderOpenRouterModal();
-        return;
-      }
-      var modelError = vmod ? vmod.validate() : "";
-      if (modelError) {
-        modal.error = modelError;
-        renderOpenRouterModal();
-        return;
-      }
-      modal.saving = true;
-      modal.error = "";
-      renderOpenRouterModal();
-      // Always materialize dashboard.voice_openrouter_shared_key on save (T0 migration).
-      saveGlobalConfig("dashboard.voice_openrouter_shared_key", useShared).then(function () {
-        voiceCfg.sharedExplicit = true;
-        voiceCfg.sharedEffective = useShared;
-        if (!useShared && rawKey) {
-          var body = { op: "set", provider: "openrouter_voice", key: rawKey };
-          var req = accountRequest("key", body);
-          delete body.key;
-          return req.then(function (res) {
-            if (res && res.status) updateStatusVoiceKey("openrouter_voice", res.status);
-          });
-        }
-        if (!useShared && removeDedicated) {
-          return accountRequest("key", { op: "remove", provider: "openrouter_voice" }).then(function (res) {
-            if (res && res.status) updateStatusVoiceKey("openrouter_voice", res.status);
-          });
-        }
-      }).then(function () {
-        return vmod ? vmod.commit() : null;
-      }).then(function () {
-        var after = evalProvider("openrouter");
-        if (after.configured) return ensureInOrder("openrouter");
-      }).then(function () {
-        modal.saving = false;
-        closeOpenRouterModal();
-        render();
-        onChange();
-      }, function (err) {
-        modal.saving = false;
-        modal.error = errorText(err && err.code);
-        renderOpenRouterModal();
-      });
-    }
-    function renderOpenRouterModal() {
-      if (!modal.open || !modal.dlg) return;
-      var dlg = modal.dlg;
-      dlg.replaceChildren();
-      var ev = evalProvider("openrouter");
-      var topConfigured = ev.topConfigured;
-      var shared = !!(topConfigured && modal.shared);
-
-      var title = el("h4", "", t("js.settings.voice.or_modal_title"));
-      title.id = "voice-or-modal-title";
-      dlg.append(title, el("p", "vmodal-sub", t("js.settings.voice.or_modal_sub")));
-
-      // Show "Reuse Werk OpenRouter key" toggle ONLY when the Werk OpenRouter key is configured.
-      if (topConfigured) {
-        var swRow = el("div", "vsw-row" + (shared ? " on" : ""));
-        var swLabel = el("div", "vsw-label");
-        swLabel.append(
-          el("b", "", t("js.settings.voice.or_use_top_label")),
-          el("span", "", t("js.settings.voice.or_use_top_desc", ev.topMasked || "sk-or-…"))
-        );
-        var sw = button("vsw", "", function () {
-          if (modal.saving) return;
-          modal.shared = !modal.shared;
-          modal.error = "";
-          renderOpenRouterModal();
-        });
-        sw.dataset.voiceOrShared = "1";
-        sw.setAttribute("role", "switch");
-        sw.setAttribute("aria-checked", String(shared));
-        sw.setAttribute("aria-label", t("js.settings.voice.or_use_top_label"));
-        swRow.append(swLabel, sw);
-        dlg.append(swRow, el("p", "vmodal-note", t(shared ? "js.settings.voice.or_shared_on_note" : "js.settings.voice.or_shared_off_note")));
-      } else {
-        dlg.append(el("p", "vmodal-note warn", t("js.settings.voice.or_no_top_key_note")));
-      }
-
-      var flbl = el("label", "vmodal-flbl", t("js.settings.voice.or_dedicated_label"));
-      flbl.htmlFor = "voice-or-dedicated-key";
-      var inp = el("input", "vmodal-fin");
-      inp.id = "voice-or-dedicated-key";
-      inp.dataset.voiceOrKeyInput = "1";
-      inp.type = "password";
-      inp.autocomplete = "off";
-      inp.spellcheck = false;
-      inp.disabled = shared || modal.saving;
-      inp.placeholder = shared
-        ? t("js.settings.voice.or_reusing_placeholder", ev.topMasked || "sk-or-…")
-        : "sk-or-v1-…";
-      inp.value = shared ? "" : modal.key;
-      inp.addEventListener("input", function () {
-        modal.key = inp.value;
-        modal.error = "";
-      });
-      dlg.append(flbl, inp);
-
-      if (ev.masked && !shared) {
-        dlg.append(el("p", "vmodal-note", t("js.settings.voice.or_current_dedicated", ev.masked)));
-      }
-      if (modal.error) {
-        var errEl = el("p", "vmodal-err", modal.error);
-        errEl.setAttribute("role", "alert");
-        dlg.append(errEl);
-      }
-
-      if (vmod) vmod.renderModal(dlg, modal.saving);
-      var foot = el("div", "vmodal-foot");
-      if (ev.masked && !shared) {
-        var removeBtn = btn(t("js.settings.voice.or_remove_dedicated"), function () {
-          saveOpenRouterModal(true);
-        });
-        removeBtn.disabled = modal.saving;
-        foot.append(removeBtn);
-      }
-      var cancelBtn = btn(t("js.settings.account.cancel"), closeOpenRouterModal);
-      cancelBtn.disabled = modal.saving;
-      var saveBtn = btn(modal.saving ? t("js.settings.saving") : t("js.settings.save"), function () {
-        saveOpenRouterModal(false);
-      }, true);
-      saveBtn.dataset.voiceOrSave = "1";
-      saveBtn.disabled = modal.saving;
-      foot.append(cancelBtn, saveBtn);
-      dlg.append(foot);
-    }
-
-    function renderRows() {
-      rowsEl.replaceChildren();
-      DEFAULT_PROVIDER_ROWS.forEach(function (spec) {
-        var id = spec.id;
-        var ev = evalProvider(id);
-        var row = el("div", "vprow");
-        row.dataset.voiceProvider = id;
-        row.tabIndex = -1;
-
-        var av = el("span", "vprow-av", spec.av);
-        var main = el("div", "vprow-main");
-        var nameLine = el("div", "vprow-name", t(spec.rowKey));
-        var hint = el("div", "vprow-hint");
-        var acts = el("div", "vprow-acts");
-
-        if (id === "native") {
-          if (ev.available) {
-            nameLine.append(makePill(t("js.settings.voice.native_available"), "ok"));
-            hint.textContent = t(nativeStatus.on_device ? "js.settings.voice.native_on_device_hint" : "js.settings.voice.native_available_hint");
-          } else {
-            var nc = nativeReasonCopy(ev.reason);
-            if (!ev.desktop) row.classList.add("is-dimmed");
-            nameLine.append(makePill(nc.pill, nc.tone));
-            hint.textContent = nc.hint;
-          }
-        } else if (id === "openrouter") {
-          if (ev.mode === "shared") {
-            nameLine.append(makePill(t("js.settings.voice.or_status_shared"), "pri"));
-            hint.textContent = t("js.settings.voice.or_hint_shared", ev.topMasked || "sk-or-…");
-          } else if (ev.mode === "dedicated") {
-            nameLine.append(makePill(t("js.settings.voice.or_status_dedicated"), "ok"));
-            hint.textContent = t("js.settings.voice.or_hint_dedicated", ev.masked || "");
-          } else {
-            nameLine.append(makePill(t("js.settings.account.unset"), "off"));
-            hint.textContent = t(ev.sharedFlag && !ev.topConfigured
-              ? "js.settings.voice.or_hint_shared_missing_top"
-              : "js.settings.voice.or_hint_unset");
-          }
-          if (vmod) {
-            var modelPill = makePill(vmod.effectiveModel(), "model");
-            modelPill.title = t("js.settings.voice.or_model_pill_tip", vmod.effectiveModel());
-            nameLine.append(modelPill);
-          }
-          acts.append(btn(t("js.settings.voice.configure"), openOpenRouterModal));
-          if (onOpenAccount) {
-            var accountBtn = button("vprow-chip-link", t("js.settings.voice.manage_shared_key"), function () {
-              onOpenAccount();
-            });
-            accountBtn.dataset.voiceOpenAccount = "1";
-            acts.append(accountBtn);
-          }
-        } else {
-          var st = keyState[id] || { busy: false, error: "", form: null };
-          if (ev.configured) {
-            nameLine.append(makePill(t("js.settings.account.key_set") + (ev.masked ? " · " + ev.masked : ""), "ok"));
-            hint.textContent = t(spec.descKey);
-            if (!st.form) {
-              acts.append(
-                btn(t("js.settings.account.replace_key"), function () { showKeyForm(spec, row); }),
-                hold("i-trash", t("js.settings.account.remove_voice_key", t(spec.rowKey)), function () { changeVoiceKey(spec, "remove"); })
-              );
-            }
-          } else {
-            nameLine.append(makePill(t("js.settings.account.unset"), "off"));
-            hint.textContent = t(spec.descKey);
-            if (!st.form) {
-              acts.append(btn(t("js.settings.account.add_key"), function () { showKeyForm(spec, row); }));
-            }
-          }
-          if (st.busy) acts.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
-          if (st.error && !st.form) main.append(message(st.error, "fail"));
-        }
-
-        main.prepend(nameLine, hint);
-        row.append(av, main, acts);
-        if (keyState[id] && keyState[id].form) row.append(keyState[id].form.form);
-        rowsEl.append(row);
-      });
-
-      // Local STT endpoints summary row.
-      var locals = localEndpointNames();
-      var localRow = el("div", "vprow");
-      localRow.dataset.voiceProvider = "local";
-      localRow.tabIndex = -1;
-      var lAv = el("span", "vprow-av", "LO");
-      var lMain = el("div", "vprow-main");
-      var lName = el("div", "vprow-name", t("js.settings.voice.local_row"));
-      var lHint = el("div", "vprow-hint");
-      var lActs = el("div", "vprow-acts");
-      if (locals.length) {
-        lName.append(makePill(t("js.settings.account.endpoint_count", locals.length), "ok"));
-        lHint.textContent = t("js.settings.voice.local_configured_hint", locals.map(function (n) { return "local/" + n; }).join(", "));
-        var firstLocalId = "local/" + locals[0];
-        if (voiceCfg.order.indexOf(firstLocalId) < 0) {
-          lActs.append(btn(t("js.settings.voice.add_to_order"), function () { ensureInOrder(firstLocalId); }));
-        }
-      } else {
-        lName.append(makePill(t("js.settings.account.unset"), "off"));
-        lHint.textContent = t("js.settings.voice.local_empty_hint");
-      }
-      lActs.append(btn(t("js.settings.voice.manage_local"), onOpenLocal));
-      lMain.append(lName, lHint);
-      localRow.append(lAv, lMain, lActs);
-      rowsEl.append(localRow);
-    }
+    modalCtrl = win.WsSettingsVoiceModal.create({
+      DEFAULT_PROVIDER_ROWS: DEFAULT_PROVIDER_ROWS,
+      el: el,
+      button: button,
+      btn: btn,
+      hold: hold,
+      message: message,
+      t: t,
+      doc: doc,
+      errorText: errorText,
+      accountRequest: accountRequest,
+      onChange: onChange,
+      onOpenLocal: onOpenLocal,
+      onOpenAccount: onOpenAccount,
+      rowsEl: rowsEl,
+      vmod: vmod,
+      keyState: keyState,
+      state: state,
+      evalProvider: evalProvider,
+      nativeReasonCopy: nativeReasonCopy,
+      localEndpointNames: localEndpointNames,
+      makePill: makePill,
+      showKeyForm: showKeyForm,
+      changeVoiceKey: changeVoiceKey,
+      saveGlobalConfig: saveGlobalConfig,
+      updateStatusVoiceKey: updateStatusVoiceKey,
+      ensureInOrder: ensureInOrder,
+      render: render
+    });
 
     function render() {
-      if (!duckInput.disabled) duckInput.value = String(voiceCfg.pttDuckVolumePercent);
+      if (!duckInput.disabled) duckInput.value = String(state.voiceCfg.pttDuckVolumePercent);
       renderPowerline();
-      renderRows();
-      if (modal.open) renderOpenRouterModal();
+      modalCtrl.renderRows();
+      if (state.modal.open) modalCtrl.renderOpenRouterModal();
     }
 
     function applyConfigSnapshot(config) {
       if (!config || !Array.isArray(config.entries)) return;
-      voiceCfg = computeEffectiveVoiceConfig(config.entries);
-      if (vmod) vmod.setConfig(voiceCfg);
+      state.voiceCfg = computeEffectiveVoiceConfig(config.entries);
+      if (vmod) vmod.setConfig(state.voiceCfg);
       render();
     }
 
@@ -935,13 +693,13 @@
     }
 
     function onDocKeyDown(e) {
-      if (e && e.key === "Escape" && modal.open && !modal.saving) {
-        closeOpenRouterModal();
+      if (e && e.key === "Escape" && state.modal.open && !state.modal.saving) {
+        modalCtrl.closeOpenRouterModal();
       }
     }
 
     function onNativeStatus(snap) {
-      nativeStatus = snap || readNativeStatus();
+      state.nativeStatus = snap || readNativeStatus();
       render();
     }
 
@@ -961,7 +719,7 @@
         return evalProvider("openrouter").mode === "shared";
       },
       closeEditors: function () {
-        closeOpenRouterModal();
+        modalCtrl.closeOpenRouterModal();
         Object.keys(keyState).forEach(closeKeyForm);
         render();
       },
@@ -983,7 +741,7 @@
         return false;
       },
       destroy: function () {
-        closeOpenRouterModal();
+        modalCtrl.closeOpenRouterModal();
         if (nativeUnsub) { nativeUnsub(); nativeUnsub = null; }
         if (doc && doc.removeEventListener) doc.removeEventListener("keydown", onDocKeyDown);
       }

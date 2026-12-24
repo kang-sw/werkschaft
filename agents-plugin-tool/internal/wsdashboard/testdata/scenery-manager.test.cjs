@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const {readAssetSource} = require('./asset-source.cjs');
 const {create} = require('../assets/dashboard-scenery-manager.js');
 
 class El {
@@ -123,7 +124,7 @@ async function shellFixture(t, render) {
     }
   };
   const mod = {exports:{}};
-  vm.runInNewContext(fs.readFileSync(require.resolve('../assets/dashboard-scenery-manager.js'),'utf8'),
+  vm.runInNewContext(readAssetSource('wsdashboard','dashboard-scenery-manager.js'),
     {module:mod, MutationObserver:win.MutationObserver});
   const dialog = body.appendChild(new El('dialog')), ent = {f:{rid:'r1'},loaded:true};
   doc.querySelectorAll = selector => selector.includes('dialog[open]') && dialog.open ? [dialog] : [];
@@ -278,6 +279,11 @@ test('shell contract validates scenery payloads and rejects malformed coordinate
   assert.ok(message({wsShell:'scenery-action',rid:'r1',slotId:'board-gallery',payload:{action:'form-input',form:'web',value:'https://example.com'}}));
   assert.equal(message({wsShell:'scenery-action',rid:'r1',slotId:'board-gallery',payload:{action:'eval'}}),null);
   assert.equal(message({wsShell:'layout',pincol:false,dim:0,toastOverlap:'true'}),null);
+  assert.ok(message({wsShell:'layout',pincol:false,dim:0,popover:true}));
+  assert.ok(message({wsShell:'layout',pincol:false,dim:0,popover:true,popoverOverlap:false}));
+  assert.ok(message({wsShell:'layout',pincol:false,dim:0,popover:true,popoverOverlap:true}));
+  assert.equal(message({wsShell:'layout',pincol:false,dim:0,popover:true,popoverOverlap:'true'}),null);
+  assert.equal(message({wsShell:'layout',pincol:false,dim:0,popover:true,popoverOverlap:1}),null);
 });
 
 test('shell presentation clips frame coordinates and ignores inactive, stale and swapping frames',()=>{
@@ -428,7 +434,7 @@ test('a framed launcher detects shell support before the parent bundle initializ
   f.doc.documentElement.setAttribute('data-frame','1');
   f.win.parent={document:{documentElement:parentRoot}};
   f.win.location={origin:'http://fixture'};
-  vm.runInNewContext(fs.readFileSync(require.resolve('../assets/dashboard-scenery-manager.js'),'utf8'),{window:f.win,document:f.doc});
+  vm.runInNewContext(readAssetSource('wsdashboard','dashboard-scenery-manager.js'),{window:f.win,document:f.doc});
   assert.equal(typeof f.win.WsShellBridgeScenery.attach,'function','static support creates the bridge without a parent manager');
   assert.equal(f.win.parent.WsSceneryManager,undefined);
 });
@@ -536,12 +542,26 @@ test('shared overlay signal seeds once per document and honors root overview, hi
   assert.equal(signal.current(),true,'one remaining overlay keeps yield active');
   nodes=[]; observers[0].emit();
   assert.equal(signal.current(),false,'final overlay release clears yield');
-  // Shell dim/popover/toast share the same signal and combine with DOM overlays.
+  // Shell dim/popoverOverlap/toast share the same signal and combine with DOM overlays.
   win.WsSceneryManager=manager;
   const ent={f:{rid:'r1'}};
   const bridge=mod.bindShell({window:win,document:doc,current:()=>ent,t:k=>k,send(){}});
   assert.equal(win.wsOverlayYield,signal); assert.equal(observers.length,1);
-  for (const key of ['dim','popover','toastOverlap']) {
+  // Non-overlapping iframe popover keeps wsOverlayYield false (no companion stage pause).
+  ent.popover=true; ent.popoverOverlap=false; bridge.yieldOverlay(ent);
+  assert.equal(signal.current(),false,'non-overlapping popover does not assert wsOverlayYield');
+  assert.equal(events.at(-1),false,'companion stage subscriber stays unpaused on non-overlapping popover');
+  ent.popoverOverlap=true; bridge.yieldOverlay(ent);
+  assert.equal(signal.current(),true,'overlapping popover asserts wsOverlayYield');
+  assert.equal(events.at(-1),true);
+  ent.popoverOverlap=false; bridge.yieldOverlay(ent);
+  assert.equal(signal.current(),false,'releasing overlap clears wsOverlayYield even while non-overlapping popover stays open');
+  // Legacy omitted popoverOverlap with popover:true fails safe to yielding.
+  delete ent.popoverOverlap; ent.popover=true; bridge.yieldOverlay(ent);
+  assert.equal(signal.current(),true,'omitted popoverOverlap with popover:true fails safe');
+  ent.popover=false; bridge.yieldOverlay(ent);
+  assert.equal(signal.current(),false,'clearing legacy popover releases yield');
+  for (const key of ['dim','toastOverlap']) {
     ent[key]=key==='dim' ? 0.5 : true; bridge.yieldOverlay(ent);
     assert.equal(signal.current(),true,key);
     ent[key]=key==='dim' ? 0 : false; bridge.yieldOverlay(ent);
@@ -556,4 +576,70 @@ test('shared overlay signal seeds once per document and honors root overview, hi
   unsubscribe(); bridge.dispose(); manager.dispose();
   assert.equal(observers[0].targets.length,0,'disposing last consumer detaches the observer');
   signal.subscribe(()=>{}); assert.equal(observers.length,2,'later subscribe creates a fresh observer after disposal');
+});
+
+test('non-overlapping popover keeps portal live and companion unpaused while preserving data-fpopover and CSS stacking parity',async()=>{
+  const f=fixture(); f.publish(); await f.manager.ensureMounted(); f.resolveReady();
+  f.win.WsSceneryManager=f.manager;
+  const companionYields=[];
+  const unsub=f.win.wsOverlayYield.subscribe(v=>companionYields.push(v));
+  const root=f.doc.documentElement;
+  root.style.setProperty=(k,v)=>{root.style[k]=v;};
+  const ent={f:{rid:'r1'},loaded:true};
+  const bridge=require('../assets/dashboard-scenery-manager.js').bindShell({
+    window:f.win, document:f.doc, current:()=>ent, t:k=>k, send:()=>{}
+  });
+  // Run the real shLayout function from dashboard-shell-host.js to confirm
+  // data-fpopover stays active for .ws-companion / WebContentsView protection
+  // while #ws-scenery-portal and wsOverlayYield stay unyielded.
+  const hostSrc=fs.readFileSync(require.resolve('../assets/dashboard-shell-host.js'),'utf8').replace(/\r\n/g,'\n');
+  const shLayoutMatch=hostSrc.match(/\n  function shLayout\(ent\) \{[\s\S]*?\n  \}/);
+  assert.ok(shLayoutMatch,'shLayout present in dashboard-shell-host.js');
+  const shLayout=vm.runInNewContext(`(function(){${shLayoutMatch[0]}; return shLayout;})()`,{
+    root, shScenery:bridge, railOpen:()=>{}
+  });
+  // (a) Non-overlapping popover: data-fpopover active, portal visible/live, companion unpaused.
+  Object.assign(ent,{pincol:false,dim:0,popover:true,popoverOverlap:false,toastOverlap:false});
+  shLayout(ent);
+  assert.equal(root.hasAttribute('data-fpopover'),true,'data-fpopover remains active for companion/WebContentsView protection');
+  assert.equal(f.portal().hidden,false,'portal stays visible for non-overlapping popover');
+  assert.equal(f.manager.diagnostics().portalYielded,false);
+  assert.equal(f.manager.diagnostics().active,true);
+  assert.equal(companionYields.at(-1),false,'companion stage window stays unpaused');
+  // (b) Overlapping popover: portal hides and companion yields.
+  ent.popoverOverlap=true;
+  shLayout(ent);
+  assert.equal(root.hasAttribute('data-fpopover'),true);
+  assert.equal(f.portal().hidden,true,'portal hides on overlapping popover');
+  assert.equal(f.manager.diagnostics().portalYielded,true);
+  assert.equal(companionYields.at(-1),true);
+  // (c) Return to non-overlapping popover: portal resumes immediately, data-fpopover stays active.
+  ent.popoverOverlap=false;
+  shLayout(ent);
+  assert.equal(root.hasAttribute('data-fpopover'),true);
+  assert.equal(f.portal().hidden,false,'portal resumes when overlapping popover closes');
+  assert.equal(companionYields.at(-1),false);
+  // (d) Dim modal alongside non-overlapping popover still hides portal and sets data-fdim.
+  ent.dim=0.5;
+  shLayout(ent);
+  assert.equal(root.hasAttribute('data-fdim'),true);
+  assert.equal(f.portal().hidden,true,'modal dim always yields portal');
+  assert.equal(companionYields.at(-1),true);
+  ent.dim=0; ent.popover=false; ent.popoverOverlap=false;
+  shLayout(ent);
+  assert.equal(root.hasAttribute('data-fpopover'),false);
+  assert.equal(root.hasAttribute('data-fdim'),false);
+  assert.equal(f.portal().hidden,false);
+  assert.equal(companionYields.at(-1),false);
+  // (g) CSS stacking contract: portal follows #frames and lifts to exact var(--z-popovers)
+  // under :root[data-shell][data-fpopover], staying above lifted .frames when unyielded and
+  // display:none when hidden/yielded.
+  assert.equal(f.body.children[0],f.frames);
+  assert.equal(f.body.children[1],f.portal(),'#ws-scenery-portal is immediately after #frames in DOM order');
+  const galCss=fs.readFileSync(require.resolve('../assets/dashboard-gallery-launch.css'),'utf8');
+  const shellCss=fs.readFileSync(require.resolve('../assets/dashboard-shell.css'),'utf8');
+  assert.match(shellCss,/:root\[data-shell\]\[data-fpopover\] \.frames \{ z-index: var\(--z-popovers\); \}/);
+  assert.match(galCss,/:root\[data-shell\]\[data-fpopover\] #ws-scenery-portal \{ z-index: var\(--z-popovers\); \}/);
+  assert.match(galCss,/#ws-scenery-portal\[hidden\] \{ display: none; \}/);
+  unsub(); bridge.dispose(); f.manager.dispose();
 });

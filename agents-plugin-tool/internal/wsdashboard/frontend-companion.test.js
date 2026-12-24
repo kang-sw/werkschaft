@@ -3,11 +3,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 function companion(globals = {}) {
   const context = vm.createContext({ window: {}, URLSearchParams, AbortController, ...globals });
   for (const name of ["builtins", "scenes", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage-bay", "stage"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
+    vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-${name}.js`), context);
   }
   return context.window.WsCompanion;
 }
@@ -324,7 +325,7 @@ function relayFixture() {
   context.window.performance = context.performance;
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../wswhiteboard/assets/layout-phase.js"), "utf8") +
     fs.readFileSync(path.join(__dirname, "../wswhiteboard/assets/activity-lease.js"), "utf8"), context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-relay.js"), "utf8") + "\nthis.relay = startCompanionRelay();", context);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-relay.js") + "\nthis.relay = startCompanionRelay();", context);
   function flush() { const work = [...timers.values()]; timers.clear(); work.forEach(fn => fn()); }
   function update() { now += 300; listeners.change.forEach(fn => fn()); flush(); }
   function events() { return posts.splice(0).flatMap(p => p.events); }
@@ -522,7 +523,7 @@ test("companion resize persists completed pointer and keyboard actions, clamps a
   let raf;
   const context = vm.createContext({requestAnimationFrame: fn => { raf = fn; return 1; }, cancelAnimationFrame: () => { raf = null; }, window: {WsCompanion: C, localStorage: storage}});
   for (const name of ["stage-signals", "stage-geometry", "stage-layout", "stage"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, `assets/dashboard-companion-${name}.js`), "utf8"), context);
+    vm.runInContext(readAssetSource("wsdashboard", `dashboard-companion-${name}.js`), context);
   }
   const grip = {addEventListener: (name, fn) => { listeners[name] = fn; }, setAttribute: (name, value) => { attrs[name] = value; }, setPointerCapture: id => captures.push(id)};
   let size = 220, changes = 0;
@@ -1207,7 +1208,7 @@ test("quick menu preserves select focus across changes and rebuilds without stal
 });
 
 test("stage scene writes use the global config endpoint and reject HTTP failures", async () => {
-  const source = fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-stage.js"), "utf8");
+  const source = readAssetSource("wsdashboard", "dashboard-companion-stage.js");
   const method = source.match(/async setConfig\(key, value\) \{[\s\S]*?\n      \}/)[0];
   const calls = [];
   let ok = true;

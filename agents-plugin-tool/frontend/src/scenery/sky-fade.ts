@@ -1,5 +1,5 @@
 import {clamp} from './math-utils.ts';
-import {BURST_FADE, BURST_ORDER, MORPH_FADE, QUALITY, ROUND_ROBIN} from './sky-presets.ts';
+import {BURST_FADE, BURST_ORDER, MORPH_FADE, QUALITY, ROUND_ROBIN, TRANSITION_FADE} from './sky-presets.ts';
 import type {ResolvedSkyProfile} from './sky-profile.ts';
 import type {SkyParams, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
 
@@ -19,12 +19,16 @@ export function createSkyFrameClock() {
   return {frameDelta, get frameDt() { return frameDt; }};
 }
 
-export function stageLead(unit: SkyUnit, profile: ResolvedSkyProfile, mode: string, frameDt: number, burst: boolean): number {
-  const fade = burst ? BURST_FADE : MORPH_FADE[mode as keyof typeof MORPH_FADE];
+/** Cold refinement replaces a preview quickly; every later change crossfades slowly. */
+export const burstFadeSec = (refine: boolean) => refine ? BURST_FADE : TRANSITION_FADE;
+
+export function stageLead(unit: SkyUnit, profile: ResolvedSkyProfile, mode: string, frameDt: number, burst: boolean,
+  refine = false, bakeTiles = unit.totalTiles): number {
+  const fade = burst ? burstFadeSec(refine) : MORPH_FADE[mode as keyof typeof MORPH_FADE];
   const rate = profile.ambientTilesPerSec[mode === 'slow' ? 'slow' : 'normal'];
-  const bakeSec = burst ? Math.ceil(unit.totalTiles / profile.burstTiles) * frameDt
+  const bakeSec = burst ? Math.ceil(bakeTiles / profile.burstTiles) * frameDt
     : unit.totalTiles / rate;
-  const remainingFade = unit.fade < 1 ? (1 - unit.fade) * (burst ? Math.min(unit.fadeDur, BURST_FADE) : unit.fadeDur) : 0;
+  const remainingFade = unit.fade < 1 ? (1 - unit.fade) * unit.fadeDur : 0;
   return Math.max(bakeSec, remainingFade) + fade / 2;
 }
 
@@ -40,12 +44,14 @@ interface FadeContext extends SkyStageContext {
   /** Compact ambient motion multiplier from effective wind/phase evolution. */
   readonly ambientMotionScale?: number;
   differs(unit: SkyUnit, snap: SkySnapshot): boolean;
+  /** True when a bake for snap is no longer worth finishing (another scene was requested). */
+  supersedes?(snap: SkySnapshot): boolean;
   bakeStage(unit: SkyUnit, count: number): number;
 }
 
 export function createSkyFade(ctx: FadeContext) {
   let ambientDebt = 0, rr = 0, morphCycleCount = 0;
-  let reducedMotion = false, ambientPaused = false;
+  let reducedMotion = false, ambientPaused = false, sceneCount = 0;
   const morphOrder = () => ROUND_ROBIN.filter(i => i !== 2 && ctx.profile.enabledMask[i]);
   const modeFade = () => MORPH_FADE[ctx.params.morphTickMode as keyof typeof MORPH_FADE];
   // Full profile keeps its fixed cadence. Compact scales its ambient rate by
@@ -80,16 +86,21 @@ export function createSkyFade(ctx: FadeContext) {
     return {kind: 'run' as const, unit, cap, batch, debt, count, remaining};
   }
 
-  function startStage(unit: SkyUnit, burst: boolean, source: SkyStageContext = ctx) {
-    if (burst && unit.fade < 1) unit.fadeDur = Math.min(unit.fadeDur, BURST_FADE);
+  const superseded = (snap: SkySnapshot | null | undefined) => !!snap && !!ctx.supersedes?.(snap);
+
+  // S is never displayed, so restarting a stage cannot disturb the visible A/B pair.
+  function startStage(unit: SkyUnit, burst: boolean, source: SkyStageContext = ctx, bakeTiles?: number) {
     unit.pendingPromote = false;
     unit.pendingBurst = false;
+    unit.pendingRefine = false;
     unit.pendingSnap = null;
-    const lead = stageLead(unit, source.profile, source.params.morphTickMode, source.frameDt, burst);
+    // Only the first complete bake of the previewed scene may replace it quickly.
+    const refine = burst && unit.snap?.quality === 'preview' && !superseded(unit.snap);
+    const lead = stageLead(unit, source.profile, source.params.morphTickMode, source.frameDt, burst, refine, bakeTiles);
     const q = QUALITY[source.params.quality as keyof typeof QUALITY] || QUALITY.balanced;
     const snap = source.makeSnap(unit.index, source.params.quality, lead);
     unit.S.snapshot = snap;
-    unit.stage = {snap, q, done: 0, burst, lead};
+    unit.stage = {snap, q, done: 0, burst, refine, lead};
   }
 
   function promote(unit: SkyUnit, snap = reducedMotion) {
@@ -100,27 +111,54 @@ export function createSkyFade(ctx: FadeContext) {
     unit.fade = snap ? 1 : 0;
     unit.burstFade = !snap && unit.pendingBurst;
     unit.pendingBurst = false;
+    unit.pendingRefine = false;
     unit.pendingPromote = false;
     unit.pendingSnap = null;
   }
 
   function finishStage(unit: SkyUnit, dur: number) {
-    if (unit.stage!.burst && unit.fade < 1) unit.fadeDur = Math.min(unit.fadeDur, BURST_FADE);
     unit.pendingBurst = unit.stage!.burst;
+    unit.pendingRefine = unit.stage!.refine;
     unit.pendingSnap = unit.stage!.snap;
     unit.pendingFadeDur = dur;
     unit.pendingPromote = true;
     unit.stage = null;
-    if (unit.fade >= 1) promote(unit);
+    if (grouped(unit)) promoteGroup(reducedMotion);
+    else if (unit.fade >= 1) promote(unit);
+  }
+
+  // Layers of one requested change belong to the same scene. Hold finished
+  // units until every sibling is fully baked, then start one shared crossfade.
+  const grouped = (unit: SkyUnit) => unit.pendingPromote && unit.pendingBurst && !unit.pendingRefine;
+  function promoteGroup(snap: boolean) {
+    if (ctx.units.some(unit => unit && ((unit.stage?.burst && !unit.stage.refine) || (grouped(unit) && unit.fade < 1)))) return;
+    let promoted = false;
+    for (const unit of ctx.units) if (unit && grouped(unit)) { promote(unit, snap); promoted = true; }
+    if (promoted) sceneCount++;
   }
 
   function scheduleChanges() {
-    for (const unit of ctx.units) {
-      if (!unit) continue;
-      const ref = unit.stage?.snap ?? unit.pendingSnap ?? unit.snap;
-      if (!ref || !ctx.differs(unit, ref)) continue;
-      if (!unit.stage?.burst) startStage(unit, true);
-    }
+    const start = ctx.units.filter((unit): unit is SkyUnit => {
+      const ref = unit && (unit.stage?.snap ?? unit.pendingSnap ?? unit.snap);
+      if (!ref || !ctx.differs(unit, ref)) return false;
+      // Slow drift waits for the bake in flight; otherwise it would restart it forever.
+      return !(unit.stage?.burst || unit.pendingBurst) || superseded(ref);
+    });
+    if (!start.length) return;
+    const tiles = ctx.units.reduce((sum, unit) => sum + (!unit ? 0 : start.includes(unit) ? unit.totalTiles
+      : unit.stage?.burst ? unit.totalTiles - unit.stage.done : 0), 0);
+    for (const unit of start) startStage(unit, true, ctx, tiles);
+  }
+
+  /** Restart every unit at the current profile, e.g. after its targets were replaced. */
+  function rebakeAll() {
+    const tiles = ctx.units.reduce((sum, unit) => sum + (unit?.totalTiles ?? 0), 0);
+    for (const unit of ctx.units) if (unit) startStage(unit, true, ctx, tiles);
+  }
+
+  /** True until every requested change is completely baked and promoted. */
+  function isBaking() {
+    return hasChanges() || ctx.units.some(unit => !!unit && ((!!unit.stage?.burst && !unit.stage.refine) || grouped(unit)));
   }
 
   function hasChanges() {
@@ -147,7 +185,7 @@ export function createSkyFade(ctx: FadeContext) {
       bursting = true;
       if (budget <= 0) continue;
       budget -= ctx.bakeStage(unit, budget);
-      if (unit.stage!.done >= unit.totalTiles) finishStage(unit, BURST_FADE);
+      if (unit.stage!.done >= unit.totalTiles) finishStage(unit, burstFadeSec(unit.stage!.refine));
     }
     if (bursting) { ambientDebt = Math.min(ambientDebt, profile.burstTiles); return; }
     if (ambientPaused || ambientFrozen) { ambientDebt = 0; return; }
@@ -199,8 +237,9 @@ export function createSkyFade(ctx: FadeContext) {
       const snap = reducedMotion || (dt <= 0 && (unit.burstFade || unit.pendingBurst));
       if (unit.fade < 1) unit.fade = snap ? 1 : Math.min(1, unit.fade + dt / unit.fadeDur);
       if (unit.fade >= 1) unit.burstFade = false;
-      if (unit.fade >= 1 && unit.pendingPromote) promote(unit, snap);
+      if (unit.fade >= 1 && unit.pendingPromote && !grouped(unit)) promote(unit, snap);
     }
+    promoteGroup(reducedMotion || dt <= 0);
   }
 
   function setReducedMotion(enabled: boolean) {
@@ -209,9 +248,11 @@ export function createSkyFade(ctx: FadeContext) {
       for (const unit of ctx.units) {
         if (!unit) continue;
         unit.fade = 1;
-        if (unit.pendingPromote) promote(unit);
+        unit.burstFade = false;
+        if (unit.pendingPromote && !grouped(unit)) promote(unit);
         if (unit.stage && !unit.stage.burst) unit.stage = null;
       }
+      promoteGroup(true);
     }
   }
 
@@ -223,7 +264,10 @@ export function createSkyFade(ctx: FadeContext) {
   }
 
   return {startStage, scheduleChanges, runBakes, hasAmbientWork, hasBurstWork, setAmbientPaused,
-    updateFades, setReducedMotion, isTransitioning, reset,
+    updateFades, setReducedMotion, isTransitioning, isBaking, rebakeAll, reset,
+    get reducedMotion() { return reducedMotion; },
+    /** Completed scene changes; increments when a fully baked group starts its crossfade. */
+    get sceneCount() { return sceneCount; },
     get morphCycleCount() { return morphCycleCount; },
     get currentMorphUnit() { return morphOrder()[rr] ?? -1; }};
 }

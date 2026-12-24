@@ -44,6 +44,35 @@ func (a *AgentKeyStore) GetOverride(key, item string) (string, bool) {
 	return (sessionConfigAdapter{s: a.store}).GetOverride(key, item)
 }
 
+// SetOverride writes a session-scoped config override, satisfying
+// wsconfig.SessionWriter alongside wsconfig.SessionReader.
+func (a *AgentKeyStore) SetOverride(key, item, value string) error {
+	return (sessionConfigAdapter{s: a.store}).SetOverride(key, item, value)
+}
+
+// DeleteOverride removes a session-scoped config override, satisfying
+// wsconfig.SessionWriter alongside wsconfig.SessionReader.
+func (a *AgentKeyStore) DeleteOverride(key, item string) error {
+	return (sessionConfigAdapter{s: a.store}).DeleteOverride(key, item)
+}
+
+// DeleteLeadKey removes a freshly minted unused session key on CreateLead
+// rollback. Deleting an already-absent key is a safe no-op; keys with child
+// sessions are refused.
+func (a *AgentKeyStore) DeleteLeadKey(key string) error {
+	if a == nil || a.store == nil {
+		return errors.New("agent key store is nil")
+	}
+	if !sessionKeyFilenamePattern.MatchString(key) {
+		return fmt.Errorf("malformed session key")
+	}
+	d, err := a.store.dirs()
+	if err != nil {
+		return err
+	}
+	return a.store.deleteLeadKey(d, key)
+}
+
 // Mint creates a new agent key rooted at root.
 func (a *AgentKeyStore) Mint(root string) (string, error) {
 	return a.store.mint(root, roleDelegate, "")

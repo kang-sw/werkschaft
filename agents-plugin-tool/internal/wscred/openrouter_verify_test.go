@@ -157,6 +157,7 @@ func TestOpenRouterOldWriterPreservesMetadata(t *testing.T) {
 		raw, _ = json.Marshal(fields)
 		next := s.doc.clone()
 		next.providers[string(ProviderOpenRouter)] = raw
+		next.version = legacySchemaVersion // that writer's plaintext file
 		data, _ := next.encode()
 		if err := os.WriteFile(s.path, data, 0600); err != nil {
 			t.Fatal(err)
@@ -173,8 +174,7 @@ func TestOpenRouterOldWriterPreservesMetadata(t *testing.T) {
 		if _, err := reopened.Apply(Change{Op: OpSet, Provider: ProviderOpenRouter, APIKey: NewSecret("sk-or-fake-third")}); err != nil {
 			t.Fatal(err)
 		}
-		data, _ = os.ReadFile(s.path)
-		if !strings.Contains(string(data), "future_field") {
+		if !strings.Contains(string(sealedPlaintext(t, s.path)), "future_field") {
 			t.Fatal("unknown field lost")
 		}
 	}
@@ -202,5 +202,118 @@ func TestOpenRouterLegacyStatusAndRejectedReplacement(t *testing.T) {
 	credential, err := openrouter(s)
 	if err != nil || credential.Secret.Reveal() != fixtureKey {
 		t.Fatal("rejected replacement lost current key")
+	}
+}
+
+func TestOpenRouterKeyGenerationOnlyOnKeyMaterialChange(t *testing.T) {
+	var nilStore *Store
+	if got := nilStore.OpenRouterKeyGeneration(); got != 0 {
+		t.Fatalf("nil store key gen = %d, want 0", got)
+	}
+	s := testStore(t)
+	if got := s.OpenRouterKeyGeneration(); got != 0 {
+		t.Fatalf("initial key gen = %d, want 0", got)
+	}
+
+	// Add via Apply -> increments.
+	setKey(t, s, fixtureKey)
+	if got := s.OpenRouterKeyGeneration(); got != 1 {
+		t.Fatalf("after initial set key gen = %d, want 1", got)
+	}
+
+	// Idempotent re-set of identical key -> unchanged.
+	res, err := s.Apply(Change{Op: OpSet, Provider: ProviderOpenRouter, APIKey: NewSecret(fixtureKey)})
+	if err != nil || res.Changed {
+		t.Fatalf("unchanged re-set = %+v %v", res, err)
+	}
+	if got := s.OpenRouterKeyGeneration(); got != 1 {
+		t.Fatalf("after unchanged re-set key gen = %d, want 1", got)
+	}
+
+	// Recheck returning verified then rejected -> openRouterGeneration moves, key gen stays constant.
+	prevMetaGen := s.openRouterGeneration
+	s.openRouterTransport = routerTransport(func(*http.Request) (*http.Response, error) { return routerResponse(t, 200), nil })
+	if _, err := s.RecheckOpenRouterKey(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if s.openRouterGeneration <= prevMetaGen {
+		t.Fatalf("expected openRouterGeneration to advance on recheck")
+	}
+	if got := s.OpenRouterKeyGeneration(); got != 1 {
+		t.Fatalf("after verified recheck key gen = %d, want 1", got)
+	}
+	s.openRouterTransport = routerTransport(func(*http.Request) (*http.Response, error) { return routerResponse(t, 403), nil })
+	if res, err := s.RecheckOpenRouterKey(context.Background()); err != nil || res.Status.Verification.State != "rejected" {
+		t.Fatalf("rejected recheck = %+v %v", res, err)
+	}
+	if got := s.OpenRouterKeyGeneration(); got != 1 {
+		t.Fatalf("after rejected recheck key gen = %d, want 1", got)
+	}
+
+	// VerifyOpenRouterKey with the SAME key -> unchanged.
+	s.openRouterTransport = routerTransport(func(*http.Request) (*http.Response, error) { return routerResponse(t, 200), nil })
+	if _, err := s.VerifyOpenRouterKey(context.Background(), NewSecret(fixtureKey)); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.OpenRouterKeyGeneration(); got != 1 {
+		t.Fatalf("after verify same key gen = %d, want 1", got)
+	}
+
+	// Non-OpenRouter provider mutations (including voice key) -> unchanged.
+	if _, err := s.Apply(Change{Op: OpSet, Provider: ProviderOpenRouterVoice, APIKey: NewSecret(fixtureKey2)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Apply(Change{Op: OpRemove, Provider: ProviderOpenRouterVoice}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.OpenRouterKeyGeneration(); got != 1 {
+		t.Fatalf("after voice key set/remove key gen = %d, want 1", got)
+	}
+
+	// Rejected replacement via VerifyOpenRouterKey -> unchanged.
+	s.openRouterTransport = routerTransport(func(*http.Request) (*http.Response, error) { return routerResponse(t, 401), nil })
+	if _, err := s.VerifyOpenRouterKey(context.Background(), NewSecret(fixtureKey2)); !errors.Is(err, ErrOpenRouterKeyRejected) {
+		t.Fatalf("rejected replacement err = %v", err)
+	}
+	if got := s.OpenRouterKeyGeneration(); got != 1 {
+		t.Fatalf("after rejected replacement key gen = %d, want 1", got)
+	}
+
+	// Update to different key via Apply -> increments.
+	setKey(t, s, fixtureKey2)
+	if got := s.OpenRouterKeyGeneration(); got != 2 {
+		t.Fatalf("after apply update key gen = %d, want 2", got)
+	}
+
+	// Update to different key via VerifyOpenRouterKey -> increments.
+	s.openRouterTransport = routerTransport(func(*http.Request) (*http.Response, error) { return routerResponse(t, 200), nil })
+	if _, err := s.VerifyOpenRouterKey(context.Background(), NewSecret(fixtureKey)); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.OpenRouterKeyGeneration(); got != 3 {
+		t.Fatalf("after verify update key gen = %d, want 3", got)
+	}
+
+	// Remove -> increments; second remove (absent) -> unchanged.
+	if res, err := s.Apply(Change{Op: OpRemove, Provider: ProviderOpenRouter}); err != nil || !res.Changed {
+		t.Fatalf("remove = %+v %v", res, err)
+	}
+	if got := s.OpenRouterKeyGeneration(); got != 4 {
+		t.Fatalf("after remove key gen = %d, want 4", got)
+	}
+	if res, err := s.Apply(Change{Op: OpRemove, Provider: ProviderOpenRouter}); err != nil || res.Changed {
+		t.Fatalf("second remove = %+v %v", res, err)
+	}
+	if got := s.OpenRouterKeyGeneration(); got != 4 {
+		t.Fatalf("after absent remove key gen = %d, want 4", got)
+	}
+
+	// Re-add via VerifyOpenRouterKey with temporary failure (unverified save) -> increments.
+	s.openRouterTransport = routerTransport(func(*http.Request) (*http.Response, error) { return routerResponse(t, 503), nil })
+	if _, err := s.VerifyOpenRouterKey(context.Background(), NewSecret(fixtureKey)); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.OpenRouterKeyGeneration(); got != 5 {
+		t.Fatalf("after verify re-add key gen = %d, want 5", got)
 	}
 }

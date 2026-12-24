@@ -117,12 +117,23 @@ async function openPanel(dom: any) {
   return pop;
 }
 
-function addGrid(dom: any, left: number) {
+function addGrid(dom: any, left: number, top = 0) {
   const grid = dom.document.createElement('main');
   grid.setAttribute('id', 'grid');
-  grid.setRect({ left, right: left + 400, top: 0, bottom: 800, width: 400, height: 800 });
+  grid.setRect({ left, right: left + 400, top, bottom: 800, width: 400, height: 800 - top });
   dom.body.appendChild(grid);
   return grid;
+}
+
+function addTopBar(dom: any, height: number, top = 0) {
+  const wrap = dom.document.createElement('div');
+  wrap.className = 'dwrap';
+  const bar = dom.document.createElement('div');
+  bar.className = 'top';
+  bar.setRect({ left: 0, right: dom.window.innerWidth, top, bottom: top + height, width: dom.window.innerWidth, height });
+  wrap.appendChild(bar);
+  dom.body.appendChild(wrap);
+  return bar;
 }
 
 // Rendered width is the CSS width capped by the inline maxWidth place() sets.
@@ -352,6 +363,71 @@ test('composer popover keeps the 8px gutter when no docked rail grid is present'
   control.destroy();
 });
 
+test('composer popover reserves top clearance for #grid, parent top chrome, and short viewports', async () => {
+  const env = setupLive({ id: 'live-place-top', agent: { whiteboard_only_rev: 1 } });
+  const { dom, hooks } = env;
+  dom.window.innerWidth = 390;
+  dom.window.innerHeight = 818;
+  const grid = addGrid(dom, 0, 48);
+  dom.trigger.setRect({ left: 260, right: 374, top: 770, bottom: 794, width: 114, height: 24 });
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+
+  const pop = await openPanel(dom);
+  dom.scheduler.flush();
+  // bottom = 818 - 770 + 8 = 56, stageTop = 48 -> calc(100dvh - 104px) keeps top >= 48.
+  assert.equal(pop.style.bottom, '56px');
+  assert.equal(pop.style.maxHeight, 'calc(100dvh - 104px)');
+
+  // Fractional #grid top rounds up so subpixels never overlap top chrome.
+  grid.setRect({ top: 48.25 });
+  dom.window.dispatchEvent(fixture.makeEvent('resize'));
+  dom.scheduler.flush();
+  assert.equal(pop.style.maxHeight, 'calc(100dvh - 105px)');
+
+  // Framed session: parent shell .dwrap > .top still reserves clearance even if #grid scrolls above it.
+  const parentDom = fixture.createDom({ id: 'parent-shell' });
+  addTopBar(parentDom, 36, 0);
+  const frameEl = parentDom.document.createElement('iframe');
+  frameEl.clientTop = 0;
+  frameEl.setRect({ left: 0, right: 390, top: 0, bottom: 818, width: 390, height: 818 });
+  dom.window.parent = parentDom.window;
+  dom.window.frameElement = frameEl;
+  grid.setRect({ top: 0 });
+  dom.window.dispatchEvent(fixture.makeEvent('resize'));
+  dom.scheduler.flush();
+  // parentTop = 36 - 0 + 8 = 44 -> bottom (56) + 44 = 100.
+  assert.equal(pop.style.bottom, '56px');
+  assert.equal(pop.style.maxHeight, 'calc(100dvh - 100px)');
+
+  // An iframe positioned below the parent top bar adds no phantom parent clearance.
+  frameEl.setRect({ left: 0, right: 390, top: 60, bottom: 460, width: 390, height: 400 });
+  dom.window.dispatchEvent(fixture.makeEvent('resize'));
+  dom.scheduler.flush();
+  assert.equal(pop.style.maxHeight, 'calc(100dvh - 64px)');
+
+  // Short viewport with a high trigger relaxes bottom to preserve 112px below stageTop.
+  frameEl.setRect({ left: 0, right: 390, top: 0, bottom: 200, width: 390, height: 200 });
+  grid.setRect({ top: 48 });
+  dom.window.innerHeight = 200;
+  dom.trigger.setRect({ left: 260, right: 374, top: 100, bottom: 124, width: 114, height: 24 });
+  dom.window.dispatchEvent(fixture.makeEvent('resize'));
+  dom.scheduler.flush();
+  // bottom = min(200 - (48 + 112), 200 - 100 + 8) = 40; maxHeight leaves 200 - 88 = 112px below y=48.
+  assert.equal(pop.style.bottom, '40px');
+  assert.equal(pop.style.maxHeight, 'calc(100dvh - 88px)');
+
+  // Extreme short viewport floors bottom at 8 while still honoring stageTop clearance.
+  dom.window.innerHeight = 140;
+  dom.trigger.setRect({ left: 260, right: 374, top: 90, bottom: 114, width: 114, height: 24 });
+  dom.window.dispatchEvent(fixture.makeEvent('resize'));
+  dom.scheduler.flush();
+  assert.equal(pop.style.bottom, '8px');
+  assert.equal(pop.style.maxHeight, 'calc(100dvh - 56px)');
+  control.destroy();
+});
+
 test('composer and rail share one owner; rail closes on pagehide/reset and destroy unsubscribes', async () => {
   const env = setupLive({ id: 'live-c', agent: { whiteboard_only_rev: 1 } });
   const { dom } = env;
@@ -486,6 +562,20 @@ test('panel discovery and settings write individual routes and update shared sta
   settingsPosts = postCalls(dom, '/agents/live-d/settings');
   assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { computer_use_access: true });
   assert.equal(rowIn(pop, 'computerUse').getAttribute('aria-checked'), 'true');
+
+  // Curl access writes through the generic settings route and toggles live without any restart band.
+  rowIn(pop, 'curlAccess').click();
+  await flush();
+  settingsPosts = postCalls(dom, '/agents/live-d/settings');
+  assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { curl_access: true });
+  assert.equal(rowIn(pop, 'curlAccess').getAttribute('aria-checked'), 'true');
+  assert.equal([...pop.querySelectorAll('.d-sc-badge')].some((badge: any) => badge.getAttribute('data-restart') === 'curlAccess'), false);
+  // Turning curl access off accepts an omitempty response (curl_access omitted -> false).
+  rowIn(pop, 'curlAccess').click();
+  await flush();
+  settingsPosts = postCalls(dom, '/agents/live-d/settings');
+  assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { curl_access: false });
+  assert.equal(rowIn(pop, 'curlAccess').getAttribute('aria-checked'), 'false');
 
   // Hiring GET/POST use /s/:id/hiring and the real hire model.
   assert.equal(rowIn(pop, 'hiring').disabled, false);
@@ -796,7 +886,7 @@ test('LAN can_control:false live owner and panel keep whiteboardOnly holds while
   const owner = ownerFor('live-lan');
   const board = rowIn(pop, 'whiteboardOnly');
   assert.equal(board.disabled, false, 'same-origin LAN whiteboardOnly stays editable');
-  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
+  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'curlAccess', 'hiring']) {
     assert.equal(rowIn(pop, keyName).disabled, true, keyName + ' stays privileged-busy');
   }
   const stop = pop.querySelector('[data-stop="dashboardControl"]');
@@ -807,6 +897,7 @@ test('LAN can_control:false live owner and panel keep whiteboardOnly holds while
   owner.change('convHistory', true, tr);
   owner.change('extChat', ['p1'], tr);
   owner.change('computerUse', true, tr);
+  owner.change('curlAccess', true, tr);
   owner.change('hiring', true, tr);
   owner.change('whiteboardSidecar', true, tr);
   owner.stop('dashboardControl', true, tr);
@@ -827,4 +918,50 @@ test('LAN can_control:false live owner and panel keep whiteboardOnly holds while
   assert.deepEqual(boardPosts[1].body, { whiteboard_only: false });
   assert.equal(control.on(), false);
   assert.equal(rowIn(pop, 'whiteboardOnly').getAttribute('aria-checked'), 'false');
+});
+
+test('curlAccess requires strict SupportHarness.curl_access === true across disconnected, stale, and missing support', async () => {
+  // Missing curl_access flag on older daemon support keeps curlAccess disabled even if agent state has curl_access: true.
+  const stale = setupLive({
+    id: 'live-curl-stale',
+    agent: { whiteboard_only_rev: 1, curl_access: true, process: true },
+    support: [{ harness: 'claude', lead: true, available: true, dashboard_control: true, computer_use_access: true, whiteboard_sidecar: true }],
+  });
+  const c1 = composer(stale.hooks as any, stale.dom.trigger as any, { on: false, rev: 1 });
+  c1.sync({ ...stale.dom.agent });
+  await flush();
+  const pop1 = await openPanel(stale.dom);
+  assert.equal(rowIn(pop1, 'curlAccess').getAttribute('aria-checked'), 'true');
+  assert.equal(rowIn(pop1, 'curlAccess').disabled, true, 'missing curl_access capability disables toggle');
+  assert.equal(rowIn(pop1, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  ownerFor('live-curl-stale').change('curlAccess', false, tr);
+  await flush();
+  assert.equal(postCalls(stale.dom, '/agents/live-curl-stale/settings').length, 0, 'unsupported change refuses write');
+  c1.destroy();
+
+  // Disconnect clears choices and immediately gates curlAccess until fresh support confirms curl_access === true.
+  const live = setupLive({
+    id: 'live-curl-disc',
+    agent: { whiteboard_only_rev: 1, process: true },
+  });
+  const c2 = composer(live.hooks as any, live.dom.trigger as any, { on: false, rev: 1 });
+  c2.sync({ ...live.dom.agent });
+  await flush();
+  const pop2 = await openPanel(live.dom);
+  assert.equal(rowIn(pop2, 'curlAccess').disabled, false, 'supported curl_access === true enables toggle');
+  c2.support(false);
+  await flush();
+  assert.equal(rowIn(pop2, 'curlAccess').disabled, true, 'disconnected support gates curlAccess');
+  ownerFor('live-curl-disc').change('curlAccess', true, tr);
+  await flush();
+  assert.equal(postCalls(live.dom, '/agents/live-curl-disc/settings').length, 0, 'disconnected support refuses write');
+  // Reconnect with explicit false still gates curlAccess.
+  live.dom.state.support = [{ harness: 'claude', lead: true, available: true, curl_access: false }];
+  c2.support(true);
+  await flush();
+  assert.equal(rowIn(pop2, 'curlAccess').disabled, true, 'explicit curl_access: false keeps toggle disabled');
+  ownerFor('live-curl-disc').change('curlAccess', true, tr);
+  await flush();
+  assert.equal(postCalls(live.dom, '/agents/live-curl-disc/settings').length, 0);
+  c2.destroy();
 });

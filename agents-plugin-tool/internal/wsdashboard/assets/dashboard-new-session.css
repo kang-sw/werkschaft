@@ -66,6 +66,25 @@
     "foot foot";
 }
 
+.rpop.ns-modal.ns-has-wm {
+  grid-template-areas:
+    "hd tier"
+    "cta cta"
+    "har har"
+    "mod eff"
+    "wm wm"
+    "foot foot";
+}
+.rpop.ns-modal.ns-has-wm:not(.ns-has-tiers) {
+  grid-template-areas:
+    "hd hd"
+    "cta cta"
+    "har har"
+    "mod eff"
+    "wm wm"
+    "foot foot";
+}
+
 /* close button */
 .rpop.ns-modal .ns-x {
   position: absolute;
@@ -511,6 +530,57 @@
   color: var(--wb-muted-fg);
 }
 
+/* optional per-session workflow row: mode selector and delegation switch */
+.rpop.ns-modal .ns-wf {
+  grid-area: wm;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 14px 22px;
+}
+.rpop.ns-modal .ns-wf[hidden] { display: none; }
+/* The selector never narrows below its labels' single-line width (capped at
+   the row): when a locale's labels need more room, delegation wraps below. */
+.rpop.ns-modal .ns-wm {
+  flex: 1 1 320px;
+  min-width: fit-content;
+  display: block;
+}
+.rpop.ns-modal .ns-wm[hidden] { display: none; }
+.rpop.ns-modal .ns-wm .ns-hs button {
+  flex: 1 1 auto;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  line-height: 1.25;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.rpop.ns-modal .ns-wm-hint {
+  margin: 7px 2px 0;
+  font-size: 11.5px;
+  color: var(--wb-muted-fg);
+}
+.rpop.ns-modal .ns-wm-hint[hidden] { display: none; }
+.rpop.ns-modal .ns-dg {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.rpop.ns-modal .ns-dg[hidden] { display: none; }
+.rpop.ns-modal .ns-dg-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+}
+.rpop.ns-modal .ns-dg-desc {
+  margin: 0;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--wb-muted-fg);
+}
+
 /* quiet recessed tonal footer band */
 .rpop.ns-modal .ns-foot {
   grid-area: foot;
@@ -786,6 +856,30 @@
       "eff"
       "foot";
   }
+  .rpop.ns-modal.ns-has-wm {
+    grid-template-areas:
+      "hd"
+      "tier"
+      "cta"
+      "har"
+      "mod"
+      "eff"
+      "wm"
+      "foot";
+  }
+  .rpop.ns-modal.ns-has-wm:not(.ns-has-tiers) {
+    grid-template-areas:
+      "hd"
+      "cta"
+      "har"
+      "mod"
+      "eff"
+      "wm"
+      "foot";
+  }
+  .rpop.ns-modal .ns-wm .ns-hs button[data-wm=""] { flex: 1 1 100%; }
+  .rpop.ns-modal .ns-wm .ns-hs button[data-wm="wsflow"],
+  .rpop.ns-modal .ns-wm .ns-hs button[data-wm="vanilla"] { flex: 1 1 40%; }
   .rpop.ns-modal .ns-hd { padding-right: 34px; }
   .rpop.ns-modal .ns-tier { margin-right: 0; }
   .rpop.ns-modal .ns-hs { flex-wrap: wrap; border-radius: 16px; }

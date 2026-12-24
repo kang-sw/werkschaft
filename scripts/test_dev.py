@@ -849,23 +849,46 @@ class DevLifecycleTest(unittest.TestCase):
 
     def test_start_timeout_budgets_cover_all_go_and_launcher_mirrors(self):
         import re
+
+        def seconds(pattern, source):
+            match = re.search(pattern, source)
+            self.assertIsNotNone(match, f"timeout operand not found: {pattern}")
+            return int(match.group(1))
+
         dashboard = dev.REPO / "agents-plugin-tool/internal/wsdashboard"
-        lock = int(re.search(r"SuccessorLockWait = (\d+) \* time.Second",
-                             (dashboard / "daemon.go").read_text(encoding="utf-8"))[1])
-        extra = int(re.search(r"DefaultStartWait = SuccessorLockWait \+ (\d+)\*time.Second",
-                              (dashboard / "ensure.go").read_text(encoding="utf-8"))[1])
+        ensure = (dashboard / "ensure.go").read_text(encoding="utf-8")
+        lock = seconds(r"SuccessorLockWait = (\d+) \* time\.Second",
+                       (dashboard / "daemon.go").read_text(encoding="utf-8"))
+        extra = seconds(r"DefaultStartWait = SuccessorLockWait \+ (\d+)\*time\.Second", ensure)
+        self.assertRegex(ensure, r"const CutoverPhaseWait = SuccessorLockWait\b")
         self.assertEqual(lock, 180)
+        cutover = lock
         start = lock + extra
         self.assertEqual(self.launcher.DAEMON_SUCCESSOR_LOCK_WAIT, lock)
+        self.assertEqual(self.launcher.DAEMON_CUTOVER_PHASE_WAIT, cutover)
         self.assertEqual(self.launcher.DAEMON_DEFAULT_START_WAIT, start)
-        go_budget = start + 2 * (lock + start)
-        self.assertEqual(go_budget, 945)
-        self.assertGreater(dev.MIN_DAEMON_START_TIMEOUT_SECONDS, go_budget)
-        self.assertGreater(dev.START_TIMEOUT_SECONDS, dev.MIN_DAEMON_START_TIMEOUT_SECONDS)
+        go_budget = start + 2 * (lock + cutover + start)
+        self.assertEqual(go_budget, 1305)
+        self.assertEqual(dev.MIN_DAEMON_START_TIMEOUT_SECONDS, go_budget + 15)
+        self.assertEqual(dev.START_TIMEOUT_SECONDS, go_budget + 30)
+
         desktop = (dev.REPO / "agents-plugin-tool/desktop/electron/daemon-launch.cjs").read_text(encoding="utf-8")
-        desktop_wait = int(re.search(r"'--start-wait', '(\d+)s'", desktop)[1])
-        desktop_timeout = int(re.search(r"STARTER_TIMEOUT_MS = (\d+) \* 1000", desktop)[1])
-        self.assertGreater(desktop_timeout, start + 2 * (lock + desktop_wait))
+        desktop_lock = seconds(r"const SUCCESSOR_LOCK_WAIT_MS = (\d+) \* 1000;", desktop)
+        desktop_cutover = seconds(r"const CUTOVER_PHASE_WAIT_MS = (\d+) \* 1000;", desktop)
+        desktop_wait = seconds(r"const START_WAIT_MS = (\d+) \* 1000;", desktop)
+        desktop_extra = seconds(r"const DEFAULT_START_WAIT_MS = SUCCESSOR_LOCK_WAIT_MS \+ (\d+) \* 1000;", desktop)
+        self.assertEqual(desktop_lock, lock)
+        self.assertEqual(desktop_cutover, cutover)
+        self.assertEqual(desktop_extra, extra)
+        self.assertEqual(desktop_wait, seconds(r"'--start-wait', '(\d+)s'", desktop))
+        self.assertEqual(desktop_wait, 90)
+        self.assertRegex(desktop, r"const GO_OBSERVER_BUDGET_MS = DEFAULT_START_WAIT_MS \+\s*"
+                                  r"2 \* \(SUCCESSOR_LOCK_WAIT_MS \+ CUTOVER_PHASE_WAIT_MS \+ START_WAIT_MS\);")
+        grace = seconds(r"const STARTER_TIMEOUT_MS = GO_OBSERVER_BUDGET_MS \+ (\d+) \* 1000;", desktop)
+        self.assertEqual(grace, 5)
+        desktop_budget = desktop_lock + desktop_extra + 2 * (desktop_lock + desktop_cutover + desktop_wait)
+        self.assertEqual(desktop_budget, 1095)
+        self.assertEqual(desktop_budget + grace, 1100)
 
     def test_unavailable_diagnoses_captured_predecessor_without_signalling(self):
         self.pid_alive.return_value = True

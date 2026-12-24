@@ -127,6 +127,8 @@ type State struct {
 	// ConvHistoryAccess is the persisted opt-in flag for conv.* MCP tools.
 	ConvHistoryAccess bool `json:"conv_history_access,omitempty"`
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
+	// CurlAccess is the live top-level lead HTTP access opt-in.
+	CurlAccess bool `json:"curl_access,omitempty"`
 	// ComputerUseAccessEffective is the immutable process-start discovery snapshot.
 	ComputerUseAccessEffective bool `json:"computer_use_access_effective,omitempty"`
 	// ConvHistoryAccessEffective is the conv_history_access value bound when
@@ -230,9 +232,11 @@ type State struct {
 	WorkflowModeStale     bool   `json:"workflow_mode_stale,omitempty"`
 	WorkflowModeFallback  bool   `json:"workflow_mode_fallback,omitempty"`
 	// ActiveMs excludes the open segment. Only TurnStartedAt identifies a turn.
+	// LastTurnStartedAt persists the most recent genuine wakeup across settlement.
 	ActivityStartedAt int64 `json:"activity_started_at,omitempty"`
 	ActiveMs          int64 `json:"active_ms,omitempty"`
 	TurnStartedAt     int64 `json:"turn_started_at,omitempty"`
+	LastTurnStartedAt int64 `json:"last_turn_started_at,omitempty"`
 }
 
 // memoryClosedState is a presentation-only read under r.mu. Explicit Get can
@@ -325,9 +329,14 @@ func (rec Record) bundleTier() string {
 	return rec.TierBundleTier
 }
 
+// Retained name check: ended state of retained Pi records uses this compatibility predicate.
+func closedRecordHandedOff(rec Record) bool {
+	return rec.Backend != BackendPi && rec.ClosedAt == "" && rec.handedOff()
+}
+
 // Retained name check: ended state of retained Pi records (TestRetiredPiHoldersKeepRunning).
 func closedState(rec Record) State {
-	st := State{CompanionRole: rec.CompanionRole, ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, UserMessagePreRouter: rec.topLevelInteractiveLead() && rec.UserMessagePreRouter, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, TierBundleTier: rec.bundleTier(), InjectedPromptBytes: rec.InjectedPromptBytes, ActiveMs: rec.ActiveMs}
+	st := State{CompanionRole: rec.CompanionRole, ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, UserMessagePreRouter: rec.topLevelInteractiveLead() && rec.UserMessagePreRouter, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, TierBundleTier: rec.bundleTier(), InjectedPromptBytes: rec.InjectedPromptBytes, ActiveMs: rec.ActiveMs, LastTurnStartedAt: rec.LastTurnStartedAt}
 	// A true-terminal record carries no open segment: its union settled
 	// (or was force-closed) at close, so a retained start must never tick
 	// from a closed presentation. Open records keep the start alongside
@@ -348,6 +357,7 @@ func closedState(rec Record) State {
 	}
 	st.PluginWarning = rec.PluginWarning
 	if rec.Lead && rec.Parent == nil {
+		st.CurlAccess = rec.topLevelInteractiveLead() && rec.CurlAccess
 		st.ComputerUseAccess = rec.ComputerUseAccess
 		st.ComputerUseAccessEffective = rec.ComputerUseAccess
 		st.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
@@ -368,7 +378,7 @@ func closedState(rec Record) State {
 		// A lead's Cwd is a taken-over terminal's, not a spawn choice.
 		st.Cwd = rec.Cwd
 	}
-	if rec.Backend != BackendPi && rec.ClosedAt == "" && rec.handedOff() {
+	if closedRecordHandedOff(rec) {
 		st.Status, st.HandedOffAt = StatusHandedOff, rec.HandedOffAt
 		if rec.Lead {
 			st.Lifecycle = wsdashboard.SessionStopped

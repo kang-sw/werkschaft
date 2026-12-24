@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const {readAssetSource} = require('../../wsdashboard/testdata/asset-source.cjs');
 const viewBundle = path.join(__dirname, '../../wsdashboard/assets/generated/ws-view-classic.mjs');
 
 function loadViewBundle(t) {
@@ -34,7 +35,8 @@ function harness(viewSource) {
       }
     } : ({style:{}}), getElementById: () => null};
   const context = {document:doc, console, Promise, Set, setTimeout, TextEncoder, mermaid:{startOnLoad:true},
-    MutationObserver:class {observe() {}}, matchMedia:() => ({matches:false,addEventListener(){}}),
+    addEventListener() {}, removeEventListener() {},
+    MutationObserver:class {observe() {} disconnect() {}}, matchMedia:() => ({matches:false,addEventListener(){}}),
     getComputedStyle:() => ({getPropertyValue:() => '',fontFamily:'system-ui'}),
     wbDocMermaid:fn => { context.deferred = fn; }};
   context.window=context;
@@ -93,7 +95,7 @@ test('both script orders share one evaluation-time lock; re-evaluation retains p
 });
 
 test('view styling keeps calm focus and complete theme tokens',()=>{
-  const css=fs.readFileSync(path.join(__dirname,'../assets/ws-view.css'),'utf8');
+  const css=readAssetSource('wswhiteboard','ws-view.css');
   assert.doesNotMatch(css,/filter:\s*drop-shadow|text-shadow:\s*0 0/i);
   assert.match(css,/opacity:\s*0\.60/);
   for(const token of ['bg','fg','card','muted','muted-fg','primary','primary-fg','ok','warn','warn-ink','fail','hot','ph-think']) {
@@ -107,8 +109,8 @@ function cssRules(source) {
 }
 
 test('prose fills CJK measure', () => {
-  const files=['../assets/ws-view.css','../assets/page-items.css','../../wsdashboard/assets/dashboard-conversation.css'];
-  const rules=files.flatMap(file=>cssRules(fs.readFileSync(path.join(__dirname,file),'utf8')));
+  const sources=[readAssetSource('wswhiteboard','ws-view.css'),readAssetSource('wswhiteboard','page-items.css'),readAssetSource('wsdashboard','dashboard-conversation.css')];
+  const rules=sources.flatMap(source=>cssRules(source));
   for(const {selector,body} of rules) {
     // Tables have their own bounded layout; prose may not use a Latin measure.
     if(/\.md(?![\w-])|\.wsv-(?:art-root|beat-prose-box|deep-rail|callout)(?![\w-])/.test(selector) &&
@@ -118,7 +120,7 @@ test('prose fills CJK measure', () => {
 });
 
 test('dark view emphasis follows semantic tokens without neon overrides', () => {
-  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  const css = readAssetSource('wswhiteboard', 'ws-view.css');
   assert.doesNotMatch(css, /#(?:ff9da2|9dc5ff|8ee09a|f3c87b|cfb7ff|111317|1a1c22|262930)\b/i);
   for (const theme of [':root[data-theme="dark"]', ':root:not([data-theme="light"])']) {
     assert.ok(css.includes(theme + ' :is(.wsv-card.wsv-interactive:hover, .wsv-tile:hover) {\n  transform: none;'));
@@ -127,12 +129,12 @@ test('dark view emphasis follows semantic tokens without neon overrides', () => 
 });
 
 test('nested code inside view emphasis resets the code chip styling', () => {
-  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  const css = readAssetSource('wswhiteboard', 'ws-view.css');
   assert.ok(css.includes('.wsv-em code {\n  padding: 0;\n  background: transparent;\n  border-radius: 0;\n  color: inherit;\n  font-weight: inherit;\n}'));
 });
 
 test('nested lists inside scannable lists and card bodies avoid duplicate custom markers', () => {
-  const css=fs.readFileSync(path.join(__dirname,'../assets/ws-view.css'),'utf8');
+  const css=readAssetSource('wswhiteboard','ws-view.css');
   const rules=cssRules(css);
   // Top-level custom bullets must only target direct children so 2nd/3rd-level <ul> and nested <ol> keep native markers alone.
   assert.equal(rules.some(r=>/\.wsv-scannable-list\s+li\b/.test(r.selector)),false,'no descendant .wsv-scannable-list li rules');
@@ -197,7 +199,7 @@ test('doc-frame acknowledges focused diagrams and closes on rejected or failed f
 });
 
 test('canvas selection guards preserve focus and interactive click targets', () => {
-  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  const css = readAssetSource('wswhiteboard', 'ws-view.css');
   for (const selector of ['wsv-cam-viewport', 'wsv-zoom-overlay']) {
     const rule = css.match(new RegExp('\.' + selector + ' \{([^}]+)'))[1];
     assert.match(rule, /user-select: none/);
@@ -206,7 +208,7 @@ test('canvas selection guards preserve focus and interactive click targets', () 
 });
 
 test('kv scalar rows stay horizontal and body value styles stack', () => {
-  const rules=cssRules(fs.readFileSync(path.join(__dirname,'../assets/ws-view.css'),'utf8'));
+  const rules=cssRules(readAssetSource('wswhiteboard','ws-view.css'));
   const body=selector=>rules.find(r=>r.selector===selector).body;
   assert.match(body('.wsv-kv'),/justify-content: space-between/);
   assert.match(body('.wsv-kv'),/align-items: baseline/);
@@ -216,7 +218,7 @@ test('kv scalar rows stay horizontal and body value styles stack', () => {
 });
 
 test('flowchart 3-tier CSS removes clipping and cues', () => {
-  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  const css = readAssetSource('wswhiteboard', 'ws-view.css');
   const rules = cssRules(css);
   const body = selector => {
     const found = rules.find(r => r.selector === selector);
@@ -240,7 +242,7 @@ test('flowchart 3-tier CSS removes clipping and cues', () => {
 });
 
 test('Mermaid beat sizing stays independent of the iframe viewport', () => {
-  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  const css = readAssetSource('wswhiteboard', 'ws-view.css');
   for (const rule of cssRules(css).filter(r => r.selector.includes('.wsv-has-beats') && /height:/.test(r.body))) {
     assert.doesNotMatch(rule.body, /\dvh/, 'beat sizing stays independent of iframe viewport: ' + rule.selector);
   }
@@ -450,7 +452,9 @@ test('compiled bundle consumes server-only data-wsv-diff in both panel-diff scri
           return { body };
         }
       },
-      MutationObserver: class { observe() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      MutationObserver: class { observe() {} disconnect() {} },
       matchMedia: () => ({ matches: false, addEventListener() {} }),
       getComputedStyle: () => ({ getPropertyValue: () => '', fontFamily: 'system-ui' }),
       wbPanelDiff: withPanelDiff ? {
@@ -572,7 +576,7 @@ test('forged ws:act loses action attributes, all action classes and SVG cues', (
 });
 
 test('ws-view.css defines Option A attached folder tabs, compact overflow rules and surface tokens', () => {
-  const css = fs.readFileSync(path.join(__dirname, '../assets/ws-view.css'), 'utf8');
+  const css = readAssetSource('wswhiteboard', 'ws-view.css');
   const rules = cssRules(css);
 
   assert.match(css, /--wsv-tab-surface:\s*var\(--wb-card/);

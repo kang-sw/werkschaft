@@ -170,7 +170,7 @@ const agyCutoverMode = "default"
 // prompt at session creation, and sent once as a prompt at the end of a
 // turn whose run_command call the daemon refused (or that ran one without
 // a permission request): agy shows the model no refusal text of its own.
-const agyExecCutoverInstruction = "Shell commands do not run through `run_command` in this session: every `run_command` call is refused. Run commands with the ws exec tools instead: `exec_shell` (cmd: one shell line) or `exec_run` (exe and args, no shell), including thin clients waiting on another host (ssh, curl); use `exec_locked` only for CPU/RAM/disk-heavy builds, tests, and installs, optionally setting `profile` from configured `exec.lock_profiles` for remote offload. Do not delegate shell commands to `invoke_subagent` to bypass this rule. Each waits up to its execution window, then answers with an exec id it keeps running under (async answers with the id at once); follow a running job with `exec_tail`, `exec_stop` and `exec_list`. Set `stdin_open: true` at launch to send input later with `exec_write`. A job that outlives its call reports its completion to you as a message, so you need not wait in the turn for it."
+const agyExecCutoverInstruction = "Shell commands do not run through `run_command` in this session: every `run_command` call is refused. Run commands with the ws exec tools instead: `exec_shell` (cmd: one shell line) or `exec_run` (exe and args, no shell), including thin clients waiting on another host (ssh, curl). When listed, `exec_locked` also supports optional remote offload via configured `exec.lock_profiles` profiles. Do not delegate shell commands to `invoke_subagent` to bypass this rule. Each waits up to its execution window, then answers with an exec id it keeps running under (async answers with the id at once); follow a running job with `exec_tail`, `exec_stop` and `exec_list`. Set `stdin_open: true` at launch to send input later with `exec_write`. A job that outlives its call reports its completion to you as a message, so you need not wait in the turn for it."
 
 // agyUnrequestedCommandWarning is surfaced to the user when ~/.gemini
 // always-allow rules let run_command execute without a permission request
@@ -347,9 +347,13 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 	if err != nil {
 		return nil, err
 	}
+	// The pool's launch deadline bounds only this initial handshake; the
+	// retained spec (used by Reset) must not carry it.
+	storedSpec := spec
+	storedSpec.ephemeralStartupDeadline = time.Time{}
 	p := &acpProcess{
 		streamProcess: sp, m: m, worker: spec.Lead == nil,
-		ephemeral: spec.Ephemeral, ephemeralSpec: spec,
+		ephemeral: spec.Ephemeral, ephemeralSpec: storedSpec,
 		epoch: strconv.FormatInt(time.Now().UnixNano(), 36),
 	}
 	m.setWakeClose(p.closeUnsolicitedTurn)

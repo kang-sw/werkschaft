@@ -73,7 +73,7 @@ const context = vm.createContext({ commitOpenMention() {}, boardPopup: null, com
 context.window = context; context.getSelection = () => selection; context.addEventListener = () => {}; context.removeEventListener = () => {};
 vm.runInContext(require('./composer-note-source.cjs'), context);
 vm.runInContext(fs.readFileSync(path.join(root, 'mention.js'), 'utf8'), context);
-vm.runInContext(fs.readFileSync(path.join(root, 'capsules.js'), 'utf8'), context);
+vm.runInContext(readAssetSource('wsdashboard', 'capsules.js'), context);
 const C = context.WsCapsules;
 const plain = v => JSON.parse(JSON.stringify(v));
 function make(value = '') { const field = doc.body.appendChild(new El('textarea')); field.value = value; C.attach(field); return field; }
@@ -415,7 +415,7 @@ assert.ok(outbox, 'outbox section');
 // Delivery rows use the shared spinner builder from this sibling fragment.
 vm.runInContext(readAssetSource('wsdashboard', 'dashboard-animation.js'), context);
 vm.runInContext(fn('submitCommand') + '\n' + fn('sendInlineCommand') + '\n' + ['composerWindowSendError', 'hasWindowCapture', 'windowCaptureProtectionReady', 'boundedCapture', 'captureBlock', 'captureSingleLine', 'captureSegment', 'sendMessageNow'].map(fn).join('\n') + '\n' + fn('sendMessage') + outbox[0], context);
-Object.assign(context, { restoring: false, draftStore: null, draftDetached: false, persistOutbox: done => done(true) });
+Object.assign(context, { restoring: false, draftStore: null, draftDetached: false, preRouterEligible: () => false, persistOutbox: done => done(true) });
 f.value = '/lrv'; f.wsc.insert('skill', 'lead-review', 'lead-review', { start: 0, end: 4 }); f.setRangeText('check [composer-ux]', f.value.length, f.value.length);
 context.sendMessage(); assert.deepEqual(context.posted, [{ command: 'lead-review', args: 'check [composer-ux]' }]);
 f.value = 'Please /lrv'; f.wsc.insert('skill', 'lead-review', 'lead-review', { start: 7, end: 11 });
@@ -461,7 +461,7 @@ vm.runInContext(fn('capsuleTopics'), context);
     } });
     El.prototype.focus = function () { const was = doc.activeElement === this; focusFn.call(this); if (!was) this.dispatchEvent(new Evt('focus')); };
     try {
-      vm.runInContext(fs.readFileSync(path.join(root, 'dashboard-voice-ptt.js'), 'utf8'), context);
+      vm.runInContext(readAssetSource('wsdashboard', 'dashboard-voice-ptt.js'), context);
       const dom = field => { const r = currentRange; return r ? [r.startContainer, r.startOffset, r.endContainer, r.endOffset] : null; };
       const blurredLive = value => {
         const fld = make(value); fld.focus(); fld.setSelectionRange(5, 5);
@@ -509,6 +509,7 @@ vm.runInContext(fn('capsuleTopics'), context);
     }
   }
   require('./capsules-cases.cjs').navigation({ make });
+  require('./capsules-caret-cases.cjs').caretOrder({ make });
   // Inline pinned voice-input chip: pinned at child index 0, excluded from logical text/caret,
   // normalized out of pre-pin selections, and removable via Backspace at offset 0.
   {

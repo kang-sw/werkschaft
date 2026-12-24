@@ -145,7 +145,11 @@ func (x *Index) rowLocked(id string, entry *indexEntry) wsmeta.SessionIndexEntry
 func (x *Index) persistIndex(id string, changed bool, stamp wsstate.DirStamp, seq uint64) {
 	if x.opts.SessionIndex == nil {
 		x.mu.Lock()
-		if entry := x.sessions[id]; entry != nil && x.registrationSequenceLocked(id) == seq && !x.readErrors[id] {
+		// A zero stamp comes from a memory-sourced read (or a failed stat):
+		// preserve the last observed stamp instead of zeroing it, so an
+		// external deletion after an ownership handoff still differs from
+		// the zero a missing directory stats as and wakes RefreshKnown.
+		if entry := x.sessions[id]; entry != nil && stamp.Identity != "" && x.registrationSequenceLocked(id) == seq && !x.readErrors[id] {
 			entry.observedStamp = stamp
 		}
 		x.mu.Unlock()
@@ -184,9 +188,15 @@ func (x *Index) persistIndex(id string, changed bool, stamp wsstate.DirStamp, se
 		entry.observedStamp = stamp
 	}
 	if changed {
-		entry.dirStamp = agedIndexStamp(stamp, x.opts.Now())
-		entry.dirStampPersisted = false
 		entry.persistPending = true
+		// A zero stamp (memory-sourced read) keeps the previously aged or
+		// persisted directory stamp: the row below then persists the fresh
+		// raw registration without certifying an identity never observed
+		// from disk, and a later real change still differs from it.
+		if stamp.Identity != "" {
+			entry.dirStamp = agedIndexStamp(stamp, x.opts.Now())
+			entry.dirStampPersisted = false
+		}
 	} else if !entry.retry && !entry.dirStampPersisted && !x.readErrors[id] {
 		if aged := agedIndexStamp(stamp, x.opts.Now()); aged.Identity != "" {
 			entry.dirStamp = aged

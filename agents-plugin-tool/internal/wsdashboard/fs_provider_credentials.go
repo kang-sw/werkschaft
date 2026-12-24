@@ -12,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wssecret"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -28,7 +29,9 @@ func providerCredentialPaths(cacheHome string) (dirs, files []string, err error)
 	current := filepath.Dir(path)
 	legacy := filepath.Join(filepath.Dir(filepath.Dir(current)), filepath.Base(current))
 	committed, retiring, staged := wscred.GenerationPaths(path)
-	return []string{current, legacy}, []string{committed, retiring, staged, filepath.Join(legacy, wscred.FileName)}, nil
+	// The keyring lives only beside the current store; legacy roots never held one.
+	keyring := filepath.Join(current, wssecret.KeyringName)
+	return []string{current, legacy}, []string{committed, retiring, staged, filepath.Join(legacy, wscred.FileName), keyring}, nil
 }
 
 var errProviderCredentialPath = errors.New("the provider credential store is protected")
@@ -57,6 +60,16 @@ type ProviderCredentialProtection struct {
 }
 
 func NewProviderCredentialProtection() *ProviderCredentialProtection {
+	return newCredentialProtection(false)
+}
+
+// NewFileCredentialProtection protects provider and native harness credentials
+// without restricting unrelated dashboard or workflow cache files.
+func NewFileCredentialProtection() *ProviderCredentialProtection {
+	return newCredentialProtection(true)
+}
+
+func newCredentialProtection(includeNative bool) *ProviderCredentialProtection {
 	deny := &denySet{loaded: true}
 	bases, files, err := providerCredentialPaths("")
 	p := &ProviderCredentialProtection{deny: deny, identityErr: err}
@@ -82,7 +95,8 @@ func NewProviderCredentialProtection() *ProviderCredentialProtection {
 		if !fileSet[path] {
 			return os.Stat(path)
 		}
-		if filepath.Base(path) == wscred.FileName {
+		// wssecret.Open follows a committed keyring symlink as it does credentials.json.
+		if base := filepath.Base(path); base == wscred.FileName || base == wssecret.KeyringName {
 			file, info, err := wscred.OpenCredentialFileForRead(path)
 			if err != nil {
 				if p.identityErr == nil {
@@ -111,17 +125,14 @@ func NewProviderCredentialProtection() *ProviderCredentialProtection {
 			deny.lower = append(deny.lower, strings.ToLower(base))
 		}
 	}
+	if includeNative {
+		p.addNativeBases(seen)
+	}
+	deny.prepareComparisonPaths()
 	return p
 }
 
-// NewFileCredentialProtection protects provider and native harness credentials
-// without restricting unrelated dashboard or workflow cache files.
-func NewFileCredentialProtection() *ProviderCredentialProtection {
-	p := NewProviderCredentialProtection()
-	seen := make(map[string]bool)
-	for _, base := range p.deny.bases {
-		seen[base] = true
-	}
+func (p *ProviderCredentialProtection) addNativeBases(seen map[string]bool) {
 	homes := homeDirs()
 	caches := []string{""}
 	for _, home := range homes {
@@ -154,19 +165,11 @@ func NewFileCredentialProtection() *ProviderCredentialProtection {
 			p.deny.lower = append(p.deny.lower, strings.ToLower(base))
 		}
 	}
-	return p
 }
 
 // DeniesName checks a path without touching the filesystem, for directory walks.
 func (p *ProviderCredentialProtection) DeniesName(path string) bool {
-	name := credentialComparisonPath(path)
-	for _, base := range p.deny.bases {
-		base = credentialComparisonPath(base)
-		if name == base || strings.HasPrefix(name, strings.TrimRight(base, "/")+"/") {
-			return true
-		}
-	}
-	return false
+	return p.deny.namePaths.contains(credentialComparisonPath(path))
 }
 
 func (p *ProviderCredentialProtection) CheckPath(path string) error {
@@ -392,6 +395,36 @@ func providerCredentialLinkType(path string) (credentialLinkType, error) {
 		return credentialHardLink, err
 	}
 	return credentialNoLink, nil
+}
+
+// credentialPathMatch holds an immutable normalized base and its child prefix.
+type credentialPathMatch struct {
+	path, prefix string
+}
+
+type credentialPathMatches []credentialPathMatch
+
+func newCredentialPathMatch(base string) credentialPathMatch {
+	base = credentialComparisonPath(base)
+	return credentialPathMatch{path: base, prefix: strings.TrimRight(base, "/") + "/"}
+}
+
+func newDeniedPathMatch(base string) credentialPathMatch {
+	base = credentialComparisonPath(base)
+	prefix := base
+	if !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	return credentialPathMatch{path: base, prefix: prefix}
+}
+
+func (paths credentialPathMatches) contains(name string) bool {
+	for _, base := range paths {
+		if name == base.path || strings.HasPrefix(name, base.prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // credentialComparisonPath compares drive aliases on every host without weakening

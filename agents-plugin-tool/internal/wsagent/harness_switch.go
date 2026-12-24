@@ -538,7 +538,7 @@ func (c *conv) restoreSwitchRecordLocked(prev Record) {
 	c.rec.AccountSlotStamp = cloneAccountSlotStamp(prev.AccountSlotStamp)
 	c.rec.AgyBypass = prev.AgyBypass
 	c.rec.QuotaContinuation = cloneQuotaContinuation(prev.QuotaContinuation)
-	c.rec.SpawnerBackend, c.rec.RootLeadHarness = prev.SpawnerBackend, prev.RootLeadHarness
+	c.rec.SpawnerBackend, c.rec.RootLeadHarness, c.rec.RootLeadTierBundle = prev.SpawnerBackend, prev.RootLeadHarness, prev.RootLeadTierBundle
 	c.rec.Tier = prev.Tier
 	c.rec.TierBundle = prev.TierBundle
 	c.rec.TierBundleTier = prev.TierBundleTier

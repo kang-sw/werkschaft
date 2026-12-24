@@ -26,6 +26,9 @@ type MailThreadQuery struct {
 	FolderExtID    string `json:"folder_ext_id"`
 	Query          string `json:"query,omitempty"`
 	Sender         string `json:"sender,omitempty"`
+	To             string `json:"to,omitempty"`
+	Cc             string `json:"cc,omitempty"`
+	Participant    string `json:"participant,omitempty"`
 	Subject        string `json:"subject,omitempty"`
 	UnreadOnly     bool   `json:"unread_only,omitempty"`
 	HasAttachment  bool   `json:"has_attachment,omitempty"`
@@ -159,7 +162,9 @@ func (s *Service) mailThreadArchiveQuery(ctx context.Context, q MailThreadQuery)
 	}
 	tq := wsmailarchive.ThreadQuery{
 		PluginID: q.PluginID, WorkspaceExtID: q.WorkspaceExtID, FolderExtID: q.FolderExtID,
-		Query: q.Query, Sender: q.Sender, Subject: q.Subject,
+		Query: q.Query, Sender: q.Sender,
+		To: q.To, Cc: q.Cc, Participant: q.Participant,
+		Subject:    q.Subject,
 		UnreadOnly: q.UnreadOnly, HasAttachment: q.HasAttachment, StarredOnly: q.StarredOnly,
 		AIAllowedOnly: q.AIAllowedOnly, ServerState: q.ServerState,
 		SortBy: q.SortBy, SortDir: q.SortDir, Limit: q.Limit, Cursor: q.Cursor,
@@ -219,8 +224,39 @@ func (s *Service) MailThread(ctx context.Context, q MailThreadQuery, threadID st
 	if err != nil {
 		return detail, err
 	}
+	// Pre-sanitizer rows are sanitized on read inside
+	// mailThreadMessageFromArchive; collect the pairs that newly produced
+	// blocked images so they can be materialized in one transaction below.
+	// Normal rows produce no candidate and trigger no write.
+	type pendingPair struct {
+		index int
+		item  wsmailarchive.SanitizedPairMaterialization
+	}
+	var pending []pendingPair
 	for _, m := range msgs {
-		detail.Messages = append(detail.Messages, mailThreadMessageFromArchive(m, threadID))
+		message, pair, materialize := mailThreadMessageFromArchive(m, threadID)
+		if materialize {
+			pending = append(pending, pendingPair{index: len(detail.Messages), item: pair})
+		}
+		detail.Messages = append(detail.Messages, message)
+	}
+	if len(pending) > 0 {
+		items := make([]wsmailarchive.SanitizedPairMaterialization, len(pending))
+		for i, p := range pending {
+			items[i] = p.item
+		}
+		persisted, err := s.mailArchive.MaterializeSanitizedPairs(ctx, items)
+		// A failed or lost-race materialization must not publish image
+		// IDs the proxy cannot resolve (BlockedImageURL reads only the
+		// stored list): drop those entries from the projection while
+		// keeping the sanitized message itself readable. The inert
+		// placeholders stay in the HTML; without a stored entry the
+		// frontend offers no opt-in for them.
+		for i, p := range pending {
+			if err != nil || i >= len(persisted) || !persisted[i] {
+				detail.Messages[p.index].BlockedImages = []BlockedImage{}
+			}
+		}
 	}
 	return detail, nil
 }
@@ -252,25 +288,42 @@ func rawBodyHTMLFromMetaJSON(raw string) string {
 	return meta.BodyHTML
 }
 
-func mailThreadMessageFromArchive(m wsmailarchive.Message, threadID string) MailThreadMessage {
+// mailThreadMessageFromArchive projects one archived row. The third
+// return reports whether the on-read sanitizer fallback newly produced
+// blocked images for a pre-sanitizer row; when it does, the second return
+// carries the exact guarded materialization (expected stored
+// mail_meta_json/blocked_images_json plus the sanitizer-produced pair) for
+// the caller to persist in one transaction. It is the sole producer of
+// candidates, built from the same sanitizer output that fills the
+// projection, so persisting never re-runs the sanitizer.
+func mailThreadMessageFromArchive(m wsmailarchive.Message, threadID string) (MailThreadMessage, wsmailarchive.SanitizedPairMaterialization, bool) {
 	meta := archiveMailMeta(m)
-	// The sanitized column is written only by the ingest sanitizer
-	// (pre-sanitizer rows left it empty and kept raw HTML solely in
-	// mail_meta_json), so a non-empty column is safe verbatim; an empty
-	// column with retained raw HTML is sanitized here, on read, exactly
-	// once — the raw value itself is never projected.
+	// Both ingest and legacy thread reads store only sanitizer output.
+	// Raw HTML retained in older mail_meta_json is never projected.
 	sanitized := m.BodyHTMLSanitized
 	blocked := parseBlockedImages(m.BlockedImagesJSON)
+	var pair wsmailarchive.SanitizedPairMaterialization
+	materialize := false
 	if sanitized == "" {
 		if raw := rawBodyHTMLFromMetaJSON(m.MailMetaJSON); raw != "" {
 			sanitized, blocked = SanitizeMailHTML(raw)
+			if len(blocked) > 0 {
+				if encoded, err := json.Marshal(blocked); err == nil {
+					pair = wsmailarchive.SanitizedPairMaterialization{
+						Owner:                     m.Owner(),
+						ExpectedMailMetaJSON:      m.MailMetaJSON,
+						ExpectedBlockedImagesJSON: m.BlockedImagesJSON,
+						BodyHTMLSanitized:         sanitized,
+						BlockedImagesJSON:         string(encoded),
+					}
+					materialize = true
+				}
+			}
 		}
 	}
 	recipients := []string{}
 	if meta != nil && len(meta.To) > 0 {
 		recipients = meta.To
-	} else if m.RecipientsText != "" {
-		recipients = strings.Split(m.RecipientsText, ", ")
 	}
 	threadRoot := m.ThreadRootID
 	if threadRoot == "" {
@@ -299,5 +352,5 @@ func mailThreadMessageFromArchive(m wsmailarchive.Message, threadID string) Mail
 		IsUnread:          m.IsUnread,
 		ServerState:       m.ServerState,
 		ServerDeletedAt:   m.ServerDeletedAt,
-	}
+	}, pair, materialize
 }

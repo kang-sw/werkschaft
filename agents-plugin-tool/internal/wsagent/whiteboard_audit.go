@@ -24,7 +24,7 @@ func (r *Runner) RunWhiteboardAudit(ctx context.Context, pool SupervisorPool, ro
 	}
 	// This internal call uses bare small routing; it needs no packaged role
 	// node. Attribution still distinguishes it from automated supervision.
-	routed, err := graph.Resolve("small", harness, r.RootLeadHarness(caller))
+	routed, err := graph.ResolveIn("small", r.TierContext(caller))
 	if err != nil {
 		return "", err
 	}

@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const pillSource = fs.readFileSync(path.join(__dirname, '../assets/pill.js'), 'utf8');
+const { readAssetSource } = require('../../wsdashboard/testdata/asset-source.cjs');
+const pillSource = readAssetSource('wswhiteboard', 'pill.js');
 const cardFindSource = fs.readFileSync(path.join(__dirname, '../assets/card-find.js'), 'utf8');
 
 function noteStore() {
@@ -524,7 +525,8 @@ test('pill.js contains zero browser-local hold machinery or localStorage access'
 
 test('.tbar splits policy+check asks into open/answered/held chips, excludes acks, and mirrors live updates to Overview placeholders', async () => {
   const formSource = fs.readFileSync(path.join(__dirname, '../assets/form.js'), 'utf8');
-  const overviewSource = fs.readFileSync(path.join(__dirname, '../../wsdashboard/assets/overview.js'), 'utf8');
+  const { readAssetSource } = require('../../wsdashboard/testdata/asset-source.cjs');
+  const overviewSource = readAssetSource('wsdashboard', 'overview.js');
 
   function matchSingle(el, sel) {
     sel = sel.trim();

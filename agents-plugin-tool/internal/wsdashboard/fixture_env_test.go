@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsproctree"
 )
 
 // Strip host runtime settings once, before any test can set its own overrides.
@@ -21,6 +23,21 @@ func TestMain(m *testing.M) {
 			}
 		}
 	}
+	// Install an empty synthetic process census for the whole test binary:
+	// every StartDaemon/Ensure cutover path in these tests is temp-dir
+	// in-process work, and the production wsproctree helpers refuse real
+	// host process enumeration under go test (ErrGoTestGuard) when no
+	// backend is installed, surfacing as census_incomplete instead of the
+	// real assertions. The empty table (init + synthetic self only, no
+	// ws-mcp survivor row) reports zero survivors; tests with specific
+	// process scenarios still install their own backend/hooks, whose
+	// restore returns to this TestMain install. Production installs
+	// nothing and is unaffected.
+	empty := newLadderSyntheticBackend()
+	empty.mu.Lock()
+	delete(empty.procs, 424242)
+	empty.mu.Unlock()
+	_ = wsproctree.InstallCutoverBackend(empty)
 	os.Exit(m.Run())
 }
 

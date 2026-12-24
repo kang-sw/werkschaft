@@ -369,6 +369,8 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	computerUseEffective := leadComputerUseAccess(rec, attach, durable)
 	c.setStatus(func() { c.computerUseAccessEffective = computerUseEffective })
 	c.r.markMCPComputerUseAccess(rec.ReplyID, computerUseEffective)
+	// Curl discovery follows the live opt-in, including held-process rejoin.
+	c.r.markMCPCurlAccess(rec.ReplyID, rec.topLevelInteractiveLead() && rec.CurlAccess)
 	cutover = spec.ExecCutover
 	if durable || life.RestartLeadOnPermissionChange {
 		spec.PermissionLevel = level
@@ -429,7 +431,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 			if rec.CompanionRole != "" && rec.CompanionRole != companionRoleWork {
 				instructions, instrBytes, err = composeCompanionInstructionsWithBytes(c.dir, rec)
 			} else {
-				instructions, instrBytes, err = composeLeadInstructionsWithBytes(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands, c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), c.importHandoffInstructions(nativeReadsRemoved))
+				instructions, instrBytes, err = composeLeadInstructionsWithBytes(c.dir, rec, launchManual(), c.r.subagentSteer(rec), c.r.opts.Backends[rec.Backend].PlaybookCommands, hostedExecLockedAvailable(rec, def, level, spec.ExecCutover, life), c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), c.importHandoffInstructions(nativeReadsRemoved))
 			}
 			if err != nil {
 				c.r.revokeToken(rec.ReplyID)

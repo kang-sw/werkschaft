@@ -76,7 +76,7 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 			legacy:    map[string]PermissionLevel{"read-only": PermissionReadOnly, "workspace-write": PermissionWorkdirWrite, "full-access": PermissionFull},
 			fallback:  PermissionWorkdirWrite},
 		{backend: BackendPiRPC, attributedCuts: true,
-			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, ReadOnlyRemovesNativeReads: true, RestartLeadOnPermissionChange: true, EphemeralNoScratchCwd: true, SourceEventTokenUsage: true, AsyncResumeErrors: true, ResumeReappliesInstructions: true},
+			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, ReadOnlyRemovesNativeReads: true, RestartLeadOnPermissionChange: true, EphemeralNoScratchCwd: true, SourceEventTokenUsage: true, AsyncResumeErrors: true, ResumeReappliesInstructions: true, SharedOpenRouterFallback: true},
 			fallback:  PermissionWorkdirWrite},
 	} {
 		t.Run(tc.backend, func(t *testing.T) {

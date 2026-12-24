@@ -164,12 +164,12 @@ func (d *Daemon) handleDevLiveSourceSwap(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "source path outside registered workspaces and worktrees", http.StatusForbidden)
 		return
 	}
-	snap, running := d.swapDevAssets(root)
+	status, running := d.swapDevAssets(root)
 	if !running {
 		http.Error(w, "dashboard is stopping", http.StatusServiceUnavailable)
 		return
 	}
-	fmt.Fprintf(d.log, "dashboard: swapped live assets path=%q generation=%d\n", root.Dir(), snap.Gen)
+	fmt.Fprintf(d.log, "dashboard: swapped live assets path=%q generation=%d\n", root.Dir(), status.Snapshot.Gen)
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, d.devLiveSourceStatus(snap, allowed, refusal))
+	writeJSON(w, http.StatusOK, d.devLiveSourceStatus(status, allowed, refusal))
 }

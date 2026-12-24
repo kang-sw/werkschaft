@@ -32,6 +32,7 @@ const { createShellLog } = require('./shell-log.cjs');
 const { loadSpeech, loadAudioDuck } = require('./speech-loader.cjs');
 const { remoteLockRescueMessage } = require('./remote-lock-rescue.cjs');
 const { resolveLocale, translate } = require('./i18n.cjs');
+const { Choice, createUnresponsiveWatch } = require('./renderer-recovery.cjs');
 
 // The OS locale, read lazily so a missing or throwing app.getLocale can
 // never break startup; every dialog and menu resolves through this.
@@ -176,16 +177,31 @@ function sendDashboard(channel, payload) {
   try { contents.send(channel, payload); return true; } catch { return false; }
 }
 
-function createMainWindow() {
+function createMainWindow({ bounds = null, maximized = false, fullScreen = false } = {}) {
   const chrome = PLATFORM === 'win32' || PLATFORM === 'linux' ? optional('window-chrome') : null;
   const ownTitleStrip = !!(chrome && WebContentsView);
   const options = policy.windowOptions({ main: true, platform: PLATFORM, preload: PRELOAD, icon: ICON, ownTitleStrip, devTools, locale: locale() });
-  const window = new BrowserWindow(options);
+  const window = new BrowserWindow(bounds ? { ...options, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : options);
+  if (maximized) { try { window.maximize(); } catch {} }
+  if (fullScreen) { try { window.setFullScreen(true); } catch {} }
   const host = {
     window, contents: window.webContents, strip: null, cards: null,
-    crashes: [], crashRecovery: null, reloadPending: false,
+    crashes: [], crashRecovery: null, reloadPending: false, reopenPending: false,
     breadcrumbs: createCrashBreadcrumbs({ paths, log, now: Date.now }),
+    unresponsive: false, rendererGone: false, loadFailed: false, userKill: false,
   };
+  // (7279)/(7347): a sustained hang asks the user; it never reloads by itself.
+  host.watch = createUnresponsiveWatch({
+    setTimeout, clearTimeout, log,
+    prompt: ({ signal }) => promptUnresponsive(host, signal),
+    onChoice: (choice) => {
+      if (state.main !== host || state.quitting || state.finalized) return;
+      if (choice === Choice.FORCE_RELOAD) recoverMain('force-reload');
+      else if (choice === Choice.REOPEN) reopenMainWindow();
+    },
+  });
+  const forget = () => { host.watch.dispose(); host.userKill = false; };
+  host.contents.once('destroyed', forget);
   state.main = host;
   setTitle(shellTitle);
   if (bridges) bridges.attachAttention(window);
@@ -194,7 +210,7 @@ function createMainWindow() {
       host.strip = chrome.attachTitleStrip({
         isTitlebarSender: (url) => navigation.destination(url, state.pin) === Destination.Dashboard,
         window, WebContentsView, ipcMain, Menu, platform: PLATFORM, nativeTheme, log,
-        onTraceInput: attachTraceInput,
+        onTraceInput: attachTraceInput, timers: { setTimeout, clearTimeout }, now: Date.now,
       });
     } catch (error) {
       log(`Could not attach the title strip: ${error && error.message ? error.message : error}`);
@@ -205,7 +221,7 @@ function createMainWindow() {
   if (cardsModule) {
     try {
       host.cards = new cardsModule.BrowserCards({
-        window, WebContentsView, session, log,
+        window, WebContentsView, session, log, platform: PLATFORM,
         dashboard: host.contents,
         onRendererIncident: (contents, details) => {
           if (state.main === host) onRendererIncident(contents, details);
@@ -240,6 +256,7 @@ function createMainWindow() {
     speechTeardown('minimized');
   });
   window.on('closed', () => {
+    forget();
     audioDuckRestore('closed');
     if (host.cards) { try { host.cards.closeAll(); } catch {} }
     if (host.strip) { try { host.strip.dispose(); } catch {} }
@@ -338,6 +355,12 @@ function wireContents(window, isMainWindow) {
     });
     require('./companion-shortcut.cjs').attachCompanionShortcut(contents, contents);
     require('./frontend-dump-shortcut.cjs').attachFrontendDumpShortcut(contents, contents);
+    require('./card-reload-shortcut.cjs').attachDashboardCardReload(contents, {
+      platform: PLATFORM,
+      getPin: () => state.pin,
+      isUnhealthy: () => contents === mainContents() && dashboardUnhealthy(),
+      onUnhealthyReload: (kind) => recoverMain(kind),
+    });
   }
   const guardMain = (event, url) => {
     const target = event && typeof event.url === 'string' ? event.url : url;
@@ -383,30 +406,22 @@ function wireContents(window, isMainWindow) {
   };
   for (const event of ['unresponsive', 'responsive']) {
     window.on(event, () => {
-      if (current()) report(event, { reason: event, exitCode: null });
+      if (!current()) return;
+      report(event, { reason: event, exitCode: null });
+      if (!isMainWindow) return; // (7363) secondary hangs stay log-only
+      state.main.unresponsive = event === 'unresponsive';
+      if (state.main.unresponsive) state.main.watch.unresponsive();
+      else state.main.watch.responsive();
     });
   }
-  contents.on('preload-error', (_event, _script, error) => {
-    if (current()) report('preload-error', crash.loss({ reason: error?.message || 'preload-error' }));
-  });
-  window.on('closed', () => { crashes.length = 0; });
-  contents.on('did-fail-load', (_event, errorCode, description, validatedURL, isMainFrame) => {
-    if (!current() || !isMainFrame || errorCode === -3 || !errorCode) return;
-    report('did-fail-load', { errorCode, reason: crash.scrubText(description || '') });
-    if (isMainWindow && policy.loadFailureRecovers({ errorCode, isMainFrame, url: validatedURL, pin: state.pin })) {
-      recover();
-    }
-  });
-  contents.on('render-process-gone', (_event, details) => {
-    if (!current()) return;
-    if (isMainWindow) audioDuckRestore('render-process-gone');
-    const incident = report('render-process-gone', crash.loss(details));
-    if (state.quitting || state.finalized) return;
+  // The shared bounded retry: 3 losses in 60 s latch the crash-recovery card.
+  // countLocal (preload-error, (7364)) also counts losses on a local page.
+  const lost = (details, incident, countLocal) => {
     if (isMainWindow && state.main.crashRecovery) return;
     const local = isMainWindow && navigation.destination(urlOf(contents), state.pin) === Destination.Local;
-    const repeated = !local && policy.recordRendererCrash(crashes, Date.now());
+    const repeated = (countLocal || !local) && policy.recordRendererCrash(crashes, Date.now());
     if (!isMainWindow || local) {
-      if (repeated) return;
+      if (repeated) { if (local) log('Local page keeps failing; reloads stopped'); return; }
       try { contents.reload(); } catch (error) { log('Renderer reload failed', error); }
       return;
     }
@@ -416,6 +431,43 @@ function wireContents(window, isMainWindow) {
       return;
     }
     recover({ reload: true });
+  };
+  contents.on('preload-error', (_event, _script, error) => {
+    if (!current()) return;
+    const details = crash.loss({ reason: error?.message || 'preload-error' });
+    const incident = report('preload-error', details);
+    if (isMainWindow && !state.quitting && !state.finalized) lost(details, incident, true);
+  });
+  window.on('closed', () => { crashes.length = 0; });
+  contents.on('did-fail-load', (_event, errorCode, description, validatedURL, isMainFrame) => {
+    if (!current() || !isMainFrame || errorCode === -3 || !errorCode) return;
+    report('did-fail-load', { errorCode, reason: crash.scrubText(description || '') });
+    if (isMainWindow) state.main.loadFailed = true;
+    if (isMainWindow && policy.loadFailureRecovers({ errorCode, isMainFrame, url: validatedURL, pin: state.pin })) {
+      recover();
+    }
+  });
+  contents.on('render-process-gone', (_event, details) => {
+    if (!current()) return;
+    const host = isMainWindow ? state.main : null;
+    if (host) {
+      audioDuckRestore('render-process-gone');
+      host.unresponsive = false;
+      host.watch.cancel();
+      host.rendererGone = true;
+    }
+    const incident = report('render-process-gone', crash.loss(details));
+    // (7349) Consume a user-initiated kill before anything counts it: exactly
+    // one recovery, no auto-reload duplicate, no 3-in-60s latch entry.
+    const userKill = !!host?.userKill;
+    if (host) host.userKill = false;
+    if (state.quitting || state.finalized) return;
+    if (userKill) {
+      if (host.crashRecovery || navigation.destination(urlOf(contents), state.pin) === Destination.Local) retry();
+      else recover({ reload: true });
+      return;
+    }
+    lost(details, incident, false);
   });
   if (!isMainWindow) return;
 
@@ -429,6 +481,11 @@ function wireContents(window, isMainWindow) {
     // A committed replacement starts its own sequence, including reloads
     // of the same URL. In-page and cancelled navigations keep the ring.
     state.main.breadcrumbs.reset();
+    state.main.rendererGone = false;
+    // Only a non-error commit clears a load failure: Electron fires
+    // did-finish-load for the committed error page right after did-fail-load,
+    // but never did-navigate.
+    state.main.loadFailed = false;
     clearOnDeparture(url);
   });
   contents.on('did-navigate-in-page', (_event, url, mainFrame) => {
@@ -664,6 +721,127 @@ function showFailure(error) {
   loadLocal(page);
 }
 
+// ---- renderer freeze recovery (261224) ---------------------------------------
+
+function dashboardUnhealthy() {
+  const host = state.main, contents = mainContents();
+  if (!contents) return false;
+  return host.unresponsive || host.rendererGone || host.loadFailed || !!host.crashRecovery ||
+    navigation.destination(urlOf(contents), state.pin) !== Destination.Dashboard;
+}
+
+// The single healthy-state reload seam: the 261216 draftReady guard plugs in
+// here once it lands (7366); unhealthy recovery never comes through it (7348).
+function healthyReload(contents, force) {
+  try {
+    if (force) contents.reloadIgnoringCache();
+    else contents.reload();
+  } catch (error) { log('Renderer reload failed', error); }
+}
+
+// The healthy-state reopen seam (7348); 261216 may replace it with its own
+// guard. A healthy dashboard is asked for drafts first (close.cjs draftReady:
+// inert while waiting, released again when not ready; local pages answer
+// true). A renderer that turns unhealthy meanwhile is the user's consent.
+// Unhealthy Reopen (dialog choice, tray while hung/gone/on the card) never
+// comes through here.
+function healthyReopen() {
+  const host = state.main;
+  if (!exitCtl || typeof exitCtl.draftReady !== 'function') return reopenMainWindow();
+  if (host.reopenPending) return;
+  host.reopenPending = true;
+  let check;
+  try { check = Promise.resolve(exitCtl.draftReady({ requester: 'page' })); } catch (error) { check = Promise.reject(error); }
+  check.then((ready) => ready === true, (error) => {
+    log('Could not check drafts before reopening the window', error);
+    return false;
+  }).then((ready) => {
+    host.reopenPending = false;
+    if (state.main !== host || state.quitting || state.finalized) return;
+    if (ready || dashboardUnhealthy()) reopenMainWindow();
+    else {
+      // The page stays live; reveal it so its draft state is visible.
+      log('Reopen Window cancelled: the dashboard did not release its drafts');
+      restoreMain();
+    }
+  });
+}
+
+function recoverMain(action) {
+  if (action === 'reopen') {
+    if (state.main?.reopenPending) return;
+    return mainContents() && !dashboardUnhealthy() ? healthyReopen() : reopenMainWindow();
+  }
+  const host = state.main, contents = mainContents();
+  if (!contents || state.quitting || state.finalized) return;
+  if (host.unresponsive) killAndReload(host);
+  else if (host.crashRecovery || navigation.destination(urlOf(contents), state.pin) !== Destination.Dashboard) retry();
+  else if (host.rendererGone || host.loadFailed) recover({ reload: true });
+  else healthyReload(contents, action === 'force-reload');
+}
+
+// (7349) Reload in a fresh renderer: the hung one is killed first and its
+// render-process-gone consumes userKill.
+function killAndReload(host) {
+  host.watch.cancel();
+  host.userKill = true;
+  try {
+    host.contents.forcefullyCrashRenderer();
+  } catch (error) {
+    host.userKill = false;
+    log('Could not stop the renderer', error);
+    recover({ reload: true });
+  }
+}
+
+async function promptUnresponsive(host, signal) {
+  const live = () => !state.quitting && !state.finalized && state.main === host && alive(host.window);
+  if (!live()) return Choice.WAIT;
+  const { response } = await dialog.showMessageBox(host.window, {
+    type: 'warning', title: t('recovery.unresponsive.title'), message: t('recovery.unresponsive.message'),
+    detail: t('recovery.unresponsive.detail'),
+    buttons: [t('recovery.unresponsive.keepWaiting'), t('recovery.unresponsive.forceReload'), t('recovery.unresponsive.reopenWindow')],
+    defaultId: 0, cancelId: 0, noLink: true, signal,
+  });
+  if (!live()) return Choice.WAIT;
+  return response === 1 ? Choice.FORCE_RELOAD : response === 2 ? Choice.REOPEN : Choice.WAIT;
+}
+
+// (7362) A fresh main window against the live daemon; never runtime.recover().
+function reopenMainWindow() {
+  const old = state.main;
+  if (!old || !alive(old.window)) return restoreMain();
+  if (state.quitting || state.finalized) return;
+  let bounds = null, maximized = false, fullScreen = false;
+  try {
+    bounds = typeof old.window.getNormalBounds === 'function' ? old.window.getNormalBounds() : old.window.getBounds();
+  } catch {}
+  try { maximized = old.window.isMaximized(); } catch {}
+  try { fullScreen = old.window.isFullScreen(); } catch {}
+  // The strip owns global ipcMain.handle channels: release them before the
+  // new window registers its own.
+  if (old.strip) { try { old.strip.dispose(); } catch {} old.strip = null; }
+  if (old.cards) { try { old.cards.closeAll(); } catch {} }
+  clearCrashRecovery();
+  invalidateConnection();
+  const host = createMainWindow({ bounds, maximized, fullScreen });
+  old.watch.dispose();
+  try { old.window.destroy(); } catch (error) { log('Could not destroy the old window', error); }
+  if (localPages) { try { localPages.watch(); } catch {} }
+  try { host.window.show(); host.window.focus(); } catch {}
+  const pin = runtime?.pinned();
+  if (pin && !updater?.installing && !state.connecting) attach({ ...pin, keepDocument: true }, { reload: true });
+  else connect('connect', { reload: true });
+}
+
+// (7361) Tray recovery never reaches exitCtl.exit / quitNow or the daemon.
+function trayRecover(kind) {
+  if (!mainHandle() || !mainContents()) return restoreMain();
+  if (kind === 'reopen-window') return recoverMain('reopen');
+  restoreMain();
+  recoverMain('force-reload');
+}
+
 async function copyLoginLink() {
   let link = null;
   try { link = await runtime.loginLink(urlOf(mainContents())); } catch {}
@@ -683,6 +861,7 @@ function menuAction(id, focused) {
   if (tray) {
     if (tray.kind === 'show') restoreMain();
     else if (tray.kind === 'check-updates') menuCheck();
+    else if (tray.kind === 'force-reload' || tray.kind === 'reopen-window') trayRecover(tray.kind);
     else if (exitCtl) exitCtl.exit(tray.exit);
     else quitNow();
     return;
@@ -696,15 +875,19 @@ function menuAction(id, focused) {
       const window = focused || BrowserWindow.getFocusedWindow?.();
       if (window && !alive(window)) break;
       const secondary = window && window !== state.main?.window;
-      // Use the menu accelerator for cards too: a second before-input-event
-      // reload handler would also need to suppress this native menu action.
+      if (!secondary && dashboardUnhealthy()) {
+        recoverMain(id === MENU.FORCE_RELOAD ? 'force-reload' : 'reload');
+        break;
+      }
+      // Plain CmdOrCtrl+R is unbound from MENU.RELOAD (supersedes 597f56668):
+      // native browser views handle plain CmdOrCtrl+R in browser-cards.cjs
+      // before-input-event, while CmdOrCtrl+Shift+R and menu-clicked
+      // MENU.RELOAD stay here with zero duplicate delivery.
       const card = !secondary && state.main?.cards?.focusedContents();
       const contents = secondary ? window.webContents : card || mainContents();
       if (!contents || contents.isDestroyed()) break;
-      if (!secondary && !card && (state.main?.crashRecovery ||
-          navigation.destination(urlOf(contents), state.pin) !== Destination.Dashboard)) {
-        retry();
-      } else if (id === MENU.FORCE_RELOAD) contents.reloadIgnoringCache();
+      if (!secondary && !card) healthyReload(contents, id === MENU.FORCE_RELOAD);
+      else if (id === MENU.FORCE_RELOAD) contents.reloadIgnoringCache();
       else contents.reload();
       break;
     }
@@ -811,14 +994,36 @@ async function confirmRemoteLockRescue(prompt) {
   }
 }
 
-async function cutoverNotice(type, title, message) {
-  const parent = revealForDialog();
-  try {
-    const options = { type: type === 'warning' ? 'warning' : 'info', title, message,
-      buttons: [t('common.ok')], defaultId: 0, cancelId: 0, noLink: true };
-    if (parent) await dialog.showMessageBox(parent, options);
-    else await dialog.showMessageBox(options);
-  } catch {}
+// The extreme-exception dialog: shown only after the consented
+// automatic ladder is OS-refused. Sanitized sub-reason and survivor
+// PID/image lines only (built by RuntimeManager from the closed-set
+// helper diagnostics); the explicit force-stop action is never OK-only
+// and Cancel keeps the current state without quitting silently.
+let cutoverForceDialog = null;
+function confirmCutoverForceStop(context = {}) {
+  const attempt = state.connecting || null;
+  if (attempt && cutoverForceDialog && cutoverForceDialog.attempt === attempt) return cutoverForceDialog.promise;
+  const promise = (async () => {
+    const parent = revealForDialog();
+    const survivors = context && Array.isArray(context.survivors) ? context.survivors : [];
+    const survivorText = survivors.length
+      ? survivors.map(s => t('cutover.forceRetry.survivorLine', { image: s.image, pid: s.pid })).join('\n')
+      : t('cutover.forceRetry.survivorsNone');
+    const options = { type: 'warning', title: t('cutover.forceRetry.title'),
+      message: t('cutover.forceRetry.message', {
+        reason: (context && typeof context.subReason === 'string' && context.subReason) || 'termination_failed',
+        survivors: survivorText,
+      }),
+      buttons: [t('common.cancel'), t('common.forceStopAllWerkschaftRetry')], defaultId: 0, cancelId: 0, noLink: true };
+    try {
+      const answer = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+      return !!answer && answer.response === 1;
+    } catch {
+      return false;
+    }
+  })();
+  if (attempt) cutoverForceDialog = { attempt, promise };
+  return promise;
 }
 
 // ---- startup ---------------------------------------------------------------
@@ -902,9 +1107,8 @@ async function start() {
       setCookie: async (cookie) => { await ses.cookies.set(policy.cookieDetails(cookie)); return true; },
       locale,
       confirmCutoverStopHolders,
+      confirmCutoverForceStop,
       confirmRemoteLockRescue,
-      quitNow,
-      cutoverNotice,
     });
   }
   const closeModule = optional('close');

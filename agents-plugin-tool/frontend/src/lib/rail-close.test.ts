@@ -35,12 +35,15 @@ const t = (key: string, ...args: (string | number)[]) =>
 class FakeElement {
   tagName: string;
   className = "";
+  type = "";
   tabIndex = -1;
   hidden = false;
+  scrollTop = 0;
   isConnected = true;
   focused = false;
   children: FakeElement[] = [];
   attrs: Record<string, string> = {};
+  private listeners: Record<string, (() => void)[]> = {};
   private text = "";
 
   constructor(tag: string) {
@@ -60,12 +63,21 @@ class FakeElement {
     return this.attrs[name] ?? null;
   }
 
+  addEventListener(event: string, listener: () => void): void {
+    (this.listeners[event] ??= []).push(listener);
+  }
+
+  click(): void {
+    for (const listener of this.listeners.click ?? []) listener();
+  }
+
   get textContent(): string {
     return this.text + this.children.map(child => child.textContent).join("");
   }
 
   set textContent(value: string) {
     this.text = String(value);
+    this.children = [];
   }
 
   focus(options?: { preventScroll?: boolean }): void {
@@ -145,12 +157,28 @@ const groupIds = (body: FakeElement, name: string) => {
 const groupItems = (body: FakeElement, name: string) => {
   const section = group(body, name);
   if (!section) return [];
-  return findAll(section, el => el.tagName === "LI").map(li => ({
-    id: li.getAttribute("data-rid"),
-    label: findAll(li, el => el.tagName === "BDI")[0]?.textContent,
-    code: findAll(li, el => el.tagName === "CODE")[0]?.textContent,
-    state: findAll(li, el => el.tagName === "SPAN")[0]?.textContent ?? null,
-  }));
+  return findAll(section, el => el.tagName === "LI").map(li => {
+    const chip = findAll(li, el => el.tagName === "SPAN" && hasClass(el, "rail-close-chip"))[0];
+    return {
+      id: li.getAttribute("data-rid"),
+      title: li.getAttribute("title"),
+      label: findAll(li, el => el.tagName === "BDI")[0]?.textContent,
+      code: findAll(li, el => el.tagName === "CODE")[0]?.textContent ?? null,
+      state: chip?.textContent ?? null,
+      chipClass: chip?.className ?? null,
+      rowClass: li.className,
+    };
+  });
+};
+const groupDisclosure = (body: FakeElement, name: string) => {
+  const section = group(body, name);
+  if (!section) return undefined;
+  return findAll(section, el => el.tagName === "BUTTON" && hasClass(el, "rail-close-disc"))[0];
+};
+const groupList = (body: FakeElement, name: string) => {
+  const section = group(body, name);
+  if (!section) return undefined;
+  return findAll(section, el => el.tagName === "OL" || el.tagName === "UL")[0];
 };
 const bodyNotes = (body: FakeElement) =>
   findAll(body, el => el.tagName === "P").map(p => p.textContent);
@@ -261,6 +289,12 @@ test("isClosePreview validates complete unique membership and safe identifiers",
   assert.equal(isClosePreview(preview({ affected: [], excluded: [] }), "parent"), true);
   const excludedClosed = preview({ excluded: [node("gone", "Gone", "closed"), node("hand", "Handed", "handed_off")] });
   assert.equal(isClosePreview(excludedClosed, "parent"), true);
+  // (6826)=a: unknown nonblank session states are accepted so future/unrecognized states remain visible.
+  for (const unknownState of ["bogus", "constructor", "toString", "unknown"]) {
+    assert.equal(isClosePreview(preview({ affected: [node("kid", "Kid", unknownState)] }), "parent"), true, unknownState);
+    assert.equal(isClosePreview(preview({ excluded: [node("ex", "Ex", unknownState)] }), "parent"), true, unknownState);
+    assert.equal(isClosePreview(preview({ target: node("parent", "Parent", unknownState) }), "parent"), true, unknownState);
+  }
 
   for (const bad of [
     null,
@@ -280,11 +314,14 @@ test("isClosePreview validates complete unique membership and safe identifiers",
     preview({ excluded: [node("..", "Dotdot")] }),
     preview({ excluded: [node("id", "")] }),
     preview({ excluded: [node("id", "   ")] }),
-    preview({ affected: [node("kid", "Kid", "bogus")] }),
-    preview({ affected: [node("kid", "Kid", "constructor")] }),
-    preview({ affected: [node("kid", "Kid", "toString")] }),
+    preview({ affected: [node("kid", "Kid", "")] }),
+    preview({ affected: [node("kid", "Kid", "   ")] }),
+    preview({ target: node("parent", "Parent", "") }),
+    preview({ target: node("parent", "Parent", "closed") }),
+    preview({ target: node("parent", "Parent", "handed_off") }),
     preview({ affected: [node("kid", "Kid", "closed")] }),
     preview({ affected: [node("kid", "Kid", "handed_off")] }),
+    preview({ affected: [node("kid", "Kid", " closed ")] }),
     { ...preview(), affected: "not-array" },
     { ...preview(), token: 7 },
   ]) {
@@ -360,9 +397,21 @@ test("idle leaf still requires the confirmation modal; cancel writes nothing and
   assert.equal(h.confirmations[0]!.options?.opener, opener);
   const body = h.confirmations[0]!.options!.body!;
   assert.equal(body.className, "rail-close");
+  assert.equal(body.getAttribute("data-mode"), "preview");
   assert.equal(body.getAttribute("role"), "region");
+  const notice = findAll(body, el => el.tagName === "P")[0]!;
+  assert.equal(notice.className, "rail-close-notice");
+  assert.equal(notice.textContent, "js.rail.close.effects");
   assert.deepEqual(groupItems(body, "target"), [
-    { id: "leaf", label: "Idle leaf", code: "leaf", state: "js.rail.close.state.idle" },
+    {
+      id: "leaf",
+      title: "leaf",
+      label: "Idle leaf",
+      code: null,
+      state: "js.rail.close.state.idle",
+      chipClass: "rail-close-chip is-quiet",
+      rowClass: "rail-close-row is-quiet",
+    },
   ]);
   assert.deepEqual(groupIds(body, "target"), ["leaf"]);
   assert.equal(group(body, "affected"), undefined);
@@ -403,14 +452,24 @@ test("preview renders target, deepest affected and excluded groups, then close r
 
   const body = h.confirmations[0]!.options!.body!;
   assert.ok(group(body, "target"));
-  assert.deepEqual(groupItems(body, "target").map(x => x.state), ["js.rail.close.state.running"]);
-  assert.deepEqual(groupItems(body, "affected").map(x => [x.id, x.label, x.state]), [
-    ["deep", "Deep", "js.rail.close.state.compacting"],
-    ["kid", "Kid", "js.rail.close.state.holding"],
+  assert.deepEqual(groupItems(body, "target").map(x => [x.id, x.title, x.code, x.state]), [
+    ["parent", "parent", null, "js.rail.close.state.running"],
   ]);
-  assert.deepEqual(groupItems(body, "excluded").map(x => [x.id, x.label, x.state]), [
-    ["closedKid", "Closed kid", "js.rail.close.state.closed"],
-    ["archKid", "Archived kid", "js.rail.close.state.archived"],
+  assert.deepEqual(groupItems(body, "affected").map(x => [x.id, x.label, x.code, x.state]), [
+    ["deep", "Deep", null, "js.rail.close.state.compacting"],
+    ["kid", "Kid", null, "js.rail.close.state.holding"],
+  ]);
+  assert.equal(groupDisclosure(body, "affected"), undefined);
+  assert.deepEqual(groupItems(body, "excluded"), []);
+  const exDisc = groupDisclosure(body, "excluded")!;
+  assert.ok(exDisc);
+  assert.equal(exDisc.getAttribute("aria-expanded"), "false");
+  assert.match(exDisc.textContent, /js\.rail\.close\.excluded_summary\.other\(2\)/);
+  exDisc.click();
+  assert.equal(exDisc.getAttribute("aria-expanded"), "true");
+  assert.deepEqual(groupItems(body, "excluded").map(x => [x.id, x.label, x.code, x.state]), [
+    ["closedKid", "Closed kid", "closedKid", "js.rail.close.state.closed"],
+    ["archKid", "Archived kid", "archKid", "js.rail.close.state.archived"],
   ]);
   assert.match(bodyNotes(body).join("\n"), /js\.rail\.close\.effects/);
 
@@ -709,4 +768,205 @@ test("focus returns to a connected opener or the refound keyed control after a r
   await other.window.WsRailClose!.request("parent", null, other.hooks);
   assert.equal(active.focused, false);
   assert.equal(other.fallback.focused, false);
+});
+
+test("mixed active and inactive descendants fold inactive rows and expand in exact backend deepest-first order", async () => {
+  const plan = preview({
+    target: node("lead", "Lead", "idle"),
+    affected: [
+      node("d1", "Idle deep", "idle"),
+      node("d2", "Running worker", "running"),
+      node("d3", "Parked worker", "parked"),
+      node("d4", "Perm worker", "permission"),
+      node("d5", "Archived child", "archived"),
+      node("d6", "Compacting worker", "compacting"),
+      node("d7", "Holding worker", "holding"),
+      node("d8", "Idle shallow", "idle"),
+    ],
+    excluded: [],
+  });
+  const h = makeEnv(defaultSetup(plan));
+  h.answerConfirm(false);
+  await h.window.WsRailClose!.request("lead", null, h.hooks);
+
+  const body = h.confirmations[0]!.options!.body!;
+  const sec = group(body, "affected")!;
+  assert.equal(findAll(sec, el => el.tagName === "H3")[0]?.textContent, "js.rail.close.affected");
+  const list = groupList(body, "affected")!;
+  assert.equal(list.hidden, false);
+  assert.equal(hasClass(list, "is-expanded"), false);
+  assert.deepEqual(
+    groupItems(body, "affected").map(x => [x.id, x.title, x.code, x.state, x.chipClass, x.rowClass]),
+    [
+      ["d2", "d2", null, "js.rail.close.state.running", "rail-close-chip is-running", "rail-close-row"],
+      ["d4", "d4", null, "js.rail.close.state.permission", "rail-close-chip is-permission", "rail-close-row"],
+      ["d6", "d6", null, "js.rail.close.state.compacting", "rail-close-chip is-compacting", "rail-close-row"],
+      ["d7", "d7", null, "js.rail.close.state.holding", "rail-close-chip is-holding", "rail-close-row"],
+    ],
+  );
+
+  const disc = groupDisclosure(body, "affected")!;
+  assert.ok(disc);
+  assert.equal(disc.type, "button");
+  assert.equal(disc.getAttribute("aria-expanded"), "false");
+  assert.equal(
+    disc.textContent,
+    "js.rail.close.inactive_summary.other(4,js.rail.close.count.idle(2) · js.rail.close.count.parked(1) · js.rail.close.count.archived(1))js.rail.close.expand",
+  );
+
+  // Expanding replaces active-only with the complete deepest-first order and exposes inline IDs.
+  disc.click();
+  assert.equal(disc.getAttribute("aria-expanded"), "true");
+  assert.equal(hasClass(list, "is-expanded"), true);
+  assert.match(disc.textContent, /js\.rail\.close\.collapse$/);
+  assert.deepEqual(
+    groupItems(body, "affected").map(x => [x.id, x.code, x.title]),
+    [
+      ["d1", "d1", "d1"],
+      ["d2", "d2", "d2"],
+      ["d3", "d3", "d3"],
+      ["d4", "d4", "d4"],
+      ["d5", "d5", "d5"],
+      ["d6", "d6", "d6"],
+      ["d7", "d7", "d7"],
+      ["d8", "d8", "d8"],
+    ],
+  );
+
+  // Collapsing restores active-only, hides inline IDs, and resets scrollTop.
+  body.scrollTop = 240;
+  disc.click();
+  assert.equal(disc.getAttribute("aria-expanded"), "false");
+  assert.equal(hasClass(list, "is-expanded"), false);
+  assert.equal(body.scrollTop, 0);
+  assert.deepEqual(groupItems(body, "affected").map(x => [x.id, x.code]), [
+    ["d2", null],
+    ["d4", null],
+    ["d6", null],
+    ["d7", null],
+  ]);
+});
+
+test("all-inactive descendants omit the heading and use affected_summary until expanded", async () => {
+  const plan = preview({
+    target: node("lead", "Quiet lead", "idle"),
+    affected: [node("k1", "Idle one", "idle")],
+    excluded: [],
+  });
+  const h = makeEnv(defaultSetup(plan));
+  h.answerConfirm(false);
+  await h.window.WsRailClose!.request("lead", null, h.hooks);
+
+  const body = h.confirmations[0]!.options!.body!;
+  const sec = group(body, "affected")!;
+  assert.equal(findAll(sec, el => el.tagName === "H3").length, 0);
+  const list = groupList(body, "affected")!;
+  assert.equal(list.hidden, true);
+  assert.equal(list.getAttribute("aria-label"), "js.rail.close.affected");
+  assert.deepEqual(groupItems(body, "affected"), []);
+
+  const disc = groupDisclosure(body, "affected")!;
+  assert.equal(disc.getAttribute("aria-expanded"), "false");
+  assert.equal(
+    disc.textContent,
+    "js.rail.close.affected_summary.one(1,js.rail.close.count.idle(1))js.rail.close.expand",
+  );
+
+  disc.click();
+  assert.equal(list.hidden, false);
+  assert.equal(disc.getAttribute("aria-expanded"), "true");
+  assert.deepEqual(groupItems(body, "affected").map(x => [x.id, x.code, x.state, x.rowClass]), [
+    ["k1", "k1", "js.rail.close.state.idle", "rail-close-row is-quiet"],
+  ]);
+
+  disc.click();
+  assert.equal(list.hidden, true);
+  assert.deepEqual(groupItems(body, "affected"), []);
+});
+
+test("zero inactive descendants omits the disclosure row and keeps active IDs tooltip-only", async () => {
+  const plan = preview({
+    target: node("lead", "Active lead", "running"),
+    affected: [node("w1", "Worker 1", "running"), node("w2", "Worker 2", "permission")],
+    excluded: [],
+  });
+  const h = makeEnv(defaultSetup(plan));
+  h.answerConfirm(false);
+  await h.window.WsRailClose!.request("lead", null, h.hooks);
+
+  const body = h.confirmations[0]!.options!.body!;
+  assert.equal(groupDisclosure(body, "affected"), undefined);
+  assert.deepEqual(groupItems(body, "affected").map(x => [x.id, x.title, x.code]), [
+    ["w1", "w1", null],
+    ["w2", "w2", null],
+  ]);
+});
+
+test("unknown states stay visible in neutral chips on affected/target and stay folded on excluded", async () => {
+  const plan = preview({
+    target: node("lead", "Lead", "unknown"),
+    affected: [
+      node("i1", "Idle kid", "idle"),
+      node("u1", "Mystery kid", "unknown"),
+      node("u2", "Proto kid", "constructor"),
+      node("u3", "ToString kid", "toString"),
+    ],
+    excluded: [
+      node("ex1", "Excluded unknown", "bogus"),
+    ],
+  });
+  const h = makeEnv(defaultSetup(plan));
+  h.answerConfirm(false);
+  await h.window.WsRailClose!.request("lead", null, h.hooks);
+
+  const body = h.confirmations[0]!.options!.body!;
+  assert.deepEqual(groupItems(body, "target").map(x => [x.state, x.chipClass, x.rowClass]), [
+    ["unknown", "rail-close-chip", "rail-close-row"],
+  ]);
+  // Unknown states are active/visible immediately with raw text in a neutral chip.
+  assert.deepEqual(groupItems(body, "affected").map(x => [x.id, x.state, x.chipClass, x.rowClass]), [
+    ["u1", "unknown", "rail-close-chip", "rail-close-row"],
+    ["u2", "constructor", "rail-close-chip", "rail-close-row"],
+    ["u3", "toString", "rail-close-chip", "rail-close-row"],
+  ]);
+  const affDisc = groupDisclosure(body, "affected")!;
+  assert.equal(
+    affDisc.textContent,
+    "js.rail.close.inactive_summary.one(1,js.rail.close.count.idle(1))js.rail.close.expand",
+  );
+  // Excluded session with unknown state stays folded inside the excluded disclosure row.
+  const exList = groupList(body, "excluded")!;
+  assert.equal(exList.hidden, true);
+  assert.equal(exList.getAttribute("aria-label"), "js.rail.close.excluded");
+  assert.deepEqual(groupItems(body, "excluded"), []);
+  const exDisc = groupDisclosure(body, "excluded")!;
+  assert.equal(exDisc.textContent, "js.rail.close.excluded_summary.one(1)js.rail.close.expand");
+
+  exDisc.click();
+  assert.equal(exList.hidden, false);
+  assert.deepEqual(groupItems(body, "excluded").map(x => [x.id, x.code, x.state, x.chipClass]), [
+    ["ex1", "ex1", "bogus", "rail-close-chip"],
+  ]);
+});
+
+test("outcome report preserves data-mode=outcome, .rdnote.bad notes, inline IDs, and no state chips", async () => {
+  const plan = preview({ target: node("parent", "Parent", "running"), affected: [node("kid", "Kid", "idle")] });
+  const pre: CloseOutcome = {
+    closed: [], failed: ["kid"], unattempted: ["parent"], pre_cascade_failure: true, stale: false,
+  };
+  const h = makeEnv(defaultSetup(plan, pre, { status: 500, text: "boom" }));
+  h.answerConfirm(true, true);
+  await h.window.WsRailClose!.request("parent", null, h.hooks);
+
+  const previewBody = h.confirmations[0]!.options!.body!;
+  assert.equal(previewBody.getAttribute("data-mode"), "preview");
+  assert.equal(findAll(previewBody, el => hasClass(el, "rdnote")).length, 0);
+
+  const outcomeBody = h.confirmations[1]!.options!.body!;
+  assert.equal(outcomeBody.getAttribute("data-mode"), "outcome");
+  const badNotes = findAll(outcomeBody, el => el.tagName === "P" && el.className === "rdnote bad");
+  assert.deepEqual(badNotes.map(p => p.textContent), ["js.rail.close.pre_cascade", "boom"]);
+  assert.deepEqual(groupItems(outcomeBody, "failed").map(x => [x.id, x.label, x.code, x.state]), [
+    ["kid", "Kid", "kid", null],
+  ]);
 });

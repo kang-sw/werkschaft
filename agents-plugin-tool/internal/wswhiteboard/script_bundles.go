@@ -1,7 +1,6 @@
 package wswhiteboard
 
 import (
-	"fmt"
 	"strings"
 )
 
@@ -12,8 +11,6 @@ type ScriptPart struct {
 	File string
 	Body string
 }
-
-var whiteboardAnswerScriptFiles = []string{"answers.js", "board-popup-composer.js", "topic-reply-bar.js"}
 
 // ScriptBundles returns the source fragments that are concatenated into the
 // whiteboard's classic script bundles. Generated dashboard modules are not
@@ -27,29 +24,28 @@ func ScriptBundles() (map[string][]ScriptPart, error) {
 	if err != nil {
 		return nil, err
 	}
-	bundles := map[string][]ScriptPart{
-		"form":      convertScriptFragments(form),
-		"viewer":    convertScriptFragments(viewer),
-		"answers":   nil,
-		"doc-frame": convertScriptFragments(docFrame),
-	}
-
-	answers, err := namedScriptParts(whiteboardAnswerScriptFiles, "\n;\n")
+	answers, err := embeddedAnswerParts()
 	if err != nil {
 		return nil, err
 	}
-	bundles["answers"] = answers
-	return bundles, nil
+	return map[string][]ScriptPart{
+		"form":      convertScriptFragments(form),
+		"viewer":    convertScriptFragments(viewer),
+		"answers":   convertScriptFragments(answers),
+		"doc-frame": convertScriptFragments(docFrame),
+	}, nil
 }
 
-func answerScriptParts(answers, popup, reply string) []ScriptFragment {
-	return []ScriptFragment{
-		{File: whiteboardAnswerScriptFiles[0], Body: answers},
-		{Body: "\n;\n"},
-		{File: whiteboardAnswerScriptFiles[1], Body: popup},
-		{Body: "\n;\n"},
-		{File: whiteboardAnswerScriptFiles[2], Body: reply},
-	}
+func answerScriptParts(answers string, popupParts, replyParts []ScriptFragment) []ScriptFragment {
+	out := make([]ScriptFragment, 0, len(popupParts)+len(replyParts)+3)
+	out = append(out,
+		ScriptFragment{File: "answers.js", Body: answers},
+		ScriptFragment{Body: "\n;\n"},
+	)
+	out = append(out, popupParts...)
+	out = append(out, ScriptFragment{Body: "\n;\n"})
+	out = append(out, replyParts...)
+	return out
 }
 
 func convertScriptFragments(in []ScriptFragment) []ScriptPart {
@@ -150,23 +146,26 @@ func embeddedDocFrameParts() ([]ScriptFragment, error) {
 	return docFrameScriptParts(layout, lease, "", svg, ago, chg, code, panel, doc), nil
 }
 
-func namedScriptParts(names []string, sep string) ([]ScriptPart, error) {
-	out := make([]ScriptPart, 0, len(names)*2)
-	for _, name := range names {
-		if strings.HasSuffix(name, ".mjs") {
-			continue
-		}
-		body, err := embeddedAsset(name)
-		if err != nil {
-			return nil, fmt.Errorf("whiteboard script bundle %s: %w", name, err)
-		}
-		if len(body) == 0 {
-			continue
-		}
-		if len(out) > 0 && sep != "" {
-			out = append(out, ScriptPart{Body: sep})
-		}
-		out = append(out, ScriptPart{File: "internal/wswhiteboard/assets/" + name, Body: string(body)})
+func embeddedAnswerParts() ([]ScriptFragment, error) {
+	answers, err := embeddedAsset("answers.js")
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	popupParts := make([]ScriptFragment, 0, len(boardPopupComposerFiles))
+	for _, file := range boardPopupComposerFiles {
+		body, err := embeddedAsset(file)
+		if err != nil {
+			return nil, err
+		}
+		popupParts = append(popupParts, ScriptFragment{File: file, Body: string(body)})
+	}
+	replyParts := make([]ScriptFragment, 0, len(topicReplyBarFiles))
+	for _, file := range topicReplyBarFiles {
+		body, err := embeddedAsset(file)
+		if err != nil {
+			return nil, err
+		}
+		replyParts = append(replyParts, ScriptFragment{File: file, Body: string(body)})
+	}
+	return answerScriptParts(string(answers), popupParts, replyParts), nil
 }

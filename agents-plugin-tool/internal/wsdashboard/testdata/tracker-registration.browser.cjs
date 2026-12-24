@@ -12,7 +12,7 @@ const palette = read('dashboard-tracker-palette.js');
 const nudge = palette.slice(palette.indexOf('  function trackerNudge('));
 const dictionary = JSON.parse(fs.readFileSync(path.join(root, '../wsi18n/tables/en.json'), 'utf8'));
 const css = readAssetSource('wswhiteboard', 'page.css') + readAssetSource('wsdashboard', 'dashboard.css') +
-  readAssetSource('wsdashboard', 'tracker.css') + read('ext-chat-drawer.css');
+  readAssetSource('wsdashboard', 'tracker.css') + readAssetSource('wsdashboard', 'ext-chat-drawer.css');
 const script = 'window.wsT=(k,...a)=>(' + JSON.stringify(dictionary) + '[k]||k).replace(/\\{(\\d+)\\}/g,(_,i)=>a[+i]??"");window.wsTn=wsT;' +
   readAssetSource('wswhiteboard', 'layout-phase.js') + readAssetSource('wswhiteboard', 'activity-lease.js') + readAssetSource('wsdashboard', 'tracker.js') +
   // sessionAuxiliaryReady (dashboard-session-scope.js) admits tracker reads after

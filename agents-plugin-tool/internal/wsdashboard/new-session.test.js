@@ -57,7 +57,8 @@ test('new session saves only successful starts and restores available per-harnes
   env.typeModel('opus'); env.pickMode('plan'); env.pickEffort('high');
   click(start); reply(500, {}, 'error'); assert.equal(writes, 0);
   click(start); reply(201, { id: '1' }); assert.equal(writes, 1);
-  assert.deepEqual(JSON.parse(raw), { harness: 'claude', harnesses: { claude: { model: 'opus', provider: '', mode: 'plan', effort: 'high', iso: 'default' } }, whiteboardOnly: true, whiteboardSidecar: false, userMessagePreRouter: false });
+  // An unsupported sidecar launch writes no sidecar choice.
+  assert.deepEqual(JSON.parse(raw), { harness: 'claude', harnesses: { claude: { model: 'opus', provider: '', mode: 'plan', effort: 'high', iso: 'default' } }, whiteboardOnly: true, userMessagePreRouter: false });
   p.open('root', 'name', btn);
   assert.equal(modelInput.value, 'opus');
   assert.equal(env.checkedMode(), 'plan');
@@ -725,15 +726,21 @@ test('whiteboard-only toggle remembers last choice and seeds whiteboardFirst.<id
   // Turning whiteboardOnly back ON seeds whiteboardFirst.<id>="1" before go() and saves whiteboardOnly=true.
   row('whiteboardOnly').events.click({ target: row('whiteboardOnly') });
   assert.equal(row('whiteboardOnly').attrs['aria-checked'], 'true');
+  assert.equal(row('whiteboardSidecar').attrs['aria-checked'], 'true', 'Whiteboard ON re-applies the default sidecar');
   log.length = 0;
   env.start.events.click({ target: env.start });
+  assert.equal(log.length, 0, 'a default sidecar waits for fresh support');
+  answer();
   assert.equal(log[0][2].whiteboardFirst, true);
+  assert.equal(log[0][2].whiteboardSidecar, true);
   reply(201, { id: 'sess10' });
   const wbIdx = log.findIndex(e => e[0] === 'ls' && e[1] === 'ws.dashboard.whiteboardFirst.sess10');
   const goIdx = log.findIndex(e => e[0] === 'go' && e[1] === '/s/sess10');
   assert.ok(wbIdx >= 0 && goIdx > wbIdx, 'whiteboardFirst.<id> is seeded before go()');
   assert.equal(store.get('ws.dashboard.whiteboardFirst.sess10'), '1');
   assert.equal(JSON.parse(store.get('ws.dashboard.newSession')).whiteboardOnly, true);
+  assert.equal(JSON.parse(store.get('ws.dashboard.newSession')).whiteboardSidecar, true);
+  assert.equal('whiteboardSidecarExplicit' in JSON.parse(store.get('ws.dashboard.newSession')), false, 'a default check sets no marker');
 });
 
 test('pre-router defaults OFF, toggles independently of whiteboard-only, and remembers after a successful 201', () => {
@@ -899,7 +906,7 @@ test('creating a session never triggers post-navigation auto-rename (with label 
   assert.deepEqual(labeledEnv.sessionWrites, []);
 
   // 3. Rail and shell lifecycle scripts carry no post-create auto-rename hook while keeping manual rename.
-  const railSrc = fs.readFileSync(__dirname + '/assets/dashboard-rail.js', 'utf8');
+  const railSrc = readAssetSource('wsdashboard', 'dashboard-rail.js');
   const lifeSrc = readAssetSource('wsdashboard', 'dashboard.js');
   const actionsSrc = fs.readFileSync(__dirname + '/assets/dashboard-actions.js', 'utf8');
   assert.equal(/RENAME_NEW|railRenameNew|ws\.dashboard\.renameNew/.test(railSrc), false);
@@ -1035,7 +1042,7 @@ test('new session resets high-impact grants, persists modes, discovers plugins, 
   const pending = [], posts = [], store = new Map();
   const hs = [{
     harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'],
-    approval_capabilities: {}, whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true
+    approval_capabilities: {}, whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true
   }];
   const plugins = [{ plugin_id: 'plug-a', display_name: 'Plug A', status: 'ready' }];
   const env = makeEnv({
@@ -1049,7 +1056,7 @@ test('new session resets high-impact grants, persists modes, discovers plugins, 
   const click = k => { const r = row(k); assert.ok(r, 'panel row ' + k); r.events.click({ target: r }); };
   store.set('ws.dashboard.newSession', JSON.stringify({
     harness: 'claude', harnesses: {}, whiteboardOnly: true, whiteboardSidecar: true,
-    dashboardControl: true, convHistory: true, computerUse: true, extChat: ['plug-a']
+    dashboardControl: true, convHistory: true, computerUse: true, curlAccess: true, extChat: ['plug-a']
   }));
   env.p.open('root', 'name', env.btn);
   assert.equal(pending.length, 1);
@@ -1058,13 +1065,14 @@ test('new session resets high-impact grants, persists modes, discovers plugins, 
   assert.equal(env.fetchCalls.filter(c => c.url === '/api/ext/chat/plugins').length, 1, 'discovers plugins on open');
   assert.equal(row('whiteboardOnly').getAttribute('aria-checked'), 'true');
   assert.equal(row('whiteboardSidecar').getAttribute('aria-checked'), 'true', 'mode preferences restore');
-  for (const key of ['dashboardControl', 'convHistory', 'computerUse']) {
+  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'curlAccess']) {
     assert.equal(row(key).getAttribute('aria-checked'), 'false', key + ' resets OFF on open');
   }
-  click('dashboardControl'); click('convHistory'); click('computerUse');
+  click('dashboardControl'); click('convHistory'); click('computerUse'); click('curlAccess');
   assert.equal(row('dashboardControl').getAttribute('aria-checked'), 'true');
   assert.equal(row('convHistory').getAttribute('aria-checked'), 'true');
   assert.equal(row('computerUse').getAttribute('aria-checked'), 'true');
+  assert.equal(row('curlAccess').getAttribute('aria-checked'), 'true');
   click('extChat');
   const plugin = env.controlsHost.querySelector('[data-plugin-id="plug-a"]');
   assert.ok(plugin, 'plugin row appears');
@@ -1080,6 +1088,7 @@ test('new session resets high-impact grants, persists modes, discovers plugins, 
   const body = posts[0].body;
   assert.equal(body.dashboardControl, true);
   assert.equal(body.computerUseAccess, true);
+  assert.equal(body.curlAccess, true);
   assert.equal(body.whiteboardSidecar, true);
   assert.equal(body.convHistoryAccess, true);
   assert.deepEqual(JSON.parse(JSON.stringify(body.extChatAccess)), ['plug-a']);
@@ -1088,7 +1097,7 @@ test('new session resets high-impact grants, persists modes, discovers plugins, 
   const saved = JSON.parse(store.get('ws.dashboard.newSession'));
   assert.equal(saved.whiteboardOnly, true);
   assert.equal(saved.whiteboardSidecar, true);
-  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'extChat']) {
+  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'curlAccess', 'extChat']) {
     assert.equal(key in saved, false, key + ' is never persisted');
   }
   env.p.open('root', 'name', env.btn);
@@ -1099,6 +1108,7 @@ test('new session resets high-impact grants, persists modes, discovers plugins, 
   assert.equal(row('dashboardControl').getAttribute('aria-checked'), 'false');
   assert.equal(row('convHistory').getAttribute('aria-checked'), 'false');
   assert.equal(row('computerUse').getAttribute('aria-checked'), 'false');
+  assert.equal(row('curlAccess').getAttribute('aria-checked'), 'false');
   click('extChat');
   assert.equal(env.controlsHost.querySelector('[data-plugin-id="plug-a"]').getAttribute('aria-checked'), 'false', 'chat grants reset on reopen');
   assert.equal(env.fetchCalls.filter(c => c.url === '/api/ext/chat/plugins').length, 3, 'discovery repeats per open and before an extChat preflight');
@@ -1108,7 +1118,7 @@ test('new session refuses unsupported grants and keeps the plain request fast', 
   const pending = [], posts = [];
   const hs = [{
     harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'],
-    approval_capabilities: {}, whiteboard_sidecar: false, dashboard_control: false, computer_use_access: false
+    approval_capabilities: {}, whiteboard_sidecar: false, dashboard_control: false, computer_use_access: false, curl_access: false
   }];
   const env = makeEnv({
     supChoices: { harnesses: hs, tiers: [] },
@@ -1121,8 +1131,9 @@ test('new session refuses unsupported grants and keeps the plain request fast', 
   await settle();
   assert.equal(row('dashboardControl').disabled, true);
   assert.equal(row('computerUse').disabled, true);
+  assert.equal(row('curlAccess').disabled, true);
   assert.equal(row('whiteboardSidecar').disabled, true);
-  for (const key of ['dashboardControl', 'computerUse', 'whiteboardSidecar']) {
+  for (const key of ['dashboardControl', 'computerUse', 'curlAccess', 'whiteboardSidecar']) {
     const r = row(key);
     r.events.click({ target: r });
     assert.equal(r.getAttribute('aria-checked'), 'false', key + ' refuses unsupported enable');
@@ -1135,6 +1146,7 @@ test('new session refuses unsupported grants and keeps the plain request fast', 
   assert.equal(body.whiteboardFirst, true);
   assert.equal(body.dashboardControl, false);
   assert.equal(body.computerUseAccess, false);
+  assert.equal(body.curlAccess, false);
   assert.equal(body.whiteboardSidecar, false);
   assert.deepEqual(JSON.parse(JSON.stringify(body.extChatAccess)), []);
 });
@@ -1143,9 +1155,9 @@ test('new session capability loss during confirmation clears grants and refuses 
   const pending = [], posts = [];
   const supported = {
     harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'],
-    approval_capabilities: {}, whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true
+    approval_capabilities: {}, whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true
   };
-  const lost = { ...supported, whiteboard_sidecar: false, dashboard_control: false, computer_use_access: false };
+  const lost = { ...supported, whiteboard_sidecar: false, dashboard_control: false, computer_use_access: false, curl_access: false };
   const env = makeEnv({
     supChoices: { harnesses: [supported], tiers: [] },
     tkFetch(path, opt, cb) { assert.equal(path, '/support/choices'); pending.push(cb); },
@@ -1156,9 +1168,12 @@ test('new session capability loss during confirmation clears grants and refuses 
   env.p.open('root', 'name', env.btn);
   pending.shift()(200, { harnesses: [supported], tiers: [] });
   await settle();
-  click('dashboardControl'); click('whiteboardSidecar'); click('computerUse');
+  assert.equal(row('whiteboardSidecar').getAttribute('aria-checked'), 'true', 'the sidecar defaults ON');
+  // Uncheck and re-check the default so the sidecar is an explicit choice.
+  click('dashboardControl'); click('whiteboardSidecar'); click('whiteboardSidecar'); click('computerUse'); click('curlAccess');
   assert.equal(row('dashboardControl').getAttribute('aria-checked'), 'true');
   assert.equal(row('whiteboardSidecar').getAttribute('aria-checked'), 'true');
+  assert.equal(row('curlAccess').getAttribute('aria-checked'), 'true');
   env.start.events.click({ target: env.start });
   assert.equal(posts.length, 0);
   assert.equal(pending.length, 1);
@@ -1169,7 +1184,41 @@ test('new session capability loss during confirmation clears grants and refuses 
   assert.equal(row('dashboardControl').getAttribute('aria-checked'), 'false');
   assert.equal(row('whiteboardSidecar').getAttribute('aria-checked'), 'false');
   assert.equal(row('computerUse').getAttribute('aria-checked'), 'false');
+  assert.equal(row('curlAccess').getAttribute('aria-checked'), 'false');
   assert.equal(row('dashboardControl').disabled, true);
+  assert.equal(row('curlAccess').disabled, true);
+});
+
+test('Claude import is blocked while curlAccess is selected and keeps the selection', async () => {
+  const pending = [];
+  const hs = [{
+    harness: 'claude', lead: true, available: true, approval_capabilities: {}, curl_access: true,
+    models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto']
+  }];
+  const env = makeEnv({
+    wsT: s => s,
+    tkFetch(path, opt, cb) { pending.push(cb); }
+  });
+  const { p, btn, docEvents, find } = env;
+  const importBtn = find(p.el, e => e.attrs['data-claude-import-trigger'] === '1');
+  p.open('root', 'name', btn);
+  pending.shift()(200, { harnesses: hs });
+  await settle();
+  const curl = env.panelRow('curlAccess');
+  curl.events.click({ target: curl });
+  assert.equal(curl.attrs['aria-checked'], 'true');
+
+  importBtn.events.click();
+  assert.equal(docEvents.length, 0, 'blocked import dispatches no launch event');
+  assert.equal(env.panelRow('curlAccess').attrs['aria-checked'], 'true', 'blocked import retains curlAccess selection');
+  assert.equal(find(p.el, e => (e.cls || '').split(/\s+/).includes('d-sc-notice')).textContent, 'js.controls.import_unsupported');
+
+  const curl2 = env.panelRow('curlAccess');
+  curl2.events.click({ target: curl2 });
+  assert.equal(curl2.attrs['aria-checked'], 'false');
+  importBtn.events.click();
+  assert.equal(docEvents.length, 1, 'turning curlAccess off restores Claude import');
+  assert.equal(docEvents[0].type, 'ws:claude-import-open');
 });
 
 test('new session chat selection rediscovers plugins before the support preflight', async () => {
@@ -1273,4 +1322,584 @@ test('new session labels and bundle provenance require fresh modern metadata and
   assert.equal(posts.length, 3);
   assert.equal(posts[2].body.tier_bundle, 'bundle-a');
   assert.equal(posts[2].body.tier_bundle_tier, 'small');
+});
+
+test('workflow mode selector gates on capability, reads workspace default, resets on reopen, and disables wsflow on plain folders', async () => {
+  const store = new Map(), posts = [], fetchedUrls = [];
+  let pending, reply, snapHandler = () => Promise.resolve({ ok: false, status: 404, async json() { return null; } });
+  const baseH = {
+    harness: 'claude', lead: true, available: true, approval_capabilities: {},
+    workflow_mode: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'],
+    permission_levels: ['read-only', 'workdir-write']
+  };
+  const legacyH = { ...baseH };
+  delete legacyH.workflow_mode;
+  const env = makeEnv({
+    wsT: (k, ...a) => a.length ? `${k}(${a.join(',')})` : k,
+    localStorage: {
+      getItem: k => store.has(k) ? store.get(k) : null,
+      setItem: (k, v) => store.set(k, String(v))
+    },
+    fetch(url, init) {
+      fetchedUrls.push({ url: String(url), init });
+      if (String(url) === '/api/ext/chat/plugins') return Promise.resolve({ ok: true, status: 200, async json() { return { plugins: [] }; } });
+      return snapHandler(String(url), init);
+    },
+    tkFetch(path, opt, cb) { pending = cb; },
+    railPost(path, body, cb) { posts.push({ path, body }); reply = cb; }
+  });
+  // Load real leadBody semantics so we verify exact wire field emission.
+  env.c.WsRail.leadBody = (root, f) => {
+    const body = { root, harness: String(f.harness || ''), plugin_isolation: f.isolation === 'isolated' ? 'isolated' : 'default' };
+    if (f.level) body.permission_level = String(f.level);
+    else if (f.mode) body.permission_mode = String(f.mode);
+    if (f && typeof f.workflowMode === 'string' && f.workflowMode) body.workflow_mode = f.workflowMode;
+    return body;
+  };
+  env.win.WsWorkflowModeUI = {
+    projectSnapshotUrl(info) {
+      if (!info || !info.target) return '';
+      return '/api/config/snapshot?scope=project&target=' + encodeURIComponent(info.target) + (info.worktree ? '&worktree=' + encodeURIComponent(info.worktree) : '');
+    },
+    effectiveMode(snap) { return snap && snap.workspace_workflow_mode && snap.workspace_workflow_mode.effective_mode || 'wsflow'; },
+    isPlainFolderFallback(snap) {
+      const ws = snap && snap.workspace_workflow_mode;
+      return Boolean(ws && ws.fallback === true && ws.fallback_reason === 'non_git_workspace');
+    }
+  };
+  const wmSec = env.find(env.p.el, e => e.cls.split(/\s+/).includes('ns-wm'));
+  const wmSeg = wmSec && wmSec.querySelector('[role="radiogroup"]');
+  const wmBtn = val => wmSeg.children.find(b => b.attrs['data-wm'] === val);
+  const wmHint = env.find(wmSec, e => e.cls.split(/\s+/).includes('ns-wm-hint'));
+  const click = el => el.events.click({ target: el });
+  const answerChoices = hs => { const cb = pending; pending = null; cb(200, { harnesses: hs }); };
+  const makeBtn = (plain) => {
+    const rws = env.doc.createElement('div'); rws.className = 'rws';
+    const bar = env.doc.createElement('div'); bar.className = 'wsbar';
+    const proj = env.doc.createElement('button'); proj.setAttribute('data-scope-entry', 'project'); proj.setAttribute('data-settings-target', '/proj');
+    bar.appendChild(proj); rws.appendChild(bar);
+    const rwt = env.doc.createElement('div'); rwt.className = 'rwt';
+    const repo = env.doc.createElement('button'); repo.setAttribute('data-scope-entry', 'repo'); repo.setAttribute('data-settings-target', '/proj/wt');
+    rwt.appendChild(repo);
+    const b = env.doc.createElement('button');
+    b.setAttribute('data-name', 'demo');
+    b.setAttribute('data-branch', plain ? '' : 'main');
+    if (plain) b.setAttribute('data-plain-folder', '1');
+    (plain ? rws : rwt).appendChild(b);
+    if (!plain) rws.appendChild(rwt);
+    return b;
+  };
+
+  // 1. Daemon without workflow_mode capability hides selector and omits wire field.
+  const gitBtn = makeBtn(false);
+  env.p.open('/proj/wt', 'demo', gitBtn);
+  assert.equal(wmSec.hidden, true, 'hidden while choices are loading');
+  answerChoices([legacyH]);
+  assert.equal(wmSec.hidden, true, 'hidden when daemon omits workflow_mode');
+  assert.equal(env.p.el.classList.contains('ns-has-wm'), false);
+  env.p.level = '';
+  click(env.start);
+  assert.equal(posts.length, 1);
+  assert.equal('workflow_mode' in posts[0].body, false);
+  reply(201, { id: 's-legacy' });
+
+  // 2. Capable daemon fetches snapshot (without session param), displays dynamic default,
+  //    omits workflow_mode on default, and sends explicit value on both endpoints.
+  snapHandler = () => Promise.resolve({
+    ok: true, status: 200,
+    async json() { return { workspace_workflow_mode: { effective_mode: 'wsflow', fallback: false, fallback_reason: '' } }; }
+  });
+  env.p.open('/proj/wt', 'demo', gitBtn);
+  answerChoices([baseH]);
+  await settle();
+  const snapUrl = fetchedUrls.filter(u => u.url.startsWith('/api/config/snapshot')).pop().url;
+  assert.equal(snapUrl.includes('session='), false, 'snapshot request must omit session param');
+  assert.equal(wmSec.hidden, false);
+  assert.equal(env.p.el.classList.contains('ns-has-wm'), true);
+  assert.equal(wmBtn('').textContent, 'js.lead.workflow_mode.default(js.workflow.mode.wsflow.title)');
+  assert.equal(wmBtn('').attrs['aria-checked'], 'true');
+  assert.equal(wmBtn('wsflow').disabled, false);
+  assert.equal(wmHint.hidden, true);
+
+  // Default selected omits workflow_mode on POST /agents/leads.
+  posts.length = 0;
+  env.p.level = '';
+  click(env.start);
+  assert.equal(posts[0].path, '/agents/leads');
+  assert.equal('workflow_mode' in posts[0].body, false);
+  reply(201, { id: 's-def' });
+
+  // Explicit "vanilla" sent on POST /agents/leads and never saved to localStorage.
+  env.p.open('/proj/wt', 'demo', gitBtn);
+  answerChoices([baseH]);
+  await settle();
+  wmSeg.dispatchEvent({ type: 'click', bubbles: true, target: wmBtn('vanilla') });
+  assert.equal(wmBtn('vanilla').attrs['aria-checked'], 'true');
+  posts.length = 0;
+  env.p.level = '';
+  click(env.start);
+  assert.equal(posts.length, 0, 'explicit workflow_mode waits for fresh capability preflight');
+  answerChoices([baseH]);
+  assert.equal(posts[0].path, '/agents/leads');
+  assert.equal(posts[0].body.workflow_mode, 'vanilla');
+  reply(201, { id: 's-van' });
+  const saved = JSON.parse(store.get('ws.dashboard.newSession'));
+  assert.equal('workflowMode' in saved, false, 'workflowMode is never persisted to localStorage');
+  assert.equal('workflow_mode' in saved, false);
+
+  // Capability loss in leadPreflight refuses explicit vanilla (without and with permission level).
+  const errEl = env.find(env.p.el, e => e.cls === 'spnote err');
+  for (const level of ['', 'read-only']) {
+    env.p.open('/proj/wt', 'demo', gitBtn);
+    answerChoices([baseH]);
+    await settle();
+    wmSeg.dispatchEvent({ type: 'click', bubbles: true, target: wmBtn('vanilla') });
+    assert.equal(wmBtn('vanilla').attrs['aria-checked'], 'true');
+    posts.length = 0;
+    env.p.level = level;
+    click(env.start);
+    assert.equal(posts.length, 0, 'preflight gates explicit vanilla before POST');
+    answerChoices([legacyH]);
+    assert.equal(posts.length, 0, `capability loss refuses explicit vanilla (level=${level || 'none'})`);
+    assert.match(errEl.textContent, /js\.controls\.changed/);
+    assert.equal(wmSec.hidden, true, 'lost capability hides workflow mode selector');
+    assert.equal(env.p.workflowMode, '', 'lost capability clears explicit workflowMode');
+    // Workspace default omits workflow_mode and still posts cleanly.
+    env.p.level = '';
+    click(env.start);
+    assert.equal(posts.length, 1, 'workspace default still posts after capability loss');
+    assert.equal('workflow_mode' in posts[0].body, false);
+    reply(201, { id: `s-loss-def-${level || 'none'}` });
+  }
+
+  // Claude Import is blocked while explicit workflow_mode is selected; switching back clears notice.
+  const importBtn = env.find(env.p.el, e => e.attrs['data-claude-import-trigger'] === '1');
+  env.p.open('/proj/wt', 'demo', gitBtn);
+  answerChoices([baseH]);
+  await settle();
+  env.docEvents.length = 0;
+  wmSeg.dispatchEvent({ type: 'click', bubbles: true, target: wmBtn('vanilla') });
+  importBtn.events.click();
+  assert.equal(env.docEvents.length, 0, 'blocked import dispatches no ws:claude-import-open event');
+  assert.equal(env.find(env.p.el, e => (e.cls || '').split(/\s+/).includes('d-sc-notice')).textContent, 'js.controls.import_unsupported');
+  assert.equal(wmBtn('vanilla').attrs['aria-checked'], 'true', 'blocked import retains workflow mode selection');
+  wmSeg.dispatchEvent({ type: 'click', bubbles: true, target: wmBtn('') });
+  assert.equal(env.find(env.p.el, e => (e.cls || '').split(/\s+/).includes('d-sc-notice')).textContent, '', 'switching back to default clears import notice');
+  importBtn.events.click();
+  assert.equal(env.docEvents.length, 1, 'workspace default restores Claude import');
+  assert.equal(env.docEvents[0].type, 'ws:claude-import-open');
+
+  // Reopening always resets to workspace default even after an explicit vanilla start.
+  env.p.open('/proj/wt', 'demo', gitBtn);
+  answerChoices([baseH]);
+  await settle();
+  assert.equal(wmBtn('').attrs['aria-checked'], 'true', 'modal resets to default on reopen');
+
+  // Explicit "wsflow" sent on POST /agents/leads/permission too.
+  wmSeg.dispatchEvent({ type: 'click', bubbles: true, target: wmBtn('wsflow') });
+  posts.length = 0;
+  env.p.level = 'read-only';
+  click(env.start);
+  answerChoices([baseH]);
+  assert.equal(posts[0].path, '/agents/leads/permission');
+  assert.equal(posts[0].body.workflow_mode, 'wsflow');
+  reply(201, { id: 's-wsf-perm' });
+
+  // 3. Verified plain folder fallback disables wsflow, shows hint, and clears prior wsflow pick.
+  let resolveSnap;
+  snapHandler = () => new Promise(res => { resolveSnap = res; });
+  env.p.open('/proj/wt', 'demo', gitBtn);
+  answerChoices([baseH]);
+  wmSeg.dispatchEvent({ type: 'click', bubbles: true, target: wmBtn('wsflow') });
+  assert.equal(wmBtn('wsflow').attrs['aria-checked'], 'true');
+  resolveSnap({
+    ok: true, status: 200,
+    async json() { return { workspace_workflow_mode: { effective_mode: 'vanilla', fallback: true, fallback_reason: 'non_git_workspace' } }; }
+  });
+  await settle();
+  assert.equal(wmBtn('wsflow').disabled, true);
+  assert.equal(wmBtn('wsflow').attrs['aria-disabled'], 'true');
+  assert.equal(wmBtn('wsflow').title, 'js.lead.workflow_mode.plain_hint');
+  assert.equal(wmBtn('').attrs['aria-checked'], 'true', 'plain folder fallback clears prior wsflow selection');
+  assert.equal(wmBtn('').textContent, 'js.lead.workflow_mode.default(js.workflow.mode.vanilla.title)');
+  assert.equal(wmHint.hidden, false);
+
+  // 4. Plain folder button with explicit vanilla config (fallback: false) still disables wsflow.
+  const plainBtn = makeBtn(true);
+  snapHandler = () => Promise.resolve({
+    ok: true, status: 200,
+    async json() { return { workspace_workflow_mode: { effective_mode: 'vanilla', fallback: false, fallback_reason: '' } }; }
+  });
+  env.p.open('/proj', 'demo', plainBtn);
+  answerChoices([baseH]);
+  await settle();
+  assert.equal(wmBtn('wsflow').disabled, true);
+  assert.equal(wmBtn('wsflow').attrs['aria-disabled'], 'true');
+  assert.equal(wmHint.hidden, false);
+  assert.equal(wmBtn('').textContent, 'js.lead.workflow_mode.default(js.workflow.mode.vanilla.title)');
+});
+
+const NS_KEY = 'ws.dashboard.newSession';
+const dgCapH = {
+  harness: 'claude', lead: true, available: true, approval_capabilities: {},
+  workflow_prefer_subagent: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'],
+  permission_levels: ['read-only', 'workdir-write']
+};
+const dgLegacyH = { ...dgCapH };
+delete dgLegacyH.workflow_prefer_subagent;
+
+// delegationEnv opens New Session on a git worktree button whose workspace
+// snapshot carries the delegation default chosen by the test.
+function delegationEnv(extra = {}) {
+  const store = new Map(), posts = [], pending = [];
+  const state = { snap: () => Promise.resolve({ ok: true, status: 200, async json() { return {}; } }) };
+  const env = makeEnv({
+    withoutDraft: extra.withoutDraft,
+    localStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)) },
+    fetch(url, init) {
+      if (String(url) === '/api/ext/chat/plugins') return Promise.resolve({ ok: true, status: 200, async json() { return { plugins: [] }; } });
+      return state.snap(String(url), init);
+    },
+    tkFetch(path, opt, cb) { assert.equal(path, '/support/choices'); pending.push(cb); },
+    railPost(path, body, cb) { posts.push({ path, body, cb }); }
+  });
+  // Model the rail's generation guard so a stale open's answers are dropped.
+  env.c.rpLive = (P, gen) => P.gen === gen;
+  env.win.WsWorkflowModeUI = {
+    projectSnapshotUrl(info) { return info && info.target ? '/api/config/snapshot?scope=project&target=' + encodeURIComponent(info.target) : ''; },
+    effectiveMode() { return 'wsflow'; },
+    isPlainFolderFallback() { return false; }
+  };
+  const rws = env.doc.createElement('div'); rws.className = 'rws';
+  const bar = env.doc.createElement('div'); bar.className = 'wsbar';
+  const proj = env.doc.createElement('button'); proj.setAttribute('data-scope-entry', 'project'); proj.setAttribute('data-settings-target', '/proj');
+  bar.appendChild(proj); rws.appendChild(bar);
+  const rwt = env.doc.createElement('div'); rwt.className = 'rwt';
+  const btn = env.doc.createElement('button');
+  btn.setAttribute('data-name', 'demo');
+  btn.setAttribute('data-branch', 'main');
+  rwt.appendChild(btn); rws.appendChild(rwt);
+  const has = (e, c) => (e.cls || '').split(/\s+/).includes(c);
+  const reply = v => ({ ok: true, status: 200, async json() { return v === undefined ? {} : { workspace_workflow_prefer_subagent: v }; } });
+  return {
+    env, store, posts, pending, state, reply,
+    dgSec: env.find(env.p.el, e => has(e, 'ns-dg')),
+    dgSw: env.find(env.p.el, e => e.attrs['data-prefer-subagent-switch'] === '1'),
+    importBtn: env.find(env.p.el, e => e.attrs['data-claude-import-trigger'] === '1'),
+    open() { env.p.level = ''; env.p.open('/proj/wt', 'demo', btn); },
+    answer(hs) { assert.ok(pending.length, 'a choices read is pending'); pending.shift()(200, { harnesses: hs, tiers: [] }); },
+    snapWith(v) { state.snap = () => Promise.resolve(reply(v)); },
+    errText: () => env.find(env.p.el, e => e.cls === 'spnote err').textContent,
+    notice: () => env.find(env.p.el, e => has(e, 'd-sc-notice')).textContent,
+    imports: () => env.docEvents.filter(e => e.type === 'ws:claude-import-open').length,
+    row: k => env.panelRow(k),
+    click: el => el.events.click({ target: el }),
+    saved: () => JSON.parse(store.get(NS_KEY)),
+  };
+}
+
+test('delegation switch gates on capability, follows the workspace default, and sends only a touched posture', async () => {
+  const t = delegationEnv();
+  t.open();
+  assert.equal(t.dgSec.hidden, true, 'hidden while choices load');
+  t.answer([dgLegacyH]);
+  await settle();
+  assert.equal(t.dgSec.hidden, true, 'hidden when the daemon does not advertise support');
+  t.click(t.env.start);
+  assert.equal(t.posts.length, 1, 'a plain launch posts without a preflight');
+  assert.equal('workflowPreferSubagent' in t.posts[0].body, false);
+  t.posts[0].cb(201, { id: 's-legacy' });
+
+  // The workspace default seeds an untouched switch, and an untouched launch omits the field.
+  t.snapWith('off');
+  t.open();
+  t.answer([dgCapH]);
+  await settle();
+  assert.equal(t.dgSec.hidden, false);
+  assert.equal(t.env.p.el.classList.contains('ns-has-wm'), true);
+  assert.equal(t.dgSw.attrs['aria-checked'], 'false', 'a workspace off seeds the switch');
+  assert.equal(t.dgSw.disabled, false);
+  t.posts.length = 0;
+  t.click(t.env.start);
+  assert.equal(t.pending.length, 0, 'an untouched posture skips the preflight');
+  assert.equal(t.posts.length, 1);
+  assert.equal('workflowPreferSubagent' in t.posts[0].body, false, 'an untouched posture inherits the cascade');
+  t.posts[0].cb(201, { id: 's-untouched' });
+
+  // An absent snapshot field means builtin on; a touched posture waits for fresh support.
+  t.snapWith(undefined);
+  t.open();
+  t.answer([dgCapH]);
+  await settle();
+  assert.equal(t.dgSw.attrs['aria-checked'], 'true', 'an absent field means on');
+  t.click(t.dgSw);
+  assert.equal(t.dgSw.attrs['aria-checked'], 'false');
+  t.posts.length = 0;
+  t.click(t.env.start);
+  assert.equal(t.posts.length, 0, 'a touched posture waits for fresh support');
+  t.answer([dgCapH]);
+  assert.equal(t.posts[0].path, '/agents/leads');
+  assert.equal(t.posts[0].body.workflowPreferSubagent, 'off');
+  t.posts[0].cb(201, { id: 's-off' });
+  const saved = t.saved();
+  assert.equal('workflowPreferSubagent' in saved, false, 'the posture is never persisted');
+  assert.equal('workflow_prefer_subagent' in saved, false);
+
+  // Reopening resets to the workspace default; toggling back still pins the value.
+  t.snapWith('off');
+  t.open();
+  t.answer([dgCapH]);
+  await settle();
+  assert.equal(t.dgSw.attrs['aria-checked'], 'false', 'reopen resets to the workspace default');
+  t.click(t.dgSw);
+  t.click(t.dgSw);
+  assert.equal(t.dgSw.attrs['aria-checked'], 'false');
+  t.posts.length = 0;
+  t.env.p.level = 'read-only';
+  t.click(t.env.start);
+  assert.equal(t.posts.length, 0);
+  t.answer([dgCapH]);
+  assert.equal(t.posts[0].path, '/agents/leads/permission');
+  assert.equal(t.posts[0].body.workflowPreferSubagent, 'off', 'toggling back to the default still pins it');
+  t.posts[0].cb(201, { id: 's-perm' });
+});
+
+test('delegation keeps a touched posture across late snapshots and unknown support, blocks Claude import, and refuses on loss', async () => {
+  const t = delegationEnv();
+  const resolvers = [];
+  t.state.snap = () => new Promise(res => resolvers.push(res));
+  t.open();
+  t.answer([dgCapH]);
+  t.open();
+  t.answer([dgCapH]);
+  resolvers[0](t.reply('off'));
+  await settle();
+  assert.equal(t.dgSw.attrs['aria-checked'], 'true', 'a stale open snapshot is ignored');
+  t.click(t.dgSw);
+  resolvers[1](t.reply('on'));
+  await settle();
+  assert.equal(t.dgSw.attrs['aria-checked'], 'false', 'a late snapshot never resets a touched posture');
+
+  // Unknown support keeps the touched posture visible but disabled.
+  t.env.c.supChoices.wsStale = true;
+  t.env.p.permSync(true);
+  assert.equal(t.dgSec.hidden, false, 'a touched posture stays visible while support is unknown');
+  assert.equal(t.dgSw.disabled, true);
+  t.click(t.dgSw);
+  assert.equal(t.dgSw.attrs['aria-checked'], 'false', 'a disabled switch ignores clicks');
+  t.answer([dgCapH]);
+  assert.equal(t.dgSw.disabled, false);
+  assert.equal(t.dgSw.attrs['aria-checked'], 'false', 'the touched posture survives the reconnect');
+
+  // Claude Import cannot carry the override and keeps the selection.
+  t.env.docEvents.length = 0;
+  t.importBtn.events.click();
+  assert.equal(t.imports(), 0, 'a touched posture blocks Claude import');
+  assert.equal(t.notice(), 'js.controls.import_delegation');
+  assert.equal(t.dgSw.attrs['aria-checked'], 'false', 'a blocked import keeps the posture');
+
+  // Capability loss in the preflight refuses the launch and resets the posture.
+  t.posts.length = 0;
+  t.click(t.env.start);
+  assert.equal(t.posts.length, 0);
+  t.answer([dgLegacyH]);
+  assert.equal(t.posts.length, 0, 'lost support never posts the posture');
+  assert.match(t.errText(), /js\.controls\.changed/);
+  assert.equal(t.dgSec.hidden, true, 'lost support hides the switch');
+  t.click(t.env.start);
+  assert.equal(t.posts.length, 1, 'the reset posture launches plainly');
+  assert.equal('workflowPreferSubagent' in t.posts[0].body, false);
+  t.posts[0].cb(201, { id: 's-after-loss' });
+
+  // An untouched switch leaves Claude Import available.
+  t.snapWith('on');
+  t.open();
+  t.answer([dgCapH]);
+  await settle();
+  t.env.docEvents.length = 0;
+  t.importBtn.events.click();
+  assert.equal(t.imports(), 1, 'an untouched posture allows Claude import');
+});
+
+test('without the generated draft the delegation switch stays touch-only and the saved sidecar choice is carried', async () => {
+  const t = delegationEnv({ withoutDraft: true });
+  const sideH = { ...dgCapH, whiteboard_sidecar: true };
+  t.store.set(NS_KEY, JSON.stringify({ harness: 'claude', harnesses: {}, whiteboardOnly: true, whiteboardSidecar: true, whiteboardSidecarExplicit: true }));
+  t.snapWith('off');
+  t.open();
+  t.answer([sideH]);
+  await settle();
+  assert.equal(t.dgSec.hidden, false);
+  assert.equal(t.dgSw.attrs['aria-checked'], 'false', 'the workspace default seeds the switch');
+  t.click(t.env.start);
+  assert.equal(t.posts.length, 1, 'an untouched posture posts without a preflight');
+  assert.equal('workflowPreferSubagent' in t.posts[0].body, false);
+  assert.equal(t.posts[0].body.whiteboardSidecar, false, 'no sidecar is requested without the draft');
+  t.posts[0].cb(201, { id: 's-plain' });
+  let saved = t.saved();
+  assert.equal(saved.whiteboardSidecar, true, 'the saved sidecar choice is carried');
+  assert.equal(saved.whiteboardSidecarExplicit, true, 'the saved marker is carried');
+
+  t.open();
+  t.answer([sideH]);
+  await settle();
+  t.click(t.dgSw);
+  assert.equal(t.dgSw.attrs['aria-checked'], 'true');
+  t.posts.length = 0;
+  t.click(t.env.start);
+  assert.equal(t.posts.length, 0, 'a touched posture waits for fresh support');
+  t.answer([sideH]);
+  assert.equal(t.posts[0].body.workflowPreferSubagent, 'on');
+  t.posts[0].cb(201, { id: 's-on' });
+  saved = t.saved();
+  assert.equal('workflowPreferSubagent' in saved, false);
+  assert.equal(saved.whiteboardSidecar, true);
+
+  t.open();
+  t.answer([sideH]);
+  await settle();
+  assert.equal(t.dgSw.attrs['aria-checked'], 'false', 'reopen resets the posture');
+  t.click(t.dgSw);
+  t.env.docEvents.length = 0;
+  t.importBtn.events.click();
+  assert.equal(t.imports(), 0, 'a touched posture blocks Claude import');
+  assert.match(t.errText(), /js\.controls\.import_delegation/);
+  t.posts.length = 0;
+  t.click(t.env.start);
+  t.answer([{ ...sideH, workflow_prefer_subagent: false }]);
+  assert.equal(t.posts.length, 0, 'lost support refuses the posture');
+  assert.match(t.errText(), /js\.controls\.changed/);
+  assert.equal(t.dgSec.hidden, true);
+});
+
+test('the sidecar defaults ON with known support, never blocks import by default, and saves a marker only for explicit choices', async () => {
+  const t = delegationEnv();
+  const sideH = { ...dgCapH, whiteboard_sidecar: true };
+  t.open();
+  t.answer([sideH]);
+  await settle();
+  assert.equal(t.row('whiteboardSidecar').getAttribute('aria-checked'), 'true', 'Whiteboard ON with support checks the sidecar');
+  t.env.docEvents.length = 0;
+  t.importBtn.events.click();
+  assert.equal(t.imports(), 1, 'a default sidecar never blocks Claude import');
+  assert.equal(t.row('whiteboardSidecar').getAttribute('aria-checked'), 'true');
+  assert.equal(t.store.has(NS_KEY), false, 'import writes no sidecar choice');
+
+  t.click(t.env.start);
+  assert.equal(t.posts.length, 0, 'a default sidecar waits for fresh support');
+  t.answer([sideH]);
+  assert.equal(t.posts[0].body.whiteboardSidecar, true);
+  t.posts[0].cb(201, { id: 's-default' });
+  let saved = t.saved();
+  assert.equal(saved.whiteboardSidecar, true);
+  assert.equal('whiteboardSidecarExplicit' in saved, false, 'a default check sets no marker');
+
+  // An explicit uncheck saves the marker and survives reopen.
+  t.open();
+  t.answer([sideH]);
+  await settle();
+  t.click(t.row('whiteboardSidecar'));
+  assert.equal(t.row('whiteboardSidecar').getAttribute('aria-checked'), 'false');
+  t.posts.length = 0;
+  t.click(t.env.start);
+  assert.equal(t.posts.length, 1);
+  assert.equal(t.posts[0].body.whiteboardSidecar, false);
+  t.posts[0].cb(201, { id: 's-unchecked' });
+  saved = t.saved();
+  assert.equal(saved.whiteboardSidecar, false);
+  assert.equal(saved.whiteboardSidecarExplicit, true);
+  t.open();
+  t.answer([sideH]);
+  await settle();
+  assert.equal(t.row('whiteboardSidecar').getAttribute('aria-checked'), 'false', 'an explicit uncheck survives reopen');
+
+  // An explicit check keeps the Claude Import refusal.
+  t.click(t.row('whiteboardSidecar'));
+  t.env.docEvents.length = 0;
+  t.importBtn.events.click();
+  assert.equal(t.imports(), 0, 'an explicit sidecar check blocks Claude import');
+  assert.equal(t.notice(), 'js.controls.import_unsupported');
+});
+
+test('sidecar launches carry the saved choice when Whiteboard is OFF or support drops, and save after the modal closes', async () => {
+  const t = delegationEnv();
+  const sideH = { ...dgCapH, whiteboard_sidecar: true }, noSideH = { ...dgCapH, whiteboard_sidecar: false };
+  // A legacy false without a marker is unset, so the default applies.
+  t.store.set(NS_KEY, JSON.stringify({ harness: 'claude', harnesses: {}, whiteboardOnly: true, whiteboardSidecar: false }));
+  t.open();
+  t.answer([sideH]);
+  await settle();
+  assert.equal(t.row('whiteboardSidecar').getAttribute('aria-checked'), 'true', 'a legacy false without a marker gets the default');
+  t.click(t.env.start);
+  assert.equal(t.posts.length, 0);
+  t.answer([noSideH]);
+  assert.equal(t.posts.length, 1, 'a lost default sidecar is not a refusal');
+  assert.equal(t.posts[0].body.whiteboardSidecar, false, 'the lost default is dropped from the launch');
+  assert.doesNotMatch(t.errText(), /js\.controls\.changed/);
+  t.posts[0].cb(201, { id: 's-lost-default' });
+  let saved = t.saved();
+  assert.equal(saved.whiteboardSidecar, false, 'the saved value is carried');
+  assert.equal('whiteboardSidecarExplicit' in saved, false);
+
+  // Whiteboard OFF carries the saved explicit choice and marker.
+  t.store.set(NS_KEY, JSON.stringify({ harness: 'claude', harnesses: {}, whiteboardOnly: true, whiteboardSidecar: false, whiteboardSidecarExplicit: true }));
+  t.open();
+  t.answer([sideH]);
+  await settle();
+  assert.equal(t.row('whiteboardSidecar').getAttribute('aria-checked'), 'false', 'an explicit uncheck is kept');
+  t.click(t.row('whiteboardOnly'));
+  assert.equal(t.row('whiteboardSidecar').getAttribute('aria-checked'), 'false');
+  t.posts.length = 0;
+  t.click(t.env.start);
+  assert.equal(t.posts.length, 1);
+  assert.equal(t.posts[0].body.whiteboardFirst, false);
+  assert.equal(t.posts[0].body.whiteboardSidecar, false);
+  t.posts[0].cb(201, { id: 's-wb-off' });
+  saved = t.saved();
+  assert.equal(saved.whiteboardOnly, false);
+  assert.equal(saved.whiteboardSidecar, false);
+  assert.equal(saved.whiteboardSidecarExplicit, true, 'a forced-off launch carries the marker');
+
+  // A launch that completes after the modal closed still saves the explicit choice.
+  t.store.set(NS_KEY, JSON.stringify({ harness: 'claude', harnesses: {}, whiteboardOnly: true }));
+  t.open();
+  t.answer([sideH]);
+  await settle();
+  t.click(t.row('whiteboardSidecar'));
+  t.click(t.row('whiteboardSidecar'));
+  assert.equal(t.row('whiteboardSidecar').getAttribute('aria-checked'), 'true');
+  t.posts.length = 0;
+  t.click(t.env.start);
+  t.answer([sideH]);
+  assert.equal(t.posts.length, 1);
+  t.env.p.close();
+  t.posts[0].cb(201, { id: 's-closed' });
+  saved = t.saved();
+  assert.equal(saved.whiteboardSidecar, true, 'the pure helper saves after the draft is gone');
+  assert.equal(saved.whiteboardSidecarExplicit, true);
+});
+
+test('a saved explicit sidecar check reports its loss on the first unsupported answer while a default check clears silently', async () => {
+  const t = delegationEnv();
+  const noSideH = { ...dgCapH, whiteboard_sidecar: false };
+  t.store.set(NS_KEY, JSON.stringify({ harness: 'claude', harnesses: {}, whiteboardOnly: true, whiteboardSidecar: true, whiteboardSidecarExplicit: true }));
+  t.open();
+  t.answer([noSideH]);
+  await settle();
+  assert.match(t.errText(), /js\.controls\.changed/, 'the lost explicit check is reported');
+  assert.equal(t.row('whiteboardSidecar').getAttribute('aria-checked'), 'false');
+  t.click(t.env.start);
+  assert.equal(t.posts.length, 1, 'the reported loss does not block the next launch');
+  assert.equal(t.posts[0].body.whiteboardSidecar, false);
+  t.posts[0].cb(201, { id: 's-explicit-lost' });
+  const saved = t.saved();
+  assert.equal(saved.whiteboardSidecar, true, 'an unsupported launch carries the saved choice');
+  assert.equal(saved.whiteboardSidecarExplicit, true);
+
+  t.store.set(NS_KEY, JSON.stringify({ harness: 'claude', harnesses: {}, whiteboardOnly: true, whiteboardSidecar: true }));
+  t.open();
+  t.answer([noSideH]);
+  await settle();
+  assert.doesNotMatch(t.errText(), /js\.controls\.changed/, 'an unmarked saved check clears silently');
+  assert.equal(t.row('whiteboardSidecar').getAttribute('aria-checked'), 'false');
 });

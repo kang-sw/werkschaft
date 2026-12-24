@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wssecret"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -52,6 +53,7 @@ func deniedBasePathsExceptDashboard(homes []string, exempt string) []string {
 		addDashboard(dir)
 		add(filepath.Join(dir, "auth"))
 		add(filepath.Join(dir, "auth", "credentials.json"))
+		add(filepath.Join(dir, "auth", wssecret.KeyringName))
 		// Individual identities also protect hardlinks outside the directory.
 		for _, name := range []string{localhostSecretFile, LANTokenFileName, endpointFileName} {
 			add(filepath.Join(dir, name))
@@ -178,6 +180,8 @@ type denySet struct {
 	homes, bases           []string
 	// lower are bases lowercased, for the case-insensitive prefix check.
 	lower []string
+	// Comparison entries are built with the paths, never during a name check.
+	namePaths, lowerPaths credentialPathMatches
 	// ids are the identities of the bases that exist, at idPaths.
 	ids     []os.FileInfo
 	idPaths []string
@@ -189,6 +193,19 @@ type denySet struct {
 func newDenySet() *denySet { return &denySet{} }
 
 func denySetFor(homes []string) *denySet { return &denySet{fixed: true, homes: homes} }
+
+// Keep the two normalization orders: provider names clean before case folding,
+// while the general deny set historically folds bases before cleaning.
+func (s *denySet) prepareComparisonPaths() {
+	s.namePaths = make(credentialPathMatches, 0, len(s.bases))
+	for _, base := range s.bases {
+		s.namePaths = append(s.namePaths, newCredentialPathMatch(base))
+	}
+	s.lowerPaths = make(credentialPathMatches, 0, len(s.lower))
+	for _, base := range s.lower {
+		s.lowerPaths = append(s.lowerPaths, newDeniedPathMatch(base))
+	}
+}
 
 func (s *denySet) load() {
 	if s.loaded {
@@ -206,6 +223,7 @@ func (s *denySet) load() {
 	for _, base := range s.bases {
 		s.lower = append(s.lower, strings.ToLower(base))
 	}
+	s.prepareComparisonPaths()
 }
 
 // homeDirs are the homes this set checks against.
@@ -236,18 +254,7 @@ func (s *denySet) lexical(path string) bool {
 }
 
 func (s *denySet) containsBasePath(lower string) bool {
-	lower = credentialComparisonPath(lower)
-	for _, base := range s.lower {
-		base = credentialComparisonPath(base)
-		// At or under base, without regard to case: a case-insensitive
-		// volume reads ~/.SSH as ~/.ssh. Both sides are clean, so a prefix
-		// ending at a separator is filepath.Rel's answer without its cost.
-		if lower == base || strings.HasPrefix(lower, base) &&
-			(base[len(base)-1] == '/' || lower[len(base)] == '/') {
-			return true
-		}
-	}
-	return false
+	return s.lowerPaths.contains(credentialComparisonPath(lower))
 }
 
 // identities stats each base once for this request, rather than once per
@@ -312,7 +319,9 @@ func (s *denySet) aliasRoots(roots []string) {
 					continue
 				}
 				if rel, err := filepath.Rel(dir, base); err == nil {
-					s.lower = append(s.lower, strings.ToLower(filepath.Join(rootPaths[i], rel)))
+					base := strings.ToLower(filepath.Join(rootPaths[i], rel))
+					s.lower = append(s.lower, base)
+					s.lowerPaths = append(s.lowerPaths, newDeniedPathMatch(base))
 				}
 			}
 			if filepath.Dir(dir) == dir {

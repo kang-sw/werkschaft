@@ -1,27 +1,27 @@
 ## Ticket ({{.SkillNamespace}}:lead-ticket)
 
-The lead drafts tickets and settles decisions with the user; `ticket-handler` runs `ready/` promotion, epic review, and `ready/` revisions.
+Lead drafts tickets and settles user decisions; `ticket-handler` runs `ready/` promotion, epic review, `ready/` revisions, and `populate-facts` grounding.
 
 ### Inputs
 
-Read `{{.McpNamespace}}/convention.read(name: "ticket-conventions")` once per session. Load `tickets.template(type)` for new tickets, check **both `tickets.checklist` phases (`content` and `intent`)** against written text, and read target plus constraining graph tickets.
+Read `{{.McpNamespace}}/convention.read(name: "ticket-conventions")` once/session. Load `tickets.template(type)` for new tickets; check **both `tickets.checklist` phases (`content` and `intent`)** against written text; read target plus constraining graph tickets.
 
 ### Write
 
-- **Trace first:** check drafts against `## Decisions`, `## Constraints`, phases, verification, `## Prior Decisions`, and changed workflow rules. Resolve contradictions and raise knock-ons together while keeping triggers queued; reopen changes to confirmed decisions rather than self-applying.
+- **Trace first:** check drafts against `## Decisions`, `## Constraints`, phases, verification, `## Prior Decisions`, and changed workflow rules. Fix contradictions and raise knock-ons together; keep triggers queued; reopen confirmed decisions instead of self-applying edits.
 - **Confirmed decisions only:** persist only user-confirmed decisions and handler `auto_confirmed:` items. **Never put unconfirmed decisions into `## Decisions`, even as working state**; queue alternatives, scope, cleanup, and mechanisms first. Research `Proposals` and `Open Questions` are non-authoritative.
 - Record `Rejected:` alternatives, constraints, manuals, verification, obsolete code to retire, and approved mockup links.
-- Create via `tickets.create_empty`, and move or close via `tickets.move` or `tickets.close` (use `git mv` only when those tools are unavailable or fail due to an environment error, never to bypass a review-gate or lease refusal). Never edit `.done/` or `.dropped/`. Frontmatter `title:` uses `workflow.lang` (else English), while body and H1 are English with ASCII stem.
-- Keep epics board-level and draft children separately. `### Result` freezes plan text; append `#### Edition (<hash>) - <date>` for tweaks.
+- Create via `tickets.create_empty`; move/close via `tickets.move`/`tickets.close` (use `git mv` only when those tools are unavailable or fail due to an environment error, never to bypass a review-gate or lease refusal). Never edit `.done/` or `.dropped/`. Frontmatter `title:` uses `workflow.lang` (else English); body/H1 English, ASCII stem.
+- Keep epics board-level; draft children separately. `### Result` freezes plan text — append `#### Edition (<hash>) - <date>` for tweaks.
 
 ### Open Decision Queue
 
-- Queue **every** unconfirmed ticket-changing item. Lead-raised placement choices (stem, initial status, epic child vs. standalone, which commit) are `announced` or `technical`, never `policy`. Announced defaults and technical decisions require **explicit user acknowledgement before `## Decisions`**, even if skipped in chat; on unclear reach, state your reading and keep it open.
-- One acknowledgement confirms both groups; policy answers alone leave them `[open]`, and new items need their own. Objections or undercutting answers reclassify an item as `policy` under its ID; hold open-policy consequences for the next round.
-- Create the ticket first with `## Open Decision Queue`, `Last ID: (nn)`, and `(nn) [open] [policy|technical|announced] <decision>` (statuses: `open`, `confirmed`, `rejected`, `deferred`); shared items keep one ID across tickets. Under each item line, store its body: a policy item's context, options, and recommendation; an announced item's citation; or a technical item's `<X> over <Y> - <reason>`.
-- On settle: confirmed → `## Decisions` (technical `<Y>` → `Rejected:`); meaningful rejections → `Rejected:` (else drop); deferred → `## Constraints` as out of scope. Corrections reopen items and drop them from `## Decisions`.
-- Once both groups are acknowledged and all policy items are resolved, delete the **entire queue section** before persisting or promoting without re-showing confirmed items.
-- Research tickets never use `## Open Decision Queue`; record their entries in `## Outcome Ledger` instead. For research-derived children, only the Outcome Ledger is authoritative (`Verified Findings` as evidence, `Confirmed Decisions` as contract); if absent, ask to add one or settle via queue.
+- Queue **every** unconfirmed ticket-changing item. Placement choices (stem, initial status, epic child vs. standalone, commit) are `announced` or `technical`, never `policy`; both require **explicit user acknowledgement before `## Decisions`** (even if skipped in chat). On unclear reach, state your reading and keep `[open]`.
+- One explicit ack confirms presented `announced` and `technical` items (not unanswered `policy`); policy answers alone leave them `[open]`; new items need their own ack. Objections/undercutting answers reclassify an item as `policy` under its ID; hold open-policy consequences for next round.
+- For non-research tickets, create the ticket first with `## Open Decision Queue`, `Last ID: (nn)` (minting new IDs above the highest across task, replies, and members), and `(nn) [open] [policy|technical|announced] <decision>` (`open`/`confirmed`/`rejected`/`deferred`); shared items keep one ID across tickets. Body: policy context/options/rec, announced citation, or technical `<X> over <Y> - <reason>`.
+- Settle each item then remove it from the queue: `confirmed` → `## Decisions` (technical `<Y>` → `Rejected:`); meaningful rejections → `Rejected:` (else drop); `deferred` → `## Constraints` (out of scope). Corrections reopen and drop from `## Decisions`.
+- Delete the **entire queue section** once no `[open]` items remain (both groups acknowledged and no policy item left), without re-showing confirmed items.
+- Research tickets use `## Outcome Ledger`, never `## Open Decision Queue`. For research-derived children, only the Outcome Ledger is authoritative (`Verified Findings` = evidence, `Confirmed Decisions` = contract); if absent, ask to add one or settle via the derived child's queue (never on the research ticket).
 <!-- ws:override:TicketQueueWhiteboard -->
 #### Response format
 
@@ -42,22 +42,22 @@ Keep heading, group labels, and status tags in English; write other text in the 
 Ask unanswered items in order, omitting empty groups. Show each policy question once in full, then re-ask as `(nn) [open] <decision>`. Report settled and auto-confirmed IDs and decisions.
 <!-- ws:/override:TicketQueueWhiteboard -->
 
-### Promote, review an epic, or revise
+### Promote, review an epic, revise, or populate facts
 
-- Promote actionable tickets prerequisites-first; run `epic-review` after material epic drift before dependent children; run `revise` for broken contracts or missing Route Facts (facts first). Ordinary `todo/` writes need no handler; epics and research never enter `ready/`.
-- Remove the settled queue, then run **Bundled launch** `ticket-handler`, authority: "workdir-write", naming operation, stems, and branch.
-- **For `revise`:** run in the worker's worktree on its `impl` branch at tier +1 (clamped at `xlarge`) via `ticket-handler:<size>` with `worktree: <path>`, the worker's tier, and **`proposed_resolution:` verbatim** (use the same tier for the reviewer).
-- If subagents lack tools or tier, render and run the handler yourself, routing asks to the user.
+- Promote actionable tickets prerequisites-first; run `epic-review` after material epic drift before dependent children; run `revise` for broken contracts (facts first if Route Facts are missing); run `populate-facts` to ground facts, `## Prior Decisions`, `## Route Facts`, and `- Convention:` sync without Sage review or moves (commits only with a commit branch). Ordinary `todo/` writes need no handler; epics and research never enter `ready/`.
+- Delete settled queues, then run **Bundled launch** `ticket-handler`, authority: "workdir-write", naming operation, stems/paths, and branch (optional commit branch for `populate-facts`).
+- **`revise`:** worker's worktree, `impl` branch; launch `ticket-handler:<size>` with `<size>` = worker tier +1 (capped `xlarge`), `worktree: <path>`, the original worker tier input, and **`proposed_resolution:` verbatim** (the reviewer runs at that elevated selected `<size>`).
+- Subagents lack tools/tier → render and run handler yourself, routing asks to user.
 - Continue the **same handler** across rounds:
-  - `decisions`: ask under ODQ rules; send a per-ID digest (`confirmed`, `rejected`, `deferred`, or `corrected`, which reopens) with reasons and acknowledgement.
-  - `awaiting-confirmation`: **read tickets in full**, check intent, and return corrections; **never edit tickets yourself** (the review stamp hashes the ticket body). Reply `confirm` if clean (no user round).
-  - `done`: relay settlement and auto-confirmed items; `revise` returns to `## Run` to resume.
-  - `blocked`: relay stems and blocker and stop.
+  - `decisions`: ask per ODQ rules; send per-ID digest (`confirmed`|`rejected`|`deferred`|`corrected`, which reopens) with reasons and ack.
+  - `awaiting-confirmation` (conditional): handler auto-proceeds to move/commit when edits are strictly factual/mechanical or auto-confirmed, stamps are current, and overrides allow. When it stops (lead-settled `decisions`, substantive rework, `revise` drift beyond `proposed_resolution:`, or override disabling auto-confirm), **read tickets in full**, check intent, return corrections; **never edit tickets yourself** (stamp hashes body). Reply `confirm` if clean (no user round).
+  - `done`: relay settlement, `auto_confirmed:`, `changes:`, `self_audit:` (when design skipped), `follow_ups:` (when any); `populate-facts` adds `edited:`, `corrections:`, `decision_gaps:`, `unverified:`, `prior_contradictions:`, `relations:`, `Evidence:`, `omitted:`. `revise` returns to `## Run`.
+  - `blocked`: relay stems, blocker, and stop.
 
 ### Drop, close, stops, and output
 
 - Drop via `{{.McpNamespace}}/tickets.close(stem, status: "dropped")` (ungated). Closing to `.done/` stays worker-owned unless requested, while plain folders, `review_phase` set to `off`, and deterministic pure-docs or non-code diffs auto-allow. Code-bearing `done` closes require an independent same-daemon `read-only` receipt in the clone-local project store, and a refused close must never be bypassed with raw `git mv`. When `tickets.close` exposes `review_gate_override` (check `{{.McpNamespace}}/doc` if needed because older servers reject undeclared arguments), only a top-level lead may pass `review_gate_override: true` with a non-blank `reason` for rare exceptions such as a lead-approved `review-scope` `skip` on a code-bearing diff or a cross-machine review lacking a local receipt.
-- Stop on unsettled queue items (except `auto_confirmed:`), a blocked handler, or unagreed persistence.
-- On occupied `impl/*` roots, use a `housekeeping` worktree (launch handler there); **`revise` writes on the worker's `impl` branch**.
-- Commit lead writes via `{{.McpNamespace}}/git.commit` using `expected_branch`; the handler commits its own edits.
-- Next step: start Run for `ready/`, or ask the user (post a `wb:add` ask when using the whiteboard) for epic children, `todo/`, or `ready/` needing confirmation. End standalone Ticket runs with `Ticket: ai-docs/tickets/<status>/<stem>.md` per written ticket, last on its own final line.
+- Stop on unsettled queue items (except `auto_confirmed:`), blocked handler, or unagreed persistence.
+- Occupied `impl/*` root → `housekeeping` worktree (launch handler there); **`revise` writes on the worker's `impl` branch**.
+- Commit lead writes via `{{.McpNamespace}}/git.commit` with `expected_branch`; handler commits its own edits.
+- Next: start Run for `ready/`, or ask the user (post a `wb:add` ask when using the whiteboard) for epic children, `todo/`, or `ready/` needing confirmation. Standalone Ticket runs end with one `Ticket: ai-docs/tickets/<status>/<stem>.md` line per written ticket, grouped last at the end.

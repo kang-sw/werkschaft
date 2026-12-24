@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/cpubudget"
 )
 
 type inputChunk struct {
@@ -46,6 +48,7 @@ type child struct {
 	expires                                       time.Time
 	proc                                          Process
 	pid, payloadPID                               int
+	cpuAdvisory                                   *cpubudget.Advisory // immutable after publication
 	pty                                           bool
 	epoch                                         uint64
 	attachment                                    *subscription
@@ -328,6 +331,7 @@ func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (S
 	return s.status(c.id)
 }
 func (s *Service) launch(c *child, spec SpawnSpec) {
+	monitorCPU := spec.MonitorCPU && spec.Kind == "exec" && spec.Mode == "pipe"
 	p, err := s.opts.Starter.Start(context.Background(), spec)
 	spec = SpawnSpec{}
 	// Adapter calls must stay outside the shared Core/tenant lifecycle lock:
@@ -356,8 +360,13 @@ func (s *Service) launch(c *child, spec SpawnSpec) {
 	c.startedAt = s.opts.Clock.Now().UTC().Format(time.RFC3339Nano)
 	s.pending--
 	s.active++
-	close(c.launched)
 	s.wakeLocked(c)
+	s.mu.Unlock()
+	cpuMonitor := s.startCPUMonitor(c, p, monitorCPU)
+	// Publish launch completion only after the monitor timer is armed. Besides
+	// production ordering, this makes fake-clock monitor tests causal.
+	s.mu.Lock()
+	close(c.launched)
 	s.mu.Unlock()
 	var payloadDone chan struct{}
 	if notifier, ok := p.(PayloadPIDNotifier); ok {
@@ -391,6 +400,7 @@ func (s *Service) launch(c *child, spec SpawnSpec) {
 	}()
 	// One and only one direct-process waiter, even during Stop/Shutdown.
 	exit := p.Wait()
+	cpuMonitor.finish()
 	// The notifier closes before Wait returns; join its buffered publication
 	// so even an instant exit retains the payload PID before becoming terminal.
 	if payloadDone != nil {
@@ -465,7 +475,7 @@ func (s *Service) finishLocked(c *child, exit ExitStatus) {
 	c.terminalAt = s.ordinal
 	s.unconsumed++
 	totals := c.totals
-	e := Event{Op: "exit", ChildID: c.id, Seq: c.ring.next, Totals: &totals, Exit: &exit}
+	e := Event{Op: "exit", ChildID: c.id, Seq: c.ring.next, Totals: &totals, Exit: &exit, CPUAdvisory: c.cpuAdvisory}
 	c.ring.next++
 	c.ring.terminal = &e
 	s.updateEvictionLocked(c)

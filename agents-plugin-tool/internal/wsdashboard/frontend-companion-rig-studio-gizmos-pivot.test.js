@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 function nearVec(actual, expected, eps = 1e-6) {
   assert.equal(actual.length, expected.length);
@@ -205,7 +206,7 @@ function createGizmosFixture({ onIntersect, authorStep } = {}) {
     rigStudioPreview: { syncLegacyGizmoPositions() {} }
   };
   vm.runInNewContext(
-    fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"),
+    readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage-gizmos.js"),
     { window: { WsCompanion: C } }
   );
 
@@ -455,9 +456,9 @@ test("#5 stage integration: equal shift, custom/manual callback, 150-180ms ease,
   });
 
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-preview.js"), "utf8"), ctx);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage-gizmos.js"), ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-quad.js"), "utf8"), ctx);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage.js"), ctx);
 
   const cameraChanges = [];
   const makeEl = () => ({ addEventListener() {}, removeEventListener() {}, setAttribute() {}, replaceChildren() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 480 }) });
@@ -670,9 +671,9 @@ test("#5 realistic DOM OrbitControls: Alt+left capture disables orbit before Orb
   });
 
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-preview.js"), "utf8"), ctx);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage-gizmos.js"), ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-quad.js"), "utf8"), ctx);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"), ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage.js"), ctx);
 
   const cameraChanges = [];
   const makeEl = () => ({ addEventListener() {}, removeEventListener() {}, setAttribute() {}, replaceChildren() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 480 }) });

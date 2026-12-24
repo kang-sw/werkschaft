@@ -2,11 +2,12 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const switchSrc = fs.readFileSync(__dirname + '/assets/dashboard-harness-switch.js', 'utf8');
 const popoverSrc = fs.readFileSync(__dirname + '/assets/dashboard-harness-popover.js', 'utf8');
 const heroSrc = fs.readFileSync(__dirname + '/assets/dashboard-lead-hero.js', 'utf8');
-const streamSrc = fs.readFileSync(__dirname + '/assets/dashboard-stream.js', 'utf8');
+const streamSrc = readAssetSource('wsdashboard', 'dashboard-stream.js');
 const badgeStart = streamSrc.indexOf('  function wsDisabledHarnessBadgeName');
 const badgeEnd = streamSrc.indexOf('  function flushRegionApplies', badgeStart);
 const badgeSlice = streamSrc.slice(badgeStart, badgeEnd);
@@ -598,7 +599,7 @@ test('harness consumers follow session metadata through A/B/A without a topbar p
     return src.slice(match.index, end + match[1].length + 2);
   };
   vm.createContext(ctx);
-  vm.runInContext(fn(fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8'), 'auSessionHarness') + fn(fs.readFileSync(__dirname + '/assets/dashboard-companion-relay.js', 'utf8'), 'sessionInactive'), ctx);
+  vm.runInContext(fn(readAssetSource('wsdashboard', 'dashboard-audit.js'), 'auSessionHarness') + fn(readAssetSource('wsdashboard', 'dashboard-companion-relay.js'), 'sessionInactive'), ctx);
   for (const [harness, running] of [['alpha', '1'], ['beta', '0'], ['alpha', '1']]) {
     identity.harness = harness; identity.running = running;
     assert.equal(ctx.auSessionHarness(), harness);

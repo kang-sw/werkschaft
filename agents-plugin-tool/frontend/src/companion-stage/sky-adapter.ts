@@ -69,6 +69,8 @@ export function createStageSky(gl: WebGL2RenderingContext) {
     bind(program: WebGLProgram) { sky?.bindSamplers(gl, program, 0); },
     getProfileKey: () => profileKey,
     getPrecipCount: () => sky?.getProfile().precipCount ?? 0,
+    /** Bounded work only: a requested sky is baking or crossfading. */
+    isTransitioning: () => !!sky && sky.isTransitioning(),
     needsActiveCadence: () => !!sky && (sky.isTransitioning() || (profileKey === "ground" && precipitationActive(sky.getEnvironmentFrame()))),
     dispose() { sky?.dispose(); sky = null; profileKey = null; qualityProfile = null; previousTime = undefined; },
   };

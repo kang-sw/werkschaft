@@ -390,6 +390,14 @@ func TestPhase3Claude2aSuccess2bFallbackAndQueuedColdRestart(t *testing.T) {
 			})
 			p2 := b.latest()
 			p2.events <- Event{TurnStart: true}
+			wantWake := time.Now().Add(-3 * time.Minute).UnixMilli()
+			runner.conv(id).do(func() {
+				_ = runner.conv(id).update(func(rec *Record) {
+					rec.TurnOpen = true
+					rec.TurnStartedAt = wantWake
+					rec.LastTurnStartedAt = wantWake
+				})
+			})
 			p2.events <- Event{TurnEnd: true, TurnError: rejection}
 
 			waitWSCompact(t, "automatic 2a->2b fallback continuation", func() bool {
@@ -407,6 +415,9 @@ func TestPhase3Claude2aSuccess2bFallbackAndQueuedColdRestart(t *testing.T) {
 			after := runner.conv(id).record()
 			if after.ReplyID != orig.ReplyID || after.WSKey != orig.WSKey || after.AccountSlotID != "slot-b" {
 				t.Fatalf("identity changed across post-resume 2b fallback: before=%+v after=%+v", orig, after)
+			}
+			if after.TurnStartedAt != wantWake || after.LastTurnStartedAt != wantWake {
+				t.Fatalf("2b fallback overwrote wakeup boundary: got TurnStartedAt=%d LastTurnStartedAt=%d, want %d", after.TurnStartedAt, after.LastTurnStartedAt, wantWake)
 			}
 		})
 	}

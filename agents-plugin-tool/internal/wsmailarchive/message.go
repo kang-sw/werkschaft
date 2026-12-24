@@ -41,10 +41,33 @@ type AttachmentRef struct {
 	MIME         string `json:"mime"`
 	SizeBytes    int64  `json:"size_bytes"`
 	SHA256       string `json:"sha256,omitempty"`
+	ContentID    string `json:"content_id,omitempty"`
 	ExtRef       string `json:"ext_ref,omitempty"`
 	URL          string `json:"url,omitempty"`
 	ExternalLink bool   `json:"external_link,omitempty"`
 	BlobID       string `json:"blob_id,omitempty"`
+}
+
+// UnmarshalJSON drops a non-string content_id instead of failing the whole
+// row: pre-validation rows may carry one, and the new typed field must not
+// make them unreadable.
+func (r *AttachmentRef) UnmarshalJSON(data []byte) error {
+	type Alias AttachmentRef
+	aux := struct {
+		*Alias
+		ContentID json.RawMessage `json:"content_id,omitempty"`
+	}{Alias: (*Alias)(r)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	r.ContentID = ""
+	if len(aux.ContentID) > 0 {
+		var s string
+		if err := json.Unmarshal(aux.ContentID, &s); err == nil {
+			r.ContentID = s
+		}
+	}
+	return nil
 }
 
 // Message is one mail_archive_messages row (a copy-on-upsert envelope).
@@ -155,6 +178,11 @@ func normalizeMessage(m Message) (Message, error) {
 			names = append(names, ref.Filename)
 		}
 	}
+	// The single normalize+dedup pass for ContentID tokens (first-wins).
+	// The inline_cids mirror is stamped later, in PutMessage after the
+	// deleted-content merge, so a "{}" placeholder stays a placeholder
+	// until retained metadata has been restored.
+	settleInlineCIDTokens(refs, map[string]struct{}{})
 	m.Attachments = refs
 	m.HasAttachments = len(refs) > 0
 	if m.SizeBytes == 0 && totalSize > 0 {
@@ -224,6 +252,8 @@ func (s *Store) PutMessage(ctx context.Context, m Message) error {
 		if sentAt == "" {
 			sentAt = now
 		}
+		// Stamp the mirror once, from the final (possibly retained) refs.
+		m.MailMetaJSON = stampInlineCIDMirror(m.MailMetaJSON, m.Attachments)
 		attachmentsJSON, err := json.Marshal(m.Attachments)
 		if err != nil {
 			return fmt.Errorf("%w: marshal attachments: %v", ErrInvalidMessage, err)
@@ -635,6 +665,8 @@ func scanMessageRow(row interface{ Scan(dest ...any) error }) (Message, error) {
 		if m.Attachments == nil {
 			m.Attachments = []AttachmentRef{}
 		}
+		// Recover ContentIDs an older binary's trim dropped, from the mirror.
+		m.Attachments = recoverInlineCIDs(m.MailMetaJSON, m.Attachments)
 	}
 	return m, nil
 }

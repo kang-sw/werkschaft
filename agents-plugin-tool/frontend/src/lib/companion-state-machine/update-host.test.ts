@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSandboxHost } from "./host.ts";
 import { MEMORY_INVALID_WARNING } from "./memory.ts";
-import type { FrameHandle, SandboxEnv, SandboxDiagnostic } from "./host.ts";
+import type { FrameHandle, SandboxEnv, SandboxDiagnostic, SandboxState } from "./host.ts";
+import { HARD_STALL_MS, SELF_BUDGET_MS, STRIKE_LIMIT } from "./types.ts";
 import type { HostToBridge, MemoryCommit, MixerUpdate } from "./types.ts";
 
 type Update = Extract<HostToBridge, { type: "update" }>;
@@ -59,6 +60,7 @@ function fixture(opts: { sink?: boolean; sinkThrows?: boolean; onCleanUpdate?: (
 }
 const event = (atMs: number) => ({ kind: "session:switch" as const, atMs, payload: { changed: true } });
 const ctx = () => ({ catalog: { clips: ["idle"] } });
+const hostReasonOf = (s: SandboxState) => s.status === "fallback" ? s.hostReason : undefined;
 
 test("50ms update posts are fire-and-forget; hold has no per-call timeout; ack bounds hard stalls", async () => {
   const f = fixture(); await f.ready();
@@ -70,8 +72,10 @@ test("50ms update posts are fire-and-forget; hold has no per-call timeout; ack b
   f.advance(1);
   const ack = f.updates().at(-1)!;
   assert.equal(ack.ack, true);
-  f.advance(249); assert.equal(f.host.state().status, "active");
+  f.advance(HARD_STALL_MS - 1); assert.equal(f.host.state().status, "active");
   f.advance(1); assert.equal(f.host.state().status, "fallback"); assert.equal(f.removed, true);
+  assert.equal(hostReasonOf(f.host.state()), "hard-stall", "ack stall code");
+  assert.equal(f.diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "hard-stall");
   assert.equal(f.host.isUpdateActive(), false);
 });
 
@@ -124,18 +128,25 @@ test("hidden and collapsed pause posts, keep events and resume once with true el
   f.host.setPaused(false); assert.equal(f.updates().at(-1)!.dtMs, 4000);
 });
 
-test("strikes reset only clean valid results or clean alive; three budget violations stop generation", async () => {
+test("strikes reset only clean valid results or clean alive; strike-limit budget violations stop generation", async () => {
   const f = fixture(); await f.ready(); f.host.startUpdateTicker(ctx);
-  f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: 6 });
+  // Boundary: exactly SELF_BUDGET_MS is within budget and never strikes.
+  f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: SELF_BUDGET_MS });
+  assert.equal(f.diagnostics.some(d => d.kind === "strike"), false, "at-budget hold is clean");
+  f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: SELF_BUDGET_MS + 1 });
   f.advance(50); f.reply(f.updates().at(-1)!, { error: "boom" });
   assert.equal(f.host.state().status, "active");
+  assert.deepEqual(f.diagnostics.filter(d => d.kind === "strike").map(d => d.hostReason), ["self-budget", "handler-throw"]);
   f.advance(50); f.reply(f.updates().at(-1)!, { state: {} });
-  for (let i = 0; i < 2; i++) { f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: 6 }); }
+  for (let i = 0; i < STRIKE_LIMIT - 1; i++) { f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: SELF_BUDGET_MS + 1 }); }
   assert.equal(f.host.state().status, "active");
-  f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: 6 });
+  f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: SELF_BUDGET_MS + 1 });
   assert.equal(f.host.state().status, "fallback");
   const struck = f.host.state();
-  assert.equal(struck.status === "fallback" ? struck.recoverable : undefined, true, "three strikes are transient timing pressure");
+  assert.equal(struck.status === "fallback" ? struck.recoverable : undefined, true, "strike-limit fallbacks are transient timing pressure");
+  assert.equal(hostReasonOf(struck), "self-budget");
+  assert.equal(f.diagnostics.findLast(d => d.kind === "strike")?.hostReason, "self-budget");
+  assert.equal(f.diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "self-budget");
 });
 
 test("epoch-matched clean flags commit once; stale and errored flags never commit", async () => {
@@ -166,14 +177,14 @@ test("legacy and update tickers can coexist without dispatching the wrong contra
 test("clean alive clears ack hard stall and resets strikes; over-budget alive keeps strike count", async () => {
   const f = fixture(); await f.ready(); f.host.startUpdateTicker(ctx);
   // Two budget strikes before the 1 Hz ack.
-  f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: 6 });
-  f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: 6 });
+  f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: SELF_BUDGET_MS + 1 });
+  f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: SELF_BUDGET_MS + 1 });
   assert.equal(f.host.state().status, "active");
   f.advance(900);
   const firstAck = f.updates().at(-1)!;
   assert.equal(firstAck.ack, true);
   // Over-budget alive proves liveness (clears hard stall) without resetting strikes or double-striking.
-  f.send({ type: "alive", seq: firstAck.seq, durationMs: 6 });
+  f.send({ type: "alive", seq: firstAck.seq, durationMs: SELF_BUDGET_MS + 1 });
   f.advance(300);
   assert.equal(f.host.state().status, "active");
   // Next 1 Hz ack gets a clean within-budget alive, resetting strikes to 0.
@@ -181,9 +192,9 @@ test("clean alive clears ack hard stall and resets strikes; over-budget alive ke
   const secondAck = f.updates().at(-1)!;
   assert.equal(secondAck.ack, true);
   f.send({ type: "alive", seq: secondAck.seq, durationMs: 1 });
-  // Two more strikes should stay active because clean alive reset the count.
-  f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: 6 });
-  f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: 6 });
+  // STRIKE_LIMIT-1 more strikes stay active only because clean alive reset
+  // the count (the two pre-ack strikes would otherwise carry over).
+  for (let i = 0; i < STRIKE_LIMIT - 1; i++) { f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: SELF_BUDGET_MS + 1 }); }
   assert.equal(f.host.state().status, "active");
   f.host.dispose();
 });
@@ -207,10 +218,12 @@ test("stepUpdate posts ack:true, resolves holds on alive, returns state/swap, an
   assert.deepEqual(f.swaps, [4]);
 
   const stallPromise = f.host.stepUpdate!(50, [], ctx());
-  f.advance(250);
+  f.advance(HARD_STALL_MS);
   const stalled = await stallPromise;
   assert.equal(stalled.fallback, true);
   assert.equal(f.host.state().status, "fallback");
+  assert.equal(hostReasonOf(f.host.state()), "hard-stall", "stepUpdate stall code");
+  assert.equal(f.diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "hard-stall");
 });
 
 test("stepUpdate replay option carries all injected events plus mark feedback; ordinary batches keep the 32 cap", async () => {
@@ -243,18 +256,20 @@ test("ack and stepUpdate hard watchdogs measure responsive time, invalidate on v
   f.advance(50);
   const ack2 = f.updates().at(-1)!;
   assert.equal(ack2.ack, true);
-  f.advance(200);
+  f.advance(HARD_STALL_MS - 50);
   f.hidden(true);
   f.advance(5000);
   assert.equal(f.host.state().status, "active");
   f.hidden(false);
-  f.advance(249);
-  assert.equal(f.host.state().status, "active", "resumed ack gets a full 250 ms responsive window");
+  f.advance(HARD_STALL_MS - 1);
+  assert.equal(f.host.state().status, "active", "resumed ack gets a full hard-stall responsive window");
   f.advance(1);
   const st = f.host.state();
   assert.equal(st.status, "fallback");
   assert.equal(st.status === "fallback" ? st.recoverable : undefined, true);
+  assert.equal(hostReasonOf(st), "hard-stall");
   assert.equal(f.diagnostics.findLast(d => d.kind === "fallback")?.recoverable, true);
+  assert.equal(f.diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "hard-stall");
   f.host.dispose();
 
   // stepUpdate hard watchdog survives stalls, invalidates on visibility, and marks stall recoverable: true.
@@ -267,13 +282,15 @@ test("ack and stepUpdate hard watchdogs measure responsive time, invalidate on v
   f2.hidden(true);
   f2.advance(2000);
   f2.hidden(false);
-  f2.advance(249);
+  f2.advance(HARD_STALL_MS - 1);
   assert.equal(f2.host.state().status, "active");
   f2.advance(1);
   assert.equal((await pending).fallback, true);
   const st2 = f2.host.state();
   assert.equal(st2.status === "fallback" ? st2.recoverable : undefined, true);
+  assert.equal(hostReasonOf(st2), "hard-stall");
   assert.equal(f2.diagnostics.findLast(d => d.kind === "fallback")?.recoverable, true);
+  assert.equal(f2.diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "hard-stall");
   f2.host.dispose();
 
   // Protocol violation in update-host is classified recoverable: false.
@@ -283,8 +300,23 @@ test("ack and stepUpdate hard watchdogs measure responsive time, invalidate on v
   assert.equal((await bad).fallback, true);
   const st3 = f3.host.state();
   assert.equal(st3.status === "fallback" ? st3.recoverable : undefined, false);
+  assert.equal(hostReasonOf(st3), "protocol-error");
   assert.equal(f3.diagnostics.findLast(d => d.kind === "fallback")?.recoverable, false);
+  assert.equal(f3.diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "protocol-error");
   f3.host.dispose();
+
+  // Missing duration in update-host -> protocol-no-duration, permanent. The
+  // pending step is never resolved on this path, so do not await it.
+  const f4 = fixture(); await f4.ready();
+  void f4.host.stepUpdate!(50, [], ctx());
+  const noDurationSeq = f4.updates().at(-1)!.seq;
+  f4.send({ type: "update-result", seq: noDurationSeq });
+  const st4 = f4.host.state();
+  assert.equal(st4.status === "fallback" ? st4.recoverable : undefined, false);
+  assert.equal(hostReasonOf(st4), "protocol-no-duration");
+  assert.equal(f4.diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "protocol-no-duration");
+  assert.equal(f4.diagnostics.findLast(d => d.kind === "fallback")?.recoverable, false);
+  f4.host.dispose();
 });
 
 const FAKE_NOW = 1700000000000;
@@ -364,8 +396,8 @@ test("update-host never commits memory on error, protocol-error, invalid-state, 
   const cases: Array<{ label: string; data: Record<string, unknown>; applied: boolean; status: string }> = [
     { label: "error", data: { error: "boom", memory: WRITE_A }, applied: false, status: "active" },
     { label: "invalid state", data: { state: { base: [] }, memory: WRITE_A }, applied: false, status: "fallback" },
-    { label: "over-budget state", data: { state: { base: { clip: "idle" } }, durationMs: 6, memory: WRITE_A }, applied: true, status: "active" },
-    { label: "over-budget hold", data: { durationMs: 6, memory: WRITE_A }, applied: false, status: "active" },
+    { label: "over-budget state", data: { state: { base: { clip: "idle" } }, durationMs: SELF_BUDGET_MS + 1, memory: WRITE_A }, applied: true, status: "active" },
+    { label: "over-budget hold", data: { durationMs: SELF_BUDGET_MS + 1, memory: WRITE_A }, applied: false, status: "active" },
     { label: "protocol error", data: { protocolError: "uncloneable", memory: WRITE_A }, applied: false, status: "fallback" },
   ];
   for (const c of cases) {
@@ -492,13 +524,13 @@ test("onCleanUpdate fires only for validated within-budget update, hold and aliv
 
   // Over-budget alive proves liveness without counting as clean.
   const slowAlive = f.host.stepUpdate!(50, [], ctx());
-  f.send({ type: "alive", seq: f.updates().at(-1)!.seq, durationMs: 6 });
+  f.send({ type: "alive", seq: f.updates().at(-1)!.seq, durationMs: SELF_BUDGET_MS + 1 });
   await slowAlive;
   assert.equal(clean, 3);
 
   // Over-budget state, an error, and an invalid mixer state never count clean.
   const overBudget = f.host.stepUpdate!(50, [], ctx());
-  f.reply(f.updates().at(-1)!, { state: {}, durationMs: 6 });
+  f.reply(f.updates().at(-1)!, { state: {}, durationMs: SELF_BUDGET_MS + 1 });
   await overBudget;
   assert.equal(clean, 3);
   const errored = f.host.stepUpdate!(50, [], ctx());
@@ -510,12 +542,13 @@ test("onCleanUpdate fires only for validated within-budget update, hold and aliv
   f.reply(f.updates().at(-1)!, { state: { base: [] } });
   await invalid;
   assert.equal(clean, 3);
-  // Invalid mixer state is deterministic protocol failure, not a third
+  // Invalid mixer state is deterministic protocol failure, not another
   // strike: the generation latches as a non-recoverable fallback at once
-  // (three real self-time strikes stay recoverable; see the strikes test).
+  // (strike-limit real self-time strikes stay recoverable; see strikes test).
   assert.equal(f.host.state().status, "fallback");
   const st = f.host.state();
   assert.equal(st.status === "fallback" ? st.recoverable : undefined, false);
+  assert.equal(hostReasonOf(st), "invalid-mixer-state");
   f.host.dispose();
 
   // A protocol violation is deterministic and never clean.
@@ -528,6 +561,7 @@ test("onCleanUpdate fires only for validated within-budget update, hold and aliv
   assert.equal(clean2, 0);
   const st2 = f2.host.state();
   assert.equal(st2.status === "fallback" ? st2.recoverable : undefined, false);
+  assert.equal(hostReasonOf(st2), "protocol-error");
   f2.host.dispose();
 });
 
@@ -543,9 +577,11 @@ test("invalid mixer state is an immediate deterministic protocol fallback, first
   const st = f.host.state();
   assert.equal(st.status, "fallback");
   assert.equal(st.status === "fallback" ? st.recoverable : undefined, false);
+  assert.equal(hostReasonOf(st), "invalid-mixer-state");
   const fallbackDiag = f.diagnostics.findLast(d => d.kind === "fallback");
   assert.match(fallbackDiag?.message ?? "", /protocol violation: invalid mixer state:/);
   assert.equal(fallbackDiag?.recoverable, false);
+  assert.equal(fallbackDiag?.hostReason, "invalid-mixer-state");
   assert.equal(f.diagnostics.some(d => d.kind === "strike"), false, "invalid state is not a strike");
   assert.deepEqual(f.states, []);
   assert.deepEqual(f.swaps, [], "swap suppressed");
@@ -558,6 +594,7 @@ test("invalid mixer state is an immediate deterministic protocol fallback, first
     ctx: { catalog: { clips: ["idle"], expressions: [], gestures: [] } } });
   assert.equal(again.status, "fallback");
   assert.equal(again.status === "fallback" ? again.recoverable : undefined, false);
+  assert.equal(hostReasonOf(again), "invalid-mixer-state", "remembered fallback keeps its closed code");
   assert.equal(f.posts.length, postsBefore, "same-etag reload starts nothing");
   const retried = f.host.retry();
   f.send({ type: "ready", generationId: 0, ok: true });
@@ -568,12 +605,12 @@ test("invalid mixer state is an immediate deterministic protocol fallback, first
 
   // Mixed: two real strikes (over-budget, handler throw) stay active; an
   // invalid state then latches deterministic fallback instead of counting
-  // as a third (recoverable) strike.
+  // as another (recoverable) strike.
   let clean2 = 0;
   const f2 = fixture({ onCleanUpdate: () => { clean2++; } });
   await f2.ready();
   const overBudget = f2.host.stepUpdate!(50, [], ctx());
-  f2.reply(f2.updates().at(-1)!, { state: {}, durationMs: 6 });
+  f2.reply(f2.updates().at(-1)!, { state: {}, durationMs: SELF_BUDGET_MS + 1 });
   await overBudget;
   const thrown = f2.host.stepUpdate!(50, [], ctx());
   f2.reply(f2.updates().at(-1)!, { error: "boom" });
@@ -585,7 +622,9 @@ test("invalid mixer state is an immediate deterministic protocol fallback, first
   const st2 = f2.host.state();
   assert.equal(st2.status, "fallback");
   assert.equal(st2.status === "fallback" ? st2.recoverable : undefined, false,
-    "invalid after strikes is deterministic, not a recoverable third strike");
+    "invalid after strikes is deterministic, not a recoverable strike");
+  assert.equal(hostReasonOf(st2), "invalid-mixer-state");
+  assert.deepEqual(f2.diagnostics.filter(d => d.kind === "strike").map(d => d.hostReason), ["self-budget", "handler-throw"]);
   assert.equal(f2.diagnostics.filter(d => d.kind === "strike").length, 2, "invalid adds no strike");
   assert.deepEqual(f2.swaps, []);
   assert.deepEqual(f2.commits, []);

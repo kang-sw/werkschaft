@@ -27,6 +27,7 @@ export function recordingGL(options: RecordingOptions = {}): RecordingGL {
     "CULL_FACE", "BLEND", "FUNC_ADD", "ONE", "ZERO", "SRC_ALPHA", "ONE_MINUS_SRC_ALPHA", "LEQUAL", "ALWAYS", "LESS", "FRONT", "BACK", "NO_ERROR",
     "POINTS", "TRIANGLES", "TRIANGLE_STRIP", "MAX", "STREAM_DRAW", "CURRENT_PROGRAM", "COMPLETION_STATUS_KHR",
     "TEXTURE0", "ACTIVE_TEXTURE", "TEXTURE_BINDING_2D", "TEXTURE_BINDING_3D", "MAX_VERTEX_ATTRIBS", "MAX_TEXTURE_IMAGE_UNITS", "MAX_TEXTURE_SIZE", "MAX_VIEWPORT_DIMS", "ARRAY_BUFFER_BINDING",
+    "MIRRORED_REPEAT",
   ];
   names.forEach((name, index) => { constants[name] = index + 1; });
   const voidMethods = new Set([

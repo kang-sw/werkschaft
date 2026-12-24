@@ -61,8 +61,11 @@ function world() {
     if (method === 'POST' && u === '/s/s1/hiring') { if (w.agent) w.agent.hire = body; return Promise.resolve(makeResponse(200, { enabled: !!(body && body.enabled) })); }
     if (method === 'POST' && u === '/agents/s1/settings') {
       if (!w.agent) w.agent = { id: 's1' };
-      for (const key of ['dashboard_control_access', 'conv_history_access', 'ext_chat_access', 'computer_use_access', 'whiteboard_sidecar']) {
-        if (body && key in body) w.agent[key] = body[key];
+      for (const key of ['dashboard_control_access', 'conv_history_access', 'ext_chat_access', 'computer_use_access', 'curl_access', 'whiteboard_sidecar']) {
+        if (body && key in body) {
+          if (key === 'curl_access' && !body[key]) delete w.agent.curl_access;
+          else w.agent[key] = body[key];
+        }
       }
       return Promise.resolve(makeResponse(200, { ...w.agent }));
     }
@@ -832,7 +835,8 @@ console.log('permission control cases passed');
       approval_capabilities: {},
       whiteboard_sidecar: true,
       dashboard_control: true,
-      computer_use_access: true
+      computer_use_access: true,
+      curl_access: true
     });
     const m = menu(w, {
       ...base, process: true, safe_stop: true,
@@ -845,6 +849,7 @@ console.log('permission control cases passed');
     const bandOf = key => rowOf(key).nextElementSibling;
     assert.equal(rowOf('dashboardControl').disabled, false, 'supported dashboard switch is enabled');
     assert.equal(rowOf('computerUse').disabled, false, 'supported computer switch is enabled');
+    assert.equal(rowOf('curlAccess').disabled, false, 'supported curl switch is enabled');
     rowOf('dashboardControl').click();
     await flush();
     const dashCalls = w.fetchPosts('/agents/s1/settings/dashboard-control');
@@ -860,6 +865,13 @@ console.log('permission control cases passed');
     assert.deepEqual(computerCalls[0].body, { computer_use_access: true });
     assert.equal(rowOf('computerUse').getAttribute('aria-checked'), 'true');
     assert.equal(bandOf('computerUse').hidden, false);
+    rowOf('curlAccess').click();
+    await flush();
+    const curlCalls = w.fetchPosts('/agents/s1/settings');
+    assert.equal(curlCalls.length, 2, 'curl access uses the generic settings route');
+    assert.deepEqual(curlCalls[1].body, { curl_access: true });
+    assert.equal(rowOf('curlAccess').getAttribute('aria-checked'), 'true');
+    assert.equal(m.p.el.querySelector('[data-restart="curlAccess"]'), null, 'curl access toggles live without restart band');
     bandOf('computerUse').querySelector('[data-stop="computerUse"]').click();
     await flush();
     assert.equal(w.fetchPosts('/agents/s1/stop').length, 1);
@@ -872,7 +884,8 @@ console.log('permission control cases passed');
       approval_capabilities: {},
       whiteboard_sidecar: false,
       dashboard_control: false,
-      computer_use_access: false
+      computer_use_access: false,
+      curl_access: false
     });
     const m = menu(w, {
       ...base, process: true, safe_stop: true,
@@ -880,7 +893,7 @@ console.log('permission control cases passed');
     }, unsupported);
     await flush();
     const rowOf = key => m.p.el.querySelector('[data-control="' + key + '"]');
-    for (const key of ['dashboardControl', 'computerUse']) {
+    for (const key of ['dashboardControl', 'computerUse', 'curlAccess']) {
       assert.equal(rowOf(key).disabled, true, key + ' unsupported switch is disabled');
       rowOf(key).click();
       assert.equal(rowOf(key).getAttribute('aria-checked'), 'false', key + ' unsupported click does nothing');
@@ -892,7 +905,7 @@ console.log('permission control cases passed');
     const w = world();
     const plain = w.ctx.WsRail.leadBody('/repo', {
       harness: 'claude', level: 'workdir-write', ack: false,
-      dashboardControl: false, computerUseAccess: false, whiteboardSidecar: false,
+      dashboardControl: false, computerUseAccess: false, curlAccess: false, whiteboardSidecar: false,
       whiteboardFirst: false, extChatAccess: [], convHistoryAccess: false
     });
     assert.deepEqual(JSON.parse(JSON.stringify(plain)), {
@@ -901,13 +914,14 @@ console.log('permission control cases passed');
     }, 'false optional grants stay off the strict request');
     const full = w.ctx.WsRail.leadBody('/repo', {
       harness: 'claude', level: 'full', ack: true,
-      dashboardControl: true, computerUseAccess: true, whiteboardSidecar: true,
+      dashboardControl: true, computerUseAccess: true, curlAccess: true, whiteboardSidecar: true,
       whiteboardFirst: true, extChatAccess: ['plug-a', 'plug-b'], convHistoryAccess: true
     });
     assert.equal(full.permission_level, 'full');
     assert.equal(full.permission_full_ack, true);
     assert.equal(full.dashboard_control_access, true);
     assert.equal(full.computer_use_access, true);
+    assert.equal(full.curl_access, true);
     assert.equal(full.whiteboard_sidecar, true);
     assert.equal(full.conv_history_access, true);
     assert.equal(full.whiteboard_first, true);

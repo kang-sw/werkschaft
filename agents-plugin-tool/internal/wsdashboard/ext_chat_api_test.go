@@ -584,3 +584,102 @@ func TestExtChatAPIRemoteSearchKeepsCachedRemoteOnlyMatch(t *testing.T) {
 		t.Fatalf("%s %v", body["hits"], err)
 	}
 }
+
+func TestExtChatAPIRemoteSearchProjectsAllowlistedFieldsAndStripsBodyHTML(t *testing.T) {
+	_, mux, runtime := extChatAPIFixture(t)
+	runtime.hook = func(method string, _ map[string]any, out any) error {
+		if method != wschat.MethodSearchRemote {
+			return fmt.Errorf("unexpected method %s", method)
+		}
+		raw := []byte(`{"hits":[
+			{
+				"workspace_id":"w","conv_id":"c","ext_msg_id":"r-rich","ts_ms":777,"sender_ext_id":"u-real","snippet":"snippet-rich",
+				"message":{
+					"plugin_id":"evil-plugin","workspace_id":"evil-ws","workspace_ext_id":"evil-ws","conv_id":"evil-conv","conversation_ext_id":"evil-conv","ext_msg_id":"evil-msg","sender_ext_id":"evil-sender","ts_ms":999999,
+					"plain_fallback":"evil-plain","delivery_state":"failed","raw_meta_json":"{\"secret\":1}","deleted_at_ms":12345,"body_html_sanitized":"<p>fake</p>","archived":true,
+					"text_md":"projected markdown","mail_subject":"Projected Subject","thread_root_id":"tr-1","reply_to_ext_msg_id":"parent-1","sender_display_name":"Alice Remote",
+					"mail_meta":{"subject":"Meta Subject","to":["alice@example.invalid"],"cc":["carol@example.invalid"],"bcc":["bcc@example.invalid"],"in_reply_to":"in-1","is_starred":true,"is_unread":true,"references":["ref-1"],"reply_thread_id":"rt-1","body_html":"<script>alert('raw-html-secret')</script>"},
+					"reply_preview":{"sender_name":"Bob","snippet":"prev"},
+					"attachments":[{"ext_ref":"att-1","filename":"a.pdf","mime":"application/pdf","size_bytes":42}]
+				}
+			},
+			{
+				"workspace_id":"w","conv_id":"c","ext_msg_id":"r-fallback-ts","ts_ms":0,"sender_ext_id":"u-two","snippet":"snippet-ts",
+				"message":{"ts_ms":4567,"mail_meta":null,"sender_display_name":"Two"}
+			},
+			{
+				"workspace_id":"w","conv_id":"c","ext_msg_id":"r-malformed","ts_ms":888,"sender_ext_id":"u-bad","snippet":"snippet-bad",
+				"message":{
+					"text_md":123,
+					"mail_meta":{"body_html":"<img onerror=malformed-secret>","to":42},
+					"reply_preview":"not-an-object",
+					"attachments":[{"external_link":999}],
+					"ts_ms":"not-a-number"
+				}
+			},
+			{
+				"workspace_id":"w","conv_id":"c","ext_msg_id":"m1","ts_ms":1,"sender_ext_id":"u-override","snippet":"cached-hit",
+				"message":{"text_md":"must-not-override-cached","mail_meta":{"subject":"override","body_html":"<p>cached-secret</p>"}}
+			}
+		]}`)
+		return json.Unmarshal(raw, out)
+	}
+	w := extChatAPIRequest(mux, "GET", "/api/ext/chat/search?q=proj&plugin_id=chat-test&remote=true", "")
+	body := extChatWant(t, w, 200)
+	rawBytes := w.Body.String()
+	for _, forbidden := range []string{"raw-html-secret", "malformed-secret", "cached-secret", `"body_html"`} {
+		if strings.Contains(rawBytes, forbidden) {
+			t.Fatalf("response leaked %q: %s", forbidden, rawBytes)
+		}
+	}
+
+	var hits []wschat.SearchHit
+	if err := json.Unmarshal(body["hits"], &hits); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]wschat.SearchHit{}
+	for _, h := range hits {
+		byID[h.ExtMsgID] = h
+	}
+	if len(byID) != 4 {
+		t.Fatalf("hits=%s, want 4", body["hits"])
+	}
+
+	rich := byID["r-rich"]
+	if rich.PluginID != "chat-test" || rich.WorkspaceExtID != "w" || rich.ConversationExtID != "c" || rich.ExtMsgID != "r-rich" || rich.SenderExtID != "u-real" || rich.TSMS != 777 {
+		t.Fatalf("identity overridden: %+v", rich.Message)
+	}
+	if rich.PlainFallback != "snippet-rich" || rich.DeliveryState != "committed" {
+		t.Fatalf("PlainFallback/DeliveryState clobbered: %+v", rich.Message)
+	}
+	if rich.RawMetaJSON != "" || rich.DeletedAtMS != 0 || rich.Archived {
+		t.Fatalf("non-allowlisted fields leaked: %+v", rich.Message)
+	}
+	if rich.TextMD != "projected markdown" || rich.MailSubject != "Projected Subject" || rich.ThreadRootID != "tr-1" || rich.ReplyToExtMsgID != "parent-1" || rich.SenderDisplayName != "Alice Remote" {
+		t.Fatalf("allowlisted scalars missing: %+v", rich.Message)
+	}
+	if rich.MailMeta == nil || rich.MailMeta.Subject != "Meta Subject" || len(rich.MailMeta.To) != 1 || rich.MailMeta.To[0] != "alice@example.invalid" || len(rich.MailMeta.CC) != 1 || rich.MailMeta.CC[0] != "carol@example.invalid" || rich.MailMeta.BodyHTML != "" || !rich.MailMeta.IsStarred || !rich.MailMeta.IsUnread {
+		t.Fatalf("mail_meta projection wrong: %+v", rich.MailMeta)
+	}
+	if rich.ReplyPreview == nil || rich.ReplyPreview.SenderName != "Bob" || rich.ReplyPreview.Snippet != "prev" {
+		t.Fatalf("reply_preview wrong: %+v", rich.ReplyPreview)
+	}
+	if len(rich.Attachments) != 1 || rich.Attachments[0].Filename != "a.pdf" || rich.Attachments[0].SizeBytes != 42 {
+		t.Fatalf("attachments wrong: %+v", rich.Attachments)
+	}
+
+	tsHit := byID["r-fallback-ts"]
+	if tsHit.TSMS != 4567 || tsHit.MailMeta != nil || tsHit.SenderDisplayName != "Two" || tsHit.PlainFallback != "snippet-ts" || tsHit.DeliveryState != "committed" {
+		t.Fatalf("fallback ts hit wrong: %+v", tsHit.Message)
+	}
+
+	bad := byID["r-malformed"]
+	if bad.TextMD != "" || bad.MailMeta != nil || bad.ReplyPreview != nil || bad.Attachments != nil || bad.TSMS != 888 || bad.PlainFallback != "snippet-bad" || bad.DeliveryState != "committed" {
+		t.Fatalf("malformed hit wrong: %+v", bad.Message)
+	}
+
+	cached := byID["m1"]
+	if cached.TextMD != "searchable hello" || cached.MailMeta != nil {
+		t.Fatalf("cached hit was mutated: %+v", cached.Message)
+	}
+}

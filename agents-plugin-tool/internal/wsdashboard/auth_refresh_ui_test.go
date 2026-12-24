@@ -92,7 +92,7 @@ func TestAuthRefreshDashboardScriptOrderAndAssets(t *testing.T) {
 		t.Fatalf("embeddedDashboardAsset(auth-refresh-classic.mjs) = %v", err)
 	}
 
-	css := string(mustAsset(t, "dashboard-rail-leads.css"))
+	css := string(mustAsset(t, "dashboard-rail-leads.css")) + string(mustAsset(t, "dashboard-rail-leads-compact.css"))
 	for _, want := range []string{".arcard", ".chip-auth"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("dashboard-rail-leads.css missing %q", want)
@@ -253,6 +253,7 @@ func TestAuthRefreshLeadsGlue(t *testing.T) {
 		window.wsOpenSettings = function (href) { openedSettings.push(href); };
 	`)
 	runDashboardAssetInGoja(t, vm, "dashboard-leads.js")
+	runDashboardAssetInGoja(t, vm, "dashboard-leads-quota.js")
 
 	runGojaScript(t, vm, "leads-assertions", `
 		var initialState = { id: "sess/1", lead: true, backend: "codex", credential_stale: true };
@@ -779,7 +780,8 @@ func TestAuthRefreshLeadMenu(t *testing.T) {
 }
 
 // TestAuthRefreshShellMirrorAndSettingsFallback executes assets/shell.js,
-// assets/dashboard-shell-host.js, and assets/dashboard-shell-bridge.js in Goja
+// assets/dashboard-shell-host.js, assets/dashboard-shell-shortcuts.js, and
+// assets/dashboard-shell-bridge.js in Goja
 // to verify shell-mirrored #r-head badge clicks post {wsShell:"menu", auth:true},
 // framed message reception calls authRefreshReveal(), and window.wsOpenSettings
 // routes through modal dialog, framed nav, or standalone location.href fallback.
@@ -857,6 +859,7 @@ func TestAuthRefreshShellMirrorAndSettingsFallback(t *testing.T) {
 		`)
 		runDashboardAssetInGoja(t, vm, "shell.js")
 		runDashboardAssetInGoja(t, vm, "dashboard-shell-host.js")
+		runDashboardAssetInGoja(t, vm, "dashboard-shell-shortcuts.js")
 		runDashboardAssetInGoja(t, vm, "dashboard-shell-bridge.js")
 
 		runGojaScript(t, vm, "shell-host-assertions", `
@@ -927,6 +930,7 @@ func TestAuthRefreshShellMirrorAndSettingsFallback(t *testing.T) {
 		`)
 		runDashboardAssetInGoja(t, vm, "shell.js")
 		runDashboardAssetInGoja(t, vm, "dashboard-shell-host.js")
+		runDashboardAssetInGoja(t, vm, "dashboard-shell-shortcuts.js")
 		runDashboardAssetInGoja(t, vm, "dashboard-shell-bridge.js")
 
 		runGojaScript(t, vm, "framed-assertions", `

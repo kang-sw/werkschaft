@@ -107,7 +107,7 @@ func buildDashboardTestBin(t *testing.T, stampVersion string) string {
 }
 
 // buildDashboardTestBinLD returns a fresh t.TempDir() copy of the shared
-// plain ws-mcp test binary when ldflags is empty, or builds a fresh binary
+// ws-mcp fixture binary when ldflags is empty, or builds a fresh binary
 // with the requested ldflags otherwise. The copy keeps mode 0755 and gets a
 // fresh mtime so callers can os.Remove, os.Rename, write sidecars, or compare
 // against back-dated binaries without mutating the shared binary.
@@ -121,6 +121,9 @@ func buildDashboardTestBinLD(t *testing.T, ldflags string) string {
 	if ldflags == "" {
 		copyExecutableFile(t, sharedWsMCPTestBin(t), bin)
 		return bin
+	}
+	if !strings.Contains(ldflags, testCutoverLDFlags) {
+		ldflags += " " + testCutoverLDFlags
 	}
 	build := exec.Command("go", "build", "-o", bin, "-ldflags", ldflags, ".")
 	if out, err := build.CombinedOutput(); err != nil {

@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 const { heldFilesSource } = require("./testdata/composer-files-harness.cjs");
 
 const asset = name => fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
@@ -48,7 +49,7 @@ function compactHarness({ compact = true, parent = true } = {}) {
     putChip(chip) { c.chips[chip.id] = chip; c.chipOrder.push(chip.id); },
     setCommand(name, args) { c.cmdSel = { name, args }; }, clearMentions() {}
   });
-  vm.runInContext(asset("dashboard-composer-status.js") + "\n" + asset("dashboard-harness-popover.js") + "\n" + asset("dashboard-leads.js"), c);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-composer-status.js") + "\n" + asset("dashboard-harness-popover.js") + "\n" + readAssetSource("wsdashboard", "dashboard-leads.js"), c);
   vm.runInContext(functionSource("dashboard-composer-input.js", "post"), c);
   vm.runInContext(heldFilesSource(win), c);
   for (const name of ["validMentions", "restoreHeld", "restoreHeldNow"]) vm.runInContext(functionSource("dashboard-composer-restore.js", name), c);

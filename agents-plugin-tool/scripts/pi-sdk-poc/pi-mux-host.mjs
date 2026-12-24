@@ -25,7 +25,7 @@ setEmbeddedQuickJSWasmPath(join(import.meta.dirname, "quickjs.wasm"));
 const { registerLazyOAuthFlows } = await import("@earendil-works/pi-ai/lazy-oauth");
 registerLazyOAuthFlows();
 const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
-const { bindSession, nativeLogin, openSession, SessionNotFound } = await import("./rpc-session.mjs");
+const { bindSession, nativeLogin, openSession, installOpenRouterFallback, SessionNotFound } = await import("./rpc-session.mjs");
 
 const frameLimit = 16 * 1024 * 1024;
 // A single UTF-8 byte can become a six-byte JSON escape in the outer frame.
@@ -34,7 +34,14 @@ const children = new Map();
 const write = process.stdout.write.bind(process.stdout);
 const errorWrite = process.stderr.write.bind(process.stderr);
 
+// Scrub both literal text and JSON-escaped representations at the final IPC
+// boundary, including provider diagnostics and RPC failure responses.
+function redact(value, key) {
+  if (!key) return value;
+  return value.split(JSON.stringify(key).slice(1, -1)).join("[REDACTED]").split(key).join("[REDACTED]");
+}
 function output(vchild, stream, fields, done) {
+  if (typeof fields.line === "string") fields = { ...fields, line: redact(fields.line, children.get(vchild)?.fallbackKey) };
   if (shared) write(JSON.stringify({ vchild, stream, ...fields }) + "\n", done);
   else if (stream === "stdout") write(fields.line + "\n", done);
   else if (stream === "stderr") errorWrite(fields.line + "\n");
@@ -95,6 +102,9 @@ class Child {
     let frame;
     try {
       frame = JSON.parse(line);
+      if (stream === "open" && typeof frame.openRouterFallbackKey === "string") {
+        this.fallbackKey = frame.openRouterFallbackKey;
+      }
       // A control queued behind manual compaction could silently take effect
       // after the caller has already timed out. Include queued compactions.
       if (stream === "stdin" && frame.type === "ws_compaction_policy" && this.pendingCompactions) {
@@ -281,6 +291,21 @@ async function checkClose() {
 
 async function sdkSmoke() {
   await checkClose();
+  const fallback = randomUUID();
+  const { AuthStorage } = await import("./node_modules/@earendil-works/pi-coding-agent/dist/core/auth-storage.js");
+  const { ModelRegistry } = await import("./node_modules/@earendil-works/pi-coding-agent/dist/core/model-registry.js");
+  const rt = await ModelRuntime.create({ credentials: AuthStorage.inMemory(), modelsPath: null });
+  await installOpenRouterFallback(rt, fallback);
+  assert.equal(rt.hasConfiguredAuth("openrouter"), true);
+  assert.equal((await rt.getAuth("openrouter")).source, "ws fallback");
+  assert.equal((await rt.getAuth("openrouter")).auth.apiKey, fallback);
+  assert.ok((await rt.getAvailable()).some(m => m.provider === "openrouter"));
+  const registry = new ModelRegistry(rt);
+  assert.ok(registry.getAvailable().some(m => m.provider === "openrouter"));
+  assert.equal(await registry.getApiKeyForProvider("openrouter"), fallback);
+  assert.equal((await rt.getAuth("openai", { apiKey: "native-override" })).auth.apiKey, "native-override");
+  assert.equal((await rt.getAuth("openrouter", { apiKey: "native-override" })).auth.apiKey, "native-override");
+  assert.equal(redact(JSON.stringify({ error: "key " + fallback }), fallback).includes(fallback), false);
   // Exercise the same channel that handles a dialog during session binding,
   // before open has installed an input handler or can drain its command queue.
   const { createBridge } = await import("./pirpc_bridge.mjs");

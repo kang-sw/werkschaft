@@ -19,7 +19,7 @@ assert(listener.includes('e.detail.removed'));
     const pageErrors = [];
     page.on('pageerror', error => pageErrors.push(error.message));
     await page.setContent('<div class="composer"><textarea id="ctext"></textarea><button id="other">other</button><div id="board"><section class="topic" data-topic="topic-a"><div class="card policy" data-id="51"><button class="opt" data-opt="a" aria-pressed="false">a</button><button class="opt" data-opt="b" aria-pressed="false">b</button></div></section></div><div class="reply"><textarea id="reply-text"></textarea><span id="reply-hint"></span></div></div>');
-    await page.addScriptTag({ content: fs.readFileSync(path.join(assets, 'capsules.js'), 'utf8') });
+    await page.addScriptTag({ content: readAssetSource('wsdashboard', 'capsules.js') });
     await page.addScriptTag({ content: readAssetSource('wswhiteboard', 'board-popup-composer.js') });
     const setup = `
       var doc = document, ctext = document.getElementById('ctext'), chips = {}, chipOrder = [], bselections = [], syncingInline = false, restoringInlineBack = false;
@@ -69,8 +69,9 @@ assert(listener.includes('e.detail.removed'));
       ctext.value = 'before after'; ctext.focus(); ctext.setSelectionRange(7, 7);
       putChip({ id: '51', answer: 'a', note: '' });
     });
-    let state = await page.evaluate(() => ({ text: ctext.value, ranges: ctext.wsc.ordered(), boardA: document.querySelector('[data-opt="a"]').getAttribute('aria-pressed') }));
+    let state = await page.evaluate(() => ({ text: ctext.value, ranges: ctext.wsc.ordered(), caret: [ctext.selectionStart, ctext.selectionEnd], boardA: document.querySelector('[data-opt="a"]').getAttribute('aria-pressed') }));
     assert.equal(state.text, 'before (51)=a after', 'focused composer inserts at the caret');
+    assert.deepEqual(state.caret, [state.ranges[0].end + 1, state.ranges[0].end + 1], 'focused click advances the live caret past the answer and its space');
     assert.equal(state.ranges[0].kind, 'answer');
     await page.evaluate(() => {
       ctext.focus(); ctext.setSelectionRange(0, 0);
@@ -79,14 +80,14 @@ assert(listener.includes('e.detail.removed'));
       putChip({ id: '53', answer: 'b', note: '' });
     });
     state = await page.evaluate(() => ({ text: ctext.value, rows: ctext.wsc.ordered() }));
-    assert.equal(state.text.trim(), 'before (51)=a after (52)=a (53)=b', 'unfocused answer clicks append in click order despite a stale caret');
-    assert.deepEqual(state.rows.filter(r => r.kind === 'answer').map(r => r.key), ['51', '52', '53']);
+    assert.equal(state.text.trim(), '(52)=a (53)=b before (51)=a after', 'unfocused answer clicks land in click order at the saved caret, advancing it');
+    assert.deepEqual(state.rows.filter(r => r.kind === 'answer').map(r => r.key), ['52', '53', '51']);
     await page.evaluate(() => {
       putChip({ id: '52', answer: 'b', note: '' });
     });
     state = await page.evaluate(() => ({ text: ctext.value, rows: ctext.wsc.ordered() }));
-    assert.equal(state.text.trim(), 'before (51)=a after (52)=b (53)=b', 'same-key update replaces the capsule in place');
-    assert.deepEqual(state.rows.filter(r => r.kind === 'answer').map(r => r.key), ['51', '52', '53'], 'same-key update keeps order without duplicating');
+    assert.equal(state.text.trim(), '(52)=b (53)=b before (51)=a after', 'same-key update replaces the capsule in place');
+    assert.deepEqual(state.rows.filter(r => r.kind === 'answer').map(r => r.key), ['52', '53', '51'], 'same-key update keeps order without duplicating');
     await page.evaluate(() => {
       ctext.wsc.remove('answer', '52');
       ctext.wsc.remove('answer', '53');
@@ -183,6 +184,18 @@ assert(listener.includes('e.detail.removed'));
       entries: [['panel:review:p1', 'panel inline']],
       rows: ['panel:review:p1']
     }, 'Chromium atomic Backspace deletes only topic:review#p1 and keeps panel:review:p1');
+    await page.evaluate(() => {
+      ctext.focus(); ctext.setSelectionRange(3, 3);
+      document.getElementById('other').focus();
+      ctext.value = ''; ctext.value = 'next draft ';
+      putChip({ id: '61', answer: 'a', note: '' });
+      putChip({ id: '62', answer: 'b', note: '' });
+      addPanelMention({ topic: 'topic-a', panel: 'p9', recap: 'Later' });
+    });
+    state = await page.evaluate(() => ({ text: ctext.value, rows: ctext.wsc.ordered().map(r => [r.kind, r.kind === 'mention' ? r.payload.panel : r.key]), caret: [ctext.selectionStart, ctext.selectionEnd] }));
+    assert.deepEqual(state.rows, [['answer', '61'], ['answer', '62'], ['mention', 'p9']], 'a sent/cleared composer drops the pre-send caret and appends in click order');
+    assert.equal(state.text.indexOf('next draft (61)=a (62)=b '), 0, 'no stale pre-send caret splits the new draft');
+    assert.deepEqual(state.caret, [state.text.length, state.text.length], 'saved caret follows the last insert');
     assert.deepEqual(pageErrors, [], 'real board note listeners never throw');
     console.log('composer inline browser: saved caret, board answer/note update and deletion, panel/ticket, cut/paste metadata passed');
   } finally { await browser.close(); }

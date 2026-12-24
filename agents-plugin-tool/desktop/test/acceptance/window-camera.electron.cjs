@@ -343,15 +343,8 @@ async function runElectron() {
   }
   const waitFor = (label, condition) => until(label, () => js(wc, condition));
   const drawing = () => waitFor('draw mode', `!!document.querySelector('.wcam-layer[data-annotate-mode="draw"]')`);
-  const note = `document.querySelector('dialog.wcam-layer:modal .bpc-pop[data-kind="capture-note"]:not([hidden]) .bpc-input')`;
   const receiver = `document.querySelector('iframe.sframe.on').contentDocument`;
   const capsules = receiver + ".querySelector('#ctext').wsc.snapshot().filter(r=>r.kind==='capture')";
-  async function enterNote(text) {
-    press('Enter');
-    await waitFor('outer capture note owns focus', `${note} === document.activeElement`);
-    await wc.insertText(text);
-    assert.equal(await js(wc, note + '.value'), text);
-  }
   async function focusShortcut(opener, name) {
     await cleanCamera();
     await focusMain();
@@ -370,13 +363,13 @@ async function runElectron() {
       assert(await js(wc, `!!document.querySelector('#workflow-settings:modal')`));
       drag(400, 260, 720, 450);
       await drawing();
+      assert.equal(await js(wc, `!!document.querySelector('dialog.wcam-layer:modal .bpc-pop[data-kind="capture-note"]')`), false);
       drag(450, 340, 670, 340);
       const undo = `document.querySelector('.wcam-layer [data-annotate-action="undo"]')`;
       await waitFor('stroke enables undo', '!' + undo + '.disabled');
       press('Z', ['control']);
       await waitFor('undo reaches review', undo + '.disabled');
-      await enterNote('review over settings');
-      await save(wc, 'settings-note');
+      await save(wc, 'settings-annotate');
     }
     press('Escape');
     await cleanCamera();
@@ -397,7 +390,6 @@ async function runElectron() {
     assert.deepEqual((await events()).slice(start).map(e => e.type), ['frozen']);
     drag(380, 250, 660, 440);
     await drawing();
-    await enterNote('stale');
     // Hold the real request at the receiving window. Retire the pinned
     // generation while Apply is outstanding, then deliver it after returning.
     await js(wc, `(() => {
@@ -409,7 +401,7 @@ async function runElectron() {
         window.heldRequest = e.data;
       },true);
     })()`);
-    press('Enter', ['control']);
+    press('Enter');
     await waitFor('held Apply', `!!window.heldRequest && !!document.querySelector('.wcam-layer[aria-busy="true"]')`);
     assert.equal(await js(wc, 'heldRequest.captureId'), capture.id);
     await js(wc, `WsShellHost.navigate('/s/boardsession');true`);
@@ -448,7 +440,6 @@ async function runElectron() {
     assert.deepEqual(await js(wc, '[innerWidth,innerHeight]'), [880, 576]);
     drag(192, 96, 320, 160);
     await drawing();
-    await enterNote('native crop');
     // Drop the first real reply after insertion. The shell must keep the
     // review open until the pinned composer acknowledges the retry.
     await js(wc, `(() => {
@@ -464,7 +455,7 @@ async function runElectron() {
         if (acks.length === 1) e.stopImmediatePropagation();
       },true);
     })()`);
-    press('Enter', ['control']);
+    press('Enter');
     await waitFor('pinned frame acknowledgement', 'acks.length===1');
     const request = await js(wc, `(async()=>{
       const {captureId,requestId,rid,gen,spec} = requests[0];
@@ -483,22 +474,24 @@ async function runElectron() {
     const ack = {wsShell:'camera-ack', captureId, requestId, rid, gen, ok:true, reason:''};
     assert.deepEqual(await js(wc, 'acks[0]'), ack);
     assert.equal(request.source, 'secondary');
-    assert.equal(request.note, 'native crop');
+    assert.equal(request.note, '');
     assert.deepEqual(request.rect, { x:40, y:96, width:128, height:64 });
     const density = await js(secondary.webContents, 'devicePixelRatio');
     assert.deepEqual([request.width, request.height], [128*density, 64*density]);
     assert.deepEqual(request.corner, [0,255,0,255]);
     assert.deepEqual(request.center, [0,0,255,255]);
-    await waitFor('bounded lost-ack retry', `${note} === document.activeElement && !!document.querySelector('.wcam-feedback')?.textContent`);
+    await waitFor('bounded lost-ack retry', `!document.querySelector('.wcam-layer[aria-busy]') && !!document.querySelector('dialog.wcam-layer:modal .wcam-feedback[role="alert"]')?.textContent`);
     assert.equal(await state(), 'review');
+    assert.equal(await js(wc, `!!document.querySelector('dialog.wcam-layer:modal .bpc-pop[data-kind="capture-note"]')`), false);
     assert.equal(secondary.webContents.listenerCount('before-input-event'), inputBaseline.get(secondary.webContents.id) + 1);
-    press('Enter', ['control']);
+    press('Enter');
     await waitFor('retry acknowledged', 'acks.length===2');
     await cleanCamera();
     assert.equal(await state(), 'idle');
     assert.deepEqual(await js(wc, 'acks'), [ack,ack]);
     assert.deepEqual(await js(wc, 'requests.map(r=>r.requestId)'), [requestId,requestId]);
-    assert.deepEqual(await js(wc, capsules + '.map(r=>r.payload.capture.note)'), ['native crop']);
+    assert.deepEqual(await js(wc, capsules + '.map(r=>r.payload.capture.note)'), ['']);
+    assert.equal(await js(wc, `(${receiver}.activeElement === ${receiver}.querySelector('#ctext + .wsc-editor'))`), true);
     pass('4.secondary-zoom-crop-pinned-ack-retry', { rect:request.rect, density });
     wc.setZoomFactor(1);
     secondary.webContents.setZoomFactor(1);

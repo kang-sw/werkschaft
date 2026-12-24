@@ -11,7 +11,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const SRC = fs.readFileSync(process.env.CONVO_SCROLL_SRC || path.join(__dirname, "..", "assets", "dashboard-convo-scroll.js"), "utf8");
+const { readAssetSource } = require("./asset-source.cjs");
+
+// CONVO_SCROLL_SRC names one complete controller file; by default the
+// shipped controller is its ordered fragments joined (pages.go).
+const SRC = process.env.CONVO_SCROLL_SRC ? fs.readFileSync(process.env.CONVO_SCROLL_SRC, "utf8") : readAssetSource("wsdashboard", "dashboard-convo-scroll.js");
 const LAYOUT_SRC = fs.readFileSync(path.join(__dirname, "..", "..", "wswhiteboard", "assets", "layout-phase.js"), "utf8");
 const TOP = 100, WIDTH = 400;
 

@@ -1,6 +1,12 @@
 package wsdashboard
 
-import "time"
+import (
+	"fmt"
+	"path/filepath"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wscred"
+)
 
 const secretRevalidateWindow = 2 * time.Second
 
@@ -28,8 +34,32 @@ func (d *Daemon) readSecretState(name string, tokenMuHeld bool) (string, error) 
 		}
 	}
 	secret, err := d.readSecretFile(name, tokenMuHeld)
+	if err == nil && secret != "" {
+		d.tightenSecretFileOnceLocked(name)
+	}
 	d.rememberSecret(name, secret, err)
 	return secret, err
+}
+
+// tightenSecretFileOnceLocked tightens an existing secret file's permissions at
+// most once per daemon per filename. Caller holds tokenMu. It marks the file
+// attempted before calling restrict so repeated revalidations never retry
+// SetNamedSecurityInfo or spam warnings on persistent failures.
+func (d *Daemon) tightenSecretFileOnceLocked(name string) {
+	if d.secretRestricted[name] {
+		return
+	}
+	if d.secretRestricted == nil {
+		d.secretRestricted = make(map[string]bool)
+	}
+	d.secretRestricted[name] = true
+	restrictFn := d.secretRestrict
+	if restrictFn == nil {
+		restrictFn = wscred.RestrictPrivateFile
+	}
+	if err := restrictFn(filepath.Join(d.dir, name)); err != nil && d.log != nil {
+		fmt.Fprintf(d.log, "dashboard: restrict %s permissions: %v\n", name, err)
+	}
 }
 
 // rememberSecret is called under tokenMu, including after a successful mint.

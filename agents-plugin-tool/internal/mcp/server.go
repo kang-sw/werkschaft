@@ -30,6 +30,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsindex"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsweb"
@@ -43,12 +44,17 @@ type Server struct {
 	// rationaleCache* is the rationale.query commit cache (rationale_cache.go):
 	// daemon-injected, or created on first use and owned by a standalone server.
 	// Hosted marks a daemon-hosted server without an injected manager (no
-	// cache); Closed stops Close's successors from creating another.
+	// cache); Closed stops Close's successors from creating another. The
+	// corpus cache (rationaleCorpus*) follows the same lifecycle/guard flags:
+	// daemon-injected, or lazily created and owned by a standalone server and
+	// cleared (only when owned) by Close.
 	rationaleCacheMu         sync.Mutex
 	rationaleCache           *wsrationalecache.Manager
 	rationaleCacheOwned      bool
 	rationaleCacheHosted     bool
 	rationaleCacheClosed     bool
+	rationaleCorpus          *wsrationale.CorpusCache
+	rationaleCorpusOwned     bool
 	doLimits                 wsdo.Limits
 	codeModeConnectionOnce   sync.Once
 	codeModeConnectionBypass bool
@@ -95,6 +101,9 @@ type Server struct {
 	// indexOpts configures the ticket ownership index client; zero values
 	// take the library defaults. Tests inject clocks and timeouts here.
 	indexOpts wsindex.Options
+	// indexPiggybackTimeout bounds the entire post-mutation remote write,
+	// including retries. Zero uses 15s, independently of per-command limits.
+	indexPiggybackTimeout time.Duration
 	// dispatchBlock permits a test to inject a failure between the two scans.
 	dispatchBlock func(string, wsdoc.TicketInfo, []string) (*wsdoc.DispatchBlock, error)
 	// declared holds the adapter-declared config keys loaded from the
@@ -121,6 +130,11 @@ type Server struct {
 	// Inject the synchronous windows for deterministic tests.
 	whiteboardExploreTimer func(time.Duration) (<-chan time.Time, func())
 	whiteboardExecuteTimer func(time.Duration) (<-chan time.Time, func())
+	// whiteboardReplaceTimer arms the replace_executor drain timers:
+	// it schedules fire after the duration and returns a stop
+	// function. Nil uses time.AfterFunc. Tests inject a fake that
+	// records each (duration, fire) pair and fires it manually.
+	whiteboardReplaceTimer func(time.Duration, func()) func()
 	// agents is the dashboard daemon's runner.
 	agents                    AgentHost
 	companion                 CompanionHost
@@ -136,6 +150,8 @@ type Server struct {
 	transcript              TranscriptHost
 	studio                  StudioHost
 	convHistoryListed       bool
+	curlHost                CurlHost
+	curlAccessReader        CurlAccessReader
 	computerUse             ComputerUseHost
 	computerUseListed       bool
 	extChat                 ExtChatHost

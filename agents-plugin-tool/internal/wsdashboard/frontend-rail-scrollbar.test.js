@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, 'assets', 'dashboard-rail.js'), 'utf8');
+const source = require('./testdata/asset-source.cjs').readAssetSource('wsdashboard', 'dashboard-rail.js');
 function fn(name) {
   const start = source.indexOf('  function ' + name + '(');
   assert.ok(start >= 0, name);

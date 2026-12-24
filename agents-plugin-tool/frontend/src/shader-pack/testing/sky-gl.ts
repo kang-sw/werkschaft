@@ -11,6 +11,7 @@ export function recordingSkyGL(options: RecordingOptions = {}) {
   const canvas = new EventTarget();
   const gl = new Proxy(recording.gl, { get(target, key) {
     if (key === "canvas") return canvas;
+    if (key === "drawingBufferHeight") return 180;
     if (key === "TEXTURE1") return target.TEXTURE0 + 1;
     if (typeof key === "string" && key in constants) return constants[key];
     if (key === "isEnabled") return (cap: number) => { recording.calls.push({ name: "isEnabled", args: [cap] }); return false; };

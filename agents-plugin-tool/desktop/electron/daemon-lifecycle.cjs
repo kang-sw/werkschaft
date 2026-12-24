@@ -64,6 +64,16 @@ class NativeLifecycle {
     if (typeof this.onProgress === 'function') this.onProgress(null);
   }
 
+  // A started daemon that remediated quarantine reports a sanitized
+  // quarantine_path on its launch result. Log presence only — never the
+  // path text, which can name secret-bearing locations.
+  _noteQuarantine(launch) {
+    if (launch && typeof launch.quarantine_path === 'string' && launch.quarantine_path &&
+        typeof this.log === 'function') {
+      this.log('daemon starter quarantine_path present');
+    }
+  }
+
   // The candidate's [major, minor, patch] core from its package shapes
   // (version array, versionText, metadata version, or version string).
   _candidateCore(candidate) {
@@ -81,31 +91,68 @@ class NativeLifecycle {
   // floor that committed while this candidate was being staged must
   // never be launched under — neither a bundled/pending candidate nor
   // a reopened LKG stage. Candidates with no readable version core are
-  // left to the connect layer's gate and Go's own floor check.
-  _admitsFloor(candidate) {
+  // left to the connect layer's gate and Go's own floor check. The
+  // floor may be supplied by _floorForCandidate (trusted-evidence
+  // upgraded); without one the local sync read decides.
+  _admitsFloor(candidate, floor = undefined) {
     const core = this._candidateCore(candidate);
     if (!core) return true;
-    let floor;
-    try { floor = this.floor(); } catch { floor = lkg.Floor.UNREADABLE; }
-    return lkg.Floor.admits(floor, `${core[0]}.${core[1]}.${core[2]}`);
+    let local = floor;
+    if (local === undefined) {
+      try { local = this.floor(); } catch { local = lkg.Floor.UNREADABLE; }
+    }
+    return lkg.Floor.admits(local, `${core[0]}.${core[1]}.${core[2]}`);
   }
 
-  _belowFloorLaunch(candidate) {
+  _belowFloorLaunch(candidate, floor = undefined) {
     const core = this._candidateCore(candidate);
     const version = core ? `${core[0]}.${core[1]}.${core[2]}` : '?';
-    let floor;
-    try { floor = this.floor(); } catch { floor = lkg.Floor.UNREADABLE; }
-    const message = `Daemon v${version} is below the daemon-minor floor (${lkg.Floor.label(floor) || 'unreadable'}) and was not started`;
+    let local = floor;
+    if (local === undefined) {
+      try { local = this.floor(); } catch { local = lkg.Floor.UNREADABLE; }
+    }
+    const message = `Daemon v${version} is below the daemon-minor floor (${lkg.Floor.label(local) || 'unreadable'}) and was not started`;
     if (typeof this.log === 'function') this.log(message);
     return { ...emptyLaunch(), stderr: Buffer.from(message + '\n') };
+  }
+
+  // Trusted floor evidence for an unreadable local floor: the read-only
+  // Go helper inspect (via the injected daemon-recover runner) reconciles
+  // reconstruction evidence without writing. Only a known effective
+  // floor upgrades admission — floor_unknown (ok:false, no floor) keeps
+  // the local unreadable verdict, so no LKG downgrade and no launch
+  // under an unknown fence ever slip through. A missing runner (older
+  // test fixtures) keeps the plain local read.
+  async floorWithEvidence(candidateVersion = null) {
+    let local;
+    try { local = this.floor(); } catch { local = lkg.Floor.UNREADABLE; }
+    if (!local || local.kind !== 'unreadable') return local || lkg.Floor.UNREADABLE;
+    const runner = this.daemonRecover;
+    if (!runner || typeof runner.inspect !== 'function') return local;
+    let candidate = null;
+    try { candidate = this.lastLaunched || await this.select(); } catch { candidate = null; }
+    let evidence = null;
+    try { evidence = await runner.inspect({ candidate, cache: this.cache }); } catch { return local; }
+    const parsed = evidence && evidence.ok === true ? lkg.Floor.parse(evidence.floor || '') : null;
+    if (!parsed) return local;
+    if (typeof this.log === 'function') this.log(`daemon-minor floor recovered from trusted evidence (${evidence.floor})`);
+    return lkg.Floor.at(parsed[0], parsed[1]);
+  }
+
+  async _floorForCandidate(candidate) {
+    if (typeof this.floorWithEvidence === 'function') {
+      try { return await this.floorWithEvidence(candidate ? (candidate.versionText || null) : null); } catch {}
+    }
+    try { return this.floor(); } catch { return lkg.Floor.UNREADABLE; }
   }
 
   // The stage is kept once a starter process exists, even if that start later
   // fails: the process may already run from it. A refused spawn drops it.
   async launch(staged, identity, replace, cutoverStopHolders = false, cutoverOwnerProof = null) {
     this._clearProgress();
+    const floor = await this._floorForCandidate(staged.candidate);
     let launch;
-    if (!this._admitsFloor(staged.candidate)) launch = this._belowFloorLaunch(staged.candidate);
+    if (!this._admitsFloor(staged.candidate, floor)) launch = this._belowFloorLaunch(staged.candidate, floor);
     else try {
       launch = await launchCandidate({
         candidate: staged.candidate, cache: this.cache, identity, replace, cutoverStopHolders: !!cutoverStopHolders,
@@ -114,6 +161,7 @@ class NativeLifecycle {
         spawn: this.spawn, timers: this.timers, now: this.now, onSpawned: () => staged.keep(), onProgress: this.onProgress, log: this.log,
       });
     } catch { launch = emptyLaunch(); }
+    this._noteQuarantine(launch);
     if (!staged.kept) staged.discard();
     else this.lastLaunched = staged.candidate;
     if (!launch.started) this._clearProgress();
@@ -159,8 +207,9 @@ class NativeLifecycle {
   // null predecessor is not permission to publish; Go arbitrates late winners.
   async launchKept(candidate) {
     this._clearProgress();
+    const floor = await this._floorForCandidate(candidate);
     let launch;
-    if (!this._admitsFloor(candidate)) launch = this._belowFloorLaunch(candidate);
+    if (!this._admitsFloor(candidate, floor)) launch = this._belowFloorLaunch(candidate, floor);
     else try {
       launch = await launchCandidate({
         candidate, cache: this.cache, identity: null, replace: false, cutoverStopHolders: false,
@@ -168,6 +217,7 @@ class NativeLifecycle {
         spawn: this.spawn, timers: this.timers, now: this.now, onProgress: this.onProgress, log: this.log,
       });
     } catch { launch = emptyLaunch(); }
+    this._noteQuarantine(launch);
     if (launch.spawned) this.lastLaunched = candidate;
     if (!launch.started) this._clearProgress();
     return launch;

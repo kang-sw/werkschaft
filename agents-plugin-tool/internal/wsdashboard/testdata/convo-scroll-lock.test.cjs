@@ -5,11 +5,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHarness } = require("./convo-scroll-harness.cjs");
+const { readAssetSource } = require("./asset-source.cjs");
 
 const assetsDir = path.join(__dirname, "..", "assets");
-const dashSrc = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");
-const layoutCss = fs.readFileSync(path.join(assetsDir, "dashboard-layout.css"), "utf8");
-const convoCss = fs.readFileSync(path.join(assetsDir, "dashboard-composer.css"), "utf8");
+const dashSrc = ["dashboard.js", "dashboard-layout-answers.js"].map(f => fs.readFileSync(path.join(assetsDir, f), "utf8")).join("");
+const layoutCss = readAssetSource("wsdashboard", "dashboard-layout.css");
+const convoCss = readAssetSource("wsdashboard", "dashboard-composer.css");
 const tmplSrc = fs.readFileSync(path.join(assetsDir, "dashboard.tmpl"), "utf8");
 
 // A reading position in the middle of the content, controller already READING.
@@ -587,7 +588,7 @@ test("the companion messenger never requests smooth scrolling", () => {
 });
 
 test("shows run the deferred #entry= jump", () => {
-  const bridge = fs.readFileSync(path.join(assetsDir, "dashboard-shell-bridge.js"), "utf8");
+  const bridge = readAssetSource("wsdashboard", "dashboard-shell-bridge.js");
   assert.match(bridge, /entryJumpRunPending\(\)/);
 });
 
@@ -685,7 +686,7 @@ test("place() lands an entry at a saved viewport offset and reads from there", (
 });
 
 test("the resize observer watches the boxes inside the display:contents regions and follows swaps", () => {
-  assert.match(fs.readFileSync(path.join(assetsDir, "dashboard.css"), "utf8"), /\.r-entries, \.r-convlive \{ display: contents; \}/,
+  assert.match(['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css'].map(f => fs.readFileSync(path.join(assetsDir, f), 'utf8')).join(''), /\.r-entries, \.r-convlive \{ display: contents; \}/,
     "the regions have no box of their own: observing only them would never fire");
   const h = createHarness();
   const seen = h.L.observed;

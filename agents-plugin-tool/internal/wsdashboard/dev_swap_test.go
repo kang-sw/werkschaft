@@ -229,7 +229,7 @@ func TestDevSwapRouteRefreshAndRevert(t *testing.T) {
 			t.Fatal(err)
 		}
 		snap := wsdevassets.Current()
-		if snap.Gen != before+1 || len(state) != 8 || state["active"] != true || state["path"] != snap.Root.Dir() || state["generation"] != float64(snap.Gen) || state["build"] != "dev" || state["swap_allowed"] != true || state["swap_refusal"] != "" || state["ems_url"] != "/dev/ems" {
+		if snap.Gen != before+1 || len(state) != 10 || state["active"] != true || state["path"] != snap.Root.Dir() || state["generation"] != float64(snap.Gen) || state["epoch"] != float64(wsdevassets.CurrentStatus().Epoch) || state["build"] != "dev" || state["swap_allowed"] != true || state["swap_refusal"] != "" || state["ems_url"] != "/dev/ems" {
 			t.Fatalf("swap status = %s", w.Body.String())
 		}
 		if _, present := state["last_error"]; !present {
@@ -246,8 +246,20 @@ func TestDevSwapRouteRefreshAndRevert(t *testing.T) {
 		}
 		status := serve(f.d, local, http.MethodGet, "/api/dev/live-source", "")
 		var statusState map[string]any
-		if err := json.Unmarshal(status.Body.Bytes(), &statusState); err != nil || !reflect.DeepEqual(state, statusState) {
-			t.Fatalf("swap/status shapes differ: %s versus %s (%v)", w.Body.String(), status.Body.String(), err)
+		if err := json.Unmarshal(status.Body.Bytes(), &statusState); err != nil {
+			t.Fatalf("status json = %s (%v)", status.Body.String(), err)
+		}
+		// POST and GET capture separate instants: every field but the
+		// draining retiring count must agree, and retiring stays numeric.
+		for _, m := range []map[string]any{state, statusState} {
+			retiring, ok := m["retiring"].(float64)
+			if !ok || retiring < 0 {
+				t.Fatalf("retiring = %#v, want a non-negative number", m["retiring"])
+			}
+			delete(m, "retiring")
+		}
+		if !reflect.DeepEqual(state, statusState) {
+			t.Fatalf("swap/status stable fields differ: %#v versus %#v", state, statusState)
 		}
 	}
 	// A registered worktree (rather than only a workspace) is also admitted.

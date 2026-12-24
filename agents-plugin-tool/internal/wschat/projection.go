@@ -308,8 +308,10 @@ func projectionValue(field string, value any) any {
 	case "is_archived", "is_muted", "is_pinned", "thread_broadcast", "is_bot", "is_self":
 		b, _ := value.(bool)
 		return b
-	case "mentions", "reactions", "attachments":
+	case "mentions", "reactions":
 		return jsonData(value, "[]")
+	case "attachments":
+		return normalizedAttachmentsJSON(value)
 	case "reply_preview", "read_receipt", "mail_meta":
 		return jsonData(value, "")
 	case "msg_kind":
@@ -318,6 +320,60 @@ func projectionValue(field string, value any) any {
 		}
 	}
 	return stringData(value)
+}
+
+// normalizedAttachmentsJSON marshals attachments for the chat projection,
+// canonicalizing a string external_link to the bool form older readers
+// decode and filling url from the shared resolution for external entries,
+// so newly projected links are readable by old binaries. Maps are copied
+// only when a field actually changes.
+func normalizedAttachmentsJSON(value any) string {
+	arr, ok := value.([]any)
+	if !ok {
+		return jsonData(value, "[]")
+	}
+	out := make([]any, len(arr))
+	for i, item := range arr {
+		obj, ok := item.(map[string]any)
+		if !ok {
+			out[i] = item
+			continue
+		}
+		clean, copied := obj, false
+		ensureCopy := func() {
+			if !copied {
+				clean = make(map[string]any, len(obj))
+				for k, v := range obj {
+					clean[k] = v
+				}
+				copied = true
+			}
+		}
+		fillURL := func() {
+			if strings.TrimSpace(stringData(obj["url"])) == "" {
+				if resolved := resolvedExternalURL(obj); validHTTPURL(resolved) {
+					ensureCopy()
+					clean["url"] = resolved
+				}
+			}
+		}
+		switch v := obj["external_link"].(type) {
+		case string:
+			trimmed := strings.TrimSpace(v)
+			flag := trimmed != "" && !strings.EqualFold(trimmed, "false")
+			ensureCopy()
+			clean["external_link"] = flag
+			if flag {
+				fillURL()
+			}
+		case bool:
+			if v {
+				fillURL()
+			}
+		}
+		out[i] = clean
+	}
+	return jsonData(out, "[]")
 }
 
 func clearSearchText(values map[string]any) {

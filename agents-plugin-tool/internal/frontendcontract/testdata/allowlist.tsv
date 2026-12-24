@@ -16,15 +16,15 @@ raf	frontend/src/lib/context-bar-morph.ts	mount.instant	debt	Existing frame acqu
 raf	frontend/src/lib/context-bar-morph.ts	mount.onResize	debt	Existing frame acquisition in mount.onResize	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/lib/overlay-presentation.ts	present.message	debt	Existing frame acquisition in present.message	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/lib/window-camera.ts	mountShellCamera.chromeHide	debt	Existing frame acquisition in mountShellCamera.chromeHide	migrate this component to the document scheduler in follow-up work
-raf	frontend/src/lib/window-camera.ts	openFrozenOverlay.schedule	debt	Existing frame acquisition in openFrozenOverlay.schedule	migrate this component to the document scheduler in follow-up work
+raf	frontend/src/lib/window-camera-overlay.ts	openFrozenOverlay.schedule	debt	Existing frame acquisition in openFrozenOverlay.schedule	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/remote-chat/ui-chat.ts	createTimeline.scrollToBottom	debt	Existing frame acquisition in createTimeline.scrollToBottom	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/remote-chat/ui-shell.ts	mountRemoteChat.syncViewport	debt	Existing frame acquisition in mountRemoteChat.syncViewport	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/scenery/scenery-host.ts	mount	debt	Existing frame acquisition in mount	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/scenery/scenery-worker-main.ts	sceneryWorkerFrames.request	adapter	Worker-side OffscreenCanvas scenery render loop off the main thread	permanent designated adapter
 raf	frontend/src/ws-view/camera-render.ts	checkFallbackAfterPaint	debt	Existing frame acquisition in checkFallbackAfterPaint	migrate this component to the document scheduler in follow-up work
-raf	frontend/src/ws-view/canvas.ts	buildInteractiveCanvas	debt	Existing frame acquisition in buildInteractiveCanvas	migrate this component to the document scheduler in follow-up work
-raf	frontend/src/ws-view/canvas.ts	buildInteractiveCanvas.renderDetailViews	debt	Existing frame acquisition in buildInteractiveCanvas.renderDetailViews	migrate this component to the document scheduler in follow-up work
-raf	frontend/src/ws-view/canvas.ts	buildInteractiveCanvas.scheduleTileHeightCheck	debt	Existing frame acquisition in buildInteractiveCanvas.scheduleTileHeightCheck	migrate this component to the document scheduler in follow-up work
+raf	frontend/src/ws-view/canvas-detail.ts	attachCanvasDetail	debt	Existing frame acquisition in attachCanvasDetail	migrate this component to the document scheduler in follow-up work
+raf	frontend/src/ws-view/canvas-detail.ts	attachCanvasDetail.renderDetailViews	debt	Existing frame acquisition in attachCanvasDetail.renderDetailViews	migrate this component to the document scheduler in follow-up work
+raf	frontend/src/ws-view/canvas-layout.ts	attachCanvasLayout.scheduleTileHeightCheck	debt	Existing frame acquisition in attachCanvasLayout.scheduleTileHeightCheck	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/ws-view/compiler.ts	createView.compileElementInner	debt	Existing frame acquisition in createView.compileElementInner	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/ws-view/terms.ts	createTermController.openTermForChip	debt	Existing frame acquisition in createTermController.openTermForChip	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/capsules.js	attach.revealCaret	debt	Existing frame acquisition in attach.revealCaret	migrate this component to the document scheduler in follow-up work
@@ -75,7 +75,7 @@ raf	internal/wsdashboard/assets/dashboard-daemon-guide.js	schedule	debt	Existing
 raf	internal/wsdashboard/assets/dashboard-frame-cap.js	frameCapSchedule	debt	Existing frame acquisition in frameCapSchedule	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-frames.js	(top)	debt	Existing frame acquisition in (top)	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-frames.js	cvRO	debt	Existing frame acquisition in cvRO	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-frames.js	queueFrameHeight	debt	Existing frame acquisition in queueFrameHeight	migrate this component to the document scheduler in follow-up work
+raf	internal/wsdashboard/assets/dashboard-frames-nav.js	queueFrameHeight	debt	Existing frame acquisition in queueFrameHeight	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-frames.js	scheduleMockupSync	debt	Existing frame acquisition in scheduleMockupSync	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-hud.js	hudScheduleConnectors	debt	Existing frame acquisition in hudScheduleConnectors	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-ide-shell.js	(top)	debt	Existing frame acquisition in (top)	migrate this component to the document scheduler in follow-up work
@@ -100,11 +100,11 @@ raf	internal/wsdashboard/assets/dashboard.js	queueVisibilityRecheck	debt	Existin
 raf	internal/wsdashboard/assets/dashboard.js	restoreScroll	debt	Existing frame acquisition in restoreScroll	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard.js	scrollState	debt	Existing frame acquisition in scrollState	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/files-dom.js	inlinePreview.schedule	debt	Existing frame acquisition in inlinePreview.schedule	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/files.js	create.reconcileMarks	debt	Existing frame acquisition in create.reconcileMarks	migrate this component to the document scheduler in follow-up work
+raf	internal/wsdashboard/assets/files-arranged.js	create.reconcileMarks	debt	Existing frame acquisition in create.reconcileMarks	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/md-editor.js	attach.schedule	debt	Existing frame acquisition in attach.schedule	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/overview.js	mountState	debt	Existing frame acquisition in mountState	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/preview-region.js	regionBind.schedule	debt	Existing frame acquisition in regionBind.schedule	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/preview-region.js	regionChromeHide	debt	Existing frame acquisition in regionChromeHide	migrate this component to the document scheduler in follow-up work
+raf	internal/wsdashboard/assets/preview-region-scale.js	regionChromeHide	debt	Existing frame acquisition in regionChromeHide	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/preview-track.js	holdStart	debt	Existing frame acquisition in holdStart	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/preview-track.js	holdStart.step	debt	Existing frame acquisition in holdStart.step	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/rail.js	topWatch.deferFit	debt	Existing frame acquisition in topWatch.deferFit	migrate this component to the document scheduler in follow-up work
@@ -119,26 +119,25 @@ raf	internal/wsdashboard/assets/usage-werk.js	window2.WsUsage.mount.bindWerkChar
 raf	internal/wsdashboard/assets/webcard-native.js	loop	debt	Existing frame acquisition in loop	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/ws-input.js	attach.syncGrow	debt	Existing frame acquisition in attach.syncGrow	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/ws-input.js	attach.syncMarkdown	debt	Existing frame acquisition in attach.syncMarkdown	migrate this component to the document scheduler in follow-up work
-raf	internal/wswhiteboard/assets/board-popup-composer.js	BoardPopupComposer.prototype._scheduleRepositionOnFrame	debt	Existing frame acquisition in BoardPopupComposer.prototype._scheduleRepositionOnFrame (shared by viewport changes and bounded anchor-retry deferrals)	migrate this component to the document scheduler in follow-up work
-raf	internal/wswhiteboard/assets/board-popup-composer.js	BoardPopupComposer.prototype._syncTextAndGrow	debt	Existing frame acquisition in BoardPopupComposer.prototype._syncTextAndGrow	migrate this component to the document scheduler in follow-up work
+raf	internal/wswhiteboard/assets/board-popup-composer-lifecycle.js	BoardPopupComposer.prototype._syncTextAndGrow	debt	Existing frame acquisition in BoardPopupComposer.prototype._syncTextAndGrow	migrate this component to the document scheduler in follow-up work
+raf	internal/wswhiteboard/assets/board-popup-composer-ui.js	BoardPopupComposer.prototype._scheduleRepositionOnFrame	debt	Existing frame acquisition in BoardPopupComposer.prototype._scheduleRepositionOnFrame (shared by viewport changes and bounded anchor-retry deferrals)	migrate this component to the document scheduler in follow-up work
 raf	internal/wswhiteboard/assets/doc-frame.js	(top)	debt	Existing frame acquisition in (top)	migrate this component to the document scheduler in follow-up work
 raf	internal/wswhiteboard/assets/form.js	buildSoon	debt	Existing frame acquisition in buildSoon	migrate this component to the document scheduler in follow-up work
 raf	internal/wswhiteboard/assets/form.js	grow	debt	Existing frame acquisition in grow	migrate this component to the document scheduler in follow-up work
 raf	internal/wswhiteboard/assets/layout-phase.js	wsLayoutInstance.cancelFrame	adapter	Per-document frame acquisition and cancellation adapter	permanent designated adapter
 raf	internal/wswhiteboard/assets/layout-phase.js	wsLayoutInstance.schedule	adapter	Per-document frame acquisition and cancellation adapter	permanent designated adapter
-raf	internal/wswhiteboard/assets/stream-navigation.js	scheduleSlice	debt	Existing frame acquisition in scheduleSlice	migrate this component to the document scheduler in follow-up work
-raf	internal/wswhiteboard/assets/stream-navigation.js	scheduleSlice.run	debt	Existing frame acquisition in scheduleSlice.run	migrate this component to the document scheduler in follow-up work
-raf	internal/wswhiteboard/assets/stream-view.js	viewKit.start.s.jump	debt	Existing frame acquisition in viewKit.start.s.jump	migrate this component to the document scheduler in follow-up work
-raf	internal/wswhiteboard/assets/stream-view.js	viewKit.start.s.jump.frame	debt	Existing frame acquisition in viewKit.start.s.jump.frame	migrate this component to the document scheduler in follow-up work
-raf	internal/wswhiteboard/assets/stream.js	admitted	debt	Existing frame acquisition in admitted	migrate this component to the document scheduler in follow-up work
-raf	internal/wswhiteboard/assets/stream.js	resume	debt	Existing frame acquisition in resume	migrate this component to the document scheduler in follow-up work
+raf	internal/wswhiteboard/assets/stream-navigation-init.js	scheduleSlice	debt	Existing frame acquisition in scheduleSlice	migrate this component to the document scheduler in follow-up work
+raf	internal/wswhiteboard/assets/stream-navigation-init.js	scheduleSlice.run	debt	Existing frame acquisition in scheduleSlice.run	migrate this component to the document scheduler in follow-up work
+raf	internal/wswhiteboard/assets/stream-view-owner.js	viewKit.start.s.jump	debt	Existing frame acquisition in viewKit.start.s.jump	migrate this component to the document scheduler in follow-up work
+raf	internal/wswhiteboard/assets/stream-view-owner.js	viewKit.start.s.jump.frame	debt	Existing frame acquisition in viewKit.start.s.jump.frame	migrate this component to the document scheduler in follow-up work
+raf	internal/wswhiteboard/assets/stream-payload.js	admitted	debt	Existing frame acquisition in admitted	migrate this component to the document scheduler in follow-up work
+raf	internal/wswhiteboard/assets/stream-payload.js	resume	debt	Existing frame acquisition in resume	migrate this component to the document scheduler in follow-up work
 raf	internal/wswhiteboard/assets/topic-reply-bar.js	TopicReplyController.prototype._syncTextAndGrow	debt	Existing frame acquisition in TopicReplyController.prototype._syncTextAndGrow	migrate this component to the document scheduler in follow-up work
 raf	internal/wswhiteboard/assets/viewer.js	(top)	debt	Existing frame acquisition in (top)	migrate this component to the document scheduler in follow-up work
 read-phase-unresolved	frontend/src/lib/layout-scheduler.ts	layoutSchedulerFor.readPhase	adapter	Typed bridge forwards caller callbacks to the document scheduler	permanent designated adapter
 read-phase-unresolved	internal/wsdashboard/assets/cards-drag.js	scroller	debt	Existing unclassified read-callback helper in scroller	migrate this component to the document scheduler in follow-up work
 read-phase-unresolved	internal/wsdashboard/assets/cards-drag.js	tracks	debt	Existing unclassified read-callback helper in tracks	migrate this component to the document scheduler in follow-up work
 read-phase-unresolved	internal/wsdashboard/assets/dashboard-board-anchor.js	anchorCards.walk	debt	Existing unclassified read-callback helper in anchorCards.walk	migrate this component to the document scheduler in follow-up work
-read-phase-unresolved	internal/wsdashboard/assets/dashboard-composer-status.js	agMeasure	debt	Existing unclassified read-callback helper in agMeasure	migrate this component to the document scheduler in follow-up work
 read-phase-unresolved	internal/wsdashboard/assets/dashboard-conversation-frames.js	convoFramesReset	debt	Existing unclassified read-callback helper in convoFramesReset	migrate this component to the document scheduler in follow-up work
 read-phase-unresolved	internal/wsdashboard/assets/dashboard-rail-popovers.js	railPopBox.measure.apply	debt	Existing unclassified read-callback helper in railPopBox.measure.apply	migrate this component to the document scheduler in follow-up work
 read-phase-unresolved	internal/wsdashboard/assets/dashboard-shell-bridge.js	shFrameInit.dim	debt	Existing unclassified read-callback helper in shFrameInit.dim	migrate this component to the document scheduler in follow-up work
@@ -148,10 +147,8 @@ post-write-read	internal/wsdashboard/assets/dashboard-board-gesture.js	flush	ada
 post-write-read	internal/wswhiteboard/assets/layout-phase.js	lpBundle	adapter	Legacy bridge forwards post-write-read jobs whose calling symbols are checked separately	remove when the legacy post-write-read bridge is retired
 post-write-read	internal/wswhiteboard/assets/stream-range.js	rangeApply.promise	adapter	A lazy history page restores its reader's place from rows measurable only after insertion; one post-write read per landed page, its scroll move queued to the trailing write round	remove when page heights are known before insertion so the read pass can place the page exactly
 read-phase-unresolved	internal/wswhiteboard/assets/pill.js	notifyBulkHold	debt	Existing unclassified read-callback helper in notifyBulkHold	migrate this component to the document scheduler in follow-up work
-read-phase-unresolved	internal/wswhiteboard/assets/pill.js	setup	debt	Existing unclassified read-callback helper in setup	migrate this component to the document scheduler in follow-up work
+read-phase-unresolved	internal/wswhiteboard/assets/pill-ui.js	setup	debt	Existing unclassified read-callback helper in setup	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-board-virtual.js	virtualMarkExemptDirty	debt	Existing read-callback mutation path in virtualMarkExemptDirty	migrate this component to the document scheduler in follow-up work
-read-phase-write	internal/wsdashboard/assets/dashboard-composer-status.js	agApplyCompact	debt	Existing read-callback mutation path in agApplyCompact	migrate this component to the document scheduler in follow-up work
-read-phase-write	internal/wsdashboard/assets/dashboard-composer-status.js	agMeasure	debt	Existing read-callback mutation path in agMeasure	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-conv-navigation.js	ensureUserJump	debt	Existing read-callback mutation path in ensureUserJump	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-ephemeral.js	epPlace	debt	Existing read-callback mutation path in epPlace	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-frame-cap.js	frameCapUnmount	debt	Existing read-callback mutation path in frameCapUnmount	migrate this component to the document scheduler in follow-up work
@@ -159,7 +156,7 @@ read-phase-write	internal/wsdashboard/assets/dashboard-frame-inline.js	frameInli
 read-phase-write	internal/wsdashboard/assets/dashboard-frame-inline.js	frameSrcdoc	debt	Existing read-callback mutation path in frameSrcdoc	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-frames.js	mountFrame	debt	Existing read-callback mutation path in mountFrame	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-frames.js	unmountFrame	debt	Existing read-callback mutation path in unmountFrame	migrate this component to the document scheduler in follow-up work
-read-phase-write	internal/wsdashboard/assets/dashboard-git.js	mk	debt	Existing read-callback mutation path in mk	migrate this component to the document scheduler in follow-up work
+read-phase-write	internal/wsdashboard/assets/dashboard-git-log.js	mk	debt	Existing read-callback mutation path in mk	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-holders.js	hdPlace	debt	Existing read-callback mutation path in hdPlace	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-rail-popover-actions.js	railPopOpen	debt	Existing read-callback mutation path in railPopOpen	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-rail-popovers.js	railPopBox.constrain	debt	Existing read-callback mutation path in railPopBox.constrain	migrate this component to the document scheduler in follow-up work
@@ -169,7 +166,7 @@ read-phase-write	internal/wsdashboard/assets/dashboard-rail-popovers.js	railPopR
 read-phase-write	internal/wsdashboard/assets/dashboard-rail-popovers.js	railPopScrim	debt	Existing read-callback mutation path in railPopScrim	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-shell-bridge.js	shFrameInit.inline	debt	Existing read-callback mutation path in shFrameInit.inline	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wsdashboard/assets/dashboard-workspace-admission.js	wsAdmissionRestore.measure.apply	debt	Existing read-callback mutation path in wsAdmissionRestore.measure.apply	migrate this component to the document scheduler in follow-up work
-read-phase-write	internal/wswhiteboard/assets/pill.js	setup.rebuildPositions	debt	Existing read-callback mutation path in setup.rebuildPositions	migrate this component to the document scheduler in follow-up work
+read-phase-write	internal/wswhiteboard/assets/pill-ui.js	setup.rebuildPositions	debt	Existing read-callback mutation path in setup.rebuildPositions	migrate this component to the document scheduler in follow-up work
 read-phase-write	internal/wswhiteboard/assets/stream-view.js	viewKit.watch	debt	Existing read-callback mutation path in viewKit.watch	migrate this component to the document scheduler in follow-up work
 scroll-listener	frontend/src/board-audit.ts	mount	debt	Existing raw scroll registration in mount	migrate this component to the document scheduler in follow-up work
 scroll-listener	frontend/src/companion-scene/controller.ts	mount.bind	debt	Existing raw scroll registration in mount.bind	migrate this component to the document scheduler in follow-up work
@@ -180,7 +177,7 @@ scroll-listener	frontend/src/lib/companion-state-machine/live-producers.ts	bindL
 scroll-listener	frontend/src/overview-agents.ts	createController.enter	debt	Existing raw scroll registration in createController.enter	migrate this component to the document scheduler in follow-up work
 scroll-listener	frontend/src/remote-chat/ui-shell.ts	mountRemoteChat	debt	Existing raw scroll registration in mountRemoteChat	migrate this component to the document scheduler in follow-up work
 scroll-listener	frontend/src/wref-hover.ts	mount	debt	Existing raw scroll registration in mount	migrate this component to the document scheduler in follow-up work
-scroll-listener	frontend/src/ws-view/canvas.ts	buildInteractiveCanvas	debt	Existing raw scroll registration in buildInteractiveCanvas	migrate this component to the document scheduler in follow-up work
+scroll-listener	frontend/src/ws-view/canvas-detail.ts	attachCanvasDetail	debt	Existing raw scroll registration in attachCanvasDetail	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/cards-scroll.js	scrollTrack.listen	debt	Existing raw scroll registration in scrollTrack.listen	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/cards-toolbar.js	buildStateFilter	debt	Existing raw scroll registration in buildStateFilter	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/cards-toolbar.js	floatToolbar	debt	Existing raw scroll registration in floatToolbar	migrate this component to the document scheduler in follow-up work
@@ -208,6 +205,7 @@ scroll-listener	internal/wsdashboard/assets/dashboard-settings-combobox.js	WsSet
 scroll-listener	internal/wsdashboard/assets/dashboard-settings-tiers-inspector.js	floating.open	debt	Existing raw scroll registration in floating.open	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/dashboard-settings-tiers.js	render	debt	Existing raw scroll registration in render	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/dashboard-shell-bridge.js	shFrameInit	debt	Existing raw scroll registration in shFrameInit	migrate this component to the document scheduler in follow-up work
+scroll-listener	internal/wsdashboard/assets/dashboard-shell-bridge.js	shFrameInit.shGeoWatch	adapter	Bounded capturing scroll adapter active only while popover and scenery coexist, coalescing post-reposition wsReadPhase overlap reads	permanent designated adapter
 scroll-listener	internal/wsdashboard/assets/dashboard-tracker-support.js	supChat	debt	Existing raw scroll registration in supChat	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/dashboard-voice-ptt.js	createSpanController.trackViewport	debt	Existing raw scroll registration in createSpanController.trackViewport	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/dashboard-workspace-admission.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work
@@ -222,12 +220,12 @@ scroll-listener	internal/wsdashboard/assets/preview-region.js	regionListen	debt	
 scroll-listener	internal/wsdashboard/assets/rail.js	hover	debt	Existing raw scroll registration in hover	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/tracker-mount.js	installTrackerLeases	adapter	Lease-managed capturing scroll adapters record intent and queue coalesced document scheduler jobs	permanent designated adapter
 scroll-listener	internal/wsdashboard/assets/webcard-native.js	wire	debt	Existing raw scroll registration in wire	migrate this component to the document scheduler in follow-up work
-scroll-listener	internal/wswhiteboard/assets/board-popup-composer.js	BoardPopupComposer.prototype._bindOpenListeners	debt	Existing raw scroll registration in BoardPopupComposer.prototype._bindOpenListeners	migrate this component to the document scheduler in follow-up work
+scroll-listener	internal/wswhiteboard/assets/board-popup-composer-ui.js	BoardPopupComposer.prototype._bindOpenListeners	debt	Existing raw scroll registration in BoardPopupComposer.prototype._bindOpenListeners	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/deps.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work
-scroll-listener	internal/wswhiteboard/assets/pill.js	setup	debt	Existing raw scroll registration in setup	migrate this component to the document scheduler in follow-up work
-scroll-listener	internal/wswhiteboard/assets/pill.js	setup.st.refresh	debt	Existing raw scroll registration in setup.st.refresh	migrate this component to the document scheduler in follow-up work
+scroll-listener	internal/wswhiteboard/assets/pill-ui.js	setup	debt	Existing raw scroll registration in setup	migrate this component to the document scheduler in follow-up work
+scroll-listener	internal/wswhiteboard/assets/pill-ui.js	setup.st.refresh	debt	Existing raw scroll registration in setup.st.refresh	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/rail.js	install	adapter	Passive rail scroll adapter records intent and queues a coalesced document scheduler read	permanent designated adapter
-scroll-listener	internal/wswhiteboard/assets/stream-view.js	viewKit.owner	debt	Existing raw scroll registration in viewKit.owner	migrate this component to the document scheduler in follow-up work
+scroll-listener	internal/wswhiteboard/assets/stream-view-owner.js	viewKit.owner	debt	Existing raw scroll registration in viewKit.owner	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/topic-close.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	frontend/src/board-audit.ts	mount.place	debt	Existing synchronous scroll geometry path in mount.place	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	frontend/src/companion-stage-window.ts	mount.onScroll	debt	Existing synchronous scroll geometry path in mount.onScroll	migrate this component to the document scheduler in follow-up work
@@ -262,6 +260,6 @@ scroll-listener-read	internal/wsdashboard/assets/files.js	create.shows	debt	Exis
 scroll-listener-read	internal/wsdashboard/assets/mention.js	anchor	debt	Existing synchronous scroll geometry path in anchor	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wsdashboard/assets/mention.js	attach.place	debt	Existing synchronous scroll geometry path in attach.place	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wswhiteboard/assets/deps.js	close	debt	Existing synchronous scroll geometry path in close	migrate this component to the document scheduler in follow-up work
-scroll-listener-read	internal/wswhiteboard/assets/stream-view.js	viewKit.owner.intent	debt	Existing synchronous scroll geometry path in viewKit.owner.intent	migrate this component to the document scheduler in follow-up work
-scroll-listener-read	internal/wswhiteboard/assets/stream-view.js	viewKit.owner.scrolled	debt	Existing synchronous scroll geometry path in viewKit.owner.scrolled	migrate this component to the document scheduler in follow-up work
+scroll-listener-read	internal/wswhiteboard/assets/stream-view-owner.js	viewKit.owner.intent	debt	Existing synchronous scroll geometry path in viewKit.owner.intent	migrate this component to the document scheduler in follow-up work
+scroll-listener-read	internal/wswhiteboard/assets/stream-view-owner.js	viewKit.owner.scrolled	debt	Existing synchronous scroll geometry path in viewKit.owner.scrolled	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wswhiteboard/assets/topic-close.js	dismiss	debt	Existing synchronous scroll geometry path in dismiss	migrate this component to the document scheduler in follow-up work

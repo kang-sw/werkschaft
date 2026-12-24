@@ -8,18 +8,19 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 const test = require('node:test');
 
-const src = fs.readFileSync(path.join(__dirname, '../assets/dashboard-drafts.js'), 'utf8');
+const src = readAssetSource('wsdashboard', 'dashboard-drafts.js');
 const start = src.indexOf('  // --- per-session drafts ---');
 const end = src.indexOf('  if (draftStore) {\n    ["input"');
 assert.ok(start >= 0 && end > start, 'the draft block is found');
 const journal = fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel-journal.js'), 'utf8');
-const deliverySource = fs.readFileSync(path.join(__dirname, '../assets/dashboard-composer-delivery.js'), 'utf8');
+const deliverySource = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');
 const captureClassifier = /  function hasWindowCapture\(.*?\n  \}/s.exec(deliverySource)[0];
 const block = fs.readFileSync(path.join(__dirname, '../assets/dashboard-bundles.js'), 'utf8') + '\n' + captureClassifier + '\n' + journal + '\n' + src.slice(start, end);
 const railWindow = {};
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/rail.js'), 'utf8'), { window: railWindow });
+vm.runInNewContext(readAssetSource('wsdashboard', 'rail.js'), { window: railWindow });
 const WsRail = railWindow.WsRail;
 
 // keyedDB is the "drafts" store, one row per session. While gate is set,

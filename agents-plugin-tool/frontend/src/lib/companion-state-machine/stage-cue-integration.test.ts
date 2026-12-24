@@ -1,17 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {readFileSync} from "node:fs";
+import {createRequire} from "node:module";
 import {runInNewContext} from "node:vm";
 import * as lib from "./index.ts";
 import type { BuiltinScenarioTable } from "./types.ts";
 type Any = any;
 const assets = new URL("../../../../internal/wsdashboard/assets/",import.meta.url);
+const { readAssetSource } = createRequire(import.meta.url)(
+  "../../../../internal/wsdashboard/testdata/asset-source.cjs",
+) as { readAssetSource(pkg: string, name: string): string };
+const source = (name: string) => readAssetSource("wsdashboard", "dashboard-companion-" + name + ".js");
 for (const mode of ["none","update"]) {
  test("notification cue ownership: "+mode,async()=>{
   for (const gate of ["on","off","disabled"]) {
    const C:Any={own:(o:Any,k:string)=>o&&Object.hasOwn(o,k)?o[k]:undefined,record:(v:Any)=>!!v&&typeof v==="object"&&!Array.isArray(v),clamp:(v:number,a:number,b:number)=>Math.min(b,Math.max(a,v))};
    const globals={window:{WsCompanion:C},Date,console,performance,AbortController};
-   for(const name of ["builtins","scenarios","state-machine-input","state-machine","stage-signals"]) runInNewContext(readFileSync(new URL("dashboard-companion-"+name+".js",assets),"utf8"),globals);
+   for(const name of ["builtins","scenarios","state-machine-input","state-machine","stage-signals"]) runInNewContext(source(name),globals);
    const pops:Any[]=[],batches:Any[]=[];
    const overrides:BuiltinScenarioTable=gate==="disabled"?{mail_send:{disabled:true}}:{};
    const table=lib.mergeScenarioTable((globals.window as Any).WsCompanionBuiltins.scenarios,overrides);

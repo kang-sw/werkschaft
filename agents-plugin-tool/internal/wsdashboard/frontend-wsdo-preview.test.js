@@ -3,13 +3,17 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const winSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit-window.js', 'utf8');
-const auditSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8');
-const motionSrc = fs.readFileSync(__dirname + '/assets/dashboard-conv-motion.js', 'utf8');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
+
+const winSrc = readAssetSource('wsdashboard', 'dashboard-audit-window.js');
+const auditSrc = readAssetSource('wsdashboard', 'dashboard-audit.js');
+const motionSrc = readAssetSource('wsdashboard', 'dashboard-conv-motion.js');
 // The DOM-free engine bridge (WsConvMotionCore) the adapter drives; the
 // dashboard script loads it before dashboard-conv-motion.js.
 const motionCoreBridge = fs.readFileSync(__dirname + '/assets/generated/conv-motion-classic.mjs', 'utf8');
-const motionCoreSrc = fs.readFileSync(__dirname + '/../../frontend/src/conv-motion/core.ts', 'utf8');
+const motionCoreSrc = ['core.ts', 'core-paint.ts', 'core-butterfly.ts']
+  .map((f) => fs.readFileSync(__dirname + '/../../frontend/src/conv-motion/' + f, 'utf8'))
+  .join('\n');
 const mdSrc = fs.readFileSync(__dirname + '/assets/md-parser.js', 'utf8');
 
 // opts.noMd skips md-parser.js so window.WsMdParser stays absent.
@@ -1542,7 +1546,7 @@ test('motions M1-M4: monotone timing, in-canvas paths, M4 hop is short with two 
 // --- Quiet Ink lock-in and the M1-M4 trajectory bag ---
 
 test('no dev preview switcher or preset hooks remain in the shipped assets', () => {
-  const read = (n) => fs.readFileSync(__dirname + '/assets/' + n, 'utf8');
+  const read = (n) => readAssetSource('wsdashboard', n);
   const files = ['dashboard-conv-motion.js', 'dashboard-conv-motion.css', 'dashboard-audit-rows.js', 'dashboard-audit.css', 'dashboard-audit-window.js', 'dashboard-audit.js'];
   files.forEach((n) => {
     const src = read(n);

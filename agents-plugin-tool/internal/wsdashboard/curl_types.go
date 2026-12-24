@@ -1,0 +1,62 @@
+package wsdashboard
+
+import "github.com/kang-sw/devenv/internal/wsfs"
+
+// CurlSession comes from the authenticated MCP connection. Recheck access
+// before dispatch and before committing a download after a long transfer.
+type CurlSession struct {
+	Files     *wsfs.FileWriteSession
+	Authorize func() error
+}
+
+// CurlRequest contains only caller-supplied HTTP and media options.
+type CurlRequest struct {
+	URL               string            `json:"url,omitempty"`
+	Domain            string            `json:"domain,omitempty"`
+	Path              string            `json:"path,omitempty"`
+	Method            string            `json:"method,omitempty"`
+	Headers           map[string]string `json:"headers,omitempty"`
+	Body              any               `json:"body,omitempty"`
+	Files             []CurlFile        `json:"files,omitempty"`
+	OutputPath        string            `json:"output_path,omitempty"`
+	ExtractBase64Path string            `json:"extract_base64_path,omitempty"`
+	TimeoutSec        float64           `json:"timeout_sec,omitempty"`
+}
+
+type CurlFile struct {
+	Path        string `json:"path"`
+	As          string `json:"as"`
+	Field       string `json:"field,omitempty"`
+	MIME        string `json:"mime,omitempty"`
+	Placeholder string `json:"placeholder,omitempty"`
+}
+
+// CurlUsage preserves the distinction between missing and zero-cost usage.
+type CurlUsage struct {
+	PromptTokens     *int64   `json:"prompt_tokens,omitempty"`
+	CompletionTokens *int64   `json:"completion_tokens,omitempty"`
+	TotalTokens      *int64   `json:"total_tokens,omitempty"`
+	Cost             *float64 `json:"cost,omitempty"`
+}
+
+type CurlResponse struct {
+	Status          int               `json:"status"`
+	StatusText      string            `json:"status_text"`
+	Headers         map[string]string `json:"headers"`
+	Body            string            `json:"body,omitempty"`
+	Hint            string            `json:"hint,omitempty"`
+	Truncated       bool              `json:"truncated"`
+	Binary          bool              `json:"binary"`
+	OutputPath      string            `json:"output_path,omitempty"`
+	Bytes           int64             `json:"bytes"`
+	DurationMS      int64             `json:"duration_ms"`
+	ManagedProvider string            `json:"managed_provider,omitempty"`
+	Usage           *CurlUsage        `json:"usage,omitempty"`
+}
+
+// CurlAudit holds scrubbed request metadata only. Body byte counts describe
+// HTTP transfers, which can differ from the number of decoded bytes saved.
+type CurlAudit struct {
+	Method, Host, Path  string
+	ReqBytes, RespBytes int64
+}

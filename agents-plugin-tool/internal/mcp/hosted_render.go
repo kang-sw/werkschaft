@@ -119,7 +119,7 @@ func hostedRenderServer(env []string, root string, render HostedRender, key stri
 	// does not know (agy) still selects the manual's overlay. leadRender
 	// renders as the daemon-hosted connection, which lists the agent tools.
 	var names []string
-	for _, tool := range tools() {
+	for _, tool := range readOnlyTools() {
 		names = append(names, tool["name"].(string))
 	}
 	aliases, err := buildToolAliasTable(render.ToolNameScheme, names)

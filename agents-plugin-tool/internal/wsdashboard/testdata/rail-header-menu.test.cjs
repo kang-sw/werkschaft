@@ -34,7 +34,7 @@ function harness(sys = true, dragFirst = false) {
     railPopPlace:()=>{}, railPopRootState:()=>{}, railEditing:()=>false, region:()=>railEl,
     setTimeout:fn=>{timers.push(fn);return timers.length;}, clearTimeout:()=>{}
   });
-  const interactions = fs.readFileSync(path.join(__dirname, '../assets/dashboard-rail-interactions.js'), 'utf8');
+  const interactions = require('./asset-source.cjs').readAssetSource('wsdashboard', 'dashboard-rail-interactions.js');
   vm.runInContext(interactions.slice(interactions.indexOf('  function rdStart(e)'), interactions.indexOf('  function rdBegin()')),ctx);
   if (dragFirst) railEl.addEventListener('pointerdown',ctx.rdStart);
   vm.runInContext(source.slice(source.indexOf('  function railHeaderInfo'),source.indexOf('  // --- plain-folder git init')),ctx);
@@ -113,7 +113,7 @@ test('without the model picker Escape and outside clicks dismiss a real header m
 });
 test('host helper and shared dismissal/placement retain transport and interaction contracts',()=>{
   const assets=path.join(__dirname,'../assets');
-  assert.match(fs.readFileSync(path.join(assets,'dashboard.js'),'utf8'),/function browsePost\(route, body, done\) \{ post\("\/s\/host0\/" \+ route, body, done\); \}/);
+  assert.match(['dashboard.js','dashboard-layout-answers.js'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join(''),/function browsePost\(route, body, done\) \{ post\("\/s\/host0\/" \+ route, body, done\); \}/);
   const post=fs.readFileSync(path.join(assets,'dashboard-composer-input.js'),'utf8');
   assert.match(post,/credentials: "same-origin"/); assert.match(post,/"Content-Type": "application\/json"/);
   assert.match(source,/if \(e\.key !== "Escape" \|\| !rp\.P \|\| window\.WsModelPicker\?\.owns\(rp\.P\.el, e\.target\)\) return/);

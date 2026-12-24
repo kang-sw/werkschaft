@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsmailarchive"
 )
 
 func threadQuery() MailThreadQuery {
@@ -177,6 +179,8 @@ func TestMailThreadDetailSafeProjection(t *testing.T) {
 	safe.BlockedImagesJSON = `[{"id":"blocked-1","original_url":"https://tracker.example.invalid/p.png","alt":"px"}]`
 	putArchiveMail(t, fx.archive, safe)
 
+	storedBefore := fx.get(t, "old1")
+
 	detail, err := fx.svc.MailThread(ctx, threadQuery(), "t-old")
 	if err != nil {
 		t.Fatal(err)
@@ -201,6 +205,55 @@ func TestMailThreadDetailSafeProjection(t *testing.T) {
 	if len(first.BlockedImages) != 1 || first.BlockedImages[0].OriginalURL != "https://tracker.example.invalid/p.png" {
 		t.Fatalf("blocked images=%+v", first.BlockedImages)
 	}
+	// The on-read sanitizer pair is materialized: the img-1 ID published by
+	// this detail resolves through the stored list for the exact owner
+	// (the proxy's only source), and the stored row keeps its raw metadata,
+	// updated_at, and size untouched.
+	if first.BlockedImages[0].ID != "img-1" {
+		t.Fatalf("blocked image id=%q, want img-1", first.BlockedImages[0].ID)
+	}
+	storedAfter := fx.get(t, "old1")
+	if storedAfter.BodyHTMLSanitized != first.BodyHTMLSanitized || !strings.Contains(storedAfter.BodyHTMLSanitized, `data-blocked-image-id="img-1"`) {
+		t.Fatalf("materialized body=%q, want projection %q", storedAfter.BodyHTMLSanitized, first.BodyHTMLSanitized)
+	}
+	if !strings.Contains(storedAfter.BlockedImagesJSON, `"id":"img-1"`) || !strings.Contains(storedAfter.BlockedImagesJSON, "tracker.example.invalid/p.png") {
+		t.Fatalf("materialized blocked_images_json=%q", storedAfter.BlockedImagesJSON)
+	}
+	if storedAfter.MailMetaJSON != storedBefore.MailMetaJSON || storedAfter.UpdatedAt != storedBefore.UpdatedAt || storedAfter.SizeBytes != storedBefore.SizeBytes {
+		t.Fatalf("materialization touched meta/updated_at/size: before=%+v after=%+v", storedBefore, storedAfter)
+	}
+	owner := wsmailarchive.Owner{PluginID: mailTriagePlugin, WorkspaceExtID: mailTriageWS, ExtMsgID: "old1"}
+	if url, found, err := fx.archive.BlockedImageURL(ctx, owner, "img-1"); err != nil || !found || url != "https://tracker.example.invalid/p.png" {
+		t.Fatalf("BlockedImageURL exact owner = %q found=%v err=%v", url, found, err)
+	}
+	for _, cross := range []wsmailarchive.Owner{
+		{PluginID: mailTriagePlugin, WorkspaceExtID: "other-ws", ExtMsgID: "old1"},
+		{PluginID: "other-plugin", WorkspaceExtID: mailTriageWS, ExtMsgID: "old1"},
+		{PluginID: mailTriagePlugin, WorkspaceExtID: mailTriageWS, ExtMsgID: "new1"},
+	} {
+		if url, found, err := fx.archive.BlockedImageURL(ctx, cross, "img-1"); err != nil || found || url != "" {
+			t.Fatalf("BlockedImageURL cross-owner %+v = %q found=%v err=%v", cross, url, found, err)
+		}
+	}
+	// A stale materialization (expected values from before the detail, or
+	// from before a newer write) cannot overwrite the newer row.
+	newer := storedAfter
+	newer.BodyHTMLSanitized = "<p>newer</p>"
+	newer.BlockedImagesJSON = `[{"id":"img-9","original_url":"https://newer.example.invalid/n.png"}]`
+	putArchiveMail(t, fx.archive, newer)
+	persisted, err := fx.archive.MaterializeSanitizedPairs(ctx, []wsmailarchive.SanitizedPairMaterialization{{
+		Owner:                     owner,
+		ExpectedMailMetaJSON:      storedBefore.MailMetaJSON,
+		ExpectedBlockedImagesJSON: storedBefore.BlockedImagesJSON,
+		BodyHTMLSanitized:         storedAfter.BodyHTMLSanitized,
+		BlockedImagesJSON:         storedAfter.BlockedImagesJSON,
+	}})
+	if err != nil || len(persisted) != 1 || persisted[0] {
+		t.Fatalf("stale materialization persisted=%v err=%v, want [false]", persisted, err)
+	}
+	if got := fx.get(t, "old1"); got.BodyHTMLSanitized != "<p>newer</p>" || got.BlockedImagesJSON != newer.BlockedImagesJSON {
+		t.Fatalf("stale write overwrote newer row: %+v", got)
+	}
 	if first.MailMeta == nil || first.MailMeta.BodyHTML != "" || first.MailMeta.IsStarred || first.MailMeta.IsUnread {
 		t.Fatalf("stale/raw meta leaked: %+v", first.MailMeta)
 	}
@@ -215,6 +268,48 @@ func TestMailThreadDetailSafeProjection(t *testing.T) {
 	}
 	if _, err := fx.svc.MailThread(ctx, threadQuery(), " "); err == nil {
 		t.Fatal("expected blank thread_id rejection")
+	}
+}
+
+// TestMailThreadDetailNoWriteForNormalOrBlockedFreeRows proves the
+// materialization write is confined to pre-sanitizer rows that newly
+// produced blocked images: an already-sanitized row and a pre-sanitizer
+// row whose fallback sanitization yields no blocked images are both left
+// byte-identical in the archive after a detail read.
+func TestMailThreadDetailNoWriteForNormalOrBlockedFreeRows(t *testing.T) {
+	fx := newMailTriageFixture(t)
+	ctx := context.Background()
+
+	normal := fx.seed(t, "inbox", "inbox", "normal1", 100)
+	normal.ThreadRootID = "t-normal"
+	normal.BodyHTMLSanitized = `<p>ok</p><img data-blocked-src="https://tracker.example.invalid/p.png" data-blocked-image-id="img-1" alt="px">`
+	normal.BlockedImagesJSON = `[{"id":"img-1","original_url":"https://tracker.example.invalid/p.png","alt":"px"}]`
+	putArchiveMail(t, fx.archive, normal)
+
+	plain := fx.seed(t, "inbox", "inbox", "plain1", 100)
+	plain.ThreadRootID = "t-plain"
+	plain.BodyHTMLSanitized = ""
+	plain.MailMetaJSON = `{"subject":"plain","body_html":"<p>hi</p>"}`
+	plain.BlockedImagesJSON = "[]"
+	putArchiveMail(t, fx.archive, plain)
+
+	normalBefore := fx.get(t, "normal1")
+	plainBefore := fx.get(t, "plain1")
+
+	detail, err := fx.svc.MailThread(ctx, threadQuery(), "t-normal")
+	if err != nil || len(detail.Messages) != 1 || len(detail.Messages[0].BlockedImages) != 1 {
+		t.Fatalf("normal detail=%+v err=%v", detail, err)
+	}
+	if got := fx.get(t, "normal1"); got.BodyHTMLSanitized != normalBefore.BodyHTMLSanitized || got.BlockedImagesJSON != normalBefore.BlockedImagesJSON || got.MailMetaJSON != normalBefore.MailMetaJSON || got.UpdatedAt != normalBefore.UpdatedAt {
+		t.Fatalf("normal row rewritten: before=%+v after=%+v", normalBefore, got)
+	}
+
+	detail, err = fx.svc.MailThread(ctx, threadQuery(), "t-plain")
+	if err != nil || len(detail.Messages) != 1 || detail.Messages[0].BodyHTMLSanitized != "<p>hi</p>" || len(detail.Messages[0].BlockedImages) != 0 {
+		t.Fatalf("plain detail=%+v err=%v", detail, err)
+	}
+	if got := fx.get(t, "plain1"); got.BodyHTMLSanitized != "" || got.BlockedImagesJSON != plainBefore.BlockedImagesJSON || got.UpdatedAt != plainBefore.UpdatedAt {
+		t.Fatalf("blocked-free row rewritten: before=%+v after=%+v", plainBefore, got)
 	}
 }
 
@@ -249,5 +344,69 @@ func TestMailThreadsInvalidQueryAndServerState(t *testing.T) {
 		if _, err := fx.svc.MailThreads(ctx, bad); err == nil {
 			t.Fatalf("expected rejection for %+v", bad)
 		}
+	}
+}
+
+func TestMailThreadsRecipientAndParticipantFilters(t *testing.T) {
+	fx := newMailTriageFixture(t)
+	ctx := context.Background()
+
+	m1 := fx.seed(t, "inbox", "inbox", "m1", 100)
+	m1.ThreadRootID = "t-to"
+	m1.MailMetaJSON = `{"to":["Alice@Corp.Invalid"],"cc":["Carol@Corp.Invalid"],"bcc":["Secret@Corp.Invalid"]}`
+	m1.RecipientsText = "Alice@Corp.Invalid, Carol@Corp.Invalid, Secret@Corp.Invalid"
+	putArchiveMail(t, fx.archive, m1)
+
+	m2 := fx.seed(t, "inbox", "inbox", "m2", 200)
+	m2.ThreadRootID = "t-sender"
+	m2.SenderName = "Heidi"
+	m2.SenderEmail = "heidi@corp.invalid"
+	m2.MailMetaJSON = `{}`
+	m2.RecipientsText = "Legacy@Corp.Invalid"
+	putArchiveMail(t, fx.archive, m2)
+
+	m3 := fx.seed(t, "inbox", "inbox", "m3", 300)
+	m3.ThreadRootID = "t-bcc"
+	m3.MailMetaJSON = `{"bcc":["Hidden@Corp.Invalid"]}`
+	m3.RecipientsText = "Hidden@Corp.Invalid"
+	putArchiveMail(t, fx.archive, m3)
+	hidden, err := fx.svc.MailThread(ctx, threadQuery(), "t-bcc")
+	if err != nil || len(hidden.Messages) != 1 {
+		t.Fatalf("bcc-only detail=%+v err=%v", hidden, err)
+	}
+	if got := hidden.Messages[0]; len(got.Recipients) != 0 || got.MailMeta == nil || len(got.MailMeta.To) != 0 {
+		t.Fatalf("bcc-only mail names recipients=%v meta=%+v", got.Recipients, got.MailMeta)
+	}
+
+	q := threadQuery()
+	q.To = "alice"
+	page, err := fx.svc.MailThreads(ctx, q)
+	if err != nil || len(page.Threads) != 1 || page.Threads[0].ThreadID != "t-to" {
+		t.Fatalf("to page=%+v err=%v", page, err)
+	}
+	detail, err := fx.svc.MailThread(ctx, q, "t-to")
+	if err != nil || len(detail.Messages) != 1 || detail.Messages[0].ExtMsgID != "m1" {
+		t.Fatalf("to detail=%+v err=%v", detail, err)
+	}
+
+	q = threadQuery()
+	q.Cc = "CAROL"
+	page, err = fx.svc.MailThreads(ctx, q)
+	if err != nil || len(page.Threads) != 1 || page.Threads[0].ThreadID != "t-to" {
+		t.Fatalf("cc page=%+v err=%v", page, err)
+	}
+
+	q = threadQuery()
+	q.Participant = "heidi"
+	page, err = fx.svc.MailThreads(ctx, q)
+	if err != nil || len(page.Threads) != 1 || page.Threads[0].ThreadID != "t-sender" {
+		t.Fatalf("participant sender page=%+v err=%v", page, err)
+	}
+
+	q = threadQuery()
+	q.Participant = "secret"
+	page, err = fx.svc.MailThreads(ctx, q)
+	if err != nil || len(page.Threads) != 0 {
+		t.Fatalf("participant bcc leaked page=%+v err=%v", page, err)
 	}
 }

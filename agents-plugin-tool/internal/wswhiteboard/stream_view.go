@@ -337,7 +337,7 @@ func streamViewFacts(doc TopicDoc, closed bool, loc *time.Location, items []Item
 			v.Prior = versionRef(m.Prior, m.Version-1, loc)
 			v.Newest = versionRef(panel.Latest, panel.Count, loc)
 			if old, ok := priors[m.Prior.ID]; !v.Historical && ok && e.Mockup == nil && old.Mockup == nil {
-				v.Diff = diffPanel(old.Text, e.Text)
+				v.Diff = diffPanelMemoized(old, e)
 			}
 			if !v.Historical {
 				latest = append(latest, v)

@@ -1,4 +1,86 @@
 // Composer restoration of held messages.
+  // --- Explore handoff capsule ----------------------------------------------
+  // "Follow up with Lead" leaves one compact capsule naming an Explore card.
+  // A send carries the card id (router_card_id with direct_lead) plus a bounded
+  // gist prefix as a fallback summary, never the anchor text: the daemon
+  // expands the card for the Lead. The capsule
+  // records its session, so a draft shown elsewhere never sends it.
+  var HANDOFF_ANCHOR = "[handoff]";
+  function validHandoffCardID(id) {
+    return typeof id === "string" && id.length > 0 && id.length <= 256 &&
+      (typeof TextEncoder === "undefined" || new TextEncoder().encode(id).length <= 256);
+  }
+  function handoffCardOf(r) {
+    var h = r && r.payload && r.payload.handoff;
+    return h && h.rid === rid && validHandoffCardID(h.id) ? h.id : "";
+  }
+  // The capsule keeps the card's localized gist, bound to its session like the
+  // id. A send prefixes it to the text so an unknown or evicted card, or a
+  // daemon ignoring router_card_id, still delivers a meaningful message. A
+  // cancel returns that text, so the restored capsule carries no gist.
+  function handoffGistOf(r) {
+    var h = r && r.payload && r.payload.handoff;
+    return h && h.rid === rid && typeof h.gist === "string" ? h.gist.trim() : "";
+  }
+  // handoffGistPrefix fits the gist into the bytes left under the send cap
+  // after the user's own text (usedBytes); that text is never cut. The prefix
+  // ends in a blank line when user text follows.
+  function handoffGistPrefix(gist, userText, usedBytes) {
+    var cap = typeof TEXTREF_MAX_BYTES === "number" ? TEXTREF_MAX_BYTES : 65536;
+    var sep = userText ? "\n\n" : "";
+    var room = cap - usedBytes - sep.length;
+    var g = String(gist || "").trim();
+    if (!g || room <= 0) return "";
+    // One linear pass: encodeInto stops at the last whole code point that fits.
+    var buf = new Uint8Array(Math.min(room, g.length * 3));
+    g = g.slice(0, new TextEncoder().encodeInto(g, buf).read).trim();
+    return g ? g + sep : "";
+  }
+  // handoffUsedBytes is what the send already spends before the gist: the
+  // planner's successful total (prose, kept blocks, mentions, closes and the
+  // reserve of every file block, promoted textrefs included) plus the leading
+  // whitespace its trim() excludes but the gist-prefixed text still carries.
+  // Without a planner it measures the final text alone.
+  function handoffUsedBytes(t, said, closing, plannedBytes) {
+    var text = String(t || "");
+    if (typeof plannedBytes === "number" && plannedBytes >= 0) {
+      return plannedBytes + new TextEncoder().encode(text.slice(0, text.length - text.replace(/^\s+/, "").length)).length;
+    }
+    return typeof checkTextRefCap === "function" ? checkTextRefCap(text, said, closing).bytes : new TextEncoder().encode(text).length;
+  }
+  // Positional, last first: merged restores may repeat a generated key.
+  function dropHandoffRows(rows) {
+    rows.slice().sort(function (a, b) { return b.start - a.start; }).forEach(function (r) {
+      ctext.setRangeText("", r.start, r.end + (ctext.value.charAt(r.end) === " " ? 1 : 0));
+    });
+  }
+  // putHandoffCapsule follows the shared insertion rule (live caret, else
+  // saved caret, else end). A newer handoff replaces the previous one.
+  function putHandoffCapsule(ref, options) {
+    var edit = inlineEditor();
+    if (!edit || !ref || !validHandoffCardID(ref.id)) return null;
+    dropHandoffRows(inlineRows("handoff"));
+    var label = typeof ref.label === "string" && ref.label ? ref.label : wsT("js.router.handoff");
+    var payload = { label: label, anchor: HANDOFF_ANCHOR, plain: label, handoff: { id: ref.id, rid: rid } };
+    if (typeof ref.gist === "string" && ref.gist.trim()) payload.handoff.gist = ref.gist;
+    if (typeof ref.title === "string" && ref.title) payload.title = ref.title;
+    return edit.insertCapsule("handoff", payload, options);
+  }
+  // A cancelled handoff comes back as its user text plus router_card_id. The
+  // draft's own handoff, being newer, wins; otherwise the newest restored
+  // card returns ahead of the restored text.
+  function restoreHandoff(list) {
+    var edit = inlineEditor();
+    if (!edit) return;
+    var rows = inlineRows("handoff");
+    dropHandoffRows(rows.slice(0, -1));
+    if (rows.length) return;
+    var newest = null;
+    list.forEach(function (res) {
+      if (res && !res.command && validHandoffCardID(res.router_card_id) && (!newest || (+res.sentAt || 0) >= (+newest.sentAt || 0))) newest = res;
+    });
+    if (newest) putHandoffCapsule({ id: newest.router_card_id }, { at: 0, preserveCaret: true });
+  }
   // validMentions keeps the well-formed mentions of a list a cancel or a
   // stored draft returned.
   function validMentions(list) {
@@ -48,15 +130,19 @@
       return false;
     }
     if (inlineEditor()) {
-      chipOrder.forEach(function (id) { if (!inlineRows("answer").some(function (r) { return r.key === id; })) putChip(chips[id]); });
+      // Held returns rehydrate as a block: blurred answers and every bundle append
+      // at the end, unlike live board clicks that follow the saved caret.
+      var restoreFocused = doc.activeElement === ctext || doc.activeElement === inlineEditor().editor;
+      chipOrder.forEach(function (id) { if (!inlineRows("answer").some(function (r) { return r.key === id; })) putChip(chips[id], undefined, restoreFocused ? undefined : ctext.value.length); });
       syncInlineTopics();
-      bselections.forEach(function (s) { if (!inlineRows("mention").some(function (r) { return r.key === s.key; })) putSelectionCapsule(s, false); });
+      bselections.forEach(function (s) { if (!inlineRows("mention").some(function (r) { return r.key === s.key; })) putSelectionCapsule(s, false, false, ctext.value.length); });
       bmentions.forEach(function (m) { inlineEditor().insertCapsule("mention", { label: "[" + m.topic + "] " + m.text.replace(/\s+/g, " ").slice(0, 38), anchor: "[mention:" + m.topic + "]", plain: "[" + m.topic + "] " + m.text, mention: m }); });
       bmentions = [];
       wpicks.forEach(function (p) { inlineEditor().insertCapsule("pick", { label: p.selector, anchor: "[pick:" + p.selector + "]", plain: p.selector + " " + (p.text || ""), pick: p }); });
       wpicks = [];
       wconsoles.forEach(function (c) { inlineEditor().insertCapsule("console", { label: "console ×" + c.lines.length, anchor: "[console:" + c.url + "]", plain: "console ×" + c.lines.length + " " + c.url, console: c }); });
       wconsoles = [];
+      restoreHandoff(list);
     }
     syncMarkers();
     renderImgs();

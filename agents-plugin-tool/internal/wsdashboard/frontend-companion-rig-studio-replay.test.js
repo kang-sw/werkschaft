@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 const EXPR_NAMES = ["neutral", "happy", "sad", "blink", "relaxed", "angry", "surprised"];
 const BONES = ["spine", "chest", "upperChest", "neck", "head", "leftUpperArm", "rightUpperArm"];
@@ -413,7 +414,7 @@ function loadStageHarness() {
     fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1]).buffer }),
     URLSearchParams, console
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"), context);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage.js"), context);
   const canvas = { addEventListener() {}, removeEventListener() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 480 }) };
   const viewport = { addEventListener() {}, removeEventListener() {}, getBoundingClientRect: () => ({ width: 640, height: 480 }) };
   const stage = C.rigStudioStage.createStage({ canvas, overlaySvg: {}, viewportEl: viewport });

@@ -96,10 +96,22 @@ test('construction: real package list shapes the payload, nsh, json sidecar and 
     assert.equal(section(lines, 'Section "Uninstall"', 'SectionEnd')[1], forced,
       variant + ' Uninstall section forces exact baked root first');
     assert.ok(code.includes('RequestExecutionLevel user'), variant + ' stays unelevated');
+    // The lock-evidence Win32 lines survive every transform exactly
+    // once (the transform itself asserts them on the source); they
+    // are System::Call file operations, never process commands, so
+    // the helper-stub isolation above is unchanged.
+    assert.equal(lines.filter(line => line === harness.RENAME_MOVEFILE_COMMAND).length, 1,
+      variant + ' carries the one MoveFileW rename line');
+    assert.equal(lines.filter(line => line === harness.DAEMON_LOCK_PROBE_COMMAND).length, 1,
+      variant + ' carries the one daemon lock-probe line');
+    assert.ok(!lines.some(line => line.startsWith('Rename ')), variant + ' carries no bare NSIS Rename');
     // Process commands: only the real-kill variant keeps the three real
     // process lines (all matched against the shared exact allowlist);
     // every other variant stubs just those command lines with the
     // fixture Push pair and carries no process-command text at all.
+    // The daemon-recovery helper line is stubbed in every variant
+    // (refusing Push "1" pair included in real-kill), so test-mode
+    // builds never execute a helper on the host.
     const processRe = variant === 'real-kill'
       ? [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/, /\bDeleteReg(?:Key|Value)\b/, /\/REBOOTOK/, /^Exec\s/m]
       : [/\$LOCALAPPDATA/, /InstallDirRegKey/, /\bWriteReg(?:Str|DWORD)\b/, /\bDeleteReg(?:Key|Value)\b/, /nsExec::/, /taskkill/, /tasklist/, /cmd\.exe/, /\/REBOOTOK/, /^Exec\s/m];
@@ -108,7 +120,11 @@ test('construction: real package list shapes the payload, nsh, json sidecar and 
     }
     if (variant === 'real-kill') {
       harness.assertRealKillCommands(lines);
-      assert.ok(!src.includes('fixture-no-match'), 'real-kill carries no fixture stub');
+      assert.equal(src.split('fixture-no-match').length - 1, 1,
+        'real-kill carries only the always-stubbed helper fixture pair');
+      assert.ok(src.includes('Push "fixture-no-match"\n    Push "1"'),
+        'real-kill helper stub pushes the refusing 1 exit token');
+      assert.ok(!src.includes(harness.RECOVER_COMMAND), 'real-kill never carries the live helper command');
       assert.ok(!code.includes('!define MAINBINARYNAME "werkschaft-desktop.exe"'),
         'real-kill drops the production image default');
       assert.ok(code.includes('!if "${MAINBINARYNAME}" != "' + h.realKillImage + '"'),
@@ -118,8 +134,10 @@ test('construction: real package list shapes the payload, nsh, json sidecar and 
       assert.match(h.realKillDaemonImage, /^werkschaft-close-daemon-\d+\.exe$/, 'pid-unique daemon image');
     } else {
       const stubAt = lines.map((line, index) => line === 'Push "fixture-no-match"' ? index : -1).filter(index => index >= 0);
-      assert.equal(stubAt.length, 3, variant + ' stubs exactly three command lines');
-      for (const at of stubAt) assert.equal(lines[at + 1], 'Push "0"', variant + ' stub pushes 0 exit after fixture output');
+      assert.equal(stubAt.length, 4, variant + ' stubs exactly four command lines');
+      for (const at of stubAt.slice(0, 3)) assert.equal(lines[at + 1], 'Push "0"', variant + ' stub pushes 0 exit after fixture output');
+      assert.equal(lines[stubAt[3] + 1], 'Push "1"', variant + ' helper stub pushes the refusing 1 exit token');
+      assert.ok(!src.includes(harness.RECOVER_COMMAND), variant + ' never carries the live helper command');
     }
     const macroAt = src.indexOf('!macro CreateAppShortcut LINK');
     assert.ok(macroAt >= 0 && !/CreateShortcut\s/.test(src.slice(macroAt, src.indexOf('!macroend', macroAt))),
@@ -167,6 +185,17 @@ test('construction: asserted substitutions fail loud on drift, unknown variant o
     { installRoot: 'C:\\Fixture\\Werkschaft', variant: 'real-kill' });
   assert.ok(codeOf(derived).includes('!if "${MAINBINARYNAME}" != "' + harness.realKillImageName(process.pid) + '"'),
     'derived pid-unique image pinned in guard');
+  // Lock-evidence drift fails the transform before any substitution:
+  // a bare NSIS Rename (no Win32 error to classify) or a missing /
+  // duplicated daemon lock probe must never silently reach a variant.
+  const noMoveFile = PROD.replace(harness.RENAME_MOVEFILE_COMMAND, 'Rename "$WSRenameSrc" "$WSRenameDst"');
+  assert.notEqual(noMoveFile, PROD);
+  assert.throws(() => harness.transformBridgeSource(noMoveFile,
+    { installRoot: 'C:\\Fixture\\Werkschaft', variant: 'base' }), /transform lock-evidence drift/);
+  const noProbe = PROD.replace(harness.DAEMON_LOCK_PROBE_COMMAND, 'StrCpy $WSDaemonLockErr 5');
+  assert.notEqual(noProbe, PROD);
+  assert.throws(() => harness.transformBridgeSource(noProbe,
+    { installRoot: 'C:\\Fixture\\Werkschaft', variant: 'base' }), /transform lock-evidence drift/);
 });
 
 test('catalog: every native control and fault exists exactly once, bounded by suiteBudgetMs', () => {
@@ -216,7 +245,10 @@ test('ordering: install runs lock, close, settle, sweep, stage, validate, backup
     ['stage uninstaller', 'WriteUninstaller "$WSStageDir\\uninstall.exe"'],
     ['validate staged', '!insertmacro WS_OWNED_ENTRIES WS_VALIDATE_STAGED'],
     ['reset outpath to installdir', 'SetOutPath "$INSTDIR"'],
+    ['reset backup lock counters', 'StrCpy $WSBackupLockFailures 0'],
     ['backup pass', '!insertmacro WS_OWNED_ENTRIES WS_BACKUP_ONE'],
+    ['daemon lock probe fallback', 'Call WSCheckDaemonLock'],
+    ['locked-install helper action', 'StrCpy $WSRecoverAction "locked-install"'],
     ['install pass', '!insertmacro WS_OWNED_ENTRIES WS_INSTALL_ONE'],
     ['stage absent before commit', 'RMDir "$WSStageDir"'],
     ['commit marker', 'Call WSWriteCommitMarker'],
@@ -287,9 +319,14 @@ test('boundaries: production mutations stay inside owned roots, typed checks rej
     'StrCpy $R6 "$R2\\.werkschaft-committed"',
     'StrCpy $WSPath "$INSTDIR\\${NAME}"',
     'StrCpy $WSBackupDir "$INSTDIR\\$WSBackupName"',
+    'StrCpy $WSDaemonLockPath "$INSTDIR\\resources\\daemon\\ws-mcp.exe"',
   ]) {
     assert.ok(CODE.includes(expected), 'root assignment ' + expected);
   }
+  assert.deepEqual(CODE.filter(line => line.includes('kernel32::MoveFileW')), [harness.RENAME_MOVEFILE_COMMAND],
+    'the only MoveFileW is the shared bounded rename over the typed roots');
+  assert.deepEqual(CODE.filter(line => line.includes('kernel32::CreateFileW(w "$WSDaemonLockPath"')), [harness.DAEMON_LOCK_PROBE_COMMAND],
+    'the only daemon-file CreateFileW is the read-only share-lock probe');
   assert.ok(CODE.some(line => line.includes('CreateDirectoryW(w "$WSBackupDir"')), 'backup reserved under installdir');
   const typed = section(CODE, 'Function ${UN}WSCheckTyped', 'FunctionEnd');
   assert.ok(typed.some(line => line.includes('GetFileAttributesW')), 'typed check reads attributes');
@@ -472,6 +509,7 @@ test('real-kill guard regression: injected extra process command rejected; clean
     'Exec tasklist.exe /FO CSV',
     'nsExec::ExecToStack /TIMEOUT=5000 evil',
     'Exec "$SYSDIR\\cmd.exe" /D /C evil.exe',
+    harness.RECOVER_COMMAND,
   ]) {
     assert.throws(() => harness.assertRealKillCommands([...harness.REAL_KILL_COMMANDS, extra]),
       /only the three exact process commands/, 'injected command rejected: ' + extra);

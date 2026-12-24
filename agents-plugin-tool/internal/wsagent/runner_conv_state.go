@@ -165,6 +165,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st.ExtChatAccessEffective = slices.Clone(c.rec.ExtChatAccess)
 	}
 	if c.rec.Lead && c.rec.Parent == nil {
+		st.CurlAccess = c.rec.topLevelInteractiveLead() && c.rec.CurlAccess
 		st.ComputerUseAccess = c.rec.ComputerUseAccess
 		st.ComputerUseAccessEffective = c.rec.ComputerUseAccess
 		if c.proc != nil && !c.closed {

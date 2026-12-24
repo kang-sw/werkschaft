@@ -1,32 +1,29 @@
 import {
   buildJobRequestBody,
-  buildJobSteps,
-  buildPreviewQuery,
-  buildSessionsQuery,
-  buildTargetSummary,
   CLAUDE_IMPORT_DEBOUNCE_MS,
-  CLAUDE_IMPORT_LARGE_BYTES,
   CLAUDE_IMPORT_OPEN_EVENT,
   CLAUDE_IMPORT_PAGE_SIZE,
   CLAUDE_IMPORT_POLL_INTERVAL_MS,
   computeTotalPages,
   createDebouncer,
-  extractSessionIdPrefix,
-  formatByteSize,
-  formatRelativeTime,
   isJobTerminal,
   parseApiError,
-  validateManualSource,
   type ClaudeImportJobResponse,
-  type ClaudeImportJobStep,
-  type ClaudeImportListResponse,
   type ClaudeImportOpenDetail,
-  type ClaudeImportPreviewResponse,
-  type ClaudeImportSessionItem,
-  type ClaudeImportSourceSelection,
   type TimerLike,
-  type TranslateFn,
 } from "./claude-import-picker-model.ts";
+import {
+  el,
+  isAbortError,
+  isFocusable,
+  makeTranslator,
+  MOUNTED_FLAG,
+  type PickerState,
+} from "./claude-import-picker-types.ts";
+import {
+  createPickerView,
+  type PickerRuntime,
+} from "./claude-import-picker-view.ts";
 
 export { CLAUDE_IMPORT_OPEN_EVENT };
 
@@ -43,104 +40,6 @@ export interface ClaudeImportPickerHandle {
   open(detail: ClaudeImportOpenDetail): void;
   close(): void;
   destroy(): void;
-}
-
-type ModalView = "picker" | "progress" | "done";
-type PreviewStatus = "idle" | "loading" | "loaded" | "error";
-
-interface PickerState {
-  open: boolean;
-  view: ModalView;
-  detail: ClaudeImportOpenDetail | null;
-  query: string;
-  page: number;
-  total: number;
-  sourceDirs: string[];
-  searchTruncated: boolean;
-  items: ClaudeImportSessionItem[];
-  listLoading: boolean;
-  listLoadedOnce: boolean;
-  listError: string;
-  selection: ClaudeImportSourceSelection | null;
-  manualOpen: boolean;
-  manualError: string;
-  previewStatus: PreviewStatus;
-  previewData: ClaudeImportPreviewResponse | null;
-  previewError: string;
-  postPending: boolean;
-  postError: string;
-  job: ClaudeImportJobResponse | null;
-  cancelPending: boolean;
-  cancelConflict: boolean;
-  jobPollError: string;
-}
-
-const MOUNTED_FLAG = "__wsClaudeImportPickerMounted";
-
-const STEP_I18N_KEY: Record<ClaudeImportJobStep, string> = {
-  preprocess: "js.claude_import.step_preprocess",
-  summarize: "js.claude_import.step_summarize",
-  create_session: "js.claude_import.step_create_session",
-  done: "js.claude_import.step_done",
-};
-
-function makeTranslator(doc: Document): TranslateFn {
-  return (key: string, ...args: Array<string | number>): string => {
-    const win = doc.defaultView as (Window & { wsT?: TranslateFn }) | null;
-    if (win && typeof win.wsT === "function") {
-      return win.wsT(key, ...args);
-    }
-    return args.reduce<string>(
-      (acc, arg, idx) => acc.replace(`{${idx}}`, String(arg)),
-      key,
-    );
-  };
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  doc: Document,
-  tag: K,
-  className?: string | null,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = doc.createElement(tag);
-  if (className) {
-    node.className = className;
-  }
-  if (text !== undefined) {
-    node.textContent = text;
-  }
-  return node;
-}
-
-function clearNode(node: HTMLElement): void {
-  while (node.firstChild) {
-    node.removeChild(node.firstChild);
-  }
-}
-
-function isAbortError(err: unknown): boolean {
-  return Boolean(
-    err &&
-      typeof err === "object" &&
-      "name" in err &&
-      (err as { name?: unknown }).name === "AbortError",
-  );
-}
-
-function isFocusable(node: HTMLElement): boolean {
-  if (node.hidden) {
-    return false;
-  }
-  const maybeDisabled = node as HTMLButtonElement;
-  if (maybeDisabled.disabled) {
-    return false;
-  }
-  const tabIndex = node.getAttribute("tabindex");
-  if (tabIndex === "-1") {
-    return false;
-  }
-  return true;
 }
 
 export function mount(
@@ -207,18 +106,15 @@ export function mount(
   };
 
   let previousFocus: HTMLElement | null = null;
-  let listAbort: AbortController | null = null;
-  let previewAbort: AbortController | null = null;
-  let pollAbort: AbortController | null = null;
-  let pollTimer: unknown = null;
-  let pollScheduled = false;
-  let listSeq = 0;
-  let previewSeq = 0;
-  let pollSeq = 0;
-  let submissionSeq = 0;
-  let pollStopped = false;
   let pollDelayMs = pollIntervalMs;
-  let renderedSteps = "";
+  const runtime: PickerRuntime = {
+    pollAbort: null,
+    pollTimer: null,
+    pollScheduled: false,
+    pollSeq: 0,
+    submissionSeq: 0,
+    pollStopped: false,
+  };
 
   const searchDebouncer = createDebouncer(debounceMs, timers);
 
@@ -493,564 +389,93 @@ export function mount(
 
   doc.body.appendChild(scrim);
 
-  function clearPollTimer(): void {
-    if (pollScheduled) {
-      timers.clearTimeout(pollTimer);
-      pollScheduled = false;
-      pollTimer = null;
-    }
-  }
-
-  function abortInFlight(): void {
-    submissionSeq++;
-    pollSeq++;
-    searchDebouncer.cancel();
-    clearPollTimer();
-    if (listAbort) {
-      listAbort.abort();
-      listAbort = null;
-    }
-    if (previewAbort) {
-      previewAbort.abort();
-      previewAbort = null;
-    }
-    if (pollAbort) {
-      pollAbort.abort();
-      pollAbort = null;
-    }
-  }
-
-  function setManualOpen(open: boolean): void {
-    state.manualOpen = open;
-    manualPanel.hidden = !open;
-    manualToggleBtn.setAttribute("aria-expanded", String(open));
-  }
-
-  function renderHeader(): void {
-    const root = state.detail?.root ?? "";
-    workspaceCode.textContent = root;
-    workspaceCode.title = root;
-
-    if (!state.listLoadedOnce && state.listLoading) {
-      sourceDirsEl.textContent = t("js.claude_import.loading_list");
-    } else if (state.sourceDirs.length === 0) {
-      sourceDirsEl.textContent = t("js.claude_import.source_none");
-    } else if (state.sourceDirs.length === 1) {
-      sourceDirsEl.textContent = t("js.claude_import.source_dirs", state.sourceDirs[0] ?? "");
-    } else {
-      sourceDirsEl.textContent = t(
-        "js.claude_import.source_dirs_multi",
-        state.sourceDirs[0] ?? "",
-        state.sourceDirs.length - 1,
-      );
-    }
-
-    const showManualActive =
-      state.selection &&
-      (state.selection.kind === "manual_path" || state.selection.kind === "manual_id");
-    manualClearBtn.hidden = !showManualActive;
-    if (showManualActive && state.selection) {
-      const label =
-        state.selection.kind === "manual_path"
-          ? state.selection.file_path
-          : state.selection.session_id;
-      manualActiveEl.textContent = t("js.claude_import.manual_active", label);
-      manualActiveEl.hidden = false;
-    } else {
-      manualActiveEl.textContent = "";
-      manualActiveEl.hidden = true;
-    }
-
-    manualErrorEl.textContent = state.manualError;
-    manualErrorEl.hidden = !state.manualError;
-
-    const showPickerControls = state.view === "picker";
-    manualToggleBtn.hidden = !showPickerControls;
-    manualPanel.hidden = !showPickerControls || !state.manualOpen;
-  }
-
-  function renderList(): void {
-    clearNode(listEl);
-    const totalPages = computeTotalPages(state.total, CLAUDE_IMPORT_PAGE_SIZE);
-    matchCountEl.textContent = state.searchTruncated
-      ? t("js.claude_import.match_count_truncated", state.total)
-      : t("js.claude_import.match_count", state.total);
-
-    if (state.listLoading) {
-      const loading = el(doc, "div", "ci-state", t("js.claude_import.loading_list"));
-      loading.setAttribute("data-testid", "claude-import-list-loading");
-      listEl.appendChild(loading);
-    } else if (state.listError) {
-      const box = el(doc, "div", "ci-state ci-state-err");
-      box.setAttribute("data-testid", "claude-import-list-error");
-      box.appendChild(el(doc, "p", null, t("js.claude_import.list_error", state.listError)));
-      const retry = el(doc, "button", "ci-btn ci-btn-tonal", t("js.claude_import.retry"));
-      retry.type = "button";
-      retry.addEventListener("click", () => {
-        void loadSessions();
-      });
-      box.appendChild(retry);
-      listEl.appendChild(box);
-    } else if (state.items.length === 0) {
-      const empty = el(doc, "div", "ci-state ci-empty");
-      empty.setAttribute("data-testid", "claude-import-empty");
-      const emptyIco = el(doc, "span", "ci-empty-icon");
-      emptyIco.setAttribute("aria-hidden", "true");
-      empty.appendChild(emptyIco);
-      empty.appendChild(el(doc, "p", "ci-empty-title", t("js.claude_import.empty_title")));
-      empty.appendChild(el(doc, "p", "ci-empty-desc", t("js.claude_import.empty_desc")));
-      listEl.appendChild(empty);
-    } else {
-      const nowMs = nowFn();
-      const selectedPath = state.selection?.kind === "list" ? state.selection.file_path : "";
-      for (const item of state.items) {
-        const isSelected = selectedPath === item.file_path;
-        const row = el(doc, "button", isSelected ? "ci-row is-selected" : "ci-row");
-        row.type = "button";
-        row.setAttribute("role", "option");
-        row.setAttribute("aria-selected", String(isSelected));
-        row.setAttribute("data-testid", "claude-import-row");
-        row.setAttribute("data-session-id", item.session_id);
-
-        const promptText = String(item.first_prompt ?? "").trim();
-        const promptEl = el(
-          doc,
-          "div",
-          promptText ? "ci-row-prompt" : "ci-row-prompt ci-prompt-empty",
-          promptText || t("js.claude_import.prompt_empty"),
-        );
-        row.appendChild(promptEl);
-
-        const meta = el(doc, "div", "ci-row-meta");
-        const rel = formatRelativeTime(item.updated_at, nowMs, t);
-        if (rel) {
-          meta.appendChild(el(doc, "span", "ci-meta-time", rel));
-        }
-        meta.appendChild(el(doc, "span", "ci-meta-size", formatByteSize(item.size_bytes)));
-        meta.appendChild(el(doc, "code", "ci-meta-id", extractSessionIdPrefix(item.session_id)));
-        if (item.large_transcript || item.size_bytes > CLAUDE_IMPORT_LARGE_BYTES) {
-          const badge = el(doc, "span", "ci-large-badge", t("js.claude_import.large_badge"));
-          badge.setAttribute("data-testid", "claude-import-large-badge");
-          meta.appendChild(badge);
-        }
-        row.appendChild(meta);
-
-        row.addEventListener("click", () => {
-          selectListItem(item);
-        });
-        listEl.appendChild(row);
-      }
-    }
-
-    const isEmptyNoPreview =
-      !state.listLoading && !state.listError && state.items.length === 0 && !state.selection;
-    split.className = isEmptyNoPreview ? "ci-split is-empty" : "ci-split";
-    pager.hidden = !state.listLoading && state.items.length === 0;
-
-    pagerInfoEl.textContent = t("js.claude_import.pager_info", state.page, totalPages);
-    prevBtn.disabled = state.listLoading || state.page <= 1;
-    nextBtn.disabled = state.listLoading || state.page >= totalPages;
-  }
-
-  function renderPreview(): void {
-    clearNode(previewBody);
-    previewMetaEl.textContent = "";
-
-    if (state.previewStatus === "idle") {
-      const idle = el(doc, "div", "ci-preview-state", t("js.claude_import.preview_idle"));
-      idle.setAttribute("data-testid", "claude-import-preview-idle");
-      previewBody.appendChild(idle);
-      return;
-    }
-
-    if (state.previewStatus === "loading") {
-      const loading = el(doc, "div", "ci-preview-state ci-preview-loading", t("js.claude_import.preview_loading"));
-      loading.setAttribute("data-testid", "claude-import-preview-loading");
-      previewBody.appendChild(loading);
-      return;
-    }
-
-    if (state.previewStatus === "error") {
-      const errBox = el(doc, "div", "ci-preview-state ci-state-err");
-      errBox.setAttribute("data-testid", "claude-import-preview-error");
-      errBox.appendChild(el(doc, "p", null, t("js.claude_import.preview_error", state.previewError)));
-      const retry = el(doc, "button", "ci-btn ci-btn-tonal", t("js.claude_import.retry"));
-      retry.type = "button";
-      retry.addEventListener("click", () => {
-        if (state.selection) {
-          void loadPreview(state.selection);
-        }
-      });
-      errBox.appendChild(retry);
-      previewBody.appendChild(errBox);
-      return;
-    }
-
-    const data = state.previewData;
-    if (!data) {
-      return;
-    }
-    const metaParts = [extractSessionIdPrefix(data.session_id), formatByteSize(data.size_bytes)].filter(Boolean);
-    previewMetaEl.textContent = metaParts.join(" · ");
-
-    if (!data.turns || data.turns.length === 0) {
-      const empty = el(doc, "div", "ci-preview-state", t("js.claude_import.preview_empty"));
-      empty.setAttribute("data-testid", "claude-import-preview-empty");
-      previewBody.appendChild(empty);
-    } else {
-      const turnsWrap = el(doc, "div", "ci-turns");
-      turnsWrap.setAttribute("data-testid", "claude-import-preview-turns");
-      for (const turn of data.turns) {
-        const isUser = turn.role === "user";
-        const card = el(doc, "article", isUser ? "ci-turn ci-turn-user" : "ci-turn ci-turn-assistant");
-        card.setAttribute("data-role", turn.role);
-        const roleLabel = isUser
-          ? t("js.claude_import.role_user")
-          : t("js.claude_import.role_assistant");
-        card.appendChild(el(doc, "div", "ci-turn-role", roleLabel));
-        card.appendChild(el(doc, "div", "ci-turn-text", turn.text));
-        turnsWrap.appendChild(card);
-      }
-      previewBody.appendChild(turnsWrap);
-    }
-
-    if (data.truncated_head) {
-      const notice = el(doc, "div", "ci-preview-trunc", t("js.claude_import.preview_truncated"));
-      notice.setAttribute("data-testid", "claude-import-preview-truncated");
-      previewBody.appendChild(notice);
-    }
-  }
-
-  function renderPickerFooter(): void {
-    const summary = state.detail
-      ? buildTargetSummary(state.detail.launch, state.detail.targetLabel)
-      : "";
-    targetVal.textContent = summary;
-
-    postErrorEl.textContent = state.postError;
-    postErrorEl.hidden = !state.postError;
-
-    importBtn.disabled = !state.selection || state.postPending;
-    importBtn.textContent = state.postPending
-      ? t("js.claude_import.importing")
-      : t("js.claude_import.import_cta");
-  }
-
-  function renderProgress(): void {
-    const { steps, progressPct } = buildJobSteps(
-      pollStopped && state.job ? { ...state.job, status: "failed" } : state.job,
-    );
-    progressBarTrack.setAttribute("aria-valuenow", String(progressPct));
-    progressBarFill.style.width = `${progressPct}%`;
-
-    const stepKey = steps.map((step) => step.state).join(",");
-    if (stepKey !== renderedSteps) {
-      renderedSteps = stepKey;
-      clearNode(stepListEl);
-      for (const step of steps) {
-        const li = el(doc, "li", `ci-step ci-step-${step.state}`);
-        li.setAttribute("data-testid", "claude-import-step");
-        li.setAttribute("data-step", step.key);
-        li.setAttribute("data-state", step.state);
-        li.appendChild(el(doc, "span", "ci-step-dot"));
-        li.appendChild(el(doc, "span", "ci-step-label", t(STEP_I18N_KEY[step.key])));
-        stepListEl.appendChild(li);
-      }
-    }
-
-    cancelNoticeEl.textContent = state.cancelConflict ? t("js.claude_import.cancel_conflict") : "";
-    cancelNoticeEl.hidden = !state.cancelConflict;
-
-    const status = state.job?.status ?? "running";
-    const terminalError =
-      status === "failed"
-        ? state.job?.error || t("js.claude_import.job_failed")
-        : status === "cancelled"
-          ? t("js.claude_import.job_cancelled")
-          : state.jobPollError;
-    jobErrorEl.textContent = terminalError;
-    jobErrorEl.hidden = !terminalError;
-
-    const failedOrCancelled = status === "failed" || status === "cancelled";
-    const nonCancellableStep =
-      state.job?.step === "create_session" || state.job?.step === "done";
-
-    progressBackBtn.hidden = !failedOrCancelled && !pollStopped;
-    jobRetryBtn.hidden = !failedOrCancelled;
-    jobCancelBtn.hidden = failedOrCancelled || pollStopped;
-    jobCancelBtn.disabled = state.cancelPending || state.cancelConflict || nonCancellableStep;
-    jobCancelBtn.textContent = state.cancelPending
-      ? t("js.claude_import.cancelling")
-      : t("js.claude_import.cancel_job");
-  }
-
-  function appendSummaryTextSection(labelKey: string, text: string | undefined): void {
-    const clean = String(text ?? "").trim();
-    if (!clean) {
-      return;
-    }
-    const sec = el(doc, "section", "ci-sum-sec");
-    sec.appendChild(el(doc, "h4", "ci-sum-hd", t(labelKey)));
-    sec.appendChild(el(doc, "p", "ci-sum-body", clean));
-    summaryBox.appendChild(sec);
-  }
-
-  function appendSummaryListSection(labelKey: string, items: string[] | undefined): void {
-    const filtered = (items ?? []).map((x) => String(x).trim()).filter(Boolean);
-    if (filtered.length === 0) {
-      return;
-    }
-    const sec = el(doc, "section", "ci-sum-sec");
-    sec.appendChild(el(doc, "h4", "ci-sum-hd", t(labelKey)));
-    const ul = el(doc, "ul", "ci-sum-list");
-    for (const entry of filtered) {
-      ul.appendChild(el(doc, "li", null, entry));
-    }
-    sec.appendChild(ul);
-    summaryBox.appendChild(sec);
-  }
-
-  function renderDone(): void {
-    clearNode(summaryBox);
-    clearNode(snapshotsBox);
-
-    const summary = state.job?.summary_preview;
-    if (summary) {
-      appendSummaryTextSection("js.claude_import.summary_goal", summary.goal_and_context);
-      appendSummaryTextSection("js.claude_import.summary_current", summary.current_work);
-      appendSummaryListSection("js.claude_import.summary_decisions", summary.decisions);
-      appendSummaryListSection("js.claude_import.summary_files", summary.files_and_artifacts);
-      appendSummaryListSection("js.claude_import.summary_next", summary.open_questions_or_next_steps);
-      appendSummaryListSection("js.claude_import.summary_caveats", summary.caveats);
-    }
-    summaryBox.hidden = summaryBox.childNodes.length === 0;
-
-    const snapshots = (state.job?.snapshot_paths ?? []).map((p) => String(p).trim()).filter(Boolean);
-    if (snapshots.length > 0) {
-      snapshotsBox.hidden = false;
-      snapshotsBox.appendChild(el(doc, "h4", "ci-sum-hd", t("js.claude_import.snapshots_title")));
-      const ul = el(doc, "ul", "ci-snap-list");
-      for (const snap of snapshots) {
-        const li = el(doc, "li");
-        li.appendChild(el(doc, "code", "ci-snap-path", snap));
-        ul.appendChild(li);
-      }
-      snapshotsBox.appendChild(ul);
-    } else {
-      snapshotsBox.hidden = true;
-    }
-
-    doneTargetVal.textContent = state.detail
-      ? buildTargetSummary(state.detail.launch, state.detail.targetLabel)
-      : "";
-    openSessionBtn.disabled = !state.job?.session_url;
-  }
-
-  function renderAll(): void {
-    pickerView.hidden = state.view !== "picker";
-    progressView.hidden = state.view !== "progress";
-    doneView.hidden = state.view !== "done";
-    renderHeader();
-    if (state.view === "picker") {
-      renderList();
-      renderPreview();
-      renderPickerFooter();
-    } else if (state.view === "progress") {
-      renderProgress();
-    } else {
-      renderDone();
-    }
-  }
-
-  async function loadSessions(): Promise<void> {
-    if (!state.open || !state.detail) {
-      return;
-    }
-    if (listAbort) {
-      listAbort.abort();
-    }
-    const ctrl = new AbortController();
-    listAbort = ctrl;
-    const seq = ++listSeq;
-    state.listLoading = true;
-    state.listError = "";
-    renderHeader();
-    renderList();
-
-    const url = buildSessionsQuery(state.detail.root, state.query, state.page, CLAUDE_IMPORT_PAGE_SIZE);
-    try {
-      const resp = await fetchFn(url, {
-        method: "GET",
-        credentials: "same-origin",
-        signal: ctrl.signal,
-      });
-      const text = await resp.text();
-      if (!state.open || seq !== listSeq) {
-        return;
-      }
-      if (!resp.ok) {
-        state.listLoading = false;
-        state.listLoadedOnce = true;
-        state.listError = parseApiError(resp.status, text, t("js.claude_import.list_error", resp.status));
-        renderHeader();
-        renderList();
-        return;
-      }
-      const data = JSON.parse(text) as ClaudeImportListResponse;
-      state.listLoading = false;
-      state.listLoadedOnce = true;
-      state.sourceDirs = Array.isArray(data.source_dirs) ? data.source_dirs : [];
-      state.total = typeof data.total === "number" ? data.total : 0;
-      state.page = typeof data.page === "number" && data.page >= 1 ? data.page : state.page;
-      state.searchTruncated = Boolean(data.search_truncated);
-      state.items = Array.isArray(data.items) ? data.items : [];
-      if (state.items.length === 0) {
-        setManualOpen(true);
-      }
-      renderHeader();
-      renderList();
-    } catch (err) {
-      if (isAbortError(err) || !state.open || seq !== listSeq) {
-        return;
-      }
-      state.listLoading = false;
-      state.listLoadedOnce = true;
-      state.listError = err instanceof Error ? err.message : String(err);
-      renderHeader();
-      renderList();
-    }
-  }
-
-  async function loadPreview(selection: ClaudeImportSourceSelection): Promise<void> {
-    if (!state.open || !state.detail) {
-      return;
-    }
-    if (previewAbort) {
-      previewAbort.abort();
-    }
-    const ctrl = new AbortController();
-    previewAbort = ctrl;
-    const seq = ++previewSeq;
-    state.previewStatus = "loading";
-    state.previewData = null;
-    state.previewError = "";
-    renderPreview();
-
-    const url = buildPreviewQuery(selection, state.detail.root);
-    try {
-      const resp = await fetchFn(url, {
-        method: "GET",
-        credentials: "same-origin",
-        signal: ctrl.signal,
-      });
-      const text = await resp.text();
-      if (!state.open || seq !== previewSeq) {
-        return;
-      }
-      if (!resp.ok) {
-        state.previewStatus = "error";
-        state.previewError = parseApiError(resp.status, text, `HTTP ${resp.status}`);
-        renderPreview();
-        return;
-      }
-      state.previewData = JSON.parse(text) as ClaudeImportPreviewResponse;
-      state.previewStatus = "loaded";
-      renderPreview();
-    } catch (err) {
-      if (isAbortError(err) || !state.open || seq !== previewSeq) {
-        return;
-      }
-      state.previewStatus = "error";
-      state.previewError = err instanceof Error ? err.message : String(err);
-      renderPreview();
-    }
-  }
-
-  function selectListItem(item: ClaudeImportSessionItem): void {
-    state.postError = "";
-    state.manualError = "";
-    state.selection = {
-      kind: "list",
-      session_id: item.session_id,
-      file_path: item.file_path,
-      item,
-    };
-    renderHeader();
-    renderList();
-    renderPickerFooter();
-    void loadPreview(state.selection);
-  }
-
-  function applyManualInput(): void {
-    const raw = manualInput.value;
-    const result = validateManualSource(raw);
-    if (!result.ok) {
-      state.manualError =
-        result.reason === "empty"
-          ? t("js.claude_import.manual_err_empty")
-          : t("js.claude_import.manual_err_invalid");
-      renderHeader();
-      return;
-    }
-    state.manualError = "";
-    state.postError = "";
-    state.selection =
-      result.kind === "file_path"
-        ? { kind: "manual_path", file_path: result.file_path, raw }
-        : { kind: "manual_id", session_id: result.session_id, raw };
-    renderHeader();
-    renderList();
-    renderPickerFooter();
-    void loadPreview(state.selection);
-  }
-
-  function clearManualSelection(): void {
-    manualInput.value = "";
-    state.manualError = "";
-    if (state.selection && state.selection.kind !== "list") {
-      state.selection = null;
-      state.previewStatus = "idle";
-      state.previewData = null;
-      state.previewError = "";
-      if (previewAbort) {
-        previewAbort.abort();
-        previewAbort = null;
-      }
-    }
-    renderHeader();
-    renderPreview();
-    renderPickerFooter();
-  }
+  const {
+    clearPollTimer,
+    abortInFlight,
+    setManualOpen,
+    renderPickerFooter,
+    renderProgress,
+    renderAll,
+    loadSessions,
+    applyManualInput,
+    clearManualSelection,
+  } = createPickerView({
+    doc,
+    t,
+    fetchFn,
+    timers,
+    nowFn,
+    state,
+    runtime,
+    searchDebouncer,
+    refs: {
+      workspaceCode,
+      sourceDirsEl,
+      manualToggleBtn,
+      manualPanel,
+      manualInput,
+      manualClearBtn,
+      manualActiveEl,
+      manualErrorEl,
+      pickerView,
+      matchCountEl,
+      split,
+      listEl,
+      pager,
+      prevBtn,
+      pagerInfoEl,
+      nextBtn,
+      previewMetaEl,
+      previewBody,
+      postErrorEl,
+      targetVal,
+      importBtn,
+      progressView,
+      progressBarTrack,
+      progressBarFill,
+      stepListEl,
+      cancelNoticeEl,
+      jobErrorEl,
+      progressBackBtn,
+      jobRetryBtn,
+      jobCancelBtn,
+      doneView,
+      summaryBox,
+      snapshotsBox,
+      doneTargetVal,
+      openSessionBtn,
+    },
+  });
 
   function scheduleNextPoll(): void {
     clearPollTimer();
-    if (!state.open || pollStopped || state.view !== "progress" || !state.job || isJobTerminal(state.job.status)) {
+    if (!state.open || runtime.pollStopped || state.view !== "progress" || !state.job || isJobTerminal(state.job.status)) {
       return;
     }
     if (doc.hidden) {
       return;
     }
-    pollScheduled = true;
-    pollTimer = timers.setTimeout(() => {
-      pollScheduled = false;
-      pollTimer = null;
+    runtime.pollScheduled = true;
+    runtime.pollTimer = timers.setTimeout(() => {
+      runtime.pollScheduled = false;
+      runtime.pollTimer = null;
       void pollJob();
     }, pollDelayMs);
   }
 
   async function pollJob(): Promise<void> {
-    if (!state.open || pollStopped || state.view !== "progress" || !state.job || isJobTerminal(state.job.status)) {
+    if (!state.open || runtime.pollStopped || state.view !== "progress" || !state.job || isJobTerminal(state.job.status)) {
       return;
     }
     if (doc.hidden) {
       return;
     }
-    if (pollAbort) {
-      pollAbort.abort();
+    if (runtime.pollAbort) {
+      runtime.pollAbort.abort();
     }
     const ctrl = new AbortController();
-    pollAbort = ctrl;
-    const seq = ++pollSeq;
+    runtime.pollAbort = ctrl;
+    const seq = ++runtime.pollSeq;
     const jobId = state.job.job_id;
     try {
       const resp = await fetchFn(`/api/claude-import/jobs/${encodeURIComponent(jobId)}`, {
@@ -1059,13 +484,13 @@ export function mount(
         signal: ctrl.signal,
       });
       const text = await resp.text();
-      if (!state.open || seq !== pollSeq || !state.job || state.job.job_id !== jobId) {
+      if (!state.open || seq !== runtime.pollSeq || !state.job || state.job.job_id !== jobId) {
         return;
       }
       if (!resp.ok) {
         state.jobPollError = parseApiError(resp.status, text, t("js.claude_import.job_failed"));
         if (resp.status >= 400 && resp.status < 500 && resp.status !== 408 && resp.status !== 429) {
-          pollStopped = true;
+          runtime.pollStopped = true;
           clearPollTimer();
         } else {
           pollDelayMs = Math.min(15000, pollDelayMs * 2);
@@ -1092,7 +517,7 @@ export function mount(
       renderProgress();
       scheduleNextPoll();
     } catch (err) {
-      if (isAbortError(err) || !state.open || seq !== pollSeq) {
+      if (isAbortError(err) || !state.open || seq !== runtime.pollSeq) {
         return;
       }
       state.jobPollError = err instanceof Error ? err.message : String(err);
@@ -1106,8 +531,8 @@ export function mount(
     if (!state.open || !state.detail || !state.selection || state.postPending) {
       return;
     }
-    const submission = ++submissionSeq;
-    pollStopped = false;
+    const submission = ++runtime.submissionSeq;
+    runtime.pollStopped = false;
     pollDelayMs = pollIntervalMs;
     state.postPending = true;
     state.postError = "";
@@ -1125,7 +550,7 @@ export function mount(
         body: JSON.stringify(payload),
       });
       const text = await resp.text();
-      if (!state.open || submission !== submissionSeq) {
+      if (!state.open || submission !== runtime.submissionSeq) {
         return;
       }
       state.postPending = false;
@@ -1146,7 +571,7 @@ export function mount(
       renderAll();
       scheduleNextPoll();
     } catch (err) {
-      if (!state.open || submission !== submissionSeq) {
+      if (!state.open || submission !== runtime.submissionSeq) {
         return;
       }
       state.postPending = false;
@@ -1183,9 +608,9 @@ export function mount(
       }
       if (resp.ok) {
         clearPollTimer();
-        if (pollAbort) {
-          pollAbort.abort();
-          pollAbort = null;
+        if (runtime.pollAbort) {
+          runtime.pollAbort.abort();
+          runtime.pollAbort = null;
         }
         state.job = { ...state.job, status: "cancelled" };
         renderProgress();
@@ -1207,7 +632,7 @@ export function mount(
     abortInFlight();
     const active = doc.activeElement as HTMLElement | null;
     previousFocus = active && typeof active.focus === "function" ? active : null;
-    pollStopped = false;
+    runtime.pollStopped = false;
     pollDelayMs = pollIntervalMs;
     state.open = true;
     state.view = "picker";
@@ -1266,14 +691,14 @@ export function mount(
   }
 
   function onVisibilityChange(): void {
-    if (!state.open || pollStopped || state.view !== "progress" || !state.job || isJobTerminal(state.job.status)) {
+    if (!state.open || runtime.pollStopped || state.view !== "progress" || !state.job || isJobTerminal(state.job.status)) {
       return;
     }
     if (doc.hidden) {
       clearPollTimer();
-      if (pollAbort) {
-        pollAbort.abort();
-        pollAbort = null;
+      if (runtime.pollAbort) {
+        runtime.pollAbort.abort();
+        runtime.pollAbort = null;
       }
       return;
     }

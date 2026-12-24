@@ -36,6 +36,8 @@ function baseState(over: Partial<PanelState> = {}): PanelState {
     dashboardControl: false,
     computerSupported: true,
     computerUse: false,
+    curlSupported: true,
+    curlAccess: false,
     readOnly: false,
     convHistory: false,
     extChat: [],
@@ -124,9 +126,9 @@ test('panel mounts Layout B columns, summary chips, counter meter, and controls'
   assert.equal(chips[0].hidden, false, 'empty chip shown when off');
   assert.equal(chips[1].hidden, true, 'whiteboard chip hidden when off');
   assert.equal(chips[2].hidden, true, 'sidecar chip hidden when off');
-  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 5');
-  assert.equal(h.root.querySelectorAll('.d-sc-segment').length, 5);
-  for (const keyName of ['whiteboardOnly', 'whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 6');
+  assert.equal(h.root.querySelectorAll('.d-sc-segment').length, 6);
+  for (const keyName of ['whiteboardOnly', 'whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'curlAccess', 'hiring']) {
     assert.ok(row(h, keyName), keyName + ' row must render');
   }
   assert.equal(row(h, 'whiteboardOnly').getAttribute('aria-checked'), 'false');
@@ -139,14 +141,14 @@ test('panel mounts Layout B columns, summary chips, counter meter, and controls'
 test('permissionCount and summary meter count each enabled permission once', () => {
   assert.equal(permissionCount({
     whiteboardOnly: true, whiteboardSidecar: true, userMessagePreRouter: false, dashboardControl: true,
-    convHistory: true, extChat: ['a', 'b'], computerUse: true, hiring: true,
-  }), 5);
+    convHistory: true, extChat: ['a', 'b'], computerUse: true, curlAccess: true, hiring: true,
+  }), 6);
   const h = mountPanel(baseState({
     whiteboardOnly: true, whiteboardSidecar: true, dashboardControl: true,
-    convHistory: true, extChat: ['a', 'b'], computerUse: true, hiring: true,
+    convHistory: true, extChat: ['a', 'b'], computerUse: true, curlAccess: true, hiring: true,
   }));
-  assert.equal(h.root.querySelector('.d-sc-count').textContent, '5 / 5');
-  assert.equal(h.root.querySelectorAll('.d-sc-segment.is-on').length, 5);
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '6 / 6');
+  assert.equal(h.root.querySelectorAll('.d-sc-segment.is-on').length, 6);
   const chips = h.root.querySelector('.d-sc-chips').children;
   assert.equal(chips[0].hidden, true);
   assert.equal(chips[1].hidden, false);
@@ -155,6 +157,7 @@ test('permissionCount and summary meter count each enabled permission once', () 
   assert.equal(row(h, 'whiteboardOnly').getAttribute('aria-checked'), 'true');
   assert.equal(row(h, 'whiteboardOnly').getAttribute('title'), 'js.wbonly.off.title');
   assert.equal(row(h, 'extChat').querySelector('.d-sc-disclosure').textContent, '2');
+  assert.equal(row(h, 'curlAccess').getAttribute('aria-checked'), 'true');
   assert.equal(row(h, 'hiring').getAttribute('aria-checked'), 'true');
 });
 
@@ -172,7 +175,7 @@ test('draft surface toggles whiteboard instantly and excludes hiring/restart hol
   assert.equal(hiring.disabled, true);
   assert.equal(hiring.getAttribute('aria-checked'), 'false');
   assert.equal(hiring.querySelector('.d-sc-hint').textContent, 'js.controls.hiring_new');
-  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 5', 'draft hiring is not counted');
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 6', 'draft hiring is not counted');
   assert.equal(h.root.querySelectorAll('.d-sc-restart').length, 0);
   assert.equal(h.root.querySelectorAll('[data-stop]').length, 0);
   // Draft has no hold controller at all.
@@ -387,10 +390,10 @@ test('hiring toggle respects disabled reason, draft state, and capability', () =
   hiring.click();
   assert.deepEqual(h.changes, [['hiring', true]]);
 
-  // Unsupported capabilities and read-only computer use show disabled hints.
+  // Unsupported capabilities and read-only computer use / curl access show disabled hints.
   h.panel.update(baseState({
     capable: false, whiteboardOnly: true,
-    dashboardSupported: false, computerSupported: false, readOnly: true,
+    dashboardSupported: false, computerSupported: false, curlSupported: false, readOnly: true,
     revision: 3,
   }));
   assert.equal(row(h, 'whiteboardOnly').hidden, true);
@@ -399,15 +402,28 @@ test('hiring toggle respects disabled reason, draft state, and capability', () =
   assert.equal(row(h, 'dashboardControl').querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
   assert.equal(row(h, 'computerUse').disabled, true);
   assert.equal(row(h, 'computerUse').querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  assert.equal(row(h, 'curlAccess').disabled, true);
+  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
   assert.equal(row(h, 'whiteboardSidecar').disabled, true);
 
-  h.panel.update(baseState({ computerSupported: true, readOnly: true, revision: 4 }));
+  h.panel.update(baseState({ computerSupported: true, curlSupported: true, readOnly: true, revision: 4 }));
   assert.equal(row(h, 'computerUse').querySelector('.d-sc-hint').textContent, 'js.computer_use.read_only');
+  assert.equal(row(h, 'curlAccess').disabled, false, 'read-only still allows changing curlAccess toggle');
+  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.curl_read_only');
+  assert.equal(row(h, 'curlAccess').getAttribute('title'), 'js.controls.curl_read_only');
+  row(h, 'curlAccess').click();
+  assert.deepEqual(h.changes, [['hiring', true], ['curlAccess', true]]);
+  assert.equal([...h.root.querySelectorAll('.d-sc-badge')].some((badge: any) => badge.getAttribute('data-restart') === 'curlAccess'), false, 'curlAccess has no restart band');
+
+  h.panel.update(baseState({ curlSupported: true, readOnly: false, revision: 5 }));
+  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-name').textContent, 'js.controls.curl');
+  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.curl_hint');
+  assert.equal(row(h, 'curlAccess').getAttribute('title'), 'js.controls.curl_desc');
 });
 
 test('busy state disables all controls and shows notice text', () => {
   const h = mountPanel(baseState({ busy: true, notice: 'js.lead.controls.host', revision: 1 }));
-  for (const keyName of ['whiteboardOnly', 'whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
+  for (const keyName of ['whiteboardOnly', 'whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'curlAccess', 'hiring']) {
     assert.equal(row(h, keyName).disabled, true, keyName + ' disabled while busy');
   }
   assert.equal(h.root.querySelector('.d-sc-notice').textContent, 'js.lead.controls.host');
@@ -417,7 +433,7 @@ test('boardBusy gates only live whiteboardOnly while privileged controls stay bu
   const h = mountPanel(baseState({ busy: true, boardBusy: false, notice: 'js.lead.controls.host', revision: 1 }));
   const board = row(h, 'whiteboardOnly');
   assert.equal(board.disabled, false, 'live whiteboardOnly bypasses only the privileged busy gate');
-  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
+  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'curlAccess', 'hiring']) {
     assert.equal(row(h, keyName).disabled, true, keyName + ' stays disabled while busy');
   }
   pointer(h.dom, board, 'pointerdown');

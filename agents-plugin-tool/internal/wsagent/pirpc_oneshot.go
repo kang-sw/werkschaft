@@ -66,6 +66,8 @@ func pirpcOneShotEnv(env []string) []string {
 	return pirpcEnv(StartSpec{Env: env})
 }
 
+// --print retains native Pi slot/env auth only: no --mux or private stdin
+// open frame, and no shared key in --api-key or cmd.Env.
 func (b PiRPCBackend) oneShotCommand(ctx context.Context, args, env []string) (*exec.Cmd, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

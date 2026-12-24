@@ -21,6 +21,7 @@ export interface CardNode {
   authority?: string;
   elapsedMs?: number;
   activeSince?: number;
+  lastTurnStartedAtMs?: number;
   overflow?: number;
   task?: string;
   done?: number;
@@ -94,6 +95,7 @@ export interface CardModel {
   task: string;
   activeSince: number;
   elapsedMs: number;
+  lastTurnStartedAtMs: number;
   overflow: string;
   done: number;
   failed: number;
@@ -107,6 +109,8 @@ export interface CardModel {
   open: string;
   worktree: { name: string; branch: string } | null;
 }
+
+const WAKE_SLOT = "\0";
 
 const AUTH_KEY: Readonly<Record<string, string>> = {
   "read-only": "js.hud.auth.readonly",
@@ -188,6 +192,7 @@ export function cardModel(d: CardNode, deps: CardDeps): CardModel {
     task: d.task || "",
     activeSince: d.activeSince && d.activeSince > 0 ? d.activeSince : 0,
     elapsedMs: d.elapsedMs || 0,
+    lastTurnStartedAtMs: !d.native && d.lastTurnStartedAtMs && d.lastTurnStartedAtMs > 0 ? d.lastTurnStartedAtMs : 0,
     overflow: d.overflow && d.overflow > 0 ? t("js.hud.deeper", d.overflow) : "",
     done: d.done || 0,
     failed: d.failed || 0,
@@ -229,27 +234,44 @@ export function fill(doc: Document, tt: HTMLElement, d: CardNode, deps: CardDeps
   tt.appendChild(head);
   if (m.native && deps.life) tt.appendChild(deps.life(d));
 
-  if (m.chips) {
-    const c = m.chips, ident = el("div", "v-ident");
-    if (c.playbook) {
-      const pb = el("span", "v-chip pb");
-      pb.title = c.playbook;
-      icon(pb, "book");
-      pb.appendChild(el("span", "", c.playbook));
-      ident.appendChild(pb);
+  const now = deps.now ? deps.now() : Date.now();
+  if (m.chips || m.lastTurnStartedAtMs > 0) {
+    const ident = el("div", "v-ident");
+    if (m.chips) {
+      const c = m.chips;
+      if (c.playbook) {
+        const pb = el("span", "v-chip pb");
+        pb.title = c.playbook;
+        icon(pb, "book");
+        pb.appendChild(el("span", "", c.playbook));
+        ident.appendChild(pb);
+      }
+      if (c.role) {
+        const role = el("span", "v-chip role", c.role);
+        role.setAttribute("data-role", c.role);
+        ident.appendChild(role);
+      }
+      if (c.authority) {
+        const auth = el("span", "v-chip auth");
+        auth.setAttribute("data-auth", c.authority);
+        auth.title = c.authority;
+        icon(auth, c.authIcon);
+        auth.appendChild(el("span", "", c.authLabel));
+        ident.appendChild(auth);
+      }
     }
-    if (c.role) {
-      const role = el("span", "v-chip role", c.role);
-      role.setAttribute("data-role", c.role);
-      ident.appendChild(role);
-    }
-    if (c.authority) {
-      const auth = el("span", "v-chip auth");
-      auth.setAttribute("data-auth", c.authority);
-      auth.title = c.authority;
-      icon(auth, c.authIcon);
-      auth.appendChild(el("span", "", c.authLabel));
-      ident.appendChild(auth);
+    if (m.lastTurnStartedAtMs > 0) {
+      const wake = el("span", "v-wakeup");
+      const tm = el("time", "");
+      tm.setAttribute("data-ms", String(m.lastTurnStartedAtMs));
+      tm.setAttribute("data-f", "relago");
+      if (deps.fmtTime) deps.fmtTime(tm, now);
+      const parts = deps.t("js.hud.card.wakeup", WAKE_SLOT).split(WAKE_SLOT);
+      if (parts[0]) wake.appendChild(doc.createTextNode(parts[0]));
+      wake.appendChild(tm);
+      if (parts[1]) wake.appendChild(doc.createTextNode(parts[1]));
+      if (tm.title) wake.title = tm.title;
+      ident.appendChild(wake);
     }
     tt.appendChild(ident);
   }
@@ -275,7 +297,6 @@ export function fill(doc: Document, tt: HTMLElement, d: CardNode, deps: CardDeps
   }
   const stats = el("span", "v-stats"), clock = el("span", "t");
   icon(clock, "clock");
-  const now = deps.now ? deps.now() : Date.now();
   if (m.activeSince > 0) {
     const tm = el("time", "");
     tm.setAttribute("data-ms", String(m.activeSince));

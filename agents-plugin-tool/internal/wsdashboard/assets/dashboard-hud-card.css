@@ -12,7 +12,7 @@
   --v-band: color-mix(in srgb, var(--wb-muted) 42%, var(--wb-card));
   --v-mix: 72%;
   border: 0; width: 410px; padding: 10px 12px 0; gap: 8px; border-radius: 12px; font-size: 12px;
-  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); overflow: hidden;
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); overflow: hidden; pointer-events: auto;
 }
 :root[data-theme="light"] .hud-tooltip[data-card="agent"] { --v-well: color-mix(in srgb, var(--wb-muted) 60%, var(--wb-card)); --v-mix: 58%; }
 .hud-tooltip[data-card="agent"] .v-i { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -34,6 +34,7 @@
 
 /* zone 1: who it is */
 .hud-tooltip[data-card="agent"] .v-ident { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.hud-tooltip[data-card="agent"] .v-wakeup { flex: none; margin-left: auto; font-size: 11px; font-weight: 500; line-height: 20px; color: var(--wb-muted-fg); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .hud-tooltip[data-card="agent"] .v-chip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; min-width: 0; max-width: 100%; overflow: hidden; --c: var(--wb-muted-fg); background: color-mix(in srgb, var(--c) 14%, var(--wb-card)); color: color-mix(in srgb, var(--c) var(--v-mix), var(--wb-fg)); }
 .hud-tooltip[data-card="agent"] .v-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .hud-tooltip[data-card="agent"] .v-chip.pb { background: var(--wb-muted); color: var(--wb-fg); font-family: var(--wb-mono); font-size: 10.5px; font-weight: 600; }

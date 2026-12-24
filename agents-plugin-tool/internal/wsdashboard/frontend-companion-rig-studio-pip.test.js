@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 test("rigStudioStage hides legacy handles and attaches/drags prop gizmo only for calibration", async () => {
   let nowMs = 0;
@@ -135,9 +136,9 @@ test("rigStudioStage hides legacy handles and attaches/drags prop gizmo only for
   });
 
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-preview.js"), "utf8"), context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"), context);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage-gizmos.js"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-quad.js"), "utf8"), context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"), context);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage.js"), context);
   const canvasNode = {
     addEventListener(ev, fn) { (canvasListeners[ev] ||= []).push(fn); },
     removeEventListener() {},
@@ -507,7 +508,7 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
     "dashboard-companion-rig-studio-model.js", "dashboard-companion-rig-studio-history.js",
     "dashboard-companion-rig-studio-timeline.js",
     "dashboard-companion-rig-studio.js"
-  ]) vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", f), "utf8"), context, { filename: f });
+  ]) vm.runInContext(readAssetSource("wsdashboard", f), context, { filename: f });
 
   for (let i = 0; i < 10 && !windowObj.WsCompanion._rigStudio.stage; i++) await new Promise(r => setImmediate(r));
   const S = windowObj.WsCompanion._rigStudio;
@@ -598,7 +599,7 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
 test("shared Live and PiP headroom correction keeps camera and prop sink inputs coupled", () => {
   const context = vm.createContext({window:{WsCompanion:{}}, console});
   for (const file of ["dashboard-companion-vrm-studio.js", "dashboard-companion-vrm-props-math.js"])
-    vm.runInContext(fs.readFileSync(path.join(__dirname,"assets",file),"utf8"),context);
+    vm.runInContext(readAssetSource("wsdashboard", file),context);
   const C = context.window.WsCompanion;
   const anchors = {headY:1.5,chestY:1.2,bustSpan:0.3,topY:1.75,waistY:0.9,headZ:0,centerX:0,
     elbowY:1.05,elbowZ:0,handY:0.95,handZ:0.25,armChainLen:0.4,upperWidth:0.6};

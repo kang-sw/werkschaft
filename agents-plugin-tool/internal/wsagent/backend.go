@@ -99,6 +99,9 @@ type StartSpec struct {
 	// whose backend declares LifecyclePolicy.EphemeralIsolatedStateDir so the
 	// user's home harness state directory is untouched.
 	ephemeralStateDir string
+	// The pool's absolute launch deadline applies only to the initial handshake.
+	// The process itself may outlive both startup and the requesting caller.
+	ephemeralStartupDeadline time.Time
 	// ephemeralChildStarted records the actual exit barrier before Start
 	// returns, including when a later handshake fails after launch. A bounded
 	// Close alone cannot prove that the child has released its state.

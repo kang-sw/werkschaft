@@ -33,10 +33,10 @@ func TestDaemonReloadToastBrowser(t *testing.T) {
 		}
 		return string(b)
 	}
-	stream := read("dashboard-stream.js")
+	stream := read("dashboard-stream-reload.js") + read("dashboard-stream-connect.js")
 	helpers := stream[strings.Index(stream, "  var lastBootId"):strings.Index(stream, "  var mainStream")]
 	handler := stream[strings.Index(stream, "    function onAssets"):strings.Index(stream, "    // A WebSocket handshake")]
-	drafts := read("dashboard-drafts.js")
+	drafts := read("dashboard-drafts-recovery.js")
 	frameAPI := drafts[strings.Index(drafts, "    window.wsPrepareSessionLeave"):strings.Index(drafts, "    window.wsCanCacheSession")]
 	// The frame runs the production prepare/finish API against real IndexedDB
 	// transactions. Explicit gates control completion; no scheduler sleeps.

@@ -8,9 +8,10 @@ import {resolveSkyProfile, ABOVE_CLOUD_SEA_ENABLED_LAYERS} from './sky-profile.t
 import type {ConcreteSkyArchetypeId} from './types.ts';
 import {SKY_BASE_GLSL, SNIPPET_UNIFORMS} from './sky-shaders-contract.ts';
 import type {SkyLayerName} from './sky-profile.ts';
-import {BURST_FADE, MORPH_FADE, seedOffsetsFor, archetypeTraits, resolveArchetype, SWEEP_REF_M, RISE_SPEED} from './sky-presets.ts';
+import {MORPH_FADE, QUALITY, TRANSITION_FADE, seedOffsetsFor, archetypeTraits, resolveArchetype, SWEEP_REF_M, RISE_SPEED} from './sky-presets.ts';
 import type {SkyParams, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
 import {createSkySnapshots} from './sky-bake-setup.ts';
+import {phaseDelta} from './sky-draw.ts';
 import {fakeGL} from './testing/sky-fixture.ts';
 import type {GLCall} from './testing/sky-fixture.ts';
 
@@ -69,8 +70,8 @@ test('tier switches replace only A/B/S, retain noise/programs, and release each 
     assert.equal(calls.filter(c => c.name === 'deleteFramebuffer').length, 12);
     totalTargets.push(...calls.filter(c => c.name === 'texStorage2D').map(c => c.texture!));
     assert.equal(sky.isTransitioning(), true);
-    const expected = 4; // Each preview reuses S before the full tiled bake.
-    assert.equal(calls.filter(c => c.name === 'blitFramebuffer').length, expected);
+    assert.equal(calls.filter(c => c.name === 'blitFramebuffer').length, 4, 'the settled B of each unit is copied');
+    assert.equal(draws(calls).length, 0, 'no preview or bake is drawn over the copied sky');
     calls.length = 0;
     sky.setTier(tier);
     assert.equal(calls.length, 0, 'same tier is a complete no-op');
@@ -150,7 +151,7 @@ test('sync and async tier-2 cold starts allocate once and warm up with baseline 
     assert.equal(calls.filter(c => c.name === 'texStorage2D').length, 0);
     assert.deepEqual(uploads(calls, 'uRes').map(c => c.args.slice(1)),
       [[256, 64], [512, 128], [512, 128], [128, 128]]);
-    assert.deepEqual(uploads(calls, 'uTexelRad').map(c => c.args[1]), [0.0244, 0.0124, 0.0124]);
+    assert.deepEqual(uploads(calls, 'uTexelRad').map(c => c.args[1]), [0.0124, 0.006, 0.006]);
     assert.ok(draws(calls).every(c => [2, 5, 8, 11, 12, 13, 14].map(fbForTarget).includes(c.framebuffer)));
     assert.deepEqual(calls.filter(c => c.name === 'viewport').slice(3, 7).map(c => c.args),
       [[0, 0, 256, 64], [0, 0, 512, 128], [0, 0, 512, 128], [0, 0, 128, 128]]);
@@ -207,7 +208,7 @@ test('frame-counted bursts progress at full=4 / compact=2 tiles even at zero dt,
         assert.equal(sky.getDebugInfo().bakePxThisFrame, count * 64 * 64);
         assert.equal(sky.getDebugInfo().compositePxThisFrame, 0);
       }
-      assert.equal(frames, profile === 'full' ? 148 : 74);
+      assert.equal(frames, profile === 'full' ? 148 : 58);
       assert.equal(sky.isTransitioning(), false);
       calls.length = 0;
       sky.stepBake(0, 10);
@@ -293,8 +294,8 @@ test('lead predicts bake completion plus half fade at 30/6 fps, including cirrus
     const stage = h.unit.stage!, lead = stage.lead;
     const rate = h.profile.ambientTilesPerSec.normal;
     const bakeSec = burst ? Math.ceil(h.unit.totalTiles / h.profile.burstTiles) * dt : h.unit.totalTiles / rate;
-    const fadeSec = burst ? BURST_FADE : MORPH_FADE.normal;
-    const remaining = waiting ? 0.9 * (burst ? BURST_FADE : 5) : 0;
+    const fadeSec = burst ? TRANSITION_FADE : MORPH_FADE.normal;
+    const remaining = waiting ? 0.9 * 5 : 0;
     assert.equal(lead, Math.max(bakeSec, remaining) + fadeSec / 2);
     let elapsed = 0;
     for (let frame = 0; frame < 1000; frame++) {
@@ -333,16 +334,16 @@ test('completed S waits during crossfade and promotion rotates exactly three tar
   assert.equal(h.calls.length, 0, 'fade stepping performs no GL calls');
 });
 
-test('a burst shortens an existing fade both when starting and completing, and pending bursts stay transitioning', () => {
+test('a finished burst waits for the running fade at its own pace, and pending bursts stay transitioning', () => {
   const h = scheduler();
   h.unit.totalTiles = 1;
   h.unit.fade = 0.2; h.unit.fadeDur = 5;
   h.fade.startStage(h.unit, true);
-  assert.equal(h.unit.fadeDur, BURST_FADE);
   assert.equal(h.fade.isTransitioning(), true);
-  h.unit.fadeDur = 5;
   h.fade.runBakes(0);
-  assert.equal(h.unit.fadeDur, BURST_FADE);
+  h.fade.updateFades(1);
+  assert.equal(h.unit.fadeDur, 5);
+  assert.equal(h.unit.fade, 0.4, 'the visible crossfade is never rushed');
   assert.equal(h.unit.pendingPromote, true);
   assert.equal(h.unit.pendingBurst, true);
   assert.equal(h.fade.isTransitioning(), true);
@@ -373,21 +374,21 @@ test('reduced motion cancels ambient work, snaps current fades, and preserves re
   assert.equal(h.fade.isTransitioning(), false);
 });
 
-test('minor weather updates burst into S without previews; seed/resolved-archetype changes preview', () => {
+test('weather, time, seed and archetype changes all burst into S at full quality without previews', () => {
   const {gl, calls} = fakeGL();
   const initial = {seed: 42, archetype: 'high_cirrus_scattered' as const, weather: 'partly_cloudy' as const,
     coverage: 0.5, cloudBaseM: 1200, tod: 'day' as const};
   const sky = createSkyBase(gl, {...initial, profile: 'rail-compact', enabledLayers: ['cirrus'], morphTickMode: 'off'});
   settle(sky);
-  for (const patch of [{coverage: 0.55}, {cloudBaseM: 1300},
-    {weather: 'overcast' as const, coverage: 0.51}]) {
+  for (const patch of [{coverage: 0.55}, {cloudBaseM: 1300}, {weather: 'overcast' as const, coverage: 0.51},
+    {tod: 'golden' as const}, {seed: 43}, {archetype: 'mega_anvil' as const}]) {
     calls.length = 0;
     sky.applyWeatherState({...initial, ...patch});
     assert.equal(sky.isTransitioning(), true, 'queued parameter change is visible before its first bake');
     sky.stepBake(0, 0);
-    assert.equal(sky.getDebugInfo().bakePxThisFrame, 2 * 64 * 64, 'minor updates do not call previewAll');
+    assert.equal(sky.getDebugInfo().bakePxThisFrame, 2 * 64 * 64, 'updates never call previewAll');
     assert.equal(uploads(calls, 'uRes').length, 1, 'both cirrus tiles fit on one strip');
-    assert.ok(uploads(calls, 'uQuality').every(c => c.args.slice(1).join() === '68,7,1'));
+    assert.ok(uploads(calls, 'uQuality').every(c => c.args.slice(1).join() === QUALITY.balanced.join()));
     settle(sky);
   }
   // Reapplying identical weather does no work.
@@ -397,14 +398,6 @@ test('minor weather updates burst into S without previews; seed/resolved-archety
   sky.applyWeatherState(initial);
   sky.stepBake(0, 0);
   assert.equal(draws(calls).length, 0);
-  for (const patch of [{tod: 'golden' as const}, {seed: 43}, {archetype: 'mega_anvil' as const}]) {
-    calls.length = 0;
-    sky.applyWeatherState({...initial, ...patch});
-    sky.stepBake(0, 0);
-    assert.equal(sky.getDebugInfo().bakePxThisFrame, 256 * 64);
-    assert.ok(uploads(calls, 'uQuality').some(c => c.args.slice(1).join() === '28,3,0'));
-    settle(sky);
-  }
   sky.dispose();
 });
 
@@ -423,7 +416,135 @@ test('weather invalidation compares resolved archetypes before resetting default
   calls.length = 0;
   sky.applyWeatherState({seed, archetype: 'auto', weather});
   sky.stepBake(0, 0);
-  assert.equal(sky.getDebugInfo().bakePxThisFrame, 256 * 64, 'weather resolving a new archetype triggers a preview');
+  assert.equal(sky.getDebugInfo().bakePxThisFrame, 4 * 64 * 64, 'weather resolving a new archetype starts a full-quality bake');
+  assert.ok(uploads(calls, 'uQuality').every(c => c.args.slice(1).join() !== '28,3,0'));
+  sky.dispose();
+});
+
+const PREVIEW = '28,3,0';
+const qualities = (calls: GLCall[]) => uploads(calls, 'uQuality').map(c => c.args.slice(1).join());
+
+test('a completed sky never shows a preview or a partial bake: every change bakes fully off-screen, then crossfades', () => {
+  const base = {seed: 42, archetype: 'high_cirrus_scattered' as const, weather: 'partly_cloudy' as const,
+    season: 'summer' as const, tod: 'day' as const};
+  const changes = {
+    seed: {seed: 43}, archetype: {archetype: 'mega_anvil' as const}, tod: {tod: 'golden' as const},
+    weather: {weather: 'snow' as const, season: 'winter' as const}, storm: {weather: 'thunderstorm' as const},
+  };
+  for (const profile of ['full', 'rail-compact'] as const) for (const [name, patch] of Object.entries(changes)) {
+    const {gl, calls} = fakeGL();
+    const sky = createSkyBase(gl, {...base, profile, morphTickMode: 'off'});
+    let time = 0;
+    const step = () => { calls.length = 0; time += 1 / 30; sky.stepBake(1 / 30, time); return sky.getDebugInfo(); };
+    step();
+    assert.ok(qualities(calls).includes(PREVIEW), 'the cold start paints a preview immediately');
+    settle(sky);
+    const shown = () => { const info = sky.getDebugInfo(); return [...info.layerTextures, info.shadowTexture]; };
+    const before = shown(), light = sky.getEnvironmentFrame();
+    const targets = new Map(calls.map(c => [c.texture, c.framebuffer]));
+    assert.ok(targets.size > 0);
+    sky.applyWeatherState({...base, ...patch});
+    let tiles = 0, frames = 0;
+    for (;;) {
+      const info = step();
+      assert.ok(!qualities(calls).includes(PREVIEW), name + ' never previews');
+      assert.equal(calls.filter(c => c.name === 'blitFramebuffer' || c.name === 'clear').length, 0, name);
+      tiles += info.bakePxThisFrame / (64 * 64);
+      if (info.banks!.some(b => b && b.fade < 1)) break;
+      assert.deepEqual(shown(), before, name + ' keeps the completed sky while baking');
+      assert.deepEqual(sky.getEnvironmentFrame().sunColor, light.sunColor, name + ' keeps its light while baking');
+      assert.ok(++frames < 400);
+    }
+    const total = profile === 'full' ? 592 : 116;
+    assert.equal(tiles, total, name + ' bakes every tile of every layer before the first faded frame');
+    // One shared, smooth crossfade: layers start together and never jump.
+    let last = 0;
+    for (let i = 0; i < 200 && sky.isTransitioning(); i++) {
+      const fades = step().banks!.filter(b => !!b).map(b => b!.fade);
+      assert.equal(new Set(fades).size, 1, name + ' layers fade as one scene');
+      assert.ok(fades[0]! >= last && fades[0]! - last <= 1 / 30 / TRANSITION_FADE + 1e-9, name);
+      last = fades[0]!;
+    }
+    assert.equal(last, 1);
+    assert.equal(sky.isTransitioning(), false);
+    sky.dispose();
+  }
+});
+
+test('a newer request restarts only the off-screen bake; the visible pair and a running crossfade continue', () => {
+  const {gl, calls} = fakeGL();
+  const sky = createSkyBase(gl, {seed: 42, profile: 'rail-compact', morphTickMode: 'off'});
+  settle(sky);
+  const shown = () => sky.getDebugInfo().layerTextures.map(t => t);
+  const before = shown();
+  let time = 0;
+  const step = () => { time += 1 / 30; sky.stepBake(1 / 30, time); return sky.getDebugInfo().banks!.filter(b => !!b).map(b => b!.fade); };
+  sky.setSeed(43);
+  for (let i = 0; i < 40; i++) step();
+  sky.setSeed(44);
+  calls.length = 0;
+  for (let i = 0; i < 57; i++) { assert.ok(step().every(f => f === 1)); assert.deepEqual(shown(), before); }
+  assert.ok(!qualities(calls).includes(PREVIEW));
+  // Seed 43 was abandoned: the first faded frame already belongs to seed 44.
+  let fades = step();
+  assert.ok(fades.every(f => f < 1));
+  for (let i = 0; i < 10; i++) fades = step();
+  sky.setSeed(45);
+  const during = shown();
+  for (let i = 0; i < 60; i++) {
+    const next = step();
+    assert.ok(next.every((f, k) => f >= fades[k]!), 'a new request never rewinds or cuts the crossfade');
+    assert.deepEqual(shown(), during);
+    fades = next;
+  }
+  sky.dispose();
+});
+
+test('tier changes carry the visible sky over and refine it with one slow crossfade', () => {
+  const {gl, calls} = fakeGL();
+  const sky = createSkyBase(gl, {seed: 42, morphTickMode: 'off'});
+  settle(sky);
+  const phases = sky.getDebugInfo().banks!.map(b => b?.current);
+  calls.length = 0;
+  sky.setTier(2);
+  assert.deepEqual(sky.getDebugInfo().banks!.map(b => b?.current), phases);
+  assert.ok(calls.filter(c => c.name === 'blitFramebuffer').every(c => c.args[9] === gl.LINEAR));
+  let faded = false;
+  for (let i = 0; i < 1000 && sky.isTransitioning(); i++) {
+    sky.stepBake(1 / 60, i / 60);
+    faded ||= sky.getDebugInfo().banks!.some(b => b && b.fade > 0 && b.fade < 1);
+  }
+  assert.ok(faded);
+  assert.ok(!qualities(calls).includes(PREVIEW));
+  assert.equal(sky.isTransitioning(), false);
+  sky.dispose();
+});
+
+test('ambient evolution bakes one complete layer off-screen before each slow crossfade', () => {
+  const {gl, calls} = fakeGL();
+  const sky = createSkyBase(gl, {seed: 42, profile: 'rail-compact', morphTickMode: 'slow'});
+  settle(sky);
+  let time = 0, baked = 0, cycles = 0;
+  const debug = sky.getDebugInfo();
+  let shown = [...debug.layerTextures, debug.shadowTexture];
+  const start = debug.morphCycleCount;
+  for (let i = 0; i < 6000 && cycles < 4; i++) {
+    calls.length = 0;
+    time += 1 / 6;
+    sky.stepBake(1 / 6, time);
+    assert.ok(!qualities(calls).includes(PREVIEW));
+    const info = sky.getDebugInfo(), now = [...info.layerTextures, info.shadowTexture];
+    baked += info.bakePxThisFrame / (64 * 64);
+    now.forEach((tex, k) => {
+      if (tex === shown[k]) return;
+      assert.ok(info.banks![k]!.fade < 1, 'a promoted layer starts its crossfade from the old bank');
+      cycles++;
+    });
+    shown = now;
+    assert.equal(info.tilesDone <= info.tileCount, true);
+  }
+  assert.equal(cycles, 4);
+  assert.ok(sky.getDebugInfo().morphCycleCount - start >= 4 && baked >= 116);
   sky.dispose();
 });
 
@@ -529,6 +650,69 @@ test('the same world ray reaches both banks through wind reversals and wrap duri
   }
   assert.ok(fading > 60 && wraps > 0 && wraps < fading);
   sky.dispose();
+});
+
+test('the rail bakes a forward window that keeps following the drift instead of closing the circle', () => {
+  assert.ok(Math.abs(phaseDelta(2.39, 0.01, 2.4) + 0.02) < 1e-12, 'a full turn is 2.4 atlas widths');
+  assert.ok(Math.abs(phaseDelta(0.99, 0.01) + 0.02) < 1e-12);
+  assert.ok(SNIPPET_UNIFORMS.includes('uLayerPeriod'));
+  assert.match(SKY_BASE_GLSL, /uniform vec4 uLayerPeriod/);
+  for (const profile of ['full', 'rail-compact'] as const) {
+    const {gl, calls} = fakeGL();
+    const sky = createSkyBase(gl, {seed: 42, profile, morphTickMode: 'normal', windSpeed: 30, windAngleDeg: 90});
+    const wraps = calls.filter(c => c.name === 'texParameteri' && c.args[1] === gl.TEXTURE_WRAP_S).map(c => c.args[2]);
+    assert.equal(wraps.filter(w => w === gl.MIRRORED_REPEAT).length, 9, 'three banks per cloud layer');
+    if (profile === 'full') { sky.dispose(); continue; }
+    const program = gl.createProgram()!, layers = sky.getProfile().layers;
+    settle(sky);
+    let turned = 0;
+    for (let i = 1; i <= 6 * 600; i++) {
+      const before = sky.getDebugInfo().layerShifts[3]!;
+      sky.stepBake(1 / 6, 100 + i / 6);
+      if (Math.abs(sky.getDebugInfo().layerShifts[3]! - before) > 1) turned++;
+      calls.length = 0;
+      sky.bindSamplers(gl, program);
+      const periods = uploads(calls, 'uLayerPeriod')[0]!.args.slice(1);
+      assert.deepEqual(periods, layers.map(l => l.period));
+      assertCentred(sky, calls, i / 6);
+    }
+    assert.ok(turned > 0, 'the drift wrapped a full turn');
+    sky.dispose();
+  }
+});
+
+// The rail sees about 55 degrees, so 150 leave 47 on either side for drift between bakes.
+function assertCentred(sky: ReturnType<typeof createSkyBase>, calls: GLCall[], sec: number) {
+  const {layers} = sky.getProfile(), banks = sky.getDebugInfo().banks!;
+  for (const name of ['uLayerShift', 'uPreviousShift']) {
+    const shifts = uploads(calls, name)[0]!.args.slice(1).map(Number);
+    // The outgoing bank is sampled only until its crossfade ends.
+    shifts.forEach((shift, k) => assert.ok((name === 'uPreviousShift' && !(banks[k] && banks[k]!.fade < 1)) || Math.abs(shift) * layers[k]!.periodDeg < 47, `${name}[${k}] ${shift} at ${sec}s`));
+  }
+}
+
+test('clouds never drift out of the rail window while ambient bakes are paused or off', () => {
+  for (const mode of ['paused', 'off', 'reduced'] as const) for (const weather of ['partly_cloudy', 'thunderstorm'] as const) {
+    const {gl, calls} = fakeGL();
+    const sky = createSkyBase(gl, {seed: 42, weather, profile: 'rail-compact', morphTickMode: mode === 'off' ? 'off' : 'normal'});
+    sky.applyWeatherState({seed: 42, weather});
+    settle(sky);
+    if (mode === 'paused') sky.setAmbientPaused(true);
+    if (mode === 'reduced') sky.setReducedMotion(true);
+    const program = gl.createProgram()!;
+    let busy = 0, frames = 0;
+    for (let i = 1; i <= 15 * 600; i++) {
+      calls.length = 0;
+      sky.stepBake(1 / 15, 100 + i / 15);
+      frames++;
+      if (sky.getDebugInfo().bakePxThisFrame) busy++;
+      assert.ok(!qualities(calls).includes(PREVIEW), 'a recentred window arrives finished');
+      sky.bindSamplers(gl, program);
+      assertCentred(sky, calls, i / 15);
+    }
+    assert.ok(busy > 0 && busy < 0.12 * frames, `${mode} ${weather}: ${busy} of ${frames} frames baked`);
+    sky.dispose();
+  }
 });
 
 test('hasAmbientWork is pure and ambient debt advances once per tick without starving', () => {

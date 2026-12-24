@@ -60,7 +60,8 @@ test('storage updates reapply all five areas and remove stale overrides', () => 
   assert.deepEqual(fixture.root.style.values, {});
 });
 test('dashboard defaults copy page stacks, with bootstrap before CSS in each host', () => {
-  const css = readFileSync(new URL('../../internal/wsdashboard/assets/dashboard.css', import.meta.url), 'utf8');
+  const css = ['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css']
+    .map(name => readFileSync(new URL(`../../internal/wsdashboard/assets/${name}`, import.meta.url), 'utf8')).join('');
   const shared = readFileSync(new URL('../../internal/wswhiteboard/assets/page.css', import.meta.url), 'utf8');
   const decl = (text: string, name: string) => text.match(new RegExp(name + ':\\s*([^;]+);'))![1]!.trim();
   assert.equal(decl(css, '--ws-font-ui'), decl(shared, '--wb-sans'));

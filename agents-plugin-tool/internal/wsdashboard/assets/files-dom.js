@@ -473,6 +473,11 @@
     selection: selection,
     navigate: navigate,
     newTab: newTab,
+    refresh: function () {
+      if (destroyed) return false;
+      refresh();
+      return true;
+    },
     setAttachment: setAttachment,
     on: function (type, fn) {
       if (!subscribers[type]) return function () {};
@@ -665,7 +670,7 @@
       e.preventDefault(); e.stopPropagation(); surface.close();
     });
     return {
-      viewState: surface.viewState, resumeView: surface.resumeView,
+      viewState: surface.viewState, resumeView: surface.resumeView, reload: surface.reload,
       preview: function (path, o) {
         if (destroyed) return;
         if (!docked() || o.keep) {

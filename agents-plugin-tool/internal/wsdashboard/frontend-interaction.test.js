@@ -5,6 +5,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
 const wb = __dirname + '/../wswhiteboard/';
 const read = file => fs.readFileSync(file, 'utf8');
+const dashboardHead = () => read(__dirname + '/assets/dashboard.js') + read(__dirname + '/assets/dashboard-layout-answers.js');
 function fixture(file, name) { return read(wb + file).split('const ' + name + ' = `')[1].split('`')[0]; }
 function section(source, start, end) { return source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start))); }
 
@@ -17,7 +18,7 @@ Object.defineProperty(E.prototype,'textContent',{get:function(){return this._tex
 Object.defineProperty(E.prototype,'hidden',{get:function(){return !!this._hidden;},set:function(v){writes++;this._hidden=v;}});
 var setAttr=E.prototype.setAttribute;E.prototype.setAttribute=function(k,v){writes++;setAttr.call(this,k,v);};
 `;
-  vm.runInContext(model + instrumentation + read(wb + 'assets/pill.js') + '\nfire([]); writes=0; window.wbPill.update();window.wbPill.update();window.wbPill.update();', context);
+  vm.runInContext(model + instrumentation + readAssetSource('wswhiteboard', 'pill.js') + '\nfire([]); writes=0; window.wbPill.update();window.wbPill.update();window.wbPill.update();', context);
   assert.equal(context.frames.length, 1);
   assert.equal(context.writes, 0);
   vm.runInContext('frame();', context);
@@ -73,7 +74,7 @@ test('pane scroll bookkeeping uses observer visibility instead of geometry probe
     requestAnimationFrame(fn) { frames.push(fn); return frames.length; }
   };
   vm.createContext(context);
-  vm.runInContext(section(read(__dirname + '/assets/dashboard.js'), '  var paneScroll =', '  // Restore after'), context);
+  vm.runInContext(section(dashboardHead(), '  var paneScroll =', '  // Restore after'), context);
   observer([{ target: pane, contentRect: { width: 300, height: 200 } }]);
   handlers.scroll(); handlers.scroll(); assert.equal(frames.length, 1); frames.shift()();
   assert.equal(context.paneScroll['r-tree'], 80);
@@ -110,8 +111,8 @@ function visibilityHarness(opts = {}) {
   if (opts.reveal) context.boardRevealSchedule = freeOnly => reveals.push(freeOnly);
   context.shell = false;
   vm.createContext(context);
-  vm.runInContext(section(read(__dirname + '/assets/dashboard.js'), VISIBILITY_START, '  // --- browser storage:') +
-    '\n' + section(read(__dirname + '/assets/dashboard-board.js'), '  function pageHidden()', '\n').replace(/\n$/, ''), context);
+  vm.runInContext(section(dashboardHead(), VISIBILITY_START, '  // --- browser storage:') +
+    '\n' + section(readAssetSource('wsdashboard', 'dashboard-board.js'), '  function pageHidden()', '\n').replace(/\n$/, ''), context);
   // Replaces the section's own shNativeNudge (tested on its own below).
   if (opts.shell) context.shNativeNudge = (reason, lost) => nudges.push([reason, lost]);
   return { context, attrs, events, listeners, docListeners, frames, flushes, reveals, nudges, topDoc, win,
@@ -182,7 +183,7 @@ test('native and shell visibility keep pause state and notify each lifecycle tra
     window: { addEventListener() {} }
   };
   vm.createContext(context);
-  vm.runInContext(section(read(__dirname + '/assets/dashboard.js'), VISIBILITY_START, '  // --- browser storage:'), context);
+  vm.runInContext(section(dashboardHead(), VISIBILITY_START, '  // --- browser storage:'), context);
   context.shHidden = true; context.syncPageVisibility(); context.syncPageVisibility();
   assert.equal(attrs.has('data-animation-paused'), true); assert.equal(events.length, 3);
   context.shHidden = false; context.doc.hidden = true; context.syncPageVisibility();
@@ -294,7 +295,7 @@ test('shNativeNudge passes the nudge to the shown frame only, before one layout 
     contentDocument: { documentElement: { get offsetHeight() { order.push('read-doc'); return 1; } } } } };
   const context = { shell: true, shOn: ent };
   vm.createContext(context);
-  vm.runInContext(section(read(__dirname + '/assets/dashboard.js'), '  function shNativeNudge(', '  // --- browser storage:') +
+  vm.runInContext(section(dashboardHead(), '  function shNativeNudge(', '  // --- browser storage:') +
     section(lc, '  function shNudge(ent)', '  function shDrop('), context);
   context.shNativeNudge('fullscreen-exit', false);
   assert.deepEqual(order, ['nudge:fullscreen-exit', 'read', 'read-doc'], 'the frame writes first, then one read pass');
@@ -364,7 +365,7 @@ function chatActions(answer, extra) {
     setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {}
   }, extra);
   vm.createContext(context);
-  vm.runInContext(section(read(__dirname + '/assets/dashboard-conv-navigation.js'), '  var ACT_CONFIRM_MS', '  // --- older history:'), context);
+  vm.runInContext(section(readAssetSource('wsdashboard', 'dashboard-conv-navigation.js'), '  var ACT_CONFIRM_MS', '  // --- older history:'), context);
   const click = target => { const e = { target, prevented: false, preventDefault() { this.prevented = true; } }; handler(e); return e; };
   const settle = () => new Promise(r => setImmediate(r));
   return { blocks, fetched, copied, toasts, timers, click, settle };

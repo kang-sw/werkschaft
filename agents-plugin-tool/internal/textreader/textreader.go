@@ -8,6 +8,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/regexcache"
 )
 
 const (
@@ -209,7 +211,7 @@ func newGrepper(pattern string, before, after, maxMatches int, regex bool) (*gre
 	}
 	g := &grepper{pattern: pattern, before: before, after: after, maxMatches: maxMatches}
 	if regex {
-		re, err := regexp.Compile(pattern)
+		re, err := regexcache.Compile(pattern)
 		if err != nil {
 			return nil, err
 		}

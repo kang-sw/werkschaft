@@ -52,8 +52,9 @@ test("IK ownership is available after staging; additive bone motion leaves proce
 
 
 test("live afterPose preserves desk lock and yields clip-owned gesture bones", async () => {
-  const { readFileSync } = await import("node:fs");
-  const source = readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-companion-vrm-avatar.js", import.meta.url), "utf8");
+  const { createRequire } = await import("node:module");
+  const { readAssetSource } = createRequire(import.meta.url)("../../../internal/wsdashboard/testdata/asset-source.cjs") as { readAssetSource(pkg: string, name: string): string };
+  const source = readAssetSource("wsdashboard", "dashboard-companion-vrm-avatar.js");
   const body = source.slice(source.indexOf("        const afterPose = (pose, deskIK) => {"), source.indexOf("        if (S.clipRt?.mixerEngine", source.indexOf("        const afterPose = (pose, deskIK) => {")));
   for (const owned of [false, true]) {
     const writes: string[] = [], locks: string[] = [];

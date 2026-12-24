@@ -3,8 +3,9 @@ const { readFileSync } = require("node:fs");
 const { test } = require("node:test");
 const vm = require("node:vm");
 const path = require("node:path");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
-const source = readFileSync(path.join(__dirname, "assets/dashboard-companion-rig-studio.js"), "utf8");
+const source = readAssetSource("wsdashboard", "dashboard-companion-rig-studio.js");
 const saveSource = source.slice(source.indexOf("async function saveDirtyBatch("), source.indexOf("async function deleteClipFromPack"));
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
 const tick = () => new Promise(resolve => setImmediate(resolve));

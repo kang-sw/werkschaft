@@ -3,8 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
+const { readAssetSource } = require('./testdata/asset-source.cjs');
+
 const planSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit-plan.js', 'utf8');
-const rowsSrc = planSrc + fs.readFileSync(__dirname + '/assets/dashboard-audit-rows.js', 'utf8');
+const rowsSrc = planSrc + readAssetSource('wsdashboard', 'dashboard-audit-rows.js');
 
 function loadAuditRowsHelpers(wsTFn) {
   const ctx = {
@@ -290,7 +292,7 @@ function raceRowsHarness(fetchFn, wsTFn) {
   };
   ctx.sessionAfterPaint = f => f();
   vm.createContext(ctx);
-  const auditSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8');
+  const auditSrc = readAssetSource('wsdashboard', 'dashboard-audit.js');
   vm.runInContext(auditSrc.slice(auditSrc.indexOf('  function auIsResultSummary('),
     auditSrc.indexOf('  function auAutoEventTab(')), ctx);
   vm.runInContext(rowsSrc.replace('    auInitialSync();', ''), ctx);
@@ -1456,7 +1458,7 @@ test('real WsConvPop.syncIfOpen is zero-churn on no-op, reconciles .au-hid in pl
   ctx.sessionAfterPaint = f => f();
   vm.createContext(ctx);
   vm.runInContext(icapsulePopSrc, ctx);
-  const auditSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8');
+  const auditSrc = readAssetSource('wsdashboard', 'dashboard-audit.js');
   vm.runInContext(auditSrc.slice(auditSrc.indexOf('  function auIsResultSummary('),
     auditSrc.indexOf('  function auAutoEventTab(')), ctx);
   vm.runInContext(rowsSrc.replace('    auInitialSync();', ''), ctx);
@@ -1642,7 +1644,7 @@ test('real WsConvPop replaces changed same-ID audit row without leaving stale du
   ctx.sessionAfterPaint = f => f();
   vm.createContext(ctx);
   vm.runInContext(icapsulePopSrc, ctx);
-  const auditSrc = fs.readFileSync(__dirname + '/assets/dashboard-audit.js', 'utf8');
+  const auditSrc = readAssetSource('wsdashboard', 'dashboard-audit.js');
   vm.runInContext(auditSrc.slice(auditSrc.indexOf('  function auIsResultSummary('),
     auditSrc.indexOf('  function auAutoEventTab(')), ctx);
   vm.runInContext(rowsSrc.replace('    auInitialSync();', ''), ctx);

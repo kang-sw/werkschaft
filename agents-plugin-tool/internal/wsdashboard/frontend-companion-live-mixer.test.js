@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 const { loadCompanion, makeFakeElement, makeFakeVrmRuntime } = require("./testdata/companion-vrm-test-support.cjs");
 
 const clipV2Entry = pathToFileURL(path.join(__dirname, "../../frontend/src/companion-clip-v2.ts")).href;
@@ -344,8 +345,7 @@ test("makeVrmRig bridges pre-mount setters, laptop swap commit, mark callback, d
   const { runtime } = makeFakeVrmRuntime("1");
   C.vrmExprInternals.loadVrmRuntime = async () => runtime;
   // Re-evaluate vrm.js so makeVrmRig captures the fake loadVrmRuntime.
-  const vrmFile = path.join(__dirname, "assets", "dashboard-companion-vrm.js");
-  vm.runInContext(fs.readFileSync(vrmFile, "utf8"), context, { filename: vrmFile });
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-vrm.js"), context, { filename: "dashboard-companion-vrm.js" });
   C.fetchPackAsset = async () => ({ buffer: new ArrayBuffer(8), rev: "r1" });
 
   let touchedBones = new Set();

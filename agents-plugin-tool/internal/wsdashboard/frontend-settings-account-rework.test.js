@@ -361,6 +361,7 @@ function makeAccountEnv(opts = {}) {
   });
   vm.runInContext(readAsset("hold-confirm.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-account-shared.js"), ctx);
+  vm.runInContext(readAsset("dashboard-settings-account-harness-render.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-account-harness.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-account-runtime.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-account-pirpc-pty.js"), ctx);
@@ -369,6 +370,7 @@ function makeAccountEnv(opts = {}) {
   vm.runInContext(readAsset("dashboard-settings-account-pirpc.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-account.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-adapters.js"), ctx);
+  vm.runInContext(readAsset("dashboard-settings-voice-modal.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-voice.js"), ctx);
 
   function el(tag, cls, text) {
@@ -766,6 +768,7 @@ test("Adapters harness policy locale keys stay in parity and hb.disabled.title p
 test("split account and voice modules stay well under 1,000 lines and pages.go loads them in dependency order", () => {
   const files = [
     "dashboard-settings-account-shared.js",
+    "dashboard-settings-account-harness-render.js",
     "dashboard-settings-account-harness.js",
     "dashboard-settings-account-runtime.js",
     "dashboard-settings-account-pirpc-pty.js",
@@ -773,6 +776,7 @@ test("split account and voice modules stay well under 1,000 lines and pages.go l
     "dashboard-settings-account-pirpc-native.js",
     "dashboard-settings-account-pirpc.js",
     "dashboard-settings-account.js",
+    "dashboard-settings-voice-modal.js",
     "dashboard-settings-voice.js"
   ];
   for (const name of files) {
@@ -781,23 +785,25 @@ test("split account and voice modules stay well under 1,000 lines and pages.go l
   }
   const bundlesGo = fs.readFileSync(path.join(__dirname, "script_bundles.go"), "utf8");
   const sharedIdx = bundlesGo.indexOf("dashboard-settings-account-shared.js");
+  const harnessRenderIdx = bundlesGo.indexOf("dashboard-settings-account-harness-render.js");
   const harnessIdx = bundlesGo.indexOf("dashboard-settings-account-harness.js");
   const runtimeIdx = bundlesGo.indexOf("dashboard-settings-account-runtime.js");
   const pirpcIdx = bundlesGo.indexOf("dashboard-settings-account-pirpc.js");
+  const voiceModalIdx = bundlesGo.indexOf("dashboard-settings-voice-modal.js");
   const voiceIdx = bundlesGo.indexOf("dashboard-settings-voice.js");
   const accountIdx = bundlesGo.indexOf("dashboard-settings-account.js");
   const settingsIdx = bundlesGo.indexOf("dashboard-settings.js");
-  assert.ok(sharedIdx > 0 && harnessIdx > sharedIdx && runtimeIdx > harnessIdx && pirpcIdx > runtimeIdx && accountIdx > pirpcIdx && settingsIdx > accountIdx,
-    "script_bundles.go must load account shared -> harness -> runtime -> pirpc -> coordinator before dashboard-settings.js");
-  assert.ok(voiceIdx > 0 && voiceIdx < settingsIdx, "script_bundles.go must load dashboard-settings-voice.js before dashboard-settings.js");
+  assert.ok(sharedIdx > 0 && harnessRenderIdx > sharedIdx && harnessIdx > harnessRenderIdx && runtimeIdx > harnessIdx && pirpcIdx > runtimeIdx && accountIdx > pirpcIdx && settingsIdx > accountIdx,
+    "script_bundles.go must load account shared -> harness render -> harness -> runtime -> pirpc -> coordinator before dashboard-settings.js");
+  assert.ok(voiceModalIdx > 0 && voiceIdx > voiceModalIdx && voiceIdx < settingsIdx, "script_bundles.go must load dashboard-settings-voice-modal.js before dashboard-settings-voice.js and dashboard-settings.js");
 });
 
 test("dashboard-settings.js registers voice section, groups account+voice under account_auth, hides voice without module, and normalizes legacy ?section=account&provider=voice", () => {
-  const src = readAsset("dashboard-settings.js");
+  const src = ["dashboard-settings-sections.js", "dashboard-settings-render.js", "dashboard-settings.js"].map(readAsset).join("\n;\n");
   assert.match(src, /var sections = \[[^\]]*"account",\s*"voice"/);
   assert.match(src, /voice:\s*"js\.settings\.section\.voice"/);
   assert.match(src, /voice:\s*"js\.settings\.section_note\.voice"/);
-  assert.match(src, /name === "voice" \? !!voice/);
+  assert.match(src, /name === "voice" \? !!state\.voice/);
   assert.match(readAsset("dashboard-settings-nav.js"), /id: "account-auth", label: "js\.settings\.nav\.account_auth", items: \[\["account"\], \["voice"\]\]/);
 
   // Extract startup query parsing normalization logic contract
@@ -1012,6 +1018,7 @@ test("holdBar cancels on pointerleave, Escape, blur, and visibilitychange, and c
 test("WsSettingsVoice mounts independently for Settings -> Voice and renders Manage shared key in Account back-link", async () => {
   const env = makeAccountEnv();
   let openedAccount = 0;
+  let status = { openrouter: { configured: true, masked: "...9f3c" }, voice_keys: [] };
   const voice = env.win.WsSettingsVoice.create({
     el: env.el,
     button: env.button,
@@ -1023,7 +1030,7 @@ test("WsSettingsVoice mounts independently for Settings -> Voice and renders Man
     password: () => env.el("input", "inp"),
     field: (label, control) => env.append(env.el("div", ""), env.el("label", "", label), control),
     errorText: (c) => c || "err",
-    getStatus: () => ({ openrouter: { configured: true, masked: "...9f3c" }, voice_keys: {} }),
+    getStatus: () => status,
     getEndpoints: () => ({}),
     onOpenAccount: () => { openedAccount++; },
     window: env.win,
@@ -1032,11 +1039,15 @@ test("WsSettingsVoice mounts independently for Settings -> Voice and renders Man
   env.doc.body.append(voice.element);
   voice.applyConfigSnapshot({
     entries: [
-      { key: "dashboard.voice_backend_order", value: "native openrouter" },
-      { key: "dashboard.voice_openrouter_shared_key", value: true, layers: [{ scope: "global", present: true }] }
+      { key: "dashboard.voice_backend_order", value: "native openrouter" }
     ]
   });
-  assert.equal(voice.isSharedOpenRouterKey(), true);
+  assert.equal(voice.isSharedOpenRouterKey(), true, "unset shared flag defaults to automatic fallback");
+  status = {
+    openrouter: { configured: true, masked: "...9f3c" },
+    voice_keys: [{ provider: "openrouter_voice", configured: true, masked: "...1234" }]
+  };
+  assert.equal(voice.isSharedOpenRouterKey(), false, "dedicated key wins over shared fallback");
   const backLink = voice.element.querySelector(".vprow-chip-link");
   assert.ok(backLink, "Voice section must render back-link to Account for managing the shared OpenRouter key");
   backLink.click();
@@ -1807,6 +1818,7 @@ test("agy slot i18n keys exist with parity in all eleven locales", () => {
       assert.equal((table[key].match(/\{\d+\}/g) || []).length, (en[key].match(/\{\d+\}/g) || []).length, name + " placeholder parity " + key);
     }
   }
+  assert.ok(readAsset("dashboard-settings-account-harness-render.js").length < 40960);
   assert.ok(readAsset("dashboard-settings-account-harness.js").length < 40960);
 });
 

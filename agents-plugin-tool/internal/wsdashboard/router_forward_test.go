@@ -33,6 +33,8 @@ func (r forwardPageRoute) AdmitBoard(record wsinbox.Record) bool {
 	h.boardCalls++
 	h.wrongOrder = h.wrongOrder || !h.inPage
 	h.candidate = record
+	// Routing is RAM-only classifier input; the forward never stores it.
+	h.candidate.Entry.Routing = nil
 	if !h.accept {
 		return false
 	}
@@ -41,7 +43,7 @@ func (r forwardPageRoute) AdmitBoard(record wsinbox.Record) bool {
 }
 
 func TestRouterForwardPageAdmission(t *testing.T) {
-	const decision = `{"text":"record this","chips":[{"id":"42","answer":"a","sentAt":1}],"topics":[{"topic":"plan","note":"approved"}],"steer":true}`
+	const decision = `{"text":"record this","chips":[{"id":"42","answer":"a","sentAt":1}],"topics":[{"topic":"plan","note":"approved"}]}`
 	const empty = `{"text":"record this","topics":[{"topic":"plan","note":"  "}]}`
 	for _, tc := range []struct {
 		name, body      string
@@ -129,7 +131,7 @@ func TestRouterForwardPageAdmission(t *testing.T) {
 }
 
 func TestRouterVoiceForwardPageAdmission(t *testing.T) {
-	const voiceDecision = `{"text":"record this by voice","voiceInput":true,"chips":[{"id":"42","answer":"a","sentAt":1}],"topics":[{"topic":"plan","note":"approved"}],"mentions":[{"topic":"plan","id":"42","entry":"e5","text":"option A"}],"closeRequests":[{"topic":"plan","reason":"resolved"}],"steer":true,"utcOffsetMinutes":540}`
+	const voiceDecision = `{"text":"record this by voice","voiceInput":true,"chips":[{"id":"42","answer":"a","sentAt":1}],"topics":[{"topic":"plan","note":"approved"}],"mentions":[{"topic":"plan","id":"42","entry":"e5","text":"option A"}],"closeRequests":[{"topic":"plan","reason":"resolved"}],"utcOffsetMinutes":540}`
 	for _, tc := range []struct {
 		name    string
 		decline bool

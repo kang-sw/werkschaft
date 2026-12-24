@@ -9,10 +9,12 @@ const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 
 (async () => {
   const pageItemsPath = process.argv[2];
-  const railLeadsPath = process.argv[3];
-  assert.ok(pageItemsPath && railLeadsPath, 'usage: hover-invalidation.browser.cjs <page-items.css> <dashboard-rail-leads.css>');
-  const pageCss = fs.readFileSync(pageItemsPath, 'utf8');
-  const railCss = fs.readFileSync(railLeadsPath, 'utf8');
+  const pageItemsStatusPath = process.argv[3];
+  const railLeadsPath = process.argv[4];
+  const railLeadsCompactPath = process.argv[5];
+  assert.ok(pageItemsPath && pageItemsStatusPath && railLeadsPath && railLeadsCompactPath, 'usage: hover-invalidation.browser.cjs <page-items.css> <page-items-status.css> <dashboard-rail-leads.css> <dashboard-rail-leads-compact.css>');
+  const pageCss = fs.readFileSync(pageItemsPath, 'utf8') + fs.readFileSync(pageItemsStatusPath, 'utf8');
+  const railCss = fs.readFileSync(railLeadsPath, 'utf8') + fs.readFileSync(railLeadsCompactPath, 'utf8');
 
   const html = `<!doctype html><html><head><style>${pageCss}\n${railCss}</style><style id="fixture-layout">
     body { margin: 0; font: 14px sans-serif; }

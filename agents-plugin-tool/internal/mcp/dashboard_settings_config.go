@@ -284,8 +284,8 @@ func DashboardConfigBackend(packageName string, opts wsconfig.Options, src *Dash
 	}
 	// The graph view reads the backend's options at call time, the same
 	// config the snapshot and writes use.
-	backend.TierRouting = func(opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness, leadHarness string) (any, error) {
-		return dashboardTierRoutingScopedViewForLead(rsrc, opts, scope, draft, harness, leadHarness, available, registries...)
+	backend.TierRouting = func(opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, sim wsconfig.TierContext) (any, error) {
+		return dashboardTierRoutingScopedViewIn(rsrc, opts, scope, draft, sim, available, registries...)
 	}
 	return backend, nil
 }

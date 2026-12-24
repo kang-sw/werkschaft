@@ -12,6 +12,8 @@ const CHECK_LABEL = 'Check for Updates…';
 const TRAY = Object.freeze({
   SHOW: 'tray_show',
   CHECK_UPDATES: 'tray_check_updates',
+  FORCE_RELOAD: 'tray_force_reload',
+  REOPEN_WINDOW: 'tray_reopen_window',
   CLOSE: 'tray_close',
   FULL_QUIT: 'tray_full_quit',
 });
@@ -45,6 +47,8 @@ function action(id) {
   switch (id) {
     case TRAY.SHOW: return { kind: 'show' };
     case TRAY.CHECK_UPDATES: return { kind: 'check-updates' };
+    case TRAY.FORCE_RELOAD: return { kind: 'force-reload' };
+    case TRAY.REOPEN_WINDOW: return { kind: 'reopen-window' };
     case TRAY.CLOSE: return { kind: 'exit', exit: Exit.Close };
     case TRAY.FULL_QUIT: return { kind: 'exit', exit: Exit.FullQuit };
     default: return null;
@@ -91,6 +95,11 @@ function trayTemplate(updateLabel, click, traceState = null, locale = 'en') {
     item(TRAY.CHECK_UPDATES, updateLabel),
     { label: translate(locale, 'tray.diagnostics'), submenu: [traceItem(traceState, click, locale)] },
     { type: 'separator' },
+    // Main-process recovery for a frozen or crashed window. The accelerator is
+    // a display hint only; the before-input-event relay owns the key.
+    { ...item(TRAY.FORCE_RELOAD, translate(locale, 'tray.forceReload')), accelerator: 'CmdOrCtrl+Shift+R', registerAccelerator: false },
+    item(TRAY.REOPEN_WINDOW, translate(locale, 'tray.reopenWindow')),
+    { type: 'separator' },
     item(TRAY.CLOSE, labels.CLOSE),
     item(TRAY.FULL_QUIT, labels.FULL_QUIT),
   ];
@@ -110,7 +119,7 @@ function appMenuTemplate({ platform, updateLabel, click, devTools = false, trace
       item(MENU.DEVTOOLS_F12, devtools.label, 'F12'),
       { type: 'separator' },
     ] : []),
-    item(MENU.RELOAD, translate(locale, 'tray.reload'), 'CmdOrCtrl+R'),
+    item(MENU.RELOAD, translate(locale, 'tray.reload')),
     item(MENU.FORCE_RELOAD, translate(locale, 'tray.forceReload'), 'CmdOrCtrl+Shift+R'),
     { type: 'separator' },
     item(MENU.ZOOM_RESET, translate(locale, 'tray.zoomReset'), 'CmdOrCtrl+0'),

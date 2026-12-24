@@ -110,8 +110,12 @@ func (s *UndeliveredSweep) Sweep(target QueueStore, now time.Time, threshold tim
 			return tx.Enqueue("", replyID, Envelope{Label: SystemLabel, Content: content, SentAt: now.UTC().Format(time.RFC3339)}, nil)
 		}
 		if target.Scope == "" {
-			reply := tx.Reply()
-			err := sweepQueues(reply.Queues, now, threshold, func(name string) string { return ReplyIDPrefix + name }, func(sender Address, content string) error {
+			// Queue-only staging via stagedReplyQueues (no Reply() call in
+			// this Tx, so the pointer stays valid); postReply enqueues
+			// through the same staging, and *replyQueues is re-read below
+			// so a replaced map header is honoured.
+			replyQueues := tx.stagedReplyQueues()
+			err := sweepQueues(*replyQueues, now, threshold, func(name string) string { return ReplyIDPrefix + name }, func(sender Address, content string) error {
 				if sender.Kind == AddressReplyID {
 					if err := postReply(sender.ReplyID, content); err != nil {
 						return err
@@ -126,7 +130,7 @@ func (s *UndeliveredSweep) Sweep(target QueueStore, now time.Time, threshold tim
 				posted++
 				return nil
 			}, record, tx.undeliveredAge(""))
-			next = nextUndelivered(reply.Queues, now, threshold, tx.undeliveredAge(""))
+			next = nextUndelivered(*replyQueues, now, threshold, tx.undeliveredAge(""))
 			return err
 		}
 		store, err := tx.Named(target.Path)

@@ -984,9 +984,10 @@ func TestPooledSummaryRotationFallbackAndHold(t *testing.T) {
 			pool.mu.Lock()
 			calls := len(pool.requests)
 			pool.mu.Unlock()
-			want := 1
-			if kind == "malformed" {
-				want++
+			// Every failing kind is retryable and spends the window allowance.
+			want := summaryFoldMaxAttemptsPerWindow
+			if kind == "success" {
+				want = 1
 			}
 			if calls != want {
 				t.Fatalf("kind=%s summary calls=%d want %d", kind, calls, want)

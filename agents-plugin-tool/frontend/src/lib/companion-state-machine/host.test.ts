@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSandboxHost } from "./host.ts";
-import type { FrameHandle, SandboxBridgeSlot, SandboxDiagnostic, SandboxEnv, SandboxHost, SandboxResult } from "./host.ts";
+import type { FrameHandle, SandboxBridgeSlot, SandboxDiagnostic, SandboxEnv, SandboxHost, SandboxResult, SandboxState } from "./host.ts";
 import { TIMESTAMP_MAX } from "./dto.ts";
 import {
-  BRIDGE_STARTUP_TIMEOUT_MS, CALL_TIMEOUT_MS, HARD_STALL_MS, INIT_TIMEOUT_MS, STRIKE_LIMIT, TICK_INTERVAL_MS,
+  BRIDGE_STARTUP_TIMEOUT_MS, CALL_TIMEOUT_MS, HARD_STALL_MS, INIT_TIMEOUT_MS, SELF_BUDGET_MS, STRIKE_LIMIT, TICK_INTERVAL_MS,
 } from "./types.ts";
 import type { HostToBridge } from "./types.ts";
 import { SCRIPT_MAX_BYTES } from "./types.ts";
@@ -124,6 +124,12 @@ function reply(fake: Fake, frame: FakeFrame, extra: { [key: string]: unknown } =
 }
 
 const strikes = (diagnostics: SandboxDiagnostic[]) => diagnostics.filter(d => d.kind === "strike").length;
+const hostReasonOf = (s: SandboxState) => s.status === "fallback" ? s.hostReason : undefined;
+
+test("watchdog constants pin the relaxed budgets with call-to-hard-stall drift margin", () => {
+  assert.deepEqual([SELF_BUDGET_MS, INIT_TIMEOUT_MS, CALL_TIMEOUT_MS, HARD_STALL_MS, STRIKE_LIMIT], [15, 1500, 150, 1000, 5]);
+  assert.ok(HARD_STALL_MS - CALL_TIMEOUT_MS >= 100, "call window keeps >= 100 ms drift margin below the hard stall");
+});
 
 test("init waits for the bridge hello and posts allowlisted ctx", async () => {
   const fake = fakeEnv();
@@ -196,7 +202,7 @@ test("messages from another source, a stale generation or an unknown seq are dro
   assert.equal(host.state().status, "active");
 });
 
-test("a reply queued behind the 50 ms timer is drained, not a strike", async () => {
+test("a reply queued behind the call timer is drained, not a strike", async () => {
   const { fake, host, frame, diagnostics } = await activeHost();
   const pending = track(host.onEvent(EVENT, CTX));
   const { generationId, seq } = callPost(frame);
@@ -209,7 +215,7 @@ test("a reply queued behind the 50 ms timer is drained, not a strike", async () 
   assert.equal(strikes(diagnostics), 0);
 });
 
-test("a main-thread stall past the 50 ms window is not charged; the reply then lands", async () => {
+test("a main-thread stall past the call window is not charged; the reply then lands", async () => {
   const { fake, host, frame, diagnostics } = await activeHost();
   const pending = track(host.onEvent(EVENT, CTX));
   const { generationId, seq } = callPost(frame);
@@ -242,10 +248,12 @@ test("after a stall, a genuinely stuck handler still strikes on the re-armed win
   assert.equal(callPost(frame).seq, post.seq);
 });
 
-test("repeated stalls cannot defer the 250 ms hard stall", async () => {
+test("repeated stalls cannot defer the hard stall", async () => {
   const { fake, host, frame, diagnostics } = await activeHost();
   const pending = track(host.onEvent(EVENT, CTX));
-  for (let i = 0; i < 2; i++) {
+  // Each stall fires one 100 ms responsive slice late, so HARD_STALL_MS/100
+  // stalls exhaust the hard watchdog no matter how often the call re-arms.
+  for (let i = 0; i < HARD_STALL_MS / 100 - 1; i++) {
     fake.stall(CALL_TIMEOUT_MS * 2);
     fake.advance(0);
     await flush();
@@ -255,12 +263,14 @@ test("repeated stalls cannot defer the 250 ms hard stall", async () => {
   fake.advance(0);
   await flush();
   assert.equal(host.state().status, "fallback");
+  assert.equal(hostReasonOf(host.state()), "hard-stall");
+  assert.equal(diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "hard-stall");
   assert.equal(frame.removed, true);
   assert.equal(pending.result?.fallback, true);
   assert.equal(strikes(diagnostics), 0, "the stalls were never charged as strikes");
 });
 
-test("a 50 ms miss is a strike; the late reply only proves liveness", async () => {
+test("a call-window miss is a strike; the late reply only proves liveness", async () => {
   const { fake, host, frame, diagnostics } = await activeHost();
   const pending = track(host.onEvent(EVENT, CTX));
   const post = callPost(frame);
@@ -269,6 +279,7 @@ test("a 50 ms miss is a strike; the late reply only proves liveness", async () =
   assert.equal(pending.result?.intent, null);
   assert.equal(pending.result?.fallback, false);
   assert.equal(strikes(diagnostics), 1);
+  assert.equal(diagnostics.findLast(d => d.kind === "strike")?.hostReason, "call-timeout");
   const next = track(host.onEvent(EVENT, CTX));
   assert.equal(callPost(frame).seq, post.seq, "the next call waits behind the late one");
   fake.advance(100);
@@ -280,11 +291,17 @@ test("a 50 ms miss is a strike; the late reply only proves liveness", async () =
   assert.equal(host.state().status, "active");
 });
 
-test("three consecutive strikes terminate the generation; a clean reply resets the count", async () => {
+test("strike limit terminates the generation; a clean reply resets the count", async () => {
   const { fake, host, frame, diagnostics } = await activeHost();
+  // Boundary: exactly SELF_BUDGET_MS is within budget and never strikes.
+  const boundary = track(host.onEvent(EVENT, CTX));
+  reply(fake, frame, { intent: { pose: "stand" }, durationMs: SELF_BUDGET_MS });
+  await flush();
+  assert.deepEqual(boundary.result?.intent, { pose: "stand", priority: 1 });
+  assert.equal(strikes(diagnostics), 0, "at-budget replies are clean");
   for (let i = 0; i < STRIKE_LIMIT - 1; i++) {
     const pending = track(host.onEvent(EVENT, CTX));
-    reply(fake, frame, { intent: { pose: "stand" }, durationMs: 6 });
+    reply(fake, frame, { intent: { pose: "stand" }, durationMs: SELF_BUDGET_MS + 1 });
     await flush();
     assert.deepEqual(pending.result?.intent, { pose: "stand", priority: 1 }, "an over-budget intent is still delivered");
   }
@@ -293,14 +310,17 @@ test("three consecutive strikes terminate the generation; a clean reply resets t
   assert.equal(diagnostics.at(-1)?.kind, "strike");
   for (let i = 0; i < STRIKE_LIMIT - 1; i++) {
     void host.onEvent(EVENT, CTX);
-    reply(fake, frame, { durationMs: 6 });
+    reply(fake, frame, { durationMs: SELF_BUDGET_MS + 1 });
   }
   assert.equal(host.state().status, "active", "the clean reply reset the count");
   void host.onEvent(EVENT, CTX);
   fake.send(frame.window, { type: "result", generationId: callPost(frame).generationId, seq: callPost(frame).seq, intent: null, error: "boom", durationMs: 1 });
   const state = host.state();
   assert.equal(state.status, "fallback");
-  assert.match(state.status === "fallback" ? state.reason : "", /3 consecutive strikes/);
+  assert.match(state.status === "fallback" ? state.reason : "", new RegExp(STRIKE_LIMIT + " consecutive strikes"));
+  assert.equal(hostReasonOf(state), "handler-throw");
+  assert.equal(diagnostics.findLast(d => d.kind === "strike")?.hostReason, "handler-throw");
+  assert.equal(diagnostics.at(-1)?.hostReason, "handler-throw");
   assert.equal(frame.removed, true);
   assert.equal(lastPost(frame).type, "dispose");
   assert.equal(diagnostics.at(-1)?.kind, "fallback");
@@ -308,33 +328,39 @@ test("three consecutive strikes terminate the generation; a clean reply resets t
   assert.deepEqual(after, { intent: null, durationMs: 0, warnings: [], fallback: true });
 });
 
-test("a 250 ms hard stall terminates at once", async () => {
-  const { fake, host, frame } = await activeHost();
+test("a hard stall terminates at once", async () => {
+  const { fake, host, frame, diagnostics } = await activeHost();
   const pending = track(host.onEvent(EVENT, CTX));
   const queued = track(host.onEvent(EVENT, CTX));
   fake.advance(HARD_STALL_MS - 1);
   await flush();
-  assert.equal(pending.result?.fallback, false, "the 50 ms miss answered the caller first");
+  assert.equal(pending.result?.fallback, false, "the call-window miss answered the caller first");
   assert.equal(host.state().status, "active");
   fake.advance(1);
   await flush();
   assert.equal(host.state().status, "fallback");
+  assert.equal(hostReasonOf(host.state()), "hard-stall");
+  assert.equal(diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "hard-stall");
   assert.equal(frame.removed, true);
   assert.equal(queued.result?.fallback, true);
 });
 
 const reasonOf = (s: { status: string; reason?: string }) => s.status === "fallback" ? s.reason ?? "" : "";
 
-test("the 200 ms init window starts at the Worker's booted report, not at frame creation", async () => {
+test("the init window starts at the Worker's booted report, not at frame creation", async () => {
   const fake = fakeEnv();
   const host = createSandboxHost({ env: fake.env });
+  const diagnostics: SandboxDiagnostic[] = [];
+  host.onDiagnostic(d => diagnostics.push(d));
   const loaded = host.load(LOAD);
   const frame = fake.frames[0]!;
-  // A slow host: the bridge hello and the Worker spawn take far longer than 200 ms.
-  fake.advance(INIT_TIMEOUT_MS * 3);
+  // A slow host: each startup leg takes half the init window (750 ms), so
+  // the pair exceeds the old 200 ms window but stays inside the 2000 ms
+  // startup budget that bounds the pre-booted clocks.
+  fake.advance(Math.floor(INIT_TIMEOUT_MS / 2));
   fake.send(frame.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
   const { generationId } = lastPost(frame);
-  fake.advance(INIT_TIMEOUT_MS * 3);
+  fake.advance(Math.floor(INIT_TIMEOUT_MS / 2));
   assert.equal(host.state().status, "loading", "startup is not charged to the script");
   // A booted report from another generation does not open the window.
   fake.send(frame.window, { type: "booted", generationId: generationId + 1 });
@@ -347,10 +373,14 @@ test("the 200 ms init window starts at the Worker's booted report, not at frame 
   await flush();
   const state = await loaded;
   assert.equal(state.status, "fallback");
-  assert.match(reasonOf(state), /did not initialize within 200 ms/);
+  assert.match(reasonOf(state), new RegExp("did not initialize within " + INIT_TIMEOUT_MS + " ms"));
+  assert.equal(state.status === "fallback" ? state.recoverable : undefined, true, "init timeout is transient");
+  assert.equal(hostReasonOf(state), "init-timeout");
+  assert.equal(diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "init-timeout");
+  assert.equal(diagnostics.findLast(d => d.kind === "fallback")?.recoverable, true);
 });
 
-test("a booted script that answers inside 200 ms goes active even after a slow startup", async () => {
+test("a booted script that answers inside the init window goes active even after a slow startup", async () => {
   const fake = fakeEnv();
   const host = createSandboxHost({ env: fake.env });
   const loaded = host.load(LOAD);
@@ -374,7 +404,9 @@ test("the bridge-startup deadline falls back when the bridge or the Worker never
   fake.advance(BRIDGE_STARTUP_TIMEOUT_MS - 1);
   assert.equal(host.state().status, "loading");
   fake.advance(1);
-  assert.match(reasonOf(await noBridge), /bridge did not load within 2000 ms/);
+  const noBridgeState = await noBridge;
+  assert.match(reasonOf(noBridgeState), /bridge did not load within 2000 ms/);
+  assert.equal(hostReasonOf(noBridgeState), "bridge-timeout", "startup timeout before init was posted");
   assert.equal(fake.frames[0]!.removed, true);
 
   // The hello arrived and init was posted, but the Worker never booted.
@@ -385,7 +417,9 @@ test("the bridge-startup deadline falls back when the bridge or the Worker never
   fake.advance(BRIDGE_STARTUP_TIMEOUT_MS - 101);
   assert.equal(host.state().status, "loading", "the startup clock runs from frame creation");
   fake.advance(1);
-  assert.match(reasonOf(await noWorker), /Worker did not start within 2000 ms/);
+  const noWorkerState = await noWorker;
+  assert.match(reasonOf(noWorkerState), /Worker did not start within 2000 ms/);
+  assert.equal(hostReasonOf(noWorkerState), "worker-start-timeout", "startup timeout after init was posted");
 });
 
 test("the bridge-startup clock does not charge a main-thread stall", async () => {
@@ -446,12 +480,14 @@ test("a protocol violation falls back at once; an unknown asset is only a warnin
   await flush();
   assert.equal(violation.result?.fallback, true);
   assert.equal(host.state().status, "fallback");
+  assert.equal(hostReasonOf(host.state()), "invalid-intent");
   assert.equal(frame.removed, true);
 
   const second = await activeHost(fakeEnv());
   void second.host.onEvent(EVENT, CTX);
   reply(second.fake, second.frame, { protocolError: "the returned intent is not structured-cloneable" });
   assert.equal(second.host.state().status, "fallback");
+  assert.equal(hostReasonOf(second.host.state()), "protocol-error");
 });
 
 test("fallback persists per etag and resets on a new etag or retry", async () => {
@@ -794,7 +830,7 @@ test("queued voice/typing events keep call-time sanitized snapshots and handle f
   assert.equal(strikes(diagnostics), 1);
 
   fake.advance(10);
-  fake.send(frame.window, { type: "result", generationId: first.generationId, seq: first.seq, intent: null, durationMs: 60 });
+  fake.send(frame.window, { type: "result", generationId: first.generationId, seq: first.seq, intent: null, durationMs: SELF_BUDGET_MS + 10 });
   await flush();
 
   // Second queued event drains in order; a third waits behind it and receives fallback: true on HARD_STALL_MS.
@@ -829,7 +865,7 @@ test("hard watchdog counts responsive time and survives a single long main-threa
   assert.deepEqual(pending.result?.intent, { pose: "stand", priority: 1 });
   assert.equal(host.state().status, "active");
 
-  // Without a reply, remaining 150 ms of responsive time still expires with recoverable: true.
+  // Without a reply, the remaining responsive time still expires recoverable.
   const hung = track(host.onEvent(EVENT, CTX));
   fake.stall(HARD_STALL_MS * 4);
   fake.advance(0);
@@ -842,15 +878,17 @@ test("hard watchdog counts responsive time and survives a single long main-threa
   const state = host.state();
   assert.equal(state.status, "fallback");
   assert.equal(state.status === "fallback" ? state.recoverable : undefined, true);
+  assert.equal(hostReasonOf(state), "hard-stall");
   const fbDiag = diagnostics.findLast(d => d.kind === "fallback");
   assert.equal(fbDiag?.recoverable, true);
+  assert.equal(fbDiag?.hostReason, "hard-stall");
 });
 
 test("visibility changes invalidate responsive watchdogs and pause while hidden", async () => {
   const { fake, host, frame, diagnostics } = await activeHost();
   const pending = track(host.onEvent(EVENT, CTX));
-  // Spend 200 ms of the 250 ms hard watchdog, then hide the document.
-  fake.advance(200);
+  // Spend nearly all of the hard watchdog, then hide the document.
+  fake.advance(HARD_STALL_MS - 50);
   assert.equal(host.state().status, "active");
   fake.setHidden(true);
   fake.advance(HARD_STALL_MS * 20);
@@ -858,7 +896,7 @@ test("visibility changes invalidate responsive watchdogs and pause while hidden"
   assert.equal(host.state().status, "active", "hidden time never triggers hard fallback or strikes");
   assert.equal(pending.result?.fallback, false);
 
-  // Returning visible invalidates the pre-hide 200 ms and grants a fresh 250 ms window.
+  // Returning visible invalidates the pre-hide responsive time and grants a fresh hard window.
   fake.setHidden(false);
   const next = track(host.onEvent(EVENT, CTX));
   fake.advance(HARD_STALL_MS - 1);
@@ -868,24 +906,25 @@ test("visibility changes invalidate responsive watchdogs and pause while hidden"
   assert.equal(host.state().status, "fallback");
   assert.equal(next.result?.fallback, true);
   assert.equal(diagnostics.findLast(d => d.kind === "fallback")?.recoverable, true);
+  assert.equal(diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "hard-stall");
 
   // Visibility flicker (hidden -> visible synchronously) also invalidates in-flight call/init/startup watchdogs.
   const f2 = await activeHost();
   const flickerCall = track(f2.host.onEvent(EVENT, CTX));
-  f2.fake.advance(40);
+  f2.fake.advance(CALL_TIMEOUT_MS - 10);
   f2.fake.setHidden(true);
   f2.fake.setHidden(false);
-  f2.fake.advance(40);
-  assert.equal(strikes(f2.diagnostics), 0, "flicker invalidated the 50 ms call window");
+  f2.fake.advance(CALL_TIMEOUT_MS - 10);
+  assert.equal(strikes(f2.diagnostics), 0, "flicker invalidated the call window");
   reply(f2.fake, f2.frame, { intent: { pose: "wave" } });
   await flush();
   assert.deepEqual(flickerCall.result?.intent, { pose: "wave", priority: 1 });
   const flickerHard = track(f2.host.onEvent(EVENT, CTX));
-  f2.fake.advance(200);
+  f2.fake.advance(HARD_STALL_MS - 50);
   f2.fake.setHidden(true);
   f2.fake.setHidden(false);
   f2.fake.advance(HARD_STALL_MS - 1);
-  assert.equal(f2.host.state().status, "active", "flicker invalidated the 250 ms hard watchdog");
+  assert.equal(f2.host.state().status, "active", "flicker invalidated the hard watchdog");
   f2.fake.advance(1);
   await flush();
   assert.equal(f2.host.state().status, "fallback");
@@ -905,7 +944,7 @@ test("visibility changes invalidate responsive watchdogs and pause while hidden"
   f3.send(frame3.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
   const init = lastPost(frame3);
   f3.send(frame3.window, { type: "booted", generationId: init.generationId });
-  f3.stall(INIT_TIMEOUT_MS * 3);
+  f3.stall(INIT_TIMEOUT_MS);
   f3.advance(0);
   assert.equal(h3.state().status, "loading", "init window ignores a single main-thread stall");
   f3.advance(INIT_TIMEOUT_MS - 101);
@@ -913,7 +952,8 @@ test("visibility changes invalidate responsive watchdogs and pause while hidden"
   f3.advance(1);
   const loaded = await loading;
   assert.equal(loaded.status, "fallback");
-  assert.equal(loaded.status === "fallback" ? loaded.recoverable : undefined, false);
+  assert.equal(loaded.status === "fallback" ? loaded.recoverable : undefined, true, "init timeout is transient");
+  assert.equal(hostReasonOf(loaded), "init-timeout");
   h3.dispose();
   void frame;
 });
@@ -927,7 +967,13 @@ test("recoverable classification separates transient timeouts from script and pr
   const s1 = await p1;
   assert.equal(s1.status, "fallback");
   assert.equal(s1.status === "fallback" ? s1.recoverable : undefined, true);
-  assert.equal((await h1.load(LOAD)).status === "fallback" ? (h1.state() as { recoverable?: boolean }).recoverable : undefined, true);
+  assert.equal(hostReasonOf(s1), "bridge-timeout");
+  const remembered = await h1.load(LOAD);
+  assert.equal(remembered.status === "fallback" ? remembered.recoverable : undefined, true);
+  assert.equal(hostReasonOf(remembered), "bridge-timeout", "remembered fallback keeps its closed code");
+  // A new generation clears the previous fallback code.
+  void h1.load({ ...LOAD, etag: "rev-2" });
+  assert.equal("hostReason" in h1.state(), false, "loading a fresh generation clears hostReason");
   h1.dispose();
 
   // Bridge unavailable -> recoverable: false.
@@ -937,6 +983,7 @@ test("recoverable classification separates transient timeouts from script and pr
   f2.send(f2.frames[0]!.window, { type: "ready", generationId: 0, ok: false, durationMs: 0 });
   const s2 = await p2;
   assert.equal(s2.status === "fallback" ? s2.recoverable : undefined, false);
+  assert.equal(hostReasonOf(s2), "bridge-hello-failed");
   h2.dispose();
 
   // Script init failure -> recoverable: false.
@@ -950,6 +997,7 @@ test("recoverable classification separates transient timeouts from script and pr
   f3.send(frame3.window, { type: "ready", generationId: init3.generationId, ok: false, error: "SyntaxError", durationMs: 1 });
   const s3 = await p3;
   assert.equal(s3.status === "fallback" ? s3.recoverable : undefined, false);
+  assert.equal(hostReasonOf(s3), "worker-ready-failed");
   h3.dispose();
 
   // Oversized script -> recoverable: false.
@@ -957,17 +1005,21 @@ test("recoverable classification separates transient timeouts from script and pr
   const h4 = createSandboxHost({ env: f4.env });
   const s4 = await h4.load({ ...LOAD, scriptText: "//" + "x".repeat(SCRIPT_MAX_BYTES) });
   assert.equal(s4.status === "fallback" ? s4.recoverable : undefined, false);
+  assert.equal(hostReasonOf(s4), "script-oversize");
   h4.dispose();
 
-  // Three consecutive strikes -> recoverable: true (timing pressure, (6546)).
+  // Strike-limit consecutive strikes -> recoverable: true (timing pressure, (6546)).
   const a5 = await activeHost();
   for (let i = 0; i < STRIKE_LIMIT; i++) {
     void a5.host.onEvent(EVENT, CTX);
-    reply(a5.fake, a5.frame, { durationMs: 6 });
+    reply(a5.fake, a5.frame, { durationMs: SELF_BUDGET_MS + 1 });
   }
   const s5 = a5.host.state();
   assert.equal(s5.status === "fallback" ? s5.recoverable : undefined, true);
+  assert.equal(hostReasonOf(s5), "self-budget");
+  assert.equal(a5.diagnostics.findLast(d => d.kind === "strike")?.hostReason, "self-budget");
   assert.equal(a5.diagnostics.findLast(d => d.kind === "fallback")?.recoverable, true);
+  assert.equal(a5.diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "self-budget");
   a5.host.dispose();
 
   // Protocol violation -> recoverable: false.
@@ -976,7 +1028,52 @@ test("recoverable classification separates transient timeouts from script and pr
   reply(a6.fake, a6.frame, { intent: { pose: 7 } });
   const s6 = a6.host.state();
   assert.equal(s6.status === "fallback" ? s6.recoverable : undefined, false);
+  assert.equal(hostReasonOf(s6), "invalid-intent");
+  assert.equal(a6.diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "invalid-intent");
   a6.host.dispose();
+
+  // Reply without a duration -> protocol-no-duration, permanent.
+  const a7 = await activeHost();
+  void a7.host.onEvent(EVENT, CTX);
+  const noDurationPost = callPost(a7.frame);
+  a7.fake.send(a7.frame.window, { type: "result", generationId: noDurationPost.generationId, seq: noDurationPost.seq, intent: null });
+  const s7 = a7.host.state();
+  assert.equal(s7.status === "fallback" ? s7.recoverable : undefined, false);
+  assert.equal(hostReasonOf(s7), "protocol-no-duration");
+  assert.equal(a7.diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "protocol-no-duration");
+  a7.host.dispose();
+
+  // Protocol/clone error -> protocol-error, permanent.
+  const a8 = await activeHost();
+  void a8.host.onEvent(EVENT, CTX);
+  reply(a8.fake, a8.frame, { protocolError: "uncloneable" });
+  const s8 = a8.host.state();
+  assert.equal(s8.status === "fallback" ? s8.recoverable : undefined, false);
+  assert.equal(hostReasonOf(s8), "protocol-error");
+  assert.equal(a8.diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "protocol-error");
+  a8.host.dispose();
+
+  // Call-window misses accumulate call-timeout strikes (late replies prove
+  // liveness without resetting) and latch at the strike limit, transient.
+  const a9 = await activeHost();
+  for (let i = 0; i < STRIKE_LIMIT - 1; i++) {
+    void a9.host.onEvent(EVENT, CTX);
+    a9.fake.advance(CALL_TIMEOUT_MS);
+    await flush();
+    reply(a9.fake, a9.frame, { durationMs: 1 });
+    await flush();
+    assert.equal(a9.host.state().status, "active", "late replies do not reset call strikes");
+  }
+  void a9.host.onEvent(EVENT, CTX);
+  a9.fake.advance(CALL_TIMEOUT_MS);
+  await flush();
+  const s9 = a9.host.state();
+  assert.equal(s9.status === "fallback" ? s9.recoverable : undefined, true);
+  assert.equal(hostReasonOf(s9), "call-timeout");
+  assert.deepEqual(a9.diagnostics.filter(d => d.kind === "strike").map(d => d.hostReason),
+    Array.from({ length: STRIKE_LIMIT }, () => "call-timeout"));
+  assert.equal(a9.diagnostics.findLast(d => d.kind === "fallback")?.hostReason, "call-timeout");
+  a9.host.dispose();
 });
 
 test("startupBudgetMs is bounded to 2000..5000 and the startup/boot hooks fire once", async () => {
@@ -992,6 +1089,7 @@ test("startupBudgetMs is bounded to 2000..5000 and the startup/boot hooks fire o
   fake.advance(1);
   const state = await loaded;
   assert.match(reasonOf(state), /bridge did not load within 5000 ms/);
+  assert.equal(hostReasonOf(state), "bridge-timeout");
   assert.equal(timeouts, 1);
   fake.advance(BRIDGE_STARTUP_TIMEOUT_MS);
   assert.equal(timeouts, 1, "the startup timeout does not refire");

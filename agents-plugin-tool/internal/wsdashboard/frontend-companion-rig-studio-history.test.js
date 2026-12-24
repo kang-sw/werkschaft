@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 function makeStudioDomHarness() {
   const docListeners = new Map();
@@ -340,13 +341,13 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-pip.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-preview.js"), "utf8"), context);
   vm.runInContext(
-    fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"),
+    readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage-gizmos.js"),
     context,
     { filename: "dashboard-companion-rig-studio-stage-gizmos.js" }
   );
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-quad.js"), "utf8"), context);
   vm.runInContext(
-    fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"),
+    readAssetSource("wsdashboard", "dashboard-companion-rig-studio-stage.js"),
     context,
     { filename: "dashboard-companion-rig-studio-stage.js" }
   );
@@ -660,7 +661,7 @@ test("I1, I4, M2, M3, M5, P0-2 & P1-2: discard sentinel override, shortcut guard
     "dashboard-companion-rig-studio.js"
   ]) {
     vm.runInContext(
-      fs.readFileSync(path.join(__dirname, "assets", file), "utf8"),
+      readAssetSource("wsdashboard", file),
       context,
       { filename: file }
     );

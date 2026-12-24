@@ -25,7 +25,7 @@ type panelDiff struct {
 func diffPanel(old, cur string) *panelDiff {
 	parse := func(body string) ([]bodyUnit, []string) {
 		src := []byte(body)
-		units := bodyUnits((&pageData{}).panelMarkdown().Parser().Parse(text.NewReader(src)), src)
+		units := bodyUnits(panelDiffParser.Parse(text.NewReader(src)), src)
 		out := make([]string, len(units))
 		for i, u := range units {
 			out[i] = u.key
@@ -107,16 +107,16 @@ func diffWords(old, cur string) []wordEdit {
 		flush()
 		return out
 	}
-	lcs := make([][]int32, len(a)+1)
-	for i := range lcs {
-		lcs[i] = make([]int32, len(b)+1)
-	}
+	// Flat LCS table, row width len(b)+1 (see pairBlocks).
+	width := len(b) + 1
+	lcs := make([]int32, (len(a)+1)*width)
 	for i := len(a) - 1; i >= 0; i-- {
+		row, next := i*width, (i+1)*width
 		for j := len(b) - 1; j >= 0; j-- {
 			if a[i] == b[j] {
-				lcs[i][j] = lcs[i+1][j+1] + 1
+				lcs[row+j] = lcs[next+j+1] + 1
 			} else {
-				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
+				lcs[row+j] = max(lcs[next+j], lcs[row+j+1])
 			}
 		}
 	}
@@ -125,7 +125,7 @@ func diffWords(old, cur string) []wordEdit {
 		case i < len(a) && j < len(b) && a[i] == b[j]:
 			add("equal", a[i])
 			i, j = i+1, j+1
-		case i < len(a) && (j == len(b) || lcs[i+1][j] >= lcs[i][j+1]):
+		case i < len(a) && (j == len(b) || lcs[(i+1)*width+j] >= lcs[i*width+j+1]):
 			add(MarkDel, a[i])
 			i++
 		default:

@@ -106,14 +106,31 @@ func runDaemonStartCutoverBinary(t *testing.T, bin string, env []string, args []
 }
 
 func TestDaemonCutoverNonServingRefusalJSON(t *testing.T) {
-	// Linker-inject the test-only detached cutover phase (1ms) into
-	// this binary only; production binaries keep the empty default
-	// and the full CutoverPhaseWait. No environment input is involved.
-	bin := buildDashboardTestBinLD(t, "-X main.version=0.56.0-dev -X github.com/kang-sw/devenv/internal/wsdashboard.detachedCutoverPhaseWaitForTest=1ms")
+	// Linker-inject the test-only detached cutover phase (1ms) and the
+	// synthetic empty cutover backend into this binary only;
+	// production binaries keep the empty defaults. The backend stub
+	// is load-bearing safety, not convenience: this is a normal ws-mcp
+	// binary, not a .test process, so wsproctree's go-test guard
+	// cannot fire in the starter or its detached successor — without
+	// the stub, the successor's locked cutover census would enumerate
+	// (and, on an opt-in path, force-stop) real host processes. With
+	// it, Census/ForceStop are pure synthetic seams that always prove
+	// zero survivors over an empty table. No environment input is
+	// involved in either injection.
+	//
+	// The former opt-in (--cutover-stop-holders) binary case is
+	// deliberately removed: under the current locked ladder a
+	// consented crossing escalates to quarantine-and-boot instead of
+	// refusing, and any binary-level opt-in case would be exactly the
+	// process-accessing shape this stub exists to neutralize. That
+	// contract is covered with pure fakes instead
+	// (TestDaemonRecoverStarterResultMapFields and the synthetic
+	// daemon-recover suites in daemon_recover_test.go; the ladder's
+	// own quarantine behavior is covered in wsdashboard suites).
+	bin := buildDashboardTestBinLD(t, "-X main.version=0.56.0-dev -X main.cutoverBackendStubForTest=empty -X github.com/kang-sw/devenv/internal/wsdashboard.detachedCutoverPhaseWaitForTest=1ms")
 	for _, tc := range []struct {
 		name       string
 		active     bool
-		optIn      bool
 		wantReason string
 		successor  string
 		notWant    []string
@@ -122,21 +139,11 @@ func TestDaemonCutoverNonServingRefusalJSON(t *testing.T) {
 	}{
 		{
 			name:       "without opt-in detached successor is classified from census",
-			optIn:      false,
 			wantReason: "cutover_records_unresolved",
 			successor:  "holder cutover recheck under dashboard.lock failed before minor floor advancement",
 			stderrWant: "successor did not become ready",
 			errorWants: []string{"successor did not become ready", "legacy holder descriptor remains"},
 			notWant:    []string{"--cutover-stop-holders"},
-		},
-		{
-			name:       "with opt-in successor receives the stop flag",
-			optIn:      true,
-			wantReason: "cutover_records_unresolved",
-			successor:  "after --cutover-stop-holders was requested",
-			stderrWant: "after --cutover-stop-holders was requested",
-			errorWants: []string{"after --cutover-stop-holders was requested", "legacy holder descriptor remains"},
-			notWant:    []string{"or re-run with --cutover-stop-holders"},
 		},
 		{
 			name:       "without opt-in live Go holder is classified active from census",
@@ -175,9 +182,6 @@ func TestDaemonCutoverNonServingRefusalJSON(t *testing.T) {
 			staleEndpoint := writeStaleCutoverEndpoint(t, dir)
 
 			args := []string{"--start-wait", "1ms"}
-			if tc.optIn {
-				args = append(args, "--cutover-stop-holders")
-			}
 			stdout, stderr, exitErr := runDaemonStartCutoverBinary(t, bin, env, args)
 
 			var exitStatus *exec.ExitError

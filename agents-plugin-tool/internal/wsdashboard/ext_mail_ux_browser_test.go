@@ -11,6 +11,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -28,42 +29,58 @@ import (
 	"github.com/kang-sw/devenv/internal/wschat/mockadapter"
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wsmailarchive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// extMailCDNHost only resolves inside Chromium, through a host resolver rule.
-// The product refuses loopback names, so the second origin needs its own.
+// extMailCDNHost is the synthetic remote-image host of the seeded mails.
+// Chromium keeps a resolver rule for it (collecting any browser request to
+// it as a failure), while the host proxy resolves it through the daemon's
+// dial seam to the local httptest listener below.
 const extMailCDNHost = "cdn.example"
 
 type extMailCDNRequest struct {
-	Path    string `json:"path"`
-	Origin  string `json:"origin"`
-	Cookie  string `json:"cookie"`
-	Referer string `json:"referer"`
-	Aborted bool   `json:"aborted"`
+	Path          string `json:"path"`
+	Origin        string `json:"origin"`
+	Cookie        string `json:"cookie"`
+	Referer       string `json:"referer"`
+	Authorization string `json:"authorization"`
+	Aborted       bool   `json:"aborted"`
 }
 
 // extMailCDN is a real second origin holding the remote images of the mails.
+// The browser must never talk to it: only the host proxy fetches, through the
+// per-daemon dial seam, and no path sends CORS headers.
 type extMailCDN struct {
-	mu       sync.Mutex
-	requests []*extMailCDNRequest
-	open     bool // whether /plain.png allows other origins too
-	raster   []byte
-	stop     chan struct{}
+	mu            sync.Mutex
+	requests      []*extMailCDNRequest
+	plainAttempts int // /plain.png fails transiently on its first attempt only
+	raster        []byte
+	stop          chan struct{}
 }
 
 func (c *extMailCDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	entry := &extMailCDNRequest{Path: r.URL.Path, Origin: r.Header.Get("Origin"), Cookie: r.Header.Get("Cookie"), Referer: r.Header.Get("Referer")}
+	entry := &extMailCDNRequest{Path: r.URL.Path, Origin: r.Header.Get("Origin"), Cookie: r.Header.Get("Cookie"), Referer: r.Header.Get("Referer"), Authorization: r.Header.Get("Authorization")}
 	c.mu.Lock()
 	c.requests = append(c.requests, entry)
-	open := c.open
-	c.mu.Unlock()
-	if r.URL.Path != "/plain.png" || open {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+	plainAttempt := 0
+	if r.URL.Path == "/plain.png" {
+		c.plainAttempts++
+		plainAttempt = c.plainAttempts
 	}
+	c.mu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
 	const vector = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="red"/></svg>`
 	switch r.URL.Path {
+	case "/plain.png":
+		if plainAttempt == 1 {
+			// Deliberate transient failure: only the browser's retry succeeds,
+			// and it succeeds through the host proxy with no CORS opening.
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(c.raster)
 	case "/vector.svg":
 		w.Header().Set("Content-Type", "image/svg+xml")
 		_, _ = io.WriteString(w, vector)
@@ -139,10 +156,6 @@ func (f *extMailUXFixture) control(w http.ResponseWriter, r *http.Request) {
 			in.To = &to
 		}
 		answer, err = f.d.extChat.ProposeMailDraftEdit(ctx, in)
-	case "cdn-open":
-		f.cdn.mu.Lock()
-		f.cdn.open = true
-		f.cdn.mu.Unlock()
 	case "cdn-log":
 		f.cdn.mu.Lock()
 		rows := make([]extMailCDNRequest, 0, len(f.cdn.requests))
@@ -246,6 +259,20 @@ func startExtMailUXFixture(t *testing.T) (base, cookie, control, cdnPort string)
 	if d.extChat == nil || d.extMailArchive == nil || d.extMailBackfill == nil || d.extMailStreamErr != "" {
 		t.Fatalf("daemon has no mail runtime: chat=%v archive=%v backfill=%v stream=%q", d.extChat != nil, d.extMailArchive != nil, d.extMailBackfill != nil, d.extMailStreamErr)
 	}
+	// Offline remote-image dial seam: cdn.example resolves to a synthetic
+	// RFC1918 address the SSRF guard admits, then the dial seam rewrites the
+	// guard-validated IP:port to the local httptest listener. No DNS or
+	// external socket is touched, and no other host resolves at all.
+	d.extMailRemoteImageLookupIP = func(_ context.Context, host string) ([]net.IP, error) {
+		if host != extMailCDNHost {
+			return nil, errors.New("ext mail browser fixture: only cdn.example resolves")
+		}
+		return []net.IP{net.ParseIP("192.168.0.99")}, nil
+	}
+	d.extMailRemoteImageDial = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, "tcp", cdnURL.Host)
+	}
 	extMailInstallMock(t, d)
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
@@ -294,6 +321,21 @@ func startExtMailUXFixture(t *testing.T) (base, cookie, control, cdnPort string)
 	for n := range 24 {
 		records = append(records, extMailUXRecord(fmt.Sprintf("ux-row-%02d", n), now.Add(-time.Duration(n+10)*time.Minute), fmt.Sprintf("Weekly summary %02d", n), fmt.Sprintf("Summary body %02d", n), ""))
 	}
+	// Inline CID image: commit the blob under the message owner before the
+	// record lands, so archive ingest finds the owned streamed reference and
+	// carries content_id through to the reader's CID index.
+	cidOwner := wsmailarchive.Owner{PluginID: chatMockPlugin, WorkspaceExtID: mockadapter.WorkspaceID, ExtMsgID: "ux-cid"}
+	cidBlob, err := d.extMailArchive.PutBlob(ctx, cidOwner, bytes.NewReader(cdn.raster), "image/png", nil, "")
+	if err != nil {
+		t.Fatalf("seed inline CID blob: %v", err)
+	}
+	cidRecord := extMailUXRecord("ux-cid", now.Add(-5*time.Minute), "Inline logo", "fallback logo", `<p>With logo.</p><img src="cid:logo@example.com" alt="Inline logo">`)
+	cidRecord.Data["attachments"] = []any{map[string]any{
+		"ext_ref": "mailarchive:" + cidBlob.SHA256, "sha256": cidBlob.SHA256,
+		"filename": "logo.png", "mime": "image/png", "size_bytes": cidBlob.SizeBytes,
+		"content_id": "logo@example.com",
+	}}
+	records = append(records, cidRecord)
 	extChatSeed(t, d, chatMockPlugin, records...)
 
 	fixture := &extMailUXFixture{d: d, cdn: cdn}
@@ -314,7 +356,7 @@ func TestExtMailUXBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("live daemon and Chromium")
 	}
-	scenarios := []string{"layout", "list", "drafts", "suggestions", "guard", "html", "archive"}
+	scenarios := []string{"layout", "list", "rail", "drafts", "suggestions", "guard", "html", "archive"}
 	if os.Getenv("WS_EXT_CHAT_CAPTURES") != "" {
 		scenarios = append(scenarios, "captures")
 	}

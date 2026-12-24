@@ -200,6 +200,7 @@ func (c *conv) processEnded() {
 // release). It is still revalidated at cleanup; every negative voids.
 func (c *conv) processEndedEvidence(parked *mcpToken) {
 	c.disarmWrapHoldCancelGrace()
+	c.disarmSupersededRecycle()
 	degenerationEnded := false
 	if d := c.degeneration; d != nil {
 		diagnostic := piDegenerationDiagnostic(d.trip)
@@ -462,14 +463,24 @@ func (c *conv) stopProcess(reason string) {
 // an error instead of claiming the process ended. stopProcess above
 // preserves every existing consumer's behavior by ignoring it.
 func (c *conv) stopProcessEvidence(reason string) error {
-	// A clean idle park is attempted before anything is cleared: with
-	// admitted tools/call still active the stop is deferred whole (the
-	// process keeps serving and idle re-arms) rather than blocking this
-	// loop on their drain; the next idle fire retries the park.
-	parked, busy := c.tryWorkerMCPPark(reason)
-	if busy {
-		c.armIdle()
-		return nil
+	return c.stopProcessLabelled(reason, "")
+}
+
+// stopProcessLabelled is stopProcessEvidence whose daemon-log stop line
+// names label (a trigger such as superseded_core) after the reason. The
+// label is never persisted: the registration records reason alone.
+func (c *conv) stopProcessLabelled(reason, label string) error {
+	// Superseded Core recycling also records idle_timeout, but must
+	// revoke the old bearer and resume on a fresh host. Only the idle
+	// timer may park or defer a stop for an admitted tools/call.
+	var parked *mcpToken
+	if label == "" {
+		var busy bool
+		parked, busy = c.tryWorkerMCPPark(reason)
+		if busy {
+			c.armIdle()
+			return nil
+		}
 	}
 	c.disarmWrapHoldCancelGrace()
 	if c.retiredSummaryPending() {
@@ -566,7 +577,9 @@ func (c *conv) stopProcessEvidence(reason string) error {
 			}
 		}
 	}
-	if reason != "" {
+	if reason != "" && label != "" {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: process stopped: %s (%s)\n", c.rec.ReplyID, reason, label)
+	} else if reason != "" {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: process stopped: %s\n", c.rec.ReplyID, reason)
 	}
 	c.replaying, c.replayAsked = false, false

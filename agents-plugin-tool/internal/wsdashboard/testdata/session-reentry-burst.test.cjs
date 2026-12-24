@@ -17,9 +17,10 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { installDocumentFragments } = require("./document-fragments.cjs");
 const { createSessionHarness } = require("./session-controls-fixture.cjs");
+const { readAssetSource } = require("./asset-source.cjs");
 
 function readAsset(name) {
-  return fs.readFileSync(path.join(__dirname, "..", "assets", name), "utf8");
+  return readAssetSource("wsdashboard", name);
 }
 
 function extractFunc(source, name) {
@@ -494,7 +495,7 @@ test("dashboard-frames and dashboard-board snap unmounted/returning frames and g
     doc,
     shHidden: false,
     shStaged: false,
-    convoFrameSwap() {}, convoFrameHeights() {},
+    convoFrameSwap() {}, convoFrameHeights() {}, routerFrameHeights() {}, routerFrame: () => false,
     // Isolate height lifecycle from cap eviction; every mount is admitted.
     frameCapCanMount: () => true, frameCapMount() {},
     frameMeasureClock: 0, boardLandingMounted() {}, boardLandingMeasured() {}, boardLandingRetire() {},

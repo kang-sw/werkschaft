@@ -103,8 +103,14 @@ func TestMissingNativeSessionAsyncClaudeReplaysInput(t *testing.T) {
 		t.Run(fmt.Sprint(fatal), func(t *testing.T) {
 			h, id, old := wsWorkerHarness(t)
 			c := h.runner.conv(id)
+			wantWake := time.Now().Add(-3 * time.Minute).UnixMilli()
 			c.do(func() {
-				c.update(func(rec *Record) { rec.SessionID = "expired-claude" })
+				c.update(func(rec *Record) {
+					rec.SessionID = "expired-claude"
+					rec.TurnOpen = true
+					rec.TurnStartedAt = wantWake
+					rec.LastTurnStartedAt = wantWake
+				})
 				if len(c.resumeInputs) != 1 {
 					t.Errorf("startup input = %v", c.resumeInputs)
 				}
@@ -125,8 +131,12 @@ func TestMissingNativeSessionAsyncClaudeReplaysInput(t *testing.T) {
 				inputs := h.userInputs(fresh)
 				return len(inputs) == 1 && strings.Contains(inputs[0], "initial") && strings.Contains(inputs[0], "<compaction-checkpoint")
 			})
-			if h.record(id).WSKey == "" {
+			after := h.record(id)
+			if after.WSKey == "" {
 				t.Error("hosted key lost")
+			}
+			if after.TurnStartedAt != wantWake || after.LastTurnStartedAt != wantWake {
+				t.Errorf("native session recovery overwrote wakeup boundary: got TurnStartedAt=%d LastTurnStartedAt=%d, want %d", after.TurnStartedAt, after.LastTurnStartedAt, wantWake)
 			}
 		})
 	}

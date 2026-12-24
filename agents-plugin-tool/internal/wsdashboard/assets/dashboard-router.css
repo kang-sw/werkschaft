@@ -9,6 +9,8 @@
   background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--d-stage-bg, var(--wb-bg)) 82%, transparent) 22px, color-mix(in srgb, var(--d-stage-bg, var(--wb-bg)) 96%, transparent) 58%, var(--d-stage-bg, var(--wb-bg))); }
 :is(.erouter-dock, .sidecar-pop) .i { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .erouter-dock[hidden] { display: none; }
+/* An Explore-card handoff capsule in the composer: a compact reference, sent as router_card_id. */
+.wsc-capsule.wsc-handoff { color: var(--wb-fg); background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--cap-sidecar, var(--wb-primary)), inset 0 0 0 1px var(--wb-line); max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .erouter-dock-meta { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; pointer-events: none; }
 .erouter-dock-pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 999px; background: var(--wb-card); box-shadow: var(--wb-shadow); color: var(--wb-muted-fg); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -17,7 +19,7 @@
 .erouter-scroll { display: flex; flex-direction: column; gap: 7px; max-height: min(312px, 50dvh); overflow-y: auto; overscroll-behavior: contain; padding: 2px 2px 4px; pointer-events: auto; min-height: 0; }
 
 /* Floating Card (pure borderless Material tonal surface; no outer borders or side stripes) */
-.ecard { pointer-events: auto; flex: none; border-radius: 10px; background: var(--wb-card); box-shadow: var(--wb-shadow); overflow: hidden; transition: opacity 180ms ease, transform 180ms ease, background-color 140ms ease; }
+.ecard { pointer-events: auto; flex: none; border-radius: 10px; background: var(--wb-card); box-shadow: var(--wb-shadow); overflow: clip; transition: opacity 180ms ease, transform 180ms ease, background-color 140ms ease; }
 .ecard:not(.is-collapsed) { background: color-mix(in srgb, var(--wb-card) 84%, var(--wb-muted)); box-shadow: var(--wb-shadow-hi); }
 .ecard.is-entering { animation: ecard-in 180ms cubic-bezier(.22, 1, .36, 1); }
 @keyframes ecard-in {
@@ -30,7 +32,7 @@
 
 /* Compact 1-line summary bar (used always as header; alone when collapsed) */
 .ecard-bar { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 10px; min-width: 0; cursor: pointer; transition: background-color 140ms ease; }
-.ecard:not(.is-collapsed) .ecard-bar { background: color-mix(in srgb, var(--rc) 8%, transparent); }
+.ecard:not(.is-collapsed) .ecard-bar { position: sticky; top: 0; z-index: 1; background: color-mix(in srgb, var(--rc) 8%, color-mix(in srgb, var(--wb-card) 84%, var(--wb-muted))); }
 .ecard.is-collapsed:hover { background: color-mix(in srgb, var(--rc) 7%, var(--wb-card)); }
 
 .route-badge { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 999px; font-size: 10.5px; font-weight: 800; letter-spacing: .01em; white-space: nowrap; background: color-mix(in srgb, var(--rc) 16%, var(--wb-card)); color: var(--rc); }
@@ -61,6 +63,8 @@
 .ecard.is-collapsed .ecard-body { display: none; }
 
 .ecard-answer { font-size: 12.5px; line-height: 1.58; color: color-mix(in srgb, var(--wb-fg) 92%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ecard-answer.is-rich { white-space: normal; min-width: 0; }
+.ecard-answer .doc-frame { display: block; width: 100%; max-width: 100%; min-width: 0; border: 0; }
 .ecard-loading-box { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--router-well); color: var(--wb-muted-fg); font-size: 12px; }
 
 .ecard-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }

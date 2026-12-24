@@ -102,6 +102,24 @@ func TestFormatSageGateRoundTrip(t *testing.T) {
 		t.Fatalf("formatSageGate ask output:\n%s", askOut)
 	}
 
+	// stop_missing_route_facts names the ticket-handler populate-facts remedy
+	// (with the explicit commit branch) instead of the legacy populator.
+	missingOut := formatSageGate(wsdoc.SageGateResult{Action: "stop_missing_route_facts"})
+	for _, want := range []string{
+		"action: stop_missing_route_facts",
+		"ticket-handler",
+		"populate-facts",
+		"explicit commit branch",
+		"ws/tickets.sage_gate",
+	} {
+		if !strings.Contains(missingOut, want) {
+			t.Fatalf("formatSageGate stop_missing_route_facts missing %q in:\n%s", want, missingOut)
+		}
+	}
+	if strings.Contains(missingOut, "ticket-fact-populator") {
+		t.Fatalf("formatSageGate stop_missing_route_facts still names the legacy populator:\n%s", missingOut)
+	}
+
 	// No gate action may propose a commit for the posture flip. A
 	// regression that reintroduces a canonical title, a pending_commit_* key
 	// family, or a ready-to-paste ws/git.commit call on any branch fails here.
@@ -110,7 +128,7 @@ func TestFormatSageGateRoundTrip(t *testing.T) {
 	// write-free action.
 	skipOut := formatSageGate(wsdoc.SageGateResult{Action: "skip"})
 	blockedOut := formatSageGate(wsdoc.SageGateResult{Action: "stop_blocked"})
-	for name, text := range map[string]string{"skip": skipOut, "ask": askOut, "run": out, "stop_blocked": blockedOut} {
+	for name, text := range map[string]string{"skip": skipOut, "ask": askOut, "run": out, "stop_blocked": blockedOut, "stop_missing_route_facts": missingOut} {
 		if strings.Contains(text, "ws/git.commit") || strings.Contains(text, "git.commit(") {
 			t.Fatalf("formatSageGate %s must not hand the caller a commit call:\n%s", name, text)
 		}

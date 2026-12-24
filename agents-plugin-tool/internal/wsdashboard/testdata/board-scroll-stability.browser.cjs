@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const DEFAULT_PW = 'C:\\Users\\user\\AppData\\Local\\npm-cache\\_npx\\e41f203b7505f1fb\\node_modules\\playwright';
 const pwPath = process.env.WS_PLAYWRIGHT_MODULE || (fs.existsSync(DEFAULT_PW) ? DEFAULT_PW : 'playwright');
@@ -15,7 +16,11 @@ const { chromium } = require(pwPath);
 
 const WSD = path.join(__dirname, '../assets');
 const WSW = path.join(__dirname, '../../wswhiteboard/assets');
-const read = (dir, name) => fs.readFileSync(path.join(dir, name), 'utf8');
+const read = (dir, name) => (dir === WSW && (name === 'stream-navigation.js' || name === 'stream-view.js'))
+  ? readAssetSource('wswhiteboard', name)
+  : (dir === WSD && (name === 'cards-toolbar.js' || name === 'dashboard-board-gesture.js'))
+    ? readAssetSource('wsdashboard', name)
+    : fs.readFileSync(path.join(dir, name), 'utf8');
 function shipped(dir, file, name) {
   const source = read(dir, file), start = source.indexOf('  function ' + name + '(');
   assert.ok(start >= 0, name);
@@ -25,7 +30,7 @@ function shipped(dir, file, name) {
 
 function fixtureHtml(count) {
   const css = ['page.css', 'page-items.css', 'page-panels.css', 'page-stream.css', 'page-sticky.css']
-    .map(f => read(WSW, f)).concat(['dashboard.css', 'dashboard-layout.css', 'dashboard-board.css'].map(f => read(WSD, f))).join('\n');
+    .map(f => (f === 'page-items.css' || f === 'page-stream.css') ? readAssetSource('wswhiteboard', f) : read(WSW, f)).concat(['dashboard.css', 'dashboard-status.css', 'dashboard-user-alert.css', 'dashboard-layout.css', 'dashboard-board.css'].map(f => (f === 'dashboard-board.css' || f === 'dashboard-layout.css') ? readAssetSource('wsdashboard', f) : read(WSD, f))).join('\n');
   const topics = Array.from({ length: count }, (_, i) => `<section class="topic" id="topic-${i}" data-topic="topic-${i}" data-th="r${i}">
       <div class="tophead"><div class="tbar"><span class="tname">Topic ${i}</span></div></div>
       <div class="tbody" style="height:420px">Body ${i}</div></section>`).join('\n');
@@ -43,7 +48,7 @@ section.topic { background: var(--wb-card); border-radius: var(--wb-radius); mar
 
 function bootstrap() {
   // The gesture guard ships next to the anchor; filtering keeps this suite runnable on older trees.
-  const anchorJs = ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js', 'dashboard-board-reveal.js']
+  const anchorJs = ['dashboard-board-virtual-state.js', 'dashboard-board-virtual.js', 'dashboard-board-virtual-reconcile.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js', 'dashboard-board-reveal.js']
     .filter(f => fs.existsSync(path.join(WSD, f))).map(f => read(WSD, f)).join('');
   return `(function () {
     var doc = document;

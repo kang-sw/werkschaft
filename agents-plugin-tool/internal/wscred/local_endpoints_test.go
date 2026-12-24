@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -157,13 +156,7 @@ func TestLocalEndpointMutationCleanupRetryAndConcurrency(t *testing.T) {
 	if _, err := store.Credential(context.Background(), req); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("legacy restore revived the retired key: %v", err)
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), "fake-retired-key") {
-		t.Fatal("retired key persisted")
-	}
+	assertSealedWithout(t, path, "fake-retired-key")
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -185,13 +178,7 @@ func TestLocalEndpointMutationCleanupRetryAndConcurrency(t *testing.T) {
 	if _, err := store.ApplyLocalEndpoint(opts, LocalEndpointChange{Op: OpRemove, Name: "desk"}); err != nil {
 		t.Fatal(err)
 	}
-	raw, err = os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), "fake-delete-key") {
-		t.Fatal("removed endpoint key persisted")
-	}
+	assertSealedWithout(t, path, "fake-delete-key")
 }
 
 func TestLocalEndpointConfigPublishFailureReportsRetiredKey(t *testing.T) {

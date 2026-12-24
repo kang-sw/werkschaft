@@ -63,6 +63,11 @@ func TestPanelHeaderRowsBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dashBoardControlsCSS, err := os.ReadFile(filepath.Join("..", "wsdashboard", "assets", "dashboard-board-controls.css"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dashBoardCSS = append(dashBoardCSS, dashBoardControlsCSS...)
 	maxSVG, err := os.ReadFile(filepath.Join("..", "wsdashboard", "assets", "lucide", "icons", "maximize-2.svg"))
 	if err != nil {
 		t.Fatal(err)
@@ -115,11 +120,19 @@ body { margin: 0; padding: 8px; }
 			_, _ = w.Write(data)
 			return
 		case "/virtual.js":
-			data, err := os.ReadFile(filepath.Join("..", "wsdashboard", "assets", "dashboard-board-virtual.js"))
-			if err != nil {
-				t.Error(err)
-				http.Error(w, err.Error(), 500)
-				return
+			var data []byte
+			for _, name := range []string{
+				"dashboard-board-virtual-state.js",
+				"dashboard-board-virtual.js",
+				"dashboard-board-virtual-reconcile.js",
+			} {
+				part, err := os.ReadFile(filepath.Join("..", "wsdashboard", "assets", name))
+				if err != nil {
+					t.Error(err)
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				data = append(data, part...)
 			}
 			w.Header().Set("Content-Type", "text/javascript")
 			_, _ = w.Write([]byte(`(function(){ var doc = document;

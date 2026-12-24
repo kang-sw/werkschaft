@@ -18,13 +18,29 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsremote"
+	"github.com/kang-sw/devenv/internal/wssecret"
 	"golang.org/x/net/websocket"
 )
 
 const remoteChatPrefix = "/api/remote/"
 
 // SetRemoteBridge attaches the daemon-owned bridge; nil closes admission.
-func (d *Daemon) SetRemoteBridge(b *wsremote.Bridge) { d.remoteBridge.Store(b) }
+func (d *Daemon) SetRemoteBridge(b *wsremote.Bridge) {
+	if b != nil {
+		d.remoteSecretsBlocked.Store(false)
+	}
+	d.remoteBridge.Store(b)
+}
+
+// SetRemoteBridgeSecretsBlocked records that the bridge could not open because
+// its keyring or sealed store is unopenable. Attaching a bridge clears it.
+func (d *Daemon) SetRemoteBridgeSecretsBlocked(blocked bool) { d.remoteSecretsBlocked.Store(blocked) }
+
+// remoteBridgeSecretsMessage names files only, never paths or error text.
+const remoteBridgeSecretsMessage = "remote bridge is unavailable: " + wssecret.KeyringName + " or " + wsremote.BridgeDBName +
+	" (including -wal and -shm) could not be opened. Restore the matching keyring and files if possible. " +
+	"If recovery is impossible, stop the daemon and run `ws-mcp credential reset-keyring` to list affected files. " +
+	"`ws-mcp credential reset-keyring --confirm` moves aside the keyring, credentials.json and the bridge database with their sidecars. Sign in and pair again afterwards."
 
 type remoteSessionDirectory struct {
 	d        *Daemon
@@ -406,7 +422,11 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 	}
 	b := d.remoteBridge.Load()
 	if b == nil {
-		remoteChatError(w, 503, "bridge_unavailable", "remote bridge is unavailable")
+		msg := "remote bridge is unavailable"
+		if d.remoteSecretsBlocked.Load() && r.Method == http.MethodGet && strings.TrimPrefix(r.URL.Path, remoteChatPrefix) == "serve/status" {
+			msg = remoteBridgeSecretsMessage
+		}
+		remoteChatError(w, 503, "bridge_unavailable", msg)
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, remoteChatPrefix)

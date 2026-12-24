@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const read = name => fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8');
+const { readAssetSource } = require('./asset-source.cjs');
 
 function harness({standalone = false, frames = false} = {}) {
   const messages = [], events = [], toasts = [], reset = [], boots = [], timers = new Map();
@@ -64,9 +65,10 @@ function harness({standalone = false, frames = false} = {}) {
     Object.assign(context, {
       postDoc() { throw Error('action relay must not post back to the document frame'); },
       inBoard: f => f.scope === 'board',
+      $: id => id === 'erouter-dock' ? {contains: f => f.scope === 'router'} : null,
       q: selector => selector === 'iframe.doc-frame' ? [frame] : [],
     });
-    vm.runInContext(read('dashboard-frame-cap.js') + read('dashboard-conversation-frames.js') + '\n' + read('dashboard-frames.js'), context);
+    vm.runInContext(read('dashboard-frame-cap.js') + read('dashboard-conversation-frames.js') + '\n' + readAssetSource('wsdashboard', 'dashboard-frames.js'), context);
   }
   const relay = (overrides = {}, envelope = {}) => {
     // Structured cloning creates recipient-realm plain objects in a browser.
@@ -161,6 +163,7 @@ test('frame relay resolves a connected conversation source and document key befo
   assert.equal(h.messages.length, 1);
   for (const block of [
     h => { h.frame.scope = 'board'; h.relay(); },
+    h => { h.frame.scope = 'router'; h.relay(); },
     h => { h.frame.scope = 'elsewhere'; h.relay(); },
     h => { h.frame.isConnected = false; h.relay(); },
     h => h.relay({}, {source: {}}),

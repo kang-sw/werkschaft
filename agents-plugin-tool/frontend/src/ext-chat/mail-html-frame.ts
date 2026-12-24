@@ -1,204 +1,32 @@
 import { button, el, tr } from './api.ts';
+import type { Attachment } from './api.ts';
+import {
+  archiveBlobPrefix, archiveBlobURL, blockedImageGroupKey, buildCIDIndex, decodeCIDToken, declaredRasterMime,
+  hasValidOwner, imageBudget, loadSameOriginImage, normalizeCIDToken, rasterInfo, remoteImageLimits,
+  remoteImageProxyPrefix, remoteImageProxyURL, resolveCID,
+} from './mail-images.ts';
+import type { BlockedImage, CIDIndex, LoadedImage, MailArchiveOwner, PlacedCIDImage, Raster } from './mail-images.ts';
 
-/** Remote image the server replaced with an inert placeholder. */
-export interface BlockedImage { id: string; original_url: string; alt?: string }
+export type { BlockedImage, CIDIndex, LoadedImage, MailArchiveOwner, PlacedCIDImage, Raster };
+export {
+  archiveBlobPrefix, archiveBlobURL, buildCIDIndex, decodeCIDToken, declaredRasterMime,
+  imageBudget, normalizeCIDToken, rasterInfo, remoteImageLimits, remoteImageProxyPrefix,
+  remoteImageProxyURL, resolveCID,
+};
+
+/** Optional archive ownership and attachment metadata supplied by the mail reader. */
+export interface MailFrameOptions {
+  readonly plugin?: string;
+  readonly workspace?: string;
+  readonly ext_msg_id?: string;
+  readonly attachments?: readonly Attachment[];
+}
 
 export const mailFrameSandbox = 'allow-popups allow-popups-to-escape-sandbox';
 export const mailFrameCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src blob: data:";
 
-// Document-wide ceilings shared by every open message, except images (distinct URLs per message) and the per-image caps.
-export const remoteImageLimits = { loads: 4, images: 64, placements: 256, imageBytes: 5 << 20, totalBytes: 16 << 20, imagePixels: 16_000_000, totalPixels: 32_000_000, deadlineMs: 20_000 } as const;
 const maxStageHeight = 8000, maxSizerNodes = 4000;
-const rasterMimes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']);
-
-/** Declared Content-Type essence, kept only when it is an allowed raster type. */
-export function declaredRasterMime(contentType: string | null): string {
-  if (!contentType) return '';
-  const essence = contentType.split(';')[0]!.trim().toLowerCase();
-  return rasterMimes.has(essence) ? essence : '';
-}
-
-/** Absolute http(s) URL that may be fetched after opt-in, or '' when refused. */
-export function remoteImageURL(raw: string, pageOrigin: string): string {
-  if (!/^(?:https?:)?[\\/]{2}/i.test(raw)) return '';
-  let url: URL; try { url = new URL(raw, 'https://mail.invalid/'); } catch { return ''; }
-  if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.origin === pageOrigin) return '';
-  // A message must not reach services listening on the reader's own machine.
-  const host = url.hostname.replace(/\.$/, '');
-  if (/^(?:127\..*|0\.0\.0\.0|localhost|.*\.localhost|\[::1?\]|\[::ffff:7f.*\])$/i.test(host)) return '';
-  url.hash = ''; return url.href;
-}
-
-export interface Raster { mime: string; width: number; height: number }
-
-interface Box { type: string; content: number; end: number }
-/** Bounded ISOBMFF box walk: every box stays inside its parent, and every parent inside the buffer. */
-function* boxes(b: Uint8Array, v: DataView, start: number, end: number): Generator<Box> {
-  for (let at = start; at + 8 <= end;) {
-    let size = v.getUint32(at), header = 8;
-    if (size === 1) {
-      if (at + 16 > end || v.getUint32(at + 8) !== 0) return;
-      size = v.getUint32(at + 12); header = 16;
-    } else if (size === 0) size = end - at;
-    if (size < header || at + size > end) return;
-    yield { type: String.fromCharCode(b[at + 4]!, b[at + 5]!, b[at + 6]!, b[at + 7]!), content: at + header, end: at + size };
-    at += size;
-  }
-}
-
-/** Static AVIF dimensions from the `meta/iprp/ipco/ispe` property set; other brands (including animated `avis`) are refused. */
-function avifRaster(b: Uint8Array, v: DataView): Raster | null {
-  const ascii = (at: number, text: string): boolean => [...text].every((c, i) => b[at + i] === c.charCodeAt(0));
-  let ftyp: Box | undefined, meta: Box | undefined;
-  for (const box of boxes(b, v, 0, b.length)) {
-    if (box.type === 'ftyp' && !ftyp) ftyp = box;
-    else if (box.type === 'meta' && !meta) meta = box;
-    if (ftyp && meta) break;
-  }
-  if (!ftyp || !meta || meta.content + 4 > meta.end) return null;
-  const compatible = (from: number): boolean => { for (let at = from; at + 4 <= ftyp!.end; at += 4) if (ascii(at, 'avif')) return true; return false; };
-  if (!(ftyp.end >= ftyp.content + 4 && ascii(ftyp.content, 'avif')) && !compatible(ftyp.content + 8)) return null;
-  let width = 0, height = 0;
-  for (const child of boxes(b, v, meta.content + 4, meta.end)) {
-    if (child.type !== 'iprp') continue;
-    for (const prop of boxes(b, v, child.content, child.end)) {
-      if (prop.type !== 'ipco') continue;
-      for (const item of boxes(b, v, prop.content, prop.end)) {
-        if (item.type !== 'ispe' || item.content + 12 > item.end) continue;
-        width = Math.max(width, v.getUint32(item.content + 4)); height = Math.max(height, v.getUint32(item.content + 8));
-      }
-    }
-  }
-  return width > 0 && height > 0 ? { mime: 'image/avif', width, height } : null;
-}
-
-/** Type and dimensions from the file header, so oversized images are refused before any decode. */
-export function rasterInfo(b: Uint8Array): Raster | null {
-  const v = new DataView(b.buffer, b.byteOffset, b.byteLength), ascii = (at: number, text: string): boolean => [...text].every((c, i) => b[at + i] === c.charCodeAt(0));
-  const found = (mime: string, width: number, height: number): Raster | null => width > 0 && height > 0 ? { mime, width, height } : null;
-  if (b.length >= 24 && v.getUint32(0) === 0x89504e47 && ascii(12, 'IHDR')) return found('image/png', v.getUint32(16), v.getUint32(20));
-  if (b.length >= 10 && ascii(0, 'GIF8')) return found('image/gif', v.getUint16(6, true), v.getUint16(8, true));
-  if (b.length >= 30 && ascii(0, 'RIFF') && ascii(8, 'WEBP')) {
-    if (ascii(12, 'VP8 ')) return found('image/webp', v.getUint16(26, true) & 0x3fff, v.getUint16(28, true) & 0x3fff);
-    if (ascii(12, 'VP8L')) { const bits = v.getUint32(21, true); return found('image/webp', (bits & 0x3fff) + 1, (bits >>> 14 & 0x3fff) + 1); }
-    if (ascii(12, 'VP8X')) return found('image/webp', (v.getUint32(24, true) & 0xffffff) + 1, (v.getUint32(26, true) >>> 8) + 1);
-    return null;
-  }
-  if (b.length >= 4 && v.getUint16(0) === 0xffd8) {
-    for (let at = 2; at + 9 <= b.length;) {
-      if (b[at] !== 0xff) return null;
-      const marker = b[at + 1]!;
-      if (marker === 0xff) { at++; continue; }
-      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return found('image/jpeg', v.getUint16(at + 7), v.getUint16(at + 5));
-      const size = v.getUint16(at + 2); if (size < 2) return null; at += 2 + size;
-    }
-  }
-  return avifRaster(b, v);
-}
-
-/** Whoever holds a loaded image owns its claim and releases it. */
-interface LoadedImage extends Raster { src: string; bytes: number; claim: ImageClaim }
-
-class ImageBudget {
-  loads = 0; bytes = 0; pixels = 0; placements = 0; private readonly waiting = new Set<() => void>();
-  async slot(signal: AbortSignal): Promise<void> {
-    signal.throwIfAborted();
-    if (this.loads < remoteImageLimits.loads) { this.loads++; return; }
-    await new Promise<void>((resolve, reject) => {
-      const grant = (): void => { signal.removeEventListener('abort', stop); resolve(); };
-      const stop = (): void => { this.waiting.delete(grant); reject(signal.reason); };
-      this.waiting.add(grant); signal.addEventListener('abort', stop, { once: true });
-    });
-  }
-  // The slot passes straight to the next waiter, so the count never overshoots.
-  done(): void { const next = this.waiting.values().next().value; if (next) { this.waiting.delete(next); next(); } else this.loads--; }
-}
-export const imageBudget = new ImageBudget();
-
-/** One image's share of the budget, from its first chunk through loading and display. */
-class ImageClaim {
-  private bytes = 0; private pixels = 0; private placements = 0;
-  /** Takes the whole amount or nothing. */
-  take(bytes: number, pixels: number, placements: number): boolean {
-    if (imageBudget.bytes + bytes > remoteImageLimits.totalBytes || imageBudget.pixels + pixels > remoteImageLimits.totalPixels || imageBudget.placements + placements > remoteImageLimits.placements) return false;
-    imageBudget.bytes += bytes; imageBudget.pixels += pixels; imageBudget.placements += placements;
-    this.bytes += bytes; this.pixels += pixels; this.placements += placements; return true;
-  }
-  /** Repeating this is harmless. */
-  release(): void {
-    imageBudget.bytes -= this.bytes; imageBudget.pixels -= this.pixels; imageBudget.placements -= this.placements;
-    this.bytes = this.pixels = this.placements = 0;
-  }
-}
-
-/** Every chunk is claimed before it is kept, so concurrent bodies share one ceiling. */
-async function readBounded(body: ReadableStream<Uint8Array>, claim: ImageClaim, signal: AbortSignal): Promise<Uint8Array | null> {
-  const reader = body.getReader(), chunks: Uint8Array[] = []; let size = 0;
-  const stop = (): void => { void reader.cancel().catch(() => {}); };
-  signal.addEventListener('abort', stop, { once: true });
-  try {
-    for (;;) {
-      signal.throwIfAborted();
-      const { done, value } = await reader.read(); signal.throwIfAborted(); if (done) break;
-      size += value.length; if (size > remoteImageLimits.imageBytes || !claim.take(value.length, 0, 0)) return null;
-      chunks.push(value);
-    }
-  } finally { signal.removeEventListener('abort', stop); stop(); }
-  const bytes = new Uint8Array(size); let at = 0; for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.length; } return bytes;
-}
-
-function dataURL(mime: string, bytes: Uint8Array): string {
-  const step = 24_576, parts = ['data:' + mime + ';base64,']; // A multiple of 3 keeps every piece free of padding.
-  for (let at = 0; at < bytes.length; at += step) parts.push(btoa(String.fromCharCode(...bytes.subarray(at, at + step))));
-  return parts.join('');
-}
-
-/** Platform decode gate: header-valid bytes that do not decode to the claimed size stay unshown. */
-async function decodeRaster(bytes: Uint8Array, info: Raster): Promise<boolean> {
-  const blob = new Blob([new Uint8Array(bytes)], { type: info.mime });
-  if (typeof createImageBitmap === 'function') {
-    let bitmap: ImageBitmap | undefined;
-    try {
-      bitmap = await createImageBitmap(blob);
-      return bitmap.width === info.width && bitmap.height === info.height;
-    } catch { return false; } finally { bitmap?.close(); }
-  }
-  if (typeof Image === 'undefined') return false;
-  const url = URL.createObjectURL(blob), image = new Image();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      image.onload = () => resolve();
-      image.onerror = () => reject(new Error('raster decode failed'));
-      image.src = url;
-    });
-    return image.naturalWidth === info.width && image.naturalHeight === info.height;
-  } catch { return false; } finally {
-    image.onload = null; image.onerror = null; URL.revokeObjectURL(url);
-  }
-}
-
-async function loadRemoteImage(raw: string, signal: AbortSignal): Promise<LoadedImage | null> {
-  const origin = location.origin, url = remoteImageURL(raw, origin); if (!url) return null;
-  try { await imageBudget.slot(signal); } catch { return null; }
-  const claim = new ImageClaim(); let kept = false;
-  try {
-    if (!claim.take(0, 0, 1)) return null;
-    const limited = AbortSignal.any([signal, AbortSignal.timeout(remoteImageLimits.deadlineMs)]);
-    // redirect:'error' refuses before any redirect target (e.g. loopback) is requested.
-    const response = await fetch(url, { mode: 'cors', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: limited });
-    const declared = declaredRasterMime(response.headers.get('content-type'));
-    const length = response.headers.get('content-length');
-    const oversized = length !== null && (!/^\d+$/.test(length.trim()) || Number(length) > remoteImageLimits.imageBytes);
-    if (!response.ok || !response.body || !declared || oversized || !remoteImageURL(response.url || url, origin)) { void response.body?.cancel().catch(() => {}); return null; }
-    const bytes = await readBounded(response.body, claim, limited), info = bytes && rasterInfo(bytes);
-    if (!bytes || !info || info.mime !== declared || signal.aborted) return null;
-    const pixels = info.width * info.height;
-    if (pixels > remoteImageLimits.imagePixels || !claim.take(0, pixels, 0)) return null;
-    // A decode cannot be aborted, so its claim and slot stay held until it settles.
-    if (!(await decodeRaster(bytes, info)) || signal.aborted) return null;
-    const image = { ...info, bytes: bytes.length, src: dataURL(info.mime, bytes), claim }; kept = true; return image;
-  } catch { return null; } finally { if (!kept) claim.release(); imageBudget.done(); }
-}
+const validDataImage = /^data:image\/(?:png|gif|jpeg|webp|avif);base64,[A-Za-z0-9+/=]+$/;
 
 const frameCSS = (dark: boolean): string => {
   const [card, ink, link, wash] = dark ? ['#1e2024', '#e7e7e4', '#7aa2ff', '#2b2d32'] : ['#ffffff', '#1b1d21', '#2b62d9', '#e9e8e3'];
@@ -211,11 +39,52 @@ const frameCSS = (dark: boolean): string => {
 /** Sender colors assume a light page, so such mail keeps one in the dark theme. */
 export function authoredColors(html: string): boolean { return /\sbgcolor="|\sstyle="[^"]*\bcolor\s*:/i.test(html); }
 
-/** Sandboxed document. Sanitized HTML has no active remote source; only loaded data: images are added, once per id. */
-export function mailFrameDocument(html: string, images: ReadonlyMap<string, { src: string }>, dark: boolean): string {
-  // The sanitizer escapes quotes in text and values, so this literal only matches its own attribute.
-  const unplaced = new Map(images);
-  const body = html.replace(/ data-blocked-image-id="([^"]*)"/g, (all, id: string) => { const image = unplaced.get(id); unplaced.delete(id); return image && /^data:image\/(?:png|gif|jpeg|webp|avif);base64,[A-Za-z0-9+/=]+$/.test(image.src) ? ' src="' + image.src + '"' + all : all; });
+/**
+ * Sandboxed document. Sanitized HTML has no active remote source; only loaded
+ * data: images are injected, once per blocked id and up to each CID's claimed limit.
+ * Tags carrying an existing src (e.g. src="cid:..." paired with srcset-derived
+ * data-blocked-image-id) keep a single src and preserve CID precedence.
+ */
+export function mailFrameDocument(
+  html: string,
+  images: ReadonlyMap<string, { src: string }>,
+  dark: boolean,
+  cids?: ReadonlyMap<string, { src: string; limit?: number }>,
+): string {
+  // Sanitized HTML emits double-quoted attributes and escaped text, so <img ...> matches only real image tags.
+  let body = html;
+  if (images.size || cids?.size) {
+    const unplaced = new Map(images);
+    const cidLeft = cids?.size ? new Map([...cids].map(([k, v]) => [k, { src: v.src, left: v.limit ?? 1 }])) : null;
+    body = html.replace(/<img\b[^>]*>/gi, tag => {
+      const attrRe = /\s([a-zA-Z0-9:-]+)="([^"]*)"/g;
+      let srcMatch: { start: number; end: number; lead: string; value: string } | null = null;
+      let idMatch: { start: number; value: string } | null = null;
+      let m: RegExpExecArray | null;
+      while ((m = attrRe.exec(tag)) !== null) {
+        const name = m[1]!.toLowerCase();
+        if (name === 'src' && !srcMatch) srcMatch = { start: m.index, end: m.index + m[0].length, lead: m[0][0]!, value: m[2]! };
+        else if (name === 'data-blocked-image-id' && !idMatch) idMatch = { start: m.index, value: m[2]! };
+      }
+      if (srcMatch) {
+        if (cidLeft && /^cid:/i.test(srcMatch.value)) {
+          const entry = cidLeft.get(srcMatch.value);
+          if (entry && entry.left > 0 && validDataImage.test(entry.src)) {
+            entry.left--;
+            return tag.slice(0, srcMatch.start) + srcMatch.lead + 'src="' + entry.src + '"' + tag.slice(srcMatch.end);
+          }
+        }
+        return tag;
+      }
+      if (idMatch) {
+        const image = unplaced.get(idMatch.value); unplaced.delete(idMatch.value);
+        if (image && validDataImage.test(image.src)) {
+          return tag.slice(0, idMatch.start) + ' src="' + image.src + '"' + tag.slice(idMatch.start);
+        }
+      }
+      return tag;
+    });
+  }
   return '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + mailFrameCSP + '"><meta name="referrer" content="no-referrer"><style>' + frameCSS(dark) + '</style></head><body class="em-doc">' + body + '</body></html>';
 }
 
@@ -234,8 +103,13 @@ function inlineRaster(src: string): Raster | null {
  * handlers. The frame's opaque origin hides its height from this document, so
  * this invisible copy gives the box its size without scripts in the frame.
  */
-export function mailSizer(source: Node, images: ReadonlyMap<string, Raster>): HTMLElement {
+export function mailSizer(
+  source: Node,
+  images: ReadonlyMap<string, Raster>,
+  cids?: ReadonlyMap<string, Raster & { limit?: number }>,
+): HTMLElement {
   const root = el('div', 'em-doc'), work: { from: Node; to: HTMLElement }[] = []; let nodes = 0;
+  const cidLeft = cids?.size ? new Map([...cids].map(([k, v]) => [k, { raster: v, left: v.limit ?? 1 }])) : null;
   const push = (from: Node, to: HTMLElement): void => { for (let n = from.lastChild; n; n = n.previousSibling) work.push({ from: n, to }); };
   push(source, root);
   while (work.length && nodes++ < maxSizerNodes) {
@@ -246,7 +120,14 @@ export function mailSizer(source: Node, images: ReadonlyMap<string, Raster>): HT
     if (tag !== 'img' && !sizerTags.has(tag)) { push(node, to); continue; }
     const copy = document.createElement(tag === 'img' ? 'span' : tag);
     if (tag === 'img') {
-      const size = images.get(node.getAttribute('data-blocked-image-id') || '') || inlineRaster(node.getAttribute('src') || '');
+      const src = node.getAttribute('src') || '';
+      let size: Raster | null = null;
+      if (/^cid:/i.test(src)) {
+        const entry = cidLeft?.get(src);
+        if (entry && entry.left > 0) { entry.left--; size = entry.raster; }
+      } else {
+        size = inlineRaster(src) || images.get(node.getAttribute('data-blocked-image-id') || '') || null;
+      }
       copy.className = 'em-img';
       if (size) { const width = node.getAttribute('width') || String(size.width); copy.style.setProperty('width', /^\d+$/.test(width) ? width + 'px' : width); copy.style.setProperty('aspect-ratio', size.width + ' / ' + size.height); }
       else copy.append(document.createTextNode(node.getAttribute('alt') || ''));
@@ -255,6 +136,66 @@ export function mailSizer(source: Node, images: ReadonlyMap<string, Raster>): HT
     to.append(copy); if (tag !== 'img') push(node, copy);
   }
   return root;
+}
+
+interface ScannedHTMLImages {
+  readonly cidBySHA: ReadonlyMap<string, readonly string[]>;
+  readonly placeableBlocked: readonly BlockedImage[];
+}
+
+/** Single linear pass over <img> tags to resolve CID placements and filter shadowed/orphan blocked ids. */
+function scanHTMLImages(html: string, blocked: readonly BlockedImage[], cidIndex: CIDIndex): ScannedHTMLImages {
+  const cidBySHA = new Map<string, string[]>();
+  const blockedIDs = new Set<string>();
+  for (const b of blocked) if (b.id) blockedIDs.add(b.id);
+  const maxCIDBlobs = Math.min(cidIndex.distinctRasterBlobs, remoteImageLimits.images);
+  if (!blockedIDs.size && !maxCIDBlobs) return { cidBySHA, placeableBlocked: [] };
+
+  const placeableIDs = new Set<string>();
+  const imgRe = /<img\b[^>]*>/gi;
+  const attrRe = /\s([a-zA-Z0-9:-]+)="([^"]*)"/g;
+  let saturatedCIDs = 0;
+  let match: RegExpExecArray | null;
+  while ((match = imgRe.exec(html)) !== null) {
+    let src: string | null = null, blockedId: string | null = null;
+    attrRe.lastIndex = 0;
+    let attr: RegExpExecArray | null;
+    while ((attr = attrRe.exec(match[0])) !== null) {
+      const name = attr[1]!.toLowerCase();
+      if (name === 'src' && src === null) src = attr[2]!;
+      else if (name === 'data-blocked-image-id' && blockedId === null) blockedId = attr[2]!;
+    }
+    if (src !== null) {
+      // An existing src (e.g. cid: or data:) owns this <img>; ignore any srcset-derived data-blocked-image-id.
+      if (maxCIDBlobs && /^cid:/i.test(src)) {
+        const sha = resolveCID(cidIndex, src.slice(4));
+        if (sha) {
+          const refs = cidBySHA.get(sha);
+          if (refs) {
+            if (refs.length < remoteImageLimits.placements) {
+              refs.push(src);
+              if (refs.length === remoteImageLimits.placements) saturatedCIDs++;
+            }
+          } else if (cidBySHA.size < remoteImageLimits.images) {
+            cidBySHA.set(sha, [src]);
+            if (remoteImageLimits.placements <= 1) saturatedCIDs++;
+          }
+        }
+      }
+    } else if (blockedId && blockedIDs.has(blockedId)) {
+      placeableIDs.add(blockedId);
+    }
+    if (saturatedCIDs >= maxCIDBlobs && placeableIDs.size === blockedIDs.size) break;
+  }
+
+  const seen = new Set<string>();
+  const placeableBlocked: BlockedImage[] = [];
+  for (const b of blocked) {
+    if (!b.id || seen.has(b.id) || !placeableIDs.has(b.id)) continue;
+    seen.add(b.id);
+    placeableBlocked.push(b);
+  }
+  return { cidBySHA, placeableBlocked };
 }
 
 type ImageState = 'blocked' | 'loading' | 'shown' | 'failed';
@@ -268,16 +209,25 @@ export class MailHTMLFrame {
   readonly host = el('div', 'em-html');
   private readonly stage = el('div', 'em-html-stage'); private readonly text = el('span', 'em-html-banner-text');
   private readonly banner = el('div', 'em-html-banner'); private readonly toggle: HTMLButtonElement; private readonly retry: HTMLButtonElement;
-  // owned also holds finished images that still wait for a sibling.
-  private readonly images = new Map<string, LoadedImage>(); private readonly owned = new Set<LoadedImage>(); private readonly html: string; private readonly blocked: readonly BlockedImage[];
+  // Remote (opt-in) and inline CID (automatic) keep separate ownership, runs, and visibility while sharing document/message caps.
+  private readonly remoteImages = new Map<string, LoadedImage>(); private readonly remoteOwned = new Set<LoadedImage>();
+  private cidPlaced = new Map<string, PlacedCIDImage>(); private readonly cidOwned = new Set<LoadedImage>();
+  private readonly html: string; private readonly blocked: readonly BlockedImage[];
+  private readonly owner: MailArchiveOwner | undefined; private readonly cidBySHA: ReadonlyMap<string, readonly string[]>;
   private active = false; private disposed = false; private wanted = false; private state: ImageState = 'blocked'; private height = 0;
-  private run: AbortController | null = null; private observer: ResizeObserver | null = null;
+  private remoteRun: AbortController | null = null; private cidRun: AbortController | null = null; private cidDone = false;
+  private observer: ResizeObserver | null = null;
 
-  constructor(html: string, blocked: readonly BlockedImage[]) {
-    this.html = html; this.blocked = blocked;
+  constructor(html: string, blocked: readonly BlockedImage[], options?: MailFrameOptions) {
+    this.html = html;
+    this.owner = hasValidOwner(options) ? { plugin: options.plugin, workspace: options.workspace, ext_msg_id: options.ext_msg_id } : undefined;
+    const scanned = scanHTMLImages(html, blocked, buildCIDIndex(options?.attachments));
+    this.cidBySHA = scanned.cidBySHA;
+    this.blocked = scanned.placeableBlocked;
     this.toggle = button('', () => { if (this.wanted) this.hideImages(); else void this.showImages(); }, 'ec-button em-html-images');
-    this.retry = button(tr("js.extchat.retry"), () => { this.dropImages(); void this.showImages(); }, 'ec-button em-html-retry');
-    this.text.setAttribute('role', 'status'); this.banner.append(this.text, this.retry, this.toggle); this.banner.hidden = !blocked.length;
+    // Retry keeps already-displayed remote images and their claims intact while retrying only missing items.
+    this.retry = button(tr("js.extchat.retry"), () => { void this.showImages(); }, 'ec-button em-html-retry');
+    this.text.setAttribute('role', 'status'); this.banner.append(this.text, this.retry, this.toggle); this.banner.hidden = !this.blocked.length;
     // The frame overlays its sizer; both are layout invariants, not theming.
     Object.assign(this.stage.style, { position: 'relative', overflow: 'hidden', boxSizing: 'border-box', minHeight: '48px', maxHeight: maxStageHeight + 'px', paddingBottom: '2px' });
     this.host.append(this.banner, this.stage); this.renderBanner();
@@ -292,6 +242,7 @@ export class MailHTMLFrame {
       this.observer = new ResizeObserver(entries => { const size = entries.at(-1)?.borderBoxSize[0]?.blockSize; if (size) this.height = size; });
       this.observer.observe(this.stage, { box: 'border-box' });
     }
+    if (this.cidBySHA.size && this.owner) void this.loadCIDImages();
     if (this.wanted) void this.showImages();
   }
 
@@ -302,48 +253,120 @@ export class MailHTMLFrame {
 
   // Keeps the box height so releasing an off-screen body does not move the list.
   private suspend(): void {
-    this.observer?.disconnect(); this.observer = null; this.dropImages();
+    this.observer?.disconnect(); this.observer = null; this.dropRemoteImages(); this.dropCIDImages();
     if (this.height) this.stage.style.minHeight = Math.min(this.height, maxStageHeight) + 'px';
     this.stage.replaceChildren(); this.state = 'blocked'; this.renderBanner();
   }
 
-  private dropImages(): void {
-    this.run?.abort(); this.run = null;
-    for (const image of this.owned) image.claim.release();
-    this.owned.clear(); this.images.clear();
+  private dropRemoteImages(): void {
+    this.remoteRun?.abort(); this.remoteRun = null;
+    for (const image of this.remoteOwned) image.claim.release();
+    this.remoteOwned.clear(); this.remoteImages.clear();
+  }
+
+  private dropCIDImages(): void {
+    this.cidRun?.abort(); this.cidRun = null; this.cidDone = false;
+    for (const image of this.cidOwned) image.claim.release();
+    this.cidOwned.clear(); this.cidPlaced.clear();
   }
 
   private hideImages(): void {
-    const shown = this.images.size > 0; this.wanted = false; this.dropImages(); this.state = 'blocked'; this.renderBanner();
+    const shown = this.remoteImages.size > 0; this.wanted = false; this.dropRemoteImages(); this.state = 'blocked'; this.renderBanner();
     if (shown && this.active) this.render();
   }
 
-  private async showImages(): Promise<void> {
-    if (!this.active || this.run) return;
-    const run = this.run = new AbortController(); this.wanted = true; this.state = 'loading'; this.renderBanner();
-    const byURL = new Map<string, Set<string>>();
-    for (const { id, original_url: url } of this.blocked) {
-      const ids = byURL.get(url);
-      if (ids) { if (ids.size < remoteImageLimits.placements) ids.add(id); } else if (byURL.size < remoteImageLimits.images) byURL.set(url, new Set([id]));
-    }
-    const loaded = await Promise.all([...byURL].map(async ([url, ids]) => {
-      const image = await loadRemoteImage(url, run.signal); if (!image) return null;
-      if (this.run !== run) { image.claim.release(); return null; }
-      this.owned.add(image); return { ids, image };
+  private async loadCIDImages(): Promise<void> {
+    if (!this.active || this.cidRun || this.cidDone || !this.cidBySHA.size || !this.owner) return;
+    const run = this.cidRun = new AbortController();
+    const owner = this.owner;
+    const loaded = await Promise.all([...this.cidBySHA].map(async ([sha, refs]) => {
+      const url = archiveBlobURL(owner, sha); if (!url) return null;
+      const image = await loadSameOriginImage(url, archiveBlobPrefix, run.signal); if (!image) return null;
+      if (this.cidRun !== run) { image.claim.release(); return null; }
+      this.cidOwned.add(image); return { refs, image };
     }));
-    if (this.run !== run) return;
-    this.run = null;
+    if (this.cidRun !== run) return;
+    this.cidRun = null; this.cidDone = true;
+    const placed = new Map<string, PlacedCIDImage>();
+    const addPlacement = (rawSrc: string, image: LoadedImage): void => {
+      const existing = placed.get(rawSrc);
+      if (existing) existing.limit++;
+      else placed.set(rawSrc, { mime: image.mime, width: image.width, height: image.height, src: image.src, limit: 1 });
+    };
+    // Pass 1: every distinct CID blob uses its initial load claim before repeats compete for remaining budget.
+    for (const item of loaded) if (item && item.refs.length) addPlacement(item.refs[0]!, item.image);
+    // Pass 2: repeated placements (including aliases pointing to the same SHA) pay in full.
+    for (const item of loaded) if (item && item.refs.length > 1) {
+      const { refs, image } = item, pixels = image.width * image.height;
+      for (let i = 1; i < refs.length; i++) {
+        if (!image.claim.take(image.bytes, pixels, 1)) break;
+        addPlacement(refs[i]!, image);
+      }
+    }
+    this.cidPlaced = placed;
+    if (placed.size && this.active) this.render();
+  }
+
+  private async showImages(): Promise<void> {
+    if (!this.active || this.remoteRun || !this.blocked.length) return;
+    const run = this.remoteRun = new AbortController(); this.wanted = true; this.state = 'loading'; this.renderBanner();
+    const remoteCap = Math.max(0, remoteImageLimits.images - this.cidBySHA.size);
+    const byKey = new Map<string, { fetchId: string; ids: Set<string> }>();
+    for (const entry of this.blocked) {
+      const key = blockedImageGroupKey(entry);
+      const group = byKey.get(key);
+      if (group) {
+        if (group.ids.size < remoteImageLimits.placements) group.ids.add(entry.id);
+        if (!group.fetchId && remoteImageProxyURL(this.owner, entry.id)) group.fetchId = entry.id;
+      } else if (byKey.size < remoteCap) {
+        byKey.set(key, { fetchId: remoteImageProxyURL(this.owner, entry.id) ? entry.id : '', ids: new Set([entry.id]) });
+      }
+    }
+    const toFetch: { fetchId: string; ids: string[] }[] = [];
+    const existingGroups: { image: LoadedImage; missing: string[] }[] = [];
+    for (const { fetchId, ids } of byKey.values()) {
+      const allIds = [...ids];
+      const missing = allIds.filter(id => !this.remoteImages.has(id));
+      if (!missing.length) continue;
+      const already = allIds.map(id => this.remoteImages.get(id)).find(Boolean);
+      if (already) existingGroups.push({ image: already, missing });
+      else if (fetchId) toFetch.push({ fetchId, ids: missing });
+    }
+    const owner = this.owner;
+    const loaded = await Promise.all(toFetch.map(async ({ fetchId, ids }) => {
+      const url = remoteImageProxyURL(owner, fetchId); if (!url) return null;
+      const image = await loadSameOriginImage(url, remoteImageProxyPrefix, run.signal); if (!image) return null;
+      if (this.remoteRun !== run) { image.claim.release(); return null; }
+      this.remoteOwned.add(image); return { ids, image };
+    }));
+    if (this.remoteRun !== run) return;
+    this.remoteRun = null;
+    let added = false;
     // Each load already claimed one placement. Repeats copy the data into the document again, so they
     // pay in full, and only after every distinct image has had its turn.
-    for (const item of loaded) if (item) {
-      const { ids, image } = item; let first = true;
-      for (const id of ids) { if (!first && !image.claim.take(image.bytes, image.width * image.height, 1)) break; first = false; this.images.set(id, image); }
+    for (const item of loaded) if (item && item.ids.length) {
+      this.remoteImages.set(item.ids[0]!, item.image); added = true;
     }
-    this.state = this.images.size ? 'shown' : 'failed'; this.renderBanner(); if (this.images.size) this.render();
+    for (const item of loaded) if (item && item.ids.length > 1) {
+      const { ids, image } = item, pixels = image.width * image.height;
+      for (let i = 1; i < ids.length; i++) {
+        if (!image.claim.take(image.bytes, pixels, 1)) break;
+        this.remoteImages.set(ids[i]!, image); added = true;
+      }
+    }
+    for (const { image, missing } of existingGroups) {
+      const pixels = image.width * image.height;
+      for (const id of missing) {
+        if (!image.claim.take(image.bytes, pixels, 1)) break;
+        this.remoteImages.set(id, image); added = true;
+      }
+    }
+    this.state = this.remoteImages.size ? 'shown' : 'failed'; this.renderBanner();
+    if (added && this.active) this.render();
   }
 
   private renderBanner(): void {
-    const total = this.blocked.length, failed = total - this.images.size, { state } = this;
+    const total = this.blocked.length, failed = total - this.remoteImages.size, { state } = this;
     this.banner.dataset.state = state === 'shown' && failed ? 'partial' : state;
     const text = state === 'loading' ? tr("js.extchat.mail_images_loading") : state === 'blocked' ? tr("js.extchat.mail_images_blocked", total) : failed ? tr("js.extchat.mail_images_failed", failed, total) : tr("js.extchat.mail_images_shown", total);
     if (this.text.textContent !== text) this.text.textContent = text;
@@ -358,9 +381,9 @@ export class MailHTMLFrame {
     const template = el('template');
     // Template contents stay inert in this document: nothing loads or runs while the sizer copies layout.
     template.innerHTML = this.html;
-    sizer.attachShadow({ mode: 'closed' }).append(style, mailSizer(template.content, this.images));
+    sizer.attachShadow({ mode: 'closed' }).append(style, mailSizer(template.content, this.remoteImages, this.cidPlaced));
     frame.setAttribute('sandbox', mailFrameSandbox); frame.referrerPolicy = 'no-referrer'; frame.title = tr("js.extchat.mail_body");
     Object.assign(frame.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', border: '0' });
-    frame.srcdoc = mailFrameDocument(this.html, this.images, dark); this.stage.replaceChildren(sizer, frame);
+    frame.srcdoc = mailFrameDocument(this.html, this.remoteImages, dark, this.cidPlaced); this.stage.replaceChildren(sizer, frame);
   }
 }

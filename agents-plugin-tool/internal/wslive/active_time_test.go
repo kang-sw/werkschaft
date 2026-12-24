@@ -39,6 +39,77 @@ func TestAgentActiveTimeAndSeed(t *testing.T) {
 	}
 }
 
+func TestAgentLastTurnStartedAtProjectionAndSeedFinished(t *testing.T) {
+	st := NewState(ownerKey)
+	if _, err := st.Apply(Event{Kind: KindAgent, LastTurnStartedAt: 1000}, 1000); err == nil {
+		t.Fatal("lead event with LastTurnStartedAt must be rejected")
+	}
+
+	ev := Event{
+		Kind:              KindAgent,
+		AgentID:           "pi:child",
+		AgentKind:         AgentKindPi,
+		Status:            StatusRunning,
+		ActivityStartedAt: 1000,
+		TurnStartedAt:     1000,
+		LastTurnStartedAt: 1000,
+	}
+	mustApply(t, st, ev, 1000)
+	if a := st.Snapshot(1500).Agents[0]; a.LastTurnStartedAt != 1000 || a.TurnStartedAt != 1000 {
+		t.Fatalf("running: %+v", a)
+	}
+
+	// Settled idle/holding row clears open-turn timing while keeping LastTurnStartedAt.
+	ev.Status, ev.TurnStartedAt, ev.ActivityStartedAt, ev.ActiveMs, ev.Holding = StatusDone, 0, 0, 2000, true
+	mustApply(t, st, ev, 3000)
+	if a := st.Snapshot(3500).Agents[0]; a.LastTurnStartedAt != 1000 || a.TurnStartedAt != 0 || a.ActivityStartedAt != 0 {
+		t.Fatalf("holding settled: %+v", a)
+	}
+
+	// Follow-up wakeup overwrites LastTurnStartedAt; subsequent failure preserves it.
+	ev.Status, ev.TurnStartedAt, ev.ActivityStartedAt, ev.LastTurnStartedAt, ev.Holding = StatusRunning, 9000, 9000, 9000, false
+	mustApply(t, st, ev, 9000)
+	ev.Status, ev.TurnStartedAt, ev.ActivityStartedAt, ev.ActiveMs = StatusFailed, 0, 0, 3000
+	mustApply(t, st, ev, 10000)
+
+	snap := st.Snapshot(11000)
+	raw, err := json.Marshal(snap.ForDisk())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"lastTurnStartedAt":9000`) {
+		t.Fatalf("ForDisk JSON omitted lastTurnStartedAt: %s", raw)
+	}
+	var disk Snapshot
+	if err := json.Unmarshal(raw, &disk); err != nil {
+		t.Fatal(err)
+	}
+	// SeedFinished carries LastTurnStartedAt on settled rows without restoring open-turn timing.
+	disk.Agents[0].TurnStartedAt = 9999
+	disk.Agents[0].ActivityStartedAt = 9999
+	seeded := NewState(ownerKey)
+	seeded.SeedFinished(disk)
+	a := seeded.Snapshot(12000).Agents[0]
+	if a.LastTurnStartedAt != 9000 || a.TurnStartedAt != 0 || a.ActivityStartedAt != 0 {
+		t.Fatalf("seeded failed row = %+v", a)
+	}
+
+	// Zero LastTurnStartedAt is omitted from JSON (T0).
+	evZero := Event{Kind: KindAgent, AgentID: "pi:legacy", AgentKind: AgentKindPi, Status: StatusDone, LastTurnStartedAt: -5}
+	mustApply(t, seeded, evZero, 13000)
+	for _, row := range seeded.Snapshot(13000).Agents {
+		if row.ID == "pi:legacy" {
+			b, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row.LastTurnStartedAt != 0 || strings.Contains(string(b), "lastTurnStartedAt") {
+				t.Fatalf("legacy/negative row JSON = %s", b)
+			}
+		}
+	}
+}
+
 func TestPiAgentAuthoritativeActiveTime(t *testing.T) {
 	st := NewState(ownerKey)
 	ev := Event{Kind: KindAgent, AgentID: "pi:child", AgentKind: AgentKindPi, Status: StatusRunning, TurnStartedAt: 1000}

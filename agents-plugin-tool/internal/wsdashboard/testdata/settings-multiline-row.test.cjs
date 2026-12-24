@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const catalog = JSON.parse(readAssetSource('wsdashboard', 'dashboard-settings-catalog.json'));
+const rowsControlsSource = readAssetSource('wsdashboard', 'dashboard-settings-rows-controls.js');
 const rowsSource = readAssetSource('wsdashboard', 'dashboard-settings-rows.js');
 const tierMatrixSource = readAssetSource('wsdashboard', 'dashboard-settings-tier-matrix.js');
 const jsSource = readAssetSource('wsdashboard', 'dashboard-settings.js');
@@ -224,10 +225,14 @@ function mountSettings(entries) {
   };
 
   vm.createContext(sandbox);
+  vm.runInContext(rowsControlsSource, sandbox, { filename: 'dashboard-settings-rows-controls.js' });
   vm.runInContext(rowsSource, sandbox, { filename: 'dashboard-settings-rows.js' });
   vm.runInContext(tierMatrixSource, sandbox, { filename: 'dashboard-settings-tier-matrix.js' });
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-settings-nav.js'), sandbox, { filename: 'dashboard-settings-nav.js' });
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-settings-search.js'), sandbox, { filename: 'dashboard-settings-search.js' });
+  for (const file of ['dashboard-settings-sections.js', 'dashboard-settings-render.js']) {
+    vm.runInContext(readAssetSource('wsdashboard', file), sandbox, {filename: file});
+  }
   vm.runInContext(jsSource, sandbox, { filename: 'dashboard-settings.js' });
   return { content, requests };
 }

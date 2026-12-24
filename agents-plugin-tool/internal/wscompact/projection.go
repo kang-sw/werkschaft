@@ -141,7 +141,7 @@ func stampKey(stamp string) string {
 // Only compaction restores enable omission; restart checkpoints may also carry
 // a dialog and must retain the existing recent-mail projection.
 func (p *MailProjection) ProjectRestore(payload, cause string) string {
-	return p.project(payload, cause == "compaction" && strings.Contains(payload, "<dialog>"))
+	return p.project(payload, cause == "compaction" && HasStructuralDialog(payload))
 }
 
 func (p *MailProjection) Project(payload string) string {

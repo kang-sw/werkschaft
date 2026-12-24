@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -254,13 +253,19 @@ type AgentSessionMeta struct {
 	// WorkflowModeApplied is the hosted lead's validated launch-pin mode
 	// (logical wsflow baseline for a legacy unstamped record);
 	// WorkflowModeEffective is its scoped config's live resolved mode
-	// at the last runner settlement; WorkflowModeStale is their
-	// mismatch; WorkflowModeFallback mirrors the resolution's
-	// plain-folder fallback and never triggers stale by itself. RAM
-	// only, refreshed by the runner at cold boundaries — never resolved
-	// on a dashboard read.
+	// at the last runner settlement; WorkflowModeActive is the active
+	// mode for leadership and badge display (validated applied once
+	// launched, else effective pre-launch); WorkflowModeOverride is true
+	// only when WorkflowModeActive differs from the workspace default
+	// mode; WorkflowModeStale is the applied-vs-effective mismatch;
+	// WorkflowModeFallback mirrors the resolution's plain-folder
+	// fallback and never triggers stale by itself. RAM only, refreshed
+	// by the runner at cold boundaries — never resolved on a dashboard
+	// read.
 	WorkflowModeApplied   string `json:"workflow_mode_applied,omitempty"`
 	WorkflowModeEffective string `json:"workflow_mode_effective,omitempty"`
+	WorkflowModeActive    string `json:"workflow_mode_active,omitempty"`
+	WorkflowModeOverride  bool   `json:"workflow_mode_override,omitempty"`
 	WorkflowModeStale     bool   `json:"workflow_mode_stale,omitempty"`
 	WorkflowModeFallback  bool   `json:"workflow_mode_fallback,omitempty"`
 	HasProcess            bool
@@ -440,6 +445,13 @@ type AgentAccountSlotHost interface {
 // the current slot. No credential material crosses this boundary.
 type AgentSignInHost interface {
 	AccountSignedIn(harness, slotID string)
+}
+
+// AgentOpenRouterKeyHost receives shared OpenRouter key material changes
+// (add, update, or removal — not metadata-only verification rechecks).
+// No credential material crosses this boundary.
+type AgentOpenRouterKeyHost interface {
+	OpenRouterKeyChanged()
 }
 
 // AgentAccountSlotRevisionHost is an optional AgentAccountSlotHost extension
@@ -814,21 +826,7 @@ func (c *SnapshotCache) readLiveStoresClock(h io.Writer, stateDir, replyID strin
 		kind  LiveStores
 		names func() ([]string, error)
 	}{
-		{"model-evidence", LiveObserved, func() ([]string, error) {
-			var names []string
-			for _, name := range []string{wslive.ObservedLogName, wslive.ObservedLogPreviousName, wslive.ObservedDirName} {
-				info, err := wsstate.Stat(filepath.Join(sessionDir, name))
-				if os.IsNotExist(err) {
-					names = append(names, name+" absent")
-					continue
-				}
-				if err != nil {
-					return nil, err
-				}
-				names = append(names, fmt.Sprintf("%s size=%d mtime=%d", name, info.Size(), info.ModTime().UnixNano()))
-			}
-			return names, nil
-		}},
+		{"model-evidence", LiveObserved, func() ([]string, error) { return observedFingerprintNames(sessionDir) }},
 		{"ring", LiveRing, func() ([]string, error) { return wslive.RingFingerprint(wslive.RingDir(sessionDir)) }},
 		{"inbox", LiveInbox, func() ([]string, error) {
 			dir := wsinbox.Dir(sessionDir)
@@ -850,20 +848,29 @@ func (c *SnapshotCache) readLiveStoresClock(h io.Writer, stateDir, replyID strin
 			if list != nil {
 				namesFn = func() ([]string, error) { return list(store.tag, store.names) }
 			}
-			previous.parts[i] = ""
-			if names, err := namesFn(); err == nil {
-				var print strings.Builder
-				print.WriteString("\x00" + store.tag)
-				for _, name := range names {
-					print.WriteString("\x00" + name)
-				}
-				previous.parts[i] = print.String()
+			if store.kind == LiveObserved {
+				previous.parts[i] = c.observedFingerprint(sessionDir, now, namesFn)
+			} else {
+				previous.parts[i] = liveStorePrint(store.tag, namesFn)
 			}
 		}
 		io.WriteString(h, previous.parts[i])
 	}
 	previous.known = AllLiveStores
 	return previous, updatedAt, staleAt
+}
+
+func liveStorePrint(tag string, namesFn func() ([]string, error)) string {
+	names, err := namesFn()
+	if err != nil {
+		return ""
+	}
+	var print strings.Builder
+	print.WriteString("\x00" + tag)
+	for _, name := range names {
+		print.WriteString("\x00" + name)
+	}
+	return print.String()
 }
 
 func (s agentSessions) SetBoardHolds(reg Registration, itemIDs []int, held bool) ([]int, []int, bool, error) {

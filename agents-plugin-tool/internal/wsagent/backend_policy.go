@@ -269,6 +269,11 @@ type LifecyclePolicy struct {
 	// sets it is refused before any EphemeralPool call, whatever tier routing
 	// resolved it to. Zero: eligible.
 	SupervisorIneligible bool
+	// SharedOpenRouterFallback marks a slot-based external backend that injects
+	// the daemon's shared OpenRouter API key in memory when native auth is
+	// absent: its slotCredGen composes the key-change-only OpenRouter generation
+	// and OpenRouterKeyChanged drains its shards and wakes stale leads.
+	SharedOpenRouterFallback bool
 }
 
 // supervisorIneligible reports whether harness's backend registration (the
@@ -431,6 +436,67 @@ type slotHomeBinder interface {
 // shared managed Pi runtime manager.
 type piRuntimeBinder interface {
 	withPiRuntime(mgr *wspiruntime.Manager) Backend
+}
+
+// openRouterFallbackBackend is optionally implemented by a backend that uses
+// the shared OpenRouter fallback key in memory and can report its bound
+// credential source's key-change generation and clear cached model choices.
+type openRouterFallbackBackend interface {
+	openRouterKeyGeneration() uint64
+	clearOpenRouterChoices()
+}
+
+func (r *Runner) usesSharedOpenRouterFallback(harness string) bool {
+	if r == nil {
+		return false
+	}
+	if reg, ok := r.opts.Backends[harness]; ok {
+		if reg.Lifecycle.SharedOpenRouterFallback {
+			return true
+		}
+		if _, ok := reg.Backend.(openRouterFallbackBackend); ok {
+			return true
+		}
+	}
+	return builtinRegistration(harness).Lifecycle.SharedOpenRouterFallback
+}
+
+func (r *Runner) openRouterFallbackBackend(harness string) openRouterFallbackBackend {
+	if r != nil {
+		if reg, ok := r.opts.Backends[harness]; ok && reg.Backend != nil {
+			if fb, ok := reg.Backend.(openRouterFallbackBackend); ok {
+				return fb
+			}
+		}
+	}
+	if fb, ok := builtinRegistration(harness).Backend.(openRouterFallbackBackend); ok {
+		return fb
+	}
+	return nil
+}
+
+func (r *Runner) sharedOpenRouterFallbackHarnesses() []string {
+	if r == nil {
+		return nil
+	}
+	seen := map[string]struct{}{}
+	var names []string
+	for name := range r.opts.Backends {
+		if r.usesSharedOpenRouterFallback(name) {
+			seen[name] = struct{}{}
+			names = append(names, name)
+		}
+	}
+	for _, named := range builtinRegistrations() {
+		if named.reg.Lifecycle.SharedOpenRouterFallback {
+			if _, ok := seen[named.name]; !ok {
+				seen[named.name] = struct{}{}
+				names = append(names, named.name)
+			}
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 func (r *Runner) slotContinuity(backend string) accountSlotContinuity {

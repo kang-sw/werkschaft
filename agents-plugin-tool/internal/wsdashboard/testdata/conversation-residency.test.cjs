@@ -5,9 +5,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { El, parse } = require("./conv-live-harness.cjs");
+const { readAssetSource } = require("./asset-source.cjs");
 const assets = path.join(__dirname, "../assets");
 const shared = path.join(__dirname, "../../wswhiteboard/assets");
-const source = name => fs.readFileSync(path.join(assets, name), "utf8");
 const key = i => "e" + String(i).padStart(4, "0");
 
 function fixture({ count = 12, cap = 4, top = 800, client = 400, rowHeight = 200, payload = null, MutationObserver = null } = {}) {
@@ -102,8 +102,8 @@ function fixture({ count = 12, cap = 4, top = 800, client = 400, rowHeight = 200
   vm.runInContext(fs.readFileSync(path.join(shared, "layout-phase.js"), "utf8"), ctx);
   vm.runInContext(fs.readFileSync(path.join(shared, "residency-ledger.js"), "utf8"), ctx);
   ctx.convo = pane;
-  vm.runInContext(source("dashboard-conversation.js"), ctx);
-  const nav = source("dashboard-conv-navigation.js");
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-conversation.js"), ctx);
+  const nav = readAssetSource("wsdashboard", "dashboard-conv-navigation.js");
   vm.runInContext(nav.slice(nav.indexOf("  var histBefore ="), nav.indexOf("  // --- #entry=")), ctx);
   for (let i = 1; i <= count; i++) {
     const html = '<div class="msg" data-entry="' + key(i) + '" data-height="' + rowHeight + '"><span>exact ' + i + '</span><div><b>body</b><i>tail</i></div></div>';

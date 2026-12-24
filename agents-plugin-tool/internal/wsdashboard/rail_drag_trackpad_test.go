@@ -9,10 +9,15 @@ func TestRailDragTrackpadRelease(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	data, err := dashboardTestAsset("assets/dashboard-rail-interactions.js")
+	drag, err := dashboardTestAsset("assets/dashboard-rail-interactions-drag.js")
 	if err != nil {
 		t.Fatal(err)
 	}
+	inter, err := dashboardTestAsset("assets/dashboard-rail-interactions.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := append(append([]byte(nil), drag...), inter...)
 	js := whiteboardBridgeFunctions(t, string(data), "rdMove", "rdEnd")
 	runNode(t, "rail trackpad release", `
 var assert = require('assert'), timers = new Map(), next = 0, rdrag, drops = 0, releases = 0, overs = 0, rdragged = false, RD_SLOP = 5;
@@ -20,7 +25,7 @@ function setTimeout(f) { timers.set(++next, f); return next; }
 function clearTimeout(id) { timers.delete(id); }
 function flush() { var a = [...timers.values()]; timers.clear(); a.forEach(f => f()); }
 var root = {classList:{remove(){}}};
-function rdOver() { overs++; } function rdBegin() { rdrag.on = true; } function rdMigMark() {} function rdLine() {} function rdHint() {} function rdKid() {} function railMarks() {} function railRelease() { releases++; } function rdDrop() { drops++; } function rdSave() { drops++; }
+function rdOver() { overs++; } function rdBegin() { rdrag.on = true; } function rdMigMark() {} function rdVGroupClear() {} function rdLine() {} function rdHint() {} function rdKid() {} function railMarks() {} function railRelease() { releases++; } function rdDrop() { drops++; } function rdSave() { drops++; }
 `+js+`
 function start(on) { rdrag = {id:1,on:on,item:{isConnected:true,classList:{remove(){}}},z:{ref:'target'},noop:false}; return rdrag; }
 function move(buttons) { rdMove({pointerId:1,pointerType:'mouse',buttons:buttons,clientX:20,clientY:20,preventDefault(){}}); }

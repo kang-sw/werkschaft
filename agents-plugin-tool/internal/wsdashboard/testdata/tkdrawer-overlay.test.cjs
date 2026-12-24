@@ -8,8 +8,8 @@ const { readAssetSource } = require('./asset-source.cjs');
 
 const assetsDir = path.join(__dirname, '../assets');
 const trackerRenderSrc = readAssetSource('wsdashboard', 'tracker-render.js');
-const trackerMountSrc = fs.readFileSync(path.join(assetsDir, 'tracker-mount.js'), 'utf8');
-const dashboardRailSrc = fs.readFileSync(path.join(assetsDir, 'dashboard-rail.js'), 'utf8');
+const trackerMountSrc = readAssetSource('wsdashboard', 'tracker-mount.js');
+const dashboardRailSrc = readAssetSource('wsdashboard', 'dashboard-rail.js');
 const dashboardLifecycleSrc = readAssetSource('wsdashboard', 'dashboard.js');
 const shellSrc = fs.readFileSync(path.join(assetsDir, 'shell.js'), 'utf8');
 
@@ -356,9 +356,9 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
   const rootAttrs = Object.create(null);
   const rootClasses = new Set();
   const tkdrawer = makeEl('tkdrawer', ['tk', 'tk-drawer']);
-  tkdrawer.getClientRects = () => (tkdrawer.hasAttribute('open') ? [{}] : []);
+  tkdrawer.getClientRects = () => [{ left: 0, top: 0, right: 1200, bottom: 0 }];
   const chatdrawer = makeEl('ecdrawer', ['tk', 'tk-drawer', 'ec-drawer']);
-  chatdrawer.getClientRects = () => (chatdrawer.hasAttribute('open') ? [{}] : []);
+  chatdrawer.getClientRects = () => [{ left: 0, top: 0, right: 1200, bottom: 0 }];
   const parentWin = {};
 
   function fireAttr(el, name) {

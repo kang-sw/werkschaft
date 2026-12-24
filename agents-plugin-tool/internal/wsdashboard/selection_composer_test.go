@@ -291,7 +291,7 @@ func selectionProductionRuntime(t *testing.T) string {
 	// the real controller and its convoVisible/atBottom/pinConvo/followConvo
 	// wrappers load as shipped (with no #convo in the fixture it returns its
 	// inert API, exactly as on a page without a conversation).
-	source += selectionActualSource(t, read("dashboard-convo-scroll.js"), nil, []string{"createConvoScroll", "convoVisible", "atBottom", "pinConvo", "followConvo"}, false)
+	source += selectionActualSource(t, read("dashboard-convo-scroll-core.js")+read("dashboard-convo-scroll.js"), nil, []string{"createConvoScroll", "convoVisible", "atBottom", "pinConvo", "followConvo"}, false)
 	source += selectionActualSource(t, read("dashboard-stream.js"), []string{"routerStack ="}, nil, false)
 	source += selectionActualSource(t, read("dashboard-board.js")+read("dashboard-board-staging.js"), []string{"boardSeen =", "boardOwn =", "boardChanges ="}, []string{"boardFlushViewed"}, false)
 	source += read("dashboard-bundles.js")
@@ -351,8 +351,9 @@ host.context.window.WsTextFile = require(path.resolve('../../frontend/src/textfi
 // drive it from the fixture clock so advance() flushes it.
 if(typeof host.context.window.requestAnimationFrame!=='function'){host.context.window.requestAnimationFrame=f=>host.context.setTimeout(()=>f(0),16);host.context.window.cancelAnimationFrame=id=>host.context.clearTimeout(id);}
 vm.runInContext(`+quoted(selectionRuntimeEnvironment)+`,host.context);
-['toast.js','mention.js','capsules.js','ws-input.js','rail.js'].forEach(n=>vm.runInContext(fs.readFileSync(path.join('assets',n),'utf8'),host.context));
-vm.runInContext(fs.readFileSync('../wswhiteboard/assets/board-popup-composer.js','utf8'),host.context);
+['toast.js','mention.js','capsules.js','ws-input.js'].forEach(n=>vm.runInContext(require(path.resolve('testdata/asset-source.cjs')).readAssetSource('wsdashboard',n),host.context));
+vm.runInContext(require(path.resolve('testdata/asset-source.cjs')).readAssetSource('wsdashboard','rail.js'),host.context);
+vm.runInContext(require(path.resolve('testdata/asset-source.cjs')).readAssetSource('wswhiteboard','board-popup-composer.js'),host.context);
 vm.runInContext(`+quoted(selectionProductionRuntime(t))+`,host.context);
 // These cases retain the separate-chip fallback path; the browser suite
 // exercises the live inline editor and its ordered capsule delivery.
@@ -546,9 +547,13 @@ process.stdout.write(bad.join("\n"));
 
 func selectionDraftSource(t *testing.T) string {
 	t.Helper()
-	// Read the drafts fragment directly so the harness does not depend on
-	// which pages.go fragment follows it in the merged dashboard.js.
-	block := mustAsset(t, "dashboard-drafts.js")
+	// Read the draft fragments in loader order so the harness does not depend on
+	// which pages.go fragment follows them in the merged dashboard.js.
+	block := mustAsset(t, "dashboard-drafts.js") +
+		mustAsset(t, "dashboard-drafts-store.js") +
+		mustAsset(t, "dashboard-drafts-commit-prep.js") +
+		mustAsset(t, "dashboard-drafts-commit.js") +
+		mustAsset(t, "dashboard-drafts-recovery.js")
 	if !strings.HasPrefix(block, "  // --- per-session drafts -") {
 		t.Fatal("missing draft section")
 	}

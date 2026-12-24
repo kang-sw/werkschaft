@@ -22,16 +22,37 @@ const (
 	// middle-eliding a tool call's argument preview.
 	ToolArgsKeepBytes = 150
 
-	dialogOpenTag     = "<dialog>"
-	dialogCloseTag    = "</dialog>"
-	toolGroupOpenTag  = "<tool-calls>"
-	toolGroupCloseTag = "</tool-calls>"
+	// Element names renderDialog and renderDialogItem emit inside a dialog
+	// section; dialogEntryTagNames shares them with StripCheckpointDialog.
+	dialogTagName    = "dialog"
+	toolGroupTagName = "tool-calls"
+	messageTagName   = "message"
+	mailTagName      = "mail"
+	wakeTagName      = "wake"
+	commandTagName   = "command"
+
+	// dialogHeading is the Markdown heading line renderDialog writes first.
+	dialogHeading = "## Dialog"
+
+	dialogOpenTag     = "<" + dialogTagName + ">"
+	dialogCloseTag    = "</" + dialogTagName + ">"
+	toolGroupOpenTag  = "<" + toolGroupTagName + ">"
+	toolGroupCloseTag = "</" + toolGroupTagName + ">"
+	messageCloseTag   = "</" + messageTagName + ">"
+	mailCloseTag      = "</" + mailTagName + ">"
+	wakeCloseTag      = "</" + wakeTagName + ">"
+	commandCloseTag   = "</" + commandTagName + ">"
 
 	restoredMailMaxBytes      = 1024
 	restoredMailGenericNotice = "[mail body truncated at 1 KiB; full body not retained in mailbox history]"
 )
 
 var (
+	// dialogEntryTagNames lists every framing element whose raw closing tag the
+	// dialog renderer may emit inside a rendered dialog section. All other raw
+	// framing closes are section-level boundaries outside any dialog.
+	dialogEntryTagNames = []string{dialogTagName, toolGroupTagName, messageTagName, mailTagName, wakeTagName, commandTagName}
+
 	dialogWrapperBytes    = len(dialogOpenTag) + 1 + len(dialogCloseTag) + 1
 	toolGroupWrapperBytes = len(toolGroupOpenTag) + 1 + len(toolGroupCloseTag) + 1
 
@@ -272,7 +293,7 @@ func selectDialog(items []DialogItem, budgetBytes int, secrets []string) []rende
 
 func renderDialog(pointer string, selected []renderedDialogEntry, secrets []string) string {
 	var out strings.Builder
-	out.WriteString("## Dialog\n")
+	out.WriteString(dialogHeading + "\n")
 	if ptr := strings.TrimSpace(pointer); ptr != "" {
 		out.WriteString(EscapeFramingCloseTags(Scrub(ptr, secrets...)))
 		out.WriteString("\n")
@@ -318,7 +339,7 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 			open.WriteString(` truncated="true"`)
 		}
 		open.WriteString(">")
-		text := formatXMLBlock(open.String(), "</message>", body, innerBudget)
+		text := formatXMLBlock(open.String(), messageCloseTag, body, innerBudget)
 		return renderedDialogEntry{text: text}, true
 
 	case DialogTool:
@@ -395,15 +416,15 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 			appendAttr(&attrs, "timestamp", item.Timestamp.UTC().Format(time.RFC3339))
 		}
 		if body == "" {
-			return renderedDialogEntry{text: "<mail" + attrs.String() + "/>"}, true
+			return renderedDialogEntry{text: "<" + mailTagName + attrs.String() + "/>"}, true
 		}
 		budget := max(0, innerBudget-mailProjectionAllowance)
 		var text string
 		if id := mailKey(item.HistoryKey); id != "" {
 			budget = max(0, min(innerBudget, restoredMailMaxBytes)-mailProjectionAllowance)
-			text = formatRestoredMailBlock("<mail"+attrs.String()+">", "</mail>", body, budget, item.Truncated, id)
+			text = formatRestoredMailBlock("<"+mailTagName+attrs.String()+">", mailCloseTag, body, budget, item.Truncated, id)
 		} else {
-			text = formatXMLBlock("<mail"+attrs.String()+">", "</mail>", body, budget)
+			text = formatXMLBlock("<"+mailTagName+attrs.String()+">", mailCloseTag, body, budget)
 		}
 		return renderedDialogEntry{text: text, projectionBytes: mailProjectionAllowance}, true
 
@@ -431,7 +452,7 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 			appendAttr(&attrs, "timestamp", item.Timestamp.UTC().Format(time.RFC3339))
 		}
 		if body == "" {
-			return renderedDialogEntry{text: "<wake" + attrs.String() + "/>"}, true
+			return renderedDialogEntry{text: "<" + wakeTagName + attrs.String() + "/>"}, true
 		}
 		mailID := mailKey(item.pairedMailID)
 		if mailID == "" {
@@ -444,11 +465,11 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 			body = stripDeliveryHeader(strings.TrimLeft(rawBody, " \t\r\n"))
 			body = strings.TrimSpace(annotateMailEnvelopes(body))
 			body = displayMailEnvelopes(body)
-			text, allowance := formatRestoredMailWake("<wake"+attrs.String()+">", "</wake>", body, min(innerBudget, restoredMailMaxBytes), item.Truncated, mailID)
+			text, allowance := formatRestoredMailWake("<"+wakeTagName+attrs.String()+">", wakeCloseTag, body, min(innerBudget, restoredMailMaxBytes), item.Truncated, mailID)
 			return renderedDialogEntry{text: text, projectionBytes: allowance}, true
 		}
 		allowance := mailProjectionAllowance * len(envelopeRE.FindAllStringIndex(body, -1))
-		text := formatXMLBlock("<wake"+attrs.String()+">", "</wake>", body, max(0, innerBudget-allowance))
+		text := formatXMLBlock("<"+wakeTagName+attrs.String()+">", wakeCloseTag, body, max(0, innerBudget-allowance))
 		return renderedDialogEntry{text: text, projectionBytes: allowance}, true
 
 	case DialogCommand:
@@ -463,9 +484,9 @@ func renderDialogItem(item DialogItem, innerBudget int, secrets []string) (rende
 			appendAttr(&attrs, "timestamp", item.Timestamp.UTC().Format(time.RFC3339))
 		}
 		if body == "" {
-			return renderedDialogEntry{text: "<command" + attrs.String() + "/>"}, true
+			return renderedDialogEntry{text: "<" + commandTagName + attrs.String() + "/>"}, true
 		}
-		text := formatXMLBlock("<command"+attrs.String()+">", "</command>", body, innerBudget)
+		text := formatXMLBlock("<"+commandTagName+attrs.String()+">", commandCloseTag, body, innerBudget)
 		return renderedDialogEntry{text: text}, true
 
 	default:

@@ -298,12 +298,95 @@ class SkillDispatchContractsTest(unittest.TestCase):
         lead = playbook_source("lead-run")
         for stem, authority in {
             "ticket-selector": "read-only",
-            "ticket-fact-populator": "workdir-write",
+            "ticket-handler": "workdir-write",
             "ticket-classifier": "read-only",
         }.items():
             with self.subTest(stem=stem):
                 self.assertIn(f'**Bundled launch** `{stem}`, authority: "{authority}"', " ".join(lead.split()))
         self.assertIn("bundled and fallback", lead)
+        # Missing Route Facts ground via ticket-handler populate-facts; the
+        # lead captures the branch and the handler owns the grounding commit.
+        normalized = " ".join(lead.split())
+        self.assertIn(
+            "Missing/incomplete Route Facts \u2192 capture the current Git branch before dispatch "
+            "and pass it as the explicit commit branch to **Bundled launch** `ticket-handler`, "
+            'authority: "workdir-write", operation `populate-facts` '
+            "(handler owns the grounding commit on that named branch \u2014 do not infer a worker `impl` branch;",
+            normalized)
+        self.assertNotIn("**Bundled launch** `ticket-fact-populator`", normalized)
+
+    def test_ticket_handler_unification_preserves_safety_contracts(self):
+        def normalized(path):
+            return " ".join(path.read_text(encoding="utf-8").split())
+
+        alias_path = RSRC_DIR / "ticket-fact-populator" / "ticket-fact-populator.md"
+        alias_raw = alias_path.read_text(encoding="utf-8")
+        alias = " ".join(alias_raw.split())
+        handler = normalized(RSRC_DIR / "ticket-handler" / "ticket-handler.md")
+        # Alias leaf authority: legacy identity stays, but execution is inline
+        # with zero spawns and only an explicit commit branch authorizes a commit.
+        head = alias_raw.split("---", 2)[1]
+        for field in ("kind: render", "delegates: false", "role: delegate", "tier: medium",
+                      "tier-role: ticket-fact-populator", "tier-parent: review:*"):
+            self.assertIn(field, head.splitlines())
+        for phrase in (
+            "Deprecated alias for `ticket-handler` (`populate-facts`)",
+            '{{.McpNamespace}}/playbook.read(name: "ticket-handler"',
+            "**Zero child spawns:** ignore delegation in `ticket-handler`",
+            "**only** on an explicit commit branch (caller-supplied named Git branch; "
+            "never infer authorization from current branch alone), else leave uncommitted",
+            "return `ticket-handler`'s exact `populate-facts` report",
+        ):
+            with self.subTest(alias=phrase):
+                self.assertIn(phrase, alias)
+        self.assertIn(
+            "**Leaf alias (`ticket-fact-populator`):** run Ground inline with **zero child spawns**",
+            handler)
+        # Shared populate-facts report for handler and leaf alias entry paths.
+        report = handler.split("For `populate-facts`", 1)[1]
+        self.assertIn(
+            "keep `status: decisions | done | blocked`, `tickets:`, `items:` (`decisions`), "
+            "`auto_confirmed:` (when any), `settled:` (when any), `commit:` (only if committed), "
+            "`blocker:`, `omitted:`, and add per ticket:",
+            handler)
+        for token in ("edited:", "corrections:", "decision_gaps:", "unverified:",
+                      "prior_contradictions:", "relations:", "Evidence:"):
+            with self.subTest(report_token=token):
+                self.assertIn(token, report)
+        # Skipped design stamps completeness only; revise is the exception.
+        for phrase in (
+            "keep `sage-review-design: skipped`",
+            "Never stamp `skipped` or unreviewed body.",
+            'Non-`revise` design `skipped` \u2192 `stage: "completeness"` only '
+            "(never pass retained design to `combined`)",
+            "**`revise`:** design only regardless of posture",
+            "If gate resolves `skipped`, skip the self-check and completeness-only stamp path "
+            "and stamp nothing, else stamp design.",
+        ):
+            with self.subTest(skipped=phrase):
+                self.assertIn(phrase, handler)
+        # Retained verdicts stay clean-only and slim re-review stays selective.
+        for phrase in (
+            "Retain a prior verdict **only** when clean or all issues resolved AND cited surfaces unchanged.",
+            'Both active with current/retained clean verdicts \u2192 `stage: "combined"` with `[design, completeness]`',
+            "rerun `ticket-reviewer-design` (prior findings / batch `delta`) **only** if architecture, "
+            "scope, phase contracts, deps, or a flagged design premise changed",
+            "Rerun `ticket-reviewer-completeness` **only** if cited sections/relations or phase "
+            "structure/verification changed",
+        ):
+            with self.subTest(retained=phrase):
+                self.assertIn(phrase, handler)
+        # Superseding results invalidate both confirmation paths before move/commit.
+        for phrase in (
+            "**Superseding-result invalidation:** immediately before step 6 \u2014 on **both** explicit "
+            "`confirm` AND auto-proceed \u2014 check for any superseding complete reviewer result.",
+            "Changed outcome invalidates earlier stamps and pending confirmation/auto-proceed "
+            "\u2192 resume step 4 verdict processing",
+            "`confirm` \u2192 step 6 unless invalidated in step 4.",
+            "**Move & Commit** (valid only after step 4 superseding check)",
+        ):
+            with self.subTest(superseding=phrase):
+                self.assertIn(phrase, handler)
 
     def test_inline_implementer_dispatch_and_report_uses_size(self):
         lead = playbook_source("lead-delegate")

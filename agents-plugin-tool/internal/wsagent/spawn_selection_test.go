@@ -184,3 +184,88 @@ func TestSeedSpawnRowsGloballyNewestIdleGrandchild(t *testing.T) {
 		t.Fatal("older sibling displaced newer grandchild")
 	}
 }
+
+// The real seed writer keeps protected and known-closed rows, ignores
+// unknown closed rows, and evicts a known idle row the newest window passed.
+func TestSeedSpawnRowsSelectedVsIgnoredChildren(t *testing.T) {
+	r, parent := seedTestTree(t, Options{})
+	addSeedChild(r, "old", "parent", "a")
+	seedNow(parent)
+	if !parent.live.st.HasAgent("pi:old") {
+		t.Fatal("oldest idle row not seeded")
+	}
+
+	running := addSeedChild(r, "run", "parent", "a1")
+	running.turn = true
+	knownClosed := addSeedChild(r, "kclosed", "parent", "a2")
+	knownClosed.closed = true
+	knownClosed.rec.ClosedAt = "2026-01-01T00:00:00Z"
+	unknownClosed := addSeedChild(r, "uclosed", "parent", "a3")
+	unknownClosed.closed = true
+	unknownClosed.rec.ClosedAt = "2026-01-01T00:00:00Z"
+	parent.live.applyQuietBatch(SpawnAgentEvents(closedState(knownClosed.rec), knownClosed.rec.WSKey))
+
+	seedNow(parent)
+	for _, id := range []string{"pi:run", "pi:kclosed"} {
+		if !parent.live.st.HasAgent(id) {
+			t.Fatalf("selected row %s missing", id)
+		}
+	}
+	if parent.live.st.HasAgent("pi:uclosed") {
+		t.Fatal("unknown closed row seeded")
+	}
+
+	// The newest idle window then pushes the known idle row out; the seed
+	// writer evicts it ahead of the shared reducer's retention pass.
+	for i := range wslive.FinishedAgentCap {
+		addSeedChild(r, fmt.Sprintf("f%d", i), "parent", fmt.Sprintf("b%d", i))
+	}
+	seedNow(parent)
+	if !parent.live.st.HasAgent("pi:run") {
+		t.Fatal("protected running row lost")
+	}
+	for i := range wslive.FinishedAgentCap {
+		if id := fmt.Sprintf("pi:f%d", i); !parent.live.st.HasAgent(id) {
+			t.Fatalf("newest-window row %s missing", id)
+		}
+	}
+	if parent.live.st.HasAgent("pi:old") {
+		t.Fatal("known idle row outside the newest window not evicted")
+	}
+}
+
+// A parked (nonresident) row with a surviving live exec job is protected:
+// it stays selected and reports Alive even as the oldest idle row.
+func TestSeedSpawnRowsParkedLiveExecSelected(t *testing.T) {
+	r, parent := seedTestTree(t, Options{})
+	pref := &ParentRef{Kind: ParentConversation, ReplyID: "parent"}
+	if r.parked == nil {
+		r.parked = map[string]bool{}
+	}
+	if r.closedIndex == nil {
+		r.closedIndex = map[string]closedSummary{}
+	}
+	r.parked["parked"] = true
+	r.closedIndex["parked"] = closedSummary{wsKey: "parked-key", state: State{
+		ID: "parked", Backend: "pi", Status: StatusIdle, Label: "parked", CreatedAt: "a", Parent: pref}}
+	r.indexChildLocked(Record{ReplyID: "parked", Parent: pref})
+	counts := map[string]int{"parked": 1}
+	r.exec.live.Store(&counts)
+	for i := range wslive.FinishedAgentCap {
+		addSeedChild(r, fmt.Sprintf("f%d", i), "parent", fmt.Sprintf("b%d", i))
+	}
+
+	seedNow(parent)
+	row, ok := seedRow(parent, "pi:parked")
+	if !ok {
+		t.Fatal("parked LiveExec row omitted")
+	}
+	if !row.Alive {
+		t.Fatalf("parked LiveExec row not alive: %+v", row)
+	}
+	for i := range wslive.FinishedAgentCap {
+		if id := fmt.Sprintf("pi:f%d", i); !parent.live.st.HasAgent(id) {
+			t.Fatalf("newest-window row %s missing", id)
+		}
+	}
+}

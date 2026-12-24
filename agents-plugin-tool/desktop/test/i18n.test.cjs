@@ -81,7 +81,19 @@ test('translate interpolates named values and leaves missing placeholders intact
 test('cutover consent copy is verbatim in both locales with runtime versions', () => {
   const en = translate('en', 'cutover.consent.message', { target: '0.57.0', prev: '0.56.2' });
   assert.match(en, /Active sessions from the previous version \(0\.56\.2\) must stop before Werkschaft 0\.57\.0 can start\./);
-  assert.match(en, /• Stop Sessions and Upgrade: Stops running sessions and background jobs in one step, then starts the 0\.57\.0 upgrade\./);
+  assert.match(en, /• Stop Sessions and Upgrade: Stops running sessions and background jobs, then starts the 0\.57\.0 upgrade\./);
+  assert.match(en, /force-stops its remaining background processes and retries automatically/);
+  assert.match(en, /or shows the normal connection failure if it cannot continue/);
+  assert.equal(en.includes('앱이 종료됩니다'), false);
+  const enForce = translate('en', 'cutover.forceRetry.message', { reason: 'termination_failed', survivors: '• ws-mcp.exe (PID 4242)' });
+  assert.match(enForce, /Reason: termination_failed/);
+  assert.match(enForce, /• ws-mcp\.exe \(PID 4242\)/);
+  assert.match(enForce, /Force-Stop All ws-mcp and Retry/);
+  assert.equal(translate('en', 'common.forceStopAllWerkschaftRetry'), 'Force-Stop All ws-mcp and Retry');
+  assert.equal(translate('ko', 'common.forceStopAllWerkschaftRetry'), '모든 ws-mcp 강제 종료 후 재시도');
+  assert.match(translate('en', 'cutover.floorUnknown'), /nothing was stopped/);
+  assert.match(translate('en', 'cutover.floorUnknown'), /Install a current Werkschaft release, then retry\./);
+  assert.match(translate('ko', 'cutover.floorUnknown'), /최신 Werkschaft 릴리스를 설치한 뒤 다시 시도하세요/);
   assert.match(en, /• Cancel: Keeps your current sessions running\./);
   const ko = translate('ko', 'cutover.consent.message', { target: '0.57.0', prev: '0.56.2' });
   assert.match(ko, /Werkschaft 0\.57\.0 버전을 시작하려면 이전 버전\(0\.56\.2\)에서 실행 중인 세션과 작업을 먼저 종료해야 합니다\./);
@@ -137,13 +149,30 @@ test('shell updater error normalization stays strict before localization', () =>
 test('tray and app menus localize in ko while en defaults stay unchanged', () => {
   const tray = trayMenu.trayTemplate(trayMenu.menuLabel(null, 'ko'), () => {}, null, 'ko');
   assert.deepEqual(tray.map((i) => (i.type === 'separator' ? '-' : i.label)),
-    ['Werkschaft 열기', '업데이트 확인…', '진단', '-', '창 닫기', '백그라운드까지 완전 종료…']);
+    ['Werkschaft 열기', '업데이트 확인…', '진단', '-', '강제 새로고침', '창 다시 열기', '-', '창 닫기', '백그라운드까지 완전 종료…']);
   const menu = trayMenu.appMenuTemplate({ platform: 'win32', updateLabel: 'x', click: () => {}, locale: 'ko' });
   assert.equal(menu.find((m) => m.label === '연결').submenu.find((i) => i.id === trayMenu.MENU.COPY_LOGIN).label, '브라우저 로그인 링크 복사');
   assert.ok(menu.find((m) => m.label === '보기'));
   assert.equal(trayMenu.devtoolsItem('darwin', 'ko').label, '개발자 도구 토글');
   assert.equal(trayMenu.devtoolsItem('win32').label, 'Open Developer Tools');
   assert.equal(trayMenu.CHECK_LABEL, 'Check for Updates…');
+});
+
+test('renderer recovery keys exist in both locales without ampersands (261224, (7365)c)', () => {
+  const keys = ['tray.reopenWindow', 'recovery.unresponsive.title', 'recovery.unresponsive.message',
+    'recovery.unresponsive.detail', 'recovery.unresponsive.keepWaiting', 'recovery.unresponsive.forceReload',
+    'recovery.unresponsive.reopenWindow'];
+  for (const key of keys) {
+    for (const locale of ['en', 'ko']) {
+      const value = messages[locale][key];
+      assert.equal(typeof value, 'string', `${locale} ${key}`);
+      assert.ok(value.length > 0, `${locale} ${key}`);
+      assert.equal(value.includes('&'), false, `${locale} ${key}`);
+    }
+  }
+  assert.equal(messages.en['recovery.unresponsive.keepWaiting'], 'Keep Waiting');
+  assert.equal(messages.ko['recovery.unresponsive.forceReload'], messages.ko['tray.forceReload']);
+  assert.equal(messages.ko['tray.reopenWindow'], '창 다시 열기');
 });
 
 test('main-policy titles localize fallback and recovery surfaces', () => {
@@ -190,6 +219,7 @@ test('known daemon refusal reasons localize at presentation sinks only, unknown 
     ['Active 0.55.x sessions or holders must stop before 0.56.0 can start.', 'cutover.abort.holdersActiveRefusal'],
     ['Some 0.55.x session records could not be resolved. Finish or close the original 0.55.x owner, then retry.', 'cutover.abort.recordsUnresolved'],
     ['The selected daemon is below the daemon-minor floor and will not be started.', 'daemonRefusal.belowFloor'],
+  ['The daemon version history could not be verified, so nothing was stopped and no older version was started. Install a current Werkschaft release, then retry.', 'cutover.floorUnknown'],
     ['The daemon did not finish starting, and the daemon-minor floor has already advanced, so no older version can be started instead. Retry to finish starting the staged update.', 'cutover.abort.postFloor'],
     ['Invalid cutover owner proof', 'daemonRefusal.invalidCutoverProof'],
   ]);

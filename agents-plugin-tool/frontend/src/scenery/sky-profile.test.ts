@@ -2,16 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SKY_QUALITY_PROFILES, resolveSkyProfile, estimateSkyVramBytes, estimateNoise3DBytes, FULL_SKY_PROFILE_2X, FULL_SKY_PROFILE, RAIL_COMPACT_SKY_PROFILE, TARGETS_PER_UNIT } from './sky-profile.ts';
 
-test('quality profiles preserve full dimensions and halve compact cloud resolution', () => {
+test('quality profiles preserve full dimensions; the rail spends fewer texels on a denser forward window', () => {
   const full = resolveSkyProfile('full'), rail = resolveSkyProfile('rail-compact');
   assert.deepEqual(full.layers.map(l => [l.w, l.h]), [[1024, 256], [2048, 512], [2048, 512], [2048, 512]]);
+  assert.deepEqual(rail.layers.map(l => [l.w, l.h]), [[256, 192], [640, 320], [640, 320], [640, 320]]);
   rail.layers.forEach((layer, i) => {
-    const original = full.layers[i]!;
-    assert.equal(layer.w, original.w / 2);
-    assert.equal(layer.h, original.h / 2);
-    assert.equal(layer.texelRad, original.texelRad * 2);
-    assert.equal(layer.period, original.period);
+    const original = full.layers[i]!, halfW = original.w / 2, halfH = original.h / 2;
+    assert.equal(original.period, Math.PI, 'a mirrored half turn closes the circle');
+    assert.ok(Math.abs(original.texelRad - original.period / original.w) < 6e-5);
+    assert.equal(layer.periodDeg, 150);
+    assert.ok(Math.abs(layer.period - 150 * Math.PI / 180) < 1e-12);
+    assert.ok(Math.abs(layer.texelRad - layer.period / layer.w) < 1e-6);
     assert.deepEqual(layer.el, original.el);
+    assert.ok(layer.w * layer.h < halfW * halfH, 'fewer texels than a half-size full atlas');
+    assert.ok(layer.w / layer.period > 0.59 * halfW / original.period && layer.h >= 1.25 * halfH, 'about the density of the full atlas at the size it is shown');
+    assert.equal(layer.h % 64, 0);
+    assert.equal(layer.w / 64 % rail.burstTiles, 0, 'every burst stays on one strip');
   });
   assert.deepEqual([full.shadowSize, rail.shadowSize], [256, 128]);
   assert.deepEqual([full.shadowExtentM, rail.shadowExtentM], [4000, 4000]);
@@ -19,7 +25,6 @@ test('quality profiles preserve full dimensions and halve compact cloud resoluti
   assert.deepEqual([full.precipCount, rail.precipCount], [2800, 900]);
   assert.equal(rail.burstTiles, 2);
   assert.equal(rail.maxFadesPerFrame, 5);
-  assert.equal(rail.amortizePreview, true);
   assert.deepEqual(resolveSkyProfile().enabledMask, [true, true, true, true, true]);
 });
 
@@ -31,12 +36,13 @@ test('VRAM includes HDR cloud banks, byte shadows, four LUTs, solid fallbacks an
   const fallback = estimateSkyVramBytes('full', undefined, [], false);
   assert.equal(full.atmosphereBytes, air);
   assert.equal(fallback.totalBytes, 8 + air/2 + 27.75 * 1024 ** 2 + estimateNoise3DBytes(64));
-  assert.equal(rail.totalBytes, 8 + air + 54.75 * 1024 ** 2 / 4 + estimateNoise3DBytes(32));
+  assert.deepEqual(rail.layerBytes, [256 * 192 * 24, 640 * 320 * 24, 0, 640 * 320 * 24]);
+  assert.equal(rail.totalBytes, 8 + air + (256 * 192 + 2 * 640 * 320) * 24 + 128 * 128 * 12 + estimateNoise3DBytes(32));
   assert.equal(full.totalBytes, 8 + air + 54.75 * 1024 ** 2 + estimateNoise3DBytes(64));
   assert.ok(rail.totalMiB <= 15);
   assert.ok(1 - rail.totalBytes / full.totalBytes >= 0.70);
   const cirrus = resolveSkyProfile('rail-compact', ['cirrus']);
-  assert.deepEqual(cirrus.vram.layerBytes, [512 * 128 * 24, 0, 0, 0]);
+  assert.deepEqual(cirrus.vram.layerBytes, [256 * 192 * 24, 0, 0, 0]);
   assert.equal(cirrus.vram.shadowBytes, 0);
   assert.equal(cirrus.vram.noiseBytes, estimateNoise3DBytes(32));
   assert.ok(cirrus.vram.totalMiB < 2.1);
@@ -60,7 +66,7 @@ test('full tiers keep cirrus fixed, reserve three targets, and leave compact pin
   assert.equal(full.tier, 1);
   assert.equal(high.tier, 2);
   assert.deepEqual(high.layers.map(l => [l.w, l.h]), [[1024, 256], [4096, 1024], [4096, 1024], [2048, 512]]);
-  assert.deepEqual(high.layers.map(l => l.texelRad), [0.0061, 0.00155, 0.00155, 0.0031]);
+  assert.deepEqual(high.layers.map(l => l.texelRad), [0.0031, 0.00075, 0.00075, 0.0015]);
   assert.deepEqual([high.maxDpr, high.maxBackingPixels], [1.5, 4_000_000]);
   assert.deepEqual([full.burstTiles, high.burstTiles], [4, 9]);
   assert.deepEqual(full.ambientTilesPerSec, {slow: 100, normal: 120});

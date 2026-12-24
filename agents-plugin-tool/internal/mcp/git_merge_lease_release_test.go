@@ -119,7 +119,11 @@ func TestGitMergeLeaseReleaseFreshBranchGuard(t *testing.T) {
 	leaseMergeCommit(t, c, leaseMergeBranch)
 	c.acquire(stemAlpha)
 	other := c.worktree("other", "impl/develop/other", "develop")
-	view, err := c.server.openTicketIndex(c.root).ReadCached(context.Background())
+	cl, err := c.server.openTicketIndex(context.Background(), c.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := cl.ReadCached(context.Background())
 	if err != nil || view.Index.Registrations[stemAlpha].Lease.Impl.Branch != leaseMergeBranch {
 		t.Fatalf("expected cached matching branch: %+v, %v", view, err)
 	}
@@ -363,7 +367,12 @@ func TestGitMergeLeaseReleaseGuards(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &Server{}
-			if got := s.releaseMergedImplLeases(context.Background(), "missing", implMergeResult{Status: tc.status, Branch: tc.branch}, tc.err); got != nil {
+			result := implMergeResult{Status: tc.status, Branch: tc.branch}
+			caller := s.captureMergedImplLeaseCaller(context.Background(), "missing", result, tc.err)
+			if caller != nil {
+				t.Fatalf("guard captured caller: %+v", caller)
+			}
+			if got := s.releaseMergedImplLeases(context.Background(), "missing", result, caller); got != nil {
 				t.Fatalf("guard returned diagnostics: %+v", got)
 			}
 		})

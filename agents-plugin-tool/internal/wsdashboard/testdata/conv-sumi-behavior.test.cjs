@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { parse, harness, callLi, liveRegionHtml, completedTurn } = require('./conv-live-harness.cjs');
-const asset = n => fs.readFileSync(path.join(__dirname, '../assets/dashboard-' + n + '.js'), 'utf8');
+const { readAssetSource } = require('./asset-source.cjs');
+const asset = n => readAssetSource('wsdashboard', 'dashboard-' + n + '.js');
 // The engine bridge (WsConvMotionCore) loads before the conv-motion adapter.
 const motionCoreBridge = fs.readFileSync(path.join(__dirname, '../assets/generated/conv-motion-classic.mjs'), 'utf8');
 function inspector() {

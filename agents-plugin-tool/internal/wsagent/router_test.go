@@ -57,7 +57,14 @@ func routerQuestion(query string) wsinbox.Entry {
 }
 
 func routerDecision(name string) string {
-	return fmt.Sprintf(`{"route":%q,"confidence":"high","mixed":false}`, name)
+	return fmt.Sprintf(`{"route":%q,"confidence":"high","mixed":false,"lead_delivery":"follow_up"}`, name)
+}
+
+// routedAway reports a route that takes ownership away from the Lead. A
+// Lead verdict returns a non-admitting leadRoute that only carries delivery.
+func routedAway(route wsdashboard.PageRoute) bool {
+	_, lead := route.(*leadRoute)
+	return route != nil && !lead
 }
 
 func (f *routerFixture) classify(t *testing.T, name, query string) (wsdashboard.PageRoute, *wsinbox.StagedMessage) {
@@ -152,9 +159,19 @@ func TestRouterHistoryPressureFallsBack(t *testing.T) {
 	}
 }
 
-// Exercise the dashboard's actual optional interface assertions and PageInput
-// lock ordering. The only scripted components are the model and worker backend.
-func TestUserMessageRouterDashboard(t *testing.T) {
+// routerDashboard is a real isolated dashboard daemon in front of a real
+// Runner and hosted Lead. The only scripted components are the classifier
+// model and the worker backend.
+type routerDashboard struct {
+	*silentFixture
+	d      *wsdashboard.Daemon
+	pool   *fakeSupervisorPool
+	id     string
+	cookie *http.Cookie
+}
+
+func newRouterDashboard(t *testing.T) *routerDashboard {
+	t.Helper()
 	f := newSilentFixture(t)
 	f.runner.Close()
 	r := NewRunner(f.config)
@@ -177,31 +194,48 @@ func TestUserMessageRouterDashboard(t *testing.T) {
 	pinRouterRing(t, r.resident(id))
 	d.Index().Refresh()
 	eventually(t, "hosted Lead visible", func() bool { s, ok := d.Index().Session(id); return ok && s.Hosted })
-	cookie := daemonCookieForTest(t, d)
-	request := func(method, path, body string) []byte {
-		t.Helper()
-		base := "http://127.0.0.1"
-		req := httptest.NewRequest(method, base+"/s/"+id+"/"+path, strings.NewReader(body))
-		req.RemoteAddr = "127.0.0.1:1234"
-		req.AddCookie(cookie)
-		req.Header.Set("Origin", base)
+	return &routerDashboard{f, d, pool, id, daemonCookieForTest(t, d)}
+}
+
+// send serves one trusted local, same-origin request for the Lead; router
+// adds the composer's X-WS-Router opt-in header.
+func (rd *routerDashboard) send(method, path, body string, router bool) *httptest.ResponseRecorder {
+	base := "http://127.0.0.1"
+	req := httptest.NewRequest(method, base+"/s/"+rd.id+"/"+path, strings.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.AddCookie(rd.cookie)
+	req.Header.Set("Origin", base)
+	if router {
 		req.Header.Set("X-WS-Router", "1")
-		res := httptest.NewRecorder()
-		d.Handler().ServeHTTP(res, req)
-		if res.Code != http.StatusOK {
-			t.Fatalf("%s: %d %s", path, res.Code, res.Body)
-		}
-		return res.Body.Bytes()
 	}
+	res := httptest.NewRecorder()
+	rd.d.Handler().ServeHTTP(res, req)
+	return res
+}
+
+func (rd *routerDashboard) request(t *testing.T, method, path, body string) []byte {
+	t.Helper()
+	res := rd.send(method, path, body, true)
+	if res.Code != http.StatusOK {
+		t.Fatalf("%s: %d %s", path, res.Code, res.Body)
+	}
+	return res.Body.Bytes()
+}
+
+// Exercise the dashboard's actual optional interface assertions and PageInput
+// lock ordering. The only scripted components are the model and worker backend.
+func TestUserMessageRouterDashboard(t *testing.T) {
+	rd := newRouterDashboard(t)
+	r, id, pool := rd.runner, rd.id, rd.pool
 	pool.script("haiku", supervisorPoolReply{text: routerDecision("explore_new")})
 	var ack struct {
 		ID     string
 		Routed bool
 	}
-	if err := json.Unmarshal(request(http.MethodPost, "message", `{"text":"Where is the entry point?","steer":true}`), &ack); err != nil || !ack.Routed || ack.ID == "" {
+	if err := json.Unmarshal(rd.request(t, http.MethodPost, "message", `{"text":"Where is the entry point?"}`), &ack); err != nil || !ack.Routed || ack.ID == "" {
 		t.Fatalf("ack %+v %v, calls %d", ack, err, len(pool.requests()))
 	}
-	p := f.backend.waitProc(t, 0)
+	p := rd.backend.waitProc(t, 0)
 	if !strings.Contains(p.nextSent(t), "Where is the entry point?") {
 		t.Fatal("wrong worker input")
 	}
@@ -211,14 +245,14 @@ func TestUserMessageRouterDashboard(t *testing.T) {
 		return len(cards) == 1 && cards[0].Status == TurnDone
 	})
 	var s wsdashboard.RouterSnapshot
-	if err := json.Unmarshal(request(http.MethodGet, "router", ""), &s); err != nil || s.Generation == "" ||
+	if err := json.Unmarshal(rd.request(t, http.MethodGet, "router", ""), &s); err != nil || s.Generation == "" ||
 		s.Revision != 2 || len(s.Cards) != 1 || s.Cards[0].ID != ack.ID || s.Cards[0].Answer != "See main.go:37" {
 		t.Fatalf("history %+v %v", s, err)
 	}
-	if f.backend.startCount() != 1 || len(pool.requests()) != 1 {
+	if rd.backend.startCount() != 1 || len(pool.requests()) != 1 {
 		t.Fatal("unexpected model work")
 	}
-	f.quiet(t)
+	rd.quiet(t)
 }
 
 func TestRouterLegacyGlobalConfigHasNoEffect(t *testing.T) {

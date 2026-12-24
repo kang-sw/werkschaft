@@ -73,8 +73,9 @@
   .gal-plus .gl-card, .gal-plus .gl-d > span, .gal-plus .gl-plusb, .gal-plus .gl-dock, .gal-plus .gl-scenery-bg, .gal-plus .gl-scenery-bar { transition: none; }
 }
 
-/* Same-document glass above the frame; frame overlays lift above this layer. */
+/* Same-document glass above the frame; lifts to --z-popovers under data-fpopover when unyielded (disjoint iframe popovers), while overlapping popovers and modals hide the portal. */
 #ws-scenery-portal { position: fixed; z-index: 0; overflow: hidden; pointer-events: none; contain: layout paint; }
+:root[data-shell][data-fpopover] #ws-scenery-portal { z-index: var(--z-popovers); }
 #ws-scenery-portal[hidden] { display: none; }
 #ws-scenery-portal .ws-scenery-surface { position: absolute; pointer-events: none; }
 #ws-scenery-portal, #ws-scenery-portal .gl-wrap, #ws-scenery-portal .gl-scenery-bg, #ws-scenery-portal .gl-scenery-canvas, #ws-scenery-portal .gl-drop { pointer-events: none; }

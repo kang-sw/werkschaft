@@ -7,6 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 const read = name => fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -62,7 +63,7 @@ const rail = node("rail", {}, [
   workspace("pb", [worktree("/work/b1", "wb1", [session("liveb", "wb1")])])
 ]);
 
-const shellSrc = read("shell.js"), hostSrc = read("dashboard-shell-host.js"), railSrc = read("dashboard-rail.js");
+const shellSrc = read("shell.js"), hostSrc = read("dashboard-shell-host.js"), railSrc = readAssetSource("wsdashboard", "dashboard-rail.js");
 
 function build() {
   const frames = [], calls = [], sent = [], routes = [];

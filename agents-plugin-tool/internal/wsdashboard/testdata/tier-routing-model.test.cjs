@@ -6,10 +6,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+const reachSource = fs.readFileSync(path.join(__dirname, '..', 'assets', 'dashboard-settings-tiers-model-reach.js'), 'utf8');
 const source = fs.readFileSync(path.join(__dirname, '..', 'assets', 'dashboard-settings-tiers-model.js'), 'utf8');
 const sandbox = {};
 sandbox.window = { wsT: (key, ...args) => key + (args.length ? ':' + args.join('|') : '') };
 vm.createContext(sandbox);
+vm.runInContext(reachSource, sandbox, { filename: 'dashboard-settings-tiers-model-reach.js' });
 vm.runInContext(source, sandbox, { filename: 'dashboard-settings-tiers-model.js' });
 const M = sandbox.window.WsTierModel;
 // Objects made inside the vm context differ in prototype from this realm's.
@@ -811,6 +813,9 @@ test('single-slot classification follows only single_slot DTO truth and never in
     assert.deepEqual(plain(M.sourcePinState(view, item)), { small: true }, 'legacy role keeps its explicit size pins');
     assert.equal(M.primaryRoute(item).model, 'legacy-model');
     assert.deepEqual(plain(M.routesFor(view, { type: 'node', name: 'decision' }).map(r => r.model)), ['legacy-model']);
+    const pin = (tier, io = 'out', owner = 'n:decision') => plain(M.routesFor(view, { type: 'pin', owner, tier, io }));
+    assert.deepEqual(pin('small').map(r => r.model), ['legacy-model'], 'center segment focus traces its own tier');
+    assert.deepEqual([pin('large'), pin('small', 'in'), pin('small', 'out', 'h:claude')], [[], [], []]);
   }
   // Missing single_route on a single_slot role stays unresolved and never falls
   // back to legacy routes; qualified nominal_tier supplies the tier size.

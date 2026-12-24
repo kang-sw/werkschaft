@@ -13,8 +13,9 @@ import (
 
 // printPlaybook loads a playbook and returns its rendered body text inline.
 //
-// The global delegation preference adds an invocation hint, not an executor
-// procedure: eligibility remains owned by lead-delegate.
+// The caller's resolved delegation preference adds an invocation hint to the
+// lead workflow manual (renderPlaybookBodyGrouped, selfExecuted), not an
+// executor procedure: eligibility remains owned by lead-delegate.
 //
 // printPlaybook never mints child keys (mintRoot="").
 //
@@ -44,16 +45,6 @@ func printPlaybookForCaller(s *Server, callerKey, profile string, rsrcRoot fs.FS
 		}
 		if block != "" {
 			body = injectAtSectionEnd(body, tierRoutingManualHeading, block)
-		}
-		enabled, err := workflowPreferSubagentEnabled(configOpts)
-		if err != nil {
-			return "", "", fmt.Errorf("resolve %s: %w", wsconfig.ItemWorkflowPreferSubagent, err)
-		}
-		// In vanilla the alternate parts carry the delegation preference
-		// (vanilla-delegation, included only when this resolves on); the
-		// wsflow lead-delegate skill hint is never injected there.
-		if enabled && !s.vanillaManual() {
-			body = injectAtSectionEnd(body, "### Spawning helpers", "Use `"+s.skillRef("lead-delegate")+"` for bounded investigation, diagnosis, drafting, and low-impact operational work to keep the lead's context lean.")
 		}
 	}
 	return body, recommendedTier, nil
@@ -311,13 +302,19 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 		}
 	}
 	// Executors have no convention.read tool. Serve the same view grammar
-	// as the full lead prompt with their board reference.
+	// as the full lead prompt with their board reference, plus the
+	// executor-only view recipes that lead renders and instructions never get.
 	if name == whiteboardPlaybookName && sidecarLive {
 		views, err := wsdoc.ReadConvention("ws-view")
 		if err != nil {
 			return "", err
 		}
 		body += "\n\n" + strings.TrimSpace(views)
+		recipes, err := wsdoc.ReadConvention("ws-view-recipes")
+		if err != nil {
+			return "", err
+		}
+		body += "\n\n" + strings.TrimSpace(recipes)
 	}
 	// Only an authenticated hosted top-level lead with a positively matched
 	// installed section gets a pointer. RenderLeadPlaybook still returns the

@@ -70,9 +70,9 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 	}
 	cache.wired = w.Pool != nil && strings.TrimSpace(w.Stage.SystemPrompt) != "" && len(w.Stage.Schema) > 0
 	if anyPooled && cache.wired {
-		cfg := c.r.supervisorConfig(c.record())
-		leadHarness := c.r.RootLeadHarness(c.r.holderCaller(c.record()))
-		resolve := c.r.summaryTargetResolver(cfg, leadHarness)
+		rec := c.record()
+		cfg := c.r.supervisorConfig(rec)
+		resolve := c.r.summaryTargetResolver(cfg, c.r.TierContext(c.r.holderCaller(rec)))
 		for _, h := range harnesses {
 			for _, ceiling := range []string{"", "small", "medium", "large", "xlarge"} {
 				spec, tier, ok := resolve(h, primarySummaryCeiling(ceiling))
@@ -592,7 +592,7 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 		// fallback. Only the outer rotation context can abort completion.
 		foldCtx, cancelLadder := context.WithTimeout(ctx, foldBudget)
 		result := runSummaryFold(foldCtx, summaryFold{
-			Pool: w.Pool, Input: externalFoldInput(in), MaxPasses: maxPasses, Log: log,
+			Pool: w.Pool, Input: externalFoldInput(in), MaxPasses: maxPasses, Log: log, Sleep: w.foldSleep(),
 			Explicit: req.lead, Resolved: in.summary,
 			Request: EphemeralRequest{
 				Acquire: spec, ResponseSchema: w.Stage.Schema,
@@ -750,18 +750,17 @@ func (c *conv) quitKeepsRetiredHandoff() bool {
 
 // pooledSummaryFailureDetail emits only fixed diagnostic codes. Error strings can
 // contain credentials or model output, so unknown errors are never copied.
+// The fixed codes come from summaryFixedErrorCodes, which also marks them
+// permanent for the fold's retry decision.
 func pooledSummaryFailureDetail(class string, err error) string {
 	if class != "start_failed" && class != "turn_failed" {
 		return class
 	}
+	if code, ok := summaryErrorCode(err); ok {
+		return class + " reason=" + code
+	}
 	reason := "unclassified_error"
 	for depth := 0; err != nil && depth < 16; depth++ {
-		switch err.Error() {
-		case claudeSlotUnauthenticated, claudeSlotAuthUnreadable,
-			claudeSlotAuthCorrupt, claudeSlotHomeUnresolved,
-			"account_slot_not_found", "account_slot_unsupported", "slot_unauthenticated":
-			return class + " reason=" + err.Error()
-		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			reason = "deadline_exceeded"
 		} else if errors.Is(err, context.Canceled) {
@@ -859,7 +858,11 @@ func (c *conv) deferCompactRotation(req *compactRequest, err error) bool {
 }
 
 // summaryTargetResolver shares tier selection between compaction and import.
-func (r *Runner) summaryTargetResolver(cfg wsconfig.Options, leadHarness string) func(string, string) (AcquireSpec, string, bool) {
+// Each candidate harness resolves bundle-first in base with that harness as
+// the caller: base's caller bundle pairs only with base.CallerHarness (the
+// record's own backend), so any other candidate resolves @caller
+// harness-only, while the root lead side stays base's.
+func (r *Runner) summaryTargetResolver(cfg wsconfig.Options, base wsconfig.TierContext) func(string, string) (AcquireSpec, string, bool) {
 	unavailable := func(string, string) (AcquireSpec, string, bool) { return AcquireSpec{}, "", false }
 	w := r.compactionSummaryWiring()
 	if w.Pool == nil {
@@ -871,7 +874,12 @@ func (r *Runner) summaryTargetResolver(cfg wsconfig.Options, leadHarness string)
 	}
 	bindings := NewTierBindingResolver(cfg, r.opts.Backends)
 	return func(harness, ceiling string) (AcquireSpec, string, bool) {
-		routed, err := graph.Resolve(CompactionSummaryRole+":"+summaryStageSize(w.Stage), harness, leadHarness)
+		tierCtx := base
+		if harness != base.CallerHarness {
+			// Only the record's own backend pairs with its launch bundle.
+			tierCtx.CallerHarness, tierCtx.CallerBundle = harness, ""
+		}
+		routed, err := graph.ResolveIn(CompactionSummaryRole+":"+summaryStageSize(w.Stage), tierCtx)
 		if err != nil {
 			return AcquireSpec{}, "", false
 		}

@@ -27,6 +27,7 @@ func TestConversationWhiteboardContinuation(t *testing.T) {
 		{"hidden mail", []ConvEntry{card("a"), {MailWakeSuppressed: true}, card("a")}, []int{2}},
 		{"usage only", []ConvEntry{card("a"), {RingEntry: wslive.RingEntry{Kind: wslive.RingTools}}, card("a")}, []int{2}},
 		{"empty card", []ConvEntry{card("a"), {RingEntry: wslive.RingEntry{Kind: wslive.RingWhiteboardEffects}}, card("a")}, nil},
+		{"unavailable card", []ConvEntry{card("a"), {RingEntry: wslive.RingEntry{Kind: wslive.RingWhiteboardEffects, Text: `{"v":99,"effects":[{"kind":"future","topic":"a","after":"unsupported"}]}`}}, card("a")}, nil},
 		{"nameless log", []ConvEntry{card("a", ""), card("a")}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -106,5 +107,14 @@ func TestConversationWhiteboardContinuationMarkup(t *testing.T) {
 	page := presentationHTML(t, two[1:], PageContent{}, cache)
 	if strings.Contains(page, `data-wb-cont=`) || strings.Contains(page, `data-wb-cont-next=`) {
 		t.Fatal("page edge invented continuation")
+	}
+	// An unavailable/unsupported card breaks continuation and preserves its fallback notice.
+	broken := wslive.RingEntry{Kind: wslive.RingWhiteboardEffects, Text: `{"v":99,"effects":[{"kind":"future","topic":"a","after":"unsupported"}]}`}
+	withBroken := presentationHTML(t, []wslive.RingRecord{ringRecord(1, e), ringRecord(2, broken), ringRecord(3, e)}, PageContent{}, cache)
+	if strings.Contains(withBroken, `data-wb-cont=`) || strings.Contains(withBroken, `data-wb-cont-next=`) {
+		t.Fatalf("unavailable card must break continuation: %s", withBroken)
+	}
+	if !strings.Contains(withBroken, "Details unavailable or unsupported") || !strings.Contains(withBroken, `class="wbeffect-note"`) || !strings.Contains(withBroken, `class="wbeffect-fallback"`) {
+		t.Fatalf("unavailable fallback notice must remain intact: %s", withBroken)
 	}
 }

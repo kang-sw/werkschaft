@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -515,8 +516,11 @@ func TestHolderCutoverRecoverySettlementFailureRetainsIntent(t *testing.T) {
 
 // TestHolderCutoverPreFloorIntentCleanedNotHonored proves a marker left by
 // a crash between intent write and floor advance never authorizes a later
-// crossing: the unconsented start cleans it, refuses strictly, and only a
-// fresh opt-in proceeds.
+// crossing as pending recovery: the unconsented start keeps the marker
+// (carrying its IDs toward a forward crossing instead of discarding the
+// only settlement evidence), refuses strictly with no repair, settlement,
+// metadata open, or floor advance, and only a fresh opt-in proceeds,
+// carrying the preserved IDs into its settlement union.
 func TestHolderCutoverPreFloorIntentCleanedNotHonored(t *testing.T) {
 	dir := t.TempDir()
 	writeTestMinorFloor(t, dir, "0.55\n")
@@ -542,7 +546,13 @@ func TestHolderCutoverPreFloorIntentCleanedNotHonored(t *testing.T) {
 	if got := CutoverReason(err); got != "cutover_holders_active" {
 		t.Fatalf("reason = %q, want cutover_holders_active", got)
 	}
-	requireIntentAbsent(t, dir)
+	// The pre-floor remnant is kept intact, never honored as consent or
+	// pending recovery: a later forward crossing carries these IDs into
+	// its own union instead of losing them.
+	kept := requireIntentPresent(t, dir)
+	if kept.SchemaVersion != holderCutoverIntentSchemaVersion || kept.Floor != "0.56" || !reflect.DeepEqual(kept.AgentIDs, []string{"alpha"}) {
+		t.Fatalf("kept pre-floor intent = %+v, want v1 floor 0.56 ids [alpha]", kept)
+	}
 	if got := readTestMinorFloor(t, dir); got != "0.55\n" {
 		t.Fatalf("floor = %q, want untouched 0.55", got)
 	}
@@ -657,8 +667,12 @@ func TestHolderCutoverPendingQuiescenceRefusalRetainsIntent(t *testing.T) {
 }
 
 // TestHolderCutoverIntentCorruptionGuards proves malformed, truncated,
-// future-schema, mismatched and duplicate markers fail closed with the
-// marker retained and no cutover hook compensation running.
+// future-schema, mismatched and duplicate markers after a committed floor
+// fail closed with the marker retained intact: the recovery flow may
+// restage read-only (stage twice: initial + post-remediation retry after
+// census zero proof, with no kill) but never stops holders, never runs
+// the crossing preflight, and never quarantines the marker until a
+// restage actually verifies recovery.
 func TestHolderCutoverIntentCorruptionGuards(t *testing.T) {
 	valid := "ws-cutover-intent 1 0.56\nalpha\n#end 1\n"
 	for _, tc := range []struct {
@@ -731,14 +745,18 @@ func TestHolderCutoverIntentCorruptionGuards(t *testing.T) {
 			dir := t.TempDir()
 			writeTestMinorFloor(t, dir, "0.56\n")
 			tc.setup(t, dir)
-			var hookCalls int
+			var stopCalls, stageCalls, preflightCalls int
 			hooks := holderCutoverStartHooks{
-				stopPriorMinorHolders: func(context.Context, string) error { hookCalls++; return nil },
+				stopPriorMinorHolders: func(context.Context, string) error { stopCalls++; return nil },
 				stage: func(context.Context, string) (holderCutoverStage, error) {
-					hookCalls++
+					stageCalls++
 					return holderCutoverStage{}, errors.New("stage must be skipped")
 				},
-				preflight: func(context.Context, string) error { hookCalls++; return nil },
+				preflight: func(context.Context, string) error { preflightCalls++; return nil },
+			}
+			markerBefore, markerErr := os.ReadFile(filepath.Join(dir, holderCutoverIntentFile))
+			if markerErr != nil {
+				t.Fatal(markerErr)
 			}
 			d, err := startDaemonWithHooks(DaemonOptions{
 				Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.56.0-dev", LockWait: 200 * time.Millisecond,
@@ -750,8 +768,21 @@ func TestHolderCutoverIntentCorruptionGuards(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "intent") {
 				t.Fatalf("corrupt marker err = %v, want intent refusal", err)
 			}
-			if hookCalls != 0 {
-				t.Fatalf("corrupt marker ran %d cutover hooks, want 0", hookCalls)
+			if !errors.Is(err, ErrCutoverRecordsUnresolved) || errors.Is(err, ErrCutoverHoldersActive) {
+				t.Fatalf("corrupt marker err = %v, want records-unresolved only", err)
+			}
+			// Read-only restage only: initial stage plus the post-remediation
+			// retry after census zero proof. No targeted stop, no kill, and
+			// no crossing preflight may run on an unverified corrupt marker.
+			if stageCalls != 2 || stopCalls != 0 || preflightCalls != 0 {
+				t.Fatalf("corrupt marker hooks stop/stage/preflight = %d/%d/%d, want 0/2/0", stopCalls, stageCalls, preflightCalls)
+			}
+			if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+				t.Fatalf("floor = %q, want untouched committed 0.56", got)
+			}
+			markerAfter, markerErr := os.ReadFile(filepath.Join(dir, holderCutoverIntentFile))
+			if markerErr != nil || string(markerAfter) != string(markerBefore) {
+				t.Fatalf("corrupt marker changed in place: after=%q err=%v, want byte-identical %q", markerAfter, markerErr, markerBefore)
 			}
 			if _, statErr := os.Lstat(filepath.Join(dir, holderCutoverIntentFile)); statErr != nil {
 				t.Fatalf("corrupt marker was deleted: %v", statErr)
@@ -806,5 +837,91 @@ func TestHolderCutoverIntentRoundTripBounds(t *testing.T) {
 	}
 	if _, ok, err := readHolderCutoverIntent(dir); ok || err != nil {
 		t.Fatalf("read after clear = (%v,%v), want absent", ok, err)
+	}
+}
+
+// TestHolderCutoverPendingGuidanceFutureMinorAndTypedReason is a pure
+// synthetic test: it constructs typed diagnostic errors in memory and
+// never touches the process table, the filesystem, or a daemon. A
+// committed 0.57 recovery must be told to restart a daemon at or above
+// 0.57, never the historical 0.56 minimum, and the typed diagnostic
+// (sub_reason, survivors, quarantine path, floor) must survive the
+// pending/opt-in guidance wrappers with the holders-active chain severed.
+func TestHolderCutoverPendingGuidanceFutureMinorAndTypedReason(t *testing.T) {
+	diag := &CutoverError{
+		Reason:         "cutover_records_unresolved",
+		SubReason:      CutoverSubReasonStageFailed,
+		Survivors:      []CutoverSurvivor{{PID: 4242, Image: "ws-mcp"}},
+		QuarantinePath: filepath.Join("synthetic", "quarantine"),
+		Floor:          "0.57",
+		Err:            fmt.Errorf("synthetic post-commit stage failure: %w", ErrCutoverHoldersActive),
+	}
+
+	pending := holderCutoverPendingError(diag)
+	if !errors.Is(pending, ErrCutoverRecordsUnresolved) || errors.Is(pending, ErrCutoverHoldersActive) {
+		t.Fatalf("pending future-minor error = %v, want records-unresolved only", pending)
+	}
+	if got := CutoverReason(pending); got != "cutover_records_unresolved" {
+		t.Fatalf("pending future-minor reason = %q, want cutover_records_unresolved", got)
+	}
+	extracted := ExtractCutoverDiagnostic(pending)
+	if extracted.Reason != "cutover_records_unresolved" || extracted.SubReason != CutoverSubReasonStageFailed || extracted.Floor != "0.57" || extracted.QuarantinePath != diag.QuarantinePath {
+		t.Fatalf("pending diagnostic = %+v, want typed 0.57 stage-failed diagnostic preserved", extracted)
+	}
+	if len(extracted.Survivors) != 1 || extracted.Survivors[0].PID != 4242 || extracted.Survivors[0].Image != "ws-mcp" {
+		t.Fatalf("pending diagnostic survivors = %+v, want synthetic ws-mcp survivor", extracted.Survivors)
+	}
+	for _, want := range []string{"after minor floor 0.57 was committed", "restart a daemon at or above minor 0.57 (the committed minor floor)", "pending cutover intent is retained", "no endpoint was published"} {
+		if !strings.Contains(pending.Error(), want) {
+			t.Fatalf("pending future-minor error = %q, want %q", pending, want)
+		}
+	}
+	if strings.Contains(pending.Error(), "0.56") {
+		t.Fatalf("pending future-minor error = %q, must not name the historical 0.56 minimum", pending)
+	}
+
+	// An explicit committed floor wins over any diagnostic, and a bare
+	// failure with no floor evidence stays generic instead of inventing
+	// the historical minimum.
+	explicit := holderCutoverPendingErrorFor(errors.New("synthetic settlement failure"), MinorVersion{Major: 0, Minor: 58}, true)
+	if !errors.Is(explicit, ErrCutoverRecordsUnresolved) || CutoverReason(explicit) != "cutover_records_unresolved" {
+		t.Fatalf("explicit-floor pending error = %v, want records-unresolved", explicit)
+	}
+	for _, want := range []string{"minor floor 0.58", "at or above minor 0.58"} {
+		if !strings.Contains(explicit.Error(), want) {
+			t.Fatalf("explicit-floor pending error = %q, want %q", explicit, want)
+		}
+	}
+	if strings.Contains(explicit.Error(), "0.56") {
+		t.Fatalf("explicit-floor pending error = %q, must not name 0.56", explicit)
+	}
+
+	generic := holderCutoverPendingError(errors.New("synthetic settlement failure"))
+	if !errors.Is(generic, ErrCutoverRecordsUnresolved) || CutoverReason(generic) != "cutover_records_unresolved" {
+		t.Fatalf("generic pending error = %v, want records-unresolved", generic)
+	}
+	for _, want := range []string{"after the minor floor was committed", "restart a daemon at or above the committed minor floor"} {
+		if !strings.Contains(generic.Error(), want) {
+			t.Fatalf("generic pending error = %q, want %q", generic, want)
+		}
+	}
+	if strings.Contains(generic.Error(), "0.56") || strings.Contains(generic.Error(), "minor floor 0.") {
+		t.Fatalf("generic pending error = %q, must name no minor", generic)
+	}
+
+	// The opt-in wrapper preserves the same typed diagnostic while
+	// severing the holders-active chain and avoiding proof-only guidance.
+	optIn := holderCutoverOptInError(diag)
+	if !errors.Is(optIn, ErrCutoverRecordsUnresolved) || errors.Is(optIn, ErrCutoverHoldersActive) || CutoverReason(optIn) != "cutover_records_unresolved" {
+		t.Fatalf("opt-in future-minor error = %v, want records-unresolved only", optIn)
+	}
+	optInDiag := ExtractCutoverDiagnostic(optIn)
+	if optInDiag.SubReason != CutoverSubReasonStageFailed || optInDiag.Floor != "0.57" || len(optInDiag.Survivors) != 1 {
+		t.Fatalf("opt-in diagnostic = %+v, want typed 0.57 diagnostic preserved", optInDiag)
+	}
+	for _, unwanted := range []string{"Ack proof", "restart the original owner"} {
+		if strings.Contains(optIn.Error(), unwanted) {
+			t.Fatalf("opt-in error = %q, must not contain %q", optIn, unwanted)
+		}
 	}
 }

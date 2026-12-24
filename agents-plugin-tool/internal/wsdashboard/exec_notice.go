@@ -18,6 +18,7 @@ type ExecNoticeView struct {
 	Signal        *int
 	ErrorText     string
 	Duration      string
+	CPUAdvisory   string
 	Command       string
 	Summary       string
 	StoppedByUser bool
@@ -78,7 +79,11 @@ func parseExecNotice(text string) (*ExecNoticeView, bool) {
 	}
 
 	i := 0
-	if strings.HasPrefix(middle[i], execCmdPrefix) {
+	if strings.HasPrefix(middle[i], "cpu_advisory: ") {
+		v.CPUAdvisory = strings.TrimPrefix(middle[i], "cpu_advisory: ")
+		i++
+	}
+	if i < len(middle) && strings.HasPrefix(middle[i], execCmdPrefix) {
 		cmdLines := []string{strings.TrimPrefix(middle[i], execCmdPrefix)}
 		i++
 		for i < len(middle) &&

@@ -391,7 +391,7 @@ func TestPairingApprovalRetainedAndRetry(t *testing.T) {
 
 func TestPairingPendingRecoveryAcrossBridgeStoreReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), BridgeDBName)
-	store, err := OpenBridgeStore(path, BridgeStoreOptions{DefaultHostName: "reopened PC"})
+	store, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{DefaultHostName: "reopened PC"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +402,7 @@ func TestPairingPendingRecoveryAcrossBridgeStoreReopen(t *testing.T) {
 	if err = store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	store, err = OpenBridgeStore(path, BridgeStoreOptions{})
+	store, err = openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +425,7 @@ func TestPairingPendingRecoveryAcrossBridgeStoreReopen(t *testing.T) {
 	if err = store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	store, err = OpenBridgeStore(path, BridgeStoreOptions{})
+	store, err = openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -514,13 +514,15 @@ if (withExtras) vm.runInContext(readAsset("dashboard-settings-extras.js"), ctx);
 for (const name of [
 "dashboard-settings-weather.js",
 "dashboard-settings-appearance-messenger.js",
+"dashboard-settings-appearance-controls.js",
 "dashboard-settings-appearance.js",
+"dashboard-settings-rows-controls.js",
 "dashboard-settings-rows.js",
 "dashboard-settings-tier-matrix.js",
 "dashboard-settings-nav.js",
 "dashboard-settings-search.js",
 "dashboard-settings-adapters.js",
-"dashboard-settings.js"
+"dashboard-settings-sections.js", "dashboard-settings-render.js", "dashboard-settings.js"
 ]) {
 vm.runInContext(readAsset(name), ctx);
 }
@@ -568,8 +570,9 @@ const searchJS = pages.indexOf('get("dashboard-settings-search.js")');
 const mainJS = pages.indexOf('get("dashboard-settings.js")');
 assert.ok(searchJS > 0 && searchJS < mainJS, "search JS must load before dashboard-settings.js");
 const baseCSS = pages.indexOf('get("dashboard-settings.css")');
+const sectionsCSS = pages.indexOf('get("dashboard-settings-sections.css")');
 const searchCSS = pages.indexOf('get("dashboard-settings-search.css")');
-assert.ok(baseCSS > 0 && searchCSS > baseCSS, "search CSS must load after dashboard-settings.css");
+assert.ok(baseCSS > 0 && sectionsCSS > baseCSS && searchCSS > sectionsCSS, "settings-sections CSS must load between dashboard-settings.css and search CSS");
 });
 test("in-section .sgroup-head headers render for multi-subgroup sections and omit single-subgroup sections", async () => {
 const h = await mountSettings();

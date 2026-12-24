@@ -16,8 +16,25 @@ export interface DockHandle {
   readonly root: HTMLElement;
 }
 
+// One action a docked view adds to its card's own menu. The gallery lists these
+// above its own items. `act` names the item in the DOM: keep it unique within
+// the menu and apart from the gallery's "promote", "demote" and "remove".
+export interface DockMenuItem {
+  act: string;
+  label: string;
+  cls?: string;
+  // Runs only after press-and-hold. Without the page's hold helper it stays disabled.
+  hold?: boolean;
+  // Present on one of several choices. True marks the current one.
+  checked?: boolean;
+  run(): void;
+}
+
 export interface DockAdapter<H extends DockHandle> {
   icon?: string;
+  // Read each time the card menu opens or its button is refreshed, and only
+  // while the handle is docked. Must be cheap and free of side effects.
+  menu?(handle: H): readonly DockMenuItem[];
   drawer(target: DockSpec): Extract<DockHost, { mode: "drawer" }> | null;
   mount(host: DockHost, target: DockSpec): H;
   focus(handle: H): void;
@@ -47,4 +64,8 @@ export interface GlobalDocking {
   dockGlobal(spec: DockSpec): Promise<boolean>;
   floatGlobal(spec: DockSpec): Promise<boolean>;
   removeGlobalPanel(target: DockSpec | string): Promise<boolean>;
+  // Call when menu() starts or stops returning items for a docked target.
+  // Moves refresh on their own. A page without this member never reads menu(),
+  // so its adapters have to keep their own menu.
+  refreshGlobalMenu?(spec: DockSpec): void;
 }

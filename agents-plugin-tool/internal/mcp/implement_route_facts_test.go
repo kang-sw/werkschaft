@@ -151,8 +151,11 @@ func TestEnterImplementMissingRouteFactsIsNamedNotDefaulted(t *testing.T) {
 			if !strings.HasPrefix(result.NextInstruction, "Stop and report missing route facts:") {
 				t.Fatalf("next instruction did not lead with the missing-facts stop: %q", result.NextInstruction)
 			}
-			if !strings.Contains(result.NextInstruction, "proposed_resolution: run ticket-fact-populator on ai-docs/tickets/ready/260627-feat-enter-implement-deterministic-verdict-engine.md") {
+			if !strings.Contains(result.NextInstruction, "proposed_resolution: run ticket-handler populate-facts on ai-docs/tickets/ready/260627-feat-enter-implement-deterministic-verdict-engine.md, passing the explicit commit branch") {
 				t.Fatalf("missing-facts stop does not name its remedy: %q", result.NextInstruction)
+			}
+			if strings.Contains(result.NextInstruction, "ticket-fact-populator") {
+				t.Fatalf("missing-facts stop still names the legacy populator: %q", result.NextInstruction)
 			}
 			if !containsString(result.Conditions, "route-facts="+tc.wantStatus) {
 				t.Fatalf("conditions missing the named outcome: %v", result.Conditions)

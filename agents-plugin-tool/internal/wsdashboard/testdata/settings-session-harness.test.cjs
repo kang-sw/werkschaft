@@ -5,7 +5,9 @@ const vm = require('node:vm');
 const path = require('node:path');
 function fixture(snapshot) {
   const window = {location: {search: '?session=live'}, parent: {document: {querySelector: () => ({getAttribute: () => 'live', querySelector: () => ({getAttribute: () => 'agy'})})}}};
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/dashboard-settings-rows.js'), 'utf8'), {window, URLSearchParams});
+  const rowsBundle = fs.readFileSync(path.join(__dirname, '../assets/dashboard-settings-rows-controls.js'), 'utf8') + '\n;\n' +
+    fs.readFileSync(path.join(__dirname, '../assets/dashboard-settings-rows.js'), 'utf8');
+  vm.runInNewContext(rowsBundle, {window, URLSearchParams});
   const buckets = new Map();
   const rows = window.WsSettingsRows.create({buckets, getSnapshot: () => snapshot});
   return {window, rows, buckets};
@@ -54,7 +56,9 @@ function lifecycleFixture(parentDocument, snapshot) {
   const childDocument = eventTarget();
   window.location = {search: '?session=live'};
   window.parent = {document: parentDocument};
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/dashboard-settings-rows.js'), 'utf8'), {window, document: childDocument, URLSearchParams});
+  const rowsBundle = fs.readFileSync(path.join(__dirname, '../assets/dashboard-settings-rows-controls.js'), 'utf8') + '\n;\n' +
+    fs.readFileSync(path.join(__dirname, '../assets/dashboard-settings-rows.js'), 'utf8');
+  vm.runInNewContext(rowsBundle, {window, document: childDocument, URLSearchParams});
   const buckets = new Map();
   const rows = window.WsSettingsRows.create({buckets, getSnapshot: () => snapshot});
   return {window, childDocument, rows, buckets};

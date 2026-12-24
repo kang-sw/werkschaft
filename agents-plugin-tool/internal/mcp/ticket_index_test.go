@@ -394,6 +394,10 @@ func (c *ixCheckout) call(tool string, args map[string]any) (string, bool) {
 // callRaw is call without the testing.T, so a goroutine can run it and
 // hand its error back to the test goroutine (FailNow must not run off it).
 func (c *ixCheckout) callRaw(tool string, args map[string]any) (string, bool, error) {
+	return c.callRawContext(context.Background(), tool, args)
+}
+
+func (c *ixCheckout) callRawContext(ctx context.Context, tool string, args map[string]any) (string, bool, error) {
 	if args == nil {
 		args = map[string]any{}
 	}
@@ -407,7 +411,7 @@ func (c *ixCheckout) callRaw(tool string, args map[string]any) (string, bool, er
 		return "", false, err
 	}
 	var out bytes.Buffer
-	if err := c.server.ServeStdio(context.Background(), strings.NewReader(string(raw)+"\n"), &out); err != nil {
+	if err := c.server.ServeStdio(ctx, strings.NewReader(string(raw)+"\n"), &out); err != nil {
 		return "", false, fmt.Errorf("%s: ServeStdio: %v", tool, err)
 	}
 	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {

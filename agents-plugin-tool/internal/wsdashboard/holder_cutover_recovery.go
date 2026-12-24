@@ -95,7 +95,11 @@ func (s holderCutoverStage) hasWork() bool {
 // runs before staging on a fresh crossing and refuses them there; on a
 // pending-floor restart they refuse settlement instead of being
 // reconciled). Recoverable dead-record candidates stage a plan; corruption
-// and future schemas refuse. It never writes.
+// and future schemas refuse. It never writes. Go-holder quiescence is
+// not part of this stage: the ladder verifies it through the
+// verifyQuiescent hook after the stop and again after remediation, so
+// dead/malformed Go remnants route through post-floor quarantine
+// instead of staging silently.
 func stageHolderCutover(ctx context.Context, dir string) (holderCutoverStage, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -381,10 +385,30 @@ func clearHolderCutoverIntent(dir string) error {
 // recovery is pending. It makes no unchanged-floor claim (the floor is
 // committed), converts every class to records-unresolved so it never
 // re-opens the confirmation modal, and states that the intent is retained
-// and no endpoint was published.
+// and no endpoint was published. It deliberately never names the
+// historical cutover minimum as the committed floor: when the error
+// chain carries no floor evidence the guidance stays generic, so a
+// later-minor committed recovery is never told to restart a
+// historical-minimum daemon.
 func holderCutoverPendingError(err error) error {
+	return holderCutoverPendingErrorFor(err, MinorVersion{}, false)
+}
+
+// holderCutoverPendingErrorFor is the committed-floor-aware form of
+// holderCutoverPendingError. An explicit floor wins; otherwise the
+// floor carried by the typed cutover diagnostic (or a typed minor-floor
+// error) is used. With neither, the message names no minor at all.
+func holderCutoverPendingErrorFor(err error, floor MinorVersion, hasFloor bool) error {
 	classified := asCutoverRecordsUnresolved(classifyCutoverError(err))
-	return fmt.Errorf("dashboard: holder cutover recovery under %s failed after minor floor %s was committed; pending cutover intent is retained and no endpoint was published; restart the %s daemon to resume idempotent recovery: %w", lockFileName, holderCutoverFloor, holderCutoverFloor, classified)
+	if !hasFloor {
+		if diagFloor, ferr := ParseMinorFloor(ExtractCutoverDiagnostic(classified).Floor); ferr == nil {
+			floor, hasFloor = diagFloor, true
+		}
+	}
+	if hasFloor {
+		return fmt.Errorf("dashboard: holder cutover recovery under %s failed after minor floor %s was committed; pending cutover intent is retained and no endpoint was published; restart a daemon at or above minor %s (the committed minor floor) to resume idempotent recovery: %w", lockFileName, floor, floor, classified)
+	}
+	return fmt.Errorf("dashboard: holder cutover recovery under %s failed after the minor floor was committed; pending cutover intent is retained and no endpoint was published; restart a daemon at or above the committed minor floor to resume idempotent recovery: %w", lockFileName, classified)
 }
 
 // holderCutoverIntentReadError guides a corrupt/unreadable marker refusal.

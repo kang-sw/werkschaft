@@ -4,11 +4,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const assets = path.join(__dirname, '../assets');
 
 test('worktree parallel-mode toggle sits in the right-aligned heading action cluster', () => {
-  const css = fs.readFileSync(path.join(assets, 'dashboard-rail.css'), 'utf8');
+  const css = readAssetSource('wsdashboard', 'dashboard-rail.css');
   const tmpl = fs.readFileSync(path.join(assets, 'dashboard.tmpl'), 'utf8');
   const rficons = css.match(/\.rail \.wthd \.rficons \{([^}]*)\}/);
   assert.ok(rficons, 'heading fold icons have a dedicated rule');

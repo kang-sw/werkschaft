@@ -2,15 +2,15 @@
 // (dashboard-leads.js composerAdapter + dashboard-lead-hero.js presets).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const {
   extractSlice, makeEnv, SAMPLE_CHOICES, WERK_CHOICES,
   heroParts, pickTarget, pickModel, pickEffort
 } = require('./testdata/harness-switch-env.cjs');
 
-const leadsSrc = fs.readFileSync(__dirname + '/assets/dashboard-leads.js', 'utf8');
+const leadsSrc = readAssetSource('wsdashboard', 'dashboard-leads.js');
 
 const BRAIN = {
   id: 'brain-1', lead: true, can_control: true, status: 'idle',

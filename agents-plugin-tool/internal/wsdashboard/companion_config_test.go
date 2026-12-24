@@ -241,9 +241,13 @@ func TestCompanionConfigMessengerThemeRefresh(t *testing.T) {
 }
 
 func TestHomeCompanionAgentStrings(t *testing.T) {
-	source, err := dashboardTestAsset("dashboard-onboarding-vrm.js")
-	if err != nil {
-		t.Fatal(err)
+	var source []byte
+	for _, name := range []string{"dashboard-onboarding-vrm.js", "dashboard-onboarding-vrm-ui.js"} {
+		part, err := dashboardTestAsset(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source = append(source, part...)
 	}
 	keys := regexp.MustCompile(`"(js\.[a-z0-9_.]+)"`).FindAllStringSubmatch(string(source), -1)
 	a, err := loadDashboardAssets()

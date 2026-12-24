@@ -102,9 +102,13 @@ test("weather handles old daemons and refused saves without changing opt-in or n
   assert.equal(failed.storage.has("ws.weather.config.changed.v1"), false);
 });
 test("weather card has no polling and links to canonical Appearance settings", () => {
+  const fs = require("node:fs"), path = require("node:path");
   const source = require("./onboarding-fake-dom.cjs").read("dashboard-onboarding-vrm.js");
   assert.doesNotMatch(source, /setInterval|setTimeout|requestAnimationFrame/);
   assert.match(source, /ctx.openSettings\("\/settings\?section=scenery"\)/);
-  assert.ok(Buffer.byteLength(source) < 40960);
-  assert.doesNotMatch(source, /\r/);
+  for (const name of ["dashboard-onboarding-vrm.js", "dashboard-onboarding-vrm-ui.js"]) {
+    const raw = fs.readFileSync(path.join(__dirname, "../assets", name), "utf8");
+    assert.ok(Buffer.byteLength(raw) < 40960, name);
+    assert.doesNotMatch(raw, /\r/, name);
+  }
 });

@@ -48,10 +48,11 @@ type ConfigBackend struct {
 	LoadBootstrapAlarmOff func() bool
 	// TierRouting describes the agent.tier_routing graph of scope (global or
 	// project; opts is the request's resolved options) for draft (nil: the
-	// scope's stored value; JSON null: cleared) with traces for the caller
-	// harness, from the daemon's own graph and resolver. Nil on a backend
+	// scope's stored value; JSON null: cleared) with traces resolved in sim
+	// (the simulated caller and root-lead harnesses and optional launch
+	// bundles), from the daemon's own graph and resolver. Nil on a backend
 	// without the graph.
-	TierRouting func(opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness, leadHarness string) (any, error)
+	TierRouting func(opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, sim wsconfig.TierContext) (any, error)
 }
 
 type configContext struct {
@@ -75,6 +76,10 @@ type configSnapshot struct {
 	GlobalWorkflowMode    globalWorkflowMode      `json:"global_workflow_mode"`
 	WorkspaceWorkflowMode workspaceWorkflowMode   `json:"workspace_workflow_mode"`
 	Modes                 []workflowModeMeta      `json:"modes"`
+	// WorkspaceWorkflowPreferSubagent is the selected workspace's effective
+	// non-session workflow.prefer_subagent ("on" or "off"); see
+	// workspacePreferSubagent.
+	WorkspaceWorkflowPreferSubagent string `json:"workspace_workflow_prefer_subagent"`
 }
 
 type configRequest struct {
@@ -439,6 +444,8 @@ func (d *Daemon) handleConfigSnapshot(w http.ResponseWriter, r *http.Request) {
 		GlobalWorkflowMode:    globalMode,
 		WorkspaceWorkflowMode: workspaceMode,
 		Modes:                 modes,
+
+		WorkspaceWorkflowPreferSubagent: workspacePreferSubagent(layers),
 	})
 }
 
@@ -666,14 +673,19 @@ func tierBundleRemoved(prior, next map[string]wsconfig.TierBundle) bool {
 
 // tierRoutingRequest is a draft preview: the candidate agent.tier_routing
 // value (JSON null: the scope's stored value cleared, a project then
-// inheriting the global graph) and the caller harness its traces resolve for.
+// inheriting the global graph) and the caller harness its traces resolve for,
+// with optional simulation context: a root harness and the caller and lead
+// launch bundles explicit @caller/@lead targets try first. The dashboard UI
+// sends none of them; they serve API callers.
 // The embedded selection names the scope the draft belongs to; it defaults to
 // global, so a preview without one is the earlier global preview.
 type tierRoutingRequest struct {
 	configSelection
-	Harness     string          `json:"harness"`
-	LeadHarness string          `json:"lead_harness,omitempty"`
-	Value       json.RawMessage `json:"value"`
+	Harness      string          `json:"harness"`
+	LeadHarness  string          `json:"lead_harness,omitempty"`
+	CallerBundle string          `json:"caller_bundle,omitempty"`
+	LeadBundle   string          `json:"lead_bundle,omitempty"`
+	Value        json.RawMessage `json:"value"`
 }
 
 var configNoTierRouting = configError{404, "upgrade_required", "This daemon has no tier routing graph."}
@@ -714,6 +726,8 @@ func (d *Daemon) handleTierRouting(w http.ResponseWriter, r *http.Request) {
 	} else {
 		request.Harness = r.URL.Query().Get("harness")
 		request.LeadHarness = r.URL.Query().Get("lead_harness")
+		request.CallerBundle = r.URL.Query().Get("caller_bundle")
+		request.LeadBundle = r.URL.Query().Get("lead_bundle")
 		sel, ok := queryConfigSelection(r)
 		if !ok {
 			writeConfigError(w, badConfigRequest)
@@ -735,7 +749,9 @@ func (d *Daemon) handleTierRouting(w http.ResponseWriter, r *http.Request) {
 		writeConfigError(w, failure)
 		return
 	}
-	view, err := d.config.TierRouting(resolved.opts, request.Scope, request.Value, request.Harness, request.LeadHarness)
+	view, err := d.config.TierRouting(resolved.opts, request.Scope, request.Value, wsconfig.TierContext{
+		CallerHarness: request.Harness, LeadHarness: request.LeadHarness, CallerBundle: request.CallerBundle, LeadBundle: request.LeadBundle,
+	})
 	if err != nil {
 		if errors.Is(err, wsconfigservice.ErrScope) {
 			writeConfigError(w, configUnsupported)

@@ -12,7 +12,7 @@ const { readAssetSource } = require('./asset-source.cjs');
 const catalog = JSON.parse(readAssetSource('wsdashboard', 'dashboard-settings-catalog.json'));
 const wfUiSource = readAssetSource('wsdashboard', 'workflow-mode-ui-classic.mjs');
 const shellSource = readAssetSource('wsdashboard', 'shell.js');
-const rowsSource = readAssetSource('wsdashboard', 'dashboard-settings-rows.js');
+const rowsSource = ['dashboard-settings-rows-controls.js', 'dashboard-settings-rows.js'].map(f => readAssetSource('wsdashboard', f)).join('\n;\n');
 const tierMatrixSource = readAssetSource('wsdashboard', 'dashboard-settings-tier-matrix.js');
 const searchSource = readAssetSource('wsdashboard', 'dashboard-settings-search.js');
 const navSource = readAssetSource('wsdashboard', 'dashboard-settings-nav.js');
@@ -385,6 +385,9 @@ function mountSettings(opts) {
   vm.runInContext(searchSource, ctx);
   vm.runInContext(navSource, ctx);
   vm.runInContext(rowsSource, ctx);
+  for (const file of ['dashboard-settings-sections.js', 'dashboard-settings-render.js']) {
+    vm.runInContext(readAssetSource('wsdashboard', file), ctx, {filename: file});
+  }
   vm.runInContext(jsSource, ctx);
   return { ctx, doc, content, posted, requests };
 }

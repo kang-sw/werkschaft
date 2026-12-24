@@ -6,6 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 const zlib = require('node:zlib');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const assets = path.join(__dirname, '..', 'assets');
 const read = (n) => fs.readFileSync(path.join(assets, n), 'utf8');
@@ -13,7 +14,7 @@ const read = (n) => fs.readFileSync(path.join(assets, n), 'utf8');
 function load(file, globals, tail) {
   const ctx = vm.createContext(Object.assign({ TextEncoder, TextDecoder, setTimeout, clearTimeout, CompressionStream, Response, console }, globals));
   if (file === 'dashboard-frontend-dump.js') vm.runInContext(read('dashboard-frontend-dump-core.js'), ctx, { filename: 'dashboard-frontend-dump-core.js' });
-  vm.runInContext(read(file) + (tail || ''), ctx, { filename: file });
+  vm.runInContext(readAssetSource('wsdashboard', file) + (tail || ''), ctx, { filename: file });
   return ctx;
 }
 
@@ -236,7 +237,7 @@ test('collectAll companion: strict whitelist keeps safe legacy and new sections,
       status: () => ({ packId: 'PACKIDSECRET', status: 'fallback', reason: 'reason secret ?token=DUMPSECRET', extra: 'EXTRASECRET', deep: { gone: 'DEEPSECRET' } }),
       isUpdateActive: () => false,
       diagnostics: () => ({
-        attachment: { mode: 'static', packId: 'PACKIDSECRET', updateAuthority: false, recoveryCount: 2, recoveryPending: true, packFailed: false, packReason: 'pack reason secret', defaultMode: false, defaultFailed: true, defaultPermanentFailure: false, failureReason: 'failure reason secret', ready: false, hostStatus: 'fallback', overtimeSecret: 'OVERTIMESECRET' },
+        attachment: { mode: 'static', packId: 'PACKIDSECRET', updateAuthority: false, recoveryCount: 2, recoveryPending: true, recoveryWindowUsed: 3, recoveryWindowMax: 12, autoWakePending: true, packFailed: false, packReason: 'pack reason secret', defaultMode: false, defaultFailed: true, defaultPermanentFailure: false, failureReason: 'failure reason secret', ready: false, hostStatus: 'fallback', overtimeSecret: 'OVERTIMESECRET' },
         lastFault: { kind: 'static fallback, recovery exhausted', message: 'startup timeout ?token=DUMPSECRET', recoverable: true, atMs: 1234 },
         spawns: { intent: 3, mixer: 2, last: { deep: { deeper: { deepest: { gone: 'SPAWNSECRET' } } } }, wide },
         signals: { droppedMarks: 7, secretSignal: 'SIGNALSECRET' },
@@ -245,7 +246,7 @@ test('collectAll companion: strict whitelist keeps safe legacy and new sections,
       recoverySnapshot: () => ({
         conductor: { generationId: 9, strikes: 2, paused: true, inflight: false, pendingUpdatesCount: 4, pendingAck: true, lastAckAgeMs: 250, startupBudgetMs: 3000, secret: 'CONDSECRET', etag: 'ETAGSECRET' },
         history: [
-          { atMs: 100, kind: 'fault', target: 'primary', reason: 'host-strike', recoverable: true, recoveryCount: 1, action: 'fallback' },
+          { atMs: 100, kind: 'fault', target: 'primary', reason: 'host-strike', recoverable: true, recoveryCount: 1, action: 'fallback', hostReason: 'call-timeout' },
           { atMs: Infinity, kind: 'kind-secret', target: 'target-secret', reason: 'reason-secret', recoverable: 'yes', recoveryCount: 2.5, action: 'action-secret', extra: 'HISTORYSECRET' },
           { atMs: 300, kind: 'visibility', target: 'static', reason: 'none', recoverable: true, recoveryCount: 0, action: 'retry' },
         ],
@@ -269,13 +270,16 @@ test('collectAll companion: strict whitelist keeps safe legacy and new sections,
   assert.deepEqual(Object.keys(co.diagnostics), ['spawns', 'signals', 'attachment', 'lastFault']);
   assert.deepEqual(co.diagnostics.spawns, { intent: 3, mixer: 2, last: '[redacted]' });
   assert.deepEqual(co.diagnostics.signals, { droppedMarks: 7 });
-  assert.deepEqual(Object.keys(co.diagnostics.attachment), ['packId', 'mode', 'updateAuthority', 'recoveryCount', 'recoveryPending', 'packFailed', 'packReason', 'defaultMode', 'defaultFailed', 'defaultPermanentFailure', 'failureReason', 'ready', 'hostStatus']);
+  assert.deepEqual(Object.keys(co.diagnostics.attachment), ['packId', 'mode', 'updateAuthority', 'recoveryCount', 'recoveryPending', 'recoveryWindowUsed', 'recoveryWindowMax', 'autoWakePending', 'packFailed', 'packReason', 'defaultMode', 'defaultFailed', 'defaultPermanentFailure', 'failureReason', 'ready', 'hostStatus']);
   assert.equal(co.diagnostics.attachment.mode, 'static');
   assert.equal(co.diagnostics.attachment.packId, '[redacted]');
   assert.equal(co.diagnostics.attachment.packReason, '[redacted]');
   assert.equal(co.diagnostics.attachment.failureReason, '[redacted]');
   assert.equal(co.diagnostics.attachment.recoveryCount, 2);
   assert.equal(co.diagnostics.attachment.recoveryPending, true);
+  assert.equal(co.diagnostics.attachment.recoveryWindowUsed, 3);
+  assert.equal(co.diagnostics.attachment.recoveryWindowMax, 12);
+  assert.equal(co.diagnostics.attachment.autoWakePending, true);
   assert.equal(co.diagnostics.attachment.defaultFailed, true);
   assert.equal(co.diagnostics.attachment.hostStatus, 'fallback');
   assert.deepEqual(co.diagnostics.lastFault, { kind: 'static fallback, recovery exhausted', message: '[redacted]', recoverable: true, atMs: 1234 });
@@ -307,7 +311,7 @@ test('collectAll companion: strict whitelist keeps safe legacy and new sections,
   assert.equal(co.rig.mixer.overlays[1].finished, true);
   // Conductor and history: exact shapes, closed internal codes only.
   assert.deepEqual(co.conductor, { generationId: 9, strikes: 2, paused: true, inflight: false, pendingUpdatesCount: 4, pendingAck: true, lastAckAgeMs: 250, startupBudgetMs: 3000 });
-  assert.deepEqual(co.history[0], { atMs: 100, kind: 'fault', target: 'primary', reason: 'host-strike', recoverable: true, recoveryCount: 1, action: 'fallback' });
+  assert.deepEqual(co.history[0], { atMs: 100, kind: 'fault', target: 'primary', reason: 'host-strike', recoverable: true, recoveryCount: 1, action: 'fallback', hostReason: 'call-timeout' });
   assert.deepEqual(co.history[1], { atMs: null, kind: '[redacted]', target: '[redacted]', reason: '[redacted]', recoverable: false, recoveryCount: 0, action: '[redacted]' });
   assert.deepEqual(co.history[2], { atMs: 300, kind: 'visibility', target: 'static', reason: 'none', recoverable: true, recoveryCount: 0, action: 'retry' });
 });
@@ -356,6 +360,126 @@ test('collectAll companion: closed lastFault retry literals, oversized/digit-sec
   assert.equal(co.diagnostics.lastFault.kind, 'static fallback, retry 4/4');
   assert.equal(co.history.length, 1);
   assert.equal(co.history[0].kind, '[redacted]');
+});
+
+test('collectAll companion: closed hostReason codes and auto-wake pass verbatim, absent is omitted, unknown and prototype keys redact', () => {
+  const C = collectCtx().C;
+  const plain = (o) => JSON.parse(JSON.stringify(o));
+  const entry = (extra) => Object.assign({ atMs: 9, kind: 'timer', target: 'static', reason: 'recovery-window-exhausted', recoverable: true, recoveryCount: 4, action: 'auto-wake' }, extra);
+  const snapshot = (history, attachment) => {
+    const win = { WsCompanion: { stateMachine: {
+      status: () => ({ packId: 'p', status: 'active', reason: '' }),
+      isUpdateActive: () => false,
+      diagnostics: () => ({ attachment: attachment || { mode: 'static' }, lastFault: null, spawns: { intent: 0, mixer: 0, last: null }, signals: null }),
+      recoverySnapshot: () => ({ conductor: null, history }),
+    } } };
+    return plain(C.companionOf(win));
+  };
+  // All 14 closed codes (261223 (6754)) pass through verbatim.
+  const codes = ['bridge-timeout', 'worker-start-timeout', 'init-timeout', 'hard-stall', 'call-timeout', 'self-budget', 'handler-throw', 'protocol-no-duration', 'protocol-error', 'invalid-intent', 'invalid-mixer-state', 'script-oversize', 'bridge-hello-failed', 'worker-ready-failed'];
+  let co = snapshot(codes.map((hostReason, i) => entry({ atMs: i + 1, hostReason })));
+  assert.equal(co.history.length, 14);
+  assert.deepEqual(co.history.map((e) => e.hostReason), codes);
+  assert.ok(co.history.every((e) => e.action === 'auto-wake'), 'auto-wake is a closed history action');
+  assert.deepEqual(Object.keys(co.history[0]), ['atMs', 'kind', 'target', 'reason', 'recoverable', 'recoveryCount', 'action', 'hostReason']);
+  // Absent on non-host entries and older snapshots: the field is omitted,
+  // including an explicit undefined; every other field is unchanged.
+  co = snapshot([entry({}), entry({ hostReason: undefined })]);
+  assert.equal(co.history.length, 2);
+  for (const e of co.history) {
+    assert.equal('hostReason' in e, false, 'absent hostReason is omitted, not nulled');
+    assert.deepEqual(e, { atMs: 9, kind: 'timer', target: 'static', reason: 'recovery-window-exhausted', recoverable: true, recoveryCount: 4, action: 'auto-wake' });
+  }
+  // Unknown values degrade to the fixed marker and never leak, including
+  // prototype keys that a plain-object allowlist would wrongly admit via
+  // Object.prototype, and non-string shapes.
+  const badValues = ['bogus-secret', 'HOSTREASONSECRET', '', 'toString', 'constructor', '__proto__', 'hasOwnProperty', 'valueOf', 'prototype', 'x'.repeat(100), null, 42, true, {}, []];
+  for (const bad of badValues) {
+    const got = snapshot([entry({ hostReason: bad })]);
+    assert.equal(got.history.length, 1, String(bad));
+    assert.equal(got.history[0].hostReason, '[redacted]', String(bad));
+    if (typeof bad === 'string' && bad.length > 1) assert.ok(!JSON.stringify(got).includes(bad), bad + ' leaked');
+  }
+  assert.equal({}.hostReason, undefined, 'prototype keys did not pollute Object.prototype');
+  // History stays capped at 16 entries, keeping the first 16 read.
+  co = snapshot(Array.from({ length: 20 }, (_, i) => entry({ atMs: i, hostReason: codes[i % codes.length] })));
+  assert.equal(co.history.length, 16);
+  assert.deepEqual(co.history.map((e) => e.atMs), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+  assert.deepEqual(co.history.map((e) => e.hostReason), [...codes, codes[0], codes[1]]);
+});
+
+test('collectAll companion: attachment recovery-window telemetry passes through and defaults to 0/0/false on old or invalid snapshots', () => {
+  const C = collectCtx().C;
+  const plain = (o) => JSON.parse(JSON.stringify(o));
+  const snapshot = (attachment) => {
+    const win = { WsCompanion: { stateMachine: {
+      status: () => ({ packId: 'p', status: 'active', reason: '' }),
+      isUpdateActive: () => false,
+      diagnostics: () => ({ attachment, lastFault: null, spawns: { intent: 0, mixer: 0, last: null }, signals: null }),
+      recoverySnapshot: () => ({ conductor: null, history: [] }),
+    } } };
+    return plain(C.companionOf(win));
+  };
+  const telemetry = (co) => ({ recoveryWindowUsed: co.diagnostics.attachment.recoveryWindowUsed, recoveryWindowMax: co.diagnostics.attachment.recoveryWindowMax, autoWakePending: co.diagnostics.attachment.autoWakePending });
+  // Valid values pass through count/bool unchanged.
+  let co = snapshot({ mode: 'static', recoveryWindowUsed: 5, recoveryWindowMax: 12, autoWakePending: true });
+  assert.deepEqual(telemetry(co), { recoveryWindowUsed: 5, recoveryWindowMax: 12, autoWakePending: true });
+  assert.deepEqual(Object.keys(co.diagnostics.attachment), ['packId', 'mode', 'updateAuthority', 'recoveryCount', 'recoveryPending', 'recoveryWindowUsed', 'recoveryWindowMax', 'autoWakePending', 'packFailed', 'packReason', 'defaultMode', 'defaultFailed', 'defaultPermanentFailure', 'failureReason', 'ready', 'hostStatus']);
+  // Older snapshots without the fields default cleanly.
+  co = snapshot({ mode: 'static' });
+  assert.deepEqual(telemetry(co), { recoveryWindowUsed: 0, recoveryWindowMax: 0, autoWakePending: false }, 'absent telemetry defaults to 0/0/false');
+  // Invalid shapes degrade through the same count/bool helpers.
+  for (const bad of [
+    { recoveryWindowUsed: -1, recoveryWindowMax: 2.5, autoWakePending: 'yes' },
+    { recoveryWindowUsed: '5', recoveryWindowMax: null, autoWakePending: 1 },
+    { recoveryWindowUsed: NaN, recoveryWindowMax: Infinity, autoWakePending: undefined },
+    { recoveryWindowUsed: 1.5, recoveryWindowMax: -12, autoWakePending: {} },
+  ]) {
+    co = snapshot({ mode: 'static', ...bad });
+    assert.deepEqual(telemetry(co), { recoveryWindowUsed: 0, recoveryWindowMax: 0, autoWakePending: false }, JSON.stringify(bad));
+  }
+  // Legitimate zeros and the largest safe count pass through via count().
+  co = snapshot({ mode: 'static', recoveryWindowUsed: 0, recoveryWindowMax: 0, autoWakePending: false });
+  assert.deepEqual(telemetry(co), { recoveryWindowUsed: 0, recoveryWindowMax: 0, autoWakePending: false });
+  co = snapshot({ mode: 'static', recoveryWindowUsed: 9007199254740991, recoveryWindowMax: 9007199254740991, autoWakePending: true });
+  assert.deepEqual(telemetry(co), { recoveryWindowUsed: 9007199254740991, recoveryWindowMax: 9007199254740991, autoWakePending: true });
+});
+
+test('collectAll companion: worst-case hostReason snapshot stays below 10000 bytes pretty-printed', () => {
+  const C = collectCtx().C;
+  const plain = (o) => JSON.parse(JSON.stringify(o));
+  const huge = 1.7976931348623157e308;
+  const max = 9007199254740991;
+  const layers = [];
+  for (let i = 0; i < 16; i++) layers.push({ id: i === 0 ? 'base' : 'overlay-' + i, key: 'k', clip: 'c', duration: huge, time: huge, loop: true, weight: huge, speed: huge, holding: true, fadingOut: true, finished: true });
+  const history = [];
+  for (let i = 0; i < 16; i++) history.push({ atMs: max, kind: 'visibility', target: 'fallback', reason: 'conductor-requested-fallback', recoverable: true, recoveryCount: max, action: 'auto-wake', hostReason: 'worker-start-timeout' });
+  const win = fakeWindow();
+  win.WsCompanion = {
+    debugStage: () => ({
+      stage: { frameActive: true, idleTimerActive: true, lastVrmRenderAt: max, lastVrmRenderAgeMs: max, leaseActive: true, hasMixerState: true, mixerSeq: max, hasBaseClip: true },
+      vrm: { pose: 'pose-secret', gesture: 'gesture-secret', expression: 'expression-secret', activeSentinel: 'idle', activeClip: { schema: 'ws-companion-clip/v2', duration: huge, time: huge, loop: true, weight: huge, holding: true, fadingOut: true, suspended: true }, layers, mixerFault: { at: max }, contextLost: true, paused: true, framesRendered: max },
+    }),
+    stateMachine: {
+      status: () => ({ packId: 'PACKSECRET', status: 'fallback', reason: 'reason-secret' }),
+      isUpdateActive: () => true,
+      diagnostics: () => ({
+        attachment: { mode: 'fallback', packId: 'PACKSECRET', updateAuthority: true, recoveryCount: max, recoveryPending: true, recoveryWindowUsed: max, recoveryWindowMax: max, autoWakePending: true, packFailed: true, packReason: 'pack-secret', defaultMode: true, defaultFailed: true, defaultPermanentFailure: true, failureReason: 'failure-secret', ready: true, hostStatus: 'fallback' },
+        lastFault: { kind: 'pack script replaced by the default conductor', message: 'fault-secret', recoverable: true, atMs: max },
+        spawns: { intent: max, mixer: max, last: 'spawn-secret' }, signals: { droppedMarks: max },
+      }),
+      recoverySnapshot: () => ({ conductor: { generationId: max, strikes: max, paused: true, inflight: true, pendingUpdatesCount: max, pendingAck: true, lastAckAgeMs: max, startupBudgetMs: max }, history }),
+    },
+  };
+  const co = plain(C.companionOf(win));
+  const pretty = JSON.stringify({ companion: co }, null, 1);
+  assert.ok(Buffer.byteLength(pretty, 'utf8') < 10000, 'worst-case companion stays below 10 KB pretty-printed');
+  assert.ok(Array.isArray(co.history) && co.history.length > 0 && co.history.length <= 16, 'history retained within its cap');
+  assert.ok(co.history.every((e) => e.hostReason === 'worker-start-timeout' && e.action === 'auto-wake'), 'retained entries keep the longest closed code');
+  assert.equal(co.diagnostics.attachment.recoveryWindowUsed, max);
+  assert.equal(co.diagnostics.attachment.recoveryWindowMax, max);
+  assert.equal(co.diagnostics.attachment.autoWakePending, true);
+  for (const leaked of ['PACKSECRET', 'pose-secret', 'pack-secret', 'failure-secret', 'fault-secret', 'spawn-secret']) assert.ok(!pretty.includes(leaked), leaked + ' leaked');
 });
 
 test('collectAll companion: throwing probes and a throwing WsCompanion getter leak no raw error text', async () => {
@@ -540,7 +664,7 @@ test('orchestrator: daemon disk save first, blob in browsers and daemon echo in 
   // The blob URL revoke timer is 60s long in production; unref it so the test process can exit.
   const quietTimeout = (f, ms) => { const h = setTimeout(f, ms); if (ms > 1000) h.unref(); return h; };
   const ctx = vm.createContext({ TextEncoder, TextDecoder, setTimeout: quietTimeout, clearTimeout, CompressionStream, Response, console });
-  mods.forEach((m) => vm.runInContext(read(m), ctx, { filename: m }));
+  mods.forEach((m) => vm.runInContext(readAssetSource('wsdashboard', m), ctx, { filename: m }));
   vm.runInContext('this.D = WsFrontendDump;', ctx);
   assert.equal(ctx.D.fileName(new Date(2026, 0, 2, 3, 4, 5)), 'werkschaft-frontend-dump-20260102-030405.zip');
   // save: 'decline' (404 like a remote viewer), 'error' (500, a real failure that rejects), 'reject' (network), 'ok' (daemon wrote a file),
@@ -752,7 +876,7 @@ for (const scenario of [
 });
 
 test('board dump relay requires active user activation and a visible current frame', () => {
-  const source = read('dashboard-frames.js');
+  const source = readAssetSource('wsdashboard', 'dashboard-frames.js');
   const start = source.indexOf('  window.addEventListener("message",');
   const end = source.indexOf('\n  // A swap', start);
   assert.ok(start >= 0 && end > start);
@@ -767,7 +891,7 @@ test('board dump relay requires active user activation and a visible current fra
       vm.runInNewContext(source.slice(start, end), {
         window: { addEventListener: (name, fn) => { handler = fn; } },
         navigator: { userActivation: activation === undefined ? undefined : { isActive: activation } },
-        docFrame: () => frame, convoFrame: () => false,
+        docFrame: () => frame, convoFrame: () => false, routerFrame: () => false,
         shHidden: visibility === 'shell-hidden',
         doc: { dispatchEvent: e => events.push(e) },
         KeyboardEvent: function (type, options) { Object.assign(this, { type }, options); }

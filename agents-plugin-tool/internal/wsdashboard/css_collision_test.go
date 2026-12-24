@@ -230,7 +230,7 @@ func TestWhiteboardPillEdgesCannotMatchHeaderTop(t *testing.T) {
 		t.Fatal(err)
 	}
 	css := string(assets.CSS)
-	pill := read("../wswhiteboard/assets/pill.js")
+	pill := read("../wswhiteboard/assets/pill.js") + read("../wswhiteboard/assets/pill-ui.js")
 	rail := read("../wswhiteboard/assets/rail.js")
 	if !regexp.MustCompile(`(?m)^\.top\s*\{`).MatchString(read("assets/dashboard.css")) {
 		t.Fatal("fixture no longer includes the dashboard's bare .top collision source")

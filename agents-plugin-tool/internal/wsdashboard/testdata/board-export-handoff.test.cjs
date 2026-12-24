@@ -286,6 +286,10 @@ function createHarness(opts = {}) {
     tabShown: () => true,
     setTab: () => {},
     galMode: () => 'free',
+    desktopShell: () => false,
+    remountMockupFrame: () => false,
+    forceResyncBoard: () => false,
+    shHidden: false,
     PIN_WIDE: { matches: true },
     wsT(key, ...args) {
       let msg = table[key] || enTable[key] || key;
@@ -378,7 +382,7 @@ function createHarness(opts = {}) {
     'dashboard-board-mount.js',
     'dashboard-board-export.js',
     'dashboard-board-staging.js', 'dashboard-board-sheetkeep.js',
-  ].map(f => fs.readFileSync(path.join(assetsDir, f), 'utf8')).join('');
+  ].map(f => readAssetSource('wsdashboard', f)).join('');
   const wrapped = '(function(){\n' + boardSrc + '\n})();';
   vm.runInContext(wrapped, sandbox, { filename: 'dashboard-board.js' });
 

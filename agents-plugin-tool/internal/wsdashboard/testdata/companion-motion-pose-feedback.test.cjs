@@ -5,6 +5,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
 const { installDocumentFragments } = require("./document-fragments.cjs");
+const { readAssetSource } = require("./asset-source.cjs");
 
 // Companion motion/pose feedback:
 // 1. An inactive viewed session (history page, ended/stopped head chip, or an
@@ -31,7 +32,7 @@ function loadModules(names, globals = {}) {
   const ctx = vm.createContext({ window: win, URLSearchParams, AbortController, performance: { now: () => 1000 }, ...globals });
   for (const name of names) {
     const file = `dashboard-companion-${name}.js`;
-    vm.runInContext(fs.readFileSync(path.join(ASSETS, file), "utf8"), ctx, { filename: file });
+    vm.runInContext(readAssetSource("wsdashboard", file), ctx, { filename: file });
   }
   return win.WsCompanion;
 }
@@ -66,7 +67,7 @@ function relayFixture({ mode = "", chip = "" } = {}) {
     innerHeight: 1000, innerWidth: 1000
   });
   installDocumentFragments(context);
-  vm.runInContext(fs.readFileSync(path.join(ASSETS, "dashboard-companion-relay.js"), "utf8") + "\nthis.relay = startCompanionRelay();", context);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-companion-relay.js") + "\nthis.relay = startCompanionRelay();", context);
   function flush() {
     while (microtasks.length) microtasks.shift()();
     const work = [...timers.values()]; timers.clear(); work.forEach(fn => fn());
@@ -386,7 +387,7 @@ async function mountRig(THREE, vrmObj, setup) {
   });
   for (const name of STACK) {
     const file = `dashboard-companion-${name}.js`;
-    vm.runInContext(fs.readFileSync(path.join(ASSETS, file), "utf8"), context, { filename: file });
+    vm.runInContext(readAssetSource("wsdashboard", file), context, { filename: file });
   }
   const C = context.window.WsCompanion;
   setup?.(C, context);
@@ -443,8 +444,8 @@ test("an authored wave owns its right arm during the rail-alert desk lock", {
   const lockedArms = new Set();
   const { rig, step } = await mountRig(THREE, vrm, (C, context) => {
     for (const name of ["clip-v2", "vrm-clip-rig"]) {
-      const file = path.join(ASSETS, "dashboard-companion-" + name + ".js");
-      vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
+      const file = "dashboard-companion-" + name + ".js";
+      vm.runInContext(readAssetSource("wsdashboard", file), context, { filename: file });
     }
     C.loadClipEngine = async () => engine;
     const create = C.vrmDeskMotion.createDeskArmLock;

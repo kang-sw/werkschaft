@@ -13,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wssecret"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -43,10 +44,7 @@ func TestCredentialCLIDirectWithNoDaemon(t *testing.T) {
 	if code != 0 || out != "openrouter: set sk-or-...0001\n" {
 		t.Fatalf("set = %d %q %q", code, out, errOut)
 	}
-	raw, err := os.ReadFile(credPath)
-	if err != nil || !strings.Contains(string(raw), credentialCLIFixtureKey) {
-		t.Fatalf("credential file after set = %q, %v", raw, err)
-	}
+	assertCLISealedCredential(t, credPath, credentialCLIFixtureKey)
 	out, _, code = runCredentialCLI(t, nil, cache, credentialCLIFixtureKey, "credential", "set", "openrouter")
 	if code != 0 || out != "openrouter: unchanged sk-or-...0001\n" {
 		t.Fatalf("repeat set = %d %q", code, out)
@@ -83,7 +81,10 @@ func TestCredentialCLIDirectWithNoDaemon(t *testing.T) {
 		t.Fatalf("show after remove = %d %q", code, out)
 	}
 	if raw, _ := os.ReadFile(credPath); strings.Contains(string(raw), credentialCLIFixtureKey) {
-		t.Fatalf("the key survived remove: %q", raw)
+		t.Fatal("the key survived remove in the clear")
+	}
+	if _, err := wscred.NewStore(credPath).Credential(context.Background(), wscred.Request{Provider: wscred.ProviderOpenRouter}); err == nil {
+		t.Fatal("a fresh store still serves the removed key")
 	}
 }
 
@@ -110,7 +111,7 @@ func TestCredentialCLIRefusals(t *testing.T) {
 		{"key in place of the provider", "", "known providers: openrouter, openai", []string{"credential", "set", credentialCLIFixtureKey}},
 		{"key in place of the provider on show", "", "known providers: openrouter, openai", []string{"credential", "show", credentialCLIFixtureKey}},
 		{"key in place of the provider on remove", "", "known providers: openrouter, openai", []string{"credential", "remove", credentialCLIFixtureKey}},
-		{"key in place of the subcommand", "", "use set, remove, show, or sign-in", []string{"credential", credentialCLIFixtureKey}},
+		{"key in place of the subcommand", "", "use set, remove, show, sign-in, or reset-keyring", []string{"credential", credentialCLIFixtureKey}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -256,8 +257,12 @@ func TestCredentialCLIShowMovesTheCandidateFile(t *testing.T) {
 	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
 		t.Fatalf("the legacy file remains: %v", err)
 	}
+	// A read moves the file but never seals it or mints a keyring.
 	if raw, err := os.ReadFile(credPath); err != nil || string(raw) != body {
 		t.Fatalf("the moved file = %q, %v", raw, err)
+	}
+	if _, err := os.Lstat(filepath.Join(filepath.Dir(credPath), wssecret.KeyringName)); !os.IsNotExist(err) {
+		t.Fatalf("show minted a keyring: %v", err)
 	}
 }
 

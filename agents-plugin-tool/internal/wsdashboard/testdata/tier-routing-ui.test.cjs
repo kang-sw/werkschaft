@@ -52,7 +52,9 @@ test('Tier Routing reload models refreshes daemon choices and reports localized 
 test('Capability Tier Matrix header reload button shares one refresh and state with Tier Routing', async () => {
   const f = await mountEditor({choices: {harnesses: []}});
   const sandbox = f.win;
-  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), sandbox.__ctx || vm.createContext(sandbox));
+  const rowsCtx = sandbox.__ctx || vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows-controls.js'), 'utf8'), rowsCtx);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), rowsCtx);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), sandbox.__ctx || vm.createContext(sandbox));
   const doc = f.doc;
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
@@ -90,7 +92,9 @@ test('Capability Tier Matrix header reload button shares one refresh and state w
 test('Capability Tier Matrix reload button survives detached registration, errors, and repeated renders', async () => {
   const f = await mountEditor({choices: {harnesses: []}});
   const sandbox = f.win;
-  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), vm.createContext(sandbox));
+  const rowsCtx = vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows-controls.js'), 'utf8'), rowsCtx);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), rowsCtx);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), vm.createContext(sandbox));
   const doc = f.doc;
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
@@ -131,7 +135,9 @@ test('Capability Tier Matrix reload button survives detached registration, error
 
 test('Capability Tier Matrix reload button shows error then recovers', async () => {
   const f = await mountEditor({refreshChoicesError: true});
-  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), vm.createContext(f.win));
+  const rowsCtx = vm.createContext(f.win);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows-controls.js'), 'utf8'), rowsCtx);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), rowsCtx);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), vm.createContext(f.win));
   const doc = f.doc;
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
@@ -283,6 +289,7 @@ test('tier-matrix wires canOpenScope and openScope from ctx.scopeHref and ctx.na
   const calls = [];
   const sandbox = { window: { WsSettingsTierRouting: { render: opts => opts } } };
   vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows-controls.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), sandbox);
   const matrix = sandbox.window.WsSettingsTierMatrix.create({
@@ -810,7 +817,7 @@ test('transfer controls and dialog preserve the inspector and own their keyboard
 
 test('all node kinds and exception controls offer explicit caller/lead, keep sizes, and show bare hint', async () => {
   for (const name of ['review', 'ticket-impl', 'caller', 'lead']) {
-    const {card, previews} = await mountEditor({storedGlobal:{nodes:{caller:{},lead:{}}}});
+    const {card, previews, win, state} = await mountEditor({storedGlobal:{nodes:{caller:{},lead:{}}}});
     selectNode(card, name);
     for (const size of SIZES) pickTier(card, size);
     const rows = card.querySelectorAll('[data-exception] .prow');
@@ -838,7 +845,10 @@ test('all node kinds and exception controls offer explicit caller/lead, keep siz
     exc.dispatchEvent({type:'change'});
     await tick();
     assert.equal(previews.at(-1).value.nodes[name].small, '@caller.*');
-    assert.match(card.querySelector('[data-node="' + name + '"] .pin[data-selector="small"]').title, /@caller/);
+    const exPin = card.querySelector('[data-node="' + name + '"] .pin[data-selector="small"]');
+    assert.ok(exPin && !exPin.title, 'teeth carry no native title');
+    const exNode = win.WsTierModel.findNode(state.view, name);
+    assert.match(win.WsTierGraph.directTargetText(exNode, exNode.edges.find(e => e.selector === 'small')), /@caller/, 'smart-tip exception readout keeps the target');
   }
 });
 test('bare controls offer both dynamic targets at every size and explain clearing', async () => {
@@ -873,7 +883,7 @@ test('caller/lead names remain valid for groups and bundles while sigil names ar
   }
 });
 
-test('playbook help localizes shared hover and inspector text, positions once and suppresses ports/click/drag', async () => {
+test('playbook help localizes shared hover and inspector text, positions once and suppresses click/drag', async () => {
   const key = 'js.tiers.playbook.ticket-impl.description';
   const {card, win, doc} = await mountEditor({descriptions: {'ticket-impl': 'English fallback'},
     storedGlobal: {nodes: {'ticket-impl': {'*': 'implement:*', small: 'claude.small'}}},
@@ -893,8 +903,10 @@ test('playbook help localizes shared hover and inspector text, positions once an
   assert.equal(tip.style.top, '146px');
   role.dispatchEvent({type: 'mouseover', bubbles: true});
   assert.equal(reads, 2, 'repeat hover neither rebuilds nor measures');
-  role.querySelector('[data-port]').dispatchEvent({type: 'pointerover', bubbles: true});
-  assert.equal(tip.hidden, true, 'direct transition to port hides immediately');
+  role.querySelector('.tstrip.src [data-tier-grab="small"]').dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.equal(tip.hidden, false, 'center tier segments keep the card help (teeth are not hover targets)');
+  win.dispatchEvent({type: 'scroll'});
+  assert.equal(tip.hidden, true, 'scroll hides the help');
   win.innerHeight = 180;
   role.dispatchEvent({type: 'pointerover', bubbles: true});
   assert.equal(tip.style.top, '34px', 'flips above near viewport bottom');
@@ -987,7 +999,9 @@ test('Option A resting anatomy preserves exception and operational warning signa
   assert.equal(card.querySelector('[data-node="ticket-impl"] .szl').dataset.tierIcon, 'large');
   const exception = card.querySelector('[data-node="review"] .pin[data-selector="small"]');
   assert.ok(exception.classList.contains('d-lead'));
-  assert.match(exception.title, /S.*@lead.large/);
+  assert.ok(!exception.title, 'teeth carry no native title');
+  card.querySelector('[data-node="review"]').dispatchEvent({type: 'pointerover', bubbles: true});
+  assert.match(card.querySelector('.tr-tip dl').textContent, /@lead\.large/);
   assert.ok(card.querySelector('[data-node="opus-max"] .tag.warn.tr-warning'));
   assert.ok(card.querySelector('[data-node="dangling"] .unavail-mark'));
   assert.ok(card.querySelector('[data-node="review"].unavail'));
@@ -2692,7 +2706,7 @@ test('graph, palette, tip, traces, and inspector display Pi, pi.*, retired pi, a
   assert.equal(bTerm.querySelector('.tn').textContent, 'pi-rpc-custom');
   assert.equal(bTerm.querySelector('.tsub').textContent, 'Pi · pi-m · high');
 
-  assert.equal(f.card.querySelector('[data-node="review"] .pin[data-selector="small"]').title, 'S → pi.small');
+  assert.ok(!f.card.querySelector('[data-node="review"] .pin[data-selector="small"]').title, 'teeth carry no native title');
   f.card.querySelector('[data-node="review"]').dispatchEvent({type: 'pointerover', bubbles: true});
   const revTip = f.card.querySelector('.tr-tip');
   assert.match(revTip.querySelector('.tt-route').textContent, /pi\.medium/);
@@ -3481,15 +3495,15 @@ test('v2 idle pins: four centered tier slots, active explicit output satellites,
       assert.equal(pin.dataset.port, '1');
       assert.equal(pin.dataset.pinTier, tier);
       assert.equal(pin.dataset.pinOwner, 'n:' + name);
-      if (tier !== mapped) assert.equal(pin.title, SHORT_TIER[tier] + ' — ' + enTable['js.settings.tier_routing.drop.port']);
+      assert.ok(!pin.title, name + ' ' + tier + ' tooth carries no native title');
     }
   }
   const sat = f.card.querySelector('[data-node="explore"] [data-pin-out="medium"]');
   assert.ok(sat.classList.contains('sat') && sat.classList.contains('on'));
   assert.equal(sat.dataset.pinTier, 'medium');
   assert.equal(sat.dataset.pinOwner, 'n:explore');
-  assert.match(sat.title, /^M → claude.large/);
-  assert.ok(f.card.querySelector('[data-node="review"] [data-pin-out="xlarge"]').title.startsWith('XL → claude'));
+  assert.ok(!sat.title && !f.card.querySelector('[data-node="review"] [data-pin-out="xlarge"]').title);
+  assert.deepEqual(Array.from(f.card.querySelectorAll('[data-node="review"] .tstrip.src .tseg')).map(s => s.title), SIZES.map(t => SHORT_TIER[t] + ' — ' + enTable['js.settings.tier_routing.drop.port']), 'center segments keep their titles');
   assert.equal(f.card.querySelectorAll('[data-node="review"] .pin.rec').length, 0);
   // Tunnels keep horizontal strips + 4 tier drop-slot pins [S,M,L,XL]; any
   // mapped input slot shows the comb (mapped on, unmapped dim).
@@ -3697,10 +3711,12 @@ test('v2 horizontal 4-split + outer-margin drag matrix: all four quadrants, pin 
   assert.match(css, /\.tr-card \.pin\[data-pin-tier="large"\] \{ top: 58%/);
   assert.match(css, /\.tr-card \.pin\[data-pin-tier="xlarge"\] \{ top: 75%/);
   assert.match(css, /\.tr-card \.tstrip \{ position: absolute; left: 16\.6%; right: 16\.6%;/);
-  assert.match(css, /\.tr-card:not\(\.dragging\) \.node:not\(\.single-source\):not\(\.sel\):hover:not\(:has\(\.tstrip\.src:hover\)\):not\(:has\(\.pin:hover\)\)/);
+  assert.match(css, /\.tr-card:not\(\.dragging\) \.node:not\(\.single-source\):not\(\.sel\):hover:not\(:has\(\.tstrip\.src:hover\)\) \{/);
+  assert.doesNotMatch(css, /\.pin:hover|\.port:hover|\.node:hover \.port|\.pin\.dz-hot/);
   assert.match(css, /\.tr-card\.dragging \.node\.dz-hot\.dz-ok, \.tr-card\.dragging \.term\.dz-hot\.dz-ok \{ outline: 2px solid var\(--wb-primary\);/);
   assert.match(css, /\.tr-card\.dragging \.node\.dz-hot-parent:not\(\.dz-hot\), \.tr-card\.dragging \.term\.dz-hot-parent:not\(\.dz-hot\)/);
-  assert.match(css, /\.tr-card\.dragging \.ipins \.pin \{ opacity: 1; pointer-events: auto; transform: translate\(-50%, -50%\);/);
+  assert.match(css, /\.tr-card\.dragging \.ipins \.pin \{ opacity: 1; transform: translate\(-50%, -50%\); \}/);
+  assert.doesNotMatch(css.split('\n').filter(l => /\.pin\b|\.port\b/.test(l) && !/^\.tr-card \.(opins|ipins), /.test(l)).join('\n'), /pointer-events: auto|cursor: grab/, 'side teeth and ports never regain a hitbox');
   assert.doesNotMatch(css, /\.wbus|\.rubber-lane|\.pin\.rec|data-pin-tier="\*"|\.pin\.star|\.tseg-star/);
   const slot = model => ({harness: 'codex', model});
   const stored = {bundles: {
@@ -3874,32 +3890,37 @@ test('v2 horizontal 4-split + outer-margin drag matrix: all four quadrants, pin 
     assert.ok(d.endsWith(' 400,242'), 'wildcard margin drop previews the preserved medium pin, not center: ' + d);
   });
   assert.equal(curReview().medium, 'codex.*');
-  // active output pin -> target input pin: concrete tier pin as source and slot pin as drop zone.
+  // exact tier segment -> exact drop segment: the drag grabs the center
+  // segment and drops on the target strip, while the preview still anchors on
+  // the (non-hit-testable) source and target teeth.
   placePin('[data-node="review"] [data-pin-out="medium"]', 330, 118);
   placePin('[data-id="h:codex"] [data-pin-in="xlarge"]', 398, 238);
-  await drag(() => f.card.querySelector('[data-node="review"] [data-pin-out="medium"]'), () => f.card.querySelector('[data-id="h:codex"] [data-pin-in="xlarge"]'), (src, zone) => {
+  await drag(() => tierSeg('medium'), () => f.card.querySelector('[data-id="h:codex"] .tstrip.drop [data-drop-tier="xlarge"]'), (src, zone) => {
     assert.ok(zone.classList.contains('dz-ok') && zone.classList.contains('dz-hot'));
     const d = f.card.querySelector('.rubber-path').getAttribute('d');
     assert.ok(d.startsWith('M332,120 C'), 'preview starts at the medium satellite pin: ' + d);
-    assert.ok(d.endsWith(' 400,240'), 'target xlarge pin drop previews that exact slot: ' + d);
+    assert.ok(d.endsWith(' 400,240'), 'target xlarge segment drop previews that exact slot pin: ' + d);
   });
   assert.equal(curReview().medium, 'codex.xlarge');
   assert.ok(onPins('h:codex').includes('xlarge'));
 });
 
-test('tooth pin comb: borderless geometry, dim-tooth drag creates a cross-tier override, and zero-mapped edges stay clean', async () => {
+test('tooth pin comb: borderless non-hit-testable geometry, dim-tier segment drag creates a cross-tier override, and zero-mapped edges stay clean', async () => {
   const css = fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tiers-graph.css'), 'utf8');
   const rule = prefix => css.split('\n').find(l => l.startsWith(prefix)) || '';
   assert.match(rule('.tr-card .pin {'), /width: 10px; height: 4px; border-radius: 1\.25px;/);
   assert.match(rule('.tr-card .pin {'), /box-shadow: none;/);
   assert.doesNotMatch(rule('.tr-card .pin {'), /border-radius: 50%|box-shadow: 0 0 0/);
-  assert.match(rule('.tr-card .pin::before {'), /position: absolute; inset: -1px -3px;/);
+  assert.match(rule('.tr-card .pin {'), /pointer-events: none;/);
+  assert.doesNotMatch(rule('.tr-card .pin {'), /cursor: grab|pointer-events: auto/);
+  assert.equal(rule('.tr-card .pin::before {'), '', 'no hit-expanding tooth pseudo-element');
+  assert.equal(rule('.tr-card .port::before {'), '', 'no hit-expanding port pseudo-element');
   assert.match(rule('.tr-card .pin.dim {'), /opacity: \.24;/);
   assert.match(rule('.tr-card .pin.single {'), /width: 10px; height: 4px;/);
   assert.match(rule('.tr-card .pin.single {'), /box-shadow: none;/);
   assert.doesNotMatch(rule('.tr-card .pin.single {'), /border-radius: 50%/);
   assert.match(rule('.tr-card .port {'), /width: 10px; height: 4px; margin-top: -2px; border-radius: 1\.25px;/);
-  assert.match(rule('.tr-card .port {'), /box-shadow: none;/);
+  assert.match(rule('.tr-card .port {'), /box-shadow: none; pointer-events: none;/);
   assert.match(rule('.tr-card.dragging .pin.dz-ok {'), /box-shadow: none;/);
   assert.match(rule('.tr-card.dragging .pin.dz-no {'), /box-shadow: none;/);
   const slot = model => ({harness: 'codex', model});
@@ -3925,10 +3946,11 @@ test('tooth pin comb: borderless geometry, dim-tooth drag creates a cross-tier o
   const dimSmall = exploreCard().querySelector('[data-pin-out="small"]');
   assert.equal(dimSmall.dataset.selector, 'small');
   assert.equal(dimSmall.dataset.port, '1');
-  assert.ok(dimSmall.title.startsWith('S — '));
-  // Dragging a dim tooth grabs that exact tier selector and lands on the exact
-  // target slot, creating the cross-tier override while the preview anchors on
-  // the grabbed tooth itself.
+  assert.ok(!dimSmall.title, 'teeth carry no native title');
+  // Dragging the center small segment of a dim-tooth tier grabs that exact
+  // tier selector and lands on the exact target drop segment, creating the
+  // cross-tier override while the preview anchors on the dim tooth and the
+  // target slot tooth.
   const rect = (el, left, top) => { el._rect = {left, top, right: left + 10, bottom: top + 4, width: 10, height: 4}; };
   exploreCard()._rect = {left: 100, top: 100, right: 332, bottom: 136, width: 232, height: 36};
   rect(dimSmall, 327, 107);
@@ -3936,16 +3958,19 @@ test('tooth pin comb: borderless geometry, dim-tooth drag creates a cross-tier o
   codex._rect = {left: 400, top: 200, right: 632, bottom: 236, width: 232, height: 36};
   const targetPin = codex.querySelector('[data-pin-in="xlarge"]');
   rect(targetPin, 393, 246);
+  const targetSeg = codex.querySelector('.tstrip.drop [data-drop-tier="xlarge"]');
   f.doc.elementFromPoint = () => null;
-  dimSmall.dispatchEvent({type: 'pointerdown', button: 0, clientX: 10, clientY: 10, bubbles: true});
+  exploreCard().querySelector('.tstrip.src [data-tier-grab="small"]').dispatchEvent({type: 'pointerdown', button: 0, clientX: 10, clientY: 10, bubbles: true});
   f.win.dispatchEvent({type: 'pointermove', clientX: 10, clientY: 18});
   assert.equal(f.card.classList.contains('dragging'), true);
-  assert.equal(f.card.dataset.dragTier, 'small', 'dim tooth drags its explicit tier selector');
+  assert.equal(f.card.dataset.dragTier, 'small', 'small segment drags its explicit tier selector');
   assert.equal(f.card.querySelector('.rubber.on') !== null, true);
-  f.doc.elementFromPoint = () => targetPin;
+  assert.equal(targetPin.classList.contains('dz-ok'), true, 'target tooth keeps its drag-start validity tint');
+  f.doc.elementFromPoint = () => targetSeg;
   f.win.dispatchEvent({type: 'pointermove', clientX: 120, clientY: 80});
-  assert.equal(targetPin.classList.contains('dz-ok'), true);
-  assert.equal(targetPin.classList.contains('dz-hot'), true);
+  assert.equal(targetSeg.classList.contains('dz-ok'), true);
+  assert.equal(targetSeg.classList.contains('dz-hot'), true);
+  assert.equal(targetPin.classList.contains('dz-hot'), false, 'teeth never become the hot zone');
   const d = f.card.querySelector('.rubber-path').getAttribute('d');
   assert.ok(d.startsWith('M332,109 C'), 'preview starts at the dim small tooth center: ' + d);
   assert.ok(d.endsWith(' 398,248'), 'preview snaps to the xlarge input slot: ' + d);
@@ -3967,7 +3992,7 @@ test('tooth pin comb: borderless geometry, dim-tooth drag creates a cross-tier o
   assert.ok(wires.some(w => w.dataset.lane === 'explore>h:claude>medium' && w.classList.contains('vivid')));
 });
 
-test('clicking the outer card margin, a tier strip segment, or an active pin without dragging past 5px still selects the card', async () => {
+test('clicking the outer card margin or a tier strip segment of an active or dim tier without dragging past 5px still selects the card', async () => {
   const f = await mountEditor({storedGlobal: {nodes: {
     review: {'*': 'codex.*'},
     explore: {'*': 'codex.*', medium: 'claude.large'}
@@ -3984,29 +4009,29 @@ test('clicking the outer card margin, a tier strip segment, or an active pin wit
   assert.deepEqual(plain(f.state.selected), {type: 'node', name: 'review'});
   assert.ok(f.card.querySelector('[data-tier-inspector]'), 'inspector opens for the clicked segment');
   assert.deepEqual(plain(f.state.scopes.global.cur.nodes.review), {'*': 'codex.*'}, 'click never edits the routing value');
-  // Pressing an active satellite output pin without moving selects that card.
-  const pin = f.card.querySelector('[data-node="explore"] [data-pin-out="medium"]');
-  assert.ok(pin);
-  pin.dispatchEvent({type: 'pointerdown', button: 0, clientX: 20, clientY: 20, bubbles: true});
+  // Pressing the center segment of an active satellite tier without moving selects that card.
+  assert.ok(f.card.querySelector('[data-node="explore"] [data-pin-out="medium"].on'));
+  const activeSeg = f.card.querySelector('[data-node="explore"] .tstrip.src [data-tier-grab="medium"]');
+  activeSeg.dispatchEvent({type: 'pointerdown', button: 0, clientX: 20, clientY: 20, bubbles: true});
   f.win.dispatchEvent({type: 'pointerup', clientX: 20, clientY: 20});
   await tick();
-  assert.deepEqual(plain(f.state.selected), {type: 'node', name: 'explore'}, 'satellite pin click selects the node');
+  assert.deepEqual(plain(f.state.selected), {type: 'node', name: 'explore'}, 'active tier segment click selects the node');
   assert.deepEqual(plain(f.state.scopes.global.cur.nodes.explore), {'*': 'codex.*', medium: 'claude.large'});
-  assert.equal(f.card.querySelector('[data-tier-inspector]') !== null, true, 'pin click opens the inspector');
-  // Pressing a dim unmapped tooth in the comb selects that card without edits
+  assert.equal(f.card.querySelector('[data-tier-inspector]') !== null, true, 'segment click opens the inspector');
+  // Pressing the center segment of a dim unmapped tier selects that card without edits
   // (select another card first so re-clicking does not toggle the selection off).
   selectNode(f.card, 'review');
   await tick();
   assert.deepEqual(plain(f.state.selected), {type: 'node', name: 'review'});
   const dimPin = f.card.querySelector('[data-node="explore"] [data-pin-out="small"]');
   assert.ok(dimPin && dimPin.classList.contains('dim'));
-  dimPin.dispatchEvent({type: 'pointerdown', button: 0, clientX: 22, clientY: 22, bubbles: true});
+  f.card.querySelector('[data-node="explore"] .tstrip.src [data-tier-grab="small"]').dispatchEvent({type: 'pointerdown', button: 0, clientX: 22, clientY: 22, bubbles: true});
   f.win.dispatchEvent({type: 'pointermove', clientX: 24, clientY: 23});
-  assert.equal(f.card.classList.contains('dragging'), false, '2px dim-tooth movement stays below threshold');
+  assert.equal(f.card.classList.contains('dragging'), false, '2px dim-tier segment movement stays below threshold');
   f.win.dispatchEvent({type: 'pointerup', clientX: 24, clientY: 23});
   await tick();
-  assert.deepEqual(plain(f.state.selected), {type: 'node', name: 'explore'}, 'dim tooth click selects the node');
-  assert.deepEqual(plain(f.state.scopes.global.cur.nodes.explore), {'*': 'codex.*', medium: 'claude.large'}, 'dim tooth click never edits');
+  assert.deepEqual(plain(f.state.selected), {type: 'node', name: 'explore'}, 'dim-tier segment click selects the node');
+  assert.deepEqual(plain(f.state.scopes.global.cur.nodes.explore), {'*': 'codex.*', medium: 'claude.large'}, 'dim-tier segment click never edits');
   // Pressing the outer card margin with a sub-threshold move selects the card
   // cleanly without starting a wildcard drag or editing the routing value.
   const body = f.card.querySelector('[data-node="review"]');
@@ -4017,6 +4042,28 @@ test('clicking the outer card margin, a tier strip segment, or an active pin wit
   await tick();
   assert.deepEqual(plain(f.state.selected), {type: 'node', name: 'review'}, 'outer-margin click selects the node');
   assert.deepEqual(plain(f.state.scopes.global.cur.nodes.review), {'*': 'codex.*'}, 'outer-margin click never edits');
+});
+
+test('hovering or focusing a center tier segment focuses that single outgoing tier and lights only its wires', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {explore: {'*': 'codex.*', medium: 'claude.large'}}}});
+  f.win.WsTierGraph.drawWires({root: f.card, S: f.state});
+  const explore = f.card.querySelector('[data-node="explore"]');
+  const seg = tier => explore.querySelector('.tstrip.src [data-tier-grab="' + tier + '"]');
+  const litLanes = () => Array.from(f.card.querySelectorAll('.wire.lit')).map(w => w.dataset.lane).sort();
+  const litIds = () => Array.from(f.card.querySelectorAll('[data-id].lit')).map(n => n.dataset.id).sort();
+  assert.ok(f.card.querySelector('.wire[data-lane="explore>h:codex>*"]') && f.card.querySelector('.wire[data-lane="explore>h:claude>medium"]'));
+  seg('medium').dispatchEvent({type: 'mouseover', bubbles: true});
+  assert.deepEqual(plain(f.state.hover), {type: 'pin', owner: 'n:explore', tier: 'medium', io: 'out'}, 'segment wins over the enclosing card');
+  assert.deepEqual(litLanes(), ['explore>h:claude>medium'], 'only the medium tier wire lights');
+  assert.deepEqual(litIds(), ['h:claude', 'n:explore']);
+  assert.match(f.card.querySelector('.trace').textContent, /claude\.large/, 'trace follows the focused tier route');
+  assert.doesNotMatch(f.card.querySelector('.trace').textContent, /codex/, 'other tiers stay out of the segment trace');
+  explore.dispatchEvent({type: 'mouseover', bubbles: true});
+  assert.deepEqual(plain(f.state.hover), {type: 'node', name: 'explore'}, 'card body keeps card-level focus');
+  seg('large').dispatchEvent({type: 'focusin', bubbles: true});
+  assert.deepEqual(plain(f.state.hover), {type: 'pin', owner: 'n:explore', tier: 'large', io: 'out'});
+  assert.deepEqual(litLanes(), [], 'a tier without its own outgoing lane lights no wire');
+  assert.deepEqual(litIds(), ['n:explore'], 'only the owner card lights');
 });
 
 // A step-addressable Read -> Compute -> Write scheduler mirroring the page:
@@ -5845,6 +5892,7 @@ test('tier-matrix forwards ctx.getEffectiveWorkflowSnapshot to workflowSnapshot 
   const rawSnap = { entries: [{ key: 'agents.tier' }], global_workflow_mode: { configured_mode: 'wsflow' } };
   const sandbox = { window: { WsSettingsTierRouting: { render: opts => opts } } };
   vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows-controls.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), sandbox);
   const matrix = sandbox.window.WsSettingsTierMatrix.create({

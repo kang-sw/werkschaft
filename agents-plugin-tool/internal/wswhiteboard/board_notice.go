@@ -273,9 +273,10 @@ func (p *parsedStateEvents) replyState(s *State, reply string) replyNoticeState 
 
 func buildParsedStateEvents(s *State) *parsedStateEvents {
 	events := s.stateEvents()
-	epoch, at := hourlyEpochFromEvents(events)
-	topicStates := topicStatesFromEvents(events)
-	waitingDecls := waitingDeclarationsFromEvents(events)
+	fold := foldTopicStateEvents(events)
+	epoch, at := fold.hourlyEpoch, fold.hourlyAt
+	topicStates := fold.states
+	waitingDecls := fold.waiting
 	openOwnerAsks := s.openOwnerAsks()
 
 	var activeRuns map[activeRunKey]struct{}
@@ -300,19 +301,19 @@ func buildParsedStateEvents(s *State) *parsedStateEvents {
 	for i, event := range events {
 		e := event.entry
 		if len(e.BoardNotice) > 0 {
-			if n, sent, ok := parseAnyBoardNotice(e); ok {
+			if n, sent, ok := parseAnyBoardNotice(*e); ok {
 				if lastSeen == nil {
 					lastSeen = map[string]int{}
 					replies = map[string]replyNoticeState{}
 				}
 				lastSeen[n.ReplyID] = i
 				rs := replies[n.ReplyID]
-				foldBoardNoticeIntoReply(&rs, folderNumber(e.ID, "e"), n, sent, epoch, activeRuns)
+				foldBoardNoticeIntoReply(&rs, event.number, n, sent, epoch, activeRuns)
 				replies[n.ReplyID] = rs
 			}
 		}
 		if len(e.UnblockedReceipt) > 0 {
-			if r, ok := parseUnblockedReceipt(e); ok {
+			if r, ok := parseUnblockedReceipt(*e); ok {
 				if lastSeen == nil {
 					lastSeen = map[string]int{}
 					replies = map[string]replyNoticeState{}
@@ -674,14 +675,34 @@ func (b *BoardDB) Notify(reply string, now time.Time, eligible func() bool, enqu
 		return next, err
 	}
 	revision := b.noticeRevisionLocked()
+	sent := false
+	var failedWork *State
 	err = b.updateLockedCoW(func(work *State) error {
-		var changed bool
-		next, changed, err = mutateBoardNoticeRevision(work, b.topicDirs, reply, now, eligible, enqueue, wake, b.hit, revision, tickets...)
-		if err == nil && changed {
-			next = work.planNotice(reply, b.topicDirs, now).next
+		next, sent, err = mutateBoardNoticeRevision(work, b.topicDirs, reply, now, eligible, enqueue, wake, b.hit, revision, tickets...)
+		if err == nil && sent {
+			failedWork = work
 		}
 		return err
 	})
+	if err == nil && sent && b.state != nil {
+		// Plan from the committed state: the receipts appended above are
+		// authority-neutral, so the commit advanced the memo pointer and
+		// noticeRevisionLocked returns the cached hash without rehashing.
+		// planNotice builds parsed events directly (no BoardDB event cache),
+		// preserving the PeekNotify compute counters.
+		next = b.state.planNotice(reply, b.topicDirs, now, b.noticeRevisionLocked()).next
+	} else if err != nil && sent && failedWork != nil {
+		// The mutate (and its enqueue/wake) succeeded but the commit failed:
+		// failedWork is set only on that path (a mutate error leaves it nil),
+		// so err here is the tx error. Preserve the legacy post-receipt
+		// next from the failed work instead of the pre-receipt plan returned
+		// by mutate. This replan runs only on the tx-error path, so the
+		// success path keeps the committed-memo plan above with no extra
+		// scan; failedWork is dropped below and never retained past Notify
+		// (the board lock is still held; the failed work was never published).
+		next = failedWork.planNotice(reply, b.topicDirs, now).next
+	}
+	failedWork = nil
 	return next, err
 }
 

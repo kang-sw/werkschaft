@@ -40,6 +40,9 @@ func (c *conv) runCommand(cmd wsinbox.Command) error {
 func (c *conv) setPromptBoundary(rec *Record, startedAt int64, reportable bool) {
 	rec.TurnOpen = reportable
 	rec.TurnStartedAt = startedAt
+	if reportable && startedAt > 0 {
+		rec.LastTurnStartedAt = startedAt
+	}
 	rec.TurnStartSeq = max(c.seq, c.lineOpen)
 	if reportable {
 		// The union segment starts with this turn (existing segments from
@@ -681,9 +684,9 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		c.installedCatalogHash = wscompact.ExtractToolCatalogHash(catalog)
 		c.mu.Unlock()
 		if rec.WebResearchOnly || c.silent != nil {
-			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, "", "", "", "")
+			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, false, c.systemPrompt, "", "", "", "")
 		} else {
-			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), catalog)
+			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, hostedExecLockedAvailable(rec, def, level, spec.ExecCutover, c.r.lifecycle(rec.Backend)), c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), catalog)
 		}
 		if err != nil {
 			c.r.revokeToken(rec.ReplyID)

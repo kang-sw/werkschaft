@@ -53,12 +53,25 @@ type credentialStore interface {
 // file into its path (*wscred.Store).
 type legacyCredentialMigrator interface{ MigrateLegacy() error }
 
+// legacyCredentialSealer is a store that can rewrite a plaintext credential
+// file as the sealed one (*wscred.Store).
+type legacyCredentialSealer interface{ SealLegacy() error }
+
 // migrateCredentials runs the one-time legacy-file move for a store that has
-// one. The caller holds the daemon's lock. A failure is logged and the store
-// still serves the path it has.
+// one and then, as the file's owner, seals a plaintext file once. The caller
+// holds the daemon's lock. A failure is logged and the store still serves the
+// path and the file it has.
 func migrateCredentials(store any, logw io.Writer) {
-	if m, ok := store.(legacyCredentialMigrator); ok {
-		if err := m.MigrateLegacy(); err != nil {
+	m, ok := store.(legacyCredentialMigrator)
+	if !ok {
+		return
+	}
+	if err := m.MigrateLegacy(); err != nil {
+		fmt.Fprintf(logw, "dashboard: %v\n", err)
+		return
+	}
+	if s, ok := store.(legacyCredentialSealer); ok {
+		if err := s.SealLegacy(); err != nil {
 			fmt.Fprintf(logw, "dashboard: %v\n", err)
 		}
 	}
@@ -197,7 +210,18 @@ func (d *Daemon) handleProviderChange(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, credentialChangeRefusal{Error: "the change is not valid JSON"})
 		return
 	}
+	beforeGen, hasGen := openRouterKeyGeneration(d.credentials)
 	result, err := d.credentials.Apply(wscred.Change{Op: body.Op, Provider: body.Provider, APIKey: wscred.NewSecret(body.APIKey)})
+	if hasGen {
+		if afterGen, _ := openRouterKeyGeneration(d.credentials); afterGen != beforeGen {
+			// Store.writeLocked can publish a new credential generation and
+			// advance OpenRouterKeyGeneration before returning a retirement
+			// cleanup error. Invalidate whenever key material committed, even
+			// when err != nil below.
+			d.accountChanged()
+			d.notifyOpenRouterKeyChanged()
+		}
+	}
 	if errors.Is(err, wscred.ErrStoreClosed) {
 		// The daemon is stopping: the sender retries and reaches the
 		// successor, or writes the file itself once the lock is free.
@@ -208,6 +232,10 @@ func (d *Daemon) handleProviderChange(w http.ResponseWriter, r *http.Request) {
 		// Apply's errors never quote the key.
 		writeJSON(w, http.StatusUnprocessableEntity, credentialChangeRefusal{Error: err.Error()})
 		return
+	}
+	if !hasGen && body.Provider == wscred.ProviderOpenRouter && (body.Op == wscred.OpSet || body.Op == wscred.OpRemove) {
+		d.accountChanged()
+		d.notifyOpenRouterKeyChanged()
 	}
 	writeJSON(w, http.StatusOK, result)
 }

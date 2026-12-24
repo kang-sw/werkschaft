@@ -22,21 +22,55 @@ func TestRouterBypass(t *testing.T) {
 	r.SetUserRouter(pool, nil)
 	bypass := func(e wsinbox.Entry) {
 		t.Helper()
-		if route := r.ClassifyPageInput(context.Background(), id, e); route != nil || len(pool.requests()) != 0 {
+		n := len(pool.requests())
+		if route := r.ClassifyPageInput(context.Background(), id, e); route != nil || len(pool.requests()) != n {
 			t.Fatalf("classified bypass %+v", e)
 		}
 	}
 	query := routerQuestion("Where is the parser?")
 	bypass(query)
 	enableRouter(t, r, id, true)
+	// Only mechanical invariants bypass: leading slash or bang, the size cap
+	// and board markup without a board registration.
 	for _, q := range []string{
-		"", "   ", " /help", "/lead-run", "please @Lead check", "Please /lead-review",
-		"YES!", "ok.", "진행해 주세요", "👍",
-		"<ws:user>", "<textfile name='a'>", "<wb:answers>", strings.Repeat("x", routerQueryMaxBytes+1),
+		"", "   ", " /help", "/lead-run", "!ls", "<wb:answers>", strings.Repeat("x", routerQueryMaxBytes+1),
 	} {
 		bypass(routerQuestion(q))
 	}
+	classified := func(e wsinbox.Entry) {
+		t.Helper()
+		pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
+		n := len(pool.requests())
+		if _, lead := r.ClassifyPageInput(context.Background(), id, e).(*leadRoute); !lead || len(pool.requests()) != n+1 {
+			t.Fatalf("normal send skipped the classifier %+v", e)
+		}
+	}
+	// Confirmations, @lead mentions, quoted commands and pasted markup are
+	// ordinary text the classifier sees (stoplist and substring skips removed).
+	for _, q := range []string{
+		"please @Lead check", "Please /lead-review", "YES!", "ok.", "진행해 주세요", "👍", "<ws:user>", "<textfile name='a'>",
+	} {
+		classified(routerQuestion(q))
+	}
 	for _, alter := range []func(*wsinbox.Entry){
+		func(e *wsinbox.Entry) { e.Parts = []string{"first", "second"} },
+		func(e *wsinbox.Entry) { e.Images = []string{"attachment"} },
+		func(e *wsinbox.Entry) { e.ImageNums = []int{1} },
+		func(e *wsinbox.Entry) {
+			e.Picks = []wsinbox.Pick{{URL: "https://example.test", Selector: "#save", Text: "Save"}}
+		},
+		func(e *wsinbox.Entry) {
+			e.Consoles = []wsinbox.Console{{URL: "https://example.test", Lines: []string{"boom"}}}
+		},
+		func(e *wsinbox.Entry) { e.Parts = []string{"<textfile name='a.txt'/>"} },
+	} {
+		e := query
+		alter(&e)
+		classified(e)
+	}
+	for _, alter := range []func(*wsinbox.Entry){
+		// Explicit steer goes direct to the Lead (7312=b).
+		func(e *wsinbox.Entry) { e.Steer = true },
 		func(e *wsinbox.Entry) { e.User = false },
 		func(e *wsinbox.Entry) { e.Interrupt = true },
 		func(e *wsinbox.Entry) { e.SteeredFrom = "previous" },
@@ -49,22 +83,21 @@ func TestRouterBypass(t *testing.T) {
 			e.Mentions = []wsinbox.Mention{{Topic: "plan", ID: "42", Entry: "e5", Text: "option A"}}
 		},
 		func(e *wsinbox.Entry) { e.WhiteboardFirst = true; e.Chips = []wsinbox.Chip{{ID: "1", Answer: "a"}} },
-		func(e *wsinbox.Entry) { e.Parts = []string{"first", "second"} },
-		func(e *wsinbox.Entry) { e.Images = []string{"attachment"} },
 	} {
 		e := query
 		alter(&e)
 		bypass(e)
 	}
+	before := len(pool.requests())
 	r.SetEndpoint("")
 	bypass(query)
 	r.SetEndpoint(f.endpoint)
 	pool.script("haiku", supervisorPoolReply{text: routerDecision("explore_new")})
-	if r.ClassifyPageInput(context.Background(), id, query) == nil || len(pool.requests()) != 1 {
+	if !routedAway(r.ClassifyPageInput(context.Background(), id, query)) || len(pool.requests()) != before+1 {
 		t.Fatal("ordinary question failed positive control")
 	}
 	enableRouter(t, r, id, false)
-	if r.ClassifyPageInput(context.Background(), id, query) != nil || len(pool.requests()) != 1 {
+	if r.ClassifyPageInput(context.Background(), id, query) != nil || len(pool.requests()) != before+1 {
 		t.Fatal("classified after disabling")
 	}
 	f.quiet(t)
@@ -80,10 +113,12 @@ func TestRouterVoiceInputClassification(t *testing.T) {
 	if q, explore := routerInput(plain, false); q != "Where is the parser?" || !explore {
 		t.Fatalf("plain voice routerInput = %q, %t", q, explore)
 	}
+	// Markup the user typed is literal text now that substring skips are
+	// gone; it is classified verbatim rather than bypassed.
 	for _, text := range []string{wsinbox.VoiceInputTag + "\nWhere is the parser?", "<ws:user>Where is the parser?", "<ws-foo>Where is the parser?"} {
 		raw := plain
 		raw.Parts = []string{text}
-		if q, explore := routerInput(raw, true); q != "" || explore {
+		if q, explore := routerInput(raw, true); q != text || !explore {
 			t.Fatalf("raw markup voice routerInput(%q) = %q, %t", text, q, explore)
 		}
 	}
@@ -102,18 +137,19 @@ func TestRouterVoiceInputClassification(t *testing.T) {
 	r, id := f.runner, f.lead.ReplyID
 	r.SetUserRouter(pool, nil)
 	enableRouter(t, r, id, true)
-	raw := plain
-	raw.Parts = []string{wsinbox.VoiceInputTag + "\nWhere is the parser?"}
-	if route := r.ClassifyPageInput(context.Background(), id, raw); route != nil || len(pool.requests()) != 0 {
-		t.Fatalf("raw markup voice classified: %v requests", len(pool.requests()))
-	}
 	pool.script("haiku", supervisorPoolReply{text: routerDecision("explore_new")})
-	if r.ClassifyPageInput(context.Background(), id, plain) == nil || len(pool.requests()) != 1 {
+	if !routedAway(r.ClassifyPageInput(context.Background(), id, plain)) || len(pool.requests()) != 1 {
 		t.Fatal("plain voice was not classified")
 	}
 	prompt := pool.requests()[0].Prompt
 	if !strings.Contains(prompt, "Where is the parser?") || strings.Contains(prompt, "<ws:voice-input") || strings.Contains(prompt, "<ws:user") {
 		t.Fatalf("plain voice classifier prompt = %q", prompt)
+	}
+	raw := plain
+	raw.Parts = []string{wsinbox.VoiceInputTag + "\nWhere is the parser?"}
+	pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
+	if route := r.ClassifyPageInput(context.Background(), id, raw); routedAway(route) || len(pool.requests()) != 2 {
+		t.Fatalf("raw markup voice not classified as text: %v requests", len(pool.requests()))
 	}
 	f.quiet(t)
 }
@@ -136,9 +172,10 @@ func checkRouterSchema(t *testing.T, req EphemeralRequest, names ...string) {
 	slices.Sort(schema.Required)
 	routes := schema.Properties["route"]
 	slices.Sort(routes.Enum)
-	if schema.Type != "object" || schema.AdditionalProperties == nil || *schema.AdditionalProperties || len(schema.Properties) != 3 ||
-		!slices.Equal(schema.Required, []string{"confidence", "mixed", "route"}) || routes.Type != "string" || !slices.Equal(routes.Enum, names) ||
-		schema.Properties["mixed"].Type != "boolean" || !slices.Equal(schema.Properties["confidence"].Enum, []string{"high", "medium", "low"}) {
+	if schema.Type != "object" || schema.AdditionalProperties == nil || *schema.AdditionalProperties || len(schema.Properties) != 4 ||
+		!slices.Equal(schema.Required, []string{"confidence", "lead_delivery", "mixed", "route"}) || routes.Type != "string" || !slices.Equal(routes.Enum, names) ||
+		schema.Properties["mixed"].Type != "boolean" || !slices.Equal(schema.Properties["confidence"].Enum, []string{"high", "medium", "low"}) ||
+		!slices.Equal(schema.Properties["lead_delivery"].Enum, []string{"follow_up", "steer"}) {
 		t.Fatalf("schema %s, want routes %v", req.ResponseSchema, names)
 	}
 	var prompt struct{ Targets map[string]string }
@@ -175,6 +212,10 @@ func TestRouterClassifierStrictReply(t *testing.T) {
 		{"field case", strings.Replace(good, "mixed", "Mixed", 1), false, nil},
 		{"unknown field", strings.Replace(good, "{", `{"other":1,`, 1), false, nil},
 		{"missing", `{"route":"explore_new","confidence":"high"}`, false, nil},
+		{"three keys", `{"route":"explore_new","confidence":"high","mixed":false}`, false, nil},
+		{"three keys lead", `{"route":"lead","confidence":"high","mixed":false}`, false, nil},
+		{"invalid delivery", strings.Replace(good, "follow_up", "later", 1), false, nil},
+		{"delivery type", strings.Replace(good, `"follow_up"`, "true", 1), false, nil},
 		{"duplicate route", strings.Replace(good, "{", `{"route":"lead",`, 1), false, nil},
 		{"duplicate mixed", strings.Replace(good, "{", `{"mixed":true,`, 1), false, nil},
 		{"null", strings.Replace(good, "false", "null", 1), false, nil},
@@ -186,7 +227,9 @@ func TestRouterClassifierStrictReply(t *testing.T) {
 			f.pool.script("haiku", supervisorPoolReply{text: tc.raw, err: tc.err})
 			got := f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("How does this work?"))
 			calls := f.pool.requests()
-			if (got != nil) != (tc.name == "complete") || len(calls) != before+1 {
+			_, lead := got.(*leadRoute)
+			wantLead := tc.valid && tc.err == nil && tc.name != "complete"
+			if routedAway(got) != (tc.name == "complete") || lead != wantLead || len(calls) != before+1 {
 				t.Fatalf("candidate %v, calls %d", got, len(calls)-before)
 			}
 			req := calls[before]
@@ -247,9 +290,16 @@ func TestRouterDynamicTarget(t *testing.T) {
 }
 
 // Hold both a real pool cold start and a separate classifier returning a
-// late valid object. Neither honors cancellation. Only the caller's whole
-// classification deadline can release the page before the fixtures unblock.
+// late valid object. Neither honors cancellation. The production budget is
+// preRouterBudget (300s): the test never waits it out. Fast parent
+// cancellation (WithCancel) must release the page for both held calls,
+// and a genuinely short parent deadline (ShortTimeoutContext) must win
+// over the production budget. Deadline arithmetic is checked against the
+// contexts the pool actually received.
 func TestRouterClassifierWholeDeadline(t *testing.T) {
+	if preRouterBudget != 300*time.Second {
+		t.Fatalf("preRouterBudget = %v, want 300s", preRouterBudget)
+	}
 	f := newRouterFixture(t)
 	startup, late := newGate(t, func() {}), newGate(t, func() {})
 	backend := ephemeralBackendFunc(func(context.Context, StartSpec) (Process, error) {
@@ -265,7 +315,7 @@ func TestRouterClassifierWholeDeadline(t *testing.T) {
 		req      EphemeralRequest
 		acquired time.Time
 	}
-	seen := make(chan observed, 2)
+	seen := make(chan observed, 4)
 	f.runner.SetUserRouter(supervisorFuncPool(func(ctx context.Context, req EphemeralRequest) (string, error) {
 		seen <- observed{ctx, req, time.Now()}
 		if strings.Contains(req.Prompt, "cold start") {
@@ -278,30 +328,99 @@ func TestRouterClassifierWholeDeadline(t *testing.T) {
 	u.classifying = make(chan struct{}, 2)
 	results := make(chan wsdashboard.PageRoute, 2)
 	before := time.Now()
-	for _, q := range []string{"cold start?", "late result?"} {
-		go func() { results <- f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion(q)) }()
+	ctxCold, cancelCold := context.WithCancel(context.Background())
+	defer cancelCold()
+	ctxLate, cancelLate := context.WithCancel(context.Background())
+	defer cancelLate()
+	for _, tc := range []struct {
+		ctx context.Context
+		q   string
+	}{
+		{ctxCold, "cold start?"},
+		{ctxLate, "late result?"},
+	} {
+		go func() { results <- f.runner.ClassifyPageInput(tc.ctx, f.c.id, routerQuestion(tc.q)) }()
 	}
 	startup.awaitEntered(t)
 	late.awaitEntered(t)
 	if f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("overflow?")) != nil || len(seen) != 2 {
 		t.Fatal("classifier overload did not bypass")
 	}
+	// Causal release: both calls are held inside Execute, so cancellation
+	// (not the 300s budget) is what frees the page.
+	cancelCold()
+	cancelLate()
 	for range 2 {
-		route, _ := wstestutil.WaitSignalOr(t, "whole classification deadline", nil, results)
+		route, _ := wstestutil.WaitSignalOr(t, "caller cancellation releases classification", nil, results)
 		if route != nil {
-			t.Fatal("timed out classifier produced a candidate")
+			t.Fatal("canceled classifier produced a candidate")
 		}
 	}
-	for range 2 {
-		call, _ := wstestutil.WaitSignalOr(t, "pool acquisition", nil, seen)
-		// Check deadline arithmetic, independent of how long the caller or backend ran.
+	byPrompt := func(what string) observed {
+		t.Helper()
+		for range 3 {
+			select {
+			case call := <-seen:
+				if strings.Contains(call.req.Prompt, what) {
+					return call
+				}
+				seen <- call
+			default:
+			}
+		}
+		t.Fatalf("no pool call for %q", what)
+		return observed{}
+	}
+	// Both held calls carried the real production 300s deadline, the
+	// pre-router startup override, and the router idle TTL, with the
+	// remaining budget passed to Execute.
+	for _, what := range []string{"cold start", "late result"} {
+		call := byPrompt(what)
 		deadline, ok := call.ctx.Deadline()
-		created := deadline.Add(-3 * time.Second)
-		if !ok || created.Before(before) || created.After(call.acquired) || !errors.Is(call.ctx.Err(), context.DeadlineExceeded) || call.req.Timeout <= 0 || call.req.Timeout > 3*time.Second {
-			t.Fatalf("pool context %v timeout %v", call.ctx.Err(), call.req.Timeout)
+		created := deadline.Add(-preRouterBudget)
+		if !ok || created.Before(before) || created.After(call.acquired) {
+			t.Fatalf("pool context deadline %v (created %v, acquired %v)", deadline, created, call.acquired)
+		}
+		if !errors.Is(call.ctx.Err(), context.Canceled) {
+			t.Fatalf("pool context err = %v, want context.Canceled", call.ctx.Err())
+		}
+		if call.req.Acquire.startupTimeout != preRouterBudget {
+			t.Fatalf("startupTimeout override = %v, want %v", call.req.Acquire.startupTimeout, preRouterBudget)
+		}
+		if call.req.Acquire.IdleTTL != u.idleTTL || call.req.Acquire.IdleTTL != 10*time.Minute {
+			t.Fatalf("IdleTTL = %v, want router idleTTL %v (10m)", call.req.Acquire.IdleTTL, u.idleTTL)
+		}
+		if call.req.Timeout <= 0 || call.req.Timeout > preRouterBudget || call.req.Timeout <= preRouterBudget-10*time.Second {
+			t.Fatalf("remaining Execute timeout = %v, want within (%v, %v]", call.req.Timeout, preRouterBudget-10*time.Second, preRouterBudget)
 		}
 	}
+	// Release only the cold start so its classifier goroutine frees a slot;
+	// the late classifier stays held for the parent-expiry case below.
 	startup.release()
+	eventually(t, "cold classifier slot freed", func() bool { return len(u.classifying) == 1 })
+	// Parent expiry coverage: a short parent deadline beats the 300s
+	// production budget and is what the pool observes.
+	parentBefore := time.Now()
+	parent, cancelParent := wstestutil.ShortTimeoutContext(t, time.Second)
+	defer cancelParent()
+	if route := f.runner.ClassifyPageInput(parent, f.c.id, routerQuestion("parent expiry?")); route != nil {
+		t.Fatal("parent-expired classifier produced a candidate")
+	}
+	call := byPrompt("parent expiry")
+	deadline, ok := call.ctx.Deadline()
+	created := deadline.Add(-time.Second)
+	if !ok || created.Before(parentBefore) || created.After(call.acquired) {
+		t.Fatalf("parent pool context deadline %v (created %v, acquired %v)", deadline, created, call.acquired)
+	}
+	if !errors.Is(call.ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("parent pool context err = %v, want context.DeadlineExceeded", call.ctx.Err())
+	}
+	if call.req.Acquire.startupTimeout != preRouterBudget || call.req.Acquire.IdleTTL != u.idleTTL {
+		t.Fatalf("parent acquire override/TTL = %v/%v, want %v/%v", call.req.Acquire.startupTimeout, call.req.Acquire.IdleTTL, preRouterBudget, u.idleTTL)
+	}
+	if call.req.Timeout <= 0 || call.req.Timeout > time.Second {
+		t.Fatalf("parent remaining Execute timeout = %v, want within (0, 1s]", call.req.Timeout)
+	}
 	late.release()
 	eventually(t, "classifier calls released", func() bool { return len(u.classifying) == 0 })
 	if len(f.runner.RouterHistory(f.c.id).Cards) != 0 || f.backend.startCount() != 0 {

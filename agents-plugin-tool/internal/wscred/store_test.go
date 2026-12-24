@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wssecret"
 )
 
 // Fixture keys: shaped like a provider key, but never a real one.
@@ -38,17 +42,121 @@ func setKey(t *testing.T, s *Store, key string) ChangeResult {
 	return res
 }
 
-func readDoc(t *testing.T, path string) map[string]any {
+// testKeyringProtector replaces the host protector in every test of this
+// package (and its re-executed children): a fixed machine identity, so no
+// test reads host identity, and independent handles on one directory agree
+// through the keyring file alone, as separate processes would.
+var testKeyringProtector = wssecret.MachineProtector(wssecret.ProtectorMachineID,
+	func() string { return "0123456789abcdef0123456789abcdef" })
+
+func init() {
+	openKeyring = func(dir string) (*wssecret.Keyring, error) {
+		return wssecret.OpenWithProtector(dir, testKeyringProtector)
+	}
+}
+
+func testSealer(t *testing.T, path string) *wssecret.Sealer {
+	t.Helper()
+	k, err := wssecret.OpenWithProtector(filepath.Dir(path), testKeyringProtector)
+	if err != nil {
+		t.Fatalf("open the test keyring: %v", err)
+	}
+	sealer, err := k.Sealer(wssecret.PurposeCredentials)
+	if err != nil {
+		t.Fatalf("credentials sealer: %v", err)
+	}
+	return sealer
+}
+
+// sealedPlaintext asserts that the file at path is exactly the sealed v2
+// document (schema_version 2 and the envelope, nothing else in the clear)
+// and returns the plaintext document it seals, opened with the test keyring.
+func sealedPlaintext(t *testing.T, path string) []byte {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		t.Fatalf("credential file is not JSON: %v", err)
+	}
+	var env wssecret.Envelope
+	if len(top) != 2 || string(top["schema_version"]) != "2" || json.Unmarshal(top[envelopeMember], &env) != nil {
+		t.Fatalf("credential file is not the sealed v2 document: members %v, schema_version %s", slices.Sorted(maps.Keys(top)), top["schema_version"])
+	}
+	plain, err := testSealer(t, path).OpenEnvelope(env, []byte(envelopeAAD))
+	if err != nil {
+		t.Fatalf("open the sealed credential file: %v", err)
+	}
+	return plain
+}
+
+// readDoc returns the plaintext document the sealed file at path holds.
+func readDoc(t *testing.T, path string) map[string]any {
+	t.Helper()
 	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := json.Unmarshal(sealedPlaintext(t, path), &doc); err != nil {
 		t.Fatal(err)
 	}
 	return doc
+}
+
+// writeSealed seals the plaintext document plain into the v2 file at path,
+// as another writer under the same keyring would.
+func writeSealed(t *testing.T, path, plain string) {
+	t.Helper()
+	env, err := testSealer(t, path).SealEnvelope([]byte(plain), []byte(envelopeAAD))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{"schema_version": schemaVersion, envelopeMember: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assertSealedWithout fails when any secret appears in the raw file bytes or
+// in the plaintext document they seal.
+func assertSealedWithout(t *testing.T, path string, secrets ...string) {
+	t.Helper()
+	raw, plain := mustRead(t, path), string(sealedPlaintext(t, path))
+	for i, secret := range secrets {
+		if strings.Contains(raw, secret) || strings.Contains(plain, secret) {
+			t.Fatalf("secret #%d persisted in the credential file", i)
+		}
+	}
+}
+
+// assertNotInTheClear fails when any secret appears in the raw bytes of the
+// sealed file at path.
+func assertNotInTheClear(t *testing.T, path string, secrets ...string) {
+	t.Helper()
+	sealedPlaintext(t, path)
+	raw := mustRead(t, path)
+	for i, secret := range secrets {
+		if strings.Contains(raw, secret) {
+			t.Fatalf("secret #%d is stored in the clear", i)
+		}
+	}
+}
+
+// credentialDirNames lists the credential directory: the file and, once
+// anything was sealed, the keyring beside it.
+func credentialDirNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
 }
 
 func TestRegistryHasStableIDs(t *testing.T) {
@@ -116,24 +224,29 @@ func TestSetServesFromMemoryAndRemoveForgets(t *testing.T) {
 	if err != nil || cred.Secret.Reveal() != fixtureKey || cred.Kind != KindAPIKey || !cred.ExpiresAt.IsZero() {
 		t.Fatalf("Credential = %+v, %v", cred, err)
 	}
+	// The file is sealed (readDoc checks schema_version 2); the document it
+	// seals is the schema_version 1 shape.
 	doc := readDoc(t, s.Path())
 	entry := doc["providers"].(map[string]any)["openrouter"].(map[string]any)
 	if doc["schema_version"].(float64) != 1 || entry["kind"] != "api_key" || entry["api_key"] != fixtureKey {
 		t.Fatalf("file = %v", doc)
 	}
+	if strings.Contains(mustRead(t, s.Path()), fixtureKey) {
+		t.Fatal("the key is stored in the clear")
+	}
 
 	// The file is read once: a later outside edit is not reread on a
 	// request (the daemon is the only writer while it runs).
-	other := strings.Replace(mustRead(t, s.Path()), fixtureKey, fixtureKey2, 1)
-	if err := os.WriteFile(s.Path(), []byte(other), 0o600); err != nil {
-		t.Fatal(err)
+	plain := string(sealedPlaintext(t, s.Path()))
+	other := strings.Replace(plain, fixtureKey, fixtureKey2, 1)
+	if other == plain {
+		t.Fatal("the outside edit changed nothing")
 	}
+	writeSealed(t, s.Path(), other)
 	if cred, _ := openrouter(s); cred.Secret.Reveal() != fixtureKey {
 		t.Fatal("a request reread the credential file")
 	}
-	if err := os.WriteFile(s.Path(), []byte(strings.Replace(other, fixtureKey2, fixtureKey, 1)), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeSealed(t, s.Path(), plain)
 
 	res, err = s.Apply(Change{Op: OpRemove, Provider: ProviderOpenRouter})
 	if err != nil || !res.Changed || res.Status.Configured {
@@ -182,12 +295,9 @@ func TestAtomicWriteLeavesNoTempAndKeepsMemoryOnFailure(t *testing.T) {
 	s := testStore(t)
 	setKey(t, s, fixtureKey)
 	setKey(t, s, fixtureKey2)
-	entries, err := os.ReadDir(filepath.Dir(s.Path()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 || entries[0].Name() != FileName {
-		t.Fatalf("credential directory = %v, want only %s", entries, FileName)
+	want := []string{FileName, wssecret.KeyringName}
+	if names := credentialDirNames(t, filepath.Dir(s.Path())); !slices.Equal(names, want) {
+		t.Fatalf("credential directory = %v, want only %v", names, want)
 	}
 	// A non-empty directory in the file's place makes the replace fail.
 	if err := os.Remove(s.Path()); err != nil {
@@ -202,8 +312,8 @@ func TestAtomicWriteLeavesNoTempAndKeepsMemoryOnFailure(t *testing.T) {
 	if cred, _ := openrouter(s); cred.Secret.Reveal() != fixtureKey2 {
 		t.Fatal("memory took a change the file never got")
 	}
-	if entries, _ := os.ReadDir(filepath.Dir(s.Path())); len(entries) != 1 {
-		t.Fatalf("a failed write left %v behind", entries)
+	if names := credentialDirNames(t, filepath.Dir(s.Path())); !slices.Equal(names, want) {
+		t.Fatalf("a failed write left %v behind", names)
 	}
 }
 
@@ -235,7 +345,7 @@ func TestNewerSchemaIsReadButNeverRewritten(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(s.Path()), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	raw := `{"schema_version":2,"providers":{"openrouter":{"kind":"api_key","api_key":"` + fixtureKey + `"}}}`
+	raw := `{"schema_version":3,"providers":{"openrouter":{"kind":"api_key","api_key":"` + fixtureKey + `"}}}`
 	if err := os.WriteFile(s.Path(), []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +499,7 @@ func TestCloseWaitsForTheChangeInFlightAndRefusesLaterOnes(t *testing.T) {
 	}
 	<-closed
 	raw, err := os.ReadFile(s.Path())
-	if err != nil || !strings.Contains(string(raw), fixtureKey) {
+	if err != nil || !strings.Contains(string(sealedPlaintext(t, s.Path())), fixtureKey) {
 		t.Fatalf("the change in flight did not land before Close returned: %v", err)
 	}
 	if _, err := s.Apply(Change{Op: OpRemove, Provider: ProviderOpenRouter}); !errors.Is(err, ErrStoreClosed) {
@@ -475,8 +585,8 @@ func TestMigrateLegacyKeepsTheFileAlreadyAtThePath(t *testing.T) {
 	if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the stale legacy file remains: %v", err)
 	}
-	if got := mustRead(t, path); !strings.Contains(got, fixtureKey) || strings.Contains(got, fixtureKey2) {
-		t.Fatalf("the file at the path was replaced: %q", got)
+	if got := string(sealedPlaintext(t, path)); !strings.Contains(got, fixtureKey) || strings.Contains(got, fixtureKey2) {
+		t.Fatal("the file at the path was replaced")
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
 )
 
 // SquadChange supplies the optional previous leader for a change notice.
@@ -95,11 +96,17 @@ func (c *conv) squadBlock() string {
 	if c.r == nil || !c.rec.Lead || c.rec.CompanionRole != "" || c.r.opts.SquadContext == nil {
 		return ""
 	}
-	v, ok := c.r.opts.SquadContext(c.rec.ReplyID)
+	c.mu.Lock()
+	rec, proj := c.rec, c.workflowMode
+	c.mu.Unlock()
+	if activeWorkflowMode(rec, proj) == wsflowmode.ModeVanilla {
+		return ""
+	}
+	v, ok := c.r.opts.SquadContext(rec.ReplyID)
 	if !ok {
 		return ""
 	}
-	next := squadDelivery{squadDigest(v, c.rec.ReplyID), v.WorktreeKey, v.LeaderID, v.LeaderLabel}
+	next := squadDelivery{squadDigest(v, rec.ReplyID), v.WorktreeKey, v.LeaderID, v.LeaderLabel}
 	if next.digest == s.squad.digest {
 		return ""
 	}
@@ -108,5 +115,5 @@ func (c *conv) squadBlock() string {
 		change = &SquadChange{s.squad.leaderID, s.squad.leaderLabel}
 	}
 	s.pendingSquad = next
-	return RenderSquadBlock(v, c.rec.ReplyID, ReservedMCPServer, change)
+	return RenderSquadBlock(v, rec.ReplyID, ReservedMCPServer, change)
 }

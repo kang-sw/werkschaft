@@ -19,8 +19,9 @@ import (
 func TestWerkCompactWatchdogCoversSummaryFold(t *testing.T) {
 	t.Parallel()
 	fold := werkSummaryFoldBudget()
-	want := summaryProbeTimeout + 16*(werkPooledSummaryResponseStartBudget+werkPooledSummaryInferenceBudget)
-	if fold != want || summaryFoldMaxPasses != 8 || summaryFoldAttemptsPerPass != 2 {
+	// Each pass buys two full inference attempts plus fast-retry headroom.
+	want := summaryProbeTimeout + 8*(2*(werkPooledSummaryResponseStartBudget+werkPooledSummaryInferenceBudget)+summaryFoldFastRetryHeadroom)
+	if fold != want || fold != summaryProbeTimeout+72*time.Minute || summaryFoldMaxPasses != 8 || summaryFoldInferenceMaxAttempts != 2 {
 		t.Fatalf("fold budget=%v want %v", fold, want)
 	}
 	span := werkSummarySpanBudget()
@@ -59,7 +60,7 @@ func TestWerkCompactWatchdogCoversSummaryFold(t *testing.T) {
 func werkFoldAuditFixture(t *testing.T, tier string, pool SupervisorPool, window wsauditstore.CompactionWindow) *conv {
 	t.Helper()
 	r := NewRunner(Options{AuditWindow: &evidenceWindowFixture{window: window}})
-	r.SetCompactionSummary(CompactionSummaryWiring{Pool: pool,
+	r.SetCompactionSummary(CompactionSummaryWiring{backoff: noFoldBackoff, Pool: pool,
 		Stage: SupervisorStage{Schema: json.RawMessage(`{"type":"object"}`)},
 		State: func(string) string { return "loaded state" },
 	})
@@ -97,8 +98,9 @@ func TestWerkSummaryFoldAttemptBudgetsAndNoSelfTuple(t *testing.T) {
 	if err == nil || res.Prose != nil {
 		t.Fatalf("exhausted fold = %+v %v", res, err)
 	}
-	// The nonfinal last pass purchases neither inference nor repair.
-	wantAttempts := (summaryFoldMaxPasses - 1) * summaryFoldAttemptsPerPass
+	// Each window spends one rejection and one overflowing repair; the
+	// nonfinal last pass purchases neither inference nor repair.
+	wantAttempts := (summaryFoldMaxPasses - 1) * 2
 	if len(attempts) != wantAttempts {
 		t.Fatalf("attempts=%d want %d", len(attempts), wantAttempts)
 	}
@@ -149,7 +151,8 @@ func TestWerkSummaryPerAttemptTimeout(t *testing.T) {
 	pool.run = func(context.Context, EphemeralRequest) (string, error) { calls++; return "", ErrInferenceTimeout }
 	c := werkFoldAuditFixture(t, "small", pool, wsauditstore.CompactionWindow{})
 	res, err := c.werkCompactionSummarizer()(context.Background(), werk.CompactionSummaryRequest{Transcript: foldTranscript()}, nil)
-	if !errors.Is(err, ErrInferenceTimeout) || calls != 1 || res.Link.Pass != 0 || res.Prose != nil {
+	// An inference timeout retries once, then lands on the fallback.
+	if !errors.Is(err, ErrInferenceTimeout) || calls != summaryFoldInferenceMaxAttempts || res.Link.Pass != 0 || res.Prose != nil {
 		t.Fatalf("calls=%d result=%+v err=%v", calls, res, err)
 	}
 }

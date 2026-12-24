@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wssecret"
 )
 
 const accountPrefix = "/api/account/"
@@ -64,6 +65,21 @@ func accountBody(w http.ResponseWriter, r *http.Request, into any) bool {
 	return true
 }
 
+// credentialKeyringRecovery is the fixed operator guidance an account route
+// adds to credential_unavailable when the sealed credential file cannot be
+// opened (wssecret's typed failures). It names no path and quotes no error.
+const credentialKeyringRecovery = "The credential file is sealed with a keyring this daemon cannot open. If the keyring cannot be restored from the machine and user profile that wrote it, stop the daemon and run `ws-mcp credential reset-keyring` to list the files it would move aside, then `ws-mcp credential reset-keyring --confirm`; afterwards sign in and re-pair again."
+
+// credentialKeyringFailure reports whether err is a wssecret typed failure.
+func credentialKeyringFailure(err error) bool {
+	for _, kind := range []error{wssecret.ErrAbsent, wssecret.ErrKeyMismatch, wssecret.ErrAuthFailed, wssecret.ErrIdentityUnavailable, wssecret.ErrKeyringUnreadable, wssecret.ErrMintRefused} {
+		if errors.Is(err, kind) {
+			return true
+		}
+	}
+	return false
+}
+
 func accountStoreError(w http.ResponseWriter, err error) {
 	// The request or an upstream error can contain user-supplied data.
 	// Every public error here is a fixed code.
@@ -79,6 +95,11 @@ func accountStoreError(w http.ResponseWriter, err error) {
 		accountError(w, http.StatusNotFound, "unknown_provider")
 	case errors.As(err, &invalid):
 		accountError(w, http.StatusUnprocessableEntity, "invalid_key")
+	case credentialKeyringFailure(err):
+		writeJSON(w, http.StatusServiceUnavailable, struct {
+			Error    string `json:"error"`
+			Recovery string `json:"recovery"`
+		}{"credential_unavailable", credentialKeyringRecovery})
 	default:
 		accountError(w, http.StatusServiceUnavailable, "credential_unavailable")
 	}
@@ -221,6 +242,24 @@ func (d *Daemon) handleAccountStatus(w http.ResponseWriter, r *http.Request, sto
 	writeJSON(w, http.StatusOK, status)
 }
 
+type openRouterKeyGenSource interface {
+	OpenRouterKeyGeneration() uint64
+}
+
+func openRouterKeyGeneration(store any) (uint64, bool) {
+	src, ok := store.(openRouterKeyGenSource)
+	if !ok || src == nil {
+		return 0, false
+	}
+	return src.OpenRouterKeyGeneration(), true
+}
+
+func (d *Daemon) notifyOpenRouterKeyChanged() {
+	if host, ok := d.agents.(AgentOpenRouterKeyHost); ok {
+		host.OpenRouterKeyChanged()
+	}
+}
+
 func (d *Daemon) handleAccountKey(w http.ResponseWriter, r *http.Request, store browserCredentialStore) {
 	var body struct {
 		Op       string            `json:"op"`
@@ -234,6 +273,7 @@ func (d *Daemon) handleAccountKey(w http.ResponseWriter, r *http.Request, store 
 		accountError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
+	beforeGen, hasGen := openRouterKeyGeneration(store)
 	var result wscred.ChangeResult
 	var err error
 	switch body.Op {
@@ -252,12 +292,32 @@ func (d *Daemon) handleAccountKey(w http.ResponseWriter, r *http.Request, store 
 		accountError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
+	keyChanged := false
+	if body.Op != "recheck" && hasGen {
+		if afterGen, _ := openRouterKeyGeneration(store); afterGen != beforeGen {
+			keyChanged = true
+		}
+	}
 	if err != nil {
+		// Store.writeLocked can publish a new credential generation and advance
+		// OpenRouterKeyGeneration before returning a post-publication retirement
+		// cleanup error. Invalidate whenever key material actually committed,
+		// while preserving the visible error response.
+		if keyChanged {
+			d.accountChanged()
+			d.notifyOpenRouterKeyChanged()
+		}
 		accountStoreError(w, err)
 		return
 	}
+	if !hasGen && body.Provider == wscred.ProviderOpenRouter && (body.Op == string(wscred.OpSet) || body.Op == string(wscred.OpRemove)) {
+		keyChanged = true
+	}
 	if body.Provider == wscred.ProviderOpenRouter || body.Op == "recheck" {
 		d.accountChanged()
+	}
+	if keyChanged {
+		d.notifyOpenRouterKeyChanged()
 	}
 	writeJSON(w, http.StatusOK, result)
 }

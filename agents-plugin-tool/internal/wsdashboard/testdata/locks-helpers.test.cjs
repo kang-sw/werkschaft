@@ -6,11 +6,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const assets = path.join(__dirname, '..', 'assets');
-const modelSrc = fs.readFileSync(path.join(assets, 'dashboard-locks.js'), 'utf8');
-const viewSrc = fs.readFileSync(path.join(assets, 'dashboard-locks-view.js'), 'utf8');
-const streamSrc = fs.readFileSync(path.join(assets, 'dashboard-stream.js'), 'utf8');
+const modelSrc = readAssetSource('wsdashboard', 'dashboard-locks.js');
+const viewSrc = ['dashboard-locks-view.js', 'dashboard-locks-telemetry.js', 'dashboard-locks-timeline.js']
+  .map(f => fs.readFileSync(path.join(assets, f), 'utf8')).join('');
+const streamSrc = readAssetSource('wsdashboard', 'dashboard-stream.js');
 
 function extractBlock(src, startRe, endRe) {
   const start = src.search(startRe);
@@ -1022,7 +1024,7 @@ test('bar parts: lead first, subagent count, branch and root as optional context
   assert.deepEqual(parts({ cwd: 'D:/r/.ws-worktrees/devenv/wt-a', session_path: { root_dir: 'devenv', branch: 'b' } }), { lead: 'wt-a', subN: 0, branch: 'b', root: 'devenv' });
   assert.deepEqual(parts({ session_address: 'workspace/topic' }), { lead: 'workspace/topic', subN: 0, branch: '', root: '' });
   // The tiers live in CSS: container queries on the bar, branch before root.
-  const css = fs.readFileSync(path.join(assets, 'dashboard-locks.css'), 'utf8');
+  const css = readAssetSource('wsdashboard', 'dashboard-locks.css');
   assert.match(css, /\.lk-bar \{ container-type: inline-size; \}/);
   assert.match(css, /@container \(min-width: 115px\) \{ \.lk-bp-ctx\.is-branch/);
   assert.match(css, /@container \(min-width: 210px\) \{ \.lk-bp-ctx\.is-root/);
@@ -1192,7 +1194,7 @@ test('slot telemetry: compact middot values, existing byte-rate units, EXT and d
   assert.equal(el.querySelector('.lk-sm-p').textContent, '6p');
   assert.doesNotMatch(values(), /CPU|IO/);
   assert.match(el.title, /CPU · Memory · Disk IO/);
-  const css = fs.readFileSync(path.join(assets, 'dashboard-locks.css'), 'utf8');
+  const css = readAssetSource('wsdashboard', 'dashboard-locks.css');
   assert.match(css, /\.lk-sm-mem::before,\s*\.lk-sm-io::before\s*\{\s*content: "·"/);
   assert.match(css, /\.lk-slot-top, \.lk-slot-m\s*\{[^}]*white-space: nowrap/);
   sm.cpu_pct = 100; sm.mem_bytes = 12.4 * 1073741824; sm.io_read_bps = 128 * 1048576;
@@ -1703,7 +1705,7 @@ test('conversation Locks relay requires activation and routes to lkToggle', () =
   });
   const convo = fs.readFileSync(path.join(assets,'dashboard-conversation-frames.js'),'utf8');
   vm.runInContext(extractBlock(convo,/  function convoFrameAllowed\(m\)/,/  function convoBandDrop/),c);
-  const receiver = fs.readFileSync(path.join(assets,'dashboard-frames.js'),'utf8');
+  const receiver = readAssetSource('wsdashboard','dashboard-frames.js');
   const start = receiver.indexOf('  window.addEventListener("message", function (e) {\n    var f = docFrame(e.source)');
   const end = receiver.indexOf('  // A swap re-creates a changed topic',start);
   assert.ok(start >= 0 && end > start);

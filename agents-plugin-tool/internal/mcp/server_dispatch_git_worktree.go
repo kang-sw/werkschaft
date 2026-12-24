@@ -196,6 +196,11 @@ func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, a
 	}
 	runner := s.rationaleGitRunner()
 	opts.CommitSource = s.rationaleCommitSource(runner)
+	// The corpus cache only serves the default/path/text scan; pickaxe and
+	// site keep their separate scans and never lazily create (or consult) it.
+	if opts.Pickaxe == "" && opts.Site == "" {
+		opts.CorpusCache = s.rationaleCorpusCache()
+	}
 	result, err := wsrationale.Query(ctx, runner, root, opts)
 	if err != nil {
 		return toolTextResponse(id, "", err)
@@ -341,12 +346,15 @@ func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, m
 		Title: title, Description: description, AIContext: stringList(mergeAIContextRaw), UpdatedTickets: stringList(args["updated_tickets"]),
 		Trailers: trailers,
 	}, implMergeAcknowledgement{Strategy: strategy, ReleaseTargetOverride: releaseOverride, WatermarkOverride: watermarkOverride, Reason: reason, ExpectedSourceOID: expectedSource, ExpectedTargetOID: expectedTarget}, mergePoolRoots, mergeSizeGuard, watermarkLookup)
+	caller := s.captureMergedImplLeaseCaller(ctx, root, result, err)
 	if err == nil && result.Status == "merged" && result.Commit != "" {
 		p.Branch = result.Target
 		p.Kind = wsprovenance.KindMerge
 		s.recordCommitProvenance(root, result.Commit, p)
 	}
-	result.Diagnostics = append(result.Diagnostics, s.releaseMergedImplLeases(ctx, root, result, err)...)
+	// The next locked tickets.close can inspect the landed HEAD's provenance.
+	unlock()
+	result.Diagnostics = append(result.Diagnostics, s.releaseMergedImplLeases(ctx, root, result, caller)...)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
 	}

@@ -2,26 +2,37 @@
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
+const schedulerSource = require('./scheduler-source.cjs');
 const phaseSrc = readAssetSource('wsdashboard', 'dashboard-animation.js');
 const hudSrc = readAssetSource('wsdashboard', 'dashboard-hud.js');
 const compSrc = readAssetSource('wsdashboard', 'dashboard.js');
 const start = compSrc.indexOf('  // --- agents island');
 const end = compSrc.indexOf('  function interruptTurn(', start);
 assert(start >= 0 && end > start, 'agents island slice markers missing');
-const code = phaseSrc + '\n' + hudSrc + '\n' + compSrc.slice(start, end);
+const code = schedulerSource() + '\n' + phaseSrc + '\n' + hudSrc + '\n' + compSrc.slice(start, end);
 assert(code.includes('function hudProject(') && code.includes('function agProject()'));
 // The contract runs twice: without a ResizeObserver (every update measures, the
 // fallback) and with one (an update reads no layout; the observer measures).
 function suite(withRO) {
-const reads = { n: 0 }, watched = [];
+const reads = { n: 0 }, watched = [], unwatched = [];
 class FakeResizeObserver {
   constructor(cb) {
     this.cb = function agObserved(entries) {
       if (entries.some(e => watched.includes(e.target))) cb(entries);
     };
+    this.disconnected = 0;
     fakeRO.push(this);
   }
-  observe(el) { watched.push(el); }
+  observe(el) { if (!watched.includes(el)) watched.push(el); }
+  unobserve(el) {
+    const i = watched.indexOf(el);
+    if (i >= 0) watched.splice(i, 1);
+    unwatched.push(el);
+  }
+  disconnect() {
+    this.disconnected++;
+    watched.length = 0;
+  }
 }
 const fakeRO = [];
 
@@ -148,6 +159,15 @@ doc.activeElement = null;
 const navigated = [];
 const win = node('window');
 win.innerWidth = 800; win.innerHeight = 600;
+let rafQueue = null;
+win.requestAnimationFrame = function (fn) {
+  if (rafQueue) { rafQueue.push(fn); return rafQueue.length; }
+  fn();
+  return 0;
+};
+win.cancelAnimationFrame = function () {};
+win.wsLayoutPhaseAssert = 'record';
+win.getComputedStyle = function () { return { paddingLeft: '0', paddingRight: '0', paddingTop: '0', paddingBottom: '0' }; };
 // window.WsHudExecBadges is read while dashboard-hud.js evaluates; the stub
 // keeps the built module's shape (createController/byOwner/renderBadge/
 // fillTooltip) plus a mutable group list so the HUD's xk paths run in the
@@ -206,7 +226,9 @@ const ctx = vm.createContext({
   go(href) { navigated.push(href); },
   syncBadge() { badge.synced = (badge.synced || 0) + 1; },
   save() {}, load() { return '1'; },
-  requestAnimationFrame(fn) { fn(); return 1; }, setTimeout(fn) { fn(); }, Date,
+  requestAnimationFrame(fn) { return win.requestAnimationFrame(fn); },
+  cancelAnimationFrame(id) { return win.cancelAnimationFrame(id); },
+  setTimeout(fn) { fn(); }, clearTimeout() {}, Date,
   ...(withRO ? { ResizeObserver: FakeResizeObserver } : {})
 });
 vm.runInContext(code, ctx);
@@ -288,15 +310,45 @@ if (withRO) {
   hudCanvas.getBoundingClientRect = () => ({ left: 100, top: 20, right: 300, bottom: 76, width: 200, height: 56 });
   ctx.agSwapped();
   assert.equal(island.style.width, widthBefore, 'an update alone does not re-measure');
+  // Coalesce burst ResizeObserver callbacks through the frame scheduler and flush explicitly.
+  rafQueue = [];
+  reads.n = 0;
   ro.cb([{ target: hudCanvas }]);
-  assert.equal(island.style['--ag-cw'], '200px', 'the observer callback measures the new canvas');
+  ro.cb([{ target: hudCanvas }]);
+  ro.cb([{ target: hudCanvas }]);
+  assert.equal(reads.n, 0, 'observer callbacks defer geometry reads to wsReadPhase');
+  assert.equal(rafQueue.length, 1, 'burst observer callbacks coalesce to one scheduled frame');
+  ctx.wsLayoutFlush();
+  rafQueue.length = 0;
+  assert.equal(island.style['--ag-cw'], '200px', 'the observer callback measures the new canvas on flush');
   assert.equal(island.style.width, '200px');
-  hudCanvas.getBoundingClientRect = () => ({ left: 100, top: 20, right: 240, bottom: 76, width: 140, height: 56 });
-  ro.cb([{ target: hudCanvas }]);
-  assert.equal(island.style.width, '140px');
+  // Identical and sub-pixel-jitter borderBoxSize entries trigger zero reads/writes.
+  ro.cb([{ target: hudCanvas, borderBoxSize: [{ inlineSize: 200, blockSize: 56 }] }]);
+  ctx.wsLayoutFlush();
+  rafQueue.length = 0;
+  reads.n = 0;
+  ro.cb([{ target: hudCanvas, borderBoxSize: [{ inlineSize: 200, blockSize: 56 }] }]);
+  ro.cb([{ target: hudCanvas, borderBoxSize: [{ inlineSize: 200.3, blockSize: 55.8 }] }]);
+  assert.equal(rafQueue.length, 0, 'identical and sub-pixel-noise notifications queue no frame');
+  assert.equal(reads.n, 0, 'identical and sub-pixel-noise notifications perform zero reads');
+  // Hidden-tab notifications perform zero work and replay once on ws-page-visibility restore.
+  doc.hidden = true;
+  hudCanvas.getBoundingClientRect = () => { reads.n++; return { left: 100, top: 20, right: 240, bottom: 76, width: 140, height: 56 }; };
+  ro.cb([{ target: hudCanvas, borderBoxSize: [{ inlineSize: 140, blockSize: 56 }] }]);
+  assert.equal(rafQueue.length, 0, 'hidden tab queues no ResizeObserver frame');
+  assert.equal(reads.n, 0, 'hidden tab performs zero reads');
+  doc.hidden = false;
+  (doc.listeners['ws-page-visibility'] || []).forEach(fn => fn());
+  assert.equal(rafQueue.length, 1, 'visibility restore replays dirty observer once');
+  ctx.wsLayoutFlush();
+  rafQueue.length = 0;
+  assert.equal(island.style.width, '140px', 'visibility restore applies the updated compact width');
+  // Idle mode observer resize runs phase-pure without synchronous forced reflow.
+  rafQueue = null;
   reads.n = 0;
   ro.cb([{ target: pop }]);
   assert.equal(reads.n, 0, 'a size the compact mode does not depend on is ignored');
+  assert.deepEqual(Array.from(win.wsLayoutScheduler.violations), [], 'zero layout phase violations on observer paths');
 }
 const buttons = [];
 (function walk(el) { if (el.classList?.contains('hud-node')) buttons.push(el); (el.children || []).forEach(walk); })(hudRoots);
@@ -653,6 +705,7 @@ assert.deepEqual(JSON.parse(JSON.stringify(ownMeta({ querySelector: () => null }
 
 // A boot keeps the immediate reset spinner, then measures the replacement
 // island with the page's other geometry and applies without any more reads.
+const origWsReadPhase = ctx.wsReadPhase, origWsWritePhase = ctx.wsWritePhase;
 ctx.swapBoot = true;
 Object.defineProperty(island, 'offsetWidth', { configurable: true, get() {
   reads.n++;
@@ -704,7 +757,82 @@ ctx.agSize();
 assert.equal(island.style.transition, 'none');
 ctx.agReset();
 assert.equal(island.style.transition, 'width .2s, height .2s', 'cancelled boot restores transitions');
+ctx.wsReadPhase = origWsReadPhase;
+ctx.wsWritePhase = origWsWritePhase;
 ctx.swapBoot = false;
+if (withRO) {
+  // agReset disconnects/prunes watched nodes, and agWatch prunes stale disconnected nodes.
+  const ro = fakeRO.find(o => o.cb.name === 'agObserved');
+  const discBefore = ro.disconnected;
+  ctx.agReset();
+  assert.equal(ro.disconnected, discBefore + 1, 'agReset disconnects ResizeObserver and clears stale targets');
+  assert.equal(watched.length, 0, 'agReset empties watched target list');
+  island.attrs['data-mode'] = 'compact';
+  island.hidden = false;
+  ctx.agSize();
+  assert.ok(watched.includes(hudCanvas) && watched.includes(convo), 'agSize re-observes active targets after reset');
+  hudCanvas.isConnected = false;
+  ctx.agSize();
+  assert.equal(watched.includes(hudCanvas), false, 'agWatch prunes disconnected .hud-canvas');
+  assert.ok(unwatched.includes(hudCanvas), 'agWatch unobserves disconnected .hud-canvas');
+  delete hudCanvas.isConnected;
+  // Idle-mode ResizeObserver resize schedules phase-pure read->write with zero violations.
+  island.attrs['data-mode'] = 'idle';
+  island.style.width = '48px';
+  island.style.height = '30px';
+  rafQueue = [];
+  ro.cb([{ target: convo, borderBoxSize: [{ inlineSize: 700, blockSize: 480 }] }]);
+  assert.equal(rafQueue.length, 1, 'idle mode convo resize coalesces onto scheduler');
+  ctx.wsLayoutFlush();
+  rafQueue = null;
+  assert.equal(island.style.width, '140px', 'idle mode resize updates width in write phase');
+  assert.equal(island.style.height, '56px', 'idle mode resize updates height in write phase');
+  assert.deepEqual(Array.from(win.wsLayoutScheduler.violations), [], 'idle mode ResizeObserver reports zero phase violations');
+}
+// Agent-card hover bridge: delayed hide across badge->card gap, SSE refresh
+// preserves pending hide, mouseenter on card cancels hide, mouseleave hides.
+{
+  const timers = new Map();
+  let nextTimerId = 1;
+  const origSet = ctx.setTimeout, origClear = ctx.clearTimeout, origCard = win.WsHudCard;
+  ctx.setTimeout = (fn) => { const id = nextTimerId++; timers.set(id, fn); return id; };
+  ctx.clearTimeout = (id) => { timers.delete(id); };
+  win.WsHudCard = {
+    fill(d, tt) { tt.setAttribute('data-card', 'agent'); }
+  };
+  try {
+    hudPayload = { lead: 'coordinator', completed: 0, peers: 0, roots: [
+      { id: 'hb1', label: 'hover-bridge', harness: 'codex', state: 'idle', elapsedMs: 1000, lastTurnStartedAtMs: 1700000000000 }
+    ] };
+    ctx.agSwapped();
+    const btn = hudRoots.querySelector('.hud-node');
+    hudRoots.listeners.mouseover[0]({ target: btn });
+    assert.equal(tooltip.hidden, false, 'agent card opens on badge hover');
+    assert.equal(tooltip.getAttribute('data-card'), 'agent');
+    // Leaving badge schedules grace hide instead of closing immediately.
+    hudRoots.listeners.mouseout[0]({ target: btn, relatedTarget: null });
+    assert.equal(tooltip.hidden, false, 'agent card stays open during hover-bridge grace window');
+    assert.equal(timers.size, 1, 'hide timer scheduled on badge mouseout');
+    // Live SSE re-projection while hide is pending must NOT cancel the hide timer.
+    ctx.agSwapped();
+    assert.equal(timers.size, 1, 'in-place SSE refresh preserves pending hide timer');
+    // Entering the card cancels the pending hide timer.
+    tooltip.listeners.mouseenter[0]({});
+    assert.equal(timers.size, 0, 'mouseenter on agent card cancels pending hide');
+    assert.equal(tooltip.hidden, false);
+    // Leaving the card schedules hide and closes when the grace timer fires.
+    tooltip.listeners.mouseleave[0]({ relatedTarget: null });
+    assert.equal(timers.size, 1, 'mouseleave on agent card schedules hide');
+    const [pendingFn] = timers.values();
+    timers.clear();
+    pendingFn();
+    assert.equal(tooltip.hidden, true, 'agent card hides once grace timer elapses');
+  } finally {
+    ctx.setTimeout = origSet;
+    ctx.clearTimeout = origClear;
+    win.WsHudCard = origCard;
+  }
+}
 }
 suite(false);
 suite(true);

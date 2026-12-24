@@ -407,6 +407,7 @@ function buildComposerFixture() {
     noteWarn: msg => warns.push(msg),
     noteOk() {},
     wsT: (k, ...args) => k + (args.length ? ':' + args.join('|') : ''),
+    preRouterEligible: () => false,
     post: (route, body, done) => { posted.push({ route, body }); if (done) done(true, { id: '20261125T000000.000000000Z-12345678' }); },
     setTimeout: (fn, ms) => { const id = ++nextTid; timers.push({ id, fn, ms }); return id; },
     clearTimeout: id => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); },
@@ -419,8 +420,8 @@ function buildComposerFixture() {
   ctx.window = ctx;
 
   // Load capsules.js + rail.js
-  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'capsules.js'), 'utf8'), ctx);
-  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'rail.js'), 'utf8'), ctx);
+  vm.runInContext(readAssetSource('wsdashboard', 'capsules.js'), ctx);
+  vm.runInContext(readAssetSource('wsdashboard', 'rail.js'), ctx);
 
   // Load inline capsule detail popover
   const popSrc = readAssetSource('wsdashboard', 'dashboard-icapsule-pop.js');
@@ -798,7 +799,7 @@ test('draft save/restore round-trips textRefs and preserves txtSeq gaps', () => 
 });
 
 test('new textref/popover CSS rules use zero :has() selectors', () => {
-  const css = ['dashboard-composer-input.css', 'dashboard-conv-trace.css'].map(f => fs.readFileSync(path.join(assetsDir, f), 'utf8')).join('');
+  const css = ['dashboard-composer-input.css', 'dashboard-conv-trace.css'].map(f => readAssetSource('wsdashboard', f)).join('');
   const lines = css.split('\n').filter(l => /\.(txtchip|textref|txttag|untxt|ichip|icapsule-pop-textref|icapsule-pop-img)/.test(l));
   assert.ok(lines.length >= 5, 'expected textref/popover CSS rules in dashboard-composer-input.css / dashboard-conv-trace.css');
   for (const line of lines) {

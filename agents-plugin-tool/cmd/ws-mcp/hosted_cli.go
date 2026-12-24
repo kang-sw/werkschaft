@@ -89,6 +89,7 @@ func (c *hostedCLI) server(root string) *mcp.Server {
 	opts.RegistrationLookup = c.host.registration
 	opts.DoStates = c.host.doStates
 	opts.RationaleCache = c.host.rationaleCache
+	opts.RationaleCorpusCache = c.host.rationaleCorpusCache
 	opts.WhiteboardSeen = c.host.whiteboardSeen
 	opts.LeadDelegationGate = c.host.leadDelegationGate
 	opts.Notes = c.host.notes

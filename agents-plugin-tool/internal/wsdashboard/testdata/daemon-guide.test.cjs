@@ -35,7 +35,7 @@ test("guide assets load next to the daemon bridge in the shared bundle", () => {
 });
 
 test("guide modules stay within the 1,000-line budget", () => {
-  for (const [name, src] of [["dashboard-daemon-guide.js", guideJS], ["dashboard-daemon-guide.css", guideCSS], ["dashboard-daemon-bridge.js", read("dashboard-daemon-bridge.js")]]) {
+  for (const [name, src] of [["dashboard-daemon-guide.js", guideJS], ["dashboard-daemon-guide.css", guideCSS], ["dashboard-daemon-bridge-frame.js", read("dashboard-daemon-bridge-frame.js")], ["dashboard-daemon-bridge.js", read("dashboard-daemon-bridge.js")]]) {
     assert.ok(src.split("\n").length < 1000, name + " exceeds 1,000 lines");
   }
 });
@@ -49,7 +49,7 @@ test("the bridge delegates guide.highlight before its unknown-op reply", () => {
 });
 
 test("the stream relays daemon-guide-monitor pushes and resets them on drop", () => {
-  const stream = read("dashboard-stream.js");
+  const stream = readAssetSource("wsdashboard", "dashboard-stream.js");
   assert.match(stream, /"daemon-guide-monitor": onDaemonGuideMonitor/);
   assert.match(stream, /new CustomEvent\("ws-daemon-guide-monitor"/);
   const drop = stream.slice(stream.indexOf("drop: function () {"), stream.indexOf("events: {"));
@@ -118,7 +118,7 @@ test("the settings page exposes the same ref resolver", () => {
 });
 
 function bridgeHarness() {
-  const bridge = read("dashboard-daemon-bridge.js");
+  const bridge = readAssetSource("wsdashboard", "dashboard-daemon-bridge.js");
   const state = { cameraKey: false, cameraLayer: false };
   const calls = { settings: [], search: 0, rail: 0, open: [] };
   const replies = [];

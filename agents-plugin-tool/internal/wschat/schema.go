@@ -260,24 +260,7 @@ func (p *Projector) Validate(recordType string, key map[string]string, data map[
 				return nil
 			})
 		case "attachments":
-			err = validateObjectArray(value, func(m map[string]any) error {
-				for _, k := range []string{"ext_ref", "filename", "mime"} {
-					if err := requiredString(m, k, true); err != nil {
-						return err
-					}
-				}
-				if err := integerValue(m["size_bytes"], true); err != nil {
-					return fmt.Errorf("size_bytes: %w", err)
-				}
-				for _, k := range []string{"thumb_ext_ref", "blob_id"} {
-					if v, ok := m[k]; ok && v != nil {
-						if _, ok := v.(string); !ok {
-							return fmt.Errorf("%s must be a string", k)
-						}
-					}
-				}
-				return nil
-			})
+			err = validateObjectArray(value, validateAttachmentObject)
 		case "reply_preview", "read_receipt", "mail_meta":
 			if value == nil && field != "mail_meta" {
 				break
@@ -530,6 +513,67 @@ func ftsQuery(query string) string {
 		words[i] = `"` + strings.ReplaceAll(word, `"`, `""`) + `"`
 	}
 	return strings.Join(words, " ")
+}
+
+// validateAttachmentObject validates one attachments[] entry. Only a
+// relaxing external_link (bool true or a valid HTTP(S) string) makes the
+// legacy fields optional; when present they are type-checked (a present
+// null fails). Non-external entries keep the strict legacy requirements
+// unchanged, with no validation of url/external_url or unknown fields.
+func validateAttachmentObject(m map[string]any) error {
+	if v, present := m["content_id"]; present {
+		if _, ok := v.(string); !ok {
+			return fmt.Errorf("content_id must be a string")
+		}
+	}
+	for _, k := range []string{"thumb_ext_ref", "blob_id"} {
+		if v, ok := m[k]; ok && v != nil {
+			if _, ok := v.(string); !ok {
+				return fmt.Errorf("%s must be a string", k)
+			}
+		}
+	}
+	if externalLinkRelaxes(m) {
+		for _, k := range []string{"ext_ref", "filename", "mime", "url", "external_url"} {
+			if v, present := m[k]; present {
+				if s, ok := v.(string); !ok || !utf8.ValidString(s) {
+					return fmt.Errorf("%s must be a string", k)
+				}
+			}
+		}
+		if v, present := m["size_bytes"]; present {
+			if err := integerValue(v, true); err != nil {
+				return fmt.Errorf("size_bytes: %w", err)
+			}
+		}
+		if !validHTTPURL(resolvedExternalURL(m)) {
+			return fmt.Errorf("external_link requires a valid http(s) URL")
+		}
+		return nil
+	}
+	for _, k := range []string{"ext_ref", "filename", "mime"} {
+		if err := requiredString(m, k, true); err != nil {
+			return err
+		}
+	}
+	if err := integerValue(m["size_bytes"], true); err != nil {
+		return fmt.Errorf("size_bytes: %w", err)
+	}
+	return nil
+}
+
+// legacyAttachmentComplete reports whether m carries the full legacy field
+// set (non-empty ext_ref/filename/mime strings and a present size_bytes)
+// that pre-relaxation adapters always sent. Size validity is enforced by
+// validation where required; presence suffices for the ext_ref fallback.
+func legacyAttachmentComplete(m map[string]any) bool {
+	for _, k := range []string{"ext_ref", "filename", "mime"} {
+		if strings.TrimSpace(stringData(m[k])) == "" {
+			return false
+		}
+	}
+	v, ok := m["size_bytes"]
+	return ok && v != nil
 }
 
 func validateMentions(value any) error {

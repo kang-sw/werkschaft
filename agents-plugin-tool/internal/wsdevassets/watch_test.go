@@ -12,12 +12,19 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func replaceWatcher(t *testing.T, watcher func(*Root, func()) (func(), error)) {
+func replaceWatcher(t *testing.T, watcher func(*Root, func()) (watcherStop, error)) {
 	t.Helper()
 	Revert()
 	previous := newRootWatcher
 	newRootWatcher = watcher
 	t.Cleanup(func() { Revert(); newRootWatcher = previous })
+}
+
+// closedStop is an already-complete watcher stop for fixtures.
+func closedStop() watcherStop {
+	done := make(chan struct{})
+	close(done)
+	return func() <-chan struct{} { return done }
 }
 
 func cachedSource(t *testing.T, cache *Cache[string], rel string) string {
@@ -52,8 +59,8 @@ func linkSource(t *testing.T, target, path string) {
 
 func TestLiveAssetWatcherNativeFailureFallsBack(t *testing.T) {
 	fault := errors.New("injected native watcher exhaustion")
-	replaceWatcher(t, func(root *Root, changed func()) (func(), error) {
-		return watchRootWith(root, changed, func(*Root, func()) (func(), error) { return nil, fault })
+	replaceWatcher(t, func(root *Root, changed func()) (watcherStop, error) {
+		return watchRootWith(root, changed, func(*Root, func()) (watcherStop, error) { return nil, fault })
 	})
 	root := openTree(t)
 	rel := filepath.Join(AssetDirs[0], "page.css")
@@ -138,9 +145,9 @@ func TestLiveAssetWatcherSymlinkTargets(t *testing.T) {
 func TestLiveAssetWatcherOwnerClosesResources(t *testing.T) {
 	var callback func()
 	stops := 0
-	replaceWatcher(t, func(_ *Root, changed func()) (func(), error) {
+	replaceWatcher(t, func(_ *Root, changed func()) (watcherStop, error) {
 		callback = changed
-		return func() { stops++ }, nil
+		return func() <-chan struct{} { stops++; done := make(chan struct{}); close(done); return done }, nil
 	})
 	root := openTree(t)
 	Swap(root)

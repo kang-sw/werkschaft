@@ -81,7 +81,7 @@ func remoteFixture(t *testing.T, d *Daemon, configure func(*wsremote.BridgeOptio
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.mail.Close() })
-	f.store, err = wsremote.OpenBridgeStore(filepath.Join(d.dir, wsremote.BridgeDBName), wsremote.BridgeStoreOptions{})
+	f.store, err = openFixtureBridgeStore(t, filepath.Join(d.dir, wsremote.BridgeDBName), wsremote.BridgeStoreOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -112,7 +112,7 @@ func testEntryRowsBrowser(t *testing.T, script string) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer updates.Close()
-	functions := dashboardFuncs(t, "keyedSame", "keyedInputPatch", "keyedInputHTML") + mustAsset(t, "dashboard-conversation.js")
+	functions := dashboardFuncs(t, "keyedSame", "keyedInputPatch", "keyedInputHTML") + mustAsset(t, "dashboard-conversation.js") + mustAsset(t, "dashboard-conversation-merge.js") + mustAsset(t, "dashboard-conversation-dates.js") + mustAsset(t, "dashboard-conversation-residency.js")
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, script)

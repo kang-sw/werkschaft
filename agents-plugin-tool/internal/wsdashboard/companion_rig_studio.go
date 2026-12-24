@@ -26,6 +26,7 @@ const companionRigStudioRoute = "/companion/studio"
 // exclusively here and are never added to companionScriptFiles or dashboard.tmpl.
 var companionRigStudioScriptFiles = []string{
 	"dashboard-desktop-caps.js",
+	"dashboard-voice-native-duck.js",
 	"dashboard-voice-native.js",
 	"hold-confirm.js",
 	// The built-in scenario table: the Event Simulator's built-in engine and
@@ -34,6 +35,7 @@ var companionRigStudioScriptFiles = []string{
 	"dashboard-companion-packs.js",
 	"dashboard-companion-scenarios.js",
 	"dashboard-companion-vrm-fx.js",
+	"dashboard-companion-vrm-studio-framing.js",
 	"dashboard-companion-vrm-studio.js",
 	"dashboard-companion-vrm-props-paint.js",
 	"dashboard-companion-vrm-props-stickers.js",
@@ -48,6 +50,7 @@ var companionRigStudioScriptFiles = []string{
 	"dashboard-companion-vrm-clip.js",
 	"dashboard-companion-clip-v2.js",
 	"dashboard-companion-vrm-clip-solvers.js",
+	"dashboard-companion-vrm-clip-rig-replay.js",
 	"dashboard-companion-vrm-clip-rig.js",
 	"dashboard-companion-vrm-spawn-atlas.js",
 	"dashboard-companion-vrm-spawn.js",
@@ -57,13 +60,16 @@ var companionRigStudioScriptFiles = []string{
 	"dashboard-companion-vrm-actuators.js",
 	"dashboard-companion-vrm-expr.js",
 	"dashboard-companion-rig-studio-preview.js",
+	"dashboard-companion-rig-studio-stage-gizmos-input.js",
 	"dashboard-companion-rig-studio-stage-gizmos.js",
 	"dashboard-companion-rig-studio-stage-quad.js",
+	"dashboard-companion-rig-studio-stage-playback.js",
 	"dashboard-companion-rig-studio-stage.js",
 	"dashboard-companion-rig-studio-model.js",
 	"dashboard-companion-rig-studio-history.js",
 	"dashboard-companion-rig-studio-timeline.js",
 	"dashboard-companion-rig-studio-sentinel.js",
+	"dashboard-companion-rig-studio-pack.js",
 	"dashboard-companion-rig-studio.js",
 }
 

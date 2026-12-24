@@ -618,7 +618,7 @@
     "name": "exec.spawn"
   },
   {
-    "description": "Run Bash via cmd (default for light work and thin ssh/remote waits). profile: unlocked/no-sync remote inspect (existing workspace; CPU breaker); writes need authority. Heavy builds/tests: exec.locked. Async wakes you; do not poll. Windows Git Bash rewrites /flag args unless MSYS_NO_PATHCONV=1 or exec.run; read-only disables it.",
+    "description": "Run Bash via cmd (default for light work and thin ssh/remote waits). profile: unlocked/no-sync remote inspect (existing workspace; CPU breaker); writes need authority. Heavy local compute: exec.locked. Async wakes you; do not poll. Windows Git Bash rewrites /flag args unless MSYS_NO_PATHCONV=1 or exec.run; read-only disables it.",
     "inputSchema": {
       "properties": {
         "async": {
@@ -689,7 +689,7 @@
     "name": "exec.shell"
   },
   {
-    "description": "Run exe and args (default for light/thin ssh waits). Optional profile: unlocked/no-sync remote inspection (relative cwd: remote workspace) with CPU breaker; write authority required. Local/offloaded heavy builds/tests: exec.locked. Async completion wakes you; end your turn without polling.",
+    "description": "Run exe and args (default for light/thin ssh waits). Optional profile: unlocked/no-sync remote inspection (relative cwd: remote workspace) with CPU breaker; write authority required. Heavy local compute: exec.locked. Async completion wakes you; end your turn without polling.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -756,7 +756,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Local/profile-offloaded heavy jobs only (builds, tests, installs). Use exec.shell/exec.run for light commands or thin remote waits (ssh, curl). Pass cmd (Bash) or exe+args. SSH profile (exec.lock_profiles) required for sync, fetch, or hold (remote slot, local run); sync_dirs uploads. Hold forbids sync, fetch, job_breakaway. See ws/doc.",
+    "description": "Heavy local compute: cmd or exe+args, plus reason; no profile needed (builds, tests, installs, simulation, verification, rendering, batch compute). Light/thin ssh waits: exec.shell/run. Remote profile (exec.lock_profiles) required for sync/fetch/hold; hold runs locally, forbids sync/fetch/job_breakaway. Async wakes you; end turn. See ws/doc.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -1894,15 +1894,15 @@
           "type": "string"
         },
         "harness": {
-          "description": "Harness such as codex, claude or pi. Defaults to the detected session harness or default.",
+          "description": "Harness such as codex, claude or pi. Defaults to the detected session harness or default. An explicit harness skips the session's launch bundle for @caller.",
           "type": "string"
         },
         "lead_harness": {
-          "description": "Simulate the root harness for @lead, overriding discovery. Falls back to the caller harness if no root is known.",
+          "description": "Simulate the root harness for @lead, overriding discovery and the root's launch bundle. Falls back to the caller harness if no root is known.",
           "type": "string"
         },
         "session_key": {
-          "description": "Optional ws session key for root-lead harness discovery. Unknown keys fail.",
+          "description": "Optional ws session key for discovering the root lead harness and the launch bundles @caller and @lead try first. Unknown keys fail.",
           "type": "string"
         },
         "tier": {
@@ -2938,7 +2938,7 @@
     "name": "whiteboard.query"
   },
   {
-    "description": "Opted-in hosted leads only. Delegate board changes to a persistent executor. You own facts and topic routing; busy requests fail without queuing. Match by request_id and intent key. Optional report (max 4096 B) and board_index (max 15 topics / 4096 B) follow terminal results; check report for issues on noop. Inspect errors and committed IDs before retrying partial work.",
+    "description": "Opted-in hosted leads only. Delegate board changes to a persistent executor. You own facts and topic routing; busy requests fail without queuing unless replace_executor is used for recovery. Match by request_id and intent key. Optional report/board_index follow terminal results; check report on noop. Inspect errors and committed IDs before retrying partial work.",
     "inputSchema": {
       "properties": {
         "async": {
@@ -2953,6 +2953,11 @@
         "intents": {
           "description": "Map 1 to 32 unique [A-Za-z0-9_-]{1,48} keys to nonblank English instructions: one topic brief or one item/action per key. Maximum 24 KiB of encoded JSON.",
           "type": "object"
+        },
+        "replace_executor": {
+          "default": false,
+          "description": "Only for a stuck or poisoned executor. Replace even an idle executor. Interrupt active work first, stop it after 10s if needed and fail with retryable: true if still busy at 15s.",
+          "type": "boolean"
         },
         "session_key": {
           "description": "Your ws session key.",
@@ -6801,5 +6806,105 @@
       "type": "object"
     },
     "name": "transcript.read"
+  },
+  {
+    "description": "Opted-in writable leads only. URL or domain+path. Managed auth and bounded files. See ws/doc.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": {},
+              "type": "object"
+            },
+            {
+              "items": {},
+              "type": "array"
+            }
+          ],
+          "description": "UTF-8 or JSON."
+        },
+        "domain": {
+          "description": "HTTPS host or openrouter alias.",
+          "type": "string"
+        },
+        "extract_base64_path": {
+          "description": "JSON path; needs output_path.",
+          "type": "string"
+        },
+        "files": {
+          "description": "100 MiB raw; see ws/doc.",
+          "items": {
+            "properties": {
+              "as": {
+                "enum": [
+                  "multipart",
+                  "data_url",
+                  "base64"
+                ],
+                "type": "string"
+              },
+              "field": {
+                "type": "string"
+              },
+              "mime": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "placeholder": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "as"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "No managed Authorization.",
+          "type": "object"
+        },
+        "method": {
+          "description": "Default GET.",
+          "type": "string"
+        },
+        "output_path": {
+          "description": "Atomic raw/decoded file.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Verbatim domain path.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Caller role key.",
+          "type": "string"
+        },
+        "timeout_sec": {
+          "description": "Seconds; 0/default 30.",
+          "maximum": 300,
+          "minimum": 0,
+          "type": "number"
+        },
+        "url": {
+          "description": "HTTP(S); or domain+path.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "curl"
   }
 ]

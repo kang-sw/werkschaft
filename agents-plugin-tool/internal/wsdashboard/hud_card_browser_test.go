@@ -4,6 +4,8 @@ package wsdashboard
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,11 +52,26 @@ func TestHUDCardBrowser(t *testing.T) {
 	f.d.snapshots.SetLive(f.dir, "livesession", snap)
 	f.d.broker.wake(liveDep("livesession"))
 
+	wakeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nowMs := time.Now().UnixMilli()
+		next := snap
+		next.UpdatedAt = nowMs
+		next.Agents = append([]wslive.Agent(nil), snap.Agents...)
+		next.Agents[0].Status = wslive.StatusDone
+		next.Agents[0].Activity = wslive.Activity{}
+		next.Agents[0].TurnStartedAt = 0
+		next.Agents[0].LastTurnStartedAt = nowMs - 58_500
+		f.d.snapshots.SetLive(f.dir, "livesession", next)
+		f.d.broker.wake(liveDep("livesession"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer wakeSrv.Close()
+
 	mockupPath, _ := filepath.Abs(filepath.Join("..", "..", "..", "ai-docs", "assets", "mockups", "261209", "agent-hud-hover-rework", "index.html"))
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, "testdata/hud-card.browser.cjs")
-	cmd.Env = append(os.Environ(), "HUDCARD_BASE="+f.base, "HUDCARD_MOCKUP="+mockupPath, "HUDCARD_SHOTS="+os.Getenv("WS_HUD_CARD_SHOTS"))
+	cmd.Env = append(os.Environ(), "HUDCARD_BASE="+f.base, "HUDCARD_WAKE="+wakeSrv.URL, "HUDCARD_MOCKUP="+mockupPath, "HUDCARD_SHOTS="+os.Getenv("WS_HUD_CARD_SHOTS"))
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)

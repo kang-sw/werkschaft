@@ -30,6 +30,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wspathenv"
+	"github.com/kang-sw/devenv/internal/wsrationale"
 	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
@@ -73,6 +74,13 @@ type ServerOptions struct {
 	// closed by the daemon. nil on a daemon-hosted server (Live set) means no
 	// cache; a standalone server creates and owns one on its first query.
 	RationaleCache *wsrationalecache.Manager
+	// RationaleCorpusCache is the daemon's rationale.query corpus/BM25 cache
+	// (wsrationale.CorpusCache), owned and cleared by the daemon alongside
+	// RationaleCache. nil on a daemon-hosted server (Live set) means
+	// uncached; a standalone server creates and owns one on its first
+	// default/path/text query and clears it on Close. Pickaxe and site
+	// queries never consult it.
+	RationaleCorpusCache *wsrationale.CorpusCache
 	// AuditSink receives inner ws/do call envelopes. Append must honor the wsaudit.Sink non-blocking contract.
 	AuditSink wsaudit.Sink
 	// BoardOwner identifies daemon-owned servers even before the dashboard binds.
@@ -144,6 +152,10 @@ type ServerOptions struct {
 	DashboardControlAccess bool
 	ComputerUseAccess      bool
 	ComputerUse            ComputerUseHost
+	// CurlHost and CurlAccessReader are independent trusted daemon/runner seams.
+	// Discovery and execution read live access, never a hello snapshot.
+	CurlHost         CurlHost
+	CurlAccessReader CurlAccessReader
 	// Conv is the dashboard daemon's conversation history search/read/reveal
 	// host. When nil and Live implements ConvHost, NewServerWithOptions binds
 	// Live automatically.
@@ -344,6 +356,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.doStates = opts.DoStates
 	s.generatedPathTokens = opts.GeneratedPathTokens
 	s.rationaleCache = opts.RationaleCache
+	s.rationaleCorpus = opts.RationaleCorpusCache
 	s.rationaleCacheHosted = opts.Live != nil
 	s.leadDelegationGate = opts.LeadDelegationGate
 	if s.leadDelegationGate == nil {
@@ -408,6 +421,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.ephemeralPool = opts.EphemeralPool
 	s.extChat = opts.ExtChat
 	s.computerUse = opts.ComputerUse
+	s.curlHost, s.curlAccessReader = opts.CurlHost, opts.CurlAccessReader
 	s.exec, s.conversation = opts.Exec, opts.Conversation
 	s.workerMCP = opts.WorkerMCP
 	s.connectionCwd = opts.ConnectionCwd

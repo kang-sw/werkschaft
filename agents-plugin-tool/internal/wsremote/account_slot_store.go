@@ -8,7 +8,7 @@ import (
 
 // Slot grants are Type 2 small mutable state. Startup restores the RAM map;
 // each issuance commits only its device and grant rows on the held connection.
-// Keeping user_version at 1 lets older binaries preserve this unknown table.
+// grant_id and nonce are sealed columns bound to slot_id (bridge_secrets.go).
 const bridgeSlotGrantSchema = `
 CREATE TABLE IF NOT EXISTS bridge_slot_grants (
  slot_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, grant_id TEXT NOT NULL,
@@ -29,7 +29,14 @@ func (s *BridgeStore) restoreSlotGrants() error {
 	}
 	for rows.Next() {
 		var g slotGrantRow
-		if err = rows.Scan(&g.SlotID, &g.DeviceID, &g.GrantID, &g.Nonce, &g.Posted); err != nil {
+		var grantID, nonce []byte
+		if err = rows.Scan(&g.SlotID, &g.DeviceID, &grantID, &nonce, &g.Posted); err != nil {
+			break
+		}
+		if g.GrantID, err = s.openText("bridge_slot_grants", "grant_id", g.SlotID, grantID); err != nil {
+			break
+		}
+		if g.Nonce, err = s.openText("bridge_slot_grants", "nonce", g.SlotID, nonce); err != nil {
 			break
 		}
 		s.slotGrants[g.SlotID] = g
@@ -59,16 +66,32 @@ func (s *BridgeStore) stageSlotGrant(d PairedDevice, g slotGrantRow) error {
 		}
 	}
 	if err := s.delta(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO bridge_devices VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET
+		slotToken, err := s.sealText("bridge_devices", "slot_token", d.DeviceID, d.SlotToken)
+		if err != nil {
+			return err
+		}
+		// A new row's push_json is sealed like every other; a conflict keeps the old one.
+		push, err := s.sealText("bridge_devices", "push_json", d.DeviceID, "{}")
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(`INSERT INTO bridge_devices VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET
  slot_id=excluded.slot_id,label=excluded.label,kind=excluded.kind,public_key=excluded.public_key,
  slot_token=excluded.slot_token`,
-			d.DeviceID, d.SlotID, d.Label, d.Kind, d.PublicKey, d.SlotToken, "{}", stamp(d.PairedAt), stamp(d.LastSeenAt))
+			d.DeviceID, d.SlotID, d.Label, d.Kind, d.PublicKey, slotToken, push, stamp(d.PairedAt), stamp(d.LastSeenAt)); err != nil {
+			return err
+		}
+		grantID, err := s.sealText("bridge_slot_grants", "grant_id", g.SlotID, g.GrantID)
+		if err != nil {
+			return err
+		}
+		nonce, err := s.sealText("bridge_slot_grants", "nonce", g.SlotID, g.Nonce)
 		if err != nil {
 			return err
 		}
 		_, err = tx.Exec(`INSERT INTO bridge_slot_grants VALUES(?,?,?,?,?) ON CONFLICT(slot_id) DO UPDATE SET
  device_id=excluded.device_id,grant_id=excluded.grant_id,nonce=excluded.nonce,posted=excluded.posted`,
-			g.SlotID, g.DeviceID, g.GrantID, g.Nonce, g.Posted)
+			g.SlotID, g.DeviceID, grantID, nonce, g.Posted)
 		return err
 	}); err != nil {
 		return err

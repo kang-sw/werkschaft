@@ -23,7 +23,7 @@ func TestHarnessInstructionsComposition(t *testing.T) {
 			dir := t.TempDir()
 			rec := Record{Backend: name, Model: "exact", Root: t.TempDir(), WSKey: "key"}
 			parts := HarnessInstructionParts{Harness: "HARNESS LEVEL", Model: "MODEL LEVEL"}
-			path, count, err := composeInstructionsWithBytes(dir, rec, Profile{WSTools: []string{"do"}}, PermissionReadOnly, "SYSTEM", "NOTES", "", "SCRATCH", parts.Text())
+			path, count, err := composeInstructionsWithBytes(dir, rec, Profile{WSTools: []string{"do"}}, PermissionReadOnly, false, "SYSTEM", "NOTES", "", "SCRATCH", parts.Text())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -35,7 +35,7 @@ func TestHarnessInstructionsComposition(t *testing.T) {
 				t.Fatalf("bytes=%d want %d", count, len(data))
 			}
 			assertInstructionOrder(t, string(data), "SYSTEM", "NOTES", "HARNESS LEVEL", "MODEL LEVEL", "Your ws session key", "SCRATCH")
-			path, _, err = composeLeadInstructionsWithBytes(dir, rec, "MANUAL", "", false, "SCRATCH", parts.Text())
+			path, _, err = composeLeadInstructionsWithBytes(dir, rec, "MANUAL", "", false, false, "SCRATCH", parts.Text())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -45,7 +45,7 @@ func TestHarnessInstructionsComposition(t *testing.T) {
 			}
 			assertInstructionOrder(t, string(data), "MANUAL", "Read ws/convention.read", "HARNESS LEVEL", "MODEL LEVEL", "SCRATCH")
 			rec.WebResearchOnly = true
-			path, _, err = composeInstructionsWithBytes(dir, rec, Profile{}, PermissionReadOnly, "SYSTEM", "NOTES", "", "", parts.Text())
+			path, _, err = composeInstructionsWithBytes(dir, rec, Profile{}, PermissionReadOnly, false, "SYSTEM", "NOTES", "", "", parts.Text())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -339,7 +339,7 @@ func TestHarnessInstructionsExactAndDisabledComposition(t *testing.T) {
 			parts := HarnessInstructionParts{Harness: harness, Model: model}
 			dir := t.TempDir()
 			rec := Record{Root: t.TempDir()}
-			worker, _, err := composeInstructionsWithBytes(dir, rec, Profile{}, PermissionReadOnly, "SYSTEM", "", "", "", parts.Text())
+			worker, _, err := composeInstructionsWithBytes(dir, rec, Profile{}, PermissionReadOnly, false, "SYSTEM", "", "", "", parts.Text())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -347,7 +347,7 @@ func TestHarnessInstructionsExactAndDisabledComposition(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			lead, _, err := composeLeadInstructionsWithBytes(dir, rec, "MANUAL", "", false, "", parts.Text())
+			lead, _, err := composeLeadInstructionsWithBytes(dir, rec, "MANUAL", "", false, false, "", parts.Text())
 			if err != nil {
 				t.Fatal(err)
 			}

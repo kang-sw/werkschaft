@@ -357,7 +357,9 @@ and key expiry does not delete active board databases.
   Retention cleanup runs asynchronously inside `cacheGCLoop`
   (`internal/wsdashboard/cache_gc.go`, `session_gc.go`, `session_child_gc.go`,
   `session_child_policy.go`, `session_child_reap.go`, `session_archive_expiry.go`,
-  `session_archive_child_expiry.go`, `agent_sessions.go`, `meta_routes.go`,
+  `session_archive_child_expiry.go`, `session_archive_child_expiry_proof.go`,
+  `session_archive_child_expiry_run.go`, `session_archive_child_expiry_retry.go`,
+  `agent_sessions.go`, `meta_routes.go`,
   `session_archive_recovery.go`, `session_archive_hot.go`,
   `internal/mcp/session_db_gc.go`, `session_gc.go`, `session_gc_side.go`,
   `internal/wsdostate/session_gc.go`, `session_gc_stat_other.go`,
@@ -543,7 +545,9 @@ and key expiry does not delete active board databases.
     non-lead agent (`f.Session.Agent`) without index uncertainty, support
     ownership, companion role, or Pi-history retention.
     For gradual archive expiry (`session_archive_expiry.go`,
-    `session_archive_child_expiry.go`), `expireCandidate` routes
+    `session_archive_child_expiry.go`, `session_archive_child_expiry_proof.go`,
+    `session_archive_child_expiry_run.go`,
+    `session_archive_child_expiry_retry.go`), `expireCandidate` routes
     `closed_subagent` seeds and non-lead child records through
     `childExpiryGroup` (climbing non-lead ancestors up to a closed lead or
     stopping below an open lead, then expanding `ArchiveRelatedIDs`) and
@@ -3515,7 +3519,7 @@ Current launcher inputs:
 | `WS_MCP_BOOTSTRAP_URL` | Download a prebuilt binary when no runtime binary exists. |
 | `WS_MCP_BOOTSTRAP_SHA256` | Optional SHA-256 checksum for `WS_MCP_BOOTSTRAP_URL`. |
 | `WS_MCP_RELEASE_REPOSITORY` | Override the GitHub release repository from `runtime.json`. |
-| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.56.0`. |
+| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.57.0`. |
 | `WS_MCP_RELEASE_BASE_URL` | Override the full release asset base URL; useful for local file or HTTP smoke tests. |
 | `WS_MCP_LAUNCHER_DEBUG` | Print launcher diagnostics to stderr when set to `1`. |
 | `WS_CODESIGN_IDENTITY` | macOS local dev builds only: code-signing identity name or SHA-1 passed to `codesign --force -s "$WS_CODESIGN_IDENTITY" -i dev.ws.mcp <binary>` before SHA-256 metadata generation; unset leaves builds untouched, and a signing failure aborts the build. |
@@ -3574,7 +3578,7 @@ agents-plugin-tool/scripts/bump-ws-version.sh <X.Y.Z>
 
 The helper updates plugin manifests, runtime contracts, Go runtime development
 defaults, release workflow references, build script defaults, and selected
-documentation references. Development binaries such as `0.56.0-dev` satisfy the
+documentation references. Development binaries such as `0.57.0-dev` satisfy the
 plugin version the helper just set; older or newer minor releases are stale. The
 concrete range lives in `runtime.json.required_mcp` — read it there rather than
 restating a version here, which froze at `0.29.2` for seven minor releases
@@ -3860,9 +3864,11 @@ Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-m
   - **Normal exclusive yield (`internal/wslock/owner_queue.go`):** When all live waiters advertise yield support on their v1 lease, normal `exclusive: true` waiters yield to eligible non-exclusive work. They add no demand, owner-round, or segment boundary to non-exclusive ranking, and admit only with zero holders, no earlier exclusive or legacy waiter, and no non-exclusive waiter able to advance before the next full barrier (`priority: "user"` exclusive or legacy waiter). Continuous non-exclusive traffic can therefore postpone a normal exclusive indefinitely.
   - **Mixed-queue fallback & preserved invariants:** If any live waiter omits or reports false for the yield bit, the scan falls back to full-barrier ordering for the whole queue until every waiter supports yield. Held records always retain physical exclusion, and `priority: "user"` with `exclusive: true` (as well as legacy waiters) keeps full drain-barrier semantics even on priority-band overflow. `timeout_sec` still counts only post-admission execution time, never queue wait time.
 
+For heavy local work (builds, tests, installs, simulation, verification, rendering, batch compute), invoke `exec.locked` with `cmd` (or `exe`+`args`), a brief `reason`, and no `profile`.
+
 **Reply contract** (`formatHostedLock` in `agents-plugin-tool/internal/mcp/server_exec_locked.go`, metadata, list, and launch hint in `agents-plugin-tool/internal/mcp/server_exec_hosted.go`):
 
-`exec.locked` returns plain text with the same base lines as `exec.shell`/`exec.run` (with `holder_pid` and optional `payload_pid` replacing `pid`), plus these lock lines in order (emitted only for locked jobs, while unlocked `exec.shell`/`exec.run` replies remain byte-identical with plain `pid` when known, no lock lines, and no PID lines in `exec.list`):
+`exec.locked` returns plain text with the same base lines as `exec.shell`/`exec.run` (with `holder_pid` and optional `payload_pid` replacing `pid`), plus these lock lines in order (emitted only for locked jobs; unlocked `exec.shell`/`exec.run` replies keep plain `pid` when known, no lock lines, and no PID lines in `exec.list`, and may add a CPU advisory line when a hosted local unlocked job crosses the built-in CPU threshold):
 
 1. `lock_state: <state>` (`queued` | `syncing` | `running` | `fetching` | `done` | `stopped`)
 2. `queue_position: <n>` (only when `lock_state` is `queued`)
@@ -3879,6 +3885,8 @@ Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-m
 13. `hint: pass reason with a brief explanation of why this job needs the lock.` (launch reply only, when resolved `CallReason` is empty). It never replaces `lock_outcome`, `lock_notice`, or `exclusive_wait`, and is omitted from `exec.tail`, `exec.stop`, `exec.list`, and unlocked `exec.shell`/`exec.run` replies.
 
 While a hosted normal `exclusive: true` job remains queued, `Hosted` (`internal/execjob/hosted_exclusive_wait.go`) sends a steered system notice at 30-minute multiples (`30m`, `60m`, ...). It measures wait time from `CachedLockQueue().EnqueuedAt` (matching `LockEnqueuedAt`), falling back to persisted `StartedAt` across restarts, and coalesces missed intervals to the latest due step. Notices require affirmative `ObservedWaiting` evidence for the matching profile and effective lane, ignoring synthetic queued defaults and stale snapshots after refresh errors, and stop on admission or termination (never emitted for `priority: "user"`). Each notice admits under `exec:<id>:exclusive-wait-nudge:<step>` and is stored as `system:exec:<id>:exclusive-wait-nudge:<step>` (`SystemNotice: true` in `internal/wsagent/exec_seams.go`), leaving terminal `exec:` notices and `HostedJobRow.Notice` untouched.
+
+For hosted local unlocked `exec.shell` and `exec.run` jobs (excluding `exec.locked`, `exec.probe`, and remote `profile` calls; `monitorHostedCPU` in `internal/execjob/hosted_cpu.go`), `wsholdergo` (`internal/wsholdergo/cpu_monitor.go`) starts the child at normal OS priority and samples process-tree/group CPU every 1s. When built-in thresholds are crossed (cumulative CPU time >= 20s or sustained rolling utilization >= 150% over a 10s window, with a final check at process exit so short bursts still latch), the monitor applies one-way, fail-open background priority demotion (`BELOW_NORMAL_PRIORITY_CLASS` on Windows accepting OS E-core placement, `setpriority(PRIO_PGRP, pgid, 10)` on Linux/macOS; no demotion after `Wait` returns). The single latched `cpubudget.Advisory` is persisted on the holder child (exposed in `Status` and replayed ahead of ring output on reattach, and attached to `exit` events) and on `HostedJobRow.CPUAdvisory` independently of `LockDomain`/`LockNotice`. It renders statelessly across sync `exec.shell`/`exec.run` replies, `exec.tail`, and async `[ws exec]` completion notices (`CPUAdvisoryText` in `internal/execjob/hosted_cpu.go`), reporting measured CPU seconds and whether background priority was applied, and omitting the `exec.locked` recommendation when `exec.locked` is unavailable to the session.
 
 For locked jobs, `exec.locked`, `exec.tail` (including pattern search), and `exec.stop` emit `holder_pid` and optional `payload_pid` after `cwd` replacing `pid`. `exec.list` emits the same `holder_pid` and optional `payload_pid` lines immediately after the lock fields for locked jobs. Both PIDs appear only when known and are omitted when unknown. After a job exits, any reported `holder_pid` and `payload_pid` are historical values retained for inspection.
 
@@ -4079,7 +4087,7 @@ Level 2 validates local release assets:
 
 ```bash
 cd agents-plugin-tool
-scripts/build-release-assets.sh 0.56.0-dev
+scripts/build-release-assets.sh 0.57.0-dev
 python3 ../agents-plugin-wsflow/bin/ws-mcp-launcher.py version
 cd dist
 shasum -a 256 -c SHA256SUMS

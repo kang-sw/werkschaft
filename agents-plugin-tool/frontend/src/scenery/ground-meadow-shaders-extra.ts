@@ -1,13 +1,14 @@
 import { GALLERY_NOISE, GALLERY_LIGHT } from './gallery-atmosphere.ts';
 import { SKY_BASE_GLSL } from './sky-shaders.ts';
 import { MEADOW_COMMON_GLSL, MEADOW_WIND } from './ground-meadow-shaders.ts';
+import { COLUMN_BEND, COLUMN_SCALE, MIRROR_ALTITUDE, MIRROR_DECADES, MIRROR_HEIGHT, MIRROR_NEAR, MIRROR_SLOPE } from './ground-meadow-terrain.ts';
 export const RIBBON_VS = `#version 300 es
 precision highp float;
 
 layout(location = 0) in vec4 aVert;     // x: local X (-0.5..0.5), y: height (0..1.08), z: arch Z, w: peak phase (0..1)
 layout(location = 1) in vec4 aInstPos;  // xyz: world root position, w: seed (0..1)
 layout(location = 2) in vec4 aInstMeta; // x: terrain N.x, y: terrain N.z, z: width (m), w: height (m)
-layout(location = 3) in float aInstKind;// 0.0: hillside meadow, 1.0: lakeside reed/sedge, 2.0: distant evergreens
+layout(location = 3) in float aInstKind;// 0.0: hillside meadow, 1.0: lakeside reed/sedge, 2.0: spruce, 3.0: distant conifer
 
 uniform mat4 uViewProj;
 uniform vec3 uCamPos;
@@ -21,6 +22,7 @@ out float vU;
 out float vSeed;
 out float vGust;
 out float vKind;
+out vec2 vSlope;
 
 ${GALLERY_NOISE}
 ${MEADOW_WIND}
@@ -30,10 +32,35 @@ void main() {
   float seed = aInstPos.w;
   vec3 toCam = uCamPos - root;
   float dist = length(toCam);
+  vSlope = aInstMeta.xy;
+
+  if (aInstKind > 1.5) {
+    // Conifers face the fixed gallery eye. aVert.w names the tier and flags
+    // its branch tips. Each instance varies them on its own.
+    float part = floor(aVert.w), tip = fract(aVert.w) / 0.9;
+    float vary = mHash(vec2(seed * 4096.0, part));
+    vec2 to = normalize(toCam.xz);
+    vec3 across = vec3(to.y, 0.0, -to.x);
+    float side = aVert.x, rise = aVert.y;
+    side *= 0.72 + 0.54 * vary;
+    // Root the skirt below the ground at its lower edge, however steep it is.
+    float steep = length(aInstMeta.xy) / sqrt(max(1.0 - dot(aInstMeta.xy, aInstMeta.xy), 0.09));
+    float sink = 0.5 + 0.55 * aInstMeta.z * steep + 0.05 * aInstMeta.w;
+    float sway = sin(uWindVec.w * 0.9 + seed * 41.0) * min(uWindVec.z, 14.0) * 0.0011;
+    vWorld = root + across * (side * aInstMeta.z + sway * aInstMeta.w * rise * rise)
+           + vec3(to.x, 0.0, to.y) * (aVert.z * aInstMeta.z)
+           + vec3(0.0, rise * aInstMeta.w - sink, 0.0);
+    float round = clamp(aVert.x * 2.4 / max(1.0 - aVert.y, 0.12), -1.0, 1.0);
+    vNormal = normalize(across * (0.95 * round) + vec3(to.x * 0.55, 0.50, to.y * 0.55));
+    vTerrainN = vec3(aVert.x * aInstMeta.z, rise * aInstMeta.w, tip);
+    vH = rise; vU = vary; vSeed = seed; vGust = 0.0; vKind = aInstKind;
+    gl_Position = uViewProj * vec4(vWorld, 1.0);
+    return;
+  }
 
   // Cylindrical Y-axis billboard with wide organic yaw variation so tuft clusters NEVER align into corduroy stripes!
   vec2 fwdXZ = normalize(toCam.xz + vec2(1e-5, 0.0));
-  float yawJitter = (fract(seed * 23.71) - 0.5) * (aInstKind > 1.5 ? 0.95 : 1.32);
+  float yawJitter = (fract(seed * 23.71) - 0.5) * 1.32;
   float cj = cos(yawJitter), sj = sin(yawJitter);
   vec2 fRot = vec2(fwdXZ.x * cj - fwdXZ.y * sj, fwdXZ.x * sj + fwdXZ.y * cj);
   vec3 right = vec3(fRot.y, 0.0, -fRot.x);
@@ -68,7 +95,6 @@ void main() {
   float lean = (0.15 + 0.85 * gust) * bendGain + peakWave * (0.03 + 0.04 * clamp(spd / 14.0, 0.0, 1.0));
   vec2 windDisp = wDir * (lean * height * h2) + wPerp * (peakWave * 0.04 * height * h2);
 
-  if (aInstKind > 1.5) windDisp *= 0.035;
   float xWorld = (aVert.x + (variation - 0.5) * 0.067) * width;
   float archWorld = aVert.z * min(width * 0.22, 0.85);
   // Break the common horizontal base of neighbouring peaks. Vary
@@ -111,9 +137,35 @@ in float vU;
 in float vSeed;
 in float vGust;
 in float vKind;
+in vec2 vSlope;
 out vec4 oFrag;
 
 void main() {
+  if (vKind > 1.5) {
+    // vTerrainN carries the crown's local metres and the branch-tip factor.
+    vec3 ng = vec3(vSlope.x, sqrt(max(1.0 - dot(vSlope, vSlope), 0.09)), vSlope.y);
+    vec3 tn = normalize(normalize(vNormal) + 0.45 * ng);
+    vec3 toP = vWorld - uCamPos;
+    float dist = length(toP), tip = clamp(vTerrainN.z, 0.0, 1.0);
+    float close = 1.0 - smoothstep(160.0, 520.0, dist);
+    float sprays = 0.5;
+    if (close > 0.0) sprays = mix(0.5, mVnoise(vec2(vTerrainN.x * 1.9, vTerrainN.y * 1.15 + abs(vTerrainN.x) * 0.9) + vSeed * 91.0), close);
+    // Up close, twigs hang from every bough in fine uneven strands.
+    float twigs = 1.0 - smoothstep(70.0, 210.0, dist);
+    if (twigs > 0.0) {
+      float lay = vTerrainN.x * 5.2 + 0.8 * vTerrainN.y * sign(vTerrainN.x) + vSeed * 57.0;
+      float strand = 0.62 * mVnoise(vec2(lay, vTerrainN.y * 1.3)) + 0.38 * mVnoise(vec2(lay * 2.3, vTerrainN.y * 2.9 + 9.0));
+      sprays = mix(sprays, clamp(0.45 * sprays + 1.9 * (strand - 0.5) + 0.28, 0.0, 1.1), twigs);
+    }
+    // Boughs darken towards the trunk. Far away that detail settles into the
+    // height shading of the slope canopy.
+    float inner = mix(0.92, mix(0.34, 1.0, smoothstep(0.0, 0.85, tip)) * (0.55 + 0.90 * sprays), max(close, 0.35));
+    float ao = inner * mix(0.24, 1.0, smoothstep(0.0, 0.72, vH));
+    vec3 needles = coniferTone(vSeed, mVnoise(vWorld.xz * 0.021), vH, mix(0.5, 0.55 * tip + 0.45 * sprays, max(close, 0.35))) * (1.0 - 0.22 * uWeatherEnv.x);
+    vec3 trees = coniferLight(needles, tn, ng, vWorld, toP / dist, vH, ao, sampleCloudShadow(vWorld.xz), uSunColor, uAmbientColor);
+    oFrag = vec4(galleryGrade(valleyAir(trees, vWorld, uCamPos, dist, 0.5, 0.50)), 1.0);
+    return;
+  }
   vec3 V = normalize(uCamPos - vWorld);
   vec3 bN = normalize(vNormal);
   if (!gl_FrontFacing) bN = -bN;
@@ -123,18 +175,6 @@ void main() {
   // Attenuate the internal ribs as their period approaches a pixel.
   float phase = vU * 56.0 + vSeed * 29.0 + vH * 2.6;
   float ribWeight = 1.0 - smoothstep(1.3, 3.1, fwidth(phase));
-  if (vKind > 1.5) {
-    // Distant evergreens share the sedge mesh. Keep their wind response
-    // small and pick up rim light only on the exposed crowns.
-    float light = smoothstep(0.15, 1.0, vH) * (0.45 + 0.55 * vSeed);
-    vec3 green = mix(vec3(0.012, 0.041, 0.038), vec3(0.045, 0.094, 0.052), light);
-    vec3 needles = mix(green, vec3(0.59, 0.70, 0.79), uWeatherEnv.y * (0.20 + 0.72 * light));
-    float key = (0.09 + 0.24 * light) * sampleCloudShadow(vWorld.xz) * smoothstep(0.04, 0.45, uSunDir.y);
-    vec3 trees = needles * (uAmbientColor * 0.77 + uSunColor * key);
-    trees += needles * vec3(0.55, 0.68, 0.96) * uWeatherEnv.w;
-    oFrag = vec4(galleryGrade(applyAerialPerspective(trees, vWorld, uCamPos)), 1.0);
-    return;
-  }
 
   float bladeRib = 0.5 + 0.5 * sin(phase) * ribWeight;
   float clumpVar = 0.90 + 0.20 * fract(vSeed * 11.37);
@@ -197,17 +237,18 @@ void main() {
 }`;
 
 // ---------------------------------------------------------------------------
-// 3. Calm Cloud-Reflecting Valley Lake Shaders (1 Draw Call, Zero Raymarching)
+// 3. Mirror Lake (1 Draw Call, Zero Raymarching)
 // ---------------------------------------------------------------------------
+// The lake is a clear film over the terrain. TERRAIN_FS colours the water
+// column and the bed, so this pass adds only the reflection, weighted by
+// Fresnel in premultiplied alpha. Shallow stones stay visible underneath.
 export const LAKE_VS = `#version 300 es
 precision highp float;
-layout(location = 0) in vec3 aPos;
+layout(location = 0) in vec2 aPos;
 uniform mat4 uViewProj;
 out vec3 vWorld;
-out float vRidge;
 void main() {
   vWorld = vec3(aPos.x, 0.0, aPos.y);
-  vRidge = aPos.z;
   gl_Position = uViewProj * vec4(vWorld, 1.0);
 }`;
 
@@ -221,79 +262,109 @@ ${MEADOW_COMMON_GLSL}
 uniform vec3 uCamPos;
 uniform vec3 uSunColor;
 uniform vec3 uAmbientColor;
+uniform sampler2D uMirror; // rg: normal xz, b: altitude band, a: log range; top row: skyline
 
 in vec3 vWorld;
 out vec4 oFrag;
 
-in float vRidge;
-
 void main() {
   vec3 p = vWorld;
-  float depth = lakeDepth(p.xz);
-  vec3 V = normalize(uCamPos - p);
-  float snowCov = uWeatherEnv.y;
+  vec3 toP = p - uCamPos;
+  float dist = length(toP);
+  vec3 ray = toP / dist;
+  float pixel = length(fwidth(p.xz));
   float rainInt = uWeatherEnv.z;
   float lightning = uWeatherEnv.w;
+  float night = uAtmosphereExt.z;
   float t = uWindVec.w;
-  vec2 drift = uWindVec.xy * t;
-  float gust = mVnoise(p.xz * 0.009 - drift * 0.004);
-  // Projected wave normals stretch across the line of sight. Attenuate
-  // subpixel ripples before they can sparkle against the far shore.
-  float pixel = length(fwidth(p.xz));
-  float swell = mVnoise(p.xz * vec2(0.15, 0.24) - drift * 0.024) - 0.5;
-  float ripple = mVnoise(p.xz * vec2(0.46, 0.82) - drift * 0.078) - 0.5;
-  float strength = (0.38 + 0.054 * uWindVec.z) * (0.64 + gust) * (1.0 - 0.58 * snowCov);
-  vec2 grad = vec2(ripple * 0.014, swell * 0.025 + ripple * 0.035 / (1.0 + pixel)) * strength;
+
+  // Wave trains in perspective about the fixed gallery eye. Along the line
+  // of sight the spacing contracts faster than it does across the water.
+  vec2 view = ray.xy / max(-ray.z, 0.12);
+  float dip = sqrt(-view.y);
+  vec2 q = vec2(view.x / (0.52 + dip), dip);
+  float lane = mVnoise(q * vec2(2.7, 12.0) - uWindVec.xy * (0.006 * t));
+  float breeze = (0.54 + 0.04 * min(uWindVec.z, 16.0)) * (0.50 + 0.95 * lane) + 0.25 * rainInt;
+
+  // Bend each shorter train around the last. Let unresolved slopes spread
+  // the skyline instead of displacing it a different way at every pixel.
+  float width = fwidth(dip);
+  float swell = mVnoise(q * vec2(15.0, 112.0) + vec2(0.08, -0.35) * t) - 0.5;
+  vec2 wave = vec2(q.x, q.y + swell * 0.003);
+  float chop = mVnoise(wave * vec2(57.0, 365.0) + vec2(0.17, 0.85) * t) - 0.5;
+  float fine = mVnoise(wave * vec2(109.0, 728.0) + vec2(-0.26, 1.30) * t + vec2(0.3, 0.001) * chop) - 0.5;
+  float resolved = 1.0 - smoothstep(0.46, 1.22, width * 728.0);
+  fine *= resolved;
+  chop *= 1.0 - smoothstep(0.44, 1.18, width * 365.0);
+  swell *= 1.0 - smoothstep(0.45, 1.15, width * 112.0);
+  float ripple = 0.40 * swell + 0.82 * chop + 0.80 * fine;
+  float rough = breeze * smoothstep(0.00, 0.24, dip);
+  vec2 grad = vec2(0.012 * (chop - swell), 0.030 * ripple) * rough;
+  float soft = 0.004 + fwidth(ray.y) + breeze * (0.017 - 0.008 * resolved);
   if (rainInt > 0.01) {
-    grad += rainRipple(p.xz * 0.14, t) * (0.044 * rainInt / (1.0 + pixel));
+    float rings = 1.0 - smoothstep(0.08, 0.30, pixel);
+    if (rings > 0.0) grad += rainRipple(p.xz * 2.7, t) * (0.075 * rainInt * rings);
   }
   vec3 n = normalize(vec3(-grad.x, 1.0, -grad.y));
-  vec3 R = reflect(-V, n);
-  float cloudSh = sampleCloudShadow(p.xz);
-  float F = clamp(0.83 - 2.2 * max(dot(n, V), 0.0), 0.28, 0.84);
-  F *= 1.0 - 0.27 * gust + 0.14 * swell;
+  vec3 R = reflect(ray, n);
+  R.y = max(R.y, 0.0015);
+  float cosine = max(-dot(n, ray), 0.0);
+  // The shallow shelf shows through as the view steepens.
+  float gloss = 1.0 - cosine;
+  float F = 0.04 + 0.91 * gloss * gloss * gloss;
+  F *= 1.0 - 0.10 * lane;
 
-  float slope = abs(R.y) / max(length(R.xz), 0.001);
-  float mountain = 1.0 - smoothstep(vRidge - 0.016, vRidge + 0.016, slope);
-  float cap = smoothstep(0.66 - 0.26 * snowCov, 1.0, slope / max(vRidge, 0.001));
-  vec3 reflectedRock = mix(uAmbientColor * vec3(0.13, 0.22, 0.28), uGroundFog.rgb * 0.64, cap);
-  vec3 refl = reflectedRock;
-  if (mountain < 1.0) {
-    vec3 up = vec3(R.x, abs(R.y), R.z);
-    vec3 sky = sampleBakedSky(up);
-    refl = mix(sky, reflectedRock, mountain);
+  // The baked panorama gives the slope, its altitude band and its range.
+  float flatR = length(R.xz);
+  float slope = R.y / flatR;
+  float column = 0.5 + atan(atan(R.x, -R.z) * ${(1 / COLUMN_SCALE).toFixed(6)}) * ${(0.5 / COLUMN_BEND).toFixed(6)};
+  vec4 m = textureLod(uMirror, vec2(column, min(slope * ${(1 / MIRROR_SLOPE).toFixed(4)}, ${((MIRROR_HEIGHT - 1.5) / MIRROR_HEIGHT).toFixed(5)})), 0.0);
+  vec2 crest = textureLod(uMirror, vec2(column, ${((MIRROR_HEIGHT - 0.5) / MIRROR_HEIGHT).toFixed(5)}), 0.0).rg;
+  float cover = smoothstep(-soft, soft, dot(crest, vec2(${(65280 / 65535 * MIRROR_SLOPE).toFixed(7)}, ${(255 / 65535 * MIRROR_SLOPE).toFixed(7)})) - slope);
+  float sh = sampleCloudShadow(p.xz);
+  float lowSun = 1.0 - smoothstep(0.16, 0.45, uSunDir.y);
+  vec3 refl = vec3(0.0);
+  if (cover < 1.0) {
+    vec3 up = normalize(vec3(R.x, max(R.y, 0.02), R.z));
+    refl = sampleBakedSky(up);
   }
-
-  // Glacial turquoise-to-deep-slate water body tint (shifts cool silver-slate in overcast/rain, icy slate in snow).
-  vec3 lightBody = uSunColor * (max(uSunDir.y, 0.0) * cloudSh * 0.32) + uAmbientColor * 0.62;
-  vec3 shallowCol = mix(vec3(0.042, 0.245, 0.255), vec3(0.11, 0.17, 0.21), clamp(uAtmosphereExt.y * 0.65 + snowCov * 0.45, 0.0, 0.85));
-  vec3 deepCol = mix(vec3(0.012, 0.082, 0.122), vec3(0.032, 0.052, 0.078), clamp(uAtmosphereExt.y * 0.65 + snowCov * 0.45, 0.0, 0.85));
-  vec3 body = mix(shallowCol, deepCol, smoothstep(1.2, 24.0, depth)) * lightBody;
-
-  // Darken the reflection beneath the far bank. Break the shoreward
-  // gradient with the same ripples that distort the mountain skyline.
-  float bank = (1.0 - smoothstep(0.0, 9.0, depth + 1.8 * swell)) * smoothstep(395.0, 610.0, -p.z);
-  vec3 col = mix(body, refl, F) * (1.0 - 0.42 * bank);
+  if (cover > 0.0) {
+    vec3 mn = vec3(m.r * 2.0 - 1.0, 0.0, m.g * 2.0 - 1.0);
+    mn.y = sqrt(max(1.0 - dot(mn.xz, mn.xz), 0.04));
+    float range = ${MIRROR_NEAR.toFixed(1)} * exp(m.a * ${MIRROR_DECADES.toFixed(2)});
+    vec3 far = uCamPos + vec3(R.x, R.y, R.z) * (range / flatR);
+    float snow, wood;
+    vec3 alb = alpineAlbedo(m.b * ${MIRROR_ALTITUDE.toFixed(1)}, range, mn.y, 0.5, snow, wood);
+    alb = mix(alb, coniferTone(0.5, 0.5, 0.6, 0.5), wood);
+    float shelter = 1.0 - lowSun * 0.69 * (1.0 - smoothstep(65.0, 550.0, far.y));
+    vec3 fill = mix(uAmbientColor, vec3(0.20, 0.26, 0.49), lowSun * 0.52 * (1.0 - night));
+    vec3 rock = alb * (fill * (0.30 + 0.36 * mn.y) + uSunColor * (0.54 * max(dot(mn, slopeSun()), 0.0) * shelter * sh));
+    rock *= mix(vec3(1.0), vec3(0.55, 0.75, 1.06), night);
+    float crag = smoothstep(120.0, 330.0, far.y);
+    rock = slopeAir(rock, far, uCamPos, range, max(0.05 + 0.40 * crag, 0.50 * wood));
+    // Carry the vertical texture of the pines into the still water at the bank.
+    float trees = mVnoise(vec2(column * 2080.0 + ripple * 3.0, slope * 87.0));
+    rock *= 1.0 + (trees - 0.5) * 0.28 * wood * (1.0 - smoothstep(0.01, 0.085, slope));
+    refl = mix(refl, rock, cover);
+  }
+  refl *= mix(vec3(0.40, 0.75, 0.96), mix(vec3(0.70, 0.82, 0.95), vec3(0.98, 0.88, 0.98), lowSun), max(lowSun, uAtmosphereExt.y));
+  refl = mix(refl, uGroundFog.rgb, uAtmosphereExt.x * (1.0 - exp(-dist * 0.0022)) * 0.8);
+  refl += vec3(0.42, 0.56, 0.88) * (lightning * 0.5);
 
   // Broken path of light, narrow along the azimuth of the key.
-  vec3 key = normalize(mix(uSunDir, uMoonDir, smoothstep(0.05, 0.5, uAtmosphereExt.z)));
-  float rs = clamp(dot(R, key), 0.0, 1.0);
-  float alignment = dot(R.xz, key.xz) * inversesqrt(max(1e-6, dot(R.xz, R.xz) * dot(key.xz, key.xz)));
+  vec3 key = normalize(mix(uSunDir, uMoonDir, smoothstep(0.05, 0.5, night)));
+  float rs = max(dot(R, key), 0.0);
+  float alignment = dot(R.xz, key.xz) * inversesqrt(max(1e-6, flatR * flatR * dot(key.xz, key.xz)));
   float path = exp(-145.0 * max(0.0, 1.0 - alignment));
-  float glints = smoothstep(0.10, 0.63, ripple + swell) / (1.0 + 0.18 * pixel);
+  // Fine ridges catch the sky even away from the direct sun.
+  float glints = smoothstep(0.23, 0.63, ripple) * rough;
+  refl *= 1.0 + 0.74 * rough * ripple;
+  refl += uAmbientColor * vec3(0.18, 0.32, 0.39) * (0.46 * glints + 0.055 * rough);
   float low = 1.0 - smoothstep(0.16, 0.48, key.y);
-  col += uSunColor * cloudSh * (1.0 - 0.88 * uAtmosphereExt.y)
-       * (pow(rs, 680.0) * (0.18 + glints) + path * (0.07 + glints) * (0.29 * low + 0.40 * uAtmosphereExt.z));
-  if (lightning > 0.001) {
-    col += vec3(0.42, 0.56, 0.88) * (lightning * (0.20 + 0.55 * F));
-  }
-
-  vec3 shoreTint = vec3(0.065, 0.105, 0.075) * uSeasonTint.rgb * (uSunColor * max(uSunDir.y, 0.1) * cloudSh * 0.32 + uAmbientColor * 0.62);
-  shoreTint = mix(shoreTint, vec3(0.60, 0.66, 0.74) * uAmbientColor * 0.8, snowCov * 0.65);
-  col = mix(col, shoreTint, (1.0 - smoothstep(0.02, 0.45, depth)) * 0.55);
-
-  col = applyAerialPerspective(col, p, uCamPos);
-  oFrag = vec4(galleryGrade(col), 1.0);
+  vec3 sparkle = uSunColor * (sh * (1.0 - 0.88 * uAtmosphereExt.y)
+       * (pow(rs, 680.0) * (0.18 + glints) + path * (0.05 + glints) * (0.24 * low + 0.34 * night)));
+  // Display-space premultiplied blend: grade first, then weight.
+  oFrag = vec4(galleryGrade(refl + sparkle / max(F, 0.12)) * F, F);
 }`;
 
 // ---------------------------------------------------------------------------

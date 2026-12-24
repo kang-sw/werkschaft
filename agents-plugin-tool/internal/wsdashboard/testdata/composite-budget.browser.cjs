@@ -60,6 +60,7 @@ const COMPANION_OWNERS = '^companion$|vrm|stage|quip';
 // refit is tracked separately from the whiteboard rail.
 const DEFERRED = {
   'wsdashboard/assets/dashboard-board-gesture.js': path.join(__dirname, '../assets/dashboard-board-gesture.js'),
+  'wsdashboard/assets/dashboard-board-gesture-frame.js': path.join(__dirname, '../assets/dashboard-board-gesture-frame.js'),
   'wsdashboard/assets/dashboard-board-scroll.js': path.join(__dirname, '../assets/dashboard-board-scroll.js'),
   'wswhiteboard/assets/rail.js': path.join(__dirname, '../../wswhiteboard/assets/rail.js'),
 };
@@ -83,11 +84,13 @@ const CEILING_KEYS = ['connectedPeak', 'plateauTolerance', 'templateNodes', 'une
 // it. Outside its surface a match stays hard.
 const SCROLL_SITES = {
   bcolNonDeferredForced: { surface: '#bcol', sites: [
-    { name: 'stream-navigation history height', file: 'wswhiteboard/assets/stream-navigation.js', callers: ['init', 'virtualHydrate'] },
-    { name: 'stream readyHeight', file: 'wswhiteboard/assets/stream.js', top: 'readyHeight', callers: ['fillBatch'] },
+    { name: 'stream-navigation history height', file: 'wswhiteboard/assets/stream-navigation-init.js', callers: ['init', 'virtualHydrate'] },
+    { name: 'stream readyHeight', file: 'wswhiteboard/assets/stream-payload.js', top: 'readyHeight', callers: ['fillBatch'] },
     { name: 'srcdoc card init layout', url: 'about:srcdoc', top: 'layout', callers: ['initBody', 'init'] },
   ] },
   convoScrollForced: { surface: '#convo', sites: [
+    // ConvoScroll ships as two ordered fragments; either one is the same owner.
+    { name: 'convo dashboard-convo-scroll-core.js', file: 'wsdashboard/assets/dashboard-convo-scroll-core.js', callers: [] },
     { name: 'convo dashboard-convo-scroll.js', file: 'wsdashboard/assets/dashboard-convo-scroll.js', callers: [] },
   ] },
 };

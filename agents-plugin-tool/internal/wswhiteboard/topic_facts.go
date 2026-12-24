@@ -1,6 +1,10 @@
 package wswhiteboard
 
-import "time"
+import (
+	"maps"
+	"slices"
+	"time"
+)
 
 // topicFacts contains history-derived values only. Entries handed to the view
 // builder can be a selection; none of these folds run against that selection.
@@ -84,6 +88,114 @@ type timelineFacts struct {
 	Changed              map[int]bool
 }
 
+func cloneTopicRun(run *TopicRun) *TopicRun {
+	if run == nil {
+		return nil
+	}
+	cp := *run
+	return &cp
+}
+
+func cloneTopicState(state *TopicState) *TopicState {
+	if state == nil {
+		return nil
+	}
+	cp := *state
+	cp.Run = cloneTopicRun(state.Run)
+	return &cp
+}
+
+func cloneStateDiagnostic(d *StateDiagnostic) *StateDiagnostic {
+	if d == nil {
+		return nil
+	}
+	cp := *d
+	return &cp
+}
+
+// cloneTopicStateView deep-copies the nested State/Run and Diagnostic so a
+// facts graph built from a cached fold stays detached from that fold.
+func cloneTopicStateView(v TopicStateView) TopicStateView {
+	return TopicStateView{State: cloneTopicState(v.State), Diagnostic: cloneStateDiagnostic(v.Diagnostic)}
+}
+
+func cloneWaitingDeclaration(d waitingDeclaration) waitingDeclaration {
+	return waitingDeclaration{Entry: d.Entry, Targets: slices.Clone(d.Targets)}
+}
+
+func cloneEntryPtr(e *Entry) *Entry {
+	if e == nil {
+		return nil
+	}
+	cp := cloneEntryExact(*e)
+	return &cp
+}
+
+// cloneTopicInputs deep-copies the batch-header map and every header slice.
+func cloneTopicInputs(inputs map[int][]inputHeader) map[int][]inputHeader {
+	if inputs == nil {
+		return nil
+	}
+	out := make(map[int][]inputHeader, len(inputs))
+	for seq, headers := range inputs {
+		out[seq] = cloneInputHeaders(headers)
+	}
+	return out
+}
+
+// cloneRetainedTopicFacts deep-copies the fields selectTopicFacts does not
+// reset (per-entry maps/slices below are the caller's responsibility).
+func cloneRetainedTopicFacts(f *topicFacts) {
+	f.Stream.Panels = maps.Clone(f.Stream.Panels)
+	f.Stream.Transitions = maps.Clone(f.Stream.Transitions)
+	f.Stream.LatestAgent = cloneEntryPtr(f.Stream.LatestAgent)
+	f.Stream.LatestLogs = slices.Clone(f.Stream.LatestLogs)
+	f.Timeline.Anchors = maps.Clone(f.Timeline.Anchors)
+	f.Timeline.Spans = slices.Clone(f.Timeline.Spans)
+	f.Timeline.FirstAsk = maps.Clone(f.Timeline.FirstAsk)
+	f.Timeline.LastAnswer = maps.Clone(f.Timeline.LastAnswer)
+	f.Timeline.Comments = maps.Clone(f.Timeline.Comments)
+	f.State = cloneTopicStateView(f.State)
+	f.Waiting = cloneWaitingDeclaration(f.Waiting)
+	f.Agents = maps.Clone(f.Agents)
+	f.Relations = slices.Clone(f.Relations)
+	f.Head = cloneEntryPtr(f.Head)
+	f.ImagePaths = slices.Clone(f.ImagePaths)
+}
+
+// cloneTopicFacts deep-copies every nested graph in f.
+func cloneTopicFacts(f topicFacts) topicFacts {
+	out := f
+	cloneRetainedTopicFacts(&out)
+	out.Stream.Versions = maps.Clone(f.Stream.Versions)
+	out.Stream.Replies = maps.Clone(f.Stream.Replies)
+	out.Stream.Embeds = maps.Clone(f.Stream.Embeds)
+	if f.Timeline.CreatedAt != nil {
+		created := make(map[string][]int, len(f.Timeline.CreatedAt))
+		for id, ids := range f.Timeline.CreatedAt {
+			created[id] = slices.Clone(ids)
+		}
+		out.Timeline.CreatedAt = created
+	}
+	out.Timeline.FirstBatch = maps.Clone(f.Timeline.FirstBatch)
+	out.Timeline.Changed = maps.Clone(f.Timeline.Changed)
+	out.Inputs = cloneTopicInputs(f.Inputs)
+	return out
+}
+
+// detachSelectedTopicFacts copies the graphs a selected fact retains.
+// It must run immediately after selectTopicFacts: that selection's fresh
+// per-entry maps still alias slice values (CreatedAt, Inputs).
+func detachSelectedTopicFacts(f topicFacts) topicFacts {
+	cloneRetainedTopicFacts(&f)
+	for id, ids := range f.Timeline.CreatedAt {
+		f.Timeline.CreatedAt[id] = slices.Clone(ids)
+	}
+	for seq, headers := range f.Inputs {
+		f.Inputs[seq] = cloneInputHeaders(headers)
+	}
+	return f
+}
 func displayClock(at string, loc *time.Location) string {
 	if loc == nil {
 		loc = time.Local
@@ -113,7 +225,7 @@ func renderableEntry(e Entry) bool {
 func collectStreamFacts(doc TopicDoc) streamFacts {
 	f := streamFacts{Panels: map[string]panelFact{}, Versions: map[string]panelVersionFact{}, Transitions: map[int]string{}}
 	if e, ok := doc.LatestAgent(); ok {
-		f.LatestAgent = &e
+		f.LatestAgent = cloneEntryPtr(&e)
 	}
 	// Count every panel as the original stream projection does, including any
 	// record the presentation filters out.
@@ -196,8 +308,47 @@ func collectTopicFacts(state *State) map[string]topicFacts {
 	return collectTopicFactsTail(state, DisplayTail)
 }
 
+// collectTopicFactsTail folds the state's system events in a single pass
+// (no notice-receipt folding, no hourly epoch) and collects per-topic
+// facts from them.
 func collectTopicFactsTail(state *State, tail int) map[string]topicFacts {
-	states, waiting := state.TopicStates(), state.waitingDeclarations()
+	fold := foldTopicStateEventsMode(state.stateEvents(), true, false)
+	return collectTopicFactsFromFold(state, tail, fold.states, fold.waiting)
+}
+
+// topicInputsForTopic deep-copies only board-resolved headers whose Seq
+// appears in entries. Presence in the output is the dedup marker: a Seq
+// with no board header stays absent and is merely rechecked.
+func topicInputsForTopic(entries []Entry, board map[int][]inputHeader) map[int][]inputHeader {
+	out := map[int][]inputHeader{}
+	if len(board) == 0 {
+		return out
+	}
+	for _, e := range entries {
+		if e.Seq <= 0 {
+			continue
+		}
+		if _, done := out[e.Seq]; done {
+			continue
+		}
+		if headers, ok := board[e.Seq]; ok {
+			out[e.Seq] = cloneInputHeaders(headers)
+		}
+	}
+	return out
+}
+
+// collectTopicFactsFromParsed collects facts for a full committed state
+// from its cached parsed events. The nested state and waiting graphs are
+// deep-copied into each fact, so facts never alias the cached fold.
+func collectTopicFactsFromParsed(state *State, parsed *parsedStateEvents) map[string]topicFacts {
+	if parsed == nil {
+		return collectTopicFacts(state)
+	}
+	return collectTopicFactsFromFold(state, DisplayTail, parsed.topicStates, parsed.waitingDecls)
+}
+
+func collectTopicFactsFromFold(state *State, tail int, states map[string]TopicStateView, waiting map[string]waitingDeclaration) map[string]topicFacts {
 	out := map[string]topicFacts{}
 	docs := state.Topics
 	known := map[string]bool{}
@@ -213,9 +364,13 @@ func collectTopicFactsTail(state *State, tail int) map[string]topicFacts {
 			known[item.Topic] = true
 		}
 	}
+	// Input headers belong to an update, even when their only stamped row
+	// lives in another topic. Resolve precedence once across the board,
+	// then give each topic only the headers its own entries reference.
+	boardIn := boardInputs(state)
 	for _, doc := range docs {
-		f := topicFacts{Stream: collectStreamFacts(doc), State: states[doc.Name], Waiting: waiting[doc.Name],
-			Agents: topicAgentRelations(doc), Relations: topicRelations(doc), Head: doc.LatestSummary(), Inputs: map[int][]inputHeader{}}
+		f := topicFacts{Stream: collectStreamFacts(doc), State: cloneTopicStateView(states[doc.Name]), Waiting: cloneWaitingDeclaration(waiting[doc.Name]),
+			Agents: topicAgentRelations(doc), Relations: topicRelations(doc), Head: cloneEntryPtr(doc.LatestSummary()), Inputs: topicInputsForTopic(doc.Entries, boardIn)}
 		_, f.LegacyContent = doc.legacyContentPanel()
 		byID := map[int]Item{}
 		for _, item := range state.Items {
@@ -255,13 +410,6 @@ func collectTopicFactsTail(state *State, tail int) map[string]topicFacts {
 		f.Timeline.Spans = timelineSpans(all, byID, f.Timeline)
 		f.ImagePaths = FileImagePaths(&State{Topics: []TopicDoc{doc}})
 		out[doc.Name] = f
-	}
-	// Input headers belong to an update, even when their only stamped row
-	// lives in another topic. Resolve once before selecting rows.
-	inputs := boardInputs(state)
-	for name, f := range out {
-		f.Inputs = inputs
-		out[name] = f
 	}
 	return out
 }

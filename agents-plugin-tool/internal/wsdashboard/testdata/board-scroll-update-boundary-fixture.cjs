@@ -15,9 +15,104 @@ const { chromium } = require(pwPath);
 
 const WSD = path.join(__dirname, '../assets');
 const WSW = path.join(__dirname, '../../wswhiteboard/assets');
+const VIRTUAL_PARTS = [
+  'dashboard-board-virtual-state.js',
+  'dashboard-board-virtual.js',
+  'dashboard-board-virtual-reconcile.js',
+];
+const TOOLBAR_PARTS = [
+  'cards-toolbar.js',
+  'cards-toolbar-swap.js',
+];
+const DASHBOARD_CORE_PARTS = [
+  'dashboard.css',
+  'dashboard-status.css',
+  'dashboard-user-alert.css',
+];
+const DASHBOARD_JS_HEAD_PARTS = [
+  'dashboard.js',
+  'dashboard-layout-answers.js',
+];
+// Split board core and frame fragments (pages.go order); an overlay predating the split has the single file.
+const BOARD_CORE_PARTS = {
+  'dashboard-board.js': ['dashboard-board-swap.js', 'dashboard-board.js'],
+  'dashboard-board-staging.js': ['dashboard-board-staging-keep.js', 'dashboard-board-staging.js'],
+  'dashboard-board-stub.js': ['dashboard-board-stub.js', 'dashboard-board-stub-fill.js'],
+  'dashboard-board-gesture.js': ['dashboard-board-gesture.js', 'dashboard-board-gesture-frame.js'],
+  'dashboard-frames.js': ['dashboard-frames.js', 'dashboard-frames-nav.js', 'dashboard-frames-remount.js'],
+};
+const DASHBOARD_BOARD_PARTS = [
+  'dashboard-board.css',
+  'dashboard-board-controls.css',
+];
 const read = (dir, name) => {
   // Optional baseline overlay is test-only; ordinary suites always use WSD.
-  const overlay = dir === WSD && process.env.WS_BOARD_NAV_ASSETS && path.join(process.env.WS_BOARD_NAV_ASSETS, name);
+  const overlayDir = dir === WSD && process.env.WS_BOARD_NAV_ASSETS;
+  if (dir === WSD && name === 'dashboard.css') {
+    if (overlayDir) {
+      if (DASHBOARD_CORE_PARTS.every(p => fs.existsSync(path.join(overlayDir, p)))) {
+        return DASHBOARD_CORE_PARTS.map(p => fs.readFileSync(path.join(overlayDir, p), 'utf8')).join('');
+      }
+      const single = path.join(overlayDir, name);
+      if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');
+    }
+    return DASHBOARD_CORE_PARTS.map(p => fs.readFileSync(path.join(WSD, p), 'utf8')).join('');
+  }
+  if (dir === WSD && name === 'dashboard.js') {
+    if (overlayDir) {
+      if (DASHBOARD_JS_HEAD_PARTS.every(p => fs.existsSync(path.join(overlayDir, p)))) {
+        return DASHBOARD_JS_HEAD_PARTS.map(p => fs.readFileSync(path.join(overlayDir, p), 'utf8')).join('');
+      }
+      const single = path.join(overlayDir, name);
+      if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');
+    }
+    return DASHBOARD_JS_HEAD_PARTS.map(p => fs.readFileSync(path.join(WSD, p), 'utf8')).join('');
+  }
+  if (dir === WSD && name === 'dashboard-board.css') {
+    if (overlayDir) {
+      if (DASHBOARD_BOARD_PARTS.every(p => fs.existsSync(path.join(overlayDir, p)))) {
+        return DASHBOARD_BOARD_PARTS.map(p => fs.readFileSync(path.join(overlayDir, p), 'utf8')).join('');
+      }
+      const single = path.join(overlayDir, name);
+      if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');
+    }
+    return readAssetSource('wsdashboard', name);
+  }
+  if (dir === WSD && BOARD_CORE_PARTS[name]) {
+    const parts = BOARD_CORE_PARTS[name];
+    if (overlayDir) {
+      if (parts.every(p => fs.existsSync(path.join(overlayDir, p)))) {
+        return parts.map(p => fs.readFileSync(path.join(overlayDir, p), 'utf8')).join('');
+      }
+      const single = path.join(overlayDir, name);
+      if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');
+    }
+    return readAssetSource('wsdashboard', name);
+  }
+  if (dir === WSD && name === 'dashboard-board-virtual.js') {
+    if (overlayDir) {
+      if (VIRTUAL_PARTS.every(p => fs.existsSync(path.join(overlayDir, p)))) {
+        return VIRTUAL_PARTS.map(p => fs.readFileSync(path.join(overlayDir, p), 'utf8')).join('');
+      }
+      const single = path.join(overlayDir, name);
+      if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');
+    }
+    return readAssetSource('wsdashboard', name);
+  }
+  if (dir === WSD && name === 'cards-toolbar.js') {
+    if (overlayDir) {
+      if (TOOLBAR_PARTS.every(p => fs.existsSync(path.join(overlayDir, p)))) {
+        return TOOLBAR_PARTS.map(p => fs.readFileSync(path.join(overlayDir, p), 'utf8')).join('');
+      }
+      const single = path.join(overlayDir, name);
+      if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');
+    }
+    return readAssetSource('wsdashboard', name);
+  }
+  if (dir === WSW && (name === 'stream-navigation.js' || name === 'stream-view.js' || name === 'pill.js')) {
+    return readAssetSource('wswhiteboard', name);
+  }
+  const overlay = overlayDir && path.join(overlayDir, name);
   return fs.readFileSync(overlay && fs.existsSync(overlay) ? overlay : path.join(dir, name), 'utf8');
 };
 function shipped(dir, file, name) {
@@ -45,7 +140,7 @@ function topicHtml(i, opts = {}) {
 
 function fixtureHtml(count, opts = {}) {
   const css = ['page.css', 'page-items.css', 'page-panels.css', 'page-stream.css', 'page-sticky.css']
-    .map(f => read(WSW, f)).concat(['dashboard.css', 'dashboard-layout.css', 'dashboard-board.css'].map(f => read(WSD, f))).join('\n');
+    .map(f => (f === 'page-items.css' || f === 'page-stream.css') ? readAssetSource('wswhiteboard', f) : read(WSW, f)).concat(['dashboard.css', 'dashboard-layout.css', 'dashboard-board.css'].map(f => f === 'dashboard-layout.css' ? readAssetSource('wsdashboard', f) : read(WSD, f))).join('\n');
   const topics = Array.from({ length: count }, (_, i) => topicHtml(i, opts)).join('\n');
   return `<!doctype html><html data-mode="live" data-theme="light"><head><meta charset="utf-8"><style>
 ${css}

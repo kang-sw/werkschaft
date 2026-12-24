@@ -375,17 +375,18 @@ test('pi-rpc renders an account group with hold-to-switch rows and session rows 
   pop.close();
 });
 
-test('usage popover helpers live in usage-popover-slots.js, both popover fragments stay under 40,960 bytes and load in order', () => {
+test('usage popover helpers live in usage-popover-slots.js, all popover fragments stay under 40,960 bytes and load in order', () => {
   const pagesGo = fs.readFileSync(__dirname + '/pages.go', 'utf8');
-  const order = ['usage-werk.js', 'usage-popover-slots.js', 'usage-popover.js'].map(name => pagesGo.indexOf('"' + name + '"'));
-  assert.ok(order[0] > 0 && order[1] > order[0] && order[2] > order[1], 'pages.go must list usage-popover-slots.js between usage-werk.js and usage-popover.js');
-  for (const name of ['usage-popover-slots.js', 'usage-popover.js']) {
+  const order = ['usage-werk.js', 'usage-popover-slots.js', 'usage-popover-slots-rows.js', 'usage-popover-render.js', 'usage-popover.js'].map(name => pagesGo.indexOf('"' + name + '"'));
+  assert.ok(order.every((pos, i) => i === 0 ? pos > 0 : pos > order[i - 1]), 'pages.go must list usage-popover-slots.js, usage-popover-slots-rows.js, usage-popover-render.js, and usage-popover.js in order after usage-werk.js');
+  for (const name of ['usage-popover-slots.js', 'usage-popover-slots-rows.js', 'usage-popover-render.js', 'usage-popover.js']) {
     const size = fs.statSync(__dirname + '/assets/' + name).size;
     assert.ok(size < 40960, name + ' is ' + size + ' bytes');
   }
   assert.doesNotMatch(USAGE_SOURCE, /function buildSlotPills\(/, 'Group 1 slot pills are retired');
   assert.match(USAGE_SOURCE, /function drawGroup1\(now\)/);
   assert.match(USAGE_SOURCE, /HOLD_DURATION_MS = 750\b/);
+  assert.ok(!fs.readFileSync(__dirname + '/assets/usage-popover-render.js', 'utf8').includes('function buildSlotPills'), 'slot helpers must have moved out of usage-popover-render.js');
   assert.ok(!fs.readFileSync(__dirname + '/assets/usage-popover.js', 'utf8').includes('function buildSlotPills'), 'slot helpers must have moved out of usage-popover.js');
 });
 
@@ -608,7 +609,7 @@ test('session placement defaults follow Werk until user choice persists across r
 });
 
 test('S1/S2 group previews select cached AgY groups and toggle record layers without I/O or rebuilds', () => {
-  const charts = fs.readFileSync(path.join(__dirname, 'assets/usage-charts.js'), 'utf8');
+  const charts = readAssetSource('wsdashboard', 'usage-charts.js');
   const defForHarnessFn = USAGE_SOURCE.match(/\n    function defForHarness\([\s\S]*?\n    \}/)[0];
   const slotsOfFn = USAGE_SOURCE.match(/\n    function slotsOf\([\s\S]*?\n    \}/)[0];
   const slotLabelFn = USAGE_SOURCE.match(/\n    function slotDisplayLabel\([\s\S]*?\n    \}/)[0];

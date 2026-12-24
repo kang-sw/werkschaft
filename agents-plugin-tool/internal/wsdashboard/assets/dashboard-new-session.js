@@ -26,7 +26,7 @@
     return Array.from(v).slice(0, LEAD_LABEL_MAX).join("").trim();
   }
   function rpLeadMake() {
-    var P = { gen: 0, busy: false, loading: false, root: "", harness: "claude", model: "", effort: "", mode: "", iso: "default", level: "", dropped: "", refused: 0, statusText: "" };
+    var P = { gen: 0, busy: false, loading: false, root: "", harness: "claude", model: "", effort: "", mode: "", iso: "default", level: "", dropped: "", refused: 0, statusText: "", workflowMode: "", wmWorkspaceDefault: "wsflow", wmPlainFolder: false };
     var settingsKey = "ws.dashboard.newSession", saved = {}, picks = Object.create(null);
     function readSettings() {
       try {
@@ -207,6 +207,153 @@
       effVal.textContent = offNow ? "" : (shown || wsT("js.sup.default"));
     });
 
+    // One optional workflow row holds the mode selector and the delegation
+    // switch; it is hidden while neither capability is advertised.
+    var wfRow = el.appendChild(mk("div", "ns-wf"));
+    wfRow.hidden = true;
+    // Optional per-session workflow mode selector (always resets to workspace
+    // default on open; hidden when the daemon omits workflow_mode capability).
+    var wmSec = wfRow.appendChild(mk("div", "ns-wm spsec"));
+    wmSec.hidden = true;
+    wmSec.appendChild(mk("div", "ns-lbl", wsT("js.lead.workflow_mode.label")));
+    var wmSeg = wmSec.appendChild(mk("div", "ns-hs spseg"));
+    wmSeg.setAttribute("role", "radiogroup");
+    wmSeg.setAttribute("aria-label", wsT("js.lead.workflow_mode.label"));
+    var wmDefBtn = wmSeg.appendChild(rpBtn("", ""));
+    wmDefBtn.setAttribute("role", "radio");
+    wmDefBtn.setAttribute("data-wm", "");
+    var wmWsflowBtn = wmSeg.appendChild(rpBtn("", wsT("js.workflow.mode.wsflow.title")));
+    wmWsflowBtn.setAttribute("role", "radio");
+    wmWsflowBtn.setAttribute("data-wm", "wsflow");
+    var wmVanillaBtn = wmSeg.appendChild(rpBtn("", wsT("js.workflow.mode.vanilla.title")));
+    wmVanillaBtn.setAttribute("role", "radio");
+    wmVanillaBtn.setAttribute("data-wm", "vanilla");
+    var wmHint = wmSec.appendChild(mk("p", "ns-wm-hint spdesc", wsT("js.lead.workflow_mode.plain_hint")));
+    wmHint.setAttribute("role", "note");
+    wmHint.hidden = true;
+    // Optional two-state delegation posture. It shows the workspace value and
+    // becomes the session override only once the user touches it; every open
+    // starts untouched, and nothing about it is remembered.
+    var dgSec = wfRow.appendChild(mk("div", "ns-dg spsec"));
+    dgSec.hidden = true;
+    var dgLbl = dgSec.appendChild(mk("div", "ns-lbl", wsT("js.lead.workflow_prefer_subagent.label")));
+    dgLbl.id = rpId();
+    var dgRowEl = dgSec.appendChild(mk("div", "ns-dg-row"));
+    var dgSw = dgRowEl.appendChild(rpBtn("ns-sw", ""));
+    dgSw.setAttribute("role", "switch");
+    dgSw.setAttribute("data-prefer-subagent-switch", "1");
+    dgSw.setAttribute("aria-checked", "true");
+    dgSw.setAttribute("aria-labelledby", dgLbl.id);
+    dgSw.appendChild(mk("i"));
+    var dgDesc = dgRowEl.appendChild(mk("p", "ns-dg-desc spdesc", wsT("js.lead.workflow_prefer_subagent.description")));
+    dgDesc.id = rpId();
+    dgSw.setAttribute("aria-describedby", dgDesc.id);
+    // Source builds without the generated draft keep the same touch-only
+    // delegation rule here; the draft owns it otherwise.
+    var dgPlain = { base: "on", value: "on", touched: false };
+    function choicesKnown() {
+      return !!(supChoices && !supChoices.error && !supChoices.wsStale && supChoices.wsEpoch === permEpoch);
+    }
+    function preferAdvertised(h) {
+      return Boolean(h && h.lead === true && h.available === true && h.workflow_prefer_subagent === true);
+    }
+    function dgCapable() {
+      if (draft) return Boolean(draft.state.workflowPreferSubagentSupported);
+      return choicesKnown() && !!P.harness && preferAdvertised(supHarness(P.harness));
+    }
+    // dgExplicit is the touched posture a launch sends, or undefined.
+    function dgExplicit() {
+      if (draft) return draft.snapshot().workflowPreferSubagent;
+      return dgPlain.touched ? dgPlain.value : undefined;
+    }
+    function drawDelegation() {
+      var cap = dgCapable(), explicit = dgExplicit();
+      // A touched posture stays visible (disabled) while support is unknown,
+      // so a launch never carries a value the form does not show.
+      var shown = cap || explicit !== undefined;
+      dgSec.hidden = !shown;
+      if (!shown) return false;
+      var value = draft ? draft.state.workflowPreferSubagent : dgPlain.value;
+      dgSw.setAttribute("aria-checked", String(value === "on"));
+      dgSw.disabled = !cap || P.busy || !!P.loading;
+      return true;
+    }
+    function setPreferDefault(value) {
+      if (draft) { draft.setWorkflowPreferSubagentDefault(value); return; }
+      dgPlain.base = value === "off" ? "off" : "on";
+      if (!dgPlain.touched) dgPlain.value = dgPlain.base;
+    }
+    function wmCapable() {
+      if (draft) return Boolean(draft.state.workflowModeSupported);
+      var known = supChoices && !supChoices.error && !supChoices.wsStale && supChoices.wsEpoch === permEpoch;
+      if (!known || !P.harness) return false;
+      var h = supHarness(P.harness);
+      return Boolean(h && h.lead === true && h.available === true && h.workflow_mode === true);
+    }
+    function drawWorkflowMode() {
+      var cap = wmCapable(), dg = drawDelegation();
+      wmSec.hidden = !cap;
+      wfRow.hidden = !cap && !dg;
+      if (el.classList) el.classList.toggle("ns-has-wm", cap || dg);
+      if (!cap) return;
+      if (P.wmPlainFolder && P.workflowMode === "wsflow") P.workflowMode = "";
+      var defModeLabel = wsT(P.wmWorkspaceDefault === "vanilla" ? "js.workflow.mode.vanilla.title" : "js.workflow.mode.wsflow.title");
+      wmDefBtn.textContent = wsT("js.lead.workflow_mode.default", defModeLabel);
+      wmDefBtn.setAttribute("aria-checked", String(P.workflowMode === ""));
+      wmDefBtn.disabled = P.busy;
+      wmWsflowBtn.setAttribute("aria-checked", String(P.workflowMode === "wsflow"));
+      wmWsflowBtn.disabled = P.busy || P.wmPlainFolder;
+      if (P.wmPlainFolder) {
+        wmWsflowBtn.setAttribute("aria-disabled", "true");
+        wmWsflowBtn.title = wsT("js.lead.workflow_mode.plain_hint");
+      } else {
+        wmWsflowBtn.removeAttribute("aria-disabled");
+        wmWsflowBtn.title = "";
+      }
+      wmVanillaBtn.setAttribute("aria-checked", String(P.workflowMode === "vanilla"));
+      wmVanillaBtn.disabled = P.busy;
+      wmHint.hidden = !P.wmPlainFolder;
+    }
+    function readWorkflowModeTarget(btn) {
+      var wsTarget = "", wtTarget = "";
+      if (!btn || typeof btn.closest !== "function") return { target: "", worktree: "" };
+      var rws = btn.closest(".rws");
+      var proj = rws && typeof rws.querySelector === "function" ? rws.querySelector('.wsbar [data-scope-entry="project"]') : null;
+      if (proj) wsTarget = (proj.getAttribute && proj.getAttribute("data-settings-target")) || (proj.dataset && proj.dataset.settingsTarget) || "";
+      var rwt = btn.closest(".rwt");
+      var repo = rwt && typeof rwt.querySelector === "function" ? rwt.querySelector('[data-scope-entry="repo"][data-settings-target]') : null;
+      if (repo) wtTarget = (repo.getAttribute && repo.getAttribute("data-settings-target")) || (repo.dataset && repo.dataset.settingsTarget) || "";
+      return { target: String(wsTarget || "").trim(), worktree: String(wtTarget || "").trim() };
+    }
+    function fetchWorkflowModeDefault(gen, btn, btnPlainFolder) {
+      var info = readWorkflowModeTarget(btn);
+      if (!info.target) return;
+      var wmUI = window.WsWorkflowModeUI;
+      if (!wmUI || typeof wmUI.projectSnapshotUrl !== "function") return;
+      var url = wmUI.projectSnapshotUrl({ target: info.target, worktree: info.worktree });
+      if (!url || typeof fetch !== "function") return;
+      var opts = { credentials: "same-origin", cache: "no-store" };
+      if (lifetime && lifetime.signal) opts.signal = lifetime.signal;
+      Promise.resolve(fetch(url, opts)).then(function (res) {
+        if (!res || !res.ok || typeof res.json !== "function") return null;
+        return res.json();
+      }).then(function (snap) {
+        if (!rpLive(P, gen) || !snap || typeof snap !== "object") return;
+        // The workspace-effective posture seeds an untouched switch only.
+        setPreferDefault(snap.workspace_workflow_prefer_subagent);
+        var eff = typeof wmUI.effectiveMode === "function" ? wmUI.effectiveMode(snap) : "";
+        var snapPlain = typeof wmUI.isPlainFolderFallback === "function" && wmUI.isPlainFolderFallback(snap);
+        var wsMode = snap.workspace_workflow_mode;
+        var isPlain = snapPlain || (btnPlainFolder && !(wsMode && wsMode.effective_mode === "wsflow"));
+        if (eff === "vanilla" || eff === "wsflow") P.wmWorkspaceDefault = eff;
+        else P.wmWorkspaceDefault = isPlain ? "vanilla" : "wsflow";
+        P.wmPlainFolder = isPlain;
+        if (isPlain && P.workflowMode === "wsflow") P.workflowMode = "";
+        drawWorkflowMode();
+        railPopPlace();
+      }).catch(function () { /* fail gracefully without surfacing an error */ });
+    }
+
     // Quiet recessed tonal footer band: Permission capsules + Advanced + Isolation switch
     var foot = el.appendChild(mk("div", "ns-foot"));
     var footMain = foot.appendChild(mk("div", "ns-foot-main"));
@@ -357,7 +504,7 @@
       if (draft) {
         // Revoke grants even during preflight without unlocking the form or
         // changing the whiteboard preferences or the immutable launch snapshot.
-        Object.assign(draft.state, { dashboardControl: false, convHistory: false, computerUse: false, extChat: [] });
+        Object.assign(draft.state, { dashboardControl: false, convHistory: false, computerUse: false, curlAccess: false, extChat: [] });
       }
       P.iso = "default";
       P.autoPre = true;
@@ -544,8 +691,23 @@
       tierPick.busy = P.busy || !!P.loading;
       tierPick.draw();
       if (el.classList) el.classList.toggle("ns-has-tiers", !tierBox.hidden);
+      var lost = syncControls();
+      var known = choicesKnown();
+      if (!P.busy && known && P.harness && P.workflowMode && !wmCapable()) {
+        P.workflowMode = "";
+        lost = true;
+        setErr(wsT("js.controls.changed"));
+      }
+      // The draft reports its own delegation loss through syncControls.
+      if (!draft && !P.busy && !P.loading && known && P.harness && dgPlain.touched && !dgCapable()) {
+        dgPlain.touched = false;
+        dgPlain.value = dgPlain.base;
+        lost = true;
+        setErr(wsT("js.controls.changed"));
+      }
+      drawWorkflowMode();
       drawCta();
-      return syncControls();
+      return lost;
     }
     function edited() {
       if (!P.busy) setErr("");
@@ -647,9 +809,15 @@
     function openClaudeImport() {
       if (sync() || start.disabled) return;
       // Import has its own launch schema and cannot honor these selections.
-      if (draft && draft.importBlocked()) {
-        draft.state.notice = wsT("js.controls.import_unsupported");
-        panel.update(draft.state);
+      if ((draft ? draft.importBlocked() : dgPlain.touched) || (wmCapable() && !!P.workflowMode)) {
+        // A delegation touch has its own recovery; the shared copy names other switches.
+        var refusal = wsT(dgExplicit() !== undefined ? "js.controls.import_delegation" : "js.controls.import_unsupported");
+        if (draft) {
+          draft.state.notice = refusal;
+          panel.update(draft.state);
+        } else {
+          setErr(refusal);
+        }
         return;
       }
       if (!tierAgrees() && !reapplyTier()) return;
@@ -664,8 +832,10 @@
       dispatchClaudeImport(launchSnap(level, false), P.gen);
     }
     function launchSnap(level, ack) {
+      // Without the draft no sidecar is shown, so none is requested.
       var chosen = currentPick(), controls = draft ? draft.snapshot() : {
-        whiteboardOnly: saved.whiteboardOnly !== false, whiteboardSidecar: false, convHistory: false, extChat: []
+        whiteboardOnly: saved.whiteboardOnly !== false, whiteboardSidecar: false, convHistory: false, curlAccess: false, extChat: [],
+        workflowPreferSubagent: dgExplicit()
       };
       var form = {
         harness: P.harness,
@@ -680,15 +850,25 @@
         whiteboardFirst: controls.whiteboardOnly,
         whiteboardSidecar: controls.whiteboardSidecar,
         computerUseAccess: controls.computerUse,
+        curlAccess: controls.curlAccess,
         extChatAccess: controls.extChat,
         dashboardControl: controls.dashboardControl
       };
       // Omit the pre-router field on daemons that do not advertise support.
       if (draft && draft.state.preRouterSupported) form.userMessagePreRouter = controls.userMessagePreRouter;
+      // Omit workflow_mode when following workspace default or unsupported.
+      if (wmCapable() && P.workflowMode) form.workflowMode = P.workflowMode;
+      // A touched posture is kept even while support is unknown; the forced
+      // preflight refuses it visibly instead of dropping it.
+      if (controls.workflowPreferSubagent === "on" || controls.workflowPreferSubagent === "off") {
+        form.workflowPreferSubagent = controls.workflowPreferSubagent;
+      }
       var snap = {
         harness: P.harness, epoch: permEpoch, account: leadAccountEpoch(),
         chosen: chosen, controls: controls, label: leadLabelClean(labelIn.value),
-        form: form
+        form: form,
+        // A pure helper that outlives the draft when the modal closes first.
+        sidecarSettings: draft ? draft.sidecarSettings : null
       };
       var tier = tierPick.current();
       if (tier) {
@@ -707,7 +887,7 @@
       if (leadHarnessDisabled(snap.harness)) return;
       notifAsk();
       var gen = P.gen, form = snap.form, level = form.level, grants = snap.controls;
-      var check = level || grants.needsCheck || snap.label || form.tier_bundle;
+      var check = level || grants.needsCheck || snap.label || form.tier_bundle || !!form.workflowMode || !!form.workflowPreferSubagent;
       P.busy = true;
       P.statusText = wsT(check ? "js.perm.checking" : "js.lead.starting");
       setErr("");
@@ -738,10 +918,21 @@
             return;
           }
           if (draft) {
-            var error = draft.validate(grants, h, supChoices.tiers, snap.label, form.tier_resolution);
+            var error = draft.validate(grants, h, supChoices.tiers, snap.label, form.tier_resolution, form.workflowMode);
             if (error) { refused(error); return; }
+            // Bind the launch to this answer: a default sidecar it no longer
+            // supports is dropped, and the saved choice is carried instead.
+            grants = draft.settle(grants, h);
+            snap.controls = grants;
+            form.whiteboardSidecar = grants.whiteboardSidecar;
           } else if (snap.label || form.tier_bundle) {
             refused("js.controls.unsupported");
+            return;
+          } else if (form.workflowMode && !(h && h.lead === true && h.available === true && h.workflow_mode === true)) {
+            refused("js.controls.changed");
+            return;
+          } else if (form.workflowPreferSubagent && !preferAdvertised(h)) {
+            refused("js.controls.changed");
             return;
           }
           P.statusText = wsT("js.lead.starting");
@@ -762,6 +953,16 @@
         return;
       }
       var form = snap.form, perm = !!form.level;
+      // The delegation recheck reads the answer itself, not the drawn state.
+      if ((form.workflowMode && !wmCapable()) || (form.workflowPreferSubagent && !(choicesKnown() && preferAdvertised(supHarness(snap.harness))))) {
+        P.busy = false;
+        P.statusText = "";
+        setErr(wsT("js.controls.changed"));
+        permDraw();
+        sync();
+        railPopPlace();
+        return;
+      }
       var route = perm ? "/agents/leads/permission" : "/agents/leads";
       var body = WsRail.leadBody(P.root, form);
       // Auto rides on the workdir-write level as its approval strategy.
@@ -796,7 +997,10 @@
       var stored = readSettings(), byHarness = stored.harnesses;
       if (!byHarness || typeof byHarness !== "object" || Array.isArray(byHarness)) byHarness = {};
       byHarness[chosenHarness] = chosen;
-      var nextSettings = { harness: chosenHarness, harnesses: byHarness, whiteboardOnly: wbOnly, whiteboardSidecar: snap.controls.whiteboardSidecar, userMessagePreRouter: snap.controls.userMessagePreRouter === true };
+      var nextSettings = { harness: chosenHarness, harnesses: byHarness, whiteboardOnly: wbOnly, userMessagePreRouter: snap.controls.userMessagePreRouter === true };
+      // Only a Whiteboard-ON launch with a supported sidecar writes the
+      // sidecar choice; otherwise the saved choice and marker are carried.
+      Object.assign(nextSettings, snap.sidecarSettings ? snap.sidecarSettings(stored, snap.controls) : carriedSidecar(stored));
       try { localStorage.setItem(settingsKey, JSON.stringify(nextSettings)); } catch (_) { /* storage may be unavailable */ }
       if (wbOnly) {
         try { localStorage.setItem("ws.dashboard.whiteboardFirst." + String(v.id), "1"); } catch (_) { /* storage may be unavailable */ }
@@ -805,6 +1009,13 @@
       railOpen(false);
       saveDraft();
       go("/s/" + encodeURIComponent(String(v.id)));
+    }
+    function carriedSidecar(stored) {
+      var out = {};
+      if (typeof stored.whiteboardSidecar !== "boolean") return out;
+      out.whiteboardSidecar = stored.whiteboardSidecar;
+      if (stored.whiteboardSidecarExplicit === true) out.whiteboardSidecarExplicit = true;
+      return out;
     }
     function recheck() {
       var gen = P.gen, level = P.level;
@@ -827,6 +1038,30 @@
     }
     isoSw.addEventListener("click", function () { if (P.busy) return; P.iso = P.iso === "isolated" ? "default" : "isolated"; sync(); });
     seg.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest("[data-harness]"); if (b && !b.disabled) setHarness(b.getAttribute("data-harness")); });
+    wmSeg.addEventListener("click", function (e) {
+      var b = e.target && e.target.closest ? e.target.closest("[data-wm]") : null;
+      if (!b || b.disabled || P.busy) return;
+      var next = b.getAttribute("data-wm") || "";
+      if (next === "wsflow" && P.wmPlainFolder) return;
+      if (P.workflowMode === next) return;
+      P.workflowMode = next;
+      if (draft) { draft.state.notice = ""; panel.update(draft.state); }
+      if (!P.busy) setErr("");
+      drawWorkflowMode();
+    });
+    dgSw.addEventListener("click", function () {
+      if (dgSw.disabled || P.busy || P.loading || !dgCapable()) return;
+      if (draft) {
+        draft.toggleWorkflowPreferSubagent();
+        draft.state.notice = "";
+        panel.update(draft.state);
+      } else {
+        dgPlain.touched = true;
+        dgPlain.value = dgPlain.value === "on" ? "off" : "on";
+      }
+      setErr("");
+      drawWorkflowMode();
+    });
     effRst.addEventListener("click", function () { if (P.busy || P.loading || !P.effort) return; P.effort = ""; tierPick.manual(); edited(); });
     xBtn.addEventListener("click", function () { railPopClose(true); });
     start.addEventListener("click", submit);
@@ -838,12 +1073,17 @@
     });
     P.open = function (key, label, btn) {
       var gen = ++P.gen, name = btn.getAttribute("data-name") || label, branch = btn.getAttribute("data-branch") || "";
+      var btnPlainFolder = Boolean(btn && btn.getAttribute && btn.getAttribute("data-plain-folder") === "1");
       P.busy = false;
       P.statusText = "";
       P.root = key;
       P.level = P.dropped = "";
       P.autoPre = true;
       P.refused = 0;
+      P.workflowMode = "";
+      dgPlain = { base: "on", value: "on", touched: false };
+      P.wmPlainFolder = btnPlainFolder;
+      P.wmWorkspaceDefault = btnPlainFolder ? "vanilla" : "wsflow";
       adv.open = false;
       labelIn.value = "";
       saved = readSettings();
@@ -855,6 +1095,7 @@
       P.iso = "default";
       P.loading = true;
       mountControls(gen);
+      fetchWorkflowModeDefault(gen, btn, btnPlainFolder);
       P.recheckChoices = false;
       loc.textContent = "";
       loc.wsName = name;

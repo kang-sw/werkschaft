@@ -5,6 +5,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 const read = name => fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
 const win = {};
 vm.runInNewContext(read("dashboard-settings-nav.js"), {window: win});
@@ -15,6 +16,11 @@ function node(tag, cls, text) {
   return {tag, cls, text: text || "", dataset: {}, children: [], attrs,
     setAttribute(k, v) { attrs[k] = v; }};
 }
+
+function readSettingsSource() {
+  return ["dashboard-settings-sections.js", "dashboard-settings-render.js", "dashboard-settings.js"].map(read).join("\n;\n");
+}
+
 
 function render(hidden = [], active = "workflow") {
   const clicks = [];
@@ -56,7 +62,7 @@ test("no section is ungrouped: the first node is a header and all 18 sections ar
   assert.equal(sections.length, 18);
   assert.deepEqual([...sections].sort(), [...nav.order].sort());
   assert.equal(new Set(sections).size, 18);
-  const src = read("dashboard-settings.js");
+  const src = readSettingsSource();
   const list = src.match(/var sections = \[([^\]]*)\]/)[1].match(/"[a-z_]+"/g).map(s => s.slice(1, -1));
   assert.deepEqual(list, [...nav.order], "the page's section list matches the sidebar order");
 });
@@ -74,7 +80,7 @@ test("the companion child uses the General nav label and keeps its section and g
   assert.equal(hdr.text, "js.settings.nav.companion");
   // Other children keep their section title; the right-pane title is untouched.
   assert.equal(nodes.find(n => n.dataset.settingsSection === "companion_avatars").children[1].text, "section:companion_avatars");
-  assert.match(read("dashboard-settings.js"), /el\("h2", "", sectionName\(activeSection\)\)/);
+  assert.match(readSettingsSource(), /el\("h2", "", sectionName\(state\.activeSection\)\)/);
 });
 
 test("hiding account and voice drops the whole group with no dangling header or separator", () => {
@@ -85,7 +91,7 @@ test("hiding account and voice drops the whole group with no dangling header or 
   assert.deepEqual(groups.map(g => g.id), ["agents-models", "workflow", "appearance", "companion", "system-adapters"]);
   assert.ok(groups.every(g => g.items.length > 0), "no header without children");
   // Dividers are CSS-only: first label gets none, so nothing can double up or trail.
-  const css = read("dashboard-settings.css");
+  const css = readAssetSource("wsdashboard", "dashboard-settings.css");
   assert.match(css, /\.snav-group-lbl:not\(:first-child\)\s*\{[^}]*border-top/);
   assert.ok(!css.includes(".snav-sep {"), "no separator element rule remains");
 });
@@ -107,7 +113,7 @@ test("the nav module loads before dashboard-settings.js in the bundle", () => {
 });
 
 test("group headers wrap instead of overflowing, and narrow layouts show the full companion title", () => {
-  const css = read("dashboard-settings.css");
+  const css = readAssetSource("wsdashboard", "dashboard-settings.css");
   const lbl = css.match(/\n\.snav-group-lbl \{([^}]*)\}/)[1];
   assert.ok(!/white-space:\s*nowrap/.test(lbl), "long uppercase headers must be able to wrap");
   assert.match(lbl, /overflow-wrap:\s*anywhere/);
@@ -118,9 +124,9 @@ test("group headers wrap instead of overflowing, and narrow layouts show the ful
 });
 
 test("legacy profiles routes resolve to execution and dashboard counts only panel rows", () => {
-  const src = read("dashboard-settings.js");
+  const src = readSettingsSource();
   assert.match(src, /if \(requestedSection === "profiles"\) requestedSection = "execution";/);
   assert.match(src, /if \(name === "profiles"\) name = "execution";/);
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
-  assert.equal(catalog.filter(spec => spec.section === "dashboard" && !spec.surface).length, 16);
+  assert.equal(catalog.filter(spec => spec.section === "dashboard" && !spec.surface).length, 17);
 });

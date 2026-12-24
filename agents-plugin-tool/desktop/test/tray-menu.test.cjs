@@ -8,6 +8,12 @@ test('tray.rs action: ids map to show / check / exit kinds', () => {
   assert.deepEqual(tm.action('tray_check_updates'), { kind: 'check-updates' });
   assert.deepEqual(tm.action('tray_close'), { kind: 'exit', exit: 'close' });
   assert.deepEqual(tm.action('tray_full_quit'), { kind: 'exit', exit: 'full-quit' });
+  assert.deepEqual(tm.action(tm.TRAY.FORCE_RELOAD), { kind: 'force-reload' });
+  assert.deepEqual(tm.action(tm.TRAY.REOPEN_WINDOW), { kind: 'reopen-window' });
+  assert.equal('exit' in tm.action(tm.TRAY.FORCE_RELOAD), false);
+  assert.equal('exit' in tm.action(tm.TRAY.REOPEN_WINDOW), false);
+  assert.equal(tm.TRAY.FORCE_RELOAD, 'tray_force_reload');
+  assert.equal(tm.TRAY.REOPEN_WINDOW, 'tray_reopen_window');
   assert.equal(tm.action('retry'), null);
   assert.equal(tm.action(undefined), null);
 });
@@ -24,10 +30,36 @@ test('tray template: labels, order and the update label', () => {
   const clicks = [];
   const items = tm.trayTemplate('Restart to Update (v1.2.3)', (id) => clicks.push(id));
   assert.deepEqual(items.map((i) => i.type === 'separator' ? '-' : i.label),
-    ['Show Werkschaft', 'Restart to Update (v1.2.3)', 'Diagnostics', '-', 'Close Werkschaft', 'Quit Werkschaft and Stop the Background Service…']);
-  items[0].click();
-  items[5].click();
+    ['Show Werkschaft', 'Restart to Update (v1.2.3)', 'Diagnostics', '-', 'Force Reload', 'Reopen Window', '-',
+      'Close Werkschaft', 'Quit Werkschaft and Stop the Background Service…']);
+  assert.deepEqual(items.map((i) => i.id).filter(Boolean),
+    [tm.TRAY.SHOW, tm.TRAY.CHECK_UPDATES, tm.TRAY.FORCE_RELOAD, tm.TRAY.REOPEN_WINDOW, tm.TRAY.CLOSE, tm.TRAY.FULL_QUIT]);
+  const byId = (id) => items.find((i) => i.id === id);
+  byId(tm.TRAY.SHOW).click();
+  byId(tm.TRAY.FULL_QUIT).click();
   assert.deepEqual(clicks, ['tray_show', 'tray_full_quit']);
+});
+
+test('tray template: Force Reload and Reopen Window recovery items', () => {
+  for (const [locale, forceLabel, reopenLabel] of [['en', 'Force Reload', 'Reopen Window'], ['ko', '강제 새로고침', '창 다시 열기']]) {
+    const clicks = [];
+    const items = tm.trayTemplate('x', (id) => clicks.push(id), null, locale);
+    const force = items.find((i) => i.id === tm.TRAY.FORCE_RELOAD);
+    const reopen = items.find((i) => i.id === tm.TRAY.REOPEN_WINDOW);
+    assert.equal(force.label, forceLabel, locale);
+    assert.equal(reopen.label, reopenLabel, locale);
+    assert.equal(force.accelerator, 'CmdOrCtrl+Shift+R');
+    assert.equal(force.registerAccelerator, false);
+    assert.equal(reopen.accelerator, undefined);
+    const at = items.indexOf(force);
+    assert.equal(items[at - 1].type, 'separator');
+    assert.equal(items[at + 1], reopen);
+    assert.equal(items[at + 2].type, 'separator');
+    assert.equal(items[at + 3].id, tm.TRAY.CLOSE);
+    force.click();
+    reopen.click();
+    assert.deepEqual(clicks, [tm.TRAY.FORCE_RELOAD, tm.TRAY.REOPEN_WINDOW], locale);
+  }
 });
 
 function ids(template) {
@@ -127,7 +159,7 @@ test('installMenus: tray, tooltip, left click and relabel rebuilding both menus'
   const before = e.built.length;
   menus.relabelUpdate('Restart to Update (v2.0.0)');
   assert.equal(e.built.length, before + 2);
-  assert.equal(tray.menu.template[1].label, 'Restart to Update (v2.0.0)');
+  assert.equal(tray.menu.template.find((i) => i.id === tm.TRAY.CHECK_UPDATES).label, 'Restart to Update (v2.0.0)');
   menus.relabelUpdate('Restart to Update (v2.0.0)');
   assert.equal(e.built.length, before + 2, 'an unchanged label rebuilds nothing');
   menus.destroy();
@@ -142,7 +174,7 @@ test('installMenus on macOS: resized icon, no left-click handler; a failing acti
   const tray = e.trays[0];
   assert.deepEqual(tray.image.resized, { width: 18, height: 18 });
   assert.equal(tray.handlers.click, undefined);
-  tray.menu.template[0].click();
+  tray.menu.template.find((i) => i.id === tm.TRAY.SHOW).click();
   assert.match(logs[0], /tray_show failed: boom/);
 });
 
@@ -173,9 +205,13 @@ test('menuLabel', () => {
 
 test('reload accelerators belong to View and Retry stays explicit', () => {
   for (const platform of ['darwin', 'win32', 'linux']) {
-    const menu = tm.appMenuTemplate({ platform, click() {} });
+    const clicks = [];
+    const menu = tm.appMenuTemplate({ platform, click: (id) => clicks.push(id) });
     const view = menu.find(m => m.label === 'View').submenu;
-    assert.equal(view.find(i => i.id === tm.MENU.RELOAD).accelerator, 'CmdOrCtrl+R');
+    const reload = view.find(i => i.id === tm.MENU.RELOAD);
+    assert.equal(reload.accelerator, undefined);
+    reload.click({}, 'window-1');
+    assert.deepEqual(clicks, [tm.MENU.RELOAD]);
     assert.equal(view.find(i => i.id === tm.MENU.FORCE_RELOAD).accelerator, 'CmdOrCtrl+Shift+R');
     assert.equal(menu.find(m => m.label === 'Connection').submenu.find(i => i.id === tm.MENU.RETRY).accelerator, undefined);
   }

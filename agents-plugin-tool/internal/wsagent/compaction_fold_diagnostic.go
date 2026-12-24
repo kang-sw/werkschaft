@@ -3,6 +3,7 @@ package wsagent
 import (
 	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
 )
@@ -45,4 +46,15 @@ func foldDiagnostic(err error) string {
 		return string(rejection)
 	}
 	return ""
+}
+
+// foldRejectionNeedsKeys reports an unknown or duplicate key rejection. It
+// reads only rejectFold's own fixed reason token, never the model's key.
+func foldRejectionNeedsKeys(err error) bool {
+	var rejection foldRejection
+	if !errors.As(err, &rejection) {
+		return false
+	}
+	reason, _, _ := strings.Cut(strings.TrimPrefix(string(rejection), "reason="), " ")
+	return reason == "unknown_key" || reason == "duplicate_key"
 }

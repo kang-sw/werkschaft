@@ -23,7 +23,7 @@ import (
 // served page's topic-body frames run, the image viewer script, and the icon
 // sprite.
 //
-//go:embed assets/layout-phase.js assets/residency-ledger.js assets/activity-lease.js assets/page*.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/board-popup-composer.js assets/topic-reply-bar.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/doc-frame.js assets/viewer.js assets/viewer.css assets/svg-view.js assets/select-all.js assets/sprite.svg
+//go:embed assets/layout-phase.js assets/residency-ledger.js assets/activity-lease.js assets/page*.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/board-popup-composer.js assets/board-popup-composer-*.js assets/topic-reply-bar.js assets/topic-reply-bar-*.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/pill-*.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/ws-view-*.css assets/doc-frame.js assets/viewer.js assets/viewer.css assets/svg-view.js assets/select-all.js assets/sprite.svg
 var assetFS embed.FS
 
 // The dashboard and topic-body frames use this same byte-for-byte stylesheet
@@ -31,7 +31,9 @@ var assetFS embed.FS
 var pageStyleFiles = []string{
 	"page.css",
 	"page-items.css",
+	"page-items-status.css",
 	"page-stream.css",
+	"page-stream-paired.css",
 	"page-panel-diff.css",
 	"page-panels.css",
 	"page-sticky.css",
@@ -44,21 +46,66 @@ var pageStyleFiles = []string{
 // The page and dashboard use this same ordered stream-script assembly.
 var pageStreamFiles = []string{
 	"stream.js",
+	"stream-payload.js",
 	"stream-lazy.js",
 	"stream-hydrate.js",
 	"stream-navigation.js",
+	"stream-navigation-init.js",
+	"stream-range-read.js",
 	"stream-range.js",
 	"stream-view.js",
+	"stream-view-owner.js",
 	"stream-hold.js",
 	"stream-panels.js",
 	"stream-events.js",
 }
 
+// The view frame and build pipeline use this same byte-for-byte stylesheet
+// assembly, preserving cascade order.
+var wsViewStyleFiles = []string{
+	"ws-view.css",
+	"ws-view-canvas.css",
+	"ws-view-controls.css",
+	"ws-view-editorial.css",
+	"ws-view-surfaces.css",
+}
+
+// The answer bundle uses this same ordered classic-IIFE fragment assembly.
+var boardPopupComposerFiles = []string{
+	"board-popup-composer.js",
+	"board-popup-composer-ui.js",
+	"board-popup-composer-lifecycle.js",
+	"board-popup-composer-position.js",
+}
+
+// The answer bundle uses this same ordered classic-IIFE fragment assembly.
+var topicReplyBarFiles = []string{
+	"topic-reply-bar.js",
+	"topic-reply-bar-expand.js",
+}
+
+// The form bundle uses this same ordered classic-IIFE fragment assembly.
+var pillFiles = []string{
+	"pill.js",
+	"pill-ui.js",
+}
+
 func readPageSource(read func(string) ([]byte, error), name string) ([]byte, error) {
-	files := pageStyleFiles
-	if name == "stream.js" {
+	var files []string
+	switch name {
+	case "page.css":
+		files = pageStyleFiles
+	case "stream.js":
 		files = pageStreamFiles
-	} else if name != "page.css" {
+	case "ws-view.css":
+		files = wsViewStyleFiles
+	case "board-popup-composer.js":
+		files = boardPopupComposerFiles
+	case "topic-reply-bar.js":
+		files = topicReplyBarFiles
+	case "pill.js":
+		files = pillFiles
+	default:
 		return read(name)
 	}
 	var source bytes.Buffer
@@ -81,9 +128,9 @@ type pageAssets struct {
 	css   template.CSS
 	// answers builds the answer block (window.wbAnswers), which form.js
 	// and the dashboard composer read.
-	answers            string
-	boardPopupComposer string
-	topicReplyBar      string
+	answers                 string
+	boardPopupComposerParts []ScriptFragment
+	topicReplyBarParts      []ScriptFragment
 	form               string
 	topicClose         string
 	// selectAll scopes page selections; sandboxed body frames never load it.
@@ -137,6 +184,8 @@ var (
 
 	spriteSymbolPattern = regexp.MustCompile(`<symbol id="i-([a-z0-9-]+)"`)
 )
+
+func init() { liveAssets.RegisterRevertClear() }
 
 // fallbackIcon is the sprite symbol a panel gets when it names an unknown one.
 const fallbackIcon = "list"
@@ -273,6 +322,18 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 	panelDiff := get("panel-diff.js")
 	code := get("code.js")
 	ago := get("ago.js")
+	pillParts := make([]ScriptFragment, 0, len(pillFiles))
+	var pillBuf bytes.Buffer
+	for _, file := range pillFiles {
+		var part string
+		if err == nil {
+			var raw []byte
+			raw, err = read(file)
+			part = string(raw)
+		}
+		pillParts = append(pillParts, ScriptFragment{File: file, Body: part})
+		pillBuf.WriteString(part)
+	}
 	streamParts := make([]ScriptFragment, 0, len(pageStreamFiles))
 	var streamBuf bytes.Buffer
 	for _, file := range pageStreamFiles {
@@ -285,20 +346,40 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 		streamParts = append(streamParts, ScriptFragment{File: file, Body: part})
 		streamBuf.WriteString(part)
 	}
+	boardPopupComposerParts := make([]ScriptFragment, 0, len(boardPopupComposerFiles))
+	for _, file := range boardPopupComposerFiles {
+		var part string
+		if err == nil {
+			var raw []byte
+			raw, err = read(file)
+			part = string(raw)
+		}
+		boardPopupComposerParts = append(boardPopupComposerParts, ScriptFragment{File: file, Body: part})
+	}
+	topicReplyBarParts := make([]ScriptFragment, 0, len(topicReplyBarFiles))
+	for _, file := range topicReplyBarFiles {
+		var part string
+		if err == nil {
+			var raw []byte
+			raw, err = read(file)
+			part = string(raw)
+		}
+		topicReplyBarParts = append(topicReplyBarParts, ScriptFragment{File: file, Body: part})
+	}
 	docFrameParts := docFrameScriptParts(get("layout-phase.js"), get("activity-lease.js"), shortcutJS, svgView, ago, chg, code, panelDiff, get("doc-frame.js"))
 	viewerParts := viewerScriptParts(svgView, brokerJS, viewerSource)
 	a := &pageAssets{
-		generation:         snap.Gen,
-		css:                template.CSS(get("page.css")),
-		answers:            get("answers.js"),
-		boardPopupComposer: get("board-popup-composer.js"),
-		topicReplyBar:      get("topic-reply-bar.js"),
+		generation:              snap.Gen,
+		css:                     template.CSS(get("page.css")),
+		answers:                 get("answers.js"),
+		boardPopupComposerParts: boardPopupComposerParts,
+		topicReplyBarParts:      topicReplyBarParts,
 		form:               get("form.js"),
 		topicClose:         get("topic-close.js"),
 		selectAll:          get("select-all.js"),
 		code:               code,
 		stream:             streamBuf.String(),
-		pill:               get("pill.js"),
+		pill:               pillBuf.String(),
 		rail:               get("rail.js"),
 		ago:                ago,
 		deps:               get("deps.js"),
@@ -312,7 +393,7 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 		sprite:             template.HTML(strings.TrimSpace(get("sprite.svg"))),
 		icons:              map[string]bool{},
 	}
-	a.formParts = make([]ScriptFragment, 0, 16+len(streamParts))
+	a.formParts = make([]ScriptFragment, 0, 16+len(pillParts)+len(streamParts))
 	appendFormPart := func(file, body string) {
 		if len(a.formParts) > 0 {
 			a.formParts = append(a.formParts, ScriptFragment{Body: "\n"})
@@ -325,7 +406,10 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 	appendFormPart("form.js", a.form)
 	appendFormPart("topic-close.js", a.topicClose)
 	appendFormPart("code.js", a.code)
-	appendFormPart("pill.js", a.pill)
+	if len(a.formParts) > 0 {
+		a.formParts = append(a.formParts, ScriptFragment{Body: "\n"})
+	}
+	a.formParts = append(a.formParts, pillParts...)
 	appendFormPart("wb/rail.js", a.rail)
 	appendFormPart("ago.js", a.ago)
 	appendFormPart("deps.js", a.deps)

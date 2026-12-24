@@ -73,7 +73,10 @@ async function openFixture(browser) {
   await post({ wsShell: 'shown', shown: true });
   await frame.waitForFunction(() => window.WsSessionState?.().draftLoaded);
   assert.equal(await frame.evaluate(() => typeof window.WsRouterStack?.mount), 'function');
-  assert.equal(await frame.locator('#scbadge .scbadge-label').textContent(), '사이드카 이력');
+  assert.equal(await frame.locator('#scbadge .scbadge-label').count(), 0);
+  assert.equal(await frame.locator('#scbadge > svg.i use[href="#i-send"]').count(), 1);
+  assert.equal(await frame.locator('#scbadge > #scbadge-cnt').count(), 1);
+  assert.equal(await frame.locator('#scbadge').evaluate(n => n.textContent.replace(/\s+/g, '')), '');
   await waitUntil('Lead stream opened', () => sockets.length > 0);
 
   // A pong fences preceding messages. A following scheduler write fences
@@ -117,7 +120,21 @@ const card = (frame, id) => frame.locator(cardSelector + '[data-id="' + id + '"]
 const row = (frame, id) => frame.locator(pop + ' .hrow[data-id="' + id + '"]');
 const ids = locator => locator.evaluateAll(nodes => nodes.map(n => n.dataset.id));
 
-async function send(f, query, routed) {
+async function setPreRouterEnabled(frame, enabled) {
+  await frame.evaluate(on => {
+    let trigger = document.getElementById('session-controls-trigger');
+    if (!trigger) {
+      trigger = document.createElement('button');
+      trigger.id = 'session-controls-trigger';
+      trigger.type = 'button';
+      trigger.hidden = true;
+      (document.querySelector('#composer .cfoot-actions') || document.querySelector('#composer') || document.body).appendChild(trigger);
+    }
+    trigger.setAttribute('data-pre-router', on ? '1' : '0');
+  }, !!enabled);
+}
+
+async function send(f, query, routed, expectedHeader = '1') {
   const before = (await f.sends()).length;
   const id = '20261217T000000.00000000' + before + 'Z-0000000' + before;
   // A legacy response has no routing field at all.
@@ -129,7 +146,7 @@ async function send(f, query, routed) {
   const sent = await f.sends();
   assert.equal(sent.length, before + 1);
   const { method, header, body, rid } = sent.at(-1);
-  assert.deepEqual([method, header, body.text, rid], ['POST', '1', query, 'livesession']);
+  assert.deepEqual([method, header, body.text, rid], ['POST', expectedHeader, query, 'livesession']);
   const bubble = f.frame.locator('#convo .msg.user.held[data-entry="' + id + '"]');
   assert.equal(await bubble.count(), routed ? 0 : 1, query);
   if (!routed) assert.ok((await bubble.textContent()).includes(query));
@@ -191,6 +208,24 @@ async function geometry(f, viewport) {
 
 async function ordinary(f) {
   await f.emit('assets', { bootId: 'original' });
+  // Disabled pre-router session (absent trigger and data-pre-router="0") must
+  // omit X-WS-Router and record router_unavailable rather than sent.
+  await send(f, '사전 라우터 미설정 전송', false, null);
+  await setPreRouterEnabled(f.frame, false);
+  await send(f, '사전 라우터 비활성 전송', false, null);
+  assert.deepEqual(await f.frame.evaluate(() => window.WsRouterDiagnostics.snapshot()), {
+    sent: 0,
+    skips: {
+      compact_no_dock: 0,
+      assets_skewed: 0,
+      not_live: 0,
+      router_unavailable: 2,
+      file_send: 0,
+      direct_send: 0,
+    },
+  });
+  // Enable pre-router on this fixture for the eligible browser sends below.
+  await setPreRouterEnabled(f.frame, true);
   // Old server ignores the header and never emits a router revision.
   await send(f, '기존 서버 전달 확인', false);
   assert.deepEqual(await f.reads(), [], 'mount and ordinary receipts must not probe an old server');
@@ -201,6 +236,49 @@ async function ordinary(f) {
   await send(f, '관리자가 라우팅을 비활성화한 세션', false);
   await counts(f.frame, 0, 0);
   assert.deepEqual(await f.reads(), ['livesession']);
+}
+
+// An expanded card's .ecard-bar stays pinned to the top of #erouter-scroll while
+// its long answer scrolls, hands off to the next expanded card, and a collapsed
+// card keeps its hover tint (no opaque sticky bar background).
+async function stickyHeader(f, order, c, b, toggle) {
+  const { frame } = f;
+  await toggle(b).click();
+  await density(frame, order, [c.id, b.id]);
+  const scroll = frame.locator('#erouter-scroll');
+  await frame.evaluate(() => document.head.insertAdjacentHTML('beforeend',
+    '<style id="sticky-pad">#erouter-scroll .ecard-answer { display: block; min-height: 900px; }</style>'));
+  const top = id => frame.evaluate(cardId => {
+    const sc = document.querySelector('#erouter-scroll').getBoundingClientRect().top;
+    const bar = document.querySelector('#erouter-scroll .ecard[data-id="' + cardId + '"] .ecard-bar');
+    return Math.round(bar.getBoundingClientRect().top - sc);
+  }, id);
+  assert.equal(await scroll.evaluate(n => n.scrollHeight > n.clientHeight + 100), true, 'stack must overflow');
+  const bar = card(frame, c.id).locator('.ecard-bar');
+  assert.equal(await bar.evaluate(n => getComputedStyle(n).position), 'sticky');
+  const alpha = await bar.evaluate(n => { const m = getComputedStyle(n).backgroundColor.match(/[\d.]+/g); return m.length > 3 ? +m[3] : 1; });
+  assert.equal(alpha, 1, 'sticky bar background must be opaque');
+  const badge = frame.locator('#scbadge');
+  assert.ok((await badge.getAttribute('title')) && (await badge.getAttribute('aria-label')), 'icon-only badge keeps accessible name');
+  assert.equal(await badge.getAttribute('aria-haspopup'), 'dialog');
+  assert.equal(await badge.getAttribute('aria-controls'), 'sidecar-hist-pop');
+  await scroll.evaluate(n => { n.scrollTop = 150; });
+  assert.ok(Math.abs(await top(c.id)) <= 4, 'first expanded bar pinned at scrollport top');
+  await scroll.evaluate(n => { n.scrollTop = n.scrollHeight; });
+  assert.ok(Math.abs(await top(b.id)) <= 4, 'second expanded bar pinned after hand-off');
+  await scroll.evaluate(n => { n.scrollTop = 0; });
+  await frame.evaluate(() => document.getElementById('sticky-pad').remove());
+  await toggle(b).click();
+  await density(frame, order, [c.id]);
+  const collapsed = card(frame, b.id);
+  assert.equal(await collapsed.locator('.ecard-bar').evaluate(n => getComputedStyle(n).position), 'static');
+  const bg = () => collapsed.evaluate(n => getComputedStyle(n).backgroundColor);
+  await f.page.mouse.move(0, 0);
+  await frame.waitForFunction(id => !document.querySelector('.ecard[data-id="' + id + '"]').matches(':hover'), b.id);
+  const rest = await bg();
+  await collapsed.hover();
+  await frame.waitForFunction(([id, prev]) => getComputedStyle(document.querySelector('.ecard[data-id="' + id + '"]')).backgroundColor !== prev, [b.id, rest]);
+  assert.notEqual(await bg(), rest, 'collapsed hover tint visible');
 }
 
 async function settlement(f) {
@@ -255,6 +333,7 @@ async function settlement(f) {
   await toggle(a).click();
   await toggle(b).click();
   await density(frame, order, [c.id]);
+  await stickyHeader(f, order, c, b, toggle);
   const transcript = await frame.locator('#convo').textContent();
   for (const item of cards) {
     assert.ok(!transcript.includes(item.query) && !transcript.includes(item.answer), 'private Q&A leaked into transcript');
@@ -379,11 +458,16 @@ async function history(f, { snapshot, a, b, c, follow, board }) {
   const sent = await f.sends();
   await editor(frame).fill('작성 중인 초안');
   await card(frame, c.id).locator('[data-act=handoff]').click();
+  // The handoff is a compact capsule naming the card (sent as router_card_id
+  // with direct_lead), never an @lead text prefix; the user's draft stays.
   const draft = await frame.locator('#ctext').inputValue();
-  assert.ok(draft.startsWith('@lead ') && draft.includes(c.query) && draft.includes(c.answer) &&
-    draft.endsWith('작성 중인 초안'), draft);
+  assert.ok(!draft.includes('@lead') && draft.includes('[handoff]') && draft.includes('작성 중인 초안'), draft);
+  const chip = frame.locator('.wsc-capsule.wsc-handoff');
+  assert.equal(await chip.count(), 1);
+  const chipTitle = await chip.getAttribute('title');
+  assert.ok(chipTitle.includes(c.query) && chipTitle.includes(c.answer), chipTitle);
   await f.flush();
-  assert.deepEqual(await f.sends(), sent, 'handoff must only prefill');
+  assert.deepEqual(await f.sends(), sent, 'handoff must only stage a capsule');
   await editor(frame).fill('');
   await badge.click();
   assert.equal(await frame.locator('#spop-list').evaluate(el => el.scrollTop), 0);
@@ -448,6 +532,7 @@ async function switchAndRestart(f, item) {
   assert.equal(await frame.locator('.ecard, .hrow').count(), 0);
   assert.equal(await frame.locator('#convo').evaluate(el => el.style.paddingBottom), '');
   // Sending while skewed must omit X-WS-Router and record assets_skewed.
+  await setPreRouterEnabled(frame, true);
   const sendsBeforeSkew = (await f.sends()).length;
   await frame.evaluate(() => { window.routerFixture.receipt = { id: '20261217T000000.000000099Z-00000099' }; });
   await editor(frame).press('Control+Enter');
@@ -917,13 +1002,14 @@ async function diagnosticsBrowser(browser) {
     await compactPage.close();
   }
 
-  // 2. Real browser file_send, direct_send, router_unavailable, and not_live skips.
+  // 2. Attachments now reach the pre-router; direct_send, router_unavailable and not_live still skip.
   const df = await openFixture(browser);
   try {
     const { frame } = df;
+    await setPreRouterEnabled(frame, true);
     await frame.evaluate(() => { window.routerFixture.receipt = { id: '20261217T000000.000000201Z-00000201' }; });
 
-    // Binary file attachment outbox send -> file_send, header omitted.
+    // Binary file attachment outbox send -> routed with the header (sent).
     await frame.locator('#cfile').setInputFiles({
       name: 'sample.bin',
       mimeType: 'application/octet-stream',
@@ -936,7 +1022,7 @@ async function diagnosticsBrowser(browser) {
     await editor(frame).press('Control+Enter');
     await frame.waitForFunction(() => window.routerFixture.sends.length === 1);
     const fileSend = (await df.sends())[0];
-    assert.equal(fileSend.header, null);
+    assert.equal(fileSend.header, '1');
     assert.ok(Array.isArray(fileSend.body.files) && fileSend.body.files.length === 1, JSON.stringify(fileSend.body));
 
     // Direct command send via user-command agent request -> direct_send, header omitted.
@@ -962,13 +1048,13 @@ async function diagnosticsBrowser(browser) {
     assert.equal((await df.sends())[3].header, null);
 
     assert.deepEqual(await frame.evaluate(() => window.WsRouterDiagnostics.snapshot()), {
-      sent: 0,
+      sent: 1,
       skips: {
         compact_no_dock: 0,
         assets_skewed: 0,
         not_live: 1,
         router_unavailable: 1,
-        file_send: 1,
+        file_send: 0,
         direct_send: 1,
       },
     });
@@ -994,6 +1080,7 @@ async function diagnosticsBrowser(browser) {
     await f.page.close();
     await shellNavigationAndReload(browser);
     await diagnosticsBrowser(browser);
+    await require('./router-card-view.browser.cjs')(browser, { openFixture, editor, cardSelector });
     console.log('Router stack passed on the bundled dashboard at desktop and mobile widths');
   } finally {
     await browser.close();

@@ -10,10 +10,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createSessionHarness, loadClassic, makeResponse, makeEvent } = require("./session-controls-fixture.cjs");
+const { readAssetSource } = require("./asset-source.cjs");
 
 const assets = path.join(__dirname, "..", "assets");
 const src = fs.readFileSync(path.join(assets, "dashboard-whiteboard-only.js"), "utf8");
-const delivery = fs.readFileSync(path.join(assets, "dashboard-composer-delivery.js"), "utf8");
+const delivery = readAssetSource("wsdashboard", "dashboard-composer-delivery.js");
 
 const boardPosts = (h) => h.fetchCalls.filter((c) => c.method === "POST" && /\/whiteboard-only$/.test(c.url));
 

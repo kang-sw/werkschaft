@@ -20,6 +20,7 @@ type dispatchOptions struct {
 	// preflight traverses the authoritative gates without execution hooks.
 	preflight         bool
 	doInner           bool
+	curlAuditSeq      uint64
 	callInner         bool
 	suppressPiggyback bool
 	inner             *wsdo.CallRequest
@@ -171,6 +172,16 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if opts.doInner || opts.callInner {
 		params.Name = s.canonicalInnerToolName(params.Name)
 	}
+	if params.Name == curlTool && !opts.preflight {
+		var finish func(response)
+		ctx, finish = s.beginCurlAudit(ctx, req.ID, params.Meta, opts)
+		defer func() {
+			finish(resp)
+			if (resp.Error != nil || responseIsError(resp)) && !json.Valid([]byte(doResponseText(resp))) {
+				resp = curlResponse(req.ID, wsdashboard.CurlResponse{}, fmt.Errorf("%s", doResponseText(resp)))
+			}
+		}()
+	}
 	// Workflow-mode gate: the name is canonical by now (direct alias,
 	// ws/do path, or ws/call inner spelling), so one check covers direct
 	// dispatch, ws/do static preflight and runtime, and ws/call. It runs
@@ -293,7 +304,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	// they carry no badge and cost no mailbox read on their call rate.
 	if !opts.suppressPiggyback && params.Name != dashboardIntakeTool && params.Name != dashboardInboxDrainTool {
 		// Discovery output must stay compact JSON or one name per line.
-		jsonFormat := schemaOnly || params.Name == "call" || wantsJSON(params.Arguments)
+		jsonFormat := schemaOnly || params.Name == "call" || params.Name == curlTool || wantsJSON(params.Arguments)
 		keyStr, _ := params.Arguments["session_key"].(string)
 		defer func() {
 			// A split-base refusal is surfaced verbatim: no piggyback
@@ -508,6 +519,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if refusal := s.companionPostureRefusal(params.Name, callerKey, caller, callerFound); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
+	if refusal := s.curlAccessRefusal(params.Name); refusal != "" {
+		return toolErrorTextResponse(req.ID, refusal)
+	}
 	if refusal := s.computerUseAccessRefusal(params.Name); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
@@ -573,6 +587,8 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handleExtChatTool(ctx, req.ID, params.Name, params.Arguments)
 	}
 	switch params.Name {
+	case curlTool:
+		return s.handleCurl(ctx, req.ID, params.Arguments, opts.inner)
 	case computerUseTool:
 		if opts.doInner && opts.inner != nil && opts.inner.HasBudget {
 			var cancel context.CancelFunc
@@ -789,7 +805,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "tickets.move":
 		return s.handleTicketsMove(ctx, req.ID, params.Arguments, params.Meta)
 	case "tickets.create_empty":
-		return s.handleTicketsCreateEmpty(req.ID, params.Arguments, params.Meta)
+		return s.handleTicketsCreateEmpty(ctx, req.ID, params.Arguments, params.Meta)
 	case "tickets.template":
 		return s.handleTicketsTemplate(req.ID, params.Arguments)
 	case "tickets.checklist":
@@ -797,7 +813,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "tickets.sage_gate":
 		return s.handleTicketsSageGate(req.ID, params.Arguments, params.Meta)
 	case "tickets.sage_stamp":
-		return s.handleTicketsSageStamp(req.ID, params.Arguments, params.Meta)
+		return s.handleTicketsSageStamp(ctx, req.ID, params.Arguments, params.Meta)
 	case "tickets.verify":
 		return s.handleTicketsVerify(req.ID, params.Arguments, params.Meta)
 	case "path.generate":

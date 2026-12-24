@@ -1,13 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
+import { createRequire } from "node:module";
 import vm from "node:vm";
 import { createLiveSignals } from "./live-signals.ts";
 import type { StateMachineEvent } from "./types.ts";
 import { waitUntil } from "../../../../internal/wstestutil/js/testwait.mjs";
 
+const { readAssetSource } = createRequire(import.meta.url)(
+  "../../../../internal/wsdashboard/testdata/asset-source.cjs",
+) as { readAssetSource(pkg: string, name: string): string };
+
 function readAsset(name: string): string {
-  return fs.readFileSync(new URL("../../../../internal/wsdashboard/assets/" + name, import.meta.url), "utf8");
+  return readAssetSource("wsdashboard", name);
 }
 
 function makeSignalCollector() {

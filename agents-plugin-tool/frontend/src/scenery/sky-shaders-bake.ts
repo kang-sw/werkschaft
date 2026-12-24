@@ -114,19 +114,21 @@ float mergeD(float a, float b, float radius) {
 const towers = `
 uniform int uHeroCount;
 uniform vec4 uHeroA[${MAX_HEROES}]; // world xz, ceiling, bounding radius
-uniform vec4 uHeroB[${MAX_HEROES}]; // first lobe, count, turbulence, density
-uniform vec4 uHeroC[${MAX_HEROES}]; // anvil altitude, radius, half-thickness, enabled
+uniform vec4 uHeroB[${MAX_HEROES}]; // first lobe, count, turbulence, flat base altitude
+uniform vec4 uHeroC[${MAX_HEROES}]; // sheet altitude, radius, half-thickness, enabled
 uniform vec4 uLobes[${MAX_LOBES}];
 
 float towerDensity(vec3 p, float lod) {
-  float bottom = p.y-uBase;
-  if (bottom < -190.0) return 0.0;
+  if (p.y < uBase-190.0) return 0.0;
   float best = -1.0;
   for (int j=0; j<uHeroCount; ++j) {
     vec4 bounds = uHeroA[j];
     vec3 q = p - vec3(bounds.x,0.0,bounds.y);
     if (p.y > bounds.z || dot(q.xz,q.xz) > bounds.w*bounds.w) continue;
+    // Each cloud condenses at its own altitude: flat below, open sky beneath.
     vec4 shape = uHeroB[j];
+    float bottom = p.y-shape.w;
+    if (bottom < -190.0) continue;
     float d = 1e6;
     for (int k=int(shape.x); k<int(shape.x+shape.y); ++k) {
       vec4 l = uLobes[k];
@@ -141,15 +143,17 @@ float towerDensity(vec3 p, float lod) {
     if (d > amp*0.45+150.0) continue;
     float noise = erosion(p,lod);
     float edge = max(d + amp*(0.56-noise)*1.54, -bottom + (0.50-noise)*380.0);
-    best = max(best,shape.w*smoothstep(-110.0,215.0,-edge)*(0.44+noise));
+    best = max(best,smoothstep(-40.0,90.0,-edge)*(0.44+noise));
   }
   return max(best,0.0)*smoothstep(0.14,0.34,uMacroParams.x);
 }
 `;
 
+/** Depth of the low cloud field. Deeper slabs extrude into columns that streak radially overhead. */
+const LOW_DEPTH = '1400.0';
 const billows = `
 float lowDensity(vec3 p, float lod) {
-  float h = (p.y-uBase)/2100.0;
+  float h = (p.y-uBase)/${LOW_DEPTH};
   if (h < -0.1 || h > 1.0) return 0.0;
   vec4 cell = weatherNoise(vec3(p.x,0.0,p.z),1.0/16000.0,0.0);
   vec3 q = p;
@@ -163,9 +167,12 @@ float lowDensity(vec3 p, float lod) {
   float profile = smoothstep(floorH,floorH+0.14,h)*(1.0-smoothstep(top*0.35,top,h));
   float core = shape - 0.615 - 0.34*(1.0-profile);
   if (core < -0.22 || profile <= 0.0) return 0.0;
-  float edge = core + 0.58*(erosion(q,lod)-0.47);
+  float relief = erosion(q,lod);
+  float edge = core + 0.58*(relief-0.47);
+  // Scalloped underside: a layered deck rolls instead of ending in a flat ceiling.
+  profile *= smoothstep(floorH,floorH+0.20,h-0.62*(0.60-relief));
   float deck = smoothstep(0.72,1.0,cover)*smoothstep(-0.10,0.43,h)*profile;
-  return max(0.12*deck,smoothstep(-0.045,0.20,edge)*profile);
+  return max(0.12*deck,smoothstep(0.0,0.10,edge)*profile);
 }
 `;
 
@@ -184,9 +191,10 @@ ${AIR_LOOKUP}
 vec3 direction(out vec2 pixel) {
   pixel = gl_FragCoord.xy;
   pixel.x = mod(pixel.x + uBakedPhase*uRes.x,uRes.x);
-  vec2 uv = pixel/uRes;
-  float az = (uv.x-0.5)*uPeriod;
-  float el = mix(uElRange.x,uElRange.y,uv.y);
+  // Unwrapped: a forward window keeps following the drift past its own span.
+  float az = (gl_FragCoord.x/uRes.x-0.5+uBakedPhase)*uPeriod;
+  float row = pixel.y/uRes.y;
+  float el = mix(uElRange.x,uElRange.y,row/(2.0-row));
   return vec3(sin(az)*cos(el),sin(el),-cos(az)*cos(el));
 }
 vec3 localLight(vec3 v) {
@@ -215,7 +223,7 @@ float opticalDepth(vec3 p, vec3 light) {
   float width = tower ? 85.0 : 52.0;
   float t = 0.0;
   for (int j=0; j<uQuality.y; ++j) {
-    tau += width*density(p+(t+0.5*width)*light,0.45+float(j)*0.25);
+    tau += width*density(p+(t+0.5*width)*light,0.45+float(j)*0.6);
     t += width;
     width *= 1.58;
     if (tau > 2850.0) break;
@@ -227,7 +235,7 @@ void main() {
   vec3 dir = direction(pixel);
   float y = max(0.001,dir.y);
   float start = max(0.0,(uBase-210.0-uRefAltitude)/y);
-  float end = min(tower ? 39000.0 : 27000.0,(uBase+(tower ? 12500.0 : 2100.0)-uRefAltitude)/y);
+  float end = min(tower ? 39000.0 : 27000.0,(uBase+(tower ? 12500.0 : ${LOW_DEPTH})-uRefAltitude)/y);
   ${hero ? `{
     // Restrict to the union of the projected bounds. The fixed number of
     // strata always covers the entire interval, even at grazing angles.
@@ -239,13 +247,21 @@ void main() {
       float delta = mid*mid+(b.w*b.w-dot(b.xy,b.xy))/a;
       if (delta < 0.0) continue;
       float halfSpan = sqrt(delta);
-      first = min(first,mid-halfSpan);
-      last = max(last,min(mid+halfSpan,(b.z-uRefAltitude)/y));
+      float near = max(mid-halfSpan,(uHeroB[j].w-190.0-uRefAltitude)/y);
+      float far = min(mid+halfSpan,(b.z-uRefAltitude)/y);
+      if (near >= far) continue;
+      first = min(first,near);
+      last = max(last,far);
     }
     start = max(start,first);
     end = min(end,last);
   }` : ''}
-  if (start >= end || dir.y <= 0.0) { outColor = vec4(0,0,0,1); return; }
+  float visible = smoothstep(0.025,0.105,dir.y);
+  if (tower) visible *= 1.0-smoothstep(uElRange.y-0.12,uElRange.y,asin(clamp(dir.y,0.0,1.0)));
+  // A broken low field ends below the upper sky, where it is seen from underneath and smears
+  // into upright streaks; formations and cirrus own that part. Closed decks stay whole.
+  else visible *= 1.0-(1.0-smoothstep(0.50,0.74,uMacroParams.x+0.17*uMacroParams.y))*smoothstep(0.34,0.47,dir.y);
+  if (start >= end || visible <= 0.0) { outColor = vec4(0,0,0,1); return; }
   vec3 light = localLight(uLight);
   float mu = clamp(dot(dir,light),-1.0,1.0);
   float phase = 0.77*hgLobe(mu,0.72)+0.23*hgLobe(mu,-0.29);
@@ -256,69 +272,120 @@ void main() {
   vec3 direct = directLight(uSkyView,uBase*0.001+1.2);
   vec3 bounce = direct*vec3(0.13,0.092,0.056);
   vec3 diffuse = (zenith*0.51 + vec3(0.12,0.17,0.24)*(1.0-0.93*night));
-  float jitter = (grain(pixel)-0.5)*0.29;
-  vec3 L = vec3(0.0);
-  float T = 1.0;
+  // Texel jitter is baked in and magnified on a large display, so only the coarse preview uses it.
+  int taps = uQuality.z > 0 ? (tower ? 2 : 4) : 1;
+  float jitter = taps > 1 ? 0.0 : (grain(pixel)-0.5)*0.29;
+  vec3 L = vec3(0.0), scatter = vec3(0.0);
+  float T = 1.0, unlit = 1.0;
   float count = float(uQuality.x);
   for (int i=0; i<uQuality.x; ++i) {
     float f = float(i)/count;
     float s = tower ? f : f*(0.42+0.58*f);
     float ds = (end-start)/count * (tower ? 1.0 : 0.42+1.16*f+0.58/count);
-    float t = mix(start,end,s) + (0.5+jitter)*ds;
-    vec3 p = dir*t + vec3(0,uRefAltitude,0);
-    float lod = max(0.0,log2(max(1.0,t*uTexelRad*0.032)));
-    float rho = density(p,lod);
+    float t = mix(start,end,s), fine = ds/float(taps);
+    // Average the stride and light it at its centre of mass. A single sample skips whole
+    // billows on long rays and combs the thin edges into horizontal strata.
+    float lod = max(0.0,log2(max(t*uTexelRad*0.032,fine*0.012)));
+    float rho = 0.0, mass = 0.0;
+    for (int k=0; k<taps; ++k) {
+      float at = t + (float(k)+0.5+jitter)*fine;
+      float r = density(dir*at + vec3(0,uRefAltitude,0),lod);
+      rho += r;
+      mass += r*at;
+    }
     if (rho <= 0.0001) continue;
-    float height = clamp((p.y-uBase)/(tower ? 5200.0 : 1350.0),0.0,1.0);
-    float tau = opticalDepth(p,light);
-    float beer = exp(-tau);
-    float powder = 1.0-exp(-rho*3.2);
-    float sun = beer*(0.74+0.41*phase+0.038*rim)*(1.0+0.55*powder)
-              + 0.58*exp(-0.28*tau)*(1.0+0.15*phase) + 0.22*exp(-0.08*tau);
-    vec3 ambient = diffuse*(0.46+1.25*height)*(0.63+0.37*beer) + bounce*(1.0-height);
-    // Thickness-dependent skylight keeps a storm ceiling sculpted even
-    // when the directional source is almost fully obscured.
-    float shelter = density(p + vec3(0,340,0),max(0.65,lod));
-    float ambientOcclusion = (0.68+0.64*exp(-2.4*shelter))
-      * mix(1.0,0.36+0.94*exp(-0.45*tau),uAir.y);
-    vec3 scatter = ambient*ambientOcclusion + direct*sun*(1.0-0.78*uAir.y);
-    scatter = mix(scatter,dot(scatter,vec3(0.21,0.72,0.07))*vec3(0.76,0.89,1.05),uAir.y*0.76);
+    t = mass/rho;
+    rho /= float(taps);
+    vec3 p = dir*t + vec3(0,uRefAltitude,0);
+    float a = 1.0-exp(-rho*(tower ? 0.0054 : 0.0075)*ds);
+    // Relight once enough new opacity has gathered to show. Thin strides share the last light.
+    unlit += T*a;
+    if (unlit > (tower ? 0.10 : 0.05)) {
+      unlit = 0.0;
+      float height = clamp((p.y-uBase)/(tower ? 5200.0 : 1000.0),0.0,1.0);
+      float tau = opticalDepth(p,light);
+      float beer = exp(-tau);
+      float powder = 1.0-exp(-rho*3.2);
+      float sun = beer*(0.74+0.41*phase+0.038*rim)*(1.0+0.55*powder)
+                + 0.58*exp(-0.28*tau)*(1.0+0.15*phase) + 0.22*exp(-0.08*tau);
+      vec3 ambient = diffuse*(0.68+0.98*height)*(0.74+0.26*beer) + bounce*(1.0-height);
+      // Thickness-dependent skylight keeps a storm ceiling sculpted even
+      // when the directional source is almost fully obscured.
+      float shelter = density(p + vec3(0,340,0),max(1.5,lod));
+      float ambientOcclusion = (0.75+0.58*exp(-2.4*shelter))
+        * mix(1.0,0.62+0.72*exp(-0.14*tau),uAir.y);
+      scatter = ambient*ambientOcclusion + direct*sun*(1.0-0.78*uAir.y);
+      scatter = mix(scatter,dot(scatter,vec3(0.21,0.72,0.07))*vec3(0.84,0.93,1.06),uAir.y*0.52);
+    }
     vec2 coord = vec2(0.5+191.0*min(t/48000.0,1.0),96.5+30.0*sqrt(y));
     vec3 tr = textureLod(uSkyView,coord/vec2(192,128),0.0).rgb;
-    float extinction = rho*(tower ? 0.0054 : 0.0075)*ds;
-    float a = 1.0-exp(-extinction);
     L += T*a*mix(air,scatter,tr);
     T *= 1.0-a;
-    if (T < 0.001) break;
+    // The last percent is spread over what is already there, not left as a window to the sun.
+    if (T < 0.01) { L /= 1.0-T; T = 0.0; break; }
   }
-  float visible = smoothstep(0.025,0.105,dir.y);
-  if (tower) visible *= 1.0-smoothstep(uElRange.y-0.12,uElRange.y,asin(clamp(dir.y,0.0,1.0)));
   outColor = storeCloud(L*visible,mix(1.0,T,visible),pixel);
 }`;
 }
 export const HERO_FRAGMENT = volume(true);
 export const PUFF_FRAGMENT = volume(false);
 
+// The atlas is several display pixels per texel, too coarse to hold a filament. It stores the
+// smooth fields the compositor draws strands from instead: distance along the wind, the strand
+// coordinate, its slope per radian, and one minus the thickness of the ice.
 export const CIRRUS_FRAGMENT = field + projection + `
 uniform float uCirrus;
+// Grid laid along the wind. At most one cell in five holds a sweep, and never two that touch,
+// because strands of different sweeps would cross.
+const vec2 CELL = vec2(0.95,0.37);
+vec4 roll(vec2 c) {
+  vec4 h = fract((c.xyxy+floor(uSeedOffset.xzxz*89.0)+61.0)*vec4(0.1031,0.1030,0.0973,0.1099));
+  h += dot(h,h.wzxy+33.33);
+  return fract((h.xxyz+h.yzzw)*h.zywx);
+}
+// Ice falling from a hooked head: strands fan out behind it, run downwind and draw together again.
+// The sweep bends the strand coordinate itself, so detail always follows the local shear, and
+// counts it from its own axis: near zero a half float still resolves the finest strands.
+void sweep(vec2 p, vec4 h, inout float along, inout float strand, inout float thick) {
+  float x = p.x/mix(1.15,1.85,h.x)+0.5, up = clamp(1.0-x,0.0,1.35);
+  float girth = mix(0.15,0.30,h.y);
+  float v = (p.y-(h.z < 0.5 ? -0.28 : 0.28)*up*up)
+    /(girth*(0.30+0.70*smoothstep(0.0,0.42,x)-0.35*smoothstep(0.42,1.1,x)));
+  float hold = (1.0-smoothstep(0.5,0.7,abs(x-0.5)))*(1.0-smoothstep(1.0,1.8,abs(v)));
+  strand = mix(strand,v*girth,hold);
+  along += hold*(2.0*h.w-1.0);
+  if (x <= 0.0 || x >= 1.0 || abs(v) >= 1.0) return;
+  vec4 ragged = weatherNoise(vec3(0.6*v,0.4*x,h.w+uScroll*0.000125),1.0,1.0);
+  float body = (1.0-v*v)*(1.0-v*v)*smoothstep(0.0,0.28,x-0.22*ragged.g)
+    *(1.0-smoothstep(0.30,1.0,x+0.45*(0.7-ragged.r)));
+  thick = 1.0-(1.0-thick)*(1.0-min(0.96,1.35*body)*(0.6+0.4*smoothstep(0.35,0.7,ragged.r)));
+}
 void main() {
   vec2 pixel;
   vec3 d = direction(pixel);
-  vec2 plane = d.xz/max(d.y,0.045);
-  vec3 p = vec3(plane.x, -uScroll*0.000125, plane.y);
-  vec4 jet = weatherNoise(p*vec3(0.27,1.0,0.27),1.0,0.0);
-  // Sample along a sheared, curling wind field. Vary the noise slice
-  // across the jet to avoid repeating a single strip of the 3D volume.
-  p.xz = rotateXZ(p.xz,0.31) + (jet.ba-0.5)*0.24;
-  p.y += dot(p.xz,vec2(0.12,0.57));
-  p.z += 0.25*jet.r + 0.12*sin(1.8*p.x + jet.g);
-  vec4 veil = weatherNoise(p*vec3(0.41,1.0,2.1),1.0,0.0);
-  float fiber = weatherNoise(p*vec3(0.89,1.0,6.7),1.0,0.5).r;
-  float a = smoothstep(0.08,0.34,d.y)*smoothstep(0.28,0.73,jet.r)
-    * smoothstep(0.26,0.82,0.48*veil.r+0.52*fiber);
-  a *= 0.58*uCirrus*uMacroParams.w*(1.0-0.7*uAir.y)*smoothstep(0.0,0.25,uMacroParams.x);
-  vec3 L = directLight(uSkyView,10.0)*(0.68+0.19*hgLobe(dot(d,localLight(uLight)),0.67));
-  outColor = storeCloud(L*a,1.0-a,pixel);
+  // A domed sheet. The flat one runs off as 1/y and stacks its streaks into scanlines.
+  // The wind crosses the view: seen end on, a sweep would hang like a curtain.
+  vec2 q = rotateXZ(d.xz/(d.y+0.32),0.42);
+  q.y += 0.09*sin(1.9*q.x+6.2832*uSeedOffset.x);
+  float along = q.x, strand = q.y, thick = 0.0;
+  vec2 home = floor(q/CELL);
+  for (int j=-1; j<=1; ++j)
+  for (int i=-1; i<=1; ++i) {
+    vec2 cell = home+vec2(i,j);
+    if (mod(cell.x+2.0*cell.y+floor(5.0*uSeedOffset.y),5.0) > 0.5) continue;
+    vec4 h = roll(cell);
+    if (fract(7.0*h.w+h.y) > 0.95*uMacroParams.w) continue;
+    sweep(q-(cell+0.5+0.3*(h.wx-0.5))*CELL,h,along,strand,thick);
+  }
+  thick *= min(1.0,1.5*uCirrus)*smoothstep(0.04,0.20,d.y)*(1.0-uAir.y)*(1.0-0.6*uAir.z)
+    *smoothstep(0.05,0.30,uMacroParams.x);
+  // Radians per texel, with the row warp of direction().
+  float open = 2.0-gl_FragCoord.y/uRes.y;
+  vec2 step = vec2(uPeriod*sqrt(max(1e-4,1.0-d.y*d.y))/uRes.x,
+    2.0*(uElRange.y-uElRange.x)/(open*open*uRes.y));
+  float slope = length(vec2(dFdx(strand),dFdy(strand))/step);
+  vec4 fields = vec4(along,strand,slope,1.0-thick);
+  outColor = uEncoded > 0.5 ? vec4(along/8.0+0.5,strand+0.5,slope/16.0,fields.w) : fields;
 }`;
 
 export const SHADOW_FRAGMENT = field + towers + billows + `
@@ -333,11 +400,11 @@ void main() {
   for (int i=0; i<count; ++i) {
     float f = (float(i)+0.5)/float(count);
     float high = uBase-200.0+11500.0*f;
-    float low = uBase-210.0+2310.0*f;
+    float low = uBase-210.0+(${LOW_DEPTH}+210.0)*f;
     vec2 h = rotateXZ(origin+uLight.xz*(high/y),6.2831853*uShadowPhase.x);
     vec2 l = rotateXZ(origin+uLight.xz*(low/y),6.2831853*uShadowPhase.y);
     tau.x += towerDensity(vec3(h.x,high,h.y),1.1)*11500.0*0.0054;
-    tau.y += lowDensity(vec3(l.x,low,l.y),1.1)*2310.0*0.0075;
+    tau.y += lowDensity(vec3(l.x,low,l.y),1.1)*(${LOW_DEPTH}+210.0)*0.0075;
   }
   outColor = vec4(exp(-tau/(float(count)*y)),1.0,1.0);
 }`;

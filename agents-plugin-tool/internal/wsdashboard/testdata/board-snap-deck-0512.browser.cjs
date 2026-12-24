@@ -145,19 +145,21 @@ function buildFixtureHtml(topicCount = 14) {
   const css = [
     readAsset(WSW, 'page.css'),
     readAsset(WSW, 'page-bpc.css'),
-    readAsset(WSW, 'page-items.css'),
+    readAssetSource('wswhiteboard', 'page-items.css'),
     readAsset(WSW, 'page-panels.css'),
-    readAsset(WSW, 'page-stream.css'),
+    readAssetSource('wswhiteboard', 'page-stream.css'),
     readAsset(WSW, 'page-sticky.css'),
     readAsset(WSD, 'dashboard.css'),
-    readAsset(WSD, 'dashboard-layout.css'),
-    readAsset(WSD, 'dashboard-board.css'),
+    readAsset(WSD, 'dashboard-status.css'),
+    readAsset(WSD, 'dashboard-user-alert.css'),
+    readAssetSource('wsdashboard', 'dashboard-layout.css'),
+    readAssetSource('wsdashboard', 'dashboard-board.css'),
     readAsset(WSD, 'dashboard-overview.css'),
-    readAsset(WSD, 'dashboard-rail.css'),
+    readAssetSource('wsdashboard', 'dashboard-rail.css'),
     readAsset(WSD, 'dashboard-rail-overlays.css'),
     readAsset(WSD, 'dashboard-rail-popovers.css'),
-    readAsset(WSD, 'dashboard-rail-leads.css'),
-    readAsset(WSD, 'dashboard-gallery.css'),
+    readAssetSource('wsdashboard', 'dashboard-rail-leads.css'),
+    readAssetSource('wsdashboard', 'dashboard-gallery.css'),
   ].join('\n');
   const sprite = readAsset(WSW, 'sprite.svg');
   const topics = [];
@@ -220,10 +222,10 @@ function buildBootstrapScript(savedCards) {
   const galleryJs = require('./scheduler-source.cjs')() + String.fromCharCode(10) + readAsset(WSD, 'gallery.js');
   const previewJs = readAsset(WSD, 'gal-rail-preview.js');
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
-  const overviewJs = readAsset(WSD, 'overview.js');
-  const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAsset(WSD, 'dashboard-board-' + f + '.js')).join(''); // pages.go order
+  const overviewJs = readAssetSource('wsdashboard', 'overview.js');
+  const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAssetSource('wsdashboard', 'dashboard-board-' + f + '.js')).join(''); // pages.go order
   const dialJs = readAsset(WSD, 'dashboard-board-dial.js');
-  const framesJs = 'function onSessionBoot(fn) { window.addEventListener("load", fn); }\n' + readAsset(WSD, 'dashboard-frame-cap.js') + readAsset(WSD, 'dashboard-frames.js');
+  const framesJs = 'function onSessionBoot(fn) { window.addEventListener("load", fn); }\n' + readAsset(WSD, 'dashboard-frame-cap.js') + readAssetSource('wsdashboard', 'dashboard-frames.js');
   const boardJs = [
     'dashboard-board.js',
     'dashboard-board-mount.js',
@@ -233,20 +235,20 @@ function buildBootstrapScript(savedCards) {
     'dashboard-stream-input.js',
     'dashboard-board-stub.js',
     'dashboard-conv-closed.js',
-  ].map(f => readAsset(WSD, f)).join('');
-  const convoJs = readAsset(WSD, 'dashboard-conv-navigation.js');
+  ].map(f => readAssetSource('wsdashboard', f)).join('');
+  const convoJs = readAssetSource('wsdashboard', 'dashboard-conv-navigation.js');
   const trackerJs = readAsset(WSD, 'dashboard-tracker-palette.js');
-  const composerStatusJs = readAsset(WSD, 'dashboard-composer-status.js');
+  const composerStatusJs = readAssetSource('wsdashboard', 'dashboard-composer-status.js');
   const composerJs = readAsset(WSD, 'dashboard-composer.js');
   const boardItemMatch = composerJs.match(/\n  function boardItem\(id\) \{[\s\S]*?\n  \}/);
   const applySentMatch = composerStatusJs.match(/\n  var sentSig = null;[\s\S]*?\n  function applySent\(force\) \{[\s\S]*?\n  \}/);
   assert.ok(boardItemMatch, 'production boardItem found');
   assert.ok(applySentMatch, 'production applySent found');
-  const answerFns = readAsset(WSD, 'dashboard.js').match(/\n  function pickKey[\s\S]*?\n  \/\/ A board swap waits while the user is typing/)[0];
+  const answerFns = (readAsset(WSD, 'dashboard.js') + readAsset(WSD, 'dashboard-layout-answers.js')).match(/\n  function pickKey[\s\S]*?\n  \/\/ A board swap waits while the user is typing/)[0];
   const streamBundle = readAssetSource('wswhiteboard', 'stream.js');
 
   return [
-    readAsset(WSW, 'board-popup-composer.js'),
+    readAssetSource('wswhiteboard', 'board-popup-composer.js'),
     galleryJs,
     previewJs,
     cardsJs,

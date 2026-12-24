@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { EN, jsonRes, makeUcmdHarness } = require('./usercmd-harness.cjs');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const ASSETS = path.resolve(__dirname, '../assets');
 const css = name => fs.readFileSync(path.join(ASSETS, name), 'utf8');
@@ -773,7 +774,7 @@ async function openChromium(t, { colorScheme = 'dark', lang = 'en', reducedMotio
   page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
   const table = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../wsi18n/tables/' + lang + '.json'), 'utf8'));
   const WB = fs.readFileSync(path.resolve(__dirname, '../../wswhiteboard/assets/page.css'), 'utf8');
-  const sheet = [WB, css('dashboard.css'), css('dashboard-conversation.css'), css('dashboard-composer.css'), css('dashboard-composer-input.css'), css('dashboard-conv-trace.css'), css('dashboard-conv-turns.css'), css('dashboard-drawer.css'), css('dashboard-git.css'), css('dashboard-composer-ucmd.css'), css('dashboard-composer-ucmd-editor.css')].join('\n');
+  const sheet = [WB, css('dashboard.css'), css('dashboard-status.css'), css('dashboard-user-alert.css'), readAssetSource('wsdashboard', 'dashboard-conversation.css'), readAssetSource('wsdashboard', 'dashboard-composer.css'), css('dashboard-composer-input.css'), readAssetSource('wsdashboard', 'dashboard-conv-trace.css'), css('dashboard-conv-turns.css'), css('dashboard-drawer.css'), css('dashboard-git.css'), css('dashboard-composer-ucmd.css'), css('dashboard-composer-ucmd-editor.css')].join('\n');
   const html = '<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><style>' + sheet + '</style></head>' +
     '<body style="margin:0;padding:560px 24px 24px;width:780px;background:var(--wb-bg)">' +
     '<div id="composer" class="composer" data-cexec="1"><div class="cbadges"><span class="sbwrap"><button type="button" class="sbadge" id="sbadge" hidden></button></span></div>' +
@@ -790,7 +791,7 @@ async function openChromium(t, { colorScheme = 'dark', lang = 'en', reducedMotio
     'window.fetch = function (u, o) { window.__fetches = (window.__fetches || []).concat([{ url: String(u), body: o && o.body }]); return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(window.__slots); }, text: function () { return Promise.resolve(JSON.stringify(window.__slots)); } }); };\n' +
     'window.__slots = ' + JSON.stringify({ rev: '1.1.x', token: 'tok', commands: LOOK_CMDS }) + ';\n';
   await page.addScriptTag({ content: fs.readFileSync(path.join(ASSETS, 'hold-confirm.js'), 'utf8') });
-  const files = ['dashboard-composer-ucmd-editor.js', 'dashboard-composer-ucmd-card.js', 'dashboard-composer-ucmd.js'].map(f => fs.readFileSync(path.join(ASSETS, f), 'utf8')).join('\n');
+  const files = ['dashboard-composer-ucmd-editor.js', 'dashboard-composer-ucmd-card.js', 'dashboard-composer-ucmd.js'].map(f => readAssetSource('wsdashboard', f)).join('\n');
   await page.addScriptTag({ content: '(function(){function sessionAuxiliaryReady(){ return true; }' + shim + files + '\n})();' });
   await page.click('#ucmdbadge');
   await page.waitForSelector('.ucmd-pop:not([hidden]) .ucmd-card');

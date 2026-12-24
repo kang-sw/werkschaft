@@ -1,6 +1,9 @@
 package wsagent
 
-import "github.com/kang-sw/devenv/internal/wsflowmode"
+import (
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsflowmode"
+)
 
 // workflow_mode_state.go carries the hosted lead's launch-pin projection:
 // the RAM cache behind State.WorkflowMode* and
@@ -15,6 +18,8 @@ import "github.com/kang-sw/devenv/internal/wsflowmode"
 type workflowModeProjection struct {
 	applied   string
 	effective string
+	active    string
+	override  bool
 	stale     bool
 	fallback  bool
 }
@@ -39,9 +44,19 @@ func workflowModeProjected(rec Record) bool {
 func (r *Runner) resolveWorkflowModeProjection(rec Record) workflowModeProjection {
 	applied := appliedWorkflowMode(rec)
 	resolved := r.resolveWorkflowMode(rec)
+	workspaceDefault := resolved.EffectiveID
+	if resolved.SourceScope == string(wsconfig.ScopeSession) {
+		workspaceDefault = r.scopedWorkflowMode(r.workflowModeConfigOptions(rec), "").EffectiveID
+	}
+	active := activeWorkflowMode(rec, workflowModeProjection{
+		applied:   string(applied),
+		effective: string(resolved.EffectiveID),
+	})
 	return workflowModeProjection{
 		applied:   string(applied),
 		effective: string(resolved.EffectiveID),
+		active:    string(active),
+		override:  active != "" && workspaceDefault != "" && active != workspaceDefault,
 		stale:     applied != resolved.EffectiveID,
 		fallback:  resolved.Fallback,
 	}
@@ -140,7 +155,13 @@ func workflowModeNeverStarted(rec Record) bool {
 // workspace, and reuse dies as policy drift the moment the lead's
 // first real launch stamps its actual mode. Pure: reads no config and
 // touches no disk, so it is safe beside any lock the snapshot caught.
-func routerLeadWorkflowMode(rec Record, proj workflowModeProjection) wsflowmode.ModeID {
+// activeWorkflowMode settles the session's active mode from an atomic
+// record+projection snapshot per decision (6995): a validated applied
+// launch stamp wins on launched records; legacy unstamped live records
+// return appliedWorkflowMode(rec); never-started projected leads return
+// the validated proj.effective mode. Pure: reads no config and touches
+// no disk.
+func activeWorkflowMode(rec Record, proj workflowModeProjection) wsflowmode.ModeID {
 	if mode, validated := validatedAppliedWorkflowMode(rec); validated {
 		return mode
 	}
@@ -153,6 +174,10 @@ func routerLeadWorkflowMode(rec Record, proj workflowModeProjection) wsflowmode.
 		}
 	}
 	return appliedWorkflowMode(rec)
+}
+
+func routerLeadWorkflowMode(rec Record, proj workflowModeProjection) wsflowmode.ModeID {
+	return activeWorkflowMode(rec, proj)
 }
 
 // enqueueWorkflowModeRefresh asks the loop to re-settle the projection
@@ -246,5 +271,5 @@ func workflowModeStaleForMeta(proj workflowModeProjection, projected, closed boo
 // live effective mode.
 func workflowModeProjectionOfAgreed(rec Record) workflowModeProjection {
 	applied := string(appliedWorkflowMode(rec))
-	return workflowModeProjection{applied: applied, effective: applied}
+	return workflowModeProjection{applied: applied, effective: applied, active: applied}
 }

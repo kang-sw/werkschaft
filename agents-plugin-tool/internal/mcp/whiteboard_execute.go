@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,6 +32,20 @@ type boardExecution struct {
 	id, boardKey string
 	json         bool
 	route        *boardRouteExecution
+	// turn is created by the handler before any reservation publishes
+	// p and is immutable afterwards, so a replacement successor can
+	// interrupt this exact turn through the store lock alone.
+	turn *wsagent.OwnedTurn
+	// replaceExecutor marks the recovery-only replacement request
+	// (replace_executor: true). It is fixed before dispatch by the
+	// handler goroutine that owns p; the drain itself is passed to
+	// dispatch separately and never retained on p.
+	replaceExecutor bool
+	// dispatched reports that this turn was handed to the runner:
+	// the handler sets it only after dispatchBoardExecution succeeds.
+	// A replacement still in its own guard or dispatch therefore
+	// refuses a competing replacement instead of being interrupted.
+	dispatched atomic.Bool
 	// boards and root are retained for the detached board-index read at
 	// settlement, including async completions after the dispatching
 	// handler has returned.
@@ -56,7 +71,7 @@ func (b *WhiteboardStores) ReserveWhiteboardSidecarChange(key string) (func(), e
 	if b.closed {
 		return nil, errWhiteboardDraining
 	}
-	if b.executions[key] != nil || b.modeChanges[key] || len(b.modeChanges) >= maxBoardExecutions {
+	if b.pendingReplacements[key] != nil || b.executions[key] != nil || b.modeChanges[key] || len(b.modeChanges) >= maxBoardExecutions {
 		return nil, errors.New("whiteboard executor busy")
 	}
 	if b.modeChanges == nil {
@@ -66,6 +81,12 @@ func (b *WhiteboardStores) ReserveWhiteboardSidecarChange(key string) (func(), e
 	return sync.OnceFunc(func() {
 		b.mu.Lock()
 		delete(b.modeChanges, key)
+		// A pending replacement owns the handoff: transfer the mode
+		// slot to it under this same lock so no third request can
+		// enter between the mode release and the takeover.
+		if b.executions[key] == nil {
+			b.takePendingLocked(key, true)
+		}
 		b.mu.Unlock()
 	}), nil
 }
@@ -85,14 +106,13 @@ func (b *WhiteboardStores) SetExecutionReleased(fn func(replyID string)) {
 	b.mu.Unlock()
 }
 
-func (b *WhiteboardStores) reserveExecution(p *boardExecution) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+// reserveLocked admits p into a free slot. The caller holds b.mu.
+func (b *WhiteboardStores) reserveLocked(p *boardExecution) error {
 	if b.closed {
 		return errWhiteboardDraining
 	}
-	if b.modeChanges[p.boardKey] || b.executions[p.boardKey] != nil || len(b.executions) >= maxBoardExecutions {
-		return errors.New("whiteboard executor busy")
+	if b.modeChanges[p.boardKey] || b.pendingReplacements[p.boardKey] != nil || b.executions[p.boardKey] != nil || len(b.executions)+b.pendingModeSlots >= maxBoardExecutions {
+		return boardExecutorBusyError()
 	}
 	if b.executions == nil {
 		b.executions = make(map[string]*boardExecution)
@@ -103,6 +123,40 @@ func (b *WhiteboardStores) reserveExecution(p *boardExecution) error {
 	}
 	b.executionReplies[wsmailbox.ReplyID(p.boardKey)]++
 	return nil
+}
+
+func (b *WhiteboardStores) reserveExecution(p *boardExecution) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.reserveLocked(p)
+}
+
+// takePendingLocked installs the pending successor for key into a
+// free slot and wakes it. The caller holds b.mu. countReply is for a
+// mode holder, which never held a reply count; an execution transfer
+// inherits the predecessor's count unchanged.
+func (b *WhiteboardStores) takePendingLocked(key string, countReply bool) bool {
+	waiter := b.pendingReplacements[key]
+	if waiter == nil {
+		return false
+	}
+	delete(b.pendingReplacements, key)
+	if waiter.modeSlot || countReply {
+		// The counted mode slot converts to this execution slot.
+		b.pendingModeSlots--
+	}
+	if b.executions == nil {
+		b.executions = make(map[string]*boardExecution)
+	}
+	b.executions[key] = waiter.successor
+	if countReply {
+		if b.executionReplies == nil {
+			b.executionReplies = make(map[string]int)
+		}
+		b.executionReplies[wsmailbox.ReplyID(key)]++
+	}
+	close(waiter.done)
+	return true
 }
 
 // Sealing ends warning suppression before checkpoint or mail retries.
@@ -116,6 +170,13 @@ func (p *boardExecution) sealLocked() {
 	p.warning, p.inputs, p.answerTimes = nil, nil, nil
 }
 
+// releaseExecution seals p and frees its slot under mu. When a
+// replacement successor is pending it inherits the slot and its
+// reply count atomically, with no released callback until the
+// successor's own final release. When p is itself still only the
+// pending successor (its drain ended before takeover), it simply
+// drops its pending marker; a predecessor still holding the key is
+// untouched either way.
 func (b *WhiteboardStores) releaseExecution(p *boardExecution) {
 	p.mu.Lock()
 	p.sealLocked()
@@ -124,13 +185,20 @@ func (b *WhiteboardStores) releaseExecution(p *boardExecution) {
 	b.mu.Lock()
 	var released func(string)
 	if b.executions[p.boardKey] == p {
-		delete(b.executions, p.boardKey)
-		if b.executionReplies[replyID] <= 1 {
-			delete(b.executionReplies, replyID)
-		} else {
-			b.executionReplies[replyID]--
+		if !b.takePendingLocked(p.boardKey, false) {
+			delete(b.executions, p.boardKey)
+			if b.executionReplies[replyID] <= 1 {
+				delete(b.executionReplies, replyID)
+			} else {
+				b.executionReplies[replyID]--
+			}
+			released = b.executionReleased
 		}
-		released = b.executionReleased
+	} else if waiter := b.pendingReplacements[p.boardKey]; waiter != nil && waiter.successor == p {
+		delete(b.pendingReplacements, p.boardKey)
+		if waiter.modeSlot || b.executions[p.boardKey] == nil {
+			b.pendingModeSlots--
+		}
 	}
 	b.mu.Unlock()
 	if released != nil {
@@ -169,6 +237,10 @@ func parseBoardExecution(key string, args map[string]any) (*boardExecution, stri
 	if _, given := args["async"]; given && !ok {
 		return nil, "", false, errors.New("async must be a boolean")
 	}
+	replaceExecutor, ok := args["replace_executor"].(bool)
+	if _, given := args["replace_executor"]; given && !ok {
+		return nil, "", false, errors.New("replace_executor must be a boolean")
+	}
 	if f, given := args["format"]; given && f != "" && f != "text" && f != "json" {
 		return nil, "", false, errors.New("format must be text or json")
 	}
@@ -185,7 +257,7 @@ func parseBoardExecution(key string, args map[string]any) (*boardExecution, stri
 		return nil, "", false, errors.New("intents must fit in 24 KiB")
 	}
 	// Mint after validating the whole input so no instruction can predict a marker.
-	p := &boardExecution{id: uuid.NewString(), boardKey: key, json: wantsJSON(args), items: make(map[string]*boardIntentEvidence, len(intents))}
+	p := &boardExecution{id: uuid.NewString(), boardKey: key, json: wantsJSON(args), replaceExecutor: replaceExecutor, items: make(map[string]*boardIntentEvidence, len(intents))}
 	for k := range bodies {
 		p.items[k] = new(boardIntentEvidence)
 	}
@@ -230,19 +302,46 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 	}
 	wait, cancel := mergeDone(ctx, s.drainContext())
 	defer cancel()
-	if err := wait.Err(); err != nil {
-		return fail(err)
-	}
 	rejected := func(err error) response {
 		result := p.result("failed")
 		result.Error = p.clean(err.Error())
+		result.Retryable = isBoardReplaceDrainFailure(err)
 		return toolErrorTextResponse(id, result.format(p.json))
+	}
+	if err := wait.Err(); err != nil {
+		if p.replaceExecutor {
+			return rejected(errBoardReplaceCancelled)
+		}
+		return fail(err)
 	}
 	// Workers run with the dashboard disabled. Retain the dispatching lead's
 	// projection policy and ring owner through detached completion.
 	p.project = s.recordWhiteboardEffects
 	p.boards, p.root = boards, entry.root
-	if err := boards.reserveExecution(p); err != nil {
+	// The turn exists before any reservation publishes p; its pointer
+	// on p is immutable afterwards so a replacement successor can
+	// interrupt this exact turn. Settlement releases the reservation
+	// (or transfers it atomically to a pending replacement).
+	p.turn = wsagent.NewPersistentTurn(async, p.prepare, func() { boards.releaseExecution(p) })
+	turn := p.turn
+	var drain *boardReplaceDrain
+	waitOnly := false
+	if p.replaceExecutor {
+		// One 15s drain budget from this initial reserve attempt
+		// through the runner guard in dispatch; spawn and the
+		// post-admission waiter keep the original wait context.
+		drain = s.newBoardReplaceDrain(wait)
+		defer drain.stop()
+		w, err := boards.reserveBoardReplacement(p, drain)
+		if err != nil {
+			return rejected(err)
+		}
+		waitOnly = w
+		if err := drain.failure(); err != nil {
+			boards.releaseExecution(p)
+			return rejected(err)
+		}
+	} else if err := boards.reserveExecution(p); err != nil {
 		return rejected(err)
 	}
 	s.captureBoardInputs(p)
@@ -261,17 +360,17 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 		prompt = head + "\n" + block + "\n" + tail
 	}
 	release := func() { boards.releaseExecution(p) }
-	turn := wsagent.NewPersistentTurn(async, p.prepare, release)
 	caller := wsagent.LeadCaller(wsmailbox.ReplyID(key), entry.root, s.playbookHarness(), s.sessionConfigOptions(key))
 	caller.VerifiedBackend = s.agentAdmissionBackend()
 	caller.PolicyKey = key
 	caller = s.withParentWorkflowMode(caller)
-	if err := s.dispatchBoardExecution(wait, caller, p, prompt, turn); err != nil {
+	if err := s.dispatchBoardExecution(wait, caller, p, prompt, turn, drain, waitOnly); err != nil {
 		// No child loop owns the reservation on failed admission.
 		turn.Cancel()
 		release()
 		return rejected(err)
 	}
+	p.dispatched.Store(true)
 	// After dispatch the runner releases the reservation at settlement.
 	// Snapshot under the same lock as Apply, even if completion raced us.
 	cancelled := func() response {
@@ -317,7 +416,47 @@ func (s *Server) handleWhiteboardExecute(ctx context.Context, id json.RawMessage
 	return toolTextResponse(id, result.Message, nil)
 }
 
-func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.AgentCaller, p *boardExecution, prompt string, turn *wsagent.OwnedTurn) error {
+// drainReplaceGuard acquires the runner replacement guard for an
+// existing child within the drain budget, regardless of prompt
+// digest. The old child key is never published as this request's
+// writer; only Admit's CAS publishes the fresh child. A non-nil
+// release (when present) is held by the caller across spawn,
+// binding CAS and retirement. The drain is linearized exactly once
+// here: a timeout or parent cancellation that wins against finish
+// is a retryable failure with no spawn, a guard success or a
+// closed-credential predecessor (ErrBoardSidecarUnavailable)
+// proceeds, and any other guard error stays distinct. A guard
+// returning context.Canceled or context.DeadlineExceeded is also a
+// retryable failure, even when this drain's own context is still
+// live: it must never fall through finish to spawn.
+func (s *Server) drainReplaceGuard(drain *boardReplaceDrain, waitOnly bool, caller wsagent.AgentCaller, child, prompt string, turn *wsagent.OwnedTurn) (func(), error) {
+	if err := drain.failure(); err != nil {
+		return nil, err
+	}
+	drainer, ok := s.agents.(interface {
+		DrainBoardSidecarReplacement(ctx context.Context, force <-chan struct{}, waitOnly bool, caller wsagent.AgentCaller, childKey, prompt string, turn *wsagent.OwnedTurn) (func(), error)
+	})
+	if !ok {
+		return nil, errors.New("whiteboard executor continuation unavailable")
+	}
+	release, err := drainer.DrainBoardSidecarReplacement(drain.ctx, drain.force, waitOnly, caller, child, prompt, turn)
+	if err != nil && !errors.Is(err, wsagent.ErrBoardSidecarUnavailable) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		drain.stop()
+		return release, err
+	}
+	if ferr := drain.finish(); ferr != nil {
+		return release, ferr
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return release, errBoardReplaceTimeout
+	}
+	if errors.Is(err, context.Canceled) {
+		return release, errBoardReplaceCancelled
+	}
+	return release, nil
+}
+
+func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.AgentCaller, p *boardExecution, prompt string, turn *wsagent.OwnedTurn, drain *boardReplaceDrain, waitOnly bool) error {
 	// Re-read the live opt-in under the reservation. A disable can land
 	// between the initial tool access check and reserveExecution.
 	lead, ok := s.boardSidecarLead(p.boardKey)
@@ -325,6 +464,9 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 		return errors.New("whiteboard executor is disabled")
 	}
 	if err := ctx.Err(); err != nil {
+		if p.replaceExecutor {
+			return errBoardReplaceCancelled
+		}
 		return err
 	}
 	writer, ok := s.agents.(interface {
@@ -354,37 +496,47 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 		return nil
 	})
 	if child := lead.BoardSidecarKey; child != "" {
-		p.mu.Lock()
-		p.childKey = child
-		p.mu.Unlock()
-		// A digest mismatch (including a legacy empty digest) on an
-		// available snapshot replaces the sidecar instead of continuing
-		// it; an empty base or a match keeps ordinary continuation.
-		if base := s.boardSidecarPromptBase; base != "" && lead.BoardSidecarPromptDigest != base.BoundTo(child) {
-			reserver, ok := s.agents.(interface {
-				ReserveBoardSidecarReplacement(wsagent.AgentCaller, string, string, *wsagent.OwnedTurn) (func(), error)
-			})
-			if !ok {
-				return errors.New("whiteboard executor continuation unavailable")
-			}
-			release, err := reserver.ReserveBoardSidecarReplacement(caller, child, prompt, turn)
+		if p.replaceExecutor {
+			release, err := s.drainReplaceGuard(drain, waitOnly, caller, child, prompt, turn)
 			if release != nil {
-				// Held through spawn, binding CAS and retirement.
 				defer release()
 			}
-			if err != nil && !errors.Is(err, wsagent.ErrBoardSidecarUnavailable) {
+			if err != nil {
 				return err
 			}
 		} else {
-			runner, ok := s.agents.(interface {
-				ContinueBoardSidecar(wsagent.AgentCaller, string, string, *wsagent.OwnedTurn) error
-			})
-			if !ok {
-				return errors.New("whiteboard executor continuation unavailable")
-			}
-			err := runner.ContinueBoardSidecar(caller, child, prompt, turn)
-			if !errors.Is(err, wsagent.ErrBoardSidecarUnavailable) {
-				return err
+			p.mu.Lock()
+			p.childKey = child
+			p.mu.Unlock()
+			// A digest mismatch (including a legacy empty digest) on an
+			// available snapshot replaces the sidecar instead of continuing
+			// it; an empty base or a match keeps ordinary continuation.
+			if base := s.boardSidecarPromptBase; base != "" && lead.BoardSidecarPromptDigest != base.BoundTo(child) {
+				reserver, ok := s.agents.(interface {
+					ReserveBoardSidecarReplacement(wsagent.AgentCaller, string, string, *wsagent.OwnedTurn) (func(), error)
+				})
+				if !ok {
+					return errors.New("whiteboard executor continuation unavailable")
+				}
+				release, err := reserver.ReserveBoardSidecarReplacement(caller, child, prompt, turn)
+				if release != nil {
+					// Held through spawn, binding CAS and retirement.
+					defer release()
+				}
+				if err != nil && !errors.Is(err, wsagent.ErrBoardSidecarUnavailable) {
+					return err
+				}
+			} else {
+				runner, ok := s.agents.(interface {
+					ContinueBoardSidecar(wsagent.AgentCaller, string, string, *wsagent.OwnedTurn) error
+				})
+				if !ok {
+					return errors.New("whiteboard executor continuation unavailable")
+				}
+				err := runner.ContinueBoardSidecar(caller, child, prompt, turn)
+				if !errors.Is(err, wsagent.ErrBoardSidecarUnavailable) {
+					return err
+				}
 			}
 		}
 	}
@@ -395,6 +547,7 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 		return errors.New("whiteboard executor binding unavailable")
 	}
 	var admitted string
+	var retired bool
 	render := func(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
 		pb, err := s.renderAgentPlaybookForExecutor(caller, ref, resolve)
 		if err != nil {
@@ -433,9 +586,33 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 			if _, ok := s.boundBoardSidecar(child, entry); !ok {
 				return errors.New("whiteboard executor binding not confirmed")
 			}
+			if p.replaceExecutor && lead.BoardSidecarKey != "" && !retired {
+				// Explicit replacement retires inside Admit, after
+				// the CAS: the runner releases its holds across this
+				// callback and sends the fresh prompt before
+				// AgentSpawnPlaybook returns, so the predecessor
+				// must be retired before dispatch. The prompt-only
+				// path keeps its post-spawn retirement below.
+				retired = true
+				if runner, ok := s.agents.(interface{ RetireBoardSidecar(string, string) }); ok {
+					runner.RetireBoardSidecar(p.boardKey, lead.BoardSidecarKey)
+				}
+			}
 			return nil
 		}
 		return pb, nil
+	}
+	if p.replaceExecutor {
+		// The budget never covers spawn, which keeps the original
+		// ctx. Refuse on a cancelled ctx, then consult the winning
+		// drain cause once before spawning: a guard finish already
+		// recorded the done cause, a no-child path linearizes here.
+		if err := ctx.Err(); err != nil {
+			return errBoardReplaceCancelled
+		}
+		if err := drain.finish(); err != nil {
+			return err
+		}
 	}
 	_, err := s.agents.AgentSpawnPlaybook(caller, wsagent.AgentPlaybookSpawnRequest{
 		Playbook: whiteboardExecutorPlaybook, Prompt: prompt, Authority: "read-only", Label: whiteboardExecutorPlaybook, Owned: turn,
@@ -451,8 +628,9 @@ func (s *Server) dispatchBoardExecution(ctx context.Context, caller wsagent.Agen
 	if err == nil && admitted == "" {
 		return errors.New("whiteboard executor was not admitted")
 	}
-	if admitted != "" && lead.BoardSidecarKey != "" {
+	if admitted != "" && lead.BoardSidecarKey != "" && !retired {
 		// Only the successful CAS winner retires its predecessor.
+		// Explicit replacement already retired inside Admit.
 		if runner, ok := s.agents.(interface{ RetireBoardSidecar(string, string) }); ok {
 			runner.RetireBoardSidecar(p.boardKey, lead.BoardSidecarKey)
 		}

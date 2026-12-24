@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 const generated = path.join(__dirname, "assets/generated/companion-clip-v2.mjs");
 const engineReady = fs.existsSync(generated) ? {} : { skip: process.env.WS_REQUIRE_FRONTEND_BUILD !== "1" };
@@ -15,8 +16,8 @@ function loadModules(fetch) {
   const C = { clamp: (x, min, max) => Math.max(min, Math.min(max, x)) };
   const context = vm.createContext({ window: { WsCompanion: C }, fetch });
   for (const name of ["vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-motion", "vrm-actuators", "vrm-avatar", "rig-studio-preview"]) {
-    const file = path.join(__dirname, "assets", "dashboard-companion-" + name + ".js");
-    vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
+    const file = "dashboard-companion-" + name + ".js";
+    vm.runInContext(readAssetSource("wsdashboard", file), context, { filename: file });
   }
   return C;
 }
@@ -388,7 +389,7 @@ test("canonical laptop rest anchor and detach stay deterministic through replay"
     rig.dispose();
   }
   for (const file of ["dashboard-companion-vrm.js", "dashboard-companion-rig-studio-stage.js"])
-    assert.match(fs.readFileSync(path.join(__dirname, "assets", file), "utf8"), /getPropRestWorld: (?:name|\(\w+, \w+, \w+\)) =>/);
+    assert.match(readAssetSource("wsdashboard", file), /getPropRestWorld: (?:name|\(\w+, \w+, \w+\)) =>/);
 });
 
 test("lazy coffee creation releases its original rest before a fresh detach", engineReady, async () => {

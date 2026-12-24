@@ -5,6 +5,7 @@ const vm = require("node:vm");
 const { createFakeDOM, readAsset, readLocale, tick } = require("./frontend-fake-dom.testutil.js");
 const { installModelPicker } = require("./testdata/model-picker-fixture.cjs");
 const { makeEnv } = require("./new-session-fixture.cjs");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 test("WsSettingsCombobox.reloadChoices skips unmounted views, refreshes open comboboxes and bundle modal subscribers", async () => {
   const { doc, FakeElement } = createFakeDOM();
@@ -100,7 +101,7 @@ test("WsSettingsCombobox.reloadChoices skips unmounted views, refreshes open com
   assert.equal(fetchCalls, 1);
   assert.deepEqual(ctrl.popup.children.map(li => li.dataset.value), ["gpt-old"]);
 
-  for (const name of ["model", "graph", "bundle-ops", "bundle-modal"]) {
+  for (const name of ["model-reach", "model", "graph-layout", "graph", "bundle-ops", "bundle-modal"]) {
     vm.runInContext(readAsset("dashboard-settings-tiers-" + name + ".js"), ctx);
   }
   const controls = win.WsTierBundleModal.buildSlotControls(
@@ -290,6 +291,7 @@ test("Settings Account harness actions and ws-account-changed invalidate and rel
   };
   const holdConfirmSrc = readAsset("hold-confirm.js");
   const sharedSrc = readAsset("dashboard-settings-account-shared.js");
+  const harnessRenderSrc = readAsset("dashboard-settings-account-harness-render.js");
   const harnessSrc = readAsset("dashboard-settings-account-harness.js");
   const listeners = [];
   const timers = [];
@@ -317,7 +319,7 @@ test("Settings Account harness actions and ws-account-changed invalidate and rel
       return { ok: true, status: 200, json: async () => out };
     }
   });
-  vm.runInContext(holdConfirmSrc + "\n" + sharedSrc + "\n" + harnessSrc, ctx);
+  vm.runInContext(holdConfirmSrc + "\n" + sharedSrc + "\n" + harnessRenderSrc + "\n" + harnessSrc, ctx);
   fakeWin.WsSettingsAccountHarness = ctx.window.WsSettingsAccountHarness;
 
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -377,9 +379,9 @@ test("Settings Account harness actions and ws-account-changed invalidate and rel
   assert.equal(statusRefreshes, 4);
 
   // Preserve Settings shell wrapper listener contract and cleanup while combobox owns reloadChoices.
-  const settingsSrc = readAsset("dashboard-settings.js");
-  const wrapperMatch = settingsSrc.match(/var onAccountChanged = (function \(event\) \{[\s\S]*?\n      \});/);
-  assert.ok(wrapperMatch, "dashboard-settings.js defines the onAccountChanged wrapper");
+  const settingsSrc = readAsset("dashboard-settings-render.js");
+  const wrapperMatch = settingsSrc.match(/var onAccountChanged = (function \(event\) \{[\s\S]*?\n        \});/);
+  assert.ok(wrapperMatch, "dashboard-settings-render.js defines the onAccountChanged wrapper");
   assert.match(settingsSrc, /addEventListener\("ws-account-changed",\s*onAccountChanged\)/);
   assert.match(settingsSrc, /removeEventListener\("ws-account-changed",\s*onAccountChanged\)/);
   const order = [];
@@ -396,6 +398,7 @@ test("Settings Account harness actions and ws-account-changed invalidate and rel
     snapshot: { entries: policyEntries },
     renderCounts() { renders++; }
   });
+  wrapperCtx.state = wrapperCtx;
   const onAccountChanged = vm.runInContext("(" + wrapperMatch[1] + ")", wrapperCtx);
   onAccountChanged({ detail: { disabled_harnesses: ["codex", "werk"] } });
   assert.deepEqual(order, ["refreshStatus", "apply"], "refreshStatus runs before applying disabled_harnesses");
@@ -489,7 +492,7 @@ test("New Session invalidates closed cache and live-reloads open modal on accoun
     rpBtn: () => ({ addEventListener() {} }),
     rpId: () => "id"
   });
-  vm.runInContext(readAsset("dashboard-lead-permissions.js"), lpCtx);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-lead-permissions.js"), lpCtx);
   assert.equal((docListeners["ws-account-changed"] || []).length, 1);
   for (const fn of docListeners["ws-account-changed"]) fn({});
   assert.equal(syncCalls, 1);
@@ -720,7 +723,7 @@ test("Tracker and lead choices discard reversed pre-account-change responses", (
     rpBtn: () => ({ addEventListener() {} }),
     rpId: () => "id"
   });
-  vm.runInContext(readAsset("dashboard-lead-permissions.js"), lead);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-lead-permissions.js"), lead);
   lead.startReplacement = () => lead.leadChoices(() => { leadDone++; }, () => { leadRefreshes++; }, () => true);
   lead.leadChoices(() => { leadDone++; }, () => { leadRefreshes++; }, () => true);
   assert.equal(leadRequests.length, 1);
@@ -767,7 +770,7 @@ test("Lead manual reload discards a stale reply after a policy change without an
     rpBtn: () => ({ addEventListener() {} }),
     rpId: () => "id"
   });
-  vm.runInContext(readAsset("dashboard-lead-permissions.js"), lead);
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-lead-permissions.js"), lead);
   const request = lead.beginLeadChoices();
   lead.leadChoices((...args) => { doneCalls.push(args); }, null, () => true, null, request);
   assert.equal(requests.length, 1);

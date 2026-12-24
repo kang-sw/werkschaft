@@ -63,8 +63,28 @@ func TestPageSourceIncludesAllEmbeddedStreamScripts(t *testing.T) {
 	}
 }
 
+// Every embedded pill fragment must participate in the served assembly.
+func TestPageSourceIncludesAllEmbeddedPillScripts(t *testing.T) {
+	files, err := fs.Glob(assetFS, "assets/pill-*.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	included := make(map[string]bool, len(pillFiles))
+	for _, name := range pillFiles {
+		if included[name] {
+			t.Errorf("pill script %s is included more than once", name)
+		}
+		included[name] = true
+	}
+	for _, name := range files {
+		if !included[strings.TrimPrefix(name, "assets/")] {
+			t.Errorf("embedded pill script %s is missing from pillFiles", name)
+		}
+	}
+}
+
 func TestPageSourceAssembly(t *testing.T) {
-	files := []string{"page.css", "page-items.css", "page-stream.css", "page-panel-diff.css", "page-panels.css", "page-sticky.css", "viewer.css", "page-bpc.css", "page-fold.css", "page-code.css"}
+	files := []string{"page.css", "page-items.css", "page-items-status.css", "page-stream.css", "page-stream-paired.css", "page-panel-diff.css", "page-panels.css", "page-sticky.css", "viewer.css", "page-bpc.css", "page-fold.css", "page-code.css"}
 	var calls []string
 	raw, err := readPageSource(func(name string) ([]byte, error) {
 		calls = append(calls, name)
@@ -86,7 +106,7 @@ func TestPageSourceAssembly(t *testing.T) {
 			t.Errorf("missing %s: got %v", missing, err)
 		}
 	}
-	streamFiles := []string{"stream.js", "stream-lazy.js", "stream-hydrate.js", "stream-navigation.js", "stream-range.js", "stream-view.js", "stream-hold.js", "stream-panels.js", "stream-events.js"}
+	streamFiles := []string{"stream.js", "stream-payload.js", "stream-lazy.js", "stream-hydrate.js", "stream-navigation.js", "stream-navigation-init.js", "stream-range-read.js", "stream-range.js", "stream-view.js", "stream-view-owner.js", "stream-hold.js", "stream-panels.js", "stream-events.js"}
 	calls = nil
 	raw, err = readPageSource(func(name string) ([]byte, error) {
 		calls = append(calls, name)
@@ -104,6 +124,28 @@ func TestPageSourceAssembly(t *testing.T) {
 			}
 			return []byte(name), nil
 		}, "stream.js")
+		if !errors.Is(err, failure) {
+			t.Errorf("missing %s: got %v", missing, err)
+		}
+	}
+	wantPillFiles := []string{"pill.js", "pill-ui.js"}
+	calls = nil
+	raw, err = readPageSource(func(name string) ([]byte, error) {
+		calls = append(calls, name)
+		return []byte("<" + name + ">"), nil
+	}, "pill.js")
+	want = "<" + strings.Join(wantPillFiles, "><") + ">"
+	if err != nil || string(raw) != want || strings.Join(calls, ",") != strings.Join(wantPillFiles, ",") {
+		t.Fatalf("pill assembly = %q, %v, reads %v; want %q, reads %v", raw, err, calls, want, wantPillFiles)
+	}
+	for _, missing := range wantPillFiles {
+		failure := errors.New("missing " + missing)
+		_, err := readPageSource(func(name string) ([]byte, error) {
+			if name == missing {
+				return nil, failure
+			}
+			return []byte(name), nil
+		}, "pill.js")
 		if !errors.Is(err, failure) {
 			t.Errorf("missing %s: got %v", missing, err)
 		}

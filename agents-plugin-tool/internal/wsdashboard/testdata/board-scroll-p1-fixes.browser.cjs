@@ -24,22 +24,24 @@ function readAsset(dir, name) {
 function buildFixtureHtml(opts = {}) {
   const css = [
     readAsset(WSW, 'page.css'),
-    readAsset(WSW, 'page-items.css'),
+    readAssetSource('wswhiteboard', 'page-items.css'),
     readAsset(WSW, 'page-panels.css'),
-    readAsset(WSW, 'page-stream.css'),
+    readAssetSource('wswhiteboard', 'page-stream.css'),
     readAsset(WSW, 'page-sticky.css'),
     readAsset(WSD, 'dashboard.css'),
-    readAsset(WSD, 'dashboard-layout.css'),
-    readAsset(WSD, 'dashboard-board.css'),
+    readAsset(WSD, 'dashboard-status.css'),
+    readAsset(WSD, 'dashboard-user-alert.css'),
+    readAssetSource('wsdashboard', 'dashboard-layout.css'),
+    readAssetSource('wsdashboard', 'dashboard-board.css'),
   ].join('\n');
 
   const sprite = readAsset(WSW, 'sprite.svg');
   const lucide = '';
   const galleryJs = require('./scheduler-source.cjs')() + String.fromCharCode(10) + readAsset(WSD, 'gallery.js');
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
-  const pillJs = readAsset(WSW, 'pill.js');
+  const pillJs = readAssetSource('wswhiteboard', 'pill.js');
   const railJs = readAsset(WSW, 'rail.js');
-  const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAsset(WSD, 'dashboard-board-' + f + '.js')).join(''); // pages.go order
+  const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAssetSource('wsdashboard', 'dashboard-board-' + f + '.js')).join(''); // pages.go order
 
   const makeLines = (prefix, count, lastText) => {
     const out = [];
@@ -152,9 +154,9 @@ window.wbToast = function () {};
 function buildBootstrapScript() {
   const galleryJs = require('./scheduler-source.cjs')() + String.fromCharCode(10) + readAsset(WSD, 'gallery.js');
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
-  const pillJs = readAsset(WSW, 'pill.js');
+  const pillJs = readAssetSource('wswhiteboard', 'pill.js');
   const railJs = readAsset(WSW, 'rail.js');
-  const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAsset(WSD, 'dashboard-board-' + f + '.js')).join(''); // pages.go order
+  const anchorJs = ['virtual', 'gesture', 'free-canvas', 'scroll', 'anchor'].map(f => readAssetSource('wsdashboard', 'dashboard-board-' + f + '.js')).join(''); // pages.go order
   return [
     galleryJs,
     cardsJs,

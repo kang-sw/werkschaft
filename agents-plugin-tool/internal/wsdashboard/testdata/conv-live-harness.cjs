@@ -8,14 +8,15 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { readAssetSource } = require("./asset-source.cjs");
 
 const assetsDir = path.join(__dirname, "..", "assets");
-const convSrc = fs.readFileSync(path.join(assetsDir, "dashboard-conversation.js"), "utf8");
-const auditSrc = fs.readFileSync(path.join(assetsDir, "dashboard-audit-rows.js"), "utf8");
-const navSrc = fs.readFileSync(path.join(assetsDir, "dashboard-conv-navigation.js"), "utf8");
+const convSrc = readAssetSource("wsdashboard", "dashboard-conversation.js");
+const auditSrc = readAssetSource("wsdashboard", "dashboard-audit-rows.js");
+const navSrc = readAssetSource("wsdashboard", "dashboard-conv-navigation.js");
 const foldSrc = fs.readFileSync(path.join(assetsDir, "dashboard-whiteboard-only.js"), "utf8");
-const auditViewSrc = fs.readFileSync(path.join(assetsDir, "dashboard-audit.js"), "utf8");
-const shellSrc = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");
+const auditViewSrc = readAssetSource("wsdashboard", "dashboard-audit.js");
+const shellSrc = ["dashboard.js", "dashboard-layout-answers.js"].map(f => fs.readFileSync(path.join(assetsDir, f), "utf8")).join("");
 
 function sliceBetween(src, startMarker, endMarker) {
   const start = src.indexOf(startMarker);
