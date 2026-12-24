@@ -101,6 +101,10 @@ function client(tab) {
     assert.ok(answer.ok(), await answer.text());
   };
   const root = target => frame().locator(`.ec-sheet[data-drawer-id="${target.drawer_id}"]`);
+  const card = target => frame().locator('#bgal .gal-global-page').filter({ has: root(target) });
+  const cardBar = target => card(target).locator('.bc-hd .bc-acts');
+  const cardMenu = target => card(target).locator('.bc-hd .bc-menu');
+  const floatBtn = target => cardBar(target).locator('.ec-dock-chrome .ec-float');
   const handle = target => frame().locator(`.ec-handle[data-ext-chat-drawer="${target.drawer_id}"]`);
   const catalog = async () => (await api('/api/gallery/global-panels')).panels;
   const spec = target => ({ kind: target.domain === 'mail' ? 'ext-mail' : 'ext-chat', data: { drawer_id: target.drawer_id } });
@@ -111,13 +115,13 @@ function client(tab) {
   };
   const word = key => frame().evaluate(key => window.wsT(key), 'js.extchat.' + key);
   const c = {
-    api, act, root, handle, catalog, spec, dot,
+    api, act, root, card, cardBar, cardMenu, floatBtn, handle, catalog, spec, dot,
     composer: target => root(target).locator('.ec-room-slot > .ec-room .ec-compose-text'),
     timeline: target => root(target).locator('.ec-room-slot > .ec-room > .ec-timeline'),
     room: (target, name) => root(target).locator('.ec-sidebar .ec-room-link').filter({ hasText: name }),
     tool: target => frame().locator('#bgal .gal-plus button[data-launch]').filter({ hasText: target.label }),
     async docked(target) {
-      await frame().locator(`#bgal .gal-global-page[data-active] .ec-sheet[data-host="global"][data-drawer-id="${target.drawer_id}"] .ec-title`).waitFor();
+      await frame().locator(`#bgal .gal-global-page[data-active] .ec-sheet[data-host="global"][data-chrome="card"][data-drawer-id="${target.drawer_id}"]`).waitFor();
     },
     async floating(target) {
       await frame().locator(`#ecdrawer[open] .ec-sheet[data-host="drawer"][data-drawer-id="${target.drawer_id}"] .ec-title`).waitFor();
@@ -261,6 +265,132 @@ async function exercise(browser, drawers) {
   await c.root(chat).locator('.ec-nav[data-tab="chat"]').click(); await c.timeline(chat).waitFor();
   pass('picker, focus-existing, three simultaneous targets, one stream');
 
+  // --- docked bar, unified card menu, hold-to-confirm, and undock cleanup -----
+  await c.activate(chat);
+  await c.width(chat, 700);
+  await c.idle();
+  assert.equal(await c.root(chat).locator('.ec-title').isHidden(), true, 'docked inner title is hidden');
+  assert.equal(await c.root(chat).locator('.ec-header').isHidden(), true, 'docked inner header is hidden');
+  assert.equal(await c.card(chat).locator('.bc-hd .bc-kind').isHidden(), true, 'docked card kind label is hidden');
+  const barSummary = await c.cardBar(chat).evaluate(bar => {
+    const chrome = bar.querySelector('.ec-dock-chrome');
+    const children = chrome ? [...chrome.children].map(el => el.className) : [];
+    const head = bar.closest('.bc-hd');
+    return {
+      chromeCount: bar.querySelectorAll('.ec-dock-chrome').length,
+      childCount: children.length,
+      hasStatus: !!(chrome && chrome.querySelector('.ec-live, .ec-status')),
+      hasFloat: !!(chrome && chrome.querySelector('.ec-float')),
+      hasOverflow: !!head.querySelector('.ec-overflow'),
+      hasWorkspace: !!head.querySelector('select, .ec-workspace'),
+      hasBell: !!head.querySelector('.ec-bell'),
+    };
+  });
+  assert.deepEqual(barSummary, {
+    chromeCount: 1, childCount: 2, hasStatus: true, hasFloat: true,
+    hasOverflow: false, hasWorkspace: false, hasBell: false,
+  }, 'docked card bar holds only status and .ec-float');
+
+  const openMenu = frame.locator('.lmenu.gal-card-menu');
+  await c.cardMenu(chat).click();
+  await openMenu.waitFor();
+  const menuLayout = await openMenu.evaluate(menu => [...menu.children].map(el =>
+    el.getAttribute('role') === 'separator' ? '---' : (el.dataset.act || el.tagName.toLowerCase())));
+  const sepIndex = menuLayout.indexOf('---');
+  assert.ok(sepIndex > 0 && sepIndex < menuLayout.length - 1, 'menu separates extension and gallery items: ' + JSON.stringify(menuLayout));
+  assert.deepEqual(menuLayout.slice(0, sepIndex), ['rename', 'refresh', 'capabilities', 'notices', 'remove-drawer'], 'extension items appear before separator');
+  assert.deepEqual(menuLayout.slice(sepIndex + 1), ['remove'], 'gallery items appear after separator');
+  if (captures) {
+    fs.mkdirSync(captures, { recursive: true });
+    await page.screenshot({ path: path.join(captures, 'docked-menu.png') });
+    console.log('CAPTURE docked-menu.png');
+  }
+  const removeDrawerBtn = openMenu.locator('[data-act="remove-drawer"]');
+  const holdStyle = await removeDrawerBtn.evaluate(btn => {
+    const s = getComputedStyle(btn), before = getComputedStyle(btn, '::before');
+    return {
+      isHold: btn.classList.contains('d-hold-btn'),
+      isDanger: btn.classList.contains('danger'),
+      hasTitle: !!btn.title,
+      position: s.position,
+      overflow: s.overflow,
+      beforeContent: before.content,
+      beforePointerEvents: before.pointerEvents,
+      beforeBg: before.backgroundColor,
+    };
+  });
+  assert.equal(holdStyle.isHold, true, 'remove-drawer has d-hold-btn class');
+  assert.equal(holdStyle.isDanger, true, 'remove-drawer has danger class');
+  assert.equal(holdStyle.hasTitle, true, 'remove-drawer has hold hint title');
+  assert.equal(holdStyle.position, 'relative', 'hold button uses relative positioning');
+  assert.equal(holdStyle.overflow, 'hidden', 'hold button clips progress fill');
+  assert.equal(holdStyle.beforeContent, '""', 'hold button defines ::before progress layer');
+  assert.equal(holdStyle.beforePointerEvents, 'none', 'hold progress layer ignores pointers');
+  assert.notEqual(holdStyle.beforeBg, 'rgba(0, 0, 0, 0)', 'hold progress layer has a fill color');
+  await removeDrawerBtn.click();
+  await c.idle();
+  assert.equal((await c.catalog()).some(p => p.data.drawer_id === chat.drawer_id), true, 'plain click on remove-drawer does not remove the card');
+  assert.equal((await c.api('/api/ext/chat/drawers')).drawers.some(d => d.drawer_id === chat.drawer_id), true, 'plain click on remove-drawer does not remove the drawer');
+  await page.keyboard.press('Escape');
+  await openMenu.waitFor({ state: 'detached' });
+
+  // Focus stays on .ec-float during the move to floating, and undocking strips
+  // .ec-dock-chrome and extension menu items from the card before removal.
+  const [chatPanelId] = await ids();
+  const cardById = frame.locator(`#bgal .gal-global-page[data-global="${chatPanelId}"]`);
+  const floatButton = c.floatBtn(chat);
+  await floatButton.focus();
+  const removeGate = await gate(page, 'POST', '**/api/gallery/global-panels');
+  await floatButton.evaluate(btn => {
+    window.__floatFocus = [];
+    const obs = new MutationObserver(() => {
+      window.__floatFocus.push({
+        disabled: btn.disabled,
+        ariaDisabled: btn.getAttribute('aria-disabled'),
+        focused: document.activeElement === btn,
+        connected: btn.isConnected,
+      });
+      obs.disconnect();
+    });
+    obs.observe(btn, { attributes: true, attributeFilter: ['aria-disabled'] });
+  });
+  await floatButton.press('Enter');
+  await removeGate.arrived();
+  await c.floating(chat);
+  const focusDuringMove = await frame.evaluate(() => window.__floatFocus);
+  assert.deepEqual(focusDuringMove, [{ disabled: false, ariaDisabled: 'true', focused: true, connected: true }], '.ec-float stays enabled, connected and focused while starting the move');
+  assert.equal(await cardById.locator('.ec-dock-chrome').count(), 0, 'undocked card has no .ec-dock-chrome left');
+  assert.equal(await cardById.locator('.bc-hd .bc-kind').isHidden(), false, 'undocked card restores its kind label');
+  assert.equal(await c.root(chat).locator('.ec-header .ec-overflow').isVisible(), true, 'floating drawer keeps .ec-overflow');
+  assert.equal(await c.root(chat).locator('.ec-header .ec-bell').isVisible(), true, 'floating drawer keeps .ec-bell');
+  await c.timeline(chat).waitFor();
+  if (captures) {
+    await page.screenshot({ path: path.join(captures, 'floating-drawer.png') });
+    console.log('CAPTURE floating-drawer.png');
+  }
+  // Close the floating drawer so it uncovers the card bar while the remove POST
+  // is still held, allowing a real pointer click on the undocked card menu.
+  await c.root(chat).locator('.ec-close').click();
+  await frame.locator('#ecdrawer[open]').waitFor({ state: 'detached' });
+  const undockedMenuBtn = cardById.locator('.bc-hd .bc-menu');
+  assert.equal(await undockedMenuBtn.isHidden(), false, 'undocked card menu button remains visible');
+  assert.equal(await undockedMenuBtn.isEnabled(), true, 'undocked card menu button remains enabled');
+  await undockedMenuBtn.click();
+  await openMenu.waitFor();
+  const undockedMenu = await openMenu.evaluate(menu => [...menu.children].map(el =>
+    el.getAttribute('role') === 'separator' ? '---' : (el.dataset.act || el.tagName.toLowerCase())));
+  assert.deepEqual(undockedMenu, ['remove'], 'undocked card menu no longer lists extension items');
+  await page.keyboard.press('Escape');
+  await openMenu.waitFor({ state: 'detached' });
+  await removeGate.release();
+  await waitUntil('card removed after float', async () => (await c.catalog()).every(p => p.id !== chatPanelId));
+  await c.handle(chat).click();
+  await c.floating(chat);
+  await c.root(chat).locator('.ec-dock').click();
+  await c.docked(chat);
+  await c.idle();
+  pass('docked bar, unified menu, hold remove-drawer, float focus, and undock cleanup');
+
   // --- live Dock/Float moves ---------------------------------------------------
   await c.room(chat, '# history').click();
   await c.timeline(chat).locator('[data-message="history-65"]').waitFor(); await c.idle();
@@ -295,7 +425,8 @@ async function exercise(browser, drawers) {
   }
   // The same moves through the header controls, which must not strand focus.
   for (const [control, arrived] of [['float', 'floating'], ['dock', 'docked']]) {
-    await c.root(chat).locator('.ec-' + control).press('Enter'); await c[arrived](chat); await c.idle();
+    const trigger = control === 'float' ? c.floatBtn(chat) : c.root(chat).locator('.ec-dock');
+    await trigger.press('Enter'); await c[arrived](chat); await c.idle();
     assert.equal(await live.evaluate(({ node, composer, timeline }) => node.isConnected && composer.value === 'Keep this draft' && timeline.scrollTop === 300), true);
     assert.equal(await live.evaluate(({ node }) => node.contains(document.activeElement)), true, `the ${control} button keeps keyboard focus in the client`);
   }
@@ -455,7 +586,7 @@ async function exercise(browser, drawers) {
     assert.equal(await m.$('.em-view-seg button[data-layout="split-right"]').isVisible(), side, 'side by side is offered from 1280px');
   }
   // Still at 360px. A trial click scrolls to the control and checks that it receives the pointer.
-  for (const control of [m.field('subject'), m.body, m.$('.em-comp-attach-btn'), m.$('.em-comp-send-btn'), m.$('.em-comp-minimize-btn'), c.root(mail).locator('.ec-float')]) await control.click({ trial: true });
+  for (const control of [m.field('subject'), m.body, m.$('.em-comp-attach-btn'), m.$('.em-comp-send-btn'), m.$('.em-comp-minimize-btn'), c.floatBtn(mail)]) await control.click({ trial: true });
   await m.minimize();
   for (const control of [m.$('.em-sidebar-toggle'), m.row('mail'), m.$('.em-reader-pane .em-msg-reply').first(), m.$('.em-view-seg button[data-layout="list-only"]'), m.$('.em-draft-expand-btn')]) await control.click({ trial: true });
   await m.folders(); await m.$('.em-folder-row[data-folder="a-sent"] .em-folder-btn').click({ trial: true }); await m.$('.em-folder-row[data-folder="inbox"] .em-folder-btn').click();
