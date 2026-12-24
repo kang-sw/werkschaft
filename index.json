@@ -456,9 +456,6 @@
     "261224-bug-superseded-core-holder-tenant-drain-and-turn-recycle": {
       "registered_at": "2026-12-24T12:46:17Z"
     },
-    "261224-chore-workflow-md-refresh-and-parity-guard": {
-      "registered_at": "2026-12-24T11:47:26Z"
-    },
     "261224-feat-bundle-caller-and-lead-tier-routing": {
       "registered_at": "2026-12-24T06:34:51Z",
       "lease": {
