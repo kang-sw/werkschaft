@@ -107,7 +107,7 @@ function topicHtml(i, opts = {}) {
 
 function fixtureHtml(count, opts = {}) {
   const css = ['page.css', 'page-items.css', 'page-panels.css', 'page-stream.css', 'page-sticky.css']
-    .map(f => (f === 'page-items.css' || f === 'page-stream.css') ? readAssetSource('wswhiteboard', f) : read(WSW, f)).concat(['dashboard.css', 'dashboard-layout.css', 'dashboard-board.css'].map(f => read(WSD, f))).join('\n');
+    .map(f => (f === 'page-items.css' || f === 'page-stream.css') ? readAssetSource('wswhiteboard', f) : read(WSW, f)).concat(['dashboard.css', 'dashboard-layout.css', 'dashboard-board.css'].map(f => f === 'dashboard-layout.css' ? readAssetSource('wsdashboard', f) : read(WSD, f))).join('\n');
   const topics = Array.from({ length: count }, (_, i) => topicHtml(i, opts)).join('\n');
   return `<!doctype html><html data-mode="live" data-theme="light"><head><meta charset="utf-8"><style>
 ${css}

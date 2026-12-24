@@ -92,7 +92,7 @@ func TestAuthRefreshDashboardScriptOrderAndAssets(t *testing.T) {
 		t.Fatalf("embeddedDashboardAsset(auth-refresh-classic.mjs) = %v", err)
 	}
 
-	css := string(mustAsset(t, "dashboard-rail-leads.css"))
+	css := string(mustAsset(t, "dashboard-rail-leads.css")) + string(mustAsset(t, "dashboard-rail-leads-compact.css"))
 	for _, want := range []string{".arcard", ".chip-auth"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("dashboard-rail-leads.css missing %q", want)

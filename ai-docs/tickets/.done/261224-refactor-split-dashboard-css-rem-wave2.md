@@ -12,6 +12,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 5e2331d986d22ea8
 sage-review-design-reviewed: 5e2331d986d22ea8
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Remaining Dashboard CSS (`layout`, `gallery`, `rail-leads`, `ide-shell`)
@@ -168,3 +169,20 @@ Before editing any file (after rebasing onto `261224-refactor-split-companion-vr
 3. **Node & opt-in browser tests:**
    - Pure-Node suites: `(cd agents-plugin-tool/internal/wsdashboard && node --test testdata/css-layers.test.cjs testdata/gallery-unheld-asks.test.cjs testdata/lead-popover.test.cjs testdata/convo-scroll-lock.test.cjs testdata/board-dial-and-preview.test.cjs)` and `(cd agents-plugin-tool/internal/wsdashboard && node --test frontend-idle.test.js)` (confirming zero new regressions vs pre-split HEAD).
    - Opt-in Playwright browser tests (`hover_invalidation_browser_test.go`, `rail_actions_browser_test.go`, `ide_shell_browser_test.go`, `testdata/board-audit.browser.cjs`, `testdata/board-scroll-stability.browser.cjs`, `testdata/note-typing.browser.cjs`): run under `ws/exec.locked` with Playwright env if configured, or record explicit omission.
+
+### Result (c1a7feba80) - 2026-12-24
+
+- Mechanically split all 4 oversized dashboard stylesheets verbatim (LF-only, 0 CR, `<= 30,720 B` each, exact zero-separator `cmp` byte parity vs `06f0f7a68740be42100e3be25a8461ed8f72228a`):
+  - `dashboard-layout.css` (`23,608 B`) + `dashboard-layout-explorer.css` (`16,920 B`) = `40,528 B`
+  - `dashboard-gallery.css` (`20,475 B`) + `dashboard-gallery-dock.css` (`19,778 B`) = `40,253 B`
+  - `dashboard-rail-leads.css` (`27,508 B`) + `dashboard-rail-leads-compact.css` (`12,363 B`) = `39,871 B`
+  - `dashboard-ide-shell.css` (`16,196 B`) + `dashboard-ide-shell-handles.css` (`19,784 B`) = `35,980 B`
+- Updated `pages.go` (`dashboardStyleFiles`), `asset_source_test.go` (`TestDashboardAssetSourceAssembly`), `testdata/asset-source.cjs` (`fragments`), all 8 Go/browser-Go test readers, and 12 Node/browser JS readers (including 4 extra raw readers discovered by `git grep`: `testdata/board-scroll-p1-fixes.browser.cjs`, `testdata/board-scroll-update-boundary-fixture.cjs`, `testdata/board-snap-deck-0512.browser.cjs`, `testdata/board-viewport-live-blank.browser.cjs`).
+- Preserved per-sheet negative/byte-cap assertions per `(6950)`, added `dashboard-gallery-dock.css` to `SMALL` and `willChange === []` in `testdata/css-layers.test.cjs`, switched `testdata/gallery-unheld-asks.test.cjs` to `readAssetSource`, and left all guarded files (`.gitattributes`, `allowlist.tsv`, `harness_name_scan_test.go`, `css_animation_invariant_test.go`, `pages_script_map.go`, `ext-chat-drawer*.css`) untouched.
+- Verification:
+  - Byte caps (`<= 30,720 B`), 0 CR, `cmp` concat parity, and untouched-file `git diff --exit-code`: PASS.
+  - `go vet ./internal/wsdashboard`, focused `internal/wsdashboard` tests (`7.835s`), `internal/frontendcontract` (`8.574s`), `TestCommonCodeHasNoHarnessNameBranch` (`3.303s`), `TestTestwaitRatchet|TestWindowsTestStaticGuards` (`6.549s`), `go test -tags browser -c -o /dev/null ./internal/wsdashboard`: PASS.
+  - Targeted Playwright Go browser tests (`TestHoverInvalidationBrowser`, `TestIdeShellPhase3AssetsAndTopbarJS`, `TestRailActionsBrowser`): PASS (`16.151s`).
+  - Pure-Node suites (`gallery-unheld-asks`, `lead-popover`, `convo-scroll-lock`, `board-dial-and-preview`): `76/76` PASS.
+  - Pre-existing baseline failures verified at `06f0f7a68740be42100e3be25a8461ed8f72228a`: `testdata/css-layers.test.cjs` (`3/6` fail: `dashboard-companion.css` `backdrop-filter=2`, `dashboard-voice.css` `will-change=0`, total `:has(=117 > 58` unchanged; `file size ceilings` and `dashboard-gallery-dock.css` `will-change` PASS), `frontend-idle.test.js` (`3/10` fail: `dashboard-rail-leads.css` `drop-shadow(=5`, `dashboard-voice.css` missing stepped voice LED, 8 `:has()` in untouched files). Full non-short `internal/wsdashboard` timed out at `600s`; short `internal/wsdashboard` (4,204 tests) hit `5m` timeout during `TestHubClockReadsOnlyDueEvidenceAndRechecksLegacyHeartbeats` (passes in `4.487s` in isolation).
+- Review (`full`, clamped from `:large` to `:medium` matching worker tier; covered `06f0f7a68740be42100e3be25a8461ed8f72228a..c1a7feba806eb6bf315f81da62d3babf7ba0d995`): all 4 lenses (`code-review-correctness`, `code-review-fit`, `code-review-test`, `code-review-performance`) returned `clean` with `ws/review.receipt` recorded and zero `escalation:` signals. Baseline-only notes surfaced: `testdata/note-typing.browser.cjs:24` omits intervening `dashboardStyleFiles` entries in its `WS_NOTE_BASELINE` `css.replace(...)` list (pre-existing); `asset_source_test.go:47` omits `dashboard-webcard-native.css` (handled by `dashboardExpectedAssetFiles` at `:25`).

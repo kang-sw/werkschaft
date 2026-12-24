@@ -31,7 +31,7 @@ function buildFixtureHtml(opts = {}) {
     readAsset(WSD, 'dashboard.css'),
     readAsset(WSD, 'dashboard-status.css'),
     readAsset(WSD, 'dashboard-user-alert.css'),
-    readAsset(WSD, 'dashboard-layout.css'),
+    readAssetSource('wsdashboard', 'dashboard-layout.css'),
     readAssetSource('wsdashboard', 'dashboard-board.css'),
   ].join('\n');
 
