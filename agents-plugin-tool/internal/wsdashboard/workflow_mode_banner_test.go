@@ -286,6 +286,7 @@ func TestWorkflowModeBannerLeadsGlue(t *testing.T) {
 		};
 	`)
 	runDashboardAssetInGoja(t, vm, "dashboard-leads.js")
+	runDashboardAssetInGoja(t, vm, "dashboard-leads-quota.js")
 
 	runGojaScript(t, vm, "wm-leads-assertions", `
 		if (!capturedHost) throw new Error("WsWorkflowModeBanner.createWorkflowModeBanner was not called");

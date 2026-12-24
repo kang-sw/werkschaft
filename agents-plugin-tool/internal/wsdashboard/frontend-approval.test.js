@@ -1,9 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 
-const src = fs.readFileSync(__dirname + '/assets/dashboard-leads.js', 'utf8');
+const src = readAssetSource('wsdashboard', 'dashboard-leads.js');
 function setup() {
   let mutations = 0, events = 0;
   class Element {

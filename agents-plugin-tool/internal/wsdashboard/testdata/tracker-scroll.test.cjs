@@ -2,9 +2,10 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
+const { readAssetSource } = require('./asset-source.cjs');
 const root = path.resolve(__dirname, '..');
 function fn(file, name) {
-  const s = fs.readFileSync(path.join(root, 'assets', file), 'utf8');
+  const s = readAssetSource('wsdashboard', file);
   const a = s.indexOf('  function ' + name + '(');
   assert(a >= 0, name);
   const b = s.indexOf('\n  }', a);
@@ -153,7 +154,7 @@ test('hidden-time wiki frame placement waits for visibility and applies its snap
   const slot={parentElement:parent,getBoundingClientRect(){assert.equal(c.wsLayoutScheduler.phase(),'read');return {left:10,top:20,right:310,bottom:220,width:300,height:200};}};
   c.WKF={slot};c.ui.open='A';c.$=()=>layer;
   c.getComputedStyle=()=>({overflowX:'hidden',overflowY:'hidden'});
-  const wiki=fs.readFileSync(path.join(root,'assets/tracker-wiki.js'),'utf8');
+  const wiki=readAssetSource('wsdashboard','tracker-wiki.js');
   const clips=wiki.match(/  function wkClips[^\n]+/)[0];
   vm.runInContext(clips+fn('tracker-wiki.js','wkFramePlace')+fn('tracker-wiki.js','wkFrameRead'),c);
   c.document.hidden=true;c.wkFramePlace();assert.deepEqual(layer.style,{});

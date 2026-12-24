@@ -253,6 +253,7 @@ func TestAuthRefreshLeadsGlue(t *testing.T) {
 		window.wsOpenSettings = function (href) { openedSettings.push(href); };
 	`)
 	runDashboardAssetInGoja(t, vm, "dashboard-leads.js")
+	runDashboardAssetInGoja(t, vm, "dashboard-leads-quota.js")
 
 	runGojaScript(t, vm, "leads-assertions", `
 		var initialState = { id: "sess/1", lead: true, backend: "codex", credential_stale: true };

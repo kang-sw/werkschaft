@@ -8,12 +8,11 @@
 // Run: node --test internal/wsdashboard/testdata/ticketmap-date.test.cjs
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 const { installScheduler } = require('./session-swap-voice-ticketmap-overlays.test.cjs');
 
-const asset = n => fs.readFileSync(path.resolve(__dirname, '..', 'assets', n), 'utf8');
+const asset = n => readAssetSource('wsdashboard', n);
 
 function fakeEl(tag, cls, text) {
   const h = {}, attrs = {}, kids = [], cl = new Set(String(cls || '').split(' ').filter(Boolean));

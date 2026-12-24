@@ -5,11 +5,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const asset = name => fs.readFileSync(path.join(__dirname, '..', 'assets', name), 'utf8');
 const leadPermSrc = asset('dashboard-lead-permissions.js');
 const leadMenuSrc = asset('dashboard-lead-menu.js');
-const leadsSrc = asset('dashboard-leads.js');
+const leadsSrc = readAssetSource('wsdashboard', 'dashboard-leads.js');
 const switchSrc = asset('dashboard-harness-switch.js');
 const popoverSrc = asset('dashboard-harness-popover.js');
 const heroSrc = asset('dashboard-lead-hero.js');
