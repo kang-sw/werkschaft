@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 4e75b75b891eb406
 sage-review-completeness-reviewed: 4e75b75b891eb406
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Dashboard Rail, Interactions & Lead Permissions (`rail`, `rail-interactions`, `lead-permissions`)
@@ -119,3 +120,13 @@ Loader exclusivity verified on HEAD `cd4cd4c11206`: all 3 files appear exclusive
 - `cd agents-plugin-tool && node --test internal/wsdashboard/frontend-rail-scrollbar.test.js internal/wsdashboard/new-session.test.js internal/wsdashboard/frontend-settings.test.js internal/wsdashboard/frontend-settings-gear-scope.test.js internal/wsdashboard/frontend-choices-refresh.test.js internal/wsdashboard/frontend-rail-layout.test.js internal/wsdashboard/frontend-perf-switch-scroll.test.js internal/wsdashboard/testdata/tkdrawer-overlay.test.cjs internal/wsdashboard/testdata/rail-header-menu.test.cjs internal/wsdashboard/testdata/subagent-close.test.cjs internal/wsdashboard/testdata/conv-reveal.test.cjs internal/wsdashboard/testdata/hold-confirm.test.cjs internal/wsdashboard/testdata/lead-popover.test.cjs internal/wsdashboard/testdata/loaf-phase4-assets.test.cjs`
 - `cd agents-plugin-tool && node --check internal/wsdashboard/testdata/model-catalog-refresh.browser.cjs` (and opt-in Playwright lane when available: `go test -tags browser ./internal/wsdashboard -run TestModelCatalogRefresh`)
 - `cd agents-plugin-tool/frontend && node --test "src/lib/rail-label-feedback.test.ts" "src/lib/rail-session-migrate-handlers.test.ts"`
+
+### Result (0d3fbfedaa) - 2026-12-24
+
+Landed the verbatim 3→6 fragment split (`dashboard-rail.js` L1..440 + `dashboard-rail-render.js`; `dashboard-rail-interactions-drag.js` L1..636 + `dashboard-rail-interactions.js`; `dashboard-lead-permissions.js` L1..392 + `dashboard-lead-permissions-ui.js`), registered in `pages.go`, `asset_source_test.go`, `testdata/asset-source.cjs`, and migrated Go/Node readers (also `frontend-choices-refresh.test.js`, `frontend-rail-layout.test.js`).
+
+- Sizes (B): rail 22,978; rail-render 23,450; interactions-drag 28,869; interactions 27,566; lead-permissions 21,169; lead-permissions-ui 20,527; 0 CR.
+- Assembled `dashboard.js` SHA-256 `f24c59f3b0eb3c9070729075dc47cf49cfd89ffda8fd8b20c9117cf702e86111` (4,340,794 B) identical pre/post. `allowlist.tsv`, `.gitattributes`, `dashboard-new-session.js` untouched.
+- Go: targeted wsdashboard tests, frontendcontract, wsagent `TestCommonCodeHasNoHarnessNameBranch`, full `go test ./internal/wsdashboard` (-timeout 25m, 934.7s) pass. Node 191/192; TS 29/29.
+- Pre-existing failure (also on HEAD): `frontend-perf-switch-scroll.test.js:1053` regex expects `var rdrag = null, railSaving...` but `dashboard-rail.js:72` has `railRootKey = null`.
+- Review: lite, clean, covering b9599cb9be..0d3fbfedaa.
