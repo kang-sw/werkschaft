@@ -18,7 +18,7 @@
   // marks them stopping until the answer, whichever list lands meanwhile).
   var xhStrip = null, xhNow = 0, xhPeekSince = null, xhTipKind = "", xhStopReq = Object.create(null);
   var xhTip = null, xhTipFor = "", xhRo = null, xhDismissed = Object.create(null), xhDismissKey = "ws.xhud.dismissed." + rid, xhHidden = 0, xhActive = "";
-  var xhPhaseOwner = {}, xhLayoutGen = 0, xhDirtyHidden = false, xhPendingHeld = null, xhTipFollowPending = false, xhProbed = [];
+  var xhPhaseOwner = {}, xhLayoutGen = 0, xhDirtyHidden = false, xhPendingHeld = null, xhPendingHeldFrom = null, xhTipFollowPending = false, xhTipPhaseOwner = {}, xhTipGen = 0, xhProbed = [];
   var xhRoSizes = typeof WeakMap === "function" ? new WeakMap() : null;
   var xhMoreW = 0, xhMoreWKey = "", xhAggW = 0, xhCompactW = 0, xhAggWKey = "", xhAggBuiltKey = "", xhLastDecision = "";
   var XH_PIN_MS = 10000, XH_FADE_MS = 12000, XH_NARROW_PX = 320, XH_GAP = 6, XH_MAX_CHIPS = 12;
@@ -327,14 +327,15 @@
       if (cur !== xhMore) g.insertBefore(xhMore, cur);
       if (xhMore.nextSibling !== xhAgg) g.insertBefore(xhAgg, xhMore.nextSibling);
       xhChipExpanded();
-      xhPendingHeld = held;
+      if (held !== null && !g.contains(doc.activeElement)) {
+        xhPendingHeld = held;
+        xhPendingHeldFrom = doc.activeElement;
+      } else {
+        xhPendingHeld = null;
+        xhPendingHeldFrom = null;
+      }
       xhTipFollowPending = true;
       xhLayout();
-      if (held !== null && !g.contains(doc.activeElement)) {
-        var back = (held && g.querySelector('.xchip[data-xid="' + held + '"], [data-xkind="' + held + '"]')) || null;
-        if (!back || back.hidden || !back.getClientRects().length) back = xhButtons()[0];
-        if (back) back.focus();
-      }
     } else {
       xhChipExpanded();
       if (xhTickText()) xhLayout();
@@ -434,7 +435,8 @@
         xhGroup.classList.remove("fresh");
         xhLastDecision = "empty";
         xhPendingHeld = null;
-        if (xhTipFollowPending) { xhTipFollowPending = false; if (typeof xhTipFollow === "function") xhTipFollow(); }
+        if (typeof xhPendingHeldFrom !== "undefined") xhPendingHeldFrom = null;
+        if (typeof xhTipFollowPending !== "undefined" && xhTipFollowPending) { xhTipFollowPending = false; if (typeof xhTipFollow === "function") xhTipFollow(); }
       }, { owner: owner, key: "layout", gen: gen });
       return;
     }
@@ -524,8 +526,14 @@
             xhShown = quiet ? [] : list.slice(0, n);
             xhFoldN = foldN;
             xhFoldSet(fold);
+            if (xhPendingHeld !== null && xhGroup.contains && !xhGroup.contains(doc.activeElement) && (typeof xhPendingHeldFrom === "undefined" || doc.activeElement === xhPendingHeldFrom || !doc.activeElement || doc.activeElement === doc.body)) {
+              var backSame = (xhPendingHeld && xhGroup.querySelector('.xchip[data-xid="' + xhPendingHeld + '"], [data-xkind="' + xhPendingHeld + '"]')) || null;
+              if (!backSame || backSame.hidden || (backSame.closest && backSame.closest("[hidden]"))) backSame = typeof xhButtons === "function" ? xhButtons()[0] : null;
+              if (backSame && backSame.focus) backSame.focus();
+            }
             xhPendingHeld = null;
-            if (xhTipFollowPending) { xhTipFollowPending = false; if (typeof xhTipFollow === "function") xhTipFollow(); }
+            if (typeof xhPendingHeldFrom !== "undefined") xhPendingHeldFrom = null;
+            if (typeof xhTipFollowPending !== "undefined" && xhTipFollowPending) { xhTipFollowPending = false; if (typeof xhTipFollow === "function") xhTipFollow(); }
             return;
           }
           xhLastDecision = fullDecision;
@@ -550,7 +558,7 @@
           if (aggCompact) xhAgg.classList.add("compact"); else xhAgg.classList.remove("compact");
           xhGroup.classList.remove("fresh");
           xhRove();
-          if (xhTipFollowPending) {
+          if (typeof xhTipFollowPending !== "undefined" && xhTipFollowPending) {
             xhTipFollowPending = false;
             if (typeof xhTipFollow === "function") xhTipFollow();
           } else if (xhTip && !xhTip.hidden) {
@@ -563,12 +571,13 @@
           }
           if (held && (held.hidden || held.isConnected === false || (held.closest && held.closest("[hidden]")))) {
             if (typeof xhFocusStrip === "function") xhFocusStrip("");
-          } else if (xhPendingHeld !== null && xhGroup.contains && !xhGroup.contains(doc.activeElement)) {
+          } else if (xhPendingHeld !== null && xhGroup.contains && !xhGroup.contains(doc.activeElement) && (typeof xhPendingHeldFrom === "undefined" || doc.activeElement === xhPendingHeldFrom || !doc.activeElement || doc.activeElement === doc.body)) {
             var back = (xhPendingHeld && xhGroup.querySelector('.xchip[data-xid="' + xhPendingHeld + '"], [data-xkind="' + xhPendingHeld + '"]')) || null;
             if (!back || back.hidden || (back.closest && back.closest("[hidden]"))) back = typeof xhButtons === "function" ? xhButtons()[0] : null;
             if (back && back.focus) back.focus();
           }
           xhPendingHeld = null;
+          if (typeof xhPendingHeldFrom !== "undefined") xhPendingHeldFrom = null;
         }, { owner: owner, key: "write", gen: gen });
       }, { owner: owner, key: "read", gen: gen });
     }
@@ -701,13 +710,27 @@
       tip.appendChild(kv2);
       tip.appendChild(xhEl("div", "xtt-hint", wsT("js.xhud.tt.hint.run")));
     }
+    var wasHidden = tip.hidden;
+    if (wasHidden && tip.style) tip.style.visibility = "hidden";
     tip.hidden = false;
-    var a = (anchor || xhGroup).getBoundingClientRect(), c = composer.getBoundingClientRect(), bound = (composer.parentElement || composer).getBoundingClientRect(), tr = tip.getBoundingClientRect();
-    var left = a.left - c.left + a.width / 2 - tr.width / 2;
-    left = Math.max(bound.left - c.left + 8, Math.min(left, bound.right - c.left - tr.width - 8));
-    tip.style.left = Math.round(left) + "px";
-    tip.style.top = Math.round(a.top - c.top - tr.height - 10) + "px";
     if (anchor) anchor.setAttribute("aria-describedby", tip.id);
+    var tipGen = ++xhTipGen;
+    wsReadPhase(function () {
+      if (tipGen !== xhTipGen || !xhTip || xhTip.hidden) return;
+      var ref = anchor && anchor.isConnected !== false ? anchor : xhGroup;
+      if (!ref || !composer) return;
+      var a = ref.getBoundingClientRect(), c = composer.getBoundingClientRect(), bound = (composer.parentElement || composer).getBoundingClientRect(), tr = xhTip.getBoundingClientRect();
+      var left = a.left - c.left + a.width / 2 - tr.width / 2;
+      left = Math.max(bound.left - c.left + 8, Math.min(left, bound.right - c.left - tr.width - 8));
+      var top = Math.round(a.top - c.top - tr.height - 10);
+      var leftPx = Math.round(left) + "px", topPx = top + "px";
+      wsWritePhase(function () {
+        if (tipGen !== xhTipGen || !xhTip || xhTip.hidden) return;
+        xhTip.style.left = leftPx;
+        xhTip.style.top = topPx;
+        if (xhTip.style.visibility) xhTip.style.visibility = "";
+      }, { owner: xhTipPhaseOwner, key: "place", gen: tipGen });
+    }, { owner: xhTipPhaseOwner, key: "measure", gen: tipGen });
     if (!xhTick) xhRender(false);
   }
   // The tooltip's stop line: whether the owning agent was told.
@@ -720,9 +743,14 @@
     return wsT("js.xhud.st.stopped.user");
   }
   function xhHideTip() {
+    xhTipGen++;
+    if (window.wsLayoutScheduler && window.wsLayoutScheduler.cancelOwner) window.wsLayoutScheduler.cancelOwner(xhTipPhaseOwner);
     xhTipFor = "";
     xhTipKind = "";
-    if (xhTip) xhTip.hidden = true;
+    if (xhTip) {
+      xhTip.hidden = true;
+      if (xhTip.style && xhTip.style.visibility) xhTip.style.visibility = "";
+    }
     if (xhGroup) q("[aria-describedby]", xhGroup).forEach(function (n) { n.removeAttribute("aria-describedby"); });
   }
   function xhTipFrom(c) {
@@ -837,8 +865,13 @@
     xhLayoutGen++;
     xhDirtyHidden = false;
     xhPendingHeld = null;
+    xhPendingHeldFrom = null;
     xhTipFollowPending = false;
-    if (window.wsLayoutScheduler && window.wsLayoutScheduler.cancelOwner) window.wsLayoutScheduler.cancelOwner(xhPhaseOwner);
+    xhTipGen++;
+    if (window.wsLayoutScheduler && window.wsLayoutScheduler.cancelOwner) {
+      window.wsLayoutScheduler.cancelOwner(xhPhaseOwner);
+      window.wsLayoutScheduler.cancelOwner(xhTipPhaseOwner);
+    }
     xhClearProbes();
     xhResetWidths();
     xhAggBuiltKey = "";

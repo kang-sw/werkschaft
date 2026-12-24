@@ -379,6 +379,12 @@ test('explicit state attributes sync across consent banner, settings popover, au
   const schedulerSource = require('./testdata/scheduler-source.cjs');
   const streamJs = readAssetSource('wsdashboard', 'dashboard-stream.js');
   const consentFn = streamJs.match(/\n  function setConsentBannerHidden\([\s\S]*?\n  \}/)[0];
+  class BannerEl {
+    constructor(h) { this._h = h; this.hidden = true; }
+    get offsetHeight() { return this._h; }
+    set offsetHeight(v) { this._h = v; }
+    getBoundingClientRect() { return { height: this._h }; }
+  }
   const styleProps = new Map();
   let styleWriteCount = 0;
   const root = Object.assign(makeAttrs(), {
@@ -388,7 +394,7 @@ test('explicit state attributes sync across consent banner, settings popover, au
       getPropertyValue(k) { return styleProps.get(k) || ''; }
     }
   });
-  const consentBanner = { hidden: true, offsetHeight: 42 };
+  const consentBanner = new BannerEl(42);
   const consentROs = [];
   class BannerResizeObserver {
     constructor(cb) { this.cb = cb; this.disconnected = 0; consentROs.push(this); }
@@ -396,19 +402,26 @@ test('explicit state attributes sync across consent banner, settings popover, au
     disconnect() { this.disconnected++; }
   }
   const consentWin = {
+    Element: BannerEl,
+    HTMLElement: BannerEl,
     requestAnimationFrame: () => 1,
     cancelAnimationFrame: () => {},
     wsLayoutPhaseAssert: 'record'
   };
   const consentCtx = {
     window: consentWin, root, consentBanner, consentResize: null,
-    consentBannerHeight: '', consentBannerDirty: false, consentPhaseOwner: {},
+    consentBannerHeight: '', consentBannerPending: '', consentBannerDirty: false, consentPhaseOwner: {},
     doc: { hidden: false },
     ResizeObserver: BannerResizeObserver
   };
   vm.createContext(consentCtx);
   vm.runInContext(schedulerSource(), consentCtx);
   vm.runInContext(consentFn, consentCtx);
+  // Sanity-check that BannerEl prototype instrumentation catches write-phase geometry reads.
+  consentCtx.wsWritePhase(() => { void consentBanner.offsetHeight; }, { owner: {}, key: 'sanity' });
+  consentCtx.wsLayoutFlush();
+  assert.ok(consentWin.wsLayoutScheduler.violations.length > 0, 'instrumented BannerEl catches write-phase reads');
+  consentWin.wsLayoutScheduler.violations.length = 0;
   consentCtx.setConsentBannerHidden(false);
   assert.equal(root.hasAttribute('data-account-banner'), true);
   // Burst / unrounded / identical / missing-entry observer callbacks coalesce onto wsWritePhase.
@@ -455,7 +468,8 @@ test('explicit state attributes sync across consent banner, settings popover, au
       getPropertyValue(k) { return dashProps.get(k) || ''; }
     }
   });
-  const dashEl = { hidden: false, offsetHeight: 36 };
+  const dashEl = new BannerEl(36);
+  dashEl.hidden = false;
   const dashROs = [];
   class DashRO {
     constructor(cb) { this.cb = cb; this.disconnected = 0; dashROs.push(this); }
@@ -467,11 +481,11 @@ test('explicit state attributes sync across consent banner, settings popover, au
     hidden: false,
     addEventListener(k, f) { (dashListeners[k] ||= []).push(f); }
   };
-  const dashWin = { requestAnimationFrame: () => 1, cancelAnimationFrame: () => {}, wsLayoutPhaseAssert: 'record' };
+  const dashWin = { Element: BannerEl, HTMLElement: BannerEl, requestAnimationFrame: () => 1, cancelAnimationFrame: () => {}, wsLayoutPhaseAssert: 'record' };
   const dashCtx = {
     window: dashWin, doc: dashDoc, root: dashRoot, $: (id) => (id === 'dash-banner' ? dashEl : null),
-    consentBanner: { hidden: true, offsetHeight: 0 },
-    consentBannerHeight: '', consentBannerDirty: false, consentPhaseOwner: {},
+    consentBanner: new BannerEl(0),
+    consentBannerHeight: '', consentBannerPending: '', consentBannerDirty: false, consentPhaseOwner: {},
     ResizeObserver: DashRO
   };
   vm.createContext(dashCtx);

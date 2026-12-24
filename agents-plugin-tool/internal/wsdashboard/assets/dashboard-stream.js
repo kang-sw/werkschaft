@@ -1,7 +1,7 @@
   // --- stream ----------------------------------------------------------------
   const consentBanner = doc.querySelector("[data-openai-consent]");
   let consentPrompt = 0, consentLocal = false, dismissedConsentPrompt = 0;
-  let consentResize, consentBannerHeight = "", consentBannerDirty = false;
+  let consentResize, consentBannerHeight = "", consentBannerPending = "", consentBannerDirty = false;
   const consentPhaseOwner = {};
 
   function setConsentBannerHidden(hidden) {
@@ -11,7 +11,7 @@
       consentResize?.disconnect();
       consentBannerDirty = false;
       consentBannerHeight = "";
-      consentPhaseOwner.pending = "";
+      consentBannerPending = "";
       if (typeof window !== "undefined" && window.wsLayoutScheduler && window.wsLayoutScheduler.cancelOwner) {
         window.wsLayoutScheduler.cancelOwner(consentPhaseOwner);
       }
@@ -29,10 +29,10 @@
           const rawH = box && typeof box.blockSize === "number" ? box.blockSize : (entry && entry.contentRect && typeof entry.contentRect.height === "number" ? entry.contentRect.height : 0);
           if (!(rawH > 0)) return;
           const next = Math.ceil(rawH) + "px";
-          if (next === (consentPhaseOwner.pending || consentBannerHeight)) return;
-          consentPhaseOwner.pending = next;
+          if (next === (consentBannerPending || consentBannerHeight)) return;
+          consentBannerPending = next;
           wsWritePhase(() => {
-            consentPhaseOwner.pending = "";
+            consentBannerPending = "";
             if (consentBanner.hidden || next === consentBannerHeight) return;
             consentBannerHeight = next;
             root.style.setProperty("--account-banner-height", next);
@@ -252,7 +252,7 @@
     window.WsToast.show(wsTn("js.toast.newnotes", n), { kind: "summary", onClick: function () { if (tkApi) tkApi.openNotify(store); } });
   }
 
-  var dashBannerResize = null, dashBannerHeight = "", dashBannerDirty = false, dashBannerPhaseOwner = {};
+  var dashBannerResize = null, dashBannerHeight = "", dashBannerPending = "", dashBannerDirty = false, dashBannerPhaseOwner = {};
   function setDashBannerSpace(shown) {
     var b = $("dash-banner");
     if (!b || !root || typeof root.setAttribute !== "function") return;
@@ -261,7 +261,7 @@
       if (dashBannerResize) dashBannerResize.disconnect();
       dashBannerDirty = false;
       dashBannerHeight = "";
-      dashBannerPhaseOwner.pending = "";
+      dashBannerPending = "";
       if (typeof window !== "undefined" && window.wsLayoutScheduler && window.wsLayoutScheduler.cancelOwner) {
         window.wsLayoutScheduler.cancelOwner(dashBannerPhaseOwner);
       }
@@ -274,7 +274,7 @@
       var next = Math.ceil(h) + "px";
       if (next === dashBannerHeight) return;
       dashBannerHeight = next;
-      dashBannerPhaseOwner.pending = "";
+      dashBannerPending = "";
       root.style.setProperty("--dash-banner-height", next);
     }
     if (b.offsetHeight) applyHeight(b.offsetHeight);
@@ -290,10 +290,10 @@
         var rawH = box && typeof box.blockSize === "number" ? box.blockSize : (entry.contentRect && typeof entry.contentRect.height === "number" ? entry.contentRect.height : 0);
         if (rawH > 0) {
           var next = Math.ceil(rawH) + "px";
-          if (next === (dashBannerPhaseOwner.pending || dashBannerHeight)) return;
-          dashBannerPhaseOwner.pending = next;
+          if (next === (dashBannerPending || dashBannerHeight)) return;
+          dashBannerPending = next;
           wsWritePhase(function () {
-            dashBannerPhaseOwner.pending = "";
+            dashBannerPending = "";
             if (b.hidden || next === dashBannerHeight) return;
             dashBannerHeight = next;
             if (root.style && root.style.setProperty) root.style.setProperty("--dash-banner-height", next);
@@ -304,10 +304,10 @@
             var h = b.offsetHeight || 0;
             if (!(h > 0)) return;
             var next2 = Math.ceil(h) + "px";
-            if (next2 === (dashBannerPhaseOwner.pending || dashBannerHeight)) return;
-            dashBannerPhaseOwner.pending = next2;
+            if (next2 === (dashBannerPending || dashBannerHeight)) return;
+            dashBannerPending = next2;
             wsWritePhase(function () {
-              dashBannerPhaseOwner.pending = "";
+              dashBannerPending = "";
               if (b.hidden || next2 === dashBannerHeight) return;
               dashBannerHeight = next2;
               if (root.style && root.style.setProperty) root.style.setProperty("--dash-banner-height", next2);
@@ -328,8 +328,10 @@
           if (consentBanner.hidden) return;
           var h = consentBanner.offsetHeight || (consentBanner.getBoundingClientRect ? consentBanner.getBoundingClientRect().height : 0);
           var next = h > 0 ? Math.ceil(h) + "px" : "";
-          if (!next || next === consentBannerHeight) return;
+          if (!next || next === (consentBannerPending || consentBannerHeight)) return;
+          consentBannerPending = next;
           wsWritePhase(function () {
+            consentBannerPending = "";
             if (consentBanner.hidden || next === consentBannerHeight) return;
             consentBannerHeight = next;
             root.style.setProperty("--account-banner-height", next);
@@ -344,8 +346,10 @@
             if (b.hidden) return;
             var h = b.offsetHeight || (b.getBoundingClientRect ? b.getBoundingClientRect().height : 0);
             var next = h > 0 ? Math.ceil(h) + "px" : "";
-            if (!next || next === dashBannerHeight) return;
+            if (!next || next === (dashBannerPending || dashBannerHeight)) return;
+            dashBannerPending = next;
             wsWritePhase(function () {
+              dashBannerPending = "";
               if (b.hidden || next === dashBannerHeight) return;
               dashBannerHeight = next;
               if (root.style && root.style.setProperty) root.style.setProperty("--dash-banner-height", next);

@@ -116,6 +116,8 @@ function createHarness(initial = {}) {
   ctx.xhAggBuiltKey = '';
   ctx.xhLastDecision = '';
   ctx.xhPendingHeld = null;
+  ctx.xhPendingHeldFrom = null;
+  ctx.xhTipFollowPending = false;
   ctx.XH_MAX_CHIPS = 12;
   vm.runInContext(helpersBlock + '\n' + scheduleBlock + '\n' + layoutNowBlock + '\n' + peekJobsBlock, ctx);
   return { ctx, timers };
@@ -214,7 +216,7 @@ test('xhSchedule sets no fade timer for normally ended jobs', () => {
 
 test('xhLayoutNow hides the strip when no user job is running or needs attention', () => {
   const now = 200000;
-  const { ctx } = createHarness({
+  const { ctx, timers } = createHarness({
     jobs: [
       { id: 'sync_ok', state: 'exited', exit_code: 0, origin: 'agent', started_at: now - 50000, ended_at: now - 40000 },
       { id: 'agent_run', state: 'running', origin: 'agent', started_at: now - 5000 },
@@ -224,6 +226,7 @@ test('xhLayoutNow hides the strip when no user job is running or needs attention
   ctx.xhVis = ctx.xhVisible(now);
   ctx.xhLayoutNow();
   ctx.wsLayoutFlush();
+  assert.equal(timers.timeouts.size, 0, 'scheduled layout write emits no uncaught scheduler exceptions');
   assert.equal(ctx.xhGroup.hidden, true, 'no quiet pill');
   assert.equal(ctx.xhFolded.length, 0);
 });

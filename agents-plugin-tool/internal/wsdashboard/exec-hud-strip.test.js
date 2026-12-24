@@ -80,6 +80,7 @@ class El {
     assert.ok(i >= 0, 'removeChild of a child');
     this.children.splice(i, 1);
     n.parentNode = null;
+    if (this.doc.activeElement && n.contains(this.doc.activeElement)) this.doc.activeElement = this.doc.body;
     return n;
   }
   contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
@@ -563,4 +564,86 @@ test('exec HUD strip: ResizeObserver bursts coalesce, deduplicate jitter, quiesc
   assert.equal(win.wsLayoutScheduler.pending().writes, 0, 'xhUnmount cancels pending write job');
   assert.equal(ro.disconnected, 0, 'xhUnmount keeps xhRo connected');
   assert.ok(ro.observed.includes(extBadge), 'xhUnmount preserves external badge observation');
+});
+
+test('exec HUD strip: open tooltip follow, rebuilt-chip focus preservation, and write-driven RO settle emit zero phase violations', () => {
+  const h = harness({ width: 500, manualFlush: true, phaseAssert: 'record' }), { ctx, doc, win } = h;
+  const cbadges = doc.createElement('div');
+  cbadges.className = 'cbadges';
+  cbadges.clientWidth = 500;
+  ctx.composer.appendChild(cbadges);
+
+  // Sanity-check that our Element prototype instrumentation actually catches a write-phase geometry read.
+  ctx.wsWritePhase(() => { cbadges.getBoundingClientRect(); }, { owner: {}, key: 'sanity' });
+  h.flushFrames();
+  assert.ok(win.wsLayoutScheduler.violations.length > 0, 'instrumented El catches write-phase geometry reads');
+  win.wsLayoutScheduler.violations.length = 0;
+
+  // 1. Open tooltip on surviving visible chip + job list update rebuilding another chip -> phase-pure follow.
+  h.list([running(0, { command: 'first cmd' }), running(1, { command: 'second cmd', lock_state: 'queued', queue_position: 2, lock_lane: 'build', lock_eta: '30s' })], [], true);
+  h.flushFrames();
+  h.hover(h.chipButton('run0'));
+  h.flushFrames();
+  assert.equal(ctx.xhTip.hidden, false, 'tooltip visible after hover flush');
+  assert.equal(ctx.xhTip.style.visibility, '', 'tooltip visibility restored after phase-pure placement');
+  assert.ok(ctx.xhTip.style.left && ctx.xhTip.style.top, 'tooltip positioned via wsReadPhase -> wsWritePhase');
+  assert.deepEqual(Array.from(win.wsLayoutScheduler.violations), [], 'hover tooltip emits zero phase violations');
+
+  // Update run1 (rebuilding chip) while run0 tooltip is open -> xhTipFollow runs phase-purely with zero violations.
+  h.list([running(1, { command: 'second cmd', lock_state: 'queued', queue_position: 1, lock_lane: 'build', lock_eta: '10s' })]);
+  h.flushFrames();
+  assert.equal(ctx.xhTip.hidden, false, 'tooltip remains open on surviving chip');
+  assert.ok(h.tip().includes('first cmd'), 'tooltip preserves surviving chip content');
+  assert.deepEqual(Array.from(win.wsLayoutScheduler.violations), [], 'open tooltip + changed job list emits zero phase violations');
+  ctx.xhHideTip();
+
+  // 2. Focus second visible chip, rebuild only that chip via queue ETA change -> focus returns to chip #2 (not chip #1).
+  const btn1Before = h.chipButton('run1');
+  btn1Before.focus();
+  assert.equal(doc.activeElement, btn1Before);
+  h.list([running(1, { command: 'second cmd', lock_state: 'queued', queue_position: 1, lock_lane: 'build', lock_eta: '5s' })]);
+  assert.notEqual(h.chipButton('run1'), btn1Before, 'run1 chip rebuilt on ETA change');
+  h.flushFrames();
+  assert.equal(doc.activeElement, h.chipButton('run1'), 'keyboard focus returns to rebuilt second chip, not first chip');
+  assert.deepEqual(Array.from(win.wsLayoutScheduler.violations), [], 'rebuilt-chip focus restoration emits zero phase violations');
+
+  // Intentional focus move outside the group before flush is respected (not stolen back).
+  const outside = doc.createElement('textarea');
+  doc.body.appendChild(outside);
+  h.chipButton('run1').focus();
+  h.list([running(1, { command: 'second cmd', lock_state: 'queued', queue_position: 1, lock_lane: 'build', lock_eta: '2s' })]);
+  outside.focus();
+  h.flushFrames();
+  assert.equal(doc.activeElement, outside, 'intentional focus move outside strip is respected');
+
+  // 3. Layout-aware RO feedback loop: derive strip geometry from visible non-probed children after each flush
+  // and deliver any size delta back into xhRo; must settle cleanly in <= 2 passes with zero oscillation.
+  const ro = h.roInstances[0];
+  h.list(Array.from({ length: 6 }, (_, i) => running(i)), [], true);
+  h.flushFrames();
+  let lastW = -1, lastH = -1;
+  const deliverDerivedBox = () => {
+    const visibleSlots = ctx.xhSlots.filter((s) => !s.el.hidden && s.el.style.visibility !== 'hidden').length;
+    const derivedW = cbadges.clientWidth;
+    const derivedH = ctx.xhGroup.hidden ? 24 : 24 + (visibleSlots > 0 ? 4 : 0);
+    if (derivedW !== lastW || derivedH !== lastH) {
+      lastW = derivedW; lastH = derivedH;
+      ro.cb([{ target: cbadges, borderBoxSize: [{ inlineSize: derivedW, blockSize: derivedH }] }]);
+      return true;
+    }
+    return false;
+  };
+  deliverDerivedBox();
+  h.flushFrames();
+  // Trigger an external width shrink and drive layout-aware observer feedback until quiescence.
+  cbadges.clientWidth = 360;
+  ctx.composer.clientWidth = 360;
+  let observerPasses = 0;
+  while (deliverDerivedBox() && observerPasses < 10) {
+    const r = h.flushFrames();
+    if (r > 0) observerPasses++;
+  }
+  assert.ok(observerPasses <= 2, 'write-driven ResizeObserver feedback settles within <= 2 passes (got ' + observerPasses + ')');
+  assert.equal(win.wsLayoutScheduler.pending().reads, 0, 'quiesced with zero pending reads');
+  assert.deepEqual(Array.from(win.wsLayoutScheduler.violations), [], 'write-driven RO settle emits zero phase violations');
 });
