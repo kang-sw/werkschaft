@@ -123,6 +123,12 @@ func isProviderTier(tier string, resolver *wsagent.TierBindingResolver) bool {
 // terminals keep their role recommendation. compat is "" for a token that is
 // not routed and when the binding does not resolve.
 func (s *Server) renderTierBindingCompat(walkHarness, bareHarness, tier string, configOpts wsconfig.Options, resolver *wsagent.TierBindingResolver, sessionKey string, leadHarnesses ...string) (model, effort, compat string, ok bool) {
+	return s.renderTierBindingCompatIn(bareHarness, tier, configOpts, resolver, sessionKey, s.routedTierContext(walkHarness, leadHarnesses...))
+}
+
+// renderTierBindingCompatIn is renderTierBindingCompat walking a role tier
+// in tierCtx (tierCtx.CallerHarness is the walk harness).
+func (s *Server) renderTierBindingCompatIn(bareHarness, tier string, configOpts wsconfig.Options, resolver *wsagent.TierBindingResolver, sessionKey string, tierCtx wsconfig.TierContext) (model, effort, compat string, ok bool) {
 	tier = wsconfig.DirectTierToken(strings.TrimSpace(tier))
 	if err := refuseDirectDynamicTier(configOpts, tier); err != nil {
 		return "", "", "", false
@@ -136,7 +142,7 @@ func (s *Server) renderTierBindingCompat(walkHarness, bareHarness, tier string, 
 		_, model, effort, err := wsconfig.ResolveAgentForHarnessConfig(configOpts, tier, "", "", bareHarness)
 		return model, effort, "", err == nil
 	}
-	res, binding, err := s.routedBinding(tier, walkHarness, configOpts, resolver, leadHarnesses...)
+	res, binding, err := s.routedBindingIn(tier, tierCtx, configOpts, resolver)
 	if errors.Is(err, wsconfig.ErrDisabledHarness) {
 		return "", "", "", false
 	}
@@ -207,11 +213,29 @@ func (e callerRefusal) Is(target error) bool { return target == errCallerRefused
 // even when the binding fails, so a caller can tell a caller-fallthrough
 // terminal apart.
 func (s *Server) routedBinding(tier, harness string, configOpts wsconfig.Options, resolver *wsagent.TierBindingResolver, leadHarnesses ...string) (wsconfig.TierResolution, wsconfig.AgentTier, error) {
+	return s.routedBindingIn(tier, s.routedTierContext(harness, leadHarnesses...), configOpts, resolver)
+}
+
+// routedTierContext is the context routedBinding walks in: an explicit lead
+// harness is simulation context and resolves both sides harness-only
+// (7334); without one, the authenticated connection supplies the root lead
+// and both bundles (tierContext with no session key).
+func (s *Server) routedTierContext(harness string, leadHarnesses ...string) wsconfig.TierContext {
+	if len(leadHarnesses) > 0 {
+		return wsconfig.TierContext{CallerHarness: harness, LeadHarness: leadHarnesses[0]}
+	}
+	return s.tierContext(harness, "")
+}
+
+// routedBindingIn is routedBinding in an explicit bundle-first context
+// (wsconfig.TierGraph.ResolveIn): a @caller/@lead terminal uses its side's
+// bundle slot when one is defined, reported as res.Bundle.
+func (s *Server) routedBindingIn(tier string, tierCtx wsconfig.TierContext, configOpts wsconfig.Options, resolver *wsagent.TierBindingResolver) (wsconfig.TierResolution, wsconfig.AgentTier, error) {
 	graph, err := s.tierGraph(configOpts)
 	if err != nil {
 		return wsconfig.TierResolution{}, wsconfig.AgentTier{}, err
 	}
-	res, err := graph.Resolve(tier, harness, s.tierLeadHarness(harness, leadHarnesses...))
+	res, err := graph.ResolveIn(tier, tierCtx)
 	if err != nil {
 		return wsconfig.TierResolution{}, wsconfig.AgentTier{}, err
 	}
@@ -226,13 +250,15 @@ func (s *Server) routedBinding(tier, harness string, configOpts wsconfig.Options
 // terminal binding (TierBindingResolver.Routed, including a concrete
 // default model), and the provider gap. An explicit decision route that
 // refuses returns its error without retrying another harness or reading
-// the deprecated agent.tiny / tier_routing_dynamic_classifier keys.
+// the deprecated agent.tiny / tier_routing_dynamic_classifier keys. An
+// explicit decision route's @caller/@lead terminals are bundle-first in the
+// authenticated connection's context (tierContext with no session key).
 func (s *Server) decisionBinding(callerHarness string, configOpts wsconfig.Options, resolver *wsagent.TierBindingResolver) (wsconfig.TierResolution, wsconfig.AgentTier, error) {
 	graph, err := s.tierGraph(configOpts)
 	if err != nil {
 		return wsconfig.TierResolution{}, wsconfig.AgentTier{}, err
 	}
-	res, err := graph.ResolveDecision(callerHarness, s.tierLeadHarness(callerHarness))
+	res, err := graph.ResolveDecisionIn(s.tierContext(callerHarness, ""))
 	if err != nil {
 		return wsconfig.TierResolution{}, wsconfig.AgentTier{}, err
 	}
@@ -247,6 +273,13 @@ func (s *Server) decisionBinding(callerHarness string, configOpts wsconfig.Optio
 // harness would. A slot terminal is recommended as the bare size or
 // <harness>.<size> that a v0.51.0 spawn also accepts.
 func (s *Server) withRecommendedRenderBindingFor(payload, harness, tier string, configOpts wsconfig.Options, sessionKey string, leadHarnesses ...string) string {
+	return s.withRecommendedRenderBindingIn(payload, harness, tier, configOpts, sessionKey, s.routedTierContext(s.playbookHarness(), leadHarnesses...))
+}
+
+// withRecommendedRenderBindingIn is withRecommendedRenderBindingFor walking
+// a role tier in tierCtx, whose CallerHarness is the walk harness
+// (playbookHarness for playbook.render).
+func (s *Server) withRecommendedRenderBindingIn(payload, harness, tier string, configOpts wsconfig.Options, sessionKey string, tierCtx wsconfig.TierContext) string {
 	resolver := wsagent.NewTierBindingResolver(configOpts, s.agentBackends()...)
 	recommended := ""
 	if s.agentListed() && s.rejectBareSpawnTier(sessionKey) {
@@ -262,7 +295,7 @@ func (s *Server) withRecommendedRenderBindingFor(payload, harness, tier string, 
 	if recommended == "" && !directLead && !wsconfig.IsRoutedTierToken(tier) && !isProviderTier(tier, resolver) && !resolver.RequiresOwnBinding(harness) && !bareRouted(tier, configOpts) {
 		return withRecommendedRenderBinding(payload, harness, tier, configOpts)
 	}
-	model, effort, compat, ok := s.renderTierBindingCompat(s.playbookHarness(), harness, tier, configOpts, resolver, sessionKey, leadHarnesses...)
+	model, effort, compat, ok := s.renderTierBindingCompatIn(harness, tier, configOpts, resolver, sessionKey, tierCtx)
 	if !ok {
 		if recommended != "" {
 			tier = recommended

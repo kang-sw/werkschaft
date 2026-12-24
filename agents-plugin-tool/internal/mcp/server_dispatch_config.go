@@ -38,7 +38,7 @@ func (s *Server) handleConfigList(id json.RawMessage, args map[string]any) respo
 	// config.tuning path: project the per-key writer schema + current values,
 	// with the no-agent full-ws-only cut applied per entry.
 	catalogResolver := s.sessionResolver(sessionKey, s.declared.withDefaults(builtinConfigAndPromptDefaults()))
-	catalog, err := buildTuningCatalogForLead(rsrcRoot, &catalogResolver, sessionKey, s.playbookHarness(), s.tierLeadHarnessForKey(s.playbookHarness(), sessionKey), s.noAgentMode(), configOpts, s.agentBackends()...)
+	catalog, err := buildTuningCatalogForLead(rsrcRoot, &catalogResolver, sessionKey, s.playbookHarness(), s.tierContext(s.playbookHarness(), sessionKey), s.noAgentMode(), configOpts, s.agentBackends()...)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -340,7 +340,8 @@ func (s *Server) handleConfigResolveAgent(id json.RawMessage, args map[string]an
 	tier, _ := args["tier"].(string)
 	harness, _ := args["harness"].(string)
 	harness = strings.ToLower(strings.TrimSpace(harness))
-	if harness != "" {
+	explicitHarness := harness != ""
+	if explicitHarness {
 		harness = wsconfig.DirectTierHarness(harness)
 	} else {
 		harness = s.currentHarness()
@@ -352,14 +353,30 @@ func (s *Server) handleConfigResolveAgent(id json.RawMessage, args map[string]an
 			return toolTextResponse(id, "", fmt.Errorf("config.resolve_agent: unknown_session: session key not found"))
 		}
 	}
-	lead := harness
+	// Lead precedence (119): explicit lead_harness, then session_key
+	// discovery, then the caller. Bundles are bundle-first only where they
+	// were discovered beside their harness (7334): an explicit harness or
+	// lead_harness argument is simulation context and resolves its side
+	// harness-only. Without a session key the lead side is the caller side
+	// (blank LeadHarness), so it shares the caller's harness and bundle.
+	tierCtx := wsconfig.TierContext{CallerHarness: harness}
 	if key != "" {
-		lead = s.tierLeadHarnessForKey(harness, key)
+		tierCtx = s.tierContext(harness, key)
+	} else if !explicitHarness {
+		tierCtx.CallerBundle, _ = s.connectionTierBundles(harness)
+	}
+	if explicitHarness {
+		tierCtx.CallerBundle = ""
 	}
 	if explicit, ok := args["lead_harness"].(string); ok {
-		lead = wsconfig.DirectTierHarness(strings.ToLower(strings.TrimSpace(explicit)))
+		tierCtx.LeadHarness, tierCtx.LeadBundle = wsconfig.DirectTierHarness(strings.ToLower(strings.TrimSpace(explicit))), ""
+		if tierCtx.LeadHarness == "" {
+			// An empty explicit lead still means the caller harness, but
+			// never the caller's bundle.
+			tierCtx.LeadHarness = harness
+		}
 	}
-	result, err := s.resolveAgentTier(tier, harness, key, lead)
+	result, err := s.resolveAgentTierIn(tier, tierCtx, key)
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("config.resolve_agent: %w", err))
 	}

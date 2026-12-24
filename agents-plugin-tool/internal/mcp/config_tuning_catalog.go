@@ -13,10 +13,12 @@ import (
 )
 
 func buildTuningCatalog(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKey, harness string, noAgentMode bool, configOpts wsconfig.Options, registries ...map[string]wsagent.BackendRegistration) (tuningCatalog, error) {
-	return buildTuningCatalogForLead(rsrcRoot, resolver, sessionKey, harness, "", noAgentMode, configOpts, registries...)
+	return buildTuningCatalogForLead(rsrcRoot, resolver, sessionKey, harness, wsconfig.TierContext{CallerHarness: harness}, noAgentMode, configOpts, registries...)
 }
 
-func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKey, harness, leadHarness string, noAgentMode bool, configOpts wsconfig.Options, registries ...map[string]wsagent.BackendRegistration) (tuningCatalog, error) {
+// buildTuningCatalogForLead is buildTuningCatalog with the agent.tier_routing
+// traces resolved in tierCtx (the session's discovered root lead and bundles).
+func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKey, harness string, tierCtx wsconfig.TierContext, noAgentMode bool, configOpts wsconfig.Options, registries ...map[string]wsagent.BackendRegistration) (tuningCatalog, error) {
 	points, err := scanOverridePoints(rsrcRoot)
 	if err != nil {
 		return tuningCatalog{}, err
@@ -521,7 +523,7 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 	appendKnob(tierRoutingBadgesTuningKnob(configOpts))
 	appendKnob(tierRoutingTierBadgesTuningKnob(configOpts))
 	appendKnob(agentProfileTuningKnob(resolver, registries...))
-	appendKnob(tierRoutingTuningKnobForLead(rsrcRoot, configOpts, harness, leadHarness, registries...))
+	appendKnob(tierRoutingTuningKnobIn(rsrcRoot, configOpts, tierCtx, registries...))
 
 	for _, k := range []declaredConfigKey{worktreeNudgeStaleDaysKey, worktreeNudgePreservedGBKey} {
 		entry := k.entry()

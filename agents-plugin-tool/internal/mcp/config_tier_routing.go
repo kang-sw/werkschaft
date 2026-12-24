@@ -203,7 +203,9 @@ func (s *Server) tierWriteTraceLines(sessionKey string) string {
 		return false
 	}
 	var b strings.Builder
-	for _, line := range tierRouteTraces(graph, s.playbookHarness(), tokens, touches, s.tierLeadHarnessForKey(s.playbookHarness(), sessionKey)) {
+	// The traces resolve for the session's discovered harness and bundles,
+	// as config.resolve_agent and agent.spawn do for that session.
+	for _, line := range tierRouteTraces(graph, s.tierContext(s.playbookHarness(), sessionKey), tokens, touches) {
 		fmt.Fprintf(&b, "trace: %s\n", line)
 	}
 	return b.String()
@@ -229,13 +231,13 @@ func tierListedTokens(graph *wsconfig.TierGraph) []string {
 	return append(append(graph.BundleTokens(), graph.BareTokens()...), graph.RouteTokens()...)
 }
 
-// tierRouteTraces resolves tokens for harness, once each, keeping those
+// tierRouteTraces resolves tokens in tierCtx, once each, keeping those
 // keep accepts (nil keeps all): the trace, or the token and why it does not
 // resolve. A session whose harness is not known yet shows the caller slot
 // as <caller>.<size>.
-func tierRouteTraces(graph *wsconfig.TierGraph, harness string, tokens []string, keep func(wsconfig.TierResolution) bool, leadHarnesses ...string) []string {
-	if strings.TrimSpace(harness) == "" {
-		harness = "<caller>"
+func tierRouteTraces(graph *wsconfig.TierGraph, tierCtx wsconfig.TierContext, tokens []string, keep func(wsconfig.TierResolution) bool) []string {
+	if strings.TrimSpace(tierCtx.CallerHarness) == "" {
+		tierCtx.CallerHarness = "<caller>"
 	}
 	out := []string{}
 	seen := map[string]bool{}
@@ -244,7 +246,7 @@ func tierRouteTraces(graph *wsconfig.TierGraph, harness string, tokens []string,
 			continue
 		}
 		seen[token] = true
-		res, err := graph.Resolve(token, harness, leadHarnesses...)
+		res, err := graph.ResolveIn(token, tierCtx)
 		if err != nil {
 			out = append(out, token+": "+err.Error())
 			continue
@@ -275,10 +277,12 @@ func (s *Server) tierCollisionLines(sessionKey string) string {
 // stored value that fails to parse or validate surfaces as the knob's error
 // rather than failing the whole listing.
 func tierRoutingTuningKnob(rsrcRoot fs.FS, configOpts wsconfig.Options, harness string, registries ...map[string]wsagent.BackendRegistration) (configKeyEntry, tuningKnob) {
-	return tierRoutingTuningKnobForLead(rsrcRoot, configOpts, harness, "", registries...)
+	return tierRoutingTuningKnobIn(rsrcRoot, configOpts, wsconfig.TierContext{CallerHarness: harness}, registries...)
 }
 
-func tierRoutingTuningKnobForLead(rsrcRoot fs.FS, configOpts wsconfig.Options, harness, leadHarness string, registries ...map[string]wsagent.BackendRegistration) (configKeyEntry, tuningKnob) {
+// tierRoutingTuningKnobIn is tierRoutingTuningKnob with its traces resolved
+// in tierCtx (the session's discovered harnesses and bundles).
+func tierRoutingTuningKnobIn(rsrcRoot fs.FS, configOpts wsconfig.Options, tierCtx wsconfig.TierContext, registries ...map[string]wsagent.BackendRegistration) (configKeyEntry, tuningKnob) {
 	entry := registryEntryByKey(wsconfig.ItemAgentTierRouting)
 	knob := tuningKnob{
 		ID:          entry.Key,
@@ -310,7 +314,7 @@ func tierRoutingTuningKnobForLead(rsrcRoot fs.FS, configOpts wsconfig.Options, h
 	if err := graph.Err(); err != nil {
 		knob.Error = err.Error()
 	} else {
-		current.Traces = tierRouteTraces(graph, harness, tierListedTokens(graph), nil, leadHarness)
+		current.Traces = tierRouteTraces(graph, tierCtx, tierListedTokens(graph), nil)
 		knob.Current = current
 	}
 	return entry, knob
