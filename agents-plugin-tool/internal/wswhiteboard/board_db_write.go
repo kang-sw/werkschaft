@@ -275,12 +275,12 @@ func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool)
 	if b.revisionSlot == 1 {
 		nextRevisionSlot = 2
 	}
-	clearAllHolds, clearHoldIDs := boardHoldClears(b.state, work, b.holds)
+	clearAllHolds, clearHoldIDs, holdRebinds := boardHoldClears(b.state, work, b.holds)
 	insertedBundles, err := boardWriteDelta(tx, beforeRows, afterRows, b.generation+1, b.importedGeneration, nextRevisionSlot, b.state, work, bundleMap)
 	if err != nil {
 		return err
 	}
-	if err := boardApplyHoldClears(tx, clearAllHolds, clearHoldIDs); err != nil {
+	if err := boardApplyHoldClears(tx, clearAllHolds, clearHoldIDs, holdRebinds); err != nil {
 		return err
 	}
 	if err := writeBoardDisplay(tx, prepared.display, priorDisplay, afterRows.Dirs, b.generation+1); err != nil {
@@ -301,7 +301,15 @@ func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool)
 		for _, id := range clearHoldIDs {
 			delete(b.holds, id)
 		}
+		for _, r := range holdRebinds {
+			h := b.holds[r.ID]
+			h.Changed = r.Changed
+			b.holds[r.ID] = h
+		}
 	}
+	// A rebind leaves the held set unchanged, so holdRev stays: the patched
+	// item's topic already invalidates through its items revision, and a bump
+	// would needlessly drop every other topic's cached timeline view.
 	if clearAllHolds || len(clearHoldIDs) > 0 {
 		b.holdRev++
 	}

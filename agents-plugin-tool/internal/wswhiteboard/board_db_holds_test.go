@@ -203,6 +203,106 @@ func TestBoardDBHoldsAutoClearAndNoOpRetention(t *testing.T) {
 	}
 }
 
+// TestBoardDBHoldsRebindNonReaskPatch pins hold preservation across wb:patch:
+// recommendation-, rationale- (including a link retarget), and link-only
+// edits rebind item_holds.item_changed in the write transaction and keep the
+// item held across reopen, while retitle, options, class, reopen, answer,
+// and withdraw still clear the hold.
+func TestBoardDBHoldsRebindNonReaskPatch(t *testing.T) {
+	b, dir := createHoldTestBoard(t, `
+<wb:topic name="t1">
+  <wb:add class="policy"><wb:title>Recommend</wb:title><wb:option>a</wb:option><wb:option>b</wb:option><wb:recommend>a</wb:recommend></wb:add>
+  <wb:add class="policy"><wb:title>Why</wb:title><wb:option>a</wb:option><wb:option>b</wb:option><wb:why>See [doc](one.md)</wb:why></wb:add>
+  <wb:add class="check"><wb:title>Links</wb:title><wb:link>one.md</wb:link></wb:add>
+  <wb:add class="policy"><wb:title>Retitle</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add>
+  <wb:add class="policy"><wb:title>Options</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add>
+  <wb:add class="technical"><wb:title>Class</wb:title></wb:add>
+  <wb:add class="policy"><wb:title>Reopen</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add>
+  <wb:add class="policy"><wb:title>Answer</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add>
+  <wb:add class="check"><wb:title>Withdraw</wb:title></wb:add>
+</wb:topic>
+`)
+	all := []int{1, 2, 3, 4, 5, 6, 7, 8, 9}
+	if _, _, err := b.SetHolds(all, true); err != nil {
+		t.Fatalf("SetHolds: %v", err)
+	}
+	revBefore := b.holdRev
+	before := map[int]int{}
+	for id, h := range b.holds {
+		before[id] = h.Changed
+	}
+	if err := b.Update(func(st *State) error {
+		mustApply(t, st, `
+<wb:patch id="1"><wb:recommend>b</wb:recommend></wb:patch>
+<wb:patch id="2"><wb:why>See [doc](two.md)</wb:why></wb:patch>
+<wb:patch id="3"><wb:link>two.md</wb:link></wb:patch>
+`)
+		return nil
+	}); err != nil {
+		t.Fatalf("non-reask Update: %v", err)
+	}
+	if got := b.HeldIDs(); !slices.Equal(got, all) {
+		t.Fatalf("after non-reask patches: HeldIDs = %v, want %v", got, all)
+	}
+	if b.holdRev != revBefore {
+		t.Fatalf("holdRev = %d after rebind-only commit, want unchanged %d", b.holdRev, revBefore)
+	}
+	for _, id := range []int{1, 2, 3} {
+		if b.holds[id].Changed == before[id] {
+			t.Fatalf("hold %d Changed = %d, want rebound past %d", id, b.holds[id].Changed, before[id])
+		}
+	}
+	// A second non-reask patch rebinds again from the in-memory rebound mark.
+	if err := b.Update(func(st *State) error {
+		mustApply(t, st, `<wb:patch id="1"><wb:why>Second edit</wb:why></wb:patch>`)
+		return nil
+	}); err != nil {
+		t.Fatalf("second non-reask Update: %v", err)
+	}
+	if got := b.HeldIDs(); !slices.Equal(got, all) {
+		t.Fatalf("after second non-reask patch: HeldIDs = %v, want %v", got, all)
+	}
+
+	if err := b.Update(func(st *State) error {
+		mustApply(t, st, `
+<wb:patch id="4"><wb:title>Retitled</wb:title></wb:patch>
+<wb:patch id="5"><wb:option>a</wb:option><wb:option>c</wb:option></wb:patch>
+<wb:patch id="6" class="check"/>
+<wb:patch id="7" status="withdrawn"/><wb:patch id="7" status="open"/>
+<wb:answer id="8" value="a">8=a</wb:answer>
+<wb:patch id="9" status="withdrawn"/>
+`)
+		return nil
+	}); err != nil {
+		t.Fatalf("re-ask Update: %v", err)
+	}
+	if got := b.HeldIDs(); !slices.Equal(got, []int{1, 2, 3}) {
+		t.Fatalf("after re-ask/status patches: HeldIDs = %v, want [1 2 3]", got)
+	}
+	if b.holdRev == revBefore {
+		t.Fatalf("holdRev unchanged after clears, want bumped")
+	}
+
+	if err := b.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	reopened, err := OpenBoardDB(dir, nil, BoardDBOptions{})
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer reopened.Close()
+	if got := reopened.HeldIDs(); !slices.Equal(got, []int{1, 2, 3}) {
+		t.Fatalf("reopened HeldIDs = %v, want [1 2 3] (rebinds persisted in item_holds)", got)
+	}
+	var count int
+	if err := reopened.db.QueryRow(`SELECT COUNT(*) FROM item_holds`).Scan(&count); err != nil {
+		t.Fatalf("count item_holds: %v", err)
+	}
+	if count != 3 {
+		t.Fatalf("SQLite item_holds count = %d, want 3", count)
+	}
+}
+
 func TestBoardDBHoldsClearedByLoadArchive(t *testing.T) {
 	b, _ := createHoldTestBoard(t, `
 <wb:topic name="t1">

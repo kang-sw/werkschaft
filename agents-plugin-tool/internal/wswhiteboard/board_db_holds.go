@@ -193,38 +193,71 @@ func (b *BoardDB) loadHoldsLocked() error {
 	return tx.Commit()
 }
 
-// boardHoldClears determines which item holds must be deleted in the same
-// transaction as a board state mutation: all holds when LoadedAt changed,
-// or individual holds whose item vanished, left StatusOpen, or advanced
-// Changed.
-func boardHoldClears(beforeState, afterState *State, holds map[int]boardItemHold) (clearAll bool, clearIDs []int) {
+// boardHoldRebind moves a kept hold onto an item's new Changed mark.
+type boardHoldRebind struct {
+	ID      int
+	Changed int
+}
+
+// boardHoldClears determines, in the same transaction as a board state
+// mutation, which item holds are deleted and which are rebound. All holds
+// clear when LoadedAt changed; a hold clears when its item vanished or left
+// StatusOpen, or when the edit re-asked it (ReaskedAt/Asked advanced: reopen,
+// retitle, class or options change). A hold whose open item changed only in
+// non-question fields (recommendation, rationale, links) is rebound to the
+// item's new Changed mark and stays held.
+func boardHoldClears(beforeState, afterState *State, holds map[int]boardItemHold) (clearAll bool, clearIDs []int, rebinds []boardHoldRebind) {
 	if len(holds) == 0 {
-		return afterState.LoadedAt != beforeState.LoadedAt, nil
+		return afterState.LoadedAt != beforeState.LoadedAt, nil, nil
 	}
 	if afterState.LoadedAt != beforeState.LoadedAt {
-		return true, nil
+		return true, nil, nil
 	}
 	afterByID := make(map[int]Item, len(afterState.Items))
 	for _, item := range afterState.Items {
 		afterByID[item.ID] = item
 	}
+	var beforeByID map[int]Item
 	for id, h := range holds {
 		item, ok := afterByID[id]
-		if !ok || item.Status != StatusOpen || item.Changed != h.Changed || h.LoadedAt != afterState.LoadedAt {
+		if !ok || item.Status != StatusOpen || h.LoadedAt != afterState.LoadedAt {
 			clearIDs = append(clearIDs, id)
+			continue
 		}
+		if item.Changed == h.Changed {
+			continue
+		}
+		if beforeByID == nil {
+			beforeByID = make(map[int]Item, len(beforeState.Items))
+			for _, prev := range beforeState.Items {
+				beforeByID[prev.ID] = prev
+			}
+		}
+		prev, ok := beforeByID[id]
+		if ok && prev.Status == StatusOpen && prev.Changed == h.Changed &&
+			prev.ReaskedAt == item.ReaskedAt && prev.Asked == item.Asked {
+			rebinds = append(rebinds, boardHoldRebind{ID: id, Changed: item.Changed})
+			continue
+		}
+		clearIDs = append(clearIDs, id)
 	}
 	sort.Ints(clearIDs)
-	return false, clearIDs
+	slices.SortFunc(rebinds, func(a, b boardHoldRebind) int { return a.ID - b.ID })
+	return false, clearIDs, rebinds
 }
 
-func boardApplyHoldClears(tx *sql.Tx, clearAll bool, clearIDs []int) error {
+func boardApplyHoldClears(tx *sql.Tx, clearAll bool, clearIDs []int, rebinds []boardHoldRebind) error {
 	if clearAll {
 		_, err := tx.Exec(`DELETE FROM item_holds`)
 		return err
 	}
 	for _, id := range clearIDs {
 		if _, err := tx.Exec(`DELETE FROM item_holds WHERE item_id=?`, id); err != nil {
+			return err
+		}
+	}
+	for _, r := range rebinds {
+		if _, err := tx.Exec(`UPDATE item_holds SET item_changed=? WHERE item_id=?`, r.Changed, r.ID); err != nil {
 			return err
 		}
 	}
