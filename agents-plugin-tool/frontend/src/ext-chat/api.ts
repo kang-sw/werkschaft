@@ -4,12 +4,12 @@ export interface Limits { max_text_bytes?: number; max_attachments_per_msg?: num
 export interface Plugin { plugin_id: string; name: string; domains: string[]; capabilities: string[]; capabilities_known: boolean; limits: Limits; status: string; enabled: boolean }
 export interface Drawer { drawer_id: string; plugin_id: string; domain: 'chat' | 'mail'; workspace_ext_id: string; label: string; accent: string; hidden: boolean; plugin_status: string; auth_state: string; unread_count: number; unread_mention_count: number; workspace_removed: boolean }
 export interface Workspace { workspace_ext_id: string; display_name: string }
-export interface Conversation { last_activity_ts_ms?: number; last_message_preview?: string; last_message_sender_name?: string; last_message_ts_ms?: number; is_muted?: boolean; workspace_ext_id: string; conversation_ext_id: string; kind: string; display_name: string; parent_ext_id: string; folder_role: string; topic: string; is_archived: boolean; tombstone: boolean; unread_count: number; unread_mention_count: number; agent_read_opt_in: boolean; allow_approval_mode: boolean; pinned_local: boolean; local_last_read_ext_msg_id: string; local_last_read_ts_ms: number }
+export interface Conversation { last_activity_ts_ms?: number; last_message_preview?: string; last_message_sender_name?: string; last_message_ts_ms?: number; is_muted?: boolean; member_count?: number; workspace_ext_id: string; conversation_ext_id: string; kind: string; display_name: string; parent_ext_id: string; folder_role: string; topic: string; is_archived: boolean; tombstone: boolean; unread_count: number; unread_mention_count: number; agent_read_opt_in: boolean; allow_approval_mode: boolean; pinned_local: boolean; local_last_read_ext_msg_id: string; local_last_read_ts_ms: number }
 export interface Attachment { ext_ref: string; blob_id?: string; filename: string; mime: string; size_bytes: number; thumb_ext_ref?: string; sha256?: string; content_id?: string; external_link?: boolean; url?: string }
 export interface MailMeta { subject: string; to: string[]; cc?: string[]; bcc?: string[]; in_reply_to?: string; is_starred?: boolean }
-export interface Message { sender_display_name?: string; sender_avatar_blob_id?: string; sender_is_self?: boolean; plugin_id: string; workspace_ext_id: string; conversation_ext_id: string; ext_msg_id: string; client_msg_id: string; delivery_state: string; delivery_error: string; ts_ms: number; sort_key: string; sender_ext_id: string; text_md: string; plain_fallback: string; ext_tags_json: string; thread_root_id: string; thread_broadcast: boolean; reply_to_ext_msg_id: string; reply_preview?: {sender_name: string; snippet: string}; reactions?: {emoji: string; count: number; reacted_by_self: boolean}[]; attachments?: Attachment[]; read_receipt?: {read_count: number; unread_count: number}; mail_meta?: MailMeta; deleted_at_ms: number; tombstone?: boolean }
+export interface Message { sender_display_name?: string; sender_avatar_blob_id?: string; sender_avatar_ext_ref?: string; sender_is_self?: boolean; plugin_id: string; workspace_ext_id: string; conversation_ext_id: string; ext_msg_id: string; client_msg_id: string; delivery_state: string; delivery_error: string; ts_ms: number; sort_key: string; sender_ext_id: string; text_md: string; plain_fallback: string; ext_tags_json: string; thread_root_id: string; thread_broadcast: boolean; reply_to_ext_msg_id: string; reply_preview?: {sender_name: string; snippet: string}; reactions?: {emoji: string; count: number; reacted_by_self: boolean}[]; attachments?: Attachment[]; read_receipt?: {read_count: number; unread_count: number}; mail_meta?: MailMeta; deleted_at_ms: number; tombstone?: boolean }
 export interface MessagePage { messages: Message[]; has_more_older: boolean; local_last_read_ext_msg_id: string; local_last_read_ts_ms: number }
-export interface User { ext_user_id: string; display_name: string; handle?: string; email?: string; department?: string; title?: string; org_node_ext_id?: string; avatar_ext_ref?: string; avatar_blob_id?: string }
+export interface User { ext_user_id: string; display_name: string; handle?: string; email?: string; department?: string; title?: string; org_node_ext_id?: string; avatar_ext_ref?: string; avatar_blob_id?: string; is_self?: boolean; is_bot?: boolean }
 export interface OrgNode { org_node_ext_id: string; parent_org_node_ext_id: string; display_name: string; member_count: number }
 export interface Challenge { challenge_id: string; message?: string; qr_text?: string; challenge_asset_blob_id?: string; fields_schema?: {key: string; type: string; label?: string; placeholder?: string; required?: boolean}[] }
 export interface Runtime { workspaces: Workspace[]; capabilities: string[]; limits: Limits; status: string; auth_state: string; active_challenge?: Challenge }
@@ -76,6 +76,13 @@ const iconPaths: Record<string,string> = {
   'list-checks':'M9 6h12 M9 12h12 M9 18h12 M2 6l2 2 3-4 M2 12l2 2 3-4 M2 18l2 2 3-4',
   dock:'M3 4h18v16H3z M14 4v16 M17 8h1 M17 12h1',
   float:'M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6',
+  bell:'M6 9a6 6 0 0 1 12 0c0 6 2 7 2 8H4c0-1 2-2 2-8 M10 20a2 2 0 0 0 4 0',
+  'bell-off':'M8 4.5A6 6 0 0 1 18 9c0 3 .5 4.7 1 5.8 M6.3 7.5C6 13 4 16 4 17h13 M10 20a2 2 0 0 0 4 0 M3 3l18 18',
+  'bell-plus':'M13 3.1A6 6 0 0 0 6 9c0 6-2 7-2 8h16c0-1-2-2-2-6 M10 20a2 2 0 0 0 4 0 M19 2v6 M16 5h6',
+  pin:'M9 3h6l-1 7 4 3v2H6v-2l4-3z M12 15v6',
+  file:'M6 3h8l5 5v13H6z M14 3v5h5',
+  download:'M12 4v11 M7 11l5 5 5-5 M5 20h14',
+  send:'M12 19V5 M6 11l6-6 6 6',
   settings:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2',
 };
 export function icon(name: string): SVGSVGElement {
@@ -97,7 +104,20 @@ export function holdButton(label:string, action:()=>void, options?: HoldOptions)
 export interface MembersResult { members: {ext_user_id:string;role:string}[]; users?: User[]; next_cursor?: string }
 export const userDirectoryCap = 512;
 class BoundedUserMap extends Map<string,User> {
+  // What profile hydration already asked for. It is dropped with the directory.
+  readonly asked:{users:Set<string>;names:Set<string>;rooms:Set<string>;warm?:Promise<boolean>;warmed:boolean;retryAt:number}={users:new Set(),names:new Set(),rooms:new Set(),warmed:false,retryAt:0};
+  // Who is in each room, as far as rosters and messages told. See profiles.ts.
+  readonly people=new Map<string,{ids:Set<string>;complete:boolean}>();self='';
+  // Everyone but the user by display name. Null marks a shared name.
+  private named:Map<string,User|null>|undefined;
+  byName(name:string):User|null|undefined {
+    if(!this.named){this.named=new Map();for(const user of this.values())if(!user.is_self && user.ext_user_id!==this.self)this.named.set(user.display_name,this.named.has(user.display_name)?null:user);}
+    return this.named.get(name);
+  }
+  setSelf(id:string):void { if(id && id!==this.self){this.self=id;this.named=undefined;} }
+  override delete(id:string):boolean { this.named=undefined;return super.delete(id); }
   override set(id: string, user: User): this {
+    this.named=undefined;if (user.is_self) this.self=id;
     if (this.has(id)) this.delete(id);
     super.set(id, user);
     while (this.size > userDirectoryCap) { const oldest = this.keys().next().value; if (oldest === undefined) break; this.delete(oldest); }

@@ -145,9 +145,11 @@ const aborted = (error: unknown): boolean => error instanceof Error && error.nam
  * open there. state.head is the cursor the window starts after.
  */
 export class MailListing {
-  readonly state: MailState; folders: MailFolder[] = []; threads: MailSummary[] = []; cursor = ''; error = ''; loading = false; loaded = false; foldersLoaded = false;
+  readonly state: MailState; folders: MailFolder[] = []; threads: MailSummary[] = []; cursor = ''; loading = false; loaded = false; foldersLoaded = false;
   readonly details = new Map<string, MailMessage[]>(); readonly detailErrors = new Map<string, string>(); readonly denied = new Set<MailAction>(); readonly own = new Set<string>();
   private readonly api: ChatAPI; private readonly plugin: string; private readonly workspace: string; private readonly changed: () => void;
+  // Kept apart: folders that load again say nothing about rows that still do not.
+  private folderError = ''; private listError = '';
   /** Whether opened threads show inside their rows. Otherwise only the active one is on screen, in the reader. */
   inline = true; paging = false;
   private pages: LoadedPage[] = []; private turning: Promise<void> | null = null; private stops = 0;
@@ -155,6 +157,9 @@ export class MailListing {
 
   constructor(api: ChatAPI, plugin: string, workspace: string, state: MailState, changed: () => void) { this.api = api; this.plugin = plugin; this.workspace = workspace; this.state = state; this.changed = changed; }
 
+  /** Why the folders or the rows could not be read, until they are or the user dismisses it. */
+  get error(): string { return this.folderError || this.listError; }
+  dismiss(): void { this.folderError = this.listError = ''; }
   get folder(): MailFolder | undefined { return this.folders.find(f => f.folder_ext_id === this.state.folder); }
   thread(id: string): MailSummary | undefined { return this.threads.find(t => t.thread_id === id); }
   /** The row of a thread, or one made from its messages when it is only in the reader. */
@@ -165,7 +170,7 @@ export class MailListing {
 
   private halt(): void { this.run?.abort(); this.run = this.turning = null; this.loading = this.paging = false; this.folderRun++; for (const run of this.reading.values()) run.abort(); this.reading.clear(); }
   stop(): void { this.stops++; this.halt(); }
-  dispose(): void { this.stop(); this.disposed = true; this.details.clear(); this.threads = []; this.pages = []; }
+  dispose(): void { this.stop(); this.dismiss(); this.disposed = true; this.details.clear(); this.threads = []; this.pages = []; }
 
   private get scope(): { plugin_id: string; workspace_id: string } { return { plugin_id: this.plugin, workspace_id: this.workspace }; }
   private filterQuery(): Record<string, string | number | boolean | undefined> {
@@ -184,9 +189,9 @@ export class MailListing {
       if (this.disposed || run !== this.folderRun) return;
       const { reads } = this.state, listed = folders || [];
       for (const f of listed) { if (!reads.fell(f) || await this.recheck(f.folder_ext_id, run)) reads.counted(f); if (this.disposed || run !== this.folderRun) return; }
-      this.unread = new Map(listed.map(f => [f.folder_ext_id, f.unread_count])); this.folders = listed.map(f => reads.shown(f)); this.foldersLoaded = true; this.error = '';
+      this.unread = new Map(listed.map(f => [f.folder_ext_id, f.unread_count])); this.folders = listed.map(f => reads.shown(f)); this.foldersLoaded = true; this.folderError = '';
       if (!this.folder) this.reset(() => { this.state.folder = (this.folders.find(f => f.folder_role === 'inbox') || this.folders[0])?.folder_ext_id || ''; });
-    } catch (error) { if (this.disposed || run !== this.folderRun) return; this.error = message(error); }
+    } catch (error) { if (this.disposed || run !== this.folderRun) return; this.folderError = message(error); }
     this.changed();
   }
   /** Asks again for the threads read here. False when an answer is missing. */
@@ -201,7 +206,7 @@ export class MailListing {
 
   private reset(change: () => void): void {
     this.halt(); change(); Object.assign(this.state, { expanded: [], open: {}, active: '', head: '', trail: [], count: 0, listTop: 0, readerTop: 0 });
-    this.threads = []; this.pages = []; this.cursor = this.pinned = ''; this.loaded = false; this.details.clear(); this.detailErrors.clear();
+    this.threads = []; this.pages = []; this.cursor = this.pinned = this.listError = ''; this.loaded = false; this.details.clear(); this.detailErrors.clear();
   }
   /** Shows another folder, filter or sort from the top. */
   async show(change: (state: MailState) => void): Promise<void> { this.reset(() => change(this.state)); await this.load(false); }
@@ -233,8 +238,8 @@ export class MailListing {
   }
   private async track(work: (signal: AbortSignal) => Promise<void>, paging = false): Promise<void> {
     this.run?.abort(); const run = this.run = new AbortController(); this.loading = true; this.paging = paging; this.changed();
-    try { await work(run.signal); if (this.run !== run) return; this.loaded = true; this.error = ''; this.state.count = this.threads.length; }
-    catch (error) { if (this.run !== run || aborted(error)) return; this.error = message(error); }
+    try { await work(run.signal); if (this.run !== run) return; this.loaded = true; this.listError = ''; this.state.count = this.threads.length; }
+    catch (error) { if (this.run !== run || aborted(error)) return; this.listError = message(error); }
     this.run = null; this.loading = this.paging = false; this.changed();
   }
   private async fetchPage(cursor: string, limit: number, signal: AbortSignal): Promise<{ rows: MailSummary[]; next: string }> {

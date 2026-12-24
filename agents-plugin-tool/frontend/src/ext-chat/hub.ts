@@ -1,5 +1,5 @@
 import { ChatAPI, button, el, eventNames, icon, releaseUserDirectory, report, tr } from './api.ts';
-import type { Drawer, LiveEvent, Plugin } from './api.ts';
+import type { Conversation, Drawer, LiveEvent, Plugin } from './api.ts';
 import { drawerAccent } from './capabilities.ts';
 import { KeyedList } from './state.ts';
 import { AddPopover } from './popover-add.ts';
@@ -9,6 +9,8 @@ import type { ControllerHub } from './controller.ts';
 import { availability, dockSpec, DockTargets, findDocking } from './docking.ts';
 import type { AdapterHub, DrawerHost } from './docking.ts';
 import { registerDraftGuard } from './leave-guard.ts';
+import { ChatNotifier, NoticePrefs } from './notifications.ts';
+import type { NoticeHost, NoticeTarget } from './notifications.ts';
 import type { DockHost, DockSpec } from '../lib/global-docking-contract.ts';
 
 export type ExtWindow = Window & { WsExtChatHost?: HostBridge; WsExtChat?: { close(): void }; wsTopVisible?: () => boolean };
@@ -73,7 +75,14 @@ class FloatingSheet {
 
 // One hub per document: drawer discovery, the event stream, the top handles
 // and the floating sheet. Placement and saved cards belong to the gallery.
-export class ExtDockHub implements ControllerHub, AdapterHub {
+const paused = (): boolean => !!document.documentElement?.hasAttribute('data-animation-paused');
+// Focus in the shell around this frame still counts as looking at the page.
+function windowFocused(): boolean {
+  if (document.hidden || paused()) return false; if (document.hasFocus()) return true;
+  try { return !!window.top && window.top !== window && window.top.document.hasFocus(); } catch { return false; }
+}
+
+export class ExtDockHub implements ControllerHub, AdapterHub, NoticeHost {
   readonly api: ChatAPI; readonly handles: HTMLElement; readonly keyed = new KeyedList<Drawer>(el('span', 'ec-handles'));
   readonly floatingSheet: FloatingSheet; readonly add: AddPopover; readonly docking: DockTargets | null;
   readonly controllers = new Map<string, TargetController>(); readonly drawers = new Map<string, Drawer>();
@@ -85,6 +94,7 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
   wanted = '';
   readonly locals = new Map<TargetController, DrawerHost>();
   listing: Promise<void> = Promise.resolve(); listGeneration = 0; needsList = false; queued = false; flushing = false;
+  readonly notices = new NoticePrefs(); readonly notifier: ChatNotifier;
   readonly releaseGuard: () => void; readonly events = new AbortController();
 
   constructor(handles: HTMLElement, api = new ChatAPI()) {
@@ -95,6 +105,8 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
     this.add = new AddPopover(api, () => this.available, d => { void this.reload().then(() => this.openOrFocus(d.drawer_id)); }, () => win.WsExtChatHost);
     this.ensureAdd();
     const cards = findDocking(window); this.docking = cards && new DockTargets(cards, this);
+    this.notifier = new ChatNotifier(api, this, this.notices);
+    this.notices.subscribe(() => { for (const controller of this.controllers.values()) controller.noticesChanged(); });
     this.listen(signal); win.WsExtChat = { close: () => this.close() };
     void this.reload(); this.connect();
   }
@@ -116,12 +128,13 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
     for (const name of ['tk:drawer-open', 'ws:drawer-open']) document.addEventListener(name, e => { if ((e as CustomEvent).detail?.extChat !== true) this.closeFloating(); }, { signal });
     const visibility = (): void => this.syncPage();
     document.addEventListener('visibilitychange', visibility, { signal }); document.addEventListener('ws-page-visibility', visibility, { signal });
+    window.addEventListener('storage', e => { this.notices.changedElsewhere(e.key); }, { signal });
     window.addEventListener('pagehide', e => { if (e.persisted) this.disconnect(); else this.dispose(); }, { signal });
     window.addEventListener('pageshow', e => { if (e.persisted && !this.source) this.connect(); }, { signal });
   }
   dispose(): void {
     if (this.disposed) return;
-    this.disposed = true; this.wanted = ''; this.disconnect(); this.events.abort(); this.listGeneration++;
+    this.disposed = true; this.wanted = ''; this.disconnect(); this.events.abort(); this.listGeneration++; this.notifier.dispose();
     this.docking?.dispose();
     for (const controller of this.controllers.values()) controller.dispose();
     this.controllers.clear(); this.lost.clear(); this.locals.clear(); this.floating = null;
@@ -132,7 +145,7 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
 
   // --- visibility and events -----------------------------------------------------
   readPageVisible(): boolean {
-    if (document.documentElement?.hasAttribute('data-animation-paused')) return false;
+    if (paused()) return false;
     return !document.hidden || !!win.wsTopVisible?.();
   }
   syncPage(): void {
@@ -147,6 +160,8 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
     for (const kind of eventNames) source.addEventListener(kind, e => {
       let event: LiveEvent; try { event = JSON.parse((e as MessageEvent).data) as LiveEvent; } catch { return; }
       if (!event || typeof event.plugin_id !== 'string' || !event.payload || typeof event.payload !== 'object') return;
+      // A hidden page has to notify too, so this does not wait for the flush.
+      if (kind === 'message.upsert') this.notifier.handle(event);
       if (kind === 'ephemeral') { for (const controller of this.controllers.values()) controller.onEphemeral(event); return; }
       // Drafts save while the user types and never change the drawer list.
       if (kind.startsWith('mail.draft.')) { for (const controller of this.controllers.values()) controller.onDraft(kind, event); return; }
@@ -167,6 +182,24 @@ export class ExtDockHub implements ControllerHub, AdapterHub {
       this.flushing = false;
       if (this.needsList || [...this.controllers.values()].some(c => c.running && c.loaded && Object.values(c.needs).some(Boolean))) this.schedule();
     }
+  }
+
+  // --- notifications ---------------------------------------------------------------
+  noticeDrawer(t: NoticeTarget): Drawer | undefined {
+    const rows = [...this.drawers.values()].filter(d => d.domain === 'chat' && d.plugin_id === t.plugin && (!d.workspace_ext_id || d.workspace_ext_id === t.workspace));
+    const open = (d: Drawer): boolean => !!this.controllers.get(d.drawer_id)?.host;
+    return rows.find(d => open(d) && d.workspace_ext_id) || rows.find(open) || rows.find(d => d.workspace_ext_id) || rows[0];
+  }
+  serves(target: NoticeTarget): boolean { return !!this.noticeDrawer(target); }
+  viewing(target: NoticeTarget): boolean { return windowFocused() && [...this.controllers.values()].some(c => c.showing(target)); }
+  room(t: NoticeTarget): Conversation | undefined {
+    for (const c of this.controllers.values()) if (c.drawer.plugin_id === t.plugin && c.workspace === t.workspace) { const room = c.rooms.find(r => r.conversation_ext_id === t.room); if (room) return room; }
+    return undefined;
+  }
+  foremost(): boolean { return !paused(); }
+  open(target: NoticeTarget): void {
+    const drawer = this.noticeDrawer(target); if (!drawer || this.disposed) return;
+    this.openOrFocus(drawer.drawer_id); this.controllers.get(drawer.drawer_id)?.openRoom(target);
   }
 
   // --- discovery -------------------------------------------------------------------

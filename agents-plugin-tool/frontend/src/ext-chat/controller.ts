@@ -13,6 +13,8 @@ import type { MailState } from './mail-list-model.ts';
 import { ContactsOrgView, profile } from './contacts-org-view.ts';
 import { SearchView } from './search-view.ts';
 import { accentSelect } from './popover-add.ts';
+import { say } from './local-text.ts';
+import type { NoticePrefs, NoticeTarget } from './notifications.ts';
 import { captureView, restoreView } from './snapshot.ts';
 import type { ViewSnapshot } from './snapshot.ts';
 import type { DockHandle, DockHost, DockKind } from '../lib/global-docking-contract.ts';
@@ -33,15 +35,17 @@ const statusKeys: Record<string, string> = {
   failed: "js.extchat.offline", starting: "js.extchat.connecting", needs_auth: "js.extchat.reauth",
   pending: "js.extchat.reauth", unauthenticated: "js.extchat.reauth",
 };
-export function statusLabel(status: string, auth: string): string {
+const statusKey = (status: string, auth: string): string => {
   const down = ['stopped', 'error', 'rate_limited', 'starting'].includes(status);
-  return tr(statusKeys[down ? status : auth] || statusKeys[status] || "js.extchat.online");
-}
+  return statusKeys[down ? status : auth] || statusKeys[status] || "js.extchat.online";
+};
+export function statusLabel(status: string, auth: string): string { return tr(statusKey(status, auth)); }
 
 // What one target needs from its document hub.
 export interface ControllerHub {
   readonly api: ChatAPI;
   readonly pageVisible: boolean;
+  readonly notices?: NoticePrefs;
   plugins(): readonly Plugin[];
   missing(id: string): boolean;
   canDock(id: string): boolean;
@@ -63,6 +67,8 @@ const noNeeds = () => ({ runtime: false, rooms: false, messages: false, proposal
 export class TargetController implements DockHandle {
   readonly root = el('section', 'tk-dr-sheet ec-sheet');
   readonly header = el('header', 'ec-header'); readonly main = el('div', 'ec-main');
+  // The header controls while a card's own title bar carries them.
+  readonly chrome = el('span', 'ec-dock-chrome');
   readonly viewSlot = el('div', 'ec-view-slot'); readonly error = el('div', 'ec-error');
   readonly hub: ControllerHub; readonly id: string; readonly kind: DockKind;
   readonly views = new Map<Tab, View>(); readonly snapshots = new Map<string, ViewSnapshot>();
@@ -79,6 +85,8 @@ export class TargetController implements DockHandle {
   moving = false;
   // The move replaced its focused button, leaving focus on nothing.
   stranded = false;
+  // Why the mail view cannot read its archive although the service is fine.
+  mailError = '';
   needs = noNeeds(); size: ResizeObserver | null = null;
   readonly ephemeral = new Map<string, { text: string; expires: number; room: string }>(); ephemeralTimer = 0;
 
@@ -90,6 +98,8 @@ export class TargetController implements DockHandle {
     this.root.dataset.drawerId = this.id; this.root.dataset.detailMode = 'overlay'; this.root.tabIndex = -1;
     this.root.setAttribute('aria-label', drawer.label || tr("js.extchat.client"));
     this.root.addEventListener('ec-detail-closed', () => { this.settle(); });
+    // A press here must not start dragging the card.
+    this.chrome.addEventListener('pointerdown', e => { e.stopPropagation(); });
     this.root.append(this.header, this.error, this.main);
   }
 
@@ -114,7 +124,8 @@ export class TargetController implements DockHandle {
 
   // --- host and activity -----------------------------------------------------
   attach(host: ExtHost): void {
-    this.setLease(false); this.host = host; this.root.dataset.host = host.mode === 'global' ? 'global' : 'drawer';
+    this.setLease(false); if (this.host?.body !== host.body) this.leaveBar();
+    this.host = host; this.root.dataset.host = host.mode === 'global' ? 'global' : 'drawer';
     const { body } = host;
     if (this.root.parentElement !== body) {
       if (body.moveBefore && body.isConnected && this.root.isConnected) body.moveBefore(this.root, null);
@@ -122,6 +133,13 @@ export class TargetController implements DockHandle {
     }
     this.renderHeader();
   }
+  // The gallery card around a docked view has a title bar with icon, name and
+  // actions. A host without one keeps the header inside the view.
+  cardBar(): HTMLElement | null {
+    if (this.host?.mode !== 'global') return null;
+    return this.host.body.closest('.bc-in')?.querySelector<HTMLElement>('.bc-hd .bc-acts') ?? null;
+  }
+  leaveBar(): void { this.chrome.remove(); this.chrome.replaceChildren(); this.headerSignature = ''; delete this.root.dataset.chrome; }
   setLease(leased: boolean): void { this.leased = leased; this.syncActive(); }
   // The core resumes a view once. Closing the sheet suspends it early, so
   // reopening before the core lets go has to know the grant still stands.
@@ -166,7 +184,9 @@ export class TargetController implements DockHandle {
   }
   async start(): Promise<void> {
     const epoch = this.epoch; await this.load();
-    if (epoch === this.epoch && this.active && this.loaded && this.views.size) void this.sync();
+    if (epoch !== this.epoch || !this.active || !this.loaded || !this.views.size) return;
+    if (this.opening) await this.flush();
+    if (epoch === this.epoch && this.active) void this.sync();
   }
   // Leaves the host's DOM empty and keeps drafts, selection and scroll in memory.
   sleep(): void {
@@ -175,7 +195,7 @@ export class TargetController implements DockHandle {
     if (focused instanceof HTMLElement && this.root.contains(focused)) focused.blur();
     this.retireViews(); this.epoch++; this.generation++; this.loaded = false; this.loading = false; this.signature = this.opening = '';
     this.runtime = null; this.rooms = []; this.needs = noNeeds(); this.width = 0; this.navSignature = this.headerSignature = '';
-    this.error.textContent = ''; this.header.replaceChildren(); this.main.replaceChildren();
+    this.error.textContent = ''; this.leaveBar(); this.header.replaceChildren(); this.main.replaceChildren();
   }
   retireViews(): void {
     for (const [tab, view] of this.views) {
@@ -224,7 +244,7 @@ export class TargetController implements DockHandle {
   dispose(): void {
     if (this.disposed) return;
     this.setLease(false); this.disposed = true; this.epoch++; this.generation++;
-    this.discard(); this.ephemeral.clear(); this.root.remove(); this.host = null;
+    this.discard(); this.ephemeral.clear(); this.leaveBar(); this.root.remove(); this.host = null;
   }
   focus(): void { if (!this.root.contains(document.activeElement)) this.root.focus({ preventScroll: true }); }
   // Escape closes the last detail that is on screen, not one behind the other Chat pane.
@@ -244,6 +264,18 @@ export class TargetController implements DockHandle {
     const label = this.drawer.label || tr("js.extchat.client");
     if (this.root.getAttribute('aria-label') !== label) this.root.setAttribute('aria-label', label);
     this.renderHeader();
+  }
+  noticesChanged(): void { this.syncDrawer(); for (const view of this.views.values()) if (view instanceof ChatView) view.noticesChanged(); }
+  // The room is on screen right now, not merely selected behind another tab.
+  showing(target: NoticeTarget): boolean {
+    const view = this.views.get('chat');
+    return this.active && this.tab === 'chat' && this.drawer.plugin_id === target.plugin && this.workspace === target.workspace &&
+      view instanceof ChatView && view.paneVisible() && view.pane?.options.room.conversation_ext_id === target.room;
+  }
+  // From a notification. The room waits until this view is shown and loaded.
+  openRoom(target: NoticeTarget): void {
+    if (this.workspace !== target.workspace) { if (this.loaded) this.selectWorkspace(target.workspace); else this.workspace = target.workspace; }
+    this.opening = target.room; void this.flush();
   }
   invalidate(kind?: string, event?: LiveEvent): void {
     if (!this.host) return;
@@ -346,26 +378,50 @@ export class TargetController implements DockHandle {
   // --- rendering ---------------------------------------------------------------
   renderHeader(): void {
     const d = this.drawer, r = this.runtime; if (!this.loaded && !r) return;
-    const docked = this.host?.mode === 'global', dockable = !docked && this.hub.canDock(this.id);
-    const signature = JSON.stringify([d.label, d.accent, r?.workspaces, this.workspace, r?.status, r?.auth_state, r?.active_challenge, docked, dockable]);
-    if (signature === this.headerSignature) return;
+    const docked = this.host?.mode === 'global', dockable = !docked && this.hub.canDock(this.id), bar = this.cardBar(), notices = this.kind === 'ext-chat' ? this.hub.notices : undefined;
+    const signature = JSON.stringify([d.label, d.accent, r?.workspaces, this.workspace, r?.status, r?.auth_state, r?.active_challenge, docked, dockable, !!bar, notices?.state(), this.mailError]);
+    if (signature === this.headerSignature && (!bar || this.chrome.parentElement === bar)) return;
     this.headerSignature = signature;
-    this.header.replaceChildren(icon(d.domain === 'mail' ? 'mail' : 'messages-square'), el('strong', 'ec-title', d.label || d.plugin_id));
+    const controls: HTMLElement[] = [];
     if (r && !d.workspace_ext_id && r.workspaces.length > 1) {
-      const select = el('select'); select.setAttribute('aria-label', tr("js.extchat.workspace"));
+      const select = el('select', 'ec-workspace'); select.setAttribute('aria-label', tr("js.extchat.workspace"));
       for (const w of r.workspaces) { const option = el('option', '', w.display_name); option.value = w.workspace_ext_id; select.append(option); }
-      select.value = this.workspace; select.onchange = () => this.selectWorkspace(select.value); this.header.append(select);
+      select.value = this.workspace; select.onchange = () => this.selectWorkspace(select.value); controls.push(select);
     }
-    const challenge = r?.active_challenge, status = button(statusLabel(r?.status ?? d.plugin_status, r?.auth_state ?? d.auth_state), () => this.authenticate(challenge), 'ec-status');
-    status.disabled = !challenge; status.title = tr("js.extchat.reauth");
-    const more = el('details', 'ec-overflow'), summary = el('summary', '', '⋯'), menu = el('div', 'ec-menu'); summary.setAttribute('aria-label', tr("js.extchat.more"));
+    controls.push(this.statusControl(r?.status ?? d.plugin_status, r?.auth_state ?? d.auth_state, r?.active_challenge));
+    if (notices) controls.push(this.bell(notices));
+    const more = el('details', 'ec-overflow'), summary = el('summary', '', '⋯'), menu = el('div', 'ec-menu'); summary.title = tr("js.extchat.more"); summary.setAttribute('aria-label', summary.title);
     const item = (run: () => void) => (): void => { more.open = false; run(); };
     menu.append(button(tr("js.extchat.rename"), item(() => this.rename())), button(tr("js.extchat.refresh"), item(() => { void this.sync(); })),
-      button(tr("js.extchat.capabilities"), item(() => this.inspect())), holdButton(tr("js.extchat.remove_drawer"), item(() => { void this.hub.remove(this); })));
-    more.append(summary, menu); this.header.append(status, more);
-    if (docked) this.header.append(this.moveButton('float', "js.tk.drawer.float", () => this.hub.float(this)));
-    else if (dockable) this.header.append(this.moveButton('dock', "js.tk.drawer.dock", () => this.hub.dock(this)));
-    if (!docked) this.header.append(button(tr("js.extchat.close"), () => this.hub.close(this), 'ec-close'));
+      button(tr("js.extchat.capabilities"), item(() => this.inspect())));
+    if (notices && notices.state() !== 'off') menu.append(button(say('데스크톱 알림 사용 안 함', 'Turn off desktop notifications'), item(() => notices.disable())));
+    menu.append(holdButton(tr("js.extchat.remove_drawer"), item(() => { void this.hub.remove(this); })));
+    more.append(summary, menu); controls.push(more);
+    if (docked) controls.push(this.moveButton('float', "js.tk.drawer.float", () => this.hub.float(this)));
+    else if (dockable) controls.push(this.moveButton('dock', "js.tk.drawer.dock", () => this.hub.dock(this)));
+    if (!docked) { const close = button('×', () => this.hub.close(this), 'ec-close'); close.title = tr("js.extchat.close"); close.setAttribute('aria-label', close.title); controls.push(close); }
+    this.header.replaceChildren(icon(d.domain === 'mail' ? 'mail' : 'messages-square'), el('strong', 'ec-title', d.label || d.plugin_id));
+    if (bar) { this.chrome.replaceChildren(...controls); bar.append(this.chrome); this.root.dataset.chrome = 'card'; }
+    else { this.header.append(...controls); delete this.root.dataset.chrome; }
+  }
+  // Healthy is a quiet dot. Anything else says what is wrong, and a pending
+  // sign-in can be answered from there. A service that is down explains mail
+  // that cannot be read, so its state comes first.
+  statusControl(status: string, auth: string, challenge: Challenge | undefined): HTMLElement {
+    const label = statusLabel(status, auth);
+    const online = !challenge && statusKey(status, auth) === "js.extchat.online";
+    if (online && this.mailError) {
+      const name = say('동기화 오류', 'Sync issue'), issue = button(name, () => { void this.sync(); }, 'ec-status ec-sync-issue');
+      issue.title = this.mailError + '\n' + tr("js.extchat.refresh"); issue.setAttribute('aria-label', name + ': ' + issue.title); return issue;
+    }
+    if (online) { const dot = el('span', 'ec-live'); dot.title = label; dot.setAttribute('role', 'img'); dot.setAttribute('aria-label', label); return dot; }
+    const pill = button(label, () => this.authenticate(challenge), 'ec-status'); pill.disabled = !challenge; pill.title = challenge ? tr("js.extchat.reauth") : label; return pill;
+  }
+  bell(notices: NoticePrefs): HTMLButtonElement {
+    const state = notices.state(), b = button('', () => { void notices.toggle(); }, 'ec-icon-button ec-bell');
+    b.dataset.state = state; b.append(icon(state === 'on' ? 'bell' : state === 'muted' ? 'bell-off' : 'bell-plus'));
+    b.title = state === 'on' ? say('알림 켜짐 · 전체 채팅 음소거', 'Notifications on · Mute all chats') : state === 'muted' ? say('전체 음소거됨 · 음소거 해제', 'All chats muted · Unmute') : say('알림 꺼짐 · 채팅 알림 켜기', 'Notifications off · Turn on chat notifications');
+    b.setAttribute('aria-label', b.title); return b;
   }
   moveButton(name: 'dock' | 'float', key: string, move: () => Promise<unknown>): HTMLButtonElement {
     // Native disabling would blur the button, and the core drops a move whose
@@ -413,11 +469,11 @@ export class TargetController implements DockHandle {
         snippet: id => unescapeText(this.currentRoom()?.rows.find(m => m.ext_msg_id === id)?.plain_fallback || mailText(id)),
       };
       if (tab === 'mail') {
-        const mail = new MailView({ api, plugin, workspace, ctx, store: this.drafts(workspace), canSend: caps.has('send'), state: this.mailStates.get(workspace) });
+        const mail = new MailView({ api, plugin, workspace, ctx, store: this.drafts(workspace), canSend: caps.has('send'), state: this.mailStates.get(workspace), onSyncErrorChange: error => { this.mailError = error || ''; this.syncDrawer(); } });
         this.mailStates.delete(workspace); this.views.set(tab, mail); return mail;
       }
       const options = {
-        api, plugin, workspace, caps, limits: this.runtime?.limits || {}, ctx, selected: () => this.renderEphemeral(),
+        api, plugin, workspace, caps, limits: this.runtime?.limits || {}, ctx, ...(this.hub.notices ? { notices: this.hub.notices } : {}), selected: () => this.renderEphemeral(),
         sent: (m: { client_msg_id: string }) => { this.settleSnapshots(m.client_msg_id); if (!this.disposed) { this.needs.rooms = true; void this.hub.reload(); void this.flush(); } },
       };
       const rooms = new ChatView(options), key = this.snapshotKey(workspace, tab), saved = this.snapshots.get(key);

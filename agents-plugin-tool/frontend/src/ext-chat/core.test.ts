@@ -436,7 +436,7 @@ test('sender grouping respects sender, deletion, quote, day and five minute boun
 // message ids, 'date' and 'new'.
 const timeline=(rows:Message[],read?:Message)=>{
   const pane=Object.create(RoomPane.prototype) as RoomPane,host=new Node('div');
-  Object.assign(pane,{options:{plugin:'p',workspace:'w',caps:new Set(),limits:{},ctx:{plugin:'p',mention:()=>{}}},rows,initialCursor:read?.ts_ms ?? 0,initialCursorID:read?.ext_msg_id ?? '',attempts:new Map(),retries:new Map(),list:new KeyedList(asElement(host))});
+  Object.assign(pane,{options:{plugin:'p',workspace:'w',room:{conversation_ext_id:'room',kind:'channel_public'},caps:new Set(),limits:{},ctx:{plugin:'p',mention:()=>{}}},rows,initialCursor:read?.ts_ms ?? 0,initialCursorID:read?.ext_msg_id ?? '',attempts:new Map(),retries:new Map(),list:new KeyedList(asElement(host))});
   pane.project();
   return {pane,host,order:host.children.map(n=>n.className==='ec-date-sep'?'date':n.className==='ec-new'?'new':n.dataset.message)};
 };
@@ -513,7 +513,7 @@ test('enriched sender names replace external ids and continuation headers omit s
   const pane=Object.create(RoomPane.prototype) as RoomPane;
   Object.assign(pane,{options:{plugin:'test',workspace:'test',caps:new Set(),limits:{},ctx:{plugin:'test',mention:()=>{}}}});
   const m={...message('name'),sender_ext_id:'raw-id',sender_display_name:'Alice Example'};
-  const first=pane.message(m) as unknown as Node,second=pane.message(m,true) as unknown as Node;
+  const first=pane.message(m) as unknown as Node,second=pane.message(m,{grouped:true,timed:true}) as unknown as Node;
   assert(first.textContent.includes('Alice Example'));
   assert(!first.textContent.includes('raw-id'));
   assert(!second.textContent.includes('Alice Example'));
@@ -539,13 +539,15 @@ test('quick filters compose with text search and newest-first ordering',()=>{
   assert.deepEqual(filterRooms(rows,'channel','missing'),[]);
   assert.equal(filterRooms([{...rows[0]!,last_activity_ts_ms:5},...rows.slice(1)],'all')[0]!.conversation_ext_id,'old');
 });
-test('self messages retain the left-aligned message structure with a tonal class',()=>{
+test('own messages carry the self class, the You label and a photo beside their bubble',()=>{
   const pane=Object.create(RoomPane.prototype) as RoomPane;
   Object.assign(pane,{options:{plugin:'p',workspace:'w',caps:new Set(),limits:{},ctx:{plugin:'p'}}});
   const row=pane.message({...message('self'),sender_ext_id:'me',sender_display_name:'Me',sender_is_self:true}) as unknown as Node;
   assert(row.className.split(' ').includes('ec-msg-self'));
   assert.equal(row.children[0]!.className,'ec-initial');
-  assert.equal(row.children[1]!.className,'ec-message-head');
+  assert.equal(row.children[1]!.className,'ec-message-head');assert.equal(row.children[1]!.textContent,'js.extchat.you');
+  assert.equal(row.children[2]!.className,'ec-bubble-line');
+  assert.deepEqual(row.children[2]!.children.map(n=>n.className.split(' ')[0]),['ec-bubble-stack','ec-muted'],'the time sits beside the bubble');
 });
 test('detail mode follows actual drawer width and switches exactly at 1100px',async()=>{
   assert.equal(detailMode(780),'overlay');assert.equal(detailMode(1099),'overlay');
@@ -557,7 +559,7 @@ test('detail mode follows actual drawer width and switches exactly at 1100px',as
   drawer.resize(1100);assert.equal(drawer.root.dataset.detailMode,'split');assert.equal(drawer.root.dataset.width,'1100');
   assert.equal(settles,1,'growing into split mode uncovers and re-settles the room');
   drawer.resize(1180);assert.equal(settles,1);
-  const css=(await Promise.all(['ext-chat-drawer.css','ext-chat-drawer-mail.css','ext-chat-drawer-threads.css']
+  const css=(await Promise.all(['ext-chat-drawer.css','ext-chat-drawer-room.css','ext-chat-drawer-mail.css','ext-chat-drawer-threads.css']
     .map(name=>readFile(new URL(`../../../internal/wsdashboard/assets/${name}`,import.meta.url),'utf8')))).join('');
   assert(css.includes('.ec-sheet[data-detail-mode=split] .ec-detail'));
 });
@@ -825,11 +827,13 @@ test('muted room indicator consumes the backend is_muted field',()=>{
   const host=new Node('aside');
   Object.assign(view,{options:{plugin:'p',caps:new Set(['chat','channels'])},list:new KeyedList<Conversation>(asElement(host)),empty:new Node('p'),filters:new Node('div'),selected:'room',panes:new Map(),filter:'all',searchText:''});
   const room=(extra:Record<string,unknown>):Conversation=>({conversation_ext_id:'room',kind:'channel_public',display_name:'Team',unread_count:0,...extra} as Conversation);
-  const topText=()=>{const row=host.children[0]!,text=row.children.find(n=>n.className==='ec-room-text')!;return text.children[0]!.textContent;};
+  const marks=()=>{const row=host.children[0]!,text=row.children.find(n=>n.className==='ec-room-text')!;return text.children[0]!.children.map(n=>n.className).filter(name=>name.includes('ec-room-mark'));};
   view.update([room({is_muted:true})]);
-  assert(topText().includes('◇'),'muted rooms show the muted indicator');
+  assert.deepEqual(marks(),['ec-room-mark ec-mark-bell-off'],'muted rooms show the muted indicator');
+  view.update([room({is_muted:true,pinned_local:true})]);
+  assert.deepEqual(marks(),['ec-room-mark ec-mark-pin','ec-room-mark ec-mark-bell-off'],'a pin does not hide the mute');
   view.update([room({is_muted:false})]);
-  assert(!topText().includes('◇'),'unmuted rooms show no muted indicator');
+  assert.deepEqual(marks(),[],'unmuted rooms show no muted indicator');
 });
 
 test('user directory cache is bounded, capped across workspaces, and releasable',async()=>{

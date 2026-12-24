@@ -150,7 +150,7 @@ function fixture(threads: Threads, folders: MailFolder[] = [folder('inbox'), fol
     sheet.replaceChildren(node(view.host)); view.setActive(true); measure(sheet, width); await drain(); return view;
   };
   const of = (path: string): Call[] => calls.filter(c => c.path === path);
-  return { calls, net, sheet, store, open, of, reads: (): string[][] => of('/mail/actions/mark-read').map(c => c.body.ext_msg_ids as string[]) };
+  return { api, calls, net, sheet, store, open, of, reads: (): string[][] => of('/mail/actions/mark-read').map(c => c.body.ext_msg_ids as string[]) };
 }
 const list = async (f: ReturnType<typeof fixture>, width = 1400): Promise<View> => { const view = await f.open(width); view.layout('list-only'); return view; };
 const card = (view: View, id: string): Node => { const hit = node(view.host).all().find(n => n.dataset.message === id); assert(hit, 'missing message ' + id); return hit; };
@@ -469,4 +469,16 @@ test('the mail reader resolves an escaped inline CID through its own archived bl
   assert(doc.includes('<p>Hi</p>')); assert(!doc.includes('cid:logo')); assert(!doc.includes('/api/ext/chat/mail/archive/blobs/'));
   assert.equal(frame()!.getAttribute('sandbox'), 'allow-popups allow-popups-to-escape-sandbox');
   view.dispose();
+});
+
+test('a view reports why it cannot sync once per change and takes it back', async () => {
+  const f = fixture({ a: [mail('a1')] }), told: (string | null)[] = [];
+  const view = new MailView({ api: f.api, plugin: 'p', workspace: 'w', ctx: { plugin: 'p', mention: () => {}, channel: () => {}, quote: () => {} }, store: f.store, canSend: true, onSyncErrorChange: error => { told.push(error); } });
+  f.sheet.replaceChildren(node(view.host)); view.setActive(true); measure(f.sheet, 1400); await drain(); assert.deepEqual(told, [], 'a healthy start says nothing');
+  const refresh = async (refuse: string): Promise<(string | null)[]> => { f.net.refuse = refuse; view.refresh(); await drain(); return told.splice(0); }, notice = one(node(view.host), 'em-mail-notice');
+  assert.deepEqual(await refresh('/mail/threads'), ['not here']); assert(!notice.hidden); assert.deepEqual(await refresh('/mail/threads'), [], 'folders that load do not clear the rows');
+  assert.deepEqual(await refresh(''), [null]); assert(notice.hidden);
+  assert.deepEqual(await refresh('/mail/folders'), ['not here']); assert.deepEqual(await refresh(''), [null]);
+  await refresh('/mail/threads'); press(one(node(view.host), 'em-mail-notice-close')); assert.deepEqual(told.splice(0), [null]); assert(notice.hidden);
+  await refresh('/mail/threads'); view.dispose(); assert.deepEqual(told.splice(0), [null]); view.dispose(); assert.deepEqual(told, []);
 });

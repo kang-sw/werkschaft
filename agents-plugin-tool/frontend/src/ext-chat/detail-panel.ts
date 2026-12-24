@@ -24,7 +24,7 @@ export class ScrollMemory {
 }
 
 // The drawer owns Escape dispatch; detached panels carry no document listeners.
-export function detailPanel(parent:HTMLElement,title:string,onClose:()=>void=()=>{},host=el('aside','ec-detail')):{host:HTMLElement;body:HTMLElement;close:()=>void} {
+export function detailPanel(parent:HTMLElement,title:string,onClose:()=>void=()=>{},host=el('aside','ec-detail')):{host:HTMLElement;body:HTMLElement;heading:HTMLElement;close:()=>void} {
   host.classList.add('ec-detail');host.setAttribute('aria-label',title);host.dataset.ecDetailPanel='1';
   const previous=document.activeElement;
   let closed=false;
@@ -37,7 +37,8 @@ export function detailPanel(parent:HTMLElement,title:string,onClose:()=>void=()=
     if(previous instanceof HTMLElement && previous.isConnected)previous.focus();
   };
   const scrim=button(tr("js.extchat.close"),close,'ec-detail-scrim'),sheet=el('section','ec-detail-sheet');
-  const header=el('header','ec-detail-header'),dismiss=button(tr("js.extchat.close"),close,'ec-detail-close'),body=el('div','ec-detail-body');
-  scrim.tabIndex=-1;header.append(el('strong','',title),dismiss);sheet.append(header,body);host.replaceChildren(scrim,sheet);parent.append(host);
-  dismiss.focus({preventScroll:true});return {host,body,close};
+  const header=el('header','ec-detail-header'),dismiss=button('×',close,'ec-detail-close'),body=el('div','ec-detail-body'),heading=el('div','ec-detail-heading');
+  dismiss.title=tr("js.extchat.close");dismiss.setAttribute('aria-label',dismiss.title);
+  scrim.tabIndex=-1;heading.append(el('strong','',title));header.append(heading,dismiss);sheet.append(header,body);host.replaceChildren(scrim,sheet);parent.append(host);
+  dismiss.focus({preventScroll:true});return {host,body,heading,close};
 }

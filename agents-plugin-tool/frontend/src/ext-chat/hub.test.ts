@@ -163,6 +163,7 @@ for (const [name, value] of Object.entries({
   localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value); } },
 })) Object.defineProperty(globalThis, name, { value, configurable: true });
 const { dormantCap, ExtDockHub: Hub } = await import('./hub.ts');
+const { ensureMailIcon } = await import('./docking.ts');
 
 const node = (value: unknown): FakeNode => value as FakeNode;
 const drain = async (): Promise<void> => { for (let i = 0; i < 8; i++) await new Promise<void>(resolve => setImmediate(resolve)); };
@@ -176,9 +177,16 @@ const message = (id: string, ts: number): Message => ({ ext_msg_id: id, client_m
 type Panel = Parameters<GlobalDockingBridge['apply']>[0]['panels'][number];
 type Mutation = Parameters<GlobalDockingBridge['post']>[0];
 
+// A real gallery card has a title bar above its body.
+function card(shell: FakeNode): FakeNode {
+  const [inner, bar, name, kind, acts, close] = ['div', 'div', 'span', 'span', 'span', 'button'].map(tag => new FakeNode(tag)) as [FakeNode, FakeNode, FakeNode, FakeNode, FakeNode, FakeNode];
+  inner.className = 'bc-in'; bar.className = 'bc-hd'; kind.className = 'bc-kind'; acts.className = 'bc-acts'; close.className = 'ibtn';
+  acts.append(close); bar.append(name, kind, acts); inner.append(bar, shell); return inner;
+}
+
 // The gallery around the core: page shells, a catalog and the page picker.
-function gallery(saved: Panel[]) {
-  const shells = new Map<string, FakeNode>(), pickers = new Map<string, { label: string; kind: string }>(), writes: Mutation[] = [], kinds: string[] = [];
+function gallery(saved: Panel[], titled = false) {
+  const shells = new Map<string, FakeNode>(), pickers = new Map<string, { label: string; kind: string }>(), writes: Mutation[] = [], kinds: string[] = [], icons: string[] = [];
   const state = { active: null as string | null, panels: [] as Panel[], rev: -1, writable: true, gate: Promise.resolve() };
   let server = structuredClone(saved), rev = 0;
   win.WsGalLaunch = { register: (entry: { id: string; label: string; kind: string }) => { pickers.set(entry.id, entry); }, unregister: (id: string) => { pickers.delete(id); } };
@@ -187,7 +195,7 @@ function gallery(saved: Panel[]) {
     if (snapshot.rev < state.rev || dock.intercept(snapshot)) return;
     state.rev = snapshot.rev; state.panels = structuredClone([...snapshot.panels, ...dock.retain(snapshot.panels)]);
     for (const id of [...shells.keys()]) if (!state.panels.some(p => p.id === id)) drop(id);
-    for (const { id } of state.panels) if (!shells.has(id)) { const shell = new FakeNode('section'); shells.set(id, shell); body.append(shell); }
+    for (const { id } of state.panels) if (!shells.has(id)) { const shell = new FakeNode('section'); shells.set(id, shell); body.append(titled ? card(shell) : shell); }
     dock.reconcile();
   };
   const dock = createGlobalDocking(win as unknown as Window, {
@@ -204,17 +212,17 @@ function gallery(saved: Panel[]) {
     show(id) { if (!shells.has(id)) return false; state.active = id; return true; },
     ready: async () => true, allowed: () => true, writable: () => state.writable, active: () => state.active, epoch: () => 1,
   });
-  win.WsCards = { ...dock, gallery: () => dock, registerGlobalKind: (kind: DockKind, adapter: Parameters<typeof dock.registerGlobalKind>[1]) => { kinds.push(kind); return dock.registerGlobalKind(kind, adapter); } };
+  win.WsCards = { ...dock, gallery: () => dock, registerGlobalKind: (kind: DockKind, adapter: Parameters<typeof dock.registerGlobalKind>[1]) => { kinds.push(kind); icons.push(adapter.icon ?? ''); return dock.registerGlobalKind(kind, adapter); } };
   apply({ rev: 0, panels: structuredClone(saved) });
-  return { dock, shells, pickers, writes, kinds, state, saved: () => structuredClone(server), activate: (id: string | null) => { state.active = id; dock.syncVisibility(); } };
+  return { dock, shells, pickers, writes, kinds, icons, state, saved: () => structuredClone(server), activate: (id: string | null) => { state.active = id; dock.syncVisibility(); } };
 }
 
-interface Options { drawers?: Drawer[]; plugins?: Plugin[]; rooms?: Conversation[]; saved?: Panel[]; standalone?: boolean }
+interface Options { drawers?: Drawer[]; plugins?: Plugin[]; rooms?: Conversation[]; saved?: Panel[]; standalone?: boolean; titled?: boolean }
 async function fixture(t: TestContext, options: Options = {}) {
   body.replaceChildren(); doc.listeners = []; win.listeners = []; doc.hidden = false; doc.activeElement = body; html.attributes.clear();
   timers.clear(); storage.clear(); FakeEventSource.all = []; FakeResizeObserver.live.clear(); win.WsCards = win.WsGalLaunch = undefined;
   const handles = new FakeNode('div'), add = new FakeNode('button'); handles.id = 'tkhandles'; add.id = 'tkadd'; handles.append(add); body.append(handles);
-  const cards = options.standalone ? null : gallery(options.saved ?? []);
+  const cards = options.standalone ? null : gallery(options.saved ?? [], options.titled);
   const net = {
     drawers: options.drawers ?? [drawer('d1')], plugins: options.plugins ?? [plugin()], rooms: options.rooms ?? [room('a'), room('b')],
     workspaces: [{ workspace_ext_id: 'w', display_name: 'W' }], messages: { a: [message('one', 10)] } as Record<string, Message[]>, limits: {} as object,
@@ -301,6 +309,83 @@ test('one root moves between the drawer and a card with its draft and scroll', a
   press(root.querySelector('.ec-float')); await drain(); await f.layout(c);
   assert(f.sheet.contains(root)); assert.deepEqual(f.cards.saved(), []); assert.equal(f.sheet.dataset.detailMode, 'overlay');
   assert.equal(f.draft(c), 'keep me'); assert.equal(timeline.scrollTop, 120); assert.equal(f.hub.controllers.get('d1'), c);
+});
+
+test('a card title bar carries the docked controls and gives every one back', async t => {
+  const f = await fixture(t, { titled: true, drawers: [drawer('d1'), drawer('m1', { domain: 'mail' })] });
+  for (const id of ['d1', 'm1']) {
+    const c = await f.open(id), root = node(c.root); assert.equal(root.dataset.chrome, undefined); assert(root.querySelector('.ec-title'));
+    for (let round = 0; round < 2; round++) {
+      press(root.querySelector('.ec-dock')); await drain(); const bar = root.closest('.bc-in')!.querySelector('.bc-hd')!;
+      assert.equal(root.dataset.chrome, 'card'); assert.equal(bar.querySelectorAll('.ec-dock-chrome').length, 1);
+      assert.equal(root.querySelector('.ec-overflow'), null, 'the controls exist once'); assert(bar.querySelector('.ec-overflow')); assert(bar.querySelector('.ec-live')); assert.equal(bar.querySelector('.ec-status'), null);
+      assert.equal(bar.querySelectorAll('.ec-bell').length, id === 'd1' ? 1 : 0, 'only chat has notifications');
+      press(bar.querySelector('.ec-float')); await drain();
+      assert.equal(bar.querySelector('.ec-dock-chrome'), null); assert.equal(bar.querySelector('.bc-acts')!.children.length, 1); assert.equal(root.dataset.chrome, undefined); assert(root.querySelector('.ec-overflow'));
+    }
+    f.hub.close(); await drain();
+  }
+});
+
+test('a pending sign-in replaces the quiet dot with a button', async t => {
+  const f = await fixture(t), c = await f.open('d1'), root = node(c.root); assert(root.querySelector('.ec-live')); assert.equal(root.querySelector('.ec-status'), null);
+  c.runtime = { ...c.runtime!, auth_state: 'needs_auth', active_challenge: { challenge_id: 'x' } } as typeof c.runtime; c.renderHeader();
+  assert.equal(root.querySelector('.ec-live'), null); const pill = root.querySelector('.ec-status'); assert(pill && !pill.disabled); assert.equal(pill.textContent, 'js.extchat.reauth');
+});
+
+test('a mail that cannot sync turns the quiet dot amber until it can', async t => {
+  const f = await fixture(t, { titled: true, drawers: [drawer('m1', { domain: 'mail', workspace_ext_id: '' })] }); f.net.workspaces.push({ workspace_ext_id: 'x', display_name: 'X' });
+  const c = await f.open('m1'), root = node(c.root); let bar = root;
+  const healthy = (why: string): void => { assert(bar.querySelector('.ec-live'), why); assert.equal(bar.querySelector('.ec-status'), null, why); };
+  const amber = (why: string): FakeNode => { assert.equal(bar.querySelector('.ec-live'), null, why); const hits = bar.querySelectorAll('.ec-sync-issue'); assert.equal(hits.length, 1, why); return hits[0]!; };
+  const breakSync = async (): Promise<void> => { f.net.fail = '/mail/threads'; c.mail()!.refresh(); await drain(); };
+  for (const place of ['drawer', 'card']) {
+    if (place === 'card') { press(root.querySelector('.ec-dock')); await drain(); await f.layout(c); assert(!c.mail()!.suspended); bar = root.closest('.bc-in')!.querySelector('.bc-hd')!; assert.equal(root.dataset.chrome, 'card'); }
+    healthy(place + ' starts healthy'); await breakSync(); const issue = amber(place + ' shows the failure');
+    assert((issue as unknown as { title: string }).title.startsWith('offline'), 'the reason is one hover away'); assert(issue.getAttribute('aria-label')!.includes('offline')); assert.equal(root.querySelector('.em-mail-notice')!.hidden, false);
+    f.net.fail = ''; press(issue); await drain(); healthy(place + ' recovers on retry'); assert.equal(root.querySelector('.em-mail-notice')!.hidden, true);
+    await breakSync(); amber(place + ' fails again'); f.net.fail = ''; press(root.querySelector('.em-mail-notice-close')); await drain(); healthy(place + ' was dismissed');
+    await breakSync(); f.net.fail = ''; c.selectWorkspace('x'); await drain(); healthy(place + ' shows another account'); c.selectWorkspace('w'); await drain(); healthy(place + ' is read afresh');
+  }
+  await breakSync(); amber('before floating'); press(bar.querySelector('.ec-float')); await drain();
+  assert.equal(bar.querySelector('.ec-sync-issue'), null, 'nothing stays in the card'); assert.equal(root.querySelectorAll('.ec-sync-issue').length, 1);
+});
+
+test('a stopped plugin or a pending sign-in outranks a mail that cannot sync', async t => {
+  const f = await fixture(t, { drawers: [drawer('m1', { domain: 'mail' })] }), c = await f.open('m1'), root = node(c.root), healthy = c.runtime!;
+  f.net.fail = '/mail/threads'; c.mail()!.refresh(); await drain(); assert(root.querySelector('.ec-sync-issue'));
+  for (const state of [{ auth_state: 'needs_auth', active_challenge: { challenge_id: 'x' } }, { status: 'stopped' }, { auth_state: 'reauth_required' }]) {
+    c.runtime = { ...healthy, ...state } as typeof c.runtime; c.renderHeader();
+    assert.equal(root.querySelector('.ec-sync-issue'), null, JSON.stringify(state)); assert(root.querySelector('.ec-status')); assert.equal(root.querySelector('.ec-live'), null);
+  }
+  c.runtime = healthy; c.renderHeader(); assert(root.querySelector('.ec-sync-issue'));
+});
+
+test('the mail card has an envelope even when the page was built without one', async t => {
+  await fixture(t, { standalone: true }); assert.equal(doc.getElementById('l-mail'), null, 'nothing to dock, nothing to draw');
+  const f = await fixture(t); assert.deepEqual(f.cards.kinds.map((kind, i) => [kind, f.cards.icons[i]]), [['ext-chat', 'panel-left'], ['ext-mail', 'mail']]);
+  const symbol = doc.getElementById('l-mail')!; assert.equal(symbol.tag, 'symbol'); assert.equal(symbol.getAttribute('viewBox'), '0 0 24 24'); assert.deepEqual(symbol.children.map(n => n.tag), ['path', 'rect']); assert.equal(symbol.parent!.tag, 'svg');
+  const page = doc as unknown as Document, before = body.all().length; ensureMailIcon(page); assert.equal(body.all().length, before, 'an icon that is there is left alone');
+  symbol.parent!.detach(); const sprite = new FakeNode('svg'), sibling = new FakeNode('symbol'); sibling.id = 'l-file-text'; sprite.append(sibling); body.append(sprite);
+  ensureMailIcon(page); ensureMailIcon(page); assert.deepEqual(sprite.children.map(n => n.id), ['l-file-text', 'l-mail']);
+});
+
+test('a hidden page notifies, a room on screen does not, and a click opens the chat', async t => {
+  const shown: { title: string; body: string; tag: string }[] = []; let click: (payload: { tag?: string }) => void = () => {};
+  const bridge = { notify: (title: string, text: string, tag: string) => { shown.push({ title, body: text, tag }); return true; }, onClick: (run: typeof click) => { click = run; } };
+  const page = win as unknown as { werkschaftNotify?: typeof bridge; focus?(): void }; page.werkschaftNotify = bridge; page.focus = () => {}; t.after(() => { delete page.werkschaftNotify; });
+  const f = await fixture(t), arrive = async (conv: string, id: string): Promise<void> => {
+    f.net.messages[conv] = [{ ...message(id, Date.now()), conversation_ext_id: conv, sender_display_name: 'Alice' }];
+    f.events.send('message.upsert', { workspace_ext_id: 'w', conversation_ext_id: conv }); while (f.hub.notifier.working) await f.hub.notifier.working;
+  };
+  await arrive('b', 'early'); assert.equal(shown.length, 0, 'notifications start off');
+  await f.hub.notices.toggle(); const c = await f.open('d1'); assert.equal(f.chat(c).options.room.conversation_ext_id, 'a');
+  await arrive('a', 'watched'); assert.equal(shown.length, 0, 'the open room is already on screen');
+  doc.hidden = true; await arrive('a', 'away'); assert.deepEqual(shown.map(n => [n.title, n.body]), [['Alice', 'away']]);
+  doc.hidden = false; await arrive('b', 'elsewhere'); assert.equal(shown.length, 2);
+  click({ tag: 'ws-call-user:1' }); await drain(); assert.equal(f.chat(c).options.room.conversation_ext_id, 'a');
+  f.hub.close(); await drain(); click({ tag: shown[1]!.tag }); await drain(); await f.layout(c);
+  assert(f.sheet.hasAttribute('open')); assert.equal(f.chat(c).options.room.conversation_ext_id, 'b');
 });
 
 test('a refused move puts the live view back in its drawer', async t => {

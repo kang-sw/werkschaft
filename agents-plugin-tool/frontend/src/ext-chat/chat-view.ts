@@ -1,88 +1,22 @@
-import { ApiError, avatar, userDirectory, blobURL, button, el, field, holdButton, icon, query, report, tr } from './api.ts';
-import type { ChatAPI, Conversation, Limits, MailMeta, Message, MessagePage, SendPayload, MembersResult } from './api.ts';
-import { byteCompare, preflight, roomVisible } from './capabilities.ts';
+import { ApiError, avatar, userDirectory, button, el, holdButton, icon, query, report, tr } from './api.ts';
+import type { ChatAPI, Conversation, Limits, MailMeta, Message, MessagePage, SendPayload, MembersResult, User } from './api.ts';
+import { attachmentNode, dragsFiles } from './attachments.ts';
+import { byteCompare, roomVisible } from './capabilities.ts';
+import { Composer, dropHint } from './composer.ts';
 import { coveringDetailOpen, detailPanel, ScrollMemory } from './detail-panel.ts';
-import { detailOccludes, filterRooms, groupedMessage, Generation, KeyedList, localDayKey, mergeMessages, messageKey, ReadCursor } from './state.ts';
+import { detailOccludes, filterRooms, groupedMessage, Generation, KeyedList, localDayKey, mergeMessages, messageKey, nearBottom, ReadCursor } from './state.ts';
 import { renderBody, unescapeText } from './wsext-render.ts';
 import type { RenderContext } from './wsext-render.ts';
+import { say } from './local-text.ts';
+import type { NoticePrefs, NoticeTarget } from './notifications.ts';
+import { hydratePeers, hydrateSenders, noteRoster, noteSenders, roomPerson, selfUser, unresolved } from './profiles.ts';
 import { ProposalTray } from './proposal-tray.ts';
 import { DATE_ONLY_OPTIONS } from '../conv-date-separator.ts';
 import type { RoomFilter } from './state.ts';
 import type { Proposal } from './api.ts';
+export { Composer } from './composer.ts';
+export type { SubmittedValues } from './composer.ts';
 
-const validationKeys: Record<string,string> = {empty:"js.extchat.empty",text_limit:"js.extchat.text_limit",count_limit:"js.extchat.count_limit",file_limit:"js.extchat.file_limit"};
-// Exact values handed to submit() by one in-flight send, kept on the
-// originating composer. A routed send (mail composed in Inbox, delivered
-// through Sent) records its attempt on another pane, so the origin is the
-// only place that still knows which visible fields it submitted.
-export interface SubmittedValues { text:string; files:File[]; reply:string; meta:Record<string,string> }
-export class Composer {
-  readonly host=el('form','ec-composer'); readonly text=el('textarea','ec-compose-text');
-  readonly error=el('div','ec-error'); readonly context=el('div','ec-compose-context');
-  readonly filesInput=el('input'); readonly filesRow=el('div','ec-files'); readonly sendButton: HTMLButtonElement;
-  files:File[]=[]; reply=''; broadcast=false; settled:()=>void=()=>{}; readonly metaInputs=new Map<string,HTMLInputElement>();
-  pendingSubmit:SubmittedValues|null=null;
-  constructor(caps:ReadonlySet<string>, limits:Limits, submit:(text:string,files:File[],meta?:MailMeta)=>Promise<void>, mail=false) {
-    this.text.placeholder=tr("js.extchat.compose");this.text.rows=2;this.text.setAttribute('aria-label',tr("js.extchat.compose"));
-    this.context.hidden=true;
-    const counter=el('small','ec-muted'), actions=el('div','ec-compose-actions'), tools=el('div','ec-tools');
-    if (mail) {
-      this.host.classList.add('ec-mail-composer');
-      for (const [key,label] of [['to',"js.extchat.to"],['cc',"js.extchat.cc"],['subject',"js.extchat.subject"],['bcc',"js.extchat.bcc"],['in_reply_to',"js.extchat.in_reply_to"]] as const) {
-        const input=el('input');input.name=key;this.metaInputs.set(key,input);
-        if(key==='in_reply_to'){input.type='hidden';this.host.append(input);}else this.host.append(field(tr(label),input));
-      }
-    }
-    if (caps.has('attachments_out')) {
-      this.filesInput.type='file';this.filesInput.multiple=true;this.filesInput.hidden=true;
-      this.filesInput.onchange=()=>{this.files.push(...Array.from(this.filesInput.files || []));this.filesInput.value='';this.updateFiles();count();};
-      const attach=button('',()=>this.filesInput.click());attach.title=tr("js.extchat.attach");attach.setAttribute('aria-label',attach.title);attach.append(icon('paperclip'));tools.append(attach,this.filesInput);
-    }
-    this.sendButton=button(tr("js.extchat.send"),()=>{void send();},'ec-primary');
-    const count=():void=>{ const bytes=new TextEncoder().encode(this.text.value).length;counter.textContent=tr("js.extchat.counter",this.text.value.length,bytes,limits.max_text_bytes || '∞');const invalid=preflight(this.text.value,this.files,limits);this.sendButton.disabled=!!invalid;this.error.textContent=invalid && invalid!=='empty'?tr(validationKeys[invalid]!):''; };
-    const send=async():Promise<void>=>{
-      const invalid=preflight(this.text.value,this.files,limits);if(invalid){this.error.textContent=tr(validationKeys[invalid]!);return;}
-      const split=(key:string):string[]=>(this.metaInputs.get(key)?.value || '').split(',').map(s=>s.trim()).filter(Boolean);
-      const meta=mail?{subject:this.metaInputs.get('subject')?.value || '',to:split('to'),cc:split('cc'),bcc:split('bcc'),in_reply_to:this.metaInputs.get('in_reply_to')?.value}:undefined;
-      this.sendButton.disabled=true;this.text.disabled=true;this.filesInput.disabled=true;
-      for(const input of this.metaInputs.values())input.disabled=true;
-      // Submission transfers a snapshot to the failed-send registry before the
-      // composer is cleared. Editing a new draft cannot change an explicit retry.
-      const text=this.text.value,files=[...this.files],reply=this.reply,fields=[...this.metaInputs.values()].map(input=>[input,input.value] as const);
-      const pending:SubmittedValues={text,files:[...files],reply,meta:Object.fromEntries(fields.map(([input,value])=>[input.name,value]))};
-      this.pendingSubmit=pending;
-      try {
-        await submit(text,files,meta);this.text.value='';this.files=[];this.updateFiles();
-        // Quote and Reply stay clickable while sending. Keep what they started.
-        if(this.reply===reply){this.reply='';this.context.hidden=true;}
-        for(const [input,value] of fields)if(input.value===value)input.value='';
-      }
-      catch(e){report(e,this.error);}finally{if(this.pendingSubmit===pending)this.pendingSubmit=null;this.text.disabled=false;this.filesInput.disabled=false;for(const input of this.metaInputs.values())input.disabled=false;count();this.settled();}
-    };
-    if (caps.has('thread_broadcast') && !mail) { const input=el('input');input.type='checkbox';input.onchange=()=>{this.broadcast=input.checked;}; tools.append(field(tr("js.extchat.broadcast"),input)); }
-    this.text.oninput=count;
-    this.text.onkeydown=e=>{if(e.key==='Enter' && (e.ctrlKey || e.metaKey)){e.preventDefault();void send();}};
-    this.host.onsubmit=e=>{e.preventDefault();void send();};
-    actions.append(tools,counter,this.sendButton);this.host.append(this.context,this.text,this.filesRow,actions,this.error);this.host.hidden=!caps.has('send');count();
-  }
-  // in_reply_to has no visible control, so it cannot hold a draft open by itself.
-  hasUnsavedDraft():boolean { return !!this.text.value.trim() || this.files.length>0 || !!this.reply || [...this.metaInputs].some(([key,input])=>key!=='in_reply_to' && !!input.value.trim()); }
-  updateFiles():void { this.filesRow.replaceChildren(...this.files.map((file,i)=>button(file.name+' ×',()=>{this.files.splice(i,1);this.updateFiles();this.text.dispatchEvent(new Event('input'));},'ec-attachment'))); }
-  quote(m:Message):void {this.reply=m.ext_msg_id;this.context.replaceChildren(el('span','',unescapeText(m.plain_fallback || m.text_md)),button(tr("js.extchat.close"),()=>{this.reply='';this.context.hidden=true;}));this.context.hidden=false;this.text.focus();}
-  mailReply(m:Message):void {this.metaInputs.get('subject')!.value=m.mail_meta?.subject || '';this.metaInputs.get('to')!.value=m.sender_ext_id;this.metaInputs.get('in_reply_to')!.value=m.ext_msg_id;this.text.focus();}
-  // Same-document remount only: reinstall a captured draft verbatim. The
-  // quoted-reply label is carried separately because the quoted message may
-  // not be loaded yet; focus is never taken.
-  restoreDraft(text:string,files:File[],reply:string,replyText:string,broadcast:boolean,meta:Readonly<Record<string,string>>):void {
-    this.text.value=text;this.files=[...files];this.reply=reply;this.broadcast=broadcast;
-    for(const [key,input] of this.metaInputs)input.value=meta[key] ?? '';
-    this.updateFiles();
-    if(reply){this.context.replaceChildren(el('span','',replyText),button(tr("js.extchat.close"),()=>{this.reply='';this.context.hidden=true;}));this.context.hidden=false;}
-    else{this.context.hidden=true;this.context.replaceChildren();}
-    const box=this.host.querySelector('input[type=checkbox]') as HTMLInputElement|null;if(box)box.checked=broadcast;
-    this.text.dispatchEvent(new Event('input'));
-  }
-}
 // One formatter per UI language; building one per row is measurably slow.
 let dayFormat:{lang:string|undefined;format:Intl.DateTimeFormat}|undefined;
 function dayLabel(ms:number):string {
@@ -98,14 +32,27 @@ type TimelineRow = Message | {divider:true} | {dateMs:number;before:string};
 const messageRowKey=(m:Message):string=>'msg:'+messageKey(m);
 const timelineKey=(row:TimelineRow):string=>'divider' in row?'unread':'dateMs' in row?'date:'+row.before:messageRowKey(row);
 export interface Attempt {payload:SendPayload;files:File[];retryAt:number;error:string}
-export interface RoomOptions { api:ChatAPI; plugin:string; workspace:string; room:Conversation; caps:ReadonlySet<string>; limits:Limits; ctx:RenderContext; thread?:string; mail?:boolean; submitTo?(text:string,files:File[],meta?:MailMeta):Promise<void>; sent?(m:Message):void; selected?():void; settled?():void; relocate?(source:RoomPane,m:Message,attempt?:Attempt):Promise<void> }
+const you=():string=>tr("js.extchat.you") || say('나','You');
+const clock=(ms:number):string=>new Date(ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+// One person's photo, or their initials. A room of several people has an icon.
+const roomPicture=(plugin:string,room:Conversation,person:User|undefined):Element=>person || room.kind==='dm'
+  ?avatar(plugin,person?.display_name || room.display_name,person?.avatar_blob_id,person?.avatar_ext_ref):icon(room.kind?.startsWith('channel_')?'network':'users');
+const pictureKey=(room:Conversation,person:User|undefined):unknown[]=>[room.kind,person?.display_name || room.display_name,!!person,person?.avatar_blob_id,person?.avatar_ext_ref];
+// A pending row has no sender id yet. Only the user's own messages are pending.
+const ownMessage=(m:Message):boolean=>!!m.sender_is_self || !m.sender_ext_id && m.delivery_state!=='committed';
+// Where a row sits in its run: the first one carries the sender, and the last
+// one of a minute carries the time.
+export interface RowPlace { grouped:boolean; timed:boolean }
+export interface RoomOptions { api:ChatAPI; plugin:string; workspace:string; room:Conversation; caps:ReadonlySet<string>; limits:Limits; ctx:RenderContext; thread?:string; mail?:boolean; submitTo?(text:string,files:File[],meta?:MailMeta):Promise<void>; sent?(m:Message):void; selected?():void; settled?():void; relocate?(source:RoomPane,m:Message,attempt?:Attempt):Promise<void>; notices?:NoticePrefs; hydrated?():void }
 export class RoomPane {
   readonly host=el('section','ec-pane ec-room'); readonly timeline=el('div','ec-timeline'); readonly rowsHost=el('div');
   readonly list=new KeyedList<TimelineRow>(this.rowsHost); readonly composer:Composer; readonly tray:ProposalTray;
   readonly options:RoomOptions; readonly generation=new Generation(); readonly proposalGeneration=new Generation(); readonly error=el('div','ec-error'); readonly ephemeral=el('div','ec-ephemeral');
   readonly older:HTMLButtonElement; readonly cursor:ReadCursor; readonly initialCursor:number; readonly initialCursorID:string; readonly attempts=new Map<string,Attempt>();
   rows:Message[]=[]; hasOlder=false; backfillCursor=''; backfillExhausted=false; loadingOlder=false; settleTimer=0; disposed=false; threadPane:RoomPane|null=null;
-  readonly title=el('strong');readonly topic=el('small','ec-muted');
+  readonly title=el('strong');readonly topic=el('small','ec-muted');readonly identity=el('span','ec-room-identity');identitySignature='';readonly mute=button('',()=>this.toggleMute(),'ec-icon-button ec-room-mute');
+  // The end of the timeline is in view and should stay there. Scrolling up ends it.
+  following=false;resized:ResizeObserver|undefined;dragDepth=0;me:User|undefined;
   readonly threadHost=el('aside','ec-thread ec-detail'); readonly preferences=el('div','ec-room-prefs'); readonly header=el('header','ec-room-header');
   // Closed threads that still hold a draft or an undelivered send, by root id.
   readonly threads=new Map<string,RoomPane>(); readonly scroll=new ScrollMemory(); readonly retries=new Map<string,HTMLButtonElement>();
@@ -119,19 +66,56 @@ export class RoomPane {
   suspended=false; renderPending=false; retryTimer=0;
   constructor(options:RoomOptions,active=true) {
     this.suspended=!active;this.options=options;const {room,caps,limits,api}=options;this.cursor=new ReadCursor(room.local_last_read_ts_ms,room.local_last_read_ext_msg_id);this.initialCursor=this.cursor.ts;this.initialCursorID=this.cursor.id;
-    const header=this.header;this.title.textContent=options.thread?tr("js.extchat.thread"):room.display_name;this.topic.textContent=room.topic;header.append(this.title,this.topic);
+    const header=this.header;this.title.textContent=options.thread?tr("js.extchat.thread"):room.display_name;this.topic.textContent=room.topic;
+    const heading=el('div','ec-room-heading');heading.append(this.title,this.topic);header.append(this.identity,heading);
+    // The panel around a thread already names it.
+    header.hidden=!!options.thread;
     if(!options.thread) {
-      this.prefControls();
-      if(caps.has('member_roster')) header.append(button(tr("js.extchat.members"),()=>{void this.members();}));
-      header.append(this.preferences);
+      this.showIdentity();this.prefControls();header.append(this.preferences);
+      if(options.notices){this.syncMute();header.append(this.mute);}
+      if(caps.has('member_roster')){const members=button('',()=>{void this.members();},'ec-room-members');members.append(icon('users'),el('span','',tr("js.extchat.members")));header.append(members);}
     }
     this.older=button(tr("js.extchat.older"),()=>{void this.load(true);});this.timeline.tabIndex=0;this.timeline.setAttribute('aria-label',tr("js.extchat.messages"));
-    this.timeline.append(this.older,this.rowsHost);this.timeline.onscroll=()=>{this.scrollTopSaved=this.timeline.scrollTop;if(this.timeline.scrollTop<8 && this.hasOlder) void this.load(true);this.settle();};
+    this.timeline.append(this.older,this.rowsHost);this.timeline.onscroll=()=>{const before=this.scrollTopSaved;this.scrollTopSaved=this.timeline.scrollTop;if(this.scrollTopSaved<before)this.following=false;if(this.timeline.scrollTop<8 && this.hasOlder) void this.load(true);this.settle();};
     this.composer=new Composer(caps,limits,(text,files,meta)=>options.submitTo ? options.submitTo(text,files,meta) : this.submit(text,files,meta),!!options.mail);
     this.composer.settled=()=>this.options.settled?.();
+    // A growing composer or a panel beside the room changes the timeline's box.
+    if(typeof ResizeObserver!=='undefined'){this.resized=new ResizeObserver(()=>{if(this.following)this.pinBottom();});this.resized.observe(this.timeline);}
+    // Load events do not bubble. Pictures arrive after the row was measured.
+    this.timeline.addEventListener('load',()=>{if(this.following)this.pinBottom();},true);
+    if(this.composer.attaches)this.acceptDrops();
     if(!options.thread) { const broadcast=this.composer.host.querySelector('input[type=checkbox]')?.closest('label');if(broadcast)broadcast.remove(); }
     this.tray=new ProposalTray(api);this.host.append(header,this.error,this.timeline,this.ephemeral,this.tray.host,this.composer.host);
     if(active){void this.load();void this.proposals();}
+  }
+  pinBottom():void { if(!this.timeline || this.suspended)return;this.following=true;this.timeline.scrollTop=this.timeline.scrollHeight;this.scrollTopSaved=this.timeline.scrollTop; }
+  acceptDrops():void {
+    const {host}=this,end=():void=>{this.dragDepth=0;delete host.dataset.dropping;};
+    const over=(run:(e:DragEvent)=>void)=>(e:DragEvent):void=>{if(!dragsFiles(e.dataTransfer))return;e.preventDefault();e.stopPropagation();run(e);};
+    host.ondragenter=over(()=>{this.dragDepth++;host.dataset.dropping=dropHint();});
+    host.ondragover=over(e=>{e.dataTransfer!.dropEffect='copy';});
+    host.ondragleave=over(()=>{if(--this.dragDepth<=0)end();});
+    host.ondrop=over(e=>{end();this.composer.addFiles(Array.from(e.dataTransfer!.files));});
+  }
+  target():NoticeTarget { const {plugin,workspace,room}=this.options;return {plugin,workspace,room:room.conversation_ext_id}; }
+  toggleMute():void { this.options.notices?.toggleRoom(this.target(),!!this.options.room.is_muted); }
+  syncMute():void {
+    const {notices,room}=this.options;if(!notices || !this.mute)return;
+    const muted=notices.roomMuted(this.target(),!!room.is_muted),label=muted?say('이 대화 알림 켜기','Unmute this chat'):say('이 대화 알림 끄기','Mute this chat');
+    if(this.mute.title===label)return;
+    this.mute.title=label;this.mute.setAttribute('aria-label',label);this.mute.setAttribute('aria-pressed',String(muted));this.mute.replaceChildren(icon(muted?'bell-off':'bell'));
+  }
+  showIdentity():void {
+    if(!this.identity || this.options.thread)return;const {plugin,workspace,room}=this.options,person=roomPerson(plugin,workspace,room);
+    const signature=JSON.stringify(pictureKey(room,person));if(signature===this.identitySignature)return;
+    this.identitySignature=signature;this.identity.replaceChildren(roomPicture(plugin,room,person));
+  }
+  async hydrate():Promise<void> {
+    const {api,plugin,workspace,caps,room}=this.options;if(this.disposed || this.suspended || !caps)return;
+    const senders=this.rows.filter(m=>m.sender_ext_id && !m.sender_avatar_blob_id && !m.sender_avatar_ext_ref).map(m=>m.sender_ext_id);
+    const roster=!this.options.thread && unresolved(plugin,workspace,room);
+    if((senders.length || roster) && await hydrateSenders({api,plugin,workspace,caps},room.conversation_ext_id,senders,roster) && !this.disposed)this.render();
+    if(!this.disposed && !this.suspended){this.showIdentity();this.options.hydrated?.();}
   }
   *retainedPanes():Generator<RoomPane> { yield this;if(this.threadPane)yield this.threadPane;yield* this.threads.values(); }
   hasUnsavedDrafts():boolean { for(const pane of this.retainedPanes())if(pane.attempts.size || pane.composer.hasUnsavedDraft())return true;return false; }
@@ -155,15 +139,27 @@ export class RoomPane {
     if(!this.options.thread && this.title.textContent!==room.display_name)this.title.textContent=room.display_name;
     if(this.topic.textContent!==room.topic)this.topic.textContent=room.topic;
     if(old.agent_read_opt_in!==room.agent_read_opt_in || old.allow_approval_mode!==room.allow_approval_mode || old.pinned_local!==room.pinned_local)this.prefControls();
+    this.showIdentity();this.syncMute();
     this.threadPane?.updateRoom(room);for(const thread of this.threads.values())thread.updateRoom(room);
   }
   prefControls():void {
     const {api,plugin,workspace,room,caps}=this.options;
     this.preferences.replaceChildren();
-    for(const [key,label] of [['agent_read_opt_in',"js.extchat.agent_read"],['allow_approval_mode',"js.extchat.allow_approval"],...(caps.has('pin')?[['pinned_local',"js.extchat.pin"]] as const:[])] as const) {
-      const k=key as 'agent_read_opt_in'|'allow_approval_mode'|'pinned_local';
-      const b=button(tr(label),()=>{b.disabled=true;void api.call(api.room(plugin,room.conversation_ext_id)+'/prefs','PATCH',{workspace_id:workspace,[k]:!room[k]}).then(()=>{room[k]=!room[k];this.prefControls();}).catch(e=>report(e,this.error)).finally(()=>{b.disabled=false;});},'ec-pill');
-      b.setAttribute('aria-pressed',String(room[k]));this.preferences.append(b);
+    // The button shows the new state at once and goes back if the save fails.
+    const save=(b:HTMLButtonElement,k:'agent_read_opt_in'|'allow_approval_mode'|'pinned_local',show:(on:boolean)=>void):void=>{
+      if(b.getAttribute('aria-busy')==='true')return;const next=!this.options.room[k];b.setAttribute('aria-busy','true');show(next);
+      void api.call(api.room(plugin,room.conversation_ext_id)+'/prefs','PATCH',{workspace_id:workspace,[k]:next}).then(()=>{this.options.room[k]=next;show(next);},e=>{show(!!this.options.room[k]);report(e,this.error);}).finally(()=>b.removeAttribute('aria-busy'));
+    };
+    for(const [k,label,hint] of [
+      ['agent_read_opt_in',"js.extchat.agent_read",say('에이전트가 이 대화의 메시지를 읽을 수 있습니다','Agents can read the messages in this chat')],
+      ['allow_approval_mode',"js.extchat.allow_approval",say('에이전트가 이 대화로 보낼 메시지의 승인을 요청할 수 있습니다','Agents can ask you to approve messages to this chat')],
+    ] as const) {
+      const b=button('',()=>save(b,k,show),'ec-switch'),show=(on:boolean):void=>{b.setAttribute('aria-checked',String(on));b.title=hint+' · '+tr(on?"js.dc.on":"js.dc.off");};
+      b.setAttribute('role','switch');b.append(el('span','ec-switch-label',tr(label)),el('i','ec-switch-track'));show(!!room[k]);this.preferences.append(b);
+    }
+    if(caps.has('pin')){
+      const b=button('',()=>save(b,'pinned_local',show),'ec-icon-button ec-room-pin'),show=(on:boolean):void=>{b.setAttribute('aria-pressed',String(on));};
+      b.title=tr("js.extchat.pin");b.setAttribute('aria-label',b.title);b.append(icon('pin'));show(!!room.pinned_local);this.preferences.append(b);
     }
   }
   async proposals():Promise<void> {
@@ -204,11 +200,11 @@ export class RoomPane {
       const retained=older?this.rows:this.rows.filter(m=>m.delivery_state!=='committed' && this.attempts.has(m.client_msg_id));
       this.rows=mergeMessages(retained,messages);
       this.hasOlder=page.has_more_older || (caps.has('sync_backfill') && !this.backfillExhausted);this.older.hidden=!this.hasOlder;
-      const firstLoad=!this.list.nodes.size;this.render();
+      const firstLoad=!this.list.nodes.size,atEnd=!older && (firstLoad || nearBottom(this.timeline));this.render();
       if(older)this.timeline.scrollTop+=this.timeline.scrollHeight-beforeHeight;
       else if(this.pendingScroll){const tops=this.pendingScroll;this.pendingScroll=null;const hosts=this.scrollers();tops.forEach((top,i)=>{const host=hosts[i];if(host)host.scrollTop=top;});}
-      else if(firstLoad)this.timeline.scrollTop=this.timeline.scrollHeight;
-      this.settle();if(settled)this.options.settled?.();
+      else if(atEnd)this.pinBottom();else this.following=false;
+      void this.hydrate();this.settle();if(settled)this.options.settled?.();
     }catch(e){if(!this.disposed && this.generation.current(gen))report(e,this.error);}finally{if(older)this.loadingOlder=false;}
   }
   render():void {
@@ -225,22 +221,28 @@ export class RoomPane {
   project():void {
     let divided=false,day='';const rows:TimelineRow[]=[];
     for(const row of this.rows){const rowDay=localDayKey(row.ts_ms);if(rowDay && rowDay!==day){day=rowDay;rows.push({dateMs:row.ts_ms,before:messageKey(row)});}if(!divided && (row.ts_ms>this.initialCursor || (row.ts_ms===this.initialCursor && byteCompare(row.ext_msg_id,this.initialCursorID)>0)) && row.delivery_state==='committed'){if(this.initialCursor>0)rows.push({divider:true});divided=true;}rows.push(row);}
-    const groups=new Map(this.rows.map((m,i)=>[messageKey(m),groupedMessage(this.rows[i-1],m)]));
+    const {plugin,workspace,room}=this.options,directory=userDirectory(plugin,workspace);noteSenders(plugin,workspace,room.conversation_ext_id,this.rows);this.me=selfUser(plugin,workspace,this.rows.findLast(m=>m.sender_is_self && m.sender_ext_id)?.sender_ext_id);
+    const places=new Map(this.rows.map((m,i):[string,RowPlace]=>{const next=this.rows[i+1];return [messageKey(m),{grouped:groupedMessage(this.rows[i-1],m),timed:!next || !groupedMessage(m,next) || clock(next.ts_ms)!==clock(m.ts_ms)}];}));
     this.list.update(rows,
       timelineKey,
-      m=>'divider' in m?el('div','ec-new',tr("js.extchat.new_messages")):'dateMs' in m?el('div','ec-date-sep',dayLabel(m.dateMs)):this.message(m,groups.get(messageKey(m))),
-      m=>'divider' in m?'new':'dateMs' in m?dayLabel(m.dateMs):JSON.stringify([m,groups.get(messageKey(m)),userDirectory(this.options.plugin,this.options.workspace).get(m.sender_ext_id)]));
+      m=>'divider' in m?el('div','ec-new',tr("js.extchat.new_messages")):'dateMs' in m?el('div','ec-date-sep',dayLabel(m.dateMs)):this.message(m,places.get(messageKey(m))),
+      m=>'divider' in m?'new':'dateMs' in m?dayLabel(m.dateMs):JSON.stringify([m,places.get(messageKey(m)),ownMessage(m)?this.me:directory.get(m.sender_ext_id)]));
   }
-  message(m:Message,grouped=false):HTMLElement {
-    const {caps,ctx,limits}=this.options, row=el('article','ec-message');row.dataset.message=m.ext_msg_id;
-    const name=m.sender_display_name || userDirectory(this.options.plugin,this.options.workspace).get(m.sender_ext_id)?.display_name || m.sender_ext_id;
-    if(grouped)row.classList.add('ec-msg-grouped');if(m.sender_is_self)row.classList.add('ec-msg-self');
-    if(!grouped)row.append(avatar(ctx.plugin,name || tr("js.extchat.you"),m.sender_avatar_blob_id));
-    const head=el('div','ec-message-head'),sender=m.sender_ext_id?button(name,()=>ctx.mention(m.sender_ext_id),'ec-sender'):el('span','ec-sender',tr("js.extchat.you"));if(!grouped)head.append(sender);head.append(el('time','ec-muted',new Date(m.ts_ms).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})));row.append(head);
-    if(m.deleted_at_ms){row.append(el('p','ec-muted',tr("js.extchat.deleted")));return row;}
-    if(m.reply_to_ext_msg_id)row.append(button([m.reply_preview?.sender_name,m.reply_preview?.snippet || tr("js.extchat.quote")].filter(Boolean).join(' · '),()=>ctx.quote(m.reply_to_ext_msg_id),'ec-quote'));
-    row.append(renderBody(m.text_md,m.ext_tags_json,ctx));
-    for(const a of m.attachments || []){const link=el('a','ec-attachment',a.filename);link.href=blobURL(ctx.plugin,a.ext_ref || 'blob:'+a.blob_id,'full',true);link.download=a.filename;row.append(link);}
+  message(m:Message,{grouped,timed}:RowPlace={grouped:false,timed:true}):HTMLElement {
+    const {caps,ctx,limits,plugin,workspace}=this.options, row=el('article','ec-message'),own=ownMessage(m);row.dataset.message=m.ext_msg_id;
+    const user=(own?this.me:undefined) || userDirectory(plugin,workspace).get(m.sender_ext_id),name=m.sender_display_name || user?.display_name || m.sender_ext_id;
+    if(grouped)row.classList.add('ec-msg-grouped');if(own)row.classList.add('ec-msg-self');
+    if(!grouped){
+      const head=el('div','ec-message-head'),label=own || !m.sender_ext_id?you():name,sender=m.sender_ext_id?button(label,()=>ctx.mention(m.sender_ext_id),'ec-sender'):el('span','ec-sender',label);if(own && name)sender.title=name;head.append(sender);
+      row.append(avatar(ctx.plugin,name || you(),m.sender_avatar_blob_id || user?.avatar_blob_id,m.sender_avatar_ext_ref || user?.avatar_ext_ref),head);
+    }
+    const line=el('div','ec-bubble-line'),stack=el('div','ec-bubble-stack'),bubble=el('div','ec-bubble'),time=el('time','ec-muted ec-message-time'+(timed?'':' quiet'),clock(m.ts_ms));time.title=new Date(m.ts_ms).toLocaleString();
+    line.append(stack,time);row.append(line);
+    if(m.deleted_at_ms){bubble.classList.add('deleted');bubble.append(el('span','ec-muted',tr("js.extchat.deleted")));stack.append(bubble);return row;}
+    if(m.reply_to_ext_msg_id)bubble.append(button([m.reply_preview?.sender_name,m.reply_preview?.snippet || tr("js.extchat.quote")].filter(Boolean).join(' · '),()=>ctx.quote(m.reply_to_ext_msg_id),'ec-quote'));
+    if(m.text_md || !m.attachments?.length)bubble.append(renderBody(m.text_md,m.ext_tags_json,ctx));
+    if(bubble.childElementCount)stack.append(bubble);
+    for(const a of m.attachments || [])stack.append(attachmentNode(ctx.plugin,a,caps.has('attachments_in')));
     const acts=el('div',m.delivery_state==='committed'?'ec-message-actions':'ec-delivery-actions'),meta=el('div','ec-message-meta');
     const action=(b:HTMLButtonElement,name:string):HTMLButtonElement=>{const label=b.textContent || '';b.title=label;b.setAttribute('aria-label',label);b.replaceChildren(icon(name));return b;};
     if(m.delivery_state==='committed'){
@@ -263,7 +265,7 @@ export class RoomPane {
         this.retries.set(m.client_msg_id,retry);acts.append(retry,holdButton(tr("js.extchat.dismiss"),()=>this.discard(attempt)));
       }
     }
-    if(meta.childElementCount)row.append(meta);if(acts.childElementCount)row.append(acts);return row;
+    if(meta.childElementCount)stack.append(meta);if(acts.childElementCount)stack.append(acts);return row;
   }
   async mutate(m:Message,suffix:string,method:string,body?:Record<string,unknown>):Promise<void>{
     const {api,plugin,workspace,room}=this.options;
@@ -275,9 +277,21 @@ export class RoomPane {
   }
   async members():Promise<void>{
     const {api,plugin,workspace,room,ctx}=this.options,parent=this.host.parentElement;if(!parent)return;const panel=detailPanel(parent,tr("js.extchat.members")),body=panel.body,error=el('div','ec-error');let cursor='';
-    const more=button(tr("js.extchat.more"),()=>{void load();});
-    const load=async():Promise<void>=>{try{const r=await api.call<MembersResult>(api.room(plugin,room.conversation_ext_id)+'/members'+query({workspace_id:workspace,cursor}));const users=userDirectory(plugin,workspace);for(const u of r.users || [])users.set(u.ext_user_id,u);for(const m of r.members || []){const u=users.get(m.ext_user_id),row=el('div','ec-person');row.append(button(u?.display_name || m.ext_user_id,()=>ctx.mention(m.ext_user_id)),el('small','ec-muted',[u?.department,u?.title,m.role].filter(Boolean).join(' / ')));body.append(row);}this.render();cursor=r.next_cursor || '';more.hidden=!cursor;}catch(e){report(e,error);}};
-    body.append(error,more);await load();
+    panel.host.classList.add('ec-members');const count=el('span','ec-count'),rows=el('div','ec-member-list');count.hidden=true;panel.heading.append(count);
+    const more=button(tr("js.extchat.more"),()=>{void load();});more.hidden=true;
+    const load=async():Promise<void>=>{try{
+      const r=await api.call<MembersResult>(api.room(plugin,room.conversation_ext_id)+'/members'+query({workspace_id:workspace,cursor}));const users=userDirectory(plugin,workspace);for(const u of r.users || [])users.set(u.ext_user_id,u);if(!cursor)noteRoster(plugin,workspace,room.conversation_ext_id,r);
+      for(const m of r.members || [])rows.append(this.memberRow(m,users.get(m.ext_user_id),()=>ctx.mention(m.ext_user_id)));
+      this.render();this.showIdentity();this.options.hydrated?.();cursor=r.next_cursor || '';more.hidden=!cursor;count.hidden=false;count.textContent=rows.childElementCount+(cursor?'+':'');
+    }catch(e){report(e,error);}};
+    body.append(error,rows,more);await load();
+  }
+  memberRow(m:{ext_user_id:string;role:string},user:User|undefined,open:()=>void):HTMLElement {
+    const name=user?.display_name || m.ext_user_id,row=button('',open,'ec-member-row'),text=el('span','ec-member-text'),line=el('span','ec-member-line');
+    if(user?.is_self)line.append(el('strong','',you()),el('small','ec-muted ec-member-real',name));else line.append(el('strong','',name));
+    if(m.role==='owner' || m.role==='admin')line.append(el('span','ec-role',m.role==='owner'?say('소유자','Owner'):say('관리자','Admin')));
+    const detail=[user?.department,user?.title].filter(Boolean).join(' · ');text.append(line);if(detail)text.append(el('small','ec-muted ec-member-detail',detail));
+    row.append(avatar(this.options.plugin,name,user?.avatar_blob_id,user?.avatar_ext_ref),text);return row;
   }
   openThread(id:string):void {
     const parent=this.host.parentElement;if(!parent)return;
@@ -333,8 +347,8 @@ export class RoomPane {
   }
   async sendAttempt(attempt:Attempt):Promise<void>{
     if(attempt.retryAt>Date.now())return;const {api,plugin,workspace}=this.options,p=attempt.payload;
-    const now=Date.now(),pending:Message={plugin_id:plugin,workspace_ext_id:workspace,conversation_ext_id:p.conversation_ext_id,client_msg_id:p.client_msg_id,ext_msg_id:'pending:'+p.client_msg_id,delivery_state:'sending',delivery_error:'',ts_ms:now,sort_key:String(now).padStart(20,'0')+':00000000000000000000',sender_ext_id:'',text_md:p.text_md,plain_fallback:p.text_md,ext_tags_json:'',thread_root_id:p.thread_root_id || '',thread_broadcast:!!p.thread_broadcast,reply_to_ext_msg_id:p.reply_to_ext_msg_id || '',mail_meta:p.mail_meta,deleted_at_ms:0};
-    this.rows=mergeMessages(this.rows,[pending]);this.render();
+    const now=Date.now(),pending:Message={plugin_id:plugin,workspace_ext_id:workspace,conversation_ext_id:p.conversation_ext_id,client_msg_id:p.client_msg_id,ext_msg_id:'pending:'+p.client_msg_id,delivery_state:'sending',delivery_error:'',ts_ms:now,sort_key:String(now).padStart(20,'0')+':00000000000000000000',sender_ext_id:'',sender_is_self:true,text_md:p.text_md,plain_fallback:p.text_md,ext_tags_json:'',thread_root_id:p.thread_root_id || '',thread_broadcast:!!p.thread_broadcast,reply_to_ext_msg_id:p.reply_to_ext_msg_id || '',mail_meta:p.mail_meta,deleted_at_ms:0};
+    this.rows=mergeMessages(this.rows,[pending]);this.render();this.pinBottom();
     let delivered:Message|undefined,echoed=false;
     try{const result=await api.send(plugin,p,attempt.files);delivered=result.message;this.rows=mergeMessages(this.rows,[delivered]);this.attempts.delete(p.client_msg_id);}
     catch(e){
@@ -342,7 +356,7 @@ export class RoomPane {
       echoed=this.attempts.get(p.client_msg_id)!==attempt;
       attempt.error=e instanceof Error?e.message:String(e);pending.conversation_ext_id=p.conversation_ext_id;pending.delivery_state='failed';pending.delivery_error=attempt.error;if(!echoed)this.rows=mergeMessages(this.rows,[pending]);
     }
-    this.render();
+    this.render();if(this.following)this.pinBottom();
     // Resolving a folder is separate from delivery: a refresh failure must never
     // turn an authoritative successful send back into a retryable send.
     if(!this.disposed && !echoed)try{await this.options.relocate?.(this,delivered || pending,delivered?undefined:attempt);}catch(e){report(e,this.error);}
@@ -368,7 +382,7 @@ export class RoomPane {
   }
   dispose():void{
     if(this.disposed)return;this.disposed=true;this.generation.next();this.proposalGeneration.next();window.clearTimeout(this.settleTimer);window.clearTimeout(this.retryTimer);
-    this.threadPane?.dispose();for(const thread of this.threads.values())thread.dispose();this.threads.clear();this.retries.clear();this.threadHost.remove();
+    this.threadPane?.dispose();for(const thread of this.threads.values())thread.dispose();this.threads.clear();this.retries.clear();this.threadHost.remove();this.composer.release();this.resized?.disconnect();
   }
 }
 // Clean panes kept for quick switching. Panes with drafts, undelivered sends or
@@ -457,25 +471,38 @@ export class ChatView extends PaneView<RoomPane> {
     if(this.narrow)this.host.dataset.chatPane=this.chatPane;else delete this.host.dataset.chatPane;
     this.placeBack();this.activate();
   }
+  // Reads the directory once per workspace, then only names it did not hold.
+  pictureList():void { if(!this.suspended && !this.disposed && this.rooms.length)void this.hydratePeers(); }
+  override activate():void { super.activate();this.pictureList(); }
+  override update(rooms:Conversation[]):void { super.update(rooms);this.pictureList(); }
+  noticesChanged():void { for(const pane of this.retainedPanes())pane.syncMute();this.refreshRooms(); }
+  muted(c:Conversation):boolean { const {notices,plugin,workspace}=this.options;return notices?notices.roomMuted({plugin,workspace,room:c.conversation_ext_id},!!c.is_muted):!!c.is_muted; }
+  peer(c:Conversation):User|undefined { return roomPerson(this.options.plugin,this.options.workspace,c); }
+  async hydratePeers():Promise<void> {
+    const {api,plugin,workspace,caps}=this.options;
+    if(await hydratePeers({api,plugin,workspace,caps},this.rooms) && !this.disposed){this.refreshRooms();this.pane?.render();this.pane?.showIdentity();}
+  }
   placeBack():void {
     if(!this.narrow || !this.pane)this.back.remove();
     else if(this.back.parentElement!==this.pane.header)this.pane.header.prepend(this.back);
   }
   override renderRooms():void{
     const visible=filterRooms(this.rooms,this.filter || 'all',this.searchText);
-    this.empty.hidden=visible.length>0;
+    const {plugin,workspace}=this.options,me=selfUser(plugin,workspace)?.display_name;this.empty.hidden=visible.length>0;
     for(const b of this.filters.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.filter===this.filter));
     this.list.update(visible,c=>c.conversation_ext_id,c=>{const b=button('',()=>this.pick(c.conversation_ext_id),'ec-room-link'+(this.selected===c.conversation_ext_id?' active':''));
       if(this.selected===c.conversation_ext_id)b.setAttribute('aria-current','true');
-      b.append(c.kind==='dm'?avatar(this.options.plugin,c.display_name):icon(c.kind.startsWith('channel_')?'network':'users'));
+      b.append(roomPicture(plugin,c,this.peer(c)));
       const text=el('span','ec-room-text'),top=el('span','ec-room-line'),bottom=el('span','ec-room-line');
       top.append(el('strong','',(c.kind.startsWith('channel_')?'# ':'')+c.display_name));
-      if(c.pinned_local || c.is_muted)top.append(el('small','ec-muted',c.pinned_local?'◆':'◇'));
+      const mark=(name:string,label:string):void=>{const n=el('span','ec-room-mark ec-mark-'+name);n.title=label;n.setAttribute('role','img');n.setAttribute('aria-label',label);n.append(icon(name));top.append(n);};
+      if(c.pinned_local)mark('pin',tr("js.extchat.pin"));if(this.muted(c))mark('bell-off',say('알림 꺼짐','Muted'));
       const ts=c.last_activity_ts_ms || c.last_message_ts_ms;if(ts)top.append(el('time','ec-muted',new Date(ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})));
-      const preview=c.last_message_preview?(c.kind!=='dm' && c.last_message_sender_name?c.last_message_sender_name+': ':'')+c.last_message_preview:c.topic;
+      const sender=c.last_message_sender_name && c.last_message_sender_name===me?you():c.last_message_sender_name;
+      const preview=c.last_message_preview?(c.kind!=='dm' && sender?sender+': ':'')+c.last_message_preview:c.topic;
       if(preview)bottom.append(el('small','ec-room-preview',preview));
       if(c.unread_count)bottom.append(el('span','ec-unread'+(c.unread_mention_count?' mention':''),String(c.unread_count)));
-      text.append(top);if(bottom.childElementCount)text.append(bottom);b.append(text);return b;},c=>JSON.stringify([c,this.selected===c.conversation_ext_id]));
+      text.append(top);if(bottom.childElementCount)text.append(bottom);b.append(text);return b;},c=>JSON.stringify([c,this.selected===c.conversation_ext_id,this.muted(c),c.last_message_sender_name===me,...pictureKey(c,this.peer(c))]));
     if(!this.rooms.length){this.selected='';this.pane=null;this.content.replaceChildren(el('p','ec-empty',tr("js.extchat.no_rooms")));this.showPane('rooms');}
     else if(!this.rooms.some(c=>c.conversation_ext_id===this.selected))this.select(filterRooms(this.rooms,'all')[0]!.conversation_ext_id);
   }
@@ -487,7 +514,7 @@ export class ChatView extends PaneView<RoomPane> {
   select(id:string):void{
     this.pane?.setActive(false);this.pane?.threadHost.remove();this.selected=id;this.synced=null;const room=this.rooms.find(c=>c.conversation_ext_id===id);
     if(room){
-      const pane=this.panes.get(id) || new RoomPane({...this.options,room,settled:()=>this.settled()},false);this.pane=pane;this.keep(id,pane);
+      const pane=this.panes.get(id) || new RoomPane({...this.options,room,settled:()=>this.settled(),hydrated:()=>{this.refreshRooms();void this.hydratePeers();}},false);this.pane=pane;this.keep(id,pane);
       this.content.replaceChildren(pane.host,...(pane.threadPane?[pane.threadHost]:[]));if(this.narrow)this.placeBack();this.activate();
     }else{this.pane=null;this.content.replaceChildren(el('p','ec-empty',tr("js.extchat.no_rooms")));}
     this.refreshRooms();this.options.selected?.();
