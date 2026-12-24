@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1099a9f8fb5bd768
 sage-review-completeness-reviewed: 1099a9f8fb5bd768
+completed: 2026-12-24
 ---
 
 # Split Wave 2 Oversized Dashboard Settings Panel Scripts (`dashboard-settings-{rows,appearance,account-harness,voice}.js`) `<= 30 KiB`
@@ -103,3 +104,30 @@ Out of scope: `dashboard-settings-tiers-*.js`, `dashboard-settings.css`, `pages.
    - Run `node --test` on all affected JS tests (`internal/wsdashboard/frontend-settings.test.js`, `internal/wsdashboard/frontend-settings-search.test.js`, `internal/wsdashboard/frontend-settings-section.test.js`, `internal/wsdashboard/frontend-compaction-widget.test.js`, `internal/wsdashboard/frontend-settings-account-rework.test.js`, `internal/wsdashboard/frontend-harness-binary-picker.test.js`, `internal/wsdashboard/frontend-choices-refresh.test.js`, `internal/wsdashboard/frontend-settings-voice.test.js`, `internal/wsdashboard/testdata/settings-session-harness.test.cjs`, `internal/wsdashboard/testdata/tier-routing-ui.test.cjs`, `internal/wsdashboard/testdata/settings-workflow-mode.test.cjs`, `internal/wsdashboard/testdata/settings-multiline-row.test.cjs`).
    - Run `go test -count=1 ./internal/frontendcontract/...` and `go test -count=1 -run 'TestSettings|TestTierRouting' ./internal/wsdashboard`.
    - Run `go test -count=1 -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent`.
+
+### Result (d34d3c9b) - 2026-12-24
+
+- **Landed (`537fb76137376b773907bafe0f1262ee0c246d38..d34d3c9b2f5fad79bd9d6297be35eb6f4d694b01`):**
+  - Mechanically split all 4 oversized dashboard settings panel scripts into 8 standalone-IIFE files (`<= 30,720 B`, LF-only `CR=0`), keeping original filenames and `window.WsSettings*` public export footers (including `computeEffectiveVoiceConfig` in `dashboard-settings-voice.js`):
+    - `dashboard-settings-rows-controls.js` (`21,326 B`, `482 L`, `CR=0`) + `dashboard-settings-rows.js` (`26,733 B`, `577 L`, `CR=0`) via `window.WsSettingsRowsControls`
+    - `dashboard-settings-appearance-controls.js` (`23,221 B`, `590 L`, `CR=0`) + `dashboard-settings-appearance.js` (`22,788 B`, `606 L`, `CR=0`) via `window.WsSettingsAppearanceControls`
+    - `dashboard-settings-account-harness-render.js` (`17,061 B`, `300 L`, `CR=0`) + `dashboard-settings-account-harness.js` (`25,484 B`, `588 L`, `CR=0`) via `window.WsSettingsAccountHarnessRender`
+    - `dashboard-settings-voice-modal.js` (`13,516 B`, `331 L`, `CR=0`) + `dashboard-settings-voice.js` (`29,378 B`, `751 L`, `CR=0`) via `window.WsSettingsVoiceModal`
+  - Registered each extracted helper immediately before its coordinator in `dashboardSettingsScriptFiles` (`agents-plugin-tool/internal/wsdashboard/script_bundles.go:26`), with zero edits to `pages.go`, `internal/frontendcontract/testdata/allowlist.tsv`, `.gitattributes`, or config manifests.
+  - Updated all 12 direct JS test harnesses (`frontend-settings.test.js` including `mountCompanionLevel`, `frontend-settings-search.test.js`, `frontend-settings-section.test.js`, `frontend-compaction-widget.test.js`, `frontend-settings-account-rework.test.js`, `frontend-harness-binary-picker.test.js`, `frontend-choices-refresh.test.js`, `frontend-settings-voice.test.js`, `testdata/settings-session-harness.test.cjs`, `testdata/tier-routing-ui.test.cjs`, `testdata/settings-workflow-mode.test.cjs`, `testdata/settings-multiline-row.test.cjs`).
+- **Verification:**
+  - Byte-size (`<= 30,720 B`), LF-only (`CR=0`), `node --check`, and untouched-file diff checks (`pages.go`, `allowlist.tsv`, `.gitattributes`): pass.
+  - `node --test` on all 12 affected JS tests + `frontend-settings-bundle.test.js`: 334/334 pass (0 fail, 0 skipped).
+  - `node --test` on 9 additional settings JS tests: 84/84 pass (0 fail, 0 skipped).
+  - `go test -count=1 ./internal/frontendcontract/...`: pass (`9.746s`).
+  - `go test -count=1 -run 'TestSettings|TestTierRouting' ./internal/wsdashboard`: pass (`18.252s`).
+  - `go test -count=1 -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent`: pass (`3.403s`).
+  - Full 4-lens `:large` review (`code-review-correctness`, `code-review-fit`, `code-review-test`, `code-review-performance`) over `537fb76137376b773907bafe0f1262ee0c246d38..d34d3c9b2f5fad79bd9d6297be35eb6f4d694b01`: all 4 clean (`Remaining: none`), zero escalations.
+- **Decisions:**
+  - Confirmed `T0 transparent` pure mechanical standalone-IIFE split with zero behavior, catalog, i18n, CSS, or `pages.go` changes; also updated `mountCompanionLevel` in `frontend-settings.test.js` (dynamic `dashboard-${name}.js` loader) to load `settings-rows-controls` before `settings-rows`.
+
+
+
+## Resolution (2026-12-24)
+
+All 4 oversized dashboard settings panel scripts split into 8 standalone-IIFE files <= 30 KiB (LF-only), verified with Node/Go tests and full 4-lens large review.
