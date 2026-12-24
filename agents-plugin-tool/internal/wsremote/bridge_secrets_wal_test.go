@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wssecret"
 	"github.com/kang-sw/devenv/internal/wssqlite"
 )
@@ -147,6 +148,85 @@ func TestBridgeSecretsUncleanV1WALMigratesBesideSiblingCredentials(t *testing.T)
 			t.Fatalf("bridge sealed under %s, credentials keyring is %s", keyID, k.KeyID())
 		}
 	})
+}
+
+// The real credential owner can seal its v1 sibling before the unopened v1
+// bridge is touched. The bridge must then reuse that keyring while folding its
+// WAL-only token into the v2 store.
+func TestBridgeSecretsSealLegacyBesideUnopenedWAL(t *testing.T) {
+	f, path := newUncleanV1Bridge(t)
+	authDir := filepath.Join(filepath.Dir(path), "auth")
+	t.Cleanup(func() { wssecret.Forget(authDir) })
+	credentialsPath := filepath.Join(authDir, wscred.FileName)
+	const credentialToken = "v1-fixture-sibling-credential"
+	if err := os.MkdirAll(authDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(credentialsPath, []byte(`{"schema_version":1,"providers":{"openrouter":{"kind":"api_key","api_key":"`+credentialToken+`"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bridgeBefore := snapshotFiles(t, path, path+"-wal", path+"-shm")
+
+	credentials := wscred.NewStore(credentialsPath)
+	if err := credentials.SealLegacy(); err != nil {
+		t.Fatalf("seal the real sibling credentials store: %v", err)
+	}
+	sealedCredentials, err := os.ReadFile(credentialsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains([]byte(sealedCredentials), []byte(`"schema_version": 2`)) {
+		t.Fatalf("credentials file is not v2: %s", sealedCredentials)
+	}
+	if bytes.Contains([]byte(sealedCredentials), []byte(credentialToken)) {
+		t.Fatal("sealed credentials file contains the plaintext token")
+	}
+	assertFilesUnchanged(t, bridgeBefore, true)
+
+	keyring, err := wssecret.Open(authDir)
+	if err != nil {
+		t.Fatalf("open the sibling keyring: %v", err)
+	}
+	store, err := OpenBridgeStore(path, BridgeStoreOptions{
+		Now:     func() time.Time { return fxNow },
+		Secrets: keyring,
+	})
+	if err != nil {
+		t.Fatalf("open the unclean bridge with the sibling keyring: %v", err)
+	}
+	assertFixtureRAM(t, store, f, fxWALToken)
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.ServeConfig().HostToken; got != fxWALToken {
+		t.Fatalf("WAL token = %q, want %q", got, fxWALToken)
+	}
+	var credentialsEnvelope struct {
+		Envelope wssecret.Envelope `json:"envelope"`
+	}
+	if err := json.Unmarshal(sealedCredentials, &credentialsEnvelope); err != nil {
+		t.Fatalf("decode sealed credentials: %v", err)
+	}
+	if credentialsEnvelope.Envelope.KeyID != keyring.KeyID() {
+		t.Fatalf("credentials envelope key id = %q, keyring key id = %q", credentialsEnvelope.Envelope.KeyID, keyring.KeyID())
+	}
+	keyID, err := hex.DecodeString(keyring.KeyID())
+	if err != nil {
+		t.Fatalf("decode keyring key id: %v", err)
+	}
+	db := openRawBridge(t, path)
+	defer db.Close()
+	var sealedHostToken []byte
+	if err := db.QueryRow("SELECT host_token FROM bridge_serve WHERE singleton=1").Scan(&sealedHostToken); err != nil {
+		t.Fatal(err)
+	}
+	var bridgeKeyID []byte
+	if len(sealedHostToken) >= 9 {
+		bridgeKeyID = sealedHostToken[1:9]
+	}
+	if !bytes.Equal(bridgeKeyID, keyID) {
+		t.Fatalf("bridge sealed cell key id = %x, want %x", bridgeKeyID, keyID)
+	}
 }
 
 // An unreadable keyring (another machine identity, via the protector seam)
