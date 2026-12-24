@@ -12,7 +12,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'assets', 'dashboard-holders.js'), 'utf8');
+const src = readAssetSource('wsdashboard', 'dashboard-holders.js');
 const bundle = readAssetSource('wsdashboard', 'dashboard.js');
 
 class El {

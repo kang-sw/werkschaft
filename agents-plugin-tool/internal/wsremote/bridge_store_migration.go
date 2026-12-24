@@ -11,8 +11,8 @@ import (
 	account "github.com/kang-sw/devenv/internal/wsremoteaccount"
 )
 
-// Relay migration is Type 2 mutable state, restored once alongside the v1
-// bridge tables. Older writers leave these additive tables intact.
+// Relay migration is Type 2 mutable state, restored once alongside the core
+// bridge tables. The retained host_token is a sealed column (bridge_secrets.go).
 const bridgeMigrationSchema = `
 CREATE TABLE IF NOT EXISTS bridge_legacy_relay (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1), relay_url TEXT NOT NULL,
@@ -46,8 +46,12 @@ func (s *BridgeStore) restoreMigration() error {
 	s.movedSlots = map[string]bool{}
 	s.reads.Add(1)
 	var at string
-	err := s.conn.QueryRowContext(context.Background(), "SELECT relay_url,host_token,started_at FROM bridge_legacy_relay WHERE singleton=1").Scan(&s.legacyRelay.RelayURL, &s.legacyRelay.HostToken, &at)
+	var token []byte
+	err := s.conn.QueryRowContext(context.Background(), "SELECT relay_url,host_token,started_at FROM bridge_legacy_relay WHERE singleton=1").Scan(&s.legacyRelay.RelayURL, &token, &at)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if s.legacyRelay.HostToken, err = s.openText("bridge_legacy_relay", "host_token", bridgeSingletonRow, token); err != nil {
 		return err
 	}
 	s.legacyRelay.StartedAt = parseStamp(at)
@@ -102,7 +106,11 @@ func (s *BridgeStore) beginRelayMove() error {
 		if _, err := tx.Exec("DELETE FROM bridge_moved_slots"); err != nil {
 			return err
 		}
-		_, err := tx.Exec("INSERT INTO bridge_legacy_relay VALUES(1,?,?,?)", l.RelayURL, l.HostToken, stamp(l.StartedAt))
+		token, err := s.sealText("bridge_legacy_relay", "host_token", bridgeSingletonRow, l.HostToken)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec("INSERT INTO bridge_legacy_relay VALUES(1,?,?,?)", l.RelayURL, token, stamp(l.StartedAt))
 		return err
 	}); err != nil {
 		return err

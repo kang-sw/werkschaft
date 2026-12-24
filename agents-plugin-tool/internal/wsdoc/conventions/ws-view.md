@@ -23,7 +23,7 @@ Start `<ws:view>` at column 0 (indented/fenced stays literal); in `<wb:panel>`, 
   <v:callout title? tone?></v:callout> <v:figure title? caption? tone?></v:figure>
   <v:badge tone? dot?></v:badge> <v:kv k v? mono? tone?>body?</v:kv>
   <!-- State/Detail -->
-  <v:trigger ws-set?="k=v" ws-toggle?="k=v" active-when?="expr"></v:trigger>
+  <v:trigger variant?="primary|pill" ws-set?="k=v" ws-toggle?="k=v" active-when?="expr"></v:trigger>
   <v:popover when title? align?="left|right">after trigger</v:popover>
   <v:when expr></v:when> <v:drawer when title?>in flow</v:drawer>
 </ws:view>
@@ -51,4 +51,4 @@ Start `<ws:view>` at column 0 (indented/fenced stays literal); in `<wb:panel>`, 
 - **Composition:** Never invent `<v:section>`/`<v:p>` (use `v:beat`/`v:lead`/prose). `v:kv`: scalar `v` = single-line; body stacks below key (prose: `v:card|callout`). `v:compare` expects block `v:card|callout|figure`, not `v:row` (flex; no `label|left|right`). `v:em`: 1-3 punch words, no `<code>`; `v:term`: only `label` inline.
 - **Tones:** `default|blue|amber|green|purple|red|muted` (unknown->`default`); `v:em` aliases `danger=red, accent=blue, ok=green, warn=amber`. Defaults: card `badge-tone`=card tone, `v:callout|step`=`blue`, `v:metric`=`muted` (`delta` literal, colored by `tone`).
 - **Markdown/KaTeX:** Outside `v:article`: HTML fragments only (except `v:term formula`); inside: Markdown + `$...$`/`$$...$$` KaTeX (indented code off). In code/math, raw `<...>` is safe; single-escaped entities decode once (`&amp;lt;` for literal `&lt;`). Leave a blank line after raw HTML before Markdown (block `v:*` ends runs). `v:mermaid` source & `code/pre/script/style/textarea` stay literal; no `<ws:wref>` in those or math.
-- **State (no JS):** `state="k=v;..."`; `v:trigger|card|badge` use `ws-set`, `ws-toggle` (to/from empty), `active-when`. Ops: keys, `! == != in empty not-empty && ||` (`in` CSV; `not-empty`=`!empty`).
+- **State (no JS):** `state="k=v;..."`; `v:trigger` `variant` styles it (`primary` filled, `pill` rounded; other values unstyled); `v:trigger|card|badge` use `ws-set`, `ws-toggle` (to/from empty), `active-when`. Ops: keys, `! == != in empty not-empty && ||` (`in` CSV; `not-empty`=`!empty`).

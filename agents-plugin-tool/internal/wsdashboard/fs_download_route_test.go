@@ -172,6 +172,9 @@ func TestFSDownloadLANRefusesSecrets(t *testing.T) {
 		"deploy/prod.env":  "DOTENV-SECRET",
 		"keys/store.p12":   "P12-SECRET",
 	}
+	// The credential store and its keyring, by name wherever they sit.
+	secrets["auth/credentials.json"] = "CREDENTIAL-SECRET"
+	secrets["auth/secret-keyring.json"] = "KEYRING-SECRET"
 	for p, body := range secrets {
 		writeFile(t, filepath.Join(f.project, filepath.FromSlash(p)), body)
 	}

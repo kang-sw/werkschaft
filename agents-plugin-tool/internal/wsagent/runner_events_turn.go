@@ -136,6 +136,7 @@ func (c *conv) beginTurn(quiet bool) {
 	c.acpRecoveryRetried = false
 	c.onIdleCompactionTurnBegin()
 	c.stopIdle()
+	c.disarmSupersededRecycle()
 	c.stopBgGrace()
 	// A harness start is visible before apply and the task checkpoint.
 	// Bridge that interval only for a turn that will open a parent result.
@@ -475,5 +476,6 @@ func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasC
 		c.armIdle()
 		c.notifyLeadIdle(alarmSnap)
 		c.maybeArmIdleCompactionNudge()
+		c.restartSupersededRecycle(supersededTurnGrace)
 	}
 }

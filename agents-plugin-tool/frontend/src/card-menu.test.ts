@@ -15,7 +15,7 @@ function slice(source: string, from: string, to: string): string {
   assert.ok(start >= 0 && end > start, "asset slice " + from.trim());
   return source.slice(start, end);
 }
-const unit = asset("cards-unit"), galleryGlobal = asset("cards-gallery-global"), hold = asset("hold-confirm");
+const unit = asset("cards-unit"), galleryGlobal = asset("cards-gallery-global") + asset("cards-gallery-global-panels"), hold = asset("hold-confirm");
 const menuCode = [
   slice(unit, "  var lmenuEl = null", "  // --- a card ---"),
   slice(galleryGlobal, "  function dockingAllowed(", "  function visibleGlobalId("),

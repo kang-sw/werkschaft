@@ -309,7 +309,7 @@ test("rail gears preserve native activation and separate it from row actions", (
   const markup = read("dashboard.tmpl");
   assert.match(markup, /<button type="button" class="r-config-gear"[^>]*data-scope-entry=/);
   assert.match(markup, /<a class="settings-page-link" href="\/settings">/);
-  assert.match(read("dashboard-rail-interactions.js"), /gear && root.hasAttribute\("data-can-control"\)\) \{\s+e.preventDefault\(\);\s+e.stopPropagation\(\);/);
+  assert.match(readAssetSource("wsdashboard", "dashboard-rail-interactions.js"), /gear && root.hasAttribute\("data-can-control"\)\) \{\s+e.preventDefault\(\);\s+e.stopPropagation\(\);/);
   const css = readAssetSource("wsdashboard", "dashboard.css");
   assert.match(css, /\.r-config-gear \{[^}]*opacity: 0;/);
   assert.match(css, /\.r-config-gear:hover,\n:root\[data-can-control\] \.rail \.r-config-gear:focus-visible,\n:root\[data-can-control\] \.rail \.r-config-gear\[aria-current="page"\] \{ opacity: 1; \}/);
@@ -1736,7 +1736,7 @@ test("tier models distinguish endpoints and preserve inherited providers", async
 });
 
 test("lead model picks retain endpoint identity for spawning and active-lead switching", () => {
-  const source = read("dashboard-lead-permissions.js");
+  const source = readAssetSource("wsdashboard", "dashboard-lead-permissions.js");
   const helpers = source.slice(source.indexOf("  function leadModelKey("), source.indexOf("  function leadEfforts("));
   const harness = {model_providers: ["openrouter", "local/office", "local/home"], models: [
     {id: "same"}, {id: "same", provider: "local/office"}, {id: "same", provider: "local/home"}
@@ -2942,7 +2942,7 @@ test("per-model efforts match provider and model, with harness fallback and reta
     fetch: async () => ({ok: true, json: async () => ({harnesses: [harness]})})});
   const cb = win.WsSettingsCombobox;
   await cb.loadChoices();
-  const source = read("dashboard-lead-permissions.js");
+  const source = readAssetSource("wsdashboard", "dashboard-lead-permissions.js");
   const ctx = {supHarness: () => harness, LEAD_EFFORTS: {claude: ["max"]}};
   vm.createContext(ctx);
   vm.runInContext(source.slice(source.indexOf("  function leadModelKey("), source.indexOf('  // leadOptions lists')), ctx);

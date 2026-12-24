@@ -12,7 +12,7 @@ func TestRoomBindingLeaveRejoinFencesBothStores(t *testing.T) {
 			t.Run(transition+map[bool]string{false: "/live", true: "/restart"}[crash], func(t *testing.T) {
 				f := newRoomFanoutFixture(t)
 				path := filepath.Join(t.TempDir(), BridgeDBName)
-				bridge, err := OpenBridgeStore(path, BridgeStoreOptions{})
+				bridge, err := openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -70,7 +70,7 @@ func TestRoomBindingLeaveRejoinFencesBothStores(t *testing.T) {
 					if err := bridge.Close(); err != nil {
 						t.Fatal(err)
 					}
-					bridge, err = OpenBridgeStore(path, BridgeStoreOptions{})
+					bridge, err = openFixtureBridgeStore(t, path, BridgeStoreOptions{})
 					if err != nil {
 						t.Fatal(err)
 					}

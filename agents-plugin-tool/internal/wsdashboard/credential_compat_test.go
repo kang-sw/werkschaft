@@ -187,7 +187,5 @@ func TestOfflineCredentialCLIMovesTheCandidateFileUnderTheLock(t *testing.T) {
 		t.Fatalf("offline set = %+v, %q, %v", res, served, err)
 	}
 	notExist(t, legacy)
-	if raw, err := os.ReadFile(credPath); err != nil || !strings.Contains(string(raw), credFixtureKey2) {
-		t.Fatalf("the moved file did not take the change: %v", err)
-	}
+	assertSealedCredential(t, credPath, credFixtureKey2)
 }

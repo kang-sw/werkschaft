@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wssecret"
 )
 
 const accountPrefix = "/api/account/"
@@ -64,6 +65,21 @@ func accountBody(w http.ResponseWriter, r *http.Request, into any) bool {
 	return true
 }
 
+// credentialKeyringRecovery is the fixed operator guidance an account route
+// adds to credential_unavailable when the sealed credential file cannot be
+// opened (wssecret's typed failures). It names no path and quotes no error.
+const credentialKeyringRecovery = "The credential file is sealed with a keyring this daemon cannot open. If the keyring cannot be restored from the machine and user profile that wrote it, stop the daemon and run `ws-mcp credential reset-keyring` to list the files it would move aside, then `ws-mcp credential reset-keyring --confirm`; afterwards sign in and re-pair again."
+
+// credentialKeyringFailure reports whether err is a wssecret typed failure.
+func credentialKeyringFailure(err error) bool {
+	for _, kind := range []error{wssecret.ErrAbsent, wssecret.ErrKeyMismatch, wssecret.ErrAuthFailed, wssecret.ErrIdentityUnavailable, wssecret.ErrKeyringUnreadable, wssecret.ErrMintRefused} {
+		if errors.Is(err, kind) {
+			return true
+		}
+	}
+	return false
+}
+
 func accountStoreError(w http.ResponseWriter, err error) {
 	// The request or an upstream error can contain user-supplied data.
 	// Every public error here is a fixed code.
@@ -79,6 +95,11 @@ func accountStoreError(w http.ResponseWriter, err error) {
 		accountError(w, http.StatusNotFound, "unknown_provider")
 	case errors.As(err, &invalid):
 		accountError(w, http.StatusUnprocessableEntity, "invalid_key")
+	case credentialKeyringFailure(err):
+		writeJSON(w, http.StatusServiceUnavailable, struct {
+			Error    string `json:"error"`
+			Recovery string `json:"recovery"`
+		}{"credential_unavailable", credentialKeyringRecovery})
 	default:
 		accountError(w, http.StatusServiceUnavailable, "credential_unavailable")
 	}

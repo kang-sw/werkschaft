@@ -176,7 +176,7 @@ func TestAccountMoveAdditiveStoreMemoryOnlyAndUnchangedWrites(t *testing.T) {
 		t.Fatal("migration status or unchanged mutation touched SQLite")
 	}
 	var version int
-	if err := s.conn.QueryRowContext(context.Background(), "PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+	if err := s.conn.QueryRowContext(context.Background(), "PRAGMA user_version").Scan(&version); err != nil || version != bridgeSchemaVersion {
 		t.Fatal("schema version changed")
 	}
 	if err := s.endRelayMove(); err != nil {

@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wssecret"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -52,6 +53,7 @@ func deniedBasePathsExceptDashboard(homes []string, exempt string) []string {
 		addDashboard(dir)
 		add(filepath.Join(dir, "auth"))
 		add(filepath.Join(dir, "auth", "credentials.json"))
+		add(filepath.Join(dir, "auth", wssecret.KeyringName))
 		// Individual identities also protect hardlinks outside the directory.
 		for _, name := range []string{localhostSecretFile, LANTokenFileName, endpointFileName} {
 			add(filepath.Join(dir, name))

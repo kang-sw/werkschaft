@@ -206,7 +206,7 @@ func TestMeshEngineCapabilitiesRestartAndBindingRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.store, err = OpenBridgeStore(filepath.Join(a.dir, BridgeDBName), BridgeStoreOptions{Now: a.now})
+	a.store, err = openFixtureBridgeStore(t, filepath.Join(a.dir, BridgeDBName), BridgeStoreOptions{Now: a.now})
 	if err != nil {
 		t.Fatal(err)
 	}

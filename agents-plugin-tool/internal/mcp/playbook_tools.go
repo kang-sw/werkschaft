@@ -311,13 +311,19 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 		}
 	}
 	// Executors have no convention.read tool. Serve the same view grammar
-	// as the full lead prompt with their board reference.
+	// as the full lead prompt with their board reference, plus the
+	// executor-only view recipes that lead renders and instructions never get.
 	if name == whiteboardPlaybookName && sidecarLive {
 		views, err := wsdoc.ReadConvention("ws-view")
 		if err != nil {
 			return "", err
 		}
 		body += "\n\n" + strings.TrimSpace(views)
+		recipes, err := wsdoc.ReadConvention("ws-view-recipes")
+		if err != nil {
+			return "", err
+		}
+		body += "\n\n" + strings.TrimSpace(recipes)
 	}
 	// Only an authenticated hosted top-level lead with a positively matched
 	// installed section gets a pointer. RenderLeadPlaybook still returns the

@@ -219,9 +219,7 @@ func TestCredentialChangeAgainstRunningDaemonIsServedByTheDaemon(t *testing.T) {
 	if cred, err := routeCredential(t, cd, tokenPermitted); err != nil || cred.Secret.Reveal() != credFixtureKey {
 		t.Fatalf("after set = %+v, %v", cred, err)
 	}
-	if raw, err := os.ReadFile(credPath); err != nil || !strings.Contains(string(raw), credFixtureKey) {
-		t.Fatalf("the daemon did not write its file: %v", err)
-	}
+	assertSealedCredential(t, credPath, credFixtureKey)
 	if _, err := os.Stat(cliPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the CLI wrote its own file: %v", err)
 	}
@@ -500,8 +498,9 @@ func TestDaemonShutdownFencesTheCredentialWriter(t *testing.T) {
 	if lockHeld() {
 		t.Fatal("the stopped daemon still holds its lock")
 	}
+	assertSealedCredential(t, credPath, credFixtureKey)
 	before, err := os.ReadFile(credPath)
-	if err != nil || !strings.Contains(string(before), credFixtureKey) {
+	if err != nil {
 		t.Fatalf("the change in flight did not land: %v", err)
 	}
 	if _, err := g.Apply(wscred.Change{Op: wscred.OpRemove, Provider: wscred.ProviderOpenRouter}); !errors.Is(err, wscred.ErrStoreClosed) {

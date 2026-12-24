@@ -33,12 +33,13 @@ const DASHBOARD_JS_HEAD_PARTS = [
   'dashboard.js',
   'dashboard-layout-answers.js',
 ];
-// Split board core fragments (pages.go order); an overlay predating the split has the single file.
+// Split board core and frame fragments (pages.go order); an overlay predating the split has the single file.
 const BOARD_CORE_PARTS = {
   'dashboard-board.js': ['dashboard-board-swap.js', 'dashboard-board.js'],
   'dashboard-board-staging.js': ['dashboard-board-staging-keep.js', 'dashboard-board-staging.js'],
   'dashboard-board-stub.js': ['dashboard-board-stub.js', 'dashboard-board-stub-fill.js'],
   'dashboard-board-gesture.js': ['dashboard-board-gesture.js', 'dashboard-board-gesture-frame.js'],
+  'dashboard-frames.js': ['dashboard-frames.js', 'dashboard-frames-nav.js', 'dashboard-frames-remount.js'],
 };
 const DASHBOARD_BOARD_PARTS = [
   'dashboard-board.css',
