@@ -1,10 +1,11 @@
 import type { ControlKey, ControlPlugin, PanelState, Selections } from "./session-controls.ts";
 
-interface Harness {
+export interface Harness {
   lead?: boolean;
   available?: boolean;
   whiteboard_sidecar?: boolean;
   user_message_pre_router?: boolean;
+  workflow_mode?: boolean;
   computer_use_access?: boolean;
   dashboard_control?: boolean;
   approval_capabilities?: object;
@@ -16,13 +17,14 @@ interface Tier {
   tier_bundle_tier?: string;
 }
 
-function support(h?: Harness | null) {
+export function support(h?: Harness | null) {
   const lead = h?.lead === true && h.available === true;
   return {
     dashboardSupported: lead && h.dashboard_control === true,
     computerSupported: lead && h.computer_use_access === true,
     sidecarSupported: lead && h.whiteboard_sidecar === true,
     preRouterSupported: lead && h.user_message_pre_router === true,
+    workflowModeSupported: lead && h.workflow_mode === true,
   };
 }
 
@@ -99,12 +101,13 @@ export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar
     return true;
   }
 
-  function validate(s: Selections, h: Harness, tiers: Tier[] | undefined, label: string, tier?: Tier) {
+  function validate(s: Selections, h: Harness, tiers: Tier[] | undefined, label: string, tier?: Tier, workflowMode?: string) {
     const caps = support(h);
     if ((s.whiteboardSidecar && (!s.whiteboardOnly || !caps.sidecarSupported))
         || (s.userMessagePreRouter && !caps.preRouterSupported)
         || (s.computerUse && !caps.computerSupported)
         || (s.dashboardControl && !caps.dashboardSupported)
+        || (!!workflowMode && !caps.workflowModeSupported)
         || s.extChat.some(id => !state.plugins.some(p => p.plugin_id.trim() === id))) {
       return "js.controls.changed";
     }

@@ -1274,3 +1274,218 @@ test('new session labels and bundle provenance require fresh modern metadata and
   assert.equal(posts[2].body.tier_bundle, 'bundle-a');
   assert.equal(posts[2].body.tier_bundle_tier, 'small');
 });
+
+test('workflow mode selector gates on capability, reads workspace default, resets on reopen, and disables wsflow on plain folders', async () => {
+  const store = new Map(), posts = [], fetchedUrls = [];
+  let pending, reply, snapHandler = () => Promise.resolve({ ok: false, status: 404, async json() { return null; } });
+  const baseH = {
+    harness: 'claude', lead: true, available: true, approval_capabilities: {},
+    workflow_mode: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'],
+    permission_levels: ['read-only', 'workdir-write']
+  };
+  const legacyH = { ...baseH };
+  delete legacyH.workflow_mode;
+  const env = makeEnv({
+    wsT: (k, ...a) => a.length ? `${k}(${a.join(',')})` : k,
+    localStorage: {
+      getItem: k => store.has(k) ? store.get(k) : null,
+      setItem: (k, v) => store.set(k, String(v))
+    },
+    fetch(url, init) {
+      fetchedUrls.push({ url: String(url), init });
+      if (String(url) === '/api/ext/chat/plugins') return Promise.resolve({ ok: true, status: 200, async json() { return { plugins: [] }; } });
+      return snapHandler(String(url), init);
+    },
+    tkFetch(path, opt, cb) { pending = cb; },
+    railPost(path, body, cb) { posts.push({ path, body }); reply = cb; }
+  });
+  // Load real leadBody semantics so we verify exact wire field emission.
+  env.c.WsRail.leadBody = (root, f) => {
+    const body = { root, harness: String(f.harness || ''), plugin_isolation: f.isolation === 'isolated' ? 'isolated' : 'default' };
+    if (f.level) body.permission_level = String(f.level);
+    else if (f.mode) body.permission_mode = String(f.mode);
+    if (f && typeof f.workflowMode === 'string' && f.workflowMode) body.workflow_mode = f.workflowMode;
+    return body;
+  };
+  env.win.WsWorkflowModeUI = {
+    projectSnapshotUrl(info) {
+      if (!info || !info.target) return '';
+      return '/api/config/snapshot?scope=project&target=' + encodeURIComponent(info.target) + (info.worktree ? '&worktree=' + encodeURIComponent(info.worktree) : '');
+    },
+    effectiveMode(snap) { return snap && snap.workspace_workflow_mode && snap.workspace_workflow_mode.effective_mode || 'wsflow'; },
+    isPlainFolderFallback(snap) {
+      const ws = snap && snap.workspace_workflow_mode;
+      return Boolean(ws && ws.fallback === true && ws.fallback_reason === 'non_git_workspace');
+    }
+  };
+  const wmSec = env.find(env.p.el, e => e.cls.split(/\s+/).includes('ns-wm'));
+  const wmSeg = wmSec && wmSec.querySelector('[role="radiogroup"]');
+  const wmBtn = val => wmSeg.children.find(b => b.attrs['data-wm'] === val);
+  const wmHint = env.find(wmSec, e => e.cls.split(/\s+/).includes('ns-wm-hint'));
+  const click = el => el.events.click({ target: el });
+  const answerChoices = hs => { const cb = pending; pending = null; cb(200, { harnesses: hs }); };
+  const makeBtn = (plain) => {
+    const rws = env.doc.createElement('div'); rws.className = 'rws';
+    const bar = env.doc.createElement('div'); bar.className = 'wsbar';
+    const proj = env.doc.createElement('button'); proj.setAttribute('data-scope-entry', 'project'); proj.setAttribute('data-settings-target', '/proj');
+    bar.appendChild(proj); rws.appendChild(bar);
+    const rwt = env.doc.createElement('div'); rwt.className = 'rwt';
+    const repo = env.doc.createElement('button'); repo.setAttribute('data-scope-entry', 'repo'); repo.setAttribute('data-settings-target', '/proj/wt');
+    rwt.appendChild(repo);
+    const b = env.doc.createElement('button');
+    b.setAttribute('data-name', 'demo');
+    b.setAttribute('data-branch', plain ? '' : 'main');
+    if (plain) b.setAttribute('data-plain-folder', '1');
+    (plain ? rws : rwt).appendChild(b);
+    if (!plain) rws.appendChild(rwt);
+    return b;
+  };
+
+  // 1. Daemon without workflow_mode capability hides selector and omits wire field.
+  const gitBtn = makeBtn(false);
+  env.p.open('/proj/wt', 'demo', gitBtn);
+  assert.equal(wmSec.hidden, true, 'hidden while choices are loading');
+  answerChoices([legacyH]);
+  assert.equal(wmSec.hidden, true, 'hidden when daemon omits workflow_mode');
+  assert.equal(env.p.el.classList.contains('ns-has-wm'), false);
+  env.p.level = '';
+  click(env.start);
+  assert.equal(posts.length, 1);
+  assert.equal('workflow_mode' in posts[0].body, false);
+  reply(201, { id: 's-legacy' });
+
+  // 2. Capable daemon fetches snapshot (without session param), displays dynamic default,
+  //    omits workflow_mode on default, and sends explicit value on both endpoints.
+  snapHandler = () => Promise.resolve({
+    ok: true, status: 200,
+    async json() { return { workspace_workflow_mode: { effective_mode: 'wsflow', fallback: false, fallback_reason: '' } }; }
+  });
+  env.p.open('/proj/wt', 'demo', gitBtn);
+  answerChoices([baseH]);
+  await settle();
+  const snapUrl = fetchedUrls.filter(u => u.url.startsWith('/api/config/snapshot')).pop().url;
+  assert.equal(snapUrl.includes('session='), false, 'snapshot request must omit session param');
+  assert.equal(wmSec.hidden, false);
+  assert.equal(env.p.el.classList.contains('ns-has-wm'), true);
+  assert.equal(wmBtn('').textContent, 'js.lead.workflow_mode.default(js.workflow.mode.wsflow.title)');
+  assert.equal(wmBtn('').attrs['aria-checked'], 'true');
+  assert.equal(wmBtn('wsflow').disabled, false);
+  assert.equal(wmHint.hidden, true);
+
+  // Default selected omits workflow_mode on POST /agents/leads.
+  posts.length = 0;
+  env.p.level = '';
+  click(env.start);
+  assert.equal(posts[0].path, '/agents/leads');
+  assert.equal('workflow_mode' in posts[0].body, false);
+  reply(201, { id: 's-def' });
+
+  // Explicit "vanilla" sent on POST /agents/leads and never saved to localStorage.
+  env.p.open('/proj/wt', 'demo', gitBtn);
+  answerChoices([baseH]);
+  await settle();
+  wmSeg.dispatchEvent({ type: 'click', bubbles: true, target: wmBtn('vanilla') });
+  assert.equal(wmBtn('vanilla').attrs['aria-checked'], 'true');
+  posts.length = 0;
+  env.p.level = '';
+  click(env.start);
+  assert.equal(posts.length, 0, 'explicit workflow_mode waits for fresh capability preflight');
+  answerChoices([baseH]);
+  assert.equal(posts[0].path, '/agents/leads');
+  assert.equal(posts[0].body.workflow_mode, 'vanilla');
+  reply(201, { id: 's-van' });
+  const saved = JSON.parse(store.get('ws.dashboard.newSession'));
+  assert.equal('workflowMode' in saved, false, 'workflowMode is never persisted to localStorage');
+  assert.equal('workflow_mode' in saved, false);
+
+  // Capability loss in leadPreflight refuses explicit vanilla (without and with permission level).
+  const errEl = env.find(env.p.el, e => e.cls === 'spnote err');
+  for (const level of ['', 'read-only']) {
+    env.p.open('/proj/wt', 'demo', gitBtn);
+    answerChoices([baseH]);
+    await settle();
+    wmSeg.dispatchEvent({ type: 'click', bubbles: true, target: wmBtn('vanilla') });
+    assert.equal(wmBtn('vanilla').attrs['aria-checked'], 'true');
+    posts.length = 0;
+    env.p.level = level;
+    click(env.start);
+    assert.equal(posts.length, 0, 'preflight gates explicit vanilla before POST');
+    answerChoices([legacyH]);
+    assert.equal(posts.length, 0, `capability loss refuses explicit vanilla (level=${level || 'none'})`);
+    assert.match(errEl.textContent, /js\.controls\.changed/);
+    assert.equal(wmSec.hidden, true, 'lost capability hides workflow mode selector');
+    assert.equal(env.p.workflowMode, '', 'lost capability clears explicit workflowMode');
+    // Workspace default omits workflow_mode and still posts cleanly.
+    env.p.level = '';
+    click(env.start);
+    assert.equal(posts.length, 1, 'workspace default still posts after capability loss');
+    assert.equal('workflow_mode' in posts[0].body, false);
+    reply(201, { id: `s-loss-def-${level || 'none'}` });
+  }
+
+  // Claude Import is blocked while explicit workflow_mode is selected; switching back clears notice.
+  const importBtn = env.find(env.p.el, e => e.attrs['data-claude-import-trigger'] === '1');
+  env.p.open('/proj/wt', 'demo', gitBtn);
+  answerChoices([baseH]);
+  await settle();
+  env.docEvents.length = 0;
+  wmSeg.dispatchEvent({ type: 'click', bubbles: true, target: wmBtn('vanilla') });
+  importBtn.events.click();
+  assert.equal(env.docEvents.length, 0, 'blocked import dispatches no ws:claude-import-open event');
+  assert.equal(env.find(env.p.el, e => (e.cls || '').split(/\s+/).includes('d-sc-notice')).textContent, 'js.controls.import_unsupported');
+  assert.equal(wmBtn('vanilla').attrs['aria-checked'], 'true', 'blocked import retains workflow mode selection');
+  wmSeg.dispatchEvent({ type: 'click', bubbles: true, target: wmBtn('') });
+  assert.equal(env.find(env.p.el, e => (e.cls || '').split(/\s+/).includes('d-sc-notice')).textContent, '', 'switching back to default clears import notice');
+  importBtn.events.click();
+  assert.equal(env.docEvents.length, 1, 'workspace default restores Claude import');
+  assert.equal(env.docEvents[0].type, 'ws:claude-import-open');
+
+  // Reopening always resets to workspace default even after an explicit vanilla start.
+  env.p.open('/proj/wt', 'demo', gitBtn);
+  answerChoices([baseH]);
+  await settle();
+  assert.equal(wmBtn('').attrs['aria-checked'], 'true', 'modal resets to default on reopen');
+
+  // Explicit "wsflow" sent on POST /agents/leads/permission too.
+  wmSeg.dispatchEvent({ type: 'click', bubbles: true, target: wmBtn('wsflow') });
+  posts.length = 0;
+  env.p.level = 'read-only';
+  click(env.start);
+  answerChoices([baseH]);
+  assert.equal(posts[0].path, '/agents/leads/permission');
+  assert.equal(posts[0].body.workflow_mode, 'wsflow');
+  reply(201, { id: 's-wsf-perm' });
+
+  // 3. Verified plain folder fallback disables wsflow, shows hint, and clears prior wsflow pick.
+  let resolveSnap;
+  snapHandler = () => new Promise(res => { resolveSnap = res; });
+  env.p.open('/proj/wt', 'demo', gitBtn);
+  answerChoices([baseH]);
+  wmSeg.dispatchEvent({ type: 'click', bubbles: true, target: wmBtn('wsflow') });
+  assert.equal(wmBtn('wsflow').attrs['aria-checked'], 'true');
+  resolveSnap({
+    ok: true, status: 200,
+    async json() { return { workspace_workflow_mode: { effective_mode: 'vanilla', fallback: true, fallback_reason: 'non_git_workspace' } }; }
+  });
+  await settle();
+  assert.equal(wmBtn('wsflow').disabled, true);
+  assert.equal(wmBtn('wsflow').attrs['aria-disabled'], 'true');
+  assert.equal(wmBtn('wsflow').title, 'js.lead.workflow_mode.plain_hint');
+  assert.equal(wmBtn('').attrs['aria-checked'], 'true', 'plain folder fallback clears prior wsflow selection');
+  assert.equal(wmBtn('').textContent, 'js.lead.workflow_mode.default(js.workflow.mode.vanilla.title)');
+  assert.equal(wmHint.hidden, false);
+
+  // 4. Plain folder button with explicit vanilla config (fallback: false) still disables wsflow.
+  const plainBtn = makeBtn(true);
+  snapHandler = () => Promise.resolve({
+    ok: true, status: 200,
+    async json() { return { workspace_workflow_mode: { effective_mode: 'vanilla', fallback: false, fallback_reason: '' } }; }
+  });
+  env.p.open('/proj', 'demo', plainBtn);
+  answerChoices([baseH]);
+  await settle();
+  assert.equal(wmBtn('wsflow').disabled, true);
+  assert.equal(wmBtn('wsflow').attrs['aria-disabled'], 'true');
+  assert.equal(wmHint.hidden, false);
+  assert.equal(wmBtn('').textContent, 'js.lead.workflow_mode.default(js.workflow.mode.vanilla.title)');
+});

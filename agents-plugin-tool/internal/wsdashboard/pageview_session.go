@@ -231,11 +231,13 @@ type pageInputs struct {
 	// Compacting is the runner's in-memory compaction state
 	// (AgentSessionMeta.Compacting); SessionView.Compacting gates it.
 	Compacting bool
-	// WorkflowModeApplied/Effective/Stale/Fallback carry the runner's
-	// launch-pin projection (AgentSessionMeta's workflow fields);
+	// WorkflowModeApplied/Effective/Active/Override/Stale/Fallback carry the
+	// runner's launch-pin projection (AgentSessionMeta's workflow fields);
 	// SessionView copies them for hosted sessions only.
 	WorkflowModeApplied   string
 	WorkflowModeEffective string
+	WorkflowModeActive    string
+	WorkflowModeOverride  bool
 	WorkflowModeStale     bool
 	WorkflowModeFallback  bool
 	// Lookup resolves the other sessions this daemon serves that the view
@@ -359,6 +361,8 @@ func buildSessionView(in pageInputs) SessionView {
 	if reg.Hosted {
 		v.WorkflowModeApplied = in.WorkflowModeApplied
 		v.WorkflowModeEffective = in.WorkflowModeEffective
+		v.WorkflowModeActive = in.WorkflowModeActive
+		v.WorkflowModeOverride = in.WorkflowModeOverride
 		v.WorkflowModeStale = in.WorkflowModeStale
 		v.WorkflowModeFallback = in.WorkflowModeFallback
 	}

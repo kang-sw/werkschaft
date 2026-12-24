@@ -8951,5 +8951,10 @@
   "js.workflow_mode.banner.later": "Später",
   "js.workflow_mode.banner.conflict_mismatch": "Der Workflow-Modus wurde erneut geändert. Zielmodus wird aktualisiert.",
   "js.workflow_mode.banner.conflict_busy": "Die Sitzung führt bereits eine andere Komprimierung aus. Versuche es erneut, sobald sie abgeschlossen ist.",
-  "js.workflow_mode.banner.conflict_generic": "Der Workflow-Modus konnte gerade nicht angewendet werden. Sitzungsstatus wird aktualisiert."
+  "js.workflow_mode.banner.conflict_generic": "Der Workflow-Modus konnte gerade nicht angewendet werden. Sitzungsstatus wird aktualisiert.",
+  "js.lead.workflow_mode.label": "Workflow-Modus",
+  "js.lead.workflow_mode.default": "Workspace-Standard folgen ({0})",
+  "js.lead.workflow_mode.plain_hint": "Einfache Ordner ohne Git laufen immer im Vanilla-Modus.",
+  "head.workflow_mode.override_title": "Sitzungs-Workflow-Modus überschrieben: {0} (weicht vom Workspace-Standard ab)",
+  "rail.workflow_mode.override_title": "Sitzungs-Workflow-Modus überschrieben: {0} (weicht vom Workspace-Standard ab)"
 }

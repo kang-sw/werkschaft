@@ -156,6 +156,9 @@ time[data-f="del"] { font-variant-numeric: tabular-nums; contain: layout style; 
 .tph-c > .sname .sseq { flex: none; font-weight: 500; color: var(--wb-muted-fg); }
 .tph-c > .sname .sinp { height: 17px; box-sizing: border-box; width: 18ch; font-size: 12px; }
 .tph-c > .worktree-branch { display: flex; overflow: hidden; text-overflow: ellipsis; }
+.tph-id .wm-ov-badge { border: 0; border-radius: 999px; flex: none; font-size: 10.5px; font-weight: 700; line-height: 1; padding: 3px 7px; }
+.tph-id .wm-ov-vanilla { background: color-mix(in srgb, var(--wb-warn) 16%, var(--wb-card)); color: var(--wb-warn-ink); }
+.tph-id .wm-ov-wsflow { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); }
 /* parent: the jump to the session that owns this one, left of the identity;
    a parent no longer served shows as the same pill, muted and inert */
 .tph-parent { gap: 6px; padding: 2px 9px 0 8px; text-decoration: none; overflow: hidden; }

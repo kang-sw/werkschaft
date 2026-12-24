@@ -8951,5 +8951,10 @@
   "js.workflow_mode.banner.later": "나중에",
   "js.workflow_mode.banner.conflict_mismatch": "워크플로 모드가 다시 변경되었습니다. 대상 모드를 새로고침합니다.",
   "js.workflow_mode.banner.conflict_busy": "다른 압축 작업이 진행 중입니다. 완료된 뒤 다시 시도하세요.",
-  "js.workflow_mode.banner.conflict_generic": "지금은 워크플로 모드를 적용할 수 없습니다. 세션 상태를 새로고침합니다."
+  "js.workflow_mode.banner.conflict_generic": "지금은 워크플로 모드를 적용할 수 없습니다. 세션 상태를 새로고침합니다.",
+  "js.lead.workflow_mode.label": "워크플로 모드",
+  "js.lead.workflow_mode.default": "워크스페이스 기본값 따르기 ({0})",
+  "js.lead.workflow_mode.plain_hint": "Git이 없는 일반 폴더는 항상 Vanilla 모드로 실행됩니다.",
+  "head.workflow_mode.override_title": "세션 워크플로 모드 재정의: {0} (워크스페이스 기본값과 다름)",
+  "rail.workflow_mode.override_title": "세션 워크플로 모드 재정의: {0} (워크스페이스 기본값과 다름)"
 }

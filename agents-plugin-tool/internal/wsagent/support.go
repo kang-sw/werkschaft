@@ -465,6 +465,9 @@ type SupportHarness struct {
 	WhiteboardSidecar bool `json:"whiteboard_sidecar,omitempty"`
 	// UserMessagePreRouter advertises both lead creation and live mode changes.
 	UserMessagePreRouter bool `json:"user_message_pre_router,omitempty"`
+	// WorkflowMode advertises support for optional per-session workflow_mode
+	// selection on lead creation (POST /agents/leads and /agents/leads/permission). Additive T0.
+	WorkflowMode bool `json:"workflow_mode,omitempty"`
 	// ComputerUseAccess advertises support for create-time computer_use_access
 	// and its live settings path on top-level hosted leads. Additive T0.
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
@@ -496,6 +499,7 @@ func (s *Support) harnesses() []SupportHarness {
 		h.DashboardControl = h.Lead
 		h.WhiteboardSidecar = h.Lead
 		h.UserMessagePreRouter = h.Lead
+		h.WorkflowMode = h.Lead
 		h.ComputerUseAccess = h.Lead
 		h.HarnessSwitch = h.Lead && s.opts.Runner.harnessSwitchSupported(h.Harness)
 		h.ApprovalCapabilities = reg.ApprovalCapabilities

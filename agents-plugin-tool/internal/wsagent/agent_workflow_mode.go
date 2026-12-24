@@ -53,13 +53,39 @@ func (r *Runner) callerWorkflowMode(caller AgentCaller) string {
 	return string(r.scopedWorkflowMode(caller.Config, caller.PolicyKey).EffectiveID)
 }
 
+func (r *Runner) sessionConfigReader() wsconfig.SessionReader {
+	if r == nil {
+		return nil
+	}
+	if reader, ok := r.opts.LeadKeys.(wsconfig.SessionReader); ok {
+		return reader
+	}
+	if reader, ok := r.opts.Keys.(wsconfig.SessionReader); ok {
+		return reader
+	}
+	return nil
+}
+
+func (r *Runner) sessionConfigWriter() wsconfig.SessionWriter {
+	if r == nil {
+		return nil
+	}
+	if writer, ok := r.opts.LeadKeys.(wsconfig.SessionWriter); ok {
+		return writer
+	}
+	if writer, ok := r.opts.Keys.(wsconfig.SessionWriter); ok {
+		return writer
+	}
+	return nil
+}
+
 // scopedWorkflowMode is the fresh layered walk both discovery and a
 // fresh launch capture share: session > project > repo > global >
 // builtin for cfg's anchors and sessionKey, then the registry
 // plain-folder fallback. A read error continues without that layer
 // (builtin floor) instead of failing the caller.
 func (r *Runner) scopedWorkflowMode(cfg wsconfig.Options, sessionKey string) wsflowmode.ResolvedMode {
-	sessionReader, _ := r.opts.Keys.(wsconfig.SessionReader)
+	sessionReader := r.sessionConfigReader()
 	resolver := wsconfig.NewResolver(cfg, nil, sessionReader, nil)
 	configured, scope := "", string(wsconfig.ScopeBuiltin)
 	if value, err := resolver.Get(sessionKey, wsconfig.ItemWorkflowMode); err == nil {

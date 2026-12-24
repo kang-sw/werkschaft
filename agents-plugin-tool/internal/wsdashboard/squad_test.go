@@ -517,3 +517,127 @@ func TestSquadTriggerHooks(t *testing.T) {
 	}
 	d.SetSquadChanged(nil)
 }
+
+type stubSquadSessionMetaHost struct {
+	*stubAgentMetaHost
+	metas map[string]AgentSessionMeta
+}
+
+func (h *stubSquadSessionMetaHost) SessionMeta(replyID string) (AgentSessionMeta, bool) {
+	meta, ok := h.metas[replyID]
+	return meta, ok
+}
+
+func TestSquadExcludesVanillaAndHonorsAppliedPrecedence(t *testing.T) {
+	root := filepath.Clean("/repo")
+	setup := func(t *testing.T, metas map[string]AgentSessionMeta, stars []string, order []string, ids ...string) *Daemon {
+		t.Helper()
+		d, now := squadFixture(t)
+		d.rail = newRailLister(nil, nil, nil)
+		d.rail.repos[root] = railRepo{Read: true, Entries: []railWorktreeEntry{{Path: root}}}
+		records := map[string]AgentRecordSnapshot{}
+		for i, id := range ids {
+			records[id] = AgentRecordSnapshot{Lead: true}
+			squadPut(d, squadSession(id, root, root, now.Add(time.Duration(i)*time.Second)))
+		}
+		d.agents = &stubSquadSessionMetaHost{
+			stubAgentMetaHost: &stubAgentMetaHost{records: records},
+			metas:             metas,
+		}
+		if len(stars) > 0 || len(order) > 0 {
+			d.layout.doc.Workspaces[root] = &railLayoutWS{Order: order, Stars: stars}
+		}
+		d.squadDirty()
+		return d
+	}
+
+	t.Run("vanilla_above_wsflow_and_starred_does_not_steal", func(t *testing.T) {
+		d := setup(t, map[string]AgentSessionMeta{
+			"van":  {Hosted: true, WorkflowModeApplied: "vanilla", WorkflowModeEffective: "vanilla", WorkflowModeActive: "vanilla", WorkflowModeOverride: true},
+			"flow": {Hosted: true, WorkflowModeApplied: "wsflow", WorkflowModeEffective: "wsflow", WorkflowModeActive: "wsflow"},
+		}, []string{"van"}, []string{"van", "flow"}, "van", "flow")
+		squadWant(t, d, "van", "")
+		squadWant(t, d, "flow", "flow")
+	})
+
+	t.Run("lone_vanilla_lead_elects_none", func(t *testing.T) {
+		d := setup(t, map[string]AgentSessionMeta{
+			"van": {Hosted: true, WorkflowModeActive: "vanilla", WorkflowModeEffective: "vanilla", WorkflowModeOverride: true},
+		}, nil, nil, "van")
+		squadWant(t, d, "van", "")
+	})
+
+	t.Run("applied_wsflow_stale_to_vanilla_retains_leader_while_never_started_vanilla_excluded", func(t *testing.T) {
+		d := setup(t, map[string]AgentSessionMeta{
+			"freshvan": {Hosted: true, WorkflowModeEffective: "vanilla", WorkflowModeActive: "vanilla"},
+			"stale":    {Hosted: true, WorkflowModeApplied: "wsflow", WorkflowModeEffective: "vanilla", WorkflowModeActive: "wsflow", WorkflowModeStale: true},
+		}, []string{"freshvan"}, []string{"freshvan", "stale"}, "freshvan", "stale")
+		squadWant(t, d, "freshvan", "")
+		squadWant(t, d, "stale", "stale")
+	})
+
+	t.Run("active_mode_helper_precedence", func(t *testing.T) {
+		d := setup(t, map[string]AgentSessionMeta{
+			"fallbackapplied": {Hosted: true, WorkflowModeApplied: "vanilla", WorkflowModeEffective: "wsflow"},
+			"fallbackeff":     {Hosted: true, WorkflowModeEffective: "vanilla"},
+			"activewins":      {Hosted: true, WorkflowModeActive: "wsflow", WorkflowModeApplied: "vanilla", WorkflowModeEffective: "vanilla"},
+		}, nil, nil, "fallbackapplied", "fallbackeff", "activewins")
+		squadWant(t, d, "fallbackapplied", "")
+		squadWant(t, d, "fallbackeff", "")
+		squadWant(t, d, "activewins", "activewins")
+	})
+}
+
+func TestSquadSessionChangedInvalidatesOnWorkflowModeFlip(t *testing.T) {
+	d, now := squadFixture(t)
+	root := filepath.Clean("/repo")
+	d.rail = newRailLister(nil, nil, nil)
+	d.rail.repos[root] = railRepo{Read: true, Entries: []railWorktreeEntry{{Path: root}}}
+	squadPut(d, squadSession("first", root, root, *now))
+	squadPut(d, squadSession("second", root, root, now.Add(time.Second)))
+	host := &stubSquadSessionMetaHost{
+		stubAgentMetaHost: &stubAgentMetaHost{records: map[string]AgentRecordSnapshot{
+			"first":  {Lead: true},
+			"second": {Lead: true},
+		}},
+		metas: map[string]AgentSessionMeta{
+			"first":  {Hosted: true, WorkflowModeActive: "wsflow"},
+			"second": {Hosted: true, WorkflowModeActive: "wsflow"},
+		},
+	}
+	d.agents = host
+	d.squadSessionChanged("first")
+	d.squadSessionChanged("second")
+	squadWant(t, d, "first", "first")
+	squadWant(t, d, "second", "first")
+
+	var calls atomic.Int32
+	d.SetSquadChanged(func() { calls.Add(1) })
+	d.squad.dirty.Store(false)
+
+	// No-op check leaves cached projection clean.
+	d.squadSessionChanged("first")
+	if calls.Load() != 0 || d.squad.dirty.Load() {
+		t.Fatalf("unchanged workflow mode dirtied squad: calls=%d dirty=%v", calls.Load(), d.squad.dirty.Load())
+	}
+
+	// Flipping first to vanilla marks projection dirty and hands leadership to second.
+	host.metas["first"] = AgentSessionMeta{Hosted: true, WorkflowModeActive: "vanilla"}
+	d.squadSessionChanged("first")
+	if calls.Load() != 1 || !d.squad.dirty.Load() {
+		t.Fatalf("wsflow->vanilla did not dirty squad: calls=%d dirty=%v", calls.Load(), d.squad.dirty.Load())
+	}
+	squadWant(t, d, "first", "")
+	squadWant(t, d, "second", "second")
+
+	// Flipping first back to wsflow marks projection dirty and restores leadership.
+	calls.Store(0)
+	d.squad.dirty.Store(false)
+	host.metas["first"] = AgentSessionMeta{Hosted: true, WorkflowModeActive: "wsflow"}
+	d.squadSessionChanged("first")
+	if calls.Load() != 1 || !d.squad.dirty.Load() {
+		t.Fatalf("vanilla->wsflow did not dirty squad: calls=%d dirty=%v", calls.Load(), d.squad.dirty.Load())
+	}
+	squadWant(t, d, "first", "first")
+	squadWant(t, d, "second", "first")
+}

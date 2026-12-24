@@ -13,11 +13,31 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
+
+// leadKeyDeleter is an optional key store hook used to roll back a freshly
+// minted unused lead key when CreateLead fails downstream.
+type leadKeyDeleter interface {
+	DeleteLeadKey(key string) error
+}
+
+func (r *Runner) leadKeyDeleter() leadKeyDeleter {
+	if r == nil {
+		return nil
+	}
+	if d, ok := r.opts.LeadKeys.(leadKeyDeleter); ok {
+		return d
+	}
+	if d, ok := r.opts.Keys.(leadKeyDeleter); ok {
+		return d
+	}
+	return nil
+}
 
 // create opens a conversation; lead is a lead's spawn choices, spawn a
 // spawned conversation's (Runner.Spawn), at most one of them set.
@@ -401,17 +421,71 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if !wsdashboard.ValidReplyID(rec.ReplyID) {
 		return State{}, fmt.Errorf("minted key gives an invalid reply-id %q", rec.ReplyID)
 	}
+	preallocated := lead != nil && lead.migrationSeed != nil && lead.migrationSeed.preallocatedKey != ""
+	mintedFreshLeadKey := lead != nil && lead.CompanionRole == "" && !preallocated
 	var stage *CloneStage
 	if lead != nil && lead.migrationSeed != nil {
 		stage = lead.migrationSeed.stage
 	}
-	if lead != nil && lead.migrationSeed != nil && lead.migrationSeed.preallocatedKey != "" && stage == nil {
+	if preallocated && stage == nil {
 		// A pre-allocated destination key is checked before any session state
 		// is written; the job table also keeps destination reply-ids unique.
 		dstRef := MigrationSessionRef{ReplyID: rec.ReplyID, WSKey: rec.WSKey, Root: rec.Root}
 		if err := r.checkFreshClone(dstRef); err != nil {
 			return State{}, err
 		}
+	}
+	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
+	imported := lead != nil && lead.importStagingDir != ""
+	migrated := lead != nil && lead.migrationSeed != nil
+	dirCreated := false
+	if lead != nil && lead.WorkflowMode != "" {
+		writer := r.sessionConfigWriter()
+		if writer == nil {
+			if mintedFreshLeadKey {
+				if deleter := r.leadKeyDeleter(); deleter != nil {
+					_ = deleter.DeleteLeadKey(key)
+				}
+			}
+			return State{}, badRequest("workflow_mode requires a session-override-capable key store")
+		}
+		var hadPrior bool
+		var priorVal string
+		if preallocated {
+			if reader := r.sessionConfigReader(); reader != nil {
+				priorVal, hadPrior = reader.GetOverride(key, wsconfig.ItemWorkflowMode)
+			}
+		}
+		if err := writer.SetOverride(key, wsconfig.ItemWorkflowMode, lead.WorkflowMode); err != nil {
+			if mintedFreshLeadKey {
+				if deleter := r.leadKeyDeleter(); deleter != nil {
+					err = errors.Join(err, deleter.DeleteLeadKey(key))
+				}
+			}
+			return State{}, fmt.Errorf("persist workflow_mode override: %w", err)
+		}
+		defer func() {
+			if createErr == nil {
+				return
+			}
+			if preallocated {
+				if hadPrior {
+					createErr = errors.Join(createErr, writer.SetOverride(key, wsconfig.ItemWorkflowMode, priorVal))
+				} else {
+					createErr = errors.Join(createErr, writer.DeleteOverride(key, wsconfig.ItemWorkflowMode))
+				}
+				return
+			}
+			if mintedFreshLeadKey {
+				createErr = errors.Join(createErr, writer.DeleteOverride(key, wsconfig.ItemWorkflowMode))
+				if deleter := r.leadKeyDeleter(); deleter != nil {
+					createErr = errors.Join(createErr, deleter.DeleteLeadKey(key))
+				}
+				if dirCreated && !imported && !migrated {
+					createErr = errors.Join(createErr, r.rollbackImportedLead(rec.ReplyID, dir))
+				}
+			}
+		}()
 	}
 	if stage != nil {
 		if err := stage.begin(r, rec); err != nil {
@@ -434,16 +508,14 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			}
 		}()
 	}
-	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
 	if rec.silent != nil {
 		dir = rec.silent.dir
 	} else if stage == nil {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return State{}, err
 		}
+		dirCreated = true
 	}
-	imported := lead != nil && lead.importStagingDir != ""
-	migrated := lead != nil && lead.migrationSeed != nil
 	if imported || migrated && stage == nil {
 		defer func() {
 			if createErr != nil {

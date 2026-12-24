@@ -9,6 +9,7 @@ blocked-by:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: b004f4bb5f50ae8c
+completed: 2026-12-24
 ---
 # Per-Session Workflow Mode Selector at Session Creation and Override Badge
 
@@ -144,3 +145,34 @@ This ticket closes those gaps by adding an optional per-session workflow mode se
      - `python3 scripts/generate-package-assets.py --check`
      - `go test ./internal/frontendcontract ./internal/wsi18n ./internal/wsdashboard ./internal/wsagent`
      - Targeted UI/DOM verification (`new-session.test.js`, `workflow-mode-ui.test.ts`, targeted DOM checks) confirming modal resets to workspace default on reopen (not saved in `localStorage`), plain-folder `wsflow` option disabled with hint, `workflow_mode` omitted when default and sent when explicit, and override badge shown on `r-head` / `.r-head` and left rail only on workspace-default mismatch without duplicating stale/fallback indicators.
+
+### Result (a55b8222) - 2026-12-24
+
+Implemented per-session workflow mode selection at lead creation, RAM-only session header and left-rail override badges, and `vanilla` exclusion from Squad Leader election across commits `e91d099d`, `1cee3870`, `962ae422`, `d2e098e8`, `651e9e5c`, `fb065848`, and `a55b8222` (`ecbc90af7f54572fdc8aa5b71af06d447e0d0fc6..a55b8222a3899bd28138ada5f781d6019e665c1f`):
+
+- **Lead creation API, daemon capability flag, and atomic `CreateLead` session-scope write with rollback (`e91d099d`, `1cee3870`, `a55b8222`):**
+  - Added additive `SupportHarness.WorkflowMode` (`workflow_mode`, `omitempty`) in `internal/wsagent/support.go` and `support_answers.go`.
+  - Added optional `workflow_mode` to `leadRequest` and `decodeLeadRequest` strict allowlist on `POST /agents/leads` and `POST /agents/leads/permission` (`internal/wsagent/http.go`) mapping to `LeadOptions.WorkflowMode`, normalizing/validating via `wsflowmode.IsValid` and rejecting invalid or non-string values with HTTP 400 pre-side-effect.
+  - Exposed `SetOverride`/`DeleteOverride` (`wsconfig.SessionWriter`) and guarded `DeleteLeadKey` on `mcp.AgentKeyStore` (`internal/mcp/agent_keys.go`, `session_db_keys.go`, `session_layout.go`).
+  - Persisted `wsconfig.ItemWorkflowMode` at `ScopeSession` inside `CreateLead` (`internal/wsagent/runner_create_flow.go`) after key mint/ensure and before `startConvWith`, with compensating rollback that restores any prior override on preallocated migration keys (`lead.migrationSeed.preallocatedKey`) without deleting preallocated keys, and cleans up freshly minted non-migration keys/dirs on downstream error.
+  - Added applied-first `activeWorkflowMode` (`(6995)`) and conditional workspace-default comparison in `internal/wsagent/workflow_mode_state.go` and `agent_workflow_mode.go`, immediately reflected in pre-launch `AgentSessionMeta`.
+- **Squad Leader exclusion for `vanilla` sessions (`1cee3870`, `962ae422`):**
+  - Suppressed `<ws:squad>` leadership injection for `vanilla` sessions in `internal/wsagent/squad.go`.
+  - Excluded sessions whose active mode (applied-first when launched, else effective pre-launch) is `vanilla` from Squad Leader election in `internal/wsdashboard/squad.go`, with `squadFingerprint` invalidation when mode state changes.
+- **New Session modal selector, override badges, and 11-locale i18n (`d2e098e8`, `fb065848`, `a55b8222`):**
+  - Added `workflowModeSupported` and `validate(..., workflowMode)` in `frontend/src/lib/session-controls-draft.ts`, `workflow_mode` wire emission in `assets/rail.js`, and the capability-gated 3-way segmented selector in `assets/dashboard-new-session.js` + `dashboard-new-session.css` (always resets to workspace default on `P.open`, never saved to `localStorage`, reads workspace default from `/api/config/snapshot`, disables `wsflow` with hint on verified non-Git plain folders, visibly refuses launch on preflight capability loss instead of silently falling back, and visibly blocks Claude Import while an explicit mode is selected).
+  - Projected additive `WorkflowModeActive` and `WorkflowModeOverride` in RAM onto `AgentSessionMeta`, `SessionView`, and `RailRow` (`internal/wsdashboard/agent_sessions.go`, `pageview.go`, `pageview_rail_row.go`, `pageview_session.go`, `page_reader.go`, `meta_routes.go`) with zero extra hot-path disk I/O.
+  - Rendered compact borderless tonal override badges in `assets/dashboard.tmpl`, `assets/dashboard.css`, and `assets/dashboard-rail-tree.css` with per-surface deduplication against `.bpcard.wmcard` and non-Git workspace fallback (`(6996)`).
+  - Added localized strings across all 11 shipped locales in `internal/wsi18n/tables/` and updated `internal/wsi18n/keys_test.go`.
+  - Documented the T0 compatibility contract in `ai-docs/manuals/release-compatibility.md` Row 77 (`651e9e5c`, `a55b8222`).
+
+**Verification:**
+- `cd agents-plugin-tool && node frontend/build.mjs --install && npm run --prefix frontend verify`: PASS (exit 0; TS/Node suites + `TestFrontendSourceContract|TestJSTestwaitRatchet`).
+- `cd agents-plugin-tool && python3 scripts/generate-package-assets.py --check`: PASS (exit 0).
+- `node --test agents-plugin-tool/internal/wsdashboard/new-session.test.js`: PASS (30/30).
+- `cd agents-plugin-tool && go test -tags browser -count=1 -run '^TestRailScript$' ./internal/wsdashboard`: PASS (`2.258s`).
+- `cd agents-plugin-tool && go test -count=1 ./internal/frontendcontract ./internal/wsi18n ./internal/wstestutil`: PASS.
+- `cd agents-plugin-tool && go test -count=1 -run 'TestAgentKeyStore|TestSessionConfig|TestWorkflowMode' ./internal/mcp`: PASS.
+- `cd agents-plugin-tool && go test -count=1 -run 'TestSupport|TestCreateLead|TestWorkflowMode|TestSquad|TestLead|TestAgentSessionMeta' ./internal/wsagent`: PASS (`11.196s`; post-repair `TestCreateLead|TestWorkflowMode|TestSupport` PASS `7.699s`).
+- `cd agents-plugin-tool && go test -count=1 -timeout 20m ./internal/wsdashboard`: 4,178/4,179 PASS before `fb065848` fixed the single stale plain-folder assertion in `TestRailMarkupHostedSessions`, followed by `TestRailMarkupHostedSessions` PASS (`2.475s`) and post-repair `TestRailMarkup|TestSquad|TestWorkflowMode` PASS (`5.576s`).
+- Full 4-lens `:large` independent read-only review (Round 1 -> repair `a55b8222` -> Round 2): all 4 lenses (`code-review-correctness`, `code-review-fit`, `code-review-test`, `code-review-performance`) returned `clean` receipts over `ecbc90af7f54572fdc8aa5b71af06d447e0d0fc6..a55b8222a3899bd28138ada5f781d6019e665c1f`.

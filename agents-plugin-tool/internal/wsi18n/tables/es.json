@@ -8951,5 +8951,10 @@
   "js.workflow_mode.banner.later": "Más tarde",
   "js.workflow_mode.banner.conflict_mismatch": "El modo de flujo de trabajo volvió a cambiar. Actualizando el modo de destino.",
   "js.workflow_mode.banner.conflict_busy": "La sesión está ocupada con otra compactación. Inténtalo de nuevo cuando termine.",
-  "js.workflow_mode.banner.conflict_generic": "No se pudo aplicar el modo de flujo de trabajo ahora. Actualizando el estado de la sesión."
+  "js.workflow_mode.banner.conflict_generic": "No se pudo aplicar el modo de flujo de trabajo ahora. Actualizando el estado de la sesión.",
+  "js.lead.workflow_mode.label": "Modo de flujo de trabajo",
+  "js.lead.workflow_mode.default": "Seguir el valor predeterminado del espacio de trabajo ({0})",
+  "js.lead.workflow_mode.plain_hint": "Las carpetas simples sin Git siempre se ejecutan en modo Vanilla.",
+  "head.workflow_mode.override_title": "Modo de flujo de trabajo de la sesión invalidado: {0} (difiere del predeterminado del espacio de trabajo)",
+  "rail.workflow_mode.override_title": "Modo de flujo de trabajo de la sesión invalidado: {0} (difiere del predeterminado del espacio de trabajo)"
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
 func assertNoLegacySessionDirs(t *testing.T, s *sessionStore) {
@@ -286,5 +287,118 @@ func TestMiniAssistantEnsureCompanionLeadCanonicalRoot(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestAgentKeyStoreSessionWriterAndDeleteLeadKey(t *testing.T) {
+	var _ wsconfig.SessionReader = (*AgentKeyStore)(nil)
+	var _ wsconfig.SessionWriter = (*AgentKeyStore)(nil)
+
+	cache := filepath.Join(t.TempDir(), "cache")
+	t.Setenv("WS_CACHE_HOME", cache)
+	root := t.TempDir()
+	initGit(t, root)
+	keys := NewAgentKeyStore()
+
+	// SetOverride / GetOverride / DeleteOverride round-trip and isolate siblings.
+	leadA, err := keys.MintLead(root)
+	if err != nil {
+		t.Fatalf("MintLead A: %v", err)
+	}
+	leadB, err := keys.MintLead(root)
+	if err != nil {
+		t.Fatalf("MintLead B: %v", err)
+	}
+	if err := keys.SetOverride(leadA, wsconfig.ItemWorkflowMode, "vanilla"); err != nil {
+		t.Fatalf("SetOverride: %v", err)
+	}
+	if got, ok := keys.GetOverride(leadA, wsconfig.ItemWorkflowMode); !ok || got != "vanilla" {
+		t.Fatalf("GetOverride(leadA) = (%q, %v), want (\"vanilla\", true)", got, ok)
+	}
+	if got, ok := keys.GetOverride(leadB, wsconfig.ItemWorkflowMode); ok || got != "" {
+		t.Fatalf("GetOverride(leadB) = (%q, %v), want (\"\", false)", got, ok)
+	}
+	if err := keys.DeleteOverride(leadA, wsconfig.ItemWorkflowMode); err != nil {
+		t.Fatalf("DeleteOverride: %v", err)
+	}
+	if _, ok := keys.GetOverride(leadA, wsconfig.ItemWorkflowMode); ok {
+		t.Fatal("override still present after DeleteOverride")
+	}
+	// Deleting an absent override is a no-op; missing session key returns error.
+	if err := keys.DeleteOverride(leadA, wsconfig.ItemWorkflowMode); err != nil {
+		t.Fatalf("DeleteOverride absent item: %v", err)
+	}
+	if err := keys.SetOverride("missing-key", wsconfig.ItemWorkflowMode, "vanilla"); err == nil {
+		t.Fatal("SetOverride on missing key succeeded")
+	}
+	if err := keys.DeleteOverride("missing-key", wsconfig.ItemWorkflowMode); err == nil {
+		t.Fatal("DeleteOverride on missing key succeeded")
+	}
+
+	// DeleteLeadKey removes DB row, invalidates lookup, and cleans split/legacy files.
+	if err := keys.SetOverride(leadA, wsconfig.ItemWorkflowMode, "vanilla"); err != nil {
+		t.Fatalf("SetOverride before delete: %v", err)
+	}
+	d, err := keys.store.dirs()
+	if err != nil {
+		t.Fatalf("dirs: %v", err)
+	}
+	if err := os.MkdirAll(d.keyDir(leadA), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.partPath(leadA, partKey), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(d.legacy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.legacyPath(leadA), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := keys.Root(leadA); !ok {
+		t.Fatal("leadA not visible before DeleteLeadKey")
+	}
+	if err := keys.DeleteLeadKey(leadA); err != nil {
+		t.Fatalf("DeleteLeadKey(leadA): %v", err)
+	}
+	if _, ok := keys.Root(leadA); ok {
+		t.Fatal("leadA still visible after DeleteLeadKey")
+	}
+	if _, ok := keys.GetOverride(leadA, wsconfig.ItemWorkflowMode); ok {
+		t.Fatal("leadA override still readable after DeleteLeadKey")
+	}
+	for _, path := range []string{d.keyDir(leadA), d.legacyPath(leadA)} {
+		if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("expected %s removed, stat err=%v", path, err)
+		}
+	}
+	// Deleting an already-absent key is a safe no-op.
+	if err := keys.DeleteLeadKey(leadA); err != nil {
+		t.Fatalf("DeleteLeadKey absent key: %v", err)
+	}
+	// Malformed key is rejected.
+	if err := keys.DeleteLeadKey("../escape"); err == nil {
+		t.Fatal("DeleteLeadKey malformed key succeeded")
+	}
+
+	// Refuse deleting a key that has a policy or direct child.
+	child, err := keys.MintChild(root, leadB)
+	if err != nil {
+		t.Fatalf("MintChild: %v", err)
+	}
+	if err := keys.DeleteLeadKey(leadB); err == nil || !strings.Contains(err.Error(), "child") {
+		t.Fatalf("DeleteLeadKey(leadB) with policy child = %v, want child guard error", err)
+	}
+	if _, ok := keys.Root(leadB); !ok {
+		t.Fatal("leadB was deleted despite policy child")
+	}
+	if err := keys.DeleteLeadKey(child); err != nil {
+		t.Fatalf("DeleteLeadKey(child): %v", err)
+	}
+	if _, _, err := keys.MintPlaybookChild(root, leadB, "sublead"); err != nil {
+		t.Fatalf("MintPlaybookChild: %v", err)
+	}
+	if err := keys.DeleteLeadKey(leadB); err == nil || !strings.Contains(err.Error(), "child") {
+		t.Fatalf("DeleteLeadKey(leadB) with direct child = %v, want child guard error", err)
 	}
 }

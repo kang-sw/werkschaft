@@ -175,9 +175,61 @@ func TestWorkflowModeBannerHeadTemplate(t *testing.T) {
 		[]string{
 			`data-workflow-mode-applied`,
 			`data-workflow-mode-effective`,
+			`data-workflow-mode-active`,
+			`data-workflow-mode-override`,
 			`data-workflow-mode-stale`,
 			`data-workflow-mode-fallback`,
+			`wm-ov-badge`,
 		})
+
+	renderOverrideHead := func(active string, override, stale, fallback bool) string {
+		t.Helper()
+		v := buildSessionView(pageInputs{
+			Session:               s,
+			Snapshot:              liveSnap(now, wslive.Lead{}),
+			Now:                   now,
+			Lookup:                lookupOf(nil, nil),
+			WorkflowModeApplied:   active,
+			WorkflowModeEffective: active,
+			WorkflowModeActive:    active,
+			WorkflowModeOverride:  override,
+			WorkflowModeStale:     stale,
+			WorkflowModeFallback:  fallback,
+		})
+		regions, err := renderSessionRegions(v, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(regions[regionHead].HTML)
+	}
+
+	assertContains(t, "vanilla override head badge", renderOverrideHead("vanilla", true, false, false),
+		[]string{
+			`data-workflow-mode-active="vanilla"`,
+			`data-workflow-mode-override="1"`,
+			`class="chip wm-ov-badge wm-ov-vanilla"`,
+			`data-workflow-mode-override-badge="vanilla"`,
+			`General purpose`,
+		},
+		nil)
+	assertContains(t, "wsflow override head badge", renderOverrideHead("wsflow", true, false, false),
+		[]string{
+			`data-workflow-mode-active="wsflow"`,
+			`data-workflow-mode-override="1"`,
+			`class="chip wm-ov-badge wm-ov-wsflow"`,
+			`data-workflow-mode-override-badge="wsflow"`,
+			`Full workflow`,
+		},
+		nil)
+	assertContains(t, "stale suppresses head override badge", renderOverrideHead("vanilla", true, true, false),
+		[]string{`data-workflow-mode-override="1"`, `data-workflow-mode-stale="1"`},
+		[]string{`wm-ov-badge`, `data-workflow-mode-override-badge`})
+	assertContains(t, "fallback suppresses head override badge", renderOverrideHead("vanilla", true, false, true),
+		[]string{`data-workflow-mode-override="1"`, `data-workflow-mode-fallback="1"`},
+		[]string{`wm-ov-badge`, `data-workflow-mode-override-badge`})
+	assertContains(t, "non-override suppresses head badge", renderOverrideHead("wsflow", false, false, false),
+		[]string{`data-workflow-mode-active="wsflow"`},
+		[]string{`data-workflow-mode-override`, `wm-ov-badge`, `data-workflow-mode-override-badge`})
 }
 
 // TestWorkflowModeBannerLeadsGlue executes assets/dashboard-leads.js in Goja

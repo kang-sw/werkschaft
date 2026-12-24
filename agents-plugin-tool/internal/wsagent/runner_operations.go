@@ -738,6 +738,8 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		HarnessInstructions:     hiStatus,
 		WorkflowModeApplied:     workflowMode.applied,
 		WorkflowModeEffective:   workflowMode.effective,
+		WorkflowModeActive:      workflowMode.active,
+		WorkflowModeOverride:    workflowProjected && !closed && workflowMode.override,
 		WorkflowModeStale:       workflowModeStaleForMeta(workflowMode, workflowProjected, closed),
 		WorkflowModeFallback:    workflowMode.fallback && workflowProjected,
 		CredentialStale:         credentialStale,

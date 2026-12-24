@@ -8951,5 +8951,10 @@
   "js.workflow_mode.banner.later": "Mais tarde",
   "js.workflow_mode.banner.conflict_mismatch": "O modo de fluxo de trabalho mudou novamente. Atualizando o modo de destino.",
   "js.workflow_mode.banner.conflict_busy": "A sessão está ocupada com outra compactação. Tente novamente quando terminar.",
-  "js.workflow_mode.banner.conflict_generic": "Não foi possível aplicar o modo de fluxo de trabalho agora. Atualizando o estado da sessão."
+  "js.workflow_mode.banner.conflict_generic": "Não foi possível aplicar o modo de fluxo de trabalho agora. Atualizando o estado da sessão.",
+  "js.lead.workflow_mode.label": "Modo de fluxo de trabalho",
+  "js.lead.workflow_mode.default": "Seguir o padrão do workspace ({0})",
+  "js.lead.workflow_mode.plain_hint": "Pastas simples sem Git sempre são executadas no modo Vanilla.",
+  "head.workflow_mode.override_title": "Modo de fluxo de trabalho da sessão substituído: {0} (difere do padrão do workspace)",
+  "rail.workflow_mode.override_title": "Modo de fluxo de trabalho da sessão substituído: {0} (difere do padrão do workspace)"
 }

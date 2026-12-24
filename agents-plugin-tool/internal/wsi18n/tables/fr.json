@@ -8951,5 +8951,10 @@
   "js.workflow_mode.banner.later": "Plus tard",
   "js.workflow_mode.banner.conflict_mismatch": "Le mode de flux de travail a encore changé. Actualisation du mode cible.",
   "js.workflow_mode.banner.conflict_busy": "La session est occupée par un autre compactage. Réessayez une fois terminé.",
-  "js.workflow_mode.banner.conflict_generic": "Impossible d’appliquer le mode de flux de travail pour le moment. Actualisation de l’état de la session."
+  "js.workflow_mode.banner.conflict_generic": "Impossible d’appliquer le mode de flux de travail pour le moment. Actualisation de l’état de la session.",
+  "js.lead.workflow_mode.label": "Mode de workflow",
+  "js.lead.workflow_mode.default": "Suivre le défaut de l'espace de travail ({0})",
+  "js.lead.workflow_mode.plain_hint": "Les dossiers simples sans Git s'exécutent toujours en mode Vanilla.",
+  "head.workflow_mode.override_title": "Mode de workflow de session remplacé : {0} (diffère du défaut de l'espace de travail)",
+  "rail.workflow_mode.override_title": "Mode de workflow de session remplacé : {0} (diffère du défaut de l'espace de travail)"
 }

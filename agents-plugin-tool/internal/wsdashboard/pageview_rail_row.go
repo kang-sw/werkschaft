@@ -147,6 +147,13 @@ type RailRow struct {
 	// squad projection snapshot only.
 	SquadLeader   bool
 	SquadEligible bool
+	// WorkflowModeActive, WorkflowModeOverride, and WorkflowModeFallback
+	// are copied from the runner's in-memory AgentSessionMeta so the rail
+	// row renders a compact override badge only when the session's active
+	// mode differs from its workspace default without duplicating fallback.
+	WorkflowModeActive   string
+	WorkflowModeOverride bool
+	WorkflowModeFallback bool
 	// The tree, as the rail layout sets it (orderRailView). Group is the
 	// path of the worktree group the session belongs to (its worktree, or
 	// a plain-folder workspace). Children are a live top-level row's live
@@ -443,6 +450,11 @@ func railRow(in railInput, live bool, now time.Time) RailRow {
 	if metaFound {
 		row.TierBundle, row.TierBundleTier = meta.TierBundle, meta.TierBundleTier
 		row.Badge = resolveTierBadge(row.TierBundle, row.TierBundleTier, row.Harness, in.Badges)
+		if reg.Hosted && !meta.Closed {
+			row.WorkflowModeActive = meta.WorkflowModeActive
+			row.WorkflowModeOverride = meta.WorkflowModeOverride
+			row.WorkflowModeFallback = meta.WorkflowModeFallback
+		}
 	}
 	if reg.Hosted && live {
 		if in.AgentMeta != nil {

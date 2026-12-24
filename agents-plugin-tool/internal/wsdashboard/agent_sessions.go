@@ -254,13 +254,19 @@ type AgentSessionMeta struct {
 	// WorkflowModeApplied is the hosted lead's validated launch-pin mode
 	// (logical wsflow baseline for a legacy unstamped record);
 	// WorkflowModeEffective is its scoped config's live resolved mode
-	// at the last runner settlement; WorkflowModeStale is their
-	// mismatch; WorkflowModeFallback mirrors the resolution's
-	// plain-folder fallback and never triggers stale by itself. RAM
-	// only, refreshed by the runner at cold boundaries — never resolved
-	// on a dashboard read.
+	// at the last runner settlement; WorkflowModeActive is the active
+	// mode for leadership and badge display (validated applied once
+	// launched, else effective pre-launch); WorkflowModeOverride is true
+	// only when WorkflowModeActive differs from the workspace default
+	// mode; WorkflowModeStale is the applied-vs-effective mismatch;
+	// WorkflowModeFallback mirrors the resolution's plain-folder
+	// fallback and never triggers stale by itself. RAM only, refreshed
+	// by the runner at cold boundaries — never resolved on a dashboard
+	// read.
 	WorkflowModeApplied   string `json:"workflow_mode_applied,omitempty"`
 	WorkflowModeEffective string `json:"workflow_mode_effective,omitempty"`
+	WorkflowModeActive    string `json:"workflow_mode_active,omitempty"`
+	WorkflowModeOverride  bool   `json:"workflow_mode_override,omitempty"`
 	WorkflowModeStale     bool   `json:"workflow_mode_stale,omitempty"`
 	WorkflowModeFallback  bool   `json:"workflow_mode_fallback,omitempty"`
 	HasProcess            bool

@@ -198,9 +198,9 @@ func (rec *Record) noteWorkflowSessionID(sessionID string) {
 // fresh-launch capture ONLY — resumes and reattachments reuse
 // appliedWorkflowMode so a mid-session config edit never flips a live
 // session's tools under its installed manual.
-func (r *Runner) resolveWorkflowMode(rec Record) wsflowmode.ResolvedMode {
+func (r *Runner) workflowModeConfigOptions(rec Record) wsconfig.Options {
 	if r == nil {
-		return wsflowmode.Resolve("", string(wsconfig.ScopeBuiltin), false)
+		return wsconfig.Options{}
 	}
 	cfg := r.opts.Config
 	cfg.RepoRoot = rec.Root
@@ -209,7 +209,14 @@ func (r *Runner) resolveWorkflowMode(rec Record) wsflowmode.ResolvedMode {
 			cfg.RepoRoot = root
 		}
 	}
-	return r.scopedWorkflowMode(cfg, rec.WSKey)
+	return cfg
+}
+
+func (r *Runner) resolveWorkflowMode(rec Record) wsflowmode.ResolvedMode {
+	if r == nil {
+		return wsflowmode.Resolve("", string(wsconfig.ScopeBuiltin), false)
+	}
+	return r.scopedWorkflowMode(r.workflowModeConfigOptions(rec), rec.WSKey)
 }
 
 // captureWorkflowMode settles the one launch target for a lead process

@@ -64,12 +64,15 @@ type SessionView struct {
 	// beside data-process-running so the page does not read the retired
 	// harness as a dead holder.
 	Compacting bool
-	// WorkflowModeApplied/Effective/Stale/Fallback are the hosted
-	// lead's launch-pin head fields (AgentSessionMeta's, gated to a
-	// hosted session in buildSessionView): the template's mode-change
-	// banner reads them, with Stale as its show condition.
+	// WorkflowModeApplied/Effective/Active/Override/Stale/Fallback are
+	// the hosted lead's launch-pin head fields (AgentSessionMeta's,
+	// gated to a hosted session in buildSessionView): the template's
+	// mode-change banner reads Applied/Effective/Stale/Fallback, and
+	// the header override badge reads Active/Override/Stale/Fallback.
 	WorkflowModeApplied   string
 	WorkflowModeEffective string
+	WorkflowModeActive    string
+	WorkflowModeOverride  bool
 	WorkflowModeStale     bool
 	WorkflowModeFallback  bool
 	// Adapter reports a live host adapter (a fresh snapshot naming one):

@@ -8951,5 +8951,10 @@
   "js.workflow_mode.banner.later": "Позже",
   "js.workflow_mode.banner.conflict_mismatch": "Режим рабочего процесса снова изменился. Обновление целевого режима.",
   "js.workflow_mode.banner.conflict_busy": "Сессия занята другим сжатием. Повторите попытку после его завершения.",
-  "js.workflow_mode.banner.conflict_generic": "Не удалось применить режим рабочего процесса прямо сейчас. Обновление состояния сессии."
+  "js.workflow_mode.banner.conflict_generic": "Не удалось применить режим рабочего процесса прямо сейчас. Обновление состояния сессии.",
+  "js.lead.workflow_mode.label": "Режим рабочего процесса",
+  "js.lead.workflow_mode.default": "По умолчанию для рабочей области ({0})",
+  "js.lead.workflow_mode.plain_hint": "Обычные папки без Git всегда работают в режиме Vanilla.",
+  "head.workflow_mode.override_title": "Режим рабочего процесса сессии переопределён: {0} (отличается от значения по умолчанию)",
+  "rail.workflow_mode.override_title": "Режим рабочего процесса сессии переопределён: {0} (отличается от значения по умолчанию)"
 }
