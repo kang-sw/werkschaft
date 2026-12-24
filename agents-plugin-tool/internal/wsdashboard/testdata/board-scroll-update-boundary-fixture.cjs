@@ -20,6 +20,10 @@ const VIRTUAL_PARTS = [
   'dashboard-board-virtual.js',
   'dashboard-board-virtual-reconcile.js',
 ];
+const TOOLBAR_PARTS = [
+  'cards-toolbar.js',
+  'cards-toolbar-swap.js',
+];
 const DASHBOARD_CORE_PARTS = [
   'dashboard.css',
   'dashboard-status.css',
@@ -56,6 +60,16 @@ const read = (dir, name) => {
     if (overlayDir) {
       if (VIRTUAL_PARTS.every(p => fs.existsSync(path.join(overlayDir, p)))) {
         return VIRTUAL_PARTS.map(p => fs.readFileSync(path.join(overlayDir, p), 'utf8')).join('');
+      }
+      const single = path.join(overlayDir, name);
+      if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');
+    }
+    return readAssetSource('wsdashboard', name);
+  }
+  if (dir === WSD && name === 'cards-toolbar.js') {
+    if (overlayDir) {
+      if (TOOLBAR_PARTS.every(p => fs.existsSync(path.join(overlayDir, p)))) {
+        return TOOLBAR_PARTS.map(p => fs.readFileSync(path.join(overlayDir, p), 'utf8')).join('');
       }
       const single = path.join(overlayDir, name);
       if (fs.existsSync(single)) return fs.readFileSync(single, 'utf8');

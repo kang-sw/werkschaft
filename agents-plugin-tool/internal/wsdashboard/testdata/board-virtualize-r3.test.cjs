@@ -467,7 +467,7 @@ function recordPressed(button, records) {
 }
 
 function panelDecorator({ ctx, board }, pane, isPinned) {
-  const source = ['cards.js', 'cards-toolbar.js', 'cards-convo.js', 'cards-unit.js']
+  const source = ['cards.js', 'cards-toolbar.js', 'cards-toolbar-swap.js', 'cards-convo.js', 'cards-unit.js']
     .map(f => fs.readFileSync(path.join(__dirname, '../assets', f), 'utf8')).join('');
   return vm.runInNewContext(source + `
     board = root; galEl = pane;

@@ -96,6 +96,11 @@ func TestGalleryCloseControls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	galleryAway, err := dashboardTestAsset("assets/cards-gallery-away.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gallery = append(gallery, galleryAway...)
 	global, err := dashboardTestAsset("assets/cards-gallery-global.js")
 	if err != nil {
 		t.Fatal(err)
