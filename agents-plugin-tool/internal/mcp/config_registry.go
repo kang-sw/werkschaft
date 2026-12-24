@@ -102,9 +102,9 @@ type configKeyEntry struct {
 	// RequiresLeadAuthority marks knobs that require a lead-scoped session
 	// key beyond the config.* prefix gate (today: the global-only
 	// workflow-preference writers, whose entries derive it from
-	// wsconfig.GlobalOnly, and workflow.whiteboard_enabled and
-	// workflow.tracker_enabled, which set it explicitly because they resolve
-	// through every scope).
+	// wsconfig.GlobalOnly, and workflow.prefer_subagent,
+	// workflow.whiteboard_enabled and workflow.tracker_enabled, which set it
+	// explicitly because they resolve through every scope).
 	RequiresLeadAuthority bool
 	// ResolverBacked reports whether this key is read/written through
 	// wsconfig.Resolver.Get/Set/Unset. False only for agents.tier, which
@@ -365,13 +365,22 @@ var configRegistry = append(append(compactionConfigEntries(), []configKeyEntry{
 		Key:        wsconfig.ItemWorkflowPreferSubagent,
 		WriterTool: "config.tune",
 		ResetTool:  "config.tune",
+		SelectorFields: []tuningField{{
+			Name:        "scope",
+			Description: "Storage scope. When omitted the write lands in the item's declared default scope (global).",
+			Enum:        wsconfig.ScopeSchemaEnum(),
+		}},
 		ValueFields: []tuningField{{
 			Name:        "value",
 			Description: "Desired mode: on or off. Omit when reset is true.",
 			Enum:        onOffEnum,
 		}},
-		NoAgentVisible:        true,
-		RequiresLeadAuthority: wsconfig.GlobalOnly(wsconfig.ItemWorkflowPreferSubagent),
+		NoAgentVisible: true,
+		// A lead-only knob at every scope: it sets the lead's own delegation
+		// posture, so a write needs a lead session_key. Set explicitly because
+		// the key resolves through every scope, so wsconfig.GlobalOnly no
+		// longer derives it.
+		RequiresLeadAuthority: true,
 		ResolverBacked:        true,
 	},
 	{

@@ -92,14 +92,15 @@ func buildTuningCatalogIn(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKe
 	appendKnob(subagentEntry, tuningKnob{
 		ID:          "workflow.prefer_subagent",
 		Kind:        "workflow_preference",
-		Description: "Delegation posture, global-only (all of the user's projects). on (builtin) adds a standing line, from the next workflow-manual load, to use the /lead-delegate routing playbook for bounded investigation, diagnosis, drafting, and low-impact operational work, dispatching via configured tier routing and agent.spawn_playbook in hosted Werkschaft or host-native subagents in standalone wsflow; off leaves that work in the lead's own context. Cost: on spends one fresh subagent context per delegated task and keeps the lead's context lean over a long session; off spawns no extra agents but fills the lead's context with that work.",
+		Description: "Delegation posture, the sole delegation-policy knob, strictly on or off. on (builtin) adds a standing line, from the next workflow-manual load, to use the /lead-delegate routing playbook for bounded investigation, diagnosis, drafting, and low-impact operational work, dispatching via configured tier routing and agent.spawn_playbook in hosted Werkschaft or host-native subagents in standalone wsflow; off leaves that work in the lead's own context. Cost: on spends one fresh subagent context per delegated task and keeps the lead's context lean over a long session; off spawns no extra agents but fills the lead's context with that work. Defaults to global across projects; session, project, and repo overrides are supported, and writes need a lead session_key at every scope.",
 		Writer:      tuningWriter{Tool: subagentEntry.WriterTool, FixedArguments: map[string]string{"key": subagentEntry.Key}},
 		Reset: &tuningWriter{
 			Tool:           subagentEntry.ResetTool,
 			FixedArguments: map[string]string{"key": subagentEntry.Key, "reset": "true"},
 		},
-		ValueFields: subagentEntry.ValueFields,
-		Current:     currentWorkflowPreference(resolver, sessionKey, wsconfig.ItemWorkflowPreferSubagent),
+		SelectorFields: subagentEntry.SelectorFields,
+		ValueFields:    subagentEntry.ValueFields,
+		Current:        currentWorkflowPreference(resolver, sessionKey, wsconfig.ItemWorkflowPreferSubagent),
 	})
 
 	diagramEntry := registryEntryByKey(wsconfig.ItemWorkflowPreferDiagram)
@@ -477,7 +478,7 @@ func buildTuningCatalogIn(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKe
 	appendKnob(preferenceEntry, tuningKnob{
 		ID:             preferenceEntry.Key,
 		Kind:           "user_preference",
-		Description:    "Named standing preferences. Replace <slot> with a name matching ^[a-z0-9][a-z0-9_-]*$. Slots accumulate across session > project > repo > global; the first value per slot wins. An empty string hides the slot, reset removes the chosen scope's entry. The manual prints default first, then other names ascending, without labels. default falls back to the legacy UserPreferenceSection override, then the seed. workflow.lang is independent of every slot.",
+		Description:    "Named standing preferences. Replace <slot> with a name matching ^[a-z0-9][a-z0-9_-]*$. Slots accumulate across session > project > repo > global; the first value per slot wins. An empty string hides the slot, reset removes the chosen scope's entry. The manual prints default first, then other names ascending, without labels. default falls back to the legacy UserPreferenceSection override, then the seed. workflow.lang is independent of every slot. Slots are free-form guidance, not a second delegation policy: delegation posture is set only by workflow.prefer_subagent, and an existing slot about delegation stays stored as written.",
 		Writer:         tuningWriter{Tool: preferenceEntry.WriterTool, FixedArguments: map[string]string{"key": preferenceEntry.Key}},
 		Reset:          &tuningWriter{Tool: preferenceEntry.ResetTool, FixedArguments: map[string]string{"key": preferenceEntry.Key, "reset": "true"}},
 		SelectorFields: preferenceEntry.SelectorFields,

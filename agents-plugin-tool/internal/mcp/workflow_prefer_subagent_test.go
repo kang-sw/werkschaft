@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
 func TestWorkflowPreferSubagentWriterProductionPath(t *testing.T) {
@@ -215,5 +217,100 @@ func TestWorkflowPreferSubagentWorkflowManualClaudeGetsInvocationHint(t *testing
 		if !strings.Contains(text, want) {
 			t.Fatalf("Claude manual must include invocation hint %q:\n%s", want, text)
 		}
+	}
+}
+
+// TestWorkflowPreferSubagentFullScopeCascadeThroughConfigTune drives the
+// production config.tune / config.get path across every scope: a scope-less
+// write still lands in global, repo, project, and session writes each win
+// over the layers below them, a session value stays private to its lead
+// session, and each scoped reset peels exactly one layer back to builtin.
+func TestWorkflowPreferSubagentFullScopeCascadeThroughConfigTune(t *testing.T) {
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
+	other, _ := parseLoginResponse(t, callLogin(t, f.s, 920100, f.root, nil))
+	const key = wsconfig.ItemWorkflowPreferSubagent
+	tune := func(args map[string]any) {
+		t.Helper()
+		args["key"] = key
+		if resp := f.call(t, "config.tune", args); isToolError(resp) {
+			t.Fatalf("config.tune(%v): %s", args, resp)
+		}
+	}
+	expect := func(label, sessionKey, want string) {
+		t.Helper()
+		got := toolText(t, f.call(t, "config.get", map[string]any{"key": key, "session_key": sessionKey}))
+		if !strings.Contains(got, key+": "+want) {
+			t.Fatalf("%s: config.get = %s, want %q", label, got, want)
+		}
+	}
+
+	expect("builtin", f.key, "on [scope:builtin]")
+	tune(map[string]any{"value": "off"})
+	expect("scope-less write lands in global", f.key, "off [scope:global]")
+	if v := readStoredOverrideIn(t, f.s.configOptions(), wsconfig.ScopeGlobal, f.root, key); v != "off" {
+		t.Fatalf("stored global value = %q, want off", v)
+	}
+	tune(map[string]any{"value": "on", "scope": "repo"})
+	expect("repo over global", f.key, "on [scope:repo]")
+	tune(map[string]any{"value": "off", "scope": "project"})
+	expect("project over repo", f.key, "off [scope:project]")
+	tune(map[string]any{"value": "on", "scope": "session"})
+	expect("session over project", f.key, "on [scope:session]")
+	expect("session value stays private", other, "off [scope:project]")
+	if v, ok := f.s.sessions.getOverride(f.key, key); !ok || v != "on" {
+		t.Fatalf("session override = %q, %v; want on", v, ok)
+	}
+	resolver := f.s.sessionResolver(f.key, builtinConfigDefaults())
+	if rv, err := resolver.Get(f.key, key); err != nil || rv.Value != "on" || rv.Scope != wsconfig.ScopeSession {
+		t.Fatalf("session resolver = %+v, %v; want on/session", rv, err)
+	}
+
+	tune(map[string]any{"reset": true, "scope": "session"})
+	expect("session reset falls back to project", f.key, "off [scope:project]")
+	tune(map[string]any{"reset": true, "scope": "project"})
+	expect("project reset falls back to repo", f.key, "on [scope:repo]")
+	tune(map[string]any{"reset": true, "scope": "repo"})
+	expect("repo reset falls back to global", f.key, "off [scope:global]")
+	tune(map[string]any{"reset": true})
+	expect("scope-less reset clears global", f.key, "on [scope:builtin]")
+}
+
+// TestWorkflowPreferSubagentWriteRequiresLeadKeyAtEveryScope proves the
+// explicit RequiresLeadAuthority survives the move off global-only: a write
+// or reset without a session_key, or with a delegate or leaf key, is refused
+// at every scope (and with no scope), and nothing is stored.
+func TestWorkflowPreferSubagentWriteRequiresLeadKeyAtEveryScope(t *testing.T) {
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
+	const key = wsconfig.ItemWorkflowPreferSubagent
+	if entry := registryEntryByKey(key); !entry.RequiresLeadAuthority || entry.GlobalOnly() || !entry.RepoScoped() {
+		t.Fatalf("prefer_subagent entry must be lead-only, full-cascade, and repo-scoped: %+v", entry)
+	}
+	delegate, err := f.s.sessions.mint(f.root, roleDelegate, f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := f.s.sessions.mint(f.root, roleLeaf, f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopes := append([]string{""}, wsconfig.ScopeSchemaEnum()...)
+	for _, scope := range scopes {
+		for _, sessionKey := range []string{"", delegate, leaf} {
+			for _, args := range []map[string]any{{"value": "off"}, {"reset": true}} {
+				args["key"] = key
+				args["session_key"] = sessionKey
+				if scope != "" {
+					args["scope"] = scope
+				}
+				if resp := f.call(t, "config.tune", args); !isToolError(resp) {
+					t.Fatalf("config.tune(%v) without a lead session_key must be refused: %s", args, resp)
+				}
+			}
+		}
+	}
+	if got := toolText(t, f.call(t, "config.get", map[string]any{"key": key})); !strings.Contains(got, key+": on [scope:builtin]") {
+		t.Fatalf("refused writes must store nothing: %s", got)
 	}
 }

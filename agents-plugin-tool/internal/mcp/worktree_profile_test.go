@@ -303,8 +303,22 @@ func TestConfigTuneScalarRepoWrite(t *testing.T) {
 		t.Fatalf("repo reset = %s", resp)
 	}
 
+	// workflow.prefer_subagent resolves through every scope, so a repo write
+	// lands in the committed file and wins over the global/builtin layers.
+	resp = keyedCall(t, server, 940302, key, "config.tune", map[string]any{"key": "workflow.prefer_subagent", "value": "off", "scope": "repo"})
+	if toolIsError(t, resp) || !strings.Contains(toolText(t, resp), "workflow.prefer_subagent: off [scope:repo]") {
+		t.Fatalf("prefer_subagent repo write = %s", resp)
+	}
+	if raw, err := os.ReadFile(repoFile); err != nil || !strings.Contains(string(raw), `"workflow.prefer_subagent": "off"`) {
+		t.Fatalf("repo file after prefer_subagent write = %s, %v", raw, err)
+	}
+	resp = keyedCall(t, server, 940303, key, "config.tune", map[string]any{"key": "workflow.prefer_subagent", "reset": true, "scope": "repo"})
+	if toolIsError(t, resp) || !strings.Contains(toolText(t, resp), "workflow.prefer_subagent: on [scope:builtin]") {
+		t.Fatalf("prefer_subagent repo reset = %s", resp)
+	}
+
 	for i, args := range []map[string]any{
-		{"key": "workflow.prefer_subagent", "value": "on", "scope": "repo"},
+		{"key": "bootstrap_alarm", "value": "on", "scope": "repo"},
 		{"key": "agents.tier", "value": map[string]any{"tier": "medium", "model": "m"}, "scope": "repo"},
 	} {
 		resp := keyedCall(t, server, 940310+i, key, "config.tune", args)

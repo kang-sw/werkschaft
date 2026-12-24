@@ -460,8 +460,11 @@ const snapshot = '/api/config/snapshot';
     await show('project', workspace);
     await recordBadgeCenter('project');
     await pickSection('agents');
-    assert(await row('workflow.prefer_subagent').locator('button.tg').isDisabled());
+    // workflow.prefer_subagent resolves through every scope, so the project
+    // view can edit it; the global-only bootstrap_alarm stays disabled there.
+    assert(!(await row('workflow.prefer_subagent').locator('button.tg').isDisabled()));
     await pickSection('workflow');
+    assert(await row('bootstrap_alarm').locator('button.tg').isDisabled());
     await ensureRailOpen();
     await gear('session', session).click();
     await show('session', session, root, session);
