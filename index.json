@@ -504,18 +504,15 @@
     "261224-feat-ws-curl-domain-auth-store-and-secret-modal": {
       "registered_at": "2026-12-24T06:27:11Z"
     },
-    "261224-refactor-split-dashboard-daemon-holders-wave2": {
-      "registered_at": "2026-12-24T03:17:24Z",
+    "261224-refactor-split-dashboard-locks-git-hud-wave2": {
+      "registered_at": "2026-12-24T03:17:30Z",
       "lease": {
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T16:17:15Z"
+        "phase": "active",
+        "touched_at": "2026-12-24T16:29:59Z"
       }
-    },
-    "261224-refactor-split-dashboard-locks-git-hud-wave2": {
-      "registered_at": "2026-12-24T03:17:30Z"
     },
     "261225-chore-pre-router-hint-one-line-copy-cleanup": {
       "registered_at": "2026-12-24T15:34:50Z"
