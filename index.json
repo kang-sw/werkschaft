@@ -485,7 +485,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-24T22:22:15Z"
+        "touched_at": "2026-12-24T22:22:35Z",
+        "impl": {
+          "branch": "impl/develop/gulf-yarn-flint"
+        }
       }
     },
     "261225-bug-whiteboard-executor-playbook-read-split-under-host-cap": {
