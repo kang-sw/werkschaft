@@ -103,3 +103,23 @@ Last ID: 7748
      - `go test -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil/`
      - `go vet ./internal/wsdoc/... ./internal/mcp/...`
    - **Done when:** all commands above pass, existing `TestProjectTree*` tests pass unmodified, and the new tests prove `<= maxDepth` `check-ignore` spawns, no reads inside ignored directories, and zero listing of `.done/`/`.dropped/`.
+
+### Result (a8d87a954c) - 2026-12-25
+
+Landed on `impl/develop/bush-zippy-stoke` (29068b82e0..a8d87a954c), scope `agents-plugin-tool/internal/wsdoc/project_tree.go` + `project_tree_test.go` only:
+
+- `28fa4b03db` — `(7740)`/`(7745)`/`(7748)`: `renderAIDocs` walks `ai-docs/` breadth-first by depth; `gitIgnoreMatcher` now returns a batch func running one `check-ignore -z --stdin` per non-empty level (exit 0 = exact-string NUL set, exit 1 = none, anything else/spawn error = per-path `check-ignore -q --` over that level only). Ignored dirs are never listed; output re-rendered depth-first in `sortedEntries` order. `renderDirTree` removed. Test seams `projectTreeGitCommand`, `sortedEntriesReadDir` (wraps every `sortedEntries` caller incl. `scanStatusDir`).
+- `0875f587e9` — `(7741)`/`(7747)`: `renderTickets` scans live statuses only; `resolveArchiveParents` probes each unknown trimmed `parent:` once via `lstatTicketFile` + `readTicketFile` in `.done` then `.dropped` (reusing `ticketMapClosedDirs`), multi-hop via the growing `order`, cycles ended by the probed set; unsafe stems (`/`, `\`, `.`, `..`) never probed; any lstat error / dir / non-regular-non-symlink hit leaves `?/<stem>`; only a read error on a confirmed hit is returned. No `.done`/`.dropped` listing.
+- `b0350b1cac` — review repair (Round 1 correctness hypothesis, empirically confirmed on macOS git 2.50.1): with `core.precomposeunicode=true` git precomposes argv but not `--stdin` paths, so an NFD file name matched by an NFC literal pattern was hidden by the old per-path probe but shown by the batch. On darwin only, when a level has a non-NFC candidate, the matcher reads `git config --type=bool core.precomposeunicode` once and, when `true`, sends NFC forms and maps echoes back to the original rels. Plus test hardening (raw NUL parent, symlinked `.done` anchor, `.done`-as-file, extended BFS parity fixture with top-level dot/nested dot/nested `tickets`/dir symlink) and fit renames.
+- `a8d87a954c` — test comment fix.
+
+Tests: byte-parity oracles (test-only verbatim copies of the pre-change `renderAIDocs`/`gitIgnoreMatcher` and `renderTickets` from 29068b82e0) across all fixtures; bounded check-ignore spawns (<= non-empty levels) with no reads inside ignored dirs; exit-128 gitlink per-path fallback keeping ignored siblings hidden; non-git dir; zero `.done`/`.dropped` listings and reads limited to referenced anchors; unsafe stems; probe errors; darwin NFD parity; no `config` spawn on ASCII trees. Existing `TestProjectTree*` unmodified.
+
+Verification (at b0350b1cac; a8d87a954c is comment-only, re-checked with gofmt + `go test -run TestRenderTicketsProbeErrors`): `go vet ./internal/wsdoc/... ./internal/mcp/...` clean; `GOOS=windows go vet ./internal/wsdoc/` clean; `go test -race ./internal/wsdoc/...` ok; `go test -race -run 'Test.*ProjectTree|TestDocTool' ./internal/mcp/...` ok; `go test -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards' ./internal/wstestutil/` ok; 0 warnings.
+
+Review: full (correctness/fit/test/performance at :large) over 29068b82e0..0875f587e9, all clean (Minor only); Round 2 correctness:large over repair 0875f587e9..b0350b1cac clean.
+
+Decisions / deviations:
+- Spawn bound note on `(7740)`: on darwin, a render whose tree contains a non-NFC name adds exactly one `git config` spawn (O(1), required for byte parity); all-NFC trees and non-darwin hosts add none.
+- NFC approximates git's iconv UTF-8-MAC precomposition; composition-excluded/singleton code points (e.g. U+212B, CJK compatibility ideographs) under a literal non-ASCII ignore pattern could still differ — accepted as synthetic.
+- Follow-ups (Minor, deferred): whole-level per-path fallback repeats per depth under a gitlink (accepted by `(7745)`); test helper names `tkt`/`renderNew`; `wsdashboard/fs_routes.go` `gitIgnoredContext` likely has the same stdin-vs-argv NFD gap (out of scope).
