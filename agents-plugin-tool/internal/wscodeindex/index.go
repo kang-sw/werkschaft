@@ -1,0 +1,51 @@
+// Package wscodeindex indexes immutable Git blobs and scopes search to one
+// worktree snapshot. It does not grant filesystem access to callers.
+package wscodeindex
+
+import "os"
+
+// RowCap bounds the scoped SQL candidate stream before RE2 and pagination.
+const RowCap = 50000
+
+// Options describes a single request. A manager may serve several clones.
+type Options struct {
+	Root, SharedDir, CacheRoot string
+	Disabled                   bool
+	MirrorURL, LocalDir        string
+	// OpenDirty, when supplied, applies the host's file guard to an absolute
+	// path before any bytes enter the shared index.
+	OpenDirty func(string) (*os.File, error)
+}
+
+// Query applies Include to slash-separated paths relative to Root, before
+// counting or paging. An empty MatchIn means name. Kind def selects all
+// definitions, including those with a more specific kind.
+type Query struct {
+	Pattern, MatchIn         string
+	Kinds                    []string
+	Literal, CaseInsensitive bool
+	Offset, Limit            int
+	Include                  func(string) bool
+}
+
+// Symbol holds a body-elided declaration with an inclusive, one-based span.
+type Symbol struct {
+	Kind, Name, QName, Sig string
+	Start, End, Tier       int
+	Meta                   map[string]any
+}
+
+type Row struct {
+	Path string
+	Symbol
+}
+
+// Result contains only Tier 1 and 2 rows. The caller handles text fallback
+// using the same scope and fills the remaining page from Tier 3.
+type Result struct {
+	Rows                         []Row
+	Confirmed, Exact, Candidates int
+	NextOffset                   int // zero at end
+	Status                       string
+	Notes                        []string
+}
