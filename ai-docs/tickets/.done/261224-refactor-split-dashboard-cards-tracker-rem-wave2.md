@@ -12,6 +12,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: c8d9a0af5041e41f
 sage-review-design-reviewed: c8d9a0af5041e41f
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Dashboard Cards & Remaining Tracker Fragments (`cards-toolbar.js`, `cards-gallery.js`, `tracker-render.js`, `tracker-view-helpers.js`)
@@ -128,6 +129,32 @@ Before editing any file (after rebasing onto Files & Preview), capture `PRE_SPLI
    - `testdata/board-scroll-update-boundary-fixture.cjs:28-53`: add a `TOOLBAR_PARTS = ['cards-toolbar.js', 'cards-toolbar-swap.js']` branch mirroring existing `VIRTUAL_PARTS` (`:41-50`; `readAssetSource` is already imported at `:9`) so `WS_BOARD_NAV_ASSETS` overlay fallback and default `readAssetSource('wsdashboard', name)` both assemble `captureFreeOffset`/`suspendFreeNode`/`restoreFreeNode` (`L765-782`).
    - `testdata/board-scroll-stability.browser.cjs:18-24`: require `{ readAssetSource } = require('./asset-source.cjs')` and route `dir === WSD && name === 'cards-toolbar.js'` through `readAssetSource('wsdashboard', name)` so `captureFreeOffset`/`suspendFreeNode`/`restoreFreeNode` resolve.
    - `testdata/board-virtualize-r3.test.cjs:470-471` (does not import `readAssetSource`) and `testdata/board-virtualize-harness.cjs:311-312` (`readAssetSource` imported at `:5`): expand ONLY `'cards-toolbar.js'` in the raw fragment array to `'cards-toolbar.js', 'cards-toolbar-swap.js'` (or call `readAssetSource('wsdashboard', 'cards-toolbar.js')` exclusively for `'cards-toolbar.js'`). **Never** pass `'cards.js'` to `readAssetSource` in these two harnesses — `'wsdashboard/cards.js'` expands the entire closed `cardsScriptFiles` bundle ending in `})();` and would break `vm.runInNewContext(src + '... })();')`.
+
+### Result (374e0ca082) - 2026-12-24
+
+- Split all 4 no-separator JS fragments verbatim (LF-only, 0 CR bytes, each `<= 30,720 B`, SHA-256 and `cmp` parity verified against `8cd2bc0bc585e74d581de12c81fb3c2fb48685a1`):
+  - `cards-toolbar.js` (20,741 B, L1..410, retains all 4 `allowlist.tsv` rows `:36,185,186,237`) + `cards-toolbar-swap.js` (21,602 B, L411..821)
+  - `cards-gallery.js` (21,591 B, L1..446) + `cards-gallery-away.js` (17,091 B, L447..799)
+  - `tracker-render.js` (25,448 B, L1..431) + `tracker-render-collapse.js` (13,605 B, L432..686)
+  - `tracker-view-helpers.js` (17,202 B, L1..213, retains `labelOf`/`labelRemoving`) + `tracker-view-helpers-chips.js` (19,220 B, L214..460)
+- Synced `pages.go` (`trackerScriptFiles`, `cardsScriptFiles`), `asset_source_test.go`, `jank_sourcemap_test.go`, `cards_test.go` (whole-file `gal-dot-close` check), `ai-docs/ref/tracker-mockup/index.html`, `testdata/asset-source.cjs` (`tracker-render.js` updated in place; 3 new entries via `Object.assign` matching `preview-region.js`), and all 5 raw JS/browser test readers (`session-swap-layout.test.cjs` scoped strictly to `file === 'cards-toolbar.js'`; `board-scroll-update-boundary-fixture.cjs` `TOOLBAR_PARTS` mirror; `board-scroll-stability.browser.cjs`, which already imported `readAssetSource`; `board-virtualize-harness.cjs` & `board-virtualize-r3.test.cjs` expanding only `'cards-toolbar.js'`).
+- Excluded files confirmed untouched via `git diff --exit-code 8cd2bc0bc585e74d581de12c81fb3c2fb48685a1`: `.gitattributes`, `allowlist.tsv`, `pages_script_map.go`, `harness_name_scan_test.go`, `cards-gallery-global.js`, `cards-unit.js`, `ext-chat-drawer*.css`.
+- Verification:
+  - `cmp` byte-parity & size/CR checks: PASS (all 4 pairs / 8 files)
+  - `gofmt -l` (4 Go files), `go vet ./internal/wsdashboard`: PASS
+  - `go test -count=1 -run 'TestDashboardAssetSourceAssembly|TestFrameScriptSourceMapSubFiles|TestCards|TestGalleryCloseControls|TestDrawerHeight|TestTrackerMockupI18nIsCurrent' ./internal/wsdashboard`: PASS (2.692s)
+  - `go test -short -timeout 10m ./internal/wsdashboard`: PASS (248.899s); earlier unfiltered non-short `go test ./internal/wsdashboard` hit Go's 10m default timeout (`601.930s`) at `TestProxyDrainReleasesTheLockBeforeACallThatOutlivesTheBudgetEnds` with `TestPreRouterRouteContractAndSSEPropagation` failing under load — both passed in isolation (`0.97s`, `4.78s`, total `7.910s`)
+  - `go test ./internal/frontendcontract`: PASS (6.580s)
+  - `go test -count=1 -run TestCommonCodeHasNoHarnessNameBranch ./internal/wsagent`: PASS (3.191s)
+  - `go test ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`: PASS (4.781s)
+  - `go test -tags browser -c -o /dev/null ./internal/wsdashboard`: PASS
+  - Playwright `board-scroll-stability.browser.cjs` (6/6 PASS, 17.15s) & `board-scroll-update-boundary.browser.cjs` (28/28 PASS, 43.53s)
+  - Standalone Node unit tests: 201/202 PASS + `drawer-height.test.cjs` PASS (2/2); pre-existing unrelated failure at `frontend-perf-switch-scroll.test.js:1055` (`dashboard-rail.js:72` added `railRootKey = null`, untouched by this diff; logged separately by lead)
+- Review (`full`, clamped `:large` -> `:medium` to match `ticket-worker:medium`, range `8cd2bc0bc585e74d581de12c81fb3c2fb48685a1..374e0ca0829738611a44b4f2c2096c3d24003640`, escalation: none):
+  - `code-review-correctness:medium` (`lengthanywayfrettedjackpot`): clean — `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/b6c4a547-01-findings.md`
+  - `code-review-fit:medium` (`glaciercrimsonswungfabric`): clean — `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/c51c7f95-01-findings.md`
+  - `code-review-test:medium` (`statesubtyperantingneatness`): clean — `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/154c6c32-01-findings.md`
+  - `code-review-performance:medium` (`stuntenjoymentunprovenoverrule`): clean — `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/2b9ea215-01-findings.md`
 
 ## Verification
 
