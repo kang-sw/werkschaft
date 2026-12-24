@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 208199763092364f
 sage-review-completeness-reviewed: 208199763092364f
+completed: 2026-12-24
 ---
 
 # Split Wave 2 Oversized `frontend/src` TypeScript Files (`command-modal.ts`, `overview-agents.ts`, `ws-view/compiler.ts`, `scenery/ground-meadow-terrain.ts`) `<= 30 KiB`
@@ -102,3 +103,23 @@ Verification:
 5. `(cd agents-plugin-tool && go test -count=1 -run 'TestDashboardAssetSourceAssembly' ./internal/wsdashboard)`
 6. `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`
 7. Confirm `git diff -- agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv` is empty and `wc -c <= 30,720` on all 11 split `.ts` files.
+
+### Result (580ed8cc) - 2026-12-24
+
+Mechanically split all 4 oversized `agents-plugin-tool/frontend/src/` TypeScript files into 11 cohesive modules each `<= 30,720 B` (`T0 transparent`), preserved all public re-exports and pinned `allowlist.tsv` symbols with zero Go, test, `allowlist.tsv`, or `.gitattributes` edits, and rebuilt tracked `gallery-scenery.mjs`:
+
+- `scenery/ground-meadow-terrain.ts` (`27,134 B`) + `scenery/ground-meadow-flora.ts` (`22,978 B`) (`7ce90fd8`): moved `L553–1049` (`Beach stones` heading through `buildBirdFlock`) into `ground-meadow-flora.ts`, kept `bandAltitude` and terrain/mirror/palette code untouched, and re-exported all moved values and types from `ground-meadow-terrain.ts`.
+- `overview-agents.ts` (`20,549 B`) + `lib/overview-agents-model.ts` (`16,996 B`) + `lib/overview-agents-popover.ts` (`20,318 B`) (`9e76c2ce`): kept `ControllerOptions`, `createController`, `createController.enter` (`allowlist.tsv:180`), and public re-exports in `overview-agents.ts`; introduced typed `OverviewAgentsPopoverRuntime` bag; moved pure `fitEndedRow` math from `fitRead` into `fitApply` (write phase) so `fitRead` holds only DOM reads and passes `TestFrontendSourceContract` with zero `allowlist.tsv` edits.
+- `command-modal.ts` (`13,357 B`) + `lib/command-modal-chat.ts` (`23,228 B`) + `lib/command-modal-search-flow.ts` (`28,007 B`) (`325fb7c2`): extracted mini-chat/bridge/picker/digest/reset and board/quick-match/prefix search controllers behind typed runtime bags (`CommandModalChatRuntime`, `CommandModalSearchRuntime`), keeping `installCommandModal` and auto-install in `command-modal.ts`.
+- `ws-view/compiler.ts` (`15,928 B`) + `ws-view/compiler-helpers.ts` (`17,194 B`) + `ws-view/compiler-tags.ts` (`23,483 B`) (`e64ae0fa`): extracted chart/interactive/popover helpers and editorial/layout/interactive tag handlers behind `CompilerRuntime`, keeping `MountTargetWithDiff`, `createView`, `createView.compileElementInner` with inline `v:popover` rAF (`allowlist.tsv:28`), `refreshTheme`, and `focusDiagram` in `ws-view/compiler.ts`.
+- `agents-plugin-tool/internal/wsdashboard/assets/generated/gallery-scenery.mjs` (`580ed8cc`): rebuilt via `node agents-plugin-tool/frontend/build.mjs --install` (99 bundles built, zero new top-level `generated/*.mjs` filenames; only tracked `gallery-scenery.mjs` changed).
+
+Verification:
+- `wc -c`: all 11 split `.ts` files `<= 30,720 B` (max `28,007 B` on `lib/command-modal-search-flow.ts`).
+- `node agents-plugin-tool/frontend/build.mjs --install`: built 99 bundles, 0 new filenames in `generated/`.
+- `npm run --prefix agents-plugin-tool/frontend verify`: exit 0 (`typecheck` pass, `test` 5,198 pass / 0 fail / 3 pre-existing skip, `test:node` 2,500 + 57 + 1 pass / 0 fail / 3 pre-existing skip, `TestFrontendSourceContract` + `TestJSTestwaitRatchet` ok in `6.845s`).
+- Targeted `node --test` (5 ticket suites): 54 pass / 0 fail / 1 pre-existing skip (`overview-agents.test.ts`).
+- `(cd agents-plugin-tool && go test -count=1 -run 'TestDashboardAssetSourceAssembly' ./internal/wsdashboard)`: ok (`3.991s`).
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: exit 0.
+- `git diff d593496c5a29..580ed8cc69d1 -- agents-plugin-tool/internal/frontendcontract/testdata/allowlist.tsv .gitattributes '*.go'`: empty.
+- Pre-merge review (`full`, 4 `:large` independent read-only lenses over `d593496c5a299abf4e2ef8cb02ce155fc6025019..580ed8cc69d18c2e174a67beb17df89ab911f04a`): all 4 clean (`correctness`, `fit` [2 minor notes], `test`, `performance`), 0 Critical/Important findings, independent read-only receipts recorded.
