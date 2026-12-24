@@ -448,17 +448,7 @@
       "registered_at": "2026-12-22T21:58:59Z"
     },
     "261224-bug-composer-unfocused-caret-insertion-order": {
-      "registered_at": "2026-12-24T06:51:29Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T13:19:24Z",
-        "impl": {
-          "branch": "impl/develop/hurt-rival-dress"
-        }
-      }
+      "registered_at": "2026-12-24T06:51:29Z"
     },
     "261224-bug-macos-launchd-qos-cutover-ancestry": {
       "registered_at": "2026-12-23T18:42:09Z"
