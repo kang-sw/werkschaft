@@ -219,6 +219,7 @@ function makeAccountBinaryEnv({ onFetch } = {}) {
   for (const name of [
     "dashboard-settings-account-shared.js",
     "dashboard-settings-account-binary.js",
+    "dashboard-settings-account-harness-render.js",
     "dashboard-settings-account-harness.js",
     "dashboard-settings-account-runtime.js",
     "dashboard-settings-account.js"
@@ -468,11 +469,13 @@ test("Onboarding harness step renders missing_override distinct from missing, sh
 
 test("pages.go loads compiled TS binary picker ahead of classic fragment without duplicating pure logic, and all touched assets stay under 40960 bytes with LF endings", () => {
   const pagesGo = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
-  const sharedIdx = pagesGo.indexOf("dashboard-settings-account-shared.js");
-  const genIdx = pagesGo.indexOf("harnessBinaryPickerScript", sharedIdx);
-  const binaryIdx = pagesGo.indexOf("dashboard-settings-account-binary.js");
-  const harnessIdx = pagesGo.indexOf("dashboard-settings-account-harness.js");
-  assert.ok(sharedIdx > 0 && genIdx > sharedIdx && binaryIdx > genIdx && harnessIdx > binaryIdx);
+  const bundlesGo = fs.readFileSync(path.join(__dirname, "script_bundles.go"), "utf8");
+  const sharedIdx = bundlesGo.indexOf("dashboard-settings-account-shared.js");
+  const genIdx = bundlesGo.indexOf("harnessBinaryPickerModule", sharedIdx);
+  const binaryIdx = bundlesGo.indexOf("dashboard-settings-account-binary.js");
+  const harnessRenderIdx = bundlesGo.indexOf("dashboard-settings-account-harness-render.js");
+  const harnessIdx = bundlesGo.indexOf("dashboard-settings-account-harness.js");
+  assert.ok(sharedIdx > 0 && genIdx > sharedIdx && binaryIdx > genIdx && harnessRenderIdx > binaryIdx && harnessIdx > harnessRenderIdx);
   assert.match(pagesGo, /const harnessBinaryPickerModule = "harness-binary-picker-classic\.mjs"/);
 
   const binarySrc = readAsset("dashboard-settings-account-binary.js");
@@ -483,6 +486,7 @@ test("pages.go loads compiled TS binary picker ahead of classic fragment without
   for (const name of [
     "dashboard-settings-account-shared.js",
     "dashboard-settings-account-binary.js",
+    "dashboard-settings-account-harness-render.js",
     "dashboard-settings-account-harness.js",
     "dashboard-settings-account.js",
     "dashboard-settings-account.css",

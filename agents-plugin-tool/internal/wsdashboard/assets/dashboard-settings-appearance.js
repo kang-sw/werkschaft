@@ -389,24 +389,26 @@
       }).slice(0, DROPDOWN_LIMIT);
     }
 
-    var localState = hasLocalFontsAPI() ? "idle" : "unavailable";
-    var localFamilies = null;
-    var localPromise = null;
-    var openArea = null;
-    var pendingArea = null;
-    var pendingShowAll = false;
-    var activeOptions = [];
-    var activeIndex = -1;
-    var cardRefs = {};
-    var themeButtons = {};
-    var resetAllBtn = null;
-    var destroyed = false;
+    var state = {
+      localState: hasLocalFontsAPI() ? "idle" : "unavailable",
+      localFamilies: null,
+      localPromise: null,
+      openArea: null,
+      pendingArea: null,
+      pendingShowAll: false,
+      activeOptions: [],
+      activeIndex: -1,
+      cardRefs: {},
+      themeButtons: {},
+      resetAllBtn: null,
+      destroyed: false
+    };
 
     function syncLocalAvailability() {
-      var available = localState !== "unavailable" && hasLocalFontsAPI();
-      if (!available) localState = "unavailable";
+      var available = state.localState !== "unavailable" && hasLocalFontsAPI();
+      if (!available) state.localState = "unavailable";
       AREA_ORDER.forEach(function (area) {
-        var ref = cardRefs[area];
+        var ref = state.cardRefs[area];
         if (!ref) return;
         ref.toggleBtn.hidden = !available;
         ref.comboWrap.classList.toggle("no-local-fonts", !available);
@@ -424,14 +426,14 @@
     function syncTheme() {
       var active = currentTheme();
       ["dark", "light"].forEach(function (mode) {
-        if (themeButtons[mode]) {
-          themeButtons[mode].setAttribute("aria-pressed", String(active === mode));
+        if (state.themeButtons[mode]) {
+          state.themeButtons[mode].setAttribute("aria-pressed", String(active === mode));
         }
       });
     }
 
     function setInvalid(area, show) {
-      var ref = cardRefs[area];
+      var ref = state.cardRefs[area];
       if (!ref) return;
       ref.card.classList.toggle("is-invalid", !!show);
       ref.input.setAttribute("aria-invalid", show ? "true" : "false");
@@ -440,7 +442,7 @@
     }
 
     function syncCardUI(area, prefs, preserveInput) {
-      var ref = cardRefs[area];
+      var ref = state.cardRefs[area];
       if (!ref) return;
       var stored = prefs[area] || "";
       if (!preserveInput) {
@@ -461,16 +463,16 @@
         if (prefs[area]) anyCustom = true;
         syncCardUI(area, prefs, false);
       });
-      if (resetAllBtn) resetAllBtn.disabled = !anyCustom;
+      if (state.resetAllBtn) state.resetAllBtn.disabled = !anyCustom;
     }
 
     function updateResetAll(prefs) {
-      if (!resetAllBtn) return;
+      if (!state.resetAllBtn) return;
       var any = AREA_ORDER.some(function (area) {
-        var ref = cardRefs[area];
+        var ref = state.cardRefs[area];
         return !!(prefs[area] || (ref && ref.input.value.trim()));
       });
-      resetAllBtn.disabled = !any;
+      state.resetAllBtn.disabled = !any;
     }
 
     function commitAreaFont(area, rawValue, preserveInput) {
@@ -487,7 +489,7 @@
       var clean = sanitize(rawValue);
       if (!clean) {
         setInvalid(area, true);
-        var ref = cardRefs[area];
+        var ref = state.cardRefs[area];
         if (ref) ref.resetBtn.disabled = false;
         updateResetAll(prefs);
         return false;
@@ -501,13 +503,13 @@
     }
 
     function closeDropdowns() {
-      var wasOpen = openArea !== null;
-      openArea = null;
-      pendingArea = null;
-      activeOptions = [];
-      activeIndex = -1;
+      var wasOpen = state.openArea !== null;
+      state.openArea = null;
+      state.pendingArea = null;
+      state.activeOptions = [];
+      state.activeIndex = -1;
       AREA_ORDER.forEach(function (area) {
-        var ref = cardRefs[area];
+        var ref = state.cardRefs[area];
         if (!ref) return;
         ref.card.classList.remove("is-dropdown-open");
         ref.dropdown.hidden = true;
@@ -518,19 +520,19 @@
     }
 
     function setActiveOption(area, idx) {
-      var ref = cardRefs[area];
+      var ref = state.cardRefs[area];
       if (!ref) return;
-      activeIndex = idx;
+      state.activeIndex = idx;
       var opts = ref.dropdown.querySelectorAll(".font-opt");
       for (var i = 0; i < opts.length; i++) {
-        var isCur = i === activeIndex;
+        var isCur = i === state.activeIndex;
         opts[i].classList.toggle("is-highlighted", isCur);
         opts[i].setAttribute("aria-selected", String(isCur));
       }
-      if (activeIndex >= 0 && opts[activeIndex]) {
-        ref.input.setAttribute("aria-activedescendant", opts[activeIndex].id);
-        if (typeof opts[activeIndex].scrollIntoView === "function") {
-          opts[activeIndex].scrollIntoView({ block: "nearest" });
+      if (state.activeIndex >= 0 && opts[state.activeIndex]) {
+        ref.input.setAttribute("aria-activedescendant", opts[state.activeIndex].id);
+        if (typeof opts[state.activeIndex].scrollIntoView === "function") {
+          opts[state.activeIndex].scrollIntoView({ block: "nearest" });
         }
       } else {
         ref.input.removeAttribute("aria-activedescendant");
@@ -538,574 +540,61 @@
     }
 
     function selectFamily(area, family) {
-      var ref = cardRefs[area];
+      var ref = state.cardRefs[area];
       var value = formatFamilyValue(family);
       if (ref) ref.input.value = value;
       commitAreaFont(area, value, false);
       closeDropdowns();
     }
 
-    function renderDropdown(area, query, showAll) {
-      if (destroyed || localState !== "ready" || !Array.isArray(localFamilies) || !localFamilies.length) {
-        return;
-      }
-      var ref = cardRefs[area];
-      if (!ref) return;
-
-      closeDropdowns();
-      var q = showAll ? "" : String(query || "").trim();
-      var matches = filterFamilies(q, localFamilies);
-      activeOptions = matches;
-      activeIndex = matches.length ? 0 : -1;
-
-      ref.dropdown.replaceChildren();
-
-      var head = el("div", "font-dd-head");
-      head.append(
-        el("span", "", tr("js.settings.appearance.combo.count", matches.length)),
-        el("span", "", tr("js.settings.appearance.combo.nav_hint"))
-      );
-      ref.dropdown.append(head);
-
-      var currentStored = readCurrentFonts()[area] || "";
-      if (!matches.length) {
-        ref.dropdown.append(el("div", "font-dd-empty", tr("js.settings.appearance.combo.empty")));
-      } else {
-        matches.forEach(function (family, idx) {
-          var formatted = formatFamilyValue(family);
-          var opt = document.createElement("button");
-          opt.type = "button";
-          opt.id = ref.listId + "-opt-" + idx;
-          opt.className = "font-opt" + (idx === 0 ? " is-highlighted" : "") + (currentStored === formatted ? " is-selected" : "");
-          opt.setAttribute("role", "option");
-          opt.setAttribute("aria-selected", String(idx === 0));
-          opt.dataset.fontFamily = family;
-
-          var nameSpan = el("span", "font-opt-name");
-          nameSpan.style.fontFamily = formatted;
-          appendHighlightedFamily(nameSpan, family, q);
-          opt.append(nameSpan);
-
-          opt.addEventListener("mousedown", function (ev) {
-            ev.preventDefault();
-          });
-          opt.addEventListener("click", function (ev) {
-            ev.preventDefault();
-            selectFamily(area, family);
-          });
-          ref.dropdown.append(opt);
-        });
-      }
-
-      openArea = area;
-      ref.card.classList.add("is-dropdown-open");
-      ref.dropdown.hidden = false;
-      ref.input.setAttribute("aria-expanded", "true");
-      if (activeIndex >= 0) {
-        ref.input.setAttribute("aria-activedescendant", ref.listId + "-opt-" + activeIndex);
-      } else {
-        ref.input.removeAttribute("aria-activedescendant");
-      }
-    }
-
-    function openPickerFromActivation(area, showAll) {
-      if (!hasLocalFontsAPI() || localState === "unavailable") {
-        syncLocalAvailability();
-        return;
-      }
-      var ref = cardRefs[area];
-      if (!ref) return;
-      if (localState === "ready") {
-        renderDropdown(area, ref.input.value, showAll);
-        return;
-      }
-      pendingArea = area;
-      pendingShowAll = !!showAll;
-      if (localState === "loading") return;
-
-      localState = "loading";
-      // Call loadLocalFamilies synchronously inside this user-activation handler
-      // when the module is already loaded (normal browser path).
-      var loader = fontsMod && typeof fontsMod.loadLocalFamilies === "function"
-        ? fontsMod.loadLocalFamilies()
-        : loadFontsModule().then(function (m) {
-          if (m && typeof m.loadLocalFamilies === "function") return m.loadLocalFamilies();
-          if (!hasLocalFontsAPI()) return null;
-          return Promise.resolve().then(function () {
-            return window.queryLocalFonts();
-          }).then(function (items) {
-            var seen = new Set();
-            Array.from(items || []).forEach(function (f) {
-              if (f && typeof f.family === "string" && f.family) seen.add(f.family);
-            });
-            return Array.from(seen).sort(function (a, b) { return a.localeCompare(b); });
-          }).catch(function () { return null; });
-        });
-
-      localPromise = Promise.resolve(loader).then(function (list) {
-        if (destroyed) return;
-        if (!Array.isArray(list) || !list.length) {
-          localState = "unavailable";
-          localFamilies = null;
-          syncLocalAvailability();
-          return;
-        }
-        localState = "ready";
-        localFamilies = list;
-        if (pendingArea && cardRefs[pendingArea]) {
-          var targetArea = pendingArea;
-          var wantAll = pendingShowAll;
-          pendingArea = null;
-          renderDropdown(targetArea, cardRefs[targetArea].input.value, wantAll);
-        }
-      }).catch(function () {
-        if (destroyed) return;
-        localState = "unavailable";
-        localFamilies = null;
-        syncLocalAvailability();
-      });
-    }
-
-    function buildSampleWell(area) {
-      var well = el("div", "font-sample-well font-sample-" + area);
-      well.dataset.fontSample = area;
-      well.append(el("span", "sample-tag", tr("js.settings.appearance.preview")));
-
-      if (area === "ui") {
-        well.append(
-          el("span", "sample-ui-pill", tr("js.settings.appearance.font.ui.sample_pill")),
-          el("span", "sample-ui-txt", tr("js.settings.appearance.font.ui.sample"))
-        );
-      } else if (area === "chat") {
-        var line = el("div", "sample-chat-line");
-        line.append(
-          el("span", "sample-chat-role", tr("js.settings.appearance.font.chat.sample_role")),
-          el("span", "sample-chat-txt", tr("js.settings.appearance.font.chat.sample"))
-        );
-        well.append(line);
-      } else if (area === "code") {
-        var block = el("div", "sample-code-block");
-        block.append(
-          el("span", "diff-del", '- const font = "monospace";'),
-          el("span", "diff-add", '+ const font = getComputedStyle(root).getPropertyValue("--ws-font-code"); // !== 0')
-        );
-        well.append(block);
-      } else if (area === "term") {
-        var tline = el("div", "sample-term-line");
-        tline.append(
-          el("span", "term-prompt", "~/project"),
-          el("span", "term-branch", "(develop)"),
-          el("span", "term-cmd", "$ npm test — PASS (0.42s)")
-        );
-        well.append(tline);
-      } else if (area === "messenger") {
-        well.append(el("span", "sample-msg-txt", tr("js.settings.appearance.font.messenger.sample")));
-      }
-      return well;
-    }
-
-    function buildFontCard(area) {
-      var spec = AREA_SPECS[area];
-      var listId = "ap-font-listbox-" + area;
-
-      var card = el("article", "font-card");
-      card.dataset.fontArea = area;
-      card.dataset.settingsSearchTarget = spec.target;
-      card.tabIndex = -1;
-
-      var main = el("div", "font-card-main");
-      var head = el("div", "font-card-head");
-      var titleRow = el("div", "font-card-title");
-      var ico = el("span", "font-area-ico");
-      ico.append(makeIcon(spec.icon));
-      titleRow.append(ico, el("strong", "", tr(spec.labelKey)), el("code", "skey", spec.cssVar));
-      if (spec.badgeKey) {
-        var badge = el("span", "nerd-badge", tr(spec.badgeKey));
-        badge.title = tr(spec.badgeHintKey);
-        titleRow.append(badge);
-      }
-      head.append(titleRow, el("p", "kdesc", tr(spec.descKey)));
-
-      var controls = el("div", "font-controls");
-      var presetsWrap = el("div", "font-presets");
-      presetsWrap.setAttribute("role", "group");
-      presetsWrap.setAttribute("aria-label", tr(spec.presetsAriaKey));
-
-      var pills = [];
-      spec.presets.forEach(function (preset) {
-        var pill = button("fpill", preset.labelKey ? tr(preset.labelKey) : preset.label, function () {
-          input.value = preset.value;
-          commitAreaFont(area, preset.value, false);
-          closeDropdowns();
-        });
-        pill.dataset.fontPreset = preset.value;
-        pill.setAttribute("aria-pressed", String(preset.value === ""));
-        pills.push(pill);
-        presetsWrap.append(pill);
-      });
-
-      var inputRow = el("div", "font-input-row");
-      var comboWrap = el("div", "font-combobox");
-      comboWrap.dataset.fontCombobox = area;
-
-      var input = document.createElement("input");
-      input.type = "text";
-      input.className = "inp mono font-input";
-      input.maxLength = 256;
-      input.setAttribute("maxlength", "256");
-      input.autocomplete = "off";
-      input.spellcheck = false;
-      input.dataset.fontInput = area;
-      input.setAttribute("role", "combobox");
-      input.setAttribute("aria-autocomplete", "list");
-      input.setAttribute("aria-expanded", "false");
-      input.setAttribute("aria-controls", listId);
-      input.setAttribute("aria-invalid", "false");
-      input.setAttribute("aria-label", tr(spec.inputAriaKey));
-      input.placeholder = spec.placeholderKey ? tr(spec.placeholderKey) : spec.placeholder;
-
-      var toggleBtn = button("combo-toggle", "");
-      toggleBtn.dataset.fontComboToggle = area;
-      toggleBtn.tabIndex = -1;
-      toggleBtn.title = tr("js.settings.appearance.combo.toggle");
-      toggleBtn.setAttribute("aria-label", tr("js.settings.appearance.combo.toggle"));
-      toggleBtn.append(makeIcon("chevron-down"));
-
-      var dropdown = el("div", "font-dropdown");
-      dropdown.id = listId;
-      dropdown.setAttribute("role", "listbox");
-      dropdown.setAttribute("aria-label", tr(spec.inputAriaKey));
-      dropdown.hidden = true;
-
-      comboWrap.append(input, toggleBtn, dropdown);
-
-      var resetBtn = button("reset-icon-btn", "", function () {
-        input.value = "";
-        commitAreaFont(area, "", false);
-        closeDropdowns();
-      });
-      resetBtn.dataset.fontReset = area;
-      resetBtn.title = tr("js.settings.appearance.reset_default");
-      resetBtn.setAttribute("aria-label", tr(spec.resetAriaKey));
-      resetBtn.append(makeIcon("undo"));
-
-      inputRow.append(comboWrap, resetBtn);
-
-      var errorEl = el("p", "font-error");
-      errorEl.dataset.fontError = area;
-      errorEl.setAttribute("role", "alert");
-      errorEl.hidden = true;
-
-      controls.append(presetsWrap, inputRow, errorEl);
-      main.append(head, controls);
-      card.append(main, buildSampleWell(area));
-
-      input.addEventListener("click", function () {
-        if (openArea !== area) {
-          var stored = readCurrentFonts()[area] || "";
-          openPickerFromActivation(area, input.value.trim() === stored);
-        }
-      });
-
-      input.addEventListener("input", function () {
-        commitAreaFont(area, input.value, true);
-        if (hasLocalFontsAPI() && localState !== "unavailable") {
-          openPickerFromActivation(area, false);
-        }
-      });
-
-      input.addEventListener("keydown", function (ev) {
-        if (ev.isComposing) return;
-        var isOpen = openArea === area && !dropdown.hidden;
-        if (ev.key === "ArrowDown") {
-          if (!hasLocalFontsAPI() || localState === "unavailable") return;
-          ev.preventDefault();
-          if (!isOpen) {
-            var stored = readCurrentFonts()[area] || "";
-            openPickerFromActivation(area, input.value.trim() === stored);
-          } else if (activeOptions.length) {
-            setActiveOption(area, activeIndex < 0 ? 0 : (activeIndex + 1) % activeOptions.length);
-          }
-        } else if (ev.key === "ArrowUp") {
-          if (!isOpen) return;
-          ev.preventDefault();
-          if (activeOptions.length) {
-            setActiveOption(area, activeIndex <= 0 ? activeOptions.length - 1 : activeIndex - 1);
-          }
-        } else if (ev.key === "Enter") {
-          if (!isOpen) return;
-          if (activeIndex >= 0 && activeOptions[activeIndex]) {
-            ev.preventDefault();
-            selectFamily(area, activeOptions[activeIndex]);
-          }
-        } else if (ev.key === "Escape") {
-          if (isOpen || pendingArea === area) {
-            ev.preventDefault();
-            ev.stopPropagation();
-            closeDropdowns();
-          }
-        }
-      });
-
-      toggleBtn.addEventListener("mousedown", function (ev) {
-        ev.preventDefault();
-      });
-
-      toggleBtn.addEventListener("click", function (ev) {
-        ev.preventDefault();
-        if (openArea === area) {
-          closeDropdowns();
-        } else {
-          if (typeof input.focus === "function") input.focus({ preventScroll: true });
-          openPickerFromActivation(area, true);
-        }
-      });
-
-      cardRefs[area] = {
-        card: card,
-        comboWrap: comboWrap,
-        input: input,
-        toggleBtn: toggleBtn,
-        dropdown: dropdown,
-        listId: listId,
-        resetBtn: resetBtn,
-        errorEl: errorEl,
-        pills: pills
-      };
-      return card;
-    }
-
-    // Build root Appearance view
-    var root = el("div", "appearance-view");
-    root.dataset.appearanceView = "1";
-
-    var localSection = el("section", "ap-section");
-    localSection.dataset.appearanceSection = "local";
-    localSection.setAttribute("aria-labelledby", "ap-local-title");
-
-    var secHead = el("div", "ap-section-head");
-    var titleWrap = el("div", "ap-section-title-wrap");
-    var localTitle = el("h3", "", tr("js.settings.appearance.local.title"));
-    localTitle.id = "ap-local-title";
-    var scopeBadge = el("span", "scope-badge scope-local");
-    scopeBadge.title = tr("js.settings.appearance.local.scope_hint");
-    scopeBadge.append(makeIcon("device"), el("span", "", tr("js.settings.appearance.local.scope")));
-    titleWrap.append(makeIcon("type"), localTitle, scopeBadge);
-
-    var secActions = el("div", "ap-section-actions");
-    resetAllBtn = button("btn-subtle", "", function () {
-      writeCurrentFonts({});
-      syncFonts();
-      closeDropdowns();
+    var controls = window.WsSettingsAppearanceControls.create({
+      ctx: ctx,
+      el: el,
+      button: button,
+      tr: tr,
+      AREA_ORDER: AREA_ORDER,
+      AREA_SPECS: AREA_SPECS,
+      BADGE_STYLES: BADGE_STYLES,
+      SOUND_PREF_KEY: SOUND_PREF_KEY,
+      SOUND_PREF_EVENT: SOUND_PREF_EVENT,
+      makeIcon: makeIcon,
+      formatFamilyValue: formatFamilyValue,
+      appendHighlightedFamily: appendHighlightedFamily,
+      readSoundEnabled: readSoundEnabled,
+      state: state,
+      loadFontsModule: loadFontsModule,
+      getFontsMod: function () { return fontsMod; },
+      hasLocalFontsAPI: hasLocalFontsAPI,
+      readCurrentFonts: readCurrentFonts,
+      writeCurrentFonts: writeCurrentFonts,
+      filterFamilies: filterFamilies,
+      syncLocalAvailability: syncLocalAvailability,
+      syncTheme: syncTheme,
+      syncFonts: syncFonts,
+      commitAreaFont: commitAreaFont,
+      closeDropdowns: closeDropdowns,
+      setActiveOption: setActiveOption,
+      selectFamily: selectFamily
     });
-    resetAllBtn.dataset.appearanceResetAll = "1";
-    resetAllBtn.title = tr("js.settings.appearance.reset_all_hint");
-    resetAllBtn.append(makeIcon("undo"), el("span", "", tr("js.settings.appearance.reset_all")));
-    secActions.append(resetAllBtn);
-
-    secHead.append(titleWrap, secActions);
-
-    // Theme control card
-    var themeGroup = el("div", "sgroup ap-theme-group");
-    themeGroup.dataset.settingsSearchTarget = "appearance-theme";
-    themeGroup.tabIndex = -1;
-    var themeRow = el("div", "srow ap-theme-row");
-    var themeMeta = el("div", "kmeta");
-    var themeLabelLine = el("div", "klabel-line");
-    themeLabelLine.append(
-      el("span", "klabel", tr("js.settings.appearance.theme.label")),
-      el("code", "skey", "ws_dashboard_theme")
-    );
-    themeMeta.append(themeLabelLine, el("p", "kdesc", tr("js.settings.appearance.theme.description")));
-
-    var themeRail = el("div", "sctl-rail");
-    var themeSeg = el("div", "seg settings-choice theme-seg");
-    themeSeg.setAttribute("role", "group");
-    themeSeg.setAttribute("aria-label", tr("js.settings.appearance.theme.group_aria"));
-
-    [
-      ["dark", "moon", "js.settings.appearance.theme.dark"],
-      ["light", "sun", "js.settings.appearance.theme.light"]
-    ].forEach(function (pair) {
-      var mode = pair[0], iconName = pair[1], labelKey = pair[2];
-      var btn = button("", "", function () {
-        if (window.WsAppearanceTheme && typeof window.WsAppearanceTheme.set === "function") {
-          window.WsAppearanceTheme.set(mode);
-        } else {
-          document.documentElement.dataset.theme = mode;
-        }
-        syncTheme();
-        if (messengerGallery && typeof messengerGallery.syncTheme === "function") {
-          messengerGallery.syncTheme();
-        }
-      });
-      btn.dataset.appearanceTheme = mode;
-      btn.setAttribute("aria-pressed", "false");
-      btn.append(makeIcon(iconName), el("span", "", tr(labelKey)));
-      themeButtons[mode] = btn;
-      themeSeg.append(btn);
-    });
-    themeRail.append(themeSeg);
-    themeRow.append(themeMeta, themeRail);
-    themeGroup.append(themeRow);
-
-    var badgeGroup = el("div", "sgroup ap-badge-group");
-    badgeGroup.dataset.settingsSearchTarget = "appearance-badge-style";
-    badgeGroup.tabIndex = -1;
-    var badgeLabel = tr("js.settings.appearance.badge.label");
-    var badgeGrid = el("div", "ap-badge-grid");
-    badgeGrid.setAttribute("role", "group");
-    badgeGrid.setAttribute("aria-label", badgeLabel);
-    var badgeButtons = BADGE_STYLES.map(function (preset) {
-      var id = preset.id;
-      var option = button("ap-badge-option", "", function () {
-        ctx.setBadgeStyle(id);
-      });
-      option.dataset.appearanceBadgeStyle = id;
-      var samples = el("span", "ap-badge-samples");
-      samples.setAttribute("aria-hidden", "true");
-      ["agy", "codex", "werk"].forEach(function (harness) {
-        var sample = el("span", "hb");
-        sample.dataset.h = harness;
-        sample.dataset.hbStyle = id;
-        samples.append(sample);
-      });
-      option.append(samples, el("span", "ap-badge-name", id.toUpperCase() + " · " + tr(preset.labelKey)),
-        el("span", "ap-badge-desc", tr(preset.descKey)));
-      badgeGrid.append(option);
-      return option;
-    });
-    badgeGroup.append(el("span", "klabel", badgeLabel),
-      el("p", "kdesc", tr("js.settings.appearance.badge.description")), badgeGrid);
-    function syncBadgeStyle() {
-      var active = document.documentElement.dataset.hbStyle || "s7";
-      badgeButtons.forEach(function (option) {
-        option.setAttribute("aria-pressed", String(option.dataset.appearanceBadgeStyle === active));
-      });
-    }
-
-    // Five font-area cards in canonical order
-    var fontCards = el("div", "font-cards");
-    AREA_ORDER.forEach(function (area) {
-      fontCards.append(buildFontCard(area));
-    });
-
-    // Browser-local alert sound toggle (default ON); mirrors the alert popover.
-    var soundGroup = el("div", "sgroup ap-sound-group");
-    soundGroup.dataset.settingsSearchTarget = "appearance-alert-sound";
-    soundGroup.tabIndex = -1;
-    var soundRow = el("div", "srow ap-sound-row");
-    var soundMeta = el("div", "kmeta");
-    var soundLabelLine = el("div", "klabel-line");
-    soundLabelLine.append(
-      el("span", "klabel", tr("js.settings.alertsound.label")),
-      el("code", "skey", SOUND_PREF_KEY)
-    );
-    soundMeta.append(soundLabelLine, el("p", "kdesc", tr("js.settings.alertsound.description")));
-    var soundRail = el("div", "sctl-rail");
-    var soundCheck = el("input");
-    soundCheck.type = "checkbox";
-    soundCheck.dataset.appearanceAlertSound = "1";
-    soundCheck.setAttribute("aria-label", tr("js.settings.alertsound.label"));
-    soundCheck.addEventListener("change", function () {
-      try { window.localStorage.setItem(SOUND_PREF_KEY, soundCheck.checked ? "1" : "0"); } catch (_) { /* the event still updates this tab */ }
-      try {
-        window.dispatchEvent(new CustomEvent(SOUND_PREF_EVENT, { detail: { enabled: soundCheck.checked } }));
-      } catch (_) { /* CustomEvent unavailable */ }
-    });
-    soundRail.append(soundCheck);
-    soundRow.append(soundMeta, soundRail);
-    soundGroup.append(soundRow);
-    function syncSound() { soundCheck.checked = readSoundEnabled(); }
-    syncSound();
-
-    localSection.append(secHead, themeGroup, soundGroup, badgeGroup, fontCards);
-
-    // Companion messenger theme preset gallery below font cards.
-    var messengerSlot = el("div", "ap-messenger-slot");
-    messengerSlot.dataset.appearanceMessengerSlot = "1";
-    var messengerGallery = window.WsSettingsAppearanceMessenger && typeof window.WsSettingsAppearanceMessenger.create === "function"
-      ? window.WsSettingsAppearanceMessenger.create(ctx)
-      : null;
-    if (messengerGallery && messengerGallery.element) {
-      messengerSlot.append(messengerGallery.element);
-      messengerSlot.hidden = false;
-    } else {
-      messengerSlot.hidden = true;
-    }
-
-    root.append(localSection, messengerSlot);
-
-    function onDocumentPointerDown(ev) {
-      if (!openArea) return;
-      var target = ev.target;
-      if (target && target.closest && target.closest(".font-combobox")) return;
-      closeDropdowns();
-    }
-
-    function onStorage(ev) {
-      if (ev.key === "ws_dashboard_fonts" || ev.key === null) {
-        syncFonts();
-      }
-      if (ev.key === SOUND_PREF_KEY || ev.key === null) syncSound();
-    }
-    function onSoundPref() { syncSound(); }
-    window.addEventListener(SOUND_PREF_EVENT, onSoundPref);
-
-    document.addEventListener("mousedown", onDocumentPointerDown);
-    window.addEventListener("storage", onStorage);
-
-    var themeObserver = null;
-    if (typeof MutationObserver === "function" && document.documentElement) {
-      themeObserver = new MutationObserver(function (changes) {
-        if (changes.some(function (c) { return c.attributeName === "data-hb-style"; })) syncBadgeStyle();
-        if (!changes.some(function (c) { return c.attributeName === "data-theme"; })) return;
-        syncTheme();
-        if (messengerGallery && typeof messengerGallery.syncTheme === "function") {
-          messengerGallery.syncTheme();
-        }
-      });
-      themeObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["data-theme", "data-hb-style"]
-      });
-    }
-
-    function sync() {
-      syncTheme();
-      syncBadgeStyle();
-      syncSound();
-      syncFonts();
-      syncLocalAvailability();
-      if (messengerGallery && typeof messengerGallery.sync === "function") {
-        messengerGallery.sync();
-      }
-    }
 
     function destroy() {
-      destroyed = true;
+      state.destroyed = true;
       closeDropdowns();
-      document.removeEventListener("mousedown", onDocumentPointerDown);
-      window.removeEventListener("storage", onStorage);
-      window.removeEventListener(SOUND_PREF_EVENT, onSoundPref);
-      if (themeObserver) {
-        themeObserver.disconnect();
-        themeObserver = null;
-      }
+      controls.teardown();
     }
 
     // Begin loading the ES module eagerly without touching queryLocalFonts.
     loadFontsModule().then(function () {
-      if (!destroyed) sync();
+      if (!state.destroyed) controls.sync();
     });
-    sync();
+    controls.sync();
 
     return {
-      element: root,
-      sync: sync,
+      element: controls.root,
+      sync: controls.sync,
       closeDropdowns: closeDropdowns,
       destroy: destroy,
-      _readyForTest: function () { return localPromise || loadFontsModule(); }
+      _readyForTest: function () { return state.localPromise || loadFontsModule(); }
     };
   }
 

@@ -52,7 +52,9 @@ test('Tier Routing reload models refreshes daemon choices and reports localized 
 test('Capability Tier Matrix header reload button shares one refresh and state with Tier Routing', async () => {
   const f = await mountEditor({choices: {harnesses: []}});
   const sandbox = f.win;
-  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), sandbox.__ctx || vm.createContext(sandbox));
+  const rowsCtx = sandbox.__ctx || vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows-controls.js'), 'utf8'), rowsCtx);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), rowsCtx);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), sandbox.__ctx || vm.createContext(sandbox));
   const doc = f.doc;
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
@@ -90,7 +92,9 @@ test('Capability Tier Matrix header reload button shares one refresh and state w
 test('Capability Tier Matrix reload button survives detached registration, errors, and repeated renders', async () => {
   const f = await mountEditor({choices: {harnesses: []}});
   const sandbox = f.win;
-  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), vm.createContext(sandbox));
+  const rowsCtx = vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows-controls.js'), 'utf8'), rowsCtx);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), rowsCtx);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), vm.createContext(sandbox));
   const doc = f.doc;
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
@@ -131,7 +135,9 @@ test('Capability Tier Matrix reload button survives detached registration, error
 
 test('Capability Tier Matrix reload button shows error then recovers', async () => {
   const f = await mountEditor({refreshChoicesError: true});
-  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), vm.createContext(f.win));
+  const rowsCtx = vm.createContext(f.win);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows-controls.js'), 'utf8'), rowsCtx);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), rowsCtx);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), vm.createContext(f.win));
   const doc = f.doc;
   const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
@@ -283,6 +289,7 @@ test('tier-matrix wires canOpenScope and openScope from ctx.scopeHref and ctx.na
   const calls = [];
   const sandbox = { window: { WsSettingsTierRouting: { render: opts => opts } } };
   vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows-controls.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), sandbox);
   const matrix = sandbox.window.WsSettingsTierMatrix.create({
@@ -5845,6 +5852,7 @@ test('tier-matrix forwards ctx.getEffectiveWorkflowSnapshot to workflowSnapshot 
   const rawSnap = { entries: [{ key: 'agents.tier' }], global_workflow_mode: { configured_mode: 'wsflow' } };
   const sandbox = { window: { WsSettingsTierRouting: { render: opts => opts } } };
   vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows-controls.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-rows.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), sandbox);
   const matrix = sandbox.window.WsSettingsTierMatrix.create({

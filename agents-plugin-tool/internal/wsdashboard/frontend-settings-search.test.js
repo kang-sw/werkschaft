@@ -514,7 +514,9 @@ if (withExtras) vm.runInContext(readAsset("dashboard-settings-extras.js"), ctx);
 for (const name of [
 "dashboard-settings-weather.js",
 "dashboard-settings-appearance-messenger.js",
+"dashboard-settings-appearance-controls.js",
 "dashboard-settings-appearance.js",
+"dashboard-settings-rows-controls.js",
 "dashboard-settings-rows.js",
 "dashboard-settings-tier-matrix.js",
 "dashboard-settings-nav.js",

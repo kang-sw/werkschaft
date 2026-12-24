@@ -303,6 +303,7 @@ function mountVoiceSection(opts = {}) {
   };
   const ctx = vm.createContext({ window: win, document: doc });
   vm.runInContext(readAsset("dashboard-settings-voice-model.js"), ctx);
+  vm.runInContext(readAsset("dashboard-settings-voice-modal.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-voice.js"), ctx);
 
   const status = opts.status || {
@@ -865,8 +866,9 @@ test("voice-model module loads before the voice section in the settings bundle a
   const bundles = fs.readFileSync(path.join(__dirname, "script_bundles.go"), "utf8");
   const settingsBundle = bundles.slice(bundles.indexOf("dashboardSettingsScriptFiles"));
   const a = settingsBundle.indexOf('"dashboard-settings-voice-model.js"');
+  const m = settingsBundle.indexOf('"dashboard-settings-voice-modal.js"');
   const b = settingsBundle.indexOf('"dashboard-settings-voice.js"');
-  assert.ok(a > 0 && b > a, "model module precedes the voice section script");
+  assert.ok(a > 0 && m > a && b > m, "model and modal modules precede the voice section script");
   const css = readAsset("dashboard-settings-voice.css");
   assert.match(css, /\.vmodel-badge/);
   assert.doesNotMatch(css, /:has\(/);
