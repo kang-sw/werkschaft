@@ -898,7 +898,7 @@ func TestRenderTicketsProbeErrors(t *testing.T) {
 	})
 	t.Run("NUL in parent", func(t *testing.T) {
 		root := t.TempDir()
-		// A raw NUL byte inside the parent value (YAML-quoted scalar).
+		// A raw NUL byte inside the unquoted parent value; frontmatter keeps it.
 		mustWrite(t, root, "ai-docs/tickets/ready/260101-c.md", tkt("C", "a\x00b"))
 		_, lstated, _ := installTicketSeamRecorders(t)
 		got := renderTicketsString(t, root)
