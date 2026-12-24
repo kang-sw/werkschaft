@@ -2,17 +2,24 @@ package wsholdergo
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -199,4 +206,344 @@ func TestWindowsServiceRetryKeepsBootstrapPipes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// holderRetryFixtureEnv names a per-test plan directory. PrepareLaunch rewrites
+// its "mode" file before each attempt (attempts are sequential), selecting how
+// this re-exec'd test binary answers the launcher. Every child first appends
+// "pid|identity-line env|expected hash env" to "children".
+const holderRetryFixtureEnv = "HOLDER_RETRY_FIXTURE"
+
+var holderRetryWrongHash = strings.Repeat("e", 64)
+
+func holderRetryFixture() int {
+	plan := os.Getenv(holderRetryFixtureEnv)
+	mode, err := os.ReadFile(filepath.Join(plan, "mode"))
+	if err != nil {
+		return 3
+	}
+	children, err := os.OpenFile(filepath.Join(plan, "children"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 3
+	}
+	expected := os.Getenv(bootstrapExpectedHash)
+	_, err = fmt.Fprintf(children, "%d|%s|%s\n", os.Getpid(), os.Getenv(bootstrapIdentityLine), expected)
+	if closeErr := children.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return 3
+	}
+	prove := func(hash string) { fmt.Fprintf(os.Stdout, "%s%s\n", wsexecidentity.LinePrefix, hash) }
+	switch string(mode) {
+	case "silent":
+		// An unfixed image failing VerifyBootstrapIdentity exits with no output.
+		return 1
+	case "block":
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		return 1
+	case "wrongline":
+		prove(holderRetryWrongHash)
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		return 1
+	case "forward":
+		record, err := os.ReadFile(filepath.Join(plan, "forward.json"))
+		if err != nil {
+			return 4
+		}
+		prove(expected)
+		_, _ = os.Stdout.Write(record)
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		return 0
+	case "wrongready":
+		// A proven identity line followed by a fresh Ready record of another build.
+		prove(expected)
+		root := ""
+		for _, arg := range os.Args {
+			if strings.HasPrefix(arg, "--cache-dir=") {
+				root = strings.TrimPrefix(arg, "--cache-dir=")
+			}
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return 4
+		}
+		if err := ServeCoreHolder(context.Background(), ServeOptions{CacheDir: root, Executable: ExecutableIdentity{Path: exe, Hash: holderRetryWrongHash}, Bootstrap: &Bootstrap{Control: os.Stdin, Ready: os.Stdout}}); err != nil {
+			return 1
+		}
+		return 0
+	}
+	return 2
+}
+
+type holderRetryAttempt struct {
+	mode     string // fixture mode written before launch; empty launches identity as-is
+	identity ExecutableIdentity
+}
+
+type holderRetryCounts struct{ prepared, released atomic.Int32 }
+
+func newHolderRetryPlan(t *testing.T) string {
+	t.Helper()
+	plan := t.TempDir()
+	t.Setenv(holderRetryFixtureEnv, plan)
+	return plan
+}
+
+// holderRetryHook serves one planned attempt per call and asserts that every
+// attempt re-enters PrepareLaunch only after the previous release.
+func holderRetryHook(t *testing.T, plan string, attempts []holderRetryAttempt, counts *holderRetryCounts) func(context.Context) (ExecutableIdentity, func(), error) {
+	return func(context.Context) (ExecutableIdentity, func(), error) {
+		n := counts.prepared.Add(1)
+		if released := counts.released.Load(); released != n-1 {
+			t.Errorf("attempt %d prepared after %d releases", n, released)
+		}
+		if int(n) > len(attempts) {
+			return ExecutableIdentity{}, nil, fmt.Errorf("unplanned launch attempt %d", n)
+		}
+		a := attempts[n-1]
+		if a.mode != "" {
+			if err := os.WriteFile(filepath.Join(plan, "mode"), []byte(a.mode), 0o600); err != nil {
+				return ExecutableIdentity{}, nil, err
+			}
+		}
+		return a.identity, func() { counts.released.Add(1) }, nil
+	}
+}
+
+func holderRetryFixtureIdentity(t *testing.T, hash string) ExecutableIdentity {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ExecutableIdentity{Path: exe, Hash: hash}
+}
+
+type holderRetryChild struct {
+	pid                    int
+	identityLine, expected string
+}
+
+func holderRetryChildren(t *testing.T, plan string) []holderRetryChild {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(plan, "children"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var children []holderRetryChild
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		fields := strings.Split(line, "|")
+		if len(fields) != 3 {
+			t.Fatalf("malformed child log line %q", line)
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		children = append(children, holderRetryChild{pid: pid, identityLine: fields[1], expected: fields[2]})
+	}
+	return children
+}
+
+// launchCore joins every fixture child before returning, so each must already
+// be reaped (not merely signalled) when Ensure returns.
+func requireHolderRetryChildrenReaped(t *testing.T, children []holderRetryChild) {
+	t.Helper()
+	for _, child := range children {
+		if _, err := queryProcessIdentity(child.pid); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("fixture child %d not reaped: %v", child.pid, err)
+		}
+	}
+}
+
+func requireHolderRetryCounts(t *testing.T, counts *holderRetryCounts, want int32) {
+	t.Helper()
+	if prepared, released := counts.prepared.Load(), counts.released.Load(); prepared != want || released != want {
+		t.Fatalf("prepared=%d released=%d, want %d each", prepared, released, want)
+	}
+}
+
+func TestHolderBootstrapRetryCapsUnprovenImages(t *testing.T) {
+	plan := newHolderRetryPlan(t)
+	root := t.TempDir()
+	expected := holderRetryFixtureIdentity(t, strings.Repeat("a", 64))
+	var counts holderRetryCounts
+	attempts := []holderRetryAttempt{{"wrongline", expected}, {"silent", expected}, {"wrongready", expected}, {"silent", expected}}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	_, err := EnsureCoreHolder(ctx, EnsureOptions{CacheDir: root, Executable: expected, PrepareLaunch: holderRetryHook(t, plan, attempts, &counts)})
+	var replaced *ErrBinaryReplaced
+	if !errors.As(err, &replaced) || replaced.ExpectedHash != expected.Hash || replaced.ObservedHash != holderRetryWrongHash {
+		t.Fatalf("third unproven attempt error = %v", err)
+	}
+	requireHolderRetryCounts(t, &counts, 3)
+	children := holderRetryChildren(t, plan)
+	if len(children) != 3 {
+		t.Fatalf("children = %+v, want 3", children)
+	}
+	for _, child := range children {
+		if child.identityLine != "1" || child.expected != expected.Hash {
+			t.Errorf("child %d launched without identity line: %+v", child.pid, child)
+		}
+	}
+	requireHolderRetryChildrenReaped(t, children)
+	dir, err := discoveryDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The killed fresh child's record is reclaimed; nothing publishes for the
+	// expected generation.
+	for _, gen := range []string{expected.Generation(), ExecutableIdentity{Hash: holderRetryWrongHash}.Generation()} {
+		if _, err := os.Stat(filepath.Join(dir, gen+".json")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("record %s retained: %v", gen, err)
+		}
+	}
+}
+
+func TestHolderBootstrapRetryPreservesForwardedRecord(t *testing.T) {
+	own := holderBinary(t)
+	plan := newHolderRetryPlan(t)
+	root := t.TempDir()
+	t.Cleanup(func() { cleanupCore(t, root) })
+	dir, err := discoveryDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir, err = initializeDir(dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Any accidental dial of the forwarded record reaches this idle listener.
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	self, err := queryProcessIdentity(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A live preexisting generation of another build: signalling it would kill
+	// this test process and unlinking it would fail the record comparison.
+	forwarded := recordFixture(t)
+	forwarded.PID, forwarded.StartedAt, forwarded.StartTicks = os.Getpid(), self.started.UTC().Format(time.RFC3339Nano), self.ticks
+	forwarded.Port, forwarded.BinaryHash = listener.Addr().(*net.TCPAddr).Port, holderRetryWrongHash
+	if err := publishRecord(dir, forwarded, nil); err != nil {
+		t.Fatal(err)
+	}
+	forwardedPath := filepath.Join(dir, forwarded.Generation()+".json")
+	t.Cleanup(func() { os.Remove(forwardedPath) }) // Before cleanupCore discovery.
+	b, err := json.Marshal(forwarded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plan, "forward.json"), append(b, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var counts holderRetryCounts
+	attempts := []holderRetryAttempt{{"forward", holderRetryFixtureIdentity(t, own.Hash)}, {"", own}}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	c, err := EnsureCoreHolder(ctx, EnsureOptions{CacheDir: root, Executable: own, PrepareLaunch: holderRetryHook(t, plan, attempts, &counts)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.Endpoint().BinaryHash != own.Hash {
+		t.Fatalf("attached %s, want %s", c.Endpoint().BinaryHash, own.Hash)
+	}
+	requireHolderRetryCounts(t, &counts, 2)
+	children := holderRetryChildren(t, plan)
+	if len(children) != 1 {
+		t.Fatalf("children = %+v, want one forwarder", children)
+	}
+	requireHolderRetryChildrenReaped(t, children)
+	if got, err := readRecord(forwardedPath, nil); err != nil || got != forwarded {
+		t.Fatalf("forwarded record mutated: %+v err=%v", got, err)
+	}
+}
+
+func TestHolderBootstrapRetryFailsClosed(t *testing.T) {
+	expected := holderRetryFixtureIdentity(t, strings.Repeat("a", 64))
+	t.Run("prepare error", func(t *testing.T) {
+		newHolderRetryPlan(t)
+		calls := 0
+		// Even a wrapped replacement from PrepareLaunch (for example a corrupt
+		// twin) is not a launch attempt and must not be retried.
+		prepareErr := fmt.Errorf("restore canonical: %w", &ErrBinaryReplaced{ExpectedHash: expected.Hash, ObservedHash: holderRetryWrongHash})
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		_, err := EnsureCoreHolder(ctx, EnsureOptions{CacheDir: t.TempDir(), Executable: expected, PrepareLaunch: func(context.Context) (ExecutableIdentity, func(), error) {
+			calls++
+			return ExecutableIdentity{}, nil, prepareErr
+		}})
+		if !errors.Is(err, prepareErr) || calls != 1 {
+			t.Fatalf("calls=%d err=%v", calls, err)
+		}
+	})
+	t.Run("start error", func(t *testing.T) {
+		plan := newHolderRetryPlan(t)
+		var counts holderRetryCounts
+		missing := ExecutableIdentity{Path: filepath.Join(t.TempDir(), "missing"), Hash: expected.Hash}
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		_, err := EnsureCoreHolder(ctx, EnsureOptions{CacheDir: t.TempDir(), Executable: expected, PrepareLaunch: holderRetryHook(t, plan, []holderRetryAttempt{{"", missing}, {"silent", expected}}, &counts)})
+		if err == nil {
+			t.Fatal("missing image started")
+		}
+		requireHolderRetryCounts(t, &counts, 1)
+		if children := holderRetryChildren(t, plan); len(children) != 0 {
+			t.Fatalf("start failure retried: %+v", children)
+		}
+	})
+	t.Run("cancellation", func(t *testing.T) {
+		plan := newHolderRetryPlan(t)
+		var counts holderRetryCounts
+		waitCtx, cancelWait := wstestutil.WaitContext(t)
+		defer cancelWait()
+		ctx, cancel := context.WithCancel(waitCtx)
+		defer cancel()
+		var err error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, err = EnsureCoreHolder(ctx, EnsureOptions{CacheDir: t.TempDir(), Executable: expected, PrepareLaunch: holderRetryHook(t, plan, []holderRetryAttempt{{"block", expected}, {"silent", expected}}, &counts)})
+		}()
+		var children []holderRetryChild
+		wstestutil.Wait(t, "blocked child awaiting identity", func() (bool, string) {
+			children = holderRetryChildren(t, plan)
+			return len(children) == 1, fmt.Sprintf("children=%+v", children)
+		})
+		cancel()
+		wstestutil.WaitSignal(t, "canceled launch returned", done)
+		if err == nil {
+			t.Fatal("canceled launch succeeded")
+		}
+		requireHolderRetryCounts(t, &counts, 1)
+		if got := holderRetryChildren(t, plan); len(got) != 1 {
+			t.Fatalf("canceled identity wait retried: %+v", got)
+		}
+		requireHolderRetryChildrenReaped(t, children)
+	})
+	t.Run("no hook", func(t *testing.T) {
+		plan := newHolderRetryPlan(t)
+		if err := os.WriteFile(filepath.Join(plan, "mode"), []byte("silent"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		_, err := EnsureCoreHolder(ctx, EnsureOptions{CacheDir: t.TempDir(), Executable: expected})
+		var replaced *ErrBinaryReplaced
+		if err == nil || errors.As(err, &replaced) {
+			t.Fatalf("hookless failed launch error = %v", err)
+		}
+		children := holderRetryChildren(t, plan)
+		if len(children) != 1 || children[0].identityLine != "" {
+			t.Fatalf("hookless launch children = %+v, want one without identity line", children)
+		}
+		requireHolderRetryChildrenReaped(t, children)
+	})
 }

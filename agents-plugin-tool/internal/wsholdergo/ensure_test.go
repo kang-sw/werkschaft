@@ -40,6 +40,9 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		}
 	}
+	if len(os.Args) > 1 && os.Args[1] == "holder" && os.Getenv(holderRetryFixtureEnv) != "" {
+		os.Exit(holderRetryFixture())
+	}
 	// Windows Job fixtures (process_windows_job_test.go) re-exec this binary as
 	// probe/root/leaf processes that only block on their owner and never touch a
 	// cache, so they skip suite isolation. Its `go env` child is not part of the
