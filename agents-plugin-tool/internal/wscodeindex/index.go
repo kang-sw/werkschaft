@@ -12,6 +12,10 @@ type Options struct {
 	Root, SharedDir, CacheRoot string
 	Disabled                   bool
 	MirrorURL, LocalDir        string
+	// Env is the requesting process's environment for Git runs (a hosted
+	// server passes its client's); nil means this process's. Variables that
+	// redirect Git to another repository or index are always dropped.
+	Env []string
 	// OpenDirty, when supplied, applies the host's file guard to an absolute
 	// path before any bytes enter the shared index.
 	OpenDirty func(string) (*os.File, error)

@@ -1,0 +1,286 @@
+package wscodeindex
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"time"
+)
+
+const (
+	// snapshotTTL bounds how long a snapshot answers without git status:
+	// unstaged edits change neither HEAD nor the index file.
+	snapshotTTL = 2 * time.Second
+	// maxOverlayPaths bounds the status paths a snapshot remembers. A larger
+	// overlay is dropped, and the next refresh lists the whole tree.
+	maxOverlayPaths  = 4096
+	maxSnapshotNotes = 8
+
+	// Snapshot status values beyond the grammar loader's.
+	snapshotDisabled = "disabled"
+)
+
+// snapshotNow is the clock seam for the TTL. Tests replace it; the racy
+// content check of dirty files always uses the wall clock, since it compares
+// file system timestamps.
+var snapshotNow = time.Now
+
+// snapshotConfig is the part of Options a snapshot depends on. Env and
+// OpenDirty are request capabilities and are never retained.
+type snapshotConfig struct {
+	disabled                       bool
+	localDir, cacheRoot, mirrorURL string
+}
+
+func configOf(opts Options) snapshotConfig {
+	return snapshotConfig{disabled: opts.Disabled, localDir: opts.LocalDir, cacheRoot: opts.CacheRoot, mirrorURL: opts.MirrorURL}
+}
+
+// fileStamp identifies one version of the git index file.
+type fileStamp struct {
+	modNs, size int64
+	exists      bool
+}
+
+func statStamp(p string) fileStamp {
+	fi, err := os.Stat(p)
+	if err != nil {
+		return fileStamp{}
+	}
+	return fileStamp{modNs: fi.ModTime().UnixNano(), size: fi.Size(), exists: true}
+}
+
+// overlayEntry remembers one status path. A read entry that was mapped
+// keeps its content oid and the file's size and mtime, so an unchanged
+// dirty file is not read again.
+type overlayEntry struct {
+	action      overlayAction
+	mapped      bool
+	oid         string
+	size, modNs int64
+	hashedNs    int64 // wall clock before the read
+}
+
+// snapshot is an immutable record of one refreshed worktree mapping. It
+// holds no file handle, request environment, or callback. The manager keeps
+// the latest per worktree and passes it back as previous.
+//
+// Fields:
+//   - root: the cleaned absolute Options.Root, which is the worktrees.root
+//     key search scopes by; toplevel and commonDir are git's spelling of
+//     the worktree and of the clone's shared git dir.
+//   - worktreeID: the worktrees row id (0 while disabled).
+//   - head, objectFormat, index: the warm key observed before git status
+//     ran (head is "" while HEAD is unborn); checkedAt is snapshotNow() at
+//     the same moment, and config is the request configuration. A refresh
+//     returns this same pointer while all are unchanged and checkedAt is
+//     younger than snapshotTTL, running one git rev-parse and one stat.
+//   - status: "" when every indexable file is mapped; otherwise
+//     disabled, downloading, offline, or partial, and notes explains each
+//     degradation for this request's own settings.
+//   - pending: languages whose grammar was unavailable, with the count of
+//     clean files left unmapped; once one loads, the next refresh lists the
+//     whole tree again.
+//   - overlay: the status paths of this refresh (nil when there were more
+//     than maxOverlayPaths), which an incremental refresh at the same HEAD
+//     needs to restore files that became clean again.
+//   - needsFull: a mapping could not be written; the next refresh lists the
+//     whole tree.
+type snapshot struct {
+	root, toplevel, commonDir string
+	worktreeID                int64
+	head, objectFormat        string
+	index                     fileStamp
+	checkedAt                 time.Time
+	config                    snapshotConfig
+	status                    string
+	notes                     []string
+	pending                   map[string]int
+	overlay                   map[string]overlayEntry
+	needsFull                 bool
+}
+
+// headMarker is stored in worktrees.head_oid once a mapping is complete for
+// head under the current parser versions. NULL marks a partial mapping.
+func headMarker(head string) string { return parserVersionPrefix + " " + head }
+
+// refresh returns a snapshot of the worktree at opts.Root whose mapping is
+// committed to db. A warm previous is returned unchanged (see snapshot).
+// Otherwise git status is overlaid on HEAD: at the same HEAD only the paths
+// in the previous and current status are revisited; else all of HEAD is
+// listed and diffed against the stored mapping. Missing blobs are read with
+// git cat-file (clean) or through opts.OpenDirty (dirty), parsed under
+// slots, and committed with their mapping in bounded transactions.
+//
+// The caller serializes refresh and GC per clone, and supplies one
+// process-wide empty buffered slots channel; a parse holds a slot by sending
+// to it. On error the caller must drop previous: the store may hold a
+// partial mapping, marked by a NULL head_oid, that the next full refresh
+// repairs. Cancellation stops git, parsing, and the open transaction;
+// committed batches stay.
+func refresh(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan struct{}, opts Options, previous *snapshot) (*snapshot, error) {
+	if db == nil || loader == nil {
+		return nil, errors.New("wscodeindex: refresh needs a store and a grammar loader")
+	}
+	if !filepath.IsAbs(opts.Root) {
+		return nil, fmt.Errorf("wscodeindex: worktree root %q is not absolute", opts.Root)
+	}
+	root, cfg, now := filepath.Clean(opts.Root), configOf(opts), snapshotNow()
+	if cfg.disabled {
+		if previous != nil && previous.root == root && previous.config == cfg {
+			return previous, nil
+		}
+		return &snapshot{root: root, config: cfg, checkedAt: now, status: snapshotDisabled, notes: mirrorNotes(cfg)}, nil
+	}
+	g := newCodeGit(root, opts.Env)
+	info, err := g.worktreeInfo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	known := previous != nil && previous.root == root && previous.toplevel == info.toplevel
+	if !known && !sameDir(root, info.toplevel) {
+		return nil, fmt.Errorf("wscodeindex: %s is not a worktree root (top level %s)", root, info.toplevel)
+	}
+	stamp := statStamp(info.indexPath)
+	if known && previous.config == cfg && previous.commonDir == info.commonDir &&
+		previous.objectFormat == info.objectFormat && previous.head == info.head && previous.index == stamp &&
+		!now.Before(previous.checkedAt) && now.Sub(previous.checkedAt) < snapshotTTL {
+		return previous, nil
+	}
+	r := &refresher{
+		ctx: ctx, db: db, loader: loader, slots: slots, opts: opts, git: g, info: info, root: root,
+		langs: map[string]*langState{},
+	}
+	if r.slots == nil {
+		r.slots = make(chan struct{}, min(4, runtime.NumCPU()))
+	}
+	if err := r.attachWorktree(); err != nil {
+		return nil, err
+	}
+	incremental := known && previous.config == cfg && previous.commonDir == info.commonDir &&
+		previous.objectFormat == info.objectFormat && previous.head == info.head &&
+		previous.worktreeID == r.worktreeID && r.marker.Valid && r.marker.String == headMarker(info.head) &&
+		previous.overlay != nil && !previous.needsFull && !r.pendingLoaded(previous.pending)
+	changes, err := g.status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if incremental && len(changes)+len(previous.overlay) > maxOverlayPaths {
+		incremental = false
+	}
+	var prevOverlay map[string]overlayEntry
+	if known {
+		prevOverlay = previous.overlay // dirty-file fingerprints only
+	}
+	if incremental {
+		err = r.runIncremental(changes, previous)
+	} else {
+		err = r.runFull(changes, prevOverlay)
+	}
+	if err != nil {
+		return nil, err
+	}
+	s := &snapshot{
+		root: root, toplevel: info.toplevel, commonDir: info.commonDir, worktreeID: r.worktreeID,
+		head: info.head, objectFormat: info.objectFormat, index: stamp, checkedAt: now, config: cfg,
+		pending: r.pending, needsFull: r.lost > 0,
+	}
+	if len(changes) <= maxOverlayPaths {
+		s.overlay = r.overlay
+	}
+	s.status, s.notes = r.summary(cfg)
+	return s, nil
+}
+
+func sameDir(a, b string) bool {
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Stat(b)
+	return err == nil && os.SameFile(ai, bi)
+}
+
+// mirrorNotes reports an unusable mirror on every snapshot of that config,
+// whether or not this refresh needed a grammar.
+func mirrorNotes(cfg snapshotConfig) []string {
+	if cfg.mirrorURL == "" {
+		return nil
+	}
+	if err := ValidateMirrorURL(cfg.mirrorURL); err != nil {
+		return []string{"grammar mirror skipped: " + err.Error()}
+	}
+	return nil
+}
+
+// pendingLoaded reports whether any pending grammar of the previous snapshot
+// is now available, so its unmapped clean files need a full listing.
+func (r *refresher) pendingLoaded(pending map[string]int) bool {
+	names := make([]string, 0, len(pending))
+	for name := range pending {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if r.language(name).lang != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// summary folds the refresh's degradations into a status and notes, built
+// only from this refresh's own failures so no other request's notes leak.
+func (r *refresher) summary(cfg snapshotConfig) (string, []string) {
+	notes := mirrorNotes(cfg)
+	status := ""
+	raise := func(s string) {
+		rank := map[string]int{"": 0, grammarPartial: 1, grammarOffline: 2, grammarDownloading: 3}
+		if rank[s] > rank[status] {
+			status = s
+		}
+	}
+	names := make([]string, 0, len(r.pending)+len(r.dirtyPending))
+	seen := map[string]bool{}
+	for _, m := range []map[string]int{r.pending, r.dirtyPending} {
+		for name := range m {
+			if !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		st := r.language(name)
+		s := st.status
+		if s == "" {
+			s = grammarPartial
+		}
+		raise(s)
+		notes = append(notes, fmt.Sprintf("%s grammar %s (%d files use text search): %v",
+			name, s, r.pending[name]+r.dirtyPending[name], st.err))
+	}
+	partial := func(n int, format string, args ...any) {
+		if n > 0 {
+			raise(grammarPartial)
+			notes = append(notes, fmt.Sprintf(format, args...))
+		}
+	}
+	partial(r.missing, "%d blobs are not in the local object store; their files use text search", r.missing)
+	partial(r.readFailures, "%d changed files could not be read (%v); they use text search", r.readFailures, r.readErr)
+	partial(r.lost, "%d mappings lost their blob to a concurrent sweep; the next query re-indexes", r.lost)
+	partial(boolInt(r.truncated), "more than %d indexable files; the rest use text search", maxTreeEntries)
+	if r.parseFailures > 0 {
+		notes = append(notes, fmt.Sprintf("%d files failed to parse and have no symbols", r.parseFailures))
+	}
+	if len(notes) > maxSnapshotNotes {
+		notes = append(notes[:maxSnapshotNotes-1], fmt.Sprintf("%d more notes omitted", len(notes)-maxSnapshotNotes+1))
+	}
+	return status, notes
+}
