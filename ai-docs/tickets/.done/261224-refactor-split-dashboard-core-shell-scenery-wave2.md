@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9d0076907148c487
 sage-review-completeness-reviewed: 9d0076907148c487
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Dashboard Core Shell & Scenery JS (`dashboard.js`, `dashboard-scenery-manager.js`, `dashboard-shell-bridge.js`)
@@ -150,6 +151,36 @@ Before editing any file (after rebasing onto `261224-refactor-split-dashboard-vo
    - Add ONLY `'dashboard-scenery-manager.js': ['dashboard-scenery-shell.js', 'dashboard-scenery-manager.js']` and `'dashboard-shell-bridge.js': ['dashboard-shell-shortcuts.js', 'dashboard-shell-bridge.js']` to `fragments` at `testdata/asset-source.cjs:39` (do NOT add `'dashboard.js'` to `fragments`; `'wsdashboard/dashboard.js'` remains in `declarations` at `:22`).
    - Migrate `testdata/scenery-manager.test.cjs:126,431` VM sandboxes to `readAssetSource('wsdashboard', 'dashboard-scenery-manager.js')`.
    - Migrate all 9 raw `dashboard-shell-bridge.js` readers and all 15 raw head-`dashboard.js` readers listed in `## Affected Files` (`dashboard.js` readers concatenate `dashboard.js` + `dashboard-layout-answers.js` or use `readAssetSource('wsdashboard', 'dashboard.js')` where full bundle source is expected; `testdata/board-scroll-update-boundary-fixture.cjs` adds `DASHBOARD_JS_HEAD_PARTS` matching `DASHBOARD_CORE_PARTS` with `WS_BOARD_NAV_ASSETS` fallback).
+
+### Result (9ac94cb916) - 2026-12-24
+
+- **Landed (base `1f8ce6bbfd`, `PRE_SPLIT_SHA`):** six LF-only split files, all `<= 30,720 B` with 0 CR bytes and a trailing LF:
+  - `dashboard.js`: `30,672 B`, L1..548.
+  - `dashboard-layout-answers.js`: `22,327 B`, L549..968.
+  - `dashboard-scenery-shell.js`: `9,451 B`.
+  - `dashboard-scenery-manager.js`: `28,207 B`.
+  - `dashboard-shell-shortcuts.js`: `22,773 B`, L1..456.
+  - `dashboard-shell-bridge.js`: `30,651 B`, L457..1024.
+- **Registrations:** the three new files are registered in `pages.go` and in the `asset_source_test.go` mirror. Both fragments are added to `testdata/asset-source.cjs` in a new `Object.assign` block; `'dashboard.js'` stays only in `declarations`.
+- **Go test updates:**
+  - `convo_gallery_shell_test.go`: now pins the `d`/`d+1`/`d+2` order.
+  - `cards_test.go`: the Lucide icon scan includes `dashboard-layout-answers.js`.
+  - `ticketmap_assets_test.go`: the ticket-stem scan includes `dashboard-shell-shortcuts.js`.
+- **Test readers:** the raw `dashboard.js` head readers now concatenate both halves; `board-scroll-update-boundary-fixture.cjs` does this through `DASHBOARD_JS_HEAD_PARTS`. The shell-bridge readers and the two `scenery-manager.test.cjs` VM sandboxes now use `readAssetSource`. `webcard-native.test.cjs` and `frontend-card-ctrl-r.test.js` already used it, so they were not changed.
+- **Decisions and drift:**
+  - Seams moved with develop drift: shell-bridge splits at `L456/L457` (was `L418/L419`), and the scenery seam is `L182/L183` (`create(env)` is now at L183).
+  - `auth_refresh_ui_test.go` was missing from the ticket. Its Goja harness runs raw single assets, so it now loads `dashboard-shell-shortcuts.js` before `dashboard-shell-bridge.js`; `shShellInit` needs `shCommandFallback` from the shortcuts half.
+- **Verification:**
+  - `cmp` parity: both verbatim pairs match `1f8ce6bbfd`.
+  - Scenery: the helper and manager bodies are verbatim line ranges of the original. `node --check` passes on both files and on their `""` and `"\n;\n"` concatenations.
+  - The untouched-file guard is clean, and all 12 `allowlist.tsv` rows keep their original filenames.
+  - `go test ./internal/wsdashboard` (`-timeout 40m`): ok in 899.9s. The default 10m timeout panics on this package.
+  - `frontendcontract`, `TestCommonCodeHasNoHarnessNameBranch` and `TestTestwaitRatchet|TestWindowsTestStaticGuards`: ok.
+  - Node, 30 files: 580 pass, 7 fail. All 7 failures are identical on the base tree.
+  - `scenery-worker-fallback.test.ts`: 19/19.
+  - Playwright: `jank-modal` PASS and `board-scroll-update-boundary` 60/0. `conv-live-call-graft`, `board-snap-deck-0512` and `board-snap-deck-p4` fail identically on base.
+  - `go vet` fails only at the pre-existing `voice_routes_test.go:884` (go1.24 `testing.Context`).
+- **Review:** full, 4 lenses at large tier over `1f8ce6bbfd..9ac94cb916`. Round 1 was clean (correctness, fit, test, performance), with 3 Minor items and no escalation.
 
 ## Verification
 
