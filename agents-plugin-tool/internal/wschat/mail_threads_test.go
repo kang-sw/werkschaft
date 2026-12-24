@@ -365,6 +365,19 @@ func TestMailThreadsRecipientAndParticipantFilters(t *testing.T) {
 	m2.RecipientsText = "Legacy@Corp.Invalid"
 	putArchiveMail(t, fx.archive, m2)
 
+	m3 := fx.seed(t, "inbox", "inbox", "m3", 300)
+	m3.ThreadRootID = "t-bcc"
+	m3.MailMetaJSON = `{"bcc":["Hidden@Corp.Invalid"]}`
+	m3.RecipientsText = "Hidden@Corp.Invalid"
+	putArchiveMail(t, fx.archive, m3)
+	hidden, err := fx.svc.MailThread(ctx, threadQuery(), "t-bcc")
+	if err != nil || len(hidden.Messages) != 1 {
+		t.Fatalf("bcc-only detail=%+v err=%v", hidden, err)
+	}
+	if got := hidden.Messages[0]; len(got.Recipients) != 0 || got.MailMeta == nil || len(got.MailMeta.To) != 0 {
+		t.Fatalf("bcc-only mail names recipients=%v meta=%+v", got.Recipients, got.MailMeta)
+	}
+
 	q := threadQuery()
 	q.To = "alice"
 	page, err := fx.svc.MailThreads(ctx, q)

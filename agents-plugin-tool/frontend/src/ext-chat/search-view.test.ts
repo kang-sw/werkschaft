@@ -108,6 +108,12 @@ test('a newer search, hiding and disposal drop the answer on its way', async () 
   f.net.hold = true; await f.find('late'); f.view.dispose(); assert.equal(f.calls[4]!.signal.aborted, true); f.net.pages = [{ hits: [hit('late')] }]; f.held.at(-1)!(); await drain(); assert.equal(f.cards().length, 0);
 });
 
+test('a remote hit is titled by the subject the service sent, with or without an envelope', async () => {
+  const f = fixture({ domain: 'mail' });
+  f.net.pages = [{ hits: [hit('bare', { mail_subject: 'Bare' }), hit('partial', { mail_subject: 'Partial', mail_meta: { subject: '', to: [] } })] }]; await f.find('plan');
+  assert.deepEqual(f.cards().map(n => one(n, 'ec-hit-title').textContent), ['Bare', 'Partial']);
+});
+
 test('the prompt follows the domain and remote search follows its capability', () => {
   const mail = fixture({ domain: 'mail' }), local = fixture({ domain: 'mail' }, []), chat = fixture({ domain: 'chat' }), boxes = (root: Node): Node => root.all().filter(n => n.tag === 'input')[1]!;
   assert.equal(mail.input.placeholder, 'search_ph_mail'); assert.equal(chat.input.placeholder, 'search_ph_chat'); assert.match(one(chat.root, 'ec-search-state').textContent, /search_hint_chat/); assert.equal(fixture().input.placeholder, 'search');
@@ -119,7 +125,7 @@ test('a Mail override owns its pages and suspended resume; the next form search 
   f.net.pages = [{ hits: [hit('remote', { deleted_at_ms: 1 })], next_cursor: 'next' }];
   await f.view.search('ann@example.com', 'mail');
   assert.equal(f.calls[0]!.params.get('domain'), 'mail');
-  assert.equal(f.input.placeholder, 'search_ph_mail');
+  assert.equal(f.input.placeholder, 'search_ph_chat', 'the box still searches chat when submitted');
   assert.equal(one(f.root, 'ec-search-scope').textContent, 'mail');
   assert.equal(one(f.cards()[0]!, 'ec-hit-pill').textContent, 'mail_local_copy');
   f.cards()[0]!.onclick!(); assert.deepEqual(f.domains, ['mail']);

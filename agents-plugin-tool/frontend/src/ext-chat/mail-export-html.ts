@@ -498,6 +498,8 @@ export class CopyFeedback {
 
   trigger(build: () => string, copy: (text: string) => Promise<boolean>): Promise<boolean> {
     if (this.disposed) return Promise.resolve(false);
+    // An older result's timer must not cancel this copy while it is pending.
+    this.clear();
     const id = ++this.run;
     let payload: string;
     try { payload = build(); } catch { this.show(false, id); return Promise.resolve(false); }

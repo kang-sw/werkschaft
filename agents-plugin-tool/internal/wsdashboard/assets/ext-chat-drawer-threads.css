@@ -177,6 +177,7 @@
 }
 
 /* Person menus use the top layer so a clipped reader never cuts off their actions. */
+.em-person{display:contents}
 .em-person-menu{display:inline-block;min-width:0;max-width:100%;vertical-align:middle}
 .em-person-menu>summary{display:inline-flex;align-items:center;gap:3px;max-width:100%;padding:1px 5px;border-radius:5px;font:inherit;color:inherit;background:var(--wb-muted);list-style:none}
 .em-person-menu>summary>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

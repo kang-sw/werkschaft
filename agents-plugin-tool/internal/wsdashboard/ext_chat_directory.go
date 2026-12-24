@@ -318,9 +318,6 @@ func extChatRemoteSearchMessage(plugin string, hit wschat.RemoteHit) wschat.Mess
 		meta.BodyHTML = ""
 		m.MailMeta = &meta
 	}
-	if m.MailMeta != nil {
-		m.MailMeta.BodyHTML = ""
-	}
 	var preview wschat.ReplyPreview
 	if decode("reply_preview", &preview) {
 		m.ReplyPreview = &preview

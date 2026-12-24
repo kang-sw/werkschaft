@@ -157,7 +157,7 @@ test('trimInlineImages keeps exact 2 KiB and smaller payloads and omits payloads
   assert.ok(merged.includes('image/webp; 3000 B, image/png; 2049 B'));
 });
 
-test('trimInlineImages handles multi-megabyte and malformed inputs linearly without throwing', () => {
+test('trimInlineImages handles multi-megabyte input and an unterminated CSS string without throwing', () => {
   const huge = 'data:image/png;base64,' + 'A'.repeat(2_200_000);
   const input = `<p>${'x'.repeat(100_000)}</p><img src="${huge}"><style>.bad{background:url("${'u'.repeat(100_000)}`;
   const output = trimInlineImages(input);
@@ -237,6 +237,12 @@ test('CopyFeedback updates only after copy resolves, reverts on timer, and clear
     assert.equal(status.dataset.copyState, undefined);
     assert.equal(btn.dataset.copyState, undefined);
     assert.equal(btn.title, 'Copy HTML');
+
+    // A second copy retires the first result at once, so its timer cannot drop the second one.
+    await fb.trigger(() => 'payload', () => Promise.resolve(true)); assert.equal(timers.size, 1);
+    const again = fb.trigger(() => 'payload', () => new Promise<boolean>(r => { resolveCopy = r; }));
+    assert.equal(status.textContent, ''); assert.equal(timers.size, 0);
+    resolveCopy(false); await again; assert.equal(status.textContent, 'Failed'); assert.equal(timers.size, 1);
 
     // Rejection produces visible error state, cleared on dispose before timer fires.
     assert.equal(await fb.trigger(() => 'payload', () => Promise.reject(new Error('denied'))), false);

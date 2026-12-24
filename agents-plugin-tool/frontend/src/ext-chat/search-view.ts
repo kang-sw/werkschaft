@@ -7,7 +7,7 @@ import { fullDate, listDate } from './mail-list-model.ts';
 import { validTimestamp } from '../conv-date-separator.ts';
 
 export type SearchDomain = 'mail' | 'chat';
-export interface SearchHit extends Message { snippet?: string }
+export interface SearchHit extends Message { snippet?: string; mail_subject?: string }
 export interface SearchOptions {
   /** Limits hits to mail or to chat. Without it the server searches both. */
   domain?: SearchDomain;
@@ -77,8 +77,8 @@ export class SearchView {
     const senderOf = (m: SearchHit): string => m.sender_display_name || userDirectory(plugin, workspace).get(m.sender_ext_id)?.display_name || m.sender_ext_id || '';
     const card = (m: SearchHit): HTMLElement => {
       const foundDomain = domain, node = button('', () => jump(m, foundDomain), 'ec-search-hit'), top = el('span', 'ec-hit-top'), meta = el('span', 'ec-hit-meta'), sender = senderOf(m), mail = domain === 'mail' || !!m.mail_meta;
-      // A hit only the service knows comes without its subject, so its sender names it.
-      const title = (m.mail_meta ? m.mail_meta.subject : sender) || (mail ? tr("js.extchat.no_subject") : ''), at = validTimestamp(m.ts_ms), text = excerpt(unescapeText(m.snippet || m.plain_fallback || ''), tokens);
+      // A hit only the service knows may come without any subject, and then its sender names it.
+      const title = (m.mail_meta?.subject || m.mail_subject || (m.mail_meta ? '' : sender)) || (mail ? tr("js.extchat.no_subject") : ''), at = validTimestamp(m.ts_ms), text = excerpt(unescapeText(m.snippet || m.plain_fallback || ''), tokens);
       // Not drawn. Keeps the parts apart in the button's name and in copied text.
       const gap = (): HTMLElement => el('span', 'ec-hit-gap', ' · ');
       top.append(highlight(el('span', 'ec-hit-title'), title, tokens));
@@ -108,7 +108,8 @@ export class SearchView {
       try {
         const page = await api.call<{ hits: SearchHit[]; next_cursor?: string }>('/search' + query({ ...submitted, plugin_id: plugin, workspace_id: workspace, cursor: append ? cursor : undefined }), 'GET', undefined, controller.signal);
         if (gen !== this.generation) return;
-        domain = submitted.domain; input.placeholder = placeholder(domain); input.setAttribute('aria-label', tr(domain === 'mail' ? "js.extchat.mail_search" : "js.extchat.search"));
+        // The box keeps naming the drawer's own domain, which the next submitted search uses.
+        domain = submitted.domain;
         scope.textContent = domain ? tr(domain === 'mail' ? "js.extchat.mail" : "js.extchat.chat") : ''; scope.hidden = !domain;
         rows = append ? [...rows, ...(page.hits || [])] : page.hits || []; cursor = page.next_cursor || ''; loaded = true;
         if (!append) { tokens = searchTokens(submitted.q); results.scrollTop = 0; }

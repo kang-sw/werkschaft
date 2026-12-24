@@ -13,6 +13,10 @@ export function parsePerson(text: string): { name: string; address: string } {
 
 /** Only the visible chip exists until its menu is opened. */
 export class PersonMenu extends Menu {
+  // Copying closes the menu, and a closed <details> hides its content, so the result is announced beside it.
+  readonly root = el('span', 'em-person');
+  private readonly feedback = el('span', 'em-person-feedback');
+  private readonly copyState: CopyFeedback;
   constructor(text: string, view: PersonHost, className = '') {
     const person = parsePerson(text), value = person.address || person.name;
     super(text, 'em-person-menu ' + className, () => {
@@ -30,7 +34,7 @@ export class PersonMenu extends Menu {
       this.summary.firstElementChild!.textContent = person.name; this.summary.append(el('span', 'em-msg-sender-email', '<' + person.address + '>'));
     }
     label(this.summary, tr("js.extchat.mail_person_menu", text));
-    this.body.setAttribute('popover', 'manual'); this.host.append(this.feedback);
+    this.body.setAttribute('popover', 'manual'); this.root.append(this.host, this.feedback);
     this.copyState = new CopyFeedback({
       status: this.feedback,
       copiedLabel: tr("js.extchat.mail_copied"),
@@ -39,8 +43,6 @@ export class PersonMenu extends Menu {
     });
     this.host.addEventListener('toggle', () => { if (!this.host.open) this.body.hidePopover(); });
   }
-  private readonly feedback = el('span', 'em-person-feedback');
-  private readonly copyState: CopyFeedback;
   override close(): void { this.body.hidePopover(); this.copyState.clear(); super.close(); }
   dispose(): void { this.copyState.dispose(); this.body.hidePopover(); super.close(); }
 }

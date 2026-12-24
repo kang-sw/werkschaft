@@ -270,6 +270,9 @@ func archiveAttachments(m wsmailarchive.Message) []Attachment {
 //     (wsmailarchive searchColumns blanks it), so the mere presence of a
 //     raw body is kept only as a boolean mail signal (hadBodyHTML) that
 //     keeps an otherwise-empty meta non-nil, without exposing the HTML.
+//
+// Rows without recipient arrays fall back to the flat recipients text. A row
+// with any array does not, because its text also names Cc and Bcc addresses.
 func archiveMailMeta(m wsmailarchive.Message) *MailMeta {
 	var meta MailMeta
 	raw := strings.TrimSpace(m.MailMetaJSON)
@@ -283,7 +286,7 @@ func archiveMailMeta(m wsmailarchive.Message) *MailMeta {
 	if meta.Subject == "" {
 		meta.Subject = m.Subject
 	}
-	if len(meta.To) == 0 && m.RecipientsText != "" {
+	if len(meta.To) == 0 && m.RecipientsText != "" && !hasRecipientArrays(raw) {
 		meta.To = strings.Split(m.RecipientsText, ", ")
 	}
 	if meta.To == nil {
@@ -300,6 +303,21 @@ func archiveMailMeta(m wsmailarchive.Message) *MailMeta {
 		return nil
 	}
 	return &meta
+}
+
+// hasRecipientArrays reports whether the retained mail_meta stores recipients
+// by role. It matches the json_type gate of the thread list's recipient filters.
+func hasRecipientArrays(raw string) bool {
+	var meta map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &meta) != nil {
+		return false
+	}
+	for _, field := range []string{"to", "cc", "bcc"} {
+		if value := meta[field]; len(value) > 0 && value[0] == '[' {
+			return true
+		}
+	}
+	return false
 }
 
 func parseArchiveTimeMS(s string) int64 {

@@ -604,9 +604,9 @@ test('person all-folders action and address copying report confirmed success and
   timers.clear();
   const searches: string[] = [], copied: string[] = [];
   install({ navigator: { clipboard: { writeText: async (text: string) => { copied.push(text); } } } });
-  const menu = new PersonMenu('Ann <ann@example.com>', { searchPerson() {}, searchAll: text => searches.push(text) }), host = node(menu.host); body.replaceChildren(host);
+  const menu = new PersonMenu('Ann <ann@example.com>', { searchPerson() {}, searchAll: text => searches.push(text) }), host = node(menu.host), root = node(menu.root); body.replaceChildren(root);
   const open = (): void => { host.open = true; host.dispatchEvent(new Event('toggle')); };
-  const feedback = one(host, 'em-person-feedback');
+  const feedback = one(root, 'em-person-feedback'); assert(!host.contains(feedback), 'a closed menu would hide its copy result');
   assert.equal(feedback.getAttribute('role'), 'status');
   open(); press(one(host, 'em-popover').children[4]!); assert.deepEqual(searches, ['ann@example.com']);
   open(); press(one(host, 'em-popover').children[5]!); await drain();

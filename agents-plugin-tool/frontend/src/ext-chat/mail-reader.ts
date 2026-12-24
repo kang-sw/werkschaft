@@ -105,7 +105,7 @@ export class MessageCard {
     if (m.attachments?.length) this.body.append(this.attachments(m.attachments)); this.card.append(head, this.body);
   }
 
-  private person(text: string, className = ''): HTMLElement { const menu = new PersonMenu(text, this.view, className); this.people.push(menu); return menu.host; }
+  private person(text: string, className = ''): HTMLElement { const menu = new PersonMenu(text, this.view, className); this.people.push(menu); return menu.root; }
 
   private attachments(rows: readonly Attachment[]): HTMLElement {
     const bar = el('div', 'em-attach-bar'); bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', tr("js.extchat.mail_attachments"));

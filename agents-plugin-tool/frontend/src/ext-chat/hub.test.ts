@@ -236,7 +236,7 @@ async function fixture(t: TestContext, options: Options = {}) {
   const answerMail = (method: string, path: string, body: unknown): unknown => {
     const url = new URL('http://t' + path), [, , area = '', id = '', action = ''] = url.pathname.split('/'), input = typeof body === 'string' ? JSON.parse(body) as Record<string, unknown> : {};
     if (area === 'folders') return { folders: [{ folder_ext_id: 'inbox', folder_role: 'inbox', name: 'Inbox', total_count: 1, unread_count: net.unread, draft_count: 0, agent_read_opt_in: false, mail: true, mail_triage: true }] };
-    const mail = { ext_msg_id: 'm1', folder_ext_id: 'inbox', thread_root_id: 't1', sent_at: '2026-12-01T00:00:00Z', sender_name: 'Ann', subject: 'Plan', text_md: 'hello', has_attachments: false, size_bytes: 1, is_starred: false, is_unread: false, server_state: 'live' };
+    const mail = { ext_msg_id: 'm1', folder_ext_id: 'inbox', thread_root_id: 't1', sent_at: '2026-12-01T00:00:00Z', sender_name: 'Ann', sender_email: 'ann@example.com', subject: 'Plan', text_md: 'hello', has_attachments: false, size_bytes: 1, is_starred: false, is_unread: false, server_state: 'live' };
     if (area === 'threads') return id ? { messages: id === 't1' ? [mail] : [] } : { threads: [{ thread_id: 't1', message_count: 1, unread_count: 0, total_size_bytes: 1, has_attachments: false, is_starred: false, server_state: 'live', latest_ext_msg_id: 'm1', latest_sent_at: mail.sent_at, subject: 'Plan', sender_name: 'Ann' }] };
     if (area !== 'drafts') return {};
     if (!id && method === 'GET') return { drafts: [...drafts.values()] };
@@ -253,6 +253,7 @@ async function fixture(t: TestContext, options: Options = {}) {
       const sent = { ...message('sent', 99), conversation_ext_id: conv, client_msg_id: (JSON.parse(payload) as { client_msg_id: string }).client_msg_id };
       (net.messages[conv] ??= []).push(sent); return { message: sent };
     }
+    if (path.includes('/users?')) return { users: [{ ext_user_id: 'ann', display_name: 'Ann', email: 'ann@example.com' }] };
     if (path.startsWith('/mail/')) return answerMail(method, path, body);
     if (path.startsWith('/search?')) return { hits: net.hits };
     if (path.endsWith('/open-dm')) { net.rooms = [...net.rooms, room('new-dm')]; return { conversation: { conv_id: 'new-dm' } }; }
@@ -869,6 +870,18 @@ test('a search from a mail drawer asks for mail and opens it even without its en
     assert.equal(f.count('/search?q=plan&domain=' + domain + '&'), 1); press(pane.querySelector('.ec-search-hit')); await drain(); assert.equal(c.tab, tab);
     if (tab === 'mail') { assert.equal(c.mail()!.state.active, 't1'); assert.equal(node(c.error).textContent, ''); }
   }
+});
+
+test('Contacts and the mail reader both search all mail through their drawer', async t => {
+  const f = await fixture(t, { drawers: [drawer('d1'), drawer('m1', { domain: 'mail' })] }), asked = (): number => f.count('/search?q=ann%40example.com&domain=mail&');
+  const chat = await f.open('d1'); chat.showTab('contacts'); await drain();
+  press(node(chat.views.get('contacts')!.host).querySelectorAll('button').find(n => n.textContent === 'Ann')!); await drain();
+  press(node(chat.root).querySelector('.ec-contact-mail-search')); await drain(); assert.equal(chat.tab, 'search'); assert.equal(asked(), 1);
+
+  const mail = await f.open('m1'); await mail.revealMail(mail.mail()!, { conversation_ext_id: 'inbox', thread_root_id: 't1', ext_msg_id: 'm1' });
+  const menu = node(mail.mail()!.host).querySelector('.em-person-menu')!; Object.assign(menu, { open: true }); menu.dispatchEvent(new Event('toggle'));
+  press(menu.querySelectorAll('.em-pop-item').find(n => n.textContent === 'js.extchat.mail_person_everywhere')!); await drain();
+  assert.equal(mail.tab, 'search'); assert.equal(asked(), 2);
 });
 
 test('Escape closes a visible detail before the drawer', async t => {

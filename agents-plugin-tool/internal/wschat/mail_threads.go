@@ -324,8 +324,6 @@ func mailThreadMessageFromArchive(m wsmailarchive.Message, threadID string) (Mai
 	recipients := []string{}
 	if meta != nil && len(meta.To) > 0 {
 		recipients = meta.To
-	} else if m.RecipientsText != "" {
-		recipients = strings.Split(m.RecipientsText, ", ")
 	}
 	threadRoot := m.ThreadRootID
 	if threadRoot == "" {

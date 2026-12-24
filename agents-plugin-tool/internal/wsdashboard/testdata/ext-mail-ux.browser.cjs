@@ -298,6 +298,18 @@ const run = {
     assert.ok(menuBox.left >= panelBox.left && menuBox.right <= panelBox.right, 'person menu fits at 520px');
     assert.equal(await popover.evaluate(n => n.matches(':popover-open')), true, 'menu escapes reader clipping');
     await person.locator('summary').press('Escape'); await popover.waitFor({ state: 'hidden' });
+    // Copying closes the menu, so its result has to be visible outside of it.
+    const card = c.group('ux-long').locator('.em-msg-card.expanded'), to = card.locator('.em-msg-rcpt-details .em-person').filter({ hasText: 'reader@example.invalid' });
+    await card.locator('.em-msg-rcpt-summary').click();
+    const copyAddress = async () => { await to.locator('summary').click(); await to.getByRole('button', { name: await c.word('mail_person_copy'), exact: true }).click(); };
+    const copyResult = async key => to.locator('.em-person-feedback').filter({ hasText: await c.word(key) }).waitFor();
+    await frame.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__copied = text; } } }); });
+    await copyAddress(); await copyResult('mail_copied'); assert.equal(await frame.evaluate(() => window.__copied), 'reader@example.invalid');
+    await frame.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('denied'); }; document.execCommand = () => false; });
+    await copyAddress(); await copyResult('mail_copy_failed');
+    await frame.evaluate(() => { delete navigator.clipboard; delete document.execCommand; delete window.__copied; });
+    await card.locator('.em-msg-rcpt-summary').click();
+    pass('person menu: a copied address, and a failed copy, say so visibly');
     await person.locator('summary').click();
     await popover.getByRole('button', { name: await c.word('mail_person_any'), exact: true }).click();
     const pill = c.$('.em-filter-remove'); await pill.waitFor();
