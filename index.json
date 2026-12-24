@@ -461,7 +461,14 @@
       "registered_at": "2026-12-22T21:58:59Z"
     },
     "261224-bug-convo-resize-observer-sync-loop-thrash": {
-      "registered_at": "2026-12-24T05:50:10Z"
+      "registered_at": "2026-12-24T05:50:10Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T05:55:06Z"
+      }
     },
     "261224-bug-daemon-hotpath-stat-and-alloc-churn": {
       "registered_at": "2026-12-24T05:50:15Z"
