@@ -450,19 +450,6 @@
     "261224-feat-computer-use-remote-ssh-and-toggle-split": {
       "registered_at": "2026-12-24T14:42:50Z"
     },
-    "261224-feat-erouter-rich-cards-direct-steer-attachments-and-handoff": {
-      "registered_at": "2026-12-24T11:49:52Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T14:26:42Z",
-        "impl": {
-          "branch": "impl/develop/briar-cleft-dill"
-        }
-      }
-    },
     "261224-feat-erouter-routing-slot-provisional-card": {
       "registered_at": "2026-12-24T14:33:51Z"
     },
