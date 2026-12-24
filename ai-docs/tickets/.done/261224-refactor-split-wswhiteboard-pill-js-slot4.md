@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c6ec43d0c2f325d6
 sage-review-completeness-reviewed: c6ec43d0c2f325d6
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Whiteboard `pill.js` Slot 4
@@ -136,3 +137,26 @@ Completing this ticket finishes **100%** of all oversized (`>= 35 KiB`) first-pa
    - Run Playwright browser checks where Playwright is configured (`NODE_PATH`, `WS_PLAYWRIGHT_MODULE`, `PLAYWRIGHT_BROWSERS_PATH`), using `-v` and verifying every listed test reports `--- PASS:` (never silent `--- SKIP:`):
      - `(cd agents-plugin-tool && go test -tags=browser -v -count=1 ./internal/wsdashboard -run '^(TestBoardScrollUpdateBoundaryBrowser|TestBoardScrollP1FixesBrowser|TestBoardSnapDeckP2Browser)$')`
      - `(cd agents-plugin-tool && go test -tags=browser -v -count=1 ./internal/wswhiteboard -run '^(TestPillGrowBrowser|TestWbRefreshBrowser|TestRailScrollDeferralBrowser)$')`
+
+### Result (daf26bf9b1) - 2026-12-24
+
+- **Landed:** Mechanically split `agents-plugin-tool/internal/wswhiteboard/assets/pill.js` (`49,516 B`, `1,156` lines) at `L560/L561` into `pill.js` (`23,345 B`, `560` lines) and `pill-ui.js` (`26,171 B`, `596` lines) on `impl/develop/affix-paper-props` in commit `daf26bf9b159a7237fe6d8dbbb0b63f4f510a6be` (base `c20b775d5b394bf19429bc50c6d9e98fc303eaa9`).
+  - Wired `assets/pill-*.js` embed, multi-line `pillFiles`, `readPageSource` `case "pill.js"`, and `pillParts` / `a.formParts` zero-interior-separator emission in `internal/wswhiteboard/render_assets.go`.
+  - Added `TestPageSourceIncludesAllEmbeddedPillScripts` and `pillFiles` assembly/missing-fragment checks in `internal/wswhiteboard/asset_source_test.go`, and `"pill-ui.js"` membership + `pill.js`->`pill-ui.js` contiguity checks in `internal/wsdashboard/jank_sourcemap_test.go`.
+  - Registered `'wswhiteboard/pill.js': ['render_assets.go', 'pillFiles']` in `internal/wsdashboard/testdata/asset-source.cjs`, relocated only the 4 moved rows (`L151,172,227,228` -> `internal/wswhiteboard/assets/pill-ui.js`, leaving `L150` `notifyBulkHold` on `pill.js`; `267 -> 267` lines, zero net additions) in `internal/frontendcontract/testdata/allowlist.tsv`, and migrated all 5 Go raw readers (`check_form_test.go`, `markdown_test.go`, `pill_title_test.go`, `pill_segments_test.go`, `css_collision_test.go`) and all 10 direct JS/CJS/browser test readers (`pill-grow.browser.cjs`, `pill-layout.test.cjs`, `pill-hold.test.cjs`, `wb-refresh.browser.cjs`, `rail-scroll-deferral.browser.cjs`, `board-typing-hotpath.test.cjs`, `board-scroll-update-boundary-fixture.cjs`, `board-snap-deck-p2.browser.cjs`, `board-scroll-p1-fixes.browser.cjs`, `frontend-interaction.test.js`).
+- **Verification:**
+  - Byte sizes & LF parity: `pill.js` `23,345 B` (`<= 30,720 B`, `CR=0`, trailing LF, `i/lf w/lf`), `pill-ui.js` `26,171 B` (`<= 30,720 B`, `CR=0`, trailing LF, `i/lf w/lf`), exact concatenation `49,516 B` (SHA-256 `faef48f1e332135e09fd29699db2c59ed6883a52dbd73648b67a11b534716e8c`), `diff -u` vs `c20b775d5b:.../pill.js` empty, `readAssetSource('wswhiteboard','pill.js') === c20b775d5b:.../pill.js` (`true`, `49,508` UTF-16 chars).
+  - `rg -n '["\x27/]pill\.js["\x27]' agents-plugin-tool/`: zero unmigrated live disk/assetFS readers remaining.
+  - `gofmt -l` on modified Go test files (`asset_source_test.go`, `check_form_test.go`, `markdown_test.go`, `pill_title_test.go`, `pill_segments_test.go`, `jank_sourcemap_test.go`): empty (pre-existing unrelated alignment in `render_assets.go` and `css_collision_test.go` left untouched; our edited hunks are gofmt-clean); `go vet ./internal/wswhiteboard ./internal/wsdashboard ./internal/frontendcontract`: PASS.
+  - `go test -count=1 ./internal/wswhiteboard`: PASS (`336.000s`); `go test -count=1 ./internal/frontendcontract`: PASS (`6.138s`).
+  - `go test -count=1 ./internal/wsdashboard -run '^(TestWhiteboardPillEdgesCannotMatchHeaderTop|TestFrameScriptSourceMapSubFiles|TestScriptLineStartMetadata)$'`: PASS (`2.456s`).
+  - `go test -count=1 ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`: PASS (`4.251s`).
+  - Node unit suites (`pill-layout.test.cjs`, `board-hold-all.test.cjs`, `board-navigation.test.cjs`, `board-typing-hotpath.test.cjs`, `frontend-loaf-phase1.test.js`): PASS (`90/90`).
+  - Playwright browser suites (`-tags=browser -v -count=1`, zero skips): `TestPillGrowBrowser` (`2.50s`), `TestRailScrollDeferralBrowser` (`0.40s`), `TestWbRefreshBrowser` (`1.12s`), and `TestBoardScrollUpdateBoundaryBrowser` (`85.19s`, `22/22`) all `--- PASS:`.
+  - Pre-existing baseline failures (byte-identical assembled `pill.js` proven by `strict_equal: true`): `pill-hold.test.cjs` (`14/16` pass; 2 fail in `WsOverview.toggle()` L876 and `card-find.js`-only L976), `frontend-interaction.test.js` (`15/19` pass; 4 fail missing `wsReadPhase` / `rail_motion_test.go` split), `TestBoardScrollP1FixesBrowser` (`1/2` pass; `outerReads: 1` at L442), `TestBoardSnapDeckP2Browser` (`#bdial` null at L234).
+- **Review (`full`, 4-lens independent `:large` `read-only` receipts over `c20b775d5b..daf26bf9b1`):**
+  - `code-review-correctness:large` (`0a5171ec-01-findings.md`): clean (0 findings, receipt recorded).
+  - `code-review-fit:large` (`41fdcf54-01-findings.md`): clean (3 minor notes: unused `fs`/`path` in `board-typing-hotpath.test.cjs:3`, shadowed local `readAssetSource` in `pill-hold.test.cjs:528`, `pill.js` special-case in `rail-scroll-deferral.browser.cjs:8`; receipt recorded).
+  - `code-review-test:large` (`2f9ebd4a-01-findings.md`): clean (1 minor note: optional `WS_LOAF_BASE` historical loader in `frontend-loaf-phase1.test.js:14-25`; receipt recorded).
+  - `code-review-performance:large` (`dc309b00-01-findings.md`): clean (0 findings, receipt recorded).
+- **Decisions:** Compatibility tier T0 transparent confirmed; guarded files (`.gitattributes`, `harness_name_scan_test.go`, `pages_script_map.go`, `pages.go`, `stream*.js`, `page-*.css`, frozen manifests) untouched.
