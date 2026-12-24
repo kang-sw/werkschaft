@@ -536,6 +536,9 @@
     "261224-feat-session-curl-access-toggle-and-ws-curl": {
       "registered_at": "2026-12-24T06:15:26Z"
     },
+    "261224-feat-weekly-usage-probe-daily-burn-rate": {
+      "registered_at": "2026-12-24T07:23:12Z"
+    },
     "261224-feat-ws-curl-domain-auth-store-and-secret-modal": {
       "registered_at": "2026-12-24T06:27:11Z"
     },
