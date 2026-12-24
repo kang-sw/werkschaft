@@ -628,18 +628,34 @@ export function composer(hooks: Hooks, trigger: HTMLButtonElement, initial: Boar
     scheduler?.readPhase(() => {
       if (!pop || hooks.hidden()) return;
       const anchor = trigger.getBoundingClientRect();
-      const gridLeft = doc.getElementById("grid")?.getBoundingClientRect().left ?? 0;
+      const grid = doc.getElementById("grid")?.getBoundingClientRect();
+      const gridLeft = grid?.left ?? 0;
+      const gridTop = grid?.top ?? 0;
+      const ownTopBar = doc.querySelector(".dwrap")?.querySelector(".top")?.getBoundingClientRect();
+      const ownTop = ownTopBar && ownTopBar.height > 0 ? ownTopBar.bottom + 8 : 0;
+      let parentTop = 0;
+      try {
+        const frameEl = window.parent !== window ? window.frameElement : null;
+        if (frameEl) {
+          const frameRect = frameEl.getBoundingClientRect();
+          const topBar = window.parent.document?.querySelector(".dwrap")?.querySelector(".top")?.getBoundingClientRect();
+          if (topBar && topBar.height > 0) {
+            parentTop = topBar.bottom - (frameRect.top + (frameEl.clientTop || 0)) + 8;
+          }
+        }
+      } catch { /* Cross-origin embed cannot inspect parent chrome. */ }
       const stageLeft = gridLeft > 8 ? gridLeft : 8;
+      const stageTop = Math.ceil(Math.max(8, gridTop, ownTop, parentTop));
       const availW = Math.max(0, window.innerWidth - stageLeft - 8);
       const maxW = Math.min(600, availW);
       const right = Math.max(8, Math.min(window.innerWidth - stageLeft - maxW, window.innerWidth - anchor.right));
-      const bottom = Math.max(8, Math.min(window.innerHeight - 120, window.innerHeight - anchor.top + 8));
+      const bottom = Math.max(8, Math.min(window.innerHeight - (stageTop + 112), window.innerHeight - anchor.top + 8));
       scheduler.writePhase(() => {
         if (!pop) return;
         pop.style.right = right + "px";
         pop.style.maxWidth = maxW + "px";
         pop.style.bottom = bottom + "px";
-        pop.style.maxHeight = "calc(100dvh - " + (bottom + 8) + "px)";
+        pop.style.maxHeight = "calc(100dvh - " + (bottom + stageTop) + "px)";
       }, job);
     }, job);
   }

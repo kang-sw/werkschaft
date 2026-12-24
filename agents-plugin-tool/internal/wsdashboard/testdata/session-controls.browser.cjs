@@ -664,11 +664,24 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     await frame.waitForFunction(() => {
       const panel = document.querySelector('#session-controls-popover');
       const r = panel && panel.getBoundingClientRect();
-      return !!r && r.left >= 0 && r.right <= innerWidth + 1;
+      return !!r && r.left >= 0 && r.right <= innerWidth + 1 && r.top >= 36;
     });
     await waitFrames(frame, 2);
     await assertHiddenHonored(composer, 'composer narrow');
     await assertPanelUnobstructed(composer, 'composer narrow');
+    const narrowFit = await composer.evaluate(el => {
+      const pop = el.parentElement;
+      const pr = pop.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      const gridTop = document.getElementById('grid')?.getBoundingClientRect().top ?? 0;
+      return {
+        top: r.top, bottom: r.bottom, height: r.height,
+        popTop: pr.top, popBottom: pr.bottom, gridTop,
+        scrollHeight: el.scrollHeight, clientHeight: el.clientHeight
+      };
+    });
+    assert.ok(narrowFit.top >= narrowFit.gridTop - 1, `composer narrow top ${narrowFit.top} must clear #grid top ${narrowFit.gridTop}`);
+    assert.ok(narrowFit.bottom <= narrowFit.popBottom + 1, `composer narrow panel bottom ${narrowFit.bottom} must fit inside popover ${narrowFit.popBottom}`);
     const narrowTrigger = await triggerState(trigger);
     assert.equal(narrowTrigger.wbonly, '0');
     assert.equal(narrowTrigger.dotDisplay, 'none');
@@ -680,6 +693,41 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       await page.screenshot({ path: out('composer-narrow-ko-dark.png') });
       await frame.locator('#session-controls-popover').screenshot({ path: out('composer-narrow-panel-ko-dark.png') });
     }
+    // Short narrow viewport forces internal scrolling while preserving top chrome clearance and reachable bottom controls.
+    await page.setViewportSize({ width: 390, height: 480 });
+    await frame.waitForFunction(() => {
+      const panel = document.querySelector('#session-controls-popover [data-surface="composer"]');
+      const r = panel && panel.getBoundingClientRect();
+      return innerHeight < 480 && !!r && r.top >= 36 && r.bottom <= innerHeight + 1;
+    });
+    await waitFrames(frame, 2);
+    await assertHiddenHonored(composer, 'composer short narrow');
+    await assertPanelUnobstructed(composer, 'composer short narrow');
+    const shortScroll = await composer.evaluate(el => {
+      const curlRow = el.querySelector('[data-control="curlAccess"]');
+      const hireRow = el.querySelector('[data-control="hiring"]');
+      el.scrollTop = el.scrollHeight;
+      const afterScrollTop = el.scrollTop;
+      const box = el.getBoundingClientRect();
+      const hireRect = hireRow.getBoundingClientRect();
+      const curlRect = curlRow.getBoundingClientRect();
+      el.scrollTop = 0;
+      return {
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+        afterScrollTop,
+        boxTop: box.top,
+        boxBottom: box.bottom,
+        hireBottom: hireRect.bottom,
+        hireTop: hireRect.top,
+        curlHeight: curlRect.height
+      };
+    });
+    assert.ok(shortScroll.scrollHeight > shortScroll.clientHeight, `composer short narrow must scroll (${shortScroll.scrollHeight} <= ${shortScroll.clientHeight})`);
+    assert.ok(shortScroll.afterScrollTop > 0, 'composer short narrow must scroll vertically');
+    assert.ok(shortScroll.curlHeight > 0, 'curlAccess stays rendered inside scrollable panel');
+    assert.ok(shortScroll.hireTop >= shortScroll.boxTop - 1 && shortScroll.hireBottom <= shortScroll.boxBottom + 1,
+      `scrolling composer short narrow must bring hiring into view ${JSON.stringify(shortScroll)}`);
     // A wider narrow viewport puts the real footer above 360px; the count returns with positive geometry.
     await page.setViewportSize({ width: 480, height: 844 });
     await frame.waitForFunction(() => {

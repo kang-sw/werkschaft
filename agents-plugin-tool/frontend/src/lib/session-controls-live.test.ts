@@ -117,12 +117,23 @@ async function openPanel(dom: any) {
   return pop;
 }
 
-function addGrid(dom: any, left: number) {
+function addGrid(dom: any, left: number, top = 0) {
   const grid = dom.document.createElement('main');
   grid.setAttribute('id', 'grid');
-  grid.setRect({ left, right: left + 400, top: 0, bottom: 800, width: 400, height: 800 });
+  grid.setRect({ left, right: left + 400, top, bottom: 800, width: 400, height: 800 - top });
   dom.body.appendChild(grid);
   return grid;
+}
+
+function addTopBar(dom: any, height: number, top = 0) {
+  const wrap = dom.document.createElement('div');
+  wrap.className = 'dwrap';
+  const bar = dom.document.createElement('div');
+  bar.className = 'top';
+  bar.setRect({ left: 0, right: dom.window.innerWidth, top, bottom: top + height, width: dom.window.innerWidth, height });
+  wrap.appendChild(bar);
+  dom.body.appendChild(wrap);
+  return bar;
 }
 
 // Rendered width is the CSS width capped by the inline maxWidth place() sets.
@@ -349,6 +360,71 @@ test('composer popover keeps the 8px gutter when no docked rail grid is present'
   assert.equal(pop.style.right, '672px');
   assert.equal(pop.style.maxWidth, '600px');
   assert.equal(placedLeft(dom, pop), 8);
+  control.destroy();
+});
+
+test('composer popover reserves top clearance for #grid, parent top chrome, and short viewports', async () => {
+  const env = setupLive({ id: 'live-place-top', agent: { whiteboard_only_rev: 1 } });
+  const { dom, hooks } = env;
+  dom.window.innerWidth = 390;
+  dom.window.innerHeight = 818;
+  const grid = addGrid(dom, 0, 48);
+  dom.trigger.setRect({ left: 260, right: 374, top: 770, bottom: 794, width: 114, height: 24 });
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+
+  const pop = await openPanel(dom);
+  dom.scheduler.flush();
+  // bottom = 818 - 770 + 8 = 56, stageTop = 48 -> calc(100dvh - 104px) keeps top >= 48.
+  assert.equal(pop.style.bottom, '56px');
+  assert.equal(pop.style.maxHeight, 'calc(100dvh - 104px)');
+
+  // Fractional #grid top rounds up so subpixels never overlap top chrome.
+  grid.setRect({ top: 48.25 });
+  dom.window.dispatchEvent(fixture.makeEvent('resize'));
+  dom.scheduler.flush();
+  assert.equal(pop.style.maxHeight, 'calc(100dvh - 105px)');
+
+  // Framed session: parent shell .dwrap > .top still reserves clearance even if #grid scrolls above it.
+  const parentDom = fixture.createDom({ id: 'parent-shell' });
+  addTopBar(parentDom, 36, 0);
+  const frameEl = parentDom.document.createElement('iframe');
+  frameEl.clientTop = 0;
+  frameEl.setRect({ left: 0, right: 390, top: 0, bottom: 818, width: 390, height: 818 });
+  dom.window.parent = parentDom.window;
+  dom.window.frameElement = frameEl;
+  grid.setRect({ top: 0 });
+  dom.window.dispatchEvent(fixture.makeEvent('resize'));
+  dom.scheduler.flush();
+  // parentTop = 36 - 0 + 8 = 44 -> bottom (56) + 44 = 100.
+  assert.equal(pop.style.bottom, '56px');
+  assert.equal(pop.style.maxHeight, 'calc(100dvh - 100px)');
+
+  // An iframe positioned below the parent top bar adds no phantom parent clearance.
+  frameEl.setRect({ left: 0, right: 390, top: 60, bottom: 460, width: 390, height: 400 });
+  dom.window.dispatchEvent(fixture.makeEvent('resize'));
+  dom.scheduler.flush();
+  assert.equal(pop.style.maxHeight, 'calc(100dvh - 64px)');
+
+  // Short viewport with a high trigger relaxes bottom to preserve 112px below stageTop.
+  frameEl.setRect({ left: 0, right: 390, top: 0, bottom: 200, width: 390, height: 200 });
+  grid.setRect({ top: 48 });
+  dom.window.innerHeight = 200;
+  dom.trigger.setRect({ left: 260, right: 374, top: 100, bottom: 124, width: 114, height: 24 });
+  dom.window.dispatchEvent(fixture.makeEvent('resize'));
+  dom.scheduler.flush();
+  // bottom = min(200 - (48 + 112), 200 - 100 + 8) = 40; maxHeight leaves 200 - 88 = 112px below y=48.
+  assert.equal(pop.style.bottom, '40px');
+  assert.equal(pop.style.maxHeight, 'calc(100dvh - 88px)');
+
+  // Extreme short viewport floors bottom at 8 while still honoring stageTop clearance.
+  dom.window.innerHeight = 140;
+  dom.trigger.setRect({ left: 260, right: 374, top: 90, bottom: 114, width: 114, height: 24 });
+  dom.window.dispatchEvent(fixture.makeEvent('resize'));
+  dom.scheduler.flush();
+  assert.equal(pop.style.bottom, '8px');
+  assert.equal(pop.style.maxHeight, 'calc(100dvh - 56px)');
   control.destroy();
 });
 
