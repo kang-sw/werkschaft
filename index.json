@@ -504,7 +504,14 @@
       "registered_at": "2026-12-24T15:32:30Z"
     },
     "261225-feat-compaction-dialog-hygiene-overflow-and-retry-resilience": {
-      "registered_at": "2026-12-24T16:22:00Z"
+      "registered_at": "2026-12-24T16:22:00Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T17:10:29Z"
+      }
     }
   }
 }
