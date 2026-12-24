@@ -348,6 +348,11 @@ func (s *Server) splitBaseRefusalText(tool string, args map[string]any, callerKe
 	}
 	root, cwd, ok := s.splitBaseRoots(callerKey, entry, found)
 	if !ok || !splitBaseIsSplit(root, cwd) {
+		// The Row 67 split check passed; only a relative write under a
+		// foreign key can still be misdirected.
+		if tool == "fs.write" || tool == "fs.edit" {
+			return s.splitBaseForeignWriteText(tool, callerKey, entry, found)
+		}
 		return ""
 	}
 	action := "Retry with an explicit absolute path."
@@ -358,6 +363,45 @@ func (s *Server) splitBaseRefusalText(tool string, args map[string]any, callerKe
 		action = "Retry with an explicit absolute working_dir."
 	}
 	return fmt.Sprintf("%s: refused in a split session (the session root and cwd differ)\nsession root: %s\ncwd: %s\n%s", tool, root, cwd, action)
+}
+
+// splitBaseWriteBase is the base a relative fs.write/fs.edit resolves
+// against: the connection's FileWriteSession Cwd, falling back to its Root
+// (mirrors wsfs.Files.ResolvePath). "" when no write binding exists.
+func (s *Server) splitBaseWriteBase() string {
+	if s.fileWrites == nil {
+		return ""
+	}
+	if strings.TrimSpace(s.fileWrites.Cwd) != "" {
+		return s.fileWrites.Cwd
+	}
+	return s.fileWrites.Root
+}
+
+// splitBaseForeignWriteText refuses a relative fs.write/fs.edit whose known
+// foreign session_key names a root other than the connection's effective
+// write base: callFSWrite resolves relative paths against the connection
+// binding, never the key's root, so the write would land in the wrong
+// worktree. The connection's own key keeps the Row 67 connection-cwd check
+// alone; an unknown key, a missing write base, and Rig Studio writes (whose
+// Root/Cwd callFSWrite confines to the pack root) fail open. Only bases
+// that differ lexically reach splitBaseCanon's filesystem access.
+func (s *Server) splitBaseForeignWriteText(tool, callerKey string, entry sessionEntry, found bool) string {
+	key := strings.TrimSpace(callerKey)
+	if !found || key == "" {
+		return ""
+	}
+	if connKey := strings.TrimSpace(s.connectionSessionKey()); connKey != "" && key == connKey {
+		return ""
+	}
+	base := s.splitBaseWriteBase()
+	if !splitBaseIsSplit(entry.root, base) {
+		return ""
+	}
+	if s.splitBaseRigStudioExcluded(callerKey, entry, found) {
+		return ""
+	}
+	return fmt.Sprintf("%s: refused for a foreign session_key (a relative path resolves against this connection's write base, not the session root)\nsession root: %s\nwrite base: %s\nRetry with an explicit absolute path.", tool, entry.root, base)
 }
 
 // splitBaseRefusalResponse builds the refusal reply and stamps the exact
