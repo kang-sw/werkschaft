@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e7d91e23e3e26ede
 sage-review-completeness-reviewed: e7d91e23e3e26ede
+completed: 2026-12-24
 ---
 
 # Split Oversized `internal/wswhiteboard/assets` Slot 1 JS Files (`stream-range.js`, `topic-reply-bar.js`) `<= 30 KiB`
@@ -111,6 +112,23 @@ Under Owner decisions `(6927)=a` and `(6928)=a` (umbrella `261127-refactor-split
      - `internal/wsdashboard/testdata/asset-source.cjs:33-36`: map `'wswhiteboard/topic-reply-bar.js': ['render_assets.go', 'topicReplyBarFiles']`.
      - `internal/wsdashboard/testdata/topic-reply-bar.test.cjs:13-16`: switch raw `fs.readFileSync(..., "topic-reply-bar.js")` to `readAssetSource("wswhiteboard", "topic-reply-bar.js")`.
 
+### Result (19544549f2) - 2026-12-24
+
+- Split `agents-plugin-tool/internal/wswhiteboard/assets/stream-range.js` (`57,643 B`, `1,034` lines) into `stream-range-read.js` (`L1..517`, `28,512 B`, LF-only) and `stream-range.js` (`L518..1034`, `29,131 B`, LF-only). Preserved `rangeRows` doc comment, `rangeApply.promise` (`allowlist.tsv:149`), and `pageSettle` in `stream-range.js`. Concatenated SHA-256 matches base `465f55b30595f2d7bd5adda3b32e0b62ea8434bf`: `6332b909279ff4debc3c4535c5c5ad38d2a86a831e3e6d1666a373d82e588092`.
+- Split `agents-plugin-tool/internal/wswhiteboard/assets/topic-reply-bar.js` (`50,152 B`, `1,312` lines) into `topic-reply-bar.js` (`L1..664`, `26,228 B`, LF-only) and `topic-reply-bar-expand.js` (`L665..1312`, `23,924 B`, LF-only). Preserved `_syncTextAndGrow` (`allowlist.tsv:135`) in `topic-reply-bar.js`. Concatenated SHA-256 matches base: `38bf5ee3e8df6d8315c7691e7d469554aec8201252e4a16f4a3c92be2260973f`.
+- Wired `pageStreamFiles`, `topicReplyBarFiles` (trailing commas, no interior comments for `asset-source.cjs:42-50`), `readPageSource`, `//go:embed` (`assets/topic-reply-bar-*.js`), `topicReplyBarParts`, `answerScriptParts`, `embeddedAnswerParts`, `asset_source_test.go`, `script_bundles_test.go` (plus `TestTopicReplyBarIncludesAllEmbeddedFragmentsAndAssemblesByteIdentically`), `asset-source.cjs`, and `topic-reply-bar.test.cjs` mirroring `170104ff5e`.
+- Zero edits to `allowlist.tsv`, `pages.go`, `.gitattributes`, `page-stream.css`, or `page-items.css`. Pre-existing `gofmt` struct-alignment drift in untouched lines of `render_assets.go` and `render.go` left alone (matching `170104ff5e`).
+- Verification:
+  - Byte-parity, LF-only, `<= 30,720 B` checks: pass (all 4 files).
+  - `go vet ./internal/wswhiteboard`: pass.
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: exit 0.
+  - `node --test topic-reply-bar.test.cjs composite-classify.test.cjs frontend-history-bounded.test.js`: 61 pass, 0 fail.
+  - `go test -count=1 ./internal/wswhiteboard`: ok (`508.025s`).
+  - `go test -count=1 ./internal/frontendcontract`: ok (`7.136s`).
+  - `go test -count=1 ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`: ok (`6.228s`).
+  - `go test -tags=browser -count=1 ./internal/wsdashboard -run '^TestTopicReplyBarContract$'`: ok (`2.386s`).
+- Independent `pre_review: full` (4 read-only reviewers clamped `:large` -> `:medium` to match worker tier) over `465f55b30595f2d7bd5adda3b32e0b62ea8434bf..19544549f2109754a19a337df37285b859fd6535`: all 4 clean (0 Critical, 0 Important, 0 Minor, no escalation signals), receipts recorded.
+
 ## Verification
 
 1. Byte-size, LF, and byte-identity check on all 4–5 modified/created JS asset files: every file `<= 30,720 B` (`wc -c`), zero CRLF bytes, and ordered concatenation of `stream-range*.js` and `topic-reply-bar*.js` matches pre-split base bytes exactly.
@@ -121,3 +139,8 @@ Under Owner decisions `(6927)=a` and `(6928)=a` (umbrella `261127-refactor-split
    - `(cd agents-plugin-tool && go test -tags=browser -count=1 ./internal/wsdashboard -run '^TestTopicReplyBarContract$')` (`topic_reply_bar_test.go:1` carries `//go:build browser` and wraps `testdata/topic-reply-bar.test.cjs`)
    - `node --test agents-plugin-tool/internal/wsdashboard/testdata/topic-reply-bar.test.cjs agents-plugin-tool/internal/wsdashboard/testdata/composite-classify.test.cjs agents-plugin-tool/internal/wsdashboard/frontend-history-bounded.test.js`
    - `(cd agents-plugin-tool && go test -count=1 ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards')`
+
+
+## Resolution (2026-12-24)
+
+Mechanically split stream-range.js and topic-reply-bar.js into 4 LF-only fragments <= 30,720 B with exact SHA-256 byte-parity, wired ordered assembly mirroring 170104ff5e, verified all Go/Node/browser/guard suites, and cleared 4-lens independent read-only review.
