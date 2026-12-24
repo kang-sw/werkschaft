@@ -454,17 +454,7 @@
       "registered_at": "2026-12-23T18:42:09Z"
     },
     "261224-chore-bump-develop-to-057-dev": {
-      "registered_at": "2026-12-24T12:13:16Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T12:21:34Z",
-        "impl": {
-          "branch": "impl/develop/mardi-lilac-twine"
-        }
-      }
+      "registered_at": "2026-12-24T12:13:16Z"
     },
     "261224-chore-workflow-md-refresh-and-parity-guard": {
       "registered_at": "2026-12-24T11:47:26Z"
