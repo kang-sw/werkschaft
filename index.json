@@ -453,6 +453,9 @@
     "261224-bug-macos-launchd-qos-cutover-ancestry": {
       "registered_at": "2026-12-23T18:42:09Z"
     },
+    "261224-bug-superseded-core-holder-tenant-drain-and-turn-recycle": {
+      "registered_at": "2026-12-24T12:46:17Z"
+    },
     "261224-chore-workflow-md-refresh-and-parity-guard": {
       "registered_at": "2026-12-24T11:47:26Z",
       "lease": {
