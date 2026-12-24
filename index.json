@@ -477,7 +477,14 @@
       }
     },
     "261224-feat-erouter-rich-cards-direct-steer-attachments-and-handoff": {
-      "registered_at": "2026-12-24T11:49:52Z"
+      "registered_at": "2026-12-24T11:49:52Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T14:26:10Z"
+      }
     },
     "261224-feat-forge-github-gitlab-builtin-extension": {
       "registered_at": "2026-12-24T11:47:32Z"
