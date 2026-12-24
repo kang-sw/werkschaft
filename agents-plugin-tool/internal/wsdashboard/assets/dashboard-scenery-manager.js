@@ -337,6 +337,7 @@
         portal.addEventListener(name, function () { if (selected) selected.order = ++sequence; });
       });
     }
+    if (shellPortal && D.addEventListener) D.addEventListener("pointerdown", function (e) { if (portal && !portal.hidden && wrap.querySelector('[data-scenery-menu][aria-expanded="true"]') && !(e.target.closest && e.target.closest("#ws-scenery-portal .gl-scenery-ground, #ws-scenery-portal .gl-scenery-city"))) action({action:"ground-menu", open:false}); }, true);
     function makeBackground() {
       if (bg) return;
       bg = element("div", "gl-scenery-bg"); bg.setAttribute("aria-hidden", "true");
@@ -390,8 +391,7 @@
     }
     function ensureMounted(opts) {
       if (dead) return Promise.resolve(null);
-      // A ground change remounts on a fresh canvas clone (a transferred canvas cannot be reused).
-      if (opts && opts.groundId && mountedPromise && opts.groundId !== (mountOptions.groundId || "meadow")) { var c = bg && bg.querySelector && bg.querySelector("canvas");
+      if (opts && opts.groundId && mountedPromise && opts.groundId !== (mountOptions.groundId || "meadow")) { var c = bg && bg.querySelector && bg.querySelector("canvas"); // a ground change remounts on a fresh canvas clone (a transferred canvas cannot be reused)
         generation++; finishSpan(); stopPacks(); if (packUnsubscribe) packUnsubscribe(); packUnsubscribe = null; appliedPack = null; if (handle) handle.dispose();
         handle = null; mountedPromise = null; ready = lost = false; resetSent(); if (c) c.replaceWith(c.cloneNode(false)); }
       mountOptions = Object.assign({}, mountOptions, opts);
@@ -449,10 +449,12 @@
       var html = (s.dockHtml || "") + (s.barHtml || "") + (s.dropHtml || "");
       var replaced = surface._slot !== s.slotId || surface._html !== html;
       var focused = D.activeElement && wrap.contains(D.activeElement) && D.activeElement.matches(".gl-in") ? formOf(D.activeElement) : null;
+      var btns = wrap.querySelectorAll("button"), at = replaced && D.activeElement && wrap.contains(D.activeElement) && D.activeElement.closest(".gl-scenery-ground, .gl-scenery-city") ? [].indexOf.call(btns, D.activeElement) : -1, was = [].indexOf.call(btns, wrap.querySelector("[data-scenery-focus]"));
       if (replaced) {
         // Keep portal ids distinct from shell-owned controls and session form ids.
         wrap.innerHTML = html.replace(/\bid="([^"]*)"/g, 'id="ws-scenery-$1"').replace(/aria-controls="([^"]*)"/g, 'aria-controls="ws-scenery-$1"');
         surface._html = html; surface._slot = s.slotId;
+        if (at >= 0) { btns = wrap.querySelectorAll("button"); var mark = wrap.querySelector("[data-scenery-focus]"), to = mark && [].indexOf.call(btns, mark) !== was ? mark : btns[at]; if (to) to.focus({preventScroll:true}); } // a picker keeps focus; a menu transition moves it where the frame marked
       }
       ["web", "files"].forEach(function (kind) {
         var input = wrap.querySelector(kind === "files" ? ".gl-files-form .gl-in" : ".gl-form:not(.gl-files-form) .gl-in");

@@ -893,6 +893,29 @@ test('framed city badge follows shell actions, persists city and weather and sen
   ui.destroy(); delete global.localStorage;
 });
 
+test('framed pickers keep one focus mark per document for the mirrored shell portal',()=>{
+  const L=load(), host=new El('div'), root=new El('html');
+  root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');
+  global.document.documentElement=root;
+  host.className='gal-plus'; host.classList={contains:c=>c==='gal-plus'}; host.setAttribute('data-active','');
+  for (const e of [global.window,global.document]) {
+    e.listeners={}; e.addEventListener=El.prototype.addEventListener;
+    e.removeEventListener=function(k,fn){this.listeners[k]=(this.listeners[k] || []).filter(x=>x!==fn);};
+  }
+  global.window.parent={}; global.localStorage={getItem:()=>null,setItem(){}};
+  let action;
+  global.window.WsShellBridgeScenery={attach:(slot,r,a)=>{action=a; return {send(){},drop(){}};}};
+  const ui=L.attach({host,t:T,icon:()=>''});
+  const marks=()=>host.find(e=>e.hasAttribute('data-scenery-focus')), only=(el,msg)=>{const m=marks(); assert.equal(m.length,1,msg); assert.ok(m[0]===el,msg);};
+  global.document.querySelector=sel=>sel==='[data-scenery-focus]'?marks()[0] || null:null;
+  const find=cls=>host.find(e=>e.className.split(' ').includes(cls))[0], item=(k,v)=>host.find(e=>e.getAttribute('data-'+k)===v)[0];
+  find('gl-scenery-toggle').click(); global.window.wsLayoutScheduler.flush();
+  action({action:'ground-menu',menu:'ground'}); only(item('ground','meadow'),'opening marks the checked item');
+  action({action:'ground-menu',menu:'city'}); only(item('city','here'),'opening the other menu moves the only mark');
+  action({action:'ground-menu',open:false}); only(find('gl-scenery-place'),'closing marks the trigger');
+  ui.destroy(); delete global.localStorage;
+});
+
 test('local ground picker reads the saved ground, opens by keyboard and remounts the shared renderer on change', async () => {
   const s = scenery(true, 'pasture'); s.toggle(); await s.flush();
   const pick = s.find('gl-scenery-pick'), menu = s.find('gl-scenery-menu'), item = g => s.host.find(e => e.getAttribute('data-ground') === g)[0];

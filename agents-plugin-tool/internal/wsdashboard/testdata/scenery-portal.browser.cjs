@@ -348,6 +348,16 @@ async function shellRun(browser, render) {
     await portal.locator('.gl-scenery-menu:not([hidden]) [data-ground="pasture"]').click();
     await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-menu').hidden);
     assert.equal((await diag(tab)).mountCount,before.mountCount+1,'re-choosing the mounted ground keeps the renderer');
+    // Keyboard focus survives the mirror re-render both ways, and a shell press outside the portal closes the menu.
+    await portal.locator('.gl-scenery-pick').focus(); await tab.keyboard.press('Enter');
+    await tab.waitForFunction(() => !!document.activeElement.closest('#ws-scenery-portal .gl-scenery-menu:not([hidden])') && document.activeElement.dataset.ground==='pasture');
+    await tab.keyboard.press('Escape');
+    await tab.waitForFunction(() => !!document.activeElement.closest('#ws-scenery-portal .gl-scenery-pick'));
+    await portal.locator('.gl-scenery-pick').click();
+    await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-pick').getAttribute('aria-expanded')==='true');
+    await tab.locator('body').dispatchEvent('pointerdown');
+    await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-menu').hidden);
+    await tab.waitForFunction(() => document.querySelector('#ws-scenery-portal .gl-scenery-menu').hidden);
     console.log('ok - portal ground picker persists pasture and remounts once ('+render+')');
 
     // The city badge sits above the dock's left edge and round-trips the same way;

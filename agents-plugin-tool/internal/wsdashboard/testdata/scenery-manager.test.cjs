@@ -33,6 +33,7 @@ class El {
     if (selector === 'canvas') return this.children.find(el=>el.tagName==='CANVAS') || null;
     return null;
   }
+  querySelectorAll() {return [];}
   contains(el) {return this === el || this.children.some(x => x.contains(el));}
   get innerHTML() {return this._html;}
   set innerHTML(v) {this._html=v;}

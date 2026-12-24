@@ -474,6 +474,9 @@
       v = !!v; if (v === open) return; open = v;
       trig.setAttribute("aria-expanded", String(v)); menu.hidden = !v;
       doc[v ? "addEventListener" : "removeEventListener"]("pointerdown", outside, true);
+      // One mark per document tells a mirrored copy (the shell portal) where focus belongs after this transition.
+      var prev = doc.querySelector && doc.querySelector("[data-scenery-focus]"); if (prev) prev.removeAttribute("data-scenery-focus");
+      (v ? items.find(function (b) { return b.getAttribute("aria-checked") === "true"; }) || items[0] : trig).setAttribute("data-scenery-focus", "");
     }
     // Idempotent: attribute writes would wake the launcher's MutationObserver.
     function setValue(g, section) {

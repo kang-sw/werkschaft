@@ -100,7 +100,7 @@
           else if (m.action === "ground-menu") {
             var pk = m.menu === "city" && place ? place : ground, other = pk === ground ? place : ground;
             if (m.open === false && m.menu == null) { ground.setOpen(false); if (place) place.setOpen(false); }
-            else { pk.setOpen(m.open == null ? !pk.isOpen() : !!m.open); if (other && pk.isOpen()) other.setOpen(false); }
+            else { var want = m.open == null ? !pk.isOpen() : !!m.open; if (other && want) other.setOpen(false); pk.setOpen(want); } // close first: the opened menu keeps the focus mark
           } else if (m.action === "ground") { if (m.menu === "city" || m.menu === "weather") pickPlace(m.ground, m.menu); else pickGround(m.ground); }
           else runAction(m);
           schedule();
