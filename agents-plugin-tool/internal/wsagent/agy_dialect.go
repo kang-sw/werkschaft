@@ -19,6 +19,11 @@ var _ acpDialect = agyDialect{}
 
 func (agyDialect) label() string { return "agy" }
 
+// Fixed per-step limits for ordinary starts. An ephemeral pool start
+// replaces them with the remaining launch budget (see
+// ephemeralStartupTimeout in acp_process.go, scoped to the initial
+// handshake in open), so these values stay unchanged for every other
+// start, control, and Reset.
 func (agyDialect) timing() acpTiming {
 	return acpTiming{
 		init:           agyInitTimeout,

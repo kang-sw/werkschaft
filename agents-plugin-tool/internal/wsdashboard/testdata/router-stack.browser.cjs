@@ -117,7 +117,21 @@ const card = (frame, id) => frame.locator(cardSelector + '[data-id="' + id + '"]
 const row = (frame, id) => frame.locator(pop + ' .hrow[data-id="' + id + '"]');
 const ids = locator => locator.evaluateAll(nodes => nodes.map(n => n.dataset.id));
 
-async function send(f, query, routed) {
+async function setPreRouterEnabled(frame, enabled) {
+  await frame.evaluate(on => {
+    let trigger = document.getElementById('session-controls-trigger');
+    if (!trigger) {
+      trigger = document.createElement('button');
+      trigger.id = 'session-controls-trigger';
+      trigger.type = 'button';
+      trigger.hidden = true;
+      (document.querySelector('#composer .cfoot-actions') || document.querySelector('#composer') || document.body).appendChild(trigger);
+    }
+    trigger.setAttribute('data-pre-router', on ? '1' : '0');
+  }, !!enabled);
+}
+
+async function send(f, query, routed, expectedHeader = '1') {
   const before = (await f.sends()).length;
   const id = '20261217T000000.00000000' + before + 'Z-0000000' + before;
   // A legacy response has no routing field at all.
@@ -129,7 +143,7 @@ async function send(f, query, routed) {
   const sent = await f.sends();
   assert.equal(sent.length, before + 1);
   const { method, header, body, rid } = sent.at(-1);
-  assert.deepEqual([method, header, body.text, rid], ['POST', '1', query, 'livesession']);
+  assert.deepEqual([method, header, body.text, rid], ['POST', expectedHeader, query, 'livesession']);
   const bubble = f.frame.locator('#convo .msg.user.held[data-entry="' + id + '"]');
   assert.equal(await bubble.count(), routed ? 0 : 1, query);
   if (!routed) assert.ok((await bubble.textContent()).includes(query));
@@ -191,6 +205,24 @@ async function geometry(f, viewport) {
 
 async function ordinary(f) {
   await f.emit('assets', { bootId: 'original' });
+  // Disabled pre-router session (absent trigger and data-pre-router="0") must
+  // omit X-WS-Router and record router_unavailable rather than sent.
+  await send(f, '사전 라우터 미설정 전송', false, null);
+  await setPreRouterEnabled(f.frame, false);
+  await send(f, '사전 라우터 비활성 전송', false, null);
+  assert.deepEqual(await f.frame.evaluate(() => window.WsRouterDiagnostics.snapshot()), {
+    sent: 0,
+    skips: {
+      compact_no_dock: 0,
+      assets_skewed: 0,
+      not_live: 0,
+      router_unavailable: 2,
+      file_send: 0,
+      direct_send: 0,
+    },
+  });
+  // Enable pre-router on this fixture for the eligible browser sends below.
+  await setPreRouterEnabled(f.frame, true);
   // Old server ignores the header and never emits a router revision.
   await send(f, '기존 서버 전달 확인', false);
   assert.deepEqual(await f.reads(), [], 'mount and ordinary receipts must not probe an old server');
@@ -448,6 +480,7 @@ async function switchAndRestart(f, item) {
   assert.equal(await frame.locator('.ecard, .hrow').count(), 0);
   assert.equal(await frame.locator('#convo').evaluate(el => el.style.paddingBottom), '');
   // Sending while skewed must omit X-WS-Router and record assets_skewed.
+  await setPreRouterEnabled(frame, true);
   const sendsBeforeSkew = (await f.sends()).length;
   await frame.evaluate(() => { window.routerFixture.receipt = { id: '20261217T000000.000000099Z-00000099' }; });
   await editor(frame).press('Control+Enter');
@@ -921,6 +954,7 @@ async function diagnosticsBrowser(browser) {
   const df = await openFixture(browser);
   try {
     const { frame } = df;
+    await setPreRouterEnabled(frame, true);
     await frame.evaluate(() => { window.routerFixture.receipt = { id: '20261217T000000.000000201Z-00000201' }; });
 
     // Binary file attachment outbox send -> file_send, header omitted.

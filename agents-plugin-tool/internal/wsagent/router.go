@@ -12,6 +12,19 @@ import (
 
 var _ wsdashboard.PageRouterHost = (*Runner)(nil)
 
+const preRouterBudget = 5 * time.Minute
+
+// routerWarmSlots bounds concurrent fire-and-forget prewarm goroutines.
+// Admission is a non-blocking try: a full gate drops the prewarm and the
+// later classification warms through the normal bounded Execute path, so
+// recovery over many enabled leads never spawns unbounded work.
+const routerWarmSlots = 8
+
+// Warming is optional. It never submits a turn or resets a warm conversation.
+type routerWarmer interface {
+	EnsureWarm(context.Context, AcquireSpec) error
+}
+
 type userRouter struct {
 	pool        SupervisorPool
 	changed     func(string)
@@ -25,6 +38,9 @@ type userRouter struct {
 
 	// Bounded pre-Execute skip diagnostics, independent of the call log.
 	skips routerSkipRing
+
+	// warming admits at most routerWarmSlots concurrent prewarm goroutines.
+	warming chan struct{}
 }
 
 // SetUserRouter wires the shared decision pool and page invalidation. Each
@@ -38,11 +54,132 @@ func (r *Runner) SetUserRouter(pool SupervisorPool, changed func(replyID string)
 		pool: pool, changed: changed, idleTTL: 10 * time.Minute,
 		// Bound outstanding calls even if a pool ignores cancellation.
 		classifying: make(chan struct{}, 32),
+		warming:     make(chan struct{}, routerWarmSlots),
 	}
 	if r.opts.BoardRouter != nil {
 		u.register = u.boardTargets
 	}
 	r.userRouter.Store(u)
+	// Leads already resident when the daemon wires the router late (after
+	// they registered) get the same non-blocking prewarm arrange as a
+	// fresh registration; the bounded gate drops any excess.
+	r.mu.Lock()
+	convs := make([]*conv, 0, len(r.convs))
+	for _, c := range r.convs {
+		convs = append(convs, c)
+	}
+	r.mu.Unlock()
+	for _, c := range convs {
+		// Cheap pre-admission filter outside r.mu: only a currently live,
+		// enabled lead may compete for a warming slot, so disabled or
+		// child sessions recovered ahead of it cannot crowd it out, and
+		// off registrations pay no goroutine or lock beyond this snapshot
+		// read. The spawned goroutine still revalidates the incarnation.
+		lead, _, live := r.routerLead(c.id)
+		if !live || !r.userMessagePreRouterActive(lead) {
+			continue
+		}
+		r.arrangeRouterWarm(c)
+	}
+}
+
+// acquire resolves the shared tiny decision spec for lead and stamps the
+// pre-router-only launch budget and the router idle TTL onto it. The
+// startup override travels with the request (the daemon's pool is shared)
+// and is not part of slot identity; IdleTTL keeps an enabled warm slot for
+// up to the configured idle lifetime instead of the pool default.
+func (u *userRouter) acquire(r *Runner, lead Record) (AcquireSpec, error) {
+	spec, err := r.tinyAcquire(u.pool, lead.Root, lead.ReplyID, lead.Backend, routerInstructions)
+	if err != nil {
+		return AcquireSpec{}, err
+	}
+	spec.startupTimeout = preRouterBudget
+	spec.IdleTTL = u.idleTTL
+	return spec, nil
+}
+
+// arrangeRouterWarm fire-and-forgets an optional pool prewarm for c's live
+// incarnation. It never blocks its caller (toggle, registration, or
+// SetUserRouter): admission is a non-blocking try on the bounded warming
+// gate, and all resolution and revalidation happen on the spawned
+// goroutine, which re-checks the live lead gates (resident incarnation,
+// not closed/parked/foreign/child, router still installed and active,
+// runner not stopping) immediately before warming. Errors are silent: a
+// failed prewarm never becomes a classification failure.
+func (r *Runner) arrangeRouterWarm(c *conv) {
+	if r == nil || c == nil {
+		return
+	}
+	u := r.userRouter.Load()
+	if u == nil || u.pool == nil {
+		return
+	}
+	warmer, ok := u.pool.(routerWarmer)
+	if !ok {
+		return
+	}
+	if r.stopping.Load() {
+		return
+	}
+	select {
+	case u.warming <- struct{}{}:
+	default:
+		return
+	}
+	// Join the runner wait group under mu, mirroring pageRoute.Start, so
+	// Close (which sets closing under mu before wg.Wait) cannot miss us.
+	r.mu.Lock()
+	if r.closing {
+		r.mu.Unlock()
+		<-u.warming
+		return
+	}
+	r.wg.Add(1)
+	r.mu.Unlock()
+	go func() {
+		defer r.wg.Done()
+		defer func() { <-u.warming }()
+		liveLead := func() (Record, bool) {
+			if r.userRouter.Load() != u || r.stopping.Load() || c.silent != nil || c.isForeign() ||
+				r.resident(c.id) != c || c.closedOrParked.Load() {
+				return Record{}, false
+			}
+			lead, _, live := r.routerLead(c.id)
+			if !live || !r.userMessagePreRouterActive(lead) {
+				return Record{}, false
+			}
+			return lead, true
+		}
+		lead, ok := liveLead()
+		if !ok {
+			return
+		}
+		spec, err := u.acquire(r, lead)
+		if err != nil {
+			return
+		}
+		// Revalidate after resolution: the spec was derived from lead, so
+		// a generation/root/backend change since means it names a stale
+		// incarnation. Skip silently; the new incarnation's own
+		// registration or toggle arrange warms it.
+		if now, ok := liveLead(); !ok || now.OpenGen != lead.OpenGen || now.Root != lead.Root || now.Backend != lead.Backend {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), preRouterBudget)
+		defer cancel()
+		if r.quit != nil {
+			done := make(chan struct{})
+			defer close(done)
+			go func() {
+				select {
+				case <-r.quit:
+					cancel()
+				case <-done:
+				}
+			}()
+		}
+		_ = warmer.EnsureWarm(ctx, spec)
+	}()
 }
 
 // A target returns nil to decline admission or work to start after the
@@ -137,6 +274,9 @@ func (u *userRouter) notify(id string) {
 // questions submitted to a busy Lead. A promotion has SteeredFrom instead.
 // VoiceInput alone does not disqualify: the voice wrapper is synthesized
 // later by Entry.Text(), while raw markup in Parts is still rejected below.
+// Attachment-bearing input (images, picks, files, consoles) is rejected
+// here on purpose: it routes directly to the Lead, preserving its visual
+// or file context for the Lead instead of a text-only classification.
 func routerInput(e wsinbox.Entry, allowBoard bool) (query string, explore bool) {
 	if !e.User || e.Interrupt || e.Command != nil || e.Cron != nil || e.SystemNotice || e.EventID != "" ||
 		e.SteeredFrom != "" || len(e.Images)+len(e.ImageNums)+len(e.Picks)+len(e.Consoles) != 0 || len(e.Parts) > 1 {
@@ -205,7 +345,7 @@ func (r *Runner) ClassifyPageInput(ctx context.Context, replyID string, entry ws
 		u.skipf(replyID, routerStageInput, routerSkipSessionClosed)
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, preRouterBudget)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	select {

@@ -81,6 +81,9 @@ func (e ephemeralStartError) Is(target error) bool { return target == ErrEphemer
 
 // AcquireSpec identifies an exact warm slot and its rotation/idle policy.
 type AcquireSpec struct {
+	// A positive override gives the pre-router a queue budget and a separate
+	// pool-owned launch budget of the same duration. Neither changes slot identity.
+	startupTimeout time.Duration
 	// summaryConsumer delegates output normalization to the compaction consumer only.
 	summaryConsumer bool
 	// A summary may already have pinned the inherited default before acquisition.
@@ -317,9 +320,13 @@ type EphemeralPool struct {
 	callLog *EphemeralCallLog
 	windows wscompact.WindowCache
 
-	mu               sync.Mutex
-	closed           bool
-	slots            map[ephemeralSlotKey]*ephemeralSlot
+	mu     sync.Mutex
+	closed bool
+	slots  map[ephemeralSlotKey]*ephemeralSlot
+	// pendingStarts indexes in-flight pool-owned launches by handle so
+	// InvalidateHarness can promptly cancel them without scanning slots.
+	// Bounded by the number of launches actually in flight.
+	pendingStarts    map[*ephemeralPendingStart]struct{}
 	idleIndex        ephemeralIdleIndex
 	epochs           map[string]uint64 // per-harness invalidation epochs
 	epochAll         uint64            // bumped by InvalidateHarness("")
@@ -438,6 +445,17 @@ func (p *EphemeralPool) ensureScratchCwd() (string, error) {
 	return dir, nil
 }
 
+// startupBudgetFor resolves the readiness (queue/reset/startup) budget for a
+// spec. A positive AcquireSpec.startupTimeout overrides the pool default for
+// that call only (the pre-router sets it); it never changes slot identity or
+// the pool default other callers observe.
+func (p *EphemeralPool) startupBudgetFor(spec AcquireSpec) time.Duration {
+	if spec.startupTimeout > 0 {
+		return spec.startupTimeout
+	}
+	return p.startupTimeout
+}
+
 func (p *EphemeralPool) acquireSlotRef(spec AcquireSpec) (*ephemeralSlot, error) {
 	key := p.resolveSlotKey(spec)
 	if key.harness == "" {
@@ -481,6 +499,14 @@ func (p *EphemeralPool) releaseSlotRef(slot *ephemeralSlot) {
 	var evicted []*ephemeralSlot
 	if slot.inUse == 0 {
 		if p.closed {
+			p.wg.Add(1)
+			evicted = append(evicted, slot)
+		} else if slot.proc != nil && p.slotStaleLocked(slot) {
+			// Invalidated after publication but before this last release:
+			// never idle a stale process for a later caller to reuse.
+			if p.slots[slot.key] == slot {
+				delete(p.slots, slot.key)
+			}
 			p.wg.Add(1)
 			evicted = append(evicted, slot)
 		} else {
@@ -591,7 +617,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 		}
 	}()
 
-	readyCtx, cancelReady := p.deriveCallContext(ctx, p.startupTimeout)
+	readyCtx, cancelReady := p.deriveCallContext(ctx, p.startupBudgetFor(req.Acquire))
 	defer cancelReady()
 
 	if err := slot.gate.acquire(readyCtx); err != nil {
@@ -663,7 +689,15 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 	}
 	if slot.proc == nil {
 		p.callLog.setStatus(callID, EphemeralStatusStarting)
-		if err := p.startSlot(readyCtx, slot, backend); err != nil {
+		poolOwned := req.Acquire.startupTimeout > 0
+		startedHandedOff, err := p.startSlot(readyCtx, slot, backend, p.startupBudgetFor(req.Acquire), poolOwned)
+		if startedHandedOff {
+			// A pool-owned (pre-router) start outlives this caller: the
+			// background finisher now owns the gate, slot ref and wg ref.
+			handedOff = true
+			gateReleased = true
+		}
+		if err != nil {
 			err = fmt.Errorf("ephemeral pool: startup: %w", err)
 			st, code := EphemeralStatusFailed, EphemeralErrStartFailed
 			if isContextError(err) {

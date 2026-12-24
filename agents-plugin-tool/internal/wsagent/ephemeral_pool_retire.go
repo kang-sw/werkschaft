@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"context"
 	"os"
 	"time"
 )
@@ -25,11 +26,19 @@ type ephemeralGeneration struct {
 	sessionID      string
 	stateDir       string
 	epoch          uint64
+	// procCancel cancels the context handed to Backend.Start. It is stored
+	// here at publication and called by cleanup (retirement), so a
+	// successful process is governed by the pool context until it retires
+	// rather than by the bounded start attempt.
+	procCancel context.CancelFunc
 }
 
 // Only a background owner may wait indefinitely. Close can unblock a pending
 // operation, but even a successful Close need not have joined that operation.
 func (g ephemeralGeneration) cleanup() {
+	if g.procCancel != nil {
+		g.procCancel()
+	}
 	if g.proc != nil {
 		if err := g.proc.Close(); err != nil && len(g.childExits) == 0 {
 			// A backend without a child barrier reports exit via Events.

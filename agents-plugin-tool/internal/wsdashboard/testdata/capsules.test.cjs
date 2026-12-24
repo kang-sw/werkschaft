@@ -415,7 +415,7 @@ assert.ok(outbox, 'outbox section');
 // Delivery rows use the shared spinner builder from this sibling fragment.
 vm.runInContext(readAssetSource('wsdashboard', 'dashboard-animation.js'), context);
 vm.runInContext(fn('submitCommand') + '\n' + fn('sendInlineCommand') + '\n' + ['composerWindowSendError', 'hasWindowCapture', 'windowCaptureProtectionReady', 'boundedCapture', 'captureBlock', 'captureSingleLine', 'captureSegment', 'sendMessageNow'].map(fn).join('\n') + '\n' + fn('sendMessage') + outbox[0], context);
-Object.assign(context, { restoring: false, draftStore: null, draftDetached: false, persistOutbox: done => done(true) });
+Object.assign(context, { restoring: false, draftStore: null, draftDetached: false, preRouterEligible: () => false, persistOutbox: done => done(true) });
 f.value = '/lrv'; f.wsc.insert('skill', 'lead-review', 'lead-review', { start: 0, end: 4 }); f.setRangeText('check [composer-ux]', f.value.length, f.value.length);
 context.sendMessage(); assert.deepEqual(context.posted, [{ command: 'lead-review', args: 'check [composer-ux]' }]);
 f.value = 'Please /lrv'; f.wsc.insert('skill', 'lead-review', 'lead-review', { start: 7, end: 11 });

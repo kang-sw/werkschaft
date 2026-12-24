@@ -96,7 +96,52 @@ func (p *acpProcess) call(kind, method string, params map[string]any, timeout ti
 	return p.callContext(context.Background(), kind, method, params, timeout)
 }
 
+// ephemeralStartupBudgetKey marks the context p.open derives for one
+// ephemeral start attempt that carries an absolute launch deadline. Only
+// contexts created by ephemeralStartupContext carry it, so later calls on
+// the same process (Reset, controls) keep their fixed step limits even
+// when their own context happens to have a deadline.
+type ephemeralStartupBudgetKey struct{}
+
+// ephemeralStartupContext derives the start-attempt context for p.open: a
+// deadline context at spec's launch deadline, marked with that deadline.
+// A non-ephemeral spec, or one without a launch deadline, derives nothing
+// and the fixed step limits apply unchanged. The caller must invoke the
+// returned cancel func when the handshake ends.
+func ephemeralStartupContext(ctx context.Context, spec StartSpec) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !spec.Ephemeral || spec.ephemeralStartupDeadline.IsZero() {
+		return ctx, func() {}
+	}
+	derived, cancel := context.WithDeadline(ctx, spec.ephemeralStartupDeadline)
+	return context.WithValue(derived, ephemeralStartupBudgetKey{}, spec.ephemeralStartupDeadline), cancel
+}
+
+// ephemeralStartupTimeout returns the wait for one handshake step. Inside
+// a marked ephemeral start it is the remaining start-attempt budget at
+// now (no fixed per-step clip, and shrinking as steps consume the budget);
+// outside one it is the caller's fixed timeout unchanged.
+func ephemeralStartupTimeout(ctx context.Context, fixed time.Duration, now time.Time) time.Duration {
+	if ctx == nil {
+		return fixed
+	}
+	deadline, ok := ctx.Value(ephemeralStartupBudgetKey{}).(time.Time)
+	if !ok || deadline.IsZero() {
+		return fixed
+	}
+	if remaining := deadline.Sub(now); remaining > 0 {
+		return remaining
+	}
+	return 0
+}
+
 func (p *acpProcess) callContext(ctx context.Context, kind, method string, params map[string]any, timeout time.Duration) (json.RawMessage, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	timeout = ephemeralStartupTimeout(ctx, timeout, time.Now())
 	body, err := p.requestBodyIDContext(ctx, p.newID(kind), method, map[string]any{"method": method, "params": params}, timeout)
 	if err != nil {
 		// Fatal kills the wrapper after waking this waiter. If exit and the
@@ -117,6 +162,11 @@ func (p *acpProcess) open(ctx context.Context, spec StartSpec) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// Scope the launch deadline to this initial handshake only: openSession
+	// reaches it through ctx here, while Reset reopens with a plain context
+	// and keeps the fixed step limits.
+	ctx, cancelOpen := ephemeralStartupContext(ctx, spec)
+	defer cancelOpen()
 	version := spec.DaemonVersion
 	if version == "" && spec.Lead != nil {
 		version = spec.Lead.DaemonVersion
@@ -259,7 +309,11 @@ func (p *acpProcess) Reset(ctx context.Context) error {
 			return err
 		}
 	}
-	return p.openSession(ctx, p.ephemeralSpec)
+	// The launch deadline belonged to the initial handshake only; never
+	// carry it into a reopened session.
+	spec := p.ephemeralSpec
+	spec.ephemeralStartupDeadline = time.Time{}
+	return p.openSession(ctx, spec)
 }
 
 // acpHTTPServer is the ws MCP server entry of a session request: the

@@ -478,6 +478,7 @@ function buildFullFixture(opts) {
     persistCancelRestores() {},
     trackCancelResponse(fn) { return fn; },
     queueCancelRestore() {},
+    preRouterEligible: () => false,
     post(url, body, cb) {
       posts.push({ url, body });
       if (opts.onPost) { opts.onPost(url, body, cb); return; }

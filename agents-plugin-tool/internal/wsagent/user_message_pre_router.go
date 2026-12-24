@@ -74,6 +74,11 @@ func (c *conv) setUserMessagePreRouterOp(next bool) (int64, error) {
 	}
 	if changed {
 		c.changed(false)
+		if next {
+			// Committed OFF->ON only: fire-and-forget prewarm. It never
+			// blocks the toggle and its errors stay silent.
+			c.r.arrangeRouterWarm(c)
+		}
 	}
 	return rev, nil
 }

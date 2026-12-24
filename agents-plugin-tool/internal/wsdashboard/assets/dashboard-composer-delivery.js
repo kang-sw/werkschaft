@@ -469,7 +469,7 @@
   // --- outbox -------------------------------------------------------------------
   // Only an acknowledged POST gets a held bubble. Restored deliveries stay
   // in the composer until the user chooses to send or discard each one.
-  var outbox = [], outboxPosting = false, outboxRows = null, recoveredRows = null, deliverySequence = 0, OUTBOX_LINGER = 30000, OUTBOX_WAIT = 30000;
+  var outbox = [], outboxPosting = false, outboxRows = null, recoveredRows = null, deliverySequence = 0, OUTBOX_LINGER = 30000, OUTBOX_WAIT = 30000, OUTBOX_ROUTER_WAIT = 305000;
   function outboxUnsent() { return outbox.some(function (m) { return !m.acked; }); }
   function outboxInFlight() { return outbox.some(function (m) { return !m.acked && !m.paused; }); }
   // A batch (sends the session read in one turn) carries its key on its
@@ -867,9 +867,11 @@
           }
           m.sent = true;
           m.live = doc.querySelector("#r-convlive .clive");
-          wait = setTimeout(function () { settle(false, wsT("js.post.unreachable"), true); }, OUTBOX_WAIT);
-          // A daemon unaware of binary fields must never route just the prose.
-          post("message", body, settle, !body.files && !body.fileRefs);
+          // Compute pre-router eligibility once before arming the watchdog so
+          // the 305s cold-start window and X-WS-Router header share one verdict.
+          var routerEligible = preRouterEligible(body);
+          wait = setTimeout(function () { settle(false, wsT("js.post.unreachable"), true); }, routerEligible ? OUTBOX_ROUTER_WAIT : OUTBOX_WAIT);
+          post("message", body, settle, routerEligible);
         }
         if (!m.recoveryClaimed && !(m.recoveryRestored && previous === "queued")) { submit(); return; }
         // Encoding uploads can yield. Recheck the acquired ID only

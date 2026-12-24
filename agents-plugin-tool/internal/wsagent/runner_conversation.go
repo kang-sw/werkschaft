@@ -633,6 +633,13 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		// the next message. A rejoin's replay end sends it instead (kick waits for it).
 		c.signalInbox()
 	}
+	if !foreign && !rec.cloneStaged && rec.silent == nil && rec.UserMessagePreRouter {
+		// Enabled-lead initialization (fresh, recovery, reopen, unpark):
+		// arrange a non-blocking prewarm. The revalidation inside drops
+		// disabled, child, foreign, closed, or stale incarnations, and
+		// the bounded warming gate caps concurrent work during recovery.
+		r.arrangeRouterWarm(c)
+	}
 	return c
 }
 

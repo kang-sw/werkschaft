@@ -57,6 +57,7 @@ var marker = typeof marker !== "undefined" ? marker : function (n) { return "[Im
 var queueDraft = typeof queueDraft !== "undefined" ? queueDraft : function () {};
 var draftCaptureDB = null, draftCaptureReadFailed = false;
 var restoring = false, draftDetached = false, draftLoaded = true, draftStore = null;
+var preRouterEligible = typeof preRouterEligible !== "undefined" ? preRouterEligible : function () { return false; };
 var saveDraft = typeof saveDraft !== "undefined" ? saveDraft : function () {};
 var restoreHeld = typeof restoreHeld !== "undefined" ? restoreHeld : function () {};
 var boardOwn = typeof boardOwn !== "undefined" ? boardOwn : {};

@@ -236,6 +236,61 @@ func TestRouterHTTPBinaryAttachmentsBypassClassification(t *testing.T) {
 	}
 }
 
+// Every attachment kind bypasses classification even when the request
+// forges X-WS-Router: 1 (routerPost sets it): images, text files, web
+// picks and console logs go straight to the Lead with their payload
+// preserved on the held entry. The binary kinds are covered by
+// TestRouterHTTPBinaryAttachmentsBypassClassification above.
+func TestRouterHTTPAttachmentKindsBypassClassification(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		body  string
+		check func(t *testing.T, rec wsinbox.Record)
+	}{
+		{"image", `{"text":"pic","images":` + imagesJSON("a.png", pngBytes) + `}`, func(t *testing.T, rec wsinbox.Record) {
+			if len(rec.Entry.Images) != 1 {
+				t.Fatalf("held entry lost its image: %+v", rec.Entry)
+			}
+		}},
+		{"text file", `{"text":"check [Text #1]","textFiles":[{"name":"a.txt","data":"` + b64("abc") + `","n":1}]}`, func(t *testing.T, rec wsinbox.Record) {
+			prose, _, files := wsinbox.StripTextBlocks(rec.Entry.Parts[0])
+			if prose != "check [Text #1]" || len(files) != 1 {
+				t.Fatalf("held entry lost its text file: %+v", rec.Entry)
+			}
+		}},
+		{"picks", `{"text":"see","picks":[{"url":"http://localhost:5173/settings","selector":"#save","text":"Save"}]}`, func(t *testing.T, rec wsinbox.Record) {
+			want := []wsinbox.Pick{{URL: "http://localhost:5173/settings", Selector: "#save", Text: "Save"}}
+			if !reflect.DeepEqual(rec.Entry.Picks, want) {
+				t.Fatalf("held entry picks = %+v, want %+v", rec.Entry.Picks, want)
+			}
+		}},
+		{"consoles", `{"text":"see","consoles":[{"url":"http://localhost:5173/settings","lines":["first error"]}]}`, func(t *testing.T, rec wsinbox.Record) {
+			want := []wsinbox.Console{{URL: "http://localhost:5173/settings", Lines: []string{"first error"}}}
+			if !reflect.DeepEqual(rec.Entry.Consoles, want) {
+				t.Fatalf("held entry consoles = %+v, want %+v", rec.Entry.Consoles, want)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &routerHTTPHost{accept: true}
+			f := routerStreamFixture(t, h, false)
+			res := routerPost(f.d, tc.body)
+			var ack map[string]any
+			if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &ack) != nil || ack["id"] == nil || ack["routed"] == true {
+				t.Fatalf("send %d %s classified=%d", res.Code, res.Body, h.classified.Load())
+			}
+			if h.classified.Load() != 0 || h.commits.Load() != 1 || h.wakes.Load() != 1 {
+				t.Fatalf("attachment classified=%d commits=%d wakes=%d, want direct Lead delivery", h.classified.Load(), h.commits.Load(), h.wakes.Load())
+			}
+			held := f.held(t)
+			if len(held) != 1 {
+				t.Fatalf("held = %d, want 1", len(held))
+			}
+			tc.check(t, held[0])
+		})
+	}
+}
+
 func TestRouterHTTPForgedBinaryTag(t *testing.T) {
 	h := &routerHTTPHost{accept: true}
 	f := routerStreamFixture(t, h, false)

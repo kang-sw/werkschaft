@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test, { afterEach } from 'node:test';
 import { createRequire } from 'node:module';
+import vm from 'node:vm';
 import { createDraft } from './session-controls-draft.ts';
 import { mount } from './session-controls-panel.ts';
 import { composer, ownerFor, rail } from './session-controls-live.ts';
@@ -460,5 +462,155 @@ test('composer mirrors eligible pre-router trigger state and revision independen
   owner.page({ on: false, rev: 12, preRouter: { on: true, rev: 5 } });
   assert.equal(env.dom.trigger.getAttribute('data-pre-router'), '1', 'whiteboard updates do not roll back pre-router');
   assert.equal(env.dom.trigger.getAttribute('data-pre-router-rev'), '5');
+  control.destroy();
+});
+
+test('live session-controls pre-router toggle drives composer X-WS-Router marker and 305s vs 30s watchdog together', async () => {
+  const env = setupLive({
+    id: 'pre-router-watchdog',
+    agent: { user_message_pre_router: false, user_message_pre_router_rev: 1 },
+  });
+  env.dom.trigger.setAttribute('data-pre-router', '0');
+  env.dom.trigger.setAttribute('data-pre-router-rev', '1');
+  const control = composer(env.hooks as any, env.dom.trigger as any, {
+    on: false, rev: 1, preRouter: { on: false, rev: 1 },
+  });
+  control.sync({ ...env.dom.agent });
+  await flush();
+
+  const inputSrc = readFileSync(new URL('../../../internal/wsdashboard/assets/dashboard-composer-input.js', import.meta.url), 'utf8');
+  const deliverySrc = readFileSync(new URL('../../../internal/wsdashboard/assets/dashboard-composer-delivery.js', import.meta.url), 'utf8');
+  const outboxSection = deliverySrc.match(/\n  \/\/ --- outbox [^]*?\n  function outboxSync\([^]*?\n  \}\n/)?.[0];
+  assert.ok(outboxSection, 'outbox section must exist');
+  const animSrc = readFileSync(new URL('../../../internal/wsdashboard/assets/dashboard-animation.js', import.meta.url), 'utf8');
+  const bubbleSrc = readFileSync(new URL('../../../internal/wsdashboard/assets/dashboard-composer-outbox-bubble.js', import.meta.url), 'utf8');
+
+  const crow = env.dom.document.createElement('div');
+  crow.className = 'crow';
+  env.dom.body.appendChild(crow);
+  const liveEl = env.dom.document.createElement('div');
+  const dockEl = env.dom.document.createElement('div');
+  dockEl.id = 'erouter-dock';
+  env.dom.body.appendChild(dockEl);
+
+  let now = 0, nextTimer = 0, availableCalls = 0;
+  const timers = new Map<number, { fn: () => void; ms: number; at: number }>();
+  const requests: Array<{ headers: Record<string, string>; resolve: (payload: Record<string, unknown>) => void }> = [];
+  const createEl = (tag: string) => {
+    const el = env.dom.document.createElement(tag);
+    if (typeof el.append !== 'function') {
+      el.append = (...nodes: any[]) => { for (const n of nodes) el.appendChild(n); };
+    }
+    if (typeof el.replaceChildren !== 'function') {
+      el.replaceChildren = (...nodes: any[]) => {
+        for (const c of [...el.children]) el.removeChild(c);
+        for (const n of nodes) el.appendChild(n);
+      };
+    }
+    return el;
+  };
+  const docProxy = {
+    documentElement: env.dom.document.documentElement,
+    createElement: createEl,
+    getElementById: (id: string) => {
+      if (id === 'erouter-dock') return dockEl;
+      return env.dom.document.getElementById(id);
+    },
+    querySelector: (sel: string) => (sel === '#r-convlive .clive' ? liveEl : null),
+  };
+  const winProxy = { CSS: null, fetch: true, addEventListener() {} };
+  const ctx = vm.createContext({
+    window: winProxy,
+    doc: docProxy,
+    document: docProxy,
+    root: docProxy.documentElement,
+    rid: 'pre-router-watchdog',
+    compact: false,
+    liveMode: true,
+    assetsSkewed: false,
+    routerStack: { available: (id: string) => { availableCalls++; return id === 'pre-router-watchdog'; } },
+    q: () => [],
+    ctext: { value: '', closest: (sel: string) => (sel === '.crow' ? crow : null), focus() {} },
+    chl: null,
+    imgs: [], imgTrash: {}, imgSeq: 0, textFiles: [], binFiles: [], txtSeq: 0, binSeq: 0,
+    Date: { now: () => now },
+    Math,
+    setTimeout(fn: () => void, ms: number) {
+      const id = ++nextTimer;
+      timers.set(id, { fn, ms, at: now + ms });
+      return id;
+    },
+    clearTimeout(id: number) { timers.delete(id); },
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame() {},
+    fetch(_url: string, init: { headers: Record<string, string> }) {
+      return new Promise(resolve => {
+        requests.push({
+          headers: init.headers,
+          resolve: payload => resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(payload)) }),
+        });
+      });
+    },
+    release() {}, saveDraft: () => Promise.resolve(true), followConvo() {}, boardFlushViewed() {},
+    cancelComposerFlush() {}, pumpComposerFlush() {}, chipList: () => [], topicNotes: () => [],
+    wsT: (k: string) => k, boardOwn: {}, draftDetached: false, noteWarn() {}, noteOk() {},
+    onSessionReset() {},
+  });
+  vm.runInContext(animSrc + '\n' + inputSrc + '\n' + outboxSection + '\n' + bubbleSrc, ctx);
+
+  const enqueue = async (text: string) => {
+    const m: any = { body: { text }, pics: [], tfiles: [], own: [], user: '', back: { text, chips: [], topics: [], mentions: [] } };
+    ctx.outboxAdd(m);
+    await flush(10);
+    return m;
+  };
+  const advance = (ms: number) => {
+    now += ms;
+    for (const [id, t] of [...timers]) {
+      if (t.at <= now) { timers.delete(id); t.fn(); }
+    }
+  };
+
+  // 1. Initially disabled (data-pre-router="0"): 30s watchdog, no X-WS-Router header.
+  const mOff = await enqueue('before toggle');
+  assert.equal(requests[0]!.headers['X-WS-Router'], undefined);
+  assert.equal([...timers.values()][0]!.ms, 30000);
+  assert.equal(availableCalls, 0);
+  advance(30000);
+  assert.equal(mOff.paused, true);
+  assert.equal(mOff.recoveryState, 'unknown');
+  ctx.outboxDrop(mOff);
+
+  // 2. Toggle ON in live panel -> trigger optimistically flips to data-pre-router="1" -> 305s + X-WS-Router: 1.
+  const pop = await openPanel(env.dom);
+  const row = pop.querySelector('[data-control="userMessagePreRouter"]');
+  row.click();
+  await flush();
+  assert.equal(env.dom.trigger.getAttribute('data-pre-router'), '1');
+
+  const mOn = await enqueue('after toggle on');
+  assert.equal(requests[1]!.headers['X-WS-Router'], '1');
+  assert.equal([...timers.values()][0]!.ms, 305000);
+  assert.equal(availableCalls, 1);
+  advance(30000);
+  assert.equal(mOn.paused, undefined, 'pre-router send must survive 30s ordinary watchdog');
+  requests[1]!.resolve({ id: '20261223T100000.000000010Z-00000010', routed: true });
+  await flush(10);
+  assert.equal(ctx.outbox.length, 0);
+
+  // Confirm 200 on toggle ON, then toggle OFF -> reverts trigger to "0" -> 30s + no marker.
+  env.pending[0]!.resolve(fixture.makeResponse(200, { user_message_pre_router: true, user_message_pre_router_rev: 2 }));
+  await flush();
+  row.click();
+  await flush();
+  assert.equal(env.dom.trigger.getAttribute('data-pre-router'), '0');
+
+  const mOff2 = await enqueue('after toggle off');
+  assert.equal(requests[2]!.headers['X-WS-Router'], undefined);
+  assert.equal([...timers.values()][0]!.ms, 30000);
+  assert.equal(availableCalls, 1);
+  advance(30000);
+  assert.equal(mOff2.paused, true);
+  assert.equal(mOff2.recoveryState, 'unknown');
   control.destroy();
 });
