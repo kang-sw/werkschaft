@@ -349,6 +349,18 @@ func holderRetryChildren(t *testing.T, plan string) []holderRetryChild {
 	return children
 }
 
+func holderRetryChildrenReady(t *testing.T, plan string) bool {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(plan, "children"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(b) > 1 && b[len(b)-1] == '\n'
+}
+
 // launchCore joins every fixture child before returning, so each must already
 // be reaped (not merely signalled) when Ensure returns.
 func requireHolderRetryChildrenReaped(t *testing.T, children []holderRetryChild) {
@@ -501,21 +513,28 @@ func TestHolderBootstrapRetryFailsClosed(t *testing.T) {
 	})
 	t.Run("cancellation", func(t *testing.T) {
 		plan := newHolderRetryPlan(t)
+		root := t.TempDir()
 		var counts holderRetryCounts
 		waitCtx, cancelWait := wstestutil.WaitContext(t)
-		defer cancelWait()
 		ctx, cancel := context.WithCancel(waitCtx)
-		defer cancel()
 		var err error
 		done := make(chan struct{})
+		t.Cleanup(func() {
+			cancel()
+			wstestutil.WaitSignal(t, "canceled launch returned", done)
+			cancelWait()
+		})
 		go func() {
 			defer close(done)
-			_, err = EnsureCoreHolder(ctx, EnsureOptions{CacheDir: t.TempDir(), Executable: expected, PrepareLaunch: holderRetryHook(t, plan, []holderRetryAttempt{{"block", expected}, {"silent", expected}}, &counts)})
+			_, err = EnsureCoreHolder(ctx, EnsureOptions{CacheDir: root, Executable: expected, PrepareLaunch: holderRetryHook(t, plan, []holderRetryAttempt{{"block", expected}, {"silent", expected}}, &counts)})
 		}()
 		var children []holderRetryChild
 		wstestutil.Wait(t, "blocked child awaiting identity", func() (bool, string) {
-			children = holderRetryChildren(t, plan)
-			return len(children) == 1, fmt.Sprintf("children=%+v", children)
+			ready := holderRetryChildrenReady(t, plan)
+			if ready {
+				children = holderRetryChildren(t, plan)
+			}
+			return ready && len(children) == 1, fmt.Sprintf("ready=%t children=%+v", ready, children)
 		})
 		cancel()
 		wstestutil.WaitSignal(t, "canceled launch returned", done)
