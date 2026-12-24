@@ -16,6 +16,8 @@ export interface PastureScene {
   env: SkyEnvironmentFrame | null;
   sky: SkyBaseGroundView | null;
   lighting: Frame['tp'] | null;
+  /** uParallax: eye shift x, y (m), pan, tilt (tangent units); zero holds the stage framing. */
+  parallax: [number, number, number, number];
 }
 
 export const FULL_TRIANGLE = new Float32Array([-1, -1, 3, -1, -1, 3]);
@@ -102,7 +104,7 @@ export function createPastureDrawKit(gl: WebGL2RenderingContext, scene: PastureS
     const sunDir = uniform('uSunDir'), sunCol = uniform('uSunCol'), moonDir = uniform('uMoonDir'), moonCol = uniform('uMoonCol');
     const keyDir = uniform('uKeyDir'), keyCol = uniform('uKeyCol'), zen = uniform('uZen'), hor = uniform('uHor');
     const glow = uniform('uGlow'), amb = uniform('uAmb'), misc = uniform('uMisc');
-    const camera = uniform('uCamPos'), tilt = uniform('uTilt'), far = uniform('uZFar');
+    const camera = uniform('uCamPos'), tilt = uniform('uTilt'), far = uniform('uZFar'), parallax = uniform('uParallax');
 
     return (frame: Frame) => {
       const tp = scene.lighting ?? frame.tp;
@@ -114,6 +116,8 @@ export function createPastureDrawKit(gl: WebGL2RenderingContext, scene: PastureS
       gl.uniform1f(time, frame.time);
       gl.uniform4f(win, ...frame.win);
       gl.uniform4f(proj, ...frame.projection);
+      const shift = scene.parallax;
+      if (parallax) gl.uniform4f(parallax, ...shift);
       if (!bakedSky) gl.uniform3f(sunDir, tp.sunDir[0]!, tp.sunDir[1]!, tp.sunDir[2]!);
       gl.uniform3f(sunCol, tp.sunCol[0]!, tp.sunCol[1]!, tp.sunCol[2]!);
       if (!bakedSky) gl.uniform3f(moonDir, tp.moonDir[0]!, tp.moonDir[1]!, tp.moonDir[2]!);
@@ -127,7 +131,7 @@ export function createPastureDrawKit(gl: WebGL2RenderingContext, scene: PastureS
       gl.uniform4f(misc, tp.stars, tp.night, frame.timeOfDay, tp.mist);
       if (moteCamera) {
         const [x, y, rise, pitch, zFar, level = 0.02] = moteCamera;
-        gl.uniform3f(camera, x, y + rise * frame.win[3], 0);
+        gl.uniform3f(camera, x + shift[0], y + rise * frame.win[3] + shift[1], 0);
         gl.uniform1f(tilt, level + pitch * frame.win[3]);
         gl.uniform1f(far, zFar);
       }

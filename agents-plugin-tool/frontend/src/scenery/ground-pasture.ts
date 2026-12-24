@@ -3,8 +3,10 @@
 // shared wind) rendered inside the gallery scenery canvas and lit by the
 // gallery's own baked sky and weather.
 //
-// The stage camera is a fixed window rig, not the gallery's free camera: drag
-// yaw/pitch are ignored. Its base pass samples the baked sky for every sky
+// The stage camera is a fixed window rig, not the gallery's free camera: it has
+// no drag. The gallery's pointer yaw/pitch pan and tilt it and slide the eye the
+// same way (uParallax), so the sky and far hills move least and the near knoll,
+// its grass and flowers most. Its base pass samples the baked sky for every sky
 // pixel, so this ground implements renderFrame (the gallery then skips its sky
 // backdrop and precipitation, avoiding a second full-screen sky draw) and draws
 // the stage's own precipitation in the same window projection.
@@ -29,6 +31,8 @@ export const PASTURE_GROUND_ID = 'pasture';
 export const PASTURE_ELEVATION = 0.35;
 /** Stage rain/snow particles; the gallery profile count is not exposed to grounds. */
 export const PASTURE_PRECIP_COUNT = 1400;
+/** Metres the eye slides per tangent unit of pointer pan or tilt (about 0.14 m at the 3 degree limit). */
+export const PASTURE_PARALLAX_SHIFT = 2.6;
 const PASTURE_DRAW_CALLS = 6;
 
 interface PastureResources {
@@ -72,7 +76,7 @@ export function pastureFrame(width: number, height: number, time: number, out?: 
 
 export function createPastureGround(gl: WebGL2RenderingContext): GroundAdapter {
   let context = gl;
-  const scene: PastureScene = { env: null, sky: null, lighting: null };
+  const scene: PastureScene = { env: null, sky: null, lighting: null, parallax: [0, 0, 0, 0] };
   let resources: PastureResources | null = buildScene(context, scene);
   let precip: ReturnType<typeof createStagePrecip> | null = null;
   let disposed = false, lost = false;
@@ -96,6 +100,13 @@ export function createPastureGround(gl: WebGL2RenderingContext): GroundAdapter {
     const reduced = input?.reducedMotion ?? false;
     // prefers-reduced-motion holds every wind, blade and mote at time 0.
     pastureFrame(w, h, reduced ? 0 : input?.elapsed ?? elapsed, frame);
+    // Pointer pan/tilt in tangent units: the base pass turns its rays, the meshes
+    // shift their projection by the same amount, and both see the slid eye.
+    const pan = reduced ? 0 : Math.tan(camera.yaw || 0), tilt = reduced ? 0 : Math.tan(camera.pitch || 0);
+    const p = scene.parallax;
+    p[0] = pan * PASTURE_PARALLAX_SHIFT; p[1] = tilt * PASTURE_PARALLAX_SHIFT; p[2] = pan; p[3] = tilt;
+    frame.projection[2] -= pan * frame.projection[0];
+    frame.projection[3] -= tilt * frame.projection[1];
 
     g.bindFramebuffer(g.FRAMEBUFFER, null);
     g.viewport(0, 0, frame.w, frame.h);
@@ -109,7 +120,7 @@ export function createPastureGround(gl: WebGL2RenderingContext): GroundAdapter {
     if (precipitationActive(env)) {
       precip ??= createStagePrecip(g);
       const view = geometry.MEADOW_CAMERA;
-      precip.render(frame, env, PASTURE_PRECIP_COUNT, true, [0, view.eye + view.climb * PASTURE_ELEVATION, 0],
+      precip.render(frame, env, PASTURE_PRECIP_COUNT, true, [p[0], view.eye + view.climb * PASTURE_ELEVATION + p[1], 0],
         [view.tilt + view.pitch * PASTURE_ELEVATION, 0.15, view.far]);
       drawCalls++;
     }

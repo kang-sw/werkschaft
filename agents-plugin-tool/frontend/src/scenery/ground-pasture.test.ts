@@ -1,9 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPastureGround, pastureFrame, PASTURE_ELEVATION, PASTURE_GROUND_ID } from './ground-pasture.ts';
+import { readFileSync } from 'node:fs';
+import { generateMeadowInstances } from '../companion-stage/geometry.ts';
+import * as meadow from '../companion-stage/shader-meadow.ts';
+import { focalLength } from '../companion-stage/window-geometry.ts';
+import { createPastureGround, pastureFrame, PASTURE_ELEVATION, PASTURE_GROUND_ID, PASTURE_PARALLAX_SHIFT } from './ground-pasture.ts';
 import { createDefaultGroundRegistry, DEFAULT_GROUND_ID } from './ground-registry.ts';
 import { createSkyBase } from './sky-base.ts';
-import { buildCamera } from './math-utils.ts';
+import { buildCamera, DEG } from './math-utils.ts';
 import { fakeGL } from './testing/sky-fixture.ts';
 import type { GroundFrameInput, SkyBaseGroundView, SkyEnvironmentFrame } from './types.ts';
 import type { GLCall } from './testing/sky-fixture.ts';
@@ -146,4 +150,66 @@ test('tall panels keep the panorama span and the fixed stage elevation', () => {
   const wide = pastureFrame(960, 540, 3);
   assert.equal(wide.win[1], 540);
   assert.equal(wide.time, 3);
+});
+
+const uniform4 = (calls: GLCall[], name: string) =>
+  calls.filter(c => c.name === 'uniform4f' && (c.args[0] as { name?: string } | null)?.name === name).map(c => c.args.slice(1) as number[]);
+
+test('pointer yaw/pitch pan, tilt and slide the eye; rest and reduced motion keep the stage framing', () => {
+  const { gl, calls } = fakeGL();
+  const sky = skyView();
+  const ground = createPastureGround(gl);
+  const stage = pastureFrame(702, 1116, 0).projection;
+  try {
+    ground.renderFrame!(camera(), sky.view, frameInput());
+    assert.ok(uniform4(calls, 'uParallax').length >= 5);
+    assert.ok(uniform4(calls, 'uParallax').every(v => v.every(n => n === 0)), 'rest is the stage framing');
+    assert.ok(uniform4(calls, 'uProjection').every(v => v.every((n, i) => n === stage[i])));
+    const yaw = 3 * DEG, pitch = 1.8 * DEG, pan = Math.tan(yaw), tilt = Math.tan(pitch);
+    const limit = buildCamera({ eye: [0, 1, 0], width: 702, height: 1116, yaw, pitch });
+    calls.length = 0;
+    ground.renderFrame!(limit, sky.view, frameInput());
+    const shift = [pan * PASTURE_PARALLAX_SHIFT, tilt * PASTURE_PARALLAX_SHIFT, pan, tilt];
+    assert.ok(uniform4(calls, 'uParallax').every(v => v.every((n, i) => n === shift[i])));
+    const moved = [stage[0], stage[1], stage[2] - pan * stage[0], stage[3] - tilt * stage[1]];
+    assert.ok(uniform4(calls, 'uProjection').every(v => v.every((n, i) => n === moved[i])), 'meshes pan with the base pass');
+    const motes = calls.filter(c => c.name === 'uniform3f' && (c.args[0] as { name?: string }).name === 'uCamPos');
+    assert.ok(motes.length > 0 && motes.every(c => c.args[1] === shift[0]), 'motes see the slid eye');
+    calls.length = 0;
+    ground.renderFrame!(limit, sky.view, frameInput({ reducedMotion: true }));
+    assert.ok(uniform4(calls, 'uParallax').every(v => v.every(n => n === 0)), 'reduced motion holds still');
+    assert.ok(uniform4(calls, 'uProjection').every(v => v.every((n, i) => n === stage[i])));
+  } finally { ground.dispose(); sky.dispose(); }
+});
+
+test('near grass still covers the panel edges at both pointer limits', () => {
+  // Blades are scattered over |x| <= 0.82 z + 0.9 from 0.75 m to 14 m (geometry.ts); check the bound holds.
+  const grass = generateMeadowInstances();
+  for (let i = 0; i < grass.grassN; i++) {
+    const z = grass.gPos[i * 4 + 1]!;
+    assert.ok(z >= 0.75 && z <= 14 && Math.abs(grass.gPos[i * 4]!) <= 0.82 * z + 0.9);
+  }
+  for (const [w, h] of [[351, 558], [702, 1116], [960, 540]] as const) {
+    const frame = pastureFrame(w, h, 0);
+    const half = w / 2 / frame.win[1] / focalLength; // view half-width in tangent units
+    for (const sign of [-1, 1]) {
+      const pan = Math.tan(sign * 3 * DEG), eye = pan * PASTURE_PARALLAX_SHIFT;
+      for (let z = 0.75; z <= 14; z += 0.25) {
+        // the world x the panel edges see at depth z, against how far the blades reach there
+        const seen = Math.max(Math.abs((-half + pan) * z + eye), Math.abs((half + pan) * z + eye));
+        assert.ok(seen <= 0.82 * z + 0.9, `${w}x${h} pan ${sign} z ${z}: ${seen}`);
+      }
+    }
+  }
+});
+
+test('only the gallery drives uParallax: every meadow program declares it, the stage never sets it', () => {
+  for (const source of [meadow.MEADOW_BASE_VERT, meadow.MEADOW_BASE_FRAG, meadow.MEADOW_GRASS_VERT,
+    meadow.MEADOW_FLOWER_VERT, meadow.MEADOW_CYPRESS_VERT, meadow.MEADOW_SHADOW_VERT]) {
+    assert.equal(source.split('uniform vec4 uParallax;').length, 2);
+  }
+  for (const file of ['companion-stage/renderer.ts', 'companion-stage/sky-precip.ts', 'companion-stage-window.ts']) {
+    const text = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    assert.equal(text.includes('uParallax'), false, `${file} leaves uParallax at its zero default`);
+  }
 });
