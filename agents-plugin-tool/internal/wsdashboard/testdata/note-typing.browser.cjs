@@ -28,7 +28,7 @@ function func(name) {
     const board = Array.from({ length: 100 }, (_, i) => '<section class="topic" data-topic="t' + i + '"><header class="tophead">Topic ' + i + '</header>' + '<div class="md"><p>Board text <b>bold</b><span> line</span></p></div>'.repeat(25) + (i === 0 ? '<button id="topic-note" class="tnote-toggle">Note</button><div class="card" data-id="1"><button id="item-note" class="note-toggle">Note</button></div>' : '') + '</section>').join('');
     await page.setContent('<!doctype html><html><head><style>' + css + '</style></head><body class="dash" data-dashboard-layout="split"><div class="dbody"><div id="grid" class="dgrid live" data-layout="split"><div class="convo">' + history + '</div><div id="bcol" class="bcol"><div id="r-board" class="r-board">' + board + '</div></div><div id="composer" class="composer"><div id="cchips" class="cchips"></div><textarea id="ctext"></textarea></div></div></div><div class="bpzone"></div></body></html>');
     await page.evaluate(() => { window.wsT = k => k; });
-    await page.addScriptTag({ content: fs.readFileSync(path.join(assets, 'capsules.js'), 'utf8') });
+    await page.addScriptTag({ content: readAssetSource('wsdashboard', 'capsules.js') });
     await page.addScriptTag({ content: readAssetSource('wswhiteboard', 'board-popup-composer.js') });
     await page.addScriptTag({ content: `
       var doc=document,cimgs=null;

@@ -160,7 +160,7 @@ function makeCapsulesHarness({ withRaf = true } = {}) {
   }
   ctx.window = ctx;
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(assetsRoot, 'capsules.js'), 'utf8'), ctx);
+  vm.runInContext(readAssetSource('wsdashboard', 'capsules.js'), ctx);
   vm.runInContext(revealAndEditBlock, ctx);
 
   const field = doc.body.appendChild(new El('textarea'));

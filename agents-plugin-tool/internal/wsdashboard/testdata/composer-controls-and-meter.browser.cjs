@@ -9,6 +9,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const { openModel, option } = require('./model-picker-browser-helpers.cjs');
 const { assetBundle, meterMarkup, pillsMarkup } = require('./composer-meter-fixture.cjs');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const [mockup, output] = process.argv.slice(2);
 assert.ok(mockup && output, 'pass mockup HTML path and output directory');
@@ -76,7 +77,7 @@ async function sideBySide(ctx, name, leftBuf, rightBuf, theme) {
         page.on('pageerror', e => errors.push(e.message));
         await page.setContent(composerHtml({ theme, width: vw, harness: 'claude', model: 'opus-4.6', effort: 'high', isChild: false, canEdit: true, hosted: true, meter: { cur: 51293, soft: 110000, hard: 180000, native: 1000000 } }));
         await page.evaluate(({ en }) => { window.wsI18n = { lang: 'en', t: en }; window.wsT = k => en[k] || k; window.wsTn = k => k; window.WebSocket = undefined; }, { en: ASSETS.en });
-        await page.addScriptTag({ content: ASSETS.pickerJs + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/ws-input.js'), 'utf8') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/dashboard-compact-composer.js'), 'utf8') + '\n' + ASSETS.dashJs });
+        await page.addScriptTag({ content: ASSETS.pickerJs + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + readAssetSource('wsdashboard', 'ws-input.js') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/dashboard-compact-composer.js'), 'utf8') + '\n' + ASSETS.dashJs });
         assert.deepEqual(errors, []);
 
         const cfoot = page.locator('.cfoot');
@@ -204,7 +205,7 @@ async function sideBySide(ctx, name, leftBuf, rightBuf, theme) {
     }, { at: AT, en: ASSETS.en, choices: CHOICES, usage: usagePayload() });
     await iPage.addScriptTag({ content: ASSETS.railJs });
     await iPage.addScriptTag({ content: ASSETS.usageJs });
-    await iPage.addScriptTag({ content: ASSETS.pickerJs + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/ws-input.js'), 'utf8') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/dashboard-compact-composer.js'), 'utf8') + '\n' + ASSETS.dashJs });
+    await iPage.addScriptTag({ content: ASSETS.pickerJs + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + readAssetSource('wsdashboard', 'ws-input.js') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/dashboard-compact-composer.js'), 'utf8') + '\n' + ASSETS.dashJs });
 
     // Codex 5h top-bar pace & history popover check
     await iPage.locator('.usage-toggle .usage-column').first().waitFor();

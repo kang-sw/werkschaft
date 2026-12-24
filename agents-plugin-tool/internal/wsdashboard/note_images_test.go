@@ -52,7 +52,7 @@ window.MutationObserver = function () {};
 window.MutationObserver.prototype.observe = window.MutationObserver.prototype.disconnect = function () {};
 eval(require(require("node:path").resolve("testdata/asset-source.cjs")).readAssetSource("wsdashboard", "rail.js"));
 var WsRail = window.WsRail;
-eval(require("node:fs").readFileSync("assets/capsules.js", "utf8"));
+eval(require(require("node:path").resolve("testdata/asset-source.cjs")).readAssetSource("wsdashboard", "capsules.js"));
 var URL = { createObjectURL: function (f) { return "blob:" + f.name; }, revokeObjectURL: function () {} };
 function FileReader() {}
 FileReader.prototype.readAsDataURL = function (f) { this.result = "data:" + f.type + ";base64,QUJD"; this.onload(); };

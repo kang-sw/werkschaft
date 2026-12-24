@@ -3,9 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const ASSETS = path.join(__dirname, '..', 'assets');
-const capsulesJS = fs.readFileSync(path.join(ASSETS, 'capsules.js'), 'utf8');
+const capsulesJS = readAssetSource('wsdashboard', 'capsules.js');
 const mdParserJS = fs.readFileSync(path.join(ASSETS, 'md-parser.js'), 'utf8');
 const mdEditorJS = fs.readFileSync(path.join(ASSETS, 'md-editor.js'), 'utf8');
 const mdCSS = fs.readFileSync(path.join(ASSETS, 'dashboard-composer-md.css'), 'utf8');

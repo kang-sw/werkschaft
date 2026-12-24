@@ -7,7 +7,7 @@ const { readAssetSource } = require('./asset-source.cjs');
 const textFile = require('../../../frontend/src/textfile.ts');
 
 function readAssetFile(pkg, rel) {
-  if (pkg === 'wsdashboard' && (rel === 'assets/dashboard-drafts.js' || rel === 'assets/rail.js')) return readAssetSource(pkg, rel.slice('assets/'.length));
+  if (pkg === 'wsdashboard' && (rel === 'assets/dashboard-drafts.js' || rel === 'assets/rail.js' || rel === 'assets/ws-input.js' || rel === 'assets/capsules.js')) return readAssetSource(pkg, rel.slice('assets/'.length));
   return fs.readFileSync(path.join(__dirname, '..', '..', pkg, rel), 'utf8');
 }
 
