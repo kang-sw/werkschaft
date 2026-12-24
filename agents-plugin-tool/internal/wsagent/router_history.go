@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
 var _ wsdashboard.RouterHistoryHost = (*Runner)(nil)
@@ -19,6 +20,15 @@ const (
 	routerCitationMaxBytes = 8 << 10
 	routerMaxCitations     = 64
 	routerLabelMaxBytes    = 512
+	// Card attachment metadata (names, MIME types, staged paths) is bounded
+	// by count and bytes; a path is never truncated, only dropped whole.
+	routerCardAttachmentMax      = 32
+	routerCardAttachmentMaxBytes = 16 << 10
+	// Rendered answers are derived data with their own finite budget,
+	// outside the pinned/visible accounting, so caching HTML can never
+	// refuse an admission or force a card eviction.
+	routerAnswerHTMLMaxBytes  = 256 << 10
+	routerHistoryHTMLMaxBytes = 1 << 20
 )
 
 // The history and its pending T1/T2 references share passiveInput.mu.
@@ -32,6 +42,8 @@ type routerHistory struct {
 	runtimeFailure        *wsdashboard.RouterRuntimeFailure
 	visible, visibleBytes int
 	pinnedBytes           int
+	htmlBytes             int
+	htmlOrder             []string // cache order of renders; may hold stale IDs
 	eligible              routerEvictions
 	pending               []passiveTake
 }
@@ -106,6 +118,7 @@ func (r *Runner) RouterHistory(replyID string) wsdashboard.RouterSnapshot {
 			card := e.card
 			if card.Status != "" {
 				card.Citations = slices.Clone(card.Citations)
+				card.Attachments = slices.Clone(card.Attachments)
 				out.Cards = append(out.Cards, card)
 			}
 		}
@@ -168,24 +181,51 @@ func (c *conv) reserveRouter(gen uint64, card wsdashboard.RouterCard) bool {
 	if card.ID == "" || len(card.ID) > routerLabelMaxBytes || len(card.Route) > routerLabelMaxBytes || len(card.Query) > routerQueryMaxBytes {
 		return false
 	}
+	// Keep only bounded, owned input fields, even for substring arguments.
+	attachments, attachmentBytes := routerCardAttachments(card.Attachments)
 	return c.withRouter(func(p *passiveInput) bool {
 		h := &p.router
-		size := len(card.ID) + len(card.Route) + len(card.Query) + routerLabelMaxBytes + len("interrupted") + routerAnswerMaxBytes + routerCitationMaxBytes
+		size := len(card.ID) + len(card.Route) + len(card.Query) + attachmentBytes + routerLabelMaxBytes + len("interrupted") + routerAnswerMaxBytes + routerCitationMaxBytes
 		if p.gen != gen || h.entries[card.ID] != nil || len(h.entries)-len(h.eligible) >= routerHistoryMaxCards || h.pinnedBytes+size > routerHistoryMaxBytes {
 			return false
 		}
 		if h.entries == nil {
 			h.entries = make(map[string]*routerEntry)
 		}
-		// Keep only bounded, owned input fields, even for substring arguments.
 		input := wsdashboard.RouterCard{
 			ID: strings.Clone(card.ID), Route: strings.Clone(card.Route),
-			Query: strings.Clone(card.Query), SentAt: card.SentAt,
+			Query: strings.Clone(card.Query), SentAt: card.SentAt, Attachments: attachments,
 		}
 		h.entries[input.ID] = &routerEntry{card: input, bytes: size}
 		h.pinnedBytes += size
 		return true
 	})
+}
+
+// routerCardAttachments deep-copies staged attachment metadata within the
+// card bounds, outside every lock. Display fields are prefixed; an
+// attachment whose path does not fit ends the list rather than lying.
+func routerCardAttachments(in []wsinbox.RouterAttachment) ([]wsinbox.RouterAttachment, int) {
+	var out []wsinbox.RouterAttachment
+	left := routerCardAttachmentMaxBytes
+	for _, a := range in[:min(len(in), routerCardAttachmentMax)] {
+		name, mime := routerPrefix(a.Name, routerLabelMaxBytes), routerPrefix(a.MIME, 255)
+		n := len(name) + len(mime) + len(a.Path)
+		if a.Path == "" || n > left {
+			break
+		}
+		out = append(out, wsinbox.RouterAttachment{Name: strings.Clone(name), MIME: strings.Clone(mime), Path: strings.Clone(a.Path)})
+		left -= n
+	}
+	return out, routerCardAttachmentMaxBytes - left
+}
+
+func routerAttachmentBytes(in []wsinbox.RouterAttachment) int {
+	n := 0
+	for _, a := range in {
+		n += len(a.Name) + len(a.MIME) + len(a.Path)
+	}
+	return n
 }
 
 func (c *conv) cancelRouter(gen uint64, id string) {
@@ -216,6 +256,7 @@ func (c *conv) startRouter(gen uint64, id, agent string) bool {
 			delete(h.entries, old.card.ID)
 			h.visible--
 			h.visibleBytes -= old.bytes
+			h.htmlBytes -= len(old.card.AnswerHTML)
 		}
 		h.visible++
 		h.visibleBytes += e.bytes
@@ -235,9 +276,31 @@ func routerPrefix(s string, limit int) string {
 	return s[:limit]
 }
 
+// routerAnswer is the retained form of an answer: callers render this
+// exact text so the cached HTML always matches Answer.
+func routerAnswer(answer string) string {
+	const cut = "\n[answer truncated]"
+	if len(answer) > routerAnswerMaxBytes {
+		return routerPrefix(answer, routerAnswerMaxBytes-len(cut)) + cut
+	}
+	return answer
+}
+
 func (c *conv) finishRouter(gen uint64, id, status, answer string, citations []string) bool {
+	return c.settleRouter(gen, id, status, answer, "", citations)
+}
+
+// settleRouter publishes a terminal card. html is the answer's render,
+// made by the caller outside every lock; it is cached only when it fits
+// the per-card cap and the history's HTML budget, which first reclaims
+// the oldest cached renders. Without it clients show the plain answer.
+func (c *conv) settleRouter(gen uint64, id, status, answer, html string, citations []string) bool {
 	if status != "done" && status != "failed" && status != "interrupted" {
 		return false
+	}
+	answer = routerAnswer(answer)
+	if len(html) > routerAnswerHTMLMaxBytes || strings.TrimSpace(answer) == "" {
+		html = ""
 	}
 	return c.withRouter(func(p *passiveInput) bool {
 		h := &p.router
@@ -246,12 +309,8 @@ func (c *conv) finishRouter(gen uint64, id, status, answer string, citations []s
 			return false
 		}
 		card := &e.card
-		const cut = "\n[answer truncated]"
-		if len(answer) > routerAnswerMaxBytes {
-			answer = routerPrefix(answer, routerAnswerMaxBytes-len(cut)) + cut
-		}
 		card.Status, card.Answer = strings.Clone(status), strings.Clone(answer)
-		size := len(card.ID) + len(card.Route) + len(card.Query) + len(card.Agent) + len(card.Status) + len(card.Answer)
+		size := len(card.ID) + len(card.Route) + len(card.Query) + len(card.Agent) + len(card.Status) + len(card.Answer) + routerAttachmentBytes(card.Attachments)
 		left := routerCitationMaxBytes
 		for _, cite := range citations[:min(len(citations), routerMaxCitations)] {
 			if len(cite) > left {
@@ -261,10 +320,38 @@ func (c *conv) finishRouter(gen uint64, id, status, answer string, citations []s
 			left -= len(cite)
 			size += len(cite)
 		}
+		if html != "" {
+			h.cacheHTMLLocked(e, html)
+		}
 		h.visibleBytes -= e.bytes - size
 		h.pinnedBytes -= e.bytes - size
 		e.bytes = size
 		p.stageRouterLocked(e)
 		return true
 	})
+}
+
+// cacheHTMLLocked keeps html on e within the history's HTML budget,
+// releasing the oldest cached renders first. Each step pops one queued ID,
+// and the queue is compacted only after it doubles past the card cap.
+func (h *routerHistory) cacheHTMLLocked(e *routerEntry, html string) {
+	for h.htmlBytes+len(html) > routerHistoryHTMLMaxBytes && len(h.htmlOrder) > 0 {
+		if old := h.entries[h.htmlOrder[0]]; old != nil {
+			h.htmlBytes -= len(old.card.AnswerHTML)
+			old.card.AnswerHTML = ""
+		}
+		h.htmlOrder = h.htmlOrder[1:]
+	}
+	if h.htmlBytes+len(html) > routerHistoryHTMLMaxBytes {
+		return
+	}
+	if len(h.htmlOrder) >= 2*routerHistoryMaxCards {
+		h.htmlOrder = slices.DeleteFunc(h.htmlOrder, func(id string) bool {
+			old := h.entries[id]
+			return old == nil || old.card.AnswerHTML == ""
+		})
+	}
+	e.card.AnswerHTML = strings.Clone(html)
+	h.htmlBytes += len(html)
+	h.htmlOrder = append(h.htmlOrder, e.card.ID)
 }

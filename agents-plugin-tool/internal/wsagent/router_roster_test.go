@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
@@ -238,5 +239,66 @@ func TestRouterRosterCleanup(t *testing.T) {
 			checkRouterSchema(t, f.pool.requests()[1], "lead", "explore_new")
 			f.quiet(t)
 		})
+	}
+}
+
+// An attachment-only send reaches a new explorer with staged paths and the
+// pick text the classifier never sees; the card keeps the attachment paths
+// for handoff and caches one render of its settled answer for every poll.
+func TestRouterRosterAttachmentCardAndRichAnswer(t *testing.T) {
+	f := newRouterFixture(t)
+	staged := "/state/sessions/" + f.c.id + "/inbox/attachments/notes.txt"
+	entry := wsinbox.Entry{
+		User: true, Operator: true, Parts: []string{"<textfile>FILE BODY</textfile>"},
+		Routing: &wsinbox.RouterInput{Attachments: []wsinbox.RouterAttachment{{Name: "notes.txt", MIME: "text/plain", Path: staged}}},
+		Picks:   []wsinbox.Pick{{URL: "https://example.test/", Selector: "#hero", Text: "PICKED TEXT"}},
+	}
+	msg, err := wsinbox.StageMessage(entry, time.Now(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pool.script("haiku", supervisorPoolReply{text: routerDecision("explore_new")})
+	route := f.runner.ClassifyPageInput(context.Background(), f.c.id, msg.Entry())
+	if route == nil {
+		t.Fatal("attachment-only send was not classified")
+	}
+	if reqs := f.pool.requests(); len(reqs) != 1 || strings.Contains(fmt.Sprint(reqs), "PICKED TEXT") || strings.Contains(fmt.Sprint(reqs), "FILE BODY") {
+		t.Fatalf("classifier saw a delivery body: %+v", reqs)
+	}
+	id, ok, err := msg.Commit(f.c.inbox, true, route.Admit)
+	if err != nil || !ok {
+		t.Fatalf("admit = %v %v", ok, err)
+	}
+	want := entry.Routing.Attachments
+	cards := f.runner.RouterHistory(f.c.id).Cards
+	if len(cards) != 1 || cards[0].ID != id || cards[0].Query != "" || !reflect.DeepEqual(cards[0].Attachments, want) {
+		t.Fatalf("T1 card %+v", cards)
+	}
+	route.Start()
+	p := f.backend.waitProc(t, 0)
+	prompt := p.nextSent(t)
+	if !strings.Contains(prompt, staged) || !strings.Contains(prompt, "PICKED TEXT") || !strings.Contains(prompt, "<ws:view>") ||
+		strings.Contains(prompt, "FILE BODY") {
+		t.Fatalf("explorer prompt %q", prompt)
+	}
+	p.reply(routerViewAnswer)
+	card := f.terminal(t, cards[0], TurnDone)
+	key := wsdashboard.RouterViewKey(id) + ":0"
+	if card.Answer != routerViewAnswer || !strings.Contains(card.AnswerHTML, `data-doc-key="`+key+`"`) ||
+		strings.Contains(card.AnswerHTML[:strings.Index(card.AnswerHTML, "data-srcdoc=")], "<script") ||
+		!reflect.DeepEqual(card.Attachments, want) {
+		t.Fatalf("settled card %+v", card)
+	}
+	again := f.runner.RouterHistory(f.c.id).Cards[0]
+	if unsafe.StringData(again.AnswerHTML) != unsafe.StringData(card.AnswerHTML) {
+		t.Fatal("snapshot re-rendered the settled answer")
+	}
+	again.Attachments[0].Path = "mutated"
+	if got := f.runner.RouterHistory(f.c.id).Cards[0].Attachments; !reflect.DeepEqual(got, want) {
+		t.Fatalf("snapshot aliased card attachments: %+v", got)
+	}
+	slots := f.c.router.snapshot()
+	if len(slots) != 1 || slots[0].State != "idle" || !strings.Contains(slots[0].Topic, "notes.txt") || strings.Contains(fmt.Sprint(slots), "PICKED TEXT") {
+		t.Fatalf("idle slot %+v", slots)
 	}
 }
