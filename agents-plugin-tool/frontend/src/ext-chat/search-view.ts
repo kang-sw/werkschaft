@@ -1,5 +1,5 @@
 import { unescapeText } from './wsext-render.ts';
-import { button, copy, el, icon, query, report, tr, userDirectory } from './api.ts';
+import { button, el, icon, query, report, tr, userDirectory } from './api.ts';
 import type { ChatAPI, Message } from './api.ts';
 import { KeyedList } from './state.ts';
 import { ScrollMemory } from './detail-panel.ts';
@@ -14,13 +14,13 @@ export interface SearchOptions {
 }
 
 const placeholder = (domain?: SearchDomain): string => domain === 'mail'
-  ? copy('제목, 본문, 보낸 사람…', 'Subject, body or sender…') // TODO(wrap-up-i18n)
+  ? tr("js.extchat.search_ph_mail")
   : domain === 'chat'
-    ? copy('메시지 내용, 파일 이름…', 'Message text or file name…') // TODO(wrap-up-i18n)
+    ? tr("js.extchat.search_ph_chat")
     : tr("js.extchat.search");
 const hint = (domain?: SearchDomain): string => domain === 'mail'
-  ? copy('찾을 단어를 입력하면 모든 메일함에서 찾습니다.', 'Enter a word to look through every mail folder.') // TODO(wrap-up-i18n)
-  : copy('찾을 단어를 입력하면 모든 대화에서 찾습니다.', 'Enter a word to look through every conversation.'); // TODO(wrap-up-i18n)
+  ? tr("js.extchat.search_hint_mail")
+  : tr("js.extchat.search_hint_chat");
 
 /** The words the server looks for, longest first so a short one never splits a longer match. */
 export function searchTokens(text: string): string[] {

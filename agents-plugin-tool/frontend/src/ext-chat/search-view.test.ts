@@ -26,9 +26,8 @@ class Node {
   focus(): void { focused = this; }
 }
 let focused: Node | null = null;
-const html = { lang: 'en' };
 for (const [name, value] of Object.entries({
-  document: { documentElement: html, createElement: (tag: string) => new Node(tag), createElementNS: (_: string, tag: string) => new Node(tag), createTextNode: (text: string) => new Node('text', text) },
+  document: { createElement: (tag: string) => new Node(tag), createElementNS: (_: string, tag: string) => new Node(tag), createTextNode: (text: string) => new Node('text', text) },
   window: { wsT: (key: string, ...args: unknown[]) => [key.replace('js.extchat.', ''), ...args].join(' ') },
 })) Object.defineProperty(globalThis, name, { value, configurable: true });
 
@@ -94,7 +93,7 @@ test('an excerpt keeps the match in view and never cuts a character', () => {
 
 test('the pane tells what it waits for, found or could not do', async () => {
   const f = fixture({ domain: 'mail' }), state = one(f.root, 'ec-search-state'), error = one(f.root, 'ec-error'), clear = one(f.root, 'ec-search-clear'), count = one(f.root, 'ec-search-count'), results = one(f.root, 'ec-scroll');
-  assert.equal(state.hidden, false); assert.match(state.textContent, /every mail folder/); assert.equal(clear.hidden, true); await f.find('  '); assert.equal(f.calls.length, 0); assert.equal(focused, f.input);
+  assert.equal(state.hidden, false); assert.match(state.textContent, /search_hint_mail/); assert.equal(clear.hidden, true); await f.find('  '); assert.equal(f.calls.length, 0); assert.equal(focused, f.input);
   f.net.hold = true; await f.find('none'); assert.equal(count.textContent, 'mail_loading'); assert.equal(results.attributes.get('aria-busy'), 'true'); assert.equal(state.hidden, true); f.net.hold = false; f.held.shift()!(); await drain();
   assert.equal(state.hidden, false); assert.equal(state.textContent, 'no_results“none”'); assert.equal(count.textContent, ''); assert.equal(error.textContent, '');
   f.net.fail = 'offline'; await f.find('again'); assert.equal(error.textContent, 'offline'); assert.equal(state.hidden, true); assert.equal(results.attributes.get('aria-busy'), 'false');
@@ -109,8 +108,8 @@ test('a newer search, hiding and disposal drop the answer on its way', async () 
   f.net.hold = true; await f.find('late'); f.view.dispose(); assert.equal(f.calls[4]!.signal.aborted, true); f.net.pages = [{ hits: [hit('late')] }]; f.held.at(-1)!(); await drain(); assert.equal(f.cards().length, 0);
 });
 
-test('temporary copy follows the page language and remote search follows its capability', () => {
-  html.lang = 'ko-KR'; const ko = fixture({ domain: 'mail' }); html.lang = 'en'; const en = fixture({ domain: 'mail' }, []), boxes = (root: Node): Node => root.all().filter(n => n.tag === 'input')[1]!;
-  assert.equal(ko.input.placeholder, '제목, 본문, 보낸 사람…'); assert.equal(en.input.placeholder, 'Subject, body or sender…'); assert.equal(fixture().input.placeholder, 'search');
-  assert.deepEqual([boxes(ko.root).disabled, boxes(ko.root).hidden, boxes(en.root).disabled, boxes(en.root).hidden], [false, false, true, true]); assert.equal(one(en.root, 'ec-search-remote').textContent, 'local');
+test('the prompt follows the domain and remote search follows its capability', () => {
+  const mail = fixture({ domain: 'mail' }), local = fixture({ domain: 'mail' }, []), chat = fixture({ domain: 'chat' }), boxes = (root: Node): Node => root.all().filter(n => n.tag === 'input')[1]!;
+  assert.equal(mail.input.placeholder, 'search_ph_mail'); assert.equal(chat.input.placeholder, 'search_ph_chat'); assert.match(one(chat.root, 'ec-search-state').textContent, /search_hint_chat/); assert.equal(fixture().input.placeholder, 'search');
+  assert.deepEqual([boxes(mail.root).disabled, boxes(mail.root).hidden, boxes(local.root).disabled, boxes(local.root).hidden], [false, false, true, true]); assert.equal(one(local.root, 'ec-search-remote').textContent, 'local');
 });

@@ -18,7 +18,8 @@ export interface MailMessage {
   subject?: string; recipients?: string[]; text_md?: string; plain_fallback?: string; body_html_sanitized?: string; blocked_images?: BlockedImage[]; mail_meta?: MailMeta; attachments?: Attachment[];
   has_attachments: boolean; size_bytes: number; is_starred: boolean; is_unread: boolean; server_state: string;
 }
-export interface MailFilters { query: string; sender: string; subject: string; server_state: 'all' | 'live' | 'deleted_on_server'; unread_only: boolean; has_attachment: boolean; starred_only: boolean; ai_allowed_only: boolean }
+/** Text filters match a part of the value. A participant is the sender or anyone in To or Cc, never in Bcc. */
+export interface MailFilters { query: string; sender: string; to: string; cc: string; participant: string; subject: string; server_state: 'all' | 'live' | 'deleted_on_server'; unread_only: boolean; has_attachment: boolean; starred_only: boolean; ai_allowed_only: boolean }
 export interface MailSort { by: 'date' | 'size'; dir: 'asc' | 'desc' }
 export type MailLayout = 'list-only' | 'split-bottom' | 'split-right';
 export type Breakpoint = 'compact' | 'medium' | 'wide';
@@ -71,7 +72,7 @@ export class AcknowledgedReads {
   shown(f: MailFolder): MailFolder { const pending = this.folders.get(f.folder_ext_id)?.pending; return pending ? { ...f, unread_count: Math.max(0, f.unread_count - pending) } : f; }
 }
 
-export const noFilters = (): MailFilters => ({ query: '', sender: '', subject: '', server_state: 'all', unread_only: false, has_attachment: false, starred_only: false, ai_allowed_only: false });
+export const noFilters = (): MailFilters => ({ query: '', sender: '', to: '', cc: '', participant: '', subject: '', server_state: 'all', unread_only: false, has_attachment: false, starred_only: false, ai_allowed_only: false });
 export const newMailState = (): MailState => ({ folder: '', expanded: [], open: {}, active: '', layout: 'split-right', sidebarCollapsed: false, filters: noFilters(), sort: { by: 'date', dir: 'desc' }, head: '', trail: [], count: 0, listTop: 0, readerTop: 0, reads: new AcknowledgedReads() });
 /** A copy for another view. The reads stay shared, so one acknowledged after its view was closed still counts. */
 export function copyMailState({ reads, ...state }: MailState): MailState { return { ...structuredClone(state), reads }; }
@@ -179,7 +180,7 @@ export class MailListing {
   private get scope(): { plugin_id: string; workspace_id: string } { return { plugin_id: this.plugin, workspace_id: this.workspace }; }
   private filterQuery(): Record<string, string | number | boolean | undefined> {
     const f = this.state.filters, on = (value: boolean): true | undefined => value || undefined;
-    return { query: f.query, sender: f.sender, subject: f.subject, server_state: f.server_state === 'all' ? undefined : f.server_state, unread_only: on(f.unread_only), has_attachment: on(f.has_attachment), starred_only: on(f.starred_only), ai_allowed_only: on(f.ai_allowed_only) };
+    return { query: f.query, sender: f.sender, to: f.to, cc: f.cc, participant: f.participant, subject: f.subject, server_state: f.server_state === 'all' ? undefined : f.server_state, unread_only: on(f.unread_only), has_attachment: on(f.has_attachment), starred_only: on(f.starred_only), ai_allowed_only: on(f.ai_allowed_only) };
   }
 
   /** Re-reads everything shown and keeps the rows until the new ones are complete. */

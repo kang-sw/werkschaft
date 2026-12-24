@@ -1,4 +1,4 @@
-import { button, copy, el, field, holdButton, icon, tr } from './api.ts';
+import { button, el, field, holdButton, icon, tr } from './api.ts';
 import { check, flag, iconButton, label, Menu, setAttr, setText, show } from './mail-list-dom.ts';
 import { effectiveLayout, localCopy, noFilters } from './mail-list-model.ts';
 import type { Breakpoint, MailFilters, MailLayout, MailListing, MailSort, MailSummary } from './mail-list-model.ts';
@@ -11,10 +11,10 @@ export interface ToolbarHost {
 }
 
 const sortModes = (): [MailSort['by'], MailSort['dir'], string][] => [
-  ['date', 'desc', copy('날짜 최신순', 'Newest first')], // TODO(wrap-up-i18n)
-  ['date', 'asc', copy('날짜 오래된순', 'Oldest first')], // TODO(wrap-up-i18n)
-  ['size', 'desc', copy('크기 큰 순', 'Largest first')], // TODO(wrap-up-i18n)
-  ['size', 'asc', copy('크기 작은 순', 'Smallest first')], // TODO(wrap-up-i18n)
+  ['date', 'desc', tr("js.extchat.mail_sort_date_desc")],
+  ['date', 'asc', tr("js.extchat.mail_sort_date_asc")],
+  ['size', 'desc', tr("js.extchat.mail_sort_size_desc")],
+  ['size', 'asc', tr("js.extchat.mail_sort_size_asc")],
 ];
 
 /** Folder heading, search, message actions, the order of the list and the layout switch. */
