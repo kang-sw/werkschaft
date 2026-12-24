@@ -149,13 +149,30 @@ test('shell updater error normalization stays strict before localization', () =>
 test('tray and app menus localize in ko while en defaults stay unchanged', () => {
   const tray = trayMenu.trayTemplate(trayMenu.menuLabel(null, 'ko'), () => {}, null, 'ko');
   assert.deepEqual(tray.map((i) => (i.type === 'separator' ? '-' : i.label)),
-    ['Werkschaft 열기', '업데이트 확인…', '진단', '-', '창 닫기', '백그라운드까지 완전 종료…']);
+    ['Werkschaft 열기', '업데이트 확인…', '진단', '-', '강제 새로고침', '창 다시 열기', '-', '창 닫기', '백그라운드까지 완전 종료…']);
   const menu = trayMenu.appMenuTemplate({ platform: 'win32', updateLabel: 'x', click: () => {}, locale: 'ko' });
   assert.equal(menu.find((m) => m.label === '연결').submenu.find((i) => i.id === trayMenu.MENU.COPY_LOGIN).label, '브라우저 로그인 링크 복사');
   assert.ok(menu.find((m) => m.label === '보기'));
   assert.equal(trayMenu.devtoolsItem('darwin', 'ko').label, '개발자 도구 토글');
   assert.equal(trayMenu.devtoolsItem('win32').label, 'Open Developer Tools');
   assert.equal(trayMenu.CHECK_LABEL, 'Check for Updates…');
+});
+
+test('renderer recovery keys exist in both locales without ampersands (261224, (7365)c)', () => {
+  const keys = ['tray.reopenWindow', 'recovery.unresponsive.title', 'recovery.unresponsive.message',
+    'recovery.unresponsive.detail', 'recovery.unresponsive.keepWaiting', 'recovery.unresponsive.forceReload',
+    'recovery.unresponsive.reopenWindow'];
+  for (const key of keys) {
+    for (const locale of ['en', 'ko']) {
+      const value = messages[locale][key];
+      assert.equal(typeof value, 'string', `${locale} ${key}`);
+      assert.ok(value.length > 0, `${locale} ${key}`);
+      assert.equal(value.includes('&'), false, `${locale} ${key}`);
+    }
+  }
+  assert.equal(messages.en['recovery.unresponsive.keepWaiting'], 'Keep Waiting');
+  assert.equal(messages.ko['recovery.unresponsive.forceReload'], messages.ko['tray.forceReload']);
+  assert.equal(messages.ko['tray.reopenWindow'], '창 다시 열기');
 });
 
 test('main-policy titles localize fallback and recovery surfaces', () => {
