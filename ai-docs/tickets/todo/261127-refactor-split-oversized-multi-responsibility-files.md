@@ -22,6 +22,10 @@ related:
   261224-refactor-split-wsagent-runner-wave2-batch1: "Wave 2 Batch 1A-Go parallel lane 2 (internal/wsagent Go)"
   261224-refactor-split-wsdoc-wstracker-wschat-wave2-batch1: "Wave 2 Batch 1A-Go parallel lane 3 (internal/wsdoc, wstracker, wschat Go)"
   261224-refactor-split-wsdashboard-go-wave2-batch1: "Wave 2 Batch 1A-Go parallel lane 4 (internal/wsdashboard Go)"
+  261224-refactor-split-frontend-ts-wave2-batch1: "Wave 2 Batch 1A-FE parallel lane 5 (frontend/src TS)"
+  261224-refactor-split-desktop-cutover-and-i18n: "Wave 2 Batch 1A-FE parallel lane 6 (desktop/electron CJS)"
+  261224-refactor-split-dashboard-ticketmap-and-tracker-panel: "Wave 2 Batch 1A-FE pages.go serial slot 1 (dashboard-ticketmap.js, tracker-panel.js)"
+  261224-refactor-split-dashboard-assets-wave2-slot2: "Wave 2 pages.go serial slot 2 (dashboard-ticketmap-graph.js, dashboard-leads.js, tracker-wiki.js)"
 ---
 
 # Split Oversized Multi-Responsibility Source Files
@@ -74,6 +78,7 @@ Post-Wave-1 audit on `develop @ 86b6c5b7a072` (after all 15/15 Wave 1 child tick
     - `261214-refactor-dashboard-rail-snapshot-cache-and-spawn-tree`: `internal/wsdashboard/index.go`, `internal/mcp/dashboard_sessions.go`, `internal/wsagent/spawn.go`.
     - `261210-feat-electron-ctrl-r-card-routing`: `desktop/electron/main.cjs`, `internal/wsdashboard/assets/{dashboard-shell-host.js,files-dom.js,dashboard-companion-messenger-control.js}`.
     - `261212-feat-lead-hotfix-mode-and-reconciliation`: `cmd/ws-mcp/dashboard.go`, `internal/wsdashboard/daemon.go`, `internal/mcp/config_tuning_catalog.go`.
+    - `261224-feat-ext-chat-ui-polish-and-mail-docked-header`: `internal/wsdashboard/assets/cards-gallery-global.js`, `frontend/src/ext-chat/chat-view.ts`, `frontend/src/lib/global-docking.ts` (deferred behind active Office ticket).
 
 ## Constraints
 
@@ -163,16 +168,23 @@ Expand sequentially across the ~185 clean `35–60 KiB` Bucket A production file
 
 | Batch / conflict axis | Ticket | Targets | Status | Landing prerequisite |
 |---|---|---|---|---|
-| W2-1A / internal/mcp Go | `261224-refactor-split-mcp-core-wave2-batch1` | session_state.go, server_fs.go, implement_resolver.go | todo (promoting) | none |
-| W2-1A / internal/wsagent Go | `261224-refactor-split-wsagent-runner-wave2-batch1` | runner.go, runner_conv_input.go, runner_events.go | todo (promoting) | none |
-| W2-1A / wsdoc+wstracker+wschat Go | `261224-refactor-split-wsdoc-wstracker-wschat-wave2-batch1` | tickets_mutate.go, check.go, view.go, mail_archive.go | todo (promoting) | none |
-| W2-1A / wsdashboard Go | `261224-refactor-split-wsdashboard-go-wave2-batch1` | composer_exec.go, sse.go, pageview_inbox.go | todo (promoting) | none |
-| W2-1A / frontend/src TS | `261224-refactor-split-frontend-ts-wave2-batch1` | command-modal.ts, overview-agents.ts, ws-view/compiler.ts, scenery/ground-meadow-terrain.ts | todo (promoting) | none |
-| W2-1A / desktop/electron CJS | `261224-refactor-split-desktop-cutover-and-i18n` | cutover-process.cjs, i18n.cjs | todo (promoting) | none |
-| W2-1A / pages.go serial slot 1 | `261224-refactor-split-dashboard-ticketmap-and-tracker-panel` | dashboard-ticketmap.js, tracker-panel.js | todo (promoting) | none |
+| W2-1A / internal/mcp Go | `261224-refactor-split-mcp-core-wave2-batch1` | session_state.go, server_fs.go, implement_resolver.go | ready/ | none |
+| W2-1A / internal/wsagent Go | `261224-refactor-split-wsagent-runner-wave2-batch1` | runner.go, runner_conv_input.go, runner_events.go | ready/ | none |
+| W2-1A / wsdoc+wstracker+wschat Go | `261224-refactor-split-wsdoc-wstracker-wschat-wave2-batch1` | tickets_mutate.go, check.go, view.go, mail_archive.go | ready/ | none |
+| W2-1A / wsdashboard Go | `261224-refactor-split-wsdashboard-go-wave2-batch1` | composer_exec.go, sse.go, pageview_inbox.go | ready/ | none |
+| W2-1A / frontend/src TS | `261224-refactor-split-frontend-ts-wave2-batch1` | command-modal.ts, overview-agents.ts, ws-view/compiler.ts, scenery/ground-meadow-terrain.ts | ready/ | none |
+| W2-1A / desktop/electron CJS | `261224-refactor-split-desktop-cutover-and-i18n` | cutover-process.cjs, i18n.cjs | ready/ | none |
+| W2-1A / pages.go serial slot 1 | `261224-refactor-split-dashboard-ticketmap-and-tracker-panel` | dashboard-ticketmap.js, tracker-panel.js | ready/ | none |
 
-Next Wave 2 Batch 1B+ cohorts (queued after Batch 1A seam verification):
-- `internal/wsdashboard/assets/` serialized `pages.go` Slot 2+: `capsules.js` (dedicated slot: explicit embed + `script_bundles.go` `"\n"` join + `allowlist.tsv:30` + 20 readers), `dashboard-frames.js` (31 readers + `allowlist.tsv:78`), `dashboard-ticketmap-graph.js`, `dashboard-leads.js`, `tracker-wiki.js`, `cards-gallery-global.js`, `dashboard-settings-tiers-graph.js` (settings loader axis), plus disjoint `companion/default-pack/state-machine.js` (`companion_pack_base_override.go`).
+#### Wave 2 `pages.go` Serial Slot 2 & Seam-Audit Findings (`develop @ d593496c5a29`)
+
+- `pages.go` **Slot 2** (`261224-refactor-split-dashboard-assets-wave2-slot2`, `blocked-by: [261224-refactor-split-dashboard-ticketmap-and-tracker-panel]`): splits `dashboard-ticketmap-graph.js`, `dashboard-leads.js`, and `tracker-wiki.js` (0 `allowlist.tsv` rows, low reader fan-out; `cards-gallery-global.js` deferred behind active `261224-feat-ext-chat-ui-polish-and-mail-docked-header`).
+- **`companion/default-pack/state-machine.js` (`61,355 B`) verdict — DO NOT mechanically split:** zero-import sandbox ES module (`Content-Security-Policy: default-src 'none'; sandbox`, `connect-src 'none'`), flat-file manifest & SHA-256 `scriptDigest` / materialize byte-equality contract (`companion_pack_base_override.go`, `companion_state_machine_routes.go`). Treated as a genuine single-file override candidate (like `holder.py` / `ws-mcp-launcher.py`); keep `.gitattributes` unchanged unless Owner explicitly approves a `64K` override.
+- **`pre-router` `.done/` (`f28decc21eae`) unblocked:** `internal/wsagent/runner_operations.go` (`46,059 B`) and `internal/wsagent/ephemeral_pool.go` (`41,461 B`) are no longer warm-branch overlaps and are eligible for Wave 2 Batch 2.
+- **`dashboard-settings*.{js,css}` (`8` files > `35,840 B`) hazard:** `script_bundles.go:155-156` and `pages.go:1124,1177` join slices with `"\n;\n"`, so single-IIFE splits must concatenate with `""` or extract standalone closures and sync `ai-docs/manuals/config-settings-ui.md:65`.
+
+Next Wave 2 Batch 1B+ cohorts (queued/promoting):
+- `internal/wsdashboard/assets/` serialized `pages.go` Slot 3+: `capsules.js` (16 raw readers + `allowlist.tsv:30`), `dashboard-frames.js` (13 raw readers + 6 `allowlist.tsv` rows), `cards-gallery-global.js` (deferred behind `261224-feat-ext-chat-ui-polish-and-mail-docked-header`), and the 8-file `dashboard-settings*` lane.
 - `internal/wswhiteboard/assets/` (serialized with `render_assets.go`, `script_bundles.go`, `asset_source_test.go`): `stream-range.js`, `topic-reply-bar.js`, `stream-view.js`, `pill.js`, `stream-navigation.js`, `page-stream.css`, `stream.js`, `page-items.css`.
 - Remaining Go batches: `internal/mcp/config_registry.go` (`config-settings-ui.md`) + `live_snapshot.go` + `session_migration_stores.go` + `dashboard_page.go` + `worktree_release.go`; `internal/wsagent/record.go` (4 live test pins) + `session_migration_jobs.go` + `runner_operations.go` + `account_slots.go` + `support.go` + ...; `internal/wsdashboard/plan_usage.go` (13 `harness_name_scan_test.go` rows) + `global_panels.go` + `companion_pack_*`; `internal/wsext/cache.go` + `internal/wsmeta/{holder_quarantine,store}.go` + `internal/holderhub/cutover_stop.go` + `internal/wsconfig/*` + remaining `internal/*`.
-- Remaining `frontend/src/**/*.ts` (~18 files): `lib/claude-import-picker.ts`, `lib/window-camera.ts`, `user-alert.ts`, `ext-chat/chat-view.ts`, `ephemeral-audit.ts`, `workflow-mode-ui.ts`, etc.
+- Remaining `frontend/src/**/*.ts` (~18 files): `lib/claude-import-picker.ts`, `lib/window-camera.ts`, `user-alert.ts`, `ephemeral-audit.ts`, `workflow-mode-ui.ts`, etc. (`ext-chat/chat-view.ts` and `global-docking.ts` deferred behind `261224-feat-ext-chat-ui-polish-and-mail-docked-header`).
