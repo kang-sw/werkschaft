@@ -23,37 +23,26 @@ func (r *Runner) credSlotEligible(backend string) bool {
 }
 
 // openRouterKeyGeneration returns the RAM-only shared OpenRouter key-change
-// generation. Prefers opts.OpenRouterKeyGeneration, falling back to inspecting
-// PiRPCBackend's bound credential source when unset.
-func (r *Runner) openRouterKeyGeneration() uint64 {
+// generation. Prefers opts.OpenRouterKeyGeneration, falling back to any
+// registered backend implementing openRouterFallbackBackend when unset.
+func (r *Runner) openRouterKeyGeneration(harness string) uint64 {
 	if r == nil {
 		return 0
 	}
 	if r.opts.OpenRouterKeyGeneration != nil {
 		return r.opts.OpenRouterKeyGeneration()
 	}
-	if reg, ok := r.opts.Backends[BackendPiRPC]; ok {
-		type keyGenSource interface{ OpenRouterKeyGeneration() uint64 }
-		switch b := reg.Backend.(type) {
-		case PiRPCBackend:
-			if src, ok := b.credentials.(keyGenSource); ok && src != nil {
-				return src.OpenRouterKeyGeneration()
-			}
-		case *PiRPCBackend:
-			if b != nil {
-				if src, ok := b.credentials.(keyGenSource); ok && src != nil {
-					return src.OpenRouterKeyGeneration()
-				}
-			}
-		}
+	if fb := r.openRouterFallbackBackend(harness); fb != nil {
+		return fb.openRouterKeyGeneration()
 	}
 	return 0
 }
 
 // slotCredGen returns the current in-memory credential generation for
-// (harness, slotID). For pi-rpc, composes the key-change-only shared OpenRouter
-// generation so every reader and shard drain share one value. Safe to call
-// under conv.mu (acquires credMu.RLock only).
+// (harness, slotID). For backends declaring SharedOpenRouterFallback, composes
+// the key-change-only shared OpenRouter generation so every reader and shard
+// drain share one value. Safe to call under conv.mu (acquires credMu.RLock
+// only).
 func (r *Runner) slotCredGen(harness, slotID string) uint64 {
 	harness = strings.TrimSpace(harness)
 	if !r.credSlotEligible(harness) {
@@ -63,8 +52,8 @@ func (r *Runner) slotCredGen(harness, slotID string) uint64 {
 	r.credMu.RLock()
 	gen := r.credGen[key]
 	r.credMu.RUnlock()
-	if harness == BackendPiRPC {
-		gen += r.openRouterKeyGeneration()
+	if r.usesSharedOpenRouterFallback(harness) {
+		gen += r.openRouterKeyGeneration(harness)
 	}
 	return gen
 }
@@ -88,8 +77,8 @@ func (r *Runner) AccountSignedIn(harness, slotID string) {
 	r.credGen[key]++
 	gen := r.credGen[key]
 	r.credMu.Unlock()
-	if harness == BackendPiRPC {
-		gen += r.openRouterKeyGeneration()
+	if r.usesSharedOpenRouterFallback(harness) {
+		gen += r.openRouterKeyGeneration(harness)
 	}
 
 	if sh, ok := r.opts.Holders.(wsholder.ShardHost); ok {
@@ -129,27 +118,45 @@ func (r *Runner) AccountSignedIn(harness, slotID string) {
 	}
 }
 
-// OpenRouterKeyChanged implements wsdashboard.AgentOpenRouterKeyHost. It
-// clears cached Pi RPC model choices, drains every affected pi-rpc shard slot
-// outside runner and credential locks using the composite slotCredGen, and
-// wakes stale live pi-rpc lead sessions (zero disk I/O).
+// OpenRouterKeyChanged implements wsdashboard.AgentOpenRouterKeyHost. For each
+// backend declaring SharedOpenRouterFallback, it clears cached model choices,
+// drains every affected shard slot outside runner and credential locks using
+// the composite slotCredGen, and wakes stale live lead sessions (zero disk
+// I/O).
 func (r *Runner) OpenRouterKeyChanged() {
-	if !r.credSlotEligible(BackendPiRPC) {
+	if r == nil {
 		return
 	}
-	ClearPiRPCChoices("")
-
-	slotSet := map[string]struct{}{
-		wscred.NormalizeAccountSlotID(""): {},
-	}
-	if r.opts.AccountSlots != nil {
-		for _, slot := range r.opts.AccountSlots.Slots(BackendPiRPC) {
-			slotSet[wscred.NormalizeAccountSlotID(slot.ID)] = struct{}{}
+	var harnesses []string
+	for _, h := range r.sharedOpenRouterFallbackHarnesses() {
+		if r.credSlotEligible(h) {
+			harnesses = append(harnesses, h)
 		}
 	}
+	if len(harnesses) == 0 {
+		return
+	}
+	harnessSet := make(map[string]struct{}, len(harnesses))
+	slotsByHarness := make(map[string]map[string]struct{}, len(harnesses))
+	for _, h := range harnesses {
+		harnessSet[h] = struct{}{}
+		if fb := r.openRouterFallbackBackend(h); fb != nil {
+			fb.clearOpenRouterChoices()
+		}
+		slotSet := map[string]struct{}{
+			wscred.NormalizeAccountSlotID(""): {},
+		}
+		if r.opts.AccountSlots != nil {
+			for _, slot := range r.opts.AccountSlots.Slots(h) {
+				slotSet[wscred.NormalizeAccountSlotID(slot.ID)] = struct{}{}
+			}
+		}
+		slotsByHarness[h] = slotSet
+	}
+
 	r.credMu.RLock()
 	for k := range r.credGen {
-		if k[0] == BackendPiRPC {
+		if slotSet, ok := slotsByHarness[k[0]]; ok {
 			slotSet[wscred.NormalizeAccountSlotID(k[1])] = struct{}{}
 		}
 	}
@@ -164,21 +171,23 @@ func (r *Runner) OpenRouterKeyChanged() {
 
 	for _, c := range convs {
 		c.mu.Lock()
-		if c.rec.Backend == BackendPiRPC {
+		if slotSet, ok := slotsByHarness[c.rec.Backend]; ok {
 			slotSet[wscred.NormalizeAccountSlotID(c.rec.AccountSlotID)] = struct{}{}
 		}
 		c.mu.Unlock()
 	}
 
-	slots := make([]string, 0, len(slotSet))
-	for slot := range slotSet {
-		slots = append(slots, slot)
-	}
-	slices.Sort(slots)
-
 	if sh, ok := r.opts.Holders.(wsholder.ShardHost); ok {
-		for _, slot := range slots {
-			sh.DrainShards(BackendPiRPC, slot, r.slotCredGen(BackendPiRPC, slot))
+		for _, h := range harnesses {
+			slotSet := slotsByHarness[h]
+			slots := make([]string, 0, len(slotSet))
+			for slot := range slotSet {
+				slots = append(slots, slot)
+			}
+			slices.Sort(slots)
+			for _, slot := range slots {
+				sh.DrainShards(h, slot, r.slotCredGen(h, slot))
+			}
 		}
 	}
 
@@ -188,12 +197,13 @@ func (r *Runner) OpenRouterKeyChanged() {
 	var targets []notifyTarget
 	for _, c := range convs {
 		c.mu.Lock()
-		affected := c.rec.Lead &&
+		_, inScope := harnessSet[c.rec.Backend]
+		affected := inScope &&
+			c.rec.Lead &&
 			!c.closed &&
 			!c.parkedOut &&
 			c.rec.ClosedAt == "" &&
 			!c.rec.handedOff() &&
-			c.rec.Backend == BackendPiRPC &&
 			c.credentialStaleLocked()
 		if affected {
 			targets = append(targets, notifyTarget{id: c.rec.ReplyID, root: c.rec.Root})

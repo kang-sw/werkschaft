@@ -46,8 +46,9 @@ var (
 	_ ChoiceLister         = PiRPCBackend{}
 	_ slotHomeBinder       = PiRPCBackend{}
 	_ workerSetup          = PiRPCBackend{}
-	_ piRuntimeBinder      = PiRPCBackend{}
-	_ credentialAware      = PiRPCBackend{}
+	_ piRuntimeBinder           = PiRPCBackend{}
+	_ credentialAware           = PiRPCBackend{}
+	_ openRouterFallbackBackend = PiRPCBackend{}
 )
 
 // PiRPCBackend drives one Pi SDK session over a virtual or dedicated pipe.
@@ -157,6 +158,18 @@ func (b PiRPCBackend) hasSharedOpenRouterKey() bool {
 	return false
 }
 
+func (b PiRPCBackend) openRouterKeyGeneration() uint64 {
+	type keyGenSource interface{ OpenRouterKeyGeneration() uint64 }
+	if src, ok := b.credentials.(keyGenSource); ok && src != nil {
+		return src.OpenRouterKeyGeneration()
+	}
+	return 0
+}
+
+func (PiRPCBackend) clearOpenRouterChoices() {
+	ClearPiRPCChoices("")
+}
+
 // bundledRuntime is the same cached readiness used by account status.
 // Unbound registration scans must neither probe a host nor extract the SDK.
 func (b PiRPCBackend) bundledRuntime() (host, entry, reason string) {
@@ -222,6 +235,7 @@ func (b PiRPCBackend) registration() (string, BackendRegistration) {
 			EphemeralNoScratchCwd:     true,
 			EphemeralIsolatedStateDir: false,
 			SourceEventTokenUsage:     true,
+			SharedOpenRouterFallback:  true,
 		},
 		// One-shot probe, 2026-11-29, pi 1.5.2: `pi -p --no-session -ne
 		// --no-mcp -nt -ns -np --no-themes -na -nc [--provider P --model M]

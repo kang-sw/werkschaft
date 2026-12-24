@@ -57,19 +57,19 @@ func TestOpenRouterKeyGenerationFallbackSources(t *testing.T) {
 		OpenRouterKeyGeneration: optGen.Load,
 		Backends:                map[string]BackendRegistration{BackendPiRPC: {Backend: PiRPCBackend{credentials: src}}},
 	}}
-	if got := r.openRouterKeyGeneration(); got != 3 {
+	if got := r.openRouterKeyGeneration(BackendPiRPC); got != 3 {
 		t.Fatalf("explicit opt gen = %d, want 3", got)
 	}
 
 	// Falls back to value PiRPCBackend.credentials.
 	r.opts.OpenRouterKeyGeneration = nil
-	if got := r.openRouterKeyGeneration(); got != 7 {
+	if got := r.openRouterKeyGeneration(BackendPiRPC); got != 7 {
 		t.Fatalf("value backend fallback gen = %d, want 7", got)
 	}
 
 	// Falls back to pointer *PiRPCBackend.credentials.
 	r.opts.Backends[BackendPiRPC] = BackendRegistration{Backend: &PiRPCBackend{credentials: src}}
-	if got := r.openRouterKeyGeneration(); got != 7 {
+	if got := r.openRouterKeyGeneration(BackendPiRPC); got != 7 {
 		t.Fatalf("pointer backend fallback gen = %d, want 7", got)
 	}
 
