@@ -590,50 +590,11 @@
         }
       }
     },
-    "261224-refactor-split-werk-remote-lock-proctree-holderhub-wave2": {
-      "registered_at": "2026-12-24T01:02:24Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T01:52:56Z",
-        "impl": {
-          "branch": "impl/develop/brook-yam-hurt"
-        }
-      }
-    },
-    "261224-refactor-split-wsagent-core-wave2-batch2": {
-      "registered_at": "2026-12-24T00:38:52Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T01:15:13Z",
-        "impl": {
-          "branch": "impl/develop/perm-march-karma"
-        }
-      }
-    },
     "261224-refactor-split-wsagent-create-tools-startup-wave2": {
       "registered_at": "2026-12-24T01:02:11Z"
     },
     "261224-refactor-split-wsagent-ops-ephemeral-record-wave2": {
       "registered_at": "2026-12-24T01:02:58Z"
-    },
-    "261224-refactor-split-wsdashboard-go-wave2-batch2": {
-      "registered_at": "2026-12-24T00:39:03Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-24T01:15:05Z",
-        "impl": {
-          "branch": "impl/develop/pulse-yoyo-juice"
-        }
-      }
     },
     "261224-refactor-split-wswhiteboard-css-slot2": {
       "registered_at": "2026-12-24T01:45:25Z"
