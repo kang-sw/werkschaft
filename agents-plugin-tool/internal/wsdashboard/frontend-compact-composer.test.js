@@ -665,7 +665,7 @@ test("WsInput onVoiceReady fires synchronously when voice exists, and from flush
   const win = {};
   win.window = win; win.document = doc;
   vm.createContext(win);
-  vm.runInContext(read("ws-input.js"), win, { filename: "ws-input.js" });
+  vm.runInContext(readAssetSource("wsdashboard", "ws-input.js"), win, { filename: "ws-input.js" });
   const calls = [];
   // late: no WsVoiceInput yet; the mic stays hidden until flushVoice
   const late = win.WsInput.attach(mkField(), opts((v, api) => calls.push(["late", v.id, api.voice === v])));

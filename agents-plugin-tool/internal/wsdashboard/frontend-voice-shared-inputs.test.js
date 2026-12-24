@@ -7,6 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 const assets = path.join(__dirname, "assets");
 const read = name => fs.readFileSync(path.join(assets, name), "utf8");
@@ -735,7 +736,7 @@ test("eligible unconfigured fields open settings and notify all fields", async (
 
 test("WsInput forwards voice aliases and explicit options on delayed attachment", () => {
   const env = makeEnv(), el = env.field(), calls = [];
-  vm.runInContext(read("ws-input.js"), env.ctx);
+  vm.runInContext(readAssetSource("wsdashboard", "ws-input.js"), env.ctx);
   const committed = () => {}, state = () => {}, eligible = () => {};
   const button = env.doc.createElement("button");
   const original = env.win.WsVoiceInput.attachField;

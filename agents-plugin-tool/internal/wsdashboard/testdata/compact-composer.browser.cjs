@@ -208,7 +208,7 @@ async function run(theme) {
       if (shots) await page.screenshot({ path: path.join(shots, `messenger-${theme}-min-${width}.png`) });
 
       // voice that binds after the mount still reveals the mic (onVoiceReady)
-      await page.addScriptTag({ content: A('ws-input.js') });
+      await page.addScriptTag({ content: readAssetSource('wsdashboard', 'ws-input.js') });
       const voice = await page.evaluate(() => {
         const host = document.createElement('div');
         document.body.append(host);

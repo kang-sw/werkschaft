@@ -73,7 +73,7 @@ const context = vm.createContext({ commitOpenMention() {}, boardPopup: null, com
 context.window = context; context.getSelection = () => selection; context.addEventListener = () => {}; context.removeEventListener = () => {};
 vm.runInContext(require('./composer-note-source.cjs'), context);
 vm.runInContext(fs.readFileSync(path.join(root, 'mention.js'), 'utf8'), context);
-vm.runInContext(fs.readFileSync(path.join(root, 'capsules.js'), 'utf8'), context);
+vm.runInContext(readAssetSource('wsdashboard', 'capsules.js'), context);
 const C = context.WsCapsules;
 const plain = v => JSON.parse(JSON.stringify(v));
 function make(value = '') { const field = doc.body.appendChild(new El('textarea')); field.value = value; C.attach(field); return field; }

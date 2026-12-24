@@ -13,6 +13,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 711ff664da73eb60
 sage-review-completeness-reviewed: 711ff664da73eb60
+completed: 2026-12-24
 ---
 
 # Wave 2 Mechanical Split: Dashboard Mention & Cards-Lead Standalone IIFEs (`capsules`, `ws-input`, `gal-launch`)
@@ -154,6 +155,24 @@ Before editing any file (after rebasing onto all 3 `blocked-by:` prerequisites),
    - Update the 7 raw Playwright browser test readers:
      - `testdata/gal-launch-scroll.browser.cjs:30,50`: inject `../assets/gal-launch-helpers.js` before `../assets/gal-launch.js` and match both files in the `:50` forced-layout stack check.
      - Migrate `testdata/capsules.browser.cjs:18,56,78,104`, `testdata/composer-inline.browser.cjs:22`, `testdata/note-typing.browser.cjs:31`, `testdata/composer-controls-and-meter.browser.cjs:79,207`, `testdata/compact-composer.browser.cjs:211`, and `testdata/composer-bang.test.cjs:101,115,829,834` (Playwright-backed `node --test`) to `readAssetSource('wsdashboard', ...)`.
+
+### Result (5b9057b1) - 2026-12-24
+
+- **Landed (`5b9057b13c7674e70e1cc4301daa95b47b438c2b`):**
+  - Split `capsules.js` (61,087 B) -> `capsules-helpers.js` (19,716 B, `window.__WsCapsulesHelpers`), `capsules-render.js` (19,230 B, `window.__WsCapsulesRender` per-instance context factory), and `capsules.js` (27,187 B, retaining `attach`, `attach.revealCaret`, `window.WsJank`, mutable state, and `window.WsCapsules`).
+  - Split `ws-input.js` (36,663 B) -> `ws-input-helpers.js` (13,775 B, `window.__WsInputHelpers`) and `ws-input.js` (24,187 B, retaining `attach`, `attach.syncMarkdown`, `attach.syncGrow`, `window.WsJank`, and `window.WsInput`).
+  - Split `gal-launch.js` (44,199 B) -> `gal-launch-helpers.js` (22,709 B, `window.__WsGalLaunchHelpers` + CJS `module.exports`, zero top-level `document`/`window` capture) and `gal-launch.js` (22,924 B, retaining `attachSc`, `attachSc.watch`, tool registry, `attach` delegation, and `module.exports`/`window.WsGalLaunch`).
+  - Updated `pages.go:29` (`//go:embed` only), `script_bundles.go:21,24`, `jank_sourcemap_test.go:183`, `note_images_test.go:55`, `selection_composer_test.go:354`, `testdata/asset-source.cjs:38`, `testdata/loaf-phase4-assets.test.cjs:6-10`, 12 pure-Node unit readers, and 7 Playwright browser readers. All guarded paths (`pages.go` slices, `allowlist.tsv`, `asset_source_test.go`, `script_bundles_test.go`, `harness_name_scan_test.go`, `.gitattributes`, `gallery-launch.test.cjs`, `loaf-phase4-attribution.test.cjs`, `cards-gallery-global.js`, `cards-unit.js`, `ext-chat-drawer*.css`, `dashboard-settings*`) untouched.
+- **Verification:**
+  - All 7 JS files verified `<= 30,720 B`, LF-only (`CR=0`), `node --check` pass, ending with `})();\n`; `gofmt -l`, `go vet ./internal/wsdashboard`, and untouched-path `git diff --exit-code` pass.
+  - Go suites: focused `internal/wsdashboard` bundle/sourcemap/asset tests pass; full `go test -timeout 20m ./internal/wsdashboard` pass (`915.989s`); `go test ./internal/frontendcontract` pass; `TestCommonCodeHasNoHarnessNameBranch` pass; `TestTestwaitRatchet|TestWindowsTestStaticGuards` pass; `go test -tags browser -c -o /dev/null ./internal/wsdashboard` pass.
+  - Node pure-unit suites: 17/18 pass (269/270 tests; 1 failure in untouched `testdata/composer-indent-highlight.test.cjs:276` verified pre-existing on `843551a3`, with all 3 `ws-input` tests passing).
+  - Opt-in Playwright suites: `gal-launch-scroll.browser.cjs`, `capsules.browser.cjs`, `composer-inline.browser.cjs`, `composer-controls-and-meter.browser.cjs`, and `codex-resets.browser.cjs` pass; pre-existing harness failures in `note-typing.browser.cjs` (`topicNoteEntries`), `compact-composer.browser.cjs` (`wsWritePhase`, all `WsInput` assertions pass), `usage-footer.browser.cjs`, `usage-popover.browser.cjs`, `usage-agy.browser.cjs`, and 6/18 `composer-bang.test.cjs` cases verified pre-existing on base `843551a3`.
+- **Review (`full`, 4 uncapped `:large` read-only lenses over `843551a3..5b9057b1`):**
+  - `code-review-correctness` (`unmannedprowessprowlingmotivate`): clean (2026-12-24T05:04:00Z).
+  - `code-review-fit` (`banisterhurlertrickilytrout`): clean (2026-12-24T04:57:48Z).
+  - `code-review-test` (`abridgehazelnutoutscorecase`): clean with 1 optional minor (`loaf-phase4-assets.test.cjs:7` inherits 40,960 B ceiling; all current outputs `<= 30,720 B`) (2026-12-24T05:00:39Z).
+  - `code-review-performance` (`auditiondrivablemassesscandal`): clean (2026-12-24T05:04:27Z).
 
 ## Verification
 

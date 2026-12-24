@@ -301,7 +301,7 @@ function createComposerEnv(opts) {
   if (ctext && opts.inline) {
     doc.body.appendChild(ctext);
     if (opts.realCapsules) {
-      vm.runInContext(read('capsules.js'), ctx);
+      vm.runInContext(readAssetSource('wsdashboard', 'capsules.js'), ctx);
       ctx.WsCapsules.attach(ctext);
     } else {
       ctext.wsc = { insertCapsule() {}, ordered: () => [], upsert() {}, remove() {}, snapshot: () => [], restore() {} };

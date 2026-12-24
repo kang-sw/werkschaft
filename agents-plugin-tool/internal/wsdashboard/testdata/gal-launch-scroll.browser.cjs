@@ -27,6 +27,7 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
     });
     await page.addScriptTag({path:path.resolve(__dirname,'../../wswhiteboard/assets/layout-phase.js')});
     await page.addScriptTag({path:path.resolve(__dirname,'../../wswhiteboard/assets/activity-lease.js')});
+    await page.addScriptTag({path:path.resolve(__dirname,'../assets/gal-launch-helpers.js')});
     await page.addScriptTag({path:path.resolve(__dirname,'../assets/gal-launch.js')});
     await page.evaluate(async () => {
       window.ui = WsGalLaunch.attach({host:document.getElementById('anchor'),t:x=>x,icon:()=>'',tools:[],loadScenery:()=>({})});
@@ -47,7 +48,7 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
     });
     const done = new Promise(resolve => cdp.once('Tracing.tracingComplete',resolve));
     await cdp.send('Tracing.end'); await done;
-    const forced = events.filter(e => e.name === 'Layout' && JSON.stringify(e.args?.beginData?.stackTrace || []).includes('gal-launch.js'));
+    const forced = events.filter(e => e.name === 'Layout' && /gal-launch(?:-helpers)?\.js/.test(JSON.stringify(e.args?.beginData?.stackTrace || [])));
     assert.equal(forced.length,0,'no gal-launch forced layouts');
     const result = await page.evaluate(async () => {
       const violations = wsLayoutScheduler.violations;
