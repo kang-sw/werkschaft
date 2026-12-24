@@ -470,7 +470,14 @@
       "registered_at": "2026-12-24T00:52:32Z"
     },
     "261224-refactor-split-dashboard-ticketmap-and-tracker-panel": {
-      "registered_at": "2026-12-24T00:01:11Z"
+      "registered_at": "2026-12-24T00:01:11Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T00:53:10Z"
+      }
     },
     "261224-refactor-split-desktop-cutover-and-i18n": {
       "registered_at": "2026-12-24T00:01:05Z"
