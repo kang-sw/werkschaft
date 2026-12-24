@@ -508,7 +508,14 @@
       "registered_at": "2026-12-24T00:52:32Z"
     },
     "261224-refactor-split-dashboard-assets-wave2-slot3": {
-      "registered_at": "2026-12-24T01:41:43Z"
+      "registered_at": "2026-12-24T01:41:43Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-24T02:20:30Z"
+      }
     },
     "261224-refactor-split-dashboard-cards-tracker-rem-wave2": {
       "registered_at": "2026-12-24T01:45:39Z"
