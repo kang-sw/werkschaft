@@ -27,6 +27,11 @@ const (
 	foldWindowClose            = "</fold-window>"
 )
 
+// foldRepairReserveText stands in for the largest retry suffix when fixed
+// text is measured in tokens: the fixed prefix, then plain ASCII filling the
+// rest of foldRepairReserveBytes like the typed diagnostic it reserves.
+var foldRepairReserveText = summaryRepairSuffix + strings.Repeat(" ", foldRepairReserveBytes-len(summaryRepairSuffix))
+
 // foldRepairSuffixForDiagnostic builds the retry suffix charged against
 // foldRepairReserveBytes everywhere. An empty diagnostic preserves the plain
 // fixed suffix used for zero-delta and untyped schema/invalid_json retries.
@@ -63,6 +68,9 @@ type summaryFoldInput struct {
 	InitialTask        string                // Worker task without a later instruction, when different.
 	Delta              *wscompact.FoldInput
 	Seed, Hint, Secret string
+	// Token accounting reads the dispatch overhead that next's overhead
+	// argument counts in bytes. runSummaryFold sets both from the request.
+	systemPrompt, responseSchema string
 }
 
 func (in summaryFoldInput) intermediateSnapshot() summarySnapshotFields {
@@ -140,46 +148,69 @@ func foldWindowOpen(index, total int, final bool) string {
 	return fmt.Sprintf("<fold-window index=\"%d\" total=\"%d\" mode=\"%s\">\n", index, total, mode)
 }
 
+// foldFrame is one fixed prompt measured in bytes and EstimateTextTokens.
+type foldFrame struct{ bytes, tokens int }
+
 // next measures the actual encoded snapshot and framing with an empty delta.
 // Next supplies the projected total for this suffix. Replan after a merge
 // because replacing or clearing prior fields changes the available space.
+// Every window satisfies both the byte cap (deltaCap and FoldBudget) and
+// FoldTokenBudget of the fixed text's density-aware token estimate.
 func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int) (summaryFoldWindow, bool) {
 	index := completed + 1
 	plain, final := in.fixedBytes(overhead)
 	finalOpen := foldWindowOpen(index, index, true)
-	intermediate := plain + len(foldWindowOpen(index, index, false))
-	allowance := func(fixed int) int {
-		return min(deltaCap, wscompact.FoldBudget(tokens, fixed))
+	intermediateOpen := foldWindowOpen(index, index, false)
+	// The delta joins the body at a newline, so its tokens add to these.
+	plainBody := wscompact.SummaryInput(in.intermediateSnapshot(), "", in.Seed)
+	frame := func(bytes int, open, body string) foldFrame {
+		return foldFrame{bytes, wscompact.EstimateJoinedTextTokens(
+			in.systemPrompt, in.responseSchema, open, body, foldWindowClose, foldRepairReserveText)}
 	}
-	plan := func(fixed int) (wscompact.FoldWindow, bool) {
-		budget := allowance(fixed)
+	limits := func(fixed foldFrame) wscompact.FoldLimits {
+		return wscompact.FoldLimits{
+			Bytes:  min(deltaCap, wscompact.FoldBudget(tokens, fixed.bytes)),
+			Tokens: wscompact.FoldTokenBudget(tokens, fixed.tokens),
+		}
+	}
+	// FoldLimits reads Tokens <= 0 as unbounded, so an exhausted token
+	// budget must stop here exactly like an exhausted byte budget.
+	exhausted := func(l wscompact.FoldLimits) bool { return l.Bytes <= 0 || l.Tokens <= 0 }
+	plan := func(fixed foldFrame) (wscompact.FoldWindow, bool) {
+		budget := limits(fixed)
 		// At the exact byte ceiling only a genuinely empty stream can fit.
 		// A zero native allowance or a halved-to-zero retry must still stop.
-		if budget <= 0 {
-			if deltaCap <= 0 || in.Delta.Len() != 0 || fixed != wscompact.MaxFoldInputBytes ||
-				wscompact.FoldBudget(tokens, 0) < fixed {
+		if exhausted(budget) {
+			if deltaCap <= 0 || in.Delta.Len() != 0 || fixed.bytes != wscompact.MaxFoldInputBytes ||
+				wscompact.FoldBudget(tokens, 0) < fixed.bytes || wscompact.FoldTokenBudget(tokens, 0) < fixed.tokens {
 				return wscompact.FoldWindow{}, false
 			}
 		}
-		return in.Delta.Next(start, budget)
+		return in.Delta.NextLimits(start, budget)
 	}
 
 	// Final-only state, task updates and hints must not lower the intermediate
 	// preview threshold. Reject impossible final content even if a smaller
 	// intermediate snapshot would allow the first pass to run.
-	finalFixed := final + len(finalOpen)
-	if in.Delta.Len() > 0 && allowance(finalFixed) == 0 &&
-		allowance(in.minimumFinalBytes(overhead)+len(finalOpen)) == 0 {
-		return summaryFoldWindow{}, false
+	finalFixed := frame(final+len(finalOpen), finalOpen, wscompact.SummaryInput(in.Snapshot, in.Hint, in.Seed))
+	if in.Delta.Len() > 0 && exhausted(limits(finalFixed)) {
+		minimal := in
+		minimal.Seed, minimal.Snapshot.PriorSummary = "", nil
+		minimum := frame(in.minimumFinalBytes(overhead)+len(finalOpen), finalOpen,
+			wscompact.SummaryInput(minimal.Snapshot, minimal.Hint, ""))
+		if exhausted(limits(minimum)) {
+			return summaryFoldWindow{}, false
+		}
 	}
+	intermediate := frame(plain+len(intermediateOpen), intermediateOpen, plainBody)
 	fixed := intermediate
 	var w wscompact.FoldWindow
 	var ok bool
 	// A shorter final label can fit a suffix that intermediate framing splits.
 	// Measure that candidate first, without rendering a discarded split. Keep
 	// intermediate preview thresholds when the suffix still needs more passes.
-	if allowance(finalFixed) > allowance(intermediate) {
-		w, ok = in.Delta.NextSingle(start, allowance(finalFixed))
+	if lf, li := limits(finalFixed), limits(intermediate); !exhausted(lf) && (lf.Bytes > li.Bytes || lf.Tokens > li.Tokens) {
+		w, ok = in.Delta.NextSingleLimits(start, lf)
 		if ok {
 			fixed = finalFixed
 		}
@@ -196,7 +227,11 @@ func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int
 			return summaryFoldWindow{}, false
 		}
 		if w.End < in.Delta.Len() {
-			w, ok = in.Delta.SplitFinal(start, allowance(intermediate), allowance(fixed))
+			li, lf := limits(intermediate), limits(fixed)
+			if exhausted(li) || exhausted(lf) {
+				return summaryFoldWindow{}, false
+			}
+			w, ok = in.Delta.SplitFinalLimits(start, li, lf)
 			if !ok {
 				return summaryFoldWindow{}, false
 			}
@@ -204,33 +239,34 @@ func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int
 		}
 	}
 
+	fixedBytes := fixed.bytes
 	open, snapshot, hint := finalOpen, in.Snapshot, in.Hint
 	if w.End < in.Delta.Len() {
 		snapshot, hint = in.intermediateSnapshot(), ""
 		open = foldWindowOpen(index, completed+w.Windows, false)
 		// Only totals beyond the pass cap can need more than one digit.
 		// Each replan here strictly increases the reserved header length.
-		for plain+len(open) > fixed {
-			fixed = plain + len(open)
+		for plain+len(open) > fixed.bytes {
+			fixed = frame(plain+len(open), open, plainBody)
 			w, ok = plan(fixed)
 			if !ok || w.End == in.Delta.Len() {
 				return summaryFoldWindow{}, false
 			}
 			open = foldWindowOpen(index, completed+w.Windows, false)
 		}
-		fixed = plain + len(open)
+		fixedBytes = plain + len(open)
 	}
-	if len(w.Stream) > wscompact.MaxFoldInputBytes-fixed {
+	if len(w.Stream) > wscompact.MaxFoldInputBytes-fixedBytes {
 		return summaryFoldWindow{}, false
 	}
 	body := wscompact.SummaryInput(snapshot, hint, in.Seed+w.Stream)
 	prompt := open + body + foldWindowClose
-	if foldInputBytes(overhead, len(prompt), foldRepairReserveBytes) != fixed+len(w.Stream) {
+	if foldInputBytes(overhead, len(prompt), foldRepairReserveBytes) != fixedBytes+len(w.Stream) {
 		return summaryFoldWindow{}, false
 	}
 	return summaryFoldWindow{
 		Prompt: prompt, End: w.End,
-		DeltaBytes: len(w.Stream), FixedBytes: fixed, Final: w.End == in.Delta.Len(),
+		DeltaBytes: len(w.Stream), FixedBytes: fixedBytes, Final: w.End == in.Delta.Len(),
 	}, true
 }
 
@@ -302,6 +338,7 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 		return r
 	}
 	overhead := foldInputBytes(len(spec.SystemPrompt), len(f.Request.ResponseSchema))
+	f.Input.systemPrompt, f.Input.responseSchema = spec.SystemPrompt, string(f.Request.ResponseSchema)
 	if !f.Input.canFit(overhead) {
 		return insufficient()
 	}
