@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 43849f0de128b487
 sage-review-completeness-reviewed: 43849f0de128b487
+completed: 2026-12-24
 ---
 
 # Split Wave 2 Oversized `frontend/src` TypeScript Files (`companion-state-machine/host.ts`, `rail-virtual-groups.ts`, `companion-rig-studio-author/capture-controller.ts`) `<= 30 KiB`
@@ -103,3 +104,33 @@ Verification:
 6. `npm run --prefix agents-plugin-tool/frontend verify` (via `ws/exec.locked`; runs `typecheck`, full `test`, `test:node`, and `contract` = `TestFrontendSourceContract|TestJSTestwaitRatchet`).
 7. `(cd agents-plugin-tool && go test -count=1 -run 'TestDashboardAssetSourceAssembly|TestCompanionStateMachine|TestRailVirtualGroups' ./internal/wsdashboard)`.
 8. `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`.
+
+### Result (7b9c309d0f) - 2026-12-24
+
+Mechanically split all three oversized `frontend/src` TypeScript modules into six acyclic LF-only modules, each `<= 30,720 B` with exact export parity and zero edits to Go sources, `frontend/build.mjs`, `.gitattributes`, or `allowlist.tsv` (T0 transparent):
+
+- `agents-plugin-tool/frontend/src/lib/companion-state-machine/host-env.ts` (`12,337 B`, `259` LF, `0` CR) + `host.ts` (`28,949 B`, `801` LF, `0` CR); all 18 original public exports preserved via re-exports, `isRecord`/`none` kept internal-only, `CallKind`/`Call`/`Current` retained privately in `host.ts`.
+- `agents-plugin-tool/frontend/src/lib/rail-virtual-groups-dom.ts` (`16,859 B`, `473` LF, `0` CR) + `rail-virtual-groups.ts` (`23,203 B`, `702` LF, `0` CR); retained the 7 controller-private state vars, `VirtualDrag`, and `DOMContentLoaded` bootstrap in `rail-virtual-groups.ts`, replacing original line 1135 `posting > 0` with `isPosting()` exported from `lib/rail-virtual-groups-dom.ts`.
+- `agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/capture-controller-core.ts` (`19,105 B`, `303` LF, `0` CR) + `capture-controller.ts` (`19,657 B`, `368` LF, `0` CR); all 24 original public exports preserved via re-exports.
+
+Verification on `7b9c309d0f60681a317050845eb37236e427bced`:
+- Sizes & line endings: all 6 `.ts` files `<= 30,720 B` with `0` CR bytes.
+- Export parity: exact match (0 added, 0 removed) across all 3 original paths; zero `allowlist.tsv` rows.
+- `generated/*.mjs` inventory: identical 99 files pre- and post-`npm run --prefix agents-plugin-tool/frontend build` (2 pre-existing esbuild bundle-size warnings on untouched `gallery-scenery.mjs` and `remote-chat.mjs`).
+- `npm run --prefix agents-plugin-tool/frontend typecheck`: exit 0 (`tsconfig.json` and `tsconfig.test.json`).
+- Targeted 10-file `node --test`: 176/176 pass, 0 fail, 0 skipped.
+- `npm run --prefix agents-plugin-tool/frontend verify` (non-exclusive `ws/exec.locked`): `typecheck` exit 0; `npm test` 5,201 tests (5,198 pass, 0 fail, 3 pre-existing skipped); `npm run test:node` 2,503 tests (2,500 pass, 0 fail, 3 skipped) + 57/57 + 1/1 topic status pass; `npm run contract` (`TestFrontendSourceContract|TestJSTestwaitRatchet`) `ok github.com/kang-sw/devenv/internal/frontendcontract 6.388s`.
+- `(cd agents-plugin-tool && go test -count=1 -run 'TestDashboardAssetSourceAssembly|TestCompanionStateMachine|TestRailVirtualGroups' ./internal/wsdashboard)`: `ok 6.028s`.
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: exit 0.
+
+Review (`full` scope, `303fa1575f05dcaba1a92ca0743c0996a51fa03b..7b9c309d0f60681a317050845eb37236e427bced`, clamped `:large` -> `:medium` by worker tier cap, zero `escalation:` signals):
+- `correctness` (`relearnenforcerchapsupswing`): `clean` (2 minor; receipt `2026-12-24T02:33:57Z`).
+- `fit` (`rottenmanicuresynergyunclad`): `clean` (4 minor + 1 out-of-diff comment follow-up; receipt `2026-12-24T02:33:56Z`).
+- `test` (`untidyunderpaidoverallfasting`): `clean` (2 minor; receipt `2026-12-24T02:34:30Z`).
+- `performance` (`aneurismbrittlesqueakspoken`): `clean` (0 remaining; receipt `2026-12-24T02:35:15Z`).
+- Non-blocking minor observations retained without modifying reviewed code: unused `StateMachineContext` import and redundant `export type { SandboxUpdateStep, UpdateControllerSnapshot }` in `host-env.ts`, `createSandboxHost` header comment moved into `host-env.ts`, cosmetic extra blank line in `rail-virtual-groups-dom.ts:125`, no dedicated `isPosting()` unit test, `-tags browser` tests omitted per ticket scope, and out-of-diff comment at `rail-virtual-groups-model.ts:2`.
+
+Decisions:
+- Kept `CallKind`/`Call`/`Current` private inside `host.ts` and `VirtualDrag` private inside `rail-virtual-groups.ts` so helper modules only export symbols actually consumed across the boundary.
+- Exported `isRecord` and `none` from `host-env.ts` solely for `host.ts` consumption without re-exporting them on `host.ts`.
+
